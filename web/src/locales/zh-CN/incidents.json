@@ -94,7 +94,33 @@
         "group_removed": "把事件移出故障组 #{{group}}",
         "group_moved": "把事件并入故障组 #{{group}}",
         "group_primary": "把事件指定为故障组 #{{group}} 的主事件",
-        "group_attached": "调查报告 #{{report}} 判断它与故障组 #{{group}} 相关，已并入（可移出）"
+        "group_attached": "调查报告 #{{report}} 判断它与故障组 #{{group}} 相关，已并入（可移出）",
+        "host_security_found": "主机安全：{{rule}}，{{count}} 条隐患：{{item}}",
+        "host_security_device_removed": "设备已移除，主机安全事件自动恢复",
+        "host_security_resolved": "主机安全隐患已修复、确认或忽略，事件自动恢复",
+        "restart_recorded": "{{down}} → {{up}}，{{cause}}",
+        "restart_recovered": "对象已恢复运行，事件自动恢复",
+        "restart_deleted": "对象已被删除，事件自动恢复",
+        "restart_stable": "对象已连续稳定运行 {{duration}}，事件自动恢复",
+        "inspection_result": "巡检任务「{{task}}」：{{device}} {{check}} {{status}}"
+      },
+      "restart": {
+        "cause": {
+          "exit-code": "非零退出",
+          "signal": "被信号终止",
+          "core-dump": "被信号终止并转储",
+          "oom-kill": "内存不足被杀（OOM）",
+          "watchdog": "看门狗超时",
+          "timeout": "启停超时",
+          "start-limit-hit": "重启过于频繁被放弃",
+          "success": "正常退出",
+          "stopped": "被停止",
+          "unknown": "未知"
+        },
+        "exitCode": "，退出码 {{code}}",
+        "signal": "，信号 {{signal}}",
+        "unknownTime": "未知",
+        "notUp": "未拉起"
       }
     },
     "labels": {

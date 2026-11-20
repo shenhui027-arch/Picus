@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,8 +45,17 @@ const judgePrompt = `你是事件调查报告的评审。给你一个故障场�
 func judge(ctx context.Context, model llm.Client, s Scenario, r investigate.Report, sc *Score) *Judgement {
 	truth := map[string]any{"expect": s.Truth.Expect, "objects": s.Truth.Objects, "partial": s.Truth.Partial,
 		"rejected": s.Truth.Rejected, "change": s.Truth.Change, "note": s.Truth.Note}
+	gaps := slices.Clone(r.Gaps)
+	for _, gap := range r.SystemGaps {
+		text := investigate.GapText(gap)
+		if gap.Code == "tools_missing" {
+			gaps = append([]string{text}, gaps...)
+		} else {
+			gaps = append(gaps, text)
+		}
+	}
 	report := map[string]any{"status": r.Status, "root_cause": r.RootCause, "no_fault": r.NoFault, "object": r.Object, "refutation": r.Refutation,
-		"evidence": r.Evidence, "gaps": r.Gaps, "reason": r.Reason}
+		"evidence": r.Evidence, "gaps": gaps, "reason": r.Reason}
 	prompt := judgePrompt
 	if s.Truth.Stop != "" {
 		truth["stop"] = s.Truth.Stop

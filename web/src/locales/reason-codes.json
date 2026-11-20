@@ -13,8 +13,16 @@
       "group_moved",
       "group_primary",
       "group_removed",
+      "host_security_device_removed",
+      "host_security_found",
+      "host_security_resolved",
+      "inspection_result",
       "marked_resolved",
       "reopened",
+      "restart_deleted",
+      "restart_recorded",
+      "restart_recovered",
+      "restart_stable",
       "taken_over"
     ],
     "group.reason": [
@@ -38,6 +46,78 @@
       "shared_dependency",
       "shared_labels",
       "topology_unknown"
+    ]
+  },
+  "investigate": {
+    "reason.failed": [
+      "cancelled",
+      "evidence_unreadable",
+      "incident_unreadable",
+      "internal",
+      "interrupted",
+      "no_answer",
+      "no_model",
+      "run_failed",
+      "store_failed"
+    ],
+    "reason.inconclusive": [
+      "final_rejected",
+      "max_duration",
+      "max_tokens",
+      "model_inconclusive",
+      "no_final_answer",
+      "token_budget"
+    ],
+    "reason.skipped": [
+      "covered",
+      "disabled",
+      "flapping",
+      "incident_over",
+      "merged",
+      "no_model",
+      "severity_off",
+      "storm"
+    ],
+    "related.reasonCode": [
+      "not_accounted",
+      "not_assessed"
+    ],
+    "systemGaps": [
+      "draft_rejected",
+      "group_unaccounted",
+      "late_clues",
+      "outside_unaccounted",
+      "related_incomplete",
+      "tools_missing",
+      "version_trace"
+    ]
+  },
+  "telemetry": {
+    "errors": [
+      "bad_response",
+      "capabilities_auth_rejected",
+      "capabilities_pod_labels_unavailable",
+      "prometheus_not_configured",
+      "prometheus_url_invalid",
+      "query_invalid",
+      "query_rejected",
+      "query_timeout",
+      "response_too_large",
+      "source_unreachable",
+      "upstream_error"
+    ],
+    "services.reasons": [
+      "downstream_down",
+      "error_rate",
+      "metrics_stale",
+      "no_requests",
+      "slow_p99"
+    ],
+    "services.warnings": [
+      "ambiguous_callers",
+      "loki_failed",
+      "no_trace_metrics",
+      "trace_metrics_stale"
     ]
   }
 }

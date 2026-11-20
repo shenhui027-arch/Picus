@@ -1,6 +1,7 @@
 package restarts
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"picus/internal/edgeproto"
 	"picus/internal/incidents"
 )
 
@@ -36,7 +36,7 @@ func (m *Module) raiseOrSettle(ctx context.Context, tx pgx.Tx, r Record, fresh b
 	if r.UpAt == nil || r.IncidentKind != "single" || r.IncidentID == nil {
 		return nil
 	}
-	return m.incidents.ResolveSystem(ctx, tx, *r.IncidentID, "对象已恢复运行，事件自动恢复", !m.opts.Config.Single.Notify)
+	return m.incidents.ResolveSystem(ctx, tx, *r.IncidentID, TimelineRestartRecovered, nil, !m.opts.Config.Single.Notify)
 }
 
 // raise opens the incident record r calls for, inside tx, and links it to r. r is stored (ID set).
@@ -86,7 +86,7 @@ func (m *Module) raise(ctx context.Context, tx pgx.Tx, r Record) error {
 		}
 	}
 	if !loop && r.UpAt != nil {
-		if err := m.incidents.ResolveSystem(ctx, tx, inc.ID, "对象已恢复运行，事件自动恢复", in.Quiet); err != nil {
+		if err := m.incidents.ResolveSystem(ctx, tx, inc.ID, TimelineRestartRecovered, nil, in.Quiet); err != nil {
 			return err
 		}
 	}
@@ -99,7 +99,7 @@ func (m *Module) raise(ctx context.Context, tx pgx.Tx, r Record) error {
 // "… 崩溃循环（…）", "… 被放弃拉起（…）"); the description has one line each for 挂掉时间, 拉起时间
 // (未拉起 when nil), 中断时长, 原因 (reason, exit code, signal), 触发方式, 累计重启次数 (when known), 来源与精度,
 // and, for a loop, the count within the window. Labels: source=restarts, restart_form,
-// restart_object, host; Service the object's name. TimelineText is one line: down → up, reason.
+// restart_object, host; Service the object's name. The TimelineRestartRecorded entry shows down → up, reason.
 //
 // Words: reasons exit-code 非零退出, signal 被信号终止, core-dump 被信号终止并转储, oom-kill 内存不足被杀（OOM）,
 // watchdog 看门狗超时, timeout 启停超时, start-limit-hit 重启过于频繁被放弃, success 正常退出, stopped 被停止,
@@ -117,7 +117,7 @@ func incidentFor(r Record, loop bool, count int, window time.Duration, loc *time
 	if host != "" {
 		title += "（" + host + "）"
 	}
-	down, up, downtime := "未知", "未拉起", "未知"
+	down, up, downtime := "", "", "未知"
 	if r.DownAt != nil {
 		down = r.DownAt.In(loc).Format("2006-01-02 15:04:05")
 	}
@@ -127,24 +127,21 @@ func incidentFor(r Record, loop bool, count int, window time.Duration, loc *time
 			downtime = fmt.Sprintf("%.3f 秒", r.UpAt.Sub(*r.DownAt).Seconds())
 		}
 	}
-	reasons := map[string]string{edgeproto.ReasonExitCode: "非零退出", edgeproto.ReasonSignal: "被信号终止",
-		edgeproto.ReasonCoreDump: "被信号终止并转储", edgeproto.ReasonOOMKill: "内存不足被杀（OOM）",
-		edgeproto.ReasonWatchdog: "看门狗超时", edgeproto.ReasonTimeout: "启停超时", edgeproto.ReasonStartLimit: "重启过于频繁被放弃",
-		edgeproto.ReasonSuccess: "正常退出", edgeproto.ReasonStopped: "被停止", edgeproto.ReasonUnknown: "未知"}
-	reason := reasons[r.Reason]
-	if reason == "" {
-		reason = "未知"
-	}
+	params := map[string]any{"down": down, "up": up, "cause": r.Reason}
+	reason := cmp.Or(reasons[r.Reason], "未知")
 	if r.ExitCode != nil {
+		params["exit_code"] = *r.ExitCode
 		reason += fmt.Sprintf("，退出码 %d", *r.ExitCode)
 	}
 	if r.Signal != "" {
+		params["signal"] = r.Signal
 		reason += "，信号 " + r.Signal
 	}
 	trigger := map[string]string{"auto": "自动拉起", "manual": "人为", "unknown": "未知"}[r.Trigger]
 	source := map[string]string{"passive": "被动观察", "hook": "钩子", "backfill": "补记", SourceKube: "Kubernetes"}[r.Source]
 	precision := map[string]string{"exact": "精确", "down_upper_bound": "挂掉时间为上界", "count_only": "仅见重启次数变化"}[r.Precision]
-	lines := []string{"挂掉时间：" + down, "拉起时间：" + up, "中断时长：" + downtime, "原因：" + reason, "触发方式：" + trigger}
+	lines := []string{"挂掉时间：" + cmp.Or(down, "未知"), "拉起时间：" + cmp.Or(up, "未拉起"),
+		"中断时长：" + downtime, "原因：" + reason, "触发方式：" + trigger}
 	if r.Restarts != nil {
 		lines = append(lines, fmt.Sprintf("累计重启次数：%d", *r.Restarts))
 	}
@@ -154,5 +151,5 @@ func incidentFor(r Record, loop bool, count int, window time.Duration, loc *time
 	}
 	return incidents.NewIncident{Title: title, Description: strings.Join(lines, "\n"), Service: r.Name,
 		Labels:       map[string]string{"source": "restarts", "restart_form": r.Form, "restart_object": r.ObjectKey, "host": host},
-		TimelineText: down + " → " + up + "，" + reason}
+		TimelineCode: TimelineRestartRecorded, TimelineParams: params}
 }

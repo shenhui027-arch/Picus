@@ -204,7 +204,9 @@ export interface ObjectCaps {
   status: 'available' | 'absent' | 'failed';
   schema?: string;
   series: SeriesCaps[];
-  reason?: string;
+  /** Why it could not be told, as a telemetry error code ("telemetry.query_timeout") with its values. */
+  reason_code?: string;
+  reason_params?: Record<string, unknown> | null;
 }
 
 export interface HostBinding {

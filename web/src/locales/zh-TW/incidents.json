@@ -94,7 +94,33 @@
         "group_removed": "把事件移出故障組 #{{group}}",
         "group_moved": "把事件併入故障組 #{{group}}",
         "group_primary": "把事件指定為故障組 #{{group}} 的主事件",
-        "group_attached": "調查報告 #{{report}} 判斷它與故障組 #{{group}} 相關，已併入（可移出）"
+        "group_attached": "調查報告 #{{report}} 判斷它與故障組 #{{group}} 相關，已併入（可移出）",
+        "host_security_found": "主機安全：{{rule}}，{{count}} 條隱患：{{item}}",
+        "host_security_device_removed": "裝置已移除，主機安全事件自動恢復",
+        "host_security_resolved": "主機安全隱患已修復、確認或忽略，事件自動恢復",
+        "restart_recorded": "{{down}} → {{up}}，{{cause}}",
+        "restart_recovered": "物件已恢復執行，事件自動恢復",
+        "restart_deleted": "物件已被刪除，事件自動恢復",
+        "restart_stable": "物件已連續穩定執行 {{duration}}，事件自動恢復",
+        "inspection_result": "巡檢任務「{{task}}」：{{device}} {{check}} {{status}}"
+      },
+      "restart": {
+        "cause": {
+          "exit-code": "非零退出",
+          "signal": "被訊號終止",
+          "core-dump": "被訊號終止並轉儲",
+          "oom-kill": "記憶體不足被殺（OOM）",
+          "watchdog": "看門狗超時",
+          "timeout": "啟停超時",
+          "start-limit-hit": "重啟過於頻繁被放棄",
+          "success": "正常退出",
+          "stopped": "被停止",
+          "unknown": "未知"
+        },
+        "exitCode": "，退出碼 {{code}}",
+        "signal": "，訊號 {{signal}}",
+        "unknownTime": "未知",
+        "notUp": "未拉起"
       }
     },
     "labels": {

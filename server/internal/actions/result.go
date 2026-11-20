@@ -13,7 +13,7 @@ import (
 // What became of a request, as the model and the conversation it came from are told: the status and
 // its reason in words, the exit code, and the end of the output (where a command says how it ended).
 
-// Outcome is the end of a request as a tool and a report show it. Output is the tail of what the run
+// Outcome is the end of a request as a model tool shows it. Output is the tail of what the run
 // printed, clipped; the platform still keeps the whole output on the request.
 type Outcome struct {
 	ID         int64  `json:"id"`
@@ -27,6 +27,24 @@ type Outcome struct {
 	OutputCut  bool   `json:"output_cut,omitempty"`
 	// ErrorText is what the Edge or the external service said of a failure, apart from the output so a
 	// long output does not push it out.
+	ErrorText  string     `json:"error_text,omitempty"`
+	DecidedBy  string     `json:"decided_by,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	IncidentID *int64     `json:"incident_id,omitempty"`
+}
+
+// Result is the end of a request as the console shows it.
+type Result struct {
+	ID         int64      `json:"id"`
+	Action     string     `json:"action"`
+	Device     string     `json:"device,omitempty"`
+	Status     string     `json:"status"`
+	ErrorCode  string     `json:"error_code,omitempty"`
+	ExitCode   *int       `json:"exit_code,omitempty"`
+	Output     string     `json:"output,omitempty"`
+	OutputCut  bool       `json:"output_cut,omitempty"`
 	ErrorText  string     `json:"error_text,omitempty"`
 	DecidedBy  string     `json:"decided_by,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
@@ -77,7 +95,7 @@ func StatusText(r Request) string {
 	return text
 }
 
-// OutcomeOf is r as a tool or report shows it, with at most maxOutput bytes of the end of its output
+// OutcomeOf is r as a model tool shows it, with at most maxOutput bytes of the end of its output
 // (error text first).
 func OutcomeOf(r Request, maxOutput int) Outcome {
 	o := Outcome{ID: r.ID, Action: r.Action, Device: r.DeviceName, Status: r.Status, StatusText: StatusText(r), ErrorCode: r.ErrorCode,
@@ -90,6 +108,17 @@ func OutcomeOf(r Request, maxOutput int) Outcome {
 	o.OutputCut = o.OutputCut || r.OutputTruncated
 	o.ErrorText, _ = tail(strings.TrimSpace(r.ErrorText), maxErrorText)
 	return o
+}
+
+// ResultOf is r as a console report shows it, with its original action name.
+func ResultOf(r Request, maxOutput int) Result {
+	o := OutcomeOf(r, maxOutput)
+	return Result{
+		ID: o.ID, Action: r.Action, Device: o.Device, Status: o.Status, ErrorCode: o.ErrorCode,
+		ExitCode: o.ExitCode, Output: o.Output, OutputCut: o.OutputCut, ErrorText: o.ErrorText,
+		DecidedBy: o.DecidedBy, CreatedAt: o.CreatedAt, StartedAt: o.StartedAt, FinishedAt: o.FinishedAt,
+		IncidentID: o.IncidentID,
+	}
 }
 
 // tail is the last limit bytes of s, not splitting a character, and whether anything was cut.

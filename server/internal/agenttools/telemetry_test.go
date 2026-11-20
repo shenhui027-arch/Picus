@@ -261,18 +261,18 @@ func TestGetTraceKeepsFailedAndSlowestSpansWhenThereAreMany(t *testing.T) {
 }
 
 const servicesBody = `{"items":[
- {"name":"checkout","namespace":"shop","environment":"prod","source":"traces","status":"down","reason":"错误率 12.0%","rps":42.5,"error_rate":0.12,"p99_seconds":2.5,"instances":3,"trend":[[1,2]],"dependencies":[{"name":"payments","status":"down"},{"name":"redis","status":"ok"}]},
- {"name":"payments","source":"traces","status":"down","reason":"错误率 30.0%","rps":10,"error_rate":0.3,"p99_seconds":null,"instances":2,"trend":[],"dependencies":[]},
- {"name":"search","source":"traces","status":"idle","reason":"最近 5 分钟没有请求","rps":0,"error_rate":null,"p99_seconds":null,"instances":null,"trend":[],"dependencies":[]}
+ {"name":"checkout","namespace":"shop","environment":"prod","source":"traces","status":"down","reason_code":"error_rate","reason_params":{"percent":"12.0"},"rps":42.5,"error_rate":0.12,"p99_seconds":2.5,"instances":3,"trend":[[1,2]],"dependencies":[{"name":"payments","status":"down"},{"name":"redis","status":"ok"}]},
+ {"name":"payments","source":"traces","status":"down","reason_code":"error_rate","reason_params":{"percent":"30.0"},"rps":10,"error_rate":0.3,"p99_seconds":null,"instances":2,"trend":[],"dependencies":[]},
+ {"name":"search","source":"traces","status":"idle","reason_code":"no_requests","reason_params":{"minutes":5},"rps":0,"error_rate":null,"p99_seconds":null,"instances":null,"trend":[],"dependencies":[]}
  ],"total":3,
  "components":[
- {"name":"db-exporter","environment":"","evidence":["scrape"],"liveness":"down","reason":"只有存活检查：抓取失败","runtime":"","host_system":false,
+ {"name":"db-exporter","environment":"","evidence":["scrape"],"liveness":"down","reason_code":"liveness_down","runtime":"","host_system":false,
   "checks":[{"kind":"port","state":"unknown","instance":"node-1:9500","reason":"edge_stale"},{"kind":"scrape","state":"fail","instance":"node-1:9500"}],
   "places":[{"name":"node-1","device_id":3}],"middleware":[{"id":7,"name":"db@node-1:5500"}]},
- {"name":"batch","environment":"","evidence":["logs"],"liveness":"unknown","reason":"只有日志，未接入调用链","runtime":"container","host_system":false,"checks":[],"places":[],"middleware":[]},
- {"name":"timerd","environment":"","evidence":["logs"],"liveness":"unknown","reason":"只有日志，未接入调用链","runtime":"host","host_system":true,"checks":[],"places":[{"name":"node-1"}],"middleware":[]},
- {"name":"node","environment":"","evidence":["scrape"],"liveness":"up","reason":"只有存活检查：存活","runtime":"","host_system":false,"checks":[],"places":[],"middleware":[]}
- ],"window_seconds":300,"warnings":["还没有调用链指标"]}`
+ {"name":"batch","environment":"","evidence":["logs"],"liveness":"unknown","reason_code":"logs_only","runtime":"container","host_system":false,"checks":[],"places":[],"middleware":[]},
+ {"name":"timerd","environment":"","evidence":["logs"],"liveness":"unknown","reason_code":"logs_only","runtime":"host","host_system":true,"checks":[],"places":[{"name":"node-1"}],"middleware":[]},
+ {"name":"node","environment":"","evidence":["scrape"],"liveness":"up","reason_code":"liveness_up","runtime":"","host_system":false,"checks":[],"places":[],"middleware":[]}
+ ],"window_seconds":300,"warnings":[{"code":"no_trace_metrics"}]}`
 
 func TestServiceOverviewListsAllWithStatusCounts(t *testing.T) {
 	f := newFake(map[string]reply{servicesAPI: ok(servicesBody)})

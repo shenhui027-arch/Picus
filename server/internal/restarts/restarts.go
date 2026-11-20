@@ -21,7 +21,6 @@ package restarts
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -60,7 +59,7 @@ type Topology interface {
 // Incidents is what the module needs from package incidents.
 type Incidents interface {
 	Open(ctx context.Context, tx pgx.Tx, in incidents.NewIncident) (incidents.Incident, error)
-	ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, text string, quiet bool) error
+	ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, code string, params map[string]any, quiet bool) error
 	Incident(ctx context.Context, id int64) (incidents.Incident, error)
 	IncidentIn(ctx context.Context, tx pgx.Tx, id int64) (incidents.Incident, error)
 }
@@ -315,15 +314,10 @@ func (m *Module) settleStable(ctx context.Context) {
 			m.log.Debug("重启事件未恢复：观察记录未追平窗口", "object", objectKey, "through", through, "window_end", start.Add(window))
 			continue
 		}
-		minutes := int(now.Sub(start) / time.Minute)
-		duration := fmt.Sprintf("%d 分", minutes)
-		if minutes >= 60 {
-			duration = fmt.Sprintf("%d 小时 %d 分", minutes/60, minutes%60)
-		}
-		text := "对象已连续稳定运行 " + duration + "，事件自动恢复"
+		params := map[string]any{"minutes": int(now.Sub(start) / time.Minute)}
 		err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 			for _, item := range loops {
-				if err := m.incidents.ResolveSystem(ctx, tx, item.IncidentID, text, !m.opts.Config.Loop.Notify); err != nil {
+				if err := m.incidents.ResolveSystem(ctx, tx, item.IncidentID, TimelineRestartStable, params, !m.opts.Config.Loop.Notify); err != nil {
 					return err
 				}
 			}

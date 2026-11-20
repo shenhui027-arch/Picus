@@ -33,7 +33,7 @@ type Devices interface {
 // Incidents is what the module needs from package incidents.
 type Incidents interface {
 	Open(ctx context.Context, tx pgx.Tx, in incidents.NewIncident) (incidents.Incident, error)
-	ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, text string, quiet bool) error
+	ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, code string, params map[string]any, quiet bool) error
 }
 
 // Topology is what the module needs from package topology.
@@ -197,7 +197,7 @@ func (m *Module) tick(ctx context.Context) error {
 			return err
 		}
 		for _, id := range orphans {
-			if err := m.incs.ResolveSystem(ctx, tx, id, "设备已移除，主机安全事件自动恢复", !m.opts.Config.Notify); err != nil {
+			if err := m.incs.ResolveSystem(ctx, tx, id, TimelineHostSecurityDeviceRemoved, nil, !m.opts.Config.Notify); err != nil {
 				return err
 			}
 		}

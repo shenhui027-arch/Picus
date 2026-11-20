@@ -213,7 +213,36 @@ func decode[T any](t *testing.T, raw []byte) T {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatalf("not JSON: %v: %s", err, raw)
 	}
+	// The API words no reason; the tests read the server's own wording as it is stored.
+	switch v := any(&v).(type) {
+	case *Report:
+		withStoredReason(t, raw, v)
+	case *incidentView:
+		if v.Report != nil {
+			withStoredReason(t, nil, v.Report)
+		}
+	}
 	return v
+}
+
+// withStoredReason sets r.Reason to what the report row holds, after checking that raw, the
+// report as the API sent it, has no reason in words.
+func withStoredReason(t *testing.T, raw []byte, r *Report) {
+	t.Helper()
+	if r.ID == 0 {
+		return
+	}
+	if raw != nil {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) == nil {
+			if _, ok := fields["reason"]; ok {
+				t.Fatalf("the API sent a reason in words: %s", raw)
+			}
+		}
+	}
+	if err := testPool.QueryRow(context.Background(), `SELECT reason FROM investigation_reports WHERE id = $1`, r.ID).Scan(&r.Reason); err != nil {
+		t.Fatalf("read reason of report %d: %v", r.ID, err)
+	}
 }
 
 // fire opens a new incident through the Alertmanager webhook and returns its id.
@@ -385,8 +414,8 @@ func TestInvestigationPersistsTraceResumeFromACutResult(t *testing.T) {
 	if report.Status != StatusInconclusive || len(report.TraceResume) != 1 || report.TraceResume[0] != (TraceResume{Repo: "pool", Direction: "back", Cursor: cursor, Looked: 5, Planned: 12}) {
 		t.Fatalf("report = %+v", report)
 	}
-	if len(report.Gaps) != 1 || strings.Contains(report.Gaps[0], cursor) || strings.Contains(report.Gaps[0], "cursor") {
-		t.Fatalf("gaps = %q", report.Gaps)
+	if gaps := gapLines(report.Gaps, report.SystemGaps); len(gaps) != 1 || strings.Contains(gaps[0], cursor) || strings.Contains(gaps[0], "cursor") {
+		t.Fatalf("gaps = %q", gaps)
 	}
 	stored, err := getReport(t.Context(), testPool, report.ID)
 	if err != nil || len(stored.TraceResume) != 1 || stored.TraceResume[0] != report.TraceResume[0] {
@@ -490,8 +519,8 @@ func TestDegradedRunsShowNoRootCause(t *testing.T) {
 			if r.Status != c.status || !slices.Equal(refs(r.Evidence), c.evidence) || !strings.Contains(r.Reason, c.reason) {
 				t.Fatalf("report = %+v", r)
 			}
-			if c.gap != "" && !slices.ContainsFunc(r.Gaps, func(g string) bool { return strings.HasPrefix(g, c.gap) }) {
-				t.Fatalf("gaps = %q", r.Gaps)
+			if c.gap != "" && !slices.ContainsFunc(gapLines(r.Gaps, r.SystemGaps), func(g string) bool { return strings.HasPrefix(g, c.gap) }) {
+				t.Fatalf("gaps = %q %+v", r.Gaps, r.SystemGaps)
 			}
 			if (r.RootCause != "") != (c.status == StatusAwaitingReview) {
 				t.Fatalf("root cause %q on a %s report", r.RootCause, r.Status)
@@ -1063,7 +1092,8 @@ func TestLongFieldsAreCutAndMarkedAsStored(t *testing.T) {
 }
 
 // A run that failed on the model leaves its code and params on the report, through the API, so the
-// console words the reason in the reader's language; a report from before keeps only its text.
+// console words the reason in the reader's language; the sentence stays on the server, also for a
+// report from before.
 func TestModelFailureReasonKeepsItsParams(t *testing.T) {
 	setup(t, llmtest.NewScripted(call("query_promql", nil), llmtest.Fail(&llm.Error{Status: 429, Detail: "slow down", RetryAfter: 2 * time.Minute})))
 	r := settled(t, fire(t, "critical"))
@@ -1083,7 +1113,8 @@ func TestModelFailureReasonKeepsItsParams(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, body = api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d", id), nil)
-	if old := decode[map[string]any](t, body); status != http.StatusOK || old["reason_code"] != "run_failed" || old["reason"] != "模型没有给出回答（已重试 4 次）" ||
+	// The console words its code; the stored sentence stays on the server.
+	if old := decode[map[string]any](t, body); status != http.StatusOK || old["reason_code"] != "run_failed" || old["reason"] != nil ||
 		fmt.Sprint(old["reason_params"]) != "map[]" {
 		t.Fatalf("older report: %d %s", status, body)
 	}

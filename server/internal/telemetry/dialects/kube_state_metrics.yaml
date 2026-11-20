@@ -14,7 +14,7 @@ borrow:
   - from: cadvisor
     series: [container_cpu_usage_seconds_total, container_cpu_cfs_throttled_periods_total, container_cpu_cfs_periods_total, container_memory_working_set_bytes]
     require_label: pod
-    unknown: {code: 'telemetry.capabilities_pod_labels_unavailable', message: '标签查询失败，无法判断是否有 Pod 维度'}
+    unknown: telemetry.capabilities_pod_labels_unavailable
 available_when: {any: [kube_pod_info, kube_pod_status_phase, kube_pod_container_status_restarts_total, kube_pod_container_status_last_terminated_reason, kube_pod_container_resource_requests, kube_pod_container_resource_limits]}
 labels:
   namespace: {candidates: [namespace]}

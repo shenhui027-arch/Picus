@@ -1277,7 +1277,7 @@ func TestSystemResolvedIncidentLeavesLaterWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.service.ResolveSystem(ctx, tx, old.ID, "对象已被删除", true); err != nil {
+	if err := e.service.ResolveSystem(ctx, tx, old.ID, "removed_by_test", nil, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {

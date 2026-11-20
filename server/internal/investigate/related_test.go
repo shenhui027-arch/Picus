@@ -342,10 +342,10 @@ func TestReportRejectedForItsJudgmentsKeepsItsConclusion(t *testing.T) {
 	a := alert(t, "HostDown", now, false, "host", unique("node"), "severity", "critical")
 	report := settled(t, a)
 	if report.Status != StatusAwaitingReview || report.RootCause != "api 内存耗尽被 OOMKilled" ||
-		!slices.ContainsFunc(report.Gaps, func(g string) bool { return strings.Contains(g, "关联告警评估未完成") }) {
+		!slices.ContainsFunc(report.SystemGaps, func(g Gap) bool { return g.Code == "related_incomplete" }) {
 		t.Fatalf("report = %+v", report)
 	}
-	if j := judgmentsOf(t, report.ID)[x]; j.Relation != RelationUnknown || j.Reason != "本次调查未完成此项关系评估" {
+	if j := judgmentsOf(t, report.ID)[x]; j.Relation != RelationUnknown || j.Reason != "" || j.ReasonCode != "not_assessed" {
 		t.Fatalf("judgment of #%d: %+v", x, j)
 	}
 }

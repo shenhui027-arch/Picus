@@ -2,6 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { useEffect, useMemo, useState } from 'react';
 import i18n from '../../i18n';
 import { api } from '../../lib/api';
+import type { Coded } from '../../lib/coded';
 import type { StepThinking } from '../assistant/api';
 import type { Retry, Step } from '../assistant/types';
 
@@ -34,8 +35,6 @@ export interface ActionResult {
   action: string;
   device?: string;
   status: string;
-  /** The server's wording, in Chinese; shown when the status is not one this console words. */
-  status_text: string;
   error_code?: string;
   exit_code?: number;
   /** The end of the output. */
@@ -55,10 +54,8 @@ export interface Report {
   requested_by: string;
   status: ReportStatus;
   reason_code: string;
-  /** The values the reason is worded with: set when the run failed on the model (status, detail, retries, retry_after_s, retry_cap_s). Absent on older reports. */
+  /** The values the reason is worded with: those of a model failure (status, detail, retries, retry_after_s, retry_cap_s), and `variant`, the wording a code has in this case (its i18n context). Absent on older reports. */
   reason_params?: Record<string, string | number> | null;
-  /** The server's own wording, in Chinese; shown when the code is not one this console words. */
-  reason: string;
   /** How often the investigation was queued again after the model was briefly unavailable or the server stopped under it. */
   model_retries?: number;
   /** When the latest such retry may start; with status `queued` and reason_code `retry_scheduled` it is waiting for it. */
@@ -82,7 +79,10 @@ export interface Report {
   window_start: string | null;
   window_end: string | null;
   evidence: Evidence[] | null;
+  /** What the model could not establish, in its words. */
   gaps: string[] | null;
+  /** What the platform adds to them (tools missing, members not accounted for, ...), as codes. Absent on older reports, whose gaps hold such lines in words. */
+  system_gaps?: Coded[] | null;
   trace_resume: { repo: string; direction: 'back' | 'forward'; cursor: string; expires_at?: string; looked: number; planned: number }[];
   actions: SuggestedAction[] | null;
   /** Tool calls and run time of every attempt, earlier ones included. */
@@ -368,7 +368,9 @@ export interface Judgment {
   group_id: number;
   in_group: boolean;
   relation: Relation;
+  /** The model's reasons; empty when the platform recorded the judgment for it, with reason_code saying why. */
   reason: string;
+  reason_code?: '' | 'not_accounted' | 'not_assessed';
   refs: string[];
   /** attached: put into the group; suggest_remove / suggest_attach: waiting for a person. */
   effect: '' | 'attached' | 'suggest_remove' | 'suggest_attach';

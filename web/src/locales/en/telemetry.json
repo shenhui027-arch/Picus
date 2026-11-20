@@ -164,6 +164,7 @@
     "warnings": {
       "no_trace_metrics": "No trace metrics yet: Tempo's metrics-generator isn't writing traces_spanmetrics_* series to Prometheus, or no service has sent traces.",
       "trace_metrics_stale": "Trace metrics haven't updated for {{minutes}} min (Tempo's metrics-generator may have stopped, its remote write to Prometheus may be broken, or no service has sent traces for a while). Request rate, error rate and latency are unknown for now.",
+      "trace_metrics_stale_over": "Trace metrics haven't updated for more than {{minutes}} min (Tempo's metrics-generator may have stopped, its remote write to Prometheus may be broken, or no service has sent traces for a while). Request rate, error rate and latency are unknown for now.",
       "ambiguous_callers": "Some services share a name and the service-graph metrics carry no namespace or environment labels, so their callers can't be told apart and those calls are left out of the dependencies. Set dimensions and enable_client_server_prefix under service_graphs in Tempo.",
       "loki_failed": "The Loki query failed, so log-only components aren't listed: {{error}}"
     }
@@ -335,6 +336,8 @@
     "query_invalid": "Invalid query: {{detail}}",
     "query_rejected": "{{source}} rejected the query: {{detail}}",
     "upstream_error": "{{source}} returned {{upstream_status}}: {{detail}}",
-    "bad_response": "{{source}} returned something that couldn't be parsed: {{detail}}"
+    "bad_response": "{{source}} returned something that couldn't be parsed: {{detail}}",
+    "capabilities_auth_rejected": "Prometheus or Grafana rejected the credentials",
+    "capabilities_pod_labels_unavailable": "The label query failed, so it cannot tell whether there is a Pod dimension"
   }
 }

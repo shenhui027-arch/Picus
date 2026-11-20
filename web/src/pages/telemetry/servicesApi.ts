@@ -1,4 +1,5 @@
 import { api } from '../../lib/api';
+import type { Coded } from '../../lib/coded';
 import { queryString, type TimeRange } from './common';
 
 /** `unknown` = this service's trace metrics stopped updating or its request rate is missing. */
@@ -19,8 +20,7 @@ export interface ServiceSummary {
   /** `deployment.environment`; "demo" marks data from the bundled demo load. */
   environment: string;
   status: ServiceStatus;
-  /** Why the status is what it is, as a code with its values; absent when ok. `reason` is the server's own sentence, the fallback. */
-  reason: string;
+  /** Why the status is what it is, as a code with its values; absent when ok. */
   reason_code?: string;
   reason_params?: Record<string, unknown>;
   /** Null when data is missing; a fresh idle service has rps = 0. */
@@ -86,9 +86,8 @@ export interface ServicesResult {
   component_counts: ComponentCounts;
   /** Length of the window rps, error rate and p99 are computed over. */
   window_seconds: number;
-  /** What the page should warn about, as codes with their values; `warnings` holds the server's own sentences, in the same order. */
-  warnings: string[];
-  warning_details: { code: string; params?: Record<string, unknown> }[];
+  /** What the page should warn about, as codes with their values. */
+  warnings: Coded[];
 }
 
 export function fetchServices(range: TimeRange) {

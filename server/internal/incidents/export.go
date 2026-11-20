@@ -31,15 +31,16 @@ func (s *Service) IncidentIn(ctx context.Context, tx pgx.Tx, id int64) (Incident
 type NewIncident struct {
 	GroupKey, Title, Description, Severity, Service string
 	Labels                                          map[string]string
-	TimelineText                                    string
+	TimelineCode                                    string
+	TimelineParams                                  map[string]any
 	// Quiet keeps the creation off the notification channels (Change.Quiet); the incident is
 	// otherwise like any other.
 	Quiet bool
 }
 
 // Open creates the incident and its alert cycle inside tx and runs the change hooks. When an incident with
-// the same group key is still open, that one is returned instead. Either way the timeline gets TimelineText
-// if the caller supplied it, or a TimelineCreated entry otherwise.
+// the same group key is still open, that one is returned instead. Either way the timeline gets the
+// caller's code and parameters, or a TimelineCreated entry if no code was supplied.
 func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident, error) {
 	// The caller already holds a connection: leave topology relations unknown.
 	f := fuser{cfg: s.fusion}
@@ -47,16 +48,16 @@ func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, in.GroupKey); err != nil {
 		return Incident{}, fmt.Errorf("lock group key: %w", err)
 	}
-	var code string
-	if in.TimelineText == "" {
-		code = TimelineCreated
+	code, params := in.TimelineCode, in.TimelineParams
+	if code == "" {
+		code, params = TimelineCreated, nil
 	}
 	inc, found, err := lockOpenIncident(ctx, tx, in.GroupKey)
 	if err != nil {
 		return Incident{}, err
 	}
 	if found {
-		if err := addTimeline(ctx, tx, inc.ID, "system", "", code, nil, in.TimelineText); err != nil {
+		if err := addTimeline(ctx, tx, inc.ID, "system", "", code, params, ""); err != nil {
 			return Incident{}, err
 		}
 		return inc, nil
@@ -68,7 +69,7 @@ func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident
 	if err != nil {
 		return Incident{}, err
 	}
-	if err := addTimeline(ctx, tx, id, "system", "", code, nil, in.TimelineText); err != nil {
+	if err := addTimeline(ctx, tx, id, "system", "", code, params, ""); err != nil {
 		return Incident{}, err
 	}
 	if err := s.fuse(ctx, tx, f, id, false); err != nil {
@@ -86,9 +87,9 @@ func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident
 }
 
 // ResolveSystem marks a firing or acknowledged incident resolved inside tx on the system's behalf,
-// with text on the timeline (kind "system"), and runs the change hooks (ChangeResolved, Quiet as
-// given). An incident already resolved or closed is left as it is.
-func (s *Service) ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, text string, quiet bool) error {
+// adds a timeline entry with the given code and parameters (kind "system"), and runs the change
+// hooks (ChangeResolved, Quiet as given). An incident already resolved or closed is left as it is.
+func (s *Service) ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, code string, params map[string]any, quiet bool) error {
 	inc, err := lockIncident(ctx, tx, id)
 	if err != nil {
 		return err
@@ -106,7 +107,7 @@ func (s *Service) ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, text s
 	if err := s.startCycleResolution(ctx, tx, id, quiet); err != nil {
 		return err
 	}
-	if err := addTimeline(ctx, tx, id, "system", "", "", nil, text); err != nil {
+	if err := addTimeline(ctx, tx, id, "system", "", code, params, ""); err != nil {
 		return err
 	}
 	inc, err = getIncident(ctx, tx, id)

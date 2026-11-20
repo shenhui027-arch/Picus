@@ -18,7 +18,7 @@ func TestOpenCreatesOnceAndMergesIntoOpenIncident(t *testing.T) {
 		err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) (err error) {
 			inc, err = e.service.Open(ctx, tx, NewIncident{
 				GroupKey: "inspection:1:3:disk", Title: "巡检发现：web-01 磁盘异常", Description: "/ 93.0%", Severity: "P2",
-				Labels: map[string]string{"source": "inspection"}, TimelineText: text,
+				Labels: map[string]string{"source": "inspection"}, TimelineCode: "opened_by_test", TimelineParams: map[string]any{"n": text},
 			})
 			return err
 		})
@@ -47,7 +47,7 @@ func TestOpenCreatesOnceAndMergesIntoOpenIncident(t *testing.T) {
 		t.Fatalf("merging into an open incident ran the hooks again: %d changes", got)
 	}
 	timeline := e.timeline(first.ID)
-	if len(timeline) != 2 || timeline[0].Text != "第二次" || timeline[1].Text != "第一次" || timeline[0].Kind != "system" {
+	if len(timeline) != 2 || timeline[0].Code != "opened_by_test" || timeline[0].Params["n"] != "第二次" || timeline[1].Params["n"] != "第一次" || timeline[0].Kind != "system" {
 		t.Fatalf("timeline = %+v", timeline)
 	}
 

@@ -51,6 +51,8 @@ func (dir *dialectCatalog) validate(doc dialectDocument, testPrefixes map[string
 		_, ok := dir.byName[b.From]
 		check(ok, path+".from", "未知被借口径："+b.From)
 		check(labelName.MatchString(b.RequireLabel), path+".require_label", "借用所需标签无效")
+		code, ok := strings.CutPrefix(b.Unknown, "telemetry.")
+		check(ok && code != "", path+".unknown", "原因代码必填，须以 telemetry. 开头")
 		for j, name := range b.Series {
 			ownedRef(name, b.From, fmt.Sprintf("%s.series[%d]", path, j))
 		}
