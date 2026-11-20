@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,9 @@ func TestEmptyFileGivesDefaults(t *testing.T) {
 	}
 	if got := cfg.Database.URL(); got != "postgres://picus:@postgres:5432/picus?sslmode=disable" {
 		t.Fatalf("database url = %s", got)
+	}
+	if !slices.Equal(cfg.Fusion.HostRules, []string{"Host*", "Node*"}) {
+		t.Fatalf("fusion host rules = %v", cfg.Fusion.HostRules)
 	}
 	// The bundled stack is the default, so the sources point at it and custom alert rules are on.
 	if cfg.Component("Prometheus").URL != "http://prometheus:9090" || cfg.RulesDir != "/rules" {
@@ -93,6 +97,8 @@ func TestBadValuesNameTheirPath(t *testing.T) {
 		{"deploy:\n  project: Picus\n", "deploy.project"},
 		{"knowledge:\n  embedding:\n    batch: 500\n", "knowledge.embedding.batch 应在 1–128 之间"},
 		{"datasources:\n  loki:\n    url: loki:3100\n", "datasources.loki.url"},
+		{"fusion:\n  host_rules: ['Host[']\n", `fusion.host_rules 里的 "Host[" 不是合法的通配模式`},
+		{"fusion:\n  host_rules: ['']\n", `fusion.host_rules 里的 "" 不是合法的通配模式`},
 		{"server: [a, b]\n", "server 应为一组键值"},
 	} {
 		if _, err := Parse([]byte(tc.yaml)); err == nil || !strings.Contains(err.Error(), tc.want) {

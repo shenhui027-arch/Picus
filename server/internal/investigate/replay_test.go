@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,17 +31,19 @@ type replayFixture struct {
 		Alerts []replayAlert `json:"alerts"`
 	} `json:"pushes"`
 	// Topology are the relations fusion relied on in the field, between the objects the alerts name;
-	// kind "entry" marks From as an entry service (one users call directly).
+	// Kind "entry" marks an entry service, "host" a host, and "component" a middleware instance on a host.
 	Topology []struct {
-		Kind   string `json:"kind"`
-		From   string `json:"from"`
-		To     string `json:"to"`
-		Toward int    `json:"toward"`
+		Kind    string `json:"kind"`
+		From    string `json:"from"`
+		To      string `json:"to"`
+		Toward  int    `json:"toward"`
+		Subtype string `json:"subtype"`
 	} `json:"topology"`
 	Expect struct {
 		Groups []struct {
 			Members []string `json:"members"`
 			Primary string   `json:"primary"`
+			Impact  *string  `json:"impact"` // empty requires SQL NULL; otherwise a member alias
 		} `json:"groups"`
 		Auto    int      `json:"auto"`
 		Skipped []string `json:"skipped"`
@@ -62,7 +65,7 @@ type replayAlert struct {
 }
 
 // replayed are the drills the platform is checked against; a fix adds the drill it makes pass.
-var replayed = []string{"h01", "h02", "h03", "h04", "h05", "f04", "f05", "f06", "f07"}
+var replayed = []string{"h01", "h02", "h03", "h04", "h05", "f04", "f05", "f06", "f06-host", "f07"}
 
 // Each field drill replayed against the platform: its incidents end up in the expected fault groups
 // with the expected primary, the fault is investigated automatically as often as expected, and what
@@ -87,13 +90,23 @@ func TestDrillReplay(t *testing.T) {
 
 func replay(t *testing.T, name string, f replayFixture) {
 	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("replay") }))
-	topo := replayTopology{links: map[[2]string]incidents.Link{}, entries: map[string]bool{}}
+	topo := replayTopology{
+		links:      map[[2]string]incidents.Link{},
+		entries:    map[string]bool{},
+		kinds:      map[string]string{},
+		components: map[[2]string]string{},
+	}
 	for _, l := range f.Topology {
-		if l.Kind == "entry" {
+		switch l.Kind {
+		case "entry":
 			topo.entries[l.From] = true
-			continue
+		case "host":
+			topo.kinds[l.From] = incidents.ObjectHost
+		case "component":
+			topo.components[[2]string{l.From, l.To}] = l.Subtype
+		default:
+			topo.links[[2]string{l.From, l.To}] = incidents.Link{Kind: l.Kind, Hops: 1, Toward: l.Toward, Path: []string{l.From, l.To}}
 		}
-		topo.links[[2]string{l.From, l.To}] = incidents.Link{Kind: l.Kind, Hops: 1, Toward: l.Toward, Path: []string{l.From, l.To}}
 	}
 	testIncidents.UseTopology(topo)
 	t.Cleanup(func() { testIncidents.UseTopology(nil) })
@@ -223,6 +236,26 @@ func replay(t *testing.T, name string, f replayFixture) {
 				t.Errorf("%s is in the group of %s", alias, g.Primary)
 			}
 		}
+		if g.Impact != nil {
+			var raw []byte
+			if err := testPool.QueryRow(ctx, `SELECT impact FROM fault_groups WHERE id = $1`, want).Scan(&raw); err != nil {
+				t.Fatalf("impact of the group of %s: %v", g.Primary, err)
+			}
+			if *g.Impact == "" {
+				if raw != nil {
+					t.Errorf("impact of the group of %s is %s, want NULL", g.Primary, raw)
+				}
+				continue
+			}
+			id, ok := incidentOf[*g.Impact]
+			if !ok || !expected[id] {
+				t.Fatalf("impact alias %s is not a member of the group of %s", *g.Impact, g.Primary)
+			}
+			var impact incidents.Impact
+			if err := json.Unmarshal(raw, &impact); err != nil || impact.Member != id {
+				t.Errorf("impact of the group of %s is %s, want member %s (#%d)", g.Primary, raw, *g.Impact, id)
+			}
+		}
 	}
 	var auto int
 	var skipped []string
@@ -322,8 +355,10 @@ func waitForInvestigations(t *testing.T) {
 // replayTopology knows the objects of a drill by name and the relations between them, listed one way
 // and read both ways, and which of them are entry services; an instance is located at its host.
 type replayTopology struct {
-	links   map[[2]string]incidents.Link
-	entries map[string]bool
+	links      map[[2]string]incidents.Link
+	entries    map[string]bool
+	kinds      map[string]string
+	components map[[2]string]string
 }
 
 func (r replayTopology) FusionView(context.Context) (incidents.TopologyView, error) { return r, nil }
@@ -347,6 +382,13 @@ func (r replayTopology) names() []string {
 	for n := range r.entries {
 		add(n)
 	}
+	for n := range r.kinds {
+		add(n)
+	}
+	for pair := range r.components {
+		add(pair[0])
+		add(pair[1])
+	}
 	sort.Strings(names)
 	return names
 }
@@ -364,11 +406,25 @@ func (r replayTopology) Locate(kind, name string, _ incidents.Scope) []int64 {
 	return nil
 }
 
-func (r replayTopology) Link(a, b []int64, _ int) incidents.Link {
+func (r replayTopology) Component(hosts []int64, component, _ string) []int64 {
+	component = strings.ToLower(strings.TrimSpace(component))
+	var found []int64
+	for pair, subtype := range r.components {
+		if subtype == component && slices.Contains(hosts, r.node(pair[1])) {
+			if found != nil {
+				return nil
+			}
+			found = []int64{r.node(pair[0])}
+		}
+	}
+	return found
+}
+
+func (r replayTopology) Link(a, b []int64, maxHops int) incidents.Link {
 	names := r.names()
 	an, bn := names[a[0]-1], names[b[0]-1]
 	if an == bn {
-		return incidents.Link{Kind: incidents.LinkSameNode, Path: []string{an}}
+		return incidents.Link{Kind: incidents.LinkSameNode, NodeKind: r.kinds[an], Path: []string{an}}
 	}
 	if l, ok := r.links[[2]string{an, bn}]; ok {
 		return l
@@ -378,7 +434,46 @@ func (r replayTopology) Link(a, b []int64, _ int) incidents.Link {
 		l.Path = []string{an, bn}
 		return l
 	}
+	// Like the real view, a chain of calls within maxHops relates the two: one depends on the other
+	// through what lies between (an application, its database proxy, the database). Only calls are
+	// followed, so the walk never passes through a host.
+	if path := r.callChain(an, bn, maxHops); path != nil {
+		return incidents.Link{Kind: incidents.LinkCalls, Hops: len(path) - 1, Toward: 1, Path: path}
+	}
+	if path := r.callChain(bn, an, maxHops); path != nil {
+		slices.Reverse(path)
+		return incidents.Link{Kind: incidents.LinkCalls, Hops: len(path) - 1, Toward: -1, Path: path}
+	}
 	return incidents.Link{}
+}
+
+// callChain is the shortest walk from a to what it depends on, along calls only, ending at b; nil
+// when there is none within maxHops.
+func (r replayTopology) callChain(a, b string, maxHops int) []string {
+	pairs := slices.SortedFunc(maps.Keys(r.links), func(p, q [2]string) int {
+		return strings.Compare(p[0]+"\x00"+p[1], q[0]+"\x00"+q[1])
+	})
+	paths := [][]string{{a}}
+	for hop := 1; hop <= maxHops; hop++ {
+		var next [][]string
+		for _, p := range paths {
+			x := p[len(p)-1]
+			for _, pair := range pairs {
+				l := r.links[pair]
+				if pair[0] != x || l.Kind != incidents.LinkCalls || l.Toward != 1 || slices.Contains(p, pair[1]) ||
+					r.kinds[pair[1]] == incidents.ObjectHost {
+					continue
+				}
+				q := append(slices.Clone(p), pair[1])
+				if pair[1] == b {
+					return q
+				}
+				next = append(next, q)
+			}
+		}
+		paths = next
+	}
+	return nil
 }
 
 // Entry walks from the node to what depends on it, one listed relation at a time.

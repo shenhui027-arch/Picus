@@ -21,8 +21,10 @@ import (
 // fakeTopology knows nodes by name and the links between them, listed one way and read both ways,
 // and which of them are entry services.
 type fakeTopology struct {
-	links   map[[2]string]Link
-	entries map[string]bool
+	links      map[[2]string]Link
+	entries    map[string]bool
+	kinds      map[string]string
+	components map[[2]string]string
 }
 
 func (f *fakeTopology) FusionView(context.Context) (TopologyView, error) { return f, nil }
@@ -62,7 +64,7 @@ func (f *fakeTopology) Entry(nodes []int64, maxHops int) ([]string, bool) {
 }
 
 func (f *fakeTopology) known(name string) bool {
-	if f.entries[name] {
+	if f.entries[name] || f.kinds[name] != "" {
 		return true
 	}
 	for pair := range f.links {
@@ -87,10 +89,24 @@ func (f *fakeTopology) Locate(kind, name string, _ Scope) []int64 {
 	return nil
 }
 
+func (f *fakeTopology) Component(hosts []int64, component, _ string) []int64 {
+	component = strings.ToLower(strings.TrimSpace(component))
+	var found []int64
+	for _, h := range hosts {
+		if name := f.components[[2]string{fakeNames[h-1], component}]; name != "" {
+			if found != nil {
+				return nil
+			}
+			found = []int64{nodeID(name)}
+		}
+	}
+	return found
+}
+
 func (f *fakeTopology) Link(a, b []int64, _ int) Link {
 	an, bn := fakeNames[a[0]-1], fakeNames[b[0]-1]
 	if an == bn {
-		return Link{Kind: LinkSameNode, Path: []string{an}}
+		return Link{Kind: LinkSameNode, NodeKind: f.kinds[an], Path: []string{an}}
 	}
 	if l, ok := f.links[[2]string{an, bn}]; ok {
 		return l
@@ -114,11 +130,33 @@ func link(kind, a, b string) [2]any {
 	return [2]any{k, l}
 }
 
+func coLocated(kind, a, b, via string) [2]any {
+	return [2]any{[2]string{a, b}, Link{Kind: LinkCoLocated, NodeKind: kind, Hops: 2, Path: []string{a, via, b}}}
+}
+
 func topoOf(pairs ...[2]any) *fakeTopology {
 	f := &fakeTopology{links: map[[2]string]Link{}}
 	for _, p := range pairs {
 		f.links[p[0].([2]string)] = p[1].(Link)
 	}
+	return f
+}
+
+func (f *fakeTopology) hosts(names ...string) *fakeTopology {
+	if f.kinds == nil {
+		f.kinds = map[string]string{}
+	}
+	for _, name := range names {
+		f.kinds[name] = ObjectHost
+	}
+	return f
+}
+
+func (f *fakeTopology) withComponent(host, component, instance string) *fakeTopology {
+	if f.components == nil {
+		f.components = map[[2]string]string{}
+	}
+	f.components[[2]string{host, strings.ToLower(strings.TrimSpace(component))}] = instance
 	return f
 }
 
@@ -244,7 +282,7 @@ func TestCallerJoinsCalleeAndCalleeBecomesPrimary(t *testing.T) {
 func TestHostFailureTakesItsServicesAlong(t *testing.T) {
 	e := newEnv(t, testToken)
 	e.service.UseTopology(topoOf(link(LinkRunsOn, "svc-a", "node-1"), link(LinkRunsOn, "svc-b", "node-1"),
-		link(LinkRunsOn, "cache", "node-1"), link(LinkCoLocated, "svc-a", "svc-b")))
+		link(LinkRunsOn, "cache", "node-1"), coLocated(ObjectHost, "svc-a", "svc-b", "node-1")).hosts("node-1"))
 	e.mustSend(firing("ServiceDown", "fp1", t0.Add(30*time.Second), "service", "svc-a", "severity", "critical"))
 	e.mustSend(firing("ServiceDown", "fp2", t0.Add(40*time.Second), "service", "svc-b", "severity", "critical"))
 	e.mustSend(firing("CacheDown", "fp3", t0.Add(50*time.Second), "instance", "cache:6379"))
@@ -260,29 +298,39 @@ func TestHostFailureTakesItsServicesAlong(t *testing.T) {
 	}
 }
 
-// A component alert names the component and the machine its target runs on: the topology knows no
-// service of that name, so it is placed by the machine (drill F-06: row locks on the database held up
-// the application on the same machine).
-func TestComponentAlertIsPlacedByItsHost(t *testing.T) {
+// F-06: the database alert is placed by its host. Sharing that host only shows weak evidence
+// in concurrent alerts, so it is kept out of the application's group.
+func TestComponentSharingAHostAppearsOutsideTheGroup(t *testing.T) {
 	e := newEnv(t, testToken)
-	e.service.UseTopology(topoOf(link(LinkRunsOn, "web-app", "node-2")))
+	e.service.UseTopology(topoOf(link(LinkRunsOn, "web-app", "node-2")).hosts("node-2"))
 	e.mustSend(firing("HighLatency", "fp1", t0, "service", "web-app", "severity", "warning"))
 	e.mustSend(firing("RowLockWaitsHigh", "fp2", t0.Add(4*time.Minute), "service", "database", "host", "node-2",
 		"instance", "192.0.2.2:9104", "job", "database", "severity", "warning"))
 	app, locks := e.incidentOf("HighLatency", "web-app"), e.incidentOf("RowLockWaitsHigh", "database")
-	if app.GroupID != locks.GroupID {
+	if app.GroupID == locks.GroupID {
 		t.Fatalf("application %d, row locks %d", app.GroupID, locks.GroupID)
 	}
-	if m := memberOf(e.group(locks.ID), locks.ID); m.RelatedTo == nil || reasonCodes(m)[0] != LinkRunsOn {
-		t.Fatalf("membership: %+v", m)
+	c, err := e.service.Concurrent(context.Background(), app.ID, t0.Add(-time.Minute), t0.Add(5*time.Minute), 30)
+	if err != nil {
+		t.Fatal(err)
 	}
+	for _, it := range c.Outside {
+		if it.ID == locks.ID {
+			if it.Score != 0 || len(it.Reasons) != 1 || it.Reasons[0].Code != LinkCoLocated || it.Reasons[0].Params["weak"] != true {
+				t.Fatalf("concurrent row locks: %+v", it)
+			}
+			return
+		}
+	}
+	t.Fatalf("row locks not found outside the group: %+v", c.Outside)
 }
 
 // A group records how it reaches its users: a host alert where a service runs that an entry service
 // calls (drill F-04: CPU on the machine of the shop's frontend), not a host nothing of the kind uses.
 func TestGroupRecordsHowItReachesUsers(t *testing.T) {
 	e := newEnv(t, testToken)
-	topo := topoOf(link(LinkRunsOn, "web-frontend", "node-1"), link(LinkCalls, "web-gateway", "web-frontend"), link(LinkRunsOn, "batch", "node-3"))
+	topo := topoOf(link(LinkRunsOn, "web-frontend", "node-1"), link(LinkCalls, "web-gateway", "web-frontend"),
+		link(LinkRunsOn, "batch", "node-3")).hosts("node-1", "node-3")
 	topo.entries = map[string]bool{"web-gateway": true}
 	e.service.UseTopology(topo)
 	e.mustSend(firing("HostHighCpuUsage", "fp1", t0, "host", "node-1", "instance", "192.0.2.1:9100", "severity", "warning"))
@@ -296,19 +344,24 @@ func TestGroupRecordsHowItReachesUsers(t *testing.T) {
 	}
 }
 
-// A minor symptom something else depends on does not outrank a severe fault (drill H-01: the virtual
-// IP moving over, which the application on its new node alerted after, is a consequence of the proxy
-// going down).
+// H-01: a VIP move is a symptom of the proxy fault. An unrelated service's error rate cannot
+// make the VIP move the primary or make the group appear to reach users.
 func TestSevereFaultOutranksMinorCause(t *testing.T) {
 	e := newEnv(t, testToken)
 	network := [2]any{[2]string{"node-1", "node-2"}, Link{Kind: LinkNetwork, Hops: 1, Path: []string{"node-1", "node-2"}}}
-	e.service.UseTopology(topoOf(network, link(LinkRunsOn, "web-app", "node-2")))
-	e.mustSend(firing("VIPOwnerChanged", "fp1", t0, "instance", "node-2:9165", "severity", "warning"))
-	e.mustSend(firing("ProxyDown", "fp2", t0.Add(30*time.Second), "instance", "node-1:9113", "severity", "critical"))
-	e.mustSend(firing("HighLatency", "fp3", t0.Add(time.Minute), "service", "web-app", "severity", "warning"))
-	proxy := e.incidentOf("ProxyDown", "node-1:9113")
+	topo := topoOf(network, link(LinkCalls, "web-proxy", "web-app"), link(LinkRunsOn, "web-app", "node-2"),
+		link(LinkRunsOn, "feature-flags", "node-1")).hosts("node-1", "node-2")
+	topo.entries = map[string]bool{"feature-flags": true}
+	e.service.UseTopology(topo)
+	e.mustSend(firing("VIPOwnerChanged", "fp1", t0, "instance", "node-2:9165", "job", "vip-manager", "severity", "warning"))
+	e.mustSend(firing("ProxyDown", "fp2", t0.Add(30*time.Second), "host", "node-1", "job", "web-proxy", "severity", "critical"))
+	e.mustSend(firing("HighLatency", "fp3", t0.Add(9*time.Minute), "service", "web-proxy", "severity", "warning"))
+	e.mustSend(firing("HighLatency", "fp4", t0.Add(9*time.Minute), "service", "web-app", "severity", "warning"))
+	e.mustSend(firing("ErrorRate", "fp5", t0.Add(12*time.Minute), "service", "feature-flags", "severity", "critical"))
+	proxy := e.incidentOf("ProxyDown", "node-1")
+	flags := e.incidentOf("ErrorRate", "feature-flags")
 	g := e.group(proxy.ID)
-	if g.MemberCount != 3 || g.PrimaryID != proxy.ID {
+	if g.MemberCount != 4 || g.PrimaryID != proxy.ID || flags.GroupID == g.ID || (g.Impact != nil && g.Impact.Member == flags.ID) {
 		t.Fatalf("group: %+v", g)
 	}
 }
@@ -317,7 +370,8 @@ func TestSevereFaultOutranksMinorCause(t *testing.T) {
 // when the severe alert is about a caller of a service on it.
 func TestSeverityFlowsThroughDependents(t *testing.T) {
 	e := newEnv(t, testToken)
-	e.service.UseTopology(topoOf(link(LinkRunsOn, "svc-a", "node-1"), link(LinkRunsOn, "svc-b", "node-1"), link(LinkCalls, "front", "svc-a")))
+	e.service.UseTopology(topoOf(link(LinkRunsOn, "svc-a", "node-1"), link(LinkRunsOn, "svc-b", "node-1"),
+		link(LinkCalls, "front", "svc-a"), coLocated(ObjectHost, "svc-a", "svc-b", "node-1")).hosts("node-1"))
 	e.mustSend(firing("NodeDown", "fp1", t0, "instance", "node-1:9100", "severity", "warning"))
 	e.mustSend(firing("ServiceDown", "fp2", t0.Add(10*time.Second), "service", "svc-a", "severity", "warning"))
 	e.mustSend(firing("ServiceDown", "fp3", t0.Add(20*time.Second), "service", "svc-b", "severity", "warning"))
@@ -325,6 +379,188 @@ func TestSeverityFlowsThroughDependents(t *testing.T) {
 	node := e.incidentOf("NodeDown", "node-1:9100")
 	if g := e.group(node.ID); g.MemberCount != 4 || g.PrimaryID != node.ID {
 		t.Fatalf("group: %+v", g)
+	}
+}
+
+func fusionAlert(id int64, rule string, labels ...string) *fusionItem {
+	alert := firing(rule, "", t0, labels...)
+	it := &fusionItem{
+		ID: id, Object: objectOf(alert.Labels), Labels: alert.Labels, Status: StatusFiring, StartedAt: t0,
+		Service: firstNonEmpty(alert.Labels["service"], alert.Labels["job"]),
+	}
+	it.derive()
+	return it
+}
+
+func TestHostComponentAlertIsPlacedAtItsInstance(t *testing.T) {
+	topo := topoOf(link(LinkCalls, "web-app", "mysql@node-2")).hosts("node-2").
+		withComponent("node-2", "mysql", "mysql@node-2")
+	f := fuser{cfg: config.Defaults().Fusion, view: topo}
+	locks := fusionAlert(1, "MysqlRowLockWaitsHigh", "host", "node-2", "instance", "192.0.2.2:9104", "job", "mysql")
+	app := fusionAlert(2, "ServiceHighLatency", "service", "web-app")
+	other := fusionAlert(3, "VIPOwnerChanged", "host", "node-2", "job", "keepalived")
+	cpu := fusionAlert(4, "HostHighCpuUsage", "host", "node-2", "job", "mysql")
+	db := fusionAlert(5, "ServiceHighLatency", "service", "mysql")
+	items := []*fusionItem{locks, app, other, cpu, db}
+	f.locate(items)
+	f.locate(items) // Reusing the item must preserve its first placement.
+	if !slices.Equal(locks.nodes, []int64{nodeID("mysql@node-2")}) || locks.onHost || !locks.hostNamed {
+		t.Fatalf("row locks placement: %+v", locks)
+	}
+	if rel := f.pair(app, locks); rel.score < f.cfg.Threshold || len(rel.reasons) == 0 || rel.reasons[0].Code != LinkCalls {
+		t.Fatalf("application and row locks: %+v", rel)
+	}
+	if rel := f.pair(db, locks); rel.score < f.cfg.Threshold || len(rel.reasons) == 0 || rel.reasons[0].Code != "same_service" {
+		t.Fatalf("service and relocated component: %+v", rel)
+	}
+	for _, it := range []*fusionItem{other, cpu} {
+		if !slices.Equal(it.nodes, []int64{nodeID("node-2")}) || !it.onHost || !it.hostNamed {
+			t.Fatalf("host placement: %+v", it)
+		}
+	}
+	if f.hostTieOnly(locks, other, Link{Kind: LinkRunsOn}) {
+		t.Fatal("both alerts were placed by their host before component lookup")
+	}
+}
+
+func TestHostPlacementOnlyScoresForHostFaultsOrTheSameService(t *testing.T) {
+	f := fuser{cfg: config.Defaults().Fusion, view: topoOf(link(LinkRunsOn, "feature-flags", "node-1")).hosts("node-1")}
+	flags := fusionAlert(1, "ErrorRate", "service", "feature-flags")
+	for _, tt := range []struct {
+		rule   string
+		labels []string
+		strong bool
+	}{
+		{rule: "VIPOwnerChanged", labels: []string{"job", "vip-manager"}},
+		{rule: "SentinelMasterChanged"},
+		{rule: "HostHighCpuUsage", labels: []string{"job", "node"}, strong: true},
+		{rule: "hostHighCpuUsage", labels: []string{"job", "node"}},
+		{rule: "EdgeCheckFailed", labels: []string{"source", "host_security", "host_security_category", "fault"}, strong: true},
+		{rule: "EdgeCheckAnomaly", labels: []string{"source", "host_security", "host_security_category", "anomaly"}, strong: true},
+		{rule: "EdgeSecurityCheck", labels: []string{"source", "host_security", "host_security_category", "security"}},
+		{rule: "ComponentDown", labels: []string{"job", " Feature-Flags "}, strong: true},
+	} {
+		t.Run(tt.rule, func(t *testing.T) {
+			host := fusionAlert(2, tt.rule, append([]string{"host", "node-1"}, tt.labels...)...)
+			f.locate([]*fusionItem{flags, host})
+			rel := f.pair(flags, host)
+			if tt.strong {
+				if rel.score < f.cfg.Threshold || rel.toward != 1 || len(rel.reasons) == 0 || rel.reasons[0].Code != LinkRunsOn {
+					t.Fatalf("expected runs-on evidence: %+v", rel)
+				}
+			} else if rel.score != 0 || rel.toward != 0 || len(rel.reasons) != 1 ||
+				rel.reasons[0].Code != LinkCoLocated || rel.reasons[0].Params["weak"] != true {
+				t.Fatalf("expected only weak host evidence: %+v", rel)
+			}
+		})
+	}
+}
+
+func TestServicesMeetingOnAHostOrContainer(t *testing.T) {
+	for _, tt := range []struct {
+		name, kind, services string
+		strong               bool
+	}{
+		{name: "host", kind: ObjectHost},
+		{name: "container", kind: ObjectContainer, strong: true},
+		{name: "same service", kind: ObjectHost, services: "checkout", strong: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a := fusionAlert(1, "Latency", "service", "svc-a")
+			b := fusionAlert(2, "Latency", "service", "svc-b")
+			if tt.services != "" {
+				a.Service, b.Service = tt.services, tt.services
+			}
+			f := fuser{cfg: config.Defaults().Fusion, view: topoOf(coLocated(tt.kind, "svc-a", "svc-b", "shared"))}
+			f.locate([]*fusionItem{a, b})
+			rel := f.pair(a, b)
+			if len(rel.reasons) == 0 || rel.reasons[0].Code != LinkCoLocated {
+				t.Fatalf("expected co-location: %+v", rel)
+			}
+			if tt.strong {
+				if rel.score < f.cfg.Threshold || rel.reasons[0].Params["weak"] == true {
+					t.Fatalf("expected scoring co-location: %+v", rel)
+				}
+			} else if rel.score != 0 || rel.reasons[0].Params["weak"] != true {
+				t.Fatalf("expected weak co-location: %+v", rel)
+			}
+		})
+	}
+}
+
+func TestSameServiceLinksServiceAlertToItsHostComponent(t *testing.T) {
+	topo := topoOf().hosts("node-1", "node-2")
+	topo.entries = map[string]bool{"web-proxy": true}
+	f := fuser{cfg: config.Defaults().Fusion, view: topo}
+	service := fusionAlert(1, "ServiceHighLatency", "service", "web-proxy")
+	component := fusionAlert(2, "ProxyDown", "host", "node-1", "job", " WEB-PROXY ")
+	nodeA := fusionAlert(3, "NodeNotReady", "service", "kubelet", "node", "node-1")
+	nodeB := fusionAlert(4, "NodeNotReady", "service", "kubelet", "node", "node-2")
+	f.locate([]*fusionItem{service, component, nodeA, nodeB})
+	if rel := f.pair(service, component); rel.score < f.cfg.Threshold || len(rel.reasons) == 0 || rel.reasons[0].Code != "same_service" {
+		t.Fatalf("same service with no topology link: %+v", rel)
+	}
+	if rel := f.pair(nodeA, nodeB); rel.score != 0 {
+		t.Fatalf("exporter label shared across hosts: %+v", rel)
+	}
+}
+
+func TestAlternateHostLinkDoesNotOverrideCalls(t *testing.T) {
+	host := coLocated(ObjectHost, "svc-a", "svc-b", "node-1")[1].(Link)
+	calls := Link{Kind: LinkCalls, Hops: 2, Toward: 1, Host: &host}
+	f := fuser{cfg: config.Defaults().Fusion, view: topoOf([2]any{[2]string{"svc-a", "svc-b"}, calls})}
+	a := fusionAlert(1, "Latency", "service", "svc-a")
+	b := fusionAlert(2, "Latency", "service", "svc-b")
+	f.locate([]*fusionItem{a, b})
+	if rel := f.pair(a, b); rel.toward != 1 || len(rel.reasons) == 0 || rel.reasons[0].Code != LinkCalls {
+		t.Fatalf("host tie should leave calls as the scoring evidence: %+v", rel)
+	}
+}
+
+func TestPrimaryOnlyCountsVotesThatCanJoinTheGroup(t *testing.T) {
+	network := [2]any{[2]string{"node-1", "node-2"}, Link{Kind: LinkNetwork, Hops: 1}}
+	topo := topoOf(network, link(LinkRunsOn, "feature-flags", "node-2")).hosts("node-1", "node-2")
+	f := fuser{cfg: config.Defaults().Fusion, view: topo}
+	for _, tt := range []struct {
+		name, rule string
+		lag        time.Duration
+	}{
+		{name: "weak host tie", rule: "VIPOwnerChanged", lag: time.Minute},
+		{name: "below threshold", rule: "NodeDown", lag: f.cfg.Window + time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			proxy := fusionAlert(1, "ProxyDown", "host", "node-1", "job", "web-proxy")
+			vip := fusionAlert(2, tt.rule, "host", "node-2", "job", "vip-manager")
+			flags := fusionAlert(3, "ErrorRate", "service", "feature-flags")
+			proxy.Severity, vip.Severity, flags.Severity = "P1", "P3", "P1"
+			proxy.StartedAt, flags.StartedAt = t0.Add(30*time.Second), t0.Add(tt.lag)
+			members := []*fusionItem{proxy, vip, flags}
+			f.locate(members)
+			if primary, why := f.primary(members); primary != proxy {
+				t.Fatalf("primary = %d (%+v), want proxy %d", primary.ID, why, proxy.ID)
+			}
+		})
+	}
+}
+
+func TestImpactMembersReachOnlyScoringTiesFromTheSeeds(t *testing.T) {
+	topo := topoOf(link(LinkRunsOn, "feature-flags", "node-1"),
+		link(LinkCalls, "web-proxy", "web-app")).hosts("node-1")
+	topo.entries = map[string]bool{"feature-flags": true}
+	f := fuser{cfg: config.Defaults().Fusion, view: topo}
+	primary := fusionAlert(1, "ProxyDown", "host", "node-1", "job", "web-proxy")
+	proxy := fusionAlert(2, "Latency", "service", "web-proxy")
+	flags := fusionAlert(3, "ErrorRate", "service", "feature-flags")
+	investigated := fusionAlert(4, "InvestigationAlert", "service", "investigated")
+	app := fusionAlert(5, "Latency", "service", "web-app")
+	manual := fusionAlert(6, "ManualAlert", "service", "manual")
+	primary.Source, proxy.Source, flags.Source, app.Source = SourceAuto, SourceAuto, SourceAuto, SourceAuto
+	investigated.Source, manual.Source = SourceInvestigation, SourceManual
+	members := []*fusionItem{app, flags, investigated, primary, proxy, manual}
+	f.locate(members)
+	want := []*fusionItem{app, investigated, primary, proxy, manual}
+	if got := f.impactMembers(primary, members); !slices.Equal(got, want) {
+		t.Fatalf("impact members = %v, want %v", ids(got), ids(want))
 	}
 }
 
@@ -450,7 +686,8 @@ func TestCoarseAndFineSenderGroupingAgree(t *testing.T) {
 		firing("ErrorRate", "fp5", t0.Add(40*time.Second), "service", "svc-a", "path", "/x"),
 		firing("ErrorRate", "fp6", t0.Add(41*time.Second), "service", "svc-a", "path", "/y"),
 	}
-	topology := topoOf(link(LinkRunsOn, "svc-a", "node-1"), link(LinkRunsOn, "svc-b", "node-1"))
+	topology := topoOf(link(LinkRunsOn, "svc-a", "node-1"), link(LinkRunsOn, "svc-b", "node-1"),
+		coLocated(ObjectHost, "svc-a", "svc-b", "node-1")).hosts("node-1")
 	run := func(send func(e *testEnv)) string {
 		e := newEnv(t, testToken)
 		e.service.UseTopology(topology)

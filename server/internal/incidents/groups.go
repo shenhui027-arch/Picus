@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -168,26 +169,35 @@ func (s *Service) fuser(ctx context.Context) fuser {
 	return f
 }
 
-// locate finds each item's object in the topology. An object the topology does not know is placed by
-// the next object its labels name: a component's alert (service: mysql) by the host or instance its
-// target names.
+// locate finds each item's object in the topology, falling back to the next object its labels name.
+// For an alert placed by its host, a known middleware instance gives a more specific location.
 func (f fuser) locate(items []*fusionItem) {
 	if f.view == nil {
 		return
 	}
 	for _, it := range items {
-		if it.nodes != nil || it.Object.Kind == "" {
+		if it.placed {
 			continue
 		}
-		scope := scopeOf(it.Labels)
-		it.nodes = f.view.Locate(it.Object.Kind, bareName(it.Object, it.Labels), scope)
-		if len(it.nodes) > 0 {
-			continue
+		it.placed = true
+		if it.nodes == nil && it.Object.Kind != "" {
+			scope := scopeOf(it.Labels)
+			it.nodes = f.view.Locate(it.Object.Kind, bareName(it.Object, it.Labels), scope)
+			if len(it.nodes) == 0 {
+				for _, part := range objectParts(it.Labels)[1:] { // the first part is the object itself
+					if nodes := f.view.Locate(part.kind, part.value, scope); len(nodes) > 0 {
+						it.nodes = nodes
+						break
+					}
+				}
+			}
 		}
-		for _, part := range objectParts(it.Labels)[1:] { // the first part is the object itself
-			if nodes := f.view.Locate(part.kind, part.value, scope); len(nodes) > 0 {
-				it.nodes = nodes
-				break
+		// Linking a node to itself returns same_node with the node's kind.
+		it.onHost = len(it.nodes) > 0 && f.view.Link(it.nodes, it.nodes, 0).NodeKind == ObjectHost
+		it.hostNamed = it.onHost
+		if it.onHost && strings.TrimSpace(it.Service) != "" && !f.hostFault(it) {
+			if nodes := f.view.Component(it.nodes, it.Service, it.Labels["instance"]); len(nodes) == 1 {
+				it.nodes, it.onHost = nodes, false
 			}
 		}
 	}
@@ -440,13 +450,10 @@ func (s *Service) refreshPrimary(ctx context.Context, tx pgx.Tx, f fuser, groupI
 	if len(members) <= maxPairwise {
 		f.locate(members)
 	}
-	if err := s.refreshImpact(ctx, tx, f, groupID, members); err != nil {
-		return err
-	}
 	if pinned && current != nil {
 		for _, m := range members {
 			if m.ID == *current {
-				return nil
+				return s.refreshImpact(ctx, tx, f, groupID, f.impactMembers(m, members))
 			}
 		}
 	}
@@ -462,6 +469,9 @@ func (s *Service) refreshPrimary(ctx context.Context, tx pgx.Tx, f fuser, groupI
 		m.Flap = flaps[m.GroupKey]
 	}
 	top, why := f.primary(members)
+	if err := s.refreshImpact(ctx, tx, f, groupID, f.impactMembers(top, members)); err != nil {
+		return err
+	}
 	if current != nil && *current == top.ID {
 		return nil
 	}
@@ -475,8 +485,8 @@ func (s *Service) refreshPrimary(ctx context.Context, tx pgx.Tx, f fuser, groupI
 	return logGroup(ctx, tx, groupID, "primary", &top.ID, "", detail)
 }
 
-// refreshImpact records whether the group reaches its users (Impact), from its located members: the
-// one nearest an entry service, the smaller id on a tie. Without a topology it records none.
+// refreshImpact picks the eligible member nearest an entry service, the smaller id on a tie.
+// A component placed by its host needs the path to go through its own service first.
 func (s *Service) refreshImpact(ctx context.Context, tx pgx.Tx, f fuser, groupID int64, members []*fusionItem) error {
 	var impact *Impact
 	if f.view != nil {
@@ -485,7 +495,10 @@ func (s *Service) refreshImpact(ctx context.Context, tx pgx.Tx, f fuser, groupID
 				continue
 			}
 			path, ok := f.view.Entry(it.nodes, f.cfg.Hops)
-			if ok && (impact == nil || len(path) < len(impact.Path) || (len(path) == len(impact.Path) && it.ID < impact.Member)) {
+			if !ok || it.onHost && !f.hostFault(it) && (len(path) < 2 || !sameService(it.Service, path[1])) {
+				continue
+			}
+			if impact == nil || len(path) < len(impact.Path) || (len(path) == len(impact.Path) && it.ID < impact.Member) {
 				impact = &Impact{Member: it.ID, Path: path}
 			}
 		}
@@ -602,6 +615,9 @@ func (s *Service) regroupIn(ctx context.Context, tx pgx.Tx, f fuser, id int64, a
 	case "primary":
 		if _, err := tx.Exec(ctx, `UPDATE fault_groups SET primary_incident_id = $2, primary_pinned = true WHERE id = $1`, self.GroupID, id); err != nil {
 			return fmt.Errorf("set fault group primary: %w", err)
+		}
+		if err := s.refreshPrimary(ctx, tx, f, self.GroupID); err != nil {
+			return err
 		}
 		if err := logGroup(ctx, tx, self.GroupID, "primary", &id, actor, map[string]any{"reason": Reason{Code: "primary_manual"}}); err != nil {
 			return err

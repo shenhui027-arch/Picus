@@ -3,6 +3,7 @@ package incidents
 import (
 	"cmp"
 	"context"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -17,8 +18,8 @@ import (
 //
 // The signals are generic: the same object, how the objects relate in the topology (one runs on the
 // other, calls or depends on it, both rely on one host or dependency, a network link), peer labels
-// naming one replica set or workload, a few shared labels and closeness in time. Every membership
-// keeps why it was made.
+// naming one replica set or workload, a few shared labels and closeness in time. Sharing only a host
+// is weak evidence for separate services. Every membership keeps why it was made.
 
 // Link kinds a TopologyView reports.
 const (
@@ -48,6 +49,10 @@ type TopologyView interface {
 	// name without namespace, and scope the alert's. None when the object is
 	// not in the topology or its kind is not located (a pod): its relations are then unknown.
 	Locate(kind, name string, scope Scope) []int64
+	// Component finds the middleware instance of a component running on one of the hosts,
+	// directly or in a container. The alert instance label can tell several apart.
+	// It returns none when the instance is missing or ambiguous.
+	Component(hosts []int64, component, instance string) []int64
 	// Link is the closest relation between any node of a and any node of b within maxHops.
 	Link(a, b []int64, maxHops int) Link
 	// Entry finds the closest entry service (one users or a traffic source call directly) that is one
@@ -86,7 +91,10 @@ type fusionItem struct {
 	EndedAt   *time.Time // nil while the episode is ongoing
 	Flap      Flapping
 
-	nodes []int64 // in the topology; nil: not found there
+	nodes     []int64 // in the topology; nil: not found there
+	onHost    bool    // currently located at a host node
+	hostNamed bool    // first located at a host, before looking for a component
+	placed    bool    // placement was resolved for this view
 }
 
 // derive fills in what follows from the incident's object and labels.
@@ -170,15 +178,52 @@ func scopeConflict(a, b map[string]string) bool {
 	return false
 }
 
+func sameService(a, b string) bool {
+	a = strings.TrimSpace(a)
+	return a != "" && strings.EqualFold(a, strings.TrimSpace(b))
+}
+
+// hostFault identifies alerts about the host itself, even when the alert names a scrape job.
+func (f fuser) hostFault(it *fusionItem) bool {
+	if !it.onHost {
+		return false
+	}
+	if it.Labels["source"] == "host_security" {
+		switch it.Labels["host_security_category"] {
+		case "fault", "anomaly":
+			return true
+		}
+	}
+	rule := ruleOf(it.Labels)
+	for _, pattern := range f.cfg.HostRules {
+		if matched, _ := path.Match(pattern, rule); matched {
+			return true
+		}
+	}
+	return false
+}
+
+// hostTieOnly reports weak topology evidence between a host and a separate object or between
+// separate objects that meet on a host. Two alerts placed by their hosts keep their existing
+// scoring after refinement to component instances.
+func (f fuser) hostTieOnly(a, b *fusionItem, link Link) bool {
+	if a.hostNamed && b.hostNamed {
+		return false
+	}
+	hostTie := a.onHost != b.onHost && link.Kind != LinkSameNode ||
+		link.Kind == LinkCoLocated && link.NodeKind == ObjectHost
+	return hostTie && !sameService(a.Service, b.Service) && !f.hostFault(a) && !f.hostFault(b)
+}
+
 // pair scores how related a and b are. The strongest of the object, topology, service and peer signals
-// counts, the shared labels and closeness in time add to it. A topology, service or peer relation between
-// incidents whose current episodes started more than the window apart counts half: an incident that
-// has gone on for long is not to draw in everything near it that starts alerting later.
+// counts, the shared labels and closeness in time add to it. Weak topology evidence only explains
+// a relation that did not score. A topology, service or peer relation counts half when the current
+// episodes started more than a window apart, so a long-running incident draws in less nearby noise.
 func (f fuser) pair(a, b *fusionItem) relation {
 	w := f.cfg.Weights
 	var r relation
 	structural := 0
-	var strongest Reason
+	var strongest, weak Reason
 	consider := func(score int, reason Reason) bool {
 		if score > structural {
 			structural, strongest = score, reason
@@ -194,7 +239,7 @@ func (f fuser) pair(a, b *fusionItem) relation {
 		}
 		return score
 	}
-	// A host match across services needs an active candidate or overlapping episodes.
+	// A scoring host match across services needs an active candidate or overlapping episodes.
 	overlap := overlapped(a, b)
 	same := a.sameObject(b)
 	countedSameObject := false
@@ -204,8 +249,16 @@ func (f fuser) pair(a, b *fusionItem) relation {
 	if f.view != nil && len(a.nodes) > 0 && len(b.nodes) > 0 {
 		link := f.view.Link(a.nodes, b.nodes, f.cfg.Hops)
 		for _, candidate := range [...]*Link{&link, link.Host} {
-			if candidate == nil || candidate.Kind == "" ||
-				(candidate.Kind == LinkSameNode && a.conflict(b)) || (!overlap && hostOnly(a, b, *candidate)) {
+			if candidate == nil || candidate.Kind == "" || (candidate.Kind == LinkSameNode && a.conflict(b)) {
+				continue
+			}
+			if f.hostTieOnly(a, b, *candidate) {
+				if weak.Code == "" {
+					weak = Reason{Code: LinkCoLocated, Params: map[string]any{"hops": candidate.Hops, "path": candidate.Path, "weak": true}}
+				}
+				continue
+			}
+			if !overlap && hostOnly(a, b, *candidate) {
 				continue
 			}
 			if consider(weigh(f.linkScore(*candidate)), Reason{Code: candidate.Kind, Params: map[string]any{"hops": candidate.Hops, "path": candidate.Path}}) {
@@ -215,10 +268,15 @@ func (f fuser) pair(a, b *fusionItem) relation {
 	} else if !same {
 		r.unknown = true
 	}
-	if service := strings.TrimSpace(a.Service); (a.Object.Kind == "" && len(objectParts(a.Labels)) == 0 ||
-		b.Object.Kind == "" && len(objectParts(b.Labels)) == 0) &&
-		service != "" && strings.EqualFold(service, strings.TrimSpace(b.Service)) && !scopeConflict(a.Labels, b.Labels) {
-		consider(weigh(w.SameService), Reason{Code: "same_service"})
+	if sameService(a.Service, b.Service) && !scopeConflict(a.Labels, b.Labels) {
+		objectless := a.Object.Kind == "" && len(objectParts(a.Labels)) == 0 ||
+			b.Object.Kind == "" && len(objectParts(b.Labels)) == 0
+		// A service can still match its component after the host placement is refined.
+		serviceAndHost := a.hostNamed != b.hostNamed &&
+			(!a.hostNamed && a.Object.Kind == ObjectService || !b.hostNamed && b.Object.Kind == ObjectService)
+		if objectless || serviceAndHost && !a.conflict(b) {
+			consider(weigh(w.SameService), Reason{Code: "same_service"})
+		}
 	}
 	peer := "" // the peer label that counted
 	if !countedSameObject {
@@ -233,7 +291,9 @@ func (f fuser) pair(a, b *fusionItem) relation {
 	}
 	if structural == 0 {
 		// Shared labels and time alone never make one fault; they are not worth telling either.
-		if r.unknown {
+		if weak.Code != "" {
+			r.reasons = []Reason{weak}
+		} else if r.unknown {
 			r.reasons = []Reason{{Code: "topology_unknown"}}
 		}
 		return r
@@ -264,8 +324,8 @@ func (f fuser) pair(a, b *fusionItem) relation {
 	return r
 }
 
-// hostOnly is whether a and b of different services meet only on one host: both name just the host,
-// or their topology match meets at a host.
+// hostOnly is the overlap guard for a scoring match across services on one host, whether the
+// objects name that host themselves or the topology places them there.
 func hostOnly(a, b *fusionItem, link Link) bool {
 	// Topology reports discover.KindHost as "host", the value of ObjectHost.
 	hostMatch := link.Kind == "" && a.Object.Kind == ObjectHost && b.Object.Kind == ObjectHost ||
@@ -365,6 +425,7 @@ const maxPairwise = 50
 // severity (their own, or that of the most severe member depending on them, whichever is worse): a
 // minor symptom something depends on does not outrank a severe fault. Then by how many other members
 // depend on them (and did not start alerting clearly before them), their own severity, and their start.
+// Only relations strong enough to join a group can vote.
 // A member that points at nothing can lead only when no member points at anything.
 // A flapping member is the primary only when every eligible member flaps.
 func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
@@ -377,7 +438,11 @@ func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 	if len(members) <= maxPairwise {
 		for i, a := range members {
 			for _, b := range members[i+1:] {
-				switch rel := f.pair(a, b); rel.toward {
+				rel := f.pair(a, b)
+				if rel.score < f.cfg.Threshold {
+					continue
+				}
+				switch rel.toward {
 				case 1: // a depends on b
 					if !b.StartedAt.After(a.StartedAt.Add(causeLag)) {
 						vote(b, a)
@@ -427,6 +492,39 @@ func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
 	return top, Reason{Code: "primary_earliest"}
 }
 
+// impactMembers keeps the members linked by scoring ties to the primary or an explicit placement.
+func (f fuser) impactMembers(primary *fusionItem, members []*fusionItem) []*fusionItem {
+	if len(members) > maxPairwise {
+		return members
+	}
+	reached := make([]bool, len(members))
+	var pending []int
+	for i, m := range members {
+		if m.ID == primary.ID || m.Source == SourceManual || m.Source == SourceInvestigation {
+			reached[i] = true
+			pending = append(pending, i)
+		}
+	}
+	for len(pending) > 0 {
+		i := pending[0]
+		pending = pending[1:]
+		for j := range members {
+			// Weigh each pair in member order, as primary does.
+			if !reached[j] && f.pair(members[min(i, j)], members[max(i, j)]).score >= f.cfg.Threshold {
+				reached[j] = true
+				pending = append(pending, j)
+			}
+		}
+	}
+	var out []*fusionItem
+	for i, m := range members {
+		if reached[i] {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // flapping judges whether there were enough short episodes in the lookback.
 func flapping(cfg config.Fusion, count int, typicalSeconds float64) Flapping {
 	return Flapping{Count: count, TypicalSeconds: int(typicalSeconds), Flapping: count >= cfg.FlappingCount}
@@ -452,7 +550,7 @@ func ReasonText(r Reason) string {
 	}
 	switch r.Code {
 	case "same_service":
-		return "同一服务（不指明对象的服务级告警）"
+		return "同一服务"
 	case "same_object":
 		return "同一对象"
 	case LinkSameNode:
@@ -462,6 +560,9 @@ func ReasonText(r Reason) string {
 	case LinkCalls:
 		return "拓扑上有调用或依赖关系" + path()
 	case LinkCoLocated:
+		if r.Params["weak"] == true {
+			return "只是运行在同一台主机上（证据弱，不据此并组）" + path()
+		}
 		return "运行在同一台主机或容器上" + path()
 	case LinkSharedDependency:
 		return "依赖同一个服务或中间件" + path()

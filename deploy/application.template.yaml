@@ -123,6 +123,8 @@ fusion:
   peer_labels: [replicaset, replica_set, statefulset, deployment]
   # 只加少量分的辅助标签。
   shared_labels: [instance, job, namespace, cluster, env, environment]
+  # 匹配这些规则名通配模式的告警算主机本身的故障（如宕机、资源耗尽）；其他告警仅同主机时不并组。
+  host_rules: ["Host*", "Node*"]
   weights:
     same_object: 100
     same_node: 100

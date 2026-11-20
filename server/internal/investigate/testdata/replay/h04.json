@@ -1,6 +1,18 @@
 {
   "name": "H-04 协调集群先后停止两个节点并失去多数（0.1.7）",
   "topology": [
+    {
+      "kind": "host",
+      "from": "node-1"
+    },
+    {
+      "kind": "host",
+      "from": "node-2"
+    },
+    {
+      "kind": "host",
+      "from": "node-3"
+    },
     {"kind": "network", "from": "node-1", "to": "node-2"},
     {"kind": "network", "from": "node-1", "to": "node-3"},
     {"kind": "network", "from": "node-2", "to": "node-3"}
