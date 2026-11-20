@@ -30,7 +30,7 @@ function Row({ request, selected, onOpen }: { request: ActionRequest; selected: 
       <Td className="max-w-0">
         <span className="block truncate font-medium text-fg">{name(request.action)}</span>
         {isTerminal(request)
-          ? <span className="block truncate text-xs text-dim"><TerminalSummary params={request.params} /></span>
+          ? <span className="block truncate text-xs text-dim"><TerminalSummary request={request} /></span>
           : isMcp(request) ? request.mcp && <span className="block truncate font-mono text-xs text-dim">{request.mcp.tool}</span>
           : summary && <span className="block truncate text-xs text-dim">{summary}</span>}
       </Td>

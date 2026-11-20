@@ -33,6 +33,13 @@ const (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == edge.RootShellCommand {
+		if len(os.Args) != 2 {
+			fmt.Fprintln(os.Stderr, "root-shell 不接受参数")
+			os.Exit(exitUsage)
+		}
+		os.Exit(edge.RunRootShell(os.Stdin))
+	}
 	// The file helper of a terminal window (started by the Edge itself, as the terminal user): it
 	// reads its one request from stdin and must not parse flags or read the environment.
 	if len(os.Args) > 1 && os.Args[1] == edge.FileHelperCommand {
@@ -182,7 +189,7 @@ func run(args []string) int {
 	allowTerminal := fs.Bool("allow-terminal", os.Getenv("PICUS_EDGE_ALLOW_TERMINAL") == "true", "允许平台上经人审批的交互终端：以 --terminal-user 指定的系统用户在这台机器上起 shell，可执行任意命令。审批由平台执行，Edge 无法核实：平台服务器一旦被攻破，就能在这台机器上以该用户开 shell。开启后 Edge 进程本身持有 CAP_SETUID、CAP_SETGID、CAP_KILL（起 shell 前交出，shell 不持有）。默认不允许（环境变量 PICUS_EDGE_ALLOW_TERMINAL=true）")
 	terminalUser := fs.String("terminal-user", os.Getenv("PICUS_EDGE_TERMINAL_USER"), "终端里的 shell 以哪个系统用户运行，需要 --allow-terminal（环境变量 PICUS_EDGE_TERMINAL_USER）")
 	terminalShell := fs.String("terminal-shell", os.Getenv("PICUS_EDGE_TERMINAL_SHELL"), "终端用的 shell，必须列在 /etc/shells 里；默认取该用户在 /etc/passwd 里的登录 shell（环境变量 PICUS_EDGE_TERMINAL_SHELL）")
-	terminalRoot := fs.Bool("terminal-allow-root", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_ROOT") == "true", "允许 --terminal-user 是 root（uid 0）或等同 root 的组的成员（gid 0、docker、lxd、incus-admin、disk、sudo、wheel、libvirt）；默认拒绝（环境变量 PICUS_EDGE_TERMINAL_ALLOW_ROOT=true）")
+	terminalRoot := fs.Bool("terminal-allow-root", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_ROOT") == "true", "允许审批人逐次授权以 root 打开终端（由安装脚本装的 root 会话助手起 root shell，Edge 本身仍以非 root 运行）；终端用户本身不能是 root。也允许 --terminal-user 属于等同 root 的组（gid 0、docker、lxd、incus-admin、disk、sudo、wheel、libvirt）。默认不允许（环境变量 PICUS_EDGE_TERMINAL_ALLOW_ROOT=true）")
 	allowUpload := fs.Bool("terminal-allow-upload", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_UPLOAD") == "true", "允许在终端审批的时间窗内向这台机器上传文件，需要 --allow-terminal。文件以终端用户的身份写入，能写哪里由该用户的权限决定。开了终端不等于允许传文件：默认不允许（环境变量 PICUS_EDGE_TERMINAL_ALLOW_UPLOAD=true）")
 	allowDownload := fs.Bool("terminal-allow-download", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_DOWNLOAD") == "true", "允许在终端审批的时间窗内从这台机器下载文件，需要 --allow-terminal。文件以终端用户的身份读取，能读哪些由该用户的权限决定。开了终端不等于允许传文件：默认不允许（环境变量 PICUS_EDGE_TERMINAL_ALLOW_DOWNLOAD=true）")
 	collectContainers := fs.Bool("collect-containers", os.Getenv("PICUS_EDGE_COLLECT_CONTAINERS") == "true", "只读列出这台机器上的容器：名称、镜像、状态、启动时间、端口映射、所属 Pod；不启停容器，不读日志和环境变量。需要 Edge 能连容器运行时的本地套接字，而能连这个套接字的进程在多数运行时上等同于拥有该运行时的全部权限。默认不采集（环境变量 PICUS_EDGE_COLLECT_CONTAINERS=true）")
@@ -258,6 +265,10 @@ func run(args []string) int {
 		// Before anything is started: no child of the Edge may inherit its capabilities.
 		if err := edge.ClearInheritableCaps(); err != nil {
 			fmt.Fprintln(os.Stderr, "清除可继承的能力失败：", err)
+			return exitFailure
+		}
+		if err := edge.SetNoNewPrivs(); err != nil {
+			fmt.Fprintln(os.Stderr, "设置 no_new_privs 失败：", err)
 			return exitFailure
 		}
 		h := edge.ProbeHost(ctx)

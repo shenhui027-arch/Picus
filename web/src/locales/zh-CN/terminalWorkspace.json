@@ -26,7 +26,8 @@
     "shells_other": "已打开 {{count}} 个 shell",
     "shellsHint": "这个窗口已打开的 shell，最多 {{max}} 个",
     "full": "已达到 {{max}} 个 shell 的上限",
-    "end": "结束窗口"
+    "end": "结束窗口",
+    "rootHint": "审批人授权的 root 会话，时间窗到期自动断开"
   },
   "cmd": {
     "newTab": "新建标签页",

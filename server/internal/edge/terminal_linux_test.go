@@ -280,7 +280,7 @@ func TestRealShellAsAnotherUser(t *testing.T) {
 		tt.send(edgeproto.TypeTermOpen, "t1", openAs(cfg))
 		tt.expectOpened("t1")
 		var out strings.Builder
-		tt.send(edgeproto.TypeTermData, "t1", edgeproto.TermData{Data: []byte("sleep 300 & echo U=$(id -u) G=$(id -g) JOB=$! TTY=$(stat -c %u $(tty)); command grep ^Cap /proc/$$/status; echo E''ND\n")})
+		tt.send(edgeproto.TypeTermData, "t1", edgeproto.TermData{Data: []byte("sleep 300 & echo U=$(id -u) G=$(id -g) JOB=$! TTY=$(stat -c %u $(tty)); command grep -E '^(Cap|NoNewPrivs)' /proc/$$/status; echo E''ND\n")})
 		re := regexp.MustCompile(`U=(\d+) G=(\d+) JOB=(\d+) TTY=(\d+)[\s\S]*\nEND\r?\n`)
 		var m []string
 		deadline := time.Now().Add(10 * time.Second)
@@ -309,6 +309,10 @@ func TestRealShellAsAnotherUser(t *testing.T) {
 			if strings.Trim(c[2], "0") != "" {
 				t.Errorf("the shell holds capabilities: %s %s", c[1], c[2])
 			}
+		}
+		// sudo and su cannot raise it, whatever the unit says (a kernel before 4.10 has no such line).
+		if nnp := regexp.MustCompile(`NoNewPrivs:\s*(\d)`).FindStringSubmatch(out.String()); nnp != nil && nnp[1] != "1" {
+			t.Errorf("the shell can gain privileges: NoNewPrivs %s", nnp[1])
 		}
 		job, _ := strconv.Atoi(m[3])
 		tt.send(edgeproto.TypeTermClose, "t1", edgeproto.TermClose{Reason: edgeproto.TermReasonClosed})

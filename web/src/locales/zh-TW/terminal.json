@@ -173,7 +173,9 @@
     "scope_changed": "這台機器的終端設定變了",
     "input_overflow": "輸入過快，裝置來不及處理",
     "protocol": "裝置應答異常",
-    "error": "裝置出錯"
+    "error": "裝置出錯",
+    "root_unavailable": "這台主機開不了 root 會話",
+    "root_expired": "root 授權已到期"
   },
   "request": {
     "open": "申請終端",
@@ -191,7 +193,8 @@
     "close": "關閉",
     "toApprovals": "前往審批",
     "note": "需另一位維運批准，批准後開始計時。",
-    "unavailable": "這台主機的終端不可用：{{reason}}"
+    "unavailable": "這台主機的終端不可用：{{reason}}",
+    "root": "以 root 身份"
   },
   "replay": {
     "title": "會話回放",
@@ -223,5 +226,24 @@
   "who": {
     "loginAs": "以 {{user}} 登入",
     "privileged": "以 root 或等同 root 的身份登入，擁有這台機器的完整控制權"
+  },
+  "card": {
+    "requester": "申請人",
+    "requestedAt": "申請時間",
+    "duration": "時長",
+    "recorded": "全程錄影",
+    "audited": "審計留痕",
+    "rootRisk": "以 root 登入：可以改動系統檔案、服務和其他使用者的資料，誤操作影響整台主機。",
+    "rootOff": "這台主機安裝時沒有開放 root 會話",
+    "rootBroken": "這台主機暫時開不了 root 會話：{{reason}}",
+    "demoted": "已降為普通使用者",
+    "demotedHint": "將以 {{user}} 登入，申請人會看到降級",
+    "runAs": "身份",
+    "asAsked": "按申請 · {{duration}}",
+    "files": "檔案",
+    "transfers": "傳輸次數",
+    "unlimited": "不限",
+    "limited": "限制",
+    "limitInvalid": "填 1 到 10000 的整數"
   }
 }

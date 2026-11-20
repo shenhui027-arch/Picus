@@ -63,6 +63,12 @@ func (a *Agent) capabilities(info ContainerInfo, scopes ...*edgeproto.SkillToolS
 	if terminal.Granted && pty.Probed && !pty.OK {
 		terminal.State, terminal.Reason, terminal.Detail = edgeproto.StateUnavailable, edgeproto.ReasonPermissionDenied, pty.Err
 	}
+	terminalRoot := capability(edgeproto.CapTerminalRoot, a.Terminal.Enabled && a.Terminal.Root)
+	if terminalRoot.Granted {
+		if why := rootHelperProblem(); why != "" {
+			terminalRoot.State, terminalRoot.Reason, terminalRoot.Detail = edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, why
+		}
+	}
 	upload := capability(edgeproto.CapFileUpload, a.Terminal.Enabled && a.Terminal.AllowUpload)
 	download := capability(edgeproto.CapFileDownload, a.Terminal.Enabled && a.Terminal.AllowDownload)
 
@@ -152,7 +158,7 @@ func (a *Agent) capabilities(info ContainerInfo, scopes ...*edgeproto.SkillToolS
 	}
 
 	all := []edgeproto.Capability{
-		terminal, upload, download, action, inspect, kube, container,
+		terminal, terminalRoot, upload, download, action, inspect, kube, container,
 		restartSystemd, restartContainer, restartProcess, lldp, topologyProcess, tools, scripts,
 	}
 	a.outcomes.mu.Lock()

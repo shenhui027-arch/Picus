@@ -64,7 +64,13 @@ export function TopBar({ window: win, over, shells, canOpen, filesOpen, settings
         <span aria-hidden className={cx('size-2 shrink-0 rounded-full motion-base transition-colors', over ? 'bg-dim' : 'bg-ok')} />
         <span className="truncate font-mono text-xs font-medium" title={win.device_name}>{win.device_name}</span>
       </span>
-      {win.privileged ? (
+      {win.root ? (
+        <Tooltip content={t('bar.rootHint')}>
+          <span tabIndex={0} className="flex shrink-0 items-center gap-1 rounded border border-bad-line bg-bad-soft px-1.5 py-px font-mono text-[11px] font-semibold text-bad-text">
+            <ShieldAlert size={12} aria-hidden />root
+          </span>
+        </Tooltip>
+      ) : win.privileged ? (
         <Tooltip content={t('bar.privilegedHint')}>
           <span tabIndex={0} className="flex shrink-0 items-center gap-1 rounded border border-bad-line bg-bad-soft px-1.5 py-px font-mono text-[11px] font-medium text-bad-text">
             <ShieldAlert size={12} aria-hidden />{win.login_user}

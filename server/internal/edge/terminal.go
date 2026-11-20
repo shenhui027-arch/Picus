@@ -24,6 +24,9 @@ type TerminalConfig struct {
 	Enabled bool
 	User    string
 	Shell   string
+	// Root lets an approver grant root sessions (--terminal-allow-root). The root shell runs in
+	// the helper, not in this process (see rootshell.go).
+	Root bool
 	// File transfer, each direction a separate switch of the owner; both need Enabled.
 	AllowUpload, AllowDownload bool
 	MaxFileBytes               int64 // one file
@@ -32,11 +35,11 @@ type TerminalConfig struct {
 	uid, gid uint32
 	groups   []uint32 // supplementary groups, from /etc/group
 	home     string
-	// privileged: root, or a member of a group that amounts to root (privilegedGroups).
+	// privileged: a member of a group that amounts to root (privilegedGroups).
 	privileged bool
 }
 
-// Privileged reports whether shells run as root or as a member of a group that amounts to root.
+// Privileged reports whether the terminal user belongs to a group that amounts to root.
 func (c TerminalConfig) Privileged() bool { return c.privileged }
 
 // scope probes current pty availability on every facts report so repairs are picked up.
@@ -54,7 +57,21 @@ func (c TerminalConfig) scope(snapshot ...*PTYInfo) *edgeproto.TerminalScope {
 	if pty.Probed && !pty.OK {
 		scope.Unavailable = "打不开伪终端：" + pty.Err
 	}
+	if c.Root {
+		scope.RootUnavailable = rootHelperProblem()
+		scope.Root = scope.RootUnavailable == ""
+	}
 	return scope
+}
+
+// rootHelperProblem says why root shells cannot be opened now ("" when they can): the helper's
+// socket must exist and be a socket. Tests replace it.
+var rootHelperProblem = func() string {
+	info, err := os.Stat(RootShellSocket)
+	if err != nil || info.Mode()&os.ModeSocket == 0 {
+		return fmt.Sprintf("没有 root 会话助手（%s）：用安装脚本加 --terminal-allow-root 重新安装", RootShellSocket)
+	}
+	return ""
 }
 
 // probeTerminal is how the Edge checks that a pty can be opened here (probePty); tests replace it.
@@ -223,8 +240,8 @@ func resolveTerminalScope(user, shell string, allowRoot bool, passwd, shells, gr
 	if err != nil {
 		return TerminalConfig{}, err
 	}
-	if entry.uid == 0 && !allowRoot {
-		return TerminalConfig{}, fmt.Errorf("用户 %s 是 root（uid 0）；确要让终端以 root 运行，需同时指定 --terminal-allow-root", user)
+	if entry.uid == 0 {
+		return TerminalConfig{}, fmt.Errorf("用户 %s 是 root（uid 0）：终端用户必须是普通用户；需要 root 时加 --terminal-allow-root，由审批人逐次授权", user)
 	}
 	gids, privilegedIn := userGroups(group, user, entry.gid)
 	if len(privilegedIn) > 0 && !allowRoot {
@@ -240,9 +257,9 @@ func resolveTerminalScope(user, shell string, allowRoot bool, passwd, shells, gr
 		return TerminalConfig{}, fmt.Errorf("shell %s 不在 /etc/shells 里，不能用作登录 shell", shell)
 	}
 	return TerminalConfig{
-		Enabled: true, User: user, Shell: shell,
+		Enabled: true, User: user, Shell: shell, Root: allowRoot,
 		uid: entry.uid, gid: entry.gid, groups: gids, home: entry.home,
-		privileged: entry.uid == 0 || len(privilegedIn) > 0,
+		privileged: len(privilegedIn) > 0,
 	}, nil
 }
 
@@ -281,6 +298,10 @@ type shellProcess interface {
 
 // spawnFunc starts cfg's shell on a new pty of the given size.
 type spawnFunc func(cfg TerminalConfig, cols, rows int) (shellProcess, error)
+
+// spawnRootShell asks the root shell helper for a root login shell on a new pty of the given
+// size that the helper ends after limit at the latest; shell is the program it runs.
+var spawnRootShell func(cols, rows int, limit time.Duration) (proc shellProcess, shell string, err error) = startRootShell
 
 // outputDrain is how long a shell that exited by itself gets for its last output to be sent
 // before the pty is closed.
@@ -418,7 +439,17 @@ func (m *terminals) open(env edgeproto.Envelope) {
 		m.refuse(env.ID, edgeproto.TermReasonBadRequest)
 		return
 	}
-	// What the approver saw must still be what this Edge runs.
+	if req.Root != nil {
+		if !m.cfg.Root || req.Root.Window != req.Window {
+			m.refuse(env.ID, edgeproto.TermReasonRootUnavailable)
+			return
+		}
+		if req.Root.ExpiresAt <= time.Now().Unix() {
+			m.refuse(env.ID, edgeproto.TermReasonRootExpired)
+			return
+		}
+	}
+	// The scope the approver saw must still match, including when they granted a root shell.
 	if req.User != m.cfg.User || req.Shell != m.cfg.Shell {
 		m.refuse(env.ID, edgeproto.TermReasonScopeChanged)
 		return
@@ -445,7 +476,7 @@ func (m *terminals) open(env edgeproto.Envelope) {
 		return
 	}
 	s := &termSession{
-		m: m, id: env.ID, cols: cols, rows: rows, win: w,
+		m: m, id: env.ID, cols: cols, rows: rows, win: w, root: req.Root,
 		input:   make(chan []byte, edgeproto.TermInputQueue),
 		failc:   make(chan string, 1),
 		acked:   make(chan struct{}, 1),
@@ -471,6 +502,7 @@ type termSession struct {
 	m       *terminals
 	id      string
 	win     *window
+	root    *edgeproto.RootGrant
 	input   chan []byte
 	failc   chan string
 	acked   chan struct{} // wakes a pump waiting for the window; capacity 1
@@ -536,14 +568,39 @@ func (s *termSession) run() {
 	s.mu.Lock()
 	cols, rows := s.cols, s.rows
 	s.mu.Unlock()
-	proc, err := m.spawn(m.cfg, cols, rows)
-	if err != nil {
-		m.outcomes.fail(edgeproto.CapTerminal, edgeproto.StateUnavailable, edgeproto.ReasonPermissionDenied, err.Error())
-		m.log.Warn("starting the terminal shell failed", "stream", s.id, "user", m.cfg.User, "error", err)
-		s.send(edgeproto.TypeTermClose, edgeproto.TermClose{Reason: edgeproto.TermReasonSpawnFailed})
-		return
+	user, shell := m.cfg.User, m.cfg.Shell
+	var proc shellProcess
+	var err error
+	var rootExpired <-chan time.Time
+	if s.root != nil {
+		limit := time.Until(time.Unix(s.root.ExpiresAt, 0))
+		if limit <= 0 {
+			s.send(edgeproto.TypeTermClose, edgeproto.TermClose{Reason: edgeproto.TermReasonRootExpired})
+			return
+		}
+		timer := time.NewTimer(limit)
+		defer timer.Stop()
+		rootExpired = timer.C
+		user = "root"
+		proc, shell, err = spawnRootShell(cols, rows, limit)
+		if err != nil {
+			m.outcomes.fail(edgeproto.CapTerminalRoot, edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, err.Error())
+			m.log.Warn("starting the root terminal shell failed", "stream", s.id, "window", s.win.id,
+				"session", s.root.Session, "requester", s.root.Requester, "user", user, "error", err)
+			s.send(edgeproto.TypeTermClose, edgeproto.TermClose{Reason: edgeproto.TermReasonRootUnavailable})
+			return
+		}
+		m.outcomes.ok(edgeproto.CapTerminalRoot)
+	} else {
+		proc, err = m.spawn(m.cfg, cols, rows)
+		if err != nil {
+			m.outcomes.fail(edgeproto.CapTerminal, edgeproto.StateUnavailable, edgeproto.ReasonPermissionDenied, err.Error())
+			m.log.Warn("starting the terminal shell failed", "stream", s.id, "user", user, "error", err)
+			s.send(edgeproto.TypeTermClose, edgeproto.TermClose{Reason: edgeproto.TermReasonSpawnFailed})
+			return
+		}
+		m.outcomes.ok(edgeproto.CapTerminal)
 	}
-	m.outcomes.ok(edgeproto.CapTerminal)
 	s.mu.Lock()
 	s.proc = proc
 	if s.cols != cols || s.rows != rows {
@@ -551,26 +608,43 @@ func (s *termSession) run() {
 	}
 	s.mu.Unlock()
 	started := time.Now()
-	m.log.Info("terminal session started", "stream", s.id, "window", s.win.id, "user", m.cfg.User, "shell", m.cfg.Shell)
-	s.send(edgeproto.TypeTermOpened, edgeproto.TermOpened{User: m.cfg.User, Shell: m.cfg.Shell})
-
-	pumped := make(chan struct{})
-	go func() { defer close(pumped); s.pump(proc) }()
-	go s.feed(proc)
-
 	var reason string
-	select {
-	case <-proc.Exited():
-		reason = edgeproto.TermReasonExit
-		select { // let the shell's last words out
-		case <-pumped:
-		case <-time.After(outputDrain):
+	if s.root != nil {
+		m.log.Info("root terminal session started", "stream", s.id, "window", s.win.id, "user", user, "shell", shell,
+			"root", true, "session", s.root.Session, "requester", s.root.Requester, "expires_at", s.root.ExpiresAt)
+		// A deadline may have passed while the helper was opening the pty.
+		select {
+		case <-rootExpired:
+			reason = edgeproto.TermReasonRootExpired
+		case <-s.win.expired:
+			reason = edgeproto.TermReasonWindowExpired
+		default:
 		}
-	case <-s.win.expired:
-		reason = edgeproto.TermReasonWindowExpired
-	case reason = <-s.failc:
-	case <-m.ctx.Done():
-		reason = edgeproto.TermReasonTunnelLost
+	} else {
+		m.log.Info("terminal session started", "stream", s.id, "window", s.win.id, "user", user, "shell", shell)
+	}
+	if reason == "" {
+		s.send(edgeproto.TypeTermOpened, edgeproto.TermOpened{User: user, Shell: shell, Root: s.root != nil})
+
+		pumped := make(chan struct{})
+		go func() { defer close(pumped); s.pump(proc) }()
+		go s.feed(proc)
+
+		select {
+		case <-proc.Exited():
+			reason = edgeproto.TermReasonExit
+			select { // let the shell's last words out
+			case <-pumped:
+			case <-time.After(outputDrain):
+			}
+		case <-s.win.expired:
+			reason = edgeproto.TermReasonWindowExpired
+		case <-rootExpired:
+			reason = edgeproto.TermReasonRootExpired
+		case reason = <-s.failc:
+		case <-m.ctx.Done():
+			reason = edgeproto.TermReasonTunnelLost
+		}
 	}
 
 	s.sendMu.Lock()
@@ -591,7 +665,10 @@ func (s *termSession) run() {
 	if closeFrame != nil && m.ctx.Err() == nil {
 		_ = m.t.write(m.ctx, edgeproto.TypeTermClose, s.id, closeFrame)
 	}
-	args := []any{"stream", s.id, "window", s.win.id, "user", m.cfg.User, "shell", m.cfg.Shell, "duration", time.Since(started).Round(time.Second).String(), "reason", reason}
+	args := []any{"stream", s.id, "window", s.win.id, "user", user, "shell", shell, "duration", time.Since(started).Round(time.Second).String(), "reason", reason}
+	if s.root != nil {
+		args = append(args, "root", true, "session", s.root.Session, "requester", s.root.Requester)
+	}
 	if reason == edgeproto.TermReasonExit {
 		args = append(args, "exit_code", code)
 	}

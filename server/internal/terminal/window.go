@@ -37,6 +37,16 @@ func (m *Module) windowApproved(ctx context.Context, tx pgx.Tx, req actions.Requ
 	if req.RequestedByID == nil || req.DecidedAt == nil || req.ExecuteBy == nil {
 		return fmt.Errorf("terminal request %d has no requester id or no window", req.ID)
 	}
+	if terms.Root {
+		list, err := m.devs.Devices(ctx)
+		if err != nil {
+			return fmt.Errorf("list devices: %w", err)
+		}
+		dev, found := findDevice(list, req.DeviceID)
+		if !found || dev.Facts.Terminal == nil || !dev.Facts.Terminal.Root {
+			return &actions.Error{Status: http.StatusConflict, Code: "root_unavailable", Message: "这台主机没有开放 root 会话"}
+		}
+	}
 	var maxTransfers *int64
 	if terms.MaxTransfers != nil {
 		n := int64(*terms.MaxTransfers)
@@ -46,7 +56,7 @@ func (m *Module) windowApproved(ctx context.Context, tx pgx.Tx, req actions.Requ
 		requestID: req.ID, deviceID: req.DeviceID, userID: *req.RequestedByID, deviceName: req.DeviceName,
 		username: req.RequestedBy, displayName: req.RequestedByName, approvedBy: req.DecidedBy, approvedByID: req.DecidedByID,
 		reason: req.Reason, loginUser: req.Params["user"], shell: req.Params["shell"], privileged: req.Params["privileged"] == "true",
-		upload: req.Params["upload"] == "true", download: req.Params["download"] == "true", recorded: terms.Record,
+		root: terms.Root, upload: terms.Upload, download: terms.Download, recorded: terms.Record,
 		maxTransfers: maxTransfers, startsAt: *req.DecidedAt, expiresAt: *req.ExecuteBy,
 	})
 }
@@ -58,7 +68,7 @@ func scopeProblem(w Window, scope *edgeproto.TerminalScope) string {
 	case scope == nil || !scope.Enabled:
 		return reasonNotEnabled
 	case scope.User != w.LoginUser || scope.Shell != w.Shell || scope.Privileged != w.Privileged,
-		w.Upload && !scope.Upload, w.Download && !scope.Download:
+		w.Root && !scope.Root, w.Upload && !scope.Upload, w.Download && !scope.Download:
 		return reasonScopeChanged
 	}
 	return ""
@@ -209,7 +219,7 @@ func mayView(w Window, user auth.User) bool {
 // windowForUser fills in what user may do with the window.
 func windowForUser(w Window, user auth.User) Window {
 	w.CanUse = w.active() && w.UserID == user.ID
-	w.CanEnd = w.active() && (w.UserID == user.ID || user.Can("admin"))
+	w.CanEnd = w.active() && mayView(w, user)
 	return w
 }
 
@@ -318,8 +328,8 @@ func (m *Module) windowDetailHTTP(w http.ResponseWriter, r *http.Request, user a
 	httpapi.WriteJSON(w, http.StatusOK, windowDetail{Window: m.present(r.Context(), win, user), Sessions: sessions, Transfers: transfers})
 }
 
-// endWindowHTTP ends a window early: its requester or an administrator. It waits a little for the
-// sessions to be gone so the answer shows them ended.
+// endWindowHTTP ends a window early: its requester, approver or an administrator. It waits a
+// little for the sessions to be gone so the answer shows them ended.
 func (m *Module) endWindowHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
 	win, ok := m.windowOf(w, r, user)
 	if !ok {
@@ -328,10 +338,10 @@ func (m *Module) endWindowHTTP(w http.ResponseWriter, r *http.Request, user auth
 	reason := windowEndedByUser
 	switch {
 	case win.UserID == user.ID:
-	case user.Can("admin"):
+	case user.Can("admin"), win.ApprovedByID != nil && *win.ApprovedByID == user.ID:
 		reason = windowTerminated
 	default:
-		httpapi.WriteErrorCode(w, http.StatusForbidden, "terminal.cannot_end", "只有申请人或管理员可以结束这个窗口")
+		httpapi.WriteErrorCode(w, http.StatusForbidden, "terminal.cannot_end", "只有申请人、批准人或管理员可以结束这个窗口")
 		return
 	}
 	waits, ok, err := m.void(r.Context(), win.ID, reason, user.Username)

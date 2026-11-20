@@ -5,12 +5,14 @@
 #   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --upgrade [--insecure]
 # Scope lists are comma-separated; units accept a trailing *, and action lists require --allow-actions.
 # --allow-terminal lets people approved on the platform open an interactive shell here, as
-# --terminal-user (never root, or a member of a group that amounts to root, unless
-# --terminal-allow-root). The Edge cannot verify the approval itself: whoever controls the server can
-# open such a shell. The Edge then holds CAP_SETUID, CAP_SETGID and CAP_KILL; programs it starts do
-# not. The shell inherits the unit's sandbox: system directories stay read-only, only that user's
-# home is writable, sudo and su cannot raise privileges (NoNewPrivileges), while the user's own
-# rights and groups apply as usual. Loosening it is the owner's edit to the unit.
+# --terminal-user, which must never be root. --terminal-allow-root installs the root shell helper
+# (see render_config) and lets an approver grant root sessions per approval. It is also required
+# when --terminal-user belongs to a group that amounts to root. The Edge cannot verify the approval
+# itself: whoever controls the server can open such a shell. The Edge then holds CAP_SETUID,
+# CAP_SETGID and CAP_KILL; programs it starts do not. Ordinary shells inherit the unit's sandbox:
+# system directories stay read-only, only that user's home is writable, sudo and su cannot raise
+# privileges (NoNewPrivileges), while the user's own rights and groups apply as usual. Loosening
+# it is the owner's edit to the unit.
 # --terminal-allow-upload and --terminal-allow-download (each off by default; a terminal does not
 # imply file transfer) let the same people move files within an approved terminal window. Files are
 # read and written as --terminal-user, so that user's rights decide what is reachable, and only its
@@ -336,8 +338,8 @@ preflight_plan() {
       exit 2
     fi
     uid=$(printf '%s\n' "$entry" | cut -d: -f3)
-    if [ "$uid" = 0 ] && [ -z "$TERMINAL_ROOT" ]; then
-      echo "终端用户 $TERMINAL_USER 是 root（uid 0）；确要让终端以 root 运行，需同时指定 --terminal-allow-root。" >&2
+    if [ "$uid" = 0 ]; then
+      echo "终端用户 $TERMINAL_USER 是 root（uid 0）：终端用户必须是普通用户；需要 root 时加 --terminal-allow-root，由审批人逐次授权。" >&2
       exit 2
     fi
     # Groups whose members can take the host over count as root (the Edge's list is the same).
@@ -699,6 +701,43 @@ EOF
     rm -f /etc/systemd/system/picus-edge-restart.socket /etc/systemd/system/picus-edge-restart@.service
   fi
 
+  systemctl stop picus-edge-rootshell.socket >/dev/null 2>&1 || true
+  systemctl stop 'picus-edge-rootshell@*.service' >/dev/null 2>&1 || true
+  if [ -n "$TERMINAL_ROOT" ] && [ -n "$ALLOW_TERMINAL" ]; then
+    cat > "$TMP" <<EOF
+[Unit]
+Description=Picus Edge root shell helper socket
+
+[Socket]
+ListenStream=/run/picus-edge-rootshell.sock
+SocketUser=$USER_NAME
+SocketGroup=$USER_NAME
+SocketMode=0600
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target
+EOF
+    install -m 0644 -o root -g root "$TMP" /etc/systemd/system/picus-edge-rootshell.socket
+    cat > "$TMP" <<EOF
+[Unit]
+Description=Picus Edge root shell (one approved root session)
+
+[Service]
+# No sandbox on purpose: this is the root shell an approver granted. The helper ends it when the
+# Edge hangs up or the grant's time is over; systemd then kills whatever is left in this instance.
+ExecStart=$BIN root-shell
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+EOF
+    install -m 0644 -o root -g root "$TMP" /etc/systemd/system/picus-edge-rootshell@.service
+  else
+    systemctl disable picus-edge-rootshell.socket >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/picus-edge-rootshell.socket /etc/systemd/system/picus-edge-rootshell@.service
+  fi
+
   if [ -n "$ACTION_UNITS" ] && [ -n "$F_POLKIT_RESTART" ]; then
     install -d -m 0755 /etc/polkit-1/rules.d
     {
@@ -804,7 +843,7 @@ SupplementaryGroups=$CONTAINER_GROUP
     CAPS="${CAPS:+$CAPS }CAP_SETUID CAP_SETGID CAP_KILL"
     CAPS_COMMENT="${CAPS_COMMENT}# The terminal: CAP_SETUID and CAP_SETGID start the shell as $TERMINAL_USER, CAP_KILL ends what it leaves behind.
 "
-    # The shells live in this unit's cgroup: these caps hold for the whole service (the Edge itself
+    # Ordinary shells live in this unit's cgroup: these caps hold for the whole service (the Edge itself
     # needs a few dozen tasks and tens of MB), so a fork bomb or a runaway program in a terminal hits
     # them instead of taking the host down.
     LIMITS=1
@@ -818,8 +857,13 @@ SupplementaryGroups=$CONTAINER_GROUP
     TERMINAL_NOTE="终端已开启：平台上经人审批后，可以在这台机器上以 $TERMINAL_USER 打开交互 shell，执行任意命令。
 - 审批在平台上进行，Edge 无法核实：平台服务器一旦被攻破，就能在这台机器上以 $TERMINAL_USER 开 shell。
 - picus-edge 进程本身因此持有 CAP_SETUID、CAP_SETGID、CAP_KILL（它启动的程序都不持有）。
-- shell 继承 picus-edge 服务的沙箱：系统目录只读，只有 $TERMINAL_USER 的 home 可写；NoNewPrivileges 使 sudo、su 无法提权，
-  但 $TERMINAL_USER 自身的权限和所属的组照常生效。整个服务最多 ${TASKS_LIMIT}1G 内存。
+- 普通 shell 继承 picus-edge 服务的沙箱：系统目录只读，只有 $TERMINAL_USER 的 home 可写；NoNewPrivileges 使 sudo、su 无法提权，
+  但 $TERMINAL_USER 自身的权限和所属的组照常生效。整个服务最多 ${TASKS_LIMIT}1G 内存。"
+    if [ -n "$TERMINAL_ROOT" ]; then
+      TERMINAL_NOTE="$TERMINAL_NOTE
+- 允许申请 root：审批人可以对单次申请授权 root，root shell 由 picus-edge-rootshell 助手起，不受 picus-edge 沙箱限制；到期或断开时助手结束整个会话。picus-edge 进程本身仍以 $USER_NAME 运行。"
+    fi
+    TERMINAL_NOTE="$TERMINAL_NOTE
 - 文件传输：上传$UPLOAD_STATE，下载$DOWNLOAD_STATE；开启的方向以 $TERMINAL_USER 的身份读写文件，只在审批的时间窗内。
 要放宽或关闭，由这台机器的主人修改 /etc/systemd/system/picus-edge.service 或重新运行安装脚本。"
   fi
@@ -918,6 +962,10 @@ start_selftest() {
   if [ -n "$ACTION_HELPER" ]; then
     systemctl enable picus-edge-restart.socket
     systemctl start picus-edge-restart.socket
+  fi
+  if [ -n "$TERMINAL_ROOT" ] && [ -n "$ALLOW_TERMINAL" ]; then
+    systemctl enable picus-edge-rootshell.socket
+    systemctl start picus-edge-rootshell.socket
   fi
   systemctl enable picus-edge.service
   # Discard previous checks so only this startup can supply the results.

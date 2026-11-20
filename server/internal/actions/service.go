@@ -88,9 +88,10 @@ func (m *Module) AllowSelfApproval(on bool) { m.selfApproval = on }
 // SelfApprovalAllowed reports whether the module allows users to decide their own requests.
 func (m *Module) SelfApprovalAllowed() bool { return m.selfApproval }
 
-// barred reports whether user may not decide r because it is their own and self-approval is off.
+// barred reports whether user may not decide their own request. A request for root always
+// needs another person to approve it.
 func (m *Module) barred(r Request, user auth.User) bool {
-	return !m.selfApproval && isOwn(r, user)
+	return isOwn(r, user) && (!m.selfApproval || TerminalRootAsked(r))
 }
 
 func New(pool *pgxpool.Pool, queue *jobs.Queue, devs Devices, incs Incidents, log *slog.Logger) *Module {
@@ -505,10 +506,10 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 		terminal := req.Action == ActionTerminal
 		var terms *TerminalTerms
 		if terminal && approve {
-			window = time.Duration(TerminalMinutes(req)) * time.Minute
 			if terms, refusal = choice.terms(req); refusal != nil {
 				return nil
 			}
+			window = time.Duration(terms.Minutes) * time.Minute
 		}
 		if req, err = setDecision(ctx, tx, id, status, user.Username, user.ID, user.DisplayName, note, window, terms); err != nil {
 			return err
@@ -518,7 +519,9 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 			extra["self_approval"] = true
 		}
 		if terms != nil {
-			extra["record"], extra["max_transfers"] = terms.Record, terms.MaxTransfers
+			extra["root"], extra["minutes"] = terms.Root, terms.Minutes
+			extra["upload"], extra["download"] = terms.Upload, terms.Download
+			extra["max_transfers"] = terms.MaxTransfers
 		}
 		if err := auth.AuditDetailIn(ctx, tx, user.Username, auditAction, target(id), auditDetail(req, extra)); err != nil {
 			return err

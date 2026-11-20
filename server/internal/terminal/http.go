@@ -61,12 +61,13 @@ func sameOrigin(required bool, next func(http.ResponseWriter, *http.Request, aut
 }
 
 // request files a request for a terminal window on a device whose owner opened it to terminals,
-// and to file transfer in the directions asked for.
+// and allows root and file transfer as asked for.
 func (m *Module) request(w http.ResponseWriter, r *http.Request, user auth.User) {
 	var body struct {
 		DeviceID int64  `json:"device_id"`
 		Reason   string `json:"reason"`
 		Minutes  int    `json:"minutes"`
+		Root     bool   `json:"root"`
 		Upload   bool   `json:"upload"`
 		Download bool   `json:"download"`
 	}
@@ -84,6 +85,10 @@ func (m *Module) request(w http.ResponseWriter, r *http.Request, user auth.User)
 		return
 	}
 	scope := dev.Facts.Terminal
+	if body.Root && (scope == nil || !scope.Root) {
+		httpapi.WriteErrorCode(w, http.StatusConflict, "terminal.root_unavailable", "这台主机没有开放 root 会话")
+		return
+	}
 	if scope == nil || !scope.Enabled {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.not_enabled_on_device", "这台机器未开放终端")
 		return
@@ -97,7 +102,7 @@ func (m *Module) request(w http.ResponseWriter, r *http.Request, user auth.User)
 		return
 	}
 	req, err := m.acts.RequestTerminal(r.Context(), user, actions.TerminalProposal{
-		DeviceID: dev.ID, DeviceName: dev.Name, Minutes: body.Minutes, Reason: body.Reason,
+		DeviceID: dev.ID, DeviceName: dev.Name, Minutes: body.Minutes, Reason: body.Reason, Root: body.Root,
 		LoginUser: scope.User, Shell: scope.Shell, Privileged: scope.Privileged, Upload: body.Upload, Download: body.Download})
 	if err != nil {
 		m.writeActionsError(w, r, err)

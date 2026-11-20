@@ -26,7 +26,8 @@
     "shells_other": "已開啟 {{count}} 個 shell",
     "shellsHint": "這個視窗已開啟的 shell，最多 {{max}} 個",
     "full": "已達到 {{max}} 個 shell 的上限",
-    "end": "結束視窗"
+    "end": "結束視窗",
+    "rootHint": "審批人授權的 root 會話，時間窗到期自動斷開"
   },
   "cmd": {
     "newTab": "新建標籤頁",

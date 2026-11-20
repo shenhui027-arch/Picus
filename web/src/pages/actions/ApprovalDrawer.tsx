@@ -1,15 +1,16 @@
-import { Bot, Check, CircleHelp, LoaderCircle, MessageSquare, PlugZap, Siren, TerminalSquare, TriangleAlert, UserX, Workflow, X } from 'lucide-react';
+import { Bot, Check, CircleHelp, LoaderCircle, MessageSquare, PlugZap, ShieldAlert, Siren, TriangleAlert, UserX, Workflow, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { formatClock, formatDateTime, formatDuration } from '../../lib/format';
-import { Ago, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Field, InfoTip, Spinner, Swap, Switch, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
+import { formatClock, formatDateTime } from '../../lib/format';
+import { Ago, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Field, InfoTip, Spinner, Swap, Textarea, toast, Tooltip } from '../../ui';
+import { useDevices, type Device } from '../devices/api';
 import { useTimezone } from '../incidents/time';
 import { formatSpan } from '../investigate/format';
 import { SkeletonRows } from '../mcp/parts';
 import { clockText, useNow } from '../terminal/clock';
-import { TerminalAsk, TerminalWho } from '../terminal/parts';
+import { askOf, TerminalCard, TerminalChoiceFields, useRootBlock, useTerminalChoice } from '../terminal/ApprovalCard';
 import { useWorkflowRun } from '../workflows/api';
 import { inFlight, useApprove, useCancel, useReject, type ActionRequest } from './api';
 import { McpArguments, McpCallBlock } from './McpCall';
@@ -232,59 +233,74 @@ function Output({ request }: { request: ActionRequest }) {
   );
 }
 
-function ApproveDialog({ request, open, onClose }: { request: ActionRequest; open: boolean; onClose: () => void }) {
+/** The device a request is for, from the device list (its address, system and terminal scope); undefined while loading or once removed. */
+function useDeviceOf(request: ActionRequest): Device | undefined {
+  const devices = useDevices();
+  return devices.data?.items.find(device => device.id === request.device_id);
+}
+
+/** Approving a terminal: the request as a card, then what the approver may change, then the note. */
+function TerminalApproveDialog({ request, open, onClose }: { request: ActionRequest; open: boolean; onClose: () => void }) {
   const { t } = useTranslation('actions', { keyPrefix: 'approve' });
   const { t: te } = useTranslation('actions', { keyPrefix: 'errors' });
-  const name = useActionName()(request.action);
   const approve = useApprove(request.id);
-  const terminal = isTerminal(request);
-  const call = request.mcp;
+  const device = useDeviceOf(request);
+  const rootBlock = useRootBlock()(device);
+  const state = useTerminalChoice(request, !rootBlock);
   const stale = request.status !== 'pending';
   const [note, setNote] = useState('');
-  // Recording is the approver's call, on by default; the requester never sees a choice.
-  const [record, setRecord] = useState(true);
-  // How many file transfers the window may carry: unlimited unless the approver types a number.
-  const transfers = request.params.upload === 'true' || request.params.download === 'true';
-  const [limited, setLimited] = useState(false);
-  const [limit, setLimit] = useState('');
-  const limitValue = Number(limit);
-  const limitBad = limited && !(Number.isInteger(limitValue) && limitValue >= 1 && limitValue <= 10000);
   return (
     <Dialog open={open} onOpenChange={next => { if (!next && !approve.isPending) onClose(); }}>
-      <DialogContent size="lg" title={terminal ? t('terminalTitle') : call ? t('mcpTitle', { tool: call.tool }) : t('title', { name })} description={call ? t('mcpConsequence', { server: call.server, tool: call.tool }) : terminal ? t('terminalConsequence', { device: request.device_name, requester: request.requested_by_name || request.requested_by, duration: formatDuration((Number(request.params.minutes) || 60) * 60_000) }) : t('consequence', { device: request.device_name })}>
-        {!terminal && !call && <StepsBlock steps={request.steps} />}
-        {call && <McpArguments call={call} className="max-h-[240px]" />}
-        {terminal && <TerminalWho user={request.params.user} shell={request.params.shell} privileged={request.params.privileged === 'true'} />}
-        {terminal && <TerminalAsk params={request.params} />}
-        {terminal && <label className="flex items-center gap-2.5 text-[13px]"><Switch checked={record} onCheckedChange={setRecord} />{t('record')}</label>}
-        {terminal && transfers && (
-          <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
-            <span id="transfer-limit">{t('transferLimit')}</span>
-            <ToggleChips
-              single aria-labelledby="transfer-limit" value={[limited ? 'limited' : 'unlimited']}
-              options={[{ value: 'unlimited', label: t('unlimited') }, { value: 'limited', label: t('limited') }]}
-              onChange={([next]) => setLimited(next === 'limited')}
-            />
-            {limited && (
-              <input
-                type="number" min={1} max={10000} step={1} inputMode="numeric" autoFocus placeholder="1–10000" value={limit} onChange={event => setLimit(event.target.value)} aria-label={t('transferLimit')} aria-invalid={limitBad}
-                className={`ui-reveal h-7 w-24 rounded-md border bg-bg px-2 text-[13px] tabular-nums placeholder:text-dim ${limitBad && limit ? 'border-bad' : 'border-line-strong'}`}
-              />
-            )}
-            {limitBad && limit !== '' && <span role="alert" className="text-xs text-bad">{t('limitInvalid')}</span>}
-          </div>
-        )}
+      <DialogContent size="lg" title={t('terminalTitle')}>
+        <TerminalCard request={request} device={device} choice={state} />
+        <TerminalChoiceFields state={state} rootBlock={askOf(request).root ? rootBlock : ''} />
         <Field label={t('note')}>{control => <Textarea {...control} rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)} />}</Field>
         {stale && <p role="alert" className="ui-reveal text-[13px] text-warn">{te('not_pending')}</p>}
         {approve.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{approve.error.message}</p>}
         <DialogFooter>
           <Button disabled={approve.isPending} onClick={onClose}>{t('cancel')}</Button>
           <Button
-            variant="primary" disabled={approve.isPending || limitBad || stale}
-            onClick={() => approve.mutate({ note: note.trim(), record: terminal ? record : undefined, max_transfers: terminal && transfers && limited ? limitValue : undefined }, { onSuccess: () => { toast({ title: terminal ? t('terminalDone') : t('done', { name }), tone: 'ok' }); onClose(); } })}
+            variant="primary" disabled={approve.isPending || state.limitBad || stale}
+            onClick={() => approve.mutate({ note: note.trim(), terminal: state.choice }, { onSuccess: () => { toast({ title: t('terminalDone'), tone: 'ok' }); onClose(); } })}
+          >
+            {approve.isPending ? <Spinner /> : state.root && <ShieldAlert size={14} aria-hidden />}
+            {state.root ? t('approveRoot') : t('terminalConfirm')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ApproveDialog({ request, open, onClose }: { request: ActionRequest; open: boolean; onClose: () => void }) {
+  if (isTerminal(request)) return <TerminalApproveDialog request={request} open={open} onClose={onClose} />;
+  return <ActionApproveDialog request={request} open={open} onClose={onClose} />;
+}
+
+function ActionApproveDialog({ request, open, onClose }: { request: ActionRequest; open: boolean; onClose: () => void }) {
+  const { t } = useTranslation('actions', { keyPrefix: 'approve' });
+  const { t: te } = useTranslation('actions', { keyPrefix: 'errors' });
+  const name = useActionName()(request.action);
+  const approve = useApprove(request.id);
+  const call = request.mcp;
+  const stale = request.status !== 'pending';
+  const [note, setNote] = useState('');
+  return (
+    <Dialog open={open} onOpenChange={next => { if (!next && !approve.isPending) onClose(); }}>
+      <DialogContent size="lg" title={call ? t('mcpTitle', { tool: call.tool }) : t('title', { name })} description={call ? t('mcpConsequence', { server: call.server, tool: call.tool }) : t('consequence', { device: request.device_name })}>
+        {!call && <StepsBlock steps={request.steps} />}
+        {call && <McpArguments call={call} className="max-h-[240px]" />}
+        <Field label={t('note')}>{control => <Textarea {...control} rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)} />}</Field>
+        {stale && <p role="alert" className="ui-reveal text-[13px] text-warn">{te('not_pending')}</p>}
+        {approve.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{approve.error.message}</p>}
+        <DialogFooter>
+          <Button disabled={approve.isPending} onClick={onClose}>{t('cancel')}</Button>
+          <Button
+            variant="primary" disabled={approve.isPending || stale}
+            onClick={() => approve.mutate({ note: note.trim() }, { onSuccess: () => { toast({ title: t('done', { name }), tone: 'ok' }); onClose(); } })}
           >
             {approve.isPending && <Spinner />}
-            {t(terminal ? 'terminalConfirm' : 'confirm')}
+            {t('confirm')}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -472,6 +488,7 @@ function Body({ request, detailError, onRetry }: { request: ActionRequest; detai
   const terminal = isTerminal(request);
   const call = request.mcp;
   const deadline = request.execute_by ? Date.parse(request.execute_by) : null;
+  const device = useDeviceOf(request);
   return (
     <div key={request.id} className="ui-swap flex flex-col gap-5 px-5 py-4">
       {request.status === 'pending' && request.no_approver && (
@@ -484,15 +501,7 @@ function Body({ request, detailError, onRetry }: { request: ActionRequest; detai
         </div>
       )}
       {terminal ? (
-        <div role="note" className="flex gap-2.5 rounded-lg border border-warn/40 bg-warn-soft px-3.5 py-3">
-          <TerminalSquare size={16} aria-hidden className="mt-0.5 shrink-0 text-warn" />
-          <div className="min-w-0">
-            <p className="m-0 text-[13px] font-semibold leading-5">{t('drawer.terminalTitle', { duration: formatDuration((Number(request.params.minutes) || 0) * 60_000) })}</p>
-            <p className="m-0 mt-0.5 text-[13px] leading-5 text-muted">{t('catalog.terminal.open.impact')}</p>
-            <TerminalWho className="mt-2" user={request.params.user} shell={request.params.shell} privileged={request.params.privileged === 'true'} />
-            <TerminalAsk className="mt-2" params={request.params} />
-          </div>
-        </div>
+        <TerminalCard request={request} device={device} reason={false} />
       ) : call ? (
         <McpCallBlock call={call} />
       ) : (
@@ -502,25 +511,21 @@ function Body({ request, detailError, onRetry }: { request: ActionRequest; detai
         </section>
       )}
 
-      <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2.5">
-        {!call && <Fact label={t(terminal ? 'drawer.device' : 'drawer.where')}>{terminal ? request.device_name : t('drawer.whereText', { device: request.device_name })}</Fact>}
-        {terminal ? (
-          <>
-            <Fact label={t('drawer.duration')}>{formatDuration((Number(request.params.minutes) || 0) * 60_000)}</Fact>
-            {request.record !== undefined && request.status !== 'pending' && request.status !== 'rejected' && (
-              <Fact label={t('drawer.recording')}>{t(request.record ? 'drawer.recorded' : 'drawer.notRecorded')}</Fact>
-            )}
-            {request.max_transfers !== undefined && request.status !== 'pending' && request.status !== 'rejected' && (request.params.upload === 'true' || request.params.download === 'true') && (
-              <Fact label={t('drawer.transferLimit')}>{request.max_transfers ? t('drawer.transferMax', { count: request.max_transfers }) : t('approve.unlimited')}</Fact>
-            )}
-          </>
-        ) : (
-          <>
-            <Fact label={t('drawer.impact')}>{t(`catalog.${request.action}.impact`, { defaultValue: '—' })}</Fact>
-            <Fact label={t('drawer.undo')}>{t(`catalog.${request.action}.undo`, { defaultValue: '—' })}</Fact>
-          </>
-        )}
-      </dl>
+      {terminal ? (
+        (request.record === false || !!request.max_transfers) && (
+          <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2.5">
+            {/* A window approved while recording was still a choice may not be recorded. */}
+            {request.record === false && <Fact label={t('drawer.recording')}>{t('drawer.notRecorded')}</Fact>}
+            {!!request.max_transfers && <Fact label={t('drawer.transferLimit')}>{t('drawer.transferMax', { count: request.max_transfers })}</Fact>}
+          </dl>
+        )
+      ) : (
+        <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2.5">
+          {!call && <Fact label={t('drawer.where')}>{t('drawer.whereText', { device: request.device_name })}</Fact>}
+          <Fact label={t('drawer.impact')}>{t(`catalog.${request.action}.impact`, { defaultValue: '—' })}</Fact>
+          <Fact label={t('drawer.undo')}>{t(`catalog.${request.action}.undo`, { defaultValue: '—' })}</Fact>
+        </dl>
+      )}
 
       <section>
         {ai ? (

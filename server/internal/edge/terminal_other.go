@@ -21,5 +21,8 @@ func hostThreadCaps() (CapInfo, error) { return CapInfo{}, nil }
 // ClearInheritableCaps has nothing to do where there are no Linux capabilities.
 func ClearInheritableCaps() error { return nil }
 
+// SetNoNewPrivs has nothing to do where there is no Linux no_new_privs flag.
+func SetNoNewPrivs() error { return nil }
+
 // RunAs is for systemd on Linux only.
 func RunAs(string, bool) error { return errors.New("--run-as 只支持 Linux") }

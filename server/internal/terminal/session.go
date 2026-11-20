@@ -275,10 +275,20 @@ func (s *session) open(ctx context.Context) bool {
 		case <-opening:
 		}
 	}()
-	stream, started, err := m.devs.OpenTerminal(openCtx, s.win.DeviceID, edgeproto.TermOpen{
+	req := edgeproto.TermOpen{
 		Cols: s.cols, Rows: s.rows, Window: strconv.FormatInt(s.win.ID, 10),
 		RemainingSeconds: max(int(math.Ceil(time.Until(s.win.ExpiresAt).Seconds())), 1),
-		User:             s.win.LoginUser, Shell: s.win.Shell})
+		User:             s.win.LoginUser, Shell: s.win.Shell,
+	}
+	if s.win.Root {
+		req.Root = &edgeproto.RootGrant{
+			Window:    req.Window,
+			Session:   strconv.FormatInt(s.id, 10),
+			Requester: s.user.Username,
+			ExpiresAt: s.win.ExpiresAt.Unix(),
+		}
+	}
+	stream, started, err := m.devs.OpenTerminal(openCtx, s.win.DeviceID, req)
 	close(opening)
 
 	var closed *devices.TerminalClosed
@@ -310,6 +320,11 @@ func (s *session) open(ctx context.Context) bool {
 		return false
 	}
 	s.stream = stream
+	if s.win.Root && !started.Root {
+		stream.Close()
+		s.finish(ctx, ended{reason: reasonEdgeRefused, detail: edgeproto.TermReasonRootUnavailable})
+		return false
+	}
 	if e, over := s.overBeforeShell(); over { // the end came while the Edge answered
 		stream.Close()
 		s.finish(ctx, e)
@@ -373,7 +388,7 @@ func (m *Module) refusal(closed *devices.TerminalClosed) ended {
 		return ended{reason: reasonTooMany}
 	case edgeproto.TermReasonWindowFull:
 		return ended{reason: reasonWindowFull}
-	case edgeproto.TermReasonWindowExpired:
+	case edgeproto.TermReasonWindowExpired, edgeproto.TermReasonRootExpired:
 		return ended{reason: reasonWindowNotActive}
 	}
 	return ended{reason: reasonEdgeRefused, detail: closed.Reason}
@@ -624,7 +639,7 @@ func (s *session) streamEnd(ctx context.Context, err error) ended {
 				e.detail = strconv.Itoa(*closed.ExitCode)
 			}
 			return e
-		case edgeproto.TermReasonWindowExpired:
+		case edgeproto.TermReasonWindowExpired, edgeproto.TermReasonRootExpired:
 			return ended{reason: reasonWindowExpired}
 		}
 		return ended{reason: reasonEdgeClosed, detail: closed.Reason}

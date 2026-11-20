@@ -28,6 +28,7 @@ type Window struct {
 	LoginUser       string `json:"login_user"`
 	Shell           string `json:"shell"`
 	Privileged      bool   `json:"privileged"`
+	Root            bool   `json:"root"`
 	Upload          bool   `json:"upload"`
 	Download        bool   `json:"download"`
 	Recorded        bool   `json:"recorded"`
@@ -132,7 +133,7 @@ type querier interface {
 const windowActive = `(w.ended_at IS NULL AND w.expires_at > now())`
 
 const windowColumns = `w.request_id, w.device_id, w.device_name, w.username, w.user_id, w.user_display_name, w.approved_by, w.approved_by_id,
-	w.reason, w.login_user, w.shell, w.privileged, w.allow_upload, w.allow_download, w.recorded, w.max_transfers, w.starts_at, w.expires_at, w.ended_at,
+	w.reason, w.login_user, w.shell, w.privileged, w.root, w.allow_upload, w.allow_download, w.recorded, w.max_transfers, w.starts_at, w.expires_at, w.ended_at,
 	w.end_reason, w.ended_by, ` + windowActive + `,
 	(SELECT count(*) FROM terminal_sessions s WHERE s.request_id = w.request_id),
 	(SELECT count(*) FROM terminal_sessions s WHERE s.request_id = w.request_id AND s.status IN ('opening', 'active')),
@@ -144,7 +145,7 @@ func scanWindow(row pgx.Row) (Window, error) {
 	var w Window
 	var active bool
 	err := row.Scan(&w.ID, &w.DeviceID, &w.DeviceName, &w.Username, &w.UserID, &w.UserDisplayName, &w.ApprovedBy, &w.ApprovedByID,
-		&w.Reason, &w.LoginUser, &w.Shell, &w.Privileged, &w.Upload, &w.Download, &w.Recorded, &w.MaxTransfers, &w.StartsAt, &w.ExpiresAt, &w.EndedAt,
+		&w.Reason, &w.LoginUser, &w.Shell, &w.Privileged, &w.Root, &w.Upload, &w.Download, &w.Recorded, &w.MaxTransfers, &w.StartsAt, &w.ExpiresAt, &w.EndedAt,
 		&w.EndReason, &w.EndedBy, &active, &w.SessionCount, &w.ActiveSessions, &w.TransferCount, &w.TransferredBytes, &w.TransfersUsed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return w, errNoWindow
@@ -207,16 +208,16 @@ type newWindow struct {
 	deviceName, username, displayName, approvedBy string
 	reason, loginUser, shell                      string
 	approvedByID, maxTransfers                    *int64
-	privileged, upload, download, recorded        bool
+	privileged, root, upload, download, recorded  bool
 	startsAt, expiresAt                           time.Time
 }
 
 func insertWindow(ctx context.Context, db querier, n newWindow) error {
 	_, err := db.Exec(ctx, `INSERT INTO terminal_windows (request_id, device_id, device_name, username, user_id, user_display_name,
-		approved_by, approved_by_id, reason, login_user, shell, privileged, allow_upload, allow_download, recorded, starts_at, expires_at, max_transfers)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+		approved_by, approved_by_id, reason, login_user, shell, privileged, root, allow_upload, allow_download, recorded, starts_at, expires_at, max_transfers)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
 		n.requestID, n.deviceID, n.deviceName, n.username, n.userID, n.displayName, n.approvedBy, n.approvedByID, n.reason,
-		n.loginUser, n.shell, n.privileged, n.upload, n.download, n.recorded, n.startsAt, n.expiresAt, n.maxTransfers)
+		n.loginUser, n.shell, n.privileged, n.root, n.upload, n.download, n.recorded, n.startsAt, n.expiresAt, n.maxTransfers)
 	if err != nil {
 		return fmt.Errorf("insert terminal window: %w", err)
 	}

@@ -49,7 +49,7 @@ func resolveTerminalHost(user, shell string, allowRoot bool) (TerminalConfig, er
 	}
 	euid := os.Geteuid()
 	// A shell under the Edge's own account could read the device credential in the state directory
-	// and signal the Edge. Root as root is the owner's explicit --terminal-allow-root.
+	// and signal the Edge.
 	if euid != 0 && uint32(euid) == cfg.uid {
 		return TerminalConfig{}, fmt.Errorf("终端用户 %s 就是 Edge 自己的运行用户：终端里能读到设备凭据，请指定另一个系统用户", user)
 	}
@@ -96,6 +96,16 @@ func ClearInheritableCaps() error {
 	return nil
 }
 
+// SetNoNewPrivs sets no_new_privs on every thread of the Edge, so nothing it starts can gain
+// privileges through a setuid or file-capability program (sudo, su, ping), whatever its unit
+// says. main calls it once at startup after ClearInheritableCaps; it cannot be undone.
+func SetNoNewPrivs() error {
+	if _, _, errno := syscall.AllThreadsSyscall(syscall.SYS_PRCTL, unix.PR_SET_NO_NEW_PRIVS, 1, 0); errno != 0 {
+		return fmt.Errorf("set no_new_privs: %w", errno)
+	}
+	return nil
+}
+
 // inheritableCapsClear reports whether the calling thread has empty ambient and inheritable sets.
 func inheritableCapsClear() (bool, error) {
 	caps, err := threadCaps()
@@ -105,8 +115,8 @@ func inheritableCapsClear() (bool, error) {
 	return caps.Inheritable == 0 && caps.Ambient == 0, nil
 }
 
-// startShell starts cfg's login shell on a new pty. It refuses to while the Edge still has
-// capabilities a shell would inherit, should ClearInheritableCaps not have run.
+// startShell starts cfg's login shell on a new pty, after checking the thread's capabilities and
+// no_new_privs.
 func startShell(cfg TerminalConfig, cols, rows int) (shellProcess, error) {
 	// The check, the pty and the fork happen on the same thread.
 	runtime.LockOSThread()
@@ -117,6 +127,9 @@ func startShell(cfg TerminalConfig, cols, rows int) (shellProcess, error) {
 	}
 	if !clear {
 		return nil, errors.New("the Edge still holds ambient or inheritable capabilities; ClearInheritableCaps has not run")
+	}
+	if nnp, err := unix.PrctlRetInt(unix.PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0); err != nil || nnp != 1 {
+		return nil, errors.New("the Edge has not set no_new_privs; SetNoNewPrivs has not run")
 	}
 	p, err := spawnShell(cfg, cols, rows)
 	if err != nil {
@@ -278,34 +291,10 @@ func spawnShell(cfg TerminalConfig, cols, rows int) (*ptyShell, error) {
 		master.Close()
 		return nil, fmt.Errorf("set window size: %w", err)
 	}
-	home := cfg.home
-	if home == "" {
-		home = "/"
-	}
-	dir := home
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		dir = "/"
-	}
-	// Nothing of the Edge's own environment: it may point at credentials or carry tokens.
-	env := []string{"HOME=" + home, "USER=" + cfg.User, "LOGNAME=" + cfg.User, "SHELL=" + cfg.Shell,
-		shellPath, "TERM=xterm-256color"}
-	if lang := shellLang(""); lang != "" {
-		env = append(env, "LANG="+lang)
-	}
-	cmd := &exec.Cmd{
-		Path:   cfg.Shell,
-		Args:   []string{"-" + filepath.Base(cfg.Shell)}, // a leading dash makes it a login shell
-		Env:    env,
-		Dir:    dir,
-		Stdin:  tty,
-		Stdout: tty,
-		Stderr: tty,
-		// Go opens every descriptor close-on-exec and no ExtraFiles are passed, so the shell gets
-		// the pty and nothing else of the Edge's (its tunnel, its credential file). Should the Edge
-		// die without closing the pty (it is killed), the kernel closes the master, which hangs the
-		// shell up all the same; Pdeathsig covers a shell that is not reading its terminal then.
-		SysProcAttr: &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0, Pdeathsig: syscall.SIGHUP},
-	}
+	cmd := loginShellCmd(cfg.User, cfg.home, cfg.Shell, tty)
+	// If the Edge dies, closing the pty master hangs the shell up; Pdeathsig covers a shell that
+	// is not reading its terminal then.
+	cmd.SysProcAttr.Pdeathsig = syscall.SIGHUP
 	if switchUser {
 		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: cfg.uid, Gid: cfg.gid, Groups: cfg.groups}
 	}
@@ -316,6 +305,34 @@ func spawnShell(cfg TerminalConfig, cols, rows int) (*ptyShell, error) {
 	p := &ptyShell{cmd: cmd, master: master, exited: make(chan struct{})}
 	go p.watch()
 	return p, nil
+}
+
+func loginShellCmd(user, home, shell string, tty *os.File) *exec.Cmd {
+	if home == "" {
+		home = "/"
+	}
+	dir := home
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		dir = "/"
+	}
+	// Nothing of the Edge's own environment: it may point at credentials or carry tokens.
+	env := []string{"HOME=" + home, "USER=" + user, "LOGNAME=" + user, "SHELL=" + shell,
+		shellPath, "TERM=xterm-256color"}
+	if lang := shellLang(""); lang != "" {
+		env = append(env, "LANG="+lang)
+	}
+	return &exec.Cmd{
+		Path:   shell,
+		Args:   []string{"-" + filepath.Base(shell)}, // a leading dash makes it a login shell
+		Env:    env,
+		Dir:    dir,
+		Stdin:  tty,
+		Stdout: tty,
+		Stderr: tty,
+		// Go opens every descriptor close-on-exec and no ExtraFiles are passed, so the shell gets
+		// pty and nothing else.
+		SysProcAttr: &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0},
+	}
 }
 
 // ptyShell is a shell started by spawnShell.
