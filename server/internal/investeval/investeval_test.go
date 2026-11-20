@@ -126,6 +126,59 @@ func TestReplay(t *testing.T) {
 	}
 }
 
+func TestReplayAlertNotes(t *testing.T) {
+	const description = "连接池的等待时间超过阈值"
+	const runbook = "https://wiki.example/runbooks/db-pool"
+	for _, tc := range []struct {
+		name   string
+		alerts []incidents.Alert
+	}{
+		{"with alerts", []incidents.Alert{{Name: "PoolWaitHigh", Description: description, RunbookURL: runbook, StartsAt: replayAt}}},
+		{"legacy recording", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := recorded()
+			s.Incident.Description = "接口错误率过高"
+			s.Alerts = tc.alerts
+			dir := t.TempDir()
+			if err := Save(dir, s); err != nil {
+				t.Fatal(err)
+			}
+			if tc.alerts == nil {
+				raw, err := os.ReadFile(filepath.Join(dir, scenarioFile))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(raw), `"alerts":`) {
+					t.Fatal("legacy scenario contains an alerts field")
+				}
+			}
+			loaded, err := LoadAll(dir)
+			if err != nil || len(loaded) != 1 {
+				t.Fatalf("load: %v, %d scenarios", err, len(loaded))
+			}
+			model := llmtest.NewScripted(llmtest.Text("无法确定根因。"))
+			r := RunOne(context.Background(), loaded[0], Options{Model: model, ModelName: "scripted"})
+			requests := model.Requests()
+			if r.Error != "" || r.Report == nil || len(requests) == 0 {
+				t.Fatalf("replay: %q, %d model requests", r.Error, len(requests))
+			}
+			for _, m := range requests[0].Messages {
+				if m.Role != llm.RoleUser {
+					continue
+				}
+				for _, text := range []string{"告警补充说明", description, "Runbook：" + runbook} {
+					if got := strings.Contains(m.Text, text); got != (tc.alerts != nil) {
+						t.Errorf("user message contains %q: %t\n%s", text, got, m.Text)
+					}
+				}
+				return
+			}
+			t.Fatal("the first model request has no user message")
+		})
+	}
+}
+
 // A finished run, exported, replays to the same report: every call it made is served from the export.
 func TestExportRoundTrip(t *testing.T) {
 	var res agent.Result

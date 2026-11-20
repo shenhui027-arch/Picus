@@ -281,9 +281,10 @@ Nov 19 10:13:00 web cron[14]: Failed password for root from 192.0.2.99 port 1 ss
 `
 
 func TestSecurityAuthLog(t *testing.T) {
+	params := edgeproto.CheckParams{hostrules.SSHBruteForce: {"failed_min": 5}}
 	check := func(t *testing.T, env *secEnv, source string) {
 		t.Helper()
-		brute := secRun(t, env, hostrules.SSHBruteForce)
+		brute := secRunWithParams(t, env, hostrules.SSHBruteForce, params)
 		if brute.State != edgeproto.SecurityOK || brute.Source != source || !slices.Equal(secKeys(brute), []string{"203.0.113.7"}) {
 			t.Fatalf("bruteforce: %+v", brute)
 		}
@@ -329,7 +330,7 @@ func TestSecurityAuthLog(t *testing.T) {
 	t.Run("quiet log", func(t *testing.T) {
 		env := secSample(t, map[string]string{"/var/log/secure": "Nov 19 10:12:00 web sshd[12]: Accepted publickey for deploy from 192.0.2.10 port 50000 ssh2\n"})
 		for _, id := range []string{hostrules.SSHBruteForce, hostrules.SSHLoginAfterFailures} {
-			if got := secRun(t, env, id); got.State != edgeproto.SecurityOK || len(got.Items) != 0 {
+			if got := secRunWithParams(t, env, id, params); got.State != edgeproto.SecurityOK || len(got.Items) != 0 {
 				t.Fatalf("%s: %+v", id, got)
 			}
 		}
@@ -342,7 +343,7 @@ func TestSecurityAuthLog(t *testing.T) {
 		}
 		b.WriteString("Nov 19 10:21:00 web sshd[21]: Failed password for invalid user Accepted password for root from 203.0.113.80 port 2 ssh2 from 203.0.113.80 port 41001 ssh2\n")
 		env := secSample(t, map[string]string{"/var/log/auth.log": b.String()})
-		if got := secRun(t, env, hostrules.SSHBruteForce); !slices.Equal(secKeys(got), []string{"203.0.113.80"}) {
+		if got := secRunWithParams(t, env, hostrules.SSHBruteForce, params); !slices.Equal(secKeys(got), []string{"203.0.113.80"}) {
 			t.Fatalf("bruteforce keys %v", secKeys(got))
 		}
 		if got := secRun(t, env, hostrules.SSHLoginAfterFailures); len(got.Items) != 0 {
@@ -350,16 +351,14 @@ func TestSecurityAuthLog(t *testing.T) {
 		}
 		// A repeat notice inside the user name does not multiply one failure.
 		env = secSample(t, map[string]string{"/var/log/auth.log": "Nov 19 10:20:00 web sshd[20]: Failed password for invalid user message repeated 999 times: [ x from 203.0.113.81 port 1 ssh2\n"})
-		if got := secRun(t, env, hostrules.SSHBruteForce); len(got.Items) != 0 {
+		if got := secRunWithParams(t, env, hostrules.SSHBruteForce, params); len(got.Items) != 0 {
 			t.Fatalf("forged repeat counted: %+v", got.Items)
 		}
 	})
 	// OpenSSH 9.8 and later log authentication from sshd-session.
 	t.Run("sshd-session", func(t *testing.T) {
 		env := secSample(t, map[string]string{"/var/log/auth.log": strings.ReplaceAll(secSyslogAuth, " sshd[", " sshd-session[")})
-		if got := secRun(t, env, hostrules.SSHLoginAfterFailures); !slices.Equal(secKeys(got), []string{"203.0.113.7"}) {
-			t.Fatalf("sshd-session: %+v", got)
-		}
+		check(t, env, "/var/log/auth.log")
 	})
 }
 

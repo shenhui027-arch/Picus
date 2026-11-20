@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,7 +23,7 @@ var compareNow = time.Date(2026, 11, 13, 10, 0, 0, 0, time.FixedZone("CST", 8*36
 
 // typicalSources answers the four routes a typical first turn of an investigation reads, each after
 // latency, with data of a realistic size: four of the five queries find nothing wrong.
-func typicalSources(latency time.Duration) http.Handler {
+func typicalSources(latency time.Duration) (http.Handler, *atomic.Int64) {
 	start := compareNow.Add(-60 * time.Minute)
 	series := func(n int, value func(series, i int) float64) string {
 		items := make([]string, n)
@@ -59,8 +60,16 @@ func typicalSources(latency time.Duration) http.Handler {
 		"/api/v1/telemetry/metrics/errors":  risingErrors,
 		"/api/v1/telemetry/metrics/unknown": `{"items":[]}`,
 	}
+	var active, peak atomic.Int64
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := active.Add(1)
+		for old := peak.Load(); n > old; old = peak.Load() {
+			if peak.CompareAndSwap(old, n) {
+				break
+			}
+		}
 		time.Sleep(latency)
+		active.Add(-1)
 		path := r.URL.Path
 		if path == "/api/v1/telemetry/metrics/query_range" {
 			path = "/api/v1/telemetry/metrics/unknown"
@@ -78,7 +87,7 @@ func typicalSources(latency time.Duration) http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, body)
-	})
+	}), &peak
 }
 
 // replayModel asks for the five queries in one turn, then answers; it keeps the second request.
@@ -106,15 +115,17 @@ func (m *replayModel) Chat(_ context.Context, req llm.Request, _ func(string)) (
 // TestTypicalTurnBeforeAndAfter measures what one typical first turn costs the model and the clock:
 // five read-only queries, four of which find nothing wrong, with each data source answering after
 // 300 ms. Before: every result in full, the calls one by one. After: conclusions and concurrent calls.
+// Wall time is logged; peak simultaneous requests verify concurrency.
 func TestTypicalTurnBeforeAndAfter(t *testing.T) {
 	if testPool == nil {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")
 	}
 	const latency = 300 * time.Millisecond
-	measure := func(verdicts agenttools.Verdicts, concurrency int) (bytes, tokens int, took time.Duration, replies []llm.Message) {
+	measure := func(verdicts agenttools.Verdicts, concurrency int) (bytes, tokens int, took time.Duration, peak int64, replies []llm.Message) {
 		engine := agent.New(testPool, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		engine.SetToolConcurrency(concurrency)
-		tools := agenttools.BuiltinWith(typicalSources(latency), nil, func() time.Time { return compareNow }, verdicts)
+		api, maxActive := typicalSources(latency)
+		tools := agenttools.BuiltinWith(api, nil, func() time.Time { return compareNow }, verdicts)
 		model := &replayModel{}
 		started := time.Now()
 		res, err := engine.Run(context.Background(), agent.Request{Kind: agent.KindInvestigation, User: auth.User{Username: "cmp", Role: "viewer"},
@@ -130,10 +141,10 @@ func TestTypicalTurnBeforeAndAfter(t *testing.T) {
 				tokens += estimateTokens(m.Text)
 			}
 		}
-		return bytes, tokens, took, replies
+		return bytes, tokens, took, maxActive.Load(), replies
 	}
-	beforeBytes, beforeTokens, beforeTook, _ := measure(agenttools.Verdicts{Off: true}, 1)
-	afterBytes, afterTokens, afterTook, after := measure(agenttools.DefaultVerdicts(), agent.DefaultToolConcurrency)
+	beforeBytes, beforeTokens, beforeTook, beforePeak, _ := measure(agenttools.Verdicts{Off: true}, 1)
+	afterBytes, afterTokens, afterTook, afterPeak, after := measure(agenttools.DefaultVerdicts(), agent.DefaultToolConcurrency)
 
 	concluded := 0
 	for _, r := range after {
@@ -148,8 +159,11 @@ func TestTypicalTurnBeforeAndAfter(t *testing.T) {
 	if concluded != 4 || !strings.Contains(after[4].Text, `"series"`) {
 		t.Fatalf("want four conclusions and the rising error rate in full: %d", concluded)
 	}
-	if afterTokens*2 > beforeTokens || afterTook*2 > beforeTook {
-		t.Fatalf("after is not at most half: %d vs %d tokens, %s vs %s", afterTokens, beforeTokens, afterTook, beforeTook)
+	if afterTokens*2 > beforeTokens {
+		t.Fatalf("after is not at most half: %d vs %d tokens", afterTokens, beforeTokens)
+	}
+	if beforePeak != 1 || afterPeak < 2 {
+		t.Fatalf("peak simultaneous requests: before %d, after %d; want 1 and at least 2", beforePeak, afterPeak)
 	}
 }
 

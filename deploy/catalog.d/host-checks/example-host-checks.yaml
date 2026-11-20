@@ -8,9 +8,9 @@
 # 现场停用的检查在主机安全页显示「现场配置停用」，不能在界面上开启。
 # 改完用 `sh install.sh catalog-check` 校验，`sh install.sh apply` 重启平台生效。
 #
-# - id: ssh_bruteforce            # 同一来源失败 3 次就上报（内置 5 次）
+# - id: ssh_bruteforce            # 同一来源失败 10 次就上报（内置 20 次），与最低档一致
 #   params:
-#     failed_min: 3
+#     failed_min: 10
 #   levels:                       # 50 次以上为高、10 次以上为中（内置 100 / 20）
 #     steps:
 #       - {min: 50, level: high}

@@ -1,6 +1,7 @@
 package agenttools
 
 import (
+	"cmp"
 	"container/list"
 	"context"
 	"crypto/sha256"
@@ -1081,7 +1082,7 @@ func (c *templateCache) get(key templateKey, now time.Time) (cachedTemplate, boo
 func (t *toolset) logSamples() agent.Tool {
 	return tool("log_samples",
 		brief("按日志概览或根因候选给出的样本引用读取模板原文和 trace_id。", agent.RoleInvestigation),
-		"按来源查询读取日志原文，每行带时间、级别、服务和 trace_id（有的话），并给出 LogQL 和时间窗。"+
+		"按来源查询读取日志原文，每行带时间、级别、服务、主机和 trace_id（有的话；所有行同一主机时主机放在 common_labels），并给出 LogQL 和时间窗。"+
 			"ref 填 log_overview 返回的 sample_ref 或 get_rca_candidates 返回的 sample_refs 中的一项。order 默认 first（最早几行），latest 是最新几行，peak 在每段的高峰中按匹配模板的样本数选段。"+
 			"window 默认 fault，可选 baseline；limit 默认 5，最多 20。保留原文换行，长行或输出过大时会截断并标明，more 表示还有未返回的行。",
 		logSamplesSchema, t.runLogSamples)
@@ -1091,6 +1092,7 @@ type logSampleLine struct {
 	Time    string `json:"time"`
 	Level   string `json:"level,omitempty"`
 	Service string `json:"service,omitempty"`
+	Host    string `json:"host,omitempty"`
 	TraceID string `json:"trace_id,omitempty"`
 	Line    string `json:"line"`
 }
@@ -1185,17 +1187,18 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 	}
 	resp = merged
 	out := struct {
-		ID       string          `json:"id"`
-		Ref      string          `json:"ref"`
-		Template string          `json:"template"`
-		LogQL    string          `json:"logql"`
-		Window   windowOut       `json:"window"`
-		Windows  []windowOut     `json:"windows,omitempty"`
-		Order    string          `json:"order"`
-		Returned int             `json:"returned"`
-		More     bool            `json:"more"`
-		Note     string          `json:"note,omitempty"`
-		Lines    []logSampleLine `json:"lines"`
+		ID           string            `json:"id"`
+		Ref          string            `json:"ref"`
+		Template     string            `json:"template"`
+		LogQL        string            `json:"logql"`
+		Window       windowOut         `json:"window"`
+		Windows      []windowOut       `json:"windows,omitempty"`
+		Order        string            `json:"order"`
+		Returned     int               `json:"returned"`
+		More         bool              `json:"more"`
+		Note         string            `json:"note,omitempty"`
+		CommonLabels map[string]string `json:"common_labels,omitempty"`
+		Lines        []logSampleLine   `json:"lines"`
 	}{
 		ID: id, Ref: entry.key.ref, Template: entry.text, LogQL: resp.Query,
 		Window: windowOut{t.formatTime(time.Unix(resp.Start, 0)), t.formatTime(time.Unix(resp.End, 0))},
@@ -1222,14 +1225,29 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 			at = time.Unix(0, ns)
 		}
 		out.Lines = append(out.Lines, logSampleLine{
-			Time:  at.In(t.location()).Format("2006-01-02T15:04:05.000Z07:00"),
-			Level: item.Level, Service: item.Service, TraceID: item.TraceID, Line: clip(item.Line, 1500),
+			Time:    at.In(t.location()).Format("2006-01-02T15:04:05.000Z07:00"),
+			Level:   item.Level,
+			Service: item.Service,
+			Host:    cmp.Or(item.Labels["host_name"], item.Labels["host"], item.Labels["hostname"]),
+			TraceID: item.TraceID,
+			Line:    clip(item.Line, 1500),
 		})
 	}
 	stage := 0
 	omitted := 0
 	for {
 		out.Returned = len(out.Lines)
+		// The size limit can drop more lines after the requested limit.
+		if len(out.Lines) == 0 {
+			out.CommonLabels = nil
+		} else if host := out.Lines[0].Host; host != "" && !slices.ContainsFunc(out.Lines[1:], func(line logSampleLine) bool {
+			return line.Host != host
+		}) {
+			out.CommonLabels = map[string]string{"host": host}
+			for i := range out.Lines {
+				out.Lines[i].Host = ""
+			}
+		}
 		size, err := logJSONSize(out)
 		if err != nil {
 			return agent.ToolResult{}, err

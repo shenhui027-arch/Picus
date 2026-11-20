@@ -113,13 +113,18 @@ func TestSecParamsZombieProcesses(t *testing.T) {
 
 func TestSecParamsSSHBruteForce(t *testing.T) {
 	const failure = "Nov 19 10:20:00 web sshd[20]: Failed password for root from 203.0.113.7 port 41000 ssh2\n"
-	env := secSample(t, map[string]string{"/var/log/auth.log": strings.Repeat(failure, 3)})
 	const id = hostrules.SSHBruteForce
-	if got := secRun(t, env, id); got.State != edgeproto.SecurityOK || len(got.Items) != 0 {
-		t.Fatalf("default threshold: %+v", got)
+	sample := func(failures int) *secEnv {
+		return secSample(t, map[string]string{"/var/log/auth.log": strings.Repeat(failure, failures)})
+	}
+	if got := secRun(t, sample(19), id); got.State != edgeproto.SecurityOK || len(got.Items) != 0 {
+		t.Fatalf("below default threshold: %+v", got)
+	}
+	if got := secRun(t, sample(20), id); got.State != edgeproto.SecurityOK || !slices.Equal(secKeys(got), []string{"203.0.113.7"}) || got.Items[0].Attrs["failed"] != "20" {
+		t.Fatalf("at default threshold: %+v", got)
 	}
 	params := edgeproto.CheckParams{id: {"failed_min": 3}}
-	if got := secRunWithParams(t, env, id, params); got.State != edgeproto.SecurityOK || !slices.Equal(secKeys(got), []string{"203.0.113.7"}) || got.Items[0].Attrs["failed"] != "3" {
+	if got := secRunWithParams(t, sample(3), id, params); got.State != edgeproto.SecurityOK || !slices.Equal(secKeys(got), []string{"203.0.113.7"}) || got.Items[0].Attrs["failed"] != "3" {
 		t.Fatalf("lowered threshold: %+v", got)
 	}
 }

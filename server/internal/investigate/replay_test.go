@@ -340,16 +340,57 @@ func dumpReplay(t *testing.T, incidentOf map[string]int64, round time.Time) {
 	}
 }
 
-// waitForInvestigations waits until no investigation is queued or running.
+// waitForInvestigations waits until all queued or running investigations settle. Report or job
+// progress resets the 30-second idle deadline, up to three minutes total. Job retries first back off 15 seconds.
 func waitForInvestigations(t *testing.T) {
 	t.Helper()
-	waitUntil(t, "investigations to settle", func() bool {
+	const idleLimit = 30 * time.Second
+	started := time.Now()
+	ctx, cancel := context.WithDeadline(context.Background(), started.Add(3*time.Minute))
+	defer cancel()
+	idleDeadline := started.Add(idleLimit)
+	var previous [2]string
+	for ctx.Err() == nil && time.Now().Before(idleDeadline) {
 		var busy bool
-		if err := testPool.QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM investigation_reports WHERE status IN ('queued', 'investigating'))`).Scan(&busy); err != nil {
+		var fingerprint [2]string
+		poll, cancelPoll := context.WithDeadline(ctx, idleDeadline)
+		err := testPool.QueryRow(poll, `SELECT
+			EXISTS (SELECT 1 FROM investigation_reports WHERE status IN ('queued', 'investigating')),
+			(SELECT COALESCE(string_agg(id || ':' || status, ',' ORDER BY id), '') FROM investigation_reports),
+			(SELECT COALESCE(string_agg(id || ':' || attempt || ':' || run_at, ',' ORDER BY id), '') FROM jobs)`).
+			Scan(&busy, &fingerprint[0], &fingerprint[1])
+		pollErr := poll.Err()
+		cancelPoll()
+		if err != nil {
+			if pollErr != nil {
+				break
+			}
 			t.Fatal(err)
 		}
-		return !busy
-	})
+		if !busy {
+			return
+		}
+		if fingerprint != previous {
+			previous = fingerprint
+			idleDeadline = time.Now().Add(idleLimit)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+
+	diagnostics, cancelDiagnostics := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelDiagnostics()
+	var reports, pendingJobs string
+	if err := testPool.QueryRow(diagnostics, `SELECT
+		(SELECT COALESCE(string_agg(format('id=%s status=%s reason_code=%L retry_at=%L', id, status, reason_code, retry_at), chr(10) ORDER BY id), '')
+			FROM investigation_reports WHERE status IN ('queued', 'investigating')),
+		(SELECT COALESCE(string_agg(format('kind=%s attempt=%s run_at=%s', kind, attempt, run_at), chr(10) ORDER BY id), '') FROM jobs)`).
+		Scan(&reports, &pendingJobs); err != nil {
+		t.Logf("读取超时诊断失败：%v", err)
+	} else {
+		t.Logf("仍在排队或调查中的报告：\n%s", reports)
+		t.Logf("未完成的任务：\n%s", pendingJobs)
+	}
+	t.Fatalf("investigations did not settle after %s", time.Since(started).Round(time.Second))
 }
 
 // replayTopology knows the objects of a drill by name and the relations between them, listed one way

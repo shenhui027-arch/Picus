@@ -233,7 +233,7 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 	if o.SiteNotes == "" && s.SiteNotes != "" {
 		o.SiteNotes = s.SiteNotes
 	}
-	req := investigate.NewRequest(investigate.Setup{Incident: s.Incident, Timeline: s.Timeline,
+	req := investigate.NewRequest(investigate.Setup{Incident: s.Incident, Timeline: s.Timeline, Alerts: s.Alerts,
 		Tools: withSkills(env.tools, skillTools), Notes: skillNotes, Language: language,
 		Started: now(), Location: loc, Limits: limits, SiteNotes: sitenotes.Section(o.SiteNotes), Concurrent: env.concurrent})
 	req.Model, req.ModelName, req.ContextWindow, req.Reasoning = model, o.ModelName, o.ContextWindow, o.Effort
