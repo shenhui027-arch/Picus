@@ -5,7 +5,7 @@
 #   parent    上级节点名；order 同级里的先后，小的先匹配
 #   matchers  全部满足才命中：op 为 =、!=、=~、!~（正则整串匹配）
 #   channels  通知渠道名；"*" 为全部；不写沿用上级；写成 [] 表示 Picus 不通知
-#   repeat_interval        仍在告警时多久提醒一次，不写沿用上级（根默认 4h）
+#   repeat_interval        仍在告警时多久提醒一次，不写沿用上级；根默认不提醒（只在开始时通知一次）
 #   active_time_intervals  只在这些静默时段（time-intervals/）内通知；mute_time_intervals 这些时段内不通知
 #   continue  命中后继续匹配后面的同级节点
 # 渠道的地址和密钥只在界面里填，这里只写渠道名。

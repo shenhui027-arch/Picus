@@ -149,3 +149,27 @@ func TestPoliciesChooseChannelsTimeWindowsAndRepeats(t *testing.T) {
 		t.Fatalf("recovery: %+v", after)
 	}
 }
+
+// With the built-in default policy a firing alert reaches an IM or webhook channel once per cycle,
+// as before policies existed: no reminder however long it keeps firing.
+func TestDefaultPolicySendsNoReminders(t *testing.T) {
+	setup(t)
+	usePolicies(t, nil)
+	hook := newReceiver(t, always(200, okDingTalk))
+	channel := newChannel(t, "wecom", hook.URL+"/send?key=k", "")
+	firing := labelledIncident(t, `{"severity": "warning"}`)
+	commitChange(t, firing)
+	waitFor(t, 15*time.Second, "the alert to be sent", func() bool {
+		got := deliveriesOf(t, firing.Cycle.ID)[channel.ID]
+		return len(got) == 1 && got[0].Status == "sent"
+	})
+	if _, err := testPool.Exec(context.Background(), `UPDATE notify_deliveries SET sent_at = now() - interval '3 days', created_at = now() - interval '3 days'
+		WHERE cycle_id = $1`, firing.Cycle.ID); err != nil {
+		t.Fatal(err)
+	}
+	tick(t)
+	tick(t)
+	if got := deliveriesOf(t, firing.Cycle.ID)[channel.ID]; len(got) != 1 {
+		t.Fatalf("reminders under the default policy: %+v", got)
+	}
+}

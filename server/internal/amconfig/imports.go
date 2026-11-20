@@ -219,7 +219,7 @@ func (s *Service) importConfig(ctx context.Context, in importRequest, actor stri
 	}
 
 	var entries []importEntry
-	note := fmt.Sprintf("导入 Alertmanager 配置 #%d", id)
+	note := importNote(id)
 	for _, batch := range plan.batches {
 		if len(batch.edits) == 0 {
 			continue
@@ -384,4 +384,70 @@ func (s *Service) rollbackImport(ctx context.Context, id int64, actor string) (i
 		return 0, problem(http.StatusBadGateway, "am_rollback_publish_failed", "已回滚，但下发到 Alertmanager 失败")
 	}
 	return rollbackID, nil
+}
+
+// importNote marks the catalog versions an import writes, so a crashed one can be found and undone.
+func importNote(id int64) string { return fmt.Sprintf("导入 Alertmanager 配置 #%d", id) }
+
+// RecoverImports finishes the imports a stopped process left applying: the catalog entries they
+// wrote (found by their version note) are put back, the channels they created are deleted, and the
+// record is marked failed, with an audit row. Run at startup, before anyone can edit.
+func (s *Service) RecoverImports(ctx context.Context) error {
+	s.importMu.Lock()
+	defer s.importMu.Unlock()
+	rows, err := s.pool.Query(ctx, `SELECT id, channel_ids FROM alertmanager_residual WHERE status = 'applying' ORDER BY id DESC`)
+	if err != nil {
+		return err
+	}
+	stuck, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+		ID         int64
+		ChannelIDs []int64
+	}])
+	if err != nil || len(stuck) == 0 {
+		return err
+	}
+
+	s.publishMu.Lock()
+	s.paused++
+	s.publishMu.Unlock()
+	var failures error
+	for _, row := range stuck {
+		rows, err := s.pool.Query(ctx, `SELECT category, entry_key, version FROM catalog_versions
+			WHERE note = $1 ORDER BY id`, importNote(row.ID))
+		if err != nil {
+			failures = errors.Join(failures, err)
+			continue
+		}
+		var entries []importEntry
+		var entry importEntry
+		_, err = pgx.ForEachRow(rows, []any{&entry.Dir, &entry.Key, &entry.After}, func() error {
+			entry.Before = entry.After - 1
+			entries = append(entries, entry)
+			return nil
+		})
+		if err != nil {
+			failures = errors.Join(failures, err)
+			continue
+		}
+		revertErr := s.revertEntries(ctx, entries, "system", fmt.Sprintf("撤回中断的 Alertmanager 配置导入 #%d", row.ID), true)
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if err := s.channels.DeleteImportedChannels(ctx, tx, row.ChannelIDs, "system"); err != nil {
+				return err
+			}
+			if err := s.store.setImportStatus(ctx, tx, row.ID, "failed", entries); err != nil {
+				return err
+			}
+			detail := map[string]any{"id": row.ID, "entries": len(entries), "channels": len(row.ChannelIDs)}
+			if revertErr != nil {
+				detail["revert_error"] = revertErr.Error()
+			}
+			return auth.AuditDetailIn(ctx, tx, "system", "alertmanager.config.import_recover", "alertmanager.config", detail)
+		})
+		failures = errors.Join(failures, revertErr, err)
+	}
+	s.publishMu.Lock()
+	s.paused--
+	failures = errors.Join(failures, s.publish(ctx))
+	s.publishMu.Unlock()
+	return failures
 }

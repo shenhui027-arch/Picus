@@ -44,7 +44,7 @@ type Hit struct {
 	GroupBy             []string
 	GroupWait           time.Duration
 	GroupInterval       time.Duration
-	RepeatInterval      time.Duration
+	RepeatInterval      time.Duration // 0: no reminder while the alert keeps firing
 	ActiveTimeIntervals []string
 	MuteTimeIntervals   []string
 }
@@ -257,7 +257,9 @@ func compilePolicies(items []catalog.Item[PolicyEntry], intervals *Intervals) (*
 			apply(child, hit)
 		}
 	}
-	apply(root, Hit{GroupWait: 30 * time.Second, GroupInterval: 5 * time.Minute, RepeatInterval: 4 * time.Hour})
+	// Alertmanager's own timers for the passthrough copy; Picus itself reminds only where a policy
+	// sets repeat_interval (RepeatInterval 0: told once per alert cycle, as before policies existed).
+	apply(root, Hit{GroupWait: 30 * time.Second, GroupInterval: 5 * time.Minute})
 	for _, item := range items {
 		if !visited[item.Value.Name] {
 			issues.Add(item.Error("parent", "父节点链存在循环，未连接到 default"))

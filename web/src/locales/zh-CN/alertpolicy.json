@@ -129,7 +129,9 @@
     "groupInterval": "分组间隔",
     "parent": "上级策略",
     "order": "顺序",
-    "preview": "最近 {{total}} 条告警中命中 {{hits}} 条"
+    "preview": "最近 {{total}} 条告警中命中 {{hits}} 条",
+    "noRepeat": "只在告警开始时通知一次，持续期间不再提醒",
+    "inheritedNoRepeat": "沿用上级：不重复提醒"
   },
   "try": {
     "source": "标签来源",

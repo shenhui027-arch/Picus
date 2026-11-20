@@ -129,7 +129,9 @@
     "groupInterval": "Group interval",
     "parent": "Parent policy",
     "order": "Order",
-    "preview": "Catches {{hits}} of the last {{total}} alerts"
+    "preview": "Catches {{hits}} of the last {{total}} alerts",
+    "noRepeat": "Notified once when the alert starts; no reminders while it keeps firing",
+    "inheritedNoRepeat": "As above: no reminders"
   },
   "try": {
     "source": "Labels from",

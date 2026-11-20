@@ -52,12 +52,16 @@ func tryPolicies(root string, input json.RawMessage) (any, error) {
 		}
 		slices.Reverse(path)
 		muted, by := intervals.Mutes(hit, at)
+		repeat := ""
+		if hit.RepeatInterval > 0 {
+			repeat = model.Duration(hit.RepeatInterval).String()
+		}
 		hits = append(hits, map[string]any{
 			"name":            hit.Name,
 			"path":            path,
 			"channels":        append([]string{}, hit.Channels...),
 			"passthrough":     hit.Passthrough,
-			"repeat_interval": model.Duration(hit.RepeatInterval).String(),
+			"repeat_interval": repeat,
 			"group_by":        append([]string{}, hit.GroupBy...),
 			"muted":           muted,
 			"muted_by":        by,

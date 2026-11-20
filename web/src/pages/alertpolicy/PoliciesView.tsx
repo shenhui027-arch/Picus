@@ -46,7 +46,8 @@ function resolveTree(entries: Entry[]) {
     for (const c of children.get(e.key) ?? []) walk(c, own);
   };
   const root = entries.find(e => e.key === rootPolicy);
-  if (root) walk(root, { channels: ['*'], repeat: '4h', inheritedChannels: false, inheritedRepeat: false });
+  // Without a repeat interval anywhere above, Picus tells a channel once per alert cycle.
+  if (root) walk(root, { channels: ['*'], repeat: '', inheritedChannels: false, inheritedRepeat: false });
   return { children, resolved, root };
 }
 
@@ -192,7 +193,7 @@ function PolicyCard({ entry, resolved, channels, depth, hit, onPath, dimmed, can
           <ChannelChips names={resolved.channels} channels={channels} dim={resolved.inheritedChannels} />
           {resolved.inheritedChannels && <span className="text-dim">{t('policy.inherited')}</span>}
         </span>
-        {resolved.channels.length > 0 && (
+        {resolved.channels.length > 0 && resolved.repeat && (
           <span className="flex items-center gap-1"><Repeat2 size={12} aria-hidden className="text-dim" />{t('policy.repeatEvery', { duration: duration(resolved.repeat) })}</span>
         )}
         {windows.map(w => (
@@ -256,7 +257,7 @@ function formOf(v: PolicyEntry | null, root: boolean): Form {
     matchers: v?.matchers ?? (root ? [] : [{ label: '', op: '=', value: '' }]),
     channelMode: v?.channels == null ? (root ? 'pick' : 'inherit') : v.channels.length === 0 ? 'none' : 'pick',
     channels: v?.channels ?? (root ? ['*'] : []),
-    repeatInherit: !v?.repeat_interval && !root,
+    repeatInherit: !v?.repeat_interval,
     repeat: v?.repeat_interval || '4h',
     active: v?.active_time_intervals ?? [],
     mute: v?.mute_time_intervals ?? [],
@@ -378,14 +379,16 @@ function PolicyEditor({ open, entry, parent, entries, tree, channels, intervals,
           <section className="ui-reveal flex flex-col gap-2">
             <div className="flex items-center gap-2">
               <h3 className="m-0 flex-1 text-[13px] font-medium">{t('policy.repeat')}</h3>
-              {!root && (
+              {root ? (
+                <Switch checked={!form.repeatInherit} disabled={!canEdit} onCheckedChange={on => set({ repeatInherit: !on })} aria-label={t('policy.repeat')} />
+              ) : (
                 <label className="flex items-center gap-2 text-xs text-muted">
                   {t('policy.inheritShort')}<Switch checked={form.repeatInherit} disabled={!canEdit} onCheckedChange={repeatInherit => set({ repeatInherit })} aria-label={t('policy.inheritShort')} />
                 </label>
               )}
             </div>
             {form.repeatInherit
-              ? <p className="m-0 text-xs text-dim">{t('policy.inheritedRepeat', { duration: duration(above?.repeat ?? '4h') })}</p>
+              ? <p className="m-0 text-xs text-dim">{root || !above?.repeat ? t(root ? 'policy.noRepeat' : 'policy.inheritedNoRepeat') : t('policy.inheritedRepeat', { duration: duration(above.repeat) })}</p>
               : <DurationInput value={form.repeat} onChange={repeat => set({ repeat })} disabled={!canEdit} invalid={Boolean(issueAt(saver.issues, 'repeat_interval'))} />}
           </section>
         )}
@@ -559,7 +562,7 @@ function PolicyTry({ candidate, channels, pending, onResult }: {
                 {h.muted && (
                   <span className="inline-flex items-center gap-1.5 text-xs text-warn"><BellOff size={12} aria-hidden />{h.outside_active ? t('try.outsideActive') : t('try.mutedBy', { name: h.muted_by })}</span>
                 )}
-                {!h.muted && names.length > 0 && <span className="text-xs text-dim">{t('try.repeat', { duration: h.repeat_interval })}</span>}
+                {!h.muted && names.length > 0 && h.repeat_interval && <span className="text-xs text-dim">{t('try.repeat', { duration: h.repeat_interval })}</span>}
               </div>
             );
           })}

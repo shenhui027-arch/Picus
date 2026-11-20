@@ -180,6 +180,10 @@ func run(log *slog.Logger, path string) error {
 			loadCatalog(d)
 		}
 	}
+	// An import a stopped process left half done is undone before anyone can edit.
+	if err := amConfigModule.RecoverImports(ctx); err != nil {
+		log.Warn("finish interrupted Alertmanager imports", "error", err)
+	}
 	silencesModule := silences.New(pool, amClient, log)
 	alertPusher := alertpush.New(pool, amClient, incidentService, cfg.Alerting, cfg.Server.PublicURL, log)
 	incidentService.UseAlertmanager(amClient.Configured, alertPusher.Kick)

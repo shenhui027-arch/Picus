@@ -285,3 +285,70 @@ inhibit_rules:
 		t.Fatalf("residual after rollback: %q", residual)
 	}
 }
+
+// A process stopped in the middle of an import leaves its record applying and some entries written;
+// the next start undoes those entries, deletes the channels it made and marks the record failed.
+func TestInterruptedImportIsUndoneAtStartup(t *testing.T) {
+	pool := testDB(t)
+	box, err := secrets.New("test-master-key-test-master-key-00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	root := t.TempDir()
+	for _, dir := range []string{intervalDir, inhibitDir, policyDir} {
+		d, _ := catalog.Lookup(dir)
+		activate, err := d.Build(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		activate()
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	edit := catalogedit.New(pool, root, log)
+	am := alertmanager.New(sourceOf(""), nil)
+
+	// The stopped run: its record, its channel and its first catalog batch.
+	first := NewService(pool, box, am, &memChannels{}, edit, config.Config{}, log)
+	var id int64
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		id, err = first.store.Save(ctx, tx, "receivers: [{name: pd, pagerduty_configs: [{routing_key: k}]}]\n",
+			importRecord{Kind: "import", Status: "applying", Source: "text", CreatedBy: "admin", ChannelIDs: []int64{101}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	none := []string{}
+	if _, err := edit.Apply(ctx, policyDir, []catalogedit.Edit{
+		{Key: "route-1", Value: alertpolicy.PolicyEntry{Name: "route-1", Parent: "default", Channels: &none, Passthrough: "pd",
+			Matchers: []alertpolicy.Matcher{{Label: "severity", Op: "=", Value: "critical"}}}},
+	}, "admin", importNote(id)); err != nil {
+		t.Fatal(err)
+	}
+	if hits := alertpolicy.Route(map[string]string{"severity": "critical"}); hits[0].Name != "route-1" {
+		t.Fatalf("the partial import is not in effect: %+v", hits)
+	}
+
+	// The next start.
+	channels := &memChannels{}
+	if err := NewService(pool, box, am, channels, edit, config.Config{}, log).RecoverImports(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if hits := alertpolicy.Route(map[string]string{"severity": "critical"}); len(hits) != 1 || hits[0].Name != "default" {
+		t.Fatalf("after recovery: %+v", hits)
+	}
+	if !slices.Equal(channels.deleted, []int64{101}) {
+		t.Fatalf("channels deleted: %v", channels.deleted)
+	}
+	items, err := first.store.imports(ctx)
+	if err != nil || len(items) != 1 || items[0].Status != "failed" || items[0].CanRollback {
+		t.Fatalf("record after recovery: %+v %v", items, err)
+	}
+	if residual, _, _ := first.store.Latest(ctx); residual != "" {
+		t.Fatalf("the failed import's residual is in effect: %q", residual)
+	}
+	var audits int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'alertmanager.config.import_recover' AND actor = 'system'`).Scan(&audits); err != nil || audits != 1 {
+		t.Fatalf("audit rows: %d %v", audits, err)
+	}
+}

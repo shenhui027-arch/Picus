@@ -238,7 +238,7 @@ func (w *policyTickWorker) Work(ctx context.Context, _ *jobs.Job[policyTickArgs]
 			var snapshot []byte
 			for _, ch := range targets {
 				last, ok := lastSent[ch.ID]
-				if !ok || ch.Kind == kindIMBot || now.Sub(last) < ch.Hit.RepeatInterval {
+				if !ok || ch.Kind == kindIMBot || ch.Hit.RepeatInterval <= 0 || now.Sub(last) < ch.Hit.RepeatInterval {
 					continue
 				}
 				if blocked, _ := intervals.Mutes(ch.Hit, now); blocked {
