@@ -205,3 +205,40 @@ func TestMovedCatalogKeysAreUnknown(t *testing.T) {
 		}
 	}
 }
+
+func TestRemovedKeysHint(t *testing.T) {
+	cases := map[string]struct{ yaml, location string }{
+		"topology.stale_after": {"topology:\n  stale_after: 10m\n", "topology.freshness."},
+		"fusion.host_rules":    {"fusion:\n  host_rules: [a]\n", "catalog.d/fusion/"},
+		"fusion.peer_labels":   {"fusion:\n  peer_labels: [a]\n", "catalog.d/fusion/"},
+		"fusion.shared_labels": {"fusion:\n  shared_labels: [a]\n", "catalog.d/fusion/"},
+		"agent.redaction":      {"agent:\n  redaction:\n    patterns: [x]\n", "catalog.d/redaction/"},
+	}
+	if len(removedKeys) != len(cases) {
+		t.Fatalf("removedKeys has %d keys, want %d", len(removedKeys), len(cases))
+	}
+	for key := range removedKeys {
+		tc, ok := cases[key]
+		if !ok {
+			t.Fatalf("no test case for removed key %q", key)
+		}
+		_, err := Parse([]byte(tc.yaml))
+		prefix := "未知的配置项 " + key + "（第 2 行）："
+		if err == nil || !strings.HasPrefix(err.Error(), prefix) || !strings.Contains(err.Error(), tc.location) {
+			t.Errorf("%s: err = %v, want prefix %q and location %q", key, err, prefix, tc.location)
+		}
+	}
+
+	_, err := Parse([]byte("topology:\n  stale_afterx: 1m\n"))
+	if want := "未知的配置项 topology.stale_afterx（第 2 行）"; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+
+	cfg, err := Parse([]byte("topology:\n  freshness:\n    edge: 10m\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Topology.Freshness.Edge; got != 10*time.Minute {
+		t.Errorf("topology.freshness.edge = %v, want 10m", got)
+	}
+}
