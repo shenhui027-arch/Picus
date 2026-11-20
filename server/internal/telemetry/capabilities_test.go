@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prometheus/common/model"
-
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
 )
@@ -93,11 +91,13 @@ func TestCapabilitiesReportWhatIsThereAndBindDevices(t *testing.T) {
 // Two hosts share a device's short name and neither is its full name: the device is not bound to
 // either of them.
 func TestHostsSharingAShortNameAreAmbiguous(t *testing.T) {
-	hosts := model.Vector{
-		{Metric: model.Metric{"nodename": "web.prod.example", "instance": "10.0.1.1:9100"}},
-		{Metric: model.Metric{"nodename": "web.test.example", "instance": "10.0.2.1:9100"}},
+	hosts := []hostInventory{
+		{schema: "node_exporter", label: "instance", entries: []inventoryEntry{
+			{value: "10.0.1.1:9100", aliases: []string{"web.prod.example", "10.0.1.1"}},
+			{value: "10.0.2.1:9100", aliases: []string{"web.test.example", "10.0.2.1"}},
+		}},
 	}
-	got := bindHosts([]devices.Device{{ID: 1, Name: "web", Facts: edgeproto.HostFacts{Hostname: "web"}}}, hosts, nil, "instance", false, nil, nil)
+	got := bindHosts([]devices.Device{{ID: 1, Name: "web", Facts: edgeproto.HostFacts{Hostname: "web"}}}, hosts, nil, false)
 	if len(got) != 1 || got[0].State != "ambiguous" || got[0].Label != "" {
 		t.Fatalf("binding: %+v", got)
 	}

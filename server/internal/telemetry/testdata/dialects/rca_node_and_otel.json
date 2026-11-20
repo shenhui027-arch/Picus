@@ -1,0 +1,54 @@
+{
+  "budget": {
+    "queries": 25,
+    "series": 0,
+    "points": 0,
+    "step_seconds": 15,
+    "scrape_interval_seconds": 15,
+    "rate_window_seconds": 60,
+    "baseline": {
+      "start": "2026-09-21T14:08:20Z",
+      "end": "2026-09-21T15:08:20Z"
+    },
+    "max_queries": 25,
+    "max_series": 2500,
+    "max_points_per_series": 600,
+    "timeout_seconds": 25,
+    "incomplete": [
+      "Span 指标采样间隔探测没有结果或不同采样时刻不足 3 个，已回退到默认 15 秒并继续查询",
+      "服务图采样间隔探测没有结果或不同采样时刻不足 3 个，已回退到默认 15 秒并继续查询",
+      "应用资源采样间隔探测没有结果或不同采样时刻不足 3 个，已回退到默认 15 秒并继续查询"
+    ]
+  },
+  "missing": [
+    "服务与主机的 host_name 对应数据缺失，无法把主机资源归到服务",
+    "没有统一的发布、配置变更与重启记录；实例首次出现仅是取数窗内的观测"
+  ],
+  "requests": [
+    "/api/v1/query query=((max by (instance) (timestamp(node_cpu_seconds_total{instance!=\"\"} offset -4999ms)) or max by (host_name) (timestamp(system_cpu_time_seconds_total{host_name!=\"\"} offset -4999ms))) \u003e= 1790003300.000000)[300s:5s] time=1790003595",
+    "/api/v1/query query=max by (client, server) (timestamp(traces_service_graph_request_total))[600s:5s] time=1790003300",
+    "/api/v1/query query=max by (service) (timestamp(traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\"}))[600s:5s] time=1790003300",
+    "/api/v1/query query=max by (service_name) (timestamp({__name__=~\"db_client_connections_usage|process_memory_usage_bytes\"}))[600s:5s] time=1790003300",
+    "/api/v1/query_range end=1790003600 query=group by (service, host_name) (traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\",host_name!=\"\"}) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=group by (service, service_instance_id) (traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\",service_instance_id!=\"\"}) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=histogram_quantile(0.99, sum by (client, server, virtual_node, le) (rate(traces_service_graph_request_client_seconds_bucket[60s]))) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=histogram_quantile(0.99, sum by (client, server, virtual_node, le) (rate(traces_service_graph_request_server_seconds_bucket[60s]))) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=histogram_quantile(0.99, sum by (server, le) (rate(traces_service_graph_request_client_seconds_bucket[60s]))) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=histogram_quantile(0.99, sum by (service, le) (rate(traces_spanmetrics_latency_bucket{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\"}[60s]))) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=sum by (client, server, connection_type, virtual_node) (rate(traces_service_graph_request_failed_total[60s])) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=sum by (client, server, connection_type, virtual_node) (rate(traces_service_graph_request_total[60s])) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=sum by (host_name) (label_replace((node_filesystem_size_bytes{fstype!~\"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs\"} - node_filesystem_avail_bytes{fstype!~\"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs\"}) * on (instance) group_left (nodename) topk by (instance) (1, node_uname_info{instance!=\"\",nodename!=\"\"}), \"host_name\", \"$1\", \"nodename\", \"(.*)\")) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=sum by (host_name) (label_replace((node_filesystem_size_bytes{fstype!~\"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs\"}) * on (instance) group_left (nodename) topk by (instance) (1, node_uname_info{instance!=\"\",nodename!=\"\"}), \"host_name\", \"$1\", \"nodename\", \"(.*)\")) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=sum by (host_name) (label_replace((node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes) * on (instance) group_left (nodename) topk by (instance) (1, node_uname_info{instance!=\"\",nodename!=\"\"}), \"host_name\", \"$1\", \"nodename\", \"(.*)\")) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=sum by (host_name) (label_replace((node_memory_MemTotal_bytes) * on (instance) group_left (nodename) topk by (instance) (1, node_uname_info{instance!=\"\",nodename!=\"\"}), \"host_name\", \"$1\", \"nodename\", \"(.*)\")) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=sum by (host_name) (label_replace((rate(node_cpu_seconds_total[60s])) * on (instance) group_left (nodename) topk by (instance) (1, node_uname_info{instance!=\"\",nodename!=\"\"}), \"host_name\", \"$1\", \"nodename\", \"(.*)\")) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=sum by (host_name) (label_replace((rate(node_cpu_seconds_total{mode!=\"idle\"}[60s])) * on (instance) group_left (nodename) topk by (instance) (1, node_uname_info{instance!=\"\",nodename!=\"\"}), \"host_name\", \"$1\", \"nodename\", \"(.*)\")) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=sum by (server) (rate(traces_service_graph_request_failed_total[60s])) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=sum by (server) (rate(traces_service_graph_request_total[60s])) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\",status_code=\"STATUS_CODE_ERROR\"}[60s])) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\"}[60s])) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=sum by (service_name) (db_client_connections_max) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=sum by (service_name) (db_client_connections_usage{state=\"used\"}) start=1789999700 step=15",
+    "/api/v1/query_range end=1790003600 query=sum by (service_name) (process_memory_usage_bytes) start=1789999700 step=15"
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "container": {
+    "object": "container",
+    "schema": "cadvisor",
+    "host_label": "",
+    "host_metric": "",
+    "items": [
+      {
+        "id": "cpu",
+        "title": "CPU 核数",
+        "query": "topk(10, sum by (name, namespace) (rate(container_cpu_usage_seconds_total{name!=\"\",$sel}[$__rate_interval])))",
+        "unit": "number",
+        "legend": "{{name}} {{namespace}}"
+      },
+      {
+        "id": "memory",
+        "title": "内存工作集",
+        "query": "topk(10, sum by (name, namespace) (container_memory_working_set_bytes{name!=\"\",$sel}))",
+        "unit": "bytes",
+        "legend": "{{name}} {{namespace}}"
+      },
+      {
+        "id": "memory_limit",
+        "title": "内存占上限",
+        "query": "100 * sum by (name, namespace) (container_memory_working_set_bytes{name!=\"\",$sel}) / (max by (name, namespace) (container_spec_memory_limit_bytes{name!=\"\",$sel}) \u003e 0)",
+        "unit": "percent",
+        "legend": "{{name}} {{namespace}}"
+      },
+      {
+        "id": "throttling",
+        "title": "CPU 限流率",
+        "query": "100 * sum by (name, namespace) (rate(container_cpu_cfs_throttled_periods_total{name!=\"\",$sel}[$__rate_interval])) / (sum by (name, namespace) (rate(container_cpu_cfs_periods_total{name!=\"\",$sel}[$__rate_interval])) \u003e 0)",
+        "unit": "percent",
+        "legend": "{{name}} {{namespace}}"
+      },
+      {
+        "id": "oom",
+        "title": "OOM 次数",
+        "query": "sum by (name, namespace) (increase(container_oom_events_total{name!=\"\",$sel}[$__rate_interval]))",
+        "unit": "number",
+        "legend": "{{name}} {{namespace}}"
+      },
+      {
+        "id": "fs_usage",
+        "title": "可写层用量",
+        "query": "topk(10, sum by (name, namespace) (container_fs_usage_bytes{name!=\"\",$sel}))",
+        "unit": "bytes",
+        "legend": "{{name}} {{namespace}}"
+      }
+    ]
+  },
+  "host": {
+    "object": "host",
+    "schema": "",
+    "host_label": "",
+    "host_metric": "",
+    "items": []
+  },
+  "pod": {
+    "object": "pod",
+    "schema": "",
+    "host_label": "",
+    "host_metric": "",
+    "items": []
+  },
+  "process": {
+    "object": "process",
+    "schema": "",
+    "host_label": "",
+    "host_metric": "",
+    "items": []
+  }
+}

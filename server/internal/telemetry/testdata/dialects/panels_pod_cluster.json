@@ -1,0 +1,66 @@
+{
+  "container": {
+    "object": "container",
+    "schema": "",
+    "host_label": "",
+    "host_metric": "",
+    "items": []
+  },
+  "host": {
+    "object": "host",
+    "schema": "",
+    "host_label": "",
+    "host_metric": "",
+    "items": []
+  },
+  "pod": {
+    "object": "pod",
+    "schema": "cadvisor+kube_state_metrics",
+    "host_label": "",
+    "host_metric": "",
+    "items": [
+      {
+        "id": "cpu",
+        "title": "CPU 核数",
+        "query": "sum by (container) (rate(container_cpu_usage_seconds_total{container!=\"\",container!=\"POD\",$sel}[$__rate_interval]))",
+        "unit": "number",
+        "legend": "{{container}}"
+      },
+      {
+        "id": "memory",
+        "title": "内存工作集",
+        "query": "sum by (container) (container_memory_working_set_bytes{container!=\"\",container!=\"POD\",$sel})",
+        "unit": "bytes",
+        "legend": "{{container}}"
+      },
+      {
+        "id": "memory_limit",
+        "title": "内存占上限",
+        "query": "100 * sum by (namespace, pod, container, cluster) (container_memory_working_set_bytes{container!=\"\",container!=\"POD\",$sel}) / on (namespace, pod, container, cluster) (max by (namespace, pod, container, cluster) (kube_pod_container_resource_limits{resource=\"memory\",$sel}) \u003e 0)",
+        "unit": "percent",
+        "legend": "{{container}} {{cluster}}"
+      },
+      {
+        "id": "throttling",
+        "title": "CPU 限流率",
+        "query": "100 * sum by (container) (rate(container_cpu_cfs_throttled_periods_total{container!=\"\",container!=\"POD\",$sel}[$__rate_interval])) / (sum by (container) (rate(container_cpu_cfs_periods_total{container!=\"\",container!=\"POD\",$sel}[$__rate_interval])) \u003e 0)",
+        "unit": "percent",
+        "legend": "{{container}}"
+      },
+      {
+        "id": "restarts",
+        "title": "重启次数",
+        "query": "increase(kube_pod_container_status_restarts_total{$sel}[$__rate_interval])",
+        "unit": "number",
+        "legend": "{{container}}"
+      }
+    ]
+  },
+  "process": {
+    "object": "process",
+    "schema": "",
+    "host_label": "",
+    "host_metric": "",
+    "items": []
+  }
+}

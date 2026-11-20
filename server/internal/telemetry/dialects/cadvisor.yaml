@@ -1,0 +1,96 @@
+dialect: cadvisor
+display: cAdvisor
+object: container
+priority: 10
+series:
+  - {name: container_cpu_usage_seconds_total, meaning: '容器累计 CPU 时间'}
+  - {name: container_cpu_cfs_throttled_periods_total, meaning: '容器 CPU 被限流的周期数'}
+  - {name: container_cpu_cfs_throttled_seconds_total, meaning: '容器 CPU 被限流的累计时间'}
+  - {name: container_cpu_cfs_periods_total, meaning: '容器 CPU 调度周期数'}
+  - {name: container_memory_working_set_bytes, meaning: '容器内存工作集大小'}
+  - {name: container_memory_rss, meaning: '容器常驻内存大小'}
+  - {name: container_spec_memory_limit_bytes, meaning: '容器内存上限'}
+  - {name: container_memory_failcnt, meaning: '容器内存触及限制的次数'}
+  - {name: container_oom_events_total, meaning: '容器 OOM 事件数'}
+  - {name: container_fs_usage_bytes, meaning: '容器文件系统用量'}
+  - {name: container_fs_writes_bytes_total, meaning: '容器累计写入字节数'}
+  - {name: container_network_receive_bytes_total, meaning: '容器累计接收字节数'}
+  - {name: container_network_receive_errors_total, meaning: '容器网络接收错误次数'}
+  - {name: container_processes, meaning: '容器进程数'}
+  - {name: container_file_descriptors, meaning: '容器打开的文件描述符数'}
+  - {name: container_last_seen, meaning: '容器最后观测时间'}
+labels:
+  container_id: {candidates: [id]}
+  container: {candidates: [container, name], matchers: {container: 'container!="",container!="POD"', name: 'name!=""'}}
+  image: {candidates: [image]}
+  pod: {candidates: [pod]}
+  namespace: {candidates: [namespace]}
+  node: {candidates: [node]}
+  host: {candidates: [instance], unless: [node]}
+targets: {metric: container_cpu_usage_seconds_total, group_by: [instance], optional_group_by: [node]}
+panels_require: [container]
+capabilities:
+  - id: cpu
+    title: 'CPU 核数'
+    unit: number
+    legend: '{{$container}}'
+    requires: [container_cpu_usage_seconds_total]
+    group_by: ['$container']
+    group_by_if_present: [namespace, pod]
+    query: 'topk(10, sum by ($by) (rate(container_cpu_usage_seconds_total{$container_matchers,$sel}[$__rate_interval])))'
+  - id: memory
+    title: '内存工作集'
+    unit: bytes
+    legend: '{{$container}}'
+    requires: [container_memory_working_set_bytes]
+    group_by: ['$container']
+    group_by_if_present: [namespace, pod]
+    query: 'topk(10, sum by ($by) (container_memory_working_set_bytes{$container_matchers,$sel}))'
+  - id: memory_limit
+    title: '内存占上限'
+    unit: percent
+    legend: '{{$container}}'
+    requires: [container_memory_working_set_bytes, container_spec_memory_limit_bytes]
+    group_by: ['$container']
+    group_by_if_present: [namespace, pod]
+    query: '100 * sum by ($by) (container_memory_working_set_bytes{$container_matchers,$sel}) / (max by ($by) (container_spec_memory_limit_bytes{$container_matchers,$sel}) > 0)'
+  - id: throttling
+    title: 'CPU 限流率'
+    unit: percent
+    legend: '{{$container}}'
+    requires: [container_cpu_cfs_throttled_periods_total, container_cpu_cfs_periods_total]
+    group_by: ['$container']
+    group_by_if_present: [namespace, pod]
+    query: '100 * sum by ($by) (rate(container_cpu_cfs_throttled_periods_total{$container_matchers,$sel}[$__rate_interval])) / (sum by ($by) (rate(container_cpu_cfs_periods_total{$container_matchers,$sel}[$__rate_interval])) > 0)'
+  - id: oom
+    title: 'OOM 次数'
+    unit: number
+    legend: '{{$container}}'
+    requires: [container_oom_events_total]
+    group_by: ['$container']
+    group_by_if_present: [namespace, pod]
+    query: 'sum by ($by) (increase(container_oom_events_total{$container_matchers,$sel}[$__rate_interval]))'
+  - id: fs_usage
+    title: '可写层用量'
+    unit: bytes
+    legend: '{{$container}}'
+    requires: [container_fs_usage_bytes]
+    group_by: ['$container']
+    group_by_if_present: [namespace, pod]
+    query: 'topk(10, sum by ($by) (container_fs_usage_bytes{$container_matchers,$sel}))'
+samples:
+  - present: [container_cpu_usage_seconds_total, container_memory_working_set_bytes]
+    labels:
+      container_cpu_usage_seconds_total: [id, name, instance, namespace]
+      container_memory_working_set_bytes: [name, instance]
+    expect:
+      schema: cadvisor
+      labels: {container_id: id, container: name, host: instance, namespace: namespace}
+      capabilities: [cpu, memory]
+  - present: [container_cpu_usage_seconds_total]
+    labels:
+      container_cpu_usage_seconds_total: [instance, node, pod]
+    expect:
+      schema: cadvisor
+      labels: {node: node, pod: pod}
+      capabilities: []

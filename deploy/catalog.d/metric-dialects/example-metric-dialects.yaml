@@ -1,0 +1,11 @@
+# 格式同内置目录 server/internal/telemetry/dialects/*.yaml。
+# 一个文件可以写一项（映射）或多项（序列）。按文件名排序加载，后加载的覆盖先加载的。
+# 已有口径只能设置 metric_prefix、追加 series、按 id 覆盖已有能力的 query 或 requires。
+# 查询写规范指标名，程序会自动加上所属口径的前缀。
+#
+# - dialect: node_exporter
+#   metric_prefix: "site_"
+# - dialect: cadvisor
+#   capabilities:
+#     - id: cpu
+#       query: 'topk(20, sum by ($by) (rate(container_cpu_usage_seconds_total{$container_matchers,$sel}[$__rate_interval])))'
