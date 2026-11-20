@@ -146,3 +146,12 @@ func (p webhookPayload) labels(g alertGroup) map[string]string {
 	}
 	return p.CommonLabels
 }
+
+// endedAt is when the recovered alert ended: its endsAt, or the time the recovery was received when
+// endsAt is missing or lies in the future (as startedAt).
+func (a webhookAlert) endedAt(received time.Time) time.Time {
+	if a.EndsAt.IsZero() || a.EndsAt.After(received.Add(clockSkew)) {
+		return received
+	}
+	return a.EndsAt
+}
