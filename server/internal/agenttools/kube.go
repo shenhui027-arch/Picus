@@ -43,34 +43,30 @@ const kubeSchema = `{
   "additionalProperties": false,
   "required": ["action"],
   "properties": {
-    "action": {"type": "string", "enum": ["clusters", "overview", "list", "get", "logs"], "description": "做什么。clusters：列出已接入的 Kubernetes 集群及连接状态；overview：集群概览（节点、Pod、工作负载的数量与健康、异常工作负载、重启最多的 Pod、最近的 Warning 事件），truncated 列出的资源已达读取上限，相关数量只是下限，健康汇总和异常列表是部分结果；list：列出一种资源，要给 resource；get：看一个对象的详情和最近事件，要给 resource 和 name；logs：读一个 Pod 的日志尾部，要给 namespace 和 name，需要 operator 及以上角色。"},
-    "cluster": {"type": "string", "description": "集群名称（不区分大小写）或编号。只接入了一个集群时可以不填；不确定有哪些集群时先用 action=clusters。"},
-    "resource": {"type": "string", "enum": ["nodes", "namespaces", "workloads", "pods", "services", "ingresses", "events", "node", "workload", "pod"], "description": "action=list 时用复数形式：nodes、namespaces、workloads、pods、services、ingresses、events；action=get 时用单数形式：node、workload、pod。"},
-    "namespace": {"type": "string", "description": "命名空间。list 时只看这个命名空间（nodes、namespaces 不支持）；get workload / get pod 与 logs 时必填。"},
-    "name": {"type": "string", "description": "对象名称。get 与 logs 时必填；list 时不要用，按名称找请用 q。"},
-    "kind": {"type": "string", "enum": ["Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"], "description": "工作负载的类型。get workload 时必填；list workloads 时可用来只看一种。"},
-    "q": {"type": "string", "description": "list 时按名称做不区分大小写的子串过滤（events 还会匹配原因和消息）。"},
-    "health": {"type": "string", "enum": ["ok", "warn", "error", "done", "unhealthy"], "description": "只在 list pods 时用：按健康度筛选。error 是失败或容器在崩溃、拉不到镜像，warn 是 Pending、未就绪、终止中，done 是已完成，unhealthy 是 warn 加 error。找有问题的 Pod 用 unhealthy。"},
-    "status": {"type": "string", "enum": ["unhealthy"], "description": "只在 list workloads 时用：unhealthy 只留宕机、降级或失败的工作负载。"},
-    "node": {"type": "string", "description": "只在 list pods 时用：只看跑在这个节点上的 Pod。"},
-    "type": {"type": "string", "enum": ["Warning", "Normal"], "description": "只在 list events 时用：按事件类型筛选。排查问题通常只看 Warning。"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "list 最多返回多少条，默认 30，上限 100。结果带 total 和 truncated，超出时请加筛选条件而不是翻页。"},
-    "container": {"type": "string", "description": "只在 logs 时用：容器名。Pod 只有一个容器时可以不填。"},
-    "tail": {"type": "integer", "minimum": 1, "maximum": 500, "description": "只在 logs 时用：读最后多少行，默认 100，上限 500。"},
-    "previous": {"type": "boolean", "description": "只在 logs 时用：true 读容器上一次运行（崩溃重启前）的日志。排查反复重启、CrashLoopBackOff 时用，当前这次日志往往还是空的或只有启动几行。"}
+    "action": {"type": "string", "enum": ["clusters", "overview", "list", "get", "logs"], "description": "clusters 列集群和连接状态。overview 汇总节点、Pod、工作负载的数量和健康、异常工作负载、重启最多的 Pod 及最近 Warning 事件。list 列资源。get 查详情和最近事件。logs 读 Pod 日志尾部，需 operator 及以上权限，viewer 改用 get pod。"},
+    "cluster": {"type": "string", "description": "集群名（忽略大小写）或编号。单集群可省略。不确定时先用 clusters。"},
+    "resource": {"type": "string", "enum": ["nodes", "namespaces", "workloads", "pods", "services", "ingresses", "events", "node", "workload", "pod"], "description": "list 必填复数，get 必填单数。"},
+    "namespace": {"type": "string", "description": "list 按命名空间筛选（nodes、namespaces 除外）。get workload、get pod 和 logs 必填。"},
+    "name": {"type": "string", "description": "get 和 logs 必填。list 按名称筛选用 q。"},
+    "kind": {"type": "string", "enum": ["Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"], "description": "get workload 必填，list workloads 可按类型筛选。"},
+    "q": {"type": "string", "description": "list 按名称子串筛选（忽略大小写），events 也匹配原因和消息。"},
+    "health": {"type": "string", "enum": ["ok", "warn", "error", "done", "unhealthy"], "description": "仅 list pods。error 为失败、容器崩溃或拉镜像失败，warn 为 Pending、未就绪或终止中，done 为已完成，unhealthy 包含 warn 和 error。"},
+    "status": {"type": "string", "enum": ["unhealthy"], "description": "仅 list workloads，筛出宕机、降级或失败的工作负载。"},
+    "node": {"type": "string", "description": "仅 list pods，按所在节点筛选。"},
+    "type": {"type": "string", "enum": ["Warning", "Normal"], "description": "仅 list events，排障优先看 Warning。"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "list 返回条数，默认 30。"},
+    "container": {"type": "string", "description": "logs 的容器名，单容器 Pod 可省略。"},
+    "tail": {"type": "integer", "minimum": 1, "maximum": 500, "description": "logs 末尾行数，默认 100。"},
+    "previous": {"type": "boolean", "description": "仅 logs。true 读上次运行（崩溃重启前）的日志，适用于反复重启。"}
   }
 }`
 
 func (t *toolset) queryKube() agent.Tool {
 	return tool("query_kube",
 		brief("要查 Kubernetes 集群、节点、工作负载、Pod 的状态或 Pod 日志时用：返回只读的对象列表、详情和事件。"),
-		"查询已接入的 Kubernetes 集群（只读，不会改动集群）。"+
-			"action=clusters 列出集群和连接状态；overview 看集群概览；list 列出节点、命名空间、工作负载、Pod、Service、Ingress 或事件；"+
-			"get 看一个节点、工作负载或 Pod 的详情和最近事件；logs 读 Pod 日志的尾部（previous=true 读上一次运行的，需要 operator 及以上角色，viewer 请改用 get pod）。"+
-			"何时用：Pod 反复重启、CrashLoopBackOff、OOMKilled、起不来、镜像拉取失败、节点异常、工作负载副本不足等 Kubernetes 层面的问题。"+
-			"Pod 的状态、重启次数、容器上次终止的原因与退出码都在 list pods 或 get pod 里；找有问题的 Pod 用 list pods health=unhealthy。"+
-			"注意：不返回 Secret 的内容，也不返回环境变量和注解；列表和日志有大小上限，超出时结果里 truncated 为 true，请用 namespace、q、筛选条件缩小范围。"+
-			"集群读不到时会如实给出原因代码，查不到的内容如实告诉用户，不要凭印象推测。",
+		"只读排查 Kubernetes 的 Pod 重启、CrashLoopBackOff、OOMKilled、启动或拉镜像失败、节点异常和副本不足。找异常 Pod 用 list pods health=unhealthy，状态、重启次数、上次终止原因和退出码看 list pods 或 get pod。"+
+			"overview 的 truncated 列出的资源已达读取上限，数量是下限，健康汇总和异常列表不完整。列表看 total 和 returned，未列全就加 namespace、q 等过滤。truncated=true 表示结果被截断。"+
+			"不含 Secret 内容、环境变量或注解。集群读取失败时可看原因代码。",
 		kubeSchema, t.runKube)
 }
 

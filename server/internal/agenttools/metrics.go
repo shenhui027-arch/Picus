@@ -26,11 +26,11 @@ const promqlSchema = `{
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "query": {"type": "string", "description": "PromQL 表达式，例如 sum by (service) (rate(http_requests_total[5m]))。"},
-    "instant": {"type": "boolean", "description": "true 表示只取某一时刻的值（默认取现在，可用 end 指定时刻）；省略或 false 表示取一段时间内的变化。"},
-    "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "范围查询：往前看多少分钟，默认 60。与 start 二选一。"},
-    "start": {"type": "string", "description": "范围查询的开始时间，RFC3339，例如 2026-11-13T02:00:00+08:00。"},
-    "end": {"type": "string", "description": "结束时间，RFC3339，默认现在；即时查询时是取值的时刻。"}
+    "query": {"type": "string", "description": "PromQL，如 sum by (service) (rate(http_requests_total[5m]))。"},
+    "instant": {"type": "boolean", "description": "true 查单一时刻，默认查范围。"},
+    "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "范围回看分钟数，默认 60。与 start 二选一。"},
+    "start": {"type": "string", "description": "范围开始时间，RFC3339。"},
+    "end": {"type": "string", "description": "范围结束或瞬时取值时间，RFC3339，默认现在。"}
   },
   "required": ["query"]
 }`
@@ -38,14 +38,9 @@ const promqlSchema = `{
 func (t *toolset) queryPromQL() agent.Tool {
 	return tool("query_promql",
 		brief("要看指标随时间怎么变或某一时刻的值时用：执行 PromQL，返回各序列的统计值和抽样点。", agent.RoleAssistant, agent.RoleInvestigation),
-		"查询 Prometheus 指标。返回匹配的时间序列：范围查询时每条序列给出标签、点数、首值、末值、最小、最大、平均值和按时间均匀抽取的若干点（最多 30 个，带时间）；"+
-			"序列很多时只详细列出前 10 条并写明总数。结果会回显实际查询的时间窗口，写结论时请引用它。"+
-			"范围查询中只取少数几个值的状态类序列（如运行 1、停止 0）另有 changes，按时间给出每次取值变化前后的相邻有效点，断开处在两点之间用 null 标记。超过 20 处保留最早和最近各 10 处，中间用「…」标出省略数量，缩小时间窗重查可看全。判断状态的起止时间要用这些样本界定，别用告警开始时间或单个点。"+
-			"count by 等聚合结果可用于发现指标，判断指标值要查原始序列。"+
-			"何时用：看某个服务或主机的 CPU、内存、请求量、错误率、延迟随时间怎么变，或确认某个时刻的当前值。"+
-			"参数：query 必填；默认查最近 60 分钟的范围（lookback_minutes 改长度，或用 start/end 指定 RFC3339 时间）；instant=true 只取一个时刻的值。"+
-			"没有数据不等于出错：可能是指标名或标签不对、这段时间没有采集到。查询语法错误或 Prometheus 连不上时会返回原因，请按原因调整。"+
-			"不确定指标名或标签时，先调用 get_metric_capabilities。",
+		"查服务或主机的 Prometheus 指标趋势和瞬时值，如 CPU、内存、请求量、错误率、延迟。指标名或标签不明时先用 get_metric_capabilities。count by 等可发现指标，判断取值要查原始序列。"+
+			"范围结果带实际查询窗 window 和序列总数，最多详列 10 条，各含标签、点数、首末值、最小、最大、平均值和最多 30 个带时间的均匀抽样点。"+
+			"状态序列（如 0/1）的 changes 给出每次变化前后的相邻有效点，断开用 null。超 20 处保留首尾各 10 处，「…」标省略数量，需要时缩窗重查。用相邻样本界定状态起止。",
 		promqlSchema, t.runPromQL)
 }
 

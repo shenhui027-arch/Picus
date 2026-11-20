@@ -26,13 +26,13 @@ const knowledgeSchema = `{
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "query": {"type": "string", "description": "可以用自然语言描述现象，也可以用报错原文、服务名；配置了向量模型时两种都会查，没有配置时只按关键词。"},
-    "type": {"type": "string", "enum": ["sop", "runbook", "case", "manual"], "description": "只在这类文档里找：sop 操作规程、runbook 故障手册、case 历史案例、manual 产品手册。不填则不限。"},
-    "source": {"type": "string", "enum": ["imported", "case"], "description": "只在指定来源里找：imported 为导入文档，case 为历史案例。不填则不限。"},
-    "service": {"type": "string", "description": "只在属于这个服务或组件的文档里找。用户明确说了服务时才填，取值要与知识库里的一致。"},
-    "environment": {"type": "string", "description": "只在属于这个环境的文档里找。用户明确说了环境时才填，取值要与知识库里的一致。"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 8, "description": "最多返回多少篇文档，默认 5，上限 8。"},
-    "neighbors": {"type": "boolean", "description": "需要顺着文档之间的链接找相关文档时才开。默认不开。"}
+    "query": {"type": "string", "description": "现象描述、报错原文或服务名。配置向量模型时结合语义和关键词，否则只查关键词。"},
+    "type": {"type": "string", "enum": ["sop", "runbook", "case", "manual"], "description": "文档类型（sop 操作规程、runbook 故障手册、case 历史案例、manual 产品手册）。"},
+    "source": {"type": "string", "enum": ["imported", "case"], "description": "来源（imported 导入文档、case 历史案例）。"},
+    "service": {"type": "string", "description": "用户明确服务或组件时才填，须与知识库取值一致。"},
+    "environment": {"type": "string", "description": "用户明确环境时才填，须与知识库取值一致。"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 8, "description": "返回文档数，默认 5。"},
+    "neighbors": {"type": "boolean", "description": "默认 false。开启后 linked 返回沿文档链接找到的文档。"}
   },
   "required": ["query"]
 }`
@@ -40,11 +40,9 @@ const knowledgeSchema = `{
 func (t *toolset) searchKnowledge() agent.Tool {
 	return knowledgeTool("search_knowledge",
 		brief("查 SOP、Runbook、历史案例或产品手册，返回命中的文档段落。", agent.RoleAssistant, agent.RoleInvestigation),
-		"在知识库（SOP、Runbook、历史案例、产品手册）里查找相关内容。可以用自然语言描述现象，也可以用报错原文、服务名；配置了向量模型时两种都会查，没有配置时只按关键词。每篇匹配的文档返回标题、类型、来源路径、更新时间、章节标题、最相关的一段摘录和所在整节，并给出总命中数。"+
-			"何时用：调查时找有没有处理过类似问题的案例、对应的排查或处置步骤。"+
-			"参数：query 必填；type、source、service、environment 可选；limit 默认 5，上限 8；neighbors 默认不开，开了会另给 linked。"+
-			"命中直接返回所在的整节（content），snippet 是其中匹配上的那一段；整节被截断或没有给出时（content_truncated），用 read_knowledge 带上它的 ref 读全，想看相邻的节也用它。"+
-			"只按关键词检索时（note 会写明），没有命中只说明文档里没有这些词，可以换近义词或更短的词再试。每条命中带 ref 和 link，引用时写成 Markdown 链接 [标题](link)，用户点了能回到原文的那一段。历史案例带 incident_id，可据此指出是哪次事件。",
+		"找类似故障的案例和排查处置步骤。返回总命中数，以及每篇的标题、类型、来源、更新时间、章节、snippet（命中摘录）和 content（整节）。"+
+			"content 缺失、content_truncated=true 或要看相邻章节时，用 ref 调 read_knowledge。引用写成 [标题](link)，指向原文段落。incident_id 标识历史事件。"+
+			"note 提示仅关键词检索时，无命中可换近义词或缩短关键词。",
 		knowledgeSchema, t.runKnowledge)
 }
 

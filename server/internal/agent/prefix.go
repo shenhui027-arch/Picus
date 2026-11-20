@@ -31,13 +31,18 @@ func (r *run) coordinator() *loop {
 	if r.req.Final != nil {
 		finalPrompt = fmt.Sprintf(promptFinal, r.req.Final.Name)
 	}
-	role := r.req.Role
-	if llm.StableTools(r.req.Model) {
-		// Loading would change the tools in the middle of a run, which a model that checks its prefix
-		// refuses and a service that caches it reads afresh: every tool is in full from the start.
+	role, resident := r.req.Role, r.req.Resident
+	switch {
+	case llm.FixedPrefix(r.req.Model):
+		// Loading would change the tools in the middle of a run, which such a model refuses: every
+		// tool is in full from the start.
+		role, resident = "", nil
+	case llm.StableTools(r.req.Model) && resident == nil:
+		// A service that caches the prefix reads it afresh when the tools change: loading is worth it
+		// only against a set fixed for the run, so without one every tool is in full.
 		role = ""
 	}
-	loadable := r.declare(l, role, r.req.Loaded)
+	loadable := r.declare(l, role, resident, r.req.Loaded)
 	l.system = joinPrompt(promptRules, promptCoordinator, delegation, finalPrompt, loadable, r.req.Instructions)
 	return l
 }

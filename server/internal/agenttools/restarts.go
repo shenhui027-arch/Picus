@@ -22,29 +22,24 @@ const restartsSchema = `{
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "host": {"type": "string", "description": "设备名或主机名（不区分大小写，精确匹配）：看这台主机上所有 systemd 服务、容器和裸进程的重启。"},
-    "name": {"type": "string", "description": "对象名称的子串（不区分大小写）：服务单元（如 nginx.service）、容器名、进程名或 Pod 容器所在的 Pod 名。可与 host 同用。"},
-    "object": {"type": "string", "description": "对象键，取自之前结果里的 object_key，精确匹配一个对象。"},
-    "node_id": {"type": "integer", "minimum": 1, "description": "拓扑节点 ID：看关联到这个节点的对象的重启。"},
-    "abnormal_only": {"type": "boolean", "description": "true 只看异常重启（崩溃、信号、OOM、看门狗超时、被放弃拉起），不看人为重启。"},
-    "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 129600, "description": "看最近多少分钟，默认 1440（24 小时）。与 start 二选一。"},
-    "start": {"type": "string", "description": "窗口开始，RFC3339。"},
-    "end": {"type": "string", "description": "窗口结束，RFC3339，默认现在。"}
+    "host": {"type": "string", "description": "设备名或主机名，忽略大小写、精确匹配。省略时可跨 Edge 查询。"},
+    "name": {"type": "string", "description": "服务单元、容器、进程或 Pod 名的子串，忽略大小写。无主机的告警可只给服务名或实例名。"},
+    "object": {"type": "string", "description": "用结果的 object_key 精确查单个对象。"},
+    "node_id": {"type": "integer", "minimum": 1, "description": "筛选关联到此拓扑节点的对象。"},
+    "abnormal_only": {"type": "boolean", "description": "true 只查崩溃、信号、OOM、看门狗超时、放弃拉起等异常重启。"},
+    "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 129600, "description": "回看分钟数，默认 1440（24 小时）。与 start 二选一。"},
+    "start": {"type": "string", "description": "开始时间，RFC3339。"},
+    "end": {"type": "string", "description": "结束时间，RFC3339，默认现在。"}
   }
 }`
 
 func (t *toolset) getRestarts() agent.Tool {
 	return tool("get_restarts",
 		brief("要确认服务、容器、Pod 或进程在某段时间里是否挂过、被自动拉起过时用：返回重启记录（挂掉时间、拉起时间、原因）；不说明现在是否在运行。"),
-		"查询重启记录：systemd 服务、容器、Kubernetes Pod 的容器和没有守护者的监听进程，可查询停止和拉起记录，"+
-			"即使几秒内就恢复了。记录可包含挂掉时间 down_at、拉起时间 up_at、中断时长、原因 reason（exit-code 非零退出、signal 被信号终止、core-dump、"+
-			"oom-kill、watchdog、timeout、start-limit-hit 被放弃拉起、success 正常退出、stopped 被停止）、退出码与信号、触发方式 trigger（auto 自动拉起、"+
-			"manual 人为、unknown）、累计次数、来源 source（passive 被动观察、hook 钩子、backfill 补记、kube）和精度 precision（exact、"+
-			"down_upper_bound 挂掉时间只是上界、count_only 只看到次数变化）。coverage 说明这段时间是否在观察中，through 是已追平的时间：observed 时没有记录可确认截至 through 没有重启；"+
-			"partial 或 unobservable 时没有记录不代表没有重启，missing 列出哪台主机的哪种对象看不到、为什么。"+
-			"遇到服务级或无主机的宕机告警，可省略 host，把服务名或实例名填到 name，在所有 Edge 的记录里按名称子串查找。记录可能只有停止时间（尚未拉起），停止方式看 reason、退出码和信号。"+
-			"当前运行状态用指标、存活检查或服务状态确认。"+
-			"何时用：告警或故障时间附近，确认相关服务是否崩溃重启过（重启快的话指标和存活检查可能看不出）。",
+		"查告警前后 systemd 服务、容器、Pod 容器或无守护的监听进程的停止和拉起，即使几秒内恢复。当前状态查指标、存活检查或服务状态。"+
+			"down_at 是停止时间，up_at 是拉起时间（可能缺失），downtime_seconds 是中断秒数。reason 含 exit-code（非零退出）、signal（信号终止）、core-dump、oom-kill、watchdog、timeout、start-limit-hit（放弃拉起）、success（正常退出）、stopped（被停止），结合退出码和信号判断。"+
+			"trigger 区分 auto 自动、manual 人为、unknown 未知。source 区分 passive 被动观察、hook 钩子、backfill 补记、kube。precision 为 exact 精确、down_upper_bound 停止时间上界或 count_only 只观察到次数变化。"+
+			"coverage.state 为 observed 且无记录时，可确认截至 through 无重启。partial 或 unobservable 时重启情况可能未知，missing 列主机、对象类型和原因。truncated=true 表示只返回部分记录。",
 		restartsSchema, t.runRestarts)
 }
 

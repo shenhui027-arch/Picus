@@ -368,7 +368,8 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 }
 
 func TestInvestigationPersistsTraceResumeFromACutResult(t *testing.T) {
-	model := llmtest.NewScripted(call("trace_versions", nil), submit(conclusionInconclusive, ""))
+	// A code repository tool is loaded on demand in an investigation (toolset.go).
+	model := llmtest.NewScripted(call(agent.LoadToolsName, map[string]any{"names": []string{"trace_versions"}}), call("trace_versions", nil), submit(conclusionInconclusive, ""))
 	setup(t, model)
 	cursor := strings.Repeat("sealed-", 100)
 	testModule.toolbox = agent.Toolbox{append(slices.Clone(fakeTools), agent.Tool{
@@ -781,7 +782,9 @@ func TestInvestigationOffersActionProposalsOnlyWhenAllowed(t *testing.T) {
 				return agent.ToolResult{}, nil
 			}}}
 	})
-	offered := func(req llm.Request) bool { return strings.Contains(req.System, "- propose_action：") }
+	offered := func(req llm.Request) bool {
+		return slices.ContainsFunc(req.Tools, func(t llm.ToolSpec) bool { return t.Name == "propose_action" })
+	}
 	first := settled(t, fire(t, "critical"))
 	putSettings(t, map[string]any{"allow_propose": true})
 	second := settled(t, fire(t, "critical"))

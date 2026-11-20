@@ -16,21 +16,17 @@ const serviceOverviewSchema = `{
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "发现服务时往前看多少分钟，默认 60。请求量、错误率、延迟始终是最近 5 分钟的值。"},
-    "service": {"type": "string", "description": "只看这一个服务或组件（按名称精确匹配，不区分大小写）；不填则列出全部服务和异常的组件。"}
+    "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "服务发现回看分钟数，默认 60。请求量、错误率和延迟固定取最近 5 分钟。"},
+    "service": {"type": "string", "description": "按名称精确查一个服务或组件，忽略大小写。"}
   }
 }`
 
 func (t *toolset) getServiceOverview() agent.Tool {
 	return tool("get_service_overview",
 		brief("要看各服务现在是否健康时用：返回健康状态、请求量、错误率、P99 和下游依赖的状态。", agent.RoleAssistant, agent.RoleInvestigation),
-		"服务监控概览。services 是接入了调用链的服务：健康状态（ok 正常、degraded 降级、down 故障、idle 最近没有请求、unknown 指标已停止更新）及原因，"+
-			"最近 5 分钟的请求量（rps，次/秒）、错误率（error_rate，0 到 1 的比例）、P99 延迟（p99_seconds，秒）、实例数，以及它调用的下游依赖和各自状态。"+
-			"没有请求时错误率和延迟为 null（未定义），不是 0。"+
-			"components 是没有调用链、只有日志或 Prometheus 抓取的组件：只给数量、按存活（liveness：up 存活、partial 部分异常、down 无响应、unknown 判断不了）的计数，"+
-			"和存活检查失败（down、partial）的那些（listed，含 checks 判断依据、所在主机、对应的中间件实例）；其余的不逐个列出，要看某一个用 service 参数。"+
-			"何时用：调查开始时先看哪些服务异常、故障可能从哪个下游传来。参数：service 可选，只看一个服务或组件；lookback_minutes 可选，默认 60。"+
-			"指标数据缺失时 warnings 会说明（例如 Tempo 的指标生成器没有写入），此时状态是 unknown 而不是正常。",
+		"调查起步时查服务当前健康和异常下游。services 是有调用链的服务，含状态和原因、rps（次/秒）、error_rate（0–1）、p99_seconds（秒）、实例数和下游状态。"+
+			"状态 ok 正常，degraded 降级，down 故障，idle 无近期请求，unknown 指标停更或缺失。无请求时错误率和延迟为 null。warnings 说明指标缺失。"+
+			"components 是只有日志或 Prometheus 抓取的组件，含总数及 liveness 计数（up 存活、partial 部分异常、down 无响应、unknown 未知）。listed 默认只列 down 和 partial，详情含 checks、主机和中间件实例。",
 		serviceOverviewSchema, t.runServiceOverview)
 }
 

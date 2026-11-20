@@ -40,8 +40,8 @@ const logStatsSchema = `{"type":"object","additionalProperties":false,"propertie
 
 const logOverviewSchema = `{"type":"object","additionalProperties":false,"properties":{` + logScopeProperties + `,
     "lookback_minutes":{"type":"integer","minimum":1,"maximum":360,"default":30},
-    "baseline_start":{"type":"string","description":"基线开始时间，RFC3339，与 baseline_end 一起给。"},
-    "baseline_end":{"type":"string","description":"基线结束时间，RFC3339，不能晚于故障开始。"}
+    "baseline_start":{"type":"string","description":"RFC3339，与 baseline_end 同填。自动基线取故障前 2 倍窗长（10 分钟至 2 小时），尽量跳过同范围旧告警，最多回看 24 小时。"},
+    "baseline_end":{"type":"string","description":"RFC3339，不晚于故障开始。"}
 }}`
 
 const logSamplesSchema = `{"type":"object","additionalProperties":false,"required":["ref"],"properties":{
@@ -449,12 +449,10 @@ func (t *toolset) overviewBaseline(ctx context.Context, user auth.User, fault wi
 func (t *toolset) logOverview() agent.Tool {
 	return tool("log_overview",
 		brief("要知道服务及其上下游在故障前后日志变了什么时用：返回归并后的模板、前后行数和变化类型。", agent.RoleInvestigation),
-		"把范围内的日志归并成模板（变化部分显示为 <*>），给出每个模板在故障窗和基线的行数、变化类型（new 新出现、surge 突增、gone 消失、unseen 基线没读全、无法判断是不是新出现、unread 故障窗没读全、无法判断是否消失（此时 count 的 0 不是确定值）、steady 无明显变化）、级别、服务、首次出现时间和一行样例；新出现和突增的 warn 及以上模板优先，并说明扫描范围和盲区。"+
-			"何时用：想知道一个服务和它的依赖在故障前后报了什么、相比正常时变了什么，在读原文之前先用。"+
-			"如何读：estimated 为 true 时故障窗行数是估算、baseline_estimated 为 true 时基线行数是估算，否则是精确计数；排序只按行数的对数加权，行数很少的模板也可能是原因；报错的服务不一定是根因。blind_spots 和 scan 说明看不到什么，不能把那里的沉默当作没有问题的证据。"+
-			"unmerged 里的 singles 是不可归并的流在故障窗里只出现一次的原文，值得逐条看。"+
-			"下一步：用模板的 sample_ref 作为 log_samples 的 ref 取原文；id 用于归并对比。按关键字或 trace_id 精确查找用 query_logql。"+
-			"参数：service（扩展到它调用的服务及直接调用它的服务）、services（只看指定服务）或 selector 三选一；故障窗默认最近 30 分钟，最长 6 小时。baseline_start、baseline_end 可一起指定；默认从故障前取两倍时长的基线（10 分钟到 2 小时），跳过同范围服务之前的告警时段，最多回看 24 小时。",
+		"先对比故障窗和基线的日志模板，再读原文。service、services、selector 三选一，上游只包含直接调用者。"+
+			"模板变量用 <*>，含两窗行数、级别、服务、首次出现时间和样例。new 新出现，surge 突增，gone 消失，steady 无明显变化。unseen 基线未读全，是否新增未知。unread 故障窗未读全，是否消失未知，count=0 也未确认。"+
+			"estimated、baseline_estimated 分别标记故障窗、基线的估算行数，其余为精确计数。优先展示新增或突增的 warn 及以上模板。排序按行数对数加权，低频模板也可能是根因线索。blind_spots 和 scan 说明覆盖范围及盲区。unmerged.singles 是故障窗只出现一次、未能归并的原文，值得逐条看。"+
+			"用 id 归并对比，拿 sample_ref 调 log_samples 取原文。按关键字或 trace_id 查原文用 query_logql。",
 		logOverviewSchema, t.runLogOverview)
 }
 
