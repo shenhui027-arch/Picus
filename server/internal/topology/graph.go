@@ -33,6 +33,7 @@ const (
 
 const relationCalls, relationDependsOn, relationRunsOn, relationBelongsTo, relationConnects = string(discover.Calls),
 	string(discover.DependsOn), string(discover.RunsOn), string(discover.BelongsTo), string(discover.Connects)
+const relationTalksTo, relationMonitors = string(discover.TalksTo), string(discover.Monitors)
 
 type gnode struct {
 	row        *nodeRow
@@ -536,7 +537,7 @@ var (
 	layers = map[string]string{
 		"application": "application", "service": "service", "workload": "workload",
 		"middleware": "middleware", "external": "middleware", "cluster": "middleware",
-		"host": "device", "container": "device", "network_device": "network", "interface": "network",
+		"host": "device", "container": "device", "process": "service", "network_device": "network", "interface": "network",
 	}
 )
 
@@ -604,7 +605,7 @@ func (g *graph) application(appID int64) keepSet {
 			switch {
 			case e.Relation == relationConnects:
 				out[e.other(id)] = true
-			case e.From == id && (e.Relation == relationCalls || e.Relation == relationDependsOn || e.Relation == relationRunsOn):
+			case e.From == id && (e.Relation == relationCalls || e.Relation == relationDependsOn || e.Relation == relationTalksTo || e.Relation == relationRunsOn):
 				if !out[e.To] {
 					out[e.To] = true
 					queue = append(queue, e.To)
@@ -623,6 +624,9 @@ func (g *graph) around(id int64, depth int) keepSet {
 		var next []int64
 		for _, x := range frontier {
 			for _, e := range g.adj[x] {
+				if e.Relation == relationMonitors {
+					continue
+				}
 				if y := e.other(x); !out[y] {
 					out[y] = true
 					next = append(next, y)
@@ -645,7 +649,7 @@ func (g *graph) downstream(start []int64, depth int) keepSet {
 		var next []int64
 		for _, x := range frontier {
 			for _, e := range g.adj[x] {
-				if e.From != x && e.Relation != relationConnects {
+				if e.Relation == relationMonitors || (e.From != x && e.Relation != relationConnects) {
 					continue
 				}
 				if y := e.other(x); !out[y] {
@@ -671,7 +675,7 @@ type impacted struct {
 }
 
 // impact walks who is affected when node start is unavailable:
-//   - Y calls / depends_on / runs_on X: Y is affected, marked redundant when it also runs on another node;
+//   - Y calls / depends_on / talks_to / runs_on X: Y is affected, marked redundant when it also runs on another node;
 //   - Y belongs_to X and X is not an application (an interface of a device, a container of a host);
 //   - X belongs_to an application: the application is (partly) affected, and the walk stops there;
 //   - X is a network device: the hosts and containers it links to directly are affected, marked
@@ -739,7 +743,7 @@ func (g *graph) impact(start int64) []impacted {
 func (g *graph) affected(x int64, e *gedge) (int64, bool, bool) {
 	kind := g.nodes[x].kind()
 	switch e.Relation {
-	case relationCalls, relationDependsOn:
+	case relationCalls, relationDependsOn, relationTalksTo:
 		return e.From, false, e.To == x
 	case relationRunsOn:
 		if e.To != x {

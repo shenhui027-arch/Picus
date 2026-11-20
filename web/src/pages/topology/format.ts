@@ -117,14 +117,15 @@ export function relationLabel(relation: Relation, direction: 'out' | 'in'): stri
 /** Where a relation came from, e.g. "Traces, 3 min ago", "LLDP neighbors of sw-access-11", "Added by hand". */
 export function describeSource(source: EdgeSource, now: string): string {
   if (source.source === 'manual') return tt('source.manual');
-  const specific = `${source.source}_${source.via}`;
+  // The links between instances are drawn from every Edge's report together.
+  const specific = source.reporter === 'links' ? `${source.source}_links` : `${source.source}_${source.via}`;
   const what = i18n.exists(`source.${specific}`, { ns }) ? tt(`source.${specific}`, { reporter: source.reporter }) : codeText('source', source.source, { reporter: source.reporter });
   const age = source.last_seen_at ? formatAge(source.last_seen_at, now) : '';
   if (source.stale) return tt('source.stale', { what, age: age || tt('source.unknownTime') });
   return age ? tt('source.seen', { what, age }) : what;
 }
 
-const impactKinds: NodeKind[] = ['service', 'workload', 'application', 'middleware', 'external', 'host', 'container', 'network_device', 'interface'];
+const impactKinds: NodeKind[] = ['service', 'process', 'workload', 'application', 'middleware', 'external', 'host', 'container', 'network_device', 'interface'];
 
 /** "If it goes down: 3 services, 2 applications", leaving out kinds with none. */
 export function impactSentence(impact: Impact): string {

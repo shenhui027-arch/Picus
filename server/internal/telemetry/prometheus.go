@@ -121,13 +121,14 @@ func panelsFor(object string, caps Capabilities) panelSet {
 			add(panel{"units_failed", "失败单元", `node_systemd_unit_state{state="failed",$sel} == 1`, "number", "{{name}}"}, "node_systemd_unit_state")
 		case "otel_hostmetrics":
 			out.HostMetric = "system_cpu_time_seconds_total"
-			// Slab states overlap with cached and used. OTel CPU time has no per-core label.
-			add(panel{"cpu", "CPU 使用率", `100 * (1 - sum by (host_name) (rate(system_cpu_time_seconds_total{state="idle",$sel}[$__rate_interval])) / sum by (host_name) (rate(system_cpu_time_seconds_total{$sel}[$__rate_interval])))`, "percent", legend}, "system_cpu_time_seconds_total")
-			add(panel{"memory", "内存使用率", `100 * sum by (host_name) (system_memory_usage_bytes{state="used",$sel}) / sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached",$sel})`, "percent", legend}, "system_memory_usage_bytes")
-			add(panel{"load", "系统负载（1 分钟）", `system_cpu_load_average_1m{$sel}`, "number", legend}, "system_cpu_load_average_1m")
-			add(panel{"disk_usage", "磁盘使用率", `100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="used",$sel}) / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state=~"used|free",$sel})`, "percent", legend + " {{mountpoint}}"}, "system_filesystem_usage_bytes")
-			add(panel{"disk_io", "磁盘读写", `sum by (host_name, direction) (rate(system_disk_io_bytes_total{$sel}[$__rate_interval]))`, "bytes_per_second", legend + " {{direction}}"}, "system_disk_io_bytes_total")
-			add(panel{"network", "网络吞吐", `sum by (host_name, direction) (rate(system_network_io_bytes_total{device!="lo",$sel}[$__rate_interval]))`, "bytes_per_second", legend + " {{direction}}"}, "system_network_io_bytes_total")
+			// Slab states overlap with cached and used. OTel CPU time has no per-core label. Only the host's own
+			// series: an application reports process-level system_* metrics under the same names, with its service_name.
+			add(panel{"cpu", "CPU 使用率", `100 * (1 - sum by (host_name) (rate(system_cpu_time_seconds_total{state="idle",host_name!="",service_name="",$sel}[$__rate_interval])) / sum by (host_name) (rate(system_cpu_time_seconds_total{host_name!="",service_name="",$sel}[$__rate_interval])))`, "percent", legend}, "system_cpu_time_seconds_total")
+			add(panel{"memory", "内存使用率", `100 * sum by (host_name) (system_memory_usage_bytes{state="used",host_name!="",service_name="",$sel}) / sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached",host_name!="",service_name="",$sel})`, "percent", legend}, "system_memory_usage_bytes")
+			add(panel{"load", "系统负载（1 分钟）", `system_cpu_load_average_1m{host_name!="",service_name="",$sel}`, "number", legend}, "system_cpu_load_average_1m")
+			add(panel{"disk_usage", "磁盘使用率", `100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="used",host_name!="",service_name="",$sel}) / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state=~"used|free",host_name!="",service_name="",$sel})`, "percent", legend + " {{mountpoint}}"}, "system_filesystem_usage_bytes")
+			add(panel{"disk_io", "磁盘读写", `sum by (host_name, direction) (rate(system_disk_io_bytes_total{host_name!="",service_name="",$sel}[$__rate_interval]))`, "bytes_per_second", legend + " {{direction}}"}, "system_disk_io_bytes_total")
+			add(panel{"network", "网络吞吐", `sum by (host_name, direction) (rate(system_network_io_bytes_total{device!="lo",host_name!="",service_name="",$sel}[$__rate_interval]))`, "bytes_per_second", legend + " {{direction}}"}, "system_network_io_bytes_total")
 		}
 	case ObjectContainer, ObjectPod:
 		label := obj.Labels["container"]

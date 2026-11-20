@@ -18,13 +18,14 @@ const (
 	KindCluster       Kind = "cluster"        // Kubernetes 集群
 	KindHost          Kind = "host"           // 主机
 	KindContainer     Kind = "container"      // 容器
+	KindProcess       Kind = "process"        // 进程：由连接证据发现、未被识别成中间件的主机进程
 	KindNetworkDevice Kind = "network_device" // 网络设备：交换机、路由器、防火墙
 	KindInterface     Kind = "interface"      // 接口：网络设备或主机的一个端口
 	KindExternal      Kind = "external"       // 外部依赖：不归我们管的对端
 )
 
 // Kinds lists every kind, in the order the console's layers show them.
-var Kinds = []Kind{KindApplication, KindService, KindWorkload, KindMiddleware, KindExternal, KindCluster, KindHost, KindContainer, KindNetworkDevice, KindInterface}
+var Kinds = []Kind{KindApplication, KindService, KindWorkload, KindMiddleware, KindExternal, KindCluster, KindHost, KindContainer, KindProcess, KindNetworkDevice, KindInterface}
 
 // Relation is what a directed edge From -> To means.
 type Relation string
@@ -35,9 +36,11 @@ const (
 	Connects  Relation = "connects"   // 网络连接：From 与 To 之间有链路或连接；物理链路没有方向，方向只记录谁报告的
 	Calls     Relation = "calls"      // 调用：服务 From 调用服务 To
 	DependsOn Relation = "depends_on" // 依赖：From 依赖 To（服务 -> 中间件 / 外部依赖）
+	TalksTo   Relation = "talks_to"   // 通信：From 的进程通过 TCP 主动连接 To，影响面同 depends_on
+	Monitors  Relation = "monitors"   // 采集：From 抓取或探测 To，默认隐藏，不进影响面和故障融合
 )
 
-var Relations = []Relation{RunsOn, BelongsTo, Connects, Calls, DependsOn}
+var Relations = []Relation{RunsOn, BelongsTo, Connects, Calls, DependsOn, TalksTo, Monitors}
 
 // Source is where an observation came from.
 type Source string
@@ -132,6 +135,7 @@ type Observation struct {
 //	section_missing       section (listeners, connections, arp, lldp), reason (the Edge's code), detail
 //	section_truncated     section, dropped
 //	public_peers_skipped  count
+//	links_ambiguous       count
 //	neighbor_unidentified protocol (lldp, cdp), count, device (SNMP only: the device's name)
 //	table_missing         device, table (interfaces, addresses, lldp, cdp, bridge, fdb, arp), detail
 //	table_truncated       device, table
@@ -189,6 +193,7 @@ const (
 	AttrRole      = "role"
 	AttrMonitors  = "monitors"
 	AttrCandidate = "candidate"
+	AttrProcess   = "process" // name of a process endpoint found through its connections
 
 	AttrListenersMissing   = "listeners_missing"   // bool: this observation could not read the listening sockets
 	AttrListenersTruncated = "listeners_truncated" // bool: the listening sockets were capped

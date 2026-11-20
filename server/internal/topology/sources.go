@@ -537,6 +537,8 @@ func (m *Module) runEdges(ctx context.Context) {
 	}
 	sem := make(chan struct{}, edgeConcurrency)
 	var wg sync.WaitGroup
+	var linksMu sync.Mutex
+	var links []discover.HostLinks
 	for _, d := range list {
 		if d.Status != "online" {
 			continue
@@ -552,11 +554,16 @@ func (m *Module) runEdges(ctx context.Context) {
 					return outcome{}, err
 				}
 				capHost(&seen)
-				obs := discover.FromHost(managedHost(d), seen, services)
+				host := managedHost(d)
+				obs := discover.FromHost(host, seen, services)
 				result, res, err := m.applyObservation(ctx, obs)
 				if err != nil {
 					return result, err
 				}
+				link := discover.HostLinks{Host: host, Seen: seen, Conns: discover.ConnsOf(seen)}
+				linksMu.Lock()
+				links = append(links, link)
+				linksMu.Unlock()
 				// A complete container snapshot proves absence; truncated, failed and unknown
 				// reads keep unseen nodes until a complete read or stale cleanup.
 				switch state, _, _ := discover.ContainersState(seen); state {
@@ -576,6 +583,15 @@ func (m *Module) runEdges(ctx context.Context) {
 		}()
 	}
 	wg.Wait()
+	if len(links) > 0 {
+		m.applyLinks(ctx, links)
+	}
+}
+
+func (m *Module) applyLinks(ctx context.Context, links []discover.HostLinks) {
+	if _, err := m.store.apply(ctx, discover.FromConnections(links)); err != nil {
+		m.log.Error("apply topology instance links", "error", err)
+	}
 }
 
 // callEdge sends one request to an Edge and decodes the answer; a failure comes back as a *failure.

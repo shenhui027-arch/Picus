@@ -323,3 +323,25 @@ func TestUpstreamRejectionWording(t *testing.T) {
 		}
 	})
 }
+
+// An application reports process-level system_* metrics under the host metrics' names, with its
+// service_name; a host panel reads only the host's own series, those with a host_name.
+func TestOtelHostPanelsReadOnlyHostSeries(t *testing.T) {
+	obj := ObjectCaps{Object: ObjectHost, Status: "available", Schema: "otel_hostmetrics", Labels: map[string]string{"host": "host_name"}}
+	for _, name := range []string{"system_cpu_time_seconds_total", "system_memory_usage_bytes", "system_cpu_load_average_1m",
+		"system_filesystem_usage_bytes", "system_disk_io_bytes_total", "system_network_io_bytes_total"} {
+		obj.Series = append(obj.Series, SeriesCaps{Name: name, Present: true})
+	}
+	set := panelsFor(ObjectHost, Capabilities{Objects: []ObjectCaps{obj}})
+	if len(set.Items) != 6 {
+		t.Fatalf("panels = %+v", set.Items)
+	}
+	selector := regexp.MustCompile(`system_[a-z0-9_]+\{([^}]*)\}`)
+	for _, p := range set.Items {
+		for _, m := range selector.FindAllStringSubmatch(p.Query, -1) {
+			if !strings.Contains(m[1], `host_name!=""`) || !strings.Contains(m[1], `service_name=""`) {
+				t.Errorf("panel %s reads more than host series: %s", p.ID, m[0])
+			}
+		}
+	}
+}
