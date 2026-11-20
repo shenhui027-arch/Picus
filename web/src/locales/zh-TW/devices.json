@@ -261,7 +261,7 @@
     "token_uses_invalid": "可用次數必須在 1 到 1000 之間",
     "token_ttl_invalid": "有效期必須在 1 到 720 小時之間，一次性權杖不能超過 1 小時",
     "token_not_found": "權杖不存在，可能已用完、過期或已被撤銷",
-    "daemonset_not_configured": "平台還沒有設定 Edge 映像和公開位址，請先在 application.yaml 裡設定 server.public_url 和 edge.image",
+    "daemonset_not_configured": "還不能產生清單：請先在 application.yaml 裡設定 server.public_url。edge.image 留空時使用發布套件推薦的 Edge 映像，只有平台套件裡沒有 Edge 版本時才需要填寫",
     "daemonset_server_invalid": "平台公開地址（server.public_url）必須是 http:// 或 https:// 地址",
     "daemonset_image_invalid": "Edge 映像名（edge.image）不合法",
     "daemonset_namespace_invalid": "名稱空間名不合法",

@@ -188,6 +188,10 @@ knowledge:
     tokens_per_minute: 0
   # 版本追溯一次读取多少个发布区间（1–40）。
   trace_intervals: 5
+  # 代码仓库的本地 Git 缓存超过这些阈值（MiB）时清理：单个来源（64–65536），全站合计（不小于单来源）。
+  repo_cache:
+    per_source_mb: 1024
+    total_mb: 4096
 
 edge:
   # Kubernetes 上 Edge DaemonSet 用的镜像。留空则用发布包推荐的 <deploy.registry>picus/picus-edge:<Edge 版本>。

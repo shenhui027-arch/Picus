@@ -261,7 +261,7 @@
     "token_uses_invalid": "Uses must be between 1 and 1000",
     "token_ttl_invalid": "Lifetime must be 1 to 720 hours, and a one-time token at most 1 hour",
     "token_not_found": "Token not found; it may be used up, expired or already revoked",
-    "daemonset_not_configured": "The platform has no Edge image or public address yet. Set server.public_url and edge.image in application.yaml first",
+    "daemonset_not_configured": "The manifest cannot be generated yet: set server.public_url in application.yaml first. When edge.image is empty, the Edge image recommended by the release package is used; set it only when the platform package ships no Edge version",
     "daemonset_server_invalid": "The public address (server.public_url) must start with http:// or https://",
     "daemonset_image_invalid": "Invalid Edge image reference (edge.image)",
     "daemonset_namespace_invalid": "Invalid namespace name",

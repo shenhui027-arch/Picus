@@ -261,7 +261,7 @@
     "token_uses_invalid": "可用次数必须在 1 到 1000 之间",
     "token_ttl_invalid": "有效期必须在 1 到 720 小时之间，一次性令牌不能超过 1 小时",
     "token_not_found": "令牌不存在，可能已用完、过期或已被撤销",
-    "daemonset_not_configured": "平台还没有配置 Edge 镜像和公开地址，请先在 application.yaml 里设置 server.public_url 和 edge.image",
+    "daemonset_not_configured": "还不能生成清单：请先在 application.yaml 里设置 server.public_url。edge.image 留空时使用发布包推荐的 Edge 镜像，只有平台包里没有 Edge 版本时才需要填写",
     "daemonset_server_invalid": "平台公开地址（server.public_url）必须是 http:// 或 https:// 地址",
     "daemonset_image_invalid": "Edge 镜像名（edge.image）不合法",
     "daemonset_namespace_invalid": "命名空间名不合法",
