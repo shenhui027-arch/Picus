@@ -22,7 +22,7 @@ const hasText = (step: Step) => step.kind === 'model' && step.text.trim() !== ''
 const top = (steps: Step[]) => steps.filter(step => (step.parent_step_id ?? null) === null);
 
 /** A call that filed, or failed to file, a request waiting on a person: it stays in view, never folded away. */
-export const needsAttention = (step: Step) => step.approval === 'awaiting' || step.approval === 'not_filed';
+const needsAttention = (step: Step) => step.approval === 'awaiting' || step.approval === 'not_filed';
 
 export const failedStep = (step: Step) => step.status === 'error' || step.status === 'denied';
 
@@ -92,7 +92,7 @@ export function storedThoughts(steps: Step[]): Thought[] {
   return thoughts;
 }
 
-export type TimelineItem = { kind: 'steps'; steps: Step[] } | { kind: 'thought'; thought: Thought; index: number };
+type TimelineItem = { kind: 'steps'; steps: Step[] } | { kind: 'thought'; thought: Thought; index: number };
 
 /**
  * The fold's content in the order it happened: runs of steps, each thought placed where it came. `level`
@@ -141,7 +141,7 @@ export function hasContent(items: TimelineItem[]): boolean {
   return items.some(item => item.kind === 'thought' || item.steps.some(step => isCall(step) || step.text.trim() !== ''));
 }
 
-export type FoldState = 'active' | 'done' | 'stopped' | 'failed' | 'limit';
+type FoldState = 'active' | 'done' | 'stopped' | 'failed' | 'limit';
 
 /** What the fold's line says about the reply: still working, or how it ended. */
 export function foldState(message: Message, parts: ReplyParts, thoughts: Thought[]): FoldState {

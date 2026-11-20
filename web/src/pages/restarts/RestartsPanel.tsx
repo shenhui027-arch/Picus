@@ -15,7 +15,7 @@ type T = ReturnType<typeof useTranslation>['t'];
 const previewRows = 6;
 
 /** "7 秒", "2 分 5 秒", "1 小时 3 分": a downtime, to the second while it is short. */
-export function downtimeText(ms: number, t: T): string {
+function downtimeText(ms: number, t: T): string {
   const seconds = Math.max(0, Math.round(ms / 1000));
   if (seconds < 60) return t('restarts:duration.seconds', { count: seconds });
   const minutes = Math.floor(seconds / 60);
@@ -31,7 +31,7 @@ export function reasonText(record: RestartRecord, t: T): string {
 }
 
 /** The tone of a record: abnormal ones stand out, a person's restart does not. */
-export const recordTone = (record: RestartRecord): Tone => (record.gave_up ? 'bad' : record.abnormal ? 'warn' : 'neutral');
+const recordTone = (record: RestartRecord): Tone => (record.gave_up ? 'bad' : record.abnormal ? 'warn' : 'neutral');
 
 /** Why some of the window could not be watched, one short line per host and form; the same line once. */
 export function coverageLines(coverage: Coverage, t: T): string[] {

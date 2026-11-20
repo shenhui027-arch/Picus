@@ -13,7 +13,7 @@ export function retryParams({ attempt, max, wait_ms: waitMS, empty }: Retry): Re
 }
 
 /** What the retries of a failed model call came to, from its params: how many were made, or the wait the service asked for that was not waited out. */
-export function retriesText(t: TFunction<'assistant'>, params: Record<string, string | number>): string {
+function retriesText(t: TFunction<'assistant'>, params: Record<string, string | number>): string {
   const { retries, retry_after_s: asked, retry_cap_s: cap } = params;
   // Whole minutes read as "1 分钟", not "1 分 0 秒".
   const span = (seconds: number) => (seconds >= 60 && seconds % 60 === 0 ? formatDuration(seconds * 1000) : formatSpan(seconds * 1000));

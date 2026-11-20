@@ -62,9 +62,9 @@ export function homes(nodes: TopoNode[], edges: TopoEdge[]): Map<number, number 
   return home;
 }
 
-export const boxKey = (host: number) => `box-${host}`;
-export const peerKey = (host: number) => `peer-${host}`;
-export const regionGroupKey = (layer: Layer, region: string) => `group-${layer}@${region}`;
+const boxKey = (host: number) => `box-${host}`;
+const peerKey = (host: number) => `peer-${host}`;
+const regionGroupKey = (layer: Layer, region: string) => `group-${layer}@${region}`;
 
 /** A machine's frame (or, looking at one machine, another machine folded into a chip). */
 export interface HostBox {
@@ -84,7 +84,7 @@ export interface BundleMember {
   ids: string[];
 }
 
-export interface HostView {
+interface HostView {
   keyById: Map<number, string>;
   layerOfKey: Map<string, Layer>;
   /** For each node shown on its own: the key of the group it folds into when its layer collapses. */

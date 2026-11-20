@@ -254,7 +254,7 @@ export function formatUnit(value: number, unit: string): string {
   }
 }
 
-export type GrafanaSource = 'prometheus' | 'loki' | 'tempo';
+type GrafanaSource = 'prometheus' | 'loki' | 'tempo';
 
 /** How Grafana Explore names one of Picus's data sources. */
 interface ExploreRef {
@@ -270,7 +270,7 @@ interface TelemetryConfig {
 }
 
 /** Where Grafana is reachable from the browser and how it names Picus's data sources. */
-export function useTelemetryConfig() {
+function useTelemetryConfig() {
   return useQuery({ queryKey: ['telemetry', 'config'], queryFn: () => api<TelemetryConfig>('/telemetry/config'), staleTime: 5 * 60_000 });
 }
 
@@ -278,7 +278,7 @@ export function useTelemetryConfig() {
  * The address of Grafana Explore showing this query over this range. `query` is PromQL, LogQL,
  * or for Tempo a TraceQL query or a trace ID.
  */
-export function grafanaExploreUrl(grafanaUrl: string, ref: ExploreRef, source: GrafanaSource, query: string, range: TimeRange): string {
+function grafanaExploreUrl(grafanaUrl: string, ref: ExploreRef, source: GrafanaSource, query: string, range: TimeRange): string {
   const datasource = { type: ref.type, uid: ref.uid };
   const target = source === 'tempo' ? { refId: 'A', datasource, queryType: 'traceql', query } : { refId: 'A', datasource, expr: query, queryType: 'range', range: true };
   const panes = { picus: { datasource: ref.uid, queries: [target], range: { from: String(range.start * 1000), to: String(range.end * 1000) } } };

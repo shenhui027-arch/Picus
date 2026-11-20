@@ -185,7 +185,7 @@ function Row({ item, current, onDelete }: { item: Conversation; current: boolean
   );
 }
 
-export interface ConversationPaneProps {
+interface ConversationPaneProps {
   /** The conversation open on the page; undefined is a blank new one. */
   currentId: string | undefined;
   onNew: () => void;

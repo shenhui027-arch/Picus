@@ -18,7 +18,7 @@ function parts(value: string, count: number): string[] | null {
   return [...pieces.slice(0, count - 1), pieces.slice(count - 1).join('/')];
 }
 
-export function readSubject(params: URLSearchParams): Subject | null {
+function readSubject(params: URLSearchParams): Subject | null {
   for (const type of drawerParams) {
     const value = params.get(type);
     if (!value) continue;

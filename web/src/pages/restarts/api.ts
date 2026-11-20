@@ -48,7 +48,7 @@ export interface Coverage {
   missing: CoverageGap[] | null;
 }
 
-export interface RestartList {
+interface RestartList {
   items: RestartRecord[] | null;
   total: number;
   from: string;
@@ -56,7 +56,7 @@ export interface RestartList {
   coverage: Coverage;
 }
 
-export interface ObjectSummary {
+interface ObjectSummary {
   object_key: string;
   form: RestartForm;
   name: string;
@@ -68,7 +68,7 @@ export interface ObjectSummary {
   last: RestartRecord;
 }
 
-export interface RestartSummary {
+interface RestartSummary {
   from: string;
   to: string;
   total: number;
@@ -115,7 +115,7 @@ export function byObject(items: RestartRecord[] | null | undefined): Map<string,
 }
 
 /** Whether one form of a host can be watched for restarts, as the Edge last said. */
-export interface RestartObserver {
+interface RestartObserver {
   host: string;
   form: RestartForm;
   observable: boolean;

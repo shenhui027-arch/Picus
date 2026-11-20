@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
  * viewport transitions so CSS and JS use the same timings. With the system's "reduce motion"
  * setting on, every duration is 0 and the canvas skips its relayout animation.
  */
-export type MotionSpeed = 'fast' | 'base' | 'slow';
+type MotionSpeed = 'fast' | 'base' | 'slow';
 
 const reduceQuery = typeof window === 'undefined' ? null : window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -17,7 +17,7 @@ export function motionMs(speed: MotionSpeed): number {
 }
 
 /** Decelerating curve close to `--ease-smooth`, for React Flow's zoom and pan transitions. */
-export const ease = (t: number) => 1 - (1 - t) ** 3;
+const ease = (t: number) => 1 - (1 - t) ** 3;
 
 /** Viewport transition options at a given speed. */
 export function viewMotion(speed: MotionSpeed = 'base') {

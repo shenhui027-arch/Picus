@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { cx } from './cx';
 
-export interface ChipOption<T extends string> {
+interface ChipOption<T extends string> {
   value: T;
   label: ReactNode;
 }

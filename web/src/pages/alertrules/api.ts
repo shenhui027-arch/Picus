@@ -44,7 +44,7 @@ export interface SeverityLevel {
   incident_severity: string;
 }
 
-export interface RuleList {
+interface RuleList {
   items: Rule[];
   total: number;
   editable: boolean;

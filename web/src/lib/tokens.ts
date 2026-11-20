@@ -1,7 +1,7 @@
 import { formatNumber } from './format';
 
 /** The largest context window the server takes. */
-export const maxTokens = 100_000_000;
+const maxTokens = 100_000_000;
 
 /** Context windows offered as one-click choices where a window is set. */
 export const tokenPresets = [64_000, 128_000, 200_000, 256_000, 1_000_000] as const;

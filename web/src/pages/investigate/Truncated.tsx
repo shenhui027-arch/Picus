@@ -3,7 +3,7 @@ import { Tooltip } from '../../ui';
 import type { Report } from './api';
 
 /** Whether the platform cut this field of the report short when it stored it ("root_cause", "evidence[2].finding", "gaps"). */
-export function wasCut(report: Report, field: string): boolean {
+function wasCut(report: Report, field: string): boolean {
   return report.truncated_fields?.includes(field) ?? false;
 }
 

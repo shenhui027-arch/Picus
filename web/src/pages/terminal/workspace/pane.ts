@@ -10,9 +10,9 @@ import { commandOf, type Command } from './shortcuts';
 import { fontStacks, schemeById } from './themes';
 import { copyText, readText } from './util';
 
-export type PanePhase = 'connecting' | 'live' | 'ended';
+type PanePhase = 'connecting' | 'live' | 'ended';
 
-export interface PaneState {
+interface PaneState {
   phase: PanePhase;
   ending: { reason: string; detail: string } | null;
   sessionId: number | null;

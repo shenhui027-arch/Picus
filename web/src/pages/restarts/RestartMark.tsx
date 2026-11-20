@@ -9,7 +9,7 @@ import { useRestartSummary, type RestartRecord } from './api';
 import { reasonText } from './RestartsPanel';
 
 /** What a mark says: how many restarts, whether one was abnormal, and the newest. */
-export interface MarkData {
+interface MarkData {
   count: number;
   abnormal: boolean;
   last: RestartRecord;
@@ -65,7 +65,7 @@ const lastAt = (record: RestartRecord) => Date.parse(record.up_at ?? record.down
 export const NodeMarks = createContext<Map<number, MarkData>>(new Map());
 
 /** The last 24 hours' restarts folded onto the nodes they are linked to. */
-export function useNodeMarks(): Map<number, MarkData> {
+function useNodeMarks(): Map<number, MarkData> {
   const summary = useRestartSummary(24).data;
   return useMemo(() => {
     const marks = new Map<number, MarkData>();

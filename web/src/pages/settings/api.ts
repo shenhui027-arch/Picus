@@ -19,7 +19,7 @@ export interface UserRow extends User {
   sessions: number;
 }
 
-export interface UserPatch {
+interface UserPatch {
   display_name?: string;
   role?: Role;
   disabled?: boolean;
@@ -84,7 +84,7 @@ const rangeMs: Record<Exclude<AuditRange, 'all'>, number> = { '1h': 3_600_000, '
 
 export const auditPageSize = 50;
 
-export interface AuditFilter {
+interface AuditFilter {
   /** Prefixes. */
   actor: string;
   action: string;
@@ -150,7 +150,7 @@ export interface Draft {
 export const viaGrafanaKinds: SourceKind[] = ['prometheus', 'loki', 'tempo'];
 
 /** A data source in the configured Grafana that Picus can query. */
-export interface CatalogEntry {
+interface CatalogEntry {
   uid: string;
   name: string;
   type: string;

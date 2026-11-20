@@ -8,7 +8,7 @@ import type { Edge, Step, Trigger } from './api';
 import { ancestorsOf, incidentFields, outputFields, refText } from './model';
 import { TypeMark } from './parts';
 
-export interface RefGroup {
+interface RefGroup {
   key: string;
   label: string;
   mark?: ReactNode;

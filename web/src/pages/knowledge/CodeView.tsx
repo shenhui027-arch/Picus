@@ -8,7 +8,7 @@ const blockSize = 200;
 /** Lines kept above the marked range when it is scrolled into view. */
 const context = 3;
 
-export interface LineRange {
+interface LineRange {
   start: number;
   end: number;
 }

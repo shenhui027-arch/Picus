@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from './cx';
 
-export interface DrawerProps {
+interface DrawerProps {
   /** Opening and closing animate; keep the drawer mounted and flip this (see `useKept` for its content). */
   open: boolean;
   /** Escape, the backdrop and the close button ask for this; the parent then sets `open` to false. */

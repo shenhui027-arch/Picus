@@ -118,7 +118,7 @@ export function ViewError({ error, onRetry }: { error: Error; onRetry: () => voi
 /* Lists */
 
 /** Placeholder rows in the rhythm of a table. */
-export function SkeletonTable({ rows = 6, label }: { rows?: number; label: string }) {
+function SkeletonTable({ rows = 6, label }: { rows?: number; label: string }) {
   return (
     <div role="status" aria-label={label} className="flex flex-col">
       {Array.from({ length: rows }, (_, row) => (

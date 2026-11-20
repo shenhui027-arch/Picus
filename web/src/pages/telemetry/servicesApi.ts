@@ -79,7 +79,7 @@ export interface LivenessCheck {
   reason?: 'host_unmanaged' | 'edge_stale' | 'listeners_missing' | 'edge_unavailable' | 'no_matching_process' | 'listeners_truncated' | 'loopback_only';
 }
 
-export interface ServicesResult {
+interface ServicesResult {
   items: ServiceSummary[];
   total: number;
   components: ServiceComponent[];

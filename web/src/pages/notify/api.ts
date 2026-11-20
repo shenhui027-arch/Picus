@@ -20,7 +20,7 @@ export interface Channel {
   last_delivery: { status: DeliveryStatus; event: DeliveryEvent; at: string; error: string } | null;
 }
 
-export interface Delivery {
+interface Delivery {
   id: number;
   channel_id: number;
   channel_name: string;
@@ -34,7 +34,7 @@ export interface Delivery {
   sent_at: string | null;
 }
 
-export interface NewChannel {
+interface NewChannel {
   name: string;
   kind: ChannelKind;
   url: string;
@@ -43,7 +43,7 @@ export interface NewChannel {
 }
 
 /** Empty `url` / `secret` keep the stored value; `clear_secret` removes the secret. */
-export interface ChannelEdit {
+interface ChannelEdit {
   name: string;
   url: string;
   secret: string;

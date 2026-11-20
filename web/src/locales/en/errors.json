@@ -25,8 +25,7 @@
     "internal": "Internal server error. Try again, or check the server logs if it keeps happening."
   },
   "network": {
-    "unreachable": "Can't reach the server. Check your network connection and try again.",
-    "timeout": "The request timed out. Try again."
+    "unreachable": "Can't reach the server. Check your network connection and try again."
   },
   "assistant": {
     "busy": "The previous reply is still being written",
@@ -127,9 +126,7 @@
     "window_not_active": "This window is no longer active",
     "transfer_limit_reached": "This window has used up its allowed number of transfers",
     "transfer_not_enabled": "This machine has not enabled this direction of file transfer",
-    "transfer_transfer_disabled": "File transfer is not enabled on this machine",
     "transfer_scope_changed": "The machine's settings changed; file transfer was stopped",
-    "transfer_window_expired": "The window has expired",
     "transfer_too_many": "Too many transfers are running in this window",
     "transfer_invalid_path": "The path is not valid",
     "transfer_not_found": "The file or folder does not exist",
@@ -142,7 +139,6 @@
     "transfer_size_mismatch": "The size did not match; the transfer was discarded",
     "transfer_io_error": "Reading or writing the file failed",
     "transfer_protocol": "The device answered unexpectedly",
-    "transfer_terminal_disabled": "This machine has not enabled terminals",
     "transfer_unsupported_platform": "This machine's system does not support this",
     "transfer_invalid_request": "The device found the request incomplete",
     "unavailable_on_device": "Terminals do not work on this machine: {{reason}}",
@@ -153,8 +149,7 @@
     "recording_incomplete": "The replay was cut short; try again"
   },
   "actions": {
-    "terminal_not_requester": "Only the requester can open this terminal",
-    "terminal_not_approved": "This request is not approved yet, or has already been opened"
+    "terminal_not_requester": "Only the requester can open this terminal"
   },
   "postmortem": {
     "not_found": "This postmortem does not exist",

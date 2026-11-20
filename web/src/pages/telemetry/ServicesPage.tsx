@@ -127,7 +127,7 @@ function warningValues(params: Record<string, unknown> | null | undefined) {
   return { ...params, context, error: errorText(params.error_code, params.error_params as Record<string, unknown> | null, String(params.error ?? '')) };
 }
 
-export function ServicesPage() {
+function ServicesPage() {
   const { t } = useTranslation('telemetry');
   // "Abnormal only" and time range live in the URL (?status=abnormal&range=…) so links and reloads preserve them.
   const [params, setParams] = useSearchParams();

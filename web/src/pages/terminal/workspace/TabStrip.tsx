@@ -19,7 +19,7 @@ interface Drag {
   gap: number;
 }
 
-export interface TabMarks { activity: boolean; ended: boolean }
+interface TabMarks { activity: boolean; ended: boolean }
 
 function RenameField({ initial, onDone }: { initial: string; onDone: (value: string | null, byKey: boolean) => void }) {
   const { t } = useTranslation('terminalWorkspace');

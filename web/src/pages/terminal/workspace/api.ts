@@ -86,7 +86,7 @@ export interface FileEntry {
   mtime: number;
 }
 
-export interface FileListing {
+interface FileListing {
   /** The absolute directory listed (the home directory resolved when none was asked for), as a console path string. */
   path: string;
   path_raw?: string;
@@ -140,7 +140,7 @@ export function connectUrl(id: number, cols: number, rows: number): string {
 }
 
 /** The server's text frames on the socket; output and keystrokes are binary frames. */
-export type ServerFrame =
+type ServerFrame =
   | { type: 'ready'; session_id: number; window?: TerminalWindow; idle_timeout_seconds: number }
   | { type: 'end'; reason: string; detail?: string };
 

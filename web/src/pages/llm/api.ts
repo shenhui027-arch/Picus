@@ -109,7 +109,7 @@ export interface Discovered {
 }
 
 /** What the table of known models says of a model typed by hand. */
-export interface KnownModel {
+interface KnownModel {
   context_window: number;
   reasoning: boolean;
   max_output: number;
@@ -127,7 +127,7 @@ export function useKnownModel(model: string, service: { kind: Kind; base_url: st
   });
 }
 
-export interface ModelPatch {
+interface ModelPatch {
   name?: string;
   enabled?: boolean;
   context_window?: number;
@@ -142,7 +142,7 @@ export type PrefixCheck = 'catalog' | 'on' | 'off';
 export const prefixCheckOf = (m: Model): PrefixCheck => (m.prefix_check == null ? 'catalog' : m.prefix_check ? 'on' : 'off');
 
 /** A model offered to everybody signed in: only usable ones, nothing about how to reach it. */
-export interface ChatModel {
+interface ChatModel {
   id: number;
   name: string;
   enabled: boolean;
@@ -152,7 +152,7 @@ export interface ChatModel {
   provider: string;
 }
 
-export interface ChatModelList {
+interface ChatModelList {
   items: ChatModel[];
   defaults: Defaults;
 }

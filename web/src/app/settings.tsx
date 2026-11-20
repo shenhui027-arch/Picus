@@ -1,6 +1,6 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 
-export interface SettingsSection {
+interface SettingsSection {
   /** Path segment under /settings, e.g. "edge" for /settings/edge. */
   path: string;
   /** A translation key such as 'settings:sections.about'; modules not yet translated still pass a literal, which is shown as is. */

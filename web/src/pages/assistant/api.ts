@@ -8,7 +8,7 @@ import type { Conversation, Message, Reasoning, Step, Usage } from './types';
 export const conversationsKey = ['assistant', 'conversations'] as const;
 export const conversationKey = (id: string) => ['assistant', 'conversation', id] as const;
 
-export interface ConversationList {
+interface ConversationList {
   items: Conversation[];
   total: number;
 }
@@ -28,7 +28,7 @@ export interface Compaction {
 }
 
 /** One page of a conversation: the newest messages, oldest first; `has_more` says there are older ones. */
-export interface ConversationDetail {
+interface ConversationDetail {
   conversation: Conversation;
   messages: Message[];
   has_more: boolean;
@@ -154,7 +154,7 @@ export interface ModelOption {
   provider: string;
 }
 
-export interface ModelList {
+interface ModelList {
   items: ModelOption[];
   defaults: { chat: number | null };
 }
@@ -163,7 +163,7 @@ export function useChatModels() {
   return useQuery({ queryKey: ['assistant', 'models'], queryFn: () => api<ModelList>('/llm/models'), staleTime: 30_000 });
 }
 
-export interface AssistantTool {
+interface AssistantTool {
   name: string;
   description: string;
 }

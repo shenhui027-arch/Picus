@@ -11,7 +11,7 @@ import { useGroupAction, useIncidentGroups, type GroupMember, type Incident, typ
 import { incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 
 /** One reason in the reader's language. `t` is the incidents namespace. */
-export function reasonText(reason: Reason, t: TFunction): string {
+function reasonText(reason: Reason, t: TFunction): string {
   const params = reason.params ?? {};
   const path = Array.isArray(params.path) ? (params.path as string[]).join(' → ') : '';
   const labels = Array.isArray(params.labels) ? (params.labels as string[]).join(', ') : '';

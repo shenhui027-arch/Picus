@@ -105,7 +105,7 @@ export interface TimelineEntry extends Partial<Coded> {
   text: string;
 }
 
-export interface IncidentDetail {
+interface IncidentDetail {
   incident: Incident;
   timeline: TimelineEntry[];
   group: IncidentGroup | null;
@@ -122,7 +122,7 @@ export interface IncidentActionInput {
 export const pageSize = 20;
 const refreshMs = 15_000;
 
-export interface IncidentFilter {
+interface IncidentFilter {
   /** Comma-separated statuses as the API takes them; empty means all. */
   status: string;
   /** One severity; empty means all. */
@@ -157,7 +157,7 @@ export async function fetchActiveAlerts(params: { page?: number; page_size?: num
   return { items: data.items ?? [], total: data.total };
 }
 
-export type GroupAction = 'remove' | 'move' | 'primary';
+type GroupAction = 'remove' | 'move' | 'primary';
 
 /** A person's correction of the incident's fault group. */
 export function useGroupAction(id: number) {

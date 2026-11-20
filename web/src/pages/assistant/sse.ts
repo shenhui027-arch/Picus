@@ -1,5 +1,5 @@
 /** One parsed server-sent event. */
-export interface SseEvent {
+interface SseEvent {
   event: string;
   data: string;
 }

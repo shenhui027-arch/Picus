@@ -21,7 +21,7 @@ export function useIntervalLabel(): (minutes: number) => string {
 
 /** Worst first: what needs a person, then what could not be read, then what passed. */
 export const statusRank: Record<CheckStatus, number> = { fail: 3, warn: 2, nodata: 1, pass: 0 };
-export const statusOrder: CheckStatus[] = ['fail', 'warn', 'nodata', 'pass'];
+const statusOrder: CheckStatus[] = ['fail', 'warn', 'nodata', 'pass'];
 
 const fills: Record<CheckStatus, string> = { fail: 'bg-bad', warn: 'bg-warn', nodata: 'bg-line-strong', pass: 'bg-ok' };
 const texts: Record<CheckStatus, string> = { fail: 'text-bad', warn: 'text-warn', nodata: 'text-dim', pass: 'text-ok' };

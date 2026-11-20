@@ -29,7 +29,7 @@ export interface VolumeResult {
   count: number;
 }
 
-export interface FacetGroup {
+interface FacetGroup {
   label: string;
   title: string;
   values: { value: string; count: number }[];
