@@ -65,7 +65,7 @@ func TestParseSocketTable(t *testing.T) {
 		"   1: 0100007F:1F90 0100007F:D431 01 00000000:00000000 00:00000000 00000000   999        0 4243 1 0 20 4 30 10 -1\n"
 	got := parseSocketTable([]byte(tcp), "tcp")
 	if len(got) != 2 || got[0].status != "LISTEN" || got[0].lport != 6379 || got[0].local != netip.IPv4Unspecified() || got[0].inode != "4242" ||
-		got[1].status != "" || got[1].local.String() != "127.0.0.1" || got[1].rport != 54321 {
+		got[1].status != "ESTABLISHED" || got[1].local.String() != "127.0.0.1" || got[1].rport != 54321 {
 		t.Fatalf("tcp: %+v", got)
 	}
 	tcp6 := "header\n   0: 00000000000000000000000001000000:0CEA 00000000000000000000000000000000:0000 0A 0 0 0 0 0 0 0 77 1\n"

@@ -32,6 +32,19 @@ const (
 	MissingRuntimeNotFound = "runtime_not_found"
 )
 
+// Reason codes in HostObservation.Incomplete, followed by ": " and the original error text when
+// there is one. A section named there was read, but part of what it covers could not be.
+const (
+	// IncompletePermissionDenied: some processes or namespaces could not be inspected.
+	IncompletePermissionDenied = "permission_denied"
+	// IncompleteDeadline: the round's deadline ran out before every namespace was read.
+	IncompleteDeadline = "deadline_exceeded"
+)
+
+// NetScopeHost is the network scope of the host's own network namespace. Edges before 1.0.4
+// leave NetScope empty for the same sockets, so an empty scope means the host's either way.
+const NetScopeHost = ""
+
 // Caps on what one answer carries.
 const (
 	MaxListeners       = 1000
@@ -40,6 +53,13 @@ const (
 	MaxContainers      = 500 // running ones are kept first
 	MaxContainerPorts  = 16  // per container
 	MaxContainerString = 255 // bytes of a container's name, image, pod and namespace
+	// Per container: networks, aliases per network and picus.* labels kept.
+	MaxContainerNetworks = 8
+	MaxContainerAliases  = 8
+	MaxContainerLabels   = 16
+	// MaxConnectionsBytes bounds the encoded connections section; the least busy entries are
+	// dropped from the end until it fits, and counted in Truncated["connections"].
+	MaxConnectionsBytes = 320 << 10
 	// MaxContainersBytes bounds the encoded containers section, so the whole answer fits one frame
 	// next to the other sections; entries are dropped from the end until it does.
 	MaxContainersBytes = 256 << 10
@@ -76,6 +96,20 @@ type HostObservation struct {
 	Missing map[string]string `json:"missing,omitempty"`
 	// Truncated maps a section to how many entries were dropped by its cap.
 	Truncated map[string]int `json:"truncated,omitempty"`
+	// Incomplete maps a section that was read ("listeners", "connections", "services") to why part
+	// of it could not be: an Incomplete* code, or "<code>: <original error text>". A section in
+	// Missing was not read at all; one in Incomplete is there but may lack entries. "services" is
+	// the OpenTelemetry identities of Listener, Connection and Container.
+	Incomplete map[string]string `json:"incomplete,omitempty"`
+}
+
+// ServiceIdentity is the OpenTelemetry identity a process gives itself through its environment:
+// OTEL_SERVICE_NAME, else service.name in OTEL_RESOURCE_ATTRIBUTES. Only those two variables are
+// looked at; nothing else of the environment is kept, logged or reported.
+type ServiceIdentity struct {
+	Name        string `json:"name"`                  // service.name
+	Namespace   string `json:"namespace,omitempty"`   // service.namespace
+	Environment string `json:"environment,omitempty"` // deployment.environment.name, else deployment.environment
 }
 
 // Listener is a socket accepting connections. PID is 0 and Process empty when the Edge may not
@@ -90,11 +124,22 @@ type Listener struct {
 	// Container is the full id of the container whose own network namespace the socket is in;
 	// Address and Port are then as seen inside the container. Empty for the host's own sockets.
 	Container string `json:"container,omitempty"`
+	// NetScope is the network namespace the socket is in: NetScopeHost, or "netns:<inode>" for a
+	// namespace of its own, which every container in it shares (the containers of one pod).
+	NetScope string `json:"net_scope,omitempty"`
+	// Service is the OpenTelemetry identity of the process holding the socket; nil when it has none
+	// or it could not be read.
+	Service *ServiceIdentity `json:"service,omitempty"`
 }
 
-// Connection is the established TCP connections to one peer, folded: outbound ones by peer
-// address, peer port and local process; inbound ones by the local listening port and peer address.
-// Connections between two loopback addresses are left out.
+// Connection is the established TCP connections to one peer, folded per network scope: outbound
+// ones by local address, peer address, peer port and local process; inbound ones by local address,
+// listening port and peer address. Inbound means a socket of the same scope listens on the local
+// port.
+//
+// Edges before 1.0.4 report the host's network namespace only and leave out connections between
+// two loopback addresses or from an address to itself. Newer ones keep those, marked Local, and
+// add what the processes of containers with a network namespace of their own hold.
 type Connection struct {
 	Inbound    bool   `json:"inbound"`     // the peer connected to one of this machine's listeners
 	LocalPort  uint16 `json:"local_port"`  // the listening port when Inbound, else 0
@@ -103,6 +148,18 @@ type Connection struct {
 	PID        int32  `json:"pid"`
 	Process    string `json:"process"`
 	Count      int    `json:"count"` // how many connections were folded into this entry
+	// LocalAddr is this end's IP; empty from Edges before 1.0.4.
+	LocalAddr string `json:"local_addr,omitempty"`
+	// NetScope is the network namespace the sockets are in, as in Listener.
+	NetScope string `json:"net_scope,omitempty"`
+	// Container is the full id of the container the process belongs to, whether the container has
+	// a network namespace of its own (NetScope names it) or uses the host's.
+	Container string `json:"container,omitempty"`
+	// Local: both ends are in this scope of this machine, two loopback addresses or one address
+	// talking to itself; RemoteAddr then names no other machine.
+	Local bool `json:"local,omitempty"`
+	// Service is the OpenTelemetry identity of the process, as in Listener.
+	Service *ServiceIdentity `json:"service,omitempty"`
 }
 
 // Container is one container as its runtime lists it. Nothing here is derived: a field the
@@ -125,6 +182,27 @@ type Container struct {
 	// Hostname is the host name the runtime gave the container, which its processes report as
 	// theirs; empty when it is the short id (the default) or this machine's own name (host network).
 	Hostname string `json:"hostname,omitempty"`
+	// NetworkMode is how the container is networked, as the runtime says it: Docker's "host",
+	// "bridge", "none", "container:<id>" or a network's name; "host" or "pod" for CRI. Empty when
+	// the runtime did not say.
+	NetworkMode string `json:"network_mode,omitempty"`
+	// Networks are the container's addresses per network; for CRI, its pod's.
+	Networks []ContainerNetwork `json:"networks,omitempty"`
+	// NetScope is the network namespace the container's processes are in, as in Listener; empty
+	// for the host's, or when none of its processes could be inspected.
+	NetScope string `json:"net_scope,omitempty"`
+	// Labels are the container's labels (for CRI also its pod's) whose key starts with "picus.".
+	Labels map[string]string `json:"labels,omitempty"`
+	// Service is the OpenTelemetry identity of the container's processes.
+	Service *ServiceIdentity `json:"service,omitempty"`
+}
+
+// ContainerNetwork is one network a container is attached to.
+type ContainerNetwork struct {
+	Name    string   `json:"name,omitempty"` // the runtime's network name; empty for CRI
+	IP      string   `json:"ip,omitempty"`   // IPv4
+	IPv6    string   `json:"ipv6,omitempty"`
+	Aliases []string `json:"aliases,omitempty"` // names other containers of the network reach it by
 }
 
 // ContainerPort maps a port of the host to a port of the container. HostPort is 0 for a port the
