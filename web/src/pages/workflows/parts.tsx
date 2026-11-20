@@ -1,11 +1,11 @@
-import { Bell, Check, CircleDashed, CircleHelp, Clock, Hand, Hourglass, LoaderCircle, Search, ShieldAlert, ShieldCheck, Siren, SkipForward, Sparkles, Split, X, type LucideIcon } from 'lucide-react';
+import { Bell, Check, CircleDashed, CircleHelp, Clock, Hand, Hourglass, LoaderCircle, Search, ShieldAlert, ShieldCheck, Siren, SkipForward, Sparkles, Split, TriangleAlert, X, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { errorText } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import { Badge, type Tone } from '../../ui';
 import { useActionName } from '../actions/parts';
 import { useIntervalLabel } from '../inspections/parts';
-import type { Catalog, Issue, RunStatus, Step, StepStatus, StepType, Trigger, TriggerType } from './api';
+import type { Catalog, Issue, RunStatus, SkillGap, Step, StepStatus, StepType, Trigger, TriggerType } from './api';
 import { plainRefs, unary } from './model';
 
 /** Literal class names so Tailwind can see them. */
@@ -156,4 +156,24 @@ export function useElapsed(): (from: string | null, to: string | null) => string
     if (minutes < 60) return t('unit.ms2', { minutes, seconds: String(Math.floor((ms % 60_000) / 1000)).padStart(2, '0') });
     return t('unit.hm', { hours: Math.floor(minutes / 60), minutes: String(minutes % 60).padStart(2, '0') });
   };
+}
+
+/** What the skill of an AI step asks for that the step cannot give it, as the server codes it (skills.Gap). */
+export function SkillGaps({ gaps }: { gaps: SkillGap[] | null | undefined }) {
+  const { t, i18n } = useTranslation('workflows');
+  if (!gaps?.length) return null;
+  const list = new Intl.ListFormat(i18n.language, { style: 'short', type: 'conjunction' });
+  return (
+    <ul role="note" className="ui-reveal m-0 flex list-none flex-col gap-1 p-0 text-xs leading-5 text-warn">
+      {gaps.map(gap => {
+        const tools = Array.isArray(gap.params?.tools) ? list.format(gap.params.tools.map(String)) : '';
+        return (
+          <li key={gap.code} className="flex items-start gap-1.5">
+            <TriangleAlert size={12} aria-hidden className="mt-1 shrink-0" />
+            <span>{t(`skillGap.${gap.code}`, { ...gap.params, tools, defaultValue: gap.code })}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }

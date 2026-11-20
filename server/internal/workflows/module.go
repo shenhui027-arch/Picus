@@ -19,6 +19,7 @@ import (
 	"picus/internal/jobs"
 	"picus/internal/llm"
 	"picus/internal/notify"
+	"picus/internal/skills"
 )
 
 // What this module needs of the others. The concrete modules satisfy these.
@@ -31,6 +32,13 @@ type Models interface {
 // Runner is the part of agent.Engine used by the AI step.
 type Runner interface {
 	Run(ctx context.Context, req agent.Request) (agent.Result, error)
+}
+
+// Skills is the part of skills.Module the AI step uses. A skill's own tools stay out of workflows;
+// attachments are read only through a read-only tool bound to that skill.
+type Skills interface {
+	ForWorkflow(ctx context.Context, name string, callable func(string) bool) (skills.WorkflowSkill, error)
+	WorkflowGaps(ctx context.Context, callable func(string) bool) (map[string][]skills.Gap, error)
 }
 
 // Actions is the approval gate: a propose step only files a request and reads how it ended.
@@ -56,8 +64,8 @@ type Incidents interface {
 
 // Deps is everything New needs besides the pool, the queue and the log.
 type Deps struct {
-	Tools  []agent.Tool // agenttools.Builtin: what a query step may call, and what the AI step is given
-	Skills agent.Source // the skills module: its load_skill tool reads the skill an AI step names
+	Tools  []agent.Tool // agenttools.Builtin: what a query step may call, and the AI step's built-in tools
+	Skills Skills
 	// SiteNotes gives the section of the site notes for the system prompt of an AI step; nil gives none.
 	SiteNotes func(context.Context) string
 	Models    Models
@@ -108,6 +116,7 @@ const (
 //
 // tool_error.message is data supplied by the tool. Model errors carry a localizable model failure
 // reason when available. Other reason parameters carry codes or identify fields, references and steps.
+// AI step output can also include skill_gaps, worded as "workflows.skillGap.<code>" with their params.
 
 // Workflow is a workflow as the console lists it.
 type Workflow struct {
@@ -268,6 +277,15 @@ func (m *Module) cancelDriver(runID int64) {
 	if cancel := m.drivers[runID]; cancel != nil {
 		cancel()
 	}
+}
+
+func (m *Module) callable(name string) bool {
+	for _, tool := range m.deps.Tools {
+		if tool.Name == name && workflowUser.Can(tool.MinRole) {
+			return true
+		}
+	}
+	return false
 }
 
 // catalog reads what definitions may refer to right now.

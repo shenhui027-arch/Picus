@@ -13,7 +13,7 @@ import { useSkills } from '../skills/api';
 import type { Catalog, ConditionOp, Issue, Schema, Step, StepOf, Trigger, TriggerType } from './api';
 import { RefInput, Row, Section, type Control } from './fields';
 import { BadJson, defaultTimeout, timeoutMax, events, inputName, issueFor, limits, ops, severities, unary, type WfNode } from './model';
-import { triggerIcons, TypeMark, typeText, useIssueText, useSeconds } from './parts';
+import { SkillGaps, triggerIcons, TypeMark, typeText, useIssueText, useSeconds } from './parts';
 
 type Errors = (field: string) => string | undefined;
 
@@ -186,7 +186,7 @@ function ConditionForm({ step, onChange, error, disabled }: { step: StepOf<'cond
 
 // ——— AI ———
 
-function AIForm({ step, onChange, error, disabled }: { step: StepOf<'ai'>; onChange: (step: Step) => void; error: Errors; disabled?: boolean }) {
+function AIForm({ step, catalog, onChange, error, disabled }: { step: StepOf<'ai'>; catalog: Catalog | undefined; onChange: (step: Step) => void; error: Errors; disabled?: boolean }) {
   const { t } = useTranslation('workflows');
   const skills = useSkills();
   const none = '\u0000';
@@ -209,6 +209,7 @@ function AIForm({ step, onChange, error, disabled }: { step: StepOf<'ai'>; onCha
           </Select>
         )}
       </Row>
+      {step.config.skill && <SkillGaps key={step.config.skill} gaps={catalog?.skill_gaps?.[step.config.skill]} />}
       <p className="m-0 flex items-center gap-1.5 text-xs text-muted"><Badge tone="accent">{t('ai.candidate')}</Badge></p>
     </>
   );
@@ -534,7 +535,7 @@ export function Inspector({ node, catalog, issues, readOnly, limitsValue, onLimi
     switch (step.type) {
       case 'query': form = <QueryForm step={step} catalog={catalog} {...props} />; break;
       case 'condition': form = <ConditionForm step={step} {...props} />; break;
-      case 'ai': form = <AIForm step={step} {...props} />; break;
+      case 'ai': form = <AIForm step={step} catalog={catalog} {...props} />; break;
       case 'notify': form = <NotifyForm step={step} catalog={catalog} {...props} />; break;
       case 'propose': form = <ProposeForm step={step} catalog={catalog} {...props} />; break;
       case 'wait': form = <WaitForm step={step} {...props} />; break;

@@ -10,10 +10,10 @@ import { useCanOperate } from '../actions/parts';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
 import { CopyButton } from '../mcp/parts';
-import { runActive, useCancelRun, useCatalog, useRun, useVersion, type Definition, type Run, type RunStep } from './api';
+import { runActive, useCancelRun, useCatalog, useRun, useVersion, type Definition, type Run, type RunStep, type SkillGap } from './api';
 import { Canvas } from './Canvas';
 import { toFlow, TRIGGER, type WfEdge, type WfNode } from './model';
-import { RunStatusBadge, StepStatusBadge, TypeMark, typeText, useElapsed, useReason } from './parts';
+import { RunStatusBadge, SkillGaps, StepStatusBadge, TypeMark, typeText, useElapsed, useReason } from './parts';
 import { RunsDrawer, TriggerTag } from './runs';
 
 /** A JSON value, indented and quietly colored: keys, strings, numbers, and true / false / null. */
@@ -129,6 +129,7 @@ function StepDetail({ node, step, run, onClose }: { node: WfNode; step: RunStep 
                 {t('detail.approval', { id: requestID })}<ArrowUpRight size={13} aria-hidden />
               </Link>
             )}
+            {type === 'ai' && Array.isArray(output?.skill_gaps) && <SkillGaps gaps={output.skill_gaps as SkillGap[]} />}
             <JsonBlock title={t('detail.input')} value={step?.input} />
             <JsonBlock
               title={t('detail.output')} value={type === 'ai' && output && typeof output.text === 'string' ? output.text : step?.output}

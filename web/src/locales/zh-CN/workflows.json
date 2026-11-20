@@ -152,6 +152,10 @@
     "noSkill": "不使用技能",
     "candidate": "AI 候选"
   },
+  "skillGap": {
+    "skill_tools": "技能自带的 {{tools}} 要在主机上执行，工作流里调用不了",
+    "suggested_tools": "技能建议的 {{tools}} 不在工作流可用的工具里"
+  },
   "notify": {
     "channel": "渠道",
     "title": "标题",

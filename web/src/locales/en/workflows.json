@@ -156,6 +156,10 @@
     "noSkill": "No skill",
     "candidate": "AI candidate"
   },
+  "skillGap": {
+    "skill_tools": "The skill's own tools {{tools}} run on hosts and can't be called from a workflow",
+    "suggested_tools": "Suggested tools {{tools}} aren't available to workflows"
+  },
   "notify": {
     "channel": "Channel",
     "title": "Title",

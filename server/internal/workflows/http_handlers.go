@@ -12,6 +12,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/notify"
+	"picus/internal/skills"
 )
 
 type definitionIssues []Issue
@@ -349,10 +350,10 @@ func (m *Module) catalogHTTP(w http.ResponseWriter, r *http.Request, _ auth.User
 	if m.deps.Actions != nil {
 		actions = append(actions, m.deps.Actions.Catalog()...)
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), saveTimeout)
+	defer cancel()
 	channels := []notify.ChannelRef{}
 	if m.deps.Notifier != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), saveTimeout)
-		defer cancel()
 		var err error
 		channels, err = m.deps.Notifier.Channels(ctx)
 		if err != nil {
@@ -363,5 +364,16 @@ func (m *Module) catalogHTTP(w http.ResponseWriter, r *http.Request, _ auth.User
 			channels = []notify.ChannelRef{}
 		}
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"tools": tools, "actions": actions, "channels": channels})
+	skillGaps := map[string][]skills.Gap{}
+	if m.deps.Skills != nil {
+		gaps, err := m.deps.Skills.WorkflowGaps(ctx, m.callable)
+		if err != nil {
+			m.writeError(w, r, err)
+			return
+		}
+		if gaps != nil {
+			skillGaps = gaps
+		}
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"tools": tools, "actions": actions, "channels": channels, "skill_gaps": skillGaps})
 }

@@ -249,5 +249,11 @@
       "no_trace_metrics",
       "trace_metrics_stale"
     ]
+  },
+  "workflows": {
+    "skillGap": [
+      "skill_tools",
+      "suggested_tools"
+    ]
   }
 }
