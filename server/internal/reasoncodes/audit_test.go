@@ -22,6 +22,8 @@ var knownDynamic = map[string][]string{
 	"incidents.Service.act": {"incident.acknowledge", "incident.resolve", "incident.close", "incident.takeover"},
 	// topology/offline.go validates the request as remove or keep before writing the audit.
 	"topology.Module.confirmHandler": {"topology.offline.remove", "topology.offline.keep"},
+	// catalogedit/service.go writes "catalog." plus the version's operation, which is one of these.
+	"catalogedit.recordEdit": {"catalog.create", "catalog.update", "catalog.delete", "catalog.restore", "catalog.rollback"},
 }
 
 func TestAuditActionsHaveTranslations(t *testing.T) {

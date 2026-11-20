@@ -201,7 +201,16 @@
     "topology_rekey": "Topology node re-keyed",
     "topology_supersede": "Topology node merged into same process",
     "topology_reclassified": "Topology node no longer recognized",
-    "topology_transient": "Short-lived process left topology"
+    "topology_transient": "Short-lived process left topology",
+    "catalog_create": "Created setting",
+    "catalog_update": "Changed setting",
+    "catalog_delete": "Deleted setting",
+    "catalog_restore": "Restored setting",
+    "catalog_rollback": "Rolled back setting",
+    "catalog_reload": "Reread config files",
+    "catalog_self_heal": "Rebuilt config file from history",
+    "catalog_import": "Imported pre-upgrade setting",
+    "catalog_import_skipped": "Skipped invalid upgrade import"
   },
   "errors": {
     "invalid_time": "Invalid time range"
