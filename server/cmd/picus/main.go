@@ -212,8 +212,10 @@ func run(log *slog.Logger, path string) error {
 	actionsModule := actions.New(pool, queue, devicesModule, incidentService, log)
 	actionsModule.AllowSelfApproval(cfg.Approval.AllowSelfApproval)
 	managedModule := managed.New(pool, queue, secretBox, devicesModule, actionsModule.SelfApprovalAllowed, map[string]managed.Source{
-		managed.KindAlertmanager: managed.SourceFuncs{ReadyFunc: amConfigModule.ManagedReady, ContentFunc: amConfigModule.ManagedContent},
+		managed.KindAlertmanager:    managed.SourceFuncs{ReadyFunc: amConfigModule.ManagedReady, ContentFunc: amConfigModule.ManagedContent},
+		managed.KindPrometheusRules: managed.SourceFuncs{ReadyFunc: alertRulesModule.ManagedReady, ContentFunc: alertRulesModule.ManagedContent},
 	}, log)
+	alertRulesModule.OnFileChange(func() { managedModule.Changed(managed.KindPrometheusRules) })
 	alertpolicy.UsePublisher(func(ctx context.Context) error {
 		err := amConfigModule.Publish(ctx)
 		managedModule.Changed(managed.KindAlertmanager)
