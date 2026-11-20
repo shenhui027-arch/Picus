@@ -41,7 +41,9 @@ func catalogCommand(args []string, stdout, stderr io.Writer) int {
 			root = cfg.Catalog.Dir
 		}
 	}
-	if err := catalog.Check(root); err != nil {
+	warnings, err := catalog.CheckWithWarnings(root)
+	code := 0
+	if err != nil {
 		var list catalog.Errors
 		if !errors.As(err, &list) {
 			list = catalog.Errors{err}
@@ -50,12 +52,23 @@ func catalogCommand(args []string, stdout, stderr io.Writer) int {
 		for _, e := range list {
 			fmt.Fprintln(stderr, "  "+e.Error())
 		}
-		return 1
+		code = 1
+	} else {
+		var dirs []string
+		for _, d := range catalog.Domains() {
+			dirs = append(dirs, d.Dir+"/（"+d.Name+"）")
+		}
+		fmt.Fprintf(stdout, "现场补充目录 %s 有效。已校验：%s\n", root, strings.Join(dirs, "、"))
 	}
-	var dirs []string
-	for _, d := range catalog.Domains() {
-		dirs = append(dirs, d.Dir+"/（"+d.Name+"）")
+	if len(warnings) != 0 {
+		if err != nil {
+			fmt.Fprintf(stderr, "另有 %d 处警告：\n", len(warnings))
+		} else {
+			fmt.Fprintf(stderr, "现场补充目录 %s 有 %d 处警告（不影响生效）：\n", root, len(warnings))
+		}
+		for _, w := range warnings {
+			fmt.Fprintln(stderr, "  "+w.Error())
+		}
 	}
-	fmt.Fprintf(stdout, "现场补充目录 %s 有效。已校验：%s\n", root, strings.Join(dirs, "、"))
-	return 0
+	return code
 }

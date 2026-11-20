@@ -6,7 +6,7 @@ requires: [linux]
 cost_ms: 30
 level: medium
 params:
-  ratio_min: {value: 2, range: [0.5, 100]}
+  ratio_min: {value: 2, range: [0.5, 100], attr: ratio}
 levels:
   attr: ratio
   steps:

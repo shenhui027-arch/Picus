@@ -6,7 +6,7 @@ requires: [linux]
 cost_ms: 250
 level: medium
 params:
-  days_max: {value: 30, range: [1, 365]}
+  days_max: {value: 30, range: [1, 365], attr: days}
 levels:
   attr: days
   steps:

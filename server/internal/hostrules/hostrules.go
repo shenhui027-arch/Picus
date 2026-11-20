@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"picus/internal/catalog"
 	"picus/internal/edgeproto"
 )
 
@@ -94,6 +95,8 @@ type RuleParam struct {
 	Value   float64
 	Default float64
 	Range   [2]float64
+	// Attr is the reported attribute this threshold gates on the Edge, the one Levels rates; empty when none.
+	Attr string
 }
 
 // Scanned says whether the Edge is asked for the rule.
@@ -142,9 +145,10 @@ func (r Rule) Tuned() bool {
 
 // Catalog is a validated snapshot of the host checks and OS release dates.
 type Catalog struct {
-	rules []Rule
-	byID  map[string]Rule
-	eol   eolCatalog
+	rules    []Rule
+	byID     map[string]Rule
+	eol      eolCatalog
+	warnings catalog.Errors
 }
 
 // The checks and the release dates in effect are two catalog domains (host-checks, os-eol), each
@@ -218,10 +222,4 @@ func copyRule(r Rule) Rule {
 		r.Levels = &levels
 	}
 	return r
-}
-
-// Attr reads a figure an Edge put in Attrs; a missing or unreadable one is 0.
-func Attr(item edgeproto.SecurityItem, key string) int {
-	n, _ := strconv.Atoi(item.Attrs[key])
-	return n
 }

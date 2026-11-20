@@ -87,8 +87,12 @@ func run(log *slog.Logger, path string) error {
 		return err
 	}
 	// Built-in catalogs plus the site's catalog.d: one bad file stops the start, naming file and field.
-	if err := catalog.Activate(cfg.Catalog.Dir); err != nil {
+	warnings, err := catalog.ActivateWithWarnings(cfg.Catalog.Dir)
+	if err != nil {
 		return fmt.Errorf("现场补充目录 %s 有误（可先用 picus catalog check 校验）：%w", cfg.Catalog.Dir, err)
+	}
+	for _, w := range warnings {
+		log.Warn("site catalog", "warning", w.Error())
 	}
 	log.Info("redaction rules", "rules", redact.Default().Rules())
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

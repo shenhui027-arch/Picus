@@ -3,8 +3,10 @@ package hostrules
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -247,8 +249,15 @@ type localeText struct {
 
 func loadLocale(t *testing.T, lang, category string) map[string]localeText {
 	t.Helper()
+	// The locales live in the repository's web tree. A copy of server/ alone (a step that takes
+	// only the Go module) has nothing to compare against, so it skips; in the repository a missing
+	// locale file still fails.
+	locales := filepath.Join("..", "..", "..", "web", "src", "locales")
+	if _, err := os.Stat(locales); errors.Is(err, fs.ErrNotExist) {
+		t.Skipf("没有 %s（只拷贝了 server 目录），跳过与界面文案的比对", locales)
+	}
 	name := "hostRules" + strings.ToUpper(category[:1]) + category[1:] + ".json"
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "src", "locales", lang, name))
+	data, err := os.ReadFile(filepath.Join(locales, lang, name))
 	if err != nil {
 		t.Fatalf("%s/%s: %v", lang, name, err)
 	}

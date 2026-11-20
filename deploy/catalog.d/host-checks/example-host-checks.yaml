@@ -5,13 +5,14 @@
 # 风险：停用或放宽安全类（security）、恶意软件类（malware）检查后，入侵、挖矿、后门这类问题可能漏报。
 # params 是 Edge 的上报门槛，levels 是平台的定级阶梯，两处分开判断：调低上报门槛时同步调低
 # levels 的最低档，否则介于两者之间的上报会被平台丢弃（例如 load 的 ratio_min 降到 1 而最低档仍是 2）。
+# 这种组合 catalog-check 会报警告（不影响生效），并指出文件和字段。
 # 现场停用的检查在主机安全页显示「现场配置停用」，不能在界面上开启。
 # 改完用 `sh install.sh catalog-check` 校验，`sh install.sh apply` 重启平台生效。
 #
-# - id: ssh_bruteforce            # 同一来源失败 3 次就上报（内置 5 次）
+# - id: ssh_bruteforce            # 同一来源失败 10 次就上报（内置 5 次）
 #   params:
-#     failed_min: 3
-#   levels:                       # 50 次以上为高、10 次以上为中（内置 100 / 20）
+#     failed_min: 10
+#   levels:                       # 50 次以上为高、10 次以上为中（内置 100 / 20），最低档与上报门槛一致
 #     steps:
 #       - {min: 50, level: high}
 #       - {min: 10, level: medium}

@@ -57,6 +57,36 @@ func TestActivateOnlyWhenEveryDomainIsValid(t *testing.T) {
 	}
 }
 
+func TestCatalogWarnings(t *testing.T) {
+	withRegistry(t)
+	active := 0
+	warning := errors.New("门槛低于定级阶梯")
+	failure := errors.New("阶梯无效")
+	mixed := false
+	Register(Domain{Name: "测试域", Dir: "test", Build: func(string) (func(), error) {
+		activate := func() { active++ }
+		if mixed {
+			return activate, Errors{Warn(warning), failure}
+		}
+		return activate, Warn(warning)
+	}})
+
+	warnings, err := CheckWithWarnings("/site")
+	if err != nil || len(warnings) != 1 || warnings[0].Error() != "测试域（test/）：门槛低于定级阶梯" || !errors.Is(warnings[0], warning) || active != 0 {
+		t.Fatalf("校验结果：错误 %v，警告 %v，激活次数 %d", err, warnings, active)
+	}
+	warnings, err = ActivateWithWarnings("/site")
+	if err != nil || len(warnings) != 1 || active != 1 {
+		t.Fatalf("激活结果：错误 %v，警告 %v，激活次数 %d", err, warnings, active)
+	}
+
+	mixed = true
+	warnings, err = ActivateWithWarnings("/site")
+	if !errors.Is(err, failure) || errors.Is(err, warning) || len(warnings) != 1 || !errors.Is(warnings[0], warning) || active != 1 {
+		t.Fatalf("警告与错误并存时的激活结果：错误 %v，警告 %v，激活次数 %d", err, warnings, active)
+	}
+}
+
 func TestRegisterRejectsDuplicates(t *testing.T) {
 	withRegistry(t)
 	build := func(string) (func(), error) { return nil, nil }

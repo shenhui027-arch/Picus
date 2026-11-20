@@ -42,8 +42,10 @@ type Check struct {
 type Param struct {
 	Value float64   `yaml:"value"`
 	Range []float64 `yaml:"range"`
+	Attr  string    `yaml:"attr"`
 
 	rangeSet bool
+	attrSet  bool
 }
 
 type Levels struct {
@@ -115,7 +117,7 @@ func (p *Param) UnmarshalYAML(node *yaml.Node) error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
 		switch name {
-		case "value", "range":
+		case "value", "range", "attr":
 		default:
 			return fmt.Errorf("第 %d 行：未知参数字段 %q", node.Line, name)
 		}
@@ -128,6 +130,7 @@ func (p *Param) UnmarshalYAML(node *yaml.Node) error {
 		return err
 	}
 	_, decoded.rangeSet = fields["range"]
+	_, decoded.attrSet = fields["attr"]
 	*p = decoded
 	return nil
 }
@@ -335,6 +338,22 @@ func builtinRule(d *diagnostics, c Check, text wording) Rule {
 		if !ruleID.MatchString(name) {
 			d.add(field, "参数名必须由小写单词组成，实际为 %q", name)
 		}
+		if param.attrSet || param.Attr != "" {
+			switch {
+			case c.Levels == nil:
+				d.add(field+".attr", "没有定级阶梯的检查不能填写 attr")
+			case param.Attr != c.Levels.Attr:
+				d.add(field+".attr", "参数对应的属性须是定级阶梯的属性 %q，实际为 %q", c.Levels.Attr, param.Attr)
+			case len(c.Levels.Steps) > 0:
+				bound := "max"
+				if c.Levels.Steps[0].Min != nil {
+					bound = "min"
+				}
+				if !strings.HasSuffix(name, "_"+bound) {
+					d.add(field+".attr", "定级阶梯使用 %s 时，参数名须以 _%s 结尾", bound, bound)
+				}
+			}
+		}
 		if len(param.Range) != 2 || !finite(param.Range[0]) || !finite(param.Range[1]) || param.Range[0] >= param.Range[1] {
 			d.add(field+".range", "范围必须是两个递增的有限数字，实际为 %v", param.Range)
 			continue
@@ -343,7 +362,7 @@ func builtinRule(d *diagnostics, c Check, text wording) Rule {
 			d.add(field, "参数值须在 %v 内，实际为 %g", param.Range, param.Value)
 		}
 		r.Params = append(r.Params, RuleParam{
-			Name: name, Value: param.Value, Default: param.Value, Range: [2]float64(param.Range),
+			Name: name, Value: param.Value, Default: param.Value, Range: [2]float64(param.Range), Attr: param.Attr,
 		})
 	}
 	return r
