@@ -10,7 +10,7 @@ const flowKinds = new Set<NodeKind>(['application', 'service', 'process', 'middl
 /** The relations each view draws. An application's services are drawn in the call flow too: they are its way in. */
 const viewRelations: Record<ViewMode, Set<Relation>> = {
   flow: new Set(['calls', 'depends_on', 'talks_to', 'belongs_to']),
-  infra: new Set(['runs_on', 'belongs_to', 'connects', 'talks_to']),
+  infra: new Set(['runs_on', 'belongs_to', 'connects', 'talks_to', 'monitors']),
 };
 
 /** The part of the graph a view shows. */
@@ -25,7 +25,7 @@ export function viewShows(mode: ViewMode, kind: NodeKind): boolean {
   return mode === 'infra' || flowKinds.has(kind);
 }
 
-export type EdgeFamily = 'flow' | 'member' | 'deploy' | 'link';
+export type EdgeFamily = 'flow' | 'member' | 'deploy' | 'link' | 'watch';
 
 /** An edge as drawn: rewired onto collapsed groups and de-duplicated, keeping the ids it stands for. */
 export interface DrawnEdge {
@@ -96,12 +96,13 @@ export function buildView(mode: ViewMode, nodes: TopoNode[], edges: TopoEdge[], 
     let source = keyById.get(edge.from);
     let target = keyById.get(edge.to);
     if (mode === 'flow') {
-      if (edge.relation === 'belongs_to') {
+      if (edge.relation === 'belongs_to' && byId.get(edge.to)?.kind !== 'application') family = 'deploy'; // a member of a middleware cluster
+      else if (edge.relation === 'belongs_to') {
         if (!ways?.has(edge)) continue;
         family = 'member';
         [source, target] = [target, source];
       } else family = 'flow';
-    } else family = edge.relation === 'connects' ? 'link' : edge.relation === 'talks_to' ? 'flow' : 'deploy';
+    } else family = edge.relation === 'connects' ? 'link' : edge.relation === 'talks_to' ? 'flow' : edge.relation === 'monitors' ? 'watch' : 'deploy';
     if (source === undefined || target === undefined || source === target) continue;
     // Network links have no direction, so A–B and B–A are the same line.
     if (family === 'link' && source > target) [source, target] = [target, source];

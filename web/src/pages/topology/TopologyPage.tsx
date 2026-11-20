@@ -83,6 +83,7 @@ export function TopologyPage() {
   const onlyUnmanaged = params.get('unmanaged') === 'only';
   const interfaces = params.get('interfaces') === '1';
   const containers = params.get('containers') === '1';
+  const monitors = params.get('monitors') === '1';
   const incident = positiveInt(params.get('incident'));
   const incidentScope = incident !== undefined && params.get('scope') !== 'all';
   const selectedId = positiveInt(params.get('node')) ?? null;
@@ -120,7 +121,8 @@ export function TopologyPage() {
     incident: incidentScope ? incident : undefined,
     interfaces,
     containers,
-  }), [type, app, incidentScope, incident, interfaces, containers]);
+    monitors,
+  }), [type, app, incidentScope, incident, interfaces, containers, monitors]);
   const graph = useGraph(query);
   const impact = useImpact(selectedId);
   const data = graph.data;
@@ -240,7 +242,7 @@ export function TopologyPage() {
     if (value === 'infra') return next.set('view', 'infra');
     next.set('view', 'flow');
     // What only the deployment view shows goes with it.
-    for (const key of ['unmanaged', 'containers', 'interfaces']) next.delete(key);
+    for (const key of ['unmanaged', 'containers', 'interfaces', 'monitors']) next.delete(key);
     if (!flowChips.some(chip => chip.key === next.get('type'))) next.delete('type');
     const selectedKind = data?.nodes?.find(node => node.id === selectedId)?.kind;
     if (selectedKind && !viewShows('flow', selectedKind)) next.delete('node');
@@ -253,7 +255,7 @@ export function TopologyPage() {
   });
   // Showing everything also lets go of an empty call flow picked by hand.
   const clearFilters = () => update(next => {
-    for (const key of ['app', 'type', 'unmanaged', 'interfaces', 'containers']) next.delete(key);
+    for (const key of ['app', 'type', 'unmanaged', 'interfaces', 'containers', 'monitors']) next.delete(key);
     if (next.get('view') === 'flow') next.delete('view');
     if (incident !== undefined) next.set('scope', 'all');
   });
@@ -366,6 +368,7 @@ export function TopologyPage() {
               <>
                 <FilterSwitch label={t('filter.containers')} checked={containers} onChange={checked => setFilter('containers', checked ? '1' : null)} />
                 <FilterSwitch label={t('filter.interfaces')} checked={interfaces} onChange={checked => setFilter('interfaces', checked ? '1' : null)} />
+                <FilterSwitch label={t('filter.monitors')} checked={monitors} onChange={checked => setFilter('monitors', checked ? '1' : null)} />
               </>
             )}
           </span>

@@ -354,17 +354,18 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 	for _, e := range g.edges {
 		p := presenceView{Sources: []string{}, LastSeen: e.LastSeen}
 		objects := []string{}
-		var automatic bool
+		var hasTraffic bool
 		for _, s := range e.Sources {
 			if s.row != nil {
-				automatic = automatic || s.row.Source != string(discover.SourceManual)
+				hasTraffic = hasTraffic || (s.row.LastTraffic != nil && s.row.Source != string(discover.SourceManual))
 				if o := edgeObject(s.row.From, s.row.To, s.row.Relation); len(objects) == 0 || objects[len(objects)-1] != o {
 					objects = append(objects, o)
 				}
 			}
 		}
+		e.LastTraffic = nil
 		switch {
-		case trafficRelation(e.Relation) && !e.Manual && automatic:
+		case trafficRelation(e.Relation) && !e.Manual && hasTraffic:
 			p.State, p.Reason, p.Basis, e.LastTraffic = trafficState(e, l, snap.now, h.idleAfter)
 			for _, s := range e.Sources {
 				if s.Source != string(discover.SourceManual) {

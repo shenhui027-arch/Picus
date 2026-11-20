@@ -30,7 +30,8 @@
     "incidentTitle": "事件 #{{id}}：{{title}}",
     "interfaces": "显示接口",
     "containers": "显示容器",
-    "showOffline": "显示已断开"
+    "showOffline": "显示已断开",
+    "monitors": "采集关系"
   },
   "chip": {
     "app": "应用",
@@ -123,7 +124,9 @@
     "statefulset": "StatefulSet",
     "daemonset": "DaemonSet",
     "job": "Job",
-    "cronjob": "CronJob"
+    "cronjob": "CronJob",
+    "kafka-cluster": "Kafka 集群",
+    "prometheus": "Prometheus"
   },
   "node": {
     "subtitle": "{{type}} · {{reason}}",
@@ -248,7 +251,13 @@
     "edge_links": "各台 Edge 的 TCP 连接",
     "traces_proxy": "调用链（经代理）",
     "traces_trace_parent": "调用链（父子 span）",
-    "traces_messaging": "调用链（消息）"
+    "traces_messaging": "调用链（消息）",
+    "metrics": "Prometheus 指标",
+    "metrics_replication": "Prometheus 指标（主从复制）",
+    "metrics_sentinel": "Prometheus 指标（哨兵）",
+    "metrics_membership": "Prometheus 指标（集群成员）",
+    "metrics_scrape": "Prometheus 抓取目标",
+    "metrics_exporter": "Prometheus 指标（exporter）"
   },
   "panel": {
     "label": "所选节点",
@@ -378,7 +387,8 @@
     "failed": "失败，{{age}}",
     "ok": "成功，{{age}} · {{nodes}} 个节点、{{edges}} 条关系",
     "sourceKube": "Kubernetes 集群",
-    "retryLater": "下一轮重试"
+    "retryLater": "下一轮重试",
+    "sourceMetrics": "Prometheus 指标"
   },
   "runError": {
     "edge_outdated": "Edge 版本过旧，不支持拓扑采集",
@@ -426,7 +436,8 @@
     "kube_orphan_pods": "{{count}} 个 Pod 不属于任何工作负载，没有画出来",
     "retry_later": "Edge 正忙，下一轮重试",
     "trace_links_unavailable": "调用链补边查询暂停，{{skip_rounds}} 轮后再试",
-    "links_ambiguous": "{{count}} 条连接的对端不唯一，没有连线"
+    "links_ambiguous": "{{count}} 条连接的对端不唯一，没有连线",
+    "metrics_unmatched": "{{count}} 条指标里的关系对不上主机或实例"
   },
   "skipReason": {
     "edge_busy": "Edge 正忙",

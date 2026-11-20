@@ -236,6 +236,23 @@ func (s *store) hostSockets(ctx context.Context) ([]hostSocketsRow, error) {
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[hostSocketsRow])
 }
 
+// metricsHosts reads the managed hosts and the endpoint evidence used to match exporter labels.
+func (s *store) metricsHosts(ctx context.Context) ([]discover.MetricsHost, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT (n.attrs->>'device_id')::bigint, n.name,
+		       ARRAY(SELECT lower(a.value) FROM topology_aliases a
+		              WHERE a.node_id = n.id AND a.type IN ('ip', 'hostname') ORDER BY a.type, a.value),
+		       COALESCE(n.attrs->'listeners', '[]'::jsonb),
+		       COALESCE((SELECT jsonb_agg(jsonb_build_object('key', m.key, 'name', m.name,
+		              'subtype', m.attrs->>'subtype', 'ports', m.attrs->'listen_ports') ORDER BY m.id)
+		                   FROM topology_nodes m WHERE m.owner_id = n.id AND m.kind = 'middleware'), '[]'::jsonb)
+		  FROM topology_nodes n WHERE n.kind = 'host' AND n.attrs ? 'device_id' ORDER BY n.id`)
+	if err != nil {
+		return nil, fmt.Errorf("load metrics hosts: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[discover.MetricsHost])
+}
+
 // createNode adds a node a person entered; it never goes stale.
 func (s *store) createNode(ctx context.Context, actor, kind, name string, attrs map[string]any) (int64, error) {
 	var id int64
@@ -347,7 +364,7 @@ func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.
 		tag, err := tx.Exec(ctx,
 			`DELETE FROM topology_edges e WHERE e.source <> 'manual'
 			 AND e.last_seen_at < now() - $1::double precision * interval '1 second'
-			 AND e.relation <> ALL($2::text[])
+			 AND (e.relation <> ALL($2::text[]) OR e.last_traffic_at IS NULL)
 			 AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.relation = e.relation
 			     AND ((a.from_id = e.from_id AND a.to_id = e.to_id)
 			          OR (e.relation = 'connects' AND a.from_id = e.to_id AND a.to_id = e.from_id)))`, olderThan.Seconds(), trafficRelations)
@@ -358,7 +375,8 @@ func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.
 		tag, err = tx.Exec(ctx,
 			`DELETE FROM topology_edges e WHERE e.source <> 'manual'
 			 AND e.relation = ANY($1::text[])
-			 AND (COALESCE(e.last_traffic_at, e.last_seen_at) < now() - $2::double precision * interval '1 second'
+			 AND e.last_traffic_at IS NOT NULL
+			 AND (e.last_traffic_at < now() - $2::double precision * interval '1 second'
 			      OR EXISTS (SELECT 1 FROM topology_presence p WHERE p.node_id IN (e.from_id, e.to_id)
 			          AND p.state IN ('disconnected', 'known_offline')
 			          AND p.since < now() - $3::double precision * interval '1 second'))

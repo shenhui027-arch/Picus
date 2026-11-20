@@ -151,6 +151,13 @@
   stroke-dasharray: 6 4;
 }
 
+/* What collects what: thin and faint, it is background. */
+.picus-topo .react-flow__edge.topo-watch .react-flow__edge-path {
+  stroke: var(--color-dim);
+  stroke-width: 1;
+  opacity: 0.55;
+}
+
 .picus-topo .react-flow__edge.topo-link .react-flow__edge-path {
   stroke-dasharray: 2 4;
 }
