@@ -550,24 +550,28 @@ type logClassCounts struct {
 }
 
 type logRoutePeeled struct {
-	Window   string `json:"window"`
-	Service  string `json:"service"`
-	Anchor   string `json:"anchor"`
-	Lines    int64  `json:"lines"`
-	Unshaped int64  `json:"unshaped"`
-	Content  string `json:"content"`
-	Query    string `json:"query"`
+	Window   string           `json:"window"`
+	Service  string           `json:"service"`
+	Anchor   string           `json:"anchor"`
+	Lines    int64            `json:"lines"`
+	Unshaped int64            `json:"unshaped"`
+	Content  string           `json:"content"`
+	Query    string           `json:"query"`
+	Tails    []logRouteSample `json:"tails"`
 }
 
 type logPeeled struct {
-	Window   string `json:"window"`
-	Service  string `json:"service"`
-	Anchor   string `json:"anchor"`
-	Lines    int64  `json:"lines"`
-	Unshaped int64  `json:"unshaped,omitempty"`
-	Content  string `json:"content,omitempty"` // only "partial" is shown; complete stays quiet
-	LogQL    string `json:"logql,omitempty"`
+	Window   string   `json:"window"`
+	Service  string   `json:"service"`
+	Anchor   string   `json:"anchor"`
+	Lines    int64    `json:"lines"`
+	Unshaped int64    `json:"unshaped,omitempty"`
+	Content  string   `json:"content,omitempty"` // only "partial" is shown; complete stays quiet
+	LogQL    string   `json:"logql,omitempty"`
+	Tails    []string `json:"tails,omitempty"`
 }
+
+const peeledTailsBlindSpot = "scan.peeled 的 tails 是和刷屏模板前面部分相同、只有结尾不同的原文，模板和计数里看不出来，要单独看。"
 
 type logOverviewTemplate struct {
 	ID            string `json:"id"`
@@ -892,7 +896,7 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	out.Scan.WarnPlus, out.Scan.OtherLevels = "complete", "exact"
 	out.Scan.BaselineWarnPlus, out.Scan.BaselineOtherLevels = "complete", "exact"
 	out.Scan.LimitsHit = resp.Scan.LimitsHit
-	var peeledPartial bool
+	var peeledPartial, hasPeeledTails bool
 	peeledComplete := len(resp.Scan.Peeled) > 0
 	for _, item := range resp.Scan.Peeled {
 		peeled := logPeeled{
@@ -904,6 +908,18 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 			peeledPartial = true
 			peeled.Content, peeled.LogQL = item.Content, item.Query
 		}
+		for _, sample := range item.Tails {
+			ns, err := strconv.ParseInt(sample.NS, 10, 64)
+			if err != nil {
+				return agent.ToolResult{}, fmt.Errorf("剥离桶尾部原文的时间无效：%w", err)
+			}
+			line := singleLine(sample.Line)
+			if runes := []rune(line); len(runes) > 400 {
+				line = string(runes[:80]) + " … " + string(runes[len(runes)-300:])
+			}
+			peeled.Tails = append(peeled.Tails, t.formatTime(time.Unix(0, ns))+" "+line)
+		}
+		hasPeeledTails = hasPeeledTails || len(peeled.Tails) > 0
 		out.Scan.Peeled = append(out.Scan.Peeled, peeled)
 	}
 	out.Scan.FailedQueries = len(resp.Scan.Failed)
@@ -954,6 +970,9 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 		out.BlindSpots = append(out.BlindSpots, "刷屏的模板是先在它所在的服务里用行过滤排除、再由 Loki 单独计数的（见 scan.peeled）；含同一短语但结构不同的行已另外逐行读出。")
 	case len(resp.Scan.Peeled) > 0:
 		out.BlindSpots = append(out.BlindSpots, "刷屏的模板是先在它所在的服务里用行过滤排除、再由 Loki 单独计数的（见 scan.peeled）；同一个服务里含有同一短语的其他日志也会被一起排除，可以用 query_logql 按该短语查。")
+	}
+	if hasPeeledTails {
+		out.BlindSpots = append(out.BlindSpots, peeledTailsBlindSpot)
 	}
 	out.Coverage = t.overviewCoverage(resp, fault, baseline)
 	lines := resp.Lines.Fault.Severe + resp.Lines.Fault.Other
@@ -1156,6 +1175,13 @@ func (out *logOverviewOutput) fit() error {
 					single := &out.Unmerged[i].Singles[j]
 					single.Line = clip(single.rawLine, 120)
 				}
+			}
+		case 10:
+			for i := range out.Scan.Peeled {
+				out.Scan.Peeled[i].Tails = nil
+			}
+			if i := slices.Index(out.BlindSpots, peeledTailsBlindSpot); i >= 0 {
+				out.BlindSpots[i] = "输出大小受限，省略了 scan.peeled 的 tails。"
 			}
 		default:
 			return userError("日志概览按规则缩减后仍超过 8000 字节，请缩小服务范围或简化 selector 后重试")

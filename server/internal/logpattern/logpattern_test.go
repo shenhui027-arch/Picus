@@ -147,6 +147,54 @@ func TestShapePattern(t *testing.T) {
 	}
 }
 
+func TestTailShapes(t *testing.T) {
+	prefix := strings.Repeat("worker ", MaxTokens)
+	raws := []string{prefix + "q-17 retry scheduled", prefix + "q-24 retry scheduled"}
+	templates := mine(Entry{Raw: raws[0]}, Entry{Raw: raws[1]}).Templates()
+	if len(templates) != 1 || len(templates[0].Tokens) != MaxTokens {
+		t.Fatalf("templates = %+v, want one template with %d tokens", templates, MaxTokens)
+	}
+	tokens := templates[0].Tokens
+	failure := prefix + "lease owner changed blocked"
+	if !regexp.MustCompile(ShapePattern(tokens)).MatchString(failure) {
+		t.Fatal("truncated shape should also match the failure")
+	}
+
+	patterns := TailShapes(tokens, raws)
+	if len(patterns) != 1 {
+		t.Fatalf("tail shapes = %q, want one pattern", patterns)
+	}
+	re := regexp.MustCompile(patterns[0])
+	for _, raw := range raws {
+		if !re.MatchString(raw) {
+			t.Errorf("tail shape does not match %q", raw)
+		}
+	}
+	if re.MatchString(failure) {
+		t.Errorf("tail shape matches the failure %q", failure)
+	}
+
+	longer := prefix + "q-30 retry scheduled again"
+	patterns = TailShapes(tokens, append(raws, longer))
+	if len(patterns) != 2 || patterns[0] != re.String() ||
+		regexp.MustCompile(patterns[0]).MatchString(longer) ||
+		!regexp.MustCompile(patterns[1]).MatchString(longer) {
+		t.Fatalf("tail shapes = %q, want two patterns in first-seen order", patterns)
+	}
+
+	exact := strings.TrimSpace(prefix)
+	patterns = TailShapes(tokens, []string{exact, exact})
+	if len(patterns) != 1 || !regexp.MustCompile(patterns[0]).MatchString(exact) ||
+		regexp.MustCompile(patterns[0]).MatchString(raws[0]) {
+		t.Fatalf("tail shapes = %q, want one anchored pattern for the empty tail", patterns)
+	}
+	for _, count := range []int{MaxLineTokens, MaxLineTokens + 1} {
+		if got := TailShapes(tokens, []string{strings.Repeat("worker ", count)}); len(got) != 0 {
+			t.Errorf("line with %d tokens produced %d tail shapes, want none", count, len(got))
+		}
+	}
+}
+
 func texts(m *Miner) []string {
 	var out []string
 	for _, tpl := range m.Templates() {
