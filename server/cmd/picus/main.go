@@ -253,6 +253,7 @@ func run(log *slog.Logger, path string) error {
 	investigateModule.SetImpactObjects(cfg.Investigation.ImpactObjects)
 	investigateModule.SetImpactSeverity(cfg.Investigation.ImpactSeverity)
 	investigateModule.Watch(incidentService)
+	investigateModule.OnConcluded(notifyService.Conclusion)
 	assistantModule.SetActionProposals(func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool {
 		origin := actions.Origin{Kind: actions.OriginConversation, ID: conversationID,
 			OnBehalfOf: user.Username, OnBehalfOfID: user.ID}
