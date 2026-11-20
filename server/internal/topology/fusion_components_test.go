@@ -73,3 +73,43 @@ func TestFusionComponentDisambiguatesSeveralInstances(t *testing.T) {
 		}
 	}
 }
+
+func TestFusionComponentDisambiguatesStarRocksRoles(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "hadoop103", 0)
+	f.node(2, "middleware", "starrocks FE@hadoop103:8030", 1)
+	f.node(3, "middleware", "starrocks BE@hadoop103:8040", 1)
+	f.snap.nodes[1].Attrs = map[string]any{
+		discover.AttrSubtype:     "starrocks_fe",
+		discover.AttrAddress:     "192.0.2.103:8030",
+		discover.AttrListenPorts: []int{8030, 9010, 9020, 9030},
+	}
+	f.snap.nodes[2].Attrs = map[string]any{
+		discover.AttrSubtype:     "starrocks_be",
+		discover.AttrAddress:     "192.0.2.103:8040",
+		discover.AttrListenPorts: []int{8040, 8060, 9050, 9060},
+	}
+	v := newFusionView(build(f.snap, staleAfter, true, true), nil)
+	for _, tc := range []struct {
+		instance string
+		want     []int64
+	}{
+		{"hadoop103:8030", []int64{2}},
+		{"hadoop103:8040", []int64{3}},
+		{"hadoop103:9060", []int64{3}},
+		{"hadoop103", nil},
+		{"", nil},
+	} {
+		if got := v.Component([]int64{1}, "starrocks", tc.instance); !slices.Equal(got, tc.want) {
+			t.Errorf("instance %q: got %v, want %v", tc.instance, got, tc.want)
+		}
+	}
+}
+
+func TestComponentFamilyKeepsFamilyJobs(t *testing.T) {
+	for _, job := range []string{"starrocks", "doris", "clickhouse", "hbase", "kafka"} {
+		if got := componentFamily(job); got != job {
+			t.Errorf("componentFamily(%q) = %q, want %q", job, got, job)
+		}
+	}
+}
