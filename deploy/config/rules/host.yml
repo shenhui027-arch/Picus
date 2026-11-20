@@ -5,14 +5,20 @@
 # machine. The node_exporter side keeps every label of the scrape target (host, job, env and the
 # like), so the incident lands on the machine the target names. Load this file together with
 # pack/exporters.yml, which holds the host rules only node_exporter can answer.
+#
+# Every system_* selector reads only host series: {host_name!="", service_name=""}. The same metric
+# names are also reported by instrumented applications about their own process (runtime and system
+# metrics instrumentations); those carry the reporting service (service_name, via
+# resource_to_telemetry_conversion) and often no host_name at all. Summed by host_name they would
+# fold into one series with no labels and raise an alert on no machine.
 groups:
   - name: picus-host
     rules:
       - alert: HostHighCpuUsage
         expr: |
           label_replace(
-            100 * (1 - sum by (host_name) (rate(system_cpu_time_seconds_total{state="idle"}[5m]))
-                     / sum by (host_name) (rate(system_cpu_time_seconds_total[5m]))),
+            100 * (1 - sum by (host_name) (rate(system_cpu_time_seconds_total{host_name!="", service_name="", state="idle"}[5m]))
+                     / sum by (host_name) (rate(system_cpu_time_seconds_total{host_name!="", service_name=""}[5m]))),
             "instance", "$1", "host_name", "(.*)") > 85
           or 100 * (1 - avg without (cpu, mode) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 85
         for: 10m
@@ -22,11 +28,28 @@ groups:
           summary: '主机 {{ $labels.instance }} CPU 使用率过高'
           description: '{{ $labels.instance }} 的 CPU 使用率为 {{ $value | printf "%.1f" }}%，已持续 10 分钟超过 85%。'
 
+      # The 5-minute load average per logical CPU, the core count being the number of per-CPU idle
+      # series. Above 2 a core has on average two runnable or uninterruptible tasks: work is queueing
+      # (CPU or I/O wait) even when the CPU percentage alone looks tolerable.
+      - alert: HostHighLoad
+        expr: |
+          label_replace(
+            max by (host_name) (system_cpu_load_average_5m{host_name!="", service_name=""})
+              / count by (host_name) (system_cpu_time_seconds_total{host_name!="", service_name="", state="idle"}),
+            "instance", "$1", "host_name", "(.*)") > 2
+          or node_load5 / count without (cpu, mode) (node_cpu_seconds_total{mode="idle"}) > 2
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: '主机 {{ $labels.instance }} 系统负载过高'
+          description: '{{ $labels.instance }} 的 5 分钟平均负载为每核 {{ $value | printf "%.2f" }}，已持续 15 分钟超过 2。'
+
       - alert: HostHighMemoryUsage
         expr: |
           label_replace(
-            100 * sum by (host_name) (system_memory_usage_bytes{state="used"})
-                / sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached"}),
+            100 * sum by (host_name) (system_memory_usage_bytes{host_name!="", service_name="", state="used"})
+                / sum by (host_name) (system_memory_usage_bytes{host_name!="", service_name="", state=~"used|free|buffered|cached"}),
             "instance", "$1", "host_name", "(.*)") > 90
           or 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 90
         for: 10m
@@ -39,8 +62,8 @@ groups:
       - alert: HostDiskSpaceLow
         expr: |
           label_replace(
-            100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="used"})
-                / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state=~"used|free"}),
+            100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name!="", service_name="", state="used"})
+                / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name!="", service_name="", state=~"used|free"}),
             "instance", "$1", "host_name", "(.*)") > 85
           or 100 * (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"}) > 85
         for: 10m
@@ -53,8 +76,8 @@ groups:
       - alert: HostDiskSpaceCritical
         expr: |
           label_replace(
-            100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="used"})
-                / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state=~"used|free"}),
+            100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name!="", service_name="", state="used"})
+                / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name!="", service_name="", state=~"used|free"}),
             "instance", "$1", "host_name", "(.*)") > 95
         for: 5m
         labels:
@@ -66,9 +89,9 @@ groups:
       - alert: HostDiskWillFillIn24h
         expr: |
           label_replace(
-            predict_linear(sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="free"})[6h:5m], 24 * 3600) < 0
-            and sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="free"})
-              / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state=~"used|free"}) < 0.4,
+            predict_linear(sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name!="", service_name="", state="free"})[6h:5m], 24 * 3600) < 0
+            and sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name!="", service_name="", state="free"})
+              / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name!="", service_name="", state=~"used|free"}) < 0.4,
             "instance", "$1", "host_name", "(.*)")
           or (
             predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"}[6h], 24 * 3600) < 0
@@ -94,15 +117,15 @@ groups:
       - alert: HostMemoryGrowingSteadily
         expr: |
           label_replace(
-            100 * sum by (host_name) (system_memory_usage_bytes{state="used"})
-                / sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached"}) > 60
-            and predict_linear((sum by (host_name) (system_memory_usage_bytes{state="used"}))[6h:5m], 24 * 3600)
-              > sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached"})
-            and min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[2h:1m])
-              - min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[2h:1m] offset 4h)
-              > 0.05 * sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached"})
-            and min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[1h:1m]) > min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[1h:1m] offset 1h)
-            and min_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[2h:1m]) > max_over_time((sum by (host_name) (system_memory_usage_bytes{state="used"}))[1d:5m] offset 6h),
+            100 * sum by (host_name) (system_memory_usage_bytes{host_name!="", service_name="", state="used"})
+                / sum by (host_name) (system_memory_usage_bytes{host_name!="", service_name="", state=~"used|free|buffered|cached"}) > 60
+            and predict_linear((sum by (host_name) (system_memory_usage_bytes{host_name!="", service_name="", state="used"}))[6h:5m], 24 * 3600)
+              > sum by (host_name) (system_memory_usage_bytes{host_name!="", service_name="", state=~"used|free|buffered|cached"})
+            and min_over_time((sum by (host_name) (system_memory_usage_bytes{host_name!="", service_name="", state="used"}))[2h:1m])
+              - min_over_time((sum by (host_name) (system_memory_usage_bytes{host_name!="", service_name="", state="used"}))[2h:1m] offset 4h)
+              > 0.05 * sum by (host_name) (system_memory_usage_bytes{host_name!="", service_name="", state=~"used|free|buffered|cached"})
+            and min_over_time((sum by (host_name) (system_memory_usage_bytes{host_name!="", service_name="", state="used"}))[1h:1m]) > min_over_time((sum by (host_name) (system_memory_usage_bytes{host_name!="", service_name="", state="used"}))[1h:1m] offset 1h)
+            and min_over_time((sum by (host_name) (system_memory_usage_bytes{host_name!="", service_name="", state="used"}))[2h:1m]) > max_over_time((sum by (host_name) (system_memory_usage_bytes{host_name!="", service_name="", state="used"}))[1d:5m] offset 6h),
             "instance", "$1", "host_name", "(.*)")
           or (
             100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 60
@@ -122,8 +145,8 @@ groups:
       - alert: HostInodesLow
         expr: |
           label_replace(
-            100 * sum by (host_name, mountpoint) (system_filesystem_inodes_usage{state="used"})
-                / sum by (host_name, mountpoint) (system_filesystem_inodes_usage),
+            100 * sum by (host_name, mountpoint) (system_filesystem_inodes_usage{host_name!="", service_name="", state="used"})
+                / sum by (host_name, mountpoint) (system_filesystem_inodes_usage{host_name!="", service_name=""}),
             "instance", "$1", "host_name", "(.*)") > 90
           or 100 * (1 - node_filesystem_files_free{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"} / node_filesystem_files{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"}) > 90
         for: 10m
@@ -136,7 +159,7 @@ groups:
       - alert: HostNetworkErrors
         expr: |
           label_replace(
-            sum by (host_name, device) (rate(system_network_errors_total[5m])),
+            sum by (host_name, device) (rate(system_network_errors_total{host_name!="", service_name=""}[5m])),
             "instance", "$1", "host_name", "(.*)") > 1
           or rate(node_network_receive_errs_total[5m]) + rate(node_network_transmit_errs_total[5m]) > 1
         for: 15m
