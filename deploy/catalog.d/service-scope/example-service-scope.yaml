@@ -1,0 +1,12 @@
+# 服务作用域的现场补充示例（全部注释，不生效）。
+#
+# 同名服务靠 service namespace 和部署环境区分。RCA 按这里的名字判断同名服务是否落在多个作用域：
+# 落在多个作用域时，按服务名汇总的指标和调用链混在一起，RCA 工具报证据不足，不给根因候选。
+# labels 是 Prometheus 里 span 指标的标签名，attributes 是调用链的资源属性名，都按顺序取第一个有值的。
+# 内置：namespace 为 service_namespace / service.namespace；
+#       environment 为 deployment_environment、deployment_environment_name / deployment.environment.name、deployment.environment。
+# 这里写的只追加到内置列表后面，不替换。
+
+# environment:
+#   labels: [env]              # 本现场的 metrics-generator 把环境写成 env 标签
+#   attributes: [env]

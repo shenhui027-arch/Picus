@@ -25,6 +25,9 @@ const MinBaselineHistory = 30 * time.Minute
 // DefaultAlertLead places an unspecified alert time two minutes after the fault window starts.
 const DefaultAlertLead = 2 * time.Minute
 
+// VerdictAmbiguousScope withholds candidates when aggregation by name mixes services from different scopes.
+const VerdictAmbiguousScope = "ambiguous_scope"
+
 // Kinds of object a candidate can be.
 const (
 	KindService   = "service"

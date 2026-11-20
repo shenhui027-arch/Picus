@@ -1,12 +1,14 @@
 package telemetry
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -21,8 +23,8 @@ import (
 )
 
 const (
-	// Four family scrape probes and twenty-one shared queries cover every object without per-node requests.
-	rcaMaxMetricQueries  = 25
+	// Four family scrape probes and twenty-two shared queries cover every object without per-node requests.
+	rcaMaxMetricQueries  = 26
 	rcaMetricConcurrency = 4
 	rcaMaxMetricSeries   = 2500
 	rcaMaxSeriesPoints   = 600
@@ -166,6 +168,53 @@ type RCABudget struct {
 	Incomplete            []string  `json:"incomplete"`
 }
 
+// RCAScope is where a service of a given name runs; "" when the data does not say.
+type RCAScope struct {
+	Namespace   string `json:"namespace,omitempty"`
+	Environment string `json:"environment,omitempty"`
+}
+
+// Compare orders scopes by namespace and then environment.
+func (s RCAScope) Compare(other RCAScope) int {
+	return cmp.Or(cmp.Compare(s.Namespace, other.Namespace), cmp.Compare(s.Environment, other.Environment))
+}
+
+// RCAScopeConflict is a service name that stands for services in more than one scope.
+type RCAScopeConflict struct {
+	Service string     `json:"service"`
+	Scopes  []RCAScope `json:"scopes"`
+}
+
+func rcaScopeConflicts(scopes map[string][]RCAScope) []RCAScopeConflict {
+	var conflicts []RCAScopeConflict
+	for name, observed := range scopes {
+		var known RCAScope
+		conflict := false
+		for _, scope := range observed {
+			if scope.Namespace != "" {
+				conflict = conflict || known.Namespace != "" && known.Namespace != scope.Namespace
+				known.Namespace = scope.Namespace
+			}
+			if scope.Environment != "" {
+				conflict = conflict || known.Environment != "" && known.Environment != scope.Environment
+				known.Environment = scope.Environment
+			}
+		}
+		if conflict {
+			distinct := make([]RCAScope, 0, len(observed))
+			for _, scope := range observed {
+				if scope != (RCAScope{}) {
+					distinct = append(distinct, scope)
+				}
+			}
+			slices.SortFunc(distinct, RCAScope.Compare)
+			conflicts = append(conflicts, RCAScopeConflict{Service: name, Scopes: slices.Compact(distinct)})
+		}
+	}
+	slices.SortFunc(conflicts, func(a, b RCAScopeConflict) int { return cmp.Compare(a.Service, b.Service) })
+	return conflicts
+}
+
 // RCAAnomaliesResponse preserves observations separately from the ranking of root causes.
 type RCAAnomaliesResponse struct {
 	Window    RCAWindow           `json:"window"`
@@ -179,6 +228,8 @@ type RCAAnomaliesResponse struct {
 	Budget    RCABudget           `json:"budget"`
 	// Failed, skipped, warned, or truncated own request queries cannot establish history coverage.
 	RequestsComplete bool `json:"requests_complete"`
+
+	Ambiguous []RCAScopeConflict `json:"ambiguous,omitempty"`
 }
 
 type rcaMetricQuery struct {
@@ -189,6 +240,7 @@ type rcaMetricQuery struct {
 	warnings                []string
 	incomplete              bool
 	queried                 bool
+	scope                   *ServiceScope // Decode scope labels using the catalog that built the query.
 }
 
 var rcaHostResourceIDs = []string{"cpu_used", "cpu_total", "memory_used", "memory_total", "filesystem_used", "filesystem_total"}
@@ -197,6 +249,13 @@ func (d *dialectCatalog) rcaQueries(scrapes map[string]int, host *Dialect) []rca
 	spanWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["span"]))
 	graphWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["service_graph"]))
 	hostWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["host"]))
+	scope := activeServiceScope()
+	scopeLabels := []string{"service"}
+	for _, label := range slices.Concat(scope.Namespace.Labels, scope.Environment.Labels) {
+		if !slices.Contains(scopeLabels, label) {
+			scopeLabels = append(scopeLabels, label)
+		}
+	}
 	service := func(sel string) string {
 		return fmt.Sprintf(`sum by (service) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, sel, spanWin)
 	}
@@ -213,6 +272,7 @@ func (d *dialectCatalog) rcaQueries(scrapes map[string]int, host *Dialect) []rca
 		{id: "incoming_p99", family: "service_graph", query: fmt.Sprintf(`histogram_quantile(0.99, sum by (server, le) (rate(traces_service_graph_request_client_seconds_bucket[%s])))`, graphWin)},
 		{id: "instances", family: "span", query: fmt.Sprintf(`group by (service, service_instance_id) (traces_spanmetrics_calls_total{%s,service_instance_id!=""})`, serverKinds)},
 		{id: "hosts", family: "span", query: fmt.Sprintf(`group by (service, host_name) (traces_spanmetrics_calls_total{%s,host_name!=""})`, serverKinds)},
+		{id: "scopes", family: "span", scope: scope, query: fmt.Sprintf(`group by (%s) (traces_spanmetrics_calls_total{%s})`, strings.Join(scopeLabels, ", "), serverKinds)},
 	}
 	if host != nil && host.Scrape != nil {
 		for _, capability := range host.Capabilities {
@@ -458,13 +518,16 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	for i := range queries {
 		q := &queries[i]
 		if q.err != nil {
+			if q.id == "scopes" {
+				continue
+			}
 			if firstErr == nil {
 				firstErr = q.err
 			}
 			body.Missing = append(body.Missing, q.id+"："+m.upstream(prometheusSource, q.err).Error())
 			continue
 		}
-		if scrapes[q.family] > 0 {
+		if q.id != "scopes" && scrapes[q.family] > 0 {
 			successes++
 		}
 		q.incomplete = len(q.warnings) > 0
@@ -716,6 +779,9 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 		q := &queries[i]
 		step := q.step
 		byID[q.id], series[q.id] = q, rcaObjectSeries{}
+		if q.id == "scopes" {
+			continue
+		}
 		if q.id == "requests" {
 			body.RequestsComplete = q.queried && q.err == nil && !q.incomplete
 		}
@@ -794,6 +860,28 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 		for name := range up {
 			inScope[name] = true
 		}
+	}
+	if q := byID["scopes"]; q != nil && q.queried && q.err == nil {
+		scopes := map[string][]RCAScope{}
+		for _, stream := range q.matrix {
+			name := string(stream.Metric["service"])
+			if name == "" || !inScope[name] {
+				continue
+			}
+			first := func(labels []string) string {
+				for _, label := range labels {
+					if value := stream.Metric[model.LabelName(label)]; value != "" {
+						return string(value)
+					}
+				}
+				return ""
+			}
+			scope := RCAScope{Namespace: first(q.scope.Namespace.Labels), Environment: first(q.scope.Environment.Labels)}
+			if scope != (RCAScope{}) {
+				scopes[name] = append(scopes[name], scope)
+			}
+		}
+		body.Ambiguous = rcaScopeConflicts(scopes)
 	}
 	options := rca.DefaultOnsetOptions()
 	options.FaultStart = fault.start
