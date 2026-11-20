@@ -48,6 +48,13 @@ func TestOpeningOverviewIsAnchoredToTheIncident(t *testing.T) {
 	if args["selector"] != `{service_name=~".+"}` || args["service"] != "" {
 		t.Errorf("no service: %v", args)
 	}
+	// A machine's alert names its scrape job, not a service that logs: every service is in scope.
+	host := incidents.Incident{Service: "node", ObjectKind: incidents.ObjectHost, Object: "hadoop101", StartedAt: at(10, 0)}
+	args = nil
+	_ = json.Unmarshal(opening(host, at(10, 0), 0, tools, at(10, 3), loc)[0].Arguments, &args)
+	if args["selector"] != `{service_name=~".+"}` || args["service"] != "" {
+		t.Errorf("host: %v", args)
+	}
 }
 
 // A reopened incident is looked at from its latest reopening: the window, and the alert time the

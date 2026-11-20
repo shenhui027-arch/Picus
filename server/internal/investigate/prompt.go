@@ -162,10 +162,12 @@ func opening(inc incidents.Incident, began time.Time, ruleWait time.Duration, to
 	var out []agent.Prefetch
 	if has(overviewTool) {
 		args := maps.Clone(window)
-		if inc.Service != "" {
+		// No service on the alert, or a host alert, whose service is the scrape job (node_exporter's
+		// job), not a service that logs, and what runs on the host is not known here: every service is
+		// in scope, and the overview says so.
+		if inc.Service != "" && inc.ObjectKind != incidents.ObjectHost {
 			args["service"] = inc.Service
 		} else {
-			// No service on the alert: every service is in scope, and the overview says so.
 			args["selector"] = `{service_name=~".+"}`
 		}
 		raw, _ := json.Marshal(args)

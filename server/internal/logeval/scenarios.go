@@ -71,6 +71,8 @@ func build(name string, end time.Time) Scenario {
 		services = g.exitCode()
 	case "s18":
 		services = g.noisyRoot(true)
+	case "s19":
+		services = g.quietChange()
 	default:
 		panic("logeval: unknown scenario " + name)
 	}
@@ -931,6 +933,41 @@ func (g *scenarioWriter) exitCode() []string {
 	})
 	g.burst(10*10, g.s.FaultAt, g.s.End, "supervisor", "restarting", "info", func(t time.Time) string {
 		return fmt.Sprintf("%s worker %s restarting in %ds", stamp(t), g.worker(), g.n(1, 30))
+	})
+	return services
+}
+
+// quietChange: traffic resumes just before the fault, so every template of the busy services is new;
+// the cause is the one line a normally silent configuration service writes when its file changes.
+func (g *scenarioWriter) quietChange() []string {
+	services := []string{"storefront", "cart-svc", "order-svc", "pay-svc"}
+	g.meta("安静组件的一行变更", "流量在故障前半分钟恢复，忙服务的模板全是新的；根因是平时不写日志的开关服务在配置文件被改写时留下的一行 info", "storefront", "flag-svc", "flags.json changed", "flags-changed")
+	resume := g.s.FaultAt.Add(-30 * time.Second)
+	// Before the traffic resumes only health checks run.
+	g.burst(120, g.s.Start, resume, "storefront", "healthz", "info", func(t time.Time) string { return stamp(t) + " GET /healthz 200 1ms" })
+	g.burst(120, g.s.Start, resume, "cart-svc", "health", "info", func(t time.Time) string { return stamp(t) + " health check ok" })
+	traffic := []struct{ service, short, text string }{
+		{"storefront", "browse", "GET /api/products/%d 200 %dms"},
+		{"storefront", "cart-view", "GET /api/cart?session=%d 200 %dms"},
+		{"cart-svc", "get-cart", "GetCart called with user=%d items=%d"},
+		{"cart-svc", "add-item", "AddItem called with user=%d qty=%d"},
+		{"order-svc", "place-order", "PlaceOrder accepted order=%d lines=%d"},
+		{"order-svc", "quote", "shipping quote requested order=%d weight=%d"},
+		{"pay-svc", "charge", "charge request received order=%d amount=%d"},
+		{"pay-svc", "charged", "transaction complete order=%d took=%dms"},
+	}
+	for _, kind := range traffic {
+		g.burst(g.n(150, 400), resume, g.s.End, kind.service, kind.short, "info", func(t time.Time) string {
+			return stamp(t) + " " + fmt.Sprintf(kind.text, g.n(1000, 99999), g.n(1, 300))
+		})
+	}
+	t := g.s.FaultAt
+	g.add(t, "flag-svc", "flags-changed", "info", stamp(t)+" configuration file /etc/flag-svc/flags.json changed (WRITE), 14 flags reloaded")
+	g.burst(40, g.s.FaultAt.Add(20*time.Second), g.s.End, "cart-svc", "empty-cart-failed", "error", func(t time.Time) string {
+		return stamp(t) + " EmptyCart failed: cart store unavailable after 150s"
+	})
+	g.burst(30, g.s.FaultAt.Add(35*time.Second), g.s.End, "storefront", "checkout-timeout", "warn", func(t time.Time) string {
+		return stamp(t) + " POST /api/checkout upstream timed out after 15s"
 	})
 	return services
 }
