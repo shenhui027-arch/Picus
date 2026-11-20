@@ -3,8 +3,10 @@ package incidents
 import (
 	"cmp"
 	"encoding/json"
+	"net"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 )
 
 // An incident is one rule firing on one object: Picus works the object out of the alert's labels
@@ -115,6 +117,43 @@ func objectParts(labels map[string]string) []objectPart {
 		}
 	}
 	return out
+}
+
+// ObjectNames lists the names that identify what the labels point at, for telling whether a tool's
+// result names the object: the first value of each kind of object label (device excepted: its names,
+// like sda or eth0, recur on every machine), the host of an instance given as host:port, and the
+// segments of object (the display name, "host/name" for a host-scoped object). Names shorter than
+// three characters are left out; lower case, each once, in that order.
+func ObjectNames(labels map[string]string, object string) []string {
+	var names []string
+	seen := map[string]bool{}
+	add := func(name string) {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if utf8.RuneCountInString(name) >= 3 && !seen[name] {
+			names = append(names, name)
+			seen[name] = true
+		}
+	}
+	for _, k := range objectLabels {
+		if k.kind == ObjectDevice {
+			continue
+		}
+		for _, label := range k.labels {
+			if value := strings.TrimSpace(labels[label]); value != "" {
+				add(value)
+				if k.kind == ObjectInstance {
+					if host, _, err := net.SplitHostPort(value); err == nil {
+						add(host)
+					}
+				}
+				break
+			}
+		}
+	}
+	for _, segment := range strings.Split(object, "/") {
+		add(segment)
+	}
+	return names
 }
 
 func scopedKind(kind string) bool {

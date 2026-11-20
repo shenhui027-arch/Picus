@@ -1064,11 +1064,12 @@ func TestInvestigationDoesNotMoveAPlacedIncident(t *testing.T) {
 	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/group/remove", disk.ID), `{}`, operator); rec.Code != http.StatusOK {
 		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
 	}
-	attached, err := e.service.AttachByInvestigation(context.Background(), disk.ID, other.GroupID, 1, "cause", noThen)
+	attached, err := e.service.AttachByInvestigation(context.Background(), disk.ID, other.GroupID, 1, "cause", nil, noThen)
 	if err != nil || attached {
 		t.Fatalf("placed incident moved: %v %v", attached, err)
 	}
-	if attached, err := e.service.AttachByInvestigation(context.Background(), other.ID, cpu.GroupID, 1, "cause", noThen); err != nil || !attached {
+	if attached, err := e.service.AttachByInvestigation(context.Background(), other.ID, cpu.GroupID, 1, "cause",
+		&Reason{Code: EvidenceObserved, Params: map[string]any{"ref": "E1"}}, noThen); err != nil || !attached {
 		t.Fatalf("automatic incident not attached: %v %v", attached, err)
 	}
 }
@@ -1103,7 +1104,7 @@ func TestLateRedeliveryLeavesObjectIncidentResolved(t *testing.T) {
 	}
 }
 
-func noThen(pgx.Tx, bool, int64) error { return nil }
+func noThen(pgx.Tx, bool, int64, Reason) error { return nil }
 
 // A person's move of an incident between groups goes to the regroup hooks, never to the change hooks
 // (it is no news to notify); setting the primary goes to neither.
@@ -1248,7 +1249,8 @@ func TestReopenedAggregateJoinsTheCurrentFault(t *testing.T) {
 	e.mustSend(leader)
 	e.mustSend(degraded)
 	old, agg := byAlert("LeaderLost"), byAlert("QuorumDegraded")
-	if attached, err := e.service.AttachByInvestigation(ctx, agg.ID, old.GroupID, 1, "symptom", noThen); err != nil || !attached {
+	if attached, err := e.service.AttachByInvestigation(ctx, agg.ID, old.GroupID, 1, "symptom",
+		&Reason{Code: EvidenceObserved, Params: map[string]any{"ref": "E1"}}, noThen); err != nil || !attached {
 		t.Fatalf("attach: %v %v", attached, err)
 	}
 	e.mustSend(resolved(leader))
@@ -1289,5 +1291,56 @@ func TestSystemResolvedIncidentLeavesLaterWindows(t *testing.T) {
 	c, err := e.service.Concurrent(ctx, inc.ID, now.Add(time.Minute), now.Add(40*time.Minute), 30)
 	if err != nil || slices.ContainsFunc(c.Outside, func(it ConcurrentItem) bool { return it.ID == old.ID }) {
 		t.Fatalf("concurrent: %+v %v", c.Outside, err)
+	}
+}
+
+func TestInvestigationAttachNeedsEvidence(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.mustSend(firing("HighCPU", "fp1", t0, "host", "node-1"))
+	e.mustSend(firing("ErrorRate", "fp2", t0, "service", "billing"))
+	cpu, billing := e.incidentOf("HighCPU", "node-1"), e.incidentOf("ErrorRate", "billing")
+	called := false
+	attached, err := e.service.AttachByInvestigation(context.Background(), billing.ID, cpu.GroupID, 1, "cause", nil,
+		func(_ pgx.Tx, attached bool, fromGroup int64, evidence Reason) error {
+			called = true
+			if attached || fromGroup != 0 || evidence.Code != "" {
+				t.Errorf("callback: attached %v, from group %d, evidence %+v", attached, fromGroup, evidence)
+			}
+			return nil
+		})
+	if err != nil || attached || !called {
+		t.Fatalf("attach: attached %v, callback called %v, error %v", attached, called, err)
+	}
+	if group := e.group(billing.ID).ID; group != billing.GroupID {
+		t.Fatalf("billing moved to group %d from %d", group, billing.GroupID)
+	}
+}
+
+func TestInvestigationAttachesWithFusionEvidence(t *testing.T) {
+	e := newEnv(t, testToken)
+	// Keep same-object incidents in separate automatic groups when they arrive.
+	e.service.fusion.Threshold = 1000
+	e.mustSend(firing("HighCPU", "fp1", t0, "host", "node-1"))
+	e.mustSend(firing("DiskFull", "fp2", t0, "host", "node-1"))
+	cpu, disk := e.incidentOf("HighCPU", "node-1"), e.incidentOf("DiskFull", "node-1")
+	if cpu.GroupID == disk.GroupID {
+		t.Fatal("incidents were fused on arrival")
+	}
+	var got Reason
+	attached, err := e.service.AttachByInvestigation(context.Background(), disk.ID, cpu.GroupID, 1, "symptom", nil,
+		func(_ pgx.Tx, attached bool, fromGroup int64, evidence Reason) error {
+			got = evidence
+			if !attached || fromGroup != disk.GroupID {
+				t.Errorf("callback: attached %v, from group %d, want %d", attached, fromGroup, disk.GroupID)
+			}
+			return nil
+		})
+	if err != nil || !attached || got.Code != "same_object" {
+		t.Fatalf("attach: attached %v, evidence %+v, error %v", attached, got, err)
+	}
+	member := memberOf(e.group(cpu.ID), disk.ID)
+	if codes := reasonCodes(member); !slices.Equal(codes, []string{"same_object", "investigation"}) ||
+		member.RelatedTo == nil || *member.RelatedTo != cpu.ID || member.Score <= 0 {
+		t.Fatalf("member: %+v", member)
 	}
 }

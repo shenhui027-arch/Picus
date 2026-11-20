@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"picus/internal/agent"
+	"picus/internal/auth"
 	"picus/internal/incidents"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
@@ -73,9 +75,8 @@ func groupIDOf(t *testing.T, incidentID int64) (int64, string) {
 }
 
 // The investigation starts with the concurrent alerts in and outside the group; it has to account
-// for every member, may only name incidents it was shown, and what it judges takes effect: one
-// outside judged the cause joins the group (a person can take it out again), one inside judged
-// unrelated is only proposed for removal until a person accepts.
+// for every member and may only name incidents it was shown. A cause without evidence is proposed
+// for attachment and an unrelated member is proposed for removal, for a person to decide.
 func TestFusionJudgments(t *testing.T) {
 	host := unique("node")
 	elsewhere := unique("billing")
@@ -132,11 +133,11 @@ func TestFusionJudgments(t *testing.T) {
 
 	group, _ := groupIDOf(t, ids.a)
 	judged := judgmentsOf(t, report.ID)
-	if j := judged[ids.outside]; j.Effect != "attached" || j.Relation != RelationCause || j.InGroup || j.Incident == nil {
+	if j := judged[ids.outside]; j.Effect != "suggest_attach" || j.Relation != RelationCause || j.InGroup || j.Incident == nil {
 		t.Fatalf("outside: %+v", j)
 	}
-	if g, source := groupIDOf(t, ids.outside); g != group || source != "investigation" {
-		t.Fatalf("outside is in group %d (%s), want %d", g, source, group)
+	if g, _ := groupIDOf(t, ids.outside); g == group {
+		t.Fatal("outside was attached without observation or fusion evidence")
 	}
 	if j := judged[ids.b]; j.Effect != "suggest_remove" || !j.InGroup || j.Decision != "" {
 		t.Fatalf("inside: %+v", j)
@@ -157,38 +158,172 @@ func TestFusionJudgments(t *testing.T) {
 	if g, _ := groupIDOf(t, ids.b); g == group {
 		t.Fatal("accepted removal left it in the group")
 	}
-	if status, body := api(t, "operator", "POST", path(ids.outside, "revert"), map[string]string{}); status != http.StatusNoContent {
-		t.Fatalf("revert: %d %s", status, body)
+	if status, body := api(t, "operator", "POST", path(ids.outside, "accept"), map[string]string{}); status != http.StatusNoContent {
+		t.Fatalf("accept attachment: %d %s", status, body)
 	}
-	if g, _ := groupIDOf(t, ids.outside); g == group {
-		t.Fatal("reverted attachment left it in the group")
+	if g, source := groupIDOf(t, ids.outside); g != group || source != incidents.SourceManual {
+		t.Fatalf("accepted attachment: group %d (%s), want %d (manual)", g, source, group)
 	}
-	if status, _ := api(t, "operator", "POST", path(ids.outside, "revert"), map[string]string{}); status != http.StatusConflict {
-		t.Fatalf("revert twice: %d", status)
-	}
-	// A proposal about an incident someone has since moved is stale: refused, and still open.
-	if status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/group/move", ids.outside), map[string]int64{"group_id": group}); status != http.StatusOK {
-		t.Fatalf("move back: %d %s", status, body)
-	}
-	if _, err := testPool.Exec(context.Background(), `UPDATE investigation_related SET decision = '' WHERE report_id = $1 AND incident_id = $2`, report.ID, ids.outside); err != nil {
-		t.Fatal(err)
-	}
-	if status, _ := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/group/remove", ids.outside), map[string]string{}); status != http.StatusOK {
-		t.Fatalf("remove by hand: %d", status)
-	}
-	if status, body := api(t, "operator", "POST", path(ids.outside, "revert"), map[string]string{}); status != http.StatusConflict || !strings.Contains(string(body), "group_changed") {
-		t.Fatalf("stale revert: %d %s", status, body)
-	}
-	if j := judgmentsOf(t, report.ID)[ids.outside]; j.Decision != "" {
-		t.Fatalf("a refused decision was kept: %+v", j)
+	if status, _ := api(t, "operator", "POST", path(ids.outside, "accept"), map[string]string{}); status != http.StatusConflict {
+		t.Fatalf("accept attachment twice: %d", status)
 	}
 	judged = judgmentsOf(t, report.ID)
-	if judged[ids.b].Decision != "accepted" {
+	if judged[ids.b].Decision != "accepted" || judged[ids.outside].Decision != "accepted" {
 		t.Fatalf("decisions: %+v", judged)
 	}
 	all, err := testModule.Judgments(context.Background(), time.Now().Add(-time.Hour), 100)
 	if err != nil || len(all) < 2 {
 		t.Fatalf("judgments: %v %v", all, err)
+	}
+}
+
+func TestUnevidencedJudgmentLeavesTheOtherInvestigation(t *testing.T) {
+	var outside int64
+	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step {
+		return judge(rel(outside, RelationCause, "计费服务先出错"))
+	}))
+	endEarlierIncidents(t)
+	testModule.noConcurrentPrefetch = false
+	// Leave the P1 outside investigation queued while the P2 investigation runs.
+	testModule.SetGrouping(0, time.Hour, DefaultMaxFollowups)
+	now := time.Now().Add(-2 * time.Minute)
+	outside = alert(t, "ErrorRate", now.Add(-time.Minute), false, "service", unique("billing"), "severity", "critical")
+	originalGroup, _ := groupIDOf(t, outside)
+	queued := latest(t, outside).Report
+	if queued == nil || queued.Status != StatusQueued || queued.Trigger != "auto" {
+		t.Fatalf("outside investigation before main run: %+v", queued)
+	}
+	main := alert(t, "HostDown", now, false, "host", unique("node"), "severity", "error")
+	report := settled(t, main)
+	if j := judgmentsOf(t, report.ID)[outside]; j.Effect != "suggest_attach" {
+		t.Fatalf("outside judgment: %+v", j)
+	}
+	if group, _ := groupIDOf(t, outside); group != originalGroup {
+		t.Fatalf("outside moved to group %d from %d", group, originalGroup)
+	}
+	if r := latest(t, outside).Report; r == nil || r.ID != queued.ID || r.Status != StatusQueued || r.ReasonCode == "covered" {
+		t.Fatalf("outside investigation after main run: %+v", r)
+	}
+}
+
+func TestObservedJudgmentAttachesAndRegroupRestoresTheInvestigation(t *testing.T) {
+	host, billing := unique("node"), unique("billing")
+	var outside int64
+	setup(t, llmtest.NewFunc(func(n int, _ llm.Request) llmtest.Step {
+		if n == 0 {
+			return call("query_logql_both", nil)
+		}
+		// The concurrent alerts prefetch is E1; the first model call is E2.
+		return judge(rel(outside, RelationCause, "主机访问计费服务被拒绝", "E2"))
+	}))
+	endEarlierIncidents(t)
+	testModule.noConcurrentPrefetch = false
+	testModule.SetGrouping(0, time.Hour, DefaultMaxFollowups)
+	testModule.toolbox = agent.Toolbox{append(slices.Clone(fakeTools), agent.Tool{
+		Name: "query_logql_both", Description: "查连接日志", Schema: json.RawMessage(`{"type":"object"}`),
+		MinRole: "viewer", Source: "builtin", Resident: investigating,
+		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: host + " connect to " + billing + " refused"}, nil
+		},
+	})}
+	now := time.Now().Add(-2 * time.Minute)
+	outside = alert(t, "ErrorRate", now.Add(-time.Minute), false, "service", billing, "severity", "critical")
+	queued := latest(t, outside).Report
+	if queued == nil || queued.Status != StatusQueued || queued.Trigger != "auto" {
+		t.Fatalf("outside investigation before main run: %+v", queued)
+	}
+	main := alert(t, "HostDown", now, false, "host", host, "severity", "error")
+	var reportID int64
+	// The finished report can move to the P1 member when it becomes the primary.
+	waitUntil(t, "the main investigation", func() bool {
+		for _, r := range groupReportsOf(t, main, outside) {
+			if r.ID != queued.ID && r.Status == StatusInconclusive {
+				reportID = r.ID
+				return true
+			}
+		}
+		return false
+	})
+	if j := judgmentsOf(t, reportID)[outside]; j.Effect != "attached" {
+		t.Fatalf("outside judgment: %+v", j)
+	}
+	mainGroup, _ := groupIDOf(t, main)
+	if group, source := groupIDOf(t, outside); group != mainGroup || source != incidents.SourceInvestigation {
+		t.Fatalf("outside is in group %d (%s), want %d (investigation)", group, source, mainGroup)
+	}
+	ctx := context.Background()
+	var code, ref string
+	if err := testPool.QueryRow(ctx, `SELECT reasons->0->>'code', reasons->0->'params'->>'ref' FROM fault_group_members WHERE incident_id = $1`, outside).Scan(&code, &ref); err != nil {
+		t.Fatal(err)
+	}
+	if code != incidents.EvidenceObserved || ref != "E2" {
+		t.Fatalf("first membership reason: %q (%s)", code, ref)
+	}
+	var status, reasonCode string
+	if err := testPool.QueryRow(ctx, `SELECT status, reason_code FROM investigation_reports WHERE id = $1`, queued.ID).Scan(&status, &reasonCode); err != nil {
+		t.Fatal(err)
+	}
+	if status != StatusSkipped || reasonCode != "covered" {
+		t.Fatalf("outside investigation after attach: %s (%s)", status, reasonCode)
+	}
+	if status, body := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/group/remove", outside), map[string]string{}); status != http.StatusOK {
+		t.Fatalf("remove: %d %s", status, body)
+	}
+	if group, _ := groupIDOf(t, outside); group == mainGroup {
+		t.Fatal("outside stayed in the group after removal")
+	}
+	reports := groupReportsOf(t, outside)
+	if !slices.ContainsFunc(reports, func(r groupReport) bool { return r.ID > reportID && r.Status != StatusSkipped }) {
+		t.Fatalf("no new auto or follow-up investigation after regroup: %+v", reports)
+	}
+}
+
+func TestObservedEvidence(t *testing.T) {
+	billing := incidents.Incident{Labels: map[string]string{"service": "billing"}}
+	host := incidents.Incident{Object: "node-1"}
+	unnamed := incidents.Incident{}
+	byRef, _ := citable([]agent.Step{
+		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E1", Name: "concurrent_alerts", Result: "node-1 and billing"},
+		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E2", Name: "query_logql", Result: "NODE-1: connect to BILLING refused"},
+		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E3", Name: "query_logql", Result: "billing returned an error"},
+		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E4", Name: "query_logql", Result: "node-12: connect to billing refused"},
+		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E5", Name: "query_logql", Arguments: json.RawMessage(`{"host":"node-1"}`)},
+		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E6", Name: "read_result", Arguments: json.RawMessage(`{"ref":"E5"}`), Result: "billing returned an error"},
+		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E7", Name: "query_logql", Result: "node-1 and billing", Summary: "没有匹配的日志"},
+		{Kind: agent.StepTool, Status: agent.StepError, Ref: "E8", Name: "query_logql", Result: "node-1 and billing"},
+		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E9", Name: "search_knowledge", Result: "node-1 and billing"},
+		{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E10", Name: "query_logql", Result: "node-1: connect to billing-api refused"},
+	})
+	for _, tt := range []struct {
+		name                string
+		refs                []string
+		other, investigated incidents.Incident
+		wantRef             string
+	}{
+		{"prefetch", []string{"E1"}, billing, host, ""},
+		{"both objects in the result", []string{"E1", "E2", "E6"}, billing, host, "E2"},
+		{"only the other object", []string{"E3"}, billing, host, ""},
+		{"unnamed investigated object", []string{"E3"}, billing, unnamed, "E3"},
+		{"unnamed other object", []string{"E2"}, unnamed, host, ""},
+		{"host name prefix", []string{"E4"}, billing, host, ""},
+		{"source arguments and page result", []string{"E6"}, billing, host, "E6"},
+		{"no data", []string{"E7"}, billing, host, ""},
+		{"failed query", []string{"E8"}, billing, host, ""},
+		{"knowledge reference", []string{"E9"}, billing, host, ""},
+		{"service name prefix", []string{"E10"}, billing, host, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := observedEvidence(tt.refs, byRef, tt.other, tt.investigated)
+			if tt.wantRef == "" {
+				if got != nil {
+					t.Fatalf("evidence = %+v, want none", got)
+				}
+				return
+			}
+			if got == nil || got.Code != incidents.EvidenceObserved || got.Params["ref"] != tt.wantRef || got.Params["tool"] != "query_logql" {
+				t.Fatalf("evidence = %+v, want observed %s from query_logql", got, tt.wantRef)
+			}
+		})
 	}
 }
 

@@ -26,9 +26,10 @@ import (
 // alerts, prefetched), and must say of each member of the fault group and every incident shown
 // outside it whether it is a symptom of the same cause, the cause, unrelated, or cannot be told.
 // Those judgments are stored with the report (investigation_related): one outside the group
-// judged related is put into the group (an investigation's membership, a person can take it out
-// again); one inside judged unrelated is only proposed for removal, a person decides. What people
-// decide is kept, for the case library to learn from (Judgments).
+// judged related is put into the group only when the platform can check the relation (fusion's
+// evidence between it and a member, or a cited observation naming both objects when known);
+// otherwise it is proposed. One inside judged unrelated is proposed for removal. What people decide
+// is kept, for the case library to learn from (Judgments).
 
 const (
 	concurrentTool = "concurrent_alerts"
@@ -887,6 +888,7 @@ type Judgment struct {
 	Refs       []string `json:"refs"`
 	// Effect is what the platform did: attached (put into the group), suggest_remove (a person is
 	// asked to take it out), suggest_attach (judged related but in another fault; a person decides), or "".
+	// suggest_attach also covers judgments of a relation without checkable evidence.
 	Effect        string     `json:"effect"`
 	Decision      string     `json:"decision"` // accepted, dismissed, reverted, or "" while nobody decided
 	DecidedByName string     `json:"decided_by_name"`
@@ -896,7 +898,64 @@ type Judgment struct {
 	Incident *incidents.Incident `json:"incident,omitempty"`
 }
 
-// saveRelated stores the submitted judgments, limiting group changes to suggestions when suggestOnly is set.
+// namesIn reports whether text contains any of the names with a boundary on both sides.
+func namesIn(text string, names []string) bool {
+	isNameByte := func(c byte) bool {
+		return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' ||
+			c == '_' || c == '-' || c == '.'
+	}
+	for _, name := range names {
+		for offset := 0; offset < len(text); {
+			index := strings.Index(text[offset:], name)
+			if index < 0 {
+				break
+			}
+			start := offset + index
+			end := start + len(name)
+			if (start == 0 || !isNameByte(text[start-1])) && (end == len(text) || !isNameByte(text[end])) {
+				return true
+			}
+			offset = start + 1
+		}
+	}
+	return false
+}
+
+// observedEvidence is the evidence an investigation observed for judging other related to the incident
+// it investigates (investigated): the first of refs that cites a successful call of the run which, traced
+// to the call that produced it (origin), observed the system (observes) and names both incidents' objects
+// in its arguments or result (only other's, when investigated names none). Nil when there is none: the
+// judgment is then the model's word alone and stays a suggestion.
+func observedEvidence(refs []string, byRef map[string]agent.Step, other, investigated incidents.Incident) *incidents.Reason {
+	otherNames := incidents.ObjectNames(other.Labels, other.Object)
+	if len(otherNames) == 0 {
+		return nil
+	}
+	investigatedNames := incidents.ObjectNames(investigated.Labels, investigated.Object)
+	for _, ref := range refs {
+		step, ok := byRef[ref]
+		if !ok {
+			continue
+		}
+		source, ok := origin(step, byRef)
+		if !ok || !observes(source) {
+			continue
+		}
+		text := string(step.Arguments) + "\n" + step.Result
+		if source.Ref != step.Ref {
+			text += "\n" + string(source.Arguments) + "\n" + source.Result
+		}
+		text = strings.ToLower(text)
+		if namesIn(text, otherNames) && (len(investigatedNames) == 0 || namesIn(text, investigatedNames)) {
+			return &incidents.Reason{Code: incidents.EvidenceObserved, Params: map[string]any{"ref": ref, "tool": source.Name}}
+		}
+	}
+	return nil
+}
+
+// saveRelated stores the submitted judgments. An outside incident judged related is attached only
+// with fusion evidence to a member or a cited observation naming both objects when known. It is
+// proposed otherwise, and suggestOnly limits all group changes to suggestions.
 // In that case written lists the incidents whose submitted judgments were inserted.
 func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.RawMessage, steps []agent.Step, run *concurrentRun, suggestOnly bool) (unaccounted, unaccountedOutside int, written []int64) {
 	entries := decodeRelated(final, run)
@@ -950,6 +1009,16 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 			unaccountedOutside++
 		}
 	}
+	// The incident investigated, for an observation to name; when it cannot be read no observation counts.
+	var investigatedInc incidents.Incident
+	investigatedRead := false
+	if m.incidents != nil && slices.ContainsFunc(valid, func(e relatedEntry) bool {
+		return !inGroup[e.IncidentID] && (e.Relation == RelationCause || e.Relation == RelationSymptom)
+	}) {
+		if inc, err := m.incidents.Incident(ctx, view.Investigated); err == nil {
+			investigatedInc, investigatedRead = inc, true
+		}
+	}
 	for _, e := range valid {
 		effect := ""
 		var sourceGroup int64
@@ -970,12 +1039,16 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 					reports, reportsErr := groupReports(ctx, m.pool, 0, []int64{e.IncidentID})
 					if incErr == nil && inc.Status != incidents.StatusClosed && groupErr == nil && group != nil && group.ID == view.GroupID &&
 						reportsErr == nil && !slices.ContainsFunc(reports, func(r groupReport) bool { return r.Status == StatusInvestigating }) {
-						_, err := m.incidents.AttachByInvestigation(ctx, e.IncidentID, view.GroupID, reportID, e.Relation, func(tx pgx.Tx, attached bool, fromGroup int64) error {
+						var observed *incidents.Reason
+						if investigatedRead {
+							observed = observedEvidence(e.Refs, byRef, inc, investigatedInc)
+						}
+						_, err := m.incidents.AttachByInvestigation(ctx, e.IncidentID, view.GroupID, reportID, e.Relation, observed, func(tx pgx.Tx, attached bool, fromGroup int64, evidence incidents.Reason) error {
 							if attached {
 								effect = "attached"
 								if err := auth.AuditDetailIn(ctx, tx, investigator.Username, "incident.group_attach_ai",
 									fmt.Sprintf("incident:%d group:%d->%d", incidentID, fromGroup, view.GroupID),
-									map[string]any{"report": reportID, "relation": e.Relation, "reason": reason}); err != nil {
+									map[string]any{"report": reportID, "relation": e.Relation, "reason": reason, "evidence": evidence}); err != nil {
 									return err
 								}
 							}

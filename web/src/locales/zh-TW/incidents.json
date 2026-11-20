@@ -220,6 +220,7 @@
       "topology_unknown": "拓撲關係未知",
       "manual": "人工歸入",
       "investigation": "調查判斷相關",
+      "observed": "調查觀測到關聯：{{ref}}",
       "bridged": "經由 #{{id}} 隨原組併入",
       "primary_only": "組內唯一事件",
       "primary_cause_one": "組內 {{count}} 個事件依賴它",

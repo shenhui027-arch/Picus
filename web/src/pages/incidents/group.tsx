@@ -25,6 +25,7 @@ function reasonText(reason: Reason, t: TFunction): string {
     gap: formatDuration(seconds * 1000),
     count: typeof params.dependents === 'number' ? params.dependents : 0,
     id: params.via ?? '',
+    ref: params.ref ?? '',
   });
 }
 

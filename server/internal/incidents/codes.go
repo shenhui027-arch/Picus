@@ -8,7 +8,7 @@ func ReasonCodes() []string {
 		"same_object", "same_service",
 		LinkSameNode, LinkRunsOn, LinkCalls, LinkCoLocated, LinkSharedDependency, LinkNetwork,
 		"peer_label", "shared_labels", "close_in_time", "topology_unknown",
-		"manual", "investigation", "bridged",
+		"manual", "investigation", EvidenceObserved, "bridged",
 		"primary_only", "primary_cause", "primary_severity", "primary_earliest", "primary_manual",
 	}
 }
