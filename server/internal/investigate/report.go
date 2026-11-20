@@ -373,12 +373,26 @@ var notObservations = []string{"get_rca_candidates", "load_skill", "load_tools",
 	"repo_versions", "trace_versions", "version_commits", "commit_detail",
 	"get_action_status", "concurrent_alerts", "similar_incidents"}
 
+// observationOf falls back to the tool's summary for steps stored or recorded before #256,
+// which did not have an observation field.
+func observationOf(step agent.Step) string {
+	switch {
+	case step.Observation != "":
+		return step.Observation
+	case agenttools.NoData(step.Summary):
+		return agent.ObservationNoData
+	case agenttools.PartialScan(step.Summary):
+		return agent.ObservationPartialScan
+	}
+	return ""
+}
+
 // observes reports whether source, the call a finding traces back to, observed the system this
 // time. An empty query or an inconclusive partial scan leaves the target state unobserved.
 // A result that bounds coverage, such as an ambiguous scope, is no observation of the target.
 func observes(source agent.Step) bool {
 	return !reference(source.Name) && !slices.Contains(notObservations, source.Name) &&
-		!agenttools.NoData(source.Summary) && !agenttools.PartialScan(source.Summary) && source.Observation == ""
+		observationOf(source) == ""
 }
 
 var (
@@ -653,9 +667,9 @@ func (p draftProblem) text() string {
 			top, same = fmt.Sprintf("排第一的是 %s", object), fmt.Sprintf("；如果根因就是它，把 object 填成 %s", object)
 		}
 		if p.Code == "earlier_top_no_fault" {
-			return fmt.Sprintf("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：判为没有故障，请在 refutation 里说明为什么它不是故障，并带上支撑理由的成功调用的引用号，如 [E3]（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top)
+			return fmt.Sprintf("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：判为没有故障，请在 refutation 里说明为什么它不是故障，并带上支撑理由的成功调用的引用号，如 [E3]；这次调用要查的是该对象、时间窗与故障窗重叠、并实际取到了数据（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top)
 		}
-		return fmt.Sprintf("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：如果根因不是它，请在 refutation 里说明为什么排除，并带上支撑理由的成功调用的引用号，如 [E3]%s（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top, same)
+		return fmt.Sprintf("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：如果根因不是它，请在 refutation 里说明为什么排除，并带上支撑理由的成功调用的引用号，如 [E3]；这次调用要查的是该对象、时间窗与故障窗重叠、并实际取到了数据%s（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top, same)
 	case "top_not_ruled_out_no_fault":
 		top := param("top")
 		return fmt.Sprintf("判为没有故障，但算法排第一的候选是 %s：请在 ruled_out 里写一条 {\"candidate\":\"%s\",\"reason\":\"…\"}，说明为什么它不是故障；如果它就是原因，请把 conclusion 改为 root_cause 并把 candidate 填成 %s", top, top, top)
@@ -663,7 +677,11 @@ func (p draftProblem) text() string {
 		top := param("top")
 		return fmt.Sprintf("根因不是算法排第一的候选 %s：请在 ruled_out 里写一条 {\"candidate\":\"%s\",\"reason\":\"…\"}，说明为什么排除它；如果根因就是 %s，把 candidate 填成 %s", top, top, top, top)
 	case "ruled_out_uncited":
-		return fmt.Sprintf("排除第一候选 %s 的理由要带证据：在它的 ruled_out reason 或 refutation 里写出支撑理由的成功调用的引用号，如 [E3]；没有读全、已读部分未见变化的日志概览不能作为排除依据", param("top"))
+		object := param("top_object")
+		if object == "" {
+			object = "该候选的对象"
+		}
+		return fmt.Sprintf("排除第一候选 %s 的理由要带证据：在它的 ruled_out reason 或 refutation 里写出支撑理由的成功调用的引用号，如 [E3]；这次调用要查的是 %s、时间窗与故障窗重叠、并实际取到了数据，候选列表、没有数据、作用域有歧义、没有读全的日志概览和查别的对象的结果都不算", param("top"), object)
 	}
 	return ""
 }
@@ -763,7 +781,7 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 		if !observed && traced && observes(source) {
 			observed = true
 		}
-		if traced && source.Observation == agent.ObservationAmbiguousScope {
+		if traced && observationOf(source) == agent.ObservationAmbiguousScope {
 			scopeLimited = true
 		}
 		if id, ok := foreignID(e.Finding, step, steps, byRef); !ok {
@@ -801,7 +819,7 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 	// out in refutation, citing a successful call: ruled_out can only name candidates of the last result.
 	switch cmp := compareWithCandidates(in, steps); {
 	case cmp.earlier:
-		if cmp.agreement == AgreementOutside && !citesCall(in.Refutation, byRef) {
+		if cmp.agreement == AgreementOutside && !refutes(in.Refutation, cmp.topObject, cmp.topWindow, byRef) {
 			if in.Conclusion == conclusionNoFault {
 				problems = append(problems, draftProblem{Code: "earlier_top_no_fault", Params: map[string]any{"top_object": cmp.topObject}})
 			} else {
@@ -816,7 +834,7 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 				reasons = append(reasons, reason)
 			}
 		}
-		cites := func(text string) bool { return citesCall(text, byRef) }
+		refutesTop := func(text string) bool { return refutes(text, cmp.topObject, cmp.topWindow, byRef) }
 		switch {
 		case len(reasons) == 0:
 			if in.Conclusion == conclusionNoFault {
@@ -824,8 +842,8 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 			} else {
 				problems = append(problems, draftProblem{Code: "top_not_ruled_out", Params: map[string]any{"top": top}})
 			}
-		case !slices.ContainsFunc(reasons, cites) && !cites(in.Refutation):
-			problems = append(problems, draftProblem{Code: "ruled_out_uncited", Params: map[string]any{"top": top}})
+		case !slices.ContainsFunc(reasons, refutesTop) && !refutesTop(in.Refutation):
+			problems = append(problems, draftProblem{Code: "ruled_out_uncited", Params: map[string]any{"top": top, "top_object": cmp.topObject}})
 		}
 	}
 
@@ -1293,6 +1311,7 @@ type comparison struct {
 	// topObject is the object of the first candidate compared with (rca_top_object), kept so the
 	// report still names it once the run's process has been purged; "" when nothing was compared.
 	topObject string
+	topWindow *[2]time.Time // the fault window of the call that ranked topObject first
 	// earlier is set when the candidates compared with are from an earlier call than the last
 	// successful one, which found none.
 	earlier bool
@@ -1318,16 +1337,39 @@ func compareWithCandidates(in submission, steps []agent.Step) comparison {
 			continue
 		}
 		top := objects[ids[0]]
+		window := candidateWindow(steps[i].Result)
 		if last {
-			return comparison{agreement: agreementOf(in.Conclusion, in.Candidate, ids), topObject: top}
+			return comparison{agreement: agreementOf(in.Conclusion, in.Candidate, ids), topObject: top, topWindow: window}
 		}
 		agreement := AgreementOutside
 		if sameObject(in.Object, top) {
 			agreement = AgreementTop
 		}
-		return comparison{agreement: agreement, topObject: top, earlier: true}
+		return comparison{agreement: agreement, topObject: top, topWindow: window, earlier: true}
 	}
 	return comparison{agreement: AgreementNoCandidates}
+}
+
+// candidateWindow reads the fault window from a get_rca_candidates result.
+func candidateWindow(result string) *[2]time.Time {
+	i := strings.IndexByte(result, '{')
+	if i < 0 {
+		return nil
+	}
+	var v struct {
+		Window struct {
+			Start string `json:"start"`
+			End   string `json:"end"`
+		} `json:"window"`
+	}
+	if err := json.NewDecoder(strings.NewReader(result[i:])).Decode(&v); err != nil {
+		return nil
+	}
+	start, end := windowTime(v.Window.Start), windowTime(v.Window.End)
+	if start == nil || end == nil || end.Before(*start) {
+		return nil
+	}
+	return &[2]time.Time{*start, *end}
 }
 
 // sameObject reports whether a report's object names the candidate object, ignoring case and how
@@ -1353,22 +1395,67 @@ func agreementOf(conclusion, candidate string, candidates []string) string {
 	return AgreementOutside
 }
 
-// refMention matches a reference number as a report writes it, E3 or [E3]; citesCall only takes it
+// refMention matches a reference number as a report writes it, E3 or [E3]; refutes only takes it
 // standing on its own, so TYPE1 or PE12 is no reference.
 var refMention = regexp.MustCompile(`E[0-9]+`)
 
-// citesCall reports whether text cites a successful call that can support ruling out a candidate.
-// A page or reuse of an inconclusive partial scan inherits the limits of the scan.
-func citesCall(text string, byRef map[string]agent.Step) bool {
+// refutes reports whether text cites an observation of the candidate object in its fault window.
+func refutes(text string, object string, window *[2]time.Time, byRef map[string]agent.Step) bool {
+	object = strings.ToLower(strings.TrimSpace(object))
+	if object == "" {
+		return false
+	}
+	names := []string{object}
+	if service, _, ok := strings.Cut(object, "@"); ok && service != "" {
+		if at := instanceOf(object, service); strings.Contains(at, ":") {
+			names = append(names, service)
+		}
+	}
 	for _, ref := range delimited(refMention, text) {
 		step, ok := byRef[ref]
 		if !ok {
 			continue
 		}
-		if source, traced := origin(step, byRef); traced && agenttools.PartialScan(source.Summary) {
+		source, traced := origin(step, byRef)
+		if !traced || !observes(source) {
 			continue
 		}
-		return true
+		// observes rejects ambiguous scope. A unique candidate name identifies a single scope.
+		call := string(source.Arguments) + "\n" + source.Result + "\n" + source.FullResult
+		if step.Ref != source.Ref {
+			call += "\n" + string(step.Arguments) + "\n" + step.Result
+		}
+		if !namesIn(strings.ToLower(call), names) {
+			continue
+		}
+		if window == nil {
+			return true
+		}
+		var args struct {
+			Start           string `json:"start"`
+			End             string `json:"end"`
+			LookbackMinutes *int   `json:"lookback_minutes"`
+		}
+		_ = json.Unmarshal(source.Arguments, &args)
+		start, end := windowTime(args.Start), windowTime(args.End)
+		if args.End == "" && !source.StartedAt.IsZero() {
+			end = &source.StartedAt
+		}
+		if start == nil || end == nil {
+			if source.StartedAt.IsZero() {
+				return true
+			}
+			// A 60-minute lookback is a conservative estimate for the query tools' defaults.
+			minutes := 60
+			if args.LookbackMinutes != nil {
+				minutes = *args.LookbackMinutes
+			}
+			from := source.StartedAt.Add(-time.Duration(minutes) * time.Minute)
+			start, end = &from, &source.StartedAt
+		}
+		if !end.Before(*start) && !start.After(window[1]) && !end.Before(window[0]) {
+			return true
+		}
 	}
 	return false
 }

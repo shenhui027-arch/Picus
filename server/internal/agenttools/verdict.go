@@ -73,7 +73,8 @@ const (
 const summaryPartial = "日志没有读全"
 
 // NoData reads a step's Summary, written by the tool rather than the model, to recognize a query
-// that returned no data.
+// that returned no data. The result helper uses it to set Observation. Report checks read
+// Observation and fall back to the summary for older records.
 func NoData(summary string) bool {
 	switch strings.TrimSpace(summary) {
 	case summaryNoData, summaryNoLogs, summaryNoServices, summaryNoTraces, "该版本没有匹配":
@@ -83,7 +84,9 @@ func NoData(summary string) bool {
 }
 
 // PartialScan reads a tool-written summary for a scan that read only part of its scope and drew
-// no conclusion from it. A report cannot use this scan as an observation or as exclusion evidence.
+// no conclusion from it. The result helper uses it to set Observation. Report checks read
+// Observation and fall back to the summary for older records. A report cannot use this scan
+// as an observation or as exclusion evidence.
 func PartialScan(summary string) bool {
 	return strings.HasPrefix(strings.TrimSpace(summary), summaryPartial)
 }

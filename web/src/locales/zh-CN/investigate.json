@@ -265,11 +265,11 @@
     "action_request_unknown": "第 {{index}} 条建议操作的审批单 #{{request_id}} 不是本次提交的",
     "earlier_top_no_fault": "判为没有故障，但没说明为什么排除更早一次排第一的候选",
     "earlier_top_no_fault_object": "判为没有故障，但没说明为什么排除更早一次排第一的 {{top_object}}",
-    "earlier_top_root_cause": "根因不是更早一次排第一的候选，但没有带引用说明排除理由",
+    "earlier_top_root_cause": "根因不是更早一次排第一的候选，但排除理由没有引用查过该对象、取到数据的工具结果",
     "earlier_top_root_cause_object": "根因不是更早一次排第一的 {{top_object}}，但没有带引用说明排除理由",
     "top_not_ruled_out_no_fault": "判为没有故障，但没说明排第一的候选 {{top}} 为什么不是故障",
     "top_not_ruled_out": "根因不是排第一的候选 {{top}}，但没说明为什么排除它",
-    "ruled_out_uncited": "排除第一候选 {{top}} 的理由没有引用工具结果（没有读全的日志概览不算）",
+    "ruled_out_uncited": "排除第一候选 {{top}} 的理由没有引用查过该对象、取到数据的工具结果",
     "separator": "；",
     "listSeparator": "、",
     "none": "无"

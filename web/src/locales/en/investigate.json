@@ -271,11 +271,11 @@
     "action_request_unknown": "Suggested action {{index}} names approval request #{{request_id}}, which this run did not file",
     "earlier_top_no_fault": "Judged as no fault without saying why the top candidate of an earlier call was ruled out",
     "earlier_top_no_fault_object": "Judged as no fault without saying why {{top_object}}, the top candidate of an earlier call, was ruled out",
-    "earlier_top_root_cause": "The root cause is not the top candidate of an earlier call, and why it was ruled out cites no tool result",
+    "earlier_top_root_cause": "The root cause is not the top candidate of an earlier call, and why it was ruled out cites no tool result that looked at that object and returned data",
     "earlier_top_root_cause_object": "The root cause is not {{top_object}}, the top candidate of an earlier call, and why it was ruled out cites no tool result",
     "top_not_ruled_out_no_fault": "Judged as no fault without saying why the top candidate {{top}} is not a fault",
     "top_not_ruled_out": "The root cause is not the top candidate {{top}}, and no reason is given for ruling it out",
-    "ruled_out_uncited": "The reason for ruling out the top candidate {{top}} cites no tool result (a log overview not read in full does not count)",
+    "ruled_out_uncited": "The reason for ruling out the top candidate {{top}} cites no tool result that looked at that object and returned data",
     "separator": "; ",
     "listSeparator": ", ",
     "none": "none"
