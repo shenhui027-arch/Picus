@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"picus/internal/assets"
 	"picus/internal/assistant"
 	"picus/internal/auth"
+	"picus/internal/catalog"
 	"picus/internal/config"
 	"picus/internal/datasources"
 	"picus/internal/devices"
@@ -63,6 +65,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "config" {
 		os.Exit(configCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "catalog" {
+		os.Exit(catalogCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "eval" {
 		os.Exit(evalCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
@@ -80,6 +85,10 @@ func run(log *slog.Logger, path string) error {
 	cfg, err := config.Load(path)
 	if err != nil {
 		return err
+	}
+	// Built-in catalogs plus the site's catalog.d: one bad file stops the start, naming file and field.
+	if err := catalog.Activate(cfg.Catalog.Dir); err != nil {
+		return fmt.Errorf("现场补充目录 %s 有误（可先用 picus catalog check 校验）：%w", cfg.Catalog.Dir, err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

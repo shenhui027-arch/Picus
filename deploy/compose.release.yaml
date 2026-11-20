@@ -3,15 +3,24 @@
 services:
   # Copies application.yaml into the picus-config volume, owned by the platform's unprivileged user and
   # readable by it alone: the file holds the database password and the master key, and on the host it
-  # stays private to whoever installed Picus. Runs before the platform on every start.
+  # stays private to whoever installed Picus. Runs before the platform on every start, and copies the
+  # installation's catalog.d (site additions to the built-in catalogs) next to it the same way.
   picus-config:
     container_name: picus-config
     image: ${IMAGE_REGISTRY:-}picus/picus:${IMAGE_TAG:?由 install.sh 生成}
     user: root
     network_mode: none
-    entrypoint: ["install", "-o", "picus", "-g", "picus", "-m", "600", "/src/application.yaml", "/etc/picus/application.yaml"]
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        install -o picus -g picus -m 600 /src/application.yaml /etc/picus/application.yaml &&
+        rm -rf /etc/picus/catalog.d && mkdir /etc/picus/catalog.d &&
+        if [ -d /src/catalog.d ]; then cp -R /src/catalog.d/. /etc/picus/catalog.d/; fi &&
+        chown -R picus:picus /etc/picus/catalog.d && chmod -R u=rwX,go= /etc/picus/catalog.d
     volumes:
       - ./application.yaml:/src/application.yaml:ro
+      - ./catalog.d:/src/catalog.d:ro
       - picus-config:/etc/picus
   picus:
     image: ${IMAGE_REGISTRY:-}picus/picus:${IMAGE_TAG:?由 install.sh 生成}

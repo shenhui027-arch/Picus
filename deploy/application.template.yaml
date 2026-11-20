@@ -76,6 +76,13 @@ approval:
   # 单人环境可开启。开启后可以审批自己提出的请求，审批记录和审计会标记为自批。
   allow_self_approval: false
 
+catalog:
+  # 现场补充目录。组件识别、指标口径、SNMP 厂商档案、主机检查阈值、常驻工具、融合规则这类产品知识
+  # 内置在程序里；现场要补充时，在安装目录的 catalog.d/<类别>/ 下放 YAML 文件（见其中的 README.md），
+  # 不写在本文件里。改完先执行 sh install.sh catalog-check 校验，再 sh install.sh apply。
+  # 平台容器里固定挂在这个路径，一般不用改。
+  dir: /etc/picus/catalog.d
+
 terminal:
   # 会话连续这么久没有键盘输入就自动结束。
   idle_timeout: 10m
