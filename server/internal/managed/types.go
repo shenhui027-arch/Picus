@@ -67,7 +67,7 @@ type Target struct {
 
 // DeviceCap is a device's capability for a kind, as the console shows it.
 type DeviceCap struct {
-	State  string `json:"state"` // ok, degraded, unavailable; "missing" when the Edge does not report it (older than 1.0.5, or not declared)
+	State  string `json:"state"` // ok, degraded, unavailable; "missing" when the Edge does not report it
 	Reason string `json:"reason,omitempty"`
 	Detail string `json:"detail,omitempty"`
 }

@@ -304,7 +304,7 @@ func TestCoverageTellsQuietFromBlind(t *testing.T) {
 	if _, err := testPool.Exec(ctx, `UPDATE restart_observers SET first_observed_at = now() - interval '2 hours'`); err != nil {
 		t.Fatal(err)
 	}
-	// An older Edge omits the mode while still reporting its observers.
+	// An observer report may omit the mode.
 	observers = observedAll
 	if c := coverage(); c.State != CoverageObserved {
 		t.Fatalf("watched host: %+v", c)
@@ -320,10 +320,10 @@ func TestCoverageTellsQuietFromBlind(t *testing.T) {
 	if c, _ := e.m.Coverage(ctx, from, to, []ObjectRef{{Key: FormSystemd + "/" + strconv.FormatInt(e.deviceID, 10) + "/app.service"}}); c.State != CoverageUnobservable {
 		t.Fatalf("one service on that host: %+v", c)
 	}
-	// An Edge too old to know the method cannot observe anything.
+	// An unavailable restart method leaves coverage unobservable.
 	answerErr = devices.ErrEdgeOutdated
 	if c := coverage(); c.State != CoverageUnobservable {
-		t.Fatalf("old Edge: %+v", c)
+		t.Fatalf("outdated link coverage: %+v", c)
 	}
 }
 

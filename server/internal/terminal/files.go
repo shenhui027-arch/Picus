@@ -426,9 +426,6 @@ func (m *Module) begin(w http.ResponseWriter, r *http.Request, user auth.User, d
 		httpapi.Fail(m.log, w, r, err)
 		return nil, nil, false
 	}
-	if refusal == "" && !utf8.ValidString(p) && !scope.RawPaths {
-		refusal = edgeproto.FileReasonUnsupported
-	}
 	if refusal == "" && size >= 0 {
 		refusal = overLimits(r.Context(), m, win, scope, size)
 	}
@@ -629,8 +626,7 @@ func (m *Module) upload(w http.ResponseWriter, r *http.Request, user auth.User) 
 	var refused *devices.FileClosed
 	switch {
 	case errors.As(err, &refused) && refused.Reason != edgeproto.FileReasonUncertain:
-		// The Edge said how it failed; nothing was put in place. Older Edges report a lost
-		// final status as io_error, which remains a failure.
+		// The Edge confirmed the failure and reported its reason.
 		fail(refused.Reason)
 		return
 	case err != nil:
@@ -671,13 +667,10 @@ func (m *Module) files(w http.ResponseWriter, r *http.Request, user auth.User) {
 		writeTransferError(w, resultNotApproved)
 		return
 	}
-	scope, refusal, err := m.deviceScope(r.Context(), win, "")
+	_, refusal, err := m.deviceScope(r.Context(), win, "")
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
-	}
-	if refusal == "" && !utf8.ValidString(p) && !scope.RawPaths {
-		refusal = edgeproto.FileReasonUnsupported
 	}
 	if refusal != "" {
 		writeTransferError(w, refusal)

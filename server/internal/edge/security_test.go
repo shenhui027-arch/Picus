@@ -389,14 +389,10 @@ func TestSecurityScanFrame(t *testing.T) {
 	}
 }
 
-// An Edge names the security feature in its hello; the set assumed for an Edge that predates
-// negotiation stays as it was, so the server never sends such an Edge security.scan.
+// An Edge names the security feature in its hello.
 func TestSecurityFeatureNegotiation(t *testing.T) {
 	if !slices.Contains(helloFeatures(DefaultMethods()), edgeproto.FeatureSecurity) {
 		t.Fatal("hello does not name the security feature")
-	}
-	if slices.Contains(edgeproto.BaselineFeatures, edgeproto.FeatureSecurity) {
-		t.Fatal("the legacy feature set must not grow")
 	}
 	if edgeproto.FeatureOf[edgeproto.MethodSecurityScan] != edgeproto.FeatureSecurity {
 		t.Fatal("security.scan has no feature")

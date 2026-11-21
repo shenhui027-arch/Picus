@@ -493,7 +493,7 @@ func withoutWatcher(t *testing.T) {
 	t.Cleanup(func() { checkEvery = saved })
 }
 
-var fullScope = edgeproto.TerminalScope{Enabled: true, RawPaths: true, User: "ops", Shell: "/bin/bash", Upload: true, Download: true,
+var fullScope = edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash", Upload: true, Download: true,
 	MaxFileBytes: 1 << 20, MaxWindowBytes: 4 << 20}
 
 func newEnv(t *testing.T, opts Options) *env {
@@ -1639,7 +1639,7 @@ func TestRootWindow(t *testing.T) {
 	alice := e.login("alice", "operator")
 	bob := e.login("bob", "operator")
 
-	// The device does not allow root (an Edge before 1.0.5 never says it does).
+	// The device does not grant root sessions.
 	if got := e.expect(http.StatusConflict, "POST", "/api/v1/terminal/requests", `{"device_id":3,"reason":"x","root":true}`, alice); got["code"] != "terminal.root_unavailable" {
 		t.Fatalf("root on a host without it: %v", got)
 	}

@@ -4,7 +4,7 @@ import { useRestartObservers, type RestartObserver } from './api';
 
 /**
  * How one form reads: watched and how (systemd: the journal, or polling unit properties), or not watched and why.
- * An older Edge does not say how; then a watched form carries a detail only when it is watched in a reduced way.
+ * A form without a mode carries a detail only when it is watched in a reduced way.
  */
 export function observerLook(o: RestartObserver, t: ReturnType<typeof useTranslation>['t']): { label: string; tone: Tone; why: string } {
   const form = t(`form.${o.form}`);

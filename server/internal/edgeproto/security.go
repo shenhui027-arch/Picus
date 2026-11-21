@@ -13,7 +13,7 @@ import "time"
 const MethodSecurityScan = "security.scan"
 
 // Check ids are the IDs of the host scan rules (package hostrules). An id the Edge does not know is
-// answered with SecurityUnsupported, so a newer server may ask an older Edge for rules added later.
+// answered with SecurityUnsupported.
 
 // States of one check's answer.
 const (

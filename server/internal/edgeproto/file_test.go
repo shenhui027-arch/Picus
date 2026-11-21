@@ -8,10 +8,10 @@ import (
 
 func TestFileFlow(t *testing.T) {
 	for _, c := range []struct{ named, chunk, window int }{
-		{0, FileLegacyChunk, FileLegacyWindow},       // a peer from before chunks were named
+		{1, fileMinChunk, fileMinWindow},             // clamp a positive chunk below the minimum
 		{FileMaxChunk, FileMaxChunk, FileWindow},     // a peer of this version
 		{4 * FileMaxChunk, FileMaxChunk, FileWindow}, // a newer peer: never more than this side's
-		{64 << 10, 64 << 10, FileLegacyWindow},       // a smaller one keeps at least the old window
+		{64 << 10, 64 << 10, fileMinWindow},          // keep at least the minimum window
 		{128 << 10, 128 << 10, 8 * (128 << 10)},
 	} {
 		if chunk, window := FileFlow(c.named); chunk != c.chunk || window != c.window {

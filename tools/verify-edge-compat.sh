@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Usage: bash tools/verify-edge-compat.sh <previous-linux-amd64-edge> [<platform-image>]
+# Verify that the preceding official Edge release connects to a new platform release.
+# If there is no preceding release yet, supply the current Edge binary for a self-check.
+# Usage: bash tools/verify-edge-compat.sh <linux-amd64-edge> [<platform-image>]
 # Requires Docker Compose, curl, jq and GNU date. The supplied image is used as-is;
 # without it, build the platform from this checkout.
 set -euo pipefail
 umask 077
 
 if [[ $# -lt 1 || $# -gt 2 || ! -f ${1:-} ]]; then
-  echo "用法：bash tools/verify-edge-compat.sh <上一正式版本的 linux-amd64 Edge 二进制> [<新平台镜像>]" >&2
+  echo "用法：bash tools/verify-edge-compat.sh <linux-amd64 Edge 二进制> [<新平台镜像>]" >&2
+  echo "传入上一正式版的 Edge；尚无上一版时可传入当前版自测。" >&2
   exit 2
 fi
 for tool in docker curl jq; do
@@ -126,7 +129,12 @@ enroll() {
     jq --arg image "$image" --arg build_tag "$project-picus" --arg label "$run_label" --arg run "$project" '
       .services |= with_entries(select(.key == "picus" or .key == "postgres") |
         del(.value.container_name) | .value.labels[$label] = $run) |
-      .volumes |= with_entries(select(.key == "picus-data" or .key == "postgres-data" or .key == "prometheus-rules")) |
+      .services as $services |
+      .services[] |= (if has("depends_on") then
+        .depends_on |= with_entries(select(.key as $name | $services | has($name)))
+      else . end) |
+      [.services[].volumes[]? | select(.type == "volume") | .source] as $volumes |
+      .volumes |= with_entries(select(.key as $name | $volumes | index($name) != null)) |
       .services.picus.ports = [{target: 8080, host_ip: "127.0.0.1"}] |
       .services.picus |= (if $image == "" then .image = $build_tag else .image = $image | del(.build) end)
     ' > "$workdir/compose.json" || return 1
@@ -251,8 +259,8 @@ check() {
   fi
 }
 
-check '旧 Edge 注册成功' enroll
-check "设备在线且版本为旧版本（${old_version:-未知}）" wait_for_device 60 "$online"
+check '指定的 Edge 注册成功' enroll
+check "设备在线且版本与指定的 Edge 一致（${old_version:-未知}）" wait_for_device 60 "$online"
 check '协商协议为 1' wait_for_device 15 "$protocol"
 check '心跳推进 metrics.at' heartbeat
 check '只读巡检 RPC（inspect.run 时间检查）' read_only_rpc

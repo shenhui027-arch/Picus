@@ -27,7 +27,7 @@ func podContainer(id, name, scope, ip string) edgeproto.Container {
 		Networks: []edgeproto.ContainerNetwork{{IP: ip}}}
 }
 
-// scopedHosts is what Edges 1.0.4 report of three machines whose containers have network
+// scopedHosts contains observations of three machines whose containers have network
 // namespaces of their own: bridge networks that reuse addresses across machines, pods, and
 // processes that talk to their own machine.
 func scopedHosts() []HostLinks {
@@ -117,20 +117,19 @@ func TestFromConnectionsAmbiguousPodAddress(t *testing.T) {
 	}
 }
 
-// An Edge before 1.0.4 next to newer ones: its host connections still link, nothing of its
-// containers is guessed.
+// A host-only observation still links host connections and provides no evidence for container links.
 func TestFromConnectionsMixedEdges(t *testing.T) {
 	hosts := scopedHosts()
-	old := threeHosts()[2] // h103 as Edge 1.0.3 reports it
+	old := threeHosts()[2] // host-only observation of h103
 	old.Host = hosts[2].Host
 	hosts[2] = old
 	got := linkSet(FromConnections(hosts))
 	if _, ok := got["ruoyi -talks_to-> haproxy@h101:6380"]; !ok {
-		t.Errorf("the new Edges' links are gone: %v", edgeNames(got))
+		t.Errorf("links with scoped observations are gone: %v", edgeNames(got))
 	}
 	for name := range got {
 		if strings.Contains(name, "checkout") || strings.Contains(name, "mock") {
-			t.Errorf("a link from the old Edge's containers: %s", name)
+			t.Errorf("a container link without container observations: %s", name)
 		}
 	}
 }

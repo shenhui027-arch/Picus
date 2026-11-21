@@ -10,14 +10,10 @@ import (
 	"picus/internal/edgeproto"
 )
 
-// Edge 1.0.5 declares snmp.profile; an Edge that predates negotiation never gets it assumed, so
-// the platform keeps calling snmp.walk there.
+// The Edge declares SNMP probing and profile walks in separate feature groups.
 func TestSNMPProfileFeature(t *testing.T) {
 	if edgeproto.FeatureOf[edgeproto.MethodSNMPWalkProfile] != edgeproto.FeatureSNMPProfile {
 		t.Fatal("snmp.walk_profile is not in snmp.profile")
-	}
-	if slices.Contains(edgeproto.BaselineFeatures, edgeproto.FeatureSNMPProfile) {
-		t.Error("the legacy baseline must not grow")
 	}
 	got := helloFeatures(DefaultMethods())
 	if !slices.Contains(got, edgeproto.FeatureSNMPProfile) || !slices.Contains(got, edgeproto.FeatureSNMP) {

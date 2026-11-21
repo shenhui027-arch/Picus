@@ -16,8 +16,7 @@ type ToolHost struct {
 	ID         int64
 	Name       string
 	Online     bool
-	Features   []string                  // of the current tunnel; nil when offline
-	SkillTools *edgeproto.SkillToolScope // from facts; nil from an Edge too old to report it
+	SkillTools *edgeproto.SkillToolScope // from facts; nil when unreported
 }
 
 // FindToolHost finds a device by its name or its reported hostname, case-insensitively and exactly.
@@ -40,10 +39,7 @@ func (m *Module) FindToolHost(ctx context.Context, name string) (ToolHost, error
 	if host.ID == 0 {
 		return ToolHost{}, ErrNotFound
 	}
-	if link, ok := m.Link(host.ID); host.Online && ok {
-		host.Features = link.Features
-	} else {
-		host.Online = false
-	}
+	_, connected := m.Link(host.ID)
+	host.Online = host.Online && connected
 	return host, nil
 }

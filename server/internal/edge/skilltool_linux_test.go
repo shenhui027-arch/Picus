@@ -247,15 +247,12 @@ func TestFourLetterWord(t *testing.T) {
 	refusedWith(t, "a declaration that sends kill", err, "", "not_readonly")
 }
 
-// A new Edge says it has skill tools; one that predates them is assumed not to.
+// An Edge with the skill tool method declares the feature.
 func TestSkillToolFeature(t *testing.T) {
 	a := &Agent{}
 	a.defaults()
 	if !slices.Contains(helloFeatures(a.methods), edgeproto.FeatureSkillTool) {
 		t.Error("this Edge does not announce skill tools")
-	}
-	if slices.Contains(edgeproto.BaselineFeatures, edgeproto.FeatureSkillTool) {
-		t.Error("an Edge without negotiation is assumed to have skill tools")
 	}
 	if edgeproto.FeatureOf[edgeproto.MethodSkillToolRun] != edgeproto.FeatureSkillTool {
 		t.Error("skilltool.run belongs to no feature")

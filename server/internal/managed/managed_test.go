@@ -54,7 +54,6 @@ func testDB(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-// fakeDevices is one Edge that declared the Alertmanager file and one that predates managed paths.
 type fakeDevices struct {
 	list   []devices.Device
 	writes []edgeproto.ManagedWriteParams
@@ -64,9 +63,6 @@ type fakeDevices struct {
 }
 
 func (f *fakeDevices) Devices(context.Context) ([]devices.Device, error) { return f.list, nil }
-func (f *fakeDevices) Link(int64) (devices.Link, bool) {
-	return devices.Link{Status: edgeproto.LinkOK, Features: []string{edgeproto.FeatureManaged}}, true
-}
 func (f *fakeDevices) Call(_ context.Context, _ int64, method string, params any) (json.RawMessage, error) {
 	if method != edgeproto.MethodManagedWrite {
 		return nil, errors.New("unexpected method " + method)
@@ -87,18 +83,18 @@ func (f *fakeDevices) Call(_ context.Context, _ int64, method string, params any
 func TestDeliveryApprovalAndExecution(t *testing.T) {
 	pool := testDB(t)
 	ctx := context.Background()
-	var newEdge, oldEdge int64
-	for name, id := range map[string]*int64{"am-01": &newEdge, "am-old": &oldEdge} {
+	var managedEdge, withoutCapability int64
+	for name, id := range map[string]*int64{"am-01": &managedEdge, "am-unreported": &withoutCapability} {
 		if err := pool.QueryRow(ctx, `INSERT INTO devices (name, facts) VALUES ($1, '{}') RETURNING id`, name).Scan(id); err != nil {
 			t.Fatal(err)
 		}
 	}
 	devs := &fakeDevices{answer: edgeproto.ManagedWriteResult{OK: true, SHA256: "x", PreviousSHA256: "prev"}, list: []devices.Device{
-		{ID: newEdge, Name: "am-01", Status: "online", Facts: edgeproto.HostFacts{
+		{ID: managedEdge, Name: "am-01", Status: "online", Facts: edgeproto.HostFacts{
 			Managed:      []edgeproto.ManagedPath{{Target: edgeproto.ManagedAlertmanager, Path: "/etc/alertmanager/alertmanager.yml"}},
 			Capabilities: []edgeproto.Capability{{Name: edgeproto.CapManagedAlertmanager, Granted: true, State: edgeproto.StateOK}},
 		}},
-		{ID: oldEdge, Name: "am-old", Status: "online"},
+		{ID: withoutCapability, Name: "am-unreported", Status: "online"},
 	}}
 	content := "route: {receiver: picus}\n# credentials: s3cret-token\n"
 	var sourceContent atomic.Value
@@ -118,14 +114,14 @@ func TestDeliveryApprovalAndExecution(t *testing.T) {
 	bob := auth.User{ID: 2, Username: "bob", Role: "admin"}
 
 	var refusal *Error
-	if _, err := m.createTarget(ctx, KindAlertmanager, oldEdge, false, alice); !errors.As(err, &refusal) || refusal.Code != "managed.capability_missing" {
-		t.Fatalf("old Edge accepted as target: %v", err)
+	if _, err := m.createTarget(ctx, KindAlertmanager, withoutCapability, false, alice); !errors.As(err, &refusal) || refusal.Code != "managed.capability_missing" {
+		t.Fatalf("device without the capability accepted as target: %v", err)
 	}
-	if _, err := m.createTarget(ctx, KindAlertmanager, newEdge, true, alice); !errors.As(err, &refusal) ||
+	if _, err := m.createTarget(ctx, KindAlertmanager, managedEdge, true, alice); !errors.As(err, &refusal) ||
 		refusal.Status != http.StatusForbidden || refusal.Code != "managed.auto_approve_forbidden" {
 		t.Fatalf("created auto-approved target while self-approval disabled: %v", err)
 	}
-	target, err := m.createTarget(ctx, KindAlertmanager, newEdge, false, alice)
+	target, err := m.createTarget(ctx, KindAlertmanager, managedEdge, false, alice)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,7 @@
 // It enrolls once with a one-time token, then keeps a WebSocket tunnel open to the server: it
 // reports host facts and a heartbeat with basic usage figures, and answers the requests the server
 // sends down the tunnel: "ping", the read-only topology methods ("topology.observe",
-// "snmp.probe", "snmp.walk"), the read-only inspection ("inspect.run") and read-only Kubernetes
+// "snmp.probe", "snmp.walk_profile"), the read-only inspection ("inspect.run") and read-only Kubernetes
 // requests ("kube.get", forwarded only to the --kube-api address). It also records every restart
 // of this machine's services, containers and bare processes, which the server pulls with
 // "restarts.list" (restarts.go). The wire format lives in package edgeproto.
@@ -482,11 +482,11 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 }
 
 // helloFeatures are the features whose every method is in methods; the terminal and file streams
-// are built into every Edge. security.params has no method: it refines security.scan.
+// are built into every Edge.
 func helloFeatures(methods map[string]Method) []string {
 	var features []string
 	for _, feature := range edgeproto.Features {
-		implemented := feature != edgeproto.FeatureSecurityParams || methods[edgeproto.MethodSecurityScan] != nil
+		implemented := true
 		for method, group := range edgeproto.FeatureOf {
 			stream := method == edgeproto.TypeTermOpen || method == edgeproto.TypeFileOpen
 			if group == feature && !stream && methods[method] == nil {

@@ -36,10 +36,9 @@
 //
 // Request / response is how later milestones run read-only checks and approved commands on a host.
 // An Edge answers a method it does not know with an error response carrying CodeUnimplemented,
-// so the server can tell an old Edge from a failed call; the server checks the negotiated
-// features before it sends anything (protocol.go). The methods are "ping", the topology ones in topology.go, and
-// kube.get (kube.go), a read-only Kubernetes request. Terminal sessions are streams of their own
-// frame types, not requests: see terminal.go.
+// which distinguishes an unsupported method from a failed call. The server checks the negotiated
+// features before sending business requests (protocol.go). Terminal sessions use their own
+// stream frames (terminal.go).
 //
 // A device whose last frame is older than OfflineAfter is shown as offline; the server also closes
 // a tunnel that has been silent that long.
@@ -96,8 +95,8 @@ type EnrollResponse struct {
 
 type Hello struct {
 	EdgeVersion string `json:"edge_version"`
-	// Protocol is the range of protocol versions the Edge speaks (protocol.go); nil from an Edge
-	// that predates negotiation, which speaks version 1.
+	// Protocol is the range of protocol versions the Edge speaks (protocol.go). When omitted,
+	// no protocol version can be negotiated.
 	Protocol *ProtocolRange `json:"protocol,omitempty"`
 	// Features are the features this Edge build implements (protocol.go).
 	Features []string `json:"features,omitempty"`
@@ -123,18 +122,18 @@ type HostFacts struct {
 	// empty when it has none.
 	KubeAPI string `json:"kube_api,omitempty"`
 	// Terminal says whether the owner opened this machine to approved terminal sessions and as
-	// which user (terminal.go); nil from an Edge too old to have terminals.
+	// which user (terminal.go); nil when unreported.
 	Terminal *TerminalScope `json:"terminal,omitempty"`
 	// Containers says whether the owner turned container collection on (--collect-containers) and
-	// what answers on the socket; nil from an Edge too old to report it.
+	// what answers on the socket; nil when unreported.
 	Containers *ContainerScope `json:"containers,omitempty"`
 	// SkillTools is the owner's grant for skill tools and the available connections, without secrets.
-	// It is nil from an Edge too old to report it.
+	// It is nil when unreported.
 	SkillTools *SkillToolScope `json:"skill_tools,omitempty"`
 	// Managed are the files the owner declared for the platform to write (managed.go); empty when
-	// none or from an Edge before 1.0.5.
+	// none are declared.
 	Managed []ManagedPath `json:"managed,omitempty"`
-	// Capabilities and Host are empty or nil from an older Edge that does not report them.
+	// Capabilities and Host may be empty or nil when unreported.
 	Capabilities []Capability `json:"capabilities,omitempty"`
 	Host         *HostSummary `json:"host,omitempty"`
 }

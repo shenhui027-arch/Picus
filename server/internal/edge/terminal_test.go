@@ -411,7 +411,7 @@ func TestTerminalRefusesBadOpens(t *testing.T) {
 		tt.expectClose("", edgeproto.TermReasonBadRequest)
 		tt.send(edgeproto.TypeTermOpen, "t4", openIn("", 80, 24, 60))
 		tt.expectClose("t4", edgeproto.TermReasonBadRequest)
-		// User and Shell are required: there is no server too old to send them.
+		// User and Shell are required in an open request.
 		noUser, noShell := open(80, 24, 60), open(80, 24, 60)
 		noUser.User, noShell.Shell = "", ""
 		tt.send(edgeproto.TypeTermOpen, "t5", noUser)

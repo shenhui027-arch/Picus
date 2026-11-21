@@ -81,7 +81,6 @@ type session struct {
 
 	mu      sync.Mutex
 	link    Link
-	legacy  bool
 	pending map[string]chan edgeproto.Response
 	streams map[string]*termStream // open terminals, by stream id
 	files   map[string]*fileStream // open file operations, by stream id
@@ -314,12 +313,11 @@ func (h *hub) handle(tunnelCtx context.Context, sess *session, data []byte) erro
 			return fmt.Errorf("%w: decode hello: %w", errBadFrame, err)
 		}
 		hello := incoming.Hello
-		legacy := incoming.Protocol == nil
-		if legacy {
-			hello.Protocol = &edgeproto.ProtocolRange{Min: 1, Max: 1}
-			hello.Features = edgeproto.BaselineFeatures
+		// An omitted range has no version in common with the server.
+		var protocol edgeproto.ProtocolRange
+		if incoming.Protocol == nil {
+			hello.Features = nil
 		} else {
-			var protocol edgeproto.ProtocolRange
 			if err := json.Unmarshal(incoming.Protocol, &protocol); err != nil {
 				return fmt.Errorf("%w: decode protocol: %w", errBadFrame, err)
 			}
@@ -340,7 +338,7 @@ func (h *hub) handle(tunnelCtx context.Context, sess *session, data []byte) erro
 			hello.Features = features
 		}
 		server := edgeproto.ProtocolRange{Min: edgeproto.ProtocolMin, Max: edgeproto.ProtocolMax}
-		version, status := edgeproto.Negotiate(*hello.Protocol, server)
+		version, status := edgeproto.Negotiate(protocol, server)
 		saveErr := h.store.saveHello(ctx, sess.deviceID, hello)
 		if errors.Is(saveErr, ErrNotFound) {
 			return saveErr
@@ -357,7 +355,6 @@ func (h *hub) handle(tunnelCtx context.Context, sess *session, data []byte) erro
 		}
 		sess.mu.Lock()
 		if !sess.ended {
-			sess.legacy = legacy
 			sess.link = Link{Protocol: version, Status: status, Features: hello.Features}
 			close(sess.ready)
 		}
@@ -455,7 +452,6 @@ func (h *hub) call(ctx context.Context, deviceID int64, method string, params an
 		return nil, ErrNotConnected
 	}
 	sess.pending[id] = answer
-	legacy := sess.legacy
 	sess.mu.Unlock()
 	defer func() {
 		sess.mu.Lock()
@@ -470,14 +466,6 @@ func (h *hub) call(ctx context.Context, deviceID int64, method string, params an
 	case response, ok := <-answer:
 		if !ok {
 			return nil, ErrDisconnected
-		}
-		if legacy {
-			switch response.Error {
-			case "unsupported method: " + method:
-				response.Code = edgeproto.CodeUnimplemented
-			case "busy":
-				response.Code = edgeproto.CodeBusy
-			}
 		}
 		if response.Code == edgeproto.CodeUnimplemented {
 			if response.Error == "" {

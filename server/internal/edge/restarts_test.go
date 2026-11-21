@@ -318,10 +318,8 @@ func TestJournalManualStartAfterGiveUpOn219(t *testing.T) {
 	}
 }
 
-// A container the platform still has a restart incident for is checked against the current runtime
-// when its owner was never recorded (seen before ownership was tracked), but not once another runtime
-// was seen here: it may still run there.
-func TestUnownedContainerIsCheckedForRemoval(t *testing.T) {
+// Removal checks query only IDs owned by the connected runtime.
+func TestContainerRemovalChecksUseRecordedOwner(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("container collection is Linux only")
 	}
@@ -330,7 +328,7 @@ func TestUnownedContainerIsCheckedForRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listed, unowned, other := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	listed, unowned, other, missing := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `[{"Id":%q}]`, listed)
 	})}
@@ -339,22 +337,16 @@ func TestUnownedContainerIsCheckedForRemoval(t *testing.T) {
 
 	l := newRestartLog()
 	l.containerSocket = socket
-	l.containerOwners = map[string]string{listed: socket}
-	check := func() []edgeproto.RestartRemoved {
-		t.Helper()
-		raw, _ := json.Marshal(edgeproto.RestartsListParams{Check: []string{"container/7/" + listed, "container/7/" + unowned, "container/7/" + other}})
-		got, err := l.method(context.Background(), raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return got.(edgeproto.RestartsList).Removed
+	l.containerOwners = map[string]string{listed: socket, missing: socket, other: "/run/other.sock"}
+	raw, _ := json.Marshal(edgeproto.RestartsListParams{
+		Check: []string{"container/7/" + listed, "container/7/" + unowned, "container/7/" + other, "container/7/" + missing},
+	})
+	got, err := l.method(context.Background(), raw)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if removed := check(); len(removed) != 2 || removed[0].Object != unowned || removed[1].Object != other {
-		t.Fatalf("one runtime: %+v", removed)
-	}
-	l.containerOwners[other] = "/run/other.sock"
-	if removed := check(); len(removed) != 0 {
-		t.Fatalf("two runtimes: %+v", removed)
+	if removed := got.(edgeproto.RestartsList).Removed; len(removed) != 1 || removed[0].Object != missing {
+		t.Fatalf("removed = %+v, want only the missing container owned by the connected runtime", removed)
 	}
 }
 

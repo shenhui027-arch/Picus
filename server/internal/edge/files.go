@@ -256,7 +256,7 @@ func (m *fileStreams) open(env edgeproto.Envelope) {
 	}
 	var req edgeproto.FileOpen
 	if env.ID == "" || json.Unmarshal(env.Payload, &req) != nil || req.Window == "" || req.RemainingSeconds <= 0 ||
-		req.User == "" || req.Shell == "" || req.Size < 0 {
+		req.User == "" || req.Shell == "" || req.Size < 0 || req.Chunk <= 0 {
 		m.refuse(env.ID, edgeproto.FileReasonBadRequest)
 		return
 	}
@@ -315,7 +315,6 @@ func (m *fileStreams) open(env edgeproto.Envelope) {
 	}
 	s := &fileStream{
 		m: m, id: env.ID, op: req.Op, path: p, size: req.Size, overwrite: req.Overwrite, win: w,
-		inWindow:  edgeproto.FileLegacyWindow,
 		input:     make(chan fileChunk, edgeproto.TermInputQueue),
 		failc:     make(chan string, 1),
 		acked:     make(chan struct{}, 1),
@@ -323,11 +322,6 @@ func (m *fileStreams) open(env edgeproto.Envelope) {
 		committed: make(chan struct{}),
 	}
 	s.chunk, s.window = edgeproto.FileFlow(req.Chunk)
-	if req.Chunk > 0 {
-		// A server that names its chunk paces its upload by the one the Edge names.
-		_, in := edgeproto.FileFlow(edgeproto.FileMaxChunk)
-		s.inWindow = int64(in)
-	}
 	if req.Op == edgeproto.FileOpUpload {
 		if !m.wins.reserve(w, req.Size, m.cfg.MaxWindowBytes) {
 			m.wins.release(w, slotFile)
@@ -363,10 +357,8 @@ type fileStream struct {
 	size      int64  // upload: as declared
 	overwrite bool
 	win       *window
-	// chunk and window pace what the Edge sends (FileFlow of the server's Chunk); inWindow is the
-	// window the server keeps toward the Edge, which paces the Edge's upload acks.
+	// chunk and window pace what the Edge sends (FileFlow of the server's Chunk).
 	chunk, window int
-	inWindow      int64
 	reserved      int64 // counted against the window's quota at the start
 
 	input   chan fileChunk
@@ -826,7 +818,7 @@ func (s *fileStream) feed(stdin io.WriteCloser, sum io.Writer) {
 				_ = stdin.Close()
 				return
 			}
-			if pending >= s.inWindow/4 || len(s.input) == 0 {
+			if pending >= edgeproto.FileWindow/4 || len(s.input) == 0 {
 				sendAck()
 			}
 		case <-s.stopped:

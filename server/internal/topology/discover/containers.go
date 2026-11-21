@@ -12,7 +12,7 @@ const (
 	ContainersCollected  = "collected"   // the runtime was read; the container nodes are the full list
 	ContainersNotEnabled = "not_enabled" // the machine's owner did not turn collection on
 	ContainersFailed     = "failed"      // collection is on but the runtime could not be read
-	ContainersUnknown    = "unknown"     // the Edge did not say (too old to know about containers)
+	ContainersUnknown    = "unknown"     // the Edge has not reported container collection
 )
 
 // containerIDPrefix is how long the short id is that Docker uses as a container's default host name.
@@ -106,7 +106,7 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 }
 
 // identityRunsOn ties services to where they run by what the processes say of themselves, which
-// needs no trace to carry a host name (Edge 1.0.4):
+// needs no trace to carry a host name:
 //
 //   - a container whose processes name an OpenTelemetry identity (Container.Service): its service
 //     svc:<ServiceKey(namespace, environment, name)> runs_on the container (via "otel") and the

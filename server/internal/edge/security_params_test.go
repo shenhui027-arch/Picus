@@ -183,9 +183,3 @@ func TestSecParamsLoadExceedsCores(t *testing.T) {
 		})
 	}
 }
-
-func TestSecParamsHelloFeature(t *testing.T) {
-	if !slices.Contains(helloFeatures(DefaultMethods()), edgeproto.FeatureSecurityParams) {
-		t.Fatal("hello does not name the security.params feature")
-	}
-}

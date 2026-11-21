@@ -23,7 +23,7 @@
     "missing": "不支持"
   },
   "reason": {
-    "missing": "Edge 版本低于 1.0.5，不支持受管路径",
+    "missing": "Edge 还没有上报受管路径能力",
     "not_granted": "安装 Edge 时没有声明这个路径",
     "missing_dependency": "目录或文件不存在",
     "permission_denied": "Edge 没有写入权限",

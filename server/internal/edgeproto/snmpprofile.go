@@ -1,6 +1,6 @@
 package edgeproto
 
-// # SNMP vendor profiles (Edge 1.0.5)
+// # SNMP vendor profiles
 //
 //	snmp.walk_profile  SNMPWalkProfileParams -> SNMPDevice   the tables of one device, read as its profile says
 //
@@ -9,10 +9,6 @@ package edgeproto
 // snmp.walk_profile request; the Edge reads the system group, picks the profile with
 // snmpprofile.Matcher (the platform classifies with the same code) and walks the tables of that
 // profile only. SNMPDevice.Profile names the one it used.
-//
-// Edges before 1.0.5 do not declare FeatureSNMPProfile and answer snmp.walk only, which reads the
-// tables of the built-in generic profile (CDP included) and leaves Profile empty, as it always did.
-// The platform then picks the profile itself from sysObjectID and sysDescr.
 const MethodSNMPWalkProfile = "snmp.walk_profile"
 
 // Caps on what a profile list may hold. The Edge refuses a request over any of them.
@@ -74,7 +70,7 @@ type SNMPTableColumns struct {
 	Enums   []string
 }
 
-// SNMPWalkProfileParams is SNMPWalkParams with the profiles to choose from.
+// SNMPWalkProfileParams names the device, credentials and profiles for a profile walk.
 type SNMPWalkProfileParams struct {
 	Address       string         `json:"address"`
 	Credential    SNMPCredential `json:"credential"`

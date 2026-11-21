@@ -58,7 +58,7 @@ import "time"
 // A terminal dies with its tunnel: when the tunnel drops, the Edge kills the shell and everything
 // in its session. There is no reattaching to a running shell.
 //
-// An Edge too old to know these frames ignores them, so the server gives up after TermOpenTimeout.
+// The server gives up after TermOpenTimeout if the Edge does not answer the open.
 const (
 	TypeTermOpen   = "term.open"
 	TypeTermOpened = "term.opened"
@@ -115,9 +115,8 @@ type TerminalScope struct {
 	// an empty string means it is available.
 	Unavailable string `json:"unavailable,omitempty"`
 	// Privileged: the user is in a group that amounts to root on the host (docker, lxd, disk,
-	// gid 0 ...); the owner had to say --terminal-allow-root for the Edge to start this way. Since
-	// Edge 1.0.5 the user itself is never root (root is a per-window grant, Root below); an older
-	// Edge also reports Privileged for a --terminal-user root.
+	// gid 0 ...); the owner must set --terminal-allow-root for the Edge to start this way.
+	// Root shells require a per-window grant (see Root below).
 	Privileged bool `json:"privileged,omitempty"`
 	// Upload and Download are separate switches of the owner (--terminal-allow-upload,
 	// --terminal-allow-download), both off by default: a terminal does not imply file transfer.
@@ -126,10 +125,8 @@ type TerminalScope struct {
 	Download       bool  `json:"download,omitempty"`
 	MaxFileBytes   int64 `json:"max_file_bytes,omitempty"`   // one file
 	MaxWindowBytes int64 `json:"max_window_bytes,omitempty"` // all transfers of one window, both directions
-	// Edge 认识 PathRaw，非 UTF-8 的路径可以用。
-	RawPaths bool `json:"raw_paths,omitempty"`
 	// Root: an approver may grant root sessions here (see "Root sessions"). The owner said
-	// --terminal-allow-root and the root shell helper answers. An Edge before 1.0.5 never sets it.
+	// --terminal-allow-root and the root shell helper answers.
 	Root bool `json:"root,omitempty"`
 	// RootUnavailable: the owner allowed root, but the Edge cannot open root shells now (the helper
 	// is not installed or not reachable); for people. Empty when Root is set or root is not allowed.

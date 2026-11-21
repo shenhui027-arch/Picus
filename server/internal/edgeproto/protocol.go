@@ -14,9 +14,6 @@ package edgeproto
 // security or semantics cannot coexist with older peers, and only after an Edge that speaks
 // the new version has been released, so every device has an upgrade path.
 //
-// An Edge that sends a hello without Protocol predates negotiation. The server treats it as
-// {1, 1} with the fixed BaselineFeatures set, even as negotiating Edges gain new features.
-//
 // A request whose method the Edge does not implement is answered with Code CodeUnimplemented.
 // The Edge answers unknown frame types with an ID with an Error frame. An Error frame ends a
 // stream when Ref is its opening frame type and the ID matches. The Edge ignores Error frames.
@@ -45,24 +42,21 @@ const (
 	FeatureFile      = "file"
 	FeatureSecurity  = "security" // host threat monitoring (security.go)
 	FeatureSkillTool = "skilltool"
-	// FeatureSNMPProfile is snmp.walk_profile (Edge 1.0.5): walking a device as its vendor profile says.
+	// FeatureSNMPProfile is the profile-aware snmp.walk_profile method.
 	FeatureSNMPProfile = "snmp.profile"
 )
 
-// BaselineFeatures is the fixed assumed feature set for a legacy hello without Protocol.
-// Leave this list unchanged when introducing new features.
-var BaselineFeatures = []string{FeatureTopology, FeatureSNMP, FeatureKube, FeatureAction, FeatureInspect, FeatureRestarts, FeatureTerminal, FeatureFile}
-
-// Features is every feature of this build: the baseline and the ones added since. A negotiating
-// Edge names the ones it implements in its hello.
-var Features = append(append([]string{}, BaselineFeatures...), FeatureSecurity, FeatureSkillTool, FeatureSecurityParams, FeatureSNMPProfile, FeatureManaged)
+// Features lists every feature of this build. An Edge names the ones it implements in its hello.
+var Features = []string{
+	FeatureTopology, FeatureSNMP, FeatureKube, FeatureAction, FeatureInspect, FeatureRestarts,
+	FeatureTerminal, FeatureFile, FeatureSecurity, FeatureSkillTool, FeatureSNMPProfile, FeatureManaged,
+}
 
 // FeatureOf maps each request method and each stream-opening frame type to its feature. "ping"
 // belongs to none: every Edge answers it. A method or stream type missing here cannot be sent.
 var FeatureOf = map[string]string{
 	MethodTopologyObserve: FeatureTopology,
 	MethodSNMPProbe:       FeatureSNMP,
-	MethodSNMPWalk:        FeatureSNMP,
 	MethodSNMPWalkProfile: FeatureSNMPProfile,
 	MethodKubeGet:         FeatureKube,
 	MethodActionRun:       FeatureAction,
@@ -116,7 +110,7 @@ type Error struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// Negotiate picks the highest version both ranges hold, or says which side is too old.
+// Negotiate picks the highest common version, or reports which range is below the other.
 func Negotiate(edge, server ProtocolRange) (version int, status string) {
 	switch {
 	case edge.Max < server.Min:

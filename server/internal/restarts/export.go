@@ -106,8 +106,9 @@ func (m *Module) List(ctx context.Context, q Query) ([]Record, int, error) {
 // (not_observed_yet), a gap overlaps the window ("gap:<reason>", with its From and To), or the
 // host's cursor was last pulled more than two pull intervals before to (not_pulled). A window
 // starting before the retention boundary also has a retention gap per needed form. Through is the
-// oldest catch-up time of the needed hosts with cursors: the Edge's Through (pulled_at for older
-// Edges), or pulled_at for a cluster. HostName comes from the devices list and the records' host
+// oldest catch-up time of the needed hosts with cursors. It uses the Edge's Through when reported
+// and pulled_at otherwise, including for clusters and an initial pull that has not caught up.
+// HostName comes from the devices list and the records' host
 // attribute. State: unknown when nothing matters, observed when nothing is missing, unobservable
 // when every one that matters is missing, partial otherwise.
 func (m *Module) Coverage(ctx context.Context, from, to time.Time, objects []ObjectRef) (Coverage, error) {

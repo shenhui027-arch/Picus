@@ -23,7 +23,7 @@ export function askOf(request: Pick<ActionRequest, 'params'>) {
   };
 }
 
-/** Why root cannot be granted on this device now, '' when it can: the owner did not allow it, or the Edge cannot open root shells (too old, helper gone). */
+/** Why root cannot be granted on this device now, '' when it can: the owner did not allow it, or the Edge cannot open root shells (helper gone). */
 export function useRootBlock(): (device: Device | undefined) => string {
   const { t } = useTranslation('terminal', { keyPrefix: 'card' });
   return device => {

@@ -28,7 +28,6 @@ import (
 // Devices is what this module needs of the devices module.
 type Devices interface {
 	Devices(ctx context.Context) ([]devices.Device, error)
-	Link(deviceID int64) (devices.Link, bool)
 	Call(ctx context.Context, deviceID int64, method string, params any) (json.RawMessage, error)
 }
 
@@ -70,10 +69,6 @@ func (m *Module) deviceCap(d devices.Device, kind string) (capability DeviceCap,
 		}
 		capability = DeviceCap{State: c.State, Reason: c.Reason, Detail: c.Detail}
 		supported = c.Granted && c.State != "missing"
-		if supported && d.Status == "online" {
-			link, ok := m.devs.Link(d.ID)
-			supported = ok && slices.Contains(link.Features, edgeproto.FeatureManaged)
-		}
 		return capability, path, supported
 	}
 	return DeviceCap{State: "missing"}, path, false
@@ -350,7 +345,7 @@ func (m *Module) createTarget(ctx context.Context, kind string, deviceID int64, 
 	device := knownDevices[i]
 	capability, path, supported := m.deviceCap(device, kind)
 	if !supported {
-		message := "这台机器的 Edge 不支持受管路径写入（需要 1.0.5 或更新），请升级或改用下载"
+		message := "这台机器的 Edge 还未上报受管路径能力，可改用下载"
 		if capability.State != "missing" && slices.ContainsFunc(device.Facts.Capabilities, func(c edgeproto.Capability) bool {
 			return c.Name == kinds[kind] && !c.Granted
 		}) {

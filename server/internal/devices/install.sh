@@ -1293,7 +1293,7 @@ rollback_upgrade() {
     wait_for_connection "$old_version"; then
     echo "已回滚到 $old_version，已重连。" >&2
   elif timeout 5 systemctl is-active --quiet picus-edge.service; then
-    echo "已回滚到 $old_version，二进制已恢复，重连未确认（旧版不报告连接状态），请在设备页确认" >&2
+    echo "已回滚到 $old_version，二进制已恢复，重连未确认，请在设备页确认" >&2
   else
     echo "已回滚到 $old_version，二进制已恢复，未能确认 picus-edge.service 正在运行，请检查 journalctl -u picus-edge。" >&2
   fi

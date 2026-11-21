@@ -95,7 +95,11 @@ func TestEdgeHistory(t *testing.T) {
 	}
 
 	conn := connect()
-	send(conn, edgeproto.TypeHello, edgeproto.Hello{EdgeVersion: "1.0"})
+	send(conn, edgeproto.TypeHello, edgeproto.Hello{
+		EdgeVersion: "1.0",
+		Protocol:    &edgeproto.ProtocolRange{Min: edgeproto.ProtocolMin, Max: edgeproto.ProtocolMax},
+		Features:    edgeproto.Features,
+	})
 	send(conn, edgeproto.TypeFacts, facts(false, false, "containerd"))
 	send(conn, edgeproto.TypeFacts, facts(false, false, ""))
 	send(conn, edgeproto.TypeFacts, facts(false, true, ""))
@@ -104,7 +108,11 @@ func TestEdgeHistory(t *testing.T) {
 
 	conn.Close(websocket.StatusNormalClosure, "")
 	conn = connect()
-	send(conn, edgeproto.TypeHello, edgeproto.Hello{EdgeVersion: "1.0"})
+	send(conn, edgeproto.TypeHello, edgeproto.Hello{
+		EdgeVersion: "1.0",
+		Protocol:    &edgeproto.ProtocolRange{Min: edgeproto.ProtocolMin, Max: edgeproto.ProtocolMax},
+		Features:    edgeproto.Features,
+	})
 	time.Sleep(3 * h.offlineGrace)
 	history("online", "scopeactions,terminal")
 

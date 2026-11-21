@@ -448,19 +448,9 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 	if owners == nil {
 		owners = map[string]string{}
 	}
-	migrated := false
 	for id := range known {
-		owner := owners[id]
-		if owner == "" {
-			owners[id] = socket
-			migrated = true
-		} else if owner != socket {
+		if owners[id] != socket {
 			delete(known, id)
-		}
-	}
-	if migrated {
-		if err := store.update(func(st *restartState) { st.ContainerOwners = maps.Clone(owners) }); err != nil {
-			log.Warn("保存容器所属运行时失败", "error", err)
 		}
 	}
 	l.mu.Lock()
