@@ -58,7 +58,8 @@ step server/test-db start_test_db
 step server/fmt go_in_docker 'test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }'
 step server/vet go_in_docker 'go vet ./...'
 # One package at a time: they share the test database.
-step server/test go_in_docker 'go test -p 1 ./...'
+# acl: the Edge uninstall tests restore real ACLs with setfacl and getfacl.
+step server/test go_in_docker 'apk add --no-cache acl >/dev/null && go test -p 1 ./...'
 step web/install bash -c 'cd web && pnpm install --frozen-lockfile --reporter=silent'
 step web/test bash -c 'cd web && pnpm test'
 step web/build bash -c 'cd web && pnpm build'
