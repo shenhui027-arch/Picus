@@ -22,6 +22,8 @@ services:
       - picus-data:/data
       # Custom alert rules: written into the shared volume, then Prometheus is asked to reload.
       - prometheus-rules:/rules
+      # alertmanager.yml, generated from the notification policies; then Alertmanager is asked to reload.
+      - alertmanager-config:/alertmanager-config
     depends_on:
       postgres:
         condition: service_healthy
@@ -61,6 +63,25 @@ services:
       - prometheus-rules:/etc/prometheus/rules-custom:ro
       - prometheus-data:/prometheus
 
+  # Seeds the alertmanager-config volume with the bundled alertmanager.yml on the first start and hands the
+  # volume, and only it, to the platform's user: picus writes the file generated from its notification
+  # policies there. A file already in the volume is kept.
+  alertmanager-config:
+    container_name: alertmanager-config
+    image: ${IMAGE_REGISTRY:-}alpine:3.21
+    user: root
+    network_mode: none
+    command:
+      - sh
+      - -ec
+      - |
+        [ -s /dst/alertmanager.yml ] || cp /src/alertmanager.yml /dst/alertmanager.yml
+        chown 10001:10001 /dst /dst/alertmanager.yml
+        chmod 755 /dst && chmod 644 /dst/alertmanager.yml
+    volumes:
+      - ./config/alertmanager.yml:/src/alertmanager.yml:ro,z
+      - alertmanager-config:/dst
+
   alertmanager:
     container_name: alertmanager
     image: ${IMAGE_REGISTRY:-}prom/alertmanager:v0.28.0
@@ -78,8 +99,12 @@ services:
     environment:
       ALERT_WEBHOOK_TOKEN: ${ALERT_WEBHOOK_TOKEN:-}
     volumes:
-      - ./config/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      # The directory, not the file: picus replaces alertmanager.yml by renaming a new file over it.
+      - alertmanager-config:/etc/alertmanager:ro
       - alertmanager-data:/alertmanager
+    depends_on:
+      alertmanager-config:
+        condition: service_completed_successfully
 
   loki:
     container_name: loki
@@ -194,6 +219,7 @@ volumes:
   postgres-data:
   prometheus-data:
   prometheus-rules:
+  alertmanager-config:
   alertmanager-data:
   loki-data:
   tempo-data:

@@ -36,7 +36,7 @@ for v in $(env | awk -F= '/^COMPOSE_[A-Za-z0-9_]*=/ { print $1 }') IMAGE_REGISTR
 done
 
 PKG=$(cd "$(dirname "$0")" && pwd -P)
-VOLUMES="picus postgres prometheus prometheus-rules alertmanager loki tempo grafana"
+VOLUMES="picus postgres prometheus prometheus-rules alertmanager-config alertmanager loki tempo grafana"
 
 say() { printf '%s\n' "$*"; }
 warn() { printf '警告：%s\n' "$*" >&2; }
@@ -268,8 +268,8 @@ pg() { dc exec -T postgres sh -c "$1"; }
 
 wait_healthy() {
   deadline=$(($(date +%s) + WAIT_TIMEOUT))
-  # tempo-init and picus-config exit once they have done their one job, so they are never "running".
-  expected=$(dc config --services | grep -vx -e tempo-init -e picus-config || true)
+  # tempo-init, picus-config and alertmanager-config exit once they have done their one job, so they are never "running".
+  expected=$(dc config --services | grep -vx -e tempo-init -e picus-config -e alertmanager-config || true)
   say "等待服务就绪（最长 $WAIT_TIMEOUT 秒）……"
   while :; do
     running=$(dc ps --status running --services 2> /dev/null || true)
@@ -296,11 +296,29 @@ wait_healthy() {
 # Every start runs picus-config first, which copies application.yaml into the platform's private volume.
 up() {
   set -- --pull never --no-build --remove-orphans
-  if [ -n "$(env_get DATA_ROOT)" ]; then
+  data_root=$(env_get DATA_ROOT)
+  if [ -n "$data_root" ]; then
+    for v in $VOLUMES; do mkdir -p "$data_root/$v"; done
+  fi
+  if [ -n "$data_root" ] || [ -n "$AM_SEED" ]; then
     dc up --no-start "$@"
-    share_data_labels
+    [ -z "$data_root" ] || share_data_labels
+    [ -z "$AM_SEED" ] || seed_alertmanager
   fi
   dc up -d "$@"
+}
+
+seed_alertmanager() {
+  seed_result=$(dc run --rm --no-deps -T -v "$AM_SEED:/seed/alertmanager.yml:ro,z" alertmanager-config sh -ec '
+    if [ -s /dst/alertmanager.yml ]; then
+      printf "%s\n" kept
+    else
+      cp /seed/alertmanager.yml /dst/alertmanager.yml.tmp
+      mv /dst/alertmanager.yml.tmp /dst/alertmanager.yml
+      printf "%s\n" seeded
+    fi
+  ')
+  if [ "$seed_result" = seeded ]; then AM_SEEDED=1; fi
 }
 
 # With --data-dir on an SELinux host. When compose creates a container on an empty volume, Docker copies the
@@ -344,8 +362,11 @@ replace_config() {  # replace_config <new config dir>: a changed config/ is kept
 config_notice() {
   [ -n "$CONFIG_KEPT" ] || return 0
   say ""
-  say "注意：原来的 config/ 已另存为 $CONFIG_KEPT。你对 config 的修改（如 Prometheus 抓取目标、"
-  say "Alertmanager 接收器）不会自动合并：请对照那份副本重新应用，然后执行 sh $DIR/install.sh start。"
+  say "注意：原来的 config/ 已另存为 $CONFIG_KEPT。Prometheus 抓取目标等修改不会自动合并，请对照副本重新应用，然后执行 sh $DIR/install.sh start。"
+  if [ "$AM_SEEDED" = 1 ]; then
+    say "原来的 config/alertmanager.yml 有自定义内容，已原样交给自带的 Alertmanager 继续使用，Picus 暂不接管。"
+    say "请到控制台「告警与事件 → 通知策略 → 导入」上传 $CONFIG_KEPT/alertmanager.yml，确认后由 Picus 接管。"
+  fi
 }
 
 # Release files that live in the install directory, so later commands run from there. application.yaml is
@@ -915,6 +936,15 @@ cmd_upgrade() {
 它会用 $BACKUP_PATH 恢复数据库，并换回旧版本的文件。"
   copy_release replace
   mv "$DIR/.compose.env.next" "$ENVF"
+  case ":$(env_get COMPOSE_FILE):" in
+    *:compose.external-observability.yaml:*) ;;
+    *)
+      if [ -n "$CONFIG_KEPT" ] && [ -f "$CONFIG_KEPT/alertmanager.yml" ] &&
+        ! cmp -s "$CONFIG_KEPT/alertmanager.yml" "$DIR/config/alertmanager.yml"; then
+        AM_SEED=$CONFIG_KEPT/alertmanager.yml
+      fi
+      ;;
+  esac
   up
   wait_healthy || exit 1
   FAIL_HINT=""
@@ -1193,7 +1223,7 @@ esac
 
 OPT_DIR="" PORT="" GRAFANA_PORT="" OTLP_GRPC_PORT="" OTLP_HTTP_PORT="" DATA_ROOT="" NO_OBS="" REGISTRY=""
 BUNDLE="" VERSION="" SKIP_CHECKS="" YES="" TO="" NO_SAFETY="" FOLLOW="" PURGE="" CONFIRM_PURGE=""
-OUTPUT="" POS="" HAVE_CONFIG="" KEEP="" CONFIG_KEPT="" WAIT_TIMEOUT=300 FULL="" CATALOG_SRC="" CATALOG_KEPT=""
+OUTPUT="" POS="" HAVE_CONFIG="" KEEP="" CONFIG_KEPT="" WAIT_TIMEOUT=300 FULL="" CATALOG_SRC="" CATALOG_KEPT="" AM_SEED="" AM_SEEDED=""
 RESTORED_COUNTS="" EXPECTED_SKILLS=0 VERIFY_FAILED=""
 unset PROJECT
 while [ $# -gt 0 ]; do

@@ -23,8 +23,9 @@ const (
 
 var kinds = map[string]bool{kindDingTalk: true, kindFeishu: true, kindWeCom: true, kindWebhook: true, kindIMBot: true, kindEmail: true}
 
-// Register adds the admin-only channel and delivery routes.
+// Register adds the channel reference and admin notification routes.
 func (s *Service) Register(r *httpapi.Router) {
+	r.Handle("GET /api/v1/notify/channel-names", "viewer", s.listChannelNames)
 	r.Handle("GET /api/v1/notify/channels", "admin", s.listChannels)
 	r.Handle("POST /api/v1/notify/channels", "admin", s.createChannelHandler)
 	r.Handle("PUT /api/v1/notify/channels/{id}", "admin", s.updateChannelHandler)
@@ -32,6 +33,15 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("POST /api/v1/notify/channels/{id}/test", "admin", s.testChannel)
 	r.Handle("GET /api/v1/notify/deliveries", "admin", s.listDeliveries)
 	r.Handle("POST /api/v1/notify/deliveries/{id}/retry", "admin", s.retryDelivery)
+}
+
+func (s *Service) listChannelNames(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	items, err := s.Channels(r.Context())
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *Service) listChannels(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -60,28 +70,18 @@ func (s *Service) createChannelHandler(w http.ResponseWriter, r *http.Request, u
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	if !kinds[body.Kind] {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.kind_invalid", "渠道类型必须是 dingtalk、feishu、wecom、webhook、imbot 或 email")
+	if code, message := validInput(&body, true, false); code != "" {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, code, message)
 		return
 	}
-	if body.Kind == kindEmail && body.Email == nil {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.email_required", "请填写邮件渠道设置")
-		return
-	}
-	if body.Kind != kindEmail && body.URL == "" {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.url_required", "请填写 Webhook 地址")
-		return
-	}
-	if body.Kind != kindEmail && (!targetFits(body.Kind, body.URL) || body.Email != nil) {
-		s.failed(w, r, errTargetInvalid)
-		return
-	}
-	if !validInput(w, body) {
-		return
-	}
-	id, err := s.createChannel(r.Context(), channelInput{
-		Name: strings.TrimSpace(body.Name), Kind: body.Kind, URL: body.URL, Secret: body.Secret, Enabled: body.Enabled, Email: body.Email,
-	}, user.Username)
+	var id int64
+	err := pgx.BeginFunc(r.Context(), s.pool, func(tx pgx.Tx) error {
+		var err error
+		id, err = s.createChannel(r.Context(), tx, channelInput{
+			Name: body.Name, Kind: body.Kind, URL: body.URL, Secret: body.Secret, Enabled: body.Enabled, Email: body.Email,
+		}, user.Username, nil)
+		return err
+	})
 	if s.failed(w, r, err) {
 		return
 	}
@@ -107,11 +107,12 @@ func (s *Service) updateChannelHandler(w http.ResponseWriter, r *http.Request, u
 			return
 		}
 	}
-	if !validInput(w, body) {
+	if code, message := validInput(&body, false, false); code != "" {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, code, message)
 		return
 	}
 	err := s.updateChannel(r.Context(), id, channelInput{
-		Name: strings.TrimSpace(body.Name), URL: body.URL, Secret: body.Secret, ClearSecret: body.ClearSecret, Enabled: body.Enabled, Email: body.Email,
+		Name: body.Name, URL: body.URL, Secret: body.Secret, ClearSecret: body.ClearSecret, Enabled: body.Enabled, Email: body.Email,
 	}, user.Username)
 	if s.failed(w, r, err) {
 		return
@@ -166,20 +167,30 @@ func (s *Service) retryDelivery(w http.ResponseWriter, r *http.Request, user aut
 	s.writeDelivery(w, r, http.StatusOK, id)
 }
 
-// validInput checks what create and update share. An empty URL is allowed here: update reads it as "keep".
-func validInput(w http.ResponseWriter, body channelRequest) bool {
-	name := strings.TrimSpace(body.Name)
-	if name == "" || utf8.RuneCountInString(name) > maxNameLength {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.name_invalid", fmt.Sprintf("渠道名称不能为空，且不超过 %d 个字", maxNameLength))
-		return false
+// validInput validates and normalizes the channel request before it is stored.
+func validInput(body *channelRequest, creating, allowMissingURL bool) (code, message string) {
+	if creating {
+		switch {
+		case !kinds[body.Kind]:
+			return "notify.kind_invalid", "渠道类型必须是 dingtalk、feishu、wecom、webhook、imbot 或 email"
+		case body.Kind == kindEmail && body.Email == nil:
+			return "notify.email_required", "请填写邮件渠道设置"
+		case body.Kind != kindEmail && body.URL == "" && !allowMissingURL:
+			return "notify.url_required", "请填写 Webhook 地址"
+		case body.Kind != kindEmail && (!targetFits(body.Kind, body.URL) || body.Email != nil):
+			return "notify.target_invalid", errTargetInvalid.Error()
+		}
+	}
+	body.Name = strings.TrimSpace(body.Name)
+	if body.Name == "" || utf8.RuneCountInString(body.Name) > maxNameLength {
+		return "notify.name_invalid", fmt.Sprintf("渠道名称不能为空，且不超过 %d 个字", maxNameLength)
 	}
 	if body.Kind == kindEmail || body.Email != nil {
 		if body.URL != "" {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.url_invalid", "邮件渠道的 URL 必须为空")
-			return false
+			return "notify.url_invalid", "邮件渠道的 URL 必须为空"
 		}
 		if body.Email == nil {
-			return true
+			return "", ""
 		}
 		if code := body.Email.check(); code != "" {
 			message := map[string]string{
@@ -190,11 +201,10 @@ func validInput(w http.ResponseWriter, body channelRequest) bool {
 				"notify.email_recipients_invalid": "请填写 1–50 个有效的收件人地址",
 				"notify.email_language_invalid":   "邮件语言必须是 zh-CN、zh-TW 或 en，也可以留空",
 			}[code]
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, code, message)
-			return false
+			return code, message
 		}
 		seen := make(map[string]bool, len(body.Email.Recipients))
-		recipients := body.Email.Recipients[:0]
+		recipients := make([]string, 0, len(body.Email.Recipients))
 		for _, item := range body.Email.Recipients {
 			addr, _ := mail.ParseAddress(item) // check validated every address
 			key := strings.ToLower(addr.Address)
@@ -204,16 +214,15 @@ func validInput(w http.ResponseWriter, body channelRequest) bool {
 			}
 		}
 		body.Email.Recipients = recipients
-		return true
+		return "", ""
 	}
 	if body.URL != "" {
 		u, err := url.Parse(body.URL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != kindIMBot) || u.Host == "" || len(body.URL) > maxURLLength {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.url_invalid", "Webhook 地址必须是 http 或 https 的完整地址")
-			return false
+			return "notify.url_invalid", "Webhook 地址必须是 http 或 https 的完整地址"
 		}
 	}
-	return true
+	return "", ""
 }
 
 // failed answers for err and reports whether there was one.
@@ -224,7 +233,7 @@ func (s *Service) failed(w http.ResponseWriter, r *http.Request, err error) bool
 	case errors.Is(err, errNameTaken):
 		httpapi.WriteErrorCode(w, http.StatusConflict, "notify.name_taken", "已有同名的通知渠道")
 	case errors.Is(err, errTargetInvalid):
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.target_invalid", "这类渠道的地址不对：IM 机器人渠道要选择机器人会话，邮件渠道要填写 SMTP 设置，其它渠道要填 http 或 https 地址")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.target_invalid", errTargetInvalid.Error())
 	case errors.Is(err, errNotFound):
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "notify.not_found", "记录不存在")
 	case errors.Is(err, errCredentialsLost):

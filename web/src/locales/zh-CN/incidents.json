@@ -4,6 +4,10 @@
     "incidents": "事件",
     "alerts": "活动告警",
     "silences": "静默",
+    "policies": "通知策略",
+    "channels": "通知渠道",
+    "inhibits": "抑制规则",
+    "intervals": "静默时段",
     "fusion": "融合规则",
     "investigation": "调查设置"
   },

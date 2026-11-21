@@ -63,6 +63,32 @@ type Intervals struct {
 }
 
 var activeIntervals atomic.Pointer[Intervals]
+var builtinIntervals *Intervals
+
+// ActiveIntervals returns the current read-only time interval snapshot, falling back to the catalog defaults.
+func ActiveIntervals() *Intervals {
+	if intervals := activeIntervals.Load(); intervals != nil {
+		return intervals
+	}
+	return builtinIntervals
+}
+
+// Mutes reports the first applicable mute interval, or an empty name outside all active intervals.
+func (p *Intervals) Mutes(hit Hit, at time.Time) (muted bool, by string) {
+	if p != nil {
+		for _, name := range hit.MuteTimeIntervals {
+			if active, _ := p.Active(name, at); active {
+				return true, name
+			}
+		}
+		for _, name := range hit.ActiveTimeIntervals {
+			if active, _ := p.Active(name, at); active {
+				return false, ""
+			}
+		}
+	}
+	return len(hit.ActiveTimeIntervals) != 0, ""
+}
 
 func (p *Intervals) Active(name string, at time.Time) (bool, error) {
 	for _, e := range p.Entries {

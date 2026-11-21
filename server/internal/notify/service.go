@@ -12,13 +12,16 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"picus/internal/alertpolicy"
 	"picus/internal/auth"
+	"picus/internal/catalog"
 	"picus/internal/config"
 	"picus/internal/incidents"
 	"picus/internal/jobs"
@@ -37,11 +40,11 @@ const (
 
 var (
 	errNotFound  = errors.New("not found")
-	errNameTaken = errors.New("channel name taken")
+	errNameTaken = &catalog.PublishError{Status: http.StatusConflict, Code: "notify.name_taken", Message: "已有同名的通知渠道"}
 	errNotFailed = errors.New("delivery is not failed")
 	// errTargetInvalid means the address is not of the channel's kind: only a channel of the IM
 	// bot may name a chat of the bot, and it may name nothing else.
-	errTargetInvalid = errors.New("address does not fit the channel kind")
+	errTargetInvalid = errors.New("这类渠道的地址不对：IM 机器人渠道要选择机器人会话，邮件渠道要填写 SMTP 设置，其它渠道要填 http 或 https 地址")
 
 	// errCredentialsLost means the stored credentials cannot be opened with the current master key.
 	errCredentialsLost = errors.New("stored credentials cannot be opened")
@@ -62,11 +65,15 @@ func (f *DeliveryFailure) Error() string {
 	case "notify.delivery_lost":
 		return "发送任务已丢失，可以手动重发"
 	case "notify.delivery_abandoned":
-		if f.Params["reason"] == "email_update_superseded" {
+		switch f.Params["reason"] {
+		case "email_update_superseded":
 			return "触发次数更新已过时，停止投递"
-		}
-		if f.Params["reason"] == "step_timeout" {
+		case "step_timeout":
 			return "工作流节点已超时，停止重试"
+		case "policy_changed":
+			return "当前通知策略已不再选中此渠道，停止投递"
+		case "muted_resolved":
+			return "告警在通知静默期间已恢复，停止投递"
 		}
 		return "已停止重试投递"
 	case "notify.delivery_smtp_failed":
@@ -126,6 +133,8 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, queue 
 	queue.AddPeriodic(reconcileInterval, reconcileArgs{})
 	jobs.AddWorker[emailFlushArgs](queue, &emailFlushWorker{service: s})
 	queue.AddPeriodic(time.Minute, emailFlushArgs{})
+	jobs.AddWorker[policyTickArgs](queue, &policyTickWorker{service: s})
+	queue.AddPeriodic(time.Minute, policyTickArgs{})
 	return s
 }
 
@@ -153,35 +162,57 @@ func (s *Service) onChange(ctx context.Context, tx pgx.Tx, change incidents.Chan
 		// The incident title can change when the alert fires again during the cycle.
 		err := tx.QueryRow(ctx, `SELECT COALESCE((
 			SELECT message #>> '{incident,title}' FROM notify_deliveries
-			WHERE incident_id = $1 AND event = 'created' AND message #>> '{incident,activity,id}' = $2::bigint::text
+			WHERE incident_id = $1 AND event = 'created' AND cycle_id = $2
 			ORDER BY id LIMIT 1), $3::text)`, id, change.Cycle.ID, change.Incident.Title).Scan(&change.Incident.Title)
 		if err != nil {
-			return fmt.Errorf("read original alert title: %w", err)
+			return fmt.Errorf("读取告警原始标题：%w", err)
 		}
 	default:
 		return nil
 	}
-	_, err := s.enqueue(ctx, tx, &id, buildMessage(change, s.loc, s.cfg.Server.PublicURL), 0)
+	_, err := s.enqueue(ctx, tx, &id, change.Incident.Labels, buildMessage(change, s.loc, s.cfg.Server.PublicURL), 0)
 	return err
 }
 
-// enqueue records and queues a delivery per enabled destination. Email has one destination per address.
-func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, msg Message, targetChannel int64) ([]int64, error) {
+// enqueue records one delivery per selected channel, or per address for an email channel.
+func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, labels map[string]string, msg Message, targetChannel int64) ([]int64, error) {
 	snapshot, err := json.Marshal(msg)
+	if err != nil {
+		return nil, err
+	}
+	var cycleID *int64
+	if msg.Incident != nil && msg.Incident.Activity != nil {
+		cycleID = &msg.Incident.Activity.ID
+	}
+	targets, err := s.destinations(ctx, tx, labels, targetChannel, msg.Event)
 	if err != nil {
 		return nil, err
 	}
 	withCard := []int64{}
 	if msg.Event == "resolved" {
+		var notified []int64
+		targets, notified, err = recoveryDestinations(ctx, tx, cycleID, targets)
+		if err != nil {
+			return nil, err
+		}
+		failure := &DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": "muted_resolved"}}
+		if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'failed', error = $3, error_info = $4
+			WHERE cycle_id = $1 AND event IN `+firingEvents+` AND status = 'muted'
+			AND NOT (channel_id = ANY(COALESCE($2::bigint[], '{}')))`, cycleID, notified, failure.Error(), failure); err != nil {
+			return nil, fmt.Errorf("关闭已恢复告警的静默投递：%w", err)
+		}
+		if len(targets) == 0 {
+			return []int64{}, nil
+		}
 		rows, err := tx.Query(ctx, `SELECT c.id, c.target_hint, card.chat
 			FROM notify_channels c JOIN (
 				SELECT DISTINCT platform, CASE WHEN chat_id = '' THEN '@bound' ELSE chat_id END AS chat
 				FROM imbot_cards WHERE cycle_id = $1 AND NOT final AND platform <> $2
 					AND message_ref NOT LIKE 'pending:%' AND message_ref NOT LIKE 'text:%'
 			) card ON card.platform = split_part(c.target_hint, '/', 3)
-			WHERE c.enabled AND c.kind = $3`, msg.Incident.Activity.ID, kindWeCom, kindIMBot)
+			WHERE c.enabled AND c.kind = $3`, cycleID, kindWeCom, kindIMBot)
 		if err != nil {
-			return nil, fmt.Errorf("read editable alert cards: %w", err)
+			return nil, fmt.Errorf("读取可编辑的告警卡片：%w", err)
 		}
 		var channelID int64
 		var target, chat string
@@ -192,31 +223,26 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, msg
 			return nil
 		})
 		if err != nil {
-			return nil, fmt.Errorf("read editable alert cards: %w", err)
+			return nil, fmt.Errorf("读取可编辑的告警卡片：%w", err)
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT id, kind, CASE WHEN kind = $1 THEN credentials END
-		FROM notify_channels WHERE enabled AND NOT (id = ANY($2::bigint[])) AND ($3 = 0 OR id = $3)
-		AND ($4 <> 'conclusion' OR $5 OR kind = $1) ORDER BY id`,
-		kindEmail, withCard, targetChannel, msg.Event, s.cfg.Notifications.Mode == config.NotifyConclusionsOnly)
-	if err != nil {
-		return nil, fmt.Errorf("read notification destinations: %w", err)
-	}
-	targets, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
-		ID     int64
-		Kind   string
-		Sealed []byte
-	}])
-	if err != nil {
-		return nil, fmt.Errorf("read notification destinations: %w", err)
-	}
+	intervals, now := alertpolicy.ActiveIntervals(), time.Now()
 	ids := []int64{}
 	for _, target := range targets {
+		if msg.Event == "resolved" && slices.Contains(withCard, target.ID) {
+			continue
+		}
+		status := "pending"
+		if msg.Incident != nil {
+			if muted, _ := intervals.Mutes(target.Hit, now); muted {
+				status = "muted"
+			}
+		}
 		recipients := []string{""}
 		threadKey := ""
 		if target.Kind == kindEmail {
-			if msg.Incident != nil && msg.Incident.Activity != nil {
-				threadKey = fmt.Sprintf("cycle:%d", msg.Incident.Activity.ID)
+			if cycleID != nil {
+				threadKey = fmt.Sprintf("cycle:%d", *cycleID)
 			}
 			if c, err := s.openCredentials(target.Sealed); err == nil && c.Email != nil && len(c.Email.Recipients) > 0 {
 				recipients = c.Email.Recipients
@@ -224,14 +250,17 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, msg
 		}
 		for _, recipient := range recipients {
 			var id int64
-			err := tx.QueryRow(ctx, `INSERT INTO notify_deliveries (channel_id, event, incident_id, title, message, recipient, thread_key)
-				VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-				target.ID, msg.Event, incidentID, msg.Title, snapshot, recipient, threadKey).Scan(&id)
+			err := tx.QueryRow(ctx, `INSERT INTO notify_deliveries
+				(channel_id, event, incident_id, title, message, recipient, thread_key, cycle_id, policy, status)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+				target.ID, msg.Event, incidentID, msg.Title, snapshot, recipient, threadKey, cycleID, target.Policy, status).Scan(&id)
 			if err != nil {
-				return nil, fmt.Errorf("record delivery: %w", err)
+				return nil, fmt.Errorf("记录通知投递：%w", err)
 			}
-			if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: id}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
-				return nil, fmt.Errorf("queue delivery %d: %w", id, err)
+			if status == "pending" {
+				if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: id}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
+					return nil, fmt.Errorf("将通知投递 %d 入队：%w", id, err)
+				}
 			}
 			ids = append(ids, id)
 		}
@@ -256,7 +285,7 @@ func (s *Service) SendTo(ctx context.Context, tx pgx.Tx, out Outgoing) ([]int64,
 	}
 	out.Title, out.Text = cutRunes(out.Title, 200), cutRunes(out.Text, 4000)
 	msg := Message{Event: "workflow", Title: out.Title, Text: out.Text, Color: "blue"}
-	ids, err := s.enqueue(ctx, tx, nil, msg, out.ChannelID)
+	ids, err := s.enqueue(ctx, tx, nil, nil, msg, out.ChannelID)
 	if err != nil {
 		return nil, err
 	}

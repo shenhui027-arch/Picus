@@ -44,7 +44,7 @@ type Hit struct {
 	GroupBy             []string
 	GroupWait           time.Duration
 	GroupInterval       time.Duration
-	RepeatInterval      time.Duration
+	RepeatInterval      time.Duration // 0: no reminder while the alert keeps firing
 	ActiveTimeIntervals []string
 	MuteTimeIntervals   []string
 }
@@ -110,24 +110,23 @@ func (n *policyNode) route(values map[string]string, hits []Hit) []Hit {
 	return hits
 }
 
-func resolvePolicies(root, pattern string) ([]PolicyEntry, func(), error) {
+func resolvePolicies(root, pattern string, intervals *Intervals) (*Policies, error) {
 	items, err := loadEntries(root, policyDir, pattern, func(e PolicyEntry) string { return e.Name })
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	intervals := activeIntervals.Load()
 	if intervals == nil {
 		// On startup and in catalog check, the supplied root is the initial effective catalog.
 		// Editing a single domain stages only that domain, so live edits use the active snapshot.
 		items, err := loadEntries(root, intervalDir, "builtin/time-intervals/*.yaml", func(e IntervalEntry) string { return e.Name })
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		intervals = &Intervals{Entries: catalog.Values(items)}
 	}
 	policies, err := compilePolicies(items, intervals)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var issues catalog.Errors
 	for _, item := range items {
@@ -145,9 +144,9 @@ func resolvePolicies(root, pattern string) ([]PolicyEntry, func(), error) {
 		}
 	}
 	if err := issues.Err(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return policies.Entries, func() { activePolicies.Store(policies) }, nil
+	return policies, nil
 }
 
 func compilePolicies(items []catalog.Item[PolicyEntry], intervals *Intervals) (*Policies, error) {
@@ -258,7 +257,9 @@ func compilePolicies(items []catalog.Item[PolicyEntry], intervals *Intervals) (*
 			apply(child, hit)
 		}
 	}
-	apply(root, Hit{GroupWait: 30 * time.Second, GroupInterval: 5 * time.Minute, RepeatInterval: 4 * time.Hour})
+	// Alertmanager's own timers for the passthrough copy; Picus itself reminds only where a policy
+	// sets repeat_interval (RepeatInterval 0: told once per alert cycle, as before policies existed).
+	apply(root, Hit{GroupWait: 30 * time.Second, GroupInterval: 5 * time.Minute})
 	for _, item := range items {
 		if !visited[item.Value.Name] {
 			issues.Add(item.Error("parent", "父节点链存在循环，未连接到 default"))

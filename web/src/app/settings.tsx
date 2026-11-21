@@ -27,6 +27,5 @@ export const settingsSections: SettingsSection[] = [
   { path: 'kubernetes', label: 'settings:sections.kubernetes', adminOnly: true, component: lazy(() => import('../pages/kube/ClustersSection').then(module => ({ default: module.ClustersSection }))) },
   { path: 'discovery', label: 'settings:sections.discovery', component: lazy(() => import('../pages/topology/DiscoverySection').then(module => ({ default: module.DiscoverySection }))) },
   { path: 'about', label: 'settings:sections.about', component: lazy(() => import('../pages/settings/AboutSection').then(module => ({ default: module.AboutSection }))) },
-  { path: 'channels', label: 'settings:sections.channels', adminOnly: true, component: lazy(() => import('../pages/notify/ChannelsSection').then(module => ({ default: module.ChannelsSection }))) },
   { path: 'imbot', label: 'settings:sections.imbot', adminOnly: true, component: lazy(() => import('../pages/imbot/BotsSection').then(module => ({ default: module.BotsSection }))) },
 ];

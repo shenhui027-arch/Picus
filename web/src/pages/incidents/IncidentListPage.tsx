@@ -15,10 +15,14 @@ import { formatTime, useTimezone } from './time';
 import { SilencesView } from '../silences/SilencesView';
 import { FusionView } from '../fusion/FusionView';
 import { ToolsetsView } from '../toolsets/ToolsetsView';
+import { ChannelsSection } from '../notify/ChannelsSection';
+import { PoliciesView } from '../alertpolicy/PoliciesView';
+import { InhibitsView } from '../alertpolicy/InhibitsView';
+import { IntervalsView } from '../alertpolicy/IntervalsView';
 
-const views = ['incidents', 'alerts', 'silences', 'fusion', 'investigation'] as const;
+const views = ['incidents', 'alerts', 'silences', 'policies', 'channels', 'inhibits', 'intervals', 'fusion', 'investigation'] as const;
 /** Views that set how alerts are handled rather than list them: no list filters, no pages. */
-const settingViews: readonly string[] = ['silences', 'fusion', 'investigation'];
+const settingViews: readonly string[] = ['silences', 'policies', 'channels', 'inhibits', 'intervals', 'fusion', 'investigation'];
 const statusOptions = ['active', 'firing', 'acknowledged', 'resolved', 'closed', 'all'] as const;
 const severities = ['P1', 'P2', 'P3', 'P4'];
 const apiStatus: Record<string, string> = { active: 'firing,acknowledged', all: '' };
@@ -250,6 +254,10 @@ export function IncidentListPage() {
               <TabsTrigger value="incidents">{t('views.incidents')}</TabsTrigger>
               <TabsTrigger value="alerts">{t('views.alerts')}</TabsTrigger>
               <TabsTrigger value="silences">{t('views.silences')}</TabsTrigger>
+              <TabsTrigger value="policies">{t('views.policies')}</TabsTrigger>
+              <TabsTrigger value="channels">{t('views.channels')}</TabsTrigger>
+              <TabsTrigger value="inhibits">{t('views.inhibits')}</TabsTrigger>
+              <TabsTrigger value="intervals">{t('views.intervals')}</TabsTrigger>
               <TabsTrigger value="fusion">{t('views.fusion')}</TabsTrigger>
               <TabsTrigger value="investigation">{t('views.investigation')}</TabsTrigger>
             </TabsList>
@@ -345,6 +353,18 @@ export function IncidentListPage() {
         </TabsContent>
         <TabsContent value="silences" className="page-enter pt-0">
           {view === 'silences' && <SilencesView />}
+        </TabsContent>
+        <TabsContent value="policies" className="page-enter pt-0">
+          {view === 'policies' && <PoliciesView />}
+        </TabsContent>
+        <TabsContent value="channels" className="page-enter pt-0">
+          {view === 'channels' && <div className="p-3 md:p-5"><ChannelsSection /></div>}
+        </TabsContent>
+        <TabsContent value="inhibits" className="page-enter pt-0">
+          {view === 'inhibits' && <InhibitsView />}
+        </TabsContent>
+        <TabsContent value="intervals" className="page-enter pt-0">
+          {view === 'intervals' && <IntervalsView />}
         </TabsContent>
         <TabsContent value="fusion" className="page-enter pt-0">
           {view === 'fusion' && <FusionView />}

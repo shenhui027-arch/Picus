@@ -1,0 +1,14 @@
+# 抑制规则的现场补充示例。内容全是注释，不会生效；照着改、去掉注释即可。也可以在「告警与事件 → 抑制规则」里编辑。
+#
+# 当匹配 source 的告警正在触发时，匹配 target、且 equal 里的标签取值相同的告警不再通知。按 name 合并。
+# 规则写进生成的 alertmanager.yml，由 Alertmanager 执行。
+#
+# - name: host-down-mutes-services
+#   source: [{label: alertname, op: "=", value: HostDown}]
+#   target: [{label: severity, op: "=~", value: "warning|info"}]
+#   equal: [host]
+#   enabled: true
+#   samples:
+#     - source: {alertname: HostDown, host: web-01}
+#       target: {alertname: HighLatency, severity: warning, host: web-01}
+#       expect_inhibited: true

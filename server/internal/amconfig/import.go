@@ -17,18 +17,25 @@ import (
 	"picus/internal/alertpolicy"
 )
 
+const (
+	redactedSecret                 = "<secret>"
+	missingChannelSecretReason     = "Alertmanager 接口不返回密钥，导入后需在通知渠道里补填"
+	missingPassthroughSecretReason = "密钥被隐藏，下发前需要上传含密钥的原始文件重新导入"
+)
+
 type ChannelRef struct {
 	Name string
 	Kind string
 }
 
 type ChannelDraft struct {
-	Name     string
-	Kind     string
-	Receiver string      // the Alertmanager receiver it came from
-	URL      string      `json:"-" yaml:"-"`
-	Secret   string      `json:"-" yaml:"-"`
-	Email    *EmailDraft `json:"-" yaml:"-"`
+	Name          string
+	Kind          string
+	Receiver      string      // the Alertmanager receiver it came from
+	URL           string      `json:"-" yaml:"-"`
+	Secret        string      `json:"-" yaml:"-"`
+	Email         *EmailDraft `json:"-" yaml:"-"`
+	MissingSecret bool
 }
 
 type EmailDraft struct {
@@ -47,6 +54,7 @@ type ImportResult struct {
 	Intervals []alertpolicy.IntervalEntry
 	Residual  string `json:"-" yaml:"-"`
 	Report    []ReportItem
+	Warnings  []string `json:"warnings"`
 }
 
 type ReportItem struct {
@@ -62,23 +70,27 @@ type Preview struct {
 	Inhibits  []alertpolicy.InhibitEntry  `json:"inhibits"`
 	Intervals []alertpolicy.IntervalEntry `json:"intervals"`
 	Report    []ReportItem                `json:"report"`
+	Warnings  []string                    `json:"warnings"`
 }
 
 type channelPreview struct {
-	Name      string `json:"name"`
-	Kind      string `json:"kind"`
-	URL       string `json:"url"`
-	HasSecret bool   `json:"has_secret"`
+	Name          string `json:"name"`
+	Kind          string `json:"kind"`
+	URL           string `json:"url"`
+	HasSecret     bool   `json:"has_secret"`
+	MissingSecret bool   `json:"missing_secret"`
 }
 
 func (i *ImportResult) Redacted() Preview {
 	preview := Preview{
 		Policies: i.Policies, Inhibits: i.Inhibits, Intervals: i.Intervals, Report: i.Report,
 		Channels: make([]channelPreview, 0, len(i.Channels)),
+		Warnings: append([]string{}, i.Warnings...),
 	}
 	for _, ch := range i.Channels {
 		preview.Channels = append(preview.Channels, channelPreview{
 			Name: ch.Name, Kind: ch.Kind, URL: targetHint(ch.URL), HasSecret: ch.Secret != "",
+			MissingSecret: ch.MissingSecret,
 		})
 	}
 	return preview
@@ -192,9 +204,25 @@ func Import(input string, existing []ChannelRef) (*ImportResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &ImportResult{}
+	out := &ImportResult{Warnings: []string{}}
 	report := func(kind, name, action, reason string) {
 		out.Report = append(out.Report, ReportItem{Kind: kind, Name: name, Action: action, Reason: reason})
+	}
+	var hasHiddenSecret func(any) bool
+	hasHiddenSecret = func(value any) bool {
+		switch value := value.(type) {
+		case *yaml.Node:
+			return value.Value == redactedSecret
+		case []any:
+			return slices.ContainsFunc(value, hasHiddenSecret)
+		case map[string]any:
+			for _, child := range value {
+				if hasHiddenSecret(child) {
+					return true
+				}
+			}
+		}
+		return false
 	}
 	residual := make(map[string]any)
 	channelNames := map[string]bool{"*": true}
@@ -202,7 +230,11 @@ func Import(input string, existing []ChannelRef) (*ImportResult, error) {
 		channelNames[channel.Name] = true
 	}
 	channels := make(map[string][]string)
-	passthrough := make(map[string]bool)
+	passthrough := make(map[string]string)
+	receiverNames := make(map[string]bool, len(cfg.Receivers))
+	for _, receiver := range cfg.Receivers {
+		receiverNames[receiver.Name] = true
+	}
 	global, _ := raw["global"].(map[string]any)
 	smtpUse := make(map[string]string)
 	rawReceivers, _ := raw["receivers"].([]any)
@@ -211,9 +243,11 @@ func Import(input string, existing []ChannelRef) (*ImportResult, error) {
 	}
 	defaults := config.DefaultGlobalConfig()
 	var remaining []map[string]any
+	var missingResidualSecret bool
 	for index, receiver := range cfg.Receivers {
 		name := receiver.Name
 		channels[name] = []string{}
+		var missingChannelSecret bool
 		addChannel := func(ch ChannelDraft) {
 			base := strings.TrimSpace(name)
 			if base == "" {
@@ -222,6 +256,11 @@ func Import(input string, existing []ChannelRef) (*ImportResult, error) {
 			ch.Name, ch.Receiver = base, name
 			for suffix := 2; channelNames[ch.Name]; suffix++ {
 				ch.Name = base + "-" + strconv.Itoa(suffix)
+			}
+			if ch.URL == redactedSecret || ch.Secret == redactedSecret {
+				ch.URL, ch.Secret = "", ""
+				ch.MissingSecret = true
+				missingChannelSecret = true
 			}
 			channelNames[ch.Name] = true
 			channels[name] = append(channels[name], ch.Name)
@@ -274,16 +313,23 @@ func Import(input string, existing []ChannelRef) (*ImportResult, error) {
 				report("receiver_config", item, "passthrough", reason)
 			} else {
 				addChannel(ChannelDraft{Kind: "email", Email: draft, Secret: string(email.AuthPassword)})
-				report("receiver_config", item, "converted", "转为 Picus 邮件通道，由 Picus 决定内容和发送行为")
+				reason := "转为 Picus 邮件通道，由 Picus 决定内容和发送行为"
+				if string(email.AuthPassword) == redactedSecret {
+					reason = missingChannelSecretReason
+				}
+				report("receiver_config", item, "converted", reason)
 			}
 		}
 		for i, webhook := range receiver.WebhookConfigs {
 			item := fmt.Sprintf("%s / webhook_configs[%d]", name, i)
+			entry, _ := rawWebhooks[i].(map[string]any)
+			value, _ := entry["url"].(*yaml.Node)
+			hiddenURL := value != nil && value.Value == redactedSecret
 			reason := ""
-			if webhook.URL == nil || webhook.URL.URL == nil || webhook.URL.URL.Host == "" {
-				reason = "URL 来自文件或已被打码，保留原定义"
+			if !hiddenURL && (webhook.URL == nil || webhook.URL.URL == nil || webhook.URL.URL.Host == "") {
+				reason = "URL 来自文件，保留原定义"
 			}
-			if reason == "" && strings.HasSuffix(webhook.URL.URL.Path, alertmanager.PicusWebhookPath) {
+			if !hiddenURL && reason == "" && strings.HasSuffix(webhook.URL.URL.Path, alertmanager.PicusWebhookPath) {
 				if !slices.Contains(channels[name], "*") {
 					channels[name] = append(channels[name], "*")
 				}
@@ -297,6 +343,11 @@ func Import(input string, existing []ChannelRef) (*ImportResult, error) {
 				list, _ := kept["webhook_configs"].([]any)
 				kept["webhook_configs"] = append(list, rawWebhooks[i])
 				report("receiver_config", item, "passthrough", reason)
+				continue
+			}
+			if hiddenURL {
+				addChannel(ChannelDraft{Kind: "webhook", URL: redactedSecret})
+				report("receiver_config", item, "converted", missingChannelSecretReason)
 				continue
 			}
 			u := webhook.URL.URL
@@ -320,11 +371,37 @@ func Import(input string, existing []ChannelRef) (*ImportResult, error) {
 			report("receiver_config", name+" / "+field, "passthrough", "保留 Alertmanager 原配置")
 		}
 		if len(kept) > 1 {
-			passthrough[name] = true
+			passthroughName := name
+			reason := "保留透传配置，可转换的投递配置已单独处理"
+			if name == "picus" || name == "picus-null" {
+				base := name + "-original"
+				passthroughName = base
+				for suffix := 2; receiverNames[passthroughName]; suffix++ {
+					passthroughName = base + "-" + strconv.Itoa(suffix)
+				}
+				receiverNames[passthroughName] = true
+				kept["name"] = passthroughName
+				reason += fmt.Sprintf("。接收器重名，透传接收器改名为 %q", passthroughName)
+			}
+			for field, value := range kept {
+				if field != "name" && hasHiddenSecret(value) {
+					missingResidualSecret = true
+					reason += "。" + missingPassthroughSecretReason
+					break
+				}
+			}
+			if missingChannelSecret {
+				reason += "。" + missingChannelSecretReason
+			}
+			passthrough[name] = passthroughName
 			remaining = append(remaining, kept)
-			report("receiver", name, "passthrough", "保留透传配置，可转换的投递配置已单独处理")
+			report("receiver", name, "passthrough", reason)
 		} else if len(channels[name]) != 0 {
-			report("receiver", name, "converted", "通知策略引用对应的 Picus 通道")
+			reason := "通知策略引用对应的 Picus 通道"
+			if missingChannelSecret {
+				reason = missingChannelSecretReason
+			}
+			report("receiver", name, "converted", reason)
 		} else {
 			report("receiver", name, "dropped", "接收器没有投递配置，策略保留空通道列表")
 		}
@@ -335,8 +412,14 @@ func Import(input string, existing []ChannelRef) (*ImportResult, error) {
 	remainingGlobal := make(map[string]any)
 	for _, field := range slices.Sorted(maps.Keys(global)) {
 		if !strings.HasPrefix(field, "smtp_") {
-			remainingGlobal[field] = global[field]
-			report("global", field, "kept", "保留 Alertmanager 全局配置")
+			value := global[field]
+			remainingGlobal[field] = value
+			reason := "保留 Alertmanager 全局配置"
+			if hasHiddenSecret(value) {
+				missingResidualSecret = true
+				reason = missingPassthroughSecretReason
+			}
+			report("global", field, "kept", reason)
 			continue
 		}
 		switch smtpUse[field] {
@@ -350,6 +433,9 @@ func Import(input string, existing []ChannelRef) (*ImportResult, error) {
 	}
 	if len(remainingGlobal) > 0 {
 		residual["global"] = remainingGlobal
+	}
+	if missingResidualSecret {
+		out.Warnings = append(out.Warnings, "Alertmanager 透传配置的"+missingPassthroughSecretReason)
 	}
 	if templates, exists := raw["templates"]; exists {
 		residual["templates"] = templates
@@ -377,9 +463,7 @@ func Import(input string, existing []ChannelRef) (*ImportResult, error) {
 		if route.Receiver != "" {
 			names := channels[route.Receiver]
 			entry.Channels = &names
-			if passthrough[route.Receiver] {
-				entry.Passthrough = route.Receiver
-			}
+			entry.Passthrough = passthrough[route.Receiver]
 		}
 		out.Policies = append(out.Policies, entry)
 		report("route", name, "converted", "转为通知策略节点，保留分支顺序与继承语义")
@@ -392,6 +476,10 @@ func Import(input string, existing []ChannelRef) (*ImportResult, error) {
 		}
 	}
 	walk(cfg.Route, "default", "", 0)
+	route, _ := raw["route"].(map[string]any)
+	if _, specified := route["repeat_interval"]; !specified {
+		report("repeat_interval", "default", "dropped", "原配置按 Alertmanager 默认每 4h 重复，导入后默认策略不重复提醒，需要时在默认策略填写重复间隔")
+	}
 	for i, rule := range cfg.InhibitRules {
 		name := "inhibit-" + strconv.Itoa(i+1)
 		out.Inhibits = append(out.Inhibits, alertpolicy.InhibitEntry{
@@ -418,8 +506,8 @@ func Import(input string, existing []ChannelRef) (*ImportResult, error) {
 }
 
 func emailDraft(email *config.EmailConfig) (*EmailDraft, string) {
-	if email.AuthPasswordFile != "" || email.AuthSecret != "" || email.AuthIdentity != "" || string(email.AuthPassword) == "<secret>" {
-		return nil, "认证方式需要引用文件、由 Alertmanager 处理，或认证值已打码"
+	if email.AuthPasswordFile != "" || email.AuthSecret != "" || email.AuthIdentity != "" {
+		return nil, "认证方式需要引用文件或由 Alertmanager 处理"
 	}
 	if !reflect.DeepEqual(email.TLSConfig, config.DefaultGlobalConfig().SMTPTLSConfig) || email.Hello != "localhost" {
 		return nil, "Picus 邮件通道无法承载自定义的 SMTP 问候或 TLS 设置"

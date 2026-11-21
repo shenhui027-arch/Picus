@@ -4,6 +4,8 @@
 services:
   prometheus:
     profiles: [bundled-observability]
+  alertmanager-config:
+    profiles: [bundled-observability]
   alertmanager:
     profiles: [bundled-observability]
   loki:

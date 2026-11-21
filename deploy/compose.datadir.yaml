@@ -26,6 +26,12 @@ volumes:
       type: none
       o: bind
       device: ${DATA_ROOT:?由 application.yaml 的 deploy.data_dir 生成}/prometheus-rules
+  alertmanager-config:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DATA_ROOT:?由 application.yaml 的 deploy.data_dir 生成}/alertmanager-config
   alertmanager-data:
     driver: local
     driver_opts:

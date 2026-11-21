@@ -81,12 +81,9 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 	if utf8.RuneCountInString(name) > 80 {
 		return Workflow{}, apiError(http.StatusBadRequest, "name_too_long", "工作流名称最多 80 字")
 	}
-	cat, err := m.catalog(ctx)
-	if err != nil {
-		return Workflow{}, err
-	}
 	var result Workflow
-	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		cat := m.definitionCatalog()
 		version, action, changed := 1, "workflow.create", true
 		var cur Workflow
 		if id != 0 {
@@ -115,6 +112,22 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 				return apiError(http.StatusForbidden, "enabled_needs_admin", "已启用的工作流需要管理员保存")
 			}
 			cat.requireEnabledChannels = cur.Enabled && keepEnabled != nil && *keepEnabled
+		}
+		if m.deps.Notifier != nil {
+			var ids []int64
+			for _, step := range def.Steps {
+				var config NotifyConfig
+				if step.Type == StepNotify && json.Unmarshal(step.Config, &config) == nil && config.ChannelID > 0 {
+					ids = append(ids, config.ChannelID)
+				}
+			}
+			callCtx, cancel := context.WithTimeout(ctx, saveTimeout)
+			states, err := m.deps.Notifier.LockChannelStates(callCtx, tx, ids)
+			cancel()
+			if err != nil {
+				return err
+			}
+			cat.Channels = states
 		}
 		if issues := Validate(def, cat); len(issues) > 0 {
 			return definitionIssues(issues)

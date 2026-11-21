@@ -67,6 +67,28 @@ func (c *Client) Addresses() []Address {
 	return addresses
 }
 
+// RunningConfig 返回第一个应答的成员的运行配置，密钥显示为 <secret>。
+func (c *Client) RunningConfig(ctx context.Context) (string, error) {
+	addresses := c.Addresses()
+	if len(addresses) == 0 {
+		return "", ErrNotConfigured
+	}
+	var errs []error
+	for _, address := range addresses {
+		var response struct {
+			Config struct {
+				Original string `json:"original"`
+			} `json:"config"`
+		}
+		if _, err := c.request(ctx, address, http.MethodGet, "/api/v2/status", nil, &response); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		return response.Config.Original, nil
+	}
+	return "", errors.Join(errs...)
+}
+
 // Configured reports whether an Alertmanager address is set.
 func (c *Client) Configured() bool { return len(c.Addresses()) > 0 }
 

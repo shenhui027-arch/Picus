@@ -17,13 +17,14 @@ import (
 // separate message; IM alert cards already link to the analysis.
 func (s *Service) Conclusion(ctx context.Context, tx pgx.Tx, c investigate.Concluded) error {
 	var title, severity, service, groupKey, status, description string
+	var labels map[string]string
 	var cycleID int64
-	err := tx.QueryRow(ctx, `SELECT id, title, severity, service, group_key, status, description,
+	err := tx.QueryRow(ctx, `SELECT id, title, severity, service, group_key, status, description, labels,
 		COALESCE((SELECT id FROM incident_alert_cycles WHERE incident_id = i.id ORDER BY id DESC LIMIT 1), 0)
 		FROM incidents i WHERE i.id = $1 AND ($2 OR EXISTS (
 			SELECT 1 FROM notify_channels WHERE enabled AND kind = $3))`,
 		c.IncidentID, s.cfg.Notifications.Mode == config.NotifyConclusionsOnly, kindEmail).
-		Scan(&c.IncidentID, &title, &severity, &service, &groupKey, &status, &description, &cycleID)
+		Scan(&c.IncidentID, &title, &severity, &service, &groupKey, &status, &description, &labels, &cycleID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -43,7 +44,7 @@ func (s *Service) Conclusion(ctx context.Context, tx pgx.Tx, c investigate.Concl
 	if c.Object != "" {
 		msg.Object = c.Object
 	}
-	_, err = s.enqueue(ctx, tx, &c.IncidentID, msg, 0)
+	_, err = s.enqueue(ctx, tx, &c.IncidentID, labels, msg, 0)
 	return err
 }
 

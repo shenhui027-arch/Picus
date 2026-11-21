@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -19,9 +20,10 @@ import (
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/alertmanager"
-	_ "picus/internal/alertpolicy" // registers the notification policy, inhibition and time interval catalogs
+	"picus/internal/alertpolicy"
 	"picus/internal/alertpush"
 	"picus/internal/alertrules"
+	"picus/internal/amconfig"
 	"picus/internal/assets"
 	"picus/internal/assistant"
 	"picus/internal/auth"
@@ -136,8 +138,9 @@ func run(log *slog.Logger, path string) error {
 			log.Warn("catalog publish at startup failed", "category", d.Dir, "error", err)
 		}
 	}
+	alertPolicyDirs := []string{"time-intervals", "inhibit-rules", "notification-policies"}
 	for _, d := range catalog.Domains() {
-		if d.Dir != alertrules.Dir {
+		if d.Dir != alertrules.Dir && !slices.Contains(alertPolicyDirs, d.Dir) {
 			loadCatalog(d)
 		}
 	}
@@ -170,6 +173,19 @@ func run(log *slog.Logger, path string) error {
 		return err
 	}
 	amClient := alertmanager.New(sources, cfg.Alerting.Peers)
+	amConfigModule := amconfig.NewService(pool, secretBox, amClient, notifyService, catalogModule, cfg, log)
+	alertpolicy.UsePublisher(amConfigModule.Publish)
+	resume := amConfigModule.Hold()
+	for _, dir := range alertPolicyDirs {
+		if d, ok := catalog.Lookup(dir); ok {
+			loadCatalog(d)
+		}
+	}
+	// An import a stopped process left half done is undone before anyone can edit.
+	if err := amConfigModule.RecoverImports(ctx); err != nil {
+		log.Warn("finish interrupted Alertmanager imports", "error", err)
+	}
+	resume()
 	silencesModule := silences.New(pool, amClient, log)
 	alertPusher := alertpush.New(pool, amClient, incidentService, cfg.Alerting, cfg.Server.PublicURL, log)
 	incidentService.UseAlertmanager(amClient.Configured, alertPusher.Kick)
@@ -364,6 +380,7 @@ func run(log *slog.Logger, path string) error {
 		devicesModule,
 		incidentService,
 		silencesModule,
+		amConfigModule,
 		notifyService,
 		knowledgeModule,
 		llmService,

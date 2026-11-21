@@ -13,6 +13,9 @@ import (
 	"picus/internal/alertpolicy"
 )
 
+// ungroupedLabel keeps all alerts in one group by grouping on a label that is absent.
+const ungroupedLabel = "picus_ungrouped"
+
 type GenerateInput struct {
 	WebhookURL          string
 	TokenFile           string
@@ -154,6 +157,9 @@ func passthroughRoute(entries []alertpolicy.PolicyEntry) (map[string]any, bool, 
 	}
 	if root == nil || root.Parent != "" || len(root.Matchers) != 0 {
 		return nil, false, invalid
+	}
+	if len(root.GroupBy) == 0 {
+		root.GroupBy = []string{ungroupedLabel}
 	}
 	root.GroupWait = cmp.Or(root.GroupWait, "30s")
 	root.GroupInterval = cmp.Or(root.GroupInterval, "5m")

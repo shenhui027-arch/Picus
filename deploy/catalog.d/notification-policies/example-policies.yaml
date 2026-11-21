@@ -1,0 +1,23 @@
+# 通知策略的现场补充示例。内容全是注释，不会生效；照着改、去掉注释即可。也可以在「告警与事件 → 通知策略」里编辑。
+#
+# 通知策略是一棵树，和 Alertmanager 的 route 一一对应，每项是一个节点，按 name 合并（同名整项替换）。
+# 根节点 default 是内置的：channels: ["*"]（发给所有启用的通知渠道）。
+#   parent    上级节点名；order 同级里的先后，小的先匹配
+#   matchers  全部满足才命中：op 为 =、!=、=~、!~（正则整串匹配）
+#   channels  通知渠道名；"*" 为全部；不写沿用上级；写成 [] 表示 Picus 不通知
+#   repeat_interval        仍在告警时多久提醒一次，不写沿用上级；根默认不提醒（只在开始时通知一次）
+#   active_time_intervals  只在这些静默时段（time-intervals/）内通知；mute_time_intervals 这些时段内不通知
+#   continue  命中后继续匹配后面的同级节点
+# 渠道的地址和密钥只在界面里填，这里只写渠道名。
+#
+# - name: db-oncall
+#   parent: default
+#   order: 10
+#   matchers:
+#     - {label: team, op: "=", value: db}
+#   channels: [数据库值班群]
+#   repeat_interval: 1h
+#   mute_time_intervals: [sunday-maintenance]
+#   samples:
+#     - labels: {team: db, alertname: MySQLDown}
+#       expect_channels: [数据库值班群]
