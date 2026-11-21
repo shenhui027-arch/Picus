@@ -73,7 +73,7 @@ func (m *Module) create(w http.ResponseWriter, r *http.Request, user auth.User) 
 		m.writeError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusCreated, m.forUser(req, user, time.Now()))
+	httpapi.WriteJSON(w, http.StatusCreated, m.View(r.Context(), req, user))
 }
 
 func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -126,10 +126,7 @@ func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) 
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	now := time.Now()
-	one := []Request{req}
-	m.markNoApprover(r.Context(), one, now)
-	httpapi.WriteJSON(w, http.StatusOK, m.forUser(one[0], user, now))
+	httpapi.WriteJSON(w, http.StatusOK, m.View(r.Context(), req, user))
 }
 
 func (m *Module) decideHTTP(w http.ResponseWriter, r *http.Request, user auth.User, approve bool) {
@@ -163,7 +160,7 @@ func (m *Module) decideHTTP(w http.ResponseWriter, r *http.Request, user auth.Us
 		m.writeError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, m.forUser(req, user, time.Now()))
+	httpapi.WriteJSON(w, http.StatusOK, m.View(r.Context(), req, user))
 }
 
 func (m *Module) cancelHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -176,22 +173,21 @@ func (m *Module) cancelHTTP(w http.ResponseWriter, r *http.Request, user auth.Us
 		m.writeError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, m.forUser(req, user, time.Now()))
+	httpapi.WriteJSON(w, http.StatusOK, m.View(r.Context(), req, user))
 }
 
 // writeError answers with a refusal's code, or 500 for anything else.
 func (m *Module) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var e *Error
-	switch {
-	case !errors.As(err, &e):
+	if !errors.As(err, &e) {
 		httpapi.Fail(m.log, w, r, err)
-	case e.Param != "":
-		httpapi.WriteErrorParams(w, e.Status, "actions."+e.Code, e.Message, map[string]any{"param": e.Param})
-	case e.Reason != "":
-		httpapi.WriteErrorParams(w, e.Status, "actions."+e.Code, e.Message, map[string]any{"reason": e.Reason})
-	default:
-		httpapi.WriteErrorCode(w, e.Status, "actions."+e.Code, e.Message)
+		return
 	}
+	if params := e.Params(); params != nil {
+		httpapi.WriteErrorParams(w, e.Status, "actions."+e.Code, e.Message, params)
+		return
+	}
+	httpapi.WriteErrorCode(w, e.Status, "actions."+e.Code, e.Message)
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {

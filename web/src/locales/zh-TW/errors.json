@@ -172,6 +172,7 @@
     "root_unavailable": "這台主機沒有開放 root 會話"
   },
   "actions": {
+    "minutes_invalid": "時長不合法，可選 {{choices}} 分鐘",
     "terminal_not_requester": "只有申請人本人能開啟這個終端",
     "root_unavailable": "這台主機沒有開放 root 會話，可降為普通使用者批准"
   },

@@ -108,7 +108,7 @@ func (m *Module) request(w http.ResponseWriter, r *http.Request, user auth.User)
 		m.writeActionsError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusCreated, req)
+	httpapi.WriteJSON(w, http.StatusCreated, m.acts.View(r.Context(), req, user))
 }
 
 // connect upgrades to the WebSocket of a new session in a window. Everything after the upgrade is
@@ -267,14 +267,15 @@ func target(id int64) string { return "terminal_session:" + strconv.FormatInt(id
 // writeActionsError answers a refusal of package actions with its code, or 500 for anything else.
 func (m *Module) writeActionsError(w http.ResponseWriter, r *http.Request, err error) {
 	var e *actions.Error
-	switch {
-	case !errors.As(err, &e):
+	if !errors.As(err, &e) {
 		httpapi.Fail(m.log, w, r, err)
-	case e.Param != "":
-		httpapi.WriteErrorParams(w, e.Status, "actions."+e.Code, e.Message, map[string]any{"param": e.Param})
-	default:
-		httpapi.WriteErrorCode(w, e.Status, "actions."+e.Code, e.Message)
+		return
 	}
+	if params := e.Params(); params != nil {
+		httpapi.WriteErrorParams(w, e.Status, "actions."+e.Code, e.Message, params)
+		return
+	}
+	httpapi.WriteErrorCode(w, e.Status, "actions."+e.Code, e.Message)
 }
 
 func writeNotFound(w http.ResponseWriter) {

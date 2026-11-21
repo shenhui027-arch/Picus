@@ -696,7 +696,14 @@ func TestApprovingATerminalStartsItsWindow(t *testing.T) {
 	e.expect(http.StatusForbidden, "POST", "/api/v1/approvals/1/approve", `{}`, alice)
 	e.expect(http.StatusBadRequest, "POST", "/api/v1/approvals/1/approve", `{"record":false}`, carol)
 	// The approver may only take away: a longer window, a direction or root not asked for are refused.
-	for _, body := range []string{`{"minutes":60}`, `{"minutes":45}`, `{"upload":true}`, `{"root":true}`} {
+	for _, body := range []string{`{"minutes":60}`, `{"minutes":45}`} {
+		got := e.expect(http.StatusBadRequest, "POST", "/api/v1/approvals/1/approve", body, carol)
+		params, _ := got["params"].(map[string]any)
+		if got["code"] != "actions.minutes_invalid" || params["param"] != "minutes" || params["choices"] != "15/30" {
+			t.Fatalf("%s: %v", body, got)
+		}
+	}
+	for _, body := range []string{`{"upload":true}`, `{"root":true}`} {
 		if got := e.expect(http.StatusBadRequest, "POST", "/api/v1/approvals/1/approve", body, carol); got["code"] != "actions.invalid_params" {
 			t.Fatalf("%s: %v", body, got)
 		}

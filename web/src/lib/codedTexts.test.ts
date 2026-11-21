@@ -81,10 +81,19 @@ describe('coded texts in English', () => {
     const error = errorText('telemetry.source_unreachable', { source: 'Loki', reason: 'refused' }, '连不上 Loki：拒绝连接');
     expect(t('services.warnings.loki_failed', { error })).not.toMatch(han);
   });
+
+  it('list the window lengths a terminal request may ask for', () => {
+    const text = errorText('actions.minutes_invalid', { param: 'minutes', choices: '30/60/120/240/480' }, '参数 minutes 不合法');
+    expect(text).toBe('Invalid duration; choose 30/60/120/240/480 minutes');
+  });
 });
 
 describe('coded texts in Traditional Chinese', () => {
   it('word a probe timeout', () => {
     expect(i18n.getFixedT('zh-TW', 'telemetry')('errors.capabilities_probe_timeout', { cached: true })).toBe('本次探測超時，顯示的是上一次的結果');
+  });
+
+  it('list the window lengths a terminal request may ask for', () => {
+    expect(i18n.getFixedT('zh-TW', 'errors')('actions.minutes_invalid', { choices: '30/60/120/240/480' })).toBe('時長不合法，可選 30/60/120/240/480 分鐘');
   });
 });

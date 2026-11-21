@@ -856,8 +856,8 @@ func TestRequestRefusals(t *testing.T) {
 		{"viewer", viewer, ok, "auth.forbidden", on, http.StatusForbidden},
 		{"unknown device", alice, `{"device_id":99,"reason":"x"}`, "terminal.device_not_found", on, http.StatusBadRequest},
 		{"blank reason", alice, `{"device_id":3,"reason":" "}`, "actions.reason_required", on, http.StatusBadRequest},
-		{"a length not offered", alice, `{"device_id":3,"reason":"x","minutes":45}`, "actions.invalid_params", on, http.StatusBadRequest},
-		{"too long", alice, `{"device_id":3,"reason":"x","minutes":960}`, "actions.invalid_params", on, http.StatusBadRequest},
+		{"a length not offered", alice, `{"device_id":3,"reason":"x","minutes":45}`, "actions.minutes_invalid", on, http.StatusBadRequest},
+		{"too long", alice, `{"device_id":3,"reason":"x","minutes":960}`, "actions.minutes_invalid", on, http.StatusBadRequest},
 		{"upload not allowed", alice, `{"device_id":3,"reason":"x","upload":true}`, "terminal.transfer_not_enabled", on, http.StatusBadRequest},
 		{"download not allowed", alice, `{"device_id":3,"reason":"x","download":true}`, "terminal.transfer_not_enabled", on, http.StatusBadRequest},
 		// The recording is the approver's choice; the request has no say in it.
@@ -867,8 +867,15 @@ func TestRequestRefusals(t *testing.T) {
 		{"no pty on that machine", alice, ok, "terminal.unavailable_on_device", &edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash", Unavailable: "打不开伪终端"}, http.StatusBadRequest},
 	} {
 		e.devs.setScope(c.scope)
-		if got := e.expect(c.status, "POST", "/api/v1/terminal/requests", c.body, c.cookie); got["code"] != c.code {
+		got := e.expect(c.status, "POST", "/api/v1/terminal/requests", c.body, c.cookie)
+		if got["code"] != c.code {
 			t.Fatalf("%s: %v", c.name, got)
+		}
+		if c.code == "actions.minutes_invalid" {
+			params, _ := got["params"].(map[string]any)
+			if params["choices"] != "30/60/120/240/480" || params["param"] != "minutes" {
+				t.Fatalf("%s: %v", c.name, got)
+			}
 		}
 	}
 	// Another site cannot file one with the user's cookie.
@@ -898,6 +905,28 @@ func TestRequestRefusals(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM jobs WHERE kind = 'action_execute'`); n != 0 {
 		t.Fatalf("execute jobs %d", n)
 	}
+}
+
+func TestRequestNoApproverMatchesDetail(t *testing.T) {
+	e := newEnv(t, Options{})
+	solo := e.login("solo", "admin")
+	check := func(noApprover bool) {
+		t.Helper()
+		created := e.expect(http.StatusCreated, "POST", "/api/v1/terminal/requests", `{"device_id":3,"reason":"排查磁盘"}`, solo)
+		if created["no_approver"] != noApprover || created["can_decide"] != false || created["can_cancel"] != true || created["can_open"] != false {
+			t.Fatalf("created with no_approver=%t: %v", noApprover, created)
+		}
+		id := int64(created["id"].(float64))
+		detail := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/approvals/%d", id), "", solo)
+		for _, field := range []string{"no_approver", "can_decide", "can_cancel", "can_open"} {
+			if detail[field] != created[field] {
+				t.Errorf("%s: created %v, detail %v", field, created[field], detail[field])
+			}
+		}
+	}
+	check(true)
+	e.login("bob", "operator")
+	check(false)
 }
 
 func TestApprovalStartsTheWindow(t *testing.T) {
