@@ -447,6 +447,13 @@ platform_image() {
   say "平台镜像：$name（$PLATFORM_IMAGE_ID）"
 }
 
+# load_platform: the offline bundle, then the platform image (PLATFORM_IMAGE_ID), once per run.
+load_platform() {
+  [ -z "${PLATFORM_IMAGE_ID:-}" ] || return 0
+  [ -z "$BUNDLE" ] || docker load -i "$BUNDLE"
+  platform_image "$REGISTRY"
+}
+
 # container_image: the immutable ID of the image the picus container was created from, which is what runs;
 # fails when there is no such container.
 container_image() {
@@ -809,9 +816,18 @@ cmd_install() {
   fi
   verify_pkg
   verify_bundle
+  # VERSION is written by every install and upgrade and removed only by a purge. An application.yaml without
+  # it is one put here for a first install: a new machine taking over a backup's, or after a purge.
+  PLACED=""
   if [ -n "$HAVE_CONFIG" ]; then
-    current=$(installed_version)
-    [ "$current" = "$VERSION" ] || die "$DIR 里已安装 Picus $current，与发布包版本 $VERSION 不同。请改用：sh $0 upgrade --dir $DIR"
+    if [ -f "$DIR/VERSION" ]; then
+      current=$(installed_version)
+      [ "$current" = "$VERSION" ] || die "$DIR 里已安装 Picus $current，与发布包版本 $VERSION 不同。请改用：sh $0 upgrade --dir $DIR"
+    elif [ -f "$ENVF" ]; then
+      die "$DIR 有上次启动的设置（.compose.env），却没有 VERSION，无法确认装的是哪个版本。请把 VERSION 放回后重试；确认不要这份安装时先执行 sh $0 uninstall --dir $DIR --purge。"
+    else
+      PLACED=1
+    fi
   fi
   PROJECT=${PROJECT:-picus} PORT=${PORT:-5280} GRAFANA_PORT=${GRAFANA_PORT:-5281}
   OTLP_GRPC_PORT=${OTLP_GRPC_PORT:-4317} OTLP_HTTP_PORT=${OTLP_HTTP_PORT:-4318}
@@ -898,6 +914,22 @@ cmd_install() {
       pg_up || die "postgres 没有就绪，无法检查数据库谱系（sh $DIR/install.sh logs postgres 查看日志）。"
       check_lineage "" "请使用空数据库重新安装，或在备份后手动删除旧开发库再安装。"
     fi
+  elif [ -n "$PLACED" ]; then
+    # The project and data directory are the placed application.yaml's. A first install starts on empty
+    # data: a database with no install record here cannot be told to belong to this version or another.
+    load_platform
+    placed=$DIR/.compose.env.placed
+    if ! (umask 077 && picus_cli "$VERSION" "$DIR/application.yaml" config compose-env --version "$VERSION" > "$placed"); then
+      rm -f "$placed"
+      die "$DIR/application.yaml 有误（见上一行），改正后重新执行。"
+    fi
+    placed_project=$(env_get COMPOSE_PROJECT_NAME "$placed") placed_root=$(env_get DATA_ROOT "$placed")
+    rm -f "$placed"
+    if docker volume inspect "${placed_project}_postgres-data" > /dev/null 2>&1 ||
+      { [ -n "$placed_root" ] && [ -n "$(ls -A "$placed_root/postgres" 2> /dev/null)" ]; }; then
+      die "$DIR 里没有安装记录（VERSION），项目 $placed_project 却已有数据库数据${placed_root:+（$placed_root/postgres）}，无法确认它属于哪个版本，安装已中止。
+换机恢复请在空数据目录上安装，再用 restore --full 恢复备份；要沿用这份数据，请回到原来的安装目录操作。"
+    fi
   fi
 
   if [ -n "$HAVE_CONFIG" ]; then
@@ -909,8 +941,7 @@ cmd_install() {
     say "已生成 $DIR/application.yaml（权限 600）。"
   fi
 
-  [ -z "$BUNDLE" ] || docker load -i "$BUNDLE"
-  platform_image "$REGISTRY"
+  load_platform
   render "$VERSION" "$ENVF"
   DATA_ROOT=$(env_get DATA_ROOT)
   prepare_images
