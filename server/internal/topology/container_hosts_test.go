@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,67 @@ func TestTracedContainerIDsAreNoMachines(t *testing.T) {
 	}
 	if n := e.count(`SELECT count(*) FROM topology_nodes WHERE kind = 'service'`); n != 3 {
 		t.Errorf("services = %d, want 3", n)
+	}
+}
+
+// A machine the traces source made of a container's id goes in the first run after an Edge lists
+// the container, though the service has sent no span since: the cleanup reads the machines it made,
+// not this run's span window. It is audited and on the presence timeline. One that another source
+// also knows, one a person decided to keep, and one whose name is no known container's stay.
+func TestTracedContainerHostGoesWithoutNewSpans(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	const id = "89abcdef0123456789abcdef0123456789abcdef0123456789abcdef01234567"
+	const shared, kept = "fedcba987654", "aaaabbbbcccc" // short ids of two other containers
+	e.telemetry.services = []telemetry.ServiceState{{Name: "web", Source: "traces"}, {Name: "db", Source: "traces"},
+		{Name: "mq", Source: "traces"}, {Name: "api", Source: "traces"}}
+	e.telemetry.hosts = []telemetry.ServiceHost{{Service: "web", Host: id[:12]}, {Service: "db", Host: "db-01"},
+		{Service: "mq", Host: shared}, {Service: "api", Host: kept}}
+	e.mod.runTraces(ctx)
+	hostNamed := func(name string) int {
+		return e.count(`SELECT count(*) FROM topology_nodes n JOIN topology_aliases a ON a.node_id = n.id
+		                 WHERE n.kind = 'host' AND a.type = 'hostname' AND a.value = $1`, name)
+	}
+	for _, name := range []string{id[:12], "db-01", shared, kept} {
+		if hostNamed(name) != 1 {
+			t.Fatalf("before the containers are known, %s is taken for a machine", name)
+		}
+	}
+	if err := e.mod.recordPresence(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gone := e.aliasNode("hostname", id[:12])
+	// The SNMP source also knows one machine; a person decided to keep another.
+	e.apply(discover.Observation{Source: discover.SourceSNMP, Reporter: "core", Nodes: []discover.Node{{Ref: "x", Kind: discover.KindHost,
+		Name: shared, Aliases: []discover.Alias{{Type: discover.AliasHostname, Value: shared}}}}})
+	ack := e.aliasNode("hostname", kept)
+	e.exec(`INSERT INTO topology_offline_acks (object, node_id) VALUES ($1, $2)`, nodeObject(ack), ack)
+
+	e.telemetry.hosts = nil // no span in the last five minutes
+	e.apply(discover.FromHost(discover.ManagedHost{DeviceID: 7, Name: "docker-01"}, edgeproto.HostObservation{
+		Listeners: []edgeproto.Listener{},
+		Containers: []edgeproto.Container{{ID: id, Name: "web", Runtime: "docker", State: "running"},
+			{ID: shared + strings.Repeat("0", 52), Name: "mq", State: "running"}, {ID: kept + strings.Repeat("0", 52), Name: "api", State: "running"}},
+	}, nil))
+	e.mod.runTraces(ctx)
+	if err := e.mod.recordPresence(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if hostNamed(id[:12]) != 0 {
+		t.Fatal("a machine made of a known container's id stays while its service sends no span")
+	}
+	if hostNamed("db-01") != 1 || hostNamed(shared) != 1 || hostNamed(kept) != 1 {
+		t.Error("a machine that is no known container, that another source knows, or that a person kept, went")
+	}
+	if n := e.count(`SELECT count(*) FROM audit_log WHERE action = 'topology.traced_host_removed' AND actor = 'system' AND target = $1`,
+		fmt.Sprintf("topology_node/%d", gone)); n != 1 {
+		t.Errorf("audit rows for the machine = %d, want 1", n)
+	}
+	if n := e.count(`SELECT count(*) FROM audit_log WHERE action = 'topology.traced_host_removed'`); n != 1 {
+		t.Errorf("removal audit rows = %d, want 1", n)
+	}
+	if n := e.count(`SELECT count(*) FROM topology_presence_changes WHERE object = $1 AND to_state = 'removed'`, nodeObject(gone)); n != 1 {
+		t.Errorf("removed on the presence timeline = %d, want 1", n)
 	}
 }
 

@@ -241,10 +241,21 @@ func activeSince(prev serviceActivity, now time.Time, silence time.Duration) tim
 	return now
 }
 
+// runTraces reads services, calls and the hosts services run on from the trace store. First, and
+// whether or not the trace store answers, it deletes the machines an earlier run made of names
+// now known as containers', whether or not their services sent a span since.
 func (m *Module) runTraces(ctx context.Context) {
 	m.record(ctx, string(discover.SourceTraces), "", "", func(ctx context.Context) (outcome, error) {
 		ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
 		defer cancel()
+		containers := m.containerNames(ctx)
+		n, err := m.store.forgetTracedContainerHosts(ctx, containers)
+		if err != nil {
+			return outcome{}, err
+		}
+		if n > 0 {
+			m.log.Info("forget traced container hosts", "hosts", n)
+		}
 		services, err := m.telemetry.Services(ctx)
 		if err != nil {
 			return outcome{}, fail("upstream_unreachable", err.Error())
@@ -309,12 +320,9 @@ func (m *Module) runTraces(ctx context.Context) {
 				ConnectionType: c.ConnectionType, VirtualNode: c.VirtualNode, DBSystem: c.DBSystem,
 				ServerAddress: c.ServerAddress, ServerPort: c.ServerPort, Rate: c.Rate, FailedRate: c.FailedRate, Traffic: c.Traffic, Via: c.Via})
 		}
-		containers := m.containerNames(ctx)
-		var inContainers []string
 		for _, h := range hosts {
 			if containers.Has(h.Host) {
 				// A pod or a known container: the kube and Edge sources tie it, it is not a machine.
-				inContainers = append(inContainers, h.Host)
 				continue
 			}
 			g.Hosts = append(g.Hosts, discover.ServiceHost{Service: h.Service, Namespace: h.Namespace, Environment: h.Environment, Host: h.Host})
@@ -322,10 +330,6 @@ func (m *Module) runTraces(ctx context.Context) {
 		result, _, err := m.applyObservation(ctx, discover.FromServiceGraph(g))
 		result.notes = append(result.notes, notes...)
 		if err != nil {
-			return result, err
-		}
-		// Machines an earlier run made of such names (before their container was known) go now.
-		if err := m.store.forgetTracedHosts(ctx, inContainers); err != nil {
 			return result, err
 		}
 		m.traceCursor = now
