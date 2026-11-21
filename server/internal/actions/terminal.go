@@ -78,7 +78,7 @@ func (m *Module) RequestTerminal(ctx context.Context, user auth.User, p Terminal
 		minutes = TerminalDefaultMinutes
 	}
 	if !slices.Contains(TerminalMinuteChoices, minutes) {
-		return Request{}, &Error{Status: http.StatusBadRequest, Code: "invalid_params", Message: "参数 minutes 不合法", Param: "minutes"}
+		return Request{}, errMinutes(TerminalMinuteChoices)
 	}
 	params := map[string]string{"minutes": strconv.Itoa(minutes), "user": p.LoginUser, "shell": p.Shell}
 	for name, set := range map[string]bool{"privileged": p.Privileged, "root": p.Root, "upload": p.Upload, "download": p.Download} {
@@ -122,6 +122,16 @@ const TerminalMaxTransfers = 10000
 
 var errInvalidMaxTransfers = &Error{Status: http.StatusBadRequest, Code: "invalid_params", Message: "参数 max_transfers 不合法", Param: "max_transfers"}
 
+func errMinutes(choices []int) *Error {
+	return &Error{
+		Status:  http.StatusBadRequest,
+		Code:    "minutes_invalid",
+		Message: "参数 minutes 不合法，可选 " + joinChoices(choices) + " 分钟",
+		Param:   "minutes",
+		Choices: choices,
+	}
+}
+
 // TerminalChoice is what the approver of a terminal request may choose; nil fields are the
 // defaults. Only the console's approval passes one: no other path can change them.
 type TerminalChoice struct {
@@ -156,7 +166,13 @@ func (c TerminalChoice) terms(req Request) (*TerminalTerms, *Error) {
 	}
 	if c.Minutes != nil {
 		if *c.Minutes > t.Minutes || !slices.Contains(TerminalApproveMinutes, *c.Minutes) {
-			return nil, &Error{Status: http.StatusBadRequest, Code: "invalid_params", Message: "参数 minutes 不合法", Param: "minutes"}
+			var choices []int
+			for _, minutes := range TerminalApproveMinutes {
+				if minutes <= t.Minutes {
+					choices = append(choices, minutes)
+				}
+			}
+			return nil, errMinutes(choices)
 		}
 		t.Minutes = *c.Minutes
 	}

@@ -103,17 +103,44 @@ func New(pool *pgxpool.Pool, queue *jobs.Queue, devs Devices, incs Incidents, lo
 }
 
 // Error is a refusal the caller can act on: Code (without the "actions." prefix) is stable, Message
-// is the Chinese fallback text, Param names the parameter for "invalid_params", and Reason is the
-// code of the device's refusal for "not_allowed_on_device".
+// is the Chinese fallback text, Param names the invalid parameter, Choices lists its allowed
+// values when supplied, and Reason is the device's refusal code for "not_allowed_on_device".
 type Error struct {
 	Status  int
 	Code    string
 	Message string
 	Param   string
 	Reason  string
+	Choices []int
 }
 
 func (e *Error) Error() string { return e.Message }
+
+// Params returns the values for the translated error message, or nil when there are none.
+func (e *Error) Params() map[string]any {
+	params := map[string]any{}
+	if e.Param != "" {
+		params["param"] = e.Param
+	}
+	if e.Reason != "" {
+		params["reason"] = e.Reason
+	}
+	if len(e.Choices) > 0 {
+		params["choices"] = joinChoices(e.Choices)
+	}
+	if len(params) == 0 {
+		return nil
+	}
+	return params
+}
+
+func joinChoices(choices []int) string {
+	values := make([]string, len(choices))
+	for i, choice := range choices {
+		values[i] = strconv.Itoa(choice)
+	}
+	return strings.Join(values, "/")
+}
 
 func refuse(status int, code, message string) *Error {
 	return &Error{Status: status, Code: code, Message: message}
@@ -361,9 +388,13 @@ func (m *Module) propose(ctx context.Context, p Proposal, who requester, source 
 	if err != nil {
 		return Request{}, false, err
 	}
-	one := []Request{req}
-	m.markNoApprover(ctx, one, time.Now())
-	return one[0], existing, nil
+	if origin != nil {
+		// Automated proposals expose NoApprover to callers outside the HTTP request view.
+		one := []Request{req}
+		m.markNoApprover(ctx, one, time.Now())
+		req = one[0]
+	}
+	return req, existing, nil
 }
 
 // shorten is s cut to at most limit characters, ending in "…" when anything was cut.
@@ -688,6 +719,15 @@ func (m *Module) expireDue(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// View returns one request as the user sees it, including whether anyone can approve it and
+// what the user may do with it. Use it for detail and mutation responses that return one request.
+func (m *Module) View(ctx context.Context, r Request, user auth.User) Request {
+	now := time.Now()
+	one := []Request{r}
+	m.markNoApprover(ctx, one, now)
+	return m.forUser(one[0], user, now)
 }
 
 // forUser fills in what user may do with the request, and hides the output from viewers: what a

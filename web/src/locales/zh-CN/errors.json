@@ -172,6 +172,7 @@
     "root_unavailable": "这台主机没有开放 root 会话"
   },
   "actions": {
+    "minutes_invalid": "时长不合法，可选 {{choices}} 分钟",
     "terminal_not_requester": "只有申请人本人能打开这个终端",
     "root_unavailable": "这台主机没有开放 root 会话，可降为普通用户批准"
   },

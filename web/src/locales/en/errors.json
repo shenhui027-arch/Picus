@@ -172,6 +172,7 @@
     "root_unavailable": "This host does not allow root sessions"
   },
   "actions": {
+    "minutes_invalid": "Invalid duration; choose {{choices}} minutes",
     "terminal_not_requester": "Only the requester can open this terminal",
     "root_unavailable": "This host does not allow root sessions; approve as an ordinary user instead"
   },
