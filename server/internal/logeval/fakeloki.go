@@ -23,7 +23,7 @@ type Loki struct {
 
 func NewLoki(lines []Line, labels map[string]string) *Loki {
 	l := &Loki{lines: append([]Line(nil), lines...), labels: copyLabels(labels)}
-	// Own the input so callers cannot race queries by reusing their slices or maps.
+	// Own the slice and public labels while retaining the immutable labels shared by lines.
 	sort.SliceStable(l.lines, func(i, j int) bool { return l.lines[i].NS < l.lines[j].NS })
 	return l
 }
@@ -41,6 +41,9 @@ func copyLabels(labels map[string]string) map[string]string {
 
 func (l *Loki) lineLabels(line Line) map[string]string {
 	labels := copyLabels(l.labels)
+	for name, value := range line.Labels {
+		labels[name] = value
+	}
 	// Per-line values override extra labels when the line supplies them.
 	if line.Service != "" {
 		labels["service_name"] = line.Service
@@ -230,7 +233,7 @@ func (p *queryParser) filter(label string, line bool) (queryFilter, error) {
 	return f, nil
 }
 
-func (p *queryParser) logQuery() ([]queryFilter, error) {
+func (p *queryParser) selector() ([]queryFilter, error) {
 	if err := p.need("{", "selector"); err != nil {
 		return nil, err
 	}
@@ -253,6 +256,14 @@ func (p *queryParser) logQuery() ([]queryFilter, error) {
 				return nil, err
 			}
 		}
+	}
+	return filters, nil
+}
+
+func (p *queryParser) logQuery() ([]queryFilter, error) {
+	filters, err := p.selector()
+	if err != nil {
+		return nil, err
 	}
 	for {
 		p.space()
@@ -405,6 +416,14 @@ func (l *Loki) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(fmt.Errorf("method: expected GET"))
 		return
 	}
+	if label, ok := strings.CutPrefix(r.URL.Path, "/loki/api/v1/label/"); ok {
+		if label, ok = strings.CutSuffix(label, "/values"); ok {
+			if err := l.labelValues(w, r, label); err != nil {
+				fail(err)
+			}
+			return
+		}
+	}
 	if r.URL.Path != "/loki/api/v1/query_range" && r.URL.Path != "/loki/api/v1/query" {
 		fail(fmt.Errorf("endpoint: unsupported path %q", r.URL.Path))
 		return
@@ -480,6 +499,57 @@ func (l *Loki) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": resultType, "result": result}})
+}
+
+func (l *Loki) labelValues(w http.ResponseWriter, r *http.Request, label string) error {
+	params := r.URL.Query()
+	var filters []queryFilter
+	if query := params.Get("query"); query != "" {
+		p := queryParser{s: query}
+		var err error
+		filters, err = p.selector()
+		if err != nil {
+			return err
+		}
+		p.space()
+		if p.i != len(p.s) {
+			return fmt.Errorf("query: expected a stream selector")
+		}
+	}
+	start, end := int64(math.MinInt64), int64(math.MaxInt64)
+	for _, bound := range []struct {
+		name string
+		ns   *int64
+	}{{"start", &start}, {"end", &end}} {
+		if raw := params.Get(bound.name); raw != "" {
+			value, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil {
+				return fmt.Errorf("%s: expected Unix nanoseconds", bound.name)
+			}
+			*bound.ns = value
+		}
+	}
+	if end < start {
+		return fmt.Errorf("end: must be at least start")
+	}
+	seen := map[string]bool{}
+	lo := sort.Search(len(l.lines), func(i int) bool { return l.lines[i].NS >= start })
+	for _, line := range l.lines[lo:] {
+		if line.NS > end {
+			break
+		}
+		labels := l.lineLabels(line)
+		if value, ok := labels[label]; ok && allHold(filters, line, labels) {
+			seen[value] = true
+		}
+	}
+	values := make([]string, 0, len(seen))
+	for value := range seen {
+		values = append(values, value)
+	}
+	sort.Strings(values)
+	w.Header().Set("Content-Type", "application/json")
+	return json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": values})
 }
 
 type logStream struct {

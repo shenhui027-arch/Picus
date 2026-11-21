@@ -5,6 +5,7 @@ import (
 	"hash/fnv"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -46,6 +47,7 @@ type plan struct {
 	spikes      [][2]float64 // a false alarm on a recurring harmless spike: the alert must fire on one of these
 	notes       []string
 	reject      string // the topology does not suit the recipe: try another attempt
+	twin        *Twin
 
 	// A root that already broke out before faultAt: its earlier episodes lie in the baseline.
 	// The alert objectives and the baseline of the truth leave them out (an objective is set for
@@ -221,7 +223,7 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 	p.hostMetrics = r.IntN(2) == 0
 	for _, n := range t.nodes {
 		if !n.store && r.IntN(4) == 0 {
-			p.app[n.name] = true
+			p.app[n.id] = true
 		}
 	}
 	rc.plan(p)
@@ -232,15 +234,17 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 
 	sc := Scenario{Name: name, Seed: seed, Kind: rc.kind, Start: start, FaultAt: p.at(p.faultAt),
 		RootObject: p.rootObj, RootKind: p.rootKind, Change: p.change, Noise: p.noise, Missing: p.missing,
-		Step: time.Duration(p.step) * time.Second, LokiDown: p.lokiDown, Untraced: p.untraced, NoSpanMetrics: p.noMetrics}
+		Step: time.Duration(p.step) * time.Second, LokiDown: p.lokiDown, Twin: p.twin}
 	lag := 5 + 15*r.Float64()
 	sc.Lag = time.Duration(lag * float64(time.Second))
 
 	s := &sim{t: t, r: rand.New(rand.NewPCG(r.Uint64(), r.Uint64())), ids: rand.New(rand.NewPCG(r.Uint64(), r.Uint64())),
 		t0: start, t0ns: start.UnixNano(), horizon: horizon, traceFrom: p.faultAt - 20*60,
-		untraced: map[*node]bool{}, cpuBase: map[string]float64{}, diskBase: map[string]float64{}, diskFull: map[string]float64{}, memory: map[*slot]*memState{}, msgIdx: map[string]int32{}}
-	for _, name := range p.untraced {
-		s.untraced[t.byName[name]] = true
+		cpuBase: map[string]float64{}, diskBase: map[string]float64{}, diskFull: map[string]float64{}, memory: map[*slot]*memState{}, msgIdx: map[string]int32{}}
+	for _, id := range p.untraced {
+		n := t.byName[id]
+		n.untraced = true
+		sc.Untraced = append(sc.Untraced, n.name)
 	}
 	for _, h := range t.hosts {
 		s.cpuBase[h] = 0.12 + 0.25*r.Float64()
@@ -254,17 +258,21 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 		}
 	}
 	s.f = newFaultSet(p.faults)
+	scope := serviceScope()
 	for _, n := range t.nodes {
-		n.faults, n.untraced = s.f.of(n.name), s.untraced[n]
+		n.faults = s.f.of(n.id)
+		if !n.store {
+			n.logLabels = map[string]string{scope.Environment.Labels[0]: n.env}
+		}
 	}
 	for _, e := range t.edges {
-		e.faults = s.f.of(e.key())
+		e.faults = s.f.of(e.id())
 	}
 	// Instances: ids, deploys, and the restarts of a leaking heap.
 	for _, n := range t.nodes {
 		for i, sl := range n.slots {
 			sl.incs = []incarnation{{id: instanceID(r, n.name), from: -1e9, to: 1e9}}
-			for _, f := range s.f.of(n.name) {
+			for _, f := range n.faults {
 				switch f.Kind {
 				case fDeploy:
 					at := f.start + float64(i)*(20+30*r.Float64())
@@ -294,7 +302,7 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 			n.pool.holdSec = make([]float32, int(horizon)+1)
 			n.pool.satSec = make([]bool, int(horizon)+1)
 			n.pool.hold = n.pool.store.latMu * 1.3
-			for _, f := range s.f.of(n.name) {
+			for _, f := range n.faults {
 				if f.Kind == fPool {
 					n.pool.leak = f
 				}
@@ -405,7 +413,7 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 		sc.FaultAt = p.at(rec.sampleTime(k) - 120)
 	} else {
 		for _, n := range t.nodes {
-			if !n.rule || dropped[n.name] || rec.agg[n.idx] == nil {
+			if !n.rule || dropped[n.id] || rec.agg[n.idx] == nil {
 				continue
 			}
 			worst := 0.0
@@ -506,6 +514,7 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 	}
 	sc.End = sc.Now
 	sc.AlertService = target.n.name
+	sc.AlertNamespace, sc.AlertEnvironment = target.n.namespace, target.n.env
 	sc.AlertAt = p.at(alertAt)
 	for _, f := range fires {
 		if at := rec.sampleTime(f.k); at <= now {
@@ -526,7 +535,7 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 		}
 		cands := map[*node]bool{}
 		for _, o := range origins {
-			if o.name != p.rootObj {
+			if o != p.rootNode {
 				cands[o] = true
 			}
 			for a := range t.ancestors(o) {
@@ -538,7 +547,7 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 		fb, ft := rec.bin(math.Max(p.faultAt, alertAt-300)), rec.bin(now)
 		for _, n := range t.nodes {
 			h := rec.agg[n.idx]
-			if !cands[n] || h == nil || n.name == p.rootObj {
+			if !cands[n] || h == nil || n == p.rootNode {
 				continue
 			}
 			bc, be, bs := baseStats(h)
@@ -556,8 +565,9 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 	// What the stores hold at Now.
 	st := newStore()
 	noMetrics := map[string]bool{}
-	for _, n := range p.noMetrics {
-		noMetrics[n] = true
+	for _, id := range p.noMetrics {
+		noMetrics[id] = true
+		sc.NoSpanMetrics = append(sc.NoSpanMetrics, t.byName[id].name)
 	}
 	cat := newCatalog(t, s.insts, s.msgs)
 	rec.finish(st, cat, start.UnixMilli(), now, dropped, noMetrics)
@@ -589,7 +599,7 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 			if s.memory[sl] == nil {
 				continue
 			}
-			key := fmt.Sprintf("%s-%d", n.name, i+1)
+			key := fmt.Sprintf("%s-%d", n.id, i+1)
 			for _, inc := range sl.incs[1:] {
 				if inc.from > now {
 					break
@@ -602,18 +612,33 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 		}
 	}
 	sort.Strings(sc.Services)
+	sc.Services = slices.Compact(sc.Services)
 	sort.Strings(sc.Datastores)
+	sc.Datastores = slices.Compact(sc.Datastores)
 	sc.Hosts = append([]string(nil), t.hosts...)
 	sort.Strings(sc.Hosts)
 	sc.OnHost = map[string][]string{}
 	for _, h := range sc.Hosts {
 		for _, n := range t.onHost(h) {
-			sc.OnHost[h] = append(sc.OnHost[h], n.name)
+			sc.OnHost[h] = append(sc.OnHost[h], n.id)
 		}
 		sort.Strings(sc.OnHost[h])
 	}
 	for _, f := range p.faults {
-		sc.Faults = append(sc.Faults, *f)
+		truth := *f
+		if n := t.byName[f.Target]; n != nil {
+			truth.Target = n.name
+			if p.twin != nil {
+				truth.Environment = n.env
+			}
+		} else if f.Kind == fNetDelay || f.Kind == fNetLoss {
+			from, to, _ := strings.Cut(f.Target, "→")
+			truth.Target = t.byName[from].name + "→" + t.byName[to].name
+			if p.twin != nil {
+				truth.Environment = t.byName[from].env
+			}
+		}
+		sc.Faults = append(sc.Faults, truth)
 	}
 	sc.Note = fmt.Sprintf("拓扑 %s；%s", shape, strings.Join(p.notes, "；"))
 	if attempt > 0 {

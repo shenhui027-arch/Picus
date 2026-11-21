@@ -12,8 +12,10 @@ import (
 // spans, as it does in Tempo, where it is a virtual node with no spans of its own.
 type node struct {
 	idx       int
+	id        string
 	name      string
 	namespace string
+	env       string
 	store     bool   // a datastore
 	system    string // mysql | redis | kafka, for a datastore
 	addr      string // ip:port, for connection errors
@@ -44,6 +46,7 @@ type node struct {
 	bgWarn, bgErr         float64 // background lines per minute
 	bgWarnText, bgErrText string
 	bugText               string // what it says when its own code fails
+	logLabels             map[string]string
 
 	expected float64  // expected arrivals per second, from the entry rates and the edge probabilities
 	faults   []*Fault // the faults targeting it, during a simulation
@@ -74,6 +77,7 @@ type edge struct {
 }
 
 func (e *edge) key() string { return e.from.name + "→" + e.to.name }
+func (e *edge) id() string  { return e.from.id + "→" + e.to.id }
 
 // slot is one instance position (a pod): a sequence of incarnations, each with its own
 // service.instance.id. A restart or a deploy starts a new incarnation.
@@ -101,17 +105,20 @@ func (s *slot) at(t float64) *incarnation {
 type topo struct {
 	nodes    []*node
 	edges    []*edge
-	byName   map[string]*node
-	entry    *node // the main entry
-	island   *node // an entry with no call relation to the main graph
+	byName   map[string]*node // keyed by node ID
+	entry    *node            // the main entry
+	island   *node            // an entry with no call relation to the main graph
 	hosts    []string
 	optional *edge // a low-traffic optional call inside the main graph
 }
 
 func (t *topo) add(n *node) *node {
+	if n.id == "" {
+		n.id = n.name
+	}
 	n.idx = len(t.nodes)
 	t.nodes = append(t.nodes, n)
-	t.byName[n.name] = n
+	t.byName[n.id] = n
 	return n
 }
 
@@ -142,15 +149,23 @@ var (
 
 // pick draws one name from pool that is not used yet.
 func (t *topo) pick(r *rand.Rand, pool []string) string {
+	used := func(name string) bool {
+		for _, n := range t.nodes {
+			if n.name == name {
+				return true
+			}
+		}
+		return false
+	}
 	idx := r.Perm(len(pool))
 	for _, i := range idx {
-		if t.byName[pool[i]] == nil {
+		if !used(pool[i]) {
 			return pool[i]
 		}
 	}
 	for n := 2; ; n++ {
 		name := fmt.Sprintf("%s-%d", pool[idx[0]], n)
-		if t.byName[name] == nil {
+		if !used(name) {
 			return name
 		}
 	}
@@ -161,7 +176,7 @@ func uniform(r *rand.Rand, lo, hi float64) float64 { return lo + (hi-lo)*r.Float
 func (t *topo) service(r *rand.Rand, pool []string, ns string, entry bool) *node {
 	name := t.pick(r, pool)
 	n := &node{
-		name: name, namespace: ns,
+		name: name, namespace: ns, env: environment,
 		latMu: uniform(r, 0.004, 0.035), latSigma: uniform(r, 0.35, 0.7),
 		logEvery: 10 + r.IntN(30), jsonLog: r.IntN(3) == 0,
 		caller: fmt.Sprintf("%s.go:%d", strings.Split(name, "-")[0], 40+r.IntN(300)),
@@ -204,7 +219,7 @@ func (t *topo) service(r *rand.Rand, pool []string, ns string, entry bool) *node
 
 func (t *topo) datastore(r *rand.Rand, system string) *node {
 	pool := map[string][]string{"mysql": mysqlNames, "redis": redisNames, "kafka": kafkaNames}[system]
-	n := &node{name: t.pick(r, pool), store: true, system: system}
+	n := &node{name: t.pick(r, pool), env: environment, store: true, system: system}
 	n.namespace = ""
 	switch system {
 	case "mysql":

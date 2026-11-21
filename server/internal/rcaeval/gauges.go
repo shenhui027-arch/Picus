@@ -89,8 +89,10 @@ func (s *sim) gauges(st *store, r *rand.Rand, step, now float64, hostMetrics boo
 			}
 		}
 	}
+	scope := serviceScope()
+	nsLabel, envLabel := scope.Namespace.Labels[0], scope.Environment.Labels[0]
 	for _, n := range s.t.nodes {
-		if !app[n.name] {
+		if !app[n.id] {
 			continue
 		}
 		if p := n.pool; p != nil {
@@ -117,9 +119,9 @@ func (s *sim) gauges(st *store, r *rand.Rand, step, now float64, hostMetrics boo
 				u = math.Min(p.size, math.Round(u))
 				used[k], idle[k], maxv[k] = u, p.size-u, p.size
 			}
-			gauge(newLabels("__name__", "db_client_connections_usage", "service_name", n.name, "pool_name", p.name, "state", "used", "job", n.name), used)
-			gauge(newLabels("__name__", "db_client_connections_usage", "service_name", n.name, "pool_name", p.name, "state", "idle", "job", n.name), idle)
-			gauge(newLabels("__name__", "db_client_connections_max", "service_name", n.name, "pool_name", p.name, "job", n.name), maxv)
+			gauge(newLabels("__name__", "db_client_connections_usage", "service_name", n.name, nsLabel, n.namespace, envLabel, n.env, "pool_name", p.name, "state", "used", "job", n.name), used)
+			gauge(newLabels("__name__", "db_client_connections_usage", "service_name", n.name, nsLabel, n.namespace, envLabel, n.env, "pool_name", p.name, "state", "idle", "job", n.name), idle)
+			gauge(newLabels("__name__", "db_client_connections_max", "service_name", n.name, nsLabel, n.namespace, envLabel, n.env, "pool_name", p.name, "job", n.name), maxv)
 		}
 		for _, sl := range n.slots {
 			byID := map[string]*series{}
@@ -131,7 +133,7 @@ func (s *sim) gauges(st *store, r *rand.Rand, step, now float64, hostMetrics boo
 				}
 				sr := byID[inc.id]
 				if sr == nil {
-					sr = &series{labels: newLabels("__name__", "process_memory_usage_bytes", "service_name", n.name, "service_instance_id", inc.id, "job", n.name)}
+					sr = &series{labels: newLabels("__name__", "process_memory_usage_bytes", "service_name", n.name, nsLabel, n.namespace, envLabel, n.env, "service_instance_id", inc.id, "job", n.name)}
 					byID[inc.id] = sr
 					order = append(order, inc.id)
 				}
