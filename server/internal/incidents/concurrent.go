@@ -95,7 +95,7 @@ func categoryOf(it ConcurrentItem) Category {
 	if c.ObjectKind == "" && len(parts) > 0 {
 		c.ObjectKind = parts[0].kind
 	}
-	scope := scopeOf(it.Labels)
+	scope := ScopeOf(it.Labels)
 	switch c.ObjectKind {
 	case ObjectPod:
 		c.Scope = strings.TrimRight(scope.Cluster+"/"+scope.Namespace, "/")

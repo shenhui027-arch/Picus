@@ -59,6 +59,7 @@ type RCATracesResponse struct {
 	Missing      []string        `json:"missing"`
 
 	Ambiguous []RCAScopeConflict `json:"ambiguous,omitempty"`
+	Scoped    *RCAScope          `json:"scoped,omitempty"`
 }
 
 // RCATraceCall is an observed dependency, including peers without their own spans.
@@ -197,6 +198,27 @@ func (body *RCATracesResponse) failure(ctx context.Context, m *Module, group str
 		rcaTraceNote(&body.Missing, group+"："+message)
 		rcaTraceNote(&body.Incomplete, group+"有查询或读取失败，汇总仅来自成功读取的调用链")
 	}
+}
+
+func (b *rcaTempoBudget) scopeAttribute(ctx context.Context, m *Module, base config.Component, tr timeRange, attributes []string, value string) string {
+	start, end := unixSeconds(tr)
+	params := url.Values{"start": {start}, "end": {end}}
+	for _, attr := range attributes {
+		var resp struct {
+			TagValues []struct {
+				Value string `json:"value"`
+			} `json:"tagValues"`
+		}
+		if err := b.getJSON(ctx, m, base, "/api/v2/search/tag/resource."+attr+"/values", params, &resp); err != nil {
+			continue
+		}
+		for _, tag := range resp.TagValues {
+			if tag.Value == value {
+				return attr
+			}
+		}
+	}
+	return ""
 }
 
 func (b *rcaTempoBudget) search(ctx context.Context, m *Module, base config.Component, query string, tr timeRange, limit int) ([]rca.TraceRef, bool, error) {
@@ -522,7 +544,30 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	ctx, cancel := context.WithTimeout(r.Context(), rcaTraceTimeout)
 	defer cancel()
 	budget := &rcaTempoBudget{}
-	service := r.URL.Query().Get("service")
+	params := r.URL.Query()
+	service := params.Get("service")
+	scope := activeServiceScope()
+	var applied RCAScope
+	var filters []traceResourceFilter
+	confirm := func(value string, attributes []string, dimension string) string {
+		if value == "" {
+			return ""
+		}
+		attr := budget.scopeAttribute(ctx, m, base, timeRange{start: baseline.start, end: fault.end}, attributes, value)
+		if attr == "" {
+			rcaTraceNote(&body.Incomplete, "调用链：没能确认"+dimension+"属性，未按"+dimension+"过滤")
+			return ""
+		}
+		filters = append(filters, traceResourceFilter{attribute: attr, value: value})
+		return value
+	}
+	if service != "" {
+		applied.Namespace = confirm(strings.TrimSpace(params.Get("namespace")), scope.Namespace.Attributes, "命名空间")
+	}
+	applied.Environment = confirm(strings.TrimSpace(params.Get("environment")), scope.Environment.Attributes, "环境")
+	if applied != (RCAScope{}) {
+		body.Scoped = &applied
+	}
 	searchGroup := func(group, query string, window timeRange, perSlice int) [][]rca.TraceRef {
 		groups := make([][]rca.TraceRef, rcaTraceSliceCount)
 		for i := range groups {
@@ -545,7 +590,6 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	}
 	read := map[string]bool{}
 	samples := map[string]rcaTraceSample{}
-	scope := activeServiceScope()
 	scopes := map[string][]RCAScope{}
 	fetchGroup := func(group string, refs []rca.TraceRef, want rcaTraceClass) []rca.Trace {
 		traces := make([]rca.Trace, 0, len(refs))
@@ -610,9 +654,9 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		}
 		return traces
 	}
-	failedSlices := searchGroup("出错调用链", buildTraceQL(service, "error", 0), fault, (rcaFailedTraceLimit+rcaTraceSliceCount-1)/rcaTraceSliceCount)
+	failedSlices := searchGroup("出错调用链", buildTraceQL(service, "error", 0, filters...), fault, (rcaFailedTraceLimit+rcaTraceSliceCount-1)/rcaTraceSliceCount)
 	// HTTP 5xx roots can fail with status=unset and therefore escape the error-status search.
-	faultPilot := searchGroup("故障窗全量补漏", buildTraceQL(service, "", 0), fault, rcaTracePilotPerSlice)
+	faultPilot := searchGroup("故障窗全量补漏", buildTraceQL(service, "", 0, filters...), fault, rcaTracePilotPerSlice)
 	for i := range failedSlices {
 		failedSlices[i] = append(failedSlices[i], faultPilot[i]...)
 	}
@@ -621,7 +665,7 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		rcaTraceNote(&body.Incomplete, "故障窗出错及补漏样本超过 30 条，仅在前 30 条分散样本中识别失败请求")
 	}
 	failed := fetchGroup("出错调用链", failedRefs, rcaTraceFailed)
-	pilot := searchGroup("故障前基线样本", buildTraceQL(service, "", 0), baseline, rcaTracePilotPerSlice)
+	pilot := searchGroup("故障前基线样本", buildTraceQL(service, "", 0, filters...), baseline, rcaTracePilotPerSlice)
 	for i, refs := range pilot {
 		pilot[i] = pilot[i][:0]
 		for _, ref := range refs {
@@ -646,7 +690,7 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		sort.Float64s(durations)
 		threshold := durations[max(0, int(math.Ceil(float64(len(durations))*rcaTraceSlowQuantile))-1)]
 		body.Sampling.SlowThresholdMS = &threshold
-		slowSlices := searchGroup("慢调用链", buildTraceQL(service, "", int(math.Floor(threshold))), fault, rcaTracePilotPerSlice)
+		slowSlices := searchGroup("慢调用链", buildTraceQL(service, "", int(math.Floor(threshold)), filters...), fault, rcaTracePilotPerSlice)
 		for i := range slowSlices {
 			slowSlices[i] = append(slowSlices[i], failedSlices[i]...)
 		}
@@ -708,6 +752,13 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	}
 	if ctx.Err() != nil {
 		body.failure(ctx, m, "调用链", ctx.Err())
+	}
+	if body.Scoped != nil {
+		filter := rcaScopeFilter{alert: service, want: applied}
+		filter.observe(scopes)
+		for name, observed := range scopes {
+			scopes[name] = slices.DeleteFunc(observed, func(s RCAScope) bool { return !filter.matches(name, s) })
+		}
 	}
 	body.Ambiguous = rcaScopeConflicts(scopes)
 	httpapi.WriteJSON(w, http.StatusOK, body)

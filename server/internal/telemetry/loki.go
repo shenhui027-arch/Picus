@@ -444,12 +444,20 @@ func (m *Module) logLabels(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		m.fail(w, r, lokiSource, err)
 		return
 	}
+	label := "service_name"
+	if q := r.URL.Query(); q.Has("label") {
+		label = q.Get("label")
+		if !labelName.MatchString(label) {
+			m.fail(w, r, lokiSource, badRequest("telemetry.invalid_label", "label 不是合法的标签名"))
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	values, err := m.lokiLabelValues(ctx, "service_name", tr)
+	values, err := m.lokiLabelValues(ctx, label, tr)
 	if err != nil {
 		m.fail(w, r, lokiSource, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, list([]map[string]any{{"name": "service_name", "values": values}}))
+	httpapi.WriteJSON(w, http.StatusOK, list([]map[string]any{{"name": label, "values": values}}))
 }

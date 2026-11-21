@@ -232,6 +232,7 @@ type RCAAnomaliesResponse struct {
 
 	Ambiguous []RCAScopeConflict `json:"ambiguous,omitempty"`
 	Scoped    *RCAScope          `json:"scoped,omitempty"`
+	Resolved  []RCAScopeConflict `json:"resolved,omitempty"`
 }
 
 type rcaMetricQuery struct {
@@ -504,14 +505,26 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 		Namespace:   strings.TrimSpace(params.Get("namespace")),
 		Environment: strings.TrimSpace(params.Get("environment")),
 	}}
-	for _, q := range queries {
-		if q.id == "scopes" && q.queried && q.err == nil {
-			body.Scoped = filter.observe(q)
-			break
+	if filter.want != (RCAScope{}) {
+		for _, q := range queries {
+			if q.id == "scopes" && q.queried && q.err == nil {
+				scopes := rcaMetricScopes(q, nil)
+				body.Scoped = filter.observe(scopes)
+				body.Resolved = rcaScopeConflicts(scopes)
+				break
+			}
 		}
 	}
 	for i := range queries {
-		queries[i].matrix = filter.selectSeries(queries[i])
+		q := &queries[i]
+		q.matrix = filter.selectSeries(*q)
+		if q.id == "scopes" && len(body.Resolved) > 0 {
+			remaining := map[string]bool{}
+			for _, conflict := range rcaScopeConflicts(rcaMetricScopes(*q, nil)) {
+				remaining[conflict.Service] = true
+			}
+			body.Resolved = slices.DeleteFunc(body.Resolved, func(c RCAScopeConflict) bool { return remaining[c.Service] })
+		}
 	}
 	var graph []RCAEdge
 	for _, q := range queries {
@@ -642,6 +655,19 @@ func rcaMetricScope(metric model.Metric, scope *ServiceScope, prefix string) RCA
 	return RCAScope{Namespace: first(scope.Namespace.Labels), Environment: first(scope.Environment.Labels)}
 }
 
+func rcaMetricScopes(q rcaMetricQuery, names map[string]bool) map[string][]RCAScope {
+	scopes := map[string][]RCAScope{}
+	for _, stream := range q.matrix {
+		name := string(stream.Metric["service"])
+		if name != "" && (names == nil || names[name]) {
+			if scope := rcaMetricScope(stream.Metric, q.scope, ""); scope != (RCAScope{}) {
+				scopes[name] = append(scopes[name], scope)
+			}
+		}
+	}
+	return scopes
+}
+
 type rcaScopeFilter struct {
 	alert string
 	want  RCAScope
@@ -649,28 +675,24 @@ type rcaScopeFilter struct {
 }
 
 // Observe dimension presence before dropping any scope rows.
-func (f *rcaScopeFilter) observe(q rcaMetricQuery) *RCAScope {
-	if f.want == (RCAScope{}) {
-		return nil
-	}
-	f.known = map[string]RCAScope{}
+func (f *rcaScopeFilter) observe(scopes map[string][]RCAScope) *RCAScope {
+	f.known = make(map[string]RCAScope, len(scopes))
 	var effective RCAScope
-	for _, stream := range q.matrix {
-		name := string(stream.Metric["service"])
-		if name == "" {
-			continue
-		}
-		scope := rcaMetricScope(stream.Metric, q.scope, "")
-		known := f.known[name]
-		f.known[name] = RCAScope{Namespace: cmp.Or(known.Namespace, scope.Namespace), Environment: cmp.Or(known.Environment, scope.Environment)}
-		if f.alert == "" || name == f.alert {
-			if scope.Namespace == f.want.Namespace {
-				effective.Namespace = f.want.Namespace
-			}
-			if scope.Environment == f.want.Environment {
-				effective.Environment = f.want.Environment
+	for name, observed := range scopes {
+		var known RCAScope
+		for _, scope := range observed {
+			known.Namespace = cmp.Or(known.Namespace, scope.Namespace)
+			known.Environment = cmp.Or(known.Environment, scope.Environment)
+			if f.alert == "" || name == f.alert {
+				if scope.Namespace == f.want.Namespace {
+					effective.Namespace = f.want.Namespace
+				}
+				if scope.Environment == f.want.Environment {
+					effective.Environment = f.want.Environment
+				}
 			}
 		}
+		f.known[name] = known
 	}
 	if effective == (RCAScope{}) {
 		return nil
@@ -1055,18 +1077,7 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 		}
 	}
 	if q := byID["scopes"]; q != nil && q.queried && q.err == nil {
-		scopes := map[string][]RCAScope{}
-		for _, stream := range q.matrix {
-			name := string(stream.Metric["service"])
-			if name == "" || !inScope[name] {
-				continue
-			}
-			scope := rcaMetricScope(stream.Metric, q.scope, "")
-			if scope != (RCAScope{}) {
-				scopes[name] = append(scopes[name], scope)
-			}
-		}
-		body.Ambiguous = rcaScopeConflicts(scopes)
+		body.Ambiguous = rcaScopeConflicts(rcaMetricScopes(*q, inScope))
 	}
 	options := rca.DefaultOnsetOptions()
 	options.FaultStart = fault.start

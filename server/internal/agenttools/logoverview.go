@@ -40,6 +40,7 @@ const logStatsSchema = `{"type":"object","additionalProperties":false,"propertie
 }}`
 
 const logOverviewSchema = `{"type":"object","additionalProperties":false,"properties":{` + logScopeProperties + `,
+    "environment":{"type":"string","description":"只看这个部署环境的日志；告警带了就照抄。"},
     "lookback_minutes":{"type":"integer","minimum":1,"maximum":360,"default":30},
     "baseline_start":{"type":"string","description":"RFC3339，与 baseline_end 同填。自动基线取故障前 2 倍窗长（10 分钟至 2 小时），尽量跳过同范围旧告警，最多回看 24 小时。"},
     "baseline_end":{"type":"string","description":"RFC3339，不晚于故障开始。"}
@@ -90,17 +91,28 @@ func (a scopeArgs) validate() error {
 }
 
 func logSelector(names []string) string {
+	return logSelectorWith(names, "", "")
+}
+
+func logSelectorWith(names []string, label, value string) string {
+	suffix := "}"
+	if label != "" {
+		suffix = ", " + label + "=" + strconv.Quote(value) + suffix
+		if len(names) == 0 {
+			return `{service_name=~".+"` + suffix
+		}
+	}
 	quote := func(s string) string {
 		return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 	}
 	if len(names) == 1 {
-		return "{service_name=" + quote(names[0]) + "}"
+		return "{service_name=" + quote(names[0]) + suffix
 	}
 	escaped := make([]string, len(names))
 	for i, name := range names {
 		escaped[i] = regexp.QuoteMeta(name)
 	}
-	return "{service_name=~" + quote(strings.Join(escaped, "|")) + "}"
+	return "{service_name=~" + quote(strings.Join(escaped, "|")) + suffix
 }
 
 func (a scopeArgs) exactScope() logScope {
@@ -297,25 +309,35 @@ func logJSONSize(v any) (int, error) {
 }
 
 type logScope struct {
-	How      string   `json:"how"`
-	Services []string `json:"services,omitempty"`
-	Selector string   `json:"selector"`
+	How         string   `json:"how"`
+	Services    []string `json:"services,omitempty"`
+	Selector    string   `json:"selector"`
+	Environment string   `json:"environment,omitempty"`
+
+	environmentLabel string
+}
+
+func (s *logScope) setEnvironment(label, value string) {
+	s.Selector = logSelectorWith(s.Services, label, value)
+	s.Environment, s.environmentLabel = value, label
 }
 
 // Breadth-first discovery keeps nearby services when the scope has to be capped.
-func (t *toolset) overviewScope(ctx context.Context, user auth.User, a scopeArgs) (logScope, []string) {
+func (t *toolset) overviewScope(ctx context.Context, user auth.User, a scopeArgs, environment string) (logScope, []string) {
 	scope := a.exactScope()
 	if a.Service == "" {
 		return scope, nil
 	}
 	scope.How = "service_dependencies"
+	type serviceItem struct {
+		Name         string `json:"name"`
+		Environment  string `json:"environment"`
+		Dependencies []struct {
+			Name string `json:"name"`
+		} `json:"dependencies"`
+	}
 	var resp struct {
-		Items []struct {
-			Name         string `json:"name"`
-			Dependencies []struct {
-				Name string `json:"name"`
-			} `json:"dependencies"`
-		} `json:"items"`
+		Items      []serviceItem `json:"items"`
 		Components []struct {
 			Name string `json:"name"`
 		} `json:"components"`
@@ -323,16 +345,16 @@ func (t *toolset) overviewScope(ctx context.Context, user auth.User, a scopeArgs
 	err := t.get(ctx, user, "/api/v1/telemetry/services", nil, &resp)
 	// A component without traces has no dependencies, but it is known.
 	for _, c := range resp.Components {
-		resp.Items = append(resp.Items, struct {
-			Name         string `json:"name"`
-			Dependencies []struct {
-				Name string `json:"name"`
-			} `json:"dependencies"`
-		}{Name: c.Name})
+		resp.Items = append(resp.Items, serviceItem{Name: c.Name})
 	}
 	index := make(map[string]int)
 	for i, item := range resp.Items {
-		index[strings.ToLower(item.Name)] = i
+		key := strings.ToLower(item.Name)
+		if previous, ok := index[key]; ok && environment != "" &&
+			resp.Items[previous].Environment == environment && item.Environment != environment {
+			continue
+		}
+		index[key] = i
 	}
 	root, found := index[strings.ToLower(a.Service)]
 	if err != nil || !found {
@@ -375,7 +397,11 @@ func (t *toolset) overviewScope(ctx context.Context, user auth.User, a scopeArgs
 			}
 		}
 		if head == 0 {
-			for _, item := range resp.Items {
+			for i, item := range resp.Items {
+				preferred := index[strings.ToLower(item.Name)]
+				if environment != "" && i != preferred && resp.Items[preferred].Environment == environment {
+					continue
+				}
 				for _, dep := range item.Dependencies {
 					if strings.EqualFold(dep.Name, a.Service) {
 						// Callers belong to the scope, but their own dependencies do not.
@@ -781,7 +807,7 @@ func (t *toolset) readLogOverview(ctx context.Context, user auth.User, fault win
 	if len(scope.Services) > 0 {
 		names := slices.Clone(scope.Services)
 		slices.Sort(names)
-		selector = logSelector(slices.Compact(names))
+		selector = logSelectorWith(slices.Compact(names), scope.environmentLabel, scope.Environment)
 	}
 	if matchers, err := parser.ParseMetricSelector(selector); err == nil {
 		parts := make([]string, 0, len(matchers))
@@ -809,6 +835,7 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	var a struct {
 		scopeArgs
 		timeArgs
+		Environment   string `json:"environment"`
 		BaselineStart string `json:"baseline_start"`
 		BaselineEnd   string `json:"baseline_end"`
 	}
@@ -828,12 +855,20 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	if fault.end.Sub(fault.start) > 6*time.Hour {
 		return agent.ToolResult{}, userError("故障时间窗不能超过 6 小时：请缩短，或分段查看")
 	}
-	scope, blind := t.overviewScope(ctx, user, a.scopeArgs)
+	env := strings.TrimSpace(a.Environment)
+	scope, blind := t.overviewScope(ctx, user, a.scopeArgs, env)
 	baseline, skipped, baselineBlind, err := t.overviewBaseline(ctx, user, fault, scope, a.BaselineStart, a.BaselineEnd)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
 	blind = append(blind, baselineBlind...)
+	if env != "" && scope.How != "selector" {
+		if label, note := t.logEnvironment(ctx, user, fault, env); label != "" {
+			scope.setEnvironment(label, env)
+		} else {
+			blind = append(blind, note)
+		}
+	}
 	resp, err := t.readLogOverview(ctx, user, fault, scope, baseline)
 	if err != nil {
 		return agent.ToolResult{}, err
