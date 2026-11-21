@@ -306,6 +306,7 @@ type outcome struct {
 	final     json.RawMessage
 	err       string
 	errReason llm.Reason
+	closed    bool // a specialist was cut off by the closing turn
 }
 
 func (r *run) specs(l *loop) []llm.ToolSpec {
@@ -1200,9 +1201,9 @@ func (r *run) check(f *FinalTool, args json.RawMessage) (err error) {
 	return f.Check(args, slices.Clone(r.steps))
 }
 
-// delegate hands a sub-task to a specialist and returns its conclusion to the coordinator. The
-// specialist works within the time of the run and has no allowance of its own; it is done when it
-// answers in text without calling a tool, and that text is its conclusion.
+// delegate hands a sub-task to a specialist and returns its conclusion to the coordinator, or its
+// partial findings if the run enters the closing turn. The specialist works within the time of the
+// run and has no allowance of its own; an answer in text without tool calls is its conclusion.
 func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 	r.toolCalls++
 	_, schema := delegateSpec(l.specialists)
@@ -1289,15 +1290,21 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 		stop = &outcome{status: StatusLimit, stop: StopMaxDuration}
 	default:
 		text := strings.TrimSpace(out.text)
-		if text == "" || out.errReason.Code == ErrorNoAnswer {
-			// Text of an earlier turn is not a conclusion.
-			text = msgNoConclusion
+		step.Status = StepOK
+		if out.closed {
+			reply.Text = fmt.Sprintf(msgPartialFindings, sp.Name) + r.partialFindings(parent, text)
+			step.Summary = firstLine(reply.Text)
+		} else {
+			if text == "" || out.errReason.Code == ErrorNoAnswer {
+				// Text of an earlier turn is not a conclusion.
+				text = msgNoConclusion
+			}
+			if out.stop == StopMaxTokens {
+				text += "\n\n（注意：专家的回答达到长度上限被截断。）"
+			}
+			step.Summary = firstLine(text)
+			reply.Text = fmt.Sprintf("%s 的结论（其中的引用号对应它取得的依据，可直接引用）：\n%s", sp.Name, text)
 		}
-		if out.stop == StopMaxTokens {
-			text += "\n\n（注意：专家的回答达到长度上限被截断。）"
-		}
-		step.Status, step.Summary = StepOK, firstLine(text)
-		reply.Text = fmt.Sprintf("%s 的结论（其中的引用号对应它取得的依据，可直接引用）：\n%s", sp.Name, text)
 	}
 	step.Result = reply.Text
 	if err := r.end(idx, true); err != nil && stop == nil {
