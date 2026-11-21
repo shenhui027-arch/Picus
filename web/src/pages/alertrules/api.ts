@@ -53,11 +53,25 @@ interface RuleList {
   items: Rule[];
   total: number;
   editable: boolean;
-  readonly_reason: '' | 'not_configured' | 'external_source';
+  readonly_reason: '' | 'not_configured';
+  delivery: RuleDelivery;
   severities: SeverityLevel[];
   /** Why the live state could not be read; the rules themselves are still listed. */
   load_error: { code: string; message: string; params?: Record<string, unknown> } | null;
 }
+
+/**
+ * How the saved rules reach the rule engine: written for the bundled Prometheus, pushed to a ruler
+ * (Mimir, Cortex), or a file to download for any other (Prometheus, Thanos Ruler, vmalert), with a
+ * check that what runs there matches. `unknown`: whether it is Mimir could not be told, so saving is refused for now.
+ */
+export interface RuleDelivery {
+  mode: 'bundled' | 'ruler' | 'file' | 'unknown' | 'none';
+  namespace?: string;
+  drift: { state: 'in_sync' | 'drifted' | 'unreadable'; differences: string[] | null; message: string } | null;
+}
+
+export const ruleFileURL = '/api/v1/alert-rules/file';
 
 export interface RuleInput {
   name: string;

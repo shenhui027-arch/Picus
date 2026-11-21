@@ -1,24 +1,32 @@
-// Package alertrules lists alert rules and publishes enabled catalog rules to the platform's
-// Prometheus. Rules are read only when the configured source is external.
+// Package alertrules lists alert rules and delivers enabled catalog rules to Prometheus or a ruler.
 package alertrules
 
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
+	"github.com/prometheus/common/model"
+	"github.com/prometheus/prometheus/model/rulefmt"
+	"github.com/prometheus/prometheus/promql/parser"
+	"gopkg.in/yaml.v3"
 
 	"picus/internal/catalog"
 	"picus/internal/config"
@@ -42,27 +50,34 @@ type Incidents interface {
 
 // Service serves /api/v1/alert-rules.
 type Service struct {
-	pool      *pgxpool.Pool
-	rules     Rules
-	incidents Incidents
-	source    atomic.Pointer[func(string) config.Component]
-	dir       string
-	reloadURL string
-	client    *http.Client
-	log       *slog.Logger
+	pool         *pgxpool.Pool
+	rules        Rules
+	incidents    Incidents
+	source       atomic.Pointer[func(string) config.Component]
+	dir          string
+	reloadURL    string
+	client       *http.Client
+	log          *slog.Logger
+	ruleDelivery config.AlertRuleDelivery
+
+	probeMu sync.Mutex
+	probe   *mimirProbe
 }
 
 func New(pool *pgxpool.Pool, rules Rules, incidentService Incidents, cfg config.Config, log *slog.Logger) *Service {
 	s := &Service{pool: pool, rules: rules, incidents: incidentService,
-		dir: cfg.RulesDir, reloadURL: cfg.PrometheusReloadURL,
+		dir: cfg.RulesDir, reloadURL: cfg.PrometheusReloadURL, ruleDelivery: cfg.Alerting.Rules,
 		client: &http.Client{Timeout: reloadTimeout, CheckRedirect: httpapi.NoRedirect}, log: log}
+	if s.ruleDelivery.Namespace == "" {
+		s.ruleDelivery.Namespace = "picus"
+	}
 	source := cfg.Component
 	s.source.Store(&source)
 	activeService.Store(s)
 	return s
 }
 
-// UseSources follows the data source settings, so pointing Prometheus elsewhere makes the rules read only.
+// UseSources follows changes to the Prometheus data source settings.
 func (s *Service) UseSources(r interface{ Source(string) config.Component }) {
 	source := r.Source
 	s.source.Store(&source)
@@ -75,31 +90,167 @@ func (s *Service) prometheusSource() config.Component {
 	return config.Component{}
 }
 
-// mode says whether the custom rules can be written, and if not, why: "not_configured" or "external_source".
-func (s *Service) mode() (bool, string) {
-	if s.dir == "" || s.reloadURL == "" {
-		return false, "not_configured"
+type delivery struct {
+	Mode      string
+	RulerURL  string
+	Namespace string
+	Tenant    string
+}
+
+func (s *Service) delivery(ctx context.Context) delivery {
+	source := s.prometheusSource()
+	if source.URL == "" {
+		return delivery{Mode: "none"}
 	}
-	reload, err1 := url.Parse(s.reloadURL)
-	source, err2 := url.Parse(s.prometheusSource().URL)
-	if err1 != nil || err2 != nil || reload.Host == "" || reload.Host != source.Host {
-		return false, "external_source"
+	base, sourceErr := url.Parse(source.URL)
+	if s.dir != "" && s.reloadURL != "" && sourceErr == nil {
+		if reload, err := url.Parse(s.reloadURL); err == nil && reload.Host != "" && reload.Host == base.Host {
+			return delivery{Mode: "bundled"}
+		}
 	}
-	return true, ""
+
+	rulerURL := s.ruleDelivery.RulerURL
+	if rulerURL == "" {
+		if sourceErr != nil {
+			return delivery{Mode: "unknown"}
+		}
+		mimir, known := s.isMimir(ctx, source, base)
+		if !known {
+			return delivery{Mode: "unknown"}
+		}
+		if mimir {
+			rulerURL = base.JoinPath("config/v1/rules").String()
+		}
+	}
+	if rulerURL != "" {
+		return delivery{Mode: "ruler", RulerURL: rulerURL, Namespace: s.ruleDelivery.Namespace, Tenant: s.ruleDelivery.Tenant}
+	}
+	return delivery{Mode: "file"}
+}
+
+type mimirProbe struct {
+	url        string
+	done       chan struct{}
+	mimir      bool
+	until      time.Time // set only for a definitive probe result
+	retryAfter time.Time // set only after the probe's own timeout
+}
+
+func (s *Service) isMimir(ctx context.Context, source config.Component, base *url.URL) (mimir, known bool) {
+	s.probeMu.Lock()
+	if current := s.probe; current != nil {
+		select {
+		case <-current.done:
+			if current.url == source.URL {
+				now := time.Now()
+				if now.Before(current.until) {
+					s.probeMu.Unlock()
+					return current.mimir, true
+				}
+				if now.Before(current.retryAfter) {
+					s.probeMu.Unlock()
+					return false, false
+				}
+			}
+		default:
+			s.probeMu.Unlock()
+			if current.url != source.URL {
+				return false, false
+			}
+			// Share the running probe, respecting the waiting request's own deadline.
+			select {
+			case <-current.done:
+				return current.mimir, !current.until.IsZero()
+			case <-ctx.Done():
+				return false, false
+			}
+		}
+	}
+	current := &mimirProbe{url: source.URL, done: make(chan struct{})}
+	s.probe = current
+	s.probeMu.Unlock()
+
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	mimir, known = s.probeMimir(probeCtx, source, base)
+	current.mimir = mimir
+	if known {
+		current.until = time.Now().Add(10 * time.Minute)
+	} else if probeCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+		// Catalog saves are serialized and would otherwise each wait for a dead source.
+		current.retryAfter = time.Now().Add(15 * time.Second)
+	}
+	close(current.done)
+	return mimir, known
+}
+
+func (s *Service) probeMimir(ctx context.Context, source config.Component, base *url.URL) (mimir, known bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base.JoinPath("api/v1/status/buildinfo").String(), nil)
+	if err != nil {
+		return false, false
+	}
+	if source.AuthHeader != "" {
+		req.Header.Set("Authorization", source.AuthHeader)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return false, false
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode / 100 {
+	case 4:
+		return false, true
+	case 2:
+		var info struct {
+			Status string `json:"status"`
+			Data   *struct {
+				Application string `json:"application"`
+			} `json:"data"`
+		}
+		const maxBuildInfoBytes = 64 << 10
+		data, err := io.ReadAll(io.LimitReader(resp.Body, maxBuildInfoBytes+1))
+		if err != nil || len(data) > maxBuildInfoBytes || json.Unmarshal(data, &info) != nil {
+			return false, false
+		}
+		if info.Data == nil || (info.Status != "" && info.Status != "success") {
+			return false, false
+		}
+		return strings.Contains(strings.ToLower(info.Data.Application), "mimir"), true
+	default:
+		return false, false
+	}
+}
+
+func customGroup(g v1.RuleGroup, mode string) bool {
+	if mode == "bundled" {
+		return filepath.Base(g.File) == fileName
+	}
+	return g.Name == groupName
 }
 
 func (s *Service) publish(ctx context.Context) error {
-	if editable, _ := s.mode(); !editable {
-		return refuse(http.StatusConflict, "readonly", "当前接的不是平台自带的 Prometheus，告警规则只读", nil)
+	d := s.delivery(ctx)
+	switch d.Mode {
+	case "none":
+		return refuse(http.StatusConflict, "not_configured", "没有配置 Prometheus 数据源，告警规则只读", nil)
+	case "unknown":
+		return refuse(http.StatusBadGateway, "ruler_probe_failed", "无法确认外接 Prometheus 是否为 Mimir，规则没有保存；请稍后重试，或在 application.yaml 的 alerting.rules.ruler_url 显式填写 Ruler 地址", nil)
 	}
 	value := activeRules.Load()
 	if value == nil {
 		return nil
 	}
 	if len(value.rules) != 0 {
-		if err := s.checkNames(ctx, value.rules); err != nil {
+		if err := s.checkNames(ctx, value.rules, d.Mode); err != nil {
 			return err
 		}
+	}
+
+	switch d.Mode {
+	case "ruler":
+		return s.publishRuler(ctx, d, value)
+	case "file":
+		return nil
 	}
 
 	path := filepath.Join(s.dir, fileName)
@@ -124,7 +275,7 @@ func (s *Service) publish(ctx context.Context) error {
 	return nil
 }
 
-func (s *Service) checkNames(ctx context.Context, rules []customRule) error {
+func (s *Service) checkNames(ctx context.Context, rules []customRule, mode string) error {
 	groups, err := s.rules.AlertRules(ctx)
 	if err != nil {
 		if failure, ok := telemetry.FailureOf(err); ok {
@@ -134,7 +285,7 @@ func (s *Service) checkNames(ctx context.Context, rules []customRule) error {
 	}
 	builtin := make(map[string]bool)
 	for _, g := range groups {
-		if filepath.Base(g.File) == fileName {
+		if customGroup(g, mode) {
 			continue
 		}
 		for _, raw := range g.Rules {
@@ -149,6 +300,236 @@ func (s *Service) checkNames(ctx context.Context, rules []customRule) error {
 		}
 	}
 	return nil
+}
+
+// publishRuler confirms the stored configuration. Rule evaluation catches up asynchronously.
+func (s *Service) publishRuler(ctx context.Context, d delivery, value *ruleCatalog) error {
+	method := http.MethodDelete
+	var content []byte
+	if value.enabled != 0 {
+		var err error
+		content, err = yaml.Marshal(value.group)
+		if err != nil {
+			return refuse(http.StatusBadGateway, "ruler_invalid_response", "无法生成 Ruler 的规则组配置", nil)
+		}
+		method = http.MethodPost
+	}
+
+	source := s.prometheusSource()
+	_, previous, failure := s.rulerGroup(ctx, d, source)
+	if failure != nil {
+		return failure
+	}
+	_, failure = s.rulerRequest(ctx, d, source, method, content)
+	if failure == nil {
+		actual, data, err := s.rulerGroup(ctx, d, source)
+		failure = err
+		if failure == nil {
+			result := compareRules(value, actual.Rules)
+			if result.State == "in_sync" && (data == nil) == (value.enabled == 0) {
+				return nil
+			}
+			failure = refuse(http.StatusBadGateway, "ruler_not_applied", "Ruler 中的规则组与本次下发的配置不一致", map[string]any{"differences": result.Differences})
+		}
+	}
+
+	method = http.MethodDelete
+	if previous != nil {
+		method = http.MethodPost
+	}
+	if _, err := s.rulerRequest(context.WithoutCancel(ctx), d, source, method, previous); err != nil {
+		return refuse(http.StatusBadGateway, "ruler_restore_failed", "Ruler 下发失败，没能恢复上一份规则组："+err.Message,
+			map[string]any{"cause_code": failure.Code, "cause_params": failure.Params, "detail": err.Message})
+	}
+	return failure
+}
+
+func (s *Service) rulerGroup(ctx context.Context, d delivery, source config.Component) (rulefmt.RuleGroup, []byte, *catalog.PublishError) {
+	var group rulefmt.RuleGroup
+	data, failure := s.rulerRequest(ctx, d, source, http.MethodGet, nil)
+	if failure != nil || data == nil {
+		return group, data, failure
+	}
+	if err := yaml.Unmarshal(data, &group); err != nil || group.Name != groupName {
+		return group, nil, refuse(http.StatusBadGateway, "ruler_invalid_response", "Ruler 返回的规则组内容无效", nil)
+	}
+	return group, data, nil
+}
+
+func (s *Service) rulerRequest(ctx context.Context, d delivery, source config.Component, method string, content []byte) ([]byte, *catalog.PublishError) {
+	namespace := d.Namespace
+	// Keep dot-only namespaces as path segments when joining the URL.
+	if namespace == "." || namespace == ".." {
+		namespace = strings.ReplaceAll(namespace, ".", "%2E")
+	}
+	parts := []string{namespace}
+	if method != http.MethodPost {
+		parts = append(parts, groupName)
+	}
+	endpoint, err := url.JoinPath(d.RulerURL, parts...)
+	if err != nil {
+		return nil, refuse(http.StatusBadGateway, "ruler_url_invalid", "Ruler 配置接口地址不合法", nil)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(content))
+	if err != nil {
+		return nil, refuse(http.StatusBadGateway, "ruler_url_invalid", "Ruler 配置接口地址不合法", nil)
+	}
+	if d.Tenant != "" {
+		req.Header.Set("X-Scope-OrgID", d.Tenant)
+	}
+	if base, err := url.Parse(source.URL); err == nil && source.AuthHeader != "" && base.Host == req.URL.Host {
+		req.Header.Set("Authorization", source.AuthHeader)
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/yaml")
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		reason := telemetry.ConnectionCause(err)
+		return nil, refuse(http.StatusBadGateway, "ruler_unreachable", "连不上 Ruler（"+telemetry.ConnectionPhrase(reason)+"）", map[string]any{"reason": reason})
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound && method != http.MethodPost {
+		return nil, nil
+	}
+	if resp.StatusCode/100 != 2 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		detail := strings.TrimSpace(string(body))
+		if detail == "" {
+			detail = resp.Status
+		}
+		if resp.Request != nil {
+			req = resp.Request // Includes Basic auth added by the client for URL userinfo.
+		}
+		if header := req.Header.Get("Authorization"); header != "" {
+			detail = strings.ReplaceAll(detail, header, "***")
+			if _, credential, ok := strings.Cut(header, " "); ok && credential != "" {
+				detail = strings.ReplaceAll(detail, credential, "***")
+			}
+		}
+		if _, password, ok := req.BasicAuth(); ok && password != "" {
+			detail = strings.ReplaceAll(detail, password, "***")
+		}
+		detail = textutil.ClipRunes(detail, 300)
+		return nil, refuse(http.StatusBadGateway, "ruler_rejected", "Ruler 拒绝了请求："+detail, map[string]any{"detail": detail})
+	}
+	if method != http.MethodGet {
+		return nil, nil
+	}
+	const maxGroupBytes = 128 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxGroupBytes+1))
+	if err != nil {
+		reason := telemetry.ConnectionCause(err)
+		return nil, refuse(http.StatusBadGateway, "ruler_unreachable", "没能读完 Ruler 返回的规则组（"+telemetry.ConnectionPhrase(reason)+"）", map[string]any{"reason": reason})
+	}
+	if len(data) > maxGroupBytes {
+		return nil, refuse(http.StatusBadGateway, "ruler_invalid_response", "Ruler 返回的规则组超过大小限制", nil)
+	}
+	return data, nil
+}
+
+type driftResult struct {
+	State       string   `json:"state"`
+	Differences []string `json:"differences"`
+	Message     string   `json:"message"`
+}
+
+func (s *Service) drift(ctx context.Context, d delivery) driftResult {
+	unlock := catalog.Lock(Dir)
+	value := activeRules.Load()
+	unlock()
+	group, _, failure := s.rulerGroup(ctx, d, s.prometheusSource())
+	if failure != nil {
+		// The list is open to viewers: the ruler's own words go to the log only.
+		message := "读不到 Ruler 规则组"
+		switch failure.Code {
+		case "alertrules.ruler_unreachable":
+			message = "连不上 Ruler"
+		case "alertrules.ruler_url_invalid":
+			message = "Ruler 配置接口地址不合法"
+		case "alertrules.ruler_invalid_response":
+			message = "Ruler 返回的规则组内容无效"
+		case "alertrules.ruler_rejected":
+			message = "Ruler 拒绝了请求"
+		}
+		s.log.Warn("read Ruler rule group", "code", failure.Code, "message", failure.Message)
+		return driftResult{State: "unreadable", Differences: []string{}, Message: message}
+	}
+	return compareRules(value, group.Rules)
+}
+
+func fileDrift(value *ruleCatalog, groups []v1.RuleGroup) driftResult {
+	var actual []rulefmt.Rule
+	for _, group := range groups {
+		if group.Name != groupName {
+			continue
+		}
+		for _, raw := range group.Rules {
+			switch rule := raw.(type) {
+			case v1.AlertingRule:
+				labels := make(map[string]string, len(rule.Labels))
+				for name, label := range rule.Labels {
+					labels[string(name)] = string(label)
+				}
+				annotations := make(map[string]string, len(rule.Annotations))
+				for name, annotation := range rule.Annotations {
+					annotations[string(name)] = string(annotation)
+				}
+				actual = append(actual, rulefmt.Rule{
+					Alert: rule.Name, Expr: rule.Query, For: model.Duration(math.Round(rule.Duration * float64(time.Second))),
+					Labels: labels, Annotations: annotations,
+				})
+			case v1.RecordingRule:
+				actual = append(actual, rulefmt.Rule{Record: rule.Name})
+			}
+		}
+	}
+	return compareRules(value, actual)
+}
+
+func compareRules(value *ruleCatalog, actual []rulefmt.Rule) driftResult {
+	result := driftResult{State: "in_sync", Differences: []string{}}
+	add := func(difference string) {
+		if len(result.Differences) < 20 {
+			result.Differences = append(result.Differences, difference)
+		}
+		result.State = "drifted"
+	}
+	wanted := make(map[string]rulefmt.Rule)
+	if value != nil {
+		for _, rule := range value.group.Rules {
+			wanted[rule.Alert] = rule
+		}
+	}
+	for _, got := range actual {
+		if got.Record != "" {
+			add("多出规则 " + got.Record)
+			continue
+		}
+		want, ok := wanted[got.Alert]
+		if !ok {
+			add("多出规则 " + got.Alert)
+			continue
+		}
+		delete(wanted, got.Alert)
+		prefix := "规则 " + got.Alert + " 的"
+		if normalExpr(want.Expr) != normalExpr(got.Expr) {
+			add(prefix + "表达式不同")
+		}
+		if want.For != got.For {
+			add(prefix + "持续时间不同")
+		}
+		if !maps.Equal(want.Labels, got.Labels) {
+			add(prefix + "标签不同")
+		}
+		if !maps.Equal(want.Annotations, got.Annotations) {
+			add(prefix + "注解不同")
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(wanted)) {
+		add("规则 " + name + " 未加载")
+	}
+	return result
 }
 
 // restore puts the previous file back (or removes the new one) and asks Prometheus to load it again.
@@ -322,8 +703,8 @@ func ErrorCodes() []string {
 		"name_conflict",
 		"name_invalid",
 		"name_required",
+		"not_configured",
 		"not_loaded",
-		"readonly",
 		"reload_failed",
 		"reload_timeout",
 		"reload_unreachable",
@@ -331,10 +712,26 @@ func ErrorCodes() []string {
 		"restore_failed",
 		"restore_reload_failed",
 		"rule_invalid",
+		"ruler_invalid_response",
+		"ruler_not_applied",
+		"ruler_probe_failed",
+		"ruler_rejected",
+		"ruler_restore_failed",
+		"ruler_unreachable",
+		"ruler_url_invalid",
 		"rules_unreadable",
 		"severity_invalid",
 		"too_many_labels",
 		"too_many_rules",
 		"write_failed",
 	}
+}
+
+// normalExpr is an expression as Prometheus reports it at /api/v1/rules: parsed and printed again,
+// so a difference in spacing or parentheses is not drift.
+func normalExpr(expr string) string {
+	if parsed, err := parser.ParseExpr(expr); err == nil {
+		return parsed.String()
+	}
+	return strings.TrimSpace(expr)
 }

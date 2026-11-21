@@ -1,0 +1,575 @@
+package alertrules
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"picus/internal/auth"
+	"picus/internal/catalog"
+	"picus/internal/config"
+	"picus/internal/incidents"
+	"picus/internal/telemetry"
+)
+
+const (
+	testBuildInfoPath  = "/prometheus/api/v1/status/buildinfo"
+	testLoadedRules    = "/prometheus/api/v1/rules"
+	testRulerPath      = "/prometheus/config/v1/rules/picus"
+	testGroupPath      = testRulerPath + "/picus-custom"
+	testMimirBuildInfo = `{"status":"success","data":{"application":"Grafana Mimir","version":"2.14.0"}}`
+	testNoLoadedRules  = `{"status":"success","data":{"groups":[]}}`
+)
+
+// fakeMimir answers buildinfo as Mimir and keeps one rule group per namespace in its config API.
+type fakeMimir struct {
+	mu     sync.Mutex
+	group  string
+	tenant string
+	refuse bool
+}
+
+func (f *fakeMimir) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case r.URL.Path == testBuildInfoPath:
+		_, _ = io.WriteString(w, testMimirBuildInfo)
+	case r.URL.Path == testLoadedRules:
+		_, _ = io.WriteString(w, testNoLoadedRules)
+	case r.URL.Path == testRulerPath && r.Method == http.MethodPost:
+		if f.refuse {
+			f.refuse = false
+			http.Error(w, "invalid rule group", http.StatusBadRequest)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		f.group, f.tenant = string(body), r.Header.Get("X-Scope-OrgID")
+		w.WriteHeader(http.StatusAccepted)
+	case r.URL.Path == testGroupPath && r.Method == http.MethodGet:
+		if f.group == "" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, f.group)
+	case r.URL.Path == testGroupPath && r.Method == http.MethodDelete:
+		f.group = ""
+		w.WriteHeader(http.StatusAccepted)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// Behind Mimir the rules go to its ruler: detected from buildinfo, pushed as one group with the
+// tenant header, checked by reading it back; a refused push leaves the previous group in place.
+func TestRulerDelivery(t *testing.T) {
+	mimir := &fakeMimir{}
+	server := httptest.NewServer(mimir)
+	defer server.Close()
+	cfg := config.Config{Alerting: config.Alerting{Rules: config.AlertRuleDelivery{Tenant: "team-a"}}}
+	s := New(nil, nil, nil, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.UseSources(fixedSource(server.URL + "/prometheus"))
+	ctx := context.Background()
+	d := s.delivery(ctx)
+	if d.Mode != "ruler" || d.RulerURL != server.URL+"/prometheus/config/v1/rules" || d.Namespace != "picus" {
+		t.Fatalf("delivery = %+v", d)
+	}
+
+	value := &ruleCatalog{enabled: 1}
+	var err error
+	value.content, value.group, err = renderRules([]ruleSpec{{Name: "HighLoad", Expr: "node_load1  >  4", Severity: "warning", Enabled: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.publishRuler(ctx, d, value); err != nil {
+		t.Fatal(err)
+	}
+	mimir.mu.Lock()
+	group, tenant := mimir.group, mimir.tenant
+	mimir.mu.Unlock()
+	if !strings.Contains(group, "HighLoad") || strings.Contains(group, "groups:") || tenant != "team-a" {
+		t.Fatalf("pushed %q with tenant %q", group, tenant)
+	}
+	before := activeRules.Load()
+	activeRules.Store(value)
+	defer activeRules.Store(before)
+	if got := s.drift(ctx, d); got.State != "in_sync" {
+		t.Fatalf("drift after push: %+v", got)
+	}
+
+	mimir.mu.Lock()
+	mimir.refuse = true
+	mimir.mu.Unlock()
+	changed := &ruleCatalog{enabled: 1}
+	changed.content, changed.group, _ = renderRules([]ruleSpec{{Name: "Other", Expr: "up == 0", Severity: "critical", Enabled: true}})
+	var refused *catalog.PublishError
+	if err := s.publishRuler(ctx, d, changed); !errors.As(err, &refused) || refused.Code != "alertrules.ruler_rejected" {
+		t.Fatalf("refused push: %v", err)
+	}
+	if mimir.currentGroup() != group {
+		t.Fatal("the previous group was not kept")
+	}
+}
+
+func (f *fakeMimir) currentGroup() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.group
+}
+
+func newExternalRuleTestService(t *testing.T, source config.Component, log *slog.Logger) *Service {
+	t.Helper()
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	source.Name = "Prometheus"
+	cfg := config.Config{Components: []config.Component{source}}
+	before := activeService.Load()
+	t.Cleanup(func() { activeService.Store(before) })
+	return New(nil, telemetry.New(cfg, log), nil, cfg, log)
+}
+
+func rulerTestCatalog(t *testing.T, enabled bool) *ruleCatalog {
+	t.Helper()
+	rule := ruleSpec{Name: "HighLoad", Expr: "up == 0", Severity: "warning", Enabled: enabled}
+	value := &ruleCatalog{rules: []customRule{{ruleSpec: rule, layers: []string{"ui"}}}}
+	var rules []ruleSpec
+	if enabled {
+		rules = []ruleSpec{rule}
+		value.enabled = 1
+	}
+	var err error
+	value.content, value.group, err = renderRules(rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func setTestRuleCatalog(t *testing.T, value *ruleCatalog) {
+	t.Helper()
+	previous := activeRules.Swap(value)
+	t.Cleanup(func() { activeRules.Store(previous) })
+}
+
+func requireRulePublishCode(t *testing.T, err error, code string) *catalog.PublishError {
+	t.Helper()
+	var failure *catalog.PublishError
+	if !errors.As(err, &failure) || failure.Code != code {
+		t.Fatalf("publish error = %v, want %s", err, code)
+	}
+	return failure
+}
+
+func TestMimirProbeFailureIsNotCached(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure http.HandlerFunc
+	}{
+		{"server error", func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "upstream unavailable", http.StatusInternalServerError)
+		}},
+		{"connection refused", nil},
+		{"invalid buildinfo", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, `{"status":"success","data":`)
+		}},
+		{"incomplete response", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", "1024")
+			_, _ = io.WriteString(w, testMimirBuildInfo)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var fail atomic.Bool
+			fail.Store(true)
+			mimir := &fakeMimir{}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == testBuildInfoPath && fail.Load() && tc.failure != nil {
+					tc.failure(w, r)
+					return
+				}
+				mimir.ServeHTTP(w, r)
+			}))
+			defer server.Close()
+			s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, nil)
+			if tc.failure == nil {
+				var dialer net.Dialer
+				transport := &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+					if fail.Load() {
+						return nil, syscall.ECONNREFUSED
+					}
+					return dialer.DialContext(ctx, network, address)
+				}}
+				defer transport.CloseIdleConnections()
+				s.client.Transport = transport
+			}
+			setTestRuleCatalog(t, rulerTestCatalog(t, true))
+			requireRulePublishCode(t, s.publish(t.Context()), "alertrules.ruler_probe_failed")
+			if group := mimir.currentGroup(); group != "" {
+				t.Fatalf("wrote a rule group despite probe failure: %q", group)
+			}
+
+			fail.Store(false)
+			if err := s.publish(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.delivery(t.Context()); got.Mode != "ruler" {
+				t.Fatalf("delivery after recovery = %+v", got)
+			}
+			if group := mimir.currentGroup(); !strings.Contains(group, "HighLoad") {
+				t.Fatalf("rule was not pushed after recovery: %q", group)
+			}
+		})
+	}
+}
+
+func TestMimirProbeCachesNonMimir(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"missing buildinfo", http.StatusNotFound, ""},
+		{"Prometheus buildinfo", http.StatusOK, `{"status":"success","data":{"version":"3.5.0"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var probes atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != testBuildInfoPath {
+					http.NotFound(w, r)
+					return
+				}
+				if probes.Add(1) == 1 {
+					w.WriteHeader(tc.status)
+					_, _ = io.WriteString(w, tc.body)
+					return
+				}
+				_, _ = io.WriteString(w, testMimirBuildInfo)
+			}))
+			defer server.Close()
+			s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, nil)
+			for range 2 {
+				if got := s.delivery(t.Context()); got.Mode != "file" {
+					t.Fatalf("delivery = %+v, want file", got)
+				}
+			}
+			if got := probes.Load(); got != 1 {
+				t.Fatalf("buildinfo requests = %d, want 1", got)
+			}
+		})
+	}
+}
+
+func TestMimirProbeWaiterCanCancel(t *testing.T) {
+	var probes atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if probes.Add(1) == 1 {
+			close(started)
+		}
+		select {
+		case <-release:
+			_, _ = io.WriteString(w, testMimirBuildInfo)
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, nil)
+	owner := make(chan delivery, 1)
+	go func() { owner <- s.delivery(t.Context()) }()
+	select {
+	case <-started:
+	case got := <-owner:
+		t.Fatalf("delivery returned before probing: %+v", got)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	waiter := s.delivery(ctx)
+	close(release)
+	got := <-owner
+	if waiter.Mode != "unknown" || got.Mode != "ruler" || probes.Load() != 1 {
+		t.Fatalf("waiting delivery = %+v, original delivery = %+v, probe count = %d", waiter, got, probes.Load())
+	}
+}
+
+func TestMimirProbeBacksOffAfterTimeout(t *testing.T) {
+	var probes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if probes.Add(1) == 1 {
+			<-r.Context().Done()
+			return
+		}
+		_, _ = io.WriteString(w, testMimirBuildInfo)
+	}))
+	defer server.Close()
+	s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, nil)
+	for range 2 {
+		if got := s.delivery(t.Context()); got.Mode != "unknown" {
+			t.Fatalf("timed-out delivery = %+v, want unknown", got)
+		}
+	}
+	if got := probes.Load(); got != 1 {
+		t.Fatalf("buildinfo requests during backoff = %d, want 1", got)
+	}
+	s.probeMu.Lock()
+	s.probe.retryAfter = time.Time{}
+	s.probeMu.Unlock()
+	if got := s.delivery(t.Context()); got.Mode != "ruler" {
+		t.Fatalf("delivery after backoff = %+v, want ruler", got)
+	}
+}
+
+const testPreviousGroup = `name: picus-custom
+rules:
+- alert: Previous
+  expr: up == 0
+`
+
+func TestRulerRestoreFailed(t *testing.T) {
+	mimir := &fakeMimir{group: testPreviousGroup}
+	var posts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != testRulerPath {
+			mimir.ServeHTTP(w, r)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if posts.Add(1) == 1 {
+			if !strings.Contains(string(body), "HighLoad") {
+				t.Errorf("new group was not sent: %q", body)
+			}
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if string(body) != testPreviousGroup {
+			t.Errorf("restore content = %q, want the previous group", body)
+		}
+		http.Error(w, "restore failed", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, nil)
+
+	d := s.delivery(t.Context())
+	failure := requireRulePublishCode(t, s.publishRuler(t.Context(), d, rulerTestCatalog(t, true)), "alertrules.ruler_restore_failed")
+	if cause := failure.Params["cause_code"]; cause != "alertrules.ruler_not_applied" {
+		t.Fatalf("cause_code = %v, want alertrules.ruler_not_applied", cause)
+	}
+	if got := posts.Load(); got != 2 {
+		t.Fatalf("POST requests = %d, want 2", got)
+	}
+}
+
+func TestRulerDeletesOrRestoresGroup(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		name := "read back 404"
+		if fail {
+			name = "restore after failed DELETE"
+		}
+		t.Run(name, func(t *testing.T) {
+			mimir := &fakeMimir{group: testPreviousGroup}
+			var deletes, reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == testGroupPath {
+					switch r.Method {
+					case http.MethodGet:
+						reads.Add(1)
+					case http.MethodDelete:
+						deletes.Add(1)
+						if fail {
+							// The write took effect before the ruler reported an error.
+							mimir.mu.Lock()
+							mimir.group = ""
+							mimir.mu.Unlock()
+							http.Error(w, "delete failed", http.StatusInternalServerError)
+							return
+						}
+					}
+				}
+				mimir.ServeHTTP(w, r)
+			}))
+			defer server.Close()
+			s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, nil)
+			setTestRuleCatalog(t, rulerTestCatalog(t, false))
+			err := s.publish(t.Context())
+			wantGroup, wantReads := "", int32(2)
+			if fail {
+				requireRulePublishCode(t, err, "alertrules.ruler_rejected")
+				wantGroup, wantReads = testPreviousGroup, 1
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if got := mimir.currentGroup(); got != wantGroup || deletes.Load() != 1 || reads.Load() != wantReads {
+				t.Fatalf("group = %q, deletes = %d, reads = %d", got, deletes.Load(), reads.Load())
+			}
+		})
+	}
+}
+
+func TestRulerOmitsEmptyTenantHeader(t *testing.T) {
+	var calls atomic.Int32
+	mimir := &fakeMimir{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == testGroupPath || r.URL.Path == testRulerPath {
+			calls.Add(1)
+			if values := r.Header.Values("X-Scope-OrgID"); values != nil {
+				t.Errorf("empty tenant sent an X-Scope-OrgID header: %q", values)
+			}
+		}
+		mimir.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, nil)
+	d := s.delivery(t.Context())
+	if err := s.publishRuler(t.Context(), d, rulerTestCatalog(t, true)); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls.Load(); got != 3 {
+		t.Fatalf("Ruler requests = %d, want GET, POST, GET", got)
+	}
+}
+
+func TestFilePublishChecksNames(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		group string
+		code  string
+	}{
+		{"external conflict", "another-tool", "alertrules.name_conflict"},
+		{"already loaded custom group", groupName, ""},
+		{"unreadable rules", "", "telemetry.upstream_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != testLoadedRules {
+					http.NotFound(w, r)
+					return
+				}
+				if tc.group == "" {
+					http.Error(w, "rules unavailable", http.StatusInternalServerError)
+					return
+				}
+				_, _ = io.WriteString(w, `{"status":"success","data":{"groups":[{"name":"`+tc.group+`","rules":[{"type":"alerting","name":"HighLoad","query":"up == 0"}]}]}}`)
+			}))
+			defer server.Close()
+			s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, nil)
+			s.dir = t.TempDir()
+			setTestRuleCatalog(t, rulerTestCatalog(t, true))
+
+			err := s.publish(t.Context())
+			if tc.code != "" {
+				requireRulePublishCode(t, err, tc.code)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(s.dir, fileName)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("file-mode publication must leave the file untouched: %v", err)
+			}
+		})
+	}
+}
+
+type noRuleIncidents struct{}
+
+func (noRuleIncidents) OpenByAlertName(context.Context) (map[string][]incidents.IncidentRef, error) {
+	return nil, nil
+}
+
+func TestViewerAlertRulesListHidesUpstreamDetails(t *testing.T) {
+	if testPool == nil {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	const (
+		rulerDetail = "private ruler detail"
+		rulesDetail = "private Prometheus detail"
+		token       = "rule-test-token"
+	)
+	for _, tc := range []struct {
+		mode      string
+		buildInfo int
+	}{
+		{"ruler", http.StatusOK},
+		{"file", http.StatusNotFound},
+		{"unknown", http.StatusInternalServerError},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			mimir := &fakeMimir{}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == testBuildInfoPath && tc.buildInfo != http.StatusOK:
+					w.WriteHeader(tc.buildInfo)
+				case r.URL.Path == testGroupPath:
+					http.Error(w, rulerDetail+" "+r.Header.Get("Authorization"), http.StatusInternalServerError)
+				case r.URL.Path == testLoadedRules:
+					http.Error(w, rulesDetail+" "+r.Header.Get("Authorization"), http.StatusInternalServerError)
+				default:
+					mimir.ServeHTTP(w, r)
+				}
+			}))
+			defer server.Close()
+			var logs bytes.Buffer
+			log := slog.New(slog.NewTextHandler(&logs, nil))
+			s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus", AuthHeader: "Bearer " + token}, log)
+			s.pool, s.incidents = testPool, noRuleIncidents{}
+
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, apiPrefix, nil)
+			s.list(rec, req, auth.User{Role: "viewer"})
+			body := rec.Body.String()
+			if rec.Code != http.StatusOK || strings.Contains(body, rulerDetail) || strings.Contains(body, rulesDetail) || strings.Contains(body, token) {
+				t.Fatalf("viewer response = %d %s", rec.Code, body)
+			}
+			var got struct {
+				Editable  bool       `json:"editable"`
+				LoadError *loadError `json:"load_error"`
+				Delivery  struct {
+					Mode  string       `json:"mode"`
+					Drift *driftResult `json:"drift"`
+				} `json:"delivery"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if !got.Editable || got.Delivery.Mode != tc.mode {
+				t.Fatalf("viewer response = %s", body)
+			}
+			if got.Delivery.Drift == nil {
+				if tc.mode != "unknown" {
+					t.Fatalf("drift missing: %s", body)
+				}
+			} else if tc.mode == "unknown" || got.Delivery.Drift.State != "unreadable" || got.Delivery.Drift.Message == "" {
+				t.Fatalf("unexpected drift: %s", body)
+			}
+			if got.LoadError == nil || got.LoadError.Message == "" {
+				t.Fatalf("load error missing: %s", body)
+			}
+			logged := logs.String()
+			if !strings.Contains(logged, rulesDetail) || strings.Contains(logged, token) {
+				t.Fatalf("expected redacted Prometheus detail in logs: %s", logged)
+			}
+			if tc.mode == "ruler" {
+				if !strings.Contains(logged, rulerDetail) {
+					t.Fatalf("expected redacted Ruler detail in logs: %s", logged)
+				}
+				d := s.delivery(t.Context())
+				err := s.publishRuler(t.Context(), d, rulerTestCatalog(t, true))
+				failure := requireRulePublishCode(t, err, "alertrules.ruler_rejected")
+				if !strings.Contains(failure.Message, rulerDetail) || strings.Contains(failure.Message, token) {
+					t.Fatalf("unexpected editor error = %q", failure.Message)
+				}
+			}
+		})
+	}
+}

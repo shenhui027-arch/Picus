@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/prometheus/prometheus/model/rulefmt"
+
 	"picus/internal/catalog"
 )
 
@@ -33,6 +35,7 @@ type customRule struct {
 type ruleCatalog struct {
 	rules   []customRule
 	content []byte
+	group   rulefmt.RuleGroup
 	enabled int
 }
 
@@ -159,7 +162,7 @@ func buildRules(root string) (*ruleCatalog, error) {
 		return nil, err
 	}
 	value.enabled = len(enabled)
-	value.content, err = render(enabled)
+	value.content, value.group, err = renderRules(enabled)
 	if err != nil {
 		return nil, catalog.FieldError{File: filepath.Join(root, Dir), Path: "$", Message: err.Error()}
 	}

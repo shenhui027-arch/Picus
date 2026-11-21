@@ -197,7 +197,7 @@ func TestListedCustomRulesUseCatalogValues(t *testing.T) {
 		len(got["HostDown"].CatalogLayers) != 0 || got["HostDown"].CatalogSource != "" {
 		t.Fatalf("not configured: %+v", got)
 	}
-	got = byName(merge(groups[:1], rules, versions, "external_source", nil))
+	got = byName(merge(groups[:1], rules, versions, "file", nil))
 	if got["HostDown"].Source != "external" || got["Slow"].State != "unknown" || got["Slow"].Source != "custom" {
 		t.Fatalf("external source: %+v", got)
 	}
@@ -375,8 +375,8 @@ func TestCatalogWritePublishesAndRevertsOnFailure(t *testing.T) {
 	check(t, http.MethodPut, "/entries/HostDown",
 		`{"value":{"name":"HostDown","expr":"up == 0","severity":"critical","enabled":false}}`,
 		http.StatusConflict, "alertrules.name_conflict")
-	s.UseSources(fixedSource("http://external.example"))
-	check(t, http.MethodPut, "/entries/HighLoad", update, http.StatusConflict, "alertrules.readonly")
+	s.UseSources(fixedSource(""))
+	check(t, http.MethodPut, "/entries/HighLoad", update, http.StatusConflict, "alertrules.not_configured")
 	if reloads.Load() != n || readFile(t, path) != before || readFile(t, uiPath) != uiBefore || counts(t) != beforeCounts {
 		t.Fatalf("rule files or history changed after refusal, reloads=%d", reloads.Load())
 	}

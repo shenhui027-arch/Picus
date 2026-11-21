@@ -101,6 +101,37 @@ func TestBadValuesNameTheirPath(t *testing.T) {
 	}
 }
 
+func TestAlertRuleTenant(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		tenant string
+		valid  bool
+	}{
+		{"empty", "", true},
+		{"all allowed punctuation", "A9!-_.*'()", true},
+		{"one character", "a", true},
+		{"maximum length", strings.Repeat("a", 150), true},
+		{"too long", strings.Repeat("a", 151), false},
+		{"dot", ".", false},
+		{"dot dot", "..", false},
+		{"federated", "a|b", false},
+		{"space", " a", false},
+		{"slash", "a/b", false},
+		{"non-ASCII", "租户", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Parse([]byte("alerting:\n  rules:\n    tenant: \"" + tc.tenant + "\"\n"))
+			if tc.valid {
+				if err != nil || cfg.Alerting.Rules.Tenant != tc.tenant {
+					t.Fatalf("tenant = %q, error = %v", cfg.Alerting.Rules.Tenant, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "alerting.rules.tenant") {
+				t.Fatalf("expected an alerting.rules.tenant error, got %v", err)
+			}
+		})
+	}
+}
+
 func TestComposeEnv(t *testing.T) {
 	cfg, err := Parse([]byte(`
 database:

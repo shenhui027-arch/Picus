@@ -116,6 +116,18 @@ alerting:
   # 推送后等 webhook 送回的时限，只在读不到 Alertmanager 正在用的配置时使用；读得到时按命中的 picus 路由的
   # group_wait + group_interval 再加 30 秒计算。被静默、抑制或处在维护时段（mute/active_time_intervals）的不算超时。
   route_timeout: 6m
+  # 告警规则下发：自带 Prometheus 写规则文件并重载；外接 Ruler 走配置接口；其他外接数据源下载文件后自行部署。
+  rules:
+    # Ruler 配置接口的根地址。Mimir 通常是 http://mimir/prometheus/config/v1/rules，Cortex 是 http://cortex/api/v1/rules。
+    # 外接 Mimir 建议显式填写此项，避免依赖自动探测。留空时，探测到 Mimir 才会使用数据源地址下的 /config/v1/rules。
+    # 只有 Ruler 与 Prometheus 数据源的主机名和端口一致时才携带数据源的 Authorization。
+    # Ruler 需要这份认证时，请使用同一主机和端口，或通过同一个网关暴露。
+    ruler_url: ""
+    # 命名空间由 Picus 专用，默认 picus。Picus 只管理 picus-custom 组，下发会覆盖同名组。
+    # 请勿与其他工具共用这个命名空间。
+    namespace: picus
+    # 多租户时填写单个租户 ID 作为 X-Scope-OrgID，留空时不发送这个请求头。
+    tenant: ""
 
 investigation:
   # 调查结束后过程步骤保留多少天（报告和依据、候选指向的调用保留）。

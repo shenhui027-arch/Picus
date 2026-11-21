@@ -25,8 +25,9 @@
     "default": "沒有 severity 標籤，預設歸為 {{level}}"
   },
   "stateHint": {
-    "external": "資料來源指向外部例項，無法確認這條規則是否仍在平台自帶的 Prometheus 裡生效",
-    "unloaded": "已儲存，但 Prometheus 尚未載入"
+    "unloaded": "已儲存，但 Prometheus 尚未載入",
+    "file": "已儲存；下載規則檔案部署到 Prometheus 並重載後生效",
+    "ruler": "已下發，ruler 載入需要一點時間"
   },
   "unsaved": {
     "label": "未入庫",
@@ -40,7 +41,6 @@
   "readonly": {
     "label": "唯讀",
     "not_configured": "沒有設定規則目錄和重新載入位址，規則只能檢視",
-    "external_source": "Prometheus 資料來源指向外部例項，規則由它自己管理",
     "default": "規則只能檢視"
   },
   "filters": {
@@ -142,5 +142,23 @@
     "label": "標籤 {{name}}",
     "on": "啟用",
     "off": "停用"
+  },
+  "delivery": {
+    "title": "規則下發",
+    "mode": {
+      "ruler": "規則下發到 ruler（名稱空間 {{namespace}}）",
+      "file": "外接 Prometheus：部署規則檔案後生效",
+      "unknown": "無法確認外接 Prometheus 是否為 Mimir"
+    },
+    "hint": {
+      "ruler": "儲存即下發；ruler 載入後在這裡顯示為已生效",
+      "file": "下載 picus-custom.yml，放進它的 rule_files 並重載；Thanos Ruler、vmalert 同理",
+      "unknown": "確認之前不能儲存；在 alerting.rules.ruler_url 填寫 Ruler 地址可跳過探測"
+    },
+    "inSync": "已一致",
+    "drifted_one": "{{count}} 處不一致",
+    "drifted_other": "{{count}} 處不一致",
+    "unreadable": "讀不到已載入的規則",
+    "download": "下載規則檔案"
   }
 }

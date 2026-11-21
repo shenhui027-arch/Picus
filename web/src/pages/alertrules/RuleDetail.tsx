@@ -6,7 +6,7 @@ import { useCatalogEntry } from '../../lib/catalog';
 import { Ago, Badge, Button, Drawer, Switch } from '../../ui';
 import { EntryMenu, restoreTarget, SourceBadge } from '../../ui/catalog';
 import { useTimezone } from '../incidents/time';
-import { isUnsaved, rulesDir, type Rule, type RuleValue } from './api';
+import { isUnsaved, rulesDir, type Rule, type RuleDelivery, type RuleValue } from './api';
 import { LevelLabel, SourceLabel, StatePill, useRuleFields } from './parts';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -33,11 +33,11 @@ function Pairs({ pairs }: { pairs: Record<string, string> }) {
 }
 
 /** One rule in full: the facts the table has no room for, and the actions that fit the rule's source. */
-export function RuleDetail({ open, rule, canWrite, readonlyReason, toggling, onClose, onEdit, onCopy, onToggle, onDelete }: {
+export function RuleDetail({ open, rule, canWrite, delivery, toggling, onClose, onEdit, onCopy, onToggle, onDelete }: {
   open: boolean;
   rule: Rule | null;
   canWrite: boolean;
-  readonlyReason: string;
+  delivery: RuleDelivery['mode'] | undefined;
   /** The value being saved while a switch is in flight; undefined when idle. */
   toggling: boolean | undefined;
   onClose: () => void;
@@ -64,7 +64,7 @@ export function RuleDetail({ open, rule, canWrite, readonlyReason, toggling, onC
       actions={custom && entry.data ? <EntryMenu dir={rulesDir} entry={entry.data} title={rule.name} fields={fields} /> : undefined}
       meta={rule && (
         <div className="flex flex-wrap items-center gap-2">
-          <StatePill rule={rule} readonlyReason={readonlyReason} />
+          <StatePill rule={rule} delivery={delivery} />
           <LevelLabel rule={rule} />
           <SourceLabel rule={rule} />
           {rule.catalog_source && <SourceBadge source={rule.catalog_source} />}

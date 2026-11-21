@@ -2,8 +2,8 @@ package alertrules
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
-	"path/filepath"
 	"sort"
 	"time"
 
@@ -22,6 +22,7 @@ const apiPrefix = "/api/v1/alert-rules"
 
 func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("GET "+apiPrefix, "viewer", s.list)
+	r.Handle("GET "+apiPrefix+"/file", "operator", s.downloadFile)
 }
 
 // Rule is one alert rule as the console lists it.
@@ -60,7 +61,11 @@ type loadError struct {
 
 func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	ctx := r.Context()
-	editable, reason := s.mode()
+	d := s.delivery(ctx)
+	editable, reason := d.Mode != "none", ""
+	if !editable {
+		reason = "not_configured"
+	}
 	unlock := catalog.Lock(Dir)
 	value := activeRules.Load()
 	versions, err := catalogedit.LatestVersions(ctx, s.pool, Dir)
@@ -76,27 +81,94 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	var failed *loadError
 	groups, err := s.rules.AlertRules(ctx)
+	info := struct {
+		Mode      string       `json:"mode"`
+		Namespace string       `json:"namespace,omitempty"`
+		Drift     *driftResult `json:"drift"`
+	}{Mode: d.Mode, Namespace: d.Namespace}
 	if err != nil {
-		f, ok := telemetry.FailureOf(err)
-		if !ok {
+		if d.Mode == "file" || d.Mode == "ruler" || d.Mode == "unknown" {
+			failed = s.externalLoadError(err)
+		} else if f, ok := telemetry.FailureOf(err); ok {
+			failed = &loadError{Code: f.Code, Message: f.Message, Params: f.Params}
+		} else {
 			httpapi.Fail(s.log, w, r, err)
 			return
 		}
-		failed = &loadError{Code: f.Code, Message: f.Message, Params: f.Params}
+	}
+	switch d.Mode {
+	case "file":
+		if failed != nil {
+			info.Drift = &driftResult{State: "unreadable", Differences: []string{}, Message: failed.Message}
+		} else {
+			result := fileDrift(value, groups)
+			info.Drift = &result
+		}
+	case "ruler":
+		result := s.drift(ctx, d)
+		info.Drift = &result
 	}
 	var rules []customRule
 	if value != nil {
 		rules = value.rules
 	}
-	items := merge(groups, rules, versions, reason, firing)
+	items := merge(groups, rules, versions, d.Mode, firing)
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"items": items, "total": len(items), "editable": editable, "readonly_reason": reason,
-		"severities": severities, "load_error": failed,
+		"severities": severities, "load_error": failed, "delivery": info,
 	})
 }
 
+// externalLoadError keeps upstream response text out of the viewer-visible list.
+func (s *Service) externalLoadError(err error) *loadError {
+	const unreadable = "读不到 Prometheus 已加载的规则"
+	failure, ok := telemetry.FailureOf(err)
+	if !ok {
+		return &loadError{Code: "alertrules.rules_unreadable", Message: unreadable}
+	}
+	message := unreadable
+	switch failure.Code {
+	case "telemetry.source_unreachable":
+		message = "连不上 Prometheus"
+	case "telemetry.query_timeout":
+		message = "读取 Prometheus 已加载的规则超时"
+	case "telemetry.query_invalid", "telemetry.query_rejected", "telemetry.upstream_error":
+		message = "Prometheus 未能返回已加载的规则"
+	case "telemetry.bad_response":
+		message = "Prometheus 返回的规则内容无效"
+	case "telemetry.response_too_large":
+		message = "Prometheus 返回的规则超过大小限制"
+	}
+	params := maps.Clone(failure.Params)
+	if detail, ok := params["detail"].(string); ok {
+		s.log.Warn("read Prometheus alert rules", "code", failure.Code, "detail", detail)
+		params["detail"] = unreadable
+	}
+	return &loadError{Code: failure.Code, Message: message, Params: params}
+}
+
+func (s *Service) downloadFile(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	unlock := catalog.Lock(Dir)
+	value := activeRules.Load()
+	unlock()
+	var content []byte
+	if value != nil {
+		content = value.content
+	} else {
+		var err error
+		content, err = render(nil)
+		if err != nil {
+			httpapi.Fail(s.log, w, r, err)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "application/yaml")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+fileName+`"`)
+	_, _ = w.Write(content)
+}
+
 // merge lists Prometheus' alerting rules, then the custom rules it has not loaded.
-func merge(groups []v1.RuleGroup, rules []customRule, versions map[string]catalogedit.VersionInfo, reason string, firing map[string][]incidents.IncidentRef) []Rule {
+func merge(groups []v1.RuleGroup, rules []customRule, versions map[string]catalogedit.VersionInfo, mode string, firing map[string][]incidents.IncidentRef) []Rule {
 	byName := make(map[string]customRule, len(rules))
 	for _, r := range rules {
 		byName[r.Name] = r
@@ -104,7 +176,7 @@ func merge(groups []v1.RuleGroup, rules []customRule, versions map[string]catalo
 	loaded := map[string]bool{}
 	items := []Rule{}
 	for _, g := range groups {
-		custom := reason != "external_source" && filepath.Base(g.File) == fileName
+		custom := customGroup(g, mode)
 		for i, raw := range g.Rules {
 			ar, ok := raw.(v1.AlertingRule)
 			if !ok {
@@ -119,7 +191,7 @@ func merge(groups []v1.RuleGroup, rules []customRule, versions map[string]catalo
 				Severity: string(ar.Labels["severity"]), Labels: map[string]string{}, Annotations: map[string]string{},
 				Group: g.Name, File: g.File, Enabled: true, State: ar.State, Health: string(ar.Health), LastError: ar.LastError,
 			}
-			if reason == "external_source" {
+			if mode == "file" || mode == "ruler" || mode == "unknown" {
 				item.Source = "external"
 			}
 			if d := model.Duration(time.Duration(ar.Duration * float64(time.Second))); d > 0 {

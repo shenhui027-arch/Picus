@@ -203,7 +203,6 @@
     "label_invalid": "「{{name}}」不是合法的標籤名",
     "rule_invalid": "Prometheus 不接受這條規則：{{detail}}",
     "not_found": "這條規則不存在或已被刪除",
-    "readonly": "這裡不能修改規則",
     "write_failed": "規則沒有寫入成功：{{detail}}",
     "reload_failed": "規則沒有生效，已回到上一份：{{detail}}",
     "reload_timeout": "規則沒有生效，已回到上一份：Prometheus {{seconds}} 秒內沒有響應",
@@ -218,7 +217,15 @@
     "too_many_labels": "標籤最多 {{max}} 個",
     "label_value_too_long": "標籤「{{name}}」的值不能超過 {{max}} 位元組",
     "annotation_too_long": "「{{field}}」不能超過 {{max}} 位元組",
-    "too_many_rules": "自定義規則最多 {{max}} 條"
+    "too_many_rules": "自定義規則最多 {{max}} 條",
+    "not_configured": "沒有配置 Prometheus 資料來源，告警規則只能檢視",
+    "ruler_invalid_response": "規則沒有儲存：Ruler 返回的規則組無效或過大",
+    "ruler_not_applied": "規則沒有儲存，已恢復上一份：Ruler 中讀回的規則組與本次下發的不一致",
+    "ruler_probe_failed": "規則沒有儲存：無法確認外接 Prometheus 是否為 Mimir。請稍後重試，或在 application.yaml 的 alerting.rules.ruler_url 填寫 Ruler 地址",
+    "ruler_rejected": "規則沒有儲存：Ruler 拒絕了請求（{{detail}}）",
+    "ruler_restore_failed": "規則沒有儲存，也沒能恢復 Ruler 中的上一份規則組（{{detail}}）；Ruler 裡的規則可能與已儲存的不一致",
+    "ruler_unreachable": "規則沒有儲存：連不上 Ruler（$t(errors:connection.{{reason}})）",
+    "ruler_url_invalid": "規則沒有儲存：Ruler 配置介面地址不合法"
   },
   "knowledge": {
     "repo_name_invalid": "名稱不能為空，不能含控制字元，也不能太長",
