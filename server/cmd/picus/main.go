@@ -79,6 +79,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "skills" {
 		os.Exit(skillsCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "alertmanager" {
+		os.Exit(alertmanagerCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "eval" {
 		os.Exit(evalCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}

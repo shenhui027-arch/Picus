@@ -137,7 +137,12 @@ export interface AmStatus {
   public_url_set: boolean;
   last_publish: { at: string; ok: boolean; code: string; message: string } | null;
   drift: { state: DriftState; differences: string[] | null; message: string };
+  /** Whether what Alertmanager runs is what the policies generate, secrets included (bundled only; external is never confirmed here). */
+  runtime: { state: RuntimeState; reason?: RuntimeReason };
 }
+
+export type RuntimeState = 'in_sync' | 'drifted' | 'unconfirmed';
+export type RuntimeReason = 'not_configured' | 'external' | 'unreachable' | 'unreadable' | 'generate_failed' | 'hash_unreadable' | 'secrets_differ' | 'unmanaged';
 
 export function useAmStatus() {
   return useQuery({ queryKey: ['alertmanager-config'], queryFn: () => api<AmStatus>('/alertmanager-config'), refetchInterval: 60_000, retry: false });

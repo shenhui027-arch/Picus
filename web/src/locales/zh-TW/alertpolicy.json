@@ -247,7 +247,16 @@
       "drifted_other": "{{count}} 處不一致",
       "unreadable": "讀不到執行配置",
       "generateFailed": "無法生成配置",
-      "unmanaged": "未接管"
+      "unmanaged": "未接管",
+      "runtimeDrifted": "執行中的路由與策略不一致",
+      "runtimeUnconfirmed": "執行中的路由未確認"
+    },
+    "runtimeReason": {
+      "unreachable": "讀不到 Alertmanager 的執行配置",
+      "unreadable": "Alertmanager 返回的執行配置無法解析",
+      "generate_failed": "無法生成配置",
+      "hash_unreadable": "讀不到 Alertmanager 的配置雜湊，無法確認金鑰",
+      "secrets_differ": "金鑰或其它內容與生成的配置不同"
     },
     "driftHint": "重新下載配置並部署到 Alertmanager 後即可一致。",
     "refresh": "重新檢查",

@@ -27,6 +27,8 @@ export function AlertmanagerBar() {
   const [history, setHistory] = useState(false);
   const [open, setOpen] = useState(false);
   const s = status.data;
+  // The bundled Alertmanager is checked down to its secrets, so it can differ while the drift list is empty.
+  const runtime = s?.mode === 'bundled' && s.runtime.state !== 'in_sync' ? s.runtime : null;
 
   let tone: Tone = 'neutral';
   let state = '';
@@ -34,12 +36,14 @@ export function AlertmanagerBar() {
     if (s.mode === 'none') { tone = 'neutral'; state = t('am.state.none'); }
     else if (s.mode === 'bundled' && !s.managed) { tone = 'warn'; state = t('am.state.unmanaged'); }
     else if (s.last_publish && !s.last_publish.ok) { tone = 'bad'; state = t('am.state.publishFailed'); }
+    else if (runtime) { tone = 'warn'; state = t(runtime.state === 'drifted' ? 'am.state.runtimeDrifted' : 'am.state.runtimeUnconfirmed'); }
     else if (s.drift.state === 'in_sync') { tone = 'ok'; state = t('am.state.inSync'); }
     else if (s.drift.state === 'drifted') { tone = 'warn'; state = t('am.state.drifted', { count: s.drift.differences?.length ?? 0 }); }
     else { tone = 'warn'; state = t(`am.state.${s.drift.state === 'generate_failed' ? 'generateFailed' : 'unreadable'}`); }
   }
   const unmanaged = s?.mode === 'bundled' && !s.managed;
-  const detail = s && (unmanaged ? t('am.unmanagedHint') : s.last_publish && !s.last_publish.ok ? s.last_publish.message : s.drift.state === 'drifted' ? null : s.drift.message);
+  const runtimeReason = runtime?.reason && runtime.reason !== 'unmanaged' ? t(`am.runtimeReason.${runtime.reason}`) : null;
+  const detail = s && (unmanaged ? t('am.unmanagedHint') : s.last_publish && !s.last_publish.ok ? s.last_publish.message : runtimeReason ?? (s.drift.state === 'drifted' ? null : s.drift.message));
   // Until it is taken over, the running file is the site's own: comparing it with the generated one says nothing.
   const differences = s?.drift.state === 'drifted' && !(s.mode === 'bundled' && !s.managed) ? s.drift.differences ?? [] : [];
 

@@ -1,16 +1,15 @@
 package amconfig
 
 import (
-	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
 	"mime"
 	"net/http"
-	"os"
 	"strconv"
 
-	"picus/internal/alertmanager"
 	"picus/internal/auth"
 	"picus/internal/catalog"
 	"picus/internal/httpapi"
@@ -20,6 +19,7 @@ const api = "/api/v1/alertmanager-config"
 
 func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("GET "+api, "viewer", s.status)
+	r.HandlePublic("GET "+api+"/runtime", s.runtimeStatus)
 	r.Handle("GET "+api+"/file", "admin", s.download)
 	r.Handle("POST "+api+"/import/preview", "admin", s.previewImport)
 	r.Handle("POST "+api+"/import", "admin", s.applyImport)
@@ -49,64 +49,32 @@ func (s *Service) answer(w http.ResponseWriter, value any, err error) {
 
 func (s *Service) status(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	mode := s.mode()
-	managed := true
-	if mode == "bundled" {
-		raw, err := os.ReadFile(s.configPath())
-		if err == nil {
-			if owned, err := s.managed(r.Context(), raw); err == nil {
-				managed = owned
-			} else {
-				s.log.Warn("无法确认 Alertmanager 配置接管状态", "error", err)
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			s.log.Warn("无法读取 Alertmanager 配置文件", "error", err)
-		}
-	}
-	drift := map[string]any{"state": "not_configured"}
-	if mode != "none" {
-		state, message, diffs := s.drift(r.Context(), mode)
-		drift = map[string]any{"state": state, "differences": diffs, "message": message}
+	drift, check := s.inspect(r.Context(), mode)
+	managed := drift.managed == nil || *drift.managed
+	var legacyDrift any = drift
+	if mode == "none" {
+		legacyDrift = map[string]string{"state": drift.State}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
-		"mode": mode, "managed": managed, "public_url_set": s.cfg.Server.PublicURL != "", "last_publish": s.lastPublish.Load(), "drift": drift,
+		"mode": mode, "managed": managed, "public_url_set": s.cfg.Server.PublicURL != "", "last_publish": s.lastPublish.Load(),
+		"drift": legacyDrift, "runtime": check, "startup": s.startup.Load(),
 	})
 }
 
-func (s *Service) drift(ctx context.Context, mode string) (state, message string, differences []string) {
-	differences = []string{}
-	running, err := s.runningConfig(ctx)
-	if err != nil {
-		message := "无法读取 Alertmanager 的运行配置"
-		switch {
-		case errors.Is(err, context.DeadlineExceeded):
-			message = "读取 Alertmanager 运行配置超时"
-		case errors.Is(err, alertmanager.ErrNotConfigured):
-			message = "未设置 Alertmanager 数据源"
-		}
-		return "unreadable", message, differences
+func (s *Service) runtimeStatus(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Security.AlertWebhookToken == "" {
+		httpapi.WriteErrorCode(w, http.StatusServiceUnavailable, codePrefix+"runtime_token_missing", "未配置 Alertmanager 运行状态核对密钥")
+		return
 	}
-	in, err := s.generateInput(ctx, mode, nil)
-	if err != nil {
-		var failure *catalog.PublishError
-		if errors.As(err, &failure) && failure.Code == codePrefix+"public_url_missing" {
-			return "generate_failed", "未设置 Picus 公开访问地址", differences
-		}
-		s.log.Warn("读取生成 Alertmanager 配置所需的数据失败", "error", err)
-		return "generate_failed", "生成 Alertmanager 配置失败", differences
+	// Hashing first makes the comparison constant-time in the token's length too.
+	got := sha256.Sum256([]byte(r.Header.Get("Authorization")))
+	want := sha256.Sum256([]byte("Bearer " + s.cfg.Security.AlertWebhookToken))
+	if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+		httpapi.WriteErrorCode(w, http.StatusUnauthorized, codePrefix+"runtime_token_invalid", "Alertmanager 运行状态核对密钥不正确")
+		return
 	}
-	content, err := Generate(in)
-	if err != nil {
-		s.log.Warn("生成 Alertmanager 配置失败", "error", err)
-		return "generate_failed", "生成 Alertmanager 配置失败", differences
-	}
-	equal, diffs, err := Equivalent(content, running)
-	if err != nil {
-		return "unreadable", "无法校验 Alertmanager 返回的运行配置", differences
-	}
-	if equal {
-		return "in_sync", "", differences
-	}
-	return "drifted", "", diffs[:min(len(diffs), 20)]
+	_, check := s.inspect(r.Context(), s.mode())
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"runtime": check, "startup": s.startup.Load()})
 }
 
 func (s *Service) download(w http.ResponseWriter, r *http.Request, user auth.User) {

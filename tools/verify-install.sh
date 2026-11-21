@@ -209,6 +209,7 @@ in_a "$CTL restore $BACKUP --full --yes > /tmp/full.out 2>&1 || { cat /tmp/full.
 test "$(psql_a 'select n from verify_marker')" = 42
 in_a "test -f /opt/picus/catalog.d/host-checks/verify.yaml && test -f /srv/picus-data/picus/skills/verify-skill/SKILL.md"
 in_a "grep -q '技能：备份里有 1 个自定义技能，平台可用 1 个' /tmp/full.out && grep -q '验证通过' /tmp/full.out"
+in_a "grep -q '\[通过\] 通知路由：内置 Alertmanager 运行中的路由与通知策略一致' /tmp/full.out"
 
 say "B: no route out"
 docker rm -fv $ID-a $ID-registry >/dev/null

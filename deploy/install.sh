@@ -686,6 +686,26 @@ verify_restore() {
     printf '%s\n' "$lost" | sed 's/^/           /'
     failed="$failed 数据库"
   fi
+
+  # The bundled Alertmanager's volume is not in the backup: the platform republishes the restored
+  # policies when it starts. Asked of the running platform, which compares what Alertmanager runs
+  # with what the policies generate; nothing is sent to any receiver.
+  rc=0
+  out=$(dc exec -T picus picus alertmanager verify --wait 120 2>&1) || rc=$?
+  case $rc in
+    0) say "  [通过] 通知路由：$out" ;;
+    3) say "  [需核对] 通知路由：$out" ;;
+    4) say "  [跳过] 通知路由：$out" ;;
+    5 | 6)
+      say "  [不通过] $out"
+      failed="$failed 通知路由"
+      ;;
+    *)
+      say "  [不通过] 通知路由未验证：无法向平台查询内置 Alertmanager 的运行配置"
+      printf '%s\n' "$out" | sed '/^$/d; s/^/           /'
+      failed="$failed 通知路由"
+      ;;
+  esac
   VERIFY_FAILED=$failed
   [ -z "$failed" ]
 }
