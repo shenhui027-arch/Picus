@@ -214,6 +214,7 @@
     "alertmanager_config_revert_accept": "確認保留未撤回的 Alertmanager 配置",
     "alertmanager_config_rollback": "回滾 Alertmanager 配置匯入",
     "managed_delivery_apply": "受管路徑下發結果",
+    "managed_delivery_cancel": "取消受管路徑下發",
     "managed_delivery_approve": "批准受管路徑下發",
     "managed_delivery_propose": "提議受管路徑下發",
     "managed_delivery_reject": "拒絕受管路徑下發",

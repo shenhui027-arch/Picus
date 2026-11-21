@@ -214,6 +214,7 @@
     "alertmanager_config_revert_accept": "Left an incompletely undone Alertmanager configuration as is",
     "alertmanager_config_rollback": "Rolled back an Alertmanager configuration import",
     "managed_delivery_apply": "Managed path delivery result",
+    "managed_delivery_cancel": "Cancelled a managed path delivery",
     "managed_delivery_approve": "Approved a managed path delivery",
     "managed_delivery_propose": "Proposed a managed path delivery",
     "managed_delivery_reject": "Rejected a managed path delivery",
