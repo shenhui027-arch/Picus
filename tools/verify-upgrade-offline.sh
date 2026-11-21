@@ -101,6 +101,7 @@ case $1 in
       esac
     done
     case "$1 ${2:-}" in
+      'version --short') printf '%s\n' 2.30.0 ;;
       'config --services')
         printf '%s\n' picus-config picus postgres prometheus alertmanager-config alertmanager loki tempo-init tempo otel-collector grafana ;;
       'config --images')
@@ -211,7 +212,15 @@ case $1 in
     [ "$#" -eq 3 ] || fail "镜像标签参数错误：$*"
     id=$(resolve "$2") || fail "要打标签的镜像不存在：$2"
     set_tag "$3" "$id" ;;
-  info) printf '%s\n' "$VERIFY_ARCH" ;;
+  info)
+    case $* in
+      *ServerVersion*) printf '%s\n' '27.3.1 /var/lib/docker' ;;
+      *) printf '%s\n' "$VERIFY_ARCH" ;;
+    esac ;;
+  ps) ;;
+  volume)
+    [ "$2" = inspect ] || fail "未模拟的卷调用：$*"
+    printf '%s\n' "${VERIFY_VOLUMES:-}" | grep -Fxq "$3" ;;
   *) fail "未模拟的 Docker 调用：$*" ;;
 esac
 DOCKER
@@ -505,3 +514,61 @@ assert_events "$upgrade_events"
 [ "$(cat "$install/VERSION")" = "$VERIFY_VERSION" ] || fail '安装版本未更新为正式版'
 grep -Fq '本包推荐 Edge 0.1.0，Edge 需单独升级' "$output" || fail '缺少 Edge 正式版升级提示'
 printf '%s\n' '通过：预发布版升级到正式版'
+
+# A first install with an application.yaml put in place (a new machine taking a backup's, or after a purge)
+# has no VERSION: there is nothing installed to compare with, and only empty data is accepted.
+setup_placed() {  # setup_placed <scenario name>: only the application.yaml in the install directory
+  setup_install "$1" "$VERIFY_VERSION"
+  find "$install" -mindepth 1 ! -name application.yaml -exec rm -rf {} +
+  rm "$VERIFY_IMAGES/container"
+}
+
+setup_placed install-placed
+if ! sh "$pkg/install.sh" install --dir "$install" --skip-checks --wait-timeout 1 > "$output" 2>&1; then
+  fail '新机器沿用备份里的 application.yaml 安装失败'
+fi
+[ "$(cat "$install/VERSION")" = "$VERIFY_VERSION" ] || fail '新机器安装后版本不对'
+grep -Fq '沿用已有的' "$output" || fail '新机器安装没有沿用放进来的 application.yaml'
+[ "$(grep -c '^load$' "$VERIFY_EVENTS")" = 1 ] || fail "新机器安装重复加载了平台镜像：$(cat "$VERIFY_EVENTS")"
+grep -Fq 'sha256:package' "$output" || fail '新机器安装没有报告所用平台镜像的 ID'
+grep -Fxq 'up -d' "$VERIFY_EVENTS" || fail '新机器安装没有启动平台'
+printf '%s\n' '通过：新机器沿用备份里的 application.yaml 安装，不要求版本记录'
+
+setup_placed install-placed-data
+printf '%s\n' 17 > "$VERIFY_DATA_ROOT/postgres/PG_VERSION"
+cp -R "$install" "$scenario/before"
+if sh "$pkg/install.sh" install --dir "$install" --skip-checks --wait-timeout 1 > "$output" 2>&1; then
+  fail '没有版本记录却已有数据库数据时安装应被拒绝'
+fi
+grep -Fq '没有安装记录（VERSION），项目 picus-upgrade-offline 却已有数据库数据' "$output" || fail '已有数据库数据的拒绝缺少说明'
+assert_unchanged
+! grep -Fxq 'up -d' "$VERIFY_EVENTS" || fail '拒绝前启动了平台'
+printf '%s\n' '通过：没有版本记录、数据目录里已有数据库时安装被拒绝'
+
+setup_placed install-placed-volume
+cp -R "$install" "$scenario/before"
+if VERIFY_VOLUMES=picus-upgrade-offline_postgres-data sh "$pkg/install.sh" install --dir "$install" --skip-checks --wait-timeout 1 > "$output" 2>&1; then
+  fail '没有版本记录却已有数据库卷时安装应被拒绝'
+fi
+grep -Fq '却已有数据库数据' "$output" || fail '已有数据库卷的拒绝缺少说明'
+assert_unchanged
+printf '%s\n' '通过：没有版本记录、已有数据库卷时安装被拒绝'
+
+setup_install install-other-version 0.0.9
+cp -R "$install" "$scenario/before"
+if sh "$pkg/install.sh" install --dir "$install" --skip-checks --wait-timeout 1 > "$output" 2>&1; then
+  fail '已安装其他版本时 install 应被拒绝'
+fi
+grep -Fq "里已安装 Picus 0.0.9，与发布包版本 $VERIFY_VERSION 不同" "$output" || fail '版本不同的拒绝缺少说明'
+assert_unchanged
+printf '%s\n' '通过：已安装其他版本时 install 仍要求改用 upgrade'
+
+setup_install install-no-version "$VERIFY_VERSION"
+rm "$install/VERSION"
+cp -R "$install" "$scenario/before"
+if sh "$pkg/install.sh" install --dir "$install" --skip-checks --wait-timeout 1 > "$output" 2>&1; then
+  fail '有 .compose.env 却没有 VERSION 时 install 应被拒绝'
+fi
+grep -Fq '却没有 VERSION' "$output" || fail '缺少 VERSION 的拒绝缺少说明'
+assert_unchanged
+printf '%s\n' '通过：有上次启动的设置却没有 VERSION 时 install 被拒绝'
