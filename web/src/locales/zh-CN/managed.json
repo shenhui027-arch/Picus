@@ -125,6 +125,7 @@
     "not_pending": "这条下发已经处理过了",
     "self_approval": "不能批准自己提出的下发",
     "hidden_secrets": "导入的配置隐藏了透传接收器的密钥，请上传含密钥的原始文件重新导入",
-    "auto_approve_forbidden": "不允许自审时不能开启自动批准"
+    "auto_approve_forbidden": "不允许自审时不能开启自动批准",
+    "import_pending": "有未完成的 Alertmanager 配置导入或回滚，处理完之后才能下发"
   }
 }

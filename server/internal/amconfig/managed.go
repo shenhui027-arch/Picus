@@ -17,6 +17,12 @@ func (s *Service) ManagedReady(ctx context.Context) (code, message string) {
 	case s.cfg.Security.AlertWebhookToken == "":
 		return "webhook_token_missing", "请先设置 security.alert_webhook_token"
 	}
+	// An import or rollback still applying would hand the Edge a half-written configuration.
+	if pending, err := s.store.hasPending(ctx); err != nil {
+		return "unavailable", "无法读取导入记录"
+	} else if pending {
+		return "import_pending", "有未完成的 Alertmanager 配置导入或回滚，处理完之后才能下发"
+	}
 	var imported bool
 	if err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM alertmanager_residual
 		WHERE kind = 'import' AND status = 'applied' AND rolled_back_at IS NULL)`).Scan(&imported); err != nil {
@@ -38,7 +44,7 @@ func (s *Service) ManagedReady(ctx context.Context) (code, message string) {
 // ManagedContent is the external configuration with the real webhook token, for an Edge to write
 // as is. It holds secrets.
 func (s *Service) ManagedContent(ctx context.Context) ([]byte, error) {
-	in, err := s.generateInput(ctx, "external")
+	in, err := s.generateInput(ctx, "external", nil)
 	if err != nil {
 		return nil, err
 	}

@@ -125,6 +125,7 @@
     "not_pending": "這條下發已經處理過了",
     "self_approval": "不能批准自己提出的下發",
     "hidden_secrets": "匯入的設定隱藏了透傳接收器的密鑰，請上傳含密鑰的原始檔案重新匯入",
-    "auto_approve_forbidden": "不允許自審時不能開啟自動核准"
+    "auto_approve_forbidden": "不允許自審時不能開啟自動核准",
+    "import_pending": "有未完成的 Alertmanager 設定匯入或回滾，處理完之後才能下發"
   }
 }

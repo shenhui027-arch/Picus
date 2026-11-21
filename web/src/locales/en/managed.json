@@ -125,6 +125,7 @@
     "not_pending": "This delivery has already been decided",
     "self_approval": "You cannot approve a delivery you proposed",
     "hidden_secrets": "The imported configuration hides the secrets of passthrough receivers; import the original file with its secrets",
-    "auto_approve_forbidden": "Auto approval cannot be turned on while self approval is not allowed"
+    "auto_approve_forbidden": "Auto approval cannot be turned on while self approval is not allowed",
+    "import_pending": "An Alertmanager configuration import or rollback is still unfinished; resolve it before delivering"
   }
 }

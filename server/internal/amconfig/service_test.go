@@ -176,6 +176,17 @@ func TestManagedRejectsHiddenSecrets(t *testing.T) {
 	if content, err := s.ManagedContent(ctx); content != nil || err == nil || err.Error() != "Alertmanager 配置含被隐藏的密钥" {
 		t.Fatalf("content len = %d, error = %v", len(content), err)
 	}
+
+	// An import still applying holds every delivery back.
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		_, err := s.store.Save(ctx, tx, "", importRecord{Kind: "import", Status: "applying", Source: "upload", CreatedBy: "bob"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := s.ManagedReady(ctx); code != "import_pending" {
+		t.Fatalf("readiness while applying = %q", code)
+	}
 }
 
 func testDB(t *testing.T) *pgxpool.Pool {
