@@ -16,6 +16,7 @@ Picus 把会随生态增长的产品知识做成内置目录，打包在程序�
 | `fusion/` | 告警融合：哪些规则名算主机本身的故障（`host_rules`），哪些标签说明同属一组（`peer_labels`）、只加少量分（`shared_labels`）；列表只追加 | `name` | `host_rules`、`peer_labels`、`shared_labels` 只追加，不能删除下层已有项。 |
 | `redaction/` | 脱敏规则：追加或覆盖自己的正则，停用个别（`disable`）或全部（`builtin: false`）内置规则。**停用后口令、令牌、密钥可能以明文进入模型上下文和调查存档** | 正则按 `name`，设置用 `_settings` | 管理员可用 `builtin` 覆盖内置规则总开关。`disable` 各层累加，界面层不能重新启用下层停用的规则。同名现场正则连同样例整条替换。 |
 | `notification-policies/` | 通知策略：告警发到哪些通知渠道、多久提醒一次、哪些时段才发；一棵树，和 Alertmanager 的 route 对应。Picus 据此生成 alertmanager.yml | `name` | 同名整项替换。根节点 `default` 不能删，`name`、`parent` 固定；导入写入的 `passthrough` 固定。 |
+| `alert-rules/` | 自定义告警规则：Picus 写进 Prometheus 的规则目录并触发重载 | `name` | 同名后加载者覆盖写出的字段，`labels` 整组替换，`name` 固定。最多 500 条。 |
 | `inhibit-rules/` | 抑制规则：某类告警触发时，同一主机等范围内的另一类告警不再通知 | `name` | 同名整项替换。 |
 | `time-intervals/` | 静默时段：通知策略引用的生效或静音时段 | `name` | 同名整项替换。被通知策略引用的时段不能去掉。 |
 

@@ -1,0 +1,14 @@
+# 自定义告警规则的现场补充示例。内容全是注释，不会生效；照着改、去掉注释即可。也可以在「告警与事件 → 告警规则」里编辑。
+#
+# 按 name 合并：同名的后加载者覆盖写出的字段，labels 整组替换，name 固定。
+# 启用的规则由 Picus 写进 Prometheus 的规则目录并触发重载；最多 500 条。
+# severity 只能是 critical、error、warning、info 之一。
+#
+# - name: DiskAlmostFull
+#   expr: (1 - node_filesystem_avail_bytes / node_filesystem_size_bytes) > 0.9
+#   for: 10m
+#   severity: warning
+#   labels: {team: ops}
+#   summary: 磁盘使用率超过 90%
+#   description: "{{ $labels.instance }} 的 {{ $labels.mountpoint }} 已用 {{ $value | humanizePercentage }}"
+#   enabled: true
