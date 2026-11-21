@@ -96,7 +96,7 @@ func TestFalsePositiveRateNeedsNoFaultQuestions(t *testing.T) {
 	base := Outcome{Model: "a", Results: []Result{{Name: "f", Truth: fault.Truth, Score: score(fault, report, nil, nil)}}}
 	run := Outcome{Model: "b", Results: []Result{{Name: "n", Truth: none.Truth, Score: score(none, report, nil, nil)}}}
 
-	if md := Markdown(base); !strings.Contains(md, "未评估（无故障样本数为 0）") || strings.Contains(md, "0%（0/0") {
+	if md := Markdown(base); !strings.Contains(md, "未评估（无故障样本数为 0）") || strings.Contains(md, "| 误报率（无故障题给出根因） | 0%（0/0") {
 		t.Errorf("a run without no-fault questions:\n%s", md)
 	}
 	if md := Markdown(run); !strings.Contains(md, "0%（0/1）") {
