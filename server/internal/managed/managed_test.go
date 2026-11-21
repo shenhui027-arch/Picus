@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -59,6 +60,7 @@ type fakeDevices struct {
 	writes []edgeproto.ManagedWriteParams
 	answer edgeproto.ManagedWriteResult
 	err    error // returned by Call instead of answer when set
+	onCall func()
 }
 
 func (f *fakeDevices) Devices(context.Context) ([]devices.Device, error) { return f.list, nil }
@@ -70,6 +72,9 @@ func (f *fakeDevices) Call(_ context.Context, _ int64, method string, params any
 		return nil, errors.New("unexpected method " + method)
 	}
 	f.writes = append(f.writes, params.(edgeproto.ManagedWriteParams))
+	if f.onCall != nil {
+		f.onCall()
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -318,7 +323,8 @@ func TestOutOfOrderSupersededAndTimeout(t *testing.T) {
 
 func TestDisableCancelsQueuedDeliveries(t *testing.T) {
 	pool := testDB(t)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
 	var edgeID int64
 	if err := pool.QueryRow(ctx, `INSERT INTO devices (name, facts) VALUES ('am-01', '{}') RETURNING id`).Scan(&edgeID); err != nil {
 		t.Fatal(err)
@@ -372,16 +378,18 @@ func TestDisableCancelsQueuedDeliveries(t *testing.T) {
 			t.Fatalf("delivery %d: status = %q, code = %q, sealed cleared = %v, finished = %v (%v)", id, status, code, cleared, finished, err)
 		}
 	}
-	checkCancelAudit := func(id int64, wantActor string) {
+	checkCancelAudit := func(id int64, wantActor, wantRetry string) {
 		t.Helper()
-		var actor, kind, reason string
+		var count int
+		var actor, kind, reason, retry string
 		var deviceID, targetID int64
-		if err := pool.QueryRow(ctx, `SELECT actor, detail->>'kind', detail->>'reason',
-			(detail->>'device_id')::bigint, (detail->>'target_id')::bigint
+		if err := pool.QueryRow(ctx, `SELECT count(*) OVER (), actor, detail->>'kind', detail->>'reason',
+			(detail->>'device_id')::bigint, (detail->>'target_id')::bigint, COALESCE((detail->'retry')::text, '')
 			FROM audit_log WHERE action = 'managed.delivery.cancel' AND target = 'managed_delivery:' || $1::bigint::text`, id).
-			Scan(&actor, &kind, &reason, &deviceID, &targetID); err != nil || actor != wantActor || kind != KindAlertmanager ||
-			reason != "target_disabled" || deviceID != edgeID || targetID != target.ID {
-			t.Fatalf("cancel audit for %d: actor = %q, kind = %q, reason = %q, device = %d, target = %d (%v)", id, actor, kind, reason, deviceID, targetID, err)
+			Scan(&count, &actor, &kind, &reason, &deviceID, &targetID, &retry); err != nil || count != 1 ||
+			actor != wantActor || kind != KindAlertmanager || reason != "target_disabled" || deviceID != edgeID ||
+			targetID != target.ID || retry != wantRetry {
+			t.Fatalf("cancel audit for %d: count = %d, actor = %q, kind = %q, reason = %q, device = %d, target = %d, retry = %q (%v)", id, count, actor, kind, reason, deviceID, targetID, retry, err)
 		}
 	}
 	getDelivery := func(id int64) Delivery {
@@ -396,17 +404,48 @@ func TestDisableCancelsQueuedDeliveries(t *testing.T) {
 		}
 		return d
 	}
+	startInFlight := func(id int64) func() error {
+		t.Helper()
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		done := make(chan struct{})
+		releaseCall := sync.OnceFunc(func() { close(release) })
+		devs.onCall = func() {
+			close(entered)
+			<-release
+		}
+		var executeErr error
+		go func() {
+			defer close(done)
+			executeErr = m.execute(ctx, id)
+		}()
+		t.Cleanup(func() {
+			releaseCall()
+			<-done
+		})
+		select {
+		case <-entered:
+		case <-done:
+			t.Fatalf("delivery %d returned before entering Edge Call: %v", id, executeErr)
+		case <-ctx.Done():
+			t.Fatalf("waiting for delivery %d to enter Edge Call: %v", id, ctx.Err())
+		}
+		return func() error {
+			releaseCall()
+			<-done
+			devs.onCall = nil
+			return executeErr
+		}
+	}
 
 	const runningContent = "route: {receiver: picus}\n"
 	running := propose(runningContent)
 	approve(running, bob)
-	if _, err := pool.Exec(ctx, `UPDATE managed_deliveries SET status = 'running' WHERE id = $1`, running); err != nil {
-		t.Fatal(err)
-	}
 	approved := propose("route: {receiver: picus, group_wait: 30s}\n")
 	approve(approved, bob)
 	pending := propose("route: {receiver: picus, group_wait: 45s}\n")
 
+	finishRunning := startInFlight(running)
 	setEnabled(false)
 	var audited, cancelled, inFlight int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'managed.delivery.cancel'`).Scan(&audited); err != nil || audited != 2 {
@@ -419,7 +458,7 @@ func TestDisableCancelsQueuedDeliveries(t *testing.T) {
 	}
 	for _, id := range []int64{pending, approved} {
 		checkCancelled(id)
-		checkCancelAudit(id, bob.Username)
+		checkCancelAudit(id, bob.Username, "")
 		for _, approve := range []bool{true, false} {
 			var refusal *Error
 			if _, err := m.decide(ctx, id, bob, approve, "reviewed"); !errors.As(err, &refusal) ||
@@ -428,19 +467,19 @@ func TestDisableCancelsQueuedDeliveries(t *testing.T) {
 			}
 		}
 	}
-	if err := m.execute(ctx, approved); err != nil || len(devs.writes) != 0 {
-		t.Fatalf("execute cancelled delivery: Edge calls = %d (%v)", len(devs.writes), err)
-	}
-	checkCancelled(approved)
 	if d := getDelivery(running); d.Status != StatusRunning || !d.StartedBeforeDisable {
 		t.Fatalf("running delivery after disable: %+v", d)
 	}
-	if err := m.execute(ctx, running); err != nil || len(devs.writes) != 1 || devs.writes[0].Content != runningContent {
+	if err := finishRunning(); err != nil || len(devs.writes) != 1 || devs.writes[0].Content != runningContent {
 		t.Fatalf("execute in-flight delivery: Edge writes = %+v (%v)", devs.writes, err)
 	}
 	if d := getDelivery(running); d.Status != StatusApplied || !d.StartedBeforeDisable {
 		t.Fatalf("applied delivery after disable: %+v", d)
 	}
+	if err := m.execute(ctx, approved); err != nil || len(devs.writes) != 1 {
+		t.Fatalf("execute cancelled delivery: Edge calls = %d (%v)", len(devs.writes), err)
+	}
+	checkCancelled(approved)
 
 	content = runningContent
 	setEnabled(true)
@@ -471,5 +510,35 @@ func TestDisableCancelsQueuedDeliveries(t *testing.T) {
 		t.Fatalf("execute approved delivery on disabled target: Edge calls = %d (%v)", len(devs.writes), err)
 	}
 	checkCancelled(reenabledID)
-	checkCancelAudit(reenabledID, "system")
+	checkCancelAudit(reenabledID, "system", "")
+
+	content = runningContent
+	setEnabled(true)
+	const retryContent = "route: {receiver: picus, group_wait: 75s}\n"
+	retrying := propose(retryContent)
+	approve(retrying, bob)
+	finishRetrying := startInFlight(retrying)
+	setEnabled(false)
+	if d := getDelivery(retrying); d.Status != StatusRunning || !d.StartedBeforeDisable {
+		t.Fatalf("running delivery before retry: %+v", d)
+	}
+
+	// A retry in another process has its own per-target lock and sees the unfinished delivery in the database.
+	retryDevs := &fakeDevices{answer: devs.answer}
+	retryModule := New(pool, jobs.New(pool, log), box, retryDevs, m.selfApproval, m.sources, log)
+	if err := retryModule.execute(ctx, retrying); err != nil || len(retryDevs.writes) != 0 {
+		t.Fatalf("retry on disabled target: Edge calls = %d (%v)", len(retryDevs.writes), err)
+	}
+	checkCancelled(retrying)
+	checkCancelAudit(retrying, "system", "true")
+	if d := getDelivery(retrying); !d.StartedBeforeDisable {
+		t.Fatalf("retry lost started-before-disable marker: %+v", d)
+	}
+	if err := finishRetrying(); err != nil || len(devs.writes) != 2 || devs.writes[1].Content != retryContent {
+		t.Fatalf("finish original attempt: Edge writes = %+v (%v)", devs.writes, err)
+	}
+	checkCancelled(retrying)
+	if d := getDelivery(retrying); !d.StartedBeforeDisable {
+		t.Fatalf("original attempt lost started-before-disable marker: %+v", d)
+	}
 }

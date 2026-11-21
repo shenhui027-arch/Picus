@@ -70,13 +70,18 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 		if delivery.Status != StatusApproved && delivery.Status != StatusRunning {
 			return nil
 		}
-		if delivery.Status == StatusApproved && !enabled {
+		// An execution already in flight has passed this claim. A running delivery
+		// seen here is a retry and must respect the current target state.
+		if !enabled {
 			if _, err := tx.Exec(ctx, `UPDATE managed_deliveries
 				SET status = 'cancelled', result_code = 'target_disabled', sealed = NULL, finished_at = now() WHERE id = $1`, id); err != nil {
 				return err
 			}
-			return auth.AuditDetailIn(ctx, tx, "system", "managed.delivery.cancel", auditTarget,
-				map[string]any{"kind": delivery.Kind, "device_id": delivery.DeviceID, "target_id": delivery.TargetID, "reason": "target_disabled"})
+			detail := map[string]any{"kind": delivery.Kind, "device_id": delivery.DeviceID, "target_id": delivery.TargetID, "reason": "target_disabled"}
+			if delivery.Status == StatusRunning {
+				detail["retry"] = true
+			}
+			return auth.AuditDetailIn(ctx, tx, "system", "managed.delivery.cancel", auditTarget, detail)
 		}
 		var newer bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM managed_deliveries
