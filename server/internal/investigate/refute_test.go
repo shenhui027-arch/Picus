@@ -175,7 +175,7 @@ func TestRefutationSpan(t *testing.T) {
 			page := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "read_result", Ref: "E3", Arguments: json.RawMessage(`{"ref":"E2"}`)}
 			byRef, _ := citable([]agent.Step{source, reused, page})
 			for _, ref := range []string{source.Ref, reused.Ref, page.Ref} {
-				if got := refutes("["+ref+"]", "api", window, byRef); got != tc.want {
+				if got := refutes("["+ref+"]", comparison{topObject: "api", topCall: candidateCall{window: window}}, byRef); got != tc.want {
 					t.Errorf("refutes %s = %v, want %v", ref, got, tc.want)
 				}
 			}
