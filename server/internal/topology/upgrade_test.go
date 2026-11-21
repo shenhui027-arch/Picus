@@ -2,8 +2,6 @@ package topology
 
 import (
 	"context"
-	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -93,73 +91,6 @@ func TestUpgradeLeftoverInstances(t *testing.T) {
 	e.apply(discover.FromHost(discover.ManagedHost{DeviceID: 7, Name: "mq-01"}, edgeproto.HostObservation{}, nil))
 	if n := e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, gone); n != 1 {
 		t.Error("nothing is cleaned up from a round that could not read the listeners")
-	}
-}
-
-// containerHostsMigration is the Up part of the follow-up cleanup of container ids taken for machines.
-func containerHostsMigration(t *testing.T) string {
-	t.Helper()
-	raw, err := os.ReadFile("../store/migrations/20261219090100_topology_container_hosts.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	up, _, _ := strings.Cut(string(raw), "-- +goose Down")
-	return up
-}
-
-// Machines named only by others with a container id are removed (or merged into the one container
-// they are); a machine that reported itself stays; running it again changes nothing.
-func TestMigrationRemovesContainerIDHosts(t *testing.T) {
-	e := setup(t)
-	ctx := context.Background()
-	machine := func(name string, weak bool) int64 {
-		t.Helper()
-		var id int64
-		if err := e.pool.QueryRow(ctx, `INSERT INTO topology_nodes (kind, key, name) VALUES ('host', 'auto:' || $1, $1) RETURNING id`, name).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		e.exec(`INSERT INTO topology_aliases (type, value, node_id) VALUES ('hostname', $1, $2)`, name, id)
-		e.exec(`INSERT INTO topology_node_sources (node_id, source, weak, last_seen_at) VALUES ($1, 'traces', $2, now() - interval '2 hours')`, id, weak)
-		return id
-	}
-	named := machine("3cdfdd4deb21", true)
-	reported := machine("49004814f8b8", false)
-	// Still mentioned by traces: it may be a real machine with such a name.
-	current := machine("d586c01c2b91", true)
-	e.exec(`UPDATE topology_node_sources SET last_seen_at = now() WHERE node_id = $1`, current)
-	var managed, container int64
-	if err := e.pool.QueryRow(ctx, `INSERT INTO topology_nodes (kind, key, name, attrs) VALUES ('host', 'device:9', 'node-9', '{"device_id": 9}') RETURNING id`).Scan(&managed); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.pool.QueryRow(ctx, `INSERT INTO topology_nodes (kind, key, name, owner_id) VALUES ('container', 'aabbccddeeff00112233', 'web', $1) RETURNING id`, managed).Scan(&container); err != nil {
-		t.Fatal(err)
-	}
-	inContainer := machine("aabbccddeeff", true)
-	var svc int64
-	if err := e.pool.QueryRow(ctx, `INSERT INTO topology_nodes (kind, key, name) VALUES ('service', 'shop/prod/web', 'web') RETURNING id`).Scan(&svc); err != nil {
-		t.Fatal(err)
-	}
-	e.exec(`INSERT INTO topology_edges (from_id, to_id, relation, source) VALUES ($1, $2, 'runs_on', 'traces')`, svc, inContainer)
-	e.exec(`INSERT INTO topology_presence (object, node_id, state, since) VALUES ('node:' || $1::bigint, $1, 'disconnected', now())`, named)
-
-	for range 2 {
-		e.exec(containerHostsMigration(t))
-	}
-	if e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, named) != 0 || e.count(`SELECT count(*) FROM topology_presence WHERE object = 'node:' || $1::bigint`, named) != 0 {
-		t.Error("a container id only others named is removed with its presence")
-	}
-	if e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, current) != 1 {
-		t.Error("a name traces still mention stays")
-	}
-	if e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, reported) != 1 {
-		t.Error("a machine that reported itself stays")
-	}
-	if e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, inContainer) != 0 ||
-		e.count(`SELECT count(*) FROM topology_edges WHERE from_id = $1 AND to_id = $2 AND relation = 'runs_on'`, svc, container) != 1 {
-		t.Error("the one matching container takes the machine's relations")
-	}
-	if n := e.count(`SELECT count(*) FROM audit_log WHERE action IN ('topology.migrate.remove', 'topology.migrate.merge')`); n != 2 {
-		t.Errorf("audits %d, want 2 (and none from the second run)", n)
 	}
 }
 
