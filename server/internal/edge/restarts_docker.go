@@ -76,10 +76,13 @@ type containerMachine struct {
 	autoSeen map[string]int
 	// counts are the latest RestartCounts from settled reconciliation or a live start's inspect.
 	counts map[string]int
+	// runs identifies the runs seen at the last counter check.
+	runs map[string]string
 }
 
 func newContainerMachine(runtime string) *containerMachine {
-	return &containerMachine{runtime: runtime, tracks: map[string]*containerTrack{}, autoSeen: map[string]int{}, counts: map[string]int{}}
+	return &containerMachine{runtime: runtime, tracks: map[string]*containerTrack{}, autoSeen: map[string]int{},
+		counts: map[string]int{}, runs: map[string]string{}}
 }
 
 // feed applies one event and returns the record it completes, if any. Events of other types, of
@@ -262,6 +265,7 @@ func (m *containerMachine) oldest() time.Time {
 type containerCount struct {
 	ID, Name, Image string
 	Restarts        int
+	Pid             int
 	StartedAt       time.Time
 	Running         bool
 	Kubernetes      bool // an io.kubernetes.pod.name label
@@ -274,19 +278,23 @@ type containerCount struct {
 // counter, Missed d-s-1, Source passive (backfill when backfill), PrecisionCountOnly. Kubernetes
 // containers are skipped. waitAfter is the later of the event stream's processed time (the watcher's
 // start before any event, or the check time while disconnected) and thirty seconds before the check.
-// Only a start newer than both keeps its old counter and autoSeen so that its events can arrive
-// first; older starts use the counter even if the connected stream lost their events.
+// A newly seen run with a start newer than waitAfter keeps its old counter and autoSeen to give
+// its events time to arrive. Seeing the same run again settles its counter even after a clock
+// step backward.
 // Settled counters also update counts for live start classification. Containers no longer listed
 // are forgotten.
 func (m *containerMachine) reconcile(now []containerCount, known map[string]int, backfill bool, waitAfter time.Time) ([]edgeproto.RestartRecord, map[string]int) {
 	out, next := []edgeproto.RestartRecord{}, map[string]int{}
 	listed := map[string]bool{}
+	runs := make(map[string]string, len(now))
 	for _, c := range now {
 		listed[c.ID] = true
 		if c.Kubernetes {
 			continue
 		}
-		if c.StartedAt.After(waitAfter) {
+		run := strconv.Itoa(c.Pid) + "/" + c.StartedAt.Format(time.RFC3339Nano)
+		runs[c.ID] = run
+		if run != m.runs[c.ID] && c.StartedAt.After(waitAfter) {
 			if old, ok := known[c.ID]; ok {
 				next[c.ID] = old
 			}
@@ -318,11 +326,12 @@ func (m *containerMachine) reconcile(now []containerCount, known map[string]int,
 			delete(m.counts, id)
 		}
 	}
+	m.runs = runs
 	return out, next
 }
 
 // dockerCounts lists every container (containers/json?all=1) and inspects each for
-// RestartCount and State.StartedAt, through the client of containers_docker.go.
+// RestartCount and its run state, through the client of containers_docker.go.
 func dockerCounts(ctx context.Context, socket string) ([]containerCount, error) {
 	ctx, cancel := context.WithTimeout(ctx, containersDeadline)
 	defer cancel()
@@ -345,6 +354,7 @@ func dockerCounts(ctx context.Context, socket string) ([]containerCount, error) 
 		var detail struct {
 			RestartCount int `json:"RestartCount"`
 			State        struct {
+				Pid        int       `json:"Pid"`
 				StartedAt  time.Time `json:"StartedAt"`
 				Running    bool      `json:"Running"`
 				Restarting bool      `json:"Restarting"`
@@ -362,7 +372,8 @@ func dockerCounts(ctx context.Context, socket string) ([]containerCount, error) 
 			name = strings.TrimPrefix(c.Names[0], "/")
 		}
 		out = append(out, containerCount{ID: c.ID, Name: name, Image: c.Image, Restarts: detail.RestartCount,
-			StartedAt: detail.State.StartedAt, Running: detail.State.Running && !detail.State.Restarting && !detail.State.Paused})
+			Pid: detail.State.Pid, StartedAt: detail.State.StartedAt,
+			Running: detail.State.Running && !detail.State.Restarting && !detail.State.Paused})
 	}
 	return out, nil
 }

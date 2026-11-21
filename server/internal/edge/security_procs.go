@@ -144,11 +144,9 @@ func secReadProcess(dir string, pid int) (secProc, bool) {
 			if uerr == nil && serr == nil {
 				proc.CPUTicks = utime + stime
 			}
-			if start, err := strconv.ParseUint(fields[19], 10, 64); err == nil {
-				proc.StartTick = start
-			}
 		}
 	}
+	proc.StartTick, _ = procStartTicks(data)
 
 	status, statusErr := os.ReadFile(filepath.Join(dir, "status"))
 	for line := range strings.SplitSeq(string(status), "\n") {

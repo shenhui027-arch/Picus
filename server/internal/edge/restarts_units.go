@@ -18,11 +18,21 @@ import (
 type unitProps struct {
 	id                  string
 	start, exit         time.Time
+	mono                uint64 // main-process start in microseconds since boot
+	boot                string
 	seen                time.Time // last listed snapshot time
 	code, status        int
 	restarts            *int
 	activeState, result string
 	gaveUp              *edgeproto.RestartRecord
+}
+
+// unitRunChanged compares monotonic starts when both snapshots have a boot ID.
+func unitRunChanged(previous, unit unitProps) bool {
+	if previous.mono != 0 && unit.mono != 0 && previous.boot != "" && unit.boot != "" {
+		return previous.boot != unit.boot || previous.mono != unit.mono
+	}
+	return !unit.start.Equal(previous.start)
 }
 
 // unitPoller compares property snapshots without reading the clock or running commands; at is when
@@ -69,7 +79,8 @@ func (m *unitPoller) look(at time.Time, units []unitProps) []edgeproto.RestartRe
 		r := edgeproto.RestartRecord{Form: edgeproto.FormSystemd, Object: unit.id, Name: unit.id,
 			Restarts: unit.restarts, Trigger: edgeproto.TriggerUnknown, Reason: edgeproto.ReasonUnknown,
 			Source: edgeproto.RestartPassive, Precision: edgeproto.PrecisionCountOnly}
-		if !newGiveUp && !previous.start.IsZero() && !unit.start.IsZero() && !unit.start.Equal(previous.start) {
+		if !newGiveUp && (!previous.start.IsZero() || previous.mono != 0) &&
+			(!unit.start.IsZero() || unit.mono != 0) && unitRunChanged(previous, unit) {
 			up := unit.start
 			r.UpAt = &up
 			// Exit properties must belong to the previous run, not one that started and exited
@@ -345,10 +356,10 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 	m := unitPoller{units: map[string]unitProps{}, backfill: true}
 	// Saved starts have no last-seen time; restored units get a fresh 24-hour retention window.
 	seenAt := time.Now().UTC()
-	for id, stamp := range starts {
-		unit := unitProps{id: id, seen: seenAt}
-		if stamp != 0 {
-			unit.start = time.Unix(stamp, 0).UTC()
+	for id, baseline := range starts {
+		unit := unitProps{id: id, seen: seenAt, mono: baseline.Mono, boot: baseline.Boot}
+		if baseline.Start != 0 {
+			unit.start = time.Unix(baseline.Start, 0).UTC()
 		}
 		m.units[id] = unit
 	}
@@ -386,11 +397,13 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 			}
 		}
 		at := time.Now().UTC()
+		boot := readBootID()
 		running := map[string]edgeproto.RestartRunning{}
 		var units []unitProps
 		for len(names) > 0 {
 			batch := names[:min(100, len(names))]
-			args := []string{"show", "-p", "Id", "-p", "ExecMainStartTimestamp", "-p", "ExecMainExitTimestamp",
+			args := []string{"show", "-p", "Id", "-p", "ExecMainStartTimestamp", "-p", "ExecMainStartTimestampMonotonic",
+				"-p", "ExecMainExitTimestamp",
 				"-p", "ExecMainCode", "-p", "ExecMainStatus", "-p", "NRestarts", "-p", "ActiveState", "-p", "SubState",
 				"-p", "ActiveEnterTimestamp", "-p", "Result", "--"}
 			data, err := read(append(args, batch...)...)
@@ -399,7 +412,7 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 			}
 			names = names[len(batch):]
 			for _, block := range strings.Split(strings.TrimSpace(string(data)), "\n\n") {
-				var unit unitProps
+				unit := unitProps{boot: boot}
 				var subState string
 				var since time.Time
 				for _, line := range strings.Split(block, "\n") {
@@ -409,6 +422,10 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 						unit.id = value
 					case "ExecMainStartTimestamp":
 						unit.start = parseUnitTimestamp(value)
+					case "ExecMainStartTimestampMonotonic":
+						if mono, err := strconv.ParseUint(value, 10, 64); err == nil {
+							unit.mono = mono
+						}
 					case "ExecMainExitTimestamp":
 						unit.exit = parseUnitTimestamp(value)
 					case "ExecMainCode":
@@ -491,13 +508,13 @@ func watchUnits(ctx context.Context, l *restartLog, store *restartStore, log *sl
 		l.mu.Lock()
 		l.Running[edgeproto.FormSystemd] = running
 		l.mu.Unlock()
-		next := make(map[string]int64, len(m.units))
+		next := make(map[string]unitBaseline, len(m.units))
 		for id, unit := range m.units {
-			if unit.start.IsZero() {
-				next[id] = 0
-			} else {
-				next[id] = unit.start.Unix()
+			baseline := unitBaseline{Mono: unit.mono, Boot: unit.boot}
+			if !unit.start.IsZero() {
+				baseline.Start = unit.start.Unix()
 			}
+			next[id] = baseline
 		}
 		if !maps.Equal(starts, next) {
 			starts = next
