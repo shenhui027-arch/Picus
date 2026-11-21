@@ -141,6 +141,131 @@ func TestAgentBare401Retries(t *testing.T) {
 	}
 }
 
+type warningCounter struct {
+	slog.Handler
+	warnings atomic.Int32
+}
+
+func (h *warningCounter) Handle(_ context.Context, r slog.Record) error {
+	if r.Level == slog.LevelWarn {
+		h.warnings.Add(1)
+	}
+	return nil
+}
+
+func TestAgentUnknownCredentialRetries(t *testing.T) {
+	type attempt struct {
+		at       time.Time
+		warnings int32
+	}
+	handler := &warningCounter{Handler: slog.NewTextHandler(io.Discard, nil)}
+	attempts := make(chan attempt, 5)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case attempts <- attempt{at: time.Now(), warnings: handler.warnings.Load()}:
+		default:
+		}
+		w.Header().Set(edgeproto.UnknownCredentialHeader, "1")
+		http.Error(w, "unknown credential", http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	a := testAgent(srv.URL)
+	a.Log = slog.New(handler)
+	a.rejectLogEvery = time.Hour
+	a.methods = DefaultMethods() // Keep restart watcher warnings out of this tunnel test.
+	errc := make(chan error, 1)
+	go func() { errc <- a.Run(ctx) }()
+
+	var previous time.Time
+	var startupWarnings int32
+	for i := range 5 {
+		select {
+		case got := <-attempts:
+			if i == 0 {
+				startupWarnings = got.warnings // Run already logged the --insecure warning.
+			} else if gap := got.at.Sub(previous); gap < 15*time.Millisecond {
+				t.Errorf("retry %d came after %s, want at least 15ms", i, gap)
+			}
+			previous = got.at
+		case err := <-errc:
+			t.Fatalf("Run returned %v after %d attempts", err, i)
+		case <-ctx.Done():
+			t.Fatalf("only %d attempts before timeout", i)
+		}
+	}
+	select {
+	case err := <-errc:
+		t.Fatalf("Run returned %v instead of retrying", err)
+	default:
+	}
+	cancel()
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	if got := handler.warnings.Load() - startupWarnings; got != 1 {
+		t.Errorf("got %d retry warnings, want 1", got)
+	}
+}
+
+func TestAgentReconnectsOnceCredentialKnown(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var attempts atomic.Int32
+	connected := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) <= 3 {
+			w.Header().Set(edgeproto.UnknownCredentialHeader, "1")
+			http.Error(w, "unknown credential", http.StatusUnauthorized)
+			return
+		}
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer c.CloseNow()
+		env, ok := readEnvelope(ctx, t, c)
+		if !ok {
+			return
+		}
+		if env.Type != edgeproto.TypeHello {
+			t.Errorf("first frame = %q, want %s", env.Type, edgeproto.TypeHello)
+			return
+		}
+		select {
+		case connected <- struct{}{}:
+		default:
+		}
+		for {
+			if _, _, err := c.Read(ctx); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+	errc := make(chan error, 1)
+	go func() { errc <- testAgent(srv.URL).Run(ctx) }()
+
+	select {
+	case <-connected:
+	case err := <-errc:
+		t.Fatalf("Run returned %v before connecting", err)
+	case <-ctx.Done():
+		t.Fatal("Agent did not connect once the credential became known")
+	}
+	select {
+	case err := <-errc:
+		t.Fatalf("Run returned %v after connecting", err)
+	default:
+	}
+	cancel()
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAgentRefusesPlainHTTP(t *testing.T) {
 	a := testAgent("http://picus.example.com")
 	a.Insecure = false

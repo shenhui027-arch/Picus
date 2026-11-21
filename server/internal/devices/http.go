@@ -243,10 +243,14 @@ func (m *Module) tunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deviceID, name, err := m.store.deviceByCredential(r.Context(), credential)
-	if errors.Is(err, ErrUnknownCredential) {
-		// Only this 401 tells the Edge to give up and enroll again; any other failure is retried.
+	if errors.Is(err, ErrRevokedCredential) {
 		w.Header().Set(edgeproto.RevokedHeader, "1")
-		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "devices.credential_invalid", "Edge 凭据无效，设备可能已被移除，请重新接入")
+		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "devices.credential_revoked", "Edge 凭据已作废：设备已被移除，请重新接入")
+		return
+	}
+	if errors.Is(err, ErrUnknownCredential) {
+		w.Header().Set(edgeproto.UnknownCredentialHeader, "1")
+		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "devices.credential_unknown", "平台没有这个 Edge 凭据（可能尚未恢复数据），Edge 会继续重试")
 		return
 	}
 	if err != nil {

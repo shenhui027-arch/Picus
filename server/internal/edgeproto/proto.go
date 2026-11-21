@@ -17,10 +17,11 @@
 //
 //	GET /api/v1/devices/tunnel    Authorization: Bearer <credential>    (WebSocket upgrade)
 //
-// The server checks the credential on every connection. When no device holds it, which happens
-// once the device has been removed, the 401 carries the RevokedHeader: only then does the Edge
-// stop and ask to be enrolled again. Any other failure, a 401 without that header included (a
-// proxy in between may produce one), is retried with exponential backoff, capped at MaxBackoff.
+// The server checks the credential on every connection. Only a credential belonging to a removed
+// device gets a 401 with RevokedHeader, which tells the Edge to stop and ask to be enrolled again.
+// A credential the database has never seen gets a 401 with UnknownCredentialHeader. The Edge
+// retries that and other failures with exponential backoff capped at MaxBackoff. Retrying an
+// unknown credential adds reconnection traffic and grants no permissions.
 //
 // The credential travels in a request header, so the Edge refuses a plain http:// server unless
 // it is started with --insecure; that is for a lab on a trusted network only.
@@ -70,8 +71,12 @@ const (
 	TypeResponse  = "response"
 )
 
-// RevokedHeader is set (to "1") on the 401 that means "this credential belongs to no device".
+// RevokedHeader is set (to "1") on the 401 that means "this credential belongs to a removed device".
 const RevokedHeader = "X-Picus-Edge-Revoked"
+
+// UnknownCredentialHeader is set (to "1") on the 401 that means "this server has never seen this
+// credential": an empty or not yet restored database. The Edge keeps retrying with backoff.
+const UnknownCredentialHeader = "X-Picus-Edge-Unknown-Credential"
 
 // MethodPing answers with an empty result; it proves the request path end to end.
 const MethodPing = "ping"

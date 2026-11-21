@@ -379,16 +379,28 @@ func run(args []string) int {
 		"terminal_upload", terminal.AllowUpload, "terminal_download", terminal.AllowDownload,
 		"terminal_max_file_bytes", terminal.MaxFileBytes, "terminal_max_window_bytes", terminal.MaxWindowBytes,
 		"managed_rules_dir", managed.RulesDir, "managed_alertmanager_file", managed.AMFile)
-	switch err := agent.Run(ctx); {
-	case errors.Is(err, edge.ErrRevoked):
+	err = agent.Run(ctx)
+	code := exitCode(err)
+	switch code {
+	case exitRevoked:
 		log.Error(err.Error())
-		return exitRevoked
-	case err != nil:
+	case exitFailure:
 		log.Error("picus-edge stopped", "error", err)
+	default:
+		log.Info("picus-edge stopped")
+	}
+	return code
+}
+
+func exitCode(err error) int {
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, edge.ErrRevoked):
+		return exitRevoked
+	default:
 		return exitFailure
 	}
-	log.Info("picus-edge stopped")
-	return 0
 }
 
 // enroll collects facts, spends the token and stores the credential.

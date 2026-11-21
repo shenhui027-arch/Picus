@@ -54,11 +54,14 @@ import (
 	"picus/internal/edgeproto"
 )
 
-// ErrRevoked means the server said, with edgeproto.RevokedHeader, that no device holds this credential:
-// the device was removed and must enroll again. A bare 401 is not this error.
-var ErrRevoked = errors.New("平台已不认识这台设备（凭据被拒绝），需要重新注册")
+// ErrRevoked is returned only for a 401 with edgeproto.RevokedHeader: the device was removed
+// from the platform and must enroll again.
+var ErrRevoked = errors.New("设备已在平台上移除，凭据已作废，需要重新注册")
 
-// errRejected is a 401 without the revoked marker, for example from a proxy or WAF; it is retried.
+// errUnknownCredential is a retryable 401 with edgeproto.UnknownCredentialHeader.
+var errUnknownCredential = errors.New("平台没有这个凭据，可能正在恢复数据，将继续重试")
+
+// errRejected is a 401 without either credential marker, for example from a proxy or WAF; it is retried.
 var errRejected = errors.New("平台拒绝了连接（401）但没有标识为吊销，将继续重试")
 
 const (
@@ -134,6 +137,7 @@ type Agent struct {
 	MinBackoff        time.Duration // default 1s
 	MaxBackoff        time.Duration // default edgeproto.MaxBackoff
 	StableAfter       time.Duration // a tunnel held this long resets the backoff; default 1 minute
+	rejectLogEvery    time.Duration // default 10 minutes
 }
 
 func (a *Agent) defaults() {
@@ -157,6 +161,9 @@ func (a *Agent) defaults() {
 	}
 	if a.StableAfter <= 0 {
 		a.StableAfter = time.Minute
+	}
+	if a.rejectLogEvery <= 0 {
+		a.rejectLogEvery = 10 * time.Minute
 	}
 	if a.methods == nil {
 		a.methods = DefaultMethods()
@@ -216,8 +223,8 @@ func (a *Agent) defaults() {
 	}
 }
 
-// Run connects and reconnects until ctx is cancelled (returns nil) or the server marks the
-// credential revoked (returns ErrRevoked).
+// Run connects and reconnects until ctx is cancelled (returns nil). It returns ErrRevoked only
+// when the server marks the credential as belonging to a removed device.
 func (a *Agent) Run(ctx context.Context) error {
 	a.defaults()
 	a.uploads = newUploadLedger(a.StateDir)
@@ -307,6 +314,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 
 	backoff := a.MinBackoff
+	rejectAttempts := 0
+	var lastRejectLog time.Time
 	for {
 		started := time.Now()
 		err := a.session(ctx, wsURL)
@@ -319,11 +328,21 @@ func (a *Agent) Run(ctx context.Context) error {
 		if time.Since(started) >= a.StableAfter {
 			backoff = a.MinBackoff
 		}
-		if errors.Is(err, errRejected) {
+		rejected := errors.Is(err, errRejected) || errors.Is(err, errUnknownCredential)
+		if rejected {
 			backoff = a.MaxBackoff
 		}
 		wait := backoff/2 + rand.N(backoff/2+1)
-		a.Log.Warn("tunnel lost, will retry", "error", err, "retry_in", wait.Round(time.Millisecond).String())
+		if rejected {
+			rejectAttempts++
+			if rejectAttempts == 1 || time.Since(lastRejectLog) >= a.rejectLogEvery {
+				a.Log.Warn(err.Error(), "attempts", rejectAttempts, "retry_in", wait.Round(time.Millisecond).String())
+				lastRejectLog = time.Now()
+			}
+		} else {
+			rejectAttempts = 0
+			a.Log.Warn("tunnel lost, will retry", "error", err, "retry_in", wait.Round(time.Millisecond).String())
+		}
 		select {
 		case <-ctx.Done():
 			return nil
@@ -357,6 +376,9 @@ func (a *Agent) session(ctx context.Context, wsURL string) error {
 		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
 			if resp.Header.Get(edgeproto.RevokedHeader) == "1" {
 				return ErrRevoked
+			}
+			if resp.Header.Get(edgeproto.UnknownCredentialHeader) == "1" {
+				return errUnknownCredential
 			}
 			return errRejected
 		}
