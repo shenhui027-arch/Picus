@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -230,6 +231,7 @@ type RCAAnomaliesResponse struct {
 	RequestsComplete bool `json:"requests_complete"`
 
 	Ambiguous []RCAScopeConflict `json:"ambiguous,omitempty"`
+	Scoped    *RCAScope          `json:"scoped,omitempty"`
 }
 
 type rcaMetricQuery struct {
@@ -241,6 +243,7 @@ type rcaMetricQuery struct {
 	incomplete              bool
 	queried                 bool
 	scope                   *ServiceScope // Decode scope labels using the catalog that built the query.
+	scopeLabels             []string      // Labels added to the original grouping.
 }
 
 var rcaHostResourceIDs = []string{"cpu_used", "cpu_total", "memory_used", "memory_total", "filesystem_used", "filesystem_total"}
@@ -250,29 +253,38 @@ func (d *dialectCatalog) rcaQueries(scrapes map[string]int, host *Dialect) []rca
 	graphWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["service_graph"]))
 	hostWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["host"]))
 	scope := activeServiceScope()
-	scopeLabels := []string{"service"}
-	for _, label := range slices.Concat(scope.Namespace.Labels, scope.Environment.Labels) {
-		if !slices.Contains(scopeLabels, label) {
-			scopeLabels = append(scopeLabels, label)
+	scopeLabels := slices.Concat(scope.Namespace.Labels, scope.Environment.Labels)
+	grouped := func(id, family, by, expr string, args ...any) rcaMetricQuery {
+		q := rcaMetricQuery{id: id, family: family, scope: scope}
+		labels := strings.Split(by, ", ")
+		base := len(labels)
+		for _, endpoint := range q.scopeEndpoints() {
+			for _, label := range scopeLabels {
+				label = endpoint.prefix + label
+				if !slices.Contains(labels, label) {
+					labels = append(labels, label)
+				}
+			}
 		}
+		q.scopeLabels = labels[base:]
+		q.query = fmt.Sprintf(expr, append([]any{strings.Join(labels, ", ")}, args...)...)
+		return q
 	}
-	service := func(sel string) string {
-		return fmt.Sprintf(`sum by (service) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, sel, spanWin)
-	}
+	const spanCalls = `sum by (%s) (rate(traces_spanmetrics_calls_total{%s}[%s]))`
 	queries := []rcaMetricQuery{
-		{id: "requests", family: "span", query: service(serverKinds)},
-		{id: "failures", family: "span", query: service(serverKinds + `,status_code="STATUS_CODE_ERROR"`)},
-		{id: "p99", family: "span", query: fmt.Sprintf(`histogram_quantile(0.99, sum by (service, le) (rate(traces_spanmetrics_latency_bucket{%s}[%s])))`, serverKinds, spanWin)},
-		{id: "edge_requests", family: "service_graph", query: fmt.Sprintf(`sum by (client, server, connection_type, virtual_node) (rate(traces_service_graph_request_total[%s]))`, graphWin)},
-		{id: "edge_failures", family: "service_graph", query: fmt.Sprintf(`sum by (client, server, connection_type, virtual_node) (rate(traces_service_graph_request_failed_total[%s]))`, graphWin)},
-		{id: "client_p99", family: "service_graph", query: fmt.Sprintf(`histogram_quantile(0.99, sum by (client, server, virtual_node, le) (rate(traces_service_graph_request_client_seconds_bucket[%s])))`, graphWin)},
-		{id: "server_p99", family: "service_graph", query: fmt.Sprintf(`histogram_quantile(0.99, sum by (client, server, virtual_node, le) (rate(traces_service_graph_request_server_seconds_bucket[%s])))`, graphWin)},
-		{id: "incoming_requests", family: "service_graph", query: fmt.Sprintf(`sum by (server) (rate(traces_service_graph_request_total[%s]))`, graphWin)},
-		{id: "incoming_failures", family: "service_graph", query: fmt.Sprintf(`sum by (server) (rate(traces_service_graph_request_failed_total[%s]))`, graphWin)},
-		{id: "incoming_p99", family: "service_graph", query: fmt.Sprintf(`histogram_quantile(0.99, sum by (server, le) (rate(traces_service_graph_request_client_seconds_bucket[%s])))`, graphWin)},
-		{id: "instances", family: "span", query: fmt.Sprintf(`group by (service, service_instance_id) (traces_spanmetrics_calls_total{%s,service_instance_id!=""})`, serverKinds)},
-		{id: "hosts", family: "span", query: fmt.Sprintf(`group by (service, host_name) (traces_spanmetrics_calls_total{%s,host_name!=""})`, serverKinds)},
-		{id: "scopes", family: "span", scope: scope, query: fmt.Sprintf(`group by (%s) (traces_spanmetrics_calls_total{%s})`, strings.Join(scopeLabels, ", "), serverKinds)},
+		grouped("requests", "span", "service", spanCalls, serverKinds, spanWin),
+		grouped("failures", "span", "service", spanCalls, serverKinds+`,status_code="STATUS_CODE_ERROR"`, spanWin),
+		grouped("p99", "span", "service, le", `histogram_quantile(0.99, sum by (%s) (rate(traces_spanmetrics_latency_bucket{%s}[%s])))`, serverKinds, spanWin),
+		grouped("edge_requests", "service_graph", "client, server, connection_type, virtual_node", `sum by (%s) (rate(traces_service_graph_request_total[%s]))`, graphWin),
+		grouped("edge_failures", "service_graph", "client, server, connection_type, virtual_node", `sum by (%s) (rate(traces_service_graph_request_failed_total[%s]))`, graphWin),
+		grouped("client_p99", "service_graph", "client, server, virtual_node, le", `histogram_quantile(0.99, sum by (%s) (rate(traces_service_graph_request_client_seconds_bucket[%s])))`, graphWin),
+		grouped("server_p99", "service_graph", "client, server, virtual_node, le", `histogram_quantile(0.99, sum by (%s) (rate(traces_service_graph_request_server_seconds_bucket[%s])))`, graphWin),
+		grouped("incoming_requests", "service_graph", "server", `sum by (%s) (rate(traces_service_graph_request_total[%s]))`, graphWin),
+		grouped("incoming_failures", "service_graph", "server", `sum by (%s) (rate(traces_service_graph_request_failed_total[%s]))`, graphWin),
+		grouped("incoming_p99", "service_graph", "server, le", `histogram_quantile(0.99, sum by (%s) (rate(traces_service_graph_request_client_seconds_bucket[%s])))`, graphWin),
+		grouped("instances", "span", "service, service_instance_id", `group by (%s) (traces_spanmetrics_calls_total{%s,service_instance_id!=""})`, serverKinds),
+		grouped("hosts", "span", "service, host_name", `group by (%s) (traces_spanmetrics_calls_total{%s,host_name!=""})`, serverKinds),
+		grouped("scopes", "span", "service", `group by (%s) (traces_spanmetrics_calls_total{%s})`, serverKinds),
 	}
 	if host != nil && host.Scrape != nil {
 		for _, capability := range host.Capabilities {
@@ -287,9 +299,9 @@ func (d *dialectCatalog) rcaQueries(scrapes map[string]int, host *Dialect) []rca
 	}
 
 	queries = append(queries,
-		rcaMetricQuery{id: "connections_used", family: "application", query: `sum by (service_name) (db_client_connections_usage{state="used"})`},
-		rcaMetricQuery{id: "connections_max", family: "application", query: `sum by (service_name) (db_client_connections_max)`},
-		rcaMetricQuery{id: "process_memory", family: "application", query: `sum by (service_name) (process_memory_usage_bytes)`},
+		grouped("connections_used", "application", "service_name", `sum by (%s) (db_client_connections_usage{state="used"})`),
+		grouped("connections_max", "application", "service_name", `sum by (%s) (db_client_connections_max)`),
+		grouped("process_memory", "application", "service_name", `sum by (%s) (process_memory_usage_bytes)`),
 	)
 	for i := range queries {
 		queries[i].rateWindowSeconds = max(rcaRateWindowSeconds, rcaRateScrapes*scrapes[queries[i].family])
@@ -486,7 +498,21 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 		})
 	}
 	_ = group.Wait()
-	alert := r.URL.Query().Get("service")
+	params := r.URL.Query()
+	alert := params.Get("service")
+	filter := rcaScopeFilter{alert: alert, want: RCAScope{
+		Namespace:   strings.TrimSpace(params.Get("namespace")),
+		Environment: strings.TrimSpace(params.Get("environment")),
+	}}
+	for _, q := range queries {
+		if q.id == "scopes" && q.queried && q.err == nil {
+			body.Scoped = filter.observe(q)
+			break
+		}
+	}
+	for i := range queries {
+		queries[i].matrix = filter.selectSeries(queries[i])
+	}
 	var graph []RCAEdge
 	for _, q := range queries {
 		if q.id != "edge_requests" {
@@ -567,6 +593,11 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 				body.Budget.Incomplete = append(body.Budget.Incomplete, q.id+"：上游返回超出点数预算的序列，仅保留查询网格内的点")
 			}
 		}
+		var partialP99 bool
+		q.matrix, partialP99 = rcaMergeMetricScopes(*q)
+		if partialP99 {
+			body.Budget.Incomplete = append(body.Budget.Incomplete, q.id+"：同名服务有多个兼容作用域，P99 只取其中一条")
+		}
 	}
 	if successes == 0 && firstErr != nil {
 		m.fail(w, r, prometheusSource, firstErr)
@@ -577,6 +608,168 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}
 	m.assembleRCAAnomalies(&body, queries, graph, span, fault, alert, hostMissing)
 	httpapi.WriteJSON(w, http.StatusOK, body)
+}
+
+type rcaMetricEndpoint struct {
+	name   model.LabelName
+	prefix string
+}
+
+func (q rcaMetricQuery) scopeEndpoints() []rcaMetricEndpoint {
+	switch q.family {
+	case "span":
+		return []rcaMetricEndpoint{{"service", ""}}
+	case "application":
+		return []rcaMetricEndpoint{{"service_name", ""}}
+	case "service_graph":
+		if strings.HasPrefix(q.id, "incoming_") {
+			return []rcaMetricEndpoint{{"server", "server_"}}
+		}
+		return []rcaMetricEndpoint{{"client", "client_"}, {"server", "server_"}}
+	}
+	return nil
+}
+
+func rcaMetricScope(metric model.Metric, scope *ServiceScope, prefix string) RCAScope {
+	first := func(labels []string) string {
+		for _, label := range labels {
+			if value := metric[model.LabelName(prefix+label)]; value != "" {
+				return string(value)
+			}
+		}
+		return ""
+	}
+	return RCAScope{Namespace: first(scope.Namespace.Labels), Environment: first(scope.Environment.Labels)}
+}
+
+type rcaScopeFilter struct {
+	alert string
+	want  RCAScope
+	known map[string]RCAScope
+}
+
+// Observe dimension presence before dropping any scope rows.
+func (f *rcaScopeFilter) observe(q rcaMetricQuery) *RCAScope {
+	if f.want == (RCAScope{}) {
+		return nil
+	}
+	f.known = map[string]RCAScope{}
+	var effective RCAScope
+	for _, stream := range q.matrix {
+		name := string(stream.Metric["service"])
+		if name == "" {
+			continue
+		}
+		scope := rcaMetricScope(stream.Metric, q.scope, "")
+		known := f.known[name]
+		f.known[name] = RCAScope{Namespace: cmp.Or(known.Namespace, scope.Namespace), Environment: cmp.Or(known.Environment, scope.Environment)}
+		if f.alert == "" || name == f.alert {
+			if scope.Namespace == f.want.Namespace {
+				effective.Namespace = f.want.Namespace
+			}
+			if scope.Environment == f.want.Environment {
+				effective.Environment = f.want.Environment
+			}
+		}
+	}
+	if effective == (RCAScope{}) {
+		return nil
+	}
+	return &effective
+}
+
+func (f rcaScopeFilter) matches(name string, scope RCAScope) bool {
+	compatible := func(want, got, known string) bool {
+		return want == "" || got == want || got == "" && known == ""
+	}
+	known := f.known[name]
+	return compatible(f.want.Environment, scope.Environment, known.Environment) &&
+		(f.alert == "" || name != f.alert || compatible(f.want.Namespace, scope.Namespace, known.Namespace))
+}
+
+func (f rcaScopeFilter) selectSeries(q rcaMetricQuery) model.Matrix {
+	if f.want == (RCAScope{}) || q.scope == nil {
+		return q.matrix
+	}
+	endpoints := q.scopeEndpoints()
+	var selected model.Matrix
+	for _, stream := range q.matrix {
+		blocked := slices.ContainsFunc(endpoints, func(endpoint rcaMetricEndpoint) bool {
+			name := string(stream.Metric[endpoint.name])
+			return !f.matches(name, rcaMetricScope(stream.Metric, q.scope, endpoint.prefix))
+		})
+		if !blocked {
+			selected = append(selected, stream)
+		}
+	}
+	return selected
+}
+
+func rcaMergeMetricScopes(q rcaMetricQuery) (model.Matrix, bool) {
+	if q.id == "scopes" || len(q.scopeLabels) == 0 || len(q.matrix) == 0 {
+		return q.matrix, false
+	}
+	quantile := strings.HasSuffix(q.id, "p99")
+	presence := q.id == "instances" || q.id == "hosts"
+	partialP99 := false
+	byMetric := make(map[string]*model.SampleStream, len(q.matrix))
+	for _, stream := range q.matrix {
+		metric := maps.Clone(stream.Metric)
+		for _, label := range q.scopeLabels {
+			delete(metric, model.LabelName(label))
+		}
+		key := metric.String()
+		if previous, ok := byMetric[key]; ok {
+			if quantile {
+				partialP99 = true
+				if rcaUsableSampleCount(stream.Values) > rcaUsableSampleCount(previous.Values) {
+					previous.Values = stream.Values
+				}
+			} else {
+				previous.Values = rcaMergeMetricSamples(previous.Values, stream.Values, presence)
+			}
+			continue
+		}
+		stripped := *stream
+		stripped.Metric = metric
+		byMetric[key] = &stripped
+	}
+	merged := make(model.Matrix, 0, len(byMetric))
+	for _, key := range slices.Sorted(maps.Keys(byMetric)) {
+		merged = append(merged, byMetric[key])
+	}
+	return merged, partialP99
+}
+
+func rcaUsableSampleCount(values []model.SamplePair) int {
+	count := 0
+	for _, p := range values {
+		if rcaFinite(float64(p.Value)) {
+			count++
+		}
+	}
+	return count
+}
+
+func rcaMergeMetricSamples(left, right []model.SamplePair, presence bool) []model.SamplePair {
+	points := make([]model.SamplePair, 0, max(len(left), len(right)))
+	for len(left) > 0 && len(right) > 0 {
+		a, b := left[0], right[0]
+		switch {
+		case a.Timestamp < b.Timestamp:
+			points, left = append(points, a), left[1:]
+		case b.Timestamp < a.Timestamp:
+			points, right = append(points, b), right[1:]
+		default:
+			if math.IsNaN(float64(a.Value)) {
+				a.Value = b.Value
+			} else if !presence && !math.IsNaN(float64(b.Value)) {
+				a.Value += b.Value
+			}
+			points, left, right = append(points, a), left[1:], right[1:]
+		}
+	}
+	return append(append(points, left...), right...)
 }
 
 type rcaObjectSeries map[string]rca.Series
@@ -868,15 +1061,7 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 			if name == "" || !inScope[name] {
 				continue
 			}
-			first := func(labels []string) string {
-				for _, label := range labels {
-					if value := stream.Metric[model.LabelName(label)]; value != "" {
-						return string(value)
-					}
-				}
-				return ""
-			}
-			scope := RCAScope{Namespace: first(q.scope.Namespace.Labels), Environment: first(q.scope.Environment.Labels)}
+			scope := rcaMetricScope(stream.Metric, q.scope, "")
 			if scope != (RCAScope{}) {
 				scopes[name] = append(scopes[name], scope)
 			}
@@ -902,6 +1087,7 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 			}
 			requests := byID[requestID]
 			rateWindowSeconds := q.rateWindowSeconds
+			labels = strings.Join(append([]string{labels}, q.scopeLabels...), ", ")
 			query := rcaLatencyQuery(q.query, requests.query, labels, rateWindowSeconds)
 			if requests.err != nil {
 				return rcaMissingMetric(title, kind, query, "无法核实延迟的请求量："+m.upstream(prometheusSource, requests.err).Error())

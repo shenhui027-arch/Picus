@@ -57,6 +57,27 @@ func TestOpeningOverviewIsAnchoredToTheIncident(t *testing.T) {
 	}
 }
 
+func TestOpeningCandidatesUseServiceScope(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	began := time.Date(2026, 11, 13, 10, 0, 0, 0, loc)
+	tools := []agent.Tool{{Name: "log_overview"}, {Name: "get_rca_candidates"}}
+	inc := incidents.Incident{Service: "order-api", StartedAt: began}
+	plain := opening(inc, began, 0, tools, began.Add(3*time.Minute), loc)
+	const original = `{"alert_at":"2026-11-13T10:00:00+08:00","end":"2026-11-13T10:03:00+08:00","service":"order-api","start":"2026-11-13T09:55:00+08:00"}`
+	if len(plain) != 2 || plain[1].Name != "get_rca_candidates" || string(plain[1].Arguments) != original {
+		t.Fatalf("unscoped prefetch = %+v, want original arguments %s", plain, original)
+	}
+	inc.Labels = map[string]string{"service_namespace": " shop ", "deployment_environment": "prod", "namespace": "k8s"}
+	scoped := opening(inc, began, 0, tools, began.Add(3*time.Minute), loc)
+	const want = `{"alert_at":"2026-11-13T10:00:00+08:00","end":"2026-11-13T10:03:00+08:00","environment":"prod","namespace":"shop","service":"order-api","start":"2026-11-13T09:55:00+08:00"}`
+	if len(scoped) != 2 || scoped[1].Name != "get_rca_candidates" || string(scoped[1].Arguments) != want {
+		t.Fatalf("scoped prefetch = %+v, want arguments %s", scoped, want)
+	}
+	if string(scoped[0].Arguments) != string(plain[0].Arguments) {
+		t.Errorf("log overview arguments changed: %s", scoped[0].Arguments)
+	}
+}
+
 // A reopened incident is looked at from its latest reopening: the window, and the alert time the
 // candidates are ranked against (whose baseline is the hour before it). One never reopened keeps its start.
 func TestOpeningFollowsTheLatestReopening(t *testing.T) {

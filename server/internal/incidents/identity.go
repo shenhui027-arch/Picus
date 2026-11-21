@@ -48,12 +48,14 @@ var objectLabels = []struct {
 }
 
 const (
-	clusterLabel   = "cluster"
-	namespaceLabel = "namespace"
+	clusterLabel               = "cluster"
+	namespaceLabel             = "namespace"
+	serviceNamespaceLabel      = "service_namespace"
+	deploymentEnvironmentLabel = "deployment_environment"
 )
 
 // scopeLabels scope an object's name: the same name in another of any of them is another object.
-var scopeLabels = []string{"cluster", "namespace", "service_namespace", "deployment_environment"}
+var scopeLabels = []string{clusterLabel, namespaceLabel, serviceNamespaceLabel, deploymentEnvironmentLabel}
 
 // IsObjectLabel reports whether label names an object included in ObjectNames.
 func IsObjectLabel(label string) bool {
@@ -74,12 +76,29 @@ type Scope struct {
 }
 
 func scopeOf(labels map[string]string) Scope {
+	return ScopeOf(labels)
+}
+
+// ScopeOf reads the scope labels carried by an alert.
+func ScopeOf(labels map[string]string) Scope {
 	return Scope{
 		Cluster:          strings.TrimSpace(labels[clusterLabel]),
 		Namespace:        strings.TrimSpace(labels[namespaceLabel]),
-		ServiceNamespace: strings.TrimSpace(labels["service_namespace"]),
-		Environment:      strings.TrimSpace(labels["deployment_environment"]),
+		ServiceNamespace: strings.TrimSpace(labels[serviceNamespaceLabel]),
+		Environment:      strings.TrimSpace(labels[deploymentEnvironmentLabel]),
 	}
+}
+
+// ServiceLabels returns the nonempty service scope labels.
+func (s Scope) ServiceLabels() map[string]string {
+	labels := map[string]string{}
+	if s.ServiceNamespace != "" {
+		labels[serviceNamespaceLabel] = s.ServiceNamespace
+	}
+	if s.Environment != "" {
+		labels[deploymentEnvironmentLabel] = s.Environment
+	}
+	return labels
 }
 
 // Object is what an alert points at.

@@ -19,6 +19,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/config"
 	"picus/internal/httpapi"
+	"picus/internal/rca"
 	"picus/internal/rcaeval"
 	"picus/internal/telemetry"
 )
@@ -192,6 +193,51 @@ func TestRCAToolsSingleScopeUnchanged(t *testing.T) {
 	}
 }
 
+func TestRCAToolsUseRequestedEnvironment(t *testing.T) {
+	tools, raw, _ := scopeToolsWith(t, false, "prod", "staging")
+	var args map[string]string
+	if err := json.Unmarshal(raw, &args); err != nil {
+		t.Fatal(err)
+	}
+	for _, env := range []string{"staging", "prod"} {
+		t.Run(env, func(t *testing.T) {
+			args["environment"] = " " + env + " "
+			scoped, err := json.Marshal(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, values := callScopeTool(t, tools["service_anomalies"], scoped)
+			if _, present := values["ambiguous_scope"]; present || result.Observation == agent.ObservationAmbiguousScope {
+				t.Fatalf("unexpected ambiguity: %s", result.Content)
+			}
+			var services []rcaServiceOutput
+			if err := json.Unmarshal(values["services"], &services); err != nil {
+				t.Fatal(err)
+			}
+			anomalous := slices.ContainsFunc(services, func(row rcaServiceOutput) bool {
+				return row.Service == "payments" && row.Status == rca.StatusAnomalous
+			})
+			if anomalous != (env == "prod") {
+				t.Errorf("payments anomalous = %v in %s: %s", anomalous, env, values["services"])
+			}
+			want := map[string]string{"service_name": "payments", "deployment_environment": env}
+			if !slices.ContainsFunc(result.Targets, func(target agent.Target) bool { return reflect.DeepEqual(target.Labels, want) }) {
+				t.Errorf("targets = %+v, want a payments target with %v", result.Targets, want)
+			}
+			if env == "prod" {
+				result, values := callScopeTool(t, tools["get_rca_candidates"], scoped)
+				var candidates []rcaCandidateOutput
+				if err := json.Unmarshal(values["candidates"], &candidates); err != nil {
+					t.Fatal(err)
+				}
+				if string(values["verdict"]) != `"candidates"` || !slices.ContainsFunc(candidates, func(row rcaCandidateOutput) bool { return row.Object == "payments" }) {
+					t.Errorf("expected payments as a candidate: %s", result.Content)
+				}
+			}
+		})
+	}
+}
+
 func TestTraceErrorSummaryReportsAmbiguousScope(t *testing.T) {
 	conflicts := []telemetry.RCAScopeConflict{{Service: "payments", Scopes: []telemetry.RCAScope{
 		{Environment: "prod"}, {Environment: "staging"},
@@ -200,6 +246,10 @@ func TestTraceErrorSummaryReportsAmbiguousScope(t *testing.T) {
 		if r.URL.Path != "/api/v1/telemetry/rca/traces" {
 			http.NotFound(w, r)
 			return
+		}
+		q := r.URL.Query()
+		if q.Get("service") != "payments" || q.Get("environment") != "prod" || q.Get("namespace") != "shop" {
+			t.Errorf("trace query = %v, want payments in prod/shop", q)
 		}
 		httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 			"ambiguous": conflicts, "failed": 2,
@@ -212,7 +262,7 @@ func TestTraceErrorSummaryReportsAmbiguousScope(t *testing.T) {
 		if tool.Name != "trace_error_summary" {
 			continue
 		}
-		result, values := callScopeTool(t, tool, json.RawMessage(`{"service":"payments"}`))
+		result, values := callScopeTool(t, tool, json.RawMessage(`{"service":"payments","environment":"prod","namespace":"shop"}`))
 		if result.Observation != agent.ObservationAmbiguousScope {
 			t.Errorf("observation = %q, want %q", result.Observation, agent.ObservationAmbiguousScope)
 		}
