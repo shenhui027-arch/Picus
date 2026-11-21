@@ -4,11 +4,126 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"picus/internal/config"
+	"picus/internal/httpapi"
+	"picus/internal/logeval"
+	"picus/internal/telemetry"
 )
+
+func TestLogOverviewEnvironment(t *testing.T) {
+	const plainArgs = `{"services":["payments"],"lookback_minutes":10}`
+	const scopedArgs = `{"services":["payments"],"environment":" prod ","lookback_minutes":10}`
+	lines := []logeval.Line{{NS: testNow.Add(-time.Minute).UnixNano(), Service: "payments", Level: "info", Text: "payment request completed"}}
+	for _, tc := range []struct {
+		name         string
+		environments []string
+	}{
+		{"environment available", []string{"prod"}},
+		{"environment value absent", []string{"staging"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lokiURL, logCalls := scopeLokiFixture(t, tc.environments, lines)
+			module := telemetry.New(config.Config{Components: []config.Component{{Name: "Loki", URL: lokiURL}}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			api := httpapi.ReadOnly(module, evalIncidents{})
+			tool := toolNamed(t, Builtin(api, nil, func() time.Time { return testNow }), "log_overview")
+			_, plain := callScopeTool(t, tool, json.RawMessage(plainArgs))
+			const originalScope = `{"how":"services","services":["payments"],"selector":"{service_name=\"payments\"}"}`
+			if string(plain["scope"]) != originalScope {
+				t.Errorf("unscoped output = %s, want %s", plain["scope"], originalScope)
+			}
+			plainCalls := logCalls()
+			if slices.ContainsFunc(plainCalls, func(call scopeLokiRequest) bool { return strings.Contains(call.path, "/label/") }) {
+				t.Errorf("unscoped overview probed labels: %+v", plainCalls)
+			}
+			plainQueries := scopeLogQueries(plainCalls, "/loki/api/v1/query_range")
+			if len(plainQueries) == 0 || !strings.HasPrefix(plainQueries[0], `{service_name="payments"}`) {
+				t.Fatalf("unscoped Loki queries = %q", plainQueries)
+			}
+
+			_, scoped := callScopeTool(t, tool, json.RawMessage(scopedArgs))
+			scopedCalls := logCalls()[len(plainCalls):]
+			queries := scopeLogQueries(scopedCalls, "/loki/api/v1/query_range")
+			if len(queries) == 0 || scopedCalls[0].path != "/loki/api/v1/label/deployment_environment/values" {
+				t.Fatalf("expected an environment probe followed by log queries: %+v", scopedCalls)
+			}
+			if slices.Contains(tc.environments, "prod") {
+				const selector = `{service_name="payments", deployment_environment="prod"}`
+				var scope logScope
+				if err := json.Unmarshal(scoped["scope"], &scope); err != nil || scope.Selector != selector || scope.Environment != "prod" {
+					t.Errorf("scoped output = %s (%v)", scoped["scope"], err)
+				}
+				for _, query := range queries {
+					if !strings.HasPrefix(query, selector) {
+						t.Errorf("Loki query = %q, want selector %s", query, selector)
+					}
+				}
+			} else {
+				if !slices.Equal(queries, plainQueries) || string(scoped["scope"]) != originalScope {
+					t.Errorf("selector changed without label support: scope %s, queries %q", scoped["scope"], queries)
+				}
+				if notes := string(scoped["blind_spots"]); !strings.Contains(notes, "日志没有按环境过滤") {
+					t.Errorf("blind spots = %s, want the environment fallback", notes)
+				}
+				delete(plain, "blind_spots")
+				delete(scoped, "blind_spots")
+				if !reflect.DeepEqual(plain, scoped) {
+					t.Error("unfiltered overview output changed beyond the blind spot")
+				}
+			}
+			if slices.Contains(tc.environments, "prod") {
+				before := len(logCalls())
+				plain, _ := callScopeTool(t, tool, json.RawMessage(`{"selector":"{service_name=\"payments\"}","lookback_minutes":10}`))
+				plainCalls := logCalls()[before:]
+				provided, _ := callScopeTool(t, tool, json.RawMessage(`{"selector":"{service_name=\"payments\"}","environment":"prod","lookback_minutes":10}`))
+				providedCalls := logCalls()[before+len(plainCalls):]
+				paths := []string{"/loki/api/v1/query", "/loki/api/v1/query_range"}
+				if plain.Content != provided.Content || len(plainCalls) != len(providedCalls) ||
+					!slices.Equal(scopeLogQueries(plainCalls, paths...), scopeLogQueries(providedCalls, paths...)) {
+					t.Errorf("environment altered an explicit selector: %s; queries: %+v vs %+v", provided.Content, providedCalls, plainCalls)
+				}
+			}
+		})
+	}
+}
+
+func TestLogOverviewPrefersDependenciesInRequestedEnvironment(t *testing.T) {
+	lokiURL, _ := scopeLokiFixture(t, []string{"prod"}, nil)
+	tool := toolNamed(t, Builtin(logScopeServicesFixture(lokiURL), nil, func() time.Time { return testNow }), "log_overview")
+	for _, tc := range []struct{ environment, dependency string }{{"prod", "prod-ledger"}, {"", "staging-ledger"}, {"dev", "staging-ledger"}} {
+		_, values := callScopeTool(t, tool, json.RawMessage(fmt.Sprintf(`{"service":"payments","environment":%q,"lookback_minutes":10}`, tc.environment)))
+		var scope logScope
+		if err := json.Unmarshal(values["scope"], &scope); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"payments", tc.dependency}; !slices.Equal(scope.Services, want) {
+			t.Errorf("environment %q: services = %v, want %v", tc.environment, scope.Services, want)
+		}
+	}
+}
+
+func logScopeServicesFixture(lokiURL string) http.Handler {
+	module := telemetry.New(config.Config{Components: []config.Component{{Name: "Loki", URL: lokiURL}}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	routes := httpapi.ReadOnly(module, evalIncidents{})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/telemetry/services" {
+			_, _ = io.WriteString(w, `{"items":[
+				{"name":"payments","environment":"prod","dependencies":[{"name":"prod-ledger"}]},
+				{"name":"payments","environment":"staging","dependencies":[{"name":"staging-ledger"}]}
+			]}`)
+			return
+		}
+		routes.ServeHTTP(w, r)
+	})
+}
 
 func TestLogSamplesHosts(t *testing.T) {
 	const ref = "S0123456789abcdef:T-0a1b2c"

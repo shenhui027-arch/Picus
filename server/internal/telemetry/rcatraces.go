@@ -200,7 +200,9 @@ func (body *RCATracesResponse) failure(ctx context.Context, m *Module, group str
 	}
 }
 
-func (b *rcaTempoBudget) scopeAttribute(ctx context.Context, m *Module, base config.Component, tr timeRange, attributes []string, value string) string {
+// scopeAttribute is the first attribute whose values in the range include value; "" when none does.
+// failed tells that some lookup could not be answered, so the store might still have it.
+func (b *rcaTempoBudget) scopeAttribute(ctx context.Context, m *Module, base config.Component, tr timeRange, attributes []string, value string) (attr string, failed bool) {
 	start, end := unixSeconds(tr)
 	params := url.Values{"start": {start}, "end": {end}}
 	for _, attr := range attributes {
@@ -210,15 +212,16 @@ func (b *rcaTempoBudget) scopeAttribute(ctx context.Context, m *Module, base con
 			} `json:"tagValues"`
 		}
 		if err := b.getJSON(ctx, m, base, "/api/v2/search/tag/resource."+attr+"/values", params, &resp); err != nil {
+			failed = true
 			continue
 		}
 		for _, tag := range resp.TagValues {
 			if tag.Value == value {
-				return attr
+				return attr, false
 			}
 		}
 	}
-	return ""
+	return "", failed
 }
 
 func (b *rcaTempoBudget) search(ctx context.Context, m *Module, base config.Component, query string, tr timeRange, limit int) ([]rca.TraceRef, bool, error) {
@@ -546,25 +549,33 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	budget := &rcaTempoBudget{}
 	params := r.URL.Query()
 	service := params.Get("service")
-	scope := activeServiceScope()
+	scope := *activeServiceScope()
 	var applied RCAScope
 	var filters []traceResourceFilter
-	confirm := func(value string, attributes []string, dimension string) string {
+	confirm := func(value string, scopeDimension *ScopeDimension, dimension string) string {
 		if value == "" {
 			return ""
 		}
-		attr := budget.scopeAttribute(ctx, m, base, timeRange{start: baseline.start, end: fault.end}, attributes, value)
+		attr, failed := budget.scopeAttribute(ctx, m, base, timeRange{start: baseline.start, end: fault.end}, scopeDimension.Attributes, value)
 		if attr == "" {
-			rcaTraceNote(&body.Incomplete, "调用链：没能确认"+dimension+"属性，未按"+dimension+"过滤")
+			// A store that simply has no such attribute (a single-scope site) is no gap worth a note;
+			// mixed traces still show up as ambiguous below.
+			if failed {
+				rcaTraceNote(&body.Incomplete, "调用链：没能确认"+dimension+"属性，未按"+dimension+"过滤")
+			}
 			return ""
 		}
 		filters = append(filters, traceResourceFilter{attribute: attr, value: value})
+		// Compare observed scopes using the attribute selected for the search.
+		if attr != scopeDimension.Attributes[0] {
+			scopeDimension.Attributes = append([]string{attr}, scopeDimension.Attributes...)
+		}
 		return value
 	}
 	if service != "" {
-		applied.Namespace = confirm(strings.TrimSpace(params.Get("namespace")), scope.Namespace.Attributes, "命名空间")
+		applied.Namespace = confirm(strings.TrimSpace(params.Get("namespace")), &scope.Namespace, "命名空间")
 	}
-	applied.Environment = confirm(strings.TrimSpace(params.Get("environment")), scope.Environment.Attributes, "环境")
+	applied.Environment = confirm(strings.TrimSpace(params.Get("environment")), &scope.Environment, "环境")
 	if applied != (RCAScope{}) {
 		body.Scoped = &applied
 	}
@@ -610,7 +621,7 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 					body.failure(ctx, m, group, err)
 					continue
 				}
-				rcaTraceScopes(raw, scope, scopes)
+				rcaTraceScopes(raw, &scope, scopes)
 				view := buildTraceView(ref.ID, raw)
 				if len(view.Spans) == 0 {
 					rcaTraceNote(&body.Incomplete, group+"中部分调用链没有可读取的 span")

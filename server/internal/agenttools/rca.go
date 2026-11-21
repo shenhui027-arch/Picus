@@ -548,7 +548,8 @@ func rcaAlertHistory(metrics telemetry.RCAAnomaliesResponse, alert string) (time
 	return -1, nil
 }
 
-// Recurrence on the alert's own metrics is context for investigation, not a root-cause verdict.
+// rcaServiceLabels names a service observed under a scoped request: every service carries the
+// environment the store was filtered by, the alert service also its namespace.
 func rcaServiceLabels(name, alert string, scoped *telemetry.RCAScope) map[string]string {
 	var scope incidents.Scope
 	if scoped != nil {
@@ -562,6 +563,7 @@ func rcaServiceLabels(name, alert string, scoped *telemetry.RCAScope) map[string
 	return labels
 }
 
+// Recurrence on the alert's own metrics is context for investigation, not a root-cause verdict.
 func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 	a, fault, q, err := t.rcaRequest(raw)
 	if err != nil {
@@ -1436,9 +1438,16 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 			addService(service.Name)
 		}
 	}
+	var logLabel, logScopeNote, logEnv string
+	if a.Environment != "" {
+		logLabel, logScopeNote = t.logEnvironment(ctx, user, fault, a.Environment)
+		if logLabel != "" {
+			logEnv = a.Environment
+		}
+	}
 	if metricErr != nil {
 		if a.Service != "" {
-			fallback, blind := t.overviewScope(ctx, user, scopeArgs{Service: a.Service}, a.Environment)
+			fallback, blind := t.overviewScope(ctx, user, scopeArgs{Service: a.Service}, logEnv)
 			for _, name := range fallback.Services {
 				addService(name)
 			}
@@ -1461,13 +1470,11 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 	var logs logRouteOverview
 	var logErr error
 	logNotePrefix := "日志不可用："
-	if a.Environment != "" {
-		if label, note := t.logEnvironment(ctx, user, fault, a.Environment); label != "" {
-			scope.setEnvironment(label, a.Environment)
-		} else if len(metrics.Resolved) > 0 {
-			logErr = fmt.Errorf("%s；同名服务的日志会混在一起，未计入", note)
-			logNotePrefix = "日志："
-		}
+	if logLabel != "" {
+		scope.setEnvironment(logLabel, logEnv)
+	} else if a.Environment != "" && len(metrics.Resolved) > 0 {
+		logErr = fmt.Errorf("%s；同名服务的日志会混在一起，未计入", logScopeNote)
+		logNotePrefix = "日志："
 	}
 	if logErr == nil {
 		baseline, _, blind, baselineErr := t.overviewBaseline(ctx, user, fault, scope, "", "")
