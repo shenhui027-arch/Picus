@@ -3042,6 +3042,16 @@ ALTER TABLE ONLY workflow_versions
     ADD CONSTRAINT workflow_versions_workflow_id_fkey FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE;
 
 
+-- The lineage of this database: the v0.1.0 baseline and the migrations after it. Picus refuses a
+-- database that has migrations but not this row (one left by a development build before v0.1.0).
+CREATE TABLE schema_lineage (
+    id smallint DEFAULT 1 NOT NULL,
+    lineage text NOT NULL,
+    CONSTRAINT schema_lineage_pkey PRIMARY KEY (id),
+    CONSTRAINT schema_lineage_id_check CHECK ((id = 1))
+);
+
+INSERT INTO schema_lineage (lineage) VALUES ('picus-v0.1.0');
 INSERT INTO investigation_settings (id) VALUES (1);
 INSERT INTO site_notes (id) VALUES (1);
 INSERT INTO host_security_tasks (name, interval_minutes, next_run_at, created_by)

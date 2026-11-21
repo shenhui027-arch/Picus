@@ -490,9 +490,34 @@ pg_up() {  # restoring needs postgres even when the platform is down
 COUNT_SQL="SELECT t, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM public.%I', t), false, true, '')))[1]
   FROM unnest(ARRAY['goose_db_version', 'users', 'devices', 'incidents']) AS t WHERE to_regclass('public.' || t) IS NOT NULL;"
 
+# The lineage value must match store.Lineage in server/internal/store/store.go.
+LINEAGE_SQL="SELECT CASE
+  WHEN to_regclass('public.goose_db_version') IS NULL THEN 'empty'
+  WHEN NOT xpath_exists('/table/row', query_to_xml('SELECT 1 FROM public.goose_db_version WHERE version_id > 0 LIMIT 1', false, false, '')) THEN 'empty'
+  WHEN to_regclass('public.schema_lineage') IS NULL THEN 'foreign'
+  WHEN xpath_exists('/table/row', query_to_xml('SELECT 1 FROM public.schema_lineage WHERE lineage = ''picus-v0.1.0'' LIMIT 1', false, false, '')) THEN 'ok'
+  ELSE 'foreign' END;"
+
 # db_counts <suffix of the database name>: "table rows" lines for the core tables.
 # shellcheck disable=SC2016 # expanded in the container
 db_counts() { printf '%s\n' "$COUNT_SQL" | pg 'psql -U "$POSTGRES_USER" -d "${POSTGRES_DB}'"$1"'" -X -q -At -F " " -v ON_ERROR_STOP=1'; }
+
+# shellcheck disable=SC2016 # expanded in the container
+db_lineage() { printf '%s\n' "$LINEAGE_SQL" | pg 'psql -U "$POSTGRES_USER" -d "${POSTGRES_DB}'"$1"'" -X -q -At -v ON_ERROR_STOP=1'; }
+
+# shellcheck disable=SC2016 # expanded in the container
+check_lineage() {  # check_lineage <database suffix> <hint if refused>
+  lineage=$(db_lineage "$1") || lineage=""
+  case $lineage in
+    ok | empty) return 0 ;;
+    foreign) reason="数据库不是 Picus v0.1.0 基线建立的（旧开发版本留下的库），不能在此库上升级或用它恢复；不会自动清理。" ;;
+    *) reason="无法确认数据库谱系，操作已中止。" ;;
+  esac
+  if [ "$1" = _restore ]; then
+    pg 'dropdb -U "$POSTGRES_USER" --maintenance-db=postgres --if-exists --force "${POSTGRES_DB}_restore"' || true
+  fi
+  die "$reason $2"
+}
 
 # Restores into a scratch database first, so a bad backup never costs the current one. Sets RESTORED_COUNTS.
 # The caller starts the platform afterwards; the platform data volume and catalog.d are the caller's business.
@@ -508,6 +533,7 @@ restore_db() {  # restore_db <backup dir> <FAIL_HINT once the current database i
     pg 'dropdb -U "$POSTGRES_USER" --maintenance-db=postgres --if-exists --force "${POSTGRES_DB}_restore"' || true
     die "备份 $1 恢复失败。"
   fi
+  check_lineage _restore "请换用 Picus v0.1.0 基线或其后续版本生成的备份。"
   RESTORED_COUNTS=$(db_counts _restore) || RESTORED_COUNTS=""
   FAIL_HINT=$2
   say "用恢复好的数据库替换当前数据库……"
@@ -776,11 +802,15 @@ cmd_install() {
   fi
   [ -z "$FAILED" ] || die "运行环境检查没有通过，请按上面的提示处理后重试。"
 
-  if [ -z "$HAVE_CONFIG" ]; then
+  if [ -z "$HAVE_CONFIG" ] || [ -f "$ENVF" ]; then
     if docker volume inspect "${PROJECT}_postgres-data" > /dev/null 2>&1 ||
       { [ -n "$DATA_ROOT" ] && [ -n "$(ls -A "$DATA_ROOT/postgres" 2> /dev/null)" ]; }; then
-      die "项目 $PROJECT 已有数据库数据，但 $DIR 里没有 application.yaml：新生成的数据库密码对不上旧数据。
+      if [ -z "$HAVE_CONFIG" ]; then
+        die "项目 $PROJECT 已有数据库数据，但 $DIR 里没有 application.yaml：新生成的数据库密码对不上旧数据。
 请把原来的 application.yaml 放回 $DIR 后重新执行；如果确认不要旧数据，先执行 sh $0 uninstall --dir $DIR --purge 再安装。"
+      fi
+      pg_up || die "postgres 没有就绪，无法检查数据库谱系（sh $DIR/install.sh logs postgres 查看日志）。"
+      check_lineage "" "请使用空数据库重新安装，或在备份后手动删除旧开发库再安装。"
     fi
   fi
 
@@ -877,6 +907,8 @@ cmd_upgrade() {
   fi
   verify_pkg
   verify_bundle
+  pg_up || die "postgres 没有就绪，无法检查数据库谱系（sh $DIR/install.sh logs postgres 查看日志）。"
+  check_lineage "" "请使用空数据库重新安装，或在备份后手动删除旧开发库再安装。"
   say "开始前会先把数据库备份到 $DIR/backups。"
   [ -n "$YES" ] || confirm "继续吗？" y
 
@@ -937,6 +969,9 @@ cmd_rollback() {
   bk=$(head -n 1 "$prev/BACKUP")
   to=$(head -n 1 "$prev/VERSION" | tr -d ' \r\n')
   [ -f "$bk/db.dump" ] || die "没有可回退的升级：升级前的备份 $bk 里没有 db.dump。"
+  [ -f "$bk/VERSION" ] || die "备份 $bk 缺少 VERSION，来源版本未知，无法回退到 $to。"
+  backup_version=$(head -n 1 "$bk/VERSION" | tr -d ' \r\n')
+  [ "$backup_version" = "$to" ] || die "备份 $bk 来自 Picus ${backup_version:-未知版本}，回退目标是 $to，版本不符。"
   say "将把 Picus 从 $(installed_version) 回退到 $to：用 $bk 恢复数据库，换回旧版本的文件、升级前的 application.yaml 和 catalog.d。"
   say "升级之后写入的数据会丢失。"
   [ -n "$YES" ] || confirm "确定吗？" rollback
