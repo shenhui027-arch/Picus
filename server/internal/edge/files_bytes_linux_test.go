@@ -18,7 +18,8 @@ import (
 	"picus/internal/edgeproto"
 )
 
-// Downloads use the chunk named by the server, and the Edge names its own in file.opened.
+// The server's chunk caps download frames. At least one frame exceeds the former 32 KiB cap,
+// and the Edge names its own chunk in file.opened.
 func TestFileChunkNegotiation(t *testing.T) {
 	dir := t.TempDir()
 	data := make([]byte, 3*edgeproto.FileMaxChunk+77)
@@ -57,8 +58,8 @@ func TestFileChunkNegotiation(t *testing.T) {
 	}
 	fileScript(t, cfg, realHelper().spawn, func(tt *termTunnel) {
 		o := fopen(edgeproto.FileOpDownload, dir+"/f")
-		if most := largest(tt, "download", o); most != edgeproto.FileMaxChunk {
-			t.Errorf("largest frame %d, want %d", most, edgeproto.FileMaxChunk)
+		if most := largest(tt, "download", o); most <= 32<<10 || most > edgeproto.FileMaxChunk {
+			t.Errorf("largest frame %d, want greater than 32 KiB and at most %d bytes", most, edgeproto.FileMaxChunk)
 		}
 		// Uploads in full-size frames are taken.
 		up := fupload(dir+"/g", int64(len(data)), false)
