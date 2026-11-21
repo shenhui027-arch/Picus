@@ -136,9 +136,9 @@ kubectl -n picus-edge rollout status daemonset/picus-edge
 
 ## 卸载
 
-1. 删除工作负载：`kubectl delete -f picus-edge.yaml`，或直接 `kubectl delete namespace picus-edge`（连同 Secret 一起删）。
-2. 每个节点上只删除 `/var/lib/picus-edge-k8s`，设备凭据随之清除。**不要删 `/var/lib/picus-edge`**，那是主机版 Edge 的目录。
-3. 在控制台资源页移除这些设备，平台侧的凭据立即作废。
+1. 删除工作负载：`kubectl delete -f picus-edge.yaml`，或直接 `kubectl delete namespace picus-edge`（连同 Secret 一起删）。清单里只有命名空间 `picus-edge`、ServiceAccount 和 DaemonSet，没有集群级的对象，删掉命名空间就不剩别的。
+2. 每个节点上只删除 `/var/lib/picus-edge-k8s`，设备凭据随之清除。**不要删 `/var/lib/picus-edge`**，那是主机版 Edge 的目录（主机版用安装脚本卸载，见 [Edge 卸载](部署.md#edge-卸载)）。
+3. 在控制台的主机页点「移除设备」，平台侧的凭据立即作废。
 4. 在控制台「注册令牌」里撤销还没用完的令牌；Secret 在别的命名空间或单独保留时一并删除：`kubectl -n picus-edge delete secret picus-edge-enroll`。
 
 ## 设备在平台上被移除之后

@@ -73,6 +73,8 @@ managed_system_dir() {
 install() { printf '%s\n' "install $*" >> "$CALLS"; }
 chown() { printf '%s\n' "chown $*" >> "$CALLS"; }
 setfacl() { printf '%s\n' "setfacl $*" >> "$CALLS"; }
+manifest_add() { printf '%s\n' "manifest $1" >> "$CALLS"; }
+manifest_owner_recorded() { return 1; }
 check_managed_paths
 prepare_managed_paths
 printf 'EXEC_ARGS=%s\nRW_PATHS=%s\n%s\n' "$EXEC_ARGS" "$RW_PATHS" "$MANAGED_AM_NOTE"
@@ -81,14 +83,18 @@ printf 'EXEC_ARGS=%s\nRW_PATHS=%s\n%s\n' "$EXEC_ARGS" "$RW_PATHS" "$MANAGED_AM_N
 		name, rules, am, user string
 		calls, errorText      string
 	}{
-		{name: "new rules", rules: newRules, user: owner, calls: "install -d -m 0755 -o " + owner + " -g " + owner + " " + newRules + "\n"},
+		// Each change is recorded for uninstall before it is made.
+		{name: "new rules", rules: newRules, user: owner, calls: "manifest rules_dir_created " + newRules + "\n" +
+			"install -d -m 0755 -o " + owner + " -g " + owner + " " + newRules + "\n"},
 		{name: "nonempty unowned", rules: populated, user: other, errorText: "已存在且不归 picus-edge 所有"},
-		{name: "empty unowned", rules: empty, user: other, calls: "chown " + other + ":" + other + " " + empty + "\n"},
+		{name: "empty unowned", rules: empty, user: other, calls: "manifest rules_dir_owner " + ownerOf(t, empty) + " " + empty + "\n" +
+			"chown " + other + ":" + other + " " + empty + "\n"},
 		{name: "nonempty owned", rules: populated, user: owner},
 		{name: "rules not a directory", rules: amFile, user: owner, errorText: "规则路径不是目录"},
 		{name: "rules in a system directory", rules: "/var/lib", user: owner, errorText: "是系统目录"},
 		{name: "AM in a system directory", am: "/etc/picus-test-config.yml", user: owner, errorText: "是系统目录"},
-		{name: "AM in a dedicated directory", am: amFile, user: owner, calls: "setfacl -m u:" + owner + ":rwx " + amDir + "\n"},
+		{name: "AM in a dedicated directory", am: amFile, user: owner, calls: "manifest am_file_owner " + ownerOf(t, amFile) + " " + amFile + "\n" +
+			"manifest acl_dir " + amDir + "\n" + "setfacl -m u:" + owner + ":rwx " + amDir + "\n"},
 		{name: "directory symlink", rules: linked, user: owner, errorText: "不能含符号链接"},
 		{name: "parent symlink", rules: filepath.Join(linked, "rules"), user: owner, errorText: "不能含符号链接"},
 	} {
