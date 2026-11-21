@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/topology"
 )
 
 const topologySchema = `{
@@ -131,6 +133,14 @@ func (t *toolset) runTopology(ctx context.Context, user auth.User, raw json.RawM
 		return agent.ToolResult{}, &agent.UserError{Message: "拓扑尚未可用：拓扑模块还没有接入，暂时无法查询依赖关系与影响面"}
 	}
 	out, err := t.topology.Query(ctx, user, q)
+	var missing *topology.NodeNotFoundError
+	if errors.As(err, &missing) {
+		res, err := result(map[string]any{"node": missing.Name, "found": false, "note": "平台拓扑里" + missing.Error()}, "拓扑里没有这个节点")
+		res.Observation = agent.ObservationNotFound
+		// ExactObjectNames uses instance for a generic name and also extracts the host from host:port.
+		res.Targets = []agent.Target{{Labels: map[string]string{"instance": missing.Name}}}
+		return res, err
+	}
 	if err != nil {
 		return agent.ToolResult{}, err
 	}

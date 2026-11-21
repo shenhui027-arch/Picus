@@ -118,6 +118,7 @@
       "refutation_required",
       "root_cause_empty",
       "root_cause_no_evidence",
+      "root_cause_not_found_only",
       "root_cause_references_only",
       "ruled_out_uncited",
       "ruled_out_unknown",
@@ -162,6 +163,7 @@
       "not_assessed"
     ],
     "systemGaps": [
+      "check_waived",
       "draft_rejected",
       "group_unaccounted",
       "late_clues",

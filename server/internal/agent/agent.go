@@ -159,6 +159,10 @@ const ObservationAmbiguousScope = "ambiguous_scope"
 // seeing that nothing is wrong.
 const ObservationNoData = "no_data"
 
+// ObservationNotFound means a lookup by name found no record of the object in the platform.
+// The object's absence is an observation, but does not show that the object is healthy.
+const ObservationNotFound = "not_found"
+
 // ObservationPartialScan means the call read only part of what it was asked and found nothing in
 // what it read; the rest is unknown.
 const ObservationPartialScan = "partial_scan"

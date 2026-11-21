@@ -16,7 +16,7 @@ func ReasonCodes() map[string][]string {
 
 // GapCodes lists the codes of gaps the platform writes in reports.
 func GapCodes() []string {
-	return []string{"tools_missing", "related_incomplete", "group_unaccounted", "outside_unaccounted", "version_trace", "draft_rejected", "late_clues"}
+	return []string{"tools_missing", "related_incomplete", "group_unaccounted", "outside_unaccounted", "version_trace", "draft_rejected", "check_waived", "late_clues"}
 }
 
 // DraftProblemCodes lists the codes of the problems that can send a report draft back.
@@ -38,6 +38,7 @@ func DraftProblemCodes() []string {
 		"evidence_id_unseen",
 		"no_fault_unobserved",
 		"root_cause_references_only",
+		"root_cause_not_found_only",
 		"baseline_unobserved",
 		"scope_unobserved",
 		"no_tool_calls",

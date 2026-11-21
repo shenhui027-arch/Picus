@@ -1,9 +1,11 @@
 package investigate
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -127,6 +129,15 @@ func GapText(g Gap) string {
 	case "draft_rejected":
 		detail, _ := g.Params["detail"].(string)
 		return "报告草稿未通过校验：" + detail
+	case "check_waived":
+		problems, ok := g.Params["problems"].([]draftProblem)
+		if !ok {
+			// Stored gaps are decoded through map[string]any.
+			if raw, err := json.Marshal(g.Params["problems"]); err == nil {
+				_ = json.Unmarshal(raw, &problems)
+			}
+		}
+		return "报告提交时有校验项未满足，已按现有证据出报告：" + draftProblemsText(problems)
 	case "late_clues":
 		var clues []string
 		switch values := g.Params["clues"].(type) {
@@ -552,7 +563,7 @@ func tidy(in submission, objects map[string]string) (out submission, cut []strin
 	return out, cut
 }
 
-// check is the Check of submit_report. It only refuses what would leave a conclusion unfounded or
+// check is the strict check of submit_report. It only refuses what would leave a conclusion unfounded or
 // impossible to match to the run; every problem found is listed, so the model can fix them in one
 // go. How the report is written (lengths, counts, times, language) never makes it refused.
 func check(args json.RawMessage, steps []agent.Step) error {
@@ -563,12 +574,76 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	return errors.New(draftProblemsText(ps))
 }
 
+const waiveAfterRejections = 2
+
+// reportCloseAtPercent mirrors closeAtPercent in agent/closing.go.
+const reportCloseAtPercent = 80
+
+var waivableProblems = map[string]bool{
+	"ruled_out_uncited":      true,
+	"earlier_top_root_cause": true,
+}
+
+func waivableRootCause(args json.RawMessage) bool {
+	in, ok := decodeSubmission(args)
+	return ok && strings.TrimSpace(in.Conclusion) == conclusionRootCause
+}
+
+func checkWithWaiver(args json.RawMessage, steps []agent.Step, limits agent.Limits) error {
+	problems := draftProblems(args, steps)
+	if slices.ContainsFunc(problems, func(p draftProblem) bool { return waivableProblems[p.Code] }) &&
+		waivableRootCause(args) && waiverDue(args, steps, limits) {
+		problems = slices.DeleteFunc(problems, func(p draftProblem) bool { return waivableProblems[p.Code] })
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return errors.New(draftProblemsText(problems))
+}
+
+func waiverDue(args json.RawMessage, steps []agent.Step, limits agent.Limits) bool {
+	maxRejections := limits.MaxFinalRejections
+	if maxRejections <= 0 {
+		maxRejections = agent.DefaultFinalRejections
+	}
+	rejections, inputTokens := 0, 0
+	var lastRejected json.RawMessage
+	for _, step := range steps {
+		if step.Name == submitName && step.Status == agent.StepError {
+			rejections++
+			lastRejected = step.Arguments
+		}
+		if step.Kind == agent.StepModel && step.Usage != nil && step.Usage.InputTokens != nil {
+			inputTokens += *step.Usage.InputTokens
+		}
+	}
+	return rejections >= min(waiveAfterRejections, maxRejections-1) ||
+		(limits.MaxInputTokens > 0 && inputTokens >= limits.MaxInputTokens*reportCloseAtPercent/100) ||
+		sameSubmission(args, lastRejected)
+}
+
+func sameSubmission(a, b json.RawMessage) bool {
+	decode := func(raw json.RawMessage) map[string]any {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		var args map[string]any
+		if decoder.Decode(&args) != nil {
+			return nil
+		}
+		return args
+	}
+	left := decode(a)
+	return left != nil && reflect.DeepEqual(left, decode(b))
+}
+
 // draftProblem is one reason a submit_report call was sent back: a code and its params, which the
 // console words (investigate draftProblems.<code>); text words it in Chinese, as the model reads it.
 type draftProblem struct {
 	Code   string         `json:"code"`
 	Params map[string]any `json:"params,omitempty"`
 }
+
+const alternativeRefutations = "；也可引用按名称查该对象、结果为平台里查不到的调用，或该对象带 recurring 且异常起点早于故障窗的 get_rca_candidates 结果"
 
 func (p draftProblem) text() string {
 	param := func(key string) string {
@@ -617,6 +692,8 @@ func (p draftProblem) text() string {
 		return "判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码、审批状态、同期告警、没有读全的日志概览、作用域有歧义的结果和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive"
 	case "root_cause_references_only":
 		return "根因的依据不能只有知识库或代码，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive"
+	case "root_cause_not_found_only":
+		return "平台里查不到对象的结果可用于排除候选；认定根因还需引用本次实际观测到故障的工具结果，证据不足请把 conclusion 设为 inconclusive"
 	case "baseline_unobserved":
 		return "基线历史不足时，根因必须有候选结果之外的依据：请引用本次其它工具（指标、日志、调用链等）实际观测到目标状态的结果，或把 conclusion 设为 inconclusive"
 	case "scope_unobserved":
@@ -640,9 +717,9 @@ func (p draftProblem) text() string {
 			top, same = fmt.Sprintf("排第一的是 %s", object), fmt.Sprintf("；如果根因就是它，把 object 填成 %s", object)
 		}
 		if p.Code == "earlier_top_no_fault" {
-			return fmt.Sprintf("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：判为没有故障，请在 refutation 里说明为什么它不是故障，并带上支撑理由的成功调用的引用号，如 [E3]；这次调用要查的是该对象、时间窗与故障窗重叠、并实际取到了数据（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top)
+			return fmt.Sprintf("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：判为没有故障，请在 refutation 里说明为什么它不是故障，并带上支撑理由的成功调用的引用号，如 [E3]；这次调用要查的是该对象、时间窗与故障窗重叠、并实际取到了数据%s（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top, alternativeRefutations)
 		}
-		return fmt.Sprintf("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：如果根因不是它，请在 refutation 里说明为什么排除，并带上支撑理由的成功调用的引用号，如 [E3]；这次调用要查的是该对象、时间窗与故障窗重叠、并实际取到了数据%s（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top, same)
+		return fmt.Sprintf("最后一次 get_rca_candidates 没有给出候选，但本次运行更早的一次给出了，%s：如果根因不是它，请在 refutation 里说明为什么排除，并带上支撑理由的成功调用的引用号，如 [E3]；这次调用要查的是该对象、时间窗与故障窗重叠、并实际取到了数据%s%s（候选编号只认最后一次结果，这时 candidate 和 ruled_out 不用写）", top, alternativeRefutations, same)
 	case "top_not_ruled_out_no_fault":
 		top := param("top")
 		return fmt.Sprintf("判为没有故障，但算法排第一的候选是 %s：请在 ruled_out 里写一条 {\"candidate\":\"%s\",\"reason\":\"…\"}，说明为什么它不是故障；如果它就是原因，请把 conclusion 改为 root_cause 并把 candidate 填成 %s", top, top, top)
@@ -654,7 +731,7 @@ func (p draftProblem) text() string {
 		if object == "" {
 			object = "该候选的对象"
 		}
-		return fmt.Sprintf("排除第一候选 %s 的理由要带证据：在它的 ruled_out reason 或 refutation 里写出支撑理由的成功调用的引用号，如 [E3]；这次调用要查的是 %s、时间窗与故障窗重叠、并实际取到了数据，候选列表、没有数据、作用域有歧义、没有读全的日志概览和查别的对象的结果都不算", param("top"), object)
+		return fmt.Sprintf("排除第一候选 %s 的理由要带证据：在它的 ruled_out reason 或 refutation 里写出支撑理由的成功调用的引用号，如 [E3]；这次调用要查的是 %s、时间窗与故障窗重叠、并实际取到了数据，普通候选列表、没有数据、作用域有歧义、没有读全的日志概览和查别的对象的结果都不算%s", param("top"), object, alternativeRefutations)
 	}
 	return ""
 }
@@ -674,6 +751,7 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 	}
 	candidates, objects, verdict := candidatesOf(steps)
 	in, _ := tidy(raw, objects)
+	byRef, refs := citable(steps)
 
 	var problems []draftProblem
 
@@ -691,7 +769,11 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 			// The host as a whole name: node-1 is not seen in node-10.
 			named := regexp.MustCompile(`(^|[^A-Za-z0-9._-])` + regexp.QuoteMeta(host) + `($|[^A-Za-z0-9_-]|\.[^A-Za-z0-9])`)
 			if !slices.ContainsFunc(steps, func(s agent.Step) bool {
-				return s.Kind == agent.StepTool && s.Status == agent.StepOK && named.MatchString(s.Result+"\n"+s.FullResult)
+				if s.Kind != agent.StepTool || s.Status != agent.StepOK || !named.MatchString(s.Result+"\n"+s.FullResult) {
+					return false
+				}
+				source, _ := origin(s, byRef)
+				return source.Observation != agent.ObservationNotFound
 			}) {
 				problems = append(problems, draftProblem{Code: "object_unseen", Params: map[string]any{"object": in.Object}})
 			}
@@ -735,11 +817,11 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 		}
 	}
 
-	byRef, refs := citable(steps)
 	var unknown []string
 	onlyReferences := len(in.Evidence) > 0
 	observed := false
 	scopeLimited := false
+	citedNotFound := false
 	for i, e := range in.Evidence {
 		step, ok := byRef[e.Ref]
 		if !ok {
@@ -757,6 +839,9 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 		if traced && source.Observation == agent.ObservationAmbiguousScope {
 			scopeLimited = true
 		}
+		if traced && source.Observation == agent.ObservationNotFound {
+			citedNotFound = true
+		}
 		if id, ok := foreignID(e.Finding, step, steps, byRef); !ok {
 			problems = append(problems, draftProblem{Code: "evidence_id_unseen", Params: map[string]any{"index": i + 1, "id": id, "ref": e.Ref}})
 		}
@@ -771,6 +856,8 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 		problems = append(problems, draftProblem{Code: "baseline_unobserved"})
 	} else if in.Conclusion == conclusionRootCause && !observed && (verdict == "ambiguous_scope" || scopeLimited) {
 		problems = append(problems, draftProblem{Code: "scope_unobserved"})
+	} else if in.Conclusion == conclusionRootCause && !observed && citedNotFound {
+		problems = append(problems, draftProblem{Code: "root_cause_not_found_only"})
 	}
 	if len(unknown) > 0 {
 		if len(refs) == 0 {
@@ -900,9 +987,68 @@ const (
 	originPlatform = "platform"
 )
 
-// settle turns the result of a run into a report. Only a submission that passed check and says
-// root_cause becomes a candidate root cause; in every other case the report shows no root cause.
-func settle(res agent.Result, steps []agent.Step) (out outcome) {
+func settle(res agent.Result, steps []agent.Step) outcome {
+	out, _, _, _ := settleRun(res, steps, nil)
+	return out
+}
+
+// settleRun returns the arguments and steps used for the report, so related judgments use the same
+// submission. A recovered draft with omitted judgments can only suggest group changes.
+func settleRun(res agent.Result, steps []agent.Step, run *concurrentRun) (outcome, agent.Result, []agent.Step, bool) {
+	res, steps, suggestOnly := recoverSubmission(res, steps, run)
+	out := settleFinal(res, steps)
+	if suggestOnly {
+		out.systemGaps = append(out.systemGaps, Gap{Code: "related_incomplete"})
+	}
+	return out, res, steps, suggestOnly
+}
+
+func recoverSubmission(res agent.Result, steps []agent.Step, run *concurrentRun) (agent.Result, []agent.Step, bool) {
+	if res.Final != nil || res.Status == agent.StatusFailed || res.Status == agent.StatusCancelled {
+		return res, steps, false
+	}
+	if res.StopReason == agent.StopFinalRejected {
+		if fallback := run.fallbackSubmission(); len(fallback) > 0 {
+			for i, step := range slices.Backward(steps) {
+				if step.Kind == agent.StepTool && step.Name == submitName {
+					if step.Status == agent.StepError && sameSubmission(fallback, step.Arguments) {
+						res.Final = fallback
+						return res, steps[:i], true
+					}
+					break
+				}
+			}
+		}
+	} else if res.StopReason != agent.StopBudget {
+		return res, steps, false
+	}
+	_, readable, _, _, at := lastDraft(steps)
+	if !readable || steps[at].Status != agent.StepError {
+		return res, steps, false
+	}
+	args, issues := agent.CheckArguments(withRelatedSchema(submitSchema), steps[at].Arguments)
+	if len(issues) != 0 || !waivableRootCause(args) {
+		return res, steps, false
+	}
+	before := steps[:at]
+	problems := draftProblems(args, before)
+	if len(problems) == 0 || slices.ContainsFunc(problems, func(p draftProblem) bool { return !waivableProblems[p.Code] }) {
+		return res, steps, false
+	}
+	var suggestOnly bool
+	if run != nil {
+		related, omissionsOnly := checkRelated(args, before, run)
+		if len(related) != 0 && !omissionsOnly {
+			return res, steps, false
+		}
+		suggestOnly = omissionsOnly
+	}
+	res.Final = args
+	return res, before, suggestOnly
+}
+
+// settleFinal turns the accepted or recovered submission, or the remaining evidence, into a report.
+func settleFinal(res agent.Result, steps []agent.Step) (out outcome) {
 	defer func() {
 		out.systemGaps = append(out.systemGaps, traceGaps(steps)...)
 		out.traceResume = traceResumes(steps)
@@ -932,7 +1078,13 @@ func settle(res agent.Result, steps []agent.Step) (out outcome) {
 }
 
 func submitted(res agent.Result, steps []agent.Step) outcome {
-	raw, _ := decodeSubmission(res.Final) // it passed check
+	for i, step := range slices.Backward(steps) {
+		if step.Kind == agent.StepTool && step.Name == submitName && step.Status == agent.StepOK {
+			steps = steps[:i]
+			break
+		}
+	}
+	raw, _ := decodeSubmission(res.Final)
 	_, objects, _ := candidatesOf(steps)
 	in, cut := tidy(raw, objects)
 	byRef, _ := citable(steps)
@@ -954,6 +1106,10 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 	}
 	if in.Conclusion == conclusionRootCause {
 		out.status, out.rootCause = StatusAwaitingReview, in.RootCause
+		problems := slices.DeleteFunc(draftProblems(res.Final, steps), func(p draftProblem) bool { return !waivableProblems[p.Code] })
+		if len(problems) > 0 {
+			out.systemGaps = append(out.systemGaps, Gap{Code: "check_waived", Params: map[string]any{"problems": problems}})
+		}
 	} else if in.Conclusion == conclusionNoFault {
 		out.status, out.noFault = StatusAwaitingReview, in.NoFault
 		out.rootCause, out.object, out.candidate, out.agreement = "", "", "", ""
@@ -993,7 +1149,7 @@ func unsubmitted(res agent.Result, steps []agent.Step) outcome {
 // gaps, and why it was sent back as one more gap. Lists cut to what a report keeps are named in
 // out.truncated.
 func fromDraft(out *outcome, steps []agent.Step) {
-	draft, hasDraft, rejection, rejectedAt := lastDraft(steps)
+	draft, hasDraft, rejection, rejectedAt, _ := lastDraft(steps)
 	byRef, _ := citable(steps)
 	cited := map[string]bool{}
 	if hasDraft {
@@ -1042,8 +1198,8 @@ func fromDraft(out *outcome, steps []agent.Step) {
 // lastDraft reads back from the record the last submit_report call of the run whose arguments are a
 // JSON object, going past later ones that are not (a draft cut off at the output limit is kept as
 // text), and why it was not accepted. When no call can be read, there is no draft, only why the
-// last one was not accepted. The rejection index identifies the call that supplied the error.
-func lastDraft(steps []agent.Step) (draft submission, ok bool, rejection string, rejectedAt int) {
+// last one was not accepted. The two indexes identify the rejection and the readable draft.
+func lastDraft(steps []agent.Step) (draft submission, ok bool, rejection string, rejectedAt, draftAt int) {
 	seen := false
 	rejectedAt = -1
 	for i := len(steps) - 1; i >= 0; i-- {
@@ -1061,11 +1217,11 @@ func lastDraft(steps []agent.Step) (draft submission, ok bool, rejection string,
 		// Arguments that were refused are kept as the model sent them: convert them as the engine would.
 		if args, _ := agent.CheckArguments(submitSchema, s.Arguments); args != nil {
 			if draft, ok = decodeSubmission(args); ok {
-				return draft, true, why, whyAt
+				return draft, true, why, whyAt, i
 			}
 		}
 	}
-	return submission{}, false, rejection, rejectedAt
+	return submission{}, false, rejection, rejectedAt, -1
 }
 
 // rejectionProblems recovers the validator codes only when replay gives the recorded wording.
@@ -1085,10 +1241,16 @@ func rejectionProblems(steps []agent.Step, at int) (problems []draftProblem) {
 		return nil
 	}
 	ps := draftProblems(args, steps[:at])
-	if draftProblemsText(ps) != s.Error {
-		return nil
+	if draftProblemsText(ps) == s.Error {
+		return ps
 	}
-	return ps
+	if waivableRootCause(args) {
+		ps = slices.DeleteFunc(ps, func(p draftProblem) bool { return waivableProblems[p.Code] })
+		if draftProblemsText(ps) == s.Error {
+			return ps
+		}
+	}
+	return nil
 }
 
 // evidenceOf is a cited finding as the report shows it, with the document section it came from when
@@ -1388,9 +1550,9 @@ func observedNames(source agent.Step) []string {
 	return names
 }
 
-// refutes reports whether text cites a call that recorded observing the candidate object. It
-// follows reused steps and result pages to the original call. If the candidate has a fault window,
-// only a recorded range that overlaps it qualifies; an unknown span or an instant cannot refute it.
+// refutes follows citations to the original call. Observations must cover the candidate's fault
+// window when it is known. A lookup that found no matching object and a prior recurrence are also
+// evidence for ruling out that candidate.
 func refutes(text string, object string, window *[2]time.Time, byRef map[string]agent.Step) bool {
 	object = strings.ToLower(strings.TrimSpace(object))
 	if object == "" {
@@ -1408,10 +1570,16 @@ func refutes(text string, object string, window *[2]time.Time, byRef map[string]
 			continue
 		}
 		source, traced := origin(step, byRef)
-		if !traced || !observes(source) {
+		if !traced {
 			continue
 		}
-		if !slices.ContainsFunc(observedNames(source), func(name string) bool { return slices.Contains(names, name) }) {
+		if isCandidatesCall(source) && priorRecurrence(source.Result, object) {
+			return true
+		}
+		if source.Observation == agent.ObservationNotFound && slices.Contains(observedNames(source), object) {
+			return true
+		}
+		if !observes(source) || !slices.ContainsFunc(observedNames(source), func(name string) bool { return slices.Contains(names, name) }) {
 			continue
 		}
 		if window == nil {
@@ -1422,6 +1590,45 @@ func refutes(text string, object string, window *[2]time.Time, byRef map[string]
 			continue
 		}
 		if !span.Start.After(window[1]) && !span.End.Before(window[0]) {
+			return true
+		}
+	}
+	return false
+}
+
+// priorRecurrence uses the candidate for this object in the cited result. Recovery before the
+// window is currently only against text and is not used as structured evidence.
+func priorRecurrence(result, object string) bool {
+	i := strings.IndexByte(result, '{')
+	if i < 0 {
+		return false
+	}
+	var v struct {
+		Window struct {
+			Start string `json:"start"`
+		} `json:"window"`
+		Candidates []struct {
+			Object string `json:"object"`
+			Onset  struct {
+				End string `json:"end"`
+			} `json:"onset"`
+			Recurring struct {
+				Earlier []string `json:"earlier"`
+			} `json:"recurring"`
+		} `json:"candidates"`
+	}
+	if err := json.NewDecoder(strings.NewReader(result[i:])).Decode(&v); err != nil {
+		return false
+	}
+	start := windowTime(v.Window.Start)
+	if start == nil {
+		return false
+	}
+	for _, candidate := range v.Candidates {
+		if !sameObject(candidate.Object, object) || len(candidate.Recurring.Earlier) == 0 {
+			continue
+		}
+		if end := windowTime(candidate.Onset.End); end != nil && end.Before(*start) {
 			return true
 		}
 	}

@@ -69,6 +69,7 @@ describe('coded texts in English', () => {
       'The conclusion is a root cause, but none is written',
     ].join('; '));
     expect(t('systemGaps.draft_rejected', { detail })).not.toMatch(han);
+    expect(t('systemGaps.check_waived', { detail })).not.toMatch(han);
   });
 
   it('keep the server detail of a rejection it could not tell apart', () => {

@@ -244,6 +244,7 @@
     "outside_unaccounted_other": "{{count}} concurrent alerts outside the group were not assessed",
     "version_trace": "Version trace: {{looked}} version ranges traced, not continued (no one to confirm in an automatic investigation); you can continue it in a console conversation",
     "draft_rejected": "The report draft did not pass validation: {{detail}}",
+    "check_waived": "Some checks were not met when the report was submitted; it was kept with the evidence it has: {{detail}}",
     "late_clues": "Clues that arrived after the investigation ended and were not used: {{clues}}",
     "clueSeparator": "; "
   },
@@ -264,6 +265,7 @@
     "evidence_id_unseen": "Evidence item {{index}} names {{id}}, which is not in the result of {{ref}}",
     "no_fault_unobserved": "Judged as no fault without citing metrics, logs or traces that returned data in this run (a log overview not read in full, or a result with an ambiguous scope, does not count)",
     "root_cause_references_only": "The root cause rests only on the knowledge base or code, not on anything observed in this run",
+    "root_cause_not_found_only": "The root cause rests only on lookups that found no such object, with no tool result that observed the fault",
     "baseline_unobserved": "The baseline history is too short, and the root cause has no observation beyond the candidates",
     "scope_unobserved": "The same service name spans several scopes, and the root cause has no observation in the target scope",
     "no_tool_calls": "No tool call has succeeded yet",

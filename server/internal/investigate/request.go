@@ -55,6 +55,10 @@ func NewRequest(b Setup) agent.Request {
 	if slices.ContainsFunc(b.Tools, func(t agent.Tool) bool { return t.Name == concurrentTool }) {
 		prefetch = append(prefetch, agent.Prefetch{Name: concurrentTool, Arguments: json.RawMessage(`{}`)})
 	}
+	final := submitTool(b.Language)
+	final.Check = func(args json.RawMessage, steps []agent.Step) error {
+		return checkWithWaiver(args, steps, b.Limits)
+	}
 	return agent.Request{
 		Kind:          agent.KindInvestigation,
 		Role:          agent.RoleInvestigation,
@@ -64,7 +68,7 @@ func NewRequest(b Setup) agent.Request {
 		Prefetch:      prefetch,
 		Tools:         b.Tools,
 		Resident:      residentTools(b.Incident, b.Tools),
-		Final:         withRelated(submitTool(b.Language), b.Language, b.Concurrent),
+		Final:         withRelated(final, b.Language, b.Concurrent),
 		DelegateBrief: b.DelegateBrief,
 		Limits:        b.Limits,
 	}
@@ -73,7 +77,16 @@ func NewRequest(b Setup) agent.Request {
 // Settle is the report a finished run makes, as the product would store it (before the text fields
 // are cut to their width): the status, the conclusion and the evidence. Nothing is stored.
 func Settle(res agent.Result, steps []agent.Step) Report {
-	out := settle(res, steps)
+	return reportFromOutcome(res, settle(res, steps))
+}
+
+// Settle also replays the related judgments and returns the result and steps used for scoring.
+func (run *concurrentRun) Settle(res agent.Result, steps []agent.Step) (Report, agent.Result, []agent.Step) {
+	out, res, steps, _ := settleRun(res, steps, run)
+	return reportFromOutcome(res, out), res, steps
+}
+
+func reportFromOutcome(res agent.Result, out outcome) Report {
 	r := Report{
 		Status: out.status, ReasonCode: out.reasonCode, ReasonParams: out.reasonParams, Reason: out.reason,
 		RootCause: out.rootCause, NoFault: out.noFault, Candidate: out.candidate, Agreement: out.agreement, TopObject: out.topObject, Refutation: out.refutation, RuledOut: orEmpty(out.ruledOut),
