@@ -246,14 +246,16 @@
       "drifted_one": "{{count}} difference",
       "drifted_other": "{{count}} differences",
       "unreadable": "Cannot read its configuration",
-      "generateFailed": "Cannot generate"
+      "generateFailed": "Cannot generate",
+      "unmanaged": "Not taken over"
     },
     "driftHint": "Download the configuration again and deploy it to Alertmanager to bring it in sync.",
     "refresh": "Check again",
     "history": "Imports",
     "download": "Download",
     "import": "Import",
-    "publicUrlMissing": "Set server.public_url in application.yaml first, so the configuration knows where to send alerts back"
+    "publicUrlMissing": "Set server.public_url in application.yaml first, so the configuration knows where to send alerts back",
+    "unmanagedHint": "The bundled Alertmanager still runs the alertmanager.yml from before the upgrade. Import config.bak-*/alertmanager.yml from the install directory and Picus takes it over."
   },
   "import": {
     "title": "Import Alertmanager configuration",
@@ -304,7 +306,8 @@
       "inhibit_rule": "Inhibition",
       "time_interval": "Time window",
       "templates": "Templates",
-      "global": "Global"
+      "global": "Global",
+      "repeat_interval": "Repeat interval"
     }
   },
   "history": {
@@ -321,7 +324,27 @@
     "rollback": "Roll back",
     "rolledBack": "Rolled back",
     "confirmTitle": "Roll back import #{{id}}?",
-    "confirmBody": "Notification policies, inhibition rules and time windows go back to how they were, and the {{channels}} channels it created are deleted."
+    "confirmBody": "Notification policies, inhibition rules and time windows go back to how they were before the import. Of the {{channels}} channels it created, those that never sent anything are deleted; the others are disabled and keep their history.",
+    "entry": "{{what}} {{name}}",
+    "channel": {
+      "modified": "channel {{name}} (edited after the import)",
+      "workflow": "channel {{name}} (used by a workflow)"
+    },
+    "separator": ", ",
+    "issue": {
+      "pending": "Not fully undone; needs a look",
+      "accepted": "Not fully undone; left as is",
+      "changed": "Changed since, not undone: {{list}}",
+      "failed": "Could not undo: {{list}}"
+    },
+    "stuckBadge": "Needs attention",
+    "applyingBadge": "In progress",
+    "retry": "Retry undo",
+    "accept": "Leave as is",
+    "acceptTitle": "Leave #{{id}} as it is?",
+    "acceptBody": "What could not be undone stays as it is now, the record is marked incomplete, and imports are possible again.",
+    "resolved": "Done",
+    "stillPending": "Some entries or channels still could not be undone"
   },
   "errors": {
     "invalid_input": "The import request is incomplete",
@@ -329,7 +352,7 @@
     "alertmanager_unreachable": "Cannot read Alertmanager's running configuration",
     "hidden_secrets": "The configuration read from Alertmanager hides the passthrough receivers' secrets; upload the original file",
     "not_latest": "Only the latest applied import can be rolled back",
-    "rollback_conflict": "Entries written by the import changed since; it cannot be rolled back as a whole",
+    "rollback_conflict": "Entries or channels the import created changed since; it cannot be rolled back as a whole",
     "public_url_missing": "Set server.public_url first",
     "am_write_failed": "Could not write alertmanager.yml",
     "am_reload_failed": "Alertmanager did not load the new configuration; the previous one is back",
@@ -337,6 +360,10 @@
     "am_not_loaded": "Alertmanager did not load the new configuration; the previous one is back",
     "am_restore_failed": "Could not restore the previous configuration; what Alertmanager runs may differ from what is saved",
     "am_unmanaged": "The bundled Alertmanager's file has custom content: import it first, then Picus takes it over",
-    "am_rollback_publish_failed": "Rolled back, but publishing to Alertmanager failed"
+    "am_rollback_publish_failed": "Rolled back, but publishing to Alertmanager failed",
+    "import_pending": "An import or rollback is unfinished; deal with it in the import history first",
+    "not_pending": "This record has already been dealt with",
+    "revert_incomplete": "Some entries or channels still could not be undone",
+    "am_restore_reload_failed": "The previous file is back, but Alertmanager did not reload it; it may still run the configuration just written"
   }
 }

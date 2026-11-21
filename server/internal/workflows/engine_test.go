@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -74,6 +75,20 @@ type fakeNotifier struct {
 
 func (f *fakeNotifier) Channels(context.Context) ([]notify.ChannelRef, error) {
 	return []notify.ChannelRef{{ID: 1, Name: "ops", Kind: "webhook", Enabled: true}}, nil
+}
+
+func (f *fakeNotifier) LockChannelStates(ctx context.Context, _ pgx.Tx, ids []int64) (map[int64]bool, error) {
+	channels, err := f.Channels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	states := make(map[int64]bool)
+	for _, channel := range channels {
+		if slices.Contains(ids, channel.ID) {
+			states[channel.ID] = channel.Enabled
+		}
+	}
+	return states, nil
 }
 
 func (f *fakeNotifier) SendTo(_ context.Context, _ pgx.Tx, out notify.Outgoing) ([]int64, error) {

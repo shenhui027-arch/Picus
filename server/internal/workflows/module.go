@@ -51,6 +51,7 @@ type Actions interface {
 // Notifier is the part of notify.Service used by the notify step.
 type Notifier interface {
 	Channels(ctx context.Context) ([]notify.ChannelRef, error)
+	LockChannelStates(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]bool, error)
 	SendTo(ctx context.Context, tx pgx.Tx, out notify.Outgoing) ([]int64, error)
 	Deliveries(ctx context.Context, ids []int64) ([]notify.DeliveryState, error)
 	Abandon(ctx context.Context, tx pgx.Tx, ids []int64, reason string) error
@@ -288,14 +289,19 @@ func (m *Module) callable(name string) bool {
 	return false
 }
 
-// catalog reads what definitions may refer to right now.
-func (m *Module) catalog(ctx context.Context) (Catalog, error) {
+func (m *Module) definitionCatalog() Catalog {
 	cat := Catalog{Tools: map[string]bool{}, Channels: map[int64]bool{}}
 	for _, tool := range m.deps.Tools {
 		if workflowUser.Can(tool.MinRole) {
 			cat.Tools[tool.Name] = true
 		}
 	}
+	return cat
+}
+
+// catalog reads what definitions may refer to right now.
+func (m *Module) catalog(ctx context.Context) (Catalog, error) {
+	cat := m.definitionCatalog()
 	if m.deps.Notifier != nil {
 		callCtx, cancel := context.WithTimeout(ctx, saveTimeout)
 		defer cancel()

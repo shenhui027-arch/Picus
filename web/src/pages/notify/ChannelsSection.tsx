@@ -15,7 +15,7 @@ import {
 import { EmailFields, emailReady, emptyEmail } from './EmailFields';
 
 const kinds: ChannelKind[] = ['dingtalk', 'feishu', 'wecom', 'webhook', 'imbot', 'email'];
-const statusTone: Record<DeliveryStatus, Tone> = { pending: 'neutral', retrying: 'warn', sent: 'ok', failed: 'bad', held: 'warn', digested: 'neutral' };
+const statusTone: Record<DeliveryStatus, Tone> = { pending: 'neutral', retrying: 'warn', sent: 'ok', failed: 'bad', held: 'warn', digested: 'neutral', muted: 'neutral' };
 
 /** WeCom and the IM bot have no secret; the other kinds each name it differently. */
 const hasSecret = (kind: ChannelKind): kind is Exclude<ChannelKind, 'wecom' | 'imbot'> => kind !== 'wecom' && kind !== 'imbot';

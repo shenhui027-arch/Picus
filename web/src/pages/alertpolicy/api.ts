@@ -132,6 +132,8 @@ export type DriftState = 'in_sync' | 'drifted' | 'unreadable' | 'not_configured'
 
 export interface AmStatus {
   mode: AmMode;
+  /** False when the bundled Alertmanager runs a hand-edited file Picus has not taken over: importing it hands it over. */
+  managed: boolean;
   public_url_set: boolean;
   last_publish: { at: string; ok: boolean; code: string; message: string } | null;
   drift: { state: DriftState; differences: string[] | null; message: string };
@@ -181,6 +183,19 @@ export interface ImportRecord {
   entries: number;
   rolled_back_at: string | null;
   can_rollback: boolean;
+  /** What undoing it left behind: an operation still `applying` with this waits for an admin; a `failed` one with it was accepted as is. */
+  revert_issue: RevertIssue | null;
+}
+
+export interface EntryRef { dir: string; key: string }
+/** `modified`: edited after the import (secret filled in, enabled, renamed); `workflow`: a workflow sends to it. */
+export interface ChannelConflict { id: number; name: string; reason: 'modified' | 'workflow' }
+
+export interface RevertIssue {
+  conflicts: EntryRef[];
+  failed: EntryRef[];
+  kept_channels: ChannelConflict[];
+  at: string;
 }
 
 export function useImports(enabled = true) {
@@ -215,6 +230,17 @@ export function useRollbackImport(onDone?: () => void) {
   return useMutation({
     mutationFn: (id: number) => api<{ id: number }>(`/alertmanager-config/imports/${id}/rollback`, { method: 'POST' }),
     onSuccess: () => { invalidate(); onDone?.(); },
+  });
+}
+
+/** Retries undoing a stuck import or rollback; with `accept`, leaves what could not be undone as it is and closes it. */
+export function useResolveImport(onDone?: () => void) {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: ({ id, accept }: { id: number; accept: boolean }) =>
+      api<{ status: string }>(`/alertmanager-config/imports/${id}/resolve`, { method: 'POST', body: { accept } }),
+    onSuccess: () => { invalidate(); onDone?.(); },
+    onError: () => invalidate(),
   });
 }
 

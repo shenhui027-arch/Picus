@@ -246,14 +246,16 @@
       "drifted_one": "{{count}} 处不一致",
       "drifted_other": "{{count}} 处不一致",
       "unreadable": "读不到运行配置",
-      "generateFailed": "无法生成配置"
+      "generateFailed": "无法生成配置",
+      "unmanaged": "未接管"
     },
     "driftHint": "重新下载配置并部署到 Alertmanager 后即可一致。",
     "refresh": "重新检查",
     "history": "导入记录",
     "download": "下载配置",
     "import": "导入",
-    "publicUrlMissing": "先在 application.yaml 设置 server.public_url，生成的配置才知道把告警发回哪里"
+    "publicUrlMissing": "先在 application.yaml 设置 server.public_url，生成的配置才知道把告警发回哪里",
+    "unmanagedHint": "自带 Alertmanager 仍在用升级前的 alertmanager.yml。导入安装目录下 config.bak-*/alertmanager.yml 后由 Picus 接管。"
   },
   "import": {
     "title": "导入 Alertmanager 配置",
@@ -304,7 +306,8 @@
       "inhibit_rule": "抑制规则",
       "time_interval": "时间窗",
       "templates": "模板",
-      "global": "全局设置"
+      "global": "全局设置",
+      "repeat_interval": "重复间隔"
     }
   },
   "history": {
@@ -321,7 +324,27 @@
     "rollback": "回滚",
     "rolledBack": "已回滚",
     "confirmTitle": "回滚导入 #{{id}}？",
-    "confirmBody": "通知策略、抑制规则和静默时段会回到导入前的样子，导入时新建的 {{channels}} 个渠道会被删除。"
+    "confirmBody": "通知策略、抑制规则和静默时段会回到导入前的样子。导入时新建的 {{channels}} 个渠道：没有发送记录的删除，有发送记录的停用并保留记录。",
+    "entry": "{{what}} {{name}}",
+    "channel": {
+      "modified": "渠道 {{name}}（导入后改过）",
+      "workflow": "渠道 {{name}}（工作流在用）"
+    },
+    "separator": "、",
+    "issue": {
+      "pending": "撤回未完成，需要人工核对",
+      "accepted": "撤回未完成，已人工确认",
+      "changed": "之后又改过、未撤回：{{list}}",
+      "failed": "撤回失败：{{list}}"
+    },
+    "stuckBadge": "待处理",
+    "applyingBadge": "进行中",
+    "retry": "重试撤回",
+    "accept": "保持现状",
+    "acceptTitle": "保持 #{{id}} 的现状？",
+    "acceptBody": "没能撤回的条目和渠道保持现在的样子，这条记录标为未完成，之后可以再导入。",
+    "resolved": "已处理",
+    "stillPending": "仍有条目或渠道没能撤回"
   },
   "errors": {
     "invalid_input": "导入请求不完整",
@@ -329,7 +352,7 @@
     "alertmanager_unreachable": "读不到 Alertmanager 的运行配置",
     "hidden_secrets": "从运行中的 Alertmanager 读到的配置隐藏了透传接收器的密钥，请上传含密钥的原始文件",
     "not_latest": "只能回滚最近一次已生效的导入",
-    "rollback_conflict": "导入写入的条目之后又改过，不能整体回滚",
+    "rollback_conflict": "导入写入的条目或新建的渠道之后又改过，不能整体回滚",
     "public_url_missing": "先设置 server.public_url",
     "am_write_failed": "写入 alertmanager.yml 失败",
     "am_reload_failed": "Alertmanager 没能加载新配置，已恢复上一份",
@@ -337,6 +360,10 @@
     "am_not_loaded": "Alertmanager 没有加载新配置，已恢复上一份",
     "am_restore_failed": "恢复上一份配置失败，Alertmanager 正在运行的可能与保存的不一致",
     "am_unmanaged": "自带 Alertmanager 的配置文件有自定义内容：先导入原文件，之后才由 Picus 接管",
-    "am_rollback_publish_failed": "已回滚，但下发到 Alertmanager 失败"
+    "am_rollback_publish_failed": "已回滚，但下发到 Alertmanager 失败",
+    "import_pending": "有未完成的导入或回滚，请先在导入记录里处理",
+    "not_pending": "这条记录已经处理完了",
+    "revert_incomplete": "仍有条目或渠道没能撤回",
+    "am_restore_reload_failed": "已恢复上一份配置文件，但 Alertmanager 没能重新加载，它运行的可能仍是刚下发的配置"
   }
 }

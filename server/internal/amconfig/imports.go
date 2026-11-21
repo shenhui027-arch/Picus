@@ -167,6 +167,9 @@ func (s *Service) importConfig(ctx context.Context, in importRequest, actor stri
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
 
+	if err := s.checkPending(ctx); err != nil {
+		return 0, err
+	}
 	result, _, err := s.prepareImport(ctx, in, true)
 	if err != nil {
 		return 0, err
@@ -184,270 +187,502 @@ func (s *Service) importConfig(ctx context.Context, in importRequest, actor stri
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Minute)
 	defer cancel()
+	release := s.pausePublication()
+	defer release()
 
-	s.publishMu.Lock()
-	s.paused++
-	s.publishMu.Unlock()
-	paused := true
-	defer func() {
-		if paused {
-			s.publishMu.Lock()
-			s.paused--
-			s.publishMu.Unlock()
-		}
-	}()
-
-	var id int64
-	var channelIDs []int64
+	row := importRecord{Kind: "import", Status: "applying", Source: in.Source, Note: in.Note, CreatedBy: actor, Report: result.Report}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		channelIDs, err = s.channels.ImportChannels(ctx, tx, result.Channels, actor)
+		row.ChannelIDs, err = s.channels.ImportChannels(ctx, tx, result.Channels, actor)
 		if err != nil {
 			return err
 		}
-		id, err = s.store.Save(ctx, tx, result.Residual, importRecord{
-			Kind: "import", Status: "applying", Source: in.Source, Note: in.Note,
-			CreatedBy: actor, Report: result.Report, ChannelIDs: channelIDs,
-		})
+		row.ID, err = s.store.Save(ctx, tx, result.Residual, row)
 		if err != nil {
 			return err
 		}
-		return auth.AuditDetailIn(ctx, tx, actor, "alertmanager.config.import", "alertmanager.config", map[string]any{"id": id})
+		return auth.AuditDetailIn(ctx, tx, actor, "alertmanager.config.import", "alertmanager.config", map[string]any{"id": row.ID})
 	})
 	if err != nil {
 		return 0, err
 	}
 
-	var entries []importEntry
-	note := importNote(id)
+	note := importNote(row.ID)
 	for _, batch := range plan.batches {
 		if len(batch.edits) == 0 {
 			continue
 		}
-		var versions map[string]catalogedit.VersionInfo
-		versions, err = catalogedit.LatestVersions(ctx, s.pool, batch.dir)
-		if err != nil {
-			break
-		}
-		var applied []catalogedit.Applied
-		applied, err = s.catalog.Apply(ctx, batch.dir, batch.edits, actor, note)
-		if err != nil {
-			break
-		}
-		for _, item := range applied {
-			before := versions[item.Key].Version
-			if before+1 != item.Version {
-				// commitBatch can record a site file change before recording our edit.
-				before = item.Version - 1
+		if s.beforeCatalogBatch != nil {
+			if err = s.beforeCatalogBatch("import", batch.dir); err != nil {
+				break
 			}
-			entries = append(entries, importEntry{entryKey: entryKey{Dir: batch.dir, Key: item.Key}, Before: before, After: item.Version})
+		}
+		if _, err = s.catalog.Apply(ctx, batch.dir, batch.edits, actor, note); err != nil {
+			break
 		}
 	}
 	if err == nil {
-		err = s.store.setImportStatus(ctx, s.pool, id, "applied", entries)
+		err = s.completeOperation(ctx, row.ID, note, result.Residual, nil)
 	}
-	if err == nil {
-		s.publishMu.Lock()
-		s.paused--
-		err = s.publish(ctx)
-		if err == nil {
-			paused = false
-		} else {
-			s.paused++
-		}
-		s.publishMu.Unlock()
-		if err == nil {
-			return id, nil
-		}
+	if err != nil {
+		s.compensateAfterFailure(ctx, row, actor)
+		return 0, err
 	}
-
-	cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Minute)
-	defer stop()
-	revertErr := s.revertEntries(cleanup, entries, actor, fmt.Sprintf("撤回 Alertmanager 配置导入 #%d", id), true)
-	deleteErr := pgx.BeginFunc(cleanup, s.pool, func(tx pgx.Tx) error {
-		return s.channels.DeleteImportedChannels(cleanup, tx, channelIDs, actor)
-	})
-	statusErr := s.store.setImportStatus(cleanup, s.pool, id, "failed", entries)
-	s.publishMu.Lock()
-	s.paused--
-	paused = false
-	publishErr := s.publish(cleanup)
-	s.publishMu.Unlock()
-	if revertErr != nil || deleteErr != nil || statusErr != nil || publishErr != nil {
-		s.log.Error("Alertmanager 配置导入撤回失败", "id", id, "entries", revertErr,
-			"channels", deleteErr, "status", statusErr, "publish", publishErr)
-	}
-	return 0, err
+	return row.ID, nil
 }
 
-func (s *Service) revertEntries(ctx context.Context, entries []importEntry, actor, note string, bestEffort bool) error {
-	var failure error
-	for end := len(entries); end > 0; {
-		dir := entries[end-1].Dir
-		var edits []catalogedit.Edit
-		for end > 0 && entries[end-1].Dir == dir {
-			end--
-			entry := entries[end]
-			edits = append(edits, catalogedit.Edit{Key: entry.Key, Restore: entry.Before == 0, RollbackTo: entry.Before})
-		}
-		if _, err := s.catalog.Apply(ctx, dir, edits, actor, note); err != nil {
-			if !bestEffort {
+func (s *Service) checkPending(ctx context.Context) error {
+	pending, err := s.store.hasPending(ctx)
+	if err == nil && pending {
+		return problem(http.StatusConflict, "import_pending", "有未完成的 Alertmanager 配置导入或回滚，请先处理")
+	}
+	return err
+}
+
+func notPending() error {
+	return problem(http.StatusConflict, "not_pending", "该 Alertmanager 配置记录没有待撤回的操作")
+}
+
+func (s *Service) resolveImport(ctx context.Context, id int64, accept bool, actor string) error {
+	s.importMu.Lock()
+	defer s.importMu.Unlock()
+
+	row, err := s.store.pendingOperation(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notPending()
+	}
+	if err != nil {
+		return err
+	}
+	release := s.pausePublication()
+	defer release()
+
+	attempt, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Minute)
+	issue, err := s.compensateOperation(attempt, row, actor, revertRetry)
+	cancel()
+	if err != nil && issue == nil {
+		return err
+	}
+	if err != nil && !accept {
+		failure := problem(http.StatusConflict, "revert_incomplete", "Alertmanager 配置撤回未完成，请核对冲突后重试或确认保留现状")
+		failure.Params = map[string]any{"revert_issue": issue}
+		return failure
+	}
+
+	finish, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer stop()
+	if err != nil {
+		if err := pgx.BeginFunc(finish, s.pool, func(tx pgx.Tx) error {
+			var acceptedIssue *revertIssue
+			err := tx.QueryRow(finish, `UPDATE alertmanager_residual SET status='failed'
+				WHERE id=$1 AND status='applying' RETURNING revert_issue`, id).Scan(&acceptedIssue)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return notPending()
+			}
+			if err != nil {
 				return err
 			}
-			failure = errors.Join(failure, err)
+			return auth.AuditDetailIn(finish, tx, actor, "alertmanager.config.revert_accept", "alertmanager.config",
+				map[string]any{"id": id, "revert_issue": acceptedIssue})
+		}); err != nil {
+			return err
 		}
 	}
-	return failure
+	s.publishAfterRevert(finish, id)
+	return nil
+}
+
+func (s *Service) pausePublication() func() {
+	s.publishMu.Lock()
+	s.paused++
+	s.publishMu.Unlock()
+	return func() {
+		s.publishMu.Lock()
+		s.paused--
+		s.publishMu.Unlock()
+	}
+}
+
+// Keep the record applying until the catalog edits, publication and final database transaction succeed.
+func (s *Service) completeOperation(ctx context.Context, id int64, note, residual string, finish func(pgx.Tx) error) error {
+	entries, err := s.store.writtenEntries(ctx, note)
+	if err != nil {
+		return err
+	}
+	s.publishMu.Lock()
+	defer s.publishMu.Unlock()
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if finish != nil {
+			if err := finish(tx); err != nil {
+				return err
+			}
+		}
+		if err := s.store.setImportStatus(ctx, tx, id, "applied", entries); err != nil {
+			return err
+		}
+		s.paused--
+		defer func() { s.paused++ }()
+		return s.publish(ctx, &residual)
+	})
 }
 
 func (s *Service) rollbackImport(ctx context.Context, id int64, actor string) (int64, error) {
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
 
-	row, err := s.store.rollbackTarget(ctx, id)
+	if err := s.checkPending(ctx); err != nil {
+		return 0, err
+	}
+	target, err := s.store.rollbackTarget(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, problem(http.StatusConflict, "not_latest", "只能回滚最近一次已应用且尚未回滚的导入")
 	}
 	if err != nil {
 		return 0, err
 	}
-	versions := make(map[string]map[string]catalogedit.VersionInfo)
-	conflicts := []entryKey{}
-	for _, entry := range row.Entries {
-		if versions[entry.Dir] == nil {
-			versions[entry.Dir], err = catalogedit.LatestVersions(ctx, s.pool, entry.Dir)
-			if err != nil {
-				return 0, err
-			}
-		}
-		if versions[entry.Dir][entry.Key].Version != entry.After {
-			conflicts = append(conflicts, entry.entryKey)
-		}
+	conflicts, err := s.entryConflicts(ctx, target.Entries)
+	if err != nil {
+		return 0, err
 	}
-	if len(conflicts) != 0 {
-		return 0, &catalog.PublishError{
-			Status: http.StatusConflict, Code: codePrefix + "rollback_conflict", Message: "导入写入的目录条目已有更新，无法回滚",
-			Params: map[string]any{"entries": conflicts},
-		}
+	channels, err := s.channels.ImportedChannelConflicts(ctx, target.ChannelIDs)
+	if err != nil {
+		return 0, err
+	}
+	if len(conflicts) != 0 || len(channels) != 0 {
+		return 0, rollbackConflict(conflicts, channels)
 	}
 	residual, _, err := s.store.latestBefore(ctx, id)
 	if err != nil {
 		return 0, err
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Minute)
-	defer cancel()
-
-	s.publishMu.Lock()
-	s.paused++
-	s.publishMu.Unlock()
-	paused := true
-	defer func() {
-		if paused {
-			s.publishMu.Lock()
-			s.paused--
-			s.publishMu.Unlock()
-		}
-	}()
-
-	note := fmt.Sprintf("回滚 Alertmanager 配置导入 #%d", id)
-	if err := s.revertEntries(ctx, row.Entries, actor, note, false); err != nil {
+	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	var rollbackID int64
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Minute)
+	defer cancel()
+	release := s.pausePublication()
+	defer release()
+
+	row := importRecord{
+		Kind: "rollback", Status: "applying", Source: target.Source, CreatedBy: actor,
+		Note: fmt.Sprintf("回滚 Alertmanager 配置导入 #%d", id), RollbackOf: &id,
+	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := s.channels.DeleteImportedChannels(ctx, tx, row.ChannelIDs, actor); err != nil {
-			return err
-		}
 		var err error
-		rollbackID, err = s.store.Save(ctx, tx, residual, importRecord{
-			Kind: "rollback", Status: "applied", Source: row.Source, CreatedBy: actor, Note: note, RollbackOf: &id,
-		})
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "UPDATE alertmanager_residual SET rolled_back_at=now() WHERE id=$1", id); err != nil {
-			return err
-		}
-		return auth.AuditDetailIn(ctx, tx, actor, "alertmanager.config.rollback", "alertmanager.config",
-			map[string]any{"id": rollbackID, "rollback_of": id})
+		row.ID, err = s.store.Save(ctx, tx, residual, row)
+		return err
 	})
 	if err != nil {
 		return 0, err
 	}
 
-	s.publishMu.Lock()
-	s.paused--
-	paused = false
-	err = s.publish(ctx)
-	s.publishMu.Unlock()
-	if err != nil {
-		return 0, problem(http.StatusBadGateway, "am_rollback_publish_failed", "已回滚，但下发到 Alertmanager 失败")
+	note := rollbackNote(row.ID)
+	issue, err := s.revertEntries(ctx, target.Entries, actor, note, revertRollback)
+	if len(issue.Conflicts) != 0 {
+		err = rollbackConflict(issue.Conflicts, nil)
 	}
-	return rollbackID, nil
+	var kept []int64
+	if err == nil {
+		err = s.completeOperation(ctx, row.ID, note, residual, func(tx pgx.Tx) error {
+			var err error
+			kept, err = s.channels.RetireImportedChannels(ctx, tx, target.ChannelIDs, actor, fmt.Sprintf("#%d", id))
+			if err != nil {
+				return err
+			}
+			if len(kept) != 0 {
+				return errRevertIncomplete
+			}
+			if _, err := tx.Exec(ctx, "UPDATE alertmanager_residual SET rolled_back_at=now() WHERE id=$1", id); err != nil {
+				return err
+			}
+			return auth.AuditDetailIn(ctx, tx, actor, "alertmanager.config.rollback", "alertmanager.config",
+				map[string]any{"id": row.ID, "rollback_of": id})
+		})
+	}
+	if err != nil {
+		s.compensateAfterFailure(ctx, row, actor)
+		if len(kept) != 0 {
+			channels, err := s.channels.ImportedChannelConflicts(ctx, kept)
+			if err != nil {
+				return 0, err
+			}
+			return 0, rollbackConflict(nil, channels)
+		}
+		return 0, err
+	}
+	return row.ID, nil
 }
 
-// importNote marks the catalog versions an import writes, so a crashed one can be found and undone.
-func importNote(id int64) string { return fmt.Sprintf("导入 Alertmanager 配置 #%d", id) }
-
-// RecoverImports finishes the imports a stopped process left applying: the catalog entries they
-// wrote (found by their version note) are put back, the channels they created are deleted, and the
-// record is marked failed, with an audit row. Run at startup, before anyone can edit.
-func (s *Service) RecoverImports(ctx context.Context) error {
-	s.importMu.Lock()
-	defer s.importMu.Unlock()
-	rows, err := s.pool.Query(ctx, `SELECT id, channel_ids FROM alertmanager_residual WHERE status = 'applying' ORDER BY id DESC`)
-	if err != nil {
-		return err
+func rollbackConflict(entries []entryKey, channels []ChannelConflict) error {
+	if entries == nil {
+		entries = []entryKey{}
 	}
-	stuck, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
-		ID         int64
-		ChannelIDs []int64
-	}])
-	if err != nil || len(stuck) == 0 {
-		return err
+	if channels == nil {
+		channels = []ChannelConflict{}
 	}
+	failure := problem(http.StatusConflict, "rollback_conflict", "导入写入的目录条目或渠道已有变更，无法回滚")
+	failure.Params = map[string]any{"entries": entries, "channels": channels}
+	return failure
+}
 
+func (s *Service) entryConflicts(ctx context.Context, entries []importEntry) ([]entryKey, error) {
+	versions := make(map[string]map[string]versionMark)
+	var conflicts []entryKey
+	for _, entry := range entries {
+		if versions[entry.Dir] == nil {
+			latest, err := s.store.latestMarks(ctx, entry.Dir)
+			if err != nil {
+				return nil, err
+			}
+			versions[entry.Dir] = latest
+		}
+		if versions[entry.Dir][entry.Key].Version != entry.After {
+			conflicts = append(conflicts, entry.entryKey)
+		}
+	}
+	return conflicts, nil
+}
+
+// Notes identify the exact writes of an operation and of its compensation across restarts.
+func importNote(id int64) string   { return fmt.Sprintf("导入 Alertmanager 配置 #%d", id) }
+func rollbackNote(id int64) string { return fmt.Sprintf("回滚 Alertmanager 配置 #%d", id) }
+func revertNote(id int64) string   { return fmt.Sprintf("撤回 Alertmanager 配置操作 #%d", id) }
+
+var errRevertIncomplete = errors.New("Alertmanager 配置撤回未完成")
+
+type revertMode int
+
+const (
+	revertRollback revertMode = iota
+	revertCompensate
+	revertRetry
+)
+
+func (s *Service) revertEntries(ctx context.Context, entries []importEntry, actor, note string, mode revertMode) (revertIssue, error) {
+	compensating := mode != revertRollback
+	issue := revertIssue{Conflicts: []entryKey{}, Failed: []entryKey{}, KeptChannels: []ChannelConflict{}}
+	var failure error
+	for end := len(entries); end > 0; {
+		dir := entries[end-1].Dir
+		start := end - 1
+		for start > 0 && entries[start-1].Dir == dir {
+			start--
+		}
+		batch := entries[start:end]
+		end = start
+		latest, err := s.store.latestMarks(ctx, dir)
+		if err != nil {
+			failure = errors.Join(failure, err)
+			for _, entry := range batch {
+				issue.Failed = append(issue.Failed, entry.entryKey)
+			}
+			if !compensating {
+				break
+			}
+			continue
+		}
+		var edits []catalogedit.Edit
+		for _, entry := range slices.Backward(batch) {
+			mark := latest[entry.Key]
+			if compensating && mark.Note == note && mark.Version > entry.After {
+				continue
+			}
+			if mark.Version != entry.After {
+				var restored bool
+				if mode == revertRetry {
+					restored, err = s.store.matchesWrittenEntry(ctx, entry, mark.Version)
+					if err != nil {
+						failure = errors.Join(failure, err)
+						issue.Failed = append(issue.Failed, entry.entryKey)
+						continue
+					}
+				}
+				if !restored {
+					issue.Conflicts = append(issue.Conflicts, entry.entryKey)
+					continue
+				}
+			}
+			edits = append(edits, catalogedit.Edit{
+				Key: entry.Key, Restore: entry.Before == 0, RollbackTo: entry.Before, BaseVersion: &mark.Version,
+			})
+		}
+		if !compensating && len(issue.Conflicts) != 0 {
+			break
+		}
+		if len(edits) == 0 {
+			continue
+		}
+		if !compensating && s.beforeCatalogBatch != nil {
+			if err := s.beforeCatalogBatch("rollback", dir); err != nil {
+				return issue, err
+			}
+		}
+		if _, err := s.catalog.Apply(ctx, dir, edits, actor, note); err != nil {
+			failure = errors.Join(failure, err)
+			var refused *catalog.PublishError
+			var conflictKey string
+			if errors.As(err, &refused) && refused.Code == "catalog.conflict" {
+				conflictKey, _ = refused.Params["key"].(string)
+			}
+			for _, edit := range edits {
+				key := entryKey{Dir: dir, Key: edit.Key}
+				if key.Key == conflictKey {
+					issue.Conflicts = append(issue.Conflicts, key)
+				} else {
+					issue.Failed = append(issue.Failed, key)
+				}
+			}
+			if !compensating {
+				break
+			}
+		}
+	}
+	return issue, failure
+}
+
+func (s *Service) compensateAfterFailure(ctx context.Context, row importRecord, actor string) {
+	cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Minute)
+	defer stop()
+	if _, err := s.compensateOperation(cleanup, row, actor, revertCompensate); err != nil {
+		s.log.Warn("Alertmanager 配置操作仍待撤回", "id", row.ID)
+		return
+	}
+	s.publishAfterRevert(cleanup, row.ID)
+}
+
+func (s *Service) publishAfterRevert(ctx context.Context, id int64) {
 	s.publishMu.Lock()
-	s.paused++
-	s.publishMu.Unlock()
-	var failures error
-	for _, row := range stuck {
-		rows, err := s.pool.Query(ctx, `SELECT category, entry_key, version FROM catalog_versions
-			WHERE note = $1 ORDER BY id`, importNote(row.ID))
-		if err != nil {
-			failures = errors.Join(failures, err)
-			continue
-		}
-		var entries []importEntry
-		var entry importEntry
-		_, err = pgx.ForEachRow(rows, []any{&entry.Dir, &entry.Key, &entry.After}, func() error {
-			entry.Before = entry.After - 1
-			entries = append(entries, entry)
-			return nil
-		})
-		if err != nil {
-			failures = errors.Join(failures, err)
-			continue
-		}
-		revertErr := s.revertEntries(ctx, entries, "system", fmt.Sprintf("撤回中断的 Alertmanager 配置导入 #%d", row.ID), true)
+	defer s.publishMu.Unlock()
+	s.paused--
+	defer func() { s.paused++ }()
+	if err := s.publish(ctx, nil); err != nil {
+		s.log.Warn("撤回后下发 Alertmanager 配置失败", "id", id, "error", err)
+	}
+}
+
+func (s *Service) compensateOperation(ctx context.Context, row importRecord, actor string, mode revertMode) (*revertIssue, error) {
+	// A commit error can have an unknown outcome; never compensate an already applied record.
+	var status string
+	err := s.pool.QueryRow(ctx, "SELECT status FROM alertmanager_residual WHERE id=$1", row.ID).Scan(&status)
+	if err == nil && status != "applying" {
+		return nil, nil
+	}
+	note := importNote(row.ID)
+	if row.Kind == "rollback" {
+		note = rollbackNote(row.ID)
+	}
+	var entries []importEntry
+	if err == nil {
+		entries, err = s.store.writtenEntries(ctx, note)
+	}
+	issue := revertIssue{Conflicts: []entryKey{}, Failed: []entryKey{}, KeptChannels: []ChannelConflict{}}
+	if err == nil {
+		issue, err = s.revertEntries(ctx, entries, actor, revertNote(row.ID), mode)
+	}
+	var rebased []importEntry
+	if err == nil && len(issue.Conflicts) == 0 && row.RollbackOf != nil {
+		rebased, err = s.rebaseRollbackTarget(ctx, *row.RollbackOf, row.ID)
+	}
+	if err == nil && len(issue.Conflicts) == 0 && len(issue.Failed) == 0 {
+		var kept []int64
 		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-			if err := s.channels.DeleteImportedChannels(ctx, tx, row.ChannelIDs, "system"); err != nil {
-				return err
+			if row.RollbackOf != nil {
+				if err := s.store.setImportStatus(ctx, tx, *row.RollbackOf, "applied", rebased); err != nil {
+					return err
+				}
+			} else if len(row.ChannelIDs) != 0 {
+				var err error
+				kept, err = s.channels.RetireImportedChannels(ctx, tx, row.ChannelIDs, actor, fmt.Sprintf("#%d", row.ID))
+				if err != nil {
+					return err
+				}
+				if len(kept) != 0 {
+					return errRevertIncomplete
+				}
 			}
 			if err := s.store.setImportStatus(ctx, tx, row.ID, "failed", entries); err != nil {
 				return err
 			}
-			detail := map[string]any{"id": row.ID, "entries": len(entries), "channels": len(row.ChannelIDs)}
-			if revertErr != nil {
-				detail["revert_error"] = revertErr.Error()
-			}
-			return auth.AuditDetailIn(ctx, tx, "system", "alertmanager.config.import_recover", "alertmanager.config", detail)
+			return auth.AuditDetailIn(ctx, tx, actor, "alertmanager.config.import_recover", "alertmanager.config",
+				map[string]any{"id": row.ID, "kind": row.Kind, "entries": len(entries), "channels": len(row.ChannelIDs)})
 		})
-		failures = errors.Join(failures, revertErr, err)
+		if len(kept) != 0 {
+			channels, lookupErr := s.channels.ImportedChannelConflicts(ctx, kept)
+			if len(channels) != 0 {
+				issue.KeptChannels = channels
+			}
+			err = errors.Join(err, lookupErr)
+		}
+		if err == nil {
+			return nil, nil
+		}
 	}
-	s.publishMu.Lock()
-	s.paused--
-	failures = errors.Join(failures, s.publish(ctx))
-	s.publishMu.Unlock()
+	issue.At = time.Now().UTC()
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var savedEntries any
+	if entries != nil {
+		savedEntries = entries
+	}
+	_, saveErr := s.pool.Exec(saveCtx, `UPDATE alertmanager_residual
+		SET revert_issue=$2, entries=COALESCE($3::jsonb, entries) WHERE id=$1 AND status='applying'`, row.ID, issue, savedEntries)
+	s.log.Error("Alertmanager 配置撤回未完成", "id", row.ID, "conflicts", issue.Conflicts, "failed", issue.Failed,
+		"kept_channels", issue.KeptChannels, "error", err, "save_error", saveErr)
+	failure := errors.Join(errRevertIncomplete, err, saveErr)
+	if saveErr != nil {
+		return nil, failure
+	}
+	return &issue, failure
+}
+
+// Compensation writes new catalog versions even though it restores the imported state.
+func (s *Service) rebaseRollbackTarget(ctx context.Context, targetID, rollbackID int64) ([]importEntry, error) {
+	target, err := s.store.rollbackTarget(ctx, targetID)
+	if err != nil {
+		return nil, err
+	}
+	written, err := s.store.writtenEntries(ctx, revertNote(rollbackID))
+	if err != nil {
+		return nil, err
+	}
+	versions := make(map[entryKey]int, len(written))
+	for _, entry := range written {
+		versions[entry.entryKey] = entry.After
+	}
+	for i, entry := range target.Entries {
+		if v, ok := versions[entry.entryKey]; ok {
+			target.Entries[i].After = v
+		}
+	}
+	return target.Entries, nil
+}
+
+// RecoverImports compensates operations a stopped process left applying. Startup holds publication.
+func (s *Service) RecoverImports(ctx context.Context) error {
+	s.importMu.Lock()
+	defer s.importMu.Unlock()
+	rows, err := s.pool.Query(ctx, `SELECT id, kind, rollback_of, channel_ids FROM alertmanager_residual
+		WHERE status='applying' ORDER BY id DESC`)
+	if err != nil {
+		return err
+	}
+	var stuck []importRecord
+	for rows.Next() {
+		var row importRecord
+		if err := rows.Scan(&row.ID, &row.Kind, &row.RollbackOf, &row.ChannelIDs); err != nil {
+			rows.Close()
+			return err
+		}
+		stuck = append(stuck, row)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var failures error
+	for _, row := range stuck {
+		_, err := s.compensateOperation(ctx, row, "system", revertCompensate)
+		failures = errors.Join(failures, err)
+	}
 	return failures
 }

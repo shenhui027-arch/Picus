@@ -175,6 +175,7 @@ func run(log *slog.Logger, path string) error {
 	amClient := alertmanager.New(sources, cfg.Alerting.Peers)
 	amConfigModule := amconfig.NewService(pool, secretBox, amClient, notifyService, catalogModule, cfg, log)
 	alertpolicy.UsePublisher(amConfigModule.Publish)
+	resume := amConfigModule.Hold()
 	for _, dir := range alertPolicyDirs {
 		if d, ok := catalog.Lookup(dir); ok {
 			loadCatalog(d)
@@ -184,6 +185,7 @@ func run(log *slog.Logger, path string) error {
 	if err := amConfigModule.RecoverImports(ctx); err != nil {
 		log.Warn("finish interrupted Alertmanager imports", "error", err)
 	}
+	resume()
 	silencesModule := silences.New(pool, amClient, log)
 	alertPusher := alertpush.New(pool, amClient, incidentService, cfg.Alerting, cfg.Server.PublicURL, log)
 	incidentService.UseAlertmanager(amClient.Configured, alertPusher.Kick)

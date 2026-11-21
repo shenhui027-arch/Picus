@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"strconv"
 
 	"picus/internal/alertmanager"
@@ -24,6 +25,7 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("POST "+api+"/import", "admin", s.applyImport)
 	r.Handle("GET "+api+"/imports", "viewer", s.listImports)
 	r.Handle("POST "+api+"/imports/{id}/rollback", "admin", s.applyRollback)
+	r.Handle("POST "+api+"/imports/{id}/resolve", "admin", s.applyResolve)
 }
 
 func (s *Service) answer(w http.ResponseWriter, value any, err error) {
@@ -47,13 +49,26 @@ func (s *Service) answer(w http.ResponseWriter, value any, err error) {
 
 func (s *Service) status(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	mode := s.mode()
+	managed := true
+	if mode == "bundled" {
+		raw, err := os.ReadFile(s.configPath())
+		if err == nil {
+			if owned, err := s.managed(r.Context(), raw); err == nil {
+				managed = owned
+			} else {
+				s.log.Warn("无法确认 Alertmanager 配置接管状态", "error", err)
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			s.log.Warn("无法读取 Alertmanager 配置文件", "error", err)
+		}
+	}
 	drift := map[string]any{"state": "not_configured"}
 	if mode != "none" {
 		state, message, diffs := s.drift(r.Context(), mode)
 		drift = map[string]any{"state": state, "differences": diffs, "message": message}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
-		"mode": mode, "public_url_set": s.cfg.Server.PublicURL != "", "last_publish": s.lastPublish.Load(), "drift": drift,
+		"mode": mode, "managed": managed, "public_url_set": s.cfg.Server.PublicURL != "", "last_publish": s.lastPublish.Load(), "drift": drift,
 	})
 }
 
@@ -70,13 +85,19 @@ func (s *Service) drift(ctx context.Context, mode string) (state, message string
 		}
 		return "unreadable", message, differences
 	}
-	in, err := s.generateInput(ctx, mode)
+	in, err := s.generateInput(ctx, mode, nil)
 	if err != nil {
-		return "generate_failed", err.Error(), differences
+		var failure *catalog.PublishError
+		if errors.As(err, &failure) && failure.Code == codePrefix+"public_url_missing" {
+			return "generate_failed", "未设置 Picus 公开访问地址", differences
+		}
+		s.log.Warn("读取生成 Alertmanager 配置所需的数据失败", "error", err)
+		return "generate_failed", "生成 Alertmanager 配置失败", differences
 	}
 	content, err := Generate(in)
 	if err != nil {
-		return "generate_failed", err.Error(), differences
+		s.log.Warn("生成 Alertmanager 配置失败", "error", err)
+		return "generate_failed", "生成 Alertmanager 配置失败", differences
 	}
 	equal, diffs, err := Equivalent(content, running)
 	if err != nil {
@@ -91,7 +112,7 @@ func (s *Service) drift(ctx context.Context, mode string) (state, message string
 func (s *Service) download(w http.ResponseWriter, r *http.Request, user auth.User) {
 	ctx := r.Context()
 	mode := s.mode()
-	in, err := s.generateInput(ctx, mode)
+	in, err := s.generateInput(ctx, mode, nil)
 	if err != nil {
 		s.answer(w, nil, err)
 		return
@@ -112,16 +133,20 @@ func (s *Service) download(w http.ResponseWriter, r *http.Request, user auth.Use
 }
 
 func readImport(w http.ResponseWriter, r *http.Request, in *importRequest) bool {
+	// A byte of YAML can take six bytes when represented as a JSON escape.
+	return readConfigRequest(w, r, in, 6*maxConfigSize+(64<<10), "请求体不是合法的导入请求")
+}
+
+func readConfigRequest(w http.ResponseWriter, r *http.Request, into any, maxBytes int64, invalid string) bool {
 	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if mediaType != "application/json" {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, codePrefix+"invalid_input", "请求体必须是 JSON")
 		return false
 	}
-	// A byte of YAML can take six bytes when represented as a JSON escape.
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 6*maxConfigSize+(64<<10)))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(in); err != nil || decoder.Decode(new(any)) != io.EOF {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, codePrefix+"invalid_input", "请求体不是合法的导入请求")
+	if err := decoder.Decode(into); err != nil || decoder.Decode(new(any)) != io.EOF {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, codePrefix+"invalid_input", invalid)
 		return false
 	}
 	return true
@@ -169,4 +194,20 @@ func (s *Service) applyRollback(w http.ResponseWriter, r *http.Request, user aut
 	}
 	rollbackID, err := s.rollbackImport(r.Context(), id, user.Username)
 	s.answer(w, map[string]any{"id": rollbackID}, err)
+}
+
+func (s *Service) applyResolve(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		s.answer(w, nil, notPending())
+		return
+	}
+	var in struct {
+		Accept bool `json:"accept"`
+	}
+	if !readConfigRequest(w, r, &in, 1<<10, "请求体不是合法的撤回处理请求") {
+		return
+	}
+	err = s.resolveImport(r.Context(), id, in.Accept, user.Username)
+	s.answer(w, map[string]string{"status": "failed"}, err)
 }

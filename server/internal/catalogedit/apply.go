@@ -15,10 +15,11 @@ import (
 
 // Edit changes the UI layer: write Value, remove it with Restore, or restore its state at RollbackTo.
 type Edit struct {
-	Key        string
-	Value      any
-	Restore    bool
-	RollbackTo int
+	Key         string
+	Value       any
+	Restore     bool
+	RollbackTo  int
+	BaseVersion *int
 }
 
 type Applied struct {
@@ -42,7 +43,7 @@ func (s *Service) Apply(ctx context.Context, dir string, edits []Edit, actor, no
 	}
 	requests := make([]editRequest, 0, len(edits))
 	for _, edit := range edits {
-		request := editRequest{key: edit.Key}
+		request := editRequest{key: edit.Key, baseVersion: edit.BaseVersion}
 		switch {
 		case edit.Value != nil && !edit.Restore && edit.RollbackTo == 0:
 			value, err := json.Marshal(edit.Value)

@@ -6,7 +6,7 @@ ALTER TABLE notify_deliveries
 
 UPDATE notify_deliveries
 SET cycle_id = (message #>> '{incident,activity,id}')::BIGINT
-WHERE pg_input_is_valid(message #>> '{incident,activity,id}', 'bigint');
+WHERE message #>> '{incident,activity,id}' ~ '^[0-9]{1,18}$';
 
 CREATE INDEX notify_deliveries_cycle_channel ON notify_deliveries (cycle_id, channel_id);
 ALTER TABLE notify_deliveries ADD CONSTRAINT notify_deliveries_status_check

@@ -24,7 +24,8 @@
     "sent": "Sent",
     "failed": "Failed",
     "held": "Rate limited",
-    "digested": "In a summary"
+    "digested": "In a summary",
+    "muted": "Muted by time window"
   },
   "channels": {
     "add": "Add channel",

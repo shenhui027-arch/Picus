@@ -188,17 +188,12 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, lab
 	if err != nil {
 		return nil, err
 	}
-	var notified []int64
 	withCard := []int64{}
 	if msg.Event == "resolved" {
-		rows, err := tx.Query(ctx, `SELECT DISTINCT channel_id FROM notify_deliveries
-			WHERE cycle_id = $1 AND event IN `+firingEvents+` AND status IN `+notifiedStatuses, cycleID)
+		var notified []int64
+		targets, notified, err = recoveryDestinations(ctx, tx, cycleID, targets)
 		if err != nil {
-			return nil, fmt.Errorf("读取本周期已通知的渠道：%w", err)
-		}
-		notified, err = pgx.CollectRows(rows, pgx.RowTo[int64])
-		if err != nil {
-			return nil, fmt.Errorf("读取本周期已通知的渠道：%w", err)
+			return nil, err
 		}
 		failure := &DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": "muted_resolved"}}
 		if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'failed', error = $3, error_info = $4
@@ -206,10 +201,10 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, lab
 			AND NOT (channel_id = ANY(COALESCE($2::bigint[], '{}')))`, cycleID, notified, failure.Error(), failure); err != nil {
 			return nil, fmt.Errorf("关闭已恢复告警的静默投递：%w", err)
 		}
-		if len(notified) == 0 || len(targets) == 0 {
+		if len(targets) == 0 {
 			return []int64{}, nil
 		}
-		rows, err = tx.Query(ctx, `SELECT c.id, c.target_hint, card.chat
+		rows, err := tx.Query(ctx, `SELECT c.id, c.target_hint, card.chat
 			FROM notify_channels c JOIN (
 				SELECT DISTINCT platform, CASE WHEN chat_id = '' THEN '@bound' ELSE chat_id END AS chat
 				FROM imbot_cards WHERE cycle_id = $1 AND NOT final AND platform <> $2
@@ -234,7 +229,7 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, lab
 	intervals, now := alertpolicy.ActiveIntervals(), time.Now()
 	ids := []int64{}
 	for _, target := range targets {
-		if msg.Event == "resolved" && (!slices.Contains(notified, target.ID) || slices.Contains(withCard, target.ID)) {
+		if msg.Event == "resolved" && slices.Contains(withCard, target.ID) {
 			continue
 		}
 		status := "pending"
@@ -258,7 +253,7 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, lab
 			err := tx.QueryRow(ctx, `INSERT INTO notify_deliveries
 				(channel_id, event, incident_id, title, message, recipient, thread_key, cycle_id, policy, status)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-				target.ID, msg.Event, incidentID, msg.Title, snapshot, recipient, threadKey, cycleID, target.Hit.Name, status).Scan(&id)
+				target.ID, msg.Event, incidentID, msg.Title, snapshot, recipient, threadKey, cycleID, target.Policy, status).Scan(&id)
 			if err != nil {
 				return nil, fmt.Errorf("记录通知投递：%w", err)
 			}

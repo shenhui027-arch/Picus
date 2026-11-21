@@ -27,6 +27,7 @@ type destination struct {
 	Kind   string
 	Sealed []byte
 	Hit    alertpolicy.Hit
+	Policy string
 }
 
 func (s *Service) destinations(ctx context.Context, tx pgx.Tx, labels map[string]string, targetChannel int64, event string) ([]destination, error) {
@@ -71,6 +72,7 @@ func (s *Service) destinations(ctx context.Context, tx pgx.Tx, labels map[string
 		}
 		seen[ch.ID] = true
 		ch.Hit = hit
+		ch.Policy = hit.Name
 		selected = append(selected, ch)
 	}
 	for _, hit := range hits {
@@ -85,6 +87,42 @@ func (s *Service) destinations(ctx context.Context, tx pgx.Tx, labels map[string
 		}
 	}
 	return selected, nil
+}
+
+// recoveryDestinations keeps a cycle's original recipients. The current policy controls
+// time windows for recipients it still selects.
+func recoveryDestinations(ctx context.Context, tx pgx.Tx, cycleID *int64, current []destination) ([]destination, []int64, error) {
+	rows, err := tx.Query(ctx, `SELECT DISTINCT ON (c.id) c.id, c.kind,
+		CASE WHEN c.kind = $2 THEN c.credentials END, c.enabled, d.policy
+		FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id
+		WHERE d.cycle_id = $1 AND d.event IN `+firingEvents+` AND d.status IN `+notifiedStatuses+`
+		ORDER BY c.id, d.id`, cycleID, kindEmail)
+	if err != nil {
+		return nil, nil, fmt.Errorf("读取本周期已通知的渠道：%w", err)
+	}
+	byID := make(map[int64]destination, len(current))
+	for _, ch := range current {
+		byID[ch.ID] = ch
+	}
+	var targets []destination
+	var notified []int64
+	var original destination
+	var enabled bool
+	_, err = pgx.ForEachRow(rows, []any{&original.ID, &original.Kind, &original.Sealed, &enabled, &original.Policy}, func() error {
+		notified = append(notified, original.ID)
+		if enabled {
+			target, ok := byID[original.ID]
+			if !ok {
+				target = original
+			}
+			targets = append(targets, target)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("读取本周期已通知的渠道：%w", err)
+	}
+	return targets, notified, nil
 }
 
 type policyTickArgs struct{}
@@ -159,11 +197,13 @@ func (w *policyTickWorker) Work(ctx context.Context, _ *jobs.Job[policyTickArgs]
 			if err != nil {
 				return fmt.Errorf("读取静默投递：%w", err)
 			}
-			var conclusionTargets []destination
-			conclusionsLoaded := false
+			var conclusionTargets, recoveryTargets []destination
+			var notified []int64
+			conclusionsLoaded, recoveryLoaded := false, false
 			for _, d := range muted {
 				selected := targets
-				if d.Event == "conclusion" {
+				switch d.Event {
+				case "conclusion":
 					if !conclusionsLoaded {
 						conclusionTargets, err = s.destinations(ctx, tx, cycle.Labels, 0, "conclusion")
 						if err != nil {
@@ -172,28 +212,32 @@ func (w *policyTickWorker) Work(ctx context.Context, _ *jobs.Job[policyTickArgs]
 						conclusionsLoaded = true
 					}
 					selected = conclusionTargets
+				case "resolved":
+					if full && !recoveryLoaded {
+						recoveryTargets, notified, err = recoveryDestinations(ctx, tx, cycle.CycleID, targets)
+						if err != nil {
+							return err
+						}
+						recoveryLoaded = true
+					}
+					selected = recoveryTargets
+				default:
+					if cycle.Quiet && cycle.Status != "resolved" {
+						continue
+					}
 				}
 				index := slices.IndexFunc(selected, func(ch destination) bool { return ch.ID == d.ChannelID })
 				var failure *DeliveryFailure
 				switch {
 				case cycle.Status == "resolved" && d.Event != "resolved" && d.Event != "conclusion":
 					failure = mutedResolved
+				case d.Event == "resolved" && full && !slices.Contains(notified, d.ChannelID):
+					failure = mutedResolved
 				case index < 0:
 					failure = policyChanged
 				default:
 					if blocked, _ := intervals.Mutes(selected[index].Hit, now); blocked {
 						continue
-					}
-					if d.Event == "resolved" {
-						var notified bool
-						if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM notify_deliveries
-							WHERE cycle_id = $1 AND channel_id = $2 AND event IN `+firingEvents+`
-							AND status IN `+notifiedStatuses+`)`, cycle.CycleID, d.ChannelID).Scan(&notified); err != nil {
-							return fmt.Errorf("复核恢复通知资格：%w", err)
-						}
-						if !notified {
-							failure = mutedResolved
-						}
 					}
 				}
 				if failure != nil {
@@ -204,7 +248,7 @@ func (w *policyTickWorker) Work(ctx context.Context, _ *jobs.Job[policyTickArgs]
 					continue
 				}
 				tag, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'pending', policy = $2
-					WHERE id = $1 AND status = 'muted'`, d.ID, selected[index].Hit.Name)
+					WHERE id = $1 AND status = 'muted'`, d.ID, selected[index].Policy)
 				if err != nil {
 					return fmt.Errorf("解除投递静默：%w", err)
 				}
@@ -218,7 +262,7 @@ func (w *policyTickWorker) Work(ctx context.Context, _ *jobs.Job[policyTickArgs]
 			if !full || cycle.Quiet || cycle.Status != "firing" || len(targets) == 0 {
 				continue
 			}
-			rows, err = tx.Query(ctx, `SELECT channel_id, max(COALESCE(sent_at, created_at)) FILTER (WHERE status <> 'failed')
+			rows, err = tx.Query(ctx, `SELECT channel_id, max(CASE WHEN status = 'failed' THEN created_at ELSE COALESCE(sent_at, created_at) END)
 				FROM notify_deliveries WHERE cycle_id = $1 GROUP BY channel_id
 				HAVING bool_or(status = 'sent' AND event IN `+firingEvents+`)
 				AND NOT bool_or(status IN ('pending', 'retrying', 'muted'))`, cycle.CycleID)

@@ -246,14 +246,16 @@
       "drifted_one": "{{count}} 處不一致",
       "drifted_other": "{{count}} 處不一致",
       "unreadable": "讀不到執行配置",
-      "generateFailed": "無法生成配置"
+      "generateFailed": "無法生成配置",
+      "unmanaged": "未接管"
     },
     "driftHint": "重新下載配置並部署到 Alertmanager 後即可一致。",
     "refresh": "重新檢查",
     "history": "匯入記錄",
     "download": "下載配置",
     "import": "匯入",
-    "publicUrlMissing": "先在 application.yaml 設定 server.public_url，生成的配置才知道把告警發回哪裡"
+    "publicUrlMissing": "先在 application.yaml 設定 server.public_url，生成的配置才知道把告警發回哪裡",
+    "unmanagedHint": "自帶 Alertmanager 仍在用升級前的 alertmanager.yml。匯入安裝目錄下 config.bak-*/alertmanager.yml 後由 Picus 接管。"
   },
   "import": {
     "title": "匯入 Alertmanager 配置",
@@ -304,7 +306,8 @@
       "inhibit_rule": "抑制規則",
       "time_interval": "時間窗",
       "templates": "模板",
-      "global": "全域性設定"
+      "global": "全域性設定",
+      "repeat_interval": "重複間隔"
     }
   },
   "history": {
@@ -321,7 +324,27 @@
     "rollback": "回滾",
     "rolledBack": "已回滾",
     "confirmTitle": "回滾匯入 #{{id}}？",
-    "confirmBody": "通知策略、抑制規則和靜默時段會回到匯入前的樣子，匯入時新建的 {{channels}} 個管道會被刪除。"
+    "confirmBody": "通知策略、抑制規則和靜默時段會回到匯入前的樣子。匯入時新建的 {{channels}} 個管道：沒有傳送記錄的刪除，有傳送記錄的停用並保留記錄。",
+    "entry": "{{what}} {{name}}",
+    "channel": {
+      "modified": "管道 {{name}}（匯入後改過）",
+      "workflow": "管道 {{name}}（工作流在用）"
+    },
+    "separator": "、",
+    "issue": {
+      "pending": "撤回未完成，需要人工核對",
+      "accepted": "撤回未完成，已人工確認",
+      "changed": "之後又改過、未撤回：{{list}}",
+      "failed": "撤回失敗：{{list}}"
+    },
+    "stuckBadge": "待處理",
+    "applyingBadge": "進行中",
+    "retry": "重試撤回",
+    "accept": "保持現狀",
+    "acceptTitle": "保持 #{{id}} 的現狀？",
+    "acceptBody": "沒能撤回的條目和管道保持現在的樣子，這條記錄標為未完成，之後可以再匯入。",
+    "resolved": "已處理",
+    "stillPending": "仍有條目或管道沒能撤回"
   },
   "errors": {
     "invalid_input": "匯入請求不完整",
@@ -329,7 +352,7 @@
     "alertmanager_unreachable": "讀不到 Alertmanager 的執行配置",
     "hidden_secrets": "從執行中的 Alertmanager 讀到的配置隱藏了透傳接收器的金鑰，請上傳含金鑰的原始檔案",
     "not_latest": "只能回滾最近一次已生效的匯入",
-    "rollback_conflict": "匯入寫入的條目之後又改過，不能整體回滾",
+    "rollback_conflict": "匯入寫入的條目或新建的管道之後又改過，不能整體回滾",
     "public_url_missing": "先設定 server.public_url",
     "am_write_failed": "寫入 alertmanager.yml 失敗",
     "am_reload_failed": "Alertmanager 沒能載入新配置，已恢復上一份",
@@ -337,6 +360,10 @@
     "am_not_loaded": "Alertmanager 沒有載入新配置，已恢復上一份",
     "am_restore_failed": "恢復上一份配置失敗，Alertmanager 正在執行的可能與儲存的不一致",
     "am_unmanaged": "自帶 Alertmanager 的配置檔案有自定義內容：先匯入原檔案，之後才由 Picus 接管",
-    "am_rollback_publish_failed": "已回滾，但下發到 Alertmanager 失敗"
+    "am_rollback_publish_failed": "已回滾，但下發到 Alertmanager 失敗",
+    "import_pending": "有未完成的匯入或回滾，請先在匯入記錄裡處理",
+    "not_pending": "這條記錄已經處理完了",
+    "revert_incomplete": "仍有條目或管道沒能撤回",
+    "am_restore_reload_failed": "已恢復上一份配置檔案，但 Alertmanager 沒能重新載入，它執行的可能仍是剛下發的配置"
   }
 }

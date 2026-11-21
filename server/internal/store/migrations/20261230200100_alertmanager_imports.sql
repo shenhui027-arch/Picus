@@ -7,10 +7,12 @@ ALTER TABLE alertmanager_residual
     ADD COLUMN entries JSONB NOT NULL DEFAULT '[]',
     ADD COLUMN note TEXT NOT NULL DEFAULT '',
     ADD COLUMN rollback_of BIGINT REFERENCES alertmanager_residual(id),
-    ADD COLUMN rolled_back_at TIMESTAMPTZ;
+    ADD COLUMN rolled_back_at TIMESTAMPTZ,
+    ADD COLUMN revert_issue JSONB;
 
 -- +goose Down
 ALTER TABLE alertmanager_residual
+    DROP COLUMN revert_issue,
     DROP COLUMN rolled_back_at,
     DROP COLUMN rollback_of,
     DROP COLUMN note,

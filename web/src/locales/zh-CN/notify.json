@@ -24,7 +24,8 @@
     "sent": "已发送",
     "failed": "失败",
     "held": "已限流",
-    "digested": "已并入汇总"
+    "digested": "已并入汇总",
+    "muted": "时段静音中"
   },
   "channels": {
     "add": "添加渠道",

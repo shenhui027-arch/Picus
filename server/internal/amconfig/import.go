@@ -476,6 +476,10 @@ func Import(input string, existing []ChannelRef) (*ImportResult, error) {
 		}
 	}
 	walk(cfg.Route, "default", "", 0)
+	route, _ := raw["route"].(map[string]any)
+	if _, specified := route["repeat_interval"]; !specified {
+		report("repeat_interval", "default", "dropped", "原配置按 Alertmanager 默认每 4h 重复，导入后默认策略不重复提醒，需要时在默认策略填写重复间隔")
+	}
 	for i, rule := range cfg.InhibitRules {
 		name := "inhibit-" + strconv.Itoa(i+1)
 		out.Inhibits = append(out.Inhibits, alertpolicy.InhibitEntry{

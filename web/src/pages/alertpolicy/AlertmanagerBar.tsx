@@ -1,12 +1,16 @@
 import { AlertTriangle, CheckCircle2, Download, FileUp, History, Import, RefreshCw, Server } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
 import { useMe } from '../../lib/session';
 import { Badge, Button, buttonClass, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Input, Spinner, Textarea, toast, ToggleChips, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
-import { configFileURL, previewImport, useAmStatus, useConfirmImport, useImports, useRollbackImport, type ImportPreview, type ImportRecord, type ImportSource, type ReportItem } from './api';
+import {
+  configFileURL, previewImport, useAmStatus, useConfirmImport, useImports, useResolveImport, useRollbackImport,
+  type ChannelConflict, type EntryRef, type ImportPreview, type ImportRecord, type ImportSource, type ReportItem, type RevertIssue,
+} from './api';
 
 /**
  * Where the generated Alertmanager configuration stands: written to the bundled Alertmanager, or
@@ -27,13 +31,16 @@ export function AlertmanagerBar() {
   let state = '';
   if (s) {
     if (s.mode === 'none') { tone = 'neutral'; state = t('am.state.none'); }
+    else if (s.mode === 'bundled' && !s.managed) { tone = 'warn'; state = t('am.state.unmanaged'); }
     else if (s.last_publish && !s.last_publish.ok) { tone = 'bad'; state = t('am.state.publishFailed'); }
     else if (s.drift.state === 'in_sync') { tone = 'ok'; state = t('am.state.inSync'); }
     else if (s.drift.state === 'drifted') { tone = 'warn'; state = t('am.state.drifted', { count: s.drift.differences?.length ?? 0 }); }
     else { tone = 'warn'; state = t(`am.state.${s.drift.state === 'generate_failed' ? 'generateFailed' : 'unreadable'}`); }
   }
-  const detail = s && (s.last_publish && !s.last_publish.ok ? s.last_publish.message : s.drift.state === 'drifted' ? null : s.drift.message);
-  const differences = s?.drift.state === 'drifted' ? s.drift.differences ?? [] : [];
+  const unmanaged = s?.mode === 'bundled' && !s.managed;
+  const detail = s && (unmanaged ? t('am.unmanagedHint') : s.last_publish && !s.last_publish.ok ? s.last_publish.message : s.drift.state === 'drifted' ? null : s.drift.message);
+  // Until it is taken over, the running file is the site's own: comparing it with the generated one says nothing.
+  const differences = s?.drift.state === 'drifted' && !(s.mode === 'bundled' && !s.managed) ? s.drift.differences ?? [] : [];
 
   return (
     <section aria-label={t('am.title')} className="rounded-xl border border-line bg-panel/40">
@@ -67,13 +74,13 @@ export function AlertmanagerBar() {
               ? <a href={configFileURL} download className={buttonClass({ size: 'sm', variant: 'ghost' })}><Download size={14} aria-hidden />{t('am.download')}</a>
               : <Tooltip content={t('am.publicUrlMissing')}><span><Button size="sm" variant="ghost" disabled><Download size={14} aria-hidden />{t('am.download')}</Button></span></Tooltip>
           )}
-          {admin && <Button size="sm" onClick={() => setImporting(true)}><Import size={14} aria-hidden />{t('am.import')}</Button>}
+          {admin && <Button size="sm" variant={unmanaged ? 'primary' : undefined} onClick={() => setImporting(true)}><Import size={14} aria-hidden />{t('am.import')}</Button>}
         </div>
       </div>
       <div className={cx('motion-base grid transition-[grid-template-rows,opacity]', open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')} aria-hidden={!open}>
         <div className="overflow-hidden">
           <div className="flex flex-col gap-1 border-t border-line px-3.5 py-2.5 text-xs">
-            {detail && <p className="m-0 text-bad-text">{detail}</p>}
+            {detail && <p className={cx('m-0', unmanaged ? 'text-warn' : 'text-bad-text')}>{detail}</p>}
             {differences.map((d, i) => <p key={i} className="m-0 flex gap-2 text-muted"><span className="text-warn" aria-hidden>•</span>{d}</p>)}
             {s?.mode === 'external' && differences.length > 0 && <p className="m-0 pt-1 text-dim">{t('am.driftHint')}</p>}
           </div>
@@ -261,14 +268,62 @@ function ReportLine({ item }: { item: ReportItem }) {
   );
 }
 
+/** "通知策略 critical、渠道 值班群（导入后改过）": the entries and channels an undo could not touch. */
+function useConflictText() {
+  const { t } = useTranslation('alertpolicy');
+  return (entries: EntryRef[], channels: ChannelConflict[]) => [
+    ...entries.map(e => t('history.entry', { what: t(`dir.${e.dir}`), name: e.key })),
+    ...channels.map(c => t(`history.channel.${c.reason}`, { name: c.name })),
+  ].join(t('history.separator'));
+}
+
+/** A rollback refused because something it would undo has changed since: the refusal, then what changed. */
+function useRollbackError() {
+  const conflictText = useConflictText();
+  return (error: Error | null) => {
+    if (!error) return undefined;
+    if (error instanceof ApiError && error.code === 'alertpolicy.rollback_conflict') {
+      const d = error.details ?? {};
+      const list = conflictText((d.entries as EntryRef[] | undefined) ?? [], (d.channels as ChannelConflict[] | undefined) ?? []);
+      if (list) return `${error.message}：${list}`;
+    }
+    return error.message;
+  };
+}
+
+function RevertIssueNote({ issue, accepted }: { issue: RevertIssue; accepted: boolean }) {
+  const { t } = useTranslation('alertpolicy');
+  const conflictText = useConflictText();
+  const changed = conflictText(issue.conflicts ?? [], issue.kept_channels ?? []);
+  const failed = conflictText(issue.failed ?? [], []);
+  return (
+    <div className={cx('mt-1 flex flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-xs leading-5', accepted ? 'bg-panel-2 text-muted' : 'bg-warn-soft text-warn')}>
+      <span className="font-medium">{t(accepted ? 'history.issue.accepted' : 'history.issue.pending')}</span>
+      {changed && <span>{t('history.issue.changed', { list: changed })}</span>}
+      {failed && <span>{t('history.issue.failed', { list: failed })}</span>}
+    </div>
+  );
+}
+
 function ImportHistory({ open, onClose, admin }: { open: boolean; onClose: () => void; admin: boolean }) {
   const { t } = useTranslation('alertpolicy');
   const timezone = useTimezone();
   const list = useImports(open);
+  const rollbackError = useRollbackError();
   const [target, setTarget] = useState<ImportRecord | null>(null);
+  const [accepting, setAccepting] = useState<ImportRecord | null>(null);
   const rollback = useRollbackImport(() => {
     setTarget(null);
     toast({ title: t('history.rolledBack'), tone: 'ok' });
+  });
+  const resolve = useResolveImport(() => {
+    setAccepting(null);
+    toast({ title: t('history.resolved'), tone: 'ok' });
+  });
+  const retry = (r: ImportRecord) => resolve.mutate({ id: r.id, accept: false }, {
+    onError: e => toast(e instanceof ApiError && e.code === 'alertpolicy.revert_incomplete'
+      ? { title: t('history.stillPending'), tone: 'warn' }
+      : { title: e.message, tone: 'bad' }),
   });
   return (
     <Drawer open={open} onClose={onClose} title={t('history.title')} width="w-[min(520px,100vw)]">
@@ -277,27 +332,46 @@ function ImportHistory({ open, onClose, admin }: { open: boolean; onClose: () =>
       {list.isError && <EmptyState tone="bad" title={t('history.failed')}>{list.error.message}</EmptyState>}
       {list.data?.length === 0 && <EmptyState title={t('history.empty')} />}
       <ol className="m-0 flex list-none flex-col gap-2 p-0">
-        {list.data?.map((r, i) => (
-          <li key={r.id} className="ui-reveal flex items-start gap-3 rounded-lg border border-line bg-panel/40 px-3 py-2.5" style={{ animationDelay: `${i * 30}ms` }}>
-            <span className={cx('mt-0.5 grid size-6 shrink-0 place-items-center rounded-md', r.kind === 'rollback' ? 'bg-panel-2 text-muted' : r.status === 'failed' ? 'bg-bad-soft text-bad-text' : 'bg-accent-soft text-accent-fg')}>
-              {r.kind === 'rollback' ? <History size={13} aria-hidden /> : r.status === 'failed' ? <AlertTriangle size={13} aria-hidden /> : <CheckCircle2 size={13} aria-hidden />}
-            </span>
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="flex flex-wrap items-center gap-2 text-[13px]">
-                <span className="font-medium">{t(`history.kind.${r.kind}`, { id: r.id })}</span>
-                {r.status === 'failed' && <Badge tone="bad">{t('history.failedBadge')}</Badge>}
-                {r.rolled_back_at && <Badge tone="neutral">{t('history.rolledBackBadge')}</Badge>}
+        {list.data?.map((r, i) => {
+          const stuck = r.status === 'applying' && r.revert_issue != null;
+          const bad = r.status === 'failed' || stuck;
+          const retrying = resolve.isPending && resolve.variables?.id === r.id && !resolve.variables.accept;
+          return (
+            <li key={r.id} className="ui-reveal flex items-start gap-3 rounded-lg border border-line bg-panel/40 px-3 py-2.5" style={{ animationDelay: `${i * 30}ms` }}>
+              <span className={cx('mt-0.5 grid size-6 shrink-0 place-items-center rounded-md',
+                stuck ? 'bg-warn-soft text-warn' : bad ? 'bg-bad-soft text-bad-text' : r.kind === 'rollback' ? 'bg-panel-2 text-muted' : 'bg-accent-soft text-accent-fg')}>
+                {bad ? <AlertTriangle size={13} aria-hidden /> : r.kind === 'rollback' ? <History size={13} aria-hidden /> : <CheckCircle2 size={13} aria-hidden />}
               </span>
-              <span className="text-xs text-dim">{formatDateTime(r.created_at, timezone)} · {r.created_by}</span>
-              {r.kind === 'import' && <span className="text-xs text-muted">{t('history.counts', { entries: r.entries, channels: r.channels })}</span>}
-            </div>
-            {admin && r.can_rollback && <Button size="sm" variant="ghost" onClick={() => { rollback.reset(); setTarget(r); }}>{t('history.rollback')}</Button>}
-          </li>
-        ))}
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="flex flex-wrap items-center gap-2 text-[13px]">
+                  <span className="font-medium">{t(`history.kind.${r.kind}`, { id: r.id })}</span>
+                  {stuck && <Badge tone="warn">{t('history.stuckBadge')}</Badge>}
+                  {r.status === 'applying' && !stuck && <Badge tone="neutral">{t('history.applyingBadge')}</Badge>}
+                  {r.status === 'failed' && <Badge tone="bad">{t('history.failedBadge')}</Badge>}
+                  {r.rolled_back_at && <Badge tone="neutral">{t('history.rolledBackBadge')}</Badge>}
+                </span>
+                <span className="text-xs text-dim">{formatDateTime(r.created_at, timezone)} · {r.created_by}</span>
+                {r.kind === 'import' && <span className="text-xs text-muted">{t('history.counts', { entries: r.entries, channels: r.channels })}</span>}
+                {r.revert_issue && <RevertIssueNote issue={r.revert_issue} accepted={r.status === 'failed'} />}
+                {admin && stuck && (
+                  <span className="mt-1.5 flex flex-wrap gap-1.5">
+                    <Button size="sm" disabled={resolve.isPending} onClick={() => retry(r)}>{retrying && <Spinner />}{t('history.retry')}</Button>
+                    <Button size="sm" variant="ghost" disabled={resolve.isPending} onClick={() => { resolve.reset(); setAccepting(r); }}>{t('history.accept')}</Button>
+                  </span>
+                )}
+              </div>
+              {admin && r.can_rollback && <Button size="sm" variant="ghost" onClick={() => { rollback.reset(); setTarget(r); }}>{t('history.rollback')}</Button>}
+            </li>
+          );
+        })}
       </ol>
       <ConfirmDialog open={target != null} onOpenChange={o => { if (!o) setTarget(null); }} title={t('history.confirmTitle', { id: target?.id })}
-        confirm={t('history.rollback')} pending={rollback.isPending} error={rollback.error?.message} onConfirm={() => target && rollback.mutate(target.id)}>
+        confirm={t('history.rollback')} pending={rollback.isPending} error={rollbackError(rollback.error)} onConfirm={() => target && rollback.mutate(target.id)}>
         {t('history.confirmBody', { channels: target?.channels ?? 0 })}
+      </ConfirmDialog>
+      <ConfirmDialog open={accepting != null} onOpenChange={o => { if (!o) setAccepting(null); }} title={t('history.acceptTitle', { id: accepting?.id })}
+        confirm={t('history.accept')} tone="primary" pending={resolve.isPending} error={resolve.error?.message} onConfirm={() => accepting && resolve.mutate({ id: accepting.id, accept: true })}>
+        {t('history.acceptBody')}
       </ConfirmDialog>
       </div>
     </Drawer>

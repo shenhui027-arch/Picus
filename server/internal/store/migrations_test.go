@@ -223,6 +223,39 @@ func TestDropUnreadColumnsMigration(t *testing.T) {
 	}
 }
 
+func TestNotifyPolicyRoutingBackfillsOnlySafeCycleIDs(t *testing.T) {
+	const version = 20261230200000
+	ctx := t.Context()
+	provider, db := migrationProvider(t)
+	if _, err := provider.UpTo(ctx, version-1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `WITH channel AS (
+		INSERT INTO notify_channels (name, kind, target_hint, credentials)
+		VALUES ('legacy', 'webhook', '', ''::bytea) RETURNING id
+	)
+	INSERT INTO notify_deliveries (channel_id, event, title, message)
+	SELECT channel.id, 'created', old.title, old.message::jsonb FROM channel CROSS JOIN (VALUES
+		('number', '{"incident":{"activity":{"id":741}}}'),
+		('text', '{"incident":{"activity":{"id":"unknown"}}}'),
+		('overflow', '{"incident":{"activity":{"id":9223372036854775808}}}')
+	) AS old(title, message)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.ApplyVersion(ctx, version, true); err != nil {
+		t.Fatal(err)
+	}
+	for title, want := range map[string]sql.NullInt64{
+		"number": {Int64: 741, Valid: true}, "text": {}, "overflow": {},
+	} {
+		var got sql.NullInt64
+		err := db.QueryRowContext(ctx, "SELECT cycle_id FROM notify_deliveries WHERE title=$1", title).Scan(&got)
+		if err != nil || got != want {
+			t.Fatalf("%s: cycle_id = %+v, want %+v, err = %v", title, got, want, err)
+		}
+	}
+}
+
 func TestCatalogLegacyImportAndHeal(t *testing.T) {
 	const version = 20261226100000
 	const retired = ".old/check-废"

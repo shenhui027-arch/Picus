@@ -29,7 +29,14 @@ import (
 type Channels interface {
 	AlertmanagerChannelRefs(ctx context.Context) ([]ChannelRef, error)
 	ImportChannels(ctx context.Context, tx pgx.Tx, drafts []ChannelDraft, actor string) ([]int64, error)
-	DeleteImportedChannels(ctx context.Context, tx pgx.Tx, ids []int64, actor string) error
+	ImportedChannelConflicts(ctx context.Context, ids []int64) ([]ChannelConflict, error)
+	RetireImportedChannels(ctx context.Context, tx pgx.Tx, ids []int64, actor, label string) ([]int64, error)
+}
+
+type ChannelConflict struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
 }
 
 type Service struct {
@@ -46,6 +53,8 @@ type Service struct {
 	publishMu   sync.Mutex
 	paused      int // guarded by publishMu
 	lastPublish atomic.Pointer[publishResult]
+
+	beforeCatalogBatch func(kind, dir string) error
 }
 
 // generatedHeader marks the file as Picus's own: a file without it was written by someone else.
@@ -99,7 +108,7 @@ func (s *Service) mode() string {
 	return "external"
 }
 
-func (s *Service) generateInput(ctx context.Context, mode string) (GenerateInput, error) {
+func (s *Service) generateInput(ctx context.Context, mode string, residual *string) (GenerateInput, error) {
 	var in GenerateInput
 	if mode == "bundled" {
 		in.WebhookURL = "http://picus:8080" + alertmanager.PicusWebhookPath
@@ -115,11 +124,15 @@ func (s *Service) generateInput(ctx context.Context, mode string) (GenerateInput
 	if intervals := alertpolicy.ActiveIntervals(); intervals != nil {
 		in.Intervals = intervals.Entries
 	}
-	residual, _, err := s.store.Latest(ctx)
+	if residual != nil {
+		in.Residual = *residual
+		return in, nil
+	}
+	value, _, err := s.store.Latest(ctx)
 	if err != nil {
 		return in, errors.New("无法读取已保存的 Alertmanager 透传配置")
 	}
-	in.Residual = residual
+	in.Residual = value
 	return in, nil
 }
 
@@ -139,11 +152,42 @@ func (s *Service) runningConfig(ctx context.Context) (string, error) {
 func (s *Service) Publish(ctx context.Context) error {
 	s.publishMu.Lock()
 	defer s.publishMu.Unlock()
-	return s.publish(ctx)
+	return s.publish(ctx, nil)
 }
 
-// publish runs under publishMu, allowing an import to resume and publish in one step.
-func (s *Service) publish(ctx context.Context) (err error) {
+// Hold defers publication while the catalogs are loaded and interrupted operations are recovered.
+func (s *Service) Hold() (resume func()) {
+	s.publishMu.Lock()
+	s.paused++
+	s.publishMu.Unlock()
+	return sync.OnceFunc(func() {
+		s.publishMu.Lock()
+		defer s.publishMu.Unlock()
+		s.paused--
+		if err := s.publish(context.Background(), nil); err != nil {
+			s.log.Warn("恢复 Alertmanager 配置下发失败", "error", err)
+		}
+	})
+}
+
+func (s *Service) configPath() string {
+	return filepath.Join(s.cfg.AlertmanagerConfigDir, "alertmanager.yml")
+}
+
+func (s *Service) managed(ctx context.Context, previous []byte) (bool, error) {
+	if previous == nil || strings.HasPrefix(string(previous), generatedHeader) {
+		return true, nil
+	}
+	if stock, _, _ := Equivalent(string(previous), stockConfig); stock {
+		return true, nil
+	}
+	var imported bool
+	err := s.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM alertmanager_residual WHERE status='applied')").Scan(&imported)
+	return imported, err
+}
+
+// publish runs under publishMu. A confirmed import or rollback can pass its residual before committing.
+func (s *Service) publish(ctx context.Context, residual *string) (err error) {
 	if s.paused > 0 || s.mode() != "bundled" {
 		return nil
 	}
@@ -156,33 +200,34 @@ func (s *Service) publish(ctx context.Context) (err error) {
 		s.lastPublish.Store(&result)
 	}()
 
-	in, err := s.generateInput(ctx, "bundled")
-	if err != nil {
-		return problem(http.StatusUnprocessableEntity, "am_config_invalid", err.Error())
-	}
-	generated, err := Generate(in)
-	if err != nil {
-		return problem(http.StatusUnprocessableEntity, "am_config_invalid", err.Error())
-	}
-	content := generatedHeader + generated
-	path := filepath.Join(s.cfg.AlertmanagerConfigDir, "alertmanager.yml")
+	path := s.configPath()
 	previous, err := os.ReadFile(path)
 	existed := err == nil
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return problem(http.StatusBadGateway, "am_write_failed", "无法读取上一份 Alertmanager 配置文件")
 	}
-	if existed && string(previous) == content {
-		return nil
-	}
-	if existed && !strings.HasPrefix(string(previous), generatedHeader) {
-		// A file Picus did not write: the stock one is taken over; one edited by hand only once it is imported.
-		_, imported, err := s.store.Latest(ctx)
+	if residual == nil {
+		managed, err := s.managed(ctx, previous)
 		if err != nil {
 			return problem(http.StatusInternalServerError, "am_write_failed", "无法读取已保存的 Alertmanager 透传配置")
 		}
-		if stock, _, _ := Equivalent(string(previous), stockConfig); !stock && imported == 0 {
+		if !managed {
 			return problem(http.StatusConflict, "am_unmanaged", "自带 Alertmanager 的 alertmanager.yml 有自定义内容：请先在「通知策略」里导入原文件，之后才由 Picus 接管")
 		}
+	}
+	in, err := s.generateInput(ctx, "bundled", residual)
+	if err != nil {
+		s.log.Warn("读取生成 Alertmanager 配置所需的数据失败", "error", err)
+		return problem(http.StatusUnprocessableEntity, "am_config_invalid", "生成 Alertmanager 配置失败")
+	}
+	generated, err := Generate(in)
+	if err != nil {
+		s.log.Warn("生成 Alertmanager 配置失败", "error", err)
+		return problem(http.StatusUnprocessableEntity, "am_config_invalid", "生成 Alertmanager 配置失败")
+	}
+	content := generatedHeader + generated
+	if existed && string(previous) == content {
+		return nil
 	}
 	if err := writeAtomic(path, []byte(content)); err != nil {
 		return problem(http.StatusBadGateway, "am_write_failed", "无法写入 Alertmanager 配置文件")
@@ -210,12 +255,13 @@ func (s *Service) publish(ctx context.Context) (err error) {
 	} else if err := os.Remove(path); !errors.Is(err, os.ErrNotExist) {
 		restoreErr = err
 	}
-	if restoreErr == nil {
-		restoreErr = s.reload(context.WithoutCancel(ctx))
-	}
 	if restoreErr != nil {
-		s.log.Error("Alertmanager 配置下发后回退失败")
+		s.log.Error("Alertmanager 配置下发后恢复文件失败", "error", restoreErr)
 		return problem(http.StatusInternalServerError, "am_restore_failed", "恢复上一份 Alertmanager 配置失败，运行中的配置可能与已保存的配置不一致")
+	}
+	if reloadErr := s.reload(context.WithoutCancel(ctx)); reloadErr != nil {
+		s.log.Warn("恢复上一份 Alertmanager 配置文件后重载失败", "error", reloadErr)
+		return problem(http.StatusInternalServerError, "am_restore_reload_failed", "已恢复上一份配置文件，但 Alertmanager 重载失败，它运行的可能仍是刚下发的配置，请检查 Alertmanager")
 	}
 	return err
 }

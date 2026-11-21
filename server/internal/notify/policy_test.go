@@ -83,6 +83,32 @@ func deliveriesOf(t *testing.T, cycle int64) map[int64][]Delivery {
 	return out
 }
 
+func settlePolicyCycle(t *testing.T, opened incidents.Change, quiet bool) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := testPool.Exec(ctx, `UPDATE incident_alert_cycles SET status = 'resolved', resolved_at = now(), quiet = $2
+		WHERE id = $1`, opened.Cycle.ID, quiet); err != nil {
+		t.Fatal(err)
+	}
+	settled, err := incidents.CardIncident(ctx, testPool, opened.Incident.ID, opened.Cycle.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitChange(t, incidents.Change{Kind: incidents.ChangeCycleSettled, Incident: settled, Cycle: settled.Activity, Quiet: quiet})
+}
+
+const (
+	muteAllDay = `times: [{start_time: "00:00", end_time: "24:00"}]`
+	muteInPast = `years: ["1999"]`
+)
+
+func windowPolicies(channel, window string) map[string]string {
+	return map[string]string{
+		"time-intervals/night.yaml":          "name: night\ntimes:\n  - " + window + "\n",
+		"notification-policies/default.yaml": fmt.Sprintf("name: default\nchannels: [%q]\nmute_time_intervals: [night]\n", channel),
+	}
+}
+
 // The policies pick the channels; a time window holds a notification back until it opens; a
 // recovery goes only where the alert went; a channel is reminded once per repeat interval.
 func TestPoliciesChooseChannelsTimeWindowsAndRepeats(t *testing.T) {
@@ -99,7 +125,7 @@ func TestPoliciesChooseChannelsTimeWindowsAndRepeats(t *testing.T) {
 			"notification-policies/warning.yaml":  fmt.Sprintf("name: warning\nparent: default\nmatchers: [{label: severity, op: \"=\", value: warning}]\nchannels: [%q]\nmute_time_intervals: [night]\n", ops.Name),
 		}
 	}
-	usePolicies(t, policies(`times: [{start_time: "00:00", end_time: "24:00"}]`))
+	usePolicies(t, policies(muteAllDay))
 
 	critical := labelledIncident(t, `{"severity": "critical"}`)
 	warning := labelledIncident(t, `{"severity": "warning"}`)
@@ -115,7 +141,7 @@ func TestPoliciesChooseChannelsTimeWindowsAndRepeats(t *testing.T) {
 	}
 
 	// The window closes: the held notification goes out, once.
-	usePolicies(t, policies(`years: ["1999"]`))
+	usePolicies(t, policies(muteInPast))
 	tick(t)
 	tick(t)
 	waitFor(t, 15*time.Second, "the held warning to be sent", func() bool {
@@ -136,17 +162,169 @@ func TestPoliciesChooseChannelsTimeWindowsAndRepeats(t *testing.T) {
 	}
 
 	// The recovery goes to the channel that was told, not to the one that never was.
-	if _, err := testPool.Exec(context.Background(), `UPDATE incident_alert_cycles SET status = 'resolved', resolved_at = now() WHERE id = $1`, critical.Cycle.ID); err != nil {
-		t.Fatal(err)
-	}
-	settled, err := incidents.CardIncident(context.Background(), testPool, critical.Incident.ID, critical.Cycle.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	commitChange(t, incidents.Change{Kind: incidents.ChangeCycleSettled, Incident: settled, Cycle: settled.Activity})
+	settlePolicyCycle(t, critical, false)
 	after := deliveriesOf(t, critical.Cycle.ID)
 	if len(after[oncall.ID]) != 3 || after[oncall.ID][0].Event != "resolved" || len(after[ops.ID]) != 0 {
 		t.Fatalf("recovery: %+v", after)
+	}
+}
+
+func TestRecoverySurvivesPolicyChange(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		mutedRecovery bool
+	}{
+		{name: "removed before recovery"},
+		{name: "removed while recovery is muted", mutedRecovery: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setup(t)
+			hook := newReceiver(t, always(200, okDingTalk))
+			original := newChannel(t, "wecom", hook.URL+"/send?key=original", "")
+			replacement := newChannel(t, "wecom", hook.URL+"/send?key=replacement", "")
+			usePolicies(t, windowPolicies(original.Name, muteInPast))
+			firing := labelledIncident(t, `{"severity":"warning"}`)
+			commitChange(t, firing)
+			waitFor(t, 15*time.Second, "the original channel to receive the alert", func() bool {
+				got := deliveriesOf(t, firing.Cycle.ID)[original.ID]
+				return len(got) == 1 && got[0].Status == "sent"
+			})
+			if tc.mutedRecovery {
+				usePolicies(t, windowPolicies(original.Name, muteAllDay))
+				settlePolicyCycle(t, firing, false)
+				got := deliveriesOf(t, firing.Cycle.ID)[original.ID]
+				if len(got) != 2 || got[0].Event != "resolved" || got[0].Status != "muted" {
+					t.Fatalf("recovery inside its mute window: %+v", got)
+				}
+			}
+			usePolicies(t, windowPolicies(replacement.Name, muteAllDay))
+			if tc.mutedRecovery {
+				tick(t)
+			} else {
+				settlePolicyCycle(t, firing, false)
+			}
+			waitFor(t, 15*time.Second, "recovery to reach the original channel", func() bool {
+				got := deliveriesOf(t, firing.Cycle.ID)[original.ID]
+				return len(got) == 2 && got[0].Event == "resolved" && got[0].Status == "sent"
+			})
+			got := deliveriesOf(t, firing.Cycle.ID)
+			if len(got) != 1 || len(hook.received()) != 2 {
+				t.Fatalf("recovery must only reach the original channel: %+v", got)
+			}
+			var policy string
+			if err := testPool.QueryRow(context.Background(), `SELECT policy FROM notify_deliveries WHERE id = $1`, got[original.ID][0].ID).Scan(&policy); err != nil {
+				t.Fatal(err)
+			}
+			if policy != "default" {
+				t.Fatalf("recovery policy = %q, want the original policy default", policy)
+			}
+		})
+	}
+}
+
+func TestMutedCycleSettlesWithoutStaleFiringDelivery(t *testing.T) {
+	for _, quiet := range []bool{false, true} {
+		t.Run(fmt.Sprintf("quiet=%t", quiet), func(t *testing.T) {
+			setup(t)
+			hook := newReceiver(t, always(200, okDingTalk))
+			channel := newChannel(t, "wecom", hook.URL+"/send?key=k", "")
+			usePolicies(t, windowPolicies(channel.Name, muteAllDay))
+			firing := labelledIncident(t, `{"severity":"warning"}`)
+			commitChange(t, firing)
+			got := deliveriesOf(t, firing.Cycle.ID)[channel.ID]
+			if len(got) != 1 || got[0].Status != "muted" {
+				t.Fatalf("firing inside its mute window: %+v", got)
+			}
+			if quiet {
+				if _, err := testPool.Exec(context.Background(), `UPDATE incident_alert_cycles
+					SET status = 'resolving', quiet = true, resolve_after = now() + interval '1 minute' WHERE id = $1`, firing.Cycle.ID); err != nil {
+					t.Fatal(err)
+				}
+				usePolicies(t, windowPolicies(channel.Name, muteInPast))
+				tick(t)
+				if d := deliveryByID(t, got[0].ID); d.Status != "muted" {
+					t.Fatalf("quiet cycle outside the mute window: %+v", d)
+				}
+			}
+			settlePolicyCycle(t, firing, quiet)
+			if quiet {
+				// A quiet recovery bypasses the incident hook; the tick closes its stale delivery.
+				tick(t)
+			}
+			got = deliveriesOf(t, firing.Cycle.ID)[channel.ID]
+			if len(got) != 1 || got[0].Event != "created" || got[0].Status != "failed" || got[0].ErrorParams["reason"] != "muted_resolved" {
+				t.Fatalf("cycle settled with no prior notification: %+v", got)
+			}
+			if calls := hook.received(); len(calls) != 0 {
+				t.Fatalf("unexpected receiver calls: %+v", calls)
+			}
+		})
+	}
+}
+
+func TestMutedRecoverySendsWhenWindowEnds(t *testing.T) {
+	setup(t)
+	hook := newReceiver(t, always(200, okDingTalk))
+	channel := newChannel(t, "wecom", hook.URL+"/send?key=k", "")
+	usePolicies(t, windowPolicies(channel.Name, muteInPast))
+	firing := labelledIncident(t, `{"severity":"warning"}`)
+	commitChange(t, firing)
+	waitFor(t, 15*time.Second, "the firing alert to be sent", func() bool {
+		got := deliveriesOf(t, firing.Cycle.ID)[channel.ID]
+		return len(got) == 1 && got[0].Status == "sent"
+	})
+
+	usePolicies(t, windowPolicies(channel.Name, muteAllDay))
+	settlePolicyCycle(t, firing, false)
+	tick(t)
+	got := deliveriesOf(t, firing.Cycle.ID)[channel.ID]
+	if len(got) != 2 || got[0].Event != "resolved" || got[0].Status != "muted" {
+		t.Fatalf("recovery before the mute window ends: %+v", got)
+	}
+
+	usePolicies(t, windowPolicies(channel.Name, muteInPast))
+	tick(t)
+	tick(t)
+	waitFor(t, 15*time.Second, "recovery to be sent after the mute window ends", func() bool {
+		got := deliveriesOf(t, firing.Cycle.ID)[channel.ID]
+		return len(got) == 2 && got[0].Event == "resolved" && got[0].Status == "sent"
+	})
+}
+
+func TestFailedReminderCountsTowardRepeatInterval(t *testing.T) {
+	setup(t)
+	hook := newReceiver(t, always(200, okDingTalk))
+	channel := newChannel(t, "wecom", hook.URL+"/send?key=k", "")
+	usePolicies(t, map[string]string{
+		"notification-policies/default.yaml": fmt.Sprintf("name: default\nchannels: [%q]\nrepeat_interval: 1m\n", channel.Name),
+	})
+	firing := labelledIncident(t, `{"severity":"warning"}`)
+	commitChange(t, firing)
+	waitFor(t, 15*time.Second, "the initial alert to be sent", func() bool {
+		got := deliveriesOf(t, firing.Cycle.ID)[channel.ID]
+		return len(got) == 1 && got[0].Status == "sent"
+	})
+	ctx := context.Background()
+	if _, err := testPool.Exec(ctx, `WITH initial AS (
+		UPDATE notify_deliveries SET sent_at = now() - interval '2 minutes', created_at = now() - interval '2 minutes'
+		WHERE cycle_id = $1 RETURNING channel_id, incident_id, title, message, cycle_id, policy
+	)
+	INSERT INTO notify_deliveries (channel_id, event, incident_id, title, message, cycle_id, policy, status)
+	SELECT channel_id, 'updated', incident_id, title, message, cycle_id, policy, 'failed' FROM initial`, firing.Cycle.ID); err != nil {
+		t.Fatal(err)
+	}
+	tick(t)
+	tick(t)
+	got := deliveriesOf(t, firing.Cycle.ID)[channel.ID]
+	if len(got) != 2 || got[0].Event != "updated" || got[0].Status != "failed" {
+		t.Fatalf("failed reminder was followed by an early retry delivery: %+v", got)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE notify_deliveries SET created_at = now() - interval '2 minutes' WHERE id = $1`, got[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	tick(t)
+	if got := deliveriesOf(t, firing.Cycle.ID)[channel.ID]; len(got) != 3 || got[0].Event != "updated" {
+		t.Fatalf("reminder after the failed delivery's repeat interval: %+v", got)
 	}
 }
 
