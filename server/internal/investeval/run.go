@@ -255,21 +255,11 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 		}
 	}
 	engine.Forget(res.RunID)
-	// The platform keeps a draft refused only on what it says of the other alerts, when the model
-	// submits it again unchanged and the run stops on it: the last submission stands for that draft.
-	if res.Final == nil && res.StopReason == agent.StopFinalRejected {
-		for i, step := range slices.Backward(steps) {
-			if step.Kind == agent.StepTool && step.Name == investigate.SubmitName {
-				res.Final, steps = step.Arguments, steps[:i]
-				break
-			}
-		}
-	}
+	report, res, steps := env.concurrent.Settle(res, steps)
 	if o.onSteps != nil {
 		o.onSteps(res, steps)
 	}
 
-	report := investigate.Settle(res, steps)
 	r.Report = &report
 	r.Usage = metrics(res, steps, len(req.Prefetch))
 	if env.unrecorded != nil {

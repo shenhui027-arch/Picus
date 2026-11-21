@@ -2,12 +2,11 @@
 //
 // A report is only ever a candidate: the model has to submit its conclusion through submit_report,
 // every piece of evidence it cites must be a real successful tool call of the run, and a person
-// confirms or rejects it. A run that ends any other way (no submission, a limit, a failure) leaves
-// a report that shows no root cause, only the evidence the system itself saw.
+// confirms or rejects it. At the budget or rejection limit, a readable draft can become a report
+// when the only gap is the evidence for ruling out the first candidate.
 package investigate
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,7 +14,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -168,7 +166,11 @@ func (m *Module) SetTokenBudget(n int) { m.limits.MaxInputTokens = n }
 
 // minBudgetShare is the share of the budget a run gets at least, however much the earlier attempts of
 // its report spent: a retry still has room to conclude.
-const minBudgetShare = 5
+// Follow-up reports took about 120k–130k input tokens (five turns). With a 500k budget, one fifth
+// reached the 80% closing threshold around turn three, leaving little room for a failed call or
+// rejection. One third leaves about two more turns and raises the worst-case group cost from
+// 1.4 to about 1.67 times the budget.
+const minBudgetShare = 3
 
 // remainingBudget is the budget of the next run of report reportID: the investigation budget less
 // what its earlier attempts spent (Report.InputTokens), at least 1/minBudgetShare of it.
@@ -734,19 +736,20 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	}
 	m.mu.Unlock()
 	var recorded bool
-	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Alerts: detail.Alerts, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: joinNonEmpty(proposing, notes),
-		Language: language, Started: started, RuleWait: m.ruleWait(ctx, detail.Incident.Rule), Location: m.loc, Limits: m.limits, SiteNotes: m.notesSection(ctx), Concurrent: run, Followup: base})
-	if m.limits.MaxInputTokens > 0 {
-		req.Limits.MaxInputTokens = m.remainingBudget(ctx, reportID)
+	limits := m.limits
+	if limits.MaxInputTokens > 0 {
+		limits.MaxInputTokens = m.remainingBudget(ctx, reportID)
 		if base != nil {
 			spent, err := m.roundSpent(ctx, reportID)
 			if err != nil {
 				m.log.Warn("read investigation round token usage", "report", reportID, "error", err)
 			} else {
-				req.Limits.MaxInputTokens = max(req.Limits.MaxInputTokens-spent, m.limits.MaxInputTokens/minBudgetShare)
+				limits.MaxInputTokens = max(limits.MaxInputTokens-spent, m.limits.MaxInputTokens/minBudgetShare)
 			}
 		}
 	}
+	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Alerts: detail.Alerts, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: joinNonEmpty(proposing, notes),
+		Language: language, Started: started, RuleWait: m.ruleWait(ctx, detail.Incident.Rule), Location: m.loc, Limits: limits, SiteNotes: m.notesSection(ctx), Concurrent: run, Followup: base})
 	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, session.steering
 	req.OnEvent = func(e agent.Event) {
 		m.follow(reportID, e, false)
@@ -777,31 +780,10 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		m.log.Error("read investigation steps", "run", res.RunID, "error", err)
 		fail("evidence_unreadable", "调查已结束，但读取步骤记录失败，无法核对依据，请重新分析")
 	} else {
-		suggestOnly := false
-		if res.Final == nil && res.StopReason == agent.StopFinalRejected {
-			if fallback := run.fallbackSubmission(); len(fallback) > 0 {
-				for i, step := range slices.Backward(steps) {
-					if step.Kind != agent.StepTool || step.Name != submitName {
-						continue
-					}
-					var saved, rejected map[string]any
-					savedArgs := json.NewDecoder(bytes.NewReader(fallback))
-					rejectedArgs := json.NewDecoder(bytes.NewReader(step.Arguments))
-					savedArgs.UseNumber()
-					rejectedArgs.UseNumber()
-					if step.Status == agent.StepError && savedArgs.Decode(&saved) == nil &&
-						rejectedArgs.Decode(&rejected) == nil && reflect.DeepEqual(saved, rejected) {
-						res.Final, suggestOnly = fallback, true
-						steps = steps[:i] // The steps the submission was checked against.
-					}
-					break
-				}
-			}
-		}
-		f.outcome = settle(res, steps)
+		var suggestOnly bool
+		f.outcome, res, steps, suggestOnly = settleRun(res, steps, run)
 		finalForSeen := res.Final
 		if suggestOnly {
-			f.systemGaps = append(f.systemGaps, Gap{Code: "related_incomplete"})
 			finalForSeen = nil
 		}
 		seen := seenMembers(detail, steps, run, finalForSeen)

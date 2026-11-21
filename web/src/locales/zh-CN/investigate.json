@@ -238,6 +238,7 @@
     "outside_unaccounted": "{{count}} 条组外同期告警未完成评估",
     "version_trace": "版本追溯：已追溯 {{looked}} 个版本区间，未继续（自动调查里没有人确认）；可在控制台对话里接着追溯",
     "draft_rejected": "报告草稿未通过校验：{{detail}}",
+    "check_waived": "提交时有校验项没能满足，已按现有证据出报告：{{detail}}",
     "late_clues": "调查结束后才收到、没来得及用上的补充线索：{{clues}}",
     "clueSeparator": "；"
   },
@@ -258,6 +259,7 @@
     "evidence_id_unseen": "第 {{index}} 条依据里的编号 {{id}} 不在引用 {{ref}} 的结果里",
     "no_fault_unobserved": "判为没有故障，但没有引用本次实际取到数据的指标、日志或调用链结果（没有读全的日志概览、作用域有歧义的结果不算）",
     "root_cause_references_only": "根因的依据只有知识库或代码，没有本次的观测结果",
+    "root_cause_not_found_only": "根因的依据只有「平台里查不到对象」的结果，没有实际观测到故障的工具结果",
     "baseline_unobserved": "基线历史不足，根因缺少候选之外的观测依据",
     "scope_unobserved": "同名服务落在多个作用域，根因缺少按目标作用域取得的观测依据",
     "no_tool_calls": "还没有成功的工具调用",

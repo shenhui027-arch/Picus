@@ -241,17 +241,22 @@ var relatedSchema = map[string]any{
 	},
 }
 
-// withRelated adds the related field and its check to submit_report.
-func withRelated(final *agent.FinalTool, language string, run *concurrentRun) *agent.FinalTool {
+func withRelatedSchema(raw json.RawMessage) json.RawMessage {
 	var schema map[string]any
-	if err := json.Unmarshal(final.Schema, &schema); err == nil {
+	if err := json.Unmarshal(raw, &schema); err == nil {
 		if props, ok := schema["properties"].(map[string]any); ok {
 			props["related"] = relatedSchema
-			if raw, err := json.Marshal(schema); err == nil {
-				final.Schema = raw
+			if augmented, err := json.Marshal(schema); err == nil {
+				return augmented
 			}
 		}
 	}
+	return raw
+}
+
+// withRelated adds the related field and its check to submit_report.
+func withRelated(final *agent.FinalTool, language string, run *concurrentRun) *agent.FinalTool {
+	final.Schema = withRelatedSchema(final.Schema)
 	bodyLanguage := map[string]string{"zh-TW": "繁體中文", "en": "English"}[language]
 	if bodyLanguage == "" {
 		bodyLanguage = "简体中文"

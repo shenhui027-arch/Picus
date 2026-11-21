@@ -318,6 +318,17 @@ func (g *graph) agentImpact(start int64, limit int) map[string]any {
 	return out
 }
 
+// NodeNotFoundError reports that no topology node matched the requested name or ID.
+type NodeNotFoundError struct{ Name string }
+
+func (e *NodeNotFoundError) Error() string {
+	return fmt.Sprintf("没有找到名为或 ID 为「%s」的节点；不带 node 调用可以先看概览里有哪些节点", e.Name)
+}
+
+func (e *NodeNotFoundError) Unwrap() error {
+	return &agent.UserError{Message: e.Error()}
+}
+
 // agentGraph checks the role and finds the requested node. Impact walks show containers as nodes.
 func (m *Module) agentGraph(ctx context.Context, user auth.User, node string, showContainers bool) (*graph, []*reason, int64, error) {
 	if !user.Can("viewer") {
@@ -345,7 +356,7 @@ func (m *Module) agentGraph(ctx context.Context, user auth.User, node string, sh
 	}
 	switch len(found) {
 	case 0:
-		return nil, nil, 0, &agent.UserError{Message: fmt.Sprintf("没有找到名为或 ID 为「%s」的节点；不带 node 调用可以先看概览里有哪些节点", node)}
+		return nil, nil, 0, &NodeNotFoundError{Name: node}
 	case 1:
 		return g, warnings, found[0].row.ID, nil
 	}

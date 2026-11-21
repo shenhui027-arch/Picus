@@ -238,6 +238,7 @@
     "outside_unaccounted": "{{count}} 條組外同期告警未完成評估",
     "version_trace": "版本追溯：已追溯 {{looked}} 個版本區間，未繼續（自動調查裡沒有人確認）；可在控制台對話裡接著追溯",
     "draft_rejected": "報告草稿未通過校驗：{{detail}}",
+    "check_waived": "提交時有校驗項沒能滿足，已按現有證據出報告：{{detail}}",
     "late_clues": "調查結束後才收到、沒來得及用上的補充線索：{{clues}}",
     "clueSeparator": "；"
   },
@@ -258,6 +259,7 @@
     "evidence_id_unseen": "第 {{index}} 條依據裡的編號 {{id}} 不在引用 {{ref}} 的結果裡",
     "no_fault_unobserved": "判為沒有故障，但沒有引用本次實際取到資料的指標、日誌或呼叫鏈結果（沒有讀全的日誌概覽、作用域有歧義的結果不算）",
     "root_cause_references_only": "根因的依據只有知識庫或程式碼，沒有本次的觀測結果",
+    "root_cause_not_found_only": "根因的依據只有「平台裡查不到物件」的結果，沒有實際觀測到故障的工具結果",
     "baseline_unobserved": "基線歷史不足，根因缺少候選之外的觀測依據",
     "scope_unobserved": "同名服務落在多個作用域，根因缺少按目標作用域取得的觀測依據",
     "no_tool_calls": "還沒有成功的工具呼叫",

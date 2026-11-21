@@ -52,7 +52,7 @@ function useReason() {
 function systemGapText(gap: Coded, t: TFunction<'investigate'>): string {
   const params = gap.params ?? {};
   const clues = Array.isArray(params.clues) ? params.clues.join(t('systemGaps.clueSeparator')) : undefined;
-  const detail = gap.code === 'draft_rejected' ? draftRejectedDetail(params, t) : params.detail;
+  const detail = gap.code === 'draft_rejected' || gap.code === 'check_waived' ? draftRejectedDetail(params, t) : params.detail;
   return t(`systemGaps.${gap.code}`, { ...params, clues, detail, defaultValue: gap.code });
 }
 
