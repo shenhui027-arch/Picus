@@ -1,0 +1,40 @@
+package agenttools
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+
+	"picus/internal/auth"
+	"picus/internal/telemetry"
+)
+
+func (t *toolset) logEnvironment(ctx context.Context, user auth.User, w window, env string) (label string, note string) {
+	_, labels := telemetry.ServiceScopeLabels()
+	q := url.Values{}
+	w.values(q)
+	var lookupErr error
+	for _, name := range labels {
+		q.Set("label", name)
+		var resp struct {
+			Items []struct {
+				Values []string `json:"values"`
+			} `json:"items"`
+		}
+		if err := t.get(ctx, user, "/api/v1/telemetry/logs/labels", q, &resp); err != nil {
+			lookupErr = err
+			continue
+		}
+		for _, item := range resp.Items {
+			if slices.Contains(item.Values, env) {
+				return name, ""
+			}
+		}
+	}
+	if lookupErr != nil {
+		return "", fmt.Sprintf("Loki 没能确认环境 %s 的 %s 标签，日志没有按环境过滤（%s）", env, strings.Join(labels, "、"), lookupErr)
+	}
+	return "", fmt.Sprintf("Loki 没有带环境 %s 的 %s 标签，日志没有按环境过滤", env, strings.Join(labels, "、"))
+}

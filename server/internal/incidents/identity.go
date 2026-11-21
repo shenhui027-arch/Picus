@@ -75,10 +75,6 @@ type Scope struct {
 	Cluster, Namespace, ServiceNamespace, Environment string
 }
 
-func scopeOf(labels map[string]string) Scope {
-	return ScopeOf(labels)
-}
-
 // ScopeOf reads the scope labels carried by an alert.
 func ScopeOf(labels map[string]string) Scope {
 	return Scope{

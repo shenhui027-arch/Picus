@@ -47,13 +47,20 @@ func TestRCAAnomaliesScopeConflict(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		scopes       []RCAScope
+		environment  string
 		baselineOnly bool
 		rejectScopes bool
 		want         []RCAScopeConflict
+		resolved     []RCAScopeConflict
 	}{
 		{name: "two environments", scopes: []RCAScope{prod, staging}, want: []RCAScopeConflict{{Service: "payments", Scopes: []RCAScope{prod, staging}}}},
+		{name: "two environments resolved", scopes: []RCAScope{prod, staging}, environment: "prod",
+			resolved: []RCAScopeConflict{{Service: "payments", Scopes: []RCAScope{prod, staging}}}},
 		{name: "staging in baseline only", scopes: []RCAScope{prod, staging}, baselineOnly: true, want: []RCAScopeConflict{{Service: "payments", Scopes: []RCAScope{prod, staging}}}},
 		{name: "one environment", scopes: []RCAScope{prod}},
+		{name: "one environment requested", scopes: []RCAScope{prod}, environment: "prod"},
+		{name: "namespace conflict remains", scopes: []RCAScope{prod, {Namespace: "store", Environment: "prod"}, staging}, environment: "prod",
+			want: []RCAScopeConflict{{Service: "payments", Scopes: []RCAScope{prod, {Namespace: "store", Environment: "prod"}}}}},
 		{name: "no scope labels", scopes: []RCAScope{{}}},
 		{name: "partial scope", scopes: []RCAScope{{Namespace: "shop"}, prod}},
 		{name: "scope query failed", scopes: []RCAScope{prod, staging}, rejectScopes: true},
@@ -109,8 +116,11 @@ func TestRCAAnomaliesScopeConflict(t *testing.T) {
 				evaluator.ServeHTTP(w, r)
 			}))
 			defer prom.Close()
-			rec := call(newModule(prom.URL, closedServerURL(), closedServerURL()).rcaAnomalies,
-				fmt.Sprintf("/api/v1/telemetry/rca/anomalies?service=payments&start=%d&end=%d", start.Unix(), end.Unix()))
+			path := fmt.Sprintf("/api/v1/telemetry/rca/anomalies?service=payments&start=%d&end=%d", start.Unix(), end.Unix())
+			if tc.environment != "" {
+				path += "&environment=" + tc.environment
+			}
+			rec := call(newModule(prom.URL, closedServerURL(), closedServerURL()).rcaAnomalies, path)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 			}
@@ -118,8 +128,12 @@ func TestRCAAnomaliesScopeConflict(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 				t.Fatal(err)
 			}
-			if _, present := decode(t, rec)["ambiguous"]; present != (tc.want != nil) || !reflect.DeepEqual(got.Ambiguous, tc.want) {
+			body := decode(t, rec)
+			if _, present := body["ambiguous"]; present != (tc.want != nil) || !reflect.DeepEqual(got.Ambiguous, tc.want) {
 				t.Errorf("ambiguous = %+v (present %v), want %+v", got.Ambiguous, present, tc.want)
+			}
+			if _, present := body["resolved"]; present != (tc.resolved != nil) || !reflect.DeepEqual(got.Resolved, tc.resolved) {
+				t.Errorf("resolved = %+v (present %v), want %+v", got.Resolved, present, tc.resolved)
 			}
 			if !slices.ContainsFunc(got.Services, func(obj RCAObject) bool { return obj.Name == "payments" }) {
 				t.Errorf("payments missing from services: %+v", got.Services)
@@ -185,15 +199,24 @@ func TestRCATracesScopeConflict(t *testing.T) {
 		{fmt.Sprintf("%032x", 1), "prod", "STATUS_CODE_ERROR", prod},
 		{fmt.Sprintf("%032x", 2), "staging", "STATUS_CODE_OK", staging},
 	}
-	tempo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	const preferred = "deployment.environment.name"
+	const legacy = "deployment.environment"
+	environmentCondition := func(attribute, value string) string { return "resource." + attribute + " = " + strconv.Quote(value) }
+	serveTraces := func(w http.ResponseWriter, r *http.Request, aliased bool) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/api/search":
 			q := r.URL.Query()
 			from, _ := strconv.ParseInt(q.Get("start"), 10, 64)
 			to, _ := strconv.ParseInt(q.Get("end"), 10, 64)
+			query := q.Get("q")
 			var refs []traceRef
 			for _, tr := range traces {
+				if strings.Contains(query, "resource.deployment.environment") &&
+					!strings.Contains(query, environmentCondition(preferred, tr.env)) &&
+					!strings.Contains(query, environmentCondition(legacy, tr.env)) {
+					continue
+				}
 				if sec := tr.at.Unix(); sec >= from && sec < to {
 					refs = append(refs, traceRef{tr.id, strconv.FormatInt(tr.at.UnixNano(), 10), 100})
 				}
@@ -204,7 +227,11 @@ func TestRCATracesScopeConflict(t *testing.T) {
 				if r.URL.Path != "/api/v2/traces/"+tr.id {
 					continue
 				}
-				batch := scopeTestBatch("service.name", "payments", "service.namespace", "shop", "deployment.environment.name", tr.env)
+				preferredEnv := tr.env
+				if aliased {
+					preferredEnv = "prod"
+				}
+				batch := scopeTestBatch("service.name", "payments", "service.namespace", "shop", preferred, preferredEnv, legacy, tr.env)
 				span := otlpSpan{TraceID: tr.id, SpanID: "0000000000000001", Kind: "SPAN_KIND_SERVER", Name: "POST /pay",
 					StartTimeUnixNano: flexStr(strconv.FormatInt(tr.at.UnixNano(), 10)),
 					EndTimeUnixNano:   flexStr(strconv.FormatInt(tr.at.Add(100*time.Millisecond).UnixNano(), 10))}
@@ -214,6 +241,15 @@ func TestRCATracesScopeConflict(t *testing.T) {
 				}{Spans: []otlpSpan{span}})
 				var raw otlpTrace
 				raw.Trace.ResourceSpans = []otlpResourceSpans{batch}
+				if aliased && tr.env == "staging" {
+					other := scopeTestBatch("service.name", "payments", "service.namespace", "store", preferred, preferredEnv, legacy, tr.env)
+					child := span
+					child.SpanID, child.ParentSpanID, child.Kind = "0000000000000002", span.SpanID, "SPAN_KIND_INTERNAL"
+					other.ScopeSpans = append(other.ScopeSpans, struct {
+						Spans []otlpSpan `json:"spans"`
+					}{Spans: []otlpSpan{child}})
+					raw.Trace.ResourceSpans = append(raw.Trace.ResourceSpans, other)
+				}
 				_ = json.NewEncoder(w).Encode(raw)
 				return
 			}
@@ -221,19 +257,108 @@ func TestRCATracesScopeConflict(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	defer tempo.Close()
-	rec := call(newModule(closedServerURL(), closedServerURL(), tempo.URL).rcaTraces,
-		fmt.Sprintf("/api/v1/telemetry/rca/traces?service=payments&start=%d&end=%d", start.Unix(), end.Unix()))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
-	var got RCATracesResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	want := []RCAScopeConflict{{Service: "payments", Scopes: []RCAScope{{Namespace: "shop", Environment: "prod"}, {Namespace: "shop", Environment: "staging"}}}}
-	if !reflect.DeepEqual(got.Ambiguous, want) || got.Failed != 1 || got.Normal != 1 || got.Sampling.Fetched != 2 {
-		t.Fatalf("want a conflict from one failed and one baseline trace: %s", rec.Body.String())
+	const tagPath = "/api/v2/search/tag/resource."
+	tagValues := canned{200, `{"tagValues":[{"type":"string","value":"prod"},{"type":"string","value":"staging"}]}`}
+	prodOnly := canned{200, `{"tagValues":[{"type":"string","value":"prod"}]}`}
+	for _, tc := range []struct {
+		name, attribute string
+		probes          []canned
+		aliased         bool
+	}{
+		{name: "no scope requested"},
+		{name: "preferred attribute", attribute: preferred, probes: []canned{tagValues}},
+		{name: "legacy attribute", attribute: legacy, probes: []canned{prodOnly, tagValues}},
+		{name: "namespace conflict remains with legacy environment", attribute: legacy, probes: []canned{prodOnly, tagValues}, aliased: true},
+		{name: "requested value absent", probes: []canned{prodOnly, prodOnly}},
+		{name: "empty tag values", probes: []canned{{200, `{"tagValues":[]}`}, {200, `{}`}}},
+		{name: "tag endpoints not found", probes: []canned{{404, "not found"}, {404, "not found"}}},
+		{name: "tag endpoint errors", probes: []canned{{503, "unavailable"}, {200, `broken JSON`}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := &fakeStore{}
+			upstream.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				upstream.mu.Lock()
+				upstream.requests = append(upstream.requests, recordedRequest{r.URL.Path, r.URL.Query()})
+				upstream.mu.Unlock()
+				for i, attr := range []string{preferred, legacy} {
+					if r.URL.Path == tagPath+attr+"/values" && i < len(tc.probes) {
+						w.WriteHeader(tc.probes[i].status)
+						_, _ = w.Write([]byte(tc.probes[i].body))
+						return
+					}
+				}
+				serveTraces(w, r, tc.aliased)
+			}))
+			defer upstream.Close()
+			path := fmt.Sprintf("/api/v1/telemetry/rca/traces?service=payments&start=%d&end=%d", start.Unix(), end.Unix())
+			if len(tc.probes) > 0 {
+				path += "&environment=%20staging%20"
+			}
+			rec := call(newModule(closedServerURL(), closedServerURL(), upstream.URL).rcaTraces, path)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+			}
+			var got RCATracesResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			body := decode(t, rec)
+			_, scopedPresent := body["scoped"]
+			_, ambiguousPresent := body["ambiguous"]
+			if tc.attribute == "" {
+				want := []RCAScopeConflict{{Service: "payments", Scopes: []RCAScope{{Namespace: "shop", Environment: "prod"}, {Namespace: "shop", Environment: "staging"}}}}
+				if !reflect.DeepEqual(got.Ambiguous, want) || got.Failed != 1 || got.Normal != 1 || got.Sampling.Fetched != 2 || got.Scoped != nil || scopedPresent {
+					t.Fatalf("want unfiltered evidence and the scope conflict: %s", rec.Body.String())
+				}
+			} else {
+				if got.Scoped == nil || *got.Scoped != (RCAScope{Environment: "staging"}) || got.Failed != 0 || got.Normal != 1 || got.Sampling.Fetched != 1 {
+					t.Fatalf("want only the staging trace: %s", rec.Body.String())
+				}
+				var want []RCAScopeConflict
+				if tc.aliased {
+					want = []RCAScopeConflict{{Service: "payments", Scopes: []RCAScope{{Namespace: "shop", Environment: "staging"}, {Namespace: "store", Environment: "staging"}}}}
+				}
+				if !reflect.DeepEqual(got.Ambiguous, want) || ambiguousPresent != tc.aliased {
+					t.Errorf("ambiguous = %+v, want %+v", got.Ambiguous, want)
+				}
+			}
+			const note = "调用链：没能确认环境属性，未按环境过滤"
+			var probeNotes int
+			for _, entry := range got.Incomplete {
+				if entry == note {
+					probeNotes++
+				}
+			}
+			// Only a lookup that failed is a gap; a store that has no such value is not worth a note.
+			failed := strings.Contains(tc.name, "not found") || strings.Contains(tc.name, "errors")
+			if probeNotes > 1 || (probeNotes == 1) != (failed && tc.attribute == "") {
+				t.Errorf("unexpected probe notes: %v", got.Incomplete)
+			}
+			upstream.mu.Lock()
+			defer upstream.mu.Unlock()
+			var probePaths []string
+			for _, req := range upstream.requests {
+				switch {
+				case strings.HasPrefix(req.path, tagPath):
+					probePaths = append(probePaths, req.path)
+					if req.query.Get("start") != strconv.FormatInt(got.Baseline.Start.Unix(), 10) || req.query.Get("end") != strconv.FormatInt(end.Unix(), 10) {
+						t.Errorf("probe window = %v, baseline = %+v, fault end = %v", req.query, got.Baseline, end)
+					}
+				case req.path == "/api/search":
+					query := req.query.Get("q")
+					if tc.attribute == "" && strings.Contains(query, "resource.deployment.environment") ||
+						tc.attribute != "" && !strings.Contains(query, environmentCondition(tc.attribute, "staging")) {
+						t.Errorf("unexpected TraceQL = %s", query)
+					}
+				case tc.attribute != "" && req.path == "/api/v2/traces/"+traces[0].id:
+					t.Error("fetched the prod trace for a staging request")
+				}
+			}
+			wantPaths := []string{tagPath + preferred + "/values", tagPath + legacy + "/values"}[:len(tc.probes)]
+			if !slices.Equal(probePaths, wantPaths) {
+				t.Errorf("probe paths = %v, want %v", probePaths, wantPaths)
+			}
+		})
 	}
 }

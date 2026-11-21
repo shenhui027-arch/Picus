@@ -171,6 +171,7 @@ func opening(inc incidents.Incident, began time.Time, ruleWait time.Duration, to
 	start, end := openingWindow(inc, began, ruleWait, now)
 	window := map[string]any{"start": start.In(loc).Format(time.RFC3339), "end": end.In(loc).Format(time.RFC3339)}
 	var out []agent.Prefetch
+	scope := incidents.ScopeOf(inc.Labels)
 	if has(overviewTool) {
 		args := maps.Clone(window)
 		// No service on the alert, or a host alert, whose service is the scrape job (node_exporter's
@@ -178,6 +179,9 @@ func opening(inc incidents.Incident, began time.Time, ruleWait time.Duration, to
 		// in scope, and the overview says so.
 		if inc.Service != "" && inc.ObjectKind != incidents.ObjectHost {
 			args["service"] = inc.Service
+			if scope.Environment != "" {
+				args["environment"] = scope.Environment
+			}
 		} else {
 			args["selector"] = `{service_name=~".+"}`
 		}
@@ -189,7 +193,6 @@ func opening(inc incidents.Incident, began time.Time, ruleWait time.Duration, to
 		args["alert_at"] = began.In(loc).Format(time.RFC3339)
 		if inc.Service != "" {
 			args["service"] = inc.Service
-			scope := incidents.ScopeOf(inc.Labels)
 			if scope.ServiceNamespace != "" {
 				args["namespace"] = scope.ServiceNamespace
 			}

@@ -171,7 +171,7 @@ type relation struct {
 // samePeerScope is whether equal values of a peer label name one group: a replica set is named
 // within its scope, so every scope label must be the same, or absent from both.
 func samePeerScope(a, b map[string]string) bool {
-	return scopeOf(a) == scopeOf(b)
+	return ScopeOf(a) == ScopeOf(b)
 }
 
 // scopeConflict says whether both incidents name different values for any scope label.

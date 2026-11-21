@@ -57,7 +57,7 @@ func TestOpeningOverviewIsAnchoredToTheIncident(t *testing.T) {
 	}
 }
 
-func TestOpeningCandidatesUseServiceScope(t *testing.T) {
+func TestOpeningUsesServiceScope(t *testing.T) {
 	loc := time.FixedZone("CST", 8*3600)
 	began := time.Date(2026, 11, 13, 10, 0, 0, 0, loc)
 	tools := []agent.Tool{{Name: "log_overview"}, {Name: "get_rca_candidates"}}
@@ -67,14 +67,25 @@ func TestOpeningCandidatesUseServiceScope(t *testing.T) {
 	if len(plain) != 2 || plain[1].Name != "get_rca_candidates" || string(plain[1].Arguments) != original {
 		t.Fatalf("unscoped prefetch = %+v, want original arguments %s", plain, original)
 	}
+	const originalLogs = `{"end":"2026-11-13T10:03:00+08:00","service":"order-api","start":"2026-11-13T09:55:00+08:00"}`
+	if plain[0].Name != "log_overview" || string(plain[0].Arguments) != originalLogs {
+		t.Fatalf("unscoped logs = %+v, want original arguments %s", plain[0], originalLogs)
+	}
 	inc.Labels = map[string]string{"service_namespace": " shop ", "deployment_environment": "prod", "namespace": "k8s"}
 	scoped := opening(inc, began, 0, tools, began.Add(3*time.Minute), loc)
 	const want = `{"alert_at":"2026-11-13T10:00:00+08:00","end":"2026-11-13T10:03:00+08:00","environment":"prod","namespace":"shop","service":"order-api","start":"2026-11-13T09:55:00+08:00"}`
 	if len(scoped) != 2 || scoped[1].Name != "get_rca_candidates" || string(scoped[1].Arguments) != want {
 		t.Fatalf("scoped prefetch = %+v, want arguments %s", scoped, want)
 	}
-	if string(scoped[0].Arguments) != string(plain[0].Arguments) {
-		t.Errorf("log overview arguments changed: %s", scoped[0].Arguments)
+	const wantLogs = `{"end":"2026-11-13T10:03:00+08:00","environment":"prod","service":"order-api","start":"2026-11-13T09:55:00+08:00"}`
+	if scoped[0].Name != "log_overview" || string(scoped[0].Arguments) != wantLogs {
+		t.Errorf("scoped logs = %+v, want arguments %s", scoped[0], wantLogs)
+	}
+	inc.ObjectKind = incidents.ObjectHost
+	host := opening(inc, began, 0, tools, began.Add(3*time.Minute), loc)
+	const hostLogs = `{"end":"2026-11-13T10:03:00+08:00","selector":"{service_name=~\".+\"}","start":"2026-11-13T09:55:00+08:00"}`
+	if len(host) == 0 || host[0].Name != "log_overview" || string(host[0].Arguments) != hostLogs {
+		t.Errorf("host logs = %+v, want original selector arguments %s", host, hostLogs)
 	}
 }
 

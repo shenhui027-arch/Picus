@@ -548,6 +548,21 @@ func rcaAlertHistory(metrics telemetry.RCAAnomaliesResponse, alert string) (time
 	return -1, nil
 }
 
+// rcaServiceLabels names a service observed under a scoped request: every service carries the
+// environment the store was filtered by, the alert service also its namespace.
+func rcaServiceLabels(name, alert string, scoped *telemetry.RCAScope) map[string]string {
+	var scope incidents.Scope
+	if scoped != nil {
+		scope.Environment = scoped.Environment
+		if name == alert {
+			scope.ServiceNamespace = scoped.Namespace
+		}
+	}
+	labels := scope.ServiceLabels()
+	labels["service_name"] = name
+	return labels
+}
+
 // Recurrence on the alert's own metrics is context for investigation, not a root-cause verdict.
 func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 	a, fault, q, err := t.rcaRequest(raw)
@@ -619,16 +634,7 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 	alertRecurring := false
 	for _, obj := range resp.Services {
 		if obj.Kind == rca.KindService && hasData(obj) {
-			var scope incidents.Scope
-			if resp.Scoped != nil {
-				scope.Environment = resp.Scoped.Environment
-				if obj.Name == a.Service {
-					scope.ServiceNamespace = resp.Scoped.Namespace
-				}
-			}
-			labels := scope.ServiceLabels()
-			labels["service_name"] = obj.Name
-			targets = appendTarget(targets, labels)
+			targets = appendTarget(targets, rcaServiceLabels(obj.Name, a.Service, resp.Scoped))
 		}
 		status, metrics := t.rcaMetrics(obj.Metrics)
 		if obj.Name == a.Service && rcaHasRecurring(metrics) {
@@ -1068,10 +1074,10 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 	out.Locations, out.SideBranches = rcaErrorRows(resp.Errors), rcaErrorRows(resp.Sides)
 	var targets []agent.Target
 	for _, row := range out.Locations {
-		targets = appendTarget(targets, map[string]string{"service_name": row.Service})
+		targets = appendTarget(targets, rcaServiceLabels(row.Service, a.Service, resp.Scoped))
 	}
 	for _, row := range resp.Slows {
-		targets = appendTarget(targets, map[string]string{"service_name": row.Service})
+		targets = appendTarget(targets, rcaServiceLabels(row.Service, a.Service, resp.Scoped))
 		var normal any
 		if row.NormalKnown {
 			normal = number(float64(row.NormalMedian) / float64(time.Millisecond))
@@ -1432,9 +1438,16 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 			addService(service.Name)
 		}
 	}
+	var logLabel, logScopeNote, logEnv string
+	if a.Environment != "" {
+		logLabel, logScopeNote = t.logEnvironment(ctx, user, fault, a.Environment)
+		if logLabel != "" {
+			logEnv = a.Environment
+		}
+	}
 	if metricErr != nil {
 		if a.Service != "" {
-			fallback, blind := t.overviewScope(ctx, user, scopeArgs{Service: a.Service})
+			fallback, blind := t.overviewScope(ctx, user, scopeArgs{Service: a.Service}, logEnv)
 			for _, name := range fallback.Services {
 				addService(name)
 			}
@@ -1454,18 +1467,28 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 	} else {
 		scope.Selector = `{service_name=~".+"}`
 	}
-	baseline, _, blind, baselineErr := t.overviewBaseline(ctx, user, fault, scope, "", "")
-	for _, note := range blind {
-		in.Unchecked = append(in.Unchecked, "日志基线："+note)
-	}
 	var logs logRouteOverview
-	logErr := baselineErr
+	var logErr error
+	logNotePrefix := "日志不可用："
+	if logLabel != "" {
+		scope.setEnvironment(logLabel, logEnv)
+	} else if a.Environment != "" && len(metrics.Resolved) > 0 {
+		logErr = fmt.Errorf("%s；同名服务的日志会混在一起，未计入", logScopeNote)
+		logNotePrefix = "日志："
+	}
 	if logErr == nil {
-		logs, logErr = t.readLogOverview(ctx, user, fault, scope, baseline)
+		baseline, _, blind, baselineErr := t.overviewBaseline(ctx, user, fault, scope, "", "")
+		for _, note := range blind {
+			in.Unchecked = append(in.Unchecked, "日志基线："+note)
+		}
+		logErr = baselineErr
+		if logErr == nil {
+			logs, logErr = t.readLogOverview(ctx, user, fault, scope, baseline)
+		}
 	}
 	sampleRefs := make(map[string]string, len(logs.Templates))
 	if logErr != nil {
-		in.Unchecked = append(in.Unchecked, "日志不可用："+logErr.Error())
+		in.Unchecked = append(in.Unchecked, logNotePrefix+logErr.Error())
 	} else {
 		if !logs.Scan.SevereComplete {
 			in.Unchecked = append(in.Unchecked, "日志：warn 及以上没有读全，未返回的模板未知")

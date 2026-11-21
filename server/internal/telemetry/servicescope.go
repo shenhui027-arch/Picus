@@ -4,6 +4,7 @@ import (
 	"embed"
 	"fmt"
 	"regexp"
+	"slices"
 	"sync/atomic"
 
 	"gopkg.in/yaml.v3"
@@ -66,6 +67,12 @@ func init() {
 }
 
 func activeServiceScope() *ServiceScope { return serviceScopeCatalog.Load() }
+
+// ServiceScopeLabels returns the configured stream and metric labels in priority order.
+func ServiceScopeLabels() (namespace, environment []string) {
+	scope := activeServiceScope()
+	return slices.Clone(scope.Namespace.Labels), slices.Clone(scope.Environment.Labels)
+}
 
 // RCAScopeQueryFields returns the preferred label and attribute names for scoped follow-up queries.
 func RCAScopeQueryFields() (namespaceLabel, environmentLabel, environmentAttribute string) {

@@ -10,8 +10,9 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -19,18 +20,19 @@ import (
 	"picus/internal/agent"
 	"picus/internal/config"
 	"picus/internal/httpapi"
+	"picus/internal/logeval"
 	"picus/internal/rca"
 	"picus/internal/rcaeval"
 	"picus/internal/telemetry"
 )
 
-func scopeTools(t *testing.T, environments ...string) (map[string]agent.Tool, json.RawMessage, *atomic.Int32) {
+func scopeTools(t *testing.T, environments ...string) (map[string]agent.Tool, json.RawMessage, func() []scopeLokiRequest) {
 	t.Helper()
-	return scopeToolsWith(t, false, environments...)
+	return scopeToolsWith(t, false, false, environments...)
 }
 
 // scopeToolsWith serves the fixture; rejectScopes makes Prometheus fail the scope detection query only.
-func scopeToolsWith(t *testing.T, rejectScopes bool, environments ...string) (map[string]agent.Tool, json.RawMessage, *atomic.Int32) {
+func scopeToolsWith(t *testing.T, rejectScopes, lokiEnvironment bool, environments ...string) (map[string]agent.Tool, json.RawMessage, func() []scopeLokiRequest) {
 	t.Helper()
 	now := time.Unix(1790003600, 0)
 	start := now.Add(-10 * time.Minute)
@@ -71,22 +73,17 @@ func scopeToolsWith(t *testing.T, rejectScopes bool, environments ...string) (ma
 		evaluator.ServeHTTP(w, r)
 	}))
 	t.Cleanup(prom.Close)
-	tempo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/search" {
-			http.NotFound(w, r)
-			return
-		}
-		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"traces": []any{}})
-	}))
+	tempo := httptest.NewServer(scopeTempoFixture(start, environments))
 	t.Cleanup(tempo.Close)
-	logCalls := new(atomic.Int32)
-	loki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		logCalls.Add(1)
-		http.Error(w, "logs unavailable", http.StatusServiceUnavailable)
-	}))
-	t.Cleanup(loki.Close)
+	var logEnvironments []string
+	if lokiEnvironment {
+		logEnvironments = environments
+	}
+	lokiURL, logCalls := scopeLokiFixture(t, logEnvironments, []logeval.Line{
+		{NS: start.Add(time.Minute).UnixNano(), Service: "payments", Level: "info", Text: "payment request completed"},
+	})
 	tm := telemetry.New(config.Config{Components: []config.Component{
-		{Name: "Prometheus", URL: prom.URL}, {Name: "Tempo", URL: tempo.URL}, {Name: "Loki", URL: loki.URL},
+		{Name: "Prometheus", URL: prom.URL}, {Name: "Tempo", URL: tempo.URL}, {Name: "Loki", URL: lokiURL},
 	}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	api := httpapi.ReadOnly(tm, evalIncidents{service: "payments"})
 	tools := map[string]agent.Tool{}
@@ -100,6 +97,113 @@ func scopeToolsWith(t *testing.T, rejectScopes bool, environments ...string) (ma
 	return tools, raw, logCalls
 }
 
+func scopeTempoFixture(start time.Time, environments []string) http.Handler {
+	const attribute = "deployment.environment.name"
+	const duration = 100 * time.Millisecond
+	type sample struct {
+		id, environment, status string
+		at                      time.Time
+	}
+	var samples []sample
+	options := rca.DefaultOnsetOptions()
+	for _, env := range environments {
+		baseline := start.Add(-options.Backtrack - options.Sustain - 5*time.Minute)
+		samples = append(samples, sample{fmt.Sprintf("%032x", len(samples)+1), env, "STATUS_CODE_OK", baseline})
+		status := "STATUS_CODE_OK"
+		if env != "staging" {
+			status = "STATUS_CODE_ERROR"
+		}
+		samples = append(samples, sample{fmt.Sprintf("%032x", len(samples)+1), env, status, start.Add(time.Minute)})
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/search/tag/resource." + attribute + "/values", "/api/v2/search/tag/resource.service.namespace/values":
+			values := environments
+			if strings.Contains(r.URL.Path, "service.namespace") {
+				values = []string{"shop"}
+			}
+			tags := []map[string]string{}
+			for _, value := range values {
+				if value != "" {
+					tags = append(tags, map[string]string{"type": "string", "value": value})
+				}
+			}
+			httpapi.WriteJSON(w, http.StatusOK, map[string]any{"tagValues": tags})
+		case "/api/search":
+			q := r.URL.Query()
+			from, _ := strconv.ParseInt(q.Get("start"), 10, 64)
+			to, _ := strconv.ParseInt(q.Get("end"), 10, 64)
+			query := q.Get("q")
+			refs := []map[string]any{}
+			for _, s := range samples {
+				if s.at.Unix() < from || s.at.Unix() >= to ||
+					strings.Contains(query, "resource."+attribute) && !strings.Contains(query, "resource."+attribute+" = "+strconv.Quote(s.environment)) ||
+					strings.Contains(query, "status = error") && s.status != "STATUS_CODE_ERROR" ||
+					strings.Contains(query, "duration > 100ms") {
+					continue
+				}
+				refs = append(refs, map[string]any{"traceID": s.id, "startTimeUnixNano": strconv.FormatInt(s.at.UnixNano(), 10), "durationMs": duration.Milliseconds()})
+			}
+			httpapi.WriteJSON(w, http.StatusOK, map[string]any{"traces": refs})
+		default:
+			for _, s := range samples {
+				if r.URL.Path != "/api/v2/traces/"+s.id {
+					continue
+				}
+				attrs := []map[string]any{{"key": "service.name", "value": map[string]string{"stringValue": "payments"}}}
+				if s.environment != "" {
+					attrs = append(attrs,
+						map[string]any{"key": attribute, "value": map[string]string{"stringValue": s.environment}},
+						map[string]any{"key": "service.namespace", "value": map[string]string{"stringValue": "shop"}},
+					)
+				}
+				span := map[string]any{
+					"traceId": s.id, "spanId": "0000000000000001", "kind": "SPAN_KIND_SERVER", "name": "POST /pay-" + s.environment,
+					"startTimeUnixNano": strconv.FormatInt(s.at.UnixNano(), 10), "endTimeUnixNano": strconv.FormatInt(s.at.Add(duration).UnixNano(), 10),
+					"status": map[string]string{"code": s.status},
+				}
+				batch := map[string]any{"resource": map[string]any{"attributes": attrs}, "scopeSpans": []map[string]any{{"spans": []any{span}}}}
+				httpapi.WriteJSON(w, http.StatusOK, map[string]any{"trace": map[string]any{"resourceSpans": []any{batch}}})
+				return
+			}
+			http.NotFound(w, r)
+		}
+	})
+}
+
+type scopeLokiRequest struct{ path, query string }
+
+func scopeLokiFixture(t *testing.T, environments []string, lines []logeval.Line) (string, func() []scopeLokiRequest) {
+	t.Helper()
+	var mu sync.Mutex
+	var calls []scopeLokiRequest
+	labels := map[string]string{}
+	if slices.Contains(environments, "prod") {
+		labels["deployment_environment"] = "prod"
+	}
+	logs := logeval.NewLoki(lines, labels)
+	loki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, scopeLokiRequest{r.URL.Path, r.URL.Query().Get("query")})
+		mu.Unlock()
+		if strings.HasPrefix(r.URL.Path, "/loki/api/v1/label/") {
+			values := []string{}
+			if r.URL.Path == "/loki/api/v1/label/deployment_environment/values" {
+				values = append(values, environments...)
+			}
+			httpapi.WriteJSON(w, http.StatusOK, map[string]any{"status": "success", "data": values})
+			return
+		}
+		logs.ServeHTTP(w, r)
+	}))
+	t.Cleanup(loki.Close)
+	return loki.URL, func() []scopeLokiRequest {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(calls)
+	}
+}
+
 func callScopeTool(t *testing.T, tool agent.Tool, raw json.RawMessage) (agent.ToolResult, map[string]json.RawMessage) {
 	t.Helper()
 	result, err := tool.Run(context.Background(), viewer, raw)
@@ -111,6 +215,20 @@ func callScopeTool(t *testing.T, tool agent.Tool, raw json.RawMessage) (agent.To
 		t.Fatalf("%s: invalid output: %v", tool.Name, err)
 	}
 	return result, values
+}
+
+func scopeEnvironmentArgs(t *testing.T, raw json.RawMessage, env string) json.RawMessage {
+	t.Helper()
+	var args map[string]string
+	if err := json.Unmarshal(raw, &args); err != nil {
+		t.Fatal(err)
+	}
+	args["environment"] = env
+	scoped, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return scoped
 }
 
 func TestRCAToolsReportAmbiguousScope(t *testing.T) {
@@ -156,7 +274,7 @@ func TestRCAToolsReportAmbiguousScope(t *testing.T) {
 			}
 		})
 	}
-	if n := logCalls.Load(); n != 0 {
+	if n := len(logCalls()); n != 0 {
 		t.Errorf("ambiguous tools queried Loki %d times", n)
 	}
 }
@@ -194,18 +312,10 @@ func TestRCAToolsSingleScopeUnchanged(t *testing.T) {
 }
 
 func TestRCAToolsUseRequestedEnvironment(t *testing.T) {
-	tools, raw, _ := scopeToolsWith(t, false, "prod", "staging")
-	var args map[string]string
-	if err := json.Unmarshal(raw, &args); err != nil {
-		t.Fatal(err)
-	}
 	for _, env := range []string{"staging", "prod"} {
 		t.Run(env, func(t *testing.T) {
-			args["environment"] = " " + env + " "
-			scoped, err := json.Marshal(args)
-			if err != nil {
-				t.Fatal(err)
-			}
+			tools, raw, logCalls := scopeToolsWith(t, false, true, "prod", "staging")
+			scoped := scopeEnvironmentArgs(t, raw, " "+env+" ")
 			result, values := callScopeTool(t, tools["service_anomalies"], scoped)
 			if _, present := values["ambiguous_scope"]; present || result.Observation == agent.ObservationAmbiguousScope {
 				t.Fatalf("unexpected ambiguity: %s", result.Content)
@@ -224,17 +334,154 @@ func TestRCAToolsUseRequestedEnvironment(t *testing.T) {
 			if !slices.ContainsFunc(result.Targets, func(target agent.Target) bool { return reflect.DeepEqual(target.Labels, want) }) {
 				t.Errorf("targets = %+v, want a payments target with %v", result.Targets, want)
 			}
-			if env == "prod" {
-				result, values := callScopeTool(t, tools["get_rca_candidates"], scoped)
-				var candidates []rcaCandidateOutput
-				if err := json.Unmarshal(values["candidates"], &candidates); err != nil {
-					t.Fatal(err)
+			result, values = callScopeTool(t, tools["get_rca_candidates"], scoped)
+			if _, present := values["ambiguous_scope"]; present || result.Observation == agent.ObservationAmbiguousScope {
+				t.Fatalf("unexpected ambiguity: %s", result.Content)
+			}
+			if env == "staging" {
+				if string(values["verdict"]) != `"no_anomaly"` || string(values["candidates"]) != "[]" || strings.Contains(result.Content, "POST /pay-prod") {
+					t.Errorf("expected healthy staging without prod evidence: %s", result.Content)
 				}
-				if string(values["verdict"]) != `"candidates"` || !slices.ContainsFunc(candidates, func(row rcaCandidateOutput) bool { return row.Object == "payments" }) {
-					t.Errorf("expected payments as a candidate: %s", result.Content)
+			} else {
+				checkProdCandidate(t, values)
+			}
+			queries := scopeLogQueries(logCalls(), "/loki/api/v1/query", "/loki/api/v1/query_range")
+			if len(queries) == 0 {
+				t.Fatal("Loki received no log queries")
+			}
+			for _, query := range queries {
+				if !strings.Contains(query, "deployment_environment="+strconv.Quote(env)) {
+					t.Errorf("Loki query %q is missing environment %s", query, env)
 				}
 			}
 		})
+	}
+}
+
+func checkProdCandidate(t *testing.T, values map[string]json.RawMessage) {
+	t.Helper()
+	var candidates []rcaCandidateOutput
+	if err := json.Unmarshal(values["candidates"], &candidates); err != nil {
+		t.Fatal(err)
+	}
+	if string(values["verdict"]) != `"candidates"` {
+		t.Fatalf("verdict = %s, candidates = %s", values["verdict"], values["candidates"])
+	}
+	for _, row := range candidates {
+		if row.Object != "payments" {
+			continue
+		}
+		if row.Onset == nil || row.FirstFailure == nil || row.FirstFailure.Operation != "POST /pay-prod" ||
+			!slices.ContainsFunc(row.Supports, func(e rcaEvidenceOutput) bool { return e.Signal == "trace" && len(e.TraceIDs) > 0 }) {
+			t.Errorf("payments should retain metric onset and prod trace evidence: %+v", row)
+		}
+		return
+	}
+	t.Errorf("payments missing from candidates: %s", values["candidates"])
+}
+
+func scopeLogQueries(calls []scopeLokiRequest, paths ...string) []string {
+	var queries []string
+	for _, call := range calls {
+		if slices.Contains(paths, call.path) {
+			queries = append(queries, call.query)
+		}
+	}
+	slices.Sort(queries)
+	return queries
+}
+
+func TestRCACandidatesWithoutLokiEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		environments []string
+		mixed        bool
+	}{
+		{"resolved conflict", []string{"prod", "staging"}, true},
+		{"single environment", []string{"prod"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tools, raw, logCalls := scopeTools(t, tc.environments...)
+			tool := tools["get_rca_candidates"]
+			var plainQueries []string
+			if !tc.mixed {
+				callScopeTool(t, tool, raw)
+				plainQueries = scopeLogQueries(logCalls(), "/loki/api/v1/query_range")
+			}
+			before := len(logCalls())
+			_, values := callScopeTool(t, tool, scopeEnvironmentArgs(t, raw, "prod"))
+			checkProdCandidate(t, values)
+			calls := logCalls()[before:]
+			var probes []string
+			for _, call := range calls {
+				if strings.HasPrefix(call.path, "/loki/api/v1/label/") {
+					probes = append(probes, call.path)
+				}
+			}
+			wantProbes := []string{"/loki/api/v1/label/deployment_environment/values", "/loki/api/v1/label/deployment_environment_name/values"}
+			if !slices.Equal(probes, wantProbes) {
+				t.Errorf("Loki label probes = %v, want %v", probes, wantProbes)
+			}
+			blind := string(values["blind_spots"])
+			if tc.mixed {
+				if len(calls) != len(probes) {
+					t.Errorf("Loki should receive only label probes: %+v", calls)
+				}
+				if !strings.Contains(blind, "同名服务的日志会混在一起，未计入") ||
+					!strings.Contains(blind, "日志数据缺失或不足：payments、ledger") {
+					t.Errorf("missing log evidence and exclusion explanation: %s", blind)
+				}
+			} else {
+				if queries := scopeLogQueries(calls, "/loki/api/v1/query_range"); len(queries) == 0 || !slices.Equal(queries, plainQueries) {
+					t.Errorf("Loki range queries = %q, want unscoped queries %q", queries, plainQueries)
+				}
+				for _, key := range []string{"blind_spots", "unchecked"} {
+					if notes := string(values[key]); strings.Contains(notes, "环境") || strings.Contains(notes, "deployment_environment") {
+						t.Errorf("%s includes environment noise: %s", key, notes)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRCACandidatesLogScopeWhenMetricsUnavailable(t *testing.T) {
+	lines := []logeval.Line{{NS: testNow.Add(-time.Minute).UnixNano(), Service: "payments", Level: "info", Text: "payment request completed"}}
+	for _, tc := range []struct {
+		name         string
+		environments []string
+		selector     string
+	}{
+		{"environment available", []string{"prod"}, `{service_name=~"payments|prod-ledger", deployment_environment="prod"}`},
+		{"environment unavailable", nil, `{service_name=~"payments|staging-ledger"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lokiURL, logCalls := scopeLokiFixture(t, tc.environments, lines)
+			tools := Builtin(logScopeServicesFixture(lokiURL), nil, func() time.Time { return testNow })
+			tool := toolNamed(t, tools, "get_rca_candidates")
+			_, values := callScopeTool(t, tool, json.RawMessage(`{"service":"payments","environment":"prod","lookback_minutes":10}`))
+			if notes := string(values["blind_spots"]); strings.Contains(notes, "环境") || !strings.Contains(notes, "指标不可用") {
+				t.Errorf("unexpected fallback blind spots: %s", notes)
+			}
+			queries := scopeLogQueries(logCalls(), "/loki/api/v1/query_range")
+			if len(queries) == 0 {
+				t.Fatal("fallback did not read logs")
+			}
+			for _, query := range queries {
+				if !strings.HasPrefix(query, tc.selector) {
+					t.Errorf("fallback query = %q, want selector %s", query, tc.selector)
+				}
+			}
+		})
+	}
+}
+
+func TestTraceErrorSummaryUsesRequestedScope(t *testing.T) {
+	tools, _, _ := scopeTools(t, "prod", "staging")
+	result, values := callScopeTool(t, tools["trace_error_summary"], json.RawMessage(`{"service":"payments","environment":"prod","namespace":"shop","lookback_minutes":10}`))
+	want := map[string]string{"service_name": "payments", "service_namespace": "shop", "deployment_environment": "prod"}
+	if !slices.ContainsFunc(result.Targets, func(target agent.Target) bool { return reflect.DeepEqual(target.Labels, want) }) {
+		t.Errorf("targets = %+v, want payments with %v; locations: %s", result.Targets, want, values["locations"])
 	}
 }
 
@@ -309,7 +556,12 @@ func TestRCAAmbiguityMergesInScope(t *testing.T) {
 // A failed scope detection query only means the mix cannot be seen: the metrics already read are
 // still the evidence, as before scope detection existed.
 func TestRCAToolsScopeQueryFailureKeepsMetrics(t *testing.T) {
-	tools, raw, _ := scopeToolsWith(t, true, "prod", "staging")
+	tools, raw, _ := scopeToolsWith(t, true, false, "prod", "staging")
+	_, mixed := callScopeTool(t, tools["get_rca_candidates"], raw)
+	if string(mixed["verdict"]) != `"ambiguous_scope"` {
+		t.Errorf("Tempo's scope conflict should survive a failed metric probe: %s", mixed["verdict"])
+	}
+	raw = scopeEnvironmentArgs(t, raw, "prod")
 	_, values := callScopeTool(t, tools["get_rca_candidates"], raw)
 	if _, present := values["ambiguous_scope"]; present {
 		t.Errorf("ambiguity reported without the scope query: %s", values["ambiguous_scope"])

@@ -75,9 +75,13 @@ func (m *Module) traceServices(w http.ResponseWriter, r *http.Request, _ auth.Us
 
 var traceQLEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\t", `\t`)
 
+type traceResourceFilter struct {
+	attribute, value string
+}
+
 // buildTraceQL assembles the query from the search filters; "ok" is not a TraceQL condition
 // (see traceSearch) and adds nothing here.
-func buildTraceQL(service, status string, minDurationMs int) string {
+func buildTraceQL(service, status string, minDurationMs int, filters ...traceResourceFilter) string {
 	var conditions []string
 	if service != "" {
 		conditions = append(conditions, `resource.service.name = "`+traceQLEscaper.Replace(service)+`"`)
@@ -87,6 +91,9 @@ func buildTraceQL(service, status string, minDurationMs int) string {
 	}
 	if minDurationMs > 0 {
 		conditions = append(conditions, fmt.Sprintf("duration > %dms", minDurationMs))
+	}
+	for _, filter := range filters {
+		conditions = append(conditions, `resource.`+filter.attribute+` = "`+traceQLEscaper.Replace(filter.value)+`"`)
 	}
 	if len(conditions) == 0 {
 		return "{}"

@@ -163,16 +163,44 @@ func TestLogFacetsRunBothFieldsAndSortByCount(t *testing.T) {
 }
 
 func TestLogLabels(t *testing.T) {
-	loki := newFakeStore(map[string]canned{"/loki/api/v1/label/service_name/values": {200, `{"status":"success","data":["order-api","cart-api"]}`}})
+	const servicePath = "/loki/api/v1/label/service_name/values"
+	const envPath = "/loki/api/v1/label/deployment_environment/values"
+	loki := newFakeStore(map[string]canned{
+		servicePath: {200, `{"status":"success","data":["order-api","cart-api"]}`},
+		envPath:     {200, `{"status":"success","data":["staging","prod"]}`},
+	})
 	defer loki.Close()
-	items := decode(t, call(newModule("", loki.URL, "").logLabels, "/?"+rangeQuery[1:]))["items"].([]any)
-	values := items[0].(map[string]any)["values"].([]any)
-	if len(values) != 2 || values[0] != "cart-api" {
-		t.Errorf("values = %v", values)
+	m := newModule("", loki.URL, "")
+	for _, tc := range []struct {
+		param, label, values, path string
+	}{
+		{"", "service_name", "[cart-api order-api]", servicePath},
+		{"&label=deployment_environment", "deployment_environment", "[prod staging]", envPath},
+	} {
+		items := decode(t, call(m.logLabels, "/?"+rangeQuery[1:]+tc.param))["items"].([]any)
+		item := items[0].(map[string]any)
+		if len(items) != 1 || item["name"] != tc.label || fmt.Sprint(item["values"]) != tc.values {
+			t.Errorf("label %s: items = %v", tc.label, items)
+		}
+		if got := len(loki.queries(tc.path)); got != 1 {
+			t.Errorf("requests to %s = %d, want 1", tc.path, got)
+		}
 	}
+	for _, invalid := range []string{"deployment.environment", ""} {
+		rec := call(m.logLabels, "/?"+rangeQuery[1:]+"&label="+invalid)
+		wantError(t, rec, http.StatusBadRequest, "label 不是合法的标签名")
+		if code := decode(t, rec)["code"]; code != "telemetry.invalid_label" {
+			t.Errorf("invalid label code = %v", code)
+		}
+	}
+	loki.mu.Lock()
+	if got := len(loki.requests); got != 2 {
+		t.Errorf("Loki received %d requests, want only the two valid label lookups", got)
+	}
+	loki.mu.Unlock()
 	empty := newFakeStore(map[string]canned{"/loki/api/v1/label/service_name/values": {200, `{"status":"success"}`}})
 	defer empty.Close()
-	items = decode(t, call(newModule("", empty.URL, "").logLabels, "/"))["items"].([]any)
+	items := decode(t, call(newModule("", empty.URL, "").logLabels, "/"))["items"].([]any)
 	if v := items[0].(map[string]any)["values"].([]any); len(v) != 0 {
 		t.Errorf("values = %v", v)
 	}
@@ -193,6 +221,29 @@ func TestBuildTraceQL(t *testing.T) {
 		if got := buildTraceQL(tc.service, tc.status, tc.minMs); got != tc.want {
 			t.Errorf("buildTraceQL(%q, %q, %d) = %s, want %s", tc.service, tc.status, tc.minMs, got, tc.want)
 		}
+	}
+}
+
+func TestBuildTraceQLWithScope(t *testing.T) {
+	for _, tc := range []struct {
+		name, service, status string
+		filters               []traceResourceFilter
+		want                  string
+	}{
+		{"environment", "payments", "error", []traceResourceFilter{{"deployment.environment.name", "prod"}},
+			`{ resource.service.name = "payments" && status = error && resource.deployment.environment.name = "prod" }`},
+		{"namespace", "payments", "", []traceResourceFilter{{"service.namespace", "shop"}},
+			`{ resource.service.name = "payments" && resource.service.namespace = "shop" }`},
+		{"environment only", "", "", []traceResourceFilter{{"deployment.environment", "staging"}},
+			`{ resource.deployment.environment = "staging" }`},
+		{"escape value", "payments", "", []traceResourceFilter{{"deployment.environment", `prod"blue\green`}},
+			`{ resource.service.name = "payments" && resource.deployment.environment = "prod\"blue\\green" }`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := buildTraceQL(tc.service, tc.status, 0, tc.filters...); got != tc.want {
+				t.Errorf("TraceQL = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 
