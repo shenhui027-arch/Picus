@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -107,20 +108,11 @@ func (ts *traceStore) index() {
 }
 
 // Tempo serves a scenario's traces for the handful of endpoints the telemetry module uses: search
-// with a subset of TraceQL, a trace by ID, and the values of the service name tag.
+// with a subset of TraceQL, a trace by ID, and resource tag values.
 type Tempo struct {
 	store    *traceStore
-	untraced map[string]bool
 	searches atomic.Int64
 	fetched  atomic.Int64
-}
-
-func newTempo(store *traceStore, untraced []string) *Tempo {
-	t := &Tempo{store: store, untraced: map[string]bool{}}
-	for _, n := range untraced {
-		t.untraced[n] = true
-	}
-	return t
 }
 
 // Searches is how many searches were served; Fetched how many traces were returned by ID.
@@ -142,8 +134,10 @@ func (t *Tempo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/api/search":
 		t.search(w, r)
-	case path == "/api/v2/search/tag/resource.service.name/values" || path == "/api/search/tag/service.name/values":
-		t.tagValues(w, r, strings.HasPrefix(path, "/api/v2/"))
+	case strings.HasPrefix(path, "/api/v2/search/tag/resource.") && strings.HasSuffix(path, "/values"):
+		t.tagValues(w, r, strings.TrimSuffix(strings.TrimPrefix(path, "/api/v2/search/tag/resource."), "/values"), true)
+	case strings.HasPrefix(path, "/api/search/tag/") && strings.HasSuffix(path, "/values"):
+		t.tagValues(w, r, strings.TrimSuffix(strings.TrimPrefix(path, "/api/search/tag/"), "/values"), false)
 	case strings.HasPrefix(path, "/api/v2/traces/"):
 		t.traceByID(w, strings.TrimPrefix(path, "/api/v2/traces/"), true)
 	case strings.HasPrefix(path, "/api/traces/"):
@@ -191,11 +185,19 @@ type spanCond struct {
 }
 
 var (
-	condPattern     = regexp.MustCompile(`^\s*([a-z][a-z0-9_.]*)\s*(=~|!~|!=|>=|<=|=|>|<)\s*(.+?)\s*$`)
+	condPattern     = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(=~|!~|!=|>=|<=|=|>|<)\s*(.+?)\s*$`)
 	durationPattern = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)?)(ns|us|µs|ms|s|m|h)$`)
-	resourceAttrs   = map[string]bool{"service.name": true, "service.namespace": true, "service.instance.id": true, "host.name": true, "deployment.environment": true}
 	spanAttrs       = map[string]bool{"peer.service": true, "server.address": true, "db.system": true, "db.statement": true, "db.operation": true, "http.route": true, "http.request.method": true, "http.response.status_code": true}
 )
+
+func isResourceAttr(name string) bool {
+	switch name {
+	case "service.name", "service.instance.id", "host.name":
+		return true
+	}
+	scope := serviceScope()
+	return slices.Contains(scope.Namespace.Attributes, name) || slices.Contains(scope.Environment.Attributes, name)
+}
 
 func parseTraceQL(q string) ([]spanCond, error) {
 	q = strings.TrimSpace(q)
@@ -232,7 +234,7 @@ func parseTraceQL(q string) ([]spanCond, error) {
 			}
 			v, _ := strconv.ParseFloat(d[1], 64)
 			c.num = v * map[string]float64{"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "s": 1, "m": 60, "h": 3600}[d[2]]
-		case c.field == "name" || strings.HasPrefix(c.field, "resource.") && resourceAttrs[strings.TrimPrefix(c.field, "resource.")] ||
+		case c.field == "name" || strings.HasPrefix(c.field, "resource.") && isResourceAttr(strings.TrimPrefix(c.field, "resource.")) ||
 			strings.HasPrefix(c.field, "span.") && spanAttrs[strings.TrimPrefix(c.field, "span.")]:
 			s, err := strconv.Unquote(value)
 			if err != nil || !strings.HasPrefix(value, `"`) {
@@ -310,18 +312,30 @@ func (ts *traceStore) info(sp *spanRec) spanInfo {
 	return si
 }
 
-func (si spanInfo) attr(name string) (string, bool) {
+func (si spanInfo) resourceAttr(name string) (string, bool) {
 	switch name {
-	case "resource.service.name":
+	case "service.name":
 		return si.node.name, true
-	case "resource.service.namespace":
-		return si.node.namespace, true
-	case "resource.service.instance.id":
+	case "service.instance.id":
 		return si.inst, true
-	case "resource.host.name":
+	case "host.name":
 		return si.host, true
-	case "resource.deployment.environment":
-		return environment, true
+	}
+	scope := serviceScope()
+	if slices.Contains(scope.Namespace.Attributes, name) {
+		return si.node.namespace, true
+	}
+	if slices.Contains(scope.Environment.Attributes, name) {
+		return si.node.env, true
+	}
+	return "", false
+}
+
+func (si spanInfo) attr(name string) (string, bool) {
+	if attr, ok := strings.CutPrefix(name, "resource."); ok {
+		return si.resourceAttr(attr)
+	}
+	switch name {
 	case "name":
 		return si.name, true
 	case "span.peer.service", "span.server.address":
@@ -453,7 +467,7 @@ func (t *Tempo) search(w http.ResponseWriter, r *http.Request) {
 			matched := false
 			for k := range tr.spans {
 				sp := &tr.spans[k]
-				if t.untraced[ts.nodes[sp.node].name] {
+				if ts.nodes[sp.node].untraced {
 					continue
 				}
 				ok := true
@@ -475,7 +489,7 @@ func (t *Tempo) search(w http.ResponseWriter, r *http.Request) {
 			first, last := math.Inf(1), math.Inf(-1)
 			for k := range tr.spans {
 				sp := &tr.spans[k]
-				if t.untraced[ts.nodes[sp.node].name] {
+				if ts.nodes[sp.node].untraced {
 					continue
 				}
 				first, last = math.Min(first, sp.start), math.Max(last, sp.end)
@@ -506,20 +520,33 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func (t *Tempo) tagValues(w http.ResponseWriter, r *http.Request, v2 bool) {
+func (t *Tempo) tagValues(w http.ResponseWriter, r *http.Request, attr string, v2 bool) {
 	start, end, err := t.window(r)
 	if err != nil {
 		tempoError(w, http.StatusBadRequest, "%v", err)
 		return
 	}
 	seen := map[string]bool{}
-	for _, tr := range t.store.traces {
-		if tr.end < start || tr.start > end {
-			continue
-		}
-		for k := range tr.spans {
-			if n := t.store.nodes[tr.spans[k].node].name; !t.untraced[n] {
-				seen[n] = true
+	if isResourceAttr(attr) {
+		for _, tr := range t.store.traces {
+			if tr.start > end {
+				break
+			}
+			if tr.end < start {
+				continue
+			}
+			for _, sp := range tr.spans {
+				n := t.store.nodes[sp.node]
+				// Service discovery has always used trace overlap. Other tags count only spans
+				// whose resource was observed in the requested window.
+				if n.untraced || attr != "service.name" && (sp.end < start || sp.start > end) {
+					continue
+				}
+				in := t.store.insts[sp.inst]
+				si := spanInfo{node: n, inst: in.id, host: in.host}
+				if value, ok := si.resourceAttr(attr); ok && value != "" {
+					seen[value] = true
+				}
 			}
 		}
 	}
@@ -568,20 +595,21 @@ func (t *Tempo) traceByID(w http.ResponseWriter, id string, v2 bool) {
 		return
 	}
 	tr := t.store.traces[i]
-	type res struct{ svc, inst, host string }
+	type res struct {
+		node       *node
+		inst, host string
+	}
 	var order []res
 	groups := map[res][]map[string]any{}
-	nodes := map[res]*node{}
 	for k := range tr.spans {
 		sp := &tr.spans[k]
 		si := t.store.info(sp)
-		if t.untraced[si.node.name] {
+		if si.node.untraced {
 			continue
 		}
-		key := res{si.node.name, si.inst, si.host}
+		key := res{si.node, si.inst, si.host}
 		if _, ok := groups[key]; !ok {
 			order = append(order, key)
-			nodes[key] = si.node
 		}
 		var attrs []otlpKV
 		path := strings.ReplaceAll(si.route, "{id}", strconv.Itoa(1000+int(sp.id%9000)))
@@ -627,11 +655,12 @@ func (t *Tempo) traceByID(w http.ResponseWriter, id string, v2 bool) {
 	}
 	t.fetched.Add(1)
 	batches := make([]map[string]any, 0, len(order))
+	scope := serviceScope()
 	for _, key := range order {
-		n := nodes[key]
+		n := key.node
 		batches = append(batches, map[string]any{
-			"resource": map[string]any{"attributes": []otlpKV{strAttr("service.name", key.svc), strAttr("service.namespace", n.namespace),
-				strAttr("service.instance.id", key.inst), strAttr("host.name", key.host), strAttr("deployment.environment", environment)}},
+			"resource": map[string]any{"attributes": []otlpKV{strAttr("service.name", n.name), strAttr(scope.Namespace.Attributes[0], n.namespace),
+				strAttr("service.instance.id", key.inst), strAttr("host.name", key.host), strAttr(scope.Environment.Attributes[0], n.env)}},
 			"scopeSpans": []map[string]any{{"scope": map[string]any{"name": "rcaeval"}, "spans": groups[key]}},
 		})
 	}

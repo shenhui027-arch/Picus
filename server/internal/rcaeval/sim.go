@@ -117,7 +117,6 @@ type sim struct {
 	t0ns      int64
 	horizon   float64
 	traceFrom float64
-	untraced  map[*node]bool
 	rec       *recorder
 	traces    []*trace
 	cur       *trace // the request being simulated, nil when its spans are not kept
@@ -626,7 +625,8 @@ func (s *sim) logLine(n *node, t float64, level, truth, msg string, kv ...any) {
 			}
 		}
 	}
-	s.lines = append(s.lines, logeval.Line{NS: s.t0ns + int64(t*1e9), Service: n.name, Level: level, Text: b.String(), Truth: n.name + "/" + truth})
+	s.lines = append(s.lines, logeval.Line{NS: s.t0ns + int64(t*1e9), Service: n.name, Labels: n.logLabels,
+		Level: level, Text: b.String(), Truth: n.name + "/" + truth})
 }
 
 func (s *sim) logServe(n *node, o op, start, end float64, failed bool, status int, kind, origin string, cause *outcome, fallbacks []outcome, traced bool) {

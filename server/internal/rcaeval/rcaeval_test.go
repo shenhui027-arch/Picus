@@ -44,10 +44,11 @@ func TestScenarios(t *testing.T) {
 }
 
 func TestScenarioRepeatable(t *testing.T) {
-	for _, name := range []string{"c05", "c13", "c26"} {
+	for _, name := range []string{"c05", "c13", "c26", "s01"} {
 		a, b := Build(name, 2, testEnd), Build(name, 2, testEnd)
 		if !reflect.DeepEqual(a.Lines, b.Lines) || a.Now != b.Now || a.AlertService != b.AlertService || a.RootObject != b.RootObject ||
-			a.SeriesCount() != b.SeriesCount() || a.TraceCount() != b.TraceCount() || !reflect.DeepEqual(a.Alerts, b.Alerts) {
+			a.SeriesCount() != b.SeriesCount() || a.TraceCount() != b.TraceCount() || !reflect.DeepEqual(a.Alerts, b.Alerts) ||
+			!reflect.DeepEqual(a.Twin, b.Twin) {
 			t.Errorf("%s: two builds with the same seed differ", name)
 		}
 		for i := range a.metrics.series {
@@ -131,7 +132,8 @@ func checkScenario(t *testing.T, sc *Scenario) {
 	// The alert was produced by the metrics: recompute the rule from the stored series.
 	var alert *Alert
 	for i := range sc.Alerts {
-		if sc.Alerts[i].Service == sc.AlertService && sc.Alerts[i].At.Equal(sc.AlertAt) {
+		if sc.Alerts[i].Service == sc.AlertService && sc.Alerts[i].At.Equal(sc.AlertAt) &&
+			(alert == nil || ruleHolds(sc, &sc.Alerts[i])) {
 			alert = &sc.Alerts[i]
 		}
 	}
@@ -372,6 +374,7 @@ func ruleHolds(sc *Scenario, a *Alert) bool {
 }
 
 func windowAt(sc *Scenario, service string, at int64) (calls, errs float64, buckets []float64) {
+	scope := serviceScope()
 	value := func(sr *series, t int64) float64 {
 		i := sort.Search(len(sr.ts), func(i int) bool { return sr.ts[i] > t }) - 1
 		if i < 0 {
@@ -381,7 +384,8 @@ func windowAt(sc *Scenario, service string, at int64) (calls, errs float64, buck
 	}
 	buckets = make([]float64, len(spanBuckets)+1)
 	for _, sr := range sc.metrics.byName["traces_spanmetrics_latency_bucket"] {
-		if sr.labels.get("service") != service || sr.labels.get("span_kind") != "SPAN_KIND_SERVER" {
+		if sr.labels.get("service") != service || sr.labels.get("span_kind") != "SPAN_KIND_SERVER" ||
+			sr.labels.get(scope.Environment.Labels[0]) != sc.AlertEnvironment || sr.labels.get(scope.Namespace.Labels[0]) != sc.AlertNamespace {
 			continue
 		}
 		le := sr.labels.get("le")

@@ -41,7 +41,7 @@ type Edge struct {
 
 // Scenario is one labelled fault with everything derived from it.
 type Scenario struct {
-	Name string // "c01" … "c30"
+	Name string // "c01" … "c30", or a twin scenario class
 	Seed int64
 	Kind string // what it exercises, in Chinese, one sentence
 	Note string // how this seed was drawn (shape, magnitude), for the report
@@ -52,9 +52,12 @@ type Scenario struct {
 	Now        time.Time // when the investigation runs; nothing exists after it
 	End        time.Time // last data, equal to Now
 
-	AlertService string
-	AlertAt      time.Time
-	Alerts       []Alert // every rule that fired after the baseline, by time
+	AlertService     string
+	AlertNamespace   string
+	AlertEnvironment string
+	AlertAt          time.Time
+	Alerts           []Alert // every rule that fired after the baseline, by time
+	Twin             *Twin
 
 	// The truth. RootObject is a service, a datastore, a host or an edge written "a→b"; empty
 	// when nothing changed (a false alarm).
@@ -71,7 +74,7 @@ type Scenario struct {
 	Services   []string // every service (they serve spans or write logs)
 	Datastores []string
 	Hosts      []string
-	OnHost     map[string][]string // the services and datastores with an instance on each host
+	OnHost     map[string][]string // node IDs with an instance on each host
 	Edges      []Edge
 
 	LokiDown      bool
@@ -86,6 +89,13 @@ type Scenario struct {
 
 	metrics *store
 	traces  *traceStore
+}
+
+// Twin describes the healthy counterpart of the alert and the evidence specific to the fault.
+type Twin struct {
+	Namespace, Environment string
+	FaultyOnly             []string
+	FaultText              string
 }
 
 // Names lists the scenario classes in order.
@@ -107,6 +117,9 @@ var Seeds = []int64{1, 2, 3}
 func Build(name string, seed int64, end time.Time) Scenario {
 	r, ok := recipes[name]
 	if !ok {
+		r, ok = twinRecipes[name]
+	}
+	if !ok {
 		panic("rcaeval: unknown scenario " + name)
 	}
 	return build(name, r, seed, end)
@@ -116,7 +129,7 @@ func Build(name string, seed int64, end time.Time) Scenario {
 func (s *Scenario) Prometheus() *Prometheus { return NewPrometheus(s.metrics) }
 
 // Tempo returns a fresh stand-in serving the scenario's traces.
-func (s *Scenario) Tempo() *Tempo { return newTempo(s.traces, s.Untraced) }
+func (s *Scenario) Tempo() *Tempo { return &Tempo{store: s.traces} }
 
 // Loki returns a fresh stand-in serving the scenario's logs, or answering 503 when the scenario
 // says Loki is down.

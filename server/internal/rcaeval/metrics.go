@@ -335,6 +335,8 @@ var spanKinds = map[uint8]string{spanInternal: "SPAN_KIND_INTERNAL", spanServer:
 // finish writes every span and service graph series with samples up to now (seconds), leaving
 // out the span metrics of the services in dropped and the edges touching those in graphDropped.
 func (r *recorder) finish(st *store, cat *catalog, t0ms int64, now float64, dropped, graphDropped map[string]bool) {
+	scope := serviceScope()
+	nsLabel, envLabel := scope.Namespace.Labels[0], scope.Environment.Labels[0]
 	grid := make([]int64, r.nbins)
 	until := -1
 	for k := range grid {
@@ -364,7 +366,7 @@ func (r *recorder) finish(st *store, cat *catalog, t0ms int64, now float64, drop
 	})
 	for _, k := range keys {
 		n := cat.nodes[k.node]
-		if dropped[n.name] {
+		if dropped[n.id] {
 			continue
 		}
 		status := "STATUS_CODE_UNSET"
@@ -373,7 +375,7 @@ func (r *recorder) finish(st *store, cat *catalog, t0ms int64, now float64, drop
 		}
 		inst := cat.insts[k.inst]
 		base := newLabels("service", n.name, "span_name", cat.name(k.kind, k.node, k.sub), "span_kind", spanKinds[k.kind], "status_code", status,
-			"service_namespace", n.namespace, "service_instance_id", inst.id, "deployment_environment", environment, "host_name", inst.host, "job", "tempo-metrics-generator")
+			nsLabel, n.namespace, "service_instance_id", inst.id, envLabel, n.env, "host_name", inst.host, "job", "tempo-metrics-generator")
 		r.emitHist(st, grid, r.spans[k], base, "traces_spanmetrics_latency", "traces_spanmetrics_calls_total", until)
 	}
 	gkeys := make([]graphKey, 0, len(r.graphs))
@@ -385,22 +387,22 @@ func (r *recorder) finish(st *store, cat *catalog, t0ms int64, now float64, drop
 	})
 	for _, k := range gkeys {
 		client, server := cat.nodes[k.client], cat.nodes[k.server]
-		if graphDropped[client.name] || graphDropped[server.name] {
+		if graphDropped[client.id] || graphDropped[server.id] {
 			continue
 		}
 		g := r.graphs[k]
-		conn, serverEnv, serverNS := "", environment, server.namespace
+		conn, serverEnv, serverNS := "", server.env, server.namespace
 		if g.store {
 			conn, serverEnv = "database", ""
 		}
-		if dropped[server.name] {
+		if dropped[server.id] {
 			serverEnv, serverNS = "", "" // a service without spans is a virtual node, known only by name
 			if !g.store {
 				conn = "virtual_node" // what Tempo writes for an uninstrumented callee with enable_virtual_node_label
 			}
 		}
-		base := newLabels("client", client.name, "server", server.name, "client_service_namespace", client.namespace, "server_service_namespace", serverNS,
-			"client_deployment_environment", environment, "server_deployment_environment", serverEnv, "connection_type", conn, "job", "tempo-metrics-generator")
+		base := newLabels("client", client.name, "server", server.name, "client_"+nsLabel, client.namespace, "server_"+nsLabel, serverNS,
+			"client_"+envLabel, client.env, "server_"+envLabel, serverEnv, "connection_type", conn, "job", "tempo-metrics-generator")
 		r.emitCounter(st, grid, &g.total, base.with("__name__", "traces_service_graph_request_total"), until)
 		r.emitCounter(st, grid, &g.failed, base.with("__name__", "traces_service_graph_request_failed_total"), until)
 		r.emitHist(st, grid, g.client, base, "traces_service_graph_request_client_seconds", "", until)

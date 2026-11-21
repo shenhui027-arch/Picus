@@ -23,6 +23,7 @@ type Line struct {
 	Truth string
 	// Continued marks a physical line that continues the entry before it (a stack frame).
 	Continued bool
+	Labels    map[string]string // extra stream labels, shared and immutable after generation
 }
 
 // Scenario is one labelled fault.

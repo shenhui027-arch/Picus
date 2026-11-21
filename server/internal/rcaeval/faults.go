@@ -24,7 +24,7 @@ const (
 // Fault is one parameter change over time.
 type Fault struct {
 	Kind   string
-	Target string // a service, a datastore, a host, or an edge "a→b"
+	Target string // an ID while planning, a bare object name in the scenario
 	Op     string // only this operation (span name); empty for all
 	Effect string // what the new build of a deploy does: "error" or "slow"
 	Shape  string // step | ramp | intermittent | periodic
@@ -35,6 +35,8 @@ type Fault struct {
 	Period time.Duration  // periodic: every Period, for Ramp
 	Mag    float64
 	Root   bool // the root cause, as opposed to noise
+
+	Environment string // the target's environment in a twin scenario
 
 	start, end, ramp, period float64 // seconds since the scenario start; end 0 is "never"
 	bursts                   [][2]float64
