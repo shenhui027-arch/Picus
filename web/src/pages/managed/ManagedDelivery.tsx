@@ -26,7 +26,7 @@ export function ManagedDeliveryButton({ kind }: { kind: ManagedKind }) {
   const [open, setOpen] = useState(false);
   const overview = useManaged(kind);
   const o = overview.data;
-  const last = o?.deliveries?.find(d => d.status !== 'superseded');
+  const last = o?.deliveries?.find(d => d.status !== 'superseded' && d.status !== 'cancelled');
   const busy = last?.status === 'approved' || last?.status === 'running';
   return (
     <>
@@ -141,8 +141,12 @@ function TargetRow({ kind, target, admin, selfApproval, index }: { kind: Managed
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => update.mutate({ id: target.id, enabled: !target.enabled }, { onError: fail })}>
-                  {target.enabled ? <Ban size={14} aria-hidden /> : <CheckCircle2 size={14} aria-hidden />}{t(target.enabled ? 'disable' : 'enable')}
+                <DropdownMenuItem onSelect={() => update.mutate({ id: target.id, enabled: !target.enabled }, { onError: fail })} className="items-start">
+                  {target.enabled ? <Ban size={14} aria-hidden className="mt-0.5" /> : <CheckCircle2 size={14} aria-hidden className="mt-0.5" />}
+                  <span className="flex flex-col gap-0.5">
+                    <span>{t(target.enabled ? 'disable' : 'enable')}</span>
+                    <span className="max-w-56 text-[11px] leading-snug text-dim">{t(target.enabled ? 'disableHint' : 'enableHint')}</span>
+                  </span>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => { remove.reset(); setConfirmRemove(true); }}><Trash2 size={14} aria-hidden />{t('remove')}</DropdownMenuItem>
@@ -236,13 +240,13 @@ function AddTarget({ kind, candidates, selfApproval, first }: { kind: ManagedKin
 }
 
 const statusTone: Record<DeliveryStatus, Tone> = {
-  pending: 'warn', approved: 'info', running: 'info', applied: 'ok', failed: 'bad', rejected: 'neutral', superseded: 'neutral',
+  pending: 'warn', approved: 'info', running: 'info', applied: 'ok', failed: 'bad', rejected: 'neutral', superseded: 'neutral', cancelled: 'neutral',
 };
 
 function StatusIcon({ status }: { status: DeliveryStatus }) {
-  const Icon = { pending: Clock, approved: Clock, running: Loader2, applied: CheckCircle2, failed: XCircle, rejected: Ban, superseded: Ban }[status];
+  const Icon = { pending: Clock, approved: Clock, running: Loader2, applied: CheckCircle2, failed: XCircle, rejected: Ban, superseded: Ban, cancelled: Ban }[status];
   const tint = { pending: 'bg-warn-soft text-warn', approved: 'bg-info-soft text-info', running: 'bg-info-soft text-info', applied: 'bg-ok-soft text-ok',
-    failed: 'bg-bad-soft text-bad-text', rejected: 'bg-panel-2 text-muted', superseded: 'bg-panel-2 text-dim' }[status];
+    failed: 'bg-bad-soft text-bad-text', rejected: 'bg-panel-2 text-muted', superseded: 'bg-panel-2 text-dim', cancelled: 'bg-panel-2 text-muted' }[status];
   return (
     <span className={cx('relative z-10 grid size-6 shrink-0 place-items-center rounded-full', tint)}>
       <Icon size={13} aria-hidden className={status === 'running' ? 'animate-spin' : undefined} />
@@ -259,7 +263,7 @@ function DeliveryRow({ kind, delivery: d, me, index, last }: { kind: ManagedKind
   const own = d.status === 'pending' && !d.may_decide && d.requested_by === me;
   const who = d.auto_approved ? t('autoApproved') : d.decided_by;
   return (
-    <li className={cx('ui-reveal relative flex gap-3 pb-3', d.status === 'superseded' && 'opacity-60')} style={{ animationDelay: `${index * 25}ms` }}>
+    <li className={cx('ui-reveal relative flex gap-3 pb-3', (d.status === 'superseded' || d.status === 'cancelled') && 'opacity-60')} style={{ animationDelay: `${index * 25}ms` }}>
       {!last && <span aria-hidden className="absolute bottom-0 left-3 top-6 w-px bg-line" />}
       <StatusIcon status={d.status} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5 pt-0.5">
@@ -271,7 +275,7 @@ function DeliveryRow({ kind, delivery: d, me, index, last }: { kind: ManagedKind
         </span>
         <span className="text-xs text-dim">
           {formatRecent(d.requested_at, timezone)} · {t(`trigger.${d.trigger}`, { who: d.requested_by })}
-          {who && d.status !== 'pending' && d.status !== 'superseded' && <> · {t(d.status === 'rejected' ? 'rejectedBy' : 'approvedBy', { who })}</>}
+          {who && d.status !== 'pending' && d.status !== 'superseded' && d.status !== 'cancelled' && <> · {t(d.status === 'rejected' ? 'rejectedBy' : 'approvedBy', { who })}</>}
         </span>
         {d.status === 'failed' && (d.result_message || d.result_code) && (
           <p className="m-0 mt-1 rounded-md bg-bad-soft/40 px-2 py-1.5 text-xs text-bad-text">
@@ -280,6 +284,8 @@ function DeliveryRow({ kind, delivery: d, me, index, last }: { kind: ManagedKind
           </p>
         )}
         {d.status === 'applied' && d.result_message && <p className="m-0 mt-1 text-xs text-warn">{d.result_message}</p>}
+        {d.status === 'cancelled' && <p className="m-0 text-xs text-muted">{t(`result.${d.result_code}`, { defaultValue: d.result_message || d.result_code })}</p>}
+        {d.started_before_disable && <p className="m-0 text-xs text-warn">{t('inFlight')}</p>}
         {d.status === 'rejected' && d.decision_note && <p className="m-0 text-xs text-muted">“{d.decision_note}”</p>}
         {d.may_decide && (
           <div className="mt-1.5 flex gap-1.5">

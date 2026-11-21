@@ -4,7 +4,7 @@ package managed
 const deliverySelect = `SELECT d.id, d.target_id, t.kind, t.device_id, dev.name AS device_name,
 	d.sha256, d.size, d.status, d."trigger", d.requested_by, d.requested_at,
 	d.decided_by, d.decided_at, d.decision_note, d.auto_approved, d.self_approval,
-	d.result_code, d.result_message, d.previous_sha256, d.finished_at
+	d.result_code, d.result_message, d.previous_sha256, d.finished_at, d.started_before_disable
 	FROM managed_deliveries d
 	JOIN managed_targets t ON t.id = d.target_id
 	JOIN devices dev ON dev.id = t.device_id`

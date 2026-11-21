@@ -315,3 +315,161 @@ func TestOutOfOrderSupersededAndTimeout(t *testing.T) {
 		t.Fatalf("timed out delivery %s %s, sealed kept = %v", status, code, sealed)
 	}
 }
+
+func TestDisableCancelsQueuedDeliveries(t *testing.T) {
+	pool := testDB(t)
+	ctx := context.Background()
+	var edgeID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO devices (name, facts) VALUES ('am-01', '{}') RETURNING id`).Scan(&edgeID); err != nil {
+		t.Fatal(err)
+	}
+	devs := &fakeDevices{answer: edgeproto.ManagedWriteResult{OK: true}, list: []devices.Device{{ID: edgeID, Name: "am-01", Status: "online",
+		Facts: edgeproto.HostFacts{Capabilities: []edgeproto.Capability{{Name: edgeproto.CapManagedAlertmanager, Granted: true, State: edgeproto.StateOK}}}}}}
+	var content string
+	source := SourceFuncs{
+		ReadyFunc:   func(context.Context) (string, string) { return "", "" },
+		ContentFunc: func(context.Context) ([]byte, error) { return []byte(content), nil },
+	}
+	box, err := secrets.New("test-master-key-test-master-key-00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	m := New(pool, jobs.New(pool, log), box, devs, func() bool { return false }, map[string]Source{KindAlertmanager: source}, log)
+	alice := auth.User{ID: 1, Username: "alice", Role: "admin"}
+	bob := auth.User{ID: 2, Username: "bob", Role: "admin"}
+	target, err := m.createTarget(ctx, KindAlertmanager, edgeID, false, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	propose := func(text string) int64 {
+		t.Helper()
+		content = text
+		d, err := m.propose(ctx, target.ID, alice.Username, true)
+		if err != nil || d.Status != StatusPending {
+			t.Fatalf("proposal %+v (%v)", d, err)
+		}
+		return d.ID
+	}
+	approve := func(id int64, user auth.User) {
+		t.Helper()
+		if d, err := m.decide(ctx, id, user, true, ""); err != nil || d.Status != StatusApproved {
+			t.Fatalf("approval %+v (%v)", d, err)
+		}
+	}
+	setEnabled := func(enabled bool) {
+		t.Helper()
+		if updated, err := m.updateTarget(ctx, target.ID, nil, &enabled, bob); err != nil || updated.Enabled != enabled {
+			t.Fatalf("set enabled = %v: %+v (%v)", enabled, updated, err)
+		}
+	}
+	checkCancelled := func(id int64) {
+		t.Helper()
+		var status, code string
+		var cleared, finished bool
+		if err := pool.QueryRow(ctx, `SELECT status, result_code, sealed IS NULL, finished_at IS NOT NULL FROM managed_deliveries WHERE id = $1`, id).
+			Scan(&status, &code, &cleared, &finished); err != nil || status != StatusCancelled || code != "target_disabled" || !cleared || !finished {
+			t.Fatalf("delivery %d: status = %q, code = %q, sealed cleared = %v, finished = %v (%v)", id, status, code, cleared, finished, err)
+		}
+	}
+	checkCancelAudit := func(id int64, wantActor string) {
+		t.Helper()
+		var actor, kind, reason string
+		var deviceID, targetID int64
+		if err := pool.QueryRow(ctx, `SELECT actor, detail->>'kind', detail->>'reason',
+			(detail->>'device_id')::bigint, (detail->>'target_id')::bigint
+			FROM audit_log WHERE action = 'managed.delivery.cancel' AND target = 'managed_delivery:' || $1::bigint::text`, id).
+			Scan(&actor, &kind, &reason, &deviceID, &targetID); err != nil || actor != wantActor || kind != KindAlertmanager ||
+			reason != "target_disabled" || deviceID != edgeID || targetID != target.ID {
+			t.Fatalf("cancel audit for %d: actor = %q, kind = %q, reason = %q, device = %d, target = %d (%v)", id, actor, kind, reason, deviceID, targetID, err)
+		}
+	}
+	getDelivery := func(id int64) Delivery {
+		t.Helper()
+		rows, err := pool.Query(ctx, deliverySelect+` WHERE d.id = $1`, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := pgx.CollectOneRow(rows, pgx.RowToStructByNameLax[Delivery])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+
+	const runningContent = "route: {receiver: picus}\n"
+	running := propose(runningContent)
+	approve(running, bob)
+	if _, err := pool.Exec(ctx, `UPDATE managed_deliveries SET status = 'running' WHERE id = $1`, running); err != nil {
+		t.Fatal(err)
+	}
+	approved := propose("route: {receiver: picus, group_wait: 30s}\n")
+	approve(approved, bob)
+	pending := propose("route: {receiver: picus, group_wait: 45s}\n")
+
+	setEnabled(false)
+	var audited, cancelled, inFlight int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'managed.delivery.cancel'`).Scan(&audited); err != nil || audited != 2 {
+		t.Fatalf("cancel audit count = %d (%v)", audited, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT (detail->>'cancelled')::int, (detail->>'in_flight')::int
+		FROM audit_log WHERE action = 'managed.target.update' AND actor = 'bob' AND target = 'managed_target:' || $1::bigint::text`, target.ID).
+		Scan(&cancelled, &inFlight); err != nil || cancelled != 2 || inFlight != 1 {
+		t.Fatalf("target audit: cancelled = %d, in_flight = %d (%v)", cancelled, inFlight, err)
+	}
+	for _, id := range []int64{pending, approved} {
+		checkCancelled(id)
+		checkCancelAudit(id, bob.Username)
+		for _, approve := range []bool{true, false} {
+			var refusal *Error
+			if _, err := m.decide(ctx, id, bob, approve, "reviewed"); !errors.As(err, &refusal) ||
+				refusal.Status != http.StatusConflict || refusal.Code != "managed.target_disabled" {
+				t.Fatalf("decide delivery %d with approve = %v: %v", id, approve, err)
+			}
+		}
+	}
+	if err := m.execute(ctx, approved); err != nil || len(devs.writes) != 0 {
+		t.Fatalf("execute cancelled delivery: Edge calls = %d (%v)", len(devs.writes), err)
+	}
+	checkCancelled(approved)
+	if d := getDelivery(running); d.Status != StatusRunning || !d.StartedBeforeDisable {
+		t.Fatalf("running delivery after disable: %+v", d)
+	}
+	if err := m.execute(ctx, running); err != nil || len(devs.writes) != 1 || devs.writes[0].Content != runningContent {
+		t.Fatalf("execute in-flight delivery: Edge writes = %+v (%v)", devs.writes, err)
+	}
+	if d := getDelivery(running); d.Status != StatusApplied || !d.StartedBeforeDisable {
+		t.Fatalf("applied delivery after disable: %+v", d)
+	}
+
+	content = runningContent
+	setEnabled(true)
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM managed_deliveries WHERE target_id = $1`, target.ID).Scan(&count); err != nil || count != 3 {
+		t.Fatalf("delivery count after enabling with unchanged content = %d (%v)", count, err)
+	}
+	checkCancelled(pending)
+	checkCancelled(approved)
+	content = "route: {receiver: picus, group_wait: 60s}\n"
+	setEnabled(false)
+	setEnabled(true)
+	var reenabledID int64
+	if err := pool.QueryRow(ctx, `SELECT count(*), COALESCE(max(id), 0) FROM managed_deliveries WHERE target_id = $1 AND id > $2`, target.ID, pending).
+		Scan(&count, &reenabledID); err != nil || count != 1 {
+		t.Fatalf("new deliveries after enabling with changed content = %d (%v)", count, err)
+	}
+	if d := getDelivery(reenabledID); d.Status != StatusPending || d.RequestedBy != bob.Username || d.Trigger != "change" {
+		t.Fatalf("proposal after enabling with changed content: %+v", d)
+	}
+
+	approve(reenabledID, alice)
+	// Bypass updateTarget so the worker sees an approved delivery on a disabled target.
+	if _, err := pool.Exec(ctx, `UPDATE managed_targets SET enabled = false WHERE id = $1`, target.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.execute(ctx, reenabledID); err != nil || len(devs.writes) != 1 {
+		t.Fatalf("execute approved delivery on disabled target: Edge calls = %d (%v)", len(devs.writes), err)
+	}
+	checkCancelled(reenabledID)
+	checkCancelAudit(reenabledID, "system")
+}

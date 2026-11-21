@@ -35,6 +35,8 @@
   "more": "More",
   "enable": "Enable",
   "disable": "Disable",
+  "disableHint": "Disabling cancels the queued deliveries",
+  "enableHint": "Enabling proposes the current configuration again",
   "remove": "Remove",
   "removeTitle": "Remove {{name}}?",
   "removeBody": "Later changes are no longer delivered to this machine. The file already written stays as it is.",
@@ -71,7 +73,8 @@
     "applied": "In effect",
     "failed": "Failed",
     "rejected": "Rejected",
-    "superseded": "Superseded"
+    "superseded": "Superseded",
+    "cancelled": "Cancelled"
   },
   "trigger": {
     "change": "Proposed when {{who}} saved",
@@ -81,6 +84,7 @@
   "rejectedBy": "rejected by {{who}}",
   "autoApproved": "auto-approve",
   "unchanged": "Unchanged, reloaded only",
+  "inFlight": "Started before the target was disabled; the outcome is recorded and nothing is undone",
   "approve": "Approve",
   "reject": "Reject",
   "rejectTitle": "Reject this delivery",
@@ -103,7 +107,8 @@
     "no_answer": "The Edge's answer could not be read",
     "not_loaded": "Alertmanager did not load the new file after the reload; the previous one is back (a single-file bind mount cannot see the replacement, mount the directory instead)",
     "outside_file": "The configuration references a new file outside the Alertmanager directory; the Edge refused it",
-    "content_missing": "The delivery content was cleared; deliver again"
+    "content_missing": "The delivery content was cleared; deliver again",
+    "target_disabled": "Cancelled: the target was disabled"
   },
   "errors": {
     "invalid_kind": "Unsupported delivery type",
@@ -116,7 +121,7 @@
     "unavailable": "Cannot tell right now whether delivery is possible",
     "too_large": "The generated file is larger than 512 KB and cannot go through an Edge",
     "not_found": "The target or delivery does not exist",
-    "target_disabled": "This target is disabled",
+    "target_disabled": "The target is disabled; its queued deliveries were cancelled",
     "device_not_found": "The machine does not exist",
     "capability_missing": "This machine's Edge cannot write this file",
     "target_exists": "This machine is already a target",
