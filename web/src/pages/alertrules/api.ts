@@ -68,8 +68,11 @@ interface RuleList {
 export interface RuleDelivery {
   mode: 'bundled' | 'ruler' | 'file' | 'unknown' | 'none';
   namespace?: string;
-  drift: { state: 'in_sync' | 'drifted' | 'unreadable'; differences: string[] | null; message: string } | null;
+  /** `unverified`: settings the rule engine's runtime API does not show as written (a group's evaluation interval is only reported as the effective one), so they were not compared. */
+  drift: { state: 'in_sync' | 'drifted' | 'unreadable'; differences: string[] | null; message: string; unverified?: UnverifiedField[] | null } | null;
 }
+
+export type UnverifiedField = 'group_interval' | 'group_query_offset' | 'group_limit' | 'keep_firing_for';
 
 export const ruleFileURL = '/api/v1/alert-rules/file';
 

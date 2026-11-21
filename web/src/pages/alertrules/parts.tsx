@@ -88,8 +88,13 @@ export function DeliveryBar({ delivery }: { delivery: RuleDelivery }) {
   const [open, setOpen] = useState(false);
   const drift = delivery.drift;
   const differences = drift?.state === 'drifted' ? drift.differences ?? [] : [];
-  const tone: Tone = !drift ? 'neutral' : drift.state === 'in_sync' ? 'ok' : 'warn';
-  const state = !drift ? '' : drift.state === 'drifted' ? t('delivery.drifted', { count: differences.length }) : t(`delivery.${drift.state === 'in_sync' ? 'inSync' : 'unreadable'}`);
+  // Settings the runtime API cannot show as written were not compared: matching the rest is not "in sync".
+  const unverified = drift?.state === 'unreadable' ? [] : drift?.unverified ?? [];
+  const partial = drift?.state === 'in_sync' && unverified.length > 0;
+  const tone: Tone = !drift ? 'neutral' : drift.state === 'in_sync' ? (partial ? 'info' : 'ok') : 'warn';
+  const state = !drift ? '' : drift.state === 'drifted' ? t('delivery.drifted', { count: differences.length })
+    : partial ? t('delivery.visibleInSync') : t(`delivery.${drift.state === 'in_sync' ? 'inSync' : 'unreadable'}`);
+  const unverifiedText = unverified.map(field => t(`delivery.field.${field}`)).join(t('delivery.separator'));
   return (
     <section aria-label={t('delivery.title')} className="ui-reveal rounded-xl border border-line bg-panel/40">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5">
@@ -100,7 +105,7 @@ export function DeliveryBar({ delivery }: { delivery: RuleDelivery }) {
           <span className="flex flex-wrap items-center gap-2 text-[13px] font-medium">
             {t(`delivery.mode.${delivery.mode}`, { namespace: delivery.namespace })}
             {drift && (
-              <button type="button" disabled={differences.length === 0 && !drift.message} onClick={() => setOpen(o => !o)} aria-expanded={open}
+              <button type="button" disabled={differences.length === 0 && !drift.message && unverified.length === 0} onClick={() => setOpen(o => !o)} aria-expanded={open}
                 className="motion-fast inline-flex rounded outline-offset-2 transition-opacity enabled:hover:opacity-80">
                 <Badge tone={tone}>{state}</Badge>
               </button>
@@ -120,6 +125,7 @@ export function DeliveryBar({ delivery }: { delivery: RuleDelivery }) {
           <div className="flex flex-col gap-1 border-t border-line px-3.5 py-2.5 text-xs">
             {drift?.message && <p className="m-0 text-muted">{drift.message}</p>}
             {differences.map((d, i) => <p key={i} className="m-0 flex gap-2 text-muted"><span className="text-warn" aria-hidden>•</span>{d}</p>)}
+            {unverified.length > 0 && <p className="m-0 text-dim">{t('delivery.unverified', { fields: unverifiedText })}</p>}
           </div>
         </div>
       </div>

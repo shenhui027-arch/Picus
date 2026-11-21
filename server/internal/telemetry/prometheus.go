@@ -153,6 +153,14 @@ func (m *Module) metricPanels(w http.ResponseWriter, r *http.Request, _ auth.Use
 
 // promAPI builds a client and returns the source setting it used.
 func (m *Module) promAPI() (v1.API, config.Component, error) {
+	client, base, err := m.promClient()
+	if err != nil {
+		return nil, base, err
+	}
+	return v1.NewAPI(client), base, nil
+}
+
+func (m *Module) promClient() (api.Client, config.Component, error) {
 	base, err := m.baseURL(prometheusSource)
 	if err != nil {
 		return nil, base, err
@@ -161,7 +169,7 @@ func (m *Module) promAPI() (v1.API, config.Component, error) {
 	if err != nil {
 		return nil, base, &userError{status: http.StatusServiceUnavailable, code: "telemetry.prometheus_url_invalid", message: "Prometheus 的地址不合法，请到「设置 → 数据源」修改"}
 	}
-	return v1.NewAPI(client), base, nil
+	return client, base, nil
 }
 
 // limitTransport caps response bodies. client_golang reads the whole answer into memory, so the

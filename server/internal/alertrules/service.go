@@ -325,7 +325,7 @@ func (s *Service) publishRuler(ctx context.Context, d delivery, value *ruleCatal
 		actual, data, err := s.rulerGroup(ctx, d, source)
 		failure = err
 		if failure == nil {
-			result := compareRules(value, actual.Rules)
+			result := compareGroup(value, actual)
 			if result.State == "in_sync" && (data == nil) == (value.enabled == 0) {
 				return nil
 			}
@@ -432,6 +432,14 @@ type driftResult struct {
 	State       string   `json:"state"`
 	Differences []string `json:"differences"`
 	Message     string   `json:"message"`
+	Unverified  []string `json:"unverified"`
+}
+
+func (r *driftResult) addDifference(difference string) {
+	if len(r.Differences) < 20 {
+		r.Differences = append(r.Differences, difference)
+	}
+	r.State = "drifted"
 }
 
 func (s *Service) drift(ctx context.Context, d delivery) driftResult {
@@ -453,20 +461,62 @@ func (s *Service) drift(ctx context.Context, d delivery) driftResult {
 			message = "Ruler 拒绝了请求"
 		}
 		s.log.Warn("read Ruler rule group", "code", failure.Code, "message", failure.Message)
-		return driftResult{State: "unreadable", Differences: []string{}, Message: message}
+		return driftResult{State: "unreadable", Differences: []string{}, Message: message, Unverified: []string{}}
 	}
-	return compareRules(value, group.Rules)
+	return compareGroup(value, group)
 }
 
-func fileDrift(value *ruleCatalog, groups []v1.RuleGroup) driftResult {
+func (s *Service) fileDrift(ctx context.Context, value *ruleCatalog, groups []v1.RuleGroup) driftResult {
+	result := driftResult{State: "in_sync", Differences: []string{}, Unverified: []string{"group_interval", "group_query_offset"}}
+	fieldsByFile := make(map[string]telemetry.RuleGroupFields)
+	if reader, ok := s.rules.(interface {
+		AlertRuleFields(context.Context) ([]telemetry.RuleGroupFields, error)
+	}); ok {
+		fields, err := reader.AlertRuleFields(ctx)
+		if err != nil {
+			code := "alertrules.rules_unreadable"
+			if failure, ok := telemetry.FailureOf(err); ok {
+				code = failure.Code
+			}
+			s.log.Warn("read supplemental Prometheus alert rule fields", "code", code)
+		} else {
+			for _, group := range fields {
+				if group.Name == groupName {
+					fieldsByFile[group.File] = group
+				}
+			}
+		}
+	}
+
+	want := expectedRuleGroup(value)
 	var actual []rulefmt.Rule
+	missingKeepFiringFor := make(map[int]bool)
+	var groupCount, limitsRead, alertCount int
+	var limitDiffers bool
 	for _, group := range groups {
 		if group.Name != groupName {
 			continue
 		}
+		groupCount++
+		fields := fieldsByFile[group.File]
+		if fields.Limit != nil {
+			limitsRead++
+			limitDiffers = limitDiffers || want.Limit != *fields.Limit
+		}
+		keepByName := make(map[string]*float64, len(fields.Rules))
+		for _, rule := range fields.Rules {
+			keepByName[rule.Name] = rule.KeepFiringFor
+		}
 		for _, raw := range group.Rules {
 			switch rule := raw.(type) {
 			case v1.AlertingRule:
+				alertCount++
+				var keepFiringFor model.Duration
+				if seconds := keepByName[rule.Name]; seconds != nil {
+					keepFiringFor = model.Duration(math.Round(*seconds * float64(time.Second)))
+				} else {
+					missingKeepFiringFor[len(actual)] = true
+				}
 				labels := make(map[string]string, len(rule.Labels))
 				for name, label := range rule.Labels {
 					labels[string(name)] = string(label)
@@ -477,59 +527,97 @@ func fileDrift(value *ruleCatalog, groups []v1.RuleGroup) driftResult {
 				}
 				actual = append(actual, rulefmt.Rule{
 					Alert: rule.Name, Expr: rule.Query, For: model.Duration(math.Round(rule.Duration * float64(time.Second))),
-					Labels: labels, Annotations: annotations,
+					KeepFiringFor: keepFiringFor, Labels: labels, Annotations: annotations,
 				})
 			case v1.RecordingRule:
 				actual = append(actual, rulefmt.Rule{Record: rule.Name})
 			}
 		}
 	}
-	return compareRules(value, actual)
+	if limitDiffers {
+		result.addDifference("规则组的告警数量上限不同")
+	}
+	if groupCount == 0 || limitsRead != groupCount {
+		result.Unverified = append(result.Unverified, "group_limit")
+	}
+	if alertCount == 0 || len(missingKeepFiringFor) > 0 {
+		result.Unverified = append(result.Unverified, "keep_firing_for")
+	}
+	slices.Sort(result.Unverified)
+	result.compareRules(want.Rules, actual, missingKeepFiringFor)
+	return result
 }
 
-func compareRules(value *ruleCatalog, actual []rulefmt.Rule) driftResult {
-	result := driftResult{State: "in_sync", Differences: []string{}}
-	add := func(difference string) {
-		if len(result.Differences) < 20 {
-			result.Differences = append(result.Differences, difference)
-		}
-		result.State = "drifted"
+func expectedRuleGroup(value *ruleCatalog) rulefmt.RuleGroup {
+	if value == nil {
+		return rulefmt.RuleGroup{}
 	}
-	wanted := make(map[string]rulefmt.Rule)
-	if value != nil {
-		for _, rule := range value.group.Rules {
-			wanted[rule.Alert] = rule
-		}
+	return value.group
+}
+
+// Picus 当前省略 interval、query_offset、limit、组 labels 和 keep_firing_for，期望值取自 ruleCatalog.group。
+// 缺省 interval 使用规则引擎的全局评估间隔（Prometheus 的 global.evaluation_interval 默认为 1m）。
+// 缺省 query_offset 使用全局偏移（Prometheus 的 global.rule_query_offset）。
+// 远端显式设置即构成漂移，即使数值等于全局默认值。例外：interval 显式写 0 时规则引擎同样用全局值，
+// 与缺省等价（rulefmt 也无法区分）；query_offset 显式写 0 会覆盖全局偏移，算漂移。
+// 文件模式只能读到 interval、query_offset 的生效值，始终标记为未核验。
+// 缺省 limit 为 0（不限），组 labels 为空。缺省 keep_firing_for 为 0，条件消失即结束 firing，显式 0s 与缺省等价。
+func compareGroup(value *ruleCatalog, actual rulefmt.RuleGroup) driftResult {
+	result := driftResult{State: "in_sync", Differences: []string{}, Unverified: []string{}}
+	want := expectedRuleGroup(value)
+	if want.Interval != actual.Interval {
+		result.addDifference("规则组的评估间隔不同")
 	}
-	for _, got := range actual {
+	if (want.QueryOffset == nil) != (actual.QueryOffset == nil) ||
+		(want.QueryOffset != nil && *want.QueryOffset != *actual.QueryOffset) {
+		result.addDifference("规则组的查询偏移不同")
+	}
+	if want.Limit != actual.Limit {
+		result.addDifference("规则组的告警数量上限不同")
+	}
+	if !maps.Equal(want.Labels, actual.Labels) {
+		result.addDifference("规则组的标签不同")
+	}
+	result.compareRules(want.Rules, actual.Rules, nil)
+	return result
+}
+
+func (r *driftResult) compareRules(expected, actual []rulefmt.Rule, missingKeepFiringFor map[int]bool) {
+	wanted := make(map[string]rulefmt.Rule, len(expected))
+	for _, rule := range expected {
+		wanted[rule.Alert] = rule
+	}
+	for index, got := range actual {
 		if got.Record != "" {
-			add("多出规则 " + got.Record)
+			r.addDifference("多出规则 " + got.Record)
 			continue
 		}
 		want, ok := wanted[got.Alert]
 		if !ok {
-			add("多出规则 " + got.Alert)
+			r.addDifference("多出规则 " + got.Alert)
 			continue
 		}
 		delete(wanted, got.Alert)
 		prefix := "规则 " + got.Alert + " 的"
 		if normalExpr(want.Expr) != normalExpr(got.Expr) {
-			add(prefix + "表达式不同")
+			r.addDifference(prefix + "表达式不同")
 		}
 		if want.For != got.For {
-			add(prefix + "持续时间不同")
+			r.addDifference(prefix + "持续时间不同")
+		}
+		if !missingKeepFiringFor[index] && want.KeepFiringFor != got.KeepFiringFor {
+			r.addDifference(prefix + "恢复保持时间（keep_firing_for）不同")
 		}
 		if !maps.Equal(want.Labels, got.Labels) {
-			add(prefix + "标签不同")
+			r.addDifference(prefix + "标签不同")
 		}
 		if !maps.Equal(want.Annotations, got.Annotations) {
-			add(prefix + "注解不同")
+			r.addDifference(prefix + "注解不同")
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(wanted)) {
-		add("规则 " + name + " 未加载")
+		r.addDifference("规则 " + name + " 未加载")
 	}
-	return result
 }
 
 // restore puts the previous file back (or removes the new one) and asks Prometheus to load it again.

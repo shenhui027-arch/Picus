@@ -159,6 +159,15 @@
     "drifted_one": "{{count}} 處不一致",
     "drifted_other": "{{count}} 處不一致",
     "unreadable": "讀不到已載入的規則",
-    "download": "下載規則檔案"
+    "download": "下載規則檔案",
+    "visibleInSync": "可見欄位一致",
+    "unverified": "只核驗了執行時介面能看到的欄位，未核驗：{{fields}}",
+    "separator": "、",
+    "field": {
+      "group_interval": "規則組評估間隔",
+      "group_query_offset": "規則組查詢偏移",
+      "group_limit": "規則組告警數量上限",
+      "keep_firing_for": "恢復保持時間（keep_firing_for）"
+    }
   }
 }

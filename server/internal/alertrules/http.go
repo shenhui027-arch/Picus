@@ -99,9 +99,9 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	switch d.Mode {
 	case "file":
 		if failed != nil {
-			info.Drift = &driftResult{State: "unreadable", Differences: []string{}, Message: failed.Message}
+			info.Drift = &driftResult{State: "unreadable", Differences: []string{}, Message: failed.Message, Unverified: []string{}}
 		} else {
-			result := fileDrift(value, groups)
+			result := s.fileDrift(ctx, value, groups)
 			info.Drift = &result
 		}
 	case "ruler":
