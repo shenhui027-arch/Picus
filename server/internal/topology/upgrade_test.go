@@ -2,6 +2,7 @@ package topology
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -29,41 +30,52 @@ func TestManagedHostFollowsItsDevice(t *testing.T) {
 	}
 }
 
-// Old per-port instances of one process merge into its instance; a one-off command on an
-// ephemeral port is no instance; a short-lived ephemeral instance that went away is removed. Each
-// change is audited.
+// A broker keeps its node when its main port changes. The full listener list also drives
+// audited merges and cleanup of short-lived instances on ephemeral ports.
 func TestUpgradeLeftoverInstances(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	e.mod.store.interval = time.Minute
-	observe := func(ls ...edgeproto.Listener) {
+	observe := func(ls ...edgeproto.Listener) applied {
 		t.Helper()
-		e.apply(discover.FromHost(discover.ManagedHost{DeviceID: 7, Name: "mq-01"}, edgeproto.HostObservation{Listeners: ls}, nil))
+		return e.apply(discover.FromHost(discover.ManagedHost{DeviceID: 7, Name: "mq-01"}, edgeproto.HostObservation{Listeners: ls}, nil))
 	}
 	broker := func(port uint16) edgeproto.Listener {
 		return edgeproto.Listener{Protocol: "tcp", Address: "0.0.0.0", Port: port, PID: 1, Process: "kafka.Kafka"}
 	}
-	observe(broker(9092))
+	brokerID := observe(broker(9092)).ids["mw:kafka"]
 	host := e.keyNode("device:7")
-	old := func(key, subtype string, age time.Duration) int64 {
+	old := func(subtype string, port int, age time.Duration) int64 {
 		t.Helper()
+		key := fmt.Sprintf("%s/tcp/%d", subtype, port)
+		attrs := map[string]any{
+			discover.AttrSubtype: subtype, discover.AttrIdentity: subtype, discover.AttrProtocol: "tcp",
+			discover.AttrPort: port, discover.AttrScope: discover.ScopeHost, discover.AttrListenPorts: []int{port},
+			discover.AttrContainerID: "", discover.AttrContainerPorts: []int{},
+		}
 		var id int64
 		if err := e.pool.QueryRow(ctx, `INSERT INTO topology_nodes (kind, key, name, attrs, owner_id, created_at)
-			VALUES ('middleware', $1, $1, jsonb_build_object('subtype', $2::text), $3, now() - $4::double precision * interval '1 second') RETURNING id`,
-			key, subtype, host, age.Seconds()).Scan(&id); err != nil {
+			VALUES ('middleware', $1, $1, $2, $3, now() - $4::double precision * interval '1 second') RETURNING id`,
+			key, attrs, host, age.Seconds()).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		e.exec(`INSERT INTO topology_node_sources (node_id, source, weak, last_seen_at) VALUES ($1, 'edge', false, now() - interval '1 minute')`, id)
 		return id
 	}
-	perPort := old("tcp/9093", "kafka", 48*time.Hour)
-	jmx := old("tcp/34864", "kafka", 48*time.Hour)
-	once := old("tcp/40001", "zookeeper", 0)
-	lasting := old("tcp/41000", "zookeeper", 2*time.Hour)
+	perPort := old("kafka", 9093, 48*time.Hour)
+	jmx := old("kafka", 34864, 48*time.Hour)
+	once := old("zookeeper", 40001, time.Minute)
+	lasting := old("zookeeper", 41000, 2*time.Hour)
 
-	observe(broker(9092), broker(9093), broker(34864),
+	current := observe(broker(9093),
 		edgeproto.Listener{Protocol: "tcp", Address: "::", Port: 34969, PID: 2, Process: "kafka.admin.BrokerApiVersionsCommand"})
 
+	if got := current.ids["mw:kafka"]; brokerID == 0 || got != brokerID {
+		t.Fatalf("broker id after port change = %d, want %d", got, brokerID)
+	}
+	if n := e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1 AND attrs->>'port' = '9093'`, brokerID); n != 1 {
+		t.Fatal("the broker node did not record the new main port")
+	}
 	if n := e.count(`SELECT count(*) FROM topology_nodes WHERE kind = 'middleware' AND owner_id = $1 AND attrs->>'subtype' = 'kafka'`, host); n != 1 {
 		t.Fatalf("kafka instances %d, want the broker only", n)
 	}
@@ -87,7 +99,7 @@ func TestUpgradeLeftoverInstances(t *testing.T) {
 	}
 
 	// A round without the listener list says nothing about what is missing.
-	gone := old("tcp/40002", "zookeeper", 0)
+	gone := old("zookeeper", 40002, time.Minute)
 	e.apply(discover.FromHost(discover.ManagedHost{DeviceID: 7, Name: "mq-01"}, edgeproto.HostObservation{}, nil))
 	if n := e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, gone); n != 1 {
 		t.Error("nothing is cleaned up from a round that could not read the listeners")

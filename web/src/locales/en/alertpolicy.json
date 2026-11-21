@@ -255,7 +255,7 @@
     "download": "Download",
     "import": "Import",
     "publicUrlMissing": "Set server.public_url in application.yaml first, so the configuration knows where to send alerts back",
-    "unmanagedHint": "The bundled Alertmanager still runs the alertmanager.yml from before the upgrade. Import config.bak-*/alertmanager.yml from the install directory and Picus takes it over."
+    "unmanagedHint": "The bundled Alertmanager runs an alertmanager.yml with changes of its own. Import that file and Picus takes it over."
   },
   "import": {
     "title": "Import Alertmanager configuration",

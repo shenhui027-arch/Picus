@@ -31,8 +31,6 @@ const (
 	maxErrorText       = 300
 	statusOnline       = "online"
 	recordDeadline     = 5 * time.Second
-	// A run started by a version that did not plan device jobs from a snapshot; it has nothing left to continue it.
-	failureInterrupted = "interrupted_by_upgrade"
 )
 
 // Devices is what the module needs of the device module.
@@ -140,11 +138,6 @@ func (m *Module) createRun(ctx context.Context, tx pgx.Tx, taskID int64, trigger
 // A task whose run is still going is left due, so it runs as soon as that one ends.
 func (m *Module) tick(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx,
-			`UPDATE inspection_runs SET status = 'failed', finished_at = now(), failure_code = $1
-			  WHERE status = 'running' AND checks IS NULL`, failureInterrupted); err != nil {
-			return fmt.Errorf("fail interrupted runs: %w", err)
-		}
 		if _, err := tx.Exec(ctx,
 			`UPDATE inspection_runs SET status = 'failed', finished_at = now()
 			  WHERE status IN ('queued', 'running') AND created_at < now() - make_interval(secs => $1)`,

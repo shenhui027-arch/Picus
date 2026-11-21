@@ -383,21 +383,4 @@ func TestCatalogWritePublishesAndRevertsOnFailure(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, Dir, "ui", catalog.FileName("HostDown")+".yaml")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("conflicting UI file: %v", err)
 	}
-
-	s.UseSources(source)
-	if _, err := testPool.Exec(ctx, `INSERT INTO catalog_versions
-		(category, entry_key, version, op, source, layer, file, after_yaml)
-		VALUES ('alert-rules', 'FromUpgrade', 1, 'import', 'upgrade', 'ui', 'ui/FromUpgrade.yaml',
-			'{"name":"FromUpgrade","expr":"up == 0","severity":"info","enabled":true}')`); err != nil {
-		t.Fatal(err)
-	}
-	if count, err := catalogedit.New(testPool, root, log).Heal(ctx, Dir); err != nil || count != 1 {
-		t.Fatalf("startup Heal: %d %v", count, err)
-	}
-	if _, err := catalog.Reload(root, Dir); err != nil {
-		t.Fatal(err)
-	}
-	if content := readFile(t, path); !strings.Contains(content, "FromUpgrade") || reloads.Load() != n+1 {
-		t.Fatalf("startup publication: reloads=%d content=%s", reloads.Load(), content)
-	}
 }

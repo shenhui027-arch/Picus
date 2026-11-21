@@ -101,8 +101,7 @@ step deploy/config docker compose -f deploy/compose.yaml --env-file deploy/confi
 step deploy/config-release env POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAGE_TAG=0.0.0 DATA_ROOT=/x docker compose -f deploy/compose.yaml \
   -f deploy/compose.release.yaml -f deploy/compose.external-observability.yaml -f deploy/compose.datadir.yaml config -q
 
-# install.sh upgrade against a stand-in docker: data directories exist before compose up, a hand-edited
-# alertmanager.yml is kept for the bundled Alertmanager until it is imported.
+# During a --data-dir upgrade, the data directories exist before Compose starts the containers.
 step deploy/upgrade-offline env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT:/repo:ro" -w /repo alpine:3.21 sh tools/verify-upgrade-offline.sh
 
 step deploy/rules env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT/deploy/config/rules:/rules:ro" -w /rules/tests --entrypoint promtool prom/prometheus:v3.5.0 test rules platform_test.yml host_test.yml service_test.yml middleware_test.yml datastores_test.yml trend_test.yml

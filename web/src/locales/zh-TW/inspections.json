@@ -125,9 +125,6 @@
   "summary": {
     "running": "正在巡檢…",
     "failed": "這次巡檢沒有完成",
-    "failure": {
-      "interrupted_by_upgrade": "這次巡檢在升級時被中斷，請重新執行"
-    },
     "empty": "沒有可巡檢的裝置",
     "problems": "{{problems}} 項需要處理，{{ok}} 項正常",
     "allOk": "全部 {{count}} 項正常",

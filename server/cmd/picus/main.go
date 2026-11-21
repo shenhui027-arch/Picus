@@ -266,9 +266,6 @@ func run(log *slog.Logger, path string) error {
 	if err := skillsModule.Reload(); err != nil {
 		log.Warn("reload skills", "error", err)
 	}
-	if err := skillsModule.ExportLegacy(ctx); err != nil {
-		log.Error("export legacy skills", "error", err)
-	}
 	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{AllowStdio: cfg.Features.MCPAllowStdio, PublicURL: cfg.Server.PublicURL, SerialReads: !cfg.Agent.MCPConcurrentReads}, log)
 	mcpModule.UseApprovals(actionsModule)
 	actionsModule.UseMCP(mcpModule)

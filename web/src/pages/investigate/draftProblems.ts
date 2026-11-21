@@ -2,8 +2,8 @@ import type { TFunction } from 'i18next';
 
 /**
  * Why the platform sent the model's last draft back, in the reader's language: each problem of the
- * draft_rejected gap by its code. A report saved before the problems had codes, or one whose
- * rejection the server could not tell apart, keeps the server's own detail.
+ * draft_rejected gap by its code. A rejection the server could not tell apart keeps the server's own
+ * detail.
  */
 export function draftRejectedDetail(params: Record<string, unknown>, t: TFunction<'investigate'>): unknown {
   if (!Array.isArray(params.problems) || params.problems.length === 0) return params.detail;

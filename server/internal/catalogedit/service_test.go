@@ -631,39 +631,15 @@ func testScanAndHeal(t *testing.T, f *fixture) {
 		t.Fatalf("self-heal: %d, %v", n, err)
 	}
 
-	const invalidImport = `{"threshold":0,"id":"bad-import"}`
-	for _, v := range []struct{ key, op, source, after string }{
-		{"imported", "import", "upgrade", `{"threshold":8,"id":"imported"}`},
-		{"bad-import", "import", "upgrade", invalidImport},
-		{"bad-heal", "update", "ui", "id: bad-heal\nthreshold: 0\n"},
-	} {
-		_, err := f.pool.Exec(ctx, `INSERT INTO catalog_versions (category, entry_key, version, op, source, layer, after_yaml)
-			VALUES ($1,$2,1,$3,$4,'ui',$5)`, f.d.Dir, v.key, v.op, v.source, v.after)
-		if err != nil {
-			t.Fatal(err)
-		}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO catalog_versions (category, entry_key, version, op, source, layer, after_yaml)
+		VALUES ($1,'bad-heal',1,'update','ui','ui',$2)`, f.d.Dir, "id: bad-heal\nthreshold: 0\n"); err != nil {
+		t.Fatal(err)
 	}
-	if n, err := f.Heal(ctx, f.d.Dir); err != nil || n != 1 {
-		t.Fatalf("import: %d, %v", n, err)
+	if n, err := f.Heal(ctx, f.d.Dir); err != nil || n != 0 {
+		t.Fatalf("heal with invalid version: %d, %v", n, err)
 	}
-	const imported = "id: imported\nthreshold: 8\n"
-	rows := f.history(t, "imported")
-	if len(rows) != 1 || rows[0].File != uiPath("imported") || rows[0].After == nil || *rows[0].After != imported ||
-		f.file(t, uiPath("imported")) != imported || f.auditCount(t, "imported", "system", "catalog.import") != 1 {
-		t.Fatalf("imported history = %+v", rows)
-	}
-	for _, key := range []string{"bad-import", "bad-heal"} {
-		if _, err := os.Stat(filepath.Join(f.root, f.d.Dir, uiPath(key))); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("invalid recovery wrote a UI file for %s: %v", key, err)
-		}
-	}
-	skipped := f.history(t, "bad-import")
-	var reason string
-	err := f.pool.QueryRow(ctx, "SELECT detail->>'error' FROM audit_log WHERE target=$1 AND action='catalog.import_skipped' AND actor='system'",
-		target(f.d.Dir, "bad-import")).Scan(&reason)
-	if len(skipped) != 1 || skipped[0].After == nil || *skipped[0].After != invalidImport || err != nil ||
-		!strings.Contains(reason, "阈值必须大于零") || f.auditCount(t, "bad-import", "system", "catalog.import_skipped") != 1 {
-		t.Fatalf("skipped import: history = %+v, reason = %q, err = %v", skipped, reason, err)
+	if _, err := os.Stat(filepath.Join(f.root, f.d.Dir, uiPath("bad-heal"))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("invalid recovery wrote a UI file for bad-heal: %v", err)
 	}
 	if n, err := f.Scan(ctx, f.d.Dir); err != nil || n != 0 {
 		t.Fatalf("scan after heal: %d, %v", n, err)

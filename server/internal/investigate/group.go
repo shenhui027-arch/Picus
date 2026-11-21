@@ -753,8 +753,8 @@ func seenOf(r Report) (map[int64]bool, bool) {
 }
 
 // looked says whether the report saw the member: it is waiting or running (it will see it), it recorded
-// the member among those it was told about, or, for a report from before that was recorded, it started
-// after the member joined.
+// the member among those it was told about, or it started after the member joined and kept no record
+// of who it saw (for example, when it failed before its steps were read).
 func looked(r Report, gm incidents.GroupMember) bool {
 	if r.Status == StatusQueued || r.Status == StatusInvestigating {
 		return true

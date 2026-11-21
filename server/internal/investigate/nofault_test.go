@@ -64,9 +64,11 @@ func TestCheckNoFault(t *testing.T) {
 	}
 	noData := tool(40, "E1", "query_promql", "query_promql：\"up\" 在 10:00–10:30（Prometheus）无数据：没有返回任何序列。没有数据不等于没有问题：可能是指标名不对。", agent.StepOK)
 	noData.Concluded, noData.Summary = true, "没有数据"
+	noData.Observation = agent.ObservationNoData
 	// With the conclusions switched off the tool gives the result itself, under the same summary.
 	noDataRaw := tool(40, "E1", "query_logql", `{"lines":[]}`, agent.StepOK)
 	noDataRaw.Summary = "没有匹配的日志"
+	noDataRaw.Observation = agent.ObservationNoData
 	healthy := tool(40, "E1", "query_promql", "query_promql：\"up\" 在 10:00–10:30（Prometheus）无异常：全部为 1。", agent.StepOK)
 	healthy.Concluded = true
 	failedPage := []agent.Step{tool(41, "E7", "query_logql", "Loki 超时", agent.StepError), tool(42, "E8", "read_result", "Loki 超时", agent.StepOK)}
@@ -76,6 +78,7 @@ func TestCheckNoFault(t *testing.T) {
 	partialOverview := tool(45, "E11", "log_overview", `{"coverage":{"status":"partial"}}`, agent.StepOK)
 	partialOverview.Arguments = []byte(`{"service":"db-a"}`)
 	partialOverview.Summary = "日志没有读全：已读部分未见新出现、突增或消失的模板，其余未知"
+	partialOverview.Observation = agent.ObservationPartialScan
 	partialOverview.Targets = serviceTargetsForTest("db-a")
 	partialPage := tool(46, "E12", "read_result", partialOverview.Result, agent.StepOK)
 	partialPage.Arguments = []byte(`{"ref":"E11"}`)
@@ -116,11 +119,10 @@ func TestCheckNoFault(t *testing.T) {
 
 func TestCheckNoFaultWithReusedEvidence(t *testing.T) {
 	steps := []agent.Step{
-		{ID: 1, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E1", Summary: "没有数据"},
+		{ID: 1, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E1", Summary: "没有数据", Observation: agent.ObservationNoData},
 		{ID: 2, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E2", Origin: "E1", Summary: "沿用 E1"},
 		{ID: 3, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E3", Arguments: []byte(`{"ref":"E2"}`)},
 		{ID: 4, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E4", Origin: "E3", Summary: "沿用 E3"},
-		{ID: 5, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E5", Summary: "沿用 E1"},
 	}
 	for _, step := range steps {
 		raw := args(noFault(map[string]any{"evidence": evidence(1, step.Ref, "错误率与基线一致")}))
@@ -130,6 +132,7 @@ func TestCheckNoFaultWithReusedEvidence(t *testing.T) {
 	}
 
 	steps[0].Summary, steps[0].Result = "错误率与基线一致", "error_rate 0.01"
+	steps[0].Observation = ""
 	// The recorded ref wins even if the summary names a different step.
 	steps[1].Summary = "沿用 E99"
 	raw := args(noFault(map[string]any{"evidence": evidence(1, "E2", "错误率与基线一致")}))
@@ -229,7 +232,7 @@ func TestCheckShortBaselineWithPartialLogOverview(t *testing.T) {
 		{ID: 1, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E1",
 			Result: strings.Replace(candidatesResult("api"), `"verdict":"candidates"`, `"verdict":"insufficient_baseline"`, 1)},
 		{ID: 2, Kind: agent.StepTool, Name: "log_overview", Status: agent.StepOK, Ref: "E2",
-			Summary: "日志没有读全：已读部分未见新出现、突增或消失的模板，其余未知"},
+			Observation: agent.ObservationPartialScan, Summary: "日志没有读全：已读部分未见新出现、突增或消失的模板，其余未知"},
 	}
 	problems := draftProblems(args(map[string]any{
 		"candidate": "C1", "refutation": "用日志概览检查了变化",
@@ -244,7 +247,7 @@ func TestCheckShortBaselineWithReusedEmptyResult(t *testing.T) {
 	steps := []agent.Step{
 		{ID: 1, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E1",
 			Result: strings.Replace(candidatesResult("api"), `"verdict":"candidates"`, `"verdict":"insufficient_baseline"`, 1)},
-		{ID: 2, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E2", Summary: "没有数据"},
+		{ID: 2, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E2", Summary: "没有数据", Observation: agent.ObservationNoData},
 		{ID: 3, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E3", Origin: "E2", Summary: "沿用 E2"},
 	}
 	problems := draftProblems(args(map[string]any{

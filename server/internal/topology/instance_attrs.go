@@ -27,7 +27,8 @@ func instanceSocket(attrs map[string]any, key string) instanceEndpoint {
 		return socket
 	}
 
-	// Read legacy keys only for nodes that have not been refreshed after the upgrade.
+	// Fill missing socket attributes from a tcp/<port>[/<container>] key or its UDP equivalent,
+	// as used by Prometheus nodes and weak references without attributes.
 	protocol, rest, _ := strings.Cut(key, "/")
 	rawPort, container, inside := strings.Cut(rest, "/")
 	port, err := strconv.ParseUint(rawPort, 10, 16)

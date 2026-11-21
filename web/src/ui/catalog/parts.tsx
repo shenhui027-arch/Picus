@@ -173,13 +173,12 @@ export function ConfigFileDialog<T>({ open, onOpenChange, dir, entry }: { open: 
 
 function actorOf(v: CatalogVersion, t: (k: string) => string) {
   if (v.source === 'file') return t('actor.file');
-  if (v.source === 'upgrade') return t('actor.upgrade');
   if (!v.actor || v.actor === 'system') return t('actor.system');
   return v.actor;
 }
 
 const opTone: Record<CatalogVersion['op'], Tone> = {
-  create: 'ok', update: 'accent', delete: 'bad', restore: 'neutral', rollback: 'warn', file_change: 'info', import: 'neutral',
+  create: 'ok', update: 'accent', delete: 'bad', restore: 'neutral', rollback: 'warn', file_change: 'info',
 };
 
 /** The rollback confirmation: which fields go back, then an optional note. */

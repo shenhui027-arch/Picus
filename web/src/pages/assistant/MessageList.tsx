@@ -87,7 +87,7 @@ function EndNote({ message, onRetry }: { message: Message; onRetry?: () => void 
   } else if (message.status === 'limit') {
     tone = 'text-warn';
     icon = <TriangleAlert size={14} className="shrink-0" aria-hidden />;
-    text = (message.notice_code ? t(`message.noticeCodes.${message.notice_code}`, { defaultValue: message.notice }) : message.notice) || t('message.limit');
+    text = t(`message.noticeCodes.${message.notice_code}`, { defaultValue: message.notice }) || t('message.limit');
   } else {
     tone = 'text-muted';
     icon = <CircleStop size={14} className="shrink-0 text-dim" aria-hidden />;

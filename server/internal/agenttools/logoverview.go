@@ -570,7 +570,7 @@ type logRouteOverview struct {
 			Query string `json:"query"`
 			Error string `json:"error"`
 		} `json:"failed"`
-		FaultSevereComplete *bool `json:"fault_severe_complete"`
+		FaultSevereComplete bool `json:"fault_severe_complete"`
 		Gaps                []struct {
 			Window string `json:"window"`
 			Levels string `json:"levels"`
@@ -727,8 +727,7 @@ func (t *toolset) logSpansOut(spans []logpattern.Span) []windowOut {
 func (t *toolset) overviewCoverage(resp logRouteOverview, fault window, baseline []logpattern.Span) logCoverage {
 	scan := resp.Scan
 	coverage := logCoverage{Status: "partial", Fault: "partial", Baseline: "none"}
-	// A complete combined scan implies fault coverage even when an older route omits the fault flag.
-	faultSevereComplete := scan.SevereComplete || (scan.FaultSevereComplete != nil && *scan.FaultSevereComplete)
+	faultSevereComplete := scan.SevereComplete || scan.FaultSevereComplete
 	var faultMissing, baselineMissing, faultWarnMissing, baselineWarnMissing bool
 	for _, gap := range scan.Gaps {
 		coverage.Missing = append(coverage.Missing, logGap{

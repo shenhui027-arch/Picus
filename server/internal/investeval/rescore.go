@@ -1,13 +1,5 @@
 package investeval
 
-import (
-	"regexp"
-	"strconv"
-)
-
-// simName is the name of a simulated question: class and seed ("c01-6").
-var simName = regexp.MustCompile(`^(c[0-9]+)-([0-9]+)$`)
-
 // Rescore scores the results of a stored run again by the current rules, from what results.json
 // keeps of each question: the report and the truth. The truth of a simulated question is drawn
 // again from the simulation, as the rules that derive it may have changed too. Whether the evidence
@@ -43,23 +35,11 @@ func Rescore(o Outcome) Outcome {
 	return out
 }
 
-// simTruth is the truth of a simulated result drawn again: from its simulation spec, or for a
-// result stored before it was kept, from its name and the built-in end.
+// simTruth regenerates the truth of a simulated result from its simulation spec.
 func simTruth(r Result) (Truth, bool) {
-	if r.Source != SourceSim {
-		return Truth{}, false
-	}
 	spec := r.Sim
-	if spec == nil {
-		m := simName.FindStringSubmatch(r.Name)
-		if m == nil {
-			return Truth{}, false
-		}
-		seed, err := strconv.ParseInt(m[2], 10, 64)
-		if err != nil {
-			return Truth{}, false
-		}
-		spec = &SimSpec{Class: m[1], Seed: seed, End: SimEnd}
+	if r.Source != SourceSim || spec == nil {
+		return Truth{}, false
 	}
 	s, _, err := Simulate(spec.Class, spec.Seed, spec.End)
 	if err != nil {

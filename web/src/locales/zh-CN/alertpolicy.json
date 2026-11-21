@@ -255,7 +255,7 @@
     "download": "下载配置",
     "import": "导入",
     "publicUrlMissing": "先在 application.yaml 设置 server.public_url，生成的配置才知道把告警发回哪里",
-    "unmanagedHint": "自带 Alertmanager 仍在用升级前的 alertmanager.yml。导入安装目录下 config.bak-*/alertmanager.yml 后由 Picus 接管。"
+    "unmanagedHint": "自带 Alertmanager 的 alertmanager.yml 有自定义内容。导入这份配置后由 Picus 接管。"
   },
   "import": {
     "title": "导入 Alertmanager 配置",

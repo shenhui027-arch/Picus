@@ -154,7 +154,7 @@ func TestLogOverviewTailsVerdict(t *testing.T) {
 				Template: "worker retry scheduled", Count: 30000, BaselineCount: 30000,
 			}}
 			complete := !tc.partial
-			resp.Scan.SevereComplete, resp.Scan.FaultSevereComplete, resp.Scan.BaselineSevereComplete = complete, &complete, true
+			resp.Scan.SevereComplete, resp.Scan.FaultSevereComplete, resp.Scan.BaselineSevereComplete = complete, complete, true
 			bucket := logRoutePeeled{
 				Window: tc.window, Service: "checkout", Anchor: "worker", Content: "complete", Lines: 30000,
 				TailLines: int64(tc.tailLines),

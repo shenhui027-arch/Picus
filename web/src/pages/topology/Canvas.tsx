@@ -127,8 +127,8 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
   const { node, now } = data;
   const { onSelect } = useContext(CanvasContext);
   useCatalog(); // draws again with the component's icon once the catalog has arrived
-  // Presence (gone, unknown) speaks louder than an older server's stale flag; health comes on top of either.
-  const state = node.presence?.state ?? (node.stale ? 'disconnected' : 'online');
+  // Presence (gone, unknown) comes first; health comes on top of it.
+  const state = node.presence.state;
   const rest = node.status === 'offline' ? 'topo-rest-offline' : '';
   const subtitle = subtitleOf(node, data.port);
   const presence = presenceLine(node, now, t);
@@ -793,7 +793,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
   }, [baseNodes, relayout]);
 
   // Edges keep their objects too unless their path or look changes.
-  const presenceById = useMemo(() => new Map(edges.map(edge => [edge.id, edge.presence?.state ?? (edge.stale ? 'disconnected' : 'online')])), [edges]);
+  const presenceById = useMemo(() => new Map(edges.map(edge => [edge.id, edge.presence.state])), [edges]);
   const relationById = useMemo(() => new Map(edges.map(edge => [edge.id, edge.relation])), [edges]);
   const edgeById = useMemo(() => new Map(edges.map(edge => [edge.id, edge])), [edges]);
   const edgeCache = useRef(new Map<string, Edge>());

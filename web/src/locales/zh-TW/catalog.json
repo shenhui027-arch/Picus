@@ -62,12 +62,10 @@
     "delete": "刪除",
     "restore": "恢復",
     "rollback": "回滾",
-    "file_change": "檔案變更",
-    "import": "升級匯入"
+    "file_change": "檔案變更"
   },
   "actor": {
     "file": "伺服器檔案",
-    "upgrade": "升級匯入",
     "system": "系統"
   },
   "change": {
