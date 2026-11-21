@@ -256,8 +256,12 @@ func (m *Module) runTraces(ctx context.Context) {
 		if n > 0 {
 			m.log.Info("forget traced container hosts", "hosts", n)
 		}
-		if len(kept) > 0 {
-			m.log.Info("keep traced container hosts with manual relations", "hosts", kept)
+		slices.Sort(kept)
+		if !slices.Equal(kept, m.tracedKept) {
+			if len(kept) > 0 {
+				m.log.Info("keep traced container hosts with manual relations", "hosts", kept)
+			}
+			m.tracedKept = kept
 		}
 		services, err := m.telemetry.Services(ctx)
 		if err != nil {

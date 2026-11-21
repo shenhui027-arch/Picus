@@ -553,7 +553,7 @@ func (s *store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 
 // prune deletes automatic non-traffic edges and unmanaged automatic nodes unseen for olderThan.
 // An automatic traffic edge is retained for retention after going idle for idleAfter or losing an endpoint.
-// Manual and acknowledged offline objects are exempt from these deletions.
+// Manual objects, acknowledged offline objects, and nodes with manual relations are exempt.
 func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.Duration) (nodes, edges int64, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
@@ -585,6 +585,8 @@ func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.
 			`DELETE FROM topology_nodes n
 			 WHERE NOT n.manual
 			   AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.node_id = n.id)
+			   AND NOT EXISTS (SELECT 1 FROM topology_edges e WHERE e.source = 'manual'
+			       AND (e.from_id = n.id OR e.to_id = n.id))
 			   AND ((n.owner_id IS NULL
 			         AND ((n.attrs->'discovered' = 'true'::jsonb AND n.key LIKE 'auto:%')
 			              OR n.kind IN ('workload', 'cluster')

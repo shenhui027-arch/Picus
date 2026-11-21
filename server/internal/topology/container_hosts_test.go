@@ -148,6 +148,39 @@ func TestTracedContainerHostGoesWithoutNewSpans(t *testing.T) {
 	}
 }
 
+// Pruning what no source has seen for a week takes no relation a person drew: a node one touches
+// stays, with the relation, at either end; an unrelated one unseen as long goes.
+func TestPruneKeepsWhatAPersonRelated(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.telemetry.services = []telemetry.ServiceState{{Name: "web", Source: "traces"}, {Name: "job", Source: "traces"}}
+	e.telemetry.hosts = []telemetry.ServiceHost{{Service: "web", Host: "app-01"}, {Service: "job", Host: "batch-01"}}
+	e.mod.runTraces(ctx)
+	related, unrelated := e.aliasNode("hostname", "app-01"), e.aliasNode("hostname", "batch-01")
+	var web int64
+	if err := e.pool.QueryRow(ctx, `SELECT id FROM topology_nodes WHERE kind = 'service' AND name = 'web'`).Scan(&web); err != nil {
+		t.Fatal(err)
+	}
+	if status := e.do("POST", "/api/v1/topology/edges", "operator",
+		map[string]any{"from": web, "to": related, "relation": "depends_on"}, nil); status != http.StatusCreated {
+		t.Fatalf("create relation: %d", status)
+	}
+	e.exec(`UPDATE topology_node_sources SET last_seen_at = now() - interval '8 days'`)
+	e.exec(`UPDATE topology_edges SET last_seen_at = now() - interval '8 days' WHERE source <> 'manual'`)
+	if _, _, err := e.mod.store.prune(ctx, pruneAfter, 4*pruneAfter, pruneAfter); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT count(*) FROM topology_nodes WHERE id = ANY($1)`, []int64{related, web}); n != 2 {
+		t.Errorf("ends of the person's relation left = %d, want 2", n)
+	}
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE source = 'manual' AND from_id = $1 AND to_id = $2`, web, related); n != 1 {
+		t.Error("pruning took the person's relation")
+	}
+	if n := e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, unrelated); n != 0 {
+		t.Error("a machine no source saw for a week and nobody related stays")
+	}
+}
+
 // In one round the traces source runs after the Edges reported: even the first round after a
 // start does not take a container's id for a machine.
 func TestRoundReadsContainersBeforeTraces(t *testing.T) {
