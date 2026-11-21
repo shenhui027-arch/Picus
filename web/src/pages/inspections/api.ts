@@ -38,7 +38,6 @@ export interface Run {
   finished_at: string | null;
   counts: Counts;
   /** Why a failed run failed, as a code; empty when unknown. */
-  failure_code: string;
 }
 
 export interface Task {

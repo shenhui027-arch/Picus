@@ -165,9 +165,8 @@ function Summary({ run }: { run: Run }) {
   const { pass, warn, fail, nodata } = run.counts;
   const problems = warn + fail;
   const running = active(run);
-  const failure = run.failure_code ? t(`failure.${run.failure_code}`, { defaultValue: '' }) : '';
   const sentence = running ? t('running')
-    : run.status === 'failed' ? failure || t('failed')
+    : run.status === 'failed' ? t('failed')
       : pass + problems + nodata === 0 ? t('empty')
         : [problems > 0 ? t('problems', { problems, ok: pass }) : t('allOk', { count: pass }), nodata > 0 && t('nodata', { count: nodata })].filter(Boolean).join(t('join'));
   const meta = [

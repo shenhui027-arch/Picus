@@ -927,7 +927,6 @@ CREATE TABLE inspection_runs (
     started_at timestamp with time zone,
     finished_at timestamp with time zone,
     checks jsonb,
-    failure_code text DEFAULT ''::text NOT NULL,
     device_total integer DEFAULT 0 NOT NULL,
     CONSTRAINT inspection_runs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'done'::text, 'failed'::text]))),
     CONSTRAINT inspection_runs_trigger_check CHECK ((trigger = ANY (ARRAY['schedule'::text, 'manual'::text])))

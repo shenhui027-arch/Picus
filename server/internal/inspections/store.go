@@ -64,7 +64,6 @@ type Run struct {
 	Trigger     string     `json:"trigger"`
 	TriggeredBy string     `json:"triggered_by"`
 	Status      string     `json:"status"`
-	FailureCode string     `json:"failure_code"`
 	CreatedAt   time.Time  `json:"created_at"`
 	StartedAt   *time.Time `json:"started_at"`
 	FinishedAt  *time.Time `json:"finished_at"`
@@ -72,13 +71,13 @@ type Run struct {
 }
 
 // runColumns expects the table aliased as r.
-const runColumns = `r.id, r.task_id, r.trigger, r.triggered_by, r.status, r.failure_code, r.created_at, r.started_at, r.finished_at,
+const runColumns = `r.id, r.task_id, r.trigger, r.triggered_by, r.status, r.created_at, r.started_at, r.finished_at,
 	r.pass_count, r.warn_count, r.fail_count, r.nodata_count`
 
 // scanRun reads runColumns, then whatever else the query selected after them.
 func scanRun(row pgx.Row, extra ...any) (Run, error) {
 	var r Run
-	err := row.Scan(append([]any{&r.ID, &r.TaskID, &r.Trigger, &r.TriggeredBy, &r.Status, &r.FailureCode, &r.CreatedAt, &r.StartedAt, &r.FinishedAt,
+	err := row.Scan(append([]any{&r.ID, &r.TaskID, &r.Trigger, &r.TriggeredBy, &r.Status, &r.CreatedAt, &r.StartedAt, &r.FinishedAt,
 		&r.Counts.Pass, &r.Counts.Warn, &r.Counts.Fail, &r.Counts.NoData}, extra...)...)
 	return r, err
 }
