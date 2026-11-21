@@ -146,6 +146,7 @@
     "terminal_replay": "Replayed terminal recording",
     "terminal_recording_purge": "Purged terminal recordings",
     "topology_container_removed": "Container left topology",
+    "topology_traced_host_removed": "Container-id host left topology",
     "workflow_run": "Ran workflow",
     "workflow_start": "Started workflow",
     "workflow_step": "Ran workflow step",

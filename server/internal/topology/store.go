@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -641,27 +640,71 @@ func (s *store) containers(ctx context.Context) (ids, names []string, err error)
 	return ids, names, rows.Err()
 }
 
-// forgetTracedHosts deletes the machines that only the traces source knows, as one of these host
-// names: names it no longer takes for machines.
-func (s *store) forgetTracedHosts(ctx context.Context, names []string) error {
-	var normalized []string
-	for _, name := range names {
-		if h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), "."); h != "" {
-			normalized = append(normalized, h)
+// forgetTracedContainerHosts deletes the machines only the traces source made, under a name or
+// host name alias containers says is a container's: made before the container was known. A machine
+// another source knows, or one a person decided to keep, stays. Each one deleted leaves an audit
+// row; the presence timeline records it as removed at the end of the round.
+func (s *store) forgetTracedContainerHosts(ctx context.Context, containers discover.ContainerNames) (int, error) {
+	var count int
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT n.id, n.key, n.name, ARRAY(
+			       SELECT a.value FROM topology_aliases a WHERE a.node_id = n.id AND a.type = 'hostname')
+			  FROM topology_nodes n
+			 WHERE n.kind = 'host' AND n.owner_id IS NULL AND NOT n.manual AND n.key LIKE 'auto:%'
+			   AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source = 'traces')
+			   AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'traces')
+			   AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.node_id = n.id)`)
+		if err != nil {
+			return err
 		}
-	}
-	if len(normalized) == 0 {
+		var n nodeRow
+		var hostnames []string
+		var ids []int64
+		if _, err := pgx.ForEachRow(rows, []any{&n.ID, &n.Key, &n.Name, &hostnames}, func() error {
+			if containers.Has(n.Name) || slices.ContainsFunc(hostnames, containers.Has) {
+				ids = append(ids, n.ID)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+
+		rows, err = tx.Query(ctx, `
+			DELETE FROM topology_nodes n
+			 WHERE n.id = ANY($1)
+			   AND n.kind = 'host' AND n.owner_id IS NULL AND NOT n.manual AND n.key LIKE 'auto:%'
+			   AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source = 'traces')
+			   AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'traces')
+			   AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.node_id = n.id)
+			 RETURNING n.id, n.key, n.name`, ids)
+		if err != nil {
+			return err
+		}
+		removed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (nodeRow, error) {
+			var n nodeRow
+			err := row.Scan(&n.ID, &n.Key, &n.Name)
+			return n, err
+		})
+		if err != nil {
+			return err
+		}
+		for _, n := range removed {
+			detail := map[string]any{"kind": "host", "name": n.Name, "key": n.Key, "reason": "its host.name names a known container"}
+			if err := auth.AuditDetailIn(ctx, tx, "system", "topology.traced_host_removed", fmt.Sprintf("topology_node/%d", n.ID), detail); err != nil {
+				return err
+			}
+		}
+		count = len(removed)
 		return nil
-	}
-	_, err := s.pool.Exec(ctx,
-		`DELETE FROM topology_nodes n
-		  WHERE n.kind = 'host' AND n.owner_id IS NULL AND NOT n.manual AND n.key LIKE 'auto:%'
-		    AND EXISTS (SELECT 1 FROM topology_aliases a WHERE a.node_id = n.id AND a.type = 'hostname' AND a.value = ANY($1))
-		    AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'traces')`, normalized)
+	})
 	if err != nil {
-		return fmt.Errorf("forget traced hosts: %w", err)
+		return 0, fmt.Errorf("forget traced container hosts: %w", err)
 	}
-	return nil
+	return count, nil
 }
 
 // hostContainersRow is a managed host as its container list needs it.
