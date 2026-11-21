@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
@@ -53,6 +54,12 @@ func New(pool *pgxpool.Pool, queue *jobs.Queue, authService *auth.Service, edgeD
 	jobs.AddWorker[purgeArgs](queue, purgeWorker{s: s})
 	queue.AddPeriodic(purgeInterval, purgeArgs{})
 	return m
+}
+
+// OnRemove registers a hook that runs inside the device removal transaction.
+// Register at startup, before serving.
+func (m *Module) OnRemove(hook func(ctx context.Context, tx pgx.Tx, actor string, deviceID int64) error) {
+	m.store.onRemove = append(m.store.onRemove, hook)
 }
 
 // Listening is called once the platform accepts connections. Edges get the grace period from then

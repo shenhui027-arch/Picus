@@ -73,8 +73,14 @@ func (v *fusionView) component(hosts []int64, family, instance string) []int64 {
 	if len(candidates) == 1 {
 		return candidates
 	}
-	if len(matching) == 1 {
+	// Several instances matching the alert's instance are copies of one (a machine whose old node
+	// stayed beside the new one): the online one is it. Several candidates and no instance to tell
+	// them apart stay unknown, as the alert may well be about the one that is down.
+	if matching = preferOnline(v.g, matching); len(matching) == 1 {
 		return matching
+	}
+	if len(matching) > 1 && v.log != nil {
+		v.log.Info("fusion locate ambiguous", "kind", "component", "component", family, "instance", instance, "nodes", matching)
 	}
 	return nil
 }

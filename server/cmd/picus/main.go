@@ -209,6 +209,7 @@ func run(log *slog.Logger, path string) error {
 	knowledgeModule.StartRepoSync(ctx, secretBox)
 	kubeModule := kube.New(pool, secretBox, devicesModule, log)
 	topologyModule := topology.New(pool, authService, secretBox, devicesModule, telemetryModule, incidentService, cfg, log)
+	devicesModule.OnRemove(topologyModule.ForgetDevice)
 	topologyModule.UseKube(kubeModule)
 	incidentService.UseTopology(topologyModule)
 	telemetryModule.SetSockets(topologyModule)

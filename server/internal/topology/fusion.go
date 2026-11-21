@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"strconv"
 	"strings"
@@ -15,9 +16,8 @@ import (
 
 // The view fault groups read (package incidents, fusion.go): which node an incident's object is and
 // how two sets of nodes relate. It is the stored graph only, with containers and interfaces kept
-// apart from their hosts and no statuses: fusion asks what is connected, not what is healthy. A view
-// is reused for fusionTTL, as an alert storm opens many incidents within seconds, and remembers
-// what it was asked.
+// apart from their hosts. Presence helps resolve ambiguous names. A view is reused for fusionTTL,
+// as an alert storm opens many incidents within seconds, and remembers what it was asked.
 
 const fusionTTL = 30 * time.Second
 
@@ -48,6 +48,7 @@ func (m *Module) FusionView(ctx context.Context) (incidents.TopologyView, error)
 	g := build(snap, m.staleAfterFor, true, true)
 	g.present(snap, m.health(snap, nil))
 	view = newFusionView(g, aliases)
+	view.log = m.log
 	m.fusion.mu.Lock()
 	m.fusion.view, m.fusion.built = view, time.Now()
 	m.fusion.mu.Unlock()
@@ -60,6 +61,7 @@ const maxMemo = 50000
 type fusionView struct {
 	g       *graph
 	aliases []aliasRow
+	log     *slog.Logger
 	// dependents counts, per node, the nodes that call or depend on it.
 	dependents map[int64]int
 
@@ -123,10 +125,14 @@ func (v *fusionView) locate(kind, name string, scope incidents.Scope) []int64 {
 			return n.kind() == string(discover.KindWorkload) && sameNamespace(n, discover.AttrKubeNamespace, scope.Namespace) &&
 				(scope.Cluster == "" || strings.EqualFold(cluster, scope.Cluster))
 		})
-		// The same workload in several clusters: only the alert's cluster label tells which, and
-		// without it the object is not known (rather than all of them at once).
 		if scope.Cluster == "" && len(found) > 1 {
-			return nil
+			found = preferOnline(v.g, found)
+			if len(found) > 1 {
+				if v.log != nil {
+					v.log.Info("fusion locate ambiguous", "kind", kind, "name", name, "nodes", found)
+				}
+				return nil
+			}
 		}
 		return found
 	case incidents.ObjectService:
@@ -140,13 +146,13 @@ func (v *fusionView) locate(kind, name string, scope incidents.Scope) []int64 {
 				(scope.Environment == "" || strings.EqualFold(environment, scope.Environment))
 		})
 	case incidents.ObjectHost:
-		return v.hosts(name)
+		return preferOnline(v.g, v.hosts(name))
 	case incidents.ObjectInstance:
 		host, port := splitInstance(name)
 		if found := v.middlewareAt(name, host, port); len(found) > 0 {
-			return found
+			return preferOnline(v.g, found)
 		}
-		return v.hosts(host)
+		return preferOnline(v.g, v.hosts(host))
 	case incidents.ObjectDevice:
 		id, err := strconv.ParseInt(name, 10, 64)
 		if err != nil || id <= 0 {
@@ -161,6 +167,24 @@ func (v *fusionView) locate(kind, name string, scope incidents.Scope) []int64 {
 		return out
 	}
 	return nil
+}
+
+// preferOnline narrows several nodes found for one name to those online, when any is: a node left
+// over beside the current one (an old copy of a machine) is disconnected.
+func preferOnline(g *graph, ids []int64) []int64 {
+	if len(ids) <= 1 {
+		return ids
+	}
+	var online []int64
+	for _, id := range ids {
+		if g.nodes[id].presence.State == presenceOnline {
+			online = append(online, id)
+		}
+	}
+	if len(online) > 0 {
+		return online
+	}
+	return ids
 }
 
 // sameNamespace is whether the node may be in the namespace: it names none, or the same one.

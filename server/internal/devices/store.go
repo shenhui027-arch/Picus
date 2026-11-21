@@ -29,7 +29,8 @@ var (
 )
 
 type store struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	onRemove []func(ctx context.Context, tx pgx.Tx, actor string, deviceID int64) error
 }
 
 // row is a device as stored; the HTTP layer turns it into a Device with status and health.
@@ -247,7 +248,7 @@ func (s *store) get(ctx context.Context, id int64) (row, error) {
 	return r, err
 }
 
-// remove records the credential hash as revoked, deletes the device and its credential,
+// remove revokes the credential, deletes the device, runs the removal hooks,
 // and writes the audit entry in one transaction.
 func (s *store) remove(ctx context.Context, id int64, actor string) error {
 	tx, err := s.pool.Begin(ctx)
@@ -267,6 +268,11 @@ func (s *store) remove(ctx context.Context, id int64, actor string) error {
 	}
 	if err != nil {
 		return err
+	}
+	for _, hook := range s.onRemove {
+		if err := hook(ctx, tx, actor, id); err != nil {
+			return err
+		}
 	}
 	if err := auth.AuditIn(ctx, tx, actor, "device.remove", fmt.Sprintf("device/%d %s", id, name)); err != nil {
 		return err
