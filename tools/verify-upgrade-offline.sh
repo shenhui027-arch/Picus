@@ -1,6 +1,6 @@
 #!/bin/sh
 # 用法：sh tools/verify-upgrade-offline.sh
-# 只运行升级脚本，所有 Docker 调用均由本地替身处理。
+# 只运行安装脚本，所有 Docker 调用均由本地替身处理。
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 work=$(mktemp -d)
@@ -8,7 +8,15 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-fail() { printf '失败：%s\n' "$*" >&2; exit 1; }
+fail() {
+  printf '失败：%s\n' "$*" >&2
+  if [ -f "${output:-}" ]; then cat "$output" >&2; fi
+  if [ -f "${VERIFY_LOG:-}" ]; then
+    printf '%s\n' 'Docker 调用记录：' >&2
+    cat "$VERIFY_LOG" >&2
+  fi
+  exit 1
+}
 
 old_version=0.1.0
 VERIFY_VERSION=0.1.1
@@ -62,11 +70,40 @@ case $1 in
       'ps -q') printf '%s\n' postgres-id ;;
       'exec -T')
         case "$3 $4 ${5:-} ${6:-}" in
-          'postgres sh -c pg_dump '*) printf '%s\n' 'fake pg_dump' ;;
+          'postgres sh -c pg_dump '*)
+            printf '%s\n' pg_dump >> "$VERIFY_EVENTS"
+            printf '%s\n' 'fake pg_dump' ;;
+          'postgres sh -c pg_restore -l')
+            cat > /dev/null
+            printf '%s\n' 'pg_restore -l' >> "$VERIFY_EVENTS" ;;
+          'postgres sh -c pg_restore '*_restore*)
+            cat > /dev/null
+            printf '%s\n' 'pg_restore picus_restore' >> "$VERIFY_EVENTS" ;;
+          'postgres sh -c dropdb '*_restore*) printf '%s\n' 'dropdb picus_restore' >> "$VERIFY_EVENTS" ;;
+          'postgres sh -c dropdb '*) printf '%s\n' 'dropdb picus' >> "$VERIFY_EVENTS" ;;
+          'postgres sh -c createdb '*_restore*) printf '%s\n' 'createdb picus_restore' >> "$VERIFY_EVENTS" ;;
+          'postgres sh -c psql '*'ALTER DATABASE '*) printf '%s\n' 'rename picus_restore picus' >> "$VERIFY_EVENTS" ;;
+          'postgres sh -c psql '*)
+            case $(cat) in
+              *schema_lineage*)
+                case $6 in
+                  *_restore*)
+                    printf '%s\n' 'lineage picus_restore' >> "$VERIFY_EVENTS"
+                    printf '%s\n' "${VERIFY_RESTORE_LINEAGE:-ok}" ;;
+                  *)
+                    printf '%s\n' 'lineage picus' >> "$VERIFY_EVENTS"
+                    printf '%s\n' "${VERIFY_LINEAGE:-ok}" ;;
+                esac ;;
+              *goose_db_version*)
+                printf '%s\n' 'count rows' >> "$VERIFY_EVENTS"
+                printf '%s\n' 'goose_db_version 1' ;;
+              *) fail '未模拟的 psql 查询' ;;
+            esac ;;
           'picus tar -C /data') printf '%s\n' 'fake /data tar' ;;
           'picus wget -q -O') ;;
           *) fail "未模拟的 exec：$*" ;;
         esac ;;
+      'stop picus') printf '%s\n' 'stop picus' >> "$VERIFY_EVENTS" ;;
       'up --no-start' | 'up -d')
         grep -Fxq "DATA_ROOT='$VERIFY_DATA_ROOT'" "$compose_env" || fail "升级没有使用带数据目录的新配置"
         for dir in picus postgres prometheus prometheus-rules alertmanager-config alertmanager loki tempo grafana; do
@@ -87,7 +124,9 @@ case $1 in
     [ "$1" = "picus/picus:$VERIFY_VERSION" ] || fail "配置渲染没有使用新版本镜像：$1"
     shift
     case $* in
-      "config compose-env --version $VERIFY_VERSION") cat "$VERIFY_NEXT_ENV" ;;
+      "config compose-env --version $VERIFY_VERSION")
+        printf '%s\n' 'config compose-env' >> "$VERIFY_EVENTS"
+        cat "$VERIFY_NEXT_ENV" ;;
       'config get catalog.dir') printf '%s\n' /etc/picus/catalog.d ;;
       'catalog check') ;;
       *) fail "未模拟的平台命令：$*" ;;
@@ -105,7 +144,9 @@ case $1 in
       '-f {{.State.Health.Status}} postgres-id') printf '%s\n' healthy ;;
       *) fail "未模拟的 inspect：$*" ;;
     esac ;;
-  load) [ "$2" = -i ] && [ -s "$3" ] || fail "镜像包不存在：$*" ;;
+  load)
+    [ "$2" = -i ] && [ -s "$3" ] || fail "镜像包不存在：$*"
+    printf '%s\n' load >> "$VERIFY_EVENTS" ;;
   tag) [ "$2 $3" = "picus/picus:$VERIFY_VERSION ${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION" ] &&
     : > "$VERIFY_TAGGED" || fail "镜像标签错误：$*" ;;
   info) printf '%s\n' "$VERIFY_ARCH" ;;
@@ -129,26 +170,34 @@ POSTGRES_PASSWORD=fake-password
 EOF
 }
 
-install=$work/install
-VERIFY_DATA_ROOT=$work/data
-VERIFY_LOG=$work/docker.log
-VERIFY_EVENTS=$work/events
-VERIFY_NEXT_ENV=$work/rendered.env
-VERIFY_TAGGED=$work/tagged
-export VERIFY_DATA_ROOT VERIFY_LOG VERIFY_EVENTS VERIFY_NEXT_ENV VERIFY_TAGGED
-: > "$VERIFY_LOG"
-: > "$VERIFY_EVENTS"
-mkdir -m 700 "$install" "$VERIFY_DATA_ROOT"
-# Leave a required data directory missing so the upgrade must create it before Compose starts.
-for dir in picus postgres prometheus prometheus-rules alertmanager loki tempo grafana; do
-  mkdir "$VERIFY_DATA_ROOT/$dir"
-done
-cp "$pkg/install.sh" "$pkg"/compose*.yaml "$install/"
-cp -R "$pkg/config" "$pkg/catalog.d" "$install/"
-printf '%s\n' "$old_version" > "$install/VERSION"
-write_env "$old_version" > "$install/.compose.env"
-write_env "$VERIFY_VERSION" > "$VERIFY_NEXT_ENV"
-cat > "$install/application.yaml" <<EOF
+setup_install() {  # setup_install <scenario name> <installed version>
+  scenario=$work/$1
+  install=$scenario/install
+  output=$scenario/install.out
+  VERIFY_DATA_ROOT=$scenario/data
+  VERIFY_LOG=$scenario/docker.log
+  VERIFY_EVENTS=$scenario/events
+  VERIFY_NEXT_ENV=$scenario/rendered.env
+  VERIFY_TAGGED=$scenario/tagged
+  export VERIFY_DATA_ROOT VERIFY_LOG VERIFY_EVENTS VERIFY_NEXT_ENV VERIFY_TAGGED
+  mkdir "$scenario"
+  : > "$VERIFY_LOG"
+  : > "$VERIFY_EVENTS"
+  mkdir -m 700 "$install" "$VERIFY_DATA_ROOT"
+  # Leave a required data directory missing so the upgrade must create it before Compose starts.
+  for dir in picus postgres prometheus prometheus-rules alertmanager loki tempo grafana; do
+    mkdir "$VERIFY_DATA_ROOT/$dir"
+  done
+  cp "$pkg/install.sh" "$pkg"/compose*.yaml "$install/"
+  cp -R "$pkg/config" "$pkg/catalog.d" "$install/"
+  # Make replacement by the package observable even in the same-version reinstall case.
+  for file in "$install/install.sh" "$install"/compose*.yaml; do
+    printf '\n%s\n' '# Existing installation' >> "$file"
+  done
+  printf '%s\n' "$2" > "$install/VERSION"
+  write_env "$2" > "$install/.compose.env"
+  write_env "$VERIFY_VERSION" > "$VERIFY_NEXT_ENV"
+  cat > "$install/application.yaml" <<EOF
 database:
   password: fake-password
 deploy:
@@ -160,13 +209,65 @@ deploy:
   observability:
     bundled: true
 EOF
-output=$work/upgrade.out
-if ! sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
-  cat "$output" >&2
-  fail "升级失败，Docker 调用记录如下：$(cat "$VERIFY_LOG")"
-fi
+}
 
-expected=$(printf 'up --no-start\nlabels\nup -d\n')
-events=$(cat "$VERIFY_EVENTS")
-[ "$events" = "$expected" ] || fail "创建容器、设置标签或启动容器的顺序错误：$events"
+assert_events() {
+  events=$(cat "$VERIFY_EVENTS")
+  [ "$events" = "$1" ] || fail "Docker 操作顺序不符：$events"
+}
+
+assert_unchanged() {
+  diff -r "$scenario/before" "$install" >&2 || fail '拒绝后安装目录发生变化'
+}
+
+setup_install upgrade "$old_version"
+if ! VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '升级失败'
+fi
+assert_events "$(printf '%s\n' 'lineage picus' load 'config compose-env' pg_dump 'up --no-start' labels 'up -d')"
 printf '%s\n' '通过：--data-dir 升级'
+
+reject_upgrade() {  # reject_upgrade <scenario name> <installed version> <description>
+  setup_install "$1" "$2"
+  cp -R "$install" "$scenario/before"
+  if VERIFY_LINEAGE=foreign sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+    fail "$3 应拒绝旧开发库"
+  fi
+  grep -Fq '数据库不是 Picus v0.1.0 基线建立的' "$output" || fail "$3 缺少谱系拒绝说明"
+  assert_unchanged
+  assert_events 'lineage picus'
+  printf '%s\n' "通过：$3 拒绝旧开发库"
+}
+
+reject_upgrade upgrade-foreign "$old_version" '升级'
+reject_upgrade reinstall-foreign "$VERIFY_VERSION" '同版本重装'
+
+setup_install restore-foreign "$VERIFY_VERSION"
+mkdir "$scenario/backup"
+printf '%s\n' 'fake db.dump' > "$scenario/backup/db.dump"
+cp -R "$install" "$scenario/before"
+if VERIFY_RESTORE_LINEAGE=foreign sh "$install/install.sh" restore "$scenario/backup" --no-safety-backup --yes > "$output" 2>&1; then
+  fail '恢复应拒绝旧开发库备份'
+fi
+grep -Fq '数据库不是 Picus v0.1.0 基线建立的' "$output" || fail '恢复缺少谱系拒绝说明'
+assert_unchanged
+assert_events "$(printf '%s\n' 'pg_restore -l' 'dropdb picus_restore' 'createdb picus_restore' \
+  'pg_restore picus_restore' 'lineage picus_restore' 'dropdb picus_restore')"
+printf '%s\n' '通过：恢复拒绝旧开发库备份并清理临时库'
+
+setup_install rollback-version "$VERIFY_VERSION"
+backup_version=0.0.9
+mkdir "$scenario/backup" "$install/previous"
+printf '%s\n' 'fake db.dump' > "$scenario/backup/db.dump"
+printf '%s\n' "$backup_version" > "$scenario/backup/VERSION"
+printf '%s\n' "$scenario/backup" > "$install/previous/BACKUP"
+printf '%s\n' "$old_version" > "$install/previous/VERSION"
+cp "$install/install.sh" "$install/application.yaml" "$install/.compose.env" "$install/previous/"
+cp -R "$install" "$scenario/before"
+if sh "$install/install.sh" rollback --yes > "$output" 2>&1; then
+  fail '回退应拒绝版本不符的备份'
+fi
+grep -F "$backup_version" "$output" | grep -Fq "$old_version" || fail '回退拒绝说明未列出备份和目标版本'
+assert_unchanged
+assert_events ''
+printf '%s\n' '通过：回退拒绝版本不符的备份'
