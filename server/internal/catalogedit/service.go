@@ -411,7 +411,7 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 	if activate != nil && !activated {
 		activate()
 	}
-	catalog.Activated(d.Dir, activate, warnings)
+	catalog.ActivatedBy(d.Dir, actor, activate, warnings)
 	result.Warnings = issuesAt(s.root, warnings)
 	return result, nil
 }

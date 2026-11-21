@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +63,21 @@ func TestFileName(t *testing.T) {
 	}
 }
 
+func TestActivationActor(t *testing.T) {
+	const dir = "activation-actor-test"
+	defer states.Delete(dir)
+	var events []Activation
+	OnActivate(dir, func(a Activation) { events = append(events, a) })
+	unlock := Lock(dir)
+	ActivatedBy(dir, "alice", nil, nil)
+	Activated(dir, nil, nil)
+	unlock()
+	want := []Activation{{Dir: dir, Actor: "alice"}, {Dir: dir}}
+	if !slices.Equal(events, want) {
+		t.Fatalf("activations = %+v, want %+v", events, want)
+	}
+}
+
 func TestReloadKeepsActiveValueOnFailure(t *testing.T) {
 	withRegistry(t)
 	const dir = "reload-ui-test"
@@ -75,8 +91,8 @@ func TestReloadKeepsActiveValueOnFailure(t *testing.T) {
 		return func() { active = snapshot }, Warn(errors.New("提醒"))
 	}})
 	callbacks := []int{}
-	OnActivate(dir, func() { callbacks = append(callbacks, active) })
-	OnActivate(dir, func() { callbacks = append(callbacks, -active) })
+	OnActivate(dir, func(Activation) { callbacks = append(callbacks, active) })
+	OnActivate(dir, func(Activation) { callbacks = append(callbacks, -active) })
 	if err := Activate(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}

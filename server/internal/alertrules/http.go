@@ -148,19 +148,10 @@ func (s *Service) externalLoadError(err error) *loadError {
 }
 
 func (s *Service) downloadFile(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	unlock := catalog.Lock(Dir)
-	value := activeRules.Load()
-	unlock()
-	var content []byte
-	if value != nil {
-		content = value.content
-	} else {
-		var err error
-		content, err = render(nil)
-		if err != nil {
-			httpapi.Fail(s.log, w, r, err)
-			return
-		}
+	content, err := fileContent()
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
 	}
 	w.Header().Set("Content-Type", "application/yaml")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+fileName+`"`)

@@ -44,6 +44,7 @@ import (
 	"picus/internal/knowledge"
 	"picus/internal/kube"
 	"picus/internal/llm"
+	"picus/internal/managed"
 	"picus/internal/mcp"
 	"picus/internal/notify"
 	"picus/internal/postmortem"
@@ -210,6 +211,16 @@ func run(log *slog.Logger, path string) error {
 	telemetryModule.SetSockets(topologyModule)
 	actionsModule := actions.New(pool, queue, devicesModule, incidentService, log)
 	actionsModule.AllowSelfApproval(cfg.Approval.AllowSelfApproval)
+	managedModule := managed.New(pool, queue, secretBox, devicesModule, actionsModule.SelfApprovalAllowed, map[string]managed.Source{
+		managed.KindAlertmanager:    managed.SourceFuncs{ReadyFunc: amConfigModule.ManagedReady, ContentFunc: amConfigModule.ManagedContent},
+		managed.KindPrometheusRules: managed.SourceFuncs{ReadyFunc: alertRulesModule.ManagedReady, ContentFunc: alertRulesModule.ManagedContent},
+	}, log)
+	// Subscribe after startup loads so they do not propose managed deliveries.
+	amConfigModule.OnChange(func(actor string) { managedModule.Changed(managed.KindAlertmanager, actor) })
+	for _, dir := range alertPolicyDirs {
+		catalog.OnActivate(dir, func(a catalog.Activation) { amConfigModule.Changed(a.Actor) })
+	}
+	catalog.OnActivate(alertrules.Dir, func(a catalog.Activation) { managedModule.Changed(managed.KindPrometheusRules, a.Actor) })
 	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
 	// The terminal is deliberately not in readAPI, the toolbox, MCP or workflows: only a person at the console opens one.
 	terminalModule := terminal.New(pool, queue, actionsModule, devicesModule, authService, terminal.Options{
@@ -381,6 +392,7 @@ func run(log *slog.Logger, path string) error {
 		incidentService,
 		silencesModule,
 		amConfigModule,
+		managedModule,
 		notifyService,
 		knowledgeModule,
 		llmService,

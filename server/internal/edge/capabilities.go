@@ -157,9 +157,26 @@ func (a *Agent) capabilities(info ContainerInfo, scopes ...*edgeproto.SkillToolS
 		lldp.State, lldp.Reason, lldp.Detail = edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, "找不到 lldpcli"
 	}
 
+	rules := capability(edgeproto.CapManagedPrometheusRules, a.Managed.RulesDir != "")
+	alertmanager := capability(edgeproto.CapManagedAlertmanager, a.Managed.AMFile != "")
+	for _, target := range a.Managed.paths() {
+		c := &rules
+		reason, detail := managedState(target.Path)
+		if target.Target == edgeproto.ManagedAlertmanager {
+			c = &alertmanager
+			if reason == "" && detail != "" {
+				reason = edgeproto.ReasonMissingDependency // the configured file has the rules basename
+			}
+		}
+		if reason != "" {
+			c.State, c.Reason, c.Detail = edgeproto.StateUnavailable, reason, detail
+		}
+	}
+
 	all := []edgeproto.Capability{
 		terminal, terminalRoot, upload, download, action, inspect, kube, container,
 		restartSystemd, restartContainer, restartProcess, lldp, topologyProcess, tools, scripts,
+		rules, alertmanager,
 	}
 	a.outcomes.mu.Lock()
 	defer a.outcomes.mu.Unlock()

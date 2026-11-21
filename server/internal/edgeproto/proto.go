@@ -131,6 +131,9 @@ type HostFacts struct {
 	// SkillTools is the owner's grant for skill tools and the available connections, without secrets.
 	// It is nil from an Edge too old to report it.
 	SkillTools *SkillToolScope `json:"skill_tools,omitempty"`
+	// Managed are the files the owner declared for the platform to write (managed.go); empty when
+	// none or from an Edge before 1.0.5.
+	Managed []ManagedPath `json:"managed,omitempty"`
 	// Capabilities and Host are empty or nil from an older Edge that does not report them.
 	Capabilities []Capability `json:"capabilities,omitempty"`
 	Host         *HostSummary `json:"host,omitempty"`

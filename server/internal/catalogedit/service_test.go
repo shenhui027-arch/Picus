@@ -76,6 +76,7 @@ type fixture struct {
 	failBuild   bool
 	failPublish bool
 	activations int
+	activation  catalog.Activation
 	publishes   int
 	draftBuilds int
 	liveBuilds  int
@@ -141,7 +142,10 @@ func newFixture(t *testing.T, pool *pgxpool.Pool, dir string) *fixture {
 		},
 	}
 	catalog.Register(f.d)
-	catalog.OnActivate(dir, func() { f.activations++ })
+	catalog.OnActivate(dir, func(a catalog.Activation) {
+		f.activations++
+		f.activation = a
+	})
 	if _, err := catalog.Reload(f.root, dir); err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +446,7 @@ func testBatch(t *testing.T, f *fixture) {
 		f.batch(response, request, auth.User{Username: "tester", Role: "operator"})
 		return response
 	}
-	publishes, draftBuilds, liveBuilds := f.publishes, f.draftBuilds, f.liveBuilds
+	publishes, draftBuilds, liveBuilds, activations := f.publishes, f.draftBuilds, f.liveBuilds, f.activations
 	response := post(`{"items":[{"key":"cpu","value":{"id":"cpu","threshold":5}},{"key":"disk","yaml":"id: disk\nthreshold: 7\n"},{"key":"revert","restore":true},{"key":"missing","restore":true}],"note":"batch fixture","base_versions":{"cpu":0,"disk":0,"revert":2,"missing":0}}`)
 	var result batchResult
 	err := json.Unmarshal(response.Body.Bytes(), &result)
@@ -452,6 +456,9 @@ func testBatch(t *testing.T, f *fixture) {
 		f.draftBuilds != draftBuilds+1 || f.liveBuilds != liveBuilds+1 {
 		t.Fatalf("batch response: %d %s, build/publish calls = %d/%d/%d, err = %v", response.Code, response.Body.String(),
 			f.draftBuilds-draftBuilds, f.liveBuilds-liveBuilds, f.publishes-publishes, err)
+	}
+	if want := (catalog.Activation{Dir: f.d.Dir, Actor: "tester"}); f.activations != activations+1 || f.activation != want {
+		t.Fatalf("batch activation = %+v (%d calls), want %+v once", f.activation, f.activations-activations, want)
 	}
 	files := map[string]string{
 		"cpu":  "id: cpu\nthreshold: 5\n",
@@ -527,7 +534,7 @@ func testBatch(t *testing.T, f *fixture) {
 	checkRestored()
 
 	f.failPublish = true
-	activations := f.activations
+	activations = f.activations
 	response = post(`{"items":[{"key":"cpu","value":{"id":"cpu","threshold":9}},{"key":"disk","value":{"id":"disk","threshold":8}},{"key":"memory","value":{"id":"memory","threshold":6}}]}`)
 	var publication struct {
 		Code   string            `json:"code"`

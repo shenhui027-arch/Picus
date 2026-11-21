@@ -7,6 +7,7 @@ import { SeverityBadge } from '../incidents/parts';
 import type { Severity } from '../incidents/api';
 import type { FieldSpec } from '../../ui/catalog';
 import { isUnsaved, ruleFileURL, type Rule, type RuleDelivery, type RuleState } from './api';
+import { ManagedDeliveryButton } from '../managed/ManagedDelivery';
 
 const stateTone: Record<RuleState, Tone> = { firing: 'bad', pending: 'warn', inactive: 'ok', disabled: 'neutral', unknown: 'neutral' };
 
@@ -95,7 +96,7 @@ export function DeliveryBar({ delivery }: { delivery: RuleDelivery }) {
         <span className={cx('grid size-8 shrink-0 place-items-center rounded-lg', delivery.mode === 'unknown' ? 'bg-warn-soft text-warn' : 'bg-panel-2 text-muted')}>
           {delivery.mode === 'ruler' ? <UploadCloud size={15} aria-hidden /> : delivery.mode === 'unknown' ? <TriangleAlert size={15} aria-hidden /> : <FileDown size={15} aria-hidden />}
         </span>
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-[1_1_240px] flex-col">
           <span className="flex flex-wrap items-center gap-2 text-[13px] font-medium">
             {t(`delivery.mode.${delivery.mode}`, { namespace: delivery.namespace })}
             {drift && (
@@ -107,9 +108,12 @@ export function DeliveryBar({ delivery }: { delivery: RuleDelivery }) {
           </span>
           <span className="text-xs text-dim">{t(`delivery.hint.${delivery.mode}`)}</span>
         </div>
-        <a href={ruleFileURL} download className={buttonClass({ size: 'sm', variant: delivery.mode === 'file' ? 'secondary' : 'ghost' })}>
-          <Download size={14} aria-hidden />{t('delivery.download')}
-        </a>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {delivery.mode === 'file' && <ManagedDeliveryButton kind="prometheus_rules" />}
+          <a href={ruleFileURL} download className={buttonClass({ size: 'sm', variant: delivery.mode === 'file' ? 'secondary' : 'ghost' })}>
+            <Download size={14} aria-hidden />{t('delivery.download')}
+          </a>
+        </div>
       </div>
       <div className={cx('motion-base grid transition-[grid-template-rows,opacity]', open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')} aria-hidden={!open}>
         <div className="overflow-hidden">

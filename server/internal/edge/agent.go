@@ -103,6 +103,8 @@ type Agent struct {
 	Containers ContainerConfig
 	// SkillTools is the owner's grant for skill tools; the zero value refuses every call.
 	SkillTools SkillToolConfig
+	// Managed is the owner's declared managed paths; the zero value declares none.
+	Managed ManagedConfig
 	// StateDir holds connection status, restart watcher state and the upload ledger.
 	StateDir string
 
@@ -188,6 +190,17 @@ func (a *Agent) defaults() {
 			slots: make(chan struct{}, edgeproto.SkillToolMaxConcurrent),
 		}
 		a.methods[edgeproto.MethodSkillToolRun] = runner.Run
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = nil // reloads go directly to the machine's loopback endpoint
+		a.methods[edgeproto.MethodManagedWrite] = (&managedWriter{
+			cfg: a.Managed,
+			log: a.Log,
+			client: &http.Client{
+				Transport:     transport,
+				Timeout:       15 * time.Second,
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			},
+		}).Write
 	}
 	if a.spawn == nil {
 		a.spawn = startShell
@@ -414,6 +427,7 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 		facts.Containers, runtime = a.Containers.scope(ctx)
 		runner := skillToolRunner{cfg: a.SkillTools}
 		facts.SkillTools = runner.scope()
+		facts.Managed = a.Managed.paths()
 		facts.Capabilities = a.capabilities(runtime, facts.SkillTools)
 		facts.Host = hostSummary(theHost())
 		return t.write(ctx, edgeproto.TypeFacts, "", facts)

@@ -196,6 +196,10 @@ func run(args []string) int {
 	allowSkillTools := fs.Bool("allow-skill-tools", os.Getenv("PICUS_EDGE_ALLOW_SKILL_TOOLS") == "true", "允许调查时执行技能自带的只读工具：限本机 Edge 的只读策略允许的命令和内置操作，以低权限、限时、限输出执行。默认不允许（环境变量 PICUS_EDGE_ALLOW_SKILL_TOOLS=true）")
 	allowSkillScripts := fs.Bool("allow-skill-scripts", os.Getenv("PICUS_EDGE_ALLOW_SKILL_SCRIPTS") == "true", "另外允许技能自带的 shell 脚本工具，需要 --allow-skill-tools。脚本由平台下发并由平台管理员审查，Edge 无法证明脚本只读。平台失陷后可在主机上以 nobody 身份执行任意脚本。默认不允许（环境变量 PICUS_EDGE_ALLOW_SKILL_SCRIPTS=true）")
 	skillConnections := fs.String("skill-connections", envOr("PICUS_EDGE_SKILL_CONNECTIONS", "/etc/picus-edge/connections.yaml"), "组件连接配置文件，地址和凭据由本机提供，连接清单上报名称、组件和地址（环境变量 PICUS_EDGE_SKILL_CONNECTIONS）")
+	managedRulesDir := fs.String("managed-prometheus-rules-dir", os.Getenv("PICUS_EDGE_MANAGED_PROMETHEUS_RULES_DIR"), "Picus 专用的 Prometheus 规则子目录；平台经审批后可以覆盖其中的 picus-custom.yml，Edge 只写这一份规则文件。请把 <目录>/*.yml 加进 rule_files（环境变量 PICUS_EDGE_MANAGED_PROMETHEUS_RULES_DIR）")
+	managedRulesReload := fs.String("managed-prometheus-reload", os.Getenv("PICUS_EDGE_MANAGED_PROMETHEUS_RELOAD"), "Prometheus 重载 URL，只允许本机回环地址；声明规则目录后默认用 http://127.0.0.1:9090/-/reload，Prometheus 需要开启 --web.enable-lifecycle（环境变量 PICUS_EDGE_MANAGED_PROMETHEUS_RELOAD）")
+	managedAMFile := fs.String("managed-alertmanager-file", os.Getenv("PICUS_EDGE_MANAGED_ALERTMANAGER_FILE"), "接管本机的 Alertmanager 配置，平台经审批后可以整份覆盖，覆盖前保留 .picus-previous。请先在平台「通知策略」导入原文件；默认不接管（环境变量 PICUS_EDGE_MANAGED_ALERTMANAGER_FILE）")
+	managedAMReload := fs.String("managed-alertmanager-reload", os.Getenv("PICUS_EDGE_MANAGED_ALERTMANAGER_RELOAD"), "Alertmanager 重载 URL，只允许本机回环地址；声明配置文件后默认用 http://127.0.0.1:9093/-/reload（环境变量 PICUS_EDGE_MANAGED_ALERTMANAGER_RELOAD）")
 	containerSocket := fs.String("container-socket", os.Getenv("PICUS_EDGE_CONTAINER_SOCKET"), "容器运行时套接字的绝对路径，需要 --collect-containers；默认依次查找 Docker、Podman、containerd、k3s、CRI-O 的常见位置（环境变量 PICUS_EDGE_CONTAINER_SOCKET）")
 	runAs := fs.String("run-as", "", "以 root 启动后立即切换到这个系统用户，只保留启动时被授予的能力（终端和技能工具均关闭时，也交出 CAP_SETUID、CAP_SETGID）；供不支持 AmbientCapabilities 的 systemd（229 以前）使用，安装脚本会自动加上")
 	maxFileDefault, ok1 := envInt("PICUS_EDGE_TERMINAL_MAX_FILE_MB", edgeproto.FileDefaultMaxFile>>20)
@@ -251,8 +255,13 @@ func run(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	containers := edge.ContainerConfig{Enabled: *collectContainers, Socket: *containerSocket}
+	var managed edge.ManagedConfig
 	if cmd == "run" {
 		var err error
+		if managed, err = edge.ResolveManaged(*managedRulesDir, *managedRulesReload, *managedAMFile, *managedAMReload); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return exitUsage
+		}
 		if kube, err = edge.NewKubeProxy(*kubeAPI, *kubeToken, *kubeCA); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return exitUsage
@@ -364,11 +373,12 @@ func run(args []string) int {
 
 	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube, Terminal: terminal,
 		Containers: containers, RestartHelper: *actionHelper, RestartHelperCheckFailure: restartHelperCheckFailure, StateDir: *stateDir,
-		SkillTools: edge.SkillToolConfig{Enabled: *allowSkillTools, Scripts: *allowSkillScripts, ConnectionsFile: *skillConnections}}
+		SkillTools: edge.SkillToolConfig{Enabled: *allowSkillTools, Scripts: *allowSkillScripts, ConnectionsFile: *skillConnections}, Managed: managed}
 	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL, "collect_containers", *collectContainers,
 		"terminal", terminal.Enabled, "terminal_user", terminal.User, "terminal_shell", terminal.Shell, "terminal_privileged", terminal.Privileged(),
 		"terminal_upload", terminal.AllowUpload, "terminal_download", terminal.AllowDownload,
-		"terminal_max_file_bytes", terminal.MaxFileBytes, "terminal_max_window_bytes", terminal.MaxWindowBytes)
+		"terminal_max_file_bytes", terminal.MaxFileBytes, "terminal_max_window_bytes", terminal.MaxWindowBytes,
+		"managed_rules_dir", managed.RulesDir, "managed_alertmanager_file", managed.AMFile)
 	switch err := agent.Run(ctx); {
 	case errors.Is(err, edge.ErrRevoked):
 		log.Error(err.Error())

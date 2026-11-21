@@ -51,7 +51,9 @@ type Service struct {
 
 	importMu    sync.Mutex
 	publishMu   sync.Mutex
-	paused      int // guarded by publishMu
+	paused      int  // guarded by publishMu
+	heldChange  bool // guarded by publishMu
+	onChange    atomic.Pointer[func(string)]
 	lastPublish atomic.Pointer[publishResult]
 
 	beforeCatalogBatch func(kind, dir string) error
@@ -168,6 +170,36 @@ func (s *Service) Hold() (resume func()) {
 			s.log.Warn("恢复 Alertmanager 配置下发失败", "error", err)
 		}
 	})
+}
+
+// OnChange registers what runs after a committed change of the generated configuration.
+func (s *Service) OnChange(fn func(actor string)) { s.onChange.Store(&fn) }
+
+// Changed reports a committed change of one of the three alert directories. While an import or a
+// rollback runs (paused), it is held and reported once, by the actor that ends it.
+func (s *Service) Changed(actor string) {
+	s.publishMu.Lock()
+	if s.paused > 0 {
+		s.heldChange = true
+		s.publishMu.Unlock()
+		return
+	}
+	s.publishMu.Unlock()
+	if fn := s.onChange.Load(); fn != nil {
+		(*fn)(actor)
+	}
+}
+
+func (s *Service) changeDone(actor string) {
+	s.publishMu.Lock()
+	held := s.paused == 0 && s.heldChange
+	if held {
+		s.heldChange = false
+	}
+	s.publishMu.Unlock()
+	if fn := s.onChange.Load(); held && fn != nil {
+		(*fn)(actor)
+	}
 }
 
 func (s *Service) configPath() string {
