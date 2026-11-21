@@ -164,7 +164,17 @@ case $1 in
   image)
     case "$2 ${3:-} ${4:-}" in
       'inspect -f {{.Architecture}}') printf '%s\n' "$VERIFY_ARCH" ;;
-      "inspect ${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION ") [ -f "$VERIFY_TAGGED" ] ;;
+      'inspect -f {{.Id}}')
+        # The registry-named tag is the package's image once tagged, or an earlier build of the
+        # same version left here (VERIFY_STALE_PREFIXED).
+        case $5 in
+          "${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION")
+            if [ -f "$VERIFY_TAGGED" ]; then printf '%s\n' sha256:package
+            elif [ -n "${VERIFY_STALE_PREFIXED:-}" ]; then printf '%s\n' sha256:stale
+            else exit 1; fi ;;
+          *) printf '%s\n' sha256:package ;;
+        esac ;;
+      "inspect ${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION ") [ -f "$VERIFY_TAGGED" ] || [ -n "${VERIFY_STALE_PREFIXED:-}" ] ;;
       'inspect '*) ;;
       *) fail "未模拟的镜像调用：$*" ;;
     esac ;;
@@ -257,6 +267,16 @@ fi
 upgrade_events=$(printf '%s\n' 'lineage picus' load 'config compose-env' pg_dump 'up --no-start' labels 'up -d')
 assert_events "$upgrade_events"
 printf '%s\n' '通过：--data-dir 升级'
+
+# An earlier build of the same version still tagged under the registry's name: the package's image must
+# replace it, so the binary that checked the configuration is the one Compose starts.
+setup_install upgrade-stale-tag "$old_version"
+if ! VERIFY_LINEAGE=ok VERIFY_STALE_PREFIXED=1 sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '本机留有同版本旧镜像标签时升级失败'
+fi
+[ -f "$VERIFY_TAGGED" ] || fail '升级没有把仓库名标签指向发布包里的镜像'
+grep -Fq 'sha256:package' "$output" || fail '升级没有报告所用平台镜像的 ID'
+printf '%s\n' '通过：本机同版本旧镜像标签被发布包镜像替换'
 
 reject_upgrade() {  # reject_upgrade <scenario name> <installed version> <description>
   setup_install "$1" "$2"
