@@ -257,7 +257,8 @@ func TestContainerCountsFillWhatEventsMissed(t *testing.T) {
 func TestBareProcessRestart(t *testing.T) {
 	m := newProcessMachine()
 	proc := func(pid int32, started time.Time) processSeen {
-		return processSeen{Signature: "proc:aa", Name: "worker", PID: pid, Started: started, Ports: []uint16{9000}}
+		return processSeen{Signature: "proc:aa", Name: "worker", PID: pid,
+			Instance: fmt.Sprintf("boot:%d:%d", pid, started.Unix()), Started: started, Ports: []uint16{9000}}
 	}
 	if r, _ := m.look(t0, []processSeen{proc(100, t0.Add(-time.Hour)), proc(101, t0.Add(-time.Hour))}, true); len(r) != 0 {
 		t.Fatalf("first look: %+v", r)

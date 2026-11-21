@@ -2,6 +2,7 @@ package edge
 
 import (
 	"bytes"
+	"fmt"
 	"net"
 	"path/filepath"
 	"strings"
@@ -177,7 +178,8 @@ func TestContainerGaveUpAndPodmanOOM(t *testing.T) {
 func TestBareProcessRepresentativeChangeIsNoRestart(t *testing.T) {
 	m := newProcessMachine()
 	proc := func(pid int32, started time.Time) processSeen {
-		return processSeen{Signature: "proc:bb", Name: "srv", PID: pid, Started: started, Ports: []uint16{80}}
+		return processSeen{Signature: "proc:bb", Name: "srv", PID: pid,
+			Instance: fmt.Sprintf("boot:%d:%d", pid, started.Unix()), Started: started, Ports: []uint16{80}}
 	}
 	m.look(t0, []processSeen{proc(10, t0.Add(-2*time.Hour)), proc(11, t0.Add(-time.Hour))}, true)
 	if r, _ := m.look(t0.Add(15*time.Second), []processSeen{proc(11, t0.Add(-time.Hour))}, true); len(r) != 0 {

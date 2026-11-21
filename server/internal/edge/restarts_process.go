@@ -25,10 +25,10 @@ import (
 // (started from a shell, nohup, a script's loop) has nobody to report its restarts. Every
 // processEvery the watcher lists the TCP listeners with their processes and keys each process by
 // a signature: its executable, its command line and its sorted listening addresses. A restart is
-// recorded only when none of the signature's previously seen (PID, start time) pairs remains and
-// new processes are present: one record
-// with trigger unknown, reason unknown, DownAt the first look that missed the old process (or the
-// new process's start, whichever is earlier: an upper bound), UpAt the new process's start,
+// recorded only when none of the signature's previous instances remains and new processes are
+// present. An instance is identified by boot_id, PID and starttime ticks. Wall time dates the
+// records: trigger unknown, reason unknown, DownAt an upper bound (the earlier of the first look
+// that missed the old process and the new process's start), UpAt the new process's start, and
 // PrecisionDownBound. A signature still missing at a complete look after processForget is forgotten
 // and reported removed (stopped, not restarted). Only a digest leaves the machine, never the
 // command line.
@@ -46,14 +46,42 @@ type processSeen struct {
 	Signature string // "proc:" + 16 hex characters of a SHA-256 of executable, command line, addresses
 	Name      string // the process name (javaProgram for a JVM), as the topology collector names it
 	PID       int32
-	Started   time.Time // the process's start time
+	Instance  string    // boot_id:pid:starttime ticks
+	Started   time.Time // the process's wall-clock start time
 	Ports     []uint16
 }
 
 // processTrack is the last known state of one signature.
 type processTrack struct {
-	members  map[int32]time.Time // every PID and start time present in the last look
-	missedAt time.Time           // first look without it; zero while it is there
+	members  map[int32]string // every PID and instance present in the last look
+	missedAt time.Time        // first look without it; zero while it is there
+}
+
+// readBootID returns the boot ID when procfs exposes it.
+func readBootID() string {
+	data, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// procStartTicks reads field 22 of /proc/<pid>/stat. The command name can contain ')'.
+func procStartTicks(stat []byte) (uint64, bool) {
+	raw := string(stat)
+	end := strings.LastIndexByte(raw, ')')
+	if end < 0 {
+		return 0, false
+	}
+	fields := strings.Fields(raw[end+1:])
+	if len(fields) <= 19 {
+		return 0, false
+	}
+	ticks, err := strconv.ParseUint(fields[19], 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return ticks, true
 }
 
 // processMachine compares looks. Pure: the time of each look is given.
@@ -76,15 +104,15 @@ func (m *processMachine) look(at time.Time, seen []processSeen, complete bool) (
 	}
 	for signature, workers := range groups {
 		p := workers[0]
-		members := make(map[int32]time.Time, len(workers))
+		members := make(map[int32]string, len(workers))
 		old, remains := m.known[signature], false
 		for _, worker := range workers {
-			members[worker.PID] = worker.Started
+			members[worker.PID] = worker.Instance
 			if worker.Started.Before(p.Started) || worker.Started.Equal(p.Started) && worker.PID < p.PID {
 				p = worker
 			}
 			if old != nil {
-				if started, ok := old.members[worker.PID]; ok && started.Equal(worker.Started) {
+				if instance, ok := old.members[worker.PID]; ok && instance == worker.Instance {
 					remains = true
 				}
 			}
@@ -164,12 +192,14 @@ func listBareProcesses(ctx context.Context) ([]processSeen, error) {
 		}
 	}
 	names := newProcessNames(ctx)
+	boot := readBootID()
 	unreadable := 0
 	for pid, set := range listeners {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		base := "/proc/" + strconv.FormatInt(int64(pid), 10)
+		pidText := strconv.FormatInt(int64(pid), 10)
+		base := "/proc/" + pidText
 		cg, err := os.ReadFile(base + "/cgroup")
 		if err != nil {
 			if !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ESRCH) {
@@ -178,6 +208,18 @@ func listBareProcesses(ctx context.Context) ([]processSeen, error) {
 			continue
 		}
 		if !bareCgroup(string(cg)) {
+			continue
+		}
+		stat, err := os.ReadFile(base + "/stat")
+		if err != nil {
+			if !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ESRCH) {
+				unreadable++
+			}
+			continue
+		}
+		ticks, ok := procStartTicks(stat)
+		if !ok {
+			unreadable++
 			continue
 		}
 		exe, err := os.Readlink(base + "/exe")
@@ -224,7 +266,8 @@ func listBareProcesses(ctx context.Context) ([]processSeen, error) {
 		h := sha256.New()
 		fmt.Fprintf(h, "%s\x00%s\x00%v", exe, strings.Join(args, "\x00"), addresses)
 		out = append(out, processSeen{Signature: "proc:" + hex.EncodeToString(h.Sum(nil)[:8]), Name: name,
-			PID: pid, Started: time.UnixMilli(started).UTC(), Ports: list})
+			PID: pid, Instance: boot + ":" + pidText + ":" + strconv.FormatUint(ticks, 10),
+			Started: time.UnixMilli(started).UTC(), Ports: list})
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

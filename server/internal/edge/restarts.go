@@ -408,14 +408,20 @@ type restartState struct {
 	Containers map[string]int `json:"containers,omitempty"`
 	// ContainerOwners keeps the verified runtime socket even after a container disappears.
 	ContainerOwners map[string]string `json:"container_owners,omitempty"`
-	// Units are main-process start times in Unix seconds, by service unit, saved only after every
-	// record was taken. Recently unloaded units keep their baselines too.
-	Units map[string]int64 `json:"units,omitempty"`
+	// Units are main-process start baselines, by service unit, saved only after every record
+	// was taken. Recently unloaded units keep their baselines too.
+	Units map[string]unitBaseline `json:"units,omitempty"`
 	// Recorded are journal-observed units kept across restarts for removal checks.
 	Recorded []string `json:"recorded,omitempty"`
 	// Give-ups remain available for pairing until the recovery record is acknowledged.
 	JournalGaveUp map[string]time.Time               `json:"journal_gave_up,omitempty"`
 	UnitGaveUp    map[string]edgeproto.RestartRecord `json:"unit_gave_up,omitempty"`
+}
+
+type unitBaseline struct {
+	Start int64  `json:"start"` // Unix seconds, zero if unset
+	Mono  uint64 `json:"mono,omitempty"`
+	Boot  string `json:"boot,omitempty"`
 }
 
 // systemdGiveUps restores both observers' records, keeping the newest down time per unit.
@@ -470,12 +476,7 @@ func (s *restartStore) get() restartState {
 			st.Containers[id] = n
 		}
 	}
-	if st.Units != nil {
-		st.Units = make(map[string]int64, len(s.st.Units))
-		for unit, start := range s.st.Units {
-			st.Units[unit] = start
-		}
-	}
+	st.Units = maps.Clone(s.st.Units)
 	st.Recorded = append([]string(nil), s.st.Recorded...)
 	st.ContainerOwners = maps.Clone(s.st.ContainerOwners)
 	st.JournalGaveUp = maps.Clone(s.st.JournalGaveUp)
