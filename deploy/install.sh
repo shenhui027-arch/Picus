@@ -175,6 +175,45 @@ ver_ge() {  # ver_ge A B: A >= B, comparing the first three numeric fields ("v2.
       exit 0 }'
 }
 
+release_ge() {  # release_ge A B: A >= B in SemVer precedence
+  LC_ALL=C awk -v a="$1" -v b="$2" '
+    function compare_text(left, right) {
+      return (("x" left) > ("x" right)) - (("x" left) < ("x" right))
+    }
+    function compare_number(left, right) {
+      sub(/^0+/, "", left)
+      sub(/^0+/, "", right)
+      # Compare decimal strings without losing precision to awk numbers.
+      if (length(left) != length(right)) return length(left) > length(right) ? 1 : -1
+      return compare_text(left, right)
+    }
+    BEGIN {
+      # Installations without an Edge version precede any published version.
+      if (a == "" || b == "") exit (a == "" && b != "")
+      sub(/[+].*$/, "", a)
+      sub(/[+].*$/, "", b)
+      a_dash = index(a, "-")
+      b_dash = index(b, "-")
+      split(a_dash ? substr(a, 1, a_dash - 1) : a, a_core, "[.]")
+      split(b_dash ? substr(b, 1, b_dash - 1) : b, b_core, "[.]")
+      for (i = 1; i <= 3; i++) {
+        order = compare_number(a_core[i], b_core[i])
+        if (order) exit (order < 0)
+      }
+      if (!a_dash || !b_dash) exit (a_dash != 0)
+      a_count = split(substr(a, a_dash + 1), a_pre, "[.]")
+      b_count = split(substr(b, b_dash + 1), b_pre, "[.]")
+      for (i = 1; i <= a_count && i <= b_count; i++) {
+        a_numeric = (a_pre[i] ~ /^[0-9]+$/)
+        b_numeric = (b_pre[i] ~ /^[0-9]+$/)
+        if (a_numeric != b_numeric) exit a_numeric
+        order = a_numeric ? compare_number(a_pre[i], b_pre[i]) : compare_text(a_pre[i], b_pre[i])
+        if (order) exit (order < 0)
+      }
+      exit (a_count < b_count)
+    }'
+}
+
 randhex() { od -An -tx1 -N "$(($1 / 2))" /dev/urandom | tr -d ' \n'; }
 
 valid_port() { case $1 in '' | *[!0-9]*) return 1 ;; esac; [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
@@ -922,7 +961,7 @@ cmd_upgrade() {
   from_edge=$(head -n 1 "$DIR/EDGE_VERSION" 2> /dev/null || true)
   if [ "$from" = "$VERSION" ]; then
     say "将重新安装 Picus $VERSION（与当前版本相同）。"
-  elif ver_ge "$VERSION" "$from"; then
+  elif release_ge "$VERSION" "$from"; then
     say "将把 Picus 从 $from 升级到 $VERSION。"
   else
     die "发布包是 $VERSION，比已安装的 $from 旧：upgrade 不做降级。要撤销最近一次升级，用：sh $DIR/install.sh rollback"
@@ -976,7 +1015,7 @@ cmd_upgrade() {
   say ""
   say "Picus 已是 $VERSION。升级前的备份在 $BACKUP_PATH。访问地址：$(access_url)"
   say "如需回到 $from：sh $DIR/install.sh rollback（用上面的备份恢复数据库，升级之后写入的数据会丢失）。"
-  if [ -n "$EDGE_VERSION" ] && ! ver_ge "$from_edge" "$EDGE_VERSION"; then
+  if [ -n "$EDGE_VERSION" ] && ! release_ge "$from_edge" "$EDGE_VERSION"; then
     say "本包推荐 Edge $EDGE_VERSION，Edge 需单独升级（见 docs/部署.md）"
   fi
   config_notice

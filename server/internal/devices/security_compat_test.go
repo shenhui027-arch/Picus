@@ -18,7 +18,7 @@ func TestSecurityScanIgnoresUnknownFeatures(t *testing.T) {
 	d := e.enroll("web-01")
 	conn := e.connect(d.Credential)
 	features := append(append([]string{}, edgeproto.Features...), "from_a_later_release")
-	if ack := helloWith(t, conn, edgeproto.Hello{EdgeVersion: "1.4.0", Protocol: &edgeproto.ProtocolRange{Min: edgeproto.ProtocolMin, Max: edgeproto.ProtocolMax}, Features: features}); ack.Status != edgeproto.LinkOK {
+	if ack := helloWith(t, conn, edgeproto.Hello{EdgeVersion: "0.1.0", Protocol: &edgeproto.ProtocolRange{Min: edgeproto.ProtocolMin, Max: edgeproto.ProtocolMax}, Features: features}); ack.Status != edgeproto.LinkOK {
 		t.Fatalf("ack = %+v", ack)
 	}
 	out := make(chan error, 1)

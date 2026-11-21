@@ -7,7 +7,7 @@ Edge 以 DaemonSet 运行，每个节点一个，上报节点的资产信息。E
 ## 前提
 
 - 平台的 `application.yaml` 里配置了 `server.public_url`（节点访问 Picus 用的地址）。`edge.image` 留空时，清单引用 `picus/picus-edge:<Edge 版本>`，加上已配置的 `deploy.registry` 前缀，版本来自平台包的 `EDGE_VERSION`。地址或镜像缺失时，下载清单会返回 409（`devices.daemonset_not_configured`）。`server.public_url` 要用节点和集群 DNS 都能解析的名字或 IP。`http://` 会让凭据和上报数据明文传输，只应在可信内网里使用。
-- 集群每个节点都能访问 `server.public_url`，并能从内网仓库或本地运行时取得 Edge 镜像。Edge 与平台各自发布。平台包的 `edge/` 和独立目录 `dist/picus-edge-<Edge 版本>/` 都提供双架构 `picus-edge-<Edge 版本>-oci.tar` 和按架构导入的 `picus-edge-<Edge 版本>-linux-<架构>.tar.gz`。见下节。
+- 集群每个节点都能访问 `server.public_url`，并能从内网仓库或本地运行时取得 Edge 镜像。Edge 与平台同版本号发布。平台包的 `edge/` 和独立目录 `dist/picus-edge-<Edge 版本>/` 都提供双架构 `picus-edge-<Edge 版本>-oci.tar` 和按架构导入的 `picus-edge-<Edge 版本>-linux-<架构>.tar.gz`。见下节。
 - 有权限创建命名空间、Secret、DaemonSet 的 `kubectl`。
 
 ## 离线安装：导入 Edge 镜像
@@ -28,7 +28,7 @@ docker buildx imagetools inspect "$image:$ev"
 **直接导入每个节点的容器运行时**。把对应架构的归档拷到节点上，根据运行时选一条命令。新增节点也要导入。
 
 ```bash
-ev=1.0.0    # 取平台包 EDGE_VERSION 中的版本
+ev=0.1.0    # 取平台包 EDGE_VERSION 中的版本
 arch=amd64  # 按节点架构选 amd64 或 arm64
 archive="picus-edge-$ev-linux-$arch.tar.gz"
 gunzip -c "$archive" | ctr -n k8s.io images import -
@@ -36,7 +36,7 @@ gunzip -c "$archive" | k3s ctr images import -
 docker load -i "$archive"
 ```
 
-导入后的名字是 `docker.io/picus/picus-edge:<Edge 版本>`，可以用 `crictl images | grep picus-edge` 核对。若平台配置了仓库前缀或推荐的是别的 Edge 版本，在 `edge.image` 中填写与已导入镜像一致的引用。
+导入后的名字是 `docker.io/picus/picus-edge:<Edge 版本>`，可以用 `crictl images | grep picus-edge` 核对。若平台配置了仓库前缀或要用别的版本，在 `edge.image` 中填写与已导入镜像一致的引用。
 
 从源码构建本机架构的 Edge 镜像可用 `docker build -f deploy/Dockerfile --target edge --build-arg EDGE_VERSION="$ev" -t "picus/picus-edge:$ev" .`，其中 `ev` 为 Edge 版本。
 

@@ -393,7 +393,7 @@ func (m *Module) dial(ctx context.Context, cfg serverConfig, secrets []string, f
 		cmd.Stderr = stderr
 		transport = &sdk.CommandTransport{Command: cmd, TerminateDuration: 3 * time.Second}
 	}
-	client := sdk.NewClient(&sdk.Implementation{Name: "picus", Version: "1.0.0"}, &sdk.ClientOptions{
+	client := sdk.NewClient(&sdk.Implementation{Name: "picus", Version: m.opts.Version}, &sdk.ClientOptions{
 		ToolListChangedHandler: func(_ context.Context, req *sdk.ToolListChangedRequest) {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 2*connectTimeout)

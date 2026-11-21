@@ -662,7 +662,7 @@ func TestEnrollBodyDecoding(t *testing.T) {
 func TestTunnelFactsHostnameIsSanitized(t *testing.T) {
 	e := setup(t, t.TempDir())
 	d := e.enroll("web-01")
-	conn := e.bringOnline(d, "1.0.0")
+	conn := e.bringOnline(d, "0.1.0")
 
 	send(t, conn, edgeproto.TypeFacts, "", facts("  db\n-02\x1b  "))
 	eventually(t, "cleaned name stored", func() bool { return e.getDevice(d.ID).Name == "db-02" })
@@ -683,7 +683,7 @@ func TestTunnelFactsHostnameIsSanitized(t *testing.T) {
 func TestUnreadableMetricsStayMissing(t *testing.T) {
 	e := setup(t, t.TempDir())
 	d := e.enroll("web-01")
-	conn := e.bringOnline(d, "1.0.0")
+	conn := e.bringOnline(d, "0.1.0")
 
 	// Memory could be read, CPU and disk could not.
 	send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: time.Now(), MemoryPercent: pct(40)}})
@@ -763,7 +763,7 @@ func TestTunnelClosesWhenDeviceVanishes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := setup(t, t.TempDir())
 			d := e.enroll("web-01")
-			conn := e.bringOnline(d, "1.0.0")
+			conn := e.bringOnline(d, "0.1.0")
 			done := watchClose(conn)
 
 			mustExec(t, e.pool, `DELETE FROM devices WHERE id = $1`, d.ID)
@@ -796,7 +796,7 @@ func TestTunnelReportsDeviceState(t *testing.T) {
 	conn := e.connect(d.Credential)
 	reported := facts("web-01")
 	reported.CPUModel = "Test CPU"
-	hello(t, conn, "1.2.3")
+	hello(t, conn, "0.1.0")
 	send(t, conn, edgeproto.TypeFacts, "", reported)
 	send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{
 		At: time.Now(), CPUPercent: pct(12.5), MemoryPercent: pct(40), DiskPercent: pct(55), DiskMountpoint: "/",
@@ -807,7 +807,7 @@ func TestTunnelReportsDeviceState(t *testing.T) {
 	if got.Status != "online" || got.Health != "ok" || len(got.Warnings) != 0 {
 		t.Errorf("status/health/warnings = %s/%s/%v", got.Status, got.Health, got.Warnings)
 	}
-	if got.EdgeVersion != "1.2.3" || got.Name != "web-01" || got.Facts.CPUModel != "Test CPU" || got.PrimaryIP != "10.20.30.40" {
+	if got.EdgeVersion != "0.1.0" || got.Name != "web-01" || got.Facts.CPUModel != "Test CPU" || got.PrimaryIP != "10.20.30.40" {
 		t.Errorf("device = %+v", got)
 	}
 	if *got.Metrics.CPUPercent != 12.5 || *got.Metrics.MemoryPercent != 40 || *got.Metrics.DiskPercent != 55 || got.Metrics.DiskMountpoint != "/" {
@@ -819,7 +819,7 @@ func TestTunnelReportsDeviceState(t *testing.T) {
 
 	// It shows in the list too.
 	items := e.listDevices()
-	if len(items) != 1 || items[0].ID != d.ID || items[0].Status != "online" || items[0].EdgeVersion != "1.2.3" {
+	if len(items) != 1 || items[0].ID != d.ID || items[0].Status != "online" || items[0].EdgeVersion != "0.1.0" {
 		t.Errorf("list = %+v", items)
 	}
 
@@ -861,7 +861,7 @@ func TestOfflineDetection(t *testing.T) {
 	d := e.enroll("web-01")
 
 	conn := e.connect(d.Credential)
-	hello(t, conn, "1.0.0")
+	hello(t, conn, "0.1.0")
 	send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: time.Now(), CPUPercent: pct(33)}})
 	eventually(t, "heartbeat stored", func() bool { return e.getDevice(d.ID).Metrics != nil })
 	_ = conn.CloseNow()
@@ -905,7 +905,7 @@ func TestCall(t *testing.T) {
 		t.Fatalf("device never connected: %v, want ErrNotConnected", err)
 	}
 
-	conn := e.bringOnline(d, "1.0.0")
+	conn := e.bringOnline(d, "0.1.0")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -1036,7 +1036,7 @@ func TestCall(t *testing.T) {
 func TestRemoveDevice(t *testing.T) {
 	e := setup(t, t.TempDir())
 	d := e.enroll("web-01")
-	conn := e.bringOnline(d, "1.0.0")
+	conn := e.bringOnline(d, "0.1.0")
 	done := watchClose(conn)
 
 	path := "/api/v1/devices/" + itoa(d.ID)
@@ -1086,13 +1086,13 @@ func TestSecondTunnelReplacesFirst(t *testing.T) {
 	e := setup(t, t.TempDir())
 	d := e.enroll("web-01")
 
-	first := e.bringOnline(d, "1.0.0")
+	first := e.bringOnline(d, "0.1.0")
 	firstDone := watchClose(first)
 
 	second := e.connect(d.Credential)
-	hello(t, second, "2.0.0")
+	hello(t, second, "0.1.1")
 	waitClosed(t, firstDone, "first tunnel")
-	eventually(t, "second hello stored", func() bool { return e.getDevice(d.ID).EdgeVersion == "2.0.0" })
+	eventually(t, "second hello stored", func() bool { return e.getDevice(d.ID).EdgeVersion == "0.1.1" })
 
 	// The first session's clean-up must not have dropped the second one.
 	out := make(chan error, 1)
@@ -1164,7 +1164,7 @@ func TestNegotiation(t *testing.T) {
 
 	d := e.enroll("web-01")
 	conn := e.connect(d.Credential)
-	ack := helloWith(t, conn, edgeproto.Hello{EdgeVersion: "1.1.0", Protocol: &edgeproto.ProtocolRange{Min: 1, Max: 3}, Features: []string{edgeproto.FeatureTopology}})
+	ack := helloWith(t, conn, edgeproto.Hello{EdgeVersion: "0.1.0", Protocol: &edgeproto.ProtocolRange{Min: 1, Max: 3}, Features: []string{edgeproto.FeatureTopology}})
 	if ack.Protocol != edgeproto.ProtocolMax || ack.Status != edgeproto.LinkOK || ack.ServerVersion != "9.9.9" {
 		t.Fatalf("ack = %+v", ack)
 	}

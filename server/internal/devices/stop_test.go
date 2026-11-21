@@ -13,7 +13,7 @@ import (
 func TestStopEndsTunnelBlockedOnDatabase(t *testing.T) {
 	e := setup(t, t.TempDir())
 	d := e.enroll("web-01")
-	conn := e.bringOnline(d, "1.0.0")
+	conn := e.bringOnline(d, "0.1.0")
 	done := watchClose(conn)
 
 	// Another transaction holds the device row, so the heartbeat's UPDATE waits for it.

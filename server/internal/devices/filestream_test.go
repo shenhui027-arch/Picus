@@ -87,7 +87,7 @@ func TestFileStreamDownload(t *testing.T) {
 	if _, _, err := e.mod.OpenFile(ctx, d.ID, download); !errors.Is(err, devices.ErrNotConnected) {
 		t.Fatalf("no tunnel: %v, want ErrNotConnected", err)
 	}
-	conn := e.bringOnline(d, "1.0.0")
+	conn := e.bringOnline(d, "0.1.0")
 
 	t.Run("edge refuses", func(t *testing.T) {
 		frame, out := startFile(t, e, ctx, d, conn, download)
@@ -175,7 +175,7 @@ func TestFileStreamUpload(t *testing.T) {
 	d := e.enroll("web-01")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	conn := e.bringOnline(d, "1.0.0")
+	conn := e.bringOnline(d, "0.1.0")
 	conn.SetReadLimit(1 << 20) // a full chunk is larger than the library's default limit once encoded
 	// A positive chunk below the minimum is clamped, along with its window.
 	{

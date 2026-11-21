@@ -104,7 +104,7 @@ func TestOpenTerminal(t *testing.T) {
 	if _, _, err := e.mod.OpenTerminal(ctx, d.ID, edgeproto.TermOpen{Cols: 80, Rows: 24, Window: "7", RemainingSeconds: 60}); !errors.Is(err, devices.ErrNotConnected) {
 		t.Fatalf("no tunnel: %v, want ErrNotConnected", err)
 	}
-	conn := e.bringOnline(d, "1.0.0")
+	conn := e.bringOnline(d, "0.1.0")
 
 	t.Run("edge refuses", func(t *testing.T) {
 		frame, out := startOpen(t, e, ctx, d, conn)

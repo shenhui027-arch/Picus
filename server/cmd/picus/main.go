@@ -269,7 +269,12 @@ func run(log *slog.Logger, path string) error {
 	if err := skillsModule.Reload(); err != nil {
 		log.Warn("reload skills", "error", err)
 	}
-	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{AllowStdio: cfg.Features.MCPAllowStdio, PublicURL: cfg.Server.PublicURL, SerialReads: !cfg.Agent.MCPConcurrentReads}, log)
+	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{
+		AllowStdio:  cfg.Features.MCPAllowStdio,
+		PublicURL:   cfg.Server.PublicURL,
+		Version:     version,
+		SerialReads: !cfg.Agent.MCPConcurrentReads,
+	}, log)
 	mcpModule.UseApprovals(actionsModule)
 	actionsModule.UseMCP(mcpModule)
 	authService.OnUserDisabled(mcp.RevokeTokensOf)

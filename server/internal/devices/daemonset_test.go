@@ -14,7 +14,7 @@ import (
 // low-privilege must hold.
 func TestDaemonSetManifest(t *testing.T) {
 	cases := []DaemonSetParams{
-		{Server: "https://picus.example.com", Image: "registry.example.com/picus-edge:1.2.3"},
+		{Server: "https://picus.example.com", Image: "registry.example.com/picus-edge:0.1.0"},
 		{Server: "https://picus.example.com/prefix/", Image: "reg.io/picus-edge@sha256:abc123", Namespace: "ops-edge", Socket: "/run/containerd/containerd.sock"},
 		{Server: "http://10.0.0.5:8080", Image: "picus-edge:dev", Socket: "/var/run/docker.sock"},
 	}

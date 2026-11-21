@@ -8,6 +8,7 @@ import { RestartObservers } from '../restarts/Observers';
 import { ScopeBadges } from '../terminal/parts';
 import { formatAt, formatBytes } from './format';
 import { currentMetrics } from './status';
+import { newerRelease } from './release';
 
 /**
  * The parts of one machine's record, shared by the panel beside the host list and the host's own page.
@@ -196,15 +197,6 @@ export function RemoveDevice({ device, onRemoved }: { device: Device; onRemoved:
 }
 
 type Grant = { state: 'on' | 'off' | 'unknown'; detail?: string; privileged?: boolean; /** Granted, but the machine cannot do it now. */ unavailable?: string; extra?: ReactNode };
-
-/** Whether release a is newer than b, comparing x.y.z (a pre-release suffix is ignored); anything else never is. */
-function newerRelease(a: string, b: string) {
-  const parse = (v: string) => /^(\d+)\.(\d+)\.(\d+)/.exec(v)?.slice(1).map(Number) ?? null;
-  const x = parse(a), y = parse(b);
-  if (!x || !y) return false;
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
-  return false;
-}
 
 /**
  * What the machine lets the Edge do beyond the grant rows: what works in one quiet line, what does not with why.

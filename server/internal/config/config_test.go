@@ -149,12 +149,12 @@ deploy:
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := cfg.ComposeEnv("1.2.0")
+	env, err := cfg.ComposeEnv("0.1.0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, line := range []string{"COMPOSE_PROJECT_NAME='ops'", "COMPOSE_FILE='compose.yaml:compose.release.yaml:compose.datadir.yaml'",
-		"IMAGE_TAG='1.2.0'", "DATA_ROOT='/srv/picus'", "HTTP_PORT='80'", "POSTGRES_PASSWORD='dbpass'",
+		"IMAGE_TAG='0.1.0'", "DATA_ROOT='/srv/picus'", "HTTP_PORT='80'", "POSTGRES_PASSWORD='dbpass'",
 		"GRAFANA_ADMIN_PASSWORD='gpass'", "ALERT_WEBHOOK_TOKEN='tok'", "POSTGRES_USER='picus'"} {
 		if !strings.Contains(env, line+"\n") {
 			t.Errorf("missing %s in\n%s", line, env)
@@ -171,7 +171,7 @@ deploy:
 	}
 	cfg.Deploy.Observability.Bundled = false
 	cfg.Database.Password = "x"
-	env, err = cfg.ComposeEnv("1.2.0")
+	env, err = cfg.ComposeEnv("0.1.0")
 	if err != nil || !strings.Contains(env, "compose.external-observability.yaml") {
 		t.Fatalf("without the bundled stack: %v\n%s", err, env)
 	}
@@ -216,7 +216,7 @@ func TestShippedFilesParse(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if _, err := cfg.ComposeEnv("1.0.0"); err != nil {
+		if _, err := cfg.ComposeEnv("0.1.0"); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}

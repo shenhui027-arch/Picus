@@ -24,6 +24,7 @@ import (
 type Options struct {
 	AllowStdio bool   // features.mcp_allow_stdio: whether servers that run as a local process may be created and connected
 	PublicURL  string // server.public_url, may be empty; builds the address of Picus's own MCP server
+	Version    string // the platform's release version, reported to MCP peers
 	// SerialReads (agent.mcp_concurrent_reads: false) runs every call of an external tool alone: its
 	// read-only tools are not marked agent.Tool.ReadOnly, so a turn that calls one runs in order.
 	SerialReads bool
@@ -60,6 +61,9 @@ func (m *Module) UseApprovals(a Approvals) { m.approvals = a }
 
 // New builds the module. exposed are the tools Picus offers as an MCP server (the built-in read-only ones).
 func New(pool *pgxpool.Pool, box *secrets.Box, exposed []agent.Tool, opts Options, log *slog.Logger) *Module {
+	if opts.Version == "" {
+		opts.Version = "dev"
+	}
 	return &Module{pool: pool, box: box, exposed: exposed, opts: opts, log: log,
 		sessions: map[int64]*entry{}}
 }
