@@ -367,6 +367,59 @@ func TestSevereFaultOutranksMinorCause(t *testing.T) {
 	}
 }
 
+func TestNetworkLinkDoesNotVoteForPrimary(t *testing.T) {
+	// H-01 (rc.4): the topology returned a network link with a direction. The VIP event
+	// used to receive a vote, inherit P1 severity, and become primary.
+	e := newEnv(t, testToken)
+	network := [2]any{[2]string{"node-1", "node-2"}, Link{
+		Kind: LinkNetwork, Hops: 2, Toward: 1, Path: []string{"node-1", "network-hop", "node-2"},
+	}}
+	e.service.UseTopology(topoOf(network).hosts("node-1", "node-2"))
+	e.mustSend(firing("VIPOwnerChanged", "fp1", t0, "instance", "node-2:9165", "job", "vip-manager", "severity", "warning"))
+	e.mustSend(firing("ProxyDown", "fp2", t0.Add(14*time.Second), "host", "node-1", "job", "web-proxy", "severity", "critical"))
+	vip, proxy := e.incidentOf("VIPOwnerChanged", "node-2:9165"), e.incidentOf("ProxyDown", "node-1")
+	g := e.group(vip.ID)
+	if !slices.Equal(memberIDs(g), []int64{vip.ID, proxy.ID}) || g.PrimaryID != proxy.ID {
+		t.Fatalf("group: %+v", g)
+	}
+	if codes := reasonCodes(memberOf(g, proxy.ID)); !slices.Contains(codes, LinkNetwork) {
+		t.Fatalf("membership reasons: %v", codes)
+	}
+	for _, entry := range g.Log {
+		if entry.Kind == "primary" && entry.IncidentID != nil && *entry.IncidentID == proxy.ID {
+			reason, _ := entry.Detail["reason"].(map[string]any)
+			if reason["code"] == "primary_severity" {
+				return
+			}
+		}
+	}
+	t.Fatalf("log: %+v", g.Log)
+}
+
+func TestDirectedDependencyStillPicksTheCause(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.service.UseTopology(topoOf(link(LinkCalls, "orders", "orders-db")))
+	e.mustSend(firing("DatabaseDown", "fp1", t0, "service", "orders-db", "severity", "warning"))
+	e.mustSend(firing("ErrorRate", "fp2", t0.Add(30*time.Second), "service", "orders", "severity", "critical"))
+	db, orders := e.incidentOf("DatabaseDown", "orders-db"), e.incidentOf("ErrorRate", "orders")
+	g := e.group(db.ID)
+	if !slices.Equal(memberIDs(g), []int64{db.ID, orders.ID}) || g.PrimaryID != db.ID || g.Severity != "P1" {
+		t.Fatalf("group: %+v", g)
+	}
+
+	// The existing primary stays in place, so no new primary log entry records the reason.
+	ctx := context.Background()
+	members, err := loadItems(ctx, e.pool, `m.group_id = $1`, g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := e.service.fuser(ctx)
+	f.locate(members)
+	if primary, why := f.primary(members); primary.ID != db.ID || why.Code != "primary_cause" {
+		t.Fatalf("primary = %d (%+v), want database %d with primary_cause", primary.ID, why, db.ID)
+	}
+}
+
 // What depends on a cause through another member makes it as serious: the host is still the primary
 // when the severe alert is about a caller of a service on it.
 func TestSeverityFlowsThroughDependents(t *testing.T) {
@@ -541,6 +594,22 @@ func TestPrimaryOnlyCountsVotesThatCanJoinTheGroup(t *testing.T) {
 				t.Fatalf("primary = %d (%+v), want proxy %d", primary.ID, why, proxy.ID)
 			}
 		})
+	}
+}
+
+func TestPrimaryIgnoresNetworkDirection(t *testing.T) {
+	network := [2]any{[2]string{"node-1", "node-2"}, Link{
+		Kind: LinkNetwork, Hops: 2, Toward: 1, Path: []string{"node-1", "network-hop", "node-2"},
+	}}
+	f := fuser{cfg: config.Defaults().Fusion, view: topoOf(network).hosts("node-1", "node-2")}
+	vip := fusionAlert(1, "VIPOwnerChanged", "instance", "node-2:9165", "job", "vip-manager")
+	proxy := fusionAlert(2, "ProxyDown", "host", "node-1", "job", "web-proxy")
+	vip.Severity, proxy.Severity = "P3", "P1"
+	proxy.StartedAt = t0.Add(14 * time.Second)
+	members := []*fusionItem{vip, proxy}
+	f.locate(members)
+	if primary, why := f.primary(members); primary != proxy || why.Code != "primary_severity" {
+		t.Fatalf("primary = %d (%+v), want proxy %d with primary_severity", primary.ID, why, proxy.ID)
 	}
 }
 

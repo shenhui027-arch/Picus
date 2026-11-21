@@ -36,8 +36,9 @@ type Link struct {
 	Hops     int
 	NodeKind string `json:"-"` // kind of the shared node for LinkSameNode and LinkCoLocated
 	Host     *Link  `json:"-"` // co-location on a host at the same distance
-	// Toward is 1 when the first object depends on the second (the second is nearer the cause), -1 the
-	// other way round, 0 when neither depends on the other.
+	// Toward is 1 when the first object depends on the second, -1 the other way round, and 0 when
+	// neither depends on the other. Direction follows only directed relations (running on, being
+	// part of, calling, depending on, or talking to). Any network connection on the path makes it 0.
 	Toward int
 	Path   []string // node names from the first object to the second
 }
@@ -216,6 +217,12 @@ func (f fuser) hostTieOnly(a, b *fusionItem, link Link) bool {
 	return hostTie && !sameService(a.Service, b.Service) && !f.hostFault(a) && !f.hostFault(b)
 }
 
+// directed reports whether a link can carry a dependency vote. Other links only support grouping,
+// even if a topology view supplies a nonzero Toward.
+func directed(kind string) bool {
+	return kind == LinkRunsOn || kind == LinkCalls
+}
+
 // pair scores how related a and b are. The strongest of the object, topology, service and peer signals
 // counts, the shared labels and closeness in time add to it. Weak topology evidence only explains
 // a relation that did not score. A topology, service or peer relation counts half when the current
@@ -263,7 +270,10 @@ func (f fuser) pair(a, b *fusionItem) relation {
 				continue
 			}
 			if consider(weigh(f.linkScore(*candidate)), Reason{Code: candidate.Kind, Params: map[string]any{"hops": candidate.Hops, "path": candidate.Path}}) {
-				r.toward = candidate.Toward
+				r.toward = 0
+				if directed(candidate.Kind) {
+					r.toward = candidate.Toward
+				}
 			}
 		}
 	} else if !same {
@@ -421,12 +431,16 @@ const causeLag = 2 * time.Minute
 // on each other; a larger group (an alert storm) is decided by severity and start alone.
 const maxPairwise = 50
 
-// primary picks the member most likely to be the cause. A cause is as serious as the worst of what
-// depends on it, directly or through other members, so members are ranked first by that effective
-// severity (their own, or that of the most severe member depending on them, whichever is worse): a
-// minor symptom something depends on does not outrank a severe fault. Then by how many other members
-// depend on them (and did not start alerting clearly before them), their own severity, and their start.
-// Only relations strong enough to join a group can vote.
+// primary ranks members by effective severity, number of dependency votes, their own severity,
+// start time, and ID. Effective severity is the more severe of the member's own severity and the
+// highest severity of members that depend on it, directly or through other members. Only directed
+// runs-on and call/dependency links strong enough for grouping can vote. Network links, co-location,
+// shared dependencies, the same node, object or service, and group labels only support grouping.
+//
+// With equal votes, severity comes before start time, so a P1 fault wins over a P3 symptom that
+// started a few seconds earlier. A P3 member can inherit the P1 severity and win on votes when the
+// P1 member depends on it along eligible links. A vote counts only when the dependency starts no
+// more than causeLag after its dependent.
 // A member that points at nothing can lead only when no member points at anything.
 // A flapping member is the primary only when every eligible member flaps.
 func (f fuser) primary(members []*fusionItem) (*fusionItem, Reason) {
