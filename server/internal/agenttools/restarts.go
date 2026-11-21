@@ -201,6 +201,7 @@ func (t *toolset) runRestarts(ctx context.Context, user auth.User, raw json.RawM
 			"runtime_not_found": "未找到容器运行时", "edge_outdated": "Edge 版本过旧", "not_observed_yet": "尚未开始观察", "not_pulled": "记录尚未拉取",
 			"read_failed": "读取失败", "list_truncated": "Pod 列表不完整", "retention": "记录已超出保留期",
 			"gap:edge_down": "Edge 曾停机", "gap:journal_rotated": "历史日志已轮换", "gap:stream_failed": "观察流曾中断", "gap:buffer_lost": "缓冲记录已丢失",
+			"gap:state_reset": "Edge 重启观察状态曾重置，之前的缺口未覆盖",
 			"gap:pull_failed": "记录曾拉取失败"}
 		var missing []string
 		for _, value := range kubeList(response.Coverage, "missing") {

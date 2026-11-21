@@ -113,8 +113,8 @@ type CoverageGap struct {
 	HostName string `json:"host_name"`
 	Form     string `json:"form"`
 	// Reason: the observer's reason code; "gap:<reason>" for a stretch the Edge or server reported
-	// (edge_down, journal_rotated, stream_failed, buffer_lost, pull_failed); "retention" before the
-	// retained history; "not_observed_yet" when the window starts before the form was first
+	// (edge_down, journal_rotated, stream_failed, buffer_lost, state_reset, pull_failed); "retention"
+	// before the retained history; "not_observed_yet" when the window starts before the form was first
 	// observable; "not_pulled" when the host was not read after the
 	// window ended (an offline Edge, a cluster that cannot be read).
 	Reason string     `json:"reason"`

@@ -34,6 +34,13 @@ describe('coverageLines', () => {
     expect(coverageLines({ state: 'partial', missing: [gap, { ...gap, from: 'x' }] }, t)).toHaveLength(1);
   });
 
+  it('says when watching started over after a state reset', () => {
+    const gap = { host: 'device:1', host_name: 'web', form: 'systemd' as const, reason: 'gap:state_reset', from: '2026-11-01T08:00:00Z', to: '2026-11-01T09:30:00Z' };
+    const [line] = coverageLines({ state: 'partial', missing: [gap] }, t, 'UTC');
+    expect(line).toContain('restarts:coverage.reason.gap_state_reset');
+    expect(line).toContain('09:30:00');
+  });
+
   it('falls back to the cluster reasons for pods', () => {
     const [line] = coverageLines({ state: 'unobservable', missing: [{ host: 'kube:1', host_name: 'c', form: 'pod', reason: 'forbidden' }] }, t);
     expect(line).toContain('errors:kube.reason.forbidden');

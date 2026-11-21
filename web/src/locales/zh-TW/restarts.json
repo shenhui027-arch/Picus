@@ -95,6 +95,7 @@
       "gap_journal_rotated": "系統日誌已輪轉，讀不回",
       "gap_stream_failed": "事件流中斷的時段",
       "gap_buffer_lost": "記錄積壓過多被丟棄的時段",
+      "gap_state_reset": "重啟觀察從 {{time}} 起重新建立，之前的缺口未覆蓋",
       "read_failed": "讀不到監聽程序",
       "list_truncated": "叢集物件太多，只讀到一部分",
       "gap_pull_failed": "讀不到叢集的時段",

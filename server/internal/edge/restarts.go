@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
@@ -39,9 +41,16 @@ import (
 // Edge was last running and up to when the server had taken every record: the journal and the event
 // stream are read back from there, and what cannot be read back is reported as a gap.
 // Journal-observed units are also kept there so later removal checks survive Edge restarts.
+// The file is versioned, and unreadable sections of a compatible file are reset while the rest are
+// kept. A state_reset gap tells the server which observations start afresh.
 
 const (
 	restartStateFile = "restarts.json"
+	// restartStateVersion is the layout of restarts.json this Edge reads and writes. A file of another
+	// version, or without one (release candidates before 0.1.0), is not migrated: nothing in it is used.
+	restartStateVersion = 1
+	// restartStateReset is the gap reason for the forms whose saved state could not be carried over.
+	restartStateReset = "state_reset"
 	// restartAliveEvery is how often the state file is brought up to date.
 	restartAliveEvery = 30 * time.Second
 	// restartReplayMargin is read back before the resume point: records the server may have missed
@@ -398,6 +407,8 @@ func (l *restartLog) method(ctx context.Context, raw json.RawMessage) (any, erro
 
 // restartState is what restarts.json holds.
 type restartState struct {
+	// Version is restartStateVersion.
+	Version int `json:"version"`
 	// Since is the first startup time recorded on this machine and never moves forward.
 	Since time.Time `json:"since"`
 	// Alive is the last time this Edge was known running (written every restartAliveEvery).
@@ -416,6 +427,9 @@ type restartState struct {
 	// Give-ups remain available for pairing until the recovery record is acknowledged.
 	JournalGaveUp map[string]time.Time               `json:"journal_gave_up,omitempty"`
 	UnitGaveUp    map[string]edgeproto.RestartRecord `json:"unit_gave_up,omitempty"`
+	// Resets are the state_reset gaps of the starts that could not use part of this file, kept until
+	// the server has taken every record (newest edgeproto.MaxRestartGaps).
+	Resets []edgeproto.RestartGap `json:"resets,omitempty"`
 }
 
 type unitBaseline struct {
@@ -450,22 +464,107 @@ type restartStore struct {
 	st restartState
 }
 
-// loadRestartState reads the state file; a missing or unreadable file is the zero state.
-func loadRestartState(dir string) *restartStore {
-	s := &restartStore{}
-	if dir != "" {
-		s.path = filepath.Join(dir, restartStateFile)
-		if data, err := os.ReadFile(s.path); err == nil {
-			var st restartState
-			if json.Unmarshal(data, &st) == nil {
-				s.st = st
+// loadRestartState reads the state file section by section. A missing file is the zero state. A
+// file that cannot be read, is not a JSON object, or is of another version (or has none) keeps
+// nothing; otherwise a section that does not decode is reset alone and the others are kept. Each
+// reset is logged at warn, and every form a reset section served gets a state_reset gap, appended
+// to Resets, from the file's modification time (the last time the state was saved; now when
+// unknown or later) to now. The returned state always has Version restartStateVersion.
+func loadRestartState(dir string, log *slog.Logger) *restartStore {
+	now := time.Now().UTC()
+	s := &restartStore{st: restartState{Version: restartStateVersion}}
+	if dir == "" {
+		return s
+	}
+	s.path = filepath.Join(dir, restartStateFile)
+	data, err := os.ReadFile(s.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s
+	}
+
+	var sections map[string]json.RawMessage
+	if err == nil {
+		err = json.Unmarshal(data, &sections)
+		if err == nil && sections == nil {
+			err = errors.New("restart state is not a JSON object")
+		}
+	}
+
+	var st restartState
+	var version int
+	var resetAll bool
+	allForms := []string{edgeproto.FormSystemd, edgeproto.FormContainer, edgeproto.FormProcess}
+	resetForms := make(map[string]bool, len(allForms))
+	if err != nil {
+		log.Warn("重启观察状态文件读不了，重新建立观察基线", "error", err)
+		resetAll = true
+	} else if raw := sections["version"]; json.Unmarshal(raw, &version) != nil || version != restartStateVersion {
+		log.Warn("重启观察状态版本不兼容，重新建立观察基线", "version", string(raw), "want", restartStateVersion)
+		resetAll = true
+	} else {
+		systemd := []string{edgeproto.FormSystemd}
+		container := []string{edgeproto.FormContainer}
+		for _, section := range []struct {
+			name   string
+			forms  []string
+			decode func(json.RawMessage) error
+		}{
+			{"since", allForms, func(raw json.RawMessage) error { return restartSection(raw, &st.Since) }},
+			{"alive", allForms, func(raw json.RawMessage) error { return restartSection(raw, &st.Alive) }},
+			{"acked", allForms, func(raw json.RawMessage) error { return restartSection(raw, &st.Acked) }},
+			{"containers", container, func(raw json.RawMessage) error { return restartSection(raw, &st.Containers) }},
+			{"container_owners", container, func(raw json.RawMessage) error { return restartSection(raw, &st.ContainerOwners) }},
+			{"units", systemd, func(raw json.RawMessage) error { return restartSection(raw, &st.Units) }},
+			{"recorded", systemd, func(raw json.RawMessage) error { return restartSection(raw, &st.Recorded) }},
+			{"journal_gave_up", systemd, func(raw json.RawMessage) error { return restartSection(raw, &st.JournalGaveUp) }},
+			{"unit_gave_up", systemd, func(raw json.RawMessage) error { return restartSection(raw, &st.UnitGaveUp) }},
+			{"resets", allForms, func(raw json.RawMessage) error { return restartSection(raw, &st.Resets) }},
+		} {
+			raw, ok := sections[section.name]
+			if !ok {
+				continue
+			}
+			if err := section.decode(raw); err != nil {
+				log.Warn("重启观察状态有一节读不了，已单独重置", "section", section.name, "error", err)
+				for _, form := range section.forms {
+					resetForms[form] = true
+				}
 			}
 		}
 	}
+
+	if resetAll || len(resetForms) > 0 {
+		from := now
+		if info, err := os.Stat(s.path); err == nil {
+			if modified := info.ModTime().UTC(); !modified.IsZero() && !modified.After(now) {
+				from = modified
+			}
+		}
+		for _, form := range allForms {
+			if resetAll || resetForms[form] {
+				st.Resets = append(st.Resets, edgeproto.RestartGap{Form: form, From: from, To: now, Reason: restartStateReset})
+			}
+		}
+	}
+	if n := len(st.Resets); n > edgeproto.MaxRestartGaps {
+		st.Resets = st.Resets[n-edgeproto.MaxRestartGaps:]
+	}
+	st.Version = restartStateVersion
+	s.st = st
 	return s
 }
 
-// get returns a copy of the state and its maps and slice.
+// restartSection decodes one section of the state file into dst; dst is left alone on error.
+func restartSection[T any](raw json.RawMessage, dst *T) error {
+	var decoded T
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return err
+	}
+	*dst = decoded
+	return nil
+}
+
+// get returns a copy of the state and its maps and slices.
 func (s *restartStore) get() restartState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -481,6 +580,7 @@ func (s *restartStore) get() restartState {
 	st.ContainerOwners = maps.Clone(s.st.ContainerOwners)
 	st.JournalGaveUp = maps.Clone(s.st.JournalGaveUp)
 	st.UnitGaveUp = maps.Clone(s.st.UnitGaveUp)
+	st.Resets = append([]edgeproto.RestartGap(nil), s.st.Resets...)
 	return st
 }
 
@@ -536,9 +636,13 @@ func (st restartState) resumeFrom() time.Time {
 // which also reports that gap for systemd when only unit properties are available,
 // watchContainers (with containers) and watchProcesses, and every restartAliveEvery writes
 // Alive = now. Replay holds are installed before acked can move Acked forward.
+// Pending state_reset gaps are added to the log first and cleared from the file on acknowledgment.
 func watchRestarts(ctx context.Context, l *restartLog, dir string, containers ContainerConfig, log *slog.Logger) {
-	store := loadRestartState(dir)
+	store := loadRestartState(dir, log)
 	prev, now := store.get(), time.Now().UTC()
+	for _, g := range prev.Resets {
+		l.gap(g)
+	}
 	if prev.Since.IsZero() {
 		prev.Since = now
 	}
@@ -588,6 +692,7 @@ func watchRestarts(ctx context.Context, l *restartLog, dir string, containers Co
 			if at.After(st.Acked) {
 				st.Acked = at
 			}
+			st.Resets = nil
 		})
 	}
 	l.mu.Unlock()
