@@ -72,9 +72,10 @@ managed_system_dir() {
 }
 install() { printf '%s\n' "install $*" >> "$CALLS"; }
 chown() { printf '%s\n' "chown $*" >> "$CALLS"; }
-setfacl() { printf '%s\n' "setfacl $*" >> "$CALLS"; }
 manifest_add() { printf '%s\n' "manifest $1" >> "$CALLS"; }
 manifest_owner_recorded() { return 1; }
+acl_record() { printf '%s\n' "acl_record $*" >> "$CALLS"; }
+acl_grant() { printf '%s\n' "acl_grant $*" >> "$CALLS"; }
 check_managed_paths
 prepare_managed_paths
 printf 'EXEC_ARGS=%s\nRW_PATHS=%s\n%s\n' "$EXEC_ARGS" "$RW_PATHS" "$MANAGED_AM_NOTE"
@@ -94,7 +95,7 @@ printf 'EXEC_ARGS=%s\nRW_PATHS=%s\n%s\n' "$EXEC_ARGS" "$RW_PATHS" "$MANAGED_AM_N
 		{name: "rules in a system directory", rules: "/var/lib", user: owner, errorText: "是系统目录"},
 		{name: "AM in a system directory", am: "/etc/picus-test-config.yml", user: owner, errorText: "是系统目录"},
 		{name: "AM in a dedicated directory", am: amFile, user: owner, calls: "manifest am_file_owner " + ownerOf(t, amFile) + " " + amFile + "\n" +
-			"manifest acl_dir " + amDir + "\n" + "setfacl -m u:" + owner + ":rwx " + amDir + "\n"},
+			"acl_record dir " + amDir + "\n" + "acl_grant dir " + amDir + "\n"},
 		{name: "directory symlink", rules: linked, user: owner, errorText: "不能含符号链接"},
 		{name: "parent symlink", rules: filepath.Join(linked, "rules"), user: owner, errorText: "不能含符号链接"},
 	} {

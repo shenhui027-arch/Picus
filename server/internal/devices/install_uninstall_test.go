@@ -167,8 +167,7 @@ func TestEdgeUninstallKeepsIdentity(t *testing.T) {
 		"etc/alertmanager/alertmanager.yml.picus-previous")
 	r.calledWith(true, "systemctl stop picus-edge.service", "systemctl stop picus-edge-rootshell@*.service",
 		"systemctl disable picus-edge.service", "systemctl disable picus-edge-rootshell.socket", "systemctl daemon-reload",
-		"setfacl -R -x u:$UID $ROOT/var/log/app", "setfacl -x d:u:$UID $ROOT/var/log/app $ROOT/var/log/app/sub",
-		"setfacl -x u:$UID $ROOT/etc/alertmanager")
+		"getfacl -R -p -n -- $ROOT/var/log/app", "getfacl -p -n -- $ROOT/etc/alertmanager")
 	if strings.Contains(r.logged(), "chown") || strings.Contains(r.logged(), "userdel") {
 		t.Errorf("default uninstall changed owners or users:\n%s", r.logged())
 	}
@@ -179,7 +178,7 @@ func TestEdgeUninstallKeepsIdentity(t *testing.T) {
 
 	r.mustRun("uninstall_main", "--yes")
 	r.exist(true, "var/lib/picus-edge/credential.json", "etc/picus-edge/install-manifest")
-	r.calledWith(true, "setfacl -R -x u:$UID $ROOT/var/log/app")
+	r.calledWith(true, "getfacl -R -p -n -- $ROOT/var/log/app")
 }
 
 // --purge also removes the state, the configuration directory the installer made, the user and
@@ -211,7 +210,7 @@ func TestEdgeUninstallPurge(t *testing.T) {
 	r.exist(true, "etc/prometheus/rules.d/shared", "etc/alertmanager/alertmanager.yml.picus-previous", "var/log/app/sub")
 	r.calledWith(true, "chown 123:456 $ROOT/etc/prometheus/rules.d/shared", "chown 321 $ROOT/etc/alertmanager/alertmanager.yml",
 		"chown 321 $ROOT/etc/alertmanager/alertmanager.yml.picus-previous", "userdel picus-edge", "groupdel picus-edge",
-		"setfacl -R -x u:$UID $ROOT/var/log/app", "setfacl -x u:$UID $ROOT/etc/alertmanager")
+		"getfacl -R -p -n -- $ROOT/var/log/app", "getfacl -p -n -- $ROOT/etc/alertmanager")
 
 	out := r.mustRun("uninstall_main", "--purge", "--confirm-purge", "test-host")
 	if !strings.Contains(out, "没有 picus-edge 的安装") {
@@ -246,5 +245,106 @@ func TestEdgeUninstallPurgeKeepsPreexistingDirectories(t *testing.T) {
 	}
 	if out := r.mustRun("uninstall_main", "--yes"); !strings.Contains(out, "没有 picus-edge 的安装") {
 		t.Errorf("uninstall after purge:\n%s", out)
+	}
+}
+
+// acls is getfacl's listing of paths and everything under them.
+func (r *uninstallRig) acls(paths ...string) string {
+	r.t.Helper()
+	out, err := exec.Command("getfacl", append([]string{"-R", "-p", "-n"}, paths...)...).CombinedOutput()
+	if err != nil {
+		r.t.Fatalf("getfacl: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+// Uninstall puts back the ACLs the install changed, exactly: an entry the site had given the Edge's
+// uid before, access or default, comes back as it was, and where there was none, neither the entry
+// nor the mask or default ACL the grant made stays. Entries for anyone else are left alone, by the
+// default uninstall and by --purge alike. This runs the real setfacl and getfacl, so it needs the acl
+// package and a file system with ACLs.
+func TestEdgeUninstallRestoresACLs(t *testing.T) {
+	for _, tool := range []string{"setfacl", "getfacl"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("no " + tool + " (acl package)")
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		setup [][]string // setfacl arguments, the last one a path under the test root
+	}{
+		{"access entries", [][]string{
+			{"-m", "u:4242:r-x,u:4343:rwx", "clean"}, {"-m", "u:4242:r--", "clean/sub/old.log"}, {"-m", "u:4242:r-x", "am"},
+		}},
+		{"default entries", [][]string{
+			{"-d", "-m", "u:4242:r-x", "clean"}, {"-d", "-m", "u:4242:r-x,g:4343:r-x", "clean/sub"}, {"-d", "-m", "u:4242:r--", "am"},
+		}},
+		{"no entries", nil},
+	} {
+		for _, uninstall := range [][]string{{"--yes"}, {"--purge", "--confirm-purge", "test-host"}} {
+			t.Run(tc.name+" "+uninstall[0], func(t *testing.T) { testACLRestore(t, tc.setup, uninstall) })
+		}
+	}
+}
+
+// testACLRestore lays out a clean directory and an Alertmanager directory with the setup's ACLs,
+// installs twice, uninstalls, and compares.
+func testACLRestore(t *testing.T, setup [][]string, uninstall []string) {
+	r := newUninstallRig(t)
+	r.uid = "4242"
+	clean, am := r.path("clean"), r.path("am")
+	for _, dir := range []string{"clean/sub", "am"} {
+		if err := os.MkdirAll(r.path(dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{"clean/top.txt", "clean/sub/old.log", "am/alertmanager.yml"} {
+		if err := os.WriteFile(r.path(file), []byte("x\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := exec.Command("setfacl", "-m", "u:4242:r", r.path("clean/top.txt")).CombinedOutput(); err != nil {
+		t.Skipf("no ACLs on this file system: %v %s", err, out)
+	}
+	if out, err := exec.Command("setfacl", "-b", r.path("clean/top.txt")).CombinedOutput(); err != nil {
+		t.Fatalf("setfacl -b: %v %s", err, out)
+	}
+	for _, args := range setup {
+		args = append(append([]string{}, args[:len(args)-1]...), r.path(args[len(args)-1]))
+		if out, err := exec.Command("setfacl", args...).CombinedOutput(); err != nil {
+			t.Fatalf("setfacl %v: %v %s", args, err, out)
+		}
+	}
+	before := r.acls(clean, am)
+
+	r.mustRun("acl_install", clean, am)
+	installed := r.acls(clean, am)
+	if !strings.Contains(installed, "default:user:4242:rwx") || strings.Count(installed, "user:4242:rw") < 5 {
+		t.Fatalf("install did not grant:\n%s", installed)
+	}
+	// Files made while the Edge was there inherit its default entry.
+	if err := os.WriteFile(r.path("clean/sub/new.log"), nil, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	// A rerun records nothing new: the first install's record stays the one to go back to.
+	first, err := os.ReadFile(r.path("etc/picus-edge/install-manifest"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.mustRun("acl_install", clean, am)
+	if again, err := os.ReadFile(r.path("etc/picus-edge/install-manifest")); err != nil || string(again) != string(first) {
+		t.Errorf("manifest changed on a rerun (%v):\n%s\nfirst:\n%s", err, again, first)
+	}
+
+	r.mustRun(append([]string{"uninstall_main"}, uninstall...)...)
+	newACL := r.acls(r.path("clean/sub/new.log"))
+	if err := os.Remove(r.path("clean/sub/new.log")); err != nil {
+		t.Fatal(err)
+	}
+	if after := r.acls(clean, am); after != before {
+		t.Errorf("ACLs after uninstall %v differ from before the install\nbefore:\n%s\nafter:\n%s", uninstall, before, after)
+	}
+	if strings.Contains(newACL, "4242") {
+		t.Errorf("a file made during the install keeps the Edge's entry:\n%s", newACL)
 	}
 }

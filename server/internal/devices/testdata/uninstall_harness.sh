@@ -45,9 +45,11 @@ fixture() {
   mkdir -p "$ROOT/fake/bin" "${BIN%/*}" "$UNIT_DIR/multi-user.target.wants" "$UNIT_DIR/sockets.target.wants" \
     "$RUN_DIR/systemd/system" "$ROOT/var/log/app/sub" "$ROOT/etc/alertmanager" "$ROOT/etc/prometheus/rules.d/shared" \
     "$UNIT_DIR/nginx.service.d"
-  # find -exec runs setfacl itself, so this stub is a program.
+  # find -exec runs setfacl itself, so these stubs are programs; the getfacl stub reports no ACLs.
+  # TestEdgeUninstallRestoresACLs uses the real ones.
   printf '#!/bin/sh\necho "setfacl $*" >> "$CALLS"\n' > "$ROOT/fake/bin/setfacl"
-  chmod +x "$ROOT/fake/bin/setfacl"
+  printf '#!/bin/sh\necho "getfacl $*" >> "$CALLS"\n' > "$ROOT/fake/bin/getfacl"
+  chmod +x "$ROOT/fake/bin/setfacl" "$ROOT/fake/bin/getfacl"
   # On the machine before the install.
   echo old > "$ROOT/var/log/app/sub/a.log"
   echo 'route: {}' > "$ROOT/etc/alertmanager/alertmanager.yml"
@@ -96,6 +98,21 @@ fixture() {
   echo 'groups: []' > "$ROOT/etc/prometheus/rules.d/shared/node.yml"
   echo 'route: {}' > "$ROOT/etc/alertmanager/alertmanager.yml.picus-previous"
   : > "$ROOT/etc/alertmanager/.alertmanager.yml.0123456789abcdef.picus-part"
+}
+
+# acl_install <tree> <dir> grants as the installer does, a clean directory's tree and the
+# Alertmanager directory, recording first; with the real setfacl and getfacl.
+acl_install() {
+  if [ ! -e "$ROOT/fake/user" ]; then
+    mkdir -p "$ROOT/fake" "$ROOT/etc" "$ROOT/var/lib" "$RUN_DIR"
+    manifest_prepare
+    useradd
+  fi
+  manifest_record_uid
+  acl_record dir "$2"
+  acl_record tree "$1"
+  acl_grant tree "$1"
+  acl_grant dir "$2"
 }
 
 "$@"
