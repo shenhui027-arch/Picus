@@ -129,7 +129,12 @@ enroll() {
     jq --arg image "$image" --arg build_tag "$project-picus" --arg label "$run_label" --arg run "$project" '
       .services |= with_entries(select(.key == "picus" or .key == "postgres") |
         del(.value.container_name) | .value.labels[$label] = $run) |
-      .volumes |= with_entries(select(.key == "picus-data" or .key == "postgres-data" or .key == "prometheus-rules")) |
+      .services as $services |
+      .services[] |= (if has("depends_on") then
+        .depends_on |= with_entries(select(.key as $name | $services | has($name)))
+      else . end) |
+      [.services[].volumes[]? | select(.type == "volume") | .source] as $volumes |
+      .volumes |= with_entries(select(.key as $name | $volumes | index($name) != null)) |
       .services.picus.ports = [{target: 8080, host_ip: "127.0.0.1"}] |
       .services.picus |= (if $image == "" then .image = $build_tag else .image = $image | del(.build) end)
     ' > "$workdir/compose.json" || return 1
