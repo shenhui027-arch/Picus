@@ -14,6 +14,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/incidents"
 	"picus/internal/rca"
 	"picus/internal/telemetry"
 	"picus/internal/textutil"
@@ -51,6 +52,8 @@ func RCAReasonCodes() []string { return []string{rca.VerdictAmbiguousScope} }
 
 const rcaSchema = `{"type":"object","additionalProperties":false,"properties":{
     "service":{"type":"string","description":"告警服务，可省；给出时沿服务图检查上下游依赖。"},
+    "namespace":{"type":"string","description":"告警服务的 service namespace，可省；告警带了就照抄，用来区分同名服务。"},
+    "environment":{"type":"string","description":"告警服务的部署环境，可省；告警带了就照抄，用来区分同名服务。"},
     "alert_at":{"type":"string","description":"告警触发时刻，RFC3339；调查开场由系统填入，自己调用时可以照抄开场预取结果里的值，不知道就省略。"},
     "start":{"type":"string","description":"故障窗开始，RFC3339，通常是告警前 2 分钟；与 lookback_minutes 二选一。"},
     "end":{"type":"string","description":"故障窗结束，RFC3339，默认现在；恢复后可给恢复时刻。"},
@@ -58,8 +61,10 @@ const rcaSchema = `{"type":"object","additionalProperties":false,"properties":{
 }}`
 
 type rcaArgs struct {
-	Service string `json:"service"`
-	AlertAt string `json:"alert_at"`
+	Service     string `json:"service"`
+	Namespace   string `json:"namespace"`
+	Environment string `json:"environment"`
+	AlertAt     string `json:"alert_at"`
 	timeArgs
 	alertAt time.Time
 }
@@ -92,6 +97,12 @@ func (t *toolset) rcaRequest(raw json.RawMessage) (rcaArgs, window, url.Values, 
 	q := url.Values{}
 	if a.Service != "" {
 		q.Set("service", a.Service)
+	}
+	if a.Namespace = strings.TrimSpace(a.Namespace); a.Namespace != "" {
+		q.Set("namespace", a.Namespace)
+	}
+	if a.Environment = strings.TrimSpace(a.Environment); a.Environment != "" {
+		q.Set("environment", a.Environment)
 	}
 	if a.AlertAt != "" {
 		q.Set("alert_at", strconv.FormatInt(a.alertAt.Unix(), 10))
@@ -451,8 +462,10 @@ func (t *toolset) rcaObservations(ctx context.Context, user auth.User, fault win
 	var traces telemetry.RCATracesResponse
 	metricQuery := url.Values{}
 	fault.values(metricQuery)
-	if service := q.Get("service"); service != "" {
-		metricQuery.Set("service", service)
+	for _, key := range []string{"service", "namespace", "environment"} {
+		if value := q.Get(key); value != "" {
+			metricQuery.Set(key, value)
+		}
 	}
 	metricErr := t.get(ctx, user, "/api/v1/telemetry/rca/anomalies", metricQuery, &metrics)
 	traceQuery := url.Values{}
@@ -606,7 +619,16 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 	alertRecurring := false
 	for _, obj := range resp.Services {
 		if obj.Kind == rca.KindService && hasData(obj) {
-			targets = appendTarget(targets, map[string]string{"service_name": obj.Name})
+			var scope incidents.Scope
+			if resp.Scoped != nil {
+				scope.Environment = resp.Scoped.Environment
+				if obj.Name == a.Service {
+					scope.ServiceNamespace = resp.Scoped.Namespace
+				}
+			}
+			labels := scope.ServiceLabels()
+			labels["service_name"] = obj.Name
+			targets = appendTarget(targets, labels)
 		}
 		status, metrics := t.rcaMetrics(obj.Metrics)
 		if obj.Name == a.Service && rcaHasRecurring(metrics) {

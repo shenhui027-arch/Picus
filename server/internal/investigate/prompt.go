@@ -189,6 +189,13 @@ func opening(inc incidents.Incident, began time.Time, ruleWait time.Duration, to
 		args["alert_at"] = began.In(loc).Format(time.RFC3339)
 		if inc.Service != "" {
 			args["service"] = inc.Service
+			scope := incidents.ScopeOf(inc.Labels)
+			if scope.ServiceNamespace != "" {
+				args["namespace"] = scope.ServiceNamespace
+			}
+			if scope.Environment != "" {
+				args["environment"] = scope.Environment
+			}
 		}
 		raw, _ := json.Marshal(args)
 		out = append(out, agent.Prefetch{Name: candidatesTool, Arguments: raw})
