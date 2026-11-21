@@ -247,7 +247,16 @@
       "drifted_other": "{{count}} differences",
       "unreadable": "Cannot read its configuration",
       "generateFailed": "Cannot generate",
-      "unmanaged": "Not taken over"
+      "unmanaged": "Not taken over",
+      "runtimeDrifted": "Running routes differ from the policies",
+      "runtimeUnconfirmed": "Running routes unconfirmed"
+    },
+    "runtimeReason": {
+      "unreachable": "Cannot read Alertmanager's running configuration",
+      "unreadable": "Alertmanager's running configuration cannot be parsed",
+      "generate_failed": "Cannot generate the configuration",
+      "hash_unreadable": "Cannot read Alertmanager's configuration hash, so secrets are unconfirmed",
+      "secrets_differ": "Secrets or other content differ from the generated configuration"
     },
     "driftHint": "Download the configuration again and deploy it to Alertmanager to bring it in sync.",
     "refresh": "Check again",

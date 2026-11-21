@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -80,10 +81,15 @@ receivers:
 // fakeAM is an Alertmanager that loads the file Picus writes when asked to reload.
 type fakeAM struct {
 	*httptest.Server
-	mu      sync.Mutex
-	running string
-	fail    int // reloads still to refuse
-	reloads int
+	mu           sync.Mutex
+	running      string
+	fail         int // reloads still to refuse
+	reloads      int
+	statusReads  int
+	statusError  string
+	metricsReads int
+	noMetrics    bool
+	wrongHash    bool
 }
 
 func newFakeAM(t *testing.T, dir string) *fakeAM {
@@ -102,7 +108,23 @@ func newFakeAM(t *testing.T, dir string) *fakeAM {
 			raw, _ := os.ReadFile(filepath.Join(dir, "alertmanager.yml"))
 			am.running = string(raw)
 		case "/api/v2/status":
+			am.statusReads++
+			if am.statusError != "" {
+				http.Error(w, am.statusError, http.StatusServiceUnavailable)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"config": map[string]any{"original": am.running}})
+		case "/metrics":
+			am.metricsReads++
+			if am.noMetrics {
+				http.NotFound(w, r)
+				return
+			}
+			hash := configHash(am.running)
+			if am.wrongHash {
+				hash++
+			}
+			fmt.Fprintln(w, "alertmanager_config_hash", strconv.FormatFloat(hash, 'g', -1, 64))
 		}
 	}))
 	t.Cleanup(am.Close)
@@ -119,6 +141,18 @@ func (am *fakeAM) failReloads(count int) {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 	am.fail = count
+}
+
+func (am *fakeAM) setRunning(content string) {
+	am.mu.Lock()
+	defer am.mu.Unlock()
+	am.running = content
+}
+
+func (am *fakeAM) runningConfig() string {
+	am.mu.Lock()
+	defer am.mu.Unlock()
+	return am.running
 }
 
 type sourceOf string
@@ -246,7 +280,7 @@ func TestPublishWritesReloadsAndRestores(t *testing.T) {
 		t.Fatal(err)
 	}
 	written, _ := os.ReadFile(path)
-	if !strings.HasPrefix(string(written), generatedHeader) || am.running != string(written) {
+	if !strings.HasPrefix(string(written), generatedHeader) || am.runningConfig() != string(written) {
 		t.Fatalf("not written and loaded:\n%s", written)
 	}
 

@@ -56,6 +56,11 @@ type Service struct {
 	onChange    atomic.Pointer[func(string)]
 	lastPublish atomic.Pointer[publishResult]
 
+	startup        atomic.Pointer[startupCheck]
+	retrying       bool // guarded by publishMu
+	reconcileEvery time.Duration
+	reconcileFor   time.Duration
+
 	beforeCatalogBatch func(kind, dir string) error
 }
 
@@ -91,7 +96,7 @@ type publishResult struct {
 func NewService(pool *pgxpool.Pool, box *secrets.Box, am *alertmanager.Client, channels Channels, catalog *catalogedit.Service, cfg config.Config, log *slog.Logger) *Service {
 	return &Service{
 		pool: pool, store: &Store{Pool: pool, Box: box}, am: am, channels: channels, catalog: catalog, cfg: cfg, log: log,
-		client: &http.Client{CheckRedirect: httpapi.NoRedirect},
+		client: &http.Client{CheckRedirect: httpapi.NoRedirect}, reconcileEvery: 5 * time.Second, reconcileFor: 3 * time.Minute,
 	}
 }
 
@@ -166,9 +171,20 @@ func (s *Service) Hold() (resume func()) {
 		s.publishMu.Lock()
 		defer s.publishMu.Unlock()
 		s.paused--
-		if err := s.publish(context.Background(), nil); err != nil {
-			s.log.Warn("恢复 Alertmanager 配置下发失败", "error", err)
+		if s.paused > 0 {
+			return
 		}
+		ctx := context.Background()
+		result := s.reconcile(ctx, s.reconcileFor > 0)
+		if result.Done || s.retrying {
+			return
+		}
+		s.retrying = true
+		retryCtx, cancel := context.WithTimeout(ctx, s.reconcileFor)
+		go func() {
+			defer cancel()
+			s.retryStartup(retryCtx)
+		}()
 	})
 }
 
