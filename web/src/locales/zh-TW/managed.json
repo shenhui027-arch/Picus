@@ -41,7 +41,7 @@
   "autoOff": "每次下發需要管理員批准",
   "autoOn": "自動批准：儲存後直接寫入",
   "autoApprove": "自動批准",
-  "autoLocked": "不允許自審時不能開啟自動核准",
+  "autoLocked": "不允許自審時不能開啟自動批准",
   "autoConfirmTitle": "開啟自動批准？",
   "autoConfirm": "開啟",
   "autoRisk": {
@@ -101,8 +101,8 @@
     "timeout": "Edge 沒有在時限內答覆",
     "edge_refused": "Edge 拒絕了請求",
     "no_answer": "Edge 的答覆無法識別",
-    "not_loaded": "Alertmanager 重載後執行的不是新檔案，已還原上一份（單檔 bind 掛載看不到替換，請掛載所在目錄）",
-    "outside_file": "設定引用了 Alertmanager 目錄以外的新檔案，Edge 拒絕寫入",
+    "not_loaded": "Alertmanager 過載後執行的不是新檔案，已恢復上一份（單檔案 bind 掛載看不到替換，請掛載所在目錄）",
+    "outside_file": "配置引用了 Alertmanager 目錄以外的新檔案，Edge 拒絕寫入",
     "content_missing": "下發內容已清除，請重新下發"
   },
   "errors": {
@@ -124,8 +124,8 @@
     "note_too_long": "原因最多 500 字",
     "not_pending": "這條下發已經處理過了",
     "self_approval": "不能批准自己提出的下發",
-    "hidden_secrets": "匯入的設定隱藏了透傳接收器的密鑰，請上傳含密鑰的原始檔案重新匯入",
-    "auto_approve_forbidden": "不允許自審時不能開啟自動核准",
-    "import_pending": "有未完成的 Alertmanager 設定匯入或回滾，處理完之後才能下發"
+    "hidden_secrets": "匯入的配置隱藏了透傳接收器的金鑰，請上傳含金鑰的原始檔案重新匯入",
+    "auto_approve_forbidden": "不允許自審時不能開啟自動批准",
+    "import_pending": "有未完成的 Alertmanager 配置匯入或回滾，處理完之後才能下發"
   }
 }
