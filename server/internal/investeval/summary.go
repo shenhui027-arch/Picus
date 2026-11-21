@@ -302,6 +302,15 @@ func ReadOutcome(path string) (Outcome, error) {
 
 func pct(v float64) string { return fmt.Sprintf("%.0f%%", v*100) }
 
+// falsePositives is the false positive rate with its denominator: a run without a no-fault question
+// did not measure it, which is not the same as measuring none.
+func falsePositives(s Summary) string {
+	if s.NoneQs == 0 {
+		return "未评估（无故障样本数为 0）"
+	}
+	return fmt.Sprintf("%s（%d/%d）", pct(s.FalsePosRate), s.FalsePos, s.NoneQs)
+}
+
 // Markdown is the summary of a run, in Chinese.
 func Markdown(o Outcome) string {
 	s := Summarize(o.Results)
@@ -316,7 +325,7 @@ func Markdown(o Outcome) string {
 	fmt.Fprintf(&b, "%d 题，开始于 %s，用时 %s。\n\n", s.Questions, o.Started.Format(time.RFC3339), o.Finished.Sub(o.Started).Round(time.Second))
 	b.WriteString("| 指标 | 值 |\n|---|---|\n")
 	fmt.Fprintf(&b, "| 根因命中率（部分命中算半） | %s（%d 题中命中 %d、部分命中 %d） |\n", pct(s.HitRate), s.RootCauseQs, s.Hits, s.Partials)
-	fmt.Fprintf(&b, "| 误报率（无故障题给出根因） | %s（%d/%d；判为没有故障 %d） |\n", pct(s.FalsePosRate), s.FalsePos, s.NoneQs, s.NoFaultNamed)
+	fmt.Fprintf(&b, "| 误报率（无故障题给出根因） | %s；判为没有故障 %d |\n", falsePositives(s), s.NoFaultNamed)
 	fmt.Fprintf(&b, "| 有故障判成没有故障 | %d/%d |\n", s.MissedFault, s.RootCauseQs)
 	fmt.Fprintf(&b, "| 与算法第一候选一致率 | %s（%d/%d；不一致时模型对 %d、算法对 %d、都不对 %d） |\n", pct(s.AgreementRate), s.Agree, s.WithTop, s.ModelRight, s.AlgoRight, s.BothWrong)
 	var verdicts []string
@@ -430,7 +439,7 @@ func Compare(a, b Outcome) string {
 	}
 	out.WriteString("| 指标 | 基线 | 本次 |\n|---|---|---|\n")
 	fmt.Fprintf(&out, "| 根因命中率 | %s | %s |\n", pct(sa.HitRate), pct(sb.HitRate))
-	fmt.Fprintf(&out, "| 误报率 | %s | %s |\n", pct(sa.FalsePosRate), pct(sb.FalsePosRate))
+	fmt.Fprintf(&out, "| 误报率 | %s | %s |\n", falsePositives(sa), falsePositives(sb))
 	fmt.Fprintf(&out, "| 有故障判成无故障 | %d | %d |\n", sa.MissedFault, sb.MissedFault)
 	fmt.Fprintf(&out, "| 无故障题判为没有故障 | %d | %d |\n", sa.NoFaultNamed, sb.NoFaultNamed)
 	fmt.Fprintf(&out, "| 与算法一致率 | %s | %s |\n", pct(sa.AgreementRate), pct(sb.AgreementRate))
