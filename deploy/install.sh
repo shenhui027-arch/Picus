@@ -505,12 +505,14 @@ db_counts() { printf '%s\n' "$COUNT_SQL" | pg 'psql -U "$POSTGRES_USER" -d "${PO
 # shellcheck disable=SC2016 # expanded in the container
 db_lineage() { printf '%s\n' "$LINEAGE_SQL" | pg 'psql -U "$POSTGRES_USER" -d "${POSTGRES_DB}'"$1"'" -X -q -At -v ON_ERROR_STOP=1'; }
 
+# A database being installed over may still be empty; one restored from a backup must be a Picus database.
 # shellcheck disable=SC2016 # expanded in the container
 check_lineage() {  # check_lineage <database suffix> <hint if refused>
   lineage=$(db_lineage "$1") || lineage=""
-  case $lineage in
-    ok | empty) return 0 ;;
-    foreign) reason="数据库不是 Picus v0.1.0 基线建立的（旧开发版本留下的库），不能在此库上升级或用它恢复；不会自动清理。" ;;
+  case $1:$lineage in
+    *:ok | :empty) return 0 ;;
+    *:empty) reason="备份里没有已初始化的 Picus 数据库，用它恢复会换掉现有数据；操作已中止，当前数据库和服务没有改动。" ;;
+    *:foreign) reason="数据库不是 Picus v0.1.0 基线建立的（旧开发版本留下的库），不能在此库上升级或用它恢复；不会自动清理。" ;;
     *) reason="无法确认数据库谱系，操作已中止。" ;;
   esac
   if [ "$1" = _restore ]; then
@@ -982,8 +984,8 @@ cmd_rollback() {
   FAIL_HINT=$hint
   # The current database may be what broke, so failing to save it does not stop the rollback.
   do_backup "$DIR/backups" || warn "回退前的保险备份失败，继续回退。"
-  # The old platform must not start on the new schema: it comes up only after the restore.
-  dc stop picus
+  # restore_db stops the platform only once the backup has been restored and checked, and the old
+  # platform comes up only after the files are switched back.
   restore_db "$bk" "$hint"
   overlay_data "$bk"
   put_file "$prev/install.sh" "$DIR/install.sh"

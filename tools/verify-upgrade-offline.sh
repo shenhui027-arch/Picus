@@ -242,18 +242,41 @@ reject_upgrade() {  # reject_upgrade <scenario name> <installed version> <descri
 reject_upgrade upgrade-foreign "$old_version" '升级'
 reject_upgrade reinstall-foreign "$VERIFY_VERSION" '同版本重装'
 
-setup_install restore-foreign "$VERIFY_VERSION"
-mkdir "$scenario/backup"
-printf '%s\n' 'fake db.dump' > "$scenario/backup/db.dump"
-cp -R "$install" "$scenario/before"
-if VERIFY_RESTORE_LINEAGE=foreign sh "$install/install.sh" restore "$scenario/backup" --no-safety-backup --yes > "$output" 2>&1; then
-  fail '恢复应拒绝旧开发库备份'
-fi
-grep -Fq '数据库不是 Picus v0.1.0 基线建立的' "$output" || fail '恢复缺少谱系拒绝说明'
-assert_unchanged
-assert_events "$(printf '%s\n' 'pg_restore -l' 'dropdb picus_restore' 'createdb picus_restore' \
+restore_events="$(printf '%s\n' 'pg_restore -l' 'dropdb picus_restore' 'createdb picus_restore' \
   'pg_restore picus_restore' 'lineage picus_restore' 'dropdb picus_restore')"
-printf '%s\n' '通过：恢复拒绝旧开发库备份并清理临时库'
+
+reject_restore() {  # reject_restore <scenario name> <lineage of the backup> <expected message> <description>
+  setup_install "$1" "$VERIFY_VERSION"
+  mkdir "$scenario/backup"
+  printf '%s\n' 'fake db.dump' > "$scenario/backup/db.dump"
+  cp -R "$install" "$scenario/before"
+  if VERIFY_RESTORE_LINEAGE=$2 sh "$install/install.sh" restore "$scenario/backup" --no-safety-backup --yes > "$output" 2>&1; then
+    fail "恢复应拒绝$4"
+  fi
+  grep -Fq "$3" "$output" || fail "恢复缺少拒绝说明：$4"
+  assert_unchanged
+  assert_events "$restore_events"
+  printf '%s\n' "通过：恢复拒绝$4并清理临时库"
+}
+
+reject_restore restore-foreign foreign '数据库不是 Picus v0.1.0 基线建立的' '旧开发库备份'
+reject_restore restore-empty empty '备份里没有已初始化的 Picus 数据库' '空数据库备份'
+
+# A rollback whose backup holds no Picus database is refused before the platform is stopped.
+setup_install rollback-empty "$VERIFY_VERSION"
+mkdir "$scenario/backup" "$install/previous"
+printf '%s\n' 'fake db.dump' > "$scenario/backup/db.dump"
+printf '%s\n' "$old_version" > "$scenario/backup/VERSION"
+printf '%s\n' "$scenario/backup" > "$install/previous/BACKUP"
+printf '%s\n' "$old_version" > "$install/previous/VERSION"
+cp "$install/install.sh" "$install/application.yaml" "$install/.compose.env" "$install/previous/"
+if VERIFY_RESTORE_LINEAGE=empty sh "$install/install.sh" rollback --yes > "$output" 2>&1; then
+  fail '回退应拒绝空数据库备份'
+fi
+grep -Fq '备份里没有已初始化的 Picus 数据库' "$output" || fail '回退缺少拒绝说明：空数据库备份'
+! grep -Fxq 'stop picus' "$VERIFY_EVENTS" || fail "回退在校验备份之前停了平台：$(cat "$VERIFY_EVENTS")"
+[ "$(head -n 1 "$install/VERSION")" = "$VERIFY_VERSION" ] || fail '回退拒绝后安装版本发生变化'
+printf '%s\n' '通过：回退拒绝空数据库备份且不停平台'
 
 setup_install rollback-version "$VERIFY_VERSION"
 backup_version=0.0.9
