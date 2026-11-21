@@ -39,11 +39,362 @@
 # in a container) holds each listening socket: whoever takes the Edge process over can read any file
 # and inspect any process. Nothing the Edge starts holds them.
 # The Edge only dials out to the server; nothing on this machine starts listening.
+# To remove the Edge (the device credential and state are kept unless --purge):
+#   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- uninstall [--yes] [--purge [--confirm-purge <hostname>]]
 # The server replaces the two placeholders below with the SHA-256 of the binaries it ships
 # (an empty string when it ships none for that architecture).
 SHA256_AMD64="__SHA256_AMD64__"
 SHA256_ARM64="__SHA256_ARM64__"
 set -eu
+
+BIN=/usr/local/bin/picus-edge
+STATE=/var/lib/picus-edge
+USER_NAME=picus-edge
+ETC_DIR=/etc/picus-edge
+UNIT_DIR=/etc/systemd/system
+RUN_DIR=/run
+POLKIT_RULE=/etc/polkit-1/rules.d/50-picus-edge.rules
+MANIFEST=$ETC_DIR/install-manifest
+
+# BEGIN uninstall (the server's tests run this block on its own, with the paths above under a test root)
+# The installer records in $MANIFEST what it created or changed, before it does so, and uninstall
+# undoes exactly that: what was there before the Edge stays as it was. Unit files, sockets, the
+# polkit rule, restart hooks and the binary carry the Edge's own names and need no record. The
+# manifest belongs to root in /etc, which the Edge's sandbox cannot write, and it only grows: a rerun
+# of the installer keeps what the first run found. Each line is "<kind> <value>".
+manifest_add() {
+  if [ ! -f "$MANIFEST" ]; then
+    (umask 077; printf '%s\n' "# picus-edge 安装清单：install.sh uninstall 按这里的记录撤销安装时的改动，请勿修改。" > "$MANIFEST")
+  fi
+  grep -qxF -- "$1" "$MANIFEST" || printf '%s\n' "$1" >> "$MANIFEST"
+}
+
+# manifest_values <kind> prints the value of every line of that kind.
+manifest_values() {
+  [ -f "$MANIFEST" ] || return 0
+  while IFS= read -r manifest_line; do
+    case "$manifest_line" in "$1 "*) printf '%s\n' "${manifest_line#"$1 "}" ;; esac
+  done < "$MANIFEST"
+}
+
+manifest_has() {
+  manifest_values "$1" | LC_ALL=C grep -qxF -- "$2"
+}
+
+# manifest_owner_recorded <kind> <path>: whether an "<uid>:<gid> <path>" line of that kind exists.
+manifest_owner_recorded() {
+  manifest_values "$1" | sed 's/^[^ ]* //' | LC_ALL=C grep -qxF -- "$2"
+}
+
+# Run first, before the installer creates anything: what exists now was not the installer's.
+manifest_prepare() {
+  etc_existed=""
+  [ ! -d "$ETC_DIR" ] || etc_existed=1
+  install -d -m 0755 -o root -g root "$ETC_DIR"
+  [ -n "$etc_existed" ] || manifest_add "created_dir $ETC_DIR"
+  id -u "$USER_NAME" >/dev/null 2>&1 || manifest_add "created_user $USER_NAME"
+  getent group "$USER_NAME" >/dev/null 2>&1 || manifest_add "created_group $USER_NAME"
+  [ -e "$STATE" ] || manifest_add "created_dir $STATE"
+}
+
+# ACL entries are revoked by number, which still works once the user is gone.
+manifest_record_uid() {
+  manifest_add "uid $(id -u "$USER_NAME")"
+}
+
+remove_restart_hooks() {
+  for restart_hook in "$UNIT_DIR"/service.d/picus-restart-hook.conf "$UNIT_DIR"/*.service.d/picus-restart-hook.conf; do
+    if [ -e "$restart_hook" ] || [ -L "$restart_hook" ]; then
+      rm -f "$restart_hook" || return 1
+      rmdir "${restart_hook%/*}" 2>/dev/null || true
+    fi
+  done
+  return 0
+}
+
+uninstall_warn() {
+  printf '警告：%s\n' "$*" >&2
+  UNINSTALL_INCOMPLETE=1
+}
+
+# Confirms like the platform's deploy/install.sh. This script usually arrives on standard input
+# (curl … | sh -s), so the answer comes from the terminal.
+uninstall_confirm() {
+  if ! (: </dev/tty) 2>/dev/null; then
+    echo "需要确认，但没有可用的终端。确认无误后加 --yes 重新执行（彻底删除用 --purge --confirm-purge $UNINSTALL_HOST）。" >&2
+    exit 2
+  fi
+  printf '%s 输入 %s 继续：' "$1" "$2" > /dev/tty
+  read -r uninstall_answer < /dev/tty || uninstall_answer=""
+  if [ "$uninstall_answer" != "$2" ]; then
+    echo "已取消。" >&2
+    exit 1
+  fi
+}
+
+# owned_by_edge <path>: a regular file (not a link) owned by one of the Edge's uids.
+owned_by_edge() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  file_uid=$(stat -c %u -- "$1") || return 1
+  case " $EDGE_UIDS " in *" $file_uid "*) return 0 ;; esac
+  return 1
+}
+
+# The purge removes from a managed directory only the files the Edge wrote there: the rules file,
+# its .picus-previous and leftover .picus-part temporaries, and only while the Edge's uid owns them.
+remove_edge_files() {
+  for edge_file in "$@"; do
+    if owned_by_edge "$edge_file"; then
+      rm -f -- "$edge_file" || uninstall_warn "无法删除 $edge_file"
+    fi
+  done
+}
+
+uninstall_main() {
+  UNINSTALL_PURGE=""
+  UNINSTALL_YES=""
+  UNINSTALL_CONFIRM_PURGE=""
+  UNINSTALL_INCOMPLETE=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --purge) UNINSTALL_PURGE=1; shift ;;
+      --yes) UNINSTALL_YES=1; shift ;;
+      --confirm-purge) [ $# -ge 2 ] || { echo "--confirm-purge 需要一个参数" >&2; exit 2; }; UNINSTALL_CONFIRM_PURGE=$2; shift 2 ;;
+      *) echo "未知参数：$1。用法：install.sh uninstall [--yes] [--purge [--confirm-purge <主机名>]]" >&2; exit 2 ;;
+    esac
+  done
+  if [ -n "$UNINSTALL_CONFIRM_PURGE" ] && [ -z "$UNINSTALL_PURGE" ]; then
+    echo "--confirm-purge 要和 --purge 一起用。" >&2
+    exit 2
+  fi
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "请用 root 运行（在命令前加 sudo）。" >&2
+    exit 1
+  fi
+  for required_command in systemctl flock stat; do
+    command -v "$required_command" >/dev/null 2>&1 || { echo "找不到 $required_command，无法卸载 picus-edge。" >&2; exit 1; }
+  done
+  # The same lock as install and upgrade: none of them may run while the other removes files.
+  (umask 077; : >> "$RUN_DIR/picus-edge-install.lock")
+  exec 9>"$RUN_DIR/picus-edge-install.lock"
+  if ! flock -n 9; then
+    echo "无法锁定 picus-edge 安装目录，请确认没有安装、升级或卸载正在运行。" >&2
+    exit 1
+  fi
+
+  HAVE_MANIFEST=""
+  if [ -e "$MANIFEST" ] || [ -L "$MANIFEST" ]; then
+    if [ -L "$MANIFEST" ] || [ ! -f "$MANIFEST" ]; then
+      echo "安装清单 $MANIFEST 不是普通文件，不按它卸载。" >&2
+      exit 1
+    fi
+    # The installer writes it with mode 600, in a directory only root may write.
+    manifest_mode=$(stat -c %a -- "$MANIFEST")
+    case "$manifest_mode" in
+      *[2367]? | *[2367])
+        echo "安装清单 $MANIFEST 可被其他用户写入，不按它卸载。" >&2
+        exit 1
+        ;;
+    esac
+    HAVE_MANIFEST=1
+  fi
+  installed=$HAVE_MANIFEST
+  for installed_path in "$BIN" "$UNIT_DIR/picus-edge.service" "$UNIT_DIR/picus-edge-restart.socket" "$UNIT_DIR/picus-edge-rootshell.socket"; do
+    [ ! -e "$installed_path" ] || installed=1
+  done
+  if [ -z "$installed" ]; then
+    rm -f "$RUN_DIR/picus-edge-install.lock"
+    echo "这台机器上没有 picus-edge 的安装，无需卸载。"
+    return 0
+  fi
+
+  UNINSTALL_HOST=$(uname -n)
+  if [ -n "$UNINSTALL_PURGE" ]; then
+    echo "将卸载 picus-edge，并删除设备凭据和状态目录 $STATE、配置目录 $ETC_DIR（含 connections.yaml）、Edge 写进受管目录的规则文件，以及专用用户 $USER_NAME。无法恢复：这台机器只能用新令牌重新接入。"
+    if [ -n "$UNINSTALL_CONFIRM_PURGE" ]; then
+      if [ "$UNINSTALL_CONFIRM_PURGE" != "$UNINSTALL_HOST" ]; then
+        echo "--confirm-purge 给的是 $UNINSTALL_CONFIRM_PURGE，与主机名 $UNINSTALL_HOST 不一致。" >&2
+        exit 2
+      fi
+    else
+      uninstall_confirm "确定要彻底删除吗？" "$UNINSTALL_HOST"
+    fi
+  else
+    echo "将停止并卸载 picus-edge：服务、辅助单元、重启钩子、授权和二进制。设备凭据、状态目录 $STATE、配置目录 $ETC_DIR 和用户 $USER_NAME 保留，重装后以同一台设备重连。"
+    [ -n "$UNINSTALL_YES" ] || uninstall_confirm "继续吗？" y
+  fi
+  [ -n "$HAVE_MANIFEST" ] || uninstall_warn "没有安装清单 $MANIFEST：只删除按名字认得出的服务单元、授权规则和二进制，用户、目录、ACL 和受管路径都没有改动，需要时请手工处理。"
+
+  # ---- Services: stop everything that runs, root sessions included, then remove the units ----
+  for edge_unit in picus-edge.service picus-edge-restart.socket 'picus-edge-restart@*.service' \
+    picus-edge-rootshell.socket 'picus-edge-rootshell@*.service' picus-edge-ptyprobe.service; do
+    systemctl stop "$edge_unit" >/dev/null 2>&1 || true
+  done
+  if systemctl is-active --quiet picus-edge.service >/dev/null 2>&1; then
+    echo "无法停止 picus-edge.service，未做任何删除。请检查 systemctl status picus-edge 后重试。" >&2
+    exit 1
+  fi
+  for edge_unit in picus-edge.service picus-edge-restart.socket picus-edge-rootshell.socket; do
+    if [ -e "$UNIT_DIR/$edge_unit" ]; then
+      systemctl disable "$edge_unit" >/dev/null 2>&1 || true
+    fi
+    # disable cannot follow a link whose unit file is already gone.
+    for edge_link in "$UNIT_DIR"/*.wants/"$edge_unit"; do
+      if [ -L "$edge_link" ]; then
+        rm -f "$edge_link" || uninstall_warn "无法删除 $edge_link"
+      fi
+    done
+  done
+  for edge_unit in picus-edge.service picus-edge-restart.socket picus-edge-restart@.service \
+    picus-edge-rootshell.socket picus-edge-rootshell@.service; do
+    rm -f "$UNIT_DIR/$edge_unit" || uninstall_warn "无法删除 $UNIT_DIR/$edge_unit"
+  done
+  rm -f "$RUN_DIR/systemd/system/picus-edge-ptyprobe.service" "$RUN_DIR/picus-edge-restart.sock" "$RUN_DIR/picus-edge-rootshell.sock" ||
+    uninstall_warn "无法删除 $RUN_DIR 下 picus-edge 的运行时文件"
+  remove_restart_hooks || uninstall_warn "无法删除全部重启钩子（$UNIT_DIR/*.service.d/picus-restart-hook.conf）"
+  rm -f "$POLKIT_RULE" || uninstall_warn "无法删除 $POLKIT_RULE"
+  if manifest_has created_dir "${POLKIT_RULE%/*}"; then
+    rmdir "${POLKIT_RULE%/*}" 2>/dev/null || true
+  fi
+  systemctl daemon-reload || uninstall_warn "systemctl daemon-reload 失败，已删除的单元可能还显示为已加载"
+  for edge_unit in picus-edge.service 'picus-edge-restart@*.service' 'picus-edge-rootshell@*.service'; do
+    systemctl reset-failed "$edge_unit" >/dev/null 2>&1 || true
+  done
+  rm -f "$BIN" "$BIN.previous" "$BIN.new" "$BIN.previous.tmp" || uninstall_warn "无法删除 $BIN"
+
+  # ---- Grants: the ACL entries the installer added name the Edge's uid only ----
+  EDGE_UIDS=$(manifest_values uid | tr '\n' ' ')
+  if edge_uid=$(id -u "$USER_NAME" 2>/dev/null); then
+    case " $EDGE_UIDS " in *" $edge_uid "*) ;; *) EDGE_UIDS="$EDGE_UIDS $edge_uid" ;; esac
+  fi
+  # Loops read here-documents rather than pipes so that they run in this shell and their warnings count.
+  acl_trees=$(manifest_values acl_tree)
+  acl_dirs=$(manifest_values acl_dir)
+  if [ -n "$acl_trees$acl_dirs" ] && ! command -v setfacl >/dev/null 2>&1; then
+    uninstall_warn "找不到 setfacl，没有撤销 $USER_NAME 在这些目录上的 ACL：$(printf '%s %s' "$acl_trees" "$acl_dirs" | tr '\n' ' ')"
+  elif [ -n "$acl_trees$acl_dirs" ]; then
+    for edge_uid in $EDGE_UIDS; do
+      while IFS= read -r acl_path; do
+        [ -n "$acl_path" ] && [ -d "$acl_path" ] || continue
+        # As the installer granted them: access entries on the whole tree, default entries on its directories.
+        if ! setfacl -R -x "u:$edge_uid" "$acl_path" || ! find "$acl_path" -type d -exec setfacl -x "d:u:$edge_uid" {} +; then
+          uninstall_warn "无法撤销 $acl_path 上 $USER_NAME（uid $edge_uid）的 ACL，请用 getfacl -R 检查"
+        fi
+      done <<EOF
+$acl_trees
+EOF
+      while IFS= read -r acl_path; do
+        [ -n "$acl_path" ] && [ -d "$acl_path" ] || continue
+        setfacl -x "u:$edge_uid" "$acl_path" || uninstall_warn "无法撤销 $acl_path 上 $USER_NAME（uid $edge_uid）的 ACL，请用 getfacl 检查"
+      done <<EOF
+$acl_dirs
+EOF
+    done
+  fi
+
+  if [ -d "$UNIT_DIR/picus-edge.service.d" ]; then
+    echo "保留了 $UNIT_DIR/picus-edge.service.d：这是本机自己加的 drop-in，不是安装脚本写的，不再需要时请手工删除。"
+  fi
+
+  rules_created=$(manifest_values rules_dir_created)
+  rules_owned=$(manifest_values rules_dir_owner)
+  if [ -z "$UNINSTALL_PURGE" ]; then
+    while IFS= read -r rules_dir; do
+      [ -n "$rules_dir" ] && [ -f "$rules_dir/picus-custom.yml" ] || continue
+      echo "保留了 $rules_dir/picus-custom.yml，Prometheus 仍会加载这些规则；--purge 时删除。"
+    done <<EOF
+$rules_created
+$(printf '%s\n' "$rules_owned" | sed 's/^[^ ]* //')
+EOF
+  else
+    # ---- Managed paths: put back what the Edge took over, keep what is not the Edge's ----
+    while IFS= read -r rules_dir; do
+      [ -n "$rules_dir" ] && [ -d "$rules_dir" ] && [ ! -L "$rules_dir" ] || continue
+      remove_edge_files "$rules_dir/picus-custom.yml" "$rules_dir/picus-custom.yml.picus-previous" "$rules_dir"/.*.picus-part
+      if ! rmdir "$rules_dir" 2>/dev/null; then
+        chown 0:0 "$rules_dir" || uninstall_warn "无法把 $rules_dir 的属主改回 root"
+        echo "保留了 $rules_dir：安装脚本建的这个目录里还有别的文件，属主已改回 root。"
+      fi
+    done <<EOF
+$rules_created
+EOF
+    while IFS= read -r owner_entry; do
+      [ -n "$owner_entry" ] || continue
+      rules_dir=${owner_entry#* }
+      [ -d "$rules_dir" ] && [ ! -L "$rules_dir" ] || continue
+      remove_edge_files "$rules_dir/picus-custom.yml" "$rules_dir/picus-custom.yml.picus-previous" "$rules_dir"/.*.picus-part
+      dir_uid=$(stat -c %u -- "$rules_dir") || continue
+      case " $EDGE_UIDS " in
+        *" $dir_uid "*) chown "${owner_entry%% *}" "$rules_dir" || uninstall_warn "无法把 $rules_dir 的属主改回 ${owner_entry%% *}" ;;
+      esac
+    done <<EOF
+$rules_owned
+EOF
+    # The Edge replaces the Alertmanager file with one it owns (keeping the group); hand the file and
+    # its .picus-previous back to the original owner instead of leaving them to a deleted uid.
+    am_owned=$(manifest_values am_file_owner)
+    while IFS= read -r owner_entry; do
+      [ -n "$owner_entry" ] || continue
+      am_file=${owner_entry#* }
+      am_uid=${owner_entry%% *}
+      am_uid=${am_uid%%:*}
+      for edge_file in "$am_file" "$am_file.picus-previous"; do
+        if owned_by_edge "$edge_file"; then
+          chown "$am_uid" "$edge_file" || uninstall_warn "无法把 $edge_file 的属主改回 $am_uid"
+        fi
+      done
+      remove_edge_files "${am_file%/*}"/.*.picus-part
+    done <<EOF
+$am_owned
+EOF
+
+    # ---- Identity and state ----
+    if manifest_has created_dir "$STATE"; then
+      rm -rf "$STATE" || uninstall_warn "无法删除 $STATE"
+    elif [ -e "$STATE" ]; then
+      echo "保留了 $STATE：安装前就已存在。"
+    fi
+    if manifest_has created_user "$USER_NAME" && id -u "$USER_NAME" >/dev/null 2>&1; then
+      if ! command -v userdel >/dev/null 2>&1; then
+        uninstall_warn "找不到 userdel，没有删除用户 $USER_NAME"
+      else
+        userdel "$USER_NAME" || uninstall_warn "无法删除用户 $USER_NAME"
+      fi
+    fi
+    # userdel usually takes the user's own group with it (USERGROUPS_ENAB).
+    if manifest_has created_group "$USER_NAME" && getent group "$USER_NAME" >/dev/null 2>&1; then
+      groupdel "$USER_NAME" || uninstall_warn "无法删除组 $USER_NAME"
+    fi
+    if [ -z "$UNINSTALL_INCOMPLETE" ]; then
+      # The manifest goes last: a purge that stopped halfway can be run again.
+      if manifest_has created_dir "$ETC_DIR"; then
+        rm -rf "$ETC_DIR" || uninstall_warn "无法删除 $ETC_DIR"
+      else
+        rm -f "$MANIFEST" || uninstall_warn "无法删除 $MANIFEST"
+        [ ! -d "$ETC_DIR" ] || echo "保留了 $ETC_DIR：安装前就已存在，里面的 connections.yaml 等文件不是安装脚本写的。"
+      fi
+    fi
+  fi
+
+  if [ -n "$UNINSTALL_INCOMPLETE" ]; then
+    echo "卸载没有全部完成，见上面的警告；处理后可以再次执行 uninstall，已经撤销的部分会跳过。" >&2
+    exit 1
+  fi
+  rm -f "$RUN_DIR/picus-edge-install.lock"
+  if [ -n "$UNINSTALL_PURGE" ]; then
+    echo "已彻底删除 picus-edge。控制台里这台机器会显示离线：在主机页点「移除设备」把它从平台上删掉。系统日志里 picus-edge 的历史记录不会删除。"
+  else
+    echo "已卸载 picus-edge，设备凭据保留在 $STATE。重新运行安装命令（不需要 --token）即以同一台设备重连。"
+    echo "控制台里这台机器会显示离线。不再使用时，在主机页点「移除设备」，再执行 uninstall --purge 删掉本机的凭据和状态。"
+  fi
+}
+# END uninstall
+
+if [ "${1:-}" = uninstall ]; then
+  shift
+  uninstall_main "$@"
+  exit 0
+fi
 
 SERVER=""
 TOKEN=""
@@ -109,7 +460,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ -z "$SERVER" ]; then
-  echo "用法：install.sh --server <平台地址> [--insecure] --upgrade，或 install.sh --server <平台地址> [--token <一次性令牌>] [安装参数…]" >&2
+  echo "用法：install.sh --server <平台地址> [--insecure] --upgrade，或 install.sh --server <平台地址> [--token <一次性令牌>] [安装参数…]，或 install.sh uninstall [--yes] [--purge [--confirm-purge <主机名>]]" >&2
   exit 2
 fi
 if [ -n "$UPGRADE" ] && [ -n "$INSTALL_ONLY" ]; then
@@ -220,10 +571,6 @@ case "$SERVER" in
   *) echo "平台地址不正确：$SERVER（应形如 https://picus.example.com）" >&2; exit 2 ;;
 esac
 
-BIN=/usr/local/bin/picus-edge
-STATE=/var/lib/picus-edge
-USER_NAME=picus-edge
-
 # BEGIN managed_paths
 # Keep this list in sync with edge.systemDir.
 managed_system_dir() {
@@ -323,9 +670,12 @@ prepare_managed_paths() {
   MANAGED_RULES_NOTE=""
   MANAGED_AM_NOTE=""
   if [ -n "$MANAGED_RULES_DIR" ]; then
+    # Recorded first, for uninstall: a directory made here goes again, an existing one gets its owner back.
     if [ ! -e "$MANAGED_RULES_DIR" ]; then
+      manifest_add "rules_dir_created $MANAGED_RULES_DIR"
       install -d -m 0755 -o "$USER_NAME" -g "$USER_NAME" "$MANAGED_RULES_DIR"
     elif managed_rules_dir_needs_owner; then
+      manifest_add "rules_dir_owner $(stat -c %u:%g -- "$MANAGED_RULES_DIR") $MANAGED_RULES_DIR"
       chown "$USER_NAME:$USER_NAME" "$MANAGED_RULES_DIR"
     fi
     rw_dir=$(printf '%s' "$MANAGED_RULES_DIR" | sed 's/[\\"]/\\&/g; s/%/%%/g')
@@ -339,6 +689,10 @@ prepare_managed_paths() {
     MANAGED_RULES_NOTE="Prometheus 受管规则文件：$MANAGED_RULES_DIR/picus-custom.yml。请把 $MANAGED_RULES_DIR/*.yml 加进 rule_files，并开启 --web.enable-lifecycle。"
   fi
   if [ -n "$MANAGED_AM_FILE" ]; then
+    # The Edge's writes leave the file to picus-edge: keep its owner from before the first takeover.
+    manifest_owner_recorded am_file_owner "$MANAGED_AM_FILE" ||
+      manifest_add "am_file_owner $(stat -c %u:%g -- "$MANAGED_AM_FILE") $MANAGED_AM_FILE"
+    manifest_add "acl_dir $MANAGED_AM_DIR"
     setfacl -m "u:$USER_NAME:rwx" "$MANAGED_AM_DIR"
     rw_dir=$(printf '%s' "$MANAGED_AM_DIR" | sed 's/[\\"]/\\&/g; s/%/%%/g')
     RW_PATHS="$RW_PATHS \"$rw_dir\""
@@ -568,6 +922,7 @@ register() {
     fi
   fi
 
+  manifest_prepare
   PRIVATE_DEVICES=yes
   if [ -n "$ALLOW_TERMINAL" ]; then
     if ! id -u "$USER_NAME" >/dev/null 2>&1; then
@@ -597,8 +952,8 @@ EOF
   if ! id -u "$USER_NAME" >/dev/null 2>&1; then
     useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$USER_NAME"
   fi
+  manifest_record_uid
   install -d -m 0700 -o "$USER_NAME" -g "$USER_NAME" "$STATE"
-  install -d -m 0755 -o root -g root /etc/picus-edge
 
   # The token is spent here and never written to disk; the service starts from the stored credential.
   if [ -f "$STATE/credential.json" ]; then
@@ -620,16 +975,6 @@ EOF
     fi
     unset PICUS_EDGE_TOKEN
   fi
-}
-
-remove_restart_hooks() {
-  for restart_hook in /etc/systemd/system/service.d/picus-restart-hook.conf /etc/systemd/system/*.service.d/picus-restart-hook.conf; do
-    if [ -e "$restart_hook" ] || [ -L "$restart_hook" ]; then
-      rm -f "$restart_hook" || return 1
-      rmdir "${restart_hook%/*}" 2>/dev/null || true
-    fi
-  done
-  return 0
 }
 
 # Keep the old paths, contents and links until the replacement has passed daemon-reload.
@@ -885,6 +1230,7 @@ EOF
   fi
 
   if [ -n "$ACTION_UNITS" ] && [ -n "$F_POLKIT_RESTART" ]; then
+    [ -d "${POLKIT_RULE%/*}" ] || manifest_add "created_dir ${POLKIT_RULE%/*}"
     install -d -m 0755 /etc/polkit-1/rules.d
     {
       cat <<'EOF'
@@ -929,6 +1275,8 @@ EOF
         *,*) remaining=${remaining#*,} ;;
         *) remaining="" ;;
       esac
+      # Every directory ever granted stays in the manifest, also after a rerun without it.
+      manifest_add "acl_tree $dir"
       setfacl -R -m "u:$USER_NAME:rwX" "$dir"
       find "$dir" -type d -exec setfacl -d -m "u:$USER_NAME:rwX" {} +
       RW_PATHS="$RW_PATHS $dir"
