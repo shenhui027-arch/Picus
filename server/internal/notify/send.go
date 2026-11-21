@@ -98,6 +98,12 @@ func buildRequest(ctx context.Context, kind string, c credentials, msg Message, 
 		if msg.Event == "conclusion" || msg.Incident == nil || msg.Incident.Activity != nil {
 			fields["title"], fields["text"] = msg.Title, msg.Text
 		}
+		if msg.Event == "conclusion" {
+			fields["review"] = msg.Review
+			if len(msg.Unverified) > 0 {
+				fields["unverified"] = msg.Unverified
+			}
+		}
 		body = fields
 		if c.Secret != "" {
 			header.Set("Authorization", "Bearer "+c.Secret)

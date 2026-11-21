@@ -41,6 +41,12 @@ var emailWords = map[string][3]string{
 	"root_cause":     {"根因", "根因", "Root cause"},
 	"footer":         {"同一告警的后续更新会回复在这封邮件下 · 由 Picus 发送", "同一告警的後續更新會回覆在這封郵件下 · 由 Picus 發送", "Later updates on this alert reply to this email · Sent by Picus"},
 	"digest_footer":  {"这一小时发给你的告警邮件已达上限，以上通知合并发送 · 由 Picus 发送", "這一小時寄給你的告警郵件已達上限，以上通知合併寄送 · 由 Picus 發送", "You reached this hour's limit of alert emails, so these were combined · Sent by Picus"},
+
+	"root_cause_review":    {"根因（待人工复核）", "根因（待人工複核）", "Root cause (needs review)"},
+	"unverified_top":       {"排除第一候选 %s 的依据未核验", "排除第一候選 %s 的依據未核驗", "The evidence for ruling out the top candidate %s is not verified"},
+	"unverified_top_any":   {"排除第一候选的依据未核验", "排除第一候選的依據未核驗", "The evidence for ruling out the top candidate is not verified"},
+	"unverified_other":     {"有校验项未满足", "有校驗項未滿足", "Some checks were not met"},
+	"unverified_separator": {"；", "；", "; "},
 }
 
 // Colours of the email's top bar: the severity while an alert fires, then what the email is about.
@@ -58,7 +64,7 @@ var emailTemplate = template.Must(template.New("email").Parse(`<!doctype html>
 <tr><td style="padding:20px 24px 4px;font-size:13px;line-height:18px;color:{{.Tone}};font-weight:600">{{.Heading}}</td></tr>
 {{if .Title}}<tr><td style="padding:0 24px 12px;font-size:20px;line-height:28px;font-weight:700;color:#111827">{{.Title}}</td></tr>{{end}}
 {{if .Conclusion}}<tr><td style="padding:8px 24px">
-<div style="padding:12px 14px;border-left:3px solid {{.Tone}};background:#f6f5fd;font-size:14px;line-height:22px;color:#1f2933"><div style="font-size:12px;color:#6b7280;margin-bottom:4px">{{.ConclusionLabel}}</div>{{.Conclusion}}</div></td></tr>{{end}}
+<div style="padding:12px 14px;border-left:3px solid {{.ConclusionTone}};background:#f6f5fd;font-size:14px;line-height:22px;color:#1f2933"><div style="font-size:12px;color:#6b7280;margin-bottom:4px">{{.ConclusionLabel}}</div>{{.Conclusion}}{{if .Caveat}}<div style="color:{{.ConclusionTone}};margin-top:4px">{{.Caveat}}</div>{{end}}</div></td></tr>{{end}}
 {{if .Facts}}<tr><td style="padding:4px 24px 8px">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:14px;line-height:22px">
 {{range .Facts}}<tr><td valign="top" style="width:96px;padding:5px 12px 5px 0;color:#6b7280;white-space:nowrap">{{.Label}}</td><td valign="top" style="padding:5px 0;color:#111827">{{if .Strong}}<span style="display:inline-block;padding:0 8px;border-radius:10px;background:{{.Strong}};color:#ffffff;font-size:12px;line-height:20px;font-weight:600">{{.Value}}</span>{{else}}{{.Value}}{{end}}</td></tr>{{end}}
@@ -83,6 +89,7 @@ type emailRow struct{ Label, Value, Link, Strong string }
 // emailBody is what one email says, in the reader's language; the text and HTML versions are both made from it.
 type emailBody struct {
 	Heading, Tone, Title, Note, Conclusion, ConclusionLabel, Footer string
+	ConclusionTone, Caveat                                          string
 	Facts, Items, Links                                             []emailRow
 	Primary                                                         *emailRow
 }
@@ -195,9 +202,15 @@ func renderEmail(msg Message, lang string, loc *time.Location) (subject, text, h
 				fact(word("fault"), fmt.Sprintf("#%d", msg.GroupID), "")
 			}
 			if msg.Event == "conclusion" {
+				body.ConclusionTone = body.Tone
 				switch msg.ConclusionKind {
 				case "root_cause":
 					body.ConclusionLabel, body.Conclusion = word("root_cause"), clean(msg.Conclusion)
+					if msg.Review {
+						body.ConclusionLabel = word("root_cause_review")
+						body.ConclusionTone = "#b7791f"
+						body.Caveat = unverifiedText(msg.Unverified, word, clean)
+					}
 				case "no_fault":
 					body.ConclusionLabel, body.Conclusion = word("no_fault"), clean(msg.Conclusion)
 				default:
@@ -237,6 +250,9 @@ func renderEmail(msg Message, lang string, loc *time.Location) (subject, text, h
 	}
 	if body.Conclusion != "" {
 		fmt.Fprintf(&plain, "\n\n%s: %s", body.ConclusionLabel, body.Conclusion)
+		if body.Caveat != "" {
+			fmt.Fprintf(&plain, "\n%s", body.Caveat)
+		}
 	}
 	for _, row := range body.Items {
 		fmt.Fprintf(&plain, "\n\n%s\n%s", row.Label, row.Value)
