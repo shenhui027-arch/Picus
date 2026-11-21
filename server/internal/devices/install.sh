@@ -102,6 +102,151 @@ manifest_record_uid() {
   manifest_add "uid $(id -u "$USER_NAME")"
 }
 
+# ---- ACLs ----
+# The installer grants the Edge's uid access entries on a clean directory's whole tree ("tree") and
+# default entries on its directories, and an access entry on the Alertmanager directory ("dir").
+# setfacl also recomputes the mask, and makes a mask or a default ACL where there was none. So
+# before the first grant on a path, the installer records for every file there whose ACL is more
+# than its mode what the grant will change, "none" where absent:
+#   acl_orig <tree|dir> <uid> <access entry> <mask> <default entry> <default mask> <has default ACL> <path>
+# with the path as getfacl prints it (escaped, so on one line). Uninstall rewrites each file's ACL
+# from the one it has then: the uid's entries and the masks get these values back, a mask or a
+# default ACL the grant made goes, and every other entry, also one added since, stays.
+ACL_RECORD_AWK='
+function none(v) { return v == "" ? "none" : v }
+function flush() {
+  if (path != "" && (mask != "" || has_d))
+    printf "acl_orig %s %s %s %s %s %s %d %s\n", kind, uid, none(ae), none(mask), none(de), none(dmask), has_d, path
+  path = ""; ae = ""; mask = ""; de = ""; dmask = ""; has_d = 0
+}
+/^# file: / { flush(); path = substr($0, 9); next }
+/^#/ { next }
+/^$/ { flush(); next }
+{
+  line = $0
+  sub(/[ \t]*#.*$/, "", line)
+  d = substr(line, 1, 8) == "default:"
+  if (d) { line = substr(line, 9); has_d = 1 }
+  split(line, f, ":")
+  if (f[1] == "user" && f[2] == uid) { if (d) de = f[3]; else ae = f[3] }
+  else if (f[1] == "mask") { if (d) dmask = f[3]; else mask = f[3] }
+}
+END { flush() }'
+
+# Reads the manifest, then getfacl output; prints the ACLs to put back, for setfacl --restore. The
+# mask over the owning group and named entries is recomputed as setfacl would, unless one was recorded.
+ACL_RESTORE_AWK='
+function union(a, b,   r, i, c) {
+  r = ""
+  for (i = 1; i <= 3; i++) { c = substr(a, i, 1); if (c == "-") c = substr(b, i, 1); r = r c }
+  return r
+}
+function reset() {
+  path = ""; ub = ""; gb = ""; ob = ""; un = ""; gn = ""; mask = ""; named = 0; cls = "---"
+  dub = ""; dgb = ""; dob = ""; dun = ""; dgn = ""; dnamed = 0; dcls = "---"; draw = ""; has_d = 0
+}
+function emit(   r, out, m, own, i) {
+  # Masks come from the record whoever it names; entries only from the uid of this pass.
+  split(path in rec ? rec[path] : "- none none none none 0", r, " ")
+  own = r[1] == uid
+  for (i = 1; i <= 5; i++) r[i] = r[i + 1]
+  if (own && r[1] != "none") { un = un "user:" uid ":" r[1] "\n"; named++; cls = union(cls, r[1]) }
+  out = "# file: " path "\n" ub "\n" un gb "\n" gn
+  m = r[2] != "none" ? r[2] : (named ? cls : "")
+  if (m != "") out = out "mask::" m "\n"
+  out = out ob "\n"
+  if (kind == "dir") {
+    out = out draw
+  } else if (has_d) {
+    if (own && r[3] != "none") { dun = dun "default:user:" uid ":" r[3] "\n"; dnamed++; dcls = union(dcls, r[3]) }
+    if (r[5] == 1 || dnamed) {
+      out = out "default:" dub "\n" dun "default:" dgb "\n" dgn
+      m = r[4] != "none" ? r[4] : (dnamed ? dcls : "")
+      if (m != "") out = out "default:mask::" m "\n"
+      out = out "default:" dob "\n"
+    }
+  }
+  printf "%s\n", out
+}
+FILENAME == ARGV[1] {
+  if ($1 == "acl_orig" && $2 == kind) {
+    p = $0
+    for (i = 1; i <= 8; i++) sub(/^[^ ]* /, "", p)
+    if (!(p in rec)) rec[p] = $3 " " $4 " " $5 " " $6 " " $7 " " $8
+  }
+  next
+}
+FNR == 1 { reset() }
+/^# file: / { path = substr($0, 9); next }
+/^#/ { next }
+/^$/ { if (path != "") emit(); reset(); next }
+{
+  line = $0
+  sub(/[ \t]*#.*$/, "", line)
+  d = substr(line, 1, 8) == "default:"
+  if (d) { line = substr(line, 9); has_d = 1 }
+  if (d && kind == "dir") { draw = draw "default:" line "\n"; next }
+  split(line, f, ":")
+  if (f[1] == "user" && f[2] == uid) next
+  if (f[1] == "mask") next
+  if (d) {
+    if (f[1] == "user") { if (f[2] == "") dub = line; else { dun = dun "default:" line "\n"; dnamed++ } }
+    else if (f[1] == "group") { if (f[2] == "") dgb = line; else { dgn = dgn "default:" line "\n"; dnamed++ } }
+    else dob = line
+    if (f[1] == "group" || (f[1] == "user" && f[2] != "")) dcls = union(dcls, f[3])
+  } else {
+    if (f[1] == "user") { if (f[2] == "") ub = line; else { un = un line "\n"; named++ } }
+    else if (f[1] == "group") { if (f[2] == "") gb = line; else { gn = gn line "\n"; named++ } }
+    else ob = line
+    if (f[1] == "group" || (f[1] == "user" && f[2] != "")) cls = union(cls, f[3])
+  }
+}
+END { if (path != "") emit() }'
+
+# acl_record <tree|dir> <path>: before the first grant there, what the grant will change. Every path
+# ever granted stays in the manifest, also after a rerun without it, and keeps its first record.
+acl_record() {
+  acl_uid=$(id -u "$USER_NAME")
+  manifest_add "uid $acl_uid"
+  manifest_has "acl_$1" "$2" && return 0
+  acl_out=$(mktemp) || return 1
+  acl_recursive=""
+  [ "$1" != tree ] || acl_recursive=-R
+  # shellcheck disable=SC2086 # -R or nothing
+  if ! getfacl $acl_recursive -p -n -- "$2" > "$acl_out"; then
+    rm -f "$acl_out"
+    echo "无法读取 $2 的 ACL，未授权。" >&2
+    exit 1
+  fi
+  awk -v kind="$1" -v uid="$acl_uid" "$ACL_RECORD_AWK" "$acl_out" >> "$MANIFEST"
+  rm -f "$acl_out"
+  manifest_add "acl_$1 $2"
+}
+
+acl_grant() {
+  acl_uid=$(id -u "$USER_NAME")
+  if [ "$1" = tree ]; then
+    setfacl -R -m "u:$acl_uid:rwX" "$2"
+    find "$2" -type d -exec setfacl -d -m "u:$acl_uid:rwX" {} +
+  else
+    setfacl -m "u:$acl_uid:rwx" "$2"
+  fi
+}
+
+# acl_restore <tree|dir> <uid> <path> undoes acl_grant from the records.
+acl_restore() {
+  acl_work=$(mktemp -d) || return 1
+  acl_recursive=""
+  [ "$1" != tree ] || acl_recursive=-R
+  # shellcheck disable=SC2086 # -R or nothing
+  getfacl $acl_recursive -p -n -- "$3" > "$acl_work/now" &&
+    awk -v kind="$1" -v uid="$2" "$ACL_RESTORE_AWK" "$MANIFEST" "$acl_work/now" > "$acl_work/restore" &&
+    { [ ! -s "$acl_work/restore" ] || setfacl --restore="$acl_work/restore"; }
+  acl_status=$?
+  rm -rf "$acl_work"
+  return "$acl_status"
+}
+
 remove_restart_hooks() {
   for restart_hook in "$UNIT_DIR"/service.d/picus-restart-hook.conf "$UNIT_DIR"/*.service.d/picus-restart-hook.conf; do
     if [ -e "$restart_hook" ] || [ -L "$restart_hook" ]; then
@@ -262,7 +407,7 @@ uninstall_main() {
   done
   rm -f "$BIN" "$BIN.previous" "$BIN.new" "$BIN.previous.tmp" || uninstall_warn "无法删除 $BIN"
 
-  # ---- Grants: the ACL entries the installer added name the Edge's uid only ----
+  # ---- Grants: back to the ACLs from before the install (see acl_record) ----
   EDGE_UIDS=$(manifest_values uid | tr '\n' ' ')
   if edge_uid=$(id -u "$USER_NAME" 2>/dev/null); then
     case " $EDGE_UIDS " in *" $edge_uid "*) ;; *) EDGE_UIDS="$EDGE_UIDS $edge_uid" ;; esac
@@ -270,22 +415,21 @@ uninstall_main() {
   # Loops read here-documents rather than pipes so that they run in this shell and their warnings count.
   acl_trees=$(manifest_values acl_tree)
   acl_dirs=$(manifest_values acl_dir)
-  if [ -n "$acl_trees$acl_dirs" ] && ! command -v setfacl >/dev/null 2>&1; then
-    uninstall_warn "找不到 setfacl，没有撤销 $USER_NAME 在这些目录上的 ACL：$(printf '%s %s' "$acl_trees" "$acl_dirs" | tr '\n' ' ')"
+  if [ -n "$acl_trees$acl_dirs" ] && { ! command -v setfacl >/dev/null 2>&1 || ! command -v getfacl >/dev/null 2>&1; }; then
+    uninstall_warn "找不到 setfacl 或 getfacl，没有还原这些目录上的 ACL：$(printf '%s %s' "$acl_trees" "$acl_dirs" | tr '\n' ' ')"
   elif [ -n "$acl_trees$acl_dirs" ]; then
     for edge_uid in $EDGE_UIDS; do
       while IFS= read -r acl_path; do
         [ -n "$acl_path" ] && [ -d "$acl_path" ] || continue
-        # As the installer granted them: access entries on the whole tree, default entries on its directories.
-        if ! setfacl -R -x "u:$edge_uid" "$acl_path" || ! find "$acl_path" -type d -exec setfacl -x "d:u:$edge_uid" {} +; then
-          uninstall_warn "无法撤销 $acl_path 上 $USER_NAME（uid $edge_uid）的 ACL，请用 getfacl -R 检查"
-        fi
+        acl_restore tree "$edge_uid" "$acl_path" ||
+          uninstall_warn "无法还原 $acl_path 上的 ACL（$USER_NAME，uid $edge_uid），请用 getfacl -R 检查"
       done <<EOF
 $acl_trees
 EOF
       while IFS= read -r acl_path; do
         [ -n "$acl_path" ] && [ -d "$acl_path" ] || continue
-        setfacl -x "u:$edge_uid" "$acl_path" || uninstall_warn "无法撤销 $acl_path 上 $USER_NAME（uid $edge_uid）的 ACL，请用 getfacl 检查"
+        acl_restore dir "$edge_uid" "$acl_path" ||
+          uninstall_warn "无法还原 $acl_path 上的 ACL（$USER_NAME，uid $edge_uid），请用 getfacl 检查"
       done <<EOF
 $acl_dirs
 EOF
@@ -692,8 +836,8 @@ prepare_managed_paths() {
     # The Edge's writes leave the file to picus-edge: keep its owner from before the first takeover.
     manifest_owner_recorded am_file_owner "$MANAGED_AM_FILE" ||
       manifest_add "am_file_owner $(stat -c %u:%g -- "$MANAGED_AM_FILE") $MANAGED_AM_FILE"
-    manifest_add "acl_dir $MANAGED_AM_DIR"
-    setfacl -m "u:$USER_NAME:rwx" "$MANAGED_AM_DIR"
+    acl_record dir "$MANAGED_AM_DIR"
+    acl_grant dir "$MANAGED_AM_DIR"
     rw_dir=$(printf '%s' "$MANAGED_AM_DIR" | sed 's/[\\"]/\\&/g; s/%/%%/g')
     RW_PATHS="$RW_PATHS \"$rw_dir\""
     file_arg=$(printf '%s' "$MANAGED_AM_FILE" | sed 's/[\\"]/\\&/g; s/%/%%/g; s/\$/$$/g')
@@ -809,12 +953,12 @@ preflight_plan() {
     echo "restart 需要 polkit 授权，没有 polkit 无法以非 root 重启服务。请先安装 polkit。" >&2
     exit 1
   fi
-  if [ -n "$ACTION_CLEAN_DIRS" ] && ! command -v setfacl >/dev/null 2>&1; then
-    echo "清理目录需要 setfacl 授权，请先安装 acl 软件包。" >&2
+  if [ -n "$ACTION_CLEAN_DIRS" ] && { ! command -v setfacl >/dev/null 2>&1 || ! command -v getfacl >/dev/null 2>&1; }; then
+    echo "清理目录需要 setfacl 和 getfacl 授权，请先安装 acl 软件包。" >&2
     exit 1
   fi
-  if [ -n "$MANAGED_AM_FILE" ] && ! command -v setfacl >/dev/null 2>&1; then
-    echo "Alertmanager 配置目录需要 setfacl 授权，请先安装 acl 软件包。" >&2
+  if [ -n "$MANAGED_AM_FILE" ] && { ! command -v setfacl >/dev/null 2>&1 || ! command -v getfacl >/dev/null 2>&1; }; then
+    echo "Alertmanager 配置目录需要 setfacl 和 getfacl 授权，请先安装 acl 软件包。" >&2
     exit 1
   fi
 
@@ -1266,6 +1410,18 @@ EOF
     rm -f /etc/polkit-1/rules.d/50-picus-edge.rules
   fi
 
+  # Record every ACL the install changes before changing any: a clean directory may hold another one,
+  # or the Alertmanager directory.
+  [ -z "$MANAGED_AM_FILE" ] || acl_record dir "$MANAGED_AM_DIR"
+  remaining=$ACTION_CLEAN_DIRS
+  while [ -n "$remaining" ]; do
+    dir=${remaining%%,*}
+    case "$remaining" in
+      *,*) remaining=${remaining#*,} ;;
+      *) remaining="" ;;
+    esac
+    acl_record tree "$dir"
+  done
   if [ -n "$ACTION_CLEAN_DIRS" ]; then
     PRIVATE_TMP=no
     remaining=$ACTION_CLEAN_DIRS
@@ -1275,10 +1431,7 @@ EOF
         *,*) remaining=${remaining#*,} ;;
         *) remaining="" ;;
       esac
-      # Every directory ever granted stays in the manifest, also after a rerun without it.
-      manifest_add "acl_tree $dir"
-      setfacl -R -m "u:$USER_NAME:rwX" "$dir"
-      find "$dir" -type d -exec setfacl -d -m "u:$USER_NAME:rwX" {} +
+      acl_grant tree "$dir"
       RW_PATHS="$RW_PATHS $dir"
       if [ -k "$dir" ]; then
         case " $CAPS " in *" CAP_FOWNER "*) ;; *) CAPS="$CAPS CAP_FOWNER" ;; esac
