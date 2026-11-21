@@ -447,6 +447,19 @@ platform_image() {
   say "平台镜像：$name（$PLATFORM_IMAGE_ID）"
 }
 
+# container_image: the immutable ID of the image the picus container was created from, which is what runs;
+# fails when there is no such container.
+container_image() {
+  cid=$(dc ps -aq picus 2> /dev/null | head -n 1) && [ -n "$cid" ] || return 1
+  docker inspect -f '{{.Image}}' "$cid" 2> /dev/null
+}
+
+point_tags() {  # point_tags <image ID> <version>: picus/picus:<version>, and the registry's name for it, become that image
+  docker tag "$1" "picus/picus:$2" || return 1
+  reg=$(env_get IMAGE_REGISTRY)
+  [ -z "$reg" ] || docker tag "$1" "${reg}picus/picus:$2"
+}
+
 # prepare_images: every other image the package's compose files need with the rendered settings in $ENVF.
 prepare_images() {
   platform="$(env_get IMAGE_REGISTRY)picus/picus:$VERSION"
@@ -982,6 +995,20 @@ cmd_upgrade() {
   verify_bundle
   pg_up || die "postgres 没有就绪，无法检查数据库谱系（sh $DIR/install.sh logs postgres 查看日志）。"
   check_lineage "" "请使用空数据库重新安装，或在备份后手动删除旧开发库再安装。"
+  # The image running now goes into previous/, so a rollback starts this very program again, whatever its
+  # version's tag points to by then.
+  before_image=$(container_image) || before_image=""
+  [ -n "$before_image" ] ||
+    warn "读不到当前 picus 容器的镜像 ID（容器不存在？）。升级照常进行，但之后不能自动 rollback。"
+  # A reinstall of the same version only takes the same build: its tag is about to be repointed, and a later
+  # rollback could not tell the two apart. Without a container, the build the tag names is the installed one.
+  installed_image=""
+  if [ "$from" = "$VERSION" ]; then
+    installed_image=$before_image
+    [ -n "$installed_image" ] ||
+      installed_image=$(docker image inspect -f '{{.Id}}' "$(env_get IMAGE_REGISTRY)picus/picus:$VERSION" 2> /dev/null) ||
+      installed_image=""
+  fi
   say "开始前会先把数据库备份到 $DIR/backups。"
   [ -n "$YES" ] || confirm "继续吗？" y
 
@@ -993,6 +1020,14 @@ cmd_upgrade() {
     docker load -i "$BUNDLE"
   fi
   platform_image "$(env_get IMAGE_REGISTRY)"
+  if [ -n "$installed_image" ] && [ "$installed_image" != "$PLATFORM_IMAGE_ID" ]; then
+    if point_tags "$installed_image" "$VERSION"; then
+      kept="镜像标签已改回已安装的构建，服务、文件和数据库都没有改动。"
+    else
+      kept="服务、文件和数据库都没有改动，但镜像标签没能改回已安装的构建，请手动执行 docker tag $installed_image picus/picus:$VERSION（有镜像仓库前缀时，带前缀的标签也要改）。"
+    fi
+    die "同版本 $VERSION 的这次构建（$PLATFORM_IMAGE_ID）与已安装的（$installed_image）不同，请用新的版本号（例如下一个 rc）打包。$kept"
+  fi
   # The new version checks application.yaml before anything changes.
   render "$VERSION" "$DIR/.compose.env.next"
   ENVF=$DIR/.compose.env.next
@@ -1014,6 +1049,7 @@ cmd_upgrade() {
   fi
   printf '%s\n' "$from" > "$DIR/previous.tmp/VERSION"
   printf '%s\n' "$BACKUP_PATH" > "$DIR/previous.tmp/BACKUP"
+  printf '%s\n' "${before_image:-unknown}" > "$DIR/previous.tmp/IMAGE_ID"
   rm -rf "$DIR/previous"
   mv "$DIR/previous.tmp" "$DIR/previous"
   FAIL_HINT="升级没有完成。回到 $from：
@@ -1045,6 +1081,14 @@ cmd_rollback() {
   [ -f "$bk/VERSION" ] || die "备份 $bk 缺少 VERSION，来源版本未知，无法回退到 $to。"
   backup_version=$(head -n 1 "$bk/VERSION" | tr -d ' \r\n')
   [ "$backup_version" = "$to" ] || die "备份 $bk 来自 Picus ${backup_version:-未知版本}，回退目标是 $to，版本不符。"
+  # The program goes back by the image the platform ran before the upgrade, not by the version's tag, which
+  # a reinstall may have pointed at another build.
+  prev_image=$(head -n 1 "$prev/IMAGE_ID" 2> /dev/null | tr -d ' \r\n')
+  case $prev_image in
+    '' | unknown) die "升级快照里没有可用的升级前平台镜像 ID（升级时读不到 picus 容器的镜像），无法保证回退后运行的是 $to 原来的程序，不能自动回退。" ;;
+  esac
+  docker image inspect "$prev_image" > /dev/null 2>&1 ||
+    die "升级前运行的平台镜像 $prev_image 已不在本机，回退只能换回数据、换不回程序，已中止，什么都没有改动。先把 Picus $to 的这个镜像重新加载到本机，再执行 rollback。"
   say "将把 Picus 从 $(installed_version) 回退到 $to：用 $bk 恢复数据库，换回旧版本的文件、升级前的 application.yaml 和 catalog.d。"
   say "升级之后写入的数据会丢失。"
   [ -n "$YES" ] || confirm "确定吗？" rollback
@@ -1078,8 +1122,12 @@ cmd_rollback() {
   put_file "$prev/.compose.env" "$ENVF"
   if [ -f "$prev/EDGE_VERSION" ]; then put_file "$prev/EDGE_VERSION" "$DIR/EDGE_VERSION"; else rm -f "$DIR/EDGE_VERSION"; fi
   printf '%s\n' "$to" > "$DIR/VERSION"
+  point_tags "$prev_image" "$to" || die "无法把镜像标签 picus/picus:$to 指回升级前的镜像 $prev_image。"
   up
   wait_healthy || exit 1
+  now_image=$(container_image) || now_image=""
+  [ "$now_image" = "$prev_image" ] ||
+    die "回退失败：数据和文件已换回 $to，但 picus 容器运行的镜像是 ${now_image:-未知}，不是升级前的 $prev_image。"
   FAIL_HINT=""
   # One upgrade, one rollback: the backup stays in backups/, previous/ goes.
   rm -rf "$prev"

@@ -78,6 +78,17 @@ set -eu
   printf '\n'
 } >> "$VERIFY_LOG"
 fail() { printf '假 Docker：%s\n' "$*" >&2; exit 1; }
+# Images: $VERIFY_IMAGES/ids lists the image IDs present, tags/<name> holds the ID a tag points to and
+# container the ID the picus container was created from (no file: no container).
+tag_file() { printf '%s/tags/%s' "$VERIFY_IMAGES" "$(printf '%s' "$1" | tr '/:' '__')"; }
+resolve() {
+  case $1 in
+    sha256:*) grep -Fxq "$1" "$VERIFY_IMAGES/ids" && printf '%s\n' "$1" ;;
+    *) [ -f "$(tag_file "$1")" ] && cat "$(tag_file "$1")" ;;
+  esac
+}
+set_tag() { printf '%s\n' "$2" > "$(tag_file "$1")"; grep -Fxq "$2" "$VERIFY_IMAGES/ids" || printf '%s\n' "$2" >> "$VERIFY_IMAGES/ids"; }
+env_value() { sed -n "s/^$1=//p" "$compose_env" | tail -n 1 | tr -d "'\""; }
 
 case $1 in
   compose)
@@ -96,7 +107,7 @@ case $1 in
         printf '%s\n' "${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION" "${VERIFY_REGISTRY}alpine:3.21" ;;
       'ps --status')
         printf '%s\n' picus postgres prometheus alertmanager loki tempo otel-collector grafana ;;
-      'ps -aq') printf '%s\n' picus-id ;;
+      'ps -aq') [ ! -f "$VERIFY_IMAGES/container" ] || printf '%s\n' picus-id ;;
       'ps -q') printf '%s\n' postgres-id ;;
       'exec -T')
         case "$3 $4 ${5:-} ${6:-}" in
@@ -134,12 +145,25 @@ case $1 in
           *) fail "未模拟的 exec：$*" ;;
         esac ;;
       'stop picus') printf '%s\n' 'stop picus' >> "$VERIFY_EVENTS" ;;
+      'run --rm')
+        case $* in
+          *'--entrypoint tar picus -C /data -xf -')
+            cat > /dev/null
+            printf '%s\n' 'restore /data' >> "$VERIFY_EVENTS" ;;
+          *) fail "未模拟的 compose run：$*" ;;
+        esac ;;
       'up --no-start' | 'up -d')
         grep -Fxq "DATA_ROOT='$VERIFY_DATA_ROOT'" "$compose_env" || fail "升级没有使用带数据目录的新配置"
         for dir in picus postgres prometheus prometheus-rules alertmanager-config alertmanager loki tempo grafana; do
           [ -d "$VERIFY_DATA_ROOT/$dir" ] || fail "$1 $2 前缺少数据目录 $VERIFY_DATA_ROOT/$dir"
         done
-        printf '%s\n' "$1 $2" >> "$VERIFY_EVENTS" ;;
+        printf '%s\n' "$1 $2" >> "$VERIFY_EVENTS"
+        # Compose creates the picus container from the image its tag names, unless the test makes it keep
+        # the running one.
+        if [ "$2" = -d ] && [ -z "${VERIFY_KEEP_CONTAINER:-}" ]; then
+          ref="$(env_value IMAGE_REGISTRY)picus/picus:$(env_value IMAGE_TAG)"
+          resolve "$ref" > "$VERIFY_IMAGES/container" || fail "compose 要启动的镜像 $ref 不存在"
+        fi ;;
       *) fail "未模拟的 compose 调用：$*" ;;
     esac ;;
   run)
@@ -164,31 +188,29 @@ case $1 in
   image)
     case "$2 ${3:-} ${4:-}" in
       'inspect -f {{.Architecture}}') printf '%s\n' "$VERIFY_ARCH" ;;
-      'inspect -f {{.Id}}')
-        # The registry-named tag is the package's image once tagged, or an earlier build of the
-        # same version left here (VERIFY_STALE_PREFIXED).
-        case $5 in
-          "${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION")
-            if [ -f "$VERIFY_TAGGED" ]; then printf '%s\n' sha256:package
-            elif [ -n "${VERIFY_STALE_PREFIXED:-}" ]; then printf '%s\n' sha256:stale
-            else exit 1; fi ;;
-          *) printf '%s\n' sha256:package ;;
+      'inspect -f {{.Id}}') resolve "$5" ;;
+      'inspect '*)
+        # Platform images are looked up in the store; every other image is present.
+        case $3 in
+          sha256:* | picus/picus:* | */picus/picus:*) resolve "$3" > /dev/null ;;
         esac ;;
-      "inspect ${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION ") [ -f "$VERIFY_TAGGED" ] || [ -n "${VERIFY_STALE_PREFIXED:-}" ] ;;
-      'inspect '*) ;;
       *) fail "未模拟的镜像调用：$*" ;;
     esac ;;
   inspect)
     case "$2 $3 $4" in
       '-f {{.MountLabel}} picus-id') printf '%s\n' labels >> "$VERIFY_EVENTS" ;;
+      '-f {{.Image}} picus-id') cat "$VERIFY_IMAGES/container" ;;
       '-f {{.State.Health.Status}} postgres-id') printf '%s\n' healthy ;;
       *) fail "未模拟的 inspect：$*" ;;
     esac ;;
   load)
     [ "$2" = -i ] && [ -s "$3" ] || fail "镜像包不存在：$*"
+    set_tag "picus/picus:$VERIFY_VERSION" "${VERIFY_PACKAGE_ID:-sha256:package}"
     printf '%s\n' load >> "$VERIFY_EVENTS" ;;
-  tag) [ "$2 $3" = "picus/picus:$VERIFY_VERSION ${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION" ] &&
-    : > "$VERIFY_TAGGED" || fail "镜像标签错误：$*" ;;
+  tag)
+    [ "$#" -eq 3 ] || fail "镜像标签参数错误：$*"
+    id=$(resolve "$2") || fail "要打标签的镜像不存在：$2"
+    set_tag "$3" "$id" ;;
   info) printf '%s\n' "$VERIFY_ARCH" ;;
   *) fail "未模拟的 Docker 调用：$*" ;;
 esac
@@ -218,9 +240,15 @@ setup_install() {  # setup_install <scenario name> <installed version>
   VERIFY_LOG=$scenario/docker.log
   VERIFY_EVENTS=$scenario/events
   VERIFY_NEXT_ENV=$scenario/rendered.env
-  VERIFY_TAGGED=$scenario/tagged
-  export VERIFY_DATA_ROOT VERIFY_LOG VERIFY_EVENTS VERIFY_NEXT_ENV VERIFY_TAGGED
+  VERIFY_IMAGES=$scenario/images
+  export VERIFY_DATA_ROOT VERIFY_LOG VERIFY_EVENTS VERIFY_NEXT_ENV VERIFY_IMAGES
   mkdir "$scenario"
+  # The installed version runs from its own build, tagged under both names.
+  mkdir -p "$VERIFY_IMAGES/tags"
+  printf '%s\n' sha256:installed > "$VERIFY_IMAGES/ids"
+  printf '%s\n' sha256:installed > "$VERIFY_IMAGES/container"
+  printf '%s\n' sha256:installed > "$VERIFY_IMAGES/tags/picus_picus_$2"
+  printf '%s\n' sha256:installed > "$VERIFY_IMAGES/tags/$(printf '%s' "$VERIFY_REGISTRY" | tr '/:' '__')picus_picus_$2"
   : > "$VERIFY_LOG"
   : > "$VERIFY_EVENTS"
   mkdir -m 700 "$install" "$VERIFY_DATA_ROOT"
@@ -260,6 +288,16 @@ assert_unchanged() {
   diff -r "$scenario/before" "$install" >&2 || fail '拒绝后安装目录发生变化'
 }
 
+tag_id() {  # tag_id <tag>: the image ID the fake store has for it
+  cat "$VERIFY_IMAGES/tags/$(printf '%s' "$1" | tr '/:' '__')" 2> /dev/null || true
+}
+
+assert_tags() {  # assert_tags <version> <image ID>: both names of the version point at that image
+  for t in "picus/picus:$1" "${VERIFY_REGISTRY}picus/picus:$1"; do
+    [ "$(tag_id "$t")" = "$2" ] || fail "标签 $t 指向 $(tag_id "$t")，预期为 $2"
+  done
+}
+
 setup_install upgrade "$old_version"
 if ! VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
   fail '升级失败'
@@ -271,12 +309,106 @@ printf '%s\n' '通过：--data-dir 升级'
 # An earlier build of the same version still tagged under the registry's name: the package's image must
 # replace it, so the binary that checked the configuration is the one Compose starts.
 setup_install upgrade-stale-tag "$old_version"
-if ! VERIFY_LINEAGE=ok VERIFY_STALE_PREFIXED=1 sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+printf '%s\n' sha256:stale > "$VERIFY_IMAGES/tags/$(printf '%s' "${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION" | tr '/:' '__')"
+printf '%s\n' sha256:stale >> "$VERIFY_IMAGES/ids"
+if ! VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
   fail '本机留有同版本旧镜像标签时升级失败'
 fi
-[ -f "$VERIFY_TAGGED" ] || fail '升级没有把仓库名标签指向发布包里的镜像'
+[ "$(tag_id "${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION")" = sha256:package ] || fail '升级没有把仓库名标签指向发布包里的镜像'
 grep -Fq 'sha256:package' "$output" || fail '升级没有报告所用平台镜像的 ID'
 printf '%s\n' '通过：本机同版本旧镜像标签被发布包镜像替换'
+
+# A reinstall of the same version with another build is refused before anything changes: the tags go back to
+# the installed build, so a later rollback could still tell the two apart.
+setup_install reinstall-other-build "$VERIFY_VERSION"
+cp -R "$install" "$scenario/before"
+if VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '同版本、不同镜像的重装应被拒绝'
+fi
+grep -Fq "同版本 $VERIFY_VERSION 的这次构建（sha256:package）与已安装的（sha256:installed）不同" "$output" ||
+  fail '同版本不同镜像的拒绝缺少说明'
+grep -Fq '请用新的版本号' "$output" || fail '同版本不同镜像的拒绝没有给出处理办法'
+assert_unchanged
+assert_tags "$VERIFY_VERSION" sha256:installed
+assert_events "$(printf '%s\n' 'lineage picus' load)"
+printf '%s\n' '通过：同版本、不同镜像的重装在改动之前被拒绝，标签改回已安装的构建'
+
+setup_install reinstall-same-build "$VERIFY_VERSION"
+if ! VERIFY_LINEAGE=ok VERIFY_PACKAGE_ID=sha256:installed sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '同版本、同一镜像的重装失败'
+fi
+assert_events "$upgrade_events"
+[ "$(cat "$install/previous/IMAGE_ID")" = sha256:installed ] || fail '重装没有在 previous/ 记下运行中的镜像 ID'
+assert_tags "$VERIFY_VERSION" sha256:installed
+printf '%s\n' '通过：同版本、同一镜像的重装照常完成'
+
+upgrade_then() {  # upgrade_then <scenario name>: an upgrade from the old version, then its tags pointed elsewhere
+  setup_install "$1" "$old_version"
+  if ! VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+    fail '升级失败'
+  fi
+  [ "$(cat "$install/previous/IMAGE_ID")" = sha256:installed ] || fail '升级没有在 previous/ 记下升级前运行的镜像 ID'
+  # The old version's tags no longer name the build that ran before the upgrade.
+  printf '%s\n' sha256:other >> "$VERIFY_IMAGES/ids"
+  for t in "picus/picus:$old_version" "${VERIFY_REGISTRY}picus/picus:$old_version"; do
+    printf '%s\n' sha256:other > "$VERIFY_IMAGES/tags/$(printf '%s' "$t" | tr '/:' '__')"
+  done
+  : > "$VERIFY_EVENTS"
+}
+
+upgrade_then rollback-image
+if ! sh "$install/install.sh" rollback --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '回退失败'
+fi
+assert_tags "$old_version" sha256:installed
+[ "$(cat "$VERIFY_IMAGES/container")" = sha256:installed ] || fail '回退后 picus 容器没有运行升级前的镜像'
+[ "$(cat "$install/VERSION")" = "$old_version" ] || fail '回退后安装版本不对'
+[ ! -e "$install/previous" ] || fail '回退成功后 previous/ 没有清掉'
+grep -Fxq 'up -d' "$VERIFY_EVENTS" || fail '回退没有启动平台'
+grep -Fq '{{.Image}}' "$VERIFY_LOG" || fail '回退没有核对启动后容器的镜像 ID'
+printf '%s\n' '通过：回退把标签指回升级前的镜像 ID 并核对运行的容器'
+
+upgrade_then rollback-image-gone
+grep -Fxv sha256:installed "$VERIFY_IMAGES/ids" > "$scenario/ids" || true
+mv "$scenario/ids" "$VERIFY_IMAGES/ids"
+cp -R "$install" "$scenario/before"
+if sh "$install/install.sh" rollback --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '升级前的镜像不在本机时回退应被拒绝'
+fi
+grep -Fq '升级前运行的平台镜像 sha256:installed 已不在本机' "$output" || fail '回退缺少镜像不在本机的说明'
+assert_unchanged
+assert_events ''
+assert_tags "$old_version" sha256:other
+printf '%s\n' '通过：升级前的镜像已不在本机时，回退在改动之前被拒绝'
+
+upgrade_then rollback-image-mismatch
+if VERIFY_KEEP_CONTAINER=1 sh "$install/install.sh" rollback --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '启动后容器镜像不符时回退应报失败'
+fi
+grep -Fq '回退失败：' "$output" || fail '容器镜像不符时缺少回退失败说明'
+grep -Fq 'sha256:package' "$output" || fail '回退失败说明没有列出实际运行的镜像'
+! grep -Fq '已回退到' "$output" || fail '容器镜像不符时仍报告回退成功'
+[ -d "$install/previous" ] || fail '回退失败后 previous/ 不应被删掉'
+printf '%s\n' '通过：启动后容器镜像与升级前不符时，回退报失败'
+
+# Without a picus container the image before the upgrade is unknown: the upgrade goes on, but says so, and
+# the rollback refuses rather than guess.
+setup_install upgrade-no-container "$old_version"
+rm "$VERIFY_IMAGES/container"
+if ! VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '没有 picus 容器时升级失败'
+fi
+grep -Fq '读不到当前 picus 容器的镜像 ID' "$output" || fail '没有 picus 容器时升级没有提示'
+[ "$(cat "$install/previous/IMAGE_ID")" = unknown ] || fail '没有 picus 容器时 previous/IMAGE_ID 应记为 unknown'
+cp -R "$install" "$scenario/before"
+: > "$VERIFY_EVENTS"
+if sh "$install/install.sh" rollback --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '升级前镜像未知时回退应被拒绝'
+fi
+grep -Fq '不能自动回退' "$output" || fail '升级前镜像未知时回退缺少说明'
+assert_unchanged
+assert_events ''
+printf '%s\n' '通过：升级前镜像未知时升级照常、回退拒绝'
 
 reject_upgrade() {  # reject_upgrade <scenario name> <installed version> <description>
   setup_install "$1" "$2"
@@ -321,6 +453,7 @@ printf '%s\n' "$old_version" > "$scenario/backup/VERSION"
 printf '%s\n' "$scenario/backup" > "$install/previous/BACKUP"
 printf '%s\n' "$old_version" > "$install/previous/VERSION"
 cp "$install/install.sh" "$install/application.yaml" "$install/.compose.env" "$install/previous/"
+printf '%s\n' sha256:installed > "$install/previous/IMAGE_ID"
 if VERIFY_RESTORE_LINEAGE=empty sh "$install/install.sh" rollback --yes > "$output" 2>&1; then
   fail '回退应拒绝空数据库备份'
 fi
