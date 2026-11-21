@@ -34,12 +34,14 @@ export function reasonText(record: RestartRecord, t: T): string {
 const recordTone = (record: RestartRecord): Tone => (record.gave_up ? 'bad' : record.abnormal ? 'warn' : 'neutral');
 
 /** Why some of the window could not be watched, one short line per host and form; the same line once. */
-export function coverageLines(coverage: Coverage, t: T): string[] {
+export function coverageLines(coverage: Coverage, t: T, timezone?: string): string[] {
   const lines = (coverage.missing ?? []).map(gap => {
     const code = gap.reason.replace(':', '_') || 'unreported';
     // A cluster that could not be read says so with the cluster's own reason codes.
     const keys = gap.form === 'pod' ? [`restarts:coverage.reason.${code}`, `errors:kube.reason.${gap.reason}`] : [`restarts:coverage.reason.${code}`];
-    const reason = t(keys, { defaultValue: gap.detail || gap.reason, resource: 'Pod', status: gap.detail ?? '' });
+    // `time` is where the stretch ends: when watching started over after a state reset.
+    const time = gap.to ? formatClock(gap.to, timezone, true) : '';
+    const reason = t(keys, { defaultValue: gap.detail || gap.reason, resource: 'Pod', status: gap.detail ?? '', time });
     return t('restarts:coverage.line', { host: gap.host_name || gap.host, form: t(`restarts:form.${gap.form}`), reason });
   });
   return [...new Set(lines)];
@@ -125,7 +127,7 @@ export function RestartsPanel({ scope, className }: { scope: RestartScope; class
   const arrived = useArrivals(data ? items.map(item => item.id) : undefined);
   const abnormal = items.filter(item => item.abnormal).length;
   const coverage = data?.coverage;
-  const blind = coverage ? coverageLines(coverage, t) : [];
+  const blind = coverage ? coverageLines(coverage, t, timezone) : [];
   const warning = items.length > 0 && blind.length > 0 ? `${t('coverage.partial')} ${blind.join(' · ')}` : data && query.isError ? t('stale') : undefined;
   const shown = expanded ? items : items.slice(0, previewRows);
   return (

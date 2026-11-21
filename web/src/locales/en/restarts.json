@@ -95,6 +95,7 @@
       "gap_journal_rotated": "the journal was rotated and cannot be read back",
       "gap_stream_failed": "a stretch while the event stream was broken",
       "gap_buffer_lost": "a stretch whose records were dropped from a full buffer",
+      "gap_state_reset": "watching started over at {{time}}; the gap before it is not covered",
       "read_failed": "cannot read the listening processes",
       "list_truncated": "too many objects in the cluster; only part was read",
       "gap_pull_failed": "the cluster could not be read",

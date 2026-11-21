@@ -192,5 +192,5 @@ type RestartGap struct {
 	Form   string    `json:"form"`
 	From   time.Time `json:"from"`
 	To     time.Time `json:"to"`
-	Reason string    `json:"reason"` // edge_down, journal_rotated, stream_failed, buffer_lost; pull_failed on the server
+	Reason string    `json:"reason"` // edge_down, journal_rotated, stream_failed, buffer_lost, state_reset; pull_failed on the server
 }
