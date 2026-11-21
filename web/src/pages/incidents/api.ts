@@ -96,7 +96,7 @@ export interface IncidentGroup {
 
 /** One line of an incident's history. A line the platform wrote has a code and its params, which the
  * console words (detail.timeline.code); text is then only what a person or monitoring wrote with it.
- * A line without a code (older, or worded by another module) is its text. */
+ * A line without a code (worded by another module) is its text. */
 export interface TimelineEntry extends Partial<Coded> {
   id: number;
   at: string;
@@ -126,7 +126,7 @@ export interface AlertRoute {
   accepted_at: string | null;
   push_error: string;
   fingerprint: string;
-  /** The alert's labels as Alertmanager holds them; absent from a server older than this field. */
+  /** The alert's labels as Alertmanager holds them. */
   labels?: Record<string, string>;
 }
 
@@ -134,7 +134,7 @@ interface IncidentDetail {
   incident: Incident;
   timeline: TimelineEntry[];
   group: IncidentGroup | null;
-  /** Firing first, newest first; absent from a server older than this field. */
+  /** Firing first, newest first. */
   alerts?: IncidentAlert[];
   alert_route?: AlertRoute | null;
 }

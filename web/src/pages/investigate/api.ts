@@ -54,7 +54,7 @@ export interface Report {
   requested_by: string;
   status: ReportStatus;
   reason_code: string;
-  /** The values the reason is worded with: those of a model failure (status, detail, retries, retry_after_s, retry_cap_s), and `variant`, the wording a code has in this case (its i18n context). Absent on older reports. */
+  /** The values the reason is worded with: those of a model failure (status, detail, retries, retry_after_s, retry_cap_s), and `variant`, the wording a code has in this case (its i18n context). */
   reason_params?: Record<string, string | number> | null;
   /** How often the investigation was queued again after the model was briefly unavailable or the server stopped under it. */
   model_retries?: number;
@@ -73,7 +73,7 @@ export interface Report {
   model_name: string;
   run_id: number | null;
   root_cause: string;
-  /** Why the investigation found the alert reflects no fault, in one sentence; set only for such a report, whose root_cause and object are then empty. Absent on older reports. */
+  /** Why the investigation found the alert reflects no fault, in one sentence; set only for such a report, whose root_cause and object are then empty. */
   no_fault?: string;
   object: string;
   window_start: string | null;
@@ -81,14 +81,14 @@ export interface Report {
   evidence: Evidence[] | null;
   /** What the model could not establish, in its words. */
   gaps: string[] | null;
-  /** What the platform adds to them (tools missing, members not accounted for, ...), as codes. Absent on older reports, whose gaps hold such lines in words. */
+  /** What the platform adds to them (tools missing, members not accounted for, ...), as codes. */
   system_gaps?: Coded[] | null;
   trace_resume: { repo: string; direction: 'back' | 'forward'; cursor: string; expires_at?: string; looked: number; planned: number }[];
   actions: SuggestedAction[] | null;
   /** Tool calls and run time of every attempt, earlier ones included. */
   tool_calls: number;
   duration_ms: number;
-  /** Model tokens of every attempt; absent on servers from before they were added up. */
+  /** Model tokens of every attempt. */
   input_tokens?: number;
   output_tokens?: number;
   created_at: string;
@@ -99,11 +99,11 @@ export interface Report {
   review_note: string;
   /** When the steps of the run were deleted after the retention period; the calls evidence and candidates point at stay. */
   process_purged_at?: string | null;
-  /** The candidate the report chose ("C1"); absent or empty on older reports. */
+  /** The candidate the report chose ("C1"); empty when it chose none. */
   candidate?: string;
   refutation?: string;
   ruled_out?: { candidate: string; reason: string }[] | null;
-  /** Fields the platform cut short as it stored the report: "root_cause", "evidence[2].finding" (indexes from 0), or a whole list ("evidence"). Absent on older reports. */
+  /** Fields the platform cut short as it stored the report: "root_cause", "evidence[2].finding" (indexes from 0), or a whole list ("evidence"). */
   truncated_fields?: string[];
   /** Set while the model call of a running investigation waits to be sent again. */
   retry?: Retry;

@@ -591,9 +591,6 @@ func checkNode(n *yaml.Node, t reflect.Type, path string) error {
 		}
 		ft, ok := fields[key]
 		if !ok {
-			if hint, ok := removedKeys[p]; ok {
-				return fmt.Errorf("未知的配置项 %s（第 %d 行）：%s", p, n.Content[i].Line, hint)
-			}
 			return fmt.Errorf("未知的配置项 %s（第 %d 行）", p, n.Content[i].Line)
 		}
 		if err := checkNode(n.Content[i+1], ft, p); err != nil {

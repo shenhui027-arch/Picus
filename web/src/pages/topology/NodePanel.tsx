@@ -588,7 +588,7 @@ function relationWhy(p: Presence | undefined, t: TFunction<'topology'>): string 
 
 /** A relation's evidence line: warn when it is no longer seen, faint when nobody can look. */
 function relationTone(relation: NonNullable<NodeDetail['relations']>[number]): string {
-  const state = relation.presence?.state ?? (relation.stale ? 'disconnected' : 'online');
+  const state = relation.presence.state;
   if (state === 'disconnected' || state === 'known_offline') return 'text-warn';
   if (state === 'unknown' || state === 'dormant') return 'text-dim';
   return 'text-muted';

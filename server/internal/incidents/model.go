@@ -67,7 +67,7 @@ type Incident struct {
 // TimelineEntry is one line of an incident's history. A line the platform writes has a Code (the
 // Timeline* constants) and its Params, which the console words; Text is then only what a person or
 // monitoring wrote with it (a note, an alert's summary), often empty. A line without a code is shown
-// as its Text: one written before lines had codes, or one another module wrote in its own words.
+// as its Text, which the originating module supplies.
 // Line is the line in Chinese, as the model and a postmortem read it.
 type TimelineEntry struct {
 	ID     int64          `json:"id"`

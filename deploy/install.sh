@@ -299,26 +299,10 @@ up() {
   data_root=$(env_get DATA_ROOT)
   if [ -n "$data_root" ]; then
     for v in $VOLUMES; do mkdir -p "$data_root/$v"; done
-  fi
-  if [ -n "$data_root" ] || [ -n "$AM_SEED" ]; then
     dc up --no-start "$@"
-    [ -z "$data_root" ] || share_data_labels
-    [ -z "$AM_SEED" ] || seed_alertmanager
+    share_data_labels
   fi
   dc up -d "$@"
-}
-
-seed_alertmanager() {
-  seed_result=$(dc run --rm --no-deps -T -v "$AM_SEED:/seed/alertmanager.yml:ro,z" alertmanager-config sh -ec '
-    if [ -s /dst/alertmanager.yml ]; then
-      printf "%s\n" kept
-    else
-      cp /seed/alertmanager.yml /dst/alertmanager.yml.tmp
-      mv /dst/alertmanager.yml.tmp /dst/alertmanager.yml
-      printf "%s\n" seeded
-    fi
-  ')
-  if [ "$seed_result" = seeded ]; then AM_SEEDED=1; fi
 }
 
 # With --data-dir on an SELinux host. When compose creates a container on an empty volume, Docker copies the
@@ -363,10 +347,6 @@ config_notice() {
   [ -n "$CONFIG_KEPT" ] || return 0
   say ""
   say "注意：原来的 config/ 已另存为 $CONFIG_KEPT。Prometheus 抓取目标等修改不会自动合并，请对照副本重新应用，然后执行 sh $DIR/install.sh start。"
-  if [ "$AM_SEEDED" = 1 ]; then
-    say "原来的 config/alertmanager.yml 有自定义内容，已原样交给自带的 Alertmanager 继续使用，Picus 暂不接管。"
-    say "请到控制台「告警与事件 → 通知策略 → 导入」上传 $CONFIG_KEPT/alertmanager.yml，确认后由 Picus 接管。"
-  fi
 }
 
 # Release files that live in the install directory, so later commands run from there. application.yaml is
@@ -936,15 +916,6 @@ cmd_upgrade() {
 它会用 $BACKUP_PATH 恢复数据库，并换回旧版本的文件。"
   copy_release replace
   mv "$DIR/.compose.env.next" "$ENVF"
-  case ":$(env_get COMPOSE_FILE):" in
-    *:compose.external-observability.yaml:*) ;;
-    *)
-      if [ -n "$CONFIG_KEPT" ] && [ -f "$CONFIG_KEPT/alertmanager.yml" ] &&
-        ! cmp -s "$CONFIG_KEPT/alertmanager.yml" "$DIR/config/alertmanager.yml"; then
-        AM_SEED=$CONFIG_KEPT/alertmanager.yml
-      fi
-      ;;
-  esac
   up
   wait_healthy || exit 1
   FAIL_HINT=""
@@ -991,9 +962,6 @@ cmd_rollback() {
     put_catalog "$prev/catalog.d"
   elif [ -f "$prev/NO_CATALOG" ]; then
     put_catalog ""
-  elif [ -d "$bk/catalog.d" ]; then
-    # An upgrade by an older script saved catalog.d only in its backup.
-    put_catalog "$bk/catalog.d"
   else
     warn "升级快照里没有记录升级前的 catalog.d，保留现有的 $DIR/catalog.d。"
   fi
@@ -1223,7 +1191,7 @@ esac
 
 OPT_DIR="" PORT="" GRAFANA_PORT="" OTLP_GRPC_PORT="" OTLP_HTTP_PORT="" DATA_ROOT="" NO_OBS="" REGISTRY=""
 BUNDLE="" VERSION="" SKIP_CHECKS="" YES="" TO="" NO_SAFETY="" FOLLOW="" PURGE="" CONFIRM_PURGE=""
-OUTPUT="" POS="" HAVE_CONFIG="" KEEP="" CONFIG_KEPT="" WAIT_TIMEOUT=300 FULL="" CATALOG_SRC="" CATALOG_KEPT="" AM_SEED="" AM_SEEDED=""
+OUTPUT="" POS="" HAVE_CONFIG="" KEEP="" CONFIG_KEPT="" WAIT_TIMEOUT=300 FULL="" CATALOG_SRC="" CATALOG_KEPT=""
 RESTORED_COUNTS="" EXPECTED_SKILLS=0 VERIFY_FAILED=""
 unset PROJECT
 while [ $# -gt 0 ]; do

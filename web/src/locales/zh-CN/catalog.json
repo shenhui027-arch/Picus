@@ -62,12 +62,10 @@
     "delete": "删除",
     "restore": "恢复",
     "rollback": "回滚",
-    "file_change": "文件变更",
-    "import": "升级导入"
+    "file_change": "文件变更"
   },
   "actor": {
     "file": "服务器文件",
-    "upgrade": "升级导入",
     "system": "系统"
   },
   "change": {

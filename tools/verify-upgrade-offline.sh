@@ -10,8 +10,8 @@ trap 'exit 143' TERM
 
 fail() { printf '失败：%s\n' "$*" >&2; exit 1; }
 
-old_version=0.1.7
-VERIFY_VERSION=0.1.8
+old_version=0.1.0
+VERIFY_VERSION=0.1.1
 VERIFY_REGISTRY=offline.invalid/
 case $(uname -m) in
   x86_64 | amd64) VERIFY_ARCH=amd64 ;;
@@ -73,18 +73,6 @@ case $1 in
           [ -d "$VERIFY_DATA_ROOT/$dir" ] || fail "$1 $2 前缺少数据目录 $VERIFY_DATA_ROOT/$dir"
         done
         printf '%s\n' "$1 $2" >> "$VERIFY_EVENTS" ;;
-      'run --rm')
-        [ "$#" -eq 10 ] && [ "$3 $4 $5 $7 $8 $9" = '--no-deps -T -v alertmanager-config sh -ec' ] ||
-          fail "Alertmanager 初始化参数错误：$*"
-        case $6 in
-          "$VERIFY_INSTALL"/config.bak-*/alertmanager.yml:/seed/alertmanager.yml:ro,z) ;;
-          *) fail "Alertmanager 初始化没有挂载配置备份：$6" ;;
-        esac
-        seed=${6%:/seed/alertmanager.yml:ro,z}
-        [ -f "$seed" ] || fail "找不到配置备份 $seed"
-        printf 'seed %s\n' "$seed" >> "$VERIFY_EVENTS"
-        cp "$seed" "$VERIFY_DATA_ROOT/alertmanager-config/alertmanager.yml"
-        printf '%s\n' seeded ;;
       *) fail "未模拟的 compose 调用：$*" ;;
     esac ;;
   run)
@@ -141,28 +129,26 @@ POSTGRES_PASSWORD=fake-password
 EOF
 }
 
-verify_upgrade() {
-  scenario=$1
-  VERIFY_INSTALL=$work/install-$scenario
-  VERIFY_DATA_ROOT=$work/data-$scenario
-  VERIFY_LOG=$work/docker-$scenario.log
-  VERIFY_EVENTS=$work/events-$scenario
-  VERIFY_NEXT_ENV=$work/rendered-$scenario.env
-  VERIFY_TAGGED=$work/tagged-$scenario
-  export VERIFY_INSTALL VERIFY_DATA_ROOT VERIFY_LOG VERIFY_EVENTS VERIFY_NEXT_ENV VERIFY_TAGGED
-  : > "$VERIFY_LOG"
-  : > "$VERIFY_EVENTS"
-  mkdir -m 700 "$VERIFY_INSTALL" "$VERIFY_DATA_ROOT"
-  for dir in picus postgres prometheus prometheus-rules alertmanager loki tempo grafana; do
-    mkdir "$VERIFY_DATA_ROOT/$dir"
-  done
-  [ ! -e "$VERIFY_DATA_ROOT/alertmanager-config" ] || fail "旧安装已有 Alertmanager 配置目录"
-  cp "$pkg/install.sh" "$pkg"/compose*.yaml "$VERIFY_INSTALL/"
-  cp -R "$pkg/config" "$pkg/catalog.d" "$VERIFY_INSTALL/"
-  printf '%s\n' "$old_version" > "$VERIFY_INSTALL/VERSION"
-  write_env "$old_version" > "$VERIFY_INSTALL/.compose.env"
-  write_env "$VERIFY_VERSION" > "$VERIFY_NEXT_ENV"
-  cat > "$VERIFY_INSTALL/application.yaml" <<EOF
+install=$work/install
+VERIFY_DATA_ROOT=$work/data
+VERIFY_LOG=$work/docker.log
+VERIFY_EVENTS=$work/events
+VERIFY_NEXT_ENV=$work/rendered.env
+VERIFY_TAGGED=$work/tagged
+export VERIFY_DATA_ROOT VERIFY_LOG VERIFY_EVENTS VERIFY_NEXT_ENV VERIFY_TAGGED
+: > "$VERIFY_LOG"
+: > "$VERIFY_EVENTS"
+mkdir -m 700 "$install" "$VERIFY_DATA_ROOT"
+# Leave a required data directory missing so the upgrade must create it before Compose starts.
+for dir in picus postgres prometheus prometheus-rules alertmanager loki tempo grafana; do
+  mkdir "$VERIFY_DATA_ROOT/$dir"
+done
+cp "$pkg/install.sh" "$pkg"/compose*.yaml "$install/"
+cp -R "$pkg/config" "$pkg/catalog.d" "$install/"
+printf '%s\n' "$old_version" > "$install/VERSION"
+write_env "$old_version" > "$install/.compose.env"
+write_env "$VERIFY_VERSION" > "$VERIFY_NEXT_ENV"
+cat > "$install/application.yaml" <<EOF
 database:
   password: fake-password
 deploy:
@@ -174,38 +160,13 @@ deploy:
   observability:
     bundled: true
 EOF
-  # 两种情况都应备份 config/，以单独验证 Alertmanager 文件是否变化。
-  printf '\n# 现场的抓取配置\n' >> "$VERIFY_INSTALL/config/prometheus.yml"
-  if [ "$scenario" = custom ]; then
-    cat >> "$VERIFY_INSTALL/config/alertmanager.yml" <<'EOF'
-  - name: site-webhook
-    webhook_configs:
-      - url: http://site-webhook.invalid/alerts
-EOF
-  fi
-  cp "$VERIFY_INSTALL/config/alertmanager.yml" "$work/$scenario-alertmanager.yml"
-  output=$work/upgrade-$scenario.out
-  if ! sh "$pkg/install.sh" upgrade --dir "$VERIFY_INSTALL" --yes --wait-timeout 1 > "$output" 2>&1; then
-    cat "$output" >&2
-    fail "$scenario 升级失败，Docker 调用记录如下：$(cat "$VERIFY_LOG")"
-  fi
+output=$work/upgrade.out
+if ! sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+  cat "$output" >&2
+  fail "升级失败，Docker 调用记录如下：$(cat "$VERIFY_LOG")"
+fi
 
-  set -- "$VERIFY_INSTALL"/config.bak-*/alertmanager.yml
-  [ "$#" -eq 1 ] && [ -f "$1" ] || fail "$scenario 没有唯一的 Alertmanager 配置备份"
-  cmp -s "$1" "$work/$scenario-alertmanager.yml" || fail "$scenario 的配置备份与原文件不一致"
-  if [ "$scenario" = custom ]; then
-    expected=$(printf 'up --no-start\nlabels\nseed %s\nup -d\n' "$1")
-    grep -Fq '通知策略 → 导入' "$output" && grep -Fq "上传 $1" "$output" ||
-      fail "自定义配置升级后缺少导入指引"
-    cmp -s "$1" "$VERIFY_DATA_ROOT/alertmanager-config/alertmanager.yml" || fail "没有使用自定义配置"
-  else
-    expected=$(printf 'up --no-start\nlabels\nup -d\n')
-    if grep -Fq '通知策略 → 导入' "$output"; then fail "原装配置不应提示导入"; fi
-  fi
-  events=$(cat "$VERIFY_EVENTS")
-  [ "$events" = "$expected" ] || fail "$scenario 的启动、标签或配置初始化顺序错误：$events"
-  printf '通过：%s\n' "$scenario"
-}
-
-verify_upgrade custom
-verify_upgrade stock
+expected=$(printf 'up --no-start\nlabels\nup -d\n')
+events=$(cat "$VERIFY_EVENTS")
+[ "$events" = "$expected" ] || fail "创建容器、设置标签或启动容器的顺序错误：$events"
+printf '%s\n' '通过：--data-dir 升级'

@@ -23,10 +23,6 @@ func TestDraftRefutation(t *testing.T) {
 	noData.Observation = agent.ObservationNoData
 	apiTargets := serviceTargetsForTest("api")
 	noData.Targets = apiTargets
-	legacyNoData := tool("E3", "query_promql", queryAPI, noData.Result)
-	legacyNoData.Span = covered
-	legacyNoData.Summary = "没有数据"
-	legacyNoData.Targets = apiTargets
 	ambiguous := tool("E4", "service_anomalies", `{"service":"api","start":"2026-11-13T10:05:00+08:00","end":"2026-11-13T10:20:00+08:00"}`, "api 在多个作用域中出现")
 	ambiguous.Span = covered
 	ambiguous.Observation = agent.ObservationAmbiguousScope
@@ -54,7 +50,7 @@ func TestDraftRefutation(t *testing.T) {
 	negative.Span = covered
 	negative.Concluded = true
 	negative.Targets = apiTargets
-	steps := []agent.Step{ranked, noData, legacyNoData, ambiguous, wrongObject, missingOrigin, outside, partial, observed, reused, page, negative}
+	steps := []agent.Step{ranked, noData, ambiguous, wrongObject, missingOrigin, outside, partial, observed, reused, page, negative}
 	empty := tool("E13", "get_rca_candidates", "", `{"verdict":"no_anomaly","window":{"start":"2026-11-12T10:00:00+08:00","end":"2026-11-12T10:30:00+08:00"},"candidates":[]}`)
 
 	assertDraft := func(t *testing.T, raw json.RawMessage, steps []agent.Step, want string) {
@@ -78,7 +74,6 @@ func TestDraftRefutation(t *testing.T) {
 	}{
 		{"candidate list", ranked.Ref, false},
 		{"no data", noData.Ref, false},
-		{"legacy no data", legacyNoData.Ref, false},
 		{"ambiguous scope", ambiguous.Ref, false},
 		{"wrong object", wrongObject.Ref, false},
 		{"missing origin", missingOrigin.Ref, false},

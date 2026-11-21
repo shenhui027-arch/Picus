@@ -324,20 +324,6 @@ func citable(steps []agent.Step) (map[string]agent.Step, []string) {
 	return byRef, refs
 }
 
-var reusedSummary = regexp.MustCompile(`^沿用 (E[0-9]+)$`)
-
-// reusedFrom reads a reused step's recorded ref. It also recognizes the engine's exact summary
-// for records written before the origin column existed.
-func reusedFrom(step agent.Step) string {
-	if step.Origin != "" {
-		return step.Origin
-	}
-	if match := reusedSummary.FindStringSubmatch(step.Summary); match != nil {
-		return match[1]
-	}
-	return ""
-}
-
 // origin follows result pages and reused steps back to the call that produced their evidence.
 // It returns the first step and false when arguments cannot be read, a reference loops, or a call
 // is absent from byRef.
@@ -345,7 +331,7 @@ func origin(step agent.Step, byRef map[string]agent.Step) (agent.Step, bool) {
 	first := step
 	seen := map[string]bool{step.Ref: true}
 	for {
-		ref := reusedFrom(step)
+		ref := step.Origin
 		if ref == "" {
 			if step.Name != "read_result" {
 				return step, true
@@ -374,26 +360,12 @@ var notObservations = []string{"get_rca_candidates", "load_skill", "load_tools",
 	"repo_versions", "trace_versions", "version_commits", "commit_detail",
 	"get_action_status", "concurrent_alerts", "similar_incidents"}
 
-// observationOf falls back to the tool's summary for steps stored or recorded before #256,
-// which did not have an observation field.
-func observationOf(step agent.Step) string {
-	switch {
-	case step.Observation != "":
-		return step.Observation
-	case agenttools.NoData(step.Summary):
-		return agent.ObservationNoData
-	case agenttools.PartialScan(step.Summary):
-		return agent.ObservationPartialScan
-	}
-	return ""
-}
-
 // observes reports whether source, the call a finding traces back to, observed the system this
 // time. An empty query or an inconclusive partial scan leaves the target state unobserved.
 // A result that bounds coverage, such as an ambiguous scope, is no observation of the target.
 func observes(source agent.Step) bool {
 	return !reference(source.Name) && !slices.Contains(notObservations, source.Name) &&
-		observationOf(source) == ""
+		source.Observation == ""
 }
 
 var (
@@ -782,7 +754,7 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 		if !observed && traced && observes(source) {
 			observed = true
 		}
-		if traced && observationOf(source) == agent.ObservationAmbiguousScope {
+		if traced && source.Observation == agent.ObservationAmbiguousScope {
 			scopeLimited = true
 		}
 		if id, ok := foreignID(e.Finding, step, steps, byRef); !ok {
@@ -857,7 +829,7 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 // with read_result after it (steps, in the order they were taken). For a reused step, the model
 // saw the earlier result and may have fetched pages under either ref.
 func foreignID(finding string, step agent.Step, steps []agent.Step, byRef map[string]agent.Step) (id string, ok bool) {
-	from := reusedFrom(step)
+	from := step.Origin
 	ids := mentionedIDs(step.Result)
 	if source, ok := byRef[from]; ok {
 		ids = mentionedIDs(source.Result)
@@ -1129,7 +1101,7 @@ func evidenceOf(byRef map[string]agent.Step, ref, finding string) Evidence {
 	if !traced {
 		return item
 	}
-	if reusedFrom(step) != "" {
+	if step.Origin != "" {
 		item.StepID, item.Tool = source.ID, source.Name
 	}
 	switch source.Name {

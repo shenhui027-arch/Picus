@@ -172,7 +172,7 @@ export interface Impact {
   items: ImpactItem[] | null;
   /** Only the relations of the items kept. */
   edge_ids: string[] | null;
-  /** How many items the server keeps at most; older servers leave it out. */
+  /** How many items the server keeps at most. */
   limit?: number;
   /** What was left out past the limit, by kind; absent when nothing was. */
   omitted?: Partial<Record<NodeKind, number>> | null;

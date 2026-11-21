@@ -62,12 +62,10 @@
     "delete": "Deleted",
     "restore": "Restored",
     "rollback": "Rolled back",
-    "file_change": "File changed",
-    "import": "Imported"
+    "file_change": "File changed"
   },
   "actor": {
     "file": "Server file",
-    "upgrade": "Upgrade import",
     "system": "System"
   },
   "change": {

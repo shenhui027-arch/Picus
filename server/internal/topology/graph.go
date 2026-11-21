@@ -548,8 +548,7 @@ func snmpStatus(attrs map[string]any) (string, *reason) {
 			return statusOK, nil
 		}
 		code, _ := poll["reason_code"].(string)
-		// Older polls stored the probe outcome as text. Other old details are untrusted.
-		if code == "snmp_no_probe_answer" || (code == "" && poll["error"] == "no answer to the probe") {
+		if code == "snmp_no_probe_answer" {
 			continue
 		}
 		walkFailed = true

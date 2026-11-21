@@ -21,8 +21,8 @@ export type Layer = 'builtin' | 'file' | 'ui';
 /** When a saved change takes effect. */
 export type ApplyMode = 'hot' | 'next_dispatch' | 'next_walk' | 'restart';
 
-export type VersionOp = 'create' | 'update' | 'delete' | 'restore' | 'rollback' | 'file_change' | 'import';
-export type VersionSource = 'ui' | 'file' | 'upgrade';
+export type VersionOp = 'create' | 'update' | 'delete' | 'restore' | 'rollback' | 'file_change';
+export type VersionSource = 'ui' | 'file';
 
 /** A problem the server found in a candidate: `path` is `$.params.x` style, relative to the entry. */
 export interface CatalogIssue {

@@ -323,8 +323,8 @@ CREATE TABLE catalog_versions (
     rollback_of bigint,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT catalog_versions_layer_check CHECK ((layer = ANY (ARRAY['ui'::text, 'file'::text]))),
-    CONSTRAINT catalog_versions_op_check CHECK ((op = ANY (ARRAY['create'::text, 'update'::text, 'delete'::text, 'restore'::text, 'rollback'::text, 'file_change'::text, 'import'::text]))),
-    CONSTRAINT catalog_versions_source_check CHECK ((source = ANY (ARRAY['ui'::text, 'file'::text, 'upgrade'::text])))
+    CONSTRAINT catalog_versions_op_check CHECK ((op = ANY (ARRAY['create'::text, 'update'::text, 'delete'::text, 'restore'::text, 'rollback'::text, 'file_change'::text]))),
+    CONSTRAINT catalog_versions_source_check CHECK ((source = ANY (ARRAY['ui'::text, 'file'::text])))
 );
 
 CREATE SEQUENCE catalog_versions_id_seq

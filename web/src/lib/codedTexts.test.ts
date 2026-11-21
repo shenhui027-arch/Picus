@@ -71,7 +71,7 @@ describe('coded texts in English', () => {
     expect(t('systemGaps.draft_rejected', { detail })).not.toMatch(han);
   });
 
-  it('keep the saved detail of a draft rejected before problems had codes', () => {
+  it('keep the server detail of a rejection it could not tell apart', () => {
     const t = i18n.getFixedT('en', 'investigate');
     expect(draftRejectedDetail({ detail: '校验时出现内部错误' }, t)).toBe('校验时出现内部错误');
   });

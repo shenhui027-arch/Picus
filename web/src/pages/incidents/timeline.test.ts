@@ -32,7 +32,6 @@ describe('timelineLine', () => {
 
   it('shows a line without a known code as its text', () => {
     const t = i18n.getFixedT('en', 'incidents');
-    expect(timelineLine(entry({ text: '告警再次触发，事件重开' }), t)).toBe('告警再次触发，事件重开');
     expect(timelineLine(entry({ code: 'from_a_newer_server', text: 'as written' }), t)).toBe('as written');
   });
 });
