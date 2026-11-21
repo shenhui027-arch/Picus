@@ -215,17 +215,12 @@ func run(log *slog.Logger, path string) error {
 		managed.KindAlertmanager:    managed.SourceFuncs{ReadyFunc: amConfigModule.ManagedReady, ContentFunc: amConfigModule.ManagedContent},
 		managed.KindPrometheusRules: managed.SourceFuncs{ReadyFunc: alertRulesModule.ManagedReady, ContentFunc: alertRulesModule.ManagedContent},
 	}, log)
-	alertRulesModule.OnFileChange(func() { managedModule.Changed(managed.KindPrometheusRules) })
-	alertpolicy.UsePublisher(func(ctx context.Context) error {
-		err := amConfigModule.Publish(ctx)
-		managedModule.Changed(managed.KindAlertmanager)
-		return err
-	})
+	// Subscribe after startup loads so they do not propose managed deliveries.
+	amConfigModule.OnChange(func(actor string) { managedModule.Changed(managed.KindAlertmanager, actor) })
 	for _, dir := range alertPolicyDirs {
-		if d, ok := catalog.Lookup(dir); ok {
-			loadCatalog(d)
-		}
+		catalog.OnActivate(dir, func(a catalog.Activation) { amConfigModule.Changed(a.Actor) })
 	}
+	catalog.OnActivate(alertrules.Dir, func(a catalog.Activation) { managedModule.Changed(managed.KindPrometheusRules, a.Actor) })
 	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
 	// The terminal is deliberately not in readAPI, the toolbox, MCP or workflows: only a person at the console opens one.
 	terminalModule := terminal.New(pool, queue, actionsModule, devicesModule, authService, terminal.Options{

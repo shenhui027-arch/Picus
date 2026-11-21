@@ -49,15 +49,13 @@ func New(pool *pgxpool.Pool, queue *jobs.Queue, box *secrets.Box, devs Devices, 
 	return m
 }
 
-var kinds = map[string]struct {
-	capability string
-	categories []string
-}{
-	KindAlertmanager:    {edgeproto.CapManagedAlertmanager, []string{"time-intervals", "inhibit-rules", "notification-policies"}},
-	KindPrometheusRules: {edgeproto.CapManagedPrometheusRules, []string{"alert-rules"}},
+var kinds = map[string]string{
+	KindAlertmanager:    edgeproto.CapManagedAlertmanager,
+	KindPrometheusRules: edgeproto.CapManagedPrometheusRules,
 }
 
 const kindUnavailable = "这个版本还不能经 Edge 下发这类文件"
+const autoApproveForbidden = "不允许自审时不能开启自动批准：自动批准等于提出人自己批准自己的下发"
 
 func (m *Module) deviceCap(d devices.Device, kind string) (capability DeviceCap, path string, supported bool) {
 	for _, p := range d.Facts.Managed {
@@ -67,7 +65,7 @@ func (m *Module) deviceCap(d devices.Device, kind string) (capability DeviceCap,
 		}
 	}
 	for _, c := range d.Facts.Capabilities {
-		if c.Name != kinds[kind].capability {
+		if c.Name != kinds[kind] {
 			continue
 		}
 		capability = DeviceCap{State: c.State, Reason: c.Reason, Detail: c.Detail}
@@ -81,8 +79,11 @@ func (m *Module) deviceCap(d devices.Device, kind string) (capability DeviceCap,
 	return DeviceCap{State: "missing"}, path, false
 }
 
-// Changed proposes a delivery to each enabled target without holding up the catalog publisher.
-func (m *Module) Changed(kind string) {
+// Changed proposes a delivery to each enabled target without holding up the catalog commit.
+func (m *Module) Changed(kind, actor string) {
+	if actor == "" {
+		actor = "system"
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -106,16 +107,6 @@ func (m *Module) Changed(kind string) {
 		}
 		if code, _ := source.Ready(ctx); code != "" {
 			m.log.Warn("managed source is not ready", "kind", kind, "code", code)
-			return
-		}
-		var actor string
-		err = m.pool.QueryRow(ctx, `SELECT actor FROM catalog_versions
-			WHERE category = ANY($1) AND created_at > now() - interval '10 minutes' AND actor IS NOT NULL
-			ORDER BY id DESC LIMIT 1`, kinds[kind].categories).Scan(&actor)
-		if errors.Is(err, pgx.ErrNoRows) {
-			actor = "system"
-		} else if err != nil {
-			m.log.Warn("read managed change actor", "kind", kind, "error", err)
 			return
 		}
 		for _, id := range ids {
@@ -203,7 +194,7 @@ func (m *Module) propose(ctx context.Context, targetID int64, actor string, manu
 			if err != nil {
 				return err
 			}
-			rows, err := tx.Query(ctx, `UPDATE managed_deliveries SET status = 'superseded', finished_at = now()
+			rows, err := tx.Query(ctx, `UPDATE managed_deliveries SET status = 'superseded', sealed = NULL, finished_at = now()
 				WHERE target_id = $1 AND status = 'pending' RETURNING id`, targetID)
 			if err != nil {
 				return err
@@ -231,7 +222,7 @@ func (m *Module) propose(ctx context.Context, targetID int64, actor string, manu
 			if err := auth.AuditDetailIn(ctx, tx, actor, "managed.delivery.propose", auditTarget, detail); err != nil {
 				return err
 			}
-			if autoApprove {
+			if autoApprove && m.selfApproval() {
 				if _, err := tx.Exec(ctx, `UPDATE managed_deliveries
 					SET status = 'approved', decided_by = 'system', auto_approved = true, decided_at = now() WHERE id = $1`, id); err != nil {
 					return err
@@ -294,7 +285,8 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 			detail["note"] = note
 		}
 		if err := tx.QueryRow(ctx, `UPDATE managed_deliveries SET status = $2, decided_by = $3,
-			decided_at = now(), decision_note = $4, self_approval = $5 WHERE id = $1 RETURNING decided_at`,
+			decided_at = now(), decision_note = $4, self_approval = $5,
+			sealed = CASE WHEN $2 = 'rejected' THEN NULL ELSE sealed END WHERE id = $1 RETURNING decided_at`,
 			id, status, user.Username, note, selfApproval).Scan(&delivery.DecidedAt); err != nil {
 			return err
 		}
@@ -318,6 +310,9 @@ func (m *Module) createTarget(ctx context.Context, kind string, deviceID int64, 
 	if _, ok := kinds[kind]; !ok {
 		return Target{}, refusal(http.StatusBadRequest, "managed.invalid_kind", "不支持这类下发文件")
 	}
+	if autoApprove && !m.selfApproval() {
+		return Target{}, refusal(http.StatusForbidden, "managed.auto_approve_forbidden", autoApproveForbidden)
+	}
 	source := m.sources[kind]
 	if source == nil {
 		return Target{}, refusal(http.StatusConflict, "managed.kind_unavailable", kindUnavailable)
@@ -338,7 +333,7 @@ func (m *Module) createTarget(ctx context.Context, kind string, deviceID int64, 
 	if !supported {
 		message := "这台机器的 Edge 不支持受管路径写入（需要 1.0.5 或更新），请升级或改用下载"
 		if capability.State != "missing" && slices.ContainsFunc(device.Facts.Capabilities, func(c edgeproto.Capability) bool {
-			return c.Name == kinds[kind].capability && !c.Granted
+			return c.Name == kinds[kind] && !c.Granted
 		}) {
 			message = "这台机器安装 Edge 时没有声明这个受管路径"
 		}
@@ -389,6 +384,9 @@ func (m *Module) updateTarget(ctx context.Context, id int64, autoApprove, enable
 		}
 		detail := map[string]any{"kind": target.Kind, "device_id": target.DeviceID}
 		if autoApprove != nil && target.AutoApprove != *autoApprove {
+			if *autoApprove && !m.selfApproval() {
+				return refusal(http.StatusForbidden, "managed.auto_approve_forbidden", autoApproveForbidden)
+			}
 			target.AutoApprove = *autoApprove
 			detail["auto_approve"] = target.AutoApprove
 		}

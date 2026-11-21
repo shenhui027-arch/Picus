@@ -1,8 +1,12 @@
 package edge
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"crypto/md5"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -10,13 +14,15 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf8"
+
+	"gopkg.in/yaml.v3"
 
 	"picus/internal/edgeproto"
 )
@@ -31,7 +37,7 @@ type ManagedConfig struct {
 
 // ResolveManaged validates the declared paths and loopback reload URLs without touching the filesystem.
 func ResolveManaged(rulesDir, rulesReload, amFile, amReload string) (ManagedConfig, error) {
-	resolve := func(file, reload, pathFlag, reloadFlag, defaultReload string) (string, error) {
+	resolve := func(file, reload, pathFlag, reloadFlag, defaultReload string, isDir bool) (string, error) {
 		if file == "" {
 			if reload != "" {
 				return "", fmt.Errorf("%s 需要同时指定 %s", reloadFlag, pathFlag)
@@ -41,6 +47,13 @@ func ResolveManaged(rulesDir, rulesReload, amFile, amReload string) (ManagedConf
 		if !path.IsAbs(file) || path.Clean(file) != file || strings.ContainsRune(file, 0) {
 			return "", fmt.Errorf("%s 必须是规范的绝对路径，且不能含 NUL", pathFlag)
 		}
+		dir := file
+		if !isDir {
+			dir = path.Dir(file)
+		}
+		if systemDir(dir) {
+			return "", fmt.Errorf("%s 不能用系统目录 %s，请用专用子目录，例如 /etc/prometheus/rules.d/picus", pathFlag, dir)
+		}
 		if reload == "" {
 			return defaultReload, nil
 		}
@@ -48,23 +61,45 @@ func ResolveManaged(rulesDir, rulesReload, amFile, amReload string) (ManagedConf
 		if err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil &&
 			u.RawQuery == "" && !u.ForceQuery && !strings.Contains(reload, "#") {
 			host := u.Hostname()
-			ip, _ := netip.ParseAddr(host)
-			if strings.EqualFold(host, "localhost") || host == "::1" || (ip.Is4() && ip.IsLoopback()) {
+			if host == "127.0.0.1" || host == "::1" {
 				return reload, nil
 			}
 		}
-		return "", fmt.Errorf("%s 必须是本机回环地址的 HTTP(S) URL，且不能含用户信息、查询参数或片段", reloadFlag)
+		return "", fmt.Errorf("%s 必须是主机为 127.0.0.1 或 [::1] 的 HTTP(S) URL，且不能含用户信息、查询参数或片段", reloadFlag)
 	}
 
-	rulesReload, err := resolve(rulesDir, rulesReload, "--managed-prometheus-rules-dir", "--managed-prometheus-reload", "http://127.0.0.1:9090/-/reload")
+	rulesReload, err := resolve(rulesDir, rulesReload, "--managed-prometheus-rules-dir", "--managed-prometheus-reload", "http://127.0.0.1:9090/-/reload", true)
 	if err != nil {
 		return ManagedConfig{}, err
 	}
-	amReload, err = resolve(amFile, amReload, "--managed-alertmanager-file", "--managed-alertmanager-reload", "http://127.0.0.1:9093/-/reload")
+	amReload, err = resolve(amFile, amReload, "--managed-alertmanager-file", "--managed-alertmanager-reload", "http://127.0.0.1:9093/-/reload", false)
 	if err != nil {
 		return ManagedConfig{}, err
 	}
 	return ManagedConfig{RulesDir: rulesDir, RulesReload: rulesReload, AMFile: amFile, AMReload: amReload}, nil
+}
+
+// systemDir matches install.sh's managed_system_dir for clean, absolute directories.
+func systemDir(dir string) bool {
+	slashes := strings.Count(dir, "/")
+	if slashes == 1 || (slashes == 2 && strings.HasPrefix(dir, "/home/")) {
+		return true
+	}
+	for _, prefix := range []string{
+		"/usr", "/boot", "/dev", "/proc", "/sys", "/run", "/tmp", "/var/tmp", "/root", "/etc/picus-edge", "/var/lib/picus-edge",
+	} {
+		if dir == prefix || strings.HasPrefix(dir, prefix+"/") {
+			return true
+		}
+	}
+	switch dir {
+	case "/etc/systemd", "/etc/systemd/system", "/etc/default", "/etc/sysconfig", "/etc/security",
+		"/etc/pam.d", "/etc/ssh", "/etc/sudoers.d", "/etc/cron.d", "/etc/profile.d", "/etc/init.d",
+		"/etc/polkit-1", "/etc/ssl", "/etc/pki", "/var/lib", "/var/log", "/var/spool", "/var/cache",
+		"/var/opt", "/var/local", "/var/mail", "/var/run", "/var/www":
+		return true
+	}
+	return false
 }
 
 // paths lists the declared targets in the order shown in HostFacts.Managed.
@@ -89,9 +124,12 @@ type managedWriter struct {
 
 // replaced is what replaceManaged put aside, for restoreManaged.
 type replaced struct {
+	dfd            int // -1 when closed or not opened
+	base           string
 	existed        bool
 	unchanged      bool
 	previousSHA256 string
+	warnings       []string
 }
 
 var (
@@ -147,9 +185,20 @@ func (w *managedWriter) Write(ctx context.Context, raw json.RawMessage) (any, er
 	if err := ctx.Err(); err != nil {
 		return fail(edgeproto.ManagedWriteFailed, err.Error())
 	}
-	r, err := replaceManaged(file, params.Content)
+	newMode := uint32(0o644)
+	var check func([]byte, bool) error
+	if target == edgeproto.ManagedAlertmanager {
+		newMode = 0o640
+		check = func(old []byte, oldOK bool) error {
+			return checkAlertmanagerFiles(path.Dir(file), params.Content, old, oldOK)
+		}
+	}
+	r, err := replaceManaged(file, params.Content, newMode, check)
 	if err != nil {
+		var refusal reasonError
 		switch {
+		case errors.As(err, &refusal):
+			return fail(refusal.code, refusal.msg)
 		case errors.Is(err, errUnsafePath):
 			return fail(edgeproto.ManagedUnsafePath, err.Error())
 		case errors.Is(err, errUnsupported):
@@ -158,8 +207,21 @@ func (w *managedWriter) Write(ctx context.Context, raw json.RawMessage) (any, er
 			return fail(edgeproto.ManagedWriteFailed, err.Error())
 		}
 	}
-	if err := w.reload(ctx, reloadURL); err != nil {
-		if restoreErr := restoreManaged(file, r); restoreErr != nil {
+	defer r.close()
+
+	reloadCode := edgeproto.ManagedReloadFailed
+	err = w.reload(ctx, reloadURL)
+	if err == nil && target == edgeproto.ManagedAlertmanager {
+		loaded, checkErr := w.alertmanagerLoaded(ctx, reloadURL, params.Content)
+		if checkErr != nil {
+			r.warnings = append(r.warnings, "未能核对 Alertmanager 是否加载了新文件："+checkErr.Error())
+		} else if !loaded {
+			reloadCode = edgeproto.ManagedNotLoaded
+			err = errors.New("Alertmanager 重载后运行的不是刚写入的文件（单文件 bind 挂载的容器看不到替换后的文件，请改为挂载所在目录）")
+		}
+	}
+	if err != nil {
+		if restoreErr := restoreManaged(r); restoreErr != nil {
 			return fail(edgeproto.ManagedRestoreFailed, fmt.Sprintf("%v；恢复文件失败：%v", err, restoreErr))
 		}
 		// Recovery must finish even if the tunnel dropped. The client still bounds the request.
@@ -167,20 +229,131 @@ func (w *managedWriter) Write(ctx context.Context, raw json.RawMessage) (any, er
 			return fail(edgeproto.ManagedRestoreFailed, fmt.Sprintf("%v；恢复后的重载失败：%v", err, reloadErr))
 		}
 		switch {
+		case reloadCode == edgeproto.ManagedNotLoaded:
+			return fail(reloadCode, err.Error())
 		case r.unchanged:
-			return fail(edgeproto.ManagedReloadFailed, fmt.Sprintf("%v；原文件未改动，已重新重载", err))
+			return fail(reloadCode, fmt.Sprintf("%v；原文件未改动，已重新重载", err))
 		case r.existed:
-			return fail(edgeproto.ManagedReloadFailed, fmt.Sprintf("%v；已恢复上一份并重新重载", err))
+			return fail(reloadCode, fmt.Sprintf("%v；已恢复上一份并重新重载", err))
 		default:
-			return fail(edgeproto.ManagedReloadFailed, fmt.Sprintf("%v；已移除本次写入的文件并重新重载", err))
+			return fail(reloadCode, fmt.Sprintf("%v；已移除本次写入的文件并重新重载", err))
 		}
 	}
 
-	result = edgeproto.ManagedWriteResult{OK: true, SHA256: digest, PreviousSHA256: r.previousSHA256}
+	result = edgeproto.ManagedWriteResult{
+		OK: true, SHA256: digest, PreviousSHA256: r.previousSHA256, Message: strings.Join(r.warnings, "；"),
+	}
 	if r.unchanged {
 		result.Code = edgeproto.ManagedAlreadyCurrent
 	}
 	return result, nil
+}
+
+func checkAlertmanagerFiles(dir, content string, old []byte, oldOK bool) error {
+	refs, err := alertmanagerFileRefs(dir, strings.NewReader(content))
+	if err != nil {
+		return reasonError{code: edgeproto.ManagedInvalid, msg: "Alertmanager 配置不是有效的 YAML"}
+	}
+	previous := make(map[string]bool)
+	if oldOK {
+		oldRefs, err := alertmanagerFileRefs(dir, bytes.NewReader(old))
+		if err == nil {
+			for _, ref := range oldRefs {
+				previous[ref] = true
+			}
+		}
+	}
+	for _, ref := range refs {
+		if !strings.HasPrefix(ref, dir+"/") && !previous[ref] {
+			return reasonError{code: edgeproto.ManagedOutsideFile, msg: fmt.Sprintf("配置引用了 Alertmanager 目录以外的文件 %s，原配置没有引用过，Edge 拒绝写入", ref)}
+		}
+	}
+	return nil
+}
+
+func alertmanagerFileRefs(dir string, input io.Reader) ([]string, error) {
+	var refs []string
+	var walk func(*yaml.Node)
+	walk = func(node *yaml.Node) {
+		if node.Kind == yaml.MappingNode {
+			for i := 0; i < len(node.Content); i += 2 {
+				if !strings.HasSuffix(yamlScalarString(node.Content[i]), "_file") {
+					continue
+				}
+				if ref := yamlScalarString(node.Content[i+1]); ref != "" {
+					if !path.IsAbs(ref) {
+						ref = path.Join(dir, ref)
+					}
+					refs = append(refs, path.Clean(ref))
+				}
+			}
+		}
+		// Anchor definitions are already in Content. Following aliases here could revisit them or cycle.
+		for _, child := range node.Content {
+			walk(child)
+		}
+	}
+	decoder := yaml.NewDecoder(input)
+	for {
+		var node yaml.Node
+		err := decoder.Decode(&node)
+		if err == io.EOF {
+			return refs, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		walk(&node)
+	}
+}
+
+func yamlScalarString(node *yaml.Node) string {
+	if node.Kind == yaml.AliasNode {
+		node = node.Alias
+	}
+	var value string
+	if node.Kind == yaml.ScalarNode {
+		_ = node.Decode(&value)
+	}
+	return value
+}
+
+func (w *managedWriter) alertmanagerLoaded(ctx context.Context, reloadURL, content string) (bool, error) {
+	base, ok := strings.CutSuffix(reloadURL, "/-/reload")
+	if !ok {
+		return false, errors.New("重载地址不以 /-/reload 结尾")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/metrics", nil)
+	if err != nil {
+		return false, errors.New("无法创建 /metrics 请求")
+	}
+	resp, err := w.client.Do(req)
+	if err != nil {
+		return false, fmt.Errorf("读取 /metrics 失败：%w", withoutURL(err))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return false, fmt.Errorf("/metrics 返回 HTTP %d", resp.StatusCode)
+	}
+	scanner := bufio.NewScanner(io.LimitReader(resp.Body, 4<<20))
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 2 || fields[0] != "alertmanager_config_hash" {
+			continue
+		}
+		got, err := strconv.ParseFloat(fields[1], 64)
+		if err != nil {
+			return false, errors.New("alertmanager_config_hash 不是有效数字")
+		}
+		// Alertmanager exports the first 48 bits of the raw file's MD5 as a little-endian number.
+		sum := md5.Sum([]byte(content))
+		want := float64(binary.LittleEndian.Uint64(sum[:8]) & ((1 << 48) - 1))
+		return got == want, nil
+	}
+	if err := scanner.Err(); err != nil {
+		return false, fmt.Errorf("读取 /metrics 失败：%w", err)
+	}
+	return false, errors.New("/metrics 缺少 alertmanager_config_hash")
 }
 
 func (w *managedWriter) reload(ctx context.Context, reloadURL string) error {

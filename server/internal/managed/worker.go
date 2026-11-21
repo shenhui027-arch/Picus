@@ -48,7 +48,7 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 
 	auditTarget := fmt.Sprintf("managed_delivery:%d", id)
 	var content []byte
-	var claimed bool
+	var claimed, missingContent bool
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT d.status, d.sha256, t.kind, t.device_id
 			FROM managed_deliveries d JOIN managed_targets t ON t.id = d.target_id
@@ -68,7 +68,7 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 			return err
 		}
 		if newer {
-			if _, err := tx.Exec(ctx, `UPDATE managed_deliveries SET status = 'superseded', finished_at = now() WHERE id = $1`, id); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE managed_deliveries SET status = 'superseded', sealed = NULL, finished_at = now() WHERE id = $1`, id); err != nil {
 				return err
 			}
 			return auth.AuditDetailIn(ctx, tx, "system", "managed.delivery.supersede", auditTarget,
@@ -78,9 +78,12 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 		if err := tx.QueryRow(ctx, `UPDATE managed_deliveries SET status = 'running' WHERE id = $1 RETURNING sealed`, id).Scan(&sealed); err != nil {
 			return err
 		}
-		content, err = m.box.Open(deliveryPurpose, sealed)
-		if err != nil {
-			return err
+		missingContent = sealed == nil
+		if !missingContent {
+			content, err = m.box.Open(deliveryPurpose, sealed)
+			if err != nil {
+				return err
+			}
 		}
 		claimed = true
 		return nil
@@ -89,11 +92,14 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 		return err
 	}
 
-	callCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	raw, callErr := m.devs.Call(callCtx, delivery.DeviceID, edgeproto.MethodManagedWrite,
-		edgeproto.ManagedWriteParams{Target: delivery.Kind, Content: string(content), SHA256: delivery.SHA256})
-	cancel()
-	result := classify(raw, callErr)
+	result := edgeproto.ManagedWriteResult{Code: "content_missing", Message: "下发内容已缺失"}
+	if !missingContent {
+		callCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		raw, callErr := m.devs.Call(callCtx, delivery.DeviceID, edgeproto.MethodManagedWrite,
+			edgeproto.ManagedWriteParams{Target: delivery.Kind, Content: string(content), SHA256: delivery.SHA256})
+		cancel()
+		result = classify(raw, callErr)
+	}
 	status := StatusFailed
 	if result.OK {
 		status = StatusApplied
@@ -111,7 +117,7 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 	defer cancel()
 	return pgx.BeginFunc(writeCtx, m.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(writeCtx, `UPDATE managed_deliveries
-			SET status = $2, result_code = $3, result_message = $4, previous_sha256 = $5, finished_at = now()
+			SET status = $2, result_code = $3, result_message = $4, previous_sha256 = $5, sealed = NULL, finished_at = now()
 			WHERE id = $1 AND status = 'running'`, id, status, result.Code, message, result.PreviousSHA256)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err

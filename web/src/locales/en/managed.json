@@ -41,6 +41,7 @@
   "autoOff": "Each delivery needs an admin's approval",
   "autoOn": "Auto-approve: written as soon as it is saved",
   "autoApprove": "Auto-approve",
+  "autoLocked": "Auto approval is off while self approval is not allowed",
   "autoConfirmTitle": "Turn on auto-approve?",
   "autoConfirm": "Turn on",
   "autoRisk": {
@@ -99,7 +100,10 @@
     "request_not_sent": "The request was not sent",
     "timeout": "The Edge did not answer in time",
     "edge_refused": "The Edge refused the request",
-    "no_answer": "The Edge's answer could not be read"
+    "no_answer": "The Edge's answer could not be read",
+    "not_loaded": "Alertmanager did not load the new file after the reload; the previous one is back (a single-file bind mount cannot see the replacement, mount the directory instead)",
+    "outside_file": "The configuration references a new file outside the Alertmanager directory; the Edge refused it",
+    "content_missing": "The delivery content was cleared; deliver again"
   },
   "errors": {
     "invalid_kind": "Unsupported delivery type",
@@ -119,6 +123,8 @@
     "note_required": "Give a reason to reject",
     "note_too_long": "The reason can be at most 500 characters",
     "not_pending": "This delivery has already been decided",
-    "self_approval": "You cannot approve a delivery you proposed"
+    "self_approval": "You cannot approve a delivery you proposed",
+    "hidden_secrets": "The imported configuration hides the secrets of passthrough receivers; import the original file with its secrets",
+    "auto_approve_forbidden": "Auto approval cannot be turned on while self approval is not allowed"
   }
 }

@@ -11,8 +11,8 @@ import (
 var updateGolden = flag.Bool("update", false, "rewrite the golden unit files under testdata/units")
 
 // goldenUnitVariants are the option sets the installer combines into a unit: the bare Edge, the
-// terminal with file transfer, containers and limits, and a host whose service /dev cannot hand out
-// a pty.
+// terminal with file transfer, containers and limits, managed paths, and a host whose service /dev
+// cannot hand out a pty.
 var goldenUnitVariants = map[string]map[string]string{
 	"minimal": {
 		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge", "RW_PATHS": "/var/lib/picus-edge",
@@ -23,6 +23,12 @@ var goldenUnitVariants = map[string]map[string]string{
 		"EXEC_ARGS": ` --allow-terminal --terminal-user "ops" --collect-containers`, "RW_PATHS": "/var/lib/picus-edge -/home/ops",
 		"PRIVATE_TMP": "yes", "PRIVATE_DEVICES": "yes", "CAPS": "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL CAP_FOWNER",
 		"CAPS_COMMENT": "# The terminal.\n", "GROUPS_LINE": "SupplementaryGroups=docker systemd-journal\n", "LIMITS": "1",
+	},
+	"managed": {
+		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge",
+		"EXEC_ARGS":   ` --managed-prometheus-rules-dir "/etc/prometheus/rules.d/picus" --managed-alertmanager-file "/etc/alertmanager/alertmanager.yml"`,
+		"RW_PATHS":    `/var/lib/picus-edge "/etc/prometheus/rules.d/picus" "/etc/alertmanager"`,
+		"PRIVATE_TMP": "yes", "PRIVATE_DEVICES": "yes", "CAPS": "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH",
 	},
 	"nopty": {
 		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge",

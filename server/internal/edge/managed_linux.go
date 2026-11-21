@@ -17,9 +17,15 @@ import (
 	"picus/internal/edgeproto"
 )
 
+var (
+	openat2   = unix.Openat2
+	renameat2 = unix.Renameat2
+	fchown    = unix.Fchown
+)
+
 func openDirNoSymlinks(dir string) (int, error) {
 	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC
-	fd, err := unix.Openat2(unix.AT_FDCWD, dir, &unix.OpenHow{
+	fd, err := openat2(unix.AT_FDCWD, dir, &unix.OpenHow{
 		Flags:   flags,
 		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
 	})
@@ -40,14 +46,26 @@ func openDirNoSymlinks(dir string) (int, error) {
 	return fd, err
 }
 
-func replaceManaged(file, content string) (replaced, error) {
-	var r replaced
+func (r *replaced) close() {
+	if r.dfd >= 0 {
+		_ = unix.Close(r.dfd)
+		r.dfd = -1
+	}
+}
+
+func replaceManaged(file, content string, newMode uint32, check func(old []byte, oldOK bool) error) (r replaced, err error) {
 	dir, base := path.Dir(file), path.Base(file)
+	r = replaced{dfd: -1, base: base}
 	dfd, err := openDirNoSymlinks(dir)
 	if err != nil {
 		return r, err
 	}
-	defer unix.Close(dfd)
+	r.dfd = dfd
+	defer func() {
+		if err != nil {
+			r.close()
+		}
+	}()
 
 	var st unix.Stat_t
 	switch err := unix.Fstatat(dfd, base, &st, unix.AT_SYMLINK_NOFOLLOW); {
@@ -60,6 +78,8 @@ func replaceManaged(file, content string) (replaced, error) {
 	default:
 		return r, err
 	}
+	var old []byte
+	var oldOK bool
 	if r.existed {
 		fd, err := unix.Openat(dfd, base, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
 		switch {
@@ -79,24 +99,30 @@ func replaceManaged(file, content string) (replaced, error) {
 				}
 				return r, fmt.Errorf("%w: %s 不是普通文件", errUnsafePath, file)
 			}
-			old, err := io.ReadAll(io.LimitReader(f, edgeproto.ManagedMaxContent+1))
+			old, err = io.ReadAll(io.LimitReader(f, edgeproto.ManagedMaxContent+1))
 			f.Close()
 			if err != nil && !errors.Is(err, unix.EACCES) {
 				return r, err
 			}
-			if err == nil && len(old) <= edgeproto.ManagedMaxContent {
-				if string(old) == content {
-					r.unchanged = true
-					return r, nil
-				}
-				sum := sha256.Sum256(old)
-				r.previousSHA256 = hex.EncodeToString(sum[:])
-			}
+			oldOK = err == nil && len(old) <= edgeproto.ManagedMaxContent
 		}
+	}
+	if check != nil {
+		if err := check(old, oldOK); err != nil {
+			return r, err
+		}
+	}
+	if oldOK {
+		if string(old) == content {
+			r.unchanged = true
+			return r, nil
+		}
+		sum := sha256.Sum256(old)
+		r.previousSHA256 = hex.EncodeToString(sum[:])
 	}
 
 	tmp := tempName(base)
-	fd, err := unix.Openat(dfd, tmp, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
+	fd, err := unix.Openat(dfd, tmp, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return r, err
 	}
@@ -110,13 +136,24 @@ func replaceManaged(file, content string) (replaced, error) {
 			_ = unix.Unlinkat(dfd, tmp, 0)
 		}
 	}()
+	if _, err := f.WriteString(content); err != nil {
+		return r, err
+	}
+	mode := newMode
 	if r.existed {
-		_ = unix.Fchown(fd, -1, int(st.Gid))
-		if err := unix.Fchmod(fd, st.Mode&0o7777); err != nil {
+		mode = st.Mode & 0o777
+	} else if newMode == 0o640 {
+		// A new Alertmanager file shares its directory's group.
+		if err := unix.Fstat(dfd, &st); err != nil {
 			return r, err
 		}
 	}
-	if _, err := f.WriteString(content); err != nil {
+	if r.existed || newMode == 0o640 {
+		if err := fchown(fd, -1, int(st.Gid)); err != nil {
+			r.warnings = append(r.warnings, fmt.Sprintf("无法保留原文件的属组 %d：%v", st.Gid, err))
+		}
+	}
+	if err := unix.Fchmod(fd, mode); err != nil {
 		return r, err
 	}
 	if err := f.Sync(); err != nil {
@@ -135,7 +172,7 @@ func replaceManaged(file, content string) (replaced, error) {
 		}
 		removeTemp = false
 	} else {
-		err = unix.Renameat2(dfd, tmp, dfd, base, unix.RENAME_EXCHANGE)
+		err = renameat2(dfd, tmp, dfd, base, unix.RENAME_EXCHANGE)
 		switch {
 		case err == nil:
 			// tmp now holds the old inode. Keep it if putting it back also fails.
@@ -175,17 +212,12 @@ func replaceManaged(file, content string) (replaced, error) {
 	return r, nil
 }
 
-func restoreManaged(file string, r replaced) error {
+func restoreManaged(r replaced) error {
 	if r.unchanged {
 		return nil
 	}
-	dfd, err := openDirNoSymlinks(path.Dir(file))
-	if err != nil {
-		return err
-	}
-	defer unix.Close(dfd)
-
-	base := path.Base(file)
+	dfd, base := r.dfd, r.base
+	var err error
 	if r.existed {
 		err = unix.Renameat(dfd, base+edgeproto.ManagedPreviousSuffix, dfd, base)
 	} else {

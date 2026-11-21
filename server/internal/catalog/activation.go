@@ -16,12 +16,18 @@ type DomainStatus struct {
 	LastErrorAt time.Time
 }
 
+// Activation is one committed activation, as OnActivate subscribers see it.
+type Activation struct {
+	Dir   string
+	Actor string // who committed it: the editor's user name; "" for a load or a reload from the site files
+}
+
 type domainState struct {
 	lock     sync.Mutex
 	mu       sync.Mutex
 	status   DomainStatus
 	active   func()
-	onActive []func()
+	onActive []func(Activation)
 }
 
 var states sync.Map
@@ -38,9 +44,9 @@ func Lock(dir string) func() {
 	return state.lock.Unlock
 }
 
-// OnActivate subscribes to successful activations. Callbacks run in order under the domain
-// lock, so they must not reacquire it.
-func OnActivate(dir string, fn func()) {
+// OnActivate subscribes to successful activations. Callbacks run synchronously in order under
+// the domain lock. They must not reacquire that lock and must start a goroutine for slow work.
+func OnActivate(dir string, fn func(Activation)) {
 	state := stateFor(dir)
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -65,13 +71,18 @@ func ActiveSnapshot(dir string) func() {
 	return state.active
 }
 
-// Activated records an activation and notifies subscribers. The caller holds Lock and has
-// already activated the value and committed any accompanying changes.
+// Activated records an activation without an editor, such as a load from site files.
 func Activated(dir string, activate func(), warnings Errors) {
-	recordActivation(dir, activate, warnings, nil)
+	ActivatedBy(dir, "", activate, warnings)
 }
 
-func recordActivation(dir string, activate func(), warnings Errors, publishErr error) {
+// ActivatedBy records an activation and notifies subscribers. The caller holds Lock and has
+// already activated the value and committed any accompanying changes.
+func ActivatedBy(dir, actor string, activate func(), warnings Errors) {
+	recordActivation(dir, actor, activate, warnings, nil)
+}
+
+func recordActivation(dir, actor string, activate func(), warnings Errors, publishErr error) {
 	state := stateFor(dir)
 	status := DomainStatus{LoadedAt: time.Now(), Warnings: make([]string, 0, len(warnings))}
 	for _, warning := range warnings {
@@ -86,7 +97,7 @@ func recordActivation(dir string, activate func(), warnings Errors, publishErr e
 	callbacks := slices.Clone(state.onActive)
 	state.mu.Unlock()
 	for _, fn := range callbacks {
-		fn()
+		fn(Activation{Dir: dir, Actor: actor})
 	}
 }
 
@@ -130,6 +141,6 @@ func ReloadLocked(root, dir string) (warnings Errors, err error) {
 		activate()
 	}
 	publishErr := d.PublishActive(context.Background())
-	recordActivation(dir, activate, warnings, publishErr)
+	recordActivation(dir, "", activate, warnings, publishErr)
 	return warnings, publishErr
 }

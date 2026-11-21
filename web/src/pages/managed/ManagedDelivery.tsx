@@ -67,9 +67,9 @@ function ManagedBody({ kind, overview: o, loading, error }: { kind: ManagedKind;
         <h3 className="m-0 text-xs font-medium uppercase tracking-wide text-dim">{t('targets')}</h3>
         {targets.length === 0 && !admin && <p className="m-0 text-[13px] text-muted">{t('noTargets')}</p>}
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
-          {targets.map((target, i) => <TargetRow key={target.id} kind={kind} target={target} admin={admin} index={i} />)}
+          {targets.map((target, i) => <TargetRow key={target.id} kind={kind} target={target} admin={admin} selfApproval={o.self_approval} index={i} />)}
         </ul>
-        {admin && !o.ready && <AddTarget kind={kind} candidates={o.candidates ?? []} first={targets.length === 0} />}
+        {admin && !o.ready && <AddTarget kind={kind} candidates={o.candidates ?? []} selfApproval={o.self_approval} first={targets.length === 0} />}
       </section>
 
       <section className="flex flex-col gap-2" aria-label={t('deliveries')}>
@@ -87,7 +87,7 @@ function ManagedBody({ kind, overview: o, loading, error }: { kind: ManagedKind;
 
 const capTone: Record<ManagedTarget['capability']['state'], Tone> = { ok: 'ok', degraded: 'warn', unavailable: 'bad', missing: 'neutral' };
 
-function TargetRow({ kind, target, admin, index }: { kind: ManagedKind; target: ManagedTarget; admin: boolean; index: number }) {
+function TargetRow({ kind, target, admin, selfApproval, index }: { kind: ManagedKind; target: ManagedTarget; admin: boolean; selfApproval: boolean; index: number }) {
   const { t } = useTranslation('managed');
   const update = useUpdateTarget(kind);
   const remove = useRemoveTarget(kind);
@@ -96,6 +96,8 @@ function TargetRow({ kind, target, admin, index }: { kind: ManagedKind; target: 
   const [confirmRemove, setConfirmRemove] = useState(false);
   const cap = target.capability;
   const usable = target.enabled && cap.state !== 'missing' && cap.state !== 'unavailable';
+  // Auto approval is self approval: without it, a target can only have auto approval turned off.
+  const autoLocked = !selfApproval && !target.auto_approve;
   const fail = (e: Error) => toast({ title: e.message, tone: 'bad' });
   const sendNow = () => deliver.mutate(target.id, {
     onSuccess: d => toast({ title: d && d.id ? t(d.status === 'pending' ? 'sent.pending' : 'sent.approved') : t('sent.unchanged'), tone: 'ok' }),
@@ -149,10 +151,11 @@ function TargetRow({ kind, target, admin, index }: { kind: ManagedKind; target: 
           </div>
         )}
       </div>
-      <label className={cx('flex items-center gap-2.5 border-t border-line pt-2 text-xs', admin ? 'cursor-pointer' : 'cursor-default')}>
-        <Switch checked={target.auto_approve} disabled={!admin || update.isPending}
+      <label className={cx('flex items-center gap-2.5 border-t border-line pt-2 text-xs', admin && !autoLocked ? 'cursor-pointer' : 'cursor-default')}>
+        <Switch checked={target.auto_approve} disabled={!admin || autoLocked || update.isPending}
           onCheckedChange={on => on ? setConfirmAuto(true) : update.mutate({ id: target.id, auto_approve: false }, { onError: fail })} />
         <span className={target.auto_approve ? 'text-warn' : 'text-muted'}>{t(target.auto_approve ? 'autoOn' : 'autoOff')}</span>
+        {admin && autoLocked && <span className="text-dim">· {t('autoLocked')}</span>}
         {target.auto_approve && <ShieldAlert size={13} aria-hidden className="text-warn" />}
         {target.applied_sha256 && <span className="ml-auto font-mono text-[11px] text-dim" title={target.applied_sha256}>{t('applied', { sha: target.applied_sha256.slice(0, 8) })}</span>}
       </label>
@@ -169,7 +172,7 @@ function TargetRow({ kind, target, admin, index }: { kind: ManagedKind; target: 
   );
 }
 
-function AddTarget({ kind, candidates, first }: { kind: ManagedKind; candidates: ManagedCandidate[]; first: boolean }) {
+function AddTarget({ kind, candidates, selfApproval, first }: { kind: ManagedKind; candidates: ManagedCandidate[]; selfApproval: boolean; first: boolean }) {
   const { t } = useTranslation('managed');
   const add = useAddTarget(kind);
   const [device, setDevice] = useState('');
@@ -192,7 +195,7 @@ function AddTarget({ kind, candidates, first }: { kind: ManagedKind; candidates:
       </button>
     );
   }
-  const submit = () => add.mutate({ device_id: Number(device), auto_approve: auto }, {
+  const submit = () => add.mutate({ device_id: Number(device), auto_approve: auto && selfApproval }, {
     onSuccess: () => { setDevice(''); setAuto(false); setOpen(false); toast({ title: t('added'), tone: 'ok' }); },
   });
   return (
@@ -215,11 +218,11 @@ function AddTarget({ kind, candidates, first }: { kind: ManagedKind; candidates:
           </Select>
         )}
       </Field>
-      <label className="flex cursor-pointer items-start gap-2.5 text-xs">
-        <Switch checked={auto} onCheckedChange={setAuto} className="mt-0.5" />
+      <label className={cx('flex items-start gap-2.5 text-xs', selfApproval ? 'cursor-pointer' : 'cursor-default')}>
+        <Switch checked={auto && selfApproval} onCheckedChange={setAuto} disabled={!selfApproval} className="mt-0.5" />
         <span className="flex flex-col gap-0.5">
-          <span className={auto ? 'text-warn' : 'text-fg'}>{t('autoApprove')}</span>
-          <span className={cx('motion-base transition-colors', auto ? 'text-warn/80' : 'text-dim')}>{t(`autoRisk.${kind}`)}</span>
+          <span className={auto ? 'text-warn' : selfApproval ? 'text-fg' : 'text-muted'}>{t('autoApprove')}</span>
+          <span className={cx('motion-base transition-colors', auto ? 'text-warn/80' : 'text-dim')}>{selfApproval ? t(`autoRisk.${kind}`) : t('autoLocked')}</span>
         </span>
       </label>
       <div className="flex justify-end gap-2">
@@ -276,6 +279,7 @@ function DeliveryRow({ kind, delivery: d, me, index, last }: { kind: ManagedKind
             {d.result_message && t(`result.${d.result_code}`, { defaultValue: '' }) && <span className="mt-0.5 block text-muted">{d.result_message}</span>}
           </p>
         )}
+        {d.status === 'applied' && d.result_message && <p className="m-0 mt-1 text-xs text-warn">{d.result_message}</p>}
         {d.status === 'rejected' && d.decision_note && <p className="m-0 text-xs text-muted">“{d.decision_note}”</p>}
         {d.may_decide && (
           <div className="mt-1.5 flex gap-1.5">

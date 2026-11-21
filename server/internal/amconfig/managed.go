@@ -1,6 +1,10 @@
 package amconfig
 
-import "context"
+import (
+	"context"
+	"errors"
+	"strings"
+)
 
 // ManagedReady says whether the generated configuration can be written to an external
 // Alertmanager through an Edge.
@@ -21,6 +25,13 @@ func (s *Service) ManagedReady(ctx context.Context) (code, message string) {
 	if !imported {
 		return "import_required", "请先在「通知策略」导入这台 Alertmanager 现有的配置，预览并确认后才能接管"
 	}
+	residual, _, err := s.store.Latest(ctx)
+	if err != nil {
+		return "unavailable", "无法读取已保存的 Alertmanager 透传配置"
+	}
+	if strings.Contains(residual, redactedSecret) {
+		return "hidden_secrets", "导入的配置来自运行中的 Alertmanager，透传接收器的密钥被隐藏了；请在「通知策略」上传含密钥的原始文件重新导入后再下发"
+	}
 	return "", ""
 }
 
@@ -35,6 +46,9 @@ func (s *Service) ManagedContent(ctx context.Context) ([]byte, error) {
 	content, err := Generate(in)
 	if err != nil {
 		return nil, err
+	}
+	if strings.Contains(content, redactedSecret) {
+		return nil, errors.New("Alertmanager 配置含被隐藏的密钥")
 	}
 	return []byte(generatedHeader + content), nil
 }

@@ -41,6 +41,7 @@
   "autoOff": "每次下发需要管理员批准",
   "autoOn": "自动批准：保存后直接写入",
   "autoApprove": "自动批准",
+  "autoLocked": "不允许自审时不能开启自动批准",
   "autoConfirmTitle": "开启自动批准？",
   "autoConfirm": "开启",
   "autoRisk": {
@@ -99,7 +100,10 @@
     "request_not_sent": "请求没有发出",
     "timeout": "Edge 没有在时限内答复",
     "edge_refused": "Edge 拒绝了请求",
-    "no_answer": "Edge 的答复无法识别"
+    "no_answer": "Edge 的答复无法识别",
+    "not_loaded": "Alertmanager 重载后运行的不是新文件，已恢复上一份（单文件 bind 挂载看不到替换，请挂载所在目录）",
+    "outside_file": "配置引用了 Alertmanager 目录以外的新文件，Edge 拒绝写入",
+    "content_missing": "下发内容已清除，请重新下发"
   },
   "errors": {
     "invalid_kind": "不支持的下发类型",
@@ -119,6 +123,8 @@
     "note_required": "拒绝时必须写明原因",
     "note_too_long": "原因最多 500 字",
     "not_pending": "这条下发已经处理过了",
-    "self_approval": "不能批准自己提出的下发"
+    "self_approval": "不能批准自己提出的下发",
+    "hidden_secrets": "导入的配置隐藏了透传接收器的密钥，请上传含密钥的原始文件重新导入",
+    "auto_approve_forbidden": "不允许自审时不能开启自动批准"
   }
 }

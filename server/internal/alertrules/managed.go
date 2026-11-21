@@ -28,12 +28,3 @@ func (s *Service) ManagedReady(ctx context.Context) (code, message string) {
 
 // ManagedContent is the rule file an Edge writes as picus-custom.yml.
 func (s *Service) ManagedContent(context.Context) ([]byte, error) { return fileContent() }
-
-// OnFileChange registers what runs after the custom rules were saved for file delivery.
-func (s *Service) OnFileChange(fn func()) { s.fileChanged.Store(&fn) }
-
-func (s *Service) notifyFileChange() {
-	if fn := s.fileChanged.Load(); fn != nil {
-		(*fn)()
-	}
-}

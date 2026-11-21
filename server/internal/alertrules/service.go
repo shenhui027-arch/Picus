@@ -59,7 +59,6 @@ type Service struct {
 	client       *http.Client
 	log          *slog.Logger
 	ruleDelivery config.AlertRuleDelivery
-	fileChanged  atomic.Pointer[func()] // OnFileChange
 
 	probeMu sync.Mutex
 	probe   *mimirProbe

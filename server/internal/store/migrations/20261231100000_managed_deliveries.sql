@@ -17,7 +17,7 @@ CREATE TABLE managed_deliveries (
   target_id       bigint NOT NULL REFERENCES managed_targets(id) ON DELETE CASCADE,
   sha256          text NOT NULL,
   size            integer NOT NULL,
-  sealed          bytea NOT NULL, -- secrets.Box, purpose "managed.delivery"
+  sealed          bytea, -- secrets.Box, purpose "managed.delivery"; cleared when the delivery ends
   status          text NOT NULL CHECK (status IN ('pending','approved','running','applied','failed','rejected','superseded')),
   "trigger"       text NOT NULL CHECK ("trigger" IN ('change','manual')),
   requested_by    text NOT NULL,

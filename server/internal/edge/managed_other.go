@@ -4,11 +4,13 @@ package edge
 
 import "picus/internal/edgeproto"
 
-func replaceManaged(file, content string) (replaced, error) {
-	return replaced{}, errUnsupported
+func (r *replaced) close() {}
+
+func replaceManaged(file, content string, newMode uint32, check func(old []byte, oldOK bool) error) (replaced, error) {
+	return replaced{dfd: -1}, errUnsupported
 }
 
-func restoreManaged(file string, r replaced) error {
+func restoreManaged(r replaced) error {
 	return errUnsupported
 }
 

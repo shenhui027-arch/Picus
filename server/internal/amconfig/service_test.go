@@ -125,6 +125,59 @@ type sourceOf string
 
 func (s sourceOf) Source(string) config.Component { return config.Component{URL: string(s)} }
 
+func TestChangedHoldsImportChanges(t *testing.T) {
+	var s Service
+	var actors []string
+	s.OnChange(func(actor string) { actors = append(actors, actor) })
+	s.Changed("editor")
+
+	s.paused = 1
+	s.Changed("part-one")
+	s.Changed("part-two")
+	s.changeDone("too early")
+	if !slices.Equal(actors, []string{"editor"}) {
+		t.Fatalf("actors while paused = %v", actors)
+	}
+	s.paused = 0
+	s.changeDone("importer")
+	s.changeDone("again")
+	if !slices.Equal(actors, []string{"editor", "importer"}) {
+		t.Fatalf("actors after import = %v", actors)
+	}
+}
+
+func TestManagedRejectsHiddenSecrets(t *testing.T) {
+	pool := testDB(t)
+	box, err := secrets.New("test-master-key-test-master-key-00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{
+		Server:   config.Server{PublicURL: "https://picus.example"},
+		Security: config.Security{AlertWebhookToken: "test-token"},
+	}
+	s := NewService(pool, box, alertmanager.New(sourceOf("http://127.0.0.1:9093"), nil), nil, nil, cfg, slog.Default())
+	const residual = `receivers:
+  - name: oncall
+    pagerduty_configs: [{routing_key: "<secret>"}]
+`
+	ctx := t.Context()
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		_, err := s.store.Save(ctx, tx, residual, importRecord{
+			Kind: "import", Status: "applied", Source: "alertmanager", CreatedBy: "alice",
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := s.ManagedReady(ctx); code != "hidden_secrets" {
+		t.Fatalf("readiness = %q", code)
+	}
+	if content, err := s.ManagedContent(ctx); content != nil || err == nil || err.Error() != "Alertmanager 配置含被隐藏的密钥" {
+		t.Fatalf("content len = %d, error = %v", len(content), err)
+	}
+}
+
 func testDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	base := os.Getenv("PICUS_TEST_DATABASE_URL")

@@ -166,6 +166,7 @@ func (s *Service) planImport(result *ImportResult) (importPlan, error) {
 func (s *Service) importConfig(ctx context.Context, in importRequest, actor string) (int64, error) {
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
+	defer s.changeDone(actor) // Runs after paused is decremented and before importMu is released.
 
 	if err := s.checkPending(ctx); err != nil {
 		return 0, err
@@ -246,6 +247,7 @@ func notPending() error {
 func (s *Service) resolveImport(ctx context.Context, id int64, accept bool, actor string) error {
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
+	defer s.changeDone(actor) // Runs after paused is decremented and before importMu is released.
 
 	row, err := s.store.pendingOperation(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -329,6 +331,7 @@ func (s *Service) completeOperation(ctx context.Context, id int64, note, residua
 func (s *Service) rollbackImport(ctx context.Context, id int64, actor string) (int64, error) {
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
+	defer s.changeDone(actor) // Runs after paused is decremented and before importMu is released.
 
 	if err := s.checkPending(ctx); err != nil {
 		return 0, err

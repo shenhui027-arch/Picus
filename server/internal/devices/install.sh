@@ -144,52 +144,6 @@ if [ -n "$ALLOW_TERMINAL" ] && [ -z "$TERMINAL_USER" ]; then
   exit 2
 fi
 
-if [ -n "$MANAGED_RULES_RELOAD" ] && [ -z "$MANAGED_RULES_DIR" ]; then
-  echo "--managed-prometheus-reload 需要同时指定 --managed-prometheus-rules-dir。" >&2
-  exit 2
-fi
-if [ -n "$MANAGED_AM_RELOAD" ] && [ -z "$MANAGED_AM_FILE" ]; then
-  echo "--managed-alertmanager-reload 需要同时指定 --managed-alertmanager-file。" >&2
-  exit 2
-fi
-for managed_arg in "$MANAGED_RULES_DIR" "$MANAGED_RULES_RELOAD" "$MANAGED_AM_FILE" "$MANAGED_AM_RELOAD"; do
-  if [ "$managed_arg" != "$(printf '%s' "$managed_arg" | LC_ALL=C tr -d '[:cntrl:]')" ]; then
-    echo "受管路径和重载 URL 不能含控制字符。" >&2
-    exit 2
-  fi
-done
-for managed_path in "$MANAGED_RULES_DIR" "$MANAGED_AM_FILE"; do
-  case "$managed_path" in
-    "") continue ;;
-    / | *//* | */./* | */../* | */ | */. | */..)
-      echo "受管路径必须是规范的绝对路径，且不能是根目录：$managed_path" >&2
-      exit 2
-      ;;
-    /*) ;;
-    *) echo "受管路径必须是绝对路径：$managed_path" >&2; exit 2 ;;
-  esac
-  component=$managed_path
-  while [ -n "$component" ]; do
-    if [ -L "$component" ]; then
-      echo "受管路径不能含符号链接：$component" >&2
-      exit 2
-    fi
-    component=${component%/*}
-  done
-done
-MANAGED_AM_DIR=""
-if [ -n "$MANAGED_AM_FILE" ]; then
-  if [ ! -f "$MANAGED_AM_FILE" ]; then
-    echo "Alertmanager 配置必须是已存在的普通文件：$MANAGED_AM_FILE" >&2
-    exit 2
-  fi
-  MANAGED_AM_DIR=${MANAGED_AM_FILE%/*}
-  if [ -z "$MANAGED_AM_DIR" ]; then
-    echo "Alertmanager 配置不能直接放在根目录，Edge 需要对配置所在目录有写权限。" >&2
-    exit 2
-  fi
-fi
-
 # Validate before writing anything into systemd configuration or polkit JavaScript.
 normalize_list() (
   list=$1
@@ -270,6 +224,135 @@ BIN=/usr/local/bin/picus-edge
 STATE=/var/lib/picus-edge
 USER_NAME=picus-edge
 
+# BEGIN managed_paths
+# Keep this list in sync with edge.systemDir.
+managed_system_dir() {
+  case "$1" in
+    /home/*/*) return 1 ;;
+    /home/* | /usr/* | /boot/* | /dev/* | /proc/* | /sys/* | /run/* | /tmp/* | /root/* | \
+    /var/tmp | /var/tmp/* | /etc/picus-edge | /etc/picus-edge/* | /var/lib/picus-edge | /var/lib/picus-edge/* | \
+    /etc/systemd | /etc/systemd/system | /etc/default | /etc/sysconfig | /etc/security | \
+    /etc/pam.d | /etc/ssh | /etc/sudoers.d | /etc/cron.d | /etc/profile.d | /etc/init.d | \
+    /etc/polkit-1 | /etc/ssl | /etc/pki | /var/lib | /var/log | /var/spool | /var/cache | \
+    /var/opt | /var/local | /var/mail | /var/run | /var/www) return 0 ;;
+    /*/*) return 1 ;;
+    *) return 0 ;; # The root and all top-level directories.
+  esac
+}
+
+# Only an empty directory may have its owner changed.
+managed_rules_dir_needs_owner() {
+  if ! managed_owner=$(stat -c %U -- "$MANAGED_RULES_DIR"); then
+    echo "无法读取规则目录 $MANAGED_RULES_DIR 的属主。" >&2
+    exit 2
+  fi
+  [ "$managed_owner" != "$USER_NAME" ] || return 1
+  if ! managed_entries=$(LC_ALL=C ls -Ab -- "$MANAGED_RULES_DIR"); then
+    echo "无法读取规则目录 $MANAGED_RULES_DIR 的内容。" >&2
+    exit 2
+  fi
+  [ -n "$managed_entries" ] || return 0
+  echo "规则目录 $MANAGED_RULES_DIR 已存在且不归 picus-edge 所有，Edge 不会改它的属主；请用一个新的专用子目录" >&2
+  exit 2
+}
+
+check_managed_paths() {
+  if [ -n "$MANAGED_RULES_RELOAD" ] && [ -z "$MANAGED_RULES_DIR" ]; then
+    echo "--managed-prometheus-reload 需要同时指定 --managed-prometheus-rules-dir。" >&2
+    exit 2
+  fi
+  if [ -n "$MANAGED_AM_RELOAD" ] && [ -z "$MANAGED_AM_FILE" ]; then
+    echo "--managed-alertmanager-reload 需要同时指定 --managed-alertmanager-file。" >&2
+    exit 2
+  fi
+  for managed_arg in "$MANAGED_RULES_DIR" "$MANAGED_RULES_RELOAD" "$MANAGED_AM_FILE" "$MANAGED_AM_RELOAD"; do
+    if [ "$managed_arg" != "$(printf '%s' "$managed_arg" | LC_ALL=C tr -d '[:cntrl:]')" ]; then
+      echo "受管路径和重载 URL 不能含控制字符。" >&2
+      exit 2
+    fi
+  done
+  for managed_path in "$MANAGED_RULES_DIR" "$MANAGED_AM_FILE"; do
+    case "$managed_path" in
+      "") continue ;;
+      / | *//* | */./* | */../* | */ | */. | */..)
+        echo "受管路径必须是规范的绝对路径，且不能是根目录：$managed_path" >&2
+        exit 2
+        ;;
+      /*) ;;
+      *) echo "受管路径必须是绝对路径：$managed_path" >&2; exit 2 ;;
+    esac
+    component=$managed_path
+    while [ -n "$component" ]; do
+      if [ -L "$component" ]; then
+        echo "受管路径不能含符号链接：$component" >&2
+        exit 2
+      fi
+      component=${component%/*}
+    done
+  done
+
+  if [ -n "$MANAGED_RULES_DIR" ]; then
+    if managed_system_dir "$MANAGED_RULES_DIR"; then
+      echo "规则目录 $MANAGED_RULES_DIR 是系统目录，请用专用子目录，例如 /etc/prometheus/rules.d/picus。" >&2
+      exit 2
+    fi
+    if [ -e "$MANAGED_RULES_DIR" ]; then
+      if [ ! -d "$MANAGED_RULES_DIR" ]; then
+        echo "规则路径不是目录：$MANAGED_RULES_DIR" >&2
+        exit 2
+      fi
+      managed_rules_dir_needs_owner || true
+    fi
+  fi
+  MANAGED_AM_DIR=""
+  if [ -n "$MANAGED_AM_FILE" ]; then
+    MANAGED_AM_DIR=${MANAGED_AM_FILE%/*}
+    MANAGED_AM_DIR=${MANAGED_AM_DIR:-/}
+    if managed_system_dir "$MANAGED_AM_DIR"; then
+      echo "Alertmanager 配置所在目录 $MANAGED_AM_DIR 是系统目录：Edge 会获得整个目录的写权限，请把配置放进专用目录（例如 /etc/alertmanager）" >&2
+      exit 2
+    fi
+    if [ ! -f "$MANAGED_AM_FILE" ]; then
+      echo "Alertmanager 配置必须是已存在的普通文件：$MANAGED_AM_FILE" >&2
+      exit 2
+    fi
+  fi
+}
+
+prepare_managed_paths() {
+  MANAGED_RULES_NOTE=""
+  MANAGED_AM_NOTE=""
+  if [ -n "$MANAGED_RULES_DIR" ]; then
+    if [ ! -e "$MANAGED_RULES_DIR" ]; then
+      install -d -m 0755 -o "$USER_NAME" -g "$USER_NAME" "$MANAGED_RULES_DIR"
+    elif managed_rules_dir_needs_owner; then
+      chown "$USER_NAME:$USER_NAME" "$MANAGED_RULES_DIR"
+    fi
+    rw_dir=$(printf '%s' "$MANAGED_RULES_DIR" | sed 's/[\\"]/\\&/g; s/%/%%/g')
+    RW_PATHS="$RW_PATHS \"$rw_dir\""
+    rules_arg=$(printf '%s' "$rw_dir" | sed 's/\$/$$/g')
+    EXEC_ARGS="$EXEC_ARGS --managed-prometheus-rules-dir \"$rules_arg\""
+    if [ -n "$MANAGED_RULES_RELOAD" ]; then
+      reload_arg=$(printf '%s' "$MANAGED_RULES_RELOAD" | sed 's/[\\"]/\\&/g; s/%/%%/g; s/\$/$$/g')
+      EXEC_ARGS="$EXEC_ARGS --managed-prometheus-reload \"$reload_arg\""
+    fi
+    MANAGED_RULES_NOTE="Prometheus 受管规则文件：$MANAGED_RULES_DIR/picus-custom.yml。请把 $MANAGED_RULES_DIR/*.yml 加进 rule_files，并开启 --web.enable-lifecycle。"
+  fi
+  if [ -n "$MANAGED_AM_FILE" ]; then
+    setfacl -m "u:$USER_NAME:rwx" "$MANAGED_AM_DIR"
+    rw_dir=$(printf '%s' "$MANAGED_AM_DIR" | sed 's/[\\"]/\\&/g; s/%/%%/g')
+    RW_PATHS="$RW_PATHS \"$rw_dir\""
+    file_arg=$(printf '%s' "$MANAGED_AM_FILE" | sed 's/[\\"]/\\&/g; s/%/%%/g; s/\$/$$/g')
+    EXEC_ARGS="$EXEC_ARGS --managed-alertmanager-file \"$file_arg\""
+    if [ -n "$MANAGED_AM_RELOAD" ]; then
+      reload_arg=$(printf '%s' "$MANAGED_AM_RELOAD" | sed 's/[\\"]/\\&/g; s/%/%%/g; s/\$/$$/g')
+      EXEC_ARGS="$EXEC_ARGS --managed-alertmanager-reload \"$reload_arg\""
+    fi
+    MANAGED_AM_NOTE="已接管 $MANAGED_AM_FILE：平台经审批后会整份覆盖它，覆盖前保留 $MANAGED_AM_FILE.picus-previous。Edge 获得了 $MANAGED_AM_DIR 整个目录的写权限。"
+  fi
+}
+# END managed_paths
+
 # Both the probe path and the EXIT trap clean up any probe unit that was written.
 cleanup_pty_probe() {
   if [ -f /run/systemd/system/picus-edge-ptyprobe.service ]; then
@@ -322,6 +405,9 @@ preflight_plan() {
   if [ "$(id -u)" -ne 0 ]; then
     echo "请用 root 运行（在命令前加 sudo）。" >&2
     exit 1
+  fi
+  if [ -z "$UPGRADE" ]; then
+    check_managed_paths
   fi
   if ! command -v systemctl >/dev/null 2>&1; then
     echo "这台机器没有 systemd，安装脚本只支持 systemd。" >&2
@@ -854,33 +940,7 @@ EOF
     done
   fi
 
-  MANAGED_RULES_NOTE=""
-  MANAGED_AM_NOTE=""
-  if [ -n "$MANAGED_RULES_DIR" ]; then
-    install -d -m 0755 -o "$USER_NAME" -g "$USER_NAME" "$MANAGED_RULES_DIR"
-    chown "$USER_NAME:$USER_NAME" "$MANAGED_RULES_DIR"
-    rw_dir=$(printf '%s' "$MANAGED_RULES_DIR" | sed 's/[\\"]/\\&/g; s/%/%%/g')
-    RW_PATHS="$RW_PATHS \"$rw_dir\""
-    rules_arg=$(printf '%s' "$rw_dir" | sed 's/\$/$$/g')
-    EXEC_ARGS="$EXEC_ARGS --managed-prometheus-rules-dir \"$rules_arg\""
-    if [ -n "$MANAGED_RULES_RELOAD" ]; then
-      reload_arg=$(printf '%s' "$MANAGED_RULES_RELOAD" | sed 's/[\\"]/\\&/g; s/%/%%/g; s/\$/$$/g')
-      EXEC_ARGS="$EXEC_ARGS --managed-prometheus-reload \"$reload_arg\""
-    fi
-    MANAGED_RULES_NOTE="Prometheus 受管规则文件：$MANAGED_RULES_DIR/picus-custom.yml。请把 $MANAGED_RULES_DIR/*.yml 加进 rule_files，并开启 --web.enable-lifecycle。"
-  fi
-  if [ -n "$MANAGED_AM_FILE" ]; then
-    setfacl -m "u:$USER_NAME:rwx" "$MANAGED_AM_DIR"
-    rw_dir=$(printf '%s' "$MANAGED_AM_DIR" | sed 's/[\\"]/\\&/g; s/%/%%/g')
-    RW_PATHS="$RW_PATHS \"$rw_dir\""
-    file_arg=$(printf '%s' "$MANAGED_AM_FILE" | sed 's/[\\"]/\\&/g; s/%/%%/g; s/\$/$$/g')
-    EXEC_ARGS="$EXEC_ARGS --managed-alertmanager-file \"$file_arg\""
-    if [ -n "$MANAGED_AM_RELOAD" ]; then
-      reload_arg=$(printf '%s' "$MANAGED_AM_RELOAD" | sed 's/[\\"]/\\&/g; s/%/%%/g; s/\$/$$/g')
-      EXEC_ARGS="$EXEC_ARGS --managed-alertmanager-reload \"$reload_arg\""
-    fi
-    MANAGED_AM_NOTE="已接管 $MANAGED_AM_FILE：平台经审批后会整份覆盖它，覆盖前保留 $MANAGED_AM_FILE.picus-previous。"
-  fi
+  prepare_managed_paths
 
   GROUPS_LINE=""
   CONTAINERS_NOTE=""
