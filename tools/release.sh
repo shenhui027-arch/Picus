@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Builds the platform release and its recommended Edge release under ${PICUS_EDGE_DIST:-dist}/.
 # --bundle saves platform images and the Edge OCI index as separate offline files.
-# Usage: tools/release.sh <version> [--bundle]
+# Usage: tools/release.sh <version> [--bundle]   # e.g. 0.1.0 or 0.1.0-rc.1
 set -euo pipefail
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
 
-usage() { echo "用法：tools/release.sh <版本号，如 0.1.0> [--bundle]" >&2; exit 2; }
+usage() { echo "用法：tools/release.sh <版本号，如 0.1.0 或 0.1.0-rc.1> [--bundle]" >&2; exit 2; }
 V=${1:-}
 [ -n "$V" ] || usage
 shift
@@ -15,7 +15,10 @@ for arg in "$@"; do
   case $arg in --bundle) BUNDLE=1 ;; *) echo "未知参数：$arg" >&2; usage ;; esac
 done
 # A fixed version only: install.sh pins exactly this tag and upgrade compares it.
-[[ $V =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]] || { echo "版本号格式不正确（不能用 latest）：$V" >&2; exit 2; }
+if ! [[ $V =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+  echo "版本号 $V 无效。请使用 0.1.0 或 0.1.0-rc.1 这样的 SemVer 版本号。Docker 标签不支持 +build 元数据。" >&2
+  exit 2
+fi
 
 host_arch=$(docker info --format '{{.Architecture}}')
 case $host_arch in
@@ -54,14 +57,18 @@ cp deploy/Dockerfile "$EDGE_DOCKERFILE"
 . tools/edge-inputs.sh
 edge_base_images
 INPUTS=$(edge_inputs)
-EV=$(jq -er '.version' "$RECORD")
-[[ $EV =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "Edge 版本号不正确：$EV" >&2; exit 1; }
-PREVIOUS_INPUTS=$(jq -er '.inputs' "$RECORD")
-[[ -z $PREVIOUS_INPUTS || $PREVIOUS_INPUTS =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "$RECORD 的 inputs 无效。" >&2; exit 1; }
+EV=$V
+# The record ties the published Edge inputs and digests to the platform version.
+PREVIOUS_VERSION=$(jq -er '.version | strings' "$RECORD")
 NEW_EDGE=""
-if [ "$INPUTS" != "$PREVIOUS_INPUTS" ]; then
-  [ -z "$PREVIOUS_INPUTS" ] || EV=${EV%.*}.$(( ${EV##*.} + 1 ))
+if [ "$PREVIOUS_VERSION" != "$V" ]; then
   NEW_EDGE=1
+else
+  PREVIOUS_INPUTS=$(jq -r '.inputs' "$RECORD")
+  if [ "$INPUTS" != "$PREVIOUS_INPUTS" ]; then
+    echo "Edge $EV 已使用另一份构建输入发布，不能用同一版本号重建，请换版本号。" >&2
+    exit 1
+  fi
 fi
 
 EDGE_NAME=picus-edge-$EV
@@ -122,6 +129,41 @@ checksums() (
   find . -type f ! -path './SHA256SUMS' | sed 's#^\./##' | LC_ALL=C sort | xargs sha256sum | sed 's/ \*/  /' > SHA256SUMS
 )
 
+# The release package, embedded Edge and standalone Edge must all report the same version.
+assert_release_versions() {
+  local actual file name="picus-edge-$V"
+  for file in VERSION EDGE_VERSION; do
+    if ! actual=$(cat "$OUT/$file") || [ "$actual" != "$V" ]; then
+      echo "发布包的 $file 应为 $V，读取结果为 '$actual'。" >&2
+      exit 1
+    fi
+  done
+  if ! actual=$(MSYS_NO_PATHCONV=1 docker cp "$image_box:/usr/local/share/picus/edge/EDGE_VERSION" - | tar -xOf -) ||
+    [ "$actual" != "$V" ]; then
+    echo "平台镜像内嵌的 Edge 版本应为 $V，读取结果为 '$actual'。" >&2
+    exit 1
+  fi
+  if ! actual=$(MSYS_NO_PATHCONV=1 docker run --rm --platform "linux/$ARCH" -v "$EDGE_BINARIES:/e:ro" \
+    "$EDGE_BASE_IMAGE" "/e/picus-edge-linux-$ARCH" version) || [ "$actual" != "$V" ]; then
+    echo "Edge $ARCH 二进制应报告版本 $V，实际输出为 '$actual'。" >&2
+    exit 1
+  fi
+  if [ "${EDGE_OUT##*/}" != "$name" ] || [ "${EDGE_SOURCE##*/}" != "$name" ]; then
+    echo "独立 Edge 目录名应为 $name。" >&2
+    exit 1
+  fi
+  for file in "$name-oci.tar" "$name-linux-amd64.tar.gz" "$name-linux-arm64.tar.gz"; do
+    if [ ! -f "$EDGE_SOURCE/$file" ] || [ ! -f "$OUT/edge/$file" ]; then
+      echo "独立 Edge 目录或平台发布包缺少归档 $file。" >&2
+      exit 1
+    fi
+  done
+  if [ -n "$BUNDLE" ] && [ ! -f "$WORK/$name-oci.tar" ]; then
+    echo "离线产物缺少 Edge 归档 $name-oci.tar。" >&2
+    exit 1
+  fi
+}
+
 if [ -n "$PUBLISH_EDGE" ]; then
   cp "$EDGE_BINARIES"/picus-edge-linux-{amd64,arm64} "$EDGE_SOURCE/"
   edge_export=("${edge_build[@]}" --target edge --build-arg EDGE_BASE_IMAGE="$EDGE_BASE_IMAGE"
@@ -179,8 +221,6 @@ for edge_arch in amd64 arm64; do
   built=$(sha256sum < "$EDGE_BINARIES/picus-edge-linux-$edge_arch")
   [ "${shipped%% *}" = "${built%% *}" ] || { echo "平台镜像里的 Edge $edge_arch 二进制与本次构建不符。" >&2; exit 1; }
 done
-docker rm -v "$image_box" > /dev/null
-image_box=""
 
 NAME=picus-$V-linux-$ARCH
 OUT=$WORK/$NAME
@@ -206,6 +246,10 @@ if [ -n "$BUNDLE" ]; then
   sh "$OUT/install.sh" bundle --output "$WORK/$bundle"
 fi
 
+assert_release_versions
+docker rm -v "$image_box" > /dev/null
+image_box=""
+
 if [ -n "$PUBLISH_EDGE" ]; then mv "$EDGE_SOURCE" "$EDGE_OUT"; fi
 rm -rf "$DIST/$NAME"
 mv "$OUT" "$DIST/$NAME"
@@ -218,7 +262,7 @@ if [ -n "$BUNDLE" ]; then
 fi
 if [ -n "$NEW_EDGE" ]; then
   mv -f "$WORK/release.json" "$RECORD"
-  echo "Edge 升到 $EV，请提交 $RECORD"
+  echo "已写入 Edge $EV 的发布记录，请提交 $RECORD"
 fi
 
 docker image rm -f "picus/picus:$V" >/dev/null 2>&1 || true

@@ -18,6 +18,32 @@ fail() {
   exit 1
 }
 
+(
+  release_ge_source=$(sed -n '/^release_ge() {/,/^}/p' "$repo/deploy/install.sh")
+  [ -n "$release_ge_source" ] || fail '安装脚本缺少 release_ge 函数'
+  eval "$release_ge_source"
+  while read -r expected a b; do
+    actual=0
+    release_ge "$a" "$b" || actual=$?
+    [ "$actual" -eq "$expected" ] || fail "release_ge $a $b 返回 $actual，预期为 $expected"
+  done <<'VERSIONS'
+0 0.1.0 0.1.0-rc.1
+1 0.1.0-rc.1 0.1.0
+0 0.1.0-rc.10 0.1.0-rc.2
+1 0.1.0-rc.2 0.1.0-rc.10
+0 0.1.0-rc.1 0.1.0-beta
+1 0.1.0-1 0.1.0-alpha
+0 0.1.1 0.1.0
+0 0.1.0-rc.1 0.1.0-rc.1
+0 1.0.0 0.9.9
+1 0.1.0-rc 0.1.0-rc.1
+1 0.1.0-RC 0.1.0-rc
+0 0.1.0-rc.1+first 0.1.0-rc.1+second
+1 0.1.0-rc.9007199254740992 0.1.0-rc.9007199254740993
+VERSIONS
+)
+printf '%s\n' '通过：发布版本按 SemVer 排序'
+
 old_version=0.1.0
 VERIFY_VERSION=0.1.1
 VERIFY_REGISTRY=offline.invalid/
@@ -27,17 +53,21 @@ case $(uname -m) in
   *) VERIFY_ARCH=$(uname -m) ;;
 esac
 export VERIFY_VERSION VERIFY_REGISTRY VERIFY_ARCH
-pkg=$work/picus-$VERIFY_VERSION-linux-$VERIFY_ARCH
-mkdir -p "$pkg/images" "$work/bin"
-for file in install.sh application.template.yaml compose.yaml compose.release.yaml compose.external-observability.yaml compose.datadir.yaml; do
-  cp "$repo/deploy/$file" "$pkg/"
-done
-cp -R "$repo/deploy/config" "$repo/deploy/catalog.d" "$pkg/"
-rm -rf "$pkg/config/rules/tests" "$pkg/config/rules/pack/src" "$pkg/config/dev"
-printf '%s\n' "$VERIFY_VERSION" > "$pkg/VERSION"
-printf '%s\n' 0.0.1 > "$pkg/EDGE_VERSION"
-printf '假镜像，仅供 docker load 替身读取\n' > "$pkg/images/picus-$VERIFY_VERSION.tar.gz"
-(cd "$pkg" && find . -type f ! -path ./SHA256SUMS -exec sha256sum {} \; > SHA256SUMS)
+setup_package() {
+  pkg=$work/picus-$VERIFY_VERSION-linux-$VERIFY_ARCH
+  mkdir -p "$pkg/images"
+  for file in install.sh application.template.yaml compose.yaml compose.release.yaml compose.external-observability.yaml compose.datadir.yaml; do
+    cp "$repo/deploy/$file" "$pkg/"
+  done
+  cp -R "$repo/deploy/config" "$repo/deploy/catalog.d" "$pkg/"
+  rm -rf "$pkg/config/rules/tests" "$pkg/config/rules/pack/src" "$pkg/config/dev"
+  printf '%s\n' "$VERIFY_VERSION" > "$pkg/VERSION"
+  printf '%s\n' "$VERIFY_VERSION" > "$pkg/EDGE_VERSION"
+  printf '假镜像，仅供 docker load 替身读取\n' > "$pkg/images/picus-$VERIFY_VERSION.tar.gz"
+  (cd "$pkg" && find . -type f ! -path ./SHA256SUMS -exec sha256sum {} \; > SHA256SUMS)
+}
+setup_package
+mkdir "$work/bin"
 
 cat > "$work/bin/docker" <<'DOCKER'
 #!/bin/sh
@@ -224,7 +254,8 @@ setup_install upgrade "$old_version"
 if ! VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
   fail '升级失败'
 fi
-assert_events "$(printf '%s\n' 'lineage picus' load 'config compose-env' pg_dump 'up --no-start' labels 'up -d')"
+upgrade_events=$(printf '%s\n' 'lineage picus' load 'config compose-env' pg_dump 'up --no-start' labels 'up -d')
+assert_events "$upgrade_events"
 printf '%s\n' '通过：--data-dir 升级'
 
 reject_upgrade() {  # reject_upgrade <scenario name> <installed version> <description>
@@ -294,3 +325,30 @@ grep -F "$backup_version" "$output" | grep -Fq "$old_version" || fail '回退拒
 assert_unchanged
 assert_events ''
 printf '%s\n' '通过：回退拒绝版本不符的备份'
+
+VERIFY_VERSION=0.1.0-rc.1
+setup_package
+setup_install downgrade-to-rc 0.1.0
+printf '%s\n' 0.1.0 > "$install/EDGE_VERSION"
+cp -R "$install" "$scenario/before"
+cp -R "$VERIFY_DATA_ROOT" "$scenario/data-before"
+if sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '正式版升级到预发布版应被拒绝'
+fi
+grep -Fq 'upgrade 不做降级' "$output" || fail '缺少降级拒绝说明'
+assert_unchanged
+diff -r "$scenario/data-before" "$VERIFY_DATA_ROOT" >&2 || fail '拒绝降级后数据目录发生变化'
+[ ! -s "$VERIFY_LOG" ] || fail '拒绝降级前调用了 Docker'
+printf '%s\n' '通过：正式版拒绝降级到预发布版'
+
+VERIFY_VERSION=0.1.0
+setup_package
+setup_install upgrade-from-rc 0.1.0-rc.1
+printf '%s\n' 0.1.0-rc.1 > "$install/EDGE_VERSION"
+if ! VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '预发布版升级到正式版失败'
+fi
+assert_events "$upgrade_events"
+[ "$(cat "$install/VERSION")" = "$VERIFY_VERSION" ] || fail '安装版本未更新为正式版'
+grep -Fq '本包推荐 Edge 0.1.0，Edge 需单独升级' "$output" || fail '缺少 Edge 正式版升级提示'
+printf '%s\n' '通过：预发布版升级到正式版'
