@@ -146,6 +146,8 @@
     "terminal_replay": "回放終端錄影",
     "terminal_recording_purge": "清理終端錄影",
     "topology_container_removed": "拓撲移除容器",
+    "topology_device_node_removed": "拓撲移除已刪裝置的節點",
+    "topology_device_host_detached": "拓撲主機脫離已刪裝置",
     "topology_traced_host_removed": "拓撲移除容器 id 誤認的主機",
     "workflow_run": "執行工作流",
     "workflow_start": "啟動工作流",

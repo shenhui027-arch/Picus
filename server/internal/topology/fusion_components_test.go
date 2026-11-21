@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"picus/internal/incidents"
 	"picus/internal/topology/discover"
 )
 
@@ -111,5 +112,40 @@ func TestComponentFamilyKeepsFamilyJobs(t *testing.T) {
 		if got := componentFamily(job); got != job {
 			t.Errorf("componentFamily(%q) = %q, want %q", job, got, job)
 		}
+	}
+}
+
+// Two nodes for one machine (one an old copy left disconnected) leave the alert's middleware
+// ambiguous; the online one is the object. When both are online it stays ambiguous.
+func TestFusionLocatePrefersTheOnlineDuplicate(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "hadoop102", 0)
+	f.node(2, "host", "hadoop102", 0)
+	f.node(3, "middleware", "mysql@mysql:3306", 1)
+	f.node(4, "middleware", "mysql@mysql:3306", 2)
+	for _, i := range []int{2, 3} {
+		f.snap.nodes[i].Attrs = map[string]any{discover.AttrSubtype: "mysql", discover.AttrListenPorts: []int{3306}}
+	}
+	g := build(f.snap, staleAfter, true, true)
+	g.nodes[1].presence.State, g.nodes[3].presence.State = presenceDisconnected, presenceDisconnected
+	g.nodes[2].presence.State, g.nodes[4].presence.State = presenceOnline, presenceOnline
+	v := newFusionView(g, nil)
+	hosts := v.Locate(incidents.ObjectHost, "hadoop102", incidents.Scope{})
+	if !slices.Equal(hosts, []int64{2}) {
+		t.Fatalf("hosts %v, want the online one", hosts)
+	}
+	if got := v.Component([]int64{1, 2}, "mysql", "hadoop102:3306"); !slices.Equal(got, []int64{4}) {
+		t.Errorf("component %v, want the online instance", got)
+	}
+
+	// Without an instance to match, the online one is not taken: the alert may be about the other.
+	if got := newFusionView(g, nil).Component([]int64{1, 2}, "mysql", ""); got != nil {
+		t.Errorf("component %v without an instance, want none", got)
+	}
+
+	g.nodes[3].presence.State = presenceOnline
+	both := newFusionView(g, nil)
+	if got := both.Component([]int64{1, 2}, "mysql", "hadoop102:3306"); got != nil {
+		t.Errorf("component %v with both online, want none", got)
 	}
 }

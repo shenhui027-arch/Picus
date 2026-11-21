@@ -146,6 +146,8 @@
     "terminal_replay": "回放终端录像",
     "terminal_recording_purge": "清理终端录像",
     "topology_container_removed": "拓扑移除容器",
+    "topology_device_node_removed": "拓扑移除已删设备的节点",
+    "topology_device_host_detached": "拓扑主机脱离已删设备",
     "topology_traced_host_removed": "拓扑移除容器 id 误认的主机",
     "workflow_run": "运行工作流",
     "workflow_start": "启动工作流",

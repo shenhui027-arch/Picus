@@ -50,8 +50,9 @@ type TopologyView interface {
 	// not in the topology or its kind is not located (a pod): its relations are then unknown.
 	Locate(kind, name string, scope Scope) []int64
 	// Component finds the middleware instance of a component running on one of the hosts,
-	// directly or in a container. The alert instance label can tell several apart.
-	// It returns none when the instance is missing or ambiguous.
+	// directly or in a container. The alert instance label can tell several apart; several that
+	// match it (copies of one) are narrowed to the online one. It returns none when the instance
+	// is missing or still ambiguous.
 	Component(hosts []int64, component, instance string) []int64
 	// Link is the closest relation between any node of a and any node of b within maxHops.
 	Link(a, b []int64, maxHops int) Link

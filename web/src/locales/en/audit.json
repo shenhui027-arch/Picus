@@ -146,6 +146,8 @@
     "terminal_replay": "Replayed terminal recording",
     "terminal_recording_purge": "Purged terminal recordings",
     "topology_container_removed": "Container left topology",
+    "topology_device_node_removed": "Device node left topology",
+    "topology_device_host_detached": "Host detached from removed device",
     "topology_traced_host_removed": "Container-id host left topology",
     "workflow_run": "Ran workflow",
     "workflow_start": "Started workflow",
