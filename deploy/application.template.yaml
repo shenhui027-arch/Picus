@@ -16,7 +16,8 @@ server:
   cookie_secure: false
 
 database:
-  # postgres 是自带的 PostgreSQL；改成自己的库时要求 PostgreSQL 14 及以上，向量检索另需 pgvector 0.8 或更新。
+  # postgres 是自带的 PostgreSQL 17。改成自己的库时，兼容下限是 PostgreSQL 14（已停止上游支持，新部署优先用 17）；
+  # 向量检索另需 pgvector，版本要和数据库配对（PostgreSQL 14 用 0.8.x），详见部署.md 的 database 一节。
   host: postgres
   port: 5432
   name: picus
