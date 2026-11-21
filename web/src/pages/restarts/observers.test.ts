@@ -19,7 +19,7 @@ describe('observerLook', () => {
       .toEqual({ label: 'form.systemd · observers.mode.properties', tone: 'warn', why: 'journal unreadable' });
   });
 
-  it('falls back to the detail for an Edge too old to report the mode', () => {
+  it('falls back to the detail for a form without a mode', () => {
     expect(observerLook(observer({}), t)).toMatchObject({ label: 'form.systemd · observers.on', tone: 'neutral' });
     expect(observerLook(observer({ detail: 'polling' }), t)).toMatchObject({ label: 'form.systemd · observers.reduced', tone: 'warn' });
   });

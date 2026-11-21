@@ -188,21 +188,6 @@ func TestTransfersOfRawPaths(t *testing.T) {
 	if len(rows) != 2 || rows[0].detail["path"] != `/data/\xD6\xD0.txt` || rows[1].detail["path"] != `/data/\x80.bin` || rows[1].detail["path_raw"] != "L2RhdGEvgC5iaW4=" {
 		t.Fatalf("audit %+v", rows)
 	}
-
-	// An Edge from before raw paths would act on the readable form, maybe another file: it is not asked.
-	old := fullScope
-	old.RawPaths = false
-	e.devs.setScope(&old)
-	asked := len(e.devs.files)
-	if got := e.expect(http.StatusBadGateway, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d/files?path=/data/%%FF", id), ``, alice); got["code"] != "terminal.transfer_unsupported_platform" {
-		t.Fatalf("listing on an old Edge: %v", got)
-	}
-	if status, _ := e.upload(alice, id, "/data/%80.bin", bytes.NewReader([]byte("x")), 1, map[string]string{}); status < 400 {
-		t.Fatalf("upload on an old Edge: %d", status)
-	}
-	if len(e.devs.files) != asked {
-		t.Error("an old Edge was asked about a path that is not UTF-8")
-	}
 }
 
 func TestTransferRefusals(t *testing.T) {

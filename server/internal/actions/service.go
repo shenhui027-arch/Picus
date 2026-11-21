@@ -282,7 +282,7 @@ func (m *Module) propose(ctx context.Context, p Proposal, who requester, source 
 		params[k] = v
 	}
 	// An Edge that reports what its owner allows is asked first, so a request that could never run
-	// does not wait for an approver. An older Edge reports nothing and refuses on its own.
+	// does not wait for an approver. Scope can be absent until facts arrive. The Edge checks the grant itself.
 	if scope := device.Facts.Scope; scope != nil {
 		if code := scope.Check(action.ID, params); code != "" {
 			return Request{}, false, &Error{Status: http.StatusBadRequest, Code: "not_allowed_on_device",

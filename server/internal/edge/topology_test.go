@@ -115,8 +115,8 @@ func TestConnectionCaps(t *testing.T) {
 	}
 }
 
-// An answer of an Edge before 1.0.4 reads with every new field empty, and a new answer reads on a
-// platform that knows none of them: the old fields keep their meaning.
+// Observations can omit optional fields, and a decoder can read common fields independently of
+// the metadata it does not use.
 func TestObservationMixedVersions(t *testing.T) {
 	old := `{"at":"2026-11-20T08:00:00Z","listeners":[{"protocol":"tcp","address":"0.0.0.0","port":9092,"pid":7,"process":"kafka.Kafka"}],
 		"connections":[{"inbound":false,"local_port":0,"remote_addr":"192.168.10.101","remote_port":2181,"pid":7,"process":"kafka.Kafka","count":2}],

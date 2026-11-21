@@ -23,7 +23,7 @@
     "missing": "不支援"
   },
   "reason": {
-    "missing": "Edge 版本低於 1.0.5，不支援受管路徑",
+    "missing": "Edge 還沒有上報受管路徑能力",
     "not_granted": "安裝 Edge 時沒有宣告這個路徑",
     "missing_dependency": "目錄或檔案不存在",
     "permission_denied": "Edge 沒有寫入權限",

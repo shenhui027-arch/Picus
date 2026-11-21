@@ -7,7 +7,6 @@ import "time"
 //
 //	topology.observe   no params          -> HostObservation   what this machine sees of its own network
 //	snmp.probe         SNMPProbeParams    -> SNMPProbeResult   which of the given addresses answer SNMP
-//	snmp.walk          SNMPWalkParams     -> SNMPDevice        the tables of one SNMP device, generic profile
 //	snmp.walk_profile  see snmpprofile.go
 //
 // SNMP credentials travel in the request and are used for that call only: the Edge never stores
@@ -16,7 +15,6 @@ import "time"
 const (
 	MethodTopologyObserve = "topology.observe"
 	MethodSNMPProbe       = "snmp.probe"
-	MethodSNMPWalk        = "snmp.walk"
 )
 
 // Reason codes in HostObservation.Missing. The last three are followed by ": " and the original
@@ -42,8 +40,7 @@ const (
 	IncompleteDeadline = "deadline_exceeded"
 )
 
-// NetScopeHost is the network scope of the host's own network namespace. Edges before 1.0.4
-// leave NetScope empty for the same sockets, so an empty scope means the host's either way.
+// NetScopeHost is the empty scope used for sockets in the host's own network namespace.
 const NetScopeHost = ""
 
 // Caps on what one answer carries.
@@ -138,9 +135,8 @@ type Listener struct {
 // listening port and peer address. Inbound means a socket of the same scope listens on the local
 // port.
 //
-// Edges before 1.0.4 report the host's network namespace only and leave out connections between
-// two loopback addresses or from an address to itself. Newer ones keep those, marked Local, and
-// add what the processes of containers with a network namespace of their own hold.
+// Local marks same-host connections such as loopback pairs. Container sockets can be reported
+// from their own network namespaces when available.
 type Connection struct {
 	Inbound    bool   `json:"inbound"`     // the peer connected to one of this machine's listeners
 	LocalPort  uint16 `json:"local_port"`  // the listening port when Inbound, else 0
@@ -149,7 +145,7 @@ type Connection struct {
 	PID        int32  `json:"pid"`
 	Process    string `json:"process"`
 	Count      int    `json:"count"` // how many connections were folded into this entry
-	// LocalAddr is this end's IP; empty from Edges before 1.0.4.
+	// LocalAddr is this end's IP, or empty if unavailable.
 	LocalAddr string `json:"local_addr,omitempty"`
 	// NetScope is the network namespace the sockets are in, as in Listener.
 	NetScope string `json:"net_scope,omitempty"`
@@ -265,14 +261,8 @@ type SNMPProbeResult struct {
 }
 
 type SNMPResponder struct {
-	Address string `json:"address"` // "ip:port", ready for SNMPWalkParams
+	Address string `json:"address"` // "ip:port", ready for SNMPWalkProfileParams
 	SysName string `json:"sys_name"`
-}
-
-type SNMPWalkParams struct {
-	Address       string         `json:"address"` // "ip:port" or "host:port"
-	Credential    SNMPCredential `json:"credential"`
-	TimeoutMillis int            `json:"timeout_millis"` // per request; 0 means the Edge's default
 }
 
 // SNMPDevice is the raw tables of one device, already decoded but not interpreted: turning them
@@ -287,7 +277,7 @@ type SNMPDevice struct {
 	SysDescr    string `json:"sys_descr"`
 	SysObjectID string `json:"sys_object_id"`
 	SysServices *int   `json:"sys_services"` // nil when the device does not report it
-	// Profile is the vendor profile snmp.walk_profile read the device with; empty from snmp.walk.
+	// Profile is the vendor profile used by snmp.walk_profile.
 	Profile string `json:"profile,omitempty"`
 
 	Interfaces []SNMPInterface `json:"interfaces"` // ifTable + ifXTable

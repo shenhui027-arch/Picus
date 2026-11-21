@@ -26,20 +26,6 @@ const (
 	ifSpeedSaturated = 4294967295
 )
 
-// Walk reads the tables of one device. The system group must be readable or the device counts as
-// unreachable and Walk returns an error. After that every table stands alone: a table the device
-// does not implement is an empty list, and one that failed (timeout, error) is nil and named in
-// Missing, so the caller can tell "nothing there" from "could not read". Walk is snmp.walk: it reads
-// the tables of the built-in generic profile and leaves Profile empty, as Edges before 1.0.5 did.
-func Walk(ctx context.Context, p edgeproto.SNMPWalkParams) (edgeproto.SNMPDevice, error) {
-	dev, err := walk(ctx, p.Address, p.Credential, p.TimeoutMillis, []edgeproto.SNMPProfile{snmpprofile.GenericWire()})
-	dev.Profile = ""
-	if err == nil {
-		fit(&dev)
-	}
-	return dev, err
-}
-
 // WalkProfile reads the system group and walks the tables of the matching profile.
 func WalkProfile(ctx context.Context, p edgeproto.SNMPWalkProfileParams) (edgeproto.SNMPDevice, error) {
 	if err := snmpprofile.CheckWire(p.Profiles); err != nil {

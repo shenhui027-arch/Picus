@@ -52,7 +52,7 @@ func (c TerminalConfig) scope(snapshot ...*PTYInfo) *edgeproto.TerminalScope {
 	if len(snapshot) > 0 {
 		*snapshot[0] = pty
 	}
-	scope := &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell, Privileged: c.privileged, RawPaths: true,
+	scope := &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell, Privileged: c.privileged,
 		Upload: c.AllowUpload, Download: c.AllowDownload, MaxFileBytes: c.MaxFileBytes, MaxWindowBytes: c.MaxWindowBytes}
 	if pty.Probed && !pty.OK {
 		scope.Unavailable = "打不开伪终端：" + pty.Err

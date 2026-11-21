@@ -85,7 +85,7 @@ type Observer struct {
 	Host       string `json:"host"`
 	Form       string `json:"form"`
 	Observable bool   `json:"observable"`
-	// Mode is "journal" or "properties" for systemd; empty for older Edges and other forms.
+	// Mode is "journal" or "properties" for systemd when reported, and empty for other forms.
 	Mode string `json:"mode"`
 	// Reason is an edgeproto.Observer* code, "edge_outdated", a cluster's read failure code, or
 	// "list_truncated" when a pod list is incomplete.

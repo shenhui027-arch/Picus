@@ -271,9 +271,6 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 	if !host.Online {
 		return refuse("offline", skillToolError("主机「%s」不在线，无法执行。", in.Host))
 	}
-	if !slices.Contains(host.Features, edgeproto.FeatureSkillTool) {
-		return refuse("edge_outdated", unsupportedToolEdge(in.Host))
-	}
 	if scope := host.SkillTools; scope != nil {
 		if !scope.Enabled {
 			return refuse("skill_tools_disabled", skillToolError(toolGrantMessage, in.Host))

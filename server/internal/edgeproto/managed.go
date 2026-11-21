@@ -17,8 +17,7 @@ package edgeproto
 // Alertmanager writes also refuse new external file references (outside_file) and roll back
 // when the loaded configuration hash differs from the file written (not_loaded).
 //
-// Edge 1.0.5 introduced the feature. An Edge without it, or without the target declared, cannot be
-// written to: the platform offers the file for download instead.
+// The platform offers the file for download when the Edge does not grant the target capability.
 const (
 	FeatureManaged     = "managed"
 	MethodManagedWrite = "managed.write"

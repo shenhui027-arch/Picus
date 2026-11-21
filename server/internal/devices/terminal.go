@@ -33,7 +33,7 @@ func (e *TerminalClosed) Error() string { return "terminal closed: " + e.Reason 
 
 // OpenTerminal asks the device's Edge for a shell and waits (edgeproto.TermOpenTimeout at most) for
 // it to start. No tunnel -> ErrNotConnected; the Edge refused -> *TerminalClosed; no answer in
-// time, which is what an Edge too old for terminals does -> context.DeadlineExceeded.
+// time -> context.DeadlineExceeded.
 func (m *Module) OpenTerminal(ctx context.Context, deviceID int64, open edgeproto.TermOpen) (TerminalStream, edgeproto.TermOpened, error) {
 	return m.hub.openTerminal(ctx, deviceID, open)
 }

@@ -10,8 +10,7 @@ import (
 	"picus/internal/topology/catalog"
 )
 
-// Conn is one outbound connection as FromConnections reads it. The fields after Count come from
-// Edge 1.0.4 and later and are empty from older ones.
+// Conn is one outbound connection as FromConnections reads it. An empty Scope is the host namespace.
 type Conn struct {
 	PID        int32
 	Process    string
@@ -47,9 +46,9 @@ func ConnsOf(seen edgeproto.HostObservation) []Conn {
 
 // FromConnections links the instances the Edges of one round see talking to each other.
 //
-// A connection made in the host's network namespace is matched as before: its remote address to a
+// A connection made in the host's network namespace is matched by destination: its remote address to a
 // machine (VIP aliases included), its port to a listener or a published container port there.
-// One made inside a container's own network namespace (Conn.Scope, Edge 1.0.4) is matched by
+// One made inside a container's own network namespace (Conn.Scope) is matched by
 // address only where the address is known to reach that target:
 //
 //   - Local: the listeners of the same scope on the same machine;

@@ -269,11 +269,14 @@ func send(t *testing.T, conn *websocket.Conn, messageType, id string, payload an
 	}
 }
 
-// hello sends an Edge's hello without a protocol range, as an Edge from before negotiation does,
-// and reads the server's hello_ack.
+// hello sends the current Edge hello and reads the server's hello_ack.
 func hello(t *testing.T, conn *websocket.Conn, version string) edgeproto.HelloAck {
 	t.Helper()
-	return helloWith(t, conn, edgeproto.Hello{EdgeVersion: version})
+	return helloWith(t, conn, edgeproto.Hello{
+		EdgeVersion: version,
+		Protocol:    &edgeproto.ProtocolRange{Min: edgeproto.ProtocolMin, Max: edgeproto.ProtocolMax},
+		Features:    edgeproto.Features,
+	})
 }
 
 func helloWith(t *testing.T, conn *websocket.Conn, h edgeproto.Hello) edgeproto.HelloAck {
@@ -1109,30 +1112,46 @@ func TestSecondTunnelReplacesFirst(t *testing.T) {
 	}
 }
 
-// An Edge from before negotiation (v0.1.0 has no restarts.list) answers an unknown method with
-// text only; for such a tunnel that exact text still means "too old", and a second hello on one
-// tunnel is a protocol error.
-func TestLegacyEdge(t *testing.T) {
+func TestSecondHelloClosesTunnel(t *testing.T) {
 	e := setup(t, t.TempDir())
 	d := e.enroll("web-01")
 	conn := e.bringOnline(d, "0.1.0")
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	out := make(chan error, 1)
-	go func() {
-		_, err := e.mod.Call(ctx, d.ID, edgeproto.MethodRestartsList, map[string]int{})
-		out <- err
-	}()
-	request := readEnvelope(t, conn)
-	send(t, conn, edgeproto.TypeResponse, request.ID, edgeproto.Response{Error: "unsupported method: restarts.list"})
-	if err := <-out; !errors.Is(err, devices.ErrEdgeOutdated) {
-		t.Fatalf("legacy unsupported method: %v, want ErrEdgeOutdated", err)
-	}
 
 	done := watchClose(conn)
-	send(t, conn, edgeproto.TypeHello, "", edgeproto.Hello{EdgeVersion: "0.1.0"})
+	send(t, conn, edgeproto.TypeHello, "", edgeproto.Hello{
+		EdgeVersion: "0.1.0",
+		Protocol:    &edgeproto.ProtocolRange{Min: edgeproto.ProtocolMin, Max: edgeproto.ProtocolMax},
+		Features:    edgeproto.Features,
+	})
 	waitClosed(t, done, "second hello")
+}
+
+func TestHelloWithoutProtocolIsOutdated(t *testing.T) {
+	e := setup(t, t.TempDir())
+	d := e.enroll("web-01")
+	conn := e.connect(d.Credential)
+	ack := helloWith(t, conn, edgeproto.Hello{EdgeVersion: "0.1.0", Features: edgeproto.Features})
+	if ack.Protocol != 0 || ack.Status != edgeproto.LinkEdgeOutdated {
+		t.Fatalf("ack = %+v", ack)
+	}
+	if got := e.getDevice(d.ID); got.Status != "online" || got.EdgeVersion != "0.1.0" {
+		t.Fatalf("device status = %q, version = %q", got.Status, got.EdgeVersion)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, method := range []string{edgeproto.MethodTopologyObserve, edgeproto.MethodRestartsList} {
+		if _, err := e.mod.Call(ctx, d.ID, method, nil); !errors.Is(err, devices.ErrEdgeOutdated) {
+			t.Fatalf("%s: %v, want ErrEdgeOutdated", method, err)
+		}
+	}
+	if link, ok := e.mod.Link(d.ID); !ok || link.Protocol != 0 || link.Status != edgeproto.LinkEdgeOutdated || len(link.Features) != 0 {
+		t.Fatalf("link = %+v, %v", link, ok)
+	}
+	readCtx, stop := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer stop()
+	if _, data, err := conn.Read(readCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected no request frame, got %s, err = %v", data, err)
+	}
 }
 
 // The server answers hello with the version both speak, and sends nothing an Edge cannot do: a

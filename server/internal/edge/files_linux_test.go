@@ -77,7 +77,7 @@ func fileScript(t *testing.T, cfg TerminalConfig, sp helperSpawnFunc, script fun
 }
 
 func fopen(op, p string) edgeproto.FileOpen {
-	return edgeproto.FileOpen{Window: "w1", RemainingSeconds: 60, User: testTerminal.User, Shell: testTerminal.Shell, Op: op, Path: p}
+	return edgeproto.FileOpen{Window: "w1", RemainingSeconds: 60, User: testTerminal.User, Shell: testTerminal.Shell, Op: op, Path: p, Chunk: edgeproto.FileMaxChunk}
 }
 
 func fupload(p string, size int64, overwrite bool) edgeproto.FileOpen {
@@ -234,11 +234,12 @@ func TestFileOpenRules(t *testing.T) {
 		tt.send(edgeproto.TypeFileOpen, "scope", bad)
 		tt.expectFileClose("scope", edgeproto.FileReasonScopeChanged)
 		for i, o := range []edgeproto.FileOpen{
-			{RemainingSeconds: 60, User: "alice", Shell: "/bin/sh", Op: "list"},
-			{Window: "w1", User: "alice", Shell: "/bin/sh", Op: "list"},
-			{Window: "w1", RemainingSeconds: 60, Shell: "/bin/sh", Op: "list"},
-			{Window: "w1", RemainingSeconds: 60, User: "alice", Shell: "/bin/sh", Op: "delete", Path: dir},
-			{Window: "w1", RemainingSeconds: 60, User: "alice", Shell: "/bin/sh", Op: "upload", Path: dir + "/n", Size: -1},
+			{RemainingSeconds: 60, User: "alice", Shell: "/bin/sh", Op: "list", Chunk: edgeproto.FileMaxChunk},
+			{Window: "w1", User: "alice", Shell: "/bin/sh", Op: "list", Chunk: edgeproto.FileMaxChunk},
+			{Window: "w1", RemainingSeconds: 60, Shell: "/bin/sh", Op: "list", Chunk: edgeproto.FileMaxChunk},
+			{Window: "w1", RemainingSeconds: 60, User: "alice", Shell: "/bin/sh", Op: "delete", Path: dir, Chunk: edgeproto.FileMaxChunk},
+			{Window: "w1", RemainingSeconds: 60, User: "alice", Shell: "/bin/sh", Op: "upload", Path: dir + "/n", Size: -1, Chunk: edgeproto.FileMaxChunk},
+			{Window: "w1", RemainingSeconds: 60, User: testTerminal.User, Shell: testTerminal.Shell, Op: edgeproto.FileOpList},
 		} {
 			id := "r" + strconv.Itoa(i)
 			tt.send(edgeproto.TypeFileOpen, id, o)

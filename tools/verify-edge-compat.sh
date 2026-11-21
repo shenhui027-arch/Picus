@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Usage: bash tools/verify-edge-compat.sh <previous-linux-amd64-edge> [<platform-image>]
+# Verify that the preceding official Edge release connects to a new platform release.
+# If there is no preceding release yet, supply the current Edge binary for a self-check.
+# Usage: bash tools/verify-edge-compat.sh <linux-amd64-edge> [<platform-image>]
 # Requires Docker Compose, curl, jq and GNU date. The supplied image is used as-is;
 # without it, build the platform from this checkout.
 set -euo pipefail
 umask 077
 
 if [[ $# -lt 1 || $# -gt 2 || ! -f ${1:-} ]]; then
-  echo "用法：bash tools/verify-edge-compat.sh <上一正式版本的 linux-amd64 Edge 二进制> [<新平台镜像>]" >&2
+  echo "用法：bash tools/verify-edge-compat.sh <linux-amd64 Edge 二进制> [<新平台镜像>]" >&2
+  echo "传入上一正式版的 Edge；尚无上一版时可传入当前版自测。" >&2
   exit 2
 fi
 for tool in docker curl jq; do
@@ -251,8 +254,8 @@ check() {
   fi
 }
 
-check '旧 Edge 注册成功' enroll
-check "设备在线且版本为旧版本（${old_version:-未知}）" wait_for_device 60 "$online"
+check '指定的 Edge 注册成功' enroll
+check "设备在线且版本与指定的 Edge 一致（${old_version:-未知}）" wait_for_device 60 "$online"
 check '协商协议为 1' wait_for_device 15 "$protocol"
 check '心跳推进 metrics.at' heartbeat
 check '只读巡检 RPC（inspect.run 时间检查）' read_only_rpc

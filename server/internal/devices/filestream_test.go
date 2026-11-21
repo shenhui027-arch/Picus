@@ -49,10 +49,10 @@ func fileOpened(t *testing.T, out <-chan fileResult) fileResult {
 
 func openFile(t *testing.T, e *env, ctx context.Context, d enrolled, conn *websocket.Conn, open edgeproto.FileOpen, size int64) (devices.FileStream, string) {
 	t.Helper()
-	return openFileChunk(t, e, ctx, d, conn, open, size, 0)
+	return openFileChunk(t, e, ctx, d, conn, open, size, edgeproto.FileMaxChunk)
 }
 
-// openFileChunk is openFile with an Edge that names chunk in file.opened (0: one from before that).
+// openFileChunk is openFile with an Edge that names chunk in file.opened.
 func openFileChunk(t *testing.T, e *env, ctx context.Context, d enrolled, conn *websocket.Conn, open edgeproto.FileOpen, size int64, chunk int) (devices.FileStream, string) {
 	t.Helper()
 	frame, out := startFile(t, e, ctx, d, conn, open)
@@ -96,6 +96,17 @@ func TestFileStreamDownload(t *testing.T) {
 		if fileClosed(t, r.err, edgeproto.FileReasonTransferDisabled); r.stream != nil {
 			t.Fatalf("stream = %v", r.stream)
 		}
+	})
+
+	t.Run("missing chunk rejects the stream", func(t *testing.T) {
+		frame, out := startFile(t, e, ctx, d, conn, download)
+		send(t, conn, edgeproto.TypeFileOpened, frame.ID, edgeproto.FileOpened{Path: download.Path, Size: 5})
+		r := fileOpened(t, out)
+		fileClosed(t, r.err, edgeproto.FileReasonProtocol)
+		if r.stream != nil {
+			t.Fatalf("stream = %v", r.stream)
+		}
+		expectFrame(t, conn, edgeproto.TypeFileClose, frame.ID)
 	})
 
 	t.Run("bytes, acks and the good end", func(t *testing.T) {
@@ -166,19 +177,19 @@ func TestFileStreamUpload(t *testing.T) {
 	defer cancel()
 	conn := e.bringOnline(d, "1.0.0")
 	conn.SetReadLimit(1 << 20) // a full chunk is larger than the library's default limit once encoded
-	// An Edge from before 256 KiB frames gets the old frames and window.
+	// A positive chunk below the minimum is clamped, along with its window.
 	{
-		chunk, window := edgeproto.FileFlow(0)
+		const chunk, window = 32 << 10, 512 << 10
 		size := window + chunk
-		upload := edgeproto.FileOpen{Window: "7", RemainingSeconds: 600, User: "ops", Shell: "/bin/bash", Op: edgeproto.FileOpUpload, Path: "/home/ops/old.bin", Size: int64(size)}
-		s, id := openFile(t, e, ctx, d, conn, upload, 0)
+		upload := edgeproto.FileOpen{Window: "7", RemainingSeconds: 600, User: "ops", Shell: "/bin/bash", Op: edgeproto.FileOpUpload, Path: "/home/ops/small-chunk.bin", Size: int64(size)}
+		s, id := openFileChunk(t, e, ctx, d, conn, upload, 0, 1)
 		written := make(chan error, 1)
 		go func() { written <- s.Write(ctx, bytes.Repeat([]byte{'o'}, size)) }()
 		got := 0
 		for got < window {
 			var data edgeproto.FileData
 			if err := json.Unmarshal(expectFrame(t, conn, edgeproto.TypeFileData, id).Payload, &data); err != nil || len(data.Data) > chunk {
-				t.Fatalf("data frame to an old Edge: %d bytes, %v", len(data.Data), err)
+				t.Fatalf("data frame with a clamped chunk: %d bytes, %v", len(data.Data), err)
 			}
 			got += len(data.Data)
 		}

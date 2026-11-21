@@ -33,8 +33,8 @@ var GenericProfile = sync.OnceValue(func() Profile {
 	return p
 })
 
-// GenericWire is the generic profile as sent: what the Edge reads with when the platform sends no
-// profiles (snmp.walk from platforms before Edge 1.0.5).
+// GenericWire is the built-in generic profile in wire form, used when no supplied profile
+// matches and the platform did not supply its own generic profile.
 var GenericWire = sync.OnceValue(func() edgeproto.SNMPProfile { return Wire(GenericProfile(), 0) })
 
 // Wire is a resolved profile (tables complete) as sent. Disabled tables are left out.

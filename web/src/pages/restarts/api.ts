@@ -122,7 +122,7 @@ export interface RestartObserver {
   /** Why not, when not observable: an observer reason code. */
   reason: string;
   detail: string;
-  /** How it is watched: "journal" or "properties" for systemd; empty for other forms and from an Edge too old to say. */
+  /** How it is watched: "journal" or "properties" for systemd; empty for other forms. */
   mode?: string;
   hooks: boolean;
 }

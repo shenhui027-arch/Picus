@@ -18,8 +18,7 @@ import (
 	"picus/internal/edgeproto"
 )
 
-// A server that names its chunk gets frames of up to FileMaxChunk; one from before that gets
-// FileLegacyChunk at most. Either way the Edge names its own in file.opened.
+// Downloads use the chunk named by the server, and the Edge names its own in file.opened.
 func TestFileChunkNegotiation(t *testing.T) {
 	dir := t.TempDir()
 	data := make([]byte, 3*edgeproto.FileMaxChunk+77)
@@ -57,17 +56,12 @@ func TestFileChunkNegotiation(t *testing.T) {
 		}
 	}
 	fileScript(t, cfg, realHelper().spawn, func(tt *termTunnel) {
-		if most := largest(tt, "old", fopen(edgeproto.FileOpDownload, dir+"/f")); most > edgeproto.FileLegacyChunk {
-			t.Errorf("a server that named no chunk got a frame of %d bytes", most)
-		}
 		o := fopen(edgeproto.FileOpDownload, dir+"/f")
-		o.Chunk = edgeproto.FileMaxChunk
-		if most := largest(tt, "new", o); most <= edgeproto.FileLegacyChunk || most > edgeproto.FileMaxChunk {
-			t.Errorf("largest frame %d, want up to %d", most, edgeproto.FileMaxChunk)
+		if most := largest(tt, "download", o); most != edgeproto.FileMaxChunk {
+			t.Errorf("largest frame %d, want %d", most, edgeproto.FileMaxChunk)
 		}
 		// Uploads in full-size frames are taken.
 		up := fupload(dir+"/g", int64(len(data)), false)
-		up.Chunk = edgeproto.FileMaxChunk
 		if closed := tt.upload("up", up, data, edgeproto.FileMaxChunk); closed.Reason != edgeproto.FileReasonDone || closed.SHA256 != sha(data) {
 			t.Fatalf("upload: %+v", closed)
 		}
@@ -167,7 +161,7 @@ func TestRealFileHelperLinksAndTraversal(t *testing.T) {
 	must(os.Symlink(base+"/secret", base+"/open/to-secret"))
 	must(os.Symlink(base+"/readable", base+"/open/to-readable"))
 	as := func(op, p string, size int64, overwrite bool) edgeproto.FileOpen {
-		return edgeproto.FileOpen{Window: "w1", RemainingSeconds: 60, User: cfg.User, Shell: cfg.Shell, Op: op, Path: p, Size: size, Overwrite: overwrite}
+		return edgeproto.FileOpen{Window: "w1", RemainingSeconds: 60, User: cfg.User, Shell: cfg.Shell, Op: op, Path: p, Chunk: edgeproto.FileMaxChunk, Size: size, Overwrite: overwrite}
 	}
 	tunnelScripts(t, func(a *Agent) {
 		a.Terminal = cfg

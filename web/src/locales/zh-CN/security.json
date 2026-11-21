@@ -54,8 +54,7 @@
     "bad_answer": "Edge 应答无法解析",
     "no_answer": "Edge 没有回答这条规则",
     "match_blocks": "Match 块另指了公钥来源，清点不完整",
-    "keys_command": "公钥由外部程序提供，清点不完整",
-    "builtin_params": "Edge 版本较旧，现场调整的门槛未生效"
+    "keys_command": "公钥由外部程序提供，清点不完整"
   },
   "skip": {
     "not_applicable": "不适用",

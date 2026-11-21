@@ -33,7 +33,6 @@ func (h *hub) openFile(ctx context.Context, deviceID int64, open edgeproto.FileO
 		id: id, sess: sess, opened: make(chan edgeproto.FileOpened, 1),
 		notify: make(chan struct{}, 1), acked: make(chan struct{}, 1), done: make(chan struct{}),
 	}
-	st.chunk, st.window = edgeproto.FileFlow(0)
 	sess.mu.Lock()
 	if sess.ended {
 		sess.mu.Unlock()
@@ -99,7 +98,7 @@ func (s *session) handleFile(envelope edgeproto.Envelope) {
 	switch envelope.Type {
 	case edgeproto.TypeFileOpened:
 		var opened edgeproto.FileOpened
-		if json.Unmarshal(envelope.Payload, &opened) != nil {
+		if json.Unmarshal(envelope.Payload, &opened) != nil || opened.Chunk <= 0 {
 			st.violation()
 			return
 		}

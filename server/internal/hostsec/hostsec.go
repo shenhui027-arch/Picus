@@ -26,7 +26,6 @@ import (
 // Devices is what the module needs from package devices.
 type Devices interface {
 	Devices(ctx context.Context) ([]devices.Device, error)
-	Link(deviceID int64) (devices.Link, bool)
 	Call(ctx context.Context, deviceID int64, method string, params any) (json.RawMessage, error)
 }
 
@@ -51,7 +50,6 @@ const (
 	runAttempts     = 2
 	recordDeadline  = 5 * time.Second
 	authWindowSlack = 10 * time.Minute
-	builtinParams   = "builtin_params"
 )
 
 // Module serves /api/v1/host-security and queues scans.
@@ -341,7 +339,6 @@ func (m *Module) scanDevice(ctx context.Context, args deviceArgs) error {
 	var root *string
 	params := edgeproto.SecurityScanParams{AuthWindowSeconds: authWindowSeconds}
 	var factsRules []hostrules.Rule
-	tuned := make(map[string]bool)
 	wanted := ruleIDs[:0]
 	for _, id := range ruleIDs {
 		rule, ok := hostrules.Lookup(id)
@@ -359,9 +356,6 @@ func (m *Module) scanDevice(ctx context.Context, args deviceArgs) error {
 				params.CheckParams = make(edgeproto.CheckParams)
 			}
 			params.CheckParams[id] = values
-			if rule.Tuned() {
-				tuned[id] = true
-			}
 		}
 	}
 	ruleIDs = wanted
@@ -369,11 +363,6 @@ func (m *Module) scanDevice(ctx context.Context, args deviceArgs) error {
 		status = "offline"
 	} else {
 		if len(params.Checks) > 0 {
-			usingBuiltinParams := false
-			if len(tuned) > 0 {
-				link, ok := m.devs.Link(d.ID)
-				usingBuiltinParams = !ok || !slices.Contains(link.Features, edgeproto.FeatureSecurityParams)
-			}
 			callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 			raw, err := m.devs.Call(callCtx, d.ID, edgeproto.MethodSecurityScan, params)
 			cancel()
@@ -407,16 +396,11 @@ func (m *Module) scanDevice(ctx context.Context, args deviceArgs) error {
 						unansweredDetail = c.Detail
 					} else {
 						answered = true
-						if usingBuiltinParams && tuned[id] && c.State == edgeproto.SecurityOK && c.Detail == "" {
-							c.Detail = builtinParams
-						}
 					}
 					result.Checks = append(result.Checks, c)
 				}
 				if !answered {
 					status, detail = "failed", unansweredDetail
-				} else if usingBuiltinParams {
-					detail = builtinParams
 				}
 			}
 		}

@@ -188,7 +188,7 @@ func TestRunSkillTool(t *testing.T) {
 	reload(t)
 
 	hosts := &fakeHosts{
-		host: devices.ToolHost{ID: 7, Name: "node-1", Online: true, Features: []string{edgeproto.FeatureSkillTool},
+		host: devices.ToolHost{ID: 7, Name: "node-1", Online: true,
 			SkillTools: &edgeproto.SkillToolScope{Enabled: true}},
 		result: edgeproto.SkillToolResult{Output: "role:slave\nmaster_link_status:down\n", DurationMS: 12, Program: "redis-cli", Address: "127.0.0.1:6379"},
 	}
@@ -241,10 +241,6 @@ func TestRunSkillTool(t *testing.T) {
 	refused("an argument that was not declared", map[string]any{"skill": "redis-check", "tool": "info", "host": "node-1", "args": map[string]any{"section": "memory", "host": "10.0.0.9"}}, "host")
 	refused("an unknown host", map[string]any{"skill": "redis-check", "tool": "info", "host": "node-9", "args": map[string]any{"section": "memory"}}, "node-9")
 
-	// An Edge that predates skill tools is never asked.
-	hosts.host.Features = []string{edgeproto.FeatureInspect}
-	refused("an old Edge", info, "不支持")
-	hosts.host.Features = []string{edgeproto.FeatureSkillTool}
 	// The owner did not allow it: said so by the platform from facts, and by the Edge itself.
 	hosts.host.SkillTools = &edgeproto.SkillToolScope{}
 	refused("a host whose owner did not allow it", info, "--allow-skill-tools")

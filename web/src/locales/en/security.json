@@ -54,8 +54,7 @@
     "bad_answer": "Unreadable Edge response",
     "no_answer": "No answer from the Edge",
     "match_blocks": "A Match block names other key sources; inventory incomplete",
-    "keys_command": "Keys come from a command; inventory incomplete",
-    "builtin_params": "Older Edge: site thresholds not applied"
+    "keys_command": "Keys come from a command; inventory incomplete"
   },
   "skip": {
     "not_applicable": "N/A",

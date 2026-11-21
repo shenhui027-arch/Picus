@@ -23,7 +23,7 @@
     "missing": "Not supported"
   },
   "reason": {
-    "missing": "This Edge is older than 1.0.5 and cannot write managed paths",
+    "missing": "The Edge has not reported its managed paths yet",
     "not_granted": "This path was not declared when the Edge was installed",
     "missing_dependency": "The directory or file does not exist",
     "permission_denied": "The Edge may not write there",

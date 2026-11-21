@@ -34,10 +34,8 @@ func ctx(t *testing.T) context.Context {
 	return c
 }
 
-// The whole path of a new platform and a 1.0.5 Edge: the platform sends its expanded profiles,
-// the Edge picks one from the system group and walks its tables, the platform classifies.
-// And the same devices through an older Edge (snmp.walk, generic tables, no profile named):
-// the platform picks the same profiles itself and the classification is the same.
+// The platform sends its expanded profiles, the Edge selects one and walks its tables,
+// and the platform classifies the resulting device.
 func TestProfilesEndToEnd(t *testing.T) {
 	cases := []struct {
 		sw      snmpsim.Switch
@@ -59,27 +57,18 @@ func TestProfilesEndToEnd(t *testing.T) {
 			if dev.Profile != c.profile || len(dev.Missing) != 0 || len(dev.CDPNeighbors) != c.cdp || len(dev.Interfaces) != len(c.sw.Interfaces) {
 				t.Fatalf("walk_profile: profile %q missing %v, %d CDP, %d interfaces", dev.Profile, dev.Missing, len(dev.CDPNeighbors), len(dev.Interfaces))
 			}
-			old, err := snmp.Walk(ctx(t), edgeproto.SNMPWalkParams{Address: addr, Credential: cred})
-			if err != nil {
-				t.Fatal(err)
+			o := discover.FromSNMP("", []edgeproto.SNMPDevice{dev})
+			var node *discover.Node
+			for i := range o.Nodes {
+				if o.Nodes[i].Attrs[discover.AttrAddress] == dev.Address {
+					node = &o.Nodes[i]
+				}
 			}
-			if old.Profile != "" || len(old.CDPNeighbors) != c.cdp || len(old.Interfaces) != len(dev.Interfaces) || len(old.FDB) != len(dev.FDB) {
-				t.Fatalf("walk: profile %q, %d CDP, %d interfaces", old.Profile, len(old.CDPNeighbors), len(old.Interfaces))
+			if node == nil {
+				t.Fatalf("no device node in %+v", o.Nodes)
 			}
-			for name, d := range map[string]edgeproto.SNMPDevice{"walk_profile": dev, "walk": old} {
-				o := discover.FromSNMP("", []edgeproto.SNMPDevice{d})
-				var node *discover.Node
-				for i := range o.Nodes {
-					if o.Nodes[i].Attrs[discover.AttrAddress] == d.Address {
-						node = &o.Nodes[i]
-					}
-				}
-				if node == nil {
-					t.Fatalf("%s: no device node in %+v", name, o.Nodes)
-				}
-				if node.Kind != discover.KindNetworkDevice || node.Attrs[discover.AttrSubtype] != c.subtype || node.Attrs["snmp_profile"] != c.profile {
-					t.Errorf("%s: node %s %v / %v, want %s / %s", name, node.Kind, node.Attrs[discover.AttrSubtype], node.Attrs["snmp_profile"], c.subtype, c.profile)
-				}
+			if node.Kind != discover.KindNetworkDevice || node.Attrs[discover.AttrSubtype] != c.subtype || node.Attrs["snmp_profile"] != c.profile {
+				t.Errorf("node %s %v / %v, want %s / %s", node.Kind, node.Attrs[discover.AttrSubtype], node.Attrs["snmp_profile"], c.subtype, c.profile)
 			}
 		})
 	}

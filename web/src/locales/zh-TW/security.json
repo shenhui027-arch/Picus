@@ -54,8 +54,7 @@
     "bad_answer": "Edge 應答無法解析",
     "no_answer": "Edge 沒有回答這條規則",
     "match_blocks": "Match 塊另指了公鑰來源，清點不完整",
-    "keys_command": "公鑰由外部程式提供，清點不完整",
-    "builtin_params": "Edge 版本較舊，現場調整的門檻未生效"
+    "keys_command": "公鑰由外部程式提供，清點不完整"
   },
   "skip": {
     "not_applicable": "不適用",

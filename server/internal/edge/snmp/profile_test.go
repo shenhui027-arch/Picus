@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,28 +82,5 @@ func TestWalkProfileRejectsBadProfiles(t *testing.T) {
 		Profiles: []edgeproto.SNMPProfile{bad}})
 	if err == nil || !strings.Contains(err.Error(), "档案格式不对") {
 		t.Fatalf("err = %v", err)
-	}
-}
-
-// snmp.walk answers platforms before Edge 1.0.5 exactly as before: the same keys, no profile.
-func TestWalkKeepsTheOldAnswer(t *testing.T) {
-	addr := serve(t, snmpsim.CiscoSwitch().Device(snmpsim.DemoCommunity))
-	dev := walk(t, addr)
-	raw, _ := json.Marshal(dev)
-	var keys map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &keys)
-	var got []string
-	for k := range keys {
-		got = append(got, k)
-	}
-	slices.Sort(got)
-	want := []string{"addresses", "address", "arp", "bridge_ports", "cdp_neighbors", "fdb", "interfaces", "lldp_chassis_id",
-		"lldp_neighbors", "lldp_ports", "sys_descr", "sys_name", "sys_object_id", "sys_services"}
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Errorf("keys = %v, want %v", got, want)
-	}
-	if len(dev.CDPNeighbors) == 0 {
-		t.Error("snmp.walk no longer reads CDP")
 	}
 }

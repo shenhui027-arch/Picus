@@ -8,7 +8,7 @@
 //
 //   - Edges: every interval the server asks each online Edge for the records it has not taken yet
 //     (restarts.list, edgeproto/restarts.go), together with whether each form can be observed there
-//     and the stretches it could not. An Edge too old for the method counts as "cannot observe".
+//     and the stretches it could not. An unavailable restart method counts as "cannot observe".
 //   - Kubernetes: the pods of every configured cluster (package kube); a container's restart
 //     counter that went up is a restart, its last termination says when and why.
 //

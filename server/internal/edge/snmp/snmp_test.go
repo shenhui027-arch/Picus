@@ -37,7 +37,7 @@ func walk(t *testing.T, addr string) edgeproto.SNMPDevice {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	dev, err := snmp.Walk(ctx, edgeproto.SNMPWalkParams{Address: addr, Credential: v2c(snmpsim.DemoCommunity)})
+	dev, err := snmp.WalkProfile(ctx, edgeproto.SNMPWalkProfileParams{Address: addr, Credential: v2c(snmpsim.DemoCommunity)})
 	if err != nil {
 		t.Fatalf("Walk: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestWalkFailedTableIsNilAndNamed(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	dev, err := snmp.Walk(ctx, edgeproto.SNMPWalkParams{Address: addr, Credential: v2c(snmpsim.DemoCommunity), TimeoutMillis: 150})
+	dev, err := snmp.WalkProfile(ctx, edgeproto.SNMPWalkProfileParams{Address: addr, Credential: v2c(snmpsim.DemoCommunity), TimeoutMillis: 150})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestWrongCommunity(t *testing.T) {
 	addr := serve(t, snmpsim.DemoSwitches()[0].Device(snmpsim.DemoCommunity))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	_, err := snmp.Walk(ctx, edgeproto.SNMPWalkParams{Address: addr, Credential: v2c(wrong), TimeoutMillis: 150})
+	_, err := snmp.WalkProfile(ctx, edgeproto.SNMPWalkProfileParams{Address: addr, Credential: v2c(wrong), TimeoutMillis: 150})
 	if err == nil {
 		t.Fatal("Walk with a wrong community succeeded")
 	}
@@ -271,7 +271,7 @@ func TestCancelReturnsPromptly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(150*time.Millisecond, cancel)
 	start := time.Now()
-	_, err := snmp.Walk(ctx, edgeproto.SNMPWalkParams{Address: addr, Credential: v2c(snmpsim.DemoCommunity), TimeoutMillis: 30000})
+	_, err := snmp.WalkProfile(ctx, edgeproto.SNMPWalkProfileParams{Address: addr, Credential: v2c(snmpsim.DemoCommunity), TimeoutMillis: 30000})
 	if !errors.Is(err, context.Canceled) || time.Since(start) > 3*time.Second {
 		t.Errorf("err = %v after %v, want context.Canceled promptly", err, time.Since(start))
 	}

@@ -215,7 +215,7 @@ func TestMethodErrorsAndUnknownMethods(t *testing.T) {
 
 // The hello declares a feature only when the Edge has all of its methods.
 func TestHelloFeatures(t *testing.T) {
-	got := helloFeatures(map[string]Method{edgeproto.MethodSNMPProbe: nil, edgeproto.MethodSNMPWalk: snmpWalk, edgeproto.MethodKubeGet: snmpWalk})
+	got := helloFeatures(map[string]Method{edgeproto.MethodSNMPProbe: nil, edgeproto.MethodKubeGet: snmpWalkProfile})
 	if want := []string{edgeproto.FeatureKube, edgeproto.FeatureTerminal, edgeproto.FeatureFile}; !slices.Equal(got, want) {
 		t.Errorf("features = %v, want %v", got, want)
 	}

@@ -157,7 +157,7 @@ func TestKubeProxyNotConfigured(t *testing.T) {
 			t.Errorf("err = %v, want %s", err, edgeproto.KubeErrNotConfigured)
 		}
 	}
-	// The agent answers kube.get even without a proxy, so the server can tell "not configured" from an old Edge.
+	// The agent answers kube.get with KubeErrNotConfigured when no proxy is configured.
 	a := &Agent{}
 	a.defaults()
 	fn, ok := a.methods[edgeproto.MethodKubeGet]

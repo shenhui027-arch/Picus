@@ -61,7 +61,7 @@ type SkillToolResult struct {
 }
 
 // SkillToolScope is the owner's switches for skill tools and the connections the Edge has, as it
-// sends them with facts; nil from an Edge too old to have skill tools.
+// sends them with facts. The scope is nil when unreported.
 type SkillToolScope struct {
 	Enabled bool `json:"enabled"` // --allow-skill-tools
 	Scripts bool `json:"scripts"` // --allow-skill-scripts

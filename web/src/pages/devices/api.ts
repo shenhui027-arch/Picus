@@ -32,24 +32,24 @@ export interface DeviceFacts {
   boot_time: string;
   disks: DeviceDisk[] | null;
   interfaces: DeviceInterface[] | null;
-  /** What the machine's owner lets the platform do there (Edge flags); missing from an Edge too old to report it. Lists may be null. */
+  /** What the machine's owner lets the platform do there (Edge flags); missing until the Edge reports it. Lists may be null. */
   scope?: DeviceScope | null;
-  /** Whether the machine's owner opened remote terminals, and as which system user; missing from an Edge too old to report it. */
+  /** Whether the machine's owner opened remote terminals, and as which system user; missing until the Edge reports it. */
   terminal?: { enabled: boolean; user: string; shell: string; /** The user is root or in a group that is as good as root. */ privileged?: boolean;
     /** Which directions of file transfer the owner opened, and the limits (0 or missing = not reported). */
     upload?: boolean; download?: boolean; max_file_bytes?: number; max_window_bytes?: number;
     /** Why the Edge cannot open a terminal on this machine right now (it checks on every report); empty when it can. */
     unavailable?: string;
-    /** The owner lets approvers grant root sessions here (Edge 1.0.5 and later), and the root shell helper answers. */
+    /** The owner lets approvers grant root sessions here, and the root shell helper answers. */
     root?: boolean;
     /** The owner allowed root, but root shells cannot open now; for people. */
     root_unavailable?: string;
   } | null;
-  /** Whether the owner turned container collection on, the socket in use and the runtime answering there (empty when none); missing from an Edge too old to report it. */
+  /** Whether the owner turned container collection on, the socket in use and the runtime answering there (empty when none); missing until the Edge reports it. */
   containers?: { enabled: boolean; socket?: string; runtime?: string } | null;
-  /** The owner's grant for skill tools and the connections the Edge has (no secrets); missing from an Edge too old to report it. */
+  /** The owner's grant for skill tools and the connections the Edge has (no secrets); missing until the Edge reports it. */
   skill_tools?: DeviceSkillTools | null;
-  /** What the Edge can do here, with why not; missing from an Edge too old to report it. */
+  /** What the Edge can do here, with why not; missing until the Edge reports it. */
   capabilities?: DeviceCapability[] | null;
   /** The machine's mechanisms as the Edge found them. */
   host?: { systemd_version?: number; cgroup?: number; selinux?: string; apparmor?: boolean } | null;
@@ -174,7 +174,7 @@ export interface HostContainer {
 
 /**
  * How container collection stands on one host: `collected` (items is the full list), `not_enabled`
- * (the owner left it off), `failed` (reason / detail say why), `unknown` (never reported, or an Edge too old).
+ * (the owner left it off), `failed` (reason / detail say why), `unknown` (never reported).
  */
 export interface HostContainers {
   state: 'collected' | 'not_enabled' | 'failed' | 'unknown';

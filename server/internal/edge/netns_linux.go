@@ -27,7 +27,7 @@ import (
 // shorter and say so in HostObservation.Incomplete.
 //
 // Where ns/net cannot be read (kernels before 3.8), no namespace but the Edge's own shows: the
-// Edge then reports the host's sockets only, as it did before 1.0.4.
+// Edge then reports only the host's sockets.
 
 // containerIDPattern is a runtime's container id as cgroup paths carry it: Docker, containerd,
 // CRI-O and Podman all use 64 hex digits ("/docker/<id>", "docker-<id>.scope", "crio-<id>.scope",

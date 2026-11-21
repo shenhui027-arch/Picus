@@ -355,12 +355,8 @@ func (l *restartLog) method(ctx context.Context, raw json.RawMessage) (any, erro
 	if len(ids) != 0 {
 		l.mu.Lock()
 		socket := l.containerSocket
-		// An ID with no recorded owner predates ownership tracking: it is checked against the current
-		// runtime only while no other runtime was ever seen here, where it may still run.
-		single := !slices.ContainsFunc(slices.Collect(maps.Values(l.containerOwners)), func(owner string) bool { return owner != socket })
 		ids = slices.DeleteFunc(ids, func(id string) bool {
-			owner, ok := l.containerOwners[id]
-			return ok && owner != socket || !ok && !single
+			return l.containerOwners[id] != socket
 		})
 		l.mu.Unlock()
 		if socket != "" && len(ids) != 0 {

@@ -747,20 +747,6 @@ func (m *Module) runSNMP(ctx context.Context, force bool) {
 	wg.Wait()
 }
 
-// walkSNMP uses the profile-aware method on Edge 1.0.5 and later. Earlier Edges only support snmp.walk.
-func (m *Module) walkSNMP(ctx context.Context, edgeID int64, address string, credential edgeproto.SNMPCredential, into *edgeproto.SNMPDevice) error {
-	err := m.callEdge(ctx, edgeID, edgeproto.MethodSNMPWalkProfile,
-		edgeproto.SNMPWalkProfileParams{Address: address, Credential: credential, Profiles: snmpprofiles.Current().Wire()},
-		m.walkTimeout, into)
-	var f *failure
-	if errors.As(err, &f) && f.Code == "edge_outdated" {
-		*into = edgeproto.SNMPDevice{}
-		return m.callEdge(ctx, edgeID, edgeproto.MethodSNMPWalk,
-			edgeproto.SNMPWalkParams{Address: address, Credential: credential}, m.walkTimeout, into)
-	}
-	return err
-}
-
 func (m *Module) scanProfile(ctx context.Context, p profile, force bool) (outcome, error) {
 	credential, err := m.credential(p)
 	if err != nil {
@@ -836,7 +822,9 @@ func (m *Module) scanProfile(ctx context.Context, p profile, force bool) (outcom
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i].err = m.walkSNMP(ctx, p.EdgeDeviceID, address, credential, &results[i].device)
+			results[i].err = m.callEdge(ctx, p.EdgeDeviceID, edgeproto.MethodSNMPWalkProfile,
+				edgeproto.SNMPWalkProfileParams{Address: address, Credential: credential, Profiles: snmpprofiles.Current().Wire()},
+				m.walkTimeout, &results[i].device)
 			capDevice(&results[i].device)
 			results[i].device.Address = address
 		}()
