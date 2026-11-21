@@ -420,19 +420,31 @@ copy_catalog() {
 }
 
 # platform_image <registry prefix>: makes picus/picus:$VERSION available here (it also runs picus_cli), and
-# under the registry's name when there is one. The package's own image wins over a same-named one already here.
+# under the registry's name when there is one. One source is chosen, the package's own image first, then the
+# registry's; both names are then pointed at it, so the binary that checks the configuration is the one
+# Compose starts, even where an earlier build of the same version is still tagged here.
 platform_image() {
   local_name=picus/picus:$VERSION
   name=$1$local_name
   tarball=$PKG/images/picus-$VERSION.tar.gz
   if [ -f "$tarball" ]; then
     docker load -i "$tarball"
-  elif ! docker image inspect "$local_name" > /dev/null 2>&1 && ! docker image inspect "$name" > /dev/null 2>&1; then
-    [ -n "$1" ] || die "找不到平台镜像 $name：本机没有，发布包里也没有 images/picus-$VERSION.tar.gz。请用完整的发布包，或用 --registry 指定存放它的镜像仓库。"
-    docker pull "$name" || die "拉取镜像 $name 失败。"
+    source=$local_name
+  elif [ "$name" = "$local_name" ]; then
+    docker image inspect "$local_name" > /dev/null 2>&1 ||
+      die "找不到平台镜像 $local_name：本机没有，发布包里也没有 images/picus-$VERSION.tar.gz。请用完整的发布包，或用 --registry 指定存放它的镜像仓库。"
+    source=$local_name
+  else
+    docker image inspect "$name" > /dev/null 2>&1 || docker pull "$name" || die "拉取镜像 $name 失败。"
+    source=$name
   fi
-  docker image inspect "$local_name" > /dev/null 2>&1 || docker tag "$name" "$local_name"
-  [ "$name" = "$local_name" ] || docker image inspect "$name" > /dev/null 2>&1 || docker tag "$local_name" "$name"
+  [ "$source" = "$local_name" ] || docker tag "$source" "$local_name"
+  [ "$source" = "$name" ] || docker tag "$source" "$name"
+  PLATFORM_IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$local_name") || die "无法读取平台镜像 $local_name。"
+  if [ "$name" != "$local_name" ] && [ "$(docker image inspect -f '{{.Id}}' "$name")" != "$PLATFORM_IMAGE_ID" ]; then
+    die "镜像 $name 与 $local_name 不是同一个镜像，无法确定要运行哪一个。请删掉本机这两个标签后重试。"
+  fi
+  say "平台镜像：$name（$PLATFORM_IMAGE_ID）"
 }
 
 # prepare_images: every other image the package's compose files need with the rendered settings in $ENVF.
