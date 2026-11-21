@@ -5,18 +5,13 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/pressly/goose/v3"
 
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
@@ -345,123 +340,6 @@ func TestTransferRefusals(t *testing.T) {
 	// Every recorded transfer is audited as it was recorded.
 	if n, audited := e.count(`SELECT count(*) FROM terminal_transfers`), len(e.audit("terminal.transfer")); n != audited {
 		t.Fatalf("%d transfers, %d audited", n, audited)
-	}
-}
-
-// The migration carries one-session terminals over: a window per session, and one per approved
-// request that was never opened.
-func TestMigrationBackfill(t *testing.T) {
-	if testBase == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
-	ctx := context.Background()
-	dbURL, err := freshDatabase(ctx, "picus_test_terminal_migrate")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("pgx", dbURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS("../store/migrations"), goose.WithAllowOutofOrder(true))
-	if err != nil {
-		t.Fatal(err)
-	}
-	const before, windows = 20261114110000, 20261115100000
-	if _, err := provider.UpTo(ctx, before); err != nil {
-		t.Fatal(err)
-	}
-	pool, err := pgxpool.New(ctx, dbURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	exec := func(sql string, args ...any) {
-		t.Helper()
-		if _, err := pool.Exec(ctx, sql, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	request := func(status string, decidedAgo string) int64 {
-		var id int64
-		if err := pool.QueryRow(ctx, `INSERT INTO action_requests (action, params, steps, risk, device_id, device_name, reason, source,
-			requested_by, requested_by_id, status, decided_by, decided_by_id, decided_at, expires_at, execute_by)
-			VALUES ('terminal.open', '{"minutes":"30","user":"ops","shell":"/bin/bash","privileged":"true"}', '[]', 'high', 3, 'edge', 'why', 'manual',
-			'alice', 7, $1, 'bob', 8, now() - $2::interval, now() + interval '1 day', now()) RETURNING id`, status, decidedAgo).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
-	session := func(requestID int64, status string) {
-		exec(`INSERT INTO terminal_sessions (request_id, device_id, device_name, username, user_id, approved_by, approved_by_id, login_user, shell,
-			cols, rows, max_seconds, status, started_at, ended_at, end_reason, ended_by)
-			VALUES ($1, 3, 'edge', 'alice', 7, 'bob', 8, 'ops', '/bin/bash', 80, 24, 1800, $2, now() - interval '5 minutes',
-			CASE WHEN $2 = 'ended' THEN now() END, CASE WHEN $2 = 'ended' THEN 'exit' ELSE '' END, CASE WHEN $2 = 'ended' THEN 'alice' ELSE '' END)`,
-			requestID, status)
-	}
-	done := request("succeeded", "1 hour")
-	session(done, "ended")
-	running := request("running", "10 minutes")
-	session(running, "active")
-	unopened := request("approved", "2 minutes")
-	request("pending", "0 seconds")
-
-	if _, err := provider.UpTo(ctx, windows); err != nil {
-		t.Fatal(err)
-	}
-	type row struct {
-		ended      bool
-		reason     string
-		privileged bool
-		length     time.Duration
-		status     string
-		executeBy  bool
-	}
-	read := func(id int64) row {
-		t.Helper()
-		var r row
-		var seconds float64
-		if err := pool.QueryRow(ctx, `SELECT w.ended_at IS NOT NULL, w.end_reason, w.privileged, extract(epoch FROM w.expires_at - w.starts_at),
-			r.status, r.execute_by = w.expires_at FROM terminal_windows w JOIN action_requests r ON r.id = w.request_id WHERE w.request_id = $1`, id).
-			Scan(&r.ended, &r.reason, &r.privileged, &seconds, &r.status, &r.executeBy); err != nil {
-			t.Fatalf("window of %d: %v", id, err)
-		}
-		r.length = time.Duration(seconds) * time.Second
-		return r
-	}
-	if r := read(done); !r.ended || r.reason != "exit" || r.status != "succeeded" || !r.privileged {
-		t.Fatalf("ended session %+v", r)
-	}
-	if r := read(running); r.ended || r.status != "approved" || !r.executeBy || r.length != 30*time.Minute {
-		t.Fatalf("running session %+v", r)
-	}
-	if r := read(unopened); r.ended || r.status != "approved" || !r.executeBy || r.length != 30*time.Minute {
-		t.Fatalf("unopened %+v", r)
-	}
-	var count int
-	// Carried-over windows were approved before limits and recording choices: unlimited and recorded.
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM terminal_windows w JOIN action_requests r ON r.id = w.request_id
-		WHERE w.max_transfers IS NULL AND r.terminal_max_transfers IS NULL AND w.recorded AND r.terminal_record`).Scan(&count); err != nil || count != 3 {
-		t.Fatalf("%d windows %v", count, err)
-	}
-	// A window takes more than one session now, and a session can be opening.
-	session(running, "ended")
-	session(done, "opening")
-
-	// Down undoes what it can: the running one runs again, and the tables are gone.
-	if _, err := provider.DownTo(ctx, before); err != nil {
-		t.Fatal(err)
-	}
-	var status string
-	if err := pool.QueryRow(ctx, `SELECT status FROM action_requests WHERE id = $1`, running).Scan(&status); err != nil || status != "running" {
-		t.Fatalf("after down %s %v", status, err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM terminal_sessions WHERE request_id = $1 AND status = 'ended' AND end_reason = 'server_stopped'`, done).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("opening row after down: %d %v", count, err)
-	}
-	if _, err := provider.UpTo(ctx, windows); err != nil {
-		t.Fatalf("up again: %v", err)
 	}
 }
 

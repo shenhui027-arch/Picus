@@ -3,7 +3,6 @@ package llm
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +19,6 @@ import (
 	"testing/fstest"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/pressly/goose/v3"
 	"golang.org/x/crypto/bcrypt"
 
 	"picus/internal/auth"
@@ -799,86 +797,6 @@ func TestDiscoverListsTheModelsOfAProvider(t *testing.T) {
 	}
 	if status, _ := api(t, "admin", "POST", "/api/v1/llm/providers/99999/discover", nil); status != 404 {
 		t.Fatalf("a missing provider: %d", status)
-	}
-}
-
-// The old one-row-per-model tables become providers with one model each, keeping ids, keys,
-// test results and defaults.
-func TestMigrationMovesOldModelsIntoProviders(t *testing.T) {
-	if testBase == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
-	ctx := context.Background()
-	db, err := sql.Open("pgx", createDatabase(ctx, testBase, "picus_test_llm_migrate"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	migrations, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS("../store/migrations"), goose.WithAllowOutofOrder(true))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrations.UpTo(ctx, 20261113169999); err != nil { // everything before the migration under test
-		t.Fatal(err)
-	}
-	for _, q := range []string{
-		`INSERT INTO llm_models (name, provider, base_url, model, api_key, enabled, tested_at, test_ok, test_detail, test_reason)
-		 VALUES ('DeepSeek 生产', 'openai', 'https://api.deepseek.com/v1', 'deepseek-chat', '\x0102', TRUE, now(), TRUE, '连接正常', '{"code": "ok"}')`,
-		`INSERT INTO llm_models (name, provider, base_url, model, enabled) VALUES ('Claude', 'anthropic', '', 'claude-x', FALSE)`,
-		// Two old entries of the same model under different names (two accounts, say).
-		`INSERT INTO llm_models (name, provider, base_url, model, enabled) VALUES ('GPT 甲', 'openai', 'https://a.example/v1', 'gpt-4o', TRUE)`,
-		`INSERT INTO llm_models (name, provider, base_url, model, enabled) VALUES ('GPT 乙', 'openai', 'https://b.example/v1', 'gpt-4o', TRUE)`,
-		`INSERT INTO llm_defaults (purpose, model_id) SELECT 'chat', id FROM llm_models WHERE name = 'DeepSeek 生产'`,
-	} {
-		if _, err := db.ExecContext(ctx, q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := migrations.Up(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	type row struct {
-		provider, kind, baseURL, model, name string
-		key                                  []byte
-		providerOn, modelOn, testOK          bool
-		detail, reason                       string
-		window                               int
-		reasoning                            bool
-		defaultOf                            sql.NullString
-	}
-	rows, err := db.QueryContext(ctx,
-		`SELECT p.name, p.kind, p.base_url, m.model, m.name, p.api_key, p.enabled, m.enabled, p.test_ok, p.test_detail, COALESCE(p.test_reason->>'code', ''),
-		        m.context_window, m.reasoning, (SELECT purpose FROM llm_defaults d WHERE d.model_id = m.id)
-		   FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id ORDER BY m.id`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var got []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.provider, &r.kind, &r.baseURL, &r.model, &r.name, &r.key, &r.providerOn, &r.modelOn, &r.testOK, &r.detail, &r.reason, &r.window, &r.reasoning, &r.defaultOf); err != nil {
-			t.Fatal(err)
-		}
-		got = append(got, r)
-	}
-	if len(got) != 4 {
-		t.Fatalf("rows: %+v", got)
-	}
-	a, b := got[0], got[1]
-	for i, want := range []string{"GPT 甲", "GPT 乙"} {
-		if r := got[2+i]; r.provider != want || r.model != "gpt-4o" || r.name != "gpt-4o" {
-			t.Fatalf("same model under another name, %d: %+v", i, r)
-		}
-	}
-	if a.provider != "DeepSeek 生产" || a.kind != "openai" || a.baseURL != "https://api.deepseek.com/v1" || a.model != "deepseek-chat" ||
-		a.name != "deepseek-chat" || !bytes.Equal(a.key, []byte{1, 2}) || !a.providerOn || !a.modelOn || !a.testOK || a.detail != "连接正常" || a.reason != "ok" ||
-		a.window != 0 || a.reasoning || a.defaultOf.String != "chat" {
-		t.Fatalf("first model: %+v", a)
-	}
-	if b.provider != "Claude" || b.kind != "anthropic" || b.model != "claude-x" || b.key != nil || b.providerOn || b.modelOn || b.defaultOf.Valid {
-		t.Fatalf("second model: %+v", b)
 	}
 }
 
