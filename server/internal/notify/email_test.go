@@ -10,6 +10,7 @@ import (
 
 	"picus/internal/config"
 	"picus/internal/incidents"
+	"picus/internal/investigate"
 	"picus/internal/jobs"
 )
 
@@ -115,6 +116,42 @@ func TestEmailPasswordStaysOnTheServer(t *testing.T) {
 }
 
 func mustPort(smtp *fakeSMTP) int { p, _ := strconv.Atoi(smtp.port()); return p }
+
+func TestRenderEmailMarksWaivedChecks(t *testing.T) {
+	const root = "数据库连接池耗尽"
+	c := investigate.Concluded{ReportID: 7, IncidentID: 42, Status: investigate.StatusAwaitingReview, RootCause: root}
+	ordinary := buildConclusion(c, "订单服务超时", "P2", "orders", "orders", "https://picus.example.com")
+	c.SystemGaps = conclusionReviewGaps()
+	review := buildConclusion(c, "订单服务超时", "P2", "orders", "orders", "https://picus.example.com")
+	for _, tc := range []struct {
+		lang, heading, label, reviewLabel, caveat string
+	}{
+		{"zh-CN", "调查结论", "根因", "根因（待人工复核）", conclusionReviewCaveat},
+		{"zh-TW", "調查結論", "根因", "根因（待人工複核）", "排除第一候選 192.168.10.100 的依據未核驗"},
+		{"en", "Investigation conclusion", "Root cause", "Root cause (needs review)", "The evidence for ruling out the top candidate 192.168.10.100 is not verified"},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			subject, text, html := renderEmail(ordinary, tc.lang, time.UTC)
+			if subject != "[Picus][P2] 订单服务超时" || !strings.HasPrefix(text, tc.heading+" · P2\n订单服务超时\n") ||
+				!strings.Contains(text, "\n\n"+tc.label+": "+root) || !strings.Contains(html, ">"+tc.label+"</div>"+root+"</div>") ||
+				!strings.Contains(html, "border-left:3px solid #4c3fb0") {
+				t.Fatalf("ordinary email:\n%s\n%s\n%s", subject, text, html)
+			}
+			for _, body := range []string{text, html} {
+				if strings.Contains(body, tc.reviewLabel) || strings.Contains(body, tc.caveat) {
+					t.Errorf("ordinary email contains a review notice: %s", body)
+				}
+			}
+			reviewSubject, text, html := renderEmail(review, tc.lang, time.UTC)
+			if reviewSubject != subject || !strings.Contains(text, "\n\n"+tc.reviewLabel+": "+root+"\n"+tc.caveat) ||
+				!strings.Contains(html, ">"+tc.reviewLabel+"</div>"+root+`<div style="color:#b7791f;margin-top:4px">`+tc.caveat+"</div>") ||
+				!strings.Contains(html, "border-left:3px solid #b7791f") || !strings.Contains(html, "height:4px;background:#4c3fb0") ||
+				strings.Contains(text, "\n\n"+tc.label+": ") || strings.Contains(html, ">"+tc.label+"</div>") {
+				t.Errorf("review email:\n%s\n%s\n%s", reviewSubject, text, html)
+			}
+		})
+	}
+}
 
 // One alert cycle is one thread per recipient: the first email sets the Message-ID, later ones reply to
 // it with the same subject; more triggers within the window become one reply; the recovery is not held back.

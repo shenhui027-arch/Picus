@@ -48,12 +48,8 @@ func (s *Service) Conclusion(ctx context.Context, tx pgx.Tx, c investigate.Concl
 	return err
 }
 
-// buildConclusion words the conclusion message (Event "conclusion"; Color "green" for a root cause or
-// no fault, "grey" when inconclusive). Title "【分析结论】<incident title>". Text lines, joined by a blank
-// line as buildMessage does: **级别**, **服务** (when set), **结论**: the root cause, else "未发现故障：" +
-// no-fault reason, else "证据不足，未能确定根因"; **对象** (when set); "[查看分析](<publicURL>/incidents/<id>?report=<report>#investigation)"
-// when publicURL is set (msg.Link the same address). Incident carries id, title, severity, service,
-// group key.
+// buildConclusion words the conclusion message, with an orange review notice for a root cause
+// with waived checks, green for other root causes or no fault, and grey when inconclusive.
 func buildConclusion(c investigate.Concluded, title, severity, service, groupKey, publicURL string) Message {
 	msg := Message{
 		Event: "conclusion",
@@ -68,6 +64,13 @@ func buildConclusion(c investigate.Concluded, title, severity, service, groupKey
 	case c.RootCause != "":
 		conclusion, msg.Color = c.RootCause, "green"
 		msg.Conclusion, msg.ConclusionKind = c.RootCause, "root_cause"
+		if checks := investigate.WaivedChecks(c.SystemGaps); len(checks) > 0 {
+			// Keep the notification timely by sending the caveat with the conclusion before review.
+			msg.Title, msg.Color, msg.Review = "【分析结论·待人工复核】"+title, "orange", true
+			for _, check := range checks {
+				msg.Unverified = append(msg.Unverified, unverifiedCheck{Code: check.Code, TopObject: check.TopObject})
+			}
+		}
 	case c.NoFault != "":
 		conclusion, msg.Color = "未发现故障："+c.NoFault, "green"
 		msg.Conclusion, msg.ConclusionKind = c.NoFault, "no_fault"
@@ -78,6 +81,10 @@ func buildConclusion(c investigate.Concluded, title, severity, service, groupKey
 		lines = append(lines, "**服务**："+service)
 	}
 	lines = append(lines, "**结论**："+conclusion)
+	if msg.Review {
+		word := func(key string) string { return emailWords[key][0] }
+		lines = append(lines, "**待人工复核**："+unverifiedText(msg.Unverified, word, strings.TrimSpace))
+	}
 	if c.Object != "" {
 		lines = append(lines, "**对象**："+c.Object)
 	}
@@ -87,4 +94,26 @@ func buildConclusion(c investigate.Concluded, title, severity, service, groupKey
 	}
 	msg.Text = strings.Join(lines, "\n\n")
 	return msg
+}
+
+func unverifiedText(checks []unverifiedCheck, word, clean func(string) string) string {
+	var lines []string
+	seen := make(map[string]bool, len(checks))
+	for _, check := range checks {
+		var line string
+		switch check.Code {
+		case "ruled_out_uncited", "earlier_top_root_cause":
+			line = word("unverified_top_any")
+			if top := clean(check.TopObject); top != "" {
+				line = fmt.Sprintf(word("unverified_top"), top)
+			}
+		default:
+			line = word("unverified_other")
+		}
+		if !seen[line] {
+			seen[line] = true
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, word("unverified_separator"))
 }

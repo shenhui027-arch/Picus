@@ -2,6 +2,7 @@ package investigate
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -15,6 +16,36 @@ type Concluded struct {
 	RootCause  string
 	NoFault    string
 	Object     string
+	SystemGaps []Gap
+}
+
+// WaivedCheck identifies a report check that was waived and the candidate it concerns.
+type WaivedCheck struct {
+	Code      string
+	TopObject string
+}
+
+// WaivedChecks returns the problems recorded in check_waived gaps.
+func WaivedChecks(gaps []Gap) []WaivedCheck {
+	var checks []WaivedCheck
+	for _, gap := range gaps {
+		if gap.Code != "check_waived" {
+			continue
+		}
+		problems, ok := gap.Params["problems"].([]draftProblem)
+		if !ok {
+			// Stored gaps are decoded through map[string]any.
+			raw, err := json.Marshal(gap.Params["problems"])
+			if err != nil || json.Unmarshal(raw, &problems) != nil {
+				continue
+			}
+		}
+		for _, problem := range problems {
+			object, _ := problem.Params["top_object"].(string)
+			checks = append(checks, WaivedCheck{Code: problem.Code, TopObject: object})
+		}
+	}
+	return checks
 }
 
 // ConcludedHook runs inside the transaction that stored the report; it only writes rows and queues
@@ -44,6 +75,7 @@ func (m *Module) concluded(ctx context.Context, tx pgx.Tx, reportID int64) error
 	c := Concluded{
 		ReportID: report.ID, IncidentID: report.IncidentID, Status: report.Status,
 		RootCause: report.RootCause, NoFault: report.NoFault, Object: report.Object,
+		SystemGaps: report.SystemGaps,
 	}
 	for _, hook := range m.concludedHooks {
 		if err := hook(ctx, tx, c); err != nil {

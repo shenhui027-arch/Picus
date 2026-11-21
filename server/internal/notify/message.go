@@ -17,12 +17,19 @@ type Message struct {
 	Link     string           `json:"link"`     // console address of the incident; empty without a public URL
 	Incident *incidentPayload `json:"incident"` // nil for workflow and test messages
 
-	Object         string    `json:"object,omitempty"`
-	Rule           string    `json:"rule,omitempty"`
-	GroupID        int64     `json:"group_id,omitempty"`
-	Conclusion     string    `json:"conclusion,omitempty"`
-	ConclusionKind string    `json:"conclusion_kind,omitempty"`
-	Digest         []Message `json:"digest,omitempty"`
+	Object         string            `json:"object,omitempty"`
+	Rule           string            `json:"rule,omitempty"`
+	GroupID        int64             `json:"group_id,omitempty"`
+	Conclusion     string            `json:"conclusion,omitempty"`
+	ConclusionKind string            `json:"conclusion_kind,omitempty"`
+	Review         bool              `json:"review,omitempty"`
+	Unverified     []unverifiedCheck `json:"unverified,omitempty"`
+	Digest         []Message         `json:"digest,omitempty"`
+}
+
+type unverifiedCheck struct {
+	Code      string `json:"code"`
+	TopObject string `json:"top_object"`
 }
 
 // incidentPayload is the incident part of the generic webhook body.
