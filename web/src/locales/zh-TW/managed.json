@@ -36,7 +36,7 @@
   "enable": "啟用",
   "disable": "停用",
   "disableHint": "停用會取消排隊中的下發",
-  "enableHint": "啟用後依目前設定重新提出一次下發",
+  "enableHint": "啟用後按當前配置重新提出一次下發",
   "remove": "移除",
   "removeTitle": "移除 {{name}}？",
   "removeBody": "之後儲存的改動不再下發到這台機器，已寫入的檔案保持不動。",
