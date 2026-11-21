@@ -552,11 +552,32 @@ func (s *store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 }
 
 // prune deletes automatic non-traffic edges and unmanaged automatic nodes unseen for olderThan.
+// It also forgets orphaned device hosts and their topology without waiting for them to age.
 // An automatic traffic edge is retained for retention after going idle for idleAfter or losing an endpoint.
 // Manual objects and acknowledged offline objects are exempt.
 // Nodes with manual relations and all their ancestors along the owner chain are also exempt.
 func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.Duration) (nodes, edges int64, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `WITH device_hosts AS MATERIALIZED (
+			SELECT DISTINCT substring(key from 8)::bigint AS device_id
+			FROM topology_nodes WHERE kind = 'host' AND owner_id IS NULL AND key ~ '^device:[0-9]{1,18}$'
+		)
+		SELECT device_id FROM device_hosts h WHERE NOT EXISTS (SELECT 1 FROM devices d WHERE d.id = h.device_id)`)
+		if err != nil {
+			return fmt.Errorf("find orphaned device hosts: %w", err)
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return fmt.Errorf("find orphaned device hosts: %w", err)
+		}
+		for _, id := range ids {
+			removed, _, err := forgetDevice(ctx, tx, "system", id)
+			if err != nil {
+				return err
+			}
+			nodes += int64(removed)
+		}
+
 		tag, err := tx.Exec(ctx,
 			`DELETE FROM topology_edges e WHERE e.source <> 'manual'
 			 AND e.last_seen_at < now() - $1::double precision * interval '1 second'
@@ -606,7 +627,7 @@ func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.
 		if err != nil {
 			return err
 		}
-		nodes = tag.RowsAffected()
+		nodes += tag.RowsAffected()
 		return nil
 	})
 	if err != nil {

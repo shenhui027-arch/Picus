@@ -15,6 +15,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 
@@ -189,6 +190,7 @@ func setup(t *testing.T) *env {
 			`DELETE FROM topology_presence_changes`, `DELETE FROM topology_removals`,
 			`DELETE FROM topology_snmp_profiles`, `DELETE FROM audit_log WHERE action LIKE 'topology.%'`,
 			`DELETE FROM users WHERE username LIKE 'topotest-%'`,
+			`DELETE FROM devices WHERE name LIKE 'topotest-device-%'`,
 		} {
 			if _, err := pool.Exec(context.Background(), sql); err != nil {
 				t.Fatalf("%s: %v", sql, err)
@@ -196,6 +198,10 @@ func setup(t *testing.T) *env {
 		}
 	}
 	reset()
+	mustExec(t, pool, `INSERT INTO devices (id, name) OVERRIDING SYSTEM VALUE
+		SELECT i, 'topotest-device-' || i FROM (
+			SELECT generate_series(1, 20) UNION ALL SELECT unnest(ARRAY[21, 30, 40, 41, 42, 43])
+		) AS ids(i) ON CONFLICT (id) DO NOTHING`)
 	hashed, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
@@ -259,6 +265,19 @@ func (e *env) apply(obs discover.Observation) applied {
 		e.t.Fatalf("apply %s: %v", obs.Source, err)
 	}
 	return res
+}
+
+func (e *env) removeDevice(id int64) {
+	e.t.Helper()
+	ctx := context.Background()
+	if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM devices WHERE id = $1`, id); err != nil {
+			return err
+		}
+		return e.mod.ForgetDevice(ctx, tx, "admin", id)
+	}); err != nil {
+		e.t.Fatalf("remove device %d: %v", id, err)
+	}
 }
 
 // do sends a request as role; a non-nil body is sent as JSON. It decodes a JSON answer into out when given.

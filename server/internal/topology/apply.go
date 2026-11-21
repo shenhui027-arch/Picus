@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +24,20 @@ import (
 const applyLock = 0x70_69_63_75_73_74_6f_70 // "picustop"
 
 const devicePrefix = "device:"
+
+func deviceIDOf(key string) (int64, bool) {
+	digits, ok := strings.CutPrefix(key, devicePrefix)
+	if !ok {
+		return 0, false
+	}
+	for _, digit := range digits {
+		if digit < '0' || digit > '9' {
+			return 0, false
+		}
+	}
+	id, err := strconv.ParseInt(digits, 10, 64)
+	return id, err == nil && id > 0
+}
 
 // applied is what one observation changed.
 type applied struct {
@@ -94,14 +109,36 @@ func (a *applier) resolve(id int64) int64 {
 // Presence rows of merged or removed nodes are deleted.
 // A complete runtime list includes stopped containers; missing automatic containers and their
 // host-owned middleware are removed immediately.
+// Under the shared transaction lock, apply sees committed deletions, and a later ForgetDevice
+// cleans up earlier applies. Stale device observations may only resolve weak hosts by alias.
 func (a *applier) run(ctx context.Context) error {
 	var roots, owned []discover.Node
+	var deviceIDs []int64
+	missingDevices := map[int64]bool{}
 	for _, n := range a.obs.Nodes {
 		switch {
 		case n.Owner != "":
 			owned = append(owned, n)
 		case !isMachine(n.Kind):
 			roots = append(roots, n)
+		default:
+			if id, ok := deviceIDOf(n.Key); ok && !missingDevices[id] {
+				deviceIDs = append(deviceIDs, id)
+				missingDevices[id] = true
+			}
+		}
+	}
+	if len(deviceIDs) > 0 {
+		rows, err := a.tx.Query(ctx, `SELECT id FROM devices WHERE id = ANY($1::bigint[])`, deviceIDs)
+		if err != nil {
+			return fmt.Errorf("check observed devices: %w", err)
+		}
+		var id int64
+		if _, err := pgx.ForEachRow(rows, []any{&id}, func() error {
+			delete(missingDevices, id)
+			return nil
+		}); err != nil {
+			return fmt.Errorf("check observed devices: %w", err)
 		}
 	}
 	if err := a.keyedBatch(ctx, roots); err != nil {
@@ -111,11 +148,21 @@ func (a *applier) run(ctx context.Context) error {
 		if n.Owner != "" || !isMachine(n.Kind) {
 			continue
 		}
-		id, err := a.machine(ctx, n)
+		deviceID, managed := deviceIDOf(n.Key)
+		create := !managed || !missingDevices[deviceID]
+		if !create {
+			if !n.Weak || n.Strict || len(n.Aliases) == 0 {
+				continue
+			}
+			n.Key = ""
+		}
+		id, err := a.machine(ctx, n, create)
 		if err != nil {
 			return fmt.Errorf("node %s %q: %w", n.Kind, n.Ref, err)
 		}
-		a.refs[n.Ref] = id
+		if id != 0 {
+			a.refs[n.Ref] = id
+		}
 	}
 	for len(owned) > 0 {
 		var layer, pending []discover.Node
@@ -218,7 +265,11 @@ func (a *applier) run(ctx context.Context) error {
 			if host.Kind != discover.KindHost || host.Attrs[discover.AttrDeviceID] == nil {
 				continue
 			}
-			hostID := a.resolve(a.refs[host.Ref])
+			hostID, ok := a.refs[host.Ref]
+			if !ok {
+				continue
+			}
+			hostID = a.resolve(hostID)
 			containers, _ := host.Attrs[discover.AttrContainers].(map[string]any)
 			// Only a list the runtime gave in full says a container is gone.
 			if dropped, _ := containers["dropped"].(int); containers["state"] == discover.ContainersCollected && dropped == 0 {
@@ -622,7 +673,7 @@ func (a *applier) loadMachines(ctx context.Context, ids []int64) (map[int64]mach
 //     known by its name or address alone is a placeholder for the real one); otherwise the IP or
 //     name simply moves to the node that reported it last;
 //   - a strict node follows stricter rules, see strictMachine.
-func (a *applier) machine(ctx context.Context, n discover.Node) (int64, error) {
+func (a *applier) machine(ctx context.Context, n discover.Node, create bool) (int64, error) {
 	keyID, hits, err := a.lookup(ctx, n)
 	if err != nil {
 		return 0, err
@@ -707,6 +758,9 @@ func (a *applier) machine(ctx context.Context, n discover.Node) (int64, error) {
 
 	var survivor machine
 	if len(group) == 0 {
+		if !create {
+			return 0, nil
+		}
 		id, err := a.insert(ctx, n, n.Key, nil)
 		if err != nil {
 			return 0, err
