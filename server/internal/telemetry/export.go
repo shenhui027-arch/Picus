@@ -2,10 +2,12 @@ package telemetry
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"net"
+	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
@@ -132,6 +134,74 @@ func (m *Module) AlertRules(ctx context.Context) ([]v1.RuleGroup, error) {
 		return nil, m.upstream(prometheusSource, err)
 	}
 	return result.Groups, nil
+}
+
+// RuleGroupFields holds supplemental fields from the runtime rules API. Durations are in seconds.
+// A nil field means the upstream did not report a value.
+type RuleGroupFields struct {
+	Name        string            `json:"name"`
+	File        string            `json:"file"`
+	Interval    *float64          `json:"interval"`
+	Limit       *int              `json:"limit"`
+	QueryOffset *float64          `json:"queryOffset"`
+	Rules       []AlertRuleFields `json:"rules"`
+}
+
+// AlertRuleFields holds the runtime fields needed to match and supplement a loaded alerting rule.
+type AlertRuleFields struct {
+	Name          string   `json:"name"`
+	KeepFiringFor *float64 `json:"keepFiringFor"`
+}
+
+// AlertRuleFields reads supplemental fields from the same source as AlertRules.
+func (m *Module) AlertRuleFields(ctx context.Context) ([]RuleGroupFields, error) {
+	client, base, err := m.promClient()
+	if err != nil {
+		return nil, m.upstream(prometheusSource, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, m.timeout)
+	defer cancel()
+	endpoint := client.URL("/api/v1/rules", nil)
+	query := endpoint.Query()
+	query.Set("type", "alert")
+	endpoint.RawQuery = query.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return nil, m.upstream(prometheusSource, err)
+	}
+	resp, body, err := client.Do(ctx, req)
+	if err != nil {
+		return nil, m.upstream(prometheusSource, err)
+	}
+	code := resp.StatusCode
+	if code/100 != 2 && code != http.StatusBadRequest && code != http.StatusUnprocessableEntity {
+		kind := v1.ErrClient
+		if code/100 == 5 {
+			kind = v1.ErrServer
+		}
+		err := &v1.Error{Type: kind, Msg: fmt.Sprintf("HTTP status: %d", code), Detail: string(body)}
+		return nil, m.upstream(prometheusSource, err)
+	}
+	var response struct {
+		Status string `json:"status"`
+		Data   *struct {
+			Groups []RuleGroupFields `json:"groups"`
+		} `json:"data"`
+		ErrorType v1.ErrorType `json:"errorType"`
+		Error     string       `json:"error"`
+	}
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, m.upstream(prometheusSource, &badResponseError{err})
+	}
+	if response.Status == "error" {
+		err := &v1.Error{Type: response.ErrorType, Msg: redactAuth(response.Error, base.AuthHeader)}
+		return nil, m.upstream(prometheusSource, err)
+	}
+	if response.Status != "success" || code/100 != 2 || response.Data == nil {
+		err := &badResponseError{errors.New("unexpected Prometheus response status")}
+		return nil, m.upstream(prometheusSource, err)
+	}
+	return response.Data.Groups, nil
 }
 
 // Services judges every known service now, over the default one-hour range of the overview.

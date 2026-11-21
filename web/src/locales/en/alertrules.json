@@ -159,6 +159,15 @@
     "drifted_one": "{{count}} difference",
     "drifted_other": "{{count}} differences",
     "unreadable": "Cannot read the loaded rules",
-    "download": "Download rule file"
+    "download": "Download rule file",
+    "visibleInSync": "Visible fields match",
+    "unverified": "Only the fields the runtime API shows were checked; not checked: {{fields}}",
+    "separator": ", ",
+    "field": {
+      "group_interval": "group evaluation interval",
+      "group_query_offset": "group query offset",
+      "group_limit": "group alert limit",
+      "keep_firing_for": "keep_firing_for"
+    }
   }
 }

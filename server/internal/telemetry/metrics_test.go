@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -43,6 +44,73 @@ func (f *fakePrometheus) lastQuery() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.query
+}
+
+func TestAlertRuleFieldsDecodesOptionalFieldsWithAuth(t *testing.T) {
+	const authHeader = "Bearer rule-fields-test"
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/prometheus/api/v1/rules" || r.URL.Query().Get("type") != "alert" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != authHeader {
+			http.Error(w, "missing authentication", http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `{"status":"success","data":{"groups":[
+			{"name":"current","file":"current.yml","interval":30.5,"limit":0,"queryOffset":0,
+			 "rules":[{"name":"Zero","keepFiringFor":0},{"name":"NonZero","keepFiringFor":300}]},
+			{"name":"older","file":"older.yml","rules":[{"name":"Unknown"}]}
+		]}}`)
+	}))
+	defer prom.Close()
+	m := newModule(prom.URL+"/prometheus", "", "")
+	m.source = func(name string) config.Component {
+		return config.Component{Name: name, URL: prom.URL + "/prometheus", AuthHeader: authHeader}
+	}
+
+	groups, err := m.AlertRuleFields(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 2 {
+		t.Fatalf("groups = %+v, want two", groups)
+	}
+	current, older := groups[0], groups[1]
+	if current.Name != "current" || current.File != "current.yml" ||
+		current.Interval == nil || *current.Interval != 30.5 || current.Limit == nil || *current.Limit != 0 ||
+		current.QueryOffset == nil || *current.QueryOffset != 0 {
+		t.Fatalf("current group fields = %+v", current)
+	}
+	if len(current.Rules) != 2 || current.Rules[0].Name != "Zero" ||
+		current.Rules[0].KeepFiringFor == nil || *current.Rules[0].KeepFiringFor != 0 ||
+		current.Rules[1].Name != "NonZero" || current.Rules[1].KeepFiringFor == nil || *current.Rules[1].KeepFiringFor != 300 {
+		t.Fatalf("current rules = %+v", current.Rules)
+	}
+	if older.Name != "older" || older.File != "older.yml" ||
+		older.Interval != nil || older.Limit != nil || older.QueryOffset != nil ||
+		len(older.Rules) != 1 || older.Rules[0].Name != "Unknown" || older.Rules[0].KeepFiringFor != nil {
+		t.Fatalf("older group fields = %+v", older)
+	}
+}
+
+func TestAlertRuleFieldsRejectsOversizedResponse(t *testing.T) {
+	const maxBody = 128
+	const response = `{"status":"success","data":{"groups":[]}}`
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, response)
+		w.(http.Flusher).Flush()
+		_, _ = io.WriteString(w, strings.Repeat(" ", maxBody))
+	}))
+	defer prom.Close()
+	m := newModule(prom.URL, "", "")
+	m.maxBody = maxBody
+
+	_, err := m.AlertRuleFields(t.Context())
+	if failure, ok := FailureOf(err); !ok || failure.Code != "telemetry.response_too_large" {
+		t.Fatalf("error = %v, failure = %+v", err, failure)
+	}
 }
 
 func TestQueryRangeConvertsMatrixAndExpandsIntervals(t *testing.T) {

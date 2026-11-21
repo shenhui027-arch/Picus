@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -129,6 +130,52 @@ func (f *fakeMimir) currentGroup() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.group
+}
+
+func TestRulerDriftChecksGroupAndKeepFiringFor(t *testing.T) {
+	mimir := &fakeMimir{}
+	server := httptest.NewServer(mimir)
+	defer server.Close()
+	s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, nil)
+	setTestRuleCatalog(t, rulerTestCatalog(t, true))
+	d := s.delivery(t.Context())
+	const group = `name: picus-custom
+rules:
+  - alert: HighLoad
+    expr: up == 0
+    labels:
+      severity: warning
+`
+	for _, tc := range []struct {
+		name       string
+		groupField string
+		ruleField  string
+		difference string
+	}{
+		{name: "keep firing", ruleField: "    keep_firing_for: 5m\n", difference: "规则 HighLoad 的恢复保持时间（keep_firing_for）不同"},
+		{name: "zero keep firing", ruleField: "    keep_firing_for: 0s\n"},
+		{name: "interval", groupField: "interval: 30s\n", difference: "规则组的评估间隔不同"},
+		{name: "default interval explicitly set", groupField: "interval: 1m\n", difference: "规则组的评估间隔不同"},
+		{name: "zero interval means the default", groupField: "interval: 0s\n"},
+		{name: "zero query offset explicitly set", groupField: "query_offset: 0s\n", difference: "规则组的查询偏移不同"},
+		{name: "limit", groupField: "limit: 10\n", difference: "规则组的告警数量上限不同"},
+		{name: "group labels", groupField: "labels: {team: ops}\n", difference: "规则组的标签不同"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mimir.mu.Lock()
+			mimir.group = tc.groupField + group + tc.ruleField
+			mimir.mu.Unlock()
+			wantState, wantDifferences := "in_sync", []string{}
+			if tc.difference != "" {
+				wantState = "drifted"
+				wantDifferences = []string{tc.difference}
+			}
+			got := s.drift(t.Context(), d)
+			if got.State != wantState || !slices.Equal(got.Differences, wantDifferences) || got.Unverified == nil || len(got.Unverified) != 0 {
+				t.Fatalf("drift = %+v, want %s with differences %q and no unverified fields", got, wantState, wantDifferences)
+			}
+		})
+	}
 }
 
 func newExternalRuleTestService(t *testing.T, source config.Component, log *slog.Logger) *Service {
@@ -338,6 +385,28 @@ rules:
   expr: up == 0
 `
 
+func TestRulerPublishRestoresGroupWhenReadbackAddsInterval(t *testing.T) {
+	mimir := &fakeMimir{group: testPreviousGroup}
+	var reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == testGroupPath && r.Method == http.MethodGet && reads.Add(1) == 2 {
+			_, _ = io.WriteString(w, "interval: 30s\n"+mimir.currentGroup())
+			return
+		}
+		mimir.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, nil)
+	d := s.delivery(t.Context())
+	failure := requireRulePublishCode(t, s.publishRuler(t.Context(), d, rulerTestCatalog(t, true)), "alertrules.ruler_not_applied")
+	if got, ok := failure.Params["differences"].([]string); !ok || !slices.Equal(got, []string{"规则组的评估间隔不同"}) {
+		t.Fatalf("differences = %v", failure.Params["differences"])
+	}
+	if got := mimir.currentGroup(); got != testPreviousGroup {
+		t.Fatalf("restored group = %q, want %q", got, testPreviousGroup)
+	}
+}
+
 func TestRulerRestoreFailed(t *testing.T) {
 	mimir := &fakeMimir{group: testPreviousGroup}
 	var posts atomic.Int32
@@ -476,6 +545,93 @@ func TestFilePublishChecksNames(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Join(s.dir, fileName)); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("file-mode publication must leave the file untouched: %v", err)
+			}
+		})
+	}
+}
+
+func TestFileDriftChecksAvailableRuntimeFields(t *testing.T) {
+	const ruleFieldsUnavailable = "private upstream detail"
+	baseUnverified := []string{"group_interval", "group_query_offset"}
+	allUnverified := []string{"group_interval", "group_limit", "group_query_offset", "keep_firing_for"}
+	for _, tc := range []struct {
+		name          string
+		groupFields   string
+		ruleFields    string
+		query         string
+		requestFails  bool
+		readerMissing bool
+		difference    string
+		unverified    []string
+	}{
+		{
+			name: "keep firing", groupFields: `,"limit":0`, ruleFields: `,"keepFiringFor":300`,
+			difference: "规则 HighLoad 的恢复保持时间（keep_firing_for）不同", unverified: baseUnverified,
+		},
+		{
+			name: "zero keep firing with effective interval and offset", groupFields: `,"limit":0,"queryOffset":8`,
+			ruleFields: `,"keepFiringFor":0`, unverified: baseUnverified,
+		},
+		{
+			name: "keep firing missing", groupFields: `,"limit":0`,
+			unverified: []string{"group_interval", "group_query_offset", "keep_firing_for"},
+		},
+		{
+			name: "limit changed", groupFields: `,"limit":10`, ruleFields: `,"keepFiringFor":0`,
+			difference: "规则组的告警数量上限不同", unverified: baseUnverified,
+		},
+		{
+			name: "limit missing", ruleFields: `,"keepFiringFor":0`,
+			unverified: []string{"group_interval", "group_limit", "group_query_offset"},
+		},
+		{
+			name: "supplemental request failed", requestFails: true, query: "up == 1",
+			difference: "规则 HighLoad 的表达式不同", unverified: allUnverified,
+		},
+		{name: "optional reader missing", readerMissing: true, unverified: allUnverified},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query := tc.query
+			if query == "" {
+				query = "up == 0"
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != testLoadedRules {
+					http.NotFound(w, r)
+					return
+				}
+				if tc.requestFails && r.URL.Query().Get("type") == "alert" {
+					http.Error(w, ruleFieldsUnavailable, http.StatusInternalServerError)
+					return
+				}
+				_, _ = io.WriteString(w, `{"status":"success","data":{"groups":[{
+					"name":"picus-custom","file":"/rules/picus-custom.yml","interval":17`+tc.groupFields+`,
+					"rules":[{"type":"alerting","name":"HighLoad","query":"`+query+`",
+						"labels":{"severity":"warning"}`+tc.ruleFields+`}]
+				}]}}`)
+			}))
+			defer server.Close()
+			var logs bytes.Buffer
+			log := slog.New(slog.NewTextHandler(&logs, nil))
+			s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, log)
+			if tc.readerMissing {
+				s.rules = struct{ Rules }{s.rules}
+			}
+			groups, err := s.rules.AlertRules(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := s.fileDrift(t.Context(), rulerTestCatalog(t, true), groups)
+			wantState, wantDifferences := "in_sync", []string{}
+			if tc.difference != "" {
+				wantState = "drifted"
+				wantDifferences = []string{tc.difference}
+			}
+			if got.State != wantState || !slices.Equal(got.Differences, wantDifferences) || !slices.Equal(got.Unverified, tc.unverified) {
+				t.Fatalf("drift = %+v, want %s with differences %q and unverified %q", got, wantState, wantDifferences, tc.unverified)
+			}
+			if tc.requestFails && (!strings.Contains(logs.String(), "telemetry.upstream_error") || strings.Contains(logs.String(), ruleFieldsUnavailable)) {
+				t.Fatalf("expected only the supplemental failure code in the log, got %q", logs.String())
 			}
 		})
 	}

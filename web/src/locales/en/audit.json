@@ -207,7 +207,20 @@
     "catalog_reload": "Reread config files",
     "catalog_self_heal": "Rebuilt config file from history",
     "catalog_import": "Imported pre-upgrade setting",
-    "catalog_import_skipped": "Skipped invalid upgrade import"
+    "catalog_import_skipped": "Skipped invalid upgrade import",
+    "alertmanager_config_download": "Downloaded the Alertmanager configuration",
+    "alertmanager_config_import": "Imported an Alertmanager configuration",
+    "alertmanager_config_import_recover": "Undid an unfinished Alertmanager configuration change",
+    "alertmanager_config_revert_accept": "Left an incompletely undone Alertmanager configuration as is",
+    "alertmanager_config_rollback": "Rolled back an Alertmanager configuration import",
+    "managed_delivery_apply": "Managed path delivery result",
+    "managed_delivery_approve": "Approved a managed path delivery",
+    "managed_delivery_propose": "Proposed a managed path delivery",
+    "managed_delivery_reject": "Rejected a managed path delivery",
+    "managed_delivery_supersede": "Managed path delivery superseded",
+    "managed_target_create": "Added a managed path target",
+    "managed_target_delete": "Removed a managed path target",
+    "managed_target_update": "Changed a managed path target"
   },
   "errors": {
     "invalid_time": "Invalid time range"

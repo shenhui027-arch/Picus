@@ -207,7 +207,20 @@
     "catalog_reload": "重新讀取配置檔案",
     "catalog_self_heal": "按版本重建配置檔案",
     "catalog_import": "匯入升級前的設定",
-    "catalog_import_skipped": "跳過無效的升級匯入"
+    "catalog_import_skipped": "跳過無效的升級匯入",
+    "alertmanager_config_download": "下載 Alertmanager 配置",
+    "alertmanager_config_import": "匯入 Alertmanager 配置",
+    "alertmanager_config_import_recover": "撤回未完成的 Alertmanager 配置操作",
+    "alertmanager_config_revert_accept": "確認保留未撤回的 Alertmanager 配置",
+    "alertmanager_config_rollback": "回滾 Alertmanager 配置匯入",
+    "managed_delivery_apply": "受管路徑下發結果",
+    "managed_delivery_approve": "批准受管路徑下發",
+    "managed_delivery_propose": "提議受管路徑下發",
+    "managed_delivery_reject": "拒絕受管路徑下發",
+    "managed_delivery_supersede": "受管路徑下發被新版本取代",
+    "managed_target_create": "新增受管路徑目標",
+    "managed_target_delete": "刪除受管路徑目標",
+    "managed_target_update": "修改受管路徑目標"
   },
   "errors": {
     "invalid_time": "時間範圍不合法"

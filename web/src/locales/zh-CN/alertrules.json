@@ -159,6 +159,15 @@
     "drifted_one": "{{count}} 处不一致",
     "drifted_other": "{{count}} 处不一致",
     "unreadable": "读不到已加载的规则",
-    "download": "下载规则文件"
+    "download": "下载规则文件",
+    "visibleInSync": "可见字段一致",
+    "unverified": "只核验了运行时接口能看到的字段，未核验：{{fields}}",
+    "separator": "、",
+    "field": {
+      "group_interval": "规则组评估间隔",
+      "group_query_offset": "规则组查询偏移",
+      "group_limit": "规则组告警数量上限",
+      "keep_firing_for": "恢复保持时间（keep_firing_for）"
+    }
   }
 }
