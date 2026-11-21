@@ -35,6 +35,8 @@
   "more": "更多",
   "enable": "启用",
   "disable": "停用",
+  "disableHint": "停用会取消排队中的下发",
+  "enableHint": "启用后按当前配置重新提出一次下发",
   "remove": "移除",
   "removeTitle": "移除 {{name}}？",
   "removeBody": "之后保存的改动不再下发到这台机器，已写入的文件保持不动。",
@@ -71,7 +73,8 @@
     "applied": "已生效",
     "failed": "失败",
     "rejected": "已拒绝",
-    "superseded": "已被取代"
+    "superseded": "已被取代",
+    "cancelled": "已取消"
   },
   "trigger": {
     "change": "{{who}} 保存后自动提出",
@@ -81,6 +84,7 @@
   "rejectedBy": "{{who}} 拒绝",
   "autoApproved": "自动批准",
   "unchanged": "内容未变，仅重载",
+  "inFlight": "停用之前就已开始，结果照常记录，不会自动撤销",
   "approve": "批准",
   "reject": "拒绝",
   "rejectTitle": "拒绝这次下发",
@@ -103,7 +107,8 @@
     "no_answer": "Edge 的答复无法识别",
     "not_loaded": "Alertmanager 重载后运行的不是新文件，已恢复上一份（单文件 bind 挂载看不到替换，请挂载所在目录）",
     "outside_file": "配置引用了 Alertmanager 目录以外的新文件，Edge 拒绝写入",
-    "content_missing": "下发内容已清除，请重新下发"
+    "content_missing": "下发内容已清除，请重新下发",
+    "target_disabled": "目标停用，已取消"
   },
   "errors": {
     "invalid_kind": "不支持的下发类型",
@@ -116,7 +121,7 @@
     "unavailable": "暂时无法判断能否下发",
     "too_large": "生成的文件超过 512 KB，无法经 Edge 下发",
     "not_found": "下发目标或记录不存在",
-    "target_disabled": "这个目标已停用",
+    "target_disabled": "下发目标已停用，排队中的下发已取消",
     "device_not_found": "机器不存在",
     "capability_missing": "这台机器的 Edge 不能写这个文件",
     "target_exists": "这台机器已经是下发目标",

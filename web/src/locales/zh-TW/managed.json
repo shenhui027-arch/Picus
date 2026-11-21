@@ -35,6 +35,8 @@
   "more": "更多",
   "enable": "啟用",
   "disable": "停用",
+  "disableHint": "停用會取消排隊中的下發",
+  "enableHint": "啟用後按當前配置重新提出一次下發",
   "remove": "移除",
   "removeTitle": "移除 {{name}}？",
   "removeBody": "之後儲存的改動不再下發到這台機器，已寫入的檔案保持不動。",
@@ -71,7 +73,8 @@
     "applied": "已生效",
     "failed": "失敗",
     "rejected": "已拒絕",
-    "superseded": "已被取代"
+    "superseded": "已被取代",
+    "cancelled": "已取消"
   },
   "trigger": {
     "change": "{{who}} 儲存後自動提出",
@@ -81,6 +84,7 @@
   "rejectedBy": "{{who}} 拒絕",
   "autoApproved": "自動批准",
   "unchanged": "內容未變，僅過載",
+  "inFlight": "停用之前就已開始，結果照常記錄，不會自動撤銷",
   "approve": "批准",
   "reject": "拒絕",
   "rejectTitle": "拒絕這次下發",
@@ -103,7 +107,8 @@
     "no_answer": "Edge 的答覆無法識別",
     "not_loaded": "Alertmanager 過載後執行的不是新檔案，已恢復上一份（單檔案 bind 掛載看不到替換，請掛載所在目錄）",
     "outside_file": "配置引用了 Alertmanager 目錄以外的新檔案，Edge 拒絕寫入",
-    "content_missing": "下發內容已清除，請重新下發"
+    "content_missing": "下發內容已清除，請重新下發",
+    "target_disabled": "目標停用，已取消"
   },
   "errors": {
     "invalid_kind": "不支援的下發類型",
@@ -116,7 +121,7 @@
     "unavailable": "暫時無法判斷能否下發",
     "too_large": "生成的檔案超過 512 KB，無法經 Edge 下發",
     "not_found": "下發目標或記錄不存在",
-    "target_disabled": "這個目標已停用",
+    "target_disabled": "下發目標已停用，排隊中的下發已取消",
     "device_not_found": "機器不存在",
     "capability_missing": "這台機器的 Edge 不能寫這個檔案",
     "target_exists": "這台機器已經是下發目標",

@@ -8,7 +8,7 @@ import { api } from '../../lib/api';
  */
 export type ManagedKind = 'prometheus_rules' | 'alertmanager';
 
-export type DeliveryStatus = 'pending' | 'approved' | 'running' | 'applied' | 'failed' | 'rejected' | 'superseded';
+export type DeliveryStatus = 'pending' | 'approved' | 'running' | 'applied' | 'failed' | 'rejected' | 'superseded' | 'cancelled';
 
 export interface DeviceCap {
   state: 'ok' | 'degraded' | 'unavailable' | 'missing';
@@ -63,6 +63,8 @@ export interface Delivery {
   result_message?: string;
   previous_sha256?: string;
   finished_at?: string;
+  /** Already sent to the Edge when its target was disabled: the outcome is recorded, nothing is undone. */
+  started_before_disable: boolean;
   may_decide: boolean;
 }
 

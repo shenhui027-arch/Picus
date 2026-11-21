@@ -24,6 +24,7 @@ const (
 	StatusFailed     = "failed"     // see ResultCode
 	StatusRejected   = "rejected"   // a person said no
 	StatusSuperseded = "superseded" // a newer delivery of the same target replaced it before it ran
+	StatusCancelled  = "cancelled"  // the target was disabled before it ran
 )
 
 // Source produces the file a kind of target should hold.
@@ -105,6 +106,9 @@ type Delivery struct {
 	ResultMessage  string     `json:"result_message,omitempty"`
 	PreviousSHA256 string     `json:"previous_sha256,omitempty"`
 	FinishedAt     *time.Time `json:"finished_at,omitempty"`
+	// StartedBeforeDisable marks a delivery that had already started when the target was disabled.
+	// Its result is recorded as usual, without an automatic rollback.
+	StartedBeforeDisable bool `json:"started_before_disable"`
 	// MayDecide is whether the asking user may approve or reject it now (pending, admin, not barred
 	// by the self-approval rule).
 	MayDecide bool `json:"may_decide"`

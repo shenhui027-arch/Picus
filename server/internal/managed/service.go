@@ -254,8 +254,24 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 	if utf8.RuneCountInString(note) > 500 {
 		return Delivery{}, refusal(http.StatusBadRequest, "managed.note_too_long", "备注不能超过 500 字")
 	}
+	var targetID int64
+	err := m.pool.QueryRow(ctx, `SELECT target_id FROM managed_deliveries WHERE id = $1`, id).Scan(&targetID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Delivery{}, refusal(http.StatusNotFound, "managed.not_found", "下发记录不存在")
+	}
+	if err != nil {
+		return Delivery{}, err
+	}
 	var delivery Delivery
-	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		var enabled bool
+		err := tx.QueryRow(ctx, `SELECT enabled FROM managed_targets WHERE id = $1 FOR SHARE`, targetID).Scan(&enabled)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refusal(http.StatusNotFound, "managed.not_found", "下发记录不存在")
+		}
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, deliverySelect+` WHERE d.id = $1 FOR UPDATE OF d`, id)
 		if err != nil {
 			return err
@@ -266,6 +282,9 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 		}
 		if err != nil {
 			return err
+		}
+		if !enabled {
+			return refusal(http.StatusConflict, "managed.target_disabled", "下发目标已停用，排队中的下发已取消")
 		}
 		if delivery.Status != StatusPending {
 			return refusal(http.StatusConflict, "managed.not_pending", "这条下发已不在待审批状态")
@@ -370,6 +389,7 @@ func (m *Module) updateTarget(ctx context.Context, id int64, autoApprove, enable
 		return Target{}, err
 	}
 	var target Target
+	var reenabled bool
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, targetSelect+` WHERE t.id = $1 FOR UPDATE OF t`, id)
 		if err != nil {
@@ -392,7 +412,33 @@ func (m *Module) updateTarget(ctx context.Context, id int64, autoApprove, enable
 		}
 		if enabled != nil && target.Enabled != *enabled {
 			target.Enabled = *enabled
+			reenabled = target.Enabled
 			detail["enabled"] = target.Enabled
+			if !target.Enabled {
+				inFlight, err := tx.Exec(ctx, `UPDATE managed_deliveries SET started_before_disable = true
+					WHERE target_id = $1 AND status = 'running'`, id)
+				if err != nil {
+					return err
+				}
+				rows, err := tx.Query(ctx, `UPDATE managed_deliveries
+					SET status = 'cancelled', result_code = 'target_disabled', sealed = NULL, finished_at = now()
+					WHERE target_id = $1 AND status IN ('pending','approved') RETURNING id`, id)
+				if err != nil {
+					return err
+				}
+				cancelled, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+				if err != nil {
+					return err
+				}
+				for _, deliveryID := range cancelled {
+					if err := auth.AuditDetailIn(ctx, tx, user.Username, "managed.delivery.cancel", fmt.Sprintf("managed_delivery:%d", deliveryID),
+						map[string]any{"kind": target.Kind, "device_id": target.DeviceID, "target_id": id, "reason": "target_disabled"}); err != nil {
+						return err
+					}
+				}
+				detail["cancelled"] = len(cancelled)
+				detail["in_flight"] = inFlight.RowsAffected()
+			}
 		}
 		target.UpdatedBy = user.Username
 		if err := tx.QueryRow(ctx, `UPDATE managed_targets SET auto_approve = $2, enabled = $3,
@@ -404,6 +450,11 @@ func (m *Module) updateTarget(ctx context.Context, id int64, autoApprove, enable
 	})
 	if err != nil {
 		return Target{}, err
+	}
+	if reenabled {
+		if _, err := m.propose(ctx, id, user.Username, false); err != nil {
+			m.log.Warn("propose managed delivery after enabling target", "kind", target.Kind, "target_id", id, "error", err)
+		}
 	}
 	for _, device := range devices {
 		if device.ID == target.DeviceID {
