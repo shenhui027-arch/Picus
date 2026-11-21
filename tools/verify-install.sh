@@ -126,8 +126,9 @@ in_a "for _ in \$(seq 1 30); do wget -q -O /dev/null http://127.0.0.1:5281/api/h
 in_a "docker port grafana" | grep '127.0.0.1:5281' >/dev/null
 
 say "A: a custom alert rule reaches Prometheus (the platform can write the shared rules directory)"
-# The platform answers 201 only after Prometheus has reloaded and reports the rule. The password is
-# the product's documented first-run default, on an instance that exists for this check alone.
+# A console save writes the rule into catalog.d and answers only after Prometheus has reloaded and
+# reports it. The password is the product's documented first-run default, on an instance that exists
+# for this check alone.
 docker exec -i $ID-a sh -eu <<'EOS'
 api=http://127.0.0.1:5280/api/v1
 json='Content-Type: application/json'
@@ -135,7 +136,9 @@ cookie=$(wget -q -S -O /dev/null --header "$json" --post-data '{"username":"admi
   sed -n 's/.*Set-Cookie: \(picus_session=[^;]*\).*/\1/p')
 test -n "$cookie"
 wget -q -O /dev/null --header "$json" --header "Cookie: $cookie" \
-  --post-data '{"name":"VerifyInstallRule","expr":"vector(1) > 2","for":"1m","severity":"warning","summary":"verify"}' "$api/alert-rules"
+  --post-data '{"items":[{"key":"VerifyInstallRule","value":{"name":"VerifyInstallRule","expr":"vector(1) > 2","for":"1m","severity":"warning","summary":"verify"}}],"base_versions":{"VerifyInstallRule":0}}' \
+  "$api/catalog/alert-rules/batch"
+test -f /opt/picus/catalog.d/alert-rules/ui/VerifyInstallRule.yaml
 docker exec prometheus wget -q -O - http://127.0.0.1:9090/api/v1/rules | grep VerifyInstallRule > /dev/null
 ls -ln /srv/picus-data/prometheus-rules
 EOS
