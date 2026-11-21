@@ -249,12 +249,19 @@ func (m *Module) runTraces(ctx context.Context) {
 		ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
 		defer cancel()
 		containers := m.containerNames(ctx)
-		n, err := m.store.forgetTracedContainerHosts(ctx, containers)
+		n, kept, err := m.store.forgetTracedContainerHosts(ctx, containers)
 		if err != nil {
 			return outcome{}, err
 		}
 		if n > 0 {
 			m.log.Info("forget traced container hosts", "hosts", n)
+		}
+		slices.Sort(kept)
+		if !slices.Equal(kept, m.tracedKept) {
+			if len(kept) > 0 {
+				m.log.Info("keep traced container hosts with manual relations", "hosts", kept)
+			}
+			m.tracedKept = kept
 		}
 		services, err := m.telemetry.Services(ctx)
 		if err != nil {

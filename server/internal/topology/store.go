@@ -553,7 +553,8 @@ func (s *store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 
 // prune deletes automatic non-traffic edges and unmanaged automatic nodes unseen for olderThan.
 // An automatic traffic edge is retained for retention after going idle for idleAfter or losing an endpoint.
-// Manual and acknowledged offline objects are exempt from these deletions.
+// Manual objects and acknowledged offline objects are exempt.
+// Nodes with manual relations and all their ancestors along the owner chain are also exempt.
 func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.Duration) (nodes, edges int64, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
@@ -582,9 +583,17 @@ func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.
 		}
 		edges += tag.RowsAffected()
 		tag, err = tx.Exec(ctx,
-			`DELETE FROM topology_nodes n
+			`WITH RECURSIVE related AS (
+			     SELECT n.id, n.owner_id FROM topology_nodes n
+			      WHERE EXISTS (SELECT 1 FROM topology_edges e WHERE e.source = 'manual'
+			          AND (e.from_id = n.id OR e.to_id = n.id))
+			     UNION
+			     SELECT o.id, o.owner_id FROM topology_nodes o JOIN related r ON o.id = r.owner_id
+			 )
+			 DELETE FROM topology_nodes n
 			 WHERE NOT n.manual
 			   AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.node_id = n.id)
+			   AND NOT EXISTS (SELECT 1 FROM related r WHERE r.id = n.id)
 			   AND ((n.owner_id IS NULL
 			         AND ((n.attrs->'discovered' = 'true'::jsonb AND n.key LIKE 'auto:%')
 			              OR n.kind IN ('workload', 'cluster')
@@ -642,14 +651,17 @@ func (s *store) containers(ctx context.Context) (ids, names []string, err error)
 
 // forgetTracedContainerHosts deletes the machines only the traces source made, under a name or
 // host name alias containers says is a container's: made before the container was known. A machine
-// another source knows, or one a person decided to keep, stays. Each one deleted leaves an audit
-// row; the presence timeline records it as removed at the end of the round.
-func (s *store) forgetTracedContainerHosts(ctx context.Context, containers discover.ContainerNames) (int, error) {
-	var count int
-	err := s.inTx(ctx, func(tx pgx.Tx) error {
+// another source knows, or one a person decided to keep, stays. So does one a person drew a relation
+// to, which deleting would take along: it is returned in kept, and once its spans are old it goes
+// disconnected and waits for a person among the offline objects, to be removed or kept there.
+// Each one deleted leaves an audit row; the presence timeline records it as removed at the end of the round.
+func (s *store) forgetTracedContainerHosts(ctx context.Context, containers discover.ContainerNames) (removed int, kept []string, err error) {
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT n.id, n.key, n.name, ARRAY(
-			       SELECT a.value FROM topology_aliases a WHERE a.node_id = n.id AND a.type = 'hostname')
+			       SELECT a.value FROM topology_aliases a WHERE a.node_id = n.id AND a.type = 'hostname'),
+			       EXISTS (SELECT 1 FROM topology_edges e WHERE e.source = 'manual'
+			       AND (e.from_id = n.id OR e.to_id = n.id))
 			  FROM topology_nodes n
 			 WHERE n.kind = 'host' AND n.owner_id IS NULL AND NOT n.manual AND n.key LIKE 'auto:%'
 			   AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source = 'traces')
@@ -660,10 +672,15 @@ func (s *store) forgetTracedContainerHosts(ctx context.Context, containers disco
 		}
 		var n nodeRow
 		var hostnames []string
+		var hasManualRelation bool
 		var ids []int64
-		if _, err := pgx.ForEachRow(rows, []any{&n.ID, &n.Key, &n.Name, &hostnames}, func() error {
+		if _, err := pgx.ForEachRow(rows, []any{&n.ID, &n.Key, &n.Name, &hostnames, &hasManualRelation}, func() error {
 			if containers.Has(n.Name) || slices.ContainsFunc(hostnames, containers.Has) {
-				ids = append(ids, n.ID)
+				if hasManualRelation {
+					kept = append(kept, n.Name)
+				} else {
+					ids = append(ids, n.ID)
+				}
 			}
 			return nil
 		}); err != nil {
@@ -680,11 +697,13 @@ func (s *store) forgetTracedContainerHosts(ctx context.Context, containers disco
 			   AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source = 'traces')
 			   AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'traces')
 			   AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.node_id = n.id)
+			   AND NOT EXISTS (SELECT 1 FROM topology_edges e WHERE e.source = 'manual'
+			       AND (e.from_id = n.id OR e.to_id = n.id))
 			 RETURNING n.id, n.key, n.name`, ids)
 		if err != nil {
 			return err
 		}
-		removed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (nodeRow, error) {
+		deleted, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (nodeRow, error) {
 			var n nodeRow
 			err := row.Scan(&n.ID, &n.Key, &n.Name)
 			return n, err
@@ -692,19 +711,19 @@ func (s *store) forgetTracedContainerHosts(ctx context.Context, containers disco
 		if err != nil {
 			return err
 		}
-		for _, n := range removed {
+		for _, n := range deleted {
 			detail := map[string]any{"kind": "host", "name": n.Name, "key": n.Key, "reason": "its host.name names a known container"}
 			if err := auth.AuditDetailIn(ctx, tx, "system", "topology.traced_host_removed", fmt.Sprintf("topology_node/%d", n.ID), detail); err != nil {
 				return err
 			}
 		}
-		count = len(removed)
+		removed = len(deleted)
 		return nil
 	})
 	if err != nil {
-		return 0, fmt.Errorf("forget traced container hosts: %w", err)
+		return 0, nil, fmt.Errorf("forget traced container hosts: %w", err)
 	}
-	return count, nil
+	return removed, kept, nil
 }
 
 // hostContainersRow is a managed host as its container list needs it.

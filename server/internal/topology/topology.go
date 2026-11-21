@@ -82,6 +82,7 @@ type Module struct {
 	edgeRetention time.Duration
 	traceSilence  time.Duration
 	traceCursor   time.Time // when the last successful traces run read the service graph; rounds never overlap
+	tracedKept    []string  // sorted hosts kept for manual relations in the last traces round
 	// freshness and freshnessFactor set the sources' windows (staleAfterFor).
 	freshness       map[string]time.Duration
 	freshnessFactor int
