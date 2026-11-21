@@ -572,3 +572,25 @@ fi
 grep -Fq '却没有 VERSION' "$output" || fail '缺少 VERSION 的拒绝缺少说明'
 assert_unchanged
 printf '%s\n' '通过：有上次启动的设置却没有 VERSION 时 install 被拒绝'
+
+# install run again over this version: another build is refused before the release files are copied or
+# anything starts; the same build goes through as before.
+setup_install install-other-build "$VERIFY_VERSION"
+cp -R "$install" "$scenario/before"
+if sh "$pkg/install.sh" install --dir "$install" --skip-checks --wait-timeout 1 > "$output" 2>&1; then
+  fail '已装同版本时 install 重跑不同镜像的包应被拒绝'
+fi
+grep -Fq "同版本 $VERIFY_VERSION 的这次构建（sha256:package）与已安装的（sha256:installed）不同" "$output" ||
+  fail 'install 重跑不同镜像的拒绝缺少说明'
+assert_unchanged
+assert_tags "$VERIFY_VERSION" sha256:installed
+! grep -Fxq 'up -d' "$VERIFY_EVENTS" || fail 'install 重跑拒绝前启动了平台'
+printf '%s\n' '通过：已装同版本时 install 重跑不同镜像的包被拒绝，标签改回已安装的构建'
+
+setup_install install-same-build "$VERIFY_VERSION"
+if ! VERIFY_PACKAGE_ID=sha256:installed sh "$pkg/install.sh" install --dir "$install" --skip-checks --wait-timeout 1 > "$output" 2>&1; then
+  fail '已装同版本时 install 重跑同一镜像的包失败'
+fi
+assert_tags "$VERIFY_VERSION" sha256:installed
+grep -Fxq 'up -d' "$VERIFY_EVENTS" || fail 'install 重跑同一镜像没有启动平台'
+printf '%s\n' '通过：已装同版本时 install 重跑同一镜像的包照常完成'

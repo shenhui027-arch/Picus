@@ -467,6 +467,23 @@ point_tags() {  # point_tags <image ID> <version>: picus/picus:<version>, and th
   [ -z "$reg" ] || docker tag "$1" "${reg}picus/picus:$2"
 }
 
+# installed_build: the image the installed version runs (its container's, else what its tag names); empty when unknown.
+installed_build() {
+  container_image || docker image inspect -f '{{.Id}}' "$(env_get IMAGE_REGISTRY)picus/picus:$VERSION" 2> /dev/null || true
+}
+
+# refuse_other_build <installed image ID>: run after platform_image. A same-version package of another build
+# is refused before any file, service or database changes, with the tags pointed back at the installed one.
+refuse_other_build() {
+  [ -n "$1" ] && [ "$1" != "$PLATFORM_IMAGE_ID" ] || return 0
+  if point_tags "$1" "$VERSION"; then
+    kept="镜像标签已改回已安装的构建，服务、文件和数据库都没有改动。"
+  else
+    kept="服务、文件和数据库都没有改动，但镜像标签没能改回已安装的构建，请手动执行 docker tag $1 picus/picus:$VERSION（有镜像仓库前缀时，带前缀的标签也要改）。"
+  fi
+  die "同版本 $VERSION 的这次构建（$PLATFORM_IMAGE_ID）与已安装的（$1）不同，请用新的版本号（例如下一个 rc）打包。$kept"
+}
+
 # prepare_images: every other image the package's compose files need with the rendered settings in $ENVF.
 prepare_images() {
   platform="$(env_get IMAGE_REGISTRY)picus/picus:$VERSION"
@@ -932,6 +949,14 @@ cmd_install() {
     fi
   fi
 
+  # Run again over an installation of this version: only the build already installed, checked before the
+  # release files are copied and before anything is started or migrated.
+  if [ -n "$HAVE_CONFIG" ] && [ -f "$DIR/VERSION" ]; then
+    installed_image=$(installed_build)
+    load_platform
+    refuse_other_build "$installed_image"
+  fi
+
   if [ -n "$HAVE_CONFIG" ]; then
     copy_release keep
     say "沿用已有的 $DIR/application.yaml（不覆盖；端口、数据目录、镜像仓库等设置以它为准）。"
@@ -1035,10 +1060,7 @@ cmd_upgrade() {
   # rollback could not tell the two apart. Without a container, the build the tag names is the installed one.
   installed_image=""
   if [ "$from" = "$VERSION" ]; then
-    installed_image=$before_image
-    [ -n "$installed_image" ] ||
-      installed_image=$(docker image inspect -f '{{.Id}}' "$(env_get IMAGE_REGISTRY)picus/picus:$VERSION" 2> /dev/null) ||
-      installed_image=""
+    installed_image=${before_image:-$(installed_build)}
   fi
   say "开始前会先把数据库备份到 $DIR/backups。"
   [ -n "$YES" ] || confirm "继续吗？" y
@@ -1051,14 +1073,7 @@ cmd_upgrade() {
     docker load -i "$BUNDLE"
   fi
   platform_image "$(env_get IMAGE_REGISTRY)"
-  if [ -n "$installed_image" ] && [ "$installed_image" != "$PLATFORM_IMAGE_ID" ]; then
-    if point_tags "$installed_image" "$VERSION"; then
-      kept="镜像标签已改回已安装的构建，服务、文件和数据库都没有改动。"
-    else
-      kept="服务、文件和数据库都没有改动，但镜像标签没能改回已安装的构建，请手动执行 docker tag $installed_image picus/picus:$VERSION（有镜像仓库前缀时，带前缀的标签也要改）。"
-    fi
-    die "同版本 $VERSION 的这次构建（$PLATFORM_IMAGE_ID）与已安装的（$installed_image）不同，请用新的版本号（例如下一个 rc）打包。$kept"
-  fi
+  refuse_other_build "$installed_image"
   # The new version checks application.yaml before anything changes.
   render "$VERSION" "$DIR/.compose.env.next"
   ENVF=$DIR/.compose.env.next
