@@ -527,6 +527,8 @@ func (v *fusionView) link(a, b []int64, maxHops int) incidents.Link {
 
 // describe names the kind of a walk found from a to b. A walk mixing calls and runs-on counts as
 // calls, the weaker of the two: it is only as close as its loosest step.
+// Dependency direction follows directed relations only. Any connects step makes Toward zero,
+// regardless of the direction used to walk that step.
 func (v *fusionView) describe(p path) incidents.Link {
 	link := incidents.Link{Hops: len(p.relations)}
 	for _, id := range p.nodes {
@@ -547,6 +549,10 @@ func (v *fusionView) describe(p path) incidents.Link {
 			calls = true
 		}
 	}
+	if network {
+		link.Kind = incidents.LinkNetwork
+		return link
+	}
 	switch {
 	case up && !down:
 		link.Toward = 1
@@ -554,8 +560,6 @@ func (v *fusionView) describe(p path) incidents.Link {
 		link.Toward = -1
 	}
 	switch {
-	case network:
-		link.Kind = incidents.LinkNetwork
 	case up && down:
 		// Both depend on the node they meet at.
 		link.Kind = incidents.LinkSharedDependency

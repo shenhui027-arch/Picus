@@ -69,8 +69,8 @@ func TestFusionLinks(t *testing.T) {
 		// Runs-on and depends-on on one walk: as close as the looser of the two.
 		{"host under the middleware's caller", 7, 3, incidents.LinkCalls, 2, -1, []string{"host-db", "pg", "db-svc"}},
 		{"two services on one host", 1, 2, incidents.LinkCalls, 1, 1, []string{"web", "api"}},
-		{"host and its switch", 6, 8, incidents.LinkNetwork, 1, 1, []string{"host-b", "sw1"}},
-		{"switch and a service on a host behind it", 8, 9, incidents.LinkNetwork, 2, -1, []string{"sw1", "host-b", "worker"}},
+		{"host and its switch", 6, 8, incidents.LinkNetwork, 1, 0, []string{"host-b", "sw1"}},
+		{"switch and a service on a host behind it", 8, 9, incidents.LinkNetwork, 2, 0, []string{"sw1", "host-b", "worker"}},
 	} {
 		got := v.Link([]int64{c.a}, []int64{c.b}, 2)
 		if got.Kind != c.kind || got.Hops != c.hops || got.Toward != c.toward || !reflect.DeepEqual(got.Path, c.path) {
@@ -120,6 +120,30 @@ func TestFusionLinks(t *testing.T) {
 	if got := v.Link([]int64{2}, []int64{9}, 4); got.Kind != "" {
 		// api and worker share nothing but the switch their hosts link to.
 		t.Errorf("api and worker: %+v", got)
+	}
+}
+
+func TestFusionNetworkLinkHasNoDirection(t *testing.T) {
+	// H-01 (rc.4): runs_on and connects in the same path used to give Toward 1.
+	f := newFixture()
+	f.node(1, "host", "hadoop101", 0)
+	f.node(2, "host", "hadoop102", 0)
+	f.node(3, "middleware", "nginx@hadoop101:80", 1)
+	f.snap.nodes[2].Attrs[discover.AttrAddress] = "0.0.0.0:80"
+	f.edge(10, 3, 1, "runs_on", nil, 0)
+	f.edge(11, 1, 2, "connects", nil, 0)
+	v := newFusionView(build(f.snap, staleAfter, true, true), nil)
+
+	got := v.Link([]int64{3}, []int64{2}, 2)
+	if got.Kind != incidents.LinkNetwork || got.Hops != 2 || got.Toward != 0 ||
+		!reflect.DeepEqual(got.Path, []string{"nginx@hadoop101:80", "hadoop101", "hadoop102"}) {
+		t.Errorf("middleware to peer host: %+v", got)
+	}
+	if got := v.Link([]int64{2}, []int64{3}, 2); got.Kind != incidents.LinkNetwork || got.Toward != 0 {
+		t.Errorf("peer host to middleware: %+v", got)
+	}
+	if got := v.Link([]int64{3}, []int64{1}, 2); got.Kind != incidents.LinkRunsOn || got.Toward != 1 {
+		t.Errorf("middleware to its host: %+v", got)
 	}
 }
 
