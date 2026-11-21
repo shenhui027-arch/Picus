@@ -247,7 +247,7 @@ managed_rules_dir_needs_owner() {
     exit 2
   fi
   [ "$managed_owner" != "$USER_NAME" ] || return 1
-  if ! managed_entries=$(LC_ALL=C ls -Ab -- "$MANAGED_RULES_DIR"); then
+  if ! managed_entries=$(LC_ALL=C ls -A -- "$MANAGED_RULES_DIR"); then
     echo "无法读取规则目录 $MANAGED_RULES_DIR 的内容。" >&2
     exit 2
   fi

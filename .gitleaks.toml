@@ -11,3 +11,7 @@ paths = [
   '''server/internal/edge/security_security_test\.go''',
   '''server/internal/edge/security_malware_test\.go''',
 ]
+# The redaction page's sample text carries a made-up JWT ("admin" / "signature_xyz") to show masking.
+regexes = [
+  '''eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJhZG1pbiJ9\.c2lnbmF0dXJlX3h5eg''',
+]
