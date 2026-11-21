@@ -87,3 +87,22 @@ func TestAgreementFromReport(t *testing.T) {
 		t.Errorf("markdown:\n%s", md)
 	}
 }
+
+// The false positive rate shows its denominator: a run without a no-fault question did not measure it.
+func TestFalsePositiveRateNeedsNoFaultQuestions(t *testing.T) {
+	report := investigate.Report{Status: investigate.StatusAwaitingReview, NoFault: "平时就有的波动"}
+	fault := Scenario{Name: "f", Truth: Truth{Expect: ExpectRootCause, Objects: []string{"mysql-orders"}}}
+	none := Scenario{Name: "n", Truth: Truth{Expect: ExpectNone}}
+	base := Outcome{Model: "a", Results: []Result{{Name: "f", Truth: fault.Truth, Score: score(fault, report, nil, nil)}}}
+	run := Outcome{Model: "b", Results: []Result{{Name: "n", Truth: none.Truth, Score: score(none, report, nil, nil)}}}
+
+	if md := Markdown(base); !strings.Contains(md, "未评估（无故障样本数为 0）") || strings.Contains(md, "| 误报率（无故障题给出根因） | 0%（0/0") {
+		t.Errorf("a run without no-fault questions:\n%s", md)
+	}
+	if md := Markdown(run); !strings.Contains(md, "0%（0/1）") {
+		t.Errorf("a run with one no-fault question:\n%s", md)
+	}
+	if cmp := Compare(base, run); !strings.Contains(cmp, "| 误报率 | 未评估（无故障样本数为 0） | 0%（0/1） |") {
+		t.Errorf("comparison:\n%s", cmp)
+	}
+}
