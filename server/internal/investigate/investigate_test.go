@@ -396,6 +396,45 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 	}
 }
 
+func TestReportCitesFindingsFromSpecialistCutByClosing(t *testing.T) {
+	const delegateID = "delegate-db"
+	const rootCause = "api CPU 使用率达到 98%"
+	delegate := llmtest.Tools(llmtest.Call(delegateID, "delegate_task", map[string]string{"specialist": "database", "task": "检查过去五分钟的数据库负载"}))
+	query := call("query_promql", nil)
+	query.Response.Usage.InputTokens = 900
+	model := llmtest.NewScripted(delegate, query, submit(conclusionRootCause, rootCause, "E1"))
+	setup(t, model)
+	previous := testModule.limits.MaxInputTokens
+	testModule.SetTokenBudget(1000)
+	t.Cleanup(func() { testModule.SetTokenBudget(previous) })
+	// The standard fixture has three tools. A fourth makes delegation available.
+	tools := slices.Clone(fakeTools)
+	tools[0].ReadOnly = true
+	testModule.toolbox = agent.Toolbox{append(tools, agent.Tool{
+		Name: "query_traces", Description: "查调用链", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin", ReadOnly: true,
+		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: `{"traces":[]}`}, nil
+		},
+	})}
+
+	report := settled(t, fire(t, "critical"))
+	if report.Status != StatusAwaitingReview || report.RootCause != rootCause || len(report.Evidence) != 1 ||
+		report.Evidence[0].Ref != "E1" || report.Evidence[0].Tool != "query_promql" {
+		t.Fatalf("report did not accept the specialist's evidence: %+v", report)
+	}
+	requests := model.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("model got %d requests, want 3", len(requests))
+	}
+	for _, msg := range requests[2].Messages {
+		if msg.Role == llm.RoleTool && msg.ToolCallID == delegateID && !msg.IsError &&
+			strings.Contains(msg.Text, "[E1] query_promql") && strings.Contains(msg.Text, `{"cpu":0.98}`) {
+			return
+		}
+	}
+	t.Fatalf("coordinator did not receive the specialist's finding: %+v", requests[2].Messages)
+}
+
 func TestInvestigationPersistsTraceResumeFromACutResult(t *testing.T) {
 	// A code repository tool is loaded on demand in an investigation (toolset.go).
 	model := llmtest.NewScripted(call(agent.LoadToolsName, map[string]any{"names": []string{"trace_versions"}}), call("trace_versions", nil), submit(conclusionInconclusive, ""))
