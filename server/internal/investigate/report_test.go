@@ -906,7 +906,7 @@ func TestRefutesDelimitedRefs(t *testing.T) {
 		"E7 显示正常":             false, // not a successful call
 		"type1 与 stage2，无引用号": false,
 	} {
-		if got := refutes(text, "api", nil, byRef); got != want {
+		if got := refutes(text, comparison{topObject: "api"}, byRef); got != want {
 			t.Errorf("%q: %v, want %v", text, got, want)
 		}
 	}

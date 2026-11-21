@@ -63,6 +63,52 @@ func TestFirstCandidateRefutedByAbsenceOrRecurrence(t *testing.T) {
 	}
 }
 
+func TestFirstCandidateRecurrenceScope(t *testing.T) {
+	const ranked = `{"verdict":"candidates","alert_service":"api","alert_at":"2026-11-13T10:05:00+08:00","window":{"start":"2026-11-13T10:00:00+08:00","end":"2026-11-13T10:30:00+08:00"},"candidates":[{"id":"C1","object":"api"}]}`
+	const recurrence = `,"onset":{"end":"2026-11-13T09:55:00+08:00"},"recurring":{"earlier":["2026-11-13T09:15:00+08:00"]}`
+	recurring := strings.Replace(ranked, `"object":"api"}`, `"object":"api"`+recurrence+`}`, 1)
+	const windowEnd = `,"end":"2026-11-13T10:30:00+08:00"`
+	unknownWindow := strings.Replace(ranked, windowEnd, "", 1)
+	recurringUnknownWindow := strings.Replace(recurring, windowEnd, "", 1)
+	const reason = "排除 api [E1]"
+	for _, tc := range []struct {
+		name, cited, top, origin string
+		passes                   bool
+	}{
+		{"older investigation window", strings.ReplaceAll(recurring, "2026-11-13", "2026-11-12"), ranked, "", false},
+		{"same scope and window", recurring, ranked, "", true},
+		{"different alert service", strings.Replace(recurring, `"alert_service":"api"`, `"alert_service":"db"`, 1), ranked, "", false},
+		{"different alert time", strings.Replace(recurring, "10:05:00", "10:05:01", 1), ranked, "", false},
+		{"window differs by a second", strings.Replace(recurring, "10:30:00", "10:30:01", 1), ranked, "", false},
+		{"unreadable alert time", strings.Replace(recurring, `"2026-11-13T10:05:00+08:00"`, `"unknown"`, 1), ranked, "", false},
+		{"missing alert service", strings.Replace(recurring, `"alert_service":"api",`, "", 1), ranked, "", false},
+		{"unknown top window", recurring, unknownWindow, "", false},
+		{"reused top call with unknown window", recurringUnknownWindow, recurringUnknownWindow, "E1", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			steps := []agent.Step{
+				{Kind: agent.StepTool, Status: agent.StepOK, Name: "get_rca_candidates", Ref: "E1", Result: tc.cited},
+				{Kind: agent.StepTool, Status: agent.StepOK, Name: "query_promql", Ref: "E2", Targets: serviceTargetsForTest("db")},
+				{Kind: agent.StepTool, Status: agent.StepOK, Name: "get_rca_candidates", Ref: "E5", Result: tc.top, Origin: tc.origin},
+			}
+			report := map[string]any{"root_cause": "db 的错误率升高", "object": "db", "evidence": evidence(1, "E2", "db 的错误率升高"),
+				"refutation": "核对第一候选", "ruled_out": ruleOutFirst(reason)}
+			noFaultReport := noFault(map[string]any{"evidence": evidence(1, "E2", "错误率与基线一致"), "ruled_out": ruleOutFirst(reason)})
+			assertRefutation(t, args(report), steps, "ruled_out_uncited", tc.passes)
+			assertRefutation(t, args(noFaultReport), steps, "ruled_out_uncited", tc.passes)
+
+			steps = append(steps, agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "get_rca_candidates", Ref: "E6",
+				Result: `{"verdict":"no_anomaly","candidates":[]}`})
+			delete(report, "ruled_out")
+			report["refutation"] = reason
+			delete(noFaultReport, "ruled_out")
+			noFaultReport["refutation"] = reason
+			assertRefutation(t, args(report), steps, "earlier_top_root_cause", tc.passes)
+			assertRefutation(t, args(noFaultReport), steps, "earlier_top_no_fault", tc.passes)
+		})
+	}
+}
+
 func assertRefutation(t *testing.T, raw json.RawMessage, steps []agent.Step, code string, passes bool) {
 	t.Helper()
 	problems := draftProblems(raw, steps)

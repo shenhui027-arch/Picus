@@ -643,7 +643,7 @@ type draftProblem struct {
 	Params map[string]any `json:"params,omitempty"`
 }
 
-const alternativeRefutations = "；也可引用按名称查该对象、结果为平台里查不到的调用，或该对象带 recurring 且异常起点早于故障窗的 get_rca_candidates 结果"
+const alternativeRefutations = "；也可引用按名称查该对象、结果为平台里查不到的调用，或该对象带 recurring 且 onset.end 早于故障窗起点的候选结果。复发依据须来自给出第一候选的调用，或告警服务、告警时刻和故障窗都相同的候选调用"
 
 func (p draftProblem) text() string {
 	param := func(key string) string {
@@ -879,7 +879,7 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 	// out in refutation, citing a successful call: ruled_out can only name candidates of the last result.
 	switch cmp := compareWithCandidates(in, steps); {
 	case cmp.earlier:
-		if cmp.agreement == AgreementOutside && !refutes(in.Refutation, cmp.topObject, cmp.topWindow, byRef) {
+		if cmp.agreement == AgreementOutside && !refutes(in.Refutation, cmp, byRef) {
 			if in.Conclusion == conclusionNoFault {
 				problems = append(problems, draftProblem{Code: "earlier_top_no_fault", Params: map[string]any{"top_object": cmp.topObject}})
 			} else {
@@ -894,7 +894,7 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 				reasons = append(reasons, reason)
 			}
 		}
-		refutesTop := func(text string) bool { return refutes(text, cmp.topObject, cmp.topWindow, byRef) }
+		refutesTop := func(text string) bool { return refutes(text, cmp, byRef) }
 		switch {
 		case len(reasons) == 0:
 			if in.Conclusion == conclusionNoFault {
@@ -1446,7 +1446,7 @@ type comparison struct {
 	// topObject is the object of the first candidate compared with (rca_top_object), kept so the
 	// report still names it once the run's process has been purged; "" when nothing was compared.
 	topObject string
-	topWindow *[2]time.Time // the fault window of the call that ranked topObject first
+	topCall   candidateCall // the call that ranked topObject first
 	// earlier is set when the candidates compared with are from an earlier call than the last
 	// successful one, which found none.
 	earlier bool
@@ -1471,40 +1471,64 @@ func compareWithCandidates(in submission, steps []agent.Step) comparison {
 			last = false
 			continue
 		}
-		top := objects[ids[0]]
-		window := candidateWindow(steps[i].Result)
+		cmp := comparison{topObject: objects[ids[0]], topCall: readCandidateCall(steps[i])}
 		if last {
-			return comparison{agreement: agreementOf(in.Conclusion, in.Candidate, ids), topObject: top, topWindow: window}
+			cmp.agreement = agreementOf(in.Conclusion, in.Candidate, ids)
+			return cmp
 		}
-		agreement := AgreementOutside
-		if sameObject(in.Object, top) {
-			agreement = AgreementTop
+		cmp.earlier = true
+		cmp.agreement = AgreementOutside
+		if sameObject(in.Object, cmp.topObject) {
+			cmp.agreement = AgreementTop
 		}
-		return comparison{agreement: agreement, topObject: top, topWindow: window, earlier: true}
+		return cmp
 	}
 	return comparison{agreement: AgreementNoCandidates}
 }
 
-// candidateWindow reads the fault window from a get_rca_candidates result.
-func candidateWindow(result string) *[2]time.Time {
+type candidateCall struct {
+	ref          string
+	window       *[2]time.Time
+	alertAt      *time.Time
+	alertService string
+}
+
+// readCandidateCall reads the investigation scope from a get_rca_candidates result.
+func readCandidateCall(step agent.Step) candidateCall {
+	call := candidateCall{ref: step.Ref}
+	result := step.Result
 	i := strings.IndexByte(result, '{')
 	if i < 0 {
-		return nil
+		return call
 	}
 	var v struct {
 		Window struct {
 			Start string `json:"start"`
 			End   string `json:"end"`
 		} `json:"window"`
+		AlertAt      json.RawMessage `json:"alert_at"`
+		AlertService json.RawMessage `json:"alert_service"`
 	}
 	if err := json.NewDecoder(strings.NewReader(result[i:])).Decode(&v); err != nil {
-		return nil
+		return call
 	}
 	start, end := windowTime(v.Window.Start), windowTime(v.Window.End)
-	if start == nil || end == nil || end.Before(*start) {
-		return nil
+	if start != nil && end != nil && !end.Before(*start) {
+		call.window = &[2]time.Time{*start, *end}
 	}
-	return &[2]time.Time{*start, *end}
+	// Missing or malformed alert fields do not invalidate the window for ordinary observations.
+	var alertAt string
+	_ = json.Unmarshal(v.AlertAt, &alertAt)
+	_ = json.Unmarshal(v.AlertService, &call.alertService)
+	call.alertAt = windowTime(alertAt)
+	return call
+}
+
+func (call candidateCall) sameScope(other candidateCall) bool {
+	return call.window != nil && other.window != nil &&
+		call.window[0].Equal(other.window[0]) && call.window[1].Equal(other.window[1]) &&
+		call.alertAt != nil && other.alertAt != nil && call.alertAt.Equal(*other.alertAt) &&
+		call.alertService != "" && call.alertService == other.alertService
 }
 
 // sameObject reports whether a report's object names the candidate object, ignoring case and how
@@ -1553,8 +1577,8 @@ func observedNames(source agent.Step) []string {
 // refutes follows citations to the original call. Observations must cover the candidate's fault
 // window when it is known. A lookup that found no matching object and a prior recurrence are also
 // evidence for ruling out that candidate.
-func refutes(text string, object string, window *[2]time.Time, byRef map[string]agent.Step) bool {
-	object = strings.ToLower(strings.TrimSpace(object))
+func refutes(text string, cmp comparison, byRef map[string]agent.Step) bool {
+	object := strings.ToLower(strings.TrimSpace(cmp.topObject))
 	if object == "" {
 		return false
 	}
@@ -1562,6 +1586,12 @@ func refutes(text string, object string, window *[2]time.Time, byRef map[string]
 	if service, _, ok := strings.Cut(object, "@"); ok && service != "" {
 		if at := instanceOf(object, service); strings.Contains(at, ":") {
 			names = append(names, service)
+		}
+	}
+	var topRef string
+	if step, ok := byRef[cmp.topCall.ref]; ok {
+		if source, traced := origin(step, byRef); traced {
+			topRef = source.Ref
 		}
 	}
 	for _, ref := range delimited(refMention, text) {
@@ -1573,25 +1603,32 @@ func refutes(text string, object string, window *[2]time.Time, byRef map[string]
 		if !traced {
 			continue
 		}
-		if isCandidatesCall(source) && priorRecurrence(source.Result, object) {
-			return true
+		switch {
+		case source.Observation == agent.ObservationNotFound:
+			if !slices.Contains(observedNames(source), object) {
+				continue
+			}
+		case isCandidatesCall(source):
+			// Candidate IDs and recurrence are relative to the call's window. A recurrence
+			// in another window cannot establish that this run's top candidate is old.
+			if source.Ref != topRef && !cmp.topCall.sameScope(readCandidateCall(source)) {
+				continue
+			}
+			if !priorRecurrence(source.Result, object) {
+				continue
+			}
+		default:
+			if !observes(source) || !slices.ContainsFunc(observedNames(source), func(name string) bool { return slices.Contains(names, name) }) {
+				continue
+			}
+			if window := cmp.topCall.window; window != nil {
+				span := source.Span
+				if span == nil || span.Instant() || span.End.Before(span.Start) || span.Start.After(window[1]) || span.End.Before(window[0]) {
+					continue
+				}
+			}
 		}
-		if source.Observation == agent.ObservationNotFound && slices.Contains(observedNames(source), object) {
-			return true
-		}
-		if !observes(source) || !slices.ContainsFunc(observedNames(source), func(name string) bool { return slices.Contains(names, name) }) {
-			continue
-		}
-		if window == nil {
-			return true
-		}
-		span := source.Span
-		if span == nil || span.Instant() || span.End.Before(span.Start) {
-			continue
-		}
-		if !span.Start.After(window[1]) && !span.End.Before(window[0]) {
-			return true
-		}
+		return true
 	}
 	return false
 }
