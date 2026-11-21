@@ -143,7 +143,7 @@ kubectl -n picus-edge rollout status daemonset/picus-edge
 
 ## 设备在平台上被移除之后
 
-Edge 的凭据随设备一起作废。Pod 里的 Edge 报「平台已不认识这台设备（凭据被拒绝），需要重新注册」并以退出码 3 退出，Pod 进入 `CrashLoopBackOff`。这是有意的：设备是管理员移除的，Edge 不会自己拿 Secret 里的令牌重新注册。要让这个节点重新接入：
+Edge 的凭据随设备一起作废。Pod 里的 Edge 报「设备已在平台上移除，凭据已作废，需要重新注册」并以退出码 3 退出，Pod 进入 `CrashLoopBackOff`。这是有意的：设备是管理员移除的，Edge 不会自己拿 Secret 里的令牌重新注册。要让这个节点重新接入：
 
 1. 删掉该节点上的 `/var/lib/picus-edge-k8s`；
 2. 在控制台生成新令牌并更新 Secret（见「新增节点」的两条命令）；

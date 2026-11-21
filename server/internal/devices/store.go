@@ -21,7 +21,9 @@ import (
 var (
 	// ErrTokenInvalid covers an unknown, spent and expired token alike.
 	ErrTokenInvalid = errors.New("enrollment token is unknown, used or expired")
-	// ErrUnknownCredential means no device holds this credential, usually because it was removed.
+	// ErrRevokedCredential means the credential belongs to a removed device.
+	ErrRevokedCredential = errors.New("credential of a removed device")
+	// ErrUnknownCredential means this database has never seen the credential, for example before a restore.
 	ErrUnknownCredential = errors.New("unknown edge credential")
 	ErrNotFound          = errors.New("device not found")
 )
@@ -188,15 +190,25 @@ func (s *store) enroll(ctx context.Context, token string, facts edgeproto.HostFa
 }
 
 func (s *store) deviceByCredential(ctx context.Context, credential string) (int64, string, error) {
+	secretHash := hash(credential)
 	var id int64
 	var name string
 	err := s.pool.QueryRow(ctx,
-		`SELECT d.id, d.name FROM edge_credentials c JOIN devices d ON d.id = c.device_id WHERE c.secret_hash = $1`, hash(credential),
+		`SELECT d.id, d.name FROM edge_credentials c JOIN devices d ON d.id = c.device_id WHERE c.secret_hash = $1`, secretHash,
 	).Scan(&id, &name)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, "", ErrUnknownCredential
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return id, name, err
 	}
-	return id, name, err
+	var revoked bool
+	if err := s.pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM edge_revoked_credentials WHERE secret_hash = $1)`, secretHash,
+	).Scan(&revoked); err != nil {
+		return 0, "", err
+	}
+	if revoked {
+		return 0, "", ErrRevokedCredential
+	}
+	return 0, "", ErrUnknownCredential
 }
 
 // list returns every device and the database time the answer is relative to.
@@ -235,13 +247,19 @@ func (s *store) get(ctx context.Context, id int64) (row, error) {
 	return r, err
 }
 
-// remove deletes the device and its credential together with the audit entry.
+// remove records the credential hash as revoked, deletes the device and its credential,
+// and writes the audit entry in one transaction.
 func (s *store) remove(ctx context.Context, id int64, actor string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `INSERT INTO edge_revoked_credentials (secret_hash, device_id)
+		SELECT secret_hash, device_id FROM edge_credentials WHERE device_id = $1
+		ON CONFLICT (secret_hash) DO NOTHING`, id); err != nil {
+		return err
+	}
 	var name string
 	err = tx.QueryRow(ctx, `DELETE FROM devices WHERE id = $1 RETURNING name`, id).Scan(&name)
 	if errors.Is(err, pgx.ErrNoRows) {

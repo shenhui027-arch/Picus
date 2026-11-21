@@ -490,6 +490,12 @@ ALTER TABLE edge_enrollment_tokens ALTER COLUMN id ADD GENERATED ALWAYS AS IDENT
     CACHE 1
 );
 
+CREATE TABLE edge_revoked_credentials (
+    secret_hash bytea NOT NULL,
+    device_id bigint NOT NULL,
+    revoked_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
 CREATE TABLE fault_group_exclusions (
     incident_a bigint NOT NULL,
     incident_b bigint NOT NULL,
@@ -2275,6 +2281,9 @@ ALTER TABLE ONLY edge_enrollment_tokens
 
 ALTER TABLE ONLY edge_enrollment_tokens
     ADD CONSTRAINT edge_enrollment_tokens_token_hash_key UNIQUE (token_hash);
+
+ALTER TABLE ONLY edge_revoked_credentials
+    ADD CONSTRAINT edge_revoked_credentials_pkey PRIMARY KEY (secret_hash);
 
 ALTER TABLE ONLY fault_group_exclusions
     ADD CONSTRAINT fault_group_exclusions_pkey PRIMARY KEY (incident_a, incident_b);

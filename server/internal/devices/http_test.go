@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -27,6 +28,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/devices"
+	"picus/internal/edge"
 	"picus/internal/edgeproto"
 	"picus/internal/httpapi"
 	"picus/internal/jobs"
@@ -65,6 +67,7 @@ func setup(t *testing.T, edgeDir string) *env {
 	mustExec(t, pool, `DELETE FROM devices`)
 	mustExec(t, pool, `DELETE FROM edge_enrollment_tokens`)
 	mustExec(t, pool, `DELETE FROM edge_credentials`)
+	mustExec(t, pool, `DELETE FROM edge_revoked_credentials`)
 	mustExec(t, pool, `DELETE FROM audit_log WHERE action LIKE 'device.%'`)
 	mustExec(t, pool, `DELETE FROM users WHERE username IN ($1, $2)`, adminName, viewerName)
 
@@ -78,6 +81,7 @@ func setup(t *testing.T, edgeDir string) *env {
 		_, _ = pool.Exec(bg, `DELETE FROM users WHERE username IN ($1, $2)`, adminName, viewerName)
 		_, _ = pool.Exec(bg, `DELETE FROM devices`)
 		_, _ = pool.Exec(bg, `DELETE FROM edge_enrollment_tokens`)
+		_, _ = pool.Exec(bg, `DELETE FROM edge_revoked_credentials`)
 	})
 
 	authService := auth.NewService(pool)
@@ -503,10 +507,15 @@ func TestTunnelRejectsBadCredentials(t *testing.T) {
 			t.Errorf("%s credential: response %v, want 401", name, res)
 			continue
 		}
-		// Only a credential that belongs to no device means "enroll again"; a missing one does not.
-		wantRevoked := name == "wrong"
-		if got := res.Header.Get(edgeproto.RevokedHeader) == "1"; got != wantRevoked {
-			t.Errorf("%s credential: revoked header = %v, want %v", name, got, wantRevoked)
+		if got := res.Header.Get(edgeproto.RevokedHeader); got != "" {
+			t.Errorf("%s credential: unexpected revoked header %q", name, got)
+		}
+		wantUnknown := ""
+		if name == "wrong" {
+			wantUnknown = "1"
+		}
+		if got := res.Header.Get(edgeproto.UnknownCredentialHeader); got != wantUnknown {
+			t.Errorf("%s credential: unknown header = %q, want %q", name, got, wantUnknown)
 		}
 	}
 }
@@ -523,6 +532,78 @@ func TestTunnelRevokedAfterRemoval(t *testing.T) {
 	}
 	if res.Header.Get(edgeproto.RevokedHeader) != "1" {
 		t.Errorf("401 for a removed device lacks %s", edgeproto.RevokedHeader)
+	}
+	if got := res.Header.Get(edgeproto.UnknownCredentialHeader); got != "" {
+		t.Errorf("401 for a removed device has unexpected unknown header %q", got)
+	}
+	sum := sha256.Sum256([]byte(d.Credential))
+	if n := e.count(`SELECT count(*) FROM edge_revoked_credentials WHERE secret_hash = $1 AND device_id = $2`, sum[:], d.ID); n != 1 {
+		t.Errorf("revoked credential hash rows = %d, want 1", n)
+	}
+}
+
+func TestTunnelUnknownUntilRestored(t *testing.T) {
+	e := setup(t, t.TempDir())
+	d := e.enroll("web-01")
+	var name string
+	var deviceFacts, secretHash []byte
+	if err := e.pool.QueryRow(context.Background(), `SELECT d.name, d.facts, c.secret_hash
+		FROM devices d JOIN edge_credentials c ON c.device_id = d.id WHERE d.id = $1`, d.ID,
+	).Scan(&name, &deviceFacts, &secretHash); err != nil {
+		t.Fatalf("save device for restore: %v", err)
+	}
+	// An empty database has neither the device's credential nor a record of its revocation.
+	mustExec(t, e.pool, `DELETE FROM devices`)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	firstResponse := make(chan struct{})
+	var responseOnce sync.Once
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotFirstResponseByte: func() { responseOnce.Do(func() { close(firstResponse) }) },
+	})
+	a := &edge.Agent{
+		Server: e.srv.URL, Insecure: true, Credential: d.Credential, Version: "test",
+		Log:               slog.New(slog.NewTextHandler(io.Discard, nil)),
+		HeartbeatInterval: 50 * time.Millisecond, FactsInterval: time.Hour,
+		MinBackoff: 10 * time.Millisecond, MaxBackoff: 40 * time.Millisecond, StableAfter: time.Hour,
+	}
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		runErr = a.Run(ctx)
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	select {
+	case <-firstResponse:
+	case <-done:
+		t.Fatalf("Run returned %v before getting a tunnel response", runErr)
+	case <-ctx.Done():
+		t.Fatal("Edge did not get a tunnel response while the database lacked the credential")
+	}
+	select {
+	case <-done:
+		t.Fatalf("Run returned %v while the database lacked the credential", runErr)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	mustExec(t, e.pool, `INSERT INTO devices (id, name, facts) OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3)`, d.ID, name, deviceFacts)
+	mustExec(t, e.pool, `INSERT INTO edge_credentials (secret_hash, device_id) VALUES ($1, $2)`, secretHash, d.ID)
+	eventually(t, "restored device online", func() bool {
+		select {
+		case <-done:
+			t.Fatalf("Run returned %v before the restored device came online", runErr)
+		default:
+		}
+		return e.getDevice(d.ID).Status == "online"
+	})
+	cancel()
+	<-done
+	if runErr != nil {
+		t.Fatalf("Run: %v", runErr)
 	}
 }
 
