@@ -181,6 +181,45 @@ func TestPruneKeepsWhatAPersonRelated(t *testing.T) {
 	}
 }
 
+// Pruning takes no relation a person drew to something an unseen node holds, however deep: the
+// holders, up the owner chain, stay with it.
+func TestPruneKeepsTheHoldersOfARelation(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.telemetry.services = []telemetry.ServiceState{{Name: "web", Source: "traces"}}
+	e.telemetry.hosts = []telemetry.ServiceHost{{Service: "web", Host: "app-02"}}
+	e.mod.runTraces(ctx)
+	host := e.aliasNode("hostname", "app-02")
+	var web, container, redis int64
+	if err := e.pool.QueryRow(ctx, `SELECT id FROM topology_nodes WHERE kind = 'service' AND name = 'web'`).Scan(&web); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.pool.QueryRow(ctx, `INSERT INTO topology_nodes (kind, key, owner_id, name) VALUES ('container', $1, $2, 'cache') RETURNING id`,
+		strings.Repeat("e", 64), host).Scan(&container); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.pool.QueryRow(ctx, `INSERT INTO topology_nodes (kind, key, owner_id, name) VALUES ('middleware', 'redis', $1, 'redis') RETURNING id`,
+		container).Scan(&redis); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`INSERT INTO topology_node_sources (node_id, source, weak) VALUES ($1, 'traces', false), ($2, 'traces', false)`, container, redis)
+	if status := e.do("POST", "/api/v1/topology/edges", "operator",
+		map[string]any{"from": web, "to": redis, "relation": "depends_on"}, nil); status != http.StatusCreated {
+		t.Fatalf("create relation: %d", status)
+	}
+	e.exec(`UPDATE topology_node_sources SET last_seen_at = now() - interval '8 days'`)
+	e.exec(`UPDATE topology_edges SET last_seen_at = now() - interval '8 days' WHERE source <> 'manual'`)
+	if _, _, err := e.mod.store.prune(ctx, pruneAfter, 4*pruneAfter, pruneAfter); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT count(*) FROM topology_nodes WHERE id = ANY($1)`, []int64{web, host, container, redis}); n != 4 {
+		t.Errorf("nodes left = %d, want the service, the host, the container and the middleware", n)
+	}
+	if n := e.count(`SELECT count(*) FROM topology_edges WHERE source = 'manual' AND from_id = $1 AND to_id = $2`, web, redis); n != 1 {
+		t.Error("pruning the holders took the person's relation")
+	}
+}
+
 // In one round the traces source runs after the Edges reported: even the first round after a
 // start does not take a container's id for a machine.
 func TestRoundReadsContainersBeforeTraces(t *testing.T) {

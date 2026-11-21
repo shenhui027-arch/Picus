@@ -553,7 +553,8 @@ func (s *store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 
 // prune deletes automatic non-traffic edges and unmanaged automatic nodes unseen for olderThan.
 // An automatic traffic edge is retained for retention after going idle for idleAfter or losing an endpoint.
-// Manual objects, acknowledged offline objects, and nodes with manual relations are exempt.
+// Manual objects and acknowledged offline objects are exempt.
+// Nodes with manual relations and all their ancestors along the owner chain are also exempt.
 func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.Duration) (nodes, edges int64, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
@@ -582,11 +583,17 @@ func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.
 		}
 		edges += tag.RowsAffected()
 		tag, err = tx.Exec(ctx,
-			`DELETE FROM topology_nodes n
+			`WITH RECURSIVE related AS (
+			     SELECT n.id, n.owner_id FROM topology_nodes n
+			      WHERE EXISTS (SELECT 1 FROM topology_edges e WHERE e.source = 'manual'
+			          AND (e.from_id = n.id OR e.to_id = n.id))
+			     UNION
+			     SELECT o.id, o.owner_id FROM topology_nodes o JOIN related r ON o.id = r.owner_id
+			 )
+			 DELETE FROM topology_nodes n
 			 WHERE NOT n.manual
 			   AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.node_id = n.id)
-			   AND NOT EXISTS (SELECT 1 FROM topology_edges e WHERE e.source = 'manual'
-			       AND (e.from_id = n.id OR e.to_id = n.id))
+			   AND NOT EXISTS (SELECT 1 FROM related r WHERE r.id = n.id)
 			   AND ((n.owner_id IS NULL
 			         AND ((n.attrs->'discovered' = 'true'::jsonb AND n.key LIKE 'auto:%')
 			              OR n.kind IN ('workload', 'cluster')
