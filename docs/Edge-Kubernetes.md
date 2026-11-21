@@ -28,7 +28,7 @@ docker buildx imagetools inspect "$image:$ev"
 **直接导入每个节点的容器运行时**。把对应架构的归档拷到节点上，根据运行时选一条命令。新增节点也要导入。
 
 ```bash
-ev=1.0.0    # 取平台包 EDGE_VERSION 中的版本
+ev=0.1.0    # 取平台包 EDGE_VERSION 中的版本
 arch=amd64  # 按节点架构选 amd64 或 arm64
 archive="picus-edge-$ev-linux-$arch.tar.gz"
 gunzip -c "$archive" | ctr -n k8s.io images import -

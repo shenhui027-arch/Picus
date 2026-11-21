@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
 
-usage() { echo "用法：tools/release.sh <版本号，如 1.2.0> [--bundle]" >&2; exit 2; }
+usage() { echo "用法：tools/release.sh <版本号，如 0.1.0> [--bundle]" >&2; exit 2; }
 V=${1:-}
 [ -n "$V" ] || usage
 shift
@@ -95,7 +95,7 @@ else
   "${edge_build[@]}" "${compile_args[@]}" --target edge-binaries --platform "linux/$ARCH" \
     -o "type=local,dest=$EDGE_FILES" "$EDGE_CONTEXT"
   # The export pins every mtime to SOURCE_DATE_EPOCH, and BuildKit resends a build-context file only
-  # when its metadata (size, mtime, mode, owner) changed. A new binary of the same size (1.0.1 -> 1.0.2)
+  # when its metadata (size, mtime, mode, owner) changed. A new binary of the same size (0.1.0 -> 0.1.1)
   # would then be replaced by the builder's stale copy, so give the files a fresh mtime; the Edge
   # archives stay reproducible through rewrite-timestamp. The cached branch above copies with fresh mtimes.
   find "$EDGE_FILES" -type f -exec touch {} +

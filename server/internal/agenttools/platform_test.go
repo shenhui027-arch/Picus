@@ -23,14 +23,14 @@ const (
 	symbolRefs    = "GET /api/v1/knowledge/symbols/references"
 )
 
-const deviceJSON = `{"id":3,"name":"web-01","status":"online","health":"warn","warnings":["磁盘"],"primary_ip":"10.0.0.5","edge_version":"1.2.0",
+const deviceJSON = `{"id":3,"name":"web-01","status":"online","health":"warn","warnings":["磁盘"],"primary_ip":"10.0.0.5","edge_version":"0.1.0",
  "enrolled_at":"2026-10-01T00:00:00Z","last_seen_at":"2026-11-13T01:59:50Z",
  "facts":{"hostname":"web-01.lan","os":"linux","platform":"ubuntu","platform_version":"24.04","kernel_version":"6.8.0","arch":"x86_64","cpu_model":"Xeon","cpu_cores":8,"memory_bytes":17179869184,
   "boot_time":"2026-11-01T00:00:00Z","disks":[{"mountpoint":"/","device":"/dev/sda1","fstype":"ext4","total_bytes":107374182400}],
   "interfaces":[{"name":"eth0","mac":"aa:bb","addrs":["10.0.0.5/24"],"up":true}]},
  "metrics":{"at":"2026-11-13T01:59:50Z","cpu_percent":12.5,"memory_percent":null,"disk_percent":93.2,"disk_mountpoint":"/"}}`
 
-const offlineDeviceJSON = `{"id":4,"name":"db-01","status":"offline","health":"offline","warnings":[],"primary_ip":"","edge_version":"1.2.0",
+const offlineDeviceJSON = `{"id":4,"name":"db-01","status":"offline","health":"offline","warnings":[],"primary_ip":"","edge_version":"0.1.0",
  "enrolled_at":"2026-10-01T00:00:00Z","last_seen_at":null,"facts":{"hostname":"db-01","os":"linux","platform":"rocky","platform_version":"9","disks":[],"interfaces":[]},"metrics":null}`
 
 func devicesFake() *fakeModules {

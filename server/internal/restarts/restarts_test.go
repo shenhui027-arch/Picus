@@ -131,7 +131,7 @@ func setup(t *testing.T) env {
 }
 
 func (e env) online(answer func(edgeproto.RestartsListParams) (edgeproto.RestartsList, error)) *edge {
-	f := &edge{device: devices.Device{ID: e.deviceID, Name: "host-a", Status: "online", EdgeVersion: "1.2.0"}, answer: answer}
+	f := &edge{device: devices.Device{ID: e.deviceID, Name: "host-a", Status: "online", EdgeVersion: "0.1.0"}, answer: answer}
 	e.m.devices = f
 	return f
 }

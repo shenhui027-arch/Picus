@@ -42,7 +42,7 @@ func TestHelloAckWritesStatus(t *testing.T) {
 
 	a := testAgent(srv.URL)
 	a.StateDir = t.TempDir()
-	a.Version = "1.0.1"
+	a.Version = "0.1.0"
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- a.Run(runCtx) }()
@@ -53,7 +53,7 @@ func TestHelloAckWritesStatus(t *testing.T) {
 		raw, err := os.ReadFile(path)
 		if err == nil {
 			var got map[string]any
-			if json.Unmarshal(raw, &got) != nil || got["version"] != "1.0.1" || got["status"] != "ok" || got["protocol"] != float64(1) || got["connected_at"] == "" || got["pid"] != float64(os.Getpid()) {
+			if json.Unmarshal(raw, &got) != nil || got["version"] != "0.1.0" || got["status"] != "ok" || got["protocol"] != float64(1) || got["connected_at"] == "" || got["pid"] != float64(os.Getpid()) {
 				t.Fatalf("status.json = %s", raw)
 			}
 			if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {

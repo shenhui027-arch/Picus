@@ -105,7 +105,7 @@ func (m *Module) offered() []agent.Tool {
 func (m *Module) mcpServer(user auth.User) *sdk.Server {
 	tokenID := user.ID
 	user.ID = 0 // Tools still run as a synthetic viewer.
-	server := sdk.NewServer(&sdk.Implementation{Name: "picus", Version: "1.0.0"}, &sdk.ServerOptions{
+	server := sdk.NewServer(&sdk.Implementation{Name: "picus", Version: m.opts.Version}, &sdk.ServerOptions{
 		Instructions: "Picus 运维平台的工具。这里的工具都是只读的：只查询指标、日志、调用链、设备、事件和知识库，不会修改任何东西。",
 	})
 	for _, t := range m.offered() {
