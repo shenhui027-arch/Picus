@@ -29,6 +29,13 @@ func (s sourceScope) condition(first int) string {
 		OR ($%[1]d = 'case' AND d.incident_id IS NOT NULL))`, first) + ` AND ` + s.attrs.condition(first+1) + ` AND ` + validInvestigationCaseSQL()
 }
 
+func bigintOrNullSQL(expr string) string {
+	// Guard the cast for PostgreSQL 14, which lacks pg_input_is_valid.
+	digits := `ltrim(` + expr + `, '0')`
+	return `CASE WHEN length(` + digits + `) < 19 OR (length(` + digits + `) = 19 AND ` + digits + ` COLLATE "C" <= '9223372036854775807')` +
+		` THEN COALESCE(NULLIF(` + digits + ` COLLATE "C", ''), '0')::bigint END`
+}
+
 func validInvestigationCaseSQL() string {
 	// The path identifies the report and, for feedback corrections, the feedback row. Guard the
 	// casts even after checking the path's shape: a digit sequence may not fit in a bigint.
@@ -39,9 +46,9 @@ func validInvestigationCaseSQL() string {
 			SELECT 1
 			  FROM regexp_match(d.path, '^` + confirmedPathPrefix + `(rejected-|feedback-)?([0-9]+)(?:-([0-9]+))?\.md$') AS p(parts)
 			  JOIN investigation_reports rep ON rep.id =
-			       CASE WHEN pg_input_is_valid(p.parts[2], 'bigint') THEN p.parts[2]::bigint END
+			       ` + bigintOrNullSQL("p.parts[2]") + `
 			  LEFT JOIN ai_feedback f ON f.report_id = rep.id AND f.id =
-			       CASE WHEN pg_input_is_valid(p.parts[3], 'bigint') THEN p.parts[3]::bigint END
+			       ` + bigintOrNullSQL("p.parts[3]") + `
 			  LEFT JOIN users u ON u.id = f.user_id
 			 WHERE COALESCE(p.parts[1] = 'feedback-', false) = (p.parts[3] IS NOT NULL)
 			   AND CASE
