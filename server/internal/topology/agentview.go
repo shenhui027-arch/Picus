@@ -346,8 +346,35 @@ type AmbiguousNodeError struct {
 }
 
 func (e *AmbiguousNodeError) Error() string {
-	list := make([]string, 0, len(e.Candidates))
-	for _, candidate := range e.Candidates {
+	return fmt.Sprintf("有 %d 个节点叫「%s」：%s；请改用 ID，或写成「名称@主机」重试", e.Total, e.Name, candidateList(e.Candidates, e.Total))
+}
+
+func (e *AmbiguousNodeError) Unwrap() error {
+	return &agent.UserError{Message: e.Error()}
+}
+
+// NodeHostUnknownError reports that a "name@host" query found nodes of that name whose host is
+// unknown or conflicting, and none confirmed on that host: the node may well be there, so this is
+// no evidence that it is missing.
+type NodeHostUnknownError struct {
+	Name       string          // the name part
+	Host       string          // the host part
+	Total      int             // how many nodes of that name have an unknown host
+	Candidates []NodeCandidate // at most agentMaxAmbiguous, sorted like AmbiguousNodeError's
+}
+
+func (e *NodeHostUnknownError) Error() string {
+	return fmt.Sprintf("无法确认「%s」是否在主机「%s」上：有 %d 个同名节点归属未知：%s；请改用 ID 查看", e.Name, e.Host, e.Total, candidateList(e.Candidates, e.Total))
+}
+
+func (e *NodeHostUnknownError) Unwrap() error {
+	return &agent.UserError{Message: e.Error()}
+}
+
+// candidateList is the one-line listing both errors show, noting how many matched when cut short.
+func candidateList(candidates []NodeCandidate, total int) string {
+	list := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
 		host := "主机未知"
 		if candidate.Host != "" {
 			host = "主机 " + candidate.Host
@@ -363,14 +390,10 @@ func (e *AmbiguousNodeError) Error() string {
 		list = append(list, fmt.Sprintf("ID %d（%s，%s，%s%s）", candidate.ID, candidate.Kind, host, presence, sources))
 	}
 	summary := strings.Join(list, "、")
-	if e.Total > len(e.Candidates) {
-		summary += fmt.Sprintf("等，共 %d 个", e.Total)
+	if total > len(candidates) {
+		summary += fmt.Sprintf("等，共 %d 个", total)
 	}
-	return fmt.Sprintf("有 %d 个节点叫「%s」：%s；请改用 ID，或写成「名称@主机」重试", e.Total, e.Name, summary)
-}
-
-func (e *AmbiguousNodeError) Unwrap() error {
-	return &agent.UserError{Message: e.Error()}
+	return summary
 }
 
 // agentGraph checks the role and finds the requested node. Impact walks show containers as nodes.
@@ -394,7 +417,8 @@ func (m *Module) agentGraph(ctx context.Context, user auth.User, node string, sh
 }
 
 // resolveNode finds the node a query names: a node id, an exact name (case-insensitive), or, for a
-// name no node has, "name@host" picking the node of that name on that host.
+// name no node has, "name@host" picking the node of that name on that host. If no node is confirmed
+// on that host but some nodes of that name have an unknown host, it reports NodeHostUnknownError.
 func (g *graph) resolveNode(node string) (int64, error) {
 	// An id wins over a name; a node may well be named "443", so a number that is no id falls through.
 	if n, err := strconv.ParseInt(node, 10, 64); err == nil {
@@ -411,13 +435,21 @@ func (g *graph) resolveNode(node string) (int64, error) {
 	}
 	if i := strings.LastIndexByte(node, '@'); len(found) == 0 && i > 0 && i < len(node)-1 {
 		name, host := strings.TrimSpace(node[:i]), strings.TrimSpace(node[i+1:])
+		var unknown []*gnode
 		for _, id := range g.order {
 			n := g.nodes[id]
 			if !strings.EqualFold(n.row.Name, name) {
 				continue
 			}
-			if h := g.hostOf(id); h != nil && strings.EqualFold(h.row.Name, host) {
+			if h := g.hostOf(id); h == nil {
+				unknown = append(unknown, n)
+			} else if strings.EqualFold(h.row.Name, host) {
 				found = append(found, n)
+			}
+		}
+		if len(found) == 0 && len(unknown) > 0 {
+			return 0, &NodeHostUnknownError{
+				Name: name, Host: host, Total: len(unknown), Candidates: g.candidates(unknown),
 			}
 		}
 	}
@@ -427,11 +459,12 @@ func (g *graph) resolveNode(node string) (int64, error) {
 	case 1:
 		return found[0].row.ID, nil
 	default:
-		return 0, g.ambiguous(node, found)
+		return 0, &AmbiguousNodeError{Name: node, Total: len(found), Candidates: g.candidates(found)}
 	}
 }
 
-func (g *graph) ambiguous(name string, found []*gnode) error {
+// candidates describes found for the model: sorted by kind, host, then id, at most agentMaxAmbiguous.
+func (g *graph) candidates(found []*gnode) []NodeCandidate {
 	candidates := make([]NodeCandidate, 0, len(found))
 	for _, n := range found {
 		sources := slices.Clone(n.sources)
@@ -454,9 +487,7 @@ func (g *graph) ambiguous(name string, found []*gnode) error {
 		}
 		return a.ID < b.ID
 	})
-	return &AmbiguousNodeError{
-		Name: name, Total: len(found), Candidates: candidates[:min(len(candidates), agentMaxAmbiguous)],
-	}
+	return candidates[:min(len(candidates), agentMaxAmbiguous)]
 }
 
 // hostOf is the host a node sits on: the first host up its owner chain (passing through folded

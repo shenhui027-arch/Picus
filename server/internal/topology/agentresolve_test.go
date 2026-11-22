@@ -3,6 +3,7 @@ package topology
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,6 +69,50 @@ func TestResolveNodeByNameAtHost(t *testing.T) {
 	}
 	var missing *NodeNotFoundError
 	for _, node := range []string{"redis@redis:6379@h9", "mysql@h2", "nope"} {
+		if _, err := g.resolveNode(node); !errors.As(err, &missing) || missing.Name != node {
+			t.Errorf("resolve %q: %v, want not found", node, err)
+		}
+	}
+}
+
+// A name@host query tells a node confirmed on the host, nodes of that name whose host is unknown or
+// conflicting, and no such node at all (#349): only the last is not found.
+func TestResolveNodeAtHostWithUnknownOwnership(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "host-a", 0)
+	f.node(2, "host", "host-b", 0)
+	f.node(3, "host", "host-c", 0)
+	f.node(11, "middleware", "cache", 1) // confirmed on host-a
+	f.node(12, "middleware", "cache", 0) // host never collected
+	f.node(13, "service", "cache", 0)    // runs_on two hosts: conflicting
+	f.node(21, "middleware", "db", 1)    // confirmed on host-a only
+	f.edge(41, 13, 2, "runs_on", nil, 0)
+	f.edge(42, 13, 3, "runs_on", nil, 0)
+	g := build(f.snap, staleAfter, true, false)
+
+	if id, err := g.resolveNode("cache@host-a"); err != nil || id != 11 {
+		t.Errorf("confirmed on the host: %d, %v; want 11", id, err)
+	}
+
+	_, err := g.resolveNode("cache@host-b")
+	var unknown *NodeHostUnknownError
+	var missing *NodeNotFoundError
+	if errors.As(err, &missing) || !errors.As(err, &unknown) {
+		t.Fatalf("unknown ownership: %v, want host unknown and not not-found", err)
+	}
+	var ids []int64
+	for _, c := range unknown.Candidates {
+		ids = append(ids, c.ID)
+	}
+	if unknown.Total != 2 || !slices.Contains(ids, 12) || !slices.Contains(ids, 13) || slices.Contains(ids, 11) {
+		t.Errorf("candidates: %+v", unknown)
+	}
+	var userErr *agent.UserError
+	if !errors.As(err, &userErr) || !strings.Contains(userErr.Message, "ID 12") || !strings.Contains(userErr.Message, "ID 13") {
+		t.Errorf("message: %v", err)
+	}
+
+	for _, node := range []string{"nope@host-a", "db@host-b"} {
 		if _, err := g.resolveNode(node); !errors.As(err, &missing) || missing.Name != node {
 			t.Errorf("resolve %q: %v, want not found", node, err)
 		}

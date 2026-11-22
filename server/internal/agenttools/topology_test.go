@@ -3,6 +3,7 @@ package agenttools
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"picus/internal/agent"
@@ -45,4 +46,39 @@ func TestTopologyLookupDistinguishesMissingFromAmbiguous(t *testing.T) {
 	}
 	_, err := tool.Run(t.Context(), viewer, json.RawMessage(`{"node":"duplicate"}`))
 	wantUserError(t, err, "请改用 ID 重试")
+}
+
+// A name@host query whose same-name nodes have an unknown host is no evidence the node is missing
+// (#349): only a confirmed miss is not_found, and a confirmed match is an ordinary observation.
+func TestTopologyNameAtHostWithUnknownOwnershipIsNotNotFound(t *testing.T) {
+	fake := topologyQueryFake{query: func(q agent.TopologyQuery) (json.RawMessage, error) {
+		switch q.Node {
+		case "cache@host-a":
+			return json.RawMessage(`{"node":{"id":11,"name":"cache","presence":"online"},"direction":"both","hops":2,"nodes":[],"edges":[]}`), nil
+		case "cache@host-b":
+			return nil, &topology.NodeHostUnknownError{Name: "cache", Host: "host-b", Total: 1,
+				Candidates: []topology.NodeCandidate{{ID: 12, Kind: "middleware", Presence: "online", Sources: []string{"edge"}}}}
+		}
+		return nil, &topology.NodeNotFoundError{Name: q.Node}
+	}}
+	tool := toolNamed(t, Builtin(newFake(nil).handler(), fake, nil), "get_topology")
+	run := func(node string) agent.ToolResult {
+		t.Helper()
+		res, err := tool.Run(t.Context(), viewer, json.RawMessage(`{"node":"`+node+`"}`))
+		if err != nil {
+			t.Fatalf("lookup %s: %v", node, err)
+		}
+		return res
+	}
+	if res := run("cache@host-a"); res.Observation != "" {
+		t.Errorf("confirmed match: observation %q", res.Observation)
+	}
+	res := run("cache@host-b")
+	if res.Observation == agent.ObservationNotFound || res.Observation != agent.ObservationAmbiguousScope || res.Targets != nil ||
+		!strings.Contains(res.Content, "ID 12") {
+		t.Errorf("unknown ownership: %+v", res)
+	}
+	if res := run("nope@host-a"); res.Observation != agent.ObservationNotFound {
+		t.Errorf("confirmed miss: observation %q", res.Observation)
+	}
 }
