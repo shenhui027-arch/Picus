@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -69,17 +68,33 @@ func (redisDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer)
 	if value == nil && !call.RedisNoRaw {
 		return nil
 	}
+	limit := call.rowLimit()
 	if rows, ok := value.([]any); ok {
+		count := len(rows)
+		var writeErr error
 		switch {
 		case len(args) >= 2 && strings.EqualFold(args[0], "SLOWLOG") && strings.EqualFold(args[1], "GET"):
-			return outputError(t, ctx, writeSlowLog(out, rows))
+			writeErr = writeSlowLog(out, rows[:min(count, limit)])
 		case len(args) >= 2 && strings.EqualFold(args[0], "CONFIG") && strings.EqualFold(args[1], "GET"):
+			count = len(rows) / 2
+			rows = rows[:2*min(count, limit)]
 			redactRedisConfig(rows)
+			writeErr = writeRedis(out, rows, !call.RedisNoRaw, 0, 0)
 		case strings.EqualFold(args[0], "ROLE"):
-			if handled, err := writeRole(out, rows); handled {
+			if handled, err := writeRole(out, rows, limit); handled {
 				return outputError(t, ctx, err)
 			}
+			fallthrough
+		default:
+			return outputError(t, ctx, writeRedisArray(out, rows, !call.RedisNoRaw, limit))
 		}
+		if writeErr == nil && count > limit {
+			writeErr = truncateRows(out, limit)
+		}
+		return outputError(t, ctx, writeErr)
+	}
+	if info, ok := value.(string); ok && strings.EqualFold(args[0], "INFO") {
+		value = maskRedisInfo(info)
 	}
 	return outputError(t, ctx, writeRedis(out, value, !call.RedisNoRaw, 0, 0))
 }
@@ -123,14 +138,34 @@ func redisVersion(ctx context.Context, t *Target, client *redis.Client) (string,
 	return "", Errorf(KindProtocol, "INFO server response has no redis_version")
 }
 
-var redisSensitiveConfig = regexp.MustCompile(`(?i)(pass|auth|secret|token|key-file-pass)`)
-
 func redactRedisConfig(rows []any) {
 	for i := 0; i+1 < len(rows); i += 2 {
-		if key, ok := rows[i].(string); ok && redisSensitiveConfig.MatchString(key) {
-			rows[i+1] = "***"
+		if key, ok := rows[i].(string); ok {
+			if value, ok := rows[i+1].(string); ok {
+				rows[i+1] = MaskConfigValue(key, value)
+			}
 		}
 	}
+}
+
+func maskRedisInfo(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if name, value, ok := strings.Cut(line, ":"); ok {
+			lines[i] = name + ":" + MaskConfigValue(name, value)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func writeRedisArray(out io.Writer, rows []any, raw bool, limit int) error {
+	if err := writeRedis(out, rows[:min(len(rows), limit)], raw, 0, 0); err != nil {
+		return err
+	}
+	if len(rows) > limit {
+		return truncateRows(out, limit)
+	}
+	return nil
 }
 
 func redisFailure(ctx context.Context, t *Target, err error) error {
@@ -179,7 +214,7 @@ func writeRedis(out io.Writer, value any, raw bool, depth, index int) error {
 			text = "(nil)"
 		}
 	case string:
-		text = strings.ReplaceAll(v, "\r", "")
+		text = MaskConnectionStrings(strings.ReplaceAll(v, "\r", ""))
 		if !raw {
 			text = strconv.Quote(text)
 		}
@@ -212,19 +247,13 @@ func writeSlowLog(out io.Writer, entries []any) error {
 		if len(entry) > 5 {
 			name = oneLine(fmt.Sprint(entry[5]))
 		}
-		command := make([]string, 0, min(len(args), 300))
-		length := 0
-		for _, arg := range args {
-			runes := []rune(oneLine(fmt.Sprint(arg)))
-			runes = runes[:min(len(runes), 64, 300-length)]
-			command = append(command, string(runes))
-			length += len(runes) + 1
-			if length >= 300 {
-				break
-			}
+		// Arguments can contain business values and credentials, even for failed commands.
+		command := "-"
+		if len(args) != 0 {
+			command = oneLine(fmt.Sprint(args[0]))
 		}
 		line := fmt.Sprintf("id=%v at=%s duration_us=%v client=%s name=%s cmd=%s\n",
-			entry[0], time.Unix(seconds, 0).UTC().Format(time.RFC3339), entry[2], client, name, strings.Join(command, " "))
+			entry[0], time.Unix(seconds, 0).UTC().Format(time.RFC3339), entry[2], client, name, command)
 		if err := finishOutput(out, []byte(line)); err != nil {
 			return err
 		}
@@ -232,7 +261,7 @@ func writeSlowLog(out io.Writer, entries []any) error {
 	return nil
 }
 
-func writeRole(out io.Writer, fields []any) (bool, error) {
+func writeRole(out io.Writer, fields []any, limit int) (bool, error) {
 	if len(fields) == 0 {
 		return false, nil
 	}
@@ -248,7 +277,7 @@ func writeRole(out io.Writer, fields []any) (bool, error) {
 		if err := finishOutput(out, []byte(fmt.Sprintf("role=master offset=%v\n", fields[1]))); err != nil {
 			return true, err
 		}
-		for _, item := range replicas {
+		for _, item := range replicas[:min(len(replicas), limit)] {
 			replica, ok := item.([]any)
 			if !ok || len(replica) != 3 {
 				return true, Errorf(KindProtocol, "invalid Redis replica entry")
@@ -257,6 +286,9 @@ func writeRole(out io.Writer, fields []any) (bool, error) {
 			if err := finishOutput(out, []byte(fmt.Sprintf("replica=%s offset=%v\n", address, replica[2]))); err != nil {
 				return true, err
 			}
+		}
+		if len(replicas) > limit {
+			return true, truncateRows(out, limit)
 		}
 		return true, nil
 	case "slave", "replica":

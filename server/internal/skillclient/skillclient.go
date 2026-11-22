@@ -48,9 +48,17 @@ func DriverFor(component string) (Driver, skilltool.ComponentInfo, bool) {
 // Call holds a protocol request approved by skilltool.CheckRequest and optional redis-cli settings.
 type Call struct {
 	Request    skilltool.Request
+	MaxRows    int // 0 uses the default
 	RedisDB    int  // redis-cli -n
 	RedisNoRaw bool // redis-cli --no-raw
 	RedisTLS   bool // redis-cli --tls requires TLS
+}
+
+func (c Call) rowLimit() int {
+	if c.MaxRows > 0 {
+		return min(c.MaxRows, skilltool.MaxRows)
+	}
+	return skilltool.DefaultRows
 }
 
 // Target is an endpoint and the local connection data resolved by the Edge.
@@ -133,6 +141,6 @@ func remaining(ctx context.Context, fallback time.Duration) time.Duration {
 	if fallback > 0 {
 		return fallback
 	}
-	return 15 * time.Second
+	return skilltool.DefaultTimeout * time.Second
 }
 

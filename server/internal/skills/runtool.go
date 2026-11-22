@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -90,6 +91,7 @@ func runSkillToolDefinition(resident []string, run func(context.Context, auth.Us
 		Brief:       "调用已加载技能自带的只读工具，在目标主机上查询组件的实时状态。",
 		Description: "调用技能自带的只读工具：由目标主机上的 Edge 执行只读查询、命令或脚本，返回输出。用来查指标和日志给不了的信息（例如消费组明细、当前会话、复制状态）。何时用：先用 load_skill 加载技能，它的返回里列出了自带工具和参数；指标能回答的问题先查指标。参数：skill 是技能名，tool 是工具名，host 是设备名或主机名（组件所在的主机），args 是工具的参数；组件跑在容器里时用 container 指定容器名；一台主机上同类组件有多个连接时用 connection 指定连接名。地址和凭据由主机上的配置提供，不要在参数里给。",
 		Schema:      json.RawMessage(runSkillToolSchema),
+		Digest:      digestSkillToolResult,
 		Run:         run,
 	}
 }
@@ -500,6 +502,8 @@ func renderToolResult(skill string, t declaredTool, host, container string, resu
 		fmt.Fprintf(&header, "，组件 %s", component)
 		if result.Version != "" {
 			fmt.Fprintf(&header, " %s", result.Version)
+		} else if result.ExitCode != 0 || result.TimedOut {
+			header.WriteString("（版本未知）")
 		}
 	}
 	if result.Variant != "" {
@@ -532,7 +536,7 @@ func renderToolResult(skill string, t declaredTool, host, container string, resu
 		if t.Op != nil && t.retryDiagnostic != "" {
 			out.Content += "\n也可以用 " + t.retryDiagnostic + " 自己写查询"
 		}
-	} else {
+	} else if !result.Truncated {
 		text := strings.TrimSpace(result.Output)
 		conclusion := ""
 		if text == "" {
@@ -548,4 +552,43 @@ func renderToolResult(skill string, t declaredTool, host, container string, resu
 		}
 	}
 	return out
+}
+
+// The engine supplies the same read_result reference for both live and replayed results.
+func digestSkillToolResult(content string) (string, string, bool) {
+	header, body, ok := strings.Cut(content, "\n\n")
+	if !ok {
+		return "", "", false
+	}
+	const byteLimit = 4 << 10
+	firstLine, _, _ := strings.Cut(header, "\n")
+	status := strings.LastIndex(firstLine, "，退出码 ")
+	if status < 0 {
+		return "", "", false
+	}
+	failed := !strings.HasPrefix(firstLine[status:], "，退出码 0，耗时 ") ||
+		strings.Contains(firstLine[status:], "已超时终止")
+	if failed {
+		if len(body) <= byteLimit {
+			return "", "", false
+		}
+		return header + "\n\n" + skillResultPrefix(body, byteLimit) + "\n……仅显示前 4 KB", "", true
+	}
+	lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
+	if len(lines) <= 40 && len(body) <= byteLimit {
+		return "", "", false
+	}
+	preview := strings.Join(lines[:min(20, len(lines))], "\n")
+	short := header + "\n\n" + skillResultPrefix(preview, byteLimit) + fmt.Sprintf("\n……共 %d 行", len(lines))
+	return short, "", true
+}
+
+func skillResultPrefix(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	for !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	return text[:limit]
 }

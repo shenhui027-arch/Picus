@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"picus/internal/skilltool"
@@ -22,44 +23,113 @@ func init() { Register(httpDriver{}) }
 func (httpDriver) Protocol() string { return skilltool.ProtocolHTTP }
 
 func (httpDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) error {
-	body, _, err := getHTTP(ctx, t, call.Request.HTTP)
-	if err != nil || len(body) == 0 {
+	limit := skilltool.DefaultOutputKB << 10
+	if bounded, ok := out.(interface{ Remaining() int }); ok {
+		limit = bounded.Remaining()
+	}
+	body, _, byteCut, err := getHTTP(ctx, t, call.Request.HTTP, limit)
+	if err != nil {
+		if byteCut {
+			markTruncated(out)
+		}
 		return err
 	}
+	return outputError(t, ctx, writeHTTPBody(out, body, call.rowLimit(), byteCut))
+}
+
+func writeHTTPBody(out io.Writer, body []byte, limit int, byteCut bool) error {
 	trimmed := bytes.TrimSpace(body)
-	if json.Valid(trimmed) {
-		if trimmed[0] == '[' {
+	if len(trimmed) == 0 && !byteCut {
+		return nil
+	}
+	if len(trimmed) > 0 {
+		switch {
+		case trimmed[0] == '[' && (byteCut || json.Valid(trimmed)):
 			decoder := json.NewDecoder(bytes.NewReader(trimmed))
 			_, _ = decoder.Token()
-			for decoder.More() {
+			for i := 0; decoder.More(); i++ {
+				if i == limit {
+					return truncateRows(out, limit)
+				}
 				var item json.RawMessage
 				if err := decoder.Decode(&item); err != nil {
-					return t.failure(ctx, err, KindProtocol)
+					if byteCut {
+						break // Do not expose a partial, unmasked JSON item.
+					}
+					return err
+				}
+				if byteCut {
+					// A partial number can decode at EOF. Require its closing delimiter in the response.
+					rest := bytes.TrimSpace(trimmed[decoder.InputOffset():])
+					if len(rest) == 0 || rest[0] != ',' && rest[0] != ']' {
+						break
+					}
 				}
 				if err := writeJSON(out, item); err != nil {
-					return outputError(t, ctx, err)
+					return err
 				}
 			}
-			return nil
+		case json.Valid(trimmed) && !byteCut:
+			return writeJSON(out, trimmed)
+		case trimmed[0] == '{' || trimmed[0] == '[':
+			if !byteCut {
+				return Errorf(KindProtocol, "invalid JSON response")
+			}
+		default:
+			text := MaskConnectionStrings(string(body))
+			if byteCut {
+				// A connection string may have been cut before its @. Drop the last token.
+				i := strings.LastIndexAny(text, " \t\r\n")
+				text = text[:i+1]
+			}
+			if err := finishOutput(out, []byte(text)); err != nil {
+				return err
+			}
 		}
-		return outputError(t, ctx, writeJSON(out, trimmed))
 	}
-	return outputError(t, ctx, finishOutput(out, body))
+	if byteCut {
+		markTruncated(out)
+		return finishOutput(out, []byte("\n…（已达到字节上限）\n"))
+	}
+	return nil
 }
 
 func writeJSON(out io.Writer, data []byte) error {
-	var buf bytes.Buffer
-	if err := json.Compact(&buf, data); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
 		return err
 	}
-	buf.WriteByte('\n')
-	return finishOutput(out, buf.Bytes())
+	encoder := json.NewEncoder(out)
+	encoder.SetEscapeHTML(false)
+	return encoder.Encode(maskJSON(value))
+}
+
+func maskJSON(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, field := range v {
+			if sensitiveConfigName(key) {
+				v[key] = "***"
+			} else {
+				v[key] = maskJSON(field)
+			}
+		}
+	case []any:
+		for i, field := range v {
+			v[i] = maskJSON(field)
+		}
+	case string:
+		return MaskConnectionStrings(v)
+	}
+	return value
 }
 
 func (driver httpDriver) Probe(ctx context.Context, t *Target) (string, error) {
 	spec := t.Info.HTTP
 	path := spec.ProbePath
-	body, status, err := getHTTP(ctx, t, &skilltool.HTTPRequest{Path: path})
+	body, status, _, err := getHTTP(ctx, t, &skilltool.HTTPRequest{Path: path}, skilltool.DefaultOutputKB<<10)
 	if err != nil {
 		return "", err
 	}
@@ -77,7 +147,7 @@ func (httpDriver) Version(ctx context.Context, t *Target) (string, error) {
 	if spec.VersionPath == "" || spec.VersionField == "" {
 		return "", nil
 	}
-	body, _, err := getHTTP(ctx, t, &skilltool.HTTPRequest{Path: spec.VersionPath})
+	body, _, _, err := getHTTP(ctx, t, &skilltool.HTTPRequest{Path: spec.VersionPath}, skilltool.DefaultOutputKB<<10)
 	if err != nil {
 		return "", err
 	}
@@ -97,12 +167,12 @@ func httpVersionField(body []byte, field string) string {
 	return ""
 }
 
-func getHTTP(ctx context.Context, t *Target, request *skilltool.HTTPRequest) ([]byte, int, error) {
+func getHTTP(ctx context.Context, t *Target, request *skilltool.HTTPRequest, limit int) ([]byte, int, bool, error) {
 	address := t.Endpoints[0]
 	host, _, _ := net.SplitHostPort(address)
 	cfg, secure, err := TLSConfig(t, host, "disable")
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, false, err
 	}
 	u := url.URL{Scheme: "http", Host: address, Path: request.Path}
 	if secure {
@@ -117,7 +187,7 @@ func getHTTP(ctx context.Context, t *Target, request *skilltool.HTTPRequest) ([]
 		DialContext: func(dctx context.Context, network, address string) (net.Conn, error) {
 			return t.Dialer.dialContext(ctx, dctx, network, address)
 		},
-		TLSClientConfig: cfg, DisableKeepAlives: true,
+		TLSClientConfig: cfg, DisableKeepAlives: true, Proxy: nil,
 	}
 	defer transport.CloseIdleConnections()
 	client := http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -125,7 +195,7 @@ func getHTTP(ctx context.Context, t *Target, request *skilltool.HTTPRequest) ([]
 	}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, 0, t.failure(ctx, err, KindConfig)
+		return nil, 0, false, t.failure(ctx, err, KindConfig)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "picus-edge")
@@ -139,34 +209,30 @@ func getHTTP(ctx context.Context, t *Target, request *skilltool.HTTPRequest) ([]
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, 0, t.failure(ctx, err, KindConnect)
+		return nil, 0, false, t.failure(ctx, err, KindConnect)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		if location, err := resp.Location(); err == nil && location.Hostname() != "" {
+			return nil, resp.StatusCode, false, &Error{Kind: KindServer,
+				Msg: "HTTP " + strconv.Itoa(resp.StatusCode) + "：服务端要求跳转到 " + location.Hostname() + "，按规定不跟随"}
+		}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	if err != nil {
+		return nil, resp.StatusCode, false, t.failure(ctx, err, KindProtocol)
+	}
+	byteCut := len(body) > limit
+	body = body[:min(len(body), limit)]
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		kind := KindServer
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			kind = KindAuth
 		}
-		// Redact before taking the preview, in case the body echoes the authentication header.
-		limit := 300
-		for _, secret := range t.Secrets() {
-			limit = max(limit, len(secret)+300)
-		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)))
-		if err != nil {
-			return nil, resp.StatusCode, t.failure(ctx, err, KindProtocol)
-		}
-		preview := t.redacted(string(body))
-		preview = strings.ToValidUTF8(preview[:min(len(preview), 300)], "")
-		return nil, resp.StatusCode, Errorf(kind, "HTTP %d: %s", resp.StatusCode, preview)
+		var preview bytes.Buffer
+		_ = writeHTTPBody(&preview, body, skilltool.MaxRows, byteCut)
+		message := "HTTP " + strconv.Itoa(resp.StatusCode) + ": " + t.Redact(strings.TrimSpace(preview.String()))
+		return nil, resp.StatusCode, byteCut, &Error{Kind: kind, Msg: message}
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, t.Dialer.budget+1))
-	if err != nil {
-		return nil, resp.StatusCode, t.failure(ctx, err, KindProtocol)
-	}
-	if int64(len(body)) > t.Dialer.budget {
-		return nil, resp.StatusCode, (&budgetConn{dialer: t.Dialer}).budgetError()
-	}
-	return body, resp.StatusCode, nil
+	return body, resp.StatusCode, byteCut, nil
 }
-

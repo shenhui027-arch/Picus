@@ -43,8 +43,7 @@ func (mysqlDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer)
 		_ = mysqlExec(conn, fmt.Sprintf("SET query_timeout = %d", max(1, (ms+999)/1000)))
 	}
 
-	// CheckRequest excludes credential tables such as mysql.user. Rows need no content-level masking.
-	writer := rowWriter{out: out, style: StyleTable}
+	writer := rowWriter{out: out, style: StyleTable, limit: call.rowLimit(), maskSQL: true}
 	switch request.Format {
 	case "vertical":
 		writer.style = StyleVertical
@@ -195,7 +194,7 @@ func mysqlFailure(ctx context.Context, t *Target, err error, fallback Kind) erro
 		case 2026:
 			kind = KindTLS
 		}
-		return &Error{Kind: kind, Msg: t.Sanitize(server.Error())}
+		return &Error{Kind: kind, Msg: t.Redact(server.Error())}
 	}
 	if errors.Is(err, mysql.ErrMalformPacket) {
 		fallback = KindProtocol

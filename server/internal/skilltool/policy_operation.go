@@ -114,7 +114,7 @@ func checkOperationVariant(component string, r Request, params map[string]Param)
 			if err != nil {
 				return refuseRequest("request.protocol", r.field(), err.Error())
 			}
-			if v := CheckRequest(component, rendered); v != nil {
+			if v := CheckOperationRequest(component, rendered); v != nil {
 				v.Field = r.field()
 				return v
 			}

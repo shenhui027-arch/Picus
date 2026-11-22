@@ -47,14 +47,15 @@ func oneLine(s string) string {
 
 // Sanitize redacts credentials before the diagnostic is shortened or sent to a caller.
 func (t *Target) Sanitize(s string) string {
-	return oneLine(t.redacted(s))
+	return oneLine(t.Redact(s))
 }
 
-func (t *Target) redacted(s string) string {
+// Redact masks registered credentials and connection strings without shortening the text.
+func (t *Target) Redact(s string) string {
 	for _, secret := range t.Secrets() {
 		s = strings.ReplaceAll(s, secret, "***")
 	}
-	return s
+	return MaskConnectionStrings(s)
 }
 
 func (t *Target) failure(ctx context.Context, err error, fallback Kind) *Error {
@@ -63,7 +64,7 @@ func (t *Target) failure(ctx context.Context, err error, fallback Kind) *Error {
 	}
 	var classified *Error
 	if errors.As(err, &classified) {
-		return &Error{Kind: classified.Kind, Msg: t.Sanitize(classified.Msg)}
+		return &Error{Kind: classified.Kind, Msg: t.Redact(classified.Msg)}
 	}
 	var networkErr net.Error
 	message := err.Error()
@@ -81,7 +82,7 @@ func (t *Target) failure(ctx context.Context, err error, fallback Kind) *Error {
 		strings.Contains(lower, "network is unreachable"), strings.Contains(lower, "no route to host"):
 		kind = KindConnect
 	}
-	return &Error{Kind: kind, Msg: t.Sanitize(message)}
+	return &Error{Kind: kind, Msg: t.Redact(message)}
 }
 
 func outputError(t *Target, ctx context.Context, err error) error {

@@ -6,7 +6,7 @@ func TestCheckSQLRequests(t *testing.T) {
 	tests := []struct{ component, statement, rule string }{
 		{"mysql", "SELECT * FROM information_schema.processlist", ""},
 		{"mysql", "SELECT p.id FROM information_schema.processlist p JOIN performance_schema.threads t ON p.id = t.processlist_id", ""},
-		{"mysql", "SELECT (SELECT count(*) FROM information_schema.tables) AS n", ""},
+		{"mysql", "SELECT (SELECT count(*) FROM information_schema.tables WHERE table_schema = 'shop') AS n", ""},
 		{"mysql", "WITH a AS (SELECT id FROM information_schema.processlist), b AS (SELECT id FROM a) SELECT id FROM b", ""},
 		{"mysql", "EXPLAIN SELECT * FROM performance_schema.threads", ""},
 		{"mysql", "SELECT 1 UNION SELECT id FROM information_schema.processlist", ""},
@@ -27,6 +27,7 @@ func TestCheckSQLRequests(t *testing.T) {
 		{"mysql", "SELECT 1; DROP TABLE x", "sql.syntax"},
 		{"mysql", "SELECT sleep(10)", "sql.function"},
 		{"mysql", "SELECT other.safe()", "sql.function"},
+		{"mysql", "SELECT unregistered_function()", "sql.function"},
 		{"mysql", "SELECT * FROM information_schema.tables INTO OUTFILE '/tmp/x'", "sql.kind"},
 		{"mysql", "EXPLAIN ANALYZE SELECT 1", "sql.kind"},
 		{"mysql", "SELECT /*+ x */ 1", "sql.syntax"},
@@ -36,7 +37,7 @@ func TestCheckSQLRequests(t *testing.T) {
 		{"tidb", "SELECT * FROM mysql.stats_meta", ""},
 		{"tidb", "SHOW STATS_HEALTHY", ""},
 		{"tidb", "SELECT NEXT VALUE FOR mysql.tidb", "sql.function"},
-		{"starrocks", "SELECT * FROM information_schema.tables", ""},
+		{"starrocks", "SELECT * FROM information_schema.tables LIMIT 20", ""},
 		{"starrocks", "SHOW COMPUTE NODES", ""},
 		{"starrocks", "SHOW RUNNING QUERIES", ""},
 		{"starrocks", "SELECT * FROM performance_schema.threads", "sql.source"},
@@ -46,7 +47,7 @@ func TestCheckSQLRequests(t *testing.T) {
 		{"doris", "SELECT * FROM mysql.stats_meta", "sql.source"},
 		{"postgres", "SELECT pid FROM pg_catalog.pg_stat_activity WHERE pid <> pg_backend_pid()", ""},
 		{"postgres", "SELECT name FROM pg_catalog.pg_file_settings", ""},
-		{"postgres", "SELECT * FROM information_schema.columns", ""},
+		{"postgres", "SELECT * FROM information_schema.columns WHERE table_schema = 'public'", ""},
 		{"postgres", "SELECT * FROM pg_stat_new_diagnostic", ""},
 		{"postgres", "WITH s AS (SELECT pid FROM pg_stat_activity) SELECT s.pid FROM s JOIN pg_locks p ON s.pid = p.pid", ""},
 		{"postgres", "SELECT * FROM (SELECT pid FROM pg_stat_activity) AS s", ""},
@@ -55,6 +56,8 @@ func TestCheckSQLRequests(t *testing.T) {
 		{"postgres", "EXPLAIN VERBOSE SELECT 1", ""},
 		{"postgres", "SHOW ALL", ""},
 		{"postgres", "SHOW server_version", ""},
+		{"postgres", "SHOW unregistered_setting", "sql.kind"},
+		{"postgres", "SELECT query FROM pg_stat_statements LIMIT 20", ""},
 		{"postgres", "SELECT * FROM accounts", "sql.source"},
 		{"postgres", "SELECT * FROM app.pg_stat_activity", "sql.source"},
 		{"postgres", "SELECT * FROM pg_catalog.pg_authid", "sql.source"},
@@ -84,15 +87,22 @@ func TestCheckSQLRequests(t *testing.T) {
 func TestCheckOtherRequests(t *testing.T) {
 	for _, args := range [][]string{
 		{"info"}, {"INFO", "Replication"}, {"CONFIG", "GET", "*"}, {"LATENCY", "HISTOGRAM", "set", "mget"},
-		{"SLOWLOG", "GET", "128"}, {"SLOWLOG", "GET"}, {"ACL", "CAT", "read"}, {"MEMORY", "MALLOC-STATS"},
+		{"SLOWLOG", "GET", "128"}, {"SLOWLOG", "GET"}, {"LATENCY", "HISTORY", "command"}, {"ACL", "CAT", "read"}, {"MEMORY", "MALLOC-STATS"},
 	} {
 		assertRequestRule(t, "redis", Request{Redis: args}, "")
 	}
-	for _, args := range [][]string{{"GET", "secret"}, {"KEYS", "*"}, {"memory", "usage", "key"}, {"OBJECT", "idletime", "key"}} {
+	for _, args := range [][]string{{"GET", "secret"}, {"memory", "usage", "key"}, {"OBJECT", "idletime", "key"}} {
 		assertRequestRule(t, "redis", Request{Redis: args}, "redis.business_key")
 	}
-	for _, args := range [][]string{{"CONFIG", "SET", "x", "1"}, {"ACL", "LIST"}, {"ACL", "GETUSER", "x"}, {"FLUSHALL"}, {"SLOWLOG", "GET", "129"}} {
+	for _, args := range [][]string{{"CONFIG", "SET", "x", "1"}, {"ACL", "LIST"}, {"ACL", "GETUSER", "x"}, {"FLUSHALL"}} {
 		assertRequestRule(t, "redis", Request{Redis: args}, "redis.command")
+	}
+	for _, args := range [][]string{
+		{"KEYS", "*"}, {"SCAN", "0"}, {"HSCAN", "data", "0"}, {"SSCAN", "data", "0"}, {"ZSCAN", "data", "0"},
+		{"MONITOR"}, {"DEBUG", "OBJECT", "data"}, {"SUBSCRIBE", "data"}, {"PSUBSCRIBE", "*"}, {"SSUBSCRIBE", "data"},
+		{"SYNC"}, {"PSYNC", "?", "-1"}, {"CLIENT", "KILL", "12"}, {"SLOWLOG", "GET", "129"},
+	} {
+		assertRequestRule(t, "redis", Request{Redis: args}, "redis.expensive")
 	}
 	for _, tt := range []struct {
 		kind string
@@ -107,6 +117,7 @@ func TestCheckOtherRequests(t *testing.T) {
 		{"describe_quorum", map[string]string{"view": "replication"}, ""},
 		{"list_topics", map[string]string{"internal": "1"}, "kafka.param"},
 		{"delete_topic", nil, "kafka.type"},
+		{"fetch", nil, "kafka.type"}, {"read_messages", nil, "kafka.type"},
 	} {
 		assertRequestRule(t, "kafka", Request{Kafka: &KafkaRequest{Type: tt.kind, Params: tt.params}}, tt.rule)
 	}
@@ -130,4 +141,47 @@ func assertRequestRule(t *testing.T, component string, r Request, rule string) {
 		return
 	}
 	t.Fatalf("%s request %+v: violation %+v, want rule %q", component, r, got, rule)
+}
+
+func TestSQLRequestLimits(t *testing.T) {
+	for _, tc := range []struct {
+		component, statement string
+		catalog, blocked     bool
+	}{
+		{"mysql", "SELECT * FROM information_schema.tables", false, true},
+		{"mysql", "SELECT * FROM information_schema.tables WHERE table_schema = 'shop'", false, false},
+		{"mysql", "SELECT * FROM information_schema.partitions LIMIT 100", false, false},
+		{"mysql", "SELECT * FROM information_schema.files", false, true},
+		{"mysql", "SELECT * FROM information_schema.processlist", false, false},
+		{"mysql", "SELECT VERSION()", true, false},
+		{"mysql", "SELECT * FROM performance_schema.global_status", true, false},
+		{"mysql", "SELECT * FROM information_schema.processlist", true, true},
+		{"mysql", "SELECT * FROM (SELECT * FROM information_schema.processlist LIMIT 5) p", true, true},
+		{"mysql", "SELECT * FROM information_schema.processlist LIMIT 20", true, false},
+		{"tidb", "SELECT * FROM information_schema.cluster_info", true, false},
+		{"starrocks", "SELECT * FROM information_schema.tables", true, true},
+		{"doris", "SELECT * FROM information_schema.tables LIMIT 20", true, false},
+		{"postgres", "SELECT * FROM information_schema.tables", false, true},
+		{"postgres", "SELECT * FROM information_schema.tables WHERE table_schema = 'public'", false, false},
+		{"postgres", "SELECT * FROM information_schema.columns LIMIT ALL", false, true},
+		{"postgres", "SELECT * FROM pg_catalog.pg_class LIMIT 20", false, false},
+		{"postgres", "SELECT * FROM pg_attribute OFFSET 0", false, true},
+		{"postgres", "SELECT * FROM (SELECT * FROM pg_class) c WHERE c.relname = 'x'", false, true},
+		{"postgres", "SELECT * FROM pg_settings", true, false},
+		{"postgres", "SELECT * FROM pg_stat_activity WHERE pid = 123", true, true},
+		{"postgres", "SELECT * FROM pg_stat_activity LIMIT NULL", true, true},
+		{"postgres", "SELECT * FROM pg_stat_activity LIMIT 1 OFFSET 0", true, false},
+	} {
+		t.Run(tc.component+"/"+tc.statement, func(t *testing.T) {
+			r := Request{SQL: &SQLRequest{Statement: tc.statement}}
+			check := CheckRequest
+			if tc.catalog {
+				check = CheckOperationRequest
+			}
+			got := check(tc.component, r)
+			if tc.blocked && (got == nil || got.Rule != "sql.limit") || !tc.blocked && got != nil {
+				t.Fatalf("catalog=%v, want blocked=%v, got %v", tc.catalog, tc.blocked, got)
+			}
+		})
+	}
 }

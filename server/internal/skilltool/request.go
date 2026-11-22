@@ -73,8 +73,12 @@ func RuleHint(rule string) string {
 		return "可以改用允许的只读内置函数或去掉函数调用。禁止调用会等待、加锁、读文件、执行外部命令的函数和未明确允许的存储函数。"
 	case "sql.syntax":
 		return "只写一条语句。去掉注释、多余的分号、反斜杠和赋值，字符串用单引号。"
+	case "sql.limit":
+		return "目录 SELECT 请加 LIMIT。大元数据视图的诊断查询请加 WHERE table_schema = …（PostgreSQL 系统目录用对应的筛选列）或 LIMIT。"
+	case "redis.expensive":
+		return "改用轻量诊断命令，例如 INFO、LATENCY HISTORY 或限定条数的 SLOWLOG GET。"
 	case "redis.business_key":
-		return "读业务键的命令（GET、HGETALL、SCAN、KEYS 等）一律不允许，可以换成 INFO、MEMORY STATS、SLOWLOG 等诊断命令。"
+		return "读业务键的命令（GET、HGETALL、MEMORY USAGE 等）一律不允许，可以换成 INFO、MEMORY STATS、SLOWLOG 等诊断命令。"
 	case "redis.command":
 		return "改用允许的诊断命令和参数。禁止修改配置或数据、监听命令流和读取口令散列。"
 	case "kafka.type":

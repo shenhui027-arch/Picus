@@ -19,14 +19,20 @@ var pgDiagnosticFunctions = sqlWordSet(`
 	TO_TIMESTAMP TO_NUMBER DATE_PART TXID_CURRENT_SNAPSHOT PG_XACT_COMMIT_TIMESTAMP
 	PG_LAST_XACT_REPLAY_TIMESTAMP PG_WAL_LSN_DIFF PG_CURRENT_WAL_LSN PG_CURRENT_XLOG_LOCATION
 	PG_LAST_XLOG_RECEIVE_LOCATION PG_LAST_XLOG_REPLAY_LOCATION PG_XLOG_LOCATION_DIFF
-	PG_POSTMASTER_START_TIME PG_CONF_LOAD_TIME CURRENT_SETTING VERSION PG_INDEXES_SIZE
+	PG_POSTMASTER_START_TIME PG_CONF_LOAD_TIME VERSION PG_INDEXES_SIZE
 	PG_TABLE_SIZE QUOTE_IDENT ROW_NUMBER RANK
 `)
 var pgGrouping = sqlWordSet("SELECT WHERE ON HAVING WHEN THEN ELSE AND OR NOT IN EXISTS ANY ALL DISTINCT")
 var pgExplainOptions = sqlWordSet("VERBOSE COSTS SETTINGS GENERIC_PLAN BUFFERS SERIALIZE WAL TIMING SUMMARY MEMORY FORMAT")
 var pgExplainValues = sqlWordSet("TRUE FALSE ON OFF TEXT XML JSON YAML NONE BINARY 0")
 
-func checkPostgresRequest(statement string) *Violation {
+type pgRequestLimits struct {
+	dialect   *SQLDialect
+	catalog   bool
+	smallOnly bool
+}
+
+func checkPostgresRequest(dialect *SQLDialect, statement string, catalog bool) *Violation {
 	tokens, reason := scanSQL(statement)
 	if reason != "" {
 		return sqlRefusal("sql.syntax", "SQL 含不支持的引号、注释、转义或词法标记")
@@ -36,18 +42,10 @@ func checkPostgresRequest(statement string) *Violation {
 		return badKind
 	}
 	if tokens[0] == "SHOW" {
-		i := 1
-		for i < len(tokens) && sqlIdentifier(tokens[i]) {
-			i++
-			if i == len(tokens) {
-				return nil
-			}
-			if tokens[i] != "." || i + 1 == len(tokens) {
-				break
-			}
-			i++
+		if len(tokens) == 2 && slices.Contains(dialect.DiagnosticShow, tokens[1]) {
+			return nil
 		}
-		return badKind
+		return sqlRefusal("sql.kind", "只允许 SHOW ALL 或白名单内的参数，可以用 pg_settings 按名称查询其他参数")
 	}
 	if tokens[0] == "EXPLAIN" {
 		var ok bool
@@ -62,7 +60,15 @@ func checkPostgresRequest(statement string) *Violation {
 			return badKind
 		}
 	}
-	return pgQuery(tokens, nil)
+	limits := &pgRequestLimits{dialect: dialect, catalog: catalog, smallOnly: true}
+	var limited bool
+	if violation := pgQuery(tokens, nil, limits, &limited); violation != nil {
+		return violation
+	}
+	if catalog && !limited && !limits.smallOnly {
+		return sqlRefusal("sql.limit", "目录 SELECT 必须带 LIMIT，除非只读小视图")
+	}
+	return nil
 }
 
 func pgExplainQuery(tokens []string) ([]string, bool) {
@@ -102,7 +108,7 @@ func pgExplainQuery(tokens []string) ([]string, bool) {
 	return tokens[end+1:], true
 }
 
-func pgQuery(tokens []string, outer map[string]bool) *Violation {
+func pgQuery(tokens []string, outer map[string]bool, limits *pgRequestLimits, limited *bool) *Violation {
 	at := func(i int) string {
 		if i < 0 || i >= len(tokens) {
 			return ""
@@ -151,7 +157,7 @@ func pgQuery(tokens []string, outer map[string]bool) *Violation {
 			if recursive {
 				ctes[name] = true
 			}
-			if violation := pgQuery(tokens[i+1:end], ctes); violation != nil {
+			if violation := pgQuery(tokens[i+1:end], ctes, limits, nil); violation != nil {
 				return violation
 			}
 			ctes[name] = true
@@ -166,7 +172,7 @@ func pgQuery(tokens []string, outer map[string]bool) *Violation {
 	if len(tokens) < 2 || at(0) != "SELECT" {
 		return badKind
 	}
-	return pgSelectTokens(tokens, ctes, "")
+	return pgSelectTokens(tokens, ctes, "", limits, limited)
 }
 
 func pgDelimiterEnd(tokens []string, start int) int {
@@ -190,7 +196,7 @@ func pgDelimiterEnd(tokens []string, start int) int {
 	return -1
 }
 
-func pgSelectTokens(tokens []string, ctes map[string]bool, function string) *Violation {
+func pgSelectTokens(tokens []string, ctes map[string]bool, function string, limits *pgRequestLimits, limited *bool) *Violation {
 	at := func(i int) string {
 		if i < 0 || i >= len(tokens) {
 			return ""
@@ -198,7 +204,7 @@ func pgSelectTokens(tokens []string, ctes map[string]bool, function string) *Vio
 		return tokens[i]
 	}
 	query := at(0) == "SELECT"
-	inFrom := false
+	inFrom, largeSource, hasWhere, hasLimit := false, false, false, false
 	for i := 0; i < len(tokens); i++ {
 		token := tokens[i]
 		switch token {
@@ -212,11 +218,18 @@ func pgSelectTokens(tokens []string, ctes map[string]bool, function string) *Vio
 			if token == "," && !inFrom {
 				continue
 			}
-			if !query || !pgSource(tokens[i+1:], ctes) {
+			if !query || !pgSource(tokens[i+1:], ctes, limits, &largeSource) {
 				return sqlRefusal("sql.source", "只能读取允许的系统视图或当前查询可见的 CTE")
 			}
 			inFrom = true
-		case "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "FETCH":
+		case "WHERE":
+			hasWhere = query && at(i-1) != "."
+			inFrom = false
+		case "LIMIT":
+			// scanSQL represents numeric literals as "0". LIMIT ALL and NULL provide no bound.
+			hasLimit = query && at(i+1) == "0" && (at(i+2) == "" || at(i+2) == "OFFSET")
+			inFrom = false
+		case "GROUP", "HAVING", "ORDER", "OFFSET", "FETCH":
 			inFrom = false
 		case ":":
 			if at(i-1) == ":" && (!sqlScalarTypes[at(i+1)] || at(i+2) == ".") {
@@ -233,6 +246,7 @@ func pgSelectTokens(tokens []string, ctes map[string]bool, function string) *Vio
 				allowed = allowed && at(i-2) == "PG_CATALOG" && at(i-3) != "."
 			default:
 				allowed = allowed || pgGrouping[token] || token == "USING" && inFrom ||
+					query && inFrom && (token == "FROM" || token == "JOIN") ||
 					(token == "OVER" || token == "FILTER") && at(i-1) == ")" ||
 					token == "BY" && (at(i-1) == "GROUP" || at(i-1) == "ORDER" || at(i-1) == "PARTITION") ||
 					sqlScalarTypes[token] && (function == "CAST" && at(i-1) == "AS" || at(i-1) == ":" && at(i-2) == ":")
@@ -250,9 +264,9 @@ func pgSelectTokens(tokens []string, ctes map[string]bool, function string) *Vio
 			inner := tokens[i+1:end]
 			var violation *Violation
 			if len(inner) > 0 && (inner[0] == "SELECT" || inner[0] == "WITH") && token == "(" {
-				violation = pgQuery(inner, ctes)
+				violation = pgQuery(inner, ctes, limits, nil)
 			} else {
-				violation = pgSelectTokens(inner, ctes, at(i-1))
+				violation = pgSelectTokens(inner, ctes, at(i-1), limits, nil)
 			}
 			if violation != nil {
 				return violation
@@ -262,12 +276,18 @@ func pgSelectTokens(tokens []string, ctes map[string]bool, function string) *Vio
 			return sqlRefusal("sql.syntax", "SQL 定界符不完整")
 		}
 	}
+	if !limits.catalog && largeSource && !hasWhere && !hasLimit {
+		return sqlRefusal("sql.limit", "查询大元数据视图需要 WHERE 或 LIMIT")
+	}
+	if limited != nil {
+		*limited = hasLimit
+	}
 	return nil
 }
 
 var pgSourceEnd = sqlWordSet("WHERE GROUP HAVING ORDER LIMIT OFFSET FETCH FOR JOIN INNER LEFT RIGHT FULL CROSS ON USING")
 
-func pgSource(tokens []string, ctes map[string]bool) bool {
+func pgSource(tokens []string, ctes map[string]bool, limits *pgRequestLimits, largeSource *bool) bool {
 	if len(tokens) == 0 {
 		return false
 	}
@@ -287,9 +307,16 @@ func pgSource(tokens []string, ctes map[string]bool) bool {
 		if !sqlIdentifier(name) || pgDeniedViews[name] {
 			return false
 		}
-		if !(schema == "" && ctes[name] || schema == "INFORMATION_SCHEMA" ||
-			(schema == "" || schema == "PG_CATALOG") && pgSystemView(name)) {
-			return false
+		if schema != "" || !ctes[name] {
+			if schema == "" {
+				schema = "PG_CATALOG"
+			}
+			if !slices.Contains(limits.dialect.DiagnosticSchemas, schema) || schema == "PG_CATALOG" && !pgSystemView(name) {
+				return false
+			}
+			limits.smallOnly = limits.smallOnly && slices.Contains(limits.dialect.SmallViews, schema+"."+name)
+			*largeSource = *largeSource || schema == "INFORMATION_SCHEMA" && largeInformationSchemaViews[name] ||
+				schema == "PG_CATALOG" && (name == "PG_CLASS" || name == "PG_ATTRIBUTE")
 		}
 	}
 	if len(tokens) == 0 || tokens[0] == "," || pgSourceEnd[tokens[0]] {

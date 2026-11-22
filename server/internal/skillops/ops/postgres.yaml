@@ -30,7 +30,7 @@
   timeout_seconds: 15
   variants:
     - versions: ">=9.6"
-      sql: {statement: "SELECT a.pid, a.usename, a.datname, pg_blocking_pids(a.pid) AS blocked_by, a.wait_event_type, a.wait_event, now() - a.query_start AS waiting, left(a.query, 200) AS query FROM pg_stat_activity a WHERE cardinality(pg_blocking_pids(a.pid)) > 0 ORDER BY a.query_start", format: "expanded"}
+      sql: {statement: "SELECT a.pid, a.usename, a.datname, pg_blocking_pids(a.pid) AS blocked_by, a.wait_event_type, a.wait_event, now() - a.query_start AS waiting, left(a.query, 200) AS query FROM pg_stat_activity a WHERE cardinality(pg_blocking_pids(a.pid)) > 0 ORDER BY a.query_start LIMIT 200", format: "expanded"}
     - versions: "<9.6"
       sql:
         statement: >-
@@ -54,6 +54,7 @@
             WHEN 'AccessExclusiveLock' THEN TRUE
             ELSE FALSE END
           ORDER BY a.query_start
+          LIMIT 200
         format: expanded
 
 - id: postgres.replication

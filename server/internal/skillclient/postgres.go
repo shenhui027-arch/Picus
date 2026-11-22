@@ -3,11 +3,11 @@ package skillclient
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -36,8 +36,9 @@ func (postgresDriver) Run(ctx context.Context, t *Target, call Call, out io.Writ
 		return postgresFailure(ctx, t, err, KindServer)
 	}
 	defer rows.Close()
-	// CheckRequest excludes credential views such as pg_authid. Rows need no content-level masking.
-	writer := rowWriter{out: out, style: StyleAligned}
+	// Statistics query text may be returned under a SQL alias.
+	writer := rowWriter{out: out, style: StyleAligned, limit: call.rowLimit(), maskSQL: true,
+		shortenSQL: strings.Contains(strings.ToLower(request.Statement), "pg_stat_statements")}
 	switch request.Format {
 	case "expanded":
 		writer.style = StyleExpanded
@@ -178,7 +179,7 @@ func postgresFailure(ctx context.Context, t *Target, err error, fallback Kind) e
 		if server.Code == "28P01" || server.Code == "28000" {
 			kind = KindAuth
 		}
-		return &Error{Kind: kind, Msg: t.Sanitize(fmt.Sprintf("ERROR: %s (SQLSTATE %s)", server.Message, server.Code))}
+		return &Error{Kind: kind, Msg: t.Redact(server.Error())}
 	}
 	var oversized *pgproto3.ExceededMaxBodyLenErr
 	if errors.As(err, &oversized) {

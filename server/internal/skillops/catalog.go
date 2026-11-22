@@ -24,7 +24,7 @@ var files embed.FS
 // Op is one active operation and its ordered variants.
 type Op struct {
 	ID, Component, Name, Title, TitleZhTW, TitleEn, Intent string
-	TimeoutSeconds, MaxOutputKB int
+	TimeoutSeconds, MaxOutputKB, MaxRows int
 	NormalPattern string
 	Params []skilltool.Param
 	Variants []skilltool.Variant
@@ -34,7 +34,7 @@ type Op struct {
 func (o Op) Tool() skilltool.Tool {
 	return skilltool.Tool{
 		Name: o.Name, Component: o.Component, Title: o.Title, TitleZhTW: o.TitleZhTW, TitleEn: o.TitleEn,
-		Description: o.Intent, Params: o.Params, TimeoutSeconds: o.TimeoutSeconds, MaxOutputKB: o.MaxOutputKB,
+		Description: o.Intent, Params: o.Params, TimeoutSeconds: o.TimeoutSeconds, MaxOutputKB: o.MaxOutputKB, MaxRows: o.MaxRows,
 		NormalPattern: o.NormalPattern, Op: &skilltool.Operation{Name: o.Name, Variants: o.Variants},
 	}
 }
@@ -48,6 +48,7 @@ type entry struct {
 	Intent         *string            `yaml:"intent,omitempty"`
 	TimeoutSeconds *int               `yaml:"timeout_seconds,omitempty"`
 	MaxOutputKB    *int               `yaml:"max_output_kb,omitempty"`
+	MaxRows        *int               `yaml:"max_rows,omitempty"`
 	NormalPattern  *string            `yaml:"normal_pattern,omitempty"`
 	Params         *[]skilltool.Param `yaml:"params,omitempty"`
 	Variants       []variantEntry     `yaml:"variants,omitempty"`
@@ -72,7 +73,7 @@ func (e entry) op() Op {
 	_, name, _ := strings.Cut(e.ID, ".")
 	o := Op{ID: e.ID, Name: name, Component: value(e.Component), Title: value(e.Title), TitleZhTW: value(e.TitleZhTW),
 		TitleEn: value(e.TitleEn), Intent: value(e.Intent), TimeoutSeconds: value(e.TimeoutSeconds),
-		MaxOutputKB: value(e.MaxOutputKB), NormalPattern: value(e.NormalPattern), Params: value(e.Params)}
+		MaxOutputKB: value(e.MaxOutputKB), MaxRows: value(e.MaxRows), NormalPattern: value(e.NormalPattern), Params: value(e.Params)}
 	for _, v := range e.Variants {
 		o.Variants = append(o.Variants, skilltool.Variant{Versions: v.Versions, Flavor: v.Flavor, Request: v.Request})
 	}
@@ -245,6 +246,7 @@ func merge(e, add entry) entry {
 	replace(&e.Intent, add.Intent)
 	replace(&e.TimeoutSeconds, add.TimeoutSeconds)
 	replace(&e.MaxOutputKB, add.MaxOutputKB)
+	replace(&e.MaxRows, add.MaxRows)
 	replace(&e.NormalPattern, add.NormalPattern)
 	replace(&e.Params, add.Params)
 	replace(&e.Disable, add.Disable)

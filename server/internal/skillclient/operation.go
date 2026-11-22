@@ -50,7 +50,7 @@ func RunOperation(component, rawVersion string, op *skilltool.Operation, values 
 		if renderErr != nil {
 			return variant, attempts, Errorf(KindConfig, "%s", renderErr)
 		}
-		if refusal := skilltool.CheckRequest(component, request); refusal != nil {
+		if refusal := skilltool.CheckOperationRequest(component, request); refusal != nil {
 			err = refusal
 			continue
 		}

@@ -255,7 +255,15 @@ func TestITMySQL(t *testing.T) {
 			}
 			raw := itVersion(t, target(), tc.version, "")
 			runITOperations(t, target, raw, map[string]string{"replica_status": tc.replica, "lock_waits": tc.lockWaits})
-			_, err := itDiagnostic(t, target(), map[string]any{"statement": "SHOW SLAVE STATUS"})
+			setting := "transaction_read_only"
+			if tc.version == "5.7" {
+				setting = "tx_read_only"
+			}
+			out, err := itDiagnostic(t, target(), map[string]any{"statement": "SELECT @@session." + setting + " AS readonly_flag", "format": "batch"})
+			if err != nil || out != "readonly_flag\n1\n" {
+				t.Fatalf("MySQL session is not read-only: %q, %v", out, err)
+			}
+			_, err = itDiagnostic(t, target(), map[string]any{"statement": "SHOW SLAVE STATUS"})
 			if tc.version == "5.7" {
 				if err != nil {
 					t.Fatalf("MySQL %s SHOW SLAVE STATUS: %v", raw, err)
@@ -311,6 +319,10 @@ func TestITPostgres(t *testing.T) {
 			}
 			raw := itVersion(t, target(), tc.version, "")
 			runITOperations(t, target, raw, map[string]string{"replication": ">=10", "activity": ">=9.6", "lock_waits": ">=9.6"})
+			out, err := itDiagnostic(t, target(), map[string]any{"statement": "SHOW transaction_read_only", "format": "unaligned"})
+			if err != nil || out != "transaction_read_only\non\n(1 row)\n" {
+				t.Fatalf("PostgreSQL transaction is not read-only: %q, %v", out, err)
+			}
 			itProbe(t, target(), "") // prefer falls back when the fixture rejects SSLRequest.
 			if tc.version == "16" {
 				plain := target()

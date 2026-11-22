@@ -63,6 +63,8 @@ func TestSiteOperationOverrides(t *testing.T) {
 	writeSite(t, root, "override.yaml", `id: mysql.replica_status
 title: 现场复制状态
 timeout_seconds: 0
+max_rows: 25
+normal_pattern: "replica healthy"
 variants:
   - versions: ">=8.4"
     sql: {statement: "SHOW REPLICA STATUS FOR CHANNEL 'main'", format: vertical}
@@ -81,7 +83,8 @@ variants:
 	}
 	activate()
 	mysql := Ops("mysql")
-	if len(mysql) != 3 || mysql[0].ID != "mysql.replica_status" || mysql[0].Title != "现场复制状态" || mysql[0].TimeoutSeconds != 0 {
+	if len(mysql) != 3 || mysql[0].ID != "mysql.replica_status" || mysql[0].Title != "现场复制状态" || mysql[0].TimeoutSeconds != 0 ||
+		mysql[0].Tool().MaxRows != 25 || mysql[0].Tool().NormalPattern != "replica healthy" {
 		t.Fatalf("active MySQL directory: %+v", mysql)
 	}
 	v := mysql[0].Variants
@@ -125,5 +128,27 @@ func writeSite(t *testing.T, root, name, content string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSiteOperationRejectsUnboundedSelect(t *testing.T) {
+	root := t.TempDir()
+	writeSite(t, root, "missing-limit.yaml", `id: mysql.replica_status
+variants:
+  - sql: {statement: "SELECT * FROM information_schema.processlist"}
+`)
+	activate, err := build(root)
+	if err == nil || activate != nil || !strings.Contains(err.Error(), "missing-limit.yaml") ||
+		!strings.Contains(err.Error(), "$.variants[0].sql") || !strings.Contains(err.Error(), "sql.limit") {
+		t.Fatalf("missing LIMIT error: %v", err)
+	}
+}
+
+func TestSiteOperationRejectsExcessRows(t *testing.T) {
+	root := t.TempDir()
+	writeSite(t, root, "too-many-rows.yaml", "id: mysql.replica_status\nmax_rows: 1001\n")
+	activate, err := build(root)
+	if err == nil || activate != nil || !strings.Contains(err.Error(), "$.max_rows") {
+		t.Fatalf("invalid max_rows error: %v", err)
 	}
 }

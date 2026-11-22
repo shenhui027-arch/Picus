@@ -35,6 +35,7 @@ func (kafkaDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer)
 	defer client.Close()
 	request := call.Request.Kafka
 	params := request.Params
+	out = &kafkaOutput{Writer: out, limit: call.rowLimit()}
 	switch request.Type {
 	case "list_groups", "describe_group", "group_lag":
 		err = kafkaGroups(ctx, admin, request, out)
@@ -50,7 +51,7 @@ func (kafkaDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer)
 		if err == nil {
 			err = writeKafkaQuorum(out, metadata.Cluster, partition, params["view"] == "replication")
 		} else if kafkaQuorumUnsupported(err) {
-			err = &Error{Kind: KindServer, Msg: t.Sanitize(err.Error())}
+			err = &Error{Kind: KindServer, Msg: t.Redact(err.Error())}
 		}
 	case "broker_metadata":
 		err = writeKafkaBrokers(out, metadata)
@@ -155,7 +156,7 @@ func connectKafka(ctx context.Context, t *Target) (*kgo.Client, *kadm.Client, ka
 	options := []kgo.Opt{
 		kgo.SeedBrokers(t.Endpoints...), kgo.ClientID("picus-edge"),
 		kgo.RequestTimeoutOverhead(5 * time.Second), kgo.RetryTimeout(remaining(ctx, t.Timeout)),
-		kgo.RequestRetries(2), kgo.BrokerMaxReadBytes(defaultReadBudget), kgo.FetchMaxBytes(16 << 20),
+		kgo.RequestRetries(2), kgo.BrokerMaxReadBytes(defaultReadBudget),
 		kgo.Dialer(func(dctx context.Context, network, address string) (net.Conn, error) {
 			brokerTLS := cfg
 			if cfg != nil {
@@ -194,7 +195,7 @@ func connectKafka(ctx context.Context, t *Target) (*kgo.Client, *kadm.Client, ka
 func kafkaFailure(ctx context.Context, t *Target, err error, fallback Kind) error {
 	var auth *kadm.AuthError
 	if errors.As(err, &auth) {
-		return &Error{Kind: KindAuth, Msg: t.Sanitize(err.Error())}
+		return &Error{Kind: KindAuth, Msg: t.Redact(err.Error())}
 	}
 	var server *kerr.Error
 	if errors.As(err, &server) {
@@ -203,7 +204,7 @@ func kafkaFailure(ctx context.Context, t *Target, err error, fallback Kind) erro
 			errors.Is(server, kerr.IllegalSaslState) {
 			kind = KindAuth
 		}
-		return &Error{Kind: kind, Msg: t.Sanitize(err.Error())}
+		return &Error{Kind: kind, Msg: t.Redact(err.Error())}
 	}
 	var networkErr *net.OpError
 	if errors.As(err, &networkErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
@@ -222,8 +223,26 @@ func kafkaAddress(broker kadm.BrokerDetail) string {
 	return net.JoinHostPort(broker.Host, strconv.FormatInt(int64(broker.Port), 10))
 }
 
+type kafkaOutput struct {
+	io.Writer
+	rows, limit int
+}
+
 func kafkaLine(out io.Writer, format string, args ...any) error {
-	return finishOutput(out, []byte(fmt.Sprintf(format, args...)+"\n"))
+	if counted, ok := out.(*kafkaOutput); ok {
+		if counted.rows == counted.limit {
+			return truncateRows(counted.Writer, counted.limit)
+		}
+		counted.rows++
+	}
+	return finishOutput(out, []byte(MaskConnectionStrings(fmt.Sprintf(format, args...))+"\n"))
+}
+
+func kafkaDecoration(out io.Writer) io.Writer {
+	if counted, ok := out.(*kafkaOutput); ok {
+		return counted.Writer
+	}
+	return out
 }
 
 func kafkaGroups(ctx context.Context, admin *kadm.Client, request *skilltool.KafkaRequest, out io.Writer) error {
@@ -246,15 +265,39 @@ func kafkaGroups(ctx context.Context, admin *kadm.Client, request *skilltool.Kaf
 	} else {
 		groups = []string{group}
 	}
-	for i, group := range groups {
+	return writeKafkaGroups(out, groups, func(group string) error {
+		return kafkaGroup(ctx, admin, request, group, out)
+	})
+}
+
+func writeKafkaGroups(out io.Writer, groups []string, run func(string) error) (err error) {
+	const maxGroups = 50
+	shown := 0
+	if len(groups) > maxGroups {
+		defer func() {
+			if err != nil && !errors.Is(err, ErrOutputFull) {
+				return
+			}
+			dst := kafkaDecoration(out)
+			markTruncated(dst)
+			if noticeErr := kafkaLine(dst, "还有 %d 个组未列出，指定 group 查看", len(groups)-shown); err == nil {
+				err = noticeErr
+			}
+		}()
+	}
+	for i, group := range groups[:min(len(groups), maxGroups)] {
+		if counted, ok := out.(*kafkaOutput); ok && counted.rows == counted.limit {
+			return truncateRows(counted.Writer, counted.limit)
+		}
 		if i > 0 {
-			if err := kafkaLine(out, ""); err != nil {
+			if err := kafkaLine(kafkaDecoration(out), ""); err != nil {
 				return err
 			}
 		}
-		if err := kafkaGroup(ctx, admin, request, group, out); err != nil {
+		if err := run(group); err != nil {
 			return err
 		}
+		shown++
 	}
 	return nil
 }
@@ -359,13 +402,21 @@ func kafkaOptional(s string) string {
 }
 
 func kafkaTable(out io.Writer, cols []string, rows [][]string) error {
+	var capped *kafkaOutput
+	if counted, ok := out.(*kafkaOutput); ok && len(rows) > counted.limit-counted.rows {
+		capped = counted
+		rows = rows[:counted.limit-counted.rows]
+		if len(rows) == 0 {
+			return truncateRows(capped.Writer, capped.limit)
+		}
+	}
 	widths := make([]int, len(cols))
 	for _, row := range append([][]string{cols}, rows...) {
 		for i, value := range row {
 			widths[i] = max(widths[i], len([]rune(value)))
 		}
 	}
-	for _, row := range append([][]string{cols}, rows...) {
+	for index, row := range append([][]string{cols}, rows...) {
 		var line strings.Builder
 		for i, value := range row {
 			if i == len(row)-1 {
@@ -374,9 +425,16 @@ func kafkaTable(out io.Writer, cols []string, rows [][]string) error {
 				line.WriteString(pad(value, widths[i]+2, false))
 			}
 		}
-		if err := kafkaLine(out, "%s", line.String()); err != nil {
+		writer := out
+		if index == 0 {
+			writer = kafkaDecoration(out)
+		}
+		if err := kafkaLine(writer, "%s", line.String()); err != nil {
 			return err
 		}
+	}
+	if capped != nil {
+		return truncateRows(capped.Writer, capped.limit)
 	}
 	return nil
 }
@@ -750,15 +808,13 @@ func writeKafkaBrokers(out io.Writer, metadata kadm.Metadata) error {
 }
 
 func kafkaConfigValue(config kadm.Config) (string, bool) {
-	key := strings.ToLower(config.Key)
-	if config.Sensitive || strings.Contains(key, "password") || strings.Contains(key, "secret") ||
-		strings.Contains(key, "sasl.jaas.config") || strings.Contains(key, "ssl.key") {
+	if config.Sensitive || sensitiveConfigName(config.Key) {
 		return "***", true
 	}
 	if config.Value == nil {
 		return "", false
 	}
-	return *config.Value, true
+	return MaskConnectionStrings(*config.Value), true
 }
 
 func kafkaConfigs(ctx context.Context, admin *kadm.Client, request *skilltool.KafkaRequest, out io.Writer) error {

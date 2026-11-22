@@ -1,6 +1,8 @@
 package skillclient
 
 import (
+	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -56,3 +58,31 @@ func TestKafkaFormatting(t *testing.T) {
 	}
 }
 
+
+func TestKafkaWildcardGroupsStopsAt50(t *testing.T) {
+	groups := make([]string, 53)
+	for i := range groups {
+		groups[i] = "group-" + strconv.Itoa(i)
+	}
+	var out markedOutput
+	counted := &kafkaOutput{Writer: &out, limit: 200}
+	calls := 0
+	err := writeKafkaGroups(counted, groups, func(group string) error {
+		calls++
+		return kafkaLine(counted, "%s", group)
+	})
+	if err != nil || calls != 50 || !out.truncated || !strings.Contains(out.String(), "还有 3 个组未列出，指定 group 查看") ||
+		strings.Contains(out.String(), "group-50") {
+		t.Fatalf("groups: %d calls, truncated=%v, err=%v, output=%q", calls, out.truncated, err, out.String())
+	}
+}
+
+func TestKafkaTableRowLimit(t *testing.T) {
+	var out markedOutput
+	counted := &kafkaOutput{Writer: &out, limit: 2}
+	err := kafkaTable(counted, []string{"PARTITION"}, [][]string{{"0"}, {"1"}, {"2"}})
+	if !errors.Is(err, ErrOutputFull) || !out.truncated ||
+		out.String() != "PARTITION\n0\n1\n…（已截断，只显示前 2 行）\n" {
+		t.Fatalf("truncated=%v, err=%v, output=%q", out.truncated, err, out.String())
+	}
+}

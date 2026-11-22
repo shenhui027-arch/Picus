@@ -114,3 +114,17 @@ func TestRunOperationSkipsRefusedVariant(t *testing.T) {
 		t.Fatalf("known version: attempts=%d, err=%v", attempts, err)
 	}
 }
+
+func TestRunOperationRefusesUnboundedStatement(t *testing.T) {
+	op := &skilltool.Operation{Name: "processlist", Variants: []skilltool.Variant{
+		{Request: skilltool.Request{SQL: &skilltool.SQLRequest{Statement: "SELECT * FROM information_schema.processlist"}}},
+	}}
+	_, _, err := RunOperation("mysql", "8.4.3", op, nil, func(Call) error {
+		t.Fatal("unbounded statement reached the driver")
+		return nil
+	})
+	var refusal *skilltool.Violation
+	if !errors.As(err, &refusal) || refusal.Rule != "sql.limit" {
+		t.Fatalf("missing LIMIT did not stop execution: %v", err)
+	}
+}

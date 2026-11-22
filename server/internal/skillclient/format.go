@@ -66,12 +66,15 @@ func writeRows(out io.Writer, cols []string, rows [][]string, style Style) error
 // rowWriter streams independent rows. Table styles need column widths, so buffer only as
 // many rows as could fit in a bounded output and flush as soon as it will truncate.
 type rowWriter struct {
-	out   io.Writer
-	cols  []string
-	style Style
-	count int
-	size  int
-	rows  [][]string
+	out        io.Writer
+	cols       []string
+	style      Style
+	count      int
+	size       int
+	rows       [][]string
+	limit      int
+	maskSQL    bool
+	shortenSQL bool
 }
 
 var batchEscape = strings.NewReplacer("\\", "\\\\", "\n", "\\n", "\t", "\\t")
@@ -81,6 +84,23 @@ func (w *rowWriter) line(s string) error {
 }
 
 func (w *rowWriter) add(row []string) error {
+	if w.maskSQL {
+		maskSQLRow(w.cols, row, w.shortenSQL)
+	}
+	if err := w.writeRow(row); err != nil {
+		return err
+	}
+	if w.limit > 0 && w.count == w.limit {
+		// Do not ask the driver for row N+1 just to discover whether it exists.
+		if err := w.done(); err != nil {
+			return err
+		}
+		return truncateRows(w.out, w.limit)
+	}
+	return nil
+}
+
+func (w *rowWriter) writeRow(row []string) error {
 	w.count++
 	switch w.style {
 	case StyleTable, StyleAligned, styleAlignedTuples:
@@ -133,6 +153,20 @@ func (w *rowWriter) add(row []string) error {
 		}
 	}
 	return w.line(strings.Join(row, separator))
+}
+
+func markTruncated(out io.Writer) {
+	if w, ok := out.(interface{ MarkTruncated() }); ok {
+		w.MarkTruncated()
+	}
+}
+
+func truncateRows(out io.Writer, limit int) error {
+	markTruncated(out)
+	if err := finishOutput(out, fmt.Appendf(nil, "…（已截断，只显示前 %d 行）\n", limit)); err != nil {
+		return err
+	}
+	return ErrOutputFull
 }
 
 func pad(s string, width int, right bool) string {

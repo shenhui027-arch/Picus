@@ -89,3 +89,13 @@ func TestMySQLFamilyPolicies(t *testing.T) {
 		t.Errorf("unsupported SQL component: %q", reason)
 	}
 }
+
+func TestRejectRootHTTPPrefix(t *testing.T) {
+	defer func() {
+		value := recover()
+		if reason, ok := value.(string); !ok || !strings.Contains(reason, "invalid HTTP diagnostic prefix") {
+			t.Fatalf("root prefix was not rejected: %v", value)
+		}
+	}()
+	checkHTTPComponent(ComponentInfo{Name: "test-http", Protocol: ProtocolHTTP, HTTP: &HTTPSpec{Prefixes: []string{"/"}}})
+}

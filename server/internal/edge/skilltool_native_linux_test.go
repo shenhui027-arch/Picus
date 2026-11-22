@@ -3,11 +3,18 @@
 package edge
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"picus/internal/edgeproto"
 	"picus/internal/skilltool"
@@ -55,5 +62,88 @@ func TestNativeRedisToolThroughEdge(t *testing.T) {
 	}
 	if strings.Contains(result.Output, wrong) {
 		t.Fatal("native Redis diagnostic disclosed the wrong password")
+	}
+}
+
+func TestNativeToolTimeout(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close() // The TCP listener never answers HTTP.
+
+	address := listener.Addr().String()
+	runner := skillRunner(SkillToolConfig{Enabled: true})
+	runner.versions.put(newSkillVersionKey("tidb-pd", "pd", address), skillVersion{raw: "8.5.0", at: time.Now()})
+	tool := skilltool.Tool{Name: "http_get", Component: "tidb-pd", Diagnostic: &skilltool.Diagnostic{Protocol: skilltool.ProtocolHTTP}}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	result := edgeproto.SkillToolResult{Address: address, Connection: "pd"}
+	conn := &connection{Name: "pd", Component: "tidb-pd", Address: address}
+	out := &cappedBuffer{limit: skilltool.DefaultOutputKB << 10}
+
+	err = runner.runNative(ctx, tool, map[string]string{"path": "/pd/api/v1/health"}, conn, time.Second, out, &result)
+	output, _ := out.result()
+	if err != nil || ctx.Err() != context.DeadlineExceeded || !result.TimedOut || result.ExitCode != -1 ||
+		result.Version != "8.5.0" || !strings.Contains(output, "context deadline exceeded") {
+		t.Fatalf("native timeout: %+v, output=%q, err=%v", result, output, err)
+	}
+}
+
+func TestThirdConcurrentCallOnSameConnectionIsBusy(t *testing.T) {
+	dir := trustedDir(t)
+	entered, release := make(chan struct{}, 2), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		entered <- struct{}{}
+		<-release
+		_, _ = io.WriteString(w, "{\"healthy\":true}")
+	}))
+	defer server.Close()
+	var workers sync.WaitGroup
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		workers.Wait()
+	}()
+
+	address := server.Listener.Addr().String()
+	file := filepath.Join(dir, "connections.yaml")
+	entry := fmt.Sprintf("connections:\n  - name: pd\n    component: tidb-pd\n    address: %q\n", address)
+	if err := os.WriteFile(file, []byte(entry), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := skillRunner(SkillToolConfig{Enabled: true, ConnectionsFile: file})
+	runner.versions.put(newSkillVersionKey("tidb-pd", "pd", address), skillVersion{raw: "8.5.0", at: time.Now()})
+	tool := skilltool.Tool{Name: "http_get", Description: "Check PD health.", Component: "tidb-pd", TimeoutSeconds: 5,
+		Diagnostic: &skilltool.Diagnostic{Protocol: skilltool.ProtocolHTTP}, Params: skilltool.DiagnosticParams(skilltool.ProtocolHTTP)}
+	params := edgeproto.SkillToolRunParams{Tool: tool, Connection: "pd", Args: map[string]any{"path": "/pd/api/v1/health"}}
+	done := make(chan error, 2)
+	for range 2 {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			_, err := runSkill(t, runner, params)
+			done <- err
+		}()
+	}
+	for range 2 {
+		select {
+		case <-entered:
+		case err := <-done:
+			t.Fatalf("call left before occupying a slot: %v", err)
+		case <-time.After(3 * time.Second):
+			t.Fatal("native calls did not reach the registered connection")
+		}
+	}
+	_, err := runSkill(t, runner, params)
+	refusedWith(t, "third concurrent call to pd", err, "", "busy")
+	close(release)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Errorf("one of the first two calls failed: %v", err)
+		}
 	}
 }

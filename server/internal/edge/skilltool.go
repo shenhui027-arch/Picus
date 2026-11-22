@@ -127,6 +127,7 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 		info, _ := skilltool.LookupComponent(p.Tool.Component)
 		address = info.DefaultAddress
 	}
+	// The two Edge-wide slots also bound every individual connection to two calls.
 	// A script takes all slots so it never shares an execution window with another skill tool.
 	need := 1
 	if kind == skilltool.KindScript {
@@ -171,6 +172,12 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 		if conn != nil && len(conn.password) >= 6 {
 			redactSkillOutput(out, conn.password)
 		}
+	}
+	output, _ := out.result()
+	masked := skillclient.MaskConnectionStrings(output)
+	if masked != output {
+		out.buf = out.buf[:0]
+		_, _ = io.WriteString(out, masked)
 	}
 	output, truncated := out.result()
 	result.Output = strings.Map(func(ch rune) rune {
@@ -507,11 +514,15 @@ func (r *skillToolRunner) runNative(ctx context.Context, tool skilltool.Tool, va
 
 	run := func(call skillclient.Call) error {
 		attempt := &cappedBuffer{limit: out.limit}
+		if tool.Diagnostic == nil {
+			call.MaxRows = tool.MaxRows
+		}
 		err := r.callNative(target, func() error {
 			return driver.Run(ctx, target, call, nativeSkillOutput{attempt})
 		})
+		out.truncated = attempt.truncated
 		if err == nil {
-			out.buf, out.truncated = attempt.buf, attempt.truncated
+			out.buf = attempt.buf
 		}
 		return err
 	}
@@ -538,16 +549,15 @@ func (r *skillToolRunner) runNative(ctx context.Context, tool skilltool.Tool, va
 		if !errors.As(runErr, &clientErr) {
 			clientErr = skillclient.Errorf(skillclient.KindProtocol, "native client failed")
 		}
-		message := clientErr.Msg
-		if clientErr.Kind != skillclient.KindNoVariant {
-			message = target.Sanitize(message)
+		if clientErr.Kind == skillclient.KindTimeout {
+			result.ExitCode, result.TimedOut = -1, true
 		}
-		_, _ = io.WriteString(out, string(clientErr.Kind)+": "+message)
+		_, _ = io.WriteString(out, string(clientErr.Kind)+": "+target.Redact(clientErr.Msg))
 	}
-	for _, secret := range target.Secrets() {
-		if len(secret) >= 6 {
-			redactSkillOutput(out, secret)
-		}
+	secrets := target.Secrets()
+	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
+	for _, secret := range secrets {
+		redactSkillOutput(out, secret)
 	}
 	return nil
 }
@@ -625,6 +635,8 @@ func (r *skillToolRunner) callNative(t *skillclient.Target, call func() error) (
 }
 
 type nativeSkillOutput struct{ out *cappedBuffer }
+
+func (w nativeSkillOutput) MarkTruncated() { w.out.truncated = true }
 
 func (w nativeSkillOutput) Remaining() int { return w.out.limit - len(w.out.buf) }
 

@@ -58,10 +58,12 @@ const (
 	MaxParams          = 8
 	MaxArgs            = 40
 	MaxDescription     = 600
-	DefaultTimeout     = 15 // seconds
+	DefaultTimeout     = 10 // seconds
 	MaxTimeout         = 45 // below the 60 seconds an agent gives one tool call
 	DefaultOutputKB    = 64
 	MaxOutputKB        = 256
+	DefaultRows        = 200
+	MaxRows            = 1000
 	MaxScriptBytes     = 64 << 10
 	MaxPatternLength   = 200
 	MaxEnumValues      = 30
@@ -99,6 +101,7 @@ type Tool struct {
 	Runtimes       []string `yaml:"runtimes,omitempty" json:"runtimes,omitempty"`
 	TimeoutSeconds int      `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"` // 0: DefaultTimeout
 	MaxOutputKB    int      `yaml:"max_output_kb,omitempty" json:"max_output_kb,omitempty"`     // 0: DefaultOutputKB
+	MaxRows        int      `yaml:"max_rows,omitempty" json:"max_rows,omitempty"`          // 0: DefaultRows
 	Params         []Param  `yaml:"params,omitempty" json:"params,omitempty"`
 	// NormalPattern, when the whole trimmed output matches it, means the call found nothing worth
 	// reading: the model is given one sentence instead of the output.
@@ -255,6 +258,9 @@ func Check(m Manifest) []Problem {
 		}
 		if t.MaxOutputKB < 0 || t.MaxOutputKB > MaxOutputKB {
 			add(tool, "max_output_kb", fmt.Sprintf("must be between 0 and %d", MaxOutputKB))
+		}
+		if t.MaxRows < 0 || t.MaxRows > MaxRows {
+			add(tool, "max_rows", fmt.Sprintf("must be 0 (default) or between 1 and %d", MaxRows))
 		}
 		if t.Kind() == "" {
 			add(tool, "kind", "set exactly one of command, script, builtin, op and diagnostic")

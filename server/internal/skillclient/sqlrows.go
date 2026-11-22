@@ -19,7 +19,7 @@ func WriteSQLRows(out io.Writer, rows *sql.Rows, style Style) error {
 	for i := range values {
 		dest[i] = &values[i]
 	}
-	writer := rowWriter{out: out, cols: cols, style: style}
+	writer := rowWriter{out: out, cols: cols, style: style, limit: (Call{}).rowLimit(), maskSQL: true}
 	for rows.Next() {
 		if err := rows.Scan(dest...); err != nil {
 			return err

@@ -14,6 +14,15 @@ func refuseRequest(rule, field, reason string) *Violation {
 // CheckRequest is the read-only policy of a request for component, the same on the platform and the
 // Edge. A violation names the rule that refused it.
 func CheckRequest(component string, r Request) *Violation {
+	return checkRequest(component, r, false)
+}
+
+// CheckOperationRequest also checks the SQL load limit required of catalog variants.
+func CheckOperationRequest(component string, r Request) *Violation {
+	return checkRequest(component, r, true)
+}
+
+func checkRequest(component string, r Request, catalog bool) *Violation {
 	info, ok := LookupComponent(component)
 	field := r.field()
 	if !ok || field == "" || field != requestField(info.Protocol) {
@@ -24,13 +33,13 @@ func CheckRequest(component string, r Request) *Violation {
 		if !slices.Contains(mysqlFormats, r.SQL.Format) || r.SQL.Database != "" {
 			return refuseRequest("sql.syntax", "sql", "不支持该输出格式或数据库参数")
 		}
-		return checkMySQLRequest(info.SQL, r.SQL.Statement)
+		return checkMySQLRequest(info.SQL, r.SQL.Statement, catalog)
 	case ProtocolPostgres:
 		if !slices.Contains(postgresFormats, r.SQL.Format) ||
 			r.SQL.Database != "" && !matchHTTPPattern(databaseNamePattern, r.SQL.Database) {
 			return refuseRequest("sql.syntax", "sql", "不支持该输出格式或数据库名")
 		}
-		return checkPostgresRequest(r.SQL.Statement)
+		return checkPostgresRequest(info.SQL, r.SQL.Statement, catalog)
 	case ProtocolRedis:
 		return checkRedisRequest(r.Redis)
 	case ProtocolKafka:
@@ -123,11 +132,13 @@ func checkKafkaRequest(r *KafkaRequest) *Violation {
 }
 
 var redisBusinessKeys = sqlWordSet(`
-	GET MGET GETRANGE GETEX GETDEL STRLEN HGET HMGET HGETALL HKEYS HVALS HSCAN HLEN
-	LRANGE LINDEX LLEN SMEMBERS SRANDMEMBER SSCAN SCARD ZRANGE ZRANGEBYSCORE ZREVRANGE ZSCAN ZCARD
-	XRANGE XREVRANGE XREAD XINFO XLEN SCAN KEYS RANDOMKEY DUMP TYPE TTL PTTL EXISTS OBJECT
-	DEBUG SUBSCRIBE PSUBSCRIBE MONITOR SORT GEORADIUS GEOSEARCH JSON.GET FT.SEARCH
+	GET MGET GETRANGE GETEX GETDEL STRLEN HGET HMGET HGETALL HKEYS HVALS HLEN
+	LRANGE LINDEX LLEN SMEMBERS SRANDMEMBER SCARD ZRANGE ZRANGEBYSCORE ZREVRANGE ZCARD
+	XRANGE XREVRANGE XREAD XINFO XLEN RANDOMKEY DUMP TYPE TTL PTTL EXISTS OBJECT
+	SORT GEORADIUS GEOSEARCH JSON.GET FT.SEARCH
 `)
+
+var redisExpensive = sqlWordSet("KEYS SCAN HSCAN SSCAN ZSCAN DEBUG MONITOR SUBSCRIBE PSUBSCRIBE SSUBSCRIBE SYNC PSYNC")
 
 // Bounds are counts of arguments following the command and its subcommand.
 type redisArity struct{ min, max int }
@@ -154,6 +165,9 @@ func checkRedisRequest(args []string) *Violation {
 	sub := ""
 	if len(args) > 1 {
 		sub = strings.ToUpper(args[1])
+	}
+	if redisExpensive[command] || command == "CLIENT" && sub == "KILL" {
+		return refuseRequest("redis.expensive", "redis", "不允许会扫描、持续监听或干扰生产的 Redis 操作")
 	}
 	if redisBusinessKeys[command] || command == "MEMORY" && sub == "USAGE" {
 		if command == "MEMORY" {
@@ -183,7 +197,7 @@ func checkRedisRequest(args []string) *Violation {
 	if command == "SLOWLOG" && sub == "GET" && len(args) == 3 {
 		n, err := strconv.Atoi(args[2])
 		if err != nil || n < 1 || n > 128 {
-			return bad
+			return refuseRequest("redis.expensive", "redis", "SLOWLOG GET 的条数必须在 1 到 128 之间")
 		}
 	}
 	return nil

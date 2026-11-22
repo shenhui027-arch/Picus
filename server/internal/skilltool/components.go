@@ -42,6 +42,7 @@ type SQLDialect struct {
 	DiagnosticShow    []string
 	DiagnosticSchemas []string
 	SystemTables      map[string][]string
+	SmallViews        []string // qualified, uppercase names of bounded diagnostic views
 }
 
 type HTTPSpec struct {
@@ -70,25 +71,39 @@ var componentRegistry = map[string]ComponentInfo{
 		Family: ProtocolMySQL, SystemSchemas: []string{"INFORMATION_SCHEMA", "PERFORMANCE_SCHEMA", "SYS"}, Show: mysqlShow,
 		DiagnosticSchemas: []string{"INFORMATION_SCHEMA", "PERFORMANCE_SCHEMA", "SYS", "MYSQL"},
 		SystemTables: map[string][]string{"MYSQL": {"INNODB_TABLE_STATS", "INNODB_INDEX_STATS", "GTID_EXECUTED"}},
+		SmallViews: []string{"INFORMATION_SCHEMA.GLOBAL_STATUS", "INFORMATION_SCHEMA.GLOBAL_VARIABLES",
+			"PERFORMANCE_SCHEMA.GLOBAL_STATUS", "PERFORMANCE_SCHEMA.GLOBAL_VARIABLES",
+			"PERFORMANCE_SCHEMA.REPLICATION_CONNECTION_CONFIGURATION", "PERFORMANCE_SCHEMA.REPLICATION_CONNECTION_STATUS",
+			"PERFORMANCE_SCHEMA.REPLICATION_APPLIER_CONFIGURATION", "PERFORMANCE_SCHEMA.REPLICATION_APPLIER_STATUS"},
 		DiagnosticShow: append(slices.Clone(mysqlShow), "ENGINE INNODB MUTEX", "BINARY LOGS", "MASTER LOGS", "PLUGINS", "ENGINES", "GRANTS", "OPEN TABLES", "REPLICA STATUS FOR CHANNEL '", "SLAVE STATUS FOR CHANNEL '", "GLOBAL VARIABLES", "VARIABLES", "SESSION STATUS LIKE '", "ALL REPLICAS STATUS", "ALL SLAVES STATUS", "BINARY LOG STATUS"),
 	}},
-	ComponentPostgres: {Name: ComponentPostgres, Protocol: ProtocolPostgres, DefaultAddress: "127.0.0.1:5432", TLS: true, SQL: &SQLDialect{Family: ProtocolPostgres}},
+	ComponentPostgres: {Name: ComponentPostgres, Protocol: ProtocolPostgres, DefaultAddress: "127.0.0.1:5432", TLS: true, SQL: &SQLDialect{
+		Family: ProtocolPostgres, DiagnosticSchemas: []string{"INFORMATION_SCHEMA", "PG_CATALOG"},
+		DiagnosticShow: []string{"ALL", "SERVER_VERSION", "SERVER_VERSION_NUM", "TRANSACTION_READ_ONLY",
+			"DEFAULT_TRANSACTION_READ_ONLY", "SEARCH_PATH", "STATEMENT_TIMEOUT", "LOCK_TIMEOUT",
+			"IDLE_IN_TRANSACTION_SESSION_TIMEOUT", "MAX_CONNECTIONS", "SHARED_BUFFERS", "WORK_MEM",
+			"MAINTENANCE_WORK_MEM", "MAX_WAL_SIZE", "WAL_LEVEL", "SYNCHRONOUS_COMMIT", "SYNCHRONOUS_STANDBY_NAMES",
+			"TIMEZONE", "SERVER_ENCODING", "CLIENT_ENCODING", "DATA_DIRECTORY"},
+		SmallViews: []string{"PG_CATALOG.PG_SETTINGS", "PG_CATALOG.PG_STAT_REPLICATION", "PG_CATALOG.PG_STAT_WAL_RECEIVER",
+			"PG_CATALOG.PG_STAT_BGWRITER", "PG_CATALOG.PG_STAT_CHECKPOINTER", "PG_CATALOG.PG_STAT_ARCHIVER", "PG_CATALOG.PG_STAT_WAL"},
+	}},
 	"tidb": {Name: "tidb", Protocol: ProtocolMySQL, TLS: true, ClientConfig: ClientConfigMySQL, SQL: &SQLDialect{
 		Family: ProtocolMySQL, SystemSchemas: []string{"INFORMATION_SCHEMA", "PERFORMANCE_SCHEMA"},
-		Show: []string{"PROCESSLIST", "FULL PROCESSLIST", "STATUS", "GLOBAL STATUS", "STATUS LIKE '", "GLOBAL STATUS LIKE '", "VARIABLES LIKE '", "GLOBAL VARIABLES LIKE '", "CONFIG"},
+		Show: []string{"PROCESSLIST", "FULL PROCESSLIST", "STATUS", "GLOBAL STATUS", "STATUS LIKE '", "GLOBAL STATUS LIKE '", "VARIABLES LIKE '", "GLOBAL VARIABLES LIKE '", "VARIABLES", "GLOBAL VARIABLES", "CONFIG"},
 		DiagnosticSchemas: []string{"INFORMATION_SCHEMA", "PERFORMANCE_SCHEMA", "METRICS_SCHEMA", "MYSQL"},
 		SystemTables: map[string][]string{"MYSQL": {"TIDB", "STATS_META"}},
+		SmallViews: []string{"INFORMATION_SCHEMA.CLUSTER_INFO", "INFORMATION_SCHEMA.TIKV_STORE_STATUS"},
 		DiagnosticShow: []string{"PLACEMENT", "GRANTS", "PLUGINS", "ENGINES", "STATS_HEALTHY"},
 	}},
 	"starrocks": {Name: "starrocks", Protocol: ProtocolMySQL, TLS: true, ClientConfig: ClientConfigMySQL, SQL: &SQLDialect{
 		Family: ProtocolMySQL, SystemSchemas: []string{"INFORMATION_SCHEMA"},
-		Show: []string{"BACKENDS", "FRONTENDS", "COMPUTE NODES", "BROKER", "PROCESSLIST", "FULL PROCESSLIST", "VARIABLES LIKE '", "GLOBAL VARIABLES LIKE '", "PROC '"},
+		Show: []string{"BACKENDS", "FRONTENDS", "COMPUTE NODES", "BROKER", "PROCESSLIST", "FULL PROCESSLIST", "VARIABLES LIKE '", "GLOBAL VARIABLES LIKE '", "VARIABLES", "GLOBAL VARIABLES", "PROC '"},
 		DiagnosticSchemas: []string{"INFORMATION_SCHEMA"},
 		DiagnosticShow: []string{"RUNNING QUERIES", "RESOURCE GROUPS ALL", "GRANTS"},
 	}},
 	"doris": {Name: "doris", Protocol: ProtocolMySQL, TLS: true, ClientConfig: ClientConfigMySQL, SQL: &SQLDialect{
 		Family: ProtocolMySQL, SystemSchemas: []string{"INFORMATION_SCHEMA"},
-		Show: []string{"BACKENDS", "FRONTENDS", "BROKER", "PROCESSLIST", "FULL PROCESSLIST", "VARIABLES LIKE '", "GLOBAL VARIABLES LIKE '", "PROC '"},
+		Show: []string{"BACKENDS", "FRONTENDS", "BROKER", "PROCESSLIST", "FULL PROCESSLIST", "VARIABLES LIKE '", "GLOBAL VARIABLES LIKE '", "VARIABLES", "GLOBAL VARIABLES", "PROC '"},
 		DiagnosticSchemas: []string{"INFORMATION_SCHEMA"},
 		DiagnosticShow: []string{"GRANTS", "RESOURCES"},
 	}},
@@ -118,8 +133,20 @@ var componentRegistry = map[string]ComponentInfo{
 
 func init() {
 	for _, info := range componentRegistry {
+		checkHTTPComponent(info)
 		if info.Protocol == ProtocolMySQL && info.Name != ComponentMySQL {
 			info.SQL.DiagnosticShow = append(slices.Clone(info.SQL.Show), info.SQL.DiagnosticShow...)
+		}
+	}
+}
+
+func checkHTTPComponent(info ComponentInfo) {
+	if info.Protocol != ProtocolHTTP {
+		return
+	}
+	for _, prefix := range info.HTTP.Prefixes {
+		if prefix == "/" || !safeHTTPPath(prefix) {
+			panic("invalid HTTP diagnostic prefix for " + info.Name + ": " + prefix)
 		}
 	}
 }

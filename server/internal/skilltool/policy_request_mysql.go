@@ -15,13 +15,24 @@ var mysqlDiagnosticDeniedFunctions = sqlWordSet(`
 	WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS SYS_EVAL SYS_EXEC NEXTVAL SETVAL
 `)
 
+var mysqlDiagnosticFunctions = sqlWordSet(`
+	VERSION CURRENT_VERSION DATABASE SCHEMA USER CURRENT_USER CONNECTION_ID
+	COUNT SUM MIN MAX AVG COALESCE NULLIF GREATEST LEAST ROUND FLOOR CEIL ABS
+	LENGTH CHAR_LENGTH LOWER UPPER SUBSTR SUBSTRING LEFT RIGHT TRIM REPLACE CONCAT CONCAT_WS
+	CAST CONVERT NOW CURRENT_TIMESTAMP CURRENT_DATE CURRENT_TIME AGE EXTRACT DATE_FORMAT
+	TIMESTAMPDIFF TIMEDIFF UNIX_TIMESTAMP FROM_UNIXTIME SEC_TO_TIME IF IFNULL
+	FORMAT_BYTES FORMAT_TIME FORMAT_PICO_TIME GROUP_CONCAT JSON_EXTRACT JSON_UNQUOTE
+`)
+
 var mysqlSysFunctions = sqlWordSet("FORMAT_BYTES FORMAT_TIME FORMAT_PATH")
 
 func sqlRefusal(rule, reason string) *Violation {
 	return refuseRequest(rule, "sql", reason)
 }
 
-func checkMySQLRequest(dialect *SQLDialect, statement string) *Violation {
+var largeInformationSchemaViews = sqlWordSet("TABLES COLUMNS PARTITIONS FILES")
+
+func checkMySQLRequest(dialect *SQLDialect, statement string, catalog bool) *Violation {
 	if len(statement) > 4000 {
 		return sqlRefusal("sql.syntax", "SQL 超过 4000 字节")
 	}
@@ -59,20 +70,30 @@ func checkMySQLRequest(dialect *SQLDialect, statement string) *Violation {
 		}
 		stmt = explain.Stmt
 	}
-	switch stmt.(type) {
-	case *ast.SelectStmt, *ast.SetOprStmt:
+	var limit *ast.Limit
+	switch n := stmt.(type) {
+	case *ast.SelectStmt:
+		limit = n.Limit
+	case *ast.SetOprStmt:
+		limit = n.Limit
 	default:
 		return sqlRefusal("sql.kind", "只允许 SELECT、白名单内的 SHOW 或 SELECT 的 EXPLAIN")
 	}
-	visitor := &mysqlRequestVisitor{dialect: dialect}
+	visitor := &mysqlRequestVisitor{dialect: dialect, catalog: catalog, smallOnly: true}
 	if _, ok := stmt.Accept(visitor); !ok && visitor.violation == nil {
 		return sqlRefusal("sql.syntax", "无法完整检查 SQL 语法树")
+	}
+	if visitor.violation == nil && catalog && limit == nil && !visitor.smallOnly {
+		return sqlRefusal("sql.limit", "目录 SELECT 必须带 LIMIT，除非只读小视图")
 	}
 	return visitor.violation
 }
 
 type mysqlRequestVisitor struct {
 	dialect   *SQLDialect
+	catalog   bool
+	smallOnly bool
+	bounded   []bool
 	scopes    []map[string]bool
 	violation *Violation
 	nodeCount int
@@ -96,6 +117,7 @@ func (v *mysqlRequestVisitor) Enter(node ast.Node) (ast.Node, bool) {
 			v.violation = sqlRefusal("sql.kind", "只允许不写入、不加行锁的 SELECT")
 		}
 		v.scopes = append(v.scopes, make(map[string]bool))
+		v.bounded = append(v.bounded, n.Where != nil || n.Limit != nil)
 	case *ast.SetOprStmt, *ast.SetOprSelectList:
 		v.scopes = append(v.scopes, make(map[string]bool))
 	case *ast.CommonTableExpression:
@@ -113,13 +135,19 @@ func (v *mysqlRequestVisitor) Enter(node ast.Node) (ast.Node, bool) {
 		} else if slices.Contains(v.dialect.DiagnosticSchemas, schema) {
 			tables, restricted := v.dialect.SystemTables[schema]
 			if !restricted || slices.Contains(tables, name) {
-				return node, false
+				v.smallOnly = v.smallOnly && slices.Contains(v.dialect.SmallViews, schema+"."+name)
+				if !v.catalog && schema == "INFORMATION_SCHEMA" && largeInformationSchemaViews[name] &&
+					(len(v.bounded) == 0 || !v.bounded[len(v.bounded)-1]) {
+					v.violation = sqlRefusal("sql.limit", "查询大元数据视图需要 WHERE 或 LIMIT")
+				}
+				return node, v.violation != nil
 			}
 		}
 		v.violation = sqlRefusal("sql.source", "只能读取允许的系统表或当前查询可见的 CTE")
 	case *ast.FuncCallExpr:
 		name, schema := strings.ToUpper(n.FnName.L), strings.ToUpper(n.Schema.L)
-		if mysqlDiagnosticDeniedFunctions[name] || schema != "" && (schema != "SYS" || !mysqlSysFunctions[name]) {
+		if mysqlDiagnosticDeniedFunctions[name] ||
+			schema == "" && !mysqlDiagnosticFunctions[name] || schema != "" && (schema != "SYS" || !mysqlSysFunctions[name]) {
 			v.violation = sqlRefusal("sql.function", "不允许调用该函数")
 		}
 	case *ast.VariableExpr:
@@ -135,7 +163,10 @@ func (v *mysqlRequestVisitor) Leave(node ast.Node) (ast.Node, bool) {
 		return node, false
 	}
 	switch n := node.(type) {
-	case *ast.SelectStmt, *ast.SetOprStmt, *ast.SetOprSelectList:
+	case *ast.SelectStmt:
+		v.bounded = v.bounded[:len(v.bounded)-1]
+		fallthrough
+	case *ast.SetOprStmt, *ast.SetOprSelectList:
 		v.scopes = v.scopes[:len(v.scopes)-1]
 	case *ast.CommonTableExpression:
 		v.scopes[len(v.scopes)-1][n.Name.L] = true

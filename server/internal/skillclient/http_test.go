@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -108,3 +109,75 @@ func TestHTTPProbeVersion(t *testing.T) {
 	}
 }
 
+
+func TestHTTPResponseLimitsAndMasking(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/pd/api/v1/health":
+			_, _ = io.WriteString(w, `{"nested":{"api_key":"test-secret","keyspace":"kept"},"items":[{"password":"other-secret","uri":"https://reader:third-secret@host"}]}`)
+		case "/pd/api/v1/members":
+			_, _ = io.WriteString(w, `[{"id":1},{"id":2},{"id":3}]`)
+		case "/pd/api/v1/stores":
+			_, _ = io.WriteString(w, `[{"id":1},{"token":"`+strings.Repeat("s", (skilltool.DefaultOutputKB+1)<<10)+`"}]`)
+		}
+	}))
+	defer server.Close()
+
+	for _, tc := range []struct {
+		path, want string
+		rows       int
+		truncated  bool
+	}{
+		{"/pd/api/v1/health", `{"items":[{"password":"***","uri":"https://reader:***@host"}],"nested":{"api_key":"***","keyspace":"kept"}}` + "\n", 0, false},
+		{"/pd/api/v1/members", "{\"id\":1}\n{\"id\":2}\n…（已截断，只显示前 2 行）\n", 2, true},
+		{"/pd/api/v1/stores", "{\"id\":1}\n\n…（已达到字节上限）\n", 0, true},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			target := testTarget("tidb-pd", server.Listener.Addr().String())
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			var out markedOutput
+			call := Call{Request: skilltool.Request{HTTP: &skilltool.HTTPRequest{Path: tc.path}}, MaxRows: tc.rows}
+			err := (httpDriver{}).Run(ctx, target, call, &out)
+			if err != nil || out.truncated != tc.truncated || out.String() != tc.want {
+				t.Fatalf("error=%v, truncated=%v, output=%q", err, out.truncated, out.String())
+			}
+		})
+	}
+}
+
+func TestHTTPPartialNumberIsNotReturned(t *testing.T) {
+	var out markedOutput
+	if err := writeHTTPBody(&out, []byte("[1, 345"), 200, true); err != nil || !out.truncated ||
+		!strings.HasPrefix(out.String(), "1\n") || strings.Contains(out.String(), "345") {
+		t.Fatalf("partial JSON: %q, truncated=%v, err=%v", out.String(), out.truncated, err)
+	}
+}
+
+func TestHTTPRedirectAndEnvironmentProxy(t *testing.T) {
+	var hops atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hops.Add(1)
+		http.Redirect(w, r, "https://outside.test/pd/api/v1/health", http.StatusFound)
+	}))
+	defer server.Close()
+
+	t.Setenv("HTTPS_PROXY", "http://proxy.test:8080")
+	t.Setenv("NO_PROXY", "")
+	target := testTarget("tidb-pd", "pd.test:443")
+	target.TLS = "skip-verify"
+	target.Dialer.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address != "pd.test:443" {
+			t.Errorf("unexpected dial: %s", address)
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	request := skilltool.Request{HTTP: &skilltool.HTTPRequest{Path: "/pd/api/v1/health"}}
+	err := (httpDriver{}).Run(ctx, target, Call{Request: request}, io.Discard)
+	requireKind(t, err, KindServer)
+	if !strings.Contains(err.Error(), "服务端要求跳转到 outside.test，按规定不跟随") || hops.Load() != 1 {
+		t.Fatalf("error=%v, origin hits=%d", err, hops.Load())
+	}
+}
