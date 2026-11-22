@@ -141,6 +141,13 @@ func (t *toolset) runTopology(ctx context.Context, user auth.User, raw json.RawM
 		res.Targets = []agent.Target{{Labels: map[string]string{"instance": missing.Name}}}
 		return res, err
 	}
+	var hostUnknown *topology.NodeHostUnknownError
+	if errors.As(err, &hostUnknown) {
+		res, err := result(map[string]any{"node": q.Node, "host_known": false, "note": hostUnknown.Error()}, "同名节点归属未知")
+		// The node may be on that host: this observes nothing of it and must not read as not_found.
+		res.Observation = agent.ObservationAmbiguousScope
+		return res, err
+	}
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
