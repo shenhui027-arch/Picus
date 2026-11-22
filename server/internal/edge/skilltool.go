@@ -24,9 +24,10 @@ import (
 	"picus/internal/skilltool"
 )
 
-// SkillToolConfig is the owner's switches for skill tools; the zero value refuses every call.
+// SkillToolConfig is the owner's switches for skill tools. Enabled defaults to true unless
+// --no-skill-tools is set; the zero value refuses every call.
 type SkillToolConfig struct {
-	Enabled bool // --allow-skill-tools
+	Enabled bool // on unless --no-skill-tools
 	Scripts bool // --allow-skill-scripts
 	// ConnectionsFile is the owner's connections file; "" for none.
 	ConnectionsFile string

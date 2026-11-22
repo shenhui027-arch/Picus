@@ -125,6 +125,7 @@
       "unknown": "結果未知"
     },
     "refused": {
+      "disabled": "主機關閉了技能工具",
       "notGranted": "主機未授權",
       "edgeOutdated": "Edge 版本不支援",
       "offline": "主機不線上",

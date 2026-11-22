@@ -20,7 +20,7 @@ const runStatusTone: Record<SkillToolRun['status'], Tone> = {
   unknown: 'warn',
 };
 
-const notGrantedPrefixes = ['not_granted', 'skill_tools_disabled', 'skill_scripts_disabled', 'containers_disabled'];
+const notGrantedPrefixes = ['not_granted', 'skill_scripts_disabled', 'containers_disabled'];
 const configPrefixes = [
   'permission_denied',
   'connections_unreadable',
@@ -36,7 +36,9 @@ function paramConstraint(param: SkillToolParam): string {
   return '';
 }
 
-function refusedReasonKey(detail: string): 'notGranted' | 'edgeOutdated' | 'offline' | 'busy' | 'config' | 'notApplicable' {
+function refusedReasonKey(detail: string): 'disabled' | 'notGranted' | 'edgeOutdated' | 'offline' | 'busy' | 'config' | 'notApplicable' {
+  // Skill tools are on by default: a host refuses them only when its owner turned them off.
+  if (detail.startsWith('skill_tools_disabled')) return 'disabled';
   if (notGrantedPrefixes.some(prefix => detail.startsWith(prefix))) return 'notGranted';
   if (detail.startsWith('edge_outdated')) return 'edgeOutdated';
   if (detail.startsWith('offline')) return 'offline';

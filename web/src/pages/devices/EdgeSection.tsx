@@ -11,7 +11,7 @@ import { formatAt } from './format';
 import { EnrollmentTokens } from './EnrollmentTokens';
 import { KubernetesInstall } from './KubernetesInstall';
 
-/** What the machine's owner lets the platform do there; all off unless set here. Each becomes an install flag. */
+/** What the machine's owner lets the platform do there; all off unless set here, but for skill tools, which are on by default. Each change from the default becomes an install flag. */
 interface Grants {
   actions: boolean; units: string; cleanDirs: string; certTargets: string;
   terminal: boolean; terminalUser: string; terminalRoot: boolean; upload: boolean; download: boolean;
@@ -19,11 +19,11 @@ interface Grants {
   skillTools: boolean; skillScripts: boolean;
 }
 
-const noGrants: Grants = {
+const defaultGrants: Grants = {
   actions: false, units: '', cleanDirs: '', certTargets: '',
   terminal: false, terminalUser: '', terminalRoot: false, upload: false, download: false,
   containers: false, socket: '',
-  skillTools: false, skillScripts: false,
+  skillTools: true, skillScripts: false,
 };
 
 /** The items of a comma-separated list, trimmed; a space inside an item stays part of it. */
@@ -93,10 +93,8 @@ function grantFlags(grants: Grants, userPlaceholder: string): string {
     flags.push('--collect-containers');
     if (grants.socket.trim()) flags.push(`--container-socket ${shellWord(grants.socket.trim())}`);
   }
-  if (grants.skillTools) {
-    flags.push('--allow-skill-tools');
-    if (grants.skillScripts) flags.push('--allow-skill-scripts');
-  }
+  if (!grants.skillTools) flags.push('--no-skill-tools');
+  else if (grants.skillScripts) flags.push('--allow-skill-scripts');
   return flags.length ? ` ${flags.join(' ')}` : '';
 }
 
@@ -129,7 +127,7 @@ function GrantOptions({ grants, onChange, disabled }: { grants: Grants; onChange
     const bad = badItem(key, grants[key]);
     return field(key, placeholder, false, bad ? t(`${key}${bad.problem}`, { item: bad.item }) : undefined);
   };
-  const on = (['actions', 'terminal', 'containers', 'skillTools', 'skillScripts'] as const).filter(key => grants[key]);
+  const on = (['actions', 'terminal', 'containers', 'skillScripts'] as const).filter(key => grants[key]);
   const hasCertTargets = asList(grants.certTargets) !== '';
   const userErr = terminalUserProblem(grants);
   const sockErr = socketProblem(grants.socket);
@@ -145,7 +143,8 @@ function GrantOptions({ grants, onChange, disabled }: { grants: Grants; onChange
           <ChevronRight size={14} aria-hidden className={`motion-base transition-transform ${open ? 'rotate-90' : ''}`} />
           {t('toggle')}
         </button>
-        {!open && on.map(key => <span key={key} className="ui-reveal"><Badge tone={key === 'actions' ? 'accent' : key === 'skillTools' ? 'info' : 'warn'}>{t(`${key}Short`)}</Badge></span>)}
+        {!open && on.map(key => <span key={key} className="ui-reveal"><Badge tone={key === 'actions' ? 'accent' : 'warn'}>{t(`${key}Short`)}</Badge></span>)}
+        {!open && !grants.skillTools && <span className="ui-reveal"><Badge tone="neutral">{t('skillToolsOffShort')}</Badge></span>}
         {!open && hasCertTargets && <span className="ui-reveal"><Badge tone="info">{t('certTargetsShort')}</Badge></span>}
       </div>
       <Expand open={open} id={panelID}>
@@ -253,7 +252,7 @@ export function EdgeSection() {
   const create = useCreateEnrollmentToken();
   const kubeCreate = useCreateEnrollmentToken();
   const [copyFailed, setCopyFailed] = useState(false);
-  const [grants, setGrants] = useState<Grants>(noGrants);
+  const [grants, setGrants] = useState<Grants>(defaultGrants);
   const [kubeNodes, setKubeNodes] = useState('');
   const [kubeSocket, setKubeSocket] = useState('');
   const isAdmin = me.data?.role === 'admin';

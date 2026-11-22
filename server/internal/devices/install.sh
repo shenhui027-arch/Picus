@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs picus-edge on a Linux machine with systemd and connects it to the platform.
-#   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --token <one-time token> [--insecure] [--allow-actions] [--action-units <list>] [--action-clean-dirs <list>] [--inspect-cert-targets <list>] [--allow-terminal --terminal-user <user> [--terminal-shell <path>] [--terminal-allow-root] [--terminal-allow-upload] [--terminal-allow-download] [--terminal-max-file-mb <n>] [--terminal-max-window-mb <n>]] [--collect-containers [--container-socket <path>]] [--allow-skill-tools [--allow-skill-scripts]] [--managed-prometheus-rules-dir <dir> [--managed-prometheus-reload <url>]] [--managed-alertmanager-file <file> [--managed-alertmanager-reload <url>]]
+#   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --token <one-time token> [--insecure] [--allow-actions] [--action-units <list>] [--action-clean-dirs <list>] [--inspect-cert-targets <list>] [--allow-terminal --terminal-user <user> [--terminal-shell <path>] [--terminal-allow-root] [--terminal-allow-upload] [--terminal-allow-download] [--terminal-max-file-mb <n>] [--terminal-max-window-mb <n>]] [--collect-containers [--container-socket <path>]] [--no-skill-tools | --allow-skill-scripts] [--managed-prometheus-rules-dir <dir> [--managed-prometheus-reload <url>]] [--managed-alertmanager-file <file> [--managed-alertmanager-reload <url>]]
 # Omit --token when reinstalling an enrolled Edge. To upgrade the binary and keep the existing settings:
 #   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --upgrade [--insecure]
 # Scope lists are comma-separated; units accept a trailing *, and action lists require --allow-actions.
@@ -22,8 +22,9 @@
 # container runtime's socket (--container-socket, or the first of the usual places that exists). The
 # Edge joins the socket's group to reach it, and whoever can use that socket can usually do anything
 # the runtime can (for Docker, that amounts to root).
-# --allow-skill-tools (off by default) grants policy-checked commands and built-in read-only tools.
-# --allow-skill-scripts requires --allow-skill-tools and trusts scripts approved on the platform.
+# Skill tools are on by default: policy-checked command templates and built-in read-only operations,
+# run as nobody, which takes CAP_SETUID, CAP_SETGID and CAP_KILL. --no-skill-tools turns them off.
+# --allow-skill-scripts also trusts scripts approved on the platform; it cannot go with --no-skill-tools.
 # Local connection settings may be placed in /etc/picus-edge/connections.yaml with mode 0600.
 # Managed paths grant the platform permission, after approval, to overwrite picus-custom.yml in the
 # declared rules directory or the declared Alertmanager config, then POST to a local reload URL.
@@ -561,7 +562,7 @@ TERMINAL_DOWNLOAD=""
 TERMINAL_MAX_FILE_MB=""
 TERMINAL_MAX_WINDOW_MB=""
 COLLECT_CONTAINERS=""
-ALLOW_SKILL_TOOLS=""
+NO_SKILL_TOOLS=""
 ALLOW_SKILL_SCRIPTS=""
 CONTAINER_SOCKET=""
 RESTART_HOOKS=""
@@ -592,7 +593,8 @@ while [ $# -gt 0 ]; do
     --terminal-max-file-mb) [ $# -ge 2 ] || { echo "--terminal-max-file-mb 需要一个参数" >&2; exit 2; }; TERMINAL_MAX_FILE_MB="$2"; shift 2 ;;
     --terminal-max-window-mb) [ $# -ge 2 ] || { echo "--terminal-max-window-mb 需要一个参数" >&2; exit 2; }; TERMINAL_MAX_WINDOW_MB="$2"; shift 2 ;;
     --collect-containers) COLLECT_CONTAINERS=1; shift ;;
-    --allow-skill-tools) ALLOW_SKILL_TOOLS=1; shift ;;
+    --allow-skill-tools) echo "--allow-skill-tools 已删除：技能工具已默认开启，如需关闭用 --no-skill-tools。" >&2; exit 2 ;;
+    --no-skill-tools) NO_SKILL_TOOLS=1; shift ;;
     --allow-skill-scripts) ALLOW_SKILL_SCRIPTS=1; shift ;;
     --container-socket) [ $# -ge 2 ] || { echo "--container-socket 需要一个参数" >&2; exit 2; }; CONTAINER_SOCKET="$2"; shift 2 ;;
     --restart-hooks) [ $# -ge 2 ] || { echo "--restart-hooks 需要一个参数" >&2; exit 2; }; RESTART_HOOKS="$2"; shift 2 ;;
@@ -630,8 +632,8 @@ if [ -n "$CONTAINER_SOCKET" ] && [ -z "$COLLECT_CONTAINERS" ]; then
   echo "--container-socket 需要同时指定 --collect-containers。" >&2
   exit 2
 fi
-if [ -n "$ALLOW_SKILL_SCRIPTS" ] && [ -z "$ALLOW_SKILL_TOOLS" ]; then
-  echo "--allow-skill-scripts 需要同时指定 --allow-skill-tools。" >&2
+if [ -n "$ALLOW_SKILL_SCRIPTS" ] && [ -n "$NO_SKILL_TOOLS" ]; then
+  echo "--allow-skill-scripts 不能与 --no-skill-tools 一起使用：脚本类工具建立在技能工具之上。" >&2
   exit 2
 fi
 if [ -n "$ALLOW_TERMINAL" ] && [ -z "$TERMINAL_USER" ]; then
@@ -850,6 +852,31 @@ prepare_managed_paths() {
   fi
 }
 # END managed_paths
+
+# BEGIN skill_tools (the server's tests run this block on its own)
+# plan_skill_tools adds the skill tools' flags and capabilities to EXEC_ARGS, CAPS and CAPS_COMMENT,
+# and sets SKILL_TOOLS_NOTE, from NO_SKILL_TOOLS, ALLOW_SKILL_SCRIPTS and ALLOW_TERMINAL.
+plan_skill_tools() {
+  if [ -n "$NO_SKILL_TOOLS" ]; then
+    EXEC_ARGS="$EXEC_ARGS --no-skill-tools"
+    SKILL_TOOLS_NOTE="技能工具：已关闭（--no-skill-tools），调查里的技能工具在这台机器上一律不执行。要打开，去掉 --no-skill-tools 重新运行安装命令。"
+    return
+  fi
+
+  # Host skill tools run as nobody: SETUID and SETGID switch users, KILL ends the process group.
+  if [ -z "$ALLOW_TERMINAL" ]; then
+    CAPS="${CAPS:+$CAPS }CAP_SETUID CAP_SETGID CAP_KILL"
+    CAPS_COMMENT="${CAPS_COMMENT}# Skill tools: CAP_SETUID and CAP_SETGID start host tools as nobody, CAP_KILL ends the process group at timeout.
+"
+  fi
+  SKILL_SCRIPTS_STATE="未开启（要用加 --allow-skill-scripts）"
+  if [ -n "$ALLOW_SKILL_SCRIPTS" ]; then
+    EXEC_ARGS="$EXEC_ARGS --allow-skill-scripts"
+    SKILL_SCRIPTS_STATE=已授权
+  fi
+  SKILL_TOOLS_NOTE="技能工具：默认开启（关闭用 --no-skill-tools）。调查时 Edge 只执行内置只读白名单里的命令模板和内置操作，例如 Kafka 消费组与主题、Redis INFO 与慢日志、MySQL 与 PostgreSQL 的系统视图查询、ZooKeeper 四字命令；工具以 nobody 身份、限时、限输出运行，为此 picus-edge 持有 CAP_SETUID、CAP_SETGID、CAP_KILL。脚本类工具$SKILL_SCRIPTS_STATE。组件的地址和口令只从本机 /etc/picus-edge/connections.yaml 读取（属主 root，权限 600）；没登记的组件按本机默认端口、不带口令连接，组件要口令或不在默认端口时会连不上。"
+}
+# END skill_tools
 
 # Both the probe path and the EXIT trap clean up any probe unit that was written.
 cleanup_pty_probe() {
@@ -1453,22 +1480,7 @@ SupplementaryGroups=$CONTAINER_GROUP
     CONTAINERS_NOTE="容器采集已开启：picus-edge 加入了套接字 $CONTAINER_SOCKET 的属组 $CONTAINER_GROUP，能使用这个套接字的进程通常拥有容器运行时的全部权限（Docker 即等同 root）。要关闭，不带 --collect-containers 重新运行安装脚本。"
   fi
 
-  SKILL_TOOLS_NOTE=""
-  if [ -n "$ALLOW_SKILL_TOOLS" ]; then
-    EXEC_ARGS="$EXEC_ARGS --allow-skill-tools"
-    # Host skill tools run as nobody: SETUID and SETGID switch users, KILL ends the process group.
-    if [ -z "$ALLOW_TERMINAL" ]; then
-      CAPS="${CAPS:+$CAPS }CAP_SETUID CAP_SETGID CAP_KILL"
-      CAPS_COMMENT="${CAPS_COMMENT}# Skill tools: CAP_SETUID and CAP_SETGID start host tools as nobody, CAP_KILL ends the process group at timeout.
-"
-    fi
-    SKILL_SCRIPTS_STATE=未开启
-    if [ -n "$ALLOW_SKILL_SCRIPTS" ]; then
-      EXEC_ARGS="$EXEC_ARGS --allow-skill-scripts"
-      SKILL_SCRIPTS_STATE=已授权
-    fi
-    SKILL_TOOLS_NOTE="技能工具已开启，脚本$SKILL_SCRIPTS_STATE。主机上的命令和脚本以 nobody 身份执行；组件连接在 /etc/picus-edge/connections.yaml 里登记（属主 root，权限 600）。"
-  fi
+  plan_skill_tools
 
   LIMITS=""
   TERMINAL_NOTE=""
