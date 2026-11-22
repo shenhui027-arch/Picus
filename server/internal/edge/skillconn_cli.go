@@ -31,12 +31,13 @@ const connectionNameError = "连接名只能用小写字母、数字和 . _ -，
 // (including a connection that did not pass its test), 2 usage. Nothing it prints holds a password.
 func RunConnections(args []string, file string, stdin *os.File, stdout, stderr io.Writer) int {
 	usage := fmt.Sprintf(`用法：
-  picus-edge connections add <名字> --component <组件> --address <host:port> [--user <用户>] [--password-stdin | --password-file <路径>] [--database <库>] [--client-config <路径>] [--scripts]
+  picus-edge connections add <名字> --component <组件> --address <host:port> [--user <用户>] [--password-stdin | --password-file <路径>] [--database <库>] [--client-config <路径>] [--tls verify|skip-verify|disable] [--ca-file <路径>] [--scripts]
   picus-edge connections test [<名字>]
   picus-edge connections list
   picus-edge connections remove <名字>
 组件：%s；技能自带的脚本工具用的组件名也可以登记。
 口令不能写在命令行上：用 --password-stdin 从标准输入读，用 --password-file 指向已有的口令文件，或者两样都不给，在终端上输入（不回显）。
+TLS：MySQL 默认校验服务端证书；自签证书用 --ca-file 指定 CA，确认网络可信时可用 --tls skip-verify。Redis、PostgreSQL 默认按客户端自己的规则，要校验时加 --tls verify。
 连接文件：%s。Edge 每次执行技能工具都重新读取，不用重启。
 `, strings.Join(skilltool.Components, "、"), file)
 	if len(args) == 0 || slices.Contains([]string{"-h", "--help", "help"}, args[0]) {
@@ -92,6 +93,8 @@ func connectionsAdd(args []string, file string, stdin *os.File, stdout, stderr i
 	fs.StringVar(&conn.PasswordFile, "password-file", "", "")
 	fs.StringVar(&conn.Database, "database", "", "")
 	fs.StringVar(&conn.ClientConfig, "client-config", "", "")
+	fs.StringVar(&conn.TLS, "tls", "", "")
+	fs.StringVar(&conn.CAFile, "ca-file", "", "")
 	fs.BoolVar(&conn.Scripts, "scripts", false, "")
 	// Flag diagnostics can echo an argument value, so only print our own usage.
 	fs.SetOutput(io.Discard)
@@ -115,7 +118,7 @@ func connectionsAdd(args []string, file string, stdin *os.File, stdout, stderr i
 		fmt.Fprintln(stderr, connectionNameError)
 		return 2
 	}
-	var passwordStdinSet, passwordFileSet, clientConfigSet bool
+	var passwordStdinSet, passwordFileSet, clientConfigSet, tlsSet, caFileSet bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "password-stdin":
@@ -124,6 +127,10 @@ func connectionsAdd(args []string, file string, stdin *os.File, stdout, stderr i
 			passwordFileSet = true
 		case "client-config":
 			clientConfigSet = true
+		case "tls":
+			tlsSet = true
+		case "ca-file":
+			caFileSet = true
 		}
 	})
 	var invalid string
@@ -140,6 +147,14 @@ func connectionsAdd(args []string, file string, stdin *os.File, stdout, stderr i
 		invalid = "--password-stdin 和 --password-file 只能用一个。"
 	case clientConfigSet && conn.Component == skilltool.ComponentPostgres:
 		invalid = "--component postgres 不能用 --client-config。请用 --password-stdin 或 --password-file。"
+	case tlsSet && conn.TLS != skillTLSVerify && conn.TLS != skillTLSSkipVerify && conn.TLS != skillTLSDisable:
+		invalid = "--tls 只能是 verify、skip-verify 或 disable。"
+	case (tlsSet || caFileSet) && !slices.Contains(skillTLSComponents, conn.Component):
+		invalid = conn.Component + " 不支持 --tls 和 --ca-file：Kafka 的 TLS 写在 --client-config 指向的 client.properties 里，ZooKeeper 的四字命令不走 TLS。"
+	case caFileSet && (conn.TLS == skillTLSSkipVerify || conn.TLS == skillTLSDisable):
+		invalid = "--ca-file 用来校验证书，不能和 --tls skip-verify 或 disable 一起用。"
+	case clientConfigSet && conn.Component == skilltool.ComponentMySQL && (tlsSet || caFileSet):
+		invalid = "用 --client-config 时，TLS 在那份 defaults 文件里设置。"
 	}
 	if invalid != "" {
 		fmt.Fprintln(stderr, invalid)
@@ -157,6 +172,7 @@ func connectionsAdd(args []string, file string, stdin *os.File, stdout, stderr i
 	}{
 		{"口令文件", conn.PasswordFile, passwordFileSet},
 		{"客户端配置", conn.ClientConfig, clientConfigSet},
+		{"CA 文件", conn.CAFile, caFileSet},
 	} {
 		if !option.set {
 			continue
@@ -183,6 +199,12 @@ func connectionsAdd(args []string, file string, stdin *os.File, stdout, stderr i
 		}
 	}
 
+	unlock, err := lockConnections(file, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "锁不了连接文件所在的目录：%v\n", err)
+		return 1
+	}
+	defer unlock()
 	all, err := loadConnections(file)
 	if err != nil {
 		fmt.Fprintf(stderr, "现有的连接文件读不了：%v。先修好（属主 root、chmod 600）或移走它，再执行。\n", err)
@@ -238,15 +260,24 @@ func connectionsAdd(args []string, file string, stdin *os.File, stdout, stderr i
 		fmt.Fprintf(stderr, "连接配置无效：%v\n", err)
 		return 1
 	}
+	var staged string
 	if password != "" {
-		if err := writeSkillSecret(file, conn.Name, password); err != nil {
+		staged, err = stageSkillSecret(file, conn.Name, password)
+		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
+		defer os.Remove(staged)
 	}
 	if err := writeConnections(file, all); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
+	}
+	if staged != "" {
+		if err := commitSkillSecret(staged, file, conn.Name); err != nil {
+			fmt.Fprintf(stderr, "连接文件已更新，但口令文件没能改名到位：%v。请重新执行这条 add。\n", err)
+			return 1
+		}
 	}
 	if _, err := loadConnections(file); err != nil {
 		fmt.Fprintf(stderr, "已写入，但 Edge 读不了这个文件：%v\n", err)
@@ -291,7 +322,7 @@ func connectionsList(args []string, file string, stdout, stderr io.Writer) int {
 	}
 
 	table := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(table, "名字\t组件\t地址\t用户\t口令")
+	fmt.Fprintln(table, "名字\t组件\t地址\t用户\t口令\tTLS")
 	for _, conn := range all {
 		user := conn.Username
 		if user == "" {
@@ -301,7 +332,14 @@ func connectionsList(args []string, file string, stdout, stderr io.Writer) int {
 		if conn.PasswordFile != "" || conn.ClientConfig != "" {
 			secret = "已设置"
 		}
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", conn.Name, conn.Component, conn.Address, user, secret)
+		tls := conn.TLS
+		if tls == "" {
+			tls = "默认"
+		}
+		if conn.CAFile != "" {
+			tls += "+CA"
+		}
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", conn.Name, conn.Component, conn.Address, user, secret, tls)
 	}
 	table.Flush()
 	return 0
@@ -320,6 +358,12 @@ func connectionsRemove(args []string, file string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, connectionNameError)
 		return 2
 	}
+	unlock, err := lockConnections(file, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "锁不了连接文件所在的目录：%v\n", err)
+		return 1
+	}
+	defer unlock()
 	all, err := loadConnections(file)
 	if err != nil {
 		fmt.Fprintf(stderr, "连接文件读不了：%v\n", err)
@@ -460,16 +504,16 @@ func writeConnections(file string, all []connection) error {
 	if err := os.Chown(tmp, 0, 0); err != nil {
 		return fmt.Errorf("设不了连接文件的属主：%w", err)
 	}
-	if err := os.Rename(tmp, file); err != nil {
-		return fmt.Errorf("替换不了连接文件：%w", err)
-	}
 	d, err := os.Open(dir)
 	if err != nil {
 		return fmt.Errorf("打不开连接文件的目录：%w", err)
 	}
 	defer d.Close()
+	if err := os.Rename(tmp, file); err != nil {
+		return fmt.Errorf("替换不了连接文件：%w", err)
+	}
 	if err := d.Sync(); err != nil {
-		return fmt.Errorf("同步不了连接文件的目录：%w", err)
+		return fmt.Errorf("已替换连接文件，但同步不了目录：%w", err)
 	}
 	return nil
 }
@@ -479,59 +523,72 @@ func managedSecret(file, name string) string {
 	return filepath.Join(filepath.Dir(file), "secrets", name)
 }
 
-// writeSkillSecret writes password to managedSecret(file, name) the same way, in a 0700 directory.
-func writeSkillSecret(file, name, password string) error {
+// stageSkillSecret writes password to a new temporary file beside managedSecret(file, name), in a
+// 0700 directory, mode 0600, owner root, synced; it returns that file's path. Nothing reads it yet.
+func stageSkillSecret(file, name, password string) (string, error) {
 	target := managedSecret(file, name)
 	dir := filepath.Dir(target)
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		return fmt.Errorf("建不了连接文件的目录：%w", err)
+		return "", fmt.Errorf("建不了连接文件的目录：%w", err)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("建不了口令目录：%w", err)
+		return "", fmt.Errorf("建不了口令目录：%w", err)
 	}
 	info, err := os.Lstat(dir)
 	if err != nil {
-		return fmt.Errorf("检查不了口令目录：%w", err)
+		return "", fmt.Errorf("检查不了口令目录：%w", err)
 	}
 	if !info.IsDir() || skillFileUID(info) != 0 {
-		return errors.New("口令目录必须是 root 拥有的真实目录")
+		return "", errors.New("口令目录必须是 root 拥有的真实目录")
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {
-		return fmt.Errorf("设不了口令目录的权限：%w", err)
+		return "", fmt.Errorf("设不了口令目录的权限：%w", err)
 	}
 	if err := protectedSkillDirs(target, 0); err != nil {
-		return fmt.Errorf("口令目录不满足要求：%w", err)
+		return "", fmt.Errorf("口令目录不满足要求：%w", err)
 	}
 	f, err := os.CreateTemp(dir, "."+name+"-*.tmp")
 	if err != nil {
-		return fmt.Errorf("建不了临时口令文件：%w", err)
+		return "", fmt.Errorf("建不了临时口令文件：%w", err)
 	}
 	tmp := f.Name()
-	defer os.Remove(tmp)
-	defer f.Close()
+	staged := false
+	defer func() {
+		f.Close()
+		if !staged {
+			os.Remove(tmp)
+		}
+	}()
 	if err := f.Chmod(0o600); err != nil {
-		return fmt.Errorf("设不了口令文件的权限：%w", err)
+		return "", fmt.Errorf("设不了口令文件的权限：%w", err)
+	}
+	if err := f.Chown(0, 0); err != nil {
+		return "", fmt.Errorf("设不了口令文件的属主：%w", err)
 	}
 	if _, err := f.WriteString(password); err != nil {
-		return fmt.Errorf("写不了口令文件：%w", err)
+		return "", fmt.Errorf("写不了口令文件：%w", err)
 	}
 	if err := f.Sync(); err != nil {
-		return fmt.Errorf("同步不了口令文件：%w", err)
+		return "", fmt.Errorf("同步不了口令文件：%w", err)
 	}
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("关不了临时口令文件：%w", err)
+		return "", fmt.Errorf("关不了临时口令文件：%w", err)
 	}
-	if err := os.Chown(tmp, 0, 0); err != nil {
-		return fmt.Errorf("设不了口令文件的属主：%w", err)
-	}
-	if err := os.Rename(tmp, target); err != nil {
-		return fmt.Errorf("替换不了口令文件：%w", err)
-	}
-	d, err := os.Open(dir)
+	staged = true
+	return tmp, nil
+}
+
+// commitSkillSecret renames the staged file over managedSecret(file, name) and syncs the directory.
+func commitSkillSecret(staged, file, name string) error {
+	target := managedSecret(file, name)
+	d, err := os.Open(filepath.Dir(target))
 	if err != nil {
 		return fmt.Errorf("打不开口令目录：%w", err)
 	}
 	defer d.Close()
+	if err := os.Rename(staged, target); err != nil {
+		return fmt.Errorf("替换不了口令文件：%w", err)
+	}
 	if err := d.Sync(); err != nil {
 		return fmt.Errorf("同步不了口令目录：%w", err)
 	}
@@ -588,9 +645,17 @@ var connectionProbes = map[string]connectionProbe{
 	},
 }
 
+// skillTLSFailure matches what MySQL, Redis and PostgreSQL clients say when TLS fails.
+var skillTLSFailure = regexp.MustCompile(`(?i)certificate|\bssl\b|\btls\b`)
+
 // testConnection runs the probe of conn's component through r and returns whether it passed and one
 // line saying what happened, without the password.
 func testConnection(ctx context.Context, r *skillToolRunner, conn connection) (passed bool, detail string) {
+	defer func() {
+		if !passed && slices.Contains(skillTLSComponents, conn.Component) && skillTLSFailure.MatchString(detail) {
+			detail += "。TLS 没通过：服务端用自签证书时用 --ca-file 指定签发它的 CA，确认网络可信后也可以用 --tls skip-verify；服务端没开 TLS 时用 --tls disable（重新执行 connections add 这条连接）"
+		}
+	}()
 	probe := connectionProbes[conn.Component]
 	raw, err := json.Marshal(edgeproto.SkillToolRunParams{
 		Skill: "picus-edge", Tool: probe.tool, Hash: probe.tool.Hash(nil), Connection: conn.Name,
@@ -639,7 +704,8 @@ func testConnection(ctx context.Context, r *skillToolRunner, conn connection) (p
 	}
 	var lines []string
 	for line := range strings.SplitSeq(output, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
+		// The client that does not know the other's TLS option says so; that is not the failure.
+		if line = strings.TrimSpace(line); line != "" && !strings.Contains(line, "unknown variable 'loose-") {
 			lines = append(lines, line)
 		}
 	}

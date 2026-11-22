@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,7 +28,13 @@ type connection struct {
 	PasswordFile string `yaml:"password_file,omitempty"`
 	ClientConfig string `yaml:"client_config,omitempty"`
 	Database     string `yaml:"database,omitempty"`
-	Scripts      bool   `yaml:"scripts,omitempty"`
+	// TLS is how the client checks the server: "" (the component's default, see connect), "verify",
+	// "skip-verify" or "disable". Only mysql, redis and postgres take it.
+	TLS string `yaml:"tls,omitempty"`
+	// CAFile is the CA (PEM) that signed the server's certificate; it implies TLS "verify" and goes
+	// with "" or "verify" only.
+	CAFile  string `yaml:"ca_file,omitempty"`
+	Scripts bool   `yaml:"scripts,omitempty"`
 
 	password    string     // The password actually used by this run, for output redaction.
 	clientFiles []*os.File // The copies a different execution UID opens by descriptor.
@@ -47,7 +54,13 @@ const (
 	skillConnMaxItems  = 100
 	skillPasswordLimit = 1024
 	skillTempPrefix    = "client-"
+	skillTLSVerify     = "verify"
+	skillTLSSkipVerify = "skip-verify"
+	skillTLSDisable    = "disable"
 )
+
+// skillTLSComponents are the components whose host clients the Edge can tell how to check TLS.
+var skillTLSComponents = []string{skilltool.ComponentMySQL, skilltool.ComponentRedis, skilltool.ComponentPostgres}
 
 func protectedSkillFile(file string) (*os.File, error) {
 	refuse := func(reason string) error {
@@ -200,6 +213,13 @@ func checkConnections(file string, all []connection) error {
 			field = "client_config"
 		case !skillConnDatabase.MatchString(c.Database):
 			field = "database"
+		case c.TLS != "" && (!slices.Contains(skillTLSComponents, c.Component) ||
+			c.TLS != skillTLSVerify && c.TLS != skillTLSSkipVerify && c.TLS != skillTLSDisable),
+			c.Component == skilltool.ComponentMySQL && c.ClientConfig != "" && (c.TLS != "" || c.CAFile != ""):
+			field = "tls"
+		case !validSkillFilePath(c.CAFile),
+			c.CAFile != "" && (!slices.Contains(skillTLSComponents, c.Component) || c.TLS == skillTLSSkipVerify || c.TLS == skillTLSDisable):
+			field = "ca_file"
 		}
 		if field != "" {
 			return fmt.Errorf("connections file %q: entry %d has invalid %s", file, i+1, field)
@@ -348,6 +368,19 @@ func connect(conn *connection, component, program, address, stateDir string) (ar
 		}
 	}
 
+	var caFile string
+	if withCredentials && conn.CAFile != "" {
+		source, openErr := protectedSkillFile(conn.CAFile)
+		if openErr != nil {
+			return nil, nil, cleanup, openErr
+		}
+		defer source.Close()
+		caFile, err = temp(source)
+		if err != nil {
+			return nil, nil, cleanup, err
+		}
+	}
+
 	var defaultsFile string
 	switch component {
 	case skilltool.ComponentRedis:
@@ -358,6 +391,14 @@ func connect(conn *connection, component, program, address, stateDir string) (ar
 			args = append(args, "-h", host, "-p", port)
 			if conn.Username != "" {
 				args = append(args, "--user", conn.Username)
+			}
+			switch {
+			case caFile != "":
+				args = append(args, "--tls", "--cacert", caFile)
+			case conn.TLS == skillTLSVerify:
+				args = append(args, "--tls")
+			case conn.TLS == skillTLSSkipVerify:
+				args = append(args, "--tls", "--insecure")
 			}
 		}
 	case skilltool.ComponentPostgres:
@@ -372,6 +413,17 @@ func connect(conn *connection, component, program, address, stateDir string) (ar
 				if withCredentials {
 					env = append(env, "PGUSER="+conn.Username, "PGPASSWORD="+conn.password)
 				}
+				switch {
+				case conn.TLS == skillTLSVerify || caFile != "":
+					env = append(env, "PGSSLMODE=verify-ca")
+				case conn.TLS == skillTLSSkipVerify:
+					env = append(env, "PGSSLMODE=require")
+				case conn.TLS == skillTLSDisable:
+					env = append(env, "PGSSLMODE=disable")
+				}
+				if caFile != "" {
+					env = append(env, "PGSSLROOTCERT="+caFile)
+				}
 			}
 		}
 	case skilltool.ComponentMySQL:
@@ -385,6 +437,17 @@ func connect(conn *connection, component, program, address, stateDir string) (ar
 				escape := strings.NewReplacer("\\", "\\\\", "\"", "\\\"")
 				defaults := fmt.Sprintf("[client]\nhost=\"%s\"\nport=\"%s\"\nuser=\"%s\"\npassword=\"%s\"\n",
 					host, port, escape.Replace(conn.Username), escape.Replace(conn.password))
+				switch conn.TLS {
+				case "", skillTLSVerify:
+					defaults += "loose-ssl-mode=VERIFY_CA\nloose-ssl-verify-server-cert=1\n"
+				case skillTLSSkipVerify:
+					defaults += "loose-ssl-mode=REQUIRED\nloose-ssl=1\nloose-ssl-verify-server-cert=0\n"
+				case skillTLSDisable:
+					defaults += "loose-ssl-mode=DISABLED\nloose-skip-ssl\n"
+				}
+				if caFile != "" {
+					defaults += "ssl-ca=" + caFile + "\n"
+				}
 				defaultsFile, err = temp(strings.NewReader(defaults))
 				if err != nil {
 					return nil, nil, cleanup, err
