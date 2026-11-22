@@ -97,6 +97,13 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"10.5.0-MariaDB", 0},
 			{"10.11.6-MariaDB", 0},
 		},
+		"mysql.deadlocks": {
+			{"5.7.44", 1},
+			{"8.0.11", 1},
+			{"8.4.3", 1},
+			{"10.5.0-MariaDB", 0},
+			{"11.4.4-MariaDB", 0},
+		},
 		"mysql.tablespace_summary": {
 			{"5.7.44", 1},
 			{"8.0.11", 0},
@@ -129,6 +136,12 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"5.7.25-TiDB-v7.0.0", -1},
 			{"5.7.25-TiDB-v7.1.0", 0},
 			{"5.7.25-TiDB-v7.5.1", 0},
+			{"5.7.25-TiDB-v8.5.0", 0},
+		},
+		"tidb.mdl_blockers": {
+			{"5.7.25-TiDB-v6.5.0", 1},
+			{"5.7.25-TiDB-v7.5.1", 1},
+			{"5.7.25-TiDB-v8.0.0", 0},
 			{"5.7.25-TiDB-v8.5.0", 0},
 		},
 		"starrocks.running_queries": {
