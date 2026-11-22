@@ -85,7 +85,8 @@ func maskSQLRow(columns, row []string, shortenAll bool) {
 			cell = MaskConfigValue(column, cell)
 		}
 		cell = MaskConnectionStrings(cell)
-		if shortenAll || column == "query" || column == "info" || strings.HasSuffix(column, "_query") {
+		if shortenAll || strings.HasSuffix(column, "_query") ||
+			slices.Contains([]string{"query", "info", "sql", "sql_text", "statement", "digest_text"}, column) {
 			for n, offset := 0, 0; offset < len(cell); n++ {
 				if n == 200 {
 					cell = cell[:offset]

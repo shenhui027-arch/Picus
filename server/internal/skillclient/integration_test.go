@@ -178,7 +178,6 @@ var itExpectedFields = map[string][]string{
 	"doris.frontends":                   {"Role", "IsMaster", "Alive"},
 	"doris.tablet_health":               {"TabletNum", "UnhealthyTabletNum", "ReplicaNum"},
 	"doris.active_queries":              {"query_id", "query_status", "workload_group_id"},
-	"doris.load_jobs":                   {"label", "state", "progress", "create_time"},
 	"doris.processlist":                 {"Command", "Time", "State"},
 }
 
@@ -239,7 +238,6 @@ var itAllowsEmpty = map[string]bool{
 	"starrocks.load_jobs":               true,
 	"starrocks.processlist":             true,
 	"doris.active_queries":              true,
-	"doris.load_jobs":                   true,
 	"doris.processlist":                 true,
 }
 

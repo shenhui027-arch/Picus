@@ -71,8 +71,9 @@
   normal_pattern: "^$"
   params: []
   variants:
-    # StarRocks 3.3 查询队列文档列出 SHOW RUNNING QUERIES，以 3.3 为保守下界。
-    - versions: ">=3.3 <4"
+    # StarRocks 官方 Query queues 文档：SHOW RUNNING QUERIES 从 3.1.4 起支持。
+    # https://docs.starrocks.io/docs/administration/management/resource_management/query_queues/
+    - versions: ">=3.1.4 <4"
       sql: {"statement":"SHOW RUNNING QUERIES","format":"batch"}
 
 - id: starrocks.load_jobs

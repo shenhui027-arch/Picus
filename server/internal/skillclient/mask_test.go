@@ -71,6 +71,10 @@ func TestSQLQueryTextLimit(t *testing.T) {
 		shortenAll bool
 	}{
 		{"query", false},
+		{"SQL", false},
+		{"sql_text", false},
+		{"statement", false},
+		{"digest_text", false},
 		{"renamed", true},
 	} {
 		row := []string{query}

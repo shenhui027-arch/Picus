@@ -25,7 +25,7 @@ func TestBuiltinOperations(t *testing.T) {
 		"tidb": {"cluster_info", "store_status", "processlist", "lock_waits", "deadlocks", "slow_queries", "ddl_jobs", "resource_groups"},
 		"tidb-pd": {"pd_stores", "pd_members", "pd_health", "pd_hotspot", "pd_region_check", "pd_schedule", "pd_schedulers"},
 		"starrocks": {"backends", "frontends", "tablet_health", "compute_nodes", "running_queries", "load_jobs", "processlist"},
-		"doris": {"backends", "frontends", "tablet_health", "active_queries", "load_jobs", "processlist"},
+		"doris": {"backends", "frontends", "tablet_health", "active_queries", "processlist"},
 	}
 	for component, ids := range want {
 		seen := make(map[string]bool)
@@ -131,7 +131,9 @@ func TestBuiltinVariantRanges(t *testing.T) {
 		},
 		"starrocks.running_queries": {
 			{"2.5.20", -1},
-			{"3.2.0", -1},
+			{"3.1.3", -1},
+			{"3.1.4", 0},
+			{"3.2.0", 0},
 			{"3.3.9", 0},
 		},
 		"starrocks.load_jobs": {
@@ -143,12 +145,8 @@ func TestBuiltinVariantRanges(t *testing.T) {
 		"doris.active_queries": {
 			{"Doris-1.2.8", -1},
 			{"Doris-2.0.0", -1},
-			{"Doris-2.1.7", 0},
-		},
-		"doris.load_jobs": {
-			{"Doris-1.2.8", -1},
-			{"Doris-2.0.0", -1},
-			{"Doris-2.1.6", -1},
+			{"Doris-2.1.2", -1},
+			{"Doris-2.1.3", 0},
 			{"Doris-2.1.7", 0},
 		},
 		"postgres.replication": {
