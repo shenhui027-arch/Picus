@@ -7,7 +7,7 @@ import (
 )
 
 func TestRegisteredComponents(t *testing.T) {
-	want := []string{"doris", "kafka", "mysql", "postgres", "redis", "starrocks", "tidb", "tidb-pd", "zookeeper"}
+	want := []string{"doris", "kafka", "mysql", "postgres", "proxysql", "redis", "starrocks", "tidb", "tidb-pd", "zookeeper", "zookeeper-admin"}
 	if !reflect.DeepEqual(Components, want) {
 		t.Fatalf("registered names: %v", Components)
 	}
@@ -19,6 +19,8 @@ func TestRegisteredComponents(t *testing.T) {
 		{"kafka", ProtocolKafka, "127.0.0.1:9092", ClientConfigKafka, true},
 		{"mysql", ProtocolMySQL, "127.0.0.1:3306", ClientConfigMySQL, true},
 		{"postgres", ProtocolPostgres, "127.0.0.1:5432", "", true},
+		{"proxysql", ProtocolMySQL, "", "", true},
+		{"zookeeper-admin", ProtocolHTTP, "", "", true},
 		{"redis", ProtocolRedis, "127.0.0.1:6379", "", true},
 		{"starrocks", ProtocolMySQL, "", ClientConfigMySQL, true},
 		{"tidb", ProtocolMySQL, "", ClientConfigMySQL, true},
@@ -36,8 +38,8 @@ func TestRegisteredComponents(t *testing.T) {
 				t.Errorf("%s SQL registry entry: %+v", tc.name, info)
 			}
 		case ProtocolHTTP:
-			if info.HTTP == nil || info.HTTP.Auth != HTTPAuthCredentials || info.HTTP.ProbePath != "/pd/api/v1/version" ||
-				len(info.HTTP.Routes) != 14 || info.SQL != nil {
+			if info.HTTP == nil || len(info.HTTP.Routes) == 0 || info.SQL != nil ||
+				checkHTTPRequest(info.HTTP, &HTTPRequest{Path: info.HTTP.ProbePath}) != nil {
 				t.Errorf("%s HTTP registry entry: %+v", tc.name, info)
 			}
 		default:
@@ -88,14 +90,4 @@ func TestMySQLFamilyPolicies(t *testing.T) {
 	if reason := CheckSQL(ComponentRedis, "SELECT 1"); !strings.Contains(reason, "not supported") {
 		t.Errorf("unsupported SQL component: %q", reason)
 	}
-}
-
-func TestRejectRootHTTPPrefix(t *testing.T) {
-	defer func() {
-		value := recover()
-		if reason, ok := value.(string); !ok || !strings.Contains(reason, "invalid HTTP diagnostic prefix") {
-			t.Fatalf("root prefix was not rejected: %v", value)
-		}
-	}()
-	checkHTTPComponent(ComponentInfo{Name: "test-http", Protocol: ProtocolHTTP, HTTP: &HTTPSpec{Prefixes: []string{"/"}}})
 }

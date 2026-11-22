@@ -145,6 +145,11 @@ var redisBusinessKeys = sqlWordSet(`
 	SORT GEORADIUS GEOSEARCH JSON.GET FT.SEARCH
 `)
 
+var redisSideEffects = sqlWordSet("SLOWLOG:RESET LATENCY:RESET CONFIG:RESETSTAT ACL:LOG:RESET MEMORY:PURGE CLIENT:KILL HOTKEYS:START HOTKEYS:STOP HOTKEYS:RESET COMMANDLOG:RESET")
+var redisInfoSections = sqlWordSet("DEFAULT ALL SERVER CLIENTS MEMORY PERSISTENCE STATS REPLICATION CPU COMMANDSTATS LATENCYSTATS ERRORSTATS CLUSTER KEYSPACE KEYSIZES THREADS")
+var redisClientTypes = sqlWordSet("NORMAL MASTER REPLICA PUBSUB PRIMARY")
+var redisCommandName = regexp.MustCompile(`^[A-Za-z0-9_.|-]+$`)
+
 var redisExpensive = sqlWordSet("KEYS SCAN HSCAN SSCAN ZSCAN DEBUG MONITOR SUBSCRIBE PSUBSCRIBE SSUBSCRIBE SYNC PSYNC")
 
 // Bounds are counts of arguments following the command and its subcommand.
@@ -153,14 +158,14 @@ type redisArity struct{ min, max int }
 var redisDiagnosticCommands = map[string]map[string]redisArity{
 	"INFO": nil, "PING": nil, "ROLE": nil, "DBSIZE": nil, "LASTSAVE": nil, "TIME": nil,
 	"SLOWLOG": {"GET": {0, 1}, "LEN": {}},
-	"CLIENT": {"LIST": {}, "INFO": {}},
-	"LATENCY": {"LATEST": {}, "DOCTOR": {}, "HISTORY": {1, 1}, "HISTOGRAM": {0, 14}},
+	"CLIENT": {"LIST": {0, 2}, "INFO": {}},
+	"LATENCY": {"LATEST": {}, "DOCTOR": {}, "HISTORY": {1, 1}, "HISTOGRAM": {1, 14}},
 	"MEMORY": {"STATS": {}, "DOCTOR": {}, "MALLOC-STATS": {}},
 	"CONFIG": {"GET": {1, 1}},
 	"CLUSTER": {"INFO": {}, "NODES": {}, "SHARDS": {}, "SLOTS": {}, "MYID": {}},
 	"COMMAND": {"COUNT": {}, "DOCS": {0, 1}, "INFO": {0, 1}},
 	"MODULE": {"LIST": {}},
-	"ACL": {"WHOAMI": {}, "CAT": {0, 1}},
+	"ACL": {"CAT": {0, 1}},
 }
 
 func checkRedisRequest(args []string) *Violation {
@@ -173,12 +178,19 @@ func checkRedisRequest(args []string) *Violation {
 	if len(args) > 1 {
 		sub = strings.ToUpper(args[1])
 	}
-	if redisExpensive[command] || command == "CLIENT" && sub == "KILL" {
+	action := command + ":" + sub
+	if action == "ACL:LOG" && len(args) > 2 {
+		action += ":" + strings.ToUpper(args[2])
+	}
+	if redisSideEffects[action] {
+		return refuseRequest("request.side_effect", "redis", "此操作会清零统计或改变服务端状态")
+	}
+	if redisExpensive[command] {
 		return refuseRequest("redis.expensive", "redis", "不允许会扫描、持续监听或干扰生产的 Redis 操作")
 	}
-	if redisBusinessKeys[command] || command == "MEMORY" && sub == "USAGE" {
-		if command == "MEMORY" {
-			command = "MEMORY USAGE"
+	if redisBusinessKeys[command] || action == "MEMORY:USAGE" || action == "HOTKEYS:GET" {
+		if !redisBusinessKeys[command] {
+			command += " " + sub
 		}
 		return refuseRequest("redis.business_key", "redis", "不允许使用 "+command)
 	}
@@ -192,13 +204,22 @@ func checkRedisRequest(args []string) *Violation {
 		return bad
 	}
 	if subs == nil {
-		if len(args) == 1 || command == "INFO" && len(args) == 2 && redisInfoPattern.MatchString(strings.ToLower(args[1])) {
+		if len(args) == 1 || command == "INFO" && len(args) == 2 && redisInfoSections[sub] {
 			return nil
 		}
 		return bad
 	}
 	arity, ok := subs[sub]
 	if !ok || len(args)-2 < arity.min || len(args)-2 > arity.max {
+		return bad
+	}
+	if command == "CLIENT" && sub == "LIST" && len(args) != 2 &&
+		(len(args) != 4 || !strings.EqualFold(args[2], "TYPE") || !redisClientTypes[strings.ToUpper(args[3])]) {
+		return bad
+	}
+	if command == "LATENCY" && sub == "HISTOGRAM" && slices.ContainsFunc(args[2:], func(name string) bool {
+		return !redisCommandName.MatchString(name)
+	}) {
 		return bad
 	}
 	if command == "SLOWLOG" && sub == "GET" && len(args) == 3 {
@@ -214,16 +235,10 @@ const httpQueryKey = `^[A-Za-z0-9_.-]{1,64}$`
 const defaultHTTPQueryValue = `^[A-Za-z0-9_.,:-]{1,128}$`
 
 func checkHTTPRequest(spec *HTTPSpec, r *HTTPRequest) *Violation {
-	// HTTPRequest has no method. Both paths of this policy authorize GET only.
+	// Each route is reviewed for read-only behavior before registration.
 	bad := refuseRequest("http.path", "http", "HTTP 路径不在允许的范围内")
 	if !safeHTTPPath(r.Path) || strings.ContainsAny(r.Path, " ;") || slices.Contains(strings.Split(r.Path, "/"), ".") {
 		return bad
-	}
-	pathLower := strings.ToLower(r.Path)
-	for _, prefix := range spec.DenyPrefixes {
-		if strings.HasPrefix(pathLower, strings.ToLower(prefix)) {
-			return bad
-		}
 	}
 	var route *HTTPRoute
 	for i := range spec.Routes {
@@ -232,22 +247,11 @@ func checkHTTPRequest(spec *HTTPSpec, r *HTTPRequest) *Violation {
 			break
 		}
 	}
-	prefixMatch := slices.ContainsFunc(spec.Prefixes, func(prefix string) bool {
-		return strings.HasPrefix(r.Path, prefix)
-	})
-	if route == nil && !prefixMatch {
+	if route == nil {
 		return bad
 	}
 	for key, value := range r.Query {
-		pattern := spec.QueryValue
-		if pattern == "" {
-			pattern = defaultHTTPQueryValue
-		}
-		if route != nil {
-			if declared, ok := route.Query[key]; ok || !prefixMatch {
-				pattern = declared
-			}
-		}
+		pattern := route.Query[key]
 		if !matchHTTPPattern(httpQueryKey, key) || !matchHTTPPattern(pattern, value) {
 			return refuseRequest("http.path", "http", "HTTP 查询参数名或取值不在允许的范围内")
 		}

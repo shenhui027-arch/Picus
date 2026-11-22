@@ -500,8 +500,8 @@ func renderToolResult(skill string, t declaredTool, host, container string, resu
 	component := cmp.Or(result.Component, t.Component)
 	if component != "" {
 		fmt.Fprintf(&header, "，组件 %s", component)
-		if result.Version != "" {
-			fmt.Fprintf(&header, " %s", result.Version)
+		if label := skilltool.VersionLabel(component, result.Version, result.Traits); label != "" {
+			fmt.Fprintf(&header, " %s", label)
 		} else if result.ExitCode != 0 || result.TimedOut {
 			header.WriteString("（版本未知）")
 		}
@@ -518,7 +518,7 @@ func renderToolResult(skill string, t declaredTool, host, container string, resu
 	if result.Truncated {
 		header.WriteString("，输出过长已截断")
 	}
-	if notice := versionNotice(host, component, result.Version, t.versions); notice != "" {
+	if notice := versionNotice(host, component, result.Version, t.versions, result.Traits); notice != "" {
 		header.WriteByte('\n')
 		header.WriteString(notice)
 	}
@@ -531,7 +531,9 @@ func renderToolResult(skill string, t declaredTool, host, container string, resu
 		Content: header.String() + "\n\n" + result.Output,
 		Summary: fmt.Sprintf("%s @ %s：%s", tool, host, outcome),
 	}
-	if result.ExitCode != 0 || result.TimedOut {
+	if result.Unavailable != "" {
+		out.Conclusion = "数据源未开启，无法判断：" + result.Unavailable
+	} else if result.ExitCode != 0 || result.TimedOut {
 		out.Content += "\n可按上面的版本号换用等价的只读写法重试"
 		if t.Op != nil && t.retryDiagnostic != "" {
 			out.Content += "\n也可以用 " + t.retryDiagnostic + " 自己写查询"

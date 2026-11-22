@@ -62,8 +62,8 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"8.0.21", 2},
 			{"8.0.22", 0},
 			{"8.4.3", 0},
-			{"10.4.34-MariaDB", 2},
-			{"10.5.0-MariaDB", 2},
+			{"10.4.34-MariaDB", 3},
+			{"10.5.0-MariaDB", 3},
 			{"5.5.5-10.5.1-MariaDB", 1},
 			{"10.11.6-MariaDB", 1},
 		},
@@ -201,13 +201,26 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			}
 			for _, tc := range checks[op.ID] {
 				t.Run(op.ID+"/"+tc.raw, func(t *testing.T) {
-					version, ok := skilltool.ParseVersion(component, tc.raw)
+					raw, traits := tc.raw, map[string]string{}
+					if component == "kafka" {
+						raw, traits["mode"], _ = strings.Cut(raw, " ")
+					} else if component == "mysql" {
+						traits["flavor"] = "mysql"
+						if strings.Contains(raw, "MariaDB") {
+							traits["flavor"] = "mariadb"
+						}
+					}
+					version, ok := skilltool.DetectedVersion(component, raw, traits)
 					if !ok {
 						t.Fatalf("invalid %s version %q", component, tc.raw)
 					}
 					got := -1
 					for i, variant := range op.Variants {
-						if (variant.Flavor == "" || variant.Flavor == version.Flavor) && version.Matches(variant.Versions) {
+						matches := version.Matches(variant.Versions)
+						for k, want := range variant.When {
+							matches = matches && version.Traits[k] == want
+						}
+						if matches {
 							got = i
 							break
 						}
@@ -280,8 +293,8 @@ variants:
 		t.Fatalf("active MySQL directory: %+v", mysql)
 	}
 	v := mysql[0].Variants
-	parsed, _ := skilltool.ParseVersion("mysql", "8.4.1")
-	if len(v) != 4 || !parsed.Matches(v[0].Versions) || !strings.Contains(v[0].Request.SQL.Statement, "'main'") ||
+	parsed, _ := skilltool.DetectedVersion("mysql", "8.4.1", nil)
+	if len(v) != 5 || !parsed.Matches(v[0].Versions) || !strings.Contains(v[0].Request.SQL.Statement, "'main'") ||
 		v[1].Request.SQL.Statement != "SHOW REPLICA STATUS" {
 		t.Fatalf("variant order: %+v", v)
 	}
@@ -342,5 +355,30 @@ func TestSiteOperationRejectsExcessRows(t *testing.T) {
 	activate, err := build(root)
 	if err == nil || activate != nil || !strings.Contains(err.Error(), "$.max_rows") {
 		t.Fatalf("invalid max_rows error: %v", err)
+	}
+}
+
+func TestSiteOperationChecksTraitsAndPrechecks(t *testing.T) {
+	for _, tc := range []struct{ name, extra, want string }{
+		{"valid", "requires: [{name: performance_schema, sql: {statement: 'SELECT @@performance_schema', format: batch-noheader}, expect: '1', message: '未开启'}]", ""},
+		{"request", "requires: [{name: bad, sql: {statement: 'SELECT * FROM mysql.user'}, expect: '1', message: '未开启'}]", "sql.source"},
+		{"regex", "requires: [{name: bad, sql: {statement: 'SELECT 1'}, expect: '[', message: '未开启'}]", "$.requires[0].expect"},
+		{"message", "requires: [{name: bad, sql: {statement: 'SELECT 1'}, expect: '1', message: ' ' }]", "$.requires[0].message"},
+		{"trait-value", "variants: [{when: {cluster: standalone}, sql: {statement: 'SHOW REPLICA STATUS'}}]", "$.variants[0].when.cluster"},
+		{"trait-key", "variants: [{when: {role: primary}, sql: {statement: 'SHOW REPLICA STATUS'}}]", "$.variants[0].when.role"},
+		{"old-flavor", "variants: [{flavor: mariadb, sql: {statement: 'SHOW REPLICA STATUS'}}]", "flavor"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeSite(t, root, "check.yaml", "id: mysql.replica_status\n"+tc.extra+"\n")
+			d, err := loadSite(root)
+			if tc.want == "" {
+				if err != nil || len(d.byComponent["mysql"][0].Requires) != 1 {
+					t.Fatalf("load: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+		})
 	}
 }

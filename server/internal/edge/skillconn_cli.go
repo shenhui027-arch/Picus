@@ -161,6 +161,9 @@ func connectionsAdd(args []string, file string, stdin *os.File, stdout, stderr i
 		return 2
 	}
 
+	if conn.Component == "proxysql" {
+		fmt.Fprintln(stderr, "ProxySQL 管理端口请使用 admin-stats_credentials 中的只读账号。")
+	}
 	if !registered {
 		fmt.Fprintf(stderr, "组件 %s 不是内置组件（%s）：只有技能自带的脚本工具会用到这条连接，connections test 不测它。\n",
 			conn.Component, strings.Join(skilltool.Components, "、"))
@@ -605,7 +608,7 @@ func testConnection(ctx context.Context, r *skillToolRunner, driver skillclient.
 	}
 	if err == nil {
 		key := newSkillVersionKey(conn.Component, conn.Name, conn.Address)
-		r.versions.put(key, skillVersion{raw: target.ProbedVersion(), at: time.Now()})
+		r.versions.put(key, skillVersion{Detected: target.ProbedVersion(), at: time.Now()})
 		return true, fmt.Sprintf("%s（%d ms）", target.Sanitize(detail), time.Since(started).Milliseconds())
 	}
 	var classified *skillclient.Error

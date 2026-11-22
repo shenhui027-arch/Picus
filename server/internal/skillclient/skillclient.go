@@ -5,8 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strconv"
-	"strings"
 	"time"
 
 	"picus/internal/skilltool"
@@ -21,10 +19,15 @@ type Driver interface {
 	// Run writes the result of an operation already rendered and approved by skilltool.
 	// Empty results write nothing. Failures are *Error.
 	Run(ctx context.Context, t *Target, call Call, out io.Writer) error
-	// Version returns the raw string accepted by skilltool.ParseVersion.
-	Version(ctx context.Context, t *Target) (string, error)
+	// Version reports the native version and whichever traits the connection could confirm.
+	Version(ctx context.Context, t *Target) (Detected, error)
 	// Probe makes the lightest read-only call and returns a one-line summary.
 	Probe(ctx context.Context, t *Target) (string, error)
+}
+
+type Detected struct {
+	Raw    string
+	Traits map[string]string
 }
 
 var drivers = make(map[string]Driver)
@@ -48,6 +51,7 @@ func DriverFor(component string) (Driver, skilltool.ComponentInfo, bool) {
 // Call holds a protocol request approved by skilltool.CheckRequest and optional redis-cli settings.
 type Call struct {
 	Request    skilltool.Request
+	Traits     map[string]string // detected by the Edge, never supplied by the model
 	MaxRows    int // 0 uses the default
 	RedisDB    int  // redis-cli -n
 	RedisNoRaw bool // redis-cli --no-raw
@@ -79,11 +83,11 @@ type Target struct {
 	Timeout       time.Duration
 	Dialer        *Dialer
 	secrets       []string
-	probedVersion string
+	probedVersion Detected
 }
 
-// ProbedVersion returns the raw version read during a successful Probe.
-func (t *Target) ProbedVersion() string { return t.probedVersion }
+// ProbedVersion returns the version and traits read during a successful Probe.
+func (t *Target) ProbedVersion() Detected { return t.probedVersion }
 
 // AddSecret marks a credential discovered in the local client configuration.
 func (t *Target) AddSecret(s string) {
@@ -113,25 +117,14 @@ func (t *Target) configFile(path string) ([]byte, error) {
 }
 
 // probeSummary keeps the raw version for the Edge cache and displays its parsed number.
-func probeSummary(t *Target, summary, label, raw string) string {
-	t.probedVersion = t.Sanitize(raw)
-	if raw == "" {
+func probeSummary(t *Target, summary, label string, detected Detected) string {
+	detected.Raw = t.Sanitize(detected.Raw)
+	t.probedVersion = detected
+	version := skilltool.VersionLabel(t.Component, detected.Raw, detected.Traits)
+	if version == "" {
 		return summary
 	}
-	if version, ok := skilltool.ParseVersion(t.Component, raw); ok {
-		parts := make([]string, len(version.Parts))
-		for i, part := range version.Parts {
-			parts[i] = strconv.Itoa(part)
-		}
-		raw = strings.Join(parts, ".")
-		switch version.Flavor {
-		case "mariadb":
-			label = "MariaDB"
-		case "kraft", "zookeeper":
-			raw += " " + version.Flavor
-		}
-	}
-	return t.Sanitize(summary + "（" + label + " " + raw + "）")
+	return t.Sanitize(summary + "（" + label + " " + version + "）")
 }
 
 func remaining(ctx context.Context, fallback time.Duration) time.Duration {

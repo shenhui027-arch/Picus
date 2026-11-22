@@ -103,7 +103,7 @@ func TestCheckOtherRequests(t *testing.T) {
 	for _, args := range [][]string{
 		{"KEYS", "*"}, {"SCAN", "0"}, {"HSCAN", "data", "0"}, {"SSCAN", "data", "0"}, {"ZSCAN", "data", "0"},
 		{"MONITOR"}, {"DEBUG", "OBJECT", "data"}, {"SUBSCRIBE", "data"}, {"PSUBSCRIBE", "*"}, {"SSUBSCRIBE", "data"},
-		{"SYNC"}, {"PSYNC", "?", "-1"}, {"CLIENT", "KILL", "12"}, {"SLOWLOG", "GET", "129"},
+		{"SYNC"}, {"PSYNC", "?", "-1"}, {"SLOWLOG", "GET", "129"},
 	} {
 		assertRequestRule(t, "redis", Request{Redis: args}, "redis.expensive")
 	}
@@ -128,9 +128,9 @@ func TestCheckOtherRequests(t *testing.T) {
 	assertRequestRule(t, "zookeeper", Request{FourLetter: "srst"}, "zookeeper.word")
 	assertRequestRule(t, "zookeeper", Request{FourLetter: "mntr", Redis: []string{"PING"}}, "request.protocol")
 	assertRequestRule(t, "mysql", Request{Redis: []string{"PING"}}, "request.protocol")
-	for _, path := range []string{"/pd/api/v1/store/12", "/pd/api/v1/custom"} {
-		assertRequestRule(t, "tidb-pd", Request{HTTP: &HTTPRequest{Path: path, Query: map[string]string{"q": "a-b:1"}}}, "")
-	}
+	assertRequestRule(t, "tidb-pd", Request{HTTP: &HTTPRequest{Path: "/pd/api/v1/store/12"}}, "")
+	assertRequestRule(t, "tidb-pd", Request{HTTP: &HTTPRequest{Path: "/pd/api/v1/custom"}}, "http.path")
+	assertRequestRule(t, "tidb-pd", Request{HTTP: &HTTPRequest{Path: "/pd/api/v1/store/12", Query: map[string]string{"q": "a-b:1"}}}, "http.path")
 	for _, path := range []string{"/health", "/pd/api/v1/admin/foo", "/pd/api/v1/debug", "/pd/api/v1/./admin", "/pd/api/v1/a/../debug", "/pd/api/v1/%64ebug", "/pd/api/v1//regions", "/pd/api/v1/stores?q=1"} {
 		assertRequestRule(t, "tidb-pd", Request{HTTP: &HTTPRequest{Path: path}}, "http.path")
 	}
@@ -231,5 +231,48 @@ func TestCatalogShowColumns(t *testing.T) {
 	r.SQL.Statement = "SELECT 1 AS readonly_flag"
 	if v := CheckOperationRequest("mysql", r); v == nil {
 		t.Fatal("catalog SELECT accepted SHOW columns")
+	}
+}
+
+func TestRedisDiagnosticSideEffects(t *testing.T) {
+	for _, args := range [][]string{
+		{"SLOWLOG", "RESET"}, {"LATENCY", "RESET"}, {"CONFIG", "RESETSTAT"},
+		{"ACL", "LOG", "RESET"}, {"MEMORY", "PURGE"}, {"CLIENT", "KILL", "12"},
+		{"HOTKEYS", "START"}, {"HOTKEYS", "STOP"}, {"HOTKEYS", "RESET"},
+	} {
+		assertRequestRule(t, "redis", Request{Redis: args}, "request.side_effect")
+	}
+	for _, args := range [][]string{
+		{"CLIENT", "LIST", "TYPE", "normal"}, {"CLIENT", "LIST", "TYPE", "master"},
+		{"CLIENT", "LIST", "TYPE", "replica"}, {"CLIENT", "LIST", "TYPE", "pubsub"}, {"CLIENT", "LIST", "TYPE", "primary"},
+		{"INFO", "errorstats"}, {"INFO", "keysizes"}, {"INFO", "threads"}, {"INFO", "latencystats"},
+	} {
+		assertRequestRule(t, "redis", Request{Redis: args}, "")
+	}
+	for _, args := range [][]string{
+		{"LATENCY", "HISTOGRAM"}, {"INFO", "everything"}, {"INFO", "modules"}, {"CLIENT", "LIST", "TYPE", "other"},
+	} {
+		assertRequestRule(t, "redis", Request{Redis: args}, "redis.command")
+	}
+	assertRequestRule(t, "zookeeper", Request{FourLetter: "crst"}, "zookeeper.word")
+	assertRequestRule(t, "postgres", Request{SQL: &SQLRequest{Statement: "SELECT pg_stat_reset()"}}, "sql.function")
+}
+
+func TestProxySQLDialect(t *testing.T) {
+	for _, statement := range []string{
+		"SELECT hostgroup, srv_host, srv_port, status, ConnUsed, ConnFree, ConnOK, ConnERR, MaxConnUsed, Queries, Latency_us FROM stats.stats_mysql_connection_pool ORDER BY hostgroup, srv_host LIMIT 200",
+		"SELECT hostgroup, schemaname, username, digest, substr(digest_text, 1, 200) AS digest_text, count_star, sum_time, max_time, sum_rows_sent FROM stats.stats_mysql_query_digest ORDER BY sum_time DESC LIMIT 30",
+		"SELECT variable_name, variable_value FROM stats.stats_mysql_global WHERE variable_name IN ('ProxySQL_Uptime','Questions','Slow_queries','Client_Connections_connected','Server_Connections_connected','ConnPool_get_conn_success','ConnPool_get_conn_failure')",
+		"SELECT command, total_time_us, total_cnt, cnt_100ms, cnt_500ms, cnt_1s, cnt_5s, cnt_10s, cnt_infs FROM stats.stats_mysql_commands_counters ORDER BY total_time_us DESC LIMIT 50",
+	} {
+		if v := CheckOperationRequest("proxysql", Request{SQL: &SQLRequest{Statement: statement}}); v != nil {
+			t.Errorf("refused %q: %v", statement, v)
+		}
+	}
+	for _, table := range []string{"main.mysql_users", "runtime_mysql_users", "global_variables", "stats.stats_mysql_processlist"} {
+		assertRequestRule(t, "proxysql", Request{SQL: &SQLRequest{Statement: "SELECT * FROM " + table}}, "sql.source")
+	}
+	for _, table := range []string{"stats.stats_mysql_query_digest_reset", "stats.stats_mysql_connection_pool_reset", "stats_mysql_query_digest_reset", "stats.stats_mysql_errors_reset"} {
+		assertRequestRule(t, "proxysql", Request{SQL: &SQLRequest{Statement: "SELECT * FROM " + table}}, "request.side_effect")
 	}
 }

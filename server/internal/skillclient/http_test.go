@@ -101,11 +101,11 @@ func TestHTTPProbeVersion(t *testing.T) {
 	if err != nil || label != "GET /pd/api/v1/version 返回 200（版本 8.5.0）" {
 		t.Fatalf("probe %q: %v", label, err)
 	}
-	if target.ProbedVersion() != "8.5.0" {
-		t.Fatalf("probed version: %q", target.ProbedVersion())
+	if target.ProbedVersion().Raw != "8.5.0" {
+		t.Fatalf("probed version: %q", target.ProbedVersion().Raw)
 	}
-	if raw, err := (httpDriver{}).Version(ctx, target); err != nil || raw != "8.5.0" {
-		t.Fatalf("raw version: %q, %v", raw, err)
+	if raw, err := (httpDriver{}).Version(ctx, target); err != nil || raw.Raw != "8.5.0" {
+		t.Fatalf("raw version: %q, %v", raw.Raw, err)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 
 	"github.com/go-mysql-org/go-mysql/client"
@@ -121,37 +122,153 @@ func (mysqlDriver) Probe(ctx context.Context, t *Target) (string, error) {
 		return "", Errorf(KindProtocol, "unexpected SELECT 1 response")
 	}
 	version, _ := mysqlVersion(ctx, t, conn)
-	label := map[string]string{"mysql": "MySQL", "tidb": "TiDB", "starrocks": "StarRocks", "doris": "Doris"}[t.Component]
+	label := map[string]string{"mysql": "MySQL", "tidb": "TiDB", "starrocks": "StarRocks", "doris": "Doris", "proxysql": "ProxySQL"}[t.Component]
 	return probeSummary(t, "SELECT 1 返回 1", label, version), nil
 }
 
-func (mysqlDriver) Version(ctx context.Context, t *Target) (string, error) {
+func (mysqlDriver) Version(ctx context.Context, t *Target) (Detected, error) {
 	conn, err := connectMySQL(ctx, t)
 	if err != nil {
-		return "", err
+		return Detected{}, err
 	}
 	defer conn.Close()
 	return mysqlVersion(ctx, t, conn)
 }
 
-func mysqlVersion(ctx context.Context, t *Target, conn *client.Conn) (string, error) {
+func mysqlVersion(ctx context.Context, t *Target, conn *client.Conn) (Detected, error) {
 	statement := "SELECT VERSION()"
 	switch t.Component {
+	case "mysql":
+		statement = "SELECT VERSION(), @@version_comment"
 	case "starrocks":
 		statement = "SELECT current_version()"
 	case "doris":
 		statement = "SELECT @@version_comment"
+	case "proxysql":
+		statement = "SELECT @@version"
 	}
+	var found Detected
+	// The fixed version SELECTs read server metadata without using session or model values.
 	result, err := conn.Execute(statement)
+	if err != nil && t.Component == "mysql" {
+		result, err = conn.Execute("SELECT VERSION()")
+	}
 	if err != nil {
-		return "", mysqlFailure(ctx, t, err, KindServer)
+		if t.Component == "mysql" {
+			found.Traits = mysqlTraits(conn, "", "")
+			return found, nil
+		}
+		return found, mysqlFailure(ctx, t, err, KindServer)
 	}
 	defer result.Close()
 	version, err := result.GetString(0, 0)
 	if err != nil {
-		return "", mysqlFailure(ctx, t, err, KindProtocol)
+		return found, mysqlFailure(ctx, t, err, KindProtocol)
 	}
-	return strings.TrimSpace(strings.TrimRight(version, "\x00")), nil
+	found.Raw = strings.TrimSpace(strings.TrimRight(version, "\x00"))
+	switch t.Component {
+	case "mysql":
+		comment, _ := result.GetString(0, 1)
+		found.Traits = mysqlTraits(conn, found.Raw, comment)
+	case "starrocks", "doris":
+		if mode := mysqlOLAPMode(conn, t.Component); mode != "" {
+			found.Traits = map[string]string{"mode": mode}
+		}
+	}
+	return found, nil
+}
+
+// The statements below are fixed, read-only metadata probes. The connection is bound to
+// the probe context and deadline by Dialer. No catalog or model input becomes SQL here.
+func mysqlTraits(conn *client.Conn, version, comment string) map[string]string {
+	traits := make(map[string]string)
+	banner := strings.ToLower(version + " " + comment)
+	switch {
+	case strings.Contains(banner, "mariadb"):
+		traits["flavor"] = "mariadb"
+	case strings.Contains(banner, "percona"), strings.Contains(banner, "xtradb cluster"):
+		traits["flavor"] = "percona"
+	case version != "" && comment != "":
+		traits["flavor"] = "mysql"
+	}
+	if strings.Contains(banner, "xtradb cluster") {
+		traits["cluster"] = "galera"
+		return traits
+	}
+	wsrepOn, readOn := mysqlTraitValue(conn, "SHOW GLOBAL VARIABLES LIKE 'wsrep_on'", 1)
+	wsrepSize, readSize := mysqlTraitValue(conn, "SHOW GLOBAL STATUS LIKE 'wsrep_cluster_size'", 1)
+	size, sizeErr := strconv.Atoi(wsrepSize)
+	if strings.EqualFold(wsrepOn, "on") || wsrepOn == "1" || size > 0 {
+		traits["cluster"] = "galera"
+		return traits
+	}
+	if !readOn || !readSize || wsrepSize != "" && (sizeErr != nil || size < 0) {
+		return traits
+	}
+	if traits["flavor"] == "mariadb" {
+		traits["cluster"] = "none"
+		return traits
+	}
+	members, readMembers := mysqlTraitValue(conn, "SELECT 1 FROM performance_schema.replication_group_members WHERE member_id <> '' LIMIT 1", 0)
+	if members == "1" {
+		traits["cluster"] = "group-replication"
+	} else if readMembers {
+		if enabled, _ := mysqlTraitValue(conn, "SELECT @@performance_schema", 0); enabled == "1" || strings.EqualFold(enabled, "on") {
+			traits["cluster"] = "none"
+		}
+	}
+	return traits
+}
+
+// StarRocks run_mode and Doris deploy_mode describe the configured storage architecture.
+// For older or restricted servers, topology is a fallback only when it provides evidence.
+func mysqlOLAPMode(conn *client.Conn, component string) string {
+	if component == "starrocks" {
+		mode, _ := mysqlTraitValue(conn, "ADMIN SHOW FRONTEND CONFIG LIKE 'run_mode'", 1)
+		switch strings.ToLower(strings.TrimSpace(mode)) {
+		case "shared_data":
+			return "shared-data"
+		case "shared_nothing":
+			return "shared-nothing"
+		}
+		if backend, ok := mysqlTraitValue(conn, "SHOW BACKENDS", 0); ok {
+			if backend != "" {
+				return "shared-nothing"
+			}
+			if compute, _ := mysqlTraitValue(conn, "SHOW COMPUTE NODES", 0); compute != "" {
+				return "shared-data"
+			}
+		}
+		return ""
+	}
+	mode, _ := mysqlTraitValue(conn, "ADMIN SHOW FRONTEND CONFIG LIKE 'deploy_mode'", 1)
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "cloud":
+		return "shared-data"
+	case "local":
+		return "shared-nothing"
+	}
+	if group, _ := mysqlTraitValue(conn, "SHOW COMPUTE GROUPS", 0); group != "" {
+		return "shared-data"
+	}
+	if group, _ := mysqlTraitValue(conn, "SHOW COMPUTE CLUSTERS", 0); group != "" {
+		return "shared-data"
+	}
+	return ""
+}
+
+// mysqlTraitValue distinguishes a successful empty query from a failed probe.
+func mysqlTraitValue(conn *client.Conn, statement string, column int) (string, bool) {
+	result, err := conn.Execute(statement)
+	if err != nil {
+		return "", false
+	}
+	defer result.Close()
+	if result.RowNumber() == 0 {
+		return "", true
+	}
+	value, err := result.GetString(0, column)
+	return value, err == nil
 }
 
 func mysqlExec(conn *client.Conn, statement string) error {
@@ -203,9 +320,12 @@ func connectMySQL(ctx context.Context, t *Target) (*client.Conn, error) {
 	if err != nil {
 		return nil, mysqlFailure(ctx, t, err, KindConnect)
 	}
-	if err := conn.SetCharset("utf8mb4"); err != nil {
-		conn.Close()
-		return nil, mysqlFailure(ctx, t, err, KindServer)
+	// ProxySQL admin uses its native handshake settings and the read-only stats account.
+	if t.Component != "proxysql" {
+		if err := conn.SetCharset("utf8mb4"); err != nil {
+			conn.Close()
+			return nil, mysqlFailure(ctx, t, err, KindServer)
+		}
 	}
 	return conn, nil
 }

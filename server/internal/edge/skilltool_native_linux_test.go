@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"picus/internal/edgeproto"
+	"picus/internal/skillclient"
 	"picus/internal/skilltool"
 )
 
@@ -74,7 +75,7 @@ func TestNativeToolTimeout(t *testing.T) {
 
 	address := listener.Addr().String()
 	runner := skillRunner(SkillToolConfig{Enabled: true})
-	runner.versions.put(newSkillVersionKey("tidb-pd", "pd", address), skillVersion{raw: "8.5.0", at: time.Now()})
+	runner.versions.put(newSkillVersionKey("tidb-pd", "pd", address), skillVersion{Detected: skillclient.Detected{Raw: "8.5.0"}, at: time.Now()})
 	tool := skilltool.Tool{Name: "http_get", Component: "tidb-pd", Diagnostic: &skilltool.Diagnostic{Protocol: skilltool.ProtocolHTTP}}
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
@@ -116,9 +117,9 @@ func TestThirdConcurrentCallOnSameConnectionIsBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := skillRunner(SkillToolConfig{Enabled: true, ConnectionsFile: file})
-	runner.versions.put(newSkillVersionKey("tidb-pd", "pd", address), skillVersion{raw: "8.5.0", at: time.Now()})
+	runner.versions.put(newSkillVersionKey("tidb-pd", "pd", address), skillVersion{Detected: skillclient.Detected{Raw: "8.5.0"}, at: time.Now()})
 	tool := skilltool.Tool{Name: "http_get", Description: "Check PD health.", Component: "tidb-pd", TimeoutSeconds: 5,
-		Diagnostic: &skilltool.Diagnostic{Protocol: skilltool.ProtocolHTTP}, Params: skilltool.DiagnosticParams(skilltool.ProtocolHTTP)}
+		Diagnostic: &skilltool.Diagnostic{Protocol: skilltool.ProtocolHTTP}, Params: skilltool.DiagnosticParams(skilltool.ProtocolHTTP, "tidb-pd")}
 	params := edgeproto.SkillToolRunParams{Tool: tool, Connection: "pd", Args: map[string]any{"path": "/pd/api/v1/health"}}
 	done := make(chan error, 2)
 	for range 2 {
@@ -145,5 +146,43 @@ func TestThirdConcurrentCallOnSameConnectionIsBusy(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Errorf("one of the first two calls failed: %v", err)
 		}
+	}
+}
+
+func TestNativeToolUnavailableOnPrecheckMismatch(t *testing.T) {
+	dir := trustedDir(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/pd/api/v1/version":
+			_, _ = io.WriteString(w, `{"version":"8.5.0"}`)
+		case "/pd/api/v1/health":
+			_, _ = io.WriteString(w, `{"healthy":false}`)
+		default:
+			t.Errorf("precheck failure still made request to %s", req.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer server.Close()
+
+	file := filepath.Join(dir, "connections.yaml")
+	entry := fmt.Sprintf("connections:\n  - name: pd\n    component: tidb-pd\n    address: %q\n", server.Listener.Addr().String())
+	if err := os.WriteFile(file, []byte(entry), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := skillRunner(SkillToolConfig{Enabled: true, ConnectionsFile: file})
+	tool := skilltool.Tool{Name: "store_status", Description: "Read store status.", Component: "tidb-pd",
+		Op: &skilltool.Operation{
+			Name: "store_status",
+			Requires: []skilltool.Precheck{{
+				Name: "pd_health", Request: skilltool.Request{HTTP: &skilltool.HTTPRequest{Path: "/pd/api/v1/health"}},
+				Expect: `{"healthy":true}`, Message: "节点健康数据不可用",
+			}},
+			Variants: []skilltool.Variant{{Request: skilltool.Request{HTTP: &skilltool.HTTPRequest{Path: "/pd/api/v1/stores"}}}},
+		},
+	}
+	result, err := runSkill(t, runner, edgeproto.SkillToolRunParams{Tool: tool, Connection: "pd"})
+	if err != nil || result.ExitCode != 0 || result.Unavailable != "节点健康数据不可用" ||
+		strings.TrimSpace(result.Output) != "unavailable: 节点健康数据不可用" || result.Attempts != 0 {
+		t.Fatalf("precheck result %+v, error %v", result, err)
 	}
 }

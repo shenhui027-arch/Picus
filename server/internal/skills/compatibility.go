@@ -45,11 +45,11 @@ func ParseCompatibility(s string) (items []Compat, ok bool) {
 	return items, true
 }
 
-func versionNotice(host, component, raw, ranges string) string {
+func versionNotice(host, component, raw, ranges string, traits map[string]string) string {
 	if ranges == "" || raw == "" {
 		return ""
 	}
-	if v, ok := skilltool.ParseVersion(component, raw); ok && !v.Matches(ranges) {
+	if v, ok := skilltool.DetectedVersion(component, raw, traits); ok && !v.Matches(ranges) {
 		return fmt.Sprintf("主机 %s 的 %s 版本是 %s，不在本技能声明的适用范围（%s）内，写法和判断可能有差异", host, component, raw, ranges)
 	}
 	return ""
@@ -78,7 +78,7 @@ func loadVersionNotices(ctx context.Context, compatible []Compat, inventory devi
 			continue
 		}
 		for _, conn := range host.Facts.SkillTools.Connections {
-			notice := versionNotice(host.Name, conn.Component, conn.Version, ranges[conn.Component])
+			notice := versionNotice(host.Name, conn.Component, conn.Version, ranges[conn.Component], conn.Traits)
 			if notice != "" && !seen[notice] {
 				seen[notice] = true
 				notices = append(notices, notice)
@@ -156,10 +156,12 @@ func catalogTools(e entry, diagnostics bool) []declaredTool {
 			description := "固定操作失败或没有合适的操作时使用。按结果里的组件版本写该版本支持的只读查询。被拒绝时，按返回的只读规则改写。"
 			if info.SQL != nil {
 				description += "只能查系统库和系统视图。"
+			} else if info.HTTP != nil {
+				description = "从 path 参数列出的只读路径里选一个，填路径里的参数。"
 			}
 			t := skilltool.Tool{
 				Name: name, Component: c.Component, Description: description,
-				Params: skilltool.DiagnosticParams(info.Protocol), TimeoutSeconds: 15, MaxOutputKB: 64,
+				Params: skilltool.DiagnosticParams(info.Protocol, c.Component), TimeoutSeconds: 15, MaxOutputKB: 64,
 				Diagnostic: &skilltool.Diagnostic{Protocol: info.Protocol},
 			}
 			tools = append(tools, declaredTool{Tool: t, hash: t.Hash(nil), versions: c.Versions})

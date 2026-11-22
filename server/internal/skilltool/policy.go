@@ -174,7 +174,6 @@ var commandPolicies = map[string]commandPolicy{
 var (
 	kafkaHostPattern = regexp.MustCompile("^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 	databasePattern  = regexp.MustCompile(databaseNamePattern)
-	redisInfoPattern = regexp.MustCompile("^[a-z]+$")
 )
 
 func argvViolation(index int, reason string) *Violation {
@@ -385,10 +384,12 @@ func checkRedis(args []string, params map[string]Param) (int, string) {
 		switch command {
 		case "INFO":
 			if name, whole := wholePlaceholder(args[1]); params != nil && whole {
-				if params[name].Type == TypeEnum {
+				if p := params[name]; p.Type == TypeEnum && len(p.Values) != 0 && !slices.ContainsFunc(p.Values, func(v string) bool {
+					return !redisInfoSections[strings.ToUpper(v)]
+				}) {
 					return 0, ""
 				}
-			} else if redisInfoPattern.MatchString(args[1]) {
+			} else if redisInfoSections[subcommand] {
 				return 0, ""
 			}
 			return 1, "invalid Redis INFO section"

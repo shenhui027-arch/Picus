@@ -9,16 +9,26 @@ import (
 )
 
 // Operation is a catalog operation resolved for one run: the platform sends it inside Tool.Op, the
-// Edge picks one variant by the version it detects.
+// Edge picks one variant by the version and traits it detects.
 type Operation struct {
-	Name     string    `json:"name"`
+	Name     string     `json:"name"`
+	Requires []Precheck `json:"requires,omitempty"`
 	Variants []Variant `json:"variants"` // in catalog order: site variants first, then newest built-in first
 }
 
 type Variant struct {
-	Versions string  `json:"versions,omitempty"` // range expression, "" for any
-	Flavor   string  `json:"flavor,omitempty"`   // "" for any
-	Request  Request `json:"request"`            // may hold {{param}} placeholders, see RenderRequest
+	Versions string            `json:"versions,omitempty"` // range expression, "" for any
+	When     map[string]string `json:"when,omitempty"`
+	Requires []Precheck        `json:"requires,omitempty"`
+	Request  Request           `json:"request"` // may hold {{param}} placeholders, see RenderRequest
+}
+
+// Precheck checks that the data source can answer before running a catalog operation.
+type Precheck struct {
+	Name    string  `json:"name" yaml:"name"`
+	Request Request `json:"request" yaml:",inline"`
+	Expect  string  `json:"expect" yaml:"expect"`
+	Message string  `json:"message" yaml:"message"`
 }
 
 // Diagnostic marks a tool whose request the model writes; its params are fixed per protocol (DiagnosticParams).
@@ -26,7 +36,7 @@ type Diagnostic struct {
 	Protocol string `json:"protocol"`
 }
 
-func DiagnosticParams(protocol string) []Param {
+func DiagnosticParams(protocol string, component ...string) []Param {
 	statement := Param{Name: "statement", Type: TypeText, Required: true, Description: "一条 SELECT、SHOW 或 EXPLAIN，只能查系统库"}
 	switch protocol {
 	case ProtocolMySQL:
@@ -45,8 +55,26 @@ func DiagnosticParams(protocol string) []Param {
 	case ProtocolZooKeeper:
 		return []Param{{Name: "word", Type: TypeEnum, Required: true, Values: slices.Clone(FourLetterWords)}}
 	case ProtocolHTTP:
-		return []Param{{Name: "path", Type: TypeText, Required: true, Description: "GET 路径"},
-			{Name: "query", Type: TypeText, Description: "可选查询参数，格式 k=v&k2=v2"}}
+		description := "从下面的只读路径里选一个，填路径里的参数"
+		if len(component) != 0 {
+			info, _ := LookupComponent(component[0])
+			if info.HTTP != nil {
+				var routes []string
+				for _, route := range info.HTTP.Routes {
+					path := route.Path
+					for _, name := range slices.Sorted(maps.Keys(route.Segments)) {
+						path += " " + name + "=" + route.Segments[name]
+					}
+					for _, name := range slices.Sorted(maps.Keys(route.Query)) {
+						path += " ?" + name + "=" + route.Query[name]
+					}
+					routes = append(routes, path)
+				}
+				description += "。可用路径：" + strings.Join(routes, "；")
+			}
+		}
+		return []Param{{Name: "path", Type: TypeText, Required: true, Description: description},
+			{Name: "query", Type: TypeText, Description: "可选查询参数，仅使用所选路由允许的参数，格式 k=v&k2=v2"}}
 	default:
 		return nil
 	}

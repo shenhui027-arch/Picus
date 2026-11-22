@@ -60,3 +60,16 @@ func TestRedisInfoMasksSensitiveFields(t *testing.T) {
 		t.Fatalf("INFO = %q", got)
 	}
 }
+
+func TestValkeyVersionUsesNativeVersion(t *testing.T) {
+	got := redisInfoVersion(map[string]string{
+		"server_name": "valkey", "redis_version": "7.2.4", "valkey_version": "8.0.1",
+	}, map[string]string{"role": "slave"}, map[string]string{"cluster_enabled": "0"})
+	if got.Raw != "8.0.1" || got.Traits["flavor"] != "valkey" || got.Traits["role"] != "replica" ||
+		got.Traits["mode"] != "standalone" {
+		t.Fatalf("version %+v", got)
+	}
+	if got := redisInfoVersion(map[string]string{"server_name": "valkey", "redis_version": "7.2.4"}, nil, nil); got.Raw != "" {
+		t.Fatalf("Valkey with no native version fell back to %s", got.Raw)
+	}
+}

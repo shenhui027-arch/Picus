@@ -368,3 +368,15 @@ func TestDiagnosticSharesRunCallBudget(t *testing.T) {
 		t.Fatalf("budget refusal: %s %v", reason, err)
 	}
 }
+
+func TestUnavailableToolResult(t *testing.T) {
+	tool := declaredTool{Tool: skilltool.Tool{Name: "command_latency", Component: "redis", NormalPattern: ".*"}}
+	result := renderToolResult("redis-check", tool, "cache", "", edgeproto.SkillToolResult{
+		Version: "8.0.2", Traits: map[string]string{"flavor": "valkey", "role": "replica"},
+		Unavailable: "延迟统计未开启", Output: "unavailable: 延迟统计未开启",
+	})
+	if result.Conclusion != "数据源未开启，无法判断：延迟统计未开启" ||
+		!strings.Contains(result.Content, "组件 redis 8.0.2（valkey，replica）") {
+		t.Fatalf("result: %+v", result)
+	}
+}

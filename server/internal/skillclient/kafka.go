@@ -3,9 +3,11 @@ package skillclient
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"regexp"
 	"slices"
@@ -38,11 +40,11 @@ func (kafkaDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer)
 	out = &kafkaOutput{Writer: out, limit: call.rowLimit()}
 	switch request.Type {
 	case "list_groups", "describe_group", "group_lag":
-		err = kafkaGroups(ctx, admin, request, out)
+		err = kafkaGroups(ctx, client, admin, request, out)
 	case "list_topics", "describe_topic", "under_replicated", "unavailable_partitions", "under_min_isr", "at_min_isr":
-		err = kafkaTopics(ctx, admin, request, out)
+		err = kafkaTopics(ctx, client, admin, request, out, call.rowLimit())
 	case "log_dirs":
-		err = kafkaLogDirs(ctx, admin, params["broker"], params["topic"], out)
+		err = kafkaLogDirs(ctx, client, admin, params["broker"], params["topic"], out)
 	case "api_versions":
 		err = kafkaAPIVersions(ctx, admin, metadata.Brokers, out)
 	case "describe_quorum":
@@ -54,7 +56,7 @@ func (kafkaDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer)
 			err = &Error{Kind: KindServer, Msg: t.Redact(err.Error())}
 		}
 	case "broker_metadata":
-		err = writeKafkaBrokers(out, metadata)
+		err = writeKafkaBrokers(out, metadata, call.Traits["mode"])
 	case "broker_configs", "topic_configs":
 		err = kafkaConfigs(ctx, admin, request, out)
 	case "end_offsets":
@@ -74,58 +76,73 @@ func (kafkaDriver) Probe(ctx context.Context, t *Target) (string, error) {
 		return "", err
 	}
 	defer client.Close()
-	version, _ := kafkaVersion(ctx, t, client, admin, metadata)
-	return probeSummary(t, fmt.Sprintf("%d 个 broker 有应答，控制器 %d", len(metadata.Brokers), metadata.Controller), "Kafka", version), nil
+	version := kafkaVersion(ctx, client, admin, metadata)
+	return probeSummary(t, fmt.Sprintf("%d 个 broker 有应答", len(metadata.Brokers)), "Kafka", version), nil
 }
 
-func (kafkaDriver) Version(ctx context.Context, t *Target) (string, error) {
+func (kafkaDriver) Version(ctx context.Context, t *Target) (Detected, error) {
 	client, admin, metadata, err := connectKafka(ctx, t)
 	if err != nil {
-		return "", err
+		return Detected{}, err
 	}
 	defer client.Close()
-	return kafkaVersion(ctx, t, client, admin, metadata)
+	return kafkaVersion(ctx, client, admin, metadata), nil
 }
 
-var kafkaVersionNumber = regexp.MustCompile(`\bv([0-9]+(?:\.[0-9]+)+)\b`)
+var kafkaVersionNumber = regexp.MustCompile("^v([0-9]+(?:\\.[0-9]+)+)$")
 
-func kafkaVersion(ctx context.Context, t *Target, client *kgo.Client, admin *kadm.Client, metadata kadm.Metadata) (string, error) {
+func kafkaVersion(ctx context.Context, client *kgo.Client, admin *kadm.Client, metadata kadm.Metadata) Detected {
+	found := Detected{Traits: make(map[string]string)}
+	// Both probes are fixed, read-only Kafka management requests with the caller's deadline.
+	if _, err := kafkaQuorum(ctx, client, metadata); err == nil {
+		found.Traits["mode"] = "kraft"
+	} else if kafkaQuorumUnsupported(err) {
+		found.Traits["mode"] = "zookeeper"
+	}
 	versions, err := admin.ApiVersions(ctx)
 	if err != nil {
-		return "", kafkaFailure(ctx, t, err, KindProtocol)
-	}
-	mode := "kraft"
-	if _, err := kafkaQuorum(ctx, client, metadata); err != nil {
-		if !kafkaQuorumUnsupported(err) {
-			return "", kafkaFailure(ctx, t, err, KindProtocol)
-		}
-		mode = "zookeeper"
+		return found
 	}
 	var best skilltool.Version
-	var failed error
+	sawModern, uncertain := false, false
 	for _, broker := range versions.Sorted() {
 		if broker.Err != nil || broker.Raw() == nil {
-			failed = broker.Err
 			continue
 		}
-		guess := broker.VersionGuess()
-		if strings.HasPrefix(guess, "not even ") {
-			continue
+		// KIP-896 removed these legacy API versions in 4.0. Keep the version
+		// unknown if that capability conflicts with a lower version guess.
+		var modernProduce, modernFetch bool
+		for _, api := range broker.Raw().ApiKeys {
+			switch api.ApiKey {
+			case 0:
+				modernProduce = api.MinVersion >= 3
+			case 1:
+				modernFetch = api.MinVersion >= 4
+			}
 		}
-		match := kafkaVersionNumber.FindStringSubmatch(guess)
+		modern := modernProduce && modernFetch
+		sawModern = sawModern || modern
+		match := kafkaVersionNumber.FindStringSubmatch(broker.VersionGuess())
 		if match == nil {
+			uncertain = true
 			continue
 		}
-		raw := match[1] + " " + mode
-		if version, ok := skilltool.ParseVersion("kafka", raw); ok &&
-			(best.Raw == "" || slices.Compare(version.Parts, best.Parts) > 0) {
+		version, ok := skilltool.DetectedVersion("kafka", match[1], nil)
+		if !ok || modern && version.Parts[0] < 4 {
+			uncertain = true
+			continue
+		}
+		if best.Raw == "" || slices.Compare(version.Parts, best.Parts) > 0 {
 			best = version
 		}
 	}
-	if best.Raw == "" && failed != nil {
-		return "", kafkaFailure(ctx, t, failed, KindProtocol)
+	if sawModern || best.Matches(">=4") {
+		found.Traits["mode"] = "kraft"
 	}
-	return best.Raw, nil
+	if !uncertain {
+		found.Raw = best.Raw
+	}
+	return found
 }
 
 func connectKafka(ctx context.Context, t *Target) (*kgo.Client, *kadm.Client, kadm.Metadata, error) {
@@ -201,7 +218,8 @@ func kafkaFailure(ctx context.Context, t *Target, err error, fallback Kind) erro
 	if errors.As(err, &server) {
 		kind := KindServer
 		if errors.Is(server, kerr.SaslAuthenticationFailed) || errors.Is(server, kerr.UnsupportedSaslMechanism) ||
-			errors.Is(server, kerr.IllegalSaslState) {
+			errors.Is(server, kerr.IllegalSaslState) || errors.Is(server, kerr.GroupAuthorizationFailed) ||
+			errors.Is(server, kerr.TopicAuthorizationFailed) || errors.Is(server, kerr.ClusterAuthorizationFailed) {
 			kind = KindAuth
 		}
 		return &Error{Kind: kind, Msg: t.Redact(err.Error())}
@@ -245,29 +263,126 @@ func kafkaDecoration(out io.Writer) io.Writer {
 	return out
 }
 
-func kafkaGroups(ctx context.Context, admin *kadm.Client, request *skilltool.KafkaRequest, out io.Writer) error {
+func kafkaGroups(ctx context.Context, client *kgo.Client, admin *kadm.Client, request *skilltool.KafkaRequest, out io.Writer) error {
 	group := request.Params["group"]
-	var groups []string
-	if request.Type == "list_groups" || group == "*" {
-		listed, err := admin.ListGroups(ctx)
-		if err != nil {
-			return err
-		}
-		for _, g := range listed.Sorted() {
-			if request.Type == "list_groups" {
-				if err := kafkaLine(out, "%s", g.Group); err != nil {
-					return err
-				}
-			} else {
-				groups = append(groups, g.Group)
+	if request.Type == "group_lag" && group != "*" {
+		return kafkaGroup(ctx, admin, request, group, out)
+	}
+	listed, err := listKafkaGroups(ctx, client)
+	if group != "*" && request.Type == "describe_group" && errors.Is(err, kerr.ClusterAuthorizationFailed) {
+		return kafkaGroup(ctx, admin, request, group, out)
+	}
+	if err != nil {
+		return err
+	}
+	if request.Type == "list_groups" {
+		for _, group := range listed {
+			if err := kafkaLine(out, "%s type=%s state=%s", group.Group, kafkaOptional(group.GroupType), kafkaOptional(group.GroupState)); err != nil {
+				return err
 			}
 		}
-	} else {
+		return nil
+	}
+	var groups []string
+	types := make(map[string]string, len(listed))
+	for _, item := range listed {
+		groups = append(groups, item.Group)
+		types[item.Group] = item.GroupType
+	}
+	if group != "*" {
 		groups = []string{group}
 	}
 	return writeKafkaGroups(out, groups, func(group string) error {
+		if request.Type == "describe_group" && types[group] == "consumer" {
+			return describeKafkaConsumerGroup(ctx, client, request, group, out)
+		}
 		return kafkaGroup(ctx, admin, request, group, out)
 	})
+}
+
+func listKafkaGroups(ctx context.Context, client *kgo.Client) ([]kmsg.ListGroupsResponseGroup, error) {
+	request := kmsg.NewPtrListGroupsRequest()
+	var groups []kmsg.ListGroupsResponseGroup
+	for _, shard := range client.RequestSharded(ctx, request) {
+		if shard.Err != nil {
+			return nil, shard.Err
+		}
+		response := shard.Resp.(*kmsg.ListGroupsResponse)
+		if err := kerr.ErrorForCode(response.ErrorCode); err != nil {
+			return nil, err
+		}
+		for _, group := range response.Groups {
+			if response.Version < 5 {
+				group.GroupType = "classic"
+			}
+			groups = append(groups, group)
+		}
+	}
+	slices.SortFunc(groups, func(a, b kmsg.ListGroupsResponseGroup) int { return strings.Compare(a.Group, b.Group) })
+	return groups, nil
+}
+
+func describeKafkaConsumerGroup(ctx context.Context, client *kgo.Client, request *skilltool.KafkaRequest, group string, out io.Writer) error {
+	query := kmsg.NewPtrConsumerGroupDescribeRequest()
+	query.Groups = []string{group}
+	for _, shard := range client.RequestSharded(ctx, query) {
+		if shard.Err != nil {
+			return shard.Err
+		}
+		response := shard.Resp.(*kmsg.ConsumerGroupDescribeResponse)
+		for _, described := range response.Groups {
+			if described.Group != group {
+				continue
+			}
+			err := kerr.ErrorForCode(described.ErrorCode)
+			if errors.Is(err, kerr.GroupIDNotFound) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			return writeKafkaConsumerGroup(out, described, request.Params["members"] == "true", request.Params["verbose"] == "true")
+		}
+	}
+	return kafkaLine(out, "Consumer group '%s' does not exist.", group)
+}
+
+func writeKafkaConsumerGroup(out io.Writer, group kmsg.ConsumerGroupDescribeResponseGroup, members, verbose bool) error {
+	if err := kafkaLine(out, "GROUP %s type=consumer state=%s epoch=%d assignment_epoch=%d assignor=%s members=%d",
+		group.Group, group.State, group.Epoch, group.AssignmentEpoch, kafkaOptional(group.AssignorName), len(group.Members)); err != nil || !members {
+		return err
+	}
+	columns := []string{"CONSUMER-ID", "HOST", "CLIENT-ID", "MEMBER-EPOCH", "#PARTITIONS", "#TARGET-PARTITIONS"}
+	if verbose {
+		columns = append(columns, "ASSIGNMENT", "TARGET-ASSIGNMENT")
+	}
+	var rows [][]string
+	for _, member := range group.Members {
+		current, assignment := kafkaConsumerAssignment(member.Assignment, verbose)
+		target, targetAssignment := kafkaConsumerAssignment(member.TargetAssignment, verbose)
+		row := []string{member.MemberID, member.ClientHost, member.ClientID, strconv.Itoa(int(member.MemberEpoch)),
+			strconv.Itoa(current), strconv.Itoa(target)}
+		if verbose {
+			row = append(row, assignment, targetAssignment)
+		}
+		rows = append(rows, row)
+	}
+	return kafkaTable(out, columns, rows)
+}
+
+func kafkaConsumerAssignment(assignment kmsg.Assignment, verbose bool) (int, string) {
+	count := 0
+	var topics []string
+	for _, topic := range assignment.TopicPartitions {
+		count += len(topic.Partitions)
+		if verbose {
+			partitions := slices.Clone(topic.Partitions)
+			slices.Sort(partitions)
+			topics = append(topics, topic.Topic+"("+joinInts(partitions)+")")
+		}
+	}
+	slices.Sort(topics)
+	return count, kafkaOptional(strings.Join(topics, ", "))
 }
 
 func writeKafkaGroups(out io.Writer, groups []string, run func(string) error) (err error) {
@@ -316,11 +431,14 @@ func kafkaGroup(ctx context.Context, admin *kadm.Client, request *skilltool.Kafk
 			return g.Err
 		}
 		if request.Params["members"] == "true" {
+			if err := kafkaLine(out, "GROUP %s type=classic state=%s", group, g.State); err != nil {
+				return err
+			}
 			return writeKafkaMembers(out, group, g.Members, request.Params["verbose"] == "true")
 		}
 		coordinator := fmt.Sprintf("%s (%d)", kafkaAddress(g.Coordinator), g.Coordinator.NodeID)
-		return kafkaTable(out, []string{"GROUP", "COORDINATOR (ID)", "ASSIGNMENT-STRATEGY", "STATE", "#MEMBERS"},
-			[][]string{{group, coordinator, kafkaOptional(g.Protocol), g.State, strconv.Itoa(len(g.Members))}})
+		return kafkaTable(out, []string{"GROUP", "TYPE", "COORDINATOR (ID)", "ASSIGNMENT-STRATEGY", "STATE", "#MEMBERS"},
+			[][]string{{group, "classic", coordinator, kafkaOptional(g.Protocol), g.State, strconv.Itoa(len(g.Members))}})
 	}
 
 	groups, err := admin.Lag(ctx, group)
@@ -439,7 +557,7 @@ func kafkaTable(out io.Writer, cols []string, rows [][]string) error {
 	return nil
 }
 
-func kafkaTopics(ctx context.Context, admin *kadm.Client, request *skilltool.KafkaRequest, out io.Writer) error {
+func kafkaTopics(ctx context.Context, client *kgo.Client, admin *kadm.Client, request *skilltool.KafkaRequest, out io.Writer, limit int) error {
 	// The topic argument is an exact name, not a pattern. Do not request topic auto-creation.
 	var wanted []string
 	if topic := request.Params["topic"]; topic != "" {
@@ -481,6 +599,10 @@ func kafkaTopics(ctx context.Context, admin *kadm.Client, request *skilltool.Kaf
 		if err != nil {
 			return err
 		}
+	}
+	var elr map[kafkaTopicPartition]kmsg.DescribeTopicPartitionsResponseTopicPartition
+	if request.Type == "describe_topic" {
+		elr = kafkaELR(ctx, client, topics, limit)
 	}
 	brokers := metadata.Brokers.NodeIDs()
 	for _, topic := range topics {
@@ -527,12 +649,71 @@ func kafkaTopics(ctx context.Context, admin *kadm.Client, request *skilltool.Kaf
 				underMin && len(p.ISR) < minISR || atMin && len(p.ISR) == minISR) {
 				continue
 			}
-			if err := writeKafkaPartition(out, topic.Topic, p); err != nil {
+			if err := writeKafkaPartition(out, topic.Topic, p, elr[kafkaTopicPartition{topic.Topic, p.Partition}]); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+type kafkaTopicPartition struct {
+	topic     string
+	partition int32
+}
+
+// kafkaELR enriches only the partitions that can fit the bounded describe_topic output.
+// Older brokers and failures of this supplemental query leave the optional fields absent.
+func kafkaELR(ctx context.Context, client *kgo.Client, topics []kadm.TopicDetail, limit int) map[kafkaTopicPartition]kmsg.DescribeTopicPartitionsResponseTopicPartition {
+	request := kmsg.NewPtrDescribeTopicPartitionsRequest()
+	ids := make(map[string]kadm.TopicID)
+	remaining := limit
+	for _, topic := range topics {
+		if remaining <= 1 {
+			break
+		}
+		ids[topic.Topic] = topic.ID
+		request.Topics = append(request.Topics, kmsg.DescribeTopicPartitionsRequestTopic{Topic: topic.Topic})
+		remaining -= len(topic.Partitions) + 1
+	}
+	if len(request.Topics) == 0 {
+		return nil
+	}
+	result := make(map[kafkaTopicPartition]kmsg.DescribeTopicPartitionsResponseTopicPartition)
+	left := limit - 1
+	for left > 0 {
+		request.ResponsePartitionLimit = int32(left)
+		response, err := request.RequestWith(ctx, client)
+		if err != nil {
+			break
+		}
+		for _, topic := range response.Topics {
+			if topic.Topic == nil || topic.ErrorCode != 0 {
+				continue
+			}
+			if id, ok := ids[*topic.Topic]; !ok || id != topic.TopicID {
+				continue
+			}
+			for _, p := range topic.Partitions {
+				if p.ErrorCode == 0 {
+					result[kafkaTopicPartition{*topic.Topic, p.Partition}] = p
+				}
+			}
+		}
+		next := response.NextCursor
+		if next == nil || request.Cursor != nil && (next.Topic < request.Cursor.Topic ||
+			next.Topic == request.Cursor.Topic && next.Partition <= request.Cursor.Partition) {
+			break
+		}
+		// A response with no partitions still consumes one unit of the query budget.
+		count := 0
+		for _, topic := range response.Topics {
+			count += len(topic.Partitions)
+		}
+		left -= max(count, 1)
+		request.Cursor = &kmsg.DescribeTopicPartitionsRequestCursor{Topic: next.Topic, Partition: next.Partition}
+	}
+	return result
 }
 
 func joinInts(values []int32) string {
@@ -543,16 +724,22 @@ func joinInts(values []int32) string {
 	return strings.Join(parts, ",")
 }
 
-func writeKafkaPartition(out io.Writer, topic string, p kadm.PartitionDetail) error {
+func writeKafkaPartition(out io.Writer, topic string, p kadm.PartitionDetail, elr kmsg.DescribeTopicPartitionsResponseTopicPartition) error {
 	line := fmt.Sprintf("\tTopic: %s\tPartition: %d\tLeader: %d\tReplicas: %s\tIsr: %s",
 		topic, p.Partition, p.Leader, joinInts(p.Replicas), joinInts(p.ISR))
 	if len(p.OfflineReplicas) > 0 {
 		line += "\tOffline: " + joinInts(p.OfflineReplicas)
 	}
+	if elr.EligibleLeaderReplicas != nil {
+		line += "\tELR: [" + joinInts(elr.EligibleLeaderReplicas) + "]"
+	}
+	if elr.LastKnownELR != nil {
+		line += "\tLastKnownELR: [" + joinInts(elr.LastKnownELR) + "]"
+	}
 	return kafkaLine(out, "%s", line)
 }
 
-func kafkaLogDirs(ctx context.Context, admin *kadm.Client, brokers, names string, out io.Writer) error {
+func kafkaLogDirs(ctx context.Context, client *kgo.Client, admin *kadm.Client, brokers, names string, out io.Writer) error {
 	var filter kadm.TopicsSet
 	if names != "" {
 		topics := strings.Split(names, ",")
@@ -570,50 +757,105 @@ func kafkaLogDirs(ctx context.Context, admin *kadm.Client, brokers, names string
 			return nil
 		}
 	}
-	var dirs kadm.DescribedAllLogDirs
-	if brokers != "" {
-		dirs = make(kadm.DescribedAllLogDirs)
+	request := kmsg.NewPtrDescribeLogDirsRequest()
+	for topic, partitions := range filter {
+		request.Topics = append(request.Topics, kmsg.DescribeLogDirsRequestTopic{
+			Topic: topic, Partitions: slices.Sorted(maps.Keys(partitions)),
+		})
+	}
+	var shards []kgo.ResponseShard
+	if brokers == "" {
+		shards = client.RequestSharded(ctx, request)
+	} else {
 		for value := range strings.SplitSeq(brokers, ",") {
 			id, err := strconv.ParseInt(value, 10, 32)
 			if err != nil || id < 0 {
 				return Errorf(KindConfig, "Kafka log_dirs requires broker IDs")
 			}
-			list, err := admin.DescribeBrokerLogDirs(ctx, int32(id), filter)
+			raw, err := client.Broker(int(id)).RetriableRequest(ctx, request)
 			if err != nil {
 				return err
 			}
-			dirs[int32(id)] = list
+			shards = append(shards, kgo.ResponseShard{Meta: kgo.BrokerMetadata{NodeID: int32(id)}, Resp: raw})
 		}
-	} else {
-		var err error
-		dirs, err = admin.DescribeAllLogDirs(ctx, filter)
-		if err != nil {
+	}
+	dirs := make(kadm.DescribedAllLogDirs)
+	volumes := make(map[int32]map[string]kafkaVolume)
+	for _, shard := range shards {
+		if shard.Err != nil {
+			return shard.Err
+		}
+		response := shard.Resp.(*kmsg.DescribeLogDirsResponse)
+		if err := kerr.ErrorForCode(response.ErrorCode); err != nil {
 			return err
+		}
+		broker := shard.Meta.NodeID
+		dirs[broker] = make(kadm.DescribedLogDirs)
+		volumes[broker] = make(map[string]kafkaVolume)
+		for _, dir := range response.Dirs {
+			item := kadm.DescribedLogDir{Broker: broker, Dir: dir.Dir, Err: kerr.ErrorForCode(dir.ErrorCode),
+				Topics: make(kadm.DescribedLogDirTopics)}
+			for _, topic := range dir.Topics {
+				partitions := make(map[int32]kadm.DescribedLogDirPartition)
+				for _, partition := range topic.Partitions {
+					partitions[partition.Partition] = kadm.DescribedLogDirPartition{
+						Broker: broker, Dir: dir.Dir, Topic: topic.Topic, Partition: partition.Partition,
+						Size: partition.Size, OffsetLag: partition.OffsetLag, IsFuture: partition.IsFuture,
+					}
+				}
+				item.Topics[topic.Topic] = partitions
+			}
+			dirs[broker][dir.Dir] = item
+			if response.Version >= 4 && item.Err == nil {
+				volumes[broker][dir.Dir] = kafkaVolume{kafkaOffset(dir.TotalBytes), kafkaOffset(dir.UsableBytes)}
+			}
 		}
 	}
 	var rows [][]string
+	showVolume := false
 	for _, dir := range dirs.Sorted() {
+		volume, ok := volumes[dir.Broker][dir.Dir]
+		if !ok {
+			volume = kafkaVolume{"-", "-"}
+		}
 		if filter != nil {
 			if dir.Err != nil {
 				return dir.Err
 			}
 			for _, p := range dir.Topics.Sorted() {
 				rows = append(rows, []string{strconv.Itoa(int(p.Broker)), p.Dir, p.Topic, strconv.Itoa(int(p.Partition)),
-					strconv.FormatInt(p.Size, 10), kafkaOffset(p.OffsetLag), strconv.FormatBool(p.IsFuture)})
+					strconv.FormatInt(p.Size, 10), kafkaOffset(p.OffsetLag), strconv.FormatBool(p.IsFuture), volume.total, volume.usable})
 			}
+			showVolume = showVolume || volume.available()
 			continue
 		}
-		if err := writeKafkaLogDir(out, dir); err != nil {
+		if err := writeKafkaLogDir(out, dir, volume); err != nil {
 			return err
 		}
 	}
 	if len(rows) != 0 {
-		return kafkaTable(out, []string{"BROKER", "DIR", "TOPIC", "PARTITION", "SIZE", "OFFSET-LAG", "IS-FUTURE"}, rows)
+		columns := []string{"BROKER", "DIR", "TOPIC", "PARTITION", "SIZE", "OFFSET-LAG", "IS-FUTURE"}
+		if showVolume {
+			columns = append(columns, "TOTAL-BYTES", "USABLE-BYTES")
+		} else {
+			for i := range rows {
+				rows[i] = rows[i][:len(columns)]
+			}
+		}
+		return kafkaTable(out, columns, rows)
 	}
 	return nil
 }
 
-func writeKafkaLogDir(out io.Writer, dir kadm.DescribedLogDir) error {
+type kafkaVolume struct {
+	total, usable string
+}
+
+func (v kafkaVolume) available() bool {
+	return v.total != "-" || v.usable != "-"
+}
+
+func writeKafkaLogDir(out io.Writer, dir kadm.DescribedLogDir, volume kafkaVolume) error {
 	if dir.Err != nil {
 		return kafkaLine(out, "broker=%d dir=%s error=%s size=- partitions=-", dir.Broker, dir.Dir, oneLine(dir.Err.Error()))
 	}
@@ -625,8 +867,12 @@ func writeKafkaLogDir(out io.Writer, dir kadm.DescribedLogDir) error {
 			sizes[topic] += p.Size
 		}
 	}
-	if err := kafkaLine(out, "broker=%d dir=%s error=%s size=%s partitions=%d",
-		dir.Broker, dir.Dir, "-", humanBytes(dir.Size()), partitionCount); err != nil {
+	line := fmt.Sprintf("broker=%d dir=%s error=- size=%s partitions=%d",
+		dir.Broker, dir.Dir, humanBytes(dir.Size()), partitionCount)
+	if volume.available() {
+		line += " total_bytes=" + volume.total + " usable_bytes=" + volume.usable
+	}
+	if err := kafkaLine(out, "%s", line); err != nil {
 		return err
 	}
 	var topics []string
@@ -742,6 +988,7 @@ func kafkaQuorum(ctx context.Context, client *kgo.Client, metadata kadm.Metadata
 
 func writeKafkaQuorum(out io.Writer, cluster string, p kmsg.DescribeQuorumResponseTopicPartition, replication bool) error {
 	var voters, observers []int32
+	var directoryIDs, caughtUpTimestamps []string
 	var rows [][]string
 	var leaderEnd, leaderTime int64 = -1, -1
 	for _, voter := range p.CurrentVoters {
@@ -773,25 +1020,57 @@ func writeKafkaQuorum(out io.Writer, cluster string, p kmsg.DescribeQuorumRespon
 			if status == "Follower" && leaderTime >= 0 && replica.LastCaughtUpTimestamp >= 0 {
 				maxTime = max(maxTime, leaderTime-replica.LastCaughtUpTimestamp)
 			}
+			if !replication && replica.LastCaughtUpTimestamp >= 0 {
+				caughtUpTimestamps = append(caughtUpTimestamps, fmt.Sprintf("%d=%d", replica.ReplicaID, replica.LastCaughtUpTimestamp))
+			}
+			directoryID := "-"
+			if replica.ReplicaDirectoryID != ([16]byte{}) {
+				directoryID = base64.RawURLEncoding.EncodeToString(replica.ReplicaDirectoryID[:])
+				directoryIDs = append(directoryIDs, fmt.Sprintf("%d=%s", replica.ReplicaID, directoryID))
+			}
 			if replication {
 				rows = append(rows, []string{strconv.Itoa(int(replica.ReplicaID)), kafkaOffset(replica.LogEndOffset), kafkaOffset(lag),
-					kafkaOffset(replica.LastFetchTimestamp), kafkaOffset(replica.LastCaughtUpTimestamp), status})
+					kafkaOffset(replica.LastFetchTimestamp), kafkaOffset(replica.LastCaughtUpTimestamp), status, directoryID})
 			}
 		}
 	}
 	if replication {
-		return kafkaTable(out, []string{"NodeId", "LogEndOffset", "Lag", "LastFetchTimestamp", "LastCaughtUpTimestamp", "Status"}, rows)
+		columns := []string{"NodeId", "LogEndOffset", "Lag", "LastFetchTimestamp", "LastCaughtUpTimestamp", "Status"}
+		if len(directoryIDs) != 0 {
+			columns = append(columns, "DirectoryId")
+		} else {
+			for i := range rows {
+				rows[i] = rows[i][:len(columns)]
+			}
+		}
+		return kafkaTable(out, columns, rows)
 	}
 	slices.Sort(voters)
 	slices.Sort(observers)
-	return kafkaLine(out, "ClusterId: %s\nLeaderId: %d\nLeaderEpoch: %d\nHighWatermark: %d\nMaxFollowerLag: %d\nMaxFollowerLagTimeMs: %d\nCurrentVoters: [%s]\nCurrentObservers: [%s]",
+	line := fmt.Sprintf("ClusterId: %s\nLeaderId: %d\nLeaderEpoch: %d\nHighWatermark: %d\nMaxFollowerLag: %d\nMaxFollowerLagTimeMs: %d\nCurrentVoters: [%s]\nCurrentObservers: [%s]",
 		cluster, p.LeaderID, p.LeaderEpoch, p.HighWatermark, maxLag, maxTime, joinInts(voters), joinInts(observers))
+	if len(caughtUpTimestamps) != 0 {
+		line += "\nLastCaughtUpTimestamps: [" + strings.Join(caughtUpTimestamps, ", ") + "]"
+	}
+	if len(directoryIDs) != 0 {
+		line += "\nDirectoryIds: [" + strings.Join(directoryIDs, ", ") + "]"
+	}
+	return kafkaLine(out, "%s", line)
 }
 
 
-func writeKafkaBrokers(out io.Writer, metadata kadm.Metadata) error {
-	if err := kafkaLine(out, "Controller: %d", metadata.Controller); err != nil {
-		return err
+func writeKafkaBrokers(out io.Writer, metadata kadm.Metadata, mode string) error {
+	columns := []string{"BROKER", "ADDRESS", "RACK"}
+	switch mode {
+	case "kraft":
+		if err := kafkaLine(kafkaDecoration(out), "KRaft 模式下当前 controller 以 quorum_status 的 LeaderId 为准"); err != nil {
+			return err
+		}
+	case "zookeeper":
+		if err := kafkaLine(kafkaDecoration(out), "Controller: %d", metadata.Controller); err != nil {
+			return err
+		}
+		columns = append(columns, "CONTROLLER")
 	}
 	brokers := slices.Clone(metadata.Brokers)
 	slices.SortFunc(brokers, func(a, b kadm.BrokerDetail) int { return cmp.Compare(a.NodeID, b.NodeID) })
@@ -801,10 +1080,13 @@ func writeKafkaBrokers(out io.Writer, metadata kadm.Metadata) error {
 		if broker.Rack != nil {
 			rack = *broker.Rack
 		}
-		rows = append(rows, []string{strconv.Itoa(int(broker.NodeID)), kafkaAddress(broker), rack,
-			strconv.FormatBool(broker.NodeID == metadata.Controller)})
+		row := []string{strconv.Itoa(int(broker.NodeID)), kafkaAddress(broker), rack}
+		if mode == "zookeeper" {
+			row = append(row, strconv.FormatBool(broker.NodeID == metadata.Controller))
+		}
+		rows = append(rows, row)
 	}
-	return kafkaTable(out, []string{"BROKER", "ADDRESS", "RACK", "CONTROLLER"}, rows)
+	return kafkaTable(out, columns, rows)
 }
 
 func kafkaConfigValue(config kadm.Config) (string, bool) {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"picus/internal/edgeproto"
+	"picus/internal/skillclient"
 	"picus/internal/skilltool"
 )
 
@@ -21,14 +22,14 @@ func newSkillVersionKey(component, connection, address string) skillVersionKey {
 }
 
 type skillVersion struct {
-	raw   string
+	skillclient.Detected
 	at    time.Time
 	ready chan struct{} // non-nil while the first caller is querying the component
 }
 
 func (v skillVersion) fresh(now time.Time) bool {
 	ttl := 10 * time.Minute
-	if v.raw == "" {
+	if v.Raw == "" {
 		ttl = time.Minute
 	}
 	return v.ready == nil && now.Before(v.at.Add(ttl))
@@ -58,7 +59,7 @@ func (c *skillVersionCache) put(key skillVersionKey, value skillVersion) {
 	c.entries[key] = value
 }
 
-func (c *skillVersionCache) version(ctx context.Context, key skillVersionKey, query func(context.Context) (string, error)) string {
+func (c *skillVersionCache) version(ctx context.Context, key skillVersionKey, query func(context.Context) (skillclient.Detected, error)) skillclient.Detected {
 	timeout := 5 * time.Second
 	if deadline, ok := ctx.Deadline(); ok {
 		timeout = min(timeout, time.Until(deadline)/2)
@@ -70,21 +71,21 @@ func (c *skillVersionCache) version(ctx context.Context, key skillVersionKey, qu
 	v := c.entries[key]
 	if v.fresh(time.Now()) {
 		c.mu.Unlock()
-		return v.raw
+		return v.Detected
 	}
 	if v.ready != nil {
 		c.mu.Unlock()
 		select {
 		case <-v.ready:
 			value, _ := c.get(key, time.Now())
-			return value.raw
+			return value.Detected
 		case <-ctx.Done():
-			return ""
+			return skillclient.Detected{}
 		}
 	}
 	if ctx.Err() != nil {
 		c.mu.Unlock()
-		return ""
+		return skillclient.Detected{}
 	}
 
 	ready := make(chan struct{})
@@ -94,17 +95,17 @@ func (c *skillVersionCache) version(ctx context.Context, key skillVersionKey, qu
 	c.entries[key] = skillVersion{ready: ready}
 	c.mu.Unlock()
 
-	raw, err := query(ctx)
-	if err != nil || ctx.Err() != nil {
-		raw = ""
+	detected, err := query(ctx)
+	if err != nil {
+		detected = skillclient.Detected{}
 	}
 	c.mu.Lock()
 	if c.entries[key].ready == ready {
-		c.entries[key] = skillVersion{raw: raw, at: time.Now()}
+		c.entries[key] = skillVersion{Detected: detected, at: time.Now()}
 	}
 	close(ready)
 	c.mu.Unlock()
-	return raw
+	return detected
 }
 
 func (a *Agent) skillToolScope() *edgeproto.SkillToolScope {

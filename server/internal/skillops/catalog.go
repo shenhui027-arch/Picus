@@ -27,6 +27,7 @@ type Op struct {
 	TimeoutSeconds, MaxOutputKB, MaxRows int
 	NormalPattern string
 	Params []skilltool.Param
+	Requires []skilltool.Precheck
 	Variants []skilltool.Variant
 }
 
@@ -35,29 +36,31 @@ func (o Op) Tool() skilltool.Tool {
 	return skilltool.Tool{
 		Name: o.Name, Component: o.Component, Title: o.Title, TitleZhTW: o.TitleZhTW, TitleEn: o.TitleEn,
 		Description: o.Intent, Params: o.Params, TimeoutSeconds: o.TimeoutSeconds, MaxOutputKB: o.MaxOutputKB, MaxRows: o.MaxRows,
-		NormalPattern: o.NormalPattern, Op: &skilltool.Operation{Name: o.Name, Variants: o.Variants},
+		NormalPattern: o.NormalPattern, Op: &skilltool.Operation{Name: o.Name, Requires: o.Requires, Variants: o.Variants},
 	}
 }
 
 type entry struct {
-	ID             string             `yaml:"id"`
-	Component      *string            `yaml:"component,omitempty"`
-	Title          *string            `yaml:"title,omitempty"`
-	TitleZhTW      *string            `yaml:"title.zh-TW,omitempty"`
-	TitleEn        *string            `yaml:"title.en,omitempty"`
-	Intent         *string            `yaml:"intent,omitempty"`
-	TimeoutSeconds *int               `yaml:"timeout_seconds,omitempty"`
-	MaxOutputKB    *int               `yaml:"max_output_kb,omitempty"`
-	MaxRows        *int               `yaml:"max_rows,omitempty"`
-	NormalPattern  *string            `yaml:"normal_pattern,omitempty"`
-	Params         *[]skilltool.Param `yaml:"params,omitempty"`
-	Variants       []variantEntry     `yaml:"variants,omitempty"`
-	Disable        *bool              `yaml:"disable,omitempty"`
+	ID             string                 `yaml:"id"`
+	Component      *string                `yaml:"component,omitempty"`
+	Title          *string                `yaml:"title,omitempty"`
+	TitleZhTW      *string                `yaml:"title.zh-TW,omitempty"`
+	TitleEn        *string                `yaml:"title.en,omitempty"`
+	Intent         *string                `yaml:"intent,omitempty"`
+	TimeoutSeconds *int                   `yaml:"timeout_seconds,omitempty"`
+	MaxOutputKB    *int                   `yaml:"max_output_kb,omitempty"`
+	MaxRows        *int                   `yaml:"max_rows,omitempty"`
+	NormalPattern  *string                `yaml:"normal_pattern,omitempty"`
+	Params         *[]skilltool.Param     `yaml:"params,omitempty"`
+	Requires       *[]skilltool.Precheck  `yaml:"requires,omitempty"`
+	Variants       []variantEntry         `yaml:"variants,omitempty"`
+	Disable        *bool                  `yaml:"disable,omitempty"`
 }
 
 type variantEntry struct {
-	Versions string `yaml:"versions,omitempty"`
-	Flavor   string `yaml:"flavor,omitempty"`
+	Versions       string                 `yaml:"versions,omitempty"`
+	When           map[string]string      `yaml:"when,omitempty"`
+	Requires       []skilltool.Precheck   `yaml:"requires,omitempty"`
 	skilltool.Request `yaml:",inline"`
 }
 
@@ -73,9 +76,9 @@ func (e entry) op() Op {
 	_, name, _ := strings.Cut(e.ID, ".")
 	o := Op{ID: e.ID, Name: name, Component: value(e.Component), Title: value(e.Title), TitleZhTW: value(e.TitleZhTW),
 		TitleEn: value(e.TitleEn), Intent: value(e.Intent), TimeoutSeconds: value(e.TimeoutSeconds),
-		MaxOutputKB: value(e.MaxOutputKB), MaxRows: value(e.MaxRows), NormalPattern: value(e.NormalPattern), Params: value(e.Params)}
+		MaxOutputKB: value(e.MaxOutputKB), MaxRows: value(e.MaxRows), NormalPattern: value(e.NormalPattern), Params: value(e.Params), Requires: value(e.Requires)}
 	for _, v := range e.Variants {
-		o.Variants = append(o.Variants, skilltool.Variant{Versions: v.Versions, Flavor: v.Flavor, Request: v.Request})
+		o.Variants = append(o.Variants, skilltool.Variant{Versions: v.Versions, When: v.When, Requires: v.Requires, Request: v.Request})
 	}
 	return o
 }
@@ -97,6 +100,7 @@ func init() {
 		Fields: []catalog.FieldRule{
 			{Path: "component", Merge: "fixed", Note: "组件与操作 ID 的前缀一致。"},
 			{Path: "params", Merge: "replace", Note: "提供参数列表时整体替换。"},
+			{Path: "requires", Merge: "replace", Note: "提供操作级前置检查时整体替换。"},
 			{Path: "variants", Merge: "append", Note: "现场变体放在内置变体前，按列表顺序选择。"},
 		},
 	})
@@ -118,27 +122,43 @@ func Ops(component string) []Op {
 		for j := range out[i].Params {
 			out[i].Params[j].Values = slices.Clone(out[i].Params[j].Values)
 		}
+		out[i].Requires = clonePrechecks(out[i].Requires)
 		out[i].Variants = slices.Clone(out[i].Variants)
 		for j := range out[i].Variants {
-			r := &out[i].Variants[j].Request
-			if r.SQL != nil {
-				sql := *r.SQL
-				r.SQL = &sql
-			}
-			r.Redis = slices.Clone(r.Redis)
-			if r.Kafka != nil {
-				kafka := *r.Kafka
-				kafka.Params = maps.Clone(kafka.Params)
-				r.Kafka = &kafka
-			}
-			if r.HTTP != nil {
-				http := *r.HTTP
-				http.Query = maps.Clone(http.Query)
-				r.HTTP = &http
-			}
+			v := &out[i].Variants[j]
+			v.When = maps.Clone(v.When)
+			v.Requires = clonePrechecks(v.Requires)
+			v.Request = cloneRequest(v.Request)
 		}
 	}
 	return out
+}
+
+func clonePrechecks(checks []skilltool.Precheck) []skilltool.Precheck {
+	out := slices.Clone(checks)
+	for i := range out {
+		out[i].Request = cloneRequest(out[i].Request)
+	}
+	return out
+}
+
+func cloneRequest(r skilltool.Request) skilltool.Request {
+	if r.SQL != nil {
+		sql := *r.SQL
+		r.SQL = &sql
+	}
+	r.Redis = slices.Clone(r.Redis)
+	if r.Kafka != nil {
+		kafka := *r.Kafka
+		kafka.Params = maps.Clone(kafka.Params)
+		r.Kafka = &kafka
+	}
+	if r.HTTP != nil {
+		http := *r.HTTP
+		http.Query = maps.Clone(http.Query)
+		r.HTTP = &http
+	}
+	return r
 }
 
 func index(entries []entry) *directory {
@@ -249,6 +269,7 @@ func merge(e, add entry) entry {
 	replace(&e.MaxRows, add.MaxRows)
 	replace(&e.NormalPattern, add.NormalPattern)
 	replace(&e.Params, add.Params)
+	replace(&e.Requires, add.Requires)
 	replace(&e.Disable, add.Disable)
 	e.Variants = append(slices.Clone(add.Variants), e.Variants...)
 	return e

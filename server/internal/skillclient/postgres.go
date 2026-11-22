@@ -115,16 +115,30 @@ func (postgresDriver) Probe(ctx context.Context, t *Target) (string, error) {
 	if !ok {
 		return "", Errorf(KindProtocol, "unexpected SELECT 1 response")
 	}
-	return probeSummary(t, "SELECT 1 返回 1", "PostgreSQL", conn.PgConn().ParameterStatus("server_version")), nil
+	return probeSummary(t, "SELECT 1 返回 1", "PostgreSQL", postgresVersion(ctx, conn)), nil
 }
 
-func (postgresDriver) Version(ctx context.Context, t *Target) (string, error) {
+func (postgresDriver) Version(ctx context.Context, t *Target) (Detected, error) {
 	conn, err := connectPostgres(ctx, t, "")
 	if err != nil {
-		return "", err
+		return Detected{}, err
 	}
 	defer conn.Close(ctx)
-	return conn.PgConn().ParameterStatus("server_version"), nil
+	return postgresVersion(ctx, conn), nil
+}
+
+func postgresVersion(ctx context.Context, conn *pgx.Conn) Detected {
+	version := Detected{Raw: conn.PgConn().ParameterStatus("server_version")}
+	// Fixed pg_catalog function, read-only and limited by the connection's context and statement timeout.
+	var recovery bool
+	if err := conn.QueryRow(ctx, "SELECT pg_catalog.pg_is_in_recovery()").Scan(&recovery); err == nil {
+		role := "primary"
+		if recovery {
+			role = "standby"
+		}
+		version.Traits = map[string]string{"role": role}
+	}
+	return version
 }
 
 func postgresQuery(ctx context.Context, conn *pgx.Conn, statement string) (pgx.Rows, error) {

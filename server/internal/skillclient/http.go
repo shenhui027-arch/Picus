@@ -133,29 +133,29 @@ func (driver httpDriver) Probe(ctx context.Context, t *Target) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var version string
+	var version Detected
 	if path == spec.VersionPath {
-		version = httpVersionField(body, spec.VersionField)
+		version.Raw = httpVersionField(body, spec.VersionField)
 	} else {
 		version, _ = driver.Version(ctx, t)
 	}
 	return probeSummary(t, fmt.Sprintf("GET %s 返回 %d", path, status), "版本", version), nil
 }
 
-func (httpDriver) Version(ctx context.Context, t *Target) (string, error) {
+func (httpDriver) Version(ctx context.Context, t *Target) (Detected, error) {
 	spec := t.Info.HTTP
 	if spec.VersionPath == "" || spec.VersionField == "" {
-		return "", nil
+		return Detected{}, nil
 	}
 	body, _, _, err := getHTTP(ctx, t, &skilltool.HTTPRequest{Path: spec.VersionPath}, skilltool.DefaultOutputKB<<10)
 	if err != nil {
-		return "", err
+		return Detected{}, err
 	}
 	version := httpVersionField(body, spec.VersionField)
 	if version == "" {
-		return "", Errorf(KindProtocol, "HTTP version response has no %s field", spec.VersionField)
+		return Detected{}, Errorf(KindProtocol, "HTTP version response has no %s field", spec.VersionField)
 	}
-	return version, nil
+	return Detected{Raw: version}, nil
 }
 
 func httpVersionField(body []byte, field string) string {
@@ -168,6 +168,9 @@ func httpVersionField(body []byte, field string) string {
 }
 
 func getHTTP(ctx context.Context, t *Target, request *skilltool.HTTPRequest, limit int) ([]byte, int, bool, error) {
+	if v := skilltool.CheckRequest(t.Component, skilltool.Request{HTTP: request}); v != nil {
+		return nil, 0, false, v
+	}
 	address := t.Endpoints[0]
 	host, _, _ := net.SplitHostPort(address)
 	cfg, secure, err := TLSConfig(t, host, "disable")

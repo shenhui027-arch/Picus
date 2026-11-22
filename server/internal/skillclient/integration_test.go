@@ -24,8 +24,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -76,25 +78,25 @@ func itProbe(t *testing.T, target *Target, want Kind) {
 		return
 	}
 	raw := target.ProbedVersion()
-	if _, ok := skilltool.ParseVersion(target.Component, raw); err != nil || label == "" || !ok {
-		t.Fatalf("%s probe: label=%q, version=%q, error=%v", target.Component, label, raw, err)
+	if _, ok := skilltool.DetectedVersion(target.Component, raw.Raw, raw.Traits); err != nil || label == "" || !ok {
+		t.Fatalf("%s probe: label=%q, version=%q, error=%v", target.Component, label, raw.Raw, err)
 	}
 }
 
-func itVersion(t *testing.T, target *Target, series, flavor string) string {
+func itVersion(t *testing.T, target *Target, series, flavor string) Detected {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), target.Timeout)
 	defer cancel()
 	raw, err := itDriver(t, target.Component).Version(ctx, target)
-	version, ok := skilltool.ParseVersion(target.Component, raw)
-	if err != nil || raw == "" || !ok || version.Flavor != flavor {
-		t.Fatalf("%s version=%q (want series %q, flavor %q), error=%v", target.Component, raw, series, flavor, err)
+	version, ok := skilltool.DetectedVersion(target.Component, raw.Raw, raw.Traits)
+	if err != nil || raw.Raw == "" || !ok || (flavor != "" && !slices.Contains(slices.Collect(maps.Values(version.Traits)), flavor)) {
+		t.Fatalf("%s version=%q (want series %q, flavor %q), error=%v", target.Component, raw.Raw, series, flavor, err)
 	}
 	if series != "" && !version.Matches(">="+series) {
-		t.Fatalf("%s version=%q, expected at least %s", target.Component, raw, series)
+		t.Fatalf("%s version=%q, expected at least %s", target.Component, raw.Raw, series)
 	}
 	if series != "" && target.Component != "kafka" && !version.Matches("<"+seriesCeiling(series)) {
-		t.Fatalf("%s version=%q, expected series %s", target.Component, raw, series)
+		t.Fatalf("%s version=%q, expected series %s", target.Component, raw.Raw, series)
 	}
 	return raw
 }
@@ -241,7 +243,7 @@ var itAllowsEmpty = map[string]bool{
 	"doris.processlist":                 true,
 }
 
-func runITOperations(t *testing.T, target func() *Target, raw string, overrides map[string]string) {
+func runITOperations(t *testing.T, target func() *Target, raw Detected, overrides map[string]string) {
 	t.Helper()
 	component := target().Component
 	ops := skillops.Ops(component)
@@ -284,7 +286,7 @@ func runITOperations(t *testing.T, target func() *Target, raw string, overrides 
 	}
 }
 
-func runITOperation(t *testing.T, target func() *Target, raw, want string, op skillops.Op, input map[string]any, arg string) {
+func runITOperation(t *testing.T, target func() *Target, raw Detected, want string, op skillops.Op, input map[string]any, arg string) {
 	t.Helper()
 	if want == "no_variant" {
 		_, selected, attempts, err := itOperation(t, target(), op, raw, input)
@@ -295,9 +297,9 @@ func runITOperation(t *testing.T, target func() *Target, raw, want string, op sk
 		return
 	}
 	if op.ID == "redis.cluster_health" || op.ID == "redis.cluster_nodes" {
-		version, ok := skilltool.ParseVersion(op.Component, raw)
+		version, ok := skilltool.DetectedVersion(op.Component, raw.Raw, raw.Traits)
 		if !ok || len(version.Parts) == 0 {
-			t.Fatalf("unrecognized Redis version %q", raw)
+			t.Fatalf("unrecognized Redis version %q", raw.Raw)
 		}
 		addr := itEnv(t, fmt.Sprintf("PICUS_IT_REDIS%d_CLUSTER_ADDR", version.Parts[0]))
 		password := target().Password
@@ -315,11 +317,14 @@ func runITOperation(t *testing.T, target func() *Target, raw, want string, op sk
 	if override, ok := itArgumentFields[op.ID+"/"+arg]; ok {
 		fields = override
 	}
-	if op.ID == "mysql.replica_status" && want == "any" {
+	if op.ID == "mysql.replica_status" && strings.HasPrefix(want, "<") {
 		fields = []string{"Slave_IO_Running", "Slave_SQL_Running", "Last_IO_Errno"}
 	}
 	if op.ID == "redis.settings" {
 		fields = []string{arg}
+	}
+	if op.ID == "kafka.broker_list" && raw.Traits["mode"] == "kraft" {
+		fields = []string{"BROKER", "ADDRESS", "RACK", "LeaderId"}
 	}
 	failure := "故障夹具未就绪，见对应测试输出"
 	reproduced := false
@@ -339,7 +344,7 @@ func runITOperation(t *testing.T, target func() *Target, raw, want string, op sk
 		if arg != "" {
 			variant += " (" + arg + ")"
 		}
-		itRecord(t, op.Component, raw, op.ID, variant, result, mark)
+		itRecord(t, op.Component, raw.Raw, op.ID, variant, result, mark)
 	}()
 	check := prepareITOperation(t, target, op, raw, arg)
 	var out string
@@ -388,7 +393,7 @@ func runITOperation(t *testing.T, target func() *Target, raw, want string, op sk
 	}
 }
 
-func itOperation(t *testing.T, target *Target, op skillops.Op, raw string, input map[string]any) (string, string, int, error) {
+func itOperation(t *testing.T, target *Target, op skillops.Op, raw Detected, input map[string]any) (string, string, int, error) {
 	t.Helper()
 	tool := op.Tool()
 	values, err := skilltool.CheckArgs(tool, input)
@@ -399,11 +404,18 @@ func itOperation(t *testing.T, target *Target, op skillops.Op, raw string, input
 	ctx, cancel := context.WithTimeout(context.Background(), target.Timeout)
 	defer cancel()
 	var out strings.Builder
-	variant, attempts, err := RunOperation(op.Component, raw, tool.Op, values, func(call Call) error {
+	variant, attempts, unavailable, err := RunOperation(op.Component, raw, tool.Op, values, func(call Call) error {
 		call.MaxRows = tool.MaxRows
 		out.Reset()
 		return itDriver(t, op.Component).Run(ctx, target, call, &out)
+	}, func(call Call) (string, error) {
+		var checked strings.Builder
+		err := itDriver(t, op.Component).Run(ctx, target, call, &checked)
+		return checked.String(), err
 	})
+	if unavailable != "" {
+		return "unavailable: " + unavailable, variant, attempts, err
+	}
 	return out.String(), variant, attempts, err
 }
 
@@ -503,8 +515,8 @@ func TestITRedis(t *testing.T) {
 
 func TestITMySQL(t *testing.T) {
 	for _, tc := range []struct{ version, env, replica, lockWaits string }{
-		{"5.7", "PICUS_IT_MYSQL57_ADDR", "any", ">=5.7 <8.0"},
-		{"8.4", "PICUS_IT_MYSQL_ADDR", ">=8.0.22 <10", ">=8.0.1 <10"},
+		{"5.7", "PICUS_IT_MYSQL57_ADDR", "<8.0.22 flavor=mysql", ">=5.7 <8.0 flavor=mysql"},
+		{"8.4", "PICUS_IT_MYSQL_ADDR", ">=8.0.22 flavor=mysql", ">=8.0.1 flavor=mysql"},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			address := itEnv(t, tc.env)
@@ -520,13 +532,13 @@ func TestITMySQL(t *testing.T) {
 				return conn
 			}
 			raw := itVersion(t, target(), tc.version, "")
-			tablespacesVariant := ">=8.0 <10"
+			tablespacesVariant := ">=8.0 flavor=mysql"
 			if tc.version == "5.7" {
-				tablespacesVariant = ">=5.7 <8.0"
+				tablespacesVariant = ">=5.7 <8.0 flavor=mysql"
 			}
 			runITOperations(t, target, raw, map[string]string{
-				"replica_status": tc.replica, "lock_waits": tc.lockWaits, "settings": ">=5.7 <10",
-				"global_status": ">=5.7 <10", "buffer_pool": ">=5.7 <10",
+				"replica_status": tc.replica, "lock_waits": tc.lockWaits, "settings": ">=5.7 flavor=mysql",
+				"global_status": ">=5.7 flavor=mysql", "buffer_pool": ">=5.7 flavor=mysql",
 				"tablespace_summary": tablespacesVariant, "mariadb_tablespaces": "no_variant",
 			})
 			setting := "transaction_read_only"
@@ -540,16 +552,16 @@ func TestITMySQL(t *testing.T) {
 			_, err = itDiagnostic(t, target(), map[string]any{"statement": "SHOW SLAVE STATUS"})
 			if tc.version == "5.7" {
 				if err != nil {
-					t.Fatalf("MySQL %s SHOW SLAVE STATUS: %v", raw, err)
+					t.Fatalf("MySQL %s SHOW SLAVE STATUS: %v", raw.Raw, err)
 				}
 				return
 			}
 			requireKind(t, err, KindServer)
 			if !strings.Contains(err.Error(), "1064") {
-				t.Fatalf("MySQL %s: missing original syntax error: %v", raw, err)
+				t.Fatalf("MySQL %s: missing original syntax error: %v", raw.Raw, err)
 			}
 			if _, err := itDiagnostic(t, target(), map[string]any{"statement": "SHOW REPLICA STATUS"}); err != nil {
-				t.Fatalf("MySQL %s SHOW REPLICA STATUS: %v", raw, err)
+				t.Fatalf("MySQL %s SHOW REPLICA STATUS: %v", raw.Raw, err)
 			}
 			for _, tc := range []struct {
 				name, mode string
@@ -643,7 +655,7 @@ func TestITKafka(t *testing.T) {
 			}
 			seedKafka(t, target())
 			raw := itVersion(t, target(), tc.version, tc.flavor)
-			want := ">=3.0 <5 kraft"
+			want := ">=3.0 <5 mode=kraft"
 			if tc.flavor == "zookeeper" {
 				want = "no_variant"
 			}

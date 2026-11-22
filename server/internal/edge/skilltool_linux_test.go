@@ -11,12 +11,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"picus/internal/edgeproto"
+	"picus/internal/skillclient"
 	"picus/internal/skilltool"
 )
 
@@ -174,7 +176,7 @@ func TestSkillConnections(t *testing.T) {
 	r := skillRunner(SkillToolConfig{Enabled: true, Scripts: true, ConnectionsFile: file})
 
 	if scope := r.scope(); scope.ConnectionsError != "" || len(scope.Connections) != 1 ||
-		scope.Connections[0] != (edgeproto.SkillConnection{Name: "cache", Component: "redis", Address: "127.0.0.1:6379"}) {
+		!reflect.DeepEqual(scope.Connections[0], edgeproto.SkillConnection{Name: "cache", Component: "redis", Address: "127.0.0.1:6379"}) {
 		t.Fatalf("facts: %+v", scope)
 	}
 
@@ -299,7 +301,7 @@ func TestSkillToolProtocolRefusals(t *testing.T) {
 			Request: skilltool.Request{SQL: &skilltool.SQLRequest{Statement: "SELECT * FROM mysql.user"}},
 		}}}}
 	key := newSkillVersionKey("mysql", "", "127.0.0.1:3306")
-	r.versions.put(key, skillVersion{raw: "8.4.3", at: time.Now()})
+	r.versions.put(key, skillVersion{Detected: skillclient.Detected{Raw: "8.4.3"}, at: time.Now()})
 	for _, tc := range []struct {
 		tool skilltool.Tool
 		args map[string]any
@@ -358,7 +360,7 @@ func TestITMySQLDiagnosticEdge(t *testing.T) {
 	} {
 		result, err := runSkill(t, r, edgeproto.SkillToolRunParams{Tool: tool, Connection: tc.connection,
 			Args: map[string]any{"statement": tc.statement}})
-		version, ok := skilltool.ParseVersion(result.Component, result.Version)
+		version, ok := skilltool.DetectedVersion(result.Component, result.Version, result.Traits)
 		if err != nil || !ok || !version.Matches(tc.versions) || result.ExitCode != tc.exit {
 			t.Fatalf("%s %s: %+v, %v", tc.connection, tc.statement, result, err)
 		}

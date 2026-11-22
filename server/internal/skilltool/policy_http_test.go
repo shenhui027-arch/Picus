@@ -68,3 +68,35 @@ func TestHTTPTemplatePolicyAndRendering(t *testing.T) {
 		t.Error("allowed a whole path placeholder")
 	}
 }
+
+func TestHTTPRequiresAnExplicitReadOnlyRoute(t *testing.T) {
+	spec := &HTTPSpec{Routes: []HTTPRoute{{
+		Path: "/api/instance/{host}/{port}",
+		Segments: map[string]string{"host": "^[a-z0-9.-]+$", "port": "^[0-9]{1,5}$"},
+	}}}
+	if v := checkHTTPRequest(spec, &HTTPRequest{Path: "/api/instance/db-1/3306"}); v != nil {
+		t.Fatal(v)
+	}
+	for _, path := range []string{"/api/relocate/db-1/3306", "/api/recover/db-1/3306", "/api/discover/db-1/3306",
+		"/api/force-master-failover/db-1", "/api/instance/db-1/Linux", "/api/health"} {
+		if v := checkHTTPRequest(spec, &HTTPRequest{Path: path}); v == nil || v.Rule != "http.path" {
+			t.Errorf("%s: %v", path, v)
+		}
+		for _, component := range Components {
+			info, _ := LookupComponent(component)
+			if info.HTTP != nil && CheckRequest(component, Request{HTTP: &HTTPRequest{Path: path}}) == nil {
+				t.Errorf("%s allowed %s", component, path)
+			}
+		}
+	}
+}
+
+func TestZooKeeperAdminRoutes(t *testing.T) {
+	for _, name := range []string{"monitor", "mntr", "srvr", "stat", "ruok", "connections", "watch_summary",
+		"is_read_only", "configuration", "leader", "voting_view"} {
+		assertRequestRule(t, "zookeeper-admin", Request{HTTP: &HTTPRequest{Path: "/commands/" + name}}, "")
+	}
+	for _, name := range []string{"snapshot", "dump", "watches", "watches_by_path", "srst", "crst", "stat_reset", "connection_stat_reset"} {
+		assertRequestRule(t, "zookeeper-admin", Request{HTTP: &HTTPRequest{Path: "/commands/" + name}}, "http.path")
+	}
+}

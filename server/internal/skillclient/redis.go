@@ -112,30 +112,64 @@ func (redisDriver) Probe(ctx context.Context, t *Target) (string, error) {
 	if pong != "PONG" {
 		return "", Errorf(KindProtocol, "unexpected PING response")
 	}
-	version, _ := redisVersion(ctx, t, client)
+	version := redisVersion(ctx, client)
 	return probeSummary(t, "PING 返回 PONG", "Redis", version), nil
 }
 
-func (redisDriver) Version(ctx context.Context, t *Target) (string, error) {
+func (redisDriver) Version(ctx context.Context, t *Target) (Detected, error) {
 	client, err := newRedis(ctx, t, Call{})
 	if err != nil {
-		return "", err
+		return Detected{}, err
 	}
 	defer client.Close()
-	return redisVersion(ctx, t, client)
+	return redisVersion(ctx, client), nil
 }
 
-func redisVersion(ctx context.Context, t *Target, client *redis.Client) (string, error) {
-	info, err := client.Info(ctx, "server").Result()
-	if err != nil {
-		return "", redisFailure(ctx, t, err)
-	}
-	for line := range strings.SplitSeq(info, "\n") {
-		if version, ok := strings.CutPrefix(line, "redis_version:"); ok {
-			return strings.TrimSpace(version), nil
+func redisVersion(ctx context.Context, client *redis.Client) Detected {
+	conn := client.Conn()
+	defer conn.Close()
+	// These INFO sections are fixed read-only requests on the same Redis connection.
+	info := func(section string) map[string]string {
+		if skilltool.CheckRequest(skilltool.ComponentRedis, skilltool.Request{Redis: []string{"INFO", section}}) != nil {
+			return nil
 		}
+		text, err := conn.Info(ctx, section).Result()
+		if err != nil {
+			return nil
+		}
+		fields := make(map[string]string)
+		for line := range strings.SplitSeq(text, "\n") {
+			key, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+			if ok {
+				fields[key] = strings.TrimSpace(value)
+			}
+		}
+		return fields
 	}
-	return "", Errorf(KindProtocol, "INFO server response has no redis_version")
+	return redisInfoVersion(info("server"), info("replication"), info("cluster"))
+}
+
+func redisInfoVersion(server, replication, cluster map[string]string) Detected {
+	version := Detected{Traits: make(map[string]string)}
+	switch {
+	case strings.EqualFold(server["server_name"], "valkey"), server["valkey_version"] != "":
+		version.Raw, version.Traits["flavor"] = server["valkey_version"], "valkey"
+	case server["redis_version"] != "":
+		version.Raw, version.Traits["flavor"] = server["redis_version"], "redis"
+	}
+	switch replication["role"] {
+	case "primary", "master":
+		version.Traits["role"] = "master"
+	case "slave", "replica":
+		version.Traits["role"] = "replica"
+	}
+	switch cluster["cluster_enabled"] {
+	case "0":
+		version.Traits["mode"] = "standalone"
+	case "1":
+		version.Traits["mode"] = "cluster"
+	}
+	return version
 }
 
 func redactRedisConfig(rows []any) {

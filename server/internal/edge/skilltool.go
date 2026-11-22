@@ -237,7 +237,7 @@ func (r *skillToolRunner) scope() *edgeproto.SkillToolScope {
 		key := newSkillVersionKey(conn.Component, conn.Name, conn.Address)
 		cached, _ := r.versions.get(key, time.Now())
 		scope.Connections = append(scope.Connections, edgeproto.SkillConnection{
-			Name: conn.Name, Component: conn.Component, Address: conn.Address, Version: cached.raw,
+			Name: conn.Name, Component: conn.Component, Address: conn.Address, Version: cached.Raw, Traits: cached.Traits,
 		})
 	}
 	return scope
@@ -495,8 +495,8 @@ func (r *skillToolRunner) runNative(ctx context.Context, tool skilltool.Tool, va
 	}
 	result.Component = tool.Component
 	key := newSkillVersionKey(tool.Component, result.Connection, result.Address)
-	result.Version = r.versions.version(ctx, key, func(ctx context.Context) (string, error) {
-		var version string
+	detected := r.versions.version(ctx, key, func(ctx context.Context) (skillclient.Detected, error) {
+		var version skillclient.Detected
 		err := r.callNative(target, func() error {
 			// redis-cli --tls supplies the default TLS mode even when the connection omits it.
 			probeTarget := target
@@ -509,8 +509,10 @@ func (r *skillToolRunner) runNative(ctx context.Context, tool skilltool.Tool, va
 			version, err = driver.Version(ctx, probeTarget)
 			return err
 		})
-		return target.Sanitize(version), err
+		version.Raw = target.Sanitize(version.Raw)
+		return version, err
 	})
+	result.Version, result.Traits = detected.Raw, detected.Traits
 
 	run := func(call skillclient.Call) error {
 		attempt := &cappedBuffer{limit: out.limit}
@@ -528,8 +530,24 @@ func (r *skillToolRunner) runNative(ctx context.Context, tool skilltool.Tool, va
 	}
 	var runErr error
 	if tool.Op != nil {
-		result.Variant, result.Attempts, runErr = skillclient.RunOperation(tool.Component, result.Version, tool.Op, values, run)
+		probe := func(call skillclient.Call) (string, error) {
+			check := &cappedBuffer{limit: out.limit}
+			err := r.callNative(target, func() error {
+				return driver.Run(ctx, target, call, nativeSkillOutput{check})
+			})
+			if err == nil && check.truncated {
+				err = skillclient.Errorf(skillclient.KindProtocol, "precheck output was truncated")
+			}
+			return string(check.buf), err
+		}
+		result.Variant, result.Attempts, result.Unavailable, runErr = skillclient.RunOperation(tool.Component, detected, tool.Op, values, run, probe)
+		if result.Unavailable != "" {
+			result.Unavailable = target.Sanitize(result.Unavailable)
+			out.buf, out.truncated = nil, false
+			_, _ = io.WriteString(out, "unavailable: "+result.Unavailable)
+		}
 	} else {
+		call.Traits = detected.Traits
 		runErr = run(call)
 	}
 	var refusal *skilltool.Violation
@@ -538,6 +556,7 @@ func (r *skillToolRunner) runNative(ctx context.Context, tool skilltool.Tool, va
 	}
 	if ctx.Err() != nil {
 		result.ExitCode, result.TimedOut = -1, errors.Is(ctx.Err(), context.DeadlineExceeded)
+		result.Unavailable = ""
 		out.buf, out.truncated = nil, false
 		runErr = skillclient.Errorf(skillclient.KindTimeout, "%s", ctx.Err())
 	}

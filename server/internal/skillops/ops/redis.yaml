@@ -22,14 +22,14 @@
   title.en: "Slow log"
   intent: "返回最近的慢命令名、客户端、时间和耗时微秒。用来核对服务端执行时间和同类慢命令。"
   timeout_seconds: 10
-  max_rows: 120
+  max_rows: 128
   max_output_kb: 32
   normal_pattern: "^$"
   params:
     - name: count
       type: "int"
       min: 1
-      max: 64
+      max: 128
       default: "10"
   variants:
     - redis: ["SLOWLOG","GET","{{count}}"]

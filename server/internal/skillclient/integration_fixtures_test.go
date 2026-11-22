@@ -23,7 +23,7 @@ import (
 
 // All mutations below are isolated fixture setup. The assertions use the native operation path
 // with the separately configured diagnostic account.
-func prepareITOperation(t *testing.T, target func() *Target, op skillops.Op, raw, arg string) func(string) bool {
+func prepareITOperation(t *testing.T, target func() *Target, op skillops.Op, raw Detected, arg string) func(string) bool {
 	t.Helper()
 	switch op.ID {
 	case "mysql.global_status":
@@ -33,7 +33,7 @@ func prepareITOperation(t *testing.T, target func() *Target, op skillops.Op, raw
 	case "mysql.deadlocks":
 		return seedITMySQLDeadlock(t, target, op, raw)
 	case "mysql.replica_status":
-		if strings.HasPrefix(raw, "8.4") {
+		if strings.HasPrefix(raw.Raw, "8.4") {
 			return seedITReplicaFailure(t, target())
 		}
 	case "postgres.activity", "postgres.lock_waits":
@@ -63,7 +63,7 @@ func prepareITOperation(t *testing.T, target func() *Target, op skillops.Op, raw
 
 // Empty results deliberately have no rendered headers. Check the wire metadata separately
 // after the native operation succeeds, using the same role, dialect and projection.
-func itCheckEmptySQLFields(t *testing.T, target *Target, op skillops.Op, raw string, input map[string]any, want []string) error {
+func itCheckEmptySQLFields(t *testing.T, target *Target, op skillops.Op, raw Detected, input map[string]any, want []string) error {
 	t.Helper()
 	tool := op.Tool()
 	values, err := skilltool.CheckArgs(tool, input)
@@ -72,7 +72,7 @@ func itCheckEmptySQLFields(t *testing.T, target *Target, op skillops.Op, raw str
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(tool.TimeoutSeconds)*time.Second)
 	defer cancel()
-	_, _, err = RunOperation(op.Component, raw, tool.Op, values, func(call Call) error {
+	_, _, _, err = RunOperation(op.Component, raw, tool.Op, values, func(call Call) error {
 		request := call.Request.SQL
 		var columns []string
 		switch target.Info.Protocol {
@@ -126,6 +126,10 @@ func itCheckEmptySQLFields(t *testing.T, target *Target, op skillops.Op, raw str
 			}
 		}
 		return nil
+	}, func(call Call) (string, error) {
+		var checked strings.Builder
+		err := itDriver(t, op.Component).Run(ctx, target, call, &checked)
+		return checked.String(), err
 	})
 	return err
 }
@@ -178,7 +182,7 @@ func itMakeLockTable(t *testing.T, conn *client.Conn) {
 	itMySQLExec(t, conn, "INSERT IGNORE INTO picus_it.lock_fixture VALUES (1, 0), (2, 0)")
 }
 
-func seedITMySQLConnections(t *testing.T, target func() *Target, op skillops.Op, raw string) func(string) bool {
+func seedITMySQLConnections(t *testing.T, target func() *Target, op skillops.Op, raw Detected) func(string) bool {
 	t.Helper()
 	out, _, _, err := itOperation(t, target(), op, raw, nil)
 	if err != nil {
@@ -245,7 +249,7 @@ func seedITMySQLLock(t *testing.T, target func() *Target) func(string) bool {
 	}
 }
 
-func seedITMySQLDeadlock(t *testing.T, target func() *Target, op skillops.Op, raw string) func(string) bool {
+func seedITMySQLDeadlock(t *testing.T, target func() *Target, op skillops.Op, raw Detected) func(string) bool {
 	t.Helper()
 	ctx := itFixtureContext(t)
 	a, b := itMySQLAdmin(t, ctx, target()), itMySQLAdmin(t, ctx, target())

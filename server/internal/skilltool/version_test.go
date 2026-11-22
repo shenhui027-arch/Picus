@@ -1,11 +1,13 @@
 package skilltool
 
 import (
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 )
 
-func TestParseVersion(t *testing.T) {
+func TestDetectedVersion(t *testing.T) {
 	for _, tt := range []struct {
 		component, raw, flavor string
 		parts []int
@@ -29,13 +31,20 @@ func TestParseVersion(t *testing.T) {
 		{"zookeeper", "3.9.2-e454e8c, built on Monday", "", []int{3, 9, 2}},
 		{"tidb-pd", "v7.5.1", "", []int{7, 5, 1}},
 	} {
-		got, ok := ParseVersion(tt.component, tt.raw)
-		if !ok || got.Raw != tt.raw || got.Flavor != tt.flavor || !slices.Equal(got.Parts, tt.parts) {
+		raw, traits := tt.raw, map[string]string{}
+		if tt.component == "kafka" {
+			raw, _, _ = strings.Cut(raw, " ")
+			traits["mode"] = tt.flavor
+		} else if tt.flavor != "" {
+			traits["flavor"] = tt.flavor
+		}
+		got, ok := DetectedVersion(tt.component, raw, traits)
+		if !ok || got.Raw != raw || !maps.Equal(got.Traits, traits) || !slices.Equal(got.Parts, tt.parts) {
 			t.Errorf("%s %q => %+v %t", tt.component, tt.raw, got, ok)
 		}
 	}
 	for _, tt := range [][2]string{{"missing", "1.2.3"}, {"tidb", "8.0.11"}, {"redis", "unknown"}, {"redis", "7..4"}, {"kafka", "3.9 unknown"}} {
-		if _, ok := ParseVersion(tt[0], tt[1]); ok {
+		if _, ok := DetectedVersion(tt[0], tt[1], nil); ok {
 			t.Errorf("parsed unsupported %v", tt)
 		}
 	}
@@ -57,7 +66,7 @@ func TestVersionRanges(t *testing.T) {
 		{"10", ">10.0.0", false},
 		{"10", "", true},
 	} {
-		v, _ := ParseVersion("postgres", tt.raw)
+		v, _ := DetectedVersion("postgres", tt.raw, nil)
 		if CheckVersions(tt.ranges) != nil || v.Matches(tt.ranges) != tt.match {
 			t.Errorf("%s matches %q: want %t", tt.raw, tt.ranges, tt.match)
 		}
@@ -65,6 +74,19 @@ func TestVersionRanges(t *testing.T) {
 	for _, expression := range []string{"10", ">= 8.0", ">=8.x", ">=8.", ">=8 ||", "|| >8", ">=8.0 <+9", ">=999999999999999999999"} {
 		if CheckVersions(expression) == nil || (Version{Parts: []int{8}}).Matches(expression) {
 			t.Errorf("accepted invalid range %q", expression)
+		}
+	}
+}
+
+func TestMySQLCalendarVersions(t *testing.T) {
+	for _, tc := range []struct{ raw, bounds string }{
+		{"9.7", ">=9.7 <26.7"},
+		{"26.7", ">9.7 <26.10"},
+		{"26.10", ">26.7"},
+	} {
+		version, ok := DetectedVersion("mysql", tc.raw, map[string]string{"flavor": "mysql"})
+		if !ok || !version.Matches(tc.bounds) {
+			t.Fatalf("%s does not match %s: %+v", tc.raw, tc.bounds, version)
 		}
 	}
 }

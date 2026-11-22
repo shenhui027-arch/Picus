@@ -2,6 +2,8 @@ package skilltool
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"regexp"
 	"strconv"
 	"strings"
@@ -9,9 +11,9 @@ import (
 
 // Version is a component version as the Edge reports it, parsed by the component's own rules.
 type Version struct {
-	Raw    string `json:"raw"`
-	Flavor string `json:"flavor,omitempty"` // "mariadb" for MariaDB under mysql; "kraft" or "zookeeper" for kafka
-	Parts  []int  `json:"parts,omitempty"`
+	Raw    string            `json:"raw"`
+	Traits map[string]string `json:"traits,omitempty"`
+	Parts  []int             `json:"parts,omitempty"`
 }
 
 var (
@@ -20,13 +22,13 @@ var (
 	versionConstraint = regexp.MustCompile(`^(>=|<=|>|<|=)([0-9]+(?:\.[0-9]+)*)$`)
 )
 
-func ParseVersion(component, raw string) (Version, bool) {
-	v := Version{Raw: raw}
+// DetectedVersion parses the native version and keeps any independently detected traits.
+func DetectedVersion(component, raw string, traits map[string]string) (Version, bool) {
+	v := Version{Raw: raw, Traits: traits}
 	value := strings.ToLower(strings.TrimSpace(raw))
 	switch component {
 	case "mysql":
-		if strings.Contains(value, "mariadb") {
-			v.Flavor = "mariadb"
+		if traits["flavor"] == "mariadb" || strings.Contains(value, "mariadb") {
 			value = strings.TrimPrefix(value, "5.5.5-")
 		}
 	case "tidb":
@@ -43,15 +45,9 @@ func ParseVersion(component, raw string) (Version, bool) {
 			return v, false
 		}
 		value = match[1]
-	case "kafka":
-		fields := strings.Fields(value)
-		if len(fields) != 2 || fields[1] != "kraft" && fields[1] != "zookeeper" {
-			return v, false
-		}
-		value, v.Flavor = fields[0], fields[1]
-	case "tidb-pd":
+	case "tidb-pd", "proxysql":
 		value = strings.TrimPrefix(value, "v")
-	case "redis", "starrocks", "postgres", "zookeeper":
+	case "redis", "kafka", "starrocks", "postgres", "zookeeper", "zookeeper-admin":
 	default:
 		return v, false
 	}
@@ -63,6 +59,32 @@ func ParseVersion(component, raw string) (Version, bool) {
 	var err error
 	v.Parts, err = versionParts(number)
 	return v, err == nil
+}
+
+// VersionLabel formats the detected version and non-default traits for people and models.
+func VersionLabel(component, raw string, traits map[string]string) string {
+	label := raw
+	if v, ok := DetectedVersion(component, raw, traits); ok {
+		parts := make([]string, len(v.Parts))
+		for i, part := range v.Parts {
+			parts[i] = strconv.Itoa(part)
+		}
+		label = strings.Join(parts, ".")
+	}
+	var details []string
+	for _, key := range slices.Sorted(maps.Keys(traits)) {
+		value := traits[key]
+		if value != "" && value != "none" && value != "standalone" && !(key == "flavor" && value == component) {
+			details = append(details, value)
+		}
+	}
+	if len(details) != 0 {
+		if label == "" {
+			label = "版本未知"
+		}
+		label += "（" + strings.Join(details, "，") + "）"
+	}
+	return label
 }
 
 func versionParts(value string) ([]int, error) {

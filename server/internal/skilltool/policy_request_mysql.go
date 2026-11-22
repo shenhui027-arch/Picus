@@ -1,6 +1,7 @@
 package skilltool
 
 import (
+	"path"
 	"slices"
 	"strings"
 
@@ -132,7 +133,17 @@ func (v *mysqlRequestVisitor) Enter(node ast.Node) (ast.Node, bool) {
 					return node, false
 				}
 			}
-		} else if slices.Contains(v.dialect.DiagnosticSchemas, schema) {
+		}
+		for _, pattern := range v.dialect.SideEffectTables {
+			qualified, _ := path.Match(pattern, schema+"."+name)
+			_, table, _ := strings.Cut(pattern, ".")
+			unqualified, _ := path.Match(table, name)
+			if qualified || schema == "" && unqualified {
+				v.violation = sqlRefusal("request.side_effect", "读取该表会清零统计或改变服务端状态")
+				return node, true
+			}
+		}
+		if slices.Contains(v.dialect.DiagnosticSchemas, schema) {
 			tables, restricted := v.dialect.SystemTables[schema]
 			if !restricted || slices.Contains(tables, name) {
 				v.smallOnly = v.smallOnly && slices.Contains(v.dialect.SmallViews, schema+"."+name)
@@ -153,6 +164,8 @@ func (v *mysqlRequestVisitor) Enter(node ast.Node) (ast.Node, bool) {
 	case *ast.VariableExpr:
 		if n.Value != nil {
 			v.violation = sqlRefusal("sql.syntax", "禁止给 SQL 变量赋值")
+		} else if v.dialect.SystemVariables != nil && (!n.IsSystem || !slices.Contains(v.dialect.SystemVariables, strings.ToUpper(n.Name))) {
+			v.violation = sqlRefusal("sql.source", "该组件只允许读取已登记的系统变量")
 		}
 	}
 	return node, v.violation != nil
