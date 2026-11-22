@@ -21,11 +21,8 @@ func init() { Register(httpDriver{}) }
 
 func (httpDriver) Protocol() string { return skilltool.ProtocolHTTP }
 
-func (httpDriver) Run(ctx context.Context, t *Target, op Op, out io.Writer) error {
-	if op.Builtin != skilltool.BuiltinHTTPGet {
-		return Errorf(KindConfig, "HTTP operation is not supported")
-	}
-	body, _, err := getHTTP(ctx, t, op.BuiltinArgs)
+func (httpDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) error {
+	body, _, err := getHTTP(ctx, t, call.Request.HTTP)
 	if err != nil || len(body) == 0 {
 		return err
 	}
@@ -59,39 +56,61 @@ func writeJSON(out io.Writer, data []byte) error {
 	return finishOutput(out, buf.Bytes())
 }
 
-func (httpDriver) Probe(ctx context.Context, t *Target) (string, error) {
-	path := t.Info.HTTP.ProbePath
-	body, status, err := getHTTP(ctx, t, map[string]string{"path": path})
+func (driver httpDriver) Probe(ctx context.Context, t *Target) (string, error) {
+	spec := t.Info.HTTP
+	path := spec.ProbePath
+	body, status, err := getHTTP(ctx, t, &skilltool.HTTPRequest{Path: path})
 	if err != nil {
 		return "", err
 	}
-	label := fmt.Sprintf("GET %s 返回 %d", path, status)
-	var version struct{ Version string }
-	if json.Unmarshal(body, &version) == nil && version.Version != "" {
-		label += "（版本 " + version.Version + "）"
+	var version string
+	if path == spec.VersionPath {
+		version = httpVersionField(body, spec.VersionField)
+	} else {
+		version, _ = driver.Version(ctx, t)
 	}
-	return t.Sanitize(label), nil
+	return probeSummary(t, fmt.Sprintf("GET %s 返回 %d", path, status), "版本", version), nil
 }
 
-func getHTTP(ctx context.Context, t *Target, args map[string]string) ([]byte, int, error) {
-	if v := skilltool.CheckBuiltin(t.Component, skilltool.BuiltinHTTPGet, args); v != nil {
-		return nil, 0, Errorf(KindConfig, "%s", v.Reason)
+func (httpDriver) Version(ctx context.Context, t *Target) (string, error) {
+	spec := t.Info.HTTP
+	if spec.VersionPath == "" || spec.VersionField == "" {
+		return "", nil
 	}
+	body, _, err := getHTTP(ctx, t, &skilltool.HTTPRequest{Path: spec.VersionPath})
+	if err != nil {
+		return "", err
+	}
+	version := httpVersionField(body, spec.VersionField)
+	if version == "" {
+		return "", Errorf(KindProtocol, "HTTP version response has no %s field", spec.VersionField)
+	}
+	return version, nil
+}
+
+func httpVersionField(body []byte, field string) string {
+	var fields map[string]json.RawMessage
+	var version string
+	if field != "" && json.Unmarshal(body, &fields) == nil && json.Unmarshal(fields[field], &version) == nil {
+		return strings.TrimSpace(version)
+	}
+	return ""
+}
+
+func getHTTP(ctx context.Context, t *Target, request *skilltool.HTTPRequest) ([]byte, int, error) {
 	address := t.Endpoints[0]
 	host, _, _ := net.SplitHostPort(address)
 	cfg, secure, err := TLSConfig(t, host, "disable")
 	if err != nil {
 		return nil, 0, err
 	}
-	u := url.URL{Scheme: "http", Host: address, Path: args["path"]}
+	u := url.URL{Scheme: "http", Host: address, Path: request.Path}
 	if secure {
 		u.Scheme = "https"
 	}
-	query := make(url.Values)
-	for key, value := range args {
-		if key != "path" {
-			query.Set(key, value)
-		}
+	query := make(url.Values, len(request.Query))
+	for key, value := range request.Query {
+		query.Set(key, value)
 	}
 	u.RawQuery = query.Encode()
 	transport := &http.Transport{

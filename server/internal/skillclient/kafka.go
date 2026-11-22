@@ -1,11 +1,13 @@
 package skillclient
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,82 +27,104 @@ func init() { Register(kafkaDriver{}) }
 
 func (kafkaDriver) Protocol() string { return skilltool.ProtocolKafka }
 
-type kafkaArgs struct {
-	flags   map[string]bool
-	options map[string]string
-}
-
-func parseKafkaArgs(args []string) kafkaArgs {
-	parsed := kafkaArgs{flags: make(map[string]bool), options: make(map[string]string)}
-	for i := 0; i < len(args); i++ {
-		option, value, inline := strings.Cut(args[i], "=")
-		switch option {
-		case "--bootstrap-server", "--group", "--topic", "--timeout", "--broker-list", "--topic-list":
-			if !inline {
-				i++
-				value = args[i]
-			}
-			if option != "--bootstrap-server" {
-				// The registered seeds are the only bootstrap addresses.
-				parsed.options[option] = value
-			}
-		default:
-			parsed.flags[option] = true
-		}
-	}
-	return parsed
-}
-
-func (kafkaDriver) Run(ctx context.Context, t *Target, op Op, out io.Writer) error {
-	op.Program = strings.TrimSuffix(op.Program, ".sh")
-	if skilltool.CheckArgv(t.Component, op.Program, op.Args) != nil {
-		return Errorf(KindConfig, "Kafka command is not allowed")
-	}
-	args := parseKafkaArgs(op.Args)
-	if value := args.options["--timeout"]; value != "" {
-		ms, err := strconv.ParseInt(value, 10, 64)
-		if err != nil || ms <= 0 {
-			return Errorf(KindConfig, "Kafka --timeout must be a positive integer")
-		}
-		if ms < remaining(ctx, t.Timeout).Milliseconds() {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, time.Duration(ms)*time.Millisecond)
-			defer cancel()
-		}
-	}
-
+func (kafkaDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) error {
 	client, admin, metadata, err := connectKafka(ctx, t)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
-	switch op.Program {
-	case "kafka-consumer-groups":
-		err = kafkaGroups(ctx, admin, args, out)
-	case "kafka-topics":
-		err = kafkaTopics(ctx, admin, args, out)
-	case "kafka-log-dirs":
-		err = kafkaLogDirs(ctx, admin, args, out)
-	case "kafka-broker-api-versions":
+	request := call.Request.Kafka
+	params := request.Params
+	switch request.Type {
+	case "list_groups", "describe_group", "group_lag":
+		err = kafkaGroups(ctx, admin, request, out)
+	case "list_topics", "describe_topic", "under_replicated", "unavailable_partitions", "under_min_isr", "at_min_isr":
+		err = kafkaTopics(ctx, admin, request, out)
+	case "log_dirs":
+		err = kafkaLogDirs(ctx, admin, params["broker"], params["topic"], out)
+	case "api_versions":
 		err = kafkaAPIVersions(ctx, admin, metadata.Brokers, out)
-	case "kafka-metadata-quorum":
-		err = kafkaQuorum(ctx, client, metadata, args, out)
+	case "describe_quorum":
+		var partition kmsg.DescribeQuorumResponseTopicPartition
+		partition, err = kafkaQuorum(ctx, client, metadata)
+		if err == nil {
+			err = writeKafkaQuorum(out, metadata.Cluster, partition, params["view"] == "replication")
+		} else if kafkaQuorumUnsupported(err) {
+			err = &Error{Kind: KindServer, Msg: t.Sanitize(err.Error())}
+		}
+	case "broker_metadata":
+		err = writeKafkaBrokers(out, metadata)
+	case "broker_configs", "topic_configs":
+		err = kafkaConfigs(ctx, admin, request, out)
+	case "end_offsets":
+		err = kafkaEndOffsets(ctx, admin, params["topic"], out)
 	default:
-		return Errorf(KindConfig, "Kafka program is not supported")
+		return Errorf(KindConfig, "Kafka request type is not supported")
 	}
 	if err == nil || errors.Is(err, ErrOutputFull) {
 		return nil
 	}
-	return kafkaFailure(ctx, t, err, KindServer)
+	return kafkaFailure(ctx, t, err, KindProtocol)
 }
 
 func (kafkaDriver) Probe(ctx context.Context, t *Target) (string, error) {
-	client, _, metadata, err := connectKafka(ctx, t)
+	client, admin, metadata, err := connectKafka(ctx, t)
 	if err != nil {
 		return "", err
 	}
 	defer client.Close()
-	return fmt.Sprintf("%d 个 broker 有应答，控制器 %d", len(metadata.Brokers), metadata.Controller), nil
+	version, _ := kafkaVersion(ctx, t, client, admin, metadata)
+	return probeSummary(t, fmt.Sprintf("%d 个 broker 有应答，控制器 %d", len(metadata.Brokers), metadata.Controller), "Kafka", version), nil
+}
+
+func (kafkaDriver) Version(ctx context.Context, t *Target) (string, error) {
+	client, admin, metadata, err := connectKafka(ctx, t)
+	if err != nil {
+		return "", err
+	}
+	defer client.Close()
+	return kafkaVersion(ctx, t, client, admin, metadata)
+}
+
+var kafkaVersionNumber = regexp.MustCompile(`\bv([0-9]+(?:\.[0-9]+)+)\b`)
+
+func kafkaVersion(ctx context.Context, t *Target, client *kgo.Client, admin *kadm.Client, metadata kadm.Metadata) (string, error) {
+	versions, err := admin.ApiVersions(ctx)
+	if err != nil {
+		return "", kafkaFailure(ctx, t, err, KindProtocol)
+	}
+	mode := "kraft"
+	if _, err := kafkaQuorum(ctx, client, metadata); err != nil {
+		if !kafkaQuorumUnsupported(err) {
+			return "", kafkaFailure(ctx, t, err, KindProtocol)
+		}
+		mode = "zookeeper"
+	}
+	var best skilltool.Version
+	var failed error
+	for _, broker := range versions.Sorted() {
+		if broker.Err != nil || broker.Raw() == nil {
+			failed = broker.Err
+			continue
+		}
+		guess := broker.VersionGuess()
+		if strings.HasPrefix(guess, "not even ") {
+			continue
+		}
+		match := kafkaVersionNumber.FindStringSubmatch(guess)
+		if match == nil {
+			continue
+		}
+		raw := match[1] + " " + mode
+		if version, ok := skilltool.ParseVersion("kafka", raw); ok &&
+			(best.Raw == "" || slices.Compare(version.Parts, best.Parts) > 0) {
+			best = version
+		}
+	}
+	if best.Raw == "" && failed != nil {
+		return "", kafkaFailure(ctx, t, failed, KindProtocol)
+	}
+	return best.Raw, nil
 }
 
 func connectKafka(ctx context.Context, t *Target) (*kgo.Client, *kadm.Client, kadm.Metadata, error) {
@@ -168,6 +192,10 @@ func connectKafka(ctx context.Context, t *Target) (*kgo.Client, *kadm.Client, ka
 }
 
 func kafkaFailure(ctx context.Context, t *Target, err error, fallback Kind) error {
+	var auth *kadm.AuthError
+	if errors.As(err, &auth) {
+		return &Error{Kind: KindAuth, Msg: t.Sanitize(err.Error())}
+	}
 	var server *kerr.Error
 	if errors.As(err, &server) {
 		kind := KindServer
@@ -175,7 +203,11 @@ func kafkaFailure(ctx context.Context, t *Target, err error, fallback Kind) erro
 			errors.Is(server, kerr.IllegalSaslState) {
 			kind = KindAuth
 		}
-		return &Error{Kind: kind, Msg: t.Sanitize(server.Error())}
+		return &Error{Kind: kind, Msg: t.Sanitize(err.Error())}
+	}
+	var networkErr *net.OpError
+	if errors.As(err, &networkErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		fallback = KindConnect
 	}
 	if strings.Contains(err.Error(), "invalid large response size") || strings.Contains(err.Error(), "invalid negative response size") {
 		fallback = KindProtocol
@@ -194,16 +226,16 @@ func kafkaLine(out io.Writer, format string, args ...any) error {
 	return finishOutput(out, []byte(fmt.Sprintf(format, args...)+"\n"))
 }
 
-func kafkaGroups(ctx context.Context, admin *kadm.Client, args kafkaArgs, out io.Writer) error {
-	group := args.options["--group"]
+func kafkaGroups(ctx context.Context, admin *kadm.Client, request *skilltool.KafkaRequest, out io.Writer) error {
+	group := request.Params["group"]
 	var groups []string
-	if args.flags["--list"] || args.flags["--all-groups"] {
+	if request.Type == "list_groups" || group == "*" {
 		listed, err := admin.ListGroups(ctx)
 		if err != nil {
 			return err
 		}
 		for _, g := range listed.Sorted() {
-			if args.flags["--list"] {
+			if request.Type == "list_groups" {
 				if err := kafkaLine(out, "%s", g.Group); err != nil {
 					return err
 				}
@@ -211,13 +243,8 @@ func kafkaGroups(ctx context.Context, admin *kadm.Client, args kafkaArgs, out io
 				groups = append(groups, g.Group)
 			}
 		}
-		if args.flags["--list"] || len(groups) == 0 {
-			return nil
-		}
-	} else if group != "" {
-		groups = []string{group}
 	} else {
-		return Errorf(KindConfig, "Kafka --describe requires --group or --all-groups")
+		groups = []string{group}
 	}
 	for i, group := range groups {
 		if i > 0 {
@@ -225,15 +252,15 @@ func kafkaGroups(ctx context.Context, admin *kadm.Client, args kafkaArgs, out io
 				return err
 			}
 		}
-		if err := kafkaGroup(ctx, admin, args, group, out); err != nil {
+		if err := kafkaGroup(ctx, admin, request, group, out); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func kafkaGroup(ctx context.Context, admin *kadm.Client, args kafkaArgs, group string, out io.Writer) error {
-	if args.flags["--state"] || args.flags["--members"] {
+func kafkaGroup(ctx context.Context, admin *kadm.Client, request *skilltool.KafkaRequest, group string, out io.Writer) error {
+	if request.Type == "describe_group" {
 		groups, err := admin.DescribeGroups(ctx, group)
 		if err != nil && !errors.Is(err, kerr.GroupIDNotFound) {
 			return err
@@ -245,12 +272,12 @@ func kafkaGroup(ctx context.Context, admin *kadm.Client, args kafkaArgs, group s
 		if g.Err != nil {
 			return g.Err
 		}
-		if args.flags["--state"] {
-			coordinator := fmt.Sprintf("%s (%d)", kafkaAddress(g.Coordinator), g.Coordinator.NodeID)
-			return kafkaTable(out, []string{"GROUP", "COORDINATOR (ID)", "ASSIGNMENT-STRATEGY", "STATE", "#MEMBERS"},
-				[][]string{{group, coordinator, kafkaOptional(g.Protocol), g.State, strconv.Itoa(len(g.Members))}})
+		if request.Params["members"] == "true" {
+			return writeKafkaMembers(out, group, g.Members, request.Params["verbose"] == "true")
 		}
-		return writeKafkaMembers(out, group, g.Members, args.flags["--verbose"])
+		coordinator := fmt.Sprintf("%s (%d)", kafkaAddress(g.Coordinator), g.Coordinator.NodeID)
+		return kafkaTable(out, []string{"GROUP", "COORDINATOR (ID)", "ASSIGNMENT-STRATEGY", "STATE", "#MEMBERS"},
+			[][]string{{group, coordinator, kafkaOptional(g.Protocol), g.State, strconv.Itoa(len(g.Members))}})
 	}
 
 	groups, err := admin.Lag(ctx, group)
@@ -354,10 +381,10 @@ func kafkaTable(out io.Writer, cols []string, rows [][]string) error {
 	return nil
 }
 
-func kafkaTopics(ctx context.Context, admin *kadm.Client, args kafkaArgs, out io.Writer) error {
+func kafkaTopics(ctx context.Context, admin *kadm.Client, request *skilltool.KafkaRequest, out io.Writer) error {
 	// The topic argument is an exact name, not a pattern. Do not request topic auto-creation.
 	var wanted []string
-	if topic := args.options["--topic"]; topic != "" {
+	if topic := request.Params["topic"]; topic != "" {
 		wanted = []string{topic}
 	}
 	metadata, err := admin.Metadata(ctx, wanted...)
@@ -367,16 +394,16 @@ func kafkaTopics(ctx context.Context, admin *kadm.Client, args kafkaArgs, out io
 	var topics []kadm.TopicDetail
 	var names []string
 	for _, topic := range metadata.Topics.Sorted() {
-		if args.flags["--exclude-internal"] && topic.IsInternal {
+		if request.Params["internal"] == "false" && topic.IsInternal {
 			continue
 		}
 		if topic.Err != nil {
-			if args.flags["--list"] && errors.Is(topic.Err, kerr.UnknownTopicOrPartition) {
+			if request.Type == "list_topics" && errors.Is(topic.Err, kerr.UnknownTopicOrPartition) {
 				continue
 			}
 			return topic.Err
 		}
-		if args.flags["--list"] {
+		if request.Type == "list_topics" {
 			if err := kafkaLine(out, "%s", topic.Topic); err != nil {
 				return err
 			}
@@ -387,8 +414,8 @@ func kafkaTopics(ctx context.Context, admin *kadm.Client, args kafkaArgs, out io
 	if len(topics) == 0 {
 		return nil
 	}
-	under, unavailable := args.flags["--under-replicated-partitions"], args.flags["--unavailable-partitions"]
-	underMin, atMin := args.flags["--under-min-isr-partitions"], args.flags["--at-min-isr-partitions"]
+	under, unavailable := request.Type == "under_replicated", request.Type == "unavailable_partitions"
+	underMin, atMin := request.Type == "under_min_isr", request.Type == "at_min_isr"
 	filtered := under || unavailable || underMin || atMin
 	var configs kadm.ResourceConfigs
 	if !filtered || underMin || atMin {
@@ -410,14 +437,15 @@ func kafkaTopics(ctx context.Context, admin *kadm.Client, args kafkaArgs, out io
 				return config.Err
 			}
 			for _, setting := range config.Configs {
-				if setting.Sensitive || setting.Value == nil {
+				value, present := kafkaConfigValue(setting)
+				if !present {
 					continue
 				}
 				if setting.Key == "min.insync.replicas" {
-					minISR, _ = strconv.Atoi(*setting.Value)
+					minISR, _ = strconv.Atoi(setting.MaybeValue())
 				}
 				if setting.Source != kmsg.ConfigSourceDefaultConfig {
-					overrides = append(overrides, setting.Key+"="+*setting.Value)
+					overrides = append(overrides, setting.Key+"="+value)
 				}
 			}
 		}
@@ -466,9 +494,9 @@ func writeKafkaPartition(out io.Writer, topic string, p kadm.PartitionDetail) er
 	return kafkaLine(out, "%s", line)
 }
 
-func kafkaLogDirs(ctx context.Context, admin *kadm.Client, args kafkaArgs, out io.Writer) error {
+func kafkaLogDirs(ctx context.Context, admin *kadm.Client, brokers, names string, out io.Writer) error {
 	var filter kadm.TopicsSet
-	if names := args.options["--topic-list"]; names != "" {
+	if names != "" {
 		topics := strings.Split(names, ",")
 		metadata, err := admin.Metadata(ctx, topics...)
 		if err != nil {
@@ -485,12 +513,12 @@ func kafkaLogDirs(ctx context.Context, admin *kadm.Client, args kafkaArgs, out i
 		}
 	}
 	var dirs kadm.DescribedAllLogDirs
-	if brokers := args.options["--broker-list"]; brokers != "" {
+	if brokers != "" {
 		dirs = make(kadm.DescribedAllLogDirs)
 		for value := range strings.SplitSeq(brokers, ",") {
 			id, err := strconv.ParseInt(value, 10, 32)
 			if err != nil || id < 0 {
-				return Errorf(KindConfig, "Kafka --broker-list requires broker IDs")
+				return Errorf(KindConfig, "Kafka log_dirs requires broker IDs")
 			}
 			list, err := admin.DescribeBrokerLogDirs(ctx, int32(id), filter)
 			if err != nil {
@@ -614,52 +642,44 @@ func kafkaAPIVersions(ctx context.Context, admin *kadm.Client, brokers kadm.Brok
 	return nil
 }
 
-func kafkaQuorum(ctx context.Context, client *kgo.Client, metadata kadm.Metadata, args kafkaArgs, out io.Writer) error {
+func kafkaQuorumUnsupported(err error) bool {
+	// franz-go keeps the unknown-request-key error private.
+	return errors.Is(err, kerr.UnsupportedVersion) || errors.Is(err, kerr.UnknownTopicOrPartition) ||
+		strings.Contains(err.Error(), "request key is unknown")
+}
+
+func kafkaQuorum(ctx context.Context, client *kgo.Client, metadata kadm.Metadata) (kmsg.DescribeQuorumResponseTopicPartition, error) {
 	request := kmsg.NewPtrDescribeQuorumRequest()
 	request.Topics = []kmsg.DescribeQuorumRequestTopic{{
 		Topic: "__cluster_metadata", Partitions: []kmsg.DescribeQuorumRequestTopicPartition{{Partition: 0}},
 	}}
 	requester := client.Request
 	if !slices.Contains(metadata.Brokers.NodeIDs(), metadata.Controller) {
-		// In a dedicated-controller KRaft cluster the controller is absent from the
-		// broker listener metadata. A registered cluster broker can forward the request.
+		// A registered broker can forward the request to a dedicated KRaft controller.
 		requester = client.Broker(int(metadata.Brokers[0].NodeID)).Request
 	}
+	var empty kmsg.DescribeQuorumResponseTopicPartition
 	raw, err := requester(ctx, request)
 	if err != nil {
-		if strings.Contains(err.Error(), "request key is unknown") || errors.Is(err, kerr.UnsupportedVersion) {
-			return Errorf(KindServer, "DescribeQuorum is not supported on this Kafka cluster (KRaft required)")
-		}
-		return err
+		return empty, err
 	}
 	response, ok := raw.(*kmsg.DescribeQuorumResponse)
 	if !ok {
-		return Errorf(KindProtocol, "unexpected DescribeQuorum response")
+		return empty, Errorf(KindProtocol, "unexpected DescribeQuorum response")
 	}
 	if err := kerr.ErrorForCode(response.ErrorCode); err != nil {
-		if errors.Is(err, kerr.UnsupportedVersion) || errors.Is(err, kerr.UnknownTopicOrPartition) {
-			return Errorf(KindServer, "DescribeQuorum is not supported on this Kafka cluster (KRaft required)")
-		}
-		return err
+		return empty, err
 	}
 	for _, topic := range response.Topics {
-		if topic.Topic != "__cluster_metadata" {
-			continue
-		}
-		for _, p := range topic.Partitions {
-			if p.Partition != 0 {
-				continue
-			}
-			if err := kerr.ErrorForCode(p.ErrorCode); err != nil {
-				if errors.Is(err, kerr.UnsupportedVersion) || errors.Is(err, kerr.UnknownTopicOrPartition) {
-					return Errorf(KindServer, "DescribeQuorum is not supported on this Kafka cluster (KRaft required)")
+		if topic.Topic == "__cluster_metadata" {
+			for _, partition := range topic.Partitions {
+				if partition.Partition == 0 {
+					return partition, kerr.ErrorForCode(partition.ErrorCode)
 				}
-				return err
 			}
-			return writeKafkaQuorum(out, metadata.Cluster, p, args.flags["--replication"])
 		}
 	}
-	return Errorf(KindProtocol, "DescribeQuorum response has no metadata partition")
+	return empty, Errorf(KindProtocol, "DescribeQuorum response has no metadata partition")
 }
 
 func writeKafkaQuorum(out io.Writer, cluster string, p kmsg.DescribeQuorumResponseTopicPartition, replication bool) error {
@@ -710,3 +730,87 @@ func writeKafkaQuorum(out io.Writer, cluster string, p kmsg.DescribeQuorumRespon
 		cluster, p.LeaderID, p.LeaderEpoch, p.HighWatermark, maxLag, maxTime, joinInts(voters), joinInts(observers))
 }
 
+
+func writeKafkaBrokers(out io.Writer, metadata kadm.Metadata) error {
+	if err := kafkaLine(out, "Controller: %d", metadata.Controller); err != nil {
+		return err
+	}
+	brokers := slices.Clone(metadata.Brokers)
+	slices.SortFunc(brokers, func(a, b kadm.BrokerDetail) int { return cmp.Compare(a.NodeID, b.NodeID) })
+	var rows [][]string
+	for _, broker := range brokers {
+		rack := "-"
+		if broker.Rack != nil {
+			rack = *broker.Rack
+		}
+		rows = append(rows, []string{strconv.Itoa(int(broker.NodeID)), kafkaAddress(broker), rack,
+			strconv.FormatBool(broker.NodeID == metadata.Controller)})
+	}
+	return kafkaTable(out, []string{"BROKER", "ADDRESS", "RACK", "CONTROLLER"}, rows)
+}
+
+func kafkaConfigValue(config kadm.Config) (string, bool) {
+	key := strings.ToLower(config.Key)
+	if config.Sensitive || strings.Contains(key, "password") || strings.Contains(key, "secret") ||
+		strings.Contains(key, "sasl.jaas.config") || strings.Contains(key, "ssl.key") {
+		return "***", true
+	}
+	if config.Value == nil {
+		return "", false
+	}
+	return *config.Value, true
+}
+
+func kafkaConfigs(ctx context.Context, admin *kadm.Client, request *skilltool.KafkaRequest, out io.Writer) error {
+	var configs kadm.ResourceConfigs
+	var err error
+	if request.Type == "topic_configs" {
+		configs, err = admin.DescribeTopicConfigs(ctx, request.Params["topic"])
+	} else {
+		broker, parseErr := strconv.ParseInt(request.Params["broker"], 10, 32)
+		if parseErr != nil {
+			return Errorf(KindConfig, "Kafka broker_configs requires a broker ID")
+		}
+		configs, err = admin.DescribeBrokerConfigs(ctx, int32(broker))
+	}
+	if err != nil {
+		return err
+	}
+	var rows [][]string
+	for _, resource := range configs {
+		if resource.Err != nil {
+			if resource.ErrMessage != "" {
+				return fmt.Errorf("%w: %s", resource.Err, resource.ErrMessage)
+			}
+			return resource.Err
+		}
+		for _, config := range resource.Configs {
+			if value, ok := kafkaConfigValue(config); ok {
+				rows = append(rows, []string{resource.Name, config.Key, value, config.Source.String()})
+			}
+		}
+	}
+	slices.SortFunc(rows, slices.Compare[[]string, string])
+	return kafkaTable(out, []string{"RESOURCE", "CONFIG", "VALUE", "SOURCE"}, rows)
+}
+
+func kafkaEndOffsets(ctx context.Context, admin *kadm.Client, topic string, out io.Writer) error {
+	offsets, err := admin.ListEndOffsets(ctx, topic)
+	if err != nil {
+		return err
+	}
+	if err := offsets.Error(); err != nil {
+		return err
+	}
+	var partitions []int32
+	for partition := range offsets[topic] {
+		partitions = append(partitions, partition)
+	}
+	slices.Sort(partitions)
+	var rows [][]string
+	for _, partition := range partitions {
+		offset := offsets[topic][partition]
+		rows = append(rows, []string{topic, strconv.Itoa(int(partition)), kafkaOffset(offset.Offset)})
+	}
+	return kafkaTable(out, []string{"TOPIC", "PARTITION", "LOG-END-OFFSET"}, rows)
+}

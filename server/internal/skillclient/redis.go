@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,41 +22,12 @@ func init() { Register(redisDriver{}) }
 
 func (redisDriver) Protocol() string { return skilltool.ProtocolRedis }
 
-type redisArgs struct {
-	raw, tls bool
-	db       int
-	command  []any
-}
-
-func parseRedisArgs(args []string) redisArgs {
-	parsed := redisArgs{raw: true}
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--raw":
-			parsed.raw = true
-		case "--no-raw":
-			parsed.raw = false
-		case "--tls":
-			parsed.tls = true
-		case "-n":
-			i++
-			parsed.db, _ = strconv.Atoi(args[i])
-		default:
-			for _, arg := range args[i:] {
-				parsed.command = append(parsed.command, arg)
-			}
-			return parsed
-		}
-	}
-	return parsed
-}
-
-func newRedis(ctx context.Context, t *Target, args redisArgs) (*redis.Client, error) {
+func newRedis(ctx context.Context, t *Target, call Call) (*redis.Client, error) {
 	if t.ClientConfig != nil {
 		return nil, Errorf(KindConfig, "redis does not take client_config")
 	}
 	mode := "disable"
-	if args.tls {
+	if call.RedisTLS {
 		if t.TLS == "disable" {
 			return nil, Errorf(KindConfig, "redis --tls conflicts with tls: disable")
 		}
@@ -69,7 +41,7 @@ func newRedis(ctx context.Context, t *Target, args redisArgs) (*redis.Client, er
 	}
 	timeout := remaining(ctx, t.Timeout)
 	return redis.NewClient(&redis.Options{
-		Addr: address, Username: t.Username, Password: t.Password, DB: args.db, Protocol: 2,
+		Addr: address, Username: t.Username, Password: t.Password, DB: call.RedisDB, Protocol: 2,
 		DisableIdentity: true, DialTimeout: 5 * time.Second, ReadTimeout: timeout, WriteTimeout: timeout,
 		PoolSize: 1, MaxRetries: -1, ContextTimeoutEnabled: true,
 		Dialer: func(dctx context.Context, network, addr string) (net.Conn, error) {
@@ -78,36 +50,42 @@ func newRedis(ctx context.Context, t *Target, args redisArgs) (*redis.Client, er
 	}), nil
 }
 
-func (redisDriver) Run(ctx context.Context, t *Target, op Op, out io.Writer) error {
-	if op.Program != "redis-cli" || skilltool.CheckArgv(t.Component, op.Program, op.Args) != nil {
-		return Errorf(KindConfig, "Redis command is not allowed")
+func (redisDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) error {
+	args := call.Request.Redis
+	command := make([]any, len(args))
+	for i, arg := range args {
+		command[i] = arg
 	}
-	args := parseRedisArgs(op.Args)
-	client, err := newRedis(ctx, t, args)
+	client, err := newRedis(ctx, t, call)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
-	value, err := client.Do(ctx, args.command...).Result()
+	value, err := client.Do(ctx, command...).Result()
 	if err != nil && !errors.Is(err, redis.Nil) {
 		return redisFailure(ctx, t, err)
 	}
 
+	if value == nil && !call.RedisNoRaw {
+		return nil
+	}
 	if rows, ok := value.([]any); ok {
 		switch {
-		case len(args.command) == 3 && strings.EqualFold(args.command[0].(string), "SLOWLOG") && strings.EqualFold(args.command[1].(string), "GET"):
+		case len(args) >= 2 && strings.EqualFold(args[0], "SLOWLOG") && strings.EqualFold(args[1], "GET"):
 			return outputError(t, ctx, writeSlowLog(out, rows))
-		case strings.EqualFold(args.command[0].(string), "ROLE"):
+		case len(args) >= 2 && strings.EqualFold(args[0], "CONFIG") && strings.EqualFold(args[1], "GET"):
+			redactRedisConfig(rows)
+		case strings.EqualFold(args[0], "ROLE"):
 			if handled, err := writeRole(out, rows); handled {
 				return outputError(t, ctx, err)
 			}
 		}
 	}
-	return outputError(t, ctx, writeRedis(out, value, args.raw, 0, 0))
+	return outputError(t, ctx, writeRedis(out, value, !call.RedisNoRaw, 0, 0))
 }
 
 func (redisDriver) Probe(ctx context.Context, t *Target) (string, error) {
-	client, err := newRedis(ctx, t, redisArgs{})
+	client, err := newRedis(ctx, t, Call{})
 	if err != nil {
 		return "", err
 	}
@@ -119,7 +97,40 @@ func (redisDriver) Probe(ctx context.Context, t *Target) (string, error) {
 	if pong != "PONG" {
 		return "", Errorf(KindProtocol, "unexpected PING response")
 	}
-	return "PING 返回 PONG", nil
+	version, _ := redisVersion(ctx, t, client)
+	return probeSummary(t, "PING 返回 PONG", "Redis", version), nil
+}
+
+func (redisDriver) Version(ctx context.Context, t *Target) (string, error) {
+	client, err := newRedis(ctx, t, Call{})
+	if err != nil {
+		return "", err
+	}
+	defer client.Close()
+	return redisVersion(ctx, t, client)
+}
+
+func redisVersion(ctx context.Context, t *Target, client *redis.Client) (string, error) {
+	info, err := client.Info(ctx, "server").Result()
+	if err != nil {
+		return "", redisFailure(ctx, t, err)
+	}
+	for line := range strings.SplitSeq(info, "\n") {
+		if version, ok := strings.CutPrefix(line, "redis_version:"); ok {
+			return strings.TrimSpace(version), nil
+		}
+	}
+	return "", Errorf(KindProtocol, "INFO server response has no redis_version")
+}
+
+var redisSensitiveConfig = regexp.MustCompile(`(?i)(pass|auth|secret|token|key-file-pass)`)
+
+func redactRedisConfig(rows []any) {
+	for i := 0; i+1 < len(rows); i += 2 {
+		if key, ok := rows[i].(string); ok && redisSensitiveConfig.MatchString(key) {
+			rows[i+1] = "***"
+		}
+	}
 }
 
 func redisFailure(ctx context.Context, t *Target, err error) error {

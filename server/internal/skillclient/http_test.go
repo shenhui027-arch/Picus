@@ -31,7 +31,7 @@ func TestHTTPDriver(t *testing.T) {
 		{"basic", "/pd/api/v1/health", "test", "test-pass", "Basic " + base64.StdEncoding.EncodeToString([]byte("test:test-pass")), "{\"health\":true}\n", ""},
 		{"unauthorized", "/pd/api/v1/leader", "", "test-token", "Bearer test-token", "", KindAuth},
 		{"redirect", "/pd/api/v1/members", "", "", "", "", KindServer},
-		{"forbidden path", "/pd/api/v1/config", "", "", "", "", KindConfig},
+		{"forbidden path", "/pd/api/v1/admin", "", "", "", "", KindConfig},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var count atomic.Int32
@@ -59,8 +59,13 @@ func TestHTTPDriver(t *testing.T) {
 			target := testTarget("tidb-pd", server.Listener.Addr().String())
 			target.Username, target.Password = tc.user, tc.password
 			var out strings.Builder
-			err := (httpDriver{}).Run(ctx, target, Op{Builtin: skilltool.BuiltinHTTPGet,
-				BuiltinArgs: map[string]string{"path": tc.path}}, &out)
+			request := skilltool.Request{HTTP: &skilltool.HTTPRequest{Path: tc.path}}
+			var err error
+			if v := skilltool.CheckRequest(target.Component, request); v != nil {
+				err = Errorf(KindConfig, "%s", v.Reason)
+			} else {
+				err = (httpDriver{}).Run(ctx, target, Call{Request: request}, &out)
+			}
 			if tc.kind != "" {
 				requireKind(t, err, tc.kind)
 				if tc.password != "" && strings.Contains(err.Error(), tc.password) {
@@ -90,9 +95,16 @@ func TestHTTPProbeVersion(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	label, err := (httpDriver{}).Probe(ctx, testTarget("tidb-pd", server.Listener.Addr().String()))
+	target := testTarget("tidb-pd", server.Listener.Addr().String())
+	label, err := (httpDriver{}).Probe(ctx, target)
 	if err != nil || label != "GET /pd/api/v1/version 返回 200（版本 8.5.0）" {
 		t.Fatalf("probe %q: %v", label, err)
+	}
+	if target.ProbedVersion() != "8.5.0" {
+		t.Fatalf("probed version: %q", target.ProbedVersion())
+	}
+	if raw, err := (httpDriver{}).Version(ctx, target); err != nil || raw != "8.5.0" {
+		t.Fatalf("raw version: %q, %v", raw, err)
 	}
 }
 

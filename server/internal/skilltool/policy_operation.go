@@ -134,13 +134,16 @@ func checkOperationVariant(component string, r Request, params map[string]Param)
 func operationStringSample(param Param, field string) (string, bool) {
 	switch field {
 	case "sql.database":
-		return "picus", param.Pattern == databasePattern
+		return "picus", param.Pattern == databaseNamePattern
 	case "kafka.params.group", "kafka.params.topic":
-		return "picus", param.Pattern == kafkaParams[strings.TrimPrefix(field, "kafka.params.")]
+		name := strings.TrimPrefix(field, "kafka.params.")
+		return "picus", param.Pattern == kafkaParams[name] ||
+			name == "topic" && param.Pattern == kafkaTopic ||
+			name == "group" && param.Pattern == kafkaGroup
 	case "kafka.params.broker":
-		return "1", param.Pattern == kafkaParams["broker"]
-	case "kafka.params.internal":
-		return "false", param.Pattern == kafkaParams["internal"]
+		return "1", param.Pattern == kafkaBroker || param.Pattern == kafkaParams["broker"]
+	case "kafka.params.internal", "kafka.params.members", "kafka.params.verbose":
+		return "false", param.Pattern == kafkaParams[strings.TrimPrefix(field, "kafka.params.")]
 	case "kafka.params.view":
 		return "status", param.Pattern == kafkaParams["view"]
 	default:

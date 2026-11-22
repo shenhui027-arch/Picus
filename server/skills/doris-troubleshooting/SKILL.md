@@ -1,6 +1,7 @@
 ---
 name: doris-troubleshooting
 description: "Doris 查询失败、变慢、导入失败或节点告警时，按 FE 失联与主节点切换、BE 下线、查询失败与延迟、导入失败或积压、Compaction 积压、BE 磁盘与内存六个方向取证，确定是哪一类、哪个节点、从何时开始。"
+compatibility: "doris >=1.2"
 metadata:
   category: "数据库"
   description.en: "Investigate query failures, slowness, load failures, or node alerts across FE reachability and leader changes, BE outages, query errors and latency, load failures and backlog, compaction backlog, and BE disk and memory. Identify the failure type, affected node, and onset."
@@ -36,13 +37,21 @@ Doris 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证据�
    - 查 `doris_be_memory_allocated_bytes`，对照发现结果里进程口径的内存上限或已记录的上限，上限缺失则人工核实。主机资源口径用 `get_metric_capabilities(device="<设备 ID>")` 确认可用性。容器或 Pod 参照「容器资源与 OOM」用已有日志和终止记录核对限制与退出原因，原生 BE 进程内存与容器内存分别报告。
 
 ## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的工具，`host` 填登记了 Doris 连接的主机（通常是一台 FE 所在的主机；一台主机上登记了多个 Doris 连接时用 `connection` 指定）。这几个工具不要给 `container`：
-- 要知道每个 BE 此刻是否存活、最近心跳、磁盘用量、tablet 数和报错信息：用 `backends`。
-- 要知道 FE 的角色（谁是 Master）、是否存活、能否加入选举：用 `frontends`。
-- 怀疑副本缺失或不健康，要知道各库不健康、修复中的 tablet 数：用 `tablet_health`。
-- 查询失败或变慢，要知道此刻 FE 上在跑哪些查询、跑了多久：用 `processlist`。
+指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的操作，`host` 填登记了 Doris 连接的主机（通常是一台 FE 所在的主机），不要给 `container`：
+- 要知道每个 BE 此刻是否存活、最近心跳、磁盘用量、tablet 数和报错信息：`backends`。
+- 要知道 FE 的角色（谁是 Master）、是否存活、能否加入选举：`frontends`。
+- 怀疑副本缺失或不健康，要知道各库不健康、修复中的 tablet 数：`tablet_health`。
+- 查询失败或变慢，要知道此刻 FE 上在跑哪些查询、跑了多久：`processlist`。
 
-工具返回「不适用」「主机未授权」「主机上没有登记 doris 连接」或「不支持」时，在报告里写明这一项需人工确认，不要重试。工具只读；查询文本里可能带业务数据，报告里只引用定位问题需要的部分。
+工具结果的开头写着组件和版本，固定操作会按版本自动选写法。操作失败时结果里有组件的原始报错：按那个版本号，用 `doris_sql` 自己写等价的只读查询再试（一条 SELECT、列出的 SHOW 或 EXPLAIN，只能查 information_schema）；同一个连接上诊断查询连续失败 3 次后会被拦下，那时把这一项写进缺口。工具返回「不适用」「主机未授权」「主机上没有登记 doris 连接」时，写明这一项需人工确认，不要重试。查询文本里可能带业务数据，报告里只引用定位问题需要的部分。
+
+### 版本差异
+只列影响排查判断的差异；写法上的差异由操作按版本自动处理。
+
+| 版本 | 差异 |
+|---|---|
+| 2.0 | 引入工作负载组（workload group）做查询排队和资源隔离，查询排队、被拒绝的原因要看工作负载组的设置 |
+| 2.1 | `information_schema` 增加 `active_queries`、`backend_active_tasks` 等运行时视图；更早的版本主要靠 `SHOW PROC` |
 
 ## 判断依据
 - 单台 Follower 失联、主身份稳定且投票节点仍过半时，记录失联节点；主身份转到另一台且选举日志吻合时，记录主节点切换。投票节点失去多数需有成员和不可达证据，或选举日志明确报多数不足。缺这些证据就写选举状态待确认。

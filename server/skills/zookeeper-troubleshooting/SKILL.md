@@ -1,6 +1,7 @@
 ---
 name: zookeeper-troubleshooting
 description: "ZooKeeper 节点下线、失去多数或重新选举、请求延迟升高、未完成请求堆积，或连接数、watch 数、znode 数异常增长时，用现有指标定位到具体节点和原因，并说明 Kafka、Hadoop 等依赖方受到的影响。"
+compatibility: "zookeeper >=3.5"
 metadata:
   category: "协调服务"
   description.en: "For a ZooKeeper server going down, quorum loss or re-election, high request latency, outstanding requests piling up, or abnormal growth of connections, watches or znodes: use existing metrics to find the server and cause, and explain the impact on dependants such as Kafka and Hadoop."
@@ -44,13 +45,20 @@ metadata:
    - 把依赖方出现异常的时间与 ZooKeeper 异常的时间对齐，ZooKeeper 在前、依赖方在后才能写成因果。
 
 ## 自带工具
-指标和日志仍是首选。下面几种情况用 `run_skill_tool` 调本技能的 `four_letter`，`host` 填节点所在的主机（跑在容器里时再给 `container`），每个节点各查一次：
-- 现场没有开 ZooKeeper 的指标输出：`word` 传 `mntr`，返回里有角色（`zk_server_state`）、平均和最大延迟、待处理请求数、连接数、znode 数，leader 上还有 follower 数和同步中的 follower 数。
-- 要确认每个节点此刻的角色和 zxid（判断是否发生了选举、有没有节点掉队）：`word` 传 `srvr`。
-- 连接数异常，要找出是哪个客户端：`word` 传 `cons`。
-- 只想知道进程是否还在应答：`word` 传 `ruok`。
+指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的操作，`host` 填节点所在的主机，每个节点各查一次，不要给 `container`：
+- 现场没有开 ZooKeeper 的指标输出：`four_letter` 的 `word` 传 `mntr`，返回里有角色（`zk_server_state`）、延迟、待处理请求数、连接数、znode 数，leader 上还有 follower 数。
+- 要确认每个节点此刻的角色和 zxid（是否发生了选举、有没有节点掉队）：`word` 传 `srvr`。
+- 连接数异常，要找出是哪个客户端：`word` 传 `cons`；只想知道进程是否还在应答：`ruok`。
 
-节点回「is not executed because it is not in the whitelist」说明它没有放开这条命令（`4lw.commands.whitelist`），在报告里写明需人工确认。工具返回「不适用」「主机未授权」或「不支持」时同样处理，不要重试。
+工具结果的开头写着组件和版本，固定操作会按版本自动选写法。操作失败时结果里有组件的原始报错：按那个版本号，用 `zookeeper_four_letter` 自己写等价的只读四字命令再试（只能用只报告状态的四字命令）；同一个连接上诊断查询连续失败 3 次后会被拦下，那时把这一项写进缺口。工具返回「不适用」「主机未授权」「主机上没有登记 zookeeper 连接」时，写明这一项需人工确认，不要重试。节点回「is not executed because it is not in the whitelist」说明它没有放开这条命令（`4lw.commands.whitelist`），写明需人工确认。
+
+### 版本差异
+只列影响排查判断的差异；写法上的差异由操作按版本自动处理。
+
+| 版本 | 差异 |
+|---|---|
+| 3.5 | 四字命令默认只放开 `srvr`，其余要在 `4lw.commands.whitelist` 里列出；3.4 默认全部可用 |
+| 3.6 | 有内置的 Prometheus 指标输出（`metricsProvider`），开了它时优先查指标 |
 
 ## 判断依据
 - 所有实例都没有 leader 序列、`looking_count` 持续增加，或在线的投票成员不超过半数：根因是 ZooKeeper 集群失去多数，报告对象写集群而不是某一个节点，并写明是哪几个节点先后下线、哪一个下线后跌破多数。

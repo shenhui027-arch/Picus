@@ -27,7 +27,7 @@ func CheckRequest(component string, r Request) *Violation {
 		return checkMySQLRequest(info.SQL, r.SQL.Statement)
 	case ProtocolPostgres:
 		if !slices.Contains(postgresFormats, r.SQL.Format) ||
-			r.SQL.Database != "" && !matchHTTPPattern(databasePattern, r.SQL.Database) {
+			r.SQL.Database != "" && !matchHTTPPattern(databaseNamePattern, r.SQL.Database) {
 			return refuseRequest("sql.syntax", "sql", "不支持该输出格式或数据库名")
 		}
 		return checkPostgresRequest(r.SQL.Statement)
@@ -50,39 +50,49 @@ var (
 	postgresFormats = []string{"", "aligned", "expanded", "unaligned", "tuples"}
 )
 
-const databasePattern = `^[A-Za-z0-9_]{1,64}$`
+const databaseNamePattern = `^[A-Za-z0-9_]{1,64}$`
 
 type KafkaParam struct {
 	Pattern  string
 	Required bool
 }
 
+const kafkaGroup = `^[A-Za-z0-9._-]{1,200}$`
+const kafkaTopic = `^[A-Za-z0-9._-]{1,249}$`
+const kafkaBroker = `^[0-9]{1,10}$`
+const kafkaBool = `^(true|false)$`
+const kafkaTopicList = `^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+){0,63}$`
+const kafkaBrokerList = `^[0-9]{1,10}(,[0-9]{1,10}){0,63}$`
+
+// Diagnostic parameter patterns cover all requests that use each name.
 var kafkaParams = map[string]string{
-	"group": `^[A-Za-z0-9._-]{1,200}$`,
-	"topic": `^[A-Za-z0-9._-]{1,249}$`,
-	"broker": `^[0-9]{1,10}$`,
-	"internal": `^(true|false)$`,
-	"view": `^(status|replication)$`,
+	"group":    `^(?:[A-Za-z0-9._-]{1,200}|\*)$`,
+	"topic":    kafkaTopicList,
+	"broker":   kafkaBrokerList,
+	"internal": kafkaBool,
+	"members":  kafkaBool,
+	"verbose":  kafkaBool,
+	"view":     `^(status|replication)$`,
 }
 
 // KafkaRequestTypes maps each read-only management request to its allowed parameters.
 var KafkaRequestTypes = map[string]map[string]KafkaParam{
-	"list_groups": nil,
-	"describe_group": {"group": {kafkaParams["group"], true}},
-	"group_lag": {"group": {kafkaParams["group"], true}},
-	"list_topics": {"internal": {kafkaParams["internal"], false}},
-	"describe_topic": {"topic": {kafkaParams["topic"], true}},
-	"topic_configs": {"topic": {kafkaParams["topic"], true}},
-	"under_replicated": {"topic": {kafkaParams["topic"], false}},
-	"unavailable_partitions": {"topic": {kafkaParams["topic"], false}},
-	"under_min_isr": {"topic": {kafkaParams["topic"], false}},
-	"at_min_isr": {"topic": {kafkaParams["topic"], false}},
-	"broker_metadata": nil,
-	"broker_configs": {"broker": {kafkaParams["broker"], true}},
-	"log_dirs": {"broker": {kafkaParams["broker"], false}, "topic": {kafkaParams["topic"], false}},
-	"api_versions": nil,
-	"describe_quorum": {"view": {kafkaParams["view"], false}},
-	"end_offsets": {"topic": {kafkaParams["topic"], true}},
+	"list_groups":            nil,
+	"describe_group":         {"group": {kafkaParams["group"], true}, "members": {kafkaBool, false}, "verbose": {kafkaBool, false}},
+	"group_lag":              {"group": {kafkaParams["group"], true}},
+	"list_topics":            {"internal": {kafkaBool, false}, "topic": {kafkaTopic, false}},
+	"describe_topic":         {"topic": {kafkaTopic, false}},
+	"topic_configs":          {"topic": {kafkaTopic, true}},
+	"under_replicated":       {"topic": {kafkaTopic, false}},
+	"unavailable_partitions": {"topic": {kafkaTopic, false}},
+	"under_min_isr":          {"topic": {kafkaTopic, false}},
+	"at_min_isr":             {"topic": {kafkaTopic, false}},
+	"broker_metadata":        nil,
+	"broker_configs":         {"broker": {kafkaBroker, true}},
+	"log_dirs":               {"broker": {kafkaParams["broker"], false}, "topic": {kafkaParams["topic"], false}},
+	"api_versions":           nil,
+	"describe_quorum":        {"view": {kafkaParams["view"], false}},
+	"end_offsets":            {"topic": {kafkaTopic, true}},
 }
 
 func checkKafkaRequest(r *KafkaRequest) *Violation {
@@ -91,8 +101,17 @@ func checkKafkaRequest(r *KafkaRequest) *Violation {
 		return refuseRequest("kafka.type", "kafka", "未知的 Kafka 管理查询类型")
 	}
 	for name, value := range r.Params {
-		if !matchHTTPPattern(params[name].Pattern, value) {
+		pattern := params[name].Pattern
+		if !matchHTTPPattern(pattern, value) {
 			return refuseRequest("kafka.param", "kafka", "Kafka 参数多余或取值格式不对")
+		}
+		// Bound each topic separately to avoid Go's nested repetition limit.
+		if pattern == kafkaTopicList {
+			for topic := range strings.SplitSeq(value, ",") {
+				if len(topic) > 249 {
+					return refuseRequest("kafka.param", "kafka", "Kafka 主题名不能超过 249 个字符")
+				}
+			}
 		}
 	}
 	for name, param := range params {

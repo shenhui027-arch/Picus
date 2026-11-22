@@ -21,35 +21,9 @@ func init() { Register(mysqlDriver{}) }
 
 func (mysqlDriver) Protocol() string { return skilltool.ProtocolMySQL }
 
-func (mysqlDriver) Run(ctx context.Context, t *Target, op Op, out io.Writer) error {
-	if (op.Program != "mysql" && op.Program != "mariadb") || skilltool.CheckArgv(t.Component, op.Program, op.Args) != nil {
-		return Errorf(KindConfig, "MySQL command is not allowed")
-	}
-	var statement, database string
-	vertical, table, noHeader := false, false, false
-	for i := 0; i < len(op.Args); i++ {
-		option, value, inline := strings.Cut(op.Args[i], "=")
-		switch option {
-		case "-E", "--vertical":
-			vertical = true
-		case "-t", "--table":
-			table = true
-		case "-N", "--skip-column-names":
-			noHeader = true
-		case "-e", "--execute", "-D", "--database":
-			if !inline {
-				i++
-				value = op.Args[i]
-			}
-			if option == "-e" || option == "--execute" {
-				statement = value
-			} else {
-				database = value
-			}
-		}
-	}
-
-	conn, err := connectMySQL(ctx, t, database)
+func (mysqlDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) error {
+	request := call.Request.SQL
+	conn, err := connectMySQL(ctx, t)
 	if err != nil {
 		return err
 	}
@@ -69,18 +43,19 @@ func (mysqlDriver) Run(ctx context.Context, t *Target, op Op, out io.Writer) err
 		_ = mysqlExec(conn, fmt.Sprintf("SET query_timeout = %d", max(1, (ms+999)/1000)))
 	}
 
-	writer := rowWriter{out: out, style: StyleBatch}
-	switch {
-	case vertical:
+	// CheckRequest excludes credential tables such as mysql.user. Rows need no content-level masking.
+	writer := rowWriter{out: out, style: StyleTable}
+	switch request.Format {
+	case "vertical":
 		writer.style = StyleVertical
-	case table:
-		writer.style = StyleTable
-	case noHeader:
+	case "batch":
+		writer.style = StyleBatch
+	case "batch-noheader":
 		writer.style = StyleBatchNoHeader
 	}
 	result := new(mysql.Result)
 	defer result.Close()
-	err = conn.ExecuteSelectStreaming(statement, result, func(values []mysql.FieldValue) error {
+	err = conn.ExecuteSelectStreaming(request.Statement, result, func(values []mysql.FieldValue) error {
 		row := make([]string, len(values))
 		for i := range values {
 			if values[i].Type == mysql.FieldValueTypeString {
@@ -106,7 +81,7 @@ func (mysqlDriver) Run(ctx context.Context, t *Target, op Op, out io.Writer) err
 }
 
 func (mysqlDriver) Probe(ctx context.Context, t *Target) (string, error) {
-	conn, err := connectMySQL(ctx, t, "")
+	conn, err := connectMySQL(ctx, t)
 	if err != nil {
 		return "", err
 	}
@@ -120,7 +95,38 @@ func (mysqlDriver) Probe(ctx context.Context, t *Target) (string, error) {
 	if err != nil || value != 1 {
 		return "", Errorf(KindProtocol, "unexpected SELECT 1 response")
 	}
-	return t.Sanitize(fmt.Sprintf("SELECT 1 返回 1（服务端 %s）", strings.TrimRight(conn.GetServerVersion(), "\x00"))), nil
+	version, _ := mysqlVersion(ctx, t, conn)
+	label := map[string]string{"mysql": "MySQL", "tidb": "TiDB", "starrocks": "StarRocks", "doris": "Doris"}[t.Component]
+	return probeSummary(t, "SELECT 1 返回 1", label, version), nil
+}
+
+func (mysqlDriver) Version(ctx context.Context, t *Target) (string, error) {
+	conn, err := connectMySQL(ctx, t)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	return mysqlVersion(ctx, t, conn)
+}
+
+func mysqlVersion(ctx context.Context, t *Target, conn *client.Conn) (string, error) {
+	statement := "SELECT VERSION()"
+	switch t.Component {
+	case "starrocks":
+		statement = "SELECT current_version()"
+	case "doris":
+		statement = "SELECT @@version_comment"
+	}
+	result, err := conn.Execute(statement)
+	if err != nil {
+		return "", mysqlFailure(ctx, t, err, KindServer)
+	}
+	defer result.Close()
+	version, err := result.GetString(0, 0)
+	if err != nil {
+		return "", mysqlFailure(ctx, t, err, KindProtocol)
+	}
+	return strings.TrimSpace(strings.TrimRight(version, "\x00")), nil
 }
 
 func mysqlExec(conn *client.Conn, statement string) error {
@@ -131,13 +137,10 @@ func mysqlExec(conn *client.Conn, statement string) error {
 	return err
 }
 
-func connectMySQL(ctx context.Context, t *Target, database string) (*client.Conn, error) {
+func connectMySQL(ctx context.Context, t *Target) (*client.Conn, error) {
 	settings, err := mysqlDefaults(t)
 	if err != nil {
 		return nil, err
-	}
-	if database != "" {
-		settings.database = database
 	}
 	defaultMode := "disable"
 	if t.Component == skilltool.ComponentMySQL {

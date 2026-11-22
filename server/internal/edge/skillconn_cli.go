@@ -604,6 +604,8 @@ func testConnection(ctx context.Context, r *skillToolRunner, driver skillclient.
 		return false, fmt.Sprintf("超时（10 秒），地址 %s 可能不通", conn.Address)
 	}
 	if err == nil {
+		key := newSkillVersionKey(conn.Component, conn.Name, conn.Address)
+		r.versions.put(key, skillVersion{raw: target.ProbedVersion(), at: time.Now()})
 		return true, fmt.Sprintf("%s（%d ms）", target.Sanitize(detail), time.Since(started).Milliseconds())
 	}
 	var classified *skillclient.Error

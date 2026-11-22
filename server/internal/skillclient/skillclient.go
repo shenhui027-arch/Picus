@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strconv"
+	"strings"
 	"time"
 
 	"picus/internal/skilltool"
@@ -18,7 +20,9 @@ type Driver interface {
 	Protocol() string
 	// Run writes the result of an operation already rendered and approved by skilltool.
 	// Empty results write nothing. Failures are *Error.
-	Run(ctx context.Context, t *Target, op Op, out io.Writer) error
+	Run(ctx context.Context, t *Target, call Call, out io.Writer) error
+	// Version returns the raw string accepted by skilltool.ParseVersion.
+	Version(ctx context.Context, t *Target) (string, error)
 	// Probe makes the lightest read-only call and returns a one-line summary.
 	Probe(ctx context.Context, t *Target) (string, error)
 }
@@ -41,12 +45,12 @@ func DriverFor(component string) (Driver, skilltool.ComponentInfo, bool) {
 	return d, info, ok && d != nil
 }
 
-// Op holds one approved command or builtin operation.
-type Op struct {
-	Program     string
-	Args        []string
-	Builtin     string
-	BuiltinArgs map[string]string
+// Call holds a protocol request approved by skilltool.CheckRequest and optional redis-cli settings.
+type Call struct {
+	Request    skilltool.Request
+	RedisDB    int  // redis-cli -n
+	RedisNoRaw bool // redis-cli --no-raw
+	RedisTLS   bool // redis-cli --tls requires TLS
 }
 
 // Target is an endpoint and the local connection data resolved by the Edge.
@@ -63,11 +67,15 @@ type Target struct {
 	ClientConfig []byte
 	// ReadFile opens files named by client_config under the Edge's protected file rules.
 	// A nil function refuses every file.
-	ReadFile func(path string) ([]byte, error)
-	Timeout  time.Duration
-	Dialer   *Dialer
-	secrets  []string
+	ReadFile      func(path string) ([]byte, error)
+	Timeout       time.Duration
+	Dialer        *Dialer
+	secrets       []string
+	probedVersion string
 }
+
+// ProbedVersion returns the raw version read during a successful Probe.
+func (t *Target) ProbedVersion() string { return t.probedVersion }
 
 // AddSecret marks a credential discovered in the local client configuration.
 func (t *Target) AddSecret(s string) {
@@ -94,6 +102,28 @@ func (t *Target) configFile(path string) ([]byte, error) {
 		return nil, Errorf(KindConfig, "client_config could not read a referenced file")
 	}
 	return data, nil
+}
+
+// probeSummary keeps the raw version for the Edge cache and displays its parsed number.
+func probeSummary(t *Target, summary, label, raw string) string {
+	t.probedVersion = t.Sanitize(raw)
+	if raw == "" {
+		return summary
+	}
+	if version, ok := skilltool.ParseVersion(t.Component, raw); ok {
+		parts := make([]string, len(version.Parts))
+		for i, part := range version.Parts {
+			parts[i] = strconv.Itoa(part)
+		}
+		raw = strings.Join(parts, ".")
+		switch version.Flavor {
+		case "mariadb":
+			label = "MariaDB"
+		case "kraft", "zookeeper":
+			raw += " " + version.Flavor
+		}
+	}
+	return t.Sanitize(summary + "（" + label + " " + raw + "）")
 }
 
 func remaining(ctx context.Context, fallback time.Duration) time.Duration {

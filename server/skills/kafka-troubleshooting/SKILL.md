@@ -1,6 +1,7 @@
 ---
 name: kafka-troubleshooting
 description: "Kafka broker 下线、controller 切换、离线分区或副本不足、消费积压、请求变慢、磁盘告急时，用现有指标定位是哪一个 broker、主题或消费组，以及问题出在生产侧、消费侧还是 broker 自身。"
+compatibility: "kafka >=2.8"
 metadata:
   category: "消息队列"
   description.en: "For broker loss, controller changes, offline or under-replicated partitions, consumer lag, slow requests or disk pressure: use existing metrics to find the broker, topic or consumer group involved, and whether the producer side, the consumer side or the broker itself is at fault."
@@ -49,12 +50,22 @@ metadata:
    - 主题的保留时间和保留大小配置没有指标，需人工确认。
 
 ## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的工具，`host` 填 broker 所在的主机（跑在容器里时再给 `container`）：
-- 第 4 步积压只落在个别分区，或成员数没有变而消费速率下降：用 `consumer_group_describe` 看每个分区由哪个成员消费、哪些分区没有成员；怀疑反复重平衡时用 `consumer_group_state` 看消费组状态。
-- 第 3 步要知道缺的是哪个 broker 上的副本：先用 `under_replicated_partitions` 列出全部副本不足的分区，再对具体主题用 `topic_describe` 看 leader、副本和 ISR。
-- 现场没有 kafka_exporter 或 JMX 指标时，用这几个工具代替第 3、4 步里对应的查询。
+指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的操作，`host` 填 broker 所在的主机，不要给 `container`：
+- 积压只落在个别分区，或成员数没变而消费速率下降：`consumer_group_describe` 看每个分区由哪个成员消费、哪些分区没有成员；怀疑反复重平衡时用 `consumer_group_state`。
+- 要知道缺的是哪个 broker 上的副本：先用 `under_replicated_partitions` 列出全部副本不足的分区，再对具体主题用 `topic_describe`。
+- 要知道当前有哪些 broker、谁是 controller：`broker_list`；KRaft 集群的元数据仲裁（leader、各 voter 落后多少）：`quorum_status`。
+- 现场没有 kafka_exporter 或 JMX 指标时，用这几个操作代替第 3、4 步里对应的查询。
 
-工具返回「不适用」「主机未授权」或「不支持」时，在报告里写明这一项需人工确认，不要重试。工具只读，改不了任何东西；处置仍然交给人。
+工具结果的开头写着组件和版本，固定操作会按版本自动选写法。操作失败时结果里有组件的原始报错：按那个版本号，用 `kafka_admin` 自己写等价的只读管理查询（选请求类型、改参数）再试（只有固定的只读请求类型）；同一个连接上诊断查询连续失败 3 次后会被拦下，那时把这一项写进缺口。工具返回「不适用」「主机未授权」「主机上没有登记 kafka 连接」时，写明这一项需人工确认，不要重试。操作只读，处置交给人。
+
+### 版本差异
+只列影响排查判断的差异；写法上的差异由操作按版本自动处理。
+
+| 版本 | 差异 |
+|---|---|
+| KRaft（3.3 起可用于生产，4.0 起是唯一模式） | controller 是元数据仲裁的 leader，`activecontrollercount` 只在 controller 节点上为 1；controller 切换看仲裁 leader 的变化（`quorum_status`），不看 ZooKeeper 会话。ZooKeeper 模式的集群上 `quorum_status` 没有适用的写法 |
+| ZooKeeper 模式 | controller 反复切换、broker 同时掉线时先查 ZooKeeper（「ZooKeeper 排查」） |
+| 4.0 | 新的消费组协议（KIP-848）下组状态是 `Assigning`、`Reconciling`、`Stable` 等，和经典协议的 `PreparingRebalance`、`CompletingRebalance` 不同 |
 
 ## 判断依据
 - broker 数减少、同一时间副本不足的分区数上升、controller 未变或随即切换到别的 broker：根因是那一个 broker 不可用，副本不足和 ISR 收缩是结果。被停止还是异常退出以重启记录为准。

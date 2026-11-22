@@ -6,10 +6,14 @@ import (
 	"testing"
 )
 
-func TestRedisArgs(t *testing.T) {
-	got := parseRedisArgs([]string{"--raw", "--no-raw", "--tls", "-n", "3", "INFO", "memory"})
-	if got.raw || !got.tls || got.db != 3 || !reflect.DeepEqual(got.command, []any{"INFO", "memory"}) {
-		t.Errorf("unexpected arguments: %+v", got)
+func TestRedisConfigRedaction(t *testing.T) {
+	rows := []any{"requirepass", "secret", "masterauth", "secret", "TLS-KEY-FILE-PASS", "secret",
+		"tls-client-key-file-pass", "secret", "masteruser", "keeper", "maxmemory", "512"}
+	redactRedisConfig(rows)
+	want := []any{"requirepass", "***", "masterauth", "***", "TLS-KEY-FILE-PASS", "***",
+		"tls-client-key-file-pass", "***", "masteruser", "keeper", "maxmemory", "512"}
+	if !reflect.DeepEqual(rows, want) {
+		t.Fatalf("redacted fields: %v, want %v", rows, want)
 	}
 }
 

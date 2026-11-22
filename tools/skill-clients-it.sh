@@ -3,17 +3,20 @@
 # of each where the operations differ: Redis 6 and 7 (7 also with TLS), MySQL 5.7 and 8.4 (8.4 with
 # its own self-signed certificates), PostgreSQL 13 and 16, Kafka in ZooKeeper mode (Confluent 7.7,
 # Kafka 3.7) and in KRaft mode (Kafka 3.9, PLAINTEXT and SASL PLAIN / SCRAM-SHA-256), ZooKeeper 3.9,
-# TiDB 7.5 (standalone) and PD 7.5. Each runs in a throwaway container on a private network; the
+# TiDB 7.5 (standalone), PD 7.5, StarRocks 3.3 (all-in-one) and Doris 2.1 (one FE, one BE). Each runs in a throwaway container on a private network; the
 # tests skip without the PICUS_IT_* variables this script sets.
 # Go runs in a container, as in tools/gate.sh, so the host only needs Docker.
 # Usage: tools/skill-clients-it.sh [go test -run pattern]
+# The verification record (one table row per operation, variant and version) is written to
+# skill-clients-record.md in the current directory.
 set -u
 ROOT=$(git rev-parse --show-toplevel) || exit 2
 cd "$ROOT" || exit 2
 RUN=${1:-.}
 NET=picus-it-$$
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/picus-it.XXXXXX") || exit 2
-NAMES="redis6 redis redis-tls mysql57 mysql postgres13 postgres zookeeper kafka-zk-zookeeper kafka-zk kafka tidb pd"
+NAMES="redis6 redis redis-tls mysql57 mysql postgres13 postgres zookeeper kafka-zk-zookeeper kafka-zk kafka tidb pd starrocks doris-fe doris-be"
+RECORD_OUT=$(pwd)/skill-clients-record.md
 cleanup() {
   for n in $NAMES; do docker rm -fv "$NET-$n" >/dev/null 2>&1; done
   docker network rm "$NET" >/dev/null 2>&1
@@ -87,6 +90,12 @@ run tidb pingcap/tidb:v7.5.1
 run pd pingcap/pd:v7.5.1 --name=pd --data-dir=/data --client-urls=http://0.0.0.0:2379 --advertise-client-urls=http://pd:2379 \
   --peer-urls=http://0.0.0.0:2380 --advertise-peer-urls=http://pd:2380 --initial-cluster=pd=http://pd:2380
 
+# StarRocks all-in-one (FE and BE in one container) and Doris with one FE and one BE. Doris's BE
+# needs vm.max_map_count >= 2000000 on the Docker host.
+run starrocks starrocks/allin1-ubuntu:3.3.9
+run doris-fe -e FE_SERVERS=fe1:doris-fe:9010 -e FE_ID=1 apache/doris:fe-2.1.7
+run doris-be -e FE_SERVERS=fe1:doris-fe:9010 -e BE_ADDR=doris-be:9050 apache/doris:be-2.1.7
+
 wait_for redis6 docker exec "$NET-redis6" redis-cli -a it-redis-pass --no-auth-warning ping
 wait_for redis docker exec "$NET-redis" redis-cli -a it-redis-pass --no-auth-warning ping
 wait_for mysql57 docker exec "$NET-mysql57" mysql -uroot -pit-root-pass -e "SELECT 1"
@@ -97,6 +106,8 @@ wait_for zookeeper docker exec "$NET-zookeeper" sh -c 'echo ruok | nc -w 2 local
 wait_for kafka-zk docker exec "$NET-kafka-zk" kafka-broker-api-versions --bootstrap-server localhost:9092
 wait_for kafka docker exec "$NET-kafka" /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092
 wait_for pd docker exec "$NET-pd" sh -c 'wget -qO- http://127.0.0.1:2379/pd/api/v1/version'
+wait_for starrocks docker exec "$NET-starrocks" sh -c 'mysql -h127.0.0.1 -P9030 -uroot -e "SHOW BACKENDS" | grep -q true'
+wait_for doris-fe docker exec "$NET-doris-fe" sh -c 'mysql -h127.0.0.1 -P9030 -uroot -e "SELECT 1"'
 sleep 10  # TiDB's image has no client to poll it with; give it time to bootstrap its system tables.
 
 # Read-only accounts, as the deployment guide recommends.
@@ -113,7 +124,8 @@ docker exec "$NET-kafka" /opt/kafka/bin/kafka-configs.sh --bootstrap-server loca
   --add-config 'SCRAM-SHA-256=[iterations=4096,password=it-kafka-pass]' --entity-type users --entity-name picus >/dev/null || fail "kafka scram user"
 chmod 644 "$WORK"/*.pem 2>/dev/null
 
-MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" -v "$ROOT:/repo" -v "$WORK:/it:ro" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build \
+mkdir -p "$WORK/record" && : > "$WORK/record/record.md"
+MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" -v "$ROOT:/repo" -v "$WORK:/it:ro" -v "$WORK/record:/it-record" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build \
   -w /repo/server -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" \
   -e PICUS_IT_REDIS6_ADDR=redis6:6379 -e PICUS_IT_REDIS_ADDR=redis:6379 -e PICUS_IT_REDIS_PASSWORD=it-redis-pass \
   -e PICUS_IT_REDIS_TLS_ADDR=redis-tls:6380 -e PICUS_IT_REDIS_CA=/it/ca.pem \
@@ -125,4 +137,11 @@ MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" -v "$ROOT:/repo" -v "$WORK:/
   -e PICUS_IT_KAFKA_SASL_USER=picus -e PICUS_IT_KAFKA_SASL_PASSWORD=it-kafka-pass \
   -e PICUS_IT_ZOOKEEPER_ADDR=zookeeper:2181 \
   -e PICUS_IT_TIDB_ADDR=tidb:4000 -e PICUS_IT_TIDB_USER=root -e PICUS_IT_PD_ADDR=pd:2379 \
+  -e PICUS_IT_STARROCKS_ADDR=starrocks:9030 -e PICUS_IT_DORIS_ADDR=doris-fe:9030 \
+  -e PICUS_IT_MYSQL_ROOT_PASSWORD=it-root-pass -e PICUS_IT_POSTGRES_ROOT_USER=postgres -e PICUS_IT_POSTGRES_ROOT_PASSWORD=it-root-pass \
+  -e PICUS_IT_RECORD=/it-record/record.md \
   golang:1.24-alpine sh -c "go test -count=1 -p 1 -run '$RUN' ./internal/skillclient/ ./internal/edge/ ./internal/skillops/"
+status=$?
+{ echo "| 组件 | 版本 | 操作 | 变体 | 结果 | 故障复现 |"; echo "|---|---|---|---|---|---|"; cat "$WORK/record/record.md"; } > "$RECORD_OUT"
+echo "verification record: $RECORD_OUT"
+exit $status

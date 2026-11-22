@@ -33,12 +33,12 @@ func DiagnosticParams(protocol string) []Param {
 		return []Param{statement, {Name: "format", Type: TypeEnum, Values: []string{"table", "vertical", "batch"}, Default: "table"}}
 	case ProtocolPostgres:
 		return []Param{statement, {Name: "format", Type: TypeEnum, Values: []string{"aligned", "expanded", "unaligned"}, Default: "aligned"},
-			{Name: "database", Type: TypeString, Pattern: databasePattern}}
+			{Name: "database", Type: TypeString, Pattern: databaseNamePattern}}
 	case ProtocolRedis:
 		return []Param{{Name: "command", Type: TypeText, Required: true, Description: "一条诊断命令和参数，空格分隔，参数含空格时用双引号"}}
 	case ProtocolKafka:
 		params := []Param{{Name: "request", Type: TypeEnum, Values: slices.Sorted(maps.Keys(KafkaRequestTypes)), Required: true}}
-		for _, name := range []string{"group", "topic", "broker", "internal", "view"} {
+		for _, name := range []string{"group", "topic", "broker", "internal", "view", "members", "verbose"} {
 			params = append(params, Param{Name: name, Type: TypeString, Pattern: kafkaParams[name]})
 		}
 		return params

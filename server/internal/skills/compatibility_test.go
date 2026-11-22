@@ -37,7 +37,7 @@ func TestParseCompatibility(t *testing.T) {
 func TestDistinctCatalogOperationCallNames(t *testing.T) {
 	e := entry{Package: Package{Meta: Meta{Compatibility: "mysql >=5.7; tidb >=6.5"}}}
 	tools := catalogTools(e, true)
-	for name, component := range map[string]string{"processlist": "mysql", "tidb.processlist": "tidb"} {
+	for name, component := range map[string]string{"processlist": "mysql", "tidb_processlist": "tidb"} {
 		i := slices.IndexFunc(tools, func(t declaredTool) bool { return t.nameForCall() == name })
 		if i < 0 || tools[i].Component != component || tools[i].Op.Name != "processlist" {
 			t.Fatalf("%s did not resolve to %s", name, component)

@@ -14,6 +14,7 @@ Picus 把会随生态增长的产品知识做成内置目录，打包在程序�
 | `os-eol/` | 操作系统停止支持日期 | `platform`（不区分大小写） | `aliases` 只追加，不能挪用其他平台的别名。`releases` 按版本前缀合并并覆盖已有值。 |
 | `toolsets/` | 调查时常驻的工具 | `id` | `resident`、`on_demand`、`match.object_kinds`、`match.has_labels` 只追加，`match.labels` 按标签名合并、同名值可覆盖。 |
 | `fusion/` | 告警融合：哪些规则名算主机本身的故障（`host_rules`），哪些标签说明同属一组（`peer_labels`）、只加少量分（`shared_labels`）；列表只追加 | `name` | `host_rules`、`peer_labels`、`shared_labels` 只追加，不能删除下层已有项。 |
+| `skill-ops/` | 技能操作：各组件的只读操作和按版本区间的写法（变体）。可以给已有操作加变体（例如适配现场的特殊版本），或新增操作；每个变体加载时都要过和 Edge 一样的只读策略（SQL 过解析器、只查系统库，Redis 只用诊断命令，HTTP 只 GET 白名单前缀），不合规的报出文件名和字段 | `id`（`<组件>.<操作>`） | 同 `id` 时现场的 `variants` 排在内置变体前面（先被选中），给了的标量字段覆盖，`params` 整组替换；`disable: true` 停用内置操作。`component` 固定。 |
 | `redaction/` | 脱敏规则：追加或覆盖自己的正则，停用个别（`disable`）或全部（`builtin: false`）内置规则。**停用后口令、令牌、密钥可能以明文进入模型上下文和调查存档** | 正则按 `name`，设置用 `_settings` | 管理员可用 `builtin` 覆盖内置规则总开关。`disable` 各层累加，界面层不能重新启用下层停用的规则。同名现场正则连同样例整条替换。 |
 | `notification-policies/` | 通知策略：告警发到哪些通知渠道、多久提醒一次、哪些时段才发；一棵树，和 Alertmanager 的 route 对应。Picus 据此生成 alertmanager.yml | `name` | 同名整项替换。根节点 `default` 不能删，`name`、`parent` 固定；导入写入的 `passthrough` 固定。 |
 | `alert-rules/` | 自定义告警规则：Picus 写进 Prometheus 的规则目录并触发重载 | `name` | 同名后加载者覆盖写出的字段，`labels` 整组替换，`name` 固定。最多 500 条。 |

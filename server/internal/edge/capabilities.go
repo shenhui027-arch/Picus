@@ -102,8 +102,7 @@ func (a *Agent) capabilities(info ContainerInfo, scopes ...*edgeproto.SkillToolS
 	if len(scopes) != 0 {
 		skillScope = scopes[0]
 	} else {
-		runner := skillToolRunner{cfg: a.SkillTools}
-		skillScope = runner.scope()
+		skillScope = a.skillToolScope()
 	}
 	tools := capability(edgeproto.CapSkillTool, skillScope.Enabled)
 	scripts := capability(edgeproto.CapSkillScripts, skillScope.Enabled && skillScope.Scripts)

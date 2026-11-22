@@ -1,6 +1,7 @@
 ---
 name: tidb-troubleshooting
 description: "TiDB 查询变慢、报错或节点告警时，按 TiDB 节点、TiKV 存储节点、PD 与 Region 调度、锁冲突与长事务、DDL 卡住五个方向取证，确定是哪一类、哪个节点、从何时开始。"
+compatibility: "tidb >=6.5; tidb-pd >=6.5"
 metadata:
   category: "数据库"
   description.en: "Investigate TiDB slowdowns, errors, or node alerts across TiDB servers, TiKV stores, PD and Region scheduling, lock contention and long transactions, and stuck DDL. Identify the failure type, affected node, and onset."
@@ -27,15 +28,24 @@ TiDB 查询变慢或报错、连接数异常，TiDB、TiKV、PD 节点告警。�
 7. DDL：日志搜 `ddl`、`job`、`add index`，对照 DDL 开始时间与慢查询、写入延迟的变化。
 
 ## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的工具。SQL 类工具的 `host` 填登记了 TiDB 连接的主机，PD 类工具（`pd_` 开头）的 `host` 填登记了 `tidb-pd` 连接的主机；一台主机上登记了多个同类连接时用 `connection` 指定。这些工具不要给 `container`：
-- 要知道集群由哪些 TiDB、TiKV、PD 实例组成、各自版本和已运行多久：用 `cluster_info`。
-- 要知道每个 TiKV store 的状态（Up、Disconnected、Offline、Tombstone）、可用空间、leader 和 Region 数、最近心跳：用 `store_status`，或从 PD 看用 `pd_stores`。
-- 查询变慢或连接数上升，要知道此刻每台 TiDB 上在跑哪些语句、跑了多久：用 `processlist`。
-- 锁冲突上升，要知道是哪个事务在等哪个事务：用 `lock_waits`，再用 `processlist` 看持有方。
-- 怀疑 DDL 卡住或正在加索引拖慢写入：用 `ddl_jobs`。
-- PD 是否健康、谁是 leader：用 `pd_health`、`pd_members`；读写热点落在哪些 Region 和 store：用 `pd_hotspot`；缺副本、副本下线等异常 Region：用 `pd_region_check`，`state` 传 `miss-peer`、`down-peer` 等。
+指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的操作，不要给 `container`。SQL 类操作的 `host` 填登记了 tidb 连接的主机，`pd_` 开头的操作填登记了 `tidb-pd` 连接的主机；一台主机上登记了多个同类连接时用 `connection` 指定：
+- 集群由哪些 TiDB、TiKV、PD 实例组成，各自版本和已运行多久：`cluster_info`。
+- 每个 TiKV store 的状态（Up、Disconnected、Offline、Tombstone）、可用空间、leader 和 Region 数、最近心跳：`store_status`；从 PD 看用 `pd_stores`。
+- 查询变慢或连接数上升，此刻每台 TiDB 上在跑哪些语句、跑了多久：`processlist`。
+- 锁冲突上升，哪个事务在等哪个事务：`lock_waits`，再用 `processlist` 看持有方。
+- 怀疑 DDL 卡住或加索引拖慢写入：`ddl_jobs`。
+- PD 是否健康、谁是 leader：`pd_health`、`pd_members`；读写热点落在哪些 Region 和 store：`pd_hotspot`；缺副本、副本下线等异常 Region：`pd_region_check`，`state` 传 `miss-peer`、`down-peer` 等。
 
-工具返回「不适用」「主机未授权」「主机上没有登记 tidb 连接」或「不支持」时，在报告里写明这一项需人工确认，不要重试。工具只读；语句文本里可能带业务数据，报告里只引用定位问题需要的部分。
+工具结果的开头写着组件和版本（TiDB 自己的版本号，不是它报的 MySQL 兼容版本），固定操作会按版本自动选写法。操作失败时结果里有组件的原始报错：按那个版本号，用 `tidb_sql`（一条 SELECT、列出的 SHOW 或 EXPLAIN，只能查 information_schema、performance_schema、metrics_schema）或 `tidb_pd_get`（PD 的 `/pd/api/v1/` 下的只读路径）自己写等价的只读查询再试；同一个连接上诊断查询连续失败 3 次后会被拦下，那时把这一项写进缺口。工具返回「不适用」「主机未授权」「主机上没有登记 tidb 连接」时，写明这一项需人工确认，不要重试。语句文本里可能带业务数据，报告里只引用定位问题需要的部分。
+
+### 版本差异
+只列影响排查判断的差异；写法上的差异由操作按版本自动处理。
+
+| 版本 | 差异 |
+|---|---|
+| 7.0 起 | 悲观事务默认开启公平锁（`tidb_pessimistic_txn_fair_locking`），同一个 key 上的等待者排队，`lock_waits` 里可能有多个等待者对应一个持有者 |
+| 7.1 起 | 资源管控（resource group）可能限流查询，变慢时也要看 `information_schema.resource_groups` 和对应的 RU 指标 |
+| 7.1 起 | 打开 `tidb_enable_dist_task` 后加索引由分布式执行框架跑在多台 TiDB 上，`ddl_jobs` 的进度要结合各节点日志看，不只看 DDL owner |
 
 ## 判断依据
 - 单台 TiDB 延迟或错误突增、其他实例正常时，先看该实例的内存、连接和日志，再看它的流量是否单独增加；所有 TiDB 同时变慢时，从 TiKV 与 PD 找共同原因。

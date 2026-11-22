@@ -1,6 +1,7 @@
 ---
 name: redis-troubleshooting
 description: "Redis 变慢、报错或告警时，按内存与淘汰、主从复制、慢命令与大 key 阻塞、连接数、持久化 fork 五个方向取证，确定是哪一类、哪个实例、从何时开始。"
+compatibility: "redis >=5.0"
 metadata:
   category: "数据库"
   description.en: "Investigate Redis slowdowns, errors, or alerts across memory and eviction, replication, slow commands and large keys, connections, and persistence forks to determine the cause, affected instance, and onset."
@@ -34,12 +35,23 @@ Redis 响应变慢，应用读写报错，或内存、复制、连接数、持�
 9. 用 `search_knowledge(query=<现象或原文错误>)` 找已知案例。对齐每个实例的状态变化、日志首现及调用方影响，按相邻样本界定起点。状态样本有缺口时写明时间精度和覆盖范围。
 
 ## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的工具，`host` 填实例所在的主机（跑在容器里时再给 `container`；一台主机上有多个实例时用 `connection` 指定）：
-- 指标显示慢命令增多，要知道是哪条命令、哪个客户端：用 `slowlog`。
-- 连接数打满或输出缓冲占内存，要找出是哪个客户端：用 `client_list`。
-- 没有接 redis_exporter，或要核对实例自己此刻的主从角色、链路状态、持久化结果：用 `info`，`section` 传 `replication`、`persistence`、`memory` 等。
+指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的操作，`host` 填实例所在的主机，一台主机上有多个实例时用 `connection` 指定，不要给 `container`：
+- 慢命令增多，要知道是哪条命令、哪个客户端：`slowlog`。
+- 连接数打满或输出缓冲占内存，要找出是哪个客户端：`client_list`。
+- 核对实例此刻的主从角色、复制偏移：`role`；内存、持久化、命中率等各段：`info`（`section` 传 `replication`、`persistence`、`memory` 等）；内存构成和碎片：`memory_stats`。
+- 命令延迟上升，要看哪类命令慢：`latency`。
 
-工具返回「不适用」「主机未授权」或「不支持」时，在报告里写明这一项需人工确认，不要重试。工具只读；慢日志和连接列表里可能带业务键名，报告里只引用定位问题需要的部分。
+工具结果的开头写着组件和版本，固定操作会按版本自动选写法。操作失败时结果里有组件的原始报错：按那个版本号，用 `redis_command` 自己写等价的只读命令再试（只能用 INFO、SLOWLOG、CLIENT LIST、LATENCY、MEMORY STATS、CONFIG GET 等诊断命令，读业务键的命令会被拒绝）；同一个连接上诊断查询连续失败 3 次后会被拦下，那时把这一项写进缺口。工具返回「不适用」「主机未授权」「主机上没有登记 redis 连接」时，写明这一项需人工确认，不要重试。慢日志和连接列表里可能带业务键名，报告里只引用定位问题需要的部分。
+
+### 版本差异
+只列影响排查判断的差异；写法上的差异由操作按版本自动处理。
+
+| 版本 | 差异 |
+|---|---|
+| 7.0 | `INFO latencystats` 给出每类命令的延迟分位数（`latency` 自动用它）；6.x 只有 `LATENCY LATEST` 的事件峰值，而且要事先设了 `latency-monitor-threshold` 才有数据 |
+| 7.0 | AOF 改为多文件（`appenddirname` 目录加清单），持久化报错的原文和文件位置与 6.x 不同 |
+| 6.0 | 引入 ACL，账号可以只给只读权限；6.0 以前只有 `requirepass` |
+| 6.2 | `CLIENT LIST` 增加 `user`、`resp` 等字段，按用户定位连接要 6.2 及以上 |
 
 ## 判断依据
 - 用量接近 `maxmemory` 是线索。有 `redis_mem_not_counted_for_eviction_bytes` 时，从 `redis_memory_used_bytes` 扣除这部分再比上限。用客户端 `OOM command not allowed` 原文确认拒写。淘汰速率为零时，查 `redis_instance_info` 的 `maxmemory_policy`，区分 `noeviction` 与 `volatile-*` 下缺少可淘汰的 TTL 键。缺标签时写明策略待确认。`volatile-*` 下仍有 TTL 键时，写明具体淘汰条件待确认。

@@ -118,7 +118,8 @@ type Agent struct {
 
 	// methods answers the server's requests by method name. Nil selects DefaultMethods plus the
 	// scoped Executor; an absent method is answered with CodeUnimplemented.
-	methods map[string]Method
+	methods     map[string]Method
+	skillRunner *skillToolRunner
 	// spawn starts a terminal's shell; nil selects the pty-backed startShell.
 	spawn spawnFunc
 	// fileSpawn starts a file helper as the terminal user; nil selects startFileHelper.
@@ -196,11 +197,11 @@ func (a *Agent) defaults() {
 		a.outcomes.factsChanged = make(chan struct{}, 1)
 		a.restarts.outcomes = &a.outcomes
 		a.methods[edgeproto.MethodRestartsList] = a.restarts.method
-		runner := &skillToolRunner{
+		a.skillRunner = &skillToolRunner{
 			cfg: a.SkillTools, containers: a.Containers, stateDir: a.StateDir, log: a.Log,
 			slots: make(chan struct{}, edgeproto.SkillToolMaxConcurrent),
 		}
-		a.methods[edgeproto.MethodSkillToolRun] = runner.Run
+		a.methods[edgeproto.MethodSkillToolRun] = a.skillRunner.Run
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = nil // reloads go directly to the machine's loopback endpoint
 		a.methods[edgeproto.MethodManagedWrite] = (&managedWriter{
@@ -478,8 +479,7 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 		facts.Terminal = a.Terminal.scope(&a.factsPTY)
 		var runtime ContainerInfo
 		facts.Containers, runtime = a.Containers.scope(ctx)
-		runner := skillToolRunner{cfg: a.SkillTools}
-		facts.SkillTools = runner.scope()
+		facts.SkillTools = a.skillToolScope()
 		facts.Managed = a.Managed.paths()
 		facts.Capabilities = a.capabilities(runtime, facts.SkillTools)
 		facts.Host = hostSummary(theHost())

@@ -173,7 +173,7 @@ var commandPolicies = map[string]commandPolicy{
 
 var (
 	kafkaHostPattern = regexp.MustCompile("^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
-	databasePattern  = regexp.MustCompile("^[A-Za-z0-9_]{1,64}$")
+	databasePattern  = regexp.MustCompile(databaseNamePattern)
 	redisInfoPattern = regexp.MustCompile("^[a-z]+$")
 )
 

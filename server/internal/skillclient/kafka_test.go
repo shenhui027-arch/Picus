@@ -8,11 +8,22 @@ import (
 	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
-func TestKafkaArgs(t *testing.T) {
-	got := parseKafkaArgs([]string{"--bootstrap-server", "localhost:9092", "--describe", "--group=g", "--timeout", "123", "--members"})
-	if !got.flags["--describe"] || !got.flags["--members"] || got.options["--group"] != "g" ||
-		got.options["--timeout"] != "123" || got.options["--bootstrap-server"] != "" {
-		t.Errorf("unexpected flags or options: %+v", got)
+func TestKafkaConfigRedaction(t *testing.T) {
+	value := "test-value"
+	for _, tc := range []struct {
+		config kadm.Config
+		want   string
+	}{
+		{kadm.Config{Key: "unrecognized", Sensitive: true}, "***"},
+		{kadm.Config{Key: "SSL.KEYSTORE.PASSWORD", Value: &value}, "***"},
+		{kadm.Config{Key: "client.secret", Value: &value}, "***"},
+		{kadm.Config{Key: "listener.name.sasl.jaas.config", Value: &value}, "***"},
+		{kadm.Config{Key: "ssl.key.location", Value: &value}, "***"},
+		{kadm.Config{Key: "cleanup.policy", Value: &value}, value},
+	} {
+		if got, ok := kafkaConfigValue(tc.config); !ok || got != tc.want {
+			t.Errorf("%s: got %q (%v), want %q", tc.config.Key, got, ok, tc.want)
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 ---
 name: mysql-slow-query
 description: "数据库变慢、接口因数据库超时时，判断是不是慢查询、集中在哪类语句、影响哪些服务；每条语句都固定变慢而数据库内部正常时，转向应用到数据库之间的网络路径。"
+compatibility: "mysql >=5.7"
 metadata:
   category: "数据库"
   description.en: "Investigate slow queries, affected statements, and impacted services when the database slows down or requests time out, and turn to the network path between application and database when every statement is slower by the same amount while the database itself looks normal."
@@ -21,11 +22,22 @@ metadata:
 5. 用 `search_knowledge` 搜慢查询和索引相关的已知案例，有 SQL 证据时再按语句查。
 
 ## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的工具，`host` 填实例所在的主机（跑在容器里时再给 `container`；一台主机上有多个实例时用 `connection` 指定）：
-- 慢查询或活跃线程数正在上升，要知道此刻是哪些语句在跑、卡在什么状态：用 `processlist`。
-- 行锁等待上升，要知道是谁挡住了谁：用 `lock_waits`，再用 `processlist` 看持有方的会话在做什么。
+指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的操作，`host` 填实例所在的主机，一台主机上有多个实例时用 `connection` 指定，不要给 `container`：
+- 慢查询或活跃线程数正在上升，要知道此刻是哪些语句在跑、卡在什么状态：`processlist`。
+- 行锁等待上升，要知道是谁挡住了谁：`lock_waits`（按版本自动选锁视图），再用 `processlist` 看持锁的会话在做什么。
+- 要核对某个状态计数此刻的值（如 `Innodb_row_lock_current_waits`）：`global_status`。
 
-工具返回「不适用」「主机未授权」或「不支持」时，在报告里写明这一项需人工确认，不要重试。工具只读，结束会话、加索引等处置交给人；语句文本里可能带业务数据，报告里只引用定位问题需要的部分。
+工具结果的开头写着组件和版本，固定操作会按版本自动选写法。操作失败时结果里有组件的原始报错：按那个版本号，用 `mysql_sql` 自己写等价的只读查询再试（一条 SELECT、SHOW 或 EXPLAIN，只能查系统库）；同一个连接上诊断查询连续失败 3 次后会被拦下，那时把这一项写进缺口。工具返回「不适用」「主机未授权」「主机上没有登记 mysql 连接」时，写明这一项需人工确认，不要重试。结束会话、加索引等处置交给人；语句文本里可能带业务数据，报告里只引用定位问题需要的部分。
+
+### 版本差异
+只列影响排查判断的差异；写法上的差异由操作按版本自动处理。
+
+| 版本 | 差异 |
+|---|---|
+| 8.0 | 锁信息在 `performance_schema.data_locks`、`data_lock_waits`；5.7 是 `information_schema.innodb_locks`、`innodb_lock_waits`（8.0 已删除） |
+| 8.0 | 查询缓存已删除，`Qcache_*` 状态和相关判断不再适用 |
+| 5.7 | `max_execution_time` 只对 SELECT 生效；MariaDB 用 `max_statement_time`（秒） |
+| MariaDB | 没有 `performance_schema.data_lock_waits`，锁等待在 `information_schema` 的 InnoDB 视图里 |
 
 ## 判断依据
 - 延迟与慢查询速率同升且集中在少数已核实的语句时，优先检查索引、锁等待和执行计划。

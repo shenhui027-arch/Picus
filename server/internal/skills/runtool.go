@@ -463,6 +463,13 @@ func skillCallError(err error, host devices.ToolHost, component, name, container
 		}
 		return reason, skillToolError("主机「%s」上这个组件有多个连接，请用 connection 指定%s", name, hint)
 	}
+	if detail, ok := strings.CutPrefix(message, "not_readonly: "); ok {
+		rule, _, _ := strings.Cut(detail, ": ")
+		if hint := skilltool.RuleHint(rule); hint != "" {
+			detail += "。" + hint
+		}
+		return "not_readonly", skillToolError("主机「%s」的 Edge 拒绝执行（%s）", name, detail)
+	}
 	if strings.HasPrefix(reason, "invalid_args:") {
 		reason = "invalid_args"
 	}

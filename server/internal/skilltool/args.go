@@ -60,10 +60,17 @@ func CheckArgs(t Tool, args map[string]any) (map[string]string, error) {
 			value = p.Default
 		}
 		checked, reason := checkArgValue(p, value)
-		if p.Type == TypeString && t.Component == ComponentKafka && (diagnostic || t.Kind() == KindOp) {
-			// Native Kafka fields are protocol values, never command-line options.
-			if s, ok := value.(string); ok && strings.HasPrefix(s, "-") && len(s) <= MaxValueLength &&
-				stringArgPattern.MatchString(s) && matchHTTPPattern(p.Pattern, s) {
+		if reason != "" && p.Type == TypeString && t.Component == ComponentKafka && (diagnostic || t.Kind() == KindOp) {
+			// Native Kafka fields are protocol values. Allow the all-groups marker and list lengths.
+			limit := MaxValueLength
+			switch p.Pattern {
+			case kafkaTopicList:
+				limit = 64*250 - 1
+			case kafkaBrokerList:
+				limit = 64*11 - 1
+			}
+			if s, ok := value.(string); ok && len(s) <= limit &&
+				(s == "*" || stringArgPattern.MatchString(s)) && matchHTTPPattern(p.Pattern, s) {
 				checked, reason = s, ""
 			}
 		}

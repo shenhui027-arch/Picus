@@ -20,6 +20,7 @@ const (
 	KindConfig        Kind = "config"
 	KindServer        Kind = "server"
 	KindProtocol      Kind = "protocol"
+	KindNoVariant     Kind = "no_variant"
 )
 
 type Error struct {

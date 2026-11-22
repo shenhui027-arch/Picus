@@ -24,48 +24,27 @@ func init() { Register(postgresDriver{}) }
 
 func (postgresDriver) Protocol() string { return skilltool.ProtocolPostgres }
 
-func (postgresDriver) Run(ctx context.Context, t *Target, op Op, out io.Writer) error {
-	if op.Program != "psql" || skilltool.CheckArgv(t.Component, op.Program, op.Args) != nil {
-		return Errorf(KindConfig, "PostgreSQL command is not allowed")
-	}
-	var database, statement string
-	expanded, unaligned, tuples := false, false, false
-	for i := 0; i < len(op.Args); i++ {
-		switch op.Args[i] {
-		case "-A":
-			unaligned = true
-		case "-x":
-			expanded = true
-		case "-t":
-			tuples = true
-		case "-c":
-			i++
-			statement = op.Args[i]
-		case "-d":
-			i++
-			database = op.Args[i]
-		}
-	}
-	conn, err := connectPostgres(ctx, t, database)
+func (postgresDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) error {
+	request := call.Request.SQL
+	conn, err := connectPostgres(ctx, t, request.Database)
 	if err != nil {
 		return err
 	}
 	defer conn.Close(ctx)
-	rows, err := postgresQuery(ctx, conn, statement)
+	rows, err := postgresQuery(ctx, conn, request.Statement)
 	if err != nil {
 		return postgresFailure(ctx, t, err, KindServer)
 	}
 	defer rows.Close()
+	// CheckRequest excludes credential views such as pg_authid. Rows need no content-level masking.
 	writer := rowWriter{out: out, style: StyleAligned}
-	switch {
-	case expanded:
+	switch request.Format {
+	case "expanded":
 		writer.style = StyleExpanded
-	case unaligned && tuples:
-		writer.style = StyleUnalignedTuples
-	case unaligned:
+	case "unaligned":
 		writer.style = StyleUnaligned
-	case tuples:
-		writer.style = styleAlignedTuples
+	case "tuples":
+		writer.style = StyleUnalignedTuples
 	}
 	for rows.Next() {
 		if writer.cols == nil {
@@ -109,7 +88,16 @@ func (postgresDriver) Probe(ctx context.Context, t *Target) (string, error) {
 	if !ok {
 		return "", Errorf(KindProtocol, "unexpected SELECT 1 response")
 	}
-	return t.Sanitize(fmt.Sprintf("SELECT 1 返回 1（服务端 %s）", conn.PgConn().ParameterStatus("server_version"))), nil
+	return probeSummary(t, "SELECT 1 返回 1", "PostgreSQL", conn.PgConn().ParameterStatus("server_version")), nil
+}
+
+func (postgresDriver) Version(ctx context.Context, t *Target) (string, error) {
+	conn, err := connectPostgres(ctx, t, "")
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close(ctx)
+	return conn.PgConn().ParameterStatus("server_version"), nil
 }
 
 func postgresQuery(ctx context.Context, conn *pgx.Conn, statement string) (pgx.Rows, error) {

@@ -2,6 +2,7 @@ package skills
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strings"
@@ -134,7 +135,17 @@ func catalogTools(e entry, diagnostics bool) []declaredTool {
 			}
 			callName := op.Name
 			if seen[callName] {
-				callName = op.ID
+				callName = strings.ReplaceAll(op.Component, "-", "_") + "_" + op.Name
+				if len(callName) > 40 || seen[callName] || declared[callName] {
+					prefix := callName[:min(31, len(callName))]
+					for suffix := 0; ; suffix++ {
+						hash := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", op.ID, suffix)))
+						callName = fmt.Sprintf("%s_%x", prefix, hash[:4])
+						if !seen[callName] && !declared[callName] {
+							break
+						}
+					}
+				}
 			}
 			seen[callName] = true
 			t := op.Tool()

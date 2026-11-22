@@ -48,6 +48,8 @@ type HTTPSpec struct {
 	Auth         string
 	Routes       []HTTPRoute
 	ProbePath    string
+	VersionPath  string
+	VersionField string
 	Prefixes     []string
 	DenyPrefixes []string
 	QueryValue   string
@@ -68,7 +70,7 @@ var componentRegistry = map[string]ComponentInfo{
 		Family: ProtocolMySQL, SystemSchemas: []string{"INFORMATION_SCHEMA", "PERFORMANCE_SCHEMA", "SYS"}, Show: mysqlShow,
 		DiagnosticSchemas: []string{"INFORMATION_SCHEMA", "PERFORMANCE_SCHEMA", "SYS", "MYSQL"},
 		SystemTables: map[string][]string{"MYSQL": {"INNODB_TABLE_STATS", "INNODB_INDEX_STATS", "GTID_EXECUTED"}},
-		DiagnosticShow: append(slices.Clone(mysqlShow), "ENGINE INNODB MUTEX", "BINARY LOGS", "MASTER LOGS", "PLUGINS", "ENGINES", "GRANTS", "OPEN TABLES", "REPLICA STATUS FOR CHANNEL '", "SLAVE STATUS FOR CHANNEL '", "GLOBAL VARIABLES", "VARIABLES", "SESSION STATUS LIKE '"),
+		DiagnosticShow: append(slices.Clone(mysqlShow), "ENGINE INNODB MUTEX", "BINARY LOGS", "MASTER LOGS", "PLUGINS", "ENGINES", "GRANTS", "OPEN TABLES", "REPLICA STATUS FOR CHANNEL '", "SLAVE STATUS FOR CHANNEL '", "GLOBAL VARIABLES", "VARIABLES", "SESSION STATUS LIKE '", "ALL REPLICAS STATUS", "ALL SLAVES STATUS", "BINARY LOG STATUS"),
 	}},
 	ComponentPostgres: {Name: ComponentPostgres, Protocol: ProtocolPostgres, DefaultAddress: "127.0.0.1:5432", TLS: true, SQL: &SQLDialect{Family: ProtocolPostgres}},
 	"tidb": {Name: "tidb", Protocol: ProtocolMySQL, TLS: true, ClientConfig: ClientConfigMySQL, SQL: &SQLDialect{
@@ -92,6 +94,7 @@ var componentRegistry = map[string]ComponentInfo{
 	}},
 	"tidb-pd": {Name: "tidb-pd", Protocol: ProtocolHTTP, TLS: true, HTTP: &HTTPSpec{
 		Auth: HTTPAuthCredentials, ProbePath: "/pd/api/v1/version",
+		VersionPath: "/pd/api/v1/version", VersionField: "version",
 		Prefixes: []string{"/pd/api/v1/"},
 		DenyPrefixes: []string{"/pd/api/v1/admin", "/pd/api/v1/debug"},
 		Routes: []HTTPRoute{

@@ -1,6 +1,7 @@
 ---
 name: mysql-replication
 description: "MySQL 复制线程停止或复制延迟时，确定受影响的实例和通道、状态起止以及可能的停止原因。"
+compatibility: "mysql >=5.7"
 metadata:
   category: "数据库"
   description.en: "Investigate stopped replication threads or replication lag to identify the affected instance and channel, the timing, and the likely cause."
@@ -19,11 +20,22 @@ metadata:
 3. 缺少状态、错误号、延迟或在线证据时，写明缺哪项。可用已有授权的只读复制状态查询（如 `SHOW REPLICA STATUS`）补查，或用 `query_logql` 查同一实例的错误日志。用状态查询确认当前值，历史起止以当时的样本和日志为准。
 
 ## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的工具，`host` 填从库所在的主机（跑在容器里时再给 `container`；一台主机上有多个实例时用 `connection` 指定）：
-- 指标只说复制断了或延迟高，要知道断在 IO 线程还是 SQL 线程、报的什么错、停在哪个位点：用 `replica_status`。报语法错误时把 `syntax` 改成 `SLAVE` 再查一次（8.0.22 以前的版本）。
-- SQL 线程在跑但延迟不降，要看它卡在哪条语句、有没有长事务挡着：用 `processlist`。
+指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的操作，`host` 填从库所在的主机，一台主机上有多个实例时用 `connection` 指定，不要给 `container`：
+- 复制断了或延迟高，要知道断在 IO 线程还是 SQL 线程、报的什么错、停在哪个位点：`replica_status`（按版本自动用 `SHOW REPLICA STATUS` 或 `SHOW SLAVE STATUS`）。
+- SQL 线程在跑但延迟不降，要看它卡在哪条语句、有没有长事务挡着：`processlist`，有锁等待时再看 `lock_waits`。
+- 要核对某个状态计数此刻的值（如 `Threads_running`）：`global_status`。
 
-工具返回「不适用」「主机未授权」或「不支持」时，在报告里写明这一项需人工确认，不要重试。工具只读；跳过事务、重建复制等处置交给人。
+工具结果的开头写着组件和版本，固定操作会按版本自动选写法。操作失败时结果里有组件的原始报错：按那个版本号，用 `mysql_sql` 自己写等价的只读查询再试（一条 SELECT、SHOW 或 EXPLAIN，只能查系统库）；同一个连接上诊断查询连续失败 3 次后会被拦下，那时把这一项写进缺口。工具返回「不适用」「主机未授权」「主机上没有登记 mysql 连接」时，写明这一项需人工确认，不要重试。跳过事务、重建复制等处置交给人。
+
+### 版本差异
+只列影响排查判断的差异；写法上的差异由操作按版本自动处理。
+
+| 版本 | 差异 |
+|---|---|
+| 8.0.22 | 用 `SHOW REPLICA STATUS`，字段改名为 `Source_*`、`Replica_*`（如 `Seconds_Behind_Source`、`Replica_SQL_Running`）；之前是 `SHOW SLAVE STATUS` 和 `Master_*`、`Slave_*` |
+| 8.4 | 去掉了 `SLAVE`、`MASTER` 的旧写法，`SHOW SLAVE STATUS` 直接报语法错误 |
+| MariaDB 10.5 | 支持 `SHOW REPLICA STATUS`，字段名仍是 `Master_*`、`Slave_*`；多源复制用 `SHOW ALL REPLICAS STATUS` |
+| 5.7 起 | 多源复制按通道（channel）各有一行状态，要逐个通道判断 |
 
 ## 判断依据
 - IO 线程由运行转为不运行、整段时间 `Last_IO_Errno=0`，且实例持续在线、未重启时，判定为人工停止（如 `STOP REPLICA`），发起方以操作记录为准，没有就写发起方未知。连接中断时 IO 线程会处于重连状态并留下非零错误号（exporter 把重连也记为 `0`，靠错误号区分）；日志或复制状态显示在重连、或错误号非零时，按下一条判断。

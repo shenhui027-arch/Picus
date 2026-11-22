@@ -2,7 +2,6 @@ package skillclient
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"strings"
 
@@ -15,21 +14,26 @@ func init() { Register(zooKeeperDriver{}) }
 
 func (zooKeeperDriver) Protocol() string { return skilltool.ProtocolZooKeeper }
 
-func (zooKeeperDriver) Run(ctx context.Context, t *Target, op Op, out io.Writer) error {
-	if op.Builtin != skilltool.BuiltinFourLetter || skilltool.CheckBuiltin(t.Component, op.Builtin, op.BuiltinArgs) != nil {
-		return Errorf(KindConfig, "ZooKeeper operation is not supported")
-	}
-	return zooKeeperWord(ctx, t, op.BuiltinArgs["word"], out)
+func (zooKeeperDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) error {
+	return zooKeeperWord(ctx, t, call.Request.FourLetter, out)
 }
 
-func (zooKeeperDriver) Probe(ctx context.Context, t *Target) (string, error) {
+func (driver zooKeeperDriver) Probe(ctx context.Context, t *Target) (string, error) {
+	version, err := driver.Version(ctx, t)
+	if err != nil {
+		return "", err
+	}
+	return probeSummary(t, "srvr 有应答", "ZooKeeper", version), nil
+}
+
+func (zooKeeperDriver) Version(ctx context.Context, t *Target) (string, error) {
 	var output strings.Builder
 	if err := zooKeeperWord(ctx, t, "srvr", &output); err != nil {
 		return "", err
 	}
 	for line := range strings.SplitSeq(output.String(), "\n") {
 		if version, ok := strings.CutPrefix(line, "Zookeeper version:"); ok {
-			return t.Sanitize(fmt.Sprintf("srvr 有应答（%s）", strings.TrimSpace(version))), nil
+			return strings.TrimSpace(version), nil
 		}
 	}
 	return "", Errorf(KindServer, "srvr response has no ZooKeeper version")
