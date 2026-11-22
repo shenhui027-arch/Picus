@@ -1,0 +1,8 @@
+# 技能操作的现场补充：格式同内置目录 server/internal/skillops/ops/*.yaml。
+# 同 id 时现场变体排在内置变体前面；每个变体加载时都要过只读策略。
+# 新写法必须先在对应版本的真实服务上实跑核实，再放进来。
+#
+# - id: redis.info
+#   component: redis
+#   variants:
+#     - redis: ["INFO","{{section}}"]
