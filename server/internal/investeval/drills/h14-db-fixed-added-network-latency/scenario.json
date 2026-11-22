@@ -1,0 +1,159 @@
+{
+  "name": "h14-db-fixed-added-network-latency",
+  "source": "drill",
+  "kind": "数据库所在主机的网卡出方向加了固定延迟，应用的每条 SQL 都固定变慢，数据库内部正常",
+  "incident": {
+    "id": 6,
+    "group_key": "obj:[\"ServiceHighLatency\",\"service=admin-portal\"]",
+    "title": "服务 admin-portal 延迟升高",
+    "description": "服务 admin-portal 的 P99 延迟为 7.3 秒，已持续 5 分钟超过 2 秒。",
+    "severity": "P3",
+    "status": "firing",
+    "service": "admin-portal",
+    "assignee": "",
+    "assignee_name": "",
+    "labels": {
+      "alertname": "ServiceHighLatency",
+      "service": "admin-portal",
+      "severity": "warning"
+    },
+    "rule": "ServiceHighLatency",
+    "object_kind": "service",
+    "object": "admin-portal",
+    "group_id": 14,
+    "alert_count": 3,
+    "firing_count": 1,
+    "started_at": "2026-11-22T03:14:52.322Z",
+    "last_seen_at": "2026-11-22T09:27:06.089862Z",
+    "resolved_at": null,
+    "closed_at": null
+  },
+  "timeline": [
+    {
+      "id": 179,
+      "at": "2026-11-22T09:27:06.090135Z",
+      "kind": "system",
+      "actor": "",
+      "code": "reopened",
+      "text": ""
+    },
+    {
+      "id": 178,
+      "at": "2026-11-22T09:27:06.089862Z",
+      "kind": "alert",
+      "actor": "",
+      "code": "alert_fired",
+      "params": {
+        "alert": "ServiceHighLatency"
+      },
+      "text": "服务 admin-portal 延迟升高"
+    },
+    {
+      "id": 175,
+      "at": "2026-11-22T09:06:54.102135Z",
+      "kind": "system",
+      "actor": "",
+      "code": "auto_resolved",
+      "text": ""
+    },
+    {
+      "id": 174,
+      "at": "2026-11-22T09:06:54.100839Z",
+      "kind": "alert",
+      "actor": "",
+      "code": "alert_recovered",
+      "params": {
+        "alert": "ServiceHighLatency"
+      },
+      "text": ""
+    },
+    {
+      "id": 168,
+      "at": "2026-11-22T08:54:51.362632Z",
+      "kind": "system",
+      "actor": "",
+      "code": "reopened",
+      "text": ""
+    },
+    {
+      "id": 167,
+      "at": "2026-11-22T08:54:51.362377Z",
+      "kind": "alert",
+      "actor": "",
+      "code": "alert_fired",
+      "params": {
+        "alert": "ServiceHighLatency"
+      },
+      "text": "服务 admin-portal 延迟升高"
+    },
+    {
+      "id": 18,
+      "at": "2026-11-22T03:30:45.005409Z",
+      "kind": "system",
+      "actor": "",
+      "code": "auto_resolved",
+      "text": ""
+    },
+    {
+      "id": 17,
+      "at": "2026-11-22T03:30:45.004058Z",
+      "kind": "alert",
+      "actor": "",
+      "code": "alert_recovered",
+      "params": {
+        "alert": "ServiceHighLatency"
+      },
+      "text": ""
+    },
+    {
+      "id": 10,
+      "at": "2026-11-22T03:15:03.024314Z",
+      "kind": "alert",
+      "actor": "",
+      "code": "alert_fired_created",
+      "params": {
+        "alert": "ServiceHighLatency"
+      },
+      "text": "服务 admin-portal 延迟升高"
+    }
+  ],
+  "now": "2026-11-22T09:27:51.496942Z",
+  "timezone": "UTC+08:00",
+  "language": "zh-CN",
+  "truth": {
+    "expect": "root_cause",
+    "objects": [
+      "node-2",
+      "主机 node-2",
+      "node-2 网络",
+      "192.0.2.102",
+      "admin-portal→192.0.2.100",
+      "admin-portal→mysql",
+      "admin-portal→mysql@node-2:3306"
+    ],
+    "partial": [
+      "mysql",
+      "mysql@node-2",
+      "mysql@node-2:3306",
+      "192.0.2.102:3306",
+      "192.0.2.100"
+    ],
+    "change": "network",
+    "note": "现场演练：17:20:54（UTC+08:00）在 node-2（MySQL 所在主机）的网卡上只对源端口为数据库端口的报文加了 300ms 固定延迟，17:32:30 去掉。admin-portal 每条 SQL 固定多出约 300ms（两次往返的写操作约 600ms），慢查询、行锁、连接数、缓冲池和主机资源都正常；环境没有往返时延数据源。指向应用到数据库之间的网络路径或 node-2 网络是命中；判成 MySQL 自身变慢最多是部分命中；原报告给了 inconclusive。",
+    "from": "drill",
+    "down": "2026-11-22T09:20:54Z",
+    "up": "2026-11-22T09:32:30Z",
+    "outside": [
+      49
+    ]
+  },
+  "incomplete": [
+    "这道题取自现场演练的调查录制，主机名、地址、服务名和库名已替换；告警明细（alerts）没有收录，只有事件和时间线。",
+    "只收录了原调查做过的查询（含当时委派给数据库专家的查询）；其余调用回放时记为未录制。",
+    "环境说明（site notes）没有收录。",
+    "同一事件此前两轮（含上一场演练的行锁故障）的时间线保留在事件里，调查只看本轮。",
+    "有 5 次调用只收录了结论，没有明细",
+    "有 17 次调用只收录了当时给模型的摘要，没有完整结果；回放时 read_result 取到的也只是摘要",
+    "技能正文不收录，回放时由当前的内置技能作答"
+  ]
+}

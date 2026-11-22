@@ -1,10 +1,10 @@
 ---
 name: mysql-slow-query
-description: "数据库变慢、接口因数据库超时时，判断是不是慢查询、集中在哪类语句、影响哪些服务。"
+description: "数据库变慢、接口因数据库超时时，判断是不是慢查询、集中在哪类语句、影响哪些服务；每条语句都固定变慢而数据库内部正常时，转向应用到数据库之间的网络路径。"
 metadata:
   category: "数据库"
-  description.en: "Investigate slow queries, affected statements, and impacted services when the database slows down or requests time out."
-  description.zh-TW: "資料庫變慢或端點逾時時，調查慢查詢、涉及的語句與受影響的服務。"
+  description.en: "Investigate slow queries, affected statements, and impacted services when the database slows down or requests time out, and turn to the network path between application and database when every statement is slower by the same amount while the database itself looks normal."
+  description.zh-TW: "資料庫變慢或端點逾時時，調查慢查詢、涉及的語句與受影響的服務；每條語句都固定變慢而資料庫內部正常時，轉向應用程式到資料庫之間的網路路徑。"
   picus-tools: "get_metric_capabilities query_promql log_overview log_samples query_logql query_traces get_trace query_devices search_knowledge"
   title: "MySQL 慢查询排查"
   title.en: "MySQL slow queries"
@@ -30,6 +30,7 @@ metadata:
 ## 判断依据
 - 延迟与慢查询速率同升且集中在少数已核实的语句时，优先检查索引、锁等待和执行计划。
 - 查询量或磁盘读写突增时，与调用方及已确认的任务时间核对。缺少慢日志时，根据链路样本说明观察到的时延和需要人确认的内容。
+- 链路里每条 SQL 都固定多出同一段时间（不随语句变化，或按往返次数成整数倍），而慢查询、锁等待、活跃线程和数据库主机资源都正常时，不是数据库内部变慢：延迟加在应用到数据库之间的网络或代理路径上。按「接口延迟升高排查」技能里固定附加延迟的判断写根因和缺口，并查两端主机的重传与丢包；没有网络数据时按推断写出，不要因此提交 inconclusive。
 
 ## 需要人来做的后续
 以下都会改动环境，只作建议，需走审批或工单：补索引、改写语句、调整 `long_query_time` 或连接池参数、终止占用过大的会话。

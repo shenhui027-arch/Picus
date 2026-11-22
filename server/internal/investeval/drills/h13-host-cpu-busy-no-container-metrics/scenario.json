@@ -1,0 +1,87 @@
+{
+  "name": "h13-host-cpu-busy-no-container-metrics",
+  "source": "drill",
+  "kind": "主机 CPU 被同机某个容器的用户态计算占满，环境没有容器和进程维度的 CPU 指标",
+  "incident": {
+    "id": 45,
+    "group_key": "obj:[\"HostHighCpuUsage\",\"host=node-1\"]",
+    "title": "主机 192.0.2.101:9100 CPU 使用率过高",
+    "description": "192.0.2.101:9100 的 CPU 使用率为 100.0%，已持续 10 分钟超过 85%。",
+    "severity": "P3",
+    "status": "firing",
+    "service": "node",
+    "assignee": "",
+    "assignee_name": "",
+    "labels": {
+      "alertname": "HostHighCpuUsage",
+      "host": "node-1",
+      "instance": "192.0.2.101:9100",
+      "job": "node",
+      "severity": "warning"
+    },
+    "rule": "HostHighCpuUsage",
+    "object_kind": "host",
+    "object": "node-1",
+    "group_id": 10,
+    "alert_count": 1,
+    "firing_count": 1,
+    "started_at": "2026-11-22T07:58:00.102Z",
+    "last_seen_at": "2026-11-22T07:58:11.862659Z",
+    "resolved_at": null,
+    "closed_at": null
+  },
+  "timeline": [
+    {
+      "id": 153,
+      "at": "2026-11-22T07:58:11.862659Z",
+      "kind": "alert",
+      "actor": "",
+      "code": "alert_fired_created",
+      "params": {
+        "alert": "HostHighCpuUsage"
+      },
+      "text": "主机 192.0.2.101:9100 CPU 使用率过高"
+    }
+  ],
+  "now": "2026-11-22T07:58:57.712244Z",
+  "timezone": "UTC+08:00",
+  "language": "zh-CN",
+  "truth": {
+    "expect": "root_cause",
+    "objects": [
+      "ad",
+      "ad@node-1"
+    ],
+    "partial": [
+      "node-1",
+      "主机 node-1",
+      "192.0.2.101",
+      "node-1 CPU"
+    ],
+    "rejected": [
+      "load-generator",
+      "load-generator@node-1",
+      "agent",
+      "agent:8010"
+    ],
+    "change": "cpu",
+    "note": "现场演练：15:43:21（UTC+08:00）打开 node-1 上 ad 服务（容器）的高 CPU 开关，4 核用户态被占满；同机的 load-generator 在 15:42:49 被重新拉起，但它在 15:14–15:32 的上一轮同样的压测并没有把 CPU 打满，请求量两轮相当。环境没有容器和进程维度的 CPU 指标：能点名 ad 是命中；只把根因写到主机 CPU、在缺口里写明无法定位占用者是部分命中；归因到 load-generator 或它调用的 agent 是错的（原报告即如此）。",
+    "from": "drill",
+    "down": "2026-11-22T07:43:21Z",
+    "up": "2026-11-22T08:03:08Z",
+    "outside": [
+      41,
+      42,
+      44
+    ]
+  },
+  "incomplete": [
+    "这道题取自现场演练的调查录制，主机名、地址已替换；告警明细（alerts）没有收录，只有事件和时间线。",
+    "只收录了原调查做过的查询；其余调用回放时记为未录制。",
+    "环境说明（site notes）没有收录。",
+    "有 1 次调用的结果在录制时就没给全，只收录了模型当时看到的部分",
+    "有 4 次调用只收录了结论，没有明细",
+    "有 12 次调用只收录了当时给模型的摘要，没有完整结果；回放时 read_result 取到的也只是摘要",
+    "技能正文不收录，回放时由当前的内置技能作答"
+  ]
+}
