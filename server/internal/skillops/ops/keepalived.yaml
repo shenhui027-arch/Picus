@@ -1,0 +1,46 @@
+- id: keepalived.process
+  component: keepalived
+  title: "进程与 PID 文件"
+  title.zh-TW: "程序與 PID 檔"
+  title.en: "Processes and PID files"
+  intent: "核对主进程、子进程、启动时间、启动参数，以及 PID 文件是否与本机进程匹配。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=1.3 <3"
+      keepalived: {"type":"process"}
+
+- id: keepalived.vip
+  component: keepalived
+  title: "虚拟 IP 状态"
+  title.zh-TW: "虛擬 IP 狀態"
+  title.en: "Virtual IPs"
+  intent: "按 VRRP 实例核对配置的 VIP、接口和本机实际地址，定位漂移异常。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=1.3 <3"
+      keepalived: {"type":"vip"}
+
+- id: keepalived.config
+  component: keepalived
+  title: "生效配置文件"
+  title.zh-TW: "生效設定檔"
+  title.en: "Configuration"
+  intent: "读取配置与 include 并遮蔽口令和命令参数，核对 VRRP、通知及健康检查定义。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=1.3 <3"
+      keepalived: {"type":"config"}
+
+- id: keepalived.log
+  component: keepalived
+  title: "状态与错误日志"
+  title.zh-TW: "狀態與錯誤日誌"
+  title.en: "State and error logs"
+  intent: "从可读日志文件取有限尾部，按状态变迁或错误筛选并遮蔽凭据。"
+  timeout_seconds: 10
+  params:
+    - {"name":"lines","type":"int","min":1,"max":200,"default":"50"}
+    - {"name":"filter","type":"enum","values":["all","state","errors"],"default":"all"}
+  variants:
+    - versions: ">=1.3 <3"
+      keepalived: {"type":"log","lines":"{{lines}}","filter":"{{filter}}"}

@@ -1,0 +1,172 @@
+- id: docker.ping
+  component: docker
+  title: "引擎连通性"
+  title.zh-TW: "引擎連線狀態"
+  title.en: "Engine ping"
+  intent: "检查本机 Docker socket 是否可访问，结合权限或引擎状态解释失败。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=20.10"
+      http: {"path":"/_ping"}
+
+- id: docker.version
+  component: docker
+  title: "引擎版本"
+  title.zh-TW: "引擎版本"
+  title.en: "Engine version"
+  intent: "核对 Docker Engine 和 API 版本，用于解释资源统计字段差异。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=20.10"
+      http: {"path":"/version"}
+
+- id: docker.info
+  component: docker
+  title: "引擎概况"
+  title.zh-TW: "引擎概況"
+  title.en: "Engine information"
+  intent: "核对存储、日志和 cgroup 驱动、Swarm 状态和警告。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=20.10"
+      http: {"path":"/info"}
+
+- id: docker.containers
+  component: docker
+  title: "容器概览"
+  title.zh-TW: "容器概覽"
+  title.en: "Containers"
+  intent: "按运行和健康状态筛选容器，定位重启或不健康的容器。"
+  timeout_seconds: 10
+  params:
+    - {"name":"all","type":"enum","values":["true","false"],"default":"true"}
+    - {"name":"status","type":"enum","values":["created","restarting","running","removing","paused","exited","dead"]}
+    - {"name":"health","type":"enum","values":["starting","healthy","unhealthy","none"]}
+  variants:
+    - versions: ">=20.10"
+      http: {"path":"/containers/json","query":{"all":"{{all}}","status":"{{status}}","health":"{{health}}"}}
+
+- id: docker.container_inspect
+  component: docker
+  title: "容器状态与资源限制"
+  title.zh-TW: "容器狀態與資源限制"
+  title.en: "Container state and limits"
+  intent: "查看容器状态、重启次数、资源限制、挂载目标和网络摘要。"
+  timeout_seconds: 10
+  params:
+    - {"name":"id","type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$","required":true}
+  variants:
+    - versions: ">=20.10"
+      http: {"path":"/containers/{{id}}/json"}
+
+- id: docker.container_stats
+  component: docker
+  title: "容器资源快照"
+  title.zh-TW: "容器資源快照"
+  title.en: "Container resource snapshot"
+  intent: "取一次 CPU、内存及 IO 计数；判断趋势需要等间隔再采样。"
+  timeout_seconds: 10
+  params:
+    - {"name":"id","type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$","required":true}
+  variants:
+    - versions: ">=20.10"
+      http: {"path":"/containers/{{id}}/stats","query":{"stream":"false","one-shot":"true"}}
+
+- id: docker.container_top
+  component: docker
+  title: "容器进程概览"
+  title.zh-TW: "容器程序概覽"
+  title.en: "Container processes"
+  intent: "查看容器内进程和遮蔽后的命令行，核对常驻进程是否存在。"
+  timeout_seconds: 10
+  params:
+    - {"name":"id","type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$","required":true}
+  variants:
+    - versions: ">=20.10"
+      http: {"path":"/containers/{{id}}/top"}
+
+- id: docker.container_logs
+  component: docker
+  title: "容器日志尾部"
+  title.zh-TW: "容器日誌尾端"
+  title.en: "Container log tail"
+  intent: "查看指定 stdout/stderr 的有限日志尾部，结合容器状态和事件定位失败。"
+  timeout_seconds: 10
+  params:
+    - {"name":"id","type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$","required":true}
+    - {"name":"tail","type":"int","min":1,"max":200,"default":"50"}
+    - {"name":"stream","type":"enum","values":["all","stdout","stderr"],"default":"all"}
+    - {"name":"since","type":"int","min":0,"max":2147483647}
+  variants:
+    - versions: ">=20.10"
+      http: {"path":"/containers/{{id}}/logs","query":{"tail":"{{tail}}","stream":"{{stream}}","since":"{{since}}","timestamps":"true"}}
+
+- id: docker.container_changes
+  component: docker
+  title: "写层变更路径"
+  title.zh-TW: "可寫層變更路徑"
+  title.en: "Container writable-layer changes"
+  intent: "查看容器可写层新增、改写、删除的路径类型，核对空间增长范围。"
+  timeout_seconds: 10
+  params:
+    - {"name":"id","type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$","required":true}
+  variants:
+    - versions: ">=20.10"
+      http: {"path":"/containers/{{id}}/changes"}
+
+- id: docker.events
+  component: docker
+  title: "近期引擎事件"
+  title.zh-TW: "近期引擎事件"
+  title.en: "Recent engine events"
+  intent: "回看固定窗口内的 Docker 事件，核对 oom、die、restart 的先后关系。"
+  timeout_seconds: 10
+  params:
+    - {"name":"since_seconds","type":"int","min":1,"max":86400,"default":"900"}
+  variants:
+    - versions: ">=20.10"
+      http: {"path":"/events","query":{"since":"-{{since_seconds}}","until":"now"}}
+
+- id: docker.disk_usage
+  component: docker
+  title: "引擎磁盘用量"
+  title.zh-TW: "引擎磁碟用量"
+  title.en: "Engine disk usage"
+  intent: "核对镜像、容器写层和卷的空间占用；大主机先确认查询负载。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=20.10"
+      http: {"path":"/system/df"}
+
+- id: docker.images
+  component: docker
+  title: "镜像概览"
+  title.zh-TW: "映像檔概覽"
+  title.en: "Images"
+  intent: "核对镜像标识、标签、大小及创建时间，用于判断镜像积累。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=20.10"
+      http: {"path":"/images/json"}
+
+- id: docker.volumes
+  component: docker
+  title: "数据卷概览"
+  title.zh-TW: "資料卷概覽"
+  title.en: "Volumes"
+  intent: "核对卷名称、驱动和作用域，卷内容和装载路径由人工确认。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=20.10"
+      http: {"path":"/volumes"}
+
+- id: docker.networks
+  component: docker
+  title: "容器网络概览"
+  title.zh-TW: "容器網路概覽"
+  title.en: "Networks"
+  intent: "核对网络名称、驱动、作用域和网络隔离状态。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=20.10"
+      http: {"path":"/networks"}

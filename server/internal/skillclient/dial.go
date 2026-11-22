@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"picus/internal/skilltool"
 )
 
 const defaultReadBudget = 32 << 20
@@ -37,7 +39,9 @@ func NewDialer(endpoints []string, dialTimeout time.Duration, readBudget int64) 
 		budget: readBudget, dialTimeout: dialTimeout, dial: (&net.Dialer{}).DialContext}
 	d.remaining.Store(readBudget)
 	for _, endpoint := range endpoints {
-		if address := canonicalAddress(endpoint); address != "" {
+		if endpoint == skilltool.DockerSocket {
+			d.allowed[endpoint] = struct{}{}
+		} else if address := canonicalAddress(endpoint); address != "" {
 			d.allowed[address] = struct{}{}
 		}
 	}
@@ -74,11 +78,15 @@ func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.
 // Keep the socket tied to the whole operation in that case.
 func (d *Dialer) dialContext(lifetime, ctx context.Context, network, address string) (net.Conn, error) {
 	normalized := canonicalAddress(address)
+	unix := network == "unix" && address == skilltool.DockerSocket
+	if unix {
+		normalized = address
+	}
 	d.mu.RLock()
 	_, registered := d.allowed[normalized]
 	_, learned := d.learned[normalized]
 	d.mu.RUnlock()
-	if network != "tcp" && network != "tcp4" && network != "tcp6" || !registered && !learned {
+	if !unix && network != "tcp" && network != "tcp4" && network != "tcp6" || !registered && !learned {
 		return nil, Errorf(KindNotRegistered, "address %s is not a registered endpoint", address)
 	}
 	if err := lifetime.Err(); err != nil {

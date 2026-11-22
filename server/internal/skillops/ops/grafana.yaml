@@ -1,0 +1,116 @@
+- id: grafana.health
+  component: grafana
+  title: "实例健康"
+  title.zh-TW: "執行個體健康"
+  title.en: "Instance health"
+  intent: "查看数据库连接状态和版本，用于区分 Grafana 自身故障和数据源故障。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=9.5 <13"
+      http: {"path":"/api/health"}
+
+- id: grafana.datasources
+  component: grafana
+  title: "数据源概览"
+  title.zh-TW: "資料來源概覽"
+  title.en: "Data sources"
+  intent: "查看脱敏投影的 UID、类型、默认状态和端点，定位异常数据源。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=9.5 <13"
+      http: {"path":"/api/datasources"}
+
+- id: grafana.datasource_health
+  component: grafana
+  title: "数据源健康"
+  title.zh-TW: "資料來源健康"
+  title.en: "Data source health"
+  intent: "按 UID 触发插件健康检查，核对下游连通性；部分插件不实现检查。"
+  timeout_seconds: 10
+  params:
+    - {"name":"uid","type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$","required":true}
+  variants:
+    - versions: ">=11"
+      http: {"path":"/api/datasources/uid/{{uid}}/health"}
+
+- id: grafana.admin_stats
+  component: grafana
+  title: "服务端统计"
+  title.zh-TW: "伺服器統計"
+  title.en: "Server statistics"
+  intent: "查看实例级统计，用于核对升级或迁移后的组织、用户和面板规模。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=9.5 <13"
+      http: {"path":"/api/admin/stats"}
+
+- id: grafana.settings
+  component: grafana
+  title: "生效设置"
+  title.zh-TW: "生效設定"
+  title.en: "Effective settings"
+  intent: "查看遮蔽后的服务端设置，核对数据库、认证和通知相关配置。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=9.5 <13"
+      http: {"path":"/api/admin/settings"}
+
+- id: grafana.search
+  component: grafana
+  title: "面板和文件夹目录"
+  title.zh-TW: "儀表板和資料夾目錄"
+  title.en: "Dashboard and folder search"
+  intent: "按类型和条数查当前账号可见的面板或文件夹元数据，核对组织与权限。"
+  timeout_seconds: 10
+  params:
+    - {"name":"type","type":"enum","values":["dash-db","dash-folder"]}
+    - {"name":"limit","type":"int","min":1,"max":200,"default":"50"}
+  variants:
+    - versions: ">=9.5 <13"
+      http: {"path":"/api/search","query":{"type":"{{type}}","limit":"{{limit}}"}}
+
+- id: grafana.alert_rules
+  component: grafana
+  title: "统一告警规则"
+  title.zh-TW: "統一警示規則"
+  title.en: "Unified alert rules"
+  intent: "核对规则组健康、错误和运行状态，区分数据源异常及规则评估失败。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=9.5 <13"
+      http: {"path":"/api/prometheus/grafana/api/v1/rules"}
+
+- id: grafana.alert_instances
+  component: grafana
+  title: "当前告警实例"
+  title.zh-TW: "目前警示執行個體"
+  title.en: "Alert instances"
+  intent: "核对当前 Alertmanager 的告警实例和状态，结合规则评估和通知日志定位。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=9.5 <13"
+      http: {"path":"/api/alertmanager/grafana/api/v2/alerts"}
+
+- id: grafana.service_accounts
+  component: grafana
+  title: "服务账号元数据"
+  title.zh-TW: "服務帳號中繼資料"
+  title.en: "Service account metadata"
+  intent: "有限分页查看组织内的服务账号元数据，核对账号状态和权限范围。"
+  timeout_seconds: 10
+  params:
+    - {"name":"limit","type":"int","min":1,"max":200,"default":"50"}
+  variants:
+    - versions: ">=9.5 <13"
+      http: {"path":"/api/serviceaccounts/search","query":{"perpage":"{{limit}}"}}
+
+- id: grafana.org
+  component: grafana
+  title: "当前组织"
+  title.zh-TW: "目前組織"
+  title.en: "Current organization"
+  intent: "核对当前会话所在组织，解释同一 UID 在不同账号下的可见性差异。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=9.5 <13"
+      http: {"path":"/api/org"}

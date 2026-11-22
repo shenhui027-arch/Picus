@@ -96,6 +96,8 @@ func diagnosticArgRule(protocol, name string) string {
 			return "kafka.type"
 		}
 		return "kafka.param"
+	case skilltool.ProtocolKeepalived:
+		return "keepalived.request"
 	case skilltool.ProtocolZooKeeper:
 		return "zookeeper.word"
 	case skilltool.ProtocolHTTP:

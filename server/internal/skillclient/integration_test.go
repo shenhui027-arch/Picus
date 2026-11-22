@@ -510,7 +510,11 @@ func itOperation(t *testing.T, target *Target, op skillops.Op, raw Detected, inp
 	target.Timeout = time.Duration(tool.TimeoutSeconds) * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), target.Timeout)
 	defer cancel()
-	var out strings.Builder
+	limitKB := tool.MaxOutputKB
+	if limitKB == 0 {
+		limitKB = skilltool.DefaultOutputKB
+	}
+	out := boundedTestOutput{limit: limitKB << 10}
 	variant, attempts, unavailable, err := RunOperation(op.Component, raw, tool.Op, values, func(call Call) error {
 		call.MaxRows = tool.MaxRows
 		out.Reset()

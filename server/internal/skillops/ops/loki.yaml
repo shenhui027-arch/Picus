@@ -1,0 +1,111 @@
+- id: loki.ready
+  component: loki
+  title: "就绪"
+  title.zh-TW: "就緒"
+  title.en: "Readiness"
+  intent: "核对 Loki 是否已就绪；ingester 启动后短时 503 需要结合启动窗口。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.9 <4"
+      http: {"path":"/ready"}
+
+- id: loki.buildinfo
+  component: loki
+  title: "构建版本"
+  title.zh-TW: "建置版本"
+  title.en: "Build information"
+  intent: "查看版本和构建信息，核对索引与环的接口差异。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.9 <4"
+      http: {"path":"/loki/api/v1/status/buildinfo"}
+
+- id: loki.services
+  component: loki
+  title: "模块状态"
+  title.zh-TW: "模組狀態"
+  title.en: "Services"
+  intent: "核对当前实例实际启动的模块，Failed 时查对应模块日志。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.9 <4"
+      http: {"path":"/services"}
+
+- id: loki.config
+  component: loki
+  title: "生效配置"
+  title.zh-TW: "生效設定"
+  title.en: "Effective configuration"
+  intent: "查看遮蔽后的存储、模块和限额配置，用于核对启动参数。"
+  timeout_seconds: 10
+  max_rows: 1000
+  max_output_kb: 256
+  variants:
+    - versions: ">=2.9 <4"
+      http: {"path":"/config"}
+
+- id: loki.ring
+  component: loki
+  title: "环成员"
+  title.zh-TW: "環成員"
+  title.en: "Ring members"
+  intent: "按模块读取环的节点、状态和心跳，结合负责该模块的实例定位。"
+  timeout_seconds: 10
+  params:
+    - {"name":"ring","type":"enum","values":["distributor","ingester","ruler","compactor","indexgateway"],"default":"ingester"}
+  variants:
+    - versions: ">=2.9 <4"
+      http: {"path":"/{{ring}}/ring"}
+
+- id: loki.labels
+  component: loki
+  title: "标签名称"
+  title.zh-TW: "標籤名稱"
+  title.en: "Label names"
+  intent: "核对可发现的索引标签名称；先确认租户和索引时间范围。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.9 <4"
+      http: {"path":"/loki/api/v1/labels"}
+
+- id: loki.index_stats
+  component: loki
+  title: "索引统计"
+  title.zh-TW: "索引統計"
+  title.en: "Index statistics"
+  intent: "用流选择器和固定相对窗口估算流、块、条目和字节量；未落盘数据可能不在统计中。"
+  timeout_seconds: 10
+  params:
+    - {"name":"query","type":"string","pattern":"^\\{[^\\p{Cc}{}]{1,498}\\}$","required":true}
+    - {"name":"start","type":"int","min":60,"max":86400,"default":"900"}
+    - {"name":"end","type":"int","min":0,"max":59,"default":"0"}
+  variants:
+    - versions: ">=2.9 <4"
+      http: {"path":"/loki/api/v1/index/stats","query":{"query":"{{query}}","start":"{{start}}","end":"{{end}}"}}
+
+- id: loki.index_volume
+  component: loki
+  title: "索引流量"
+  title.zh-TW: "索引流量"
+  title.en: "Index volume"
+  intent: "按标签组合估算指定流选择器的索引字节，定位高流量的日志流。"
+  timeout_seconds: 10
+  params:
+    - {"name":"query","type":"string","pattern":"^\\{[^\\p{Cc}{}]{1,498}\\}$","required":true}
+    - {"name":"start","type":"int","min":60,"max":86400,"default":"900"}
+    - {"name":"end","type":"int","min":0,"max":59,"default":"0"}
+    - {"name":"limit","type":"int","min":1,"max":200,"default":"50"}
+  variants:
+    - versions: ">=3 <4"
+      http: {"path":"/loki/api/v1/index/volume","query":{"query":"{{query}}","start":"{{start}}","end":"{{end}}","limit":"{{limit}}"}}
+
+- id: loki.rules
+  component: loki
+  title: "规则清单"
+  title.zh-TW: "規則清單"
+  title.en: "Ruler rules"
+  intent: "从 ruler 核对规则组是否已加载；未部署 ruler 时缺少路由属于预期。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.9 <4"
+      http: {"path":"/loki/api/v1/rules"}

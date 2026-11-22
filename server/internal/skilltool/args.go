@@ -60,6 +60,13 @@ func CheckArgs(t Tool, args map[string]any) (map[string]string, error) {
 			value = p.Default
 		}
 		checked, reason := checkArgValue(p, value)
+		if reason != "" && p.Type == TypeString && t.Kind() == KindOp &&
+			(t.Component == "prometheus" && p.Pattern == promQLPattern || t.Component == "loki" && p.Pattern == logSelector) {
+			// Query expressions are encoded as HTTP values, never command arguments.
+			if s, ok := value.(string); ok && len(s) <= 500*utf8.UTFMax && utf8.ValidString(s) && matchHTTPPattern(p.Pattern, s) {
+				checked, reason = s, ""
+			}
+		}
 		if reason != "" && p.Type == TypeString && t.Component == ComponentKafka && (diagnostic || t.Kind() == KindOp) {
 			// Native Kafka fields are protocol values. Allow the all-groups marker and list lengths.
 			limit := MaxValueLength

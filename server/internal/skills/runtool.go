@@ -440,6 +440,8 @@ func skillCallError(err error, host devices.ToolHost, component, name, container
 		return reason, skillToolError("主机「%s」上的连接配置不可用：%s。", name, message)
 	case edgeproto.CodeBusy:
 		return reason, skillToolError("主机「%s」正在执行别的技能工具，稍后再试。", name)
+	case "local_component_connection":
+		return reason, skillToolError("%s 读取 Edge 所在主机的状态，请省略 connection。", component)
 	case "connection_required":
 		return reason, skillToolError("主机「%s」上没有登记 %s 连接。请主机主人用 picus-edge connections add 登记后再试。", name, component)
 	case "unknown_connection", "ambiguous_connection":

@@ -84,7 +84,16 @@ func TestHTTPRequiresAnExplicitReadOnlyRoute(t *testing.T) {
 		}
 		for _, component := range Components {
 			info, _ := LookupComponent(component)
-			if info.HTTP != nil && CheckRequest(component, Request{HTTP: &HTTPRequest{Path: path}}) == nil {
+			if info.HTTP == nil {
+				continue
+			}
+			v := CheckRequest(component, Request{HTTP: &HTTPRequest{Path: path}})
+			// This path is registered on Grafana only, independently of the synthetic policy above.
+			if component == "grafana" && path == "/api/health" {
+				if v != nil {
+					t.Errorf("%s refused %s: %v", component, path, v)
+				}
+			} else if v == nil {
 				t.Errorf("%s allowed %s", component, path)
 			}
 		}

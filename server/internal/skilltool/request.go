@@ -3,11 +3,12 @@ package skilltool
 // Request is one protocol-level read-only request: the unit the policy judges and a driver runs.
 // Exactly one field is set, the one of the component's protocol.
 type Request struct {
-	SQL        *SQLRequest   `json:"sql,omitempty" yaml:"sql,omitempty"`
-	Redis      []string      `json:"redis,omitempty" yaml:"redis,omitempty"` // command and arguments
-	Kafka      *KafkaRequest `json:"kafka,omitempty" yaml:"kafka,omitempty"`
-	FourLetter string        `json:"four_letter,omitempty" yaml:"four_letter,omitempty"` // ZooKeeper word
-	HTTP       *HTTPRequest  `json:"http,omitempty" yaml:"http,omitempty"`
+	SQL        *SQLRequest        `json:"sql,omitempty" yaml:"sql,omitempty"`
+	Redis      []string           `json:"redis,omitempty" yaml:"redis,omitempty"` // command and arguments
+	Kafka      *KafkaRequest      `json:"kafka,omitempty" yaml:"kafka,omitempty"`
+	FourLetter string             `json:"four_letter,omitempty" yaml:"four_letter,omitempty"` // ZooKeeper word
+	HTTP       *HTTPRequest       `json:"http,omitempty" yaml:"http,omitempty"`
+	Keepalived *KeepalivedRequest `json:"keepalived,omitempty" yaml:"keepalived,omitempty"`
 }
 
 type SQLRequest struct {
@@ -29,6 +30,12 @@ type HTTPRequest struct {
 	Query map[string]string `json:"query,omitempty" yaml:"query,omitempty"`
 }
 
+type KeepalivedRequest struct {
+	Type   string `json:"type" yaml:"type"`
+	Lines  string `json:"lines,omitempty" yaml:"lines,omitempty"`
+	Filter string `json:"filter,omitempty" yaml:"filter,omitempty"`
+}
+
 func (r Request) field() string {
 	var fields []string
 	if r.SQL != nil {
@@ -45,6 +52,9 @@ func (r Request) field() string {
 	}
 	if r.HTTP != nil {
 		fields = append(fields, "http")
+	}
+	if r.Keepalived != nil {
+		fields = append(fields, "keepalived")
 	}
 	if len(fields) != 1 {
 		return ""
@@ -92,6 +102,8 @@ func RuleHint(rule string) string {
 		return "从工具声明的 word 取值中选一条只读四字命令。"
 	case "http.method":
 		return "只接受白名单中的只读 GET 路径。"
+	case "keepalived.request":
+		return "请选择 process、vip、config 或 log。只有 log 可填写 lines（1–200）和 filter（all、state、errors）。"
 	case "http.path":
 		return "从该组件的只读路径白名单中选一个，按要求填路径参数和查询参数。"
 	case "request.protocol":

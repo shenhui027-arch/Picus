@@ -9,6 +9,7 @@
 # Ephemeral containers and their volumes are removed. Images are left for the operator.
 # Go runs in a container, as in tools/gate.sh, so the host only needs Docker.
 # Usage: tools/skill-clients-it.sh [go test -run pattern]
+# Set ONLY=s2a to run the observability, Docker, and Keepalived integration fixtures.
 # Set WAIT_SECONDS to change the readiness retry limit (default 300, with a one-second delay).
 # Set WITH_TIKV=1 to run the TiDB/PD matrix with one TiKV per version.
 # The verification record (one table row per operation, variant and version) is written to
@@ -17,19 +18,24 @@ set -u
 ROOT=$(git rev-parse --show-toplevel) || exit 2
 cd "$ROOT" || exit 2
 RUN=${1:-.}
+ONLY=${ONLY:-}
 WAIT_SECONDS=${WAIT_SECONDS:-300}
 WITH_TIKV=${WITH_TIKV:-0}
 NET=${NET_PREFIX:-picus-it}-$$
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/picus-it.XXXXXX") || exit 2
-NAMES="redis6 redis redis-tls mysql57 mysql postgres13 postgres zookeeper kafka-zk-zookeeper kafka-zk kafka tidb pd starrocks redis8 redis8-cluster valkey8 valkey9 mysql80 mysql97 mysql267 mysql-gr mariadb114 mariadb-galera pxc proxysql postgres17 postgres18 postgres16-standby postgres16-cascade zookeeper-srvr kafka41 tidb85 pd85 starrocks40"
-WITHOUT_TIKV=1
-if [ "$WITH_TIKV" = 1 ]; then
-  WITHOUT_TIKV=0
-  NAMES="$NAMES tikv tikv85"
+NAMES="prometheus2 prometheus3 alertmanager25 alertmanager28 grafana9 grafana11 loki29 loki34 tempo23 tempo27 otel96 otel158 docker20 docker27 keepalived18 keepalived24"
+if [ "$ONLY" != s2a ]; then
+  NAMES="redis6 redis redis-tls mysql57 mysql postgres13 postgres zookeeper kafka-zk-zookeeper kafka-zk kafka tidb pd starrocks redis8 redis8-cluster valkey8 valkey9 mysql80 mysql97 mysql267 mysql-gr mariadb114 mariadb-galera pxc proxysql postgres17 postgres18 postgres16-standby postgres16-cascade zookeeper-srvr kafka41 tidb85 pd85 starrocks40 $NAMES"
+  WITHOUT_TIKV=1
+  if [ "$WITH_TIKV" = 1 ]; then
+    WITHOUT_TIKV=0
+    NAMES="$NAMES tikv tikv85"
+  fi
 fi
 RECORD_OUT=$(pwd)/skill-clients-record.md
 cleanup() {
   for n in $NAMES; do docker rm -fv "$NET-$n" >/dev/null 2>&1; done
+  docker volume rm "$NET-docker20-run" "$NET-docker27-run" >/dev/null 2>&1
   docker network rm "$NET" >/dev/null 2>&1
   rm -rf "$WORK"
 }
@@ -47,6 +53,8 @@ run() {  # run <name> <docker run arguments...>: the container answers to <name>
 
 docker network create "$NET" >/dev/null || fail "cannot create the network"
 
+# Legacy fixtures, including their certificates and readiness checks.
+if [ "$ONLY" != s2a ]; then
 # A CA and a server certificate for the Redis TLS port. The certificate names the container, but the
 # tests also cover a check of the chain alone (tls: verify with ca_file).
 MSYS_NO_PATHCONV=1 docker run --rm -v "$WORK:/c" alpine:3.20 sh -c '
@@ -313,38 +321,269 @@ wait_for cascading-sender docker exec "$NET-postgres16-standby" sh -c \
 docker exec "$NET-kafka" /opt/kafka/bin/kafka-configs.sh --bootstrap-server localhost:9092 --alter \
   --add-config 'SCRAM-SHA-256=[iterations=4096,password=it-kafka-pass]' --entity-type users --entity-name picus >/dev/null || fail "kafka scram user"
 chmod 644 "$WORK"/*.pem 2>/dev/null
+fi
 
 mkdir -p "$WORK/record" && : > "$WORK/record/record.md"
+mkdir -p "$WORK/observability/grafana" "$WORK/observability/loki/rules/fake"
+cat > "$WORK/observability/grafana/prometheus.yaml" <<'EOF'
+apiVersion: 1
+datasources:
+  - name: Picus Prometheus
+    uid: picus-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus3:9090
+    isDefault: true
+EOF
+cat > "$WORK/observability/loki/rules/fake/rules.yaml" <<'EOF'
+groups:
+  - name: picus-fixture
+    rules:
+      - record: picus_fixture:log_entries:rate5m
+        expr: sum(rate({job="picus"}[5m]))
+EOF
+cat > "$WORK/observability/loki29.yml" <<'EOF'
+auth_enabled: false
+server:
+  http_listen_port: 3100
+common:
+  path_prefix: /tmp/loki
+  storage:
+    filesystem:
+      chunks_directory: /tmp/loki/chunks
+      rules_directory: /tmp/loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+schema_config:
+  configs:
+    - from: '2020-10-24'
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+ruler:
+  enable_api: true
+  rule_path: /tmp/loki/ruler-tmp
+  storage:
+    type: local
+    local:
+      directory: /it-rules
+EOF
+cp "$WORK/observability/loki29.yml" "$WORK/observability/loki34.yml"
+printf '\nlimits_config:\n  volume_enabled: true\n' >> "$WORK/observability/loki34.yml"
+cat > "$WORK/observability/tempo.yml" <<'EOF'
+server:
+  http_listen_port: 3200
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /tmp/tempo/wal
+    local:
+      path: /tmp/tempo/blocks
+EOF
+cat > "$WORK/observability/otel-base.yml" <<'EOF'
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+exporters:
+  debug: {}
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  zpages:
+    endpoint: 0.0.0.0:55679
+service:
+  extensions: [health_check, zpages]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [debug]
+EOF
+cp "$WORK/observability/otel-base.yml" "$WORK/observability/otel96.yml"
+printf '  telemetry:\n    metrics:\n      address: 0.0.0.0:8888\n' >> "$WORK/observability/otel96.yml"
+cp "$WORK/observability/otel-base.yml" "$WORK/observability/otel158.yml"
+cat >> "$WORK/observability/otel158.yml" <<'EOF'
+  telemetry:
+    metrics:
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+EOF
+
+run prometheus2 prom/prometheus:v2.45.0
+run prometheus3 prom/prometheus:v3.5.0
+run alertmanager25 prom/alertmanager:v0.25.0
+run alertmanager28 prom/alertmanager:v0.28.0
+run grafana9 -e GF_SECURITY_ADMIN_PASSWORD=picus-it-grafana -v "$WORK/observability/grafana:/etc/grafana/provisioning/datasources:ro" grafana/grafana-oss:9.5.21
+run grafana11 -e GF_SECURITY_ADMIN_PASSWORD=picus-it-grafana -v "$WORK/observability/grafana:/etc/grafana/provisioning/datasources:ro" grafana/grafana-oss:11.0.0
+run loki29 -v "$WORK/observability/loki29.yml:/etc/loki/picus.yaml:ro" \
+  -v "$WORK/observability/loki/rules:/it-rules:ro" grafana/loki:2.9.10 -config.file=/etc/loki/picus.yaml
+run loki34 -v "$WORK/observability/loki34.yml:/etc/loki/picus.yaml:ro" \
+  -v "$WORK/observability/loki/rules:/it-rules:ro" grafana/loki:3.4.2 -config.file=/etc/loki/picus.yaml
+run tempo23 -v "$WORK/observability/tempo.yml:/etc/tempo/picus.yaml:ro" grafana/tempo:2.3.1 -config.file=/etc/tempo/picus.yaml
+run tempo27 -v "$WORK/observability/tempo.yml:/etc/tempo/picus.yaml:ro" grafana/tempo:2.7.1 -config.file=/etc/tempo/picus.yaml
+run otel96 -v "$WORK/observability/otel96.yml:/etc/picus-otel.yaml:ro" otel/opentelemetry-collector-contrib:0.96.0 --config=/etc/picus-otel.yaml
+run otel158 -v "$WORK/observability/otel158.yml:/etc/picus-otel.yaml:ro" otel/opentelemetry-collector-contrib:0.158.0 --config=/etc/picus-otel.yaml
+run docker20 --privileged -e DOCKER_TLS_CERTDIR= -v "$NET-docker20-run:/var/run" docker:20.10-dind dockerd --host=unix:///var/run/docker.sock
+run docker27 --privileged -e DOCKER_TLS_CERTDIR= -v "$NET-docker27-run:/var/run" docker:27-dind dockerd --host=unix:///var/run/docker.sock
+
+for suffix in 18 24; do
+  cat > "$WORK/observability/keepalived$suffix.conf" <<EOF
+vrrp_instance PICUS_TEST {
+  state MASTER
+  interface eth0
+  virtual_router_id $suffix
+  priority 150
+  advert_int 1
+  authentication {
+    auth_type PASS
+    auth_pass ItSecret
+  }
+  virtual_ipaddress {
+    192.0.2.$suffix/32 dev eth0 label eth0:picus
+  }
+}
+EOF
+  run "keepalived$suffix" --cap-add NET_ADMIN -e DEBIAN_FRONTEND=noninteractive \
+    -v "$WORK/observability/keepalived$suffix.conf:/fixture.conf:ro" \
+    -v "$WORK/record:/it-record" "ubuntu:$suffix.04" \
+    sh -ec 'apt-get update && apt-get install -y --no-install-recommends keepalived &&
+      install -m 0600 /fixture.conf /etc/keepalived/picus.conf &&
+      exec keepalived -n -l -f /etc/keepalived/picus.conf >/var/log/keepalived.log 2>&1'
+done
+
+it_http_ready() { MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" alpine:3.20 wget -q -T 3 -O /dev/null "$1"; }
+for endpoint in \
+  prometheus2:9090/-/ready prometheus3:9090/-/ready alertmanager25:9093/-/ready alertmanager28:9093/-/ready \
+  grafana9:3000/api/health grafana11:3000/api/health loki29:3100/ready loki34:3100/ready \
+  tempo23:3200/ready tempo27:3200/ready otel96:13133/ otel158:13133/; do
+  wait_for "$endpoint" it_http_ready "http://$endpoint"
+done
+for name in docker20 docker27; do
+  wait_for "$name" docker exec "$NET-$name" docker info
+  docker exec "$NET-$name" docker run -d --name picus-flap --restart always alpine:3.20 \
+    sh -c 'echo restarting; sleep 11; exit 1' >/dev/null || fail "$name restart fixture"
+  docker exec "$NET-$name" docker run -d --name picus-secret -e PICUS_FIXTURE_SECRET=picus-it-env-secret alpine:3.20 \
+    sh -c 'echo token=picus-it-log-secret; exec sleep 3600' >/dev/null || fail "$name secret fixture"
+  wait_for "$name restart fixture" docker exec "$NET-$name" sh -c 'test "$(docker inspect --format "{{.RestartCount}}" picus-flap)" -ge 1'
+done
+for suffix in 18 24; do
+  wait_for "keepalived$suffix" docker exec "$NET-keepalived$suffix" sh -c 'grep -q "Entering MASTER" /var/log/keepalived.log'
+done
+
+build_skillclient_test() {
+  MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" -v "$ROOT:/repo:ro" -v "$WORK:/it" \
+    -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build -w /repo/server \
+    -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" \
+    -e CGO_ENABLED=0 golang:1.24-alpine "$@"
+}
+
+skip_except() {
+  local allowed=$1 name excluded=()
+  while IFS= read -r name; do
+    if [[ $name != "$allowed" && $name =~ ^(Test|Example|Fuzz|Benchmark)[[:alnum:]_]*$ ]]; then
+      excluded+=("$name")
+    fi
+  done < "$WORK/skillclient-tests.txt"
+  local IFS='|'
+  printf '^(%s)$' "${excluded[*]}"
+}
+
+test_env=(-e PICUS_IT_RECORD=/it-record/record.md)
+local_pattern=${RUN%%/*}
+docker_test_args=(-test.run '^TestITDockerLocal$')
+keepalived_test_args=(-test.run '^TestITKeepalivedLocal$')
+if [ "$ONLY" = s2a ]; then
+  # Let Go interpret RUN, including its subtest and alternation syntax.
+  build_skillclient_test sh -ec '
+    go test -c -o /it/skillclient.test ./internal/skillclient/
+    /it/skillclient.test -test.list . > /it/skillclient-tests.txt
+  ' || fail "cannot prepare s2a tests"
+  http_test=(/it/skillclient.test -test.count=1 -test.run "$RUN" -test.skip "$(skip_except TestITObservabilityHTTP)")
+  docker_test_args=(-test.run "$RUN" -test.skip "$(skip_except TestITDockerLocal)")
+  keepalived_test_args=(-test.run "$RUN" -test.skip "$(skip_except TestITKeepalivedLocal)")
+else
+  http_test=(go test -count=1 -p 1 -run "$RUN" ./internal/skillclient/ ./internal/edge/ ./internal/skillops/ ./internal/skilltool/)
+  test_env+=(
+    -e PICUS_IT_REDIS6_ADDR=redis6:6379 -e PICUS_IT_REDIS_ADDR=redis:6379 -e PICUS_IT_REDIS_PASSWORD=it-redis-pass
+    -e PICUS_IT_REDIS_TLS_ADDR=redis-tls:6380 -e PICUS_IT_REDIS_CA=/it/ca.pem
+    -e PICUS_IT_MYSQL57_ADDR=mysql57:3306 -e PICUS_IT_MYSQL_ADDR=mysql:3306
+    -e PICUS_IT_MYSQL_USER=picus_ro -e PICUS_IT_MYSQL_PASSWORD=it-mysql-pass -e PICUS_IT_MYSQL_CA=/it/mysql-ca.pem
+    -e PICUS_IT_POSTGRES13_ADDR=postgres13:5432 -e PICUS_IT_POSTGRES_ADDR=postgres:5432
+    -e PICUS_IT_POSTGRES_USER=picus_ro -e PICUS_IT_POSTGRES_PASSWORD=it-pg-pass
+    -e PICUS_IT_KAFKA_ZK_ADDR=kafka-zk:9092 -e PICUS_IT_KAFKA_ADDR=kafka:9092 -e PICUS_IT_KAFKA_SASL_ADDR=kafka:9094
+    -e PICUS_IT_KAFKA_SASL_USER=picus -e PICUS_IT_KAFKA_SASL_PASSWORD=it-kafka-pass
+    -e PICUS_IT_ZOOKEEPER_ADDR=zookeeper:2181
+    -e PICUS_IT_TIDB_ADDR=tidb:4000 -e PICUS_IT_TIDB_USER=root -e PICUS_IT_PD_ADDR=pd:2379
+    -e PICUS_IT_STARROCKS_ADDR=starrocks:9030
+    -e PICUS_IT_MYSQL_ROOT_PASSWORD=it-root-pass -e PICUS_IT_POSTGRES_ROOT_USER=postgres -e PICUS_IT_POSTGRES_ROOT_PASSWORD=it-root-pass
+    -e PICUS_IT_REDIS8_ADDR=redis8:6379 -e PICUS_IT_REDIS8_CLUSTER_ADDR=redis8-cluster:6379
+    -e PICUS_IT_VALKEY8_ADDR=valkey8:6379 -e PICUS_IT_VALKEY9_ADDR=valkey9:6379
+    -e PICUS_IT_MYSQL80_ADDR=mysql80:3306 -e PICUS_IT_MYSQL97_ADDR=mysql97:3306 -e PICUS_IT_MYSQL267_ADDR=mysql267:3306
+    -e PICUS_IT_MARIADB114_ADDR=mariadb114:3306 -e PICUS_IT_MARIADB_GALERA_ADDR=mariadb-galera:3306
+    -e PICUS_IT_MYSQL_GR_ADDR=mysql-gr:3306 -e PICUS_IT_PXC_ADDR="$PXC_ADDRESS"
+    -e PICUS_IT_PROXYSQL_ADDR=proxysql:6032 -e PICUS_IT_PROXYSQL_USER=picus_stats -e PICUS_IT_PROXYSQL_PASSWORD=it-proxy-pass
+    -e PICUS_IT_POSTGRES17_ADDR=postgres17:5432 -e PICUS_IT_POSTGRES18_ADDR=postgres18:5432
+    -e PICUS_IT_POSTGRES16_STANDBY_ADDR=postgres16-standby:5432
+    -e PICUS_IT_KAFKA41_ADDR=kafka41:9092
+    -e PICUS_IT_ZOOKEEPER_SRVR_ADDR=zookeeper-srvr:2181 -e PICUS_IT_ZOOKEEPER_ADMIN_ADDR=zookeeper-srvr:8080
+    -e PICUS_IT_TIDB85_ADDR=tidb85:4000 -e PICUS_IT_PD85_ADDR=pd85:2379
+    -e PICUS_IT_WITHOUT_TIKV="$WITHOUT_TIKV"
+    -e PICUS_IT_STARROCKS40_ADDR=starrocks40:9030
+  )
+fi
+
 MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" -v "$ROOT:/repo" -v "$WORK:/it:ro" -v "$WORK/record:/it-record" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build \
   -w /repo/server -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" \
-  -e PICUS_IT_REDIS6_ADDR=redis6:6379 -e PICUS_IT_REDIS_ADDR=redis:6379 -e PICUS_IT_REDIS_PASSWORD=it-redis-pass \
-  -e PICUS_IT_REDIS_TLS_ADDR=redis-tls:6380 -e PICUS_IT_REDIS_CA=/it/ca.pem \
-  -e PICUS_IT_MYSQL57_ADDR=mysql57:3306 -e PICUS_IT_MYSQL_ADDR=mysql:3306 \
-  -e PICUS_IT_MYSQL_USER=picus_ro -e PICUS_IT_MYSQL_PASSWORD=it-mysql-pass -e PICUS_IT_MYSQL_CA=/it/mysql-ca.pem \
-  -e PICUS_IT_POSTGRES13_ADDR=postgres13:5432 -e PICUS_IT_POSTGRES_ADDR=postgres:5432 \
-  -e PICUS_IT_POSTGRES_USER=picus_ro -e PICUS_IT_POSTGRES_PASSWORD=it-pg-pass \
-  -e PICUS_IT_KAFKA_ZK_ADDR=kafka-zk:9092 -e PICUS_IT_KAFKA_ADDR=kafka:9092 -e PICUS_IT_KAFKA_SASL_ADDR=kafka:9094 \
-  -e PICUS_IT_KAFKA_SASL_USER=picus -e PICUS_IT_KAFKA_SASL_PASSWORD=it-kafka-pass \
-  -e PICUS_IT_ZOOKEEPER_ADDR=zookeeper:2181 \
-  -e PICUS_IT_TIDB_ADDR=tidb:4000 -e PICUS_IT_TIDB_USER=root -e PICUS_IT_PD_ADDR=pd:2379 \
-  -e PICUS_IT_STARROCKS_ADDR=starrocks:9030 \
-  -e PICUS_IT_MYSQL_ROOT_PASSWORD=it-root-pass -e PICUS_IT_POSTGRES_ROOT_USER=postgres -e PICUS_IT_POSTGRES_ROOT_PASSWORD=it-root-pass \
-  -e PICUS_IT_REDIS8_ADDR=redis8:6379 -e PICUS_IT_REDIS8_CLUSTER_ADDR=redis8-cluster:6379 \
-  -e PICUS_IT_VALKEY8_ADDR=valkey8:6379 -e PICUS_IT_VALKEY9_ADDR=valkey9:6379 \
-  -e PICUS_IT_MYSQL80_ADDR=mysql80:3306 -e PICUS_IT_MYSQL97_ADDR=mysql97:3306 -e PICUS_IT_MYSQL267_ADDR=mysql267:3306 \
-  -e PICUS_IT_MARIADB114_ADDR=mariadb114:3306 -e PICUS_IT_MARIADB_GALERA_ADDR=mariadb-galera:3306 \
-  -e PICUS_IT_MYSQL_GR_ADDR=mysql-gr:3306 -e PICUS_IT_PXC_ADDR="$PXC_ADDRESS" \
-  -e PICUS_IT_PROXYSQL_ADDR=proxysql:6032 -e PICUS_IT_PROXYSQL_USER=picus_stats -e PICUS_IT_PROXYSQL_PASSWORD=it-proxy-pass \
-  -e PICUS_IT_POSTGRES17_ADDR=postgres17:5432 -e PICUS_IT_POSTGRES18_ADDR=postgres18:5432 \
-  -e PICUS_IT_POSTGRES16_STANDBY_ADDR=postgres16-standby:5432 \
-  -e PICUS_IT_KAFKA41_ADDR=kafka41:9092 \
-  -e PICUS_IT_ZOOKEEPER_SRVR_ADDR=zookeeper-srvr:2181 -e PICUS_IT_ZOOKEEPER_ADMIN_ADDR=zookeeper-srvr:8080 \
-  -e PICUS_IT_TIDB85_ADDR=tidb85:4000 -e PICUS_IT_PD85_ADDR=pd85:2379 \
-  -e PICUS_IT_WITHOUT_TIKV="$WITHOUT_TIKV" \
-  -e PICUS_IT_STARROCKS40_ADDR=starrocks40:9030 \
-  -e PICUS_IT_RECORD=/it-record/record.md \
-  golang:1.24-alpine sh -c "go test -count=1 -p 1 -run '$RUN' ./internal/skillclient/ ./internal/edge/ ./internal/skillops/ ./internal/skilltool/"
+  "${test_env[@]}" \
+  -e PICUS_IT_PROMETHEUS2_ADDR=prometheus2:9090 -e PICUS_IT_PROMETHEUS3_ADDR=prometheus3:9090 \
+  -e PICUS_IT_ALERTMANAGER25_ADDR=alertmanager25:9093 -e PICUS_IT_ALERTMANAGER28_ADDR=alertmanager28:9093 \
+  -e PICUS_IT_GRAFANA9_ADDR=grafana9:3000 -e PICUS_IT_GRAFANA11_ADDR=grafana11:3000 \
+  -e PICUS_IT_GRAFANA_USER=admin -e PICUS_IT_GRAFANA_PASSWORD=picus-it-grafana \
+  -e PICUS_IT_LOKI29_ADDR=loki29:3100 -e PICUS_IT_LOKI34_ADDR=loki34:3100 \
+  -e PICUS_IT_TEMPO23_ADDR=tempo23:3200 -e PICUS_IT_TEMPO27_ADDR=tempo27:3200 \
+  -e PICUS_IT_OTEL96_ADDR=otel96:8888 -e PICUS_IT_OTEL158_ADDR=otel158:8888 \
+  -e PICUS_IT_OTEL96_HEALTH_ADDR=otel96:13133 -e PICUS_IT_OTEL158_HEALTH_ADDR=otel158:13133 \
+  -e PICUS_IT_OTEL96_ZPAGES_ADDR=otel96:55679 -e PICUS_IT_OTEL158_ZPAGES_ADDR=otel158:55679 \
+  golang:1.24-alpine "${http_test[@]}"
 status=$?
+# Local fixtures produce their own evidence even when HTTP assertions fail.
+if [[ $ONLY != s2a && ( TestITDockerLocal =~ $local_pattern || TestITKeepalivedLocal =~ $local_pattern ) ]]; then
+  build_skillclient_test go test -c -o /it/skillclient.test ./internal/skillclient/ || status=1
+fi
+if [[ -f "$WORK/skillclient.test" && ( $ONLY = s2a || TestITDockerLocal =~ $local_pattern ) ]]; then
+  for series in 20 27; do
+    MSYS_NO_PATHCONV=1 docker run --rm --network none -v "$NET-docker$series-run:/var/run:ro" \
+      -v "$WORK/skillclient.test:/skillclient.test:ro" -v "$WORK/record:/it-record" \
+      -e PICUS_IT_DOCKER_SERIES="$series" -e PICUS_IT_RECORD=/it-record/record.md \
+      alpine:3.20 /skillclient.test "${docker_test_args[@]}" -test.count=1 || status=1
+  done
+fi
+if [[ -f "$WORK/skillclient.test" && ( $ONLY = s2a || TestITKeepalivedLocal =~ $local_pattern ) ]]; then
+  for fixture in 18:1.3 24:2.2; do
+    suffix=${fixture%:*}
+    series=${fixture#*:}
+    MSYS_NO_PATHCONV=1 docker cp "$WORK/skillclient.test" "$NET-keepalived$suffix:/skillclient.test" &&
+      MSYS_NO_PATHCONV=1 docker exec -e PICUS_IT_KEEPALIVED_SERIES="$series" -e PICUS_IT_RECORD=/it-record/record.md \
+        "$NET-keepalived$suffix" /skillclient.test "${keepalived_test_args[@]}" -test.count=1 || status=1
+  done
+fi
 {
   echo "| 组件 | 版本 | 操作 | 变体 | 结果 | 故障复现 |"
   echo "|---|---|---|---|---|---|"

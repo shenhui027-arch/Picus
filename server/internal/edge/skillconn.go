@@ -197,6 +197,8 @@ func checkConnections(file string, all []connection) error {
 			field = "name (invalid or duplicate)"
 		case !skillConnComponent.MatchString(c.Component):
 			field = "component"
+		case info.Local:
+			field = "component (local component does not use a connections entry)"
 		case !validSkillAddress(c.Address):
 			field = "address"
 		case !skillConnUser.MatchString(c.Username):
@@ -255,6 +257,13 @@ func pickConnection(all []connection, component, name string) (*connection, stri
 	if component == "" {
 		return nil, "", nil
 	}
+	info, _ := skilltool.LookupComponent(component)
+	if info.Local {
+		if name != "" {
+			return nil, "", errors.New("local_component_connection")
+		}
+		return nil, info.DefaultAddress, nil
+	}
 	var match *connection
 	for i := range all {
 		c := &all[i]
@@ -272,7 +281,6 @@ func pickConnection(all []connection, component, name string) (*connection, stri
 	if name != "" {
 		return nil, "", errors.New("unknown_connection")
 	}
-	info, _ := skilltool.LookupComponent(component)
 	return nil, info.DefaultAddress, nil
 }
 

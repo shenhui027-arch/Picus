@@ -93,7 +93,8 @@ func checkOperationVariant(component string, r Request, params map[string]Param)
 		for _, match := range placeholderPattern.FindAllStringSubmatch(template, -1) {
 			name := match[1]
 			param := params[name]
-			if match[0] != template && param.Type != TypeInt && param.Type != TypeEnum {
+			if match[0] != template && param.Type != TypeInt && param.Type != TypeEnum &&
+				!(param.Type == TypeString && param.Pattern == httpIdentifier && httpPathSegment(field, template, match[0])) {
 				return "", fmt.Errorf("内嵌占位符必须是整数或枚举")
 			}
 			var values []string
@@ -146,7 +147,6 @@ func checkOperationVariant(component string, r Request, params map[string]Param)
 				return refuseRequest("request.protocol", r.field(), err.Error())
 			}
 			if v := CheckOperationRequest(component, rendered); v != nil {
-				v.Field = r.field()
 				return v
 			}
 			return nil
@@ -164,6 +164,18 @@ func checkOperationVariant(component string, r Request, params map[string]Param)
 
 func operationStringSample(param Param, field string) (string, bool) {
 	switch field {
+	case "http.path":
+		return "picus", param.Pattern == httpIdentifier
+	case "http.query.scrapePool":
+		return "picus", param.Pattern == scrapePoolName
+	case "http.query.query":
+		switch param.Pattern {
+		case promQLPattern:
+			return "up", true
+		case logSelector:
+			return `{job="picus"}`, true
+		}
+		return "picus", param.Pattern == defaultHTTPQueryValue
 	case "sql.database":
 		return "picus", param.Pattern == databaseNamePattern
 	case "kafka.params.group", "kafka.params.topic":

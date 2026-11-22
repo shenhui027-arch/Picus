@@ -1,0 +1,139 @@
+- id: prometheus.targets
+  component: prometheus
+  title: "抓取目标"
+  title.zh-TW: "擷取目標"
+  title.en: "Scrape targets"
+  intent: "比较 health、lastError 和 lastScrapeDuration，定位抓取失败或变慢的目标；dropped 受保留设置限制。"
+  timeout_seconds: 10
+  params:
+    - {"name":"state","type":"enum","values":["active","dropped","any"],"default":"active"}
+    - {"name":"scrape_pool","type":"string","pattern":"^[A-Za-z0-9_.:/-]{1,128}$"}
+  variants:
+    - versions: ">=2.45 <4"
+      http: {"path":"/api/v1/targets","query":{"state":"{{state}}","scrapePool":"{{scrape_pool}}"}}
+
+- id: prometheus.rules
+  component: prometheus
+  title: "计算规则"
+  title.zh-TW: "計算規則"
+  title.en: "Rules"
+  intent: "按告警或记录规则查 health、lastError 和 evaluationTime；单次执行慢要与后续采样比较。"
+  timeout_seconds: 10
+  params:
+    - {"name":"type","type":"enum","values":["alert","record"]}
+  variants:
+    - versions: ">=2.45 <4"
+      http: {"path":"/api/v1/rules","query":{"type":"{{type}}"}}
+
+- id: prometheus.alerts
+  component: prometheus
+  title: "当前告警"
+  title.zh-TW: "目前警示"
+  title.en: "Active alerts"
+  intent: "核对告警当前处于 pending 或 firing；空列表无法说明历史上没有触发。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.45 <4"
+      http: {"path":"/api/v1/alerts"}
+
+- id: prometheus.alertmanagers
+  component: prometheus
+  title: "告警投递目标"
+  title.zh-TW: "警示傳送目標"
+  title.en: "Alertmanagers"
+  intent: "检查 activeAlertmanagers 与发现结果；活跃目标为空时核对服务发现和连接。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.45 <4"
+      http: {"path":"/api/v1/alertmanagers"}
+
+- id: prometheus.runtime_info
+  component: prometheus
+  title: "运行状态"
+  title.zh-TW: "執行狀態"
+  title.en: "Runtime information"
+  intent: "核对启动时间、最近配置加载状态和协程数量，结合重启及加载日志判断。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.45 <4"
+      http: {"path":"/api/v1/status/runtimeinfo"}
+
+- id: prometheus.build_info
+  component: prometheus
+  title: "构建版本"
+  title.zh-TW: "建置版本"
+  title.en: "Build information"
+  intent: "返回二进制版本及构建信息，用于解释字段和 PromQL 语义差异。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.45 <4"
+      http: {"path":"/api/v1/status/buildinfo"}
+
+- id: prometheus.flags
+  component: prometheus
+  title: "启动参数"
+  title.zh-TW: "啟動參數"
+  title.en: "Process flags"
+  intent: "核对保留期、查询和抓取相关启动参数，区分配置文件和启动参数的作用。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.45 <4"
+      http: {"path":"/api/v1/status/flags"}
+
+- id: prometheus.config
+  component: prometheus
+  title: "生效配置"
+  title.zh-TW: "生效設定"
+  title.en: "Active configuration"
+  intent: "查看遮蔽后的生效配置，核对抓取配置及目标发现；与期望配置结合确认重载。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.45 <4"
+      http: {"path":"/api/v1/status/config"}
+
+- id: prometheus.tsdb_status
+  component: prometheus
+  title: "TSDB 状态"
+  title.zh-TW: "TSDB 狀態"
+  title.en: "TSDB status"
+  intent: "核对头块样本范围、活跃时序与标签基数，判断是否存在高基数压力。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.45 <4"
+      http: {"path":"/api/v1/status/tsdb"}
+
+- id: prometheus.walreplay
+  component: prometheus
+  title: "WAL 重放"
+  title.zh-TW: "WAL 重播"
+  title.en: "WAL replay"
+  intent: "核对启动时 WAL 重放所处阶段及段号进度；阶段推进时暂时未就绪属于预期。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.45 <4"
+      http: {"path":"/api/v1/status/walreplay"}
+
+- id: prometheus.scrape_pools
+  component: prometheus
+  title: "抓取池"
+  title.zh-TW: "擷取集區"
+  title.en: "Scrape pools"
+  intent: "列出已启用的抓取池，结合 targets 区分池缺失和有池无目标。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=3 <4"
+      http: {"path":"/api/v1/scrape_pools"}
+
+- id: prometheus.query
+  component: prometheus
+  title: "即时 PromQL"
+  title.zh-TW: "即時 PromQL"
+  title.en: "Instant PromQL"
+  intent: "执行限定 5 秒和结果条数的即时表达式；用已发现的实例和指标缩小范围。"
+  timeout_seconds: 10
+  params:
+    - {"name":"query","type":"string","pattern":"^[^\\p{Cc}]{1,500}$","required":true}
+    - {"name":"limit","type":"int","min":1,"max":200,"default":"50"}
+  variants:
+    - versions: ">=2.45 <4"
+      http: {"path":"/api/v1/query","query":{"query":"{{query}}","timeout":"5s","limit":"{{limit}}"}}

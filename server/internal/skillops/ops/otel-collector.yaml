@@ -1,0 +1,65 @@
+- id: otel-collector.metrics
+  component: otel-collector
+  title: "自监控样本"
+  title.zh-TW: "自我監控樣本"
+  title.en: "Internal telemetry samples"
+  intent: "查看拒收、发送失败、队列容量、内存及运行时长样本；根据版本核对指标后缀。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=0.96 <1"
+      http: {"path":"/metrics"}
+
+- id: otel-collector.health
+  component: otel-collector
+  title: "健康扩展"
+  title.zh-TW: "健康擴充功能"
+  title.en: "Health extension"
+  intent: "读取已登记 health_check 端口的就绪状态和启动时间，组件故障另用指标与 zPages 核对。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=0.96 <1"
+      http: {"path":"/"}
+
+- id: otel-collector.servicez
+  component: otel-collector
+  title: "服务状态"
+  title.zh-TW: "服務狀態"
+  title.en: "Service zPage"
+  intent: "核对 Collector 进程及服务状态。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=0.96 <1"
+      http: {"path":"/debug/servicez"}
+
+- id: otel-collector.pipelinez
+  component: otel-collector
+  title: "管道状态"
+  title.zh-TW: "管線狀態"
+  title.en: "Pipeline zPage"
+  intent: "核对已启用管道和 receiver、processor、exporter 的接线。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=0.96 <1"
+      http: {"path":"/debug/pipelinez"}
+
+- id: otel-collector.extensionz
+  component: otel-collector
+  title: "扩展状态"
+  title.zh-TW: "擴充功能狀態"
+  title.en: "Extension zPage"
+  intent: "核对健康检查、zPages 等扩展是否被启用。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=0.96 <1"
+      http: {"path":"/debug/extensionz"}
+
+- id: otel-collector.featurez
+  component: otel-collector
+  title: "特性开关"
+  title.zh-TW: "功能開關"
+  title.en: "Feature zPage"
+  intent: "核对特性开关和发布级别，定位升级后行为差异。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=0.96 <1"
+      http: {"path":"/debug/featurez"}

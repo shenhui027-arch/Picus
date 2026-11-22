@@ -71,8 +71,10 @@ type SkillToolResult struct {
 type SkillToolScope struct {
 	Enabled bool `json:"enabled"` // false only with --no-skill-tools
 	Scripts bool `json:"scripts"` // --allow-skill-scripts
-	// Connections are the entries of the connections file, without user names and secrets.
+	// Connections reports the configured endpoints without credentials.
 	Connections []SkillConnection `json:"connections,omitempty"`
+	// LocalComponents reports supported local drivers and their versions when known.
+	LocalComponents []SkillConnection `json:"local_components,omitempty"`
 	// ConnectionsError says why the connections file was not loaded ("" when it was, or when there
 	// is none): its owner or mode is wrong, or it does not parse.
 	ConnectionsError string `json:"connections_error,omitempty"`
@@ -82,7 +84,7 @@ type SkillToolScope struct {
 type SkillConnection struct {
 	Name      string            `json:"name"`
 	Component string            `json:"component"`
-	Address   string            `json:"address"` // host:port; several, separated by commas, for a cluster's bootstrap list
+	Address   string            `json:"address"` // registered host:port list or the fixed path of a local endpoint
 	Version   string            `json:"version,omitempty"`
 	Traits    map[string]string `json:"traits,omitempty"`
 }

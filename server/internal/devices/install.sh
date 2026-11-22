@@ -874,7 +874,7 @@ plan_skill_tools() {
 "
     fi
   fi
-  SKILL_TOOLS_NOTE="技能工具：默认开启（关闭用 --no-skill-tools）。在主机上，白名单内的只读命令模板和内置操作由 Edge 内置的原生客户端在 Edge 进程内执行，主机无需安装客户端。组件的地址和口令只从本机 /etc/picus-edge/connections.yaml 读取（属主 root，权限 600）。未登记时，Kafka、ZooKeeper、Redis、MySQL、PostgreSQL 按本机默认端口、不带口令连接，TiDB、StarRocks、Doris、tidb-pd 必须登记。脚本类工具$SKILL_SCRIPTS_STATE。登记连接：sudo picus-edge connections add <名字> --component <组件> --address <host:port> --password-stdin，再用 sudo picus-edge connections test 测通。"
+  SKILL_TOOLS_NOTE="技能工具：默认开启（关闭用 --no-skill-tools）。在主机上，白名单内的只读操作由 Edge 原生客户端执行。连接地址和口令从 /etc/picus-edge/connections.yaml 读取（属主 root，权限 600）。Kafka、ZooKeeper、Redis、MySQL、PostgreSQL 可用本机默认端口。TiDB、StarRocks、Doris、tidb-pd、ProxySQL、ZooKeeper AdminServer、Prometheus、Alertmanager、Grafana、Loki、Tempo 和 otel-collector 必须登记。Docker 只读固定本机 socket，keepalived 只读本机状态，两者无需登记。脚本类工具$SKILL_SCRIPTS_STATE。登记连接：sudo picus-edge connections add <名字> --component <组件> --address <host:port> --password-stdin，再用 sudo picus-edge connections test 测通。"
 }
 # END skill_tools
 

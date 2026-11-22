@@ -7,12 +7,13 @@ import (
 
 // Protocols shared by components and their native Edge drivers.
 const (
-	ProtocolRedis     = "redis"
-	ProtocolMySQL     = "mysql"
-	ProtocolPostgres  = "postgres"
-	ProtocolKafka     = "kafka"
-	ProtocolZooKeeper = "zookeeper"
-	ProtocolHTTP      = "http"
+	ProtocolRedis      = "redis"
+	ProtocolMySQL      = "mysql"
+	ProtocolPostgres   = "postgres"
+	ProtocolKafka      = "kafka"
+	ProtocolZooKeeper  = "zookeeper"
+	ProtocolHTTP       = "http"
+	ProtocolKeepalived = "keepalived"
 )
 
 const (
@@ -21,13 +22,16 @@ const (
 
 	HTTPAuthNone        = "none"
 	HTTPAuthCredentials = "credentials"
+
+	DockerSocket = "/var/run/docker.sock"
 )
 
-// ComponentInfo describes a registered component. An empty DefaultAddress requires registration.
+// ComponentInfo describes a registered component. Network components without a default address require registration.
 type ComponentInfo struct {
 	Name           string
 	Protocol       string
 	DefaultAddress string
+	Local          bool // runs on the Edge host without a connection entry
 	TLS            bool
 	ClientConfig   string
 	SQL            *SQLDialect
@@ -50,11 +54,14 @@ type SQLDialect struct {
 }
 
 type HTTPSpec struct {
-	Auth         string
-	Routes       []HTTPRoute
-	ProbePath    string
-	VersionPath  string
-	VersionField string
+	Auth           string
+	Routes         []HTTPRoute
+	ProbePath      string
+	ProbeFallbacks []string
+	VersionPath    string
+	VersionField   string // dot-separated JSON keys
+	VersionPattern string // text response with one version capture
+	checkQuery     func(string, map[string]string) *Violation
 }
 
 // HTTPRoute permits literal and whole-segment placeholders, with anchored value patterns.
@@ -62,9 +69,10 @@ type HTTPRoute struct {
 	Path     string
 	Segments map[string]string
 	Query    map[string]string
+	Required []string
 }
 
-var componentRegistry = map[string]ComponentInfo{
+var componentRegistry = registerObservabilityComponents(map[string]ComponentInfo{
 	ComponentKafka:     {Name: ComponentKafka, Protocol: ProtocolKafka, DefaultAddress: "127.0.0.1:9092", TLS: true, ClientConfig: ClientConfigKafka, Traits: map[string][]string{"mode": {"kraft", "zookeeper"}}},
 	ComponentZooKeeper: {Name: ComponentZooKeeper, Protocol: ProtocolZooKeeper, DefaultAddress: "127.0.0.1:2181"},
 	ComponentRedis: {Name: ComponentRedis, Protocol: ProtocolRedis, DefaultAddress: "127.0.0.1:6379", TLS: true, Traits: map[string][]string{
@@ -155,7 +163,7 @@ var componentRegistry = map[string]ComponentInfo{
 			{Path: "/pd/api/v1/regions/check/{state}", Segments: map[string]string{"state": "^(miss-peer|extra-peer|down-peer|pending-peer|offline-peer|empty-region|learner-peer|oversized-region|undersized-region)$"}},
 		},
 	}},
-}
+})
 
 func init() {
 	for _, info := range componentRegistry {
@@ -170,7 +178,7 @@ func checkHTTPComponent(info ComponentInfo) {
 	if info.Protocol != ProtocolHTTP {
 		return
 	}
-	for _, path := range []string{info.HTTP.ProbePath, info.HTTP.VersionPath} {
+	for _, path := range append([]string{info.HTTP.ProbePath, info.HTTP.VersionPath}, info.HTTP.ProbeFallbacks...) {
 		if path != "" && checkHTTPRequest(info.HTTP, &HTTPRequest{Path: path}) != nil {
 			panic("HTTP probe path is not allowed for " + info.Name + ": " + path)
 		}

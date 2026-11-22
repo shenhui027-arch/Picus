@@ -119,6 +119,7 @@ func (a *Agent) capabilities(info ContainerInfo, scopes ...*edgeproto.SkillToolS
 	}
 	if tools.State == edgeproto.StateOK && skillScope.ConnectionsError != "" {
 		tools.State, tools.Reason, tools.Detail = edgeproto.StateDegraded, edgeproto.ReasonPermissionDenied, skillScope.ConnectionsError
+		tools.Detail += "。本机 Docker 和 Keepalived 工具仍可按主机可用状态执行。"
 	}
 	if scripts.State == edgeproto.StateOK {
 		if _, _, err := lookSkillProgram([]string{"sh"}); errors.Is(err, exec.ErrNotFound) {

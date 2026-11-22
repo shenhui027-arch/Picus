@@ -158,6 +158,10 @@ func cloneRequest(r skilltool.Request) skilltool.Request {
 		http.Query = maps.Clone(http.Query)
 		r.HTTP = &http
 	}
+	if r.Keepalived != nil {
+		keepalived := *r.Keepalived
+		r.Keepalived = &keepalived
+	}
 	return r
 }
 

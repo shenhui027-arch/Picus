@@ -7,7 +7,8 @@ import (
 )
 
 func TestRegisteredComponents(t *testing.T) {
-	want := []string{"doris", "kafka", "mysql", "postgres", "proxysql", "redis", "starrocks", "tidb", "tidb-pd", "zookeeper", "zookeeper-admin"}
+	want := []string{"alertmanager", "docker", "doris", "grafana", "kafka", "keepalived", "loki", "mysql", "otel-collector",
+		"postgres", "prometheus", "proxysql", "redis", "starrocks", "tempo", "tidb", "tidb-pd", "zookeeper", "zookeeper-admin"}
 	if !reflect.DeepEqual(Components, want) {
 		t.Fatalf("registered names: %v", Components)
 	}
@@ -15,6 +16,14 @@ func TestRegisteredComponents(t *testing.T) {
 		name, protocol, address, config string
 		tls                             bool
 	}{
+		{"alertmanager", ProtocolHTTP, "", "", true},
+		{"docker", ProtocolHTTP, DockerSocket, "", false},
+		{"grafana", ProtocolHTTP, "", "", true},
+		{"keepalived", ProtocolKeepalived, "", "", false},
+		{"loki", ProtocolHTTP, "", "", true},
+		{"otel-collector", ProtocolHTTP, "", "", true},
+		{"prometheus", ProtocolHTTP, "", "", true},
+		{"tempo", ProtocolHTTP, "", "", true},
 		{"doris", ProtocolMySQL, "", ClientConfigMySQL, true},
 		{"kafka", ProtocolKafka, "127.0.0.1:9092", ClientConfigKafka, true},
 		{"mysql", ProtocolMySQL, "127.0.0.1:3306", ClientConfigMySQL, true},
