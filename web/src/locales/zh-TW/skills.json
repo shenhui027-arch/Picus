@@ -76,6 +76,7 @@
   "tools": {
     "heading": "自帶工具",
     "connectionsUnreadable": "{{count}} 台主機的連線檔案讀不了",
+    "connectionsFix": "到這些主機執行 sudo picus-edge connections list 看原因，修好檔案的屬主（root）和權限（600），或者重新登記並測通：",
     "kind": {
       "command": "命令",
       "script": "指令碼",

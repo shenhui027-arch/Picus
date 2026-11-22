@@ -436,6 +436,8 @@
     "scripts": "scripts too",
     "connectionsUnreadable": "Connections file unreadable",
     "noConnections": "No connections registered: default local ports, no password",
+    "connectionsGuide": "If a component needs a password or listens elsewhere, register its connection on this host and test it:",
+    "connectionsFix": "Run sudo picus-edge connections list on this host to see why, fix the file's owner (root) and mode (600), or register the connection again and test it:",
     "privileged": "Root-equivalent",
     "noRuntime": "Runtime did not answer",
     "noSocket": "No socket found",

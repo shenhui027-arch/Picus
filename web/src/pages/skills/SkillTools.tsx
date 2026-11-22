@@ -6,6 +6,7 @@ import type { ApiError } from '../../lib/api';
 import { formatNumber, formatRecent } from '../../lib/format';
 import { Badge, Button, Dialog, DialogContent, DialogFooter, Spinner, Switch, Table, TBody, Td, Tooltip, Tr, type Tone } from '../../ui';
 import { unreadableConnections, useDevices } from '../devices/api';
+import { ConnectionsCommands } from '../devices/ConnectionsCommands';
 import { useTimezone } from '../incidents/time';
 import { Expand } from '../mcp/parts';
 import { useSkillToolRuns, useSkillToolToggle, type Skill, type SkillTool, type SkillToolParam, type SkillToolRun } from './api';
@@ -391,11 +392,14 @@ function ConnectionsHint() {
   return (
     <Tooltip
       content={
-        <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-          {hosts.map(h => (
-            <li key={h.id}><span className="font-medium">{h.name}</span> · {h.error}</li>
-          ))}
-        </ul>
+        <span className="flex flex-col gap-1.5">
+          <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+            {hosts.map(h => (
+              <li key={h.id}><span className="font-medium">{h.name}</span> · {h.error}</li>
+            ))}
+          </ul>
+          <ConnectionsCommands lead={t('connectionsFix')} />
+        </span>
       }
     >
       <span tabIndex={0} className="ui-reveal inline-flex rounded-sm outline-offset-2">
