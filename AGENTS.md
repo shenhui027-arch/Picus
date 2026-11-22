@@ -104,11 +104,11 @@ Claude 子代理按工作量选模型：开发、审查这类重活用 Opus；�
 
 ### 调用 Codex
 
-模型 `gpt-6.2-sol`，推理强度 `xhigh`；不传 `service_tier`。本机默认沙箱是完全放开的，所以每次都要显式指定沙箱。说明文件用标准输入传入，结果以 `-o` 文件为准；长任务放后台运行，并保证结束时能唤醒会话，不要结束回合空等。
+模型 `gpt-6.2-sol`，推理强度 `high`，`service_tier` 用 `priority`（Fast 档）。本机默认沙箱是完全放开的，所以每次都要显式指定沙箱。说明文件用标准输入传入，结果以 `-o` 文件为准；长任务放后台运行，并保证结束时能唤醒会话，不要结束回合空等。
 
 ```bash
 # 填实现：只能写工作树
-codex exec --skip-git-repo-check -m gpt-6.2-sol -c model_reasoning_effort='"xhigh"' -s workspace-write -C <工作树> -o <结果文件> - < <说明文件>
+codex exec --skip-git-repo-check -m gpt-6.2-sol -c model_reasoning_effort='"high"' -c service_tier='"priority"' -s workspace-write -C <工作树> -o <结果文件> - < <说明文件>
 
 # 返工：把失败信息发回同一次会话
 codex exec resume <会话 id>
