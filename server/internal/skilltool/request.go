@@ -15,6 +15,7 @@ type SQLRequest struct {
 	// Format is how rows are shown: table, vertical, batch, batch-noheader (mysql family);
 	// aligned, expanded, unaligned, tuples (postgres). "" is table for mysql, aligned for postgres.
 	Format   string `json:"format,omitempty" yaml:"format,omitempty"`
+	Columns  string `json:"columns,omitempty" yaml:"columns,omitempty"` // MySQL-family catalog SHOW output allowlist
 	Database string `json:"database,omitempty" yaml:"database,omitempty"` // postgres only; "" uses the connection's
 }
 

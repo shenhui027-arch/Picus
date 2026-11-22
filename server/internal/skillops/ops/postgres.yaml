@@ -1,85 +1,209 @@
 - id: postgres.activity
-  title: 活动会话
-  title.zh-TW: 活動工作階段
-  title.en: Active sessions
-  intent: >-
-    列出当前不空闲的会话：用户、库、应用名、来源、状态、等待事件、事务和语句各自已经持续多久、
-    语句的前 200 个字符，按语句开始时间从早到晚。连接数或活跃会话数上升，要知道此刻是哪些语句在跑、
-    有没有 idle in transaction 的长事务时用。
   component: postgres
-  timeout_seconds: 15
+  title: "活动会话"
+  title.zh-TW: "活動工作階段"
+  title.en: "Active sessions"
+  intent: "返回活跃和事务中空闲会话的 PID、状态、等待事件、事务与语句年龄。优先看长事务，再按 PID 对照锁等待。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
   params:
     - name: limit
-      type: int
+      type: "int"
       min: 1
       max: 100
       default: "30"
-      description: 最多返回多少行
   variants:
+    # PostgreSQL 9.6 用 wait_event_type、wait_event 取代 waiting。
     - versions: ">=9.6"
-      sql: {statement: "SELECT pid, usename, datname, application_name, client_addr, state, wait_event_type, wait_event, now() - xact_start AS xact_age, now() - query_start AS query_age, left(query, 200) AS query FROM pg_stat_activity WHERE state <> 'idle' AND pid <> pg_backend_pid() ORDER BY query_start LIMIT {{limit}}", format: "expanded"}
-    - versions: "<9.6"
-      sql: {statement: "SELECT pid, usename, datname, application_name, client_addr, state, waiting, now() - xact_start AS xact_age, now() - query_start AS query_age, left(query, 200) AS query FROM pg_stat_activity WHERE state <> 'idle' AND pid <> pg_backend_pid() ORDER BY query_start LIMIT {{limit}}", format: "expanded"}
+      sql: {"statement":"SELECT pid, state, wait_event_type, wait_event, now() - xact_start AS xact_age, now() - query_start AS query_age FROM pg_stat_activity WHERE state <> 'idle' AND pid <> pg_backend_pid() ORDER BY xact_start NULLS LAST LIMIT {{limit}}","format":"unaligned"}
 
 - id: postgres.lock_waits
-  title: 锁等待
-  title.zh-TW: 鎖等待
-  title.en: Lock waits
-  intent: 返回等待锁的会话、阻塞会话、等待时长和语句摘要。指标显示锁等待上升时用，可再用 activity 查会话。旧版本通过 pg_locks 匹配已持有的冲突锁。
   component: postgres
-  timeout_seconds: 15
+  title: "锁等待"
+  title.zh-TW: "鎖等待"
+  title.en: "Lock waits"
+  intent: "返回等待方、阻塞方、等待事件与当前语句年龄。仅查此刻处于锁等待的会话，语句年龄是等待时长的上界。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
   variants:
+    # PostgreSQL 9.6 增加 pg_blocking_pids 与 wait_event_type。
     - versions: ">=9.6"
-      sql: {statement: "SELECT a.pid, a.usename, a.datname, pg_blocking_pids(a.pid) AS blocked_by, a.wait_event_type, a.wait_event, now() - a.query_start AS waiting, left(a.query, 200) AS query FROM pg_stat_activity a WHERE cardinality(pg_blocking_pids(a.pid)) > 0 ORDER BY a.query_start LIMIT 200", format: "expanded"}
-    - versions: "<9.6"
-      sql:
-        statement: >-
-          SELECT DISTINCT a.pid, a.usename, a.datname, b.pid AS blocked_by, now() - a.query_start AS waiting, left(a.query, 200) AS query, a.query_start
-          FROM pg_locks w
-          JOIN pg_locks b ON b.locktype = w.locktype AND b.database IS NOT DISTINCT FROM w.database
-            AND b.relation IS NOT DISTINCT FROM w.relation AND b.page IS NOT DISTINCT FROM w.page
-            AND b.tuple IS NOT DISTINCT FROM w.tuple AND b.virtualxid IS NOT DISTINCT FROM w.virtualxid
-            AND b.transactionid IS NOT DISTINCT FROM w.transactionid AND b.classid IS NOT DISTINCT FROM w.classid
-            AND b.objid IS NOT DISTINCT FROM w.objid AND b.objsubid IS NOT DISTINCT FROM w.objsubid
-            AND b.granted AND b.pid <> w.pid
-          JOIN pg_stat_activity a ON a.pid = w.pid
-          WHERE NOT w.granted AND CASE w.mode
-            WHEN 'AccessShareLock' THEN b.mode = 'AccessExclusiveLock'
-            WHEN 'RowShareLock' THEN b.mode IN ('ExclusiveLock', 'AccessExclusiveLock')
-            WHEN 'RowExclusiveLock' THEN b.mode IN ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
-            WHEN 'ShareUpdateExclusiveLock' THEN b.mode IN ('ShareUpdateExclusiveLock', 'ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
-            WHEN 'ShareLock' THEN b.mode IN ('RowExclusiveLock', 'ShareUpdateExclusiveLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
-            WHEN 'ShareRowExclusiveLock' THEN b.mode IN ('RowExclusiveLock', 'ShareUpdateExclusiveLock', 'ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
-            WHEN 'ExclusiveLock' THEN b.mode <> 'AccessShareLock'
-            WHEN 'AccessExclusiveLock' THEN TRUE
-            ELSE FALSE END
-          ORDER BY a.query_start
-          LIMIT 200
-        format: expanded
+      sql: {"statement":"SELECT pid, pg_blocking_pids(pid) AS blocked_by, wait_event, now() - query_start AS query_age FROM pg_stat_activity WHERE wait_event_type = 'Lock' ORDER BY query_start LIMIT {{limit}}","format":"unaligned"}
 
 - id: postgres.replication
-  title: 流复制状态
-  title.zh-TW: 串流複寫狀態
-  title.en: Replication status
-  intent: >-
-    在主库上列出每个备库的连接状态、同步方式、落后主库多少字节，以及写入、刷盘、回放三段各自的延迟。
-    指标只有总的复制延迟，要知道是哪个备库落后、慢在哪一段时用。返回为空表示没有备库连着。
   component: postgres
-  timeout_seconds: 15
+  title: "流复制状态"
+  title.zh-TW: "串流複寫狀態"
+  title.en: "Replication status"
+  intent: "从主库查看各备库的状态、同步方式、回放字节差及各阶段延迟。空结果表示未看到复制连接。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params: []
   variants:
+    # PostgreSQL 10 改用 WAL 命名并增加三段 lag。
     - versions: ">=10"
-      sql: {statement: "SELECT application_name, client_addr, state, sync_state, pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) AS replay_lag_bytes, write_lag, flush_lag, replay_lag FROM pg_stat_replication", format: "expanded"}
-    - versions: "<10"
-      sql: {statement: "SELECT application_name, client_addr, state, sync_state, pg_xlog_location_diff(pg_current_xlog_location(), replay_location) AS replay_lag_bytes FROM pg_stat_replication", format: "expanded"}
+      sql: {"statement":"SELECT application_name, client_addr, state, sync_state, pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) AS replay_lag_bytes, write_lag, flush_lag, replay_lag FROM pg_stat_replication","format":"unaligned"}
+    # PostgreSQL 9.6 的 XLOG 命名和 replay_location。
+    - versions: ">=9.6 <10"
+      sql: {"statement":"SELECT application_name, client_addr, state, sync_state, pg_xlog_location_diff(pg_current_xlog_location(), replay_location) AS replay_lag_bytes FROM pg_stat_replication","format":"unaligned"}
 
 - id: postgres.settings
   component: postgres
-  title: 运行参数
-  title.zh-TW: 執行參數
-  title.en: Settings
-  intent: 返回指定 PostgreSQL 参数当前的值、单位和来源。核对连接数、内存或 WAL 设置时用。
-  timeout_seconds: 15
-  params:
-    - {name: name, type: enum, required: true, values: [max_connections, shared_buffers, work_mem, statement_timeout, idle_in_transaction_session_timeout, max_wal_size, wal_level, synchronous_commit]}
+  title: "关键参数"
+  title.zh-TW: "關鍵參數"
+  title.en: "Key settings"
+  intent: "核对连接、内存、WAL、超时和 autovacuum 的当前值、单位及来源。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
   variants:
-    - sql: {statement: "SELECT name, setting, unit, source FROM pg_settings WHERE name = '{{name}}'"}
+    - sql: {"statement":"SELECT name, setting, unit, source FROM pg_settings WHERE name IN ('max_connections', 'shared_buffers', 'work_mem', 'statement_timeout', 'idle_in_transaction_session_timeout', 'max_wal_size', 'wal_level', 'synchronous_commit', 'autovacuum', 'checkpoint_timeout', 'max_slot_wal_keep_size') ORDER BY name","format":"unaligned"}
+
+- id: postgres.connections
+  component: postgres
+  title: "连接构成"
+  title.zh-TW: "連線組成"
+  title.en: "Connections"
+  intent: "返回当前 SQL 会话数、活跃数、事务中空闲数与 max_connections。复制和后台进程另看对应视图。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    - sql: {"statement":"SELECT count(*) AS connections, count(*) FILTER (WHERE state = 'active') AS active, count(*) FILTER (WHERE state LIKE 'idle in transaction%') AS idle_in_transaction, (SELECT setting FROM pg_settings WHERE name = 'max_connections' LIMIT 1) AS max_connections FROM pg_stat_activity WHERE client_port IS NOT NULL AND pid <> pg_backend_pid() LIMIT 1","format":"unaligned"}
+
+- id: postgres.statement_extension
+  component: postgres
+  title: "语句统计扩展位置"
+  title.zh-TW: "陳述式統計擴充位置"
+  title.en: "Statement statistics schema"
+  intent: "返回当前数据库安装的 pg_stat_statements 扩展 schema 和版本。未安装时 installed 为 false；已安装时用 postgres_sql 查该 schema 的视图，只取 queryid、calls 和耗时统计。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    - sql: {"statement":"SELECT e.extname IS NOT NULL AS installed, n.nspname AS schema_name, e.extversion AS extension_version FROM (SELECT 1) seed LEFT JOIN pg_extension e ON e.extname = 'pg_stat_statements' LEFT JOIN pg_namespace n ON n.oid = e.extnamespace LIMIT 1","format":"unaligned"}
+
+- id: postgres.replication_slots
+  component: postgres
+  title: "复制槽与 WAL 保留"
+  title.zh-TW: "複寫槽與 WAL 保留"
+  title.en: "Replication slots"
+  intent: "返回槽类型、活跃状态、重启位点与估计保留的 WAL 字节。建议在槽所在主库采样两次核对保留是否增长。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # PostgreSQL 10 用 WAL 命名取代 XLOG。
+    - versions: ">=10"
+      sql: {"statement":"SELECT slot_name, slot_type, active, restart_lsn, confirmed_flush_lsn, CASE WHEN NOT pg_is_in_recovery() THEN pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) END AS retained_wal_bytes FROM pg_replication_slots ORDER BY restart_lsn NULLS LAST LIMIT {{limit}}","format":"unaligned"}
+    # PostgreSQL 9.6 使用 XLOG 命名。
+    - versions: ">=9.6 <10"
+      sql: {"statement":"SELECT slot_name, slot_type, active, restart_lsn, confirmed_flush_lsn, CASE WHEN NOT pg_is_in_recovery() THEN pg_xlog_location_diff(pg_current_xlog_location(), restart_lsn) END AS retained_wal_bytes FROM pg_replication_slots ORDER BY restart_lsn NULLS LAST LIMIT {{limit}}","format":"unaligned"}
+
+- id: postgres.vacuum_stats
+  component: postgres
+  title: "清理统计"
+  title.zh-TW: "清理統計"
+  title.en: "Vacuum statistics"
+  intent: "列出估计死元组较多的表、活元组、最近清理时间和清理次数。只取统计值。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    - sql: {"statement":"SELECT schemaname, relname, n_live_tup, n_dead_tup, last_vacuum, last_autovacuum, autovacuum_count FROM pg_stat_user_tables ORDER BY n_dead_tup DESC LIMIT {{limit}}","format":"unaligned"}
+
+- id: postgres.vacuum_progress
+  component: postgres
+  title: "清理进度"
+  title.zh-TW: "清理進度"
+  title.en: "Vacuum progress"
+  intent: "返回正在进行的 VACUUM 的阶段、已扫描堆页和总堆页。对照 PID 和阶段判断进展。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # PostgreSQL 9.6 增加 pg_stat_progress_vacuum。
+    - versions: ">=9.6"
+      sql: {"statement":"SELECT pid, relid, phase, heap_blks_total, heap_blks_scanned, heap_blks_vacuumed FROM pg_stat_progress_vacuum LIMIT {{limit}}","format":"unaligned"}
+
+- id: postgres.checkpoints
+  component: postgres
+  title: "检查点统计"
+  title.zh-TW: "檢查點統計"
+  title.en: "Checkpoint statistics"
+  intent: "返回定时和请求触发的检查点次数、写入与同步时间及缓冲区页数。用增量对照写入和刷盘延迟。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # PostgreSQL 17 将检查点统计从 pg_stat_bgwriter 移到 pg_stat_checkpointer。
+    - versions: ">=17"
+      sql: {"statement":"SELECT num_timed AS timed, num_requested AS requested, write_time AS write_ms, sync_time AS sync_ms, buffers_written AS written_buffers FROM pg_stat_checkpointer","format":"unaligned"}
+    # PostgreSQL 9.6–16 由 pg_stat_bgwriter 提供检查点列。
+    - versions: ">=9.6 <17"
+      sql: {"statement":"SELECT checkpoints_timed AS timed, checkpoints_req AS requested, checkpoint_write_time AS write_ms, checkpoint_sync_time AS sync_ms, buffers_checkpoint AS written_buffers FROM pg_stat_bgwriter","format":"unaligned"}
+
+- id: postgres.wal_archive
+  component: postgres
+  title: "WAL 归档"
+  title.zh-TW: "WAL 歸檔"
+  title.en: "WAL archiving"
+  intent: "核对归档成功和失败累计数、最近一次失败和重置时间。配置未开启时也会显示统计视图。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    - sql: {"statement":"SELECT archived_count, failed_count, last_archived_time, last_failed_time, stats_reset FROM pg_stat_archiver","format":"unaligned"}
+
+- id: postgres.wal_generation
+  component: postgres
+  title: "WAL 生成统计"
+  title.zh-TW: "WAL 產生統計"
+  title.en: "WAL generation"
+  intent: "查看实例自统计重置以来生成的 WAL 记录、字节和 WAL 缓冲区写满次数。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # PostgreSQL 14 增加 pg_stat_wal。
+    - versions: ">=14"
+      sql: {"statement":"SELECT wal_records, wal_fpi, wal_bytes, wal_buffers_full, stats_reset FROM pg_stat_wal","format":"unaligned"}

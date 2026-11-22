@@ -34,24 +34,39 @@ Redis 响应变慢，应用读写报错，或内存、复制、连接数、持�
    - 查 `redis_latest_fork_usec`（微秒）。日志查 `Background saving started`、`Can't save in background: fork`、`Asynchronous AOF fsync is taking too long`。已确认主机时用 `query_devices(name=<主机>)` 看内存快照和采样时间。
 9. 用 `search_knowledge(query=<现象或原文错误>)` 找已知案例。对齐每个实例的状态变化、日志首现及调用方影响，按相邻样本界定起点。状态样本有缺口时写明时间精度和覆盖范围。
 
-## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的操作，`host` 填实例所在的主机，一台主机上有多个实例时用 `connection` 指定，不要给 `container`：
-- 慢命令增多，要知道是哪条命令、哪个客户端：`slowlog`。
-- 连接数打满或输出缓冲占内存，要找出是哪个客户端：`client_list`。
-- 核对实例此刻的主从角色、复制偏移：`role`；内存、持久化、命中率等各段：`info`（`section` 传 `replication`、`persistence`、`memory` 等）；内存构成和碎片：`memory_stats`。
-- 命令延迟上升，要看哪类命令慢：`latency`。
 
-工具结果的开头写着组件和版本，固定操作会按版本自动选写法。操作失败时结果里有组件的原始报错：按那个版本号，用 `redis_command` 自己写等价的只读命令再试（只能用 INFO、SLOWLOG、CLIENT LIST、LATENCY、MEMORY STATS、CONFIG GET 等诊断命令，读业务键的命令会被拒绝）；同一个连接上诊断查询连续失败 3 次后会被拦下，那时把这一项写进缺口。工具返回「不适用」「主机未授权」「主机上没有登记 redis 连接」时，写明这一项需人工确认，不要重试。慢日志和连接列表里可能带业务键名，报告里只引用定位问题需要的部分。
+### 用操作核对
+
+- **内存与淘汰**。used_memory 与 maxmemory 对照；evicted_keys 增长才证明淘汰，RSS 高同时核对分配器碎片。 用 `redis.info`、`redis.memory_stats`、`redis.settings` 核对。
+- **慢命令和疑似大键阻塞**。看 duration_us、cmd 和事件/分位数；慢日志不含排队和网络时间，工具无法确认具体大键。 用 `redis.slowlog`、`redis.latency`、`redis.command_latency` 核对。
+- **连接与输出缓冲**。connected_clients、rejected_connections 和 omem/oll 共同判断。blocked_clients 可来自正常的阻塞消费。 用 `redis.info`、`redis.client_list`、`redis.settings` 核对。
+- **复制**。核对 role、链路状态、偏移与全量同步；差的是字节，与写入速率一起解释。 用 `redis.role`、`redis.info` 核对。
+- **持久化**。对照 rdb_last_bgsave_status、aof_last_bgrewrite_status、aof_last_write_status 与 latest_fork_usec；正在 fork 后后台保存并不代表失败。 用 `redis.info`、`redis.settings` 核对。
+- **槽位与节点状态**。先看 cluster_enabled，再看 cluster_state、槽位 fail 和节点 flags/link；ASK 可能是正常迁移。 用 `redis.cluster_mode`、`redis.cluster_health`、`redis.cluster_nodes` 核对。
+- **关键配置**。核对逐项内存策略、连接限制、输出缓冲、慢日志/延迟阈值和 RDB/AOF。 用 `redis.settings` 核对。
+
+
+大键只能根据慢命令和延迟推断，现有操作不会扫描键。慢日志耗时是服务端命令执行时间。
+
+## 自带工具
+
+- 内存与淘汰用 `info`、`memory_stats`、`settings`。
+- 慢命令和疑似大键阻塞用 `slowlog`、`latency`、`command_latency`。
+- 连接与输出缓冲用 `info`、`client_list`、`settings`。
+- 复制用 `role`、`info`。
+- 持久化用 `info`、`settings`。
+- 槽位与节点状态用 `cluster_mode`、`cluster_health`、`cluster_nodes`。
+- 关键配置用 `settings`。
+
+使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `redis_command` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
 
 ### 版本差异
-只列影响排查判断的差异；写法上的差异由操作按版本自动处理。
 
 | 版本 | 差异 |
 |---|---|
-| 7.0 | `INFO latencystats` 给出每类命令的延迟分位数（`latency` 自动用它）；6.x 只有 `LATENCY LATEST` 的事件峰值，而且要事先设了 `latency-monitor-threshold` 才有数据 |
-| 7.0 | AOF 改为多文件（`appenddirname` 目录加清单），持久化报错的原文和文件位置与 6.x 不同 |
-| 6.0 | 引入 ACL，账号可以只给只读权限；6.0 以前只有 `requirepass` |
-| 6.2 | `CLIENT LIST` 增加 `user`、`resp` 等字段，按用户定位连接要 6.2 及以上 |
+| 5.x | 连接认证使用实例口令。延迟事件需预先配置阈值。 |
+| 6.x | 具备 ACL，连接明细可结合支持的用户字段核对。 |
+| 7.x | 新增按命令延迟分位，AOF 改为目录内多文件。持续看子进程和写入结果。 |
 
 ## 判断依据
 - 用量接近 `maxmemory` 是线索。有 `redis_mem_not_counted_for_eviction_bytes` 时，从 `redis_memory_used_bytes` 扣除这部分再比上限。用客户端 `OOM command not allowed` 原文确认拒写。淘汰速率为零时，查 `redis_instance_info` 的 `maxmemory_policy`，区分 `noeviction` 与 `volatile-*` 下缺少可淘汰的 TTL 键。缺标签时写明策略待确认。`volatile-*` 下仍有 TTL 键时，写明具体淘汰条件待确认。

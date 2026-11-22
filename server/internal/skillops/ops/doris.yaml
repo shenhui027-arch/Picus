@@ -1,47 +1,100 @@
 - id: doris.backends
-  title: 后端节点
-  title.zh-TW: 後端節點
-  title.en: Backends
-  intent: >-
-    返回 BE 的存活状态、心跳和容量。节点离线或磁盘告警时用。
   component: doris
-  timeout_seconds: 15
+  title: "后端节点"
+  title.zh-TW: "後端節點"
+  title.en: "Backends"
+  intent: "核对 BE 存活、最近心跳、容量及单盘最高占用。容量差异用同一节点的磁盘指标核对。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
   variants:
-    - versions: ">=1.0"
-      sql: {statement: "SHOW BACKENDS", format: "vertical"}
+    # Doris 官方 SQL 手册，同名 SHOW 的兼容范围。
+    - versions: ">=1.2 <3"
+      sql: {"statement":"SHOW BACKENDS","format":"batch"}
 
 - id: doris.frontends
-  title: 前端节点
-  title.zh-TW: 前端節點
-  title.en: Frontends
-  intent: >-
-    返回 FE 的角色、存活状态和心跳。排查元数据服务失联或主节点切换时用。
   component: doris
-  timeout_seconds: 15
+  title: "前端节点"
+  title.zh-TW: "前端節點"
+  title.en: "Frontends"
+  intent: "核对 FE 角色、是否在服务和主节点身份。对照选举日志确认切换。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
   variants:
-    - versions: ">=1.0"
-      sql: {statement: "SHOW FRONTENDS", format: "vertical"}
+    # Doris 官方 SQL 手册，同名 SHOW 的兼容范围。
+    - versions: ">=1.2 <3"
+      sql: {"statement":"SHOW FRONTENDS","format":"batch"}
 
 - id: doris.tablet_health
-  title: 分片健康
-  title.zh-TW: 分片健康
-  title.en: Tablet health
-  intent: >-
-    返回各库的 Tablet 和副本统计。排查副本缺失或分片不健康时用。
   component: doris
-  timeout_seconds: 15
+  title: "Tablet 副本汇总"
+  title.zh-TW: "Tablet 副本彙總"
+  title.en: "Tablet replica summary"
+  intent: "查看按库汇总的 Tablet 和副本状态，核对异常 Tablet 是否增长。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
   variants:
-    - versions: ">=1.0"
-      sql: {statement: "SHOW PROC '/statistic'", format: "table"}
+    # Doris 官方 SQL 手册，同名 SHOW 的兼容范围。
+    - versions: ">=1.2 <3"
+      sql: {"statement":"SHOW PROC '/statistic'","format":"batch"}
+
+- id: doris.active_queries
+  component: doris
+  title: "活动和排队查询"
+  title.zh-TW: "活動與排隊查詢"
+  title.en: "Active and queued queries"
+  intent: "查看查询 ID、运行状态和 workload group。以同组连续样本核对排队和执行。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # Doris 2.1 Information Schema active_queries 运行时视图，补丁下界待核对。
+    - versions: ">=2.1 <3"
+      sql: {"statement":"SELECT query_id, query_status, workload_group_id FROM information_schema.active_queries LIMIT {{limit}}","format":"batch"}
+
+- id: doris.load_jobs
+  component: doris
+  title: "导入作业状态"
+  title.zh-TW: "匯入作業狀態"
+  title.en: "Load job status"
+  intent: "返回近一小时的导入标签、状态、进度和时间。按时间窗核对失败和积压。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # Doris 2.1 Information Schema loads，以矩阵目标 2.1.7 作为候选下界。
+    - versions: ">=2.1.7 <3"
+      sql: {"statement":"SELECT label, state, progress, create_time FROM information_schema.loads WHERE create_time >= now() - INTERVAL 1 HOUR ORDER BY create_time DESC LIMIT {{limit}}","format":"batch"}
 
 - id: doris.processlist
-  title: 当前会话
-  title.zh-TW: 目前工作階段
-  title.en: Process list
-  intent: >-
-    返回当前会话、运行状态和完整语句。排查慢查询或连接积压时用。
   component: doris
-  timeout_seconds: 15
+  title: "会话状态"
+  title.zh-TW: "工作階段狀態"
+  title.en: "Session state"
+  intent: "查看本 FE 的会话状态和运行秒数。用来区分活跃查询、空闲连接和阻塞。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params: []
   variants:
-    - versions: ">=1.0"
-      sql: {statement: "SHOW FULL PROCESSLIST", format: "table"}
+    - sql: {"statement":"SHOW PROCESSLIST","format":"batch","columns":"Id,ConnectionId,Command,Time,State"}

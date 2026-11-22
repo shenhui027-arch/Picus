@@ -1,6 +1,9 @@
 package skilltool
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestCheckSQLRequests(t *testing.T) {
 	tests := []struct{ component, statement, rule string }{
@@ -183,5 +186,50 @@ func TestSQLRequestLimits(t *testing.T) {
 				t.Fatalf("catalog=%v, want blocked=%v, got %v", tc.catalog, tc.blocked, got)
 			}
 		})
+	}
+}
+
+func TestPostgresExtensionSources(t *testing.T) {
+	for _, tc := range []struct {
+		statement string
+		sources   []string
+	}{
+		{"SELECT queryid FROM extensions.pg_stat_statements LIMIT 20", []string{"extensions.pg_stat_statements"}},
+		{"SELECT stats_reset FROM PUBLIC.pg_stat_statements_info", []string{"public.pg_stat_statements_info"}},
+		{"SELECT queryid FROM pg_stat_statements", []string{"pg_catalog.pg_stat_statements"}},
+		{"WITH pg_stat_statements AS (SELECT 1 AS queryid) SELECT queryid FROM pg_stat_statements", nil},
+	} {
+		got, violation := PostgresExtensionSources(tc.statement)
+		if violation != nil || !slices.Equal(got, tc.sources) {
+			t.Errorf("%s: sources=%v, violation=%v", tc.statement, got, violation)
+		}
+	}
+	for _, statement := range []string{
+		"SELECT * FROM sales.pg_stat_activity",
+		"SELECT * FROM sales.pg_stat_statements_shadow",
+		"SELECT * FROM sales.pg_authid",
+	} {
+		if v := CheckRequest("postgres", Request{SQL: &SQLRequest{Statement: statement}}); v == nil || v.Rule != "sql.source" {
+			t.Errorf("%s: got %v, want sql.source", statement, v)
+		}
+	}
+}
+
+func TestCatalogShowColumns(t *testing.T) {
+	r := Request{SQL: &SQLRequest{Statement: "SHOW REPLICA STATUS", Columns: "Replica_IO_Running,Last_IO_Errno"}}
+	if v := CheckOperationRequest("mysql", r); v != nil {
+		t.Fatal(v)
+	}
+	if v := CheckRequest("mysql", r); v == nil {
+		t.Fatal("diagnostic accepted catalog SHOW columns")
+	}
+	r.SQL.Columns = "*"
+	if v := CheckOperationRequest("mysql", r); v == nil {
+		t.Fatal("catalog SHOW accepted an invalid column pattern")
+	}
+	r.SQL.Columns = "readonly_flag"
+	r.SQL.Statement = "SELECT 1 AS readonly_flag"
+	if v := CheckOperationRequest("mysql", r); v == nil {
+		t.Fatal("catalog SELECT accepted SHOW columns")
 	}
 }

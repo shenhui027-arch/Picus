@@ -13,11 +13,17 @@ package skillclient
 // PICUS_IT_KAFKA_SASL_ADDR, PICUS_IT_KAFKA_SASL_USER, PICUS_IT_KAFKA_SASL_PASSWORD.
 // PICUS_IT_ZOOKEEPER_ADDR, PICUS_IT_TIDB_ADDR, PICUS_IT_TIDB_USER (no password),
 // PICUS_IT_PD_ADDR (TiDB and PD 7.5).
+// PICUS_IT_MYSQL_ROOT_PASSWORD, PICUS_IT_POSTGRES_ROOT_USER, PICUS_IT_POSTGRES_ROOT_PASSWORD.
+// Redis fixture administration uses PICUS_IT_REDIS_PASSWORD (Redis 7 needs enable-debug-command yes).
+// PICUS_IT_REDIS6_CLUSTER_ADDR, PICUS_IT_REDIS7_CLUSTER_ADDR (optional, require the same Redis password).
+// PICUS_IT_STARROCKS_ADDR and PICUS_IT_DORIS_ADDR (disposable, root with no password).
+// PICUS_IT_RECORD (optional Markdown table rows file).
 // Kafka fixtures allow seeding picus-it and committing offsets for picus-it-group.
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strconv"
@@ -101,6 +107,142 @@ func seriesCeiling(series string) string {
 	return strings.Join(parts, ".")
 }
 
+var itExpectedFields = map[string][]string{
+	"mysql.replica_status":              {"Replica_IO_Running", "Replica_SQL_Running", "Last_IO_Errno"},
+	"mysql.processlist":                 {"id", "command", "elapsed_seconds", "state"},
+	"mysql.lock_waits":                  {"waiting_pid", "blocking_pid", "wait_seconds"},
+	"mysql.global_status":               {"variable_name", "Threads_connected", "Threads_running", "Max_used_connections", "Connection_errors_max_connections", "Slow_queries"},
+	"mysql.buffer_pool":                 {"Innodb_buffer_pool_read_requests", "Innodb_buffer_pool_reads", "Innodb_buffer_pool_wait_free", "Innodb_buffer_pool_pages_dirty"},
+	"mysql.settings":                    {"variable_name", "variable_value", "max_connections", "log_error"},
+	"mysql.deadlocks":                   {"metric", "lock_deadlocks", "deadlocks", "status"},
+	"mysql.statement_digests":           {"digest", "calls", "total_us", "max_us"},
+	"mysql.tablespace_summary":          {"tablespace_count", "file_bytes", "allocated_bytes"},
+	"mysql.mariadb_tablespaces":         {"table_schema", "table_count", "data_bytes", "index_bytes"},
+	"postgres.activity":                 {"pid", "state", "wait_event_type", "xact_age", "query_age"},
+	"postgres.lock_waits":               {"pid", "blocked_by", "wait_event", "query_age"},
+	"postgres.replication":              {"state", "sync_state", "replay_lag_bytes"},
+	"postgres.settings":                 {"name", "setting", "unit", "source", "max_connections", "max_wal_size", "autovacuum"},
+	"postgres.connections":              {"connections", "active", "idle_in_transaction", "max_connections"},
+	"postgres.statement_extension":      {"installed", "schema_name", "extension_version"},
+	"postgres.replication_slots":        {"slot_name", "active", "restart_lsn", "retained_wal_bytes"},
+	"postgres.vacuum_stats":             {"schemaname", "relname", "n_dead_tup", "last_autovacuum"},
+	"postgres.vacuum_progress":          {"pid", "phase", "heap_blks_total", "heap_blks_scanned"},
+	"postgres.checkpoints":              {"timed", "requested", "write_ms", "sync_ms", "written_buffers"},
+	"postgres.wal_archive":              {"archived_count", "failed_count", "last_failed_time", "stats_reset"},
+	"postgres.wal_generation":           {"wal_records", "wal_bytes", "wal_buffers_full", "stats_reset"},
+	"redis.info":                        {},
+	"redis.slowlog":                     {"duration_us=", "cmd=", "client="},
+	"redis.client_list":                 {"id=", "addr=", "idle=", "omem=", "obl=", "oll="},
+	"redis.role":                        {"role=", "offset="},
+	"redis.latency":                     {"command"},
+	"redis.command_latency":             {"latency_percentiles_usec_"},
+	"redis.memory_stats":                {"total.allocated", "overhead.total", "dataset.bytes"},
+	"redis.settings":                    {},
+	"redis.cluster_mode":                {"cluster_enabled:"},
+	"redis.cluster_health":              {"cluster_state:", "cluster_slots_assigned:", "cluster_slots_fail:"},
+	"redis.cluster_nodes":               {"myself"},
+	"kafka.consumer_group_describe":     {"CURRENT-OFFSET", "LOG-END-OFFSET", "LAG", "CLIENT-ID"},
+	"kafka.consumer_group_state":        {"STATE", "#MEMBERS", "COORDINATOR"},
+	"kafka.topic_describe":              {"Partition:", "Leader:", "Replicas:", "Isr:"},
+	"kafka.under_replicated_partitions": {"Partition:", "Isr:"},
+	"kafka.offline_partitions":          {"Partition:", "Leader:"},
+	"kafka.under_min_isr":               {"Partition:", "Isr:"},
+	"kafka.broker_list":                 {"BROKER", "ADDRESS", "RACK", "CONTROLLER"},
+	"kafka.topic_configs":               {"CONFIG", "SOURCE", "cleanup.policy", "retention.ms", "min.insync.replicas"},
+	"kafka.log_dirs":                    {"broker=", "dir=", "error=", "size=", "partitions="},
+	"kafka.quorum_status":               {"LeaderId:", "LeaderEpoch:", "HighWatermark:", "CurrentVoters:"},
+	"zookeeper.four_letter":             {},
+	"tidb.cluster_info":                 {"type", "instance", "version", "start_time"},
+	"tidb.store_status":                 {"store_id", "store_state_name", "available", "leader_count", "region_count", "last_heartbeat_ts"},
+	"tidb.processlist":                  {"instance", "id", "elapsed_seconds", "state"},
+	"tidb.lock_waits":                   {"trx_id", "current_holding_trx_id", "sql_digest"},
+	"tidb.deadlocks":                    {"deadlock_id", "occur_time", "retryable", "try_lock_trx_id", "current_holding_trx_id"},
+	"tidb.slow_queries":                 {"instance", "time", "digest", "query_time", "wait_time", "backoff_time", "succ"},
+	"tidb.ddl_jobs":                     {"job_id", "job_type", "schema_state", "state", "start_time", "end_time"},
+	"tidb.resource_groups":              {"name", "ru_per_sec", "burstable"},
+	"tidb-pd.pd_stores":                 {"\"count\"", "\"stores\""},
+	"tidb-pd.pd_members":                {"\"members\"", "\"leader\""},
+	"tidb-pd.pd_health":                 {"\"name\"", "\"health\""},
+	"tidb-pd.pd_hotspot":                {"\"as_peer\"", "\"as_leader\""},
+	"tidb-pd.pd_region_check":           {"\"count\""},
+	"tidb-pd.pd_schedule":               {"\"leader-schedule-limit\"", "\"region-schedule-limit\"", "\"replica-schedule-limit\""},
+	"tidb-pd.pd_schedulers":             {"balance-region-scheduler"},
+	"starrocks.backends":                {"BackendId", "Alive", "LastHeartbeat", "TabletNum", "MaxDiskUsedPct"},
+	"starrocks.frontends":               {"Role", "IsMaster", "Alive"},
+	"starrocks.tablet_health":           {"TabletNum", "UnhealthyTabletNum", "ReplicaNum"},
+	"starrocks.compute_nodes":           {"ComputeNodeId", "Alive", "LastHeartbeat"},
+	"starrocks.running_queries":         {"QueryId", "ResourceGroupId", "State"},
+	"starrocks.load_jobs":               {"job_id", "state", "progress", "create_time"},
+	"starrocks.processlist":             {"Command", "Time", "State"},
+	"doris.backends":                    {"BackendId", "Alive", "LastHeartbeat", "TabletNum", "MaxDiskUsedPct"},
+	"doris.frontends":                   {"Role", "IsMaster", "Alive"},
+	"doris.tablet_health":               {"TabletNum", "UnhealthyTabletNum", "ReplicaNum"},
+	"doris.active_queries":              {"query_id", "query_status", "workload_group_id"},
+	"doris.load_jobs":                   {"label", "state", "progress", "create_time"},
+	"doris.processlist":                 {"Command", "Time", "State"},
+}
+
+var itEnumArguments = map[string]string{
+	"redis.info":              "section",
+	"redis.settings":          "name",
+	"zookeeper.four_letter":   "word",
+	"tidb-pd.pd_hotspot":           "kind",
+	"tidb-pd.pd_region_check": "state",
+}
+
+var itArgumentFields = map[string][]string{
+	"redis.info/server":          {"redis_version"},
+	"redis.info/clients":         {"connected_clients", "blocked_clients"},
+	"redis.info/memory":          {"used_memory", "used_memory_rss", "maxmemory"},
+	"redis.info/persistence":     {"rdb_last_bgsave_status", "aof_enabled", "aof_last_bgrewrite_status", "aof_last_write_status"},
+	"redis.info/stats":           {"evicted_keys", "rejected_connections", "latest_fork_usec"},
+	"redis.info/replication":     {"role", "connected_slaves"},
+	"redis.info/cpu":             {"used_cpu_sys"},
+	"redis.info/keyspace":        {"# Keyspace"},
+	"redis.info/commandstats":    {"cmdstat_"},
+	"zookeeper.four_letter/mntr": {"zk_server_state", "zk_avg_latency", "zk_outstanding_requests", "zk_num_alive_connections", "zk_znode_count", "zk_watch_count", "zk_approximate_data_size"},
+	"zookeeper.four_letter/srvr": {"Mode:", "Zxid:"},
+	"zookeeper.four_letter/stat": {"Mode:", "Zxid:", "Connections:"},
+	"zookeeper.four_letter/ruok": {"imok"},
+	"zookeeper.four_letter/cons": {"queued=", "recved=", "sent="},
+	"zookeeper.four_letter/wchs": {"connections watching", "watches"},
+	"zookeeper.four_letter/conf": {"clientPort=", "tickTime="},
+	"zookeeper.four_letter/isro": {"rw"},
+}
+
+var itAllowsEmpty = map[string]bool{
+	"mysql.replica_status":              true,
+	"mysql.processlist":                 true,
+	"mysql.lock_waits":                  true,
+	"mysql.statement_digests":           true,
+	"mysql.mariadb_tablespaces":         true,
+	"postgres.activity":                 true,
+	"postgres.lock_waits":               true,
+	"postgres.replication":              true,
+	"postgres.replication_slots":        true,
+	"postgres.vacuum_stats":             true,
+	"postgres.vacuum_progress":          true,
+	"redis.slowlog":                     true,
+	"redis.latency":                     true,
+	"redis.command_latency":             true,
+	"kafka.under_replicated_partitions": true,
+	"kafka.offline_partitions":          true,
+	"kafka.under_min_isr":               true,
+	"tidb.store_status":                 true,
+	"tidb.processlist":                  true,
+	"tidb.lock_waits":                   true,
+	"tidb.deadlocks":                    true,
+	"tidb.slow_queries":                 true,
+	"tidb.ddl_jobs":                     true,
+	"starrocks.compute_nodes":           true,
+	"starrocks.running_queries":         true,
+	"starrocks.load_jobs":               true,
+	"starrocks.processlist":             true,
+	"doris.active_queries":              true,
+	"doris.load_jobs":                   true,
+	"doris.processlist":                 true,
+}
+
 func runITOperations(t *testing.T, target func() *Target, raw string, overrides map[string]string) {
 	t.Helper()
 	component := target().Component
@@ -112,52 +254,178 @@ func runITOperations(t *testing.T, target func() *Target, raw string, overrides 
 		t.Run(op.Name, func(t *testing.T) {
 			tool := op.Tool()
 			input := make(map[string]any)
+			var enumValues []string
+			enumName := itEnumArguments[op.ID]
 			for _, param := range tool.Params {
 				switch {
+				case param.Name == enumName:
+					enumValues = param.Values
 				case param.Name == "group":
 					input[param.Name] = "picus-it-group"
 				case param.Name == "topic":
 					input[param.Name] = "picus-it"
-				case param.Name == "word":
-					input[param.Name] = "ruok"
 				case param.Required && param.Type == skilltool.TypeEnum:
 					input[param.Name] = param.Values[0]
 				}
 			}
-			values, err := skilltool.CheckArgs(tool, input)
-			if err != nil {
-				t.Fatal(err)
-			}
-			target := target()
-			if tool.TimeoutSeconds > 0 {
-				target.Timeout = time.Duration(tool.TimeoutSeconds) * time.Second
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), target.Timeout)
-			defer cancel()
-			var out strings.Builder
-			driver := itDriver(t, component)
-			variant, attempts, err := RunOperation(component, raw, tool.Op, values, func(call Call) error {
-				out.Reset()
-				return driver.Run(ctx, target, call, &out)
-			})
 			want, ok := overrides[op.Name]
-			if want == "no_variant" {
-				requireKind(t, err, KindNoVariant)
-				if variant != "" || attempts != 0 || !strings.Contains(err.Error(), "any kraft") {
-					t.Fatalf("unexpected no_variant result: variant=%q, attempts=%d, err=%v", variant, attempts, err)
-				}
-				return
-			}
 			if !ok {
 				want = variantName(op.Variants[0])
 			}
-			if err != nil || attempts != 1 || variant != want {
-				t.Fatalf("version=%q variant=%q (want %q), attempts=%d, error=%v", raw, variant, want, attempts, err)
+			if enumName == "" {
+				runITOperation(t, target, raw, want, op, input, "")
+				return
 			}
-			if component == "zookeeper" && strings.TrimSpace(out.String()) != "imok" {
-				t.Fatalf("unexpected ruok response: %q", out.String())
+			for _, value := range enumValues {
+				t.Run(value, func(t *testing.T) {
+					input[enumName] = value
+					runITOperation(t, target, raw, want, op, input, value)
+				})
 			}
 		})
+	}
+}
+
+func runITOperation(t *testing.T, target func() *Target, raw, want string, op skillops.Op, input map[string]any, arg string) {
+	t.Helper()
+	if want == "no_variant" {
+		_, selected, attempts, err := itOperation(t, target(), op, raw, input)
+		requireKind(t, err, KindNoVariant)
+		if selected != "" || attempts != 0 {
+			t.Fatalf("unexpected no_variant result: selected=%q attempts=%d", selected, attempts)
+		}
+		return
+	}
+	if op.ID == "redis.cluster_health" || op.ID == "redis.cluster_nodes" {
+		version, ok := skilltool.ParseVersion(op.Component, raw)
+		if !ok || len(version.Parts) == 0 {
+			t.Fatalf("unrecognized Redis version %q", raw)
+		}
+		addr := itEnv(t, fmt.Sprintf("PICUS_IT_REDIS%d_CLUSTER_ADDR", version.Parts[0]))
+		password := target().Password
+		target = func() *Target {
+			conn := testTarget("redis", addr)
+			conn.Password = password
+			return conn
+		}
+		raw = itVersion(t, target(), strconv.Itoa(version.Parts[0]), "")
+	}
+	fields, ok := itExpectedFields[op.ID]
+	if !ok {
+		t.Fatalf("missing expected field list for %s", op.ID)
+	}
+	if override, ok := itArgumentFields[op.ID+"/"+arg]; ok {
+		fields = override
+	}
+	if op.ID == "mysql.replica_status" && want == "any" {
+		fields = []string{"Slave_IO_Running", "Slave_SQL_Running", "Last_IO_Errno"}
+	}
+	if op.ID == "redis.settings" {
+		fields = []string{arg}
+	}
+	failure := "故障夹具未就绪，见对应测试输出"
+	reproduced := false
+	variant := want
+	defer func() {
+		if t.Skipped() && !t.Failed() {
+			return
+		}
+		result := "通过"
+		if t.Failed() {
+			result = "失败 " + failure
+		}
+		mark := "仅验证可执行"
+		if !t.Failed() && reproduced {
+			mark = "已复现"
+		}
+		if arg != "" {
+			variant += " (" + arg + ")"
+		}
+		itRecord(t, op.Component, raw, op.ID, variant, result, mark)
+	}()
+	check := prepareITOperation(t, target, op, raw, arg)
+	var out string
+	// An observable fixture can take a few samples to become visible to the read-only account.
+	until := time.Now().Add(12 * time.Second)
+	for {
+		var attempts int
+		var err error
+		out, variant, attempts, err = itOperation(t, target(), op, raw, input)
+		if err != nil || attempts != 1 || variant != want {
+			failure = target().Redact(fmt.Sprintf("variant=%q (want %q), attempts=%d, error=%v", variant, want, attempts, err))
+			t.Fatal(failure)
+		}
+		if check == nil || check(out) {
+			reproduced = check != nil
+			break
+		}
+		if time.Now().After(until) {
+			failure = "operation did not observe the seeded condition"
+			t.Fatal(failure)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if len(out) > op.MaxOutputKB<<10 {
+		failure = "output exceeded the catalog byte limit"
+		t.Fatal(failure)
+	}
+	if strings.TrimSpace(out) == "" && itAllowsEmpty[op.ID] && check == nil {
+		if target().Info.SQL != nil && len(fields) > 0 {
+			if err := itCheckEmptySQLFields(t, target(), op, raw, input, fields); err != nil {
+				failure = target().Redact(err.Error())
+				t.Fatal(failure)
+			}
+		}
+		return // Kafka filtered requests have no partition fields when the cluster is healthy.
+	}
+	for _, field := range fields {
+		if !strings.Contains(strings.ToLower(out), strings.ToLower(field)) {
+			failure = "missing expected field " + field
+			t.Error(failure)
+		}
+	}
+	if secret := target().Password; secret != "" && strings.Contains(out, secret) {
+		failure = "operation exposed the fixture credential"
+		t.Error(failure)
+	}
+}
+
+func itOperation(t *testing.T, target *Target, op skillops.Op, raw string, input map[string]any) (string, string, int, error) {
+	t.Helper()
+	tool := op.Tool()
+	values, err := skilltool.CheckArgs(tool, input)
+	if err != nil {
+		return "", "", 0, err
+	}
+	target.Timeout = time.Duration(tool.TimeoutSeconds) * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), target.Timeout)
+	defer cancel()
+	var out strings.Builder
+	variant, attempts, err := RunOperation(op.Component, raw, tool.Op, values, func(call Call) error {
+		call.MaxRows = tool.MaxRows
+		out.Reset()
+		return itDriver(t, op.Component).Run(ctx, target, call, &out)
+	})
+	return out.String(), variant, attempts, err
+}
+
+func itRecord(t *testing.T, columns ...string) {
+	t.Helper()
+	path := os.Getenv("PICUS_IT_RECORD")
+	if path == "" {
+		return
+	}
+	for i, value := range columns {
+		columns[i] = strings.NewReplacer("|", "&#124;", "\n", " ", "\r", " ").Replace(value)
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		t.Errorf("open verification record: %v", err)
+		return
+	}
+	defer file.Close()
+	if _, err := fmt.Fprintln(file, "| "+strings.Join(columns, " | ")+" |"); err != nil {
+		t.Errorf("append verification record: %v", err)
 	}
 }
 
@@ -186,7 +454,7 @@ func itDiagnostic(t *testing.T, target *Target, values map[string]any) (string, 
 
 func TestITRedis(t *testing.T) {
 	for _, tc := range []struct{ version, env, latency string }{
-		{"6", "PICUS_IT_REDIS6_ADDR", "any"},
+		{"6", "PICUS_IT_REDIS6_ADDR", "no_variant"},
 		{"7", "PICUS_IT_REDIS_ADDR", ">=7.0"},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
@@ -199,7 +467,7 @@ func TestITRedis(t *testing.T) {
 			}
 			raw := itVersion(t, target(), tc.version, "")
 			itProbe(t, target(), "")
-			runITOperations(t, target, raw, map[string]string{"latency": tc.latency})
+			runITOperations(t, target, raw, map[string]string{"command_latency": tc.latency})
 			if tc.version == "7" {
 				out, err := itDiagnostic(t, target(), map[string]any{"command": "CONFIG GET requirepass"})
 				if err != nil || strings.Contains(out, password) || !strings.Contains(out, "requirepass\n***") {
@@ -238,7 +506,7 @@ func TestITRedis(t *testing.T) {
 func TestITMySQL(t *testing.T) {
 	for _, tc := range []struct{ version, env, replica, lockWaits string }{
 		{"5.7", "PICUS_IT_MYSQL57_ADDR", "any", ">=5.7 <8.0"},
-		{"8.4", "PICUS_IT_MYSQL_ADDR", ">=8.0.22 <10", ">=8.0"},
+		{"8.4", "PICUS_IT_MYSQL_ADDR", ">=8.0.22 <10", ">=8.0.1"},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			address := itEnv(t, tc.env)
@@ -254,7 +522,15 @@ func TestITMySQL(t *testing.T) {
 				return conn
 			}
 			raw := itVersion(t, target(), tc.version, "")
-			runITOperations(t, target, raw, map[string]string{"replica_status": tc.replica, "lock_waits": tc.lockWaits})
+			tablespacesVariant := ">=8.0 <9"
+			if tc.version == "5.7" {
+				tablespacesVariant = ">=5.7 <8.0"
+			}
+			runITOperations(t, target, raw, map[string]string{
+				"replica_status": tc.replica, "lock_waits": tc.lockWaits, "settings": ">=5.7 <9",
+				"global_status": ">=5.7 <9", "buffer_pool": ">=5.7 <9",
+				"tablespace_summary": tablespacesVariant, "mariadb_tablespaces": "no_variant",
+			})
 			setting := "transaction_read_only"
 			if tc.version == "5.7" {
 				setting = "tx_read_only"
@@ -318,7 +594,15 @@ func TestITPostgres(t *testing.T) {
 				return conn
 			}
 			raw := itVersion(t, target(), tc.version, "")
-			runITOperations(t, target, raw, map[string]string{"replication": ">=10", "activity": ">=9.6", "lock_waits": ">=9.6"})
+			wal := ">=14"
+			if tc.version == "13" {
+				wal = "no_variant"
+			}
+			runITOperations(t, target, raw, map[string]string{"replication": ">=10", "replication_slots": ">=10",
+				"activity": ">=9.6", "lock_waits": ">=9.6", "checkpoints": ">=9.6 <17", "wal_generation": wal})
+			t.Run("statement_extension_identity", func(t *testing.T) {
+				testITPostgresExtensionIdentity(t, target)
+			})
 			out, err := itDiagnostic(t, target(), map[string]any{"statement": "SHOW transaction_read_only", "format": "unaligned"})
 			if err != nil || out != "transaction_read_only\non\n(1 row)\n" {
 				t.Fatalf("PostgreSQL transaction is not read-only: %q, %v", out, err)
@@ -361,7 +645,7 @@ func TestITKafka(t *testing.T) {
 			}
 			seedKafka(t, target())
 			raw := itVersion(t, target(), tc.version, tc.flavor)
-			want := "any kraft"
+			want := ">=3.0 <5 kraft"
 			if tc.flavor == "zookeeper" {
 				want = "no_variant"
 			}
@@ -404,7 +688,7 @@ func seedKafka(t *testing.T, target *Target) {
 	defer cancel()
 	// The disposable fixture explicitly authorizes topic creation, producing and offset commits.
 	options := []kgo.Opt{kgo.SeedBrokers(target.Endpoints...), kgo.ConsumeTopics("picus-it"),
-		kgo.ConsumerGroup("picus-it-group"), kgo.DisableAutoCommit()}
+		kgo.ConsumerGroup("picus-it-group"), kgo.DisableAutoCommit(), kgo.RecordPartitioner(kgo.ManualPartitioner())}
 	if settings.sasl != nil {
 		options = append(options, kgo.SASL(settings.sasl))
 	}
@@ -427,25 +711,41 @@ func seedKafka(t *testing.T, target *Target) {
 		t.Fatal(err)
 	}
 	records := fetched.Records()
-	if len(records) == 0 {
-		t.Fatal("no records fetched from picus-it")
+	for len(records) < 3 {
+		more := client.PollRecords(ctx, 3-len(records))
+		if err := more.Err(); err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, more.Records()...)
 	}
 	if err := client.CommitRecords(ctx, records...); err != nil {
 		t.Fatal(err)
+	}
+	// Leave three produced records after the committed offsets.
+	for _, record := range records {
+		if err := client.ProduceSync(ctx, &kgo.Record{
+			Topic: record.Topic, Partition: record.Partition, Value: []byte("unconsumed"),
+		}).FirstErr(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
 func TestITOtherComponents(t *testing.T) {
 	for _, tc := range []struct{ component, env, series string }{
-		{"zookeeper", "PICUS_IT_ZOOKEEPER_ADDR", ""},
+		{"zookeeper", "PICUS_IT_ZOOKEEPER_ADDR", "3.9"},
 		{"tidb", "PICUS_IT_TIDB_ADDR", "7.5"},
 		{"tidb-pd", "PICUS_IT_PD_ADDR", "7.5"},
+		{"starrocks", "PICUS_IT_STARROCKS_ADDR", "3.3"},
+		{"doris", "PICUS_IT_DORIS_ADDR", "2.1"},
 	} {
 		t.Run(tc.component, func(t *testing.T) {
 			address := itEnv(t, tc.env)
 			var user string
 			if tc.component == "tidb" {
 				user = itEnv(t, "PICUS_IT_TIDB_USER")
+			} else if tc.component == "starrocks" || tc.component == "doris" {
+				user = "root"
 			}
 			target := func() *Target {
 				conn := testTarget(tc.component, address)

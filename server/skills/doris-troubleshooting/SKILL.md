@@ -36,22 +36,35 @@ Doris 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证据�
    - 按 `path` 查 `doris_be_disks_avail_capacity`、`doris_be_disks_total_capacity`、`doris_be_disks_state`；同一实例、同一路径计算剩余比例 `doris_be_disks_avail_capacity / (doris_be_disks_total_capacity > 0)`。
    - 查 `doris_be_memory_allocated_bytes`，对照发现结果里进程口径的内存上限或已记录的上限，上限缺失则人工核实。主机资源口径用 `get_metric_capabilities(device="<设备 ID>")` 确认可用性。容器或 Pod 参照「容器资源与 OOM」用已有日志和终止记录核对限制与退出原因，原生 BE 进程内存与容器内存分别报告。
 
-## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的操作，`host` 填登记了 Doris 连接的主机（通常是一台 FE 所在的主机），不要给 `container`：
-- 要知道每个 BE 此刻是否存活、最近心跳、磁盘用量、tablet 数和报错信息：`backends`。
-- 要知道 FE 的角色（谁是 Master）、是否存活、能否加入选举：`frontends`。
-- 怀疑副本缺失或不健康，要知道各库不健康、修复中的 tablet 数：`tablet_health`。
-- 查询失败或变慢，要知道此刻 FE 上在跑哪些查询、跑了多久：`processlist`。
 
-工具结果的开头写着组件和版本，固定操作会按版本自动选写法。操作失败时结果里有组件的原始报错：按那个版本号，用 `doris_sql` 自己写等价的只读查询再试（一条 SELECT、列出的 SHOW 或 EXPLAIN，只能查 information_schema）；同一个连接上诊断查询连续失败 3 次后会被拦下，那时把这一项写进缺口。工具返回「不适用」「主机未授权」「主机上没有登记 doris 连接」时，写明这一项需人工确认，不要重试。查询文本里可能带业务数据，报告里只引用定位问题需要的部分。
+### 用操作核对
+
+- **FE 角色与选举**。对照 Role、IsMaster、Alive 与选举日志，看投票成员能否形成多数。 用 `doris.frontends` 核对。
+- **BE/CN 存活与磁盘**。心跳、Alive、MaxDiskUsedPct 与每盘可用空间互证；CN 不按 BE 副本口径判断。 用 `doris.backends` 核对。
+- **Tablet 副本健康**。按库看 Tablet、异常和副本总数，修复中与卡住用连续样本区分。 用 `doris.tablet_health` 核对。
+- **查询排队与运行**。区分单 FE 会话状态、队列中的查询、运行查询和资源组限制。会话多也可能是连接池空闲。 用 `doris.processlist`、`doris.active_queries` 核对。
+- **导入失败、积压**。看状态、进度和创建时间，再按导入类型对齐日志。进度停在 100% 仍需确认发布或可见状态。 用 `doris.load_jobs` 核对。
+- **Compaction**。跟踪最大 Compaction Score、版本数、合并吞吐和磁盘 IO。单次高分无法断定积压。
+
+
+按 FE、查询或导入标签对齐已有日志。Compaction 只看统计指标；旧版使用既有队列和导入日志。
+
+## 自带工具
+
+- FE 角色与选举用 `frontends`。
+- BE/CN 存活与磁盘用 `backends`。
+- Tablet 副本健康用 `tablet_health`。
+- 查询排队与运行用 `processlist`、`active_queries`。
+- 导入失败、积压用 `load_jobs`。
+
+使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `doris_sql` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
 
 ### 版本差异
-只列影响排查判断的差异；写法上的差异由操作按版本自动处理。
 
 | 版本 | 差异 |
 |---|---|
-| 2.0 | 引入工作负载组（workload group）做查询排队和资源隔离，查询排队、被拒绝的原因要看工作负载组的设置 |
-| 2.1 | `information_schema` 增加 `active_queries`、`backend_active_tasks` 等运行时视图；更早的版本主要靠 `SHOW PROC` |
+| 1.2–2.0 | 会话状态与节点信息用于定位，排队和导入以现有指标和日志取证。 |
+| 2.1+ | 活动查询可结合 workload group 和运行状态判断；导入作业视图按 2.1.7 起使用。 |
 
 ## 判断依据
 - 单台 Follower 失联、主身份稳定且投票节点仍过半时，记录失联节点；主身份转到另一台且选举日志吻合时，记录主节点切换。投票节点失去多数需有成员和不可达证据，或选举日志明确报多数不足。缺这些证据就写选举状态待确认。

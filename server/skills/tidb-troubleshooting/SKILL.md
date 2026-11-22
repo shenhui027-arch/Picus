@@ -27,31 +27,43 @@ TiDB 查询变慢或报错、连接数异常，TiDB、TiKV、PD 节点告警。�
 6. 锁冲突与长事务：对照 `rate(tidb_tikvclient_backoff_seconds_count{type="txnLock"}[5m])`、`tidb_session_transaction_duration_seconds` 分位与日志里的 `Write conflict`、`TxnLockNotFound`、`lock wait timeout`。
 7. DDL：日志搜 `ddl`、`job`、`add index`，对照 DDL 开始时间与慢查询、写入延迟的变化。
 
-## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的操作，不要给 `container`。SQL 类操作的 `host` 填登记了 tidb 连接的主机，`pd_` 开头的操作填登记了 `tidb-pd` 连接的主机；一台主机上登记了多个同类连接时用 `connection` 指定：
-- 集群由哪些 TiDB、TiKV、PD 实例组成，各自版本和已运行多久：`cluster_info`。
-- 每个 TiKV store 的状态（Up、Disconnected、Offline、Tombstone）、可用空间、leader 和 Region 数、最近心跳：`store_status`；从 PD 看用 `pd_stores`。
-- 查询变慢或连接数上升，此刻每台 TiDB 上在跑哪些语句、跑了多久：`processlist`。
-- 锁冲突上升，哪个事务在等哪个事务：`lock_waits`，再用 `processlist` 看持有方。
-- 怀疑 DDL 卡住或加索引拖慢写入：`ddl_jobs`。
-- PD 是否健康、谁是 leader：`pd_health`、`pd_members`；读写热点落在哪些 Region 和 store：`pd_hotspot`；缺副本、副本下线等异常 Region：`pd_region_check`，`state` 传 `miss-peer`、`down-peer` 等。
 
-工具结果的开头写着组件和版本（TiDB 自己的版本号，不是它报的 MySQL 兼容版本），固定操作会按版本自动选写法。操作失败时结果里有组件的原始报错：按那个版本号，用 `tidb_sql`（一条 SELECT、列出的 SHOW 或 EXPLAIN，只能查 information_schema、performance_schema、metrics_schema）或 `tidb_pd_get`（PD 的 `/pd/api/v1/` 下的只读路径）自己写等价的只读查询再试；同一个连接上诊断查询连续失败 3 次后会被拦下，那时把这一项写进缺口。工具返回「不适用」「主机未授权」「主机上没有登记 tidb 连接」时，写明这一项需人工确认，不要重试。语句文本里可能带业务数据，报告里只引用定位问题需要的部分。
+### 用操作核对
+
+- **组成、版本和存储节点**。逐组件核对版本与在线状态，比较 available、Region/Leader 数和心跳；单个 store 的采样不代表全局。 用 `tidb.cluster_info`、`tidb.store_status`、`tidb-pd.pd_stores` 核对。
+- **慢查询和正在执行的会话**。先核对日志和延迟，短时间窗内分解 query_time、wait_time、backoff_time；没有慢记录需确认阈值和节点可达。 用 `tidb.slow_queries`、`tidb.processlist` 核对。
+- **锁冲突与死锁**。用 trx_id、current_holding_trx_id 对照阻塞；死锁按 deadlock_id/occur_time 归组，不按记录行数计次数。 用 `tidb.lock_waits`、`tidb.deadlocks` 核对。
+- **DDL**。用 job_id 和 schema_state 按时间对照 owner 日志；阶段不动还需确认实际回填进度。 用 `tidb.ddl_jobs` 核对。
+- **热点、Region 健康与 PD 调度**。对照 Leader、热点 store、缺失/待同步副本和调度上限。热点与缺副本可同时存在，短时 pending 可能来自迁移。 用 `tidb-pd.pd_health`、`tidb-pd.pd_members`、`tidb-pd.pd_hotspot`、`tidb-pd.pd_region_check`、`tidb-pd.pd_schedule`、`tidb-pd.pd_schedulers` 核对。
+- **资源管控**。核对 ru_per_sec、burstable 和 RU 等待，区分限流与存储执行变慢。 用 `tidb.resource_groups` 核对。
+
+
+PD 类操作使用登记的 tidb-pd 连接。根据已观测到的热点或副本异常选择一个类型，较大集群优先用监控。跨节点锁等待要考虑节点采样时刻。
+
+## 自带工具
+
+- 组成、版本和存储节点用 `cluster_info`、`store_status`、`pd_stores`。
+- 慢查询和正在执行的会话用 `slow_queries`、`processlist`。
+- 锁冲突与死锁用 `lock_waits`、`deadlocks`。
+- DDL用 `ddl_jobs`。
+- 热点、Region 健康与 PD 调度用 `pd_health`、`pd_members`、`pd_hotspot`、`pd_region_check`、`pd_schedule`、`pd_schedulers`。
+- 资源管控用 `resource_groups`。
+
+使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `tidb_sql` 或 `tidb_pd_get` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
 
 ### 版本差异
-只列影响排查判断的差异；写法上的差异由操作按版本自动处理。
 
 | 版本 | 差异 |
 |---|---|
-| 7.0 起 | 悲观事务默认开启公平锁（`tidb_pessimistic_txn_fair_locking`），同一个 key 上的等待者排队，`lock_waits` 里可能有多个等待者对应一个持有者 |
-| 7.1 起 | 资源管控（resource group）可能限流查询，变慢时也要看 `information_schema.resource_groups` 和对应的 RU 指标 |
-| 7.1 起 | 打开 `tidb_enable_dist_task` 后加索引由分布式执行框架跑在多台 TiDB 上，`ddl_jobs` 的进度要结合各节点日志看，不只看 DDL owner |
+| 6.5 | 使用基础 SQL 元数据和 PD 状态；没有本目录的资源组操作。 |
+| 7.1–8.x | 资源管控限流可能延长响应时间，结合 RU 等待与配额判断；公平锁打开时，同一持有者可挡住多个等待方。 |
+| 7.x–8.x | 启用分布式 DDL 调度后，回填可能跨 TiDB 节点执行，需汇集各节点日志。 |
 
 ## 判断依据
 - 单台 TiDB 延迟或错误突增、其他实例正常时，先看该实例的内存、连接和日志，再看它的流量是否单独增加；所有 TiDB 同时变慢时，从 TiKV 与 PD 找共同原因。
 - `backoff` 以 `regionMiss` 为主、同期 PD 有调度或 store 状态变化时，指向 Region 迁移或 leader 切换；以 `tikvRPC` 为主、某个 store 断连或 `up=0` 时，指向该 TiKV 节点。用 `store_status` 或 `pd_stores` 确认此刻状态，用重启记录和日志界定起止。
 - 写入卡顿与 `Write stall`、可用空间低出现在同一个 store 时，记为该 store 的存储压力；只有指标没有日志时写明待确认。
-- 锁等待与长事务同时上升时，用 `lock_waits` 找到持有方，报告持有方的会话与语句，不推断业务原因。
+- 锁等待与长事务同时上升时，用 `lock_waits` 找到持有方，记录可确认的事务或会话号，业务原因由应用侧核实。
 - 异常 Region 计数上升时，按 `pd_region_check` 的类型和涉及的 store 归到具体节点；缺 PD 指标和工具结果时写明副本状态未知。
 
 ## 需要人来做的后续

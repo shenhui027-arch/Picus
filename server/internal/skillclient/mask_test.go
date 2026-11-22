@@ -80,3 +80,21 @@ func TestSQLQueryTextLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestSQLMasksRecordKeys(t *testing.T) {
+	columns := []string{"KEY", "value", "LOCK_DATA", "Key_Info", "blocking_pid"}
+	row := []string{"record-id-123", "diagnostic", "record-value", "decoded-key", "123"}
+	maskSQLRow(columns, row, false)
+	if got := strings.Join(row, "|"); got != "***|diagnostic|***|***|123" {
+		t.Fatalf("unexpected masked row: %s", got)
+	}
+}
+
+func TestMySQLShowOutputColumns(t *testing.T) {
+	names, indexes := mysqlOutputColumns([]string{"Last_IO_Error", "Last_IO_Errno", "Slave_IO_Running"},
+		"slave_io_running,Last_IO_Errno,Missing")
+	if got := strings.Join(names, ","); got != "Slave_IO_Running,Last_IO_Errno" ||
+		len(indexes) != 2 || indexes[0] != 2 || indexes[1] != 1 {
+		t.Fatalf("columns=%v indexes=%v", names, indexes)
+	}
+}

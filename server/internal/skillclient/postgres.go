@@ -31,6 +31,32 @@ func (postgresDriver) Run(ctx context.Context, t *Target, call Call, out io.Writ
 		return err
 	}
 	defer conn.Close(ctx)
+	if strings.Contains(strings.ToLower(request.Statement), "pg_stat_statements") {
+		sources, refusal := skilltool.PostgresExtensionSources(request.Statement)
+		if refusal != nil {
+			return refusal
+		}
+		for _, source := range sources {
+			var belongs bool
+			err := conn.QueryRow(ctx, `SELECT EXISTS (
+				SELECT 1 FROM pg_catalog.pg_extension e
+				JOIN pg_catalog.pg_depend d ON d.refobjid = e.oid
+				JOIN pg_catalog.pg_class c ON c.oid = d.objid AND c.relnamespace = e.extnamespace
+				JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+				WHERE e.extname = 'pg_stat_statements' AND d.deptype = 'e'
+				  AND d.refclassid = 'pg_catalog.pg_extension'::regclass
+				  AND d.classid = 'pg_catalog.pg_class'::regclass
+				  AND d.objsubid = 0 AND c.relkind = 'v'
+				  AND n.nspname || '.' || c.relname = $1
+			)`, source).Scan(&belongs)
+			if err != nil {
+				return postgresFailure(ctx, t, err, KindServer)
+			}
+			if !belongs {
+				return Errorf(KindConfig, "PostgreSQL source is not a view owned by pg_stat_statements")
+			}
+		}
+	}
 	rows, err := postgresQuery(ctx, conn, request.Statement)
 	if err != nil {
 		return postgresFailure(ctx, t, err, KindServer)

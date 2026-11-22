@@ -1,71 +1,112 @@
 - id: tidb-pd.pd_stores
-  title: PD 存储节点
-  title.zh-TW: PD 儲存節點
-  title.en: PD stores
-  intent: >-
-    返回 PD 记录的存储节点及状态。核对 TiKV 登记和调度状态时用。
   component: tidb-pd
-  timeout_seconds: 15
+  title: "PD 存储节点"
+  title.zh-TW: "PD 儲存節點"
+  title.en: "PD stores"
+  intent: "查看 PD 登记的 store 状态和容量。跟 TiKV 心跳与容量指标对照。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
   variants:
-    - versions: ">=4.0"
-      http: {path: "/pd/api/v1/stores"}
+    # PD HTTP API v1，只读 GET（以目标系列为覆盖范围）。
+    - http: {"path":"/pd/api/v1/stores"}
+      versions: ">=6.5 <9"
 
 - id: tidb-pd.pd_members
-  title: PD 成员
-  title.zh-TW: PD 成員
-  title.en: PD members
-  intent: >-
-    返回 PD 成员和 Leader。排查控制面成员变化或选主时用。
   component: tidb-pd
-  timeout_seconds: 15
+  title: "PD 成员"
+  title.zh-TW: "PD 成員"
+  title.en: "PD members"
+  intent: "查看 PD 成员及 Leader，核对成员变更和选举。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
   variants:
-    - versions: ">=4.0"
-      http: {path: "/pd/api/v1/members"}
+    # PD HTTP API v1，只读 GET（以目标系列为覆盖范围）。
+    - http: {"path":"/pd/api/v1/members"}
+      versions: ">=6.5 <9"
 
 - id: tidb-pd.pd_health
-  title: PD 健康
-  title.zh-TW: PD 健康
-  title.en: PD health
-  intent: >-
-    返回各 PD 成员的健康状态。排查 PD 不可达时用。
   component: tidb-pd
-  timeout_seconds: 15
+  title: "PD 健康"
+  title.zh-TW: "PD 健康"
+  title.en: "PD health"
+  intent: "查看各成员的健康标记，对照 Leader 和抓取状态。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
   variants:
-    - versions: ">=4.0"
-      http: {path: "/pd/api/v1/health"}
+    # PD HTTP API v1，只读 GET（以目标系列为覆盖范围）。
+    - http: {"path":"/pd/api/v1/health"}
+      versions: ">=6.5 <9"
 
 - id: tidb-pd.pd_hotspot
-  title: 热点 Region
-  title.zh-TW: 熱點 Region
-  title.en: Hot regions
-  intent: >-
-    返回 PD 识别的读或写热点 Region。排查流量集中或节点倾斜时用。
   component: tidb-pd
-  timeout_seconds: 15
+  title: "热点 Region"
+  title.zh-TW: "熱點 Region"
+  title.en: "Hot regions"
+  intent: "核对近期读或写热点及对应 store。先用指标锁定方向，空热点仅代表当前采样。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
   params:
     - name: kind
-      type: enum
+      type: "enum"
       required: true
-      values: [read, write]
-      description: 热点类型
+      values: ["read","write"]
   variants:
-    - versions: ">=4.0"
-      http: {path: "/pd/api/v1/hotspot/regions/{{kind}}"}
+    # PD HTTP API v1，只读 GET（以目标系列为覆盖范围）。
+    - http: {"path":"/pd/api/v1/hotspot/regions/{{kind}}"}
+      versions: ">=6.5 <9"
 
 - id: tidb-pd.pd_region_check
-  title: Region 状态检查
-  title.zh-TW: Region 狀態檢查
-  title.en: Region checks
-  intent: >-
-    返回命中所选异常状态的 Region。排查副本异常、空 Region 或大小异常时用。
   component: tidb-pd
-  timeout_seconds: 15
+  title: "Region 副本状态"
+  title.zh-TW: "Region 副本狀態"
+  title.en: "Region replica health"
+  intent: "在副本异常指标上升时，按一种状态采样 Region，先看 count 列确认量级。只在已核对负载的集群使用。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
   params:
     - name: state
-      type: enum
+      type: "enum"
       required: true
-      values: [miss-peer, extra-peer, down-peer, pending-peer, offline-peer, empty-region, learner-peer, oversized-region, undersized-region]
-      description: Region 检查状态
+      values: ["miss-peer","down-peer","pending-peer"]
   variants:
-    - versions: ">=4.0"
-      http: {path: "/pd/api/v1/regions/check/{{state}}"}
+    # PD HTTP API v1，只读 GET（以目标系列为覆盖范围）。
+    - http: {"path":"/pd/api/v1/regions/check/{{state}}"}
+      versions: ">=6.5 <9"
+
+- id: tidb-pd.pd_schedule
+  component: tidb-pd
+  title: "PD 调度参数"
+  title.zh-TW: "PD 排程參數"
+  title.en: "PD scheduling settings"
+  intent: "查看 Leader、Region 与副本调度上限。与调度指标和已启用调度器对照。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # PD HTTP API v1，只读 GET（以目标系列为覆盖范围）。
+    - http: {"path":"/pd/api/v1/config/schedule"}
+      versions: ">=6.5 <9"
+
+- id: tidb-pd.pd_schedulers
+  component: tidb-pd
+  title: "PD 调度器"
+  title.zh-TW: "PD 排程器"
+  title.en: "PD schedulers"
+  intent: "查看当前启用的调度器，核对均衡和热点调度是否启用。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # PD HTTP API v1，只读 GET（以目标系列为覆盖范围）。
+    - http: {"path":"/pd/api/v1/schedulers"}
+      versions: ">=6.5 <9"

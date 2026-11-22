@@ -54,19 +54,26 @@ func (mysqlDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer)
 	}
 	result := new(mysql.Result)
 	defer result.Close()
+	var selected []int
 	err = conn.ExecuteSelectStreaming(request.Statement, result, func(values []mysql.FieldValue) error {
-		row := make([]string, len(values))
-		for i := range values {
-			if values[i].Type == mysql.FieldValueTypeString {
-				row[i] = string(values[i].AsString())
+		row := make([]string, len(selected))
+		for i, index := range selected {
+			value := values[index]
+			if value.Type == mysql.FieldValueTypeString {
+				row[i] = string(value.AsString())
 			} else {
-				row[i] = values[i].String()
+				row[i] = value.String()
 			}
 		}
 		return writer.add(row)
 	}, func(result *mysql.Result) error {
-		for _, field := range result.Fields {
-			writer.cols = append(writer.cols, string(field.Name))
+		columns := make([]string, len(result.Fields))
+		for i, field := range result.Fields {
+			columns[i] = string(field.Name)
+		}
+		writer.cols, selected = mysqlOutputColumns(columns, request.Columns)
+		if request.Columns != "" && len(selected) == 0 {
+			return Errorf(KindProtocol, "SHOW response has none of the configured columns")
 		}
 		return nil
 	})
@@ -77,6 +84,25 @@ func (mysqlDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer)
 		return mysqlFailure(ctx, t, err, KindProtocol)
 	}
 	return outputError(t, ctx, writer.done())
+}
+
+func mysqlOutputColumns(columns []string, allow string) (names []string, indexes []int) {
+	if allow == "" {
+		indexes = make([]int, len(columns))
+		for i := range columns {
+			indexes[i] = i
+		}
+		return columns, indexes
+	}
+	for name := range strings.SplitSeq(allow, ",") {
+		for i, column := range columns {
+			if strings.EqualFold(column, name) {
+				names, indexes = append(names, column), append(indexes, i)
+				break
+			}
+		}
+	}
+	return names, indexes
 }
 
 func (mysqlDriver) Probe(ctx context.Context, t *Target) (string, error) {

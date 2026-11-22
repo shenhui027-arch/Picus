@@ -1,11 +1,14 @@
 package skilltool
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 )
+
+var mysqlShowColumns = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*)*$`)
 
 func refuseRequest(rule, field, reason string) *Violation {
 	return &Violation{Rule: rule, Field: field, Reason: reason}
@@ -33,9 +36,13 @@ func checkRequest(component string, r Request, catalog bool) *Violation {
 		if !slices.Contains(mysqlFormats, r.SQL.Format) || r.SQL.Database != "" {
 			return refuseRequest("sql.syntax", "sql", "不支持该输出格式或数据库参数")
 		}
+		if r.SQL.Columns != "" && (!catalog || len(r.SQL.Columns) > 1024 || !mysqlShowColumns.MatchString(r.SQL.Columns) ||
+			!strings.HasPrefix(strings.ToUpper(strings.TrimSpace(r.SQL.Statement)), "SHOW ")) {
+			return refuseRequest("sql.syntax", "sql", "columns 只允许在 MySQL 协议目录 SHOW 中填写固定列名")
+		}
 		return checkMySQLRequest(info.SQL, r.SQL.Statement, catalog)
 	case ProtocolPostgres:
-		if !slices.Contains(postgresFormats, r.SQL.Format) ||
+		if !slices.Contains(postgresFormats, r.SQL.Format) || r.SQL.Columns != "" ||
 			r.SQL.Database != "" && !matchHTTPPattern(databaseNamePattern, r.SQL.Database) {
 			return refuseRequest("sql.syntax", "sql", "不支持该输出格式或数据库名")
 		}

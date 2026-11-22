@@ -3,6 +3,7 @@ package skillops
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -15,10 +16,26 @@ func TestBuiltinOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int{"redis": 6, "mysql": 4, "postgres": 4, "kafka": 6, "zookeeper": 1, "tidb": 5, "tidb-pd": 5, "starrocks": 5, "doris": 4}
-	for component, count := range want {
-		if got := len(built.byComponent[component]); got != count {
-			t.Errorf("%s has %d operations, want %d", component, got, count)
+	want := map[string][]string{
+		"mysql": {"replica_status", "processlist", "lock_waits", "global_status", "buffer_pool", "settings", "deadlocks", "statement_digests", "tablespace_summary", "mariadb_tablespaces"},
+		"postgres": {"activity", "lock_waits", "replication", "settings", "connections", "statement_extension", "replication_slots", "vacuum_stats", "vacuum_progress", "checkpoints", "wal_archive", "wal_generation"},
+		"redis": {"info", "slowlog", "client_list", "role", "latency", "command_latency", "memory_stats", "settings", "cluster_mode", "cluster_health", "cluster_nodes"},
+		"kafka": {"consumer_group_describe", "consumer_group_state", "topic_describe", "under_replicated_partitions", "offline_partitions", "under_min_isr", "broker_list", "topic_configs", "log_dirs", "quorum_status"},
+		"zookeeper": {"four_letter"},
+		"tidb": {"cluster_info", "store_status", "processlist", "lock_waits", "deadlocks", "slow_queries", "ddl_jobs", "resource_groups"},
+		"tidb-pd": {"pd_stores", "pd_members", "pd_health", "pd_hotspot", "pd_region_check", "pd_schedule", "pd_schedulers"},
+		"starrocks": {"backends", "frontends", "tablet_health", "compute_nodes", "running_queries", "load_jobs", "processlist"},
+		"doris": {"backends", "frontends", "tablet_health", "active_queries", "load_jobs", "processlist"},
+	}
+	for component, ids := range want {
+		seen := make(map[string]bool)
+		for _, op := range built.byComponent[component] {
+			seen[op.Name] = true
+		}
+		for _, id := range ids {
+			if !seen[id] {
+				t.Errorf("missing %s.%s", component, id)
+			}
 		}
 	}
 	domain, ok := catalog.Lookup(SiteDir)
@@ -31,27 +48,204 @@ func TestBuiltinOperations(t *testing.T) {
 	}
 }
 
-func TestReplicationDialectRanges(t *testing.T) {
-	built, err := loadBuiltinOnce()
+func TestBuiltinVariantRanges(t *testing.T) {
+	built, err := loadBuiltin()
 	if err != nil {
 		t.Fatal(err)
 	}
-	variants := built.byComponent["mysql"][0].Variants
-	for raw, want := range map[string]string{"8.0.21": "SHOW SLAVE STATUS", "8.0.22": "SHOW REPLICA STATUS",
-		"10.4.34-MariaDB": "SHOW SLAVE STATUS", "10.11.6-MariaDB": "SHOW REPLICA STATUS"} {
-		parsed, ok := skilltool.ParseVersion("mysql", raw)
-		if !ok {
-			t.Fatalf("cannot parse %s", raw)
-		}
-		got := ""
-		for _, v := range variants {
-			if (v.Flavor == "" || v.Flavor == parsed.Flavor) && parsed.Matches(v.Versions) {
-				got = v.Request.SQL.Statement
-				break
+	checks := map[string][]struct {
+		raw  string
+		want int
+	}{
+		"mysql.replica_status": {
+			{"5.7.44", 2},
+			{"8.0.21", 2},
+			{"8.0.22", 0},
+			{"8.4.3", 0},
+			{"10.4.34-MariaDB", 2},
+			{"10.5.0-MariaDB", 2},
+			{"5.5.5-10.5.1-MariaDB", 1},
+			{"10.11.6-MariaDB", 1},
+		},
+		"mysql.lock_waits": {
+			{"5.7.44", 2},
+			{"8.0.11", 1},
+			{"8.4.3", 1},
+			{"10.5.0-MariaDB", 0},
+			{"10.11.6-MariaDB", 0},
+		},
+		"mysql.global_status": {
+			{"5.7.44", 1},
+			{"8.0.11", 1},
+			{"8.4.3", 1},
+			{"10.5.0-MariaDB", 0},
+			{"10.11.6-MariaDB", 0},
+		},
+		"mysql.buffer_pool": {
+			{"5.7.44", 1},
+			{"8.0.11", 1},
+			{"8.4.3", 1},
+			{"10.5.0-MariaDB", 0},
+			{"10.11.6-MariaDB", 0},
+		},
+		"mysql.settings": {
+			{"5.7.44", 1},
+			{"8.0.11", 1},
+			{"8.4.3", 1},
+			{"10.5.0-MariaDB", 0},
+			{"10.11.6-MariaDB", 0},
+		},
+		"mysql.tablespace_summary": {
+			{"5.7.44", 1},
+			{"8.0.11", 0},
+			{"8.4.3", 0},
+			{"10.5.0-MariaDB", -1},
+			{"10.11.6-MariaDB", -1},
+		},
+		"mysql.mariadb_tablespaces": {
+			{"5.7.44", -1},
+			{"8.0.11", -1},
+			{"8.4.3", -1},
+			{"10.5.0-MariaDB", 0},
+			{"10.11.6-MariaDB", 0},
+		},
+		"redis.command_latency": {
+			{"5.0.14", -1},
+			{"6.2.16", -1},
+			{"7.0.15", 0},
+		},
+		"kafka.quorum_status": {
+			{"2.8.2 zookeeper", -1},
+			{"3.7.0 zookeeper", -1},
+			{"3.0.0 kraft", 0},
+			{"3.3.2 kraft", 0},
+			{"3.9.1 kraft", 0},
+			{"4.0.0 kraft", 0},
+		},
+		"tidb.resource_groups": {
+			{"5.7.25-TiDB-v6.5.12", -1},
+			{"5.7.25-TiDB-v7.0.0", -1},
+			{"5.7.25-TiDB-v7.1.0", 0},
+			{"5.7.25-TiDB-v7.5.1", 0},
+			{"5.7.25-TiDB-v8.5.0", 0},
+		},
+		"starrocks.running_queries": {
+			{"2.5.20", -1},
+			{"3.2.0", -1},
+			{"3.3.9", 0},
+		},
+		"starrocks.load_jobs": {
+			{"2.5.20", -1},
+			{"3.0.0", -1},
+			{"3.1.0", 0},
+			{"3.3.9", 0},
+		},
+		"doris.active_queries": {
+			{"Doris-1.2.8", -1},
+			{"Doris-2.0.0", -1},
+			{"Doris-2.1.7", 0},
+		},
+		"doris.load_jobs": {
+			{"Doris-1.2.8", -1},
+			{"Doris-2.0.0", -1},
+			{"Doris-2.1.6", -1},
+			{"Doris-2.1.7", 0},
+		},
+		"postgres.replication": {
+			{"9.6.24", 1},
+			{"10.23", 0},
+			{"11.22", 0},
+			{"12.22", 0},
+			{"13.21", 0},
+			{"14.18", 0},
+			{"15.13", 0},
+			{"16.9", 0},
+			{"17.5", 0},
+		},
+		"postgres.replication_slots": {
+			{"9.6.24", 1},
+			{"10.23", 0},
+			{"11.22", 0},
+			{"12.22", 0},
+			{"13.21", 0},
+			{"14.18", 0},
+			{"15.13", 0},
+			{"16.9", 0},
+			{"17.5", 0},
+		},
+		"postgres.checkpoints": {
+			{"9.6.24", 1},
+			{"10.23", 1},
+			{"11.22", 1},
+			{"12.22", 1},
+			{"13.21", 1},
+			{"14.18", 1},
+			{"15.13", 1},
+			{"16.9", 1},
+			{"17.5", 0},
+		},
+		"postgres.wal_generation": {
+			{"9.6.24", -1},
+			{"10.23", -1},
+			{"11.22", -1},
+			{"12.22", -1},
+			{"13.21", -1},
+			{"14.18", 0},
+			{"15.13", 0},
+			{"16.9", 0},
+			{"17.5", 0},
+		},
+	}
+	for component, ops := range built.byComponent {
+		for _, op := range ops {
+			if len(op.Variants) > 1 && len(checks[op.ID]) == 0 {
+				t.Errorf("%s has no version test", op.ID)
+			}
+			for _, tc := range checks[op.ID] {
+				t.Run(op.ID+"/"+tc.raw, func(t *testing.T) {
+					version, ok := skilltool.ParseVersion(component, tc.raw)
+					if !ok {
+						t.Fatalf("invalid %s version %q", component, tc.raw)
+					}
+					got := -1
+					for i, variant := range op.Variants {
+						if (variant.Flavor == "" || variant.Flavor == version.Flavor) && version.Matches(variant.Versions) {
+							got = i
+							break
+						}
+					}
+					if got != tc.want {
+						t.Errorf("selected index %d, want %d", got, tc.want)
+					}
+				})
 			}
 		}
-		if got != want {
-			t.Errorf("%s uses %q, want %q", raw, got, want)
+	}
+}
+
+func TestBuiltinNormalPatterns(t *testing.T) {
+	built, err := loadBuiltin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	samples := map[string]string{
+		"zookeeper.four_letter": "imok",
+		"mysql.replica_status": "*************************** 1. row ***************************\n    Replica_IO_Running: Yes\n   Replica_SQL_Running: Yes\n Seconds_Behind_Source: 0\n         Last_IO_Errno: 0\n        Last_SQL_Errno: 0\n          Channel_Name:",
+	}
+	for _, ops := range built.byComponent {
+		for _, op := range ops {
+			if op.NormalPattern == "" {
+				continue
+			}
+			t.Run(op.ID, func(t *testing.T) {
+				pattern, err := regexp.Compile(op.NormalPattern)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !pattern.MatchString(samples[op.ID]) || pattern.MatchString("unexpected failure") {
+					t.Errorf("%q does not distinguish normal output", op.NormalPattern)
+				}
+			})
 		}
 	}
 }
@@ -83,7 +277,7 @@ variants:
 	}
 	activate()
 	mysql := Ops("mysql")
-	if len(mysql) != 3 || mysql[0].ID != "mysql.replica_status" || mysql[0].Title != "现场复制状态" || mysql[0].TimeoutSeconds != 0 ||
+	if len(mysql) != len(before.byComponent["mysql"])-1 || mysql[0].ID != "mysql.replica_status" || mysql[0].Title != "现场复制状态" || mysql[0].TimeoutSeconds != 0 ||
 		mysql[0].Tool().MaxRows != 25 || mysql[0].Tool().NormalPattern != "replica healthy" {
 		t.Fatalf("active MySQL directory: %+v", mysql)
 	}

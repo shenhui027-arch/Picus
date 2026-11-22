@@ -45,27 +45,39 @@ metadata:
 6. 磁盘与日志保留：
    - 数据盘剩余空间查 `node_filesystem_avail_bytes / node_filesystem_size_bytes`，按 broker 所在主机和数据目录的挂载点筛选；哪个挂载点是数据目录需人工确认。
    - 哪个主题占得多查 `sum by (topic) (kafka_log_log_size)`，增长速度用 `deriv` 或对比两个时间点。
-   - 保留是否在清理：`kafka_topic_partition_oldest_offset` 长时间不前进，说明没有旧数据被删除。压缩主题（cleanup.policy=compact）和当前分段尚未滚动时也是这样，这两种要先排除，主题配置需人工确认。
+   - 保留是否在清理：`kafka_topic_partition_oldest_offset` 长时间不前进，说明没有旧数据被删除。压缩主题（cleanup.policy=compact）和当前分段尚未滚动时也是这样，这两种要先排除，用主题有效配置核对。
    - 日志目录下线查 `kafka_log_logmanager_offlinelogdirectorycount`。
-   - 主题的保留时间和保留大小配置没有指标，需人工确认。
+   - 主题保留时间和保留大小用主题有效配置核对。
+
+
+### 用操作核对
+
+- **Broker 下线、controller 切换**。比对注册节点与预期，KRaft 查 LeaderId、LeaderEpoch、HighWatermark；ZooKeeper 模式交 ZooKeeper 技能核对。 用 `kafka.broker_list`、`kafka.quorum_status` 核对。
+- **副本不足、离线、ISR 收缩**。比较 Replicas、Isr、Leader 和 min.insync.replicas；短时收缩先核对迁移或滚动重启。 用 `kafka.under_replicated_partitions`、`kafka.offline_partitions`、`kafka.under_min_isr`、`kafka.topic_describe` 核对。
+- **消费积压**。按组和分区看 LAG、提交位点、末端、成员和重平衡。生产突增也会推高 lag。 用 `kafka.consumer_group_describe`、`kafka.consumer_group_state` 核对。
+- **主题配置**。看 cleanup.policy、retention.ms、retention.bytes 和配置来源；保留策略的影响受分段滚动约束。 用 `kafka.topic_configs` 核对。
+- **日志目录与磁盘**。核对目录 error、size、分区占用和宿主文件系统余量；日志字节不能当磁盘余量。 用 `kafka.log_dirs` 核对。
+
+
+用 ZooKeeper 排查核对 ZooKeeper 模式的 controller。生产速率和消费速率对齐后再判断积压原因。
 
 ## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的操作，`host` 填 broker 所在的主机，不要给 `container`：
-- 积压只落在个别分区，或成员数没变而消费速率下降：`consumer_group_describe` 看每个分区由哪个成员消费、哪些分区没有成员；怀疑反复重平衡时用 `consumer_group_state`。
-- 要知道缺的是哪个 broker 上的副本：先用 `under_replicated_partitions` 列出全部副本不足的分区，再对具体主题用 `topic_describe`。
-- 要知道当前有哪些 broker、谁是 controller：`broker_list`；KRaft 集群的元数据仲裁（leader、各 voter 落后多少）：`quorum_status`。
-- 现场没有 kafka_exporter 或 JMX 指标时，用这几个操作代替第 3、4 步里对应的查询。
 
-工具结果的开头写着组件和版本，固定操作会按版本自动选写法。操作失败时结果里有组件的原始报错：按那个版本号，用 `kafka_admin` 自己写等价的只读管理查询（选请求类型、改参数）再试（只有固定的只读请求类型）；同一个连接上诊断查询连续失败 3 次后会被拦下，那时把这一项写进缺口。工具返回「不适用」「主机未授权」「主机上没有登记 kafka 连接」时，写明这一项需人工确认，不要重试。操作只读，处置交给人。
+- Broker 下线、controller 切换用 `broker_list`、`quorum_status`。
+- 副本不足、离线、ISR 收缩用 `under_replicated_partitions`、`offline_partitions`、`under_min_isr`、`topic_describe`。
+- 消费积压用 `consumer_group_describe`、`consumer_group_state`。
+- 主题配置用 `topic_configs`。
+- 日志目录与磁盘用 `log_dirs`。
+
+使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `kafka_admin` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
 
 ### 版本差异
-只列影响排查判断的差异；写法上的差异由操作按版本自动处理。
 
 | 版本 | 差异 |
 |---|---|
-| KRaft（3.3 起可用于生产，4.0 起是唯一模式） | controller 是元数据仲裁的 leader，`activecontrollercount` 只在 controller 节点上为 1；controller 切换看仲裁 leader 的变化（`quorum_status`），不看 ZooKeeper 会话。ZooKeeper 模式的集群上 `quorum_status` 没有适用的写法 |
-| ZooKeeper 模式 | controller 反复切换、broker 同时掉线时先查 ZooKeeper（「ZooKeeper 排查」） |
-| 4.0 | 新的消费组协议（KIP-848）下组状态是 `Assigning`、`Reconciling`、`Stable` 等，和经典协议的 `PreparingRebalance`、`CompletingRebalance` 不同 |
+| 2.8–3.x ZooKeeper | controller 选举和会话变化由 ZooKeeper 技能核实。 |
+| 3.x KRaft（3.3 起用于生产） | controller 为元数据仲裁 leader，查 voter、epoch 和高水位。 |
+| 4.0 | 仅 KRaft；新消费组协议下另有 Assigning、Reconciling 等状态。 |
 
 ## 判断依据
 - broker 数减少、同一时间副本不足的分区数上升、controller 未变或随即切换到别的 broker：根因是那一个 broker 不可用，副本不足和 ISR 收缩是结果。被停止还是异常退出以重启记录为准。

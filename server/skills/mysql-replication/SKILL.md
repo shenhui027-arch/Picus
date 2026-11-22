@@ -19,23 +19,31 @@ metadata:
 2. 用 `changes` 中 `1→0` 和 `0→1` 的相邻样本分别界定线程何时不再运行、何时重新运行，复制延迟也按相邻样本界定何时开始或结束异常。只收到结论时，按结果中的引用用 `read_result` 取回明细。精度取决于采集间隔和查询步长。遇到 `null` 就分段，若边界落在缺测区间或查询开始前，写明无法确认的时间。遇到省略标记就缩小时间窗重查。线程状态的最后样本仍为 `0` 时，写「截至最后样本仍未运行，恢复未确认」。
 3. 缺少状态、错误号、延迟或在线证据时，写明缺哪项。可用已有授权的只读复制状态查询（如 `SHOW REPLICA STATUS`）补查，或用 `query_logql` 查同一实例的错误日志。用状态查询确认当前值，历史起止以当时的样本和日志为准。
 
-## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的操作，`host` 填从库所在的主机，一台主机上有多个实例时用 `connection` 指定，不要给 `container`：
-- 复制断了或延迟高，要知道断在 IO 线程还是 SQL 线程、报的什么错、停在哪个位点：`replica_status`（按版本自动用 `SHOW REPLICA STATUS` 或 `SHOW SLAVE STATUS`）。
-- SQL 线程在跑但延迟不降，要看它卡在哪条语句、有没有长事务挡着：`processlist`，有锁等待时再看 `lock_waits`。
-- 要核对某个状态计数此刻的值（如 `Threads_running`）：`global_status`。
 
-工具结果的开头写着组件和版本，固定操作会按版本自动选写法。操作失败时结果里有组件的原始报错：按那个版本号，用 `mysql_sql` 自己写等价的只读查询再试（一条 SELECT、SHOW 或 EXPLAIN，只能查系统库）；同一个连接上诊断查询连续失败 3 次后会被拦下，那时把这一项写进缺口。工具返回「不适用」「主机未授权」「主机上没有登记 mysql 连接」时，写明这一项需人工确认，不要重试。跳过事务、重建复制等处置交给人。
+### 用操作核对
+
+- **连接打满或拒绝**。看 Threads_connected、Threads_running、Max_used_connections、max_connections 和 Connection_errors_max_connections 增量。Aborted_connects 也含认证、握手失败。 用 `mysql.global_status`、`mysql.settings` 核对。
+- **锁等待与死锁**。看 waiting_pid、blocking_pid 和 wait_seconds。死锁计数增量证明区间内发生过，具体时刻看日志。 用 `mysql.lock_waits`、`mysql.deadlocks` 核对。
+- **复制中断或延迟**。分开核对接收、回放线程、错误号、延迟和通道。延迟为 0 或 NULL 时结合接收状态和时间序列。 用 `mysql.replica_status` 核对。
+
+
+复制工具保留线程状态、通道、延迟和错误号。用已有错误日志核对错误的具体原因。MariaDB 多源实例需逐连接核对，默认连接结果可能不完整。
+
+## 自带工具
+
+- 连接打满或拒绝用 `global_status`、`settings`。
+- 锁等待与死锁用 `lock_waits`、`deadlocks`。
+- 复制中断或延迟用 `replica_status`。
+
+使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `mysql_sql` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
 
 ### 版本差异
-只列影响排查判断的差异；写法上的差异由操作按版本自动处理。
 
 | 版本 | 差异 |
 |---|---|
-| 8.0.22 | 用 `SHOW REPLICA STATUS`，字段改名为 `Source_*`、`Replica_*`（如 `Seconds_Behind_Source`、`Replica_SQL_Running`）；之前是 `SHOW SLAVE STATUS` 和 `Master_*`、`Slave_*` |
-| 8.4 | 去掉了 `SLAVE`、`MASTER` 的旧写法，`SHOW SLAVE STATUS` 直接报语法错误 |
-| MariaDB 10.5 | 支持 `SHOW REPLICA STATUS`，字段名仍是 `Master_*`、`Slave_*`；多源复制用 `SHOW ALL REPLICAS STATUS` |
-| 5.7 起 | 多源复制按通道（channel）各有一行状态，要逐个通道判断 |
+| MySQL 5.7／8.0.0–8.0.21 | 字段名称保留 Slave 和 Master，逐通道看状态。 |
+| MySQL 8.0.22+ | 字段名称改为 Replica 和 Source；8.4 已移除旧命令。 |
+| MariaDB 10.5.1+ | 支持 REPLICA 写法，输出仍用 Slave 和 Master。命名的多源连接需要逐个核对。 |
 
 ## 判断依据
 - IO 线程由运行转为不运行、整段时间 `Last_IO_Errno=0`，且实例持续在线、未重启时，判定为人工停止（如 `STOP REPLICA`），发起方以操作记录为准，没有就写发起方未知。连接中断时 IO 线程会处于重连状态并留下非零错误号（exporter 把重连也记为 `0`，靠错误号区分）；日志或复制状态显示在重连、或错误号非零时，按下一条判断。

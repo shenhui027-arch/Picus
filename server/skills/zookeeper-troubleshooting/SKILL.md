@@ -44,21 +44,34 @@ metadata:
    - Hadoop 系（HDFS 的主备切换、YARN ResourceManager、HBase）没有通用的指标名，按现场已有的指标或它们的日志核对；用 `query_logql` 在依赖方日志里搜 `(?i)session expired|session timed out|ConnectionLoss`。
    - 把依赖方出现异常的时间与 ZooKeeper 异常的时间对齐，ZooKeeper 在前、依赖方在后才能写成因果。
 
-## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的操作，`host` 填节点所在的主机，每个节点各查一次，不要给 `container`：
-- 现场没有开 ZooKeeper 的指标输出：`four_letter` 的 `word` 传 `mntr`，返回里有角色（`zk_server_state`）、延迟、待处理请求数、连接数、znode 数，leader 上还有 follower 数。
-- 要确认每个节点此刻的角色和 zxid（是否发生了选举、有没有节点掉队）：`word` 传 `srvr`。
-- 连接数异常，要找出是哪个客户端：`word` 传 `cons`；只想知道进程是否还在应答：`ruok`。
 
-工具结果的开头写着组件和版本，固定操作会按版本自动选写法。操作失败时结果里有组件的原始报错：按那个版本号，用 `zookeeper_four_letter` 自己写等价的只读四字命令再试（只能用只报告状态的四字命令）；同一个连接上诊断查询连续失败 3 次后会被拦下，那时把这一项写进缺口。工具返回「不适用」「主机未授权」「主机上没有登记 zookeeper 连接」时，写明这一项需人工确认，不要重试。节点回「is not executed because it is not in the whitelist」说明它没有放开这条命令（`4lw.commands.whitelist`），写明需人工确认。
+### 用操作核对
+
+- **角色、选举与服务可用性**。用 srvr/stat 核对 Mode、Zxid，用 mntr 看已同步 follower；ruok 仅确认进程应答，isro 区分 ro/rw。 用 `zookeeper.four_letter` 核对。
+- **请求延迟与待处理请求**。mntr 的 zk_avg_latency、zk_outstanding_requests 对照 fsync 和 GC；历史最大值无法界定本次起点。 用 `zookeeper.four_letter` 核对。
+- **连接与客户端**。mntr 看当前连接数，cons 按连接看队列、包数和地址；瞬时样本不能证明客户端频繁重连。 用 `zookeeper.four_letter` 核对。
+- **Watch、znode 与数据量**。mntr 的 watch/znode/approximate_data_size 与 wchs 汇总看增量。数量增长同时核对会话和短期批量操作。 用 `zookeeper.four_letter` 核对。
+- **四字命令白名单**。conf 查看实际运行参数；被白名单拒绝需人工核实配置，拒绝不代表服务下线。 用 `zookeeper.four_letter` 核对。
+
+
+逐节点查询。角色看 srvr，进程应答看 ruok，有请求积压看 mntr，连接归因用 cons，watch 汇总用 wchs，实际运行参数用 conf。白名单拒绝记为命令不可用。
+
+## 自带工具
+
+- 角色、选举与服务可用性用 `four_letter`。
+- 请求延迟与待处理请求用 `four_letter`。
+- 连接与客户端用 `four_letter`。
+- Watch、znode 与数据量用 `four_letter`。
+- 四字命令白名单用 `four_letter`。
+
+使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `zookeeper_four_letter` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
 
 ### 版本差异
-只列影响排查判断的差异；写法上的差异由操作按版本自动处理。
 
 | 版本 | 差异 |
 |---|---|
-| 3.5 | 四字命令默认只放开 `srvr`，其余要在 `4lw.commands.whitelist` 里列出；3.4 默认全部可用 |
-| 3.6 | 有内置的 Prometheus 指标输出（`metricsProvider`），开了它时优先查指标 |
+| 3.5.3+ | 四字命令使用 4lw.commands.whitelist，通常仅默认启用 srvr。 |
+| 3.6–3.9 | 可配置内置 Prometheus provider；现场确认实际配置和指标名。 |
 
 ## 判断依据
 - 所有实例都没有 leader 序列、`looking_count` 持续增加，或在线的投票成员不超过半数：根因是 ZooKeeper 集群失去多数，报告对象写集群而不是某一个节点，并写明是哪几个节点先后下线、哪一个下线后跌破多数。

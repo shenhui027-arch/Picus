@@ -21,23 +21,29 @@ metadata:
 4. 已确认数据库运行主机时，用 `get_metric_capabilities(device=<设备 ID>)` 拿主机口径与选择器，查负载（`node_load5` 或 `system_cpu_load_average_5m`）和磁盘读写（`rate(node_disk_io_time_seconds_total[5m])` 或 `rate(system_disk_io_bytes_total[5m])`）。数据库跑在容器或 Pod 里时，按「容器资源与 OOM」技能看内存上限与 CPU 限流；工具说明没有这类指标时如实写明。备份或变更时间由记录或人确认。
 5. 用 `search_knowledge` 搜慢查询和索引相关的已知案例，有 SQL 证据时再按语句查。
 
-## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的操作，`host` 填实例所在的主机，一台主机上有多个实例时用 `connection` 指定，不要给 `container`：
-- 慢查询或活跃线程数正在上升，要知道此刻是哪些语句在跑、卡在什么状态：`processlist`。
-- 行锁等待上升，要知道是谁挡住了谁：`lock_waits`（按版本自动选锁视图），再用 `processlist` 看持锁的会话在做什么。
-- 要核对某个状态计数此刻的值（如 `Innodb_row_lock_current_waits`）：`global_status`。
 
-工具结果的开头写着组件和版本，固定操作会按版本自动选写法。操作失败时结果里有组件的原始报错：按那个版本号，用 `mysql_sql` 自己写等价的只读查询再试（一条 SELECT、SHOW 或 EXPLAIN，只能查系统库）；同一个连接上诊断查询连续失败 3 次后会被拦下，那时把这一项写进缺口。工具返回「不适用」「主机未授权」「主机上没有登记 mysql 连接」时，写明这一项需人工确认，不要重试。结束会话、加索引等处置交给人；语句文本里可能带业务数据，报告里只引用定位问题需要的部分。
+### 用操作核对
+
+- **慢查询、正在运行的长查询**。先定位慢日志和指纹；比较 calls 和 total_us 增量，按 elapsed_seconds 找当前会话。累计排名易受历史高峰影响。 用 `mysql.statement_digests`、`mysql.processlist`、`mysql.global_status` 核对。
+- **锁等待与死锁**。看 waiting_pid、blocking_pid 和 wait_seconds。死锁计数增量证明区间内发生过，具体时刻看日志。 用 `mysql.lock_waits`、`mysql.deadlocks` 核对。
+
+
+用时间窗内的指纹增量对照慢日志与活跃会话。没有指纹时先确认 Performance Schema 及对应消费者是否启用。
+
+## 自带工具
+
+- 慢查询、正在运行的长查询用 `statement_digests`、`processlist`、`global_status`。
+- 锁等待与死锁用 `lock_waits`、`deadlocks`。
+
+使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `mysql_sql` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
 
 ### 版本差异
-只列影响排查判断的差异；写法上的差异由操作按版本自动处理。
 
 | 版本 | 差异 |
 |---|---|
-| 8.0 | 锁信息在 `performance_schema.data_locks`、`data_lock_waits`；5.7 是 `information_schema.innodb_locks`、`innodb_lock_waits`（8.0 已删除） |
-| 8.0 | 查询缓存已删除，`Qcache_*` 状态和相关判断不再适用 |
-| 5.7 | `max_execution_time` 只对 SELECT 生效；MariaDB 用 `max_statement_time`（秒） |
-| MariaDB | 没有 `performance_schema.data_lock_waits`，锁等待在 `information_schema` 的 InnoDB 视图里 |
+| MySQL 5.7 / MariaDB 10.5+ | 锁等待使用 InnoDB 信息视图。 |
+| MySQL 8.0+ | 锁等待改用 Performance Schema 锁视图；查询缓存已移除。 |
+| MySQL / MariaDB | max_execution_time 以毫秒计，MariaDB 的 max_statement_time 以秒计。 |
 
 ## 判断依据
 - 延迟与慢查询速率同升且集中在少数已核实的语句时，优先检查索引、锁等待和执行计划。

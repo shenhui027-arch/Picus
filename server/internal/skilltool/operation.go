@@ -189,7 +189,7 @@ func mapRequest(r Request, transform func(field, value string) (string, error)) 
 	}
 	if r.SQL != nil {
 		r.SQL = &SQLRequest{Statement: field("sql.statement", r.SQL.Statement),
-			Format: field("sql.format", r.SQL.Format), Database: field("sql.database", r.SQL.Database)}
+			Format: field("sql.format", r.SQL.Format), Database: field("sql.database", r.SQL.Database), Columns: r.SQL.Columns}
 	}
 	if r.Redis != nil {
 		args := make([]string, 0, len(r.Redis))

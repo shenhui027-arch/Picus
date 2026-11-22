@@ -18,7 +18,7 @@ func MaskConfigValue(name, value string) string {
 func sensitiveConfigName(name string) bool {
 	name = strings.ToLower(strings.TrimSpace(name))
 	switch name {
-	case "requirepass", "masterauth", "sasl.jaas.config":
+	case "requirepass", "masterauth", "sasl.jaas.config", "lock_data", "key_info":
 		return true
 	}
 	if strings.HasSuffix(name, ".sasl.jaas.config") {
@@ -80,8 +80,8 @@ func maskSQLRow(columns, row []string, shortenAll bool) {
 		row[value] = MaskConfigValue(row[name], row[value])
 	}
 	for i, cell := range row {
-		column := strings.ToLower(columns[i])
-		if i != name || value < 0 {
+		column := strings.ToLower(strings.TrimSpace(columns[i]))
+		if i != name || value < 0 || column == "key" {
 			cell = MaskConfigValue(column, cell)
 		}
 		cell = MaskConnectionStrings(cell)

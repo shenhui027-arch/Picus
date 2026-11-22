@@ -1,80 +1,160 @@
 - id: tidb.cluster_info
-  title: 集群实例
-  title.zh-TW: 叢集執行個體
-  title.en: Cluster instances
-  intent: >-
-    返回各组件实例、版本和启动时间。排查实例缺失、版本不一致或近期重启时用。
   component: tidb
-  timeout_seconds: 15
+  title: "集群实例"
+  title.zh-TW: "叢集執行個體"
+  title.en: "Cluster instances"
+  intent: "查看组件、实例、版本和启动时间，排查节点缺失或版本混用。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
   variants:
-    - versions: ">=4.0"
-      sql: {statement: "SELECT type, instance, status_address, version, start_time, uptime FROM information_schema.cluster_info ORDER BY type, instance", format: "table"}
+    # TiDB Information Schema，对应系统视图（以目标系列为覆盖范围）。
+    - versions: ">=6.5"
+      sql: {"statement":"SELECT type, instance, version, start_time, uptime FROM information_schema.cluster_info ORDER BY type, instance","format":"batch"}
 
 - id: tidb.store_status
-  title: 存储节点
-  title.zh-TW: 儲存節點
-  title.en: Store status
-  intent: >-
-    返回 TiKV 节点状态、容量、Leader、Region 数和心跳。排查节点离线、磁盘压力或调度不均时用。
   component: tidb
-  timeout_seconds: 15
+  title: "存储节点"
+  title.zh-TW: "儲存節點"
+  title.en: "Store status"
+  intent: "查看 TiKV 的状态、容量、心跳及 Leader 和 Region 数量。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params: []
   variants:
-    - versions: ">=4.0"
-      sql: {statement: "SELECT store_id, address, store_state_name, capacity, available, leader_count, region_count, last_heartbeat_ts FROM information_schema.tikv_store_status ORDER BY store_id", format: "table"}
+    # TiDB Information Schema，对应系统视图（以目标系列为覆盖范围）。
+    - versions: ">=6.5"
+      sql: {"statement":"SELECT store_id, address, store_state_name, capacity, available, leader_count, region_count, last_heartbeat_ts FROM information_schema.tikv_store_status ORDER BY store_id","format":"batch"}
 
 - id: tidb.processlist
-  title: 集群会话
-  title.zh-TW: 叢集工作階段
-  title.en: Cluster process list
-  intent: >-
-    列出运行时间最长的非休眠会话、实例、状态和语句摘要。排查查询积压时用。
   component: tidb
-  timeout_seconds: 15
+  title: "集群会话"
+  title.zh-TW: "叢集工作階段"
+  title.en: "Cluster sessions"
+  intent: "查各 TiDB 节点耗时较长的非休眠会话，按实例和会话号定位。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
   params:
     - name: limit
-      type: int
+      type: "int"
       min: 1
       max: 100
       default: "30"
-      description: 最多返回多少行
   variants:
-    - versions: ">=4.0"
-      sql: {statement: "SELECT instance, id, user, host, db, command, time, state, left(info, 200) AS info FROM information_schema.cluster_processlist WHERE command <> 'Sleep' ORDER BY time DESC LIMIT {{limit}}", format: "table"}
+    # TiDB Information Schema，对应系统视图（以目标系列为覆盖范围）。
+    - versions: ">=6.5"
+      sql: {"statement":"SELECT instance, id, command, time AS elapsed_seconds, state FROM information_schema.cluster_processlist WHERE command <> 'Sleep' ORDER BY time DESC LIMIT {{limit}}","format":"batch"}
 
 - id: tidb.lock_waits
-  title: 锁等待
-  title.zh-TW: 鎖等待
-  title.en: Lock waits
-  intent: >-
-    返回等待与持有锁的事务及 SQL 摘要。排查事务阻塞时用。
   component: tidb
-  timeout_seconds: 15
+  title: "锁等待"
+  title.zh-TW: "鎖等待"
+  title.en: "Lock waits"
+  intent: "返回正等待与持有锁的事务号和 SQL 指纹，用来定位同一时刻的阻塞。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
   params:
     - name: limit
-      type: int
+      type: "int"
       min: 1
       max: 100
       default: "30"
-      description: 最多返回多少行
   variants:
-    - versions: ">=4.0"
-      sql: {statement: "SELECT trx_id, current_holding_trx_id, sql_digest_text FROM information_schema.data_lock_waits LIMIT {{limit}}", format: "table"}
+    # TiDB Information Schema，对应系统视图（以目标系列为覆盖范围）。
+    - versions: ">=6.5"
+      sql: {"statement":"SELECT trx_id, current_holding_trx_id, sql_digest FROM information_schema.data_lock_waits LIMIT {{limit}}","format":"batch"}
+
+- id: tidb.deadlocks
+  component: tidb
+  title: "死锁历史"
+  title.zh-TW: "死結歷程"
+  title.en: "Deadlock history"
+  intent: "返回最近记录的死锁、发生时刻和事务号。以死锁编号关联同一次等待环。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # TiDB Information Schema，对应系统视图（以目标系列为覆盖范围）。
+    - versions: ">=6.5"
+      sql: {"statement":"SELECT deadlock_id, occur_time, retryable, try_lock_trx_id, current_holding_trx_id FROM information_schema.deadlocks ORDER BY occur_time DESC LIMIT {{limit}}","format":"batch"}
+
+- id: tidb.slow_queries
+  component: tidb
+  title: "近期慢查询统计"
+  title.zh-TW: "近期慢查詢統計"
+  title.en: "Recent slow queries"
+  intent: "在短时间窗口内查看已记录的慢查询、指纹和分阶段耗时，定位锁等、执行和重试压力。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+    - name: minutes
+      type: "int"
+      min: 1
+      max: 15
+      default: "5"
+  variants:
+    # TiDB Information Schema，对应系统视图（以目标系列为覆盖范围）。
+    - versions: ">=6.5"
+      sql: {"statement":"SELECT instance, time, digest, query_time, process_time, wait_time, backoff_time, succ FROM information_schema.cluster_slow_query WHERE time >= now() - INTERVAL {{minutes}} MINUTE AND time <= now() ORDER BY time DESC LIMIT {{limit}}","format":"batch"}
 
 - id: tidb.ddl_jobs
-  title: DDL 作业
-  title.zh-TW: DDL 作業
-  title.en: DDL jobs
-  intent: >-
-    返回最近的 DDL 作业、目标表、阶段和时间。排查变更积压或执行失败时用。
   component: tidb
-  timeout_seconds: 15
+  title: "DDL 作业"
+  title.zh-TW: "DDL 作業"
+  title.en: "DDL jobs"
+  intent: "返回最近的 DDL 作业编号、类型、阶段和时间。用连续采样和 owner 日志判断有无推进。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
   params:
     - name: limit
-      type: int
+      type: "int"
       min: 1
       max: 100
       default: "30"
-      description: 最多返回多少行
   variants:
-    - versions: ">=4.0"
-      sql: {statement: "SELECT job_id, db_name, table_name, job_type, schema_state, state, start_time, end_time FROM information_schema.ddl_jobs ORDER BY job_id DESC LIMIT {{limit}}", format: "table"}
+    # TiDB Information Schema，对应系统视图（以目标系列为覆盖范围）。
+    - versions: ">=6.5"
+      sql: {"statement":"SELECT job_id, job_type, schema_state, state, start_time, end_time FROM information_schema.ddl_jobs ORDER BY job_id DESC LIMIT {{limit}}","format":"batch"}
+
+- id: tidb.resource_groups
+  component: tidb
+  title: "资源组"
+  title.zh-TW: "資源群組"
+  title.en: "Resource groups"
+  intent: "核对资源组的 RU 速率和可突发属性。再用 RU 和等待指标判断是否被限流。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # TiDB v7.1 Resource Control 提供 RESOURCE_GROUPS 元数据。
+    - versions: ">=7.1 <9"
+      sql: {"statement":"SELECT name, ru_per_sec, burstable FROM information_schema.resource_groups LIMIT {{limit}}","format":"batch"}

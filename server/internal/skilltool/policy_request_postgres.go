@@ -26,13 +26,28 @@ var pgGrouping = sqlWordSet("SELECT WHERE ON HAVING WHEN THEN ELSE AND OR NOT IN
 var pgExplainOptions = sqlWordSet("VERBOSE COSTS SETTINGS GENERIC_PLAN BUFFERS SERIALIZE WAL TIMING SUMMARY MEMORY FORMAT")
 var pgExplainValues = sqlWordSet("TRUE FALSE ON OFF TEXT XML JSON YAML NONE BINARY 0")
 
+var pgExtensionViews = sqlWordSet("PG_STAT_STATEMENTS PG_STAT_STATEMENTS_INFO")
+
 type pgRequestLimits struct {
-	dialect   *SQLDialect
-	catalog   bool
-	smallOnly bool
+	dialect    *SQLDialect
+	catalog    bool
+	smallOnly  bool
+	extensions *[]string
 }
 
 func checkPostgresRequest(dialect *SQLDialect, statement string, catalog bool) *Violation {
+	return checkPostgresSources(dialect, statement, catalog, nil)
+}
+
+// PostgresExtensionSources identifies extension relations that Edge must verify on its database.
+func PostgresExtensionSources(statement string) ([]string, *Violation) {
+	info, _ := LookupComponent(ComponentPostgres)
+	var sources []string
+	err := checkPostgresSources(info.SQL, statement, false, &sources)
+	return sources, err
+}
+
+func checkPostgresSources(dialect *SQLDialect, statement string, catalog bool, extensions *[]string) *Violation {
 	tokens, reason := scanSQL(statement)
 	if reason != "" {
 		return sqlRefusal("sql.syntax", "SQL 含不支持的引号、注释、转义或词法标记")
@@ -60,7 +75,7 @@ func checkPostgresRequest(dialect *SQLDialect, statement string, catalog bool) *
 			return badKind
 		}
 	}
-	limits := &pgRequestLimits{dialect: dialect, catalog: catalog, smallOnly: true}
+	limits := &pgRequestLimits{dialect: dialect, catalog: catalog, smallOnly: true, extensions: extensions}
 	var limited bool
 	if violation := pgQuery(tokens, nil, limits, &limited); violation != nil {
 		return violation
@@ -311,7 +326,14 @@ func pgSource(tokens []string, ctes map[string]bool, limits *pgRequestLimits, la
 			if schema == "" {
 				schema = "PG_CATALOG"
 			}
-			if !slices.Contains(limits.dialect.DiagnosticSchemas, schema) || schema == "PG_CATALOG" && !pgSystemView(name) {
+			if pgExtensionViews[name] {
+				if limits.extensions != nil {
+					source := strings.ToLower(schema + "." + name)
+					if !slices.Contains(*limits.extensions, source) {
+						*limits.extensions = append(*limits.extensions, source)
+					}
+				}
+			} else if !slices.Contains(limits.dialect.DiagnosticSchemas, schema) || schema == "PG_CATALOG" && !pgSystemView(name) {
 				return false
 			}
 			limits.smallOnly = limits.smallOnly && slices.Contains(limits.dialect.SmallViews, schema+"."+name)

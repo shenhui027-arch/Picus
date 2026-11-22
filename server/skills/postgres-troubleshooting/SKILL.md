@@ -36,24 +36,40 @@ PostgreSQL 变慢、客户端报错或收到告警，需要把实例异常、会
    - 查 `pg_stat_user_tables_n_dead_tup` 对照 `pg_stat_user_tables_n_live_tup`，按表看 `pg_stat_user_tables_last_autovacuum`、`pg_stat_user_tables_autovacuum_count`，对照 `pg_database_size_bytes` 的走势及长事务。
    - 用 `count by (__name__) ({__name__=~"pg_database_wraparound_.*"})` 发现事务号年龄指标，如 `pg_database_wraparound_age_datfrozenxid`。旧名带 `_seconds` 时仍按事务号个数解读。日志查 `automatic vacuum of table`、`oldest xmin is far in the past`、`must be vacuumed within`。
 
-## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的操作，`host` 填实例所在的主机，一台主机上有多个实例时用 `connection` 指定，不要给 `container`：
-- 连接数或活跃会话数上升，要知道此刻是哪些语句在跑、有没有 idle in transaction 的长事务：`activity`。
-- 锁等待或死锁上升，要知道是谁挡住了谁：`lock_waits`，再用 `activity` 看挡路的会话。
-- 复制延迟升高，要知道是哪个备库落后、慢在写入、刷盘还是回放：在主库上用 `replication`。
-- 要核对某个参数此刻的值：`settings`。
 
-工具结果的开头写着组件和版本，固定操作会按版本自动选写法。操作失败时结果里有组件的原始报错：按那个版本号，用 `postgres_sql` 自己写等价的只读查询再试（一条 SELECT、SHOW 或不带 ANALYZE 的 EXPLAIN，只能查 pg_catalog、pg_stat_* 和 information_schema）；同一个连接上诊断查询连续失败 3 次后会被拦下，那时把这一项写进缺口。工具返回「不适用」「主机未授权」「主机上没有登记 postgres 连接」时，写明这一项需人工确认，不要重试。结束会话等处置交给人；语句文本里可能带业务数据，报告里只引用定位问题需要的部分。
+### 用操作核对
+
+- **连接耗尽**。核对 connections、active、max_connections 和保留连接，拒绝以日志为准；连接池积压可能在数据库外。 用 `postgres.connections`、`postgres.settings` 核对。
+- **长事务、事务中空闲与锁等待**。比较 xact_age、query_age 及 idle in transaction；按 PID 和 blocked_by 找阻塞链。语句年龄是等待的上界。 用 `postgres.activity`、`postgres.lock_waits` 核对。
+- **慢语句**。核对当前库已安装的 schema，用诊断看 queryid、calls 和耗时。累计值需按时间做差。 用 `postgres.statement_extension` 核对。
+- **复制链路、复制槽积压**。比对 state、sync_state、replay_lag_bytes；看 restart_lsn 和 retained_wal_bytes 的连续变化。 用 `postgres.replication`、`postgres.replication_slots` 核对。
+- **清理与膨胀**。看 n_dead_tup、清理时间及 phase、扫描页。估计死元组数仅指示风险，未直接测量膨胀。 用 `postgres.vacuum_stats`、`postgres.vacuum_progress` 核对。
+- **检查点、WAL 与归档**。比对 requested、write_ms、sync_ms 增量；结合归档失败和 WAL 写满分辨压力来源。 用 `postgres.checkpoints`、`postgres.wal_archive`、`postgres.wal_generation`、`postgres.settings` 核对。
+- **关键配置**。根据 unit、source 解释当前值，核对连接、内存、超时与 WAL。 用 `postgres.settings` 核对。
+
+
+当前库未安装或未预加载 pg_stat_statements 时转看已有慢日志。可用时按扩展实际 schema 查询 queryid、calls 与对应版本的耗时列，避免取 query。
+
+## 自带工具
+
+- 连接耗尽用 `connections`、`settings`。
+- 长事务、事务中空闲与锁等待用 `activity`、`lock_waits`。
+- 慢语句用 `statement_extension`。
+- 复制链路、复制槽积压用 `replication`、`replication_slots`。
+- 清理与膨胀用 `vacuum_stats`、`vacuum_progress`。
+- 检查点、WAL 与归档用 `checkpoints`、`wal_archive`、`wal_generation`、`settings`。
+- 关键配置用 `settings`。
+
+使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `postgres_sql` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
 
 ### 版本差异
-只列影响排查判断的差异；写法上的差异由操作按版本自动处理。
 
 | 版本 | 差异 |
 |---|---|
-| 9.6 | `pg_stat_activity` 用 `wait_event_type`、`wait_event` 取代 `waiting`，并有 `pg_blocking_pids()` |
-| 10 | `xlog` 全部改名为 `wal`（`pg_current_wal_lsn`、`replay_lsn`），`pg_stat_replication` 增加 `write_lag`、`flush_lag`、`replay_lag` |
-| 13 | `pg_stat_statements` 的 `total_time` 拆成 `total_plan_time`、`total_exec_time` |
-| 17 | 检查点统计从 `pg_stat_bgwriter` 移到 `pg_stat_checkpointer` |
+| 9.6 | 锁等待由 wait_event_type 和 wait_event 表示；复制位置仍使用 XLOG 名称。 |
+| 10–12 | 复制视图区分写入、刷盘与回放延迟。扩展旧版使用 total_time。 |
+| 13–16 | 扩展新版区分 total_exec_time 和 total_plan_time，规划统计需开启；14 起另有 WAL 生成统计。 |
+| 17 | 检查点列移到 pg_stat_checkpointer，不再从 pg_stat_bgwriter 取。 |
 
 ## 判断依据
 - 等锁会话增加，且一个 `idle in transaction` 或长时间 `active` 的事务在等锁开始前已持续增长时，用持锁 PID、`application_name`、`usename` 和拓扑定位客户端。证据吻合时，报告的根因对象只写持锁事务的来源服务或任务的名称（不带数据库实例、会话号），数据库实例写在根因描述里作为受影响位置。缺持锁 PID 或客户端映射时，写明缺项，归因待确认。
