@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -45,7 +46,7 @@ func (httpDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) 
 			return Errorf(KindServer, "%s", t.Redact(response.Error))
 		}
 	}
-	return outputError(t, ctx, writeHTTPBody(out, body, call.rowLimit(), byteCut))
+	return outputError(t, ctx, writeComponentHTTP(out, t.Component, call.Request.HTTP, body, call.rowLimit(), byteCut))
 }
 
 func writeHTTPBody(out io.Writer, body []byte, limit int, byteCut bool) error {
@@ -139,40 +140,75 @@ func maskJSON(value any) any {
 
 func (driver httpDriver) Probe(ctx context.Context, t *Target) (string, error) {
 	spec := t.Info.HTTP
-	path := spec.ProbePath
-	body, status, _, err := getHTTP(ctx, t, &skilltool.HTTPRequest{Path: path}, skilltool.DefaultOutputKB<<10)
-	if err != nil {
-		return "", err
+	var lastErr error
+	for _, path := range append([]string{spec.ProbePath}, spec.ProbeFallbacks...) {
+		body, status, _, err := getHTTP(ctx, t, &skilltool.HTTPRequest{Path: path}, httpVersionLimit(spec))
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		var version Detected
+		if path == spec.VersionPath || spec.VersionPattern != "" && path == spec.ProbePath {
+			version.Raw = httpVersion(body, spec, t.Component)
+		} else if spec.VersionPath != "" {
+			version, _ = driver.Version(ctx, t)
+		}
+		return probeSummary(t, fmt.Sprintf("GET %s 返回 %d", path, status), "版本", version), nil
 	}
-	var version Detected
-	if path == spec.VersionPath {
-		version.Raw = httpVersionField(body, spec.VersionField)
-	} else {
-		version, _ = driver.Version(ctx, t)
-	}
-	return probeSummary(t, fmt.Sprintf("GET %s 返回 %d", path, status), "版本", version), nil
+	return "", lastErr
 }
 
 func (httpDriver) Version(ctx context.Context, t *Target) (Detected, error) {
 	spec := t.Info.HTTP
-	if spec.VersionPath == "" || spec.VersionField == "" {
+	path := spec.VersionPath
+	if spec.VersionPattern != "" {
+		path = spec.ProbePath
+	}
+	if path == "" || spec.VersionField == "" && spec.VersionPattern == "" {
 		return Detected{}, nil
 	}
-	body, _, _, err := getHTTP(ctx, t, &skilltool.HTTPRequest{Path: spec.VersionPath}, skilltool.DefaultOutputKB<<10)
+	body, _, _, err := getHTTP(ctx, t, &skilltool.HTTPRequest{Path: path}, httpVersionLimit(spec))
 	if err != nil {
 		return Detected{}, err
 	}
-	version := httpVersionField(body, spec.VersionField)
-	if version == "" {
+	version := httpVersion(body, spec, t.Component)
+	if version == "" && spec.VersionPattern == "" {
 		return Detected{}, Errorf(KindProtocol, "HTTP version response has no %s field", spec.VersionField)
 	}
 	return Detected{Raw: version}, nil
 }
 
+func httpVersionLimit(spec *skilltool.HTTPSpec) int {
+	if spec.VersionPattern != "" {
+		return 1 << 20
+	}
+	return skilltool.DefaultOutputKB << 10
+}
+
+func httpVersion(body []byte, spec *skilltool.HTTPSpec, component string) string {
+	if spec.VersionPattern != "" {
+		if match := regexp.MustCompile(spec.VersionPattern).FindSubmatch(body); len(match) == 2 {
+			return strings.TrimPrefix(string(match[1]), "v")
+		}
+		return ""
+	}
+	version := httpVersionField(body, spec.VersionField)
+	if component == "tempo" {
+		version = strings.TrimPrefix(version, "v")
+	}
+	return version
+}
+
 func httpVersionField(body []byte, field string) string {
-	var fields map[string]json.RawMessage
+	for key := range strings.SplitSeq(field, ".") {
+		var object map[string]json.RawMessage
+		if key == "" || json.Unmarshal(body, &object) != nil {
+			return ""
+		}
+		body = object[key]
+	}
 	var version string
-	if field != "" && json.Unmarshal(body, &fields) == nil && json.Unmarshal(fields[field], &version) == nil {
+	if json.Unmarshal(body, &version) == nil {
 		return strings.TrimSpace(version)
 	}
 	return ""
@@ -189,16 +225,24 @@ func getHTTP(ctx context.Context, t *Target, request *skilltool.HTTPRequest, lim
 		return nil, 0, false, err
 	}
 	u := url.URL{Scheme: "http", Host: address, Path: request.Path}
-	if secure {
+	if t.Component == "loki" && request.Path == "/ingester/ring" {
+		// Keep the catalog's role parameter while using Loki's ingester ring route.
+		u.Path = "/ring"
+	}
+	if t.Component == "docker" {
+		if address != skilltool.DockerSocket {
+			return nil, 0, false, Errorf(KindNotRegistered, "Docker requires the preset local socket")
+		}
+		u.Host = "docker"
+	} else if secure {
 		u.Scheme = "https"
 	}
-	query := make(url.Values, len(request.Query))
-	for key, value := range request.Query {
-		query.Set(key, value)
-	}
-	u.RawQuery = query.Encode()
+	u.RawQuery = upstreamHTTPQuery(t.Component, request).Encode()
 	transport := &http.Transport{
 		DialContext: func(dctx context.Context, network, address string) (net.Conn, error) {
+			if t.Component == "docker" {
+				network, address = "unix", skilltool.DockerSocket
+			}
 			return t.Dialer.dialContext(ctx, dctx, network, address)
 		},
 		TLSClientConfig: cfg, DisableKeepAlives: true, Proxy: nil,
@@ -211,7 +255,16 @@ func getHTTP(ctx context.Context, t *Target, request *skilltool.HTTPRequest, lim
 	if err != nil {
 		return nil, 0, false, t.failure(ctx, err, KindConfig)
 	}
-	req.Header.Set("Accept", "application/json")
+	accept := "application/json"
+	switch {
+	case t.Component == "loki" && request.Path == "/config":
+		accept = "application/yaml"
+	case t.Component == "tempo" && yamlConfigResponse(t.Component, request.Path):
+		accept = "*/*"
+	case htmlStatusResponse(t.Component, request.Path):
+		accept = "text/html, text/plain"
+	}
+	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", "picus-edge")
 	if t.Info.HTTP.Auth == skilltool.HTTPAuthCredentials {
 		if t.Username != "" {
@@ -244,8 +297,28 @@ func getHTTP(ctx context.Context, t *Target, request *skilltool.HTTPRequest, lim
 			kind = KindAuth
 		}
 		var preview bytes.Buffer
-		_ = writeHTTPBody(&preview, body, skilltool.MaxRows, byteCut)
-		message := "HTTP " + strconv.Itoa(resp.StatusCode) + ": " + t.Redact(strings.TrimSpace(preview.String()))
+		if htmlStatusResponse(t.Component, request.Path) {
+			_ = writeComponentHTTP(&preview, t.Component, request, body, skilltool.MaxRows, byteCut)
+		} else if !sensitiveHTTPResponse(t.Component, request.Path) {
+			_ = writeHTTPBody(&preview, body, skilltool.MaxRows, byteCut)
+		} else if !byteCut {
+			var envelope struct {
+				Message string `json:"message"`
+				Error   string `json:"error"`
+			}
+			if decodeHTTPJSON(body, &envelope) {
+				for _, detail := range []string{envelope.Message, envelope.Error} {
+					if detail != "" && !strings.ContainsAny(detail, "\r\n") {
+						preview.WriteString(detail)
+						break
+					}
+				}
+			}
+		}
+		message := "HTTP " + strconv.Itoa(resp.StatusCode)
+		if detail := strings.TrimSpace(preview.String()); detail != "" {
+			message += ": " + t.Redact(maskDiagnosticText(detail))
+		}
 		return nil, resp.StatusCode, byteCut, &Error{Kind: kind, Msg: message}
 	}
 	return body, resp.StatusCode, byteCut, nil

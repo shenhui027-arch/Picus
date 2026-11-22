@@ -102,9 +102,15 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 		return nil, errors.New("invalid_request")
 	}
 	native := p.Container == "" && kind != skilltool.KindScript
+	info, registered := skilltool.LookupComponent(p.Tool.Component)
 	var conn *connection
 	var address string
-	if p.Container == "" {
+	if native && info.Local {
+		conn, address, err = pickConnection(nil, p.Tool.Component, p.Connection)
+		if err != nil {
+			return nil, err
+		}
+	} else if p.Container == "" {
 		all, err := loadConnections(r.cfg.ConnectionsFile)
 		if err != nil {
 			return nil, skillConnectionsError(err)
@@ -113,7 +119,6 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 		if err != nil {
 			return nil, err
 		}
-		info, registered := skilltool.LookupComponent(p.Tool.Component)
 		if native && registered && info.Protocol != skilltool.ProtocolKafka {
 			address, _, _ = strings.Cut(address, ",")
 		} else if !native {
@@ -124,7 +129,6 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 		}
 	} else if p.Tool.Component == skilltool.ComponentKafka {
 		// Kafka requires an explicit bootstrap address. Other container clients use their own defaults.
-		info, _ := skilltool.LookupComponent(p.Tool.Component)
 		address = info.DefaultAddress
 	}
 	// The two Edge-wide slots also bound every individual connection to two calls.
@@ -231,13 +235,23 @@ func (r *skillToolRunner) scope() *edgeproto.SkillToolScope {
 	all, err := loadConnections(r.cfg.ConnectionsFile)
 	if err != nil {
 		scope.ConnectionsError = err.Error()
-		return scope
 	}
 	for _, conn := range all {
 		key := newSkillVersionKey(conn.Component, conn.Name, conn.Address)
 		cached, _ := r.versions.get(key, time.Now())
 		scope.Connections = append(scope.Connections, edgeproto.SkillConnection{
 			Name: conn.Name, Component: conn.Component, Address: conn.Address, Version: cached.Raw, Traits: cached.Traits,
+		})
+	}
+	for _, component := range skilltool.Components {
+		info, _ := skilltool.LookupComponent(component)
+		if !info.Local {
+			continue
+		}
+		key := newSkillVersionKey(component, "", info.DefaultAddress)
+		cached, _ := r.versions.get(key, time.Now())
+		scope.LocalComponents = append(scope.LocalComponents, edgeproto.SkillConnection{
+			Component: component, Address: info.DefaultAddress, Version: cached.Raw, Traits: cached.Traits,
 		})
 	}
 	return scope
@@ -587,7 +601,10 @@ func (r *skillToolRunner) nativeTarget(conn *connection, component, address stri
 	if !ok {
 		return nil, errors.New("invalid_request")
 	}
-	if conn == nil && info.DefaultAddress == "" {
+	if info.Local && conn != nil {
+		return nil, errors.New("invalid_request")
+	}
+	if conn == nil && !info.Local && info.DefaultAddress == "" {
 		return nil, errors.New("connection_required")
 	}
 	read := func(path string) ([]byte, error) {

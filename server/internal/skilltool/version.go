@@ -45,7 +45,7 @@ func DetectedVersion(component, raw string, traits map[string]string) (Version, 
 			return v, false
 		}
 		value = match[1]
-	case "tidb-pd", "proxysql":
+	case "tidb-pd", "proxysql", "prometheus", "alertmanager", "grafana", "loki", "tempo", "otel-collector", "docker", "keepalived":
 		value = strings.TrimPrefix(value, "v")
 	case "redis", "kafka", "starrocks", "postgres", "zookeeper", "zookeeper-admin":
 	default:

@@ -57,6 +57,8 @@ func checkRequest(component string, r Request, catalog bool) *Violation {
 		}
 	case ProtocolHTTP:
 		return checkHTTPRequest(info.HTTP, r.HTTP)
+	case ProtocolKeepalived:
+		return checkKeepalivedRequest(r.Keepalived)
 	}
 	return nil
 }
@@ -252,7 +254,7 @@ const defaultHTTPQueryValue = `^[A-Za-z0-9_.,:-]{1,128}$`
 func checkHTTPRequest(spec *HTTPSpec, r *HTTPRequest) *Violation {
 	// Each route is reviewed for read-only behavior before registration.
 	bad := refuseRequest("http.path", "http", "HTTP 路径不在允许的范围内")
-	if !safeHTTPPath(r.Path) || strings.ContainsAny(r.Path, " ;") || slices.Contains(strings.Split(r.Path, "/"), ".") {
+	if r == nil || !safeHTTPPath(r.Path) || strings.ContainsAny(r.Path, " ;") || slices.Contains(strings.Split(r.Path, "/"), ".") {
 		return bad
 	}
 	var route *HTTPRoute
@@ -265,11 +267,19 @@ func checkHTTPRequest(spec *HTTPSpec, r *HTTPRequest) *Violation {
 	if route == nil {
 		return bad
 	}
+	for _, key := range route.Required {
+		if r.Query[key] == "" {
+			return refuseRequest("http.path", "http.query."+key, "缺少必填 HTTP 查询参数")
+		}
+	}
 	for key, value := range r.Query {
 		pattern := route.Query[key]
 		if !matchHTTPPattern(httpQueryKey, key) || !matchHTTPPattern(pattern, value) {
-			return refuseRequest("http.path", "http", "HTTP 查询参数名或取值不在允许的范围内")
+			return refuseRequest("http.path", "http.query."+key, "HTTP 查询参数名或取值不在允许的范围内")
 		}
+	}
+	if spec.checkQuery != nil {
+		return spec.checkQuery(route.Path, r.Query)
 	}
 	return nil
 }

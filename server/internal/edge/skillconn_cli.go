@@ -30,13 +30,14 @@ const connectionNameError = "连接名只能用小写字母、数字和 . _ -，
 func RunConnections(args []string, file string, stdin *os.File, stdout, stderr io.Writer) int {
 	usage := fmt.Sprintf(`用法：
   picus-edge connections add <名字> --component <组件> --address <host:port> [--user <用户>] [--password-stdin | --password-file <路径>] [--database <库>] [--client-config <路径>] [--tls verify|skip-verify|disable] [--ca-file <路径>] [--scripts]
-  picus-edge connections test [<名字>]
+  picus-edge connections test [<名字> | --component docker|keepalived]
   picus-edge connections list
   picus-edge connections remove <名字>
 组件：%s；技能自带的脚本工具用的组件名也可以登记。
+Docker 和 keepalived 直接读取本机资源，无需 --address 或登记。Prometheus、Alertmanager、Grafana、Loki、Tempo、otel-collector 必须登记地址；Collector 的监控、健康和 zPages 端口可以分开登记。
 客户端配置：Kafka 用 client.properties，MySQL 协议组件用 defaults 文件。
 口令不能写在命令行上：用 --password-stdin 从标准输入读，用 --password-file 指向已有的口令文件，或者两样都不给，在终端上输入（不回显）。
-TLS：MySQL 默认校验服务端证书；自签证书用 --ca-file 指定 CA，确认网络可信时可用 --tls skip-verify。Redis、Kafka、TiDB、StarRocks、Doris、tidb-pd 默认不用 TLS。PostgreSQL 默认 prefer，先试 TLS，失败时回退明文。
+TLS：MySQL 默认校验服务端证书；自签证书用 --ca-file 指定 CA，确认网络可信时可用 --tls skip-verify。Redis、Kafka、TiDB、StarRocks、Doris 和 HTTP 组件默认不用 TLS。PostgreSQL 默认 prefer，先试 TLS，失败时回退明文。
 连接文件：%s。Edge 每次执行技能工具都重新读取，不用重启。
 `, strings.Join(skilltool.Components, "、"), file)
 	if len(args) == 0 || slices.Contains([]string{"-h", "--help", "help"}, args[0]) {
@@ -137,6 +138,8 @@ func connectionsAdd(args []string, file string, stdin *os.File, stdout, stderr i
 	switch {
 	case !skillConnComponent.MatchString(conn.Component):
 		invalid = "--component 必填：以小写字母开头，只能用小写字母、数字、_ 和 -，最长 32 个字符。"
+	case info.Local:
+		invalid = conn.Component + " 只读取本机资源，无需登记连接。"
 	case !validSkillAddress(conn.Address):
 		invalid = "--address 必填，请填写有效的 host:port。"
 	case !skillConnUser.MatchString(conn.Username):
@@ -398,11 +401,24 @@ func connectionsRemove(args []string, file string, stdout, stderr io.Writer) int
 
 func connectionsTest(args []string, file string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	component := fs.String("component", "", "")
 	fs.SetOutput(io.Discard)
 	err := fs.Parse(args)
 	fs.SetOutput(stderr)
 	if err != nil || fs.NArg() > 1 {
 		return 2
+	}
+	if *component != "" {
+		driver, info, ok := skillclient.DriverFor(*component)
+		if !ok || !info.Local || fs.NArg() != 0 {
+			return 2
+		}
+		passed, detail := testConnection(context.Background(), &skillToolRunner{}, driver, connection{Component: info.Name, Address: info.DefaultAddress})
+		fmt.Fprintf(stdout, "%s：%s\n", info.Name, detail)
+		if !passed {
+			return 1
+		}
+		return 0
 	}
 	name := fs.Arg(0)
 	if fs.NArg() == 1 && !skillConnName.MatchString(name) {
@@ -423,7 +439,7 @@ func connectionsTest(args []string, file string, stdout, stderr io.Writer) int {
 		all = all[index : index+1]
 	}
 	if len(all) == 0 {
-		fmt.Fprintln(stdout, "还没有登记连接。有本机默认端口的组件可以直接连接，其他组件需要先登记。")
+		fmt.Fprintln(stdout, "还没有登记连接。有本机默认端口的组件可以直接连接。Docker 和 keepalived 直接读取本机资源。")
 		return 0
 	}
 
@@ -593,7 +609,11 @@ func testConnection(ctx context.Context, r *skillToolRunner, driver skillclient.
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	started := time.Now()
-	target, err := r.nativeTarget(&conn, conn.Component, conn.Address, timeout)
+	registered := &conn
+	if info, _ := skilltool.LookupComponent(conn.Component); info.Local {
+		registered = nil
+	}
+	target, err := r.nativeTarget(registered, conn.Component, conn.Address, timeout)
 	if err != nil {
 		return false, "连接配置读不了：" + err.Error()
 	}

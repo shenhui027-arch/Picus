@@ -460,6 +460,7 @@ func Check(m Manifest) []Problem {
 			}
 			for i, variant := range t.Op.Variants {
 				_, _ = mapRequest(variant.Request, func(field, value string) (string, error) {
+					requestField := field
 					field = fmt.Sprintf("op.variants[%d].%s", i, field)
 					for rest := value; ; {
 						start := strings.Index(rest, "{{")
@@ -476,7 +477,8 @@ func Check(m Manifest) []Problem {
 							add(tool, field, "undeclared placeholder")
 						} else {
 							used[p.Name] = true
-							if value != match[0] && p.Type != TypeInt && p.Type != TypeEnum {
+							if value != match[0] && p.Type != TypeInt && p.Type != TypeEnum &&
+								!(p.Type == TypeString && p.Pattern == httpIdentifier && httpPathSegment(requestField, value, match[0])) {
 								add(tool, field, "embedded placeholders must be int or enum parameters")
 							}
 						}

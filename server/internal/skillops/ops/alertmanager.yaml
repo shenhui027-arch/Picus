@@ -1,0 +1,82 @@
+- id: alertmanager.status
+  component: alertmanager
+  title: "实例与集群状态"
+  title.zh-TW: "執行個體與叢集狀態"
+  title.en: "Instance and cluster status"
+  intent: "查看对等节点和遮蔽后的生效配置，核对成员不一致或重载失败。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=0.25 <1"
+      http: {"path":"/api/v2/status"}
+
+- id: alertmanager.receivers
+  component: alertmanager
+  title: "接收器名称"
+  title.zh-TW: "接收器名稱"
+  title.en: "Receivers"
+  intent: "确认接收器名称是否存在，投递成败需结合通知计数和日志。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=0.25 <1"
+      http: {"path":"/api/v2/receivers"}
+
+- id: alertmanager.alerts
+  component: alertmanager
+  title: "当前告警"
+  title.zh-TW: "目前警示"
+  title.en: "Alerts"
+  intent: "按 active、silenced、inhibited 切换读取范围，核对告警为何没有进入通知。"
+  timeout_seconds: 10
+  params:
+    - {"name":"active","type":"enum","values":["true","false"]}
+    - {"name":"silenced","type":"enum","values":["true","false"]}
+    - {"name":"inhibited","type":"enum","values":["true","false"]}
+  variants:
+    - versions: ">=0.25 <1"
+      http: {"path":"/api/v2/alerts","query":{"active":"{{active}}","silenced":"{{silenced}}","inhibited":"{{inhibited}}"}}
+
+- id: alertmanager.alert_groups
+  component: alertmanager
+  title: "告警分组"
+  title.zh-TW: "警示分組"
+  title.en: "Alert groups"
+  intent: "核对实际分组、接收器和通知路由；部分告警可被静默或抑制。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=0.25 <1"
+      http: {"path":"/api/v2/alerts/groups"}
+
+- id: alertmanager.silences
+  component: alertmanager
+  title: "静默状态"
+  title.zh-TW: "靜默狀態"
+  title.en: "Silences"
+  intent: "按需筛选 active、pending、expired，结合匹配器和时间核对抑制原因。"
+  timeout_seconds: 10
+  params:
+    - {"name":"state","type":"enum","values":["active","pending","expired"]}
+  variants:
+    - versions: ">=0.25 <1"
+      http: {"path":"/api/v2/silences","query":{"state":"{{state}}"}}
+
+- id: alertmanager.ready
+  component: alertmanager
+  title: "就绪"
+  title.zh-TW: "就緒"
+  title.en: "Readiness"
+  intent: "核对实例是否可对外服务，结合集群成员状态判断影响范围。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=0.25 <1"
+      http: {"path":"/-/ready"}
+
+- id: alertmanager.healthy
+  component: alertmanager
+  title: "健康"
+  title.zh-TW: "健康"
+  title.en: "Health"
+  intent: "核对进程健康端点；成功后仍需核对路由和投递结果。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=0.25 <1"
+      http: {"path":"/-/healthy"}

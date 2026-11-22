@@ -2,6 +2,7 @@ package skilltool
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -25,6 +26,11 @@ func checkHTTPGet(component string, args map[string]string, params map[string]Pa
 			if !matchesHTTPRoute(route, value) {
 				continue
 			}
+			for _, key := range route.Required {
+				if args[key] == "" {
+					return &Violation{Field: "builtin.args." + key, Reason: "required HTTP query parameter is missing"}
+				}
+			}
 			for key, arg := range args {
 				if key == "path" {
 					continue
@@ -47,6 +53,10 @@ func checkHTTPGet(component string, args map[string]string, params map[string]Pa
 		return badPath
 	}
 	return checkHTTPTemplate(path, params, false, check)
+}
+
+func httpPathSegment(field, template, token string) bool {
+	return field == "http.path" && strings.HasPrefix(template, "/") && slices.Contains(strings.Split(template, "/"), token)
 }
 
 func safeHTTPPath(path string) bool {

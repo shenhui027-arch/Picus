@@ -54,6 +54,12 @@ func DiagnosticParams(protocol string, component ...string) []Param {
 		return params
 	case ProtocolZooKeeper:
 		return []Param{{Name: "word", Type: TypeEnum, Required: true, Values: slices.Clone(FourLetterWords)}}
+	case ProtocolKeepalived:
+		return []Param{
+			{Name: "request", Type: TypeEnum, Required: true, Values: []string{"process", "vip", "config", "log"}},
+			{Name: "lines", Type: TypeInt, Min: 1, Max: 200, Description: "log 必填，最多 200 行"},
+			{Name: "filter", Type: TypeEnum, Values: []string{"all", "state", "errors"}, Description: "log 必填"},
+		}
 	case ProtocolHTTP:
 		description := "从下面的只读路径里选一个，填路径里的参数"
 		if len(component) != 0 {
@@ -67,10 +73,21 @@ func DiagnosticParams(protocol string, component ...string) []Param {
 					}
 					for _, name := range slices.Sorted(maps.Keys(route.Query)) {
 						path += " ?" + name + "=" + route.Query[name]
+						if slices.Contains(route.Required, name) {
+							path += "（必填）"
+						}
 					}
 					routes = append(routes, path)
 				}
 				description += "。可用路径：" + strings.Join(routes, "；")
+			}
+		}
+		if len(component) != 0 {
+			switch component[0] {
+			case "docker":
+				description += "。stats 固定 stream=false&one-shot=true；logs 填 tail 及 stdout=true 或 stderr=true；events 填 since=-N&until=now，N 为 1–86400。"
+			case "loki":
+				description += "。索引查询的 start/end 是距离现在的秒数，start 须大于 end。"
 			}
 		}
 		return []Param{{Name: "path", Type: TypeText, Required: true, Description: description},
@@ -106,6 +123,8 @@ func DiagnosticRequest(protocol string, values map[string]string) (Request, erro
 		return Request{Kafka: r}, nil
 	case ProtocolZooKeeper:
 		return Request{FourLetter: values["word"]}, nil
+	case ProtocolKeepalived:
+		return Request{Keepalived: &KeepalivedRequest{Type: values["request"], Lines: values["lines"], Filter: values["filter"]}}, nil
 	case ProtocolHTTP:
 		r := &HTTPRequest{Path: values["path"], Query: make(map[string]string)}
 		if query := values["query"]; query != "" {
@@ -165,7 +184,7 @@ func redisDiagnosticArgs(command string) ([]string, error) {
 var embeddedRequestValue = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
 // RenderRequest fills a variant's placeholders from checked values (like Render: int and enum may be
-// embedded in SQL and paths; string and text only as whole values; address is not allowed).
+// embedded in SQL and paths; identifiers can fill a whole HTTP path segment. Address is not allowed).
 func RenderRequest(r Request, values map[string]string) (Request, error) {
 	return mapRequest(r, func(field, template string) (string, error) {
 		// Replace only the tokens in the template. Inserted values are never expanded again.
@@ -237,6 +256,10 @@ func mapRequest(r Request, transform func(field, value string) (string, error)) 
 	}
 	if r.HTTP != nil {
 		r.HTTP = &HTTPRequest{Path: field("http.path", r.HTTP.Path), Query: values("http.query.", r.HTTP.Query)}
+	}
+	if r.Keepalived != nil {
+		r.Keepalived = &KeepalivedRequest{Type: field("keepalived.type", r.Keepalived.Type),
+			Lines: field("keepalived.lines", r.Keepalived.Lines), Filter: field("keepalived.filter", r.Keepalived.Filter)}
 	}
 	return r, err
 }

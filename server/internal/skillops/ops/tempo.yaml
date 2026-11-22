@@ -1,0 +1,102 @@
+- id: tempo.ready
+  component: tempo
+  title: "就绪"
+  title.zh-TW: "就緒"
+  title.en: "Readiness"
+  intent: "核对 Tempo 实例是否已就绪，结合模块状态定位阻塞。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.3 <3"
+      http: {"path":"/ready"}
+
+- id: tempo.buildinfo
+  component: tempo
+  title: "构建版本"
+  title.zh-TW: "建置版本"
+  title.en: "Build information"
+  intent: "查看 Tempo 的版本与启动构建信息，核对环与搜索元数据的兼容范围。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.3 <3"
+      http: {"path":"/api/status/buildinfo"}
+
+- id: tempo.services
+  component: tempo
+  title: "模块状态"
+  title.zh-TW: "模組狀態"
+  title.en: "Services"
+  intent: "查看已加载模块及其状态，Failed 时对照启动或运行日志。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.3 <3"
+      http: {"path":"/status/services"}
+
+- id: tempo.endpoints
+  component: tempo
+  title: "注册端点"
+  title.zh-TW: "已註冊端點"
+  title.en: "Registered endpoints"
+  intent: "确认当前进程注册的接口，用于定位查询组件和数据写入组件。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.3 <3"
+      http: {"path":"/status/endpoints"}
+
+- id: tempo.config
+  component: tempo
+  title: "生效配置"
+  title.zh-TW: "生效設定"
+  title.en: "Effective configuration"
+  intent: "查看遮蔽后的存储、接收和组件配置，定位启动及连接配置偏差。"
+  timeout_seconds: 10
+  max_rows: 1000
+  max_output_kb: 256
+  variants:
+    - versions: ">=2.3 <3"
+      http: {"path":"/status/config"}
+
+- id: tempo.overrides
+  component: tempo
+  title: "租户覆盖配置"
+  title.zh-TW: "租戶覆寫設定"
+  title.en: "Tenant overrides"
+  intent: "查看生效的租户覆盖与限额，结合拒写和队列等指标判断。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.7"
+      http: {"path":"/status/overrides"}
+
+- id: tempo.ring
+  component: tempo
+  title: "环成员"
+  title.zh-TW: "環成員"
+  title.en: "Ring members"
+  intent: "按组件核对节点状态与心跳，选择实际负责该功能的实例。"
+  timeout_seconds: 10
+  params:
+    - {"name":"ring","type":"enum","values":["distributor","ingester","compactor","metrics-generator"],"default":"ingester"}
+  variants:
+    - versions: ">=2.3 <3"
+      http: {"path":"/{{ring}}/ring"}
+
+- id: tempo.echo
+  component: tempo
+  title: "查询端点探测"
+  title.zh-TW: "查詢端點探測"
+  title.en: "Query endpoint probe"
+  intent: "确认查询服务可达；成功只证明 echo 路由可用。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.3 <3"
+      http: {"path":"/api/echo"}
+
+- id: tempo.search_tags
+  component: tempo
+  title: "搜索标签名称"
+  title.zh-TW: "搜尋標籤名稱"
+  title.en: "Search tag names"
+  intent: "检查可见的标签名称与作用域，用于核对元数据索引和查询范围。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=2.3 <3"
+      http: {"path":"/api/v2/search/tags"}

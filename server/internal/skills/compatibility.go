@@ -77,7 +77,7 @@ func loadVersionNotices(ctx context.Context, compatible []Compat, inventory devi
 		if host.Facts.SkillTools == nil {
 			continue
 		}
-		for _, conn := range host.Facts.SkillTools.Connections {
+		for _, conn := range slices.Concat(host.Facts.SkillTools.Connections, host.Facts.SkillTools.LocalComponents) {
 			notice := versionNotice(host.Name, conn.Component, conn.Version, ranges[conn.Component], conn.Traits)
 			if notice != "" && !seen[notice] {
 				seen[notice] = true
@@ -103,6 +103,8 @@ func diagnosticName(component, protocol string) string {
 		return "zookeeper_four_letter"
 	case skilltool.ProtocolHTTP:
 		return strings.ReplaceAll(component, "-", "_") + "_get"
+	case skilltool.ProtocolKeepalived:
+		return "keepalived_read"
 	default:
 		return ""
 	}

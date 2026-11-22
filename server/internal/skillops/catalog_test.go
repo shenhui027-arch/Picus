@@ -17,6 +17,14 @@ func TestBuiltinOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]string{
+		"prometheus":      {"targets", "rules", "alerts", "alertmanagers", "runtime_info", "build_info", "flags", "config", "tsdb_status", "walreplay", "scrape_pools", "query"},
+		"alertmanager":    {"status", "receivers", "alerts", "alert_groups", "silences", "ready", "healthy"},
+		"grafana":         {"health", "datasources", "datasource_health", "admin_stats", "settings", "search", "alert_rules", "alert_instances", "service_accounts", "org"},
+		"loki":            {"ready", "buildinfo", "services", "config", "ring", "labels", "index_stats", "index_volume", "rules"},
+		"tempo":           {"ready", "buildinfo", "services", "endpoints", "config", "overrides", "ring", "echo", "search_tags"},
+		"otel-collector":  {"metrics", "health", "servicez", "pipelinez", "extensionz", "featurez"},
+		"docker":          {"ping", "version", "info", "containers", "container_inspect", "container_stats", "container_top", "container_logs", "container_changes", "events", "disk_usage", "images", "volumes", "networks"},
+		"keepalived":      {"process", "vip", "config", "log"},
 		"kafka":           {"consumer_group_describe", "consumer_group_state", "topic_describe", "under_replicated_partitions", "offline_partitions", "under_min_isr", "broker_list", "topic_configs", "log_dirs", "quorum_status", "group_list", "topic_elr", "finalized_features"},
 		"mysql":           {"replica_status", "processlist", "lock_waits", "global_status", "buffer_pool", "settings", "deadlocks", "statement_digests", "tablespace_summary", "mariadb_tablespaces", "replication_workers", "galera_status", "group_members", "group_member_stats", "replication_connection"},
 		"postgres":        {"activity", "lock_waits", "replication", "settings", "connections", "statement_extension", "replication_slots", "vacuum_stats", "vacuum_progress", "checkpoints", "wal_archive", "wal_generation", "bgwriter", "io", "database_stats", "wal_receiver", "xmin_holders", "slot_xmin_holders", "prepared_xacts", "statement_digests"},
@@ -57,10 +65,11 @@ func TestBuiltinVariantRanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checks := map[string][]struct {
+	type versionCase struct {
 		raw  string
 		want int
-	}{
+	}
+	checks := map[string][]versionCase{
 		"mysql.replica_status": {
 			{"5.7.44", 2},
 			{"8.0.21", 2},
@@ -353,13 +362,67 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"3.9.1", -1},
 			{"3.9.2", 0},
 		},
+		"loki.index_volume": {
+			{"2.99.99", -1},
+			{"3.0.0", 0},
+			{"3.99.99", 0},
+			{"4.0.0", -1},
+		},
+		"grafana.datasource_health": {
+			{"9.5.21", -1},
+			{"10.99.99", -1},
+			{"11.0.0", 0},
+		},
+		"tempo.overrides": {
+			{"2.3.1", -1},
+			{"2.6.99", -1},
+			{"2.7.0", 0},
+		},
+		"prometheus.scrape_pools": {
+			{"2.99.99", -1},
+			{"3.0.0", 0},
+			{"3.99.99", 0},
+			{"4.0.0", -1},
+		},
+	}
+	// Operations with the same support range share cases. Multi-variant operations
+	// still need their own cases to verify ordering and traits.
+	componentChecks := map[string][]versionCase{
+		"docker": {
+			{"20.9.99", -1}, {"20.10.0", 0}, {"22.99.99", 0}, {"23.0.0", 0}, {"27.0.0", 0},
+		},
+		"keepalived": {
+			{"1.2.99", -1}, {"1.3.0", 0}, {"1.99.99", 0}, {"2.0.0", 0}, {"2.99.99", 0}, {"3.0.0", -1},
+		},
+		"otel-collector": {
+			{"0.95.99", -1}, {"0.96.0", 0}, {"0.122.99", 0}, {"0.123.0", 0}, {"0.999.99", 0}, {"1.0.0", -1},
+		},
+		"tempo": {
+			{"2.2.99", -1}, {"2.3.0", 0}, {"2.6.99", 0}, {"2.7.0", 0}, {"2.99.99", 0}, {"3.0.0", -1},
+		},
+		"loki": {
+			{"2.8.99", -1}, {"2.9.0", 0}, {"2.99.99", 0}, {"3.0.0", 0}, {"3.99.99", 0}, {"4.0.0", -1},
+		},
+		"alertmanager": {
+			{"0.24.99", -1}, {"0.25.0", 0}, {"0.27.99", 0}, {"0.28.0", 0}, {"0.99.99", 0}, {"1.0.0", -1},
+		},
+		"grafana": {
+			{"9.4.99", -1}, {"9.5.0", 0}, {"10.99.99", 0}, {"11.0.0", 0}, {"12.99.99", 0}, {"13.0.0", -1},
+		},
+		"prometheus": {
+			{"2.44.99", -1}, {"2.45.0", 0}, {"2.99.99", 0}, {"3.0.0", 0}, {"3.99.99", 0}, {"4.0.0", -1},
+		},
 	}
 	for component, ops := range built.byComponent {
 		for _, op := range ops {
-			if len(op.Variants) > 1 && len(checks[op.ID]) == 0 {
-				t.Errorf("%s has no version test", op.ID)
+			cases := checks[op.ID]
+			if len(cases) == 0 {
+				if len(op.Variants) > 1 {
+					t.Errorf("%s has no version test", op.ID)
+				}
+				cases = componentChecks[component]
 			}
-			for _, tc := range checks[op.ID] {
+			for _, tc := range cases {
 				t.Run(op.ID+"/"+tc.raw, func(t *testing.T) {
 					parts := strings.Fields(tc.raw)
 					raw, traits := parts[0], map[string]string{}
