@@ -874,7 +874,7 @@ plan_skill_tools() {
     EXEC_ARGS="$EXEC_ARGS --allow-skill-scripts"
     SKILL_SCRIPTS_STATE=已授权
   fi
-  SKILL_TOOLS_NOTE="技能工具：默认开启（关闭用 --no-skill-tools）。调查时 Edge 只执行内置只读白名单里的命令模板和内置操作，例如 Kafka 消费组与主题、Redis INFO 与慢日志、MySQL 与 PostgreSQL 的系统视图查询、ZooKeeper 四字命令；工具以 nobody 身份、限时、限输出运行，为此 picus-edge 持有 CAP_SETUID、CAP_SETGID、CAP_KILL。脚本类工具$SKILL_SCRIPTS_STATE。组件的地址和口令只从本机 /etc/picus-edge/connections.yaml 读取（属主 root，权限 600）；没登记的组件按本机默认端口、不带口令连接，组件要口令或不在默认端口时会连不上。"
+  SKILL_TOOLS_NOTE="技能工具：默认开启（关闭用 --no-skill-tools）。调查时 Edge 只执行内置只读白名单里的命令模板和内置操作，例如 Kafka 消费组与主题、Redis INFO 与慢日志、MySQL 与 PostgreSQL 的系统视图查询、ZooKeeper 四字命令；工具以 nobody 身份、限时、限输出运行，为此 picus-edge 持有 CAP_SETUID、CAP_SETGID、CAP_KILL。脚本类工具$SKILL_SCRIPTS_STATE。组件的地址和口令只从本机 /etc/picus-edge/connections.yaml 读取（属主 root，权限 600）；没登记的组件按本机默认端口、不带口令连接，组件要口令或不在默认端口时会连不上。登记连接：sudo picus-edge connections add <名字> --component <组件> --address <host:port> --password-stdin，再用 sudo picus-edge connections test 测通。"
 }
 # END skill_tools
 

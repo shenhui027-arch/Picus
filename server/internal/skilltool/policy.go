@@ -355,7 +355,7 @@ func checkRedis(args []string, params map[string]Param) (int, string) {
 	command := strings.ToUpper(args[0])
 	if len(args) == 1 {
 		switch command {
-		case "INFO", "DBSIZE", "ROLE", "LASTSAVE":
+		case "INFO", "DBSIZE", "ROLE", "LASTSAVE", "PING":
 			return 0, ""
 		}
 	} else if len(args) == 2 {

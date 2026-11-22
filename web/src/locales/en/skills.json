@@ -79,6 +79,7 @@
     "heading": "Bundled tools",
     "connectionsUnreadable_one": "Connections file unreadable on {{count}} host",
     "connectionsUnreadable_other": "Connections file unreadable on {{count}} hosts",
+    "connectionsFix": "Run sudo picus-edge connections list on these hosts to see why, fix the file's owner (root) and mode (600), or register the connection again and test it:",
     "kind": {
       "command": "Command",
       "script": "Script",

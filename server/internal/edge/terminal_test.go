@@ -661,6 +661,10 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 4 && os.Args[1] == ToolExecCommand && os.Args[2] == "--" {
 		os.Exit(RunToolExec(os.Args[3:]))
 	}
+	// The connections command, started by its test as another user.
+	if len(os.Args) > 1 && os.Args[1] == ConnectionsCommand {
+		os.Exit(RunConnections(os.Args[2:], os.Getenv("PICUS_TEST_CONNECTIONS_FILE"), os.Stdin, os.Stdout, os.Stderr))
+	}
 	// The root shell helper, started by the real-helper test as systemd starts it.
 	if len(os.Args) == 2 && os.Args[1] == RootShellCommand {
 		os.Exit(RunRootShell(os.Stdin))

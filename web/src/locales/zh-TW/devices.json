@@ -436,6 +436,8 @@
     "scripts": "含指令碼",
     "connectionsUnreadable": "連線檔案讀不了",
     "noConnections": "未登記連線，按本機預設埠、不帶口令連線",
+    "connectionsGuide": "元件要口令或不在預設埠時，到這台主機上登記連線並測通：",
+    "connectionsFix": "到這台主機執行 sudo picus-edge connections list 看原因，修好檔案的屬主（root）和權限（600），或者重新登記並測通：",
     "privileged": "等同 root",
     "noRuntime": "執行時未應答",
     "noSocket": "未找到套接字",

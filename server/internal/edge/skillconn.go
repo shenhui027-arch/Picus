@@ -23,11 +23,11 @@ type connection struct {
 	Name         string `yaml:"name"`
 	Component    string `yaml:"component"`
 	Address      string `yaml:"address"`
-	Username     string `yaml:"username"`
-	PasswordFile string `yaml:"password_file"`
-	ClientConfig string `yaml:"client_config"`
-	Database     string `yaml:"database"`
-	Scripts      bool   `yaml:"scripts"`
+	Username     string `yaml:"username,omitempty"`
+	PasswordFile string `yaml:"password_file,omitempty"`
+	ClientConfig string `yaml:"client_config,omitempty"`
+	Database     string `yaml:"database,omitempty"`
+	Scripts      bool   `yaml:"scripts,omitempty"`
 
 	password    string     // The password actually used by this run, for output redaction.
 	clientFiles []*os.File // The copies a different execution UID opens by descriptor.
@@ -168,11 +168,19 @@ func loadConnections(file string) ([]connection, error) {
 	if decoder.Decode(&next) != io.EOF {
 		return nil, fmt.Errorf("connections file %q: expected one YAML document", file)
 	}
-	if len(fileData.Connections) > skillConnMaxItems {
-		return nil, fmt.Errorf("connections file %q: more than 100 entries", file)
+	if err := checkConnections(file, fileData.Connections); err != nil {
+		return nil, err
 	}
-	seen := make(map[string]bool, len(fileData.Connections))
-	for i, c := range fileData.Connections {
+	return fileData.Connections, nil
+}
+
+// checkConnections judges the entries of file as the Edge loads them.
+func checkConnections(file string, all []connection) error {
+	if len(all) > skillConnMaxItems {
+		return fmt.Errorf("connections file %q: more than 100 entries", file)
+	}
+	seen := make(map[string]bool, len(all))
+	for i, c := range all {
 		field := ""
 		switch {
 		case !skillConnName.MatchString(c.Name) || seen[c.Name]:
@@ -194,11 +202,11 @@ func loadConnections(file string) ([]connection, error) {
 			field = "database"
 		}
 		if field != "" {
-			return nil, fmt.Errorf("connections file %q: entry %d has invalid %s", file, i+1, field)
+			return fmt.Errorf("connections file %q: entry %d has invalid %s", file, i+1, field)
 		}
 		seen[c.Name] = true
 	}
-	return fileData.Connections, nil
+	return nil
 }
 
 func validSkillFilePath(file string) bool {

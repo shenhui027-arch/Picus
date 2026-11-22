@@ -436,6 +436,8 @@
     "scripts": "含脚本",
     "connectionsUnreadable": "连接文件读不了",
     "noConnections": "未登记连接，按本机默认端口、不带口令连接",
+    "connectionsGuide": "组件要口令或不在默认端口时，到这台主机上登记连接并测通：",
+    "connectionsFix": "到这台主机执行 sudo picus-edge connections list 看原因，修好文件的属主（root）和权限（600），或者重新登记并测通：",
     "privileged": "等同 root",
     "noRuntime": "运行时未应答",
     "noSocket": "未找到套接字",

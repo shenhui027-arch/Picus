@@ -129,6 +129,10 @@ type Agent struct {
 	wins *windowTable
 	// factsPTY is refreshed and read by the facts send loop only.
 	factsPTY PTYInfo
+
+	// connectionsStamp is how the connections file looked at the last heartbeat; send loop only.
+	connectionsStamp   string
+	connectionsStamped bool
 	// maxInFlight caps the requests handled at once; default 8.
 	maxInFlight int
 
@@ -430,6 +434,33 @@ func withoutURL(err error) error {
 	return err
 }
 
+// skillConnectionsChanged reports whether the connections file looks different (it appeared, went
+// away, or its size, mode or modification time changed: connections add replaces it with a new file)
+// since the previous call; the first call only takes the stamp.
+func (a *Agent) skillConnectionsChanged() bool {
+	var stamp string
+	switch {
+	case !a.SkillTools.Enabled:
+		stamp = "disabled"
+	case a.SkillTools.ConnectionsFile == "":
+		stamp = "unconfigured"
+	default:
+		info, err := os.Stat(a.SkillTools.ConnectionsFile)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			stamp = "missing"
+		case err != nil:
+			stamp = "unreadable"
+		default:
+			stamp = fmt.Sprintf("%d:%d:%d", info.Size(), info.Mode(), info.ModTime().UnixNano())
+		}
+	}
+	changed := a.connectionsStamped && stamp != a.connectionsStamp
+	a.connectionsStamp = stamp
+	a.connectionsStamped = true
+	return changed
+}
+
 // sendLoop writes hello, facts and heartbeat, then reports on timers and capability changes.
 // It returns nil only when ctx ends.
 func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) error {
@@ -472,6 +503,7 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 	if err := t.write(ctx, edgeproto.TypeHello, "", hello); err != nil {
 		return ctxOr(ctx, err)
 	}
+	a.skillConnectionsChanged()
 	if err := sendFacts(); err != nil {
 		return ctxOr(ctx, err)
 	}
@@ -493,7 +525,9 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 			if err := sendHeartbeat(); err != nil {
 				return ctxOr(ctx, err)
 			}
-			continue
+			if !a.skillConnectionsChanged() {
+				continue
+			}
 		case <-fc.C:
 		case <-a.outcomes.factsChanged:
 		}

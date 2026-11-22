@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatAgo } from '../../lib/format';
+import { Info } from 'lucide-react';
 import { Badge, Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, toast, Tooltip } from '../../ui';
 import { useDevices, useRemoveDevice, type Device, type DeviceCapability } from './api';
+import { ConnectionsCommands } from './ConnectionsCommands';
 import { coveredCaps, skillToolsBlocked } from './grantCaps';
 import { RestartObservers } from '../restarts/Observers';
 import { ScopeBadges } from '../terminal/parts';
@@ -274,9 +276,16 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
       extra: skillTools.enabled && (
         <>
           {skillTools.scripts && <Badge tone="neutral">{t('scripts')}</Badge>}
-          {!skillTools.connections?.length && !skillTools.connections_error && <span className="text-xs text-muted">{t('noConnections')}</span>}
+          {!skillTools.connections?.length && !skillTools.connections_error && (
+            <Tooltip content={<ConnectionsCommands lead={t('connectionsGuide')} />}>
+              <span tabIndex={0} className="inline-flex items-center gap-1 rounded-sm text-xs text-muted outline-offset-2">
+                {t('noConnections')}
+                <Info size={13} aria-hidden className="text-dim" />
+              </span>
+            </Tooltip>
+          )}
           {skillTools.connections_error && (
-            <Tooltip content={skillTools.connections_error}>
+            <Tooltip content={<ConnectionsCommands lead={<>{skillTools.connections_error}<br />{t('connectionsFix')}</>} />}>
               <span tabIndex={0} className="rounded-sm outline-offset-2"><Badge tone="warn">{t('connectionsUnreadable')}</Badge></span>
             </Tooltip>
           )}

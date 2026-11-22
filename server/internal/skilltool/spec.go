@@ -74,6 +74,9 @@ const (
 	ComponentPostgres  = "postgres"
 )
 
+// Components are the components this build has a read-only policy and a kind of connection for.
+var Components = []string{ComponentKafka, ComponentZooKeeper, ComponentRedis, ComponentMySQL, ComponentPostgres}
+
 // Interpreters a script may ask for.
 var Interpreters = []string{"sh"}
 
@@ -221,18 +224,10 @@ func Check(m Manifest) []Problem {
 		if utf8.RuneCountInString(t.Description) > MaxDescription {
 			add(tool, "description", fmt.Sprintf("must be at most %d characters", MaxDescription))
 		}
-		switch t.Component {
-		case ComponentKafka, ComponentZooKeeper, ComponentRedis, ComponentMySQL, ComponentPostgres:
-		case "":
-			if t.Kind() != KindScript {
-				add(tool, "component", "unknown component")
-			}
-		default:
-			// A script may name any component: the owner's connections of that name are its to use,
-			// and no policy of this build has to know it.
-			if t.Kind() != KindScript || !componentPattern.MatchString(t.Component) {
-				add(tool, "component", "unknown component")
-			}
+		// Scripts may use their own component names or leave the component empty.
+		if !slices.Contains(Components, t.Component) &&
+			(t.Kind() != KindScript || t.Component != "" && !componentPattern.MatchString(t.Component)) {
+			add(tool, "component", "unknown component")
 		}
 		runtimes := make(map[string]bool)
 		for j, runtime := range t.Runtimes {

@@ -83,6 +83,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == edge.RestartHookCommand {
 		os.Exit(edge.RunRestartHook(os.Args[2:], os.Getenv, os.Stdout))
 	}
+	// Run by the owner, as root, to register and test the components' connections.
+	if len(os.Args) > 1 && os.Args[1] == edge.ConnectionsCommand {
+		os.Exit(edge.RunConnections(os.Args[2:], envOr("PICUS_EDGE_SKILL_CONNECTIONS", "/etc/picus-edge/connections.yaml"), os.Stdin, os.Stdout, os.Stderr))
+	}
 	os.Exit(run(os.Args[1:]))
 }
 
@@ -211,7 +215,7 @@ func run(args []string) int {
 		return 0
 	}
 	if cmd != "run" && cmd != "enroll" && cmd != edge.CheckActionsCommand {
-		fmt.Fprintf(os.Stderr, "未知命令：%s（可用：run、enroll、version、probe）\n", cmd)
+		fmt.Fprintf(os.Stderr, "未知命令：%s（可用：run、enroll、version、probe、connections）\n", cmd)
 		return exitUsage
 	}
 
