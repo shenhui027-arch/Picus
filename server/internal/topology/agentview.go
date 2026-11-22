@@ -329,6 +329,50 @@ func (e *NodeNotFoundError) Unwrap() error {
 	return &agent.UserError{Message: e.Error()}
 }
 
+// NodeCandidate is one of the nodes sharing an ambiguous name, with what tells them apart.
+type NodeCandidate struct {
+	ID       int64
+	Kind     string
+	Host     string   // the host it sits on, "" when unknown
+	Presence string   // presence state
+	Sources  []string // distinct, sorted
+}
+
+// AmbiguousNodeError reports that several topology nodes match the requested name.
+type AmbiguousNodeError struct {
+	Name       string          // as requested
+	Total      int             // how many matched
+	Candidates []NodeCandidate // at most agentMaxAmbiguous, sorted by kind, host, then id
+}
+
+func (e *AmbiguousNodeError) Error() string {
+	list := make([]string, 0, len(e.Candidates))
+	for _, candidate := range e.Candidates {
+		host := "主机未知"
+		if candidate.Host != "" {
+			host = "主机 " + candidate.Host
+		}
+		presence := candidate.Presence
+		if presence == "" {
+			presence = presenceUnknown
+		}
+		sources := ""
+		if len(candidate.Sources) > 0 {
+			sources = "，来源 " + strings.Join(candidate.Sources, "+")
+		}
+		list = append(list, fmt.Sprintf("ID %d（%s，%s，%s%s）", candidate.ID, candidate.Kind, host, presence, sources))
+	}
+	summary := strings.Join(list, "、")
+	if e.Total > len(e.Candidates) {
+		summary += fmt.Sprintf("等，共 %d 个", e.Total)
+	}
+	return fmt.Sprintf("有 %d 个节点叫「%s」：%s；请改用 ID，或写成「名称@主机」重试", e.Total, e.Name, summary)
+}
+
+func (e *AmbiguousNodeError) Unwrap() error {
+	return &agent.UserError{Message: e.Error()}
+}
+
 // agentGraph checks the role and finds the requested node. Impact walks show containers as nodes.
 func (m *Module) agentGraph(ctx context.Context, user auth.User, node string, showContainers bool) (*graph, []*reason, int64, error) {
 	if !user.Can("viewer") {
@@ -342,32 +386,105 @@ func (m *Module) agentGraph(ctx context.Context, user auth.User, node string, sh
 	if node == "" {
 		return g, warnings, 0, nil
 	}
+	id, err := g.resolveNode(node)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	return g, warnings, id, nil
+}
+
+// resolveNode finds the node a query names: a node id, an exact name (case-insensitive), or, for a
+// name no node has, "name@host" picking the node of that name on that host.
+func (g *graph) resolveNode(node string) (int64, error) {
 	// An id wins over a name; a node may well be named "443", so a number that is no id falls through.
 	if n, err := strconv.ParseInt(node, 10, 64); err == nil {
 		if id := g.visible(n); g.nodes[id] != nil {
-			return g, warnings, id, nil
+			return id, nil
 		}
 	}
 	var found []*gnode
 	for _, id := range g.order {
-		if strings.EqualFold(g.nodes[id].row.Name, node) {
-			found = append(found, g.nodes[id])
+		n := g.nodes[id]
+		if strings.EqualFold(n.row.Name, node) {
+			found = append(found, n)
+		}
+	}
+	if i := strings.LastIndexByte(node, '@'); len(found) == 0 && i > 0 && i < len(node)-1 {
+		name, host := strings.TrimSpace(node[:i]), strings.TrimSpace(node[i+1:])
+		for _, id := range g.order {
+			n := g.nodes[id]
+			if !strings.EqualFold(n.row.Name, name) {
+				continue
+			}
+			if h := g.hostOf(id); h != nil && strings.EqualFold(h.row.Name, host) {
+				found = append(found, n)
+			}
 		}
 	}
 	switch len(found) {
 	case 0:
-		return nil, nil, 0, &NodeNotFoundError{Name: node}
+		return 0, &NodeNotFoundError{Name: node}
 	case 1:
-		return g, warnings, found[0].row.ID, nil
+		return found[0].row.ID, nil
+	default:
+		return 0, g.ambiguous(node, found)
 	}
-	sort.SliceStable(found, func(i, j int) bool { return found[i].kind() < found[j].kind() })
-	var list []string
-	for i, n := range found {
-		if i == agentMaxAmbiguous {
-			list = append(list, "…")
-			break
+}
+
+func (g *graph) ambiguous(name string, found []*gnode) error {
+	candidates := make([]NodeCandidate, 0, len(found))
+	for _, n := range found {
+		sources := slices.Clone(n.sources)
+		slices.Sort(sources)
+		candidate := NodeCandidate{
+			ID: n.row.ID, Kind: n.kind(), Presence: n.presence.State, Sources: slices.Compact(sources),
 		}
-		list = append(list, fmt.Sprintf("%s（ID %d）", n.kind(), n.row.ID))
+		if host := g.hostOf(n.row.ID); host != nil {
+			candidate.Host = host.row.Name
+		}
+		candidates = append(candidates, candidate)
 	}
-	return nil, nil, 0, &agent.UserError{Message: fmt.Sprintf("有 %d 个节点叫「%s」：%s；请改用 ID 重试", len(found), node, strings.Join(list, "、"))}
+	sort.Slice(candidates, func(i, j int) bool {
+		a, b := candidates[i], candidates[j]
+		if a.Kind != b.Kind {
+			return a.Kind < b.Kind
+		}
+		if a.Host != b.Host {
+			return a.Host < b.Host
+		}
+		return a.ID < b.ID
+	})
+	return &AmbiguousNodeError{
+		Name: name, Total: len(found), Candidates: candidates[:min(len(candidates), agentMaxAmbiguous)],
+	}
+}
+
+// hostOf is the host a node sits on: the first host up its owner chain (passing through folded
+// containers and interfaces via g.folded), else the only host it runs_on. nil when neither says.
+func (g *graph) hostOf(id int64) *gnode {
+	for owner, hops := g.nodes[id].row.OwnerID, 0; owner != 0 && owner != id && hops < 8; hops++ {
+		if n := g.nodes[owner]; n != nil {
+			if n.kind() == string(discover.KindHost) {
+				return n
+			}
+			owner = n.row.OwnerID
+		} else {
+			owner = g.folded[owner]
+		}
+	}
+	var host *gnode
+	for _, e := range g.adj[id] {
+		if e.From != id || e.Relation != relationRunsOn {
+			continue
+		}
+		n := g.nodes[e.To]
+		if n == nil || n.kind() != string(discover.KindHost) {
+			continue
+		}
+		if host != nil && host != n {
+			return nil
+		}
+		host = n
+	}
+	return host
 }

@@ -79,8 +79,9 @@ func TestAgentView(t *testing.T) {
 	// Errors the model reads: a shared name lists the candidates, an unknown one says so, and a
 	// caller below viewer is refused.
 	var userErr *agent.UserError
+	var ambiguous *AmbiguousNodeError
 	_, err := e.mod.Impact(ctx, viewer, "dup")
-	if !errors.As(err, &userErr) || !strings.Contains(userErr.Message, "ID") || strings.Count(userErr.Message, "service（ID") != 2 {
+	if !errors.As(err, &userErr) || !errors.As(err, &ambiguous) || len(ambiguous.Candidates) != 2 {
 		t.Fatalf("ambiguous: %v", err)
 	}
 	if _, err := e.mod.Query(ctx, viewer, agent.TopologyQuery{Node: "nope", Direction: "both", Hops: 1}); !errors.As(err, &userErr) {

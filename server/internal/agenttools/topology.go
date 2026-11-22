@@ -17,7 +17,7 @@ const topologySchema = `{
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "node": {"type": "string", "description": "起点的名称或 ID；只查概览时可省略。"},
+    "node": {"type": "string", "description": "起点的名称或 ID；同名时可写成「名称@主机」；只查概览时可省略。"},
     "direction": {"type": "string", "enum": ["downstream", "upstream", "both"], "default": "both", "description": "下游是起点依赖的节点，上游是依赖起点、可能受它影响的节点。"},
     "relations": {"type": "array", "items": {"type": "string", "enum": ["calls", "depends_on", "talks_to", "runs_on", "belongs_to", "connects", "monitors"]}, "description": "只沿指定关系遍历；默认包含监控关系以外的连线。"},
     "kinds": {"type": "array", "items": {"type": "string", "enum": ["application", "service", "process", "workload", "middleware", "external", "cluster", "host", "container", "network_device", "interface"]}, "description": "只列出指定类型的节点和起点，遍历仍可经过其他类型。"},
