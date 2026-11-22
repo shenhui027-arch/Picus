@@ -61,7 +61,7 @@
       flavor: "mariadb"
       sql: {"statement":"SELECT r.trx_id AS waiting_trx_id, r.trx_mysql_thread_id AS waiting_pid, b.trx_id AS blocking_trx_id, b.trx_mysql_thread_id AS blocking_pid, timestampdiff(SECOND, r.trx_wait_started, now()) AS wait_seconds FROM information_schema.innodb_lock_waits w JOIN information_schema.innodb_trx r ON r.trx_id = w.requesting_trx_id JOIN information_schema.innodb_trx b ON b.trx_id = w.blocking_trx_id ORDER BY wait_seconds DESC LIMIT {{limit}}","format":"batch"}
     # MySQL 8.0.1 起用 Performance Schema data_locks 与 data_lock_waits 代替旧表。
-    - versions: ">=8.0.1"
+    - versions: ">=8.0.1 <10"
       sql: {"statement":"SELECT r.trx_id AS waiting_trx_id, r.trx_mysql_thread_id AS waiting_pid, b.trx_id AS blocking_trx_id, b.trx_mysql_thread_id AS blocking_pid, l.object_schema, l.object_name, timestampdiff(SECOND, r.trx_wait_started, now()) AS wait_seconds FROM performance_schema.data_lock_waits w LEFT JOIN performance_schema.data_locks l ON l.engine = w.engine AND l.engine_lock_id = w.requesting_engine_lock_id JOIN information_schema.innodb_trx r ON r.trx_id = w.requesting_engine_transaction_id JOIN information_schema.innodb_trx b ON b.trx_id = w.blocking_engine_transaction_id ORDER BY wait_seconds DESC LIMIT {{limit}}","format":"batch"}
     # MariaDB 和 MySQL 5.7 的 InnoDB 锁等待表。
     - versions: ">=5.7 <8.0"
@@ -83,7 +83,7 @@
       flavor: "mariadb"
       sql: {"statement":"SELECT variable_name, variable_value FROM information_schema.global_status WHERE variable_name IN ('Threads_running', 'Threads_connected', 'Max_used_connections', 'Connection_errors_max_connections', 'Slow_queries', 'Aborted_connects', 'Innodb_row_lock_current_waits', 'Uptime') ORDER BY variable_name","format":"batch"}
     # MySQL 5.7/8.x Performance Schema 的全局状态表。
-    - versions: ">=5.7 <9"
+    - versions: ">=5.7 <10"
       sql: {"statement":"SELECT variable_name, variable_value FROM performance_schema.global_status WHERE variable_name IN ('Threads_running', 'Threads_connected', 'Max_used_connections', 'Connection_errors_max_connections', 'Slow_queries', 'Aborted_connects', 'Innodb_row_lock_current_waits', 'Uptime') ORDER BY variable_name","format":"batch"}
 
 - id: mysql.buffer_pool
@@ -102,7 +102,7 @@
       flavor: "mariadb"
       sql: {"statement":"SELECT variable_name, variable_value FROM information_schema.global_status WHERE variable_name IN ('Innodb_buffer_pool_read_requests', 'Innodb_buffer_pool_reads', 'Innodb_buffer_pool_wait_free', 'Innodb_buffer_pool_pages_dirty', 'Innodb_data_pending_fsyncs') ORDER BY variable_name","format":"batch"}
     # MySQL 5.7/8.x Performance Schema 的全局状态表。
-    - versions: ">=5.7 <9"
+    - versions: ">=5.7 <10"
       sql: {"statement":"SELECT variable_name, variable_value FROM performance_schema.global_status WHERE variable_name IN ('Innodb_buffer_pool_read_requests', 'Innodb_buffer_pool_reads', 'Innodb_buffer_pool_wait_free', 'Innodb_buffer_pool_pages_dirty', 'Innodb_data_pending_fsyncs') ORDER BY variable_name","format":"batch"}
 
 - id: mysql.settings
@@ -121,7 +121,7 @@
       flavor: "mariadb"
       sql: {"statement":"SELECT variable_name, variable_value FROM information_schema.global_variables WHERE variable_name IN ('max_connections', 'innodb_buffer_pool_size', 'slow_query_log', 'long_query_time', 'log_error', 'datadir') ORDER BY variable_name","format":"batch"}
     # MySQL 5.7/8.x Performance Schema 的全局变量表。
-    - versions: ">=5.7 <9"
+    - versions: ">=5.7 <10"
       sql: {"statement":"SELECT variable_name, variable_value FROM performance_schema.global_variables WHERE variable_name IN ('max_connections', 'innodb_buffer_pool_size', 'slow_query_log', 'long_query_time', 'log_error', 'datadir') ORDER BY variable_name","format":"batch"}
 
 - id: mysql.deadlocks
@@ -168,7 +168,7 @@
   params: []
   variants:
     # MySQL 8.0 用 INNODB_TABLESPACES 取代表空间旧视图。
-    - versions: ">=8.0 <9"
+    - versions: ">=8.0 <10"
       sql: {"statement":"SELECT count(*) AS tablespace_count, coalesce(sum(file_size), 0) AS file_bytes, coalesce(sum(allocated_size), 0) AS allocated_bytes FROM information_schema.innodb_tablespaces LIMIT 1","format":"batch"}
     # MySQL 5.7 的 INNODB_SYS_TABLESPACES 提供文件与已分配字节。
     - versions: ">=5.7 <8.0"
