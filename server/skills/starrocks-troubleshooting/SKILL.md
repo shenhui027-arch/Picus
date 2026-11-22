@@ -35,6 +35,15 @@ StarRocks 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证
    - 按 `path` 查 `starrocks_be_disks_avail_capacity`、`starrocks_be_disks_total_capacity`、`starrocks_be_disks_state`；同一实例、同一路径计算剩余比例 `starrocks_be_disks_avail_capacity / (starrocks_be_disks_total_capacity > 0)`。
    - 查 `starrocks_be_process_mem_bytes`，对照发现结果里进程口径的内存上限或已记录的上限，上限缺失则人工核实。主机资源口径用 `get_metric_capabilities(device="<设备 ID>")` 确认可用性。容器或 Pod 参照「容器资源与 OOM」用已有日志和终止记录核对限制与退出原因，原生 BE 进程内存与容器内存分别报告。
 
+## 自带工具
+指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的工具，`host` 填登记了 StarRocks 连接的主机（通常是一台 FE 所在的主机；一台主机上登记了多个 StarRocks 连接时用 `connection` 指定）。这几个工具不要给 `container`：
+- 要知道每个 BE 此刻是否存活、最近心跳、磁盘用量、tablet 数和报错信息：用 `backends`；存算分离集群的 CN 用 `compute_nodes`。
+- 要知道 FE 的角色（谁是 Leader）、是否存活、能否加入选举：用 `frontends`。
+- 怀疑副本缺失或不健康，要知道各库不健康、修复中的 tablet 数：用 `tablet_health`。
+- 查询失败或变慢，要知道此刻 FE 上在跑哪些查询、跑了多久：用 `processlist`。
+
+工具返回「不适用」「主机未授权」「主机上没有登记 starrocks 连接」或「不支持」时，在报告里写明这一项需人工确认，不要重试。工具只读；查询文本里可能带业务数据，报告里只引用定位问题需要的部分。
+
 ## 判断依据
 - 单台 Follower 失联、主身份稳定且投票节点仍过半时，记录失联节点；主身份转到另一台且选举日志吻合时，记录主节点切换。投票节点失去多数需有成员和不可达证据，或选举日志明确报多数不足。缺这些证据就写选举状态待确认。
 - BE 抓取失败与 FE 的存活数下降、同一 BE 心跳失败对齐时，记为 BE 下线。用退出原因与同期日志区分 OOM、人工停止和崩溃。只有 `up=0` 时只确认抓取失败。

@@ -70,7 +70,7 @@ func TestConnectionsAddFailureChangesNothing(t *testing.T) {
 	}
 }
 
-// What each client is told about TLS, from a connection's tls and ca_file.
+// TLS settings supplied to scripts and rejected combinations at registration.
 func TestConnectTLS(t *testing.T) {
 	rootOnly(t)
 	dir := trustedDir(t)
@@ -81,7 +81,8 @@ func TestConnectTLS(t *testing.T) {
 	state := t.TempDir()
 	defaults := func(c connection) string {
 		t.Helper()
-		_, _, cleanup, err := connect(&c, "mysql", "mysql", "127.0.0.1:3306", state)
+		c.Scripts = true
+		_, cleanup, err := connect(&c, "mysql", "127.0.0.1:3306", state)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -102,23 +103,8 @@ func TestConnectTLS(t *testing.T) {
 		t.Errorf("MySQL with a CA:\n%s", got)
 	}
 
-	args, _, cleanup, err := connect(&connection{Name: "cache", TLS: "skip-verify"}, "redis", "redis-cli", "127.0.0.1:6379", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cleanup()
-	if !slices.Contains(args, "--tls") || !slices.Contains(args, "--insecure") {
-		t.Errorf("redis skip-verify: %v", args)
-	}
-	args, _, cleanup, err = connect(&connection{Name: "cache"}, "redis", "redis-cli", "127.0.0.1:6379", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cleanup()
-	if slices.Contains(args, "--tls") {
-		t.Errorf("redis by default: %v", args)
-	}
-	_, env, cleanup, err := connect(&connection{Name: "pg", CAFile: ca}, "postgres", "psql", "127.0.0.1:5432", state)
+	conn := connection{Name: "pg", CAFile: ca, Scripts: true}
+	env, cleanup, err := connect(&conn, "postgres", "127.0.0.1:5432", state)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +115,7 @@ func TestConnectTLS(t *testing.T) {
 
 	file := filepath.Join(dir, "connections.yaml")
 	for _, args := range [][]string{
-		{"add", "k", "--component", "kafka", "--address", "127.0.0.1:9092", "--tls", "verify"},
+		{"add", "zk", "--component", "zookeeper", "--address", "127.0.0.1:2181", "--tls", "verify"},
 		{"add", "db", "--component", "mysql", "--address", "127.0.0.1:3306", "--tls", "skip-verify", "--ca-file", ca},
 		{"add", "db", "--component", "mysql", "--address", "127.0.0.1:3306", "--tls", "maybe"},
 	} {
@@ -140,7 +126,7 @@ func TestConnectTLS(t *testing.T) {
 }
 
 // Against MySQL with its own self-signed certificate: the default check fails and says what to do;
-// the CA file passes (PICUS_TEST_MYSQL_TLS_CA, for a client that checks the chain only) and so does
+// the CA file passes (PICUS_TEST_MYSQL_TLS_CA) and so does
 // skip-verify. PICUS_TEST_MYSQL_TLS_ADDR, _USER and _PASSWORD name the server.
 func TestConnectionsTLSAgainstMySQL(t *testing.T) {
 	rootOnly(t)

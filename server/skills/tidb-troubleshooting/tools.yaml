@@ -1,0 +1,144 @@
+version: 1
+tools:
+  - name: cluster_info
+    title: 集群实例
+    title.zh-TW: 叢集執行個體
+    title.en: Cluster instances
+    description: >-
+      返回各组件实例、版本和启动时间。排查实例缺失、版本不一致或近期重启时用。
+    component: tidb
+    timeout_seconds: 15
+    command:
+      programs: [mysql, mariadb]
+      args: ["--table", "-e", "SELECT type, instance, status_address, version, start_time, uptime FROM information_schema.cluster_info ORDER BY type, instance"]
+
+  - name: store_status
+    title: 存储节点
+    title.zh-TW: 儲存節點
+    title.en: Store status
+    description: >-
+      返回 TiKV 节点状态、容量、Leader、Region 数和心跳。排查节点离线、磁盘压力或调度不均时用。
+    component: tidb
+    timeout_seconds: 15
+    command:
+      programs: [mysql, mariadb]
+      args: ["--table", "-e", "SELECT store_id, address, store_state_name, capacity, available, leader_count, region_count, last_heartbeat_ts FROM information_schema.tikv_store_status ORDER BY store_id"]
+
+  - name: processlist
+    title: 集群会话
+    title.zh-TW: 叢集工作階段
+    title.en: Cluster process list
+    description: >-
+      列出运行时间最长的非休眠会话、实例、状态和语句摘要。排查查询积压时用。
+    component: tidb
+    timeout_seconds: 15
+    params:
+      - name: limit
+        type: int
+        min: 1
+        max: 100
+        default: "30"
+        description: 最多返回多少行
+    command:
+      programs: [mysql, mariadb]
+      args: ["--table", "-e", "SELECT instance, id, user, host, db, command, time, state, left(info, 200) AS info FROM information_schema.cluster_processlist WHERE command <> 'Sleep' ORDER BY time DESC LIMIT {{limit}}"]
+
+  - name: lock_waits
+    title: 锁等待
+    title.zh-TW: 鎖等待
+    title.en: Lock waits
+    description: >-
+      返回等待与持有锁的事务及 SQL 摘要。排查事务阻塞时用。
+    component: tidb
+    timeout_seconds: 15
+    params:
+      - name: limit
+        type: int
+        min: 1
+        max: 100
+        default: "30"
+        description: 最多返回多少行
+    command:
+      programs: [mysql, mariadb]
+      args: ["--table", "-e", "SELECT trx_id, current_holding_trx_id, sql_digest_text FROM information_schema.data_lock_waits LIMIT {{limit}}"]
+
+  - name: ddl_jobs
+    title: DDL 作业
+    title.zh-TW: DDL 作業
+    title.en: DDL jobs
+    description: >-
+      返回最近的 DDL 作业、目标表、阶段和时间。排查变更积压或执行失败时用。
+    component: tidb
+    timeout_seconds: 15
+    params:
+      - name: limit
+        type: int
+        min: 1
+        max: 100
+        default: "30"
+        description: 最多返回多少行
+    command:
+      programs: [mysql, mariadb]
+      args: ["--table", "-e", "SELECT job_id, db_name, table_name, job_type, schema_state, state, start_time, end_time FROM information_schema.ddl_jobs ORDER BY job_id DESC LIMIT {{limit}}"]
+
+  - name: pd_stores
+    title: PD 存储节点
+    title.zh-TW: PD 儲存節點
+    title.en: PD stores
+    description: >-
+      返回 PD 记录的存储节点及状态。核对 TiKV 登记和调度状态时用。
+    component: tidb-pd
+    timeout_seconds: 15
+    builtin: {name: http.get, args: {path: "/pd/api/v1/stores"}}
+
+  - name: pd_members
+    title: PD 成员
+    title.zh-TW: PD 成員
+    title.en: PD members
+    description: >-
+      返回 PD 成员和 Leader。排查控制面成员变化或选主时用。
+    component: tidb-pd
+    timeout_seconds: 15
+    builtin: {name: http.get, args: {path: "/pd/api/v1/members"}}
+
+  - name: pd_health
+    title: PD 健康
+    title.zh-TW: PD 健康
+    title.en: PD health
+    description: >-
+      返回各 PD 成员的健康状态。排查 PD 不可达时用。
+    component: tidb-pd
+    timeout_seconds: 15
+    builtin: {name: http.get, args: {path: "/pd/api/v1/health"}}
+
+  - name: pd_hotspot
+    title: 热点 Region
+    title.zh-TW: 熱點 Region
+    title.en: Hot regions
+    description: >-
+      返回 PD 识别的读或写热点 Region。排查流量集中或节点倾斜时用。
+    component: tidb-pd
+    timeout_seconds: 15
+    params:
+      - name: kind
+        type: enum
+        required: true
+        values: [read, write]
+        description: 热点类型
+    builtin: {name: http.get, args: {path: "/pd/api/v1/hotspot/regions/{{kind}}"}}
+
+  - name: pd_region_check
+    title: Region 状态检查
+    title.zh-TW: Region 狀態檢查
+    title.en: Region checks
+    description: >-
+      返回命中所选异常状态的 Region。排查副本异常、空 Region 或大小异常时用。
+    component: tidb-pd
+    timeout_seconds: 15
+    params:
+      - name: state
+        type: enum
+        required: true
+        values: [miss-peer, extra-peer, down-peer, pending-peer, offline-peer, empty-region, learner-peer, oversized-region, undersized-region]
+        description: Region 检查状态
+    builtin: {name: http.get, args: {path: "/pd/api/v1/regions/check/{{state}}"}}

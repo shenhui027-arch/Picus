@@ -68,11 +68,17 @@ step web/build bash -c 'cd web && pnpm build'
 # module compiled into the two binaries needs a license file that names none of the copyleft or
 # source-available licenses, and every package in the console must be under an allowed one.
 check_licenses() {
+  # Nested modules without a license file of their own, each checked by hand against the license at
+  # their repository's root: franz-go's kmsg and kadm are under its BSD-3-Clause LICENSE.
   go_in_docker 'go list -deps -f "{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}" ./cmd/picus ./cmd/picus-edge | sort -u | {
     bad=0
     while read -r mod dir; do
       files=$(find "$dir" -maxdepth 1 -type f \( -iname "licen[cs]e*" -o -iname "copying*" \))
-      if [ -z "$files" ]; then echo "$mod: no license file"; bad=1
+      if [ -z "$files" ]; then
+        case "$mod" in
+          github.com/twmb/franz-go/pkg/kmsg|github.com/twmb/franz-go/pkg/kadm) continue ;;
+        esac
+        echo "$mod: no license file"; bad=1
       elif grep -qiE "Mozilla|GNU|Affero|Eclipse|Server Side|Business Source" $files; then echo "$mod: license not allowed"; bad=1; fi
     done
     exit $bad

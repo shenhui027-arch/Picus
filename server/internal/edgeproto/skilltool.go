@@ -4,8 +4,8 @@ import "picus/internal/skilltool"
 
 // A skill's read-only tool rides on request / response: the server sends the declaration and the
 // arguments the model gave, never a command line. The Edge checks both against its own copy of
-// package skilltool, builds the arguments itself and runs them without a shell, as an
-// unprivileged process, within the tool's timeout and output cap.
+// package skilltool and renders the arguments itself. Native clients, container commands and
+// isolated host scripts all run within the tool's timeout and output cap.
 //
 //	skilltool.run   SkillToolRunParams -> SkillToolResult
 //
@@ -21,7 +21,7 @@ import "picus/internal/skilltool"
 //	permission_denied   connections_unreadable: <why>, cannot_switch_user
 //
 // and without a code: invalid_request, hash_mismatch, invalid_args:<param>, not_readonly,
-// unknown_connection, ambiguous_connection, busy.
+// unknown_connection, ambiguous_connection, connection_required, busy.
 const MethodSkillToolRun = "skilltool.run"
 
 // Limits of one run, whatever the declaration says.
@@ -55,7 +55,7 @@ type SkillToolResult struct {
 	Truncated  bool   `json:"truncated"` // Output was cut at the cap
 	TimedOut   bool   `json:"timed_out"` // the run hit the tool's timeout
 	DurationMS int64  `json:"duration_ms"`
-	Program    string `json:"program,omitempty"`    // the program that ran (a file name), "" for a builtin
+	Program    string `json:"program,omitempty"`    // command or interpreter name, with " (native)" for native commands, empty for builtins
 	Connection string `json:"connection,omitempty"` // the connection used, "" for none
 	Address    string `json:"address,omitempty"`    // the address supplied to the tool, "" for container defaults
 }

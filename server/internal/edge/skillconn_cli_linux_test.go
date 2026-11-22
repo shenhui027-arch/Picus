@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 
+	"picus/internal/skillclient"
 	"picus/internal/skilltool"
 )
 
@@ -185,7 +186,7 @@ func TestConnectionsCommandNeedsRoot(t *testing.T) {
 
 // test runs the same read-only call a skill tool would against a real server: it passes with the
 // right password and fails, saying why, with a wrong one. PICUS_TEST_REDIS_ADDR and
-// PICUS_TEST_REDIS_PASSWORD name the server (with redis-cli installed); without them it skips.
+// PICUS_TEST_REDIS_PASSWORD name the server; without them it skips.
 func TestConnectionsTestAgainstRedis(t *testing.T) {
 	rootOnly(t)
 	address, password := os.Getenv("PICUS_TEST_REDIS_ADDR"), os.Getenv("PICUS_TEST_REDIS_PASSWORD")
@@ -195,8 +196,7 @@ func TestConnectionsTestAgainstRedis(t *testing.T) {
 	testAgainst(t, "cache", "redis", address, "", password, "PONG")
 }
 
-// The same for MySQL: PICUS_TEST_MYSQL_ADDR, PICUS_TEST_MYSQL_USER and PICUS_TEST_MYSQL_PASSWORD,
-// with a mysql or mariadb client installed.
+// The same for MySQL: PICUS_TEST_MYSQL_ADDR, PICUS_TEST_MYSQL_USER and PICUS_TEST_MYSQL_PASSWORD.
 func TestConnectionsTestAgainstMySQL(t *testing.T) {
 	rootOnly(t)
 	address, user, password := os.Getenv("PICUS_TEST_MYSQL_ADDR"), os.Getenv("PICUS_TEST_MYSQL_USER"), os.Getenv("PICUS_TEST_MYSQL_PASSWORD")
@@ -212,6 +212,9 @@ func testAgainst(t *testing.T, name, component, address, user, password, pass st
 	add := []string{"add", name, "--component", component, "--address", address, "--password-stdin"}
 	if user != "" {
 		add = append(add, "--user", user)
+	}
+	if component == "mysql" {
+		add = append(add, "--tls", "disable")
 	}
 	var printed strings.Builder
 	if code, out, errOut := connections(t, file, password+"\n", add...); code != 0 {
@@ -261,19 +264,12 @@ func TestConnectionsChangeSeenAtHeartbeat(t *testing.T) {
 	}
 }
 
-// Every component's probe passes the checks a skill tool from the platform has to pass.
-func TestConnectionProbesAreReadOnlyTools(t *testing.T) {
+// Every component has a native driver for its protocol.
+func TestConnectionProbesHaveNativeDrivers(t *testing.T) {
 	for _, component := range skilltool.Components {
-		probe, ok := connectionProbes[component]
-		if !ok {
-			t.Errorf("%s has no probe", component)
-			continue
-		}
-		if problems := skilltool.Check(skilltool.Manifest{Version: skilltool.Version, Tools: []skilltool.Tool{probe.tool}}); len(problems) != 0 {
-			t.Errorf("%s: %v", component, problems)
-		}
-		if v := skilltool.CheckReadOnly(probe.tool); v != nil {
-			t.Errorf("%s: %v", component, v)
+		driver, info, ok := skillclient.DriverFor(component)
+		if !ok || driver.Protocol() != info.Protocol {
+			t.Errorf("%s has no native probe", component)
 		}
 	}
 }

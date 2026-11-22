@@ -181,8 +181,8 @@ func TestShippedSkillsFollowTheRules(t *testing.T) {
 		}
 	}
 	// The tools shipped with the product: every one passes the read-only policy (an error above otherwise).
-	if tools != 15 {
-		t.Errorf("%d built-in skill tools, want 15", tools)
+	if tools != 34 {
+		t.Errorf("%d built-in skill tools, want 34", tools)
 	}
 	if count < 8 {
 		t.Fatalf("%d built-in skills, want at least 8", count)

@@ -107,7 +107,6 @@ func (a *Agent) capabilities(info ContainerInfo, scopes ...*edgeproto.SkillToolS
 	}
 	tools := capability(edgeproto.CapSkillTool, skillScope.Enabled)
 	scripts := capability(edgeproto.CapSkillScripts, skillScope.Enabled && skillScope.Scripts)
-	canIsolateTools := tools.Granted && skillCanIsolateTool()
 	for _, c := range []*edgeproto.Capability{&tools, &scripts} {
 		if !c.Granted {
 			continue
@@ -115,7 +114,7 @@ func (a *Agent) capabilities(info ContainerInfo, scopes ...*edgeproto.SkillToolS
 		switch {
 		case runtime.GOOS != "linux":
 			c.State, c.Reason, c.Detail = edgeproto.StateUnavailable, edgeproto.ReasonNotApplicable, "unsupported_platform"
-		case !canIsolateTools:
+		case c == &scripts && !skillCanIsolateTool():
 			c.State, c.Reason, c.Detail = edgeproto.StateUnavailable, edgeproto.ReasonPermissionDenied, "Edge 缺少 CAP_SETUID、CAP_SETGID、CAP_KILL，不能以独立用户执行技能工具"
 		}
 	}

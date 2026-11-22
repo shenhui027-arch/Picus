@@ -246,10 +246,11 @@ func RenderBuiltin(template map[string]string, values map[string]string, address
 	for key, element := range template {
 		name, whole := wholePlaceholder(element)
 		if !whole {
-			if strings.Contains(element, "{{"+AddressPlaceholder+"}}") {
-				return nil, errors.New("address must occupy a whole argument")
+			result, err := Render([]string{element}, values, address)
+			if err != nil {
+				return nil, err
 			}
-			args[key] = element
+			args[key] = result[0]
 			continue
 		}
 		value, present, err := renderWhole(name, values, address)

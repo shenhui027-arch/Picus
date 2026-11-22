@@ -2,23 +2,21 @@ package edge
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"golang.org/x/term"
 	"gopkg.in/yaml.v3"
 
-	"picus/internal/edgeproto"
+	"picus/internal/skillclient"
 	"picus/internal/skilltool"
 )
 
@@ -36,8 +34,9 @@ func RunConnections(args []string, file string, stdin *os.File, stdout, stderr i
   picus-edge connections list
   picus-edge connections remove <名字>
 组件：%s；技能自带的脚本工具用的组件名也可以登记。
+客户端配置：Kafka 用 client.properties，MySQL 协议组件用 defaults 文件。
 口令不能写在命令行上：用 --password-stdin 从标准输入读，用 --password-file 指向已有的口令文件，或者两样都不给，在终端上输入（不回显）。
-TLS：MySQL 默认校验服务端证书；自签证书用 --ca-file 指定 CA，确认网络可信时可用 --tls skip-verify。Redis、PostgreSQL 默认按客户端自己的规则，要校验时加 --tls verify。
+TLS：MySQL 默认校验服务端证书；自签证书用 --ca-file 指定 CA，确认网络可信时可用 --tls skip-verify。Redis、Kafka、TiDB、StarRocks、Doris、tidb-pd 默认不用 TLS。PostgreSQL 默认 prefer，先试 TLS，失败时回退明文。
 连接文件：%s。Edge 每次执行技能工具都重新读取，不用重启。
 `, strings.Join(skilltool.Components, "、"), file)
 	if len(args) == 0 || slices.Contains([]string{"-h", "--help", "help"}, args[0]) {
@@ -133,6 +132,7 @@ func connectionsAdd(args []string, file string, stdin *os.File, stdout, stderr i
 			caFileSet = true
 		}
 	})
+	info, registered := skilltool.LookupComponent(conn.Component)
 	var invalid string
 	switch {
 	case !skillConnComponent.MatchString(conn.Component):
@@ -145,23 +145,23 @@ func connectionsAdd(args []string, file string, stdin *os.File, stdout, stderr i
 		invalid = "--database 只能用字母、数字和 _，最长 64 个字符。"
 	case passwordStdinSet && passwordFileSet:
 		invalid = "--password-stdin 和 --password-file 只能用一个。"
-	case clientConfigSet && conn.Component == skilltool.ComponentPostgres:
-		invalid = "--component postgres 不能用 --client-config。请用 --password-stdin 或 --password-file。"
+	case clientConfigSet && registered && info.ClientConfig == "":
+		invalid = conn.Component + " 不支持 --client-config。需要口令时用 --password-stdin 或 --password-file。"
 	case tlsSet && conn.TLS != skillTLSVerify && conn.TLS != skillTLSSkipVerify && conn.TLS != skillTLSDisable:
 		invalid = "--tls 只能是 verify、skip-verify 或 disable。"
-	case (tlsSet || caFileSet) && !slices.Contains(skillTLSComponents, conn.Component):
-		invalid = conn.Component + " 不支持 --tls 和 --ca-file：Kafka 的 TLS 写在 --client-config 指向的 client.properties 里，ZooKeeper 的四字命令不走 TLS。"
+	case (tlsSet || caFileSet) && !info.TLS:
+		invalid = conn.Component + " 不支持 --tls 和 --ca-file。"
 	case caFileSet && (conn.TLS == skillTLSSkipVerify || conn.TLS == skillTLSDisable):
 		invalid = "--ca-file 用来校验证书，不能和 --tls skip-verify 或 disable 一起用。"
-	case clientConfigSet && conn.Component == skilltool.ComponentMySQL && (tlsSet || caFileSet):
-		invalid = "用 --client-config 时，TLS 在那份 defaults 文件里设置。"
+	case clientConfigSet && info.ClientConfig != "" && (tlsSet || caFileSet):
+		invalid = "用 --client-config 时，请在客户端配置文件中设置 TLS。"
 	}
 	if invalid != "" {
 		fmt.Fprintln(stderr, invalid)
 		return 2
 	}
 
-	if !slices.Contains(skilltool.Components, conn.Component) {
+	if !registered {
 		fmt.Fprintf(stderr, "组件 %s 不是内置组件（%s）：只有技能自带的脚本工具会用到这条连接，connections test 不测它。\n",
 			conn.Component, strings.Join(skilltool.Components, "、"))
 	}
@@ -420,31 +420,20 @@ func connectionsTest(args []string, file string, stdout, stderr io.Writer) int {
 		all = all[index : index+1]
 	}
 	if len(all) == 0 {
-		fmt.Fprintln(stdout, "还没有登记连接。没登记的组件，技能工具按本机默认端口、不带口令连接。")
+		fmt.Fprintln(stdout, "还没有登记连接。有本机默认端口的组件可以直接连接，其他组件需要先登记。")
 		return 0
 	}
 
-	stateDir, err := os.MkdirTemp("", "picus-edge-conntest-")
-	if err != nil {
-		fmt.Fprintf(stderr, "建不了连通测试的临时目录：%v\n", err)
-		return 1
-	}
-	defer os.RemoveAll(stateDir)
-	r := &skillToolRunner{
-		cfg:      SkillToolConfig{Enabled: true, ConnectionsFile: file},
-		stateDir: stateDir,
-		log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
-		slots:    make(chan struct{}, 1),
-	}
+	r := &skillToolRunner{}
 	ctx := context.Background()
 	table := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
 	var passed, failed, skipped int
 	for _, conn := range all {
 		status := "跳过"
 		detail := "没有内置的连通测试，只有技能自带的脚本工具会用这条连接"
-		if _, ok := connectionProbes[conn.Component]; !ok {
+		if driver, _, ok := skillclient.DriverFor(conn.Component); !ok {
 			skipped++
-		} else if ok, message := testConnection(ctx, r, conn); ok {
+		} else if ok, message := testConnection(ctx, r, driver, conn); ok {
 			status, detail = "通过", message
 			passed++
 		} else {
@@ -595,126 +584,46 @@ func commitSkillSecret(staged, file, name string) error {
 	return nil
 }
 
-// connectionProbe is the lightest read-only call of a component, run the way skill tools run.
-type connectionProbe struct {
-	tool  skilltool.Tool
-	want  *regexp.Regexp // matches the output of a working connection; a client may add warnings on other lines
-	label string
-}
-
-var connectionProbes = map[string]connectionProbe{
-	skilltool.ComponentRedis: {
-		tool: skilltool.Tool{
-			Name: "connection_test", Component: skilltool.ComponentRedis,
-			Description: "Connectivity test of a registered connection.", TimeoutSeconds: 10,
-			Command: &skilltool.Command{Programs: []string{"redis-cli"}, Args: []string{"PING"}},
-		},
-		want: regexp.MustCompile(`(?m)^PONG$`), label: "PING 返回 PONG",
-	},
-	skilltool.ComponentMySQL: {
-		tool: skilltool.Tool{
-			Name: "connection_test", Component: skilltool.ComponentMySQL,
-			Description: "Connectivity test of a registered connection.", TimeoutSeconds: 10,
-			Command: &skilltool.Command{Programs: []string{"mysql", "mariadb"}, Args: []string{"--batch", "--skip-column-names", "-e", "SELECT 1"}},
-		},
-		want: regexp.MustCompile(`(?m)^1$`), label: "SELECT 1 返回 1",
-	},
-	skilltool.ComponentPostgres: {
-		tool: skilltool.Tool{
-			Name: "connection_test", Component: skilltool.ComponentPostgres,
-			Description: "Connectivity test of a registered connection.", TimeoutSeconds: 10,
-			Command: &skilltool.Command{Programs: []string{"psql"}, Args: []string{"-A", "-t", "-c", "SELECT 1"}},
-		},
-		want: regexp.MustCompile(`(?m)^1$`), label: "SELECT 1 返回 1",
-	},
-	skilltool.ComponentKafka: {
-		tool: skilltool.Tool{
-			Name: "connection_test", Component: skilltool.ComponentKafka,
-			Description: "Connectivity test of a registered connection.", TimeoutSeconds: 10,
-			Command: &skilltool.Command{Programs: []string{"kafka-broker-api-versions"}, Args: []string{"--bootstrap-server", "{{address}}"}},
-		},
-		want: regexp.MustCompile(`\(id: -?[0-9]+`), label: "broker 有应答",
-	},
-	skilltool.ComponentZooKeeper: {
-		tool: skilltool.Tool{
-			Name: "connection_test", Component: skilltool.ComponentZooKeeper,
-			Description: "Connectivity test of a registered connection.", TimeoutSeconds: 10,
-			Builtin: &skilltool.Builtin{Name: skilltool.BuiltinFourLetter, Args: map[string]string{"word": "srvr"}},
-		},
-		want: regexp.MustCompile(`Zookeeper version`), label: "srvr 有应答",
-	},
-}
-
-// skillTLSFailure matches what MySQL, Redis and PostgreSQL clients say when TLS fails.
-var skillTLSFailure = regexp.MustCompile(`(?i)certificate|\bssl\b|\btls\b`)
-
-// testConnection runs the probe of conn's component through r and returns whether it passed and one
-// line saying what happened, without the password.
-func testConnection(ctx context.Context, r *skillToolRunner, conn connection) (passed bool, detail string) {
-	defer func() {
-		if !passed && slices.Contains(skillTLSComponents, conn.Component) && skillTLSFailure.MatchString(detail) {
-			detail += "。TLS 没通过：服务端用自签证书时用 --ca-file 指定签发它的 CA，确认网络可信后也可以用 --tls skip-verify；服务端没开 TLS 时用 --tls disable（重新执行 connections add 这条连接）"
-		}
-	}()
-	probe := connectionProbes[conn.Component]
-	raw, err := json.Marshal(edgeproto.SkillToolRunParams{
-		Skill: "picus-edge", Tool: probe.tool, Hash: probe.tool.Hash(nil), Connection: conn.Name,
+// testConnection uses the same protected target and native driver as a skill tool.
+func testConnection(ctx context.Context, r *skillToolRunner, driver skillclient.Driver, conn connection) (bool, string) {
+	const timeout = 10 * time.Second
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	started := time.Now()
+	target, err := r.nativeTarget(&conn, conn.Component, conn.Address, timeout)
+	if err != nil {
+		return false, "连接配置读不了：" + err.Error()
+	}
+	var detail string
+	err = r.callNative(target, func() error {
+		var err error
+		detail, err = driver.Probe(ctx, target)
+		return err
 	})
-	if err != nil {
-		return false, "无法生成连通测试请求"
-	}
-	password, _ := skillPassword(&conn)
-	value, err := r.Run(ctx, raw)
-	if err != nil {
-		detail = err.Error()
-		var reason reasonError
-		if errors.As(err, &reason) {
-			kind, message, _ := strings.Cut(reason.msg, ": ")
-			switch kind {
-			case "program_not_found":
-				detail = fmt.Sprintf("本机没有 %s（技能工具用主机上已装的客户端程序）", message)
-			case "program_not_trusted":
-				detail = fmt.Sprintf("%s 不在受信任的位置：程序和所在目录要属于 root、别人不能写", message)
-			case "connections_unreadable":
-				detail = "连接配置读不了：" + message
-			case "cannot_switch_user":
-				detail = "无法以 nobody 身份执行"
-			}
-		}
-		if password != "" {
-			detail = strings.ReplaceAll(detail, password, "***")
-		}
-		return false, detail
-	}
-	result := value.(edgeproto.SkillToolResult)
-	if result.TimedOut {
+	if ctx.Err() != nil {
 		return false, fmt.Sprintf("超时（10 秒），地址 %s 可能不通", conn.Address)
 	}
-	output := strings.TrimSpace(result.Output)
-	if result.ExitCode == 0 && probe.want.MatchString(output) {
-		return true, fmt.Sprintf("%s（%d ms）", probe.label, result.DurationMS)
+	if err == nil {
+		return true, fmt.Sprintf("%s（%d ms）", target.Sanitize(detail), time.Since(started).Milliseconds())
 	}
-	// A client config can contain credentials that skillPassword does not know.
-	if conn.ClientConfig != "" && (conn.Component == skilltool.ComponentKafka || conn.Component == skilltool.ComponentMySQL) && output != "" {
-		return false, fmt.Sprintf("退出码 %d。请检查客户端配置和服务端日志。", result.ExitCode)
+	var classified *skillclient.Error
+	if !errors.As(err, &classified) {
+		classified = skillclient.Errorf(skillclient.KindProtocol, "native client failed")
 	}
-	if password != "" {
-		// Run has already replaced a password of 6 bytes or more; a shorter one goes too.
-		output = strings.ReplaceAll(output, password, "***")
-	}
-	var lines []string
-	for line := range strings.SplitSeq(output, "\n") {
-		// The client that does not know the other's TLS option says so; that is not the failure.
-		if line = strings.TrimSpace(line); line != "" && !strings.Contains(line, "unknown variable 'loose-") {
-			lines = append(lines, line)
-		}
-	}
-	if len(lines) == 0 {
-		return false, fmt.Sprintf("退出码 %d，没有输出", result.ExitCode)
-	}
-	detail = strings.Join(lines, " / ")
-	if runes := []rune(detail); len(runes) > 300 {
-		detail = string(runes[:300])
+	detail = target.Sanitize(classified.Msg)
+	switch classified.Kind {
+	case skillclient.KindAuth:
+		detail = "口令或账号不对：" + detail
+	case skillclient.KindTLS:
+		detail += "。TLS 没通过：服务端用自签证书时用 --ca-file 指定签发它的 CA，确认网络可信后也可以用 --tls skip-verify；服务端没开 TLS 时用 --tls disable（重新执行 connections add 这条连接）"
+	case skillclient.KindConnect:
+		detail = fmt.Sprintf("连不上 %s：%s", conn.Address, detail)
+	case skillclient.KindTimeout:
+		detail = fmt.Sprintf("超时（10 秒），地址 %s 可能不通", conn.Address)
+	case skillclient.KindConfig:
+		detail = "连接配置不支持：" + detail
+	case skillclient.KindServer:
+		detail = "组件返回错误：" + detail
 	}
 	return false, detail
 }

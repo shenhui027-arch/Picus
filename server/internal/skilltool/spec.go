@@ -74,9 +74,6 @@ const (
 	ComponentPostgres  = "postgres"
 )
 
-// Components are the components this build has a read-only policy and a kind of connection for.
-var Components = []string{ComponentKafka, ComponentZooKeeper, ComponentRedis, ComponentMySQL, ComponentPostgres}
-
 // Interpreters a script may ask for.
 var Interpreters = []string{"sh"}
 
@@ -125,7 +122,7 @@ type Param struct {
 
 // Command is a program and its arguments, run without a shell.
 type Command struct {
-	// Programs are file names (no slash), probed in order on the host: the first one found runs.
+	// Programs are file names (no slash), interpreted natively on the host, or probed in order in a container.
 	Programs []string `yaml:"programs" json:"programs"`
 	// Args are literals or "{{param}}" placeholders. A placeholder takes a whole element. When an
 	// optional parameter without a default was not given, its element is dropped, together with
