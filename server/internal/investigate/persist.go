@@ -78,7 +78,9 @@ func (persistArgs) Kind() string { return "investigation_persist" }
 
 type persistWorker struct{ m *Module }
 
-func (w persistWorker) Work(ctx context.Context, _ *jobs.Job[persistArgs]) error { return w.m.persisted(ctx) }
+func (w persistWorker) Work(ctx context.Context, _ *jobs.Job[persistArgs]) error {
+	return w.m.persisted(ctx)
+}
 
 // persisted looks for the severity_off skips whose incident stayed unresolved persistAfter, and
 // settles each in a transaction of its own (persistOne); a failure is logged and the rest go on.
