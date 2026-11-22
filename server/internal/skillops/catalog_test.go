@@ -17,7 +17,6 @@ func TestBuiltinOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]string{
-		"doris":           {"backends", "frontends", "tablet_health", "active_queries", "processlist", "compute_groups", "routine_load_jobs", "workload_groups", "load_jobs"},
 		"kafka":           {"consumer_group_describe", "consumer_group_state", "topic_describe", "under_replicated_partitions", "offline_partitions", "under_min_isr", "broker_list", "topic_configs", "log_dirs", "quorum_status", "group_list", "topic_elr", "finalized_features"},
 		"mysql":           {"replica_status", "processlist", "lock_waits", "global_status", "buffer_pool", "settings", "deadlocks", "statement_digests", "tablespace_summary", "mariadb_tablespaces", "replication_workers", "galera_status", "group_members", "group_member_stats", "replication_connection"},
 		"postgres":        {"activity", "lock_waits", "replication", "settings", "connections", "statement_extension", "replication_slots", "vacuum_stats", "vacuum_progress", "checkpoints", "wal_archive", "wal_generation", "bgwriter", "io", "database_stats", "wal_receiver", "xmin_holders", "slot_xmin_holders", "prepared_xacts", "statement_digests"},
@@ -39,6 +38,9 @@ func TestBuiltinOperations(t *testing.T) {
 				t.Errorf("missing %s.%s", component, id)
 			}
 		}
+	}
+	if len(built.byComponent["doris"]) != 0 {
+		t.Error("Doris operations require container verification before inclusion")
 	}
 	domain, ok := catalog.Lookup(SiteDir)
 	if !ok || domain.Apply != catalog.Hot || domain.Key == nil || domain.Builtin == nil || domain.Effective == nil {
@@ -156,13 +158,6 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"3.0.0", -1},
 			{"3.1.0", 0},
 			{"3.3.9", 0},
-		},
-		"doris.active_queries": {
-			{"Doris-1.2.8", -1},
-			{"Doris-2.0.0", -1},
-			{"Doris-2.1.2", -1},
-			{"Doris-2.1.3", 0},
-			{"Doris-2.1.7", 0},
 		},
 		"postgres.replication": {
 			{"9.6.24 role=standby", 2},
@@ -350,20 +345,6 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"3.4.0 mode=shared-nothing", 1},
 			{"4.0.0 mode=shared-nothing", 0},
 			{"4.1.0 mode=shared-data", -1},
-		},
-		"doris.backends": {
-			{"Doris-1.2.8 mode=shared-nothing", 1},
-			{"Doris-2.1.7 mode=shared-nothing", 1},
-			{"Doris-3.0.1 mode=shared-data", -1},
-			{"Doris-3.0.2 mode=shared-data", 0},
-			{"Doris-4.0.0 mode=shared-data", 0},
-		},
-		"doris.routine_load_jobs": {
-			{"Doris-2.1.10", -1},
-			{"Doris-2.1.11", 0},
-			{"Doris-3.0.4", -1},
-			{"Doris-3.0.5", 0},
-			{"Doris-4.0.0", 0},
 		},
 		"zookeeper.dirs": {
 			{"3.5.0", -1},

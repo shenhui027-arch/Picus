@@ -16,7 +16,7 @@ package skillclient
 // PICUS_IT_MYSQL_ROOT_PASSWORD, PICUS_IT_POSTGRES_ROOT_USER, PICUS_IT_POSTGRES_ROOT_PASSWORD.
 // Redis fixture administration uses PICUS_IT_REDIS_PASSWORD (Redis 7 needs enable-debug-command yes).
 // PICUS_IT_REDIS6_CLUSTER_ADDR, PICUS_IT_REDIS7_CLUSTER_ADDR (optional, require the same Redis password).
-// PICUS_IT_STARROCKS_ADDR and PICUS_IT_DORIS_ADDR (disposable, root with no password).
+// PICUS_IT_STARROCKS_ADDR (disposable, root with no password).
 // PICUS_IT_RECORD (optional Markdown table rows file).
 // Kafka fixtures allow seeding picus-it and committing offsets for picus-it-group.
 
@@ -111,7 +111,6 @@ func seriesCeiling(series string) string {
 }
 
 var itExpectedFields = map[string][]string{
-	"doris.load_jobs":                      {"job_id", "state", "progress", "type", "create_time"},
 	"starrocks.global_queries":             {"QueryId", "ExecTime", "MemoryUsage"},
 	"mysql.replication_workers":            {"channel_name", "worker_id", "service_state", "last_error_number"},
 	"mysql.galera_status":                  {"wsrep_cluster_status", "wsrep_ready", "wsrep_local_state_comment", "wsrep_flow_control_paused"},
@@ -156,9 +155,6 @@ var itExpectedFields = map[string][]string{
 	"starrocks.partition_compaction_score": {"partition_name", "max_cs"},
 	"starrocks.tablet_schedules":           {"tablet_id", "schedule_reason", "src_be_id", "dest_be_id"},
 	"starrocks.routine_load_jobs":          {"id", "state", "current_task_num"},
-	"doris.compute_groups":                 {},
-	"doris.routine_load_jobs":              {"job_id", "state", "current_task_num", "lag"},
-	"doris.workload_groups":                {"name", "max_concurrency", "max_queue_size", "queue_timeout"},
 	"mysql.replica_status":                 {"Replica_IO_Running", "Replica_SQL_Running", "Last_IO_Errno"},
 	"mysql.processlist":                    {"id", "command", "elapsed_seconds", "state"},
 	"mysql.lock_waits":                     {"waiting_pid", "blocking_pid", "wait_seconds"},
@@ -225,11 +221,6 @@ var itExpectedFields = map[string][]string{
 	"starrocks.running_queries":            {"QueryId", "ResourceGroupId", "State"},
 	"starrocks.load_jobs":                  {"job_id", "type", "state", "progress", "create_time"},
 	"starrocks.processlist":                {"Id", "Command", "Time", "State"},
-	"doris.backends":                       {"BackendId", "Alive", "LastHeartbeat", "TabletNum", "MaxDiskUsedPct"},
-	"doris.frontends":                      {"Role", "IsMaster", "Alive"},
-	"doris.tablet_health":                  {"TabletNum", "UnhealthyTabletNum", "ReplicaNum"},
-	"doris.active_queries":                 {"query_id", "query_status", "workload_group_id"},
-	"doris.processlist":                    {"Id", "Command", "Time", "State"},
 }
 
 var itEnumArguments = map[string]string{
@@ -262,7 +253,6 @@ var itArgumentFields = map[string][]string{
 }
 
 var itAllowsEmpty = map[string]bool{
-	"doris.load_jobs":                      true,
 	"starrocks.global_queries":             true,
 	"mysql.replication_workers":            true,
 	"mysql.replication_connection":         true,
@@ -284,8 +274,6 @@ var itAllowsEmpty = map[string]bool{
 	"starrocks.tablet_schedules":           true,
 	"starrocks.routine_load_jobs":          true,
 	"starrocks.partition_compaction_score": true,
-	"doris.compute_groups":                 true,
-	"doris.routine_load_jobs":              true,
 	"proxysql.query_digest":                true,
 	"proxysql.commands":                    true,
 	"mysql.replica_status":                 true,
@@ -315,8 +303,6 @@ var itAllowsEmpty = map[string]bool{
 	"starrocks.running_queries":            true,
 	"starrocks.load_jobs":                  true,
 	"starrocks.processlist":                true,
-	"doris.active_queries":                 true,
-	"doris.processlist":                    true,
 }
 
 func runITOperations(t *testing.T, target func() *Target, raw Detected, overrides map[string]string) {
@@ -893,17 +879,13 @@ func TestITOtherComponents(t *testing.T) {
 		{"starrocks", "PICUS_IT_STARROCKS_ADDR", "3.3"},
 		{"starrocks", "PICUS_IT_STARROCKS40_ADDR", "4.0"},
 		{"starrocks", "PICUS_IT_STARROCKS_SHARED_DATA_ADDR", "4.0"},
-		{"doris", "PICUS_IT_DORIS_ADDR", "2.1"},
-		{"doris", "PICUS_IT_DORIS30_ADDR", "3.0"},
-		{"doris", "PICUS_IT_DORIS40_ADDR", "4.0"},
-		{"doris", "PICUS_IT_DORIS_SHARED_DATA_ADDR", "3.0"},
 	} {
 		t.Run(tc.component+"/"+tc.series+"/"+tc.env, func(t *testing.T) {
 			address := itEnv(t, tc.env)
 			var user string
 			if tc.component == "tidb" {
 				user = itEnv(t, "PICUS_IT_TIDB_USER")
-			} else if tc.component == "starrocks" || tc.component == "doris" {
+			} else if tc.component == "starrocks" {
 				user = "root"
 			}
 			target := func() *Target {
@@ -912,7 +894,7 @@ func TestITOtherComponents(t *testing.T) {
 				return conn
 			}
 			raw := itVersion(t, target(), tc.series, "")
-			if tc.component == "starrocks" || tc.component == "doris" {
+			if tc.component == "starrocks" {
 				wantMode := "shared-nothing"
 				if strings.Contains(tc.env, "SHARED_DATA") {
 					wantMode = "shared-data"

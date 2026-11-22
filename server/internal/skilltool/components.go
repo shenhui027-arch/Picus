@@ -111,7 +111,7 @@ var componentRegistry = map[string]ComponentInfo{
 	"doris": {Name: "doris", Protocol: ProtocolMySQL, TLS: true, ClientConfig: ClientConfigMySQL,
 		Traits: map[string][]string{"mode": {"shared-nothing", "shared-data"}}, SQL: &SQLDialect{
 			Family: ProtocolMySQL, SystemSchemas: []string{"INFORMATION_SCHEMA"},
-			Show:              []string{"BACKENDS", "FRONTENDS", "COMPUTE GROUPS", "COMPUTE CLUSTERS", "BROKER", "PROCESSLIST", "FULL PROCESSLIST", "VARIABLES LIKE '", "GLOBAL VARIABLES LIKE '", "VARIABLES", "GLOBAL VARIABLES", "PROC '"},
+			Show:              []string{"BACKENDS", "FRONTENDS", "BROKER", "PROCESSLIST", "FULL PROCESSLIST", "VARIABLES LIKE '", "GLOBAL VARIABLES LIKE '", "VARIABLES", "GLOBAL VARIABLES", "PROC '"},
 			DiagnosticSchemas: []string{"INFORMATION_SCHEMA"},
 			DiagnosticShow:    []string{"GRANTS", "RESOURCES"},
 		}},

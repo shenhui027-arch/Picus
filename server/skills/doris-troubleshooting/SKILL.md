@@ -1,28 +1,27 @@
 ---
 name: doris-troubleshooting
 description: "Doris 查询失败、变慢、导入失败或节点告警时，按 FE 失联与主节点切换、BE 下线、查询失败与延迟、导入失败或积压、Compaction 积压、BE 磁盘与内存六个方向取证，确定是哪一类、哪个节点、从何时开始。"
-compatibility: "doris >=1.2"
 metadata:
   category: "数据库"
   description.en: "Investigate query failures, slowness, load failures, or node alerts across FE reachability and leader changes, BE outages, query errors and latency, load failures and backlog, compaction backlog, and BE disk and memory. Identify the failure type, affected node, and onset."
   description.zh-TW: "Doris 查詢失敗、變慢、匯入失敗或節點告警時，從 FE 失聯與主節點切換、BE 離線、查詢失敗與延遲、匯入失敗或積壓、Compaction 積壓及 BE 磁碟與記憶體六個方向蒐證，確認故障類型、節點與開始時間。"
-  picus-tools: "get_metric_capabilities query_promql log_overview log_samples query_logql get_restarts query_kube query_devices get_topology search_knowledge"
+  picus-tools: "get_metric_capabilities query_promql log_overview log_samples query_logql"
   title: "Doris 故障排查"
   title.en: "Doris troubleshooting"
   title.zh-TW: "Doris 故障排查"
 ---
 ## 适用场景
-Doris 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证据以 Prometheus 抓取的 FE、BE 原生指标及已有日志、链路为准。
+适用于 Apache Doris 1.2 及以上版本，覆盖查询失败或变慢、导入失败或积压、FE 或 BE 告警。使用已有的 FE、BE 指标和日志取证，缺少节点或作业明细时请运维人员执行对应的只读 SHOW。
 
 ## 步骤
 1. 发现指标与标签：每个方向先用 `query_promql`（`instant=true`）跑发现查询。看原始序列的实际 `job`、`instance` 和环境标签，再用这些标签限定范围查询。发现结果截断时，缩小实例或指标名范围。
-2. 确认对象：用 `get_topology(node=<服务或实例>)` 核对调用方与节点，用 `query_devices(name=<主机>)` 核实主机身份，确认 FE、BE 是裸进程、容器还是 Pod。用 `log_overview` 按服务和等长的故障、基线窗口对比，用 `log_samples(ref=<sample_ref>)` 取原文；按发现的 Loki 流标签用 `query_logql` 带 `start`、`end` 查下列关键字。用 `search_knowledge(query=<报错或现象>)` 找参考线索。
+2. 按实际指标和日志标签确认 FE、BE 及其所属集群。用 `log_overview` 对比同一服务在等长故障窗口和基线窗口中的日志，用 `log_samples(ref=<sample_ref>)` 取原文。按已有的 Loki 流标签用 `query_logql` 带 `start`、`end` 查下列关键字。
 3. FE 失联与主节点切换。发现：`count by (__name__) ({__name__=~"up|node_info|jvm_.*|doris_fe_.*(node|leader|master).*"})`。
    - 查 FE 的 `up`、`node_info{type="fe_node_num"}` 按 `state` 看总数和现场有的存活数，只有 total 时用 FE 日志核实存活，查 `node_info{type="is_master"}` 确认哪台报主身份；未返回主身份序列的实例按缺失处理。
    - 查 `jvm_heap_size_bytes` 的 used/max 和 `jvm_gc` 按收集器的次数、耗时增量。根据 GC 类型确认是否为 Full GC；日志搜 `transfer from`、`InsufficientReplicasException`、`MASTER`、`UNKNOWN`、`lost connection`、`bdbje`，核对选举及投票节点。
 4. BE 下线。发现：`count by (__name__) ({__name__=~"up|node_info|doris_fe_.*(backend|heartbeat|node).*"})`。
    - 查各 BE 的 `up` 和主 FE 的 `node_info{type="be_node_num"}`，按 `state` 对照总数、存活数与下线状态。FE 日志搜 `heartbeat`、`backend is not alive`，按 BE ID 或地址对齐。
-   - 按 `get_restarts(host=<主机>, name=<进程或容器>)` 核对起止、退出原因和记录覆盖；Pod 用 `query_kube(action=get, resource=pod, namespace=<命名空间>, name=<Pod>)` 查终止原因。用同期 BE 或内核日志核对 `OOMKilled`、`oom-kill`、`Killed process` 或崩溃和停止记录。
+   - 用同期 BE、容器或内核日志中的 `OOMKilled`、`oom-kill`、`Killed process`、崩溃和停止记录核对退出原因。
 5. 查询失败与延迟。发现：`count by (__name__) ({__name__=~"doris_fe_(query_.*|connection_.*)"})`。
    - 查 `rate(doris_fe_query_total[5m])`，失败和超时分别除以同一 FE 的查询速率。失败率用 `rate(doris_fe_query_err[5m]) / (rate(doris_fe_query_total[5m]) > 0)`，超时按发现结果里含 `timeout` 的查询计数核实；缺少独立计数时用超时日志取证。
    - 查 `doris_fe_query_latency_ms{quantile="0.99"}` 与 `doris_fe_connection_total`，连接总数和按用户的序列分别看。按 FE 看分位数，不跨 FE 相加。对齐 BE 下线时间，日志搜 `Memory limit exceeded`、`Mem usage has exceed the limit`、`MEM_LIMIT_EXCEEDED`。
@@ -34,42 +33,17 @@ Doris 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证据�
    - 查 `rate(doris_be_compaction_bytes_total[5m])`、`rate(doris_be_compaction_deltas_total[5m])`，按 `type` 看合并的输入字节和 rowset 数速率。对齐导入事务速率、`rate(doris_be_disk_io_time_ms[5m]) / 1000`（按设备，结果为占比）、BE 内存与 Compaction 日志。
 8. BE 磁盘与内存。发现：`count by (__name__) ({__name__=~"doris_be_(disks_.*|.*mem.*)"})`。
    - 按 `path` 查 `doris_be_disks_avail_capacity`、`doris_be_disks_total_capacity`、`doris_be_disks_state`；同一实例、同一路径计算剩余比例 `doris_be_disks_avail_capacity / (doris_be_disks_total_capacity > 0)`。
-   - 查 `doris_be_memory_allocated_bytes`，对照发现结果里进程口径的内存上限或已记录的上限，上限缺失则人工核实。主机资源口径用 `get_metric_capabilities(device="<设备 ID>")` 确认可用性。容器或 Pod 参照「容器资源与 OOM」用已有日志和终止记录核对限制与退出原因，原生 BE 进程内存与容器内存分别报告。
+   - 查 `doris_be_memory_allocated_bytes`，对照发现结果里进程口径的内存上限或已记录的上限，上限缺失则人工核实。主机资源口径用 `get_metric_capabilities(device="<设备 ID>")` 确认可用性。容器或 Pod 的内存上限和退出原因用已有日志核对，原生 BE 进程内存与容器内存分别报告。
 
+### 人工 SHOW 查询
 
-### 用操作核对
+指标和日志缺少明细时，由有权限的运维人员使用目标版本支持的只读查询，把结果与故障窗口内的已有证据对齐。
 
-- **FE 角色与选举**。对照 Role、IsMaster、Alive 与选举日志，看投票成员能否形成多数。 用 `doris.frontends` 核对。
-- **BE/CN 存活与磁盘**。心跳、Alive、MaxDiskUsedPct 与每盘可用空间互证；CN 不按 BE 副本口径判断。 用 `doris.backends` 核对。
-- **Tablet 副本健康**。按库看 Tablet、异常和副本总数，修复中与卡住用连续样本区分。 用 `doris.tablet_health` 核对。
-- **查询排队与运行**。区分单 FE 会话状态、队列中的查询、运行查询和资源组限制。会话多也可能是连接池空闲。 用 `doris.processlist`、`doris.active_queries` 核对。
-- **导入失败、积压**。用步骤 6 的 PromQL 核对事务失败或拒绝速率、Routine Load 错误行和积压，再按导入类型对齐 FE 日志中的报错。导入作业明细由人工用 `SHOW LOAD FROM <库>` 查询，须指定数据库，持续导入先查 routine_load_jobs，批量导入按日志定位。
-- **Compaction**。跟踪最大 Compaction Score、版本数、合并吞吐和磁盘 IO。单次高分无法断定积压。
-
-
-按 FE、查询或导入标签对齐已有日志。Compaction 只看统计指标；旧版查询排队依靠既有指标和日志。
-
-## 自带工具
-
-- 查询排队用 `workload_groups` 和 `active_queries`。Doris 存算分离用 `compute_groups` 查看计算组。
-
-- FE 角色与选举用 `frontends`。
-- BE/CN 存活与磁盘用 `backends`。
-- Tablet 副本健康用 `tablet_health`。
-- 查询排队与运行用 `processlist`、`active_queries`。
-
-使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `doris_sql` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
-
-### 版本差异
-
-| 版本 | 差异 |
-|---|---|
-| 1.2–2.1.2 | 会话状态与节点信息用于定位，排队和导入以现有指标和日志取证。 |
-| 2.1.3–2.x | 活动查询可结合 workload group 和运行状态判断，导入仍用指标和 FE 日志取证。 |
-
-| 2.1.11／3.0.5 起的对应系列 | 可查 Routine Load 状态。 |
-| 3.0.2+ 存算分离 | 使用计算组；FE 的传统 Tablet 副本统计仅用于存算一体。 |
-| 4.x | 用 load_jobs 查看批量导入状态，按作业 ID 对照日志。运行结果待实机验收。 |
+- **FE 角色与选举**。用 `SHOW FRONTENDS` 核对 Role、IsMaster、Alive，再与选举日志对照。
+- **BE/CN 存活与磁盘**。存算一体用 `SHOW BACKENDS` 核对节点状态、心跳和磁盘用量，存算分离可用 `SHOW COMPUTE GROUPS` 确认可用计算组。
+- **Tablet 副本健康**。存算一体用 `SHOW PROC '/statistic'` 查看按库汇总的 Tablet、异常和副本数，连续采样区分正在修复与修复停滞。
+- **查询排队与运行**。用 `SHOW PROCESSLIST` 查看当前 FE 的会话状态和持续时间，排队与资源限制结合 FE 日志和已有指标判断。
+- **导入失败或积压**。持续导入在目标库用 `SHOW ROUTINE LOAD` 查看作业状态，批量导入用 `SHOW LOAD FROM <库>` 查看进度。用作业 ID 或标签与 FE 日志、失败速率和积压指标对齐。
 
 ## 判断依据
 - 单台 Follower 失联、主身份稳定且投票节点仍过半时，记录失联节点；主身份转到另一台且选举日志吻合时，记录主节点切换。投票节点失去多数需有成员和不可达证据，或选举日志明确报多数不足。缺这些证据就写选举状态待确认。
@@ -92,5 +66,4 @@ Doris 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证据�
 - [计算组](https://doris.apache.org/docs/3.x/compute-storage-decoupled/managing-compute-cluster/)
 - [Workload group](https://doris.apache.org/docs/3.x/admin-manual/workload-management/workload-group/)
 - [Routine Load](https://doris.apache.org/docs/3.x/data-operate/import/import-way/routine-load-manual/)
-- [4.0 导入作业视图](https://raw.githubusercontent.com/apache/doris/branch-4.0/fe/fe-core/src/main/java/org/apache/doris/catalog/SchemaTable.java)
 - [Compaction](https://doris.apache.org/docs/4.x/admin-manual/trouble-shooting/compaction-principles/)
