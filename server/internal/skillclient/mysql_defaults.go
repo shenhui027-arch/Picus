@@ -206,4 +206,3 @@ func mysqlOptionValue(value string) (string, error) {
 	}
 	return strings.TrimSpace(out.String()), nil
 }
-

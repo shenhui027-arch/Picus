@@ -13,10 +13,10 @@ type fakeSQLDriver struct{}
 type fakeSQLConn struct{}
 type fakeSQLRows struct{ read, count int }
 
-func (fakeSQLDriver) Open(string) (driver.Conn, error) { return fakeSQLConn{}, nil }
+func (fakeSQLDriver) Open(string) (driver.Conn, error)  { return fakeSQLConn{}, nil }
 func (fakeSQLConn) Prepare(string) (driver.Stmt, error) { return nil, driver.ErrSkip }
-func (fakeSQLConn) Close() error { return nil }
-func (fakeSQLConn) Begin() (driver.Tx, error) { return nil, driver.ErrSkip }
+func (fakeSQLConn) Close() error                        { return nil }
+func (fakeSQLConn) Begin() (driver.Tx, error)           { return nil, driver.ErrSkip }
 func (fakeSQLConn) Query(query string, _ []driver.Value) (driver.Rows, error) {
 	count := 2
 	if query == "SELECT boundary" {
@@ -25,7 +25,7 @@ func (fakeSQLConn) Query(query string, _ []driver.Value) (driver.Rows, error) {
 	return &fakeSQLRows{count: count}, nil
 }
 func (*fakeSQLRows) Columns() []string { return []string{"a", "b"} }
-func (*fakeSQLRows) Close() error { return nil }
+func (*fakeSQLRows) Close() error      { return nil }
 func (r *fakeSQLRows) Next(dest []driver.Value) error {
 	if r.read == r.count {
 		return io.EOF
@@ -77,7 +77,6 @@ func TestWriteSQLRows(t *testing.T) {
 		t.Error("writer drained subsequent rows after reaching the output limit")
 	}
 }
-
 
 func TestSQLRowsStopsBefore201(t *testing.T) {
 	db, err := sql.Open("picus-skill-test", "")

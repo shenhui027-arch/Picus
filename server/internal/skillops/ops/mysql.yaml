@@ -163,7 +163,11 @@
   max_output_kb: 32
   params: []
   variants:
+    # MariaDB 10.5 renamed STATUS to numeric ENABLED. Preserve the textual status column.
     # https://mariadb.com/kb/en/information-schema-innodb_metrics-table/
+    - versions: ">=10.5"
+      when: {flavor: mariadb}
+      sql: {"statement":"SELECT name AS metric, count AS deadlocks, IF(enabled = 1, 'enabled', 'disabled') AS status FROM information_schema.innodb_metrics WHERE name = 'lock_deadlocks' LIMIT 1","format":"batch"}
     - sql: {"statement":"SELECT name AS metric, count AS deadlocks, status FROM information_schema.innodb_metrics WHERE name = 'lock_deadlocks' LIMIT 1","format":"batch"}
 
 - id: mysql.statement_digests

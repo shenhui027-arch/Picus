@@ -42,7 +42,6 @@ func TestRedisFormatting(t *testing.T) {
 	}
 }
 
-
 func TestRedisArrayRowLimit(t *testing.T) {
 	rows := []any{"ok", "ok", "must not render"}
 	var out markedOutput

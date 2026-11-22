@@ -4,7 +4,7 @@ package skilltool
 // Exactly one field is set, the one of the component's protocol.
 type Request struct {
 	SQL        *SQLRequest   `json:"sql,omitempty" yaml:"sql,omitempty"`
-	Redis      []string      `json:"redis,omitempty" yaml:"redis,omitempty"`             // command and arguments
+	Redis      []string      `json:"redis,omitempty" yaml:"redis,omitempty"` // command and arguments
 	Kafka      *KafkaRequest `json:"kafka,omitempty" yaml:"kafka,omitempty"`
 	FourLetter string        `json:"four_letter,omitempty" yaml:"four_letter,omitempty"` // ZooKeeper word
 	HTTP       *HTTPRequest  `json:"http,omitempty" yaml:"http,omitempty"`
@@ -15,7 +15,7 @@ type SQLRequest struct {
 	// Format is how rows are shown: table, vertical, batch, batch-noheader (mysql family);
 	// aligned, expanded, unaligned, tuples (postgres). "" is table for mysql, aligned for postgres.
 	Format   string `json:"format,omitempty" yaml:"format,omitempty"`
-	Columns  string `json:"columns,omitempty" yaml:"columns,omitempty"` // MySQL-family catalog SHOW output allowlist
+	Columns  string `json:"columns,omitempty" yaml:"columns,omitempty"`   // MySQL-family catalog SHOW output allowlist
 	Database string `json:"database,omitempty" yaml:"database,omitempty"` // postgres only; "" uses the connection's
 }
 

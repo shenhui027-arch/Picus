@@ -48,4 +48,3 @@ func WriteSQLRows(out io.Writer, rows *sql.Rows, style Style) error {
 	}
 	return writer.done()
 }
-

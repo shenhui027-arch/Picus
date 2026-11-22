@@ -13,7 +13,7 @@ import (
 type Operation struct {
 	Name     string     `json:"name"`
 	Requires []Precheck `json:"requires,omitempty"`
-	Variants []Variant `json:"variants"` // in catalog order: site variants first, then newest built-in first
+	Variants []Variant  `json:"variants"` // in catalog order: site variants first, then newest built-in first
 }
 
 type Variant struct {

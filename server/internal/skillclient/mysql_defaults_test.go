@@ -55,4 +55,3 @@ func TestMySQLDefaultsRefusesUnsupportedOptions(t *testing.T) {
 		}
 	}
 }
-

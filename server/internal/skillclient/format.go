@@ -266,4 +266,3 @@ func (w *rowWriter) rowCount() error {
 	}
 	return w.line(fmt.Sprintf("(%d %s)", w.count, label))
 }
-

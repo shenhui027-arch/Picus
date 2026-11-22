@@ -21,7 +21,7 @@ var mysqlDiagnosticFunctions = sqlWordSet(`
 	VERSION CURRENT_VERSION DATABASE SCHEMA USER CURRENT_USER CONNECTION_ID
 	COUNT SUM MIN MAX AVG COALESCE NULLIF GREATEST LEAST ROUND FLOOR CEIL ABS
 	LENGTH CHAR_LENGTH LOWER UPPER SUBSTR SUBSTRING LEFT RIGHT TRIM REPLACE CONCAT CONCAT_WS
-	CAST CONVERT NOW CURRENT_TIMESTAMP CURRENT_DATE CURRENT_TIME AGE EXTRACT DATE_FORMAT
+	CAST CONVERT NOW CURRENT_TIMESTAMP CURRENT_DATE CURRENT_TIME AGE EXTRACT DATE_FORMAT DATE_SUB
 	TIMESTAMPDIFF TIMEDIFF UNIX_TIMESTAMP FROM_UNIXTIME SEC_TO_TIME IF IFNULL
 	FORMAT_BYTES FORMAT_TIME FORMAT_PICO_TIME GROUP_CONCAT JSON_EXTRACT JSON_UNQUOTE
 `)
@@ -34,8 +34,8 @@ func sqlRefusal(rule, reason string) *Violation {
 
 var largeInformationSchemaViews = sqlWordSet("TABLES COLUMNS PARTITIONS FILES")
 
-// TiDB's metadata-lock view also has DDL text and statement history. Only the fixed projection is exposed.
-var tidbMDLCatalogQuery = regexp.MustCompile(`^SELECT JOB_ID, DB_NAME, TABLE_NAME, SESSION_ID, START_TIME FROM MYSQL\.TIDB_MDL_VIEW LIMIT [0-9]+$`)
+// TiDB's metadata-lock view also has DDL text and statement history. Only the fixed projections are exposed.
+var tidbMDLCatalogQuery = regexp.MustCompile(`^SELECT JOB_ID, DB_NAME, TABLE_NAME, SESSION_ID, (START_TIME|TXNSTART) FROM MYSQL\.TIDB_MDL_VIEW LIMIT [0-9]+$`)
 
 func checkMySQLRequest(dialect *SQLDialect, statement string, catalog bool) *Violation {
 	if len(statement) > 4000 {
@@ -149,6 +149,10 @@ func (v *mysqlRequestVisitor) Enter(node ast.Node) (ast.Node, bool) {
 				return node, true
 			}
 		}
+		// ProxySQL's stats-only connection exposes the allowlisted stats tables without a schema prefix.
+		if schema == "" && v.catalog && slices.Contains(v.dialect.SystemTables["STATS"], name) {
+			schema = "STATS"
+		}
 		if schema == "MYSQL" && name == "TIDB_MDL_VIEW" && !v.allowMDL {
 			v.violation = sqlRefusal("sql.source", "该元数据锁视图仅允许目录中的固定投影")
 			return node, true
@@ -188,7 +192,7 @@ func (v *mysqlRequestVisitor) Leave(node ast.Node) (ast.Node, bool) {
 	switch n := node.(type) {
 	case *ast.SelectStmt:
 		v.bounded = v.bounded[:len(v.bounded)-1]
-		fallthrough
+		v.scopes = v.scopes[:len(v.scopes)-1]
 	case *ast.SetOprStmt, *ast.SetOprSelectList:
 		v.scopes = v.scopes[:len(v.scopes)-1]
 	case *ast.CommonTableExpression:

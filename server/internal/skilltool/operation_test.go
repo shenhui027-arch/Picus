@@ -10,7 +10,7 @@ import (
 func TestRenderRequest(t *testing.T) {
 	r := Request{SQL: &SQLRequest{
 		Statement: "SELECT * FROM pg_settings WHERE name = '{{name}}' LIMIT {{limit}}",
-		Database: "{{database}}",
+		Database:  "{{database}}",
 	}}
 	values := map[string]string{"name": "max_connections", "limit": "30", "database": "postgres"}
 	rendered, err := RenderRequest(r, values)
@@ -76,9 +76,9 @@ func TestCheckReadOnlyExpandsOperations(t *testing.T) {
 	}
 	tool = Tool{Name: "slow_log", Component: ComponentRedis, Description: "查慢日志",
 		Params: []Param{{Name: "count", Type: TypeInt, Min: 1, Max: 129, Default: "1"}},
-		Op: &Operation{Name: "slow_log", Variants: []Variant{{Request: Request{Redis: []string{"SLOWLOG", "GET", "{{count}}"}}}}},
+		Op:     &Operation{Name: "slow_log", Variants: []Variant{{Request: Request{Redis: []string{"SLOWLOG", "GET", "{{count}}"}}}}},
 	}
-	if v := CheckReadOnly(tool); v == nil || v.Rule != "redis.command" {
+	if v := CheckReadOnly(tool); v == nil || v.Rule != "redis.expensive" {
 		t.Fatalf("integer upper bound: %+v", v)
 	}
 }

@@ -39,6 +39,7 @@ func TestCheckSQLRequests(t *testing.T) {
 		{"tidb", "SELECT * FROM metrics_schema.tidb_query_duration", ""},
 		{"tidb", "SELECT * FROM mysql.stats_meta", ""},
 		{"tidb", "SELECT * FROM mysql.tidb_mdl_view LIMIT 5", "sql.source"},
+		{"tidb", "SELECT job_id, db_name, table_name, session_id, txnstart FROM mysql.tidb_mdl_view LIMIT 5", "sql.source"},
 		{"tidb", "SELECT * FROM mysql.tidb LIMIT 5", "sql.source"},
 		{"tidb", "SHOW STATS_HEALTHY", ""},
 		{"tidb", "SELECT NEXT VALUE FOR mysql.stats_meta", "sql.function"},
@@ -111,9 +112,9 @@ func TestCheckOtherRequests(t *testing.T) {
 		assertRequestRule(t, "redis", Request{Redis: args}, "redis.expensive")
 	}
 	for _, tt := range []struct {
-		kind string
+		kind   string
 		params map[string]string
-		rule string
+		rule   string
 	}{
 		{"group_lag", map[string]string{"group": "a-1"}, ""},
 		{"describe_group", nil, "kafka.param"},
@@ -165,6 +166,7 @@ func TestSQLRequestLimits(t *testing.T) {
 		{"mysql", "SELECT * FROM (SELECT * FROM information_schema.processlist LIMIT 5) p", true, true},
 		{"mysql", "SELECT * FROM information_schema.processlist LIMIT 20", true, false},
 		{"tidb", "SELECT * FROM information_schema.cluster_info", true, false},
+		{"tidb", "SELECT job_id, db_name, table_name, session_id, txnstart FROM mysql.tidb_mdl_view LIMIT 5", true, false},
 		{"starrocks", "SELECT * FROM information_schema.tables", true, true},
 		{"doris", "SELECT * FROM information_schema.tables LIMIT 20", true, false},
 		{"postgres", "SELECT * FROM information_schema.tables", false, true},
@@ -267,13 +269,19 @@ func TestProxySQLDialect(t *testing.T) {
 		"SELECT hostgroup, schemaname, username, digest, substr(digest_text, 1, 200) AS digest_text, count_star, sum_time, max_time, sum_rows_sent FROM stats.stats_mysql_query_digest ORDER BY sum_time DESC LIMIT 30",
 		"SELECT variable_name, variable_value FROM stats.stats_mysql_global WHERE variable_name IN ('ProxySQL_Uptime','Questions','Slow_queries','Client_Connections_connected','Server_Connections_connected','ConnPool_get_conn_success','ConnPool_get_conn_failure')",
 		"SELECT command, total_time_us, total_cnt, cnt_100ms, cnt_500ms, cnt_1s, cnt_5s, cnt_10s, cnt_infs FROM stats.stats_mysql_commands_counters ORDER BY total_time_us DESC LIMIT 50",
+		"SELECT hostgroup FROM stats_mysql_connection_pool LIMIT 20",
 	} {
 		if v := CheckOperationRequest("proxysql", Request{SQL: &SQLRequest{Statement: statement}}); v != nil {
 			t.Errorf("refused %q: %v", statement, v)
 		}
 	}
-	for _, table := range []string{"main.mysql_users", "runtime_mysql_users", "global_variables", "stats.stats_mysql_processlist"} {
+	for _, table := range []string{"main.mysql_users", "runtime_mysql_users", "global_variables", "stats.stats_mysql_processlist", "stats_mysql_connection_pool"} {
 		assertRequestRule(t, "proxysql", Request{SQL: &SQLRequest{Statement: "SELECT * FROM " + table}}, "sql.source")
+	}
+	for table, rule := range map[string]string{"stats_mysql_processlist": "sql.source", "stats_mysql_query_digest_reset": "request.side_effect"} {
+		if v := CheckOperationRequest("proxysql", Request{SQL: &SQLRequest{Statement: "SELECT * FROM " + table + " LIMIT 1"}}); v == nil || v.Rule != rule {
+			t.Errorf("%s: expected %s, got %v", table, rule, v)
+		}
 	}
 	for _, table := range []string{"stats.stats_mysql_query_digest_reset", "stats.stats_mysql_connection_pool_reset", "stats_mysql_query_digest_reset", "stats.stats_mysql_errors_reset"} {
 		assertRequestRule(t, "proxysql", Request{SQL: &SQLRequest{Statement: "SELECT * FROM " + table}}, "request.side_effect")

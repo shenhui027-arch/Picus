@@ -317,4 +317,3 @@ func kafkaJAAS(value string) (module, user, pass string, err error) {
 	}
 	return prefix[1], values["username"], values["password"], nil
 }
-

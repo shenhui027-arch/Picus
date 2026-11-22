@@ -109,4 +109,3 @@ func testCertificate(t *testing.T) ([]byte, tls.Certificate) {
 		Certificate: [][]byte{leafDER}, PrivateKey: leafKey,
 	}
 }
-

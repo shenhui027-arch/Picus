@@ -41,9 +41,9 @@ func TestSelectVariants(t *testing.T) {
 	kafka := catalogOp(t, "kafka", "quorum_status").Variants
 	for _, tc := range []struct {
 		name, component, raw string
-		traits map[string]string
-		variants []skilltool.Variant
-		order []int
+		traits               map[string]string
+		variants             []skilltool.Variant
+		order                []int
 	}{
 		{"MySQL 8.4", "mysql", "8.4.3", map[string]string{"flavor": "mysql", "cluster": "none"}, mysql, []int{5}},
 		{"MySQL 9.7", "mysql", "9.7", map[string]string{"flavor": "mysql"}, mysql, []int{1}},

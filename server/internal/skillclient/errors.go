@@ -91,4 +91,3 @@ func outputError(t *Target, ctx context.Context, err error) error {
 	}
 	return t.failure(ctx, err, KindProtocol)
 }
-

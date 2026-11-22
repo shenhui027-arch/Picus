@@ -3,8 +3,8 @@ package skilltool
 import (
 	"fmt"
 	"maps"
-	"slices"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -17,8 +17,8 @@ type Version struct {
 }
 
 var (
-	versionPrefix = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*`)
-	dorisVersion = regexp.MustCompile(`(?:^|[[:space:]])doris-([0-9]+(?:\.[0-9]+)+)`)
+	versionPrefix     = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*`)
+	dorisVersion      = regexp.MustCompile(`(?:^|[[:space:]])doris-([0-9]+(?:\.[0-9]+)+)`)
 	versionConstraint = regexp.MustCompile(`^(>=|<=|>|<|=)([0-9]+(?:\.[0-9]+)*)$`)
 )
 

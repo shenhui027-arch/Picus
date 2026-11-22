@@ -52,10 +52,10 @@ func DriverFor(component string) (Driver, skilltool.ComponentInfo, bool) {
 type Call struct {
 	Request    skilltool.Request
 	Traits     map[string]string // detected by the Edge, never supplied by the model
-	MaxRows    int // 0 uses the default
-	RedisDB    int  // redis-cli -n
-	RedisNoRaw bool // redis-cli --no-raw
-	RedisTLS   bool // redis-cli --tls requires TLS
+	MaxRows    int               // 0 uses the default
+	RedisDB    int               // redis-cli -n
+	RedisNoRaw bool              // redis-cli --no-raw
+	RedisTLS   bool              // redis-cli --tls requires TLS
 }
 
 func (c Call) rowLimit() int {
@@ -136,4 +136,3 @@ func remaining(ctx context.Context, fallback time.Duration) time.Duration {
 	}
 	return skilltool.DefaultTimeout * time.Second
 }
-

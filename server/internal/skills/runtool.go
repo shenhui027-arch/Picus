@@ -32,9 +32,9 @@ type Hosts interface {
 type runUse struct {
 	skills       map[string]bool
 	diagFailures map[string]int
-	diagPending	map[string]chan struct{}
-	calls   int
-	touched time.Time
+	diagPending  map[string]chan struct{}
+	calls        int
+	touched      time.Time
 }
 
 func (m *Module) rememberLoaded(ctx context.Context, name string) {

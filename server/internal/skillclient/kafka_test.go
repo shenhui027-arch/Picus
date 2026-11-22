@@ -58,7 +58,6 @@ func TestKafkaFormatting(t *testing.T) {
 	}
 }
 
-
 func TestKafkaWildcardGroupsStopsAt50(t *testing.T) {
 	groups := make([]string, 53)
 	for i := range groups {
@@ -92,7 +91,7 @@ func TestKafkaConsumerGroupDescribeFormatting(t *testing.T) {
 		Group: "workers", State: "Reconciling", Epoch: 4, AssignmentEpoch: 3, AssignorName: "uniform",
 		Members: []kmsg.ConsumerGroupDescribeResponseGroupMember{{
 			MemberID: "member-1", MemberEpoch: 3, ClientHost: "/127.0.0.1", ClientID: "client-1",
-			Assignment: kmsg.Assignment{TopicPartitions: []kmsg.AssignmentTopicPartition{{Topic: "jobs", Partitions: []int32{3, 1}}}},
+			Assignment:       kmsg.Assignment{TopicPartitions: []kmsg.AssignmentTopicPartition{{Topic: "jobs", Partitions: []int32{3, 1}}}},
 			TargetAssignment: kmsg.Assignment{TopicPartitions: []kmsg.AssignmentTopicPartition{{Topic: "jobs", Partitions: []int32{2}}}},
 		}},
 	}

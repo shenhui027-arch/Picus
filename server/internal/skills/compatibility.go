@@ -16,7 +16,7 @@ import (
 
 type Compat struct {
 	Component string
-	Versions string
+	Versions  string
 }
 
 // ParseCompatibility recognizes Picus component declarations within Agent Skills compatibility.

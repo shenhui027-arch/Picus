@@ -80,4 +80,3 @@ func TestDialerSharesReadBudget(t *testing.T) {
 		t.Fatalf("budget let %q through", data)
 	}
 }
-

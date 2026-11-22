@@ -80,9 +80,9 @@ type SkillToolScope struct {
 
 // SkillConnection is one component the Edge can reach, as the server may know it.
 type SkillConnection struct {
-	Name      string `json:"name"`
-	Component string `json:"component"`
-	Address   string `json:"address"` // host:port; several, separated by commas, for a cluster's bootstrap list
+	Name      string            `json:"name"`
+	Component string            `json:"component"`
+	Address   string            `json:"address"` // host:port; several, separated by commas, for a cluster's bootstrap list
 	Version   string            `json:"version,omitempty"`
 	Traits    map[string]string `json:"traits,omitempty"`
 }

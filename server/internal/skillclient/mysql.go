@@ -363,4 +363,3 @@ func mysqlFailure(ctx context.Context, t *Target, err error, fallback Kind) erro
 	}
 	return t.failure(ctx, err, fallback)
 }
-

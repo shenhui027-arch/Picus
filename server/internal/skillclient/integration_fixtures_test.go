@@ -5,6 +5,7 @@ package skillclient
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -185,7 +186,7 @@ func itMakeLockTable(t *testing.T, conn *client.Conn) {
 	t.Helper()
 	itMySQLExec(t, conn, "CREATE DATABASE IF NOT EXISTS picus_it")
 	itMySQLExec(t, conn, "CREATE TABLE IF NOT EXISTS picus_it.lock_fixture (id INT PRIMARY KEY, counter INT NOT NULL) ENGINE=InnoDB")
-	itMySQLExec(t, conn, "INSERT IGNORE INTO picus_it.lock_fixture VALUES (1, 0), (2, 0)")
+	itMySQLExec(t, conn, "INSERT IGNORE INTO picus_it.lock_fixture VALUES (1, 0), (2, 0), (3, 0)")
 }
 
 func seedITMySQLConnections(t *testing.T, target func() *Target, op skillops.Op, raw Detected) func(string) bool {
@@ -226,7 +227,9 @@ func seedITMySQLLock(t *testing.T, target func() *Target) func(string) bool {
 	itMySQLExec(t, waiter, "SET SESSION innodb_lock_wait_timeout = 30")
 	itMySQLExec(t, waiter, begin)
 	done := make(chan error, 1)
-	go func() { done <- mysqlExec(waiter, "UPDATE picus_it.lock_fixture SET counter = counter + 1 WHERE id = 1") }()
+	go func() {
+		done <- mysqlExec(waiter, "UPDATE picus_it.lock_fixture SET counter = counter + 1 WHERE id = 1")
+	}()
 	t.Cleanup(func() {
 		_ = mysqlExec(a, "ROLLBACK")
 		select {
@@ -259,6 +262,7 @@ func seedITMySQLDeadlock(t *testing.T, target func() *Target, op skillops.Op, ra
 	t.Helper()
 	ctx := itFixtureContext(t)
 	a, b := itMySQLAdmin(t, ctx, target()), itMySQLAdmin(t, ctx, target())
+	observer := itMySQLAdmin(t, ctx, target())
 	itMakeLockTable(t, a)
 	itMySQLExec(t, a, "SET GLOBAL innodb_monitor_enable = 'lock_deadlocks'")
 	out, _, _, err := itOperation(t, target(), op, raw, nil)
@@ -277,15 +281,53 @@ func seedITMySQLDeadlock(t *testing.T, target func() *Target, op skillops.Op, ra
 	}
 	itMySQLExec(t, a, lockFirst)
 	itMySQLExec(t, b, lockSecond)
+	// MySQL 5.7 counts this two-way deadlock only if the victim was already
+	// waiting. Make the transaction that joins the cycle heavier than the waiter.
+	itMySQLExec(t, b, "UPDATE picus_it.lock_fixture SET counter = counter + 1 WHERE id = 3")
+	waitQuery := "SELECT trx_state FROM information_schema.innodb_trx WHERE trx_mysql_thread_id = " +
+		itMySQLThreadID(t, a) + " AND trx_state = 'LOCK WAIT'"
 	aDone := make(chan error, 1)
-	go func() { aDone <- mysqlExec(a, lockSecond) }()
+	go func() {
+		err := mysqlExec(a, lockSecond)
+		_ = mysqlExec(a, "ROLLBACK")
+		aDone <- err
+		close(aDone)
+	}()
+	defer func() {
+		_ = mysqlExec(b, "ROLLBACK")
+		<-aDone
+	}()
+	waitDeadline := time.Now().Add(5 * time.Second)
+	for {
+		select {
+		case err := <-aDone:
+			t.Fatalf("deadlock fixture: first transaction finished before the lock wait was observed: %v", err)
+		default:
+		}
+		result, err := observer.Execute(waitQuery)
+		if err != nil {
+			t.Fatalf("deadlock fixture: query INNODB_TRX: %v", err)
+		}
+		waiting := result.RowNumber() > 0
+		result.Close()
+		if waiting {
+			break
+		}
+		if time.Now().After(waitDeadline) {
+			t.Fatal("deadlock fixture: first transaction did not enter the lock wait")
+		}
+		// InnoDB refreshes the transaction snapshot only after more than 100 ms without a read.
+		time.Sleep(150 * time.Millisecond)
+	}
 	bErr := mysqlExec(b, lockFirst)
-	_ = mysqlExec(b, "ROLLBACK")
 	select {
 	case aErr := <-aDone:
-		_ = mysqlExec(a, "ROLLBACK")
-		if (aErr == nil || !strings.Contains(aErr.Error(), "1213")) &&
-			(bErr == nil || !strings.Contains(bErr.Error(), "1213")) {
+		victim, survivor := aErr, bErr
+		if victim == nil {
+			victim, survivor = bErr, aErr
+		}
+		var deadlock *mysql.MyError
+		if survivor != nil || !errors.As(victim, &deadlock) || deadlock.Code != 1213 {
 			t.Fatalf("fixture did not deadlock: a=%v b=%v", aErr, bErr)
 		}
 	case <-ctx.Done():
@@ -297,19 +339,21 @@ func seedITMySQLDeadlock(t *testing.T, target func() *Target, op skillops.Op, ra
 func seedITReplicaFailure(t *testing.T, target *Target) func(string) bool {
 	t.Helper()
 	admin := itMySQLAdmin(t, itFixtureContext(t), target)
-	itMySQLExec(t, admin, "CHANGE REPLICATION SOURCE TO SOURCE_HOST='picus-it-no-source.invalid', SOURCE_PORT=3306, SOURCE_USER='picus_it', SOURCE_CONNECT_RETRY=1, SOURCE_RETRY_COUNT=1 FOR CHANNEL 'picus-it'")
+	// Use an unused loopback port in the disposable server to get an immediate TCP refusal.
+	itMySQLExec(t, admin, "CHANGE REPLICATION SOURCE TO SOURCE_HOST='127.0.0.1', SOURCE_PORT=1, SOURCE_USER='picus_it', SOURCE_CONNECT_RETRY=1, SOURCE_RETRY_COUNT=1 FOR CHANNEL 'picus-it'")
 	t.Cleanup(func() {
 		_ = mysqlExec(admin, "STOP REPLICA FOR CHANNEL 'picus-it'")
 		_ = mysqlExec(admin, "RESET REPLICA ALL FOR CHANNEL 'picus-it'")
 	})
 	itMySQLExec(t, admin, "START REPLICA IO_THREAD FOR CHANNEL 'picus-it'")
 	return func(out string) bool {
-		for _, line := range strings.Split(out, "\n") {
-			key, value, ok := strings.Cut(strings.TrimSpace(line), ": ")
-			if ok && key == "Last_IO_Errno" {
-				n, err := strconv.Atoi(value)
-				return err == nil && n > 0 && strings.Contains(out, "Channel_Name: picus-it") &&
-					!strings.Contains(out, "Last_IO_Error:")
+		if strings.Contains(out, "Last_IO_Error:") {
+			return false
+		}
+		for _, row := range strings.Split(out, "*************************** ") {
+			if strings.Contains(row, "Channel_Name: picus-it\n") &&
+				strings.Contains(row, "Last_IO_Errno: 2003\n") {
+				return true
 			}
 		}
 		return false

@@ -10,7 +10,7 @@ import (
 func TestDetectedVersion(t *testing.T) {
 	for _, tt := range []struct {
 		component, raw, flavor string
-		parts []int
+		parts                  []int
 	}{
 		{"redis", "7.2.4", "", []int{7, 2, 4}},
 		{"mysql", "8.4.3", "", []int{8, 4, 3}},
@@ -53,7 +53,7 @@ func TestDetectedVersion(t *testing.T) {
 func TestVersionRanges(t *testing.T) {
 	for _, tt := range []struct {
 		raw, ranges string
-		match bool
+		match       bool
 	}{
 		{"8.0.22", ">=8.0.22", true},
 		{"8.0.21", ">=8.0.22", false},

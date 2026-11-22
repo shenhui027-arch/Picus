@@ -17,16 +17,16 @@ func TestBuiltinOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]string{
-		"doris": {"backends", "frontends", "tablet_health", "active_queries", "processlist", "compute_groups", "routine_load_jobs", "workload_groups", "load_jobs"},
-		"kafka": {"consumer_group_describe", "consumer_group_state", "topic_describe", "under_replicated_partitions", "offline_partitions", "under_min_isr", "broker_list", "topic_configs", "log_dirs", "quorum_status", "group_list", "topic_elr", "finalized_features"},
-		"mysql": {"replica_status", "processlist", "lock_waits", "global_status", "buffer_pool", "settings", "deadlocks", "statement_digests", "tablespace_summary", "mariadb_tablespaces", "replication_workers", "galera_status", "group_members", "group_member_stats", "replication_connection"},
-		"postgres": {"activity", "lock_waits", "replication", "settings", "connections", "statement_extension", "replication_slots", "vacuum_stats", "vacuum_progress", "checkpoints", "wal_archive", "wal_generation", "bgwriter", "io", "database_stats", "wal_receiver", "xmin_holders", "slot_xmin_holders", "prepared_xacts", "statement_digests"},
-		"redis": {"info", "slowlog", "client_list", "role", "latency", "command_latency", "memory_stats", "settings", "cluster_mode", "cluster_health", "cluster_nodes", "error_stats", "key_sizes", "io_threads", "client_list_by_type", "latency_history", "acl_log", "commandlog", "latency_doctor", "memory_doctor", "cluster_shards", "cluster_links"},
-		"starrocks": {"backends", "frontends", "tablet_health", "compute_nodes", "running_queries", "load_jobs", "processlist", "compactions", "be_compactions", "partition_compaction_score", "tablet_schedules", "routine_load_jobs", "global_queries"},
-		"tidb-pd": {"pd_stores", "pd_members", "pd_health", "pd_hotspot", "pd_region_check", "pd_schedule", "pd_schedulers", "pd_gc_safepoint"},
-		"tidb": {"cluster_info", "store_status", "processlist", "lock_waits", "deadlocks", "slow_queries", "ddl_jobs", "resource_groups", "mdl_blockers", "long_transactions", "statements_summary"},
-		"zookeeper": {"four_letter", "dirs"},
-		"proxysql": {"connection_pool", "query_digest", "global", "commands"},
+		"doris":           {"backends", "frontends", "tablet_health", "active_queries", "processlist", "compute_groups", "routine_load_jobs", "workload_groups", "load_jobs"},
+		"kafka":           {"consumer_group_describe", "consumer_group_state", "topic_describe", "under_replicated_partitions", "offline_partitions", "under_min_isr", "broker_list", "topic_configs", "log_dirs", "quorum_status", "group_list", "topic_elr", "finalized_features"},
+		"mysql":           {"replica_status", "processlist", "lock_waits", "global_status", "buffer_pool", "settings", "deadlocks", "statement_digests", "tablespace_summary", "mariadb_tablespaces", "replication_workers", "galera_status", "group_members", "group_member_stats", "replication_connection"},
+		"postgres":        {"activity", "lock_waits", "replication", "settings", "connections", "statement_extension", "replication_slots", "vacuum_stats", "vacuum_progress", "checkpoints", "wal_archive", "wal_generation", "bgwriter", "io", "database_stats", "wal_receiver", "xmin_holders", "slot_xmin_holders", "prepared_xacts", "statement_digests"},
+		"redis":           {"info", "slowlog", "client_list", "role", "latency", "command_latency", "memory_stats", "settings", "cluster_mode", "cluster_health", "cluster_nodes", "error_stats", "key_sizes", "io_threads", "client_list_by_type", "latency_history", "acl_log", "commandlog", "latency_doctor", "memory_doctor", "cluster_shards", "cluster_links"},
+		"starrocks":       {"backends", "frontends", "tablet_health", "compute_nodes", "running_queries", "load_jobs", "processlist", "compactions", "be_compactions", "partition_compaction_score", "tablet_schedules", "routine_load_jobs", "global_queries"},
+		"tidb-pd":         {"pd_stores", "pd_members", "pd_health", "pd_hotspot", "pd_region_check", "pd_schedule", "pd_schedulers", "pd_gc_safepoint"},
+		"tidb":            {"cluster_info", "store_status", "processlist", "lock_waits", "deadlocks", "slow_queries", "ddl_jobs", "resource_groups", "mdl_blockers", "long_transactions", "statements_summary"},
+		"zookeeper":       {"four_letter", "dirs"},
+		"proxysql":        {"connection_pool", "query_digest", "global", "commands"},
 		"zookeeper-admin": {"admin_command", "dirs"},
 	}
 	for component, ids := range want {
@@ -437,6 +437,10 @@ func TestBuiltinNormalPatterns(t *testing.T) {
 func TestSiteOperationOverrides(t *testing.T) {
 	before := active.Load()
 	t.Cleanup(func() { active.Store(before) })
+	builtin, err := loadBuiltinOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := t.TempDir()
 	writeSite(t, root, "override.yaml", `id: mysql.replica_status
 title: 现场复制状态
@@ -461,7 +465,7 @@ variants:
 	}
 	activate()
 	mysql := Ops("mysql")
-	if len(mysql) != len(before.byComponent["mysql"])-1 || mysql[0].ID != "mysql.replica_status" || mysql[0].Title != "现场复制状态" || mysql[0].TimeoutSeconds != 0 ||
+	if len(mysql) != len(builtin.byComponent["mysql"])-1 || mysql[0].ID != "mysql.replica_status" || mysql[0].Title != "现场复制状态" || mysql[0].TimeoutSeconds != 0 ||
 		mysql[0].Tool().MaxRows != 25 || mysql[0].Tool().NormalPattern != "replica healthy" {
 		t.Fatalf("active MySQL directory: %+v", mysql)
 	}
@@ -562,7 +566,7 @@ func TestBuiltinPrechecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixtures := map[string]struct{ enabled, disabled string }{
-		"performance_schema":          {"1", "0"},
+		"performance_schema":           {"1", "0"},
 		"statements_digest":            {"YES", "NO"},
 		"track_counts":                 {"on", "off"},
 		"pg_stat_statements_installed": {"1", ""},

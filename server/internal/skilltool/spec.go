@@ -29,10 +29,10 @@ const ManifestVersion = 1
 
 // Kinds of tool, by what runs.
 const (
-	KindCommand = "command" // a program and its arguments
-	KindScript  = "script"  // a file under scripts/, fed to an interpreter
-	KindBuiltin = "builtin" // an operation the Edge implements itself
-	KindOp = "op"
+	KindCommand    = "command" // a program and its arguments
+	KindScript     = "script"  // a file under scripts/, fed to an interpreter
+	KindBuiltin    = "builtin" // an operation the Edge implements itself
+	KindOp         = "op"
 	KindDiagnostic = "diagnostic"
 )
 
@@ -101,7 +101,7 @@ type Tool struct {
 	Runtimes       []string `yaml:"runtimes,omitempty" json:"runtimes,omitempty"`
 	TimeoutSeconds int      `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"` // 0: DefaultTimeout
 	MaxOutputKB    int      `yaml:"max_output_kb,omitempty" json:"max_output_kb,omitempty"`     // 0: DefaultOutputKB
-	MaxRows        int      `yaml:"max_rows,omitempty" json:"max_rows,omitempty"`          // 0: DefaultRows
+	MaxRows        int      `yaml:"max_rows,omitempty" json:"max_rows,omitempty"`               // 0: DefaultRows
 	Params         []Param  `yaml:"params,omitempty" json:"params,omitempty"`
 	// NormalPattern, when the whole trimmed output matches it, means the call found nothing worth
 	// reading: the model is given one sentence instead of the output.

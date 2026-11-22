@@ -81,4 +81,3 @@ func tlsDial(lifetime, ctx context.Context, d *Dialer, network, address string, 
 	}
 	return secure, nil
 }
-

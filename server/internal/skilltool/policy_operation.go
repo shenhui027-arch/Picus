@@ -153,7 +153,7 @@ func checkOperationVariant(component string, r Request, params map[string]Param)
 		}
 		for _, choice := range choices[names[i]] {
 			values[names[i]] = choice
-			if v := expand(i+1); v != nil {
+			if v := expand(i + 1); v != nil {
 				return v
 			}
 		}

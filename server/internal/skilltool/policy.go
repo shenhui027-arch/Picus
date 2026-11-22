@@ -27,7 +27,7 @@ import (
 type Violation struct {
 	Field  string // "command.programs[0]", "command.args[4]", "builtin.args.word"
 	Reason string // short, without quoting argument values
-	Rule string // protocol-level policy rule; empty for legacy tools
+	Rule   string // protocol-level policy rule; empty for legacy tools
 }
 
 func (v *Violation) Error() string { return v.Field + ": " + v.Reason }

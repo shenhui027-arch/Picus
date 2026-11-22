@@ -62,7 +62,7 @@ func checkRequest(component string, r Request, catalog bool) *Violation {
 }
 
 var (
-	mysqlFormats = []string{"", "table", "vertical", "batch", "batch-noheader"}
+	mysqlFormats    = []string{"", "table", "vertical", "batch", "batch-noheader"}
 	postgresFormats = []string{"", "aligned", "expanded", "unaligned", "tuples"}
 )
 
@@ -159,15 +159,15 @@ type redisArity struct{ min, max int }
 
 var redisDiagnosticCommands = map[string]map[string]redisArity{
 	"INFO": nil, "PING": nil, "ROLE": nil, "DBSIZE": nil, "LASTSAVE": nil, "TIME": nil,
-	"SLOWLOG": {"GET": {0, 1}, "LEN": {}},
-	"CLIENT": {"LIST": {0, 2}, "INFO": {}},
-	"LATENCY": {"LATEST": {}, "DOCTOR": {}, "HISTORY": {1, 1}, "HISTOGRAM": {1, 14}},
-	"MEMORY": {"STATS": {}, "DOCTOR": {}, "MALLOC-STATS": {}},
-	"CONFIG": {"GET": {1, 1}},
-	"CLUSTER": {"INFO": {}, "NODES": {}, "SHARDS": {}, "LINKS": {}, "SLOTS": {}, "MYID": {}},
-	"COMMAND": {"COUNT": {}, "DOCS": {0, 1}, "INFO": {0, 1}},
-	"MODULE": {"LIST": {}},
-	"ACL": {"CAT": {0, 1}, "LOG": {1, 1}},
+	"SLOWLOG":    {"GET": {0, 1}, "LEN": {}},
+	"CLIENT":     {"LIST": {0, 2}, "INFO": {}},
+	"LATENCY":    {"LATEST": {}, "DOCTOR": {}, "HISTORY": {1, 1}, "HISTOGRAM": {1, 14}},
+	"MEMORY":     {"STATS": {}, "DOCTOR": {}, "MALLOC-STATS": {}},
+	"CONFIG":     {"GET": {1, 1}},
+	"CLUSTER":    {"INFO": {}, "NODES": {}, "SHARDS": {}, "LINKS": {}, "SLOTS": {}, "MYID": {}},
+	"COMMAND":    {"COUNT": {}, "DOCS": {0, 1}, "INFO": {0, 1}},
+	"MODULE":     {"LIST": {}},
+	"ACL":        {"CAT": {0, 1}, "LOG": {1, 1}},
 	"COMMANDLOG": {"GET": {2, 2}},
 }
 

@@ -51,4 +51,3 @@ func TestKafkaPropertiesRefusesUnsupportedValues(t *testing.T) {
 	_, err := kafkaProperties(&Target{Username: "u"})
 	requireKind(t, err, KindConfig)
 }
-

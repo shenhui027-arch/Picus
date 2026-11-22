@@ -34,7 +34,7 @@ func TestHTTPAllowlistedPaths(t *testing.T) {
 
 func TestHTTPTemplatePolicyAndRendering(t *testing.T) {
 	tool := Tool{Name: "pd_hotspot", Component: "tidb-pd", Description: "Read PD hotspots.",
-		Params: []Param{{Name: "kind", Type: TypeEnum, Required: true, Values: []string{"read", "write"}}},
+		Params:  []Param{{Name: "kind", Type: TypeEnum, Required: true, Values: []string{"read", "write"}}},
 		Builtin: &Builtin{Name: BuiltinHTTPGet, Args: map[string]string{"path": "/pd/api/v1/hotspot/regions/{{kind}}"}},
 	}
 	if problems := Check(Manifest{Version: ManifestVersion, Tools: []Tool{tool}}); len(problems) != 0 {
@@ -71,7 +71,7 @@ func TestHTTPTemplatePolicyAndRendering(t *testing.T) {
 
 func TestHTTPRequiresAnExplicitReadOnlyRoute(t *testing.T) {
 	spec := &HTTPSpec{Routes: []HTTPRoute{{
-		Path: "/api/instance/{host}/{port}",
+		Path:     "/api/instance/{host}/{port}",
 		Segments: map[string]string{"host": "^[a-z0-9.-]+$", "port": "^[0-9]{1,5}$"},
 	}}}
 	if v := checkHTTPRequest(spec, &HTTPRequest{Path: "/api/instance/db-1/3306"}); v != nil {

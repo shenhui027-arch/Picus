@@ -84,7 +84,7 @@ func checkHTTPTemplate(template string, params map[string]Param, query bool, che
 		return nil // The rendered value is checked against the route in the Edge.
 	}
 	type choice struct {
-		token string
+		token  string
 		values []string
 	}
 	var choices []choice

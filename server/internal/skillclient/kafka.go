@@ -104,29 +104,38 @@ func kafkaVersion(ctx context.Context, client *kgo.Client, admin *kadm.Client, m
 	// Both probes are fixed, read-only Kafka management requests with the caller's deadline.
 	if _, _, err := kafkaQuorum(ctx, client, metadata); err == nil {
 		found.Traits["mode"] = "kraft"
-	} else if kafkaQuorumUnsupported(err) {
-		found.Traits["mode"] = "zookeeper"
 	}
 	versions, err := admin.ApiVersions(ctx)
 	if err != nil {
 		return found
 	}
 	var best skilltool.Version
-	sawModern, uncertain := false, false
+	sawModern, uncertain, zkController := false, false, false
 	for _, broker := range versions.Sorted() {
-		if broker.Err != nil || broker.Raw() == nil {
+		response := broker.Raw()
+		if broker.Err != nil || response == nil || response.ErrorCode != 0 {
 			continue
 		}
 		// KIP-896 removed these legacy API versions in 4.0. Keep the version
 		// unknown if that capability conflicts with a lower version guess.
 		var modernProduce, modernFetch bool
-		for _, api := range broker.Raw().ApiKeys {
-			switch api.ApiKey {
-			case 0:
+		var leaderAndISR, describeQuorum bool
+		for _, api := range response.ApiKeys {
+			switch kmsg.Key(api.ApiKey) {
+			case kmsg.Produce:
 				modernProduce = api.MinVersion >= 3
-			case 1:
+			case kmsg.Fetch:
 				modernFetch = api.MinVersion >= 4
+			case kmsg.LeaderAndISR:
+				leaderAndISR = true
+			case kmsg.DescribeQuorum:
+				describeQuorum = true
 			}
+		}
+		// LeaderAndISR is a ZooKeeper broker API. In a migration, a ZooKeeper
+		// broker can still advertise it while a separate KRaft controller is active.
+		if broker.NodeID == metadata.Controller && leaderAndISR && !describeQuorum {
+			zkController = true
 		}
 		modern := modernProduce && modernFetch
 		sawModern = sawModern || modern
@@ -146,6 +155,8 @@ func kafkaVersion(ctx context.Context, client *kgo.Client, admin *kadm.Client, m
 	}
 	if sawModern || best.Matches(">=4") {
 		found.Traits["mode"] = "kraft"
+	} else if found.Traits["mode"] == "" && zkController {
+		found.Traits["mode"] = "zookeeper"
 	}
 	if !uncertain {
 		found.Raw = best.Raw
@@ -182,6 +193,8 @@ func connectKafka(ctx context.Context, t *Target) (*kgo.Client, *kadm.Client, ka
 		kgo.SeedBrokers(t.Endpoints...), kgo.ClientID("picus-edge"),
 		kgo.RequestTimeoutOverhead(5 * time.Second), kgo.RetryTimeout(remaining(ctx, t.Timeout)),
 		kgo.RequestRetries(2), kgo.BrokerMaxReadBytes(defaultReadBudget),
+		// franz-go validates the fetch limit even for clients that only send admin requests.
+		kgo.FetchMaxBytes(defaultReadBudget),
 		kgo.Dialer(func(dctx context.Context, network, address string) (net.Conn, error) {
 			brokerTLS := cfg
 			if cfg != nil {

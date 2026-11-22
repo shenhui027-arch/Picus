@@ -354,7 +354,6 @@ func writeRole(out io.Writer, fields []any, limit int) (bool, error) {
 	return false, nil
 }
 
-
 func writeRedisACLLog(out io.Writer, entries []any) error {
 	allowed := []string{"count", "reason", "context", "username", "age-seconds", "entry-id", "timestamp-created", "timestamp-last-updated"}
 	for _, item := range entries {

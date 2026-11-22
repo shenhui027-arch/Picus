@@ -123,7 +123,7 @@
   variants:
     # https://doris.apache.org/releases/v2.1/release-2.1.11/
     - versions: ">=2.1.11 <3 || >=3.0.5"
-      sql: {"statement":"SELECT job_id, job_name, db_name, table_name, state, current_task_num, pause_time, current_abort_task_num, is_abnormal_pause, lag FROM information_schema.routine_load_jobs LIMIT {{limit}}","format":"batch"}
+      sql: {"statement":"SELECT job_id, job_name, db_name, table_name, state, current_task_num, pause_time, current_abort_task_num, is_abnormal_pause, `lag` FROM information_schema.routine_load_jobs LIMIT {{limit}}","format":"batch"}
 
 - id: doris.workload_groups
   component: doris

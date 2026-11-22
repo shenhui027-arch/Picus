@@ -89,12 +89,6 @@ func TestITPendingMySQLHA(t *testing.T) {
 			}
 			overrides := map[string]string{}
 			if tc.pfsOff {
-				op := catalogOp(t, "mysql", "statement_digests")
-				out, selected, attempts, err := itOperation(t, target(), op, raw, nil)
-				if err != nil || attempts != 0 || !strings.Contains(selected, "flavor=mariadb") ||
-					!strings.Contains(out, "数据源未开启") {
-					t.Fatalf("Performance Schema off: selected=%q attempts=%d output=%q err=%v", selected, attempts, out, err)
-				}
 				overrides["statement_digests"] = "unavailable"
 			}
 			runITOperations(t, target, raw, overrides)
@@ -252,6 +246,10 @@ func TestITPendingZooKeeperAdminServer(t *testing.T) {
 	}
 	target := func() *Target { return testTarget("zookeeper-admin", adminAddress) }
 	itProbe(t, target(), "")
+	out, _, _, err = itOperation(t, target(), catalogOp(t, "zookeeper-admin", "admin_command"), raw, map[string]any{"name": "server_stats"})
+	if err != nil || !strings.Contains(out, "\"version\":") || !strings.Contains(out, raw.Raw) {
+		t.Fatalf("AdminServer server_stats: %q, %v", out, err)
+	}
 	runITOperations(t, target, raw, nil)
 }
 

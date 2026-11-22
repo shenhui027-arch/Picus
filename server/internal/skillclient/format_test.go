@@ -37,4 +37,3 @@ func TestWriteRowsStyles(t *testing.T) {
 		t.Errorf("batch escaping: %q %v", out.String(), err)
 	}
 }
-

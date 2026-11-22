@@ -276,7 +276,7 @@ func pgSelectTokens(tokens []string, ctes map[string]bool, function string, limi
 			if end < 0 {
 				return sqlRefusal("sql.syntax", "SQL 定界符不完整")
 			}
-			inner := tokens[i+1:end]
+			inner := tokens[i+1 : end]
 			var violation *Violation
 			if len(inner) > 0 && (inner[0] == "SELECT" || inner[0] == "WITH") && token == "(" {
 				violation = pgQuery(inner, ctes, limits, nil)

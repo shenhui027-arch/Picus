@@ -9,15 +9,30 @@
 # Ephemeral containers and their volumes are removed. Images are left for the operator.
 # Go runs in a container, as in tools/gate.sh, so the host only needs Docker.
 # Usage: tools/skill-clients-it.sh [go test -run pattern]
+# Set SKIP_DORIS=1 to skip Doris 2.1 and 3.0 when the Docker host's vm.max_map_count is below 2000000.
+# Set WAIT_SECONDS to change the readiness retry limit (default 300, with a one-second delay).
+# Set WITH_TIKV=1 to run the TiDB/PD matrix with one TiKV per version.
 # The verification record (one table row per operation, variant and version) is written to
 # skill-clients-record.md in the current directory.
 set -u
 ROOT=$(git rev-parse --show-toplevel) || exit 2
 cd "$ROOT" || exit 2
 RUN=${1:-.}
+SKIP_DORIS=${SKIP_DORIS:-0}
+WAIT_SECONDS=${WAIT_SECONDS:-300}
+WITH_TIKV=${WITH_TIKV:-0}
 NET=picus-it-$$
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/picus-it.XXXXXX") || exit 2
 NAMES="redis6 redis redis-tls mysql57 mysql postgres13 postgres zookeeper kafka-zk-zookeeper kafka-zk kafka tidb pd starrocks doris-fe doris-be redis8 redis8-cluster valkey8 valkey9 mysql80 mysql97 mysql267 mysql-gr mariadb114 mariadb-galera pxc proxysql postgres17 postgres18 postgres16-standby postgres16-cascade zookeeper-srvr kafka41 tidb85 pd85 starrocks40 doris30-fe doris30-be"
+WITHOUT_TIKV=1
+if [ "$WITH_TIKV" = 1 ]; then
+  WITHOUT_TIKV=0
+  NAMES="$NAMES tikv tikv85"
+fi
+if [ "$SKIP_DORIS" = 1 ]; then
+  NAMES=${NAMES/ doris-fe doris-be/}
+  NAMES=${NAMES/ doris30-fe doris30-be/}
+fi
 RECORD_OUT=$(pwd)/skill-clients-record.md
 cleanup() {
   for n in $NAMES; do docker rm -fv "$NET-$n" >/dev/null 2>&1; done
@@ -28,7 +43,7 @@ trap cleanup EXIT
 fail() { echo "skill-clients-it: $*" >&2; exit 1; }
 wait_for() {  # wait_for <what> <command...>
   local what=$1; shift
-  for _ in $(seq 1 120); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done
+  for _ in $(seq 1 "$WAIT_SECONDS"); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done
   fail "$what did not become ready"
 }
 run() {  # run <name> <docker run arguments...>: the container answers to <name> on the network
@@ -87,16 +102,32 @@ log.dirs=/tmp/kraft-combined-logs
 EOF
 run kafka -v "$WORK/kafka:/mnt/shared/config:ro" apache/kafka:3.9.1
 
-# TiDB standalone (its embedded store, no PD) for the SQL operations, and a single PD for the HTTP ones.
-run tidb pingcap/tidb:v7.5.1
-run pd pingcap/pd:v7.5.1 --name=pd --data-dir=/data --client-urls=http://0.0.0.0:2379 --advertise-client-urls=http://pd:2379 \
-  --peer-urls=http://0.0.0.0:2380 --advertise-peer-urls=http://pd:2380 --initial-cluster=pd=http://pd:2380
+# The default uses embedded TiDB storage and standalone PD. With TiKV, bootstrap before starting TiDB.
+# https://github.com/pingcap/tidb-docker-compose/blob/master/docker-compose.yml
+run_tidb_pair() {
+  local tidb=$1 pd=$2 tikv=$3 version=$4
+  run "$pd" "pingcap/pd:$version" --name="$pd" --data-dir=/data \
+    --client-urls=http://0.0.0.0:2379 --advertise-client-urls="http://$pd:2379" \
+    --peer-urls=http://0.0.0.0:2380 --advertise-peer-urls="http://$pd:2380" --initial-cluster="$pd=http://$pd:2380"
+  if [ "$WITH_TIKV" = 1 ]; then
+    wait_for "$pd" docker exec "$NET-$pd" sh -c 'wget -qO- http://127.0.0.1:2379/pd/api/v1/version'
+    run "$tikv" "pingcap/tikv:$version" --addr=0.0.0.0:20160 --advertise-addr="$tikv:20160" --data-dir=/data --pd="$pd:2379"
+    wait_for "$tikv bootstrap" docker exec "$NET-$pd" sh -c \
+      'wget -qO- http://127.0.0.1:2379/pd/api/v1/stores | grep -Eq "\"count\"[[:space:]]*:[[:space:]]*[1-9]"'
+    run "$tidb" "pingcap/tidb:$version" --store=tikv --path="$pd:2379" --advertise-address="$tidb"
+  else
+    run "$tidb" "pingcap/tidb:$version"
+  fi
+}
+run_tidb_pair tidb pd tikv v7.5.1
 
 # StarRocks all-in-one (FE and BE in one container) and Doris with one FE and one BE. Doris's BE
 # needs vm.max_map_count >= 2000000 on the Docker host.
 run starrocks starrocks/allin1-ubuntu:3.3.9
-run doris-fe -e FE_SERVERS=fe1:doris-fe:9010 -e FE_ID=1 apache/doris:fe-2.1.7
-run doris-be -e FE_SERVERS=fe1:doris-fe:9010 -e BE_ADDR=doris-be:9050 apache/doris:be-2.1.7
+if [ "$SKIP_DORIS" != 1 ]; then
+  run doris-fe -e FE_SERVERS=fe1:doris-fe:9010 -e FE_ID=1 apache/doris:fe-2.1.7
+  run doris-be -e FE_SERVERS=fe1:doris-fe:9010 -e BE_ADDR=doris-be:9050 apache/doris:be-2.1.7
+fi
 
 
 # Added matrix. Fixture credentials are local to the disposable Docker network.
@@ -177,13 +208,13 @@ log.dirs=/tmp/kraft-combined-logs
 EOF
 run kafka41 -v "$WORK/kafka41:/mnt/shared/config:ro" apache/kafka:4.1.1
 
-run tidb85 pingcap/tidb:v8.5.7
-run pd85 pingcap/pd:v8.5.7 --name=pd85 --data-dir=/data --client-urls=http://0.0.0.0:2379 --advertise-client-urls=http://pd85:2379 \
-  --peer-urls=http://0.0.0.0:2380 --advertise-peer-urls=http://pd85:2380 --initial-cluster=pd85=http://pd85:2380
+run_tidb_pair tidb85 pd85 tikv85 v8.5.7
 run starrocks40 starrocks/allin1-ubuntu:4.0.8
-# https://hub.docker.com/r/apache/doris — 待确认：3.0.8 FE/BE 标签与宿主架构兼容。
-run doris30-fe -e FE_SERVERS=fe1:doris30-fe:9010 -e FE_ID=1 apache/doris:fe-3.0.8
-run doris30-be -e FE_SERVERS=fe1:doris30-fe:9010 -e BE_ADDR=doris30-be:9050 apache/doris:be-3.0.8
+if [ "$SKIP_DORIS" != 1 ]; then
+  # https://hub.docker.com/r/apache/doris — 待确认：3.0.8 FE/BE 标签与宿主架构兼容。
+  run doris30-fe -e FE_SERVERS=fe1:doris30-fe:9010 -e FE_ID=1 apache/doris:fe-3.0.8
+  run doris30-be -e FE_SERVERS=fe1:doris30-fe:9010 -e BE_ADDR=doris30-be:9050 apache/doris:be-3.0.8
+fi
 
 wait_for redis8 docker exec "$NET-redis8" redis-cli -a it-redis-pass --no-auth-warning ping
 wait_for valkey8 docker exec "$NET-valkey8" valkey-cli -a it-redis-pass --no-auth-warning ping
@@ -195,7 +226,9 @@ docker exec -d "$NET-kafka41" /opt/kafka/bin/kafka-console-consumer.sh --bootstr
   --topic picus-it-consumer --group picus-it-consumer --consumer-property group.protocol=consumer || fail "Kafka consumer protocol fixture"
 wait_for pd85 docker exec "$NET-pd85" sh -c 'wget -qO- http://127.0.0.1:2379/pd/api/v1/version'
 wait_for starrocks40 docker exec "$NET-starrocks40" sh -c 'mysql -h127.0.0.1 -P9030 -uroot -e "SHOW BACKENDS" | grep -q true'
-wait_for doris30-fe docker exec "$NET-doris30-fe" sh -c 'mysql -h127.0.0.1 -P9030 -uroot -e "SHOW BACKENDS" | grep -q true'
+if [ "$SKIP_DORIS" != 1 ]; then
+  wait_for doris30-fe docker exec "$NET-doris30-fe" sh -c 'mysql -h127.0.0.1 -P9030 -uroot -e "SHOW BACKENDS" | grep -q true'
+fi
 
 wait_for redis6 docker exec "$NET-redis6" redis-cli -a it-redis-pass --no-auth-warning ping
 wait_for redis docker exec "$NET-redis" redis-cli -a it-redis-pass --no-auth-warning ping
@@ -208,8 +241,13 @@ wait_for kafka-zk docker exec "$NET-kafka-zk" kafka-broker-api-versions --bootst
 wait_for kafka docker exec "$NET-kafka" /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092
 wait_for pd docker exec "$NET-pd" sh -c 'wget -qO- http://127.0.0.1:2379/pd/api/v1/version'
 wait_for starrocks docker exec "$NET-starrocks" sh -c 'mysql -h127.0.0.1 -P9030 -uroot -e "SHOW BACKENDS" | grep -q true'
-wait_for doris-fe docker exec "$NET-doris-fe" sh -c 'mysql -h127.0.0.1 -P9030 -uroot -e "SELECT 1"'
-sleep 10  # TiDB's image has no client to poll it with; give it time to bootstrap its system tables.
+if [ "$SKIP_DORIS" != 1 ]; then
+  wait_for doris-fe docker exec "$NET-doris-fe" sh -c 'mysql -h127.0.0.1 -P9030 -uroot -e "SELECT 1"'
+fi
+# TiDB's images lack a SQL client, so probe them from the MySQL container.
+for m in tidb tidb85; do
+  wait_for "$m" docker exec "$NET-mysql" mysql --protocol=TCP -h"$m" -P4000 -uroot -e 'SELECT 1'
+done
 
 # Read-only accounts, as the deployment guide recommends.
 
@@ -299,6 +337,10 @@ docker exec "$NET-kafka" /opt/kafka/bin/kafka-configs.sh --bootstrap-server loca
 chmod 644 "$WORK"/*.pem 2>/dev/null
 
 mkdir -p "$WORK/record" && : > "$WORK/record/record.md"
+DORIS_ENV=()
+if [ "$SKIP_DORIS" != 1 ]; then
+  DORIS_ENV=(-e PICUS_IT_DORIS_ADDR=doris-fe:9030 -e PICUS_IT_DORIS30_ADDR=doris30-fe:9030)
+fi
 MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" -v "$ROOT:/repo" -v "$WORK:/it:ro" -v "$WORK/record:/it-record" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build \
   -w /repo/server -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" \
   -e PICUS_IT_REDIS6_ADDR=redis6:6379 -e PICUS_IT_REDIS_ADDR=redis:6379 -e PICUS_IT_REDIS_PASSWORD=it-redis-pass \
@@ -311,7 +353,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" -v "$ROOT:/repo" -v "$WORK:/
   -e PICUS_IT_KAFKA_SASL_USER=picus -e PICUS_IT_KAFKA_SASL_PASSWORD=it-kafka-pass \
   -e PICUS_IT_ZOOKEEPER_ADDR=zookeeper:2181 \
   -e PICUS_IT_TIDB_ADDR=tidb:4000 -e PICUS_IT_TIDB_USER=root -e PICUS_IT_PD_ADDR=pd:2379 \
-  -e PICUS_IT_STARROCKS_ADDR=starrocks:9030 -e PICUS_IT_DORIS_ADDR=doris-fe:9030 \
+  -e PICUS_IT_STARROCKS_ADDR=starrocks:9030 \
   -e PICUS_IT_MYSQL_ROOT_PASSWORD=it-root-pass -e PICUS_IT_POSTGRES_ROOT_USER=postgres -e PICUS_IT_POSTGRES_ROOT_PASSWORD=it-root-pass \
   -e PICUS_IT_REDIS8_ADDR=redis8:6379 -e PICUS_IT_REDIS8_CLUSTER_ADDR=redis8-cluster:6379 \
   -e PICUS_IT_VALKEY8_ADDR=valkey8:6379 -e PICUS_IT_VALKEY9_ADDR=valkey9:6379 \
@@ -324,10 +366,19 @@ MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" -v "$ROOT:/repo" -v "$WORK:/
   -e PICUS_IT_KAFKA41_ADDR=kafka41:9092 \
   -e PICUS_IT_ZOOKEEPER_SRVR_ADDR=zookeeper-srvr:2181 -e PICUS_IT_ZOOKEEPER_ADMIN_ADDR=zookeeper-srvr:8080 \
   -e PICUS_IT_TIDB85_ADDR=tidb85:4000 -e PICUS_IT_PD85_ADDR=pd85:2379 \
-  -e PICUS_IT_STARROCKS40_ADDR=starrocks40:9030 -e PICUS_IT_DORIS30_ADDR=doris30-fe:9030 \
+  -e PICUS_IT_WITHOUT_TIKV="$WITHOUT_TIKV" \
+  -e PICUS_IT_STARROCKS40_ADDR=starrocks40:9030 \
+  ${DORIS_ENV[@]+"${DORIS_ENV[@]}"} \
   -e PICUS_IT_RECORD=/it-record/record.md \
   golang:1.24-alpine sh -c "go test -count=1 -p 1 -run '$RUN' ./internal/skillclient/ ./internal/edge/ ./internal/skillops/ ./internal/skilltool/"
 status=$?
-{ echo "| 组件 | 版本 | 操作 | 变体 | 结果 | 故障复现 |"; echo "|---|---|---|---|---|---|"; cat "$WORK/record/record.md"; } > "$RECORD_OUT"
+{
+  echo "| 组件 | 版本 | 操作 | 变体 | 结果 | 故障复现 |"
+  echo "|---|---|---|---|---|---|"
+  cat "$WORK/record/record.md"
+  if [ "$SKIP_DORIS" = 1 ]; then
+    printf '\nDoris：已跳过，原因：宿主 vm.max_map_count 低于 2000000\n'
+  fi
+} > "$RECORD_OUT"
 echo "verification record: $RECORD_OUT"
 exit $status

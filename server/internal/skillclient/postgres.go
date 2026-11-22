@@ -201,9 +201,9 @@ func connectPostgres(ctx context.Context, t *Target, database string) (*pgx.Conn
 	}
 	config.RuntimeParams = map[string]string{
 		"default_transaction_read_only": "on",
-		"search_path": "pg_catalog",
-		"statement_timeout": strconv.FormatInt(remaining(ctx, t.Timeout).Milliseconds(), 10),
-		"application_name": "picus-edge",
+		"search_path":                   "pg_catalog",
+		"statement_timeout":             strconv.FormatInt(remaining(ctx, t.Timeout).Milliseconds(), 10),
+		"application_name":              "picus-edge",
 	}
 	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
@@ -227,4 +227,3 @@ func postgresFailure(ctx context.Context, t *Target, err error, fallback Kind) e
 	}
 	return t.failure(ctx, err, fallback)
 }
-

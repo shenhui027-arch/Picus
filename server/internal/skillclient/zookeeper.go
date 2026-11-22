@@ -65,4 +65,3 @@ func zooKeeperWord(ctx context.Context, t *Target, word string, out io.Writer) e
 	_, err = io.Copy(out, reader)
 	return outputError(t, ctx, err)
 }
-

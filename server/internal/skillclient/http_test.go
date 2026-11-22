@@ -109,7 +109,6 @@ func TestHTTPProbeVersion(t *testing.T) {
 	}
 }
 
-
 func TestHTTPResponseLimitsAndMasking(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

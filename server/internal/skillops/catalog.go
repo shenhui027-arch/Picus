@@ -24,11 +24,11 @@ var files embed.FS
 // Op is one active operation and its ordered variants.
 type Op struct {
 	ID, Component, Name, Title, TitleZhTW, TitleEn, Intent string
-	TimeoutSeconds, MaxOutputKB, MaxRows int
-	NormalPattern string
-	Params []skilltool.Param
-	Requires []skilltool.Precheck
-	Variants []skilltool.Variant
+	TimeoutSeconds, MaxOutputKB, MaxRows                   int
+	NormalPattern                                          string
+	Params                                                 []skilltool.Param
+	Requires                                               []skilltool.Precheck
+	Variants                                               []skilltool.Variant
 }
 
 // Tool builds the run-time declaration of op (Kind op).
@@ -41,26 +41,26 @@ func (o Op) Tool() skilltool.Tool {
 }
 
 type entry struct {
-	ID             string                 `yaml:"id"`
-	Component      *string                `yaml:"component,omitempty"`
-	Title          *string                `yaml:"title,omitempty"`
-	TitleZhTW      *string                `yaml:"title.zh-TW,omitempty"`
-	TitleEn        *string                `yaml:"title.en,omitempty"`
-	Intent         *string                `yaml:"intent,omitempty"`
-	TimeoutSeconds *int                   `yaml:"timeout_seconds,omitempty"`
-	MaxOutputKB    *int                   `yaml:"max_output_kb,omitempty"`
-	MaxRows        *int                   `yaml:"max_rows,omitempty"`
-	NormalPattern  *string                `yaml:"normal_pattern,omitempty"`
-	Params         *[]skilltool.Param     `yaml:"params,omitempty"`
-	Requires       *[]skilltool.Precheck  `yaml:"requires,omitempty"`
-	Variants       []variantEntry         `yaml:"variants,omitempty"`
-	Disable        *bool                  `yaml:"disable,omitempty"`
+	ID             string                `yaml:"id"`
+	Component      *string               `yaml:"component,omitempty"`
+	Title          *string               `yaml:"title,omitempty"`
+	TitleZhTW      *string               `yaml:"title.zh-TW,omitempty"`
+	TitleEn        *string               `yaml:"title.en,omitempty"`
+	Intent         *string               `yaml:"intent,omitempty"`
+	TimeoutSeconds *int                  `yaml:"timeout_seconds,omitempty"`
+	MaxOutputKB    *int                  `yaml:"max_output_kb,omitempty"`
+	MaxRows        *int                  `yaml:"max_rows,omitempty"`
+	NormalPattern  *string               `yaml:"normal_pattern,omitempty"`
+	Params         *[]skilltool.Param    `yaml:"params,omitempty"`
+	Requires       *[]skilltool.Precheck `yaml:"requires,omitempty"`
+	Variants       []variantEntry        `yaml:"variants,omitempty"`
+	Disable        *bool                 `yaml:"disable,omitempty"`
 }
 
 type variantEntry struct {
-	Versions       string                 `yaml:"versions,omitempty"`
-	When           map[string]string      `yaml:"when,omitempty"`
-	Requires       []skilltool.Precheck   `yaml:"requires,omitempty"`
+	Versions          string               `yaml:"versions,omitempty"`
+	When              map[string]string    `yaml:"when,omitempty"`
+	Requires          []skilltool.Precheck `yaml:"requires,omitempty"`
 	skilltool.Request `yaml:",inline"`
 }
 
@@ -95,7 +95,7 @@ var key = catalog.KeyField("id")
 func init() {
 	catalog.Register(catalog.Domain{
 		Name: "技能操作", Dir: SiteDir, Key: key, Apply: catalog.Hot, Build: build,
-		Builtin: func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(files, opsPattern, key) },
+		Builtin:   func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(files, opsPattern, key) },
 		Effective: effectiveDocs,
 		Fields: []catalog.FieldRule{
 			{Path: "component", Merge: "fixed", Note: "组件与操作 ID 的前缀一致。"},

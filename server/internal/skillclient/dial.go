@@ -149,4 +149,3 @@ func finishOutput(out io.Writer, data []byte) error {
 	}
 	return err
 }
-
