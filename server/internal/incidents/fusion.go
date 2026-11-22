@@ -164,10 +164,11 @@ func (f fuser) catalog() *fusionRules {
 
 // relation is what pair found between two incidents.
 type relation struct {
-	score   int
-	reasons []Reason
-	toward  int // as Link.Toward, from the first incident to the second
-	unknown bool
+	score       int
+	reasons     []Reason
+	toward      int // as Link.Toward, from the first incident to the second
+	unknown     bool
+	delayedCall bool // the later alert is on a caller of the earlier alert's object
 }
 
 // samePeerScope is whether equal values of a peer label name one group: a replica set is named
@@ -226,8 +227,8 @@ func directed(kind string) bool {
 
 // pair scores how related a and b are. The strongest of the object, topology, service and peer signals
 // counts, the shared labels and closeness in time add to it. Weak topology evidence only explains
-// a relation that did not score. A topology, service or peer relation counts half when the current
-// episodes started more than a window apart, so a long-running incident draws in less nearby noise.
+// a relation that did not score. Topology, service and peer relations count half beyond the window,
+// except for a bounded delay in an alert on a caller of an already-alerting dependency.
 func (f fuser) pair(a, b *fusionItem) relation {
 	w := f.cfg.Weights
 	var r relation
@@ -236,6 +237,7 @@ func (f fuser) pair(a, b *fusionItem) relation {
 	consider := func(score int, reason Reason) bool {
 		if score > structural {
 			structural, strongest = score, reason
+			r.delayedCall = false
 			return true
 		}
 		return false
@@ -270,8 +272,14 @@ func (f fuser) pair(a, b *fusionItem) relation {
 			if !overlap && hostOnly(a, b, *candidate) {
 				continue
 			}
-			if consider(weigh(f.linkScore(*candidate)), Reason{Code: candidate.Kind, Params: map[string]any{"hops": candidate.Hops, "path": candidate.Path}}) {
+			delayedCall := f.delayedCall(a, b, *candidate, gap)
+			score := f.linkScore(*candidate)
+			if !delayedCall {
+				score = weigh(score)
+			}
+			if consider(score, Reason{Code: candidate.Kind, Params: map[string]any{"hops": candidate.Hops, "path": candidate.Path}}) {
 				r.toward = 0
+				r.delayedCall = delayedCall
 				if directed(candidate.Kind) {
 					r.toward = candidate.Toward
 				}
@@ -336,6 +344,18 @@ func (f fuser) pair(a, b *fusionItem) relation {
 	return r
 }
 
+// A downstream fault can alert well before its callers, especially when their alerts wait on
+// slow requests to finish. Bound the exception by both the start gap and any recovery gap.
+func (f fuser) delayedCall(a, b *fusionItem, link Link, gap time.Duration) bool {
+	if link.Kind != LinkCalls || link.Toward == 0 || gap > 2*f.cfg.Window || scopeConflict(a.Labels, b.Labels) {
+		return false
+	}
+	if link.Toward == -1 {
+		a, b = b, a
+	}
+	return a.StartedAt.After(b.StartedAt) && (b.EndedAt == nil || a.StartedAt.Sub(*b.EndedAt) <= f.cfg.Window)
+}
+
 // hostOnly is the overlap guard for a scoring match across services on one host, whether the
 // objects name that host themselves or the topology places them there.
 func hostOnly(a, b *fusionItem, link Link) bool {
@@ -384,19 +404,29 @@ type choice struct {
 }
 
 // related is, for every group the incident is related enough to, its best relation there, the best
-// first (as better orders them). The incident joins the first; fuse merges into it those of the
-// others it relates to at the merge threshold or above.
-func (f fuser) related(inc *fusionItem, candidates []*fusionItem, groupStart map[int64]time.Time) []choice {
+// first (as better orders them). An ended group is a fallback for a delayed caller, and only the
+// best such group is eligible. Otherwise fuse may merge additional active groups at the merge threshold.
+func (f fuser) related(inc *fusionItem, candidates []*fusionItem, groupStart map[int64]time.Time, endedGroups map[int64]bool) []choice {
 	best := map[int64]choice{}
+	var ended choice
 	for _, c := range candidates {
 		rel := f.pair(inc, c)
 		if rel.score < f.cfg.Threshold {
 			continue
 		}
 		next := choice{groupID: c.GroupID, relatedTo: c.ID, rel: rel}
+		if endedGroups[c.GroupID] {
+			if rel.delayedCall && (ended.groupID == 0 || better(next, ended, groupStart)) {
+				ended = next
+			}
+			continue
+		}
 		if prev, ok := best[c.GroupID]; !ok || better(next, prev, groupStart) {
 			best[c.GroupID] = next
 		}
+	}
+	if len(best) == 0 && ended.groupID != 0 {
+		return []choice{ended}
 	}
 	out := make([]choice, 0, len(best))
 	for _, c := range best {

@@ -17,7 +17,8 @@ const topologySchema = `{
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "node": {"type": "string", "description": "起点的名称或 ID；同名时可写成「名称@主机」；只查概览时可省略。"},
+    "node": {"type": "string", "description": "起点的名称或 ID；同名时可写「名称@主机」，也可用 kind 指定起点类型。仍有多个候选时，使用返回的 ID；只查概览时可省略。"},
+    "kind": {"type": "string", "enum": ["application", "service", "process", "workload", "middleware", "external", "cluster", "host", "container", "network_device", "interface"], "description": "起点的节点类型，用于区分同名节点，例如同一主机上的 service 和 container。需同时提供 node。"},
     "direction": {"type": "string", "enum": ["downstream", "upstream", "both"], "default": "both", "description": "下游是起点依赖的节点，上游是依赖起点、可能受它影响的节点。"},
     "relations": {"type": "array", "items": {"type": "string", "enum": ["calls", "depends_on", "talks_to", "runs_on", "belongs_to", "connects", "monitors"]}, "description": "只沿指定关系遍历；默认包含监控关系以外的连线。"},
     "kinds": {"type": "array", "items": {"type": "string", "enum": ["application", "service", "process", "workload", "middleware", "external", "cluster", "host", "container", "network_device", "interface"]}, "description": "只列出指定类型的节点和起点，遍历仍可经过其他类型。"},
@@ -71,6 +72,7 @@ func (t *toolset) getTopology() agent.Tool {
 func (t *toolset) runTopology(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 	var a struct {
 		Node      string   `json:"node"`
+		Kind      string   `json:"kind"`
 		Direction string   `json:"direction"`
 		Relations []string `json:"relations"`
 		Kinds     []string `json:"kinds"`
@@ -84,7 +86,7 @@ func (t *toolset) runTopology(ctx context.Context, user auth.User, raw json.RawM
 		return agent.ToolResult{}, err
 	}
 	q := agent.TopologyQuery{
-		Node: strings.TrimSpace(a.Node), Direction: a.Direction, Relations: a.Relations,
+		Node: strings.TrimSpace(a.Node), NodeKind: a.Kind, Direction: a.Direction, Relations: a.Relations,
 		Kinds: a.Kinds, Hops: 2, Detail: a.Detail,
 	}
 	if q.Direction == "" {
@@ -100,6 +102,14 @@ func (t *toolset) runTopology(ctx context.Context, user auth.User, raw json.RawM
 	}
 	if q.Direction != "both" && q.Node == "" {
 		return agent.ToolResult{}, userError("查遍历需要用 node 指明起点")
+	}
+	if q.NodeKind != "" {
+		if q.Node == "" {
+			return agent.ToolResult{}, userError("kind 需与 node 一起提供")
+		}
+		if !topologyNodeKind(q.NodeKind) {
+			return agent.ToolResult{}, userError("kind 不支持此节点类型：%q", q.NodeKind)
+		}
 	}
 	if a.Hops != nil {
 		q.Hops = *a.Hops
@@ -123,9 +133,7 @@ func (t *toolset) runTopology(ctx context.Context, user auth.User, raw json.RawM
 		}
 	}
 	for _, kind := range q.Kinds {
-		switch kind {
-		case "application", "service", "process", "workload", "middleware", "external", "cluster", "host", "container", "network_device", "interface":
-		default:
+		if !topologyNodeKind(kind) {
 			return agent.ToolResult{}, userError("kinds 包含不支持的节点类型：%q", kind)
 		}
 	}
@@ -136,6 +144,10 @@ func (t *toolset) runTopology(ctx context.Context, user auth.User, raw json.RawM
 	var missing *topology.NodeNotFoundError
 	if errors.As(err, &missing) {
 		res, err := result(map[string]any{"node": missing.Name, "found": false, "note": "平台拓扑里" + missing.Error()}, "拓扑里没有这个节点")
+		if q.NodeKind != "" {
+			// A typed miss says nothing about a node of the same name and a different kind.
+			return res, err
+		}
 		res.Observation = agent.ObservationNotFound
 		// ExactObjectNames uses instance for a generic name and also extracts the host from host:port.
 		res.Targets = []agent.Target{{Labels: map[string]string{"instance": missing.Name}}}
@@ -167,4 +179,12 @@ func (t *toolset) runTopology(ctx context.Context, user auth.User, raw json.RawM
 		}
 	}
 	return agent.ToolResult{Content: compact.String(), Summary: summary}, nil
+}
+
+func topologyNodeKind(kind string) bool {
+	switch kind {
+	case "application", "service", "process", "workload", "middleware", "external", "cluster", "host", "container", "network_device", "interface":
+		return true
+	}
+	return false
 }

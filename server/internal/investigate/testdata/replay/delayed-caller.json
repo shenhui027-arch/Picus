@@ -1,0 +1,21 @@
+{
+  "name": "下游告警已恢复，调用方稍后报出延迟",
+  "topology": [
+    {"kind": "calls", "from": "request-api", "to": "data-api", "toward": 1}
+  ],
+  "pushes": [
+    {"at": "12s", "alerts": [
+      {"id": "downstream", "status": "firing", "starts": "0s", "labels": {"alertname": "ErrorRate", "service": "data-api", "severity": "critical"}}
+    ]},
+    {"at": "2m12s", "alerts": [
+      {"id": "downstream", "status": "resolved", "starts": "0s", "ends": "2m", "labels": {"alertname": "ErrorRate", "service": "data-api", "severity": "critical"}}
+    ]},
+    {"at": "7m12s", "alerts": [
+      {"id": "caller", "status": "firing", "starts": "7m", "labels": {"alertname": "Latency", "service": "request-api", "severity": "critical"}}
+    ]},
+    {"at": "8m12s", "alerts": [
+      {"id": "caller", "status": "resolved", "starts": "7m", "ends": "8m", "labels": {"alertname": "Latency", "service": "request-api", "severity": "critical"}}
+    ]}
+  ],
+  "expect": {"groups": [{"members": ["caller"], "primary": "downstream"}], "auto": 1, "skipped": []}
+}

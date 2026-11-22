@@ -1090,7 +1090,7 @@ func TestRelatedIsDeterministic(t *testing.T) {
 	starts := map[int64]time.Time{20: t0, 30: t0, 40: t0}
 	want := [][2]int64{{20, 2}, {30, 3}, {40, 4}}
 	for range 5 {
-		got := f.related(self, candidates, starts)
+		got := f.related(self, candidates, starts, nil)
 		if len(got) != len(want) {
 			t.Fatalf("related: %+v, want %d groups", got, len(want))
 		}
@@ -1219,7 +1219,7 @@ func TestServiceWideAlertJoinsItsServicesFault(t *testing.T) {
 	}
 }
 
-// A group whose members have all recovered takes no new member: what fires next is another fault.
+// Sharing a host with an ended fault is not enough to join it.
 func TestEndedGroupTakesNoNewMember(t *testing.T) {
 	e := newEnv(t, testToken)
 	cpu := firing("HighCPU", "fp1", t0, "host", "node-1")
@@ -1229,6 +1229,61 @@ func TestEndedGroupTakesNoNewMember(t *testing.T) {
 	a, b := e.incidentOf("HighCPU", "node-1"), e.incidentOf("DiskFull", "node-1")
 	if e.group(a.ID).ID == e.group(b.ID).ID {
 		t.Fatalf("joined an ended group: %+v", e.group(b.ID))
+	}
+}
+
+func TestDelayedCallerJoinsRecentlyRecoveredDependency(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		kind string
+		lag  time.Duration
+		join bool
+	}{
+		{name: "direct call", kind: LinkCalls, lag: 7 * time.Minute, join: true},
+		{name: "only shared dependency", kind: LinkSharedDependency, lag: 7 * time.Minute},
+		{name: "too long since recovery", kind: LinkCalls, lag: 12 * time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, testToken)
+			rel := Link{Kind: tt.kind, Hops: 1, Toward: 1, Path: []string{"caller", "dependency"}}
+			if tt.kind == LinkSharedDependency {
+				rel.Hops, rel.Toward, rel.Path = 2, 0, []string{"caller", "shared", "dependency"}
+			}
+			e.service.UseTopology(topoOf([2]any{[2]string{"caller", "dependency"}, rel}))
+			a := firing("Latency", "dep", t0, "service", "dependency")
+			e.mustSend(a)
+			e.mustSend(resolved(a))
+			e.mustSend(firing("Latency", "caller", t0.Add(tt.lag), "service", "caller"))
+			dep, caller := e.incidentOf("Latency", "dependency"), e.incidentOf("Latency", "caller")
+			if got := caller.GroupID == dep.GroupID; got != tt.join {
+				t.Fatalf("caller joined the recovered dependency: %v, want %v", got, tt.join)
+			}
+			if tt.join && !slices.Contains(reasonCodes(memberOf(e.group(dep.ID), caller.ID)), LinkCalls) {
+				t.Fatal("membership lacks the directed call evidence")
+			}
+		})
+	}
+}
+
+func TestDelayedCallerJoinsOngoingDependencyBeyondWindow(t *testing.T) {
+	e := newEnv(t, testToken)
+	topo := topoOf(link(LinkCalls, "entry-service", "producer"))
+	topo.links[[2]string{"producer", "broker-instance"}] = Link{
+		Kind: LinkCalls, Hops: 2, Toward: 1, Path: []string{"producer", "producer-process", "broker-instance"},
+	}
+	topo.hosts("broker-node").withComponent("broker-node", "queue", "broker-instance")
+	e.service.UseTopology(topo)
+	e.mustSend(firing("Backlog", "aggregate", t0, "service", "queue"))
+	e.mustSend(firing("BacklogGrowing", "instance", t0.Add(3*time.Minute), "service", "queue", "host", "broker-node"))
+	e.mustSend(firing("Latency", "producer", t0.Add(15*time.Minute+30*time.Second), "service", "producer"))
+	e.mustSend(firing("Latency", "entry", t0.Add(17*time.Minute), "service", "entry-service"))
+	group := e.group(e.incidentOf("Backlog", "queue").ID)
+	producer := e.incidentOf("Latency", "producer")
+	if group.MemberCount != 4 || producer.GroupID != group.ID || e.incidentOf("Latency", "entry-service").GroupID != group.ID {
+		t.Fatalf("expected one group covering the dependency and its callers: %+v", e.all())
+	}
+	if m := memberOf(group, producer.ID); m.Score != 55 || !slices.Equal(reasonCodes(m), []string{LinkCalls}) {
+		t.Fatalf("producer membership lacks the two-hop call score: %+v", m)
 	}
 }
 

@@ -65,7 +65,7 @@ type replayAlert struct {
 }
 
 // replayed are the drills the platform is checked against; a fix adds the drill it makes pass.
-var replayed = []string{"h01", "h02", "h03", "h04", "h05", "f04", "f05", "f06", "f06-host", "f07"}
+var replayed = []string{"h01", "h02", "h03", "h04", "h05", "delayed-caller", "f04", "f05", "f06", "f06-host", "f07"}
 
 // Each field drill replayed against the platform: its incidents end up in the expected fault groups
 // with the expected primary, the fault is investigated automatically as often as expected, and what

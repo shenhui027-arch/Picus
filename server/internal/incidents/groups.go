@@ -101,7 +101,7 @@ func queryItems(ctx context.Context, q db, rest string, args ...any) ([]*fusionI
 	rows, err := q.Query(ctx, `SELECT `+itemColumns+` FROM incidents i
 		LEFT JOIN fault_group_members m ON m.incident_id = i.id
 		LEFT JOIN LATERAL (
-			SELECT started_at, ended_at FROM incident_episodes
+			SELECT started_at, ended_at, ended_by FROM incident_episodes
 			WHERE incident_id = i.id ORDER BY started_at DESC, id DESC LIMIT 1
 		) e ON true
 		LEFT JOIN LATERAL (
@@ -208,8 +208,8 @@ func (f fuser) locate(items []*fusionItem) {
 const excludedBy = `x.incident_a = LEAST($1, gm.incident_id) AND x.incident_b = GREATEST($1, gm.incident_id)`
 
 // fuse places an incident just opened or reopened into a fault group: the group of the incident it
-// is most related to in a group with another firing or acknowledged member, or a group of its own.
-// Recently recovered members still provide evidence for an active group. A reopened incident stays
+// is most related to in an active group, with a recently recovered group as a fallback for a delayed
+// caller. Otherwise it starts a group of its own. A reopened incident stays
 // where it is while its group is still going on, and always when a person put it there. A lone
 // member gets a new group if its previous episode ended more than the fusion window before reopening.
 // f was made before the transaction took any lock (Service.fuser).
@@ -240,30 +240,38 @@ func (s *Service) fuse(ctx context.Context, tx pgx.Tx, f fuser, id int64, reopen
 	// A group holding any incident a person took apart from this one is never where the rules put it.
 	candidates, err := queryItems(ctx, tx, `WHERE i.id <> $1 AND m.group_id <> $2
 		AND (i.status IN ('firing', 'acknowledged') OR (i.status = 'resolved' AND i.resolved_at > now() - make_interval(secs => $3)))
-		AND EXISTS (SELECT 1 FROM fault_group_members gm JOIN incidents active ON active.id = gm.incident_id
-		            WHERE gm.group_id = m.group_id AND active.id <> $1 AND active.status IN ('firing', 'acknowledged'))
+		AND (e.ended_by = $5 OR EXISTS (SELECT 1 FROM fault_group_members gm JOIN incidents active ON active.id = gm.incident_id
+		            WHERE gm.group_id = m.group_id AND active.id <> $1 AND active.status IN ('firing', 'acknowledged')))
 		AND NOT EXISTS (SELECT 1 FROM fault_group_members gm JOIN fault_group_exclusions x ON `+excludedBy+`
 		                 WHERE gm.group_id = m.group_id)
-		ORDER BY began DESC, i.id DESC LIMIT $4`, id, self.GroupID, seconds(s.fusion.Window), maxCandidates)
+		ORDER BY began DESC, i.id DESC LIMIT $4`, id, self.GroupID, seconds(s.fusion.Window), maxCandidates, endedByAlert)
 	if err != nil {
 		return err
 	}
 	f.locate(append(candidates, self))
 	groupStart := map[int64]time.Time{}
+	endedGroups := map[int64]bool{}
 	if len(candidates) > 0 {
-		rows, err := tx.Query(ctx, `SELECT id, started_at FROM fault_groups WHERE id IN (SELECT group_id FROM fault_group_members WHERE incident_id = ANY($1))`, ids(candidates))
+		rows, err := tx.Query(ctx, `SELECT g.id, g.started_at, NOT EXISTS (
+			SELECT 1 FROM fault_group_members gm JOIN incidents i ON i.id = gm.incident_id
+			WHERE gm.group_id = g.id AND i.status IN ('firing', 'acknowledged')
+		) FROM fault_groups g WHERE g.id IN (SELECT group_id FROM fault_group_members WHERE incident_id = ANY($1))`, ids(candidates))
 		if err != nil {
 			return fmt.Errorf("load fault groups: %w", err)
 		}
 		var gid int64
 		var at time.Time
-		if _, err := pgx.ForEachRow(rows, []any{&gid, &at}, func() error { groupStart[gid] = at; return nil }); err != nil {
+		var ended bool
+		if _, err := pgx.ForEachRow(rows, []any{&gid, &at, &ended}, func() error {
+			groupStart[gid], endedGroups[gid] = at, ended
+			return nil
+		}); err != nil {
 			return fmt.Errorf("load fault groups: %w", err)
 		}
 	}
 
 	old := self.GroupID
-	picks := f.related(self, candidates, groupStart)
+	picks := f.related(self, candidates, groupStart, endedGroups)
 	switch {
 	case len(picks) > 0:
 		// The incident joins the group it relates to most strongly (equal scores: the group that started

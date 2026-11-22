@@ -92,6 +92,42 @@ func TestAgentView(t *testing.T) {
 	}
 }
 
+func TestAgentQueryDisambiguatesContainerAndServiceOnOneHost(t *testing.T) {
+	e := setup(t)
+	viewer := auth.User{Username: "v", Role: "viewer"}
+	res := e.apply(obs(discover.SourceEdge, []discover.Node{
+		managed("host", 7, "host-a"),
+		{Ref: "container", Kind: discover.KindContainer, Owner: "host", Key: strings.Repeat("c", 64), Name: "worker"},
+		{Ref: "service", Kind: discover.KindService, Key: discover.ServiceKey("", "", "worker"), Name: "worker"},
+	}, edge("service", "container", discover.RunsOn)))
+	q := agent.TopologyQuery{Node: "worker@host-a", Direction: "both", Hops: 1}
+	var ambiguous *AmbiguousNodeError
+	if _, err := e.mod.Query(t.Context(), viewer, q); !errors.As(err, &ambiguous) || ambiguous.Total != 2 {
+		t.Fatalf("want two same-host candidates, got %v", err)
+	}
+	for _, c := range ambiguous.Candidates {
+		want := res.ids[c.Kind]
+		if c.Host != "host-a" || want == 0 || c.ID != want {
+			t.Fatalf("candidate = %+v", c)
+		}
+		for _, query := range []agent.TopologyQuery{
+			{Node: q.Node, NodeKind: c.Kind, Direction: q.Direction, Hops: q.Hops},
+			{Node: strconv.FormatInt(c.ID, 10), Direction: q.Direction, Hops: q.Hops},
+		} {
+			var got struct {
+				Node struct {
+					ID   int64
+					Kind string
+				} `json:"node"`
+			}
+			decode(t, must(e.mod.Query(t.Context(), viewer, query)), &got)
+			if got.Node.ID != want || got.Node.Kind != c.Kind {
+				t.Errorf("query %+v matched %+v, want %+v", query, got.Node, c)
+			}
+		}
+	}
+}
+
 func TestAgentQueryEdgeFields(t *testing.T) {
 	f := newFixture()
 	f.node(1, "service", "web", 0)
