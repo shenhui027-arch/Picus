@@ -348,8 +348,27 @@ func TestWideGroupIsInvestigatedWhateverItsSeverity(t *testing.T) {
 		t.Fatalf("two objects: %d reports", got)
 	}
 	alert(t, "Latency", now.Add(2*time.Second), false, "instance", "q-3."+cluster+":9092", "replicaset", cluster, "namespace", "data", "severity", "warning")
-	if r := settled(t, first); r.Trigger != "auto" || r.Status == StatusSkipped {
+	if r := settled(t, first); r.Trigger != "auto" || r.Status == StatusSkipped || r.ReasonParams[paramAdmitted] != admittedObjects || r.ReasonParams[paramObjects] != float64(3) {
 		t.Fatalf("three objects: %+v", r)
+	}
+}
+
+// A low-severity group let in because it reaches an entry service says so on its report once the
+// report has finished, with the path to the entry service.
+func TestImpactAdmissionIsKeptOnTheReport(t *testing.T) {
+	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("gateway") }))
+	entry := unique("gateway")
+	testIncidents.UseTopology(replayTopology{links: map[[2]string]incidents.Link{}, entries: map[string]bool{entry: true},
+		kinds: map[string]string{}, components: map[[2]string]string{}})
+	t.Cleanup(func() { testIncidents.UseTopology(nil) })
+	id := alert(t, "ServiceHighLatency", time.Now().Add(-time.Minute), false, "service", entry, "severity", "warning")
+	r := settled(t, id)
+	if r.Trigger != "auto" || r.Status == StatusSkipped || r.FinishedAt == nil || r.ReasonParams[paramAdmitted] != admittedImpact {
+		t.Fatalf("report: %+v", r)
+	}
+	impact, _ := r.ReasonParams[paramImpact].(map[string]any)
+	if impact == nil || impact["member"] != float64(id) {
+		t.Fatalf("impact lost when the report finished: %+v", r.ReasonParams)
 	}
 }
 

@@ -44,8 +44,8 @@ const (
 	TimelineInvestigationPersisted = "investigation_persisted"
 )
 
-// triggerParams are the reason params of a queued report that say why it was queued, kept when it finishes.
-var triggerParams = []string{paramPersisted, paramPersistMinutes}
+// triggerParams record why the report was admitted and are kept when it finishes.
+var triggerParams = []string{paramAdmitted, paramImpact, paramObjects, paramPersisted, paramPersistMinutes}
 
 func init() {
 	incidents.RegisterTimelineLine(TimelineInvestigationPersisted, func(params map[string]any) string {
@@ -208,7 +208,7 @@ func (m *Module) persistOne(ctx context.Context, skip persistSkip) error {
 			}
 			minutes = int(time.Since(skip.Episode) / time.Minute)
 			queued, err = m.queueGroup(ctx, tx, group, skip.IncidentID, "auto",
-				map[string]any{paramPersisted: skip.IncidentID, paramPersistMinutes: minutes}, time.Time{})
+				map[string]any{paramAdmitted: admittedPersist, paramPersisted: skip.IncidentID, paramPersistMinutes: minutes}, time.Time{})
 			if err != nil {
 				return err
 			}

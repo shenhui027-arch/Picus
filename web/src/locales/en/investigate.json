@@ -75,7 +75,11 @@
     "joinedLate": "Joined after the investigation of fault group #{{group}} (<link>primary #{{incident}}</link>) started; that investigation did not see it",
     "joinedAfter_one": "{{count}} related incident joined the fault group after this report",
     "joinedAfter_other": "{{count}} related incidents joined the fault group after this report",
-    "persisted": "Investigated automatically as a fault group: low-severity incident #{{incident}} stayed unresolved for {{minutes}} minutes"
+    "admitted": {
+      "impact_severity": "Investigated automatically: the fault group reaches an entry service ({{path}})",
+      "impact_objects": "Investigated automatically: the fault group spans {{objects}} distinct objects",
+      "persist_after": "Investigated automatically as a fault group: low-severity incident #{{incident}} stayed unresolved for {{minutes}} minutes"
+    }
   },
   "retryNote": {
     "model": "The model was briefly unavailable; starting again at {{time}} (retry {{attempt}} of {{max}}).",

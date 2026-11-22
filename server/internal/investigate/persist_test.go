@@ -46,7 +46,7 @@ func TestUnresolvedLowSeverityIsInvestigated(t *testing.T) {
 	if report.Trigger != "auto" || report.Status == StatusSkipped || report.ID == skip.ID {
 		t.Fatalf("not investigated: %+v", report)
 	}
-	if report.ReasonParams[paramPersisted] != float64(lag) {
+	if report.ReasonParams[paramPersisted] != float64(lag) || report.ReasonParams[paramAdmitted] != admittedPersist {
 		t.Fatalf("report does not say why: %+v", report.ReasonParams)
 	}
 	if minutes, _ := report.ReasonParams[paramPersistMinutes].(float64); minutes < 15 {

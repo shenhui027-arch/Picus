@@ -73,7 +73,11 @@
     "joinedLate": "在故障组 #{{group}} 的调查（<link>主事件 #{{incident}}</link>）开始之后才加入，那次调查没有看到它",
     "joinedAfter_one": "这份报告之后，故障组新增了 {{count}} 个关联事件",
     "joinedAfter_other": "这份报告之后，故障组新增了 {{count}} 个关联事件",
-    "persisted": "低级别事件 #{{incident}} 持续 {{minutes}} 分钟未恢复，按故障组自动调查"
+    "admitted": {
+      "impact_severity": "故障组影响到入口服务（{{path}}），按影响自动调查",
+      "impact_objects": "故障组涉及 {{objects}} 个不同对象，按影响范围自动调查",
+      "persist_after": "低级别事件 #{{incident}} 持续 {{minutes}} 分钟未恢复，按故障组自动调查"
+    }
   },
   "retryNote": {
     "model": "模型暂时不可用，{{time}} 自动重新开始（第 {{attempt}} 次重试，最多 {{max}} 次）。",
