@@ -506,7 +506,7 @@ func TestITRedis(t *testing.T) {
 func TestITMySQL(t *testing.T) {
 	for _, tc := range []struct{ version, env, replica, lockWaits string }{
 		{"5.7", "PICUS_IT_MYSQL57_ADDR", "any", ">=5.7 <8.0"},
-		{"8.4", "PICUS_IT_MYSQL_ADDR", ">=8.0.22 <10", ">=8.0.1"},
+		{"8.4", "PICUS_IT_MYSQL_ADDR", ">=8.0.22 <10", ">=8.0.1 <10"},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			address := itEnv(t, tc.env)
@@ -522,13 +522,13 @@ func TestITMySQL(t *testing.T) {
 				return conn
 			}
 			raw := itVersion(t, target(), tc.version, "")
-			tablespacesVariant := ">=8.0 <9"
+			tablespacesVariant := ">=8.0 <10"
 			if tc.version == "5.7" {
 				tablespacesVariant = ">=5.7 <8.0"
 			}
 			runITOperations(t, target, raw, map[string]string{
-				"replica_status": tc.replica, "lock_waits": tc.lockWaits, "settings": ">=5.7 <9",
-				"global_status": ">=5.7 <9", "buffer_pool": ">=5.7 <9",
+				"replica_status": tc.replica, "lock_waits": tc.lockWaits, "settings": ">=5.7 <10",
+				"global_status": ">=5.7 <10", "buffer_pool": ">=5.7 <10",
 				"tablespace_summary": tablespacesVariant, "mariadb_tablespaces": "no_variant",
 			})
 			setting := "transaction_read_only"
