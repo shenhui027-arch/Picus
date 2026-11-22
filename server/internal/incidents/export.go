@@ -140,6 +140,12 @@ func (s *Service) ResolveSystem(ctx context.Context, tx pgx.Tx, id int64, code s
 	return s.emit(ctx, tx, []Change{{Kind: ChangeResolved, Incident: inc, Quiet: quiet}})
 }
 
+// NoteIn adds a line of another module to the incident's timeline inside tx (kind "system"): code is
+// one registered with RegisterTimelineLine, params its parameters.
+func (s *Service) NoteIn(ctx context.Context, tx pgx.Tx, id int64, code string, params map[string]any) error {
+	return addTimeline(ctx, tx, id, "system", "", code, params, "")
+}
+
 // Act runs "acknowledge" or "resolve" on an incident for a person who is not at the console (the
 // IM bot). It is the console's own path: the same checks, timeline entry and audit row, and an
 // acknowledge never takes an incident over from someone else. The caller has checked that user

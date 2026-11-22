@@ -517,6 +517,8 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const window = formatWindow(report.window_start, report.window_end, timezone);
   const title = status === 'skipped' ? t('noAutoTitle') : t('title');
   const reason = reasonOf(report);
+  // Queued because a low-severity incident of the group stayed unresolved (investigation.persist_after).
+  const persisted = report.reason_params?.persisted;
 
   const startRun = <RunButton report={report} auto={auto} incidentId={incidentId} canOperate={canOperate} label={status === 'skipped' ? t('start') : t('rerun')} onStarted={() => onPick(null)} />;
   const reviewedBy = (key: 'confirmedBy' | 'rejectedBy' | 'rejectedNoFaultBy') => (
@@ -594,6 +596,9 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           </>
         )}
 
+        {persisted != null && status !== 'skipped' && (
+          <p className="m-0 text-[13px] leading-5 text-muted">{t('group.persisted', { incident: persisted, minutes: report.reason_params?.persist_minutes })}</p>
+        )}
         {status === 'queued' && (
           <p className="m-0 text-[13px] text-muted">
             {retrying

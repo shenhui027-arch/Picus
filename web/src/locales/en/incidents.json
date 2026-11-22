@@ -133,7 +133,8 @@
         "alert_routed": "Routed back by Alertmanager",
         "alert_direct": "Raised without Alertmanager ({{reason}})",
         "alert_suppressed": "Silenced or inhibited in Alertmanager: no notification or investigation for now",
-        "alert_muted": "In an Alertmanager maintenance window ({{intervals}}): no notification or investigation for now"
+        "alert_muted": "In an Alertmanager maintenance window ({{intervals}}): no notification or investigation for now",
+        "investigation_persisted": "{{severity}} incident unresolved for {{minutes}} minutes: automatic investigation of fault group #{{group}} started"
       },
       "direct": {
         "not_configured": "no Alertmanager is configured",

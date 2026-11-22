@@ -290,6 +290,18 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, t
 			skipParams = `{"variant":"impact"}`
 		}
 		code, reason = "severity_off", fmt.Sprintf(format, severity)
+		if m.persistAfter > 0 && persistable(severity, settings.Severities) {
+			variant := "persist"
+			format = "%s 级别的事件没有开启自动调查；持续 %d 分钟仍未恢复时会按故障组自动调查。需要时可以点「发起调查」"
+			if m.impactSeverity != "" {
+				variant = "impact_persist"
+				format = "%s 级别的事件没有开启自动调查，组里也没有看到影响入口服务的迹象；持续 %d 分钟仍未恢复时会按故障组自动调查。需要时可以点「发起调查」"
+			}
+			minutes := int(m.persistAfter / time.Minute)
+			reason = fmt.Sprintf(format, severity, minutes)
+			encoded, _ := json.Marshal(map[string]any{"variant": variant, paramPersistMinutes: minutes})
+			skipParams = string(encoded)
+		}
 	default:
 		ok, err := m.models.HasDefault(ctx, tx, llm.PurposeInvestigation)
 		if err != nil {

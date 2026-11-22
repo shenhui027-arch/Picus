@@ -74,7 +74,8 @@
     "coveredBy": "Covered by the investigation of fault group #{{group}} — see <link>primary #{{incident}}</link>",
     "joinedLate": "Joined after the investigation of fault group #{{group}} (<link>primary #{{incident}}</link>) started; that investigation did not see it",
     "joinedAfter_one": "{{count}} related incident joined the fault group after this report",
-    "joinedAfter_other": "{{count}} related incidents joined the fault group after this report"
+    "joinedAfter_other": "{{count}} related incidents joined the fault group after this report",
+    "persisted": "Investigated automatically as a fault group: low-severity incident #{{incident}} stayed unresolved for {{minutes}} minutes"
   },
   "retryNote": {
     "model": "The model was briefly unavailable; starting again at {{time}} (retry {{attempt}} of {{max}}).",
@@ -201,6 +202,8 @@
       "disabled": "Automatic investigation is turned off, so none was started. You can still choose Investigate.",
       "severity_off": "Automatic investigation is not turned on for this severity, so none was started. You can still choose Investigate.",
       "severity_off_impact": "Automatic investigation is not turned on for this severity, and nothing in the group was seen to reach an entry service, so none was started. You can still choose Investigate.",
+      "severity_off_persist": "Automatic investigation is not turned on for this severity. If it is still unresolved after {{persist_minutes}} minutes, the fault group is investigated automatically. You can still choose Investigate.",
+      "severity_off_impact_persist": "Automatic investigation is not turned on for this severity, and nothing in the group was seen to reach an entry service. If it is still unresolved after {{persist_minutes}} minutes, the fault group is investigated automatically. You can still choose Investigate.",
       "no_model": "No default model is set for investigations, so none was started. Set one, then choose Investigate.",
       "storm": "The hourly limit for automatic investigations was reached, so none was started. You can still choose Investigate.",
       "flapping": "This alert keeps firing and clearing on its own, so it is not investigated automatically when it is alone. You can still choose Investigate.",

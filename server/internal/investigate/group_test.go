@@ -22,6 +22,16 @@ import (
 // alert posts one firing (or, with ended, a recovered) alert and returns the incident it is in.
 func alert(t *testing.T, rule string, startsAt time.Time, ended bool, labels ...string) int64 {
 	t.Helper()
+	var endsAt time.Time
+	if ended {
+		endsAt = startsAt.Add(time.Minute)
+	}
+	return alertUntil(t, rule, startsAt, endsAt, labels...)
+}
+
+// alertUntil is alert recovered at endsAt; a zero endsAt posts it firing.
+func alertUntil(t *testing.T, rule string, startsAt, endsAt time.Time, labels ...string) int64 {
+	t.Helper()
 	l := map[string]string{"alertname": rule}
 	for i := 0; i+1 < len(labels); i += 2 {
 		l[labels[i]] = labels[i+1]
@@ -32,8 +42,8 @@ func alert(t *testing.T, rule string, startsAt time.Time, ended bool, labels ...
 	}
 	a := map[string]any{"status": "firing", "labels": l, "annotations": map[string]string{"summary": rule + " " + fingerprint},
 		"startsAt": startsAt.Format(time.RFC3339Nano), "fingerprint": fingerprint}
-	if ended {
-		a["status"], a["endsAt"] = "resolved", startsAt.Add(time.Minute).Format(time.RFC3339Nano)
+	if !endsAt.IsZero() {
+		a["status"], a["endsAt"] = "resolved", endsAt.Format(time.RFC3339Nano)
 	}
 	raw, _ := json.Marshal(map[string]any{"alerts": []any{a}})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/incidents/alertmanager", bytes.NewReader(raw))

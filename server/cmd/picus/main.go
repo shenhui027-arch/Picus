@@ -324,6 +324,7 @@ func run(log *slog.Logger, path string) error {
 	investigateModule.SetGrouping(cfg.Investigation.ConvergenceWait, cfg.Investigation.ConvergenceWaitP1, cfg.Investigation.MaxFollowups)
 	investigateModule.SetImpactObjects(cfg.Investigation.ImpactObjects)
 	investigateModule.SetImpactSeverity(cfg.Investigation.ImpactSeverity)
+	investigateModule.SetPersistAfter(cfg.Investigation.PersistAfter)
 	investigateModule.Watch(incidentService)
 	investigateModule.OnConcluded(notifyService.Conclusion)
 	assistantModule.SetActionProposals(func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool {

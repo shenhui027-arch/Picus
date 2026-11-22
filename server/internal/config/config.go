@@ -244,6 +244,10 @@ type Investigation struct {
 	// them within fusion.hops) is investigated automatically as if it were ImpactSeverity, when its own
 	// severity is lower ("": severity and impact_objects alone decide).
 	ImpactSeverity string `yaml:"impact_severity"`
+	// A low-severity incident a fault group was skipped for (below every severity automatic investigation
+	// is on for, P4 aside) that stays unresolved PersistAfter gets the group investigated automatically,
+	// once (0: off).
+	PersistAfter time.Duration `yaml:"persist_after"`
 }
 
 // Notifications controls when recovered alerts are settled and which notifications Picus sends.
@@ -459,7 +463,7 @@ func Defaults() Config {
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5,
-			TokenBudget: 500000, ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3, ImpactSeverity: "P2"},
+			TokenBudget: 500000, ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3, ImpactSeverity: "P2", PersistAfter: 15 * time.Minute},
 		Notifications: Notifications{ResolveStabilityWindow: 10 * time.Minute, Mode: NotifyFull, Email: defaultEmailNotifications()},
 		Alerting:      defaultAlerting(),
 		Fusion: Fusion{Window: 10 * time.Minute, Hops: 2, Threshold: 50, MergeThreshold: 70,
@@ -741,6 +745,9 @@ func (c *Config) finish() error {
 	}
 	if c.Investigation.ConvergenceWait < 0 || c.Investigation.ConvergenceWaitP1 < 0 {
 		bad("investigation.convergence_wait 与 convergence_wait_p1 不能为负")
+	}
+	if d := c.Investigation.PersistAfter; d != 0 && (d < time.Minute || d > 24*time.Hour) {
+		bad("investigation.persist_after 应为 0（关闭）或 1m–24h：%s", c.Investigation.PersistAfter)
 	}
 	if c.Investigation.ModelRetryBackoff < 0 {
 		bad("investigation.model_retry_backoff 不能为负：%s", c.Investigation.ModelRetryBackoff)

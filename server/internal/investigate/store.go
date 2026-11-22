@@ -162,13 +162,15 @@ func saveFinished(ctx context.Context, db llm.Querier, id int64, f finished) err
 		    SET status = $2, reason_code = $3, reason = $4, model_name = $5, run_id = COALESCE($6, run_id),
 		        root_cause = $7, object = $8, window_start = $9, window_end = $10,
 		        evidence = $11, gaps = $12, actions = $13, tool_calls = $14, duration_ms = $15,
-		        candidate = $16, refutation = $17, ruled_out = $18, trace_resume = $19, truncated_fields = $20, reason_params = $21, rca_agreement = $22, rca_top_object = $23, no_fault = $24,
+		        candidate = $16, refutation = $17, ruled_out = $18, trace_resume = $19, truncated_fields = $20,
+		        reason_params = (SELECT COALESCE(jsonb_object_agg(key, value), '{}'::jsonb) FROM jsonb_each(investigation_reports.reason_params) WHERE key = ANY($26)) || $21::jsonb,
+		        rca_agreement = $22, rca_top_object = $23, no_fault = $24,
 		        system_gaps = $25, finished_at = now()
 		  WHERE id = $1`,
 		id, f.status, f.reasonCode, f.reason, f.modelName, f.runID,
 		f.rootCause, f.object, f.windowStart, f.windowEnd,
 		string(evidence), string(gaps), string(actions), f.toolCalls, f.durationMS,
-		f.candidate, f.refutation, string(ruledOut), string(traceResume), string(truncatedFields), string(reasonParams), f.agreement, f.topObject, f.noFault, string(systemGaps))
+		f.candidate, f.refutation, string(ruledOut), string(traceResume), string(truncatedFields), string(reasonParams), f.agreement, f.topObject, f.noFault, string(systemGaps), triggerParams)
 	if err != nil {
 		return fmt.Errorf("save investigation report %d: %w", id, err)
 	}
