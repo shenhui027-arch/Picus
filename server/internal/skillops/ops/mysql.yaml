@@ -1,0 +1,364 @@
+- id: mysql.replica_status
+  component: mysql
+  title: "复制状态"
+  title.zh-TW: "複寫狀態"
+  title.en: "Replica status"
+  intent: "逐通道核对接收与回放线程、位点和错误号。延迟为零时仍需比较读取和回放位点及心跳。"
+  timeout_seconds: 10
+  max_rows: 32
+  max_output_kb: 32
+  params: []
+  variants:
+    # MySQL 8.0.22 增加 REPLICA 写法，8.4 移除 SLAVE 写法。https://dev.mysql.com/doc/refman/8.4/en/mysql-nutshell.html
+    - versions: ">=8.0.22"
+      when: {flavor: mysql}
+      sql: {"statement":"SHOW REPLICA STATUS","format":"vertical","columns":"Replica_IO_Running,Replica_SQL_Running,Seconds_Behind_Source,Last_IO_Errno,Last_SQL_Errno,Channel_Name,Connection_name,Read_Source_Log_Pos,Exec_Source_Log_Pos"}
+    # https://mariadb.com/kb/en/show-replica-status/，REPLICAS 同义写法的起始版本待实测。
+    - versions: ">=10.5.1"
+      when: {flavor: mariadb}
+      sql: {"statement":"SHOW ALL REPLICAS STATUS","format":"vertical","columns":"Slave_IO_Running,Slave_SQL_Running,Seconds_Behind_Master,Last_IO_Errno,Last_SQL_Errno,Channel_Name,Connection_name,Read_Master_Log_Pos,Exec_Master_Log_Pos"}
+    # 旧写法覆盖 MySQL 5.7、8.0.0–8.0.21 和 MariaDB 10.5.0。
+    # https://dev.mysql.com/doc/refman/8.4/en/show-replica-status.html
+    - versions: "<8.0.22"
+      when: {flavor: mysql}
+      sql: {"statement":"SHOW SLAVE STATUS","format":"vertical","columns":"Slave_IO_Running,Slave_SQL_Running,Seconds_Behind_Master,Last_IO_Errno,Last_SQL_Errno,Channel_Name,Connection_name,Read_Master_Log_Pos,Exec_Master_Log_Pos"}
+    # https://dev.mysql.com/doc/refman/8.4/en/show-replica-status.html
+    - versions: "<10.5.1"
+      when: {flavor: mariadb}
+      sql: {"statement":"SHOW ALL SLAVES STATUS","format":"vertical","columns":"Slave_IO_Running,Slave_SQL_Running,Seconds_Behind_Master,Last_IO_Errno,Last_SQL_Errno,Channel_Name,Connection_name,Read_Master_Log_Pos,Exec_Master_Log_Pos"}
+
+- id: mysql.processlist
+  component: mysql
+  title: "活跃会话"
+  title.zh-TW: "活躍工作階段"
+  title.en: "Active sessions"
+  intent: "返回非休眠会话的会话号、命令、状态与持续秒数。排查长查询、锁等待或线程积压时用。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # https://dev.mysql.com/doc/refman/8.4/en/information-schema-processlist-table.html，关闭 Performance Schema 时看旧视图。
+    - versions: ">=8.0.22"
+      when: {"flavor":"mysql"}
+      requires:
+        - name: performance_schema
+          sql: {"statement":"SELECT @@performance_schema","format":"batch-noheader"}
+          expect: "1|ON"
+          message: "数据源未开启：Performance Schema 未启用。"
+      sql: {"statement":"SELECT id, command, time AS elapsed_seconds, state FROM performance_schema.processlist WHERE command <> 'Sleep' AND id <> connection_id() ORDER BY time DESC LIMIT {{limit}}","format":"batch"}
+    # https://dev.mysql.com/doc/refman/8.4/en/information-schema-processlist-table.html
+    - sql: {"statement":"SELECT id, command, time AS elapsed_seconds, state FROM information_schema.processlist WHERE command <> 'Sleep' AND id <> connection_id() ORDER BY time DESC LIMIT {{limit}}","format":"batch"}
+
+- id: mysql.lock_waits
+  component: mysql
+  title: "锁等待"
+  title.zh-TW: "鎖等待"
+  title.en: "Lock waits"
+  intent: "列出等待方和持有方事务、会话号及等待秒数。MySQL 8.0 系列另列对象名。无行表示采样时未见等待。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # https://mariadb.com/kb/en/information-schema-innodb_lock_waits-table/
+    - versions: ">=10.5"
+      when: {flavor: mariadb}
+      sql: {"statement":"SELECT r.trx_id AS waiting_trx_id, r.trx_mysql_thread_id AS waiting_pid, b.trx_id AS blocking_trx_id, b.trx_mysql_thread_id AS blocking_pid, timestampdiff(SECOND, r.trx_wait_started, now()) AS wait_seconds FROM information_schema.innodb_lock_waits w JOIN information_schema.innodb_trx r ON r.trx_id = w.requesting_trx_id JOIN information_schema.innodb_trx b ON b.trx_id = w.blocking_trx_id ORDER BY wait_seconds DESC LIMIT {{limit}}","format":"batch"}
+    # https://dev.mysql.com/doc/refman/8.4/en/performance-schema-data-locks-table.html
+    - versions: ">=8.0.1"
+      when: {flavor: mysql}
+      sql: {"statement":"SELECT r.trx_id AS waiting_trx_id, r.trx_mysql_thread_id AS waiting_pid, b.trx_id AS blocking_trx_id, b.trx_mysql_thread_id AS blocking_pid, l.object_schema, l.object_name, timestampdiff(SECOND, r.trx_wait_started, now()) AS wait_seconds FROM performance_schema.data_lock_waits w LEFT JOIN performance_schema.data_locks l ON l.engine = w.engine AND l.engine_lock_id = w.requesting_engine_lock_id JOIN information_schema.innodb_trx r ON r.trx_id = w.requesting_engine_transaction_id JOIN information_schema.innodb_trx b ON b.trx_id = w.blocking_engine_transaction_id ORDER BY wait_seconds DESC LIMIT {{limit}}","format":"batch"}
+    # https://dev.mysql.com/doc/refman/5.7/en/information-schema-innodb-lock-waits-table.html
+    - versions: ">=5.7 <8.0"
+      when: {flavor: mysql}
+      sql: {"statement":"SELECT r.trx_id AS waiting_trx_id, r.trx_mysql_thread_id AS waiting_pid, b.trx_id AS blocking_trx_id, b.trx_mysql_thread_id AS blocking_pid, timestampdiff(SECOND, r.trx_wait_started, now()) AS wait_seconds FROM information_schema.innodb_lock_waits w JOIN information_schema.innodb_trx r ON r.trx_id = w.requesting_trx_id JOIN information_schema.innodb_trx b ON b.trx_id = w.blocking_trx_id ORDER BY wait_seconds DESC LIMIT {{limit}}","format":"batch"}
+
+- id: mysql.global_status
+  component: mysql
+  title: "连接与语句状态"
+  title.zh-TW: "連線與陳述式狀態"
+  title.en: "Connection and statement status"
+  intent: "返回连接数、峰值、容量拒绝、慢查询与行锁累计计数。用两次样本的增量与 Uptime 判断是否仍在发生。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # MariaDB Information Schema GLOBAL_STATUS；MySQL 5.7 使用 Performance Schema。
+    # https://dev.mysql.com/doc/refman/8.4/en/performance-schema-global-status-table.html
+    - versions: ">=10.5"
+      when: {flavor: mariadb}
+      sql: {"statement":"SELECT variable_name, variable_value FROM information_schema.global_status WHERE variable_name IN ('Threads_running', 'Threads_connected', 'Max_used_connections', 'Connection_errors_max_connections', 'Slow_queries', 'Aborted_connects', 'Innodb_row_lock_current_waits', 'Uptime') ORDER BY variable_name","format":"batch"}
+    # MySQL 5.7/8.x Performance Schema 的全局状态表。
+    # https://dev.mysql.com/doc/refman/8.4/en/performance-schema-global-status-table.html
+    - versions: ">=5.7"
+      when: {flavor: mysql}
+      sql: {"statement":"SELECT variable_name, variable_value FROM performance_schema.global_status WHERE variable_name IN ('Threads_running', 'Threads_connected', 'Max_used_connections', 'Connection_errors_max_connections', 'Slow_queries', 'Aborted_connects', 'Innodb_row_lock_current_waits', 'Uptime') ORDER BY variable_name","format":"batch"}
+
+- id: mysql.buffer_pool
+  component: mysql
+  title: "缓冲池与刷盘"
+  title.zh-TW: "緩衝池與刷盤"
+  title.en: "Buffer pool and flushing"
+  intent: "返回缓冲池读取、等待空闲页、脏页及待处理 fsync 状态。结合读增量和磁盘延迟判断缓冲池或刷盘压力。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # MariaDB Information Schema GLOBAL_STATUS；MySQL 5.7 使用 Performance Schema。
+    # https://dev.mysql.com/doc/refman/8.4/en/performance-schema-global-status-table.html
+    - versions: ">=10.5"
+      when: {flavor: mariadb}
+      sql: {"statement":"SELECT variable_name, variable_value FROM information_schema.global_status WHERE variable_name IN ('Innodb_buffer_pool_read_requests', 'Innodb_buffer_pool_reads', 'Innodb_buffer_pool_wait_free', 'Innodb_buffer_pool_pages_dirty', 'Innodb_data_pending_fsyncs') ORDER BY variable_name","format":"batch"}
+    # MySQL 5.7/8.x Performance Schema 的全局状态表。
+    # https://dev.mysql.com/doc/refman/8.4/en/performance-schema-global-status-table.html
+    - versions: ">=5.7"
+      when: {flavor: mysql}
+      sql: {"statement":"SELECT variable_name, variable_value FROM performance_schema.global_status WHERE variable_name IN ('Innodb_buffer_pool_read_requests', 'Innodb_buffer_pool_reads', 'Innodb_buffer_pool_wait_free', 'Innodb_buffer_pool_pages_dirty', 'Innodb_data_pending_fsyncs') ORDER BY variable_name","format":"batch"}
+
+- id: mysql.settings
+  component: mysql
+  title: "关键参数与错误日志路径"
+  title.zh-TW: "關鍵參數與錯誤日誌路徑"
+  title.en: "Settings and error log location"
+  intent: "返回连接上限、缓冲池大小、慢日志阈值与错误日志位置提示。路径为空或为 stderr 时核对实例的日志接管方式。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # MariaDB Information Schema GLOBAL_VARIABLES；MySQL 5.7 使用 Performance Schema。
+    # https://dev.mysql.com/doc/refman/8.4/en/performance-schema-system-variable-tables.html
+    - versions: ">=10.5"
+      when: {flavor: mariadb}
+      sql: {"statement":"SELECT variable_name, variable_value FROM information_schema.global_variables WHERE variable_name IN ('max_connections', 'innodb_buffer_pool_size', 'slow_query_log', 'long_query_time', 'log_error', 'datadir', 'performance_schema', 'wsrep_on', 'wsrep_cluster_name', 'wsrep_sync_wait', 'group_replication_single_primary_mode', 'group_replication_consistency', 'group_replication_flow_control_mode', 'group_replication_flow_control_applier_threshold', 'group_replication_flow_control_certifier_threshold', 'group_replication_unreachable_majority_timeout', 'group_replication_member_expel_timeout', 'group_replication_communication_stack', 'read_only', 'super_read_only', 'innodb_lock_wait_timeout', 'innodb_deadlock_detect', 'innodb_print_all_deadlocks', 'binlog_format') ORDER BY variable_name","format":"batch"}
+    # MySQL 5.7/8.x Performance Schema 的全局变量表。
+    # https://dev.mysql.com/doc/refman/8.4/en/performance-schema-system-variable-tables.html
+    - versions: ">=5.7"
+      when: {flavor: mysql}
+      sql: {"statement":"SELECT variable_name, variable_value FROM performance_schema.global_variables WHERE variable_name IN ('max_connections', 'innodb_buffer_pool_size', 'slow_query_log', 'long_query_time', 'log_error', 'datadir', 'performance_schema', 'wsrep_on', 'wsrep_cluster_name', 'wsrep_sync_wait', 'group_replication_single_primary_mode', 'group_replication_consistency', 'group_replication_flow_control_mode', 'group_replication_flow_control_applier_threshold', 'group_replication_flow_control_certifier_threshold', 'group_replication_unreachable_majority_timeout', 'group_replication_member_expel_timeout', 'group_replication_communication_stack', 'read_only', 'super_read_only', 'innodb_lock_wait_timeout', 'innodb_deadlock_detect', 'innodb_print_all_deadlocks', 'binlog_format') ORDER BY variable_name","format":"batch"}
+
+- id: mysql.deadlocks
+  component: mysql
+  title: "死锁计数"
+  title.zh-TW: "死結計數"
+  title.en: "Deadlock counter"
+  intent: "返回 InnoDB 死锁累计次数及启用状态。比较两次采样可判断期间是否发生死锁，具体时刻用已采集错误日志确认。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # MariaDB 10.5 renamed STATUS to numeric ENABLED. Preserve the textual status column.
+    # https://mariadb.com/kb/en/information-schema-innodb_metrics-table/
+    - versions: ">=10.5"
+      when: {flavor: mariadb}
+      sql: {"statement":"SELECT name AS metric, count AS deadlocks, IF(enabled = 1, 'enabled', 'disabled') AS status FROM information_schema.innodb_metrics WHERE name = 'lock_deadlocks' LIMIT 1","format":"batch"}
+    - sql: {"statement":"SELECT name AS metric, count AS deadlocks, status FROM information_schema.innodb_metrics WHERE name = 'lock_deadlocks' LIMIT 1","format":"batch"}
+
+- id: mysql.statement_digests
+  component: mysql
+  title: "慢语句摘要"
+  title.zh-TW: "慢陳述式摘要"
+  title.en: "Statement digests"
+  intent: "按累计耗时返回语句指纹、次数和耗时（微秒）。启用采集后，空结果表示当前没有可用样本。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  requires:
+    - name: performance_schema
+      sql: {"statement":"SELECT @@performance_schema","format":"batch-noheader"}
+      expect: "1|ON"
+      message: "数据源未开启：Performance Schema 未启用。"
+    - name: statements_digest
+      sql: {"statement":"SELECT enabled FROM performance_schema.setup_consumers WHERE name = 'statements_digest' LIMIT 1","format":"batch-noheader"}
+      expect: "YES"
+      message: "数据源未开启：statements_digest consumer 未启用。"
+  variants:
+    # https://dev.mysql.com/doc/refman/8.4/en/performance-schema-statement-summary-tables.html
+    - versions: ">=5.7"
+      when: {"flavor":"mysql"}
+      sql: {"statement":"SELECT digest, count_star AS calls, sum_timer_wait / 1000000 AS total_us, max_timer_wait / 1000000 AS max_us FROM performance_schema.events_statements_summary_by_digest WHERE digest IS NOT NULL AND count_star > 0 ORDER BY sum_timer_wait DESC LIMIT {{limit}}","format":"batch"}
+    # https://mariadb.com/kb/en/performance-schema-overview/
+    - versions: ">=10.5"
+      when: {"flavor":"mariadb"}
+      sql: {"statement":"SELECT digest, count_star AS calls, sum_timer_wait / 1000000 AS total_us, max_timer_wait / 1000000 AS max_us FROM performance_schema.events_statements_summary_by_digest WHERE digest IS NOT NULL AND count_star > 0 ORDER BY sum_timer_wait DESC LIMIT {{limit}}","format":"batch"}
+
+- id: mysql.tablespace_summary
+  component: mysql
+  title: "表空间汇总"
+  title.zh-TW: "資料表空間彙總"
+  title.en: "Tablespace totals"
+  intent: "汇总 InnoDB 数据文件的数量、文件字节和分配字节。核对数据卷占用的量级，磁盘余量仍需文件系统指标。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # MySQL 8.0 用 INNODB_TABLESPACES 取代表空间旧视图。
+    # https://dev.mysql.com/doc/refman/8.4/en/information-schema-innodb-tablespaces-table.html
+    - versions: ">=8.0"
+      when: {flavor: mysql}
+      sql: {"statement":"SELECT count(*) AS tablespace_count, coalesce(sum(file_size), 0) AS file_bytes, coalesce(sum(allocated_size), 0) AS allocated_bytes FROM information_schema.innodb_tablespaces LIMIT 1","format":"batch"}
+    # MySQL 5.7 的 INNODB_SYS_TABLESPACES 提供文件与已分配字节。
+    # https://dev.mysql.com/doc/refman/8.4/en/information-schema-innodb-tablespaces-table.html
+    - versions: ">=5.7 <8.0"
+      when: {flavor: mysql}
+      sql: {"statement":"SELECT count(*) AS tablespace_count, coalesce(sum(file_size), 0) AS file_bytes, coalesce(sum(allocated_size), 0) AS allocated_bytes FROM information_schema.innodb_sys_tablespaces LIMIT 1","format":"batch"}
+
+- id: mysql.mariadb_tablespaces
+  component: mysql
+  title: "MariaDB 表空间汇总"
+  title.zh-TW: "MariaDB 資料表空間彙總"
+  title.en: "MariaDB tablespace totals"
+  intent: "汇总 MariaDB InnoDB 文件与分配字节。用宿主文件系统确认可用量。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://mariadb.com/docs/server/reference/system-tables/information-schema/information-schema-tables/information-schema-innodb-tables/information-schema-innodb_sys_tablespaces-table
+    - versions: ">=10.5"
+      when: {"flavor":"mariadb"}
+      sql: {"statement":"SELECT count(*) AS tablespace_count, coalesce(sum(file_size), 0) AS file_bytes, coalesce(sum(allocated_size), 0) AS allocated_bytes FROM information_schema.innodb_sys_tablespaces LIMIT 1","format":"batch"}
+
+- id: mysql.replication_workers
+  component: mysql
+  title: "复制回放线程"
+  title.zh-TW: "複寫回放執行緒"
+  title.en: "Replication workers"
+  intent: "按通道比较 worker 状态、错误号和最近应用事务时间。空行也可能是未配置复制。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  requires:
+    - name: performance_schema
+      sql: {"statement":"SELECT @@performance_schema","format":"batch-noheader"}
+      expect: "1|ON"
+      message: "数据源未开启：Performance Schema 未启用。"
+  variants:
+    # https://dev.mysql.com/doc/refman/8.4/en/performance-schema-replication-applier-status-by-worker-table.html
+    - versions: ">=8.0.13"
+      when: {"flavor":"mysql"}
+      sql: {"statement":"SELECT channel_name, worker_id, service_state, last_error_number, last_applied_transaction_original_commit_timestamp, last_applied_transaction_end_apply_timestamp FROM performance_schema.replication_applier_status_by_worker LIMIT 64","format":"batch"}
+    # https://dev.mysql.com/doc/refman/5.7/en/performance-schema-replication-applier-status-by-worker-table.html
+    - versions: ">=5.7 <8.0.13"
+      when: {"flavor":"mysql"}
+      sql: {"statement":"SELECT channel_name, worker_id, service_state, last_error_number FROM performance_schema.replication_applier_status_by_worker LIMIT 64","format":"batch"}
+
+- id: mysql.galera_status
+  component: mysql
+  title: "Galera 节点状态"
+  title.zh-TW: "Galera 節點狀態"
+  title.en: "Galera status"
+  intent: "从节点视角查看仲裁、可用状态、流控、队列和冲突。对照多个节点和期望成员数。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://mariadb.com/docs/galera-cluster/reference/galera-cluster-status-variables/
+    - versions: ">=10.5"
+      when: {"flavor":"mariadb","cluster":"galera"}
+      sql: {"statement":"SELECT variable_name, variable_value FROM information_schema.global_status WHERE variable_name IN ('wsrep_ready', 'wsrep_connected', 'wsrep_cluster_status', 'wsrep_cluster_size', 'wsrep_cluster_conf_id', 'wsrep_cluster_weight', 'wsrep_local_state', 'wsrep_local_state_comment', 'wsrep_flow_control_paused', 'wsrep_flow_control_paused_ns', 'wsrep_flow_control_sent', 'wsrep_flow_control_recv', 'wsrep_local_recv_queue_avg', 'wsrep_local_send_queue_avg', 'wsrep_cert_deps_distance', 'wsrep_last_committed', 'wsrep_local_cert_failures', 'wsrep_local_bf_aborts', 'wsrep_desync_count') ORDER BY variable_name LIMIT 24","format":"batch"}
+    # https://docs.percona.com/percona-xtradb-cluster/5.7/manual/monitoring.html
+    - versions: ">=5.7"
+      when: {"flavor":"mysql","cluster":"galera"}
+      requires:
+        - name: performance_schema
+          sql: {"statement":"SELECT @@performance_schema","format":"batch-noheader"}
+          expect: "1|ON"
+          message: "数据源未开启：Performance Schema 未启用。"
+      sql: {"statement":"SELECT variable_name, variable_value FROM performance_schema.global_status WHERE variable_name IN ('wsrep_ready', 'wsrep_connected', 'wsrep_cluster_status', 'wsrep_cluster_size', 'wsrep_cluster_conf_id', 'wsrep_cluster_weight', 'wsrep_local_state', 'wsrep_local_state_comment', 'wsrep_flow_control_paused', 'wsrep_flow_control_paused_ns', 'wsrep_flow_control_sent', 'wsrep_flow_control_recv', 'wsrep_local_recv_queue_avg', 'wsrep_local_send_queue_avg', 'wsrep_cert_deps_distance', 'wsrep_last_committed', 'wsrep_local_cert_failures', 'wsrep_local_bf_aborts', 'wsrep_desync_count') ORDER BY variable_name LIMIT 24","format":"batch"}
+
+- id: mysql.group_members
+  component: mysql
+  title: "组复制成员"
+  title.zh-TW: "群組複寫成員"
+  title.en: "Group Replication members"
+  intent: "核对成员状态、角色和版本。UNREACHABLE 以多个成员的视角交叉确认。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  requires:
+    - name: performance_schema
+      sql: {"statement":"SELECT @@performance_schema","format":"batch-noheader"}
+      expect: "1|ON"
+      message: "数据源未开启：Performance Schema 未启用。"
+  variants:
+    # https://dev.mysql.com/doc/refman/8.4/en/performance-schema-replication-group-members-table.html
+    - versions: ">=8.0.2"
+      when: {"flavor":"mysql","cluster":"group-replication"}
+      sql: {"statement":"SELECT channel_name, member_host, member_port, member_state, member_role, member_version FROM performance_schema.replication_group_members ORDER BY member_host LIMIT 64","format":"batch"}
+    # https://dev.mysql.com/doc/refman/5.7/en/performance-schema-replication-group-members-table.html
+    - versions: ">=5.7 <8.0.2"
+      when: {"flavor":"mysql","cluster":"group-replication"}
+      sql: {"statement":"SELECT channel_name, member_host, member_port, member_state FROM performance_schema.replication_group_members ORDER BY member_host LIMIT 64","format":"batch"}
+
+- id: mysql.group_member_stats
+  component: mysql
+  title: "组复制认证和回放统计"
+  title.zh-TW: "群組複寫驗證與回放統計"
+  title.en: "Group Replication member statistics"
+  intent: "对照认证和应用队列，观察冲突与本地回滚增量。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  requires:
+    - name: performance_schema
+      sql: {"statement":"SELECT @@performance_schema","format":"batch-noheader"}
+      expect: "1|ON"
+      message: "数据源未开启：Performance Schema 未启用。"
+  variants:
+    # https://dev.mysql.com/doc/refman/8.4/en/performance-schema-replication-group-member-stats-table.html
+    - versions: ">=8.0.2"
+      when: {"flavor":"mysql","cluster":"group-replication"}
+      sql: {"statement":"SELECT channel_name, view_id, member_id, count_transactions_in_queue, count_transactions_checked, count_conflicts_detected, count_transactions_rows_validating, count_transactions_remote_in_applier_queue, count_transactions_remote_applied, count_transactions_local_proposed, count_transactions_local_rollback FROM performance_schema.replication_group_member_stats LIMIT 64","format":"batch"}
+    # https://dev.mysql.com/doc/refman/5.7/en/performance-schema-replication-group-member-stats-table.html
+    - versions: ">=5.7 <8.0.2"
+      when: {"flavor":"mysql","cluster":"group-replication"}
+      sql: {"statement":"SELECT channel_name, view_id, member_id, count_transactions_in_queue, count_transactions_checked, count_conflicts_detected, count_transactions_rows_validating FROM performance_schema.replication_group_member_stats LIMIT 64","format":"batch"}
+
+- id: mysql.replication_connection
+  component: mysql
+  title: "复制接收与心跳"
+  title.zh-TW: "複寫接收與心跳"
+  title.en: "Replication connection"
+  intent: "查看各通道的接收状态、错误号和心跳。没有观察到心跳时结合通道配置和源库判断。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  requires:
+    - name: performance_schema
+      sql: {"statement":"SELECT @@performance_schema","format":"batch-noheader"}
+      expect: "1|ON"
+      message: "数据源未开启：Performance Schema 未启用。"
+  variants:
+    # https://dev.mysql.com/doc/refman/8.4/en/performance-schema-replication-connection-status-table.html
+    - versions: ">=5.7"
+      when: {"flavor":"mysql"}
+      sql: {"statement":"SELECT channel_name, service_state, last_error_number, last_heartbeat_timestamp, count_received_heartbeats FROM performance_schema.replication_connection_status LIMIT 32","format":"batch"}

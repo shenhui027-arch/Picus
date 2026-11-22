@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -29,9 +30,11 @@ type Hosts interface {
 }
 
 type runUse struct {
-	skills  map[string]bool
-	calls   int
-	touched time.Time
+	skills       map[string]bool
+	diagFailures map[string]int
+	diagPending  map[string]chan struct{}
+	calls        int
+	touched      time.Time
 }
 
 func (m *Module) rememberLoaded(ctx context.Context, name string) {
@@ -86,8 +89,9 @@ func runSkillToolDefinition(resident []string, run func(context.Context, auth.Us
 		TurnState:   agent.TurnStateNeeds,
 		Resident:    resident,
 		Brief:       "调用已加载技能自带的只读工具，在目标主机上查询组件的实时状态。",
-		Description: "调用技能自带的只读工具：由目标主机上的 Edge 执行一条只读命令或脚本，返回输出。用来查指标和日志给不了的信息（例如消费组明细、当前会话、复制状态）。何时用：先用 load_skill 加载技能，它的返回里列出了自带工具和参数；指标能回答的问题先查指标。参数：skill 是技能名，tool 是工具名，host 是设备名或主机名（组件所在的主机），args 是工具的参数；组件跑在容器里时用 container 指定容器名；一台主机上同类组件有多个连接时用 connection 指定连接名。地址和凭据由主机上的配置提供，不要在参数里给。",
+		Description: "调用技能自带的只读工具：由目标主机上的 Edge 执行只读查询、命令或脚本，返回输出。用来查指标和日志给不了的信息（例如消费组明细、当前会话、复制状态）。何时用：先用 load_skill 加载技能，它的返回里列出了自带工具和参数；指标能回答的问题先查指标。参数：skill 是技能名，tool 是工具名，host 是设备名或主机名（组件所在的主机），args 是工具的参数；组件跑在容器里时用 container 指定容器名；一台主机上同类组件有多个连接时用 connection 指定连接名。地址和凭据由主机上的配置提供，不要在参数里给。",
 		Schema:      json.RawMessage(runSkillToolSchema),
+		Digest:      digestSkillToolResult,
 		Run:         run,
 	}
 }
@@ -115,18 +119,19 @@ func (m *Module) toolForRun(ctx context.Context, skill, tool string) (string, de
 	if !found || !stateOf(states, name).Enabled {
 		return "", declaredTool{}, notAvailable(c, states, strings.TrimSpace(skill), folded, found)
 	}
-	i := slices.IndexFunc(e.Tools, func(t declaredTool) bool { return t.Name == tool })
+	tools := append(slices.Clone(e.Tools), catalogTools(e, !m.diagnosticDisabled)...)
+	i := slices.IndexFunc(tools, func(t declaredTool) bool { return t.nameForCall() == tool })
 	if i < 0 {
-		if len(e.Tools) == 0 {
+		if len(tools) == 0 {
 			return "", declaredTool{}, skillToolError("技能「%s」没有名为「%s」的工具。这个技能没有自带工具。", name, tool)
 		}
-		names := make([]string, 0, len(e.Tools))
-		for _, t := range e.Tools {
-			names = append(names, t.Name)
+		names := make([]string, 0, len(tools))
+		for _, t := range tools {
+			names = append(names, t.nameForCall())
 		}
 		return "", declaredTool{}, skillToolError("技能「%s」没有名为「%s」的工具。它的工具有：%s。", name, tool, strings.Join(names, "、"))
 	}
-	t := e.Tools[i]
+	t := tools[i]
 
 	var use *runUse
 	if id, ok := agent.RunID(ctx); ok {
@@ -142,22 +147,31 @@ func (m *Module) toolForRun(ctx context.Context, skill, tool string) (string, de
 		}
 	}
 
-	toolStates, err := m.toolStates(ctx)
-	if err != nil {
-		return "", declaredTool{}, skillToolError("无法读取技能工具的启用状态。")
-	}
-	s, recorded := toolStates[e.source+"/"+name+"/"+tool]
-	enabled, stale := toolEnabled(e.source, t, s, recorded)
-	switch {
-	case len(t.lint) != 0:
-		return "", declaredTool{}, skillToolError("工具「%s」的脚本没有通过只读检查，不能调用。", tool)
-	case stale:
-		return "", declaredTool{}, skillToolError("工具「%s」的内容变更后还没有重新启用，需要管理员在技能页查看并启用。", tool)
-	case !enabled:
-		return "", declaredTool{}, skillToolError("工具「%s」还没有启用，需要管理员在技能页查看并启用。", tool)
+	if i < len(e.Tools) {
+		toolStates, err := m.toolStates(ctx)
+		if err != nil {
+			return "", declaredTool{}, skillToolError("无法读取技能工具的启用状态。")
+		}
+		s, recorded := toolStates[e.source+"/"+name+"/"+tool]
+		enabled, stale := toolEnabled(e.source, t, s, recorded)
+		switch {
+		case len(t.lint) != 0:
+			return "", declaredTool{}, skillToolError("工具「%s」的脚本没有通过只读检查，不能调用。", tool)
+		case stale:
+			return "", declaredTool{}, skillToolError("工具「%s」的内容变更后还没有重新启用，需要管理员在技能页查看并启用。", tool)
+		case !enabled:
+			return "", declaredTool{}, skillToolError("工具「%s」还没有启用，需要管理员在技能页查看并启用。", tool)
+		}
+		compatible, _ := ParseCompatibility(e.Meta.Compatibility)
+		for _, c := range compatible {
+			if c.Component == t.Component {
+				t.versions = c.Versions
+				break
+			}
+		}
 	}
 
-	if use != nil {
+	if use != nil && t.Diagnostic == nil {
 		m.runMu.Lock()
 		defer m.runMu.Unlock()
 		if use.calls >= m.maxToolCalls {
@@ -197,26 +211,12 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	args, err := skilltool.CheckArgs(t.Tool, in.Args)
-	if err != nil {
-		var arg *skilltool.ArgError
-		if errors.As(err, &arg) {
-			reason := "格式不符合要求"
-			switch arg.Reason {
-			case "unknown parameter":
-				reason = "没有这个参数"
-			case "required":
-				reason = "必填"
-			case "wrong type":
-				reason = "类型不对"
-			case "out of range":
-				reason = "超出范围"
-			case "not an allowed value":
-				reason = "不在允许的取值里"
-			}
-			return agent.ToolResult{}, skillToolError("参数 %s 不对：%s。\n%s", arg.Param, reason, toolParamLine(t.Params))
+	var args map[string]string
+	if t.Diagnostic == nil {
+		args, err = checkedToolArgs(t, in.Args)
+		if err != nil {
+			return agent.ToolResult{}, err
 		}
-		return agent.ToolResult{}, skillToolError("参数格式不符合要求。\n%s", toolParamLine(t.Params))
 	}
 	if in.Container != "" && !toolContainerPattern.MatchString(in.Container) {
 		return agent.ToolResult{}, skillToolError("container 的写法不对。")
@@ -260,12 +260,44 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 		if sentID != 0 {
 			m.finishToolRun(ctx, sentID, record)
 		} else if record.Status == "refused" {
-			_, _ = m.recordToolRun(ctx, name, t.Name, host.ID, record)
+			_, _ = m.recordToolRun(ctx, name, t.nameForCall(), host.ID, record)
 		}
 	}()
 	refuse := func(detail string, err error) (agent.ToolResult, error) {
 		record.Detail = detail
 		return agent.ToolResult{}, err
+	}
+
+	if t.Diagnostic != nil {
+		release, detail, err := m.beginDiagnostic(ctx, diagnosticKey(host, t.Component, in.Connection))
+		if err != nil {
+			return refuse(detail, err)
+		}
+		defer func() { release(record.Status) }()
+		args, err = checkedToolArgs(t, in.Args)
+		if err != nil {
+			var violation *skilltool.Violation
+			if errors.As(err, &violation) {
+				return refuse(violation.Rule, diagnosticRefusal(violation))
+			}
+			return refuse("invalid_args", err)
+		}
+		record.Args = make(map[string]string, len(args))
+		for key, value := range args {
+			record.Args[key], _ = redact.String(value)
+		}
+		request, err := skilltool.DiagnosticRequest(t.Diagnostic.Protocol, args)
+		var violation *skilltool.Violation
+		switch {
+		case errors.As(err, &violation):
+		case err != nil:
+			return refuse("invalid_request", skillToolError("%s", err))
+		default:
+			violation = skilltool.CheckRequest(t.Component, request)
+		}
+		if violation != nil {
+			return refuse(violation.Rule, diagnosticRefusal(violation))
+		}
 	}
 
 	if !host.Online {
@@ -282,7 +314,7 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 
 	sent := record
 	sent.Status = "unknown"
-	if sentID, err = m.recordToolRun(ctx, name, t.Name, host.ID, sent); err != nil {
+	if sentID, err = m.recordToolRun(ctx, name, t.nameForCall(), host.ID, sent); err != nil {
 		record.Status = "not_sent"
 		return agent.ToolResult{}, skillToolError("无法记录这次调用，没有执行。")
 	}
@@ -322,6 +354,35 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 	record.ExitCode, record.DurationMS = result.ExitCode, result.DurationMS
 	record.OutputBytes, record.Truncated = len(result.Output), result.Truncated
 	return renderToolResult(name, t, in.Host, in.Container, *result), nil
+}
+
+func checkedToolArgs(t declaredTool, raw map[string]any) (map[string]string, error) {
+	args, err := skilltool.CheckArgs(t.Tool, raw)
+	if err != nil {
+		var arg *skilltool.ArgError
+		if errors.As(err, &arg) {
+			reason := "格式不符合要求"
+			switch arg.Reason {
+			case "unknown parameter":
+				reason = "没有这个参数"
+			case "required":
+				reason = "必填"
+			case "wrong type":
+				reason = "类型不对"
+			case "out of range":
+				reason = "超出范围"
+			case "not an allowed value":
+				reason = "不在允许的取值里"
+			}
+			if t.Diagnostic != nil {
+				return nil, &skilltool.Violation{Rule: diagnosticArgRule(t.Diagnostic.Protocol, arg.Param),
+					Reason: fmt.Sprintf("参数 %s 不对：%s", arg.Param, reason)}
+			}
+			return nil, skillToolError("参数 %s 不对：%s。\n%s", arg.Param, reason, toolParamLine(t.Params))
+		}
+		return nil, skillToolError("参数格式不符合要求。\n%s", toolParamLine(t.Params))
+	}
+	return args, nil
 }
 
 const (
@@ -374,11 +435,13 @@ func skillCallError(err error, host devices.ToolHost, component, name, container
 		return reason, skillToolError("不适用：%s。", message)
 	case edgeproto.ReasonPermissionDenied:
 		if message == "cannot_switch_user" {
-			return message, skillToolError("主机「%s」的 Edge 无法以独立用户执行技能工具。", name)
+			return message, skillToolError("主机「%s」的 Edge 无法以独立用户执行脚本类工具。", name)
 		}
 		return reason, skillToolError("主机「%s」上的连接配置不可用：%s。", name, message)
 	case edgeproto.CodeBusy:
 		return reason, skillToolError("主机「%s」正在执行别的技能工具，稍后再试。", name)
+	case "connection_required":
+		return reason, skillToolError("主机「%s」上没有登记 %s 连接。请主机主人用 picus-edge connections add 登记后再试。", name, component)
 	case "unknown_connection", "ambiguous_connection":
 		var names []string
 		if host.SkillTools != nil {
@@ -401,6 +464,13 @@ func skillCallError(err error, host devices.ToolHost, component, name, container
 			hint = "：" + strings.Join(names, "、") + "。"
 		}
 		return reason, skillToolError("主机「%s」上这个组件有多个连接，请用 connection 指定%s", name, hint)
+	}
+	if detail, ok := strings.CutPrefix(message, "not_readonly: "); ok {
+		rule, _, _ := strings.Cut(detail, ": ")
+		if hint := skilltool.RuleHint(rule); hint != "" {
+			detail += "。" + hint
+		}
+		return "not_readonly", skillToolError("主机「%s」的 Edge 拒绝执行（%s）", name, detail)
 	}
 	if strings.HasPrefix(reason, "invalid_args:") {
 		reason = "invalid_args"
@@ -427,6 +497,18 @@ func renderToolResult(skill string, t declaredTool, host, container string, resu
 	} else if result.Address != "" {
 		fmt.Fprintf(&header, "，地址 %s", result.Address)
 	}
+	component := cmp.Or(result.Component, t.Component)
+	if component != "" {
+		fmt.Fprintf(&header, "，组件 %s", component)
+		if label := skilltool.VersionLabel(component, result.Version, result.Traits); label != "" {
+			fmt.Fprintf(&header, " %s", label)
+		} else if result.ExitCode != 0 || result.TimedOut {
+			header.WriteString("（版本未知）")
+		}
+	}
+	if result.Variant != "" {
+		fmt.Fprintf(&header, "，写法 %s", result.Variant)
+	}
 	fmt.Fprintf(&header, "，退出码 %d，耗时 %d ms", result.ExitCode, result.DurationMS)
 	outcome := fmt.Sprintf("退出码 %d", result.ExitCode)
 	if result.TimedOut {
@@ -436,16 +518,27 @@ func renderToolResult(skill string, t declaredTool, host, container string, resu
 	if result.Truncated {
 		header.WriteString("，输出过长已截断")
 	}
+	if notice := versionNotice(host, component, result.Version, t.versions, result.Traits); notice != "" {
+		header.WriteByte('\n')
+		header.WriteString(notice)
+	}
 	if container == "" && result.Connection == "" && result.Address != "" && (result.ExitCode != 0 || result.TimedOut) {
 		header.WriteByte('\n')
 		fmt.Fprintf(&header, defaultConnectionHint, result.Address)
 	}
-	tool := skill + "/" + t.Name
+	tool := skill + "/" + t.nameForCall()
 	out := agent.ToolResult{
 		Content: header.String() + "\n\n" + result.Output,
 		Summary: fmt.Sprintf("%s @ %s：%s", tool, host, outcome),
 	}
-	if result.ExitCode == 0 && !result.TimedOut {
+	if result.Unavailable != "" {
+		out.Conclusion = "数据源未开启，无法判断：" + result.Unavailable
+	} else if result.ExitCode != 0 || result.TimedOut {
+		out.Content += "\n可按上面的版本号换用等价的只读写法重试"
+		if t.Op != nil && t.retryDiagnostic != "" {
+			out.Content += "\n也可以用 " + t.retryDiagnostic + " 自己写查询"
+		}
+	} else if !result.Truncated {
 		text := strings.TrimSpace(result.Output)
 		conclusion := ""
 		if text == "" {
@@ -461,4 +554,43 @@ func renderToolResult(skill string, t declaredTool, host, container string, resu
 		}
 	}
 	return out
+}
+
+// The engine supplies the same read_result reference for both live and replayed results.
+func digestSkillToolResult(content string) (string, string, bool) {
+	header, body, ok := strings.Cut(content, "\n\n")
+	if !ok {
+		return "", "", false
+	}
+	const byteLimit = 4 << 10
+	firstLine, _, _ := strings.Cut(header, "\n")
+	status := strings.LastIndex(firstLine, "，退出码 ")
+	if status < 0 {
+		return "", "", false
+	}
+	failed := !strings.HasPrefix(firstLine[status:], "，退出码 0，耗时 ") ||
+		strings.Contains(firstLine[status:], "已超时终止")
+	if failed {
+		if len(body) <= byteLimit {
+			return "", "", false
+		}
+		return header + "\n\n" + skillResultPrefix(body, byteLimit) + "\n……仅显示前 4 KB", "", true
+	}
+	lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
+	if len(lines) <= 40 && len(body) <= byteLimit {
+		return "", "", false
+	}
+	preview := strings.Join(lines[:min(20, len(lines))], "\n")
+	short := header + "\n\n" + skillResultPrefix(preview, byteLimit) + fmt.Sprintf("\n……共 %d 行", len(lines))
+	return short, "", true
+}
+
+func skillResultPrefix(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	for !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	return text[:limit]
 }

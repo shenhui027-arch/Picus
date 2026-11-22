@@ -1,6 +1,7 @@
 ---
 name: zookeeper-troubleshooting
 description: "ZooKeeper 节点下线、失去多数或重新选举、请求延迟升高、未完成请求堆积，或连接数、watch 数、znode 数异常增长时，用现有指标定位到具体节点和原因，并说明 Kafka、Hadoop 等依赖方受到的影响。"
+compatibility: "zookeeper >=3.5; zookeeper-admin >=3.5"
 metadata:
   category: "协调服务"
   description.en: "For a ZooKeeper server going down, quorum loss or re-election, high request latency, outstanding requests piling up, or abnormal growth of connections, watches or znodes: use existing metrics to find the server and cause, and explain the impact on dependants such as Kafka and Hadoop."
@@ -43,14 +44,40 @@ metadata:
    - Hadoop 系（HDFS 的主备切换、YARN ResourceManager、HBase）没有通用的指标名，按现场已有的指标或它们的日志核对；用 `query_logql` 在依赖方日志里搜 `(?i)session expired|session timed out|ConnectionLoss`。
    - 把依赖方出现异常的时间与 ZooKeeper 异常的时间对齐，ZooKeeper 在前、依赖方在后才能写成因果。
 
-## 自带工具
-指标和日志仍是首选。下面几种情况用 `run_skill_tool` 调本技能的 `four_letter`，`host` 填节点所在的主机（跑在容器里时再给 `container`），每个节点各查一次：
-- 现场没有开 ZooKeeper 的指标输出：`word` 传 `mntr`，返回里有角色（`zk_server_state`）、平均和最大延迟、待处理请求数、连接数、znode 数，leader 上还有 follower 数和同步中的 follower 数。
-- 要确认每个节点此刻的角色和 zxid（判断是否发生了选举、有没有节点掉队）：`word` 传 `srvr`。
-- 连接数异常，要找出是哪个客户端：`word` 传 `cons`。
-- 只想知道进程是否还在应答：`word` 传 `ruok`。
 
-节点回「is not executed because it is not in the whitelist」说明它没有放开这条命令（`4lw.commands.whitelist`），在报告里写明需人工确认。工具返回「不适用」「主机未授权」或「不支持」时同样处理，不要重试。
+### 用操作核对
+
+- **角色、选举与服务可用性**。用 srvr/stat 核对 Mode、Zxid，先确定 leader，再用其 mntr 看 zk_synced_followers 与 zk_pending_syncs；ruok 仅确认进程应答，isro 区分 ro/rw。 用 `zookeeper.four_letter` 核对。
+- **请求延迟与待处理请求**。mntr 的 zk_avg_latency、zk_outstanding_requests 对照 fsync 和 GC；历史最大值无法界定本次起点。 用 `zookeeper.four_letter` 核对。
+- **连接与客户端**。mntr 看当前连接数，cons 按连接看队列、包数和地址；瞬时样本不能证明客户端频繁重连。 用 `zookeeper.four_letter` 核对。
+- **Watch、znode 与数据量**。mntr 的 watch/znode/approximate_data_size 与 wchs 汇总看增量。数量增长同时核对会话和短期批量操作。 用 `zookeeper.four_letter` 核对。
+- **四字命令白名单**。conf 查看实际运行参数；被白名单拒绝需人工核实配置，拒绝不代表服务下线。 用 `zookeeper.four_letter` 核对。
+
+
+逐节点查询。角色看 srvr，进程应答看 ruok，有请求积压看 mntr，连接归因用 cons，watch 汇总用 wchs，实际运行参数用 conf。四字命令默认只开 srvr。其他命令需由运维配置 4lw.commands.whitelist。被拒时用同一节点登记的 zookeeper-admin 连接，拒绝表示该命令不可用。
+
+## 自带工具
+
+- TCP 命令被挡时，调用 `admin_command` 的 server_stats、monitor、watch_summary 等只读项。
+- 事务日志和快照体积用 TCP `dirs` 或 AdminServer 的 `zookeeper_admin_dirs`，再对照宿主文件系统余量。
+
+- 角色、选举与服务可用性用 `four_letter`。
+- 请求延迟与待处理请求用 `four_letter`。
+- 连接与客户端用 `four_letter`。
+- Watch、znode 与数据量用 `four_letter`。
+- 四字命令白名单用 `four_letter`。
+
+使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `zookeeper_four_letter` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
+
+### 版本差异
+
+| 版本 | 差异 |
+|---|---|
+| 3.5.3+ | 四字命令使用 4lw.commands.whitelist，通常仅默认启用 srvr。 |
+| 3.6–3.9 | 可配置内置 Prometheus provider；现场确认实际配置和指标名。 |
+
+| 3.5+ | AdminServer 提供 HTTP JSON 命令，通常使用 8080。 |
+| 3.9.2+ | 修复 dirs 目录体积查询。 |
 
 ## 判断依据
 - 所有实例都没有 leader 序列、`looking_count` 持续增加，或在线的投票成员不超过半数：根因是 ZooKeeper 集群失去多数，报告对象写集群而不是某一个节点，并写明是哪几个节点先后下线、哪一个下线后跌破多数。
@@ -63,3 +90,8 @@ metadata:
 
 ## 需要人来做的后续
 以下都会改动环境，只作建议，需走审批或工单：重启 ZooKeeper 节点、迁移事务日志目录到独立磁盘、停止占用磁盘的任务、调整会话超时或连接上限、清理无用的 znode、扩容节点。
+
+## 参考
+
+- [ZooKeeper 管理手册](https://zookeeper.apache.org/doc/r3.9.1/zookeeperAdmin.html)
+- [目录大小修复](https://issues.apache.org/jira/browse/ZOOKEEPER-4730)

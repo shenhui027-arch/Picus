@@ -444,7 +444,7 @@ func TestStatic(t *testing.T) {
 	for _, name := range []string{"mysql-replication", "MySQL 复制排查"} {
 		raw, _ := json.Marshal(map[string]string{"name": name})
 		result, err := tools[0].Run(context.Background(), auth.User{Role: "viewer"}, raw)
-		if err != nil || !strings.Contains(result.Content, "## 判断依据") || !strings.Contains(result.Content, "- replica_status：") {
+		if err != nil || !strings.Contains(result.Content, "## 判断依据") || !strings.Contains(result.Content, "- replica_status（复制状态）：") {
 			t.Fatalf("load %q = %q %v", name, result.Content, err)
 		}
 	}

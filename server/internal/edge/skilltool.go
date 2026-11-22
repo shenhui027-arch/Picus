@@ -5,9 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"picus/internal/edgeproto"
+	"picus/internal/skillclient"
 	"picus/internal/skilltool"
 )
 
@@ -40,6 +41,7 @@ type skillToolRunner struct {
 	stateDir   string
 	log        *slog.Logger
 	slots      chan struct{}
+	versions   skillVersionCache
 }
 
 var skillArgName = regexp.MustCompile("^[a-z][a-z0-9_]{0,31}$")
@@ -57,17 +59,19 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 	if !r.cfg.Enabled {
 		return nil, reasonError{edgeproto.ReasonNotGranted, "skill_tools_disabled"}
 	}
-	if len(skilltool.Check(skilltool.Manifest{Version: skilltool.Version, Tools: []skilltool.Tool{p.Tool}})) != 0 {
+	if len(skilltool.Check(skilltool.Manifest{Version: skilltool.ManifestVersion, Tools: []skilltool.Tool{p.Tool}})) != 0 {
 		return nil, errors.New("invalid_request")
 	}
 	kind := p.Tool.Kind()
-	if kind != skilltool.KindScript && skilltool.CheckReadOnly(p.Tool) != nil {
-		return nil, errors.New("not_readonly")
+	if kind == skilltool.KindCommand || kind == skilltool.KindBuiltin {
+		if refusal := skilltool.CheckReadOnly(p.Tool); refusal != nil {
+			return nil, skillRequestRefusal(refusal)
+		}
 	}
 	if p.Tool.Hash([]byte(p.Script)) != p.Hash {
 		return nil, errors.New("hash_mismatch")
 	}
-	if p.Container != "" && (p.Connection != "" || kind == skilltool.KindBuiltin) {
+	if p.Container != "" && (p.Connection != "" || kind != skilltool.KindCommand && kind != skilltool.KindScript) {
 		return nil, errors.New("invalid_request")
 	}
 	if kind == skilltool.KindScript {
@@ -83,7 +87,7 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 	} else if p.Script != "" {
 		return nil, errors.New("invalid_request")
 	}
-	if p.Container == "" && kind != skilltool.KindBuiltin && !skillCanIsolateTool() {
+	if kind == skilltool.KindScript && !skillCanIsolateTool() {
 		return nil, reasonError{edgeproto.ReasonPermissionDenied, "cannot_switch_user"}
 	}
 	values, err := skilltool.CheckArgs(p.Tool, p.Args)
@@ -97,6 +101,7 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 		}
 		return nil, errors.New("invalid_request")
 	}
+	native := p.Container == "" && kind != skilltool.KindScript
 	var conn *connection
 	var address string
 	if p.Container == "" {
@@ -108,16 +113,22 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 		if err != nil {
 			return nil, err
 		}
-		switch p.Tool.Component {
-		case skilltool.ComponentRedis, skilltool.ComponentMySQL, skilltool.ComponentPostgres, skilltool.ComponentZooKeeper:
+		info, registered := skilltool.LookupComponent(p.Tool.Component)
+		if native && registered && info.Protocol != skilltool.ProtocolKafka {
 			address, _, _ = strings.Cut(address, ",")
+		} else if !native {
+			switch p.Tool.Component {
+			case skilltool.ComponentRedis, skilltool.ComponentMySQL, skilltool.ComponentPostgres, skilltool.ComponentZooKeeper:
+				address, _, _ = strings.Cut(address, ",")
+			}
 		}
 	} else if p.Tool.Component == skilltool.ComponentKafka {
 		// Kafka requires an explicit bootstrap address. Other container clients use their own defaults.
-		address = defaultSkillAddresses[p.Tool.Component]
+		info, _ := skilltool.LookupComponent(p.Tool.Component)
+		address = info.DefaultAddress
 	}
-	// A script runs alone: tools run as one user, and a script beside a client holding a connection's
-	// credentials could read them from it.
+	// The two Edge-wide slots also bound every individual connection to two calls.
+	// A script takes all slots so it never shares an execution window with another skill tool.
 	need := 1
 	if kind == skilltool.KindScript {
 		need = cap(r.slots)
@@ -149,30 +160,24 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 	if conn != nil {
 		result.Connection = conn.Name
 	}
-	switch kind {
-	case skilltool.KindBuiltin:
-		args, renderErr := skilltool.RenderBuiltin(p.Tool.Builtin.Args, values, address)
-		if renderErr != nil {
-			return nil, errors.New("invalid_request")
+	if native {
+		if err := r.runNative(ctx, p.Tool, values, conn, timeout, out, &result); err != nil {
+			return nil, err
 		}
-		if skilltool.CheckBuiltin(p.Tool.Component, p.Tool.Builtin.Name, args) != nil {
-			return nil, errors.New("not_readonly")
-		}
-		if conn != nil {
-			conn.password, err = skillPassword(conn)
-			if err != nil {
-				return nil, skillConnectionsError(err)
-			}
-		}
-		result.ExitCode, result.TimedOut = runFourLetter(ctx, address, args["word"], out)
-	default:
+	} else {
 		result.Program, result.ExitCode, result.TimedOut, err = r.runProgram(ctx, p, values, conn, address, timeout, out)
 		if err != nil {
 			return nil, err
 		}
+		if conn != nil && len(conn.password) >= 6 {
+			redactSkillOutput(out, conn.password)
+		}
 	}
-	if conn != nil && len(conn.password) >= 6 {
-		redactSkillOutput(out, conn.password)
+	output, _ := out.result()
+	masked := skillclient.MaskConnectionStrings(output)
+	if masked != output {
+		out.buf = out.buf[:0]
+		_, _ = io.WriteString(out, masked)
 	}
 	output, truncated := out.result()
 	result.Output = strings.Map(func(ch rune) rune {
@@ -213,7 +218,7 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 	}
 	log.Info("skill tool run", "skill", p.Skill, "tool", p.Tool.Name, "connection", result.Connection,
 		"container", p.Container, "exit_code", result.ExitCode, "timed_out", result.TimedOut,
-		"duration_ms", result.DurationMS)
+		"duration_ms", result.DurationMS, "native", native)
 	return result, nil
 }
 
@@ -229,7 +234,11 @@ func (r *skillToolRunner) scope() *edgeproto.SkillToolScope {
 		return scope
 	}
 	for _, conn := range all {
-		scope.Connections = append(scope.Connections, edgeproto.SkillConnection{Name: conn.Name, Component: conn.Component, Address: conn.Address})
+		key := newSkillVersionKey(conn.Component, conn.Name, conn.Address)
+		cached, _ := r.versions.get(key, time.Now())
+		scope.Connections = append(scope.Connections, edgeproto.SkillConnection{
+			Name: conn.Name, Component: conn.Component, Address: conn.Address, Version: cached.Raw, Traits: cached.Traits,
+		})
 	}
 	return scope
 }
@@ -283,11 +292,7 @@ func (r *skillToolRunner) runProgram(ctx context.Context, p *edgeproto.SkillTool
 		return "", -1, false, err
 	}
 	childUID, childGID := skillChildIDs()
-	if !isScript && skilltool.CheckArgv(p.Tool.Component, program, args) != nil {
-		return "", -1, false, errors.New("not_readonly")
-	}
-
-	injected, env, cleanup, err := connect(conn, p.Tool.Component, program, address, r.stateDir)
+	env, cleanup, err := connect(conn, p.Tool.Component, address, r.stateDir)
 	if err != nil {
 		return "", -1, false, skillConnectionsError(err)
 	}
@@ -298,18 +303,7 @@ func (r *skillToolRunner) runProgram(ctx context.Context, p *edgeproto.SkillTool
 			break
 		}
 	}
-	var argv []string
-	if isScript {
-		argv = append([]string{"-s", "--"}, args...)
-	} else {
-		if len(injected) > 0 && strings.HasPrefix(injected[0], "--defaults-extra-file=") {
-			argv = append(argv, injected[0])
-			injected = injected[1:]
-		}
-		argv = append(argv, skilltool.FixedArgs(p.Tool.Component, program, int(timeout/time.Second))...)
-		argv = append(argv, injected...)
-		argv = append(argv, args...)
-	}
+	argv := append([]string{"-s", "--"}, args...)
 	var files []*os.File
 	if conn != nil {
 		files = conn.clientFiles
@@ -411,42 +405,6 @@ func runHostSkillTool(ctx context.Context, program, name string, args, env []str
 	}
 }
 
-func runFourLetter(ctx context.Context, address, word string, out *cappedBuffer) (int, bool) {
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	conn, err := dialer.DialContext(ctx, "tcp", address)
-	if err != nil {
-		var op *net.OpError
-		if errors.As(err, &op) {
-			err = op.Err
-		}
-		var dns *net.DNSError
-		if errors.As(err, &dns) {
-			io.WriteString(out, "dial failed: "+dns.Err)
-		} else {
-			io.WriteString(out, "dial failed: "+err.Error())
-		}
-		return 1, errors.Is(ctx.Err(), context.DeadlineExceeded)
-	}
-	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
-
-	if _, err = io.WriteString(conn, word); err == nil {
-		var n int64
-		n, err = io.Copy(out, io.LimitReader(conn, int64(out.limit)))
-		if n == int64(out.limit) {
-			out.truncated = true
-		}
-	}
-	if ctx.Err() != nil {
-		return -1, errors.Is(ctx.Err(), context.DeadlineExceeded)
-	}
-	if err != nil {
-		return 1, false
-	}
-	return 0, false
-}
-
 func redactSkillOutput(out *cappedBuffer, password string) {
 	kept := bytes.ReplaceAll(out.buf, []byte(password), []byte("***"))
 	if out.truncated {
@@ -460,4 +418,252 @@ func redactSkillOutput(out *cappedBuffer, password string) {
 	}
 	out.buf = out.buf[:0]
 	out.Write(kept)
+}
+
+func skillRequestRefusal(v *skilltool.Violation) error {
+	rule := v.Rule
+	if rule == "" {
+		rule = v.Field
+	}
+	return fmt.Errorf("not_readonly: %s: %s", rule, v.Reason)
+}
+
+func nativeSkillCall(tool skilltool.Tool, values map[string]string, address string) (skillclient.Call, error) {
+	var call skillclient.Call
+	var err error
+	switch tool.Kind() {
+	case skilltool.KindCommand:
+		program := tool.Command.Programs[0]
+		args, renderErr := skilltool.Render(tool.Command.Args, values, address)
+		if renderErr != nil {
+			return call, errors.New("invalid_request")
+		}
+		if v := skilltool.CheckArgv(tool.Component, program, args); v != nil {
+			return call, skillRequestRefusal(v)
+		}
+		call, err = skillclient.CommandCall(tool.Component, program, args)
+	case skilltool.KindBuiltin:
+		name := tool.Builtin.Name
+		args, renderErr := skilltool.RenderBuiltin(tool.Builtin.Args, values, address)
+		if renderErr != nil {
+			return call, errors.New("invalid_request")
+		}
+		if v := skilltool.CheckBuiltin(tool.Component, name, args); v != nil {
+			return call, skillRequestRefusal(v)
+		}
+		call, err = skillclient.BuiltinCall(tool.Component, name, args)
+	case skilltool.KindDiagnostic:
+		info, _ := skilltool.LookupComponent(tool.Component)
+		if tool.Diagnostic.Protocol != info.Protocol {
+			return call, errors.New("not_readonly: request.protocol: 诊断工具的协议与组件不符")
+		}
+		call.Request, err = skilltool.DiagnosticRequest(info.Protocol, values)
+	default:
+		return call, errors.New("invalid_request")
+	}
+	if err == nil {
+		if v := skilltool.CheckRequest(tool.Component, call.Request); v != nil {
+			return call, skillRequestRefusal(v)
+		}
+	}
+	var refusal *skilltool.Violation
+	if errors.As(err, &refusal) {
+		err = skillRequestRefusal(refusal)
+	}
+	return call, err
+}
+
+func (r *skillToolRunner) runNative(ctx context.Context, tool skilltool.Tool, values map[string]string, conn *connection, timeout time.Duration, out *cappedBuffer, result *edgeproto.SkillToolResult) error {
+	var call skillclient.Call
+	if tool.Op == nil {
+		var err error
+		call, err = nativeSkillCall(tool, values, result.Address)
+		if err != nil {
+			return err
+		}
+	}
+	target, err := r.nativeTarget(conn, tool.Component, result.Address, timeout)
+	if err != nil {
+		return err
+	}
+	driver, _, ok := skillclient.DriverFor(tool.Component)
+	if !ok {
+		return errors.New("invalid_request")
+	}
+	if tool.Command != nil {
+		result.Program = strings.TrimSuffix(tool.Command.Programs[0], ".sh") + " (native)"
+	}
+	result.Component = tool.Component
+	key := newSkillVersionKey(tool.Component, result.Connection, result.Address)
+	detected := r.versions.version(ctx, key, func(ctx context.Context) (skillclient.Detected, error) {
+		var version skillclient.Detected
+		err := r.callNative(target, func() error {
+			// redis-cli --tls supplies the default TLS mode even when the connection omits it.
+			probeTarget := target
+			if call.RedisTLS && target.TLS == "" {
+				copy := *target
+				copy.TLS = "verify"
+				probeTarget = &copy
+			}
+			var err error
+			version, err = driver.Version(ctx, probeTarget)
+			return err
+		})
+		version.Raw = target.Sanitize(version.Raw)
+		return version, err
+	})
+	result.Version, result.Traits = detected.Raw, detected.Traits
+
+	run := func(call skillclient.Call) error {
+		attempt := &cappedBuffer{limit: out.limit}
+		if tool.Diagnostic == nil {
+			call.MaxRows = tool.MaxRows
+		}
+		err := r.callNative(target, func() error {
+			return driver.Run(ctx, target, call, nativeSkillOutput{attempt})
+		})
+		out.truncated = attempt.truncated
+		if err == nil {
+			out.buf = attempt.buf
+		}
+		return err
+	}
+	var runErr error
+	if tool.Op != nil {
+		probe := func(call skillclient.Call) (string, error) {
+			check := &cappedBuffer{limit: out.limit}
+			err := r.callNative(target, func() error {
+				return driver.Run(ctx, target, call, nativeSkillOutput{check})
+			})
+			if err == nil && check.truncated {
+				err = skillclient.Errorf(skillclient.KindProtocol, "precheck output was truncated")
+			}
+			return string(check.buf), err
+		}
+		result.Variant, result.Attempts, result.Unavailable, runErr = skillclient.RunOperation(tool.Component, detected, tool.Op, values, run, probe)
+		if result.Unavailable != "" {
+			result.Unavailable = target.Sanitize(result.Unavailable)
+			out.buf, out.truncated = nil, false
+			_, _ = io.WriteString(out, "unavailable: "+result.Unavailable)
+		}
+	} else {
+		call.Traits = detected.Traits
+		runErr = run(call)
+	}
+	var refusal *skilltool.Violation
+	if errors.As(runErr, &refusal) {
+		return skillRequestRefusal(refusal)
+	}
+	if ctx.Err() != nil {
+		result.ExitCode, result.TimedOut = -1, errors.Is(ctx.Err(), context.DeadlineExceeded)
+		result.Unavailable = ""
+		out.buf, out.truncated = nil, false
+		runErr = skillclient.Errorf(skillclient.KindTimeout, "%s", ctx.Err())
+	}
+	if runErr != nil {
+		if result.ExitCode == 0 {
+			result.ExitCode = 1
+		}
+		var clientErr *skillclient.Error
+		if !errors.As(runErr, &clientErr) {
+			clientErr = skillclient.Errorf(skillclient.KindProtocol, "native client failed")
+		}
+		if clientErr.Kind == skillclient.KindTimeout {
+			result.ExitCode, result.TimedOut = -1, true
+		}
+		_, _ = io.WriteString(out, string(clientErr.Kind)+": "+target.Redact(clientErr.Msg))
+	}
+	secrets := target.Secrets()
+	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
+	for _, secret := range secrets {
+		redactSkillOutput(out, secret)
+	}
+	return nil
+}
+
+// nativeTarget takes addresses and credentials only from local connection configuration.
+func (r *skillToolRunner) nativeTarget(conn *connection, component, address string, timeout time.Duration) (*skillclient.Target, error) {
+	info, ok := skilltool.LookupComponent(component)
+	if !ok {
+		return nil, errors.New("invalid_request")
+	}
+	if conn == nil && info.DefaultAddress == "" {
+		return nil, errors.New("connection_required")
+	}
+	read := func(path string) ([]byte, error) {
+		f, err := protectedSkillFile(path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, skillConnMaxBytes+1))
+		if err != nil {
+			return nil, errors.New("cannot read client file")
+		}
+		if len(data) > skillConnMaxBytes {
+			return nil, errors.New("client file exceeds 64 KiB")
+		}
+		return data, nil
+	}
+	if conn != nil {
+		address = conn.Address
+	} else {
+		address = info.DefaultAddress
+	}
+	endpoints := strings.Split(address, ",")
+	if info.Protocol != skilltool.ProtocolKafka {
+		endpoints = endpoints[:1]
+	}
+	t := &skillclient.Target{Component: component, Info: info, Endpoints: endpoints, ReadFile: read,
+		Timeout: timeout, Dialer: skillclient.NewDialer(endpoints, 5*time.Second, 32<<20)}
+	if conn != nil {
+		t.Username, t.Database, t.TLS = conn.Username, conn.Database, conn.TLS
+		password, err := skillPassword(conn)
+		if err != nil {
+			return nil, skillConnectionsError(err)
+		}
+		t.Password = password
+		if conn.CAFile != "" {
+			t.CA, err = read(conn.CAFile)
+			if err != nil {
+				return nil, skillConnectionsError(err)
+			}
+		}
+		if conn.ClientConfig != "" {
+			t.ClientConfig, err = read(conn.ClientConfig)
+			if err != nil {
+				return nil, skillConnectionsError(err)
+			}
+		}
+	}
+	return t, nil
+}
+
+func (r *skillToolRunner) callNative(t *skillclient.Target, call func() error) (err error) {
+	defer func() {
+		if value := recover(); value != nil {
+			log := r.log
+			if log == nil {
+				log = slog.Default()
+			}
+			log.Error("skill tool client panic", "protocol", t.Info.Protocol, "panic", t.Sanitize(fmt.Sprint(value)))
+			err = skillclient.Errorf(skillclient.KindProtocol, "internal error in the %s client", t.Info.Protocol)
+		}
+	}()
+	return call()
+}
+
+type nativeSkillOutput struct{ out *cappedBuffer }
+
+func (w nativeSkillOutput) MarkTruncated() { w.out.truncated = true }
+
+func (w nativeSkillOutput) Remaining() int { return w.out.limit - len(w.out.buf) }
+
+func (w nativeSkillOutput) Write(p []byte) (int, error) {
+	room := w.Remaining()
+	_, _ = w.out.Write(p)
+	if len(p) > room {
+		return room, skillclient.ErrOutputFull
+	}
+	return len(p), nil
 }

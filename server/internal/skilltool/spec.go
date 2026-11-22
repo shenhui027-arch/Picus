@@ -24,14 +24,16 @@ import (
 // File is the declaration file of a skill, beside SKILL.md.
 const File = "tools.yaml"
 
-// Version is the only manifest version this build reads.
-const Version = 1
+// ManifestVersion is the only tools.yaml version this build reads.
+const ManifestVersion = 1
 
 // Kinds of tool, by what runs.
 const (
-	KindCommand = "command" // a program and its arguments
-	KindScript  = "script"  // a file under scripts/, fed to an interpreter
-	KindBuiltin = "builtin" // an operation the Edge implements itself
+	KindCommand    = "command" // a program and its arguments
+	KindScript     = "script"  // a file under scripts/, fed to an interpreter
+	KindBuiltin    = "builtin" // an operation the Edge implements itself
+	KindOp         = "op"
+	KindDiagnostic = "diagnostic"
 )
 
 // Parameter types.
@@ -40,6 +42,7 @@ const (
 	TypeInt    = "int"    // a decimal integer between Min and Max
 	TypeEnum   = "enum"   // one of Param.Values
 	TypeBool   = "bool"
+	TypeText   = "text"
 )
 
 // Runtime forms a tool applies to.
@@ -55,10 +58,12 @@ const (
 	MaxParams          = 8
 	MaxArgs            = 40
 	MaxDescription     = 600
-	DefaultTimeout     = 15 // seconds
+	DefaultTimeout     = 10 // seconds
 	MaxTimeout         = 45 // below the 60 seconds an agent gives one tool call
 	DefaultOutputKB    = 64
 	MaxOutputKB        = 256
+	DefaultRows        = 200
+	MaxRows            = 1000
 	MaxScriptBytes     = 64 << 10
 	MaxPatternLength   = 200
 	MaxEnumValues      = 30
@@ -74,9 +79,6 @@ const (
 	ComponentPostgres  = "postgres"
 )
 
-// Components are the components this build has a read-only policy and a kind of connection for.
-var Components = []string{ComponentKafka, ComponentZooKeeper, ComponentRedis, ComponentMySQL, ComponentPostgres}
-
 // Interpreters a script may ask for.
 var Interpreters = []string{"sh"}
 
@@ -86,7 +88,7 @@ type Manifest struct {
 	Tools   []Tool `yaml:"tools" json:"tools"`
 }
 
-// Tool is one declared tool. Exactly one of Command, Script and Builtin is set.
+// Tool is one declared tool. Exactly one of Command, Script, Builtin, Op and Diagnostic is set.
 type Tool struct {
 	Name string `yaml:"name" json:"name"` // ^[a-z][a-z0-9_]{1,39}$, unique in the skill
 	// Title is what people see; TitleZhTW and TitleEn are its translations. Empty shows Name.
@@ -99,13 +101,16 @@ type Tool struct {
 	Runtimes       []string `yaml:"runtimes,omitempty" json:"runtimes,omitempty"`
 	TimeoutSeconds int      `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"` // 0: DefaultTimeout
 	MaxOutputKB    int      `yaml:"max_output_kb,omitempty" json:"max_output_kb,omitempty"`     // 0: DefaultOutputKB
+	MaxRows        int      `yaml:"max_rows,omitempty" json:"max_rows,omitempty"`               // 0: DefaultRows
 	Params         []Param  `yaml:"params,omitempty" json:"params,omitempty"`
 	// NormalPattern, when the whole trimmed output matches it, means the call found nothing worth
 	// reading: the model is given one sentence instead of the output.
-	NormalPattern string   `yaml:"normal_pattern,omitempty" json:"normal_pattern,omitempty"`
-	Command       *Command `yaml:"command,omitempty" json:"command,omitempty"`
-	Script        *Script  `yaml:"script,omitempty" json:"script,omitempty"`
-	Builtin       *Builtin `yaml:"builtin,omitempty" json:"builtin,omitempty"`
+	NormalPattern string      `yaml:"normal_pattern,omitempty" json:"normal_pattern,omitempty"`
+	Command       *Command    `yaml:"command,omitempty" json:"command,omitempty"`
+	Script        *Script     `yaml:"script,omitempty" json:"script,omitempty"`
+	Builtin       *Builtin    `yaml:"builtin,omitempty" json:"builtin,omitempty"`
+	Op            *Operation  `yaml:"-" json:"op,omitempty"`
+	Diagnostic    *Diagnostic `yaml:"-" json:"diagnostic,omitempty"`
 }
 
 // Param is one argument the model gives.
@@ -125,7 +130,7 @@ type Param struct {
 
 // Command is a program and its arguments, run without a shell.
 type Command struct {
-	// Programs are file names (no slash), probed in order on the host: the first one found runs.
+	// Programs are file names (no slash), interpreted natively on the host, or probed in order in a container.
 	Programs []string `yaml:"programs" json:"programs"`
 	// Args are literals or "{{param}}" placeholders. A placeholder takes a whole element. When an
 	// optional parameter without a default was not given, its element is dropped, together with
@@ -146,7 +151,7 @@ type Builtin struct {
 	Args map[string]string `yaml:"args,omitempty" json:"args,omitempty"`
 }
 
-// Kind says which of the three the tool is, "" for a declaration that is none or several.
+// Kind says which kind the tool is, "" for a declaration that is none or several.
 func (t Tool) Kind() string {
 	set := 0
 	kind := ""
@@ -158,6 +163,12 @@ func (t Tool) Kind() string {
 	}
 	if t.Builtin != nil {
 		set, kind = set+1, KindBuiltin
+	}
+	if t.Op != nil {
+		set, kind = set+1, KindOp
+	}
+	if t.Diagnostic != nil {
+		set, kind = set+1, KindDiagnostic
 	}
 	if set != 1 {
 		return ""
@@ -191,8 +202,8 @@ func Check(m Manifest) []Problem {
 	add := func(tool, field, reason string) {
 		problems = append(problems, Problem{Tool: tool, Field: field, Reason: reason})
 	}
-	if m.Version != Version {
-		add("", "version", fmt.Sprintf("must be %d", Version))
+	if m.Version != ManifestVersion {
+		add("", "version", fmt.Sprintf("must be %d", ManifestVersion))
 	}
 	if len(m.Tools) == 0 || len(m.Tools) > MaxTools {
 		add("", "tools", fmt.Sprintf("must contain 1 to %d tools", MaxTools))
@@ -248,8 +259,11 @@ func Check(m Manifest) []Problem {
 		if t.MaxOutputKB < 0 || t.MaxOutputKB > MaxOutputKB {
 			add(tool, "max_output_kb", fmt.Sprintf("must be between 0 and %d", MaxOutputKB))
 		}
+		if t.MaxRows < 0 || t.MaxRows > MaxRows {
+			add(tool, "max_rows", fmt.Sprintf("must be 0 (default) or between 1 and %d", MaxRows))
+		}
 		if t.Kind() == "" {
-			add(tool, "kind", "set exactly one of command, script and builtin")
+			add(tool, "kind", "set exactly one of command, script, builtin, op and diagnostic")
 		}
 		if len(t.NormalPattern) > MaxPatternLength {
 			add(tool, "normal_pattern", fmt.Sprintf("must be at most %d bytes", MaxPatternLength))
@@ -308,6 +322,10 @@ func Check(m Manifest) []Problem {
 					values[value] = true
 				}
 			case TypeBool:
+			case TypeText:
+				if t.Kind() != KindDiagnostic {
+					add(tool, field+".type", "text is only allowed on diagnostic tools")
+				}
 			default:
 				add(tool, field+".type", "unknown parameter type")
 			}
@@ -425,6 +443,47 @@ func Check(m Manifest) []Problem {
 					add(tool, field, "invalid argument name")
 				}
 				checkArg(field, builtin.Args[key], true)
+			}
+		}
+		if t.Kind() == KindDiagnostic {
+			if v := checkDiagnostic(t); v != nil {
+				add(tool, v.Field, v.Reason)
+			}
+			if !fixedDiagnosticParams(t) {
+				add(tool, "params", "diagnostic parameters must match the protocol")
+			}
+			continue
+		}
+		if t.Kind() == KindOp {
+			if v := checkOperationStructure(t); v != nil {
+				add(tool, v.Field, v.Reason)
+			}
+			for i, variant := range t.Op.Variants {
+				_, _ = mapRequest(variant.Request, func(field, value string) (string, error) {
+					field = fmt.Sprintf("op.variants[%d].%s", i, field)
+					for rest := value; ; {
+						start := strings.Index(rest, "{{")
+						if start < 0 {
+							break
+						}
+						match := placeholderPattern.FindStringSubmatch(rest[start:])
+						if match == nil || !strings.HasPrefix(rest[start:], match[0]) {
+							add(tool, field, "malformed placeholder")
+							break
+						}
+						p, declared := params[match[1]]
+						if !declared {
+							add(tool, field, "undeclared placeholder")
+						} else {
+							used[p.Name] = true
+							if value != match[0] && p.Type != TypeInt && p.Type != TypeEnum {
+								add(tool, field, "embedded placeholders must be int or enum parameters")
+							}
+						}
+						rest = rest[start+len(match[0]):]
+					}
+					return value, nil
+				})
 			}
 		}
 		for _, p := range t.Params {

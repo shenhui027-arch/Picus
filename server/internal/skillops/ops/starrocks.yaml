@@ -1,0 +1,240 @@
+- id: starrocks.backends
+  component: starrocks
+  title: "后端节点"
+  title.zh-TW: "後端節點"
+  title.en: "Backends"
+  intent: "查看节点存活和心跳。存算分离模式查看对应的计算节点或计算组。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://docs.starrocks.io/docs/sql-reference/sql-statements/cluster-management/nodes_processes/SHOW_COMPUTE_NODES/
+    - versions: ">=3.0"
+      when: {"mode":"shared-data"}
+      sql: {"statement":"SHOW COMPUTE NODES","format":"batch"}
+    # StarRocks 官方 SQL 手册，同名 SHOW 的兼容范围。
+    # https://docs.starrocks.io/docs/sql-reference/sql-statements/cluster-management/nodes_processes/SHOW_COMPUTE_NODES/
+    - versions: ">=2.5"
+      when: {mode: shared-nothing}
+      sql: {"statement":"SHOW BACKENDS","format":"batch"}
+
+- id: starrocks.frontends
+  component: starrocks
+  title: "前端节点"
+  title.zh-TW: "前端節點"
+  title.en: "Frontends"
+  intent: "核对 FE 角色、是否在服务和主节点身份。对照选举日志确认切换。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # StarRocks 官方 SQL 手册，同名 SHOW 的兼容范围。
+    # https://docs.starrocks.io/docs/sql-reference/sql-statements/cluster-management/nodes_processes/SHOW_FRONTENDS/
+    - versions: ">=2.5"
+      sql: {"statement":"SHOW FRONTENDS","format":"batch"}
+
+- id: starrocks.tablet_health
+  component: starrocks
+  title: "Tablet 副本汇总"
+  title.zh-TW: "Tablet 副本彙總"
+  title.en: "Tablet replica summary"
+  intent: "查看按库汇总的 Tablet 和副本状态，核对异常 Tablet 是否增长。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # StarRocks 官方 SQL 手册，同名 SHOW 的兼容范围。
+    # https://docs.starrocks.io/docs/sql-reference/sql-statements/cluster-management/nodes_processes/SHOW_PROC/
+    - versions: ">=2.5"
+      when: {mode: shared-nothing}
+      sql: {"statement":"SHOW PROC '/statistic'","format":"batch"}
+
+- id: starrocks.compute_nodes
+  component: starrocks
+  title: "计算节点"
+  title.zh-TW: "運算節點"
+  title.en: "Compute nodes"
+  intent: "核对共享数据集群的计算节点存活与最近心跳。无登记节点时结果可为空。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # StarRocks 官方 SQL 手册，同名 SHOW 的兼容范围。
+    # https://docs.starrocks.io/docs/sql-reference/sql-statements/cluster-management/nodes_processes/SHOW_COMPUTE_NODES/
+    - versions: ">=2.5"
+      when: {mode: shared-data}
+      sql: {"statement":"SHOW COMPUTE NODES","format":"batch"}
+
+- id: starrocks.running_queries
+  component: starrocks
+  title: "运行与排队查询"
+  title.zh-TW: "執行與排隊查詢"
+  title.en: "Running and queued queries"
+  intent: "查看查询 ID、资源组、排队或运行状态，核对并发与排队超时。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params: []
+  variants:
+    # StarRocks 官方 Query queues 文档：SHOW RUNNING QUERIES 从 3.1.4 起支持。
+    # https://docs.starrocks.io/docs/administration/management/resource_management/query_queues/
+    - versions: ">=3.1.4"
+      sql: {"statement":"SHOW RUNNING QUERIES","format":"batch"}
+
+- id: starrocks.load_jobs
+  component: starrocks
+  title: "导入作业状态"
+  title.zh-TW: "匯入作業狀態"
+  title.en: "Load job status"
+  intent: "返回近一小时内的导入作业 ID、状态、进度和时间。用来核对失败和积压。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # StarRocks Information Schema loads 视图从 3.1 起提供。
+    # https://docs.starrocks.io/docs/sql-reference/information_schema/loads/
+    - versions: ">=3.1"
+      sql: {"statement":"SELECT job_id, type, state, progress, create_time FROM information_schema.loads WHERE create_time >= now() - INTERVAL 1 HOUR ORDER BY create_time DESC LIMIT {{limit}}","format":"batch"}
+
+- id: starrocks.processlist
+  component: starrocks
+  title: "会话状态"
+  title.zh-TW: "工作階段狀態"
+  title.en: "Session state"
+  intent: "查看本 FE 的会话状态和运行秒数。用来区分活跃查询、空闲连接和阻塞。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  normal_pattern: "^$"
+  params: []
+  variants:
+    # https://docs.starrocks.io/docs/sql-reference/sql-statements/cluster-management/nodes_processes/SHOW_PROCESSLIST/
+    - versions: ">=4.0"
+      sql: {"statement":"SHOW PROCESSLIST","format":"batch","columns":"Id,Command,Time,State,IsPending"}
+    # https://docs.starrocks.io/docs/sql-reference/sql-statements/cluster-management/nodes_processes/SHOW_PROCESSLIST/
+    - sql: {"statement":"SHOW PROCESSLIST","format":"batch","columns":"Id,Command,Time,State"}
+
+- id: starrocks.compactions
+  component: starrocks
+  title: "存算分离合并任务"
+  title.zh-TW: "存算分離合併工作"
+  title.en: "Shared-data compactions"
+  intent: "对照任务开始、提交和完成时间，判断合并积压是否推进。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://docs.starrocks.io/docs/administration/management/compaction/
+    - versions: ">=3.3"
+      when: {"mode":"shared-data"}
+      sql: {"statement":"SHOW PROC '/compactions'","format":"batch","columns":"Partition,TxnID,StartTime,CommitTime,FinishTime"}
+
+- id: starrocks.be_compactions
+  component: starrocks
+  title: "BE 合并压力"
+  title.zh-TW: "BE 合併壓力"
+  title.en: "BE compaction pressure"
+  intent: "按 BE 查看候选数、并发与合并分数，结合写入和磁盘指标判断积压。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://docs.starrocks.io/docs/sql-reference/information_schema/be_compactions/
+    - versions: ">=3.4"
+      when: {"mode":"shared-nothing"}
+      sql: {"statement":"SELECT be_id, candidates_num, base_compaction_concurrency, cumulative_compaction_concurrency, latest_compaction_score, candidate_max_score FROM information_schema.be_compactions LIMIT 120","format":"batch"}
+
+- id: starrocks.partition_compaction_score
+  component: starrocks
+  title: "分区合并分数"
+  title.zh-TW: "分割區合併分數"
+  title.en: "Partition compaction score"
+  intent: "找出合并欠账最重的分区，对照导入放慢与拒绝阈值。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # https://docs.starrocks.io/docs/administration/management/compaction/
+    - versions: ">=3.4"
+      when: {"mode":"shared-data"}
+      sql: {"statement":"SELECT db_name, table_name, partition_name, max_cs FROM information_schema.partitions_meta ORDER BY max_cs DESC LIMIT {{limit}}","format":"batch"}
+
+- id: starrocks.tablet_schedules
+  component: starrocks
+  title: "Tablet 修复调度"
+  title.zh-TW: "Tablet 修復排程"
+  title.en: "Tablet repair schedules"
+  intent: "看修复对象和源端、目标端，连续采样核对是否推进。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # https://raw.githubusercontent.com/StarRocks/starrocks/main/docs/en/release_notes/release-4.0.md
+    - versions: ">=4.0"
+      when: {"mode":"shared-nothing"}
+      sql: {"statement":"SELECT tablet_id, schedule_reason, src_be_id, dest_be_id FROM information_schema.fe_tablet_schedules LIMIT {{limit}}","format":"batch"}
+    # https://raw.githubusercontent.com/StarRocks/starrocks/main/docs/en/release_notes/release-4.0.md
+    - versions: ">=3.4 <4.0"
+      when: {"mode":"shared-nothing"}
+      sql: {"statement":"SELECT tablet_id, tablet_status AS schedule_reason, clone_src AS src_be_id, clone_dest AS dest_be_id FROM information_schema.fe_tablet_schedules LIMIT {{limit}}","format":"batch"}
+
+- id: starrocks.routine_load_jobs
+  component: starrocks
+  title: "持续导入状态"
+  title.zh-TW: "持續匯入狀態"
+  title.en: "Routine Load jobs"
+  intent: "查看持续导入作业状态和任务数量；暂停时对照积压、分区分配和已采集日志。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # https://docs.starrocks.io/docs/sql-reference/information_schema/routine_load_jobs/
+    - versions: ">=3.4"
+      sql: {"statement":"SELECT id, name, db_name, table_name, state, current_task_num, pause_time FROM information_schema.routine_load_jobs LIMIT {{limit}}","format":"batch"}
+
+- id: starrocks.global_queries
+  component: starrocks
+  title: "全部 FE 的活动查询"
+  title.zh-TW: "全部 FE 的活動查詢"
+  title.en: "Queries across frontends"
+  intent: "在多个 FE 上核对查询执行和资源消耗。优先从运行队列和指标定位，再查集群摘要。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://docs.starrocks.io/docs/using_starrocks/running_queries/
+    - versions: ">=3.4"
+      sql: {"statement":"SHOW PROC '/global_current_queries'","format":"batch","columns":"StartTime,feIp,QueryId,ScanBytes,ScanRows,MemoryUsage,CPUTime,ExecTime,ResourceGroup"}

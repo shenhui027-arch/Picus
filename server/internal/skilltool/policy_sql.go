@@ -85,8 +85,7 @@ var (
 		PG_STATIO_USER_INDEXES PG_STAT_ALL_TABLES PG_STAT_ALL_INDEXES PG_STAT_STATEMENTS PG_LOCKS PG_DATABASE
 		PG_SETTINGS PG_REPLICATION_SLOTS PG_PREPARED_XACTS PG_CLASS PG_NAMESPACE PG_ROLES
 	`)
-	mysqlSystemDBs = sqlWordSet("INFORMATION_SCHEMA PERFORMANCE_SCHEMA SYS")
-	mysqlShow      = []string{
+	mysqlShow = []string{
 		"PROCESSLIST", "FULL PROCESSLIST", "REPLICA STATUS", "SLAVE STATUS",
 		"MASTER STATUS", "BINARY LOG STATUS", "ENGINE INNODB STATUS",
 		"STATUS", "GLOBAL STATUS", "STATUS LIKE '", "GLOBAL STATUS LIKE '",
@@ -115,9 +114,11 @@ func sqlIdentifier(token string) bool {
 }
 
 func checkSQL(component, statement string) string {
-	if component != ComponentMySQL && component != ComponentPostgres {
+	info, ok := LookupComponent(component)
+	if !ok || info.SQL == nil {
 		return "SQL component is not supported"
 	}
+	dialect := info.SQL
 	tokens, reason := scanSQL(statement)
 	if reason != "" {
 		return reason
@@ -132,10 +133,10 @@ func checkSQL(component, statement string) string {
 	}
 	switch tokens[0] {
 	case "SELECT":
-		return checkSQLSelect(component, tokens)
+		return checkSQLSelect(dialect, tokens)
 	case "SHOW":
-		if component == ComponentMySQL && slices.Contains(mysqlShow, strings.Join(tokens[1:], " ")) ||
-			component == ComponentPostgres && len(tokens) == 2 && sqlIdentifier(tokens[1]) && tokens[1] != "ALL" {
+		if dialect.Family == ProtocolMySQL && slices.Contains(dialect.Show, strings.Join(tokens[1:], " ")) ||
+			dialect.Family == ProtocolPostgres && len(tokens) == 2 && sqlIdentifier(tokens[1]) && tokens[1] != "ALL" {
 			return ""
 		}
 		return "SHOW statement is not allowed"
@@ -206,7 +207,7 @@ func scanSQL(statement string) ([]string, string) {
 	return tokens, ""
 }
 
-func checkSQLSelect(component string, tokens []string) string {
+func checkSQLSelect(dialect *SQLDialect, tokens []string) string {
 	type scope struct {
 		function string
 		close    string
@@ -252,7 +253,7 @@ func checkSQLSelect(component string, tokens []string) string {
 				continue
 			}
 			if token != "," || current.sources {
-				if !current.query || !sqlSystemSource(component, tokens[i+1:], current.close) {
+				if !current.query || !sqlSystemSource(dialect, tokens[i+1:], current.close) {
 					return "SQL source must be an allowed system view"
 				}
 				current.sources = true
@@ -272,7 +273,7 @@ func checkSQLSelect(component string, tokens []string) string {
 		}
 		if at(i+1) == "(" {
 			if at(i-1) == "." {
-				if component != ComponentPostgres || at(i-2) != "PG_CATALOG" || at(i-3) == "." || !sqlFunctions[token] {
+				if dialect.Family != ProtocolPostgres || at(i-2) != "PG_CATALOG" || at(i-3) == "." || !sqlFunctions[token] {
 					return "SQL function is not allowed"
 				}
 			} else if !sqlFunctions[token] && !sqlGrouping[token] &&
@@ -284,7 +285,7 @@ func checkSQLSelect(component string, tokens []string) string {
 			continue
 		}
 		if sqlConstants[token] || token == "PG_CATALOG" && at(i+1) == "." && at(i+3) == "(" ||
-			token == "ARRAY" && component == ComponentPostgres && at(i+1) == "[" ||
+			token == "ARRAY" && dialect.Family == ProtocolPostgres && at(i+1) == "[" ||
 			at(i-1) == "AS" && current.function != "CAST" ||
 			sqlScalarTypes[token] && (current.function == "CAST" || at(i-1) == ":" && at(i-2) == ":") ||
 			sqlDateParts[token] && (current.function == "EXTRACT" || current.function == "TIMESTAMPDIFF") ||
@@ -303,7 +304,7 @@ func checkSQLSelect(component string, tokens []string) string {
 	return ""
 }
 
-func sqlSystemSource(component string, tokens []string, close string) bool {
+func sqlSystemSource(dialect *SQLDialect, tokens []string, close string) bool {
 	if len(tokens) == 0 || !sqlIdentifier(tokens[0]) {
 		return false
 	}
@@ -316,8 +317,8 @@ func sqlSystemSource(component string, tokens []string, close string) bool {
 		schema, name = name, tokens[1]
 		tokens = tokens[2:]
 	}
-	if component == ComponentMySQL {
-		if !mysqlSystemDBs[schema] {
+	if dialect.Family == ProtocolMySQL {
+		if !slices.Contains(dialect.SystemSchemas, schema) {
 			return false
 		}
 	} else if (schema != "" && schema != "PG_CATALOG") || !pgSystemViews[name] {

@@ -4,8 +4,8 @@ import "picus/internal/skilltool"
 
 // A skill's read-only tool rides on request / response: the server sends the declaration and the
 // arguments the model gave, never a command line. The Edge checks both against its own copy of
-// package skilltool, builds the arguments itself and runs them without a shell, as an
-// unprivileged process, within the tool's timeout and output cap.
+// package skilltool and renders the arguments itself. Native clients, container commands and
+// isolated host scripts all run within the tool's timeout and output cap.
 //
 //	skilltool.run   SkillToolRunParams -> SkillToolResult
 //
@@ -21,7 +21,7 @@ import "picus/internal/skilltool"
 //	permission_denied   connections_unreadable: <why>, cannot_switch_user
 //
 // and without a code: invalid_request, hash_mismatch, invalid_args:<param>, not_readonly,
-// unknown_connection, ambiguous_connection, busy.
+// unknown_connection, ambiguous_connection, connection_required, busy.
 const MethodSkillToolRun = "skilltool.run"
 
 // Limits of one run, whatever the declaration says.
@@ -50,14 +50,20 @@ type SkillToolRunParams struct {
 }
 
 type SkillToolResult struct {
-	ExitCode   int    `json:"exit_code"`
-	Output     string `json:"output"`    // standard output and error together; passwords of at least 6 bytes replaced by ***
-	Truncated  bool   `json:"truncated"` // Output was cut at the cap
-	TimedOut   bool   `json:"timed_out"` // the run hit the tool's timeout
-	DurationMS int64  `json:"duration_ms"`
-	Program    string `json:"program,omitempty"`    // the program that ran (a file name), "" for a builtin
-	Connection string `json:"connection,omitempty"` // the connection used, "" for none
-	Address    string `json:"address,omitempty"`    // the address supplied to the tool, "" for container defaults
+	ExitCode    int               `json:"exit_code"`
+	Output      string            `json:"output"`    // standard output and error together; passwords of at least 6 bytes replaced by ***
+	Truncated   bool              `json:"truncated"` // Output was cut at the cap
+	TimedOut    bool              `json:"timed_out"` // the run hit the tool's timeout
+	DurationMS  int64             `json:"duration_ms"`
+	Program     string            `json:"program,omitempty"`    // command or interpreter name, with " (native)" for native commands, empty for builtins
+	Connection  string            `json:"connection,omitempty"` // the connection used, "" for none
+	Address     string            `json:"address,omitempty"`    // the address supplied to the tool, "" for container defaults
+	Component   string            `json:"component,omitempty"`
+	Version     string            `json:"version,omitempty"`
+	Traits      map[string]string `json:"traits,omitempty"`
+	Unavailable string            `json:"unavailable,omitempty"`
+	Variant     string            `json:"variant,omitempty"`
+	Attempts    int               `json:"attempts,omitempty"`
 }
 
 // SkillToolScope is the owner's switches for skill tools and the connections the Edge has, as it
@@ -74,7 +80,9 @@ type SkillToolScope struct {
 
 // SkillConnection is one component the Edge can reach, as the server may know it.
 type SkillConnection struct {
-	Name      string `json:"name"`
-	Component string `json:"component"`
-	Address   string `json:"address"` // host:port; several, separated by commas, for a cluster's bootstrap list
+	Name      string            `json:"name"`
+	Component string            `json:"component"`
+	Address   string            `json:"address"` // host:port; several, separated by commas, for a cluster's bootstrap list
+	Version   string            `json:"version,omitempty"`
+	Traits    map[string]string `json:"traits,omitempty"`
 }

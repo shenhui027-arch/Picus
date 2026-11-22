@@ -178,19 +178,22 @@ type Options struct {
 	// ToolsEnabled and MaxToolCalls come from config.Skills.Tools.
 	ToolsEnabled bool
 	MaxToolCalls int
+	// DisableDiagnostic hides and refuses model-written diagnostic tools.
+	DisableDiagnostic bool
 	// Hosts runs skill tools on devices; nil (the evaluation, tests) offers no run_skill_tool.
 	Hosts Hosts
 }
 
 // Module serves the catalog, file operations and skill state.
 type Module struct {
-	pool         *pgxpool.Pool
-	log          *slog.Logger
-	dirs         []Dir
-	checker      Checker
-	toolsEnabled bool
-	maxToolCalls int
-	hosts        Hosts
+	pool               *pgxpool.Pool
+	log                *slog.Logger
+	dirs               []Dir
+	checker            Checker
+	toolsEnabled       bool
+	diagnosticDisabled bool
+	maxToolCalls       int
+	hosts              Hosts
 
 	mu           sync.RWMutex
 	cat          catalog
@@ -205,7 +208,7 @@ type Module struct {
 func New(pool *pgxpool.Pool, log *slog.Logger, o Options) *Module {
 	return &Module{
 		pool: pool, log: log, dirs: slices.Clone(o.Dirs), checker: Checker{Tools: slices.Clone(o.Tools)},
-		toolsEnabled: o.ToolsEnabled, maxToolCalls: o.MaxToolCalls, hosts: o.Hosts,
+		toolsEnabled: o.ToolsEnabled, diagnosticDisabled: o.DisableDiagnostic, maxToolCalls: o.MaxToolCalls, hosts: o.Hosts,
 	}
 }
 

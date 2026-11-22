@@ -1,0 +1,127 @@
+- id: tidb-pd.pd_stores
+  component: tidb-pd
+  title: "PD 存储节点"
+  title.zh-TW: "PD 儲存節點"
+  title.en: "PD stores"
+  intent: "查看 PD 登记的 store 状态和容量。跟 TiKV 心跳与容量指标对照。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://raw.githubusercontent.com/tikv/pd/master/server/api/router.go
+    - http: {"path":"/pd/api/v1/stores"}
+      versions: ">=6.5"
+
+- id: tidb-pd.pd_members
+  component: tidb-pd
+  title: "PD 成员"
+  title.zh-TW: "PD 成員"
+  title.en: "PD members"
+  intent: "查看 PD 成员及 Leader，核对成员变更和选举。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://raw.githubusercontent.com/tikv/pd/master/server/api/router.go
+    - http: {"path":"/pd/api/v1/members"}
+      versions: ">=6.5"
+
+- id: tidb-pd.pd_health
+  component: tidb-pd
+  title: "PD 健康"
+  title.zh-TW: "PD 健康"
+  title.en: "PD health"
+  intent: "查看各成员的健康标记，对照 Leader 和抓取状态。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://raw.githubusercontent.com/tikv/pd/master/server/api/router.go
+    - http: {"path":"/pd/api/v1/health"}
+      versions: ">=6.5"
+
+- id: tidb-pd.pd_hotspot
+  component: tidb-pd
+  title: "热点 Region"
+  title.zh-TW: "熱點 Region"
+  title.en: "Hot regions"
+  intent: "核对近期读或写热点及对应 store。先用指标锁定方向，空热点仅代表当前采样。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: kind
+      type: "enum"
+      required: true
+      values: ["read","write"]
+  variants:
+    # https://raw.githubusercontent.com/tikv/pd/master/server/api/router.go
+    - http: {"path":"/pd/api/v1/hotspot/regions/{{kind}}"}
+      versions: ">=6.5"
+
+- id: tidb-pd.pd_region_check
+  component: tidb-pd
+  title: "Region 副本状态"
+  title.zh-TW: "Region 副本狀態"
+  title.en: "Region replica health"
+  intent: "在副本异常指标上升时，按一种状态采样 Region，先看 count 列确认量级。只在已核对负载的集群使用。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: state
+      type: "enum"
+      required: true
+      values: ["miss-peer","down-peer","pending-peer"]
+  variants:
+    # https://raw.githubusercontent.com/tikv/pd/master/server/api/router.go
+    - http: {"path":"/pd/api/v1/regions/check/{{state}}"}
+      versions: ">=6.5"
+
+- id: tidb-pd.pd_schedule
+  component: tidb-pd
+  title: "PD 调度参数"
+  title.zh-TW: "PD 排程參數"
+  title.en: "PD scheduling settings"
+  intent: "查看 Leader、Region 与副本调度上限。与调度指标和已启用调度器对照。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://raw.githubusercontent.com/tikv/pd/master/server/api/router.go
+    - http: {"path":"/pd/api/v1/config/schedule"}
+      versions: ">=6.5"
+
+- id: tidb-pd.pd_schedulers
+  component: tidb-pd
+  title: "PD 调度器"
+  title.zh-TW: "PD 排程器"
+  title.en: "PD schedulers"
+  intent: "查看当前启用的调度器，核对均衡和热点调度是否启用。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://raw.githubusercontent.com/tikv/pd/master/server/api/router.go
+    - http: {"path":"/pd/api/v1/schedulers"}
+      versions: ">=6.5"
+
+- id: tidb-pd.pd_gc_safepoint
+  component: tidb-pd
+  title: "服务 GC 位点"
+  title.zh-TW: "服務 GC 位置"
+  title.en: "Service GC safe points"
+  intent: "对照服务 GC 位点与过期时间，定位仍约束清理的服务。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://raw.githubusercontent.com/tikv/pd/v8.5.7/server/api/service_gc_safepoint.go
+    - versions: ">=6.5"
+      http: {"path":"/pd/api/v1/gc/safepoint"}

@@ -33,18 +33,21 @@ func TestExitCode(t *testing.T) {
 // cannot come without skill tools.
 func TestSkillToolFlags(t *testing.T) {
 	t.Setenv("PICUS_EDGE_NO_SKILL_TOOLS", "")
-	t.Setenv("PICUS_EDGE_ALLOW_SKILL_SCRIPTS", "")
 	for _, tt := range []struct {
-		args    []string
-		enabled bool
-		scripts bool
-		fails   bool
+		args       []string
+		scriptsEnv string
+		enabled    bool
+		scripts    bool
+		fails      bool
 	}{
-		{nil, true, false, false},
-		{[]string{"--no-skill-tools"}, false, false, false},
-		{[]string{"--allow-skill-scripts"}, true, true, false},
-		{[]string{"--no-skill-tools", "--allow-skill-scripts"}, false, false, true},
+		{nil, "", true, false, false},
+		{nil, "false", true, false, false},
+		{nil, "true", true, true, false},
+		{[]string{"--no-skill-tools"}, "", false, false, false},
+		{[]string{"--allow-skill-scripts"}, "", true, true, false},
+		{[]string{"--no-skill-tools", "--allow-skill-scripts"}, "", false, false, true},
 	} {
+		t.Setenv("PICUS_EDGE_ALLOW_SKILL_SCRIPTS", tt.scriptsEnv)
 		fs := flag.NewFlagSet("run", flag.ContinueOnError)
 		flags := addSkillToolFlags(fs)
 		if err := fs.Parse(tt.args); err != nil {
@@ -52,7 +55,7 @@ func TestSkillToolFlags(t *testing.T) {
 		}
 		cfg, err := flags.config()
 		if (err != nil) != tt.fails || cfg.Enabled != tt.enabled || cfg.Scripts != tt.scripts {
-			t.Errorf("%v: %+v %v", tt.args, cfg, err)
+			t.Errorf("%v with PICUS_EDGE_ALLOW_SKILL_SCRIPTS=%q: %+v %v", tt.args, tt.scriptsEnv, cfg, err)
 		}
 	}
 

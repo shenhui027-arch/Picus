@@ -180,9 +180,9 @@ func TestShippedSkillsFollowTheRules(t *testing.T) {
 			}
 		}
 	}
-	// The tools shipped with the product: every one passes the read-only policy (an error above otherwise).
-	if tools != 15 {
-		t.Errorf("%d built-in skill tools, want 15", tools)
+	// Built-in operations now live in the shared skill-ops catalog.
+	if tools != 0 {
+		t.Errorf("%d built-in tools.yaml declarations, want none", tools)
 	}
 	if count < 8 {
 		t.Fatalf("%d built-in skills, want at least 8", count)

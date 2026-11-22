@@ -12,6 +12,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
+	"picus/internal/skilltool"
 )
 
 const scriptToolYAML = `version: 1
@@ -309,5 +310,73 @@ func TestToolResultExplainsDefaultConnection(t *testing.T) {
 	}
 	if got := renderToolResult("redis-check", tool, "node-1", "redis-0", failed).Content; strings.Contains(got, "登记连接") {
 		t.Errorf("a run in a container: %q", got)
+	}
+}
+
+func TestSkillToolDigest(t *testing.T) {
+	digest := runSkillToolDefinition(nil, nil).Digest
+	if digest == nil {
+		t.Fatal("run_skill_tool has no digest")
+	}
+	tool := declaredTool{}
+	tool.Name, tool.Component = "status", "mysql"
+	tool.Op = &skilltool.Operation{Name: "status"}
+	body := strings.Repeat("normal line\n", 20) + "first omitted line\n" + strings.Repeat("tail\n", 20)
+	result := renderToolResult("mysql-check", tool, "db", "", edgeproto.SkillToolResult{Version: "8.4.3", Output: body})
+	short, conclusion, ok := digest(result.Content)
+	if !ok || conclusion != "" || !strings.Contains(short, "组件 mysql 8.4.3") ||
+		strings.Count(short, "normal line") != 20 || !strings.Contains(short, "共 41 行") ||
+		strings.Contains(short, "first omitted line") || !strings.Contains(result.Content, "first omitted line") {
+		t.Fatalf("summary=%q, conclusion=%q, ok=%v", short, conclusion, ok)
+	}
+	line := "server error: " + strings.Repeat("detail\n", 80)
+	result = renderToolResult("mysql-check", tool, "db", "", edgeproto.SkillToolResult{Version: "8.4.3", ExitCode: 1, Output: line})
+	if _, _, ok := digest(result.Content); ok {
+		t.Fatal("failure smaller than 4 KiB was summarized based on line count")
+	}
+
+	large := "ERROR 1064\nx" + strings.Repeat("坏", 1500) + "\nlast error detail"
+	result = renderToolResult("mysql-check", tool, "db", "", edgeproto.SkillToolResult{Version: "8.4.3", ExitCode: 1, Output: large})
+	short, _, ok = digest(result.Content)
+	if !ok || !strings.Contains(short, "ERROR 1064") || !strings.Contains(short, "前 4 KB") ||
+		strings.Contains(short, "last error detail") || strings.Contains(short, "�") ||
+		!strings.Contains(result.Content, large) {
+		t.Fatalf("failure preview=%q, ok=%v", short, ok)
+	}
+}
+
+func TestSkillToolNormalConclusion(t *testing.T) {
+	tool := declaredTool{}
+	tool.Name, tool.NormalPattern = "status", "healthy"
+	tool.Op = &skilltool.Operation{Name: "status"}
+	for _, output := range []string{"", "healthy\n"} {
+		result := renderToolResult("db-check", tool, "db", "", edgeproto.SkillToolResult{Output: output})
+		if result.Conclusion == "" {
+			t.Fatalf("normal result did not get a conclusion: %q", output)
+		}
+	}
+	result := renderToolResult("db-check", tool, "db", "", edgeproto.SkillToolResult{Truncated: true})
+	if result.Conclusion != "" {
+		t.Fatal("truncated output was declared normal")
+	}
+}
+
+func TestDiagnosticSharesRunCallBudget(t *testing.T) {
+	ctx := agent.WithRunID(context.Background(), 9)
+	m := Module{maxToolCalls: 1, loaded: map[int64]*runUse{9: {calls: 1}}}
+	if _, reason, err := m.beginDiagnostic(ctx, "db"); reason != "run_call_limit" || err == nil {
+		t.Fatalf("budget refusal: %s %v", reason, err)
+	}
+}
+
+func TestUnavailableToolResult(t *testing.T) {
+	tool := declaredTool{Tool: skilltool.Tool{Name: "command_latency", Component: "redis", NormalPattern: ".*"}}
+	result := renderToolResult("redis-check", tool, "cache", "", edgeproto.SkillToolResult{
+		Version: "8.0.2", Traits: map[string]string{"flavor": "valkey", "role": "replica"},
+		Unavailable: "延迟统计未开启", Output: "unavailable: 延迟统计未开启",
+	})
+	if result.Conclusion != "数据源未开启，无法判断：延迟统计未开启" ||
+		!strings.Contains(result.Content, "组件 redis 8.0.2（valkey，replica）") {
+		t.Fatalf("result: %+v", result)
 	}
 }

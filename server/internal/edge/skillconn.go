@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -28,8 +27,8 @@ type connection struct {
 	PasswordFile string `yaml:"password_file,omitempty"`
 	ClientConfig string `yaml:"client_config,omitempty"`
 	Database     string `yaml:"database,omitempty"`
-	// TLS is how the client checks the server: "" (the component's default, see connect), "verify",
-	// "skip-verify" or "disable". Only mysql, redis and postgres take it.
+	// TLS is how the client checks the server: "" (the component's default), "verify",
+	// "skip-verify" or "disable". Supported components come from the registry.
 	TLS string `yaml:"tls,omitempty"`
 	// CAFile is the CA (PEM) that signed the server's certificate; it implies TLS "verify" and goes
 	// with "" or "verify" only.
@@ -58,9 +57,6 @@ const (
 	skillTLSSkipVerify = "skip-verify"
 	skillTLSDisable    = "disable"
 )
-
-// skillTLSComponents are the components whose host clients the Edge can tell how to check TLS.
-var skillTLSComponents = []string{skilltool.ComponentMySQL, skilltool.ComponentRedis, skilltool.ComponentPostgres}
 
 func protectedSkillFile(file string) (*os.File, error) {
 	refuse := func(reason string) error {
@@ -194,6 +190,7 @@ func checkConnections(file string, all []connection) error {
 	}
 	seen := make(map[string]bool, len(all))
 	for i, c := range all {
+		info, registered := skilltool.LookupComponent(c.Component)
 		field := ""
 		switch {
 		case !skillConnName.MatchString(c.Name) || seen[c.Name]:
@@ -207,18 +204,16 @@ func checkConnections(file string, all []connection) error {
 		case !validSkillFilePath(c.PasswordFile):
 			field = "password_file"
 		case !validSkillFilePath(c.ClientConfig),
-			// libpq ignores a password file others can read, and the copy a tool gets must be readable
-			// by its own user: PostgreSQL takes password_file only.
-			c.ClientConfig != "" && c.Component == skilltool.ComponentPostgres:
+			c.ClientConfig != "" && registered && info.ClientConfig == "":
 			field = "client_config"
 		case !skillConnDatabase.MatchString(c.Database):
 			field = "database"
-		case c.TLS != "" && (!slices.Contains(skillTLSComponents, c.Component) ||
+		case c.TLS != "" && (!info.TLS ||
 			c.TLS != skillTLSVerify && c.TLS != skillTLSSkipVerify && c.TLS != skillTLSDisable),
-			c.Component == skilltool.ComponentMySQL && c.ClientConfig != "" && (c.TLS != "" || c.CAFile != ""):
+			info.ClientConfig != "" && c.ClientConfig != "" && (c.TLS != "" || c.CAFile != ""):
 			field = "tls"
 		case !validSkillFilePath(c.CAFile),
-			c.CAFile != "" && (!slices.Contains(skillTLSComponents, c.Component) || c.TLS == skillTLSSkipVerify || c.TLS == skillTLSDisable):
+			c.CAFile != "" && (!info.TLS || c.TLS == skillTLSSkipVerify || c.TLS == skillTLSDisable):
 			field = "ca_file"
 		}
 		if field != "" {
@@ -255,14 +250,6 @@ func validSkillAddress(address string) bool {
 	return true
 }
 
-var defaultSkillAddresses = map[string]string{
-	skilltool.ComponentKafka:     "127.0.0.1:9092",
-	skilltool.ComponentZooKeeper: "127.0.0.1:2181",
-	skilltool.ComponentRedis:     "127.0.0.1:6379",
-	skilltool.ComponentMySQL:     "127.0.0.1:3306",
-	skilltool.ComponentPostgres:  "127.0.0.1:5432",
-}
-
 // pickConnection applies the rule of SkillToolRunParams.Connection.
 func pickConnection(all []connection, component, name string) (*connection, string, error) {
 	if component == "" {
@@ -285,7 +272,8 @@ func pickConnection(all []connection, component, name string) (*connection, stri
 	if name != "" {
 		return nil, "", errors.New("unknown_connection")
 	}
-	return nil, defaultSkillAddresses[component], nil
+	info, _ := skilltool.LookupComponent(component)
+	return nil, info.DefaultAddress, nil
 }
 
 func skillPassword(conn *connection) (string, error) {
@@ -315,17 +303,16 @@ func skillPGOptions(seconds int) string {
 	return "PGOPTIONS=-c default_transaction_read_only=on -c search_path=pg_catalog -c statement_timeout=" + strconv.Itoa(seconds*1000)
 }
 
-// connect prepares arguments, environment and temporary client files for a host run.
-func connect(conn *connection, component, program, address, stateDir string) (args, env []string, cleanup func(), err error) {
+// connect prepares the environment and temporary client files for a host script.
+func connect(conn *connection, component, address, stateDir string) (env []string, cleanup func(), err error) {
 	if conn == nil {
 		conn = &connection{}
 	}
-	script := program == "sh"
-	withCredentials := !script || conn.Scripts
+	withCredentials := conn.Scripts
 	if withCredentials {
 		conn.password, err = skillPassword(conn)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -353,18 +340,17 @@ func connect(conn *connection, component, program, address, stateDir string) (ar
 
 	endpoint, _, _ := strings.Cut(address, ",")
 	host, port, _ := net.SplitHostPort(endpoint)
-	program = strings.TrimSuffix(program, ".sh")
 
 	var clientConfig string
-	if withCredentials && conn.ClientConfig != "" && (script || component != skilltool.ComponentRedis && component != skilltool.ComponentZooKeeper) {
+	if withCredentials && conn.ClientConfig != "" {
 		source, openErr := protectedSkillFile(conn.ClientConfig)
 		if openErr != nil {
-			return nil, nil, cleanup, openErr
+			return nil, cleanup, openErr
 		}
 		defer source.Close()
 		clientConfig, err = temp(source)
 		if err != nil {
-			return nil, nil, cleanup, err
+			return nil, cleanup, err
 		}
 	}
 
@@ -372,12 +358,12 @@ func connect(conn *connection, component, program, address, stateDir string) (ar
 	if withCredentials && conn.CAFile != "" {
 		source, openErr := protectedSkillFile(conn.CAFile)
 		if openErr != nil {
-			return nil, nil, cleanup, openErr
+			return nil, cleanup, openErr
 		}
 		defer source.Close()
 		caFile, err = temp(source)
 		if err != nil {
-			return nil, nil, cleanup, err
+			return nil, cleanup, err
 		}
 	}
 
@@ -387,97 +373,65 @@ func connect(conn *connection, component, program, address, stateDir string) (ar
 		if conn.password != "" {
 			env = append(env, "REDISCLI_AUTH="+conn.password)
 		}
-		if !script && program == "redis-cli" {
-			args = append(args, "-h", host, "-p", port)
-			if conn.Username != "" {
-				args = append(args, "--user", conn.Username)
+	case skilltool.ComponentPostgres:
+		env = append(env, "PGHOST="+host, "PGPORT="+port, "PGCONNECT_TIMEOUT=5", skillPGOptions(skilltool.DefaultTimeout))
+		if conn.Name != "" {
+			database := conn.Database
+			if database == "" {
+				database = "postgres"
+			}
+			env = append(env, "PGDATABASE="+database)
+			if withCredentials {
+				env = append(env, "PGUSER="+conn.Username, "PGPASSWORD="+conn.password)
 			}
 			switch {
-			case caFile != "":
-				args = append(args, "--tls", "--cacert", caFile)
-			case conn.TLS == skillTLSVerify:
-				args = append(args, "--tls")
+			case conn.TLS == skillTLSVerify || caFile != "":
+				env = append(env, "PGSSLMODE=verify-ca")
 			case conn.TLS == skillTLSSkipVerify:
-				args = append(args, "--tls", "--insecure")
+				env = append(env, "PGSSLMODE=require")
+			case conn.TLS == skillTLSDisable:
+				env = append(env, "PGSSLMODE=disable")
 			}
-		}
-	case skilltool.ComponentPostgres:
-		if script || program == "psql" {
-			env = append(env, "PGHOST="+host, "PGPORT="+port, "PGCONNECT_TIMEOUT=5", skillPGOptions(skilltool.DefaultTimeout))
-			if conn.Name != "" {
-				database := conn.Database
-				if database == "" {
-					database = "postgres"
-				}
-				env = append(env, "PGDATABASE="+database)
-				if withCredentials {
-					env = append(env, "PGUSER="+conn.Username, "PGPASSWORD="+conn.password)
-				}
-				switch {
-				case conn.TLS == skillTLSVerify || caFile != "":
-					env = append(env, "PGSSLMODE=verify-ca")
-				case conn.TLS == skillTLSSkipVerify:
-					env = append(env, "PGSSLMODE=require")
-				case conn.TLS == skillTLSDisable:
-					env = append(env, "PGSSLMODE=disable")
-				}
-				if caFile != "" {
-					env = append(env, "PGSSLROOTCERT="+caFile)
-				}
+			if caFile != "" {
+				env = append(env, "PGSSLROOTCERT="+caFile)
 			}
 		}
 	case skilltool.ComponentMySQL:
-		if script || program == "mysql" || program == "mariadb" {
-			defaultsFile = clientConfig
-			if withCredentials && defaultsFile == "" && conn.Name != "" {
-				if strings.ContainsAny(conn.Username+conn.password, "\r\n#") {
-					return nil, nil, cleanup, errors.New("client defaults values must not contain newlines or #")
-				}
-				// Quote values so delimiters, quotes and escapes remain literal.
-				escape := strings.NewReplacer("\\", "\\\\", "\"", "\\\"")
-				defaults := fmt.Sprintf("[client]\nhost=\"%s\"\nport=\"%s\"\nuser=\"%s\"\npassword=\"%s\"\n",
-					host, port, escape.Replace(conn.Username), escape.Replace(conn.password))
-				switch conn.TLS {
-				case "", skillTLSVerify:
-					defaults += "loose-ssl-mode=VERIFY_CA\nloose-ssl-verify-server-cert=1\n"
-				case skillTLSSkipVerify:
-					defaults += "loose-ssl-mode=REQUIRED\nloose-ssl=1\nloose-ssl-verify-server-cert=0\n"
-				case skillTLSDisable:
-					defaults += "loose-ssl-mode=DISABLED\nloose-skip-ssl\n"
-				}
-				if caFile != "" {
-					defaults += "ssl-ca=" + caFile + "\n"
-				}
-				defaultsFile, err = temp(strings.NewReader(defaults))
-				if err != nil {
-					return nil, nil, cleanup, err
-				}
+		defaultsFile = clientConfig
+		if withCredentials && defaultsFile == "" && conn.Name != "" {
+			if strings.ContainsAny(conn.Username+conn.password, "\r\n#") {
+				return nil, cleanup, errors.New("client defaults values must not contain newlines or #")
 			}
-			if !script {
-				if defaultsFile != "" {
-					args = append(args, "--defaults-extra-file="+defaultsFile)
-				}
-				if clientConfig != "" || defaultsFile == "" {
-					args = append(args, "--host="+host, "--port="+port)
-				}
+			// Quote values so delimiters, quotes and escapes remain literal.
+			escape := strings.NewReplacer("\\", "\\\\", "\"", "\\\"")
+			defaults := fmt.Sprintf("[client]\nhost=\"%s\"\nport=\"%s\"\nuser=\"%s\"\npassword=\"%s\"\n",
+				host, port, escape.Replace(conn.Username), escape.Replace(conn.password))
+			switch conn.TLS {
+			case "", skillTLSVerify:
+				defaults += "loose-ssl-mode=VERIFY_CA\nloose-ssl-verify-server-cert=1\n"
+			case skillTLSSkipVerify:
+				defaults += "loose-ssl-mode=REQUIRED\nloose-ssl=1\nloose-ssl-verify-server-cert=0\n"
+			case skillTLSDisable:
+				defaults += "loose-ssl-mode=DISABLED\nloose-skip-ssl\n"
+			}
+			if caFile != "" {
+				defaults += "ssl-ca=" + caFile + "\n"
+			}
+			defaultsFile, err = temp(strings.NewReader(defaults))
+			if err != nil {
+				return nil, cleanup, err
 			}
 		}
-	case skilltool.ComponentKafka:
-		if !script && clientConfig != "" {
-			args = append(args, "--command-config", clientConfig)
-		}
 	}
-	if script {
-		env = append(env, "PICUS_ADDRESS="+address, "PICUS_HOST="+host, "PICUS_PORT="+port,
-			"PICUS_DATABASE="+conn.Database)
-		if withCredentials {
-			env = append(env, "PICUS_USERNAME="+conn.Username, "PICUS_PASSWORD="+conn.password, "PICUS_CLIENT_CONFIG="+clientConfig)
-		}
-		if defaultsFile != "" {
-			env = append(env, "PICUS_MYSQL_DEFAULTS_FILE="+defaultsFile)
-		}
+	env = append(env, "PICUS_ADDRESS="+address, "PICUS_HOST="+host, "PICUS_PORT="+port,
+		"PICUS_DATABASE="+conn.Database)
+	if withCredentials {
+		env = append(env, "PICUS_USERNAME="+conn.Username, "PICUS_PASSWORD="+conn.password, "PICUS_CLIENT_CONFIG="+clientConfig)
 	}
-	return args, env, cleanup, nil
+	if defaultsFile != "" {
+		env = append(env, "PICUS_MYSQL_DEFAULTS_FILE="+defaultsFile)
+	}
+	return env, cleanup, nil
 }
 
 func skillTempDir(stateDir string) (string, error) {

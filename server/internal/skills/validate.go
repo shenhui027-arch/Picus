@@ -82,6 +82,10 @@ func (c Checker) Check(dir string, data []byte, files []string, read func(file s
 	}
 	if utf8.RuneCountInString(meta.Compatibility) > maxCompatibility {
 		add("compatibility-too-long", "compatibility", maxCompatibility)
+	} else if strings.TrimSpace(meta.Compatibility) != "" {
+		if _, ok := ParseCompatibility(meta.Compatibility); !ok {
+			add("compatibility-format", "compatibility")
+		}
 	}
 	if len(c.Tools) != 0 {
 		for _, tool := range meta.Tools() {
@@ -316,6 +320,12 @@ var skillRules = map[string]rule{
 		"compatibility 超过 %d 个字符。请缩短为运行所需的环境条件。",
 		"compatibility 超過 %d 個字元。請縮短為執行所需的環境條件。",
 		"compatibility exceeds %d characters. Keep only the environment requirements needed to use the skill.",
+	},
+	"compatibility-format": {
+		LevelWarning,
+		"compatibility 会按自由文本保留。要启用目录操作，请写成组件名加可选版本区间，例如 mysql >=5.7; tidb >=6.5。",
+		"compatibility 會保留為自由文字。若要啟用目錄操作，請填寫元件名稱及選填的版本區間，例如 mysql >=5.7; tidb >=6.5。",
+		"Compatibility is kept as free text. To expose catalog operations, use component names with optional version ranges, for example mysql >=5.7; tidb >=6.5.",
 	},
 	"body-empty": {
 		LevelError,

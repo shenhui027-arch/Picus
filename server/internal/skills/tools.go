@@ -56,11 +56,11 @@ func Static(dirs ...Dir) (agent.Source, error) {
 
 func (c catalog) Tools(context.Context) ([]agent.Tool, string, error) {
 	tools, note := skillTools(c, nil, func(ctx context.Context, _ auth.User, raw json.RawMessage) (agent.ToolResult, error) {
-		return loadSkill(ctx, c, nil, nil, raw, true, nil)
+		return loadSkill(ctx, c, nil, nil, raw, true, true, nil, nil)
 	})
 	// Without devices nothing can run: the definition is there so that a replayed recording of a
 	// call is answered under the tool's real description, and any other call is told why not.
-	if len(tools) != 0 && slices.ContainsFunc(slices.Collect(maps.Values(c.skills)), func(e entry) bool { return len(e.Tools) != 0 }) {
+	if len(tools) != 0 && slices.ContainsFunc(slices.Collect(maps.Values(c.skills)), func(e entry) bool { return len(e.Tools) != 0 || len(catalogTools(e, true)) != 0 }) {
 		tools = append(tools, runSkillToolDefinition(tools[0].Resident, func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
 			return agent.ToolResult{}, &agent.UserError{Message: "不适用：这次运行没有接入主机，不能执行技能工具。请用指标和日志继续。"}
 		}))
@@ -78,6 +78,11 @@ func (m *Module) Tools(ctx context.Context) ([]agent.Tool, string, error) {
 	tools, note := skillTools(c, states, m.runLoadSkill)
 	if len(tools) == 0 || !m.toolsEnabled || m.hosts == nil {
 		return tools, note, nil
+	}
+	for name, e := range c.skills {
+		if stateOf(states, name).Enabled && len(catalogTools(e, !m.diagnosticDisabled)) != 0 {
+			return append(tools, m.skillToolRunner(tools[0].Resident)), note, nil
+		}
 	}
 	toolStates, err := m.toolStates(ctx)
 	if err != nil {
@@ -166,14 +171,15 @@ func (m *Module) runLoadSkill(ctx context.Context, _ auth.User, raw json.RawMess
 	if err != nil {
 		return agent.ToolResult{}, fmt.Errorf("find skill: %w", err)
 	}
+	inventory, _ := m.hosts.(deviceInventory)
 	return loadSkill(ctx, m.snapshot(), states, m.toolStates, raw, m.toolsEnabled && m.hosts != nil,
-		func(ctx context.Context, name string) {
+		!m.diagnosticDisabled, inventory, func(ctx context.Context, name string) {
 			m.countUse(ctx, name)
 			m.rememberLoaded(ctx, name)
 		})
 }
 
-func loadSkill(ctx context.Context, c catalog, states map[string]state, readToolStates func(context.Context) (map[string]toolState, error), raw json.RawMessage, showTools bool, count func(context.Context, string)) (agent.ToolResult, error) {
+func loadSkill(ctx context.Context, c catalog, states map[string]state, readToolStates func(context.Context) (map[string]toolState, error), raw json.RawMessage, showTools, diagnostics bool, inventory deviceInventory, count func(context.Context, string)) (agent.ToolResult, error) {
 	var args struct {
 		Name string  `json:"name"`
 		File *string `json:"file"`
@@ -210,7 +216,15 @@ func loadSkill(ctx context.Context, c catalog, states map[string]state, readTool
 	if count != nil {
 		count(ctx, name)
 	}
-	return agent.ToolResult{Content: renderForModel(e, enabledTools), Summary: "加载技能：" + name}, nil
+	if showTools {
+		enabledTools = append(enabledTools, catalogTools(e, diagnostics)...)
+	}
+	content := renderForModel(e, enabledTools)
+	compatible, _ := ParseCompatibility(e.Meta.Compatibility)
+	if notices := loadVersionNotices(ctx, compatible, inventory); len(notices) > 0 {
+		content += "\n\n" + strings.Join(notices, "\n")
+	}
+	return agent.ToolResult{Content: content, Summary: "加载技能：" + name}, nil
 }
 
 func readSkillFile(e entry, file string) (agent.ToolResult, error) {
@@ -269,7 +283,11 @@ func renderSkillForModel(e entry, options skillRenderOptions) string {
 	if tools := options.ownTools; len(tools) > 0 {
 		out.WriteString("自带工具（只读，在目标主机上执行；用 run_skill_tool 调用，skill 填本技能名）：\n")
 		for _, t := range tools {
-			fmt.Fprintf(&out, "- %s：%s\n  %s\n", t.Name, oneLine(t.Description), toolParamLine(t.Params))
+			label := t.nameForCall()
+			if t.Op != nil && t.Title != "" {
+				label += "（" + oneLine(t.Title) + "）"
+			}
+			fmt.Fprintf(&out, "- %s：%s\n  %s\n", label, oneLine(t.Description), toolParamLine(t.Params))
 		}
 	}
 	if options.downgrade != "" {

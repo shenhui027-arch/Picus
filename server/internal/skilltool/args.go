@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // ArgError says which argument of a call is wrong. Reason is for the model and for logs; it never
@@ -32,6 +34,7 @@ const MaxValueLength = 256
 // only the characters A-Z a-z 0-9 _ . : @ / , = + % -. An unknown name is refused.
 func CheckArgs(t Tool, args map[string]any) (map[string]string, error) {
 	declared := make(map[string]bool, len(t.Params))
+	diagnostic := t.Kind() == KindDiagnostic
 	for _, p := range t.Params {
 		declared[p.Name] = true
 	}
@@ -43,6 +46,9 @@ func CheckArgs(t Tool, args map[string]any) (map[string]string, error) {
 
 	values := make(map[string]string, len(t.Params))
 	for _, p := range t.Params {
+		if p.Type == TypeText && !diagnostic {
+			return nil, &ArgError{Param: p.Name, Reason: "text is only allowed on diagnostic tools"}
+		}
 		value, present := args[p.Name]
 		if !present {
 			if p.Required {
@@ -54,6 +60,20 @@ func CheckArgs(t Tool, args map[string]any) (map[string]string, error) {
 			value = p.Default
 		}
 		checked, reason := checkArgValue(p, value)
+		if reason != "" && p.Type == TypeString && t.Component == ComponentKafka && (diagnostic || t.Kind() == KindOp) {
+			// Native Kafka fields are protocol values. Allow the all-groups marker and list lengths.
+			limit := MaxValueLength
+			switch p.Pattern {
+			case kafkaTopicList:
+				limit = 64*250 - 1
+			case kafkaBrokerList:
+				limit = 64*11 - 1
+			}
+			if s, ok := value.(string); ok && len(s) <= limit &&
+				(s == "*" || stringArgPattern.MatchString(s)) && matchHTTPPattern(p.Pattern, s) {
+				checked, reason = s, ""
+			}
+		}
 		if reason != "" {
 			return nil, &ArgError{Param: p.Name, Reason: reason}
 		}
@@ -91,6 +111,18 @@ func checkArgValue(p Param, value any) (string, string) {
 		}
 		if !slices.Contains(p.Values, s) {
 			return "", "not an allowed value"
+		}
+		return s, ""
+	case TypeText:
+		s, ok := value.(string)
+		if !ok {
+			break
+		}
+		if len(s) == 0 || len(s) > 4000 {
+			return "", "invalid length"
+		}
+		if !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			return "", "invalid characters"
 		}
 		return s, ""
 	case TypeString:
@@ -246,10 +278,11 @@ func RenderBuiltin(template map[string]string, values map[string]string, address
 	for key, element := range template {
 		name, whole := wholePlaceholder(element)
 		if !whole {
-			if strings.Contains(element, "{{"+AddressPlaceholder+"}}") {
-				return nil, errors.New("address must occupy a whole argument")
+			result, err := Render([]string{element}, values, address)
+			if err != nil {
+				return nil, err
 			}
-			args[key] = element
+			args[key] = result[0]
 			continue
 		}
 		value, present, err := renderWhole(name, values, address)

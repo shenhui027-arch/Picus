@@ -16,9 +16,9 @@ import (
 )
 
 // RunAs switches the Edge, started as root, to the account name for good, keeping the capabilities
-// it was started with except CAP_SETUID and CAP_SETGID, which it keeps only when keepSetID (the
-// terminal starts shells as another user). The supplementary groups stay as they were, without
-// root's group. The unit's CapabilityBoundingSet decides what there is to keep.
+// it was started with. It keeps CAP_SETUID and CAP_SETGID only when keepSetID is true, for terminals
+// or script tools that start processes as another user. The supplementary groups stay as they were,
+// without root's group. The unit's CapabilityBoundingSet decides what there is to keep.
 //
 // It is for systemd before 229, which cannot hand capabilities to a non-root service (no
 // AmbientCapabilities=): the unit starts the Edge as root inside a narrow bounding set and the Edge

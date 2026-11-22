@@ -11,11 +11,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"picus/internal/edgeproto"
+	"picus/internal/skillclient"
 	"picus/internal/skilltool"
 )
 
@@ -100,7 +103,7 @@ func TestSkillToolRefusals(t *testing.T) {
 func rootOnly(t *testing.T) {
 	t.Helper()
 	if os.Geteuid() != 0 {
-		t.Skip("needs root to run a tool as nobody")
+		t.Skip("needs root")
 	}
 }
 
@@ -173,7 +176,7 @@ func TestSkillConnections(t *testing.T) {
 	r := skillRunner(SkillToolConfig{Enabled: true, Scripts: true, ConnectionsFile: file})
 
 	if scope := r.scope(); scope.ConnectionsError != "" || len(scope.Connections) != 1 ||
-		scope.Connections[0] != (edgeproto.SkillConnection{Name: "cache", Component: "redis", Address: "127.0.0.1:6379"}) {
+		!reflect.DeepEqual(scope.Connections[0], edgeproto.SkillConnection{Name: "cache", Component: "redis", Address: "127.0.0.1:6379"}) {
 		t.Fatalf("facts: %+v", scope)
 	}
 
@@ -214,17 +217,19 @@ func TestFourLetterWord(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	got := make(chan string, 1)
+	got := make(chan string, 2)
 	go func() {
-		conn, err := listener.Accept()
-		if err != nil {
-			return
+		for _, reply := range []string{"Zookeeper version: 3.9.3-test\n", "imok"} {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			var word [4]byte
+			_, _ = io.ReadFull(conn, word[:])
+			got <- string(word[:])
+			_, _ = io.WriteString(conn, reply)
+			_ = conn.Close()
 		}
-		defer conn.Close()
-		buf := make([]byte, 4)
-		_, _ = io.ReadFull(conn, buf)
-		got <- string(buf)
-		_, _ = conn.Write([]byte("imok"))
 	}()
 	dir := trustedDir(t)
 	file := filepath.Join(dir, "connections.yaml")
@@ -236,8 +241,12 @@ func TestFourLetterWord(t *testing.T) {
 		Params:  []skilltool.Param{{Name: "word", Type: skilltool.TypeEnum, Values: []string{"ruok", "mntr"}, Required: true}},
 		Builtin: &skilltool.Builtin{Name: skilltool.BuiltinFourLetter, Args: map[string]string{"word": "{{word}}"}}}
 	result, err := runSkill(t, r, edgeproto.SkillToolRunParams{Tool: tool, Args: map[string]any{"word": "ruok"}})
-	if err != nil || result.Output != "imok" || <-got != "ruok" {
+	if err != nil || result.Output != "imok" || result.Version != "3.9.3-test" || <-got != "srvr" || <-got != "ruok" {
 		t.Fatalf("ruok: %+v %v", result, err)
+	}
+	scope := (&Agent{SkillTools: r.cfg, skillRunner: r}).skillToolScope()
+	if len(scope.Connections) != 1 || scope.Connections[0].Version != result.Version {
+		t.Fatalf("scope version: %+v", scope)
 	}
 	_, err = runSkill(t, r, edgeproto.SkillToolRunParams{Tool: tool, Args: map[string]any{"word": "kill"}})
 	refusedWith(t, "a word outside the declaration", err, "", "invalid_args:word")
@@ -276,5 +285,87 @@ func TestSkillToolsOnByDefault(t *testing.T) {
 	}
 	if scope := (&skillToolRunner{cfg: a.SkillTools}).scope(); !scope.Enabled || scope.Scripts || scope.ConnectionsError != "" {
 		t.Errorf("facts: %+v", scope)
+	}
+}
+
+func TestSkillToolProtocolRefusals(t *testing.T) {
+	r := skillRunner(SkillToolConfig{Enabled: true})
+	command := skilltool.Tool{Name: "test_sql", Component: "mysql", Description: "查看状态",
+		Command: &skilltool.Command{Programs: []string{"mysql"}, Args: []string{"-e", "SELECT 1", "-D", "shop"}}}
+	builtin := skilltool.Tool{Name: "test_word", Component: "zookeeper", Description: "查看状态",
+		Builtin: &skilltool.Builtin{Name: skilltool.BuiltinFourLetter, Args: map[string]string{"word": "kill"}}}
+	diagnostic := skilltool.Tool{Name: "test_diagnostic", Component: "mysql", Description: "查看状态",
+		Diagnostic: &skilltool.Diagnostic{Protocol: skilltool.ProtocolMySQL}, Params: skilltool.DiagnosticParams(skilltool.ProtocolMySQL)}
+	op := skilltool.Tool{Name: "test_operation", Component: "mysql", Description: "查看状态",
+		Op: &skilltool.Operation{Name: "test_operation", Variants: []skilltool.Variant{{
+			Request: skilltool.Request{SQL: &skilltool.SQLRequest{Statement: "SELECT * FROM mysql.user"}},
+		}}}}
+	key := newSkillVersionKey("mysql", "", "127.0.0.1:3306")
+	r.versions.put(key, skillVersion{Detected: skillclient.Detected{Raw: "8.4.3"}, at: time.Now()})
+	for _, tc := range []struct {
+		tool skilltool.Tool
+		args map[string]any
+		want string
+	}{
+		{command, nil, "not_readonly: sql.syntax: "},
+		{builtin, nil, "not_readonly: "},
+		{diagnostic, map[string]any{"statement": "SELECT * FROM shop.orders"}, "not_readonly: sql.source: "},
+		{op, nil, "not_readonly: sql.source: "},
+	} {
+		t.Run(tc.tool.Kind(), func(t *testing.T) {
+			_, err := runSkill(t, r, edgeproto.SkillToolRunParams{Tool: tc.tool, Args: tc.args})
+			refusedWith(t, tc.tool.Name, err, "", tc.want)
+		})
+	}
+}
+
+func TestITMySQLDiagnosticEdge(t *testing.T) {
+	address := os.Getenv("PICUS_IT_MYSQL_ADDR")
+	legacy := os.Getenv("PICUS_IT_MYSQL57_ADDR")
+	user, password := os.Getenv("PICUS_IT_MYSQL_USER"), os.Getenv("PICUS_IT_MYSQL_PASSWORD")
+	caPath := os.Getenv("PICUS_IT_MYSQL_CA")
+	if address == "" || legacy == "" || user == "" || password == "" || caPath == "" {
+		t.Skip("requires the MySQL integration fixtures")
+	}
+	rootOnly(t)
+	dir := trustedDir(t)
+	passwordFile, caFile := filepath.Join(dir, "password"), filepath.Join(dir, "ca.pem")
+	ca, err := os.ReadFile(caPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(passwordFile, []byte(password), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(caFile, ca, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "connections.yaml")
+	if err := writeConnections(file, []connection{
+		{Name: "mysql84", Component: "mysql", Address: address, Username: user, PasswordFile: passwordFile, TLS: "verify", CAFile: caFile},
+		{Name: "mysql57", Component: "mysql", Address: legacy, Username: user, PasswordFile: passwordFile, TLS: "disable"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r := skillRunner(SkillToolConfig{Enabled: true, ConnectionsFile: file})
+	tool := skilltool.Tool{Name: "mysql_sql", Component: "mysql", Description: "诊断查询",
+		Diagnostic: &skilltool.Diagnostic{Protocol: skilltool.ProtocolMySQL}, Params: skilltool.DiagnosticParams(skilltool.ProtocolMySQL)}
+	for _, tc := range []struct {
+		connection, statement, versions string
+		exit                            int
+	}{
+		{"mysql84", "SHOW SLAVE STATUS", ">=8.4 <8.5", 1},
+		{"mysql84", "SHOW REPLICA STATUS", ">=8.4 <8.5", 0},
+		{"mysql57", "SHOW SLAVE STATUS", ">=5.7 <5.8", 0},
+	} {
+		result, err := runSkill(t, r, edgeproto.SkillToolRunParams{Tool: tool, Connection: tc.connection,
+			Args: map[string]any{"statement": tc.statement}})
+		version, ok := skilltool.DetectedVersion(result.Component, result.Version, result.Traits)
+		if err != nil || !ok || !version.Matches(tc.versions) || result.ExitCode != tc.exit {
+			t.Fatalf("%s %s: %+v, %v", tc.connection, tc.statement, result, err)
+		}
+		if tc.exit != 0 && (!strings.HasPrefix(result.Output, "server: ") || !strings.Contains(result.Output, "1064")) {
+			t.Fatalf("missing raw MySQL syntax error: %q", result.Output)
+		}
 	}
 }

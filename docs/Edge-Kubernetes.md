@@ -78,7 +78,7 @@ uid 0 + `hostPID` + `SYS_PTRACE` + `DAC_READ_SEARCH` 可以经 `/proc/<pid>/root
 | 没有 Service、hostPort、containerPort | Edge 只主动外连，不接收任何连接 |
 | `hostNetwork: true` | 节点自己的监听端口、连接、网卡；这不会打开端口 |
 | `hostPID: true` + `SYS_PTRACE` + `DAC_READ_SEARCH` | 把监听端口对应到其它用户、其它进程的进程名。去掉它们端口仍会上报，只是进程名为空，服务页按进程名的判断会失效 |
-| `SETUID` + `SETGID` + `KILL` | 技能自带的只读工具（默认开启）以 `nobody` 身份执行，超时后结束它的进程组。不用技能工具时把环境变量 `PICUS_EDGE_NO_SKILL_TOOLS` 设为 `"true"`，并去掉这三项 |
+| 默认不给 `SETUID`、`SETGID`、`KILL` | 技能自带的只读操作（默认开启）由 Edge 内置的原生客户端在 Edge 进程里执行，不需要这三项。只有要用脚本类技能工具时，才把环境变量 `PICUS_EDGE_ALLOW_SKILL_SCRIPTS` 设为 `"true"`，并在 `capabilities.add` 里加上这三项（脚本以 `nobody` 身份执行，超时后结束它的进程组）；不加时脚本类工具返回「无法以独立用户执行」 |
 | 以 root 运行 | 读容器运行时的套接字，以及上面这些 |
 | 不开 `privileged`，禁止提权，其余能力全部去掉，根文件系统只读，seccomp 用 RuntimeDefault | 收窄攻击面，不改变上面说的等同 root 的事实 |
 | hostPath `/var/lib/picus-edge-k8s`（可写） | 各节点保存自己的设备凭据（0600），Pod 重建后不用重新注册 |

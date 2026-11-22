@@ -266,6 +266,7 @@ func run(log *slog.Logger, path string) error {
 	skillsModule := skills.New(pool, log, skills.Options{
 		Dirs: skillDirs(cfg), Tools: skillToolNames, Hosts: devicesModule,
 		ToolsEnabled: cfg.Skills.Tools.Enabled, MaxToolCalls: cfg.Skills.Tools.MaxCallsPerRun,
+		DisableDiagnostic: !cfg.Skills.Tools.Diagnostic,
 	})
 	if err := skillsModule.Reload(); err != nil {
 		log.Warn("reload skills", "error", err)

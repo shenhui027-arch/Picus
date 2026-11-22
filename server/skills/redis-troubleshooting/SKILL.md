@@ -1,6 +1,7 @@
 ---
 name: redis-troubleshooting
 description: "Redis 变慢、报错或告警时，按内存与淘汰、主从复制、慢命令与大 key 阻塞、连接数、持久化 fork 五个方向取证，确定是哪一类、哪个实例、从何时开始。"
+compatibility: "redis >=5.0"
 metadata:
   category: "数据库"
   description.en: "Investigate Redis slowdowns, errors, or alerts across memory and eviction, replication, slow commands and large keys, connections, and persistence forks to determine the cause, affected instance, and onset."
@@ -11,6 +12,8 @@ metadata:
   title.zh-TW: "Redis 故障排查"
 ---
 ## 适用场景
+
+适用于 Redis 5.0 及以上和 Valkey 7.2 及以上。Valkey 以 valkey_version 判断可用操作。
 Redis 响应变慢，应用读写报错，或内存、复制、连接数、持久化告警。
 
 ## 步骤
@@ -33,13 +36,46 @@ Redis 响应变慢，应用读写报错，或内存、复制、连接数、持�
    - 查 `redis_latest_fork_usec`（微秒）。日志查 `Background saving started`、`Can't save in background: fork`、`Asynchronous AOF fsync is taking too long`。已确认主机时用 `query_devices(name=<主机>)` 看内存快照和采样时间。
 9. 用 `search_knowledge(query=<现象或原文错误>)` 找已知案例。对齐每个实例的状态变化、日志首现及调用方影响，按相邻样本界定起点。状态样本有缺口时写明时间精度和覆盖范围。
 
-## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的工具，`host` 填实例所在的主机（跑在容器里时再给 `container`；一台主机上有多个实例时用 `connection` 指定）：
-- 指标显示慢命令增多，要知道是哪条命令、哪个客户端：用 `slowlog`。
-- 连接数打满或输出缓冲占内存，要找出是哪个客户端：用 `client_list`。
-- 没有接 redis_exporter，或要核对实例自己此刻的主从角色、链路状态、持久化结果：用 `info`，`section` 传 `replication`、`persistence`、`memory` 等。
 
-工具返回「不适用」「主机未授权」或「不支持」时，在报告里写明这一项需人工确认，不要重试。工具只读；慢日志和连接列表里可能带业务键名，报告里只引用定位问题需要的部分。
+### 用操作核对
+
+- **内存与淘汰**。used_memory 与 maxmemory 对照；evicted_keys 增长才证明淘汰，RSS 高同时核对分配器碎片。 用 `redis.info`、`redis.memory_stats`、`redis.settings` 核对。
+- **慢命令和疑似大键阻塞**。看 duration_us、cmd 和事件/分位数；慢日志不含排队和网络时间，工具无法确认具体大键。 用 `redis.slowlog`、`redis.latency`、`redis.command_latency` 核对。
+- **连接与输出缓冲**。connected_clients、rejected_connections 和 omem/oll 共同判断。blocked_clients 可来自正常的阻塞消费。 用 `redis.info`、`redis.client_list`、`redis.settings` 核对。
+- **复制**。核对 role、链路状态、偏移与全量同步；差的是字节，与写入速率一起解释。 用 `redis.role`、`redis.info` 核对。
+- **持久化**。对照 rdb_last_bgsave_status、aof_last_bgrewrite_status、aof_last_write_status 与 latest_fork_usec；正在 fork 后后台保存并不代表失败。 用 `redis.info`、`redis.settings` 核对。
+- **槽位与节点状态**。先看 cluster_enabled，再看 cluster_state、槽位 fail 和节点 flags/link；ASK 可能是正常迁移。 用 `redis.cluster_mode`、`redis.cluster_health`、`redis.cluster_nodes` 核对。
+- **关键配置**。核对逐项内存策略、连接限制、输出缓冲、慢日志/延迟阈值和 RDB/AOF。 用 `redis.settings` 核对。
+
+
+大键只能根据慢命令和延迟推断，现有操作不会扫描键。慢日志耗时是服务端命令执行时间。
+
+## 自带工具
+
+- 认证和权限拒绝用 `error_stats`、`acl_log`。Redis 8 可用 `key_sizes`、`io_threads`。Valkey 8.1 起可用 `commandlog` 看大请求和大响应。
+- 用 `latency_history` 对照 fork、fsync、过期等事件，用 `client_list_by_type` 缩小连接范围。集群模式用 `cluster_shards`、`cluster_links`。
+
+- 内存与淘汰用 `info`、`memory_stats`、`settings`。
+- 慢命令和疑似大键阻塞用 `slowlog`、`latency`、`command_latency`。
+- 连接与输出缓冲用 `info`、`client_list`、`settings`。
+- 复制用 `role`、`info`。
+- 持久化用 `info`、`settings`。
+- 槽位与节点状态用 `cluster_mode`、`cluster_health`、`cluster_nodes`。
+- 关键配置用 `settings`。
+
+使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `redis_command` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
+
+### 版本差异
+
+| 版本 | 差异 |
+|---|---|
+| 5.x | 连接认证使用实例口令。延迟事件需预先配置阈值。 |
+| 6.x | 具备 ACL，连接明细可结合支持的用户字段核对。 |
+| 7.x | 新增按命令延迟分位，AOF 改为目录内多文件。持续看子进程和写入结果。 |
+
+| Redis 7.4 | 补充 watch、Pub/Sub 客户端和哈希表开销统计，按实例版本核对字段。 |
+| Redis 8.x | 增加线程和键大小分布。慢日志解析兼容末尾新增字段。 |
+| Valkey 7.2、8.x、9.x | 从 Redis 7.2 分叉。8.0 支持 primary 连接类型，8.1 增加 COMMANDLOG。9.x 的复制和连接字段继续演进。 |
 
 ## 判断依据
 - 用量接近 `maxmemory` 是线索。有 `redis_mem_not_counted_for_eviction_bytes` 时，从 `redis_memory_used_bytes` 扣除这部分再比上限。用客户端 `OOM command not allowed` 原文确认拒写。淘汰速率为零时，查 `redis_instance_info` 的 `maxmemory_policy`，区分 `noeviction` 与 `volatile-*` 下缺少可淘汰的 TTL 键。缺标签时写明策略待确认。`volatile-*` 下仍有 TTL 键时，写明具体淘汰条件待确认。
@@ -51,6 +87,16 @@ Redis 响应变慢，应用读写报错，或内存、复制、连接数、持�
 - 缺日志原文、运行形态、策略、复制状态或采样覆盖时，写明缺哪项、还能确认什么。无数据不当成零。
 - 客户端看到的每次调用都固定多出同一段时间、而实例自身的执行时间、等待和资源都正常时，不是实例内部的问题，按「接口延迟升高排查」技能里固定附加延迟的判断，指向客户端到实例之间的网络或代理路径。
 
+- 碎片率在负载降下来以后容易偏高，结合 allocator 指标与历史峰值。淘汰看 evicted_keys 的增量，持久化看 fork 和 fsync 事件是否与延迟同窗。
+- latency-monitor-threshold 为零时没有历史事件可取，latency-tracking 关闭时没有命令分位。错误洪水后 errorstats 也可能停采。用键大小分布判断尺寸范围，用命令资源日志区分慢执行与大请求、响应。
+
 ## 需要人来做的后续
 可由有授权的人只读补查 `INFO`、`CONFIG GET maxmemory-policy`、`SLOWLOG GET`、有限范围的 `SCAN` 与 `MEMORY USAGE`，确认策略、慢命令、具体大 key 和 TTL 分布，并核实主机的内存与 `vm.overcommit_memory`。
 调整 `maxmemory`、淘汰策略、TTL、连接池或持久化配置，以及清理键、切换主从、重启实例，均需人确认并走审批或工单。
+
+## 参考
+
+- [Redis INFO](https://redis.io/docs/latest/commands/info/)
+- [延迟监控](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency-monitor/)
+- [Valkey INFO](https://valkey.io/commands/info/)
+- [COMMANDLOG](https://valkey.io/commands/commandlog-get/)

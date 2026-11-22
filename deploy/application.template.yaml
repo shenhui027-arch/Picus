@@ -215,9 +215,10 @@ skills:
   # /data 是平台数据卷（用了 deploy.data_dir 时在宿主机的 <data_dir>/picus 下）。
   user_dirs: [/data/skills]
   rescan_interval: 10s
-  # 允许在设备上调用技能的只读脚本工具，并限制每次运行的调用次数。
+  # 允许在设备上调用技能的只读工具，并限制每次运行的调用次数。
   tools:
     enabled: true
+    diagnostic: true
     max_calls_per_run: 30
 
 knowledge:

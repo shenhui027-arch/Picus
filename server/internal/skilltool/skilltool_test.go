@@ -20,7 +20,7 @@ func TestCheckArgsRefusesInjection(t *testing.T) {
 	tool := commandTool(ComponentKafka, []string{"kafka-consumer-groups"},
 		[]string{"--bootstrap-server", "{{address}}", "--describe", "--group", "{{group}}", "--timeout", "{{timeout}}"},
 		groupParam, Param{Name: "timeout", Type: TypeInt, Min: 1000, Max: 30000})
-	if problems := Check(Manifest{Version: Version, Tools: []Tool{tool}}); len(problems) != 0 {
+	if problems := Check(Manifest{Version: ManifestVersion, Tools: []Tool{tool}}); len(problems) != 0 {
 		t.Fatalf("declaration: %+v", problems)
 	}
 	for name, args := range map[string]map[string]any{
@@ -97,7 +97,7 @@ func TestReadOnlyPolicy(t *testing.T) {
 		"zookeeper word":        zk("mntr"),
 		"zookeeper word choice": zk("{{what}}", enum("mntr", "stat", "ruok")),
 	} {
-		if problems := Check(Manifest{Version: Version, Tools: []Tool{tool}}); len(problems) != 0 {
+		if problems := Check(Manifest{Version: ManifestVersion, Tools: []Tool{tool}}); len(problems) != 0 {
 			t.Errorf("%s: declaration: %+v", name, problems)
 		}
 		if v := CheckReadOnly(tool); v != nil {
@@ -222,7 +222,7 @@ func TestHashFollowsWhatRuns(t *testing.T) {
 		t.Fatal("a changed declaration kept its hash")
 	}
 	other := Tool{Name: "t1", Description: "看看", Script: &Script{File: "scripts/a.sh", Interpreter: "python3"}}
-	if problems := Check(Manifest{Version: Version, Tools: []Tool{other}}); len(problems) == 0 {
+	if problems := Check(Manifest{Version: ManifestVersion, Tools: []Tool{other}}); len(problems) == 0 {
 		t.Fatal("an interpreter other than sh was accepted")
 	}
 }

@@ -26,7 +26,8 @@ import (
 // Violation says why a tool is not read-only.
 type Violation struct {
 	Field  string // "command.programs[0]", "command.args[4]", "builtin.args.word"
-	Reason string // short, in English: "option --delete is not allowed for kafka-topics"
+	Reason string // short, without quoting argument values
+	Rule   string // protocol-level policy rule; empty for legacy tools
 }
 
 func (v *Violation) Error() string { return v.Field + ": " + v.Reason }
@@ -34,12 +35,15 @@ func (v *Violation) Error() string { return v.Field + ": " + v.Reason }
 // BuiltinFourLetter is the ZooKeeper four-letter-word operation: Args "word".
 const BuiltinFourLetter = "zookeeper.four_letter"
 
+// BuiltinHTTPGet performs an allowlisted read-only GET.
+const BuiltinHTTPGet = "http.get"
+
 // FourLetterWords are the words BuiltinFourLetter may send: those that only report.
-var FourLetterWords = []string{"ruok", "mntr", "stat", "srvr", "conf", "cons", "envi", "isro", "wchs", "dirs"}
+var FourLetterWords = []string{"ruok", "mntr", "stat", "srvr", "conf", "cons", "isro", "wchs", "dirs"}
 
 // CheckReadOnly judges the declaration of a command or builtin tool. A placeholder stands for a
-// value: it is never an option, a subcommand or a statement. For a placeholder inside a statement
-// the check is repeated with every value an enum parameter can take (an int stands as its Min).
+// value: it is never an option, a subcommand or a statement. Embedded SQL and HTTP placeholders
+// are checked across their allowed template variants.
 // It returns nil for a script tool.
 func CheckReadOnly(t Tool) *Violation {
 	params := make(map[string]Param, len(t.Params))
@@ -49,11 +53,15 @@ func CheckReadOnly(t Tool) *Violation {
 	switch t.Kind() {
 	case KindScript:
 		return nil
+	case KindOp:
+		return checkOperation(t, params)
+	case KindDiagnostic:
+		return checkDiagnostic(t)
 	case KindBuiltin:
 		return checkBuiltin(t.Component, t.Builtin.Name, t.Builtin.Args, params)
 	case KindCommand:
 		if len(t.Command.Programs) == 0 {
-			return &Violation{"command.programs", "a program is required"}
+			return &Violation{Field: "command.programs", Reason: "a program is required"}
 		}
 		for i, program := range t.Command.Programs {
 			if v := checkArgv(t.Component, program, t.Command.Args, params, i); v != nil {
@@ -62,7 +70,7 @@ func CheckReadOnly(t Tool) *Violation {
 		}
 		return nil
 	default:
-		return &Violation{"kind", "invalid tool kind"}
+		return &Violation{Field: "kind", Reason: "invalid tool kind"}
 	}
 }
 
@@ -77,19 +85,18 @@ func CheckBuiltin(component, name string, args map[string]string) *Violation {
 	return checkBuiltin(component, name, args, nil)
 }
 
-// CheckSQL judges one statement for a SQL client of component (ComponentMySQL, ComponentPostgres).
+// CheckSQL judges one statement against the registered component's SQL dialect.
 // It returns "" when the statement only reads system views, else a short reason in English.
 func CheckSQL(component, statement string) string {
 	return checkSQL(component, statement)
 }
 
-// FixedArgs are the arguments the Edge itself puts before a tool's own for program: the ones that
-// configure the client session independently of the declaration. nil for a program that needs none.
+// FixedArgs configures the CLI session before a container tool's declared arguments.
 func FixedArgs(component, program string, _ int) []string {
 	if component == ComponentKafka {
 		program = strings.TrimSuffix(program, ".sh")
 	}
-	if commandPolicies[program].component != component {
+	if !slices.Contains(commandPolicies[program].components, component) {
 		return nil
 	}
 	switch program {
@@ -110,68 +117,67 @@ func FixedArgs(component, program string, _ int) []string {
 }
 
 type commandPolicy struct {
-	component string
-	flags     string
-	options   string
-	required  string
+	components []string
+	flags      string
+	options    string
+	required   string
 }
 
 var mysqlPolicy = commandPolicy{
-	component: ComponentMySQL,
-	flags:     "--batch -B --table -t --vertical -E --skip-column-names -N",
-	options:   "-e --execute -D --database",
+	components: []string{ComponentMySQL, "tidb", "starrocks", "doris"},
+	flags:      "--batch -B --table -t --vertical -E --skip-column-names -N",
+	options:    "-e --execute -D --database",
 }
 
 var commandPolicies = map[string]commandPolicy{
 	"kafka-consumer-groups": {
-		component: ComponentKafka,
-		flags:     "--describe --list --all-groups --members --offsets --state --verbose",
-		options:   "--bootstrap-server --group --timeout",
-		required:  "--describe --list",
+		components: []string{ComponentKafka},
+		flags:      "--describe --list --all-groups --members --offsets --state --verbose",
+		options:    "--bootstrap-server --group --timeout",
+		required:   "--describe --list",
 	},
 	"kafka-topics": {
-		component: ComponentKafka,
-		flags:     "--describe --list --under-replicated-partitions --unavailable-partitions --under-min-isr-partitions --at-min-isr-partitions --exclude-internal",
-		options:   "--bootstrap-server --topic",
-		required:  "--describe --list",
+		components: []string{ComponentKafka},
+		flags:      "--describe --list --under-replicated-partitions --unavailable-partitions --under-min-isr-partitions --at-min-isr-partitions --exclude-internal",
+		options:    "--bootstrap-server --topic",
+		required:   "--describe --list",
 	},
 	"kafka-log-dirs": {
-		component: ComponentKafka,
-		flags:     "--describe",
-		options:   "--bootstrap-server --broker-list --topic-list",
-		required:  "--describe",
+		components: []string{ComponentKafka},
+		flags:      "--describe",
+		options:    "--bootstrap-server --broker-list --topic-list",
+		required:   "--describe",
 	},
 	"kafka-broker-api-versions": {
-		component: ComponentKafka,
-		options:   "--bootstrap-server",
+		components: []string{ComponentKafka},
+		options:    "--bootstrap-server",
 	},
 	"kafka-metadata-quorum": {
-		component: ComponentKafka,
-		flags:     "--status --replication",
-		options:   "--bootstrap-server",
+		components: []string{ComponentKafka},
+		flags:      "--status --replication",
+		options:    "--bootstrap-server",
 	},
 	"redis-cli": {
-		component: ComponentRedis,
-		flags:     "--raw --no-raw --tls",
-		options:   "-n",
+		components: []string{ComponentRedis},
+		flags:      "--raw --no-raw --tls",
+		options:    "-n",
 	},
 	"mysql":   mysqlPolicy,
 	"mariadb": mysqlPolicy,
 	"psql": {
-		component: ComponentPostgres,
-		flags:     "-A -t -x",
-		options:   "-c -d",
+		components: []string{ComponentPostgres},
+		flags:      "-A -t -x",
+		options:    "-c -d",
 	},
 }
 
 var (
 	kafkaHostPattern = regexp.MustCompile("^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
-	databasePattern  = regexp.MustCompile("^[A-Za-z0-9_]{1,64}$")
-	redisInfoPattern = regexp.MustCompile("^[a-z]+$")
+	databasePattern  = regexp.MustCompile(databaseNamePattern)
 )
 
 func argvViolation(index int, reason string) *Violation {
-	return &Violation{fmt.Sprintf("command.args[%d]", index), reason}
+	return &Violation{Field: fmt.Sprintf("command.args[%d]", index), Reason: reason}
 }
 
 func checkArgv(component, program string, args []string, params map[string]Param, programIndex int) *Violation {
@@ -179,8 +185,8 @@ func checkArgv(component, program string, args []string, params map[string]Param
 		program = strings.TrimSuffix(program, ".sh")
 	}
 	policy, ok := commandPolicies[program]
-	if !ok || policy.component != component {
-		return &Violation{fmt.Sprintf("command.programs[%d]", programIndex), "program is not allowed for the component"}
+	if !ok || !slices.Contains(policy.components, component) {
+		return &Violation{Field: fmt.Sprintf("command.programs[%d]", programIndex), Reason: "program is not allowed for the component"}
 	}
 
 	type positional struct {
@@ -269,14 +275,14 @@ func checkArgv(component, program string, args []string, params map[string]Param
 	switch component {
 	case ComponentKafka:
 		if !haveBootstrap {
-			return &Violation{"command.args", "bootstrap server is required"}
+			return &Violation{Field: "command.args", Reason: "bootstrap server is required"}
 		}
 		if len(required) != 0 && !haveAction {
-			return &Violation{"command.args", "a read-only Kafka action is required"}
+			return &Violation{Field: "command.args", Reason: "a read-only Kafka action is required"}
 		}
 		if program == "kafka-metadata-quorum" {
 			if len(positions) != 1 || positions[0].value != "describe" {
-				return &Violation{"command.args", "the only allowed Kafka quorum subcommand is describe"}
+				return &Violation{Field: "command.args", Reason: "the only allowed Kafka quorum subcommand is describe"}
 			}
 			return nil
 		}
@@ -289,13 +295,12 @@ func checkArgv(component, program string, args []string, params map[string]Param
 			if index >= 0 && index < len(positions) {
 				return argvViolation(positions[index].index, reason)
 			}
-			return &Violation{"command.args", reason}
+			return &Violation{Field: "command.args", Reason: reason}
 		}
 		return nil
-	case ComponentMySQL, ComponentPostgres:
-		if !haveStatement {
-			return &Violation{"command.args", "exactly one SQL statement is required"}
-		}
+	}
+	if info, ok := LookupComponent(component); ok && info.SQL != nil && !haveStatement {
+		return &Violation{Field: "command.args", Reason: "exactly one SQL statement is required"}
 	}
 	if len(positions) > 0 {
 		return argvViolation(positions[0].index, "positional arguments are not allowed")
@@ -325,13 +330,29 @@ func validKafkaAddress(value string) bool {
 	return true
 }
 
+type builtinPolicy struct {
+	protocols []string
+	check     func(component string, args map[string]string, params map[string]Param) *Violation
+}
+
+var builtinPolicies = map[string]builtinPolicy{
+	BuiltinFourLetter: {protocols: []string{ProtocolZooKeeper}, check: checkFourLetter},
+	BuiltinHTTPGet:    {protocols: []string{ProtocolHTTP}, check: checkHTTPGet},
+}
+
 func checkBuiltin(component, name string, args map[string]string, params map[string]Param) *Violation {
-	if component != ComponentZooKeeper || name != BuiltinFourLetter {
-		return &Violation{"builtin.name", "built-in operation is not allowed for the component"}
+	info, ok := LookupComponent(component)
+	policy := builtinPolicies[name]
+	if !ok || !slices.Contains(policy.protocols, info.Protocol) {
+		return &Violation{Field: "builtin.name", Reason: "built-in operation is not allowed for the component"}
 	}
+	return policy.check(component, args, params)
+}
+
+func checkFourLetter(_ string, args map[string]string, params map[string]Param) *Violation {
 	word, ok := args["word"]
 	if !ok || len(args) != 1 {
-		return &Violation{"builtin.args", "exactly one word argument is required"}
+		return &Violation{Field: "builtin.args", Reason: "exactly one word argument is required"}
 	}
 	if param, whole := wholePlaceholder(word); params != nil && whole {
 		p := params[param]
@@ -343,10 +364,10 @@ func checkBuiltin(component, name string, args map[string]string, params map[str
 	} else if slices.Contains(FourLetterWords, word) {
 		return nil
 	}
-	return &Violation{"builtin.args.word", "ZooKeeper word is not allowed"}
+	return &Violation{Field: "builtin.args.word", Reason: "ZooKeeper word is not allowed"}
 }
 
-var redisConfigNames = strings.Fields("maxmemory maxmemory-policy maxclients timeout tcp-keepalive save appendonly appendfsync slowlog-log-slower-than slowlog-max-len repl-backlog-size min-replicas-to-write databases hz")
+var redisConfigNames = strings.Fields("maxmemory maxmemory-policy maxclients timeout tcp-keepalive save appendonly appendfsync slowlog-log-slower-than slowlog-max-len repl-backlog-size min-replicas-to-write databases hz client-output-buffer-limit latency-monitor-threshold maxmemory-samples maxmemory-clients latency-tracking latency-tracking-info-percentiles min-replicas-max-lag replica-serve-stale-data replica-ignore-maxmemory stop-writes-on-bgsave-error repl-diskless-sync activedefrag tcp-backlog cluster-node-timeout cluster-require-full-coverage")
 
 func checkRedis(args []string, params map[string]Param) (int, string) {
 	if len(args) == 0 {
@@ -363,10 +384,12 @@ func checkRedis(args []string, params map[string]Param) (int, string) {
 		switch command {
 		case "INFO":
 			if name, whole := wholePlaceholder(args[1]); params != nil && whole {
-				if params[name].Type == TypeEnum {
+				if p := params[name]; p.Type == TypeEnum && len(p.Values) != 0 && !slices.ContainsFunc(p.Values, func(v string) bool {
+					return !redisInfoSections[strings.ToUpper(v)]
+				}) {
 					return 0, ""
 				}
-			} else if redisInfoPattern.MatchString(args[1]) {
+			} else if redisInfoSections[subcommand] {
 				return 0, ""
 			}
 			return 1, "invalid Redis INFO section"

@@ -20,9 +20,19 @@ const maxToolsFileBytes = 64 << 10
 // declaredTool is one tool of a skill in effect.
 type declaredTool struct {
 	skilltool.Tool
-	hash   string // skilltool.Tool.Hash over the declaration and the script's bytes
-	script []byte // the script of a script tool, nil otherwise
-	lint   []skilltool.LintFinding
+	hash            string // skilltool.Tool.Hash over the declaration and the script's bytes
+	script          []byte // the script of a script tool, nil otherwise
+	lint            []skilltool.LintFinding
+	versions        string
+	retryDiagnostic string
+	callName        string
+}
+
+func (t declaredTool) nameForCall() string {
+	if t.callName != "" {
+		return t.callName
+	}
+	return t.Name
 }
 
 // toolsOf reads and checks tools.yaml using the skill's sorted list of attachments and its

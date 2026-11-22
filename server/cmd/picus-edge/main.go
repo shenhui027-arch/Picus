@@ -121,8 +121,8 @@ type skillToolFlags struct {
 // addSkillToolFlags defines --no-skill-tools, --allow-skill-scripts and --skill-connections on fs.
 func addSkillToolFlags(fs *flag.FlagSet) skillToolFlags {
 	return skillToolFlags{
-		off:         fs.Bool("no-skill-tools", os.Getenv("PICUS_EDGE_NO_SKILL_TOOLS") == "true", "关闭技能自带的只读工具。默认开启：调查时 Edge 可在本机执行内置只读白名单里的命令模板和内置操作（Kafka 消费组与主题、Redis INFO 与慢日志、MySQL 与 PostgreSQL 的系统视图查询、ZooKeeper 四字命令等），白名单外的程序和选项一律不执行；工具以 nobody 身份、限时、限输出运行，组件的地址和口令只从本机连接文件读取（环境变量 PICUS_EDGE_NO_SKILL_TOOLS=true）"),
-		scripts:     fs.Bool("allow-skill-scripts", os.Getenv("PICUS_EDGE_ALLOW_SKILL_SCRIPTS") == "true", "另外允许技能自带的 shell 脚本工具，不能与 --no-skill-tools 一起使用。脚本由平台下发并由平台管理员审查，Edge 无法证明脚本只读。平台失陷后可在主机上以 nobody 身份执行任意脚本。默认不允许（环境变量 PICUS_EDGE_ALLOW_SKILL_SCRIPTS=true）"),
+		off:         fs.Bool("no-skill-tools", os.Getenv("PICUS_EDGE_NO_SKILL_TOOLS") == "true", "关闭技能工具。默认开启，在主机上由 Edge 内置的原生客户端执行白名单内的只读命令模板和内置操作。组件只连本机连接文件中登记的地址，支持默认连接的组件未登记时按本机默认端口、不带口令连接（环境变量 PICUS_EDGE_NO_SKILL_TOOLS=true）"),
+		scripts:     fs.Bool("allow-skill-scripts", os.Getenv("PICUS_EDGE_ALLOW_SKILL_SCRIPTS") == "true", "允许技能自带的 shell 脚本工具，不能与 --no-skill-tools 一起使用。脚本由平台下发并由平台管理员审查，以 nobody 身份在主机上执行，限时、限输出。Edge 无法证明脚本只读，平台失陷后可用此身份执行任意脚本。默认不允许（环境变量 PICUS_EDGE_ALLOW_SKILL_SCRIPTS=true）"),
 		connections: fs.String("skill-connections", envOr("PICUS_EDGE_SKILL_CONNECTIONS", "/etc/picus-edge/connections.yaml"), "组件连接配置文件，地址和凭据由本机提供，连接清单上报名称、组件和地址（环境变量 PICUS_EDGE_SKILL_CONNECTIONS）"),
 	}
 }
@@ -245,7 +245,7 @@ func run(args []string) int {
 	managedAMFile := fs.String("managed-alertmanager-file", os.Getenv("PICUS_EDGE_MANAGED_ALERTMANAGER_FILE"), "接管本机的 Alertmanager 配置，平台经审批后可以整份覆盖，覆盖前保留 .picus-previous。请先在平台「通知策略」导入原文件；默认不接管（环境变量 PICUS_EDGE_MANAGED_ALERTMANAGER_FILE）")
 	managedAMReload := fs.String("managed-alertmanager-reload", os.Getenv("PICUS_EDGE_MANAGED_ALERTMANAGER_RELOAD"), "Alertmanager 重载 URL，只允许本机回环地址；声明配置文件后默认用 http://127.0.0.1:9093/-/reload（环境变量 PICUS_EDGE_MANAGED_ALERTMANAGER_RELOAD）")
 	containerSocket := fs.String("container-socket", os.Getenv("PICUS_EDGE_CONTAINER_SOCKET"), "容器运行时套接字的绝对路径，需要 --collect-containers；默认依次查找 Docker、Podman、containerd、k3s、CRI-O 的常见位置（环境变量 PICUS_EDGE_CONTAINER_SOCKET）")
-	runAs := fs.String("run-as", "", "以 root 启动后立即切换到这个系统用户，只保留启动时被授予的能力（终端和技能工具均关闭时，也交出 CAP_SETUID、CAP_SETGID）；供不支持 AmbientCapabilities 的 systemd（229 以前）使用，安装脚本会自动加上")
+	runAs := fs.String("run-as", "", "以 root 启动后立即切换到这个系统用户，只保留启动时被授予的能力（终端和脚本类技能工具都没开时，也交出 CAP_SETUID、CAP_SETGID）；供不支持 AmbientCapabilities 的 systemd（229 以前）使用，安装脚本会自动加上")
 	maxFileDefault, ok1 := envInt("PICUS_EDGE_TERMINAL_MAX_FILE_MB", edgeproto.FileDefaultMaxFile>>20)
 	maxWindowDefault, ok2 := envInt("PICUS_EDGE_TERMINAL_MAX_WINDOW_MB", edgeproto.FileDefaultMaxAll>>20)
 	maxFileMB := fs.Int64("terminal-max-file-mb", maxFileDefault, "上传或下载的单个文件最大多少 MB（环境变量 PICUS_EDGE_TERMINAL_MAX_FILE_MB）")
@@ -281,7 +281,7 @@ func run(args []string) int {
 	if cmd == "run" {
 		// First of all: nothing below may run as root.
 		if *runAs != "" {
-			if err := edge.RunAs(*runAs, *allowTerminal || skillTools.Enabled); err != nil {
+			if err := edge.RunAs(*runAs, *allowTerminal || skillTools.Scripts); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				return exitFailure
 			}

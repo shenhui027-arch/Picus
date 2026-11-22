@@ -1,6 +1,7 @@
 ---
 name: mysql-slow-query
 description: "数据库变慢、接口因数据库超时时，判断是不是慢查询、集中在哪类语句、影响哪些服务；每条语句都固定变慢而数据库内部正常时，转向应用到数据库之间的网络路径。"
+compatibility: "mysql >=5.7"
 metadata:
   category: "数据库"
   description.en: "Investigate slow queries, affected statements, and impacted services when the database slows down or requests time out, and turn to the network path between application and database when every statement is slower by the same amount while the database itself looks normal."
@@ -20,17 +21,51 @@ metadata:
 4. 已确认数据库运行主机时，用 `get_metric_capabilities(device=<设备 ID>)` 拿主机口径与选择器，查负载（`node_load5` 或 `system_cpu_load_average_5m`）和磁盘读写（`rate(node_disk_io_time_seconds_total[5m])` 或 `rate(system_disk_io_bytes_total[5m])`）。数据库跑在容器或 Pod 里时，按「容器资源与 OOM」技能看内存上限与 CPU 限流；工具说明没有这类指标时如实写明。备份或变更时间由记录或人确认。
 5. 用 `search_knowledge` 搜慢查询和索引相关的已知案例，有 SQL 证据时再按语句查。
 
-## 自带工具
-指标和日志仍是首选。下面几种情况指标答不了，用 `run_skill_tool` 调本技能的工具，`host` 填实例所在的主机（跑在容器里时再给 `container`；一台主机上有多个实例时用 `connection` 指定）：
-- 慢查询或活跃线程数正在上升，要知道此刻是哪些语句在跑、卡在什么状态：用 `processlist`。
-- 行锁等待上升，要知道是谁挡住了谁：用 `lock_waits`，再用 `processlist` 看持有方的会话在做什么。
 
-工具返回「不适用」「主机未授权」或「不支持」时，在报告里写明这一项需人工确认，不要重试。工具只读，结束会话、加索引等处置交给人；语句文本里可能带业务数据，报告里只引用定位问题需要的部分。
+### 用操作核对
+
+- **慢查询、正在运行的长查询**。先定位慢日志和指纹；比较 calls 和 total_us 增量，按 elapsed_seconds 找当前会话。累计排名易受历史高峰影响。 用 `mysql.statement_digests`、`mysql.processlist`、`mysql.global_status` 核对。
+- **锁等待与死锁**。看 waiting_pid、blocking_pid 和 wait_seconds。死锁计数增量证明区间内发生过，具体时刻看日志。 用 `mysql.lock_waits`、`mysql.deadlocks` 核对。
+
+
+用时间窗内的指纹增量对照慢日志与活跃会话。没有指纹时先确认 Performance Schema 及对应消费者是否启用。
+
+## 自带工具
+
+- 慢查询、正在运行的长查询用 `statement_digests`、`processlist`、`global_status`。
+- 锁等待与死锁用 `lock_waits`、`deadlocks`。
+
+使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `mysql_sql` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
+
+### 版本差异
+
+| 版本 | 差异 |
+|---|---|
+| MySQL 5.7 / MariaDB 10.5+ | 锁等待使用 InnoDB 信息视图。 |
+| MySQL 8.0+ | 锁等待改用 Performance Schema 锁视图；查询缓存已移除。 |
+| MySQL / MariaDB | max_execution_time 以毫秒计，MariaDB 的 max_statement_time 以秒计。 |
+
+| MySQL 8.4、9.7 LTS | 复制用 `SHOW REPLICA STATUS`，8.4 起删除旧写法。 |
+| MySQL 26.x | 9.7 后改用日历版本。26.7 改过指纹计算，升级前后分别比较。 |
+| MariaDB 10.5.1+ | 多源用 `SHOW ALL REPLICAS STATUS`，输出仍为 Slave 和 Master 字段。 |
+
+MySQL 5.7 已于 2023-10 停止上游支持，8.0 已于 2026-04-30 停止上游支持。MariaDB 10.5 已于 2025-06 停止上游支持，10.6 已于 2026-07-06 停止上游支持。
 
 ## 判断依据
 - 延迟与慢查询速率同升且集中在少数已核实的语句时，优先检查索引、锁等待和执行计划。
 - 查询量或磁盘读写突增时，与调用方及已确认的任务时间核对。缺少慢日志时，根据链路样本说明观察到的时延和需要人确认的内容。
 - 链路里每条 SQL 都固定多出同一段时间（不随语句变化，或按往返次数成整数倍），而慢查询、锁等待、活跃线程和数据库主机资源都正常时，不是数据库内部变慢：延迟加在应用到数据库之间的网络或代理路径上。按「接口延迟升高排查」技能里固定附加延迟的判断写根因和缺口，并查两端主机的重传与丢包；没有网络数据时按推断写出，不要因此提交 inconclusive。
 
+- MariaDB 默认关闭 Performance Schema。先看采集状态，用慢日志补证。阻塞方空闲时仍可能持锁，按阻塞 PID 找事务起点。用死锁计数和错误日志区分死锁与等待超时。
+
 ## 需要人来做的后续
 以下都会改动环境，只作建议，需走审批或工单：补索引、改写语句、调整 `long_query_time` 或连接池参数、终止占用过大的会话。
+
+## 参考
+
+- [MySQL 复制状态](https://dev.mysql.com/doc/refman/8.4/en/show-replica-status.html)
+- [MySQL 8.4 移除项](https://dev.mysql.com/doc/refman/8.4/en/mysql-nutshell.html)
+- [MySQL 26.7 发布说明](https://dev.mysql.com/doc/relnotes/mysql/26.10/en/news-26-7-0.html)
+- [MySQL 死锁与锁等待](https://dev.mysql.com/doc/refman/8.4/en/innodb-deadlocks.html)
+- [MariaDB 多源复制](https://mariadb.com/kb/en/show-replica-status/)
+- [MariaDB Performance Schema](https://mariadb.com/kb/en/performance-schema-overview/)
