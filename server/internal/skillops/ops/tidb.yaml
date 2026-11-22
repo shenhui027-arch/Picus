@@ -10,6 +10,7 @@
   params: []
   variants:
     # TiDB Information Schema，对应系统视图（以目标系列为覆盖范围）。
+    # https://docs.pingcap.com/tidb/stable/information-schema-cluster-info
     - versions: ">=6.5"
       sql: {"statement":"SELECT type, instance, version, start_time, uptime FROM information_schema.cluster_info ORDER BY type, instance","format":"batch"}
 
@@ -26,6 +27,7 @@
   params: []
   variants:
     # TiDB Information Schema，对应系统视图（以目标系列为覆盖范围）。
+    # https://docs.pingcap.com/tidb/stable/information-schema-tikv-store-status
     - versions: ">=6.5"
       sql: {"statement":"SELECT store_id, address, store_state_name, capacity, available, leader_count, region_count, last_heartbeat_ts FROM information_schema.tikv_store_status ORDER BY store_id","format":"batch"}
 
@@ -47,6 +49,7 @@
       default: "30"
   variants:
     # TiDB Information Schema，对应系统视图（以目标系列为覆盖范围）。
+    # https://docs.pingcap.com/tidb/stable/information-schema-processlist
     - versions: ">=6.5"
       sql: {"statement":"SELECT instance, id, command, time AS elapsed_seconds, state FROM information_schema.cluster_processlist WHERE command <> 'Sleep' ORDER BY time DESC LIMIT {{limit}}","format":"batch"}
 
@@ -68,6 +71,7 @@
       default: "30"
   variants:
     # TiDB Information Schema，对应系统视图（以目标系列为覆盖范围）。
+    # https://docs.pingcap.com/tidb/stable/information-schema-data-lock-waits
     - versions: ">=6.5"
       sql: {"statement":"SELECT trx_id, current_holding_trx_id, sql_digest FROM information_schema.data_lock_waits LIMIT {{limit}}","format":"batch"}
 
@@ -76,21 +80,25 @@
   title: "死锁历史"
   title.zh-TW: "死結歷程"
   title.en: "Deadlock history"
-  intent: "返回最近记录的死锁、发生时刻和事务号。以死锁编号关联同一次等待环。"
+  intent: "按实例与死锁编号关联同一次死锁。历史只保存近期记录，可重试死锁默认不记录。"
   timeout_seconds: 10
   max_rows: 120
   max_output_kb: 32
-  normal_pattern: "^$"
   params:
     - name: limit
       type: "int"
       min: 1
       max: 100
       default: "30"
+  requires:
+    - name: deadlock_history
+      sql: {"statement":"SELECT min(CAST(value AS UNSIGNED)) FROM information_schema.cluster_config WHERE type = 'tidb' AND `key` = 'pessimistic-txn.deadlock-history-capacity' LIMIT 1","format":"batch-noheader"}
+      expect: "[1-9][0-9]*"
+      message: "数据源未开启：未确认各 TiDB 节点已启用死锁历史。"
   variants:
-    # TiDB Information Schema，对应系统视图（以目标系列为覆盖范围）。
+    # https://docs.pingcap.com/tidb/stable/information-schema-deadlocks
     - versions: ">=6.5"
-      sql: {"statement":"SELECT deadlock_id, occur_time, retryable, try_lock_trx_id, current_holding_trx_id FROM information_schema.deadlocks ORDER BY occur_time DESC LIMIT {{limit}}","format":"batch"}
+      sql: {"statement":"SELECT instance, deadlock_id, occur_time, retryable, try_lock_trx_id, trx_holding_lock FROM information_schema.cluster_deadlocks ORDER BY occur_time DESC LIMIT {{limit}}","format":"batch"}
 
 - id: tidb.slow_queries
   component: tidb
@@ -115,6 +123,7 @@
       default: "5"
   variants:
     # TiDB Information Schema，对应系统视图（以目标系列为覆盖范围）。
+    # https://docs.pingcap.com/tidb/stable/information-schema-slow-query
     - versions: ">=6.5"
       sql: {"statement":"SELECT instance, time, digest, query_time, process_time, wait_time, backoff_time, succ FROM information_schema.cluster_slow_query WHERE time >= now() - INTERVAL {{minutes}} MINUTE AND time <= now() ORDER BY time DESC LIMIT {{limit}}","format":"batch"}
 
@@ -136,6 +145,7 @@
       default: "30"
   variants:
     # TiDB Information Schema，对应系统视图（以目标系列为覆盖范围）。
+    # https://docs.pingcap.com/tidb/stable/information-schema-ddl-jobs
     - versions: ">=6.5"
       sql: {"statement":"SELECT job_id, job_type, schema_state, state, start_time, end_time FROM information_schema.ddl_jobs ORDER BY job_id DESC LIMIT {{limit}}","format":"batch"}
 
@@ -156,5 +166,76 @@
       default: "30"
   variants:
     # TiDB v7.1 Resource Control 提供 RESOURCE_GROUPS 元数据。
-    - versions: ">=7.1 <9"
-      sql: {"statement":"SELECT name, ru_per_sec, burstable FROM information_schema.resource_groups LIMIT {{limit}}","format":"batch"}
+    # https://docs.pingcap.com/tidb/stable/information-schema-resource-groups
+    - versions: ">=7.1"
+      sql: {"statement":"SELECT name, ru_per_sec, priority, burstable FROM information_schema.resource_groups LIMIT {{limit}}","format":"batch"}
+
+- id: tidb.mdl_blockers
+  component: tidb
+  title: "DDL 元数据锁阻塞"
+  title.zh-TW: "DDL 中繼資料鎖阻塞"
+  title.en: "DDL metadata lock blockers"
+  intent: "查等待继续的 DDL 和挡住它的会话。需 PROCESS 权限。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  requires:
+    - name: metadata_lock
+      sql: {"statement":"SELECT @@tidb_enable_metadata_lock","format":"batch-noheader"}
+      expect: "1|ON"
+      message: "数据源未开启：TiDB metadata lock 未启用。"
+  variants:
+    # https://docs.pingcap.com/tidb/stable/metadata-lock
+    - versions: ">=6.5"
+      sql: {"statement":"SELECT job_id, db_name, table_name, session_id, start_time FROM mysql.tidb_mdl_view LIMIT {{limit}}","format":"batch"}
+
+- id: tidb.long_transactions
+  component: tidb
+  title: "长事务"
+  title.zh-TW: "長交易"
+  title.en: "Long transactions"
+  intent: "按事务起点查长事务、会话和等待状态，结合 GC safe point 判断影响。需 PROCESS 权限看全实例。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # https://docs.pingcap.com/tidb/stable/information-schema-tidb-trx
+    - versions: ">=6.5"
+      sql: {"statement":"SELECT instance, id, start_time, state, waiting_start_time, session_id, mem_buffer_bytes FROM information_schema.cluster_tidb_trx ORDER BY start_time LIMIT {{limit}}","format":"batch"}
+
+- id: tidb.statements_summary
+  component: tidb
+  title: "语句窗口统计"
+  title.zh-TW: "陳述式視窗統計"
+  title.en: "Statement summary"
+  intent: "按统计窗口和实例比较指纹耗时及次数。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  requires:
+    - name: statement_summary
+      sql: {"statement":"SELECT @@global.tidb_enable_stmt_summary","format":"batch-noheader"}
+      expect: "1|ON"
+      message: "数据源未开启：TiDB 语句摘要未启用。"
+  variants:
+    # https://docs.pingcap.com/tidb/stable/statement-summary-tables
+    - versions: ">=6.5"
+      sql: {"statement":"SELECT instance, digest, exec_count, avg_latency, max_latency, sum_latency FROM information_schema.cluster_statements_summary ORDER BY sum_latency DESC LIMIT {{limit}}","format":"batch"}

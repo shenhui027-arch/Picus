@@ -1,7 +1,7 @@
 ---
 name: zookeeper-troubleshooting
 description: "ZooKeeper 节点下线、失去多数或重新选举、请求延迟升高、未完成请求堆积，或连接数、watch 数、znode 数异常增长时，用现有指标定位到具体节点和原因，并说明 Kafka、Hadoop 等依赖方受到的影响。"
-compatibility: "zookeeper >=3.5"
+compatibility: "zookeeper >=3.5; zookeeper-admin >=3.5"
 metadata:
   category: "协调服务"
   description.en: "For a ZooKeeper server going down, quorum loss or re-election, high request latency, outstanding requests piling up, or abnormal growth of connections, watches or znodes: use existing metrics to find the server and cause, and explain the impact on dependants such as Kafka and Hadoop."
@@ -47,16 +47,19 @@ metadata:
 
 ### 用操作核对
 
-- **角色、选举与服务可用性**。用 srvr/stat 核对 Mode、Zxid，用 mntr 看已同步 follower；ruok 仅确认进程应答，isro 区分 ro/rw。 用 `zookeeper.four_letter` 核对。
+- **角色、选举与服务可用性**。用 srvr/stat 核对 Mode、Zxid，先确定 leader，再用其 mntr 看 zk_synced_followers 与 zk_pending_syncs；ruok 仅确认进程应答，isro 区分 ro/rw。 用 `zookeeper.four_letter` 核对。
 - **请求延迟与待处理请求**。mntr 的 zk_avg_latency、zk_outstanding_requests 对照 fsync 和 GC；历史最大值无法界定本次起点。 用 `zookeeper.four_letter` 核对。
 - **连接与客户端**。mntr 看当前连接数，cons 按连接看队列、包数和地址；瞬时样本不能证明客户端频繁重连。 用 `zookeeper.four_letter` 核对。
 - **Watch、znode 与数据量**。mntr 的 watch/znode/approximate_data_size 与 wchs 汇总看增量。数量增长同时核对会话和短期批量操作。 用 `zookeeper.four_letter` 核对。
 - **四字命令白名单**。conf 查看实际运行参数；被白名单拒绝需人工核实配置，拒绝不代表服务下线。 用 `zookeeper.four_letter` 核对。
 
 
-逐节点查询。角色看 srvr，进程应答看 ruok，有请求积压看 mntr，连接归因用 cons，watch 汇总用 wchs，实际运行参数用 conf。白名单拒绝记为命令不可用。
+逐节点查询。角色看 srvr，进程应答看 ruok，有请求积压看 mntr，连接归因用 cons，watch 汇总用 wchs，实际运行参数用 conf。四字命令默认只开 srvr。其他命令需由运维配置 4lw.commands.whitelist。被拒时用同一节点登记的 zookeeper-admin 连接，拒绝表示该命令不可用。
 
 ## 自带工具
+
+- TCP 命令被挡时，调用 `admin_command` 的 server_stats、monitor、watch_summary 等只读项。
+- 事务日志和快照体积用 TCP `dirs` 或 AdminServer 的 `zookeeper_admin_dirs`，再对照宿主文件系统余量。
 
 - 角色、选举与服务可用性用 `four_letter`。
 - 请求延迟与待处理请求用 `four_letter`。
@@ -73,6 +76,9 @@ metadata:
 | 3.5.3+ | 四字命令使用 4lw.commands.whitelist，通常仅默认启用 srvr。 |
 | 3.6–3.9 | 可配置内置 Prometheus provider；现场确认实际配置和指标名。 |
 
+| 3.5+ | AdminServer 提供 HTTP JSON 命令，通常使用 8080。 |
+| 3.9.2+ | 修复 dirs 目录体积查询。 |
+
 ## 判断依据
 - 所有实例都没有 leader 序列、`looking_count` 持续增加，或在线的投票成员不超过半数：根因是 ZooKeeper 集群失去多数，报告对象写集群而不是某一个节点，并写明是哪几个节点先后下线、哪一个下线后跌破多数。
 - 只有一个节点下线、投票成员仍过半：集群仍可服务。下线的是 leader 时会重新选举，选举期间整个集群不可读写，所有客户端断开重连；是 follower 时只是连到它的客户端改连别的节点。
@@ -84,3 +90,8 @@ metadata:
 
 ## 需要人来做的后续
 以下都会改动环境，只作建议，需走审批或工单：重启 ZooKeeper 节点、迁移事务日志目录到独立磁盘、停止占用磁盘的任务、调整会话超时或连接上限、清理无用的 znode、扩容节点。
+
+## 参考
+
+- [ZooKeeper 管理手册](https://zookeeper.apache.org/doc/r3.9.1/zookeeperAdmin.html)
+- [目录大小修复](https://issues.apache.org/jira/browse/ZOOKEEPER-4730)

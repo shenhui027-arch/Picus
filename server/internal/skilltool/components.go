@@ -97,7 +97,7 @@ var componentRegistry = map[string]ComponentInfo{
 		Family: ProtocolMySQL, SystemSchemas: []string{"INFORMATION_SCHEMA", "PERFORMANCE_SCHEMA"},
 		Show: []string{"PROCESSLIST", "FULL PROCESSLIST", "STATUS", "GLOBAL STATUS", "STATUS LIKE '", "GLOBAL STATUS LIKE '", "VARIABLES LIKE '", "GLOBAL VARIABLES LIKE '", "VARIABLES", "GLOBAL VARIABLES", "CONFIG"},
 		DiagnosticSchemas: []string{"INFORMATION_SCHEMA", "PERFORMANCE_SCHEMA", "METRICS_SCHEMA", "MYSQL"},
-		SystemTables: map[string][]string{"MYSQL": {"TIDB", "STATS_META"}},
+		SystemTables: map[string][]string{"MYSQL": {"STATS_META", "TIDB_MDL_VIEW"}},
 		SmallViews: []string{"INFORMATION_SCHEMA.CLUSTER_INFO", "INFORMATION_SCHEMA.TIKV_STORE_STATUS"},
 		DiagnosticShow: []string{"PLACEMENT", "GRANTS", "PLUGINS", "ENGINES", "STATS_HEALTHY"},
 	}},
@@ -128,7 +128,7 @@ var componentRegistry = map[string]ComponentInfo{
 		Auth: HTTPAuthNone, ProbePath: "/commands/ruok",
 		Routes: []HTTPRoute{
 			{Path: "/commands/{name}", Segments: map[string]string{
-				"name": "^(monitor|mntr|server_stats|srvr|stats|stat|ruok|connections|cons|watch_summary|wchs|is_read_only|isro|configuration|conf|leader|voting_view)$",
+				"name": "^(monitor|mntr|server_stats|srvr|stats|stat|ruok|connections|cons|watch_summary|wchs|is_read_only|isro|configuration|conf|leader|voting_view|dirs)$",
 			}},
 		},
 	}},

@@ -73,3 +73,15 @@ func TestValkeyVersionUsesNativeVersion(t *testing.T) {
 		t.Fatalf("Valkey with no native version fell back to %s", got.Raw)
 	}
 }
+
+func TestRedisACLLogOmitsBusinessObjectAndClientInfo(t *testing.T) {
+	var out strings.Builder
+	rows := []any{[]any{"count", int64(2), "reason", "key", "object", "private-business-key",
+		"username", "fixture-user", "client-info", "name=private-client-context"}}
+	if err := writeRedisACLLog(&out, rows); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), "count=2 reason=key username=fixture-user\n"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

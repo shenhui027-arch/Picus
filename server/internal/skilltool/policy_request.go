@@ -93,7 +93,7 @@ var kafkaParams = map[string]string{
 
 // KafkaRequestTypes maps each read-only management request to its allowed parameters.
 var KafkaRequestTypes = map[string]map[string]KafkaParam{
-	"list_groups":            nil,
+	"list_groups":            {"group_type": {"^(classic|consumer|share)$", false}, "state": {"^(Empty|Stable|Dead|Assigning|Reconciling|PreparingRebalance|CompletingRebalance)$", false}},
 	"describe_group":         {"group": {kafkaParams["group"], true}, "members": {kafkaBool, false}, "verbose": {kafkaBool, false}},
 	"group_lag":              {"group": {kafkaParams["group"], true}},
 	"list_topics":            {"internal": {kafkaBool, false}, "topic": {kafkaTopic, false}},
@@ -104,6 +104,8 @@ var KafkaRequestTypes = map[string]map[string]KafkaParam{
 	"under_min_isr":          {"topic": {kafkaTopic, false}},
 	"at_min_isr":             {"topic": {kafkaTopic, false}},
 	"broker_metadata":        nil,
+	"broker_registrations":   nil,
+	"finalized_features":     nil,
 	"broker_configs":         {"broker": {kafkaBroker, true}},
 	"log_dirs":               {"broker": {kafkaParams["broker"], false}, "topic": {kafkaParams["topic"], false}},
 	"api_versions":           nil,
@@ -162,10 +164,11 @@ var redisDiagnosticCommands = map[string]map[string]redisArity{
 	"LATENCY": {"LATEST": {}, "DOCTOR": {}, "HISTORY": {1, 1}, "HISTOGRAM": {1, 14}},
 	"MEMORY": {"STATS": {}, "DOCTOR": {}, "MALLOC-STATS": {}},
 	"CONFIG": {"GET": {1, 1}},
-	"CLUSTER": {"INFO": {}, "NODES": {}, "SHARDS": {}, "SLOTS": {}, "MYID": {}},
+	"CLUSTER": {"INFO": {}, "NODES": {}, "SHARDS": {}, "LINKS": {}, "SLOTS": {}, "MYID": {}},
 	"COMMAND": {"COUNT": {}, "DOCS": {0, 1}, "INFO": {0, 1}},
 	"MODULE": {"LIST": {}},
-	"ACL": {"CAT": {0, 1}},
+	"ACL": {"CAT": {0, 1}, "LOG": {1, 1}},
+	"COMMANDLOG": {"GET": {2, 2}},
 }
 
 func checkRedisRequest(args []string) *Violation {
@@ -221,6 +224,18 @@ func checkRedisRequest(args []string) *Violation {
 		return !redisCommandName.MatchString(name)
 	}) {
 		return bad
+	}
+	if action == "CONFIG:GET" && !slices.Contains(redisConfigNames, strings.ToLower(args[2])) {
+		return bad
+	}
+	if action == "COMMANDLOG:GET" && !slices.Contains([]string{"slow", "large-request", "large-reply"}, strings.ToLower(args[3])) {
+		return bad
+	}
+	if action == "COMMANDLOG:GET" || command == "ACL" && sub == "LOG" {
+		n, err := strconv.Atoi(args[2])
+		if err != nil || n < 1 || n > 32 {
+			return refuseRequest("redis.expensive", "redis", "日志条数必须在 1 到 32 之间")
+		}
 	}
 	if command == "SLOWLOG" && sub == "GET" && len(args) == 3 {
 		n, err := strconv.Atoi(args[2])

@@ -22,9 +22,10 @@ metadata:
 1. 先确认现场有哪些 Kafka 指标。用 `query_promql` 查 `count by (__name__, job) ({__name__=~"kafka_.*"})`，结果截断时按前缀缩小，例如 `kafka_consumergroup_.*`、`kafka_server_replicamanager_.*`。下面某一步要用的指标不存在时，跳过那一步并在报告里写「缺少该指标，需人工确认」，不要用别的数据硬推。
 2. broker 下线与 controller 切换：
    - 在线 broker 数查 `kafka_brokers`，哪一个 broker 不在了查 `kafka_broker_info` 或各 broker 抓取目标的 `up`；JMX exporter 以独立进程运行时 broker 挂了 `up` 仍可能是 1，要同时看 `jmx_scrape_error`。用相邻样本界定何时减少、何时恢复。
-   - controller 查 `kafka_controller_kafkacontroller_activecontrollercount`：正常时全集群之和为 1。和为 0 是没有 controller，大于 1 是出现双 controller；值为 1 的实例发生变化就是 controller 切换，记下切换前后的实例和时间。
+   - ZooKeeper 模式下 controller 查 `kafka_controller_kafkacontroller_activecontrollercount`：正常时全集群之和为 1。和为 0 是没有 controller，大于 1 是出现双 controller；值为 1 的实例发生变化就是 controller 切换，记下切换前后的实例和时间。
    - broker 进程是被停止还是异常退出，用 `get_restarts` 按主机或名称查同一时间窗的重启记录。
 3. 离线分区、副本不足、ISR 收缩：
+   - KRaft 用 `quorum_status` 的 LeaderId、LeaderEpoch、高水位及 voter 追赶情况判断选举。broker 列表里的 controller ID 无法代表当前仲裁 leader。
    - 离线分区查 `kafka_controller_kafkacontroller_offlinepartitionscount`，没有 JMX 指标时找有 `kafka_topic_partition_replicas` 序列、却没有 `kafka_topic_partition_leader` 序列的分区（取不到 leader 时 kafka_exporter 不输出这条序列）。
    - 副本不足查 `kafka_server_replicamanager_underreplicatedpartitions`，或 `sum by (topic) (kafka_topic_partition_under_replicated_partition)`；低于最小同步副本数查 `kafka_server_replicamanager_underminisrpartitioncount`。
    - 每个分区缺几个副本，对比同一分区的 `kafka_topic_partition_replicas` 和 `kafka_topic_partition_in_sync_replica`；这两个都是数量，缺的是哪个 broker 要和第 2 步下线的 broker 对齐推断，对不上时需人工确认。
@@ -63,6 +64,8 @@ metadata:
 
 ## 自带工具
 
+- Kafka 4.x 用 `group_list` 看组类型，用 `finalized_features` 确认协议和 ELR 实际生效级别，用 `topic_elr` 看可选 leader 副本。
+
 - Broker 下线、controller 切换用 `broker_list`、`quorum_status`。
 - 副本不足、离线、ISR 收缩用 `under_replicated_partitions`、`offline_partitions`、`under_min_isr`、`topic_describe`。
 - 消费积压用 `consumer_group_describe`、`consumer_group_state`。
@@ -79,6 +82,9 @@ metadata:
 | 3.x KRaft（3.3 起用于生产） | controller 为元数据仲裁 leader，查 voter、epoch 和高水位。 |
 | 4.0 | 仅 KRaft；新消费组协议下另有 Assigning、Reconciling 等状态。 |
 
+| 3.9 | 最后一个支持 ZooKeeper 的大版本。动态 quorum 核对 kraft.version 和期望 voter 集合。 |
+| 4.1 | 新集群默认启用 ELR，升级集群先核已定稿特性。 |
+
 ## 判断依据
 - broker 数减少、同一时间副本不足的分区数上升、controller 未变或随即切换到别的 broker：根因是那一个 broker 不可用，副本不足和 ISR 收缩是结果。被停止还是异常退出以重启记录为准。
 - broker 都在线而 ISR 反复收缩和扩张：是副本同步跟不上，核对 `kafka_server_replicafetchermanager_maxlag` 和落后副本所在主机的磁盘、网络。
@@ -92,5 +98,16 @@ metadata:
 - 磁盘使用率持续上升而最早偏移量不前进，且主题不是压缩主题：保留没有生效或保留期内写入量超过容量。
 - 依赖 ZooKeeper 的集群出现 controller 反复切换、全部 broker 同时报会话超时：先用「ZooKeeper 排查」确认 ZooKeeper 是否正常。
 
+- classic 组看 PreparingRebalance、CompletingRebalance；consumer 类型看 Assigning、Reconciling。Empty 组的位点可能过期，分区没有提交时无 lag 基线。
+- 分区重分配期间 ISR 和副本列表可能暂时不齐。对照迁移计划及连续样本后判断。日志目录有 total_bytes/usable_bytes 时核对文件系统余量，旧版本转查宿主指标。
+- Kafka 4.0 移除部分老协议版本。仅旧客户端连接失败时，先核对客户端与 broker 的协议版本。
+
 ## 需要人来做的后续
 以下都会改动环境，只作建议，需走审批或工单：重启 broker、重新分配分区或触发首选 leader 选举、调整主题的保留或副本配置、扩容消费者或回滚消费方的发布、重置消费位点、清理或扩容磁盘。
+
+## 参考
+
+- [Kafka 4.0 升级说明](https://kafka.apache.org/40/getting-started/upgrade/)
+- [消费组协议](https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+The+Next+Generation+of+the+Consumer+Rebalance+Protocol)
+- [动态仲裁](https://cwiki.apache.org/confluence/display/KAFKA/KIP-853%3A+KRaft+Controller+Membership+Changes)
+- [ELR](https://kafka.apache.org/40/operations/eligible-leader-replicas/)

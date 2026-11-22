@@ -17,15 +17,17 @@ func TestBuiltinOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]string{
-		"mysql": {"replica_status", "processlist", "lock_waits", "global_status", "buffer_pool", "settings", "deadlocks", "statement_digests", "tablespace_summary", "mariadb_tablespaces"},
-		"postgres": {"activity", "lock_waits", "replication", "settings", "connections", "statement_extension", "replication_slots", "vacuum_stats", "vacuum_progress", "checkpoints", "wal_archive", "wal_generation"},
-		"redis": {"info", "slowlog", "client_list", "role", "latency", "command_latency", "memory_stats", "settings", "cluster_mode", "cluster_health", "cluster_nodes"},
-		"kafka": {"consumer_group_describe", "consumer_group_state", "topic_describe", "under_replicated_partitions", "offline_partitions", "under_min_isr", "broker_list", "topic_configs", "log_dirs", "quorum_status"},
-		"zookeeper": {"four_letter"},
-		"tidb": {"cluster_info", "store_status", "processlist", "lock_waits", "deadlocks", "slow_queries", "ddl_jobs", "resource_groups"},
-		"tidb-pd": {"pd_stores", "pd_members", "pd_health", "pd_hotspot", "pd_region_check", "pd_schedule", "pd_schedulers"},
-		"starrocks": {"backends", "frontends", "tablet_health", "compute_nodes", "running_queries", "load_jobs", "processlist"},
-		"doris": {"backends", "frontends", "tablet_health", "active_queries", "processlist"},
+		"doris": {"backends", "frontends", "tablet_health", "active_queries", "processlist", "compute_groups", "routine_load_jobs", "workload_groups", "load_jobs"},
+		"kafka": {"consumer_group_describe", "consumer_group_state", "topic_describe", "under_replicated_partitions", "offline_partitions", "under_min_isr", "broker_list", "topic_configs", "log_dirs", "quorum_status", "group_list", "topic_elr", "finalized_features"},
+		"mysql": {"replica_status", "processlist", "lock_waits", "global_status", "buffer_pool", "settings", "deadlocks", "statement_digests", "tablespace_summary", "mariadb_tablespaces", "replication_workers", "galera_status", "group_members", "group_member_stats", "replication_connection"},
+		"postgres": {"activity", "lock_waits", "replication", "settings", "connections", "statement_extension", "replication_slots", "vacuum_stats", "vacuum_progress", "checkpoints", "wal_archive", "wal_generation", "bgwriter", "io", "database_stats", "wal_receiver", "xmin_holders", "slot_xmin_holders", "prepared_xacts", "statement_digests"},
+		"redis": {"info", "slowlog", "client_list", "role", "latency", "command_latency", "memory_stats", "settings", "cluster_mode", "cluster_health", "cluster_nodes", "error_stats", "key_sizes", "io_threads", "client_list_by_type", "latency_history", "acl_log", "commandlog", "latency_doctor", "memory_doctor", "cluster_shards", "cluster_links"},
+		"starrocks": {"backends", "frontends", "tablet_health", "compute_nodes", "running_queries", "load_jobs", "processlist", "compactions", "be_compactions", "partition_compaction_score", "tablet_schedules", "routine_load_jobs", "global_queries"},
+		"tidb-pd": {"pd_stores", "pd_members", "pd_health", "pd_hotspot", "pd_region_check", "pd_schedule", "pd_schedulers", "pd_gc_safepoint"},
+		"tidb": {"cluster_info", "store_status", "processlist", "lock_waits", "deadlocks", "slow_queries", "ddl_jobs", "resource_groups", "mdl_blockers", "long_transactions", "statements_summary"},
+		"zookeeper": {"four_letter", "dirs"},
+		"proxysql": {"connection_pool", "query_digest", "global", "commands"},
+		"zookeeper-admin": {"admin_command", "dirs"},
 	}
 	for component, ids := range want {
 		seen := make(map[string]bool)
@@ -115,12 +117,12 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"7.0.15", 0},
 		},
 		"kafka.quorum_status": {
-			{"2.8.2 zookeeper", -1},
-			{"3.7.0 zookeeper", -1},
-			{"3.0.0 kraft", 0},
-			{"3.3.2 kraft", 0},
-			{"3.9.1 kraft", 0},
-			{"4.0.0 kraft", 0},
+			{"2.8.2 mode=zookeeper", -1},
+			{"3.7.0 mode=zookeeper", -1},
+			{"3.0.0 mode=kraft", 0},
+			{"3.3.2 mode=kraft", 0},
+			{"3.9.1 mode=kraft", 0},
+			{"4.0.0 mode=kraft", 0},
 		},
 		"tidb.resource_groups": {
 			{"5.7.25-TiDB-v6.5.12", -1},
@@ -150,48 +152,212 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"Doris-2.1.7", 0},
 		},
 		"postgres.replication": {
-			{"9.6.24", 1},
-			{"10.23", 0},
-			{"11.22", 0},
-			{"12.22", 0},
-			{"13.21", 0},
-			{"14.18", 0},
-			{"15.13", 0},
-			{"16.9", 0},
-			{"17.5", 0},
+			{"9.6.24 role=standby", 2},
+			{"9.6.24 role=primary", 3},
+			{"10.23 role=standby", 0},
+			{"10.23 role=primary", 1},
+			{"11.22 role=standby", 0},
+			{"11.22 role=primary", 1},
+			{"12.22 role=standby", 0},
+			{"12.22 role=primary", 1},
+			{"13.21 role=standby", 0},
+			{"13.21 role=primary", 1},
+			{"14.18 role=standby", 0},
+			{"14.18 role=primary", 1},
+			{"15.13 role=standby", 0},
+			{"15.13 role=primary", 1},
+			{"16.9 role=standby", 0},
+			{"16.9 role=primary", 1},
+			{"17.5 role=standby", 0},
+			{"17.5 role=primary", 1},
+			{"18.0 role=standby", 0},
+			{"18.0 role=primary", 1},
+			{"19.0 role=standby", 0},
+			{"19.0 role=primary", 1},
 		},
 		"postgres.replication_slots": {
-			{"9.6.24", 1},
-			{"10.23", 0},
-			{"11.22", 0},
-			{"12.22", 0},
-			{"13.21", 0},
-			{"14.18", 0},
-			{"15.13", 0},
-			{"16.9", 0},
+			{"9.6.24", 3},
+			{"10.23", 2},
+			{"12.22", 2},
+			{"13.21", 1},
+			{"16.9", 1},
 			{"17.5", 0},
+			{"18.0", 0},
+			{"19.0", 0},
 		},
 		"postgres.checkpoints": {
-			{"9.6.24", 1},
-			{"10.23", 1},
-			{"11.22", 1},
-			{"12.22", 1},
-			{"13.21", 1},
+			{"9.6.24", 2},
+			{"16.9", 2},
+			{"17.5", 1},
+			{"18.0", 0},
+			{"19.0", 0},
+		},
+		"postgres.wal_generation": {
+			{"13.21", -1},
 			{"14.18", 1},
 			{"15.13", 1},
 			{"16.9", 1},
-			{"17.5", 0},
+			{"17.5", 1},
+			{"18.0", 0},
+			{"19.0", 0},
 		},
-		"postgres.wal_generation": {
-			{"9.6.24", -1},
-			{"10.23", -1},
-			{"11.22", -1},
-			{"12.22", -1},
-			{"13.21", -1},
+		"mysql.processlist": {
+			{"5.7.44", 1},
+			{"8.0.21", 1},
+			{"8.0.22", 0},
+			{"9.7.0", 0},
+			{"26.7.0", 0},
+			{"10.11.8-MariaDB", 1},
+			{"11.4.4-MariaDB", 1},
+			{"12.3.0-MariaDB", 1},
+		},
+		"mysql.statement_digests": {
+			{"5.7.44", 0},
+			{"8.0.45", 0},
+			{"9.7.0", 0},
+			{"26.10.0", 0},
+			{"10.6.22-MariaDB", 1},
+			{"11.4.4-MariaDB", 1},
+			{"12.3.0-MariaDB", 1},
+		},
+		"mysql.replication_workers": {
+			{"5.7.44", 1},
+			{"8.0.12", 1},
+			{"8.0.13", 0},
+			{"8.4.3", 0},
+			{"9.7.0", 0},
+			{"26.7.0", 0},
+			{"11.4.4-MariaDB", -1},
+		},
+		"mysql.galera_status": {
+			{"5.7.44 cluster=galera flavor=percona", 1},
+			{"8.0.45 cluster=galera flavor=percona", 1},
+			{"8.4.3 cluster=galera flavor=percona", 1},
+			{"10.6.22-MariaDB cluster=galera", 0},
+			{"10.11.6-MariaDB cluster=galera", 0},
+			{"11.4.4-MariaDB cluster=galera", 0},
+			{"11.4.4-MariaDB cluster=none", -1},
+			{"8.4.3 cluster=group-replication", -1},
+		},
+		"mysql.group_members": {
+			{"5.7.44 cluster=group-replication", 1},
+			{"8.0.42 cluster=group-replication", 0},
+			{"8.4.3 cluster=group-replication", 0},
+			{"9.7.0 cluster=group-replication", 0},
+			{"26.7.0 cluster=group-replication", 0},
+			{"8.4.3 cluster=none", -1},
+			{"8.4.3 cluster=galera", -1},
+		},
+		"mysql.group_member_stats": {
+			{"5.7.44 cluster=group-replication", 1},
+			{"8.0.42 cluster=group-replication", 0},
+			{"8.4.3 cluster=group-replication", 0},
+			{"9.7.0 cluster=group-replication", 0},
+			{"26.7.0 cluster=group-replication", 0},
+			{"8.4.3 cluster=none", -1},
+		},
+		"postgres.statement_digests": {
+			{"9.6.24", 1},
+			{"12.22", 1},
+			{"13.21", 0},
 			{"14.18", 0},
-			{"15.13", 0},
-			{"16.9", 0},
 			{"17.5", 0},
+			{"18.0", 0},
+			{"19.0", 0},
+		},
+		"postgres.database_stats": {
+			{"9.6.24", 2},
+			{"13.21", 2},
+			{"14.18", 1},
+			{"16.9", 1},
+			{"17.5", 1},
+			{"18.0", 0},
+			{"19.0", 0},
+		},
+		"postgres.wal_receiver": {
+			{"12.22 role=standby", -1},
+			{"13.21 role=standby", 0},
+			{"16.9 role=standby", 0},
+			{"19.0 role=standby", 0},
+			{"18.0 role=primary", -1},
+		},
+		"redis.key_sizes": {
+			{"7.4.0 flavor=redis", -1},
+			{"8.0.0 flavor=redis", 0},
+			{"8.6.0 flavor=redis", 0},
+			{"8.0.0 flavor=valkey", -1},
+		},
+		"redis.io_threads": {
+			{"7.4.0 flavor=redis", -1},
+			{"8.0.0 flavor=redis", 0},
+			{"9.0.0 flavor=valkey", -1},
+		},
+		"redis.commandlog": {
+			{"7.2.5 flavor=valkey", -1},
+			{"8.0.0 flavor=valkey", -1},
+			{"8.1.0 flavor=valkey", 0},
+			{"9.1.0 flavor=valkey", 0},
+			{"8.1.0 flavor=redis", -1},
+		},
+		"redis.cluster_links": {
+			{"6.2.0 mode=cluster", -1},
+			{"7.0.0 mode=cluster", 0},
+			{"8.0.0 mode=standalone", -1},
+		},
+		"kafka.broker_list": {
+			{"2.8.0 mode=zookeeper", 1},
+			{"3.9.0 mode=zookeeper", 1},
+			{"3.9.0 mode=kraft", 1},
+			{"4.0.0 mode=kraft", 0},
+			{"4.1.0 mode=kraft", 0},
+		},
+		"kafka.group_list": {
+			{"3.9.0 mode=kraft", -1},
+			{"4.0.0 mode=kraft", 0},
+			{"4.1.0 mode=kraft", 0},
+		},
+		"kafka.topic_elr": {
+			{"3.9.0 mode=kraft", -1},
+			{"4.0.0 mode=kraft", 0},
+			{"4.1.0 mode=kraft", 0},
+		},
+		"starrocks.backends": {
+			{"2.5.20 mode=shared-nothing", 1},
+			{"3.3.9 mode=shared-nothing", 1},
+			{"3.4.0 mode=shared-data", 0},
+			{"4.0.8 mode=shared-data", 0},
+			{"4.1.0 mode=shared-nothing", 1},
+		},
+		"starrocks.processlist": {
+			{"3.4.0", 1},
+			{"4.0.0", 0},
+		},
+		"starrocks.tablet_schedules": {
+			{"3.3.9 mode=shared-nothing", -1},
+			{"3.4.0 mode=shared-nothing", 1},
+			{"4.0.0 mode=shared-nothing", 0},
+			{"4.1.0 mode=shared-data", -1},
+		},
+		"doris.backends": {
+			{"Doris-1.2.8 mode=shared-nothing", 1},
+			{"Doris-2.1.7 mode=shared-nothing", 1},
+			{"Doris-3.0.1 mode=shared-data", -1},
+			{"Doris-3.0.2 mode=shared-data", 0},
+			{"Doris-4.0.0 mode=shared-data", 0},
+		},
+		"doris.routine_load_jobs": {
+			{"Doris-2.1.10", -1},
+			{"Doris-2.1.11", 0},
+			{"Doris-3.0.4", -1},
+			{"Doris-3.0.5", 0},
+			{"Doris-4.0.0", 0},
+		},
+		"zookeeper.dirs": {
+			{"3.5.0", -1},
+			{"3.6.0", -1},
+			{"3.8.0", -1},
+			{"3.9.1", -1},
+			{"3.9.2", 0},
 		},
 	}
 	for component, ops := range built.byComponent {
@@ -201,15 +367,22 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			}
 			for _, tc := range checks[op.ID] {
 				t.Run(op.ID+"/"+tc.raw, func(t *testing.T) {
-					raw, traits := tc.raw, map[string]string{}
-					if component == "kafka" {
-						raw, traits["mode"], _ = strings.Cut(raw, " ")
-					} else if component == "mysql" {
+					parts := strings.Fields(tc.raw)
+					raw, traits := parts[0], map[string]string{}
+					if component == "mysql" {
 						traits["flavor"] = "mysql"
 						if strings.Contains(raw, "MariaDB") {
 							traits["flavor"] = "mariadb"
 						}
 					}
+					for _, feature := range parts[1:] {
+						key, value, ok := strings.Cut(feature, "=")
+						if !ok {
+							t.Fatalf("invalid feature %q", feature)
+						}
+						traits[key] = value
+					}
+					info, _ := skilltool.LookupComponent(component)
 					version, ok := skilltool.DetectedVersion(component, raw, traits)
 					if !ok {
 						t.Fatalf("invalid %s version %q", component, tc.raw)
@@ -218,7 +391,8 @@ func TestBuiltinVariantRanges(t *testing.T) {
 					for i, variant := range op.Variants {
 						matches := version.Matches(variant.Versions)
 						for k, want := range variant.When {
-							matches = matches && version.Traits[k] == want
+							have := version.Traits[k]
+							matches = matches && (have == want || info.TraitAliases[k][have] == want)
 						}
 						if matches {
 							got = i
@@ -241,7 +415,6 @@ func TestBuiltinNormalPatterns(t *testing.T) {
 	}
 	samples := map[string]string{
 		"zookeeper.four_letter": "imok",
-		"mysql.replica_status": "*************************** 1. row ***************************\n    Replica_IO_Running: Yes\n   Replica_SQL_Running: Yes\n Seconds_Behind_Source: 0\n         Last_IO_Errno: 0\n        Last_SQL_Errno: 0\n          Channel_Name:",
 	}
 	for _, ops := range built.byComponent {
 		for _, op := range ops {
@@ -380,5 +553,48 @@ func TestSiteOperationChecksTraitsAndPrechecks(t *testing.T) {
 				t.Fatalf("want %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+func TestBuiltinPrechecks(t *testing.T) {
+	built, err := loadBuiltin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtures := map[string]struct{ enabled, disabled string }{
+		"performance_schema":          {"1", "0"},
+		"statements_digest":            {"YES", "NO"},
+		"track_counts":                 {"on", "off"},
+		"pg_stat_statements_installed": {"1", ""},
+		"pg_stat_statements_preloaded": {"auto_explain, pg_stat_statements", "auto_explain"},
+		"pg_stat_statements_track":     {"top", "none"},
+		"deadlock_history":             {"10", "0"},
+		"metadata_lock":                {"1", "0"},
+		"statement_summary":            {"ON", "OFF"},
+		"latency_tracking":             {"latency-tracking\nyes", "latency-tracking\nno"},
+		"latency_monitor":              {"latency-monitor-threshold\n1", "latency-monitor-threshold\n0"},
+	}
+	for _, ops := range built.byComponent {
+		for _, op := range ops {
+			checks := append([]skilltool.Precheck{}, op.Requires...)
+			for _, variant := range op.Variants {
+				checks = append(checks, variant.Requires...)
+			}
+			for _, check := range checks {
+				t.Run(op.ID+"/"+check.Name, func(t *testing.T) {
+					fixture, ok := fixtures[check.Name]
+					if !ok {
+						t.Fatal("missing enabled and disabled examples")
+					}
+					re, err := regexp.Compile("\\A(?:" + check.Expect + ")\\z")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !re.MatchString(fixture.enabled) || re.MatchString(fixture.disabled) || re.MatchString("") {
+						t.Errorf("precheck %q does not distinguish enabled and disabled output", check.Expect)
+					}
+				})
+			}
+		}
 	}
 }

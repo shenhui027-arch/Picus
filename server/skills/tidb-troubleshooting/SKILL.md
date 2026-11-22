@@ -42,6 +42,9 @@ PD 类操作使用登记的 tidb-pd 连接。根据已观测到的热点或副�
 
 ## 自带工具
 
+- 长事务与 GC 用 `long_transactions` 和 `pd_gc_safepoint`；DDL 等待用 `mdl_blockers` 对照 `ddl_jobs`。
+- 慢查询按指纹对照 `statements_summary` 的统计窗口和 `slow_queries` 的时间窗口。
+
 - 组成、版本和存储节点用 `cluster_info`、`store_status`、`pd_stores`。
 - 慢查询和正在执行的会话用 `slow_queries`、`processlist`。
 - 锁冲突与死锁用 `lock_waits`、`deadlocks`。
@@ -59,6 +62,8 @@ PD 类操作使用登记的 tidb-pd 连接。根据已观测到的热点或副�
 | 7.1–8.x | 资源管控限流可能延长响应时间，结合 RU 等待与配额判断；公平锁打开时，同一持有者可挡住多个等待方。 |
 | 7.x–8.x | 启用分布式 DDL 调度后，回填可能跨 TiDB 节点执行，需汇集各节点日志。 |
 
+| 8.5 | 沿用集群死锁和事务视图。8.5.7 起部分热点读结果包含 flow_cpu，需结合字节与 CPU 判断。 |
+
 ## 判断依据
 - 单台 TiDB 延迟或错误突增、其他实例正常时，先看该实例的内存、连接和日志，再看它的流量是否单独增加；所有 TiDB 同时变慢时，从 TiKV 与 PD 找共同原因。
 - `backoff` 以 `regionMiss` 为主、同期 PD 有调度或 store 状态变化时，指向 Region 迁移或 leader 切换；以 `tikvRPC` 为主、某个 store 断连或 `up=0` 时，指向该 TiKV 节点。用 `store_status` 或 `pd_stores` 确认此刻状态，用重启记录和日志界定起止。
@@ -66,5 +71,16 @@ PD 类操作使用登记的 tidb-pd 连接。根据已观测到的热点或副�
 - 锁等待与长事务同时上升时，用 `lock_waits` 找到持有方，记录可确认的事务或会话号，业务原因由应用侧核实。
 - 异常 Region 计数上升时，按 `pd_region_check` 的类型和涉及的 store 归到具体节点；缺 PD 指标和工具结果时写明副本状态未知。
 
+- 用 instance 和 deadlock_id 归并同一死锁。先查历史容量与可重试死锁是否收集，空历史需用日志补证。
+- 长事务、残留 CDC 服务位点都会拖住 GC。核对限制位点是否持续停滞，再定位事务和服务。Region 检查先看指标，再按一种副本状态取样。
+
 ## 需要人来做的后续
 经授权可只读确认热点表、长事务的发起方、DDL 的预期耗时。结束会话、取消 DDL、调整调度参数、扩缩容或下线节点、重启，均由人确认并走审批或工单。
+
+## 参考
+
+- [排障图](https://docs.pingcap.com/tidb/stable/tidb-troubleshooting-map)
+- [死锁历史](https://docs.pingcap.com/tidb/stable/information-schema-deadlocks)
+- [元数据锁](https://docs.pingcap.com/tidb/stable/metadata-lock)
+- [GC](https://docs.pingcap.com/tidb/stable/garbage-collection-overview)
+- [PD 路由](https://raw.githubusercontent.com/tikv/pd/master/server/api/router.go)

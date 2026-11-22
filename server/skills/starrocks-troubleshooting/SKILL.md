@@ -39,7 +39,7 @@ StarRocks 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证
 
 ### 用操作核对
 
-- **FE 角色与选举**。对照 Role、IsMaster、Alive 与选举日志，看投票成员能否形成多数。 用 `starrocks.frontends` 核对。
+- **FE 角色与选举**。对照 Role（LEADER、FOLLOWER、OBSERVER）、Alive、ReplayedJournalId 与选举日志，看投票成员能否形成多数。 用 `starrocks.frontends` 核对。
 - **BE/CN 存活与磁盘**。心跳、Alive、MaxDiskUsedPct 与每盘可用空间互证；CN 不按 BE 副本口径判断。 用 `starrocks.backends`、`starrocks.compute_nodes` 核对。
 - **Tablet 副本健康**。按库看 Tablet、异常和副本总数，修复中与卡住用连续样本区分。 用 `starrocks.tablet_health` 核对。
 - **查询排队与运行**。区分单 FE 会话状态、队列中的查询、运行查询和资源组限制。会话多也可能是连接池空闲。 用 `starrocks.processlist`、`starrocks.running_queries` 核对。
@@ -50,6 +50,10 @@ StarRocks 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证
 以 FE 上的查询 ID 和状态对齐资源组及日志，导入靠作业 ID 或已有日志。Compaction 用已有统计指标和日志。
 
 ## 自带工具
+
+- 用 `global_queries` 核对所有 FE 的运行查询及资源消耗，`running_queries` 用于排队。
+- 查看存算一体的 `be_compactions` 与 `tablet_schedules`。存算分离用 `compute_nodes`、`partition_compaction_score` 和 `compactions`。
+- 持续导入用 `routine_load_jobs`，按作业状态对照 Kafka 端积压和 FE 日志。
 
 - FE 角色与选举用 `frontends`。
 - BE/CN 存活与磁盘用 `backends`、`compute_nodes`。
@@ -67,6 +71,9 @@ StarRocks 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证
 | 3.x 存算分离 | CN 健康独立判断，Tablet 本地副本和 BE 容量的口径不能套到 CN。 |
 | 3.1+ | loads 提供聚合的作业状态。3.1.4 起用 `SHOW RUNNING QUERIES` 区分运行和排队。 |
 
+| 3.4 | SHUTDOWN 可能是节点正在优雅退出。3.4.5 起 loads 包含部分子任务行，按 type 对照。 |
+| 4.0／4.1 | Tablet 调度视图改名部分列。4.1 起默认开启 Query Queue v2，Slots 表示估算的资源槽。 |
+
 ## 判断依据
 - 单台 Follower 失联、主身份稳定且投票节点仍过半时，记录失联节点；主身份转到另一台且选举日志吻合时，记录主节点切换。投票节点失去多数需有成员和不可达证据，或选举日志明确报多数不足。缺这些证据就写选举状态待确认。
 - BE 抓取失败与 FE 的存活数下降、同一 BE 心跳失败对齐时，记为 BE 下线。用退出原因与同期日志区分 OOM、人工停止和崩溃。只有 `up=0` 时只确认抓取失败。
@@ -76,5 +83,17 @@ StarRocks 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证
 - Score 持续上涨、版本数堆积且导入报版本过多时，确认合并追不上新增版本。导入事务频率先升高、合并吞吐升至平台而资源未见同步受限，且批量调整有日志支撑时，指向小批高频导入：报告的根因对象写发起导入的服务或任务，集群只写作受影响位置。没有查到事务速率与合并速率之前，不要只凭版本过多的报错下结论。导入频率平稳而合并吞吐下跌，且磁盘繁忙或内存压力同步上升时，核对资源瓶颈。缺事务速率、合并速率、磁盘 IO 或批量证据时，写明缺哪项。
 - 磁盘可用空间低与磁盘状态异常分别报告。进程内存接近已核实的同口径上限可确认压力；OOM 需终止记录或内核日志。缺上限、状态样本或日志时写明缺项，状态起止按相邻样本与日志界定，缺测区间保留不确定性。
 
+- 单次 Compaction Score 偏高时追踪分区分数、合并进度、写入批次与磁盘吞吐。存算分离的 CN 与存算一体的 BE 用各自的容量指标。
+- FE 角色以 Role 为准。短暂 Join 或心跳波动应与选举日志、回放位点的趋势一起核对。
+
 ## 需要人来做的后续
 经授权可只读确认 FE 投票成员、热点表或 tablet、导入批量及内存上限。调整导入频率、合并参数、资源上限、节点或副本，以及重启，均由人确认并走审批或工单。
+
+## 参考
+
+- [FE 状态](https://docs.starrocks.io/docs/sql-reference/sql-statements/cluster-management/nodes_processes/SHOW_FRONTENDS/)
+- [计算节点](https://docs.starrocks.io/docs/sql-reference/sql-statements/cluster-management/nodes_processes/SHOW_COMPUTE_NODES/)
+- [Compaction](https://docs.starrocks.io/docs/administration/management/compaction/)
+- [运行查询](https://docs.starrocks.io/docs/using_starrocks/running_queries/)
+- [Query Queue](https://docs.starrocks.io/docs/administration/management/resource_management/query_queues/)
+- [4.0 发行说明](https://raw.githubusercontent.com/StarRocks/starrocks/main/docs/en/release_notes/release-4.0.md)

@@ -38,8 +38,10 @@ func TestCheckSQLRequests(t *testing.T) {
 		{"mysql", "SELECT * FROM information_schema.processlist FOR UPDATE", "sql.kind"},
 		{"tidb", "SELECT * FROM metrics_schema.tidb_query_duration", ""},
 		{"tidb", "SELECT * FROM mysql.stats_meta", ""},
+		{"tidb", "SELECT * FROM mysql.tidb_mdl_view LIMIT 5", "sql.source"},
+		{"tidb", "SELECT * FROM mysql.tidb LIMIT 5", "sql.source"},
 		{"tidb", "SHOW STATS_HEALTHY", ""},
-		{"tidb", "SELECT NEXT VALUE FOR mysql.tidb", "sql.function"},
+		{"tidb", "SELECT NEXT VALUE FOR mysql.stats_meta", "sql.function"},
 		{"starrocks", "SELECT * FROM information_schema.tables LIMIT 20", ""},
 		{"starrocks", "SHOW COMPUTE NODES", ""},
 		{"starrocks", "SHOW RUNNING QUERIES", ""},
@@ -89,7 +91,8 @@ func TestCheckSQLRequests(t *testing.T) {
 
 func TestCheckOtherRequests(t *testing.T) {
 	for _, args := range [][]string{
-		{"info"}, {"INFO", "Replication"}, {"CONFIG", "GET", "*"}, {"LATENCY", "HISTOGRAM", "set", "mget"},
+		{"info"}, {"INFO", "Replication"}, {"CONFIG", "GET", "maxmemory"}, {"LATENCY", "HISTOGRAM", "set", "mget"},
+		{"ACL", "LOG", "32"}, {"COMMANDLOG", "GET", "32", "large-request"}, {"CLUSTER", "LINKS"},
 		{"SLOWLOG", "GET", "128"}, {"SLOWLOG", "GET"}, {"LATENCY", "HISTORY", "command"}, {"ACL", "CAT", "read"}, {"MEMORY", "MALLOC-STATS"},
 	} {
 		assertRequestRule(t, "redis", Request{Redis: args}, "")
@@ -97,13 +100,13 @@ func TestCheckOtherRequests(t *testing.T) {
 	for _, args := range [][]string{{"GET", "secret"}, {"memory", "usage", "key"}, {"OBJECT", "idletime", "key"}} {
 		assertRequestRule(t, "redis", Request{Redis: args}, "redis.business_key")
 	}
-	for _, args := range [][]string{{"CONFIG", "SET", "x", "1"}, {"ACL", "LIST"}, {"ACL", "GETUSER", "x"}, {"FLUSHALL"}} {
+	for _, args := range [][]string{{"CONFIG", "SET", "x", "1"}, {"CONFIG", "GET", "*"}, {"CONFIG", "GET", "requirepass"}, {"ACL", "LIST"}, {"COMMANDLOG", "GET", "1", "other"}, {"ACL", "GETUSER", "x"}, {"FLUSHALL"}} {
 		assertRequestRule(t, "redis", Request{Redis: args}, "redis.command")
 	}
 	for _, args := range [][]string{
 		{"KEYS", "*"}, {"SCAN", "0"}, {"HSCAN", "data", "0"}, {"SSCAN", "data", "0"}, {"ZSCAN", "data", "0"},
 		{"MONITOR"}, {"DEBUG", "OBJECT", "data"}, {"SUBSCRIBE", "data"}, {"PSUBSCRIBE", "*"}, {"SSUBSCRIBE", "data"},
-		{"SYNC"}, {"PSYNC", "?", "-1"}, {"SLOWLOG", "GET", "129"},
+		{"SYNC"}, {"PSYNC", "?", "-1"}, {"SLOWLOG", "GET", "129"}, {"ACL", "LOG", "33"},
 	} {
 		assertRequestRule(t, "redis", Request{Redis: args}, "redis.expensive")
 	}

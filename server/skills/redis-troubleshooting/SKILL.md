@@ -12,6 +12,8 @@ metadata:
   title.zh-TW: "Redis 故障排查"
 ---
 ## 适用场景
+
+适用于 Redis 5.0 及以上和 Valkey 7.2 及以上。Valkey 以 valkey_version 判断可用操作。
 Redis 响应变慢，应用读写报错，或内存、复制、连接数、持久化告警。
 
 ## 步骤
@@ -50,6 +52,9 @@ Redis 响应变慢，应用读写报错，或内存、复制、连接数、持�
 
 ## 自带工具
 
+- 认证和权限拒绝用 `error_stats`、`acl_log`。Redis 8 可用 `key_sizes`、`io_threads`。Valkey 8.1 起可用 `commandlog` 看大请求和大响应。
+- 用 `latency_history` 对照 fork、fsync、过期等事件，用 `client_list_by_type` 缩小连接范围。集群模式用 `cluster_shards`、`cluster_links`。
+
 - 内存与淘汰用 `info`、`memory_stats`、`settings`。
 - 慢命令和疑似大键阻塞用 `slowlog`、`latency`、`command_latency`。
 - 连接与输出缓冲用 `info`、`client_list`、`settings`。
@@ -68,6 +73,10 @@ Redis 响应变慢，应用读写报错，或内存、复制、连接数、持�
 | 6.x | 具备 ACL，连接明细可结合支持的用户字段核对。 |
 | 7.x | 新增按命令延迟分位，AOF 改为目录内多文件。持续看子进程和写入结果。 |
 
+| Redis 7.4 | 补充 watch、Pub/Sub 客户端和哈希表开销统计，按实例版本核对字段。 |
+| Redis 8.x | 增加线程和键大小分布。慢日志解析兼容末尾新增字段。 |
+| Valkey 7.2、8.x、9.x | 从 Redis 7.2 分叉。8.0 支持 primary 连接类型，8.1 增加 COMMANDLOG。9.x 的复制和连接字段继续演进。 |
+
 ## 判断依据
 - 用量接近 `maxmemory` 是线索。有 `redis_mem_not_counted_for_eviction_bytes` 时，从 `redis_memory_used_bytes` 扣除这部分再比上限。用客户端 `OOM command not allowed` 原文确认拒写。淘汰速率为零时，查 `redis_instance_info` 的 `maxmemory_policy`，区分 `noeviction` 与 `volatile-*` 下缺少可淘汰的 TTL 键。缺标签时写明策略待确认。`volatile-*` 下仍有 TTL 键时，写明具体淘汰条件待确认。
 - 贴顶且淘汰增多、命中率下降时，结合调用方回源增加判断淘汰引发的缓存未命中。RSS 显著高于已用内存提示碎片或其他 RSS 开销，结合分配器碎片率验证。
@@ -78,6 +87,16 @@ Redis 响应变慢，应用读写报错，或内存、复制、连接数、持�
 - 缺日志原文、运行形态、策略、复制状态或采样覆盖时，写明缺哪项、还能确认什么。无数据不当成零。
 - 客户端看到的每次调用都固定多出同一段时间、而实例自身的执行时间、等待和资源都正常时，不是实例内部的问题，按「接口延迟升高排查」技能里固定附加延迟的判断，指向客户端到实例之间的网络或代理路径。
 
+- 碎片率在负载降下来以后容易偏高，结合 allocator 指标与历史峰值。淘汰看 evicted_keys 的增量，持久化看 fork 和 fsync 事件是否与延迟同窗。
+- latency-monitor-threshold 为零时没有历史事件可取，latency-tracking 关闭时没有命令分位。错误洪水后 errorstats 也可能停采。用键大小分布判断尺寸范围，用命令资源日志区分慢执行与大请求、响应。
+
 ## 需要人来做的后续
 可由有授权的人只读补查 `INFO`、`CONFIG GET maxmemory-policy`、`SLOWLOG GET`、有限范围的 `SCAN` 与 `MEMORY USAGE`，确认策略、慢命令、具体大 key 和 TTL 分布，并核实主机的内存与 `vm.overcommit_memory`。
 调整 `maxmemory`、淘汰策略、TTL、连接池或持久化配置，以及清理键、切换主从、重启实例，均需人确认并走审批或工单。
+
+## 参考
+
+- [Redis INFO](https://redis.io/docs/latest/commands/info/)
+- [延迟监控](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency-monitor/)
+- [Valkey INFO](https://valkey.io/commands/info/)
+- [COMMANDLOG](https://valkey.io/commands/commandlog-get/)

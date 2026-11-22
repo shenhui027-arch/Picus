@@ -43,7 +43,13 @@ MySQL 或 MariaDB 连接被拒、磁盘空间告警、刷盘慢、活跃线程�
 |---|---|
 | MySQL 5.7 | 表空间文件与分配字节在旧 InnoDB 表空间系统视图。 |
 | MySQL 8.0／8.4 | 使用新 InnoDB 表空间视图，仍要用卷指标确认可用量。 |
-| MariaDB 10.5+ | 表和索引使用估计字节按库汇总。表很多时优先用卷指标。 |
+| MariaDB 10.5+ | 按 InnoDB 表空间汇总文件与分配字节，以卷指标确认余量。 |
+
+| MySQL 8.4、9.7 LTS | 复制用 `SHOW REPLICA STATUS`，8.4 起删除旧写法。 |
+| MySQL 26.x | 9.7 后改用日历版本。26.7 改过指纹计算，升级前后分别比较。 |
+| MariaDB 10.5.1+ | 多源用 `SHOW ALL REPLICAS STATUS`，输出仍为 Slave 和 Master 字段。 |
+
+MySQL 5.7 已于 2023-10 停止上游支持，8.0 已于 2026-04-30 停止上游支持。MariaDB 10.5 已于 2025-06 停止上游支持，10.6 已于 2026-07-06 停止上游支持。
 
 ## 判断依据
 
@@ -51,6 +57,18 @@ MySQL 或 MariaDB 连接被拒、磁盘空间告警、刷盘慢、活跃线程�
 - 脏页、wait_free 与磁盘延迟同时升高时，检查刷盘压力。只有逻辑读取增长时先核对负载变化。
 - 表空间字节是数据文件或估计占用。容量告警以实际挂载点可用空间为准。
 
+- 容量拒绝看 Connection_errors_max_connections 的增量。Aborted_connects 也包含握手或认证失败。缓冲池命中率较高时仍要对照物理读增量、磁盘延迟及脏页等待。
+
 ## 需要人来做的后续
 
 核对连接池配置、磁盘挂载与错误日志接管方式。调整连接上限和缓冲池、变更存储、终止连接等处置走审批或工单。
+
+## 参考
+
+- [MySQL 复制状态](https://dev.mysql.com/doc/refman/8.4/en/show-replica-status.html)
+- [MySQL 8.4 移除项](https://dev.mysql.com/doc/refman/8.4/en/mysql-nutshell.html)
+- [MySQL 26.7 发布说明](https://dev.mysql.com/doc/relnotes/mysql/26.10/en/news-26-7-0.html)
+- [MySQL 死锁与锁等待](https://dev.mysql.com/doc/refman/8.4/en/innodb-deadlocks.html)
+- [MariaDB 多源复制](https://mariadb.com/kb/en/show-replica-status/)
+- [MariaDB Performance Schema](https://mariadb.com/kb/en/performance-schema-overview/)
+- [MariaDB 表空间](https://mariadb.com/docs/server/reference/system-tables/information-schema/information-schema-tables/information-schema-innodb-tables/information-schema-innodb_sys_tablespaces-table)

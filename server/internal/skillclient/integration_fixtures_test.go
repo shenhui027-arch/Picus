@@ -29,15 +29,21 @@ func prepareITOperation(t *testing.T, target func() *Target, op skillops.Op, raw
 	case "mysql.global_status":
 		return seedITMySQLConnections(t, target, op, raw)
 	case "mysql.lock_waits", "tidb.lock_waits":
-		return seedITMySQLLock(t, target)
+		if raw.Traits["cluster"] != "galera" && raw.Traits["cluster"] != "group-replication" {
+			return seedITMySQLLock(t, target)
+		}
 	case "mysql.deadlocks":
-		return seedITMySQLDeadlock(t, target, op, raw)
+		if raw.Traits["cluster"] == "none" && raw.Traits["flavor"] == "mysql" {
+			return seedITMySQLDeadlock(t, target, op, raw)
+		}
 	case "mysql.replica_status":
-		if strings.HasPrefix(raw.Raw, "8.4") {
+		if strings.HasPrefix(raw.Raw, "8.4") && raw.Traits["cluster"] != "group-replication" {
 			return seedITReplicaFailure(t, target())
 		}
 	case "postgres.activity", "postgres.lock_waits":
-		return seedITPostgresWait(t, target(), op.Name)
+		if raw.Traits["role"] != "standby" {
+			return seedITPostgresWait(t, target(), op.Name)
+		}
 	case "redis.slowlog", "redis.latency":
 		return seedITRedisSlowCommand(t, target(), op.Name)
 	case "redis.info":

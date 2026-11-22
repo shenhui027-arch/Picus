@@ -43,13 +43,15 @@ Doris 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证据�
 - **BE/CN 存活与磁盘**。心跳、Alive、MaxDiskUsedPct 与每盘可用空间互证；CN 不按 BE 副本口径判断。 用 `doris.backends` 核对。
 - **Tablet 副本健康**。按库看 Tablet、异常和副本总数，修复中与卡住用连续样本区分。 用 `doris.tablet_health` 核对。
 - **查询排队与运行**。区分单 FE 会话状态、队列中的查询、运行查询和资源组限制。会话多也可能是连接池空闲。 用 `doris.processlist`、`doris.active_queries` 核对。
-- **导入失败、积压**。用步骤 6 的 PromQL 核对事务失败或拒绝速率、Routine Load 错误行和积压，再按导入类型对齐 FE 日志中的报错。导入作业明细由人工用 `SHOW LOAD FROM <库>` 查询，须指定数据库，目录只读操作不提供此查询。
+- **导入失败、积压**。用步骤 6 的 PromQL 核对事务失败或拒绝速率、Routine Load 错误行和积压，再按导入类型对齐 FE 日志中的报错。导入作业明细由人工用 `SHOW LOAD FROM <库>` 查询，须指定数据库，持续导入先查 routine_load_jobs，批量导入按日志定位。
 - **Compaction**。跟踪最大 Compaction Score、版本数、合并吞吐和磁盘 IO。单次高分无法断定积压。
 
 
 按 FE、查询或导入标签对齐已有日志。Compaction 只看统计指标；旧版查询排队依靠既有指标和日志。
 
 ## 自带工具
+
+- 查询排队用 `workload_groups` 和 `active_queries`。Doris 存算分离用 `compute_groups` 查看计算组。
 
 - FE 角色与选举用 `frontends`。
 - BE/CN 存活与磁盘用 `backends`。
@@ -65,6 +67,10 @@ Doris 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证据�
 | 1.2–2.1.2 | 会话状态与节点信息用于定位，排队和导入以现有指标和日志取证。 |
 | 2.1.3–2.x | 活动查询可结合 workload group 和运行状态判断，导入仍用指标和 FE 日志取证。 |
 
+| 2.1.11／3.0.5 起的对应系列 | 可查 Routine Load 状态。 |
+| 3.0.2+ 存算分离 | 使用计算组；FE 的传统 Tablet 副本统计仅用于存算一体。 |
+| 4.x | 用 load_jobs 查看批量导入状态，按作业 ID 对照日志。运行结果待实机验收。 |
+
 ## 判断依据
 - 单台 Follower 失联、主身份稳定且投票节点仍过半时，记录失联节点；主身份转到另一台且选举日志吻合时，记录主节点切换。投票节点失去多数需有成员和不可达证据，或选举日志明确报多数不足。缺这些证据就写选举状态待确认。
 - BE 抓取失败与 FE 的存活数下降、同一 BE 心跳失败对齐时，记为 BE 下线。用退出原因与同期日志区分 OOM、人工停止和崩溃。只有 `up=0` 时只确认抓取失败。
@@ -74,5 +80,17 @@ Doris 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证据�
 - Score 持续上涨、版本数堆积且导入报版本过多时，确认合并追不上新增版本。导入事务频率先升高、合并吞吐升至平台而资源未见同步受限，且批量调整有日志支撑时，指向小批高频导入：报告的根因对象写发起导入的服务或任务，集群只写作受影响位置。没有查到事务速率与合并速率之前，不要只凭版本过多的报错下结论。导入频率平稳而合并吞吐下跌，且磁盘繁忙或内存压力同步上升时，核对资源瓶颈。缺事务速率、合并速率、磁盘 IO 或批量证据时，写明缺哪项。
 - 磁盘可用空间低与磁盘状态异常分别报告。进程内存接近已核实的同口径上限可确认压力；OOM 需终止记录或内核日志。缺上限、状态样本或日志时写明缺项，状态起止按相邻样本与日志界定，缺测区间保留不确定性。
 
+- 系统正在下线 BE 时用 SystemDecommissioned 与心跳区分故障。多次采样后再判断下线时点。
+- 工作负载组队列上限为零时，超过并发会直接被拒。PAUSED 用状态和已采集日志分辨可恢复错误、手工暂停和数据质量问题。
+- 导入小批次过多会让合并落后。把版本数和合并吞吐与写入频率对齐，再核对是否集中在少数节点。
+
 ## 需要人来做的后续
 经授权可只读确认 FE 投票成员、热点表或 tablet、导入批量及内存上限。调整导入频率、合并参数、资源上限、节点或副本，以及重启，均由人确认并走审批或工单。
+
+## 参考
+
+- [计算组](https://doris.apache.org/docs/3.x/compute-storage-decoupled/managing-compute-cluster/)
+- [Workload group](https://doris.apache.org/docs/3.x/admin-manual/workload-management/workload-group/)
+- [Routine Load](https://doris.apache.org/docs/3.x/data-operate/import/import-way/routine-load-manual/)
+- [4.0 导入作业视图](https://raw.githubusercontent.com/apache/doris/branch-4.0/fe/fe-core/src/main/java/org/apache/doris/catalog/SchemaTable.java)
+- [Compaction](https://doris.apache.org/docs/4.x/admin-manual/trouble-shooting/compaction-principles/)

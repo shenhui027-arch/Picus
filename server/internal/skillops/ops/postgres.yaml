@@ -16,6 +16,7 @@
       default: "30"
   variants:
     # PostgreSQL 9.6 用 wait_event_type、wait_event 取代 waiting。
+    # https://www.postgresql.org/docs/9.6/monitoring-stats.html
     - versions: ">=9.6"
       sql: {"statement":"SELECT pid, state, wait_event_type, wait_event, now() - xact_start AS xact_age, now() - query_start AS query_age FROM pg_stat_activity WHERE state <> 'idle' AND pid <> pg_backend_pid() ORDER BY xact_start NULLS LAST LIMIT {{limit}}","format":"unaligned"}
 
@@ -37,6 +38,7 @@
       default: "30"
   variants:
     # PostgreSQL 9.6 增加 pg_blocking_pids 与 wait_event_type。
+    # https://www.postgresql.org/docs/9.6/monitoring-stats.html
     - versions: ">=9.6"
       sql: {"statement":"SELECT pid, pg_blocking_pids(pid) AS blocked_by, wait_event, now() - query_start AS query_age FROM pg_stat_activity WHERE wait_event_type = 'Lock' ORDER BY query_start LIMIT {{limit}}","format":"unaligned"}
 
@@ -45,19 +47,28 @@
   title: "流复制状态"
   title.zh-TW: "串流複寫狀態"
   title.en: "Replication status"
-  intent: "从主库查看各备库的状态、同步方式、回放字节差及各阶段延迟。空结果表示未看到复制连接。"
+  intent: "查看当前节点的下游流复制。主库以当前 WAL 位点为基线，级联备库以收到或回放到的位点为基线。"
   timeout_seconds: 10
   max_rows: 120
   max_output_kb: 32
-  normal_pattern: "^$"
   params: []
   variants:
-    # PostgreSQL 10 改用 WAL 命名并增加三段 lag。
+    # https://www.postgresql.org/docs/18/functions-admin.html
     - versions: ">=10"
-      sql: {"statement":"SELECT application_name, client_addr, state, sync_state, pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) AS replay_lag_bytes, write_lag, flush_lag, replay_lag FROM pg_stat_replication","format":"unaligned"}
-    # PostgreSQL 9.6 的 XLOG 命名和 replay_location。
+      when: {"role":"standby"}
+      sql: {"statement":"SELECT application_name, client_addr, state, sync_state, pg_wal_lsn_diff(coalesce(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()), replay_lsn) AS replay_lag_bytes, write_lag, flush_lag, replay_lag FROM pg_stat_replication LIMIT 100","format":"unaligned"}
+    # https://www.postgresql.org/docs/18/functions-admin.html
+    - versions: ">=10"
+      when: {"role":"primary"}
+      sql: {"statement":"SELECT application_name, client_addr, state, sync_state, pg_wal_lsn_diff(CASE WHEN NOT pg_is_in_recovery() THEN pg_current_wal_lsn() END, replay_lsn) AS replay_lag_bytes, write_lag, flush_lag, replay_lag FROM pg_stat_replication LIMIT 100","format":"unaligned"}
+    # https://www.postgresql.org/docs/9.6/functions-admin.html
     - versions: ">=9.6 <10"
-      sql: {"statement":"SELECT application_name, client_addr, state, sync_state, pg_xlog_location_diff(pg_current_xlog_location(), replay_location) AS replay_lag_bytes FROM pg_stat_replication","format":"unaligned"}
+      when: {"role":"standby"}
+      sql: {"statement":"SELECT application_name, client_addr, state, sync_state, pg_xlog_location_diff(coalesce(pg_last_xlog_receive_location(), pg_last_xlog_replay_location()), replay_location) AS replay_lag_bytes FROM pg_stat_replication LIMIT 100","format":"unaligned"}
+    # https://www.postgresql.org/docs/9.6/functions-admin.html
+    - versions: ">=9.6 <10"
+      when: {"role":"primary"}
+      sql: {"statement":"SELECT application_name, client_addr, state, sync_state, pg_xlog_location_diff(CASE WHEN NOT pg_is_in_recovery() THEN pg_current_xlog_location() END, replay_location) AS replay_lag_bytes FROM pg_stat_replication LIMIT 100","format":"unaligned"}
 
 - id: postgres.settings
   component: postgres
@@ -70,7 +81,8 @@
   max_output_kb: 32
   params: []
   variants:
-    - sql: {"statement":"SELECT name, setting, unit, source FROM pg_settings WHERE name IN ('max_connections', 'shared_buffers', 'work_mem', 'statement_timeout', 'idle_in_transaction_session_timeout', 'max_wal_size', 'wal_level', 'synchronous_commit', 'autovacuum', 'checkpoint_timeout', 'max_slot_wal_keep_size') ORDER BY name","format":"unaligned"}
+    # https://www.postgresql.org/docs/18/config-setting.html
+    - sql: {"statement":"SELECT name, setting, unit, source FROM pg_settings WHERE name IN ('max_connections', 'shared_buffers', 'work_mem', 'statement_timeout', 'idle_in_transaction_session_timeout', 'max_wal_size', 'wal_level', 'synchronous_commit', 'autovacuum', 'checkpoint_timeout', 'max_slot_wal_keep_size', 'idle_replication_slot_timeout', 'superuser_reserved_connections', 'reserved_connections', 'max_wal_senders', 'max_replication_slots', 'deadlock_timeout', 'lock_timeout', 'log_lock_waits', 'log_lock_failures', 'hot_standby_feedback', 'track_io_timing', 'track_wal_io_timing', 'track_counts', 'log_min_duration_statement', 'track_activity_query_size', 'idle_session_timeout') ORDER BY name","format":"unaligned"}
 
 - id: postgres.connections
   component: postgres
@@ -83,6 +95,7 @@
   max_output_kb: 32
   params: []
   variants:
+    # https://www.postgresql.org/docs/17/monitoring-stats.html
     - sql: {"statement":"SELECT count(*) AS connections, count(*) FILTER (WHERE state = 'active') AS active, count(*) FILTER (WHERE state LIKE 'idle in transaction%') AS idle_in_transaction, (SELECT setting FROM pg_settings WHERE name = 'max_connections' LIMIT 1) AS max_connections FROM pg_stat_activity WHERE client_port IS NOT NULL AND pid <> pg_backend_pid() LIMIT 1","format":"unaligned"}
 
 - id: postgres.statement_extension
@@ -96,6 +109,7 @@
   max_output_kb: 32
   params: []
   variants:
+    # https://www.postgresql.org/docs/13/pgstatstatements.html
     - sql: {"statement":"SELECT e.extname IS NOT NULL AS installed, n.nspname AS schema_name, e.extversion AS extension_version FROM (SELECT 1) seed LEFT JOIN pg_extension e ON e.extname = 'pg_stat_statements' LEFT JOIN pg_namespace n ON n.oid = e.extnamespace LIMIT 1","format":"unaligned"}
 
 - id: postgres.replication_slots
@@ -115,10 +129,18 @@
       max: 100
       default: "30"
   variants:
+    # https://www.postgresql.org/docs/17/monitoring-stats.html
+    - versions: ">=17"
+      sql: {"statement":"SELECT slot_name, slot_type, active, restart_lsn, confirmed_flush_lsn, wal_status, safe_wal_size, inactive_since, invalidation_reason, CASE WHEN NOT pg_is_in_recovery() THEN pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) END AS retained_wal_bytes FROM pg_replication_slots ORDER BY restart_lsn NULLS LAST LIMIT {{limit}}","format":"unaligned"}
+    # https://www.postgresql.org/docs/13/monitoring-stats.html
+    - versions: ">=13 <17"
+      sql: {"statement":"SELECT slot_name, slot_type, active, restart_lsn, confirmed_flush_lsn, wal_status, safe_wal_size, CASE WHEN NOT pg_is_in_recovery() THEN pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) END AS retained_wal_bytes FROM pg_replication_slots ORDER BY restart_lsn NULLS LAST LIMIT {{limit}}","format":"unaligned"}
     # PostgreSQL 10 用 WAL 命名取代 XLOG。
-    - versions: ">=10"
+    # https://www.postgresql.org/docs/17/monitoring-stats.html
+    - versions: ">=10 <13"
       sql: {"statement":"SELECT slot_name, slot_type, active, restart_lsn, confirmed_flush_lsn, CASE WHEN NOT pg_is_in_recovery() THEN pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) END AS retained_wal_bytes FROM pg_replication_slots ORDER BY restart_lsn NULLS LAST LIMIT {{limit}}","format":"unaligned"}
     # PostgreSQL 9.6 使用 XLOG 命名。
+    # https://www.postgresql.org/docs/9.6/monitoring-stats.html
     - versions: ">=9.6 <10"
       sql: {"statement":"SELECT slot_name, slot_type, active, restart_lsn, confirmed_flush_lsn, CASE WHEN NOT pg_is_in_recovery() THEN pg_xlog_location_diff(pg_current_xlog_location(), restart_lsn) END AS retained_wal_bytes FROM pg_replication_slots ORDER BY restart_lsn NULLS LAST LIMIT {{limit}}","format":"unaligned"}
 
@@ -139,6 +161,7 @@
       max: 100
       default: "30"
   variants:
+    # https://www.postgresql.org/docs/17/monitoring-stats.html
     - sql: {"statement":"SELECT schemaname, relname, n_live_tup, n_dead_tup, last_vacuum, last_autovacuum, autovacuum_count FROM pg_stat_user_tables ORDER BY n_dead_tup DESC LIMIT {{limit}}","format":"unaligned"}
 
 - id: postgres.vacuum_progress
@@ -159,6 +182,7 @@
       default: "30"
   variants:
     # PostgreSQL 9.6 增加 pg_stat_progress_vacuum。
+    # https://www.postgresql.org/docs/9.6/monitoring-stats.html
     - versions: ">=9.6"
       sql: {"statement":"SELECT pid, relid, phase, heap_blks_total, heap_blks_scanned, heap_blks_vacuumed FROM pg_stat_progress_vacuum LIMIT {{limit}}","format":"unaligned"}
 
@@ -167,16 +191,21 @@
   title: "检查点统计"
   title.zh-TW: "檢查點統計"
   title.en: "Checkpoint statistics"
-  intent: "返回定时和请求触发的检查点次数、写入与同步时间及缓冲区页数。用增量对照写入和刷盘延迟。"
+  intent: "比较检查点写入和同步时间增量。18 起 timed 和 requested 包含跳过项，完成数看 done。"
   timeout_seconds: 10
   max_rows: 120
   max_output_kb: 32
   params: []
   variants:
+    # https://www.postgresql.org/docs/18/monitoring-stats.html
+    - versions: ">=18"
+      sql: {"statement":"SELECT num_timed AS timed, num_requested AS requested, num_done AS done, write_time AS write_ms, sync_time AS sync_ms, buffers_written AS written_buffers, slru_written FROM pg_stat_checkpointer LIMIT 1","format":"unaligned"}
     # PostgreSQL 17 将检查点统计从 pg_stat_bgwriter 移到 pg_stat_checkpointer。
-    - versions: ">=17"
+    # https://www.postgresql.org/docs/17/monitoring-stats.html
+    - versions: ">=17 <18"
       sql: {"statement":"SELECT num_timed AS timed, num_requested AS requested, write_time AS write_ms, sync_time AS sync_ms, buffers_written AS written_buffers FROM pg_stat_checkpointer","format":"unaligned"}
     # PostgreSQL 9.6–16 由 pg_stat_bgwriter 提供检查点列。
+    # https://www.postgresql.org/docs/9.6/monitoring-stats.html
     - versions: ">=9.6 <17"
       sql: {"statement":"SELECT checkpoints_timed AS timed, checkpoints_req AS requested, checkpoint_write_time AS write_ms, checkpoint_sync_time AS sync_ms, buffers_checkpoint AS written_buffers FROM pg_stat_bgwriter","format":"unaligned"}
 
@@ -191,6 +220,7 @@
   max_output_kb: 32
   params: []
   variants:
+    # https://www.postgresql.org/docs/17/monitoring-stats.html
     - sql: {"statement":"SELECT archived_count, failed_count, last_archived_time, last_failed_time, stats_reset FROM pg_stat_archiver","format":"unaligned"}
 
 - id: postgres.wal_generation
@@ -204,6 +234,187 @@
   max_output_kb: 32
   params: []
   variants:
-    # PostgreSQL 14 增加 pg_stat_wal。
-    - versions: ">=14"
+    # https://www.postgresql.org/docs/18/monitoring-stats.html；WAL I/O 另查 pg_stat_io。
+    - versions: ">=18"
       sql: {"statement":"SELECT wal_records, wal_fpi, wal_bytes, wal_buffers_full, stats_reset FROM pg_stat_wal","format":"unaligned"}
+    # https://www.postgresql.org/docs/17/monitoring-stats.html
+    - versions: ">=14 <18"
+      sql: {"statement":"SELECT wal_records, wal_fpi, wal_bytes, wal_buffers_full, wal_write, wal_sync, wal_write_time, wal_sync_time, stats_reset FROM pg_stat_wal LIMIT 1","format":"unaligned"}
+
+- id: postgres.bgwriter
+  component: postgres
+  title: "后台写入"
+  title.zh-TW: "背景寫入"
+  title.en: "Background writer"
+  intent: "比较后台清理页、达到清理上限和分配缓冲区的增量。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://www.postgresql.org/docs/17/monitoring-stats.html
+    - versions: ">=9.6"
+      sql: {"statement":"SELECT buffers_clean, maxwritten_clean, buffers_alloc, stats_reset FROM pg_stat_bgwriter LIMIT 1","format":"unaligned"}
+
+- id: postgres.io
+  component: postgres
+  title: "读写和刷盘统计"
+  title.zh-TW: "讀寫與刷盤統計"
+  title.en: "I/O statistics"
+  intent: "按后端、对象和场景对照读写与同步次数；耗时取决于 track_io_timing，WAL 另看 track_wal_io_timing。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # https://www.postgresql.org/docs/18/monitoring-stats.html
+    - versions: ">=16"
+      sql: {"statement":"SELECT backend_type, object, context, reads, read_time, writes, write_time, writebacks, extends, hits, evictions, fsyncs, fsync_time FROM pg_stat_io WHERE reads > 0 OR writes > 0 OR fsyncs > 0 ORDER BY writes DESC NULLS LAST LIMIT {{limit}}","format":"unaligned"}
+
+- id: postgres.database_stats
+  component: postgres
+  title: "库级活动统计"
+  title.zh-TW: "資料庫活動統計"
+  title.en: "Database statistics"
+  intent: "按库比较死锁、临时文件、取消冲突和会话计数的增量，并核对 stats_reset。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  requires:
+    - name: track_counts
+      sql: {"statement":"SELECT setting FROM pg_settings WHERE name = 'track_counts' LIMIT 1","format":"tuples"}
+      expect: "on"
+      message: "数据源未开启：PostgreSQL track_counts 已关闭。"
+  variants:
+    # https://www.postgresql.org/docs/18/monitoring-stats.html
+    - versions: ">=18"
+      sql: {"statement":"SELECT datname, numbackends, xact_commit, xact_rollback, blks_read, blks_hit, conflicts, temp_files, temp_bytes, deadlocks, stats_reset, sessions, sessions_abandoned, sessions_fatal, sessions_killed, idle_in_transaction_time, parallel_workers_to_launch, parallel_workers_launched FROM pg_stat_database WHERE datname IS NOT NULL ORDER BY datname LIMIT {{limit}}","format":"unaligned"}
+    # https://www.postgresql.org/docs/17/monitoring-stats.html
+    - versions: ">=14 <18"
+      sql: {"statement":"SELECT datname, numbackends, xact_commit, xact_rollback, blks_read, blks_hit, conflicts, temp_files, temp_bytes, deadlocks, stats_reset, sessions, sessions_abandoned, sessions_fatal, sessions_killed, idle_in_transaction_time FROM pg_stat_database WHERE datname IS NOT NULL ORDER BY datname LIMIT {{limit}}","format":"unaligned"}
+    # https://www.postgresql.org/docs/9.6/monitoring-stats.html
+    - versions: ">=9.6 <14"
+      sql: {"statement":"SELECT datname, numbackends, xact_commit, xact_rollback, blks_read, blks_hit, conflicts, temp_files, temp_bytes, deadlocks, stats_reset FROM pg_stat_database WHERE datname IS NOT NULL ORDER BY datname LIMIT {{limit}}","format":"unaligned"}
+
+- id: postgres.wal_receiver
+  component: postgres
+  title: "WAL 接收进度"
+  title.zh-TW: "WAL 接收進度"
+  title.en: "WAL receiver"
+  intent: "在备库核对接收器状态、接收与刷盘位点和最后消息时间。空结果需查复制是否已断开。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://www.postgresql.org/docs/17/monitoring-stats.html
+    - versions: ">=13"
+      when: {"role":"standby"}
+      sql: {"statement":"SELECT status, written_lsn, flushed_lsn, latest_end_lsn, last_msg_send_time, last_msg_receipt_time, latest_end_time, slot_name FROM pg_stat_wal_receiver LIMIT 1","format":"unaligned"}
+
+- id: postgres.xmin_holders
+  component: postgres
+  title: "快照清理阻塞会话"
+  title.zh-TW: "快照清理阻塞工作階段"
+  title.en: "Session xmin holders"
+  intent: "找出约束清理范围的候选，结合事务年龄、复制槽和死元组变化判断。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # https://www.postgresql.org/docs/9.6/monitoring-stats.html
+    - versions: ">=9.6"
+      sql: {"statement":"SELECT pid, state, backend_xmin, age(backend_xmin) AS xmin_age, now() - xact_start AS xact_age FROM pg_stat_activity WHERE backend_xmin IS NOT NULL AND pid <> pg_backend_pid() ORDER BY age(backend_xmin) DESC LIMIT {{limit}}","format":"unaligned"}
+
+- id: postgres.slot_xmin_holders
+  component: postgres
+  title: "复制槽清理位点"
+  title.zh-TW: "複寫槽清理位置"
+  title.en: "Slot xmin holders"
+  intent: "找出约束清理范围的候选，结合事务年龄、复制槽和死元组变化判断。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # https://www.postgresql.org/docs/9.6/monitoring-stats.html
+    - versions: ">=9.6"
+      sql: {"statement":"SELECT slot_name, active, xmin, catalog_xmin, age(xmin) AS xmin_age, age(catalog_xmin) AS catalog_xmin_age FROM pg_replication_slots WHERE xmin IS NOT NULL OR catalog_xmin IS NOT NULL ORDER BY greatest(age(xmin), age(catalog_xmin)) DESC NULLS LAST LIMIT {{limit}}","format":"unaligned"}
+
+- id: postgres.prepared_xacts
+  component: postgres
+  title: "未结束的两阶段事务"
+  title.zh-TW: "未結束的兩階段交易"
+  title.en: "Prepared transactions"
+  intent: "找出约束清理范围的候选，结合事务年龄、复制槽和死元组变化判断。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # https://www.postgresql.org/docs/9.6/monitoring-stats.html
+    - versions: ">=9.6"
+      sql: {"statement":"SELECT transaction, prepared, database, now() - prepared AS prepared_age FROM pg_prepared_xacts ORDER BY prepared LIMIT {{limit}}","format":"unaligned"}
+
+- id: postgres.statement_digests
+  component: postgres
+  title: "语句指纹耗时"
+  title.zh-TW: "陳述式指紋耗時"
+  title.en: "Statement fingerprints"
+  intent: "在当前库查看 queryid、累计执行次数和耗时。升级前后按各自的统计窗口比较。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  requires:
+    - name: pg_stat_statements_installed
+      sql: {"statement":"SELECT 1 FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'pg_stat_statements' AND n.nspname = 'public' LIMIT 1","format":"tuples"}
+      expect: "1"
+      message: "数据源未开启：当前数据库未在 public 安装 pg_stat_statements。其他 schema 使用 statement_extension 定位。"
+    - name: pg_stat_statements_preloaded
+      sql: {"statement":"SELECT setting FROM pg_settings WHERE name = 'shared_preload_libraries' LIMIT 1","format":"tuples"}
+      expect: "(?:[^,]+,\\s*)*\"?pg_stat_statements\"?(?:\\s*,[^,]+)*"
+      message: "数据源未开启：pg_stat_statements 未预加载。"
+    - name: pg_stat_statements_track
+      sql: {"statement":"SELECT setting FROM pg_settings WHERE name = 'pg_stat_statements.track' LIMIT 1","format":"tuples"}
+      expect: "top|all"
+      message: "数据源未开启：pg_stat_statements 未配置语句采集。"
+  variants:
+    # https://www.postgresql.org/docs/13/pgstatstatements.html
+    - versions: ">=13"
+      sql: {"statement":"SELECT queryid, calls, total_exec_time AS total_ms, mean_exec_time AS mean_ms, rows, shared_blks_read, temp_blks_written FROM public.pg_stat_statements ORDER BY total_exec_time DESC LIMIT {{limit}}","format":"unaligned"}
+    # https://www.postgresql.org/docs/12/pgstatstatements.html
+    - versions: ">=9.6 <13"
+      sql: {"statement":"SELECT queryid, calls, total_time AS total_ms, mean_time AS mean_ms, rows FROM public.pg_stat_statements ORDER BY total_time DESC LIMIT {{limit}}","format":"unaligned"}

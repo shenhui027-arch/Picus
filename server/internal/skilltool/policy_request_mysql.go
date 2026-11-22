@@ -2,6 +2,7 @@ package skilltool
 
 import (
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -32,6 +33,9 @@ func sqlRefusal(rule, reason string) *Violation {
 }
 
 var largeInformationSchemaViews = sqlWordSet("TABLES COLUMNS PARTITIONS FILES")
+
+// TiDB's metadata-lock view also has DDL text and statement history. Only the fixed projection is exposed.
+var tidbMDLCatalogQuery = regexp.MustCompile(`^SELECT JOB_ID, DB_NAME, TABLE_NAME, SESSION_ID, START_TIME FROM MYSQL\.TIDB_MDL_VIEW LIMIT [0-9]+$`)
 
 func checkMySQLRequest(dialect *SQLDialect, statement string, catalog bool) *Violation {
 	if len(statement) > 4000 {
@@ -80,7 +84,8 @@ func checkMySQLRequest(dialect *SQLDialect, statement string, catalog bool) *Vio
 	default:
 		return sqlRefusal("sql.kind", "只允许 SELECT、白名单内的 SHOW 或 SELECT 的 EXPLAIN")
 	}
-	visitor := &mysqlRequestVisitor{dialect: dialect, catalog: catalog, smallOnly: true}
+	visitor := &mysqlRequestVisitor{dialect: dialect, catalog: catalog, smallOnly: true,
+		allowMDL: catalog && tidbMDLCatalogQuery.MatchString(strings.ToUpper(strings.Join(strings.Fields(statement), " ")))}
 	if _, ok := stmt.Accept(visitor); !ok && visitor.violation == nil {
 		return sqlRefusal("sql.syntax", "无法完整检查 SQL 语法树")
 	}
@@ -94,6 +99,7 @@ type mysqlRequestVisitor struct {
 	dialect   *SQLDialect
 	catalog   bool
 	smallOnly bool
+	allowMDL  bool
 	bounded   []bool
 	scopes    []map[string]bool
 	violation *Violation
@@ -142,6 +148,10 @@ func (v *mysqlRequestVisitor) Enter(node ast.Node) (ast.Node, bool) {
 				v.violation = sqlRefusal("request.side_effect", "读取该表会清零统计或改变服务端状态")
 				return node, true
 			}
+		}
+		if schema == "MYSQL" && name == "TIDB_MDL_VIEW" && !v.allowMDL {
+			v.violation = sqlRefusal("sql.source", "该元数据锁视图仅允许目录中的固定投影")
+			return node, true
 		}
 		if slices.Contains(v.dialect.DiagnosticSchemas, schema) {
 			tables, restricted := v.dialect.SystemTables[schema]

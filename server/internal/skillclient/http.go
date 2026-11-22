@@ -34,6 +34,17 @@ func (httpDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) 
 		}
 		return err
 	}
+	if t.Component == "zookeeper-admin" && !byteCut {
+		var response struct {
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(body, &response); err != nil {
+			return Errorf(KindProtocol, "invalid ZooKeeper AdminServer response")
+		}
+		if response.Error != "" {
+			return Errorf(KindServer, "%s", t.Redact(response.Error))
+		}
+	}
 	return outputError(t, ctx, writeHTTPBody(out, body, call.rowLimit(), byteCut))
 }
 

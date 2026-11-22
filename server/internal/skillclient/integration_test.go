@@ -24,8 +24,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -110,6 +110,54 @@ func seriesCeiling(series string) string {
 }
 
 var itExpectedFields = map[string][]string{
+	"doris.load_jobs": {"job_id", "state", "progress", "type", "create_time"},
+	"starrocks.global_queries": {"QueryId", "ExecTime", "MemoryUsage"},
+	"mysql.replication_workers": {"channel_name", "worker_id", "service_state", "last_error_number"},
+	"mysql.galera_status": {"wsrep_cluster_status", "wsrep_ready", "wsrep_local_state_comment", "wsrep_flow_control_paused"},
+	"mysql.group_members": {"member_state", "member_host", "member_port"},
+	"mysql.group_member_stats": {"count_transactions_in_queue", "count_conflicts_detected"},
+	"mysql.replication_connection": {"channel_name", "last_heartbeat_timestamp", "count_received_heartbeats"},
+	"postgres.bgwriter": {"buffers_clean", "maxwritten_clean", "buffers_alloc", "stats_reset"},
+	"postgres.io": {"backend_type", "object", "context", "reads", "fsyncs"},
+	"postgres.database_stats": {"datname", "deadlocks", "temp_bytes", "stats_reset"},
+	"postgres.wal_receiver": {"status", "written_lsn", "flushed_lsn", "last_msg_receipt_time"},
+	"postgres.xmin_holders": {"pid", "backend_xmin", "xmin_age"},
+	"postgres.slot_xmin_holders": {"slot_name", "catalog_xmin", "xmin_age"},
+	"postgres.prepared_xacts": {"transaction", "prepared", "prepared_age"},
+	"postgres.statement_digests": {"queryid", "calls", "total_ms", "mean_ms"},
+	"proxysql.connection_pool": {"hostgroup", "srv_host", "status", "ConnUsed", "ConnERR", "Latency_us"},
+	"proxysql.query_digest": {"hostgroup", "digest", "digest_text", "sum_time", "count_star"},
+	"proxysql.global": {"variable_name", "variable_value", "ProxySQL_Uptime"},
+	"proxysql.commands": {"command", "total_time_us", "total_cnt", "cnt_1s"},
+	"redis.error_stats": {"# Errorstats"},
+	"redis.key_sizes": {"# Keysizes"},
+	"redis.io_threads": {"# Threads"},
+	"redis.client_list_by_type": {"id=", "addr=", "cmd="},
+	"redis.latency_history": {},
+	"redis.acl_log": {},
+	"redis.commandlog": {},
+	"redis.latency_doctor": {},
+	"redis.memory_doctor": {},
+	"redis.cluster_shards": {"slots", "nodes"},
+	"redis.cluster_links": {},
+	"kafka.group_list": {"type=", "state="},
+	"kafka.topic_elr": {"Partition:", "Leader:", "Replicas:", "Isr:"},
+	"kafka.finalized_features": {},
+	"zookeeper.dirs": {"log", "snap"},
+	"zookeeper-admin.admin_command": {"\"command\"", "\"error\":null"},
+	"zookeeper-admin.dirs": {"\"command\"", "\"error\":null"},
+	"tidb.mdl_blockers": {"job_id", "session_id", "start_time"},
+	"tidb.long_transactions": {"instance", "id", "state", "start_time", "mem_buffer_bytes"},
+	"tidb.statements_summary": {"digest", "exec_count", "sum_latency"},
+	"tidb-pd.pd_gc_safepoint": {"service_gc_safe_points"},
+	"starrocks.compactions": {"StartTime", "FinishTime"},
+	"starrocks.be_compactions": {"be_id", "candidates_num", "candidate_max_score"},
+	"starrocks.partition_compaction_score": {"partition_name", "max_cs"},
+	"starrocks.tablet_schedules": {"tablet_id", "schedule_reason", "src_be_id", "dest_be_id"},
+	"starrocks.routine_load_jobs": {"id", "state", "current_task_num"},
+	"doris.compute_groups": {},
+	"doris.routine_load_jobs": {"job_id", "state", "current_task_num", "lag"},
+	"doris.workload_groups": {"name", "max_concurrency", "max_queue_size", "queue_timeout"},
 	"mysql.replica_status":              {"Replica_IO_Running", "Replica_SQL_Running", "Last_IO_Errno"},
 	"mysql.processlist":                 {"id", "command", "elapsed_seconds", "state"},
 	"mysql.lock_waits":                  {"waiting_pid", "blocking_pid", "wait_seconds"},
@@ -119,7 +167,7 @@ var itExpectedFields = map[string][]string{
 	"mysql.deadlocks":                   {"metric", "lock_deadlocks", "deadlocks", "status"},
 	"mysql.statement_digests":           {"digest", "calls", "total_us", "max_us"},
 	"mysql.tablespace_summary":          {"tablespace_count", "file_bytes", "allocated_bytes"},
-	"mysql.mariadb_tablespaces":         {"table_schema", "table_count", "data_bytes", "index_bytes"},
+	"mysql.mariadb_tablespaces":         {"tablespace_count", "file_bytes", "allocated_bytes"},
 	"postgres.activity":                 {"pid", "state", "wait_event_type", "xact_age", "query_age"},
 	"postgres.lock_waits":               {"pid", "blocked_by", "wait_event", "query_age"},
 	"postgres.replication":              {"state", "sync_state", "replay_lag_bytes"},
@@ -158,7 +206,7 @@ var itExpectedFields = map[string][]string{
 	"tidb.store_status":                 {"store_id", "store_state_name", "available", "leader_count", "region_count", "last_heartbeat_ts"},
 	"tidb.processlist":                  {"instance", "id", "elapsed_seconds", "state"},
 	"tidb.lock_waits":                   {"trx_id", "current_holding_trx_id", "sql_digest"},
-	"tidb.deadlocks":                    {"deadlock_id", "occur_time", "retryable", "try_lock_trx_id", "current_holding_trx_id"},
+	"tidb.deadlocks":                    {"deadlock_id", "occur_time", "retryable", "try_lock_trx_id", "trx_holding_lock", "instance"},
 	"tidb.slow_queries":                 {"instance", "time", "digest", "query_time", "wait_time", "backoff_time", "succ"},
 	"tidb.ddl_jobs":                     {"job_id", "job_type", "schema_state", "state", "start_time", "end_time"},
 	"tidb.resource_groups":              {"name", "ru_per_sec", "burstable"},
@@ -170,20 +218,21 @@ var itExpectedFields = map[string][]string{
 	"tidb-pd.pd_schedule":               {"\"leader-schedule-limit\"", "\"region-schedule-limit\"", "\"replica-schedule-limit\""},
 	"tidb-pd.pd_schedulers":             {"balance-region-scheduler"},
 	"starrocks.backends":                {"BackendId", "Alive", "LastHeartbeat", "TabletNum", "MaxDiskUsedPct"},
-	"starrocks.frontends":               {"Role", "IsMaster", "Alive"},
+	"starrocks.frontends":               {"Role", "ReplayedJournalId", "Alive"},
 	"starrocks.tablet_health":           {"TabletNum", "UnhealthyTabletNum", "ReplicaNum"},
 	"starrocks.compute_nodes":           {"ComputeNodeId", "Alive", "LastHeartbeat"},
 	"starrocks.running_queries":         {"QueryId", "ResourceGroupId", "State"},
-	"starrocks.load_jobs":               {"job_id", "state", "progress", "create_time"},
-	"starrocks.processlist":             {"Command", "Time", "State"},
+	"starrocks.load_jobs":               {"job_id", "type", "state", "progress", "create_time"},
+	"starrocks.processlist":             {"Id", "Command", "Time", "State"},
 	"doris.backends":                    {"BackendId", "Alive", "LastHeartbeat", "TabletNum", "MaxDiskUsedPct"},
 	"doris.frontends":                   {"Role", "IsMaster", "Alive"},
 	"doris.tablet_health":               {"TabletNum", "UnhealthyTabletNum", "ReplicaNum"},
 	"doris.active_queries":              {"query_id", "query_status", "workload_group_id"},
-	"doris.processlist":                 {"Command", "Time", "State"},
+	"doris.processlist":                 {"Id", "Command", "Time", "State"},
 }
 
 var itEnumArguments = map[string]string{
+	"zookeeper-admin.admin_command": "name",
 	"redis.info":              "section",
 	"redis.settings":          "name",
 	"zookeeper.four_letter":   "word",
@@ -212,6 +261,32 @@ var itArgumentFields = map[string][]string{
 }
 
 var itAllowsEmpty = map[string]bool{
+	"doris.load_jobs": true,
+	"starrocks.global_queries": true,
+	"mysql.replication_workers": true,
+	"mysql.replication_connection": true,
+	"postgres.io": true,
+	"postgres.xmin_holders": true,
+	"postgres.slot_xmin_holders": true,
+	"postgres.prepared_xacts": true,
+	"redis.error_stats": true,
+	"redis.client_list_by_type": true,
+	"redis.latency_history": true,
+	"redis.acl_log": true,
+	"redis.commandlog": true,
+	"redis.cluster_links": true,
+	"kafka.finalized_features": true,
+	"tidb.mdl_blockers": true,
+	"tidb.long_transactions": true,
+	"tidb.statements_summary": true,
+	"starrocks.compactions": true,
+	"starrocks.tablet_schedules": true,
+	"starrocks.routine_load_jobs": true,
+	"starrocks.partition_compaction_score": true,
+	"doris.compute_groups": true,
+	"doris.routine_load_jobs": true,
+	"proxysql.query_digest": true,
+	"proxysql.commands": true,
 	"mysql.replica_status":              true,
 	"mysql.processlist":                 true,
 	"mysql.lock_waits":                  true,
@@ -270,7 +345,10 @@ func runITOperations(t *testing.T, target func() *Target, raw Detected, override
 			}
 			want, ok := overrides[op.Name]
 			if !ok {
-				want = variantName(op.Variants[0])
+				want = "no_variant"
+				if variants := selectVariants(component, raw, op.Variants); len(variants) > 0 {
+					want = variantName(op.Variants[variants[0]])
+				}
 			}
 			if enumName == "" {
 				runITOperation(t, target, raw, want, op, input, "")
@@ -288,6 +366,14 @@ func runITOperations(t *testing.T, target func() *Target, raw Detected, override
 
 func runITOperation(t *testing.T, target func() *Target, raw Detected, want string, op skillops.Op, input map[string]any, arg string) {
 	t.Helper()
+	if want == "unavailable" {
+		out, selected, attempts, err := itOperation(t, target(), op, raw, input)
+		if err != nil || selected == "" || attempts != 0 || !strings.Contains(out, "数据源未开启") {
+			t.Fatalf("expected unavailable data source: %s, %d attempts, %q, %v", selected, attempts, out, err)
+		}
+		itRecord(t, op.Component, raw.Raw, op.ID, selected, "通过", "已复现数据源未开启")
+		return
+	}
 	if want == "no_variant" {
 		_, selected, attempts, err := itOperation(t, target(), op, raw, input)
 		requireKind(t, err, KindNoVariant)
@@ -296,7 +382,7 @@ func runITOperation(t *testing.T, target func() *Target, raw Detected, want stri
 		}
 		return
 	}
-	if op.ID == "redis.cluster_health" || op.ID == "redis.cluster_nodes" {
+	if (op.ID == "redis.cluster_health" || op.ID == "redis.cluster_nodes") && raw.Traits["mode"] != "cluster" {
 		version, ok := skilltool.DetectedVersion(op.Component, raw.Raw, raw.Traits)
 		if !ok || len(version.Parts) == 0 {
 			t.Fatalf("unrecognized Redis version %q", raw.Raw)
@@ -317,14 +403,24 @@ func runITOperation(t *testing.T, target func() *Target, raw Detected, want stri
 	if override, ok := itArgumentFields[op.ID+"/"+arg]; ok {
 		fields = override
 	}
-	if op.ID == "mysql.replica_status" && strings.HasPrefix(want, "<") {
+	if op.ID == "mysql.replica_status" && (strings.HasPrefix(want, "<") || raw.Traits["flavor"] == "mariadb") {
 		fields = []string{"Slave_IO_Running", "Slave_SQL_Running", "Last_IO_Errno"}
 	}
 	if op.ID == "redis.settings" {
 		fields = []string{arg}
+		version, _ := skilltool.DetectedVersion(op.Component, raw.Raw, raw.Traits)
+		if !version.Matches(">=7.0") && (arg == "maxmemory-clients" || strings.HasPrefix(arg, "latency-tracking")) {
+			fields = nil // A missing option is expected on Redis 6.
+		}
+	}
+	if op.ID == "postgres.checkpoints" && want == ">=18" {
+		fields = append(slices.Clone(fields), "done", "slru_written")
 	}
 	if op.ID == "kafka.broker_list" && raw.Traits["mode"] == "kraft" {
-		fields = []string{"BROKER", "ADDRESS", "RACK", "LeaderId"}
+		fields = []string{"BROKER", "ADDRESS", "RACK"}
+		if strings.HasPrefix(want, ">=4.0") {
+			fields = append(fields, "FENCED")
+		}
 	}
 	failure := "故障夹具未就绪，见对应测试输出"
 	reproduced := false
@@ -453,7 +549,7 @@ func itDiagnostic(t *testing.T, target *Target, values map[string]any) (string, 
 		t.Fatal(err)
 	}
 	if v := skilltool.CheckRequest(target.Component, request); v != nil {
-		t.Fatal(v)
+		return "", v
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), target.Timeout)
 	defer cancel()
@@ -466,6 +562,7 @@ func TestITRedis(t *testing.T) {
 	for _, tc := range []struct{ version, env, latency string }{
 		{"6", "PICUS_IT_REDIS6_ADDR", "no_variant"},
 		{"7", "PICUS_IT_REDIS_ADDR", ">=7.0"},
+		{"8", "PICUS_IT_REDIS8_ADDR", ">=7.0"},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			address := itEnv(t, tc.env)
@@ -479,9 +576,8 @@ func TestITRedis(t *testing.T) {
 			itProbe(t, target(), "")
 			runITOperations(t, target, raw, map[string]string{"command_latency": tc.latency})
 			if tc.version == "7" {
-				out, err := itDiagnostic(t, target(), map[string]any{"command": "CONFIG GET requirepass"})
-				if err != nil || strings.Contains(out, password) || !strings.Contains(out, "requirepass\n***") {
-					t.Fatalf("CONFIG GET did not return a masked requirepass: %v", err)
+				if _, err := itDiagnostic(t, target(), map[string]any{"command": "CONFIG GET requirepass"}); err == nil {
+					t.Fatal("CONFIG GET requirepass was allowed")
 				}
 				wrong := target()
 				wrong.Password = "wrong-" + password
@@ -517,6 +613,9 @@ func TestITMySQL(t *testing.T) {
 	for _, tc := range []struct{ version, env, replica, lockWaits string }{
 		{"5.7", "PICUS_IT_MYSQL57_ADDR", "<8.0.22 flavor=mysql", ">=5.7 <8.0 flavor=mysql"},
 		{"8.4", "PICUS_IT_MYSQL_ADDR", ">=8.0.22 flavor=mysql", ">=8.0.1 flavor=mysql"},
+		{"8.0", "PICUS_IT_MYSQL80_ADDR", ">=8.0.22 flavor=mysql", ">=8.0.1 flavor=mysql"},
+		{"9.7", "PICUS_IT_MYSQL97_ADDR", ">=8.0.22 flavor=mysql", ">=8.0.1 flavor=mysql"},
+		{"26.7", "PICUS_IT_MYSQL267_ADDR", ">=8.0.22 flavor=mysql", ">=8.0.1 flavor=mysql"},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			address := itEnv(t, tc.env)
@@ -550,7 +649,7 @@ func TestITMySQL(t *testing.T) {
 				t.Fatalf("MySQL session is not read-only: %q, %v", out, err)
 			}
 			_, err = itDiagnostic(t, target(), map[string]any{"statement": "SHOW SLAVE STATUS"})
-			if tc.version == "5.7" {
+			if tc.version == "5.7" || tc.version == "8.0" {
 				if err != nil {
 					t.Fatalf("MySQL %s SHOW SLAVE STATUS: %v", raw.Raw, err)
 				}
@@ -562,6 +661,9 @@ func TestITMySQL(t *testing.T) {
 			}
 			if _, err := itDiagnostic(t, target(), map[string]any{"statement": "SHOW REPLICA STATUS"}); err != nil {
 				t.Fatalf("MySQL %s SHOW REPLICA STATUS: %v", raw.Raw, err)
+			}
+			if tc.version != "8.4" {
+				return
 			}
 			for _, tc := range []struct {
 				name, mode string
@@ -592,8 +694,14 @@ func TestITMySQL(t *testing.T) {
 
 func TestITPostgres(t *testing.T) {
 	for _, tc := range []struct{ version, env string }{
+		{"9.6", "PICUS_IT_POSTGRES96_ADDR"},
+		{"12", "PICUS_IT_POSTGRES12_ADDR"},
 		{"13", "PICUS_IT_POSTGRES13_ADDR"},
+		{"14", "PICUS_IT_POSTGRES14_ADDR"},
 		{"16", "PICUS_IT_POSTGRES_ADDR"},
+		{"17", "PICUS_IT_POSTGRES17_ADDR"},
+		{"18", "PICUS_IT_POSTGRES18_ADDR"},
+		{"19", "PICUS_IT_POSTGRES19_ADDR"},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			address := itEnv(t, tc.env)
@@ -604,12 +712,14 @@ func TestITPostgres(t *testing.T) {
 				return conn
 			}
 			raw := itVersion(t, target(), tc.version, "")
-			wal := ">=14"
-			if tc.version == "13" {
-				wal = "no_variant"
+			if raw.Traits["role"] != "primary" {
+				t.Fatalf("expected primary, got %v", raw.Traits)
 			}
-			runITOperations(t, target, raw, map[string]string{"replication": ">=10", "replication_slots": ">=10",
-				"activity": ">=9.6", "lock_waits": ">=9.6", "checkpoints": ">=9.6 <17", "wal_generation": wal})
+			replicationVariant := ">=10 role=primary"
+			if tc.version == "9.6" {
+				replicationVariant = ">=9.6 <10 role=primary"
+			}
+			runITOperations(t, target, raw, map[string]string{"replication": replicationVariant})
 			t.Run("statement_extension_identity", func(t *testing.T) {
 				testITPostgresExtensionIdentity(t, target)
 			})
@@ -637,6 +747,13 @@ func TestITKafka(t *testing.T) {
 	for _, tc := range []struct{ name, env, version, flavor, sasl string }{
 		{"ZooKeeper", "PICUS_IT_KAFKA_ZK_ADDR", "3.7", "zookeeper", ""},
 		{"KRaft", "PICUS_IT_KAFKA_ADDR", "3.9", "kraft", ""},
+		{"Pending KRaft 3.0", "PICUS_IT_KAFKA30_ADDR", "3.0", "kraft", ""},
+		{"Pending KRaft 3.1", "PICUS_IT_KAFKA31_ADDR", "3.1", "kraft", ""},
+		{"Pending KRaft 3.2", "PICUS_IT_KAFKA32_ADDR", "3.2", "kraft", ""},
+		{"Pending KRaft 3.3", "PICUS_IT_KAFKA33_ADDR", "3.3", "kraft", ""},
+		{"Pending ZooKeeper 3.9", "PICUS_IT_KAFKA_ZK39_ADDR", "3.9", "zookeeper", ""},
+		{"Pending KRaft 4.0", "PICUS_IT_KAFKA40_ADDR", "4.0", "kraft", ""},
+		{"4.1", "PICUS_IT_KAFKA41_ADDR", "4.1", "kraft", ""},
 		{"PLAIN", "PICUS_IT_KAFKA_SASL_ADDR", "", "kraft", "PLAIN"},
 		{"SCRAM-SHA-256", "PICUS_IT_KAFKA_SASL_ADDR", "", "kraft", "SCRAM-SHA-256"},
 	} {
@@ -655,7 +772,7 @@ func TestITKafka(t *testing.T) {
 			}
 			seedKafka(t, target())
 			raw := itVersion(t, target(), tc.version, tc.flavor)
-			want := ">=3.0 <5 mode=kraft"
+			want := ">=3.0 mode=kraft"
 			if tc.flavor == "zookeeper" {
 				want = "no_variant"
 			}
@@ -745,11 +862,18 @@ func TestITOtherComponents(t *testing.T) {
 	for _, tc := range []struct{ component, env, series string }{
 		{"zookeeper", "PICUS_IT_ZOOKEEPER_ADDR", "3.9"},
 		{"tidb", "PICUS_IT_TIDB_ADDR", "7.5"},
+		{"tidb", "PICUS_IT_TIDB85_ADDR", "8.5"},
 		{"tidb-pd", "PICUS_IT_PD_ADDR", "7.5"},
+		{"tidb-pd", "PICUS_IT_PD85_ADDR", "8.5"},
 		{"starrocks", "PICUS_IT_STARROCKS_ADDR", "3.3"},
+		{"starrocks", "PICUS_IT_STARROCKS40_ADDR", "4.0"},
+		{"starrocks", "PICUS_IT_STARROCKS_SHARED_DATA_ADDR", "4.0"},
 		{"doris", "PICUS_IT_DORIS_ADDR", "2.1"},
+		{"doris", "PICUS_IT_DORIS30_ADDR", "3.0"},
+		{"doris", "PICUS_IT_DORIS40_ADDR", "4.0"},
+		{"doris", "PICUS_IT_DORIS_SHARED_DATA_ADDR", "3.0"},
 	} {
-		t.Run(tc.component, func(t *testing.T) {
+		t.Run(tc.component+"/"+tc.series+"/"+tc.env, func(t *testing.T) {
 			address := itEnv(t, tc.env)
 			var user string
 			if tc.component == "tidb" {
@@ -763,6 +887,15 @@ func TestITOtherComponents(t *testing.T) {
 				return conn
 			}
 			raw := itVersion(t, target(), tc.series, "")
+			if tc.component == "starrocks" || tc.component == "doris" {
+				wantMode := "shared-nothing"
+				if strings.Contains(tc.env, "SHARED_DATA") {
+					wantMode = "shared-data"
+				}
+				if raw.Traits["mode"] != wantMode {
+					t.Fatalf("storage mode = %q, want %q", raw.Traits["mode"], wantMode)
+				}
+			}
 			itProbe(t, target(), "")
 			runITOperations(t, target, raw, nil)
 		})

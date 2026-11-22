@@ -1,0 +1,64 @@
+- id: proxysql.connection_pool
+  component: proxysql
+  title: "后端连接池"
+  title.zh-TW: "後端連線池"
+  title.en: "Backend connection pool"
+  intent: "查看每个后端的状态、使用中连接与累计错误。Latency_us 是探测延迟。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://proxysql.com/documentation/the-admin-schemas/stats/stats-mysql
+    - versions: ">=2.0"
+      sql: {"statement":"SELECT hostgroup, srv_host, srv_port, status, ConnUsed, ConnFree, ConnOK, ConnERR, MaxConnUsed, Queries, Latency_us FROM stats.stats_mysql_connection_pool ORDER BY hostgroup, srv_host LIMIT 120","format":"batch"}
+
+- id: proxysql.query_digest
+  component: proxysql
+  title: "查询指纹"
+  title.zh-TW: "查詢指紋"
+  title.en: "Query digests"
+  intent: "按累计耗时排列规范化摘要。空结果需核对采集开关和流量。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: limit
+      type: "int"
+      min: 1
+      max: 100
+      default: "30"
+  variants:
+    # https://proxysql.com/documentation/the-admin-schemas/stats/stats-mysql
+    - versions: ">=2.0"
+      sql: {"statement":"SELECT hostgroup, digest, substr(digest_text, 1, 200) AS digest_text, count_star, sum_time, max_time, sum_rows_sent FROM stats.stats_mysql_query_digest ORDER BY sum_time DESC LIMIT {{limit}}","format":"batch"}
+
+- id: proxysql.global
+  component: proxysql
+  title: "全局连接和查询统计"
+  title.zh-TW: "全域連線與查詢統計"
+  title.en: "Global connection and query statistics"
+  intent: "用两次样本比较连接池获取失败、慢查询和请求增量。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://proxysql.com/documentation/the-admin-schemas/stats/stats-mysql
+    - versions: ">=2.0"
+      sql: {"statement":"SELECT variable_name, variable_value FROM stats.stats_mysql_global WHERE variable_name IN ('ProxySQL_Uptime','Questions','Slow_queries','Client_Connections_connected','Server_Connections_connected','ConnPool_get_conn_success','ConnPool_get_conn_failure') LIMIT 12","format":"batch"}
+
+- id: proxysql.commands
+  component: proxysql
+  title: "命令耗时分布"
+  title.zh-TW: "命令耗時分布"
+  title.en: "Command latency distribution"
+  intent: "核对命令耗时计数与慢档位。空结果需确认 mysql-commands_stats 和实际流量。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://proxysql.com/documentation/the-admin-schemas/stats/stats-mysql
+    - versions: ">=2.0"
+      sql: {"statement":"SELECT command, total_time_us, total_cnt, cnt_100ms, cnt_500ms, cnt_1s, cnt_5s, cnt_10s, cnt_infs FROM stats.stats_mysql_commands_counters ORDER BY total_time_us DESC LIMIT 50","format":"batch"}

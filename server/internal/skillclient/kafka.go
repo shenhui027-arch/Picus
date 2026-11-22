@@ -49,12 +49,20 @@ func (kafkaDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer)
 		err = kafkaAPIVersions(ctx, admin, metadata.Brokers, out)
 	case "describe_quorum":
 		var partition kmsg.DescribeQuorumResponseTopicPartition
-		partition, err = kafkaQuorum(ctx, client, metadata)
+		var nodes []kmsg.DescribeQuorumResponseNode
+		partition, nodes, err = kafkaQuorum(ctx, client, metadata)
 		if err == nil {
 			err = writeKafkaQuorum(out, metadata.Cluster, partition, params["view"] == "replication")
+			if err == nil {
+				err = writeKafkaQuorumEndpoints(out, nodes)
+			}
 		} else if kafkaQuorumUnsupported(err) {
 			err = &Error{Kind: KindServer, Msg: t.Redact(err.Error())}
 		}
+	case "broker_registrations":
+		err = kafkaBrokerRegistrations(ctx, client, out)
+	case "finalized_features":
+		err = kafkaFinalizedFeatures(ctx, admin, out)
 	case "broker_metadata":
 		err = writeKafkaBrokers(out, metadata, call.Traits["mode"])
 	case "broker_configs", "topic_configs":
@@ -94,7 +102,7 @@ var kafkaVersionNumber = regexp.MustCompile("^v([0-9]+(?:\\.[0-9]+)+)$")
 func kafkaVersion(ctx context.Context, client *kgo.Client, admin *kadm.Client, metadata kadm.Metadata) Detected {
 	found := Detected{Traits: make(map[string]string)}
 	// Both probes are fixed, read-only Kafka management requests with the caller's deadline.
-	if _, err := kafkaQuorum(ctx, client, metadata); err == nil {
+	if _, _, err := kafkaQuorum(ctx, client, metadata); err == nil {
 		found.Traits["mode"] = "kraft"
 	} else if kafkaQuorumUnsupported(err) {
 		found.Traits["mode"] = "zookeeper"
@@ -268,7 +276,7 @@ func kafkaGroups(ctx context.Context, client *kgo.Client, admin *kadm.Client, re
 	if request.Type == "group_lag" && group != "*" {
 		return kafkaGroup(ctx, admin, request, group, out)
 	}
-	listed, err := listKafkaGroups(ctx, client)
+	listed, err := listKafkaGroups(ctx, client, request.Params["group_type"], request.Params["state"])
 	if group != "*" && request.Type == "describe_group" && errors.Is(err, kerr.ClusterAuthorizationFailed) {
 		return kafkaGroup(ctx, admin, request, group, out)
 	}
@@ -300,8 +308,14 @@ func kafkaGroups(ctx context.Context, client *kgo.Client, admin *kadm.Client, re
 	})
 }
 
-func listKafkaGroups(ctx context.Context, client *kgo.Client) ([]kmsg.ListGroupsResponseGroup, error) {
+func listKafkaGroups(ctx context.Context, client *kgo.Client, groupType, state string) ([]kmsg.ListGroupsResponseGroup, error) {
 	request := kmsg.NewPtrListGroupsRequest()
+	if groupType != "" {
+		request.TypesFilter = []string{groupType}
+	}
+	if state != "" {
+		request.StatesFilter = []string{state}
+	}
 	var groups []kmsg.ListGroupsResponseGroup
 	for _, shard := range client.RequestSharded(ctx, request) {
 		if shard.Err != nil {
@@ -310,6 +324,9 @@ func listKafkaGroups(ctx context.Context, client *kgo.Client) ([]kmsg.ListGroups
 		response := shard.Resp.(*kmsg.ListGroupsResponse)
 		if err := kerr.ErrorForCode(response.ErrorCode); err != nil {
 			return nil, err
+		}
+		if groupType != "" && response.Version < 5 || state != "" && response.Version < 4 {
+			return nil, Errorf(KindServer, "broker does not support the selected group filter")
 		}
 		for _, group := range response.Groups {
 			if response.Version < 5 {
@@ -952,7 +969,7 @@ func kafkaQuorumUnsupported(err error) bool {
 		strings.Contains(err.Error(), "request key is unknown")
 }
 
-func kafkaQuorum(ctx context.Context, client *kgo.Client, metadata kadm.Metadata) (kmsg.DescribeQuorumResponseTopicPartition, error) {
+func kafkaQuorum(ctx context.Context, client *kgo.Client, metadata kadm.Metadata) (kmsg.DescribeQuorumResponseTopicPartition, []kmsg.DescribeQuorumResponseNode, error) {
 	request := kmsg.NewPtrDescribeQuorumRequest()
 	request.Topics = []kmsg.DescribeQuorumRequestTopic{{
 		Topic: "__cluster_metadata", Partitions: []kmsg.DescribeQuorumRequestTopicPartition{{Partition: 0}},
@@ -965,25 +982,25 @@ func kafkaQuorum(ctx context.Context, client *kgo.Client, metadata kadm.Metadata
 	var empty kmsg.DescribeQuorumResponseTopicPartition
 	raw, err := requester(ctx, request)
 	if err != nil {
-		return empty, err
+		return empty, nil, err
 	}
 	response, ok := raw.(*kmsg.DescribeQuorumResponse)
 	if !ok {
-		return empty, Errorf(KindProtocol, "unexpected DescribeQuorum response")
+		return empty, nil, Errorf(KindProtocol, "unexpected DescribeQuorum response")
 	}
 	if err := kerr.ErrorForCode(response.ErrorCode); err != nil {
-		return empty, err
+		return empty, nil, err
 	}
 	for _, topic := range response.Topics {
 		if topic.Topic == "__cluster_metadata" {
 			for _, partition := range topic.Partitions {
 				if partition.Partition == 0 {
-					return partition, kerr.ErrorForCode(partition.ErrorCode)
+					return partition, response.Nodes, kerr.ErrorForCode(partition.ErrorCode)
 				}
 			}
 		}
 	}
-	return empty, Errorf(KindProtocol, "DescribeQuorum response has no metadata partition")
+	return empty, nil, Errorf(KindProtocol, "DescribeQuorum response has no metadata partition")
 }
 
 func writeKafkaQuorum(out io.Writer, cluster string, p kmsg.DescribeQuorumResponseTopicPartition, replication bool) error {
@@ -1057,7 +1074,6 @@ func writeKafkaQuorum(out io.Writer, cluster string, p kmsg.DescribeQuorumRespon
 	}
 	return kafkaLine(out, "%s", line)
 }
-
 
 func writeKafkaBrokers(out io.Writer, metadata kadm.Metadata, mode string) error {
 	columns := []string{"BROKER", "ADDRESS", "RACK"}
@@ -1151,4 +1167,68 @@ func kafkaEndOffsets(ctx context.Context, admin *kadm.Client, topic string, out 
 		rows = append(rows, []string{topic, strconv.Itoa(int(partition)), kafkaOffset(offset.Offset)})
 	}
 	return kafkaTable(out, []string{"TOPIC", "PARTITION", "LOG-END-OFFSET"}, rows)
+}
+
+func writeKafkaQuorumEndpoints(out io.Writer, nodes []kmsg.DescribeQuorumResponseNode) error {
+	for _, node := range nodes {
+		for _, listener := range node.Listeners {
+			address := net.JoinHostPort(listener.Host, strconv.Itoa(int(listener.Port)))
+			if err := kafkaLine(out, "NodeId: %d Listener: %s Address: %s", node.NodeID, listener.Name, address); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func kafkaBrokerRegistrations(ctx context.Context, client *kgo.Client, out io.Writer) error {
+	request := kmsg.NewPtrDescribeClusterRequest()
+	request.IncludeFencedBrokers = true
+	response, err := request.RequestWith(ctx, client)
+	if err != nil {
+		return err
+	}
+	if err := kerr.ErrorForCode(response.ErrorCode); err != nil {
+		return err
+	}
+	cols := []string{"BROKER", "ADDRESS", "RACK", "FENCED"}
+	slices.SortFunc(response.Brokers, func(a, b kmsg.DescribeClusterResponseBroker) int {
+		return cmp.Compare(a.NodeID, b.NodeID)
+	})
+	var rows [][]string
+	for _, broker := range response.Brokers {
+		rack, fenced := "-", "-"
+		if broker.Rack != nil {
+			rack = *broker.Rack
+		}
+		if response.Version >= 2 {
+			fenced = strconv.FormatBool(broker.IsFenced)
+		}
+		rows = append(rows, []string{strconv.Itoa(int(broker.NodeID)), net.JoinHostPort(broker.Host, strconv.Itoa(int(broker.Port))), rack, fenced})
+	}
+	return kafkaTable(out, cols, rows)
+}
+
+func kafkaFinalizedFeatures(ctx context.Context, admin *kadm.Client, out io.Writer) error {
+	versions, err := admin.ApiVersions(ctx)
+	if err != nil {
+		return err
+	}
+	for _, broker := range versions.Sorted() {
+		if broker.Err != nil {
+			return broker.Err
+		}
+		if raw := broker.Raw(); raw != nil && raw.FinalizedFeaturesEpoch >= 0 {
+			for _, feature := range raw.FinalizedFeatures {
+				switch feature.Name {
+				case "metadata.version", "kraft.version", "group.version", "eligible.leader.replicas.version":
+					if err := kafkaLine(out, "broker=%d epoch=%d feature=%s min=%d max=%d", broker.NodeID,
+						raw.FinalizedFeaturesEpoch, feature.Name, feature.MinVersionLevel, feature.MaxVersionLevel); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return nil
 }

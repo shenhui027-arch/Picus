@@ -39,7 +39,7 @@ const BuiltinFourLetter = "zookeeper.four_letter"
 const BuiltinHTTPGet = "http.get"
 
 // FourLetterWords are the words BuiltinFourLetter may send: those that only report.
-var FourLetterWords = []string{"ruok", "mntr", "stat", "srvr", "conf", "cons", "envi", "isro", "wchs", "dirs"}
+var FourLetterWords = []string{"ruok", "mntr", "stat", "srvr", "conf", "cons", "isro", "wchs", "dirs"}
 
 // CheckReadOnly judges the declaration of a command or builtin tool. A placeholder stands for a
 // value: it is never an option, a subcommand or a statement. Embedded SQL and HTTP placeholders
@@ -367,7 +367,7 @@ func checkFourLetter(_ string, args map[string]string, params map[string]Param) 
 	return &Violation{Field: "builtin.args.word", Reason: "ZooKeeper word is not allowed"}
 }
 
-var redisConfigNames = strings.Fields("maxmemory maxmemory-policy maxclients timeout tcp-keepalive save appendonly appendfsync slowlog-log-slower-than slowlog-max-len repl-backlog-size min-replicas-to-write databases hz")
+var redisConfigNames = strings.Fields("maxmemory maxmemory-policy maxclients timeout tcp-keepalive save appendonly appendfsync slowlog-log-slower-than slowlog-max-len repl-backlog-size min-replicas-to-write databases hz client-output-buffer-limit latency-monitor-threshold maxmemory-samples maxmemory-clients latency-tracking latency-tracking-info-percentiles min-replicas-max-lag replica-serve-stale-data replica-ignore-maxmemory stop-writes-on-bgsave-error repl-diskless-sync activedefrag tcp-backlog cluster-node-timeout cluster-require-full-coverage")
 
 func checkRedis(args []string, params map[string]Param) (int, string) {
 	if len(args) == 0 {

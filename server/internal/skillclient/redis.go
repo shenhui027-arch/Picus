@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -69,12 +70,26 @@ func (redisDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer)
 		return nil
 	}
 	limit := call.rowLimit()
-	if rows, ok := value.([]any); ok {
+	rows, array := value.([]any)
+	boundedLog := len(args) > 1 && (strings.EqualFold(args[0], "COMMANDLOG") ||
+		strings.EqualFold(args[0], "ACL") && strings.EqualFold(args[1], "LOG"))
+	if boundedLog && !array {
+		return Errorf(KindProtocol, "invalid Redis log response")
+	}
+	if array {
 		count := len(rows)
 		var writeErr error
 		switch {
 		case len(args) >= 2 && strings.EqualFold(args[0], "SLOWLOG") && strings.EqualFold(args[1], "GET"):
 			writeErr = writeSlowLog(out, rows[:min(count, limit)])
+		case strings.EqualFold(args[0], "COMMANDLOG"):
+			metric := "bytes"
+			if strings.EqualFold(args[3], "slow") {
+				metric = "duration_us"
+			}
+			writeErr = writeRedisCommandLog(out, rows[:min(count, limit)], metric)
+		case len(args) >= 2 && strings.EqualFold(args[0], "ACL") && strings.EqualFold(args[1], "LOG"):
+			writeErr = writeRedisACLLog(out, rows[:min(count, limit)])
 		case len(args) >= 2 && strings.EqualFold(args[0], "CONFIG") && strings.EqualFold(args[1], "GET"):
 			count = len(rows) / 2
 			rows = rows[:2*min(count, limit)]
@@ -264,15 +279,19 @@ func writeRedis(out io.Writer, value any, raw bool, depth, index int) error {
 }
 
 func writeSlowLog(out io.Writer, entries []any) error {
+	return writeRedisCommandLog(out, entries, "duration_us")
+}
+
+func writeRedisCommandLog(out io.Writer, entries []any, metric string) error {
 	for _, item := range entries {
 		entry, ok := item.([]any)
 		if !ok || len(entry) < 4 {
-			return Errorf(KindProtocol, "invalid Redis SLOWLOG entry")
+			return Errorf(KindProtocol, "invalid Redis command log entry")
 		}
 		seconds, ok := entry[1].(int64)
 		args, haveArgs := entry[3].([]any)
 		if !ok || !haveArgs {
-			return Errorf(KindProtocol, "invalid Redis SLOWLOG entry")
+			return Errorf(KindProtocol, "invalid Redis command log entry")
 		}
 		client, name := "-", "-"
 		if len(entry) > 4 {
@@ -286,8 +305,8 @@ func writeSlowLog(out io.Writer, entries []any) error {
 		if len(args) != 0 {
 			command = oneLine(fmt.Sprint(args[0]))
 		}
-		line := fmt.Sprintf("id=%v at=%s duration_us=%v client=%s name=%s cmd=%s\n",
-			entry[0], time.Unix(seconds, 0).UTC().Format(time.RFC3339), entry[2], client, name, command)
+		line := fmt.Sprintf("id=%v at=%s %s=%v client=%s name=%s cmd=%s\n",
+			entry[0], time.Unix(seconds, 0).UTC().Format(time.RFC3339), metric, entry[2], client, name, command)
 		if err := finishOutput(out, []byte(line)); err != nil {
 			return err
 		}
@@ -300,7 +319,7 @@ func writeRole(out io.Writer, fields []any, limit int) (bool, error) {
 		return false, nil
 	}
 	switch role, _ := fields[0].(string); role {
-	case "master":
+	case "master", "primary":
 		if len(fields) != 3 {
 			return true, Errorf(KindProtocol, "invalid Redis ROLE response")
 		}
@@ -335,3 +354,26 @@ func writeRole(out io.Writer, fields []any, limit int) (bool, error) {
 	return false, nil
 }
 
+
+func writeRedisACLLog(out io.Writer, entries []any) error {
+	allowed := []string{"count", "reason", "context", "username", "age-seconds", "entry-id", "timestamp-created", "timestamp-last-updated"}
+	for _, item := range entries {
+		entry, ok := item.([]any)
+		if !ok || len(entry)%2 != 0 {
+			return Errorf(KindProtocol, "invalid Redis ACL LOG entry")
+		}
+		var fields []string
+		for i := 0; i < len(entry); i += 2 {
+			name, ok := entry[i].(string)
+			if ok && slices.Contains(allowed, name) {
+				fields = append(fields, name+"="+oneLine(fmt.Sprint(entry[i+1])))
+			}
+		}
+		if len(fields) > 0 {
+			if err := finishOutput(out, []byte(strings.Join(fields, " ")+"\n")); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

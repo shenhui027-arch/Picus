@@ -52,9 +52,13 @@ PostgreSQL 变慢、客户端报错或收到告警，需要把实例异常、会
 
 ## 自带工具
 
+- 在备库用 `wal_receiver` 核对接收器和最近消息时间。用 `replication` 看当前节点的下游。
+- 清理受阻时依次用 `xmin_holders`、`slot_xmin_holders`、`prepared_xacts` 排查旧快照。
+- 比较 `database_stats` 临时文件、会话和冲突计数，再用 `bgwriter`、`io` 区分后端写入和刷盘。
+
 - 连接耗尽用 `connections`、`settings`。
 - 长事务、事务中空闲与锁等待用 `activity`、`lock_waits`。
-- 慢语句用 `statement_extension`。
+- 慢语句用 `statement_digests`；扩展装在其他 schema 时，用 `statement_extension` 找位置，再用 `postgres_sql` 查看指纹和耗时。
 - 复制链路、复制槽积压用 `replication`、`replication_slots`。
 - 清理与膨胀用 `vacuum_stats`、`vacuum_progress`。
 - 检查点、WAL 与归档用 `checkpoints`、`wal_archive`、`wal_generation`、`settings`。
@@ -71,6 +75,11 @@ PostgreSQL 变慢、客户端报错或收到告警，需要把实例异常、会
 | 13–16 | 扩展新版区分 total_exec_time 和 total_plan_time，规划统计需开启；14 起另有 WAL 生成统计。 |
 | 17 | 检查点列移到 pg_stat_checkpointer，不再从 pg_stat_bgwriter 取。 |
 
+| 18 | timed/requested 包含跳过的检查点，done 才是完成数；WAL 写入与同步统计移到 io。复制槽可配置闲置失效。 |
+| 19（2026-11-19 发布） | log_lock_waits 默认开启，锁等待日志的数量应按新基线比较。 |
+
+PostgreSQL 14 已于 2026-11-12 停止上游支持。
+
 ## 判断依据
 - 等锁会话增加，且一个 `idle in transaction` 或长时间 `active` 的事务在等锁开始前已持续增长时，用持锁 PID、`application_name`、`usename` 和拓扑定位客户端。证据吻合时，报告的根因对象只写持锁事务的来源服务或任务的名称（不带数据库实例、会话号），数据库实例写在根因描述里作为受影响位置。缺持锁 PID 或客户端映射时，写明缺项，归因待确认。
 - 死锁计数上升且出现 `deadlock detected` 时，按日志里的语句对定位死锁；只有锁超时或缺死锁证据时，记录已证实的等待及缺少的计数或日志。
@@ -80,5 +89,17 @@ PostgreSQL 变慢、客户端报错或收到告警，需要把实例异常、会
 - 死元组与库体积持续增长、清理长期未推进时，排查膨胀与 vacuum。旧快照可能阻止清理，需用会话或日志确认；缺表级趋势、事务号年龄或旧快照证据时，写明待确认项。
 - 客户端看到的每次调用都固定多出同一段时间、而实例自身的执行时间、等待和资源都正常时，不是实例内部的问题，按「接口延迟升高排查」技能里固定附加延迟的判断，指向客户端到实例之间的网络或代理路径。
 
+- 备库比较接收与回放的 WAL 位点。主库的 write_lag、flush_lag、replay_lag 在长时间无 WAL 活动时可为 NULL。复制槽同时看 wal_status、safe_wal_size 和失效原因（按版本提供）。
+- 空闲未提交的 READ COMMITTED 会话可能依旧持锁。只有看到旧 backend_xmin 才把该会话记为清理阻塞候选；也检查复制槽及遗留两阶段事务。
+- 语句指纹在大版本之间可能变化。规划统计和 I/O 计时依赖独立开关，计时为零时先核对配置。
+
 ## 需要人来做的后续
 可由有授权的人只读补查 `pg_stat_activity`、`pg_blocking_pids`、复制槽状态、语句统计或执行计划。终止会话、改连接上限或日志配置、调整复制、执行 vacuum 都会改动环境，只作建议，需走审批或工单。
+
+## 参考
+
+- [PostgreSQL 17 发布说明](https://www.postgresql.org/docs/release/17.0/)
+- [PostgreSQL 18 发布说明](https://www.postgresql.org/docs/release/18.0/)
+- [PostgreSQL 19 发布说明](https://www.postgresql.org/docs/release/19.0/)
+- [语句统计扩展](https://www.postgresql.org/docs/13/pgstatstatements.html)
+- [事务清理边界](https://pganalyze.com/docs/checks/vacuum/xmin_horizon)

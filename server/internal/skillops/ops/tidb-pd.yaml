@@ -9,9 +9,9 @@
   max_output_kb: 32
   params: []
   variants:
-    # PD HTTP API v1，只读 GET（以目标系列为覆盖范围）。
+    # https://raw.githubusercontent.com/tikv/pd/master/server/api/router.go
     - http: {"path":"/pd/api/v1/stores"}
-      versions: ">=6.5 <9"
+      versions: ">=6.5"
 
 - id: tidb-pd.pd_members
   component: tidb-pd
@@ -24,9 +24,9 @@
   max_output_kb: 32
   params: []
   variants:
-    # PD HTTP API v1，只读 GET（以目标系列为覆盖范围）。
+    # https://raw.githubusercontent.com/tikv/pd/master/server/api/router.go
     - http: {"path":"/pd/api/v1/members"}
-      versions: ">=6.5 <9"
+      versions: ">=6.5"
 
 - id: tidb-pd.pd_health
   component: tidb-pd
@@ -39,9 +39,9 @@
   max_output_kb: 32
   params: []
   variants:
-    # PD HTTP API v1，只读 GET（以目标系列为覆盖范围）。
+    # https://raw.githubusercontent.com/tikv/pd/master/server/api/router.go
     - http: {"path":"/pd/api/v1/health"}
-      versions: ">=6.5 <9"
+      versions: ">=6.5"
 
 - id: tidb-pd.pd_hotspot
   component: tidb-pd
@@ -58,9 +58,9 @@
       required: true
       values: ["read","write"]
   variants:
-    # PD HTTP API v1，只读 GET（以目标系列为覆盖范围）。
+    # https://raw.githubusercontent.com/tikv/pd/master/server/api/router.go
     - http: {"path":"/pd/api/v1/hotspot/regions/{{kind}}"}
-      versions: ">=6.5 <9"
+      versions: ">=6.5"
 
 - id: tidb-pd.pd_region_check
   component: tidb-pd
@@ -77,9 +77,9 @@
       required: true
       values: ["miss-peer","down-peer","pending-peer"]
   variants:
-    # PD HTTP API v1，只读 GET（以目标系列为覆盖范围）。
+    # https://raw.githubusercontent.com/tikv/pd/master/server/api/router.go
     - http: {"path":"/pd/api/v1/regions/check/{{state}}"}
-      versions: ">=6.5 <9"
+      versions: ">=6.5"
 
 - id: tidb-pd.pd_schedule
   component: tidb-pd
@@ -92,9 +92,9 @@
   max_output_kb: 32
   params: []
   variants:
-    # PD HTTP API v1，只读 GET（以目标系列为覆盖范围）。
+    # https://raw.githubusercontent.com/tikv/pd/master/server/api/router.go
     - http: {"path":"/pd/api/v1/config/schedule"}
-      versions: ">=6.5 <9"
+      versions: ">=6.5"
 
 - id: tidb-pd.pd_schedulers
   component: tidb-pd
@@ -107,6 +107,21 @@
   max_output_kb: 32
   params: []
   variants:
-    # PD HTTP API v1，只读 GET（以目标系列为覆盖范围）。
+    # https://raw.githubusercontent.com/tikv/pd/master/server/api/router.go
     - http: {"path":"/pd/api/v1/schedulers"}
-      versions: ">=6.5 <9"
+      versions: ">=6.5"
+
+- id: tidb-pd.pd_gc_safepoint
+  component: tidb-pd
+  title: "服务 GC 位点"
+  title.zh-TW: "服務 GC 位置"
+  title.en: "Service GC safe points"
+  intent: "对照服务 GC 位点与过期时间，定位仍约束清理的服务。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://raw.githubusercontent.com/tikv/pd/v8.5.7/server/api/service_gc_safepoint.go
+    - versions: ">=6.5"
+      http: {"path":"/pd/api/v1/gc/safepoint"}

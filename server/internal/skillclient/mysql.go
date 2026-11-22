@@ -171,7 +171,13 @@ func mysqlVersion(ctx context.Context, t *Target, conn *client.Conn) (Detected, 
 		comment, _ := result.GetString(0, 1)
 		found.Traits = mysqlTraits(conn, found.Raw, comment)
 	case "starrocks", "doris":
-		if mode := mysqlOLAPMode(conn, t.Component); mode != "" {
+		mode := mysqlOLAPMode(conn, t.Component)
+		if mode == "" && t.Component == "doris" {
+			if v, ok := skilltool.DetectedVersion(t.Component, found.Raw, nil); ok && v.Matches("<3.0") {
+				mode = "shared-nothing"
+			}
+		}
+		if mode != "" {
 			found.Traits = map[string]string{"mode": mode}
 		}
 	}
@@ -226,9 +232,9 @@ func mysqlOLAPMode(conn *client.Conn, component string) string {
 	if component == "starrocks" {
 		mode, _ := mysqlTraitValue(conn, "ADMIN SHOW FRONTEND CONFIG LIKE 'run_mode'", 1)
 		switch strings.ToLower(strings.TrimSpace(mode)) {
-		case "shared_data":
+		case "shared_data", "shared-data":
 			return "shared-data"
-		case "shared_nothing":
+		case "shared_nothing", "shared-nothing":
 			return "shared-nothing"
 		}
 		if backend, ok := mysqlTraitValue(conn, "SHOW BACKENDS", 0); ok {
@@ -241,12 +247,22 @@ func mysqlOLAPMode(conn *client.Conn, component string) string {
 		}
 		return ""
 	}
-	mode, _ := mysqlTraitValue(conn, "ADMIN SHOW FRONTEND CONFIG LIKE 'deploy_mode'", 1)
+	mode, haveMode := mysqlTraitValue(conn, "ADMIN SHOW FRONTEND CONFIG LIKE 'deploy_mode'", 1)
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "cloud":
 		return "shared-data"
-	case "local":
-		return "shared-nothing"
+	case "", "local":
+		// Doris 3.x uses an empty deploy_mode in local mode and also recognizes
+		// the legacy cloud_unique_id setting. Probe both before treating empty as local.
+		if haveMode {
+			id, ok := mysqlTraitValue(conn, "ADMIN SHOW FRONTEND CONFIG LIKE 'cloud_unique_id'", 1)
+			if ok {
+				if id != "" {
+					return "shared-data"
+				}
+				return "shared-nothing"
+			}
+		}
 	}
 	if group, _ := mysqlTraitValue(conn, "SHOW COMPUTE GROUPS", 0); group != "" {
 		return "shared-data"

@@ -13,6 +13,7 @@
       required: true
       values: ["server","clients","memory","persistence","stats","replication","cpu","keyspace","commandstats"]
   variants:
+    # https://redis.io/docs/latest/commands/info/
     - redis: ["INFO","{{section}}"]
 
 - id: redis.slowlog
@@ -32,6 +33,7 @@
       max: 128
       default: "10"
   variants:
+    # https://redis.io/docs/latest/commands/slowlog-get/
     - redis: ["SLOWLOG","GET","{{count}}"]
 
 - id: redis.client_list
@@ -45,6 +47,7 @@
   max_output_kb: 64
   params: []
   variants:
+    # https://redis.io/docs/latest/commands/client-list/
     - redis: ["CLIENT","LIST"]
 
 - id: redis.role
@@ -58,6 +61,7 @@
   max_output_kb: 32
   params: []
   variants:
+    # https://redis.io/docs/latest/commands/role/
     - redis: ["ROLE"]
 
 - id: redis.latency
@@ -69,9 +73,14 @@
   timeout_seconds: 10
   max_rows: 120
   max_output_kb: 32
-  normal_pattern: "^$"
   params: []
+  requires:
+    - name: latency_monitor
+      redis: ["CONFIG","GET","latency-monitor-threshold"]
+      expect: "latency-monitor-threshold\\s+[1-9][0-9]*"
+      message: "数据源未开启：Redis 延迟监控阈值为零或配置不可读。"
   variants:
+    # https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency-monitor/
     - redis: ["LATENCY","LATEST"]
 
 - id: redis.command_latency
@@ -83,10 +92,14 @@
   timeout_seconds: 10
   max_rows: 120
   max_output_kb: 32
-  normal_pattern: "^$"
   params: []
+  requires:
+    - name: latency_tracking
+      redis: ["CONFIG","GET","latency-tracking"]
+      expect: "latency-tracking\\s+yes"
+      message: "数据源未开启：Redis latency-tracking 未开启。"
   variants:
-    # Redis 7.0 增加 INFO latencystats。
+    # https://redis.io/docs/latest/commands/info/
     - versions: ">=7.0"
       redis: ["INFO","latencystats"]
 
@@ -101,6 +114,7 @@
   max_output_kb: 32
   params: []
   variants:
+    # https://redis.io/docs/latest/commands/memory-stats/
     - redis: ["MEMORY","STATS"]
 
 - id: redis.settings
@@ -116,8 +130,9 @@
     - name: name
       type: "enum"
       required: true
-      values: ["maxmemory","maxmemory-policy","maxclients","client-output-buffer-limit","slowlog-log-slower-than","latency-monitor-threshold","save","appendonly","appendfsync"]
+      values: ["maxmemory","maxmemory-policy","maxclients","client-output-buffer-limit","slowlog-log-slower-than","latency-monitor-threshold","save","appendonly","appendfsync","slowlog-max-len","maxmemory-samples","maxmemory-clients","latency-tracking","latency-tracking-info-percentiles","repl-backlog-size","min-replicas-to-write","min-replicas-max-lag","replica-serve-stale-data","replica-ignore-maxmemory","stop-writes-on-bgsave-error","repl-diskless-sync","activedefrag","hz","timeout","tcp-backlog","cluster-node-timeout","cluster-require-full-coverage"]
   variants:
+    # https://redis.io/docs/latest/commands/config-get/
     - redis: ["CONFIG","GET","{{name}}"]
 
 - id: redis.cluster_mode
@@ -131,6 +146,7 @@
   max_output_kb: 32
   params: []
   variants:
+    # https://redis.io/docs/latest/commands/cluster-info/
     - redis: ["INFO","cluster"]
 
 - id: redis.cluster_health
@@ -144,6 +160,7 @@
   max_output_kb: 32
   params: []
   variants:
+    # https://redis.io/docs/latest/commands/cluster-info/
     - redis: ["CLUSTER","INFO"]
 
 - id: redis.cluster_nodes
@@ -157,4 +174,207 @@
   max_output_kb: 32
   params: []
   variants:
+    # https://redis.io/docs/latest/commands/cluster-info/
     - redis: ["CLUSTER","NODES"]
+
+- id: redis.error_stats
+  component: redis
+  title: "错误前缀统计"
+  title.zh-TW: "錯誤前綴統計"
+  title.en: "Error counters"
+  intent: "比较认证、只读、OOM 等错误的计数增量。ERRORSTATS_DISABLED 表示错误洪水后统计已停用。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://redis.io/docs/latest/commands/info/
+    - versions: ">=6.2"
+      redis: ["INFO","errorstats"]
+
+- id: redis.key_sizes
+  component: redis
+  title: "键大小分布"
+  title.zh-TW: "鍵大小分布"
+  title.en: "Key size distribution"
+  intent: "查看按类型和大小分档的键数量，定位异常的尺寸范围。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://redis.io/docs/latest/commands/info/
+    - versions: ">=8.0"
+      when: {"flavor":"redis"}
+      redis: ["INFO","keysizes"]
+
+- id: redis.io_threads
+  component: redis
+  title: "网络线程统计"
+  title.zh-TW: "網路執行緒統計"
+  title.en: "I/O threads"
+  intent: "对照网络线程分担的读写和连接数，核对是否集中在少数线程。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://redis.io/docs/latest/commands/info/
+    - versions: ">=8.0"
+      when: {"flavor":"redis"}
+      redis: ["INFO","threads"]
+
+- id: redis.client_list_by_type
+  component: redis
+  title: "按类型查看连接"
+  title.zh-TW: "依類型檢視連線"
+  title.en: "Clients by type"
+  intent: "先按类型缩小连接明细的查询范围。连接数很高时优先看统计。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: type
+      type: "enum"
+      default: "normal"
+      values: ["normal","master","replica","pubsub"]
+  variants:
+    # https://redis.io/docs/latest/commands/client-list/
+    - versions: ">=5.0"
+      redis: ["CLIENT","LIST","TYPE","{{type}}"]
+
+- id: redis.latency_history
+  component: redis
+  title: "延迟事件历史"
+  title.zh-TW: "延遲事件歷程"
+  title.en: "Latency history"
+  intent: "从延迟事件列表选一类事件，查看其历史采样点。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params:
+    - name: event
+      type: "enum"
+      required: true
+      values: ["command","fast-command","fork","rdb-unlink-temp-file","aof-write","aof-write-pending-fsync","aof-write-active-child","aof-write-alone","aof-fsync-always","aof-fstat","aof-rename","aof-rewrite-diff-write","active-defrag-cycle","expire-cycle","eviction-cycle","eviction-del"]
+  requires:
+    - name: latency_monitor
+      redis: ["CONFIG","GET","latency-monitor-threshold"]
+      expect: "latency-monitor-threshold\\s+[1-9][0-9]*"
+      message: "数据源未开启：Redis 延迟监控阈值为零或配置不可读。"
+  variants:
+    # https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency-monitor/
+    - versions: ">=5.0"
+      redis: ["LATENCY","HISTORY","{{event}}"]
+
+- id: redis.acl_log
+  component: redis
+  title: "认证与权限拒绝"
+  title.zh-TW: "驗證與權限拒絕"
+  title.en: "ACL denials"
+  intent: "查看近期权限拒绝的原因、次数和时间。重复拒绝可能折叠为同一条。"
+  timeout_seconds: 10
+  max_rows: 32
+  max_output_kb: 32
+  params:
+    - name: count
+      type: "int"
+      min: 1
+      max: 32
+      default: "10"
+  variants:
+    # https://redis.io/docs/latest/commands/acl-log/
+    - versions: ">=6.0"
+      redis: ["ACL","LOG","{{count}}"]
+
+- id: redis.commandlog
+  component: redis
+  title: "命令资源日志"
+  title.zh-TW: "命令資源日誌"
+  title.en: "Command log"
+  intent: "按类型查看慢命令或大请求、响应，仅显示命令名和耗时或字节数。空结果需核对所选日志阈值。"
+  timeout_seconds: 10
+  max_rows: 32
+  max_output_kb: 32
+  params:
+    - name: count
+      type: "int"
+      min: 1
+      max: 32
+      default: "10"
+    - name: kind
+      type: "enum"
+      default: "slow"
+      values: ["slow","large-request","large-reply"]
+  variants:
+    # https://valkey.io/commands/commandlog-get/
+    - versions: ">=8.1"
+      when: {"flavor":"valkey"}
+      redis: ["COMMANDLOG","GET","{{count}}","{{kind}}"]
+
+- id: redis.latency_doctor
+  component: redis
+  title: "延迟摘要"
+  title.zh-TW: "延遲摘要"
+  title.en: "Latency summary"
+  intent: "查看内置延迟经验判断，再对照原始延迟事件。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  requires:
+    - name: latency_monitor
+      redis: ["CONFIG","GET","latency-monitor-threshold"]
+      expect: "latency-monitor-threshold\\s+[1-9][0-9]*"
+      message: "数据源未开启：Redis 延迟监控阈值为零或配置不可读。"
+  variants:
+    # https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency-monitor/
+    - versions: ">=5.0"
+      redis: ["LATENCY","DOCTOR"]
+
+- id: redis.memory_doctor
+  component: redis
+  title: "内存摘要"
+  title.zh-TW: "記憶體摘要"
+  title.en: "Memory summary"
+  intent: "查看内置内存经验判断，再对照分配器与进程指标。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://redis.io/docs/latest/commands/memory-doctor/
+    - versions: ">=5.0"
+      redis: ["MEMORY","DOCTOR"]
+
+- id: redis.cluster_shards
+  component: redis
+  title: "分片与副本"
+  title.zh-TW: "分片與副本"
+  title.en: "Cluster shards"
+  intent: "查看分片角色和健康状态或集群总线连接和发送缓冲。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://redis.io/docs/latest/commands/cluster-shards/
+    - versions: ">=7.0"
+      when: {"mode":"cluster"}
+      redis: ["CLUSTER","SHARDS"]
+
+- id: redis.cluster_links
+  component: redis
+  title: "集群总线链接"
+  title.zh-TW: "叢集匯流排連結"
+  title.en: "Cluster links"
+  intent: "查看分片角色和健康状态或集群总线连接和发送缓冲。"
+  timeout_seconds: 10
+  max_rows: 120
+  max_output_kb: 32
+  params: []
+  variants:
+    # https://redis.io/docs/latest/commands/cluster-links/
+    - versions: ">=7.0"
+      when: {"mode":"cluster"}
+      redis: ["CLUSTER","LINKS"]
