@@ -3,6 +3,7 @@ package agenttools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -80,5 +81,38 @@ func TestTopologyNameAtHostWithUnknownOwnershipIsNotNotFound(t *testing.T) {
 	}
 	if res := run("nope@host-a"); res.Observation != agent.ObservationNotFound {
 		t.Errorf("confirmed miss: observation %q", res.Observation)
+	}
+}
+
+func TestTopologyNameAtHostCanSelectNodeKind(t *testing.T) {
+	const node = "worker@host-a"
+	ids := map[string]int{"container": 11, "service": 12}
+	fake := topologyQueryFake{query: func(q agent.TopologyQuery) (json.RawMessage, error) {
+		if q.Node != node {
+			t.Fatalf("node = %q, want %q", q.Node, node)
+		}
+		if q.NodeKind == "" {
+			return nil, &topology.AmbiguousNodeError{Name: node, Total: 2, Candidates: []topology.NodeCandidate{
+				{ID: 11, Kind: "container", Host: "host-a"},
+				{ID: 12, Kind: "service", Host: "host-a"},
+			}}
+		}
+		return json.RawMessage(fmt.Sprintf(`{"node":{"id":%d,"kind":%q}}`, ids[q.NodeKind], q.NodeKind)), nil
+	}}
+	tool := toolNamed(t, Builtin(newFake(nil).handler(), fake, nil), "get_topology")
+	_, err := tool.Run(t.Context(), viewer, json.RawMessage(`{"node":"worker@host-a"}`))
+	for _, want := range []string{"ID 11（container，主机 host-a", "ID 12（service，主机 host-a", "kind"} {
+		wantUserError(t, err, want)
+	}
+	for kind, id := range ids {
+		raw := json.RawMessage(fmt.Sprintf(`{"node":%q,"kind":%q}`, node, kind))
+		res, err := tool.Run(t.Context(), viewer, raw)
+		if err != nil {
+			t.Fatalf("lookup %s: %v", raw, err)
+		}
+		got := content(t, res)["node"].(map[string]any)
+		if got["id"] != float64(id) || got["kind"] != kind {
+			t.Errorf("lookup %s: %v", raw, got)
+		}
 	}
 }

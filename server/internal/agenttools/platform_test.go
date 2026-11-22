@@ -243,7 +243,7 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 		"version_commits":      {`{"repo":"core","to":"1.0.1","from":"1.0.0","offset":0,"limit":5}`},
 		"commit_detail":        {`{"repo":"core","commit":"0123456789abcdef0123456789abcdef01234567"}`},
 		"trace_versions":       {`{"repo":"core","direction":"back","path":"pool","keyword":"leak","symbol":"reuseConn"}`, `{"repo":"core","cursor":"abc"}`},
-		"get_topology": {`{"node":"a","depth":2,"impact":false}`,
+		"get_topology": {`{"node":"a","depth":2,"impact":false}`, `{"node":"a@h","kind":"container"}`,
 			`{"node":"a","direction":"upstream","relations":["calls"],"kinds":["service"],"hops":3,"limit":10,"detail":true}`},
 		"get_metric_capabilities": {`{}`, `{"device":"web-1"}`},
 		"query_kube": {

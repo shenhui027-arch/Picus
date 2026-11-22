@@ -55,7 +55,7 @@ func (m *Module) agentLimits(q agent.TopologyQuery) agentLimits {
 
 // Query gives the overview or walks from a named node within the requested limits.
 func (m *Module) Query(ctx context.Context, user auth.User, q agent.TopologyQuery) (json.RawMessage, error) {
-	g, warnings, id, err := m.agentGraph(ctx, user, q.Node, q.Direction == "upstream")
+	g, warnings, id, err := m.agentGraph(ctx, user, q.Node, q.NodeKind, q.Direction == "upstream")
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +67,7 @@ func (m *Module) Query(ctx context.Context, user auth.User, q agent.TopologyQuer
 
 // Impact returns what is affected when node is unavailable, nearest first.
 func (m *Module) Impact(ctx context.Context, user auth.User, node string) (json.RawMessage, error) {
-	g, _, id, err := m.agentGraph(ctx, user, node, true)
+	g, _, id, err := m.agentGraph(ctx, user, node, "", true)
 	if err != nil {
 		return nil, err
 	}
@@ -319,9 +319,12 @@ func (g *graph) agentImpact(start int64, limit int) map[string]any {
 }
 
 // NodeNotFoundError reports that no topology node matched the requested name or ID.
-type NodeNotFoundError struct{ Name string }
+type NodeNotFoundError struct{ Name, Kind string }
 
 func (e *NodeNotFoundError) Error() string {
+	if e.Kind != "" {
+		return fmt.Sprintf("没有找到名为或 ID 为「%s」、类型为 %s 的节点", e.Name, e.Kind)
+	}
 	return fmt.Sprintf("没有找到名为或 ID 为「%s」的节点；不带 node 调用可以先看概览里有哪些节点", e.Name)
 }
 
@@ -346,7 +349,7 @@ type AmbiguousNodeError struct {
 }
 
 func (e *AmbiguousNodeError) Error() string {
-	return fmt.Sprintf("有 %d 个节点叫「%s」：%s；请改用 ID，或写成「名称@主机」重试", e.Total, e.Name, candidateList(e.Candidates, e.Total))
+	return fmt.Sprintf("有 %d 个节点匹配「%s」：%s；请改用 ID，或用「名称@主机」和 kind（起点类型）缩小范围", e.Total, e.Name, candidateList(e.Candidates, e.Total))
 }
 
 func (e *AmbiguousNodeError) Unwrap() error {
@@ -396,40 +399,48 @@ func candidateList(candidates []NodeCandidate, total int) string {
 	return summary
 }
 
-// agentGraph checks the role and finds the requested node. Impact walks show containers as nodes.
-func (m *Module) agentGraph(ctx context.Context, user auth.User, node string, showContainers bool) (*graph, []*reason, int64, error) {
+// agentGraph resolves the starting node before collapsing containers for the ordinary walk.
+func (m *Module) agentGraph(ctx context.Context, user auth.User, node, kind string, showContainers bool) (*graph, []*reason, int64, error) {
 	if !user.Can("viewer") {
 		return nil, nil, 0, &agent.UserError{Message: "没有权限查看拓扑"}
 	}
 	node = strings.TrimSpace(node)
-	g, _, warnings, _, err := m.loadGraph(ctx, true, showContainers && node != "")
+	fold := kind != string(discover.KindInterface)
+	g, snap, warnings, data, err := m.loadGraph(ctx, fold, node != "")
 	if err != nil {
 		return nil, nil, 0, err
 	}
 	if node == "" {
 		return g, warnings, 0, nil
 	}
-	id, err := g.resolveNode(node)
+	id, err := g.resolveNode(node, kind)
 	if err != nil {
 		return nil, nil, 0, err
+	}
+	if !showContainers && g.nodes[id].kind() != string(discover.KindContainer) &&
+		slices.ContainsFunc(snap.nodes, func(n nodeRow) bool { return n.Kind == string(discover.KindContainer) && n.OwnerID != 0 }) {
+		g = m.presentGraph(snap, data, fold, false)
 	}
 	return g, warnings, id, nil
 }
 
 // resolveNode finds the node a query names: a node id, an exact name (case-insensitive), or, for a
-// name no node has, "name@host" picking the node of that name on that host. If no node is confirmed
-// on that host but some nodes of that name have an unknown host, it reports NodeHostUnknownError.
-func (g *graph) resolveNode(node string) (int64, error) {
+// name no node of the requested kind has, "name@host" picking a node of that name on that host.
+// If matching nodes have an unknown host and none is confirmed there, it reports NodeHostUnknownError.
+func (g *graph) resolveNode(node, kind string) (int64, error) {
 	// An id wins over a name; a node may well be named "443", so a number that is no id falls through.
 	if n, err := strconv.ParseInt(node, 10, 64); err == nil {
 		if id := g.visible(n); g.nodes[id] != nil {
+			if kind != "" && g.nodes[id].kind() != kind {
+				return 0, &NodeNotFoundError{Name: node, Kind: kind}
+			}
 			return id, nil
 		}
 	}
 	var found []*gnode
 	for _, id := range g.order {
 		n := g.nodes[id]
-		if strings.EqualFold(n.row.Name, node) {
+		if (kind == "" || n.kind() == kind) && strings.EqualFold(n.row.Name, node) {
 			found = append(found, n)
 		}
 	}
@@ -438,7 +449,7 @@ func (g *graph) resolveNode(node string) (int64, error) {
 		var unknown []*gnode
 		for _, id := range g.order {
 			n := g.nodes[id]
-			if !strings.EqualFold(n.row.Name, name) {
+			if (kind != "" && n.kind() != kind) || !strings.EqualFold(n.row.Name, name) {
 				continue
 			}
 			if h := g.hostOf(id); h == nil {
@@ -455,7 +466,7 @@ func (g *graph) resolveNode(node string) (int64, error) {
 	}
 	switch len(found) {
 	case 0:
-		return 0, &NodeNotFoundError{Name: node}
+		return 0, &NodeNotFoundError{Name: node, Kind: kind}
 	case 1:
 		return found[0].row.ID, nil
 	default:
@@ -490,9 +501,33 @@ func (g *graph) candidates(found []*gnode) []NodeCandidate {
 	return candidates[:min(len(candidates), agentMaxAmbiguous)]
 }
 
-// hostOf is the host a node sits on: the first host up its owner chain (passing through folded
-// containers and interfaces via g.folded), else the only host it runs_on. nil when neither says.
+// hostOf is the host a node sits on: first by ownership, else the only host it runs on, directly
+// or in a container. nil when neither says.
 func (g *graph) hostOf(id int64) *gnode {
+	if host := g.ownerHost(id); host != nil {
+		return host
+	}
+	var host *gnode
+	for _, e := range g.adj[id] {
+		if e.From != id || e.Relation != relationRunsOn {
+			continue
+		}
+		n := g.nodes[e.To]
+		if n != nil && n.kind() == string(discover.KindContainer) {
+			n = g.ownerHost(e.To)
+		}
+		if n == nil || n.kind() != string(discover.KindHost) {
+			continue
+		}
+		if host != nil && host != n {
+			return nil
+		}
+		host = n
+	}
+	return host
+}
+
+func (g *graph) ownerHost(id int64) *gnode {
 	for owner, hops := g.nodes[id].row.OwnerID, 0; owner != 0 && owner != id && hops < 8; hops++ {
 		if n := g.nodes[owner]; n != nil {
 			if n.kind() == string(discover.KindHost) {
@@ -503,19 +538,5 @@ func (g *graph) hostOf(id int64) *gnode {
 			owner = g.folded[owner]
 		}
 	}
-	var host *gnode
-	for _, e := range g.adj[id] {
-		if e.From != id || e.Relation != relationRunsOn {
-			continue
-		}
-		n := g.nodes[e.To]
-		if n == nil || n.kind() != string(discover.KindHost) {
-			continue
-		}
-		if host != nil && host != n {
-			return nil
-		}
-		host = n
-	}
-	return host
+	return nil
 }

@@ -395,6 +395,9 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 		!strings.Contains(first.System, "submit_report") {
 		t.Fatalf("first request: %q / %q", first.System, first.Messages[0].Text)
 	}
+	if !strings.Contains(first.System, "网络路径出现固定附加延迟") || !strings.Contains(first.System, "调用方→下游") {
+		t.Fatal("the investigator must receive guidance to conclude at the network path and name both endpoints before loading any skill")
+	}
 }
 
 func TestReportCitesFindingsFromSpecialistCutByClosing(t *testing.T) {
