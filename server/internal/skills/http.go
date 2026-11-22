@@ -228,7 +228,7 @@ func (m *Module) toolRunsHandler(w http.ResponseWriter, r *http.Request, _ auth.
 		m.failed(w, r, errNotFound)
 		return
 	}
-	if !slices.ContainsFunc(e.Tools, func(t declaredTool) bool { return t.Name == tool }) {
+	if !listedTool(e, tool) {
 		m.failed(w, r, errToolNotFound)
 		return
 	}

@@ -58,6 +58,10 @@ type SkillToolResult struct {
 	Program    string `json:"program,omitempty"`    // command or interpreter name, with " (native)" for native commands, empty for builtins
 	Connection string `json:"connection,omitempty"` // the connection used, "" for none
 	Address    string `json:"address,omitempty"`    // the address supplied to the tool, "" for container defaults
+	Component  string `json:"component,omitempty"`
+	Version    string `json:"version,omitempty"`
+	Variant    string `json:"variant,omitempty"`
+	Attempts   int    `json:"attempts,omitempty"`
 }
 
 // SkillToolScope is the owner's switches for skill tools and the connections the Edge has, as it
@@ -77,4 +81,5 @@ type SkillConnection struct {
 	Name      string `json:"name"`
 	Component string `json:"component"`
 	Address   string `json:"address"` // host:port; several, separated by commas, for a cluster's bootstrap list
+	Version   string `json:"version,omitempty"`
 }

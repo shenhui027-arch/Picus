@@ -1,0 +1,214 @@
+package skilltool
+
+import (
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// Operation is a catalog operation resolved for one run: the platform sends it inside Tool.Op, the
+// Edge picks one variant by the version it detects.
+type Operation struct {
+	Name     string    `json:"name"`
+	Variants []Variant `json:"variants"` // in catalog order: site variants first, then newest built-in first
+}
+
+type Variant struct {
+	Versions string  `json:"versions,omitempty"` // range expression, "" for any
+	Flavor   string  `json:"flavor,omitempty"`   // "" for any
+	Request  Request `json:"request"`            // may hold {{param}} placeholders, see RenderRequest
+}
+
+// Diagnostic marks a tool whose request the model writes; its params are fixed per protocol (DiagnosticParams).
+type Diagnostic struct {
+	Protocol string `json:"protocol"`
+}
+
+func DiagnosticParams(protocol string) []Param {
+	statement := Param{Name: "statement", Type: TypeText, Required: true, Description: "一条 SELECT、SHOW 或 EXPLAIN，只能查系统库"}
+	switch protocol {
+	case ProtocolMySQL:
+		return []Param{statement, {Name: "format", Type: TypeEnum, Values: []string{"table", "vertical", "batch"}, Default: "table"}}
+	case ProtocolPostgres:
+		return []Param{statement, {Name: "format", Type: TypeEnum, Values: []string{"aligned", "expanded", "unaligned"}, Default: "aligned"},
+			{Name: "database", Type: TypeString, Pattern: databasePattern}}
+	case ProtocolRedis:
+		return []Param{{Name: "command", Type: TypeText, Required: true, Description: "一条诊断命令和参数，空格分隔，参数含空格时用双引号"}}
+	case ProtocolKafka:
+		params := []Param{{Name: "request", Type: TypeEnum, Values: slices.Sorted(maps.Keys(KafkaRequestTypes)), Required: true}}
+		for _, name := range []string{"group", "topic", "broker", "internal", "view"} {
+			params = append(params, Param{Name: name, Type: TypeString, Pattern: kafkaParams[name]})
+		}
+		return params
+	case ProtocolZooKeeper:
+		return []Param{{Name: "word", Type: TypeEnum, Required: true, Values: slices.Clone(FourLetterWords)}}
+	case ProtocolHTTP:
+		return []Param{{Name: "path", Type: TypeText, Required: true, Description: "GET 路径"},
+			{Name: "query", Type: TypeText, Description: "可选查询参数，格式 k=v&k2=v2"}}
+	default:
+		return nil
+	}
+}
+
+// DiagnosticRequest builds the request of a diagnostic call from its checked argument values.
+func DiagnosticRequest(protocol string, values map[string]string) (Request, error) {
+	switch protocol {
+	case ProtocolMySQL, ProtocolPostgres:
+		return Request{SQL: &SQLRequest{Statement: values["statement"], Format: values["format"], Database: values["database"]}}, nil
+	case ProtocolRedis:
+		args, err := redisDiagnosticArgs(values["command"])
+		return Request{Redis: args}, err
+	case ProtocolKafka:
+		r := &KafkaRequest{Type: values["request"], Params: make(map[string]string)}
+		allowed, ok := KafkaRequestTypes[r.Type]
+		if !ok {
+			return Request{}, refuseRequest("kafka.type", "kafka", "未知的 Kafka 管理查询类型")
+		}
+		for name, value := range values {
+			if name == "request" {
+				continue
+			}
+			if _, ok := allowed[name]; !ok {
+				return Request{}, refuseRequest("kafka.param", "kafka", "该 Kafka 查询不接受参数 "+name)
+			}
+			r.Params[name] = value
+		}
+		return Request{Kafka: r}, nil
+	case ProtocolZooKeeper:
+		return Request{FourLetter: values["word"]}, nil
+	case ProtocolHTTP:
+		r := &HTTPRequest{Path: values["path"], Query: make(map[string]string)}
+		if query := values["query"]; query != "" {
+			for pair := range strings.SplitSeq(query, "&") {
+				key, value, ok := strings.Cut(pair, "=")
+				if !ok || key == "" || value == "" {
+					return Request{}, refuseRequest("http.path", "http", "查询参数要写成 k=v&k2=v2")
+				}
+				if _, duplicate := r.Query[key]; duplicate {
+					return Request{}, refuseRequest("http.path", "http", "查询参数名不能重复")
+				}
+				r.Query[key] = value
+			}
+		}
+		return Request{HTTP: r}, nil
+	default:
+		return Request{}, refuseRequest("request.protocol", "", "未知的诊断协议")
+	}
+}
+
+func redisDiagnosticArgs(command string) ([]string, error) {
+	var args []string
+	var arg strings.Builder
+	inQuote, started := false, false
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+		switch {
+		case c == '"':
+			inQuote = !inQuote
+			started = true
+		case inQuote && c == '\\' && i+1 < len(command) && (command[i+1] == '"' || command[i+1] == '\\'):
+			i++
+			arg.WriteByte(command[i])
+		case c == ' ' && !inQuote:
+			if started {
+				args = append(args, arg.String())
+				arg.Reset()
+				started = false
+			}
+		default:
+			arg.WriteByte(c)
+			started = true
+		}
+	}
+	if inQuote {
+		return nil, refuseRequest("redis.command", "redis", "参数的双引号未闭合")
+	}
+	if started {
+		args = append(args, arg.String())
+	}
+	if len(args) == 0 {
+		return nil, refuseRequest("redis.command", "redis", "需要一条 Redis 诊断命令")
+	}
+	return args, nil
+}
+
+var embeddedRequestValue = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+
+// RenderRequest fills a variant's placeholders from checked values (like Render: int and enum may be
+// embedded in SQL and paths; string and text only as whole values; address is not allowed).
+func RenderRequest(r Request, values map[string]string) (Request, error) {
+	return mapRequest(r, func(field, template string) (string, error) {
+		// Replace only the tokens in the template. Inserted values are never expanded again.
+		var result strings.Builder
+		rest := template
+		for {
+			start := strings.Index(rest, "{{")
+			if start < 0 {
+				result.WriteString(rest)
+				return result.String(), nil
+			}
+			result.WriteString(rest[:start])
+			match := placeholderPattern.FindStringSubmatch(rest[start:])
+			if match == nil || !strings.HasPrefix(rest[start:], match[0]) || match[1] == AddressPlaceholder {
+				return "", fmt.Errorf("%s：占位符无效", field)
+			}
+			replacement, present := values[match[1]]
+			if template != match[0] && (!present || !embeddedRequestValue.MatchString(replacement)) {
+				return "", fmt.Errorf("%s：内嵌占位符需要安全的整数或枚举取值", field)
+			}
+			result.WriteString(replacement)
+			rest = rest[start+len(match[0]):]
+		}
+	})
+}
+
+func mapRequest(r Request, transform func(field, value string) (string, error)) (Request, error) {
+	var err error
+	field := func(name, value string) string {
+		if err != nil {
+			return ""
+		}
+		var result string
+		result, err = transform(name, value)
+		return result
+	}
+	values := func(prefix string, src map[string]string) map[string]string {
+		if src == nil {
+			return nil
+		}
+		dst := make(map[string]string, len(src))
+		for _, name := range slices.Sorted(maps.Keys(src)) {
+			value := field(prefix+name, src[name])
+			if value != "" || src[name] == "" {
+				dst[name] = value
+			}
+		}
+		return dst
+	}
+	if r.SQL != nil {
+		r.SQL = &SQLRequest{Statement: field("sql.statement", r.SQL.Statement),
+			Format: field("sql.format", r.SQL.Format), Database: field("sql.database", r.SQL.Database)}
+	}
+	if r.Redis != nil {
+		args := make([]string, 0, len(r.Redis))
+		for i, arg := range r.Redis {
+			value := field(fmt.Sprintf("redis[%d]", i), arg)
+			if value != "" || arg == "" {
+				args = append(args, value)
+			}
+		}
+		r.Redis = args
+	}
+	if r.Kafka != nil {
+		r.Kafka = &KafkaRequest{Type: field("kafka.type", r.Kafka.Type), Params: values("kafka.params.", r.Kafka.Params)}
+	}
+	if r.FourLetter != "" {
+		r.FourLetter = field("four_letter", r.FourLetter)
+	}
+	if r.HTTP != nil {
+		r.HTTP = &HTTPRequest{Path: field("http.path", r.HTTP.Path), Query: values("http.query.", r.HTTP.Query)}
+	}
+	return r, err
+}

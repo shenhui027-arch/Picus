@@ -1,0 +1,71 @@
+- id: tidb-pd.pd_stores
+  title: PD 存储节点
+  title.zh-TW: PD 儲存節點
+  title.en: PD stores
+  intent: >-
+    返回 PD 记录的存储节点及状态。核对 TiKV 登记和调度状态时用。
+  component: tidb-pd
+  timeout_seconds: 15
+  variants:
+    - versions: ">=4.0"
+      http: {path: "/pd/api/v1/stores"}
+
+- id: tidb-pd.pd_members
+  title: PD 成员
+  title.zh-TW: PD 成員
+  title.en: PD members
+  intent: >-
+    返回 PD 成员和 Leader。排查控制面成员变化或选主时用。
+  component: tidb-pd
+  timeout_seconds: 15
+  variants:
+    - versions: ">=4.0"
+      http: {path: "/pd/api/v1/members"}
+
+- id: tidb-pd.pd_health
+  title: PD 健康
+  title.zh-TW: PD 健康
+  title.en: PD health
+  intent: >-
+    返回各 PD 成员的健康状态。排查 PD 不可达时用。
+  component: tidb-pd
+  timeout_seconds: 15
+  variants:
+    - versions: ">=4.0"
+      http: {path: "/pd/api/v1/health"}
+
+- id: tidb-pd.pd_hotspot
+  title: 热点 Region
+  title.zh-TW: 熱點 Region
+  title.en: Hot regions
+  intent: >-
+    返回 PD 识别的读或写热点 Region。排查流量集中或节点倾斜时用。
+  component: tidb-pd
+  timeout_seconds: 15
+  params:
+    - name: kind
+      type: enum
+      required: true
+      values: [read, write]
+      description: 热点类型
+  variants:
+    - versions: ">=4.0"
+      http: {path: "/pd/api/v1/hotspot/regions/{{kind}}"}
+
+- id: tidb-pd.pd_region_check
+  title: Region 状态检查
+  title.zh-TW: Region 狀態檢查
+  title.en: Region checks
+  intent: >-
+    返回命中所选异常状态的 Region。排查副本异常、空 Region 或大小异常时用。
+  component: tidb-pd
+  timeout_seconds: 15
+  params:
+    - name: state
+      type: enum
+      required: true
+      values: [miss-peer, extra-peer, down-peer, pending-peer, offline-peer, empty-region, learner-peer, oversized-region, undersized-region]
+      description: Region 检查状态
+  variants:
+    - versions: ">=4.0"
+      http: {path: "/pd/api/v1/regions/check/{{state}}"}

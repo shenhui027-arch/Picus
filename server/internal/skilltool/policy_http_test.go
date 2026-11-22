@@ -37,7 +37,7 @@ func TestHTTPTemplatePolicyAndRendering(t *testing.T) {
 		Params: []Param{{Name: "kind", Type: TypeEnum, Required: true, Values: []string{"read", "write"}}},
 		Builtin: &Builtin{Name: BuiltinHTTPGet, Args: map[string]string{"path": "/pd/api/v1/hotspot/regions/{{kind}}"}},
 	}
-	if problems := Check(Manifest{Version: Version, Tools: []Tool{tool}}); len(problems) != 0 {
+	if problems := Check(Manifest{Version: ManifestVersion, Tools: []Tool{tool}}); len(problems) != 0 {
 		t.Fatal(problems)
 	}
 	if v := CheckReadOnly(tool); v != nil {

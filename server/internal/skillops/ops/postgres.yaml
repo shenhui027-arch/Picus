@@ -1,0 +1,84 @@
+- id: postgres.activity
+  title: 活动会话
+  title.zh-TW: 活動工作階段
+  title.en: Active sessions
+  intent: >-
+    列出当前不空闲的会话：用户、库、应用名、来源、状态、等待事件、事务和语句各自已经持续多久、
+    语句的前 200 个字符，按语句开始时间从早到晚。连接数或活跃会话数上升，要知道此刻是哪些语句在跑、
+    有没有 idle in transaction 的长事务时用。
+  component: postgres
+  timeout_seconds: 15
+  params:
+    - name: limit
+      type: int
+      min: 1
+      max: 100
+      default: "30"
+      description: 最多返回多少行
+  variants:
+    - versions: ">=9.6"
+      sql: {statement: "SELECT pid, usename, datname, application_name, client_addr, state, wait_event_type, wait_event, now() - xact_start AS xact_age, now() - query_start AS query_age, left(query, 200) AS query FROM pg_stat_activity WHERE state <> 'idle' AND pid <> pg_backend_pid() ORDER BY query_start LIMIT {{limit}}", format: "expanded"}
+    - versions: "<9.6"
+      sql: {statement: "SELECT pid, usename, datname, application_name, client_addr, state, waiting, now() - xact_start AS xact_age, now() - query_start AS query_age, left(query, 200) AS query FROM pg_stat_activity WHERE state <> 'idle' AND pid <> pg_backend_pid() ORDER BY query_start LIMIT {{limit}}", format: "expanded"}
+
+- id: postgres.lock_waits
+  title: 锁等待
+  title.zh-TW: 鎖等待
+  title.en: Lock waits
+  intent: 返回等待锁的会话、阻塞会话、等待时长和语句摘要。指标显示锁等待上升时用，可再用 activity 查会话。旧版本通过 pg_locks 匹配已持有的冲突锁。
+  component: postgres
+  timeout_seconds: 15
+  variants:
+    - versions: ">=9.6"
+      sql: {statement: "SELECT a.pid, a.usename, a.datname, pg_blocking_pids(a.pid) AS blocked_by, a.wait_event_type, a.wait_event, now() - a.query_start AS waiting, left(a.query, 200) AS query FROM pg_stat_activity a WHERE cardinality(pg_blocking_pids(a.pid)) > 0 ORDER BY a.query_start", format: "expanded"}
+    - versions: "<9.6"
+      sql:
+        statement: >-
+          SELECT DISTINCT a.pid, a.usename, a.datname, b.pid AS blocked_by, now() - a.query_start AS waiting, left(a.query, 200) AS query, a.query_start
+          FROM pg_locks w
+          JOIN pg_locks b ON b.locktype = w.locktype AND b.database IS NOT DISTINCT FROM w.database
+            AND b.relation IS NOT DISTINCT FROM w.relation AND b.page IS NOT DISTINCT FROM w.page
+            AND b.tuple IS NOT DISTINCT FROM w.tuple AND b.virtualxid IS NOT DISTINCT FROM w.virtualxid
+            AND b.transactionid IS NOT DISTINCT FROM w.transactionid AND b.classid IS NOT DISTINCT FROM w.classid
+            AND b.objid IS NOT DISTINCT FROM w.objid AND b.objsubid IS NOT DISTINCT FROM w.objsubid
+            AND b.granted AND b.pid <> w.pid
+          JOIN pg_stat_activity a ON a.pid = w.pid
+          WHERE NOT w.granted AND CASE w.mode
+            WHEN 'AccessShareLock' THEN b.mode = 'AccessExclusiveLock'
+            WHEN 'RowShareLock' THEN b.mode IN ('ExclusiveLock', 'AccessExclusiveLock')
+            WHEN 'RowExclusiveLock' THEN b.mode IN ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
+            WHEN 'ShareUpdateExclusiveLock' THEN b.mode IN ('ShareUpdateExclusiveLock', 'ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
+            WHEN 'ShareLock' THEN b.mode IN ('RowExclusiveLock', 'ShareUpdateExclusiveLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
+            WHEN 'ShareRowExclusiveLock' THEN b.mode IN ('RowExclusiveLock', 'ShareUpdateExclusiveLock', 'ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
+            WHEN 'ExclusiveLock' THEN b.mode <> 'AccessShareLock'
+            WHEN 'AccessExclusiveLock' THEN TRUE
+            ELSE FALSE END
+          ORDER BY a.query_start
+        format: expanded
+
+- id: postgres.replication
+  title: 流复制状态
+  title.zh-TW: 串流複寫狀態
+  title.en: Replication status
+  intent: >-
+    在主库上列出每个备库的连接状态、同步方式、落后主库多少字节，以及写入、刷盘、回放三段各自的延迟。
+    指标只有总的复制延迟，要知道是哪个备库落后、慢在哪一段时用。返回为空表示没有备库连着。
+  component: postgres
+  timeout_seconds: 15
+  variants:
+    - versions: ">=10"
+      sql: {statement: "SELECT application_name, client_addr, state, sync_state, pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) AS replay_lag_bytes, write_lag, flush_lag, replay_lag FROM pg_stat_replication", format: "expanded"}
+    - versions: "<10"
+      sql: {statement: "SELECT application_name, client_addr, state, sync_state, pg_xlog_location_diff(pg_current_xlog_location(), replay_location) AS replay_lag_bytes FROM pg_stat_replication", format: "expanded"}
+
+- id: postgres.settings
+  component: postgres
+  title: 运行参数
+  title.zh-TW: 執行參數
+  title.en: Settings
+  intent: 返回指定 PostgreSQL 参数当前的值、单位和来源。核对连接数、内存或 WAL 设置时用。
+  timeout_seconds: 15
+  params:
+    - {name: name, type: enum, required: true, values: [max_connections, shared_buffers, work_mem, statement_timeout, idle_in_transaction_session_timeout, max_wal_size, wal_level, synchronous_commit]}
+  variants:
+    - sql: {statement: "SELECT name, setting, unit, source FROM pg_settings WHERE name = '{{name}}'"}

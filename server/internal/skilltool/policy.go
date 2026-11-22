@@ -26,7 +26,8 @@ import (
 // Violation says why a tool is not read-only.
 type Violation struct {
 	Field  string // "command.programs[0]", "command.args[4]", "builtin.args.word"
-	Reason string // short, in English: "option --delete is not allowed for kafka-topics"
+	Reason string // short, without quoting argument values
+	Rule string // protocol-level policy rule; empty for legacy tools
 }
 
 func (v *Violation) Error() string { return v.Field + ": " + v.Reason }
@@ -52,11 +53,15 @@ func CheckReadOnly(t Tool) *Violation {
 	switch t.Kind() {
 	case KindScript:
 		return nil
+	case KindOp:
+		return checkOperation(t, params)
+	case KindDiagnostic:
+		return checkDiagnostic(t)
 	case KindBuiltin:
 		return checkBuiltin(t.Component, t.Builtin.Name, t.Builtin.Args, params)
 	case KindCommand:
 		if len(t.Command.Programs) == 0 {
-			return &Violation{"command.programs", "a program is required"}
+			return &Violation{Field: "command.programs", Reason: "a program is required"}
 		}
 		for i, program := range t.Command.Programs {
 			if v := checkArgv(t.Component, program, t.Command.Args, params, i); v != nil {
@@ -65,7 +70,7 @@ func CheckReadOnly(t Tool) *Violation {
 		}
 		return nil
 	default:
-		return &Violation{"kind", "invalid tool kind"}
+		return &Violation{Field: "kind", Reason: "invalid tool kind"}
 	}
 }
 
@@ -173,7 +178,7 @@ var (
 )
 
 func argvViolation(index int, reason string) *Violation {
-	return &Violation{fmt.Sprintf("command.args[%d]", index), reason}
+	return &Violation{Field: fmt.Sprintf("command.args[%d]", index), Reason: reason}
 }
 
 func checkArgv(component, program string, args []string, params map[string]Param, programIndex int) *Violation {
@@ -182,7 +187,7 @@ func checkArgv(component, program string, args []string, params map[string]Param
 	}
 	policy, ok := commandPolicies[program]
 	if !ok || !slices.Contains(policy.components, component) {
-		return &Violation{fmt.Sprintf("command.programs[%d]", programIndex), "program is not allowed for the component"}
+		return &Violation{Field: fmt.Sprintf("command.programs[%d]", programIndex), Reason: "program is not allowed for the component"}
 	}
 
 	type positional struct {
@@ -271,14 +276,14 @@ func checkArgv(component, program string, args []string, params map[string]Param
 	switch component {
 	case ComponentKafka:
 		if !haveBootstrap {
-			return &Violation{"command.args", "bootstrap server is required"}
+			return &Violation{Field: "command.args", Reason: "bootstrap server is required"}
 		}
 		if len(required) != 0 && !haveAction {
-			return &Violation{"command.args", "a read-only Kafka action is required"}
+			return &Violation{Field: "command.args", Reason: "a read-only Kafka action is required"}
 		}
 		if program == "kafka-metadata-quorum" {
 			if len(positions) != 1 || positions[0].value != "describe" {
-				return &Violation{"command.args", "the only allowed Kafka quorum subcommand is describe"}
+				return &Violation{Field: "command.args", Reason: "the only allowed Kafka quorum subcommand is describe"}
 			}
 			return nil
 		}
@@ -291,12 +296,12 @@ func checkArgv(component, program string, args []string, params map[string]Param
 			if index >= 0 && index < len(positions) {
 				return argvViolation(positions[index].index, reason)
 			}
-			return &Violation{"command.args", reason}
+			return &Violation{Field: "command.args", Reason: reason}
 		}
 		return nil
 	}
 	if info, ok := LookupComponent(component); ok && info.SQL != nil && !haveStatement {
-		return &Violation{"command.args", "exactly one SQL statement is required"}
+		return &Violation{Field: "command.args", Reason: "exactly one SQL statement is required"}
 	}
 	if len(positions) > 0 {
 		return argvViolation(positions[0].index, "positional arguments are not allowed")
@@ -340,7 +345,7 @@ func checkBuiltin(component, name string, args map[string]string, params map[str
 	info, ok := LookupComponent(component)
 	policy := builtinPolicies[name]
 	if !ok || !slices.Contains(policy.protocols, info.Protocol) {
-		return &Violation{"builtin.name", "built-in operation is not allowed for the component"}
+		return &Violation{Field: "builtin.name", Reason: "built-in operation is not allowed for the component"}
 	}
 	return policy.check(component, args, params)
 }
@@ -348,7 +353,7 @@ func checkBuiltin(component, name string, args map[string]string, params map[str
 func checkFourLetter(_ string, args map[string]string, params map[string]Param) *Violation {
 	word, ok := args["word"]
 	if !ok || len(args) != 1 {
-		return &Violation{"builtin.args", "exactly one word argument is required"}
+		return &Violation{Field: "builtin.args", Reason: "exactly one word argument is required"}
 	}
 	if param, whole := wholePlaceholder(word); params != nil && whole {
 		p := params[param]
@@ -360,7 +365,7 @@ func checkFourLetter(_ string, args map[string]string, params map[string]Param) 
 	} else if slices.Contains(FourLetterWords, word) {
 		return nil
 	}
-	return &Violation{"builtin.args.word", "ZooKeeper word is not allowed"}
+	return &Violation{Field: "builtin.args.word", Reason: "ZooKeeper word is not allowed"}
 }
 
 var redisConfigNames = strings.Fields("maxmemory maxmemory-policy maxclients timeout tcp-keepalive save appendonly appendfsync slowlog-log-slower-than slowlog-max-len repl-backlog-size min-replicas-to-write databases hz")

@@ -1,0 +1,153 @@
+package skilltool
+
+import (
+	"fmt"
+	"reflect"
+	"strconv"
+	"strings"
+)
+
+func checkDiagnostic(t Tool) *Violation {
+	info, ok := LookupComponent(t.Component)
+	if !ok || t.Diagnostic.Protocol != info.Protocol {
+		return refuseRequest("request.protocol", "diagnostic.protocol", "诊断工具的协议与组件不符")
+	}
+	return nil
+}
+
+func checkOperationStructure(t Tool) *Violation {
+	if t.Op.Name != t.Name || len(t.Op.Variants) == 0 {
+		return refuseRequest("request.protocol", "op", "操作名必须与工具名一致，且至少需要一个变体")
+	}
+	for i, variant := range t.Op.Variants {
+		base := fmt.Sprintf("op.variants[%d]", i)
+		if err := CheckVersions(variant.Versions); err != nil {
+			return refuseRequest("request.protocol", base+".versions", err.Error())
+		}
+		if !validVariantFlavor(t.Component, variant.Flavor) {
+			return refuseRequest("request.protocol", base+".flavor", "该组件没有指定的版本类型")
+		}
+		info, ok := LookupComponent(t.Component)
+		if !ok || variant.Request.field() == "" || variant.Request.field() != requestField(info.Protocol) {
+			return refuseRequest("request.protocol", base+".request", "请求必须且只能填写与组件协议匹配的字段")
+		}
+	}
+	return nil
+}
+
+func checkOperation(t Tool, params map[string]Param) *Violation {
+	if v := checkOperationStructure(t); v != nil {
+		return v
+	}
+	for i, variant := range t.Op.Variants {
+		base := fmt.Sprintf("op.variants[%d]", i)
+		if v := checkOperationVariant(t.Component, variant.Request, params); v != nil {
+			v.Field = base + "." + v.Field
+			return v
+		}
+	}
+	return nil
+}
+
+func validVariantFlavor(component, flavor string) bool {
+	return flavor == "" || component == ComponentMySQL && flavor == "mariadb" ||
+		component == ComponentKafka && (flavor == "kraft" || flavor == "zookeeper")
+}
+
+func checkOperationVariant(component string, r Request, params map[string]Param) *Violation {
+	var names []string
+	choices := make(map[string][]string)
+	variants := 1
+	_, err := mapRequest(r, func(field, template string) (string, error) {
+		for _, match := range placeholderPattern.FindAllStringSubmatch(template, -1) {
+			name := match[1]
+			param := params[name]
+			if match[0] != template && param.Type != TypeInt && param.Type != TypeEnum {
+				return "", fmt.Errorf("内嵌占位符必须是整数或枚举")
+			}
+			var values []string
+			switch param.Type {
+			case TypeInt:
+				values = []string{strconv.Itoa(param.Min)}
+				if param.Min != param.Max {
+					values = append(values, strconv.Itoa(param.Max))
+				}
+			case TypeEnum:
+				values = param.Values
+			case TypeBool:
+				values = []string{"false", "true"}
+			case TypeString:
+				sample, ok := operationStringSample(param, field)
+				if !ok {
+					return "", fmt.Errorf("该位置需要固定值、整数或枚举，或使用请求字段规定的字符串格式")
+				}
+				values = []string{sample}
+			default:
+				return "", fmt.Errorf("请求使用了未声明或不允许的占位符")
+			}
+			if _, seen := choices[name]; seen {
+				continue
+			}
+			if !param.Required && param.Default == "" {
+				if match[0] != template {
+					return "", fmt.Errorf("内嵌占位符必须必填或提供默认值")
+				}
+				values = append(append([]string(nil), values...), "")
+			}
+			if len(values) == 0 || len(values) > maxSQLVariants/variants {
+				return "", fmt.Errorf("请求的参数组合过多或没有可用取值")
+			}
+			variants *= len(values)
+			choices[name] = values
+			names = append(names, name)
+		}
+		return template, nil
+	})
+	if err != nil {
+		return refuseRequest("request.protocol", r.field(), err.Error())
+	}
+	values := make(map[string]string, len(names))
+	var expand func(int) *Violation
+	expand = func(i int) *Violation {
+		if i == len(names) {
+			rendered, err := RenderRequest(r, values)
+			if err != nil {
+				return refuseRequest("request.protocol", r.field(), err.Error())
+			}
+			if v := CheckRequest(component, rendered); v != nil {
+				v.Field = r.field()
+				return v
+			}
+			return nil
+		}
+		for _, choice := range choices[names[i]] {
+			values[names[i]] = choice
+			if v := expand(i+1); v != nil {
+				return v
+			}
+		}
+		return nil
+	}
+	return expand(0)
+}
+
+func operationStringSample(param Param, field string) (string, bool) {
+	switch field {
+	case "sql.database":
+		return "picus", param.Pattern == databasePattern
+	case "kafka.params.group", "kafka.params.topic":
+		return "picus", param.Pattern == kafkaParams[strings.TrimPrefix(field, "kafka.params.")]
+	case "kafka.params.broker":
+		return "1", param.Pattern == kafkaParams["broker"]
+	case "kafka.params.internal":
+		return "false", param.Pattern == kafkaParams["internal"]
+	case "kafka.params.view":
+		return "status", param.Pattern == kafkaParams["view"]
+	default:
+		return "picus", strings.HasPrefix(field, "http.query.") && param.Pattern == defaultHTTPQueryValue
+	}
+}
+
+func fixedDiagnosticParams(t Tool) bool {
+	return reflect.DeepEqual(t.Params, DiagnosticParams(t.Diagnostic.Protocol))
+}

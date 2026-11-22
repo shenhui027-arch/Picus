@@ -338,13 +338,15 @@ type Skills struct {
 	UserDirs []string `yaml:"user_dirs"`
 	// RescanInterval is how often the directories are read again for added, changed and removed skills.
 	RescanInterval time.Duration `yaml:"rescan_interval"`
-	// Tools are the read-only tools skills bring with them (tools.yaml), run by the Edge.
+	// Tools configures the read-only skill tools run by the Edge.
 	Tools SkillTools `yaml:"tools"`
 }
 
 type SkillTools struct {
 	// Enabled is the master switch; off, no skill tool is listed or can be called.
 	Enabled bool `yaml:"enabled"`
+	// Diagnostic permits model-written, policy-checked diagnostic requests.
+	Diagnostic bool `yaml:"diagnostic"`
 	// MaxCallsPerRun bounds the calls of one run of the assistant or an investigation.
 	MaxCallsPerRun int `yaml:"max_calls_per_run"`
 }
@@ -472,7 +474,7 @@ func Defaults() Config {
 			FlappingLookback: 24 * time.Hour, FlappingCount: 3, FlappingDuration: 2 * time.Minute},
 		Agent: Agent{ToolConcurrency: 4, MCPConcurrentReads: true, Verdicts: AgentVerdicts{Enabled: true, MetricDeviationPercent: 50}},
 		Skills: Skills{BuiltinDir: "/usr/local/share/picus/skills", UserDirs: []string{"/data/skills"}, RescanInterval: 10 * time.Second,
-			Tools: SkillTools{Enabled: true, MaxCallsPerRun: 30}},
+			Tools: SkillTools{Enabled: true, Diagnostic: true, MaxCallsPerRun: 30}},
 		// CPU bge-m3 handles about one input per second: start at batch 16, concurrency 1;
 		// lower the batch when a request times out but the service still answers a short probe.
 		Knowledge: Knowledge{Embedding: IndexConfig{Batch: 16, Concurrency: 1}, TraceIntervals: 5,

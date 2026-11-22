@@ -9,7 +9,7 @@ import (
 
 func checkHTTPGet(component string, args map[string]string, params map[string]Param) *Violation {
 	path := args["path"]
-	badPath := &Violation{"builtin.args.path", "HTTP path is not allowed for the component"}
+	badPath := &Violation{Field: "builtin.args.path", Reason: "HTTP path is not allowed for the component"}
 	if _, whole := wholePlaceholder(path); whole {
 		return badPath
 	}
@@ -18,28 +18,11 @@ func checkHTTPGet(component string, args map[string]string, params map[string]Pa
 		return badPath
 	}
 	check := func(value string) *Violation {
-		if !strings.HasPrefix(value, "/") || strings.ContainsAny(value, "?#%\\") ||
-			strings.Contains(value, "..") || strings.Contains(value, "//") || strings.ContainsFunc(value, unicode.IsControl) {
+		if !safeHTTPPath(value) {
 			return badPath
 		}
-		parts := strings.Split(value, "/")
 		for _, route := range info.HTTP.Routes {
-			pattern := strings.Split(route.Path, "/")
-			if len(parts) != len(pattern) {
-				continue
-			}
-			matched := true
-			for i, segment := range pattern {
-				if name, ok := strings.CutPrefix(segment, "{"); ok && strings.HasSuffix(name, "}") {
-					matched = matchHTTPPattern(route.Segments[strings.TrimSuffix(name, "}")], parts[i])
-				} else {
-					matched = segment == parts[i]
-				}
-				if !matched {
-					break
-				}
-			}
-			if !matched {
+			if !matchesHTTPRoute(route, value) {
 				continue
 			}
 			for key, arg := range args {
@@ -48,11 +31,11 @@ func checkHTTPGet(component string, args map[string]string, params map[string]Pa
 				}
 				rule, ok := route.Query[key]
 				if !ok {
-					return &Violation{"builtin.args." + key, "HTTP query parameter is not allowed"}
+					return &Violation{Field: "builtin.args." + key, Reason: "HTTP query parameter is not allowed"}
 				}
 				if v := checkHTTPTemplate(arg, params, true, func(value string) *Violation {
 					if !matchHTTPPattern(rule, value) {
-						return &Violation{"builtin.args." + key, "HTTP query value is not allowed"}
+						return &Violation{Field: "builtin.args." + key, Reason: "HTTP query value is not allowed"}
 					}
 					return nil
 				}); v != nil {
@@ -64,6 +47,28 @@ func checkHTTPGet(component string, args map[string]string, params map[string]Pa
 		return badPath
 	}
 	return checkHTTPTemplate(path, params, false, check)
+}
+
+func safeHTTPPath(path string) bool {
+	return strings.HasPrefix(path, "/") && !strings.ContainsAny(path, "?#%\\") &&
+		!strings.Contains(path, "..") && !strings.Contains(path, "//") && !strings.ContainsFunc(path, unicode.IsControl)
+}
+
+func matchesHTTPRoute(route HTTPRoute, path string) bool {
+	parts, pattern := strings.Split(path, "/"), strings.Split(route.Path, "/")
+	if len(parts) != len(pattern) {
+		return false
+	}
+	for i, segment := range pattern {
+		if name, ok := strings.CutPrefix(segment, "{"); ok && strings.HasSuffix(name, "}") {
+			if !matchHTTPPattern(route.Segments[strings.TrimSuffix(name, "}")], parts[i]) {
+				return false
+			}
+		} else if segment != parts[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func matchHTTPPattern(pattern, value string) bool {
@@ -103,7 +108,7 @@ func checkHTTPTemplate(template string, params map[string]Param, query bool, che
 			}
 		}
 		if len(values) == 0 || len(values) > maxSQLVariants/variants {
-			return &Violation{"builtin.args", "invalid HTTP template variants"}
+			return &Violation{Field: "builtin.args", Reason: "invalid HTTP template variants"}
 		}
 		variants *= len(values)
 		choices = append(choices, choice{match[0], values})

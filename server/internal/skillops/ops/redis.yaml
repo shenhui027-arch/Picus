@@ -1,0 +1,83 @@
+- id: redis.info
+  title: INFO
+  intent: >-
+    返回 Redis 实例 INFO 的一段：replication 是主从角色、链路状态和复制偏移；memory 是内存与碎片；
+    clients 是连接数和阻塞的客户端；persistence 是 RDB / AOF 的状态和最近一次结果；stats 是命中率、
+    淘汰和拒绝连接的计数；keyspace 是各库的键数。没有接 redis_exporter，或要核对实例自己此刻的值时用。
+  component: redis
+  timeout_seconds: 10
+  params:
+    - name: section
+      type: enum
+      values: [server, clients, memory, persistence, stats, replication, cpu, keyspace, commandstats]
+      required: true
+      description: INFO 的段名
+  variants:
+    - redis: ["INFO", "{{section}}"]
+
+- id: redis.slowlog
+  title: 慢日志
+  title.zh-TW: 慢日誌
+  title.en: Slow log
+  intent: >-
+    返回最近的慢命令：发生时间、耗时（微秒）、命令和参数、客户端地址。
+    指标只有慢日志条数，要知道是哪条命令、哪个客户端慢时用。
+  component: redis
+  timeout_seconds: 10
+  params:
+    - name: count
+      type: int
+      min: 1
+      max: 64
+      default: "10"
+      description: 返回最近多少条
+  variants:
+    - redis: ["SLOWLOG", "GET", "{{count}}"]
+
+- id: redis.client_list
+  title: 当前连接
+  title.zh-TW: 目前連線
+  title.en: Client list
+  intent: >-
+    列出当前每个连接的地址、存活和空闲时间、所在库、正在执行的命令、输出缓冲占用。
+    连接数打满、输出缓冲占内存，要找出是哪个客户端时用。连接很多时输出会被截断。
+  component: redis
+  timeout_seconds: 10
+  max_output_kb: 128
+  variants:
+    - redis: ["CLIENT", "LIST"]
+
+- id: redis.role
+  component: redis
+  title: 角色
+  title.zh-TW: 角色
+  title.en: Role
+  intent: 返回主从角色、复制偏移及已连接副本。
+  timeout_seconds: 10
+  variants:
+    - redis: ["ROLE"]
+      versions: ">=2.8.12"
+
+- id: redis.latency
+  component: redis
+  title: 延迟事件
+  title.zh-TW: 延遲事件
+  title.en: Latency
+  intent: 查看命令延迟分布或最近的延迟事件。怀疑实例延迟异常时用。
+  timeout_seconds: 10
+  variants:
+    - redis: ["INFO", "latencystats"]
+      versions: ">=7.0"
+    - redis: ["LATENCY", "LATEST"]
+      versions: ""
+
+- id: redis.memory_stats
+  component: redis
+  title: 内存统计
+  title.zh-TW: 記憶體統計
+  title.en: Memory stats
+  intent: 返回内存分配、碎片和数据占用的明细。出现内存压力时用。
+  timeout_seconds: 10
+  variants:
+    - redis: ["MEMORY", "STATS"]
+      versions: ">=4.0"

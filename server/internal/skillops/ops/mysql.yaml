@@ -1,0 +1,73 @@
+- id: mysql.replica_status
+  title: 复制状态
+  title.zh-TW: 複寫狀態
+  title.en: Replica status
+  intent: 在从库上返回复制状态全文，包括 IO 和 SQL 线程、最近一次错误、复制位点或 GTID 及延迟。指标发现复制中断或延迟时用。返回为空表示实例没有复制状态。
+  component: mysql
+  timeout_seconds: 15
+  max_output_kb: 64
+  variants:
+    - versions: ">=8.0.22 <10"
+      sql: {statement: "SHOW REPLICA STATUS", format: "vertical"}
+    - versions: ">=10.5"
+      flavor: "mariadb"
+      sql: {statement: "SHOW REPLICA STATUS", format: "vertical"}
+    - versions: ""
+      sql: {statement: "SHOW SLAVE STATUS", format: "vertical"}
+
+- id: mysql.processlist
+  title: 当前会话
+  title.zh-TW: 目前工作階段
+  title.en: Process list
+  intent: 列出不在休眠的会话，包括用户、来源、库、命令、运行秒数、状态和语句的前 200 个字符。排查活跃会话积压、慢查询或阻塞复制的长事务时用。
+  component: mysql
+  timeout_seconds: 15
+  params:
+    - name: limit
+      type: int
+      min: 1
+      max: 100
+      default: "30"
+      description: 最多返回多少行
+  variants:
+    - sql: {statement: "SELECT id, user, host, db, command, time, state, left(info, 200) AS info FROM information_schema.processlist WHERE command <> 'Sleep' ORDER BY time DESC LIMIT {{limit}}", format: "table"}
+
+- id: mysql.lock_waits
+  title: 锁等待
+  title.zh-TW: 鎖等待
+  title.en: Lock waits
+  intent: 列出 InnoDB 锁等待的时长、等待和持锁的事务、会话号和语句摘要。MySQL 8.0 及以上另列出表名。指标显示行锁等待上升时用。没有锁等待时返回为空。
+  component: mysql
+  timeout_seconds: 15
+  params:
+    - name: limit
+      type: int
+      min: 1
+      max: 50
+      default: "20"
+      description: 最多返回多少行
+  variants:
+    - versions: ""
+      flavor: "mariadb"
+      sql: {statement: "SELECT r.trx_id AS waiting_trx_id, r.trx_mysql_thread_id AS waiting_pid, left(r.trx_query, 200) AS waiting_query, b.trx_id AS blocking_trx_id, b.trx_mysql_thread_id AS blocking_pid, left(b.trx_query, 200) AS blocking_query, timestampdiff(SECOND, r.trx_wait_started, now()) AS wait_seconds FROM information_schema.innodb_lock_waits w JOIN information_schema.innodb_trx r ON r.trx_id = w.requesting_trx_id JOIN information_schema.innodb_trx b ON b.trx_id = w.blocking_trx_id ORDER BY wait_seconds DESC LIMIT {{limit}}", format: "vertical"}
+    - versions: ">=8.0"
+      sql: {statement: "SELECT r.trx_id AS waiting_trx_id, r.trx_mysql_thread_id AS waiting_pid, left(r.trx_query, 200) AS waiting_query, b.trx_id AS blocking_trx_id, b.trx_mysql_thread_id AS blocking_pid, left(b.trx_query, 200) AS blocking_query, l.object_schema, l.object_name, timestampdiff(SECOND, r.trx_wait_started, now()) AS wait_seconds FROM performance_schema.data_lock_waits w LEFT JOIN performance_schema.data_locks l ON l.engine = w.engine AND l.engine_lock_id = w.requesting_engine_lock_id JOIN information_schema.innodb_trx r ON r.trx_id = w.requesting_engine_transaction_id JOIN information_schema.innodb_trx b ON b.trx_id = w.blocking_engine_transaction_id ORDER BY wait_seconds DESC LIMIT {{limit}}", format: "vertical"}
+    - versions: ">=5.7 <8.0"
+      sql: {statement: "SELECT r.trx_id AS waiting_trx_id, r.trx_mysql_thread_id AS waiting_pid, left(r.trx_query, 200) AS waiting_query, b.trx_id AS blocking_trx_id, b.trx_mysql_thread_id AS blocking_pid, left(b.trx_query, 200) AS blocking_query, timestampdiff(SECOND, r.trx_wait_started, now()) AS wait_seconds FROM information_schema.innodb_lock_waits w JOIN information_schema.innodb_trx r ON r.trx_id = w.requesting_trx_id JOIN information_schema.innodb_trx b ON b.trx_id = w.blocking_trx_id ORDER BY wait_seconds DESC LIMIT {{limit}}", format: "vertical"}
+
+- id: mysql.global_status
+  component: mysql
+  title: 全局状态
+  title.zh-TW: 全域狀態
+  title.en: Global status
+  intent: 核对指定全局状态值。连接积压、慢查询或行锁等待上升时用。
+  timeout_seconds: 15
+  params:
+    - {name: name, type: enum, required: true, values: [Threads_running, Threads_connected, Innodb_row_lock_waits, Innodb_row_lock_current_waits, Slow_queries, Aborted_connects, Uptime]}
+  variants:
+    - flavor: "mariadb"
+      sql: {statement: "SELECT variable_name, variable_value FROM information_schema.global_status WHERE variable_name = '{{name}}'"}
+    - versions: ">=5.7"
+      sql: {statement: "SELECT variable_name, variable_value FROM performance_schema.global_status WHERE variable_name = '{{name}}'"}
+    - versions: "<5.7"
+      sql: {statement: "SELECT variable_name, variable_value FROM information_schema.global_status WHERE variable_name = '{{name}}'"}

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Integration tests of the Edge's native skill-tool clients against real servers: Redis 7 (with and
-# without TLS), MySQL 8.4 (its own self-signed certificates), PostgreSQL 16, Kafka 3.9 (PLAINTEXT and
-# SASL PLAIN / SCRAM-SHA-256) and ZooKeeper 3.9, each in a throwaway container on a private network.
-# The tests themselves skip without the PICUS_IT_* variables this script sets.
+# Integration tests of the Edge's native skill-tool clients against real servers, two major versions
+# of each where the operations differ: Redis 6 and 7 (7 also with TLS), MySQL 5.7 and 8.4 (8.4 with
+# its own self-signed certificates), PostgreSQL 13 and 16, Kafka in ZooKeeper mode (Confluent 7.7,
+# Kafka 3.7) and in KRaft mode (Kafka 3.9, PLAINTEXT and SASL PLAIN / SCRAM-SHA-256), ZooKeeper 3.9,
+# TiDB 7.5 (standalone) and PD 7.5. Each runs in a throwaway container on a private network; the
+# tests skip without the PICUS_IT_* variables this script sets.
 # Go runs in a container, as in tools/gate.sh, so the host only needs Docker.
 # Usage: tools/skill-clients-it.sh [go test -run pattern]
 set -u
@@ -11,7 +13,7 @@ cd "$ROOT" || exit 2
 RUN=${1:-.}
 NET=picus-it-$$
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/picus-it.XXXXXX") || exit 2
-NAMES="redis redis-tls mysql postgres kafka zookeeper"
+NAMES="redis6 redis redis-tls mysql57 mysql postgres13 postgres zookeeper kafka-zk-zookeeper kafka-zk kafka tidb pd"
 cleanup() {
   for n in $NAMES; do docker rm -fv "$NET-$n" >/dev/null 2>&1; done
   docker network rm "$NET" >/dev/null 2>&1
@@ -21,8 +23,12 @@ trap cleanup EXIT
 fail() { echo "skill-clients-it: $*" >&2; exit 1; }
 wait_for() {  # wait_for <what> <command...>
   local what=$1; shift
-  for _ in $(seq 1 90); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done
+  for _ in $(seq 1 120); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done
   fail "$what did not become ready"
+}
+run() {  # run <name> <docker run arguments...>: the container answers to <name> on the network
+  local name=$1; shift
+  MSYS_NO_PATHCONV=1 docker run -d --name "$NET-$name" --network "$NET" --network-alias "$name" "$@" >/dev/null || fail "cannot start $name"
 }
 
 docker network create "$NET" >/dev/null || fail "cannot create the network"
@@ -33,26 +39,35 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$WORK:/c" alpine:3.20 sh -c '
   apk add --no-cache openssl >/dev/null && cd /c &&
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=picus-it-ca" -keyout ca.key -out ca.pem 2>/dev/null &&
   openssl req -newkey rsa:2048 -nodes -subj "/CN=redis-tls" -keyout redis.key -out redis.csr 2>/dev/null &&
-  printf "subjectAltName=DNS:'"$NET"'-redis-tls\n" > san.ext &&
+  printf "subjectAltName=DNS:redis-tls\n" > san.ext &&
   openssl x509 -req -in redis.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile san.ext -out redis.pem 2>/dev/null &&
   chmod 644 *' || fail "cannot make certificates"
 
-docker run -d --name "$NET-redis" --network "$NET" redis:7 redis-server --requirepass it-redis-pass >/dev/null || fail "redis"
-MSYS_NO_PATHCONV=1 docker run -d --name "$NET-redis-tls" --network "$NET" -v "$WORK:/tls:ro" redis:7 redis-server --port 0 --tls-port 6380 \
+run redis6 redis:6.2 redis-server --requirepass it-redis-pass
+run redis redis:7 redis-server --requirepass it-redis-pass
+run redis-tls -v "$WORK:/tls:ro" redis:7 redis-server --port 0 --tls-port 6380 \
   --tls-cert-file /tls/redis.pem --tls-key-file /tls/redis.key --tls-ca-cert-file /tls/ca.pem --tls-auth-clients no \
-  --requirepass it-redis-pass >/dev/null || fail "redis-tls"
-docker run -d --name "$NET-mysql" --network "$NET" -e MYSQL_ROOT_PASSWORD=it-root-pass mysql:8.4 >/dev/null || fail "mysql"
-docker run -d --name "$NET-postgres" --network "$NET" -e POSTGRES_PASSWORD=it-root-pass postgres:16 >/dev/null || fail "postgres"
-docker run -d --name "$NET-zookeeper" --network "$NET" -e ZOO_4LW_COMMANDS_WHITELIST='*' zookeeper:3.9 >/dev/null || fail "zookeeper"
+  --requirepass it-redis-pass
+run mysql57 --platform linux/amd64 -e MYSQL_ROOT_PASSWORD=it-root-pass mysql:5.7
+run mysql -e MYSQL_ROOT_PASSWORD=it-root-pass mysql:8.4
+run postgres13 -e POSTGRES_PASSWORD=it-root-pass postgres:13
+run postgres -e POSTGRES_PASSWORD=it-root-pass postgres:16
+run zookeeper -e ZOO_4LW_COMMANDS_WHITELIST='*' zookeeper:3.9
+
+# Kafka in ZooKeeper mode: Confluent Platform 7.7 (Apache Kafka 3.7) with its own ZooKeeper.
+run kafka-zk-zookeeper -e ZOOKEEPER_CLIENT_PORT=2181 confluentinc/cp-zookeeper:7.7.1
+run kafka-zk -e KAFKA_BROKER_ID=1 -e KAFKA_ZOOKEEPER_CONNECT=kafka-zk-zookeeper:2181 \
+  -e KAFKA_LISTENERS=PLAINTEXT://:9092 -e KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka-zk:9092 \
+  -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 -e KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0 confluentinc/cp-kafka:7.7.1
 
 # Kafka in KRaft mode with a PLAINTEXT listener and a SASL_PLAINTEXT one taking PLAIN and SCRAM-SHA-256.
 mkdir -p "$WORK/kafka"
-cat > "$WORK/kafka/server.properties" <<EOF
+cat > "$WORK/kafka/server.properties" <<'EOF'
 process.roles=broker,controller
 node.id=1
 controller.quorum.voters=1@localhost:9093
 listeners=PLAINTEXT://:9092,SASL://:9094,CONTROLLER://:9093
-advertised.listeners=PLAINTEXT://$NET-kafka:9092,SASL://$NET-kafka:9094
+advertised.listeners=PLAINTEXT://kafka:9092,SASL://kafka:9094
 listener.security.protocol.map=PLAINTEXT:PLAINTEXT,SASL:SASL_PLAINTEXT,CONTROLLER:PLAINTEXT
 controller.listener.names=CONTROLLER
 inter.broker.listener.name=PLAINTEXT
@@ -65,31 +80,49 @@ transaction.state.log.min.isr=1
 group.initial.rebalance.delay.ms=0
 log.dirs=/tmp/kraft-combined-logs
 EOF
-MSYS_NO_PATHCONV=1 docker run -d --name "$NET-kafka" --network "$NET" -v "$WORK/kafka:/mnt/shared/config:ro" apache/kafka:3.9.1 >/dev/null || fail "kafka"
+run kafka -v "$WORK/kafka:/mnt/shared/config:ro" apache/kafka:3.9.1
 
+# TiDB standalone (its embedded store, no PD) for the SQL operations, and a single PD for the HTTP ones.
+run tidb pingcap/tidb:v7.5.1
+run pd pingcap/pd:v7.5.1 --name=pd --data-dir=/data --client-urls=http://0.0.0.0:2379 --advertise-client-urls=http://pd:2379 \
+  --peer-urls=http://0.0.0.0:2380 --advertise-peer-urls=http://pd:2380 --initial-cluster=pd=http://pd:2380
+
+wait_for redis6 docker exec "$NET-redis6" redis-cli -a it-redis-pass --no-auth-warning ping
 wait_for redis docker exec "$NET-redis" redis-cli -a it-redis-pass --no-auth-warning ping
+wait_for mysql57 docker exec "$NET-mysql57" mysql -uroot -pit-root-pass -e "SELECT 1"
 wait_for mysql docker exec "$NET-mysql" mysql -uroot -pit-root-pass -e "SELECT 1"
+wait_for postgres13 docker exec "$NET-postgres13" pg_isready -U postgres
 wait_for postgres docker exec "$NET-postgres" pg_isready -U postgres
 wait_for zookeeper docker exec "$NET-zookeeper" sh -c 'echo ruok | nc -w 2 localhost 2181 | grep -q imok'
+wait_for kafka-zk docker exec "$NET-kafka-zk" kafka-broker-api-versions --bootstrap-server localhost:9092
 wait_for kafka docker exec "$NET-kafka" /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092
+wait_for pd docker exec "$NET-pd" sh -c 'wget -qO- http://127.0.0.1:2379/pd/api/v1/version'
+sleep 10  # TiDB's image has no client to poll it with; give it time to bootstrap its system tables.
 
 # Read-only accounts, as the deployment guide recommends.
-docker exec "$NET-mysql" mysql -uroot -pit-root-pass -e "CREATE USER 'picus_ro'@'%' IDENTIFIED BY 'it-mysql-pass';
-  GRANT PROCESS, REPLICATION CLIENT ON *.* TO 'picus_ro'@'%'; GRANT SELECT ON sys.* TO 'picus_ro'@'%';
-  GRANT SELECT ON performance_schema.* TO 'picus_ro'@'%';" || fail "mysql user"
+for m in mysql57 mysql; do
+  docker exec "$NET-$m" mysql -uroot -pit-root-pass -e "CREATE USER 'picus_ro'@'%' IDENTIFIED BY 'it-mysql-pass';
+    GRANT PROCESS, REPLICATION CLIENT ON *.* TO 'picus_ro'@'%'; GRANT SELECT ON sys.* TO 'picus_ro'@'%';
+    GRANT SELECT ON performance_schema.* TO 'picus_ro'@'%';" || fail "$m user"
+done
 docker cp "$NET-mysql:/var/lib/mysql/ca.pem" "$WORK/mysql-ca.pem" >/dev/null || fail "mysql ca"
-docker exec "$NET-postgres" psql -U postgres -c "CREATE ROLE picus_ro LOGIN PASSWORD 'it-pg-pass'; GRANT pg_monitor TO picus_ro;" >/dev/null || fail "postgres user"
+for p in postgres13 postgres; do
+  docker exec "$NET-$p" psql -U postgres -c "CREATE ROLE picus_ro LOGIN PASSWORD 'it-pg-pass'; GRANT pg_monitor TO picus_ro;" >/dev/null || fail "$p user"
+done
 docker exec "$NET-kafka" /opt/kafka/bin/kafka-configs.sh --bootstrap-server localhost:9092 --alter \
   --add-config 'SCRAM-SHA-256=[iterations=4096,password=it-kafka-pass]' --entity-type users --entity-name picus >/dev/null || fail "kafka scram user"
 chmod 644 "$WORK"/*.pem 2>/dev/null
 
 MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" -v "$ROOT:/repo" -v "$WORK:/it:ro" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build \
   -w /repo/server -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" \
-  -e PICUS_IT_REDIS_ADDR="$NET-redis:6379" -e PICUS_IT_REDIS_PASSWORD=it-redis-pass \
-  -e PICUS_IT_REDIS_TLS_ADDR="$NET-redis-tls:6380" -e PICUS_IT_REDIS_CA=/it/ca.pem \
-  -e PICUS_IT_MYSQL_ADDR="$NET-mysql:3306" -e PICUS_IT_MYSQL_USER=picus_ro -e PICUS_IT_MYSQL_PASSWORD=it-mysql-pass -e PICUS_IT_MYSQL_CA=/it/mysql-ca.pem \
-  -e PICUS_IT_POSTGRES_ADDR="$NET-postgres:5432" -e PICUS_IT_POSTGRES_USER=picus_ro -e PICUS_IT_POSTGRES_PASSWORD=it-pg-pass \
-  -e PICUS_IT_KAFKA_ADDR="$NET-kafka:9092" -e PICUS_IT_KAFKA_SASL_ADDR="$NET-kafka:9094" \
+  -e PICUS_IT_REDIS6_ADDR=redis6:6379 -e PICUS_IT_REDIS_ADDR=redis:6379 -e PICUS_IT_REDIS_PASSWORD=it-redis-pass \
+  -e PICUS_IT_REDIS_TLS_ADDR=redis-tls:6380 -e PICUS_IT_REDIS_CA=/it/ca.pem \
+  -e PICUS_IT_MYSQL57_ADDR=mysql57:3306 -e PICUS_IT_MYSQL_ADDR=mysql:3306 \
+  -e PICUS_IT_MYSQL_USER=picus_ro -e PICUS_IT_MYSQL_PASSWORD=it-mysql-pass -e PICUS_IT_MYSQL_CA=/it/mysql-ca.pem \
+  -e PICUS_IT_POSTGRES13_ADDR=postgres13:5432 -e PICUS_IT_POSTGRES_ADDR=postgres:5432 \
+  -e PICUS_IT_POSTGRES_USER=picus_ro -e PICUS_IT_POSTGRES_PASSWORD=it-pg-pass \
+  -e PICUS_IT_KAFKA_ZK_ADDR=kafka-zk:9092 -e PICUS_IT_KAFKA_ADDR=kafka:9092 -e PICUS_IT_KAFKA_SASL_ADDR=kafka:9094 \
   -e PICUS_IT_KAFKA_SASL_USER=picus -e PICUS_IT_KAFKA_SASL_PASSWORD=it-kafka-pass \
-  -e PICUS_IT_ZOOKEEPER_ADDR="$NET-zookeeper:2181" \
-  golang:1.24-alpine sh -c "go test -count=1 -p 1 -run '$RUN' ./internal/skillclient/ ./internal/edge/"
+  -e PICUS_IT_ZOOKEEPER_ADDR=zookeeper:2181 \
+  -e PICUS_IT_TIDB_ADDR=tidb:4000 -e PICUS_IT_TIDB_USER=root -e PICUS_IT_PD_ADDR=pd:2379 \
+  golang:1.24-alpine sh -c "go test -count=1 -p 1 -run '$RUN' ./internal/skillclient/ ./internal/edge/ ./internal/skillops/"

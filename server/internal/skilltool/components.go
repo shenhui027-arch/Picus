@@ -36,15 +36,21 @@ type ComponentInfo struct {
 
 // SQLDialect supplies the grammar family and the component-specific system schemas and SHOW forms.
 type SQLDialect struct {
-	Family        string
-	SystemSchemas []string
-	Show          []string
+	Family            string
+	SystemSchemas     []string
+	Show              []string
+	DiagnosticShow    []string
+	DiagnosticSchemas []string
+	SystemTables      map[string][]string
 }
 
 type HTTPSpec struct {
-	Auth      string
-	Routes    []HTTPRoute
-	ProbePath string
+	Auth         string
+	Routes       []HTTPRoute
+	ProbePath    string
+	Prefixes     []string
+	DenyPrefixes []string
+	QueryValue   string
 }
 
 // HTTPRoute permits literal and whole-segment placeholders, with anchored value patterns.
@@ -60,22 +66,34 @@ var componentRegistry = map[string]ComponentInfo{
 	ComponentRedis:     {Name: ComponentRedis, Protocol: ProtocolRedis, DefaultAddress: "127.0.0.1:6379", TLS: true},
 	ComponentMySQL: {Name: ComponentMySQL, Protocol: ProtocolMySQL, DefaultAddress: "127.0.0.1:3306", TLS: true, ClientConfig: ClientConfigMySQL, SQL: &SQLDialect{
 		Family: ProtocolMySQL, SystemSchemas: []string{"INFORMATION_SCHEMA", "PERFORMANCE_SCHEMA", "SYS"}, Show: mysqlShow,
+		DiagnosticSchemas: []string{"INFORMATION_SCHEMA", "PERFORMANCE_SCHEMA", "SYS", "MYSQL"},
+		SystemTables: map[string][]string{"MYSQL": {"INNODB_TABLE_STATS", "INNODB_INDEX_STATS", "GTID_EXECUTED"}},
+		DiagnosticShow: append(slices.Clone(mysqlShow), "ENGINE INNODB MUTEX", "BINARY LOGS", "MASTER LOGS", "PLUGINS", "ENGINES", "GRANTS", "OPEN TABLES", "REPLICA STATUS FOR CHANNEL '", "SLAVE STATUS FOR CHANNEL '", "GLOBAL VARIABLES", "VARIABLES", "SESSION STATUS LIKE '"),
 	}},
 	ComponentPostgres: {Name: ComponentPostgres, Protocol: ProtocolPostgres, DefaultAddress: "127.0.0.1:5432", TLS: true, SQL: &SQLDialect{Family: ProtocolPostgres}},
 	"tidb": {Name: "tidb", Protocol: ProtocolMySQL, TLS: true, ClientConfig: ClientConfigMySQL, SQL: &SQLDialect{
 		Family: ProtocolMySQL, SystemSchemas: []string{"INFORMATION_SCHEMA", "PERFORMANCE_SCHEMA"},
 		Show: []string{"PROCESSLIST", "FULL PROCESSLIST", "STATUS", "GLOBAL STATUS", "STATUS LIKE '", "GLOBAL STATUS LIKE '", "VARIABLES LIKE '", "GLOBAL VARIABLES LIKE '", "CONFIG"},
+		DiagnosticSchemas: []string{"INFORMATION_SCHEMA", "PERFORMANCE_SCHEMA", "METRICS_SCHEMA", "MYSQL"},
+		SystemTables: map[string][]string{"MYSQL": {"TIDB", "STATS_META"}},
+		DiagnosticShow: []string{"PLACEMENT", "GRANTS", "PLUGINS", "ENGINES", "STATS_HEALTHY"},
 	}},
 	"starrocks": {Name: "starrocks", Protocol: ProtocolMySQL, TLS: true, ClientConfig: ClientConfigMySQL, SQL: &SQLDialect{
 		Family: ProtocolMySQL, SystemSchemas: []string{"INFORMATION_SCHEMA"},
 		Show: []string{"BACKENDS", "FRONTENDS", "COMPUTE NODES", "BROKER", "PROCESSLIST", "FULL PROCESSLIST", "VARIABLES LIKE '", "GLOBAL VARIABLES LIKE '", "PROC '"},
+		DiagnosticSchemas: []string{"INFORMATION_SCHEMA"},
+		DiagnosticShow: []string{"RUNNING QUERIES", "RESOURCE GROUPS ALL", "GRANTS"},
 	}},
 	"doris": {Name: "doris", Protocol: ProtocolMySQL, TLS: true, ClientConfig: ClientConfigMySQL, SQL: &SQLDialect{
 		Family: ProtocolMySQL, SystemSchemas: []string{"INFORMATION_SCHEMA"},
 		Show: []string{"BACKENDS", "FRONTENDS", "BROKER", "PROCESSLIST", "FULL PROCESSLIST", "VARIABLES LIKE '", "GLOBAL VARIABLES LIKE '", "PROC '"},
+		DiagnosticSchemas: []string{"INFORMATION_SCHEMA"},
+		DiagnosticShow: []string{"GRANTS", "RESOURCES"},
 	}},
 	"tidb-pd": {Name: "tidb-pd", Protocol: ProtocolHTTP, TLS: true, HTTP: &HTTPSpec{
 		Auth: HTTPAuthCredentials, ProbePath: "/pd/api/v1/version",
+		Prefixes: []string{"/pd/api/v1/"},
+		DenyPrefixes: []string{"/pd/api/v1/admin", "/pd/api/v1/debug"},
 		Routes: []HTTPRoute{
 			{Path: "/pd/api/v1/version"},
 			{Path: "/pd/api/v1/health"},
@@ -93,6 +111,14 @@ var componentRegistry = map[string]ComponentInfo{
 			{Path: "/pd/api/v1/regions/check/{state}", Segments: map[string]string{"state": "^(miss-peer|extra-peer|down-peer|pending-peer|offline-peer|empty-region|learner-peer|oversized-region|undersized-region)$"}},
 		},
 	}},
+}
+
+func init() {
+	for _, info := range componentRegistry {
+		if info.Protocol == ProtocolMySQL && info.Name != ComponentMySQL {
+			info.SQL.DiagnosticShow = append(slices.Clone(info.SQL.Show), info.SQL.DiagnosticShow...)
+		}
+	}
 }
 
 // Components lists registered names in lexical order.

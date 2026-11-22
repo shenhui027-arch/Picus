@@ -1,0 +1,80 @@
+- id: tidb.cluster_info
+  title: 集群实例
+  title.zh-TW: 叢集執行個體
+  title.en: Cluster instances
+  intent: >-
+    返回各组件实例、版本和启动时间。排查实例缺失、版本不一致或近期重启时用。
+  component: tidb
+  timeout_seconds: 15
+  variants:
+    - versions: ">=4.0"
+      sql: {statement: "SELECT type, instance, status_address, version, start_time, uptime FROM information_schema.cluster_info ORDER BY type, instance", format: "table"}
+
+- id: tidb.store_status
+  title: 存储节点
+  title.zh-TW: 儲存節點
+  title.en: Store status
+  intent: >-
+    返回 TiKV 节点状态、容量、Leader、Region 数和心跳。排查节点离线、磁盘压力或调度不均时用。
+  component: tidb
+  timeout_seconds: 15
+  variants:
+    - versions: ">=4.0"
+      sql: {statement: "SELECT store_id, address, store_state_name, capacity, available, leader_count, region_count, last_heartbeat_ts FROM information_schema.tikv_store_status ORDER BY store_id", format: "table"}
+
+- id: tidb.processlist
+  title: 集群会话
+  title.zh-TW: 叢集工作階段
+  title.en: Cluster process list
+  intent: >-
+    列出运行时间最长的非休眠会话、实例、状态和语句摘要。排查查询积压时用。
+  component: tidb
+  timeout_seconds: 15
+  params:
+    - name: limit
+      type: int
+      min: 1
+      max: 100
+      default: "30"
+      description: 最多返回多少行
+  variants:
+    - versions: ">=4.0"
+      sql: {statement: "SELECT instance, id, user, host, db, command, time, state, left(info, 200) AS info FROM information_schema.cluster_processlist WHERE command <> 'Sleep' ORDER BY time DESC LIMIT {{limit}}", format: "table"}
+
+- id: tidb.lock_waits
+  title: 锁等待
+  title.zh-TW: 鎖等待
+  title.en: Lock waits
+  intent: >-
+    返回等待与持有锁的事务及 SQL 摘要。排查事务阻塞时用。
+  component: tidb
+  timeout_seconds: 15
+  params:
+    - name: limit
+      type: int
+      min: 1
+      max: 100
+      default: "30"
+      description: 最多返回多少行
+  variants:
+    - versions: ">=4.0"
+      sql: {statement: "SELECT trx_id, current_holding_trx_id, sql_digest_text FROM information_schema.data_lock_waits LIMIT {{limit}}", format: "table"}
+
+- id: tidb.ddl_jobs
+  title: DDL 作业
+  title.zh-TW: DDL 作業
+  title.en: DDL jobs
+  intent: >-
+    返回最近的 DDL 作业、目标表、阶段和时间。排查变更积压或执行失败时用。
+  component: tidb
+  timeout_seconds: 15
+  params:
+    - name: limit
+      type: int
+      min: 1
+      max: 100
+      default: "30"
+      description: 最多返回多少行
+  variants:
+    - versions: ">=4.0"
+      sql: {statement: "SELECT job_id, db_name, table_name, job_type, schema_state, state, start_time, end_time FROM information_schema.ddl_jobs ORDER BY job_id DESC LIMIT {{limit}}", format: "table"}

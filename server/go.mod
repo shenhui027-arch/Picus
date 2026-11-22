@@ -15,6 +15,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.4.0
 	github.com/odvcencio/gotreesitter v0.57.0
 	github.com/openai/openai-go/v3 v3.44.0
+	github.com/pingcap/tidb/pkg/parser v0.0.0-20260219190905-9b9281fa8d6d
 	github.com/pressly/goose/v3 v3.24.1
 	github.com/prometheus/alertmanager v0.28.1
 	github.com/prometheus/client_golang v1.23.2

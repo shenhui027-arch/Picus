@@ -1,0 +1,21 @@
+- id: zookeeper.four_letter
+  title: 四字命令
+  title.zh-TW: 四字命令
+  title.en: Four-letter word
+  intent: >-
+    向一个 ZooKeeper 节点发一条只读的四字命令并返回原文。mntr 是全部运行指标（角色、延迟、连接数、
+    待处理请求、follower 数）；srvr 和 stat 是角色、zxid 和延迟；cons 是每个连接的收发与延迟；
+    wchs 是 watch 总数；conf 是生效的配置；ruok 回 imok 表示进程在应答。
+    没有接指标采集，或要看某个节点自己此刻的角色和连接时用。节点没有把该命令放进
+    4lw.commands.whitelist 时会回「is not executed because it is not in the whitelist」。
+  component: zookeeper
+  timeout_seconds: 10
+  normal_pattern: "^imok$"
+  params:
+    - name: word
+      type: enum
+      values: [mntr, srvr, stat, ruok, cons, wchs, conf, isro]
+      required: true
+      description: 四字命令
+  variants:
+    - four_letter: "{{word}}"

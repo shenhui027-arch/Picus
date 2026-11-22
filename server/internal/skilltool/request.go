@@ -1,0 +1,95 @@
+package skilltool
+
+// Request is one protocol-level read-only request: the unit the policy judges and a driver runs.
+// Exactly one field is set, the one of the component's protocol.
+type Request struct {
+	SQL        *SQLRequest   `json:"sql,omitempty" yaml:"sql,omitempty"`
+	Redis      []string      `json:"redis,omitempty" yaml:"redis,omitempty"`             // command and arguments
+	Kafka      *KafkaRequest `json:"kafka,omitempty" yaml:"kafka,omitempty"`
+	FourLetter string        `json:"four_letter,omitempty" yaml:"four_letter,omitempty"` // ZooKeeper word
+	HTTP       *HTTPRequest  `json:"http,omitempty" yaml:"http,omitempty"`
+}
+
+type SQLRequest struct {
+	Statement string `json:"statement" yaml:"statement"`
+	// Format is how rows are shown: table, vertical, batch, batch-noheader (mysql family);
+	// aligned, expanded, unaligned, tuples (postgres). "" is table for mysql, aligned for postgres.
+	Format   string `json:"format,omitempty" yaml:"format,omitempty"`
+	Database string `json:"database,omitempty" yaml:"database,omitempty"` // postgres only; "" uses the connection's
+}
+
+type KafkaRequest struct {
+	Type   string            `json:"type" yaml:"type"`                         // one of KafkaRequestTypes
+	Params map[string]string `json:"params,omitempty" yaml:"params,omitempty"` // as KafkaRequestTypes declares
+}
+
+type HTTPRequest struct {
+	Path  string            `json:"path" yaml:"path"`
+	Query map[string]string `json:"query,omitempty" yaml:"query,omitempty"`
+}
+
+func (r Request) field() string {
+	var fields []string
+	if r.SQL != nil {
+		fields = append(fields, "sql")
+	}
+	if r.Redis != nil {
+		fields = append(fields, "redis")
+	}
+	if r.Kafka != nil {
+		fields = append(fields, "kafka")
+	}
+	if r.FourLetter != "" {
+		fields = append(fields, "four_letter")
+	}
+	if r.HTTP != nil {
+		fields = append(fields, "http")
+	}
+	if len(fields) != 1 {
+		return ""
+	}
+	return fields[0]
+}
+
+func requestField(protocol string) string {
+	switch protocol {
+	case ProtocolMySQL, ProtocolPostgres:
+		return "sql"
+	case ProtocolZooKeeper:
+		return "four_letter"
+	default:
+		return protocol
+	}
+}
+
+// RuleHint says, in Chinese for the model, what may be changed after a refusal by rule and what not.
+func RuleHint(rule string) string {
+	switch rule {
+	case "sql.kind":
+		return "可以换成 SELECT、允许的 SHOW 或不实际执行查询的 EXPLAIN。禁止写入、SELECT INTO 和加行锁。"
+	case "sql.source":
+		return "只能查系统库和系统视图（MySQL 系包括 information_schema、performance_schema、sys 及少数 mysql 系统表，PostgreSQL 包括 pg_catalog、pg_stat_*、information_schema）。可以换表名、列、条件和写法，不能查业务表。"
+	case "sql.function":
+		return "可以改用允许的只读内置函数或去掉函数调用。禁止调用会等待、加锁、读文件、执行外部命令的函数和未明确允许的存储函数。"
+	case "sql.syntax":
+		return "只写一条语句。去掉注释、多余的分号、反斜杠和赋值，字符串用单引号。"
+	case "redis.business_key":
+		return "读业务键的命令（GET、HGETALL、SCAN、KEYS 等）一律不允许，可以换成 INFO、MEMORY STATS、SLOWLOG 等诊断命令。"
+	case "redis.command":
+		return "改用允许的诊断命令和参数。禁止修改配置或数据、监听命令流和读取口令散列。"
+	case "kafka.type":
+		return "从工具声明的 request 取值中选一个管理查询。禁止读消息内容或修改集群。"
+	case "kafka.param":
+		return "按所选管理查询填写必填参数，删掉它不用的参数，名称只用允许的字符。"
+	case "zookeeper.word":
+		return "从工具声明的 word 取值中选一条只读四字命令。"
+	case "http.method":
+		return "只能用 GET 查询，不能指定其他方法。"
+	case "http.path":
+		return "改用该组件允许的 GET 路径和查询参数。不能访问管理或调试路径，也不能在路径里夹带查询串或编码。"
+	case "request.protocol":
+		return "用当前组件的诊断工具，只提交该组件协议规定的一种请求。"
+	default:
+		return ""
+	}
+}

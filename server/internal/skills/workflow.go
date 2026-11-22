@@ -64,7 +64,7 @@ func (m *Module) ForWorkflow(ctx context.Context, name string, callable func(too
 		return WorkflowSkill{}, ErrUnavailable
 	}
 
-	suggested, own, unavailable := workflowToolNames(e, callable)
+	suggested, own, unavailable := workflowToolNames(e, callable, !m.diagnosticDisabled)
 	skill := WorkflowSkill{Gaps: skillGaps(e.Meta.Name, own, unavailable)}
 	options := skillRenderOptions{suggestedTools: suggested}
 	if len(e.Files) != 0 {
@@ -95,7 +95,7 @@ func (m *Module) WorkflowGaps(ctx context.Context, callable func(tool string) bo
 		if !stateOf(states, name).Enabled {
 			continue
 		}
-		_, own, unavailable := workflowToolNames(e, callable)
+		_, own, unavailable := workflowToolNames(e, callable, !m.diagnosticDisabled)
 		if gaps := skillGaps(name, own, unavailable); len(gaps) != 0 {
 			result[name] = gaps
 		}
@@ -103,9 +103,12 @@ func (m *Module) WorkflowGaps(ctx context.Context, callable func(tool string) bo
 	return result, nil
 }
 
-func workflowToolNames(e entry, callable func(string) bool) (suggested, own, unavailable []string) {
+func workflowToolNames(e entry, callable func(string) bool, diagnostics bool) (suggested, own, unavailable []string) {
 	for _, tool := range e.Tools {
 		own = append(own, tool.Name)
+	}
+	for _, tool := range catalogTools(e, diagnostics) {
+		own = append(own, tool.nameForCall())
 	}
 	for _, tool := range e.Meta.Tools() {
 		if callable(tool) {

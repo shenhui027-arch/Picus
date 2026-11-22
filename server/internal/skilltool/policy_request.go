@@ -1,0 +1,216 @@
+package skilltool
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+func refuseRequest(rule, field, reason string) *Violation {
+	return &Violation{Rule: rule, Field: field, Reason: reason}
+}
+
+// CheckRequest is the read-only policy of a request for component, the same on the platform and the
+// Edge. A violation names the rule that refused it.
+func CheckRequest(component string, r Request) *Violation {
+	info, ok := LookupComponent(component)
+	field := r.field()
+	if !ok || field == "" || field != requestField(info.Protocol) {
+		return refuseRequest("request.protocol", field, "请求必须且只能填写与组件协议匹配的字段")
+	}
+	switch info.Protocol {
+	case ProtocolMySQL:
+		if !slices.Contains(mysqlFormats, r.SQL.Format) || r.SQL.Database != "" {
+			return refuseRequest("sql.syntax", "sql", "不支持该输出格式或数据库参数")
+		}
+		return checkMySQLRequest(info.SQL, r.SQL.Statement)
+	case ProtocolPostgres:
+		if !slices.Contains(postgresFormats, r.SQL.Format) ||
+			r.SQL.Database != "" && !matchHTTPPattern(databasePattern, r.SQL.Database) {
+			return refuseRequest("sql.syntax", "sql", "不支持该输出格式或数据库名")
+		}
+		return checkPostgresRequest(r.SQL.Statement)
+	case ProtocolRedis:
+		return checkRedisRequest(r.Redis)
+	case ProtocolKafka:
+		return checkKafkaRequest(r.Kafka)
+	case ProtocolZooKeeper:
+		if !slices.Contains(FourLetterWords, r.FourLetter) {
+			return refuseRequest("zookeeper.word", field, "该四字命令不在只读白名单内")
+		}
+	case ProtocolHTTP:
+		return checkHTTPRequest(info.HTTP, r.HTTP)
+	}
+	return nil
+}
+
+var (
+	mysqlFormats = []string{"", "table", "vertical", "batch", "batch-noheader"}
+	postgresFormats = []string{"", "aligned", "expanded", "unaligned", "tuples"}
+)
+
+const databasePattern = `^[A-Za-z0-9_]{1,64}$`
+
+type KafkaParam struct {
+	Pattern  string
+	Required bool
+}
+
+var kafkaParams = map[string]string{
+	"group": `^[A-Za-z0-9._-]{1,200}$`,
+	"topic": `^[A-Za-z0-9._-]{1,249}$`,
+	"broker": `^[0-9]{1,10}$`,
+	"internal": `^(true|false)$`,
+	"view": `^(status|replication)$`,
+}
+
+// KafkaRequestTypes maps each read-only management request to its allowed parameters.
+var KafkaRequestTypes = map[string]map[string]KafkaParam{
+	"list_groups": nil,
+	"describe_group": {"group": {kafkaParams["group"], true}},
+	"group_lag": {"group": {kafkaParams["group"], true}},
+	"list_topics": {"internal": {kafkaParams["internal"], false}},
+	"describe_topic": {"topic": {kafkaParams["topic"], true}},
+	"topic_configs": {"topic": {kafkaParams["topic"], true}},
+	"under_replicated": {"topic": {kafkaParams["topic"], false}},
+	"unavailable_partitions": {"topic": {kafkaParams["topic"], false}},
+	"under_min_isr": {"topic": {kafkaParams["topic"], false}},
+	"at_min_isr": {"topic": {kafkaParams["topic"], false}},
+	"broker_metadata": nil,
+	"broker_configs": {"broker": {kafkaParams["broker"], true}},
+	"log_dirs": {"broker": {kafkaParams["broker"], false}, "topic": {kafkaParams["topic"], false}},
+	"api_versions": nil,
+	"describe_quorum": {"view": {kafkaParams["view"], false}},
+	"end_offsets": {"topic": {kafkaParams["topic"], true}},
+}
+
+func checkKafkaRequest(r *KafkaRequest) *Violation {
+	params, ok := KafkaRequestTypes[r.Type]
+	if !ok {
+		return refuseRequest("kafka.type", "kafka", "未知的 Kafka 管理查询类型")
+	}
+	for name, value := range r.Params {
+		if !matchHTTPPattern(params[name].Pattern, value) {
+			return refuseRequest("kafka.param", "kafka", "Kafka 参数多余或取值格式不对")
+		}
+	}
+	for name, param := range params {
+		if _, present := r.Params[name]; param.Required && !present {
+			return refuseRequest("kafka.param", "kafka", "Kafka 请求缺少必填参数 "+name)
+		}
+	}
+	return nil
+}
+
+var redisBusinessKeys = sqlWordSet(`
+	GET MGET GETRANGE GETEX GETDEL STRLEN HGET HMGET HGETALL HKEYS HVALS HSCAN HLEN
+	LRANGE LINDEX LLEN SMEMBERS SRANDMEMBER SSCAN SCARD ZRANGE ZRANGEBYSCORE ZREVRANGE ZSCAN ZCARD
+	XRANGE XREVRANGE XREAD XINFO XLEN SCAN KEYS RANDOMKEY DUMP TYPE TTL PTTL EXISTS OBJECT
+	DEBUG SUBSCRIBE PSUBSCRIBE MONITOR SORT GEORADIUS GEOSEARCH JSON.GET FT.SEARCH
+`)
+
+// Bounds are counts of arguments following the command and its subcommand.
+type redisArity struct{ min, max int }
+
+var redisDiagnosticCommands = map[string]map[string]redisArity{
+	"INFO": nil, "PING": nil, "ROLE": nil, "DBSIZE": nil, "LASTSAVE": nil, "TIME": nil,
+	"SLOWLOG": {"GET": {0, 1}, "LEN": {}},
+	"CLIENT": {"LIST": {}, "INFO": {}},
+	"LATENCY": {"LATEST": {}, "DOCTOR": {}, "HISTORY": {1, 1}, "HISTOGRAM": {0, 14}},
+	"MEMORY": {"STATS": {}, "DOCTOR": {}, "MALLOC-STATS": {}},
+	"CONFIG": {"GET": {1, 1}},
+	"CLUSTER": {"INFO": {}, "NODES": {}, "SHARDS": {}, "SLOTS": {}, "MYID": {}},
+	"COMMAND": {"COUNT": {}, "DOCS": {0, 1}, "INFO": {0, 1}},
+	"MODULE": {"LIST": {}},
+	"ACL": {"WHOAMI": {}, "CAT": {0, 1}},
+}
+
+func checkRedisRequest(args []string) *Violation {
+	bad := refuseRequest("redis.command", "redis", "Redis 命令或参数不在诊断白名单内")
+	if len(args) == 0 || len(args) > 16 {
+		return bad
+	}
+	command := strings.ToUpper(args[0])
+	sub := ""
+	if len(args) > 1 {
+		sub = strings.ToUpper(args[1])
+	}
+	if redisBusinessKeys[command] || command == "MEMORY" && sub == "USAGE" {
+		if command == "MEMORY" {
+			command = "MEMORY USAGE"
+		}
+		return refuseRequest("redis.business_key", "redis", "不允许使用 "+command)
+	}
+	for _, arg := range args {
+		if len(arg) == 0 || len(arg) > 512 || strings.ContainsFunc(arg, unicode.IsControl) {
+			return bad
+		}
+	}
+	subs, ok := redisDiagnosticCommands[command]
+	if !ok {
+		return bad
+	}
+	if subs == nil {
+		if len(args) == 1 || command == "INFO" && len(args) == 2 && redisInfoPattern.MatchString(strings.ToLower(args[1])) {
+			return nil
+		}
+		return bad
+	}
+	arity, ok := subs[sub]
+	if !ok || len(args)-2 < arity.min || len(args)-2 > arity.max {
+		return bad
+	}
+	if command == "SLOWLOG" && sub == "GET" && len(args) == 3 {
+		n, err := strconv.Atoi(args[2])
+		if err != nil || n < 1 || n > 128 {
+			return bad
+		}
+	}
+	return nil
+}
+
+const httpQueryKey = `^[A-Za-z0-9_.-]{1,64}$`
+const defaultHTTPQueryValue = `^[A-Za-z0-9_.,:-]{1,128}$`
+
+func checkHTTPRequest(spec *HTTPSpec, r *HTTPRequest) *Violation {
+	// HTTPRequest has no method. Both paths of this policy authorize GET only.
+	bad := refuseRequest("http.path", "http", "HTTP 路径不在允许的范围内")
+	if !safeHTTPPath(r.Path) || strings.ContainsAny(r.Path, " ;") || slices.Contains(strings.Split(r.Path, "/"), ".") {
+		return bad
+	}
+	pathLower := strings.ToLower(r.Path)
+	for _, prefix := range spec.DenyPrefixes {
+		if strings.HasPrefix(pathLower, strings.ToLower(prefix)) {
+			return bad
+		}
+	}
+	var route *HTTPRoute
+	for i := range spec.Routes {
+		if matchesHTTPRoute(spec.Routes[i], r.Path) {
+			route = &spec.Routes[i]
+			break
+		}
+	}
+	prefixMatch := slices.ContainsFunc(spec.Prefixes, func(prefix string) bool {
+		return strings.HasPrefix(r.Path, prefix)
+	})
+	if route == nil && !prefixMatch {
+		return bad
+	}
+	for key, value := range r.Query {
+		pattern := spec.QueryValue
+		if pattern == "" {
+			pattern = defaultHTTPQueryValue
+		}
+		if route != nil {
+			if declared, ok := route.Query[key]; ok || !prefixMatch {
+				pattern = declared
+			}
+		}
+		if !matchHTTPPattern(httpQueryKey, key) || !matchHTTPPattern(pattern, value) {
+			return refuseRequest("http.path", "http", "HTTP 查询参数名或取值不在允许的范围内")
+		}
+	}
+	return nil
+}

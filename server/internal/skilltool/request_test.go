@@ -1,0 +1,133 @@
+package skilltool
+
+import "testing"
+
+func TestCheckSQLRequests(t *testing.T) {
+	tests := []struct{ component, statement, rule string }{
+		{"mysql", "SELECT * FROM information_schema.processlist", ""},
+		{"mysql", "SELECT p.id FROM information_schema.processlist p JOIN performance_schema.threads t ON p.id = t.processlist_id", ""},
+		{"mysql", "SELECT (SELECT count(*) FROM information_schema.tables) AS n", ""},
+		{"mysql", "WITH a AS (SELECT id FROM information_schema.processlist), b AS (SELECT id FROM a) SELECT id FROM b", ""},
+		{"mysql", "EXPLAIN SELECT * FROM performance_schema.threads", ""},
+		{"mysql", "SELECT 1 UNION SELECT id FROM information_schema.processlist", ""},
+		{"mysql", "SHOW REPLICA STATUS", ""},
+		{"mysql", "SHOW SLAVE STATUS", ""},
+		{"mysql", "SHOW REPLICA STATUS FOR CHANNEL 'replica-1'", ""},
+		{"mysql", "SHOW GLOBAL STATUS LIKE 'Threads%'", ""},
+		{"mysql", "SELECT VERSION()", ""},
+		{"mysql", "SELECT @@version", ""},
+		{"mysql", "SELECT * FROM mysql.innodb_table_stats", ""},
+		{"mysql", "SELECT * FROM shop.orders", "sql.source"},
+		{"mysql", "SELECT * FROM orders", "sql.source"},
+		{"mysql", "SELECT * FROM mysql.user", "sql.source"},
+		{"mysql", "SELECT * FROM mysql.slave_master_info", "sql.source"},
+		{"mysql", "WITH a AS (SELECT * FROM a) SELECT * FROM a", "sql.source"},
+		{"mysql", "SELECT 1 FROM (WITH hidden AS (SELECT 1) SELECT * FROM hidden) x JOIN hidden ON 1=1", "sql.source"},
+		{"mysql", "DELETE FROM information_schema.x", "sql.kind"},
+		{"mysql", "SELECT 1; DROP TABLE x", "sql.syntax"},
+		{"mysql", "SELECT sleep(10)", "sql.function"},
+		{"mysql", "SELECT other.safe()", "sql.function"},
+		{"mysql", "SELECT * FROM information_schema.tables INTO OUTFILE '/tmp/x'", "sql.kind"},
+		{"mysql", "EXPLAIN ANALYZE SELECT 1", "sql.kind"},
+		{"mysql", "SELECT /*+ x */ 1", "sql.syntax"},
+		{"mysql", "SELECT @a := 1", "sql.syntax"},
+		{"mysql", "SELECT * FROM information_schema.processlist FOR UPDATE", "sql.kind"},
+		{"tidb", "SELECT * FROM metrics_schema.tidb_query_duration", ""},
+		{"tidb", "SELECT * FROM mysql.stats_meta", ""},
+		{"tidb", "SHOW STATS_HEALTHY", ""},
+		{"tidb", "SELECT NEXT VALUE FOR mysql.tidb", "sql.function"},
+		{"starrocks", "SELECT * FROM information_schema.tables", ""},
+		{"starrocks", "SHOW COMPUTE NODES", ""},
+		{"starrocks", "SHOW RUNNING QUERIES", ""},
+		{"starrocks", "SELECT * FROM performance_schema.threads", "sql.source"},
+		{"doris", "SHOW PROC '/statistic'", ""},
+		{"doris", "SHOW RESOURCES", ""},
+		{"doris", "SHOW RUNNING QUERIES", "sql.kind"},
+		{"doris", "SELECT * FROM mysql.stats_meta", "sql.source"},
+		{"postgres", "SELECT pid FROM pg_catalog.pg_stat_activity WHERE pid <> pg_backend_pid()", ""},
+		{"postgres", "SELECT name FROM pg_catalog.pg_file_settings", ""},
+		{"postgres", "SELECT * FROM information_schema.columns", ""},
+		{"postgres", "SELECT * FROM pg_stat_new_diagnostic", ""},
+		{"postgres", "WITH s AS (SELECT pid FROM pg_stat_activity) SELECT s.pid FROM s JOIN pg_locks p ON s.pid = p.pid", ""},
+		{"postgres", "SELECT * FROM (SELECT pid FROM pg_stat_activity) AS s", ""},
+		{"postgres", "SELECT CASE WHEN true THEN pg_catalog.version() ELSE 'unknown' END", ""},
+		{"postgres", "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM pg_locks", ""},
+		{"postgres", "EXPLAIN VERBOSE SELECT 1", ""},
+		{"postgres", "SHOW ALL", ""},
+		{"postgres", "SHOW server_version", ""},
+		{"postgres", "SELECT * FROM accounts", "sql.source"},
+		{"postgres", "SELECT * FROM app.pg_stat_activity", "sql.source"},
+		{"postgres", "SELECT * FROM pg_catalog.pg_authid", "sql.source"},
+		{"postgres", "SELECT * FROM pg_catalog.pg_statistic", "sql.source"},
+		{"postgres", "SELECT * FROM pg_catalog.pg_stat_activity a, accounts b", "sql.source"},
+		{"postgres", "SELECT * FROM pg_stat_activity JOIN (SELECT * FROM app.orders) s ON TRUE", "sql.source"},
+		{"postgres", "SELECT 1 WHERE EXISTS (SELECT 1 FROM app.orders)", "sql.source"},
+		{"postgres", "SELECT * FROM pg_stat_activity, pg_stat_get_activity(1)", "sql.source"},
+		{"postgres", "SELECT public.version()", "sql.function"},
+		{"postgres", "SELECT pg_read_file('pg_hba.conf')", "sql.function"},
+		{"postgres", "SELECT 1::app.custom_type", "sql.function"},
+		{"postgres", "EXPLAIN (ANALYZE FALSE) SELECT 1", "sql.kind"},
+		{"postgres", "WITH a AS (DELETE FROM pg_locks) SELECT 1", "sql.kind"},
+		{"postgres", "SELECT * INTO tmp FROM pg_locks", "sql.kind"},
+		{"postgres", "SELECT * FROM pg_locks FOR NO KEY UPDATE", "sql.kind"},
+		{"postgres", "SELECT * FROM pg_locks FOR SHARE", "sql.kind"},
+		{"postgres", "SET work_mem = '1MB'", "sql.kind"},
+		{"postgres", "SELECT $$value$$", "sql.syntax"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.component+"/"+tt.statement, func(t *testing.T) {
+			assertRequestRule(t, tt.component, Request{SQL: &SQLRequest{Statement: tt.statement}}, tt.rule)
+		})
+	}
+}
+
+func TestCheckOtherRequests(t *testing.T) {
+	for _, args := range [][]string{
+		{"info"}, {"INFO", "Replication"}, {"CONFIG", "GET", "*"}, {"LATENCY", "HISTOGRAM", "set", "mget"},
+		{"SLOWLOG", "GET", "128"}, {"SLOWLOG", "GET"}, {"ACL", "CAT", "read"}, {"MEMORY", "MALLOC-STATS"},
+	} {
+		assertRequestRule(t, "redis", Request{Redis: args}, "")
+	}
+	for _, args := range [][]string{{"GET", "secret"}, {"KEYS", "*"}, {"memory", "usage", "key"}, {"OBJECT", "idletime", "key"}} {
+		assertRequestRule(t, "redis", Request{Redis: args}, "redis.business_key")
+	}
+	for _, args := range [][]string{{"CONFIG", "SET", "x", "1"}, {"ACL", "LIST"}, {"ACL", "GETUSER", "x"}, {"FLUSHALL"}, {"SLOWLOG", "GET", "129"}} {
+		assertRequestRule(t, "redis", Request{Redis: args}, "redis.command")
+	}
+	for _, tt := range []struct {
+		kind string
+		params map[string]string
+		rule string
+	}{
+		{"group_lag", map[string]string{"group": "a-1"}, ""},
+		{"describe_group", nil, "kafka.param"},
+		{"log_dirs", map[string]string{"broker": "25", "topic": "_topic"}, ""},
+		{"broker_configs", map[string]string{"broker": "-1"}, "kafka.param"},
+		{"broker_metadata", map[string]string{"topic": "a"}, "kafka.param"},
+		{"describe_quorum", map[string]string{"view": "replication"}, ""},
+		{"list_topics", map[string]string{"internal": "1"}, "kafka.param"},
+		{"delete_topic", nil, "kafka.type"},
+	} {
+		assertRequestRule(t, "kafka", Request{Kafka: &KafkaRequest{Type: tt.kind, Params: tt.params}}, tt.rule)
+	}
+	assertRequestRule(t, "zookeeper", Request{FourLetter: "mntr"}, "")
+	assertRequestRule(t, "zookeeper", Request{FourLetter: "srst"}, "zookeeper.word")
+	assertRequestRule(t, "zookeeper", Request{FourLetter: "mntr", Redis: []string{"PING"}}, "request.protocol")
+	assertRequestRule(t, "mysql", Request{Redis: []string{"PING"}}, "request.protocol")
+	for _, path := range []string{"/pd/api/v1/store/12", "/pd/api/v1/custom"} {
+		assertRequestRule(t, "tidb-pd", Request{HTTP: &HTTPRequest{Path: path, Query: map[string]string{"q": "a-b:1"}}}, "")
+	}
+	for _, path := range []string{"/health", "/pd/api/v1/admin/foo", "/pd/api/v1/debug", "/pd/api/v1/./admin", "/pd/api/v1/a/../debug", "/pd/api/v1/%64ebug", "/pd/api/v1//regions", "/pd/api/v1/stores?q=1"} {
+		assertRequestRule(t, "tidb-pd", Request{HTTP: &HTTPRequest{Path: path}}, "http.path")
+	}
+	assertRequestRule(t, "tidb-pd", Request{HTTP: &HTTPRequest{Path: "/pd/api/v1/stores", Query: map[string]string{"q": "x&y"}}}, "http.path")
+}
+
+func assertRequestRule(t *testing.T, component string, r Request, rule string) {
+	t.Helper()
+	got := CheckRequest(component, r)
+	if rule == "" && got == nil || rule != "" && got != nil && got.Rule == rule && RuleHint(rule) != "" {
+		return
+	}
+	t.Fatalf("%s request %+v: violation %+v, want rule %q", component, r, got, rule)
+}
