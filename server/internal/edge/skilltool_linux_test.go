@@ -258,3 +258,23 @@ func TestSkillToolFeature(t *testing.T) {
 		t.Error("skilltool.run belongs to no feature")
 	}
 }
+
+// An Edge started without any skill tool switch reports the tools as working, the scripts as not
+// granted, and its facts say the same.
+func TestSkillToolsOnByDefault(t *testing.T) {
+	rootOnly(t)
+	a := &Agent{SkillTools: SkillToolConfig{Enabled: true, ConnectionsFile: filepath.Join(trustedDir(t), "connections.yaml")}}
+	got := map[string]edgeproto.Capability{}
+	for _, c := range a.capabilities(theHost().Container()) {
+		got[c.Name] = c
+	}
+	if c := got[edgeproto.CapSkillTool]; !c.Granted || c.State != edgeproto.StateOK {
+		t.Errorf("skill tools: %+v", c)
+	}
+	if c := got[edgeproto.CapSkillScripts]; c.Granted || c.Reason != edgeproto.ReasonNotGranted {
+		t.Errorf("skill scripts: %+v", c)
+	}
+	if scope := (&skillToolRunner{cfg: a.SkillTools}).scope(); !scope.Enabled || scope.Scripts || scope.ConnectionsError != "" {
+		t.Errorf("facts: %+v", scope)
+	}
+}

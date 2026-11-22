@@ -268,12 +268,13 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
     }],
     ['skillTools', !skillTools ? { state: 'unknown' } : {
       state: skillTools.enabled ? 'on' : 'off',
-      detail: skillTools.enabled ? list(skillTools.connections?.map((c) => c.name)) || undefined : undefined,
+      detail: skillTools.enabled ? list(skillTools.connections?.map((c) => c.name)) || undefined : '--no-skill-tools',
       unavailable: toolsBlocked && (toolsBlocked.detail || (toolsBlocked.reason ? t(`reason.${toolsBlocked.reason}`) : t('unavailable'))),
       // Granted, but every host tool would be refused until the owner fixes the file: said here, before a run fails.
       extra: skillTools.enabled && (
         <>
           {skillTools.scripts && <Badge tone="neutral">{t('scripts')}</Badge>}
+          {!skillTools.connections?.length && !skillTools.connections_error && <span className="text-xs text-muted">{t('noConnections')}</span>}
           {skillTools.connections_error && (
             <Tooltip content={skillTools.connections_error}>
               <span tabIndex={0} className="rounded-sm outline-offset-2"><Badge tone="warn">{t('connectionsUnreadable')}</Badge></span>
@@ -283,7 +284,8 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
       ),
     }],
   ];
-  const tone = (key: string, state: Grant['state']) => (state === 'on' ? (key === 'actions' ? 'accent' : 'warn') : 'neutral');
+  // Skill tools are on by default and read-only: not a warning.
+  const tone = (key: string, state: Grant['state']) => (state === 'on' ? (key === 'actions' ? 'accent' : key === 'skillTools' ? 'info' : 'warn') : 'neutral');
   return (
     <Section title={t('title')}>
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 text-[13px] leading-5">

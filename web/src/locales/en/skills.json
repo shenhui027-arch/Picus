@@ -128,6 +128,7 @@
       "unknown": "No answer"
     },
     "refused": {
+      "disabled": "Turned off on host",
       "notGranted": "Not granted on host",
       "edgeOutdated": "Edge version unsupported",
       "offline": "Host offline",

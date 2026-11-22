@@ -107,10 +107,52 @@ func envInt(name string, fallback int64) (v int64, ok bool) {
 // maxMB bounds the size flags, so the byte counts cannot overflow.
 const maxMB = 1 << 30
 
+// skillToolFlags are the owner's switches for skill tools: on unless --no-skill-tools.
+type skillToolFlags struct {
+	off         *bool
+	scripts     *bool
+	connections *string
+}
+
+// addSkillToolFlags defines --no-skill-tools, --allow-skill-scripts and --skill-connections on fs.
+func addSkillToolFlags(fs *flag.FlagSet) skillToolFlags {
+	return skillToolFlags{
+		off:         fs.Bool("no-skill-tools", os.Getenv("PICUS_EDGE_NO_SKILL_TOOLS") == "true", "关闭技能自带的只读工具。默认开启：调查时 Edge 可在本机执行内置只读白名单里的命令模板和内置操作（Kafka 消费组与主题、Redis INFO 与慢日志、MySQL 与 PostgreSQL 的系统视图查询、ZooKeeper 四字命令等），白名单外的程序和选项一律不执行；工具以 nobody 身份、限时、限输出运行，组件的地址和口令只从本机连接文件读取（环境变量 PICUS_EDGE_NO_SKILL_TOOLS=true）"),
+		scripts:     fs.Bool("allow-skill-scripts", os.Getenv("PICUS_EDGE_ALLOW_SKILL_SCRIPTS") == "true", "另外允许技能自带的 shell 脚本工具，不能与 --no-skill-tools 一起使用。脚本由平台下发并由平台管理员审查，Edge 无法证明脚本只读。平台失陷后可在主机上以 nobody 身份执行任意脚本。默认不允许（环境变量 PICUS_EDGE_ALLOW_SKILL_SCRIPTS=true）"),
+		connections: fs.String("skill-connections", envOr("PICUS_EDGE_SKILL_CONNECTIONS", "/etc/picus-edge/connections.yaml"), "组件连接配置文件，地址和凭据由本机提供，连接清单上报名称、组件和地址（环境变量 PICUS_EDGE_SKILL_CONNECTIONS）"),
+	}
+}
+
+// config is the edge.SkillToolConfig the flags ask for; an error when --allow-skill-scripts comes with --no-skill-tools.
+func (f skillToolFlags) config() (edge.SkillToolConfig, error) {
+	if *f.scripts && *f.off {
+		return edge.SkillToolConfig{}, errors.New("--allow-skill-scripts 不能与 --no-skill-tools 一起使用：脚本类工具建立在技能工具之上")
+	}
+	return edge.SkillToolConfig{Enabled: !*f.off, Scripts: *f.scripts, ConnectionsFile: *f.connections}, nil
+}
+
+// removedFlag reports a flag this build no longer has, with what replaces it; "" when args use none.
+func removedFlag(args []string) string {
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		name, _, _ := strings.Cut(arg, "=")
+		if name == "--allow-skill-tools" || name == "-allow-skill-tools" {
+			return "--allow-skill-tools 已删除：技能工具已默认开启，如需关闭用 --no-skill-tools"
+		}
+	}
+	return ""
+}
+
 func run(args []string) int {
 	cmd := "run"
 	if len(args) > 0 && args[0] != "" && args[0][0] != '-' {
 		cmd, args = args[0], args[1:]
+	}
+	if message := removedFlag(args); message != "" {
+		fmt.Fprintln(os.Stderr, message)
+		return exitUsage
 	}
 	if cmd == "version" {
 		fmt.Println(version)
@@ -193,9 +235,7 @@ func run(args []string) int {
 	allowUpload := fs.Bool("terminal-allow-upload", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_UPLOAD") == "true", "允许在终端审批的时间窗内向这台机器上传文件，需要 --allow-terminal。文件以终端用户的身份写入，能写哪里由该用户的权限决定。开了终端不等于允许传文件：默认不允许（环境变量 PICUS_EDGE_TERMINAL_ALLOW_UPLOAD=true）")
 	allowDownload := fs.Bool("terminal-allow-download", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_DOWNLOAD") == "true", "允许在终端审批的时间窗内从这台机器下载文件，需要 --allow-terminal。文件以终端用户的身份读取，能读哪些由该用户的权限决定。开了终端不等于允许传文件：默认不允许（环境变量 PICUS_EDGE_TERMINAL_ALLOW_DOWNLOAD=true）")
 	collectContainers := fs.Bool("collect-containers", os.Getenv("PICUS_EDGE_COLLECT_CONTAINERS") == "true", "只读列出这台机器上的容器：名称、镜像、状态、启动时间、端口映射、所属 Pod；不启停容器，不读日志和环境变量。需要 Edge 能连容器运行时的本地套接字，而能连这个套接字的进程在多数运行时上等同于拥有该运行时的全部权限。默认不采集（环境变量 PICUS_EDGE_COLLECT_CONTAINERS=true）")
-	allowSkillTools := fs.Bool("allow-skill-tools", os.Getenv("PICUS_EDGE_ALLOW_SKILL_TOOLS") == "true", "允许调查时执行技能自带的只读工具：限本机 Edge 的只读策略允许的命令和内置操作，以低权限、限时、限输出执行。默认不允许（环境变量 PICUS_EDGE_ALLOW_SKILL_TOOLS=true）")
-	allowSkillScripts := fs.Bool("allow-skill-scripts", os.Getenv("PICUS_EDGE_ALLOW_SKILL_SCRIPTS") == "true", "另外允许技能自带的 shell 脚本工具，需要 --allow-skill-tools。脚本由平台下发并由平台管理员审查，Edge 无法证明脚本只读。平台失陷后可在主机上以 nobody 身份执行任意脚本。默认不允许（环境变量 PICUS_EDGE_ALLOW_SKILL_SCRIPTS=true）")
-	skillConnections := fs.String("skill-connections", envOr("PICUS_EDGE_SKILL_CONNECTIONS", "/etc/picus-edge/connections.yaml"), "组件连接配置文件，地址和凭据由本机提供，连接清单上报名称、组件和地址（环境变量 PICUS_EDGE_SKILL_CONNECTIONS）")
+	skillFlags := addSkillToolFlags(fs)
 	managedRulesDir := fs.String("managed-prometheus-rules-dir", os.Getenv("PICUS_EDGE_MANAGED_PROMETHEUS_RULES_DIR"), "Picus 专用的 Prometheus 规则子目录；平台经审批后可以覆盖其中的 picus-custom.yml，Edge 只写这一份规则文件。请把 <目录>/*.yml 加进 rule_files（环境变量 PICUS_EDGE_MANAGED_PROMETHEUS_RULES_DIR）")
 	managedRulesReload := fs.String("managed-prometheus-reload", os.Getenv("PICUS_EDGE_MANAGED_PROMETHEUS_RELOAD"), "Prometheus 重载 URL，只允许本机回环地址；声明规则目录后默认用 http://127.0.0.1:9090/-/reload，Prometheus 需要开启 --web.enable-lifecycle（环境变量 PICUS_EDGE_MANAGED_PROMETHEUS_RELOAD）")
 	managedAMFile := fs.String("managed-alertmanager-file", os.Getenv("PICUS_EDGE_MANAGED_ALERTMANAGER_FILE"), "接管本机的 Alertmanager 配置，平台经审批后可以整份覆盖，覆盖前保留 .picus-previous。请先在平台「通知策略」导入原文件；默认不接管（环境变量 PICUS_EDGE_MANAGED_ALERTMANAGER_FILE）")
@@ -222,8 +262,9 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, "--container-socket 必须是绝对路径，并且要同时给出 --collect-containers")
 		return exitUsage
 	}
-	if *allowSkillScripts && !*allowSkillTools {
-		fmt.Fprintln(os.Stderr, "--allow-skill-scripts 需要同时给出 --allow-skill-tools")
+	skillTools, err := skillFlags.config()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		return exitUsage
 	}
 	if *actionHelper != "" && !filepath.IsAbs(*actionHelper) {
@@ -236,7 +277,7 @@ func run(args []string) int {
 	if cmd == "run" {
 		// First of all: nothing below may run as root.
 		if *runAs != "" {
-			if err := edge.RunAs(*runAs, *allowTerminal || *allowSkillTools); err != nil {
+			if err := edge.RunAs(*runAs, *allowTerminal || skillTools.Enabled); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				return exitFailure
 			}
@@ -373,11 +414,12 @@ func run(args []string) int {
 
 	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube, Terminal: terminal,
 		Containers: containers, RestartHelper: *actionHelper, RestartHelperCheckFailure: restartHelperCheckFailure, StateDir: *stateDir,
-		SkillTools: edge.SkillToolConfig{Enabled: *allowSkillTools, Scripts: *allowSkillScripts, ConnectionsFile: *skillConnections}, Managed: managed}
+		SkillTools: skillTools, Managed: managed}
 	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL, "collect_containers", *collectContainers,
 		"terminal", terminal.Enabled, "terminal_user", terminal.User, "terminal_shell", terminal.Shell, "terminal_privileged", terminal.Privileged(),
 		"terminal_upload", terminal.AllowUpload, "terminal_download", terminal.AllowDownload,
 		"terminal_max_file_bytes", terminal.MaxFileBytes, "terminal_max_window_bytes", terminal.MaxWindowBytes,
+		"skill_tools", skillTools.Enabled, "skill_scripts", skillTools.Scripts,
 		"managed_rules_dir", managed.RulesDir, "managed_alertmanager_file", managed.AMFile)
 	err = agent.Run(ctx)
 	code := exitCode(err)

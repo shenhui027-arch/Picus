@@ -125,6 +125,7 @@
       "unknown": "结果未知"
     },
     "refused": {
+      "disabled": "主机关闭了技能工具",
       "notGranted": "主机未授权",
       "edgeOutdated": "Edge 版本不支持",
       "offline": "主机不在线",

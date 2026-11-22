@@ -9,9 +9,9 @@ import "picus/internal/skilltool"
 //
 //	skilltool.run   SkillToolRunParams -> SkillToolResult
 //
-// An Edge whose owner did not start it with --allow-skill-tools refuses every call; a host script
-// also needs --allow-skill-scripts. Host addresses and credentials come from the owner's connections
-// file or local defaults. Container commands do not use host connections.
+// An Edge started with --no-skill-tools refuses every call; a host script also needs
+// --allow-skill-scripts. Host addresses and credentials come from the owner's connections file or
+// local defaults. Container commands do not use host connections.
 //
 // A refusal comes back as the response's error with a Reason in Response.Code:
 //
@@ -63,7 +63,7 @@ type SkillToolResult struct {
 // SkillToolScope is the owner's switches for skill tools and the connections the Edge has, as it
 // sends them with facts. The scope is nil when unreported.
 type SkillToolScope struct {
-	Enabled bool `json:"enabled"` // --allow-skill-tools
+	Enabled bool `json:"enabled"` // false only with --no-skill-tools
 	Scripts bool `json:"scripts"` // --allow-skill-scripts
 	// Connections are the entries of the connections file, without user names and secrets.
 	Connections []SkillConnection `json:"connections,omitempty"`

@@ -82,10 +82,8 @@ spec:
             - name: PICUS_EDGE_CONTAINER_SOCKET
               value: {{.Socket}}
 {{- end}}
-            # Skill tools and scripts are separate opt-ins. Scripts also require skill tools.
-            # When enabling them, append "SETUID", "SETGID", "KILL" to securityContext.capabilities.add below.
-            - name: PICUS_EDGE_ALLOW_SKILL_TOOLS
-              value: "false"
+            # Skill tools are on by default; set PICUS_EDGE_NO_SKILL_TOOLS=true to turn them off.
+            # Script tools are a separate opt-in that cannot go with PICUS_EDGE_NO_SKILL_TOOLS.
             - name: PICUS_EDGE_ALLOW_SKILL_SCRIPTS
               value: "false"
           securityContext:
@@ -96,7 +94,8 @@ spec:
               drop: ["ALL"]
               # With hostPID, these resolve listening ports to process names across users and processes.
               # Without them ports are still reported, with empty process names.
-              add: ["SYS_PTRACE", "DAC_READ_SEARCH"]
+              # SETUID, SETGID and KILL run skill tools as nobody and end them at their timeout.
+              add: ["SYS_PTRACE", "DAC_READ_SEARCH", "SETUID", "SETGID", "KILL"]
             seccompProfile:
               type: RuntimeDefault
           resources:

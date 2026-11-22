@@ -243,10 +243,10 @@ func TestRunSkillTool(t *testing.T) {
 
 	// The owner did not allow it: said so by the platform from facts, and by the Edge itself.
 	hosts.host.SkillTools = &edgeproto.SkillToolScope{}
-	refused("a host whose owner did not allow it", info, "--allow-skill-tools")
+	refused("a host whose owner turned them off", info, "--no-skill-tools")
 	hosts.host.SkillTools = nil
 	hosts.err = &devices.EdgeError{Code: edgeproto.ReasonNotGranted, Message: "skill_tools_disabled"}
-	if _, err := run(info); err == nil || !strings.Contains(err.Error(), "未授权") {
+	if _, err := run(info); err == nil || !strings.Contains(err.Error(), "--no-skill-tools") {
 		t.Errorf("the Edge's own refusal: %v", err)
 	}
 	hosts.err = &devices.EdgeError{Code: edgeproto.ReasonMissingDependency, Message: "program_not_found: redis-cli"}
@@ -286,5 +286,28 @@ func TestRunSkillTool(t *testing.T) {
 	}](t, 200, "viewer", "GET", "/api/v1/skills/redis-check/tools/info/runs", nil)
 	if len(listed.Items) != runs || listed.Items[0]["status"] != "ok" || listed.Items[0]["host"] != "node-1" {
 		t.Fatalf("the runs as the console lists them: %+v", listed.Items)
+	}
+}
+
+// A host run that failed without a registered connection tells the model why it may have: the Edge
+// used the component's default address without a password.
+func TestToolResultExplainsDefaultConnection(t *testing.T) {
+	tool := declaredTool{}
+	tool.Name = "info"
+	failed := edgeproto.SkillToolResult{ExitCode: 1, Address: "127.0.0.1:6379", Output: "NOAUTH Authentication required."}
+	if got := renderToolResult("redis-check", tool, "node-1", "", failed).Content; !strings.Contains(got, "没有为这个组件登记连接") || !strings.Contains(got, "127.0.0.1:6379") {
+		t.Errorf("a failed run on the default address: %q", got)
+	}
+	registered := failed
+	registered.Connection = "cache"
+	ok := failed
+	ok.ExitCode = 0
+	for name, result := range map[string]edgeproto.SkillToolResult{"on a registered connection": registered, "that worked": ok} {
+		if got := renderToolResult("redis-check", tool, "node-1", "", result).Content; strings.Contains(got, "登记连接") {
+			t.Errorf("a run %s: %q", name, got)
+		}
+	}
+	if got := renderToolResult("redis-check", tool, "node-1", "redis-0", failed).Content; strings.Contains(got, "登记连接") {
+		t.Errorf("a run in a container: %q", got)
 	}
 }

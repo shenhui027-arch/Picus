@@ -325,8 +325,9 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 }
 
 const (
-	toolGrantMessage   = "主机「%s」未授权技能工具。需要主机主人在安装 Edge 时加上 --allow-skill-tools（设备页的安装命令里可以勾选）。"
-	scriptGrantMessage = "主机「%s」未授权脚本类技能工具。需要主机主人在安装 Edge 时加上 --allow-skill-scripts。"
+	toolGrantMessage      = "主机「%s」的 Edge 关闭了技能工具（安装时加了 --no-skill-tools）。要使用，需要主机主人去掉这个参数重新运行安装命令。"
+	scriptGrantMessage    = "主机「%s」未授权脚本类技能工具。需要主机主人在安装 Edge 时加上 --allow-skill-scripts（设备页的安装命令里可以勾选）。"
+	defaultConnectionHint = "这台主机没有为这个组件登记连接，Edge 按默认地址 %s 不带口令连接；组件要口令或不在这个地址时会失败，需要主机主人在 /etc/picus-edge/connections.yaml 里登记这个组件的连接。"
 )
 
 func unsupportedToolEdge(host string) *agent.UserError {
@@ -434,6 +435,10 @@ func renderToolResult(skill string, t declaredTool, host, container string, resu
 	}
 	if result.Truncated {
 		header.WriteString("，输出过长已截断")
+	}
+	if container == "" && result.Connection == "" && result.Address != "" && (result.ExitCode != 0 || result.TimedOut) {
+		header.WriteByte('\n')
+		fmt.Fprintf(&header, defaultConnectionHint, result.Address)
 	}
 	tool := skill + "/" + t.Name
 	out := agent.ToolResult{

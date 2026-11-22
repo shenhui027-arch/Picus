@@ -10,13 +10,14 @@ import (
 
 var updateGolden = flag.Bool("update", false, "rewrite the golden unit files under testdata/units")
 
-// goldenUnitVariants are the option sets the installer combines into a unit: the bare Edge, the
-// terminal with file transfer, containers and limits, managed paths, and a host whose service /dev
-// cannot hand out a pty.
+// goldenUnitVariants are the option sets the installer combines into a unit: the bare Edge (with the
+// skill tools it runs by default), the terminal with file transfer, containers and limits, managed
+// paths, and a host whose service /dev cannot hand out a pty.
 var goldenUnitVariants = map[string]map[string]string{
 	"minimal": {
 		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge", "RW_PATHS": "/var/lib/picus-edge",
-		"PRIVATE_TMP": "yes", "PRIVATE_DEVICES": "yes", "CAPS": "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH",
+		"PRIVATE_TMP": "yes", "PRIVATE_DEVICES": "yes", "CAPS": "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL",
+		"CAPS_COMMENT": "# Skill tools.\n",
 	},
 	"terminal": {
 		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge",

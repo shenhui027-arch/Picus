@@ -2,7 +2,9 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
+	"strings"
 	"testing"
 
 	"picus/internal/edge"
@@ -24,5 +26,42 @@ func TestExitCode(t *testing.T) {
 				t.Errorf("exitCode(%v) = %d, want %d", tt.err, got, tt.want)
 			}
 		})
+	}
+}
+
+// Skill tools are on without a flag; --no-skill-tools turns them off; scripts need their own flag and
+// cannot come without skill tools.
+func TestSkillToolFlags(t *testing.T) {
+	t.Setenv("PICUS_EDGE_NO_SKILL_TOOLS", "")
+	t.Setenv("PICUS_EDGE_ALLOW_SKILL_SCRIPTS", "")
+	for _, tt := range []struct {
+		args    []string
+		enabled bool
+		scripts bool
+		fails   bool
+	}{
+		{nil, true, false, false},
+		{[]string{"--no-skill-tools"}, false, false, false},
+		{[]string{"--allow-skill-scripts"}, true, true, false},
+		{[]string{"--no-skill-tools", "--allow-skill-scripts"}, false, false, true},
+	} {
+		fs := flag.NewFlagSet("run", flag.ContinueOnError)
+		flags := addSkillToolFlags(fs)
+		if err := fs.Parse(tt.args); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := flags.config()
+		if (err != nil) != tt.fails || cfg.Enabled != tt.enabled || cfg.Scripts != tt.scripts {
+			t.Errorf("%v: %+v %v", tt.args, cfg, err)
+		}
+	}
+
+	for _, args := range [][]string{{"--allow-skill-tools"}, {"--server", "x", "-allow-skill-tools=true"}} {
+		if got := removedFlag(args); !strings.Contains(got, "--no-skill-tools") {
+			t.Errorf("%v: %q", args, got)
+		}
+	}
+	if got := removedFlag([]string{"--no-skill-tools", "--", "--allow-skill-tools"}); got != "" {
+		t.Errorf("after --: %q", got)
 	}
 }
