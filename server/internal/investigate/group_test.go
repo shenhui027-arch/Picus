@@ -22,6 +22,16 @@ import (
 // alert posts one firing (or, with ended, a recovered) alert and returns the incident it is in.
 func alert(t *testing.T, rule string, startsAt time.Time, ended bool, labels ...string) int64 {
 	t.Helper()
+	var endsAt time.Time
+	if ended {
+		endsAt = startsAt.Add(time.Minute)
+	}
+	return alertUntil(t, rule, startsAt, endsAt, labels...)
+}
+
+// alertUntil is alert recovered at endsAt; a zero endsAt posts it firing.
+func alertUntil(t *testing.T, rule string, startsAt, endsAt time.Time, labels ...string) int64 {
+	t.Helper()
 	l := map[string]string{"alertname": rule}
 	for i := 0; i+1 < len(labels); i += 2 {
 		l[labels[i]] = labels[i+1]
@@ -32,8 +42,8 @@ func alert(t *testing.T, rule string, startsAt time.Time, ended bool, labels ...
 	}
 	a := map[string]any{"status": "firing", "labels": l, "annotations": map[string]string{"summary": rule + " " + fingerprint},
 		"startsAt": startsAt.Format(time.RFC3339Nano), "fingerprint": fingerprint}
-	if ended {
-		a["status"], a["endsAt"] = "resolved", startsAt.Add(time.Minute).Format(time.RFC3339Nano)
+	if !endsAt.IsZero() {
+		a["status"], a["endsAt"] = "resolved", endsAt.Format(time.RFC3339Nano)
 	}
 	raw, _ := json.Marshal(map[string]any{"alerts": []any{a}})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/incidents/alertmanager", bytes.NewReader(raw))
@@ -338,8 +348,27 @@ func TestWideGroupIsInvestigatedWhateverItsSeverity(t *testing.T) {
 		t.Fatalf("two objects: %d reports", got)
 	}
 	alert(t, "Latency", now.Add(2*time.Second), false, "instance", "q-3."+cluster+":9092", "replicaset", cluster, "namespace", "data", "severity", "warning")
-	if r := settled(t, first); r.Trigger != "auto" || r.Status == StatusSkipped {
+	if r := settled(t, first); r.Trigger != "auto" || r.Status == StatusSkipped || r.ReasonParams[paramAdmitted] != admittedObjects || r.ReasonParams[paramObjects] != float64(3) {
 		t.Fatalf("three objects: %+v", r)
+	}
+}
+
+// A low-severity group let in because it reaches an entry service says so on its report once the
+// report has finished, with the path to the entry service.
+func TestImpactAdmissionIsKeptOnTheReport(t *testing.T) {
+	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("gateway") }))
+	entry := unique("gateway")
+	testIncidents.UseTopology(replayTopology{links: map[[2]string]incidents.Link{}, entries: map[string]bool{entry: true},
+		kinds: map[string]string{}, components: map[[2]string]string{}})
+	t.Cleanup(func() { testIncidents.UseTopology(nil) })
+	id := alert(t, "ServiceHighLatency", time.Now().Add(-time.Minute), false, "service", entry, "severity", "warning")
+	r := settled(t, id)
+	if r.Trigger != "auto" || r.Status == StatusSkipped || r.FinishedAt == nil || r.ReasonParams[paramAdmitted] != admittedImpact {
+		t.Fatalf("report: %+v", r)
+	}
+	impact, _ := r.ReasonParams[paramImpact].(map[string]any)
+	if impact == nil || impact["member"] != float64(id) {
+		t.Fatalf("impact lost when the report finished: %+v", r.ReasonParams)
 	}
 }
 

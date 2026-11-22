@@ -49,6 +49,17 @@ const (
 	triggerFollowup = "followup"
 	// reasonConverging is the reason code of a group investigation waiting for related alerts.
 	reasonConverging = "converging"
+
+	// paramAdmitted says on an automatic report which rule let it in: admittedSeverity (the group's
+	// severity is on), admittedImpact (it reaches an entry service, paramImpact holds how),
+	// admittedObjects (it spans paramObjects distinct objects) or admittedPersist (persist.go).
+	paramAdmitted    = "admitted"
+	paramImpact      = "impact"
+	paramObjects     = "objects"
+	admittedSeverity = "severity"
+	admittedImpact   = "impact_severity"
+	admittedObjects  = "impact_objects"
+	admittedPersist  = "persist_after"
 )
 
 // SetGrouping sets the convergence waits and how often a finished group investigation may be followed
@@ -279,17 +290,30 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, t
 	skipParams := "{}"
 	episode := episodeStart.UTC().Format(time.RFC3339Nano)
 	severity := activeSeverity(group)
-	admittedByImpact := !slices.Contains(settings.Severities, severity) && slices.Contains(settings.Severities, m.effectiveSeverity(group))
+	admittedBySeverity := slices.Contains(settings.Severities, severity)
+	admittedByImpact := !admittedBySeverity && slices.Contains(settings.Severities, m.effectiveSeverity(group))
 	switch {
 	case !settings.Enabled:
 		code, reason = "disabled", "自动调查已整体关闭，所以没有自动调查。需要时可以点「发起调查」"
-	case !slices.Contains(settings.Severities, severity) && !admittedByImpact && !m.wide(group):
+	case !admittedBySeverity && !admittedByImpact && !m.wide(group):
 		format := "%s 级别的事件没有开启自动调查，所以没有自动调查。需要时可以点「发起调查」"
 		if m.impactSeverity != "" {
 			format = "%s 级别的事件没有开启自动调查，组里也没有看到影响入口服务的迹象，所以没有自动调查。需要时可以点「发起调查」"
 			skipParams = `{"variant":"impact"}`
 		}
 		code, reason = "severity_off", fmt.Sprintf(format, severity)
+		if m.persistAfter > 0 && persistable(severity, settings.Severities) {
+			variant := "persist"
+			format = "%s 级别的事件没有开启自动调查；持续 %d 分钟仍未恢复时会按故障组自动调查。需要时可以点「发起调查」"
+			if m.impactSeverity != "" {
+				variant = "impact_persist"
+				format = "%s 级别的事件没有开启自动调查，组里也没有看到影响入口服务的迹象；持续 %d 分钟仍未恢复时会按故障组自动调查。需要时可以点「发起调查」"
+			}
+			minutes := int(m.persistAfter / time.Minute)
+			reason = fmt.Sprintf(format, severity, minutes)
+			encoded, _ := json.Marshal(map[string]any{"variant": variant, paramPersistMinutes: minutes})
+			skipParams = string(encoded)
+		}
 	default:
 		ok, err := m.models.HasDefault(ctx, tx, llm.PurposeInvestigation)
 		if err != nil {
@@ -310,16 +334,21 @@ func (m *Module) admit(ctx context.Context, tx pgx.Tx, group *incidents.Group, t
 			break
 		}
 		var earliest time.Time
-		var params map[string]any
+		params := map[string]any{}
 		if allFlapping(group) {
 			earliest = episodeStart.Add(group.FlappingDuration)
-			params = map[string]any{"flapping_trigger": trigger, "episode_started_at": episode}
+			params["flapping_trigger"] = trigger
+			params["episode_started_at"] = episode
 		}
-		if admittedByImpact {
-			if params == nil {
-				params = map[string]any{}
-			}
-			params["impact"] = group.Impact
+		switch {
+		case admittedBySeverity:
+			params[paramAdmitted] = admittedSeverity
+		case admittedByImpact:
+			params[paramAdmitted] = admittedImpact
+			params[paramImpact] = group.Impact
+		default:
+			params[paramAdmitted] = admittedObjects
+			params[paramObjects] = objectCount(group)
 		}
 		_, err = m.queueGroup(ctx, tx, group, trigger, "auto", params, earliest)
 		return err
@@ -899,13 +928,8 @@ func (m *Module) SetImpactObjects(n int) { m.impactObjects = max(n, 0) }
 // investigated at when its own is lower; "" turns that off. Call it before the queue starts.
 func (m *Module) SetImpactSeverity(severity string) { m.impactSeverity = severity }
 
-// wide says whether the group spans enough distinct objects to be investigated even when none of its
-// incidents is severe enough on its own: many low-severity alerts on different objects at once
-// (latency, backlog, host load) are often one real fault.
-func (m *Module) wide(group *incidents.Group) bool {
-	if m.impactObjects == 0 {
-		return false
-	}
+// objectCount counts distinct objects, falling back to services or incident IDs.
+func objectCount(group *incidents.Group) int {
 	objects := map[string]bool{}
 	for _, gm := range group.Members {
 		key := gm.ObjectKind + ":" + strings.ToLower(gm.Object)
@@ -917,7 +941,14 @@ func (m *Module) wide(group *incidents.Group) bool {
 		}
 		objects[key] = true
 	}
-	return len(objects) >= m.impactObjects
+	return len(objects)
+}
+
+// wide says whether the group spans enough distinct objects to be investigated even when none of its
+// incidents is severe enough on its own: many low-severity alerts on different objects at once
+// (latency, backlog, host load) are often one real fault.
+func (m *Module) wide(group *incidents.Group) bool {
+	return m.impactObjects > 0 && objectCount(group) >= m.impactObjects
 }
 
 // thisEpisode keeps the timeline entries of the episode under investigation: an incident that

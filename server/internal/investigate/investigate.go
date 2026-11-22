@@ -85,8 +85,9 @@ type Module struct {
 	incidents                  *incidents.Service
 	convergence, convergenceP1 time.Duration
 	maxFollowups               int
-	impactObjects              int    // see SetImpactObjects
-	impactSeverity             string // see SetImpactSeverity
+	impactObjects              int           // see SetImpactObjects
+	impactSeverity             string        // see SetImpactSeverity
+	persistAfter               time.Duration // see SetPersistAfter
 	// noConcurrentPrefetch leaves the concurrent alerts tool (and so its prefetch) out of the run;
 	// only tests written before that prefetch set it.
 	noConcurrentPrefetch bool
@@ -122,6 +123,7 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 		maxRetries: DefaultModelRetries, retryBackoff: DefaultModelRetryBackoff,
 		convergence: DefaultConvergenceWait, convergenceP1: DefaultConvergenceWaitP1, maxFollowups: DefaultMaxFollowups, impactObjects: DefaultImpactObjects,
 		impactSeverity: DefaultImpactSeverity,
+		persistAfter:   DefaultPersistAfter,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	jobs.AddWorker(queue, worker{m: m})
@@ -130,6 +132,8 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 	queue.AddPeriodic(purgeInterval, purgeArgs{})
 	jobs.AddWorker[sweepArgs](queue, sweepWorker{m: m})
 	queue.AddPeriodic(sweepInterval, sweepArgs{})
+	jobs.AddWorker[persistArgs](queue, persistWorker{m: m})
+	queue.AddPeriodic(persistInterval, persistArgs{})
 	return m
 }
 

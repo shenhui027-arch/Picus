@@ -56,6 +56,26 @@ function systemGapText(gap: Coded, t: TFunction<'investigate'>): string {
   return t(`systemGaps.${gap.code}`, { ...params, clues, detail, defaultValue: gap.code });
 }
 
+/**
+ * Which rule let an automatic investigation in when the group's severity alone did not (the server's
+ * `admitted` reason param): reaching an entry service, spanning many objects, or a low-severity
+ * incident staying unresolved. "" otherwise.
+ */
+function admittedNote(report: Report, t: TFunction<'investigate'>): string {
+  const params: Record<string, unknown> = report.reason_params ?? {};
+  switch (params.admitted) {
+    case 'impact_severity': {
+      const path = (params.impact as { path?: unknown } | null | undefined)?.path;
+      return t('group.admitted.impact_severity', { path: Array.isArray(path) ? path.join(' → ') : '' });
+    }
+    case 'impact_objects':
+      return t('group.admitted.impact_objects', { objects: params.objects });
+    case 'persist_after':
+      return t('group.admitted.persist_after', { incident: params.persisted, minutes: params.persist_minutes });
+  }
+  return '';
+}
+
 /** What a running investigation is doing: waiting to send its model call again, or gathering evidence. */
 function Investigating({ retry }: { retry: Report['retry'] }) {
   const { t } = useTranslation('investigate');
@@ -517,6 +537,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const window = formatWindow(report.window_start, report.window_end, timezone);
   const title = status === 'skipped' ? t('noAutoTitle') : t('title');
   const reason = reasonOf(report);
+  const admitted = status === 'skipped' ? '' : admittedNote(report, t);
 
   const startRun = <RunButton report={report} auto={auto} incidentId={incidentId} canOperate={canOperate} label={status === 'skipped' ? t('start') : t('rerun')} onStarted={() => onPick(null)} />;
   const reviewedBy = (key: 'confirmedBy' | 'rejectedBy' | 'rejectedNoFaultBy') => (
@@ -594,6 +615,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           </>
         )}
 
+        {admitted && <p className="m-0 text-[13px] leading-5 text-muted">{admitted}</p>}
         {status === 'queued' && (
           <p className="m-0 text-[13px] text-muted">
             {retrying

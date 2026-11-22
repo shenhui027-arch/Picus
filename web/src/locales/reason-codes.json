@@ -64,6 +64,7 @@
       "host_security_found",
       "host_security_resolved",
       "inspection_result",
+      "investigation_persisted",
       "marked_resolved",
       "reopened",
       "restart_deleted",

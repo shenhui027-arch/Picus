@@ -132,7 +132,8 @@
         "alert_routed": "經 Alertmanager 路由送達",
         "alert_direct": "未經 Alertmanager，直接生成（{{reason}}）",
         "alert_suppressed": "被 Alertmanager 靜默或抑制，暫不通知、不調查",
-        "alert_muted": "處在 Alertmanager 的維護時段（{{intervals}}），暫不通知、不調查"
+        "alert_muted": "處在 Alertmanager 的維護時段（{{intervals}}），暫不通知、不調查",
+        "investigation_persisted": "{{severity}} 事件持續 {{minutes}} 分鐘未恢復，已按故障組 #{{group}} 發起自動調查"
       },
       "direct": {
         "not_configured": "沒有配置 Alertmanager",
