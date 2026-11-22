@@ -22,9 +22,10 @@
 # container runtime's socket (--container-socket, or the first of the usual places that exists). The
 # Edge joins the socket's group to reach it, and whoever can use that socket can usually do anything
 # the runtime can (for Docker, that amounts to root).
-# Skill tools are on by default: policy-checked command templates and built-in read-only operations,
-# run as nobody, which takes CAP_SETUID, CAP_SETGID and CAP_KILL. --no-skill-tools turns them off.
+# Skill tools are on by default. On the host, the Edge runs policy-checked command templates and
+# built-in read-only operations in-process with its native clients. --no-skill-tools turns them off.
 # --allow-skill-scripts also trusts scripts approved on the platform; it cannot go with --no-skill-tools.
+# Only scripts run as nobody and need CAP_SETUID, CAP_SETGID and CAP_KILL for that and for timeouts.
 # Local connection settings may be placed in /etc/picus-edge/connections.yaml with mode 0600.
 # Managed paths grant the platform permission, after approval, to overwrite picus-custom.yml in the
 # declared rules directory or the declared Alertmanager config, then POST to a local reload URL.
@@ -863,18 +864,17 @@ plan_skill_tools() {
     return
   fi
 
-  # Host skill tools run as nobody: SETUID and SETGID switch users, KILL ends the process group.
-  if [ -z "$ALLOW_TERMINAL" ]; then
-    CAPS="${CAPS:+$CAPS }CAP_SETUID CAP_SETGID CAP_KILL"
-    CAPS_COMMENT="${CAPS_COMMENT}# Skill tools: CAP_SETUID and CAP_SETGID start host tools as nobody, CAP_KILL ends the process group at timeout.
-"
-  fi
   SKILL_SCRIPTS_STATE="未开启（要用加 --allow-skill-scripts）"
   if [ -n "$ALLOW_SKILL_SCRIPTS" ]; then
     EXEC_ARGS="$EXEC_ARGS --allow-skill-scripts"
-    SKILL_SCRIPTS_STATE=已授权
+    SKILL_SCRIPTS_STATE="已授权，以 nobody 身份、限时、限输出运行，为此 picus-edge 持有 CAP_SETUID、CAP_SETGID、CAP_KILL"
+    if [ -z "$ALLOW_TERMINAL" ]; then
+      CAPS="${CAPS:+$CAPS }CAP_SETUID CAP_SETGID CAP_KILL"
+      CAPS_COMMENT="${CAPS_COMMENT}# Skill script tools: CAP_SETUID and CAP_SETGID start scripts as nobody, CAP_KILL ends the process group at timeout.
+"
+    fi
   fi
-  SKILL_TOOLS_NOTE="技能工具：默认开启（关闭用 --no-skill-tools）。调查时 Edge 只执行内置只读白名单里的命令模板和内置操作，例如 Kafka 消费组与主题、Redis INFO 与慢日志、MySQL 与 PostgreSQL 的系统视图查询、ZooKeeper 四字命令；工具以 nobody 身份、限时、限输出运行，为此 picus-edge 持有 CAP_SETUID、CAP_SETGID、CAP_KILL。脚本类工具$SKILL_SCRIPTS_STATE。组件的地址和口令只从本机 /etc/picus-edge/connections.yaml 读取（属主 root，权限 600）；没登记的组件按本机默认端口、不带口令连接，组件要口令或不在默认端口时会连不上。登记连接：sudo picus-edge connections add <名字> --component <组件> --address <host:port> --password-stdin，再用 sudo picus-edge connections test 测通。"
+  SKILL_TOOLS_NOTE="技能工具：默认开启（关闭用 --no-skill-tools）。在主机上，白名单内的只读命令模板和内置操作由 Edge 内置的原生客户端在 Edge 进程内执行，主机无需安装客户端。组件的地址和口令只从本机 /etc/picus-edge/connections.yaml 读取（属主 root，权限 600）。未登记时，Kafka、ZooKeeper、Redis、MySQL、PostgreSQL 按本机默认端口、不带口令连接，TiDB、StarRocks、Doris、tidb-pd 必须登记。脚本类工具$SKILL_SCRIPTS_STATE。登记连接：sudo picus-edge connections add <名字> --component <组件> --address <host:port> --password-stdin，再用 sudo picus-edge connections test 测通。"
 }
 # END skill_tools
 

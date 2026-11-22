@@ -101,7 +101,7 @@ func TestSkillToolRefusals(t *testing.T) {
 func rootOnly(t *testing.T) {
 	t.Helper()
 	if os.Geteuid() != 0 {
-		t.Skip("needs root to run a tool as nobody")
+		t.Skip("needs root")
 	}
 }
 

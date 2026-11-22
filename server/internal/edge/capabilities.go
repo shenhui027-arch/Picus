@@ -114,7 +114,7 @@ func (a *Agent) capabilities(info ContainerInfo, scopes ...*edgeproto.SkillToolS
 		case runtime.GOOS != "linux":
 			c.State, c.Reason, c.Detail = edgeproto.StateUnavailable, edgeproto.ReasonNotApplicable, "unsupported_platform"
 		case c == &scripts && !skillCanIsolateTool():
-			c.State, c.Reason, c.Detail = edgeproto.StateUnavailable, edgeproto.ReasonPermissionDenied, "Edge 缺少 CAP_SETUID、CAP_SETGID、CAP_KILL，不能以独立用户执行技能工具"
+			c.State, c.Reason, c.Detail = edgeproto.StateUnavailable, edgeproto.ReasonPermissionDenied, "Edge 缺少 CAP_SETUID、CAP_SETGID、CAP_KILL，不能以独立用户执行脚本类工具"
 		}
 	}
 	if tools.State == edgeproto.StateOK && skillScope.ConnectionsError != "" {

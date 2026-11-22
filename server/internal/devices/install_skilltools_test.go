@@ -29,7 +29,7 @@ EXEC_ARGS=""
 CAPS="CAP_SYS_PTRACE CAP_DAC_READ_SEARCH"
 CAPS_COMMENT=""
 plan_skill_tools
-printf 'EXEC_ARGS=%s\nCAPS=%s\nNOTE=%s\n' "$EXEC_ARGS" "$CAPS" "$SKILL_TOOLS_NOTE"
+printf 'EXEC_ARGS=%s\nCAPS=%s\nNOTE=%s\nCAPS_COMMENT=%s\n' "$EXEC_ARGS" "$CAPS" "$SKILL_TOOLS_NOTE" "$CAPS_COMMENT"
 `
 	out, err := exec.Command(sh, "-c", program, "plan", noTools, scripts, terminal).CombinedOutput()
 	if err != nil {
@@ -37,28 +37,29 @@ printf 'EXEC_ARGS=%s\nCAPS=%s\nNOTE=%s\n' "$EXEC_ARGS" "$CAPS" "$SKILL_TOOLS_NOT
 	}
 	vars := map[string]string{}
 	for _, line := range strings.Split(strings.TrimSuffix(string(out), "\n"), "\n") {
-		name, value, _ := strings.Cut(line, "=")
-		vars[name] = value
+		if name, value, ok := strings.Cut(line, "="); ok {
+			vars[name] = value
+		}
 	}
 	return vars
 }
 
-// Skill tools are on without a flag; --no-skill-tools turns them off and takes no capability;
-// scripts are still their own opt-in.
+// The skill-tools planner only adds the script capabilities when the terminal won't add them.
 func TestInstallSkillToolsByDefault(t *testing.T) {
-	const base, withSkill = "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH", "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL"
+	const base, withScripts = "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH", "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL"
+	const scriptComment = "# Skill script tools: CAP_SETUID and CAP_SETGID start scripts as nobody, CAP_KILL ends the process group at timeout."
 	for _, tt := range []struct {
 		name, noTools, scripts, terminal string
-		args, caps, note                 string
+		args, caps, comment, note        string
 	}{
-		{"default", "", "", "", "", withSkill, "默认开启"},
-		{"turned off", "1", "", "", " --no-skill-tools", base, "已关闭"},
-		{"scripts allowed", "", "1", "", " --allow-skill-scripts", withSkill, "脚本类工具已授权"},
-		// The terminal adds the same three capabilities itself.
-		{"default beside the terminal", "", "", "1", "", base, "默认开启"},
+		{"default", "", "", "", "", base, "", "脚本类工具未开启"},
+		{"turned off", "1", "", "", " --no-skill-tools", base, "", "已关闭"},
+		{"scripts allowed", "", "1", "", " --allow-skill-scripts", withScripts, scriptComment, "脚本类工具已授权"},
+		{"default beside the terminal", "", "", "1", "", base, "", "脚本类工具未开启"},
+		{"scripts beside the terminal", "", "1", "1", " --allow-skill-scripts", base, "", "脚本类工具已授权"},
 	} {
 		got := planSkillTools(t, tt.noTools, tt.scripts, tt.terminal)
-		if got["EXEC_ARGS"] != tt.args || got["CAPS"] != tt.caps || !strings.Contains(got["NOTE"], tt.note) {
+		if got["EXEC_ARGS"] != tt.args || got["CAPS"] != tt.caps || got["CAPS_COMMENT"] != tt.comment || !strings.Contains(got["NOTE"], tt.note) {
 			t.Errorf("%s: %q", tt.name, got)
 		}
 		if tt.noTools == "" && !strings.Contains(got["NOTE"], "--no-skill-tools") {

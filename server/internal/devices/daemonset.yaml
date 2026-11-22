@@ -94,8 +94,9 @@ spec:
               drop: ["ALL"]
               # With hostPID, these resolve listening ports to process names across users and processes.
               # Without them ports are still reported, with empty process names.
-              # SETUID, SETGID and KILL run skill tools as nobody and end them at their timeout.
-              add: ["SYS_PTRACE", "DAC_READ_SEARCH", "SETUID", "SETGID", "KILL"]
+              # To enable script tools, set PICUS_EDGE_ALLOW_SKILL_SCRIPTS to "true" and add
+              # SETUID, SETGID and KILL below. Without them script tools fail with "无法以独立用户执行".
+              add: ["SYS_PTRACE", "DAC_READ_SEARCH"]
             seccompProfile:
               type: RuntimeDefault
           resources:

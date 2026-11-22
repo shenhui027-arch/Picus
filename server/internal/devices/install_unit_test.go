@@ -78,10 +78,11 @@ func directives(t *testing.T, unit string) map[string]string {
 // The unit uses only what the host's systemd knows, so CentOS 7 (systemd 219) gets a sandbox that
 // applies, without "Unknown lvalue" warnings, and newer systemd keeps the strict one.
 func TestInstallUnitFitsSystemd(t *testing.T) {
+	const terminalCaps = "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL"
 	vars := map[string]string{
 		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge",
 		"EXEC_ARGS": ` --allow-terminal --terminal-user "ops"`, "RW_PATHS": "/var/lib/picus-edge -/home/ops", "PRIVATE_TMP": "yes", "PRIVATE_DEVICES": "yes",
-		"CAPS": "CAP_SETUID CAP_SETGID CAP_KILL", "CAPS_COMMENT": "# The terminal.\n", "GROUPS_LINE": "SupplementaryGroups=docker\n", "LIMITS": "1",
+		"CAPS": terminalCaps, "CAPS_COMMENT": "# The terminal.\n", "GROUPS_LINE": "SupplementaryGroups=docker\n", "LIMITS": "1",
 	}
 	for _, version := range []int{0, 219, 228, 229, 231, 232, 237, 241, 242, 252, 256} {
 		d := directives(t, renderUnit(t, strconv.Itoa(version), vars))
@@ -98,13 +99,16 @@ func TestInstallUnitFitsSystemd(t *testing.T) {
 		if d["NoNewPrivileges"] != "yes" || d["ProtectHome"] != "read-only" || d["PrivateDevices"] != "yes" || d["SupplementaryGroups"] != "docker" {
 			t.Errorf("systemd %d: %v", version, d)
 		}
+		if d["CapabilityBoundingSet"] != terminalCaps || !strings.Contains(d["ExecStart"], " --allow-terminal ") {
+			t.Errorf("systemd %d: terminal capabilities %v", version, d)
+		}
 		if version >= 229 {
-			if d["User"] != "picus-edge" || d["AmbientCapabilities"] != vars["CAPS"] || d["CapabilityBoundingSet"] != vars["CAPS"] ||
+			if d["User"] != "picus-edge" || d["AmbientCapabilities"] != terminalCaps ||
 				strings.Contains(d["ExecStart"], "--run-as") {
 				t.Errorf("systemd %d: capabilities %v", version, d)
 			}
 		} else if _, set := d["User"]; set || !strings.Contains(d["ExecStart"], " run --run-as picus-edge --state-dir ") ||
-			d["CapabilityBoundingSet"] != "CAP_SETUID CAP_SETGID CAP_KILL" {
+			d["AmbientCapabilities"] != "" {
 			t.Errorf("systemd %d: the Edge must start as root and switch itself: %v", version, d)
 		}
 		if version >= 232 {
@@ -123,6 +127,7 @@ func TestInstallUnitFitsSystemd(t *testing.T) {
 	}
 
 	// Without the terminal there are no bounds and, before 229, only what the switch takes.
+	vars["EXEC_ARGS"] = ""
 	vars["CAPS"], vars["CAPS_COMMENT"], vars["LIMITS"], vars["GROUPS_LINE"] = "", "", "", ""
 	old := directives(t, renderUnit(t, "219", vars))
 	if old["CapabilityBoundingSet"] != "CAP_SETUID CAP_SETGID" || old["MemoryLimit"] != "" {
@@ -130,6 +135,38 @@ func TestInstallUnitFitsSystemd(t *testing.T) {
 	}
 	if d := directives(t, renderUnit(t, "252", vars)); d["CapabilityBoundingSet"] != "" || d["AmbientCapabilities"] != "" {
 		t.Errorf("252 without capabilities: %v", d)
+	}
+}
+
+// Check the capabilities emitted for each skill-tools option on both sides of AmbientCapabilities.
+func TestInstallUnitSkillToolCapabilities(t *testing.T) {
+	const baseCaps = "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH"
+	const setIDCaps = " CAP_SETUID CAP_SETGID"
+	for _, tt := range []struct {
+		name, noTools, scripts string
+		modern, legacy         string
+	}{
+		{"default", "", "", baseCaps, baseCaps + setIDCaps},
+		{"turned off", "1", "", baseCaps, baseCaps + setIDCaps},
+		{"scripts allowed", "", "1", baseCaps + setIDCaps + " CAP_KILL", baseCaps + setIDCaps + " CAP_KILL"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			planned := planSkillTools(t, tt.noTools, tt.scripts, "")
+			vars := map[string]string{
+				"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge",
+				"RW_PATHS": "/var/lib/picus-edge", "PRIVATE_TMP": "yes", "PRIVATE_DEVICES": "yes",
+				"EXEC_ARGS": planned["EXEC_ARGS"], "CAPS": planned["CAPS"],
+			}
+			modern := directives(t, renderUnit(t, "232", vars))
+			if modern["CapabilityBoundingSet"] != tt.modern || modern["AmbientCapabilities"] != tt.modern {
+				t.Errorf("232: %v", modern)
+			}
+			legacy := directives(t, renderUnit(t, "219", vars))
+			if legacy["CapabilityBoundingSet"] != tt.legacy || legacy["AmbientCapabilities"] != "" ||
+				!strings.Contains(legacy["ExecStart"], " --run-as picus-edge ") {
+				t.Errorf("219: %v", legacy)
+			}
+		})
 	}
 }
 

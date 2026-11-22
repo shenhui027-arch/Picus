@@ -1,0 +1,27 @@
+[Unit]
+Description=Picus Edge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# This systemd cannot hand capabilities to a non-root service: the Edge starts as root within
+# CapabilityBoundingSet below and switches to picus-edge before it does anything else.
+ExecStart=/usr/local/bin/picus-edge run --run-as picus-edge --state-dir /var/lib/picus-edge --allow-skill-scripts
+Restart=always
+RestartSec=5
+# Exit status 3 means the platform no longer knows this machine; restarting would not help.
+RestartPreventExitStatus=3
+NoNewPrivileges=yes
+ProtectSystem=full
+ReadWriteDirectories=/var/lib/picus-edge
+# read-only, not yes: yes replaces /home with an empty directory, so a separate /home partition's usage could not be read.
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+# Skill script tools: CAP_SETUID and CAP_SETGID start scripts as nobody, CAP_KILL ends the process group at timeout.
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL
+# AF_NETLINK is how the network interfaces are listed.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

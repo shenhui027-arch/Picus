@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,14 +87,19 @@ func checkDaemonSet(t *testing.T, p DaemonSetParams, ds appsv1.DaemonSet) {
 	}
 	if sc := c.SecurityContext; sc == nil || (sc.Privileged != nil && *sc.Privileged) || sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation {
 		t.Errorf("%+v: container is privileged or may escalate", p)
+	} else if caps := sc.Capabilities; caps == nil || !slices.Equal(caps.Drop, []corev1.Capability{"ALL"}) ||
+		!slices.Equal(caps.Add, []corev1.Capability{"SYS_PTRACE", "DAC_READ_SEARCH"}) {
+		t.Errorf("%+v: unexpected container capabilities: %+v", p, caps)
 	}
-	tokenFromSecret, containers := false, false
+	tokenFromSecret, containers, scriptsOff := false, false, false
 	for _, e := range c.Env {
 		switch e.Name {
 		case "PICUS_EDGE_TOKEN":
 			tokenFromSecret = e.Value == "" && e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil
 		case "PICUS_EDGE_COLLECT_CONTAINERS":
 			containers = true
+		case "PICUS_EDGE_ALLOW_SKILL_SCRIPTS":
+			scriptsOff = e.Value == "false"
 		}
 	}
 	if !tokenFromSecret {
@@ -101,6 +107,9 @@ func checkDaemonSet(t *testing.T, p DaemonSetParams, ds appsv1.DaemonSet) {
 	}
 	if containers != (p.Socket != "") {
 		t.Errorf("%+v: container collection = %v", p, containers)
+	}
+	if !scriptsOff {
+		t.Errorf("%+v: script tools are not disabled by default", p)
 	}
 	for _, v := range spec.Volumes {
 		if v.HostPath == nil {

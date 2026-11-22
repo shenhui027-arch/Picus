@@ -435,7 +435,7 @@ func skillCallError(err error, host devices.ToolHost, component, name, container
 		return reason, skillToolError("不适用：%s。", message)
 	case edgeproto.ReasonPermissionDenied:
 		if message == "cannot_switch_user" {
-			return message, skillToolError("主机「%s」的 Edge 无法以独立用户执行技能工具。", name)
+			return message, skillToolError("主机「%s」的 Edge 无法以独立用户执行脚本类工具。", name)
 		}
 		return reason, skillToolError("主机「%s」上的连接配置不可用：%s。", name, message)
 	case edgeproto.CodeBusy:
