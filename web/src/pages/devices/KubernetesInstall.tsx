@@ -6,6 +6,7 @@ import { Button, InfoTip, Input, Spinner, toast, WarningBanner } from '../../ui'
 import { useRevokeEnrollmentToken, type useCreateEnrollmentToken } from './api';
 import { Consequence } from './blocks';
 import { formatAt } from './format';
+import { kubernetesTokenTTLHours } from './kubernetesToken';
 
 const command = [
   'kubectl create namespace picus-edge',
@@ -55,7 +56,7 @@ export function KubernetesInstall({
     setCopyFailed(false);
     // The previous token is withdrawn first; one that is already gone (used up, expired) is no reason to stop.
     if (issued) await revoke.mutateAsync(issued.id).catch(() => undefined);
-    create.mutate({ uses: count, ttl_hours: 24 });
+    create.mutate({ uses: count, ttl_hours: kubernetesTokenTTLHours(count) });
   };
   const downloadManifest = async () => {
     setDownloading(true);
@@ -90,7 +91,7 @@ export function KubernetesInstall({
         <div className="ui-reveal flex flex-col gap-1.5">
           <p className="inline-flex items-center gap-1 text-[13px] font-medium">{t('token')}<InfoTip>{t('tokenHint')}</InfoTip></p>
           <pre tabIndex={0} className="whitespace-pre-wrap break-all rounded-lg border border-line bg-code-bg px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">{issued.token}</pre>
-          <p role="status" className="text-[13px] leading-5">{t('tokenNote', { count: issued.uses, time: formatAt(issued.expires_at, info.data?.site.timezone) })}</p>
+          <p role="status" className="text-[13px] leading-5">{t(issued.uses === 1 ? 'tokenNoteSingle' : 'tokenNote', { count: issued.uses, time: formatAt(issued.expires_at, info.data?.site.timezone) })}</p>
         </div>
       )}
       {issued && copyFailed && <p role="alert" className="text-[13px] text-warn">{t('copyTokenFailed')}</p>}
