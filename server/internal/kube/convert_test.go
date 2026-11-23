@@ -3,12 +3,14 @@ package kube
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -87,6 +89,46 @@ func TestPodTableStatus(t *testing.T) {
 		}
 		if got := podItemOf(&rows[0].pod, rows[0].status).view.Status; got != "" {
 			t.Fatalf("status = %q, want empty", got)
+		}
+	}
+}
+
+func TestPodContainerResources(t *testing.T) {
+	pod := basePod()
+	pod.Spec.InitContainers = []corev1.Container{{
+		Name: "init", Resources: corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("64Mi")},
+		},
+	}}
+	pod.Spec.Containers[0].Resources = corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("0")},
+		Limits: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("500m"),
+			corev1.ResourceMemory: resource.MustParse("256Mi"),
+			"example.com/gpu":     resource.MustParse("1"),
+		},
+	}
+	pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: "unset"})
+	raw, err := json.Marshal(podItemOf(pod, "Pending").view.Containers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var containers []map[string]any
+	if err := json.Unmarshal(raw, &containers); err != nil {
+		t.Fatal(err)
+	}
+	want := []any{
+		map[string]any{"requests": map[string]any{"memory": "64Mi"}},
+		map[string]any{"requests": map[string]any{"cpu": "0"}, "limits": map[string]any{"cpu": "500m", "memory": "256Mi"}},
+		nil,
+	}
+	if len(containers) != len(want) {
+		t.Fatalf("containers = %v", containers)
+	}
+	for i, resources := range want {
+		got, present := containers[i]["resources"]
+		if present != (resources != nil) || !reflect.DeepEqual(got, resources) {
+			t.Errorf("%s resources = %v (present %v), want %v", containers[i]["name"], got, present, resources)
 		}
 	}
 }

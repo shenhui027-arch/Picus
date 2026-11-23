@@ -261,8 +261,20 @@ func (it *podItem) terminal() bool {
 	return it.view.Phase == string(corev1.PodSucceeded) || it.view.Phase == string(corev1.PodFailed)
 }
 
-func containerView(name, image string, init bool, st *corev1.ContainerStatus) Container {
-	c := Container{Name: name, Image: image, Init: init}
+func resourceAmounts(list corev1.ResourceList) ResourceAmounts {
+	var out ResourceAmounts
+	if cpu, ok := list[corev1.ResourceCPU]; ok {
+		out.CPU = cpu.String()
+	}
+	if memory, ok := list[corev1.ResourceMemory]; ok {
+		out.Memory = memory.String()
+	}
+	return out
+}
+
+func containerView(spec corev1.Container, init bool, st *corev1.ContainerStatus) Container {
+	c := Container{Name: spec.Name, Image: spec.Image, Init: init,
+		Resources: ContainerResources{Requests: resourceAmounts(spec.Resources.Requests), Limits: resourceAmounts(spec.Resources.Limits)}}
 	if st == nil {
 		return c
 	}
@@ -308,14 +320,14 @@ func podItemOf(p *corev1.Pod, status string) podItem {
 	}
 	containers := make([]Container, 0, len(p.Spec.InitContainers)+len(p.Spec.Containers))
 	for _, c := range p.Spec.InitContainers {
-		v := containerView(c.Name, c.Image, true, statuses["init/"+c.Name])
+		v := containerView(c, true, statuses["init/"+c.Name])
 		v.Sidecar = c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways
 		containers = append(containers, v)
 	}
 	ready := 0
 	var restarts int32
 	for _, c := range p.Spec.Containers {
-		v := containerView(c.Name, c.Image, false, statuses[c.Name])
+		v := containerView(c, false, statuses[c.Name])
 		if v.Ready {
 			ready++
 		}

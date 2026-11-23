@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +28,7 @@ func TestKubeSingleClusterIsResolvedAndListPodsPassesParameters(t *testing.T) {
 			{"namespace":"shop","name":"cart-1","status":"CrashLoopBackOff","health":"error","ready":0,"total":1,"restarts":7,"node":"n1",
 			 "owner":{"kind":"Deployment","name":"cart"},
 			 "containers":[{"name":"app","ready":false,"restarts":7,"state":"waiting","reason":"CrashLoopBackOff",
+			   "resources":{"limits":{"memory":"256Mi"}},
 			   "last_termination":{"reason":"OOMKilled","exit_code":137}}]},
 			{"namespace":"shop","name":"web-1","status":"Running","health":"ok","ready":1,"total":1,"restarts":0,"node":"n1",
 			 "containers":[{"name":"web","ready":true,"restarts":0,"state":"running"}]}],
@@ -50,7 +53,11 @@ func TestKubeSingleClusterIsResolvedAndListPodsPassesParameters(t *testing.T) {
 		t.Errorf("content = %v", out)
 	}
 	first := asMap(t, asList(t, out["items"])[0])
-	last := asMap(t, asMap(t, asList(t, first["containers"])[0])["last_termination"])
+	container := asMap(t, asList(t, first["containers"])[0])
+	if _, ok := container["resources"]; ok {
+		t.Errorf("a pod list includes container resources: %v", container)
+	}
+	last := asMap(t, container["last_termination"])
 	if owner := asMap(t, first["owner"]); owner["kind"] != "Deployment" || owner["name"] != "cart" || last["reason"] != "OOMKilled" || last["exit_code"].(float64) != 137 {
 		t.Errorf("first pod = %v", first)
 	}
@@ -59,6 +66,47 @@ func TestKubeSingleClusterIsResolvedAndListPodsPassesParameters(t *testing.T) {
 	}
 	if want := "集群 Prod 的 Pod（2 个，1 个异常）"; res.Summary != want {
 		t.Errorf("summary = %q, want %q", res.Summary, want)
+	}
+}
+
+func TestKubePodAndWorkloadDetailsIncludeContainerResources(t *testing.T) {
+	const pod = `{"namespace":"shop","name":"cart-1","containers":[
+		{"name":"app","ready":true,"state":"running","resources":{"requests":{"cpu":"100m","memory":"64Mi"},"limits":{"cpu":"500m","memory":"256Mi"}}},
+		{"name":"sidecar","ready":true,"state":"running","resources":{"limits":{"memory":"32Mi"}}},
+		{"name":"unset","ready":true,"state":"running"}]}`
+	f := newFake(map[string]reply{
+		kubeClustersAPI: ok(oneCluster),
+		"GET /api/v1/kube/clusters/{id}/pods/{namespace}/{name}":             ok(pod),
+		"GET /api/v1/kube/clusters/{id}/workloads/{kind}/{namespace}/{name}": ok(`{"name":"cart","pods":[` + pod + `]}`),
+	})
+	_, podDetail := mustRun(t, f, "query_kube", `{"action":"get","resource":"pod","namespace":"shop","name":"cart-1"}`)
+	_, workload := mustRun(t, f, "query_kube", `{"action":"get","resource":"workload","kind":"Deployment","namespace":"shop","name":"cart"}`)
+	workloadPod := asMap(t, asList(t, workload["pods"])[0])
+	want := []struct {
+		name      string
+		resources any
+	}{
+		{"app", map[string]any{
+			"requests": map[string]any{"cpu": "100m", "memory": "64Mi"},
+			"limits":   map[string]any{"cpu": "500m", "memory": "256Mi"},
+		}},
+		{"sidecar", map[string]any{"limits": map[string]any{"memory": "32Mi"}}},
+		{"unset", nil},
+	}
+	for name, detail := range map[string]map[string]any{"pod": podDetail, "workload": workloadPod} {
+		t.Run(name, func(t *testing.T) {
+			containers := asList(t, detail["containers"])
+			if len(containers) != len(want) {
+				t.Fatalf("containers = %v", containers)
+			}
+			for i, expected := range want {
+				container := asMap(t, containers[i])
+				got, present := container["resources"]
+				if container["name"] != expected.name || present != (expected.resources != nil) || !reflect.DeepEqual(got, expected.resources) {
+					t.Errorf("container %d = %v, want %s with resources %v", i, container, expected.name, expected.resources)
+				}
+			}
+		})
 	}
 }
 
@@ -89,11 +137,45 @@ func TestKubeLongListIsCutAndSaysSo(t *testing.T) {
 func TestKubeLogsAreRefusedForViewerWithoutAnyRequest(t *testing.T) {
 	f := newFake(map[string]reply{kubeClustersAPI: ok(oneCluster), kubeLogsAPI: ok(`{"container":"app","text":"hello
 "}`)})
-	_, err := run(t, f, nil, "query_kube", `{"action":"logs","namespace":"shop","name":"cart-1"}`)
-	wantUserError(t, err, "operator")
-	wantUserError(t, err, "get pod")
+	tool := toolNamed(t, Builtin(f.handler(), nil, func() time.Time { return testNow }), "query_kube")
+	args := json.RawMessage(`{"action":"logs","namespace":"shop","name":"cart-1"}`)
+	for _, user := range []auth.User{
+		viewer,
+		{ID: viewer.ID, Username: "picus-investigator", Role: "viewer"},
+		{Username: viewer.Username, Role: "viewer"},
+	} {
+		_, err := tool.Run(context.Background(), user, args)
+		wantUserError(t, err, "operator")
+		wantUserError(t, err, "get pod")
+	}
 	if calls := f.all(); len(calls) != 0 {
 		t.Errorf("a refused call still sent requests: %+v", calls)
+	}
+}
+
+func TestKubeInvestigatorLogsUseOperatorOnlyOnLogRequest(t *testing.T) {
+	f := newFake(map[string]reply{
+		kubeClustersAPI: ok(oneCluster),
+		kubeLogsAPI:     ok(`{"container":"app","text":"hello\n"}`),
+	})
+	tool := toolNamed(t, Builtin(f.handler(), nil, func() time.Time { return testNow }), "query_kube")
+	user := auth.User{Username: "picus-investigator", Role: "viewer"}
+	res, err := tool.Run(context.Background(), user, json.RawMessage(`{"action":"logs","namespace":"shop","name":"cart-1"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := content(t, res)["text"]; got != "hello\n" {
+		t.Errorf("log text = %q", got)
+	}
+	calls := f.all()
+	if len(calls) != 2 || calls[0].path != "/api/v1/kube/clusters" || calls[0].user != user {
+		t.Fatalf("calls = %+v", calls)
+	}
+	operator := user
+	operator.Role = "operator"
+	logs := calls[1]
+	if logs.method != http.MethodGet || logs.path != "/api/v1/kube/clusters/3/pods/shop/cart-1/logs" || logs.user != operator || logs.query.Get("tail") != "100" {
+		t.Errorf("logs call = %+v", logs)
 	}
 }
 
