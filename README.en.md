@@ -17,7 +17,7 @@ English | [简体中文](README.md) | [繁體中文](README.zh-TW.md)
 [![deploy](https://img.shields.io/badge/deploy-Docker%20Compose%20%C2%B7%20offline-2496ED?style=flat&logo=docker&logoColor=white)](docs/部署.md)
 [![i18n](https://img.shields.io/badge/UI-%E7%AE%80%E4%BD%93%20%C2%B7%20%E7%B9%81%E9%AB%94%20%C2%B7%20English-8A63D2?style=flat)](docs/product-tour.en.md)
 
-[Highlights](#highlights) · [Why Picus](#why-picus) · [Features](#features) · [Screenshots](#screenshots) · [Supported components](#supported-components-and-versions) · [Quick start](#quick-start) · [Architecture](#architecture) · [Known limitations](#known-limitations) · [Documentation](#documentation) · [Roadmap](#roadmap) · [Changelog](CHANGELOG.md)
+[From alert to fix](#from-alert-to-fix) · [Why Picus](#why-picus) · [Features](#features) · [Screenshots](#screenshots) · [Supported components](#supported-components-and-versions) · [Quick start](#quick-start) · [Architecture](#architecture) · [Known limitations](#known-limitations) · [Documentation](#documentation) · [Roadmap](#roadmap) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -28,14 +28,13 @@ Picus is a self-hosted, air-gap-friendly AIOps platform. It plugs into the Prome
 > [!NOTE]
 > Picus v0.1.0 is released. It is the first official release, with the platform and the Edge both at 0.1.0. See the [changelog](CHANGELOG.md) and the [release packages](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.0). The UI comes in Simplified Chinese, Traditional Chinese and English. The product documents under `docs/` are currently in Simplified Chinese, and the report and chat text in the screenshots is model output in Chinese.
 
-## Highlights
+## From alert to fix
 
-| | |
-|---|---|
-| **A topology that grows by itself** | Traces, Edge, SNMP / LLDP / ARP and Kubernetes are fused into one graph. A service that goes away shows as disconnected immediately, and the blast radius is visible at a glance. No hand-drawn diagrams, no CMDB to maintain. |
-| **One incident, one investigation** | Related alerts are **fused into an incident group** by topology, call dependency and shared host, and each group is investigated once. The report names the root-cause object, ranks the candidates and explains how concurrent alerts relate. |
-| **Conclusions need evidence** | Every piece of evidence carries a reference number and expands to the raw result. When evidence is insufficient the report says "cannot determine" and lists the gaps. The AI also tries to **refute** the top candidate first. |
-| **Every write goes through approval** | Cleaning files, restarting services and remote terminals are approval requests. Terminals open in time windows with **full recording and replay**; self-approval is off by default, and a terminal that asks for root can never be self-approved. |
+Picus splits incident handling into four stages, and every stage leaves a trail you can check.
+
+| Discover | Correlate | Investigate | Act |
+|---|---|---|---|
+| **A topology that maps itself**<br>Traces, Edge, SNMP / LLDP / ARP and Kubernetes are fused into one graph. A service that goes away shows as disconnected immediately, so the blast radius is visible at a glance. No hand-drawn diagrams, no CMDB to maintain. | **One incident, one investigation**<br>Related alerts are **fused into an incident group** by topology, call dependency and shared host, and each group is investigated once. The report names the root-cause object, ranks the candidates and explains how concurrent alerts relate. | **Conclusions need evidence**<br>Every piece of evidence carries a reference number and expands to the raw result. The AI first tries to **refute** the top candidate; when evidence is insufficient it says "cannot determine" and lists the gaps. | **Every change needs manual approval**<br>Cleaning files, restarting services and remote terminals are approval requests. Terminals open in time windows with **full recording and replay**, and a terminal that asks for root can never be self-approved. |
 
 ## Why Picus
 
