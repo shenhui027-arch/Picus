@@ -5,7 +5,9 @@ import { Link } from 'react-router';
 import { formatNumber } from '../../../lib/format';
 import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../../ui';
 import { cx } from '../../../ui/cx';
+import { useDevices } from '../../devices/api';
 import { clockText, useNow } from '../clock';
+import { privilegeText } from '../parts';
 import { maxShells, type WindowDetail } from './api';
 import { BarButton, RecordingMark } from './bits';
 
@@ -49,6 +51,9 @@ export function TopBar({ window: win, over, shells, canOpen, filesOpen, settings
   onPopoverClosed: () => void;
 }) {
   const { t } = useTranslation('terminalWorkspace');
+  const { t: tWho } = useTranslation('terminal', { keyPrefix: 'who' });
+  const devices = useDevices();
+  const groups = devices.data?.items.find(d => d.id === win.device_id)?.facts.terminal?.privileged_groups;
   const files = win.upload || win.download;
   const full = shells >= maxShells;
   const openHint = full ? t('bar.full', { max: maxShells }) : undefined;
@@ -71,8 +76,8 @@ export function TopBar({ window: win, over, shells, canOpen, filesOpen, settings
           </span>
         </Tooltip>
       ) : win.privileged ? (
-        <Tooltip content={t('bar.privilegedHint')}>
-          <span tabIndex={0} className="flex shrink-0 items-center gap-1 rounded border border-bad-line bg-bad-soft px-1.5 py-px font-mono text-[11px] font-medium text-bad-text">
+        <Tooltip content={privilegeText(tWho, win.login_user, groups)}>
+          <span tabIndex={0} className="flex shrink-0 items-center gap-1 rounded border border-warn/40 bg-warn-soft px-1.5 py-px font-mono text-[11px] font-medium text-warn">
             <ShieldAlert size={12} aria-hidden />{win.login_user}
           </span>
         </Tooltip>

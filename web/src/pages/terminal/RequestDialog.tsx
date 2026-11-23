@@ -48,7 +48,7 @@ function Form({ device, onClose }: { device: Device; onClose: () => void }) {
   }
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-3.5">
-      <TerminalWho user={root && !rootBlock ? 'root' : scope?.user} shell={root && !rootBlock ? undefined : scope?.shell} privileged={scope?.privileged} />
+      <TerminalWho user={root && !rootBlock ? 'root' : scope?.user} shell={root && !rootBlock ? undefined : scope?.shell} root={root && !rootBlock} privileged={scope?.privileged} groups={scope?.privileged_groups} />
       <p className="m-0 text-[13px] leading-5 text-muted">{t('note')}</p>
       <Field label={t('reason')} error={tried && !reason.trim() ? t('required') : undefined}>
         {control => <Textarea {...control} data-autofocus rows={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} />}

@@ -1,4 +1,5 @@
 import { ArrowDownToLine, ArrowUpFromLine, ShieldAlert } from 'lucide-react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { formatDuration } from '../../lib/format';
 import { Badge, Tooltip, type Tone } from '../../ui';
@@ -128,18 +129,44 @@ export function TransferLine({ transfer, time }: { transfer: TerminalTransfer; t
   );
 }
 
-/** Who the shell will run as, so a person approving or opening it sees that; running as root (or as good as) is a warning of its own. */
-export function TerminalWho({ user, shell, privileged, className = '' }: { user?: string; shell?: string; privileged?: boolean; className?: string }) {
+const sudoGroups = new Set(['sudo', 'wheel', 'admin']);
+
+/** Why a non-root login is still as good as root, in one sentence naming the user: sudo rights, Docker, or any other such group. */
+export function privilegeText(t: TFunction<'terminal', 'who'>, user: string, groups: readonly string[] = []): string {
+  if (groups.length === 0) return t('privilegedUnknown', { user: user || '—' });
+  const sudo = groups.filter(g => sudoGroups.has(g));
+  const docker = groups.filter(g => g === 'docker');
+  const other = groups.filter(g => !sudoGroups.has(g) && g !== 'docker');
+  const parts = [
+    sudo.length ? t('privSudo') : '',
+    docker.length ? t('privDocker') : '',
+    other.length ? t('privOther', { groups: other.join(t('listJoin')) }) : '',
+  ].filter(Boolean);
+  return t('privLead', { user: user || '—', parts: parts.join(t('partJoin')) });
+}
+
+/** The quiet amber note for a user who is not root but can become it: says exactly why. */
+export function PrivilegeNote({ user, groups, className = '' }: { user?: string; groups?: readonly string[]; className?: string }) {
   const { t } = useTranslation('terminal', { keyPrefix: 'who' });
-  if (!user && !privileged) return null;
+  return (
+    <p role="note" className={`m-0 flex items-start gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-[13px] leading-5 text-fg ${className}`}>
+      <ShieldAlert size={15} aria-hidden className="mt-0.5 shrink-0 text-warn" />{privilegeText(t, user ?? '', groups)}
+    </p>
+  );
+}
+
+/** Who the shell will run as, so a person approving or opening it sees that. Root asked for is a red warning; a user who can become root shows an amber note saying why. */
+export function TerminalWho({ user, shell, root = false, privileged, groups, className = '' }: { user?: string; shell?: string; root?: boolean; privileged?: boolean; groups?: readonly string[]; className?: string }) {
+  const { t } = useTranslation('terminal', { keyPrefix: 'who' });
+  if (!user && !root && !privileged) return null;
   return (
     <div className={`flex flex-col gap-1.5 ${className}`}>
       {user && <p className="m-0 text-[13px] leading-5">{t('loginAs', { user })}{shell && <span className="font-mono text-xs text-muted"> · {shell}</span>}</p>}
-      {privileged && (
+      {root ? (
         <p role="alert" className="m-0 flex items-start gap-2 rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-[13px] font-medium leading-5 text-bad-text">
           <ShieldAlert size={15} aria-hidden className="mt-0.5 shrink-0" />{t('privileged')}
         </p>
-      )}
+      ) : privileged && <PrivilegeNote user={user} groups={groups} />}
     </div>
   );
 }

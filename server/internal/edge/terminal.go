@@ -35,12 +35,12 @@ type TerminalConfig struct {
 	uid, gid uint32
 	groups   []uint32 // supplementary groups, from /etc/group
 	home     string
-	// privileged: a member of a group that amounts to root (privilegedGroups).
-	privileged bool
+
+	privilegedGroups []string
 }
 
 // Privileged reports whether the terminal user belongs to a group that amounts to root.
-func (c TerminalConfig) Privileged() bool { return c.privileged }
+func (c TerminalConfig) Privileged() bool { return len(c.privilegedGroups) > 0 }
 
 // scope probes current pty availability on every facts report so repairs are picked up.
 // When supplied, snapshot receives that same result for the capability report.
@@ -52,7 +52,8 @@ func (c TerminalConfig) scope(snapshot ...*PTYInfo) *edgeproto.TerminalScope {
 	if len(snapshot) > 0 {
 		*snapshot[0] = pty
 	}
-	scope := &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell, Privileged: c.privileged,
+	scope := &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell,
+		Privileged: c.Privileged(), PrivilegedGroups: c.privilegedGroups,
 		Upload: c.AllowUpload, Download: c.AllowDownload, MaxFileBytes: c.MaxFileBytes, MaxWindowBytes: c.MaxWindowBytes}
 	if pty.Probed && !pty.OK {
 		scope.Unavailable = "打不开伪终端：" + pty.Err
@@ -259,7 +260,7 @@ func resolveTerminalScope(user, shell string, allowRoot bool, passwd, shells, gr
 	return TerminalConfig{
 		Enabled: true, User: user, Shell: shell, Root: allowRoot,
 		uid: entry.uid, gid: entry.gid, groups: gids, home: entry.home,
-		privileged: len(privilegedIn) > 0,
+		privilegedGroups: privilegedIn,
 	}, nil
 }
 
