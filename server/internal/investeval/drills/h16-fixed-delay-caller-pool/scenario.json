@@ -1,0 +1,43 @@
+{
+  "name": "h16-fixed-delay-caller-pool",
+  "source": "drill",
+  "kind": "合成：固定附加延迟，调用端等待获取连接",
+  "incident": {
+    "id": 57,
+    "group_key": "obj:[\"DependencyHighLatency\",\"service=checkout-api\"]",
+    "title": "checkout-api 调用 catalog-api 延迟升高",
+    "description": "fetch 和 list 的调用端总耗时均比故障前增加 300 ms。",
+    "severity": "P3",
+    "status": "firing",
+    "service": "checkout-api",
+    "rule": "DependencyHighLatency",
+    "object_kind": "service",
+    "object": "checkout-api",
+    "labels": {
+      "alertname": "DependencyHighLatency",
+      "service": "checkout-api"
+    },
+    "alert_count": 1,
+    "firing_count": 1,
+    "started_at": "2026-11-22T09:15:00Z",
+    "last_seen_at": "2026-11-22T09:19:00Z",
+    "resolved_at": null,
+    "closed_at": null
+  },
+  "timeline": [],
+  "now": "2026-11-22T09:19:00Z",
+  "timezone": "UTC",
+  "language": "zh-CN",
+  "truth": {
+    "expect": "root_cause",
+    "objects": [
+      "checkout-api",
+      "checkout-api@checkout-node"
+    ],
+    "evidence_tool": "get_trace",
+    "change": "connection_pool",
+    "note": "同样的增量由 checkout-api 的连接池获取区间产生。慢请求的调用端 span 先等待 300 ms 才进入传输区间，TCP RTT 约 4 ms。",
+    "from": "drill"
+  },
+  "site_notes": "checkout-api 在 checkout-node 上调用 catalog-api（实际远端 192.0.2.44:8443）。Prometheus 中 rpc_client_call_duration_ms 是调用端从调用开始到收到响应的总耗时，rpc_server_execution_duration_ms 是下游处理器的执行时间。两项都用 operation 区分请求类型。Tempo 用 query_traces 按服务 checkout-api 搜索样本。"
+}

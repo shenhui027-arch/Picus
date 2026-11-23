@@ -72,6 +72,7 @@ func (m *Module) Listening() {
 
 func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/devices", "viewer", m.list)
+	r.HandleInternal("GET /api/v1/devices/tcp-info", "viewer", m.tcpInfo)
 	r.Handle("GET /api/v1/devices/{id}", "viewer", m.get)
 	r.Handle("DELETE /api/v1/devices/{id}", "admin", m.remove)
 	r.Handle("POST /api/v1/devices/enrollment-tokens", "admin", m.createToken)

@@ -42,6 +42,13 @@ func (r *Router) Handle(pattern, minRole string, handler func(http.ResponseWrite
 	}))
 }
 
+// HandleInternal registers a route only for the in-process read-only API.
+func (r *Router) HandleInternal(pattern, minRole string, handler func(http.ResponseWriter, *http.Request, auth.User)) {
+	if !r.public {
+		r.Handle(pattern, minRole, handler)
+	}
+}
+
 // HandlePublic registers a route without a session check, for callers that are not browsers
 // (webhooks, Edge enrollment). The module must authenticate the caller itself.
 func (r *Router) HandlePublic(pattern string, handler http.HandlerFunc) {
