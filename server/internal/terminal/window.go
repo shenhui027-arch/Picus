@@ -78,7 +78,34 @@ func scopeProblem(w Window, scope *edgeproto.TerminalScope) string {
 // then everything running in it. It returns what to wait for to see its sessions gone; ok is false
 // when the window was not active.
 func (m *Module) void(ctx context.Context, id int64, reason, by string) (waits []chan struct{}, ok bool, err error) {
+	return m.voidWindow(ctx, id, reason, by, false)
+}
+
+// endWindowWhenEmpty ends the window after a shell exits if nothing else is running in it.
+func (m *Module) endWindowWhenEmpty(ctx context.Context, id int64, by string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
+	defer cancel()
+	if _, _, err := m.voidWindow(ctx, id, windowEndedByUser, by, true); err != nil {
+		m.log.Error("end terminal window", "window", id, "reason", windowEndedByUser, "error", err)
+	}
+}
+
+func (m *Module) voidWindow(ctx context.Context, id int64, reason, by string, onlyIfEmpty bool) (waits []chan struct{}, ok bool, err error) {
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if onlyIfEmpty {
+			// Reservations hold the same row lock through registration. Take it before m.mu so
+			// nothing can register between the check and the commit.
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM terminal_windows WHERE request_id = $1 FOR UPDATE`, id); err != nil {
+				return fmt.Errorf("lock terminal window: %w", err)
+			}
+			m.mu.Lock()
+			lw := m.windows[id]
+			busy := lw != nil && (len(lw.sessions) != 0 || len(lw.transfers) != 0)
+			m.mu.Unlock()
+			if busy {
+				return nil
+			}
+		}
 		var err error
 		ok, err = endWindow(ctx, tx, id, reason, by)
 		return err
