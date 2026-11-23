@@ -229,8 +229,8 @@
     "privilegedUnknown": "{{user}} 的權限等同 root",
     "privLead": "{{user}} {{parts}}",
     "privSudo": "有 sudo 權限，可提權為 root",
-    "privDocker": "在 docker 群組，可經 Docker 取得 root 權限",
-    "privOther": "在 {{groups}} 群組，權限等同 root",
+    "privDocker": "在 docker 組，可經 Docker 取得 root 權限",
+    "privOther": "在 {{groups}} 組，權限等同 root",
     "listJoin": "、",
     "partJoin": "；"
   },
