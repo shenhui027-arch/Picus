@@ -305,7 +305,7 @@
     "undo": "怎麼撤銷",
     "reason": "申請理由",
     "aiReason": "AI 為什麼建議這樣做",
-    "aiCandidate": "AI 候選，需人確認",
+    "aiCandidate": "AI 候選，需人工確認",
     "approveNote": "{{name}} 的備註：",
     "rejectNote": "{{name}} 的拒絕原因：",
     "progress": "進度",

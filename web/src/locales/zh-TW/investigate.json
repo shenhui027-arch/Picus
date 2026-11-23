@@ -153,7 +153,7 @@
       "outputTail": "輸出末尾"
     }
   },
-  "candidateNotice": "由模型生成，結論需人確認。",
+  "candidateNotice": "由模型生成，結論需人工確認。",
   "viewProcess": "檢視調查過程",
   "review": {
     "confirmButton": "確認根因",
