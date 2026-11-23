@@ -690,6 +690,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			return strings.HasPrefix(tool.Source, "mcp:")
 		})
 	}
+	tools = append(tools, agenttools.TCPInfo(m.api))
 	var proposing string
 	if settings.AllowPropose && m.proposals != nil {
 		report, err := getReport(ctx, m.pool, reportID)

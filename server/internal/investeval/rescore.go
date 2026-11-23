@@ -27,6 +27,7 @@ func Rescore(o Outcome) Outcome {
 		if sc.AlgoTop == "" && r.Report.TopObject != "" {
 			sc.AlgoTop = r.Report.TopObject
 		}
+		checkEvidenceRequirement(r.Truth, &sc)
 		agree(r.Truth, &sc)
 		r.Score = sc
 		out.Results[i] = r

@@ -395,8 +395,10 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 		!strings.Contains(first.System, "submit_report") {
 		t.Fatalf("first request: %q / %q", first.System, first.Messages[0].Text)
 	}
-	if !strings.Contains(first.System, "网络路径出现固定附加延迟") || !strings.Contains(first.System, "调用方→下游") {
-		t.Fatal("the investigator must receive guidance to conclude at the network path and name both endpoints before loading any skill")
+	for _, want := range []string{"下游已测执行之外", "调用端发送前等待", "引用传输证据", "结论用 inconclusive", "调用方→下游"} {
+		if !strings.Contains(first.System, want) {
+			t.Fatalf("first request lacks fixed-delay evidence guidance: %q", want)
+		}
 	}
 }
 

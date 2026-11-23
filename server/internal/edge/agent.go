@@ -202,6 +202,7 @@ func (a *Agent) defaults() {
 			slots: make(chan struct{}, edgeproto.SkillToolMaxConcurrent),
 		}
 		a.methods[edgeproto.MethodSkillToolRun] = a.skillRunner.Run
+		a.methods[edgeproto.MethodTCPInfo] = tcpInfoMethod(a.skillRunner.slots, readTCPInfo)
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = nil // reloads go directly to the machine's loopback endpoint
 		a.methods[edgeproto.MethodManagedWrite] = (&managedWriter{

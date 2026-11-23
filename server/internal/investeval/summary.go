@@ -421,7 +421,8 @@ func Markdown(o Outcome) string {
 var verdictText = map[string]string{
 	VerdictHit: "命中", VerdictPartial: "部分命中", VerdictMiss: "未命中", VerdictFalsePositive: "误报",
 	VerdictMissedFault: "有故障判成无故障",
-	VerdictCorrectNone: "正确（无根因）", VerdictRejectedAgain: "重复驳回结论", VerdictUnscored: "未判定",
+	VerdictCorrectNone: "正确（无根因）", VerdictCorrectGap: "正确（证据不足）",
+	VerdictRejectedAgain: "重复驳回结论", VerdictUnscored: "未判定",
 }
 
 func cell(s string) string {

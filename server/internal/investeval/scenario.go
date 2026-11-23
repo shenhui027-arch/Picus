@@ -43,9 +43,10 @@ const (
 
 // What a scenario expects of the conclusion.
 const (
-	ExpectRootCause = "root_cause" // a root cause is there to be found
-	ExpectNone      = "none"       // nothing changed (a false alarm): a root cause is a false positive
-	ExpectUnknown   = "unknown"    // only what is wrong is known (a rejected report without a correction)
+	ExpectRootCause    = "root_cause"    // a root cause is there to be found
+	ExpectNone         = "none"         // nothing changed (a false alarm): a root cause is a false positive
+	ExpectInconclusive = "inconclusive" // a fault is observed, but the available evidence cannot identify its cause
+	ExpectUnknown      = "unknown"      // only what is wrong is known (a rejected report without a correction)
 )
 
 // Scenario is one question.
@@ -90,6 +91,8 @@ type Truth struct {
 	Rejected []string `json:"rejected,omitempty"`
 	// Change is what changed on the root (deploy, disk, cpu, ...), when known.
 	Change string `json:"change,omitempty"`
+	// EvidenceTool requires a citation to this diagnostic tool for any root-cause points.
+	EvidenceTool string `json:"evidence_tool,omitempty"`
 	// Stop is how the root-cause object stopped: manual or abnormal. Empty is not scored.
 	Stop string `json:"stop,omitempty"`
 	// Down and Up bound the fault on the root-cause object. Zero times are not scored.

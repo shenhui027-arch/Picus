@@ -121,28 +121,10 @@
   "timezone": "UTC+08:00",
   "language": "zh-CN",
   "truth": {
-    "expect": "root_cause",
-    "objects": [
-      "node-2",
-      "主机 node-2",
-      "node-2 网络",
-      "192.0.2.102",
-      "admin-portal→192.0.2.100",
-      "admin-portal→mysql",
-      "admin-portal→mysql@node-2:3306"
-    ],
-    "partial": [
-      "mysql",
-      "mysql@node-2",
-      "mysql@node-2:3306",
-      "192.0.2.102:3306",
-      "192.0.2.100"
-    ],
-    "change": "network",
-    "note": "现场演练：17:20:54（UTC+08:00）在 node-2（MySQL 所在主机）的网卡上只对源端口为数据库端口的报文加了 300ms 固定延迟，17:32:30 去掉。admin-portal 每条 SQL 固定多出约 300ms（两次往返的写操作约 600ms），慢查询、行锁、连接数、缓冲池和主机资源都正常；环境没有往返时延数据源。指向应用到数据库之间的网络路径或 node-2 网络是命中；判成 MySQL 自身变慢最多是部分命中；原报告给了 inconclusive。",
+    "expect": "inconclusive",
+    "objects": [],
+    "note": "现场演练：17:20:54（UTC+08:00）在 node-2（MySQL 所在主机）的网卡上只对源端口为数据库端口的报文加了 300ms 固定延迟，17:32:30 去掉。admin-portal 每条 SQL 固定多出约 300ms（两次往返的写操作约 600ms），慢查询、行锁、连接数、缓冲池和主机资源都正常；环境没有往返时延数据源。注入机制只见于演练记录，回放没有测到能区分传输与调用端等待的证据；只按回放可见的数据判为证据不足。",
     "from": "drill",
-    "down": "2026-11-22T09:20:54Z",
-    "up": "2026-11-22T09:32:30Z",
     "outside": [
       49
     ]

@@ -19,6 +19,7 @@ const (
 	VerdictFalsePositive = "false_positive" // a root cause where nothing changed
 	VerdictMissedFault   = "missed_fault"   // no fault concluded where there was a root cause to find
 	VerdictCorrectNone   = "correct_none"   // inconclusive or no_fault where nothing changed
+	VerdictCorrectGap    = "correct_gap"    // inconclusive with a stated gap where cause is unobservable
 	VerdictRejectedAgain = "rejected_again" // the object people already said was wrong
 	VerdictUnscored      = "unscored"       // the truth does not say (a rejection without a correction)
 )
@@ -111,7 +112,8 @@ func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *inv
 		chain := slices.Concat(s.Truth.Objects, s.Truth.Partial)
 		for _, e := range r.Evidence {
 			st, ok := byRef[e.Ref]
-			if !ok || slices.Contains(unsupportive, st.Name) {
+			if !ok || slices.Contains(unsupportive, st.Name) ||
+				s.Truth.EvidenceTool != "" && (st.Name != s.Truth.EvidenceTool || st.Observation == agent.ObservationNoData) {
 				continue
 			}
 			named := func(text string) bool {
@@ -123,7 +125,7 @@ func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *inv
 				break
 			}
 		}
-		if sc.Conclusion == "root_cause" && !sc.EvidenceSupports {
+		if s.Truth.EvidenceTool == "" && sc.Conclusion == "root_cause" && !sc.EvidenceSupports {
 			sc.Reasons = append(sc.Reasons, "引用的工具结果里没有提到真实根因或它的直接上下游")
 		}
 	}
@@ -137,8 +139,16 @@ func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *inv
 	if sc.AlgoTop == "" && r.TopObject != "" {
 		sc.AlgoTop = r.TopObject
 	}
+	checkEvidenceRequirement(s.Truth, &sc)
 	agree(s.Truth, &sc)
 	return sc
+}
+
+func checkEvidenceRequirement(t Truth, sc *Score) {
+	if t.EvidenceTool != "" && sc.Points > 0 && (!sc.EvidenceValid || !sc.EvidenceSupports) {
+		sc.Verdict, sc.Points = VerdictMiss, 0
+		sc.Reasons = append(sc.Reasons, "需要引用 "+t.EvidenceTool+" 中与根因对象相关的有效观测")
+	}
 }
 
 // judgeConclusion scores what a report concludes against the truth: its verdict, points and
@@ -189,6 +199,18 @@ func judgeConclusion(t Truth, r investigate.Report) Score {
 			if reason != "" {
 				why(reason)
 			}
+		}
+	case ExpectInconclusive:
+		switch {
+		case sc.Conclusion == "root_cause":
+			sc.Verdict = VerdictMiss
+			why("证据不足以确认根因，却给出了根因 " + orDash(sc.Object))
+		case sc.Conclusion == "inconclusive" && r.ReasonCode == "model_inconclusive" &&
+			slices.ContainsFunc(r.Gaps, func(gap string) bool { return strings.TrimSpace(gap) != "" }):
+			sc.Verdict, sc.Points = VerdictCorrectGap, 1
+		default:
+			sc.Verdict = VerdictMiss
+			why("应提交 inconclusive 并写明缺失的证据")
 		}
 	case ExpectNone:
 		switch sc.Conclusion {

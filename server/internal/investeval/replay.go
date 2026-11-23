@@ -317,7 +317,8 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 		}
 	}
 	// The definitions of the tools as the product builds them; their API is never reached.
-	defs := agenttools.BuiltinWith(http.NotFoundHandler(), nil, now, verdicts)
+	api := http.NotFoundHandler()
+	defs := append(agenttools.BuiltinWith(api, nil, now, verdicts), agenttools.TCPInfo(api))
 	var tools []agent.Tool
 	for _, t := range defs {
 		// An opening call can be absent if the tool was unavailable or the run stopped early.
