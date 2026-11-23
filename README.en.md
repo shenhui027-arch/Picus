@@ -6,7 +6,7 @@
 
 English | [简体中文](README.md) | [繁體中文](README.zh-TW.md)
 
-**When an alert fires, AI follows the topology, gathers evidence, and puts "root cause, evidence, and what is still missing" in front of you. People confirm conclusions; people approve actions.**
+**When an alert fires, AI follows the topology, gathers evidence, and puts "root cause, evidence, and what is still missing" in front of you. Conclusions are confirmed manually; actions are approved manually.**
 
 [![version](https://img.shields.io/badge/version-v0.1.0-2EA44F?style=flat)](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.0)
 [![server](https://img.shields.io/badge/server-Go%201.24-00ADD8?style=flat&logo=go&logoColor=white)](server/go.mod)
@@ -67,22 +67,30 @@ Picus is a self-hosted, air-gap-friendly AIOps platform. It plugs into the Prome
 - **Algorithm first, model second**: an incoming alert does not call the model right away. The system distills logs, metrics and traces into evidence and ranks **root-cause candidates** with the RCA algorithm (including the anomaly onset and a trace error summary). The model explains, chooses and checks further on top of the candidates, and the system then **validates** the report the model submits.
 - **Incident groups**: same object, adjacent in the topology, call dependency, same host, network adjacency, matching labels and close start times each add to a score; enough score joins a group. Automatic investigation works per group and first waits for related alerts to arrive. The "concurrent alerts" section states how each relates: cause, symptom of the same root cause, unrelated, or cannot tell.
 - **Specialist agents**: a coordinator plus SRE, network and database specialists; every tool call is traced.
-- **Uncertain means uncertain**: with an insufficient baseline, conflicting evidence or a missed candidate, the report says "the root cause is not among the algorithm candidates" or "cannot determine", lists the gaps, and leaves the next step to a person.
-- **People confirm**: reports are marked "pending confirmation"; a person confirms the root cause, rejects it ("Not this cause") or re-analyzes. A confirmed report can be saved as a knowledge-base case.
+- **Uncertain means uncertain**: with an insufficient baseline, conflicting evidence or a missed candidate, the report says "the root cause is not among the algorithm candidates" or "cannot determine", lists the gaps, and leaves the next step to manual decision.
+- **Manual confirmation**: reports are marked "pending confirmation"; you confirm the root cause, reject it ("Not this cause") or re-analyzes. A confirmed report can be saved as a knowledge-base case.
 - **Regression-testable**: `picus eval` replays 12 built-in simulated scenarios and exported real investigations, so you can regression-test investigation quality after changing prompts or models.
 
 ### Traceable: every claim leads back to a source
 
 ![AI assistant: a read-only skill tool queries MySQL; every figure in the answer has a reference like [E4], and a separate section lists what could not be confirmed](docs/images/en/assistant.png)
 
+| | |
+|---|---|
+| ![Doc search: a keyword hits the runbook and the full section is shown on the right](docs/images/en/docsearch.png) | ![Knowledge-base answer: steps follow the runbook, facts carry [E1] references, and the assistant asks for the app name and time window](docs/images/en/assistant-kb.png) |
+
 - **Reference numbers**: in investigation reports and chat answers, facts are followed by evidence numbers such as `[E4]` that map to the raw tool results fetched in this run and can be expanded for checking.
 - **The knowledge base is reference only**: runbooks, SOPs and past cases are searchable and the matching section is read in full; the AI must check them against this incident's metrics, logs and traces, and evidence wins on conflict. Markdown, plain text, Word and PDF are supported, with offline keyword search and optional vector search.
 - **Code graph and version tracing**: a code repository is a read-only source. Picus builds a code graph for Go, Python, JavaScript, TypeScript and Java, looks up definitions and references, reads source live by version, compares versions and traces when a change was introduced or fixed; reports link back by commit, file and line.
-- **Postmortems become knowledge**: after recovery, write a postmortem (AI drafts, a person confirms) and save it as a case; the next investigation can find similar history.
+- **Postmortems become knowledge**: after recovery, write a postmortem (AI drafts, manual confirmation) and save it as a case; the next investigation can find similar history.
 
 ### Terminal requests, approval, and recorded replay
 
 ![Remote terminal: each request shows device, requester, approver, login user (root clearly marked), time window and session count](docs/images/en/terminal.png)
+
+| | |
+|---|---|
+| ![Approval center: catalog actions and terminal requests are approved in one place](docs/images/en/approvals.png) | ![Recorded replay: the commands and output of a session, replayed along a timeline](docs/images/en/terminal-replay.png) |
 
 - **Request, approval, time window**: request a time window on an Edge host that has the terminal enabled; an interactive shell opens only after approval, and upload / download can be allowed according to the Edge settings.
 - **Fully recorded, replayable**: every session is recorded and can be replayed; an admin can force-end a session.
@@ -107,6 +115,8 @@ Picus is a self-hosted, air-gap-friendly AIOps platform. It plugs into the Prome
 - Reporting thresholds and grading can be changed in the UI or under `catalog.d/host-checks/`.
 - Scheduled inspections with reports, workflows (manual, event or scheduled triggers, with actions going through approval), IM bots (DingTalk, Feishu, WeCom) and MCP (connect external servers; this platform's read-only tools are also exposed as MCP).
 
+![Workflow run: a manual trigger queries devices and incidents in parallel, then AI summarises them into a digest; each node shows its status](docs/images/en/workflow-run.png)
+
 ### Fits your environment
 
 - **Fully offline install**: both the platform and the Edge ship offline packages; the Kubernetes Edge image (amd64 and arm64) comes with the release.
@@ -129,6 +139,12 @@ Picus is a self-hosted, air-gap-friendly AIOps platform. It plugs into the Prome
 | ![39 built-in skills](docs/images/en/skills.png) | ![Host security findings](docs/images/en/security.png) |
 | **Traces** | **Sign-in page** |
 | ![Traces: filter by service, status and duration, with a span waterfall below](docs/images/en/traces.png) | ![Sign-in page](docs/images/en/login.png) |
+| **Knowledge base** | **Doc search** |
+| ![Knowledge base: imported runbooks and SOPs with type, owner and index status](docs/images/en/knowledge.png) | ![Doc search: keyword hits, with the full section on the right](docs/images/en/docsearch.png) |
+| **Approval center** | **Workflow run** |
+| ![Approval center: pending, completed and expired actions and terminal requests](docs/images/en/approvals.png) | ![Workflow: manual trigger, parallel queries, AI summary, status on every node](docs/images/en/workflow-run.png) |
+| **Terminal session** | **Recorded replay** |
+| ![Terminal session: request, approval, login user and online terminals](docs/images/en/terminal-session.png) | ![Recorded replay: the session replayed along a timeline](docs/images/en/terminal-replay.png) |
 
 Every main page is described in the [product tour](docs/product-tour.en.md). The screenshots come from a real acceptance environment with host names and IPs replaced; the UI currently has a dark theme only.
 
