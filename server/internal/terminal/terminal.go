@@ -9,6 +9,8 @@
 //   - the window ends at its time, or early when its requester loses the right to use terminals,
 //     the device goes or reports another scope, an administrator or the requester ends it; either
 //     way every session and transfer in it ends too;
+//   - when a shell exits, its window ends too if no sessions are opening or running and no file
+//     operations are in progress;
 //   - there is no reattaching: when the browser's connection ends, so does its shell;
 //   - a session also ends after a stretch without keystrokes, when an administrator ends it, or
 //     when the server stops;

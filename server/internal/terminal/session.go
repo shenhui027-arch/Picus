@@ -655,29 +655,32 @@ func (s *session) send(typ websocket.MessageType, data []byte) error {
 	return s.conn.Write(ctx, typ, data)
 }
 
-// finish stores the end of the session, then tells the browser and closes the connection. It runs
-// after the connection may be gone, so the writes do not depend on the request's context.
+// finish stores the session's end and, after a shell exits, ends its window if empty. It then
+// tells the browser and closes the connection. The writes can outlive the request's context.
 func (s *session) finish(ctx context.Context, e ended) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
 	defer cancel()
-	if err := s.rec.flush(ctx); err != nil {
+	if err := s.rec.flush(writeCtx); err != nil {
 		s.m.log.Error("store terminal recording", "session", s.id, "error", err)
 	}
 	e.recordingBytes = s.rec.size()
 	e.loginUser, e.shell = s.loginUser, s.shell
-	err := pgx.BeginFunc(ctx, s.m.pool, func(tx pgx.Tx) error {
-		return finishIn(ctx, tx, s.id, s.win.ID, s.win.DeviceID, s.win.DeviceName, s.user.Username, e)
+	err := pgx.BeginFunc(writeCtx, s.m.pool, func(tx pgx.Tx) error {
+		return finishIn(writeCtx, tx, s.id, s.win.ID, s.win.DeviceID, s.win.DeviceName, s.user.Username, e)
 	})
 	if err != nil {
 		// The row stays active until the next start marks it interrupted.
 		s.m.log.Error("store end of terminal session", "session", s.id, "reason", e.reason, "error", err)
 	}
 	s.m.sessionGone(s.lw, s.id)
+	if err == nil && e.reason == reasonExit {
+		s.m.endWindowWhenEmpty(ctx, s.win.ID, s.user.Username)
+	}
 	deny(s.conn, e.reason, e.detail)
 }
 
-// finishIn ends a session inside tx: its row and the audit row. Its window goes on. When the
-// session was not active any more (someone else ended it) it does nothing.
+// finishIn ends a session inside tx: its row and the audit row. When someone else already ended
+// the session it does nothing.
 func finishIn(ctx context.Context, tx pgx.Tx, id, windowID, deviceID int64, deviceName, username string, e ended) error {
 	if e.by == "" {
 		e.by = actorSystem

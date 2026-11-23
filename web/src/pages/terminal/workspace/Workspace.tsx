@@ -22,6 +22,9 @@ import { schemeById } from './themes';
 import { TransferQueue } from './transfers';
 
 /** End reasons that mean the whole window is over, not just one shell. */
+/** How long an exited shell's pane stays up before it closes. */
+const exitCloseDelay = 1200;
+
 const windowGoneReasons = new Set(['window_expired', 'window_ended', 'window_not_active']);
 
 interface State { tabs: Tab[]; active: string }
@@ -102,7 +105,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   const scheme = schemeById(settings.scheme);
 
   // Everything a pane calls back into is read through this ref, so the panes never hold a stale closure.
-  const live = useRef({ run: (_command: Command) => {}, onReady: (_window: TerminalWindow | undefined) => {}, onFocus: (_pane: TerminalPane) => {}, confirmPaste: (_text: string) => Promise.resolve(true), onEnded: (_reason: string, _detail: string) => {}, mayReconnect: (_reason: string): boolean => false });
+  const live = useRef({ run: (_command: Command) => {}, onReady: (_window: TerminalWindow | undefined) => {}, onFocus: (_pane: TerminalPane) => {}, confirmPaste: (_text: string) => Promise.resolve(true), onEnded: (_reason: string, _detail: string, _pane: TerminalPane) => {}, closeExited: (_pane: TerminalPane) => {}, mayReconnect: (_reason: string): boolean => false });
   const hooks = useMemo<PaneHooks>(() => ({
     windowId: win.id,
     onCommand: command => live.current.run(command),
@@ -110,7 +113,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     onFocus: pane => live.current.onFocus(pane),
     confirmPaste: text => live.current.confirmPaste(text),
     separator: () => t('pane.separator'),
-    onEnded: (reason, detail) => live.current.onEnded(reason, detail),
+    onEnded: (reason, detail, ended) => live.current.onEnded(reason, detail, ended),
     mayReconnect: reason => live.current.mayReconnect(reason),
     // The server's count of shells drops once it sees the close; until then it still counts the closed pane.
     onClosed: () => void client.invalidateQueries({ queryKey: windowKey(win.id) }),
@@ -401,9 +404,18 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
       if (window) client.setQueryData<WindowDetail>(windowKey(win.id), current => (current ? { ...current, ...window } : current));
       void client.invalidateQueries({ queryKey: windowKey(win.id) });
     },
-    onEnded: (reason, detail) => {
+    onEnded: (reason, detail, ended) => {
       if (windowGoneReasons.has(reason)) setGone(current => current ?? { reason, detail });
+      if (reason === 'exit') {
+        toast({ title: t('pane.exited'), tone: 'info' });
+        // Let the shell's last words be read, then close its pane; the last one stays to say what happened.
+        window.setTimeout(() => live.current.closeExited(ended), exitCloseDelay);
+      }
       void client.invalidateQueries({ queryKey: windowKey(win.id) });
+    },
+    closeExited: exited => {
+      const tab = state.tabs.find(entry => paneIds(entry.layout).includes(exited.id));
+      if (tab && state.tabs.flatMap(entry => paneIds(entry.layout)).length > 1 && exited.getState().phase === 'ended') closePane(tab.id, exited.id, true);
     },
     mayReconnect: reason => !over && !windowOverReasons.has(reason),
     onFocus: item => {
@@ -479,7 +491,6 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
               panes={pane}
               windowOver={over}
               recorded={win.recorded}
-              onEndWindow={win.can_end && !over ? () => setEndAsk(true) : undefined}
               onFocusPane={id => focusPane(tab.id, id)}
               onClosePane={id => closePane(tab.id, id)}
               onToggleMaximize={id => toggleMaximize(tab.id, id)}

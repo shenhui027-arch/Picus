@@ -22,7 +22,7 @@ function IdleChip({ pane }: { pane: TerminalPane }) {
   );
 }
 
-export function PaneView({ pane, box, index, multiple, focused, maximized, hidden, windowOver, recorded, onEndWindow, onFocus, onClose, onToggleMaximize }: {
+export function PaneView({ pane, box, index, multiple, focused, maximized, hidden, windowOver, recorded, onFocus, onClose, onToggleMaximize }: {
   pane: TerminalPane;
   box: Box;
   index: number;
@@ -32,7 +32,6 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
   hidden: boolean;
   windowOver: boolean;
   recorded: boolean;
-  onEndWindow?: () => void;
   onFocus: () => void;
   onClose: () => void;
   onToggleMaximize: () => void;
@@ -104,15 +103,10 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
                 <div className="min-w-0">
                   <p className="text-[13px] font-semibold leading-5">{ending.title}</p>
                   {ending.note && <p className="mt-0.5 break-words text-xs leading-4 text-muted">{ending.note}</p>}
-                  {canReconnect && state.ending?.reason === 'exit' && <p className="mt-0.5 text-xs leading-4 text-muted">{t('pane.windowStillOpen')}</p>}
                 </div>
               </div>
               <div className="flex justify-end gap-2">
                 {multiple && !windowOver && <Button size="sm" variant="ghost" onClick={onClose}>{t('pane.close')}</Button>}
-                {/* The shell exited on its own: the window stays open for another, or ends here. */}
-                {canReconnect && state.ending?.reason === 'exit' && onEndWindow && (
-                  <Button size="sm" variant="ghost" onClick={onEndWindow}>{t('pane.endWindow')}</Button>
-                )}
                 {!canReconnect && (
                   <Link to="/terminal" className="motion-fast inline-flex h-7 items-center rounded-lg border border-line-strong px-2.5 text-[13px] font-medium transition-colors hover:bg-panel-2">{t('state.back')}</Link>
                 )}

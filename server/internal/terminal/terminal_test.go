@@ -1134,7 +1134,7 @@ func TestSessionKeepsOutputAndNeverInput(t *testing.T) {
 		t.Fatalf("approved by id %v", s.ApprovedByID)
 	}
 	eventually(t, func() bool { return stream.isClosed() })
-	// Ending a session does not end its window.
+	// Closing the browser connection leaves the window open.
 	if status, _ := e.requestStatus(id); status != "approved" || !e.window(id).active() {
 		t.Fatalf("request %s", status)
 	}
@@ -1175,19 +1175,89 @@ func TestSessionKeepsOutputAndNeverInput(t *testing.T) {
 		t.Fatalf("end audit %+v", ended)
 	}
 
-	// The window opens again, as often as wanted.
-	code := 3
+	// The requester can open another terminal in the same window.
 	conn2, second := e.open(alice, id)
-	e.devs.stream(t).end(&devices.TerminalClosed{Reason: edgeproto.TermReasonExit, ExitCode: &code})
-	if end := expectEnd(t, conn2); end["reason"] != "exit" || end["detail"] != "3" {
-		t.Fatalf("end %v", end)
-	}
-	if s := e.waitEnded(second); s.EndReason != "exit" || s.EndedBy != "alice" {
+	_ = conn2.Close(websocket.StatusNormalClosure, "")
+	if s := e.waitEnded(second); s.EndReason != reasonClientClosed || s.EndedBy != "alice" {
 		t.Fatalf("second %+v", s)
 	}
 	detail := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d", id), ``, alice)
-	if detail["session_count"] != float64(2) || len(detail["sessions"].([]any)) != 2 || detail["active_sessions"] != float64(0) {
+	if detail["status"] != statusActive || detail["session_count"] != float64(2) ||
+		len(detail["sessions"].([]any)) != 2 || detail["active_sessions"] != float64(0) {
 		t.Fatalf("window detail %v", detail)
+	}
+}
+
+func TestShellExitEndsEmptyWindow(t *testing.T) {
+	e := newEnv(t, Options{})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
+	id := e.approved(alice, bob)
+	conn, sid := e.open(alice, id)
+	stream := e.devs.stream(t)
+	const output = "before exit\r\n"
+	stream.feed(output)
+	code := 3
+	stream.end(&devices.TerminalClosed{Reason: edgeproto.TermReasonExit, ExitCode: &code})
+	if end := expectEnd(t, conn); end["reason"] != reasonExit || end["detail"] != "3" {
+		t.Fatalf("end %v", end)
+	}
+
+	// The window is already ended when the browser receives the end frame.
+	detail := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d", id), ``, alice)
+	if detail["status"] != statusEnded || detail["end_reason"] != windowEndedByUser || detail["ended_by"] != "alice" {
+		t.Fatalf("window detail %v", detail)
+	}
+	if s := e.waitEnded(sid); s.EndReason != reasonExit || s.EndDetail != "3" || s.EndedBy != "alice" {
+		t.Fatalf("session %+v", s)
+	}
+	if status, code := e.requestStatus(id); status != "cancelled" || code != windowEndedByUser {
+		t.Fatalf("request %s %s", status, code)
+	}
+	if audit := e.audit("terminal.window.end"); len(audit) != 1 || audit[0].actor != "alice" ||
+		audit[0].target != windowTarget(id) || audit[0].detail["reason"] != windowEndedByUser {
+		t.Fatalf("window end audit %+v", audit)
+	}
+	if shown := shownOutput(t, e.recordingLines(sid)); shown != output {
+		t.Fatalf("recorded output %q", shown)
+	}
+	e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/sessions/%d/recording", sid), ``, alice)
+}
+
+func TestLastShellExitEndsWindow(t *testing.T) {
+	e := newEnv(t, Options{})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
+	id := e.approved(alice, bob)
+	first, firstID := e.open(alice, id)
+	firstStream := e.devs.stream(t)
+	second, secondID := e.open(alice, id)
+	secondStream := e.devs.stream(t)
+	code := 0
+
+	firstStream.end(&devices.TerminalClosed{Reason: edgeproto.TermReasonExit, ExitCode: &code})
+	if end := expectEnd(t, first); end["reason"] != reasonExit {
+		t.Fatalf("first end %v", end)
+	}
+	if s := e.waitEnded(firstID); s.EndReason != reasonExit {
+		t.Fatalf("first session %+v", s)
+	}
+	if w := e.window(id); !w.active() || w.ActiveSessions != 1 {
+		t.Fatalf("window after first exit %+v", w)
+	}
+	if s := e.session(secondID); s.Status != statusActive {
+		t.Fatalf("second session %+v", s)
+	}
+
+	secondStream.end(&devices.TerminalClosed{Reason: edgeproto.TermReasonExit, ExitCode: &code})
+	if end := expectEnd(t, second); end["reason"] != reasonExit {
+		t.Fatalf("second end %v", end)
+	}
+	if w := e.window(id); w.Status != statusEnded || w.EndReason != windowEndedByUser || w.EndedBy != "alice" {
+		t.Fatalf("window after last exit %+v", w)
+	}
+	if s := e.waitEnded(secondID); s.EndReason != reasonExit {
+		t.Fatalf("second session %+v", s)
 	}
 }
 
