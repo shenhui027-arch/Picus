@@ -1,0 +1,446 @@
+- id: clickhouse.version
+  component: clickhouse
+  title: 服务版本
+  intent: "核对四段版本、启动时长和当前数据库。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_version
+        statement: >-
+          SELECT version() AS version, uptime() AS uptime_seconds, currentDatabase() AS db
+    - versions: ">=22.8 <25.8"
+      sql: *ch_version
+
+- id: clickhouse.ping
+  component: clickhouse
+  title: HTTP 连通性
+  intent: "核对 HTTP 是否可达。查询与鉴权可用性另看 version。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=25.8"
+      http: &ch_ping {path: "/ping"}
+    - versions: ">=22.8 <25.8"
+      http: *ch_ping
+
+- id: clickhouse.replicas_status
+  component: clickhouse
+  title: 副本延迟概况
+  intent: "查看复制表的绝对和相对延迟。503 的延迟正文仍作为诊断结果。"
+  timeout_seconds: 10
+  variants:
+    - versions: ">=25.8"
+      http: &ch_replicas_status {path: "/replicas_status", query: {verbose: "1"}}
+    - versions: ">=22.8 <25.8"
+      http: *ch_replicas_status
+
+- id: clickhouse.processes
+  component: clickhouse
+  title: 活动查询
+  intent: "按耗时查看长查询、读量和内存；结果含本次观测。"
+  timeout_seconds: 10
+  max_rows: 50
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_processes
+        statement: >-
+          SELECT query_id, user, elapsed, read_rows, read_bytes, memory_usage, peak_memory_usage, is_cancelled,
+          left(query, 200) AS query FROM system.processes ORDER BY elapsed DESC LIMIT 50
+    - versions: ">=22.8 <25.8"
+      sql: *ch_processes
+
+- id: clickhouse.metrics
+  component: clickhouse
+  title: 即时指标
+  intent: "看当前查询、连接、合并、变更、Keeper 会话和副本只读数量。"
+  timeout_seconds: 10
+  max_rows: 100
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_metrics
+        statement: >-
+          SELECT metric, value FROM system.metrics WHERE metric IN ('Query', 'Merge', 'PartMutation',
+          'TCPConnection', 'HTTPConnection', 'MemoryTracking', 'DelayedInserts', 'ReadonlyReplica',
+          'DistributedSend', 'ZooKeeperSession', 'BackgroundMergesAndMutationsPoolTask') ORDER BY metric LIMIT 100
+    - versions: ">=22.8 <25.8"
+      sql: *ch_metrics
+
+- id: clickhouse.events
+  component: clickhouse
+  title: 累计事件
+  intent: "查看失败查询、延迟写入、复制和分发的累计计数；用两次采样计算增量。"
+  timeout_seconds: 10
+  max_rows: 100
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_events
+        statement: >-
+          SELECT event, value FROM system.events WHERE event IN ('FailedQuery', 'FailedInsertQuery',
+          'RejectedInserts', 'DelayedInserts', 'ReplicatedPartFailedFetches', 'ZooKeeperHardwareExceptions',
+          'DistributedConnectionFailTry', 'QueryMemoryLimitExceeded') ORDER BY event LIMIT 100
+    - versions: ">=22.8 <25.8"
+      sql: *ch_events
+
+- id: clickhouse.async_metrics
+  component: clickhouse
+  title: 异步资源指标
+  intent: "查看分区 part 峰值、复制延迟、磁盘余量和进程内存；异步刷新。"
+  timeout_seconds: 10
+  max_rows: 100
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_async_metrics
+        statement: >-
+          SELECT metric, value FROM system.asynchronous_metrics WHERE metric IN ('MaxPartCountForPartition',
+          'ReplicasMaxAbsoluteDelay', 'ReplicasMaxQueueSize', 'DiskAvailable_default', 'MemoryResident',
+          'LoadAverage1', 'Uptime') ORDER BY metric LIMIT 100
+    - versions: ">=22.8 <25.8"
+      sql: *ch_async_metrics
+
+- id: clickhouse.parts_summary
+  component: clickhouse
+  title: 活跃分区与 parts
+  intent: "定位活动 part 数过多的分区，结合延迟和拒写事件。"
+  timeout_seconds: 10
+  max_rows: 30
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_parts_summary
+        statement: >-
+          SELECT database, table, partition, count() AS active_parts, sum(rows) AS total_rows, sum(bytes_on_disk) AS
+          total_bytes_on_disk, max(modification_time) AS last_modified FROM system.parts WHERE active AND database NOT IN
+          ('system','INFORMATION_SCHEMA','information_schema') GROUP BY database, table, partition ORDER BY
+          active_parts DESC LIMIT 30
+    - versions: ">=22.8 <25.8"
+      sql: *ch_parts_summary
+
+- id: clickhouse.merges
+  component: clickhouse
+  title: 后台合并
+  intent: "观察合并进度；长时间不变时对照磁盘、内存和后台任务。"
+  timeout_seconds: 10
+  max_rows: 50
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_merges
+        statement: >-
+          SELECT database, table, elapsed, progress, num_parts, result_part_name, is_mutation,
+          total_size_bytes_compressed, bytes_read_uncompressed, rows_read, memory_usage FROM system.merges ORDER BY
+          elapsed DESC LIMIT 50
+    - versions: ">=22.8 <25.8"
+      sql: *ch_merges
+
+- id: clickhouse.mutations
+  component: clickhouse
+  title: 未完成变更
+  intent: "定位未完成变更及最近失败原因；对照剩余 parts。"
+  timeout_seconds: 10
+  max_rows: 50
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_mutations
+        statement: >-
+          SELECT database, table, mutation_id, create_time, parts_to_do, is_done, latest_failed_part,
+          latest_fail_time, left(latest_fail_reason, 200) AS latest_fail_reason FROM system.mutations WHERE is_done =
+          0 ORDER BY create_time LIMIT 50
+    - versions: ">=22.8 <25.8"
+      sql: *ch_mutations
+
+- id: clickhouse.replicas
+  component: clickhouse
+  title: 复制状态
+  intent: "检查只读、副本离线、Keeper 会话过期和复制队列积压。"
+  timeout_seconds: 10
+  max_rows: 50
+  variants:
+    - versions: ">=25.8"
+      when: {replicated: "yes"}
+      sql: &ch_replicas
+        statement: >-
+          SELECT database, table, is_leader, is_readonly, is_session_expired, queue_size, inserts_in_queue,
+          merges_in_queue, part_mutations_in_queue, queue_oldest_time, absolute_delay, last_queue_update,
+          total_replicas, active_replicas, left(last_queue_update_exception, 200) AS last_queue_update_exception,
+          left(zookeeper_exception, 200) AS zookeeper_exception FROM system.replicas ORDER BY absolute_delay DESC
+          LIMIT 50
+    - versions: ">=22.8 <25.8"
+      when: {replicated: "yes"}
+      sql: *ch_replicas
+
+- id: clickhouse.replication_queue
+  component: clickhouse
+  title: 失败的复制任务
+  intent: "检查重试或失败的复制任务，核对源副本和最近异常。"
+  timeout_seconds: 10
+  max_rows: 50
+  variants:
+    - versions: ">=25.8"
+      when: {replicated: "yes"}
+      sql: &ch_replication_queue
+        statement: >-
+          SELECT database, table, type, create_time, num_tries, num_postponed, is_currently_executing,
+          last_attempt_time, new_part_name, source_replica, left(last_exception, 200) AS last_exception,
+          left(postpone_reason, 200) AS postpone_reason FROM system.replication_queue WHERE num_tries > 0 OR
+          last_exception != '' ORDER BY create_time LIMIT 50
+    - versions: ">=22.8 <25.8"
+      when: {replicated: "yes"}
+      sql: *ch_replication_queue
+
+- id: clickhouse.replicated_fetches
+  component: clickhouse
+  title: 复制拉取进度
+  intent: "观察在拉取的 part 及进度；短时空输出属常见。"
+  timeout_seconds: 10
+  max_rows: 50
+  variants:
+    - versions: ">=25.8"
+      when: {replicated: "yes"}
+      sql: &ch_replicated_fetches
+        statement: >-
+          SELECT database, table, elapsed, progress, result_part_name, source_replica_hostname,
+          total_size_bytes_compressed, bytes_read_compressed FROM system.replicated_fetches LIMIT 50
+    - versions: ">=22.8 <25.8"
+      when: {replicated: "yes"}
+      sql: *ch_replicated_fetches
+
+- id: clickhouse.distribution_queue
+  component: clickhouse
+  title: 分发队列
+  intent: "检查待发送文件、错误与破损文件，核对目标节点可达性。"
+  timeout_seconds: 10
+  max_rows: 50
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_distribution_queue
+        statement: >-
+          SELECT database, table, is_blocked, error_count, data_files, data_compressed_bytes, broken_data_files,
+          broken_data_compressed_bytes, left(last_exception, 200) AS last_exception FROM system.distribution_queue
+          ORDER BY data_files DESC LIMIT 50
+    - versions: ">=22.8 <25.8"
+      sql: *ch_distribution_queue
+
+- id: clickhouse.disks
+  component: clickhouse
+  title: 磁盘空间
+  intent: "核对可用容量、总容量和保留空间。"
+  timeout_seconds: 10
+  max_rows: 50
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_disks
+        statement: >-
+          SELECT name, path, free_space, total_space, keep_free_space, type FROM system.disks LIMIT 50
+    - versions: ">=22.8 <25.8"
+      sql: *ch_disks
+
+- id: clickhouse.errors
+  component: clickhouse
+  title: 累计错误
+  intent: "查看近期发生过的错误类型、最近一条错误和自启动累计次数。"
+  timeout_seconds: 10
+  max_rows: 50
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_errors
+        statement: >-
+          SELECT name, code, value, last_error_time, left(last_error_message, 200) AS last_error_message FROM
+          system.errors WHERE value > 0 ORDER BY last_error_time DESC LIMIT 50
+    - versions: ">=22.8 <25.8"
+      sql: *ch_errors
+
+- id: clickhouse.slow_queries
+  component: clickhouse
+  title: 近期慢查询
+  intent: "查看最近窗口内耗时最长的查询；用异常码区分内存超限和超时。"
+  timeout_seconds: 10
+  max_rows: 30
+  params:
+    - {name: minutes, type: enum, values: ["10", "30", "60", "180"], default: "30"}
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_slow_queries
+        statement: >-
+          SELECT event_time, type, user, query_duration_ms, read_rows, read_bytes, memory_usage, exception_code,
+          left(query, 200) AS query FROM system.query_log WHERE event_date >= today() - 1 AND event_time > now() -
+          INTERVAL {{minutes}} MINUTE AND type != 'QueryStart' ORDER BY query_duration_ms DESC LIMIT 30
+    - versions: ">=22.8 <25.8"
+      sql: *ch_slow_queries
+
+- id: clickhouse.failed_queries
+  component: clickhouse
+  title: 近期失败查询
+  intent: "按时间检查失败查询和异常码；同一错误的措辞可能随版本变化。"
+  timeout_seconds: 10
+  max_rows: 30
+  params:
+    - {name: minutes, type: enum, values: ["10", "30", "60", "180"], default: "30"}
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_failed_queries
+        statement: >-
+          SELECT event_time, type, user, query_duration_ms, exception_code, left(exception, 200) AS exception,
+          left(query, 200) AS query FROM system.query_log WHERE event_date >= today() - 1 AND event_time > now() -
+          INTERVAL {{minutes}} MINUTE AND exception_code != 0 ORDER BY event_time DESC LIMIT 30
+    - versions: ">=22.8 <25.8"
+      sql: *ch_failed_queries
+
+- id: clickhouse.part_failures
+  component: clickhouse
+  title: 近期 part 操作失败
+  intent: "查看合并、变更或 part 拉取失败；同一任务重试可产生多行。"
+  timeout_seconds: 10
+  max_rows: 50
+  params:
+    - {name: minutes, type: enum, values: ["10", "30", "60", "180"], default: "60"}
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_part_failures
+        statement: >-
+          SELECT event_time, event_type, database, table, part_name, error, left(exception, 200) AS exception,
+          duration_ms FROM system.part_log WHERE event_date >= today() - 1 AND event_time > now() - INTERVAL
+          {{minutes}} MINUTE AND error != 0 ORDER BY event_time DESC LIMIT 50
+    - versions: ">=22.8 <25.8"
+      sql: *ch_part_failures
+
+- id: clickhouse.detached_parts
+  component: clickhouse
+  title: 游离 part
+  intent: "按表和原因汇总游离 parts；空原因通常是手工分离。"
+  timeout_seconds: 10
+  max_rows: 50
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_detached_parts
+        statement: >-
+          SELECT database, table, reason, count() AS parts FROM system.detached_parts GROUP BY database, table,
+          reason ORDER BY parts DESC LIMIT 50
+    - versions: ">=22.8 <25.8"
+      sql: *ch_detached_parts
+
+- id: clickhouse.clusters
+  component: clickhouse
+  title: 集群节点
+  intent: "观察分片和副本地址、失败计数与预估恢复时间。"
+  timeout_seconds: 10
+  max_rows: 100
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_clusters
+        statement: >-
+          SELECT cluster, shard_num, replica_num, host_name, port, is_local, errors_count, slowdowns_count,
+          estimated_recovery_time FROM system.clusters LIMIT 100
+    - versions: ">=22.8 <25.8"
+      sql: *ch_clusters
+
+- id: clickhouse.settings_changed
+  component: clickhouse
+  title: 变更的会话或表引擎设置
+  intent: "查看当前会话或 MergeTree 引擎的非默认设置；会话结果包含 Picus 加的限额。"
+  timeout_seconds: 10
+  max_rows: 100
+  params:
+    - {name: scope, type: enum, values: ["settings", "merge_tree_settings"], default: "settings"}
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_settings_changed
+        statement: >-
+          SELECT name, value FROM system.{{scope}} WHERE changed LIMIT 100
+    - versions: ">=22.8 <25.8"
+      sql: *ch_settings_changed
+
+- id: clickhouse.server_settings
+  component: clickhouse
+  title: 变更的服务端设置
+  intent: "核对被改动的服务端启动设置，例如内存、线程和连接上限。"
+  timeout_seconds: 10
+  max_rows: 200
+  variants:
+    - versions: ">=25.8"
+      sql:
+        statement: >-
+          SELECT name, value, changed FROM system.server_settings WHERE changed LIMIT 200
+
+- id: clickhouse.tables_top
+  component: clickhouse
+  title: 大表与容量
+  intent: "按占用列出系统库以外的最大表；仅显示名称、引擎及估算容量。"
+  timeout_seconds: 10
+  max_rows: 30
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_tables_top
+        statement: >-
+          SELECT database, name, engine, total_rows, total_bytes FROM system.tables WHERE database NOT IN
+          ('system','INFORMATION_SCHEMA','information_schema') ORDER BY total_bytes DESC NULLS LAST LIMIT 30
+    - versions: ">=22.8 <25.8"
+      sql: *ch_tables_top
+
+- id: clickhouse.dictionaries
+  component: clickhouse
+  title: 字典加载
+  intent: "查看字典加载状态和最近错误。NOT_LOADED 可能只是尚未触发加载。"
+  timeout_seconds: 10
+  max_rows: 50
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_dictionaries
+        statement: >-
+          SELECT database, name, status, type, bytes_allocated, element_count, loading_duration,
+          last_successful_update_time, left(last_exception, 200) AS last_exception FROM system.dictionaries LIMIT 50
+    - versions: ">=22.8 <25.8"
+      sql: *ch_dictionaries
+
+- id: clickhouse.ddl_queue
+  component: clickhouse
+  title: 未完成集群 DDL
+  intent: "找出尚未完成的集群 DDL，查看主机、状态和异常码。"
+  timeout_seconds: 10
+  max_rows: 50
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_ddl_queue
+        statement: >-
+          SELECT entry, cluster, host, status, exception_code, query_create_time FROM system.distributed_ddl_queue
+          WHERE status != 'Finished' LIMIT 50
+    - versions: ">=22.8 <25.8"
+      sql: *ch_ddl_queue
+
+- id: clickhouse.warnings
+  component: clickhouse
+  title: 服务端警告
+  intent: "读取服务端报告的环境和配置警告。"
+  timeout_seconds: 10
+  max_rows: 50
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_warnings
+        statement: >-
+          SELECT message FROM system.warnings LIMIT 50
+    - versions: ">=22.8 <25.8"
+      sql: *ch_warnings
+
+- id: clickhouse.keeper_connection
+  component: clickhouse
+  title: Keeper 会话
+  intent: "核对 Keeper 会话目标和过期标记。"
+  timeout_seconds: 10
+  max_rows: 10
+  variants:
+    - versions: ">=25.8"
+      sql:
+        statement: >-
+          SELECT name, host, port, index, is_expired, keeper_api_version, session_uptime_elapsed_seconds FROM
+          system.zookeeper_connection LIMIT 10
+
+- id: clickhouse.keeper_nodes
+  component: clickhouse
+  title: Keeper 节点元数据
+  intent: "列出 Keeper 固定路径下的子节点名、修改时间和数量。"
+  timeout_seconds: 10
+  max_rows: 50
+  variants:
+    - versions: ">=25.8"
+      sql: &ch_keeper_nodes
+        statement: >-
+          SELECT name, ctime, mtime, numChildren, dataLength FROM system.zookeeper WHERE path = '/clickhouse/tables'
+          LIMIT 50
+    - versions: ">=22.8 <25.8"
+      sql: *ch_keeper_nodes

@@ -1,0 +1,659 @@
+- id: elasticsearch.info
+  component: elasticsearch
+  title: 节点标识和版本
+  intent: "核对实例、集群和产品版本。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &info {"path":"/","query":{"filter_path":"name,cluster_name,cluster_uuid,version.number,version.distribution,version.build_flavor,tagline"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *info
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *info
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *info
+
+- id: elasticsearch.cluster_health
+  component: elasticsearch
+  title: 集群健康
+  intent: "看集群红黄绿和主、副分片未分配情况。单节点的黄色可能来自正常的副本配置。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &cluster_health {"path":"/_cluster/health","query":{"filter_path":"cluster_name,status,number_of_nodes,number_of_data_nodes,active_primary_shards,active_shards,relocating_shards,initializing_shards,unassigned_shards,delayed_unassigned_shards,number_of_pending_tasks,number_of_in_flight_fetch,task_max_waiting_in_queue_millis,active_shards_percent_as_number"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *cluster_health
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *cluster_health
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *cluster_health
+
+- id: elasticsearch.unhealthy_indices
+  component: elasticsearch
+  title: 不健康索引
+  intent: "筛出红色或黄色索引，先处理未分配的主分片。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {"name":"health","type":"enum","values":["yellow","red"],"default":"yellow"}
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &unhealthy_indices {"path":"/_cat/indices","query":{"format":"json","h":"health,status,index,pri,rep,docs.count,store.size","bytes":"b","s":"store.size:desc","health":"{{health}}"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *unhealthy_indices
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *unhealthy_indices
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *unhealthy_indices
+
+- id: elasticsearch.cat_indices
+  component: elasticsearch
+  title: 索引规模
+  intent: "按存储大小排序，对照文档数和删除数看增长或合并积压。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &cat_indices {"path":"/_cat/indices","query":{"format":"json","h":"health,status,index,pri,rep,docs.count,docs.deleted,store.size,pri.store.size","bytes":"b","s":"store.size:desc"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *cat_indices
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *cat_indices
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *cat_indices
+
+- id: elasticsearch.cat_shards
+  component: elasticsearch
+  title: 分片分配
+  intent: "把未分配分片放在前面，核对原因、时间和节点。"
+  timeout_seconds: 20
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &cat_shards {"path":"/_cat/shards","query":{"format":"json","h":"index,shard,prirep,state,docs,store,node,unassigned.reason,unassigned.at,unassigned.details","bytes":"b","s":"state"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *cat_shards
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *cat_shards
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *cat_shards
+
+- id: elasticsearch.alloc_explain
+  component: elasticsearch
+  title: 分片未分配原因
+  intent: "解释服务端选中的首个未分配分片。全绿时没有可解释的分片。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &alloc_explain {"path":"/_cluster/allocation/explain","query":{"filter_path":"index,shard,primary,current_state,unassigned_info,can_allocate,allocate_explanation,node_allocation_decisions,cluster_info"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *alloc_explain
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *alloc_explain
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *alloc_explain
+
+- id: elasticsearch.cat_nodes
+  component: elasticsearch
+  title: 节点负载
+  intent: "核对节点角色、堆、CPU、内存、磁盘和版本，结合历史值判断压力。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &cat_nodes {"path":"/_cat/nodes","query":{"format":"json","h":"name,ip,node.role,master,heap.percent,ram.percent,cpu,load_1m,load_5m,load_15m,disk.used_percent,uptime,version","bytes":"b","s":"heap.percent:desc"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *cat_nodes
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *cat_nodes
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *cat_nodes
+
+- id: elasticsearch.cat_allocation
+  component: elasticsearch
+  title: 磁盘使用与分片分布
+  intent: "按磁盘占比看水位，并区分 UNASSIGNED 汇总行和真实节点。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &cat_allocation {"path":"/_cat/allocation","query":{"format":"json","h":"node,shards,disk.indices,disk.used,disk.avail,disk.total,disk.percent","bytes":"b","s":"disk.percent:desc"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *cat_allocation
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *cat_allocation
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *cat_allocation
+
+- id: elasticsearch.cat_thread_pool
+  component: elasticsearch
+  title: 线程池排队和拒绝
+  intent: "查看指定线程池的队列与累计拒绝，两次采样看增量。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {"name":"pools","type":"string","pattern":"^(?:write|search|get|management|snapshot|force_merge|refresh|flush|generic|analyze)(?:,(?:write|search|get|management|snapshot|force_merge|refresh|flush|generic|analyze)){0,9}$","default":"write,search,get,management,snapshot,force_merge,refresh,flush,generic,analyze"}
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &cat_thread_pool {"path":"/_cat/thread_pool/{{pools}}","query":{"format":"json","h":"node_name,name,active,queue,rejected,completed","bytes":"b","s":"rejected:desc"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *cat_thread_pool
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *cat_thread_pool
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *cat_thread_pool
+
+- id: elasticsearch.pending_tasks
+  component: elasticsearch
+  title: 集群管理任务
+  intent: "查集群状态更新队列的等待时间和优先级。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &pending_tasks {"path":"/_cluster/pending_tasks","query":{"filter_path":"tasks"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *pending_tasks
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *pending_tasks
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *pending_tasks
+
+- id: elasticsearch.cat_recovery
+  component: elasticsearch
+  title: 进行中的分片恢复
+  intent: "只看正在恢复的分片，检查阶段、进度和源目标节点。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &cat_recovery {"path":"/_cat/recovery","query":{"format":"json","h":"index,shard,time,type,stage,source_node,target_node,files_percent,bytes_percent","bytes":"b","s":"time:desc","active_only":"true"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *cat_recovery
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *cat_recovery
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *cat_recovery
+
+- id: elasticsearch.cat_segments
+  component: elasticsearch
+  title: 索引段与合并压力
+  intent: "限定索引，按段大小查看段数量和删除文档占比。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {"name":"index","type":"string","pattern":"^[A-Za-z0-9._*,-]{1,128}$","required":true}
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &cat_segments {"path":"/_cat/segments/{{index}}","query":{"format":"json","h":"index,shard,prirep,segment,size,docs.count,docs.deleted,committed,searchable","bytes":"b","s":"size:desc"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *cat_segments
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *cat_segments
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *cat_segments
+
+- id: elasticsearch.cat_plugins
+  component: elasticsearch
+  title: 节点插件
+  intent: "比较各节点的插件清单和版本。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &cat_plugins {"path":"/_cat/plugins","query":{"format":"json","h":"name,component,version","bytes":"b","s":"component"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *cat_plugins
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *cat_plugins
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *cat_plugins
+
+- id: elasticsearch.cat_templates
+  component: elasticsearch
+  title: 旧式索引模板
+  intent: "核对旧式模板匹配的索引模式和优先顺序。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &cat_templates {"path":"/_cat/templates","query":{"format":"json","h":"name,index_patterns,order,version","bytes":"b","s":"order:desc"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *cat_templates
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *cat_templates
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *cat_templates
+
+- id: elasticsearch.cat_aliases
+  component: elasticsearch
+  title: 索引别名
+  intent: "确认滚动写入别名是否存在及是否指向正确的写索引。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &cat_aliases {"path":"/_cat/aliases","query":{"format":"json","h":"alias,index,is_write_index","bytes":"b","s":"alias"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *cat_aliases
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *cat_aliases
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *cat_aliases
+
+- id: elasticsearch.cat_master
+  component: elasticsearch
+  title: 主节点身份
+  intent: "多次采样核对主节点是否频繁切换。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &cat_master {"path":"/_cat/master","query":{"format":"json","h":"id,host,ip,node","bytes":"b","s":"id"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *cat_master
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *cat_master
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *cat_master
+
+- id: elasticsearch.cluster_blocks
+  component: elasticsearch
+  title: 集群只读块
+  intent: "检查集群或索引的阻塞，重点看磁盘洪水位导致的只读块。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &cluster_blocks {"path":"/_cluster/state/blocks,master_node,version","query":{"filter_path":"cluster_name,cluster_uuid,master_node,version,blocks"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *cluster_blocks
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *cluster_blocks
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *cluster_blocks
+
+- id: elasticsearch.cluster_stats
+  component: elasticsearch
+  title: 集群汇总统计
+  intent: "核对节点版本混跑、分片数、索引文档汇总和存储。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &cluster_stats {"path":"/_cluster/stats","query":{"filter_path":"status,indices.count,indices.shards.total,indices.docs,indices.store,nodes.count,nodes.versions,nodes.jvm.mem,nodes.os.mem,nodes.fs,nodes.plugins.name"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *cluster_stats
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *cluster_stats
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *cluster_stats
+
+- id: elasticsearch.cluster_settings
+  component: elasticsearch
+  title: 已修改的集群设置
+  intent: "只看持久和临时设置，核对分配开关与磁盘水位。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &cluster_settings {"path":"/_cluster/settings","query":{"flat_settings":"true","filter_path":"persistent,transient"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *cluster_settings
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *cluster_settings
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *cluster_settings
+
+- id: elasticsearch.nodes_stats
+  component: elasticsearch
+  title: 节点资源统计
+  intent: "看堆、GC、文件描述符、磁盘、线程池拒绝和熔断。"
+  timeout_seconds: 15
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &nodes_stats {"path":"/_nodes/stats/jvm,os,fs,process,thread_pool,breaker","query":{"filter_path":"nodes.*.name,nodes.*.jvm.mem,nodes.*.jvm.gc,nodes.*.os.cpu,nodes.*.os.mem,nodes.*.fs.total,nodes.*.process.open_file_descriptors,nodes.*.process.max_file_descriptors,nodes.*.thread_pool.*.rejected,nodes.*.thread_pool.*.queue,nodes.*.breakers.*.tripped"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *nodes_stats
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *nodes_stats
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *nodes_stats
+
+- id: elasticsearch.nodes_stats_indices
+  component: elasticsearch
+  title: 节点索引活动统计
+  intent: "以节点汇总观察写入、查询和合并。累计计数应取两次采样增量。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &nodes_stats_indices {"path":"/_nodes/stats/indices","query":{"filter_path":"nodes.*.name,nodes.*.indices.docs,nodes.*.indices.store,nodes.*.indices.indexing.index_total,nodes.*.indices.indexing.index_failed,nodes.*.indices.search.query_total,nodes.*.indices.search.query_time_in_millis,nodes.*.indices.segments.count,nodes.*.indices.segments.memory_in_bytes,nodes.*.indices.merges.current,nodes.*.indices.query_cache.evictions,nodes.*.indices.fielddata.evictions"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *nodes_stats_indices
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *nodes_stats_indices
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *nodes_stats_indices
+
+- id: elasticsearch.hot_threads
+  component: elasticsearch
+  title: 热点线程
+  intent: "仅在 CPU 或执行线程压力需要定位时采样一次，每节点最多五个线程。"
+  timeout_seconds: 15
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {"name":"threads","type":"int","min":1,"max":5,"default":"3"}
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &hot_threads {"path":"/_nodes/hot_threads","query":{"threads":"{{threads}}","ignore_idle_threads":"true"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *hot_threads
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *hot_threads
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *hot_threads
+
+- id: elasticsearch.nodes_info
+  component: elasticsearch
+  title: 节点静态信息
+  intent: "核对角色、JVM 版本与堆上限、fd 上限和插件版本。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &nodes_info {"path":"/_nodes/jvm,os,process,plugins","query":{"filter_path":"nodes.*.name,nodes.*.version,nodes.*.roles,nodes.*.jvm.version,nodes.*.jvm.vm_name,nodes.*.jvm.mem,nodes.*.os.name,nodes.*.os.available_processors,nodes.*.os.allocated_processors,nodes.*.process.max_file_descriptors,nodes.*.process.mlockall,nodes.*.plugins.name,nodes.*.plugins.version"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *nodes_info
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *nodes_info
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *nodes_info
+
+- id: elasticsearch.ilm_explain
+  component: elasticsearch
+  title: ILM 阶段与失败步骤
+  intent: "看受影响索引所处阶段、动作与失败步骤。ES 7.17 默认只看错误，ES 8.19 查看选中索引的阶段。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  params:
+    - {"name":"index","type":"string","pattern":"^[A-Za-z0-9._*,-]{1,128}$","default":"_all"}
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: {"path":"/{{index}}/_ilm/explain","query":{"filter_path":"indices.*.index,indices.*.policy,indices.*.phase,indices.*.action,indices.*.step,indices.*.failed_step,indices.*.step_info.type,indices.*.step_info.reason","only_errors":"true"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: {"path":"/{{index}}/_ilm/explain","query":{"filter_path":"indices.*.index,indices.*.policy,indices.*.phase,indices.*.action,indices.*.step,indices.*.failed_step,indices.*.step_info.type,indices.*.step_info.reason"}}
+
+- id: elasticsearch.ilm_status
+  component: elasticsearch
+  title: ILM 服务状态
+  intent: "核对生命周期服务是否已停止或正在停止。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &ilm_status {"path":"/_ilm/status","query":{"filter_path":"operation_mode"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *ilm_status
+
+- id: elasticsearch.slm_status
+  component: elasticsearch
+  title: SLM 服务状态
+  intent: "核对快照生命周期服务运行状态。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &slm_status {"path":"/_slm/status","query":{"filter_path":"operation_mode"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *slm_status
+
+- id: elasticsearch.slm_policy
+  component: elasticsearch
+  title: SLM 策略执行概况
+  intent: "查看计划、仓库、上次成功或失败及下次执行时间。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &slm_policy {"path":"/_slm/policy","query":{"filter_path":"*.policy.schedule,*.policy.repository,*.last_success,*.last_failure,*.next_execution,*.stats"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *slm_policy
+
+- id: elasticsearch.ism_explain
+  component: elasticsearch
+  title: ISM 状态和失败步骤
+  intent: "查看受管索引的状态、策略 ID、步骤以及失败信息。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  params:
+    - {"name":"index","type":"string","pattern":"^[A-Za-z0-9._*,-]{1,128}$","default":"*"}
+  variants:
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: &ism_explain {"path":"/_plugins/_ism/explain/{{index}}","query":{"filter_path":"total_managed_indices,*.policy_id,*.index,*.state,*.action,*.step,*.retry_info,*.info.message,*.enabled,*.rolled_over"}}
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *ism_explain
+
+- id: elasticsearch.health_report
+  component: elasticsearch
+  title: 健康诊断报告
+  intent: "查看磁盘、分片、生命周期与快照等健康指标的症状。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: {"path":"/_health_report","query":{"verbose":"false","filter_path":"cluster_name,status,indicators.*.status,indicators.*.symptom"}}
+
+- id: elasticsearch.snapshot_repos
+  component: elasticsearch
+  title: 快照仓库
+  intent: "核对仓库类型与位置、桶和客户端配置。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &snapshot_repos {"path":"/_snapshot/_all","query":{"filter_path":"*.type,*.settings"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *snapshot_repos
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *snapshot_repos
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *snapshot_repos
+
+- id: elasticsearch.snapshots
+  component: elasticsearch
+  title: 快照执行结果
+  intent: "查看指定仓库最近结束的快照及失败分片数。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {"name":"repo","type":"string","pattern":"^[A-Za-z0-9._-]{1,64}$","required":true}
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &snapshots {"path":"/_cat/snapshots/{{repo}}","query":{"format":"json","h":"id,status,start_time,end_time,duration,indices,successful_shards,failed_shards,total_shards","bytes":"b","s":"end_epoch:desc"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *snapshots
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *snapshots
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *snapshots
+
+- id: elasticsearch.snapshot_running
+  component: elasticsearch
+  title: 正在运行的快照
+  intent: "查看正在运行的快照、状态及分片汇总。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &snapshot_running {"path":"/_snapshot/_status","query":{"filter_path":"snapshots.snapshot,snapshots.repository,snapshots.state,snapshots.shards_stats,snapshots.stats"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *snapshot_running
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *snapshot_running
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *snapshot_running
+
+- id: elasticsearch.tasks
+  component: elasticsearch
+  title: 运行中的任务
+  intent: "查看任务动作、父子关系和已用时，关闭详细请求描述。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=7.17 <7.18"
+      when: {flavor: elasticsearch}
+      http: &tasks {"path":"/_tasks","query":{"detailed":"false","group_by":"parents","filter_path":"nodes.*.name,nodes.*.tasks,tasks,node_failures,task_failures"}}
+    - versions: ">=8.19 <8.20"
+      when: {flavor: elasticsearch}
+      http: *tasks
+    - versions: ">=1.3 <1.4"
+      when: {flavor: opensearch}
+      http: *tasks
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: *tasks
+
+- id: elasticsearch.search_backpressure
+  component: elasticsearch
+  title: 搜索背压
+  intent: "核对 OpenSearch 的背压模式和取消任务数。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=2.19 <2.20"
+      when: {flavor: opensearch}
+      http: {"path":"/_nodes/stats/search_backpressure","query":{"filter_path":"nodes.*.name,nodes.*.search_backpressure"}}

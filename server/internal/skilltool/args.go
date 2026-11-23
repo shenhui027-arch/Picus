@@ -59,7 +59,7 @@ func CheckArgs(t Tool, args map[string]any) (map[string]string, error) {
 			}
 			value = p.Default
 		}
-		checked, reason := checkArgValue(p, value)
+		checked, reason := checkToolArgValue(t, p, value)
 		if reason != "" && p.Type == TypeString && t.Kind() == KindOp &&
 			(t.Component == "prometheus" && p.Pattern == promQLPattern || t.Component == "loki" && p.Pattern == logSelector) {
 			// Query expressions are encoded as HTTP values, never command arguments.
@@ -90,6 +90,16 @@ func CheckArgs(t Tool, args map[string]any) (map[string]string, error) {
 }
 
 var stringArgPattern = regexp.MustCompile("^[A-Za-z0-9_.:@/,=+%-]+$")
+
+func checkToolArgValue(t Tool, p Param, value any) (string, string) {
+	// 通配符只用于 Elasticsearch 原生目录请求，命令和脚本仍使用通用字符集。
+	if t.Component == "elasticsearch" && t.Kind() == KindOp && p.Type == TypeString && p.Pattern == elasticsearchIndex {
+		if index, ok := value.(string); ok && !strings.HasPrefix(index, "-") && matchHTTPPattern(p.Pattern, index) {
+			return index, ""
+		}
+	}
+	return checkArgValue(p, value)
+}
 
 func checkArgValue(p Param, value any) (string, string) {
 	switch p.Type {

@@ -348,7 +348,7 @@ func Check(m Manifest) []Problem {
 				if p.Required {
 					add(tool, field+".default", "not allowed on required parameters")
 				}
-				if _, reason := checkArgValue(p, p.Default); reason != "" {
+				if _, reason := checkToolArgValue(t, p, p.Default); reason != "" {
 					add(tool, field+".default", reason)
 				}
 			}
@@ -478,7 +478,7 @@ func Check(m Manifest) []Problem {
 						} else {
 							used[p.Name] = true
 							if value != match[0] && p.Type != TypeInt && p.Type != TypeEnum &&
-								!(p.Type == TypeString && p.Pattern == httpIdentifier && httpPathSegment(requestField, value, match[0])) {
+								!(httpStringPathParameter(p, requestField, value, match[0])) {
 								add(tool, field, "embedded placeholders must be int or enum parameters")
 							}
 						}

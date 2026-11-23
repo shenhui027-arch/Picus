@@ -1,0 +1,45 @@
+---
+name: orchestrator-troubleshooting
+description: "MySQL 复制延迟、主库失联、切换异常或 Orchestrator 无法自动恢复时，核对拓扑、分析码、恢复记录和节点健康。"
+compatibility: "orchestrator >=3.1 <4"
+metadata:
+  category: "数据库"
+  title: "Orchestrator 排查"
+  title.en: "Orchestrator troubleshooting"
+  picus-tools: "get_topology query_promql"
+---
+
+## 适用场景
+
+复制线程停止、主库不可达、发生主从切换、自动恢复停滞，或 Orchestrator 节点失去多数派时，核对登记实例和故障时间窗。
+
+## 步骤
+
+1. 用 `orchestrator.node_health` 和 `orchestrator.leader_check` 核对探测进程和后端库。Raft 环境在 3.2 优先查 `orchestrator.raft_status`，3.1 分开查 `orchestrator.raft_state`、`orchestrator.raft_health`、`orchestrator.raft_leader` 和 `orchestrator.raft_peers`。
+2. 用 `orchestrator.clusters_info` 取集群名和恢复范围，再用 `orchestrator.topology` 和 `orchestrator.problems` 找异常分支。用 `orchestrator.search` 定位实例，随后查实例、直接下游及复制故障分析。
+3. 结合 `orchestrator.replication_analysis_changelog` 和 `orchestrator.audit_failure_detection` 还原事件顺序。查 `orchestrator.audit_recovery` 和 `orchestrator.recent_recovery` 核对后继实例和切换结果。3.2 可按 UID 查 `orchestrator.audit_recovery_steps`。
+4. 没有恢复记录时，核对全局开关、恢复范围、阻塞、维护和停机标记。有进行中的记录时用 `orchestrator.active_recovery` 核对，记录字段以实际返回为准。
+5. 探测普遍过慢时，从 60 秒窗口起查，比较探测耗时、队列、后端查询和写缓冲聚合指标。
+
+## 诊断查询与版本差异
+
+- 优先使用目录操作。用 `run_skill_tool` 时填写 ID 中点号后的操作名。用 `orchestrator_get` 补查时，按返回版本和白名单选路径。实例名和端口来自 Orchestrator 的发现记录。HTTP 500 的业务错误会保留状态及消息。
+- 3.1 使用 DeadMasterWithoutSlaves、AllMasterSlavesNotReplicating、DeadIntermediateMasterWithSingleSlave。3.2 对应 DeadMasterWithoutReplicas、AllMasterReplicasNotReplicating、DeadIntermediateMasterWithSingleReplica。两代的 DeadMaster、UnreachableMaster、NoProblem 和 ErrantGTIDStructureWarning 含义一致。
+- 3.2 的 ASCII 拓扑可标出 errant GTID，3.1 查实例的 Problems 或结构警告。跨版本以 Slave_IO_Running、Slave_SQL_Running 和 SecondsBehindMaster 读取复制状态。旧版未报告本节点版本时，结果中的版本可为空。
+
+## 判断依据
+
+- UnreachableMaster 时若从库仍在复制，优先核对 Orchestrator 到主库的链路。所有从库同时中断时查看源库连通性、复制账号和错误号。
+- SecondsBehindMaster 的 Valid=false 代表未知。配置了 SQLDelay 时，观察值包含主动延迟。结构警告和 errant GTID 要结合写入与切换历史解释。
+- 有故障检测但无恢复时，核对全局开关、集群过滤、维护、停机和前次恢复是否确认。结合 IsSuccessful、SuccessorKey 与非空 AllErrors 项判断恢复结果。
+- 节点 health 反映 Orchestrator 自身。Raft 长期处于 Candidate 或 3.2 的 IsPartOfQuorum=false 时，再核对成员和节点间连通性。未启用 Raft 的部署缺少这些结果属于正常。
+
+## 需要人来做的后续
+
+由运维核对 MySQL 当前复制状态与 Orchestrator 的探测记录。发现实例、改维护标记、变更复制关系或发起切换需要审批。
+
+## 参考
+
+- [Orchestrator 文档](https://github.com/openark/orchestrator/tree/master/docs)
+- [故障检测](https://github.com/openark/orchestrator/blob/master/docs/failure-detection.md)
+- [拓扑恢复](https://github.com/openark/orchestrator/blob/master/docs/topology-recovery.md)

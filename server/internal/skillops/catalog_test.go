@@ -17,6 +17,17 @@ func TestBuiltinOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]string{
+		"mysqlrouter":      {"status", "routes", "route_status", "route_config", "route_health", "route_destinations", "route_connections", "route_blocked_hosts", "routing_status", "metadata_list", "metadata_status", "metadata_config", "pool_list", "pool_status", "pool_config", "guidelines"},
+		"orchestrator":     {"clusters", "clusters_info", "cluster_info", "topology", "cluster_instances", "cluster_master", "instance", "instance_replicas", "problems", "replication_analysis", "replication_analysis_cluster", "replication_analysis_instance", "replication_analysis_changelog", "audit_recovery", "audit_recovery_cluster", "audit_recovery_id", "audit_recovery_steps", "audit_failure_detection", "blocked_recoveries", "active_recovery", "recent_recovery", "global_recovery_state", "recovery_filters", "downtimed", "maintenance", "in_maintenance", "node_health", "leader_check", "raft_state", "raft_leader", "raft_peers", "raft_health", "raft_status", "discovery_metrics", "discovery_queue_metrics", "backend_query_metrics", "write_buffer_metrics", "search"},
+		"nacos":            {"readiness", "liveness", "server_state", "cluster_nodes", "cluster_self", "node_health", "naming_metrics", "services", "service_names", "instances", "catalog_instances", "service_detail", "switches", "connections", "clients", "subscribers", "namespaces", "actuator_health"},
+		"eureka":           {"health", "apps", "app", "instance", "delta", "vip", "status", "dashboard", "metrics"},
+		"dolphinscheduler": {"health", "monitor_masters", "monitor_workers", "monitor_alert_servers", "monitor_databases", "worker_groups", "queue_count", "command_state_count", "task_state_count", "workflow_state_count", "metric", "prometheus_subset"},
+
+		"clickhouse":      {"version", "ping", "replicas_status", "processes", "metrics", "events", "async_metrics", "parts_summary", "merges", "mutations", "replicas", "replication_queue", "replicated_fetches", "distribution_queue", "disks", "errors", "slow_queries", "failed_queries", "part_failures", "detached_parts", "clusters", "settings_changed", "server_settings", "tables_top", "dictionaries", "ddl_queue", "warnings", "keeper_connection", "keeper_nodes"},
+		"nginx":           {"stub_status"},
+		"haproxy":         {"stats", "stats_scope", "process_info"},
+		"elasticsearch":   {"info", "cluster_health", "unhealthy_indices", "cat_indices", "cat_shards", "alloc_explain", "cat_nodes", "cat_allocation", "cat_thread_pool", "pending_tasks", "cat_recovery", "cat_segments", "cat_plugins", "cat_templates", "cat_aliases", "cat_master", "cluster_blocks", "cluster_stats", "cluster_settings", "nodes_stats", "nodes_stats_indices", "hot_threads", "nodes_info", "ilm_explain", "ilm_status", "slm_status", "slm_policy", "ism_explain", "health_report", "snapshot_repos", "snapshots", "snapshot_running", "tasks", "search_backpressure"},
+		"rabbitmq":        {"overview", "nodes", "node_memory", "health_alarms", "health_local_alarms", "health_port_listener", "health_protocol_listener", "health_virtual_hosts", "health_certificate_expiration", "health_mirror_sync", "health_quorum_critical", "queues", "queues_vhost", "queue_detail", "queue_bindings", "connections", "channels", "consumers", "exchanges", "vhosts", "policies", "shovels", "federation_links", "cluster_name", "feature_flags"},
 		"prometheus":      {"targets", "rules", "alerts", "alertmanagers", "runtime_info", "build_info", "flags", "config", "tsdb_status", "walreplay", "scrape_pools", "query"},
 		"alertmanager":    {"status", "receivers", "alerts", "alert_groups", "silences", "ready", "healthy"},
 		"grafana":         {"health", "datasources", "datasource_health", "admin_stats", "settings", "search", "alert_rules", "alert_instances", "service_accounts", "org"},
@@ -26,7 +37,7 @@ func TestBuiltinOperations(t *testing.T) {
 		"docker":          {"ping", "version", "info", "containers", "container_inspect", "container_stats", "container_top", "container_logs", "container_changes", "events", "disk_usage", "images", "volumes", "networks"},
 		"keepalived":      {"process", "vip", "config", "log"},
 		"kafka":           {"consumer_group_describe", "consumer_group_state", "topic_describe", "under_replicated_partitions", "offline_partitions", "under_min_isr", "broker_list", "topic_configs", "log_dirs", "quorum_status", "group_list", "topic_elr", "finalized_features"},
-		"mysql":           {"replica_status", "processlist", "lock_waits", "global_status", "buffer_pool", "settings", "deadlocks", "statement_digests", "tablespace_summary", "mariadb_tablespaces", "replication_workers", "galera_status", "group_members", "group_member_stats", "replication_connection"},
+		"mysql":           {"replica_status", "processlist", "lock_waits", "global_status", "buffer_pool", "settings", "deadlocks", "statement_digests", "tablespace_summary", "mariadb_tablespaces", "replication_workers", "galera_status", "galera_cluster", "galera_replication", "galera_settings", "galera_provider_tuning", "pxc_cluster_view", "group_members", "group_member_stats", "replication_connection"},
 		"postgres":        {"activity", "lock_waits", "replication", "settings", "connections", "statement_extension", "replication_slots", "vacuum_stats", "vacuum_progress", "checkpoints", "wal_archive", "wal_generation", "bgwriter", "io", "database_stats", "wal_receiver", "xmin_holders", "slot_xmin_holders", "prepared_xacts", "statement_digests"},
 		"redis":           {"info", "slowlog", "client_list", "role", "latency", "command_latency", "memory_stats", "settings", "cluster_mode", "cluster_health", "cluster_nodes", "error_stats", "key_sizes", "io_threads", "client_list_by_type", "latency_history", "acl_log", "commandlog", "latency_doctor", "memory_doctor", "cluster_shards", "cluster_links"},
 		"starrocks":       {"backends", "frontends", "tablet_health", "compute_nodes", "running_queries", "load_jobs", "processlist", "compactions", "be_compactions", "partition_compaction_score", "tablet_schedules", "routine_load_jobs", "global_queries"},
@@ -70,6 +81,42 @@ func TestBuiltinVariantRanges(t *testing.T) {
 		want int
 	}
 	checks := map[string][]versionCase{
+		"mysqlrouter.guidelines":                 {{"8.0.32", -1}, {"8.4.10", -1}, {"9.5.0", 0}, {"10.0.0", -1}},
+		"mysqlrouter.pool_list":                  {{"8.0.32 rest_connection_pool=yes", 2}, {"8.4.10 rest_connection_pool=yes", 1}, {"9.5.0 rest_connection_pool=yes", 0}, {"9.5.0 rest_connection_pool=no", -1}},
+		"mysqlrouter.pool_status":                {{"8.0.32 rest_connection_pool=yes", 2}, {"8.4.10 rest_connection_pool=yes", 1}, {"9.5.0 rest_connection_pool=yes", 0}, {"9.5.0 rest_connection_pool=no", -1}},
+		"mysqlrouter.pool_config":                {{"8.0.32 rest_connection_pool=yes", 2}, {"8.4.10 rest_connection_pool=yes", 1}, {"9.5.0 rest_connection_pool=yes", 0}, {"9.5.0 rest_connection_pool=no", -1}},
+		"orchestrator.raft_state":                {{"3.1.4 raft=yes", 1}, {"3.2.4 raft=yes", 0}, {"3.2.4 raft=no", -1}},
+		"orchestrator.raft_leader":               {{"3.1.4 raft=yes", 1}, {"3.2.4 raft=yes", 0}, {"3.2.4 raft=no", -1}},
+		"orchestrator.raft_peers":                {{"3.1.4 raft=yes", 1}, {"3.2.4 raft=yes", 0}, {"3.2.4 raft=no", -1}},
+		"orchestrator.raft_health":               {{"3.1.4 raft=yes", 1}, {"3.2.4 raft=yes", 0}, {"3.2.4 raft=no", -1}},
+		"orchestrator.raft_status":               {{"3.1.4 raft=yes", -1}, {"3.2.4 raft=yes", 0}, {"3.2.4 raft=no", -1}},
+		"orchestrator.audit_recovery_steps":      {{"3.1.4", -1}, {"3.2.4", 0}, {"4.0.0", -1}},
+		"mysql.galera_cluster":                   {{"10.6.28-MariaDB cluster=galera", 1}, {"11.4.13-MariaDB cluster=galera", 0}, {"8.0.46 flavor=percona cluster=galera", 2}, {"5.7.44 flavor=percona cluster=galera", -1}, {"8.0.46 cluster=none", -1}, {"10.11.6-MariaDB cluster=galera", -1}},
+		"mysql.galera_replication":               {{"10.6.28-MariaDB cluster=galera", 1}, {"11.4.13-MariaDB cluster=galera", 0}, {"8.0.46 flavor=percona cluster=galera", 2}, {"5.7.44 flavor=percona cluster=galera", -1}, {"8.0.46 cluster=none", -1}, {"10.11.6-MariaDB cluster=galera", -1}},
+		"mysql.galera_settings":                  {{"10.6.28-MariaDB cluster=galera", 1}, {"11.4.13-MariaDB cluster=galera", 0}, {"8.0.46 flavor=percona cluster=galera", 2}, {"5.7.44 flavor=percona cluster=galera", -1}, {"8.0.46 cluster=none", -1}, {"10.11.6-MariaDB cluster=galera", -1}},
+		"mysql.galera_provider_tuning":           {{"10.6.28-MariaDB cluster=galera", 1}, {"11.4.13-MariaDB cluster=galera", 0}, {"8.0.46 flavor=percona cluster=galera", 2}, {"5.7.44 flavor=percona cluster=galera", -1}, {"8.0.46 cluster=none", -1}, {"10.11.6-MariaDB cluster=galera", -1}},
+		"mysql.pxc_cluster_view":                 {{"10.6.28-MariaDB cluster=galera", -1}, {"11.4.13-MariaDB cluster=galera", -1}, {"8.0.46 flavor=percona cluster=galera", 0}, {"5.7.44 flavor=percona cluster=galera", -1}, {"8.0.46 cluster=none", -1}},
+		"nacos.cluster_self":                     {{"1.4.7", -1}, {"2.4.3", 1}, {"3.0.3", 0}},
+		"nacos.node_health":                      {{"1.4.7", -1}, {"2.4.3", 0}, {"3.0.3", -1}},
+		"nacos.service_names":                    {{"1.4.7", 1}, {"2.4.3", 0}, {"3.0.3", -1}},
+		"nacos.catalog_instances":                {{"1.4.7", 1}, {"2.4.3", 0}, {"3.0.3", -1}},
+		"nacos.actuator_health":                  {{"1.4.7", 1}, {"2.4.3", 0}, {"3.0.3", -1}},
+		"nacos.connections":                      {{"1.4.7", -1}, {"2.4.3", 1}, {"3.0.3", 0}},
+		"nacos.clients":                          {{"1.4.7", -1}, {"2.4.3", 1}, {"3.0.3", 0}},
+		"dolphinscheduler.monitor_alert_servers": {{"3.1", -1}, {"3.2", 1}, {"3.3", 0}},
+
+		"elasticsearch.ilm_explain":         {{"7.17.28 flavor=elasticsearch", 0}, {"8.19.5 flavor=elasticsearch", 1}, {"1.3.20 flavor=opensearch", -1}, {"2.19.3 flavor=opensearch", -1}},
+		"elasticsearch.ilm_status":          {{"7.17.28 flavor=elasticsearch", 0}, {"8.19.5 flavor=elasticsearch", 1}, {"1.3.20 flavor=opensearch", -1}, {"2.19.3 flavor=opensearch", -1}},
+		"elasticsearch.slm_status":          {{"7.17.28 flavor=elasticsearch", 0}, {"8.19.5 flavor=elasticsearch", 1}, {"1.3.20 flavor=opensearch", -1}, {"2.19.3 flavor=opensearch", -1}},
+		"elasticsearch.slm_policy":          {{"7.17.28 flavor=elasticsearch", 0}, {"8.19.5 flavor=elasticsearch", 1}, {"1.3.20 flavor=opensearch", -1}, {"2.19.3 flavor=opensearch", -1}},
+		"elasticsearch.ism_explain":         {{"7.17.28 flavor=elasticsearch", -1}, {"8.19.5 flavor=elasticsearch", -1}, {"1.3.20 flavor=opensearch", 0}, {"2.19.3 flavor=opensearch", 1}},
+		"elasticsearch.health_report":       {{"7.17.28 flavor=elasticsearch", -1}, {"8.19.5 flavor=elasticsearch", 0}, {"1.3.20 flavor=opensearch", -1}, {"2.19.3 flavor=opensearch", -1}},
+		"elasticsearch.search_backpressure": {{"7.17.28 flavor=elasticsearch", -1}, {"8.19.5 flavor=elasticsearch", -1}, {"1.3.20 flavor=opensearch", -1}, {"2.19.3 flavor=opensearch", 0}},
+		"rabbitmq.health_mirror_sync":       {{"3.8.34", 0}, {"3.12.14", 1}, {"4.1.8", -1}},
+		"rabbitmq.federation_links":         {{"3.8.34", -1}, {"3.12.14", -1}, {"4.1.8", 0}},
+		"rabbitmq.feature_flags":            {{"3.8.34", -1}, {"3.12.14", -1}, {"4.1.8", 0}},
+		"clickhouse.server_settings":        {{"22.8.21.38", -1}, {"25.8.33.6", 0}},
+		"clickhouse.keeper_connection":      {{"22.8.21.38", -1}, {"25.8.33.6", 0}},
 		"mysql.replica_status": {
 			{"5.7.44", 2},
 			{"8.0.21", 2},
@@ -385,9 +432,29 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"4.0.0", -1},
 		},
 	}
-	// Operations with the same support range share cases. Multi-variant operations
-	// still need their own cases to verify ordering and traits.
+	// 共用版本区间和变体顺序的操作可共用用例。单独验证不同的区间或特征。
 	componentChecks := map[string][]versionCase{
+		"mysqlrouter":      {{"8.0.32", 2}, {"8.4.10", 1}, {"9.5.0", 0}, {"10.0.0", -1}},
+		"orchestrator":     {{"3.1.4", 1}, {"3.2.4", 0}, {"4.0.0", -1}},
+		"nacos":            {{"1.4.7", 2}, {"2.4.3", 1}, {"3.0.3", 0}, {"2.3.0", -1}, {"3.1.0", -1}},
+		"eureka":           {{"1.10", 1}, {"2.0", 0}, {"1.11", -1}, {"2.1", -1}},
+		"dolphinscheduler": {{"3.1", 2}, {"3.2", 1}, {"3.3", 0}, {"3.4", -1}},
+
+		"elasticsearch": {
+			{"7.17.28 flavor=elasticsearch", 0},
+			{"8.19.5 flavor=elasticsearch", 1},
+			{"1.3.20 flavor=opensearch", 2},
+			{"2.19.3 flavor=opensearch", 3},
+			{"8.19.5 flavor=opensearch", -1},
+			{"2.19.3 flavor=elasticsearch", -1},
+			{"8.20.0 flavor=elasticsearch", -1},
+			{"2.20.0 flavor=opensearch", -1},
+			{"8.19.5", -1},
+		},
+		"rabbitmq":   {{"3.8.34", 0}, {"3.12.14", 1}, {"4.1.8", 2}, {"3.13.0", -1}, {"4.2.0", -1}},
+		"clickhouse": {{"22.7.0", -1}, {"22.8.21.38 replicated=yes", 1}, {"25.8.33.6 replicated=yes", 0}},
+		"nginx":      {{"1.19.0", -1}, {"1.20.2", 1}, {"1.28.3", 0}, {"2.0.0", -1}},
+		"haproxy":    {{"2.1.0", -1}, {"2.2.34", 2}, {"2.8.0", -1}, {"3.0.31", 1}, {"3.1.17", 0}, {"3.2.0", -1}},
 		"docker": {
 			{"20.9.99", -1}, {"20.10.0", 0}, {"22.99.99", 0}, {"23.0.0", 0}, {"27.0.0", 0},
 		},
@@ -417,10 +484,12 @@ func TestBuiltinVariantRanges(t *testing.T) {
 		for _, op := range ops {
 			cases := checks[op.ID]
 			if len(cases) == 0 {
-				if len(op.Variants) > 1 {
+				cases = componentChecks[component]
+				if len(op.Variants) > 1 && component != "clickhouse" && component != "nginx" && component != "haproxy" &&
+					component != "elasticsearch" && component != "rabbitmq" && component != "nacos" &&
+					component != "eureka" && component != "dolphinscheduler" && component != "mysqlrouter" && component != "orchestrator" {
 					t.Errorf("%s has no version test", op.ID)
 				}
-				cases = componentChecks[component]
 			}
 			for _, tc := range cases {
 				t.Run(op.ID+"/"+tc.raw, func(t *testing.T) {
@@ -471,7 +540,9 @@ func TestBuiltinNormalPatterns(t *testing.T) {
 		t.Fatal(err)
 	}
 	samples := map[string]string{
-		"zookeeper.four_letter": "imok",
+		"zookeeper.four_letter":                       "imok",
+		"orchestrator.problems":                       "[]",
+		"orchestrator.replication_analysis_changelog": "[]",
 	}
 	for _, ops := range built.byComponent {
 		for _, op := range ops {

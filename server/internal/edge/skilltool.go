@@ -237,7 +237,7 @@ func (r *skillToolRunner) scope() *edgeproto.SkillToolScope {
 		scope.ConnectionsError = err.Error()
 	}
 	for _, conn := range all {
-		key := newSkillVersionKey(conn.Component, conn.Name, conn.Address)
+		key := conn.versionKey()
 		cached, _ := r.versions.get(key, time.Now())
 		scope.Connections = append(scope.Connections, edgeproto.SkillConnection{
 			Name: conn.Name, Component: conn.Component, Address: conn.Address, Version: cached.Raw, Traits: cached.Traits,
@@ -509,6 +509,9 @@ func (r *skillToolRunner) runNative(ctx context.Context, tool skilltool.Tool, va
 	}
 	result.Component = tool.Component
 	key := newSkillVersionKey(tool.Component, result.Connection, result.Address)
+	if conn != nil {
+		key = conn.versionKey()
+	}
 	detected := r.versions.version(ctx, key, func(ctx context.Context) (skillclient.Detected, error) {
 		var version skillclient.Detected
 		err := r.callNative(target, func() error {
@@ -587,6 +590,9 @@ func (r *skillToolRunner) runNative(ctx context.Context, tool skilltool.Tool, va
 		}
 		_, _ = io.WriteString(out, string(clientErr.Kind)+": "+target.Redact(clientErr.Msg))
 	}
+	if result.Version == "" {
+		result.Version = target.Sanitize(target.ResponseVersion())
+	}
 	secrets := target.Secrets()
 	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
 	for _, secret := range secrets {
@@ -635,6 +641,7 @@ func (r *skillToolRunner) nativeTarget(conn *connection, component, address stri
 		Timeout: timeout, Dialer: skillclient.NewDialer(endpoints, 5*time.Second, 32<<20)}
 	if conn != nil {
 		t.Username, t.Database, t.TLS = conn.Username, conn.Database, conn.TLS
+		t.StatusPath, t.StatsURI, t.ContextPath = conn.StatusPath, conn.StatsURI, conn.ContextPath
 		password, err := skillPassword(conn)
 		if err != nil {
 			return nil, skillConnectionsError(err)

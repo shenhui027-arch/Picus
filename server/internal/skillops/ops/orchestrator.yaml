@@ -1,0 +1,547 @@
+- id: orchestrator.clusters
+  component: orchestrator
+  title: "复制集群清单"
+  intent: "获取已知集群名，便于按集群定位。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.2 <4"
+      http: &clusters {"path":"/api/clusters"}
+    - versions: ">=3.1 <3.2"
+      http: *clusters
+
+- id: orchestrator.clusters_info
+  component: orchestrator
+  title: "集群概况"
+  intent: "核对实例数、最大复制延迟估计和自动恢复范围。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.2 <4"
+      http: &clusters_info {"path":"/api/clusters-info"}
+    - versions: ">=3.1 <3.2"
+      http: *clusters_info
+
+- id: orchestrator.cluster_info
+  component: orchestrator
+  title: "单集群概况"
+  intent: "读取指定集群的实例数、延迟估计和自动恢复设置。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"cluster","type":"string","pattern":"^[A-Za-z0-9_.:-]{1,160}$","description":"clusters 或 clusters_info 返回的集群名或别名","required":true}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &cluster_info {"path":"/api/cluster-info/{{cluster}}"}
+    - versions: ">=3.1 <3.2"
+      http: *cluster_info
+
+- id: orchestrator.topology
+  component: orchestrator
+  title: "复制拓扑树"
+  intent: "查看上下游、只读与复制标记，先定位异常分支再查实例。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"cluster","type":"string","pattern":"^[A-Za-z0-9_.:-]{1,160}$","description":"clusters 或 clusters_info 返回的集群名或别名","required":true}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &topology {"path":"/api/topology/{{cluster}}"}
+    - versions: ">=3.1 <3.2"
+      http: *topology
+
+- id: orchestrator.cluster_instances
+  component: orchestrator
+  title: "集群实例详情"
+  intent: "读已发现的集群实例列表，核对上下游、复制线程和最近一次探测。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"cluster","type":"string","pattern":"^[A-Za-z0-9_.:-]{1,160}$","description":"clusters 或 clusters_info 返回的集群名或别名","required":true}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &cluster_instances {"path":"/api/cluster/{{cluster}}"}
+    - versions: ">=3.1 <3.2"
+      http: *cluster_instances
+
+- id: orchestrator.cluster_master
+  component: orchestrator
+  title: "集群主库"
+  intent: "查当前记录的主库。主库缺失时保留服务端报错。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"cluster","type":"string","pattern":"^[A-Za-z0-9_.:-]{1,160}$","description":"clusters 或 clusters_info 返回的集群名或别名","required":true}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &cluster_master {"path":"/api/master/{{cluster}}"}
+    - versions: ">=3.1 <3.2"
+      http: *cluster_master
+
+- id: orchestrator.instance
+  component: orchestrator
+  title: "复制实例状态"
+  intent: "读单个已发现实例的探测结果，核对线程、延迟、GTID 和错误。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"host","type":"string","pattern":"^[A-Za-z0-9_.-]{1,128}$","description":"Orchestrator 已发现的实例主机名","required":true}
+    - {"name":"port","type":"int","min":1,"max":65535,"description":"实例端口","default":"3306"}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &instance {"path":"/api/instance/{{host}}/{{port}}"}
+    - versions: ">=3.1 <3.2"
+      http: *instance
+
+- id: orchestrator.instance_replicas
+  component: orchestrator
+  title: "实例的直接从库"
+  intent: "列出某已发现实例的直接下游，定位复制中断的分支。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"host","type":"string","pattern":"^[A-Za-z0-9_.-]{1,128}$","description":"Orchestrator 已发现的实例主机名","required":true}
+    - {"name":"port","type":"int","min":1,"max":65535,"description":"实例端口","default":"3306"}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &instance_replicas {"path":"/api/instance-replicas/{{host}}/{{port}}"}
+    - versions: ">=3.1 <3.2"
+      http: *instance_replicas
+
+- id: orchestrator.problems
+  component: orchestrator
+  title: "异常实例"
+  intent: "按最近的探测结果列出延迟、复制停止、探测失败、errant GTID 等问题。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  normal_pattern: "^\\[\\]$"
+  variants:
+    - versions: ">=3.2 <4"
+      http: &problems {"path":"/api/problems"}
+    - versions: ">=3.1 <3.2"
+      http: *problems
+
+- id: orchestrator.replication_analysis
+  component: orchestrator
+  title: "复制故障分析"
+  intent: "看主库可达性、有效复制的从库数量、结构警告与是否可自动恢复。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.2 <4"
+      http: &replication_analysis {"path":"/api/replication-analysis"}
+    - versions: ">=3.1 <3.2"
+      http: *replication_analysis
+
+- id: orchestrator.replication_analysis_cluster
+  component: orchestrator
+  title: "集群复制故障分析"
+  intent: "查看指定集群的故障码、结构警告及有效从库数量。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"cluster","type":"string","pattern":"^[A-Za-z0-9_.:-]{1,160}$","description":"clusters 或 clusters_info 返回的集群名或别名","required":true}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &replication_analysis_cluster {"path":"/api/replication-analysis/{{cluster}}"}
+    - versions: ">=3.1 <3.2"
+      http: *replication_analysis_cluster
+
+- id: orchestrator.replication_analysis_instance
+  component: orchestrator
+  title: "实例复制故障分析"
+  intent: "查看指定已发现实例的故障码与可恢复性。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"host","type":"string","pattern":"^[A-Za-z0-9_.-]{1,128}$","description":"Orchestrator 已发现的实例主机名","required":true}
+    - {"name":"port","type":"int","min":1,"max":65535,"description":"实例端口","default":"3306"}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &replication_analysis_instance {"path":"/api/replication-analysis/instance/{{host}}/{{port}}"}
+    - versions: ">=3.1 <3.2"
+      http: *replication_analysis_instance
+
+- id: orchestrator.replication_analysis_changelog
+  component: orchestrator
+  title: "故障分析历史"
+  intent: "按实例看分析码变化，核对故障出现、升级和恢复的时间次序。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  normal_pattern: "^(?:null|\\[\\])$"
+  variants:
+    - versions: ">=3.2 <4"
+      http: &replication_analysis_changelog {"path":"/api/replication-analysis-changelog"}
+    - versions: ">=3.1 <3.2"
+      http: *replication_analysis_changelog
+
+- id: orchestrator.audit_recovery
+  component: orchestrator
+  title: "全局恢复审计"
+  intent: "按页查看自动恢复开始时间、结果、提升节点和是否确认。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"page","type":"int","min":0,"max":1000,"description":"审计页码，从 0 开始","default":"0"}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &audit_recovery {"path":"/api/audit-recovery/{{page}}"}
+    - versions: ">=3.1 <3.2"
+      http: *audit_recovery
+
+- id: orchestrator.audit_recovery_cluster
+  component: orchestrator
+  title: "集群恢复审计"
+  intent: "按页查一个集群的恢复记录，对照被提升的主库和恢复错误。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"cluster","type":"string","pattern":"^[A-Za-z0-9_.:-]{1,160}$","description":"clusters 或 clusters_info 返回的集群名或别名","required":true}
+    - {"name":"page","type":"int","min":0,"max":1000,"description":"审计页码，从 0 开始","default":"0"}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &audit_recovery_cluster {"path":"/api/audit-recovery/cluster/{{cluster}}/{{page}}"}
+    - versions: ">=3.1 <3.2"
+      http: *audit_recovery_cluster
+
+- id: orchestrator.audit_recovery_id
+  component: orchestrator
+  title: "恢复记录详情"
+  intent: "用审计返回的数字 ID 查一条恢复记录。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"id","type":"int","min":1,"max":2147483648,"description":"恢复记录 ID","required":true}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &audit_recovery_id {"path":"/api/audit-recovery/id/{{id}}"}
+    - versions: ">=3.1 <3.2"
+      http: *audit_recovery_id
+
+- id: orchestrator.audit_recovery_steps
+  component: orchestrator
+  title: "恢复步骤日志"
+  intent: "用恢复审计的 UID 定位切换流程中的失败步骤。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"uid","type":"string","pattern":"^[0-9]{10,20}:[0-9a-f]{64}$","description":"恢复审计返回的 UID","required":true}
+  variants:
+    - versions: ">=3.2 <4"
+      http: {"path":"/api/audit-recovery-steps/{{uid}}"}
+
+- id: orchestrator.audit_failure_detection
+  component: orchestrator
+  title: "故障检测记录"
+  intent: "分页核对发现的故障与相应恢复记录，判断自动恢复是否被阻塞。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"page","type":"int","min":0,"max":1000,"description":"审计页码，从 0 开始","default":"0"}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &audit_failure_detection {"path":"/api/audit-failure-detection/{{page}}"}
+    - versions: ">=3.1 <3.2"
+      http: *audit_failure_detection
+
+- id: orchestrator.blocked_recoveries
+  component: orchestrator
+  title: "被阻塞的恢复"
+  intent: "核对恢复是否被前次未确认或防抖窗口拦住。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.2 <4"
+      http: &blocked_recoveries {"path":"/api/blocked-recoveries"}
+    - versions: ">=3.1 <3.2"
+      http: *blocked_recoveries
+
+- id: orchestrator.active_recovery
+  component: orchestrator
+  title: "正在进行的恢复"
+  intent: "查看指定集群是否正在切换或恢复。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"cluster","type":"string","pattern":"^[A-Za-z0-9_.:-]{1,160}$","description":"clusters 或 clusters_info 返回的集群名或别名","required":true}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &active_recovery {"path":"/api/active-cluster-recovery/{{cluster}}"}
+    - versions: ">=3.1 <3.2"
+      http: *active_recovery
+
+- id: orchestrator.recent_recovery
+  component: orchestrator
+  title: "集群近期恢复"
+  intent: "查看该集群近期活动的恢复记录和后继实例。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"cluster","type":"string","pattern":"^[A-Za-z0-9_.:-]{1,160}$","description":"clusters 或 clusters_info 返回的集群名或别名","required":true}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &recent_recovery {"path":"/api/recently-active-cluster-recovery/{{cluster}}"}
+    - versions: ">=3.1 <3.2"
+      http: *recent_recovery
+
+- id: orchestrator.global_recovery_state
+  component: orchestrator
+  title: "全局恢复开关"
+  intent: "检查全局自动恢复是否启用。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.2 <4"
+      http: &global_recovery_state {"path":"/api/check-global-recoveries"}
+    - versions: ">=3.1 <3.2"
+      http: *global_recovery_state
+
+- id: orchestrator.recovery_filters
+  component: orchestrator
+  title: "恢复范围"
+  intent: "检查主库、中间主库自动恢复过滤条件及忽略规则。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.2 <4"
+      http: &recovery_filters {"path":"/api/automated-recovery-filters"}
+    - versions: ">=3.1 <3.2"
+      http: *recovery_filters
+
+- id: orchestrator.downtimed
+  component: orchestrator
+  title: "停机标记"
+  intent: "核对哪些实例已标记停机，不会触发自动恢复。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.2 <4"
+      http: &downtimed {"path":"/api/downtimed"}
+    - versions: ">=3.1 <3.2"
+      http: *downtimed
+
+- id: orchestrator.maintenance
+  component: orchestrator
+  title: "当前维护实例"
+  intent: "核对是否有实例被人为标为维护中。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.2 <4"
+      http: &maintenance {"path":"/api/maintenance"}
+    - versions: ">=3.1 <3.2"
+      http: *maintenance
+
+- id: orchestrator.in_maintenance
+  component: orchestrator
+  title: "实例维护状态"
+  intent: "确认指定已发现实例是否正在维护。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"host","type":"string","pattern":"^[A-Za-z0-9_.-]{1,128}$","description":"Orchestrator 已发现的实例主机名","required":true}
+    - {"name":"port","type":"int","min":1,"max":65535,"description":"实例端口","default":"3306"}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &in_maintenance {"path":"/api/in-maintenance/{{host}}/{{port}}"}
+    - versions: ">=3.1 <3.2"
+      http: *in_maintenance
+
+- id: orchestrator.node_health
+  component: orchestrator
+  title: "Orchestrator 节点健康"
+  intent: "核对后端库、节点活跃状态与本节点版本。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.2 <4"
+      http: &node_health {"path":"/api/health"}
+    - versions: ">=3.1 <3.2"
+      http: *node_health
+
+- id: orchestrator.leader_check
+  component: orchestrator
+  title: "Leader 探测"
+  intent: "确认目标节点是否为 leader，单机模式正常时返回 OK。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.2 <4"
+      http: &leader_check {"path":"/api/leader-check"}
+    - versions: ">=3.1 <3.2"
+      http: *leader_check
+
+- id: orchestrator.raft_state
+  component: orchestrator
+  title: "Raft 状态"
+  intent: "看节点是否稳定处于 Leader 或 Follower。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.2 <4"
+      when: {"raft":"yes"}
+      http: &raft_state {"path":"/api/raft-state"}
+    - versions: ">=3.1 <3.2"
+      when: {"raft":"yes"}
+      http: *raft_state
+
+- id: orchestrator.raft_leader
+  component: orchestrator
+  title: "Raft Leader 地址"
+  intent: "核对当前 leader 是否可见并与其他节点一致。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.2 <4"
+      when: {"raft":"yes"}
+      http: &raft_leader {"path":"/api/raft-leader"}
+    - versions: ">=3.1 <3.2"
+      when: {"raft":"yes"}
+      http: *raft_leader
+
+- id: orchestrator.raft_peers
+  component: orchestrator
+  title: "Raft 成员"
+  intent: "对照 RaftNodes 查看当前成员数量和地址。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.2 <4"
+      when: {"raft":"yes"}
+      http: &raft_peers {"path":"/api/raft-peers"}
+    - versions: ">=3.1 <3.2"
+      when: {"raft":"yes"}
+      http: *raft_peers
+
+- id: orchestrator.raft_health
+  component: orchestrator
+  title: "Raft 健康"
+  intent: "检查 Raft 健康响应，结合 leader 与成员确认多数派。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.2 <4"
+      when: {"raft":"yes"}
+      http: &raft_health {"path":"/api/raft-health"}
+    - versions: ">=3.1 <3.2"
+      when: {"raft":"yes"}
+      http: *raft_health
+
+- id: orchestrator.raft_status
+  component: orchestrator
+  title: "Raft 状态汇总"
+  intent: "在 3.2 查看角色、健康、leader、可见成员和法定人数。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.2 <4"
+      when: {"raft":"yes"}
+      http: {"path":"/api/raft-status"}
+
+- id: orchestrator.discovery_metrics
+  component: orchestrator
+  title: "探测耗时聚合"
+  intent: "比较探测失败数与探测延迟，定位 Orchestrator 到 MySQL 的链路问题。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"seconds","type":"int","min":1,"max":600,"description":"聚合时间窗口（秒）","default":"60"}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &discovery_metrics {"path":"/api/discovery-metrics-aggregated/{{seconds}}"}
+    - versions: ">=3.1 <3.2"
+      http: *discovery_metrics
+
+- id: orchestrator.discovery_queue_metrics
+  component: orchestrator
+  title: "探测队列聚合"
+  intent: "用指定窗口查探测排队，判断是否跟不上实例规模。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"seconds","type":"int","min":1,"max":600,"description":"聚合时间窗口（秒）","default":"60"}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &discovery_queue_metrics {"path":"/api/discovery-queue-metrics-aggregated/{{seconds}}"}
+    - versions: ">=3.1 <3.2"
+      http: *discovery_queue_metrics
+
+- id: orchestrator.backend_query_metrics
+  component: orchestrator
+  title: "后端查询耗时聚合"
+  intent: "查看 SQLite 或 MySQL 后端查询耗时和压力。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"seconds","type":"int","min":1,"max":600,"description":"聚合时间窗口（秒）","default":"60"}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &backend_query_metrics {"path":"/api/backend-query-metrics-aggregated/{{seconds}}"}
+    - versions: ">=3.1 <3.2"
+      http: *backend_query_metrics
+
+- id: orchestrator.write_buffer_metrics
+  component: orchestrator
+  title: "写入缓冲聚合"
+  intent: "查看 Orchestrator 后端写缓冲的等待与积压。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"seconds","type":"int","min":1,"max":600,"description":"聚合时间窗口（秒）","default":"60"}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &write_buffer_metrics {"path":"/api/write-buffer-metrics-aggregated/{{seconds}}"}
+    - versions: ">=3.1 <3.2"
+      http: *write_buffer_metrics
+
+- id: orchestrator.search
+  component: orchestrator
+  title: "按片段定位实例"
+  intent: "用非空短文本查已发现的实例，查找它所在的集群。"
+  timeout_seconds: 15
+  max_rows: 100
+  max_output_kb: 64
+  params:
+    - {"name":"text","type":"string","pattern":"^[A-Za-z0-9_.:-]{1,64}$","description":"主机名、别名或版本片段","required":true}
+  variants:
+    - versions: ">=3.2 <4"
+      http: &search {"path":"/api/search","query":{"s":"{{text}}"}}
+    - versions: ">=3.1 <3.2"
+      http: *search

@@ -87,6 +87,8 @@ func diagnosticRefusal(v *skilltool.Violation) *agent.UserError {
 
 func diagnosticArgRule(protocol, name string) string {
 	switch protocol {
+	case skilltool.ProtocolClickHouse:
+		return "clickhouse.sql"
 	case skilltool.ProtocolMySQL, skilltool.ProtocolPostgres:
 		return "sql.syntax"
 	case skilltool.ProtocolRedis:

@@ -39,6 +39,9 @@ type Diagnostic struct {
 func DiagnosticParams(protocol string, component ...string) []Param {
 	statement := Param{Name: "statement", Type: TypeText, Required: true, Description: "一条 SELECT、SHOW 或 EXPLAIN，只能查系统库"}
 	switch protocol {
+	case ProtocolClickHouse:
+		statement.Description = "单条 SELECT，只查一张白名单 system 表，指定列和 LIMIT（1–1000）。日志须有 event_date 下界和最多 180 分钟的 event_time 窗口。"
+		return []Param{statement}
 	case ProtocolMySQL:
 		return []Param{statement, {Name: "format", Type: TypeEnum, Values: []string{"table", "vertical", "batch"}, Default: "table"}}
 	case ProtocolPostgres:
@@ -100,7 +103,7 @@ func DiagnosticParams(protocol string, component ...string) []Param {
 // DiagnosticRequest builds the request of a diagnostic call from its checked argument values.
 func DiagnosticRequest(protocol string, values map[string]string) (Request, error) {
 	switch protocol {
-	case ProtocolMySQL, ProtocolPostgres:
+	case ProtocolMySQL, ProtocolPostgres, ProtocolClickHouse:
 		return Request{SQL: &SQLRequest{Statement: values["statement"], Format: values["format"], Database: values["database"]}}, nil
 	case ProtocolRedis:
 		args, err := redisDiagnosticArgs(values["command"])
@@ -182,10 +185,11 @@ func redisDiagnosticArgs(command string) ([]string, error) {
 }
 
 var embeddedRequestValue = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+var embeddedHTTPPathValue = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
 
 // RenderRequest fills a variant's placeholders from checked values (like Render: int and enum may be
 // embedded in SQL and paths; identifiers can fill a whole HTTP path segment. Address is not allowed).
-func RenderRequest(r Request, values map[string]string) (Request, error) {
+func RenderRequest(component string, r Request, values map[string]string) (Request, error) {
 	return mapRequest(r, func(field, template string) (string, error) {
 		// Replace only the tokens in the template. Inserted values are never expanded again.
 		var result strings.Builder
@@ -202,7 +206,29 @@ func RenderRequest(r Request, values map[string]string) (Request, error) {
 				return "", fmt.Errorf("%s：占位符无效", field)
 			}
 			replacement, present := values[match[1]]
-			if template != match[0] && (!present || !embeddedRequestValue.MatchString(replacement)) {
+			offset := len(template) - len(rest) + start
+			end := start + len(match[0])
+			wholeSegment := field == "http.path" && strings.HasPrefix(template, "/") && offset > 0 && template[offset-1] == '/' &&
+				(end == len(rest) || rest[end] == '/')
+			validEmbedded := embeddedRequestValue.MatchString(replacement)
+			if wholeSegment {
+				switch component {
+				case "eureka":
+					validEmbedded = embeddedHTTPPathValue.MatchString(replacement)
+				case "elasticsearch":
+					validEmbedded = matchHTTPPattern(elasticsearchIndex, replacement)
+					if strings.HasPrefix(template, "/_cat/thread_pool/") {
+						validEmbedded = matchHTTPPattern(elasticsearchPools, replacement)
+					}
+				case "orchestrator":
+					validEmbedded = matchHTTPPattern(orchestratorCluster, replacement)
+				}
+			}
+			if component == "rabbitmq" && field == "http.path" {
+				if !wholeSegment || !present || !rabbitMQPathValue(replacement) {
+					return "", fmt.Errorf("%s：RabbitMQ 占位符需要安全的完整路径段", field)
+				}
+			} else if template != match[0] && (!present || !validEmbedded) {
 				return "", fmt.Errorf("%s：内嵌占位符需要安全的整数或枚举取值", field)
 			}
 			result.WriteString(replacement)

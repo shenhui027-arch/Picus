@@ -56,7 +56,11 @@ func (mysqlDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer)
 	result := new(mysql.Result)
 	defer result.Close()
 	var selected []int
+	variableColumn := -1
 	err = conn.ExecuteSelectStreaming(request.Statement, result, func(values []mysql.FieldValue) error {
+		if variableColumn >= 0 && skilltool.ExcludedGaleraVariable(string(values[variableColumn].AsString())) {
+			return nil
+		}
 		row := make([]string, len(selected))
 		for i, index := range selected {
 			value := values[index]
@@ -71,6 +75,9 @@ func (mysqlDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer)
 		columns := make([]string, len(result.Fields))
 		for i, field := range result.Fields {
 			columns[i] = string(field.Name)
+			if t.Component == skilltool.ComponentMySQL && strings.EqualFold(columns[i], "variable_name") {
+				variableColumn = i
+			}
 		}
 		writer.cols, selected = mysqlOutputColumns(columns, request.Columns)
 		if request.Columns != "" && len(selected) == 0 {

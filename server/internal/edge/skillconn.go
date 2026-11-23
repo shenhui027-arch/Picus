@@ -27,6 +27,9 @@ type connection struct {
 	PasswordFile string `yaml:"password_file,omitempty"`
 	ClientConfig string `yaml:"client_config,omitempty"`
 	Database     string `yaml:"database,omitempty"`
+	StatusPath   string `yaml:"status_path,omitempty"`
+	StatsURI     string `yaml:"stats_uri,omitempty"`
+	ContextPath  string `yaml:"context_path,omitempty"`
 	// TLS is how the client checks the server: "" (the component's default), "verify",
 	// "skip-verify" or "disable". Supported components come from the registry.
 	TLS string `yaml:"tls,omitempty"`
@@ -191,6 +194,8 @@ func checkConnections(file string, all []connection) error {
 	seen := make(map[string]bool, len(all))
 	for i, c := range all {
 		info, registered := skilltool.LookupComponent(c.Component)
+		_, _, validStatusEndpoint := skilltool.StatusEndpoint(c.Component, c.StatusPath, c.StatsURI)
+		_, validContextPath := skilltool.HTTPContextPath(c.Component, c.ContextPath)
 		field := ""
 		switch {
 		case !skillConnName.MatchString(c.Name) || seen[c.Name]:
@@ -208,6 +213,10 @@ func checkConnections(file string, all []connection) error {
 		case !validSkillFilePath(c.ClientConfig),
 			c.ClientConfig != "" && registered && info.ClientConfig == "":
 			field = "client_config"
+		case !validContextPath:
+			field = "context_path"
+		case !validStatusEndpoint:
+			field = "status_path or stats_uri"
 		case !skillConnDatabase.MatchString(c.Database):
 			field = "database"
 		case c.TLS != "" && (!info.TLS ||

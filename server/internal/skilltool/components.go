@@ -13,6 +13,7 @@ const (
 	ProtocolKafka      = "kafka"
 	ProtocolZooKeeper  = "zookeeper"
 	ProtocolHTTP       = "http"
+	ProtocolClickHouse = "clickhouse"
 	ProtocolKeepalived = "keepalived"
 )
 
@@ -22,6 +23,9 @@ const (
 
 	HTTPAuthNone        = "none"
 	HTTPAuthCredentials = "credentials"
+	HTTPAuthBasic       = "basic"
+	HTTPAuthAccessToken = "access-token"
+	HTTPAuthToken       = "token"
 
 	DockerSocket = "/var/run/docker.sock"
 )
@@ -61,7 +65,10 @@ type HTTPSpec struct {
 	VersionPath    string
 	VersionField   string // dot-separated JSON keys
 	VersionPattern string // text response with one version capture
-	checkQuery     func(string, map[string]string) *Violation
+	VersionHeader  string // use this header as input to VersionPattern
+
+	checkPath  func(string) bool
+	checkQuery func(string, map[string]string) *Violation
 }
 
 // HTTPRoute permits literal and whole-segment placeholders, with anchored value patterns.
@@ -72,7 +79,7 @@ type HTTPRoute struct {
 	Required []string
 }
 
-var componentRegistry = registerObservabilityComponents(map[string]ComponentInfo{
+var componentRegistry = registerS2BComponents(registerObservabilityComponents(map[string]ComponentInfo{
 	ComponentKafka:     {Name: ComponentKafka, Protocol: ProtocolKafka, DefaultAddress: "127.0.0.1:9092", TLS: true, ClientConfig: ClientConfigKafka, Traits: map[string][]string{"mode": {"kraft", "zookeeper"}}},
 	ComponentZooKeeper: {Name: ComponentZooKeeper, Protocol: ProtocolZooKeeper, DefaultAddress: "127.0.0.1:2181"},
 	ComponentRedis: {Name: ComponentRedis, Protocol: ProtocolRedis, DefaultAddress: "127.0.0.1:6379", TLS: true, Traits: map[string][]string{
@@ -163,7 +170,7 @@ var componentRegistry = registerObservabilityComponents(map[string]ComponentInfo
 			{Path: "/pd/api/v1/regions/check/{state}", Segments: map[string]string{"state": "^(miss-peer|extra-peer|down-peer|pending-peer|offline-peer|empty-region|learner-peer|oversized-region|undersized-region)$"}},
 		},
 	}},
-})
+}))
 
 func init() {
 	for _, info := range componentRegistry {

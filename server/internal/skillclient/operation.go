@@ -68,7 +68,7 @@ func RunOperation(component string, detected Detected, op *skilltool.Operation, 
 	for _, i := range order {
 		v := op.Variants[i]
 		variant = variantName(v)
-		request, renderErr := skilltool.RenderRequest(v.Request, values)
+		request, renderErr := skilltool.RenderRequest(component, v.Request, values)
 		if renderErr != nil {
 			return variant, attempts, "", Errorf(KindConfig, "%s", renderErr)
 		}

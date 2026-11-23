@@ -1,0 +1,280 @@
+- id: nacos.readiness
+  component: nacos
+  title: 模块就绪
+  intent: "检查 naming 和核心模块能否开始提供服务。500 时保留失败正文。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.0 <3.1"
+      http: {path: "/nacos/v3/admin/core/state/readiness"}
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v1/console/health/readiness"}
+    - versions: ">=1.4 <1.5"
+      http: {path: "/nacos/v1/console/health/readiness"}
+
+- id: nacos.liveness
+  component: nacos
+  title: HTTP 存活
+  intent: "核对进程是否能处理 HTTP 请求，不能据此判断注册实例健康。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.0 <3.1"
+      http: {path: "/nacos/v3/admin/core/state/liveness"}
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v1/console/health/liveness"}
+    - versions: ">=1.4 <1.5"
+      http: {path: "/nacos/v1/console/health/liveness"}
+
+- id: nacos.server_state
+  component: nacos
+  title: 版本、部署与认证
+  intent: "查看版本、启动模式、认证开关，核对登记的令牌是否需要更新。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.0 <3.1"
+      http: {path: "/nacos/v3/admin/core/state"}
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v1/console/server/state"}
+    - versions: ">=1.4 <1.5"
+      http: {path: "/nacos/v1/console/server/state"}
+
+- id: nacos.cluster_nodes
+  component: nacos
+  title: 集群成员与 Raft
+  intent: "核对节点状态、失败次数和 Raft 组 leader、term 及成员。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.0 <3.1"
+      http: {path: "/nacos/v3/admin/core/cluster/node/list"}
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v1/core/cluster/nodes"}
+    - versions: ">=1.4 <1.5"
+      http: {path: "/nacos/v1/core/cluster/nodes"}
+
+- id: nacos.cluster_self
+  component: nacos
+  title: 本节点状态
+  intent: "检查本节点状态和 Raft 信息；1.4 使用 cluster_nodes。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.0 <3.1"
+      http: {path: "/nacos/v3/admin/core/cluster/node/self"}
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v2/core/cluster/node/self"}
+
+- id: nacos.node_health
+  component: nacos
+  title: 本节点自检
+  intent: "读取 Nacos 2.4 本节点自检。3.0 改查 readiness。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v2/core/cluster/node/self/health"}
+
+- id: nacos.naming_metrics
+  component: nacos
+  title: 注册表统计
+  intent: "查看服务、实例、订阅、客户端数量及该版本提供的负载字段。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.0 <3.1"
+      http: {path: "/nacos/v3/admin/ns/ops/metrics", query: {onlyStatus: "false"}}
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v1/ns/operator/metrics", query: {onlyStatus: "false"}}
+    - versions: ">=1.4 <1.5"
+      http: {path: "/nacos/v1/ns/operator/metrics", query: {onlyStatus: "false"}}
+
+- id: nacos.services
+  component: nacos
+  title: 服务和健康实例清单
+  intent: "分页找零实例或部分不健康的服务，可按服务、分组和命名空间过滤。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {name: "page", type: "int", min: 1, max: 9999, default: "1"}
+    - {name: "size", type: "int", min: 1, max: 200, default: "50"}
+    - {name: "service", type: "string", pattern: "^[A-Za-z0-9_.:@-]{1,128}$"}
+    - {name: "group", type: "string", pattern: "^[A-Za-z0-9_.:@-]{1,128}$"}
+    - {name: "namespace", type: "string", pattern: "^[A-Za-z0-9_-]{0,64}$"}
+  variants:
+    - versions: ">=3.0 <3.1"
+      http: {path: "/nacos/v3/admin/ns/service/list", query: {pageNo: "{{page}}", pageSize: "{{size}}", serviceNameParam: "{{service}}", groupNameParam: "{{group}}", namespaceId: "{{namespace}}"}}
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v1/ns/catalog/services", query: {pageNo: "{{page}}", pageSize: "{{size}}", serviceNameParam: "{{service}}", groupNameParam: "{{group}}", namespaceId: "{{namespace}}"}}
+    - versions: ">=1.4 <1.5"
+      http: {path: "/nacos/v1/ns/catalog/services", query: {pageNo: "{{page}}", pageSize: "{{size}}", serviceNameParam: "{{service}}", groupNameParam: "{{group}}", namespaceId: "{{namespace}}"}}
+
+- id: nacos.service_names
+  component: nacos
+  title: 分页服务名称
+  intent: "只查服务名称和总数。3.0 使用 services。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {name: "page", type: "int", min: 1, max: 9999, default: "1"}
+    - {name: "size", type: "int", min: 1, max: 200, default: "50"}
+    - {name: "group", type: "string", pattern: "^[A-Za-z0-9_.:@-]{1,128}$"}
+    - {name: "namespace", type: "string", pattern: "^[A-Za-z0-9_-]{0,64}$"}
+  variants:
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v1/ns/service/list", query: {pageNo: "{{page}}", pageSize: "{{size}}", groupName: "{{group}}", namespaceId: "{{namespace}}"}}
+    - versions: ">=1.4 <1.5"
+      http: {path: "/nacos/v1/ns/service/list", query: {pageNo: "{{page}}", pageSize: "{{size}}", groupName: "{{group}}", namespaceId: "{{namespace}}"}}
+
+- id: nacos.instances
+  component: nacos
+  title: 单服务实例
+  intent: "核对健康、启用、权重、临时实例与地址，可按集群过滤。"
+  timeout_seconds: 10
+  max_output_kb: 256
+  max_rows: 200
+  params:
+    - {name: "service", type: "string", pattern: "^[A-Za-z0-9_.:@-]{1,128}$", required: true}
+    - {name: "group", type: "string", pattern: "^[A-Za-z0-9_.:@-]{1,128}$"}
+    - {name: "namespace", type: "string", pattern: "^[A-Za-z0-9_-]{0,64}$"}
+    - {name: "cluster", type: "string", pattern: "^[A-Za-z0-9_.:@-]{1,128}$"}
+  variants:
+    - versions: ">=3.0 <3.1"
+      http: {path: "/nacos/v3/admin/ns/instance/list", query: {serviceName: "{{service}}", groupName: "{{group}}", namespaceId: "{{namespace}}", clusterName: "{{cluster}}"}}
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v1/ns/instance/list", query: {serviceName: "{{service}}", groupName: "{{group}}", namespaceId: "{{namespace}}", clusters: "{{cluster}}"}}
+    - versions: ">=1.4 <1.5"
+      http: {path: "/nacos/v1/ns/instance/list", query: {serviceName: "{{service}}", groupName: "{{group}}", namespaceId: "{{namespace}}", clusters: "{{cluster}}"}}
+
+- id: nacos.catalog_instances
+  component: nacos
+  title: 分页服务实例
+  intent: "在旧版按集群分页查看实例与该版本提供的心跳时间。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {name: "page", type: "int", min: 1, max: 9999, default: "1"}
+    - {name: "size", type: "int", min: 1, max: 200, default: "50"}
+    - {name: "service", type: "string", pattern: "^[A-Za-z0-9_.:@-]{1,128}$", required: true}
+    - {name: "cluster", type: "string", pattern: "^[A-Za-z0-9_.:@-]{1,128}$", default: "DEFAULT"}
+  variants:
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v1/ns/catalog/instances", query: {pageNo: "{{page}}", pageSize: "{{size}}", serviceName: "{{service}}", clusterName: "{{cluster}}"}}
+    - versions: ">=1.4 <1.5"
+      http: {path: "/nacos/v1/ns/catalog/instances", query: {pageNo: "{{page}}", pageSize: "{{size}}", serviceName: "{{service}}", clusterName: "{{cluster}}"}}
+
+- id: nacos.service_detail
+  component: nacos
+  title: 保护阈值与健康检查
+  intent: "查看保护阈值和集群健康检查类型。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {name: "service", type: "string", pattern: "^[A-Za-z0-9_.:@-]{1,128}$", required: true}
+    - {name: "group", type: "string", pattern: "^[A-Za-z0-9_.:@-]{1,128}$"}
+    - {name: "namespace", type: "string", pattern: "^[A-Za-z0-9_-]{0,64}$"}
+  variants:
+    - versions: ">=3.0 <3.1"
+      http: {path: "/nacos/v3/admin/ns/service", query: {serviceName: "{{service}}"}}
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v1/ns/service", query: {serviceName: "{{service}}", groupName: "{{group}}", namespaceId: "{{namespace}}"}}
+    - versions: ">=1.4 <1.5"
+      http: {path: "/nacos/v1/ns/service", query: {serviceName: "{{service}}", groupName: "{{group}}", namespaceId: "{{namespace}}"}}
+
+- id: nacos.switches
+  component: nacos
+  title: 健康检查开关
+  intent: "核对健康检查、推送、distro 与心跳间隔。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.0 <3.1"
+      http: {path: "/nacos/v3/admin/ns/ops/switches"}
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v1/ns/operator/switches"}
+    - versions: ">=1.4 <1.5"
+      http: {path: "/nacos/v1/ns/operator/switches"}
+
+- id: nacos.connections
+  component: nacos
+  title: 集群客户端连接分布
+  intent: "查看各节点 gRPC 连接数和负载，找连接集中或反复重连。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.0 <3.1"
+      http: {path: "/nacos/v3/admin/core/loader/cluster"}
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v2/core/loader/cluster"}
+
+- id: nacos.clients
+  component: nacos
+  title: 注册客户端
+  intent: "检查已注册客户端地址，与 metrics 的 clientCount 对照。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.0 <3.1"
+      http: {path: "/nacos/v3/admin/ns/client/list"}
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v2/ns/client/list"}
+
+- id: nacos.subscribers
+  component: nacos
+  title: 单服务订阅者
+  intent: "核对业务实际用到的服务是否有客户端订阅。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {name: "service", type: "string", pattern: "^[A-Za-z0-9_.:@-]{1,128}$", required: true}
+  variants:
+    - versions: ">=3.0 <3.1"
+      http: {path: "/nacos/v3/admin/ns/service/subscribers", query: {serviceName: "{{service}}"}}
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v1/ns/service/subscribers", query: {serviceName: "{{service}}"}}
+    - versions: ">=1.4 <1.5"
+      http: {path: "/nacos/v1/ns/service/subscribers", query: {serviceName: "{{service}}"}}
+
+- id: nacos.namespaces
+  component: nacos
+  title: 命名空间 ID
+  intent: "列出命名空间 ID 和描述，给后续服务查询确定范围。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.0 <3.1"
+      http: {path: "/nacos/v3/admin/core/namespace/list"}
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/v1/console/namespaces"}
+    - versions: ">=1.4 <1.5"
+      http: {path: "/nacos/v1/console/namespaces"}
+
+- id: nacos.actuator_health
+  component: nacos
+  title: Spring 应用健康
+  intent: "检查 1.4 和 2.4 的应用层健康。3.0 使用 readiness。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=2.4 <2.5"
+      http: {path: "/nacos/actuator/health"}
+    - versions: ">=1.4 <1.5"
+      http: {path: "/nacos/actuator/health"}

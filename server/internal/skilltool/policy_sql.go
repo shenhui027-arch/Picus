@@ -126,7 +126,14 @@ func checkSQL(component, statement string) string {
 	if len(tokens) < 2 {
 		return "expected a SELECT or SHOW statement"
 	}
+	if component == ComponentMySQL && tokens[0] == "SHOW" && disallowedGaleraShow(statement) {
+		return "Galera status and variables require an explicit projection"
+	}
+	allowVariables := component != ComponentMySQL || safeMySQLVariableProjection(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(statement), ";")))
 	for _, token := range tokens {
+		if component == ComponentMySQL && (ExcludedGaleraVariable(token) || mysqlVariableView[token] && !allowVariables) {
+			return "SQL variable is not allowed"
+		}
 		if sqlDeniedWords[token] {
 			return "SQL keyword is not allowed"
 		}

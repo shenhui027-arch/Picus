@@ -1,0 +1,126 @@
+- id: eureka.health
+  component: eureka
+  title: Spring 应用健康
+  intent: "核对 actuator 总体状态和注册表实例数。"
+  timeout_seconds: 10
+  max_output_kb: 256
+  max_rows: 200
+  variants:
+    - versions: ">=2.0 <2.1"
+      http: {path: "/actuator/health"}
+    - versions: ">=1.10 <1.11"
+      http: {path: "/actuator/health"}
+
+- id: eureka.apps
+  component: eureka
+  title: 注册表状态分布
+  intent: "看 apps__hashcode 与实例状态。注册表较大时优先查单应用。"
+  timeout_seconds: 10
+  max_output_kb: 256
+  max_rows: 200
+  variants:
+    - versions: ">=2.0 <2.1"
+      http: {path: "/eureka/apps"}
+    - versions: ">=1.10 <1.11"
+      http: {path: "/eureka/apps"}
+
+- id: eureka.app
+  component: eureka
+  title: 单应用实例
+  intent: "按大写应用名查询实例、状态和人工覆盖状态。"
+  timeout_seconds: 10
+  max_output_kb: 256
+  max_rows: 200
+  params:
+    - {name: "app", type: "string", pattern: "^[A-Z0-9][A-Z0-9_.-]{0,63}$", required: true}
+  variants:
+    - versions: ">=2.0 <2.1"
+      http: {path: "/eureka/apps/{{app}}"}
+    - versions: ">=1.10 <1.11"
+      http: {path: "/eureka/apps/{{app}}"}
+
+- id: eureka.instance
+  component: eureka
+  title: 实例租约与续约
+  intent: "对照 lastRenewalTimestamp、durationInSecs 和自我保护状态。"
+  timeout_seconds: 10
+  max_output_kb: 256
+  max_rows: 200
+  params:
+    - {name: "app", type: "string", pattern: "^[A-Z0-9][A-Z0-9_.-]{0,63}$", required: true}
+    - {name: "instance", type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$", required: true}
+  variants:
+    - versions: ">=2.0 <2.1"
+      http: {path: "/eureka/apps/{{app}}/{{instance}}"}
+    - versions: ">=1.10 <1.11"
+      http: {path: "/eureka/apps/{{app}}/{{instance}}"}
+
+- id: eureka.delta
+  component: eureka
+  title: 近期注册表变更
+  intent: "核对近几分钟的 ADDED、MODIFIED 与 DELETED。空列表可能只是超出窗口。"
+  timeout_seconds: 10
+  max_output_kb: 256
+  max_rows: 200
+  variants:
+    - versions: ">=2.0 <2.1"
+      http: {path: "/eureka/apps/delta"}
+    - versions: ">=1.10 <1.11"
+      http: {path: "/eureka/apps/delta"}
+
+- id: eureka.vip
+  component: eureka
+  title: 按 VIP 或安全 VIP 查看实例
+  intent: "按路由使用的小写 VIP 查询可见后端。"
+  timeout_seconds: 10
+  max_output_kb: 256
+  max_rows: 200
+  params:
+    - {name: "kind", type: "enum", values: ["vips", "svips"], default: "vips"}
+    - {name: "vip", type: "string", pattern: "^[a-z0-9][a-z0-9_.-]{0,63}$", required: true}
+  variants:
+    - versions: ">=2.0 <2.1"
+      http: {path: "/eureka/{{kind}}/{{vip}}"}
+    - versions: ">=1.10 <1.11"
+      http: {path: "/eureka/{{kind}}/{{vip}}"}
+
+- id: eureka.status
+  component: eureka
+  title: 服务端与 peer 状态
+  intent: "检查运行时长、注册和可用 peer；断线后状态可能滞后。"
+  timeout_seconds: 10
+  max_output_kb: 256
+  max_rows: 200
+  variants:
+    - versions: ">=2.0 <2.1"
+      http: {path: "/eureka/status"}
+    - versions: ">=1.10 <1.11"
+      http: {path: "/eureka/status"}
+
+- id: eureka.dashboard
+  component: eureka
+  title: 自我保护与续约阈值
+  intent: "只抽取是否允许租约过期、每分钟续约阈值与上一分钟续约数。"
+  timeout_seconds: 10
+  max_output_kb: 256
+  max_rows: 200
+  variants:
+    - versions: ">=2.0 <2.1"
+      http: {path: "/"}
+    - versions: ">=1.10 <1.11"
+      http: {path: "/"}
+
+- id: eureka.metrics
+  component: eureka
+  title: JVM 和 HTTP 指标
+  intent: "查看已暴露的 Spring 通用指标，辅助判断资源压力。"
+  timeout_seconds: 10
+  max_output_kb: 256
+  max_rows: 200
+  params:
+    - {name: "name", type: "enum", values: ["jvm.memory.used", "jvm.threads.live", "process.cpu.usage", "system.cpu.usage", "http.server.requests"], default: "jvm.memory.used"}
+  variants:
+    - versions: ">=2.0 <2.1"
+      http: {path: "/actuator/metrics/{{name}}"}
+    - versions: ">=1.10 <1.11"
+      http: {path: "/actuator/metrics/{{name}}"}

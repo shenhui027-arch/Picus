@@ -28,25 +28,73 @@ func (httpDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) 
 	if bounded, ok := out.(interface{ Remaining() int }); ok {
 		limit = bounded.Remaining()
 	}
-	body, _, byteCut, err := getHTTP(ctx, t, call.Request.HTTP, limit)
+	switch {
+	case discoverySchedulerHTTP(t.Component) && call.Request.HTTP != nil:
+		limit = min(limit, discoveryOutputLimit(t.Component, call.Request.HTTP.Path))
+	case mysqlTopologyHTTP(t.Component) && call.Request.HTTP != nil:
+		limit = min(limit, topologyLimit(t.Component, call.Request.HTTP.Path))
+	case t.Component == "nginx":
+		limit = min(limit, 4<<10)
+	case (t.Component == "elasticsearch" || t.Component == "rabbitmq") && call.Request.HTTP != nil:
+		limit = min(limit, searchMessagingOutputLimit(t.Component, call.Request.HTTP))
+	case t.Component == "haproxy" && call.Request.HTTP != nil && call.Request.HTTP.Path == skilltool.HAProxyProcessRoute:
+		limit = min(limit, 16<<10)
+	}
+	var reply httpReply
+	var err error
+	if prefetched := t.nginxPrefetch; prefetched != nil && skilltool.CheckRequest(t.Component, call.Request) == nil {
+		// 探测与 stub_status 使用同一响应。每个 Target 只把这次探测交给一个操作。
+		reply, err = prefetched.reply, prefetched.err
+		t.nginxPrefetch = nil
+		if len(reply.body) > limit {
+			reply.body, reply.cut = reply.body[:limit], true
+		}
+	} else if t.Component == "eureka" && call.Request.HTTP != nil && call.Request.HTTP.Path == skilltool.EurekaStatus {
+		reply, _, err = getEurekaStatus(ctx, t, call.Traits["eureka_major"], limit)
+	} else {
+		reply, err = getHTTP(ctx, t, call.Request.HTTP, limit)
+	}
+	byteCut := reply.cut
 	if err != nil {
 		if byteCut {
 			markTruncated(out)
 		}
 		return err
 	}
-	if t.Component == "zookeeper-admin" && !byteCut {
-		var response struct {
-			Error string `json:"error"`
-		}
-		if err := json.Unmarshal(body, &response); err != nil {
-			return Errorf(KindProtocol, "invalid ZooKeeper AdminServer response")
-		}
-		if response.Error != "" {
-			return Errorf(KindServer, "%s", t.Redact(response.Error))
+	if t.Component == "zookeeper-admin" {
+		if err := checkZooKeeperHTTP(t, reply); err != nil {
+			return err
 		}
 	}
-	return outputError(t, ctx, writeComponentHTTP(out, t.Component, call.Request.HTTP, body, call.rowLimit(), byteCut))
+	if t.Component == "haproxy" && call.Request.HTTP.Path == skilltool.HAProxyProcessRoute {
+		t.responseVersion = httpVersion(reply, t.Info.HTTP, t.Component)
+	}
+	if t.Component == "elasticsearch" || t.Component == "rabbitmq" {
+		return outputError(t, ctx, writeSearchMessagingHTTP(out, t.Component, call.Request.HTTP, reply, call.rowLimit()))
+	}
+	if mysqlTopologyHTTP(t.Component) {
+		return outputError(t, ctx, writeTopologyHTTP(out, t, call.Request.HTTP.Path, reply, call.rowLimit()))
+	}
+	if discoverySchedulerHTTP(t.Component) {
+		return outputError(t, ctx, writeDiscoveryHTTP(out, t, call.Request.HTTP, reply, call.rowLimit()))
+	}
+	return outputError(t, ctx, writeComponentHTTP(out, t.Component, call.Request.HTTP, reply.body, call.rowLimit(), byteCut))
+}
+
+func checkZooKeeperHTTP(t *Target, reply httpReply) error {
+	if reply.cut {
+		return nil
+	}
+	var response struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(reply.body, &response); err != nil {
+		return Errorf(KindProtocol, "invalid ZooKeeper AdminServer response")
+	}
+	if response.Error != "" {
+		return Errorf(KindServer, "%s", t.Redact(response.Error))
+	}
+	return nil
 }
 
 func writeHTTPBody(out io.Writer, body []byte, limit int, byteCut bool) error {
@@ -139,58 +187,113 @@ func maskJSON(value any) any {
 }
 
 func (driver httpDriver) Probe(ctx context.Context, t *Target) (string, error) {
+	if discoverySchedulerHTTP(t.Component) {
+		detected, err := driver.Version(ctx, t)
+		if err != nil {
+			return "", err
+		}
+		return probeSummary(t, "诊断接口可读", "版本", detected), nil
+	}
 	spec := t.Info.HTTP
 	var lastErr error
 	for _, path := range append([]string{spec.ProbePath}, spec.ProbeFallbacks...) {
-		body, status, _, err := getHTTP(ctx, t, &skilltool.HTTPRequest{Path: path}, httpVersionLimit(spec))
+		reply, err := getHTTP(ctx, t, &skilltool.HTTPRequest{Path: path}, httpVersionLimit(t.Component, spec))
 		if err != nil {
 			lastErr = err
 			continue
 		}
 		var version Detected
-		if path == spec.VersionPath || spec.VersionPattern != "" && path == spec.ProbePath {
-			version.Raw = httpVersion(body, spec, t.Component)
-		} else if spec.VersionPath != "" {
+		if path == httpVersionPath(spec) {
+			version = httpDetected(reply, spec, t.Component)
+			if mysqlTopologyHTTP(t.Component) {
+				if reply.status >= 400 {
+					return "", Errorf(KindServer, "HTTP %d: %s", reply.status, topologyHTTPError(t, reply))
+				}
+				version = withTopologyTraits(ctx, t, version)
+			}
+		} else if httpVersionPath(spec) != "" {
 			version, _ = driver.Version(ctx, t)
 		}
-		return probeSummary(t, fmt.Sprintf("GET %s 返回 %d", path, status), "版本", version), nil
+		return probeSummary(t, fmt.Sprintf("GET %s 返回 %d", path, reply.status), "版本", version), nil
 	}
 	return "", lastErr
 }
 
 func (httpDriver) Version(ctx context.Context, t *Target) (Detected, error) {
-	spec := t.Info.HTTP
-	path := spec.VersionPath
-	if spec.VersionPattern != "" {
-		path = spec.ProbePath
+	if discoverySchedulerHTTP(t.Component) {
+		return discoverHTTPVersion(ctx, t)
 	}
-	if path == "" || spec.VersionField == "" && spec.VersionPattern == "" {
+	spec := t.Info.HTTP
+	path := httpVersionPath(spec)
+	if path == "" {
 		return Detected{}, nil
 	}
-	body, _, _, err := getHTTP(ctx, t, &skilltool.HTTPRequest{Path: path}, httpVersionLimit(spec))
+	reply, err := getHTTP(ctx, t, &skilltool.HTTPRequest{Path: path}, httpVersionLimit(t.Component, spec))
+	if spec.VersionHeader != "" && t.Component == "nginx" && reply.status != 0 && ctx.Err() == nil {
+		t.nginxPrefetch = &httpPrefetch{reply: reply, err: err}
+	}
 	if err != nil {
 		return Detected{}, err
 	}
-	version := httpVersion(body, spec, t.Component)
-	if version == "" && spec.VersionPattern == "" {
+	detected := httpDetected(reply, spec, t.Component)
+	if t.Component == "orchestrator" || t.Component == "mysqlrouter" && detected.Raw != "" {
+		return withTopologyTraits(ctx, t, detected), nil
+	}
+	if detected.Raw == "" && spec.VersionHeader == "" && spec.VersionPattern == "" {
 		return Detected{}, Errorf(KindProtocol, "HTTP version response has no %s field", spec.VersionField)
 	}
-	return Detected{Raw: version}, nil
+	return detected, nil
 }
 
-func httpVersionLimit(spec *skilltool.HTTPSpec) int {
+func httpDetected(reply httpReply, spec *skilltool.HTTPSpec, component string) Detected {
+	if component == "orchestrator" {
+		return Detected{Raw: orchestratorVersion(reply)}
+	}
+	detected := Detected{Raw: httpVersion(reply, spec, component)}
+	if component == "elasticsearch" && detected.Raw != "" {
+		switch httpVersionField(reply.body, "version.distribution") {
+		case "", "elasticsearch":
+			detected.Traits = map[string]string{"flavor": "elasticsearch"}
+		case "opensearch":
+			detected.Traits = map[string]string{"flavor": "opensearch"}
+		}
+	}
+	return detected
+}
+
+func httpVersionPath(spec *skilltool.HTTPSpec) string {
+	if spec.VersionPath == "" && (spec.VersionHeader != "" || spec.VersionPattern != "") {
+		return spec.ProbePath
+	}
+	return spec.VersionPath
+}
+
+func httpVersionLimit(component string, spec *skilltool.HTTPSpec) int {
+	switch component {
+	case "nginx":
+		return 4 << 10
+	case "haproxy":
+		return 16 << 10
+	}
 	if spec.VersionPattern != "" {
 		return 1 << 20
 	}
 	return skilltool.DefaultOutputKB << 10
 }
 
-func httpVersion(body []byte, spec *skilltool.HTTPSpec, component string) string {
+func httpVersion(reply httpReply, spec *skilltool.HTTPSpec, component string) string {
+	body := reply.body
+	if spec.VersionHeader != "" {
+		body = []byte(reply.header.Get(spec.VersionHeader))
+	}
 	if spec.VersionPattern != "" {
 		if match := regexp.MustCompile(spec.VersionPattern).FindSubmatch(body); len(match) == 2 {
 			return strings.TrimPrefix(string(match[1]), "v")
 		}
 		return ""
+	}
+	if spec.VersionHeader != "" {
+		return strings.TrimSpace(string(body))
 	}
 	version := httpVersionField(body, spec.VersionField)
 	if component == "tempo" {
@@ -214,30 +317,221 @@ func httpVersionField(body []byte, field string) string {
 	return ""
 }
 
-func getHTTP(ctx context.Context, t *Target, request *skilltool.HTTPRequest, limit int) ([]byte, int, bool, error) {
-	if v := skilltool.CheckRequest(t.Component, skilltool.Request{HTTP: request}); v != nil {
-		return nil, 0, false, v
+type httpReply struct {
+	body   []byte
+	header http.Header
+	status int
+	cut    bool
+}
+
+type httpPrefetch struct {
+	reply httpReply
+	err   error
+}
+
+// httpResponsePolicy 在读取受限响应后解释组件的状态码、业务错误及错误正文。
+type httpResponsePolicy struct {
+	acceptStatus func(httpReply) bool
+	checkResult  func(httpReply) error
+	errorText    func(httpReply) string
+}
+
+func (p httpResponsePolicy) check(t *Target, reply httpReply) error {
+	if reply.status >= 200 && reply.status < 300 || p.acceptStatus != nil && p.acceptStatus(reply) {
+		if p.checkResult != nil {
+			return p.checkResult(reply)
+		}
+		return nil
 	}
+	kind := KindServer
+	if reply.status == http.StatusUnauthorized || reply.status == http.StatusForbidden {
+		kind = KindAuth
+	}
+	message := "HTTP " + strconv.Itoa(reply.status)
+	if p.errorText != nil {
+		if detail := strings.TrimSpace(p.errorText(reply)); detail != "" {
+			message += ": " + t.Redact(maskDiagnosticText(detail))
+		}
+	}
+	return &Error{Kind: kind, Msg: message}
+}
+
+func getHTTP(ctx context.Context, t *Target, request *skilltool.HTTPRequest, limit int) (httpReply, error) {
+	return getHTTPWithAccept(ctx, t, request, limit, "")
+}
+
+func getHTTPWithAccept(ctx context.Context, t *Target, request *skilltool.HTTPRequest, limit int, accept string) (httpReply, error) {
+	if v := skilltool.CheckRequest(t.Component, skilltool.Request{HTTP: request}); v != nil {
+		return httpReply{}, v
+	}
+	path := request.Path
+	if t.Component == "mysqlrouter" && t.Username == "" {
+		return httpReply{}, Errorf(KindAuth, "MySQL Router REST requires a registered Basic user")
+	}
+	if t.Component == "orchestrator" {
+		if err := checkOrchestratorInstance(ctx, t, path); err != nil {
+			return httpReply{}, err
+		}
+	}
+	rawQuery := upstreamHTTPQuery(t.Component, request).Encode()
+	switch t.Component {
+	case "nginx", "haproxy":
+		preset, query, ok := skilltool.StatusEndpoint(t.Component, t.StatusPath, t.StatsURI)
+		if !ok {
+			return httpReply{}, Errorf(KindConfig, "invalid registered HTTP status endpoint")
+		}
+		path, rawQuery = preset, query
+		if t.Component == "haproxy" {
+			suffix := ";norefresh;scope=_none"
+			if request.Path == skilltool.HAProxyCSVRoute {
+				suffix = ";csv"
+				if scope := request.Query["scope"]; scope != "" {
+					suffix += ";scope=" + scope
+				}
+			}
+			if rawQuery != "" {
+				rawQuery += suffix // HAProxy 直接按原串匹配 stats URI 和后缀。
+			} else {
+				path += suffix
+			}
+		}
+	case "loki":
+		if path == "/ingester/ring" {
+			path = "/ring"
+		}
+	}
+	if discoverySchedulerHTTP(t.Component) {
+		prefix, ok := skilltool.HTTPContextPath(t.Component, t.ContextPath)
+		if !ok {
+			return httpReply{}, Errorf(KindConfig, "invalid registered HTTP context path")
+		}
+		switch t.Component {
+		case "nacos":
+			path = strings.TrimPrefix(path, skilltool.NacosContext)
+		case "dolphinscheduler":
+			path = strings.TrimPrefix(path, skilltool.DolphinSchedulerContext)
+		}
+		path = prefix + path
+	}
+	switch {
+	case accept != "":
+	case t.Component == "eureka" && request.Path == "/":
+		accept = "text/html"
+	case t.Component == "dolphinscheduler" && strings.HasSuffix(request.Path, "/actuator/prometheus"):
+		accept = "text/plain"
+	case t.Component == "elasticsearch" && request.Path == "/_nodes/hot_threads":
+		accept = "text/plain"
+	case t.Component == "loki" && request.Path == "/config":
+		accept = "application/yaml"
+	case t.Component == "tempo" && yamlConfigResponse(t.Component, request.Path):
+		accept = "*/*"
+	case htmlStatusResponse(t.Component, request.Path), t.Component == "nginx", t.Component == "haproxy":
+		accept = "text/html, text/plain"
+	default:
+		accept = "application/json"
+	}
+	reply, err := exchangeHTTP(ctx, t, http.MethodGet, path, rawQuery, accept, nil, limit)
+	if t.Info.HTTP.VersionHeader != "" {
+		t.responseVersion = httpVersion(reply, t.Info.HTTP, t.Component)
+	}
+	if err != nil {
+		return reply, err
+	}
+	if (t.Component == "elasticsearch" || t.Component == "rabbitmq") && path == t.Info.HTTP.VersionPath {
+		t.responseVersion = httpVersion(reply, t.Info.HTTP, t.Component)
+	}
+	if t.Component == "nacos" && (request.Path == skilltool.NacosLegacyState || request.Path == skilltool.NacosAdminState) {
+		t.responseVersion = nacosHTTPVersion(request.Path, reply)
+	}
+	if mysqlTopologyHTTP(t.Component) && (path == t.Info.HTTP.VersionPath || t.Component == "orchestrator" && path == "/api/status") {
+		if version := httpDetected(reply, t.Info.HTTP, t.Component).Raw; version != "" {
+			t.responseVersion = version
+		}
+	}
+	policy := httpResponsePolicy{errorText: func(reply httpReply) string {
+		if discoverySchedulerHTTP(t.Component) {
+			return discoveryErrorText(t, reply)
+		}
+		if mysqlTopologyHTTP(t.Component) {
+			return topologyHTTPError(t, reply)
+		}
+		return httpErrorText(t.Component, request, reply)
+	}}
+	switch t.Component {
+	case "nacos", "eureka", "dolphinscheduler":
+		policy.acceptStatus = func(reply httpReply) bool { return discoveryHealthResult(request.Path, reply) }
+		policy.checkResult = func(reply httpReply) error { return checkDiscoveryResult(t, request.Path, reply) }
+	case "mysqlrouter", "orchestrator":
+		policy.acceptStatus = func(reply httpReply) bool { return topologyHealthResult(t.Component, request.Path, reply) }
+	case "nginx":
+		policy.checkResult = checkNginxStatus
+	case "elasticsearch", "rabbitmq":
+		policy.acceptStatus = func(reply httpReply) bool {
+			return searchMessagingResult(t.Component, request.Path, reply)
+		}
+	}
+	return reply, policy.check(t, reply)
+}
+
+var nginxStatus = regexp.MustCompile(`\A\s*Active connections:\s*[0-9]+[ \t]*\r?\n[ \t]*server accepts handled requests[ \t]*\r?\n[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+[0-9]+[ \t]*\r?\n[ \t]*Reading:[ \t]*[0-9]+[ \t]+Writing:[ \t]*[0-9]+[ \t]+Waiting:[ \t]*[0-9]+\s*\z`)
+
+func checkNginxStatus(reply httpReply) error {
+	if reply.cut || !nginxStatus.Match(reply.body) {
+		return Errorf(KindProtocol, "invalid nginx stub_status response")
+	}
+	return nil
+}
+
+func httpErrorText(component string, request *skilltool.HTTPRequest, reply httpReply) string {
+	if component == "elasticsearch" || component == "rabbitmq" {
+		return searchMessagingErrorText(component, request, reply)
+	}
+	var preview bytes.Buffer
+	switch {
+	case htmlStatusResponse(component, request.Path):
+		_ = writeComponentHTTP(&preview, component, request, reply.body, skilltool.MaxRows, reply.cut)
+	case (component == "nginx" || component == "haproxy") && bytes.HasPrefix(bytes.TrimSpace(reply.body), []byte("<")):
+		return htmlDiagnosticText(completeHTTPText(reply.body, reply.cut))
+	case !sensitiveHTTPResponse(component, request.Path):
+		_ = writeHTTPBody(&preview, reply.body, skilltool.MaxRows, reply.cut)
+	case !reply.cut:
+		var envelope struct {
+			Message string `json:"message"`
+			Error   string `json:"error"`
+		}
+		if decodeHTTPJSON(reply.body, &envelope) {
+			for _, detail := range []string{envelope.Message, envelope.Error} {
+				if detail != "" && !strings.ContainsAny(detail, "\r\n") {
+					return detail
+				}
+			}
+		}
+	}
+	return preview.String()
+}
+
+// exchangeHTTP 只连接登记地址。方法、路径和查询串由已校验请求或驱动常量生成。
+func exchangeHTTP(ctx context.Context, t *Target, method, path, rawQuery, accept string, data io.Reader, limit int) (httpReply, error) {
 	address := t.Endpoints[0]
 	host, _, _ := net.SplitHostPort(address)
 	cfg, secure, err := TLSConfig(t, host, "disable")
 	if err != nil {
-		return nil, 0, false, err
+		return httpReply{}, err
 	}
-	u := url.URL{Scheme: "http", Host: address, Path: request.Path}
-	if t.Component == "loki" && request.Path == "/ingester/ring" {
-		// Keep the catalog's role parameter while using Loki's ingester ring route.
-		u.Path = "/ring"
+	u := url.URL{Scheme: "http", Host: address, Path: path, RawQuery: rawQuery}
+	if t.Component == "rabbitmq" {
+		if escaped := rabbitMQEscapedPath(path); escaped != path {
+			u.Path, u.RawPath = strings.ReplaceAll(escaped, "%2F", "/"), escaped
+		}
 	}
 	if t.Component == "docker" {
 		if address != skilltool.DockerSocket {
-			return nil, 0, false, Errorf(KindNotRegistered, "Docker requires the preset local socket")
+			return httpReply{}, Errorf(KindNotRegistered, "Docker requires the preset local socket")
 		}
 		u.Host = "docker"
 	} else if secure {
 		u.Scheme = "https"
 	}
-	u.RawQuery = upstreamHTTPQuery(t.Component, request).Encode()
 	transport := &http.Transport{
 		DialContext: func(dctx context.Context, network, address string) (net.Conn, error) {
 			if t.Component == "docker" {
@@ -251,75 +545,49 @@ func getHTTP(ctx context.Context, t *Target, request *skilltool.HTTPRequest, lim
 	client := http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), data)
 	if err != nil {
-		return nil, 0, false, t.failure(ctx, err, KindConfig)
-	}
-	accept := "application/json"
-	switch {
-	case t.Component == "loki" && request.Path == "/config":
-		accept = "application/yaml"
-	case t.Component == "tempo" && yamlConfigResponse(t.Component, request.Path):
-		accept = "*/*"
-	case htmlStatusResponse(t.Component, request.Path):
-		accept = "text/html, text/plain"
+		return httpReply{}, t.failure(ctx, err, KindConfig)
 	}
 	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", "picus-edge")
-	if t.Info.HTTP.Auth == skilltool.HTTPAuthCredentials {
+	if data != nil {
+		req.Header.Set("Content-Type", "text/plain; charset=utf-8")
+	}
+	switch t.Info.HTTP.Auth {
+	case skilltool.HTTPAuthAccessToken:
+		if t.Password != "" {
+			req.Header.Set("accessToken", t.Password)
+		}
+	case skilltool.HTTPAuthToken:
+		if t.Password != "" {
+			req.Header.Set("token", t.Password)
+		}
+	case skilltool.HTTPAuthCredentials, skilltool.HTTPAuthBasic:
 		if t.Username != "" {
 			req.SetBasicAuth(t.Username, t.Password)
 			t.AddSecret(base64.StdEncoding.EncodeToString([]byte(t.Username + ":" + t.Password)))
-		} else if t.Password != "" {
+		} else if t.Info.HTTP.Auth == skilltool.HTTPAuthCredentials && t.Password != "" {
 			req.Header.Set("Authorization", "Bearer "+t.Password)
 		}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, 0, false, t.failure(ctx, err, KindConnect)
+		return httpReply{}, t.failure(ctx, err, KindConnect)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+	reply := httpReply{status: resp.StatusCode, header: resp.Header}
+	if reply.status >= 300 && reply.status < 400 {
 		if location, err := resp.Location(); err == nil && location.Hostname() != "" {
-			return nil, resp.StatusCode, false, &Error{Kind: KindServer,
-				Msg: "HTTP " + strconv.Itoa(resp.StatusCode) + "：服务端要求跳转到 " + location.Hostname() + "，按规定不跟随"}
+			return reply, &Error{Kind: KindServer,
+				Msg: "HTTP " + strconv.Itoa(reply.status) + "：服务端要求跳转到 " + location.Hostname() + "，按规定不跟随"}
 		}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
-		return nil, resp.StatusCode, false, t.failure(ctx, err, KindProtocol)
+		return reply, t.failure(ctx, err, KindProtocol)
 	}
-	byteCut := len(body) > limit
-	body = body[:min(len(body), limit)]
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		kind := KindServer
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			kind = KindAuth
-		}
-		var preview bytes.Buffer
-		if htmlStatusResponse(t.Component, request.Path) {
-			_ = writeComponentHTTP(&preview, t.Component, request, body, skilltool.MaxRows, byteCut)
-		} else if !sensitiveHTTPResponse(t.Component, request.Path) {
-			_ = writeHTTPBody(&preview, body, skilltool.MaxRows, byteCut)
-		} else if !byteCut {
-			var envelope struct {
-				Message string `json:"message"`
-				Error   string `json:"error"`
-			}
-			if decodeHTTPJSON(body, &envelope) {
-				for _, detail := range []string{envelope.Message, envelope.Error} {
-					if detail != "" && !strings.ContainsAny(detail, "\r\n") {
-						preview.WriteString(detail)
-						break
-					}
-				}
-			}
-		}
-		message := "HTTP " + strconv.Itoa(resp.StatusCode)
-		if detail := strings.TrimSpace(preview.String()); detail != "" {
-			message += ": " + t.Redact(maskDiagnosticText(detail))
-		}
-		return nil, resp.StatusCode, byteCut, &Error{Kind: kind, Msg: message}
-	}
-	return body, resp.StatusCode, byteCut, nil
+	reply.cut = len(body) > limit
+	reply.body = body[:min(len(body), limit)]
+	return reply, nil
 }

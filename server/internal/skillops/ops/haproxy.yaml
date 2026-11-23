@@ -1,0 +1,45 @@
+- id: haproxy.stats
+  component: haproxy
+  title: 代理和后端状态
+  intent: "查看连接、排队、错误和检查状态。行数较多时改用 stats_scope 聚焦。"
+  timeout_seconds: 10
+  max_rows: 1000
+  max_output_kb: 256
+  variants:
+    - versions: ">=3.1 <3.2"
+      http: &stats {path: "/stats/csv"}
+    - versions: ">=3.0 <3.1"
+      http: *stats
+    - versions: ">=2.2 <2.3"
+      http: *stats
+
+- id: haproxy.stats_scope
+  component: haproxy
+  title: 单个代理状态
+  intent: "查看指定 proxy 的前端、后端和服务器；只有表头时核对代理名和可见范围。"
+  timeout_seconds: 10
+  max_rows: 1000
+  max_output_kb: 256
+  params:
+    - {name: scope, type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$", required: true}
+  variants:
+    - versions: ">=3.1 <3.2"
+      http: &stats_scope {path: "/stats/csv", query: {scope: "{{scope}}"}}
+    - versions: ">=3.0 <3.1"
+      http: *stats_scope
+    - versions: ">=2.2 <2.3"
+      http: *stats_scope
+
+- id: haproxy.process_info
+  component: haproxy
+  title: 进程与资源上限
+  intent: "读取统计页头的版本、PID、连接上限、当前连接数和空闲率，判断进程更换和全局资源瓶颈。"
+  timeout_seconds: 10
+  max_output_kb: 16
+  variants:
+    - versions: ">=3.1 <3.2"
+      http: &process_info {path: "/stats/process"}
+    - versions: ">=3.0 <3.1"
+      http: *process_info
+    - versions: ">=2.2 <2.3"
+      http: *process_info
