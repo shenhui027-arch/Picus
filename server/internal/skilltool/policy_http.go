@@ -59,6 +59,34 @@ func httpPathSegment(field, template, token string) bool {
 	return field == "http.path" && strings.HasPrefix(template, "/") && slices.Contains(strings.Split(template, "/"), token)
 }
 
+func httpStringPathParameter(param Param, field, template, token string) bool {
+	_, allowed := httpPathSample(param.Pattern)
+	return param.Type == TypeString && allowed && httpPathSegment(field, template, token)
+}
+
+func httpPathSample(pattern string) (string, bool) {
+	switch pattern {
+	case eurekaApp:
+		return "PICUS", true
+	case httpIdentifier, elasticsearchIndex, elasticsearchRepo, eurekaVIP, eurekaInstance:
+		return "picus", true
+	case routerName, orchestratorHost, orchestratorCluster:
+		return "picus", true
+	case orchestratorUID:
+		return "1700000000:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", true
+	case elasticsearchPools:
+		return "write", true
+	case rabbitVhost:
+		return RabbitMQDefaultVhost, true
+	case rabbitQueue:
+		return "it:queue", true
+	case rabbitNode:
+		return "rabbit@picus", true
+	default:
+		return "", false
+	}
+}
+
 func safeHTTPPath(path string) bool {
 	return strings.HasPrefix(path, "/") && !strings.ContainsAny(path, "?#%\\") &&
 		!strings.Contains(path, "..") && !strings.Contains(path, "//") && !strings.ContainsFunc(path, unicode.IsControl)

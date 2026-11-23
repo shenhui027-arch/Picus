@@ -1,0 +1,190 @@
+- id: dolphinscheduler.health
+  component: dolphinscheduler
+  title: API 与子组件健康
+  intent: "核对元数据库及版本提供的 API、master、worker 和 alert 状态。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.3 <3.4"
+      http: {path: "/dolphinscheduler/actuator/health"}
+    - versions: ">=3.2 <3.3"
+      http: {path: "/dolphinscheduler/actuator/health"}
+    - versions: ">=3.1 <3.2"
+      http: {path: "/dolphinscheduler/actuator/health"}
+
+- id: dolphinscheduler.monitor_masters
+  component: dolphinscheduler
+  title: Master 注册与负载
+  intent: "查注册节点、心跳、负载与过载状态。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.3 <3.4"
+      http: {path: "/dolphinscheduler/monitor/MASTER"}
+    - versions: ">=3.2 <3.3"
+      http: {path: "/dolphinscheduler/monitor/MASTER"}
+    - versions: ">=3.1 <3.2"
+      http: {path: "/dolphinscheduler/monitor/masters"}
+
+- id: dolphinscheduler.monitor_workers
+  component: dolphinscheduler
+  title: Worker 注册与负载
+  intent: "查 worker 节点、心跳及版本提供的执行队列和线程数。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.3 <3.4"
+      http: {path: "/dolphinscheduler/monitor/WORKER"}
+    - versions: ">=3.2 <3.3"
+      http: {path: "/dolphinscheduler/monitor/WORKER"}
+    - versions: ">=3.1 <3.2"
+      http: {path: "/dolphinscheduler/monitor/workers"}
+
+- id: dolphinscheduler.monitor_alert_servers
+  component: dolphinscheduler
+  title: Alert Server 注册
+  intent: "核对告警节点是否在注册表里，结合待发告警数判断。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.3 <3.4"
+      http: {path: "/dolphinscheduler/monitor/ALERT_SERVER"}
+    - versions: ">=3.2 <3.3"
+      http: {path: "/dolphinscheduler/monitor/ALERT_SERVER"}
+
+- id: dolphinscheduler.monitor_databases
+  component: dolphinscheduler
+  title: 元数据库连接
+  intent: "查看数据库探活和连接计数，H2 的 maxConnections 为 0 时不能用于判断耗尽。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.3 <3.4"
+      http: {path: "/dolphinscheduler/monitor/databases"}
+    - versions: ">=3.2 <3.3"
+      http: {path: "/dolphinscheduler/monitor/databases"}
+    - versions: ">=3.1 <3.2"
+      http: {path: "/dolphinscheduler/monitor/databases"}
+
+- id: dolphinscheduler.worker_groups
+  component: dolphinscheduler
+  title: Worker 分组
+  intent: "分页核对分组地址和内置默认分组。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {name: "page", type: "int", min: 1, max: 999, default: "1"}
+    - {name: "size", type: "int", min: 1, max: 100, default: "10"}
+  variants:
+    - versions: ">=3.3 <3.4"
+      http: {path: "/dolphinscheduler/worker-groups", query: {pageNo: "{{page}}", pageSize: "{{size}}"}}
+    - versions: ">=3.2 <3.3"
+      http: {path: "/dolphinscheduler/worker-groups", query: {pageNo: "{{page}}", pageSize: "{{size}}"}}
+    - versions: ">=3.1 <3.2"
+      http: {path: "/dolphinscheduler/worker-groups", query: {pageNo: "{{page}}", pageSize: "{{size}}"}}
+
+- id: dolphinscheduler.queue_count
+  component: dolphinscheduler
+  title: 调度队列
+  intent: "核对当前用户可见的排队和等待终止的任务数。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.3 <3.4"
+      http: {path: "/dolphinscheduler/projects/analysis/queue-count"}
+    - versions: ">=3.2 <3.3"
+      http: {path: "/dolphinscheduler/projects/analysis/queue-count"}
+    - versions: ">=3.1 <3.2"
+      http: {path: "/dolphinscheduler/projects/analysis/queue-count"}
+
+- id: dolphinscheduler.command_state_count
+  component: dolphinscheduler
+  title: 命令失败统计
+  intent: "对比命令类型的 normalCount 与 errorCount 增量。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.3 <3.4"
+      http: {path: "/dolphinscheduler/projects/analysis/command-state-count"}
+    - versions: ">=3.2 <3.3"
+      http: {path: "/dolphinscheduler/projects/analysis/command-state-count"}
+    - versions: ">=3.1 <3.2"
+      http: {path: "/dolphinscheduler/projects/analysis/command-state-count"}
+
+- id: dolphinscheduler.task_state_count
+  component: dolphinscheduler
+  title: 任务状态分布
+  intent: "汇总可见任务状态，可用服务端本地时间限定时间窗。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {name: "start", type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"}
+    - {name: "end", type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"}
+  variants:
+    - versions: ">=3.3 <3.4"
+      http: {path: "/dolphinscheduler/projects/analysis/task-state-count", query: {startDate: "{{start}}", endDate: "{{end}}"}}
+    - versions: ">=3.2 <3.3"
+      http: {path: "/dolphinscheduler/projects/analysis/task-state-count", query: {startDate: "{{start}}", endDate: "{{end}}"}}
+    - versions: ">=3.1 <3.2"
+      http: {path: "/dolphinscheduler/projects/analysis/task-state-count", query: {startDate: "{{start}}", endDate: "{{end}}"}}
+
+- id: dolphinscheduler.workflow_state_count
+  component: dolphinscheduler
+  title: 工作流状态分布
+  intent: "汇总可见工作流状态，可用服务端本地时间限定时间窗。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {name: "start", type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"}
+    - {name: "end", type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"}
+  variants:
+    - versions: ">=3.3 <3.4"
+      http: {path: "/dolphinscheduler/projects/analysis/workflow-state-count", query: {startDate: "{{start}}", endDate: "{{end}}"}}
+    - versions: ">=3.2 <3.3"
+      http: {path: "/dolphinscheduler/projects/analysis/process-state-count", query: {startDate: "{{start}}", endDate: "{{end}}"}}
+    - versions: ">=3.1 <3.2"
+      http: {path: "/dolphinscheduler/projects/analysis/process-state-count", query: {startDate: "{{start}}", endDate: "{{end}}"}}
+
+- id: dolphinscheduler.metric
+  component: dolphinscheduler
+  title: 连接池、JVM 与调度指标
+  intent: "查询已核实的通用指标。尚未注册的指标可能返回 404。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {name: "name", type: "enum", values: ["jvm.memory.used", "jvm.threads.live", "process.cpu.usage", "system.cpu.usage", "hikaricp.connections.active", "hikaricp.connections.pending", "hikaricp.connections.max", "ds.alert.pending", "ds.worker.full.submit.queue.count", "ds.worker.overload.count", "ds.workflow.instance.running"], default: "hikaricp.connections.pending"}
+  variants:
+    - versions: ">=3.3 <3.4"
+      http: {path: "/dolphinscheduler/actuator/metrics/{{name}}"}
+    - versions: ">=3.2 <3.3"
+      http: {path: "/dolphinscheduler/actuator/metrics/{{name}}"}
+    - versions: ">=3.1 <3.2"
+      http: {path: "/dolphinscheduler/actuator/metrics/{{name}}"}
+
+- id: dolphinscheduler.prometheus_subset
+  component: dolphinscheduler
+  title: 有限 Prometheus 指标
+  intent: "用固定名称批量查询，未注册的名称不会出现。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {name: "names", type: "string", pattern: "^[a-z][a-z0-9_]{0,32}(,[a-z][a-z0-9_]{0,32}){0,19}$", default: "ds_alert_pending,ds_task_running,hikaricp_connections_pending"}
+  variants:
+    - versions: ">=3.3 <3.4"
+      http: {path: "/dolphinscheduler/actuator/prometheus", query: {includedNames: "{{names}}"}}
+    - versions: ">=3.2 <3.3"
+      http: {path: "/dolphinscheduler/actuator/prometheus", query: {includedNames: "{{names}}"}}
+    - versions: ">=3.1 <3.2"
+      http: {path: "/dolphinscheduler/actuator/prometheus", query: {includedNames: "{{names}}"}}

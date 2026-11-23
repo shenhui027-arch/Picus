@@ -28,7 +28,7 @@ func CheckOperationRequest(component string, r Request) *Violation {
 func checkRequest(component string, r Request, catalog bool) *Violation {
 	info, ok := LookupComponent(component)
 	field := r.field()
-	if !ok || field == "" || field != requestField(info.Protocol) {
+	if !ok || !matchesRequestField(info.Protocol, field) {
 		return refuseRequest("request.protocol", field, "请求必须且只能填写与组件协议匹配的字段")
 	}
 	switch info.Protocol {
@@ -40,7 +40,7 @@ func checkRequest(component string, r Request, catalog bool) *Violation {
 			!strings.HasPrefix(strings.ToUpper(strings.TrimSpace(r.SQL.Statement)), "SHOW ")) {
 			return refuseRequest("sql.syntax", "sql", "columns 只允许在 MySQL 协议目录 SHOW 中填写固定列名")
 		}
-		return checkMySQLRequest(info.SQL, r.SQL.Statement, catalog)
+		return checkMySQLRequest(info.SQL, r.SQL.Statement, catalog, component == ComponentMySQL)
 	case ProtocolPostgres:
 		if !slices.Contains(postgresFormats, r.SQL.Format) || r.SQL.Columns != "" ||
 			r.SQL.Database != "" && !matchHTTPPattern(databaseNamePattern, r.SQL.Database) {
@@ -57,6 +57,11 @@ func checkRequest(component string, r Request, catalog bool) *Violation {
 		}
 	case ProtocolHTTP:
 		return checkHTTPRequest(info.HTTP, r.HTTP)
+	case ProtocolClickHouse:
+		if r.HTTP != nil {
+			return checkHTTPRequest(info.HTTP, r.HTTP)
+		}
+		return checkClickHouseSQL(r.SQL)
 	case ProtocolKeepalived:
 		return checkKeepalivedRequest(r.Keepalived)
 	}
@@ -254,7 +259,12 @@ const defaultHTTPQueryValue = `^[A-Za-z0-9_.,:-]{1,128}$`
 func checkHTTPRequest(spec *HTTPSpec, r *HTTPRequest) *Violation {
 	// Each route is reviewed for read-only behavior before registration.
 	bad := refuseRequest("http.path", "http", "HTTP 路径不在允许的范围内")
-	if r == nil || !safeHTTPPath(r.Path) || strings.ContainsAny(r.Path, " ;") || slices.Contains(strings.Split(r.Path, "/"), ".") {
+	if r == nil {
+		return bad
+	}
+	path := r.Path
+	if !safeHTTPPath(path) || strings.ContainsAny(path, " ;") || slices.Contains(strings.Split(path, "/"), ".") ||
+		spec.checkPath != nil && !spec.checkPath(r.Path) {
 		return bad
 	}
 	var route *HTTPRoute

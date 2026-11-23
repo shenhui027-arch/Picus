@@ -292,6 +292,110 @@
           message: "数据源未开启：Performance Schema 未启用。"
       sql: {"statement":"SELECT variable_name, variable_value FROM performance_schema.global_status WHERE variable_name IN ('wsrep_ready', 'wsrep_connected', 'wsrep_cluster_status', 'wsrep_cluster_size', 'wsrep_cluster_conf_id', 'wsrep_cluster_weight', 'wsrep_local_state', 'wsrep_local_state_comment', 'wsrep_flow_control_paused', 'wsrep_flow_control_paused_ns', 'wsrep_flow_control_sent', 'wsrep_flow_control_recv', 'wsrep_local_recv_queue_avg', 'wsrep_local_send_queue_avg', 'wsrep_cert_deps_distance', 'wsrep_last_committed', 'wsrep_local_cert_failures', 'wsrep_local_bf_aborts', 'wsrep_desync_count') ORDER BY variable_name LIMIT 24","format":"batch"}
 
+- id: mysql.galera_cluster
+  component: mysql
+  title: "Galera 成员与一致性"
+  intent: "比较各节点 UUID、成员地址、EVS 状态和驱逐记录。"
+  timeout_seconds: 10
+  max_rows: 64
+  max_output_kb: 32
+  variants:
+    - versions: ">=11.4 <11.5"
+      when: {"flavor":"mariadb","cluster":"galera"}
+      sql: &galera_cluster_mariadb {"statement":"SELECT variable_name, variable_value FROM information_schema.global_status WHERE variable_name IN ('wsrep_local_state_uuid','wsrep_cluster_state_uuid','wsrep_gcomm_uuid','wsrep_local_index','wsrep_incoming_addresses','wsrep_evs_state','wsrep_evs_delayed','wsrep_evs_evict_list','wsrep_evs_repl_latency','wsrep_protocol_version','wsrep_provider_name','wsrep_provider_version','wsrep_gmcast_segment','wsrep_applier_thread_count','wsrep_thread_count','wsrep_cluster_capabilities') ORDER BY variable_name LIMIT 24","format":"batch"}
+    - versions: ">=10.6 <10.7"
+      when: {"flavor":"mariadb","cluster":"galera"}
+      sql: *galera_cluster_mariadb
+    - versions: ">=8.0 <8.1"
+      when: {"flavor":"mysql","cluster":"galera"}
+      requires:
+        - name: performance_schema
+          sql: {"statement":"SELECT @@performance_schema","format":"batch-noheader"}
+          expect: "1|ON"
+          message: "数据源未开启：Performance Schema 未启用。"
+      sql: {"statement":"SELECT variable_name, variable_value FROM performance_schema.global_status WHERE variable_name IN ('wsrep_local_state_uuid','wsrep_cluster_state_uuid','wsrep_gcomm_uuid','wsrep_local_index','wsrep_incoming_addresses','wsrep_evs_state','wsrep_evs_delayed','wsrep_evs_evict_list','wsrep_evs_repl_latency','wsrep_protocol_version','wsrep_provider_name','wsrep_provider_version','wsrep_gmcast_segment','wsrep_thread_count','wsrep_last_applied','wsrep_flow_control_status','wsrep_gcache_pool_size','wsrep_cert_bucket_count','wsrep_cluster_capabilities') ORDER BY variable_name LIMIT 24","format":"batch"}
+
+- id: mysql.galera_replication
+  component: mysql
+  title: "Galera 复制队列与并行度"
+  intent: "核对复制吞吐、队列极值、冲突重放、并行度和流控。"
+  timeout_seconds: 10
+  max_rows: 64
+  max_output_kb: 32
+  variants:
+    - versions: ">=11.4 <11.5"
+      when: {"flavor":"mariadb","cluster":"galera"}
+      sql: &galera_replication_mariadb {"statement":"SELECT variable_name, variable_value FROM information_schema.global_status WHERE variable_name IN ('wsrep_local_commits','wsrep_local_replays','wsrep_replicated','wsrep_replicated_bytes','wsrep_received','wsrep_received_bytes','wsrep_local_send_queue','wsrep_local_send_queue_max','wsrep_local_send_queue_min','wsrep_local_recv_queue','wsrep_local_recv_queue_max','wsrep_local_recv_queue_min','wsrep_apply_oooe','wsrep_apply_oool','wsrep_apply_window','wsrep_commit_oooe','wsrep_commit_oool','wsrep_commit_window','wsrep_flow_control_active','wsrep_flow_control_requested','wsrep_cert_index_size','wsrep_cert_interval','wsrep_open_transactions','wsrep_open_connections','wsrep_local_cached_downto','wsrep_repl_data_bytes','wsrep_causal_reads') ORDER BY variable_name LIMIT 40","format":"batch"}
+    - versions: ">=10.6 <10.7"
+      when: {"flavor":"mariadb","cluster":"galera"}
+      sql: *galera_replication_mariadb
+    - versions: ">=8.0 <8.1"
+      when: {"flavor":"mysql","cluster":"galera"}
+      requires:
+        - name: performance_schema
+          sql: {"statement":"SELECT @@performance_schema","format":"batch-noheader"}
+          expect: "1|ON"
+          message: "数据源未开启：Performance Schema 未启用。"
+      sql: {"statement":"SELECT variable_name, variable_value FROM performance_schema.global_status WHERE variable_name IN ('wsrep_local_commits','wsrep_local_replays','wsrep_replicated','wsrep_replicated_bytes','wsrep_received','wsrep_received_bytes','wsrep_local_send_queue','wsrep_local_send_queue_max','wsrep_local_send_queue_min','wsrep_local_recv_queue','wsrep_local_recv_queue_max','wsrep_local_recv_queue_min','wsrep_apply_oooe','wsrep_apply_oool','wsrep_apply_window','wsrep_commit_oooe','wsrep_commit_oool','wsrep_commit_window','wsrep_flow_control_interval','wsrep_flow_control_interval_low','wsrep_flow_control_interval_high','wsrep_flow_control_status','wsrep_cert_index_size','wsrep_cert_interval','wsrep_open_transactions','wsrep_open_connections','wsrep_local_cached_downto','wsrep_repl_data_bytes','wsrep_causal_reads') ORDER BY variable_name LIMIT 40","format":"batch"}
+
+- id: mysql.galera_settings
+  component: mysql
+  title: "Galera 关键配置"
+  intent: "核对 SST、脱同步、并行和一致性配置，识别配置差异。"
+  timeout_seconds: 10
+  max_rows: 64
+  max_output_kb: 32
+  variants:
+    - versions: ">=11.4 <11.5"
+      when: {"flavor":"mariadb","cluster":"galera"}
+      sql: &galera_settings_mariadb {"statement":"SELECT variable_name, variable_value FROM information_schema.global_variables WHERE variable_name IN ('wsrep_on','wsrep_cluster_name','wsrep_cluster_address','wsrep_node_name','wsrep_node_address','wsrep_node_incoming_address','wsrep_sst_method','wsrep_sst_donor','wsrep_sst_donor_rejects_queries','wsrep_slave_threads','wsrep_desync','wsrep_reject_queries','wsrep_dirty_reads','wsrep_osu_method','wsrep_retry_autocommit','wsrep_certify_nonpk','wsrep_max_ws_size','wsrep_max_ws_rows','wsrep_log_conflicts','wsrep_auto_increment_control','wsrep_forced_binlog_format','wsrep_sync_wait','wsrep_trx_fragment_size','wsrep_trx_fragment_unit','wsrep_mode','wsrep_strict_ddl','wsrep_gtid_mode','wsrep_provider','innodb_autoinc_lock_mode','binlog_format','innodb_flush_log_at_trx_commit','sync_binlog') ORDER BY variable_name LIMIT 48","format":"batch"}
+    - versions: ">=10.6 <10.7"
+      when: {"flavor":"mariadb","cluster":"galera"}
+      sql: *galera_settings_mariadb
+    - versions: ">=8.0 <8.1"
+      when: {"flavor":"mysql","cluster":"galera"}
+      requires:
+        - name: performance_schema
+          sql: {"statement":"SELECT @@performance_schema","format":"batch-noheader"}
+          expect: "1|ON"
+          message: "数据源未开启：Performance Schema 未启用。"
+      sql: {"statement":"SELECT variable_name, variable_value FROM performance_schema.global_variables WHERE variable_name IN ('wsrep_on','wsrep_cluster_name','wsrep_cluster_address','wsrep_node_name','wsrep_node_address','wsrep_node_incoming_address','wsrep_sst_method','wsrep_sst_donor','wsrep_sst_donor_rejects_queries','wsrep_applier_threads','wsrep_slave_threads','pxc_strict_mode','pxc_maint_mode','pxc_encrypt_cluster_traffic','wsrep_desync','wsrep_reject_queries','wsrep_dirty_reads','wsrep_osu_method','wsrep_retry_autocommit','wsrep_certify_nonpk','wsrep_max_ws_size','wsrep_max_ws_rows','wsrep_log_conflicts','wsrep_auto_increment_control','wsrep_forced_binlog_format','wsrep_sync_wait','wsrep_trx_fragment_size','wsrep_trx_fragment_unit','wsrep_gtid_mode','wsrep_provider','innodb_autoinc_lock_mode','binlog_format','innodb_flush_log_at_trx_commit','sync_binlog') ORDER BY variable_name LIMIT 48","format":"batch"}
+
+- id: mysql.galera_provider_tuning
+  component: mysql
+  title: "Galera provider 调优项"
+  intent: "只投影已核实的缓存、流控、超时、仲裁与 SSL 开关值。"
+  timeout_seconds: 10
+  max_rows: 64
+  max_output_kb: 32
+  variants:
+    - versions: ">=11.4 <11.5"
+      when: {"flavor":"mariadb","cluster":"galera"}
+      sql: &galera_provider_tuning_mariadb {"statement":"SELECT REGEXP_SUBSTR(@@GLOBAL.wsrep_provider_options, 'gcache\\\\.size = [^;]+') AS gcache_size, REGEXP_SUBSTR(@@GLOBAL.wsrep_provider_options, 'gcs\\\\.fc_limit = [^;]+') AS fc_limit, REGEXP_SUBSTR(@@GLOBAL.wsrep_provider_options, 'gcs\\\\.fc_factor = [^;]+') AS fc_factor, REGEXP_SUBSTR(@@GLOBAL.wsrep_provider_options, 'evs\\\\.suspect_timeout = [^;]+') AS evs_suspect, REGEXP_SUBSTR(@@GLOBAL.wsrep_provider_options, 'evs\\\\.inactive_timeout = [^;]+') AS evs_inactive, REGEXP_SUBSTR(@@GLOBAL.wsrep_provider_options, 'evs\\\\.auto_evict = [^;]+') AS evs_auto_evict, REGEXP_SUBSTR(@@GLOBAL.wsrep_provider_options, 'pc\\\\.weight = [^;]+') AS pc_weight, REGEXP_SUBSTR(@@GLOBAL.wsrep_provider_options, 'pc\\\\.ignore_quorum = [^;]+') AS pc_ignore_quorum, REGEXP_SUBSTR(@@GLOBAL.wsrep_provider_options, 'socket\\\\.ssl = [^;]+') AS socket_ssl, REGEXP_SUBSTR(@@GLOBAL.wsrep_provider_options, 'repl\\\\.max_ws_size = [^;]+') AS max_ws_size","format":"batch"}
+    - versions: ">=10.6 <10.7"
+      when: {"flavor":"mariadb","cluster":"galera"}
+      sql: *galera_provider_tuning_mariadb
+    - versions: ">=8.0 <8.1"
+      when: {"flavor":"mysql","cluster":"galera"}
+      sql: *galera_provider_tuning_mariadb
+
+- id: mysql.pxc_cluster_view
+  component: mysql
+  title: "PXC 集群成员视图"
+  intent: "集中查看成员、同步状态和所属段，再对照节点视角。"
+  timeout_seconds: 10
+  max_rows: 64
+  max_output_kb: 32
+  variants:
+    - versions: ">=8.0 <8.1"
+      when: {"flavor":"mysql","cluster":"galera"}
+      requires:
+        - name: performance_schema
+          sql: {"statement":"SELECT @@performance_schema","format":"batch-noheader"}
+          expect: "1|ON"
+          message: "数据源未开启：Performance Schema 未启用。"
+      sql: {"statement":"SELECT host_name, uuid, status, local_index, segment FROM performance_schema.pxc_cluster_view ORDER BY local_index LIMIT 32","format":"batch"}
+
 - id: mysql.group_members
   component: mysql
   title: "组复制成员"

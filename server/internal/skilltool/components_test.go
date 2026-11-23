@@ -7,8 +7,8 @@ import (
 )
 
 func TestRegisteredComponents(t *testing.T) {
-	want := []string{"alertmanager", "docker", "doris", "grafana", "kafka", "keepalived", "loki", "mysql", "otel-collector",
-		"postgres", "prometheus", "proxysql", "redis", "starrocks", "tempo", "tidb", "tidb-pd", "zookeeper", "zookeeper-admin"}
+	want := []string{"alertmanager", "clickhouse", "docker", "dolphinscheduler", "doris", "elasticsearch", "eureka", "grafana", "haproxy", "kafka", "keepalived", "loki", "mysql", "mysqlrouter", "nacos", "nginx", "orchestrator", "otel-collector",
+		"postgres", "prometheus", "proxysql", "rabbitmq", "redis", "starrocks", "tempo", "tidb", "tidb-pd", "zookeeper", "zookeeper-admin"}
 	if !reflect.DeepEqual(Components, want) {
 		t.Fatalf("registered names: %v", Components)
 	}
@@ -17,6 +17,16 @@ func TestRegisteredComponents(t *testing.T) {
 		tls                             bool
 	}{
 		{"alertmanager", ProtocolHTTP, "", "", true},
+		{"clickhouse", ProtocolClickHouse, "", "", true},
+		{"haproxy", ProtocolHTTP, "", "", true},
+		{"elasticsearch", ProtocolHTTP, "", "", true},
+		{"rabbitmq", ProtocolHTTP, "", "", true},
+		{"mysqlrouter", ProtocolHTTP, "", "", true},
+		{"orchestrator", ProtocolHTTP, "", "", true},
+		{"nacos", ProtocolHTTP, "", "", true},
+		{"eureka", ProtocolHTTP, "", "", true},
+		{"dolphinscheduler", ProtocolHTTP, "", "", true},
+		{"nginx", ProtocolHTTP, "", "", true},
 		{"docker", ProtocolHTTP, DockerSocket, "", false},
 		{"grafana", ProtocolHTTP, "", "", true},
 		{"keepalived", ProtocolKeepalived, "", "", false},
@@ -45,6 +55,10 @@ func TestRegisteredComponents(t *testing.T) {
 		case ProtocolMySQL, ProtocolPostgres:
 			if info.SQL == nil || info.SQL.Family != tc.protocol || info.HTTP != nil {
 				t.Errorf("%s SQL registry entry: %+v", tc.name, info)
+			}
+		case ProtocolClickHouse:
+			if info.HTTP == nil || len(info.HTTP.Routes) != 2 || len(info.Traits["session_readonly"]) != 3 {
+				t.Errorf("%s HTTP and traits: %+v", tc.name, info)
 			}
 		case ProtocolHTTP:
 			if info.HTTP == nil || len(info.HTTP.Routes) == 0 || info.SQL != nil ||

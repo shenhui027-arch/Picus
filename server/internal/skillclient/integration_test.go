@@ -113,6 +113,11 @@ func seriesCeiling(series string) string {
 var itExpectedFields = map[string][]string{
 	"starrocks.global_queries":             {"QueryId", "ExecTime", "MemoryUsage"},
 	"mysql.replication_workers":            {"channel_name", "worker_id", "service_state", "last_error_number"},
+	"mysql.galera_cluster":                 {"wsrep_cluster_state_uuid", "wsrep_incoming_addresses"},
+	"mysql.galera_replication":             {"wsrep_local_recv_queue_max", "wsrep_replicated_bytes"},
+	"mysql.galera_settings":                {"wsrep_sst_method", "wsrep_cluster_address"},
+	"mysql.galera_provider_tuning":         {"gcache_size", "pc.ignore_quorum"},
+	"mysql.pxc_cluster_view":               {"host_name", "local_index", "SYNCED"},
 	"mysql.galera_status":                  {"wsrep_cluster_status", "wsrep_ready", "wsrep_local_state_comment", "wsrep_flow_control_paused"},
 	"mysql.group_members":                  {"member_state", "member_host", "member_port"},
 	"mysql.group_member_stats":             {"count_transactions_in_queue", "count_conflicts_detected"},

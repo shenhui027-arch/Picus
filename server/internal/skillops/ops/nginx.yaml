@@ -1,0 +1,11 @@
+- id: nginx.stub_status
+  component: nginx
+  title: 连接与请求状态
+  intent: "读取 stub_status 的当前连接和累计请求。比较 accepts 与 handled，计算速率时需要两次采样。"
+  timeout_seconds: 10
+  max_output_kb: 4
+  variants:
+    - versions: ">=1.28 <2"
+      http: &stub_status {path: "/nginx_status"}
+    - versions: ">=1.20 <1.28"
+      http: *stub_status

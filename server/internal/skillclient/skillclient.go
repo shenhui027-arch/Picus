@@ -74,20 +74,28 @@ type Target struct {
 	Username     string
 	Password     string
 	Database     string
+	StatusPath   string
+	StatsURI     string
+	ContextPath  string
 	TLS          string
 	CA           []byte
 	ClientConfig []byte
 	// ReadFile opens files named by client_config under the Edge's protected file rules.
 	// A nil function refuses every file.
-	ReadFile      func(path string) ([]byte, error)
-	Timeout       time.Duration
-	Dialer        *Dialer
-	secrets       []string
-	probedVersion Detected
+	ReadFile        func(path string) ([]byte, error)
+	Timeout         time.Duration
+	Dialer          *Dialer
+	secrets         []string
+	probedVersion   Detected
+	responseVersion string
+	nginxPrefetch   *httpPrefetch
 }
 
 // ProbedVersion returns the version and traits read during a successful Probe.
 func (t *Target) ProbedVersion() Detected { return t.probedVersion }
+
+// ResponseVersion 返回操作响应中确认的版本，供先前探测失败时使用。
+func (t *Target) ResponseVersion() string { return t.responseVersion }
 
 // AddSecret marks a credential discovered in the local client configuration.
 func (t *Target) AddSecret(s string) {

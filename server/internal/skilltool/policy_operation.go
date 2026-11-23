@@ -32,7 +32,7 @@ func checkOperationStructure(t Tool) *Violation {
 				return refuseRequest("request.protocol", base+".when."+key, "该组件没有登记这个特征或取值")
 			}
 		}
-		if !ok || variant.Request.field() == "" || variant.Request.field() != requestField(info.Protocol) {
+		if !ok || !matchesRequestField(info.Protocol, variant.Request.field()) {
 			return refuseRequest("request.protocol", base+".request", "请求必须且只能填写与组件协议匹配的字段")
 		}
 	}
@@ -94,7 +94,7 @@ func checkOperationVariant(component string, r Request, params map[string]Param)
 			name := match[1]
 			param := params[name]
 			if match[0] != template && param.Type != TypeInt && param.Type != TypeEnum &&
-				!(param.Type == TypeString && param.Pattern == httpIdentifier && httpPathSegment(field, template, match[0])) {
+				!(httpStringPathParameter(param, field, template, match[0])) {
 				return "", fmt.Errorf("内嵌占位符必须是整数或枚举")
 			}
 			var values []string
@@ -142,7 +142,7 @@ func checkOperationVariant(component string, r Request, params map[string]Param)
 	var expand func(int) *Violation
 	expand = func(i int) *Violation {
 		if i == len(names) {
-			rendered, err := RenderRequest(r, values)
+			rendered, err := RenderRequest(component, r, values)
 			if err != nil {
 				return refuseRequest("request.protocol", r.field(), err.Error())
 			}
@@ -165,6 +165,12 @@ func checkOperationVariant(component string, r Request, params map[string]Param)
 func operationStringSample(param Param, field string) (string, bool) {
 	switch field {
 	case "http.path":
+		return httpPathSample(param.Pattern)
+	case "http.query.s":
+		return "picus", param.Pattern == orchestratorSearch
+	case "http.query.name":
+		return "picus", param.Pattern == rabbitQueueFilter || param.Pattern == defaultHTTPQueryValue
+	case "http.query.scope":
 		return "picus", param.Pattern == httpIdentifier
 	case "http.query.scrapePool":
 		return "picus", param.Pattern == scrapePoolName
@@ -176,6 +182,14 @@ func operationStringSample(param Param, field string) (string, bool) {
 			return `{job="picus"}`, true
 		}
 		return "picus", param.Pattern == defaultHTTPQueryValue
+	case "http.query.serviceName", "http.query.groupName", "http.query.serviceNameParam", "http.query.groupNameParam", "http.query.clusters", "http.query.clusterName":
+		return "picus", param.Pattern == nacosName
+	case "http.query.namespaceId":
+		return "picus", param.Pattern == nacosNamespace
+	case "http.query.includedNames":
+		return "ds_alert_pending", param.Pattern == dolphinNames
+	case "http.query.startDate", "http.query.endDate":
+		return "2026-01-01 00:00:00", param.Pattern == dolphinDate
 	case "sql.database":
 		return "picus", param.Pattern == databaseNamePattern
 	case "kafka.params.group", "kafka.params.topic":

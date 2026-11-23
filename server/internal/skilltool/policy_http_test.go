@@ -88,8 +88,8 @@ func TestHTTPRequiresAnExplicitReadOnlyRoute(t *testing.T) {
 				continue
 			}
 			v := CheckRequest(component, Request{HTTP: &HTTPRequest{Path: path}})
-			// This path is registered on Grafana only, independently of the synthetic policy above.
-			if component == "grafana" && path == "/api/health" {
+			// Grafana and Orchestrator explicitly register the health route.
+			if path == "/api/health" && (component == "grafana" || component == "orchestrator") {
 				if v != nil {
 					t.Errorf("%s refused %s: %v", component, path, v)
 				}

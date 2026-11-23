@@ -23,6 +23,15 @@ func upstreamHTTPQuery(component string, request *skilltool.HTTPRequest) url.Val
 		query.Set(key, value)
 	}
 	switch component {
+	case "elasticsearch":
+		filter := query.Get("filter_path")
+		if request.Path == "/" && filter == "" {
+			filter = skilltool.ElasticsearchInfoFilter
+		}
+		if filter != "" {
+			// filter_path 同样作用于错误正文，要保留服务端的异常类型和原因。
+			query.Set("filter_path", filter+",error.type,error.reason")
+		}
 	case "loki":
 		if strings.HasPrefix(request.Path, "/loki/api/v1/index/") {
 			start, _ := strconv.Atoi(query.Get("start"))
@@ -102,6 +111,10 @@ func sensitiveHTTPResponse(component, path string) bool {
 func writeComponentHTTP(out io.Writer, component string, request *skilltool.HTTPRequest, body []byte, limit int, cut bool) error {
 	path := request.Path
 	switch {
+	case component == "haproxy" && path == skilltool.HAProxyCSVRoute:
+		return writeHAProxyCSV(out, body, limit, cut)
+	case component == "haproxy" && path == skilltool.HAProxyProcessRoute:
+		return writeHAProxyProcess(out, body, limit, cut)
 	case component == "docker":
 		return writeDockerHTTP(out, request, body, limit, cut)
 	case component == "otel-collector" && path == "/metrics":

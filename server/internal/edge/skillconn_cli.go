@@ -29,12 +29,13 @@ const connectionNameError = "连接名只能用小写字母、数字和 . _ -，
 // (including a connection that did not pass its test), 2 usage. Nothing it prints holds a password.
 func RunConnections(args []string, file string, stdin *os.File, stdout, stderr io.Writer) int {
 	usage := fmt.Sprintf(`用法：
-  picus-edge connections add <名字> --component <组件> --address <host:port> [--user <用户>] [--password-stdin | --password-file <路径>] [--database <库>] [--client-config <路径>] [--tls verify|skip-verify|disable] [--ca-file <路径>] [--scripts]
+  picus-edge connections add <名字> --component <组件> --address <host:port> [--user <用户>] [--password-stdin | --password-file <路径>] [--database <库>] [--status-path <nginx 路径> | --stats-uri <HAProxy URI>] [--context-path <Web 前缀>] [--client-config <路径>] [--tls verify|skip-verify|disable] [--ca-file <路径>] [--scripts]
   picus-edge connections test [<名字> | --component docker|keepalived]
   picus-edge connections list
   picus-edge connections remove <名字>
 组件：%s；技能自带的脚本工具用的组件名也可以登记。
 Docker 和 keepalived 直接读取本机资源，无需 --address 或登记。Prometheus、Alertmanager、Grafana、Loki、Tempo、otel-collector 必须登记地址；Collector 的监控、健康和 zPages 端口可以分开登记。
+ClickHouse 登记 HTTP(S) 地址。nginx 的 --status-path 默认 /nginx_status，HAProxy 的 --stats-uri 默认 /stats。
 客户端配置：Kafka 用 client.properties，MySQL 协议组件用 defaults 文件。
 口令不能写在命令行上：用 --password-stdin 从标准输入读，用 --password-file 指向已有的口令文件，或者两样都不给，在终端上输入（不回显）。
 TLS：MySQL 默认校验服务端证书；自签证书用 --ca-file 指定 CA，确认网络可信时可用 --tls skip-verify。Redis、Kafka、TiDB、StarRocks、Doris 和 HTTP 组件默认不用 TLS。PostgreSQL 默认 prefer，先试 TLS，失败时回退明文。
@@ -92,6 +93,9 @@ func connectionsAdd(args []string, file string, stdin *os.File, stdout, stderr i
 	passwordStdin := fs.Bool("password-stdin", false, "")
 	fs.StringVar(&conn.PasswordFile, "password-file", "", "")
 	fs.StringVar(&conn.Database, "database", "", "")
+	fs.StringVar(&conn.StatusPath, "status-path", "", "")
+	fs.StringVar(&conn.StatsURI, "stats-uri", "", "")
+	fs.StringVar(&conn.ContextPath, "context-path", "", "")
 	fs.StringVar(&conn.ClientConfig, "client-config", "", "")
 	fs.StringVar(&conn.TLS, "tls", "", "")
 	fs.StringVar(&conn.CAFile, "ca-file", "", "")
@@ -134,6 +138,8 @@ func connectionsAdd(args []string, file string, stdin *os.File, stdout, stderr i
 		}
 	})
 	info, registered := skilltool.LookupComponent(conn.Component)
+	_, _, validStatusEndpoint := skilltool.StatusEndpoint(conn.Component, conn.StatusPath, conn.StatsURI)
+	_, validContextPath := skilltool.HTTPContextPath(conn.Component, conn.ContextPath)
 	var invalid string
 	switch {
 	case !skillConnComponent.MatchString(conn.Component):
@@ -144,6 +150,10 @@ func connectionsAdd(args []string, file string, stdin *os.File, stdout, stderr i
 		invalid = "--address 必填，请填写有效的 host:port。"
 	case !skillConnUser.MatchString(conn.Username):
 		invalid = "--user 只能用可见的 ASCII 字符，最长 128 个字符。"
+	case !validContextPath:
+		invalid = "--context-path 只支持 Nacos、Eureka 和 DolphinScheduler 的 Web 路径前缀。"
+	case !validStatusEndpoint:
+		invalid = "--status-path 只支持 nginx 状态路径，--stats-uri 只支持 HAProxy stats URI（查询串只能是 ?stats）。"
 	case !skillConnDatabase.MatchString(conn.Database):
 		invalid = "--database 只能用字母、数字和 _，最长 64 个字符。"
 	case passwordStdinSet && passwordFileSet:
@@ -627,7 +637,7 @@ func testConnection(ctx context.Context, r *skillToolRunner, driver skillclient.
 		return false, fmt.Sprintf("超时（10 秒），地址 %s 可能不通", conn.Address)
 	}
 	if err == nil {
-		key := newSkillVersionKey(conn.Component, conn.Name, conn.Address)
+		key := conn.versionKey()
 		r.versions.put(key, skillVersion{Detected: target.ProbedVersion(), at: time.Now()})
 		return true, fmt.Sprintf("%s（%d ms）", target.Sanitize(detail), time.Since(started).Milliseconds())
 	}

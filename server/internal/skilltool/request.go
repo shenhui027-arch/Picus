@@ -64,7 +64,7 @@ func (r Request) field() string {
 
 func requestField(protocol string) string {
 	switch protocol {
-	case ProtocolMySQL, ProtocolPostgres:
+	case ProtocolMySQL, ProtocolPostgres, ProtocolClickHouse:
 		return "sql"
 	case ProtocolZooKeeper:
 		return "four_letter"
@@ -73,9 +73,15 @@ func requestField(protocol string) string {
 	}
 }
 
+func matchesRequestField(protocol, field string) bool {
+	return field == requestField(protocol) || protocol == ProtocolClickHouse && field == "http"
+}
+
 // RuleHint says, in Chinese for the model, what may be changed after a refusal by rule and what not.
 func RuleHint(rule string) string {
 	switch rule {
+	case "clickhouse.sql":
+		return "使用单表 SELECT … FROM system.白名单表，指定诊断列和 LIMIT。禁止子查询、表函数、注释和 SETTINGS。"
 	case "sql.kind":
 		return "可以换成 SELECT、允许的 SHOW 或不实际执行查询的 EXPLAIN。禁止写入、SELECT INTO 和加行锁。"
 	case "sql.source":

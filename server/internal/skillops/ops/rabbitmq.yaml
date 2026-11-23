@@ -1,0 +1,390 @@
+- id: rabbitmq.overview
+  component: rabbitmq
+  title: 集群总览
+  intent: "核对集群、版本、监听、消息速率与无路由计数。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &overview {"path":"/api/overview"}
+    - versions: ">=3.12 <3.13"
+      http: *overview
+    - versions: ">=4.1 <4.2"
+      http: *overview
+
+- id: rabbitmq.nodes
+  component: rabbitmq
+  title: 节点与资源告警
+  intent: "看节点运行状态、分区和内存、磁盘、fd、socket 余量。"
+  timeout_seconds: 10
+  max_output_kb: 128
+  max_rows: 200
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &nodes {"path":"/api/nodes"}
+    - versions: ">=3.12 <3.13"
+      http: *nodes
+    - versions: ">=4.1 <4.2"
+      http: *nodes
+
+- id: rabbitmq.node_memory
+  component: rabbitmq
+  title: 节点内存组成
+  intent: "单次查询指定节点，辨别连接、队列进程和消息二进制占用。"
+  timeout_seconds: 15
+  max_output_kb: 64
+  params:
+    - {"name":"node","type":"string","pattern":"^[A-Za-z0-9_.-]{1,64}@[A-Za-z0-9_.-]{1,128}$","required":true}
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &node_memory {"path":"/api/nodes/{{node}}","query":{"memory":"true"}}
+    - versions: ">=3.12 <3.13"
+      http: *node_memory
+    - versions: ">=4.1 <4.2"
+      http: *node_memory
+
+- id: rabbitmq.health_alarms
+  component: rabbitmq
+  title: 集群资源告警
+  intent: "看集群内存、磁盘告警和受影响节点。503 也是检查结果。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &health_alarms {"path":"/api/health/checks/alarms"}
+    - versions: ">=3.12 <3.13"
+      http: *health_alarms
+    - versions: ">=4.1 <4.2"
+      http: *health_alarms
+
+- id: rabbitmq.health_local_alarms
+  component: rabbitmq
+  title: 本节点资源告警
+  intent: "确认接收请求的节点是否触发内存或磁盘告警。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &health_local_alarms {"path":"/api/health/checks/local-alarms"}
+    - versions: ">=3.12 <3.13"
+      http: *health_local_alarms
+    - versions: ">=4.1 <4.2"
+      http: *health_local_alarms
+
+- id: rabbitmq.health_port_listener
+  component: rabbitmq
+  title: 端口监听
+  intent: "确认指定端口正在监听，503 查看 missing。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  params:
+    - {"name":"port","type":"int","min":1,"max":65535,"default":"5672"}
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &health_port_listener {"path":"/api/health/checks/port-listener/{{port}}"}
+    - versions: ">=3.12 <3.13"
+      http: *health_port_listener
+    - versions: ">=4.1 <4.2"
+      http: *health_port_listener
+
+- id: rabbitmq.health_protocol_listener
+  component: rabbitmq
+  title: 协议监听
+  intent: "核对所需协议是否已启用并监听。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  params:
+    - {"name":"protocol","type":"enum","default":"amqp","values":["amqp","amqp-ssl","mqtt","mqtt-ssl","stomp","stomp-ssl","http","https","web-mqtt","web-stomp","clustering","http-prometheus","https-prometheus","stream","stream-ssl"]}
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &health_protocol_listener {"path":"/api/health/checks/protocol-listener/{{protocol}}"}
+    - versions: ">=3.12 <3.13"
+      http: *health_protocol_listener
+    - versions: ">=4.1 <4.2"
+      http: *health_protocol_listener
+
+- id: rabbitmq.health_virtual_hosts
+  component: rabbitmq
+  title: 虚拟主机进程健康
+  intent: "检查是否有虚拟主机进程树未启动。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &health_virtual_hosts {"path":"/api/health/checks/virtual-hosts"}
+    - versions: ">=3.12 <3.13"
+      http: *health_virtual_hosts
+    - versions: ">=4.1 <4.2"
+      http: *health_virtual_hosts
+
+- id: rabbitmq.health_certificate_expiration
+  component: rabbitmq
+  title: 证书到期检查
+  intent: "查看 TLS 监听器证书是否接近过期。没有 TLS 监听时也会返回 ok。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  params:
+    - {"name":"n","type":"int","min":1,"max":365,"default":"30"}
+    - {"name":"unit","type":"enum","values":["days","weeks","months","years"],"default":"days"}
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &health_certificate_expiration {"path":"/api/health/checks/certificate-expiration/{{n}}/{{unit}}"}
+    - versions: ">=3.12 <3.13"
+      http: *health_certificate_expiration
+    - versions: ">=4.1 <4.2"
+      http: *health_certificate_expiration
+
+- id: rabbitmq.health_mirror_sync
+  component: rabbitmq
+  title: 经典镜像同步检查
+  intent: "估算关闭此节点是否会影响同步镜像队列，仅用于 RabbitMQ 3.x。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &health_mirror_sync {"path":"/api/health/checks/node-is-mirror-sync-critical"}
+    - versions: ">=3.12 <3.13"
+      http: *health_mirror_sync
+
+- id: rabbitmq.health_quorum_critical
+  component: rabbitmq
+  title: 仲裁队列停机风险
+  intent: "检查关闭此节点是否可能导致仲裁队列失去多数。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &health_quorum_critical {"path":"/api/health/checks/node-is-quorum-critical"}
+    - versions: ">=3.12 <3.13"
+      http: *health_quorum_critical
+    - versions: ">=4.1 <4.2"
+      http: *health_quorum_critical
+
+- id: rabbitmq.queues
+  component: rabbitmq
+  title: 队列积压与消费者
+  intent: "分页查看积压、未确认和消费者。默认按总消息倒序。"
+  timeout_seconds: 15
+  max_output_kb: 128
+  max_rows: 200
+  params:
+    - {"name":"page","type":"int","min":1,"max":10000,"default":"1"}
+    - {"name":"page_size","type":"int","min":1,"max":200,"default":"50"}
+    - {"name":"sort","type":"enum","values":["name","messages","messages_ready","messages_unacknowledged","consumers","memory"],"default":"messages"}
+    - {"name":"name","type":"string","pattern":"^[A-Za-z0-9_.:-]{1,128}$"}
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &queues {"path":"/api/queues","query":{"page":"{{page}}","page_size":"{{page_size}}","columns":"name,vhost,type,state,messages,messages_ready,messages_unacknowledged,consumers,memory,node,policy,idle_since,leader,members,online","sort":"{{sort}}","sort_reverse":"true","name":"{{name}}","use_regex":"false"}}
+    - versions: ">=3.12 <3.13"
+      http: *queues
+    - versions: ">=4.1 <4.2"
+      http: *queues
+
+- id: rabbitmq.queues_vhost
+  component: rabbitmq
+  title: 虚拟主机队列
+  intent: "限定虚拟主机分页查看队列状态和积压。"
+  timeout_seconds: 15
+  max_output_kb: 128
+  max_rows: 200
+  params:
+    - {"name":"vhost","type":"string","pattern":"^(?:@default|[A-Za-z0-9_.:-]{1,64})$","default":"@default","description":"默认虚拟主机 / 用 @default 表示"}
+    - {"name":"page","type":"int","min":1,"max":10000,"default":"1"}
+    - {"name":"page_size","type":"int","min":1,"max":200,"default":"50"}
+    - {"name":"sort","type":"enum","values":["name","messages","messages_ready","messages_unacknowledged","consumers","memory"],"default":"messages"}
+    - {"name":"name","type":"string","pattern":"^[A-Za-z0-9_.:-]{1,128}$"}
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &queues_vhost {"path":"/api/queues/{{vhost}}","query":{"page":"{{page}}","page_size":"{{page_size}}","columns":"name,vhost,type,state,messages,messages_ready,messages_unacknowledged,consumers,memory,node,policy,idle_since,leader,members,online","sort":"{{sort}}","sort_reverse":"true","name":"{{name}}","use_regex":"false"}}
+    - versions: ">=3.12 <3.13"
+      http: *queues_vhost
+    - versions: ">=4.1 <4.2"
+      http: *queues_vhost
+
+- id: rabbitmq.queue_detail
+  component: rabbitmq
+  title: 单队列详情
+  intent: "定位队列状态、消费者、消息数量、策略和仲裁副本。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {"name":"vhost","type":"string","pattern":"^(?:@default|[A-Za-z0-9_.:-]{1,64})$","default":"@default","description":"默认虚拟主机 / 用 @default 表示"}
+    - {"name":"queue","type":"string","pattern":"^[A-Za-z0-9_.:-]{1,255}$","required":true}
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &queue_detail {"path":"/api/queues/{{vhost}}/{{queue}}"}
+    - versions: ">=3.12 <3.13"
+      http: *queue_detail
+    - versions: ">=4.1 <4.2"
+      http: *queue_detail
+
+- id: rabbitmq.queue_bindings
+  component: rabbitmq
+  title: 队列绑定
+  intent: "核对来源交换机和路由键，定位消息未路由到队列的原因。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {"name":"vhost","type":"string","pattern":"^(?:@default|[A-Za-z0-9_.:-]{1,64})$","default":"@default","description":"默认虚拟主机 / 用 @default 表示"}
+    - {"name":"queue","type":"string","pattern":"^[A-Za-z0-9_.:-]{1,255}$","required":true}
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &queue_bindings {"path":"/api/queues/{{vhost}}/{{queue}}/bindings"}
+    - versions: ">=3.12 <3.13"
+      http: *queue_bindings
+    - versions: ">=4.1 <4.2"
+      http: *queue_bindings
+
+- id: rabbitmq.connections
+  component: rabbitmq
+  title: 连接状态
+  intent: "分页核对连接阻塞、通道数、收发量和来源。"
+  timeout_seconds: 15
+  max_output_kb: 128
+  max_rows: 200
+  params:
+    - {"name":"page","type":"int","min":1,"max":10000,"default":"1"}
+    - {"name":"page_size","type":"int","min":1,"max":200,"default":"50"}
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &connections {"path":"/api/connections","query":{"page":"{{page}}","page_size":"{{page_size}}","columns":"name,user,state,channels,vhost,peer_host,connected_at,recv_oct,send_oct,send_pend,node"}}
+    - versions: ">=3.12 <3.13"
+      http: *connections
+    - versions: ">=4.1 <4.2"
+      http: *connections
+
+- id: rabbitmq.channels
+  component: rabbitmq
+  title: 通道状态
+  intent: "分页查看通道未确认、发布确认和 prefetch。"
+  timeout_seconds: 15
+  max_output_kb: 128
+  max_rows: 200
+  params:
+    - {"name":"page","type":"int","min":1,"max":10000,"default":"1"}
+    - {"name":"page_size","type":"int","min":1,"max":200,"default":"50"}
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &channels {"path":"/api/channels","query":{"page":"{{page}}","page_size":"{{page_size}}","columns":"name,connection_details,state,consumer_count,messages_unacknowledged,messages_unconfirmed,prefetch_count,vhost,user,number"}}
+    - versions: ">=3.12 <3.13"
+      http: *channels
+    - versions: ">=4.1 <4.2"
+      http: *channels
+
+- id: rabbitmq.consumers
+  component: rabbitmq
+  title: 虚拟主机消费者
+  intent: "查看队列消费者、确认方式和预取数，小心大虚拟主机的无分页开销。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  params:
+    - {"name":"vhost","type":"string","pattern":"^(?:@default|[A-Za-z0-9_.:-]{1,64})$","default":"@default","description":"默认虚拟主机 / 用 @default 表示"}
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &consumers {"path":"/api/consumers/{{vhost}}"}
+    - versions: ">=3.12 <3.13"
+      http: *consumers
+    - versions: ">=4.1 <4.2"
+      http: *consumers
+
+- id: rabbitmq.exchanges
+  component: rabbitmq
+  title: 交换机状态
+  intent: "分页比较入站和出站消息计数，排查交换机无路由。"
+  timeout_seconds: 15
+  max_output_kb: 128
+  max_rows: 200
+  params:
+    - {"name":"page","type":"int","min":1,"max":10000,"default":"1"}
+    - {"name":"page_size","type":"int","min":1,"max":200,"default":"50"}
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &exchanges {"path":"/api/exchanges","query":{"page":"{{page}}","page_size":"{{page_size}}","columns":"name,vhost,type,durable,auto_delete,internal,message_stats"}}
+    - versions: ">=3.12 <3.13"
+      http: *exchanges
+    - versions: ">=4.1 <4.2"
+      http: *exchanges
+
+- id: rabbitmq.vhosts
+  component: rabbitmq
+  title: 虚拟主机状态
+  intent: "查看各节点的虚拟主机运行状态与消息汇总。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &vhosts {"path":"/api/vhosts","query":{"columns":"name,cluster_state,messages,messages_ready,messages_unacknowledged"}}
+    - versions: ">=3.12 <3.13"
+      http: *vhosts
+    - versions: ">=4.1 <4.2"
+      http: *vhosts
+
+- id: rabbitmq.policies
+  component: rabbitmq
+  title: 队列策略
+  intent: "检查限长、TTL、死信、优先级和经典镜像等策略。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &policies {"path":"/api/policies"}
+    - versions: ">=3.12 <3.13"
+      http: *policies
+    - versions: ">=4.1 <4.2"
+      http: *policies
+
+- id: rabbitmq.shovels
+  component: rabbitmq
+  title: Shovel 状态
+  intent: "检查消息搬运链路是否启动、运行或终止。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &shovels {"path":"/api/shovels"}
+    - versions: ">=3.12 <3.13"
+      http: *shovels
+    - versions: ">=4.1 <4.2"
+      http: *shovels
+
+- id: rabbitmq.federation_links
+  component: rabbitmq
+  title: Federation 链路
+  intent: "查看上游、链路状态和失败原因。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=4.1 <4.2"
+      http: {"path":"/api/federation-links"}
+
+- id: rabbitmq.cluster_name
+  component: rabbitmq
+  title: 集群标识
+  intent: "核对连到的是告警对应的集群。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  variants:
+    - versions: ">=3.8 <3.9"
+      http: &cluster_name {"path":"/api/cluster-name"}
+    - versions: ">=3.12 <3.13"
+      http: *cluster_name
+    - versions: ">=4.1 <4.2"
+      http: *cluster_name
+
+- id: rabbitmq.feature_flags
+  component: rabbitmq
+  title: 特性开关
+  intent: "检查 4.1 特性开关状态及稳定级别。"
+  timeout_seconds: 10
+  max_output_kb: 64
+  max_rows: 200
+  variants:
+    - versions: ">=4.1 <4.2"
+      http: {"path":"/api/feature-flags"}

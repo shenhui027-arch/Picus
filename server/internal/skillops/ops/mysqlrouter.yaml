@@ -1,0 +1,264 @@
+- id: mysqlrouter.status
+  component: mysqlrouter
+  title: "Router 进程状态"
+  intent: "核对进程版本和启动时刻，识别近期重启。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  variants:
+    - versions: ">=9.0 <10"
+      http: &status {"path":"/api/20190715/router/status"}
+    - versions: ">=8.4 <9.0"
+      http: *status
+    - versions: ">=8.0 <8.4"
+      http: *status
+
+- id: mysqlrouter.routes
+  component: mysqlrouter
+  title: "路由清单"
+  intent: "获取路由名，供查询具体路由的状态、配置和目标。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  variants:
+    - versions: ">=9.0 <10"
+      http: &routes {"path":"/api/20190715/routes"}
+    - versions: ">=8.4 <9.0"
+      http: *routes
+    - versions: ">=8.0 <8.4"
+      http: *routes
+
+- id: mysqlrouter.route_status
+  component: mysqlrouter
+  title: "路由连接统计"
+  intent: "看活动连接、累计连接和被封主机数；与路由和全局连接上限对照。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"route","type":"string","pattern":"^[A-Za-z0-9_.-]{1,64}$","description":"routes 返回的路由名","required":true}
+  variants:
+    - versions: ">=9.0 <10"
+      http: &route_status {"path":"/api/20190715/routes/{{route}}/status"}
+    - versions: ">=8.4 <9.0"
+      http: *route_status
+    - versions: ">=8.0 <8.4"
+      http: *route_status
+
+- id: mysqlrouter.route_config
+  component: mysqlrouter
+  title: "路由配置与限额"
+  intent: "核对监听端口、协议、路由策略、握手失败阈值及连接超时。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"route","type":"string","pattern":"^[A-Za-z0-9_.-]{1,64}$","description":"routes 返回的路由名","required":true}
+  variants:
+    - versions: ">=9.0 <10"
+      http: &route_config {"path":"/api/20190715/routes/{{route}}/config"}
+    - versions: ">=8.4 <9.0"
+      http: *route_config
+    - versions: ">=8.0 <8.4"
+      http: *route_config
+
+- id: mysqlrouter.route_health
+  component: mysqlrouter
+  title: "路由可用性"
+  intent: "判断是否至少有一个可用目标。HTTP 500 与 isAlive=false 共同表示没有可用目标。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"route","type":"string","pattern":"^[A-Za-z0-9_.-]{1,64}$","description":"routes 返回的路由名","required":true}
+  variants:
+    - versions: ">=9.0 <10"
+      http: &route_health {"path":"/api/20190715/routes/{{route}}/health"}
+    - versions: ">=8.4 <9.0"
+      http: *route_health
+    - versions: ">=8.0 <8.4"
+      http: *route_health
+
+- id: mysqlrouter.route_destinations
+  component: mysqlrouter
+  title: "路由目标"
+  intent: "列出当前路由目标；静态路由项只代表配置，需结合健康结果。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"route","type":"string","pattern":"^[A-Za-z0-9_.-]{1,64}$","description":"routes 返回的路由名","required":true}
+  variants:
+    - versions: ">=9.0 <10"
+      http: &route_destinations {"path":"/api/20190715/routes/{{route}}/destinations"}
+    - versions: ">=8.4 <9.0"
+      http: *route_destinations
+    - versions: ">=8.0 <8.4"
+      http: *route_destinations
+
+- id: mysqlrouter.route_connections
+  component: mysqlrouter
+  title: "路由当前连接"
+  intent: "活动连接非零时看客户端 IP、后端、流量和最近活动，结果截断。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"route","type":"string","pattern":"^[A-Za-z0-9_.-]{1,64}$","description":"routes 返回的路由名","required":true}
+  variants:
+    - versions: ">=9.0 <10"
+      http: &route_connections {"path":"/api/20190715/routes/{{route}}/connections"}
+    - versions: ">=8.4 <9.0"
+      http: *route_connections
+    - versions: ">=8.0 <8.4"
+      http: *route_connections
+
+- id: mysqlrouter.route_blocked_hosts
+  component: mysqlrouter
+  title: "路由封禁主机"
+  intent: "用封禁的客户端 IP 核对失败握手和健康检查来源。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"route","type":"string","pattern":"^[A-Za-z0-9_.-]{1,64}$","description":"routes 返回的路由名","required":true}
+  variants:
+    - versions: ">=9.0 <10"
+      http: &route_blocked_hosts {"path":"/api/20190715/routes/{{route}}/blockedHosts"}
+    - versions: ">=8.4 <9.0"
+      http: *route_blocked_hosts
+    - versions: ">=8.0 <8.4"
+      http: *route_blocked_hosts
+
+- id: mysqlrouter.routing_status
+  component: mysqlrouter
+  title: "全局连接容量"
+  intent: "比较全局当前连接与最大连接数，判断是否触顶。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  variants:
+    - versions: ">=9.0 <10"
+      http: &routing_status {"path":"/api/20190715/routing/status"}
+    - versions: ">=8.4 <9.0"
+      http: *routing_status
+    - versions: ">=8.0 <8.4"
+      http: *routing_status
+
+- id: mysqlrouter.metadata_list
+  component: mysqlrouter
+  title: "元数据缓存清单"
+  intent: "获取可供缓存状态与配置查询的缓存段名称。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  variants:
+    - versions: ">=9.0 <10"
+      http: &metadata_list {"path":"/api/20190715/metadata"}
+    - versions: ">=8.4 <9.0"
+      http: *metadata_list
+    - versions: ">=8.0 <8.4"
+      http: *metadata_list
+
+- id: mysqlrouter.metadata_status
+  component: mysqlrouter
+  title: "元数据刷新状态"
+  intent: "比较刷新失败增量与最近成功时间，核对 Router 到集群的连通性。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"meta","type":"string","pattern":"^[A-Za-z0-9_.-]{1,64}$","description":"metadata 返回的缓存名","required":true}
+  variants:
+    - versions: ">=9.0 <10"
+      http: &metadata_status {"path":"/api/20190715/metadata/{{meta}}/status"}
+    - versions: ">=8.4 <9.0"
+      http: *metadata_status
+    - versions: ">=8.0 <8.4"
+      http: *metadata_status
+
+- id: mysqlrouter.metadata_config
+  component: mysqlrouter
+  title: "Router 的集群视图"
+  intent: "核对元数据缓存的成员、复制组标识和刷新间隔。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"meta","type":"string","pattern":"^[A-Za-z0-9_.-]{1,64}$","description":"metadata 返回的缓存名","required":true}
+  variants:
+    - versions: ">=9.0 <10"
+      http: &metadata_config {"path":"/api/20190715/metadata/{{meta}}/config"}
+    - versions: ">=8.4 <9.0"
+      http: *metadata_config
+    - versions: ">=8.0 <8.4"
+      http: *metadata_config
+
+- id: mysqlrouter.pool_list
+  component: mysqlrouter
+  title: "连接池清单"
+  intent: "获取已暴露的连接池名。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  variants:
+    - versions: ">=9.0 <10"
+      when: {"rest_connection_pool":"yes"}
+      http: &pool_list {"path":"/api/20190715/connection_pool"}
+    - versions: ">=8.4 <9.0"
+      when: {"rest_connection_pool":"yes"}
+      http: *pool_list
+    - versions: ">=8.0 <8.4"
+      when: {"rest_connection_pool":"yes"}
+      http: *pool_list
+
+- id: mysqlrouter.pool_status
+  component: mysqlrouter
+  title: "连接池状态"
+  intent: "比较当前空闲与暂存后端连接，仅在连接复用路由上判断池压力。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"pool","type":"string","pattern":"^[A-Za-z0-9_.-]{1,64}$","description":"pool_list 返回的池名","required":true}
+  variants:
+    - versions: ">=9.0 <10"
+      when: {"rest_connection_pool":"yes"}
+      http: &pool_status {"path":"/api/20190715/connection_pool/{{pool}}/status"}
+    - versions: ">=8.4 <9.0"
+      when: {"rest_connection_pool":"yes"}
+      http: *pool_status
+    - versions: ">=8.0 <8.4"
+      when: {"rest_connection_pool":"yes"}
+      http: *pool_status
+
+- id: mysqlrouter.pool_config
+  component: mysqlrouter
+  title: "连接池配置"
+  intent: "核对后端空闲连接上限与空闲超时。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"pool","type":"string","pattern":"^[A-Za-z0-9_.-]{1,64}$","description":"pool_list 返回的池名","required":true}
+  variants:
+    - versions: ">=9.0 <10"
+      when: {"rest_connection_pool":"yes"}
+      http: &pool_config {"path":"/api/20190715/connection_pool/{{pool}}/config"}
+    - versions: ">=8.4 <9.0"
+      when: {"rest_connection_pool":"yes"}
+      http: *pool_config
+    - versions: ">=8.0 <8.4"
+      when: {"rest_connection_pool":"yes"}
+      http: *pool_config
+
+- id: mysqlrouter.guidelines
+  component: mysqlrouter
+  title: "当前路由指南"
+  intent: "查 9.x 当前生效的目标匹配、路由条件和策略。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 32
+  variants:
+    - versions: ">=9.0 <10"
+      http: {"path":"/api/20190715/routing/guidelines"}

@@ -19,15 +19,22 @@ metadata:
 ## 步骤
 
 1. 用 `get_topology` 和登记的连接确认节点、期望成员数、入口代理，以及单主或多主。用 `query_promql` 和 `query_logql` 在同一故障窗内对照节点指标与选举、重连日志。
-2. Galera 逐节点查 `galera_status`，用 wsrep_cluster_status、wsrep_cluster_size、wsrep_connected 和 wsrep_ready 核对仲裁及服务能力。
-3. 排查流控时先看暂停时间占比，再比较 sent、recv 增量。暂停比例的采样口径按发行版核对。
+2. Galera 逐节点查 `mysql.galera_status` 核对仲裁和服务能力，再用 `mysql.galera_cluster` 比较本地与集群 UUID、成员地址和 EVS 状态。PXC 8.0 可用 `mysql.pxc_cluster_view` 集中查看成员和同步状态。
+3. 排查流控时先看暂停时间占比，再用 `mysql.galera_replication` 对照队列极值、复制字节和冲突重放。排查人为脱同步或参数差异时查 `mysql.galera_settings` 和 `mysql.galera_provider_tuning`。
 4. Group Replication 用 `group_members` 比较各成员视角，结合 `group_member_stats` 查看认证队列和回放队列。
 5. 用 `settings` 核对单主设置和流控阈值，用 `replication_connection` 核对通道心跳。MySQL 26.7 起组复制默认通信栈改为 MYSQL，升级后核对实际设置。
 6. ProxySQL 用 `run_skill_tool` 选择登记的 stats 连接，查 `connection_pool`、`global`、查询指纹（`tool=query_digest`）和 `commands`。分别比较连接占用、失败增量与命令耗时分布。
 
+## Galera 版本差异与诊断查询
+
+- 新增目录覆盖 MariaDB 10.6、11.4 和 PXC 8.0。MariaDB 读 Information Schema，名称可能大写，成员端口可能显示 0。PXC 从 Performance Schema 读成员与状态，需确认已启用。
+- MariaDB 用 wsrep_flow_control_active，PXC 对照 wsrep_flow_control_status。两次采样比较复制字节和重放计数的增量。
+- 用 `mysql_sql` 补查白名单内的系统视图与显式变量。provider 调优只返回缓存、流控、超时、仲裁和 SSL 开关的固定列。
+
 ## 判断依据
 
-- Galera 的 Joiner、Donor/Desynced 结合状态传输进度判断，Synced 表示已同步。两个同权节点分区时，两边都可能失去多数。
+- Galera 的 Joiner、Donor/Desynced 结合状态传输进度判断，Synced 表示已同步。两个同权节点分区时，两边都可能失去多数。UUID 分歧要查成员视图，EVS 延迟和驱逐字段非空时对照网络日志。
+- 配置为 gcomm:// 空成员列表可能导致重启后自成集群，当前成员以 incoming addresses 为准。gcache 较小会缩短可走 IST 的时间窗，忽略仲裁会增加脑裂风险。
 - sent 持续增加有助于定位发起流控的节点。接收队列持续增长时查回放压力，发送队列持续增长时查网络与对端。wsrep_cert_deps_distance 衡量并行潜力，冲突看 cert_failures、bf_aborts 的增量。
 - Group Replication 的 RECOVERING 要看追赶是否推进，ERROR 要对照错误日志，UNREACHABLE 要用多个成员视角互证。多数派丢失时组可能阻塞。冲突与本地回滚同时增长时，核对多主写入是否涉及同一批行。
 - ProxySQL 的 Latency_us 是后端探测延迟，查询耗时看摘要。摘要为空时核对采集开关与实际流量。hostgroup=-1 表示缓存命中。

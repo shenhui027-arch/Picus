@@ -37,7 +37,7 @@ var largeInformationSchemaViews = sqlWordSet("TABLES COLUMNS PARTITIONS FILES")
 // TiDB's metadata-lock view also has DDL text and statement history. Only the fixed projections are exposed.
 var tidbMDLCatalogQuery = regexp.MustCompile(`^SELECT JOB_ID, DB_NAME, TABLE_NAME, SESSION_ID, (START_TIME|TXNSTART) FROM MYSQL\.TIDB_MDL_VIEW LIMIT [0-9]+$`)
 
-func checkMySQLRequest(dialect *SQLDialect, statement string, catalog bool) *Violation {
+func checkMySQLRequest(dialect *SQLDialect, statement string, catalog, mysql bool) *Violation {
 	if len(statement) > 4000 {
 		return sqlRefusal("sql.syntax", "SQL 超过 4000 字节")
 	}
@@ -48,6 +48,9 @@ func checkMySQLRequest(dialect *SQLDialect, statement string, catalog bool) *Vio
 		}
 	}
 	statement = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(statement), ";"))
+	if mysql && statement == galeraProviderQuery {
+		return nil
+	}
 	if strings.ContainsAny(statement, "#;\\\"") || strings.Contains(statement, "--") ||
 		strings.Contains(statement, "/*") {
 		return sqlRefusal("sql.syntax", "SQL 含注释、分号或不允许的引号和转义")
@@ -57,6 +60,9 @@ func checkMySQLRequest(dialect *SQLDialect, statement string, catalog bool) *Vio
 		tokens, reason := scanSQL(statement)
 		if reason != "" || len(tokens) == 0 {
 			return sqlRefusal("sql.syntax", "SHOW 的引号、标记或语法不受支持")
+		}
+		if mysql && disallowedGaleraShow(statement) {
+			return sqlRefusal("sql.source", "Galera 状态和变量需要显式投影")
 		}
 		forms := dialect.DiagnosticShow
 		if slices.Contains(forms, strings.Join(tokens[1:], " ")) {
@@ -85,6 +91,7 @@ func checkMySQLRequest(dialect *SQLDialect, statement string, catalog bool) *Vio
 		return sqlRefusal("sql.kind", "只允许 SELECT、白名单内的 SHOW 或 SELECT 的 EXPLAIN")
 	}
 	visitor := &mysqlRequestVisitor{dialect: dialect, catalog: catalog, smallOnly: true,
+		mysql: mysql, allowVariables: mysql && safeMySQLVariableProjection(statement),
 		allowMDL: catalog && tidbMDLCatalogQuery.MatchString(strings.ToUpper(strings.Join(strings.Fields(statement), " ")))}
 	if _, ok := stmt.Accept(visitor); !ok && visitor.violation == nil {
 		return sqlRefusal("sql.syntax", "无法完整检查 SQL 语法树")
@@ -96,14 +103,16 @@ func checkMySQLRequest(dialect *SQLDialect, statement string, catalog bool) *Vio
 }
 
 type mysqlRequestVisitor struct {
-	dialect   *SQLDialect
-	catalog   bool
-	smallOnly bool
-	allowMDL  bool
-	bounded   []bool
-	scopes    []map[string]bool
-	violation *Violation
-	nodeCount int
+	dialect        *SQLDialect
+	catalog        bool
+	smallOnly      bool
+	allowMDL       bool
+	mysql          bool
+	allowVariables bool
+	bounded        []bool
+	scopes         []map[string]bool
+	violation      *Violation
+	nodeCount      int
 }
 
 var _ ast.Visitor = (*mysqlRequestVisitor)(nil)
@@ -157,6 +166,10 @@ func (v *mysqlRequestVisitor) Enter(node ast.Node) (ast.Node, bool) {
 			v.violation = sqlRefusal("sql.source", "该元数据锁视图仅允许目录中的固定投影")
 			return node, true
 		}
+		if v.mysql && mysqlVariableView[name] && !v.allowVariables {
+			v.violation = sqlRefusal("sql.source", "系统变量视图需要显式投影允许的变量")
+			return node, true
+		}
 		if slices.Contains(v.dialect.DiagnosticSchemas, schema) {
 			tables, restricted := v.dialect.SystemTables[schema]
 			if !restricted || slices.Contains(tables, name) {
@@ -178,6 +191,8 @@ func (v *mysqlRequestVisitor) Enter(node ast.Node) (ast.Node, bool) {
 	case *ast.VariableExpr:
 		if n.Value != nil {
 			v.violation = sqlRefusal("sql.syntax", "禁止给 SQL 变量赋值")
+		} else if v.mysql && n.IsSystem && ExcludedGaleraVariable(n.Name) {
+			v.violation = sqlRefusal("sql.source", "不允许读取该 Galera 变量")
 		} else if v.dialect.SystemVariables != nil && (!n.IsSystem || !slices.Contains(v.dialect.SystemVariables, strings.ToUpper(n.Name))) {
 			v.violation = sqlRefusal("sql.source", "该组件只允许读取已登记的系统变量")
 		}

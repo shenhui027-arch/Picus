@@ -11,14 +11,29 @@ import (
 	"picus/internal/skilltool"
 )
 
-type skillVersionKey struct{ component, connection, address string }
+type skillVersionKey struct{ component, connection, address, setting string }
 
 func newSkillVersionKey(component, connection, address string) skillVersionKey {
 	info, _ := skilltool.LookupComponent(component)
 	if info.Protocol != skilltool.ProtocolKafka {
 		address, _, _ = strings.Cut(address, ",")
 	}
-	return skillVersionKey{component, connection, address}
+	return skillVersionKey{component: component, connection: connection, address: address}
+}
+
+func (conn connection) versionKey() skillVersionKey {
+	key := newSkillVersionKey(conn.Component, conn.Name, conn.Address)
+	switch conn.Component {
+	case "clickhouse":
+		key.setting = conn.Username
+	case "nginx":
+		key.setting = conn.StatusPath
+	case "haproxy":
+		key.setting = conn.StatsURI
+	case "nacos", "eureka", "dolphinscheduler":
+		key.setting = conn.ContextPath
+	}
+	return key
 }
 
 type skillVersion struct {

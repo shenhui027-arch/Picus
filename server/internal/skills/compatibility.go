@@ -93,7 +93,7 @@ func loadVersionNotices(ctx context.Context, compatible []Compat, inventory devi
 
 func diagnosticName(component, protocol string) string {
 	switch protocol {
-	case skilltool.ProtocolMySQL, skilltool.ProtocolPostgres:
+	case skilltool.ProtocolMySQL, skilltool.ProtocolPostgres, skilltool.ProtocolClickHouse:
 		return component + "_sql"
 	case skilltool.ProtocolRedis:
 		return "redis_command"
@@ -156,14 +156,23 @@ func catalogTools(e entry, diagnostics bool) []declaredTool {
 		if name != "" {
 			info, _ := skilltool.LookupComponent(c.Component)
 			description := "固定操作失败或没有合适的操作时使用。按结果里的组件版本写该版本支持的只读查询。被拒绝时，按返回的只读规则改写。"
-			if info.SQL != nil {
+			if info.Protocol == skilltool.ProtocolClickHouse {
+				description += "请选择单张白名单 system 表。"
+			} else if info.SQL != nil {
 				description += "只能查系统库和系统视图。"
 			} else if info.HTTP != nil {
 				description = "从 path 参数列出的只读路径里选一个，填路径里的参数。"
 			}
+			kb := 64
+			switch c.Component {
+			case "nginx":
+				kb = 4
+			case "haproxy", "nacos", "eureka":
+				kb = 256
+			}
 			t := skilltool.Tool{
 				Name: name, Component: c.Component, Description: description,
-				Params: skilltool.DiagnosticParams(info.Protocol, c.Component), TimeoutSeconds: 15, MaxOutputKB: 64,
+				Params: skilltool.DiagnosticParams(info.Protocol, c.Component), TimeoutSeconds: 15, MaxOutputKB: kb,
 				Diagnostic: &skilltool.Diagnostic{Protocol: info.Protocol},
 			}
 			tools = append(tools, declaredTool{Tool: t, hash: t.Hash(nil), versions: c.Versions})
