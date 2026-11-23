@@ -1,0 +1,438 @@
+- id: rocketmq.cluster_info
+  component: rocketmq
+  title: "集群拓扑"
+  title.zh-TW: "叢集拓撲"
+  title.en: "Cluster topology"
+  intent: "列出 NameServer 当前登记的 broker 和角色；结合 broker_runtime 核对可达性。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"106","ext_fields":{}}
+
+- id: rocketmq.topic_route
+  component: rocketmq
+  title: "主题路由"
+  title.zh-TW: "主題路由"
+  title.en: "Topic route"
+  intent: "核对主题路由、队列数和权限位。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"topic","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"105","ext_fields":{"topic":"{{topic}}"}}
+
+- id: rocketmq.topic_list_cluster
+  component: rocketmq
+  title: "集群主题"
+  title.zh-TW: "叢集主題"
+  title.en: "Cluster topics"
+  intent: "按集群汇总主题，包括重试与死信主题。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"cluster","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"224","ext_fields":{"cluster":"{{cluster}}"}}
+
+- id: rocketmq.topic_list_system
+  component: rocketmq
+  title: "系统主题"
+  title.zh-TW: "系統主題"
+  title.en: "System topics"
+  intent: "查看 NameServer 的系统主题，核对延迟和事务主题初始化。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"304","ext_fields":{}}
+
+- id: rocketmq.namesrv_config
+  component: rocketmq
+  title: "NameServer 配置摘要"
+  title.zh-TW: "NameServer 設定摘要"
+  title.en: "NameServer settings"
+  intent: "查看允许的有序消息和主题配置开关。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"319","ext_fields":{}}
+
+- id: rocketmq.broker_member_group
+  component: rocketmq
+  title: "Broker 主备成员"
+  title.zh-TW: "Broker 主備成員"
+  title.en: "Broker group members"
+  intent: "查看分组里的 broker ID 和地址，与实际可达性对照。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"cluster_name","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+    - {"name":"broker_name","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+  variants:
+    - versions: ">=5.3.1 <6"
+      rocketmq: {"code":"901","ext_fields":{"clusterName":"{{cluster_name}}","brokerName":"{{broker_name}}"}}
+
+- id: rocketmq.broker_runtime
+  component: rocketmq
+  title: "Broker 运行统计"
+  title.zh-TW: "Broker 執行統計"
+  title.en: "Broker runtime statistics"
+  intent: "对照吞吐、线程池队列、索引滞后和磁盘占用。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"28","ext_fields":{}}
+
+- id: rocketmq.broker_config
+  component: rocketmq
+  title: "Broker 配置摘要"
+  title.zh-TW: "Broker 設定摘要"
+  title.en: "Broker settings"
+  intent: "核对刷盘、磁盘水位、权限和线程配置的白名单。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"26","ext_fields":{}}
+
+- id: rocketmq.topic_stats
+  component: rocketmq
+  title: "主题队列水位"
+  title.zh-TW: "主題佇列水位"
+  title.en: "Topic queue watermarks"
+  intent: "用每队列最小和最大位点计算库存；结合更新时间判断是否停产。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"topic","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"202","ext_fields":{"topic":"{{topic}}"}}
+
+- id: rocketmq.topic_config
+  component: rocketmq
+  title: "主题配置"
+  title.zh-TW: "主題設定"
+  title.en: "Topic settings"
+  intent: "查看读写队列数和权限位。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"topic","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+  variants:
+    - versions: ">=5.3.1 <6"
+      rocketmq: {"code":"351","ext_fields":{"topic":"{{topic}}"}}
+
+- id: rocketmq.topic_consumers
+  component: rocketmq
+  title: "主题的消费组"
+  title.zh-TW: "主題的消費群組"
+  title.en: "Topic consumer groups"
+  intent: "核对当前登记或已有位点的消费组。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"topic","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"300","ext_fields":{"topic":"{{topic}}"}}
+
+- id: rocketmq.consume_stats
+  component: rocketmq
+  title: "消费组堆积"
+  title.zh-TW: "消費群組積壓"
+  title.en: "Consumer group lag"
+  intent: "比较 brokerOffset 与 consumerOffset；可缩小到指定主题。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"consumer_group","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+    - {"name":"topic","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":false}
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"208","ext_fields":{"consumerGroup":"{{consumer_group}}","topic":"{{topic}}"}}
+
+- id: rocketmq.consume_stats_broker
+  component: rocketmq
+  title: "Broker 堆积排行"
+  title.zh-TW: "Broker 積壓排行"
+  title.en: "Broker lag ranking"
+  intent: "按组汇总队列位点差，保留最大的组。"
+  timeout_seconds: 8
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"317","ext_fields":{}}
+
+- id: rocketmq.consumer_connections
+  component: rocketmq
+  title: "消费者连接"
+  title.zh-TW: "消費者連線"
+  title.en: "Consumer connections"
+  intent: "查看组内当前在线的客户端和消费模式。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"consumer_group","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"203","ext_fields":{"consumerGroup":"{{consumer_group}}"}}
+
+- id: rocketmq.consumer_list
+  component: rocketmq
+  title: "消费者实例清单"
+  title.zh-TW: "消費者執行個體清單"
+  title.en: "Consumer instances"
+  intent: "列出当前在目标 broker 上登记的消费者。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"consumer_group","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"38","ext_fields":{"consumerGroup":"{{consumer_group}}"}}
+
+- id: rocketmq.producer_connections
+  component: rocketmq
+  title: "生产者连接"
+  title.zh-TW: "生產者連線"
+  title.en: "Producer connections"
+  intent: "查看生产组登记的客户端。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"producer_group","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"204","ext_fields":{"producerGroup":"{{producer_group}}"}}
+
+- id: rocketmq.producers_all
+  component: rocketmq
+  title: "生产者心跳"
+  title.zh-TW: "生產者心跳"
+  title.en: "Producer heartbeats"
+  intent: "核对 broker 看见的生产组和最近心跳时间。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"328","ext_fields":{}}
+
+- id: rocketmq.consumer_offset
+  component: rocketmq
+  title: "消费者队列位点"
+  title.zh-TW: "消費者佇列位點"
+  title.en: "Consumer queue offset"
+  intent: "查看指定组和队列的消费位点。4.9 的零值可能来自尚无位点。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"consumer_group","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+    - {"name":"topic","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+    - {"name":"queue_id","type":"string","pattern":"^[0-9]{1,19}$","required":true}
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"14","ext_fields":{"consumerGroup":"{{consumer_group}}","topic":"{{topic}}","queueId":"{{queue_id}}"}}
+
+- id: rocketmq.queue_offsets
+  component: rocketmq
+  title: "队列首尾位点"
+  title.zh-TW: "佇列首尾位點"
+  title.en: "Queue boundary offsets"
+  intent: "选择最大位点、最小位点或首条消息的存储时间。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"topic","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+    - {"name":"queue_id","type":"string","pattern":"^[0-9]{1,19}$","required":true}
+    - {"name":"position","type":"enum","values":["30","31","32"],"default":"30","description":"30 取最大位点，31 取最小位点，32 取最早存储时间"}
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"{{position}}","ext_fields":{"topic":"{{topic}}","queueId":"{{queue_id}}"}}
+
+- id: rocketmq.consume_time_span
+  component: rocketmq
+  title: "消费时间跨度"
+  title.zh-TW: "消費時間跨度"
+  title.en: "Consume time span"
+  intent: "按队列查积压最久的消息等待时间，仅返回时间和位点元数据。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"topic","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+    - {"name":"group","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"303","ext_fields":{"topic":"{{topic}}","group":"{{group}}"}}
+
+- id: rocketmq.offset_by_time
+  component: rocketmq
+  title: "按时间查位点"
+  title.zh-TW: "依時間查位點"
+  title.en: "Offset by timestamp"
+  intent: "用 Unix 毫秒时间定位指定队列的位点。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"topic","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+    - {"name":"queue_id","type":"string","pattern":"^[0-9]{1,19}$","required":true}
+    - {"name":"timestamp","type":"string","pattern":"^[0-9]{1,19}$","required":true}
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"29","ext_fields":{"topic":"{{topic}}","queueId":"{{queue_id}}","timestamp":"{{timestamp}}"}}
+
+- id: rocketmq.group_config
+  component: rocketmq
+  title: "单个消费组配置"
+  title.zh-TW: "單一消費群組設定"
+  title.en: "Consumer group settings"
+  intent: "核对消费开关、广播模式和重试次数。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"group","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+  variants:
+    - versions: ">=5.3.1 <6"
+      rocketmq: {"code":"352","ext_fields":{"group":"{{group}}"}}
+
+- id: rocketmq.group_config_all
+  component: rocketmq
+  title: "消费组配置清单"
+  title.zh-TW: "消費群組設定清單"
+  title.en: "Consumer group settings list"
+  intent: "旧版只提供全量接口；显式确认后查看遮蔽、限长的消费组配置。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"include_expensive","type":"enum","values":["true"],"required":true}
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"201","ext_fields":{},"include_expensive":"{{include_expensive}}"}
+
+- id: rocketmq.group_topics
+  component: rocketmq
+  title: "消费组订阅主题"
+  title.zh-TW: "消費群組訂閱主題"
+  title.en: "Group subscriptions"
+  intent: "查看消费组订阅的主题。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"group","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+  variants:
+    - versions: ">=5.3.1 <6"
+      rocketmq: {"code":"343","ext_fields":{"group":"{{group}}"}}
+
+- id: rocketmq.group_subscription
+  component: rocketmq
+  title: "消费组订阅类型"
+  title.zh-TW: "消費群組訂閱類型"
+  title.en: "Group subscription type"
+  intent: "核对指定主题的订阅类型、版本与注册状态。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"group","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+    - {"name":"topic","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+  variants:
+    - versions: ">=5.3.1 <6"
+      rocketmq: {"code":"345","ext_fields":{"group":"{{group}}","topic":"{{topic}}"}}
+
+- id: rocketmq.stats_data
+  component: rocketmq
+  title: "Broker 吞吐与延迟"
+  title.zh-TW: "Broker 吞吐量與延遲"
+  title.en: "Broker throughput and latency"
+  intent: "按统计类型和统计键查看分钟、小时和日窗口。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"stats_name","type":"enum","values":["TOPIC_PUT_NUMS","TOPIC_PUT_SIZE","BROKER_PUT_NUMS","BROKER_GET_NUMS","GROUP_GET_NUMS","GROUP_GET_SIZE","GROUP_GET_LATENCY"],"required":true}
+    - {"name":"stats_key","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"315","ext_fields":{"statsName":"{{stats_name}}","statsKey":"{{stats_key}}"}}
+
+- id: rocketmq.ha_status
+  component: rocketmq
+  title: "主从同步"
+  title.zh-TW: "主備同步"
+  title.en: "Replication synchronization"
+  intent: "查看同步从节点数和各连接进度。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=5.3.1 <6"
+      rocketmq: {"code":"907","ext_fields":{}}
+
+- id: rocketmq.consumer_running_info
+  component: rocketmq
+  title: "消费者内部状态"
+  title.zh-TW: "消費者內部狀態"
+  title.en: "Consumer runtime state"
+  intent: "显式确认后对在线客户端取队列状态，线程栈采集固定关闭。"
+  timeout_seconds: 15
+  max_rows: 200
+  max_output_kb: 64
+  params:
+    - {"name":"consumer_group","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+    - {"name":"client_id","type":"string","pattern":"^[A-Za-z0-9_%.@|-]{1,255}$","required":true}
+    - {"name":"include_expensive","type":"enum","values":["true"],"required":true}
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"307","ext_fields":{"consumerGroup":"{{consumer_group}}","clientId":"{{client_id}}"},"include_expensive":"{{include_expensive}}"}
+
+- id: rocketmq.broker_system_topics
+  component: rocketmq
+  title: "Broker 系统主题"
+  title.zh-TW: "Broker 系統主題"
+  title.en: "Broker system topics"
+  intent: "对照 NameServer 的系统主题与 broker 实际初始化结果。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=4.9.7 <5 || >=5.3.1 <6"
+      rocketmq: {"code":"305","ext_fields":{}}

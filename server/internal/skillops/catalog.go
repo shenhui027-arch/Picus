@@ -158,6 +158,19 @@ func cloneRequest(r skilltool.Request) skilltool.Request {
 		http.Query = maps.Clone(http.Query)
 		r.HTTP = &http
 	}
+	if r.MongoDB != nil {
+		mongo := *r.MongoDB
+		r.MongoDB = &mongo
+	}
+	if r.Etcd != nil {
+		etcd := *r.Etcd
+		r.Etcd = &etcd
+	}
+	if r.RocketMQ != nil {
+		rocket := *r.RocketMQ
+		rocket.ExtFields = maps.Clone(rocket.ExtFields)
+		r.RocketMQ = &rocket
+	}
 	if r.Keepalived != nil {
 		keepalived := *r.Keepalived
 		r.Keepalived = &keepalived

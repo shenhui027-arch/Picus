@@ -8,6 +8,9 @@ type Request struct {
 	Kafka      *KafkaRequest      `json:"kafka,omitempty" yaml:"kafka,omitempty"`
 	FourLetter string             `json:"four_letter,omitempty" yaml:"four_letter,omitempty"` // ZooKeeper word
 	HTTP       *HTTPRequest       `json:"http,omitempty" yaml:"http,omitempty"`
+	MongoDB    *MongoDBRequest    `json:"mongodb,omitempty" yaml:"mongodb,omitempty"`
+	Etcd       *EtcdRequest       `json:"etcd,omitempty" yaml:"etcd,omitempty"`
+	RocketMQ   *RocketMQRequest   `json:"rocketmq,omitempty" yaml:"rocketmq,omitempty"`
 	Keepalived *KeepalivedRequest `json:"keepalived,omitempty" yaml:"keepalived,omitempty"`
 }
 
@@ -15,9 +18,10 @@ type SQLRequest struct {
 	Statement string `json:"statement" yaml:"statement"`
 	// Format is how rows are shown: table, vertical, batch, batch-noheader (mysql family);
 	// aligned, expanded, unaligned, tuples (postgres). "" is table for mysql, aligned for postgres.
-	Format   string `json:"format,omitempty" yaml:"format,omitempty"`
-	Columns  string `json:"columns,omitempty" yaml:"columns,omitempty"`   // MySQL-family catalog SHOW output allowlist
-	Database string `json:"database,omitempty" yaml:"database,omitempty"` // postgres only; "" uses the connection's
+	Format               string `json:"format,omitempty" yaml:"format,omitempty"`
+	Columns              string `json:"columns,omitempty" yaml:"columns,omitempty"`   // MySQL-family catalog SHOW output allowlist
+	Database             string `json:"database,omitempty" yaml:"database,omitempty"` // postgres only; "" uses the connection's
+	IncludeSensitiveText string `json:"include_sensitive_text,omitempty" yaml:"include_sensitive_text,omitempty"`
 }
 
 type KafkaRequest struct {
@@ -34,6 +38,26 @@ type KeepalivedRequest struct {
 	Type   string `json:"type" yaml:"type"`
 	Lines  string `json:"lines,omitempty" yaml:"lines,omitempty"`
 	Filter string `json:"filter,omitempty" yaml:"filter,omitempty"`
+}
+
+type MongoDBRequest struct {
+	Command   string `json:"command" yaml:"command"`
+	Section   string `json:"section,omitempty" yaml:"section,omitempty"`
+	Parameter string `json:"parameter,omitempty" yaml:"parameter,omitempty"`
+	Seconds   string `json:"seconds,omitempty" yaml:"seconds,omitempty"`
+}
+
+type EtcdRequest struct {
+	Method string `json:"method" yaml:"method"`
+	Path   string `json:"path" yaml:"path"`
+	Body   string `json:"body,omitempty" yaml:"body,omitempty"`
+	View   string `json:"view,omitempty" yaml:"view,omitempty"`
+}
+
+type RocketMQRequest struct {
+	Code             string            `json:"code" yaml:"code"`
+	IncludeExpensive string            `json:"include_expensive,omitempty" yaml:"include_expensive,omitempty"`
+	ExtFields        map[string]string `json:"ext_fields,omitempty" yaml:"ext_fields,omitempty"`
 }
 
 func (r Request) field() string {
@@ -56,6 +80,15 @@ func (r Request) field() string {
 	if r.Keepalived != nil {
 		fields = append(fields, "keepalived")
 	}
+	if r.MongoDB != nil {
+		fields = append(fields, "mongodb")
+	}
+	if r.Etcd != nil {
+		fields = append(fields, "etcd")
+	}
+	if r.RocketMQ != nil {
+		fields = append(fields, "rocketmq")
+	}
 	if len(fields) != 1 {
 		return ""
 	}
@@ -64,7 +97,7 @@ func (r Request) field() string {
 
 func requestField(protocol string) string {
 	switch protocol {
-	case ProtocolMySQL, ProtocolPostgres, ProtocolClickHouse:
+	case ProtocolMySQL, ProtocolPostgres, ProtocolClickHouse, ProtocolSQLServer, ProtocolOracle:
 		return "sql"
 	case ProtocolZooKeeper:
 		return "four_letter"
@@ -80,6 +113,14 @@ func matchesRequestField(protocol, field string) bool {
 // RuleHint says, in Chinese for the model, what may be changed after a refusal by rule and what not.
 func RuleHint(rule string) string {
 	switch rule {
+	case "s3.sql":
+		return "复制目录中的 SELECT 模板，可以调整排版和 TOP/FETCH 上限。视图、列、过滤、函数和参数名必须保持模板形状。"
+	case "mongodb.command":
+		return "选用固定诊断命令，只填写该命令允许的 section、parameter 或 seconds。"
+	case "etcd.request":
+		return "填写白名单里的方法和路径。告警 POST 请求必须是 GET 动作，其他 POST 只接收空对象。"
+	case "rocketmq.request":
+		return "使用当前服务与版本支持的请求码，按目录填写对应 extFields。较重的请求需要额外开放。"
 	case "clickhouse.sql":
 		return "使用单表 SELECT … FROM system.白名单表，指定诊断列和 LIMIT。禁止子查询、表函数、注释和 SETTINGS。"
 	case "sql.kind":

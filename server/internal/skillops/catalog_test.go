@@ -80,6 +80,17 @@ func TestBuiltinVariantRanges(t *testing.T) {
 		raw  string
 		want int
 	}
+	sqlServerHADRCases := []versionCase{
+		{"14.99.99 hadr=1", -1}, {"15.0.0 hadr=1", 1}, {"15.99.99 hadr=1", 1}, {"16.0.0 hadr=1", 0},
+		{"15.0.0 hadr=0", -1}, {"16.0.0 hadr=0", -1},
+	}
+	mongoReplicaCases := []versionCase{
+		{"4.3.99 mode=replica", -1}, {"4.4.0 mode=replica", 0}, {"7.99.99 mode=replica", 0}, {"8.0.0 mode=replica", -1},
+		{"4.4.0 mode=standalone", -1},
+	}
+	rocketMQ53Cases := []versionCase{
+		{"4.9.7", -1}, {"5.3.0", -1}, {"5.3.1", 0}, {"5.99.99", 0}, {"6.0.0", -1},
+	}
 	checks := map[string][]versionCase{
 		"mysqlrouter.guidelines":                 {{"8.0.32", -1}, {"8.4.10", -1}, {"9.5.0", 0}, {"10.0.0", -1}},
 		"mysqlrouter.pool_list":                  {{"8.0.32 rest_connection_pool=yes", 2}, {"8.4.10 rest_connection_pool=yes", 1}, {"9.5.0 rest_connection_pool=yes", 0}, {"9.5.0 rest_connection_pool=no", -1}},
@@ -431,6 +442,27 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"3.99.99", 0},
 			{"4.0.0", -1},
 		},
+
+		"sqlserver.ag_replicas":  sqlServerHADRCases,
+		"sqlserver.ag_databases": sqlServerHADRCases,
+		"oracle.resource_limits": {
+			{"20.99.99 container=root", -1}, {"21.0.0 container=root", 0}, {"21.99.99 container=root", 0}, {"22.0.0 container=root", -1},
+			{"22.99.99 container=root", -1}, {"23.0.0 container=root", 0}, {"23.99.99 container=root", 0}, {"24.0.0 container=root", -1},
+			{"23.0.0 container=pdb", -1},
+		},
+		"oracle.resource_limits_pdb": {
+			{"20.99.99 container=pdb", -1}, {"21.0.0 container=pdb", 0}, {"21.99.99 container=pdb", 0}, {"22.0.0 container=pdb", -1},
+			{"22.99.99 container=pdb", -1}, {"23.0.0 container=pdb", 0}, {"23.99.99 container=pdb", 0}, {"24.0.0 container=pdb", -1},
+			{"23.0.0 container=root", -1},
+		},
+		"mongodb.replica_status":       mongoReplicaCases,
+		"mongodb.flow_control":         mongoReplicaCases,
+		"rocketmq.broker_member_group": rocketMQ53Cases,
+		"rocketmq.topic_config":        rocketMQ53Cases,
+		"rocketmq.group_config":        rocketMQ53Cases,
+		"rocketmq.group_topics":        rocketMQ53Cases,
+		"rocketmq.group_subscription":  rocketMQ53Cases,
+		"rocketmq.ha_status":           rocketMQ53Cases,
 	}
 	// 共用版本区间和变体顺序的操作可共用用例。单独验证不同的区间或特征。
 	componentChecks := map[string][]versionCase{
@@ -479,17 +511,32 @@ func TestBuiltinVariantRanges(t *testing.T) {
 		"prometheus": {
 			{"2.44.99", -1}, {"2.45.0", 0}, {"2.99.99", 0}, {"3.0.0", 0}, {"3.99.99", 0}, {"4.0.0", -1},
 		},
+		"sqlserver": {
+			{"14.99.99", -1}, {"15.0.0", 1}, {"15.99.99", 1}, {"16.0.0", 0},
+		},
+		"oracle": {
+			{"20.99.99", -1}, {"21.0.0", 0}, {"21.99.99", 0}, {"22.0.0", -1},
+			{"22.99.99", -1}, {"23.0.0", 0}, {"23.99.99", 0}, {"24.0.0", -1},
+		},
+		"mongodb": {
+			{"4.3.99", -1}, {"4.4.0", 0}, {"7.99.99", 0}, {"8.0.0", -1},
+		},
+		"etcd": {
+			{"3.3.99", -1}, {"3.4.0", 0}, {"3.5.99", 0}, {"3.6.0", -1},
+		},
+		"rocketmq": {
+			{"4.9.6", -1}, {"4.9.7", 0}, {"4.99.99", 0}, {"5.0.0", -1},
+			{"5.3.0", -1}, {"5.3.1", 0}, {"5.99.99", 0}, {"6.0.0", -1},
+		},
 	}
 	for component, ops := range built.byComponent {
 		for _, op := range ops {
 			cases := checks[op.ID]
 			if len(cases) == 0 {
 				cases = componentChecks[component]
-				if len(op.Variants) > 1 && component != "clickhouse" && component != "nginx" && component != "haproxy" &&
-					component != "elasticsearch" && component != "rabbitmq" && component != "nacos" &&
-					component != "eureka" && component != "dolphinscheduler" && component != "mysqlrouter" && component != "orchestrator" {
-					t.Errorf("%s has no version test", op.ID)
-				}
+			}
+			if len(cases) == 0 && len(op.Variants) > 1 {
+				t.Errorf("%s has no version test", op.ID)
 			}
 			for _, tc := range cases {
 				t.Run(op.ID+"/"+tc.raw, func(t *testing.T) {

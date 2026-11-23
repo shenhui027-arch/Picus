@@ -163,6 +163,9 @@ func checkOperationVariant(component string, r Request, params map[string]Param)
 }
 
 func operationStringSample(param Param, field string) (string, bool) {
+	if name, ok := strings.CutPrefix(field, "rocketmq.ext_fields."); ok {
+		return rocketFieldSample(name, param.Pattern)
+	}
 	switch field {
 	case "http.path":
 		return httpPathSample(param.Pattern)

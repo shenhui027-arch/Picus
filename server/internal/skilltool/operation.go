@@ -39,6 +39,38 @@ type Diagnostic struct {
 func DiagnosticParams(protocol string, component ...string) []Param {
 	statement := Param{Name: "statement", Type: TypeText, Required: true, Description: "一条 SELECT、SHOW 或 EXPLAIN，只能查系统库"}
 	switch protocol {
+	case ProtocolSQLServer, ProtocolOracle:
+		statement.Required = false
+		statement.Description = "单条目录 SELECT，可缩小 TOP/FETCH 上限。与 template 二选一。"
+		params := []Param{statement,
+			{Name: "template", Type: TypeString, Pattern: "^[a-z][a-z0-9_]{1,39}$", Description: "目录操作名，不含组件前缀，比如 connection_count 或 instance_info"},
+			{Name: "rows", Type: TypeInt, Min: 1, Max: 200, Description: "选择 template 时可指定更小的行数上限"},
+		}
+		if protocol == ProtocolSQLServer {
+			params = append(params, Param{Name: "include_sensitive_text", Type: TypeBool,
+				Description: "显式运行语句摘要模板；工具会遮蔽 SQL 文本"})
+		}
+		return params
+	case ProtocolMongoDB:
+		return []Param{
+			{Name: "command", Type: TypeEnum, Required: true, Values: slices.Clone(mongoCommands)},
+			{Name: "section", Type: TypeEnum, Values: slices.Clone(mongoSections)},
+			{Name: "parameter", Type: TypeEnum, Values: slices.Clone(mongoParameters)},
+			{Name: "seconds", Type: TypeInt, Min: 1, Max: 60, Description: "currentOp 的最小运行秒数"},
+		}
+	case ProtocolEtcd:
+		return []Param{
+			{Name: "method", Type: TypeEnum, Required: true, Values: []string{"GET", "POST"}},
+			{Name: "path", Type: TypeText, Required: true, Description: "/health、/version、/metrics、/v3/maintenance/status、/v3/maintenance/alarm 或 /v3/cluster/member/list"},
+			{Name: "body", Type: TypeText, Description: "普通 POST 填 {}；告警 POST 填 {\"action\":\"GET\"}"},
+			{Name: "view", Type: TypeEnum, Values: []string{"latency", "elections", "storage"}},
+		}
+	case ProtocolRocketMQ:
+		return []Param{
+			{Name: "code", Type: TypeInt, Required: true, Min: 1, Max: 1007, Description: "目录核对过的只读请求码"},
+			{Name: "ext_fields", Type: TypeText, Description: "目录允许的字符串字段，格式 k=v&k2=v2；协议固定字段由 Edge 填写"},
+			{Name: "include_expensive", Type: TypeBool, Description: "显式启用全量查询或消费者内部状态查询"},
+		}
 	case ProtocolClickHouse:
 		statement.Description = "单条 SELECT，只查一张白名单 system 表，指定列和 LIMIT（1–1000）。日志须有 event_date 下界和最多 180 分钟的 event_time 窗口。"
 		return []Param{statement}
@@ -103,8 +135,39 @@ func DiagnosticParams(protocol string, component ...string) []Param {
 // DiagnosticRequest builds the request of a diagnostic call from its checked argument values.
 func DiagnosticRequest(protocol string, values map[string]string) (Request, error) {
 	switch protocol {
+	case ProtocolSQLServer, ProtocolOracle:
+		statement, name, rows := values["statement"], values["template"], values["rows"]
+		if (statement == "") == (name == "") || name == "" && rows != "" {
+			return Request{}, refuseRequest("s3.sql", "sql", "填写 statement 或 template 其中一项，rows 只与 template 配合")
+		}
+		if name != "" {
+			var refusal *Violation
+			statement, refusal = s3SQLNamedStatement(protocol, name, rows)
+			if refusal != nil {
+				return Request{}, refusal
+			}
+		}
+		return Request{SQL: &SQLRequest{Statement: statement, IncludeSensitiveText: values["include_sensitive_text"]}}, nil
 	case ProtocolMySQL, ProtocolPostgres, ProtocolClickHouse:
 		return Request{SQL: &SQLRequest{Statement: values["statement"], Format: values["format"], Database: values["database"]}}, nil
+	case ProtocolMongoDB:
+		return Request{MongoDB: &MongoDBRequest{Command: values["command"], Section: values["section"],
+			Parameter: values["parameter"], Seconds: values["seconds"]}}, nil
+	case ProtocolEtcd:
+		return Request{Etcd: &EtcdRequest{Method: values["method"], Path: values["path"],
+			Body: values["body"], View: values["view"]}}, nil
+	case ProtocolRocketMQ:
+		fields := make(map[string]string)
+		if input := values["ext_fields"]; input != "" {
+			for pair := range strings.SplitSeq(input, "&") {
+				key, value, ok := strings.Cut(pair, "=")
+				if _, duplicate := fields[key]; !ok || duplicate || key == "" || value == "" {
+					return Request{}, refuseRequest("rocketmq.request", "rocketmq.ext_fields", "请填写互不重复的 k=v 字段")
+				}
+				fields[key] = value
+			}
+		}
+		return Request{RocketMQ: &RocketMQRequest{Code: values["code"], ExtFields: fields, IncludeExpensive: values["include_expensive"]}}, nil
 	case ProtocolRedis:
 		args, err := redisDiagnosticArgs(values["command"])
 		return Request{Redis: args}, err
@@ -262,7 +325,8 @@ func mapRequest(r Request, transform func(field, value string) (string, error)) 
 	}
 	if r.SQL != nil {
 		r.SQL = &SQLRequest{Statement: field("sql.statement", r.SQL.Statement),
-			Format: field("sql.format", r.SQL.Format), Database: field("sql.database", r.SQL.Database), Columns: r.SQL.Columns}
+			Format: field("sql.format", r.SQL.Format), Database: field("sql.database", r.SQL.Database), Columns: r.SQL.Columns,
+			IncludeSensitiveText: field("sql.include_sensitive_text", r.SQL.IncludeSensitiveText)}
 	}
 	if r.Redis != nil {
 		args := make([]string, 0, len(r.Redis))
@@ -282,6 +346,20 @@ func mapRequest(r Request, transform func(field, value string) (string, error)) 
 	}
 	if r.HTTP != nil {
 		r.HTTP = &HTTPRequest{Path: field("http.path", r.HTTP.Path), Query: values("http.query.", r.HTTP.Query)}
+	}
+	if r.MongoDB != nil {
+		r.MongoDB = &MongoDBRequest{Command: field("mongodb.command", r.MongoDB.Command),
+			Section: field("mongodb.section", r.MongoDB.Section), Parameter: field("mongodb.parameter", r.MongoDB.Parameter),
+			Seconds: field("mongodb.seconds", r.MongoDB.Seconds)}
+	}
+	if r.Etcd != nil {
+		r.Etcd = &EtcdRequest{Method: field("etcd.method", r.Etcd.Method), Path: field("etcd.path", r.Etcd.Path),
+			Body: field("etcd.body", r.Etcd.Body), View: field("etcd.view", r.Etcd.View)}
+	}
+	if r.RocketMQ != nil {
+		r.RocketMQ = &RocketMQRequest{Code: field("rocketmq.code", r.RocketMQ.Code),
+			ExtFields:        values("rocketmq.ext_fields.", r.RocketMQ.ExtFields),
+			IncludeExpensive: field("rocketmq.include_expensive", r.RocketMQ.IncludeExpensive)}
 	}
 	if r.Keepalived != nil {
 		r.Keepalived = &KeepalivedRequest{Type: field("keepalived.type", r.Keepalived.Type),

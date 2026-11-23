@@ -15,6 +15,11 @@ const (
 	ProtocolHTTP       = "http"
 	ProtocolClickHouse = "clickhouse"
 	ProtocolKeepalived = "keepalived"
+	ProtocolSQLServer  = "sqlserver"
+	ProtocolOracle     = "oracle"
+	ProtocolMongoDB    = "mongodb"
+	ProtocolEtcd       = "etcd"
+	ProtocolRocketMQ   = "rocketmq"
 )
 
 const (
@@ -80,6 +85,11 @@ type HTTPRoute struct {
 }
 
 var componentRegistry = registerS2BComponents(registerObservabilityComponents(map[string]ComponentInfo{
+	"sqlserver":        {Name: "sqlserver", Protocol: ProtocolSQLServer, TLS: true, Traits: map[string][]string{"hadr": {"0", "1"}, "agent": {"yes"}, "engine_edition": {"2", "3", "4", "5", "8"}}},
+	"oracle":           {Name: "oracle", Protocol: ProtocolOracle, TLS: true, Traits: map[string][]string{"container": {"root", "pdb"}}},
+	"mongodb":          {Name: "mongodb", Protocol: ProtocolMongoDB, TLS: true, Traits: map[string][]string{"mode": {"standalone", "replica", "mongos"}}},
+	"etcd":             {Name: "etcd", Protocol: ProtocolEtcd, TLS: true, HTTP: &HTTPSpec{Auth: HTTPAuthToken}},
+	"rocketmq":         {Name: "rocketmq", Protocol: ProtocolRocketMQ, TLS: true},
 	ComponentKafka:     {Name: ComponentKafka, Protocol: ProtocolKafka, DefaultAddress: "127.0.0.1:9092", TLS: true, ClientConfig: ClientConfigKafka, Traits: map[string][]string{"mode": {"kraft", "zookeeper"}}},
 	ComponentZooKeeper: {Name: ComponentZooKeeper, Protocol: ProtocolZooKeeper, DefaultAddress: "127.0.0.1:2181"},
 	ComponentRedis: {Name: ComponentRedis, Protocol: ProtocolRedis, DefaultAddress: "127.0.0.1:6379", TLS: true, Traits: map[string][]string{

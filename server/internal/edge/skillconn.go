@@ -217,7 +217,7 @@ func checkConnections(file string, all []connection) error {
 			field = "context_path"
 		case !validStatusEndpoint:
 			field = "status_path or stats_uri"
-		case !skillConnDatabase.MatchString(c.Database):
+		case !validSkillDatabase(c.Component, c.Database):
 			field = "database"
 		case c.TLS != "" && (!info.TLS ||
 			c.TLS != skillTLSVerify && c.TLS != skillTLSSkipVerify && c.TLS != skillTLSDisable),
@@ -233,6 +233,13 @@ func checkConnections(file string, all []connection) error {
 		seen[c.Name] = true
 	}
 	return nil
+}
+
+func validSkillDatabase(component, database string) bool {
+	if component == skilltool.ProtocolOracle {
+		return skilltool.ValidOracleServiceName(database)
+	}
+	return skillConnDatabase.MatchString(database)
 }
 
 func validSkillFilePath(file string) bool {

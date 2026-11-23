@@ -1,0 +1,589 @@
+- id: oracle.instance_info
+  component: oracle
+  title: "实例与数据库状态"
+  title.zh-TW: "執行個體與資料庫狀態"
+  title.en: "Instance and database status"
+  intent: "status 非 OPEN、database_status 非 ACTIVE、logins=RESTRICTED 为故障；startup_time 反映重启；log_mode=NOARCHIVELOG 生产风险。`host_name` 在容器里是容器 ID。"
+  timeout_seconds: 10
+  max_rows: 1
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT i.instance_name, i.version, i.version_full, i.status, i.database_status, i.instance_role, TO_CHAR(i.startup_time,'YYYY-MM-DD\"T\"HH24:MI:SS') startup_time, i.logins, i.parallel, i.archiver, i.host_name, d.name db_name, d.cdb, d.open_mode, d.log_mode, d.database_role, SYS_CONTEXT('USERENV','CON_NAME') con_name FROM SYS.V_$INSTANCE i, SYS.V_$DATABASE d FETCH FIRST 1 ROWS ONLY"}
+
+- id: oracle.pdb_status
+  component: oracle
+  title: "PDB 开放状态"
+  title.zh-TW: "PDB 開啟狀態"
+  title.en: "PDB open status"
+  intent: "open_mode 非 READ WRITE、restricted=YES。在 PDB 内只看到自己一行。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT con_id, name, open_mode, restricted, total_size FROM SYS.V_$PDBS ORDER BY con_id FETCH FIRST 50 ROWS ONLY"}
+
+- id: oracle.resource_limits
+  component: oracle
+  title: "实例资源上限"
+  title.zh-TW: "執行個體資源上限"
+  title.en: "Instance resource limits"
+  intent: "pct_of_limit 高于 85% 告警；max_utilization 是启动以来峰值，不是当前。报 ORA-00020 看 processes，ORA-00018 看 sessions。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      when: {"container":"root"}
+      sql: {"statement":"SELECT resource_name, current_utilization, max_utilization, TRIM(limit_value) limit_value, CASE WHEN TRIM(limit_value)='UNLIMITED' OR NVL(TO_NUMBER(TRIM(limit_value)),0)=0 THEN NULL ELSE ROUND(100*current_utilization/TO_NUMBER(TRIM(limit_value)),1) END pct_of_limit FROM SYS.V_$RESOURCE_LIMIT WHERE resource_name IN ('processes','sessions','transactions','enqueue_locks','enqueue_resources','parallel_max_servers') FETCH FIRST 20 ROWS ONLY"}
+
+- id: oracle.resource_limits_pdb
+  component: oracle
+  title: "PDB 会话与进程"
+  title.zh-TW: "PDB 工作階段與程序"
+  title.en: "PDB sessions and processes"
+  intent: "进程数/会话数对比 `processes`/`sessions` 参数。PDB 内 v$process 含后台进程，会话数只含该 PDB（实例上限按全实例算，PDB 值偏低）。"
+  timeout_seconds: 10
+  max_rows: 1
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      when: {"container":"pdb"}
+      sql: {"statement":"SELECT (SELECT COUNT(*) FROM SYS.V_$PROCESS) processes_used, (SELECT TO_NUMBER(value) FROM SYS.V_$PARAMETER WHERE name='processes') processes_limit, (SELECT COUNT(*) FROM SYS.V_$SESSION) sessions_used, (SELECT TO_NUMBER(value) FROM SYS.V_$PARAMETER WHERE name='sessions') sessions_limit FROM SYS.DUAL FETCH FIRST 1 ROWS ONLY"}
+
+- id: oracle.session_summary
+  component: oracle
+  title: "会话汇总"
+  title.zh-TW: "工作階段彙總"
+  title.en: "Session summary"
+  intent: "with_open_txn>0 且 INACTIVE 长时间＝事务没提交；ACTIVE 堆积看等待。"
+  timeout_seconds: 10
+  max_rows: 30
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT username, status, COUNT(*) session_count, SUM(CASE WHEN taddr IS NOT NULL THEN 1 ELSE 0 END) with_open_txn, MAX(last_call_et) max_idle_or_active_s FROM SYS.V_$SESSION WHERE type='USER' GROUP BY username, status ORDER BY session_count DESC FETCH FIRST 30 ROWS ONLY"}
+
+- id: oracle.session_origin
+  component: oracle
+  title: "会话来源"
+  title.zh-TW: "工作階段來源"
+  title.en: "Session origins"
+  intent: "某 machine/program 占比突增。machine/program 是客户端自报，可伪造，连接池长期 INACTIVE 不等于泄漏。"
+  timeout_seconds: 10
+  max_rows: 30
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT username, SUBSTR(machine,1,200) machine, SUBSTR(program,1,200) program, COUNT(*) session_count FROM SYS.V_$SESSION WHERE type='USER' GROUP BY username, machine, program ORDER BY session_count DESC FETCH FIRST 30 ROWS ONLY"}
+
+- id: oracle.active_waits
+  component: oracle
+  title: "当前活动等待"
+  title.zh-TW: "目前作用中的等待"
+  title.en: "Active waits"
+  intent: "status=ACTIVE 且 wait_class<>Idle；`enq: TX - row lock contention`＝行锁，`direct path read/write temp`＝排序落盘，`log file sync`＝提交慢。`wait_time_micro` 为当前等待已持续时间（`seconds_in_wait` 已弃用，不用）。"
+  timeout_seconds: 10
+  max_rows: 30
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT sid, serial#, username, status, event, wait_class, ROUND(wait_time_micro/1e6,1) wait_s, sql_id, last_call_et, blocking_session_status, blocking_session FROM SYS.V_$SESSION WHERE type='USER' AND status='ACTIVE' AND wait_class<>'Idle' ORDER BY wait_time_micro DESC FETCH FIRST 30 ROWS ONLY"}
+
+- id: oracle.blocking_sessions
+  component: oracle
+  title: "阻塞会话"
+  title.zh-TW: "阻塞中的工作階段"
+  title.en: "Blocking sessions"
+  intent: "blocker_status=INACTIVE 且 blocker_state_s 大＝持锁者空闲没提交，是应用问题；blocker 自己在 ACTIVE 跑长 SQL＝慢 SQL 问题。blocking_instance 在非 RAC 恒为 1。"
+  timeout_seconds: 10
+  max_rows: 30
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT w.sid waiter_sid, w.serial# waiter_serial, w.username waiter_user, w.event, ROUND(w.wait_time_micro/1e6,1) wait_s, w.blocking_instance, w.blocking_session blocker_sid, b.serial# blocker_serial, b.username blocker_user, b.status blocker_status, b.last_call_et blocker_state_s, b.sql_id blocker_sql_id, w.row_wait_obj# FROM SYS.V_$SESSION w LEFT JOIN SYS.V_$SESSION b ON b.sid=w.blocking_session WHERE w.blocking_session IS NOT NULL ORDER BY w.wait_time_micro DESC FETCH FIRST 30 ROWS ONLY"}
+
+- id: oracle.lock_waiters
+  component: oracle
+  title: "等锁会话"
+  title.zh-TW: "等待鎖定的工作階段"
+  title.en: "Lock waiters"
+  intent: "`request>0` 为等待者，`block=1` 为阻塞者，type=TX 行锁、TM 表锁。同 id1/id2 配对。ctime=已持续秒数。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT l.sid, l.type, l.id1, l.id2, l.lmode, l.request, l.ctime, l.block FROM SYS.V_$LOCK l WHERE l.request>0 OR l.block>0 ORDER BY l.ctime DESC FETCH FIRST 50 ROWS ONLY"}
+
+- id: oracle.locked_objects
+  component: oracle
+  title: "锁定对象"
+  title.zh-TW: "鎖定物件"
+  title.en: "Locked objects"
+  intent: "定位表名；locked_mode=3 行排他。注意只返回对象名，不含行。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT lo.session_id sid, lo.oracle_username, o.owner, o.object_name, o.object_type, lo.locked_mode FROM SYS.V_$LOCKED_OBJECT lo JOIN SYS.DBA_OBJECTS o ON o.object_id=lo.object_id ORDER BY o.owner, o.object_name FETCH FIRST 50 ROWS ONLY"}
+
+- id: oracle.long_transactions
+  component: oracle
+  title: "长事务"
+  title.zh-TW: "長時間交易"
+  title.en: "Long transactions"
+  intent: "txn_age_s 大且 used_ublk/used_urec 增长＝长事务占 undo；INACTIVE 的长事务多为应用忘提交。长事务与 ORA-01555/undo 满相关。"
+  timeout_seconds: 10
+  max_rows: 30
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT s.sid, s.serial#, s.username, s.status, TO_CHAR(t.start_date,'YYYY-MM-DD\"T\"HH24:MI:SS') start_time, ROUND((SYSDATE-t.start_date)*86400) txn_age_s, t.used_ublk, t.used_urec, t.status txn_status, s.last_call_et FROM SYS.V_$TRANSACTION t JOIN SYS.V_$SESSION s ON s.taddr=t.addr ORDER BY t.start_date FETCH FIRST 30 ROWS ONLY"}
+
+- id: oracle.tablespace_usage
+  component: oracle
+  title: "表空间用量"
+  title.zh-TW: "表格空間使用量"
+  title.en: "Tablespace usage"
+  intent: "`used_pct` 按「最大可扩展尺寸」算：自动扩展表空间即使文件快满也显示接近 0，必须配合 datafile_autoextend 看。实测 TS_SMALL（10M 不可扩）=91.3%。used_space/tablespace_size 单位是块（8K）。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT m.tablespace_name, m.used_space, m.tablespace_size, ROUND(m.used_percent,1) used_pct, t.contents, t.status, t.bigfile FROM SYS.DBA_TABLESPACE_USAGE_METRICS m JOIN SYS.DBA_TABLESPACES t ON t.tablespace_name=m.tablespace_name ORDER BY m.used_percent DESC FETCH FIRST 50 ROWS ONLY"}
+
+- id: oracle.datafile_autoextend
+  component: oracle
+  title: "数据文件自动扩展"
+  title.zh-TW: "資料檔自動延展"
+  title.en: "Datafile autoextend"
+  intent: "autoext_files=0 且 used_pct 高＝即将 ORA-01653；maxbytes 反映文件上限（≈34GB 普通文件、bigfile 更大）。23 Free 的 SYSTEM/SYSAUX/UNDO 是 bigfile，tablespace_size 数字极大属正常。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT tablespace_name, COUNT(*) files, SUM(bytes) bytes, SUM(maxbytes) maxbytes, SUM(CASE WHEN autoextensible='YES' THEN 1 ELSE 0 END) autoext_files FROM SYS.DBA_DATA_FILES GROUP BY tablespace_name ORDER BY tablespace_name FETCH FIRST 50 ROWS ONLY"}
+
+- id: oracle.datafile_status
+  component: oracle
+  title: "数据文件状态"
+  title.zh-TW: "資料檔狀態"
+  title.en: "Datafile status"
+  intent: "error 非空、recover=YES、status 非 ONLINE/SYSTEM。`v$datafile` 没有 recover/error 列（实测 ORA-00904），必须用 `v$datafile_header`。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT h.file#, h.tablespace_name, h.status, h.error, h.recover, h.fuzzy, h.bytes FROM SYS.V_$DATAFILE_HEADER h WHERE h.error IS NOT NULL OR h.recover='YES' OR h.status NOT IN ('ONLINE','SYSTEM') FETCH FIRST 50 ROWS ONLY"}
+
+- id: oracle.recover_and_corruption
+  component: oracle
+  title: "恢复与坏块"
+  title.zh-TW: "復原與損毀區塊"
+  title.en: "Recovery and corrupt blocks"
+  intent: "任何一行都是严重问题；仅 RMAN 或 DBV 检测后才有记录。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT 'recover_file' src, file# file_no, 0 block_no, 0 blocks, error detail FROM SYS.V_$RECOVER_FILE UNION ALL SELECT 'corruption', file#, block#, blocks, corruption_type FROM SYS.V_$DATABASE_BLOCK_CORRUPTION FETCH FIRST 50 ROWS ONLY"}
+
+- id: oracle.temp_usage
+  component: oracle
+  title: "临时表空间"
+  title.zh-TW: "暫存表格空間"
+  title.en: "Temporary tablespace"
+  intent: "used_pct 高＝有会话在排序/哈希落盘。不要用 `v$temp_space_header`：它显示的是已分配高水位，空闲库也显示 96% 已用（实测误导）。实测 61%～88%。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT tablespace_name, total_blocks, used_blocks, free_blocks, max_used_blocks, ROUND(100*used_blocks/NULLIF(total_blocks,0),1) used_pct FROM SYS.V_$SORT_SEGMENT FETCH FIRST 20 ROWS ONLY"}
+
+- id: oracle.temp_consumers
+  component: oracle
+  title: "临时空间占用会话"
+  title.zh-TW: "使用暫存空間的工作階段"
+  title.en: "Temporary space consumers"
+  intent: "blocks×块大小=占用；排序结束后即空。授权用 `V_$SORT_USAGE`（`v$tempseg_usage` 同义，但 `V_$TEMPSEG_USAGE` 底层对象不存在，授权会报 ORA-00942）。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT s.sid, s.serial#, s.username, u.tablespace, u.segtype, u.blocks FROM SYS.V_$SORT_USAGE u JOIN SYS.V_$SESSION s ON s.saddr=u.session_addr ORDER BY u.blocks DESC FETCH FIRST 20 ROWS ONLY"}
+
+- id: oracle.undo_usage
+  component: oracle
+  title: "Undo 使用量"
+  title.zh-TW: "Undo 使用量"
+  title.en: "Undo usage"
+  intent: "`nospaceerrcnt>0`＝undo 空间不足，`ssolderrcnt>0`＝ORA-01555，`unxpblkreucnt>0`＝被迫复用未过期 undo。每 10 分钟一行，新库只有 1～2 行。列名是 `unxpblkreucnt`/`unxpblkrelcnt`（`unxpblkreu` 不存在，实测 ORA-00904）。"
+  timeout_seconds: 10
+  max_rows: 6
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT TO_CHAR(begin_time,'YYYY-MM-DD\"T\"HH24:MI:SS') begin_time, undoblks, txncount, maxquerylen, maxconcurrency, unxpblkreucnt, unxpblkrelcnt, ssolderrcnt, nospaceerrcnt, activeblks, unexpiredblks, expiredblks, tuned_undoretention FROM SYS.V_$UNDOSTAT ORDER BY begin_time DESC FETCH FIRST 6 ROWS ONLY"}
+
+- id: oracle.fra_usage
+  component: oracle
+  title: "快速恢复区用量"
+  title.zh-TW: "快速復原區使用量"
+  title.en: "Recovery area usage"
+  intent: "pct_used_net 高于 85%＝归档可能停（ORA-19809/19815）。未配 FRA 返回 0 行不是故障。"
+  timeout_seconds: 10
+  max_rows: 5
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT name, space_limit, space_used, space_reclaimable, number_of_files, ROUND(100*(space_used-space_reclaimable)/NULLIF(space_limit,0),1) pct_used_net FROM SYS.V_$RECOVERY_FILE_DEST FETCH FIRST 5 ROWS ONLY"}
+
+- id: oracle.fra_breakdown
+  component: oracle
+  title: "快速恢复区构成"
+  title.zh-TW: "快速復原區組成"
+  title.en: "Recovery area breakdown"
+  intent: "哪类文件占满（ARCHIVED LOG/BACKUP PIECE/FLASHBACK LOG）；percent_space_reclaimable 高说明可回收，不是真满。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT file_type, percent_space_used, percent_space_reclaimable, number_of_files FROM SYS.V_$RECOVERY_AREA_USAGE ORDER BY percent_space_used DESC FETCH FIRST 20 ROWS ONLY"}
+
+- id: oracle.redo_groups
+  component: oracle
+  title: "Redo 日志组"
+  title.zh-TW: "Redo 記錄群組"
+  title.en: "Redo log groups"
+  intent: "archived=NO 且 status=ACTIVE/INACTIVE 堆积＝归档跟不上；全部 ACTIVE＝检查点慢。"
+  timeout_seconds: 10
+  max_rows: 30
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT group#, thread#, sequence#, bytes, members, archived, status FROM SYS.V_$LOG ORDER BY group# FETCH FIRST 30 ROWS ONLY"}
+
+- id: oracle.redo_switch_rate
+  component: oracle
+  title: "Redo 切换频率"
+  title.zh-TW: "Redo 切換頻率"
+  title.en: "Redo switch rate"
+  intent: "每小时切换次数，>20 次/小时（每 3 分钟一次）说明 redo 日志太小或写入暴增。新库历史少。"
+  timeout_seconds: 10
+  max_rows: 24
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT TO_CHAR(TRUNC(first_time,'HH24'),'YYYY-MM-DD\"T\"HH24') hour_bucket, COUNT(*) switches FROM SYS.V_$LOG_HISTORY WHERE first_time>SYSDATE-1 GROUP BY TRUNC(first_time,'HH24') ORDER BY 1 DESC FETCH FIRST 24 ROWS ONLY"}
+
+- id: oracle.archive_dest
+  component: oracle
+  title: "归档目标状态"
+  title.zh-TW: "歸檔目的地狀態"
+  title.en: "Archive destinations"
+  intent: "status 非 VALID、error 非空、gap_status 非空。不取 destination（可能含连接串）。"
+  timeout_seconds: 10
+  max_rows: 10
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT dest_id, dest_name, status, type, database_mode, recovery_mode, gap_status, SUBSTR(error,1,200) error FROM SYS.V_$ARCHIVE_DEST_STATUS WHERE status<>'INACTIVE' FETCH FIRST 10 ROWS ONLY"}
+
+- id: oracle.dataguard_stats
+  component: oracle
+  title: "Data Guard 延迟"
+  title.zh-TW: "Data Guard 延遲"
+  title.en: "Data Guard lag"
+  intent: "transport lag/apply lag。主库或单机返回 0 行，不是故障。未用真实备库验证。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT name, value, unit, time_computed FROM SYS.V_$DATAGUARD_STATS FETCH FIRST 20 ROWS ONLY"}
+
+- id: oracle.system_events_top
+  component: oracle
+  title: "系统等待事件"
+  title.zh-TW: "系統等待事件"
+  title.en: "System wait events"
+  intent: "自启动累计，与 average_wait（单位厘秒，SQL 里已乘 10 转毫秒）一起看；`enq: TX` 平均数万 ms＝行锁长等待。累计值要两次采样求差。"
+  timeout_seconds: 10
+  max_rows: 15
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT event, wait_class, total_waits, total_timeouts, ROUND(time_waited_micro/1e6,1) time_waited_s, ROUND(average_wait*10,2) avg_wait_ms FROM SYS.V_$SYSTEM_EVENT WHERE wait_class<>'Idle' ORDER BY time_waited_micro DESC FETCH FIRST 15 ROWS ONLY"}
+
+- id: oracle.memory_pga
+  component: oracle
+  title: "PGA 内存"
+  title.zh-TW: "PGA 記憶體"
+  title.en: "PGA memory"
+  intent: "over allocation count>0、cache hit percentage 低。PDB 内「aggregate PGA target parameter」显示 0（实测），目标值改用 parameters。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT name, value, unit FROM SYS.V_$PGASTAT WHERE name IN ('aggregate PGA target parameter','aggregate PGA auto target','total PGA allocated','maximum PGA allocated','total PGA inuse','over allocation count','cache hit percentage') FETCH FIRST 20 ROWS ONLY"}
+
+- id: oracle.sga_info
+  component: oracle
+  title: "SGA 内存构成"
+  title.zh-TW: "SGA 記憶體組成"
+  title.en: "SGA memory"
+  intent: "各池大小；23 多一行 Vector Memory Area Size。"
+  timeout_seconds: 10
+  max_rows: 30
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT name, bytes, resizeable FROM SYS.V_$SGAINFO FETCH FIRST 30 ROWS ONLY"}
+
+- id: oracle.library_cache
+  component: oracle
+  title: "库缓存"
+  title.zh-TW: "程式庫快取"
+  title.en: "Library cache"
+  intent: "reloads/invalidations 高、SQL AREA get_hit_pct 低＝硬解析多、未用绑定变量。冷启动时命中率低属正常。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT namespace, gets, ROUND(100*gethitratio,1) get_hit_pct, pins, ROUND(100*pinhitratio,1) pin_hit_pct, reloads, invalidations FROM SYS.V_$LIBRARYCACHE ORDER BY gets DESC FETCH FIRST 20 ROWS ONLY"}
+
+- id: oracle.cursor_usage
+  component: oracle
+  title: "打开游标数"
+  title.zh-TW: "開啟的游標數"
+  title.en: "Open cursors"
+  intent: "open_cursors 接近参数 `open_cursors`（默认 300）会报 ORA-01000。"
+  timeout_seconds: 10
+  max_rows: 10
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT s.sid, s.username, st.value open_cursors FROM SYS.V_$SESSTAT st JOIN SYS.V_$STATNAME n ON n.statistic#=st.statistic# JOIN SYS.V_$SESSION s ON s.sid=st.sid WHERE n.name='opened cursors current' AND s.type='USER' ORDER BY st.value DESC FETCH FIRST 10 ROWS ONLY"}
+
+- id: oracle.top_sql
+  component: oracle
+  title: "高耗 SQL 摘要"
+  title.zh-TW: "高耗用 SQL 摘要"
+  title.en: "Top SQL digests"
+  intent: "只取 sql_id、计划哈希、耗时、IO。授权该视图后 sql_text 也能被读到（实测），所以必须靠 Edge 列白名单禁止 sql_text/sql_fulltext；默认关闭，需要时按「可选授权」开。"
+  timeout_seconds: 10
+  max_rows: 15
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT sql_id, plan_hash_value, executions, ROUND(elapsed_time/1e6,2) elapsed_s, ROUND(cpu_time/1e6,2) cpu_s, buffer_gets, disk_reads, rows_processed, ROUND(elapsed_time/NULLIF(executions,0)/1000,1) avg_ms FROM SYS.V_$SQLSTATS ORDER BY elapsed_time DESC FETCH FIRST 15 ROWS ONLY"}
+
+- id: oracle.session_longops
+  component: oracle
+  title: "长操作进度"
+  title.zh-TW: "長時間操作進度"
+  title.en: "Long operation progress"
+  intent: "sofar/totalwork、time_remaining。未能构造出可见长操作，仅验证语法。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT sid, serial#, opname, target, sofar, totalwork, ROUND(100*sofar/NULLIF(totalwork,0),1) pct, elapsed_seconds, time_remaining, sql_id FROM SYS.V_$SESSION_LONGOPS WHERE totalwork>0 AND sofar<totalwork ORDER BY elapsed_seconds DESC FETCH FIRST 20 ROWS ONLY"}
+
+- id: oracle.process_memory
+  component: oracle
+  title: "进程内存"
+  title.zh-TW: "程序記憶體"
+  title.en: "Process memory"
+  intent: "单进程 PGA 异常增大。program 含主机名。"
+  timeout_seconds: 10
+  max_rows: 10
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT pid, pname, SUBSTR(program,1,200) program, ROUND(pga_used_mem/1048576,1) pga_used_mb, ROUND(pga_alloc_mem/1048576,1) pga_alloc_mb, ROUND(pga_max_mem/1048576,1) pga_max_mb FROM SYS.V_$PROCESS ORDER BY pga_alloc_mem DESC FETCH FIRST 10 ROWS ONLY"}
+
+- id: oracle.invalid_objects
+  component: oracle
+  title: "无效对象"
+  title.zh-TW: "無效物件"
+  title.en: "Invalid objects"
+  intent: "非 Oracle 自带（`oracle_maintained='N'`）的 INVALID 数；补丁后/依赖表被删后出现。"
+  timeout_seconds: 10
+  max_rows: 30
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT owner, object_type, COUNT(*) invalid_count FROM SYS.DBA_OBJECTS WHERE status='INVALID' AND oracle_maintained='N' GROUP BY owner, object_type ORDER BY invalid_count DESC FETCH FIRST 30 ROWS ONLY"}
+
+- id: oracle.scheduler_failures
+  component: oracle
+  title: "调度作业失败"
+  title.zh-TW: "排程作業失敗"
+  title.en: "Scheduler job failures"
+  intent: "最近 7 天 status<>SUCCEEDED，error# 是 ORA 编号（实测 942=对象不存在）。不取 additional_info/job_action（含作业体和报错全文）。时间用 `log_date`，带时区转换，需按时区理解。重启当刻运行的作业会因 ORA-01014 失败，是误报。"
+  timeout_seconds: 10
+  max_rows: 30
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT owner, job_name, status, error#, TO_CHAR(log_date,'YYYY-MM-DD\"T\"HH24:MI:SS') log_date, run_duration FROM SYS.DBA_SCHEDULER_JOB_RUN_DETAILS WHERE status<>'SUCCEEDED' AND log_date>SYSTIMESTAMP-INTERVAL '7' DAY ORDER BY log_date DESC FETCH FIRST 30 ROWS ONLY"}
+
+- id: oracle.scheduler_jobs_state
+  component: oracle
+  title: "调度作业状态"
+  title.zh-TW: "排程作業狀態"
+  title.en: "Scheduler job state"
+  intent: "state=BROKEN/FAILED、failure_count>0；已排除 SYS 自带作业。"
+  timeout_seconds: 10
+  max_rows: 30
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT owner, job_name, enabled, state, failure_count, TO_CHAR(last_start_date,'YYYY-MM-DD\"T\"HH24:MI:SS') last_start, TO_CHAR(next_run_date,'YYYY-MM-DD\"T\"HH24:MI:SS') next_run FROM SYS.DBA_SCHEDULER_JOBS WHERE (state IN ('BROKEN','FAILED') OR failure_count>0) AND owner NOT IN ('SYS','ORACLE_OCM') FETCH FIRST 30 ROWS ONLY"}
+
+- id: oracle.rman_backups
+  component: oracle
+  title: "RMAN 备份"
+  title.zh-TW: "RMAN 備份"
+  title.en: "RMAN backups"
+  intent: "最近一次 COMPLETED 的 end_time 太旧、status=FAILED。镜像里没有 rman 二进制，无法造备份，仅验证语法。无记录可能是「从未备份」也可能是「用别的备份工具」。"
+  timeout_seconds: 10
+  max_rows: 10
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT session_key, input_type, status, TO_CHAR(start_time,'YYYY-MM-DD\"T\"HH24:MI:SS') start_time, TO_CHAR(end_time,'YYYY-MM-DD\"T\"HH24:MI:SS') end_time, ROUND(elapsed_seconds) elapsed_s, ROUND(input_bytes/1048576) input_mb FROM SYS.V_$RMAN_BACKUP_JOB_DETAILS ORDER BY start_time DESC FETCH FIRST 10 ROWS ONLY"}
+
+- id: oracle.user_accounts
+  component: oracle
+  title: "账号状态"
+  title.zh-TW: "帳號狀態"
+  title.en: "Account status"
+  intent: "account_status 为 EXPIRED/LOCKED/EXPIRED(GRACE) 且是业务账号＝应用连不上（ORA-28000/28001）。不取 password、spare4。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT username, account_status, TO_CHAR(lock_date,'YYYY-MM-DD') lock_date, TO_CHAR(expiry_date,'YYYY-MM-DD') expiry_date, profile, authentication_type FROM SYS.DBA_USERS WHERE oracle_maintained='N' ORDER BY username FETCH FIRST 50 ROWS ONLY"}
+
+- id: oracle.asm_diskgroups
+  component: oracle
+  title: "ASM 磁盘组"
+  title.zh-TW: "ASM 磁碟群組"
+  title.en: "ASM disk groups"
+  intent: "free_mb/total_mb、offline_disks>0。容器无 ASM，仅验证语法。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT name, state, type, total_mb, free_mb, offline_disks FROM SYS.V_$ASM_DISKGROUP FETCH FIRST 20 ROWS ONLY"}
+
+- id: oracle.alert_log_errors
+  component: oracle
+  title: "告警日志错误号"
+  title.zh-TW: "警示記錄錯誤碼"
+  title.en: "Alert log error codes"
+  intent: "查看最近一天的 ORA 编号及时间；对照采集到的告警日志核对发生位置。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT TO_CHAR(originating_timestamp,'YYYY-MM-DD\"T\"HH24:MI:SS') ts, message_level, SUBSTR(message_text,1,200) message_text FROM SYS.V_$DIAG_ALERT_EXT WHERE originating_timestamp>SYSTIMESTAMP-INTERVAL '1' DAY AND message_text LIKE '%ORA-%' ORDER BY originating_timestamp DESC FETCH FIRST 20 ROWS ONLY"}
+
+- id: oracle.parameters
+  component: oracle
+  title: "关键参数"
+  title.zh-TW: "關鍵參數"
+  title.en: "Key parameters"
+  intent: "只取名称白名单（见附录 A）。`isdefault=TRUE` 且为 0 的参数不代表真实值（如 memory_target、PDB 内的 pga）。"
+  timeout_seconds: 10
+  max_rows: 30
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT name, value, isdefault, ismodified FROM SYS.V_$PARAMETER WHERE name IN ('processes','sessions','open_cursors','sga_target','sga_max_size','pga_aggregate_target','pga_aggregate_limit','memory_target','db_recovery_file_dest_size','undo_retention','undo_management','cpu_count','db_block_size','log_archive_dest_1') ORDER BY name FETCH FIRST 30 ROWS ONLY"}
+
+- id: oracle.sysstat_key
+  component: oracle
+  title: "系统累计计数器"
+  title.zh-TW: "系統累計計數器"
+  title.en: "System counters"
+  intent: "累计值，需两次采样；`sorts (disk)`、`parse count (hard)`、`user rollbacks` 突增。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT name, value FROM SYS.V_$SYSSTAT WHERE name IN ('user commits','user rollbacks','user calls','parse count (total)','parse count (hard)','execute count','session logical reads','physical reads','physical writes','redo size','sorts (disk)','logons current','logons cumulative') FETCH FIRST 20 ROWS ONLY"}
+
+- id: oracle.dba_waiters
+  component: oracle
+  title: "等待与持锁配对"
+  title.zh-TW: "等待者與持有者配對"
+  title.en: "Waiters and lock holders"
+  intent: "简单直观，但 `DBA_WAITERS`/`DBA_BLOCKERS` 依赖 catblock 脚本创建，容器里存在；老库可能没有，缺失时回落到 blocking_sessions。"
+  timeout_seconds: 10
+  max_rows: 30
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=21 <22 || >=23 <24"
+      sql: {"statement":"SELECT w.waiting_session, w.holding_session, w.lock_type, w.mode_held, w.mode_requested, w.lock_id1, w.lock_id2 FROM SYS.DBA_WAITERS w FETCH FIRST 30 ROWS ONLY"}

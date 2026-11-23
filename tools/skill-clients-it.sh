@@ -17,6 +17,7 @@
 # 示例：ONLY=s2b S2B_GROUPS=nginx,haproxy tools/skill-clients-it.sh
 # galera 按顺序运行 MariaDB 10.6、11.4 和 PXC 8.0，PXC 使用 linux/amd64。
 # 单独运行：ONLY=s2b S2B_GROUPS=galera tools/skill-clients-it.sh
+# ONLY=s3 顺序运行 SQL Server、Oracle、MongoDB、etcd 和 RocketMQ 夹具。
 # Set WAIT_SECONDS to change the readiness retry limit (default 300, with a one-second delay).
 # Set WITH_TIKV=1 to run the TiDB/PD matrix with one TiKV per version.
 # The verification record (one table row per operation, variant and version) is written to
@@ -29,6 +30,183 @@ ONLY=${ONLY:-}
 WAIT_SECONDS=${WAIT_SECONDS:-300}
 WITH_TIKV=${WITH_TIKV:-0}
 NET=${NET_PREFIX:-picus-it}-$$
+S3_FIXTURE_PREFIX=it-
+S3_SQLSRV_FIXTURE_SECRET="${S3_FIXTURE_PREFIX}SqlSrv_1_$$"
+S3_SQLSRV_MONITOR_SECRET="${S3_FIXTURE_PREFIX}SqlRead_1_$$"
+S3_ORA_FIXTURE_SECRET="${S3_FIXTURE_PREFIX}Oracle_1_$$"
+S3_ORA_MONITOR_SECRET="${S3_FIXTURE_PREFIX}OraRead_1_$$"
+
+if [ "$ONLY" = s3 ]; then
+  (
+    set -e -o pipefail
+    work=$(mktemp -d "${TMPDIR:-/tmp}/picus-s3.XXXXXX")
+    names=()
+    net_ready=0
+    cleanup_s3() {
+      for name in "${names[@]}"; do docker rm -fv "$name" >/dev/null 2>&1 || true; done
+      if [ "$net_ready" = 1 ]; then docker network rm "$NET" >/dev/null 2>&1 || true; fi
+      rm -rf "$work"
+    }
+    trap cleanup_s3 EXIT
+
+    s3_run() {
+      local name=$1
+      shift
+      MSYS_NO_PATHCONV=1 docker run -d --name "$name" --network "$NET" "$@" >/dev/null
+      names+=("$name")
+    }
+    s3_remove() {
+      for name in "${names[@]}"; do docker rm -fv "$name" >/dev/null; done
+      names=()
+    }
+    s3_wait() {
+      local label=$1 attempt
+      shift
+      for ((attempt=0; attempt<WAIT_SECONDS; attempt++)); do
+        if "$@" >/dev/null 2>&1; then return; fi
+        sleep 1
+      done
+      printf 'skill-clients-it: %s 未就绪\n' "$label" >&2
+      return 1
+    }
+    s3_test() {
+      local component=$1 endpoint=$2 series=$3
+      shift 3
+      MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" -v "$work:/it:ro" \
+        -e "PICUS_IT_S3_COMPONENT=$component" -e "PICUS_IT_S3_ENDPOINT=$endpoint" -e "PICUS_IT_S3_SERIES=$series" \
+        "$@" golang:1.24-alpine /it/s3.test -test.v -test.run "^TestITS3$/${RUN}"
+    }
+    s3_record() {
+      printf '| 组件 | 版本 | 操作 | 变体 | 结果 | 故障复现 |\n|---|---|---|---|---|---|\n'
+      local component series variant
+      while read -r component series; do
+        awk -v component="$component" -v series="$series" '
+          /^- id: / { id = $3 }
+          /^    - versions: / {
+            variant = $0; sub(/^    - versions: "/, "", variant); sub(/"$/, "", variant)
+            if (component == "sqlserver" && ((series == "15.0" && variant !~ />=15/) ||
+                (series == "16.0" && variant !~ />=16/))) next
+            if (component == "rocketmq" && series == "4.9.7" && variant !~ />=4/) next
+            gsub(/\|/, "\\\\|", variant)
+            printf "| %s | %s | %s | %s | 待容器实测 | 待容器实测 |\n", component, series, id, variant
+          }
+        ' "$ROOT/server/internal/skillops/ops/$component.yaml"
+      done <<'EOF'
+sqlserver 15.0
+sqlserver 16.0
+oracle 21
+oracle 23
+mongodb 4.4
+mongodb 7.0
+etcd 3.4
+etcd 3.5
+rocketmq 4.9.7
+rocketmq 5.3.1
+EOF
+    }
+
+    s3_record > "$ROOT/skill-clients-record.md"
+    docker network create "$NET" >/dev/null
+    net_ready=1
+    cp server/go.mod "$work/s3.mod"
+    cp server/go.sum "$work/s3.sum"
+    MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" -v "$ROOT:/repo:ro" -v "$work:/it" \
+      -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build -w /repo/server \
+      -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" \
+      -e CGO_ENABLED=0 golang:1.24-alpine \
+      go test -mod=mod -modfile=/it/s3.mod -c -o /it/s3.test ./internal/skillclient/
+
+    for release in 2019 2022; do
+      series=15.0
+      grant='VIEW SERVER STATE'
+      if [ "$release" = 2022 ]; then series=16.0; grant='VIEW SERVER PERFORMANCE STATE'; fi
+      name=picus-it-s3-sqlserver
+      s3_run "$name" --platform linux/amd64 --memory 2g -e ACCEPT_EULA=Y -e MSSQL_AGENT_ENABLED=true \
+        -e "MSSQL_SA_PASSWORD=$S3_SQLSRV_FIXTURE_SECRET" "mcr.microsoft.com/mssql/server:$release-latest"
+      s3_sqlcmd() {
+        MSYS_NO_PATHCONV=1 docker exec -i -e "SQLCMDPASSWORD=$S3_SQLSRV_FIXTURE_SECRET" "$name" \
+          /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b "$@"
+      }
+      s3_wait "$name" s3_sqlcmd -Q 'SELECT 1'
+      s3_sqlcmd <<EOF
+CREATE LOGIN picus_s3 WITH PASSWORD = '$S3_SQLSRV_MONITOR_SECRET';
+GRANT $grant TO picus_s3;
+GRANT VIEW ANY DEFINITION TO picus_s3;
+USE msdb;
+CREATE USER picus_s3 FOR LOGIN picus_s3;
+GRANT SELECT ON dbo.sysjobs TO picus_s3;
+GRANT SELECT ON dbo.sysjobhistory TO picus_s3;
+GRANT SELECT ON dbo.backupset TO picus_s3;
+GRANT SELECT ON dbo.suspect_pages TO picus_s3;
+GO
+EOF
+      s3_test sqlserver "$name:1433" "$series" -e PICUS_IT_S3_USER=picus_s3 \
+        -e "PICUS_IT_S3_SECRET=$S3_SQLSRV_MONITOR_SECRET" -e PICUS_IT_S3_TLS=skip-verify
+      s3_remove
+    done
+
+    for release in 21 23; do
+      service=XEPDB1
+      image=gvenzl/oracle-xe:21-slim
+      if [ "$release" = 23 ]; then service=FREEPDB1; image=gvenzl/oracle-free:23-slim; fi
+      name=picus-it-s3-oracle
+      s3_run "$name" --platform linux/amd64 --memory 2g -e "ORACLE_PASSWORD=$S3_ORA_FIXTURE_SECRET" "$image"
+      s3_wait "$name" docker exec "$name" healthcheck.sh
+      docker exec -i "$name" sqlplus -s / as sysdba <<EOF
+WHENEVER SQLERROR EXIT FAILURE
+ALTER SESSION SET CONTAINER = $service;
+CREATE USER picus_s3 IDENTIFIED BY "$S3_ORA_MONITOR_SECRET";
+GRANT CREATE SESSION TO picus_s3;
+GRANT SELECT ON SYS.V_\$INSTANCE TO picus_s3;
+GRANT SELECT ON SYS.V_\$DATABASE TO picus_s3;
+GRANT SELECT ON SYS.V_\$PDBS TO picus_s3;
+GRANT SELECT ON SYS.V_\$PARAMETER TO picus_s3;
+EXIT
+EOF
+      s3_test oracle "$name:1521" "$release." -e PICUS_IT_S3_USER=picus_s3 \
+        -e "PICUS_IT_S3_SECRET=$S3_ORA_MONITOR_SECRET" -e "PICUS_IT_S3_DATABASE=$service"
+      s3_remove
+    done
+
+    for release in 4.4 7.0; do
+      name=picus-it-s3-mongodb
+      mongo_shell=mongosh
+      if [ "$release" = 4.4 ]; then mongo_shell=mongo; fi
+      s3_run "$name" --memory 768m "mongo:$release" mongod --replSet picus --bind_ip_all --wiredTigerCacheSizeGB 0.25
+      s3_wait "$name" docker exec "$name" "$mongo_shell" --quiet --eval 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)'
+      docker exec "$name" "$mongo_shell" --quiet --eval \
+        "quit(rs.initiate({_id:'picus',members:[{_id:0,host:'$name:27017'}]}).ok === 1 ? 0 : 1)" >/dev/null
+      s3_wait "$name primary" docker exec "$name" "$mongo_shell" --quiet --eval 'quit(db.isMaster().ismaster ? 0 : 1)'
+      s3_test mongodb "$name:27017" "$release"
+      s3_remove
+    done
+
+    for release in v3.4.36 v3.5.21; do
+      name=picus-it-s3-etcd
+      s3_run "$name" --memory 256m "quay.io/coreos/etcd:$release" /usr/local/bin/etcd \
+        --listen-client-urls http://0.0.0.0:2379 --advertise-client-urls "http://$name:2379"
+      s3_wait "$name" docker exec "$name" /usr/local/bin/etcdctl endpoint health
+      s3_test etcd "$name:2379" "${release:1:3}"
+      s3_remove
+    done
+
+    for release in 4.9.7 5.3.1; do
+      ns=picus-it-s3-namesrv
+      broker=picus-it-s3-broker
+      image=apache/rocketmq:$release
+      s3_run "$ns" --memory 600m -e 'JAVA_OPT_EXT=-Xms256m -Xmx256m -Xmn128m' "$image" sh mqnamesrv
+      s3_wait "$ns" docker exec "$ns" sh -c 'grep -q "boot success" "$HOME/logs/rocketmqlogs/namesrv.log"'
+      s3_run "$broker" --memory 1200m -e 'JAVA_OPT_EXT=-Xms512m -Xmx512m -Xmn256m' \
+        -e "NAMESRV_ADDR=$ns:9876" "$image" sh mqbroker -n "$ns:9876"
+      s3_wait "$broker" docker exec "$broker" sh -c 'grep -q "boot success" "$HOME/logs/rocketmqlogs/broker.log"'
+      s3_test rocketmq "$ns:9876" "$release" -e PICUS_IT_S3_NODE=namesrv
+      s3_test rocketmq "$broker:10911" "$release" -e PICUS_IT_S3_NODE=broker
+      s3_remove
+    done
+    printf 'verification record: %s/skill-clients-record.md\n' "$ROOT"
+  )
+  exit $?
+fi
 # Fixture logins for throwaway test containers (DolphinScheduler image default, MySQL Router REST user).
 DS_FIXTURE_LOGIN=dolphinscheduler123
 ROUTER_FIXTURE_USER=it-mon:it-monpass

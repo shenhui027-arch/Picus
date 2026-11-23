@@ -47,7 +47,19 @@ func DetectedVersion(component, raw string, traits map[string]string) (Version, 
 		value = match[1]
 	case "tidb-pd", "proxysql", "prometheus", "alertmanager", "grafana", "loki", "tempo", "otel-collector", "docker", "keepalived", "mysqlrouter", "orchestrator":
 		value = strings.TrimPrefix(value, "v")
-	case "redis", "kafka", "starrocks", "postgres", "zookeeper", "zookeeper-admin", "clickhouse", "nginx", "haproxy", "elasticsearch", "rabbitmq", "nacos", "eureka", "dolphinscheduler":
+	case "rocketmq":
+		switch value {
+		case "407":
+			value = "4.9.7"
+		case "475":
+			value = "5.3.1"
+		default:
+			value = strings.ReplaceAll(strings.TrimPrefix(value, "v"), "_", ".")
+			if !strings.Contains(value, ".") {
+				return v, false
+			}
+		}
+	case "sqlserver", "oracle", "mongodb", "etcd", "redis", "kafka", "starrocks", "postgres", "zookeeper", "zookeeper-admin", "clickhouse", "nginx", "haproxy", "elasticsearch", "rabbitmq", "nacos", "eureka", "dolphinscheduler":
 	default:
 		return v, false
 	}
