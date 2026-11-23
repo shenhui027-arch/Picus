@@ -41,7 +41,7 @@ const (
 	// Three historical starts retain recurrence context when the 4 KiB metric brief needs compression.
 	rcaRecurringEarlierLimit = 3
 	rcaAlertRecurringNote    = "告警对象此前也出现过同样的异常，说明这个现象不是这次才开始的；根因仍要以本次的工具结果为准。"
-	rcaNote                  = "分数只用于排序，不是概率；这是起点不是结论，需要结合证据由人确认。"
+	rcaNote                  = "分数只用于排序，不是概率；这是起点不是结论，需要结合证据人工确认。"
 	rcaAmbiguousSummary      = "证据不足：同名服务落在多个作用域"
 	// The scope list in the note stays short; the full list is in ambiguous_scope.
 	rcaScopeDetailRunes = 160

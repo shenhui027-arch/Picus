@@ -271,7 +271,7 @@ const submitDescription = `提交本次事件调查的结构化结论，调查�
 - window_start / window_end：问题的时间窗，RFC3339 格式并带时区，如 2026-11-13T10:05:00+08:00；不确定就留空串。
 - evidence：依据，每条 ref 必须是本次运行里一次成功工具调用的引用号（如 E2），finding 只写那次调用里看到的事实，提到的候选编号和日志模板编号必须出现在那次调用的结果里；同一个引用号可以被多条依据引用，只列关键的几条。conclusion 为 root_cause 时至少一条。引用知识库内容时写明文档和节，并标明仅供参考；根因的依据不能只有知识库或代码。
 - gaps：没查到、工具失败或没能确认的部分。
-- actions：建议的后续操作，只是建议，不代表已经执行。kind 必填，取 readonly（只读查询，可以直接做）、approval（会改动环境，需要审批）或 ticket（变更类，走工单）；title 必填，command 可选。已用 propose_action 提交成审批单的，写上它返回的 request_id，报告里会显示它的审批和执行结果；没有提交成审批单的 approval 建议要由人去做，title 里注明「需人工执行」。`
+- actions：建议的后续操作，只是建议，不代表已经执行。kind 必填，取 readonly（只读查询，可以直接做）、approval（会改动环境，需要审批）或 ticket（变更类，走工单）；title 必填，command 可选。已用 propose_action 提交成审批单的，写上它返回的 request_id，报告里会显示它的审批和执行结果；没有提交成审批单的 approval 建议需要人工执行，title 里注明「需人工执行」。`
 
 // submitSchema describes the arguments. It holds only what the engine checks before the report is
 // read: the types, and the fields without which a report cannot be checked at all. Lengths, counts

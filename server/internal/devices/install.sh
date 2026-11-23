@@ -1515,7 +1515,7 @@ SupplementaryGroups=$CONTAINER_GROUP
     DOWNLOAD_STATE=未开启
     [ -z "$TERMINAL_UPLOAD" ] || UPLOAD_STATE=已开启
     [ -z "$TERMINAL_DOWNLOAD" ] || DOWNLOAD_STATE=已开启
-    TERMINAL_NOTE="终端已开启：平台上经人审批后，可以在这台机器上以 $TERMINAL_USER 打开交互 shell，执行任意命令。
+    TERMINAL_NOTE="终端已开启：平台上人工审批后，可以在这台机器上以 $TERMINAL_USER 打开交互 shell，执行任意命令。
 - 审批在平台上进行，Edge 无法核实：平台服务器一旦被攻破，就能在这台机器上以 $TERMINAL_USER 开 shell。
 - picus-edge 进程本身因此持有 CAP_SETUID、CAP_SETGID、CAP_KILL（它启动的程序都不持有）。
 - 普通 shell 继承 picus-edge 服务的沙箱：系统目录只读，只有 $TERMINAL_USER 的 home 可写；NoNewPrivileges 使 sudo、su 无法提权，

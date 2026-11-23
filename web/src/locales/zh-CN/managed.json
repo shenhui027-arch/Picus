@@ -47,8 +47,8 @@
   "autoConfirmTitle": "开启自动批准？",
   "autoConfirm": "开启",
   "autoRisk": {
-    "prometheus_rules": "保存规则后不经人审批就写入这台 Prometheus 并重载。写错的规则会立刻生效，重载失败时 Edge 会自动恢复上一份。",
-    "alertmanager": "保存通知策略后不经人审批就覆盖这台 Alertmanager 的配置并重载。路由写错会让告警发错或不发，重载失败时 Edge 会自动恢复上一份。"
+    "prometheus_rules": "保存规则后无需人工审批即写入这台 Prometheus 并重载。写错的规则会立刻生效，重载失败时 Edge 会自动恢复上一份。",
+    "alertmanager": "保存通知策略后无需人工审批即覆盖这台 Alertmanager 的配置并重载。路由写错会让告警发错或不发，重载失败时 Edge 会自动恢复上一份。"
   },
   "applied": "当前 {{sha}}",
   "add": "添加机器",
