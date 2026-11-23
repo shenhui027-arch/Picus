@@ -29,6 +29,9 @@ ONLY=${ONLY:-}
 WAIT_SECONDS=${WAIT_SECONDS:-300}
 WITH_TIKV=${WITH_TIKV:-0}
 NET=${NET_PREFIX:-picus-it}-$$
+# Fixture logins for throwaway test containers (DolphinScheduler image default, MySQL Router REST user).
+DS_FIXTURE_LOGIN=dolphinscheduler123
+ROUTER_FIXTURE_USER=it-mon:it-monpass
 NAMES="prometheus2 prometheus3 alertmanager25 alertmanager28 grafana9 grafana11 loki29 loki34 tempo23 tempo27 otel96 otel158 docker20 docker27 keepalived18 keepalived24"
 s2b_has_group() { [[ ",$s2b_groups," == *",$1,"* ]]; }
 if [ "$ONLY" = s2b ]; then
@@ -710,7 +713,7 @@ EOF
     s2b_ds_token="it-ds-viewer-0123456789abcdef0123456789"
     run "$name" -m 2500m "apache/dolphinscheduler-standalone-server:$version"
     wait_for "$name HTTP" it_s2b_curl "$base/actuator/health"
-    reply=$(it_s2b_form "$base/login" -d 'userName=admin&userPassword=dolphinscheduler123') || fail "$name login fixture"
+    reply=$(it_s2b_form "$base/login" -d 'userName=admin&userPassword='"$DS_FIXTURE_LOGIN") || fail "$name login fixture"
     admin=$(printf '%s' "$reply" | sed -n 's/.*"sessionId"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
     [ -n "$admin" ] || fail "$name admin session fixture"
     reply=$(it_s2b_form "$base/tenants" -H "sessionId: $admin" \
@@ -854,7 +857,7 @@ EOF
   router_health_matches() {
     local reply
     reply=$(MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" curlimages/curl:8.12.1 \
-      -sS --max-time 5 -w '\n%{http_code}' -u it-mon:it-monpass \
+      -sS --max-time 5 -w '\n%{http_code}' -u "$ROUTER_FIXTURE_USER" \
       http://router:8080/api/20190715/routes/bootstrap_rw/health) || return 1
     grep -Eq "\"isAlive\"[[:space:]]*:[[:space:]]*$1" <<< "$reply" && grep -qx "$2" <<< "$reply"
   }
@@ -917,12 +920,12 @@ wait'
   }
 
   router_has_connections() {
-    it_s2b_curl -u it-mon:it-monpass http://router:8080/api/20190715/routes/bootstrap_rw/connections |
+    it_s2b_curl -u "$ROUTER_FIXTURE_USER" http://router:8080/api/20190715/routes/bootstrap_rw/connections |
       grep -q '"bytesFromServer"'
   }
 
   router_has_blocked_hosts() {
-    it_s2b_curl -u it-mon:it-monpass http://router:8080/api/20190715/routes/it_static/blockedHosts |
+    it_s2b_curl -u "$ROUTER_FIXTURE_USER" http://router:8080/api/20190715/routes/it_static/blockedHosts |
       grep -Eq '"items"[[:space:]]*:[[:space:]]*\[[[:space:]]*"'
   }
 
