@@ -118,6 +118,8 @@ type TerminalScope struct {
 	// gid 0 ...); the owner must set --terminal-allow-root for the Edge to start this way.
 	// Root shells require a per-window grant (see Root below).
 	Privileged bool `json:"privileged,omitempty"`
+	// PrivilegedGroups lists the user's root-equivalent groups for display (wheel, sudo, docker, "gid 0", etc.).
+	PrivilegedGroups []string `json:"privileged_groups,omitempty"`
 	// Upload and Download are separate switches of the owner (--terminal-allow-upload,
 	// --terminal-allow-download), both off by default: a terminal does not imply file transfer.
 	// Browsing directories needs either. The two limits are the Edge's own, in bytes.

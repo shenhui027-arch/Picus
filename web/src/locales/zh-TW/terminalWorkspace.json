@@ -21,7 +21,6 @@
     "remaining": "時間窗剩餘",
     "remainingHint": "時間窗剩餘時間；到期後所有 shell 隨之結束",
     "over": "已結束",
-    "privilegedHint": "以特權使用者登入：命令擁有等同 root 的權限",
     "shells_one": "已開啟 {{count}} 個 shell",
     "shells_other": "已開啟 {{count}} 個 shell",
     "shellsHint": "這個視窗已開啟的 shell，最多 {{max}} 個",

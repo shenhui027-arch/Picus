@@ -21,7 +21,6 @@
     "remaining": "Time left in the window",
     "remainingHint": "Time left in the window; when it runs out every shell ends",
     "over": "Over",
-    "privilegedHint": "Signed in as a privileged user: commands run with root-equivalent rights",
     "shells_one": "{{count}} shell open",
     "shells_other": "{{count}} shells open",
     "shellsHint": "Shells open in this window, at most {{max}}",
