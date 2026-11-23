@@ -43,7 +43,7 @@ const (
 
 // What a scenario expects of the conclusion.
 const (
-	ExpectRootCause    = "root_cause"    // a root cause is there to be found
+	ExpectRootCause    = "root_cause"   // a root cause is there to be found
 	ExpectNone         = "none"         // nothing changed (a false alarm): a root cause is a false positive
 	ExpectInconclusive = "inconclusive" // a fault is observed, but the available evidence cannot identify its cause
 	ExpectUnknown      = "unknown"      // only what is wrong is known (a rejected report without a correction)
