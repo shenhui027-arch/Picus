@@ -47,8 +47,8 @@
   "autoConfirmTitle": "開啟自動批准？",
   "autoConfirm": "開啟",
   "autoRisk": {
-    "prometheus_rules": "儲存規則後不經人審批就寫入這台 Prometheus 並重載。寫錯的規則會立刻生效，過載失敗時 Edge 會自動恢復上一份。",
-    "alertmanager": "儲存通知策略後不經人審批就覆蓋這台 Alertmanager 的配置並重載。路由寫錯會讓告警發錯或不發，過載失敗時 Edge 會自動恢復上一份。"
+    "prometheus_rules": "儲存規則後無需人工審批即寫入這台 Prometheus 並重載。寫錯的規則會立刻生效，過載失敗時 Edge 會自動恢復上一份。",
+    "alertmanager": "儲存通知策略後無需人工審批即覆蓋這台 Alertmanager 的配置並重載。路由寫錯會讓告警發錯或不發，過載失敗時 Edge 會自動恢復上一份。"
   },
   "applied": "當前 {{sha}}",
   "add": "新增機器",

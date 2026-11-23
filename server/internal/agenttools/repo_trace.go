@@ -44,7 +44,7 @@ func (t *toolset) traceVersions() agent.Tool {
 			"继续时传 repo 和 cursor，direction 和筛选条件从游标读取，其余参数忽略。每次查看站点配置的区间数，默认 5，最多 40；每区间按时间从新到旧列出最多 10 个命中，其余计入 more_hits。"+
 			"stop：batch 表示本轮结束，可用 cursor 继续；pause 表示这次调用时间快用完、这一批没看完，直接带 cursor 再调用；end 表示计划走完；line_start 表示向后已到 x.y.0；limit_intervals、limit_bytes、limit_time 分别表示整个追溯达到 40 个区间、64 MB、10 分钟上限，不能继续。"+
 			"batch 时：控制台对话里调用 ask_user 询问是否继续（more / until_found / stop，带 cursor），until_found 时一直追到找到原因或硬上限、不再询问；没有 ask_user 时（自动调查等）在此停止，只写已追溯的范围和没找到什么，不要抄写 cursor；服务端保留继续追溯所需的信息。"+
-			"命中提交只有结合在用版本、文件或函数改动、说明中的 PR 或 issue 才能作为原因候选，结论由人确认。"+
+			"命中提交只有结合在用版本、文件或函数改动、说明中的 PR 或 issue 才能作为原因候选，结论人工确认。"+
 			historyNote,
 		`{"type":"object","additionalProperties":false,"properties":{"repo":{"type":"string","description":"仓库来源名，必填。"},"direction":{"type":"string","enum":["back","forward"],"description":"开始时必填：back 查问题引入，forward 查修复。"},"path":{"type":"string","description":"文件路径或目录前缀，开始时与 keyword、symbol 至少填一项。"},"keyword":{"type":"string","description":"提交说明须包含的所有词，不区分大小写；最多 200 字，不能含控制字符。"},"symbol":{"type":"string","description":"在 diff 增删行中按原样查找的函数或符号；最多 200 字，不能含控制字符。"},"cursor":{"type":"string","description":"上一轮返回的游标；填写时只需 repo，其余参数忽略。"}},"required":["repo"]}`,
 		t.runTraceVersions)
@@ -159,9 +159,9 @@ func (t *toolset) runTraceVersions(ctx context.Context, user auth.User, raw json
 		out.StopReason = "整个追溯已达到 10 分钟用时上限，不能继续"
 	}
 	if out.Stop == "end" || out.Stop == "line_start" {
-		out.NextStep = "说明已追溯范围和未找到的证据；命中提交仍是候选，结合在用版本、文件或函数改动、PR 或 issue 证据交由人确认。"
+		out.NextStep = "说明已追溯范围和未找到的证据；命中提交仍是候选，结合在用版本、文件或函数改动、PR 或 issue 证据交由人工确认。"
 	} else if strings.HasPrefix(out.Stop, "limit_") {
-		out.NextStep = "说明追溯停在哪个区间、找到和未找到的证据，以及已达到硬上限且不能继续；已有原因候选交由人确认。"
+		out.NextStep = "说明追溯停在哪个区间、找到和未找到的证据，以及已达到硬上限且不能继续；已有原因候选交由人工确认。"
 	}
 	summary := fmt.Sprintf("%s 从在用版本 %s 向 %s 追溯 %d 个区间，", a.Repo, out.InUse, out.Direction, len(out.Intervals)) +
 		fmt.Sprintf(traceProgress, out.Looked, out.Planned) + out.StopReason

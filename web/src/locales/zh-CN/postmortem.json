@@ -76,7 +76,7 @@
     "confirmed": "已确认",
     "replaceTitle": "用调查结论替换根因？",
     "replaceText": "现在填写的根因会被{{source}}的结论替换。",
-    "sourceUnconfirmed": "尚未经人确认的 AI 调查",
+    "sourceUnconfirmed": "尚未人工确认的 AI 调查",
     "sourceConfirmed": "已确认的调查",
     "replace": "替换"
   },
