@@ -10,8 +10,9 @@ import (
 	"strings"
 )
 
-var mongoCommands = []string{"hello", "buildInfo", "serverStatus", "replSetGetStatus", "currentOp", "connectionStatus", "getParameter", "getCmdLineOpts", "dbStats"}
-var mongoSections = []string{"connections", "cache", "workload", "locks", "flowControl"}
+var mongoCommands = []string{"hello", "buildInfo", "serverStatus", "replSetGetStatus", "aggregate", "currentOp", "connectionStatus", "getParameter", "getCmdLineOpts", "dbStats", "getLog", "top"}
+var mongoSections = []string{"connections", "cache", "workload", "locks", "flowControl", "repl"}
+var mongoLogs = []string{"global", "startupWarnings"}
 var mongoParameters = []string{"featureCompatibilityVersion", "logLevel", "enableFlowControl", "flowControlTargetLagSeconds", "ShardingTaskExecutorPoolReplicaSetMatching"}
 
 func checkMongoDBRequest(r *MongoDBRequest) *Violation {
@@ -19,7 +20,9 @@ func checkMongoDBRequest(r *MongoDBRequest) *Violation {
 	if r == nil || !slices.Contains(mongoCommands, r.Command) ||
 		r.Command != "serverStatus" && r.Section != "" ||
 		r.Command != "getParameter" && r.Parameter != "" ||
-		r.Command != "currentOp" && r.Seconds != "" {
+		r.Command != "getLog" && r.Log != "" ||
+		r.Command != "currentOp" && r.Seconds != "" ||
+		r.Command != "aggregate" && r.MinRuntimeSeconds != "" {
 		return bad
 	}
 	switch r.Command {
@@ -31,9 +34,17 @@ func checkMongoDBRequest(r *MongoDBRequest) *Violation {
 		if !slices.Contains(mongoParameters, r.Parameter) {
 			return bad
 		}
-	case "currentOp":
-		if r.Seconds != "" {
-			n, err := strconv.Atoi(r.Seconds)
+	case "getLog":
+		if !slices.Contains(mongoLogs, r.Log) {
+			return bad
+		}
+	case "aggregate", "currentOp":
+		seconds := r.MinRuntimeSeconds
+		if r.Command == "currentOp" {
+			seconds = r.Seconds
+		}
+		if seconds != "" {
+			n, err := strconv.Atoi(seconds)
 			if err != nil || n < 1 || n > 60 {
 				return bad
 			}
@@ -44,6 +55,8 @@ func checkMongoDBRequest(r *MongoDBRequest) *Violation {
 
 var etcdRoutes = map[string]string{
 	"/health":                 "GET",
+	"/livez":                  "GET",
+	"/readyz":                 "GET",
 	"/version":                "GET",
 	"/metrics":                "GET",
 	"/v3/maintenance/status":  "POST",

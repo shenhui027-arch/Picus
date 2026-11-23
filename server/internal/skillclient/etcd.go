@@ -33,7 +33,13 @@ func etcdExchange(ctx context.Context, t *Target, request *skilltool.EtcdRequest
 	if err != nil {
 		return reply, err
 	}
-	if (reply.status >= 200 && reply.status < 300) || (request.Path == "/health" && reply.status == http.StatusServiceUnavailable) {
+	switch request.Path {
+	case "/health", "/livez", "/readyz":
+		if reply.status == http.StatusServiceUnavailable {
+			return reply, nil
+		}
+	}
+	if reply.status >= 200 && reply.status < 300 {
 		return reply, nil
 	}
 	kind := KindServer
@@ -123,6 +129,15 @@ func (etcdDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) 
 	}
 	if reply.cut {
 		return outputError(t, ctx, s3Truncated(out))
+	}
+	if r.Path == "/livez" || r.Path == "/readyz" {
+		status := strings.TrimSpace(string(reply.body))
+		if !strings.HasPrefix(reply.header.Get("Content-Type"), "text/plain") ||
+			(reply.status != http.StatusServiceUnavailable && status != "ok") {
+			return Errorf(KindProtocol, "etcd 探针响应格式无效（HTTP %d）", reply.status)
+		}
+		value := map[string]any{"http_status": reply.status, "status": status}
+		return outputError(t, ctx, writeS3JSON(out, t, value, call.rowLimit()))
 	}
 	body, err := s3JSON(reply.body)
 	value := s3Map(body)

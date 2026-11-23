@@ -1,7 +1,7 @@
 ---
 name: etcd-troubleshooting
 description: "etcd 失去 leader、出现 NOSPACE 或 CORRUPT、选举和磁盘延迟异常时，逐成员核对健康、Raft 与指标。"
-compatibility: "etcd >=3.4 <3.6"
+compatibility: "etcd >=3.4 <3.8"
 metadata:
   category: "协调服务"
   description.en: "etcd troubleshooting"
@@ -20,7 +20,7 @@ etcd 健康检查失败、选举频繁、读写延迟升高或触发 NOSPACE、C
 
 ### 成员、选举和提案
 
-逐个登记成员直连，用 `etcd.health` 查看健康和 HTTP 状态，再用 `etcd.members`、`etcd.status` 比较 leader、term、提交和应用索引。learner 不计入投票多数；负载均衡地址可能令相邻快照命中不同节点。用 `etcd.elections` 对比 leader 变化、失败提案与待提交量，两次采样之间若有重启则重新取基线。
+逐个登记成员直连，用 `etcd.health` 查看健康和 HTTP 状态。从 3.5.12 起可用 `etcd.livez` 检查本地进程存活，用 `etcd.readyz` 检查成员是否可接收流量。用 `etcd.members`、`etcd.status` 比较 leader、term、提交和应用索引。learner 不计入投票多数；负载均衡地址可能令相邻快照命中不同节点。用 `etcd.elections` 对比 leader 变化、失败提案与待提交量，两次采样之间若有重启则重新取基线。
 
 ### 配额、告警与一致性
 

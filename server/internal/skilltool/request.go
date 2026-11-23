@@ -41,10 +41,12 @@ type KeepalivedRequest struct {
 }
 
 type MongoDBRequest struct {
-	Command   string `json:"command" yaml:"command"`
-	Section   string `json:"section,omitempty" yaml:"section,omitempty"`
-	Parameter string `json:"parameter,omitempty" yaml:"parameter,omitempty"`
-	Seconds   string `json:"seconds,omitempty" yaml:"seconds,omitempty"`
+	Command           string `json:"command" yaml:"command"`
+	Section           string `json:"section,omitempty" yaml:"section,omitempty"`
+	Parameter         string `json:"parameter,omitempty" yaml:"parameter,omitempty"`
+	Log               string `json:"log,omitempty" yaml:"log,omitempty"`
+	Seconds           string `json:"seconds,omitempty" yaml:"seconds,omitempty"`
+	MinRuntimeSeconds string `json:"min_runtime_seconds,omitempty" yaml:"min_runtime_seconds,omitempty"`
 }
 
 type EtcdRequest struct {

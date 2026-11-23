@@ -56,12 +56,14 @@ func DiagnosticParams(protocol string, component ...string) []Param {
 			{Name: "command", Type: TypeEnum, Required: true, Values: slices.Clone(mongoCommands)},
 			{Name: "section", Type: TypeEnum, Values: slices.Clone(mongoSections)},
 			{Name: "parameter", Type: TypeEnum, Values: slices.Clone(mongoParameters)},
-			{Name: "seconds", Type: TypeInt, Min: 1, Max: 60, Description: "currentOp 的最小运行秒数"},
+			{Name: "log", Type: TypeEnum, Values: slices.Clone(mongoLogs), Description: "getLog 使用的内存日志来源"},
+			{Name: "seconds", Type: TypeInt, Min: 1, Max: 60, Description: "兼容 currentOp 请求的 Picus 筛选阈值（秒）"},
+			{Name: "min_runtime_seconds", Type: TypeInt, Min: 1, Max: 60, Description: "aggregate 固定 $currentOp 管道的 Picus 筛选阈值（秒）"},
 		}
 	case ProtocolEtcd:
 		return []Param{
 			{Name: "method", Type: TypeEnum, Required: true, Values: []string{"GET", "POST"}},
-			{Name: "path", Type: TypeText, Required: true, Description: "/health、/version、/metrics、/v3/maintenance/status、/v3/maintenance/alarm 或 /v3/cluster/member/list"},
+			{Name: "path", Type: TypeText, Required: true, Description: "/health、/livez、/readyz、/version、/metrics、/v3/maintenance/status、/v3/maintenance/alarm 或 /v3/cluster/member/list"},
 			{Name: "body", Type: TypeText, Description: "普通 POST 填 {}；告警 POST 填 {\"action\":\"GET\"}"},
 			{Name: "view", Type: TypeEnum, Values: []string{"latency", "elections", "storage"}},
 		}
@@ -152,7 +154,7 @@ func DiagnosticRequest(protocol string, values map[string]string) (Request, erro
 		return Request{SQL: &SQLRequest{Statement: values["statement"], Format: values["format"], Database: values["database"]}}, nil
 	case ProtocolMongoDB:
 		return Request{MongoDB: &MongoDBRequest{Command: values["command"], Section: values["section"],
-			Parameter: values["parameter"], Seconds: values["seconds"]}}, nil
+			Parameter: values["parameter"], Log: values["log"], Seconds: values["seconds"], MinRuntimeSeconds: values["min_runtime_seconds"]}}, nil
 	case ProtocolEtcd:
 		return Request{Etcd: &EtcdRequest{Method: values["method"], Path: values["path"],
 			Body: values["body"], View: values["view"]}}, nil
@@ -350,7 +352,8 @@ func mapRequest(r Request, transform func(field, value string) (string, error)) 
 	if r.MongoDB != nil {
 		r.MongoDB = &MongoDBRequest{Command: field("mongodb.command", r.MongoDB.Command),
 			Section: field("mongodb.section", r.MongoDB.Section), Parameter: field("mongodb.parameter", r.MongoDB.Parameter),
-			Seconds: field("mongodb.seconds", r.MongoDB.Seconds)}
+			Log: field("mongodb.log", r.MongoDB.Log), Seconds: field("mongodb.seconds", r.MongoDB.Seconds),
+			MinRuntimeSeconds: field("mongodb.min_runtime_seconds", r.MongoDB.MinRuntimeSeconds)}
 	}
 	if r.Etcd != nil {
 		r.Etcd = &EtcdRequest{Method: field("etcd.method", r.Etcd.Method), Path: field("etcd.path", r.Etcd.Path),

@@ -85,8 +85,11 @@ func TestBuiltinVariantRanges(t *testing.T) {
 		{"15.0.0 hadr=0", -1}, {"16.0.0 hadr=0", -1},
 	}
 	mongoReplicaCases := []versionCase{
-		{"4.3.99 mode=replica", -1}, {"4.4.0 mode=replica", 0}, {"7.99.99 mode=replica", 0}, {"8.0.0 mode=replica", -1},
+		{"4.3.99 mode=replica", -1}, {"4.4.0 mode=replica", 0}, {"8.0.0 mode=replica", 0}, {"9.0.0 mode=replica", -1},
 		{"4.4.0 mode=standalone", -1},
+	}
+	etcdProbeCases := []versionCase{
+		{"3.5.11", -1}, {"3.5.12", 0}, {"3.6.0", 0}, {"3.7.0", 0}, {"3.8.0", -1},
 	}
 	rocketMQ53Cases := []versionCase{
 		{"4.9.7", -1}, {"5.3.0", -1}, {"5.3.1", 0}, {"5.99.99", 0}, {"6.0.0", -1},
@@ -455,8 +458,15 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"22.99.99 container=pdb", -1}, {"23.0.0 container=pdb", 0}, {"23.99.99 container=pdb", 0}, {"24.0.0 container=pdb", -1},
 			{"23.0.0 container=root", -1},
 		},
-		"mongodb.replica_status":       mongoReplicaCases,
-		"mongodb.flow_control":         mongoReplicaCases,
+		"mongodb.replica_status": mongoReplicaCases,
+		"mongodb.flow_control":   mongoReplicaCases,
+		"mongodb.repl":           mongoReplicaCases,
+		"mongodb.top": {
+			{"4.3.99 mode=standalone", -1}, {"4.4.0 mode=standalone", 0}, {"8.0.0 mode=replica", 1},
+			{"8.0.0 mode=mongos", -1}, {"9.0.0 mode=replica", -1},
+		},
+		"etcd.livez":                   etcdProbeCases,
+		"etcd.readyz":                  etcdProbeCases,
 		"rocketmq.broker_member_group": rocketMQ53Cases,
 		"rocketmq.topic_config":        rocketMQ53Cases,
 		"rocketmq.group_config":        rocketMQ53Cases,
@@ -519,10 +529,10 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"22.99.99", -1}, {"23.0.0", 0}, {"23.99.99", 0}, {"24.0.0", -1},
 		},
 		"mongodb": {
-			{"4.3.99", -1}, {"4.4.0", 0}, {"7.99.99", 0}, {"8.0.0", -1},
+			{"4.3.99", -1}, {"4.4.0", 0}, {"8.0.0", 0}, {"8.99.99", 0}, {"9.0.0", -1},
 		},
 		"etcd": {
-			{"3.3.99", -1}, {"3.4.0", 0}, {"3.5.99", 0}, {"3.6.0", -1},
+			{"3.3.99", -1}, {"3.4.0", 0}, {"3.6.0", 0}, {"3.7.0", 0}, {"3.8.0", -1},
 		},
 		"rocketmq": {
 			{"4.9.6", -1}, {"4.9.7", 0}, {"4.99.99", 0}, {"5.0.0", -1},

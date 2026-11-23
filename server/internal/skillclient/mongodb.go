@@ -96,6 +96,7 @@ var mongoStatusFields = map[string][]string{
 	"workload":    {"opcounters", "opcountersRepl", "metrics", "opLatencies"},
 	"locks":       {"globalLock", "locks", "transactions"},
 	"flowControl": {"flowControl"},
+	"repl":        {"repl"},
 }
 
 var mongoOpFields = []string{"opid", "op", "active", "secs_running", "microsecs_running", "waitingForLock", "numYields", "waitingForFlowControl"}
@@ -105,7 +106,12 @@ func mongoCommand(r *skilltool.MongoDBRequest, limit int, localOps bool) bson.D 
 	switch r.Command {
 	case "getParameter":
 		cmd = append(cmd, bson.E{Key: r.Parameter, Value: 1})
+	case "getLog":
+		cmd[0].Value = r.Log
 	case "serverStatus":
+		if r.Section == "repl" {
+			cmd = append(cmd, bson.E{Key: "repl", Value: 1})
+		}
 		for _, field := range mongoStatusSections {
 			if !slices.Contains(mongoStatusFields[r.Section], field) {
 				cmd = append(cmd, bson.E{Key: field, Value: 0})
@@ -113,8 +119,12 @@ func mongoCommand(r *skilltool.MongoDBRequest, limit int, localOps bool) bson.D 
 		}
 	case "dbStats":
 		cmd = append(cmd, bson.E{Key: "scale", Value: 1})
-	case "currentOp":
-		n, _ := strconv.Atoi(r.Seconds)
+	case "aggregate", "currentOp":
+		seconds := r.MinRuntimeSeconds
+		if r.Command == "currentOp" {
+			seconds = r.Seconds
+		}
+		n, _ := strconv.Atoi(seconds)
 		if n == 0 {
 			n = 5
 		}
@@ -172,8 +182,49 @@ func mongoProjection(r *skilltool.MongoDBRequest, data map[string]any) any {
 		if extra, ok := result["extra_info"]; ok {
 			result["extra_info"] = s3Pick(s3Map(extra), "page_faults")
 		}
+		if repl := s3Map(result["repl"]); repl != nil {
+			fields := s3Pick(repl, "setName", "setVersion", "isWritablePrimary", "ismaster", "secondary", "primary", "me", "rbid")
+			if progress, ok := repl["replicationProgress"].([]any); ok {
+				for i, member := range progress {
+					progress[i] = s3Pick(s3Map(member), "memberId", "host", "optime")
+				}
+				fields["replicationProgress"] = progress
+			}
+			result["repl"] = fields
+		}
 		return result
-	case "currentOp":
+	case "getLog":
+		result := s3Pick(data, "totalLinesWritten")
+		if lines, ok := data["log"].([]any); ok {
+			events := make([]any, 0, len(lines))
+			// getLog 按时间正序返回。最近的事件优先进入输出预算。
+			for i := len(lines) - 1; i >= 0; i-- {
+				line, _ := lines[i].(string)
+				value, err := s3JSON([]byte(line))
+				if event := s3Map(value); err == nil && event != nil {
+					events = append(events, s3Pick(event, "t", "s", "c", "id"))
+				}
+			}
+			result["log"] = events
+			if skipped := len(lines) - len(events); skipped > 0 {
+				result["unparsedLines"] = skipped
+			}
+		}
+		return result
+	case "top":
+		result := make(map[string]any)
+		for namespace, value := range s3Map(data["totals"]) {
+			if statistics := s3Map(value); statistics != nil {
+				counters := s3Pick(statistics, "total", "readLock", "writeLock", "queries", "getmore",
+					"insert", "update", "remove", "commands")
+				for name, counter := range counters {
+					counters[name] = s3Pick(s3Map(counter), "time", "count")
+				}
+				result[namespace] = counters
+			}
+		}
+		return map[string]any{"totals": result, "time_unit": "microseconds"}
+	case "aggregate", "currentOp":
 		batch, _ := s3Map(data["cursor"])["firstBatch"].([]any)
 		for i, item := range batch {
 			batch[i] = s3Pick(s3Map(item), mongoOpFields...)
@@ -223,12 +274,15 @@ func (mongoDBDriver) Run(ctx context.Context, t *Target, call Call, out io.Write
 		database = t.Database
 	}
 	localOps := call.Traits["mode"] == "mongos"
-	if r.Command == "currentOp" && call.Traits["mode"] == "" {
+	if call.Traits["mode"] == "" && (r.Command == "aggregate" || r.Command == "currentOp" || r.Command == "top") {
 		hello, err := mongoReply(ctx, client, "admin", mongoCommand(&skilltool.MongoDBRequest{Command: "hello"}, 1, false))
 		if err != nil {
 			return mongoFailure(ctx, t, err)
 		}
 		localOps = hello["msg"] == "isdbgrid"
+	}
+	if r.Command == "top" && localOps {
+		return Errorf(KindNoVariant, "MongoDB top 仅支持直连 mongod")
 	}
 	data, err := mongoReply(ctx, client, database, mongoCommand(r, call.rowLimit(), localOps))
 	if errors.Is(err, ErrOutputFull) {

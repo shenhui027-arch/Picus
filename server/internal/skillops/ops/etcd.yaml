@@ -9,8 +9,36 @@
   max_output_kb: 64
   params: []
   variants:
-    - versions: ">=3.4 <3.6"
+    - versions: ">=3.4 <3.8"
       etcd: {"method":"GET","path":"/health"}
+
+- id: etcd.livez
+  component: etcd
+  title: "成员存活检查"
+  title.zh-TW: "成員存活檢查"
+  title.en: "Member liveness"
+  intent: "查看该成员的存活探测状态，判断本地进程是否仍能响应。"
+  timeout_seconds: 8
+  max_rows: 20
+  max_output_kb: 4
+  params: []
+  variants:
+    - versions: ">=3.5.12 <3.8"
+      etcd: {"method":"GET","path":"/livez"}
+
+- id: etcd.readyz
+  component: etcd
+  title: "成员就绪检查"
+  title.zh-TW: "成員就緒檢查"
+  title.en: "Member readiness"
+  intent: "查看该成员是否已就绪并可接收流量。"
+  timeout_seconds: 8
+  max_rows: 20
+  max_output_kb: 4
+  params: []
+  variants:
+    - versions: ">=3.5.12 <3.8"
+      etcd: {"method":"GET","path":"/readyz"}
 
 - id: etcd.version
   component: etcd
@@ -23,7 +51,7 @@
   max_output_kb: 64
   params: []
   variants:
-    - versions: ">=3.4 <3.6"
+    - versions: ">=3.4 <3.8"
       etcd: {"method":"GET","path":"/version"}
 
 - id: etcd.members
@@ -37,7 +65,7 @@
   max_output_kb: 64
   params: []
   variants:
-    - versions: ">=3.4 <3.6"
+    - versions: ">=3.4 <3.8"
       etcd: {"method":"POST","path":"/v3/cluster/member/list","body":"{}"}
 
 - id: etcd.status
@@ -51,7 +79,7 @@
   max_output_kb: 64
   params: []
   variants:
-    - versions: ">=3.4 <3.6"
+    - versions: ">=3.4 <3.8"
       etcd: {"method":"POST","path":"/v3/maintenance/status","body":"{}"}
 
 - id: etcd.db_size
@@ -65,7 +93,7 @@
   max_output_kb: 64
   params: []
   variants:
-    - versions: ">=3.4 <3.6"
+    - versions: ">=3.4 <3.8"
       etcd: {"method":"GET","path":"/metrics","view":"storage"}
 
 - id: etcd.alarms
@@ -79,7 +107,7 @@
   max_output_kb: 64
   params: []
   variants:
-    - versions: ">=3.4 <3.6"
+    - versions: ">=3.4 <3.8"
       etcd: {"method":"POST","path":"/v3/maintenance/alarm","body":"{\"action\":\"GET\"}"}
 
 - id: etcd.latency
@@ -93,7 +121,7 @@
   max_output_kb: 64
   params: []
   variants:
-    - versions: ">=3.4 <3.6"
+    - versions: ">=3.4 <3.8"
       etcd: {"method":"GET","path":"/metrics","view":"latency"}
 
 - id: etcd.elections
@@ -107,5 +135,5 @@
   max_output_kb: 64
   params: []
   variants:
-    - versions: ">=3.4 <3.6"
+    - versions: ">=3.4 <3.8"
       etcd: {"method":"GET","path":"/metrics","view":"elections"}
