@@ -92,7 +92,7 @@ Redis 响应变慢，应用读写报错，或内存、复制、连接数、持�
 
 ## 需要人来做的后续
 可由有授权的人只读补查 `INFO`、`CONFIG GET maxmemory-policy`、`SLOWLOG GET`、有限范围的 `SCAN` 与 `MEMORY USAGE`，确认策略、慢命令、具体大 key 和 TTL 分布，并核实主机的内存与 `vm.overcommit_memory`。
-调整 `maxmemory`、淘汰策略、TTL、连接池或持久化配置，以及清理键、切换主从、重启实例，均需人确认并走审批或工单。
+调整 `maxmemory`、淘汰策略、TTL、连接池或持久化配置，以及清理键、切换主从、重启实例，均需人工确认并走审批或工单。
 
 ## 参考
 
