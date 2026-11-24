@@ -354,7 +354,57 @@ function ThumbChart({ block }: { block: CoverBlock }) {
     );
   }
 
-  if (kind === 'bar' || kind === 'stacked_bar') {
+  if (kind === 'stacked_bar') {
+    const rawCats = data.categories ?? [];
+    if (rawCats.length === 0) return <ThumbSkeletonLines rows={2} framed />;
+    const labels: string[] = [];
+    const seriesNames: string[] = [];
+    const grouped = new Map<string, Map<string, number>>();
+    for (const c of rawCats) {
+      if (!labels.includes(c.label) && labels.length < 6) labels.push(c.label);
+      if (!labels.includes(c.label)) continue;
+      const sName = c.series || 'value';
+      if (!seriesNames.includes(sName)) seriesNames.push(sName);
+      const g = grouped.get(c.label) ?? new Map<string, number>();
+      g.set(sName, (g.get(sName) ?? 0) + Math.max(0, c.value));
+      grouped.set(c.label, g);
+    }
+    const maxTotal = Math.max(
+      1e-6,
+      ...labels.map((l) => [...(grouped.get(l)?.values() ?? [])].reduce((a, b) => a + b, 0)),
+    );
+    const slotW = 180 / labels.length;
+    const barW = Math.min(34, Math.max(10, slotW - 8));
+    return (
+      <div className={cx(cardFrame, 'flex items-center px-2 py-1.5')}>
+        <svg viewBox="0 0 200 72" className="block h-full w-full" aria-hidden>
+          {labels.map((label, idx) => {
+            const x = 10 + idx * slotW + (slotW - barW) / 2;
+            const g = grouped.get(label);
+            let cursorY = 66;
+            return seriesNames.map((sName, sIdx) => {
+              const v = g?.get(sName) ?? 0;
+              const h = Math.max(v > 0 ? 3 : 0, (v / maxTotal) * 56);
+              cursorY -= h;
+              return (
+                <rect
+                  key={`${idx}-${sIdx}`}
+                  x={x}
+                  y={cursorY}
+                  width={barW}
+                  height={h}
+                  rx={sIdx === seriesNames.length - 1 ? 2 : 0}
+                  fill={thumbSeriesColors[sIdx % thumbSeriesColors.length]}
+                />
+              );
+            });
+          })}
+        </svg>
+      </div>
+    );
+  }
+
+  if (kind === 'bar') {
     const cats = (data.categories ?? []).slice(0, 6);
     if (cats.length === 0) return <ThumbSkeletonLines rows={2} framed />;
     const maxV = Math.max(1e-6, ...cats.map(c => c.value));
@@ -435,6 +485,45 @@ function ThumbChart({ block }: { block: CoverBlock }) {
   }
 
   if (kind === 'heatmap') {
+    const pts = data.points ?? [];
+    if (pts.length > 0) {
+      const xs: string[] = [];
+      const ys: string[] = [];
+      for (const p of pts) {
+        if (!xs.includes(String(p.x)) && xs.length < 8) xs.push(String(p.x));
+        if (!ys.includes(String(p.y)) && ys.length < 4) ys.push(String(p.y));
+      }
+      const cols = Math.max(1, xs.length);
+      const rows = Math.max(1, ys.length);
+      const maxVal = Math.max(1e-6, ...pts.map(p => (typeof p.value === 'number' ? p.value : 0)));
+      const cellW = 188 / cols - 2;
+      const cellH = 60 / rows - 2;
+      return (
+        <div className={cx(cardFrame, 'flex items-center px-2 py-1.5')}>
+          <svg viewBox="0 0 200 72" className="block h-full w-full" aria-hidden>
+            {pts.map((p, idx) => {
+              const xi = xs.indexOf(String(p.x));
+              const yi = ys.indexOf(String(p.y));
+              if (xi < 0 || yi < 0) return null;
+              const val = typeof p.value === 'number' ? p.value : 0;
+              const op = 0.16 + Math.min(1, Math.max(0, val / maxVal)) * 0.8;
+              return (
+                <rect
+                  key={idx}
+                  x={6 + xi * (cellW + 2)}
+                  y={6 + yi * (cellH + 2)}
+                  width={cellW}
+                  height={cellH}
+                  rx="2"
+                  fill="var(--color-accent-fg)"
+                  fillOpacity={op}
+                />
+              );
+            })}
+          </svg>
+        </div>
+      );
+    }
     return (
       <div className={cx(cardFrame, 'flex items-center px-2 py-1.5')}>
         <svg viewBox="0 0 200 72" className="block h-full w-full" aria-hidden>

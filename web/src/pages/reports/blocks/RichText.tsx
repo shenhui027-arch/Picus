@@ -17,6 +17,7 @@ export interface RefSourceMeta {
 
 export interface PageRenderContextValue {
   sources: Map<string, RefSourceMeta>;
+  timezone?: string;
   onInspectRef?: (ref: string) => void;
 }
 
@@ -24,7 +25,7 @@ export const PageRenderContext = createContext<PageRenderContextValue>({
   sources: new Map(),
 });
 
-export function usePageRenderContext() {
+export function usePageRenderContext(): PageRenderContextValue {
   return useContext(PageRenderContext);
 }
 

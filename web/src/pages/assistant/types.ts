@@ -64,6 +64,20 @@ export interface StepUsage {
 
 export type MessageStatus = 'complete' | 'streaming' | 'stopped' | 'failed' | 'limit';
 
+export interface PageReceiptWarning {
+  at: string;
+  code: string;
+  hint?: string;
+}
+
+export interface PageReceipt {
+  page_id: number;
+  version: number;
+  path: string;
+  dropped?: string[];
+  warnings?: PageReceiptWarning[];
+}
+
 export interface Message {
   id: number;
   role: 'user' | 'assistant';
@@ -80,10 +94,14 @@ export interface Message {
   run_id: number | null;
   created_at: string;
   steps?: Step[];
+  /** Published report pages attached to this reply via `publish_page` or conversation conversion. */
+  pages?: PageReceipt[];
   /** Set on a reply that ended by asking the reader (ask_user). */
   question?: Question;
   /** Client only: the thinking streamed with this reply, which the server does not send back. */
   thoughts?: Thought[];
+  /** Client only: publish_page attempted and fell back to plain text without emitting a page. */
+  page_fallback?: boolean;
 }
 
 /** A question the model asked; its texts come from the model and are shown as plain text. */
@@ -115,6 +133,7 @@ export type StreamEvent =
   | { type: 'thinking'; delta: string; parent_step_id: number | null }
   | { type: 'step_start'; step: Step }
   | { type: 'step_end'; step: Step }
+  | ({ type: 'page' } & PageReceipt)
   | ({ type: 'notice' } & Notice)
   /** A model call failed for a passing reason and is sent again; `discard` takes back the text it had streamed. */
   | { type: 'retry'; message: string; retry: Retry; parent_step_id: number | null }

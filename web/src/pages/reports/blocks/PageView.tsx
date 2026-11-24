@@ -230,7 +230,7 @@ export function PageView({
         }
       }
     }
-    return { sources, onInspectRef };
+    return { sources, timezone: snapshot.timezone, onInspectRef };
   }, [snapshot, onInspectRef]);
 
   const { header, blocks, warnings } = snapshot;

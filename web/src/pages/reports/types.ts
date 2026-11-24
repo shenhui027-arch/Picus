@@ -103,6 +103,7 @@ export interface ResolvedBlock {
 }
 
 export interface PageSnapshot {
+  timezone?: string;
   header: ResolvedHeader;
   blocks: ResolvedBlock[];
   sources: SnapshotSource[];
@@ -500,6 +501,7 @@ export interface ChartBlockData {
   kind?: ChartKind;
   unit?: string;
   orientation?: 'horizontal' | 'vertical' | string;
+  stack?: boolean;
   threshold?: ResolvedField;
   highlight?: ChartHighlight;
   series?: ChartSeries[];

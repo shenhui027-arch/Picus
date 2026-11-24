@@ -180,7 +180,8 @@
   "warnings": {
     "interpolation_invalid": "文中数字与后端观测结果未能对齐，已按原样展示。",
     "number_unverified": "该数值未命中受信任的工具字段记录，请核对原文依据。",
-    "number_conflict": "陈述中的数值与工具实测值存在偏差，请以注册字段为准。"
+    "number_conflict": "陈述中的数值与工具实测值存在偏差，请以注册字段为准。",
+    "template_data_missing": "部分模板区块缺少对应资料，请补充取数后再生成。"
   },
   "blocks": {
     "interpolatedValue": "已校对实测数值：{{value}}",
@@ -370,7 +371,34 @@
     "seriesAria": "时序折线图",
     "pieAria": "分布占比图",
     "heatmapAria": "热力图",
-    "scatterAria": "散点分布图"
+    "scatterAria": "散点分布图",
+    "showChart": "切回图表",
+    "showTable": "查看数据表",
+    "ariaSummary": "{{kind}}（{{summary}}）",
+    "kinds": {
+      "line": "折线图",
+      "area": "面积图",
+      "bar": "柱状图",
+      "stacked_bar": "堆叠柱状图",
+      "pie": "饼图",
+      "donut": "环形图",
+      "heatmap": "热力图",
+      "gauge": "仪表盘",
+      "progress": "进度条",
+      "scatter": "散点图",
+      "sankey": "桑基流向图"
+    },
+    "table": {
+      "metric": "指标",
+      "current": "当前值",
+      "value": "数值",
+      "category": "分类",
+      "share": "占比",
+      "series": "序列",
+      "from": "来源",
+      "to": "去向",
+      "time": "时间"
+    }
   },
   "thumb": {
     "noAnomaly": "未见明显异常",

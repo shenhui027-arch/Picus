@@ -292,5 +292,48 @@
     "running": "正在壓縮…",
     "done": "已壓縮較早的對話",
     "failed": "壓縮失敗：{{error}}"
+  },
+  "pages": {
+    "publishing": "正在生成結構化頁面…",
+    "retrying": "正在校驗引用並修正頁面結構…",
+    "fallback": "頁面結構未能通過校驗，已為你保留完整文字結論。",
+    "untitled": "頁面 #{{id}}",
+    "open": "開啟頁面",
+    "share": "分享",
+    "notesSummary": "{{count}} 項提示或已省略區塊",
+    "droppedLabel": "已省略區塊："
+  },
+  "citations": {
+    "sourceRef": "證據依據 {{ref}}",
+    "moreAria": "展開其餘 {{count}} 條引用",
+    "popoverTitle": "關聯證據"
+  },
+  "unconfirmed": {
+    "summary": "{{title}}（{{count}} 項）"
+  },
+  "templates": {
+    "selectedChip": "模板：{{name}}",
+    "clear": "清除模板",
+    "menuLabel": "報告模板",
+    "slashHint": "選擇報告模板（↑↓ 切換，Enter 確認）",
+    "noMatch": "沒有匹配的模板",
+    "toolbarLabel": "模板",
+    "toolbarTooltip": "選擇報告模板或輸入 /"
+  },
+  "convert": {
+    "actionConversation": "轉成報告",
+    "actionTurn": "轉成報告",
+    "title": "對話轉成結構化報告",
+    "descriptionConversation": "選擇模板，將當前會話中的調查依據與結論固定為可分享的報告。",
+    "descriptionTurn": "選擇模板，將該輪迴復及關聯依據固定為結構化報告。",
+    "selectTemplate": "選擇報告模板",
+    "loadingTemplates": "正在載入模板…",
+    "templatesFailed": "模板列表載入失敗",
+    "cancel": "取消",
+    "submit": "生成報告",
+    "generating": "生成中…",
+    "success": "報告已生成，可直接開啟或檢視省略說明。",
+    "close": "完成",
+    "failed": "生成報告失敗"
   }
 }

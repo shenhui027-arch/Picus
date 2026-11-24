@@ -180,7 +180,8 @@
   "warnings": {
     "interpolation_invalid": "文中數字與後端觀測結果未能對齊，已按原樣展示。",
     "number_unverified": "該數值未命中受信任的工具欄位記錄，請核對原文依據。",
-    "number_conflict": "陳述中的數值與工具實測值存在偏差，請以註冊欄位為準。"
+    "number_conflict": "陳述中的數值與工具實測值存在偏差，請以註冊欄位為準。",
+    "template_data_missing": "部分模板區塊缺少對應資料，請補充取數後再生成。"
   },
   "blocks": {
     "interpolatedValue": "已校對實測數值：{{value}}",
@@ -370,7 +371,34 @@
     "seriesAria": "時序折線圖",
     "pieAria": "分佈佔比圖",
     "heatmapAria": "熱力圖",
-    "scatterAria": "散點分佈圖"
+    "scatterAria": "散點分佈圖",
+    "showChart": "切回圖表",
+    "showTable": "檢視資料表",
+    "ariaSummary": "{{kind}}（{{summary}}）",
+    "kinds": {
+      "line": "折線圖",
+      "area": "面積圖",
+      "bar": "柱狀圖",
+      "stacked_bar": "堆疊柱狀圖",
+      "pie": "餅圖",
+      "donut": "環形圖",
+      "heatmap": "熱力圖",
+      "gauge": "儀表盤",
+      "progress": "進度條",
+      "scatter": "散點圖",
+      "sankey": "桑基流向圖"
+    },
+    "table": {
+      "metric": "指標",
+      "current": "當前值",
+      "value": "數值",
+      "category": "分類",
+      "share": "佔比",
+      "series": "序列",
+      "from": "來源",
+      "to": "去向",
+      "time": "時間"
+    }
   },
   "thumb": {
     "noAnomaly": "未見明顯異常",

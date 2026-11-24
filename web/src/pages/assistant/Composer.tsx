@@ -1,13 +1,15 @@
 import { ArrowUp, BookOpen, Boxes, ChartLine, Container, CornerDownRight, Database, Network, ScrollText, Server, Siren, Square, Wrench, X, type LucideIcon } from 'lucide-react';
-import { useLayoutEffect, useState, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import type { PageSubject, SubjectKind } from '../../lib/assistantDock';
 import { formatRecent } from '../../lib/format';
 import { Badge, Popover, PopoverContent, PopoverTrigger, Tooltip, useKept } from '../../ui';
 import { useTimezone } from '../incidents/time';
+import type { PageTemplate } from '../reports/types';
 import { ContextRing } from './ContextRing';
 import { ModelPicker } from './ModelPicker';
+import { filterTemplates, SlashTemplateMenu, TemplateChip, TemplateToolbarButton } from './TemplatePicker';
 import { useAssistantTools, type ModelOption } from './api';
 import type { ChatVariant } from './Chat';
 import type { Reasoning, Usage } from './types';
@@ -240,6 +242,9 @@ export function Composer({
   onSettings,
   subject = null,
   onDismissSubject,
+  templates,
+  template = null,
+  onTemplateChange,
   usage,
   replied,
   onSend,
@@ -266,6 +271,9 @@ export function Composer({
   /** The object the next message carries; shown as a removable chip over the text. */
   subject?: PageSubject | null;
   onDismissSubject?: () => void;
+  templates?: PageTemplate[];
+  template?: PageTemplate | null;
+  onTemplateChange?: (template: PageTemplate | null) => void;
   usage: Usage | undefined;
   replied: boolean;
   onSend: () => void;
@@ -274,10 +282,37 @@ export function Composer({
   onSteer?: () => void;
 }) {
   const { t } = useTranslation('assistant');
+  const { t: tReports } = useTranslation('reports');
+  const [tplPopoverOpen, setTplPopoverOpen] = useState(false);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [dismissedDraft, setDismissedDraft] = useState<string | null>(null);
+  const slashMenuOpenRef = useRef(false);
+
   const model = models.find(item => item.id === settings.modelId);
   const capacity = model ? model.context_window : (usage?.context_window ?? 0);
   const canSend = !missing && !busy && draft.trim() !== '' && settings.modelId !== null;
   const canSteer = busy && onSteer !== undefined && draft.trim() !== '';
+
+  const slashMatch =
+    !missing && !busy && onTemplateChange && templates && templates.length > 0 && dismissedDraft !== draft
+      ? /^\/([^\s]*)$/.exec(draft)
+      : null;
+  const slashOpen = slashMatch !== null;
+  slashMenuOpenRef.current = slashOpen;
+  const slashQuery = slashMatch?.[1] ?? '';
+  const slashMatches = useMemo(
+    () => (slashOpen && templates ? filterTemplates(templates, slashQuery, tReports) : []),
+    [slashOpen, slashQuery, templates, tReports],
+  );
+  const clampedSlashIdx = slashMatches.length > 0 ? Math.min(slashIndex, slashMatches.length - 1) : 0;
+
+  function pickSlashTemplate(tpl: PageTemplate) {
+    onTemplateChange?.(tpl);
+    onDraft('');
+    setSlashIndex(0);
+    setDismissedDraft(null);
+    inputRef.current?.focus();
+  }
 
   // The box grows with the text up to a limit, then scrolls inside.
   useLayoutEffect(() => {
@@ -290,7 +325,15 @@ export function Composer({
   return (
     <div className={`relative shrink-0 ${variant === 'panel' ? 'px-3 pb-2' : 'px-6 pb-3'} pt-1 before:pointer-events-none before:absolute before:inset-x-0 before:-top-6 before:h-6 before:bg-linear-to-t before:from-bg before:to-transparent`}>
       {/* On the page as wide as the messages' text above it, so the two line up. */}
-      <div className={`mx-auto flex w-full flex-col ${variant === 'panel' ? 'max-w-[840px]' : 'max-w-[800px]'}`}>
+      <div className={`relative mx-auto flex w-full flex-col ${variant === 'panel' ? 'max-w-[840px]' : 'max-w-[800px]'}`}>
+        <SlashTemplateMenu
+          open={slashOpen}
+          templates={slashMatches}
+          activeIndex={clampedSlashIdx}
+          selectedKey={template?.key}
+          onHover={setSlashIndex}
+          onSelect={pickSlashTemplate}
+        />
         <div
           className={`flex flex-col rounded-2xl border bg-panel motion-base transition-[border-color,box-shadow] ${
             missing ? 'border-line' : 'border-line-strong focus-within:border-accent-fg/45 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_14%,transparent)]'
@@ -310,6 +353,20 @@ export function Composer({
               })
             }
           />
+          {template && (
+            <div className="px-3 pt-2.5">
+              <TemplateChip
+                template={template}
+                onDismiss={
+                  onTemplateChange &&
+                  (() => {
+                    onTemplateChange(null);
+                    inputRef.current?.focus();
+                  })
+                }
+              />
+            </div>
+          )}
           {missing && !empty && (
             <p role="status" className="m-0 px-4 pt-3 text-[13px] leading-5 text-warn">
               {isAdmin ? (
@@ -338,8 +395,36 @@ export function Composer({
               disabled={missing}
               placeholder={missing ? t('composer.placeholderOff') : busy && onSteer ? t('composer.placeholderSteer') : t('composer.placeholder')}
               style={{ outline: 'none' }}
-              onChange={event => onDraft(event.target.value)}
+              onChange={event => {
+                setDismissedDraft(null);
+                setSlashIndex(0);
+                onDraft(event.target.value);
+              }}
               onKeyDown={event => {
+                if (slashMenuOpenRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    setDismissedDraft(draft);
+                    return;
+                  }
+                  if (slashMatches.length > 0) {
+                    if (event.key === 'ArrowDown') {
+                      event.preventDefault();
+                      setSlashIndex(idx => (idx + 1) % slashMatches.length);
+                      return;
+                    }
+                    if (event.key === 'ArrowUp') {
+                      event.preventDefault();
+                      setSlashIndex(idx => (idx - 1 + slashMatches.length) % slashMatches.length);
+                      return;
+                    }
+                    if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+                      event.preventDefault();
+                      pickSlashTemplate(slashMatches[clampedSlashIdx]);
+                      return;
+                    }
+                  }
+                }
                 // Enter that confirms an input-method candidate must not send.
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                   event.preventDefault();
@@ -350,7 +435,7 @@ export function Composer({
               className="block max-h-[240px] min-h-6 w-full resize-none border-0 bg-transparent text-[15px] leading-6 text-fg outline-none [scrollbar-width:thin] placeholder:text-dim disabled:cursor-not-allowed"
             />
           </label>
-          <div className="flex items-center gap-1 px-2 pb-2">
+          <div className="flex flex-wrap items-center gap-1 px-2 pb-2">
             <ModelPicker
               models={models}
               value={settings.modelId}
@@ -371,6 +456,19 @@ export function Composer({
             <span className="mx-1 h-4 w-px shrink-0 bg-line" aria-hidden />
             <KnowledgeToggle value={settings.useKnowledge} disabled={missing} onChange={useKnowledge => onSettings({ useKnowledge })} />
             <ToolsButton useKnowledge={settings.useKnowledge} disabled={missing} />
+            {templates && templates.length > 0 && onTemplateChange && (
+              <TemplateToolbarButton
+                templates={templates}
+                selected={template}
+                disabled={missing || busy}
+                open={tplPopoverOpen}
+                onOpenChange={setTplPopoverOpen}
+                onSelect={tpl => {
+                  onTemplateChange(tpl);
+                  inputRef.current?.focus();
+                }}
+              />
+            )}
             <span className="ml-auto flex items-center gap-1.5">
               {(usage !== undefined || (!missing && capacity > 0)) && (
                 <ContextRing usage={usage} capacity={capacity} replied={replied} />

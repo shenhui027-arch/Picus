@@ -91,6 +91,83 @@ function seconds(ms: number): string {
   return formatNumber(ms / 1000, { style: 'unit', unit: 'second', unitDisplay: 'narrow', maximumFractionDigits: ms < 10_000 ? 1 : 0 });
 }
 
+function parsePromqlSparkline(result: string, fullResult?: string): number[] | null {
+  const raw = (fullResult || result || '').trim();
+  if (!raw || (raw[0] !== '{' && raw[0] !== '[')) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    let pairs: unknown[] | null = null;
+    if (Array.isArray(parsed)) {
+      pairs = parsed;
+    } else if (parsed && typeof parsed === 'object') {
+      const obj = parsed as Record<string, unknown>;
+      const dataObj = obj.data && typeof obj.data === 'object' ? (obj.data as Record<string, unknown>) : null;
+      const resultList = Array.isArray(dataObj?.result)
+        ? (dataObj!.result as unknown[])
+        : Array.isArray(obj.result)
+          ? (obj.result as unknown[])
+          : Array.isArray(obj.series)
+            ? (obj.series as unknown[])
+            : null;
+      const firstSeries = resultList?.[0] && typeof resultList[0] === 'object' ? (resultList[0] as Record<string, unknown>) : null;
+      const candidate = firstSeries?.values ?? firstSeries?.points ?? obj.values ?? obj.points;
+      if (Array.isArray(candidate)) pairs = candidate;
+    }
+    if (!pairs || pairs.length < 4) return null;
+    const nums: number[] = [];
+    for (const item of pairs) {
+      if (Array.isArray(item) && item.length >= 2) {
+        const v = Number(item[1]);
+        if (Number.isFinite(v)) nums.push(v);
+      } else if (typeof item === 'number' && Number.isFinite(item)) {
+        nums.push(item);
+      }
+    }
+    if (nums.length < 4) return null;
+    if (nums.length <= 32) return nums;
+    const step = nums.length / 32;
+    return Array.from({ length: 32 }, (_, idx) => nums[Math.min(nums.length - 1, Math.floor(idx * step))]);
+  } catch {
+    return null;
+  }
+}
+
+function InlineStepSparkline({ values }: { values: number[] }) {
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = Math.max(1e-9, max - min);
+  const w = 48;
+  const h = 16;
+  const points = values
+    .map((v, idx) => {
+      const x = (idx / (values.length - 1)) * (w - 4) + 2;
+      const y = h - 2 - ((v - min) / span) * (h - 4);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+  const last = values[values.length - 1];
+  const lastY = h - 2 - ((last - min) / span) * (h - 4);
+  return (
+    <svg
+      width={w}
+      height={h}
+      viewBox={`0 0 ${w} ${h}`}
+      className="hidden shrink-0 sm:block"
+      aria-hidden="true"
+    >
+      <polyline
+        fill="none"
+        stroke="var(--color-series-1)"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={points}
+      />
+      <circle cx={w - 2} cy={lastY} r="1.8" fill="var(--color-series-1)" />
+    </svg>
+  );
+}
+
 /**
  * One tool call or delegation: status, name, a one-line summary; click to see what was sent and
  * returned. The detail is mounted the first time the row opens (that is when a result is fetched)
@@ -105,6 +182,10 @@ const ToolRow = memo(function ToolRow({ step, steps, loadStep }: { step: Step; s
   const failed = step.status === 'error' || step.status === 'denied';
   const line = failed ? step.error || step.summary : step.summary;
   const args = prettyArguments(step.arguments);
+  const sparkValues =
+    step.kind === 'tool' && step.name === 'query_promql' && step.status === 'ok'
+      ? parsePromqlSparkline(step.result, step.full_result)
+      : null;
   return (
     <div className="flex flex-col">
       <button
@@ -119,6 +200,7 @@ const ToolRow = memo(function ToolRow({ step, steps, loadStep }: { step: Step; s
         <StatusIcon status={step.status} />
         <span className={`shrink-0 leading-5 ${delegate ? 'text-[13px] font-medium' : 'font-mono text-[12.5px] text-fg'}`}>{step.name}</span>
         <span className={`min-w-0 flex-1 truncate text-[13px] ${step.status === 'error' ? 'text-bad-text' : 'text-muted'}`}>{line}</span>
+        {sparkValues && <InlineStepSparkline values={sparkValues} />}
         {step.truncated && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-xs leading-5 text-warn">{t('steps.truncated')}</span>}
         {step.concluded && <span className="shrink-0 rounded bg-panel-2 px-1.5 text-xs leading-5 text-dim">{t('steps.concluded')}</span>}
         {(step.redacted ?? 0) > 0 && <span className="shrink-0 rounded bg-panel-2 px-1.5 text-xs leading-5 text-dim" title={t('steps.redactedHint')}>{t('steps.redacted', { count: step.redacted })}</span>}

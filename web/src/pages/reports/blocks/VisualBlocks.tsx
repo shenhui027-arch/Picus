@@ -1,16 +1,17 @@
 import { ChevronRight, ExternalLink, Search } from 'lucide-react';
-import { Fragment, useId, useMemo, useState } from 'react';
+import { lazy, Suspense, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { formatClock, formatNumber } from '../../../lib/format';
+import { formatClock } from '../../../lib/format';
 import { Badge, Tooltip, type Tone } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { useTimezone, formatTime } from '../../incidents/time';
 import { formatSpan } from '../../investigate/format';
 import { CopyButton, Expand } from '../../mcp/parts';
+import { TraceWaterfall } from '../../telemetry/TraceWaterfall';
 import { extractInlineRefs, formatMetricValue } from '../format';
 import { usePageLabels } from '../labels';
-import { RefChips } from './RichText';
+import { RefChips, usePageRenderContext } from './RichText';
 import type {
   ChartBlockData,
   ChartSeries,
@@ -23,8 +24,9 @@ import type {
   TopologyNodeCard,
   ValueRankingItem,
   WaterfallBlockData,
-  WaterfallSpanRow,
 } from '../types';
+
+const LazyChartBlock = lazy(() => import('./chart/ChartBlock'));
 
 const seriesStrokes = [
   'var(--color-series-1)',
@@ -33,15 +35,6 @@ const seriesStrokes = [
   'var(--color-series-4)',
   'var(--color-series-5)',
   'var(--color-series-6)',
-];
-
-const seriesBgClasses = [
-  'bg-series-1',
-  'bg-series-2',
-  'bg-series-3',
-  'bg-series-4',
-  'bg-series-5',
-  'bg-series-6',
 ];
 
 const rcaDims = ['strength', 'trace', 'order', 'change', 'log'] as const;
@@ -66,7 +59,9 @@ function RcaCandidateRow({
 }) {
   const { t } = useTranslation('reports');
   const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca' });
-  const timezone = useTimezone();
+  const { timezone: pageTz } = usePageRenderContext();
+  const siteTz = useTimezone();
+  const timezone = pageTz || siteTz;
   const [open, setOpen] = useState(item.status === 'adopted');
   const neutral = new Set(item.neutral_signals ?? []);
   const barVal = typeof item.bar === 'number' && item.bar > 0 ? item.bar : null;
@@ -320,7 +315,9 @@ function eventDotClass(kind: string): string {
 export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   const { t } = useTranslation('reports');
   const { resolveTimelineEvent } = usePageLabels();
-  const timezone = useTimezone();
+  const { timezone: pageTz } = usePageRenderContext();
+  const siteTz = useTimezone();
+  const timezone = pageTz || siteTz;
   const events = data.events ?? [];
   if (events.length === 0) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
@@ -526,42 +523,7 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
   );
 }
 
-function orderWaterfallSpans(rows: WaterfallSpanRow[]): { row: WaterfallSpanRow; depth: number; key: string }[] {
-  const byId = new Map<string, number>();
-  rows.forEach((r, idx) => {
-    if (r.span_id && !byId.has(r.span_id)) byId.set(r.span_id, idx);
-  });
-  const children = new Map<number, number[]>();
-  const roots: number[] = [];
-  rows.forEach((r, idx) => {
-    const pIdx = r.parent_id ? byId.get(r.parent_id) : undefined;
-    if (pIdx !== undefined && pIdx !== idx) {
-      const list = children.get(pIdx) ?? [];
-      list.push(idx);
-      children.set(pIdx, list);
-    } else {
-      roots.push(idx);
-    }
-  });
-  const visited = new Uint8Array(rows.length);
-  const out: { row: WaterfallSpanRow; depth: number; key: string }[] = [];
-  const walk = (indices: number[], depth: number) => {
-    for (const idx of indices) {
-      if (visited[idx]) continue;
-      visited[idx] = 1;
-      out.push({ row: rows[idx], depth, key: `${idx}-${rows[idx].span_id ?? idx}` });
-      const kids = children.get(idx);
-      if (kids) walk(kids, Math.min(depth + 1, 8));
-    }
-  };
-  walk(roots, 0);
-  rows.forEach((_, idx) => {
-    if (!visited[idx]) walk([idx], 0);
-  });
-  return out;
-}
-
-/** Pure React/CSS span or time-range waterfall matching TraceDetail.tsx visual style. */
+/** Shared pure React/CSS span or time-range waterfall powered by TraceWaterfall. */
 export function WaterfallBlock({
   data,
   truncated,
@@ -570,40 +532,35 @@ export function WaterfallBlock({
   truncated?: boolean;
 }) {
   const { t } = useTranslation('reports');
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const rows = data.rows ?? [];
-  const ordered = useMemo(
-    () =>
-      data.pick === 'ranges'
-        ? rows.map((row, idx) => ({ row, depth: 0, key: `${idx}-${row.id ?? idx}` }))
-        : orderWaterfallSpans(rows),
-    [data.pick, rows],
-  );
+  const isRanges = data.pick === 'ranges';
+
+  const spans = useMemo(() => {
+    return rows.map((row, idx) => ({
+      key: `${idx}-${row.span_id ?? row.id ?? idx}`,
+      span_id: row.span_id ?? String(row.id ?? idx),
+      parent_id: row.parent_id,
+      service: row.service || '',
+      name: isRanges
+        ? row.label || row.service || String(row.id ?? '')
+        : row.operation || row.label || '',
+      start: isRanges ? (row.start ?? 0) : Math.max(0, row.offset_ms ?? 0),
+      duration_ms: row.duration_ms,
+      status: row.status ?? 'ok',
+      status_message: row.status_message,
+      attributes: row.attributes,
+      highlight: row.highlight,
+    }));
+  }, [isRanges, rows]);
 
   if (rows.length === 0) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
   }
 
-  const serviceColors = new Map<string, string>();
-  for (const { row } of ordered) {
-    const svc = row.service || 'default';
-    if (!serviceColors.has(svc)) {
-      serviceColors.set(svc, seriesBgClasses[serviceColors.size % seriesBgClasses.length]);
-    }
-  }
-
-  const baseStart = data.pick === 'ranges' ? Math.min(...rows.map(r => r.start ?? 0)) : 0;
-  const totalDuration =
-    data.pick === 'ranges'
-      ? Math.max(1, Math.max(...rows.map(r => r.end ?? baseStart)) - baseStart)
-      : Math.max(1, data.duration_ms ?? Math.max(...rows.map(r => (r.offset_ms ?? 0) + r.duration_ms)));
-
-  const toggle = (key: string) =>
-    setExpanded(prev => {
-      const next = new Set(prev);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
+  const baseStart = isRanges ? Math.min(...rows.map(r => r.start ?? 0)) : 0;
+  const totalDuration = isRanges
+    ? Math.max(1, Math.max(...rows.map(r => r.end ?? baseStart)) - baseStart)
+    : Math.max(1, data.duration_ms ?? Math.max(...rows.map(r => (r.offset_ms ?? 0) + r.duration_ms)));
 
   return (
     <div className="flex flex-col gap-2">
@@ -623,85 +580,17 @@ export function WaterfallBlock({
       )}
 
       <div className="overflow-x-auto rounded-lg border border-panel-2 bg-bg/40 p-2.5">
-        <div className="min-w-[460px]">
-          <div className="grid grid-cols-[190px_minmax(0,1fr)] gap-x-3 pb-1 text-[10.5px] font-mono tabular-nums text-dim" aria-hidden>
-            <span>{t('waterfall.operation')}</span>
-            <span className="flex justify-between">
-              <span>0</span>
-              <span>{formatMetricValue(totalDuration / 2, 'ms')}</span>
-              <span>{formatMetricValue(totalDuration, 'ms')}</span>
-            </span>
-          </div>
-          {ordered.map(({ row, depth, key }) => {
-            const offset = data.pick === 'ranges' ? (row.start ?? baseStart) - baseStart : Math.max(0, row.offset_ms ?? 0);
-            const left = Math.min(99, Math.max(0, (offset / totalDuration) * 100));
-            const width = Math.min(100 - left, Math.max(1.2, (row.duration_ms / totalDuration) * 100));
-            const isError = row.status === 'error' || row.status === 'bad';
-            const isOpen = expanded.has(key);
-            const svcColor = serviceColors.get(row.service || 'default') ?? seriesBgClasses[0];
-            const title =
-              data.pick === 'ranges'
-                ? row.label || row.service || String(row.id ?? '')
-                : `${row.service ?? ''}${row.operation ? ` · ${row.operation}` : ''}`;
-            const entries = Object.entries(row.attributes ?? {});
-
-            return (
-              <div key={key} className="border-t border-panel-2/70">
-                <button
-                  type="button"
-                  aria-expanded={isOpen}
-                  onClick={() => toggle(key)}
-                  className={cx(
-                    'motion-fast grid min-h-[28px] w-full grid-cols-[190px_minmax(0,1fr)] items-center gap-x-3 rounded px-1 text-left transition-colors hover:bg-panel-2/60',
-                    row.highlight && 'bg-accent-soft/40',
-                  )}
-                >
-                  <span
-                    className={cx('flex items-center gap-1.5 truncate font-mono text-[11.5px]', isError ? 'text-bad' : 'text-fg')}
-                    style={{ paddingLeft: depth * 12 }}
-                    title={title}
-                  >
-                    <span aria-hidden className={cx('size-1.5 shrink-0 rounded-sm', isError ? 'bg-bad' : svcColor)} />
-                    <span className="truncate">{title}</span>
-                  </span>
-                  <span className="relative h-4">
-                    <span
-                      className={cx(
-                        'absolute top-[3px] h-2.5 rounded-[3px]',
-                        isError ? 'bg-bad' : svcColor,
-                        row.highlight && 'ring-1 ring-accent-fg',
-                      )}
-                      style={{ left: `${left}%`, width: `${width}%` }}
-                    />
-                    <span
-                      className="absolute top-0 whitespace-nowrap font-mono text-[10.5px] tabular-nums leading-4 text-muted"
-                      style={left + width > 78 ? { right: `${100 - left + 1}%` } : { left: `${left + width + 1}%` }}
-                    >
-                      {formatMetricValue(row.duration_ms, 'ms')}
-                    </span>
-                  </span>
-                </button>
-                {isOpen && (
-                  <div className="mb-1.5 ml-3 rounded bg-panel-2/60 px-2.5 py-1.5 font-mono text-[11px] leading-4 text-muted">
-                    {row.status_message && <p className="m-0 text-bad-text">{row.status_message}</p>}
-                    {entries.length > 0 ? (
-                      <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5">
-                        {entries.slice(0, 8).map(([k, v]) => (
-                          <Fragment key={k}>
-                            <dt className="text-dim">{k}</dt>
-                            <dd className="m-0 break-all text-code-fg">{String(v)}</dd>
-                          </Fragment>
-                        ))}
-                      </dl>
-                    ) : !row.status_message && (
-                      <span className="text-dim">{t('waterfall.durationLabel', { value: formatMetricValue(row.duration_ms, 'ms') })}</span>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <TraceWaterfall
+          spans={spans}
+          startTime={baseStart}
+          totalDurationMs={totalDuration}
+          flat={isRanges}
+          compact
+          maxAttributes={8}
+          operationHeader={t('waterfall.operation')}
+          formatSpanDuration={(ms) => formatMetricValue(ms, 'ms')}
+          emptyDetailsLabel={t('waterfall.durationLabel', { value: '' }).trim()}
+        />
       </div>
 
       {(truncated || (typeof data.total === 'number' && data.total > rows.length)) && (
@@ -744,7 +633,9 @@ export function LogExcerptBlock({
   truncated?: boolean;
 }) {
   const { t } = useTranslation('reports');
-  const timezone = useTimezone();
+  const { timezone: pageTz } = usePageRenderContext();
+  const siteTz = useTimezone();
+  const timezone = pageTz || siteTz;
   const lines = data.lines ?? [];
   if (lines.length === 0) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
@@ -843,7 +734,9 @@ function LineOrAreaChart({
   compact?: boolean;
 }) {
   const { t } = useTranslation('reports');
-  const timezone = useTimezone();
+  const { timezone: pageTz } = usePageRenderContext();
+  const siteTz = useTimezone();
+  const timezone = pageTz || siteTz;
   const gradId = useId();
   const series = data.series ?? [];
   const allPoints = series.flatMap(s => s.points);
@@ -976,326 +869,26 @@ function LineOrAreaChart({
   );
 }
 
-function BarOrStackedChart({ data, stacked }: { data: ChartBlockData; stacked: boolean }) {
-  const { t } = useTranslation('reports');
-  const rows = data.categories ?? [];
-  if (rows.length === 0) return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
-
-  const labels: string[] = [];
-  const seriesNames: string[] = [];
-  const map = new Map<string, Map<string, number>>();
-  for (const row of rows) {
-    if (!labels.includes(row.label)) labels.push(row.label);
-    const sName = row.series ?? 'default';
-    if (!seriesNames.includes(sName)) seriesNames.push(sName);
-    const group = map.get(row.label) ?? new Map<string, number>();
-    group.set(sName, (group.get(sName) ?? 0) + row.value);
-    map.set(row.label, group);
-  }
-  const unit = data.unit || rows[0]?.unit;
-  const maxTotal = Math.max(
-    1e-9,
-    ...labels.map(label => {
-      const g = map.get(label)!;
-      return stacked ? [...g.values()].reduce((a, b) => a + b, 0) : Math.max(...g.values());
-    }),
-  );
-
-  return (
-    <div className="flex flex-col gap-2">
-      {seriesNames.length > 1 && (
-        <div className="flex flex-wrap gap-3 text-xs text-muted">
-          {seriesNames.map((name, idx) => (
-            <span key={name} className="inline-flex items-center gap-1.5">
-              <span aria-hidden className="size-2 rounded-sm" style={{ background: seriesStrokes[idx % seriesStrokes.length] }} />
-              <span>{name}</span>
-            </span>
-          ))}
-        </div>
-      )}
-      <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-        {labels.map(label => {
-          const group = map.get(label)!;
-          const total = [...group.values()].reduce((a, b) => a + b, 0);
-          return (
-            <li key={label} className="flex items-center gap-2.5 text-xs">
-              <span className="w-28 shrink-0 truncate font-mono text-muted" title={label}>{label}</span>
-              <div className="flex h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-panel-2">
-                {seriesNames.map((sName, sIdx) => {
-                  const v = group.get(sName) ?? 0;
-                  if (v <= 0) return null;
-                  const pct = (v / maxTotal) * 100;
-                  return (
-                    <div
-                      key={sName}
-                      className="h-full"
-                      style={{
-                        width: `${pct}%`,
-                        background: seriesStrokes[sIdx % seriesStrokes.length],
-                      }}
-                    />
-                  );
-                })}
-              </div>
-              <span className="w-16 shrink-0 text-right font-mono font-semibold tabular-nums text-fg">
-                {formatMetricValue(total, unit)}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
-}
-
-const sliceStatusColors: Record<string, string> = {
-  pass: 'var(--color-ok)',
-  ok: 'var(--color-ok)',
-  warn: 'var(--color-warn)',
-  fail: 'var(--color-bad)',
-  nodata: 'var(--color-line-strong)',
-  other: 'var(--color-bar)',
-};
-
-function PieOrDonutChart({ data, donut }: { data: ChartBlockData; donut: boolean }) {
-  const { t } = useTranslation('reports');
-  const { resolveSliceLabel } = usePageLabels();
-  const slices = data.slices ?? [];
-  const total = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0);
-  if (slices.length === 0 || total <= 0) {
-    return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
-  }
-
-  const radius = donut ? 38 : 22;
-  const circumference = 2 * Math.PI * radius;
-  let offset = 0;
-
-  return (
-    <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
-      <div className="relative size-[104px] shrink-0">
-        <svg viewBox="0 0 100 100" className="size-full -rotate-90" role="img" aria-label={t('chart.pieAria')}>
-          {slices.map((slice, idx) => {
-            const frac = Math.max(0, slice.value) / total;
-            const len = frac * circumference;
-            const color =
-              (slice.key && sliceStatusColors[slice.key]) ||
-              seriesStrokes[idx % seriesStrokes.length];
-            const el = (
-              <circle
-                key={`${slice.key ?? slice.label ?? idx}`}
-                cx="50"
-                cy="50"
-                r={radius}
-                fill="none"
-                stroke={color}
-                strokeWidth={donut ? 14 : 44}
-                strokeDasharray={`${len} ${circumference}`}
-                strokeDashoffset={-offset}
-              />
-            );
-            offset += len;
-            return el;
-          })}
-        </svg>
-        {donut && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-            <span className="font-mono text-base font-bold tabular-nums text-fg">
-              {formatNumber(total, { maximumFractionDigits: 0 })}
-            </span>
-          </div>
-        )}
-      </div>
-      <ul className="m-0 grid min-w-0 flex-1 list-none grid-cols-1 gap-1.5 p-0 text-xs sm:grid-cols-2">
-        {slices.map((slice, idx) => {
-          const color =
-            (slice.key && sliceStatusColors[slice.key]) ||
-            seriesStrokes[idx % seriesStrokes.length];
-          const label = resolveSliceLabel(slice.key, slice.label);
-          const pct = (Math.max(0, slice.value) / total) * 100;
-          return (
-            <li key={`${slice.key ?? slice.label ?? idx}`} className="flex items-center justify-between gap-2 rounded bg-bg/40 px-2 py-1">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: color }} />
-                <span className="truncate text-muted">{label}</span>
-              </span>
-              <span className="shrink-0 font-mono font-semibold tabular-nums text-fg">
-                {formatMetricValue(slice.value, slice.unit)}{' '}
-                <span className="font-normal text-dim">({formatNumber(pct, { maximumFractionDigits: 0 })}%)</span>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
-}
-
-function GaugeOrProgressChart({ data }: { data: ChartBlockData }) {
-  const { t } = useTranslation('reports');
-  const field = data.field;
-  const val = typeof field?.value === 'number' && !Number.isNaN(field.value) ? field.value : null;
-  if (!field || field.state === 'missing' || val === null) {
-    return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
-  }
-  const unit = field.unit || data.unit;
-  const pct = unit === 'ratio' ? Math.max(0, Math.min(100, val * 100)) : Math.max(0, Math.min(100, val));
-  const tone = pct >= 90 ? 'stroke-bad text-bad' : pct >= 75 ? 'stroke-warn text-warn' : 'stroke-ok text-ok';
-
-  if (data.kind === 'progress') {
-    return (
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-baseline justify-between text-xs">
-          <span className="text-muted">{field.label || field.pick}</span>
-          <span className="font-mono text-base font-semibold tabular-nums text-fg">
-            {formatMetricValue(val, unit)}
-          </span>
-        </div>
-        <div className="h-2.5 overflow-hidden rounded-full bg-panel-2">
-          <div className={cx('h-full rounded-full', pct >= 90 ? 'bg-bad' : pct >= 75 ? 'bg-warn' : 'bg-ok')} style={{ width: `${pct}%` }} />
-        </div>
-      </div>
-    );
-  }
-
-  const r = 42;
-  const arcLen = Math.PI * r;
-  return (
-    <div className="flex flex-col items-center gap-1 py-1">
-      <svg viewBox="0 0 110 64" className="w-36" role="img" aria-label={formatMetricValue(val, unit)}>
-        <path d="M 13 55 A 42 42 0 0 1 97 55" fill="none" stroke="var(--color-panel-2)" strokeWidth="9" strokeLinecap="round" />
-        <path
-          d="M 13 55 A 42 42 0 0 1 97 55"
-          fill="none"
-          strokeWidth="9"
-          strokeLinecap="round"
-          strokeDasharray={`${(pct / 100) * arcLen} ${arcLen}`}
-          className={tone.split(' ')[0]}
-        />
-        <text x="55" y="51" textAnchor="middle" fill="var(--color-fg)" fontSize="15" fontWeight="700" fontFamily="var(--font-mono)">
-          {formatMetricValue(val, unit)}
-        </text>
-      </svg>
-    </div>
-  );
-}
-
-function HeatmapChart({ data }: { data: ChartBlockData }) {
-  const { t } = useTranslation('reports');
-  const points = data.points ?? [];
-  if (points.length === 0) return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
-  const xs = [...new Set(points.map(p => String(p.x)))];
-  const ys = [...new Set(points.map(p => String(p.y)))];
-  const cellMap = new Map<string, number>();
-  let maxV = 0;
-  for (const p of points) {
-    const v = typeof p.value === 'number' ? p.value : 0;
-    cellMap.set(`${p.x}\0${p.y}`, v);
-    if (v > maxV) maxV = v;
-  }
-  const cellW = 18;
-  const cellH = 14;
-  const w = xs.length * cellW;
-  const h = ys.length * cellH;
-  return (
-    <div className="overflow-x-auto">
-      <svg viewBox={`0 0 ${Math.max(120, w)} ${Math.max(40, h)}`} className="block h-auto max-h-48 w-full" role="img" aria-label={t('chart.heatmapAria')}>
-        {ys.map((yVal, yi) =>
-          xs.map((xVal, xi) => {
-            const v = cellMap.get(`${xVal}\0${yVal}`) ?? 0;
-            const alpha = maxV > 0 ? Math.max(0.12, v / maxV) : 0.1;
-            return (
-              <rect
-                key={`${xi}-${yi}`}
-                x={xi * cellW + 1}
-                y={yi * cellH + 1}
-                width={cellW - 2}
-                height={cellH - 2}
-                rx={2}
-                fill="var(--color-accent-fg)"
-                fillOpacity={alpha}
-              >
-                <title>{`${xVal} / ${yVal}: ${formatMetricValue(v, data.unit)}`}</title>
-              </rect>
-            );
-          }),
-        )}
-      </svg>
-    </div>
-  );
-}
-
-function ScatterOrSankeyChart({ data }: { data: ChartBlockData }) {
-  const { t } = useTranslation('reports');
-  if (data.kind === 'sankey') {
-    const links = data.links ?? [];
-    if (links.length === 0) return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
-    return (
-      <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs">
-        {links.slice(0, 12).map((link, idx) => (
-          <li key={idx} className="flex items-center justify-between gap-2 rounded bg-bg/40 px-2.5 py-1 font-mono">
-            <span className="truncate text-fg">{link.from} → {link.to}</span>
-            <span className="shrink-0 font-semibold tabular-nums text-accent-fg">{formatMetricValue(link.value, data.unit)}</span>
-          </li>
-        ))}
-      </ul>
-    );
-  }
-  const points = data.points ?? [];
-  if (points.length === 0) return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
-  const numsX = points.map(p => Number(p.x)).filter(Number.isFinite);
-  const numsY = points.map(p => Number(p.y)).filter(Number.isFinite);
-  if (numsX.length === 0 || numsY.length === 0) return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
-  const minX = Math.min(...numsX);
-  const maxX = Math.max(minX + 1, ...numsX);
-  const minY = Math.min(...numsY);
-  const maxY = Math.max(minY + 1, ...numsY);
-  return (
-    <svg viewBox="0 0 360 120" className="block h-auto w-full" role="img" aria-label={t('chart.scatterAria')}>
-      <rect x="8" y="8" width="344" height="104" fill="none" stroke="var(--color-panel-2)" />
-      {points.map((p, idx) => {
-        const cxPos = 12 + ((Number(p.x) - minX) / (maxX - minX)) * 336;
-        const cyPos = 108 - ((Number(p.y) - minY) / (maxY - minY)) * 96;
-        return (
-          <circle key={idx} cx={cxPos} cy={cyPos} r={3} fill={seriesStrokes[idx % 3]} fillOpacity={0.85}>
-            <title>{`${p.label ? `${p.label}: ` : ''}(${p.x}, ${p.y})`}</title>
-          </circle>
-        );
-      })}
-    </svg>
-  );
-}
-
 /** Pure SVG sparkline block (<=3 series, threshold line, highlight window). */
 export function SparklineBlock({ data, compact }: { data: ChartBlockData; compact?: boolean }) {
   return <LineOrAreaChart data={data} filled={(data.series?.length ?? 0) <= 1} compact={compact} />;
 }
 
-/** Batch 2 pure-SVG chart block supporting all 11 declared chart kinds without loading ECharts. */
+/** Lazy-loaded full ECharts chart block (splitting echarts-core + sankey into separate chunks). */
 export function ChartBlock({ data, compact }: { data: ChartBlockData; compact?: boolean }) {
-  switch (data.kind) {
-    case 'line':
-      return <LineOrAreaChart data={data} filled={false} compact={compact} />;
-    case 'area':
-      return <LineOrAreaChart data={data} filled compact={compact} />;
-    case 'bar':
-      return <BarOrStackedChart data={data} stacked={false} />;
-    case 'stacked_bar':
-      return <BarOrStackedChart data={data} stacked />;
-    case 'pie':
-      return <PieOrDonutChart data={data} donut={false} />;
-    case 'donut':
-      return <PieOrDonutChart data={data} donut />;
-    case 'gauge':
-    case 'progress':
-      return <GaugeOrProgressChart data={data} />;
-    case 'heatmap':
-      return <HeatmapChart data={data} />;
-    case 'scatter':
-    case 'sankey':
-      return <ScatterOrSankeyChart data={data} />;
-    default:
-      return <LineOrAreaChart data={data} filled={false} compact={compact} />;
-  }
+  return (
+    <Suspense
+      fallback={
+        <div
+          aria-hidden="true"
+          className="ui-skeleton w-full rounded-md"
+          style={{ height: compact ? 185 : 228 }}
+        />
+      }
+    >
+      <LazyChartBlock data={data} compact={compact} />
+    </Suspense>
+  );
 }
 
 export function CopyQueryInline({ query, label }: { query: string; label: string }) {

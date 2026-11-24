@@ -6,11 +6,12 @@ import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
+import { MessageList } from '../assistant/MessageList';
 import { ReportPanel } from '../investigate/ReportPanel';
 import type { Report } from '../investigate/api';
 import { ReportsGalleryPage } from './ReportsGalleryPage';
 import { PageView } from './blocks/PageView';
-import type { GalleryResult, PageSummary } from './types';
+import type { GalleryResult, PageDetail, PageSummary } from './types';
 
 vi.mock('../../i18n', async () => {
   const { createInstance } = await import('i18next');
@@ -40,6 +41,62 @@ function render(node: ReactNode, client = new QueryClient(), path = '/') {
 }
 
 const timestamp = '2026-11-24T00:00:00Z';
+
+it('renders a published page on its assistant reply using the receipt version and an SVG preview', () => {
+  const client = new QueryClient();
+  const title = 'Checkout latency report';
+  const receipt = { page_id: 7, version: 2, path: '/reports/7' };
+  client.setQueryData<PageDetail>(['pages', 'detail', 7, 2], {
+    id: 7,
+    kind: 'conversation',
+    source_type: 'conversation',
+    source_id: 23,
+    owner_id: 1,
+    visibility: 'private',
+    language: 'en',
+    title,
+    summary: '',
+    object: 'checkout',
+    status: 'done',
+    current_version: 3,
+    version: 2,
+    version_path: '/reports/7/v/2',
+    published_at: timestamp,
+    updated_at: timestamp,
+    path: receipt.path,
+    open_path: receipt.path,
+    cover: [{
+      key: 'latency',
+      type: 'chart',
+      kind: 'bar',
+      state: 'ok',
+      data: { categories: [{ label: 'checkout', value: 42 }] },
+    }],
+    partial: false,
+    can_manage_visibility: false,
+    can_delete: false,
+    snapshot: { header: { title }, blocks: [], sources: [] },
+  });
+  const html = render(<MessageList
+    messages={[{ message: {
+      id: 12, role: 'assistant', content: 'Here is the report.', status: 'complete',
+      error: '', notice: '', model_name: 'model', run_id: 1, created_at: timestamp,
+      pages: [receipt],
+    } }]}
+    liveId={null}
+    notices={[]}
+    loadStep={vi.fn()}
+    enterAfter={12}
+    retryId={null}
+    onRetry={vi.fn()}
+    answering={null}
+  />, client, '/assistant/23');
+
+  const card = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/)?.[0];
+  expect(card).toMatch(/<a\b[^>]*href="\/reports\/7"[^>]*>Checkout latency report<\/a>/);
+  expect(card).toMatch(/<svg\b[^>]*viewBox="0 0 200 72"[^>]*><rect\b/);
+  expect(card).toContain('>v2<');
+});
 
 it('renders a verified value at its UTF-8 byte range and labels an unavailable block', () => {
   const html = render(<PageView partial snapshot={{

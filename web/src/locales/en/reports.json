@@ -181,7 +181,8 @@
   "warnings": {
     "interpolation_invalid": "Numeric interpolation could not be aligned with backend telemetry.",
     "number_unverified": "Reported value did not match a verified tool slot; inspect raw evidence.",
-    "number_conflict": "Stated figure diverges from measured slot value; defer to registered fields."
+    "number_conflict": "Stated figure diverges from measured slot value; defer to registered fields.",
+    "template_data_missing": "Some template sections lacked matching evidence; gather additional data before regenerating."
   },
   "blocks": {
     "interpolatedValue": "Verified measured value: {{value}}",
@@ -371,7 +372,34 @@
     "seriesAria": "Time-series line chart",
     "pieAria": "Distribution chart",
     "heatmapAria": "Heatmap chart",
-    "scatterAria": "Scatter plot"
+    "scatterAria": "Scatter plot",
+    "showChart": "Show chart",
+    "showTable": "View data table",
+    "ariaSummary": "{{kind}}: {{summary}}",
+    "kinds": {
+      "line": "Line chart",
+      "area": "Area chart",
+      "bar": "Bar chart",
+      "stacked_bar": "Stacked bar chart",
+      "pie": "Pie chart",
+      "donut": "Donut chart",
+      "heatmap": "Heatmap",
+      "gauge": "Gauge",
+      "progress": "Progress",
+      "scatter": "Scatter plot",
+      "sankey": "Sankey diagram"
+    },
+    "table": {
+      "metric": "Metric",
+      "current": "Current",
+      "value": "Value",
+      "category": "Category",
+      "share": "Share",
+      "series": "Series",
+      "from": "From",
+      "to": "To",
+      "time": "Time"
+    }
   },
   "thumb": {
     "noAnomaly": "No anomaly detected",
