@@ -630,7 +630,7 @@ func Validate(doc Document, language string) (Document, error) {
 		at := fmt.Sprintf("blocks[%d]", i)
 		types[b.Type]++
 		if b.Key == "" {
-			b.Key = fmt.Sprintf("%s-%d", b.Type, types[b.Type])
+			b.Key = defaultBlockKey(b.Type, types[b.Type])
 		}
 		if !keyPattern.MatchString(b.Key) || keys[b.Key] || types["text"] > textBlockLimit {
 			return Document{}, Issue{At: at, Code: "schema_invalid", Hint: "invalid key, duplicate key or too many text blocks"}
@@ -649,6 +649,10 @@ func Validate(doc Document, language string) (Document, error) {
 		}
 	}
 	return checked, nil
+}
+
+func defaultBlockKey(kind string, occurrence int) string {
+	return fmt.Sprintf("%s-%d", kind, occurrence)
 }
 
 func atIssue(at string, err error) error {

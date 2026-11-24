@@ -1,0 +1,161 @@
+@page {
+  size: auto;
+  margin: 14mm 12mm;
+}
+
+.report-static button {
+  cursor: default;
+  pointer-events: none;
+}
+
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+
+  :root {
+    --color-bg: #ffffff;
+    --color-sidebar: #ffffff;
+    --color-panel: #ffffff;
+    --color-panel-2: #f3f4f6;
+    --color-line: #d1d5db;
+    --color-line-strong: #9ca3af;
+    --color-fg: #111827;
+    --color-muted: #4b5563;
+    --color-dim: #6b7280;
+    --color-accent: #5b21b6;
+    --color-accent-fg: #5b21b6;
+    --color-accent-soft: #f5f3ff;
+    --color-accent-text: #5b21b6;
+    --color-ok: #15803d;
+    --color-ok-soft: #f0fdf4;
+    --color-ok-line: #bbf7d0;
+    --color-warn: #b45309;
+    --color-warn-soft: #fffbeb;
+    --color-bad: #b91c1c;
+    --color-bad-soft: #fef2f2;
+    --color-bad-line: #fecaca;
+    --color-bad-text: #b91c1c;
+    --color-info: #1d4ed8;
+    --color-info-soft: #eff6ff;
+    --color-selected: #eef2ff;
+    --color-code-bg: #f8fafc;
+    --color-code-fg: #1f2937;
+    --color-mark: #fef08a;
+    --color-bar: #94a3b8;
+    --color-topo-card: #f9fafb;
+    --color-topo-card-line: #d1d5db;
+    --color-topo-flow: #64748b;
+    --color-series-1: #2563eb;
+    --color-series-2: #16a34a;
+    --color-series-3: #d97706;
+    --color-series-4: #7c3aed;
+    --color-series-5: #dc2626;
+    --color-series-6: #0d9488;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .report-print-overlay {
+    position: static !important;
+    inset: auto !important;
+    overflow: visible !important;
+    height: auto !important;
+    background: #ffffff !important;
+  }
+
+  .report-print-sheet {
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+
+  /* Break outer CSS grid in print so tall multi-page blocks never clip across page breaks. */
+  .report-print-sheet .report-dash-grid {
+    display: block !important;
+  }
+
+  .report-print-sheet .report-block-card {
+    margin-bottom: 12px;
+  }
+
+  .report-print-sheet .report-chart-grid {
+    stroke: #d1d5db;
+    stroke-width: 0.65px;
+    stroke-dasharray: none;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .report-print-sheet .report-kpi-grid {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .report-block-card[data-block-type='stats'],
+  .report-block-card[data-block-type='callout'],
+  .report-block-card[data-block-type='scorecard'],
+  .report-block-card[data-block-type='comparison'],
+  .report-block-card[data-block-type='kv'],
+  .report-block-card[data-block-type='chart'],
+  .report-block-card[data-block-type='sparkline'],
+  .report-block-card[data-block-type='topology'],
+  .report-block-card[data-block-type='timeline'],
+  .report-block-card[data-block-type='checklist'] {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .report-block-card[data-block-type='table'],
+  .report-block-card[data-block-type='waterfall'],
+  .report-block-card[data-block-type='evidence'],
+  .report-block-card[data-block-type='log_excerpt'],
+  .report-block-card[data-block-type='ranking'],
+  .report-block-card[data-block-type='text'],
+  .report-block-card[data-block-type='action_list'] {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
+  .report-block-card h2 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .report-print-sheet table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .report-print-sheet thead {
+    display: table-header-group;
+  }
+
+  .report-print-sheet tr,
+  .report-block-card[data-block-type='evidence'] li,
+  .report-block-card[data-block-type='ranking'] li,
+  .report-block-card[data-block-type='action_list'] li,
+  .report-block-card[data-block-type='waterfall'] .border-t {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .report-block-card[data-block-type='table'] .overflow-x-auto,
+  .report-block-card[data-block-type='waterfall'] .overflow-x-auto,
+  .report-block-card[data-block-type='log_excerpt'] .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  .report-block-card[data-block-type='waterfall'] [class*='min-w-'] {
+    min-width: 0 !important;
+  }
+}

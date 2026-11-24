@@ -278,6 +278,27 @@ func (m *Module) Deliver(ctx context.Context, deliveryID int64, platform, chat s
 	return lastErr
 }
 
+func (m *Module) BoundRecipientEnabled(platform string) bool {
+	_, _, enabled := m.connectorOf(platform)
+	return enabled
+}
+
+// DeliverToBoundUser takes a single IM identity already verified by the delivery worker.
+func (m *Module) DeliverToBoundUser(ctx context.Context, deliveryID int64, platform, imUserID, title, body string) error {
+	msg := body
+	if title != "" {
+		msg = title + "\n\n" + body
+	}
+	if conn, _, enabled := m.connectorOf(platform); enabled {
+		if feishuConn, ok := conn.(*feishu); ok {
+			ctx, cancel := context.WithTimeout(ctx, callTimeout)
+			defer cancel()
+			return deliveryError(feishuConn.sendTextOnce(ctx, target{User: imUserID}, plain(msg), fmt.Sprintf("picus-page-%d", deliveryID)))
+		}
+	}
+	return deliveryError(m.sendText(ctx, platform, target{User: imUserID}, msg))
+}
+
 // textSentTo reports whether the plain text of a delivery already reached key; with mark, it
 // records that it has. A delivery without an id (a test message) is never remembered.
 func (m *Module) textSentTo(deliveryID int64, key string, mark bool) bool {

@@ -304,8 +304,10 @@
   "pages": {
     "invalid_filter": "筛选条件格式不正确",
     "invalid_visibility": "不支持的可见范围设置",
+    "invalid_version": "请选择两个有效的报告版本",
     "invalid_personal_template": "个人模板名称无效或缺少基础模板",
     "template_not_found": "对应的个人模板不存在",
+    "version_unavailable": "所选版本已被清理或不可用",
     "forbidden": "你没有权限访问或操作这份报告",
     "not_found": "这份报告不存在或已超过恢复期限"
   }

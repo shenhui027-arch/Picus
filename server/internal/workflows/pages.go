@@ -95,7 +95,7 @@ func (m *Module) runPage(ctx context.Context, run Run, node string, cfg PageConf
 			return err
 		}
 		receipt, err := m.deps.Pages.PublishWithReceipt(ctx, tx, pages.Publication{
-			Kind: "brief", SourceType: "workflow_run", SourceID: run.ID,
+			Kind: "brief", SourceType: "workflow_run", SourceID: run.ID, WorkflowID: run.WorkflowID,
 			Language: language, PublishKey: workflowStepRef + node, Actor: workflowUser.Username, TemplateKey: t.Key, TemplateVersion: t.Version,
 			Status: "published", OwnerID: run.onBehalfOfID, CreatedBy: run.onBehalfOfID, Snapshot: snapshot, Document: doc,
 			LayoutBindings: pages.LayoutBindings(t, bindings, sources),

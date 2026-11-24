@@ -13,6 +13,7 @@ import (
 )
 
 type Draft struct {
+	PageID      int64
 	TemplateKey string
 	Title       string
 	Conclusion  string
@@ -27,6 +28,7 @@ var draftDiagnostic = regexp.MustCompile(`(?i)\b(?:number_unverified|number_conf
 
 func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 	var input struct {
+		PageID      json.RawMessage   `json:"page_id"`
 		TemplateKey string            `json:"template_key"`
 		Title       string            `json:"title"`
 		Conclusion  string            `json:"conclusion"`
@@ -43,7 +45,7 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 	d := Draft{TemplateKey: cmp.Or(strings.TrimSpace(input.TemplateKey), GeneralAnalysisKey),
 		Title: input.Title, Conclusion: input.Conclusion, Refs: input.Refs}
 	if err != nil {
-		at, hint := "$", "use template_key, bindings (slot to reference string), refs, title or conclusion"
+		at, hint := "$", "use page_id, template_key, bindings (slot to reference string), refs, title or conclusion"
 		if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
 			at = strings.Trim(name, `"`)
 			hint = "remove this field; the template defines all blocks and chart settings"
@@ -51,6 +53,9 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 			at = fieldErr.Field
 		}
 		return d, []Issue{{At: at, Code: "schema_invalid", Hint: hint}}
+	}
+	if input.PageID != nil && (json.Unmarshal(input.PageID, &d.PageID) != nil || d.PageID <= 0) {
+		return d, []Issue{{At: "page_id", Code: "schema_invalid", Hint: "use a positive page ID or omit it for a new page"}}
 	}
 	if _, ok := Template(d.TemplateKey); !ok && !IsPersonalTemplate(d.TemplateKey) {
 		return d, []Issue{{At: "template_key", Code: "template_not_found", Hint: "choose a template in the tool description or use general-analysis"}}
@@ -566,6 +571,7 @@ func DraftSchema() json.RawMessage {
 		"type": "object", "additionalProperties": false,
 		"properties": schema{
 			"template_key": str, "title": str, "conclusion": str,
+			"page_id":  schema{"type": "integer", "minimum": 1, "description": "Existing page ID to revise in this conversation. Omit for a new page."},
 			"refs":     schema{"type": "array", "maxItems": 24, "items": str},
 			"bindings": schema{"type": "object", "maxProperties": 24, "additionalProperties": str},
 		},

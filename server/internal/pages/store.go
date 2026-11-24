@@ -22,6 +22,7 @@ type Service struct {
 	retentionDays int
 	maxVersions   int
 	timezone      string
+	subscriptions subscriptionNotifier
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger, retentionDays, maxVersions int) *Service {
@@ -65,7 +66,7 @@ type Publication struct {
 	PageID                                     int64
 	Kind, SourceType, Status, Language, Object string
 	PublishKey, Actor, TemplateKey, MinRole    string
-	SourceID                                   int64
+	SourceID, WorkflowID                       int64
 	OwnerID, RunID, CreatedBy                  *int64
 	Snapshot                                   Snapshot
 	Document                                   Document
@@ -88,6 +89,16 @@ func (s *Service) Publish(ctx context.Context, tx pgx.Tx, in Publication) error 
 	}
 	if in.Language == "" {
 		in.Language = "zh-CN"
+	}
+	var workflowID, publishStep any
+	if in.Kind == "brief" {
+		if in.WorkflowID <= 0 {
+			return errors.New("brief publication requires a workflow")
+		}
+		if err := lockBriefSeries(ctx, tx, in.WorkflowID, in.PublishKey); err != nil {
+			return err
+		}
+		workflowID, publishStep = in.WorkflowID, in.PublishKey
 	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
 		"pages:"+in.SourceType+":"+strconv.FormatInt(in.SourceID, 10)); err != nil {
@@ -138,9 +149,9 @@ func (s *Service) Publish(ctx context.Context, tx pgx.Tx, in Publication) error 
 		if in.Kind == "conversation" {
 			visibility = "private"
 		}
-		err = tx.QueryRow(ctx, `INSERT INTO pages (kind, source_type, source_id, owner_id, visibility, language, min_role)
-			VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, in.Kind, in.SourceType, in.SourceID,
-			in.OwnerID, visibility, in.Language, in.MinRole).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO pages (kind, source_type, source_id, owner_id, visibility, language, min_role, workflow_id, publish_step)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, in.Kind, in.SourceType, in.SourceID,
+			in.OwnerID, visibility, in.Language, in.MinRole, workflowID, publishStep).Scan(&id)
 		if err != nil {
 			return err
 		}
@@ -242,9 +253,15 @@ func (s *Service) saveVersion(ctx context.Context, tx pgx.Tx, id int64, version 
 	if receipt.RowsAffected() == 0 {
 		return nil
 	}
-	return auth.AuditDetailIn(ctx, tx, in.Actor, "pages.publish", pageTarget(id), map[string]any{
+	if err := auth.AuditDetailIn(ctx, tx, in.Actor, "pages.publish", pageTarget(id), map[string]any{
 		"version": version, "source_type": in.SourceType, "source_id": in.SourceID,
-	})
+	}); err != nil {
+		return err
+	}
+	if s.subscriptions != nil {
+		return s.subscriptions.QueuePagePublication(ctx, tx, id, version)
+	}
+	return nil
 }
 
 func native(kind string) bool { return kind == "investigation" || kind == "inspection" }

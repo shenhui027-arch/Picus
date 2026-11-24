@@ -245,14 +245,21 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	// Only here, in the console, is someone there to answer.
 	ask := &asking{inARow: questionsInARow(turn.prior, turn.user.ID), fixed: m.cursorQuestions}
 	tools = m.replyTools(ctx, tools, asker, id, turn.content, opts.UseKnowledge, ask)
-	var pageHistory []historyPageRef
+	var pageHistory pageHistoryContext
 	if m.pages != nil {
 		p := pageRefs{db: m.pool, user: asker, conversation: id, before: turn.assistant.ID, tools: pageReadTools(tools)}
-		pageHistory, err = p.history(ctx, opts.ReplyTo)
+		pageHistory.refs, err = p.history(ctx, opts.ReplyTo)
 		if err != nil {
 			m.log.Warn("list available page references", "conversation", id, "error", err)
 		}
-		tools = append(tools, m.pageTool(ctx, user, turn, tools, opts.Language))
+		pageHistory.revisions, err = p.revisions(ctx)
+		if err != nil {
+			m.log.Warn("list revisable pages", "conversation", id, "error", err)
+		}
+		if templates, err := m.pages.PersonalTemplates(ctx, asker.ID); err == nil {
+			pageHistory.personalTemplates = templates
+		}
+		tools = append(tools, m.pageTool(turn, tools, opts.Language))
 	}
 	content := turn.content
 	if q := answeredBy(turn.prior)[turn.user.ID]; q != nil {
@@ -339,7 +346,7 @@ type runInput struct {
 	instructions string
 	language     string // of the reply, and of a summary written for it
 	history      []llm.Message
-	pageHistory  []historyPageRef
+	pageHistory  pageHistoryContext
 	truncated    bool // older turns were left out of history
 	tools        []agent.Tool
 	loaded       []string // tools loaded earlier in the conversation

@@ -28,9 +28,11 @@ const maxPublishRejections = 3
 func PublishPage(publish func(context.Context, auth.User, pages.Draft, []agent.Step) (pages.Receipt, []pages.Issue, error)) agent.Tool {
 	return agent.Tool{
 		Name: PublishPageName, Source: "builtin", MinRole: "viewer",
-		Brief:       "需要图表、对比或正式报告时，用已有依据发布报告卡片。",
-		Description: "用已有依据发布固定模板。bindings 填槽位到引用号的映射，或给 refs 自动配位。省略模板时用通用分析。title、conclusion 各选填一句面向读者的文字，不复述校验码或工具反馈。缺数据的块省略，无依据时用文字。例 " + pages.MinimalDraftExample + "\n模板（键 用途 [槽位]）\n" + pages.DraftTemplateCatalog(),
-		Schema:      pages.DraftSchema(),
+		Brief: "用已有依据发布报告，或为本会话已发布的报告追加版本。",
+		Description: "用已有依据发布固定模板。用户要求修改、刷新或按新时间范围重新发布已有报告时，先取得更新后的依据，再提交本会话原发布回执中的 page_id，追加同一页的新版本。" +
+			"新问题或用户要求另建报告时省略 page_id。只可修订本会话发布且你有权编辑的页面；目标不明确时先向用户确认。" +
+			"bindings 填槽位到引用号的映射，或给 refs 自动配位。省略模板时用通用分析。title、conclusion 各选填一句面向读者的文字，不复述校验码或工具反馈。缺数据的块省略，无依据时用文字。例 " + pages.MinimalDraftExample + "\n模板（键 用途 [槽位]）\n" + pages.DraftTemplateCatalog(),
+		Schema: pages.DraftSchema(),
 		RunWithSteps: func(ctx context.Context, user auth.User, args json.RawMessage, steps []agent.Step) (agent.ToolResult, error) {
 			masked, _ := redact.String(string(args))
 			draft, issues := pages.DecodeDraft(json.RawMessage(masked))

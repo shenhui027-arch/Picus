@@ -1,0 +1,266 @@
+package notify
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"testing/fstest"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"picus/internal/auth"
+	"picus/internal/config"
+	"picus/internal/httpapi"
+	"picus/internal/jobs"
+	"picus/internal/pages"
+	"picus/internal/secrets"
+)
+
+type pageBotStub struct {
+	Bot
+	calls, delivered int
+	fails            bool
+	title, body      string
+}
+
+func (*pageBotStub) BoundRecipientEnabled(platform string) bool { return platform == "feishu" }
+
+func (b *pageBotStub) DeliverToBoundUser(_ context.Context, _ int64, platform, person, title, body string) error {
+	b.calls++
+	if platform != "feishu" || person != "personal-recipient" || b.fails {
+		return errors.New("delivery rejected")
+	}
+	b.delivered++
+	b.title, b.body = title, body
+	return nil
+}
+
+type pageRow func(...any) error
+
+func (r pageRow) Scan(out ...any) error { return r(out...) }
+
+type pageRecipientRows struct {
+	pgx.Rows
+	visited bool
+	sealed  []byte
+}
+
+func (r *pageRecipientRows) Next() bool {
+	first := !r.visited
+	r.visited = true
+	return first
+}
+func (r *pageRecipientRows) Close()     {}
+func (r *pageRecipientRows) Err() error { return nil }
+func (r *pageRecipientRows) Scan(out ...any) error {
+	*out[0].(*int64), *out[1].(*int64) = 3, 4
+	*out[2].(*string), *out[3].(*string) = "feishu", "personal-recipient"
+	*out[4].(*[]byte) = r.sealed
+	return nil
+}
+
+type pageDeliveryTx struct {
+	pgx.Tx
+	status     string
+	sealed     []byte
+	failRecord bool
+}
+
+func (tx *pageDeliveryTx) QueryRow(_ context.Context, _ string, args ...any) pgx.Row {
+	return pageRow(func(out ...any) error {
+		if len(args) == 1 {
+			*out[0].(*string) = tx.status
+			*out[1].(*int64), *out[2].(*int), *out[3].(*int64) = 12, 5, 8
+			*out[4].(*int64), *out[5].(*int64) = 3, 4
+		} else {
+			*out[0].(*bool) = true
+		}
+		return nil
+	})
+}
+
+func (tx *pageDeliveryTx) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	return &pageRecipientRows{sealed: tx.sealed}, nil
+}
+
+func (tx *pageDeliveryTx) Exec(_ context.Context, _ string, args ...any) (pgconn.CommandTag, error) {
+	if tx.failRecord {
+		return pgconn.CommandTag{}, errors.New("could not record the delivery")
+	}
+	tx.status = args[1].(string)
+	return pgconn.NewCommandTag("UPDATE 1"), nil
+}
+
+func TestPageDeliveryRetriesWithoutRepeatingSuccessAndRechecksAccess(t *testing.T) {
+	box, err := secrets.New("picus-test-material-12345678901234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := box.Seal(secretPurpose, []byte(`{"url":"imbot://feishu/@bound"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, revoked := range []bool{false, true} {
+		bot := &pageBotStub{fails: true}
+		tx := &pageDeliveryTx{status: "pending", sealed: sealed}
+		svc := &Service{box: box, bot: bot, cfg: config.Config{Server: config.Server{PublicURL: "https://picus.example.com"}}}
+		reads := 0
+		svc.UsePageReader(func(_ context.Context, _ pgx.Tx, page int64, version int, person int64) (string, string, error) {
+			if page != 12 || version != 5 || person != 8 {
+				t.Fatalf("unexpected read scope: %d/%d/%d", page, version, person)
+			}
+			reads++
+			if revoked && reads > 1 {
+				return "", "", nil
+			}
+			return "Visible heading", "/reports/12/v/5", nil
+		})
+		sendErr, err := svc.attemptPageDelivery(context.Background(), tx, 42, false)
+		if err != nil || sendErr == nil || tx.status != "retrying" {
+			t.Fatalf("first attempt = (%v, %v), state = %s", sendErr, err, tx.status)
+		}
+		bot.fails = false
+		if !revoked {
+			tx.failRecord = true
+			sendErr, err := svc.attemptPageDelivery(context.Background(), tx, 42, false)
+			if err == nil || sendErr != nil || tx.status != "retrying" {
+				t.Fatalf("record failure = (%v, %v), state = %s", sendErr, err, tx.status)
+			}
+			tx.failRecord = false
+		}
+		for range 2 { // retry followed by a duplicate job
+			sendErr, err := svc.attemptPageDelivery(context.Background(), tx, 42, false)
+			if err != nil || sendErr != nil {
+				t.Fatalf("later attempt = (%v, %v)", sendErr, err)
+			}
+		}
+		if revoked {
+			if tx.status != "failed" || bot.calls != 1 || bot.delivered != 0 {
+				t.Fatalf("delivery reached a revoked reader: state=%s bot=%+v", tx.status, bot)
+			}
+		} else if tx.status != "sent" || bot.calls != 2 || bot.delivered != 1 ||
+			bot.title != "Visible heading" || bot.body != "v5\nhttps://picus.example.com/reports/12/v/5" {
+			t.Fatalf("unexpected delivery or retry: state=%s bot=%+v", tx.status, bot)
+		}
+		if reads != 2 {
+			t.Fatalf("expected one current permission check per attempt, got %d", reads)
+		}
+	}
+}
+
+func TestBriefSeriesDeliversOnlyNewIssuesOfTheSubscribedStep(t *testing.T) {
+	setup(t)
+	ctx := context.Background()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	users := auth.NewService(testPool)
+	cfg := config.Config{Server: config.Server{PublicURL: "https://picus.example.com"}}
+	svc := New(testPool, users, testBox, jobs.New(testPool, log), cfg, log)
+	bot := &pageBotStub{}
+	svc.bot = bot
+	reports := pages.New(testPool, log, 180, 20)
+	reports.UseSubscriptions(svc)
+	svc.UsePageReader(reports.NotificationPage)
+	router := httpapi.New(users, cfg, "test", fstest.MapFS{}, log, testPool.Ping, reports)
+	sealed, err := testBox.Seal(secretPurpose, []byte(`{"url":"imbot://feishu/@bound"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow, other int64
+	for name, id := range map[string]*int64{"series": &workflow, "same template": &other} {
+		if err := testPool.QueryRow(ctx, `INSERT INTO workflows (name, trigger_type) VALUES ($1, 'manual') RETURNING id`, name).Scan(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO imbot_bindings (platform, im_user_id, user_id)
+		SELECT 'feishu', 'personal-recipient', id FROM users WHERE username = 'viewer'`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := testPool.Exec(ctx, `DELETE FROM imbot_bindings WHERE platform = 'feishu' AND im_user_id = 'personal-recipient'`); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := testPool.Exec(ctx, `INSERT INTO notify_channels (name, kind, target_hint, credentials)
+		VALUES ('brief-test', 'imbot', 'imbot://feishu/@bound', $1)`, sealed); err != nil {
+		t.Fatal(err)
+	}
+	publish := func(tx pgx.Tx, workflow int64, step string, retry bool) pages.Receipt {
+		t.Helper()
+		var run int64
+		if err := tx.QueryRow(ctx, `INSERT INTO workflow_runs (workflow_id, version, trigger_kind, status)
+			VALUES ($1, 1, 'manual', 'succeeded') RETURNING id`, workflow).Scan(&run); err != nil {
+			t.Fatal(err)
+		}
+		in := pages.Publication{Kind: "brief", SourceType: "workflow_run", SourceID: run, WorkflowID: workflow,
+			PublishKey: "workflow_step:" + step, Actor: "admin", Language: "en", Status: "published", TemplateKey: "daily-health-brief",
+			Snapshot: pages.Snapshot{Header: pages.ResolvedHeader{Title: "Daily brief"}, Sources: []pages.Source{},
+				Blocks: []pages.ResolvedBlock{{Key: "check", Type: "text", State: "ok"}}}}
+		receipt, err := reports.PublishWithReceipt(ctx, tx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if retry {
+			replayed, err := reports.PublishWithReceipt(ctx, tx, in)
+			if err != nil || replayed.PageID != receipt.PageID || replayed.Version != receipt.Version {
+				t.Fatalf("retry changed receipt: %+v, %v", replayed, err)
+			}
+		}
+		return receipt
+	}
+	var first pages.Receipt
+	if err := pgx.BeginFunc(ctx, testPool, func(tx pgx.Tx) error {
+		first = publish(tx, workflow, "daily", false)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/v1/pages/%d/subscription", first.PageID), nil)
+	request.AddCookie(testCookies["viewer"])
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	mustStatus(t, http.StatusOK, response.Code, response.Body.Bytes())
+	if !decode[struct{ Subscribed bool }](t, response.Body.Bytes()).Subscribed {
+		t.Fatalf("subscription was not recorded: %s", response.Body)
+	}
+
+	// Keep the queued delivery in this transaction so the regular worker cannot claim it.
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	second := publish(tx, workflow, "daily", true)
+	publish(tx, other, "daily", false)
+	publish(tx, workflow, "another-step", false)
+	var deliveryID, pageID, userID, channelID, bindingID int64
+	var count, version int
+	err = tx.QueryRow(ctx, `SELECT count(*), min(id), min(page_id), min(page_version), min(page_user_id), min(channel_id), min(page_binding_id)
+		FROM notify_deliveries WHERE event = 'page_published'`).Scan(&count, &deliveryID, &pageID, &version, &userID, &channelID, &bindingID)
+	if err != nil || count != 1 || pageID != second.PageID || pageID == first.PageID || version != 1 {
+		t.Fatalf("expected one notification for the second issue, got %d for %d/v%d: %v", count, pageID, version, err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE pages SET visibility = 'private' WHERE id = $1`, second.PageID); err != nil {
+		t.Fatal(err)
+	}
+	reason, err := svc.deliverPage(ctx, tx, deliveryID, pageDelivery{pageID, userID, channelID, bindingID, version})
+	if err != nil || reason != "page_version_unavailable" || bot.calls != 0 {
+		t.Fatalf("private issue reached the subscriber: %q, %v, calls=%d", reason, err, bot.calls)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE pages SET visibility = 'platform' WHERE id = $1`, second.PageID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if sendErr, err := svc.attemptPageDelivery(ctx, tx, deliveryID, false); sendErr != nil || err != nil {
+			t.Fatalf("delivery failed: %v, %v", sendErr, err)
+		}
+	}
+	if bot.calls != 1 || bot.body != fmt.Sprintf("v1\nhttps://picus.example.com/reports/%d/v/1", second.PageID) {
+		t.Fatalf("unexpected notification: %+v", bot)
+	}
+}

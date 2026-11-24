@@ -3,10 +3,13 @@ import { api } from '../../lib/api';
 import type {
   GalleryResult,
   PageDetail,
+  PageSubscription,
   PageTab,
   PageTemplate,
   PageVisibility,
   PersonalTemplate,
+  VersionDiff,
+  VersionExport,
 } from './types';
 
 export interface GalleryQueryParams {
@@ -196,4 +199,70 @@ export function forgetDeletedPage(id: number): DeletedPageMemo[] {
 /** Extracts a localized user-facing message from an API or network error. */
 export function describeError(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
+}
+
+export function usePageDiff(
+  id: number | null,
+  from: number | null,
+  to: number | null,
+  previousIssue = false,
+) {
+  return useQuery({
+    queryKey: previousIssue ? ['pages', 'diff', id, 'previous'] : ['pages', 'diff', id, from, to],
+    queryFn: () => api<VersionDiff>(`/pages/${id}/diff?${previousIssue ? 'previous=1' : `from=${from}&to=${to}`}`),
+    enabled:
+      id !== null &&
+      id > 0 &&
+      (previousIssue || (from !== null && from > 0 && to !== null && to > 0 && from !== to)),
+    retry: false,
+  });
+}
+
+export function usePageSubscription(id: number | null, enabled = true) {
+  return useQuery({
+    queryKey: ['pages', 'subscription', id],
+    queryFn: () => api<PageSubscription>(`/pages/${id}/subscription`),
+    enabled: enabled && id !== null && id > 0,
+    retry: false,
+  });
+}
+
+export function useSubscribePage(id: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api<PageSubscription>(`/pages/${id}/subscription`, {
+        method: 'PUT',
+      }),
+    onSuccess: data => {
+      void client.invalidateQueries({ queryKey: ['pages', 'subscription'], refetchType: 'none' });
+      client.setQueryData(['pages', 'subscription', id], data);
+    },
+  });
+}
+
+export function useUnsubscribePage(id: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api<void>(`/pages/${id}/subscription`, {
+        method: 'DELETE',
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['pages', 'subscription'] });
+    },
+  });
+}
+
+export function fetchVersionExport(id: number, version: number): Promise<VersionExport> {
+  return api<VersionExport>(`/pages/${id}/versions/${version}/export`);
+}
+
+export function useVersionExport(id: number | null, version: number | null, enabled = true) {
+  return useQuery({
+    queryKey: ['pages', 'export', id, version],
+    queryFn: () => fetchVersionExport(id!, version!),
+    enabled: enabled && id !== null && id > 0 && version !== null && version > 0,
+    retry: false,
+  });
 }

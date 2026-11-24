@@ -317,6 +317,8 @@ func run(log *slog.Logger, path string) error {
 		Assistant: assistantModule, PublicURL: cfg.Server.PublicURL, AllowHTTP: cfg.Features.IMBotAllowHTTP}, log)
 	imbotModule.SetLocation(siteZone)
 	notifyService.UseBot(imbotModule)
+	notifyService.UsePageReader(pagesModule.NotificationPage)
+	pagesModule.UseSubscriptions(notifyService)
 	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, queue, log)
 	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
 	investigateModule.SetAlertRules(telemetryModule)

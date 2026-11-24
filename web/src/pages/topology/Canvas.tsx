@@ -441,14 +441,16 @@ const nodeZ = 5;
 const minFitZoom = 0.35;
 const fitPadding = { top: 60, bottom: 56, left: 24, right: 24 };
 
-/** Fits the drawing into the canvas (see minFitZoom); false while React Flow has no nodes yet. */
+/** Fits the drawing once React Flow and the node bounds are ready. */
 function fitDrawing(flow: ReturnType<typeof useReactFlow<FlowNode, Edge>>, element: HTMLElement | null, options: { duration?: number } = {}): boolean {
+  if (!element || !flow.viewportInitialized) return false;
   const nodes = flow.getNodes();
-  if (!element || nodes.length === 0) return false;
+  if (nodes.length === 0) return false;
   const bounds = flow.getNodesBounds(nodes);
   const width = element.clientWidth - fitPadding.left - fitPadding.right;
   const height = element.clientHeight - fitPadding.top - fitPadding.bottom;
-  if (width <= 0 || height <= 0 || bounds.width <= 0) return false;
+  if (width <= 0 || height <= 0 || bounds.width <= 0 || bounds.height <= 0
+      || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) return false;
   const zoom = Math.min(1, Math.max(minFitZoom, Math.min(width / bounds.width, height / bounds.height)));
   const x = bounds.width * zoom <= width ? fitPadding.left + (width - bounds.width * zoom) / 2 - bounds.x * zoom : fitPadding.left - bounds.x * zoom;
   void flow.setViewport({ x, y: fitPadding.top - bounds.y * zoom, zoom }, options);
@@ -1109,8 +1111,14 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
     return frame && { x: frame.x, y: frame.y, w: Math.min(frame.width, 320), h: 44 };
   };
   const centerOn = (key: string, zoom: number) => {
+    const element = box.current;
     const place = placeOf(key);
-    if (place) void flow.setCenter(place.x + place.w / 2, place.y + place.h / 2, { zoom, ...viewMotion('slow') });
+    if (!place || !element?.clientWidth || !element.clientHeight || !flow.viewportInitialized) return;
+    const x = place.x + place.w / 2;
+    const y = place.y + place.h / 2;
+    if (zoom > 0 && [x, y, zoom].every(Number.isFinite)) {
+      void flow.setCenter(x, y, { zoom, ...viewMotion('slow') });
+    }
   };
 
   // A node picked in the search box goes to the middle of the view, close enough to read.
