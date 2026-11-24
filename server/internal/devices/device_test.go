@@ -92,6 +92,33 @@ func TestPresent(t *testing.T) {
 	})
 }
 
+func TestSameNameDeviceListItemsHaveDistinctIDsAndRuntimes(t *testing.T) {
+	items := []Device{
+		present(row{ID: 41, Name: "same", Facts: edgeproto.HostFacts{EdgeRuntime: edgeproto.EdgeRuntimeHost}}),
+		present(row{ID: 42, Name: "same", Facts: edgeproto.HostFacts{EdgeRuntime: edgeproto.EdgeRuntimeK8s}}),
+		present(row{ID: 43, Name: "same"}),
+	}
+	raw, err := json.Marshal(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type listItem struct {
+		ID      int64  `json:"id"`
+		Name    string `json:"name"`
+		Runtime string `json:"edge_runtime"`
+	}
+	var got []listItem
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []listItem{{41, "same", "host"}, {42, "same", "k8s"}, {43, "same", "unknown"}}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("device %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
 func TestCleanHostname(t *testing.T) {
 	cases := []struct{ name, in, want string }{
 		{"plain", "web-01.example.com", "web-01.example.com"},

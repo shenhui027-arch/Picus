@@ -69,17 +69,15 @@ func (m *Module) Ask(ctx context.Context, user auth.User, req AskRequest) (AskRe
 	if !m.replies.acquire(user.ID) {
 		return AskResult{}, ErrTooMany
 	}
-	defer m.replies.release(user.ID)
-
 	id := req.ConversationID
 	if id == 0 {
 		if id, err = m.newConversation(ctx, user, req.RoleCap); err != nil {
+			m.replies.release(user.ID)
 			return AskResult{}, err
 		}
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	defer m.replies.untrack(m.replies.track(id, user.ID, cancel))
+	defer m.replies.finish(m.replies.track(id, user.ID, cancel))
 
 	turn, err := m.begin(ctx, user, id, req.Content, nil, model.Name)
 	if err != nil {

@@ -22,6 +22,9 @@ const sessionCookie = "picus_session"
 
 const maxUsernameBytes = 64
 
+// The release build sets these via linker flags, even without .git in the build context.
+var buildCommit, buildTime string
+
 type Server struct {
 	auth    *auth.Service
 	cfg     config.Config
@@ -221,12 +224,16 @@ func (s *Server) systemPublic(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) systemInfo(w http.ResponseWriter, _ *http.Request, _ auth.User) {
-	WriteJSON(w, http.StatusOK, map[string]any{
+	info := map[string]any{
 		"name":       "Picus",
 		"version":    s.version,
 		"site":       map[string]string{"name": s.cfg.Server.SiteName, "timezone": s.cfg.Server.Timezone},
 		"public_url": s.cfg.Server.PublicURL,
-	})
+	}
+	if buildCommit != "" && buildTime != "" {
+		info["build"] = map[string]string{"commit": buildCommit, "time": buildTime}
+	}
+	WriteJSON(w, http.StatusOK, info)
 }
 
 // serveConsole serves built files and falls back to index.html for console routes.

@@ -94,6 +94,13 @@ func (r *replies) trackConsole(request context.Context, conversationID, userID i
 	return ctx, r.track(conversationID, userID, cancel)
 }
 
+// finish returns the slot before notifying anyone waiting for the reply to end.
+func (r *replies) finish(a *activeReply) {
+	a.cancel(nil)
+	r.release(a.user)
+	r.untrack(a)
+}
+
 func (r *replies) openSteering(a *activeReply) *agent.Steering {
 	r.mu.Lock()
 	defer r.mu.Unlock()

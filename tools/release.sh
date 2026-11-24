@@ -211,7 +211,10 @@ fi
 export DOCKER_BUILDKIT=1
 pull_base_images "$EDGE_DOCKERFILE"
 printf '%s\n' "$EV" > "$EDGE_BINARIES/EDGE_VERSION"
-build_args=(--build-arg VERSION="$V" --build-context "edge-binaries=$EDGE_FILES")
+BUILD_COMMIT=$(git rev-parse HEAD)
+BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+build_args=(--build-arg VERSION="$V" --build-arg BUILD_COMMIT="$BUILD_COMMIT" --build-arg BUILD_TIME="$BUILD_TIME"
+  --build-context "edge-binaries=$EDGE_FILES")
 [ -z "${GOPROXY:-}" ] || build_args+=(--build-arg GOPROXY="$GOPROXY")
 docker build -f "$EDGE_DOCKERFILE" --platform "linux/$ARCH" "${build_args[@]}" -t "picus/picus:$V" .
 # The platform hands these binaries to hosts; refuse a package whose image carries other ones.

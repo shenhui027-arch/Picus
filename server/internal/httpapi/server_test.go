@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"picus/internal/auth"
 	"picus/internal/config"
 )
 
@@ -37,6 +39,34 @@ func TestSystemPublicNeedsNoSession(t *testing.T) {
 	got := get(t, newTestServer(fstest.MapFS{}), "/api/v1/system/public")
 	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "测试站点") || strings.Contains(got.Body.String(), "version") {
 		t.Fatalf("status %d body %s", got.Code, got.Body.String())
+	}
+}
+
+func TestSystemInfoReportsReleaseBuild(t *testing.T) {
+	oldCommit, oldTime := buildCommit, buildTime
+	t.Cleanup(func() { buildCommit, buildTime = oldCommit, oldTime })
+	s := &Server{version: "1.2.3"}
+	type systemInfo struct {
+		Version string            `json:"version"`
+		Build   map[string]string `json:"build"`
+	}
+	getInfo := func() systemInfo {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.systemInfo(w, httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil), auth.User{})
+		var info systemInfo
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &info) != nil {
+			t.Fatalf("system info: %d %s", w.Code, w.Body)
+		}
+		return info
+	}
+	buildCommit, buildTime = "", ""
+	if info := getInfo(); info.Version != "1.2.3" || info.Build != nil {
+		t.Fatalf("development system info: %+v", info)
+	}
+	buildCommit, buildTime = "abc0123", "2026-11-25T02:00:00Z"
+	if info := getInfo(); info.Version != "1.2.3" || info.Build["commit"] != buildCommit || info.Build["time"] != buildTime {
+		t.Fatalf("release system info: %+v", info)
 	}
 }
 
