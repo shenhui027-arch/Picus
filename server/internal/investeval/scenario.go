@@ -91,8 +91,9 @@ type Truth struct {
 	Rejected []string `json:"rejected,omitempty"`
 	// Change is what changed on the root (deploy, disk, cpu, ...), when known.
 	Change string `json:"change,omitempty"`
-	// EvidenceTool requires a citation to this diagnostic tool for any root-cause points.
-	EvidenceTool string `json:"evidence_tool,omitempty"`
+	// EvidenceTool requires a verified diagnostic observation for any root-cause points.
+	EvidenceTool string      `json:"evidence_tool,omitempty"`
+	Diagnostic   *Diagnostic `json:"diagnostic,omitempty"`
 	// Stop is how the root-cause object stopped: manual or abnormal. Empty is not scored.
 	Stop string `json:"stop,omitempty"`
 	// Down and Up bound the fault on the root-cause object. Zero times are not scored.
@@ -104,6 +105,14 @@ type Truth struct {
 	Note string `json:"note,omitempty"`
 	// From says where the truth comes from: "simulation", "confirmed" or "rejected".
 	From string `json:"from"`
+}
+
+// Diagnostic is the target and minimum observable delay for a controlled fixture.
+type Diagnostic struct {
+	Host       string  `json:"host,omitempty"`
+	Caller     string  `json:"caller,omitempty"`
+	Remote     string  `json:"remote"` // endpoint for TCP_INFO, downstream service for a trace
+	MinDelayMS float64 `json:"min_delay_ms"`
 }
 
 // SimSpec generates a simulated scenario again.

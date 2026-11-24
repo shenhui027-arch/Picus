@@ -254,7 +254,12 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	s := investeval.Summarize(outcome.Results)
-	fmt.Fprintf(stdout, "命中率 %.0f%%，误报率 %.0f%%，与算法一致率 %.0f%%；结果在 %s\n", s.HitRate*100, s.FalsePosRate*100, s.AgreementRate*100, *out)
+	fmt.Fprintf(stdout, "综合得分率 %.1f%%，根因命中率 %.1f%%，与算法一致率 %.1f%%",
+		s.ScoreRate*100, s.HitRate*100, s.AgreementRate*100)
+	if s.NoneQs > 0 {
+		fmt.Fprintf(stdout, "，误报率 %.1f%%", s.FalsePosRate*100)
+	}
+	fmt.Fprintf(stdout, "；结果在 %s\n", *out)
 	return 0
 }
 
@@ -290,8 +295,12 @@ func evalRescore(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	a, b := old.Summary, fresh.Summary
-	fmt.Fprintf(stdout, "命中率 %.0f%% → %.0f%%，误报率 %.0f%% → %.0f%%，与算法一致率 %.0f%% → %.0f%%；依据是否支撑根因重算时不可得（保留原值）。结果在 %s\n",
-		a.HitRate*100, b.HitRate*100, a.FalsePosRate*100, b.FalsePosRate*100, a.AgreementRate*100, b.AgreementRate*100, *out)
+	fmt.Fprintf(stdout, "综合得分率 %.1f%% → %.1f%%，根因命中率 %.1f%% → %.1f%%，与算法一致率 %.1f%% → %.1f%%",
+		a.ScoreRate*100, b.ScoreRate*100, a.HitRate*100, b.HitRate*100, a.AgreementRate*100, b.AgreementRate*100)
+	if a.NoneQs > 0 && b.NoneQs > 0 {
+		fmt.Fprintf(stdout, "，误报率 %.1f%% → %.1f%%", a.FalsePosRate*100, b.FalsePosRate*100)
+	}
+	fmt.Fprintf(stdout, "；重算沿用已记录的证据校验结果。结果在 %s\n", *out)
 	return 0
 }
 

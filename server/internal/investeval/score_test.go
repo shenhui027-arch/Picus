@@ -130,6 +130,11 @@ func TestEvidenceSupports(t *testing.T) {
 	if sc := score(s, report, steps, nil); !sc.EvidenceSupports {
 		t.Fatalf("a log result naming the root cause: %+v", sc)
 	}
+	report.Evidence = []investigate.Evidence{{Ref: "E5", Tool: "similar_incidents"}}
+	steps = append(steps, tool("E5", "similar_incidents", "历史案例：mysql-orders"))
+	if sc := score(s, report, steps, nil); sc.Points != 0 || !sc.EvidenceValid || sc.EvidenceSupports {
+		t.Fatalf("historical evidence counted as current: %+v", sc)
+	}
 }
 
 // A stored run is scored again from its reports and truths alone.
@@ -162,5 +167,19 @@ func TestRescore(t *testing.T) {
 		if !strings.Contains(string(md), want) {
 			t.Errorf("summary lacks %q:\n%s", want, md)
 		}
+	}
+}
+
+func TestSummarizeIncludesCorrectEvidenceGaps(t *testing.T) {
+	root := Scenario{Truth: Truth{Expect: ExpectRootCause, Objects: []string{"db"}}}
+	gap := Scenario{Truth: Truth{Expect: ExpectInconclusive}}
+	report := investigate.Report{Status: investigate.StatusInconclusive, ReasonCode: "model_inconclusive", Gaps: []string{"缺少故障窗的样本"}}
+	outcome := Outcome{Results: []Result{
+		{Truth: root.Truth, Report: &report, Score: score(root, report, nil, nil)},
+		{Truth: gap.Truth, Report: &report, Score: score(gap, report, nil, nil)},
+	}}
+	s := Rescore(outcome).Summary
+	if s.HitRate != 0 || s.ScoreRate != 0.5 || s.ScoredQs != 2 || s.GapQs != 1 || s.CorrectGaps != 1 || s.NoneQs != 0 {
+		t.Fatalf("summary: %+v", s)
 	}
 }

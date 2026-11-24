@@ -1,8 +1,10 @@
 package investeval
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
+	"time"
 
 	"picus/internal/agent"
 	"picus/internal/investigate"
@@ -55,8 +57,37 @@ func TestFixedDelayDrillsScoreDiagnosticEvidence(t *testing.T) {
 			t.Fatalf("%s: credited measurements that cannot distinguish causes: %+v", name, got)
 		}
 		step.Name, step.Result = s.Calls[diagnostic].Tool, s.Calls[diagnostic].Content
-		if got := score(s, r, []agent.Step{step}, nil); got.Verdict != VerdictHit || got.Points != 1 {
+		step.Span = s.Calls[diagnostic].Span
+		if got := score(s, r, []agent.Step{step}, nil); got.Verdict != VerdictHit || got.Points != 1 ||
+			!got.EvidenceValid || got.CausalEvidenceVerified == nil || !*got.CausalEvidenceVerified {
 			t.Fatalf("%s: evidence-backed attribution: %+v", name, got)
+		}
+		other := "h15-fixed-delay-network-rtt"
+		timeField := "start"
+		if step.Name == "get_tcp_info" {
+			other, timeField = "h16-fixed-delay-caller-pool", "observed_at"
+		}
+		control := drills[slices.IndexFunc(drills, func(s Scenario) bool { return s.Name == other })]
+		normal := control.Calls[slices.IndexFunc(control.Calls, func(c Call) bool { return c.Tool == step.Name })]
+		if string(normal.Args) != string(s.Calls[diagnostic].Args) {
+			t.Fatalf("%s: control uses different arguments", name)
+		}
+		var wrongWindow map[string]any
+		if err := json.Unmarshal([]byte(step.Result), &wrongWindow); err != nil {
+			t.Fatal(err)
+		}
+		wrongWindow[timeField] = s.Incident.StartedAt.Add(-time.Minute)
+		shifted, err := json.Marshal(wrongWindow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, sample := range []string{normal.Content, string(shifted)} {
+			step.Result = sample
+			got := score(s, r, []agent.Step{step}, nil)
+			if got.Points != 0 || !got.EvidenceValid || !got.EvidenceSupports ||
+				got.CausalEvidenceVerified == nil || *got.CausalEvidenceVerified {
+				t.Fatalf("%s: credited a reference without causal evidence: %+v", name, got)
+			}
 		}
 	}
 }

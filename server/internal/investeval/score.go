@@ -1,6 +1,7 @@
 package investeval
 
 import (
+	"cmp"
 	"encoding/json"
 	"regexp"
 	"slices"
@@ -50,6 +51,8 @@ type Score struct {
 	// do the results of the root cause ranking (it lists every candidate) and of the knowledge base.
 	// Only for a scenario with a root cause.
 	EvidenceSupports bool `json:"evidence_supports"`
+	// CausalEvidenceVerified is set only when a fixture has a structured diagnostic check.
+	CausalEvidenceVerified *bool `json:"causal_evidence_verified,omitempty"`
 	// EvidenceUnknown: the evidence could not be judged (a result scored again without the results
 	// of its tool calls, Rescore); EvidenceValid and EvidenceSupports are then as first scored.
 	EvidenceUnknown bool   `json:"evidence_unknown,omitempty"`
@@ -76,6 +79,9 @@ var unsupportive = []string{"get_rca_candidates", "search_knowledge", "read_know
 func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *investigate.ConcurrentRecord, final ...json.RawMessage) Score {
 	sc := judgeConclusion(s.Truth, r)
 	sc.ReportAgreement = r.Agreement
+	if s.Truth.Diagnostic != nil {
+		sc.CausalEvidenceVerified = new(bool)
+	}
 	if len(s.Truth.Outside) > 0 {
 		// A judgment without a relation or a reason accounts for nothing; a category, for its members.
 		covered := map[int64]bool{}
@@ -112,8 +118,8 @@ func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *inv
 		chain := slices.Concat(s.Truth.Objects, s.Truth.Partial)
 		for _, e := range r.Evidence {
 			st, ok := byRef[e.Ref]
-			if !ok || slices.Contains(unsupportive, st.Name) ||
-				s.Truth.EvidenceTool != "" && (st.Name != s.Truth.EvidenceTool || st.Observation == agent.ObservationNoData) {
+			if !ok || e.Origin != "" || slices.Contains(unsupportive, st.Name) || st.Observation == agent.ObservationNoData ||
+				s.Truth.EvidenceTool != "" && st.Name != s.Truth.EvidenceTool {
 				continue
 			}
 			named := func(text string) bool {
@@ -122,6 +128,11 @@ func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *inv
 			// Only the result itself: what the model wrote of it is its reading, not support.
 			if named(st.Result) || named(st.FullResult) {
 				sc.EvidenceSupports = true
+			}
+			if sc.CausalEvidenceVerified != nil && diagnosticVerified(s, st) {
+				*sc.CausalEvidenceVerified = true
+			}
+			if sc.EvidenceSupports && (sc.CausalEvidenceVerified == nil || *sc.CausalEvidenceVerified) {
 				break
 			}
 		}
@@ -139,15 +150,28 @@ func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *inv
 	if sc.AlgoTop == "" && r.TopObject != "" {
 		sc.AlgoTop = r.TopObject
 	}
-	checkEvidenceRequirement(s.Truth, &sc)
+	checkEvidenceRequirement(s.Truth, r, byRef, &sc)
 	agree(s.Truth, &sc)
 	return sc
 }
 
-func checkEvidenceRequirement(t Truth, sc *Score) {
-	if t.EvidenceTool != "" && sc.Points > 0 && (!sc.EvidenceValid || !sc.EvidenceSupports) {
+func checkEvidenceRequirement(t Truth, r investigate.Report, byRef map[string]agent.Step, sc *Score) {
+	if sc.Conclusion == "root_cause" && sc.Points > 0 && len(r.Evidence) > 0 &&
+		!slices.ContainsFunc(r.Evidence, func(e investigate.Evidence) bool {
+			switch cmp.Or(byRef[e.Ref].Name, e.Tool) {
+			case agenttools.SimilarIncidentsName, "search_knowledge", "read_knowledge":
+				return false
+			default:
+				return true
+			}
+		}) {
 		sc.Verdict, sc.Points = VerdictMiss, 0
-		sc.Reasons = append(sc.Reasons, "需要引用 "+t.EvidenceTool+" 中与根因对象相关的有效观测")
+		sc.Reasons = append(sc.Reasons, "只有历史案例或知识库引用，缺少本次调查依据")
+	}
+	if t.EvidenceTool != "" && sc.Points > 0 &&
+		(!sc.EvidenceValid || sc.CausalEvidenceVerified == nil || !*sc.CausalEvidenceVerified) {
+		sc.Verdict, sc.Points = VerdictMiss, 0
+		sc.Reasons = append(sc.Reasons, "需要引用 "+t.EvidenceTool+" 在故障窗内对目标采集的、达到判别阈值的观测")
 	}
 }
 

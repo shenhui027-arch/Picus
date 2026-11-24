@@ -36,14 +36,17 @@ type Outcome struct {
 // Summary is the totals of a run.
 type Summary struct {
 	Questions   int `json:"questions"`
-	Errors      int `json:"errors"`        // could not be asked at all
-	Cancelled   int `json:"cancelled"`     // stopped before done: left out of everything below
-	Failed      int `json:"failed"`        // the run failed (model unreachable, time out without a report)
+	Errors      int `json:"errors"`    // could not be asked at all
+	Cancelled   int `json:"cancelled"` // stopped before done: left out of everything below
+	Failed      int `json:"failed"`    // the run failed (model unreachable, time out without a report)
+	ScoredQs    int `json:"scored_qs"`
 	RootCauseQs int `json:"root_cause_qs"` // questions with a root cause to find, scored
 	Hits        int `json:"hits"`
 	Partials    int `json:"partials"`
 	NoneQs      int `json:"none_qs"` // questions with nothing to find
 	FalsePos    int `json:"false_positives"`
+	GapQs       int `json:"gap_qs"`
+	CorrectGaps int `json:"correct_gaps"`
 	RejectedRep int `json:"rejected_again"`
 	Unscored    int `json:"unscored"`
 	WithTop     int `json:"with_top"` // questions where the algorithm gave a first candidate
@@ -55,6 +58,9 @@ type Summary struct {
 	ValidRefs   int `json:"valid_refs"`   // of them, with every citation valid
 	SupportRefs int `json:"support_refs"` // reports for a question with a root cause whose evidence supports it
 	SupportBase int `json:"support_base"`
+
+	CausalVerified int `json:"causal_evidence_verified"`
+	CausalBase     int `json:"causal_evidence_required"`
 
 	RelatedCovered int            `json:"related_covered,omitempty"`
 	RelatedTotal   int            `json:"related_total,omitempty"`
@@ -80,6 +86,7 @@ type Summary struct {
 	CacheMiss      int `json:"cache_miss_tokens"`
 
 	HitRate       float64 `json:"hit_rate"`        // points / questions with a root cause (partial counts half)
+	ScoreRate     float64 `json:"score_rate"`      // points / all scored questions (partial counts half)
 	FalsePosRate  float64 `json:"false_pos_rate"`  // false positives / questions with nothing to find
 	AgreementRate float64 `json:"agreement_rate"`  // agree / questions with a first candidate
 	CacheHitRate  float64 `json:"cache_hit_rate"`  // cache read / input
@@ -133,7 +140,7 @@ func spread(values []float64) Spread {
 // Summarize adds up the results.
 func Summarize(results []Result) Summary {
 	s := Summary{ByVerdict: map[string]VerdictAgreement{}, Stop: map[string]int{}, Timeline: map[string]int{}}
-	var points float64
+	var rootPoints, points float64
 	var turns, calls, input, output, duration []float64
 	ok := 0
 	for _, r := range results {
@@ -150,13 +157,18 @@ func Summarize(results []Result) Summary {
 		if sc.Conclusion == "failed" {
 			s.Failed++
 		}
-		if !sc.Scored {
+		if sc.Scored {
+			s.ScoredQs++
+			points += sc.Points
+		} else {
 			s.Unscored++
 		}
 		switch {
 		case r.Truth.Expect == ExpectRootCause && sc.Scored:
 			s.RootCauseQs++
-			points += sc.Points
+			rootPoints += sc.Points
+		case r.Truth.Expect == ExpectInconclusive && sc.Scored:
+			s.GapQs++
 		case r.Truth.Expect == ExpectNone:
 			s.NoneQs++
 			if sc.Conclusion == "no_fault" {
@@ -172,6 +184,8 @@ func Summarize(results []Result) Summary {
 			s.FalsePos++
 		case VerdictMissedFault:
 			s.MissedFault++
+		case VerdictCorrectGap:
+			s.CorrectGaps++
 		case VerdictRejectedAgain:
 			s.RejectedRep++
 		}
@@ -198,6 +212,12 @@ func Summarize(results []Result) Summary {
 			s.RootReports++
 			if sc.EvidenceValid {
 				s.ValidRefs++
+			}
+		}
+		if r.Truth.EvidenceTool != "" && sc.Scored {
+			s.CausalBase++
+			if sc.CausalEvidenceVerified != nil && *sc.CausalEvidenceVerified {
+				s.CausalVerified++
 			}
 		}
 		if r.Truth.Expect == ExpectRootCause && sc.Conclusion == "root_cause" && sc.EvidenceUnknown {
@@ -246,7 +266,8 @@ func Summarize(results []Result) Summary {
 		output = append(output, float64(m.OutputTokens))
 		duration = append(duration, float64(m.DurationMS)/1000)
 	}
-	s.HitRate = ratio(points, s.RootCauseQs)
+	s.HitRate = ratio(rootPoints, s.RootCauseQs)
+	s.ScoreRate = ratio(points, s.ScoredQs)
 	s.FalsePosRate = ratio(float64(s.FalsePos), s.NoneQs)
 	s.AgreementRate = ratio(float64(s.Agree), s.WithTop)
 	for verdict, v := range s.ByVerdict {
@@ -324,7 +345,11 @@ func Markdown(o Outcome) string {
 	}
 	fmt.Fprintf(&b, "%d 题，开始于 %s，用时 %s。\n\n", s.Questions, o.Started.Format(time.RFC3339), o.Finished.Sub(o.Started).Round(time.Second))
 	b.WriteString("| 指标 | 值 |\n|---|---|\n")
+	fmt.Fprintf(&b, "| 综合得分率（部分命中算半） | %.1f%%（%d 道计分题） |\n", s.ScoreRate*100, s.ScoredQs)
 	fmt.Fprintf(&b, "| 根因命中率（部分命中算半） | %s（%d 题中命中 %d、部分命中 %d） |\n", pct(s.HitRate), s.RootCauseQs, s.Hits, s.Partials)
+	if s.GapQs > 0 {
+		fmt.Fprintf(&b, "| 证据不足判断正确 | %d/%d |\n", s.CorrectGaps, s.GapQs)
+	}
 	fmt.Fprintf(&b, "| 误报率（无故障题给出根因） | %s；判为没有故障 %d |\n", falsePositives(s), s.NoFaultNamed)
 	fmt.Fprintf(&b, "| 有故障判成没有故障 | %d/%d |\n", s.MissedFault, s.RootCauseQs)
 	fmt.Fprintf(&b, "| 与算法第一候选一致率 | %s（%d/%d；不一致时模型对 %d、算法对 %d、都不对 %d） |\n", pct(s.AgreementRate), s.Agree, s.WithTop, s.ModelRight, s.AlgoRight, s.BothWrong)
@@ -338,9 +363,12 @@ func Markdown(o Outcome) string {
 		fmt.Fprintf(&b, "| 一致率（verdict=%s） | %s（%d/%d） |\n", verdict, pct(v.Rate), v.Agree, v.WithTop)
 	}
 	if s.SupportUnknown > 0 && s.SupportBase == 0 {
-		fmt.Fprintf(&b, "| 依据支撑真实根因 | 重算时不可得（%d 份报告没有工具结果原文） |\n", s.SupportUnknown)
+		fmt.Fprintf(&b, "| 引用结果提到根因链上的对象 | 重算时不可得（%d 份报告没有工具结果原文） |\n", s.SupportUnknown)
 	} else {
-		fmt.Fprintf(&b, "| 依据支撑真实根因（被引用的工具结果提到根因链上的对象） | %d/%d 份（有根因的题） |\n", s.SupportRefs, s.SupportBase)
+		fmt.Fprintf(&b, "| 引用结果提到根因链上的对象 | %d/%d 份（有根因的题） |\n", s.SupportRefs, s.SupportBase)
+	}
+	if s.CausalBase > 0 {
+		fmt.Fprintf(&b, "| 因果证据已验证 | %d/%d（要求结构化观测的题） |\n", s.CausalVerified, s.CausalBase)
 	}
 	related := "不可评"
 	if s.RelatedTotal > 0 {
@@ -439,7 +467,11 @@ func Compare(a, b Outcome) string {
 		out.WriteString("**注意**：两次运行一次带相似历史、一次不带（--history），命中率不可直接比较。\n\n")
 	}
 	out.WriteString("| 指标 | 基线 | 本次 |\n|---|---|---|\n")
+	fmt.Fprintf(&out, "| 综合得分率 | %.1f%% | %.1f%% |\n", sa.ScoreRate*100, sb.ScoreRate*100)
 	fmt.Fprintf(&out, "| 根因命中率 | %s | %s |\n", pct(sa.HitRate), pct(sb.HitRate))
+	if sa.GapQs > 0 || sb.GapQs > 0 {
+		fmt.Fprintf(&out, "| 证据不足判断正确 | %d/%d | %d/%d |\n", sa.CorrectGaps, sa.GapQs, sb.CorrectGaps, sb.GapQs)
+	}
 	fmt.Fprintf(&out, "| 误报率 | %s | %s |\n", falsePositives(sa), falsePositives(sb))
 	fmt.Fprintf(&out, "| 有故障判成无故障 | %d | %d |\n", sa.MissedFault, sb.MissedFault)
 	fmt.Fprintf(&out, "| 无故障题判为没有故障 | %d | %d |\n", sa.NoFaultNamed, sb.NoFaultNamed)
