@@ -2,8 +2,8 @@ import dagre, { type Graph, type GraphLabel } from '@dagrejs/dagre';
 import type { Layer } from './api';
 import { layerOrder } from './labels';
 
-export const NODE_W = 184;
-export const NODE_H = 50;
+export const NODE_W = 216;
+export const NODE_H = 54;
 const COL_W = NODE_W + 30;
 
 /** Call flow: the horizontal room between two columns, where the curves bend. */
@@ -35,6 +35,8 @@ export interface LayoutItem {
   /** Initial order inside the layer, before the crossing reduction: kind, then name, then key. */
   kind: string;
   name: string;
+  /** Optional adaptive card width (defaults to `NODE_W`). */
+  width?: number;
 }
 
 /** What an edge of the call flow stands for: a call between services, a dependency on middleware, or an application's way in. */
@@ -102,7 +104,7 @@ const TRACK = 12;
 const BUNDLE_GAP = 18;
 const CORNER = 10;
 /** Calls inside one band of a frame go down at most this many rows before they share one. */
-const MAX_DEPTH = 5;
+const MAX_DEPTH = 8;
 const ORDER_SWEEPS = 4;
 /** The region of nodes that run on no single machine. */
 export const SHARED = 'shared';
@@ -720,10 +722,78 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
 
   // Further apart: out of a frame's bottom (or, in the row below, its top), along the corridor, into
   // the other end the same way; an outside node is met on its left side, from the channel beside its region.
+  // Edges spanning across intermediate rows (or blocked vertically by another frame) detour along the
+  // outer left/right perimeter corridor instead of slicing through host frames.
+  const rowBounds = rows.map(r => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    for (const k of r.frames) {
+      const f = frameOf.get(k);
+      if (!f) continue;
+      minX = Math.min(minX, f.x);
+      maxX = Math.max(maxX, f.x + f.width);
+    }
+    return { minX: Number.isFinite(minX) ? minX : 0, maxX: Number.isFinite(maxX) ? maxX : 0 };
+  });
+  const globalMinX = Math.min(0, ...rowBounds.map(b => b.minX));
+  const globalMaxX = Math.max(0, ...rowBounds.map(b => b.maxX));
+  let leftDetourCount = 0;
+  let rightDetourCount = 0;
+  const crossesFrame = (x: number, rA: number, rB: number, selfA: string, selfB: string) => {
+    const lo = Math.min(rA, rB);
+    const hi = Math.max(rA, rB);
+    for (let r = lo; r <= hi; r += 1) {
+      for (const k of rows[r].frames) {
+        if ((r === rA && k === region(selfA)) || (r === rB && k === region(selfB))) continue;
+        const f = frameOf.get(k);
+        if (f && x > f.x - 6 && x < f.x + f.width + 6) return true;
+      }
+    }
+    return false;
+  };
+  let minExtentX = 0;
+  let maxExtentX = Math.max(NODE_W, ...rows.map(row => row.right));
   for (const link of below) {
     const row = rows[corridorOf(link)];
     const tallest = Math.max(BOX_HEAD + 10, ...row.frames.map(key => frameOf.get(key)!.height));
     const level = row.top + tallest + CORRIDOR / 2 + (trackOf.get(link.id) ?? 0) * TRACK;
+    const r0 = rowOfKey(link.source);
+    const r1 = rowOfKey(link.target);
+    const x0 = endX(link, 0);
+    const x1 = endX(link, 1);
+    const needsOuter = Math.abs(r0 - r1) > 1 || crossesFrame(x0, r0, r1, link.source, link.target) || crossesFrame(x1, r0, r1, link.source, link.target);
+
+    if (needsOuter) {
+      const avgX = (x0 + x1) / 2;
+      const goLeft = avgX - globalMinX <= globalMaxX - avgX;
+      const outerX = goLeft ? globalMinX - 36 - leftDetourCount++ * TRACK : globalMaxX + 36 + rightDetourCount++ * TRACK;
+      minExtentX = Math.min(minExtentX, outerX - 24);
+      maxExtentX = Math.max(maxExtentX, outerX + 24);
+      const exitY = (key: string, end: 0 | 1) => {
+        const frame = frameOf.get(key);
+        if (frame) {
+          const rIdx = rowOfKey(key);
+          const corrY = rIdx === corridorOf(link) ? level : rows[rIdx].top - 16;
+          return { x: endX(link, end), edgeY: rIdx === corridorOf(link) ? frame.y + frame.height : frame.y, laneY: corrY };
+        }
+        const side = nodeSide(key, goLeft ? 'l' : 'r');
+        return { x: side.point.x, edgeY: side.point.y, laneY: side.point.y };
+      };
+      const a = exitY(link.source, 0);
+      const b = exitY(link.target, 1);
+      const midY = (a.laneY + b.laneY) / 2;
+      const points: Placed[] = [
+        { x: a.x, y: a.edgeY },
+        ...(a.laneY !== a.edgeY ? [{ x: a.x, y: a.laneY }] : []),
+        { x: outerX, y: a.laneY },
+        { x: outerX, y: b.laneY },
+        ...(b.laneY !== b.edgeY ? [{ x: b.x, y: b.laneY }] : []),
+        { x: b.x, y: b.edgeY },
+      ];
+      finish(link, points, heading(points[0], points[1]), heading(points[points.length - 2], points[points.length - 1]), { x: outerX, y: midY }, 'square');
+      continue;
+    }
+
     const leg = (key: string, end: 0 | 1): Placed[] => {
       const frame = frameOf.get(key);
       if (frame) {
@@ -784,8 +854,7 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
     finish(link, [a, b], { x: -into[sides[0]].x, y: -into[sides[0]].y }, into[sides[1]], { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, 'curve');
   }
 
-  const right = Math.max(NODE_W, ...rows.map(row => row.right));
-  return { positions, labels: [], frames, paths, extent: { left: 0, right, bottom: top } };
+  return { positions, labels: [], frames, paths, extent: { left: minExtentX, right: maxExtentX, bottom: top } };
 }
 
 /**
@@ -947,13 +1016,13 @@ const keepRanks = ((graph: Graph) => {
   }
 }) as unknown as GraphLabel['ranker'];
 
-function layoutChain(keys: string[], links: FlowLink[]): Chain {
+function layoutChain(keys: string[], links: FlowLink[], widthOf: (k: string) => number): Chain {
   const { column, back } = columnsOf(keys, links);
   const graph = new dagre.graphlib.Graph();
   graph.setGraph({ rankdir: 'LR', nodesep: NODE_GAP, edgesep: EDGE_GAP, ranksep: RANK_GAP, ranker: keepRanks });
   graph.setDefaultEdgeLabel(() => ({}));
   // dagre doubles every rank to make room for edge labels between them, so a column is two ranks.
-  for (const key of keys) graph.setNode(key, { width: NODE_W, height: NODE_H, rank: 2 * (column.get(key) ?? 0) });
+  for (const key of keys) graph.setNode(key, { width: widthOf(key), height: NODE_H, rank: 2 * (column.get(key) ?? 0) });
   const ends = (link: FlowLink) => (back.has(link.id) ? [link.target, link.source] : [link.source, link.target]);
   for (const link of links) {
     const [from, to] = ends(link);
@@ -965,9 +1034,10 @@ function layoutChain(keys: string[], links: FlowLink[]): Chain {
   let width = 0;
   let height = 0;
   for (const key of keys) {
+    const w = widthOf(key);
     const { x = 0, y = 0 } = graph.node(key);
-    positions.set(key, { x: x - NODE_W / 2, y: y - NODE_H / 2 });
-    width = Math.max(width, x + NODE_W / 2);
+    positions.set(key, { x: x - w / 2, y: y - NODE_H / 2 });
+    width = Math.max(width, x + w / 2);
     height = Math.max(height, y + NODE_H / 2);
   }
   // A long edge passes each column it skips through a slot of its own, which dagre placed like a
@@ -993,10 +1063,21 @@ function layoutChain(keys: string[], links: FlowLink[]): Chain {
  * the direction of the calls (see columnsOf), with dagre ordering each column against crossings
  * and threading long edges between the nodes they pass. Separate groups are packed in rows, the
  * biggest first; the nodes no edge reaches are set out in a grid below, grouped by layer, so they
- * do not push the chains apart. A pure function of its input, like layoutBands.
+ * do not push the chains apart. When `qpsByKey` is provided, higher-traffic chains and nodes sort first.
  */
-export function layoutFlow(nodes: LayoutItem[], links: FlowLink[], maxCols: number): Layout {
-  const sorted = [...nodes].sort(itemOrder);
+export function layoutFlow(nodes: LayoutItem[], links: FlowLink[], maxCols: number, qpsByKey?: Map<string, number>): Layout {
+  const widthMap = new Map<string, number>();
+  for (const item of nodes) if (item.width) widthMap.set(item.key, item.width);
+  const widthOf = (key: string) => widthMap.get(key) ?? NODE_W;
+  const qpsOf = (key: string) => qpsByKey?.get(key) ?? -1;
+  const sorted = [...nodes].sort((a, b) => {
+    if (qpsByKey && qpsByKey.size > 0) {
+      const qa = qpsOf(a.key);
+      const qb = qpsOf(b.key);
+      if (qa !== qb) return qb - qa;
+    }
+    return itemOrder(a, b);
+  });
   const order = new Map(sorted.map((node, index) => [node.key, index]));
   const at = (key: string) => order.get(key) ?? 0;
   const valid = links
@@ -1025,9 +1106,10 @@ export function layoutFlow(nodes: LayoutItem[], links: FlowLink[], maxCols: numb
     groups.set(root, group);
   }
   for (const link of valid) groups.get(find(link.source))?.links.push(link);
+  const peakQps = (keys: string[]) => Math.max(-1, ...keys.map(qpsOf));
   const chains = [...groups.values()]
-    .sort((a, b) => b.keys.length - a.keys.length || at(a.keys[0]) - at(b.keys[0]))
-    .map(group => layoutChain(group.keys, group.links));
+    .sort((a, b) => (qpsByKey && qpsByKey.size > 0 ? peakQps(b.keys) - peakQps(a.keys) : 0) || b.keys.length - a.keys.length || at(a.keys[0]) - at(b.keys[0]))
+    .map(group => layoutChain(group.keys, group.links, widthOf));
 
   const positions = new Map<string, Placed>();
   const bends = new Map<string, Placed[]>();
@@ -1055,8 +1137,8 @@ export function layoutFlow(nodes: LayoutItem[], links: FlowLink[], maxCols: numb
     if (!from || !to) continue;
     // An edge that closes a cycle runs right to left: out of its source's left side, into its target's right.
     const back = from.x > to.x;
-    const start = { x: back ? from.x : from.x + NODE_W, y: from.y + NODE_H / 2 };
-    const end = { x: back ? to.x + NODE_W : to.x, y: to.y + NODE_H / 2 };
+    const start = { x: back ? from.x : from.x + widthOf(link.source), y: from.y + NODE_H / 2 };
+    const end = { x: back ? to.x + widthOf(link.target) : to.x, y: to.y + NODE_H / 2 };
     routes.set(link.id, [start, ...(bends.get(link.id) ?? []), end]);
   }
   spreadPorts(valid, routes);
@@ -1064,14 +1146,15 @@ export function layoutFlow(nodes: LayoutItem[], links: FlowLink[], maxCols: numb
   // The rest, by layer, in rows as wide as the chains above (or the canvas, when there are none).
   const labels: Layout['labels'] = [];
   const loose = sorted.filter(node => !parent.has(node.key));
-  const perRow = chains.length ? Math.max(4, Math.min(12, Math.floor((width + COL_W - NODE_W) / COL_W))) : maxCols;
+  const looseStep = Math.max(COL_W, ...loose.map(n => widthOf(n.key) + 30));
+  const perRow = chains.length ? Math.max(4, Math.min(12, Math.floor((width + 30) / looseStep))) : maxCols;
   let top = chains.length ? y + rowHeight + LOOSE_GAP : 0;
   for (const layer of layerOrder) {
     const members = loose.filter(node => node.layer === layer);
     if (members.length === 0) continue;
     labels.push({ layer, x: 0, y: top });
     top += CAPTION_H;
-    members.forEach((node, index) => positions.set(node.key, { x: (index % perRow) * COL_W, y: top + Math.floor(index / perRow) * (NODE_H + NODE_GAP) }));
+    members.forEach((node, index) => positions.set(node.key, { x: (index % perRow) * looseStep, y: top + Math.floor(index / perRow) * (NODE_H + NODE_GAP) }));
     top += Math.ceil(members.length / perRow) * (NODE_H + NODE_GAP) - NODE_GAP + LOOSE_GAP / 2;
   }
   return { positions, labels, routes };

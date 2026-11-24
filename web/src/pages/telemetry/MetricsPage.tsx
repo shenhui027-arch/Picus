@@ -48,7 +48,7 @@ function MetricPanelCard({ panel, sel, range, refreshSeq, onClose }: { panel: Me
   } else if (!hasPoints) {
     body = <EmptyState title={t('metrics.noData')} />;
   } else {
-    body = <TimeSeriesChart title={title} series={series} unit={panel.unit} range={range} height={chartHeight} />;
+    body = <TimeSeriesChart title={title} series={series} unit={panel.unit} range={range} height={chartHeight} syncKey="metrics-grid" />;
   }
 
   return (

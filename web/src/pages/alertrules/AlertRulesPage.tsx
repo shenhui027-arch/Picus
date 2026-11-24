@@ -1,7 +1,7 @@
-import { Copy, LineChart, Lock, MoreHorizontal, Pencil, Plus, Power, Search, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Copy, LineChart, Lock, MoreHorizontal, Pencil, Plus, Power, Search, Sparkles, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { errorText } from '../../lib/api';
 import { useCatalogRestore } from '../../lib/catalog';
 import { useMe } from '../../lib/session';
@@ -10,8 +10,10 @@ import {
   Badge, Button, buttonClass, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, Input, PageHeader,
   PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Table, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
 } from '../../ui';
+import { fetchTraceServices } from '../telemetry/tracesApi';
+import { ApmAlertTemplatesDrawer } from '../devices/ServiceApmPanels';
 import { SkeletonRows } from '../mcp/parts';
-import { deletable, isUnsaved, rulesDir, useAlertRules, useRulesRefresh, useToggleRule, type Rule, type RuleSource } from './api';
+import { deletable, isUnsaved, rulesDir, useAlertRules, useRulesRefresh, useToggleRule, type Rule, type RuleInput, type RuleSource } from './api';
 import { DeliveryBar, EvalError, ExprTip, LevelLabel, SourceLabel, StatePill } from './parts';
 import { RuleDetail } from './RuleDetail';
 import { RuleEditor, type EditorTarget } from './RuleEditor';
@@ -59,6 +61,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   // The data-source namespace is loaded too: a load error may carry one of its codes.
   const { t } = useTranslation(['alertrules', 'telemetry']);
   const navigate = useNavigate();
+  const location = useLocation();
   const rules = useAlertRules();
   const toggle = useToggleRule();
   const refresh = useRulesRefresh();
@@ -73,6 +76,35 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   const [level, setLevel] = useState('');
   const [editing, setEditing] = useState<{ target: EditorTarget; key: number; open: boolean } | null>(null);
   const [deleting, setDeleting] = useState<Rule | null>(null);
+  const [apmPickerOpen, setApmPickerOpen] = useState(false);
+  const [apmDrawerOpen, setApmDrawerOpen] = useState(false);
+  const [apmService, setApmService] = useState('');
+  const [apmServices, setApmServices] = useState<string[]>([]);
+
+  useEffect(() => {
+    const navState = location.state as { ruleSeed?: Partial<RuleInput> } | null;
+    if (navState?.ruleSeed) {
+      setEditing({ target: { mode: 'create', seed: navState.ruleSeed }, key: Date.now(), open: true });
+      void navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+    }
+  }, [location, navigate]);
+
+  useEffect(() => {
+    if (!apmPickerOpen || apmServices.length > 0) return;
+    let active = true;
+    const end = Math.floor(Date.now() / 1000);
+    fetchTraceServices({ start: end - 3600, end })
+      .then(res => {
+        if (!active) return;
+        const list = res.items ?? [];
+        setApmServices(list);
+        if (!apmService && list.length > 0) setApmService(list[0]);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [apmPickerOpen, apmServices.length, apmService]);
 
   const data = rules.data;
   const items = useMemo(() => data?.items ?? [], [data]);
@@ -139,7 +171,10 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
       </span>
     </Tooltip>
   ) : canWrite ? (
-    <Button variant="primary" onClick={create}><Plus size={15} aria-hidden />{t('create')}</Button>
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant="secondary" onClick={() => setApmPickerOpen(true)}><Sparkles size={14} aria-hidden />{t('apmTemplates.open')}</Button>
+      <Button variant="primary" onClick={create}><Plus size={15} aria-hidden />{t('create')}</Button>
+    </div>
   ) : undefined;
 
   const deliveryAndBanner = (
@@ -280,6 +315,41 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
       >
         {t('delete.text')}
       </ConfirmDialog>
+      <ConfirmDialog
+        open={apmPickerOpen}
+        onOpenChange={setApmPickerOpen}
+        title={t('apmTemplates.pickTitle')}
+        confirm={t('apmTemplates.open')}
+        tone="primary"
+        onConfirm={() => {
+          const picked = apmService.trim() || apmServices[0] || '';
+          if (!picked) return;
+          setApmService(picked);
+          setApmPickerOpen(false);
+          setApmDrawerOpen(true);
+        }}
+      >
+        <div className="space-y-2 py-1">
+          <p className="text-xs text-muted">{t('apmTemplates.pickHint')}</p>
+          {apmServices.length > 0 && (
+            <Select value={apmService} onValueChange={setApmService}>
+              <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {apmServices.map(svc => <SelectItem key={svc} value={svc}>{svc}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
+          <Input value={apmService} onChange={e => setApmService(e.target.value)} placeholder={t('apmTemplates.servicePlaceholder')} />
+        </div>
+      </ConfirmDialog>
+      {apmService.trim() && (
+        <ApmAlertTemplatesDrawer
+          open={apmDrawerOpen}
+          onClose={() => setApmDrawerOpen(false)}
+          selector={{ service: apmService.trim() }}
+          onSelectTemplate={seed => edit({ mode: 'create', seed })}
+        />
+      )}
     </>
   );
 

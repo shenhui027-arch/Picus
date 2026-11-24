@@ -169,5 +169,11 @@
       "group_limit": "规则组告警数量上限",
       "keep_firing_for": "恢复保持时间（keep_firing_for）"
     }
+  },
+  "apmTemplates": {
+    "open": "APM 模板",
+    "pickTitle": "按服务生成 APM 告警规则",
+    "pickHint": "选择或输入服务名，拉取预设的错误率、慢请求与低 Apdex PromQL 告警模板。",
+    "servicePlaceholder": "服务名，如 checkout"
   }
 }

@@ -146,7 +146,7 @@
       "k8s-cluster-audit": "Kubernetes 叢集體檢：節點就緒、工作負載副本與風險清單",
       "post-release-verify": "釋出後迴歸核驗：釋出前後對比卡片與錯誤率變化曲線",
       "capacity-forecast": "容量與磁碟預測：掛載點趨勢曲線與預計觸頂天數清單",
-      "middleware-health": "中介軟體健康度：連線池與活躍例項狀態概覽",
+      "middleware-health": "中介軟體健康度：連線池與活躍實例狀態概覽",
       "security-posture": "主機安全態勢：告警級別分佈、受影響主機與高危基線項",
       "cert-and-dep-expiry": "證書與依賴到期盤點：臨期清單與建議操作"
     }
@@ -503,7 +503,7 @@
       "mounts": "掛載點",
       "growth": "儲存增長",
       "resource_p95": "P95 使用率",
-      "instance": "例項",
+      "instance": "實例",
       "connections": "連線數",
       "throughput": "吞吐量",
       "latency": "延遲",

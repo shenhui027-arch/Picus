@@ -217,7 +217,7 @@
       "cpu": "CPU",
       "mem": "記憶體",
       "disk": "磁碟",
-      "middlewareTitle": "中介軟體例項",
+      "middlewareTitle": "中介軟體實例",
       "allMiddleware": "全部中介軟體",
       "dependents_one": "{{count}} 個呼叫方",
       "dependents_other": "{{count}} 個呼叫方",

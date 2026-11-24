@@ -338,7 +338,7 @@
     "truncated": "事件太多，沒有全部比對，可能有遺漏",
     "hint": {
       "host": "按事件標籤裡的主機名、地址、裝置對應到這台主機，或對應到執行在它上面的服務與中介軟體。",
-      "middleware": "按事件標籤對應到這個例項本身、它所在的主機，或依賴它的服務。",
+      "middleware": "按事件標籤對應到這個實例本身、它所在的主機，或依賴它的服務。",
       "recent_one": "「最近」是 {{count}} 天內恢復或關閉的。",
       "recent_other": "「最近」是 {{count}} 天內恢復或關閉的。",
       "service": "按事件標籤對應到這個服務本身、它執行的主機，或它呼叫、依賴的對象。"
@@ -360,14 +360,14 @@
     "searchPlaceholder": "搜尋名稱、地址、主機",
     "regionLabel": "資料庫與中介軟體列表",
     "tableLabel": "資料庫與中介軟體",
-    "loadFailed": "例項列表讀取失敗：{{reason}}",
+    "loadFailed": "實例列表讀取失敗：{{reason}}",
     "empty": "拓撲裡還沒有識別到資料庫或中介軟體",
     "openTopology": "檢視拓撲",
-    "noMatch": "沒有匹配的例項",
+    "noMatch": "沒有匹配的實例",
     "pastEnd": "這一頁沒有內容了",
     "firstPage": "回到第一頁",
-    "notFound": "找不到這個例項，可能已從拓撲裡移除",
-    "backToList": "返回例項列表",
+    "notFound": "找不到這個實例，可能已從拓撲裡移除",
+    "backToList": "返回實例列表",
     "none": "—",
     "noTraces": "無呼叫鏈資料",
     "separator": "、",
@@ -380,7 +380,7 @@
     "calls": "呼叫狀態",
     "host": "所在主機",
     "noHost": "只從呼叫鏈識別到，沒有來源說明它在哪台主機上",
-    "dependentsHint": "拓撲裡呼叫或依賴這個例項的服務",
+    "dependentsHint": "拓撲裡呼叫或依賴這個實例的服務",
     "noDependents": "拓撲裡沒有服務呼叫或依賴它",
     "noDependentsUntraced": "沒有呼叫鏈資料，不知道哪些服務依賴它",
     "serviceLogs": "{{name}} 的日誌",
@@ -484,7 +484,7 @@
     "noFigures": "指標裡沒有這個服務的資料，數字顯示為缺失",
     "perSecond": "{{value}}/s",
     "figures": {
-      "instances": "例項",
+      "instances": "實例",
       "rps": "請求",
       "errorRate": "錯誤率",
       "p99": "P99 延遲"
@@ -506,6 +506,50 @@
       "metricsNone": "沒有呼叫鏈資料，沒有可看的呼叫指標",
       "tracesNone": "沒有呼叫鏈資料"
     },
-    "callerOnly": "呼叫鏈裡只有它發出的呼叫，沒有它處理的請求，無法判定"
+    "callerOnly": "呼叫鏈裡只有它發出的呼叫，沒有它處理的請求，無法判定",
+    "apm": {
+      "baselineHint": "較過去 7 天均值變化",
+      "latencyP95": "P95 延遲",
+      "apdex": "Apdex 評分",
+      "latencyGrid": "APM 指標圖表",
+      "noChartData": "這段時間沒有該指標序列",
+      "noEndpoints": "這段時間沒有端點級指標",
+      "noInstances": "這段時間沒有實例級指標",
+      "noTemplates": "該物件暫無可用的推薦告警模板",
+      "topSlow": "最慢端點 Top 5",
+      "topError": "高錯誤端點 Top 5",
+      "viewAll": "檢視全部",
+      "searchEndpoint": "搜尋端點名",
+      "showingCount": "顯示 {{shown}} / 共 {{total}} 個",
+      "alertTemplates": "告警模板",
+      "alertTemplatesTitle": "推薦 APM 告警模板",
+      "templateFor": "持續 {{duration}}",
+      "createAlert": "生成告警規則",
+      "resetZoom": "還原時間範圍",
+      "instanceAbnormal": "異常",
+      "instanceSlow": "偏慢",
+      "instanceOk": "正常",
+      "tabs": {
+        "overview": "概覽",
+        "endpoints": "端點",
+        "instances": "實例",
+        "dependencies": "依賴",
+        "profiling": "效能剖析"
+      },
+      "series": {
+        "okRps": "成功請求/s",
+        "errorRps": "錯誤請求/s"
+      },
+      "charts": {
+        "requests": "請求吞吐與錯誤構成",
+        "percentiles": "響應延遲分位（P50 / P95 / P99）",
+        "errorAndApdex": "錯誤率與 Apdex 趨勢"
+      },
+      "cols": {
+        "endpoint": "端點",
+        "requests": "請求數",
+        "instance": "實例 ID"
+      }
+    }
   }
 }

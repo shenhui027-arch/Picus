@@ -60,7 +60,7 @@
     "process": "程序",
     "unit": "系統服務",
     "host": "主機",
-    "instance": "例項",
+    "instance": "實例",
     "device": "裝置"
   },
   "picker": {

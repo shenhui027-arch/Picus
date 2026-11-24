@@ -169,5 +169,11 @@
       "group_limit": "group alert limit",
       "keep_firing_for": "keep_firing_for"
     }
+  },
+  "apmTemplates": {
+    "open": "APM templates",
+    "pickTitle": "Create alert rule from APM template",
+    "pickHint": "Choose or enter a service name to inspect preset error-rate, latency, and Apdex PromQL templates.",
+    "servicePlaceholder": "Service name, e.g. checkout"
   }
 }

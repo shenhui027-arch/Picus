@@ -383,7 +383,8 @@
     "link": "网络连接",
     "watch": "采集",
     "status": "故障 · 告警",
-    "manual": "手工添加"
+    "manual": "手工添加",
+    "inactive": "静态部署 / 已断开"
   },
   "newNode": {
     "title": "新建节点",
@@ -775,5 +776,21 @@
   },
   "traffic": {
     "last": "最后一次流量"
+  },
+  "focus": {
+    "hop1": "±1 跳聚焦",
+    "hop2": "±2 跳聚焦",
+    "clear": "退出聚焦",
+    "badge": "聚焦：{{name}} (±{{depth}} 跳)"
+  },
+  "edgePanel": {
+    "label": "调用边详情",
+    "badge": "调用关系",
+    "noApmMetrics": "该连线当前没有可关联的 APM 调用指标",
+    "rps": "请求速率",
+    "errorRate": "错误率",
+    "rpsChart": "调用吞吐趋势",
+    "latencyChart": "边延迟分位趋势",
+    "viewTraces": "查看调用链"
   }
 }
