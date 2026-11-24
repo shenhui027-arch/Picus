@@ -12,6 +12,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/devices"
 	"picus/internal/edgeproto"
 )
 
@@ -32,7 +33,7 @@ func TCPInfo(api http.Handler) agent.Tool {
   "required": ["host"],
   "anyOf": [{"required": ["remote"]}, {"required": ["local_port"]}],
   "properties": {
-    "host": {"type": "string", "description": "设备名或主机名，精确匹配。"},
+    "host": {"type": "string", "description": "设备名、主机名或 device:<id>，精确匹配。"},
     "remote": {"type": "string", "description": "实际远端 IP 和端口，例如 192.0.2.8:443 或 [2001:db8::8]:443，不填 DNS 名。"},
     "local_port": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "本机端口，例如服务监听的 443。"}
   }
@@ -53,14 +54,19 @@ func TCPInfo(api http.Handler) agent.Tool {
 				return agent.ToolResult{}, userError("这轮调查的 TCP_INFO 快照已达 3 次上限")
 			}
 			out := struct {
-				Host string `json:"host"`
+				Host   string           `json:"host"`
+				Device devices.ToolHost `json:"device"`
 				edgeproto.TCPInfoSnapshot
 			}{Host: a.Host}
 			q := url.Values{"host": {a.Host}, "remote": {a.Remote}}
 			if a.LocalPort != nil {
 				q.Set("local_port", strconv.Itoa(int(*a.LocalPort)))
 			}
-			if err := t.get(ctx, user, "/api/v1/devices/tcp-info", q, &out.TCPInfoSnapshot); err != nil {
+			reply := struct {
+				Device   *devices.ToolHost          `json:"device"`
+				Snapshot *edgeproto.TCPInfoSnapshot `json:"snapshot"`
+			}{Device: &out.Device, Snapshot: &out.TCPInfoSnapshot}
+			if err := t.get(ctx, user, "/api/v1/devices/tcp-info", q, &reply); err != nil {
 				return agent.ToolResult{}, err
 			}
 			scope := "到 " + out.Remote

@@ -100,6 +100,7 @@ export interface DeviceMetrics {
 }
 
 export interface Device {
+  edge_runtime?: 'host' | 'k8s' | 'unknown';
   id: number;
   name: string;
   status: 'online' | 'offline';

@@ -219,7 +219,7 @@ function HostList() {
                         const metrics = currentMetrics(device);
                         const isSelected = device.id === selected?.id;
                         const platform = [device.facts.platform, device.facts.platform_version].filter(Boolean).join(' ');
-                        const sub = [device.primary_ip, platform].filter(Boolean).join(' · ');
+                        const sub = [t(`edgeRuntime.${device.edge_runtime ?? 'unknown'}`), device.primary_ip, platform].filter(Boolean).join(' · ');
                         return (
                           <Tr key={device.id} selected={isSelected} onClick={() => pick(device.id)} className="motion-fast transition-colors">
                             <Td>

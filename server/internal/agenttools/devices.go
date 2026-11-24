@@ -17,7 +17,7 @@ const devicesSchema = `{
   "additionalProperties": false,
   "properties": {
     "id": {"type": "integer", "minimum": 1, "description": "设备 ID，看这一台的详细事实。与 name 二选一。"},
-    "name": {"type": "string", "description": "设备名或主机名（不区分大小写，精确匹配），看这一台的详细事实。与 id 二选一。"}
+    "name": {"type": "string", "description": "设备名或主机名（不区分大小写，精确匹配）。同名时列出匹配设备，可用 id 查详情。与 id 二选一。"}
   }
 }`
 
@@ -28,8 +28,8 @@ type deviceListDigest struct {
 func (t *toolset) queryDevices() agent.Tool {
 	out := tool("query_devices",
 		brief("要查主机是否在线、资源是否吃紧或软硬件信息时用：返回设备列表或单台设备的详情。"),
-		"查询接入平台的设备（装了 Edge 的主机）及其事实。不带参数时列出全部设备的紧凑信息：状态（online 在线、offline 离线）、健康（ok、warn、offline）、需要关注的项、主要 IP、系统、"+
-			"最近一次上报的 CPU / 内存 / 磁盘使用率（百分比）和最后上报时间；给 id 或 name 时返回这一台的详细事实：系统与内核、CPU 型号与核数、内存大小、启动时间、磁盘与网卡。"+
+		"查询接入平台的设备（装了 Edge 的主机）及其事实。不带参数时列出全部设备的紧凑信息：Edge 运行形态、状态（online 在线、offline 离线）、健康（ok、warn、offline）、需要关注的项、主要 IP、系统、"+
+			"最近一次上报的 CPU / 内存 / 磁盘使用率（百分比）和最后上报时间；给 id 或唯一的 name 时返回这台设备的详细事实：系统与内核、CPU 型号与核数、内存大小、启动时间、磁盘与网卡。"+
 			"使用率是最近一次心跳的快照；设备离线时它可能已经过期，请先看 status 和 last_seen_at。读不到的数值是 null，不是 0。"+
 			"何时用：确认告警对应的主机是什么、在不在线、资源是否吃紧。",
 		devicesSchema, t.runDevices)
@@ -51,6 +51,7 @@ type deviceView struct {
 	Health      string     `json:"health"`
 	Warnings    []string   `json:"warnings"`
 	PrimaryIP   string     `json:"primary_ip"`
+	EdgeRuntime string     `json:"edge_runtime"`
 	EdgeVersion string     `json:"edge_version"`
 	EnrolledAt  time.Time  `json:"enrolled_at"`
 	LastSeenAt  *time.Time `json:"last_seen_at"`
@@ -133,6 +134,7 @@ func (t *toolset) deviceList(devices []deviceView) (agent.ToolResult, error) {
 		Health      string   `json:"health"`
 		Warnings    []string `json:"warnings,omitempty"`
 		PrimaryIP   string   `json:"primary_ip,omitempty"`
+		EdgeRuntime string   `json:"edge_runtime"`
 		System      string   `json:"system,omitempty"`
 		CPUPercent  any      `json:"cpu_percent"`
 		MemPercent  any      `json:"memory_percent"`
@@ -155,7 +157,7 @@ func (t *toolset) deviceList(devices []deviceView) (agent.ToolResult, error) {
 		}
 		it := item{
 			ID: d.ID, Name: d.Name, Status: d.Status, Health: d.Health, Warnings: d.Warnings, PrimaryIP: d.PrimaryIP,
-			System: d.system(), LastSeenAt: t.formatTimePtr(d.LastSeenAt),
+			EdgeRuntime: d.EdgeRuntime, System: d.system(), LastSeenAt: t.formatTimePtr(d.LastSeenAt),
 		}
 		if d.Metrics != nil {
 			it.CPUPercent, it.MemPercent, it.DiskPercent = numberPtr(d.Metrics.CPUPercent), numberPtr(d.Metrics.MemoryPercent), numberPtr(d.Metrics.DiskPercent)
@@ -174,17 +176,23 @@ func (t *toolset) deviceList(devices []deviceView) (agent.ToolResult, error) {
 	return result(out, summary)
 }
 
-// deviceByName finds one device by its name or host name. A miss lists the names that contain the
-// text, so the model can correct a typo instead of guessing.
+// deviceByName returns details for a unique name or lists the devices sharing it.
 func (t *toolset) deviceByName(devices []deviceView, name string) (agent.ToolResult, error) {
+	var matches []deviceView
 	var similar []string
 	for _, d := range devices {
 		if strings.EqualFold(d.Name, name) || strings.EqualFold(d.Facts.Hostname, name) {
-			return t.deviceDetail(d)
+			matches = append(matches, d)
 		}
 		if strings.Contains(strings.ToLower(d.Name), strings.ToLower(name)) {
 			similar = append(similar, d.Name)
 		}
+	}
+	if len(matches) == 1 {
+		return t.deviceDetail(matches[0])
+	}
+	if len(matches) > 1 {
+		return t.deviceList(matches)
 	}
 	if len(similar) > 0 {
 		return agent.ToolResult{}, userError("没有名为「%s」的设备，名称里包含它的有：%s", name, strings.Join(similar, "、"))
@@ -219,6 +227,7 @@ func (t *toolset) deviceDetail(d deviceView) (agent.ToolResult, error) {
 		Health      string   `json:"health"`
 		Warnings    []string `json:"warnings,omitempty"`
 		PrimaryIP   string   `json:"primary_ip,omitempty"`
+		EdgeRuntime string   `json:"edge_runtime"`
 		EdgeVersion string   `json:"edge_version,omitempty"`
 		EnrolledAt  string   `json:"enrolled_at"`
 		LastSeenAt  string   `json:"last_seen_at,omitempty"`
@@ -237,7 +246,7 @@ func (t *toolset) deviceDetail(d deviceView) (agent.ToolResult, error) {
 		Note        string   `json:"note,omitempty"`
 	}{
 		ID: d.ID, Name: d.Name, Status: d.Status, Health: d.Health, Warnings: d.Warnings, PrimaryIP: d.PrimaryIP,
-		EdgeVersion: d.EdgeVersion, EnrolledAt: t.formatTime(d.EnrolledAt), LastSeenAt: t.formatTimePtr(d.LastSeenAt),
+		EdgeRuntime: d.EdgeRuntime, EdgeVersion: d.EdgeVersion, EnrolledAt: t.formatTime(d.EnrolledAt), LastSeenAt: t.formatTimePtr(d.LastSeenAt),
 		Hostname: d.Facts.Hostname, OS: d.Facts.OS, System: d.system(), Kernel: d.Facts.KernelVersion, Arch: d.Facts.Arch,
 		CPUModel: d.Facts.CPUModel, CPUCores: d.Facts.CPUCores, MemoryGB: number(float64(d.Facts.MemoryBytes) / gib),
 		Disks: []disk{}, Interfaces: []iface{},

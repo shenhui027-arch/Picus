@@ -1,6 +1,11 @@
 {
   "title": "Devices",
   "enroll": "Add a machine",
+  "edgeRuntime": {
+    "host": "Host Edge",
+    "k8s": "Kubernetes Edge",
+    "unknown": "Unknown Edge runtime"
+  },
   "containers": {
     "title": "Containers",
     "loading": "Loading containers",

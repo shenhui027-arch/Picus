@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"os"
 	"runtime"
 	"time"
 
@@ -31,6 +32,11 @@ func CollectFacts(ctx context.Context) (edgeproto.HostFacts, error) {
 		slog.Warn("host info incomplete", "error", err)
 	}
 	f.Hostname = info.Hostname
+	f.EdgeRuntime = edgeproto.EdgeRuntimeHost
+	// The service environment also identifies Pods using older DaemonSet manifests.
+	if os.Getenv("PICUS_EDGE_RUNTIME") == edgeproto.EdgeRuntimeK8s || os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
+		f.EdgeRuntime = edgeproto.EdgeRuntimeK8s
+	}
 	f.OS = info.OS
 	f.Platform = info.Platform
 	f.PlatformVersion = info.PlatformVersion

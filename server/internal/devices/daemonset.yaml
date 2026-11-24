@@ -59,6 +59,8 @@ spec:
           image: {{.Image}}
           args: ["run"]
           env:
+            - name: PICUS_EDGE_RUNTIME
+              value: k8s
             - name: PICUS_EDGE_SERVER
               value: {{.Server}}
             # Used once per node to enroll. Optional so the Secret can be deleted afterwards.

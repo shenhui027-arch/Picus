@@ -1,6 +1,11 @@
 {
   "title": "全部设备",
   "enroll": "接入新机器",
+  "edgeRuntime": {
+    "host": "主机版 Edge",
+    "k8s": "Kubernetes Edge",
+    "unknown": "Edge 运行形态未知"
+  },
   "containers": {
     "title": "容器",
     "loading": "正在读取容器",

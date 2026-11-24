@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -150,23 +151,27 @@ func TestBuiltinToolsAreOnAndKeptApart(t *testing.T) {
 }
 
 type fakeHosts struct {
-	host   devices.ToolHost
-	result edgeproto.SkillToolResult
-	err    error
-	calls  []edgeproto.SkillToolRunParams
+	host         devices.ToolHost
+	result       edgeproto.SkillToolResult
+	err          error
+	calls        []edgeproto.SkillToolRunParams
+	target       devices.ToolHostTarget
+	calledDevice int64
 }
 
-func (f *fakeHosts) FindToolHost(_ context.Context, name string) (devices.ToolHost, error) {
-	if !strings.EqualFold(name, f.host.Name) {
+func (f *fakeHosts) FindToolHost(_ context.Context, name string, target devices.ToolHostTarget) (devices.ToolHost, error) {
+	f.target = target
+	if !strings.EqualFold(name, f.host.Name) && name != fmt.Sprintf("device:%d", f.host.ID) {
 		return devices.ToolHost{}, devices.ErrNotFound
 	}
 	return f.host, nil
 }
 
-func (f *fakeHosts) Call(_ context.Context, _ int64, method string, params any) (json.RawMessage, error) {
+func (f *fakeHosts) Call(_ context.Context, id int64, method string, params any) (json.RawMessage, error) {
 	if method != edgeproto.MethodSkillToolRun {
 		return nil, errors.New("unexpected method " + method)
 	}
+	f.calledDevice = id
 	f.calls = append(f.calls, params.(edgeproto.SkillToolRunParams))
 	if f.err != nil {
 		return nil, f.err
@@ -189,7 +194,7 @@ func TestRunSkillTool(t *testing.T) {
 	reload(t)
 
 	hosts := &fakeHosts{
-		host: devices.ToolHost{ID: 7, Name: "node-1", Online: true,
+		host: devices.ToolHost{ID: 7, Name: "node-1", Online: true, EdgeRuntime: "host",
 			SkillTools: &edgeproto.SkillToolScope{Enabled: true}},
 		result: edgeproto.SkillToolResult{Output: "role:slave\nmaster_link_status:down\n", DurationMS: 12, Program: "redis-cli", Address: "127.0.0.1:6379"},
 	}
@@ -265,9 +270,14 @@ func TestRunSkillTool(t *testing.T) {
 	if sent.Skill != "redis-check" || sent.Tool.Name != "info" || sent.Hash != sent.Tool.Hash(nil) || sent.Script != "" {
 		t.Fatalf("what was sent to the Edge: %+v", sent)
 	}
+	if hosts.target != (devices.ToolHostTarget{Component: "redis", PreferHost: true}) ||
+		hosts.calledDevice != 7 || !strings.Contains(result.Content, "设备 ID 7，运行形态 host") {
+		t.Fatalf("resolved route = %+v, device = %d, result = %s", hosts.target, hosts.calledDevice, result.Content)
+	}
 
 	// Output that says all is well is given to the model as one sentence.
 	hosts.result.Output = "role:master\n"
+	info["host"] = "device:7"
 	result, err = run(info)
 	if err != nil || result.Conclusion == "" || !strings.Contains(result.Conclusion, "node-1") {
 		t.Fatalf("a call that found nothing wrong: %+v %v", result, err)

@@ -19,6 +19,23 @@ func TestCollectFacts(t *testing.T) {
 	}
 }
 
+func TestCollectFactsEdgeRuntime(t *testing.T) {
+	for _, tc := range []struct{ marker, cluster, want string }{
+		{"", "", "host"},
+		{"k8s", "", "k8s"},
+		{"", "10.96.0.1", "k8s"},
+	} {
+		t.Run(tc.marker+"/"+tc.cluster, func(t *testing.T) {
+			t.Setenv("PICUS_EDGE_RUNTIME", tc.marker)
+			t.Setenv("KUBERNETES_SERVICE_HOST", tc.cluster)
+			f, err := CollectFacts(t.Context())
+			if err != nil || f.EdgeRuntime != tc.want {
+				t.Fatalf("edge runtime = %q, %v, want %q", f.EdgeRuntime, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestCollectMetricsInRange(t *testing.T) {
 	CollectMetrics(context.Background()) // baseline
 	m := CollectMetrics(context.Background())

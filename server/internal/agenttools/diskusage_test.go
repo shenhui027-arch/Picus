@@ -18,7 +18,7 @@ func TestDiskUsageReadsBoundedSnapshot(t *testing.T) {
 			q.Get("host") != "node-1" || q.Get("mountpoint") != "/data" {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL)
 		}
-		_, _ = io.WriteString(w, `{"mountpoint":"/data","filesystem_type":"ext4","files":[{"path":"/data/large","allocated_bytes":4096}],"scan_limited":true}`)
+		_, _ = io.WriteString(w, `{"device":{"device_id":42,"device_name":"node-1","edge_runtime":"host"},"snapshot":{"mountpoint":"/data","filesystem_type":"ext4","files":[{"path":"/data/large","allocated_bytes":4096}],"scan_limited":true}}`)
 	})
 	tool := DiskUsage(handler)
 	if !tool.ReadOnly {
@@ -29,8 +29,13 @@ func TestDiskUsageReadsBoundedSnapshot(t *testing.T) {
 		var out struct {
 			Limited bool                    `json:"scan_limited"`
 			Files   []struct{ Path string } `json:"files"`
+			Device  struct {
+				ID      int64  `json:"device_id"`
+				Runtime string `json:"edge_runtime"`
+			} `json:"device"`
 		}
-		if err != nil || json.Unmarshal([]byte(res.Content), &out) != nil || !out.Limited || len(out.Files) != 1 || out.Files[0].Path != "/data/large" {
+		if err != nil || json.Unmarshal([]byte(res.Content), &out) != nil || !out.Limited || len(out.Files) != 1 || out.Files[0].Path != "/data/large" ||
+			out.Device.ID != 42 || out.Device.Runtime != "host" {
 			t.Fatalf("unexpected snapshot %s, %v", res.Content, err)
 		}
 	}
