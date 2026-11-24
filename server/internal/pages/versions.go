@@ -56,17 +56,32 @@ func assignSnapshotKeys(blocks []ResolvedBlock) {
 	}
 }
 
-// Project the saved report's count onto the current response of pages published before the
-// report count excluded page-only hints. Explicit versions keep the original frozen values.
-func (s *Snapshot) setReportGapCount(ref string, count int) {
-	for _, block := range s.Blocks {
+// The latest response uses the saved report count, which excludes page-only hints.
+// Explicit versions take a missing count from the version's own stats.
+func (p *pageDetail) projectInvestigationHeader(ref string, currentCount *int, rootCause, noFault bool) {
+	header := &p.Snapshot.Header
+	if p.headerVisible && header.Verdict == "" {
+		header.Verdict = InvestigationVerdict(p.Status, rootCause, noFault)
+	}
+	if p.headerVisible && currentCount != nil {
+		header.GapCount = currentCount
+	}
+	for _, block := range p.Snapshot.Blocks {
 		if block.Type != "stats" {
 			continue
 		}
 		for _, raw := range list(record(block.Data)["items"]) {
 			item := record(raw)
-			if item["ref"] == ref && item["pick"] == "gap_count" {
-				item["value"] = count
+			if item["ref"] != ref || item["pick"] != "gap_count" {
+				continue
+			}
+			if currentCount != nil {
+				item["value"] = *currentCount
+			} else if p.headerVisible && header.GapCount == nil {
+				if n, ok := numberValue(item["value"]); ok && n >= 0 && float64(int(n)) == n {
+					count := int(n)
+					header.GapCount = &count
+				}
 			}
 		}
 	}

@@ -154,10 +154,11 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
     }
     case 'done': {
       const pages = (event.message.pages && event.message.pages.length > 0) ? event.message.pages : live.assistant.pages;
-      const pageFallback = (pages?.length ?? 0) === 0 && (live.pageAttempts ?? 0) > 0;
+      const publishFailed = event.message.error_code === 'assistant.publish_failed';
+      const pageFallback = !publishFailed && (pages?.length ?? 0) === 0 && (live.pageAttempts ?? 0) > 0;
       return {
         ...live,
-        pageState: pageFallback ? 'fallback' : pages?.length ? 'published' : live.pageState,
+        pageState: publishFailed ? undefined : pageFallback ? 'fallback' : pages?.length ? 'published' : live.pageState,
         assistant: {
           ...event.message,
           pages,

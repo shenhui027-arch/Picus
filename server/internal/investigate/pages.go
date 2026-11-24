@@ -250,8 +250,9 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 			reportEvents = append(reportEvents, reportEvent{At: *event.at, Kind: event.kind})
 		}
 	}
+	gapCount := len(r.Gaps) + len(r.SystemGaps)
 	reportData, err := json.Marshal(map[string]any{
-		"evidence_count": len(r.Evidence), "gap_count": len(r.Gaps) + len(r.SystemGaps), "check_count": len(r.RefutationChecks),
+		"evidence_count": len(r.Evidence), "gap_count": gapCount, "check_count": len(r.RefutationChecks),
 		"duration_ms": r.DurationMS, "agreement": r.Agreement, "object": object,
 		"status": r.Status, "started_at": r.StartedAt, "finished_at": r.FinishedAt, "events": reportEvents,
 		"system_gap_params": gapParams,
@@ -267,6 +268,8 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 	sources[incidentRef] = pages.Source{Ref: incidentRef, Kind: "incident", SourceType: "incident", SourceID: r.IncidentID, MinRole: "viewer", Result: incidentData}
 	doc := pages.FromReport(p, sources)
 	snapshot, err := pages.Resolve(doc, language, sources)
+	snapshot.Header.Verdict = pages.InvestigationVerdict(r.Status, r.RootCause != "", r.NoFault != "")
+	snapshot.Header.GapCount = &gapCount
 	return doc, snapshot, err
 }
 

@@ -150,6 +150,9 @@ func TestReportPageGapCountUsesOnlySavedReportGaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if snapshot.Header.Verdict != "inconclusive" || snapshot.Header.GapCount == nil || *snapshot.Header.GapCount != 2 {
+		t.Fatalf("unexpected snapshot header: %+v", snapshot.Header)
+	}
 	if !slices.ContainsFunc(doc.Blocks, func(b pages.Block) bool {
 		return b.Key == "gaps" && slices.ContainsFunc(b.Items, func(i pages.Item) bool {
 			return i.LabelKey == "pages.gaps.topology_unavailable"
@@ -168,4 +171,25 @@ func TestReportPageGapCountUsesOnlySavedReportGaps(t *testing.T) {
 		}
 	}
 	t.Fatalf("want two persisted report gaps: %+v", snapshot.Blocks)
+}
+
+func TestReportPageFreezesVerdictAndZeroGaps(t *testing.T) {
+	for _, tc := range []struct{ status, root, noFault, verdict string }{
+		{StatusAwaitingReview, "连接池已满", "", "root_cause"},
+		{StatusRejected, "", "主动探测流量符合预期", "no_fault"},
+	} {
+		_, snapshot, err := buildReportPage(Report{ID: 2, IncidentID: 5, Status: tc.status, RootCause: tc.root, NoFault: tc.noFault},
+			nil, "数据库连接告警", "db", "zh-CN", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := json.Marshal(snapshot.Header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		header := decode[pages.ResolvedHeader](t, wire)
+		if header.Verdict != tc.verdict || header.GapCount == nil || *header.GapCount != 0 {
+			t.Fatalf("unexpected snapshot header: %s", wire)
+		}
+	}
 }

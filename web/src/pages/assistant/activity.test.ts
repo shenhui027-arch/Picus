@@ -42,6 +42,17 @@ it('keeps the final publication reason after reopening a reply', () => {
   expect(pageFailureReason({ ...stored, pages: [{ page_id: 42, version: 1, path: '/reports/42' }] })).toBeUndefined();
 });
 
+it('leaves a failed publication to the reply error without a fallback banner', () => {
+  const rejection = call('publish_page', { status: 'error', summary: 'ref · choose a valid source' });
+  const failed = { ...message([rejection], 'failed'), error_code: 'assistant.publish_failed' };
+  const live: Live = { user: message([]), assistant: message([rejection], 'streaming'), notices: [], pageAttempts: 2, pageState: 'retrying' };
+  const done = applyEvent(live, { type: 'done', message: failed });
+  expect(done?.assistant.status).toBe('failed');
+  expect(done?.assistant.page_fallback).toBe(false);
+  expect(done?.pageState).toBeUndefined();
+  expect(pageFailureReason(failed)).toBeUndefined();
+});
+
 describe('splitReply', () => {
   it('folds everything up to the last call and counts every call and failure', () => {
     const steps = [text(''), call(), call('query_logs', { status: 'error', error: 'timeout' }), text('checking more'), call('query_kube', { status: 'denied' }), text('The answer.')];

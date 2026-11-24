@@ -42,6 +42,8 @@ type ResolvedHeader struct {
 	TitleKey       string          `json:"title_key,omitempty"`
 	Summary        string          `json:"summary,omitempty"`
 	SummaryKey     string          `json:"summary_key,omitempty"`
+	Verdict        string          `json:"verdict,omitempty"`
+	GapCount       *int            `json:"gap_count,omitempty"`
 	Points         []string        `json:"points,omitempty"`
 	Tone           string          `json:"tone,omitempty"`
 	Refs           []string        `json:"refs,omitempty"`

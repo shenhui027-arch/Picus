@@ -324,3 +324,39 @@ func pageReceipt(step agent.Step) (pages.Receipt, bool) {
 	err := json.Unmarshal([]byte(step.ResultContent()), &receipt)
 	return receipt, err == nil && receipt.PageID > 0 && receipt.Version > 0
 }
+
+type replyPublication struct {
+	rejected  int
+	published bool
+}
+
+func (p *replyPublication) observe(step agent.Step) {
+	if step.Kind != agent.StepTool || step.Name != agenttools.PublishPageName {
+		return
+	}
+	if _, ok := pageReceipt(step); ok {
+		p.published = true
+	}
+	if step.Status == agent.StepError && step.Result != "" {
+		var feedback struct{ Errors []pages.Issue }
+		if json.Unmarshal([]byte(step.Result), &feedback) == nil && len(feedback.Errors) > 0 {
+			p.rejected++
+		}
+	}
+}
+
+// The agent may stop before publish_page's final, tool-free fallback turn. A finished text
+// fallback, publication or follow-up question already gives the reader something to act on.
+func (p replyPublication) settle(reply *Message) {
+	if p.rejected < 2 || p.published || reply.Question != nil || strings.TrimSpace(reply.Content) != "" {
+		return
+	}
+	if reply.Status != statusComplete && reply.Status != statusLimit && reply.ErrorCode != agent.ErrorNoAnswer {
+		return
+	}
+	reply.Status = statusFailed
+	reply.ErrorCode = "assistant.publish_failed"
+	reply.Error = "报告未通过校验，本轮没有生成正文"
+	reply.ErrorParams = nil
+	reply.NoticeCode, reply.Notice = "", ""
+}
