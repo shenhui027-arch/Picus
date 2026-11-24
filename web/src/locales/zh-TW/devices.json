@@ -56,7 +56,7 @@
   },
   "filters": {
     "searchLabel": "搜尋主機",
-    "searchPlaceholder": "搜尋名稱、IP、作業系統",
+    "searchPlaceholder": "搜尋名稱、#ID、IP、作業系統",
     "onlyAbnormal": "只看異常 · {{count}}",
     "shown": "顯示 {{shown}} 台，共 {{total}} 台",
     "clear": "清除篩選"

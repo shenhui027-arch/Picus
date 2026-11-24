@@ -245,19 +245,24 @@ function UnrecognizedListeners({ attrs, canOperate }: { attrs: Record<string, un
     <div className={section}>
       <h3 className={heading}>{t('unrecognized.title')}<span className="font-normal tabular-nums text-muted">{list.length + dropped}</span></h3>
       <ul className="flex flex-col gap-0.5 text-[13px] leading-5">
-        {list.map(l => (
-          <li key={`${l.container ?? ''}/${l.process ?? ''}/${(l.ports ?? []).join(',')}`} className="group flex min-w-0 items-baseline gap-2">
-            <span className="min-w-0 truncate font-mono text-xs" title={l.process}>{l.process}</span>
-            <span className="shrink-0 font-mono text-xs tabular-nums text-muted">{numbers(l.ports).join(' · ')}</span>
-            {l.container && <span className="min-w-0 truncate text-xs text-dim" title={l.container}>{l.container.slice(0, 12)}</span>}
-            {canOperate && (
-              <button type="button" onClick={() => create(l)} aria-label={t('topoRules:node.createFor', { process: l.process })}
-                className="motion-fast ml-auto inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-xs text-accent-fg opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100 group-hover:opacity-100">
-                <Plus size={12} aria-hidden />{t('topoRules:node.createShort')}
-              </button>
-            )}
-          </li>
-        ))}
+        {list.map(l => {
+          const portsText = numbers(l.ports).join(' · ');
+          return (
+            <li key={`${l.container ?? ''}/${l.process ?? ''}/${(l.ports ?? []).join(',')}`} className="group flex min-w-0 items-baseline gap-2">
+              <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+                <span className="min-w-0 truncate font-mono text-xs" title={l.process}>{l.process}</span>
+                {portsText && <span className="min-w-0 max-w-[110px] shrink-0 truncate font-mono text-xs tabular-nums text-muted" title={portsText}>{portsText}</span>}
+                {l.container && <span className="min-w-0 truncate text-xs text-dim" title={l.container}>{l.container.slice(0, 12)}</span>}
+              </span>
+              {canOperate && (
+                <button type="button" onClick={() => create(l)} aria-label={t('topoRules:node.createFor', { process: l.process })}
+                  className="motion-fast inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-xs text-accent-fg opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100 group-hover:opacity-100">
+                  <Plus size={12} aria-hidden />{t('topoRules:node.createShort')}
+                </button>
+              )}
+            </li>
+          );
+        })}
       </ul>
       {dropped > 0 && <p className="text-xs text-muted">{t('unrecognized.more', { count: dropped })}</p>}
     </div>

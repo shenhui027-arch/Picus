@@ -23,8 +23,12 @@
     "retry": "Retry",
     "product": "Product",
     "version": "Version",
+    "build": "Build",
     "site": "Site",
     "timezone": "Display time zone",
-    "siteTime": "Current site time"
+    "siteTime": "Current site time",
+    "notSet": "Not set",
+    "unknown": "Unknown",
+    "buildUnknown": "Not recorded"
   }
 }

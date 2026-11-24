@@ -630,7 +630,7 @@ const nodeZ = 5;
  */
 const minFitZoomFlow = 0.35;
 const minFitZoomInfra = 0.35;
-const fitPadding = { top: 56, bottom: 52, left: 20, right: 20 };
+const fitPadding = { top: 56, bottom: 64, left: 36, right: 36 };
 
 /** Fits the drawing once React Flow and the node bounds are ready. */
 function fitDrawing(
@@ -1393,7 +1393,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
         }
       }
       if (!highlight && revealed.size === 0) return css;
-      css += `${scope} .react-flow__node{--topo-dim:.4}${scope} .react-flow__edge{opacity:.26}`;
+      css += `${scope} .react-flow__node{--topo-dim:.56}${scope} .react-flow__edge{opacity:.36}`;
       css += `${scope} .react-flow__node:is(${byIds(lit)}){--topo-dim:1}`;
       css += pathRule(revealed, 'var(--color-accent-fg)', 1.8, 1)
         + pathRule(affected, 'var(--color-warn)', 2, 1)
@@ -1418,7 +1418,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
         else if (edge.ids.some(id => anomalyHighlight.affectedEdgeIds.has(id))) affected.add(edge.id);
       }
       if (lit.size === 0) return '';
-      let css = `${scope} .react-flow__node{--topo-dim:.4}${scope} .react-flow__edge{opacity:.26}`;
+      let css = `${scope} .react-flow__node{--topo-dim:.68}${scope} .react-flow__edge{opacity:.45}`;
       css += `${scope} .react-flow__node:is(${byIds(lit)}){--topo-dim:1}`;
       css += pathRule(affected, 'var(--color-warn)', 2.2, 1) + pathRule(fault, 'var(--color-bad)', 3, 2);
       return css;
@@ -1798,7 +1798,7 @@ function HoverLayer({ store, active, drawn, links, members, byId, edgeById, now,
       }
     }
     if (!lines.size) return '';
-    return `${scope} .react-flow__node{--topo-dim:.42}${scope} .react-flow__edge.topo-edge{opacity:.24}`
+    return `${scope} .react-flow__node{--topo-dim:.56}${scope} .react-flow__edge.topo-edge{opacity:.36}`
       + `${scope} .react-flow__node:is(${byIds(nodes)}){--topo-dim:1}`
       + `${scope} .react-flow__edge.topo-edge:is(${byIds(lines)}){opacity:1}`;
   }, [point, active, around, drawn, links]);

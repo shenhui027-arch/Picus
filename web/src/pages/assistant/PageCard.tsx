@@ -116,14 +116,14 @@ export function PageArtifactCard({ receipt }: { receipt: PageReceipt }) {
       <div className="flex flex-col gap-2 px-3.5 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
+            <div className="flex min-w-0 items-center gap-1.5">
               <Link
                 to={receipt.path}
-                className="truncate text-[13.5px] font-semibold leading-5 text-fg hover:text-accent-fg hover:underline"
+                className="min-w-0 truncate text-[13.5px] font-semibold leading-5 text-fg hover:text-accent-fg hover:underline"
               >
                 {title}
               </Link>
-              <Badge tone="neutral">v{receipt.version}</Badge>
+              <span className="shrink-0"><Badge tone="neutral">v{receipt.version}</Badge></span>
             </div>
             {templateLabel && (
               <p className="m-0 mt-0.5 truncate text-[11px] text-dim">

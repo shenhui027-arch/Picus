@@ -791,5 +791,12 @@
       "group_checks_one": "Executed {{count}} routine check",
       "group_checks_other": "Executed {{count}} routine checks"
     }
+  },
+  "language": {
+    "names": {
+      "zh": "Chinese",
+      "en": "English"
+    },
+    "mismatchTip": "This report was generated in {{lang}} (set by server report_language or the creator's UI language)"
   }
 }

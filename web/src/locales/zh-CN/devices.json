@@ -56,7 +56,7 @@
   },
   "filters": {
     "searchLabel": "搜索主机",
-    "searchPlaceholder": "搜索名称、IP、操作系统",
+    "searchPlaceholder": "搜索名称、#ID、IP、操作系统",
     "onlyAbnormal": "只看异常 · {{count}}",
     "shown": "显示 {{shown}} 台，共 {{total}} 台",
     "clear": "清除筛选"

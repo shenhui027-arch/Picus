@@ -118,13 +118,19 @@ function CoverageBadges({ coverage }: { coverage?: ApmCoverage }) {
   const { t } = useTranslation('telemetry');
   if (!coverage) return null;
   const ebpf = hasEbpfInstrumentation(coverage.instrumentation);
-  if (!ebpf) return null;
+  const hits = t(coverage.search_limit_reached ? 'apm.traceMatchesLimited' : 'apm.traceMatches', { traces: coverage.traces_found });
+  const tip = [hits, t('apm.samplingUnknown'), t('apm.redObserved')].join(' · ');
   return (
-    <Tooltip content={coverage.instrumentation.join(', ')}>
-      <Badge tone="info">
-        <span className="inline-flex items-center gap-0.5"><ShieldCheck size={10} aria-hidden />{t('apm.ebpf')}</span>
-      </Badge>
-    </Tooltip>
+    <span className="inline-flex items-center gap-1" onClick={e => e.stopPropagation()}>
+      {ebpf && (
+        <Tooltip content={coverage.instrumentation.join(', ')}>
+          <Badge tone="info">
+            <span className="inline-flex items-center gap-0.5"><ShieldCheck size={10} aria-hidden />{t('apm.ebpf')}</span>
+          </Badge>
+        </Tooltip>
+      )}
+      <InfoTip>{tip}</InfoTip>
+    </span>
   );
 }
 

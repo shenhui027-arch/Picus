@@ -13,7 +13,7 @@ import { ExportDialog } from './ExportDialog';
 import { KnowledgeTabs } from './KnowledgeTabs';
 import { PackImportDialog, PackImportWatcher } from './PackImportDialog';
 import { UnresolvedLinksDialog } from './UnresolvedLinksDialog';
-import { VectorIndexPanel } from './VectorIndexPanel';
+import { VectorIndexOffInline, VectorIndexPanel } from './VectorIndexPanel';
 
 /** Radix Select cannot hold an empty value, so "all types" is this stand-in. */
 const allTypes = 'all';
@@ -133,10 +133,11 @@ export function KnowledgeListPage() {
               </span>
             </>
           )}
+          <VectorIndexOffInline />
         </div>
       )}
 
-      <VectorIndexPanel />
+      <VectorIndexPanel hideOff={!stats.isError} />
 
       <div className="flex flex-wrap items-center gap-2">
         <FilterBox label={t('list.filter.type')}>
@@ -253,9 +254,10 @@ export function KnowledgeListPage() {
                         {needsReview(doc) ? t('list.status.needsReview') : t('list.status.indexed')}
                       </StatusPill>
                       {doc.needs_verification && <StatusPill tone="warn">{t('attrs.needsVerification')}</StatusPill>}
-                      <span className="truncate text-dim">
-                        {doc.source || t('list.sourceImported')} · {date.day(doc.updated_at)}
-                      </span>
+                      {(() => {
+                        const meta = `${doc.source || t('list.sourceImported')} · ${t('list.contentUpdated', { date: date.day(doc.updated_at) })}`;
+                        return <span className="truncate text-dim" title={meta}>{meta}</span>;
+                      })()}
                     </div>
                     {canDelete && doc.repo_id == null && (
                       <IconButton tone="danger" label={t('list.deleteNamed', { title: doc.title })} onClick={() => setDeleting(doc)}>

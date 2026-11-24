@@ -149,7 +149,7 @@ interface GroupCoverage {
   joined_after: number;
 }
 
-interface IncidentReports {
+export interface IncidentReports {
   report: Report | null;
   history: HistoryEntry[];
   auto: AutoState;

@@ -1,10 +1,12 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
+import { api } from '../../lib/api';
 import { formatDateTime, formatDuration } from '../../lib/format';
-import { Button, EmptyState, FilterBox, PageHeader, Pagination, PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger, WarningBanner } from '../../ui';
+import { Badge, Button, EmptyState, FilterBox, PageHeader, Pagination, PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsContent, TabsList, TabsTrigger, WarningBanner, type Tone } from '../../ui';
+import type { IncidentReports, ReportStatus } from '../investigate/api';
 import { usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { cx } from '../../ui/cx';
@@ -36,6 +38,15 @@ const filterTrigger = 'h-auto w-auto gap-1.5 border-0 bg-transparent px-0 hover:
 /** Columns that only fit a wide window; on a narrow one the title cell carries status and duration. */
 const wide = 'max-md:hidden';
 const columns = 5;
+const invBadgeTone: Partial<Record<ReportStatus, Tone>> = {
+  queued: 'info',
+  investigating: 'info',
+  awaiting_review: 'warn',
+  confirmed: 'ok',
+  rejected: 'neutral',
+  inconclusive: 'warn',
+  failed: 'bad',
+};
 
 /**
  * The incident list, one row per fault group: a group of one reads like the incident itself, a larger
@@ -44,6 +55,7 @@ const columns = 5;
  */
 export function IncidentListPage() {
   const { t } = useTranslation('incidents');
+  const { t: tInv } = useTranslation('investigate');
   const timezone = useTimezone();
   const [params, setParams] = useSearchParams();
   const view = views.find(value => value === params.get('view')) ?? 'incidents';
@@ -57,7 +69,27 @@ export function IncidentListPage() {
   const severity = severities.find(value => value === params.get('severity')) ?? '';
   const page = Math.max(1, Number(params.get('page')) || 1);
   const groups = useIncidentGroups({ status: apiStatus[status] ?? status, severity, page }, view === 'incidents');
-  const postmortems = usePostmortemStatuses(view === 'incidents' ? (groups.data?.items.map(group => group.primary_id || group.members[0]?.id).filter(Boolean) ?? []) : []);
+  const primaryIds = useMemo(
+    () => (view === 'incidents' ? (groups.data?.items.map(group => group.primary_id || group.members[0]?.id).filter(Boolean) ?? []) : []),
+    [view, groups.data],
+  );
+  const postmortems = usePostmortemStatuses(primaryIds);
+  const invQueries = useQueries({
+    queries: view === 'incidents'
+      ? primaryIds.map(id => ({
+          queryKey: ['investigate', 'incident', String(id)],
+          queryFn: () => api<IncidentReports>(`/investigations/incident/${id}`),
+          staleTime: 30_000,
+          retry: false,
+        }))
+      : [],
+  });
+  const invStatusById = new Map<number, ReportStatus>();
+  primaryIds.forEach((id, idx) => {
+    const data = invQueries[idx]?.data;
+    const st = data?.report?.status ?? data?.group?.covered_by?.status;
+    if (st && st !== 'skipped') invStatusById.set(id, st);
+  });
   const alerts = useQuery({
     queryKey: ['incidents', 'alerts', { severity, page }],
     queryFn: () => fetchActiveAlerts({ page, severity }),
@@ -101,12 +133,20 @@ export function IncidentListPage() {
     return next;
   });
   const filtered = status !== 'all' || severity !== '';
-  const statusCell = (id: number, value: IncidentStatus) => (
-    <span className="inline-flex flex-wrap items-center gap-1.5">
-      <IncidentStatusPill status={value} />
-      {postmortems.data?.has(id) && <span className="ui-swap inline-flex"><PostmortemBadge named status={postmortems.data.get(id)!} /></span>}
-    </span>
-  );
+  const statusCell = (id: number, value: IncidentStatus) => {
+    const invStatus = invStatusById.get(id);
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1.5">
+        <IncidentStatusPill status={value} />
+        {invStatus && (
+          <span className="ui-swap inline-flex">
+            <Badge tone={invBadgeTone[invStatus] ?? 'neutral'}>{tInv(`status.${invStatus}`)}</Badge>
+          </span>
+        )}
+        {postmortems.data?.has(id) && <span className="ui-swap inline-flex"><PostmortemBadge named status={postmortems.data.get(id)!} /></span>}
+      </span>
+    );
+  };
   const alertStatusCell = (value: AlertCycle['status']) => (
     <StatusPill tone={value === 'firing' ? 'bad' : 'neutral'}>{value === 'firing' ? t('alerts.status.firing') : t('alerts.status.resolving')}</StatusPill>
   );

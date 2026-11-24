@@ -53,10 +53,13 @@ function MetricPanelCard({ panel, sel, range, refreshSeq, onClose }: { panel: Me
 
   return (
     <section className={`min-w-0 rounded-[10px] border border-line bg-panel ${onClose ? 'ui-reveal col-span-full' : ''}`}>
-      <div className="flex items-start gap-2 border-b border-panel-2 pb-1.5 pl-3.5 pr-2 pt-2.5">
+      <div className="flex items-center gap-2 border-b border-panel-2 py-2 pl-3.5 pr-2">
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-semibold leading-5">{title}</h2>
-          <p className="truncate font-mono text-[11px] leading-4 text-dim">{query}</p>
+          <div className="flex items-center gap-1.5">
+            <h2 className="truncate text-sm font-semibold leading-5">{title}</h2>
+            {!onClose && <InfoTip>{query}</InfoTip>}
+          </div>
+          {onClose && <p className="mt-0.5 truncate font-mono text-[11px] leading-4 text-dim" title={query}>{query}</p>}
         </div>
         <GrafanaLink compact source="prometheus" query={query} range={range} label={t('common.grafana.openPanel')} />
         {onClose && <IconButton label={t('metrics.queryClose')} onClick={onClose}><X size={15} aria-hidden /></IconButton>}

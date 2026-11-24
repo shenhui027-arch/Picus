@@ -20,7 +20,7 @@ const searchDebounceMs = 250;
 
 function matches(device: Device, query: string): boolean {
   const addresses = (device.facts.interfaces ?? []).flatMap(item => item.addrs ?? []);
-  const haystack = [device.name, device.primary_ip, ...addresses, device.facts.platform, device.facts.platform_version, device.facts.os].join('\n').toLowerCase();
+  const haystack = [`#${device.id}`, String(device.id), device.name, device.primary_ip, ...addresses, device.facts.platform, device.facts.platform_version, device.facts.os].join('\n').toLowerCase();
   return haystack.includes(query.toLowerCase());
 }
 
@@ -81,6 +81,11 @@ function HostList() {
   }, [draft, q, setParams]);
 
   const items = useMemo(() => devices.data?.items ?? [], [devices.data]);
+  const nameCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of items) counts.set(item.name, (counts.get(item.name) ?? 0) + 1);
+    return counts;
+  }, [items]);
   const abnormal = items.filter(device => device.health !== 'ok').length;
   const filtered = useMemo(() => {
     const text = deferredDraft.trim();
@@ -218,13 +223,29 @@ function HostList() {
                       {paged.map(device => {
                         const metrics = currentMetrics(device);
                         const isSelected = device.id === selected?.id;
+                        const duplicateName = (nameCounts.get(device.name) ?? 0) > 1;
+                        const runtimeLabel = [
+                          t(`edgeRuntime.${device.edge_runtime ?? 'unknown'}`),
+                          device.edge_version || null,
+                        ].filter(Boolean).join(' ');
                         const platform = [device.facts.platform, device.facts.platform_version].filter(Boolean).join(' ');
-                        const sub = [t(`edgeRuntime.${device.edge_runtime ?? 'unknown'}`), device.primary_ip, platform].filter(Boolean).join(' · ');
+                        const sub = [runtimeLabel, device.primary_ip, platform].filter(Boolean).join(' · ');
                         return (
                           <Tr key={device.id} selected={isSelected} onClick={() => pick(device.id)} className="motion-fast transition-colors">
                             <Td>
-                              <button type="button" aria-current={isSelected ? 'true' : undefined} onClick={event => { event.stopPropagation(); pick(device.id); }} className="block text-left font-mono font-medium text-fg">{device.name}</button>
-                              {sub && <span className="text-xs text-muted">{sub}</span>}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button type="button" aria-current={isSelected ? 'true' : undefined} onClick={event => { event.stopPropagation(); pick(device.id); }} className="text-left font-mono font-medium text-fg">{device.name}</button>
+                                <span
+                                  className={
+                                    duplicateName
+                                      ? 'inline-flex items-center rounded border border-line-strong bg-panel-2 px-1.5 py-px font-mono text-[11px] leading-4 tabular-nums text-fg'
+                                      : 'font-mono text-[11px] tabular-nums text-dim'
+                                  }
+                                >
+                                  #{device.id}
+                                </span>
+                              </div>
+                              {sub && <span className="mt-0.5 block text-xs text-muted">{sub}</span>}
                             </Td>
                             <Td><DeviceStatus device={device} /></Td>
                             <Td className="text-right"><Percent value={metrics?.cpu_percent} /></Td>

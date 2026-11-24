@@ -135,8 +135,9 @@ function formatAuditTarget(target: string, t: TFunction<'audit'>): { label: stri
   if (!parsed) return null;
   const kindLabel = t(`targets.${parsed.kind}`, { defaultValue: '' });
   if (!kindLabel) return null;
-  const label = /^\d+$/.test(parsed.id) ? `${kindLabel} #${parsed.id}` : `${kindLabel}: ${parsed.id}`;
-  const route = targetRoutes[parsed.kind];
+  const isNumericId = /^\d+$/.test(parsed.id);
+  const label = isNumericId ? `${kindLabel} #${parsed.id}` : `${kindLabel}: ${parsed.id}`;
+  const route = isNumericId ? targetRoutes[parsed.kind] : undefined;
   return { label, href: route ? route(parsed.id) : null };
 }
 

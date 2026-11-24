@@ -53,6 +53,7 @@ import {
 import { CoverPreview } from './blocks/Thumbnails';
 import { cleanReportConclusion, usePageLabels } from './labels';
 import { RestoreDeletedPopover, ShareDialog } from './ShareDialog';
+import { ReportLanguageBadge } from './ReportLanguageBadge';
 import { TemplateLibrary } from './TemplateLibrary';
 import type { PageSummary, PageTab } from './types';
 
@@ -88,8 +89,7 @@ function GalleryCard({
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
   const detailPath = item.path || `/reports/${item.id}`;
-  const openPath = item.kind === 'investigation' && item.open_path ? item.open_path : detailPath;
-  const hasOrigin = Boolean(item.open_path && item.open_path !== openPath);
+  const hasOrigin = Boolean(item.open_path && item.open_path !== detailPath);
   const title = resolveLabel(item.title_key, item.title) || `#${item.id}`;
   const summary = cleanReportConclusion(resolveLabel(item.summary_key, item.summary));
   const visLabel =
@@ -131,7 +131,7 @@ function GalleryCard({
         />
       </Link>
 
-      <div className="flex flex-1 flex-col justify-between gap-3 p-3.5">
+      <div className="flex flex-1 flex-col justify-between gap-2.5 p-3.5">
         <div className="min-w-0">
           <div className="flex items-start justify-between gap-2">
             <Link
@@ -151,25 +151,20 @@ function GalleryCard({
               </span>
             </Tooltip>
           </div>
+        </div>
 
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-dim">
+        <div className="flex items-center justify-between gap-2 border-t border-panel-2 pt-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11.5px] text-dim">
             <Badge tone="neutral">{t(`kinds.${item.kind}`, { defaultValue: item.kind })}</Badge>
             <span className="rounded bg-panel-2/80 px-1.5 py-px font-mono text-[10.5px] text-muted">
               {`v${item.current_version}`}
             </span>
+            <ReportLanguageBadge language={item.language} />
             <span aria-hidden>·</span>
             <Ago at={item.updated_at} timezone={timezone} />
           </div>
-        </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-panel-2 pt-2.5">
-          <div className="flex items-center gap-1.5">
-            <Link
-              to={openPath}
-              className={buttonClass({ variant: 'secondary', size: 'sm' })}
-            >
-              {t('gallery.open')}
-            </Link>
+          <div className="flex shrink-0 items-center gap-0.5">
             {hasOrigin && (
               <Tooltip content={t('gallery.openOrigin')}>
                 <Link
@@ -181,9 +176,6 @@ function GalleryCard({
                 </Link>
               </Tooltip>
             )}
-          </div>
-
-          <div className="flex items-center gap-1">
             <IconButton
               label={t('gallery.share')}
               onClick={() => onShare(item)}
@@ -218,12 +210,8 @@ function GallerySkeleton() {
           <div className="aspect-[16/9] bg-panel-2/60" />
           <div className="space-y-2.5 p-3.5">
             <div className="h-4 w-3/4 rounded bg-panel-2" />
-            <div className="flex gap-2">
-              <div className="h-3.5 w-14 rounded bg-panel-2/80" />
-              <div className="h-3.5 w-16 rounded bg-panel-2/60" />
-            </div>
-            <div className="flex items-center justify-between border-t border-panel-2 pt-2.5">
-              <div className="h-7 w-14 rounded bg-panel-2/80" />
+            <div className="flex items-center justify-between border-t border-panel-2 pt-2">
+              <div className="h-4 w-28 rounded bg-panel-2/80" />
               <div className="h-6 w-14 rounded bg-panel-2/60" />
             </div>
           </div>
@@ -384,7 +372,6 @@ export function ReportsGalleryPage() {
         <>
           <PageHeader
             title={t('gallery.title')}
-            description={t('gallery.subtitle')}
             actions={
               <>
                 <RestoreDeletedPopover

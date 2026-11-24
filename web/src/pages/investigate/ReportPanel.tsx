@@ -29,6 +29,7 @@ import { ReportFeedback } from '../feedback/FeedbackButtons';
 import { useTimezone } from '../incidents/time';
 import { CopyButton, Expand } from '../mcp/parts';
 import { usePageBySource } from '../reports/api';
+import { ReportLanguageBadge } from '../reports/ReportLanguageBadge';
 import { ChecklistBlock, KvBlock, StatsBlock } from '../reports/blocks/CoreBlocks';
 import { BlockFold, PageRenderContext, RefChips, type RefSourceMeta } from '../reports/blocks/RichText';
 import { TimelineBlock, TopologyBlock } from '../reports/blocks/VisualBlocks';
@@ -840,6 +841,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           {active ? <Loader size={17} aria-hidden className="animate-spin text-accent-fg" /> : <Sparkles size={17} aria-hidden className={style.icon} />}
           <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
           {status !== 'skipped' && <Badge tone={statusTone[status]}>{t(retrying ? 'status.retrying' : `status.${status}`)}</Badge>}
+          <ReportLanguageBadge language={pageQuery.detail?.language ?? pageQuery.summary?.language} />
           {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}
           {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
           {ran && (

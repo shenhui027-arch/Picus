@@ -16,12 +16,29 @@ export function AboutSection() {
       {info.data && (
         <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-2 px-4 py-3.5 text-[13px]">
           <dt className="text-muted">{t('product')}</dt><dd>{info.data.name}</dd>
-          <dt className="text-muted">{t('version')}</dt><dd className="font-mono text-xs leading-[22px]">{info.data.version}</dd>
-          <dt className="text-muted">{t('site')}</dt><dd>{info.data.site.name || <span className="text-dim">—</span>}</dd>
-          <dt className="text-muted">{t('timezone')}</dt><dd>{info.data.site.timezone || <span className="text-dim">—</span>}</dd>
+          <dt className="text-muted">{t('version')}</dt>
+          <dd className="font-mono text-xs leading-[22px]">
+            {info.data.version?.trim() || <span className="font-sans text-muted">{t('unknown')}</span>}
+          </dd>
+          {'build' in info.data && (
+            <>
+              <dt className="text-muted">{t('build')}</dt>
+              <dd className="font-mono text-xs leading-[22px]">
+                {buildLabel(info.data.build) || <span className="font-sans text-muted">{t('buildUnknown')}</span>}
+              </dd>
+            </>
+          )}
+          <dt className="text-muted">{t('site')}</dt><dd>{info.data.site.name?.trim() || <span className="text-muted">{t('notSet')}</span>}</dd>
+          <dt className="text-muted">{t('timezone')}</dt><dd>{info.data.site.timezone?.trim() || <span className="text-muted">{t('notSet')}</span>}</dd>
           <dt className="text-muted">{t('siteTime')}</dt><dd>{formatDateTime(new Date(), info.data.site.timezone)}</dd>
         </dl>
       )}
     </Panel>
   );
+}
+
+function buildLabel(build: { commit?: string; time?: string } | string | undefined): string {
+  if (!build) return '';
+  if (typeof build === 'string') return build.trim();
+  return [build.commit?.trim().slice(0, 12), build.time?.trim()].filter(Boolean).join(' · ');
 }

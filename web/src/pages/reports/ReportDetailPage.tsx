@@ -45,6 +45,7 @@ import {
   toast,
 } from '../../ui';
 import { Ago } from '../../ui/Time';
+import { ReportLanguageBadge } from './ReportLanguageBadge';
 import { useTimezone } from '../incidents/time';
 import {
   describeError,
@@ -451,6 +452,7 @@ export function ReportDetailPage() {
               <Badge tone="neutral">
                 {t(`kinds.${page.kind}`, { defaultValue: page.kind })}
               </Badge>
+              <ReportLanguageBadge language={page.language} />
               <span data-export-hide="" className="inline-flex items-center gap-1 text-dim print:hidden">
                 {page.visibility === 'platform' ? (
                   <Globe size={12} aria-hidden />

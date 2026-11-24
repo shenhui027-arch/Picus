@@ -53,7 +53,12 @@ function SkillCard({ skill, selected, onOpen }: { skill: Skill; selected: boolea
         </div>
         <SourceTag source={skill.source} />
       </div>
-      <p className="line-clamp-2 min-h-10 text-[13px] leading-5 text-muted">{skill.display_description || skill.description}</p>
+      <p
+        title={skill.display_description || skill.description}
+        className="line-clamp-2 min-h-10 text-[13px] leading-5 text-muted"
+      >
+        {skill.display_description || skill.description}
+      </p>
       <ToolTags tools={skill.tools} max={3} />
       <div className="mt-auto flex items-center gap-3 pt-1 text-xs text-dim">
         <StateText skill={skill} />
@@ -169,21 +174,26 @@ export function SkillListPage() {
             )}
           />
           {items.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              <SearchBox value={query} onChange={setQuery} label={t('list.searchLabel')} placeholder={t('list.searchPlaceholder')} className="w-[260px] max-w-full" />
-              <Chip active={source === 'all' && !category} onClick={() => pick('all')}>{t('list.chipAll', { count: items.length })}</Chip>
-              <Chip active={source === 'builtin' && !category} onClick={() => pick('builtin')}>{t('list.chipBuiltin', { count: builtinCount })}</Chip>
-              <Chip active={source === 'user' && !category} onClick={() => pick('user')}>{t('list.chipUser', { count: userCount })}</Chip>
-              <span aria-hidden className="mx-1 h-4 w-px bg-line-strong" />
-              {categories.map(name => <Chip key={name} active={category === name} onClick={() => pick('all', category === name ? '' : name)}>{categoryLabel(name)}</Chip>)}
-              <Tooltip content={t('list.sortByUses')}>
-                <button
-                  type="button" aria-pressed={byUses} onClick={() => setByUses(!byUses)} aria-label={t('list.sortByUses')}
-                  className={`motion-fast ml-auto inline-flex size-[30px] items-center justify-center rounded-lg transition-[background-color,color] ${byUses ? 'bg-accent-soft text-accent-text' : 'text-dim hover:bg-panel hover:text-fg'}`}
-                >
-                  <ArrowDownWideNarrow size={15} aria-hidden />
-                </button>
-              </Tooltip>
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <SearchBox value={query} onChange={setQuery} label={t('list.searchLabel')} placeholder={t('list.searchPlaceholder')} className="w-[260px] max-w-full" />
+                <Chip active={source === 'all' && !category} onClick={() => pick('all')}>{t('list.chipAll', { count: items.length })}</Chip>
+                <Chip active={source === 'builtin' && !category} onClick={() => pick('builtin')}>{t('list.chipBuiltin', { count: builtinCount })}</Chip>
+                <Chip active={source === 'user' && !category} onClick={() => pick('user')}>{t('list.chipUser', { count: userCount })}</Chip>
+                <Tooltip content={t('list.sortByUses')}>
+                  <button
+                    type="button" aria-pressed={byUses} onClick={() => setByUses(!byUses)} aria-label={t('list.sortByUses')}
+                    className={`motion-fast ml-auto inline-flex size-[30px] items-center justify-center rounded-lg transition-[background-color,color] ${byUses ? 'bg-accent-soft text-accent-text' : 'text-dim hover:bg-panel hover:text-fg'}`}
+                  >
+                    <ArrowDownWideNarrow size={15} aria-hidden />
+                  </button>
+                </Tooltip>
+              </div>
+              {categories.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {categories.map(name => <Chip key={name} active={category === name} onClick={() => pick('all', category === name ? '' : name)}>{categoryLabel(name)}</Chip>)}
+                </div>
+              )}
             </div>
           )}
         </>

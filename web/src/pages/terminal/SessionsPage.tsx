@@ -99,7 +99,7 @@ function Detail({ id, onTerminate }: { id: number; onTerminate: (session: Termin
   );
 }
 
-function Row({ window, open, onToggle, onEnd }: { window: TerminalWindow; open: boolean; onToggle: () => void; onEnd: () => void }) {
+function Row({ window, open, showActions, onToggle, onEnd }: { window: TerminalWindow; open: boolean; showActions: boolean; onToggle: () => void; onEnd: () => void }) {
   const { t } = useTranslation('terminal');
   const timezone = useTimezone();
   const navigate = useNavigate();
@@ -142,12 +142,14 @@ function Row({ window, open, onToggle, onEnd }: { window: TerminalWindow; open: 
           <WindowEndBadge reason={window.end_reason} />
         )}
       </Td>
-      <Td className="whitespace-nowrap text-right">
-        <span className="inline-flex items-center justify-end gap-1.5" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
-          {window.can_use && <Button size="sm" onClick={() => navigate(`/terminal/w/${window.id}`)}><SquareArrowOutUpRight size={13} aria-hidden />{t('list.open')}</Button>}
-          {window.can_end && <Button size="sm" variant="danger" onClick={onEnd}><Power size={13} aria-hidden />{t('list.end')}</Button>}
-        </span>
-      </Td>
+      {showActions && (
+        <Td className="whitespace-nowrap text-right">
+          <span className="inline-flex items-center justify-end gap-1.5" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+            {window.can_use && <Button size="sm" onClick={() => navigate(`/terminal/w/${window.id}`)}><SquareArrowOutUpRight size={13} aria-hidden />{t('list.open')}</Button>}
+            {window.can_end && <Button size="sm" variant="danger" onClick={onEnd}><Power size={13} aria-hidden />{t('list.end')}</Button>}
+          </span>
+        </Td>
+      )}
     </Tr>
   );
 }
@@ -163,7 +165,7 @@ export function SessionsPage() {
   const admin = useMe().data?.role === 'admin';
   const endWindow = useEndWindow();
   const terminate = useTerminate();
-  const [opened, setOpened] = useState<number | null>(null);
+  const [opened, setOpened] = useState<number | 'auto' | null>('auto');
   const [ending, setEnding] = useState<{ window: TerminalWindow; open: boolean } | null>(null);
   const [target, setTarget] = useState<{ session: TerminalSession; open: boolean } | null>(null);
 
@@ -179,6 +181,9 @@ export function SessionsPage() {
   // A page past the end (windows moved to the other filter) falls back to the last page.
   const items = list.data?.items ?? [];
   const total = list.data?.total ?? 0;
+  const hasRowActions = items.some(w => w.can_use || w.can_end);
+  const colCount = hasRowActions ? 10 : 9;
+  const openedId = opened === 'auto' ? (items.length > 0 && items.length <= 3 ? items[0].id : null) : opened;
   const settled = !!list.data && !list.isPlaceholderData;
   const last = Math.max(1, Math.ceil(total / pageSize));
   useEffect(() => {
@@ -191,12 +196,21 @@ export function SessionsPage() {
   }, [settled, page, last, params, setParams]);
 
   return (
-    <Tabs value={filter} onValueChange={value => { setOpened(null); update({ filter: value, page: null }); }} className="flex min-h-0 flex-col md:h-full">
+    <Tabs value={filter} onValueChange={value => { setOpened('auto'); update({ filter: value, page: null }); }} className="flex min-h-0 flex-col md:h-full">
       <PinnedPage
         scroll="card"
         fill={total > pageSize}
         scrollKey={`${filter}:${page}`}
-        footer={total > pageSize && <Pagination page={page} pageSize={pageSize} total={total} onPage={next => update({ page: String(next) })} />}
+        footer={
+          total > pageSize ? (
+            <Pagination page={page} pageSize={pageSize} total={total} onPage={next => update({ page: String(next) })} />
+          ) : items.length > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-panel-2 px-4 py-2 text-xs text-muted">
+              <span className="tabular-nums">{t('list.summary', { count: total })}</span>
+              <span className="text-dim">{t('list.expandHint')}</span>
+            </div>
+          ) : undefined
+        }
         header={(
           <>
             <PageHeader
@@ -230,20 +244,20 @@ export function SessionsPage() {
         )}
         {items.length > 0 && (
           <div className={`motion-fast transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
-            <Table className="min-w-[1040px]">
+            <Table className="min-w-[920px]">
               <THead>
                 <Tr>
                   <Th className="w-9"><span className="sr-only">{t('list.expand')}</span></Th>
-                  <Th className="w-[22%]">{t('list.device')}</Th><Th>{t('list.requester')}</Th><Th>{t('list.approver')}</Th><Th>{t('list.loginUser')}</Th>
-                  <Th>{t('list.scope')}</Th><Th>{t('list.time')}</Th><Th>{t('list.countsHead')}</Th><Th>{t('list.status')}</Th><Th><span className="sr-only">{t('list.actions')}</span></Th>
+                  <Th className="min-w-[160px] max-w-[260px]">{t('list.device')}</Th><Th>{t('list.requester')}</Th><Th>{t('list.approver')}</Th><Th>{t('list.loginUser')}</Th>
+                  <Th>{t('list.scope')}</Th><Th>{t('list.time')}</Th><Th>{t('list.countsHead')}</Th><Th>{t('list.status')}</Th>{hasRowActions && <Th><span className="sr-only">{t('list.actions')}</span></Th>}
                 </Tr>
               </THead>
               <TBody>
                 {items.map(window => (
                   <Fragment key={window.id}>
-                    <Row window={window} open={opened === window.id} onToggle={() => setOpened(opened === window.id ? null : window.id)} onEnd={() => setEnding({ window, open: true })} />
-                    {opened === window.id && (
-                      <tr className="border-t border-panel-2 bg-panel-2/40"><td colSpan={10} className="p-0"><Detail id={window.id} onTerminate={session => setTarget({ session, open: true })} /></td></tr>
+                    <Row window={window} open={openedId === window.id} showActions={hasRowActions} onToggle={() => setOpened(openedId === window.id ? null : window.id)} onEnd={() => setEnding({ window, open: true })} />
+                    {openedId === window.id && (
+                      <tr className="border-t border-panel-2 bg-panel-2/40"><td colSpan={colCount} className="p-0"><Detail id={window.id} onTerminate={session => setTarget({ session, open: true })} /></td></tr>
                     )}
                   </Fragment>
                 ))}

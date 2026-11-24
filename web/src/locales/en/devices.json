@@ -56,7 +56,7 @@
   },
   "filters": {
     "searchLabel": "Search hosts",
-    "searchPlaceholder": "Search name, IP, OS",
+    "searchPlaceholder": "Search name, #ID, IP, OS",
     "onlyAbnormal": "Abnormal only · {{count}}",
     "shown": "Showing {{shown}} of {{total}}",
     "clear": "Clear filters"
