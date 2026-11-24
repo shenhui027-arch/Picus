@@ -304,8 +304,10 @@
   "pages": {
     "invalid_filter": "Invalid filter parameters",
     "invalid_visibility": "Unsupported visibility setting",
+    "invalid_version": "Choose two valid report versions",
     "invalid_personal_template": "Invalid personal template name or missing base template",
     "template_not_found": "Personal template not found",
+    "version_unavailable": "The requested version has been pruned or is unavailable",
     "forbidden": "You do not have permission to view or modify this report",
     "not_found": "This report does not exist or can no longer be restored"
   }

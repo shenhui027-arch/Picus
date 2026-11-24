@@ -31,7 +31,7 @@ import { cx } from '../../../ui/cx';
 import { CopyButton } from '../../mcp/parts';
 import { formatMetricValue, formatRelativePercent, formatSignedDelta, splitMetricValue } from '../format';
 import { useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
-import { BlockFold, InterpolatedText, RefChips, SafeMarkdown } from './RichText';
+import { BlockFold, InterpolatedText, RefChips, SafeMarkdown, usePageRenderContext } from './RichText';
 import type {
   ActionListBlockData,
   CalloutBlockData,
@@ -186,6 +186,7 @@ export function StatsBlock({
 }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
+  const { staticMode } = usePageRenderContext();
   const items = data.items ?? [];
   if (items.length === 0) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
@@ -211,6 +212,47 @@ export function StatsBlock({
           const isDelta = item.pick === 'series.delta' && !missing && typeof item.value === 'number';
           const label = resolveLabel(item.label_key, item.label) || item.pick;
           const tip = item.ref ? `${item.ref}${item.pick ? ` · ${item.pick}` : ''}` : '';
+          const valueNode = (
+            <div
+              tabIndex={!staticMode && tip ? 0 : undefined}
+              title={!staticMode && !missing ? text : undefined}
+              className="flex min-w-0 items-baseline gap-1 outline-offset-2"
+            >
+              {isDelta ? (
+                <span
+                  className={cx(
+                    'inline-flex items-center gap-1 font-mono font-semibold tabular-nums tracking-tight leading-none',
+                    isStrip ? 'text-[22px]' : compact ? 'text-base' : 'text-lg',
+                    (item.value as number) === 0 ? 'text-muted' : (item.value as number) > 0 ? 'text-warn' : 'text-info',
+                  )}
+                >
+                  {(item.value as number) === 0 ? (
+                    <Minus size={16} aria-hidden />
+                  ) : (item.value as number) > 0 ? (
+                    <ArrowUpRight size={16} aria-hidden />
+                  ) : (
+                    <ArrowDownRight size={16} aria-hidden />
+                  )}
+                  <span>{formatSignedDelta(item.value as number, item.unit)}</span>
+                </span>
+              ) : (
+                <>
+                  <span
+                    className={cx(
+                      'truncate font-mono font-semibold tabular-nums tracking-tight leading-none',
+                      isStrip ? 'text-[22px]' : compact ? 'text-base' : 'text-xl',
+                      missing ? 'text-dim' : 'text-fg',
+                    )}
+                  >
+                    {split.num}
+                  </span>
+                  {!missing && split.unit && (
+                    <span className="shrink-0 font-mono text-xs font-medium text-muted">{split.unit}</span>
+                  )}
+                </>
+              )}
+            </div>
+          );
           return (
             <div
               key={`${item.label_key ?? item.label ?? item.pick}-${idx}`}
@@ -224,52 +266,22 @@ export function StatsBlock({
               <div className="flex items-center justify-between gap-1.5">
                 <span className="truncate text-[11.5px] font-medium text-muted" title={label}>{label}</span>
                 {missing && (
-                  <Tooltip content={t('blocks.missingData')}>
-                    <span tabIndex={0} className="shrink-0 text-[10px] text-dim">{t('blocks.missingShort')}</span>
-                  </Tooltip>
+                  staticMode ? (
+                    <span className="shrink-0 text-[10px] text-dim">{t('blocks.missingShort')}</span>
+                  ) : (
+                    <Tooltip content={t('blocks.missingData')}>
+                      <span tabIndex={0} className="shrink-0 text-[10px] text-dim">{t('blocks.missingShort')}</span>
+                    </Tooltip>
+                  )
                 )}
               </div>
-              <Tooltip content={tip || undefined} disabled={!tip}>
-                <div
-                  tabIndex={tip ? 0 : undefined}
-                  title={!missing ? text : undefined}
-                  className="flex min-w-0 items-baseline gap-1 outline-offset-2"
-                >
-                  {isDelta ? (
-                    <span
-                      className={cx(
-                        'inline-flex items-center gap-1 font-mono font-semibold tabular-nums tracking-tight leading-none',
-                        isStrip ? 'text-[22px]' : compact ? 'text-base' : 'text-lg',
-                        (item.value as number) === 0 ? 'text-muted' : (item.value as number) > 0 ? 'text-warn' : 'text-info',
-                      )}
-                    >
-                      {(item.value as number) === 0 ? (
-                        <Minus size={16} aria-hidden />
-                      ) : (item.value as number) > 0 ? (
-                        <ArrowUpRight size={16} aria-hidden />
-                      ) : (
-                        <ArrowDownRight size={16} aria-hidden />
-                      )}
-                      <span>{formatSignedDelta(item.value as number, item.unit)}</span>
-                    </span>
-                  ) : (
-                    <>
-                      <span
-                        className={cx(
-                          'truncate font-mono font-semibold tabular-nums tracking-tight leading-none',
-                          isStrip ? 'text-[22px]' : compact ? 'text-base' : 'text-xl',
-                          missing ? 'text-dim' : 'text-fg',
-                        )}
-                      >
-                        {split.num}
-                      </span>
-                      {!missing && split.unit && (
-                        <span className="shrink-0 font-mono text-xs font-medium text-muted">{split.unit}</span>
-                      )}
-                    </>
-                  )}
-                </div>
-              </Tooltip>
+              {staticMode ? (
+                valueNode
+              ) : (
+                <Tooltip content={tip || undefined} disabled={!tip}>
+                  {valueNode}
+                </Tooltip>
+              )}
             </div>
           );
         })}
@@ -410,6 +422,7 @@ export function ChecklistBlock({
 }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
+  const { staticMode } = usePageRenderContext();
   const items = data.items ?? [];
   if (items.length === 0) return null;
 
@@ -423,11 +436,17 @@ export function ChecklistBlock({
 
         return (
           <li key={idx} className="flex items-start gap-2 rounded-md border border-panel-2/80 bg-bg/40 px-2.5 py-1.5 text-[13px] leading-5">
-            <Tooltip content={label}>
-              <span tabIndex={0} className="mt-0.5 inline-flex shrink-0 rounded-full outline-offset-2">
+            {staticMode ? (
+              <span className="mt-0.5 inline-flex shrink-0 rounded-full">
                 <Icon size={15} aria-label={label} className={iconColor} />
               </span>
-            </Tooltip>
+            ) : (
+              <Tooltip content={label}>
+                <span tabIndex={0} className="mt-0.5 inline-flex shrink-0 rounded-full outline-offset-2">
+                  <Icon size={15} aria-label={label} className={iconColor} />
+                </span>
+              </Tooltip>
+            )}
             <span className={cx('min-w-0 flex-1 break-words', result === 'unknown' ? 'text-muted' : 'text-fg')}>
               {item.label_key ? (
                 resolveLabel(item.label_key, item.text, item.label_params)
@@ -532,6 +551,7 @@ export function ActionListBlock({
   interpolations?: Interpolation[];
 }) {
   const { t } = useTranslation('reports');
+  const { staticMode } = usePageRenderContext();
   const items = data.items ?? [];
   if (items.length === 0) return null;
 
@@ -549,7 +569,7 @@ export function ActionListBlock({
                   <InterpolatedText text={item.title} interpolations={interpolations} at={`items[${idx}].title`} />
                 </span>
                 <RefChips refs={item.refs} />
-                {kind === 'approval' && (item.path || item.request_id) && (
+                {!staticMode && kind === 'approval' && (item.path || item.request_id) && (
                   <Link
                     to={item.path ?? `/approvals?scope=all&id=${item.request_id}`}
                     className={buttonClass({ variant: 'secondary', size: 'sm' })}
@@ -565,7 +585,7 @@ export function ActionListBlock({
                   <code className="min-w-0 flex-1 overflow-x-auto whitespace-pre font-mono text-xs text-code-fg">
                     {item.command}
                   </code>
-                  <CopyButton text={item.command} label={t('actions.copyCommand')} showText={false} />
+                  {!staticMode && <CopyButton text={item.command} label={t('actions.copyCommand')} showText={false} />}
                 </div>
               )}
             </li>
@@ -715,20 +735,28 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
   const { t } = useTranslation('reports');
   const formatFinding = useEvidenceFinding();
   const toolLabel = useEvidenceToolLabel();
+  const { staticMode } = usePageRenderContext();
   const [open, setOpen] = useState(false);
   const dot = evidenceStateDot[row.state] ?? 'bg-warn';
   const hasDetail = Boolean(row.summary);
   const refs = row.refs && row.refs.length > 0 ? row.refs : [row.ref];
   const mergedCount = row.count ?? (refs.length > 1 ? refs.length : 1);
+  const showStaticSummary = staticMode && hasDetail && row.state === 'abnormal';
 
   return (
     <li className="px-3 py-2 text-[12.5px] transition-colors hover:bg-panel-2/25">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-        <Tooltip content={t(`evidence.state.${row.state}`, { defaultValue: row.state })}>
-          <span tabIndex={0} className="inline-flex shrink-0 rounded-full">
+        {staticMode ? (
+          <span className="inline-flex shrink-0 rounded-full" aria-label={t(`evidence.state.${row.state}`, { defaultValue: row.state })}>
             <span aria-hidden className={cx('size-2 rounded-full', dot)} />
           </span>
-        </Tooltip>
+        ) : (
+          <Tooltip content={t(`evidence.state.${row.state}`, { defaultValue: row.state })}>
+            <span tabIndex={0} className="inline-flex shrink-0 rounded-full">
+              <span aria-hidden className={cx('size-2 rounded-full', dot)} />
+            </span>
+          </Tooltip>
+        )}
         <span className="shrink-0 rounded bg-panel-2 px-1.5 py-px text-[11px] font-medium text-muted">
           {toolLabel(row.tool)}
         </span>
@@ -741,7 +769,7 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
           {formatFinding(row)}
         </span>
         <RefChips refs={refs} className="shrink-0" />
-        {hasDetail && (
+        {!staticMode && hasDetail && (
           <button
             type="button"
             aria-expanded={open}
@@ -752,8 +780,8 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
           </button>
         )}
       </div>
-      {open && row.summary && (
-        <pre className="m-0 mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-code-bg px-2.5 py-1.5 font-mono text-[11.5px] leading-4 text-code-fg">
+      {(showStaticSummary || open) && row.summary && (
+        <pre className="m-0 mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-code-bg px-2.5 py-1.5 font-mono text-[11.5px] leading-4 text-code-fg print:max-h-none">
           {row.summary}
         </pre>
       )}
@@ -888,7 +916,7 @@ export function TableBlock({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="overflow-x-auto rounded-lg border border-panel-2">
+      <div className="overflow-x-auto rounded-lg border border-panel-2 print:overflow-visible">
         <Table className="text-xs">
           <THead className="bg-panel-2/40">
             <Tr>

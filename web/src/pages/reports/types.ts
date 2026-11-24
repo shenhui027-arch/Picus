@@ -550,3 +550,49 @@ export interface ChartBlockData {
   links?: ChartSankeyLink[];
   nodes?: string[];
 }
+
+/* ---------- Batch 5: Version diff, subscription, and export ---------- */
+
+export interface DiffHeader extends ResolvedHeader {
+  object?: string;
+  status: string;
+}
+
+export interface HeaderDiff {
+  before: DiffHeader;
+  after: DiffHeader;
+}
+
+export type BlockChangeKind = 'added' | 'removed' | 'moved' | 'changed';
+
+export interface BlockChange {
+  key: string;
+  changes: BlockChangeKind[];
+  before?: ResolvedBlock;
+  after?: ResolvedBlock;
+  before_index?: number;
+  after_index?: number;
+}
+
+export interface VersionDiff {
+  from: number;
+  to: number;
+  header?: HeaderDiff;
+  blocks: BlockChange[];
+}
+
+export interface PageSubscription {
+  subscribed: boolean;
+  target_status: 'ready' | 'missing_target' | string;
+}
+
+export interface VersionExport {
+  id: number;
+  version: number;
+  exported_at: string;
+  timezone: string;
+  language: string;
+  status: string;
+  object?: string;
+  snapshot: PageSnapshot;
+}

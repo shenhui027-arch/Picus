@@ -1,16 +1,22 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BookmarkPlus,
+  ChevronDown,
+  Download,
   ExternalLink,
+  FileCode,
+  GitCompare,
   Globe,
   History,
   Lock,
+  Printer,
   RotateCcw,
   Share2,
   Trash2,
 } from 'lucide-react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/session';
@@ -19,6 +25,10 @@ import {
   Button,
   buttonClass,
   ConfirmDialog,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   EmptyState,
   IconButton,
   Page,
@@ -28,6 +38,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Spinner,
   Tooltip,
   toast,
 } from '../../ui';
@@ -35,6 +46,7 @@ import { Ago } from '../../ui/Time';
 import { useTimezone } from '../incidents/time';
 import {
   describeError,
+  fetchVersionExport,
   forgetDeletedPage,
   rememberDeletedPage,
   useDeletePage,
@@ -42,9 +54,13 @@ import {
   useRestorePage,
 } from './api';
 import { PageView } from './blocks/PageView';
+import { downloadOfflineHtml } from './exportHtml';
 import { usePageLabels } from './labels';
+import './print.css';
+import { ReportPrintView } from './ReportPrintView';
 import { SaveTemplateDialog } from './SaveTemplateDialog';
 import { ShareDialog } from './ShareDialog';
+import { SubscriptionControl, SubscriptionTargetBadge } from './SubscriptionControl';
 
 function DetailSkeleton() {
   return (
@@ -68,8 +84,11 @@ export function ReportDetailPage() {
   const { resolveLabel } = usePageLabels();
   const timezone = useTimezone();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const me = useMe();
   const { id: rawId, version: rawVersion } = useParams<{ id: string; version?: string }>();
+  const [searchParams] = useSearchParams();
+  const printMode = searchParams.get('print') === '1';
 
   const pageId = useMemo(() => {
     const n = Number.parseInt(rawId ?? '', 10);
@@ -89,6 +108,7 @@ export function ReportDetailPage() {
   const [shareOpen, setShareOpen] = useState(false);
   const [saveTplOpen, setSaveTplOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [exportingHtml, setExportingHtml] = useState(false);
 
   const page = detail.data;
   const pageTitle = page
@@ -152,6 +172,20 @@ export function ReportDetailPage() {
     });
   };
 
+  const handleDownloadHtml = async () => {
+    if (!page || exportingHtml) return;
+    setExportingHtml(true);
+    try {
+      const exported = await fetchVersionExport(page.id, page.version);
+      await downloadOfflineHtml(exported, queryClient);
+      toast({ title: t('export.htmlDownloaded'), tone: 'ok' });
+    } catch (err) {
+      toast({ title: describeError(err, t('export.exportFailed')), tone: 'bad' });
+    } finally {
+      setExportingHtml(false);
+    }
+  };
+
   if (pageId === null) {
     return (
       <Page>
@@ -172,10 +206,43 @@ export function ReportDetailPage() {
     );
   }
 
+  if (printMode) {
+    if (versionNum !== null) {
+      return (
+        <ReportPrintView
+          pageId={pageId}
+          version={versionNum}
+          backTo={`/reports/${pageId}/v/${versionNum}`}
+        />
+      );
+    }
+    if (page) {
+      return (
+        <ReportPrintView
+          pageId={pageId}
+          version={page.version}
+          backTo={`/reports/${pageId}`}
+        />
+      );
+    }
+    if (detail.isPending) {
+      return (
+        <Page>
+          <DetailSkeleton />
+        </Page>
+      );
+    }
+  }
+
   const is404 = detail.error instanceof ApiError && detail.error.status === 404;
+  const isVersionUnavailable =
+    detail.error instanceof ApiError && detail.error.code === 'pages.version_unavailable';
   const isAdmin = me.data?.role === 'admin';
   const hasOrigin = Boolean(page?.open_path && page.open_path !== page.path);
   const isHistorical = Boolean(page && versionNum !== null && page.version < page.current_version);
+  const canCompare = Boolean(page && page.current_version >= 2);
+  const compareFrom = page ? (page.version > 1 ? page.version - 1 : 1) : 1;
+  const compareTo = page ? (page.version > 1 ? page.version : page.current_version) : 1;
   const snapHeaderTitle = page
     ? resolveLabel(page.snapshot.header.title_key, page.snapshot.header.title)
     : '';
@@ -230,6 +297,68 @@ export function ReportDetailPage() {
                   </SelectContent>
                 </Select>
               </div>
+            )}
+
+            {page && (
+              canCompare ? (
+                <Link
+                  to={`/reports/${page.id}/diff?from=${compareFrom}&to=${compareTo}`}
+                  aria-label={t('diff.compareButton')}
+                  className={buttonClass({ variant: 'secondary', size: 'sm' })}
+                >
+                  <GitCompare size={13} aria-hidden />
+                  <span className="hidden md:inline">{t('diff.compareButton')}</span>
+                </Link>
+              ) : (
+                <Tooltip content={t('diff.singleVersionHint')}>
+                  <span tabIndex={0} className="inline-flex">
+                    <Button size="sm" variant="secondary" disabled aria-label={t('diff.compareButton')}>
+                      <GitCompare size={13} aria-hidden />
+                      <span className="hidden md:inline">{t('diff.compareButton')}</span>
+                    </Button>
+                  </span>
+                </Tooltip>
+              )
+            )}
+
+            {page && <SubscriptionControl pageId={page.id} />}
+
+            {page && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={exportingHtml}
+                    aria-label={t('export.button')}
+                  >
+                    {exportingHtml ? <Spinner size={12} /> : <Download size={13} aria-hidden />}
+                    <span className="hidden md:inline">{t('export.button')}</span>
+                    <ChevronDown size={12} aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuItem
+                    onSelect={() => navigate(`/reports/${page.id}/v/${page.version}?print=1`)}
+                  >
+                    <Printer size={14} aria-hidden className="text-muted" />
+                    <div className="flex min-w-0 flex-col">
+                      <span>{t('export.pdf')}</span>
+                      <span className="text-[11px] text-dim">{t('export.pdfHint')}</span>
+                    </div>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={exportingHtml}
+                    onSelect={() => void handleDownloadHtml()}
+                  >
+                    <FileCode size={14} aria-hidden className="text-muted" />
+                    <div className="flex min-w-0 flex-col">
+                      <span>{t('export.html')}</span>
+                      <span className="text-[11px] text-dim">{t('export.htmlHint')}</span>
+                    </div>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
 
             {page && hasOrigin && (
@@ -301,6 +430,7 @@ export function ReportDetailPage() {
                 <span aria-hidden>·</span>
                 <Ago at={page.published_at || page.updated_at} timezone={timezone} />
               </span>
+              <SubscriptionTargetBadge pageId={page.id} />
             </div>
           )}
         </div>
@@ -311,7 +441,13 @@ export function ReportDetailPage() {
         <div className="rounded-[12px] border border-line bg-panel">
           <EmptyState
             tone={is404 ? 'neutral' : 'bad'}
-            title={is404 ? t('detail.notFoundTitle') : t('detail.loadFailed')}
+            title={
+              isVersionUnavailable
+                ? t('detail.versionUnavailableTitle')
+                : is404
+                  ? t('detail.notFoundTitle')
+                  : t('detail.loadFailed')
+            }
             action={
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <Link
@@ -329,7 +465,7 @@ export function ReportDetailPage() {
                     {t('detail.backToLatest')}
                   </Link>
                 )}
-                {is404 && isAdmin && (
+                {is404 && isAdmin && !isVersionUnavailable && (
                   <Button
                     size="sm"
                     variant="primary"
@@ -348,7 +484,9 @@ export function ReportDetailPage() {
               </div>
             }
           >
-            {describeError(detail.error, t('detail.notFoundHint'))}
+            {isVersionUnavailable
+              ? t('detail.versionUnavailableHint')
+              : describeError(detail.error, t('detail.notFoundHint'))}
           </EmptyState>
         </div>
       ) : (
@@ -365,12 +503,20 @@ export function ReportDetailPage() {
                   latest: page.current_version,
                 })}
               </span>
-              <Link
-                to={`/reports/${page.id}`}
-                className="font-medium text-fg underline-offset-2 hover:underline"
-              >
-                {t('detail.backToLatest')}
-              </Link>
+              <div className="flex flex-wrap items-center gap-3">
+                <Link
+                  to={`/reports/${page.id}/diff?from=${page.version}&to=${page.current_version}`}
+                  className="font-medium text-accent-fg underline-offset-2 hover:underline"
+                >
+                  {t('detail.compareWithLatest')}
+                </Link>
+                <Link
+                  to={`/reports/${page.id}`}
+                  className="font-medium text-fg underline-offset-2 hover:underline"
+                >
+                  {t('detail.backToLatest')}
+                </Link>
+              </div>
             </div>
           )}
 

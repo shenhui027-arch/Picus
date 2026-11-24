@@ -1,12 +1,39 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatClock, formatDateTime, formatNumber } from '../../../../lib/format';
-import { readChartTheme, seriesColor } from '../../../../ui/chart/theme';
+import { readChartTheme, seriesColor, type ChartTheme } from '../../../../ui/chart/theme';
+import { useTimezone } from '../../../incidents/time';
 import { formatMetricValue, formatUnitLabel } from '../../format';
 import { usePageLabels } from '../../labels';
 import type { ChartBlockData } from '../../types';
 import { usePageRenderContext } from '../RichText';
 import { resolveLineSeriesVisuals } from './buildOption';
+
+const cssVarTheme: ChartTheme = {
+  bg: 'var(--color-bg)',
+  panel: 'var(--color-panel)',
+  panel2: 'var(--color-panel-2)',
+  line: 'var(--color-line)',
+  lineStrong: 'var(--color-line-strong)',
+  text: 'var(--color-fg)',
+  muted: 'var(--color-muted)',
+  dim: 'var(--color-dim)',
+  accent: 'var(--color-accent-fg)',
+  ok: 'var(--color-ok)',
+  warn: 'var(--color-warn)',
+  danger: 'var(--color-bad)',
+  bar: 'var(--color-bar)',
+  series: [
+    'var(--color-series-1)',
+    'var(--color-series-2)',
+    'var(--color-series-3)',
+    'var(--color-series-4)',
+    'var(--color-series-5)',
+    'var(--color-series-6)',
+  ],
+  fontSans: 'var(--font-sans)',
+  fontMono: 'var(--font-mono)',
+};
 
 function formatAxisTime(tsMs: number, timezone: string | undefined, includeDate: boolean): string {
   const iso = new Date(tsMs).toISOString();
@@ -29,19 +56,27 @@ function niceRange(values: number[]): [number, number] {
   return [lo, hi];
 }
 
-/** Synchronous pure-SVG chart renderer for thumbnail previews (no ECharts async loading). */
+/** Synchronous pure-SVG chart renderer for thumbnail previews and static export/print views. */
 export function PreviewChartSvg({
   data,
   compact,
+  staticMode = false,
 }: {
   data: ChartBlockData;
   compact?: boolean;
+  staticMode?: boolean;
 }) {
   const { t } = useTranslation('reports');
   const { resolveSliceLabel } = usePageLabels();
   const { timezone: pageTz } = usePageRenderContext();
-  const theme = useMemo(() => readChartTheme(null), []);
+  const siteTz = useTimezone();
+  const timezone = pageTz || siteTz;
+  const theme = useMemo(() => (staticMode ? cssVarTheme : readChartTheme(null)), [staticMode]);
   const kind = data.kind ?? 'line';
+  const kindLabel = t(`chart.kinds.${kind}`, { defaultValue: kind });
+  const svgAriaProps = staticMode
+    ? ({ role: 'img' as const, 'aria-label': kindLabel })
+    : ({ 'aria-hidden': true as const });
 
   if (kind === 'line' || kind === 'area') {
     const series = data.series ?? [];
@@ -79,7 +114,7 @@ export function PreviewChartSvg({
     const [min1, max1] = niceRange(vals1.length > 0 ? vals1 : [0, 1]);
 
     const w = 520;
-    const h = compact ? 148 : 176;
+    const h = staticMode ? (compact ? 156 : 196) : compact ? 148 : 176;
     const padL = 52;
     const padR = hasAxis1 ? 52 : 14;
     const padT = axisUnits ? 18 : 10;
@@ -99,10 +134,15 @@ export function PreviewChartSvg({
     const rightUnit = axisUnits ? axisUnits[1] : undefined;
     const leftColor = axisUnits ? theme.danger : theme.dim;
     const rightColor = theme.accent;
+    const hlStart = typeof data.highlight?.start === 'number' ? data.highlight.start : undefined;
+    const hlEnd = typeof data.highlight?.end === 'number' ? data.highlight.end : undefined;
 
     return (
       <div className="flex flex-col gap-2">
-        <svg viewBox={`0 0 ${w} ${h}`} className="block h-auto w-full select-none overflow-visible" aria-hidden>
+        {staticMode && data.highlight?.text && (
+          <p className="m-0 text-[11px] text-dim">{data.highlight.text}</p>
+        )}
+        <svg viewBox={`0 0 ${w} ${h}`} className="block h-auto w-full select-none overflow-visible" {...svgAriaProps}>
           {[0, 0.33, 0.67, 1].map((ratio, idx) => {
             const y = padT + ratio * innerH;
             const v0 = max0 - ratio * (max0 - min0);
@@ -133,6 +173,28 @@ export function PreviewChartSvg({
                 </text>
               )}
             </>
+          )}
+
+          {hlStart !== undefined && hlEnd !== undefined && (
+            <rect
+              x={Math.max(padL, xOf(hlStart))}
+              y={padT}
+              width={Math.max(2, Math.min(w - padR, xOf(hlEnd)) - Math.max(padL, xOf(hlStart)))}
+              height={innerH}
+              fill={theme.accent}
+              fillOpacity="0.12"
+            />
+          )}
+          {hlStart !== undefined && hlEnd === undefined && (
+            <line
+              x1={xOf(hlStart)}
+              y1={padT}
+              x2={xOf(hlStart)}
+              y2={padT + innerH}
+              stroke={theme.warn}
+              strokeDasharray="3 3"
+              strokeWidth="1.2"
+            />
           )}
 
           {thresholdVal !== null && (
@@ -195,7 +257,7 @@ export function PreviewChartSvg({
             const anchor = idx === 0 ? 'start' : idx === 2 ? 'end' : 'middle';
             return (
               <text key={idx} x={x} y={h - 4} textAnchor={anchor} fill={theme.dim} fontSize="10" fontFamily={theme.fontMono}>
-                {formatAxisTime(ts, pageTz, includeDate)}
+                {formatAxisTime(ts, timezone, includeDate)}
               </text>
             );
           })}
@@ -226,17 +288,73 @@ export function PreviewChartSvg({
   }
 
   if (kind === 'bar' || kind === 'stacked_bar') {
-    const cats = (data.categories ?? []).slice(0, 6);
-    if (cats.length === 0) return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
+    const rawCats = data.categories ?? [];
+    if (rawCats.length === 0) return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
+    const cats = staticMode ? rawCats : rawCats.slice(0, 6);
+    const unit = data.unit || rawCats[0]?.unit;
+    const isStacked = kind === 'stacked_bar' || Boolean(data.stack);
+    const seriesNames = [...new Set(cats.map(c => c.series).filter((s): s is string => Boolean(s)))];
+
+    if (staticMode && isStacked && seriesNames.length > 1) {
+      const grouped = new Map<string, Map<string, number>>();
+      for (const c of cats) {
+        const sName = c.series || 'value';
+        const row = grouped.get(c.label) ?? new Map<string, number>();
+        row.set(sName, (row.get(sName) ?? 0) + Math.max(0, c.value));
+        grouped.set(c.label, row);
+      }
+      const rows = [...grouped.entries()].map(([label, map]) => {
+        const total = [...map.values()].reduce((acc, n) => acc + n, 0);
+        return { label, map, total };
+      });
+      const maxTotal = Math.max(1e-6, ...rows.map(r => r.total));
+
+      return (
+        <div className="flex flex-col gap-2.5">
+          <div className="flex flex-col gap-2">
+            {rows.map((row, rIdx) => (
+              <div key={`${row.label}-${rIdx}`} className="flex items-center gap-2.5 text-xs">
+                <span className="w-28 shrink-0 truncate font-mono text-muted" title={row.label}>{row.label}</span>
+                <div className="flex h-2.5 flex-1 overflow-hidden rounded-full bg-panel-2">
+                  {seriesNames.map((sName, sIdx) => {
+                    const val = row.map.get(sName) ?? 0;
+                    if (val <= 0) return null;
+                    const pct = (val / maxTotal) * 100;
+                    return (
+                      <div
+                        key={sName}
+                        className="h-full first:rounded-l-full last:rounded-r-full"
+                        style={{ width: `${pct}%`, background: seriesColor(theme, sIdx) }}
+                      />
+                    );
+                  })}
+                </div>
+                <span className="w-16 shrink-0 text-right font-mono font-semibold tabular-nums text-fg">
+                  {formatMetricValue(row.total, unit)}
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-panel-2/70 pt-2 text-[11px]">
+            {seriesNames.map((sName, sIdx) => (
+              <span key={sName} className="inline-flex items-center gap-1.5">
+                <span aria-hidden className="size-2 shrink-0 rounded-sm" style={{ background: seriesColor(theme, sIdx) }} />
+                <span className="text-muted">{sName}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
     const maxV = Math.max(1e-6, ...cats.map(c => Math.abs(c.value)));
-    const unit = data.unit || cats[0]?.unit;
     return (
       <div className="flex flex-col gap-2">
         {cats.map((c, idx) => {
           const pct = Math.max(6, Math.round((Math.abs(c.value) / maxV) * 100));
           return (
             <div key={`${c.label}-${idx}`} className="flex items-center gap-2.5 text-xs">
-              <span className="w-28 shrink-0 truncate font-mono text-muted">{c.label}</span>
+              <span className="w-28 shrink-0 truncate font-mono text-muted" title={c.label}>{c.label}</span>
               <div className="h-2 flex-1 overflow-hidden rounded-full bg-panel-2">
                 <div
                   className="h-full rounded-full"
@@ -254,7 +372,8 @@ export function PreviewChartSvg({
   }
 
   if (kind === 'pie' || kind === 'donut') {
-    const slices = (data.slices ?? []).slice(0, 5);
+    const rawSlices = data.slices ?? [];
+    const slices = staticMode ? rawSlices : rawSlices.slice(0, 5);
     const total = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0);
     if (total <= 0) return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
     const r = 28;
@@ -265,7 +384,7 @@ export function PreviewChartSvg({
 
     return (
       <div className="flex items-center gap-5 py-2">
-        <svg viewBox="0 0 80 80" className="size-24 shrink-0 -rotate-90" aria-hidden>
+        <svg viewBox="0 0 80 80" className="size-24 shrink-0 -rotate-90" {...svgAriaProps}>
           {slices.map((s, idx) => {
             const len = (Math.max(0, s.value) / total) * circ;
             const el = (
@@ -286,17 +405,21 @@ export function PreviewChartSvg({
           })}
         </svg>
         <div className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs">
-          {slices.map((s, idx) => (
-            <div key={idx} className="flex items-center justify-between gap-2">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className="size-2 shrink-0 rounded-full" style={{ background: colorOf(s.key, idx) }} />
-                <span className="truncate text-muted">{resolveSliceLabel(s.key, s.label)}</span>
-              </span>
-              <span className="shrink-0 font-mono font-semibold tabular-nums text-fg">
-                {formatMetricValue(s.value, s.unit || data.unit)}
-              </span>
-            </div>
-          ))}
+          {slices.map((s, idx) => {
+            const pct = Math.round((Math.max(0, s.value) / total) * 1000) / 10;
+            return (
+              <div key={idx} className="flex items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="size-2 shrink-0 rounded-full" style={{ background: colorOf(s.key, idx) }} />
+                  <span className="truncate text-muted">{resolveSliceLabel(s.key, s.label)}</span>
+                </span>
+                <span className="shrink-0 font-mono font-semibold tabular-nums text-fg">
+                  {formatMetricValue(s.value, s.unit || data.unit)}
+                  {staticMode && <span className="ml-1.5 font-normal text-dim">{pct}%</span>}
+                </span>
+              </div>
+            );
+          })}
         </div>
       </div>
     );
@@ -306,14 +429,25 @@ export function PreviewChartSvg({
     const val = typeof data.field?.value === 'number' ? data.field.value : null;
     const unit = data.field?.unit || data.unit;
     const pct = val === null ? 0 : Math.max(0, Math.min(100, unit === 'ratio' ? val * 100 : val));
+    const thrVal =
+      data.threshold && data.threshold.state === 'ok' && typeof data.threshold.value === 'number'
+        ? data.threshold.value
+        : null;
+    const thrPct = thrVal === null ? null : unit === 'ratio' ? thrVal * 100 : thrVal;
+    let gaugeColor = data.palette === 'capacity' ? theme.ok : theme.accent;
+    if (thrPct !== null) {
+      if (pct >= thrPct) gaugeColor = theme.danger;
+      else if (pct >= thrPct * 0.8) gaugeColor = theme.warn;
+      else gaugeColor = theme.ok;
+    }
     return (
       <div className="flex items-center justify-center py-2">
-        <svg viewBox="0 0 160 88" className="h-28 w-44" aria-hidden>
+        <svg viewBox="0 0 160 88" className="h-28 w-44" {...svgAriaProps}>
           <path d="M 24 72 A 56 56 0 0 1 136 72" fill="none" stroke={theme.panel2} strokeWidth="10" strokeLinecap="round" />
           <path
             d="M 24 72 A 56 56 0 0 1 136 72"
             fill="none"
-            stroke={theme.ok}
+            stroke={gaugeColor}
             strokeWidth="10"
             strokeLinecap="round"
             strokeDasharray={`${(pct / 100) * 175.9} 175.9`}
@@ -329,13 +463,85 @@ export function PreviewChartSvg({
   if (kind === 'heatmap') {
     const pts = data.points ?? [];
     if (pts.length === 0) return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
-    const xs = [...new Set(pts.map(p => String(p.x)))].slice(0, 12);
-    const ys = [...new Set(pts.map(p => String(p.y)))].slice(0, 8);
-    const maxVal = Math.max(1e-6, ...pts.map(p => (typeof p.value === 'number' ? p.value : 0)));
+    const xs = [...new Set(pts.map(p => String(p.x)))].slice(0, staticMode ? 24 : 12);
+    const ys = [...new Set(pts.map(p => String(p.y)))].slice(0, staticMode ? 16 : 8);
+    const vals = pts.map(p => p.value).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    const minVal = vals.length > 0 ? Math.min(...vals) : 0;
+    const maxVal = Math.max(1e-6, ...(vals.length > 0 ? vals : [0]));
+
+    if (staticMode) {
+      const formatX = (raw: string) =>
+        data.time_x && Number.isFinite(Number(raw))
+          ? formatAxisTime(Number(raw), timezone, Number(xs.at(-1)) - Number(xs[0]) > 20 * 3_600_000)
+          : raw;
+      const padL = 78;
+      const padR = 10;
+      const padT = 8;
+      const padB = 22;
+      const svgW = 460;
+      const rowH = 18;
+      const svgH = Math.max(116, padT + padB + ys.length * rowH);
+      const cw = (svgW - padL - padR) / Math.max(1, xs.length);
+      const ch = (svgH - padT - padB) / Math.max(1, ys.length);
+      return (
+        <div className="flex flex-col gap-2">
+          <svg viewBox={`0 0 ${svgW} ${svgH}`} className="block h-auto w-full" {...svgAriaProps}>
+            {ys.map((yLabel, yi) => (
+              <text
+                key={`${yLabel}-${yi}`}
+                x={padL - 6}
+                y={padT + yi * ch + ch / 2 + 3.5}
+                textAnchor="end"
+                fill={theme.muted}
+                fontSize="9.5"
+                fontFamily={theme.fontMono}
+              >
+                {yLabel.length > 11 ? `${yLabel.slice(0, 10)}…` : yLabel}
+              </text>
+            ))}
+            {pts.map((p, idx) => {
+              const xi = xs.indexOf(String(p.x));
+              const yi = ys.indexOf(String(p.y));
+              if (xi < 0 || yi < 0 || typeof p.value !== 'number') return null;
+              return (
+                <rect
+                  key={idx}
+                  x={padL + xi * cw + 1}
+                  y={padT + yi * ch + 1}
+                  width={Math.max(2, cw - 2)}
+                  height={Math.max(2, ch - 2)}
+                  rx="2"
+                  fill={theme.accent}
+                  fillOpacity={0.14 + Math.min(1, Math.max(0, p.value / maxVal)) * 0.82}
+                />
+              );
+            })}
+            {xs.length > 0 && (
+              <>
+                <text x={padL} y={svgH - 4} textAnchor="start" fill={theme.dim} fontSize="9.5" fontFamily={theme.fontMono}>
+                  {formatX(xs[0])}
+                </text>
+                {xs.length > 1 && (
+                  <text x={svgW - padR} y={svgH - 4} textAnchor="end" fill={theme.dim} fontSize="9.5" fontFamily={theme.fontMono}>
+                    {formatX(xs[xs.length - 1])}
+                  </text>
+                )}
+              </>
+            )}
+          </svg>
+          <div className="flex items-center justify-end gap-2 font-mono text-[10.5px] tabular-nums text-dim">
+            <span>{formatMetricValue(minVal, data.unit)}</span>
+            <span className="h-1.5 w-16 rounded-full" style={{ background: `linear-gradient(to right, ${theme.panel2}, ${theme.accent})` }} />
+            <span>{formatMetricValue(maxVal, data.unit)}</span>
+          </div>
+        </div>
+      );
+    }
+
     const cw = 360 / Math.max(1, xs.length);
     const ch = 120 / Math.max(1, ys.length);
     return (
-      <svg viewBox="0 0 360 120" className="block h-auto w-full" aria-hidden>
+      <svg viewBox="0 0 360 120" className="block h-auto w-full" {...svgAriaProps}>
         {pts.map((p, idx) => {
           const xi = xs.indexOf(String(p.x));
           const yi = ys.indexOf(String(p.y));
@@ -359,7 +565,7 @@ export function PreviewChartSvg({
   }
 
   if (kind === 'scatter') {
-    const pts = (data.points ?? []).slice(0, 24);
+    const pts = staticMode ? (data.points ?? []) : (data.points ?? []).slice(0, 24);
     const numsX = pts.map(p => Number(p.x)).filter(Number.isFinite);
     const numsY = pts.map(p => Number(p.y)).filter(Number.isFinite);
     if (numsX.length === 0 || numsY.length === 0) return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
@@ -368,30 +574,59 @@ export function PreviewChartSvg({
     const minY = Math.min(...numsY);
     const maxY = Math.max(minY + 1, ...numsY);
     return (
-      <svg viewBox="0 0 360 120" className="block h-auto w-full" aria-hidden>
-        {pts.map((p, idx) => (
-          <circle
-            key={idx}
-            cx={18 + ((Number(p.x) - minX) / (maxX - minX)) * 324}
-            cy={104 - ((Number(p.y) - minY) / (maxY - minY)) * 88}
-            r="4.5"
-            fill={seriesColor(theme, idx)}
-            fillOpacity="0.85"
-          />
-        ))}
-      </svg>
+      <div className="flex flex-col gap-1.5">
+        <svg viewBox="0 0 360 128" className="block h-auto w-full" {...svgAriaProps}>
+          {staticMode && (
+            <>
+              <line x1={18} y1={16} x2={342} y2={16} stroke={theme.panel2} strokeDasharray="3 3" strokeWidth="1" />
+              <line x1={18} y1={60} x2={342} y2={60} stroke={theme.panel2} strokeDasharray="3 3" strokeWidth="1" />
+              <line x1={18} y1={104} x2={342} y2={104} stroke={theme.line} strokeWidth="1" />
+            </>
+          )}
+          {pts.map((p, idx) => (
+            <circle
+              key={idx}
+              cx={18 + ((Number(p.x) - minX) / (maxX - minX)) * 324}
+              cy={104 - ((Number(p.y) - minY) / (maxY - minY)) * 88}
+              r="4.5"
+              fill={seriesColor(theme, idx)}
+              fillOpacity="0.85"
+            />
+          ))}
+        </svg>
+        {staticMode && (
+          <div className="flex items-center justify-between font-mono text-[10.5px] tabular-nums text-dim">
+            <span>{`Y: ${formatMetricValue(minY, data.unit)} – ${formatMetricValue(maxY, data.unit)}`}</span>
+            <span>{`${pts.length} ${t('chart.kinds.scatter')}`}</span>
+          </div>
+        )}
+      </div>
     );
   }
 
   if (kind === 'sankey') {
-    const links = (data.links ?? []).slice(0, 5);
+    const links = staticMode ? (data.links ?? []) : (data.links ?? []).slice(0, 5);
     if (links.length === 0) return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
+    const maxLink = Math.max(1e-6, ...links.map(l => Math.abs(l.value)));
     return (
       <div className="flex flex-col gap-1.5 text-xs font-mono">
         {links.map((l, idx) => (
-          <div key={idx} className="flex items-center justify-between gap-2 rounded bg-bg/50 px-2.5 py-1">
-            <span className="truncate text-muted">{`${l.from} → ${l.to}`}</span>
-            <span className="shrink-0 font-semibold text-fg">{formatNumber(l.value)}</span>
+          <div key={idx} className="flex flex-col gap-1 rounded bg-bg/50 px-2.5 py-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-muted">{`${l.from} → ${l.to}`}</span>
+              <span className="shrink-0 font-semibold text-fg">{formatNumber(l.value)}</span>
+            </div>
+            {staticMode && (
+              <div className="h-1 overflow-hidden rounded-full bg-panel-2">
+                <div
+                  className="h-full rounded-full"
+                  style={{
+                    width: `${Math.max(4, Math.round((Math.abs(l.value) / maxLink) * 100))}%`,
+                    background: seriesColor(theme, idx),
+                  }}
+                />
+              </div>
+            )}
           </div>
         ))}
       </div>

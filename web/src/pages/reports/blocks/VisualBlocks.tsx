@@ -60,10 +60,11 @@ function RcaCandidateRow({
 }) {
   const { t } = useTranslation('reports');
   const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca' });
-  const { timezone: pageTz } = usePageRenderContext();
+  const { timezone: pageTz, staticMode } = usePageRenderContext();
   const siteTz = useTimezone();
   const timezone = pageTz || siteTz;
   const [open, setOpen] = useState(item.status === 'adopted');
+  const expanded = Boolean(staticMode) || open;
   const neutral = new Set(item.neutral_signals ?? []);
   const barVal = typeof item.bar === 'number' && item.bar > 0 ? item.bar : null;
   const barPct = barVal !== null && maxBar > 0 ? Math.max(8, Math.round((barVal / maxBar) * 100)) : 0;
@@ -88,67 +89,138 @@ function RcaCandidateRow({
     ? `${item.first_failure.service}${item.first_failure.operation ? ` · ${item.first_failure.operation}` : ''}${item.first_failure.peer ? ` → ${item.first_failure.peer}` : ''}`
     : null;
 
+  const headerInner = (
+    <>
+      <span className="w-4 shrink-0 font-mono text-xs tabular-nums text-dim">{index + 1}</span>
+      <span className="max-w-[180px] truncate font-mono text-[13px] font-semibold text-fg">
+        {item.object ?? tInv('unknown')}
+      </span>
+      {item.kind && (
+        <Badge tone="neutral">{tInv(`kind.${item.kind}`, { defaultValue: item.kind })}</Badge>
+      )}
+      <div className="flex min-w-[100px] flex-1 items-center gap-2">
+        <div className="h-2 min-w-[72px] max-w-[180px] flex-1 overflow-hidden rounded-full bg-panel-2">
+          {barVal !== null ? (
+            <div
+              className={cx(
+                'h-full rounded-full transition-[width] motion-base',
+                item.status === 'adopted'
+                  ? 'bg-ok'
+                  : item.status === 'excluded'
+                    ? 'bg-dim/70'
+                    : 'bg-accent-fg',
+              )}
+              style={{ width: `${barPct}%` }}
+            />
+          ) : (
+            <div className="h-full w-full border border-dashed border-line-strong/60 bg-transparent" />
+          )}
+        </div>
+        <div className="hidden items-center gap-1 sm:flex" aria-hidden>
+          {rcaDims.map(dim => {
+            const rank = item.ranks?.[dim];
+            const known = typeof rank === 'number' && rank > 0 && !neutral.has(dim);
+            const dotEl = (
+              <span
+                key={dim}
+                className={cx(
+                  'size-1.5 rounded-full',
+                  known ? (item.status === 'adopted' ? 'bg-ok' : 'bg-accent-fg') : 'bg-line-strong',
+                )}
+              />
+            );
+            if (staticMode) return dotEl;
+            return (
+              <Tooltip
+                key={dim}
+                content={`${tInv(`signal.${dim}`)}: ${known ? `#${rank}` : tInv('unknown')}`}
+              >
+                {dotEl}
+              </Tooltip>
+            );
+          })}
+        </div>
+      </div>
+      <Badge tone={statusTone}>{statusLabel}</Badge>
+      {!staticMode && (
+        <ChevronRight
+          size={14}
+          aria-hidden
+          className={cx('motion-base shrink-0 text-dim transition-transform', expanded && 'rotate-90')}
+        />
+      )}
+    </>
+  );
+
+  const detailContent = (
+    <div className="mt-2 flex flex-col gap-2 border-t border-panel-2 pt-2 pl-6 text-xs">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted">
+        <span className="font-mono text-[11px] text-dim">
+          {t('ranking.coverage', { count: item.coverage ?? 0, total: 5 })}
+        </span>
+        {rcaDims.map(dim => {
+          const rank = item.ranks?.[dim];
+          const known = typeof rank === 'number' && rank > 0 && !neutral.has(dim);
+          return (
+            <span key={dim} className="inline-flex items-center gap-1">
+              <span className="text-dim">{tInv(`signal.${dim}`)}</span>
+              <span className={cx('font-mono tabular-nums', known ? 'font-semibold text-fg' : 'text-dim')}>
+                {known ? `#${rank}` : tInv('unknown')}
+              </span>
+            </span>
+          );
+        })}
+      </div>
+      {(firstFailure || onsetStr) && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted">
+          {firstFailure && (
+            <span>
+              {tInv('firstFailure')} <span className="font-mono text-code-fg">{firstFailure}</span>
+            </span>
+          )}
+          {onsetStr && (
+            <span>
+              {tInv('onset')} <span className="font-mono text-code-fg">{onsetStr}</span>
+            </span>
+          )}
+        </div>
+      )}
+      {supports.length + against.length > 0 && (
+        <ul className="m-0 flex list-none flex-col gap-1 p-0">
+          {supports.map((s, idx) => (
+            <li key={`s-${idx}`} className="flex items-start gap-1.5 text-muted">
+              <Badge tone="ok">{tInv('supports')}</Badge>
+              <span className="min-w-0 flex-1 break-words">{s.text}</span>
+            </li>
+          ))}
+          {against.map((a, idx) => (
+            <li key={`a-${idx}`} className="flex items-start gap-1.5 text-muted">
+              <Badge tone="warn">{tInv('against')}</Badge>
+              <span className="min-w-0 flex-1 break-words">{a.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+
   return (
     <li className="rounded-lg border border-panel-2 bg-bg/45 px-3 py-2">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(prev => !prev)}
-          className="motion-fast flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5 text-left transition-colors hover:text-accent-fg"
-        >
-          <span className="w-4 shrink-0 font-mono text-xs tabular-nums text-dim">{index + 1}</span>
-          <span className="max-w-[180px] truncate font-mono text-[13px] font-semibold text-fg">
-            {item.object ?? tInv('unknown')}
-          </span>
-          {item.kind && (
-            <Badge tone="neutral">{tInv(`kind.${item.kind}`, { defaultValue: item.kind })}</Badge>
-          )}
-          <div className="flex min-w-[100px] flex-1 items-center gap-2">
-            <div className="h-2 min-w-[72px] max-w-[180px] flex-1 overflow-hidden rounded-full bg-panel-2">
-              {barVal !== null ? (
-                <div
-                  className={cx(
-                    'h-full rounded-full transition-[width] motion-base',
-                    item.status === 'adopted'
-                      ? 'bg-ok'
-                      : item.status === 'excluded'
-                        ? 'bg-dim/70'
-                        : 'bg-accent-fg',
-                  )}
-                  style={{ width: `${barPct}%` }}
-                />
-              ) : (
-                <div className="h-full w-full border border-dashed border-line-strong/60 bg-transparent" />
-              )}
-            </div>
-            <div className="hidden items-center gap-1 sm:flex" aria-hidden>
-              {rcaDims.map(dim => {
-                const rank = item.ranks?.[dim];
-                const known = typeof rank === 'number' && rank > 0 && !neutral.has(dim);
-                return (
-                  <Tooltip
-                    key={dim}
-                    content={`${tInv(`signal.${dim}`)}: ${known ? `#${rank}` : tInv('unknown')}`}
-                  >
-                    <span
-                      className={cx(
-                        'size-1.5 rounded-full',
-                        known ? (item.status === 'adopted' ? 'bg-ok' : 'bg-accent-fg') : 'bg-line-strong',
-                      )}
-                    />
-                  </Tooltip>
-                );
-              })}
-            </div>
+        {staticMode ? (
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5 text-left">
+            {headerInner}
           </div>
-          <Badge tone={statusTone}>{statusLabel}</Badge>
-          <ChevronRight
-            size={14}
-            aria-hidden
-            className={cx('motion-base shrink-0 text-dim transition-transform', open && 'rotate-90')}
-          />
-        </button>
+        ) : (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setOpen(prev => !prev)}
+            className="motion-fast flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5 text-left transition-colors hover:text-accent-fg"
+          >
+            {headerInner}
+          </button>
+        )}
         <RefChips refs={mergedRefs} />
       </div>
 
@@ -158,57 +230,7 @@ function RcaCandidateRow({
         </p>
       )}
 
-      <Expand open={open}>
-        <div className="mt-2 flex flex-col gap-2 border-t border-panel-2 pt-2 pl-6 text-xs">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted">
-            <span className="font-mono text-[11px] text-dim">
-              {t('ranking.coverage', { count: item.coverage ?? 0, total: 5 })}
-            </span>
-            {rcaDims.map(dim => {
-              const rank = item.ranks?.[dim];
-              const known = typeof rank === 'number' && rank > 0 && !neutral.has(dim);
-              return (
-                <span key={dim} className="inline-flex items-center gap-1">
-                  <span className="text-dim">{tInv(`signal.${dim}`)}</span>
-                  <span className={cx('font-mono tabular-nums', known ? 'font-semibold text-fg' : 'text-dim')}>
-                    {known ? `#${rank}` : tInv('unknown')}
-                  </span>
-                </span>
-              );
-            })}
-          </div>
-          {(firstFailure || onsetStr) && (
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted">
-              {firstFailure && (
-                <span>
-                  {tInv('firstFailure')} <span className="font-mono text-code-fg">{firstFailure}</span>
-                </span>
-              )}
-              {onsetStr && (
-                <span>
-                  {tInv('onset')} <span className="font-mono text-code-fg">{onsetStr}</span>
-                </span>
-              )}
-            </div>
-          )}
-          {supports.length + against.length > 0 && (
-            <ul className="m-0 flex list-none flex-col gap-1 p-0">
-              {supports.map((s, idx) => (
-                <li key={`s-${idx}`} className="flex items-start gap-1.5 text-muted">
-                  <Badge tone="ok">{tInv('supports')}</Badge>
-                  <span className="min-w-0 flex-1 break-words">{s.text}</span>
-                </li>
-              ))}
-              {against.map((a, idx) => (
-                <li key={`a-${idx}`} className="flex items-start gap-1.5 text-muted">
-                  <Badge tone="warn">{tInv('against')}</Badge>
-                  <span className="min-w-0 flex-1 break-words">{a.text}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </Expand>
+      {staticMode ? detailContent : <Expand open={expanded}>{detailContent}</Expand>}
     </li>
   );
 }
@@ -316,7 +338,7 @@ function eventDotClass(kind: string): string {
 export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   const { t } = useTranslation('reports');
   const { resolveTimelineEvent } = usePageLabels();
-  const { timezone: pageTz } = usePageRenderContext();
+  const { timezone: pageTz, staticMode } = usePageRenderContext();
   const siteTz = useTimezone();
   const timezone = pageTz || siteTz;
   const events = data.events ?? [];
@@ -339,14 +361,19 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
               const shortClock = formatClock(iso, timezone);
               const fullClock = formatClock(iso, timezone, true);
               const label = resolveTimelineEvent(event);
+              const dot = (
+                <span
+                  tabIndex={staticMode ? undefined : 0}
+                  className={cx('mt-1.5 size-2.5 rounded-full ring-4', eventDotClass(event.kind))}
+                />
+              );
               return (
                 <div key={`${event.at}-${idx}`} className="relative z-[1] flex min-w-0 flex-1 flex-col items-center text-center">
-                  <Tooltip content={`${fullClock}${event.ref ? ` · ${event.ref}` : ''}`}>
-                    <span
-                      tabIndex={0}
-                      className={cx('mt-1.5 size-2.5 rounded-full ring-4', eventDotClass(event.kind))}
-                    />
-                  </Tooltip>
+                  {staticMode ? dot : (
+                    <Tooltip content={`${fullClock}${event.ref ? ` · ${event.ref}` : ''}`}>
+                      {dot}
+                    </Tooltip>
+                  )}
                   <time dateTime={iso} className="mt-1.5 font-mono text-[11px] tabular-nums text-fg">
                     {shortClock}
                   </time>
@@ -364,14 +391,19 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
         {events.map((event, idx) => {
           const iso = new Date(event.at).toISOString();
           const label = resolveTimelineEvent(event);
+          const timeEl = (
+            <time dateTime={iso} className="w-16 shrink-0 font-mono tabular-nums text-dim">
+              {formatTime(iso, timezone)}
+            </time>
+          );
           return (
             <li key={`${event.at}-${idx}`} className="flex items-start gap-2.5 text-xs leading-5">
               <span aria-hidden className={cx('mt-1.5 size-2 shrink-0 rounded-full ring-2', eventDotClass(event.kind))} />
-              <Tooltip content={formatClock(iso, timezone, true)}>
-                <time dateTime={iso} className="w-16 shrink-0 font-mono tabular-nums text-dim">
-                  {formatTime(iso, timezone)}
-                </time>
-              </Tooltip>
+              {staticMode ? timeEl : (
+                <Tooltip content={formatClock(iso, timezone, true)}>
+                  {timeEl}
+                </Tooltip>
+              )}
               <span className="min-w-0 flex-1 break-words text-fg">{label}</span>
               {event.ref && <RefChips refs={[event.ref]} maxVisible={1} />}
             </li>
@@ -404,6 +436,7 @@ function clipText(s: string, max: number): string {
 /** Pure SVG 1–2 hop mini topology graph reusing the console's layer tokens. */
 export function TopologyBlock({ data }: { data: TopologyBlockData }) {
   const { t } = useTranslation('reports');
+  const { staticMode } = usePageRenderContext();
   const nodes = data.nodes ?? [];
   const edges = data.edges ?? [];
   if (nodes.length === 0) {
@@ -512,7 +545,7 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
           })}
         </svg>
       </div>
-      {data.path && (
+      {!staticMode && data.path && (
         <div className="flex justify-end">
           <Link to={data.path} className="inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline">
             <span>{t('topology.openFull')}</span>
@@ -533,6 +566,7 @@ export function WaterfallBlock({
   truncated?: boolean;
 }) {
   const { t } = useTranslation('reports');
+  const { staticMode } = usePageRenderContext();
   const rows = data.rows ?? [];
   const isRanges = data.pick === 'ranges';
 
@@ -565,13 +599,13 @@ export function WaterfallBlock({
 
   return (
     <div className="flex flex-col gap-2">
-      {(data.trace_id || data.path) && (
+      {(data.trace_id || (!staticMode && data.path)) && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
           <span className="font-mono">
             {data.trace_id && <span>{data.trace_id.slice(0, 16)}</span>}
             {data.duration_ms !== undefined && <span className="ml-2 text-fg">{formatSpan(data.duration_ms)}</span>}
           </span>
-          {data.path && (
+          {!staticMode && data.path && (
             <Link to={data.path} className="inline-flex items-center gap-1 font-medium text-accent-fg hover:underline">
               <span>{t('waterfall.openTrace')}</span>
               <ExternalLink size={12} aria-hidden />
@@ -580,7 +614,7 @@ export function WaterfallBlock({
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-lg border border-panel-2 bg-bg/40 p-2.5">
+      <div className="overflow-x-auto rounded-lg border border-panel-2 bg-bg/40 p-2.5 print:overflow-visible">
         <TraceWaterfall
           spans={spans}
           startTime={baseStart}
@@ -877,7 +911,7 @@ export function SparklineBlock({ data, compact }: { data: ChartBlockData; compac
   return <LineOrAreaChart data={data} filled={(data.series?.length ?? 0) <= 1} compact={compact} />;
 }
 
-/** Lazy-loaded full ECharts chart block (or synchronous SVG in thumbnail preview mode). */
+/** Lazy-loaded full ECharts chart block (or synchronous SVG in thumbnail preview / static mode). */
 export function ChartBlock({
   data,
   compact,
@@ -885,6 +919,7 @@ export function ChartBlock({
   onViewModeChange,
   hideToolbar,
   preview,
+  staticMode,
 }: {
   data: ChartBlockData;
   compact?: boolean;
@@ -892,9 +927,10 @@ export function ChartBlock({
   onViewModeChange?: (mode: 'chart' | 'table') => void;
   hideToolbar?: boolean;
   preview?: boolean;
+  staticMode?: boolean;
 }) {
-  if (preview) {
-    return <PreviewChartSvg data={data} compact={compact} />;
+  if (preview || staticMode) {
+    return <PreviewChartSvg data={data} compact={compact} staticMode={staticMode} />;
   }
   return (
     <Suspense

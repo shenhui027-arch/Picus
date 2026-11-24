@@ -122,12 +122,14 @@ function BlockBody({
   block,
   compact,
   preview,
+  staticMode,
   chartMode,
   onChartModeChange,
 }: {
   block: ResolvedBlock;
   compact?: boolean;
   preview?: boolean;
+  staticMode?: boolean;
   chartMode?: 'chart' | 'table';
   onChartModeChange?: (mode: 'chart' | 'table') => void;
 }) {
@@ -185,6 +187,7 @@ function BlockBody({
           onViewModeChange={onChartModeChange}
           hideToolbar
           preview={preview}
+          staticMode={staticMode}
         />
       );
     default:
@@ -196,11 +199,13 @@ export function PageBlockCard({
   block,
   compact = false,
   preview = false,
+  staticMode = false,
   spanCols,
 }: {
   block: ResolvedBlock;
   compact?: boolean;
   preview?: boolean;
+  staticMode?: boolean;
   spanCols?: number;
 }) {
   const { t } = useTranslation('reports');
@@ -211,27 +216,29 @@ export function PageBlockCard({
   const colClass = (spanCols && colSpanClass[spanCols]) || colSpanClass[widthCols[block.width] ?? 12];
 
   // Callout without fold renders directly as its own styled banner without double card chrome.
-  if (block.type === 'callout' && !block.fold) {
+  if (block.type === 'callout' && (!block.fold || staticMode)) {
     return (
-      <div className={cx('flex flex-col', colClass)}>
-        <BlockBody block={block} compact={compact} preview={preview} />
+      <div className={cx('report-block-card flex flex-col', colClass)} data-block-type={block.type}>
+        <BlockBody block={block} compact={compact} preview={preview} staticMode={staticMode} />
       </div>
     );
   }
 
   const heading = block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
   const titleInterpolations = block.title_key ? undefined : block.interpolations;
-  const showChartToggle = block.type === 'chart' && !block.fold && !preview && block.state !== 'missing';
+  const folded = Boolean(block.fold) && !staticMode;
+  const showChartToggle = block.type === 'chart' && !folded && !preview && !staticMode && block.state !== 'missing';
 
   return (
     <section
       aria-label={heading}
+      data-block-type={block.type}
       className={cx(
-        'flex h-full min-w-0 flex-col rounded-[10px] border border-line bg-panel',
+        'report-block-card flex h-full min-w-0 flex-col rounded-[10px] border border-line bg-panel',
         colClass,
       )}
     >
-      {block.fold ? (
+      {folded ? (
         <>
           <button
             type="button"
@@ -249,7 +256,7 @@ export function PageBlockCard({
           </button>
           <Expand open={open} id={bodyId}>
             <div className="border-t border-panel-2 px-4 py-3">
-              <BlockBody block={block} compact={compact} preview={preview} />
+              <BlockBody block={block} compact={compact} preview={preview} staticMode={staticMode} />
             </div>
           </Expand>
         </>
@@ -261,9 +268,13 @@ export function PageBlockCard({
             </h2>
             {countLabel && <span className="font-mono text-xs tabular-nums text-dim">{countLabel}</span>}
             {block.truncated && (
-              <Tooltip content={t('blocks.truncatedHint')}>
-                <span tabIndex={0} className="inline-flex"><Badge tone="neutral">{t('blocks.truncated')}</Badge></span>
-              </Tooltip>
+              staticMode ? (
+                <Badge tone="neutral">{t('blocks.truncated')}</Badge>
+              ) : (
+                <Tooltip content={t('blocks.truncatedHint')}>
+                  <span tabIndex={0} className="inline-flex"><Badge tone="neutral">{t('blocks.truncated')}</Badge></span>
+                </Tooltip>
+              )
             )}
             {block.type !== 'text' && block.type !== 'checklist' && block.type !== 'evidence' && (
               <RefChips refs={block.refs} />
@@ -283,6 +294,7 @@ export function PageBlockCard({
               block={block}
               compact={compact}
               preview={preview}
+              staticMode={staticMode}
               chartMode={chartMode}
               onChartModeChange={setChartMode}
             />
@@ -300,11 +312,25 @@ const summaryStripeTone: Record<string, string> = {
   info: 'border-l-accent-fg',
 };
 
-function WarningsChip({ warnings }: { warnings: SnapshotWarning[] }) {
+function WarningsChip({ warnings, staticMode = false }: { warnings: SnapshotWarning[]; staticMode?: boolean }) {
   const { t } = useTranslation('reports');
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const messages = [...new Set(warnings.map(w => formatVerificationNotice(t, w.code)))];
+
+  if (staticMode) {
+    return (
+      <div className="flex flex-col gap-1.5 rounded-lg border border-line bg-panel/75 px-3.5 py-2.5">
+        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
+          <span aria-hidden className="size-1.5 rounded-full bg-warn/80" />
+          <span>{t('detail.warningsChip', { count: messages.length })}</span>
+        </div>
+        <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-xs text-muted">
+          {messages.map(message => <li key={message}>{message}</li>)}
+        </ul>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col items-end gap-2 pt-0.5">
@@ -374,8 +400,88 @@ const legacySlotLabelKeys: Record<string, string> = {
 };
 
 /**
+ * Localizes block titles, metric rollup labels, chart series labels, and legacy evidence rows.
+ * Exported so Version Diff reuses the exact same block localization pipeline.
+ */
+export function localizeSnapshotBlocks(
+  raw: ResolvedBlock[],
+  warnings: SnapshotWarning[] | undefined,
+  resolveLabel: ReturnType<typeof usePageLabels>['resolveLabel'],
+  t: ReturnType<typeof useTranslation<'reports'>>['t'],
+): ResolvedBlock[] {
+  const rolls = new Map<string, { title?: string; value: ResolvedField }>();
+  const localized = raw.map(block => {
+    const legacyKey = legacyPanelKeys[`${block.key}:${block.title}`];
+    const rollup = block.type === 'stats' && /-metrics-\d+$/.test(block.key);
+    const title = block.title_key || legacyKey
+      ? resolveLabel(block.title_key ?? legacyKey, block.title, block.title_params)
+      : rollup && block.title
+        ? block.title === '关键指标' ? t('blocks.defaultTitle.stats') : legacySignalLabel(block.title, resolveLabel)
+        : block.title;
+    let data = block.data;
+    if (block.type === 'callout') {
+      const callout = (data ?? {}) as CalloutBlockData;
+      const points = callout.points?.map(point => cleanReportConclusion(point, warnings));
+      if (points?.some((point, index) => point !== callout.points?.[index])) {
+        return { ...block, title, data: { ...callout, points: points.filter(Boolean) }, interpolations: undefined };
+      }
+    }
+    if (block.type === 'stats' && data && !rollup) {
+      const stats = data as StatsBlockData;
+      if (stats.items?.some(item => item.label && !item.label_key && legacySlotLabelKeys[item.label])) {
+        data = {
+          ...stats,
+          items: stats.items.map(item => {
+            const key = item.label && !item.label_key ? legacySlotLabelKeys[item.label] : undefined;
+            return key ? { ...item, label_key: key } : item;
+          }),
+        };
+      }
+    }
+    if (rollup && data) {
+      const stats = data as StatsBlockData;
+      const items = (stats.items ?? []).map(item => {
+        const key = item.label && legacyMetricKeys[item.label];
+        return key && !item.label_key ? { ...item, label_key: `pages.metrics.${key}` } : item;
+      });
+      data = { ...stats, items };
+      const latest = items.find(item => item.pick === 'series.last' && item.state === 'ok');
+      if (latest) rolls.set(latest.ref, { title, value: latest });
+    }
+    if ((block.type === 'chart' || block.type === 'sparkline') && data) {
+      const chart = data as ChartBlockData;
+      const legacyChart = Boolean(legacyKey || raw.some(card => card.type === 'stats' &&
+        card.key.startsWith(`${block.key}-metrics-`) &&
+        (card.data as StatsBlockData | undefined)?.items?.some(item => item.label && !!legacyMetricKeys[item.label] && !item.label_key)));
+      if (chart.series?.some(series => series.label_key || legacyChart)) {
+        data = {
+          ...chart,
+          series: chart.series.map(series => ({
+            ...series,
+            label: series.label_key
+              ? resolveLabel(series.label_key, series.label, series.label_params)
+              : legacyChart ? legacySignalLabel(series.label, resolveLabel) : series.label,
+          })),
+        };
+      }
+    }
+    return { ...block, title, data };
+  });
+  return localized.map(block => {
+    if (block.type !== 'evidence' || !block.data) return block;
+    const data = block.data as EvidenceBlockData;
+    const rows = data.rows?.map(row => {
+      const roll = rolls.get(row.ref);
+      if (row.finding || row.observation || row.tool !== 'query_promql' || !/^1 条序列，最新值 /.test(row.summary ?? '') || !roll) return row;
+      return { ...row, observation: { ...roll.value, label: roll.title, label_key: undefined } };
+    });
+    return { ...block, data: { ...data, rows } };
+  });
+}
+
+/**
  * Full-page dashboard snapshot renderer:
- * container-query 12-column grid, top KPI strip, sparse-row packing, and optional synchronous preview mode.
+ * container-query 12-column grid, top KPI strip, sparse-row packing, and optional synchronous preview/static mode.
  */
 export function PageView({
   snapshot,
@@ -383,6 +489,7 @@ export function PageView({
   showHeader = true,
   hideTitle = false,
   preview = false,
+  staticMode = false,
   eyebrow,
   meta,
   status,
@@ -394,6 +501,7 @@ export function PageView({
   showHeader?: boolean;
   hideTitle?: boolean;
   preview?: boolean;
+  staticMode?: boolean;
   eyebrow?: string;
   meta?: string;
   status?: string;
@@ -403,77 +511,10 @@ export function PageView({
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
   const { header, warnings } = snapshot;
-  const blocks = useMemo(() => {
-    const raw = snapshot.blocks ?? [];
-    const rolls = new Map<string, { title?: string; value: ResolvedField }>();
-    const localized = raw.map(block => {
-      const legacyKey = legacyPanelKeys[`${block.key}:${block.title}`];
-      const rollup = block.type === 'stats' && /-metrics-\d+$/.test(block.key);
-      const title = block.title_key || legacyKey
-        ? resolveLabel(block.title_key ?? legacyKey, block.title, block.title_params)
-        : rollup && block.title
-          ? block.title === '关键指标' ? t('blocks.defaultTitle.stats') : legacySignalLabel(block.title, resolveLabel)
-          : block.title;
-      let data = block.data;
-      if (block.type === 'callout') {
-        const callout = (data ?? {}) as CalloutBlockData;
-        const points = callout.points?.map(point => cleanReportConclusion(point, warnings));
-        if (points?.some((point, index) => point !== callout.points?.[index])) {
-          return { ...block, title, data: { ...callout, points: points.filter(Boolean) }, interpolations: undefined };
-        }
-      }
-      if (block.type === 'stats' && data && !rollup) {
-        const stats = data as StatsBlockData;
-        if (stats.items?.some(item => item.label && !item.label_key && legacySlotLabelKeys[item.label])) {
-          data = {
-            ...stats,
-            items: stats.items.map(item => {
-              const key = item.label && !item.label_key ? legacySlotLabelKeys[item.label] : undefined;
-              return key ? { ...item, label_key: key } : item;
-            }),
-          };
-        }
-      }
-      if (rollup && data) {
-        const stats = data as StatsBlockData;
-        const items = (stats.items ?? []).map(item => {
-          const key = item.label && legacyMetricKeys[item.label];
-          return key && !item.label_key ? { ...item, label_key: `pages.metrics.${key}` } : item;
-        });
-        data = { ...stats, items };
-        const latest = items.find(item => item.pick === 'series.last' && item.state === 'ok');
-        if (latest) rolls.set(latest.ref, { title, value: latest });
-      }
-      if ((block.type === 'chart' || block.type === 'sparkline') && data) {
-        const chart = data as ChartBlockData;
-        const legacyChart = Boolean(legacyKey || raw.some(card => card.type === 'stats' &&
-          card.key.startsWith(`${block.key}-metrics-`) &&
-          (card.data as StatsBlockData | undefined)?.items?.some(item => item.label && !!legacyMetricKeys[item.label] && !item.label_key)));
-        if (chart.series?.some(series => series.label_key || legacyChart)) {
-          data = {
-            ...chart,
-            series: chart.series.map(series => ({
-              ...series,
-              label: series.label_key
-                ? resolveLabel(series.label_key, series.label, series.label_params)
-                : legacyChart ? legacySignalLabel(series.label, resolveLabel) : series.label,
-            })),
-          };
-        }
-      }
-      return { ...block, title, data };
-    });
-    return localized.map(block => {
-      if (block.type !== 'evidence' || !block.data) return block;
-      const data = block.data as EvidenceBlockData;
-      const rows = data.rows?.map(row => {
-        const roll = rolls.get(row.ref);
-        if (row.finding || row.observation || row.tool !== 'query_promql' || !/^1 条序列，最新值 /.test(row.summary ?? '') || !roll) return row;
-        return { ...row, observation: { ...roll.value, label: roll.title, label_key: undefined } };
-      });
-      return { ...block, data: { ...data, rows } };
-    });
-  }, [resolveLabel, snapshot.blocks, t, warnings]);
+  const blocks = useMemo(
+    () => localizeSnapshotBlocks(snapshot.blocks ?? [], warnings, resolveLabel, t),
+    [resolveLabel, snapshot.blocks, t, warnings],
+  );
 
   const contextValue = useMemo(() => {
     const sources = new Map<string, RefSourceMeta>();
@@ -495,8 +536,8 @@ export function PageView({
         }
       }
     }
-    return { sources, timezone: snapshot.timezone, onInspectRef };
-  }, [blocks, snapshot.sources, snapshot.timezone, onInspectRef]);
+    return { sources, timezone: snapshot.timezone, onInspectRef, staticMode };
+  }, [blocks, snapshot.sources, snapshot.timezone, onInspectRef, staticMode]);
 
   const headerTitle = hideTitle ? '' : resolveLabel(header.title_key, header.title);
   const rawSummary = resolveLabel(header.summary_key, header.summary);
@@ -687,7 +728,7 @@ export function PageView({
         {topStats.length >= 2 && (
           <div
             className={cx(
-              'grid grid-cols-1 items-stretch gap-3',
+              'report-kpi-grid grid grid-cols-1 items-stretch gap-3',
               topStats.length === 2
                 ? '@[520px]/dash:grid-cols-2'
                 : topStats.length === 3
@@ -712,26 +753,27 @@ export function PageView({
                   />
                 );
               }
-              return <PageBlockCard key={block.key} block={block} compact={preview} preview={preview} spanCols={12} />;
+              return <PageBlockCard key={block.key} block={block} compact={preview} preview={preview} staticMode={staticMode} spanCols={12} />;
             })}
           </div>
         )}
 
         {packedBlocks.length > 0 && (
-          <div className="grid grid-cols-1 items-stretch gap-3.5 @[720px]/dash:grid-cols-12">
+          <div className="report-dash-grid grid grid-cols-1 items-stretch gap-3.5 @[720px]/dash:grid-cols-12">
             {packedBlocks.map(({ block, span }) => (
               <PageBlockCard
                 key={block.key}
                 block={block}
                 compact={preview}
                 preview={preview}
+                staticMode={staticMode}
                 spanCols={span}
               />
             ))}
           </div>
         )}
 
-        {!preview && warnings && warnings.length > 0 && <WarningsChip warnings={warnings} />}
+        {!preview && warnings && warnings.length > 0 && <WarningsChip warnings={warnings} staticMode={staticMode} />}
       </div>
     </PageRenderContext.Provider>
   );

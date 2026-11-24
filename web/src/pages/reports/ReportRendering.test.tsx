@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
@@ -10,10 +10,13 @@ import { readChartTheme } from '../../ui/chart/theme';
 import { MessageList } from '../assistant/MessageList';
 import { ReportPanel } from '../investigate/ReportPanel';
 import type { Report } from '../investigate/api';
+import { ReportDiffPage } from './ReportDiffPage';
+import { ReportExportDocument } from './ReportExportDocument';
 import { ReportsGalleryPage } from './ReportsGalleryPage';
 import { TemplateLibrary } from './TemplateLibrary';
 import { PageView } from './blocks/PageView';
-import type { GalleryResult, PageDetail, PageSummary, PageTemplate, PersonalTemplate } from './types';
+import { buildOfflineHtml } from './exportHtml';
+import type { GalleryResult, PageDetail, PageSummary, PageTemplate, PersonalTemplate, ResolvedBlock, VersionDiff, VersionExport } from './types';
 
 vi.mock('../../i18n', async () => {
   const { createInstance } = await import('i18next');
@@ -43,6 +46,57 @@ function render(node: ReactNode, client = new QueryClient(), path = '/') {
 }
 
 const timestamp = '2026-11-24T00:00:00Z';
+
+it('shows both selected versions and the converted delta for a changed metric', () => {
+  const client = new QueryClient();
+  const stats = (value: number, unit: string): ResolvedBlock => ({
+    type: 'stats', key: 'latency', title: 'Checkout latency', width: 'full', state: 'ok',
+    data: { items: [{ ref: 'E1', pick: 'series.max', label: 'Peak', value, unit, state: 'ok' }] },
+  });
+  client.setQueryData<Pick<PageDetail, 'title' | 'current_version'>>(['pages', 'detail', 7, 'current'], {
+    title: 'Checkout report', current_version: 3,
+  });
+  client.setQueryData<VersionDiff>(['pages', 'diff', 7, 1, 3], {
+    from: 1, to: 3,
+    blocks: [{ key: 'latency', changes: ['changed'], before: stats(750, 'ms'), after: stats(1, 's') }],
+  });
+
+  const html = render(
+    <Routes><Route path="/reports/:id/diff" element={<ReportDiffPage />} /></Routes>,
+    client,
+    '/reports/7/diff?from=1&to=3',
+  );
+
+  expect(html).toContain(i18n.t('reports:diff.beforeLabel', { version: 1 }));
+  expect(html).toContain(i18n.t('reports:diff.afterLabel', { version: 3 }));
+  expect(html).toContain('750 ms');
+  expect(html).toContain('>1 s<');
+  expect(html).toContain('>+0.25 s<');
+});
+
+it('exports a fixed-version report with inline styles and SVG, with script-like text escaped', () => {
+  const title = 'Checkout </title><script>alert(1)</script>';
+  const data: VersionExport = {
+    id: 7, version: 2, exported_at: timestamp, timezone: 'Asia/Taipei', language: 'en', status: 'done',
+    snapshot: {
+      header: { title },
+      blocks: [{
+        key: 'latency', type: 'chart', width: 'full', state: 'ok',
+        data: { kind: 'donut', slices: [{ label: 'Checkout API', value: 42 }] },
+      }],
+      sources: [],
+    },
+  };
+  const css = '.report-static { display: flex; }';
+  const html = buildOfflineHtml(title, data.version, data.language, render(<ReportExportDocument data={data} />), css);
+
+  expect(html).toContain('<title>Checkout &lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt; · v2</title>');
+  expect(html).toContain('Asia/Taipei');
+  expect(html).toMatch(/<svg\b[^>]*><circle\b/);
+  expect(html).toContain('Checkout API');
+  expect(html).toContain(`<style>${css}`);
+  expect(html).not.toMatch(/<script\b|<link\b[^>]*rel="stylesheet"/i);
+});
 
 it('renders the dual-axis template as a labeled two-color SVG example', () => {
   const client = new QueryClient();

@@ -20,6 +20,7 @@ export interface PageRenderContextValue {
   sources: Map<string, RefSourceMeta>;
   timezone?: string;
   onInspectRef?: (ref: string) => void;
+  staticMode?: boolean;
 }
 
 export const PageRenderContext = createContext<PageRenderContextValue>({
@@ -41,6 +42,7 @@ export function InterpolatedText({
   at?: string;
 }) {
   const { t } = useTranslation('reports');
+  const { staticMode } = usePageRenderContext();
   const segments = sliceByUtf8Bytes(text, interpolations, at);
   if (segments.length === 0) return null;
 
@@ -52,15 +54,21 @@ export function InterpolatedText({
         }
         const meta = segment.interpolation;
         const tip = `${meta.ref} · ${meta.pick} = ${formatMetricValue(meta.value, meta.unit)}`;
+        const valueNode = (
+          <span
+            tabIndex={staticMode ? undefined : 0}
+            aria-label={t('blocks.interpolatedValue', { value: segment.text })}
+            className="mx-0.5 inline-block rounded border border-line/70 bg-panel-2/90 px-1 py-px font-mono text-[0.92em] font-semibold tabular-nums text-fg outline-offset-2"
+          >
+            {segment.text}
+          </span>
+        );
+        if (staticMode) {
+          return <span key={index}>{valueNode}</span>;
+        }
         return (
           <Tooltip key={index} content={<span className="font-mono text-[11px]">{tip}</span>}>
-            <span
-              tabIndex={0}
-              aria-label={t('blocks.interpolatedValue', { value: segment.text })}
-              className="mx-0.5 inline-block rounded border border-line/70 bg-panel-2/90 px-1 py-px font-mono text-[0.92em] font-semibold tabular-nums text-fg outline-offset-2"
-            >
-              {segment.text}
-            </span>
+            {valueNode}
           </Tooltip>
         );
       })}
@@ -124,12 +132,35 @@ export function RefChips({
   className?: string;
 }) {
   const { t } = useTranslation('reports');
-  const { sources, onInspectRef } = usePageRenderContext();
+  const { sources, onInspectRef, staticMode } = usePageRenderContext();
   const formatFinding = useEvidenceFinding();
   const toolLabel = useEvidenceToolLabel();
   if (!refs || refs.length === 0) return null;
   const unique = [...new Set(refs.filter(Boolean))];
   if (unique.length === 0) return null;
+
+  if (staticMode) {
+    const visibleLimit = Math.max(maxVisible, 4);
+    const shown = unique.slice(0, visibleLimit);
+    const restCount = unique.length - shown.length;
+    return (
+      <span className={cx('inline-flex flex-wrap items-center gap-1 align-middle', className)}>
+        {shown.map(ref => (
+          <span
+            key={ref}
+            className="inline-flex h-[18px] items-center rounded border border-line bg-panel-2/80 px-1.5 font-mono text-[10.5px] leading-none text-muted"
+          >
+            {ref}
+          </span>
+        ))}
+        {restCount > 0 && (
+          <span className="inline-flex h-[18px] items-center rounded border border-line bg-panel-2/60 px-1.5 font-mono text-[10.5px] leading-none text-dim">
+            +{restCount}
+          </span>
+        )}
+      </span>
+    );
+  }
 
   const shown = unique.slice(0, maxVisible);
   const rest = unique.slice(maxVisible);
@@ -205,19 +236,21 @@ export function SafeMarkdown({
   className?: string;
 }) {
   const { t } = useTranslation('reports');
+  const { staticMode } = usePageRenderContext();
   const [expanded, setExpanded] = useState(false);
   const [clipped, setClipped] = useState(false);
   const textRef = useRef<HTMLDivElement>(null);
+  const isCollapsible = collapsible && !staticMode;
 
   useEffect(() => {
     const el = textRef.current;
-    if (!collapsible || !el || expanded) return;
+    if (!isCollapsible || !el || expanded) return;
     const check = () => setClipped(el.scrollHeight > el.clientHeight + 2);
     check();
     const observer = new ResizeObserver(check);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [body, collapsible, expanded]);
+  }, [body, isCollapsible, expanded]);
 
   if (!body.trim()) return null;
 
@@ -241,6 +274,13 @@ export function SafeMarkdown({
                 </code>
               );
             case 'link':
+              if (staticMode) {
+                return (
+                  <span key={idx} className="font-medium text-accent-fg">
+                    {token.label}
+                  </span>
+                );
+              }
               return (
                 <Link key={idx} to={token.to} className="text-accent-fg underline decoration-accent-fg/40 underline-offset-2 hover:decoration-accent-fg">
                   {token.label}
@@ -260,12 +300,12 @@ export function SafeMarkdown({
         ref={textRef}
         className={cx(
           'space-y-1 break-words text-[13px] leading-5 text-muted',
-          collapsible && !expanded && 'line-clamp-2',
+          isCollapsible && !expanded && 'line-clamp-2',
         )}
       >
         {lines.map(renderLine)}
       </div>
-      {collapsible && (clipped || expanded) && (
+      {isCollapsible && (clipped || expanded) && (
         <button
           type="button"
           aria-expanded={expanded}
@@ -296,9 +336,22 @@ export function BlockFold({
   tone?: 'neutral' | 'warn' | 'ok';
   children: ReactNode;
 }) {
+  const { staticMode } = usePageRenderContext();
   const [open, setOpen] = useState(defaultOpen);
   const panelId = useId();
   const titleColor = tone === 'warn' ? 'text-warn' : tone === 'ok' ? 'text-ok' : 'text-muted';
+  if (staticMode) {
+    return (
+      <div className="rounded-lg border border-panel-2 bg-bg/40">
+        <div className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px]">
+          <span className={cx('min-w-0 flex-1 truncate font-medium', titleColor)}>{title}</span>
+          {badge}
+          {count !== undefined && <span className="shrink-0 font-mono text-xs tabular-nums text-dim">{count}</span>}
+        </div>
+        <div className="border-t border-panel-2 px-3 py-2.5">{children}</div>
+      </div>
+    );
+  }
   return (
     <div className="rounded-lg border border-panel-2 bg-bg/40">
       <button
