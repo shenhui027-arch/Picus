@@ -246,7 +246,11 @@ function LogRow({
         <td className="w-px whitespace-nowrap py-1.5 pl-4 pr-2 text-muted md:pl-5">
           <Tooltip content={formatTime(line.time, timeZone, 'date')}><span>{formatTime(line.time, timeZone, 'millis')}</span></Tooltip>
         </td>
-        <td className="w-px whitespace-nowrap px-2 py-1.5">{line.level ? <StatusPill tone={levelTone(line.level)}>{line.level}</StatusPill> : <span className="text-dim">—</span>}</td>
+        <td className="w-px whitespace-nowrap px-2 py-1.5">
+          {line.level && line.level.toLowerCase() !== 'unknown'
+            ? <StatusPill tone={levelTone(line.level)}>{line.level}</StatusPill>
+            : <span className="font-mono text-xs text-dim">—</span>}
+        </td>
         <td className="w-px whitespace-nowrap px-2 py-1.5 text-muted">
           {line.service || '—'}
           {line.labels.deployment_environment === 'demo' && <span className="ml-1.5"><StatusPill tone="info">{t('common.demo')}</StatusPill></span>}

@@ -1,9 +1,9 @@
 import { ArrowRight, ChevronDown, Clock, FilePlus2, Play, Sparkles } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useMe } from '../../lib/session';
-import { Badge, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Spinner, toast, Tooltip } from '../../ui';
+import { Badge, Button, buttonClass, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Spinner, toast, Tooltip } from '../../ui';
 import { usePageTemplates } from '../reports/api';
 import { CoverPreview } from '../reports/blocks/Thumbnails';
 import { buildTemplateSnapshot } from '../reports/templatePreview';
@@ -63,14 +63,14 @@ export function NewWorkflowMenu() {
 
 function PresetBriefCard({
   tpl,
-  added,
+  existingWorkflow,
   isAdmin,
   enabling,
   onEnable,
   onCustomize,
 }: {
   tpl: Template;
-  added: boolean;
+  existingWorkflow?: Workflow;
   isAdmin: boolean;
   enabling: boolean;
   onEnable: () => void;
@@ -99,7 +99,7 @@ function PresetBriefCard({
   const enableButton = (
     <Button
       size="sm"
-      variant="primary"
+      variant="secondary"
       disabled={!isAdmin || enabling}
       onClick={onEnable}
     >
@@ -131,7 +131,7 @@ function PresetBriefCard({
         <div className="space-y-2">
           <div className="flex items-start justify-between gap-2">
             <h3 className="m-0 text-[14px] font-semibold leading-5 text-fg">{tpl.name}</h3>
-            {added && <Badge tone="neutral">{t('templates.added')}</Badge>}
+            {existingWorkflow && <Badge tone="neutral">{t('templates.added')}</Badge>}
           </div>
           <p className="m-0 line-clamp-2 text-xs leading-[18px] text-muted">{tpl.description}</p>
 
@@ -161,7 +161,11 @@ function PresetBriefCard({
           <Button size="sm" variant="ghost" onClick={onCustomize}>
             {t('templates.customize')}
           </Button>
-          {isAdmin ? (
+          {existingWorkflow ? (
+            <Link to={`/workflows/${existingWorkflow.id}`} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+              {t('templates.viewWorkflow')}
+            </Link>
+          ) : isAdmin ? (
             enableButton
           ) : (
             <Tooltip content={t('list.adminOnly')}>
@@ -204,7 +208,7 @@ export function PresetBriefCards({ existingWorkflows = [] }: { existingWorkflows
   }
   if (briefs.length === 0) return null;
 
-  const existingNames = new Set(existingWorkflows.map(w => w.name));
+  const existingByName = new Map(existingWorkflows.map(w => [w.name, w]));
 
   return (
     <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
@@ -212,7 +216,7 @@ export function PresetBriefCards({ existingWorkflows = [] }: { existingWorkflows
         <PresetBriefCard
           key={tpl.key}
           tpl={tpl}
-          added={existingNames.has(tpl.name)}
+          existingWorkflow={existingByName.get(tpl.name)}
           isAdmin={isAdmin}
           enabling={enable.isPending && enablingKey === tpl.key}
           onCustomize={() => start(tpl)}

@@ -17,6 +17,7 @@
     "label": "MCP 服務列表",
     "failed": "MCP 服務讀取失敗",
     "emptyTitle": "還沒有接入 MCP 服務",
+    "emptyHint": "接入外部 MCP 伺服器為 AI 助手擴充套件工具能力；也可通過本平台端點對外暴露工具。",
     "noMatch": "沒有匹配的服務",
     "columns": {
       "service": "服務",

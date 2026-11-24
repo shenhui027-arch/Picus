@@ -2,9 +2,11 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import { Check, ChevronRight, Copy, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
-import { Ago, Badge, Button, IconButton, Pagination, PinnedPage, TabsContent, Tooltip, type Tone } from '../../ui';
+import { useMe } from '../../lib/session';
+import { Ago, Badge, Button, buttonClass, EmptyState, IconButton, Pagination, PinnedPage, TabsContent, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
 import { Expand, SearchBox } from '../mcp/parts';
@@ -51,7 +53,7 @@ export function NodeStatus({ status, unschedulable }: { status: string; unschedu
 /* Reasons */
 
 /** The reason inside a failed view request (kube.unavailable carries one in its params), or null for any other error. */
-function reasonOf(error: Error | null | undefined): Reason | null {
+export function reasonOf(error: Error | null | undefined): Reason | null {
   if (!(error instanceof ApiError) || error.code !== 'kube.unavailable') return null;
   const { reason, ...params } = error.details ?? {};
   return typeof reason === 'string' ? { code: reason, params } : null;
@@ -104,13 +106,29 @@ export function ReasonDetail({ reason }: { reason: Reason | null | undefined }) 
 /** A view that could not be read: why, and a retry. */
 export function ViewError({ error, onRetry }: { error: Error; onRetry: () => void }) {
   const { t } = useTranslation('kube');
+  const admin = useMe().data?.role === 'admin';
   const errorText = useErrorText();
   const reason = reasonOf(error);
+  const detail = detailOf(reason);
   return (
-    <div className="page-enter flex flex-col items-start gap-2 px-4 py-6" role="alert">
-      <p className="flex items-center gap-2 text-sm font-semibold text-bad"><Dot tone="bad" />{errorText(error)}</p>
-      <ReasonDetail reason={reason} />
-      <Button size="sm" onClick={onRetry}>{t('retry')}</Button>
+    <div className="page-enter">
+      <EmptyState
+        tone="bad"
+        icon={<TriangleAlert size={18} strokeWidth={1.8} />}
+        title={errorText(error)}
+        action={(
+          <>
+            <Button size="sm" variant="primary" onClick={onRetry}>{t('retry')}</Button>
+            {admin && (
+              <Link to="/settings/kubernetes" className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+                {t('error.checkSettings')}
+              </Link>
+            )}
+          </>
+        )}
+      >
+        {detail ? <div className="mt-1 text-left"><ReasonDetail reason={reason} /></div> : undefined}
+      </EmptyState>
     </div>
   );
 }

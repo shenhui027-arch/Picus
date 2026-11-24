@@ -200,7 +200,8 @@
     "backToLatest": "回到最新版本",
     "partialNotice": "受當前角色的資料權限限制，部分受限資料來源的積木僅顯示脫敏佔位或摘要。",
     "warningsTitle": "核對提示（{{count}}）",
-    "warningsChip": "核對提示 · {{count}}"
+    "warningsChip": "核對提示 · {{count}}",
+    "moreActions": "更多操作"
   },
   "diff": {
     "title": "版本差異",

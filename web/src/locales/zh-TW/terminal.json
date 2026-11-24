@@ -28,6 +28,7 @@
     "actions": "操作",
     "expand": "展開",
     "open": "開啟",
+    "requestFromDevices": "前往裝置發起終端申請",
     "end": "結束",
     "replay": "回放",
     "terminate": "強制結束"

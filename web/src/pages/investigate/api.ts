@@ -168,10 +168,12 @@ export interface InvestigationSettings {
   max_per_hour: number;
   /** Read-only: automatic investigations already counted against the limit this hour. */
   used_this_hour: number;
+  /** Read-only: effective report language configured on the server (`server.report_language`). */
+  report_language?: string;
 }
 
-/** What a save sends: the server rejects fields it does not know, so the read-only count stays out. */
-type InvestigationSettingsInput = Omit<InvestigationSettings, 'used_this_hour'>;
+/** What a save sends: the server rejects fields it does not know, so read-only fields stay out. */
+type InvestigationSettingsInput = Omit<InvestigationSettings, 'used_this_hour' | 'report_language'>;
 
 export const isActive = (status: ReportStatus | undefined) => status === 'queued' || status === 'investigating';
 

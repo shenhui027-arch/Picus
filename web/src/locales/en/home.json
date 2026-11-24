@@ -29,6 +29,7 @@
     "unmerged_one": "{{count}} unmerged alert",
     "unmerged_other": "{{count}} unmerged alerts",
     "approvals": "{{count}} to approve",
+    "requests": "{{count}} request updates",
     "partial": "Some sources couldn't load",
     "down": "{{count}} down"
   },
@@ -74,6 +75,7 @@
     "stale": "Couldn't read this just now; showing the last figures that loaded",
     "incomplete": "Some asset classes couldn't be read completely",
     "setupHint": "Not connected yet",
+    "k8sChildrenUnavailable": "Cluster unreachable; node and pod status unavailable",
     "unknownCount": "{{count}} unknown ({{pct}}%)",
     "knownIssues": "{{count}} known abnormal",
     "partialCoverage": "Readable clusters only",
@@ -120,6 +122,7 @@
   "todo": {
     "title": "Waiting for me",
     "none": "Nothing is waiting for you",
+    "fyiHeading": "My requests · FYI",
     "sources": {
       "approvals": "Approvals",
       "incidents": "Incidents",

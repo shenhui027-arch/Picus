@@ -19,6 +19,7 @@
     "label": "MCP servers",
     "failed": "Couldn't load MCP servers",
     "emptyTitle": "No MCP servers connected yet",
+    "emptyHint": "Connect external MCP servers to give the AI assistant extra tools, or expose this platform's endpoint to external clients.",
     "noMatch": "No matching servers",
     "columns": {
       "service": "Server",

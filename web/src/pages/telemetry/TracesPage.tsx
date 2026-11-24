@@ -10,6 +10,9 @@ import { TraceComparePanel } from './TraceComparePanel';
 import { TraceDetailPanel } from './TraceDetail';
 import { fetchTraceServices, fetchTraceTags, fetchTraceTagValues, searchTraces, traceSearchLimit, type TraceSummary } from './tracesApi';
 
+type TraceSort = 'priority' | 'slowest' | 'newest';
+const traceSorts: TraceSort[] = ['priority', 'slowest', 'newest'];
+
 function fixedRange(from: string | null, to: string | null): TimeRange | undefined {
   if (!from || !to || !/^\d+$/.test(from) || !/^\d+$/.test(to)) return undefined;
   const start = Number(from);
@@ -25,6 +28,7 @@ export function TracesPage() {
   const timeZone = useSiteTimezone();
   const [searchCount, setSearchCount] = useState(0);
   const [listCollapsed, setListCollapsed] = useState(false);
+  const [sortBy, setSortBy] = useState<TraceSort>('priority');
 
   const service = params.get('service') ?? '';
   const endpoint = params.get('endpoint') ?? '';
@@ -166,16 +170,37 @@ export function TracesPage() {
   });
 
   const items = search.data?.items ?? [];
-  const selectedId = traceParam || items[0]?.trace_id || '';
-  const selectedSummary = useMemo(() => items.find(i => i.trace_id === selectedId) ?? null, [items, selectedId]);
-  const maxItemDuration = useMemo(() => Math.max(1, ...items.map(tItem => tItem.duration_ms)), [items]);
+  const sortedItems = useMemo(() => {
+    const copy = [...items];
+    copy.sort((a, b) => {
+      if (sortBy === 'priority') {
+        const errDiff = (b.error_count > 0 ? 1 : 0) - (a.error_count > 0 ? 1 : 0);
+        if (errDiff !== 0) return errDiff;
+        const spanDiff = (b.span_count > 1 ? 1 : 0) - (a.span_count > 1 ? 1 : 0);
+        if (spanDiff !== 0) return spanDiff;
+        const durDiff = b.duration_ms - a.duration_ms;
+        if (durDiff !== 0) return durDiff;
+        return b.start - a.start;
+      }
+      if (sortBy === 'slowest') {
+        const durDiff = b.duration_ms - a.duration_ms;
+        if (durDiff !== 0) return durDiff;
+        return b.start - a.start;
+      }
+      return b.start - a.start;
+    });
+    return copy;
+  }, [items, sortBy]);
+  const selectedId = traceParam || sortedItems[0]?.trace_id || '';
+  const selectedSummary = useMemo(() => sortedItems.find(i => i.trace_id === selectedId) ?? null, [sortedItems, selectedId]);
+  const maxItemDuration = useMemo(() => Math.max(1, ...sortedItems.map(tItem => tItem.duration_ms)), [sortedItems]);
 
   const serviceNames = [...(services.data?.items ?? [])];
   if (service && !serviceNames.includes(service)) serviceNames.push(service);
   const listRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
     listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
-  }, [selectedId, items]);
+  }, [selectedId, sortedItems]);
   const noServices = services.isSuccess && services.data.items.length === 0;
 
   const startCompareWith = (other: TraceSummary) => {
@@ -367,16 +392,33 @@ export function TracesPage() {
         {/* Left trace list */}
         {!listCollapsed && (
           <aside className="flex shrink-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel md:h-full md:w-[340px]">
-            <div className="flex items-center justify-between border-b border-panel-2 px-3 py-2 text-xs text-dim">
-              <span>{t('traces.list.label')}</span>
-              {search.data && <span className="tabular-nums">{items.length}</span>}
+            <div className="flex items-center justify-between gap-2 border-b border-panel-2 px-3 py-2 text-xs text-dim">
+              <span className="inline-flex items-center gap-1.5">
+                <span>{t('traces.list.label')}</span>
+                {search.data && <span className="tabular-nums text-muted">{sortedItems.length}</span>}
+              </span>
+              <div role="group" aria-label={t('traces.sort.label')} className="inline-flex items-center rounded-md border border-line bg-bg/60 p-0.5 text-[11px]">
+                {traceSorts.map(mode => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={sortBy === mode}
+                    onClick={() => setSortBy(mode)}
+                    className={`motion-fast rounded px-1.5 py-0.5 transition-colors ${
+                      sortBy === mode ? 'bg-panel-2 font-medium text-fg' : 'text-dim hover:text-fg'
+                    }`}
+                  >
+                    {t(`traces.sort.${mode}`)}
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
               {search.isPending ? (
                 <div className="p-3"><Skeleton height={220} /></div>
               ) : search.isError ? (
                 <SourceErrorState error={search.error} onRetry={runSearch} />
-              ) : items.length === 0 ? (
+              ) : sortedItems.length === 0 ? (
                 noServices ? (
                   <EmptyState
                     title={t('traces.list.noServices')}
@@ -387,7 +429,7 @@ export function TracesPage() {
                 )
               ) : (
                 <ul ref={listRef} className="divide-y divide-panel-2">
-                  {items.map(trace => {
+                  {sortedItems.map(trace => {
                     const selected = trace.trace_id === selectedId && !compareTarget;
                     const err = trace.error_count > 0;
                     const pct = Math.min(100, Math.max(4, (trace.duration_ms / maxItemDuration) * 100));

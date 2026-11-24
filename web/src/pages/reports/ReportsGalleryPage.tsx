@@ -415,7 +415,7 @@ export function ReportsGalleryPage() {
             }
           />
           <Tabs value={activeTab} onValueChange={handleTabChange}>
-            <TabsList className="w-full overflow-x-auto">
+            <TabsList className="w-full">
               {tabItems.map(tab => (
                 <TabsTrigger key={tab.value} value={tab.value} className="shrink-0 gap-1.5">
                   {tab.value === 'templates' && <Layers size={13} aria-hidden />}

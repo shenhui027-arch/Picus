@@ -7,7 +7,7 @@ export const NODE_H = 58;
 const COL_W = NODE_W + 30;
 
 /** Call flow: the horizontal room between two columns, where the curves bend. */
-const RANK_GAP = 124;
+const RANK_GAP = 156;
 /** Call flow: the vertical gap between two nodes of one column, and between two edges passing through it. */
 const NODE_GAP = 18;
 const EDGE_GAP = 10;

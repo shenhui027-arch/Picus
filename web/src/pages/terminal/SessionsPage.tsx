@@ -1,9 +1,9 @@
-import { ChevronRight, History, OctagonX, Power, SquareArrowOutUpRight } from 'lucide-react';
+import { ChevronRight, History, OctagonX, Power, SquareArrowOutUpRight, Terminal } from 'lucide-react';
 import { Fragment, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { formatClock, formatDuration, formatNumber, formatRecent } from '../../lib/format';
+import { dayKey, formatClock, formatDateTime, formatDuration, formatNumber, formatRecent } from '../../lib/format';
 import { Button, buttonClass, ConfirmDialog, EmptyState, PageHeader, Pagination, PinnedPage, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, Tabs, TabsList, TabsTrigger } from '../../ui';
 import { useMe } from '../../lib/session';
 import { formatBytes } from '../devices/format';
@@ -15,6 +15,15 @@ import { clockText, useNow } from './clock';
 import { EndReasonBadge, NotRecorded, ScopeBadges, TransferLine, useEndDetail, WindowEndBadge } from './parts';
 
 const filters: WindowFilter[] = ['all', 'active', 'ended'];
+
+function formatWindowRange(startsAt: string, endsAt: string, timezone: string | undefined): string {
+  const startText = formatRecent(startsAt, timezone);
+  if (dayKey(startsAt, timezone) === dayKey(endsAt, timezone)) {
+    const endClock = formatDateTime(endsAt, timezone, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    return `${startText}–${endClock}`;
+  }
+  return `${startText} – ${formatRecent(endsAt, timezone)}`;
+}
 
 /** A pulsing dot for a window that is running right now. */
 function LiveDot() {
@@ -118,7 +127,7 @@ function Row({ window, open, onToggle, onEnd }: { window: TerminalWindow; open: 
       <Td className="whitespace-nowrap">{window.login_user || window.root ? <Identity root={window.root} user={window.login_user} size="sm" /> : <span className="text-dim">—</span>}</Td>
       <Td className="whitespace-nowrap"><ScopeBadges upload={window.upload} download={window.download} />{!window.upload && !window.download && <span className="text-dim">—</span>}</Td>
       <Td className="whitespace-nowrap text-muted">
-        <span className="block">{formatRecent(window.starts_at, timezone)} – {formatRecent(windowEnd(window), timezone)}</span>
+        <span className="block tabular-nums">{formatWindowRange(window.starts_at, windowEnd(window), timezone)}</span>
         {active && <Remaining window={window} />}
       </Td>
       <Td className="whitespace-nowrap text-xs text-muted">
@@ -185,12 +194,19 @@ export function SessionsPage() {
     <Tabs value={filter} onValueChange={value => { setOpened(null); update({ filter: value, page: null }); }} className="flex min-h-0 flex-col md:h-full">
       <PinnedPage
         scroll="card"
-        fill
+        fill={total > pageSize}
         scrollKey={`${filter}:${page}`}
         footer={total > pageSize && <Pagination page={page} pageSize={pageSize} total={total} onPage={next => update({ page: String(next) })} />}
         header={(
           <>
-            <PageHeader title={t('title')} />
+            <PageHeader
+              title={t('title')}
+              actions={items.length > 0 ? (
+                <Link to="/devices" className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+                  {t('list.requestFromDevices')}
+                </Link>
+              ) : undefined}
+            />
             <TabsList aria-label={t('filter.label')}>
               {filters.map(value => <TabsTrigger key={value} value={value}>{t(`filter.${value}`)}</TabsTrigger>)}
             </TabsList>
@@ -205,7 +221,11 @@ export function SessionsPage() {
         ))}
         {list.data && items.length === 0 && (
           <div className="page-enter">
-            <EmptyState title={t(filter === 'all' && !admin ? 'empty.mine' : `empty.${filter}`)} action={filter === 'all' ? <Link to="/devices" className={buttonClass({ size: 'sm' })}>{t('empty.devices')}</Link> : undefined} />
+            <EmptyState
+              icon={<Terminal size={18} strokeWidth={1.8} />}
+              title={t(filter === 'all' && !admin ? 'empty.mine' : `empty.${filter}`)}
+              action={filter === 'all' ? <Link to="/devices" className={buttonClass({ variant: 'primary', size: 'sm' })}>{t('empty.devices')}</Link> : undefined}
+            />
           </div>
         )}
         {items.length > 0 && (

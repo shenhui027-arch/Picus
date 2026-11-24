@@ -11,6 +11,7 @@ import {
   History,
   Lock,
   Moon,
+  MoreHorizontal,
   Presentation,
   Printer,
   RotateCcw,
@@ -33,7 +34,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
-  IconButton,
   Page,
   PageHeader,
   Select,
@@ -42,7 +42,6 @@ import {
   SelectTrigger,
   SelectValue,
   Spinner,
-  Tooltip,
   toast,
 } from '../../ui';
 import { Ago } from '../../ui/Time';
@@ -312,39 +311,6 @@ export function ReportDetailPage() {
               </div>
             )}
 
-            {page && (
-              canCompare ? (
-                <Link
-                  to={`/reports/${page.id}/diff?from=${compareFrom}&to=${compareTo}`}
-                  aria-label={t('diff.compareButton')}
-                  className={buttonClass({ variant: 'secondary', size: 'sm' })}
-                >
-                  <GitCompare size={13} aria-hidden />
-                  <span className="hidden md:inline">{t('diff.compareButton')}</span>
-                </Link>
-              ) : (
-                <Tooltip content={t('diff.singleVersionHint')}>
-                  <span tabIndex={0} className="inline-flex">
-                    <Button size="sm" variant="secondary" disabled aria-label={t('diff.compareButton')}>
-                      <GitCompare size={13} aria-hidden />
-                      <span className="hidden md:inline">{t('diff.compareButton')}</span>
-                    </Button>
-                  </span>
-                </Tooltip>
-              )
-            )}
-
-            {page?.brief_series && (
-              <Link
-                to={`/reports/${page.id}/diff?previous=1`}
-                aria-label={t('diff.comparePreviousIssue')}
-                className={buttonClass({ variant: 'secondary', size: 'sm' })}
-              >
-                <GitCompare size={13} aria-hidden />
-                <span>{t('diff.comparePreviousIssue')}</span>
-              </Link>
-            )}
-
             {page && <SubscriptionControl pageId={page.id} briefSeries={page.brief_series} />}
 
             {page && (
@@ -411,34 +377,6 @@ export function ReportDetailPage() {
               </DropdownMenu>
             )}
 
-            {page && hasOrigin && (
-              <Link
-                to={page.open_path}
-                className={buttonClass({ variant: 'secondary', size: 'sm' })}
-              >
-                <span className="hidden sm:inline">{t('share.openSource')}</span>
-                <ExternalLink size={12} aria-hidden />
-              </Link>
-            )}
-
-            {page && (
-              canSaveTemplate ? (
-                <Button size="sm" variant="secondary" onClick={() => setSaveTplOpen(true)}>
-                  <BookmarkPlus size={13} aria-hidden />
-                  <span className="hidden sm:inline">{t('personalTemplates.saveButton')}</span>
-                </Button>
-              ) : (
-                <Tooltip content={saveTemplateDisabledTip}>
-                  <span tabIndex={0} className="inline-flex">
-                    <Button size="sm" variant="secondary" disabled>
-                      <BookmarkPlus size={13} aria-hidden />
-                      <span className="hidden sm:inline">{t('personalTemplates.saveButton')}</span>
-                    </Button>
-                  </span>
-                </Tooltip>
-              )
-            )}
-
             {page && (
               <Button size="sm" variant="primary" onClick={() => setShareOpen(true)}>
                 <Share2 size={13} aria-hidden />
@@ -446,14 +384,59 @@ export function ReportDetailPage() {
               </Button>
             )}
 
-            {page?.can_delete && (
-              <IconButton
-                label={t('gallery.delete')}
-                tone="danger"
-                onClick={() => setDeleteOpen(true)}
-              >
-                <Trash2 size={14} aria-hidden />
-              </IconButton>
+            {page && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" variant="secondary" aria-label={t('detail.moreActions')} className="px-2">
+                    <MoreHorizontal size={14} aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuItem
+                    disabled={!canCompare}
+                    onSelect={() => {
+                      if (canCompare) navigate(`/reports/${page.id}/diff?from=${compareFrom}&to=${compareTo}`);
+                    }}
+                  >
+                    <GitCompare size={14} aria-hidden className="text-muted" />
+                    <span>{t('diff.compareButton')}</span>
+                  </DropdownMenuItem>
+                  {page.brief_series && (
+                    <DropdownMenuItem onSelect={() => navigate(`/reports/${page.id}/diff?previous=1`)}>
+                      <GitCompare size={14} aria-hidden className="text-muted" />
+                      <span>{t('diff.comparePreviousIssue')}</span>
+                    </DropdownMenuItem>
+                  )}
+                  {hasOrigin && (
+                    <DropdownMenuItem onSelect={() => navigate(page.open_path)}>
+                      <ExternalLink size={14} aria-hidden className="text-muted" />
+                      <span>{t('share.openSource')}</span>
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem
+                    disabled={!canSaveTemplate}
+                    title={!canSaveTemplate ? saveTemplateDisabledTip : undefined}
+                    onSelect={() => {
+                      if (canSaveTemplate) setSaveTplOpen(true);
+                    }}
+                  >
+                    <BookmarkPlus size={14} aria-hidden className="text-muted" />
+                    <span>{t('personalTemplates.saveButton')}</span>
+                  </DropdownMenuItem>
+                  {page.can_delete && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className="text-bad-text focus:text-bad-text"
+                        onSelect={() => setDeleteOpen(true)}
+                      >
+                        <Trash2 size={14} aria-hidden />
+                        <span>{t('gallery.delete')}</span>
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
         </div>

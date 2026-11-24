@@ -1,3 +1,4 @@
+import { Radar } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMe } from '../../lib/session';
@@ -238,6 +239,7 @@ export function DiscoverySection() {
   const [editing, setEditing] = useState<SnmpProfile | 'new' | null>(null);
   const isAdmin = me.data?.role === 'admin';
   const items = profiles.data?.items ?? [];
+  const emptyProfiles = Boolean(profiles.data) && items.length === 0;
 
   return (
     <div className="flex flex-col gap-4">
@@ -246,17 +248,23 @@ export function DiscoverySection() {
           {t('settings.title')}
           <InfoTip>{t('settings.about')}</InfoTip>
         </h2>
-        {isAdmin && profiles.data && !editing && <Button variant="primary" onClick={() => setEditing('new')}>{t('settings.add')}</Button>}
+        {isAdmin && profiles.data && !editing && !emptyProfiles && <Button variant="primary" onClick={() => setEditing('new')}>{t('settings.add')}</Button>}
       </div>
 
       <Panel title={t('settings.profiles')} className="overflow-x-auto">
-        {me.data && !isAdmin && <EmptyState title={t('settings.adminOnly')} />}
-        {isAdmin && profiles.isPending && <EmptyState title={t('settings.loading')} />}
+        {me.data && !isAdmin && <EmptyState compact title={t('settings.adminOnly')} />}
+        {isAdmin && profiles.isPending && <EmptyState compact title={t('settings.loading')} />}
         {profiles.isError && (
           <EmptyState tone="bad" title={t('settings.failed')} action={<Button onClick={() => void profiles.refetch()}>{t('settings.retry')}</Button>}>{profiles.error.message}</EmptyState>
         )}
         {profiles.data && items.length === 0 && (
-          <EmptyState title={t('settings.emptyTitle')} action={isAdmin && !editing ? <Button onClick={() => setEditing('new')}>{t('settings.add')}</Button> : undefined} />
+          <EmptyState
+            icon={<Radar size={18} strokeWidth={1.8} />}
+            title={t('settings.emptyTitle')}
+            action={isAdmin && !editing ? <Button variant="primary" onClick={() => setEditing('new')}>{t('settings.add')}</Button> : undefined}
+          >
+            {t('settings.emptyHint')}
+          </EmptyState>
         )}
         {items.length > 0 && (
           <Table className="min-w-[820px]">

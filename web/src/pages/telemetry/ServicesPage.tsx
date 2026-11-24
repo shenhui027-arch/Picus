@@ -118,20 +118,13 @@ function CoverageBadges({ coverage }: { coverage?: ApmCoverage }) {
   const { t } = useTranslation('telemetry');
   if (!coverage) return null;
   const ebpf = hasEbpfInstrumentation(coverage.instrumentation);
+  if (!ebpf) return null;
   return (
-    <span className="inline-flex items-center gap-1">
-      {ebpf && (
-        <Tooltip content={coverage.instrumentation.join(', ')}>
-          <Badge tone="info">
-            <span className="inline-flex items-center gap-0.5"><ShieldCheck size={10} aria-hidden />{t('apm.ebpf')}</span>
-          </Badge>
-        </Tooltip>
-      )}
-      <Tooltip content={t('apm.redObserved')}>
-        <Badge tone="neutral">{t('apm.samplingUnknown')}</Badge>
-      </Tooltip>
-      <Badge tone="neutral">{t(coverage.search_limit_reached ? 'apm.traceMatchesLimited' : 'apm.traceMatches', { traces: coverage.traces_found })}</Badge>
-    </span>
+    <Tooltip content={coverage.instrumentation.join(', ')}>
+      <Badge tone="info">
+        <span className="inline-flex items-center gap-0.5"><ShieldCheck size={10} aria-hidden />{t('apm.ebpf')}</span>
+      </Badge>
+    </Tooltip>
   );
 }
 
@@ -371,20 +364,22 @@ function ServicesPage() {
                       options={['', ...namespaces].map(name => ({ value: name, label: name || t('common.all') }))}
                     />
                   )}
-                  <Select value={sortKey} onValueChange={v => { setSortKey(v as ServiceSortKey); setSortDesc(v !== 'name'); }}>
-                    <SelectTrigger aria-label={t('services.sort.label')} className="h-8 w-auto min-w-[130px] border-line bg-panel text-xs">
-                      <span className="text-dim">{t('services.sort.label')}: </span>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="status">{t('services.sort.status')}</SelectItem>
-                      <SelectItem value="rps">{t('services.sort.rps')}</SelectItem>
-                      <SelectItem value="error_rate">{t('services.sort.errorRate')}</SelectItem>
-                      <SelectItem value="p99_seconds">{t('services.sort.p99')}</SelectItem>
-                      <SelectItem value="instances">{t('services.sort.instances')}</SelectItem>
-                      <SelectItem value="name">{t('services.sort.name')}</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  {data.items.length < 6 && (
+                    <Select value={sortKey} onValueChange={v => { setSortKey(v as ServiceSortKey); setSortDesc(v !== 'name'); }}>
+                      <SelectTrigger aria-label={t('services.sort.label')} className="h-8 !w-auto min-w-[130px] border-line bg-panel text-xs">
+                        <span className="text-dim">{t('services.sort.label')}: </span>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="status">{t('services.sort.status')}</SelectItem>
+                        <SelectItem value="rps">{t('services.sort.rps')}</SelectItem>
+                        <SelectItem value="error_rate">{t('services.sort.errorRate')}</SelectItem>
+                        <SelectItem value="p99_seconds">{t('services.sort.p99')}</SelectItem>
+                        <SelectItem value="instances">{t('services.sort.instances')}</SelectItem>
+                        <SelectItem value="name">{t('services.sort.name')}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
                   <span className="ml-auto"><InfoTip>{t('services.hint', { minutes: data.window_seconds / 60 })}</InfoTip></span>
                 </div>
             </>

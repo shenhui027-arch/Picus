@@ -560,6 +560,7 @@
     "loading": "正在读取 SNMP 配置",
     "failed": "SNMP 配置读取失败",
     "emptyTitle": "还没有 SNMP 配置",
+    "emptyHint": "配置扫描网段与凭据，自动发现网络设备并补充物理拓扑连接。",
     "colName": "名称",
     "colEdge": "执行的 Edge",
     "colTargets": "目标",

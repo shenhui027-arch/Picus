@@ -486,6 +486,7 @@
 /* A bundle's count: a small pill on the line, framed in the line's color. */
 /* Its body keeps a readable size on screen (`--topo-inv`); scaled about the line it sits on. */
 .picus-topo .topo-count-body { transform: scale(var(--topo-inv, 1)); }
+.picus-topo .topo-edge-pill .topo-count-body { transform: scale(var(--topo-pill-inv, 1)); }
 .picus-topo .topo-count rect {
   fill: var(--color-panel);
   stroke: var(--color-topo-flow);

@@ -109,32 +109,38 @@ function SettingsForm({ saved, admin }: { saved: InvestigationSettings; admin: b
         </div>
       </div>
 
-      <div className="flex flex-col gap-1">
+      <div className="flex flex-col gap-1.5">
         <label htmlFor={perHourID} className="inline-flex items-center gap-1.5 text-[13px] font-medium">{t('perHour')}<InfoTip>{t('perHourHint')}</InfoTip></label>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <div className="w-24">
-            <Input
-              id={perHourID}
-              type="number"
-              min={1}
-              max={100}
-              step={1}
-              value={perHour}
-              disabled={!admin}
-              onChange={event => { setDone(false); setPerHour(event.target.value); }}
-              aria-invalid={!validHourly || undefined}
-            />
-          </div>
-          <div className="flex items-center gap-2 text-[13px] tabular-nums text-muted">
-            <div
-              role="progressbar" aria-label={t('usedThisHour', { used, max: saved.max_per_hour })} aria-valuemin={0} aria-valuemax={saved.max_per_hour} aria-valuenow={Math.min(used, saved.max_per_hour)}
-              className="h-1.5 w-24 overflow-hidden rounded-full bg-panel-2"
-            >
-              <div className={`h-full rounded-full ${used >= saved.max_per_hour ? 'bg-warn' : 'bg-accent'}`} style={{ width: `${Math.min(100, (used / saved.max_per_hour) * 100)}%` }} />
-            </div>
-            <span>{t('usedThisHour', { used, max: saved.max_per_hour })}</span>
-          </div>
+        <div className="w-24">
+          <Input
+            id={perHourID}
+            type="number"
+            min={1}
+            max={100}
+            step={1}
+            value={perHour}
+            disabled={!admin}
+            onChange={event => { setDone(false); setPerHour(event.target.value); }}
+            aria-invalid={!validHourly || undefined}
+          />
         </div>
+        <div className="flex items-center gap-2 pt-0.5 text-xs tabular-nums text-muted">
+          <div
+            role="progressbar" aria-label={t('usedThisHour', { used, max: saved.max_per_hour })} aria-valuemin={0} aria-valuemax={saved.max_per_hour} aria-valuenow={Math.min(used, saved.max_per_hour)}
+            className="h-1.5 w-32 overflow-hidden rounded-full bg-panel-2"
+          >
+            <div className={`h-full rounded-full ${used >= saved.max_per_hour ? 'bg-warn' : 'bg-accent'}`} style={{ width: `${Math.min(100, (used / saved.max_per_hour) * 100)}%` }} />
+          </div>
+          <span>{t('usedThisHour', { used, max: saved.max_per_hour })}</span>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-panel-2 bg-bg/40 px-3 py-2 text-[13px]">
+        <span className="inline-flex items-center gap-1.5 font-medium text-muted">
+          {t('reportLanguage')}
+          <InfoTip>{t('reportLanguageTip')}</InfoTip>
+        </span>
+        <span className="font-mono text-xs text-fg">{saved.report_language || t('reportLanguageDefault')}</span>
       </div>
 
       <div className="flex items-center gap-2.5 text-[13px]">
@@ -168,14 +174,14 @@ export function AutoSection() {
   const admin = me.data?.role === 'admin';
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex max-w-[720px] flex-col gap-4">
       <div>
         <h2 className="text-base font-semibold leading-6">{t('title')}</h2>
       </div>
       {me.data && !admin && <p className="m-0 text-[13px] text-muted">{t('adminOnly')}</p>}
       <ModelStatus admin={admin} />
       <Panel>
-        {settings.isPending && <EmptyState title={t('loading')} />}
+        {settings.isPending && <EmptyState compact title={t('loading')} />}
         {settings.isError && (
           <EmptyState tone="bad" title={t('loadFailed')} action={<Button onClick={() => void settings.refetch()}>{t('retry')}</Button>}>
             {settings.error.message}

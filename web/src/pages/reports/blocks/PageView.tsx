@@ -101,7 +101,7 @@ function fitRowSpans(row: ResolvedBlock[]): number[] {
 }
 
 /** Packs blocks into 12-column rows and expands sparse rows so panels align without trailing gaps. */
-function packDashboardBlocks(blocks: ResolvedBlock[]): { block: ResolvedBlock; span: number }[] {
+function packDashboardBlocks(blocks: ResolvedBlock[]): { block: ResolvedBlock; span: number; stretch: boolean }[] {
   const rows: ResolvedBlock[][] = [];
   let current: ResolvedBlock[] = [];
   let sum = 0;
@@ -124,11 +124,13 @@ function packDashboardBlocks(blocks: ResolvedBlock[]): { block: ResolvedBlock; s
   }
   if (current.length > 0) rows.push(current);
 
-  const packed: { block: ResolvedBlock; span: number }[] = [];
+  const packed: { block: ResolvedBlock; span: number; stretch: boolean }[] = [];
   for (const row of rows) {
     const spans = fitRowSpans(row);
+    const stretch =
+      row.length >= 2 && row.every(b => b.type === 'chart' || b.type === 'sparkline');
     row.forEach((block, idx) => {
-      packed.push({ block, span: spans[idx] ?? 12 });
+      packed.push({ block, span: spans[idx] ?? 12, stretch });
     });
   }
   return packed;
@@ -314,12 +316,14 @@ export function PageBlockCard({
   preview = false,
   staticMode = false,
   spanCols,
+  stretch = false,
 }: {
   block: ResolvedBlock;
   compact?: boolean;
   preview?: boolean;
   staticMode?: boolean;
-  spanCols?: number;
+  spanCols?: number | null;
+  stretch?: boolean;
 }) {
   const { t } = useTranslation('reports');
   const [open, setOpen] = useState(!block.fold);
@@ -327,7 +331,10 @@ export function PageBlockCard({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const bodyId = useId();
   const countLabel = blockCountLabel(block);
-  const colClass = (spanCols && colSpanClass[spanCols]) || colSpanClass[widthCols[block.width] ?? 12];
+  const colClass =
+    spanCols === null
+      ? ''
+      : (spanCols && colSpanClass[spanCols]) || colSpanClass[widthCols[block.width] ?? 12];
 
   // Callout without fold renders directly as its own styled banner without double card chrome.
   if (block.type === 'callout' && (!block.fold || staticMode)) {
@@ -362,7 +369,8 @@ export function PageBlockCard({
       aria-label={heading}
       data-block-type={block.type}
       className={cx(
-        'report-block-card flex h-full min-w-0 flex-col rounded-[10px] border border-line bg-panel',
+        'report-block-card flex min-w-0 flex-col rounded-[10px] border border-line bg-panel',
+        stretch && 'h-full',
         colClass,
       )}
     >
@@ -958,15 +966,15 @@ export function PageView({
                     />
                   );
                 }
-                return <PageBlockCard key={block.key} block={block} compact={preview} preview={preview} staticMode={staticMode} spanCols={12} />;
+                return <PageBlockCard key={block.key} block={block} compact={preview} preview={preview} staticMode={staticMode} spanCols={null} stretch />;
               })}
             </div>
           </div>
         )}
 
         {packedBlocks.length > 0 && (
-          <div className="report-dash-grid grid grid-cols-1 items-stretch gap-3.5 @[720px]/dash:grid-cols-12">
-            {packedBlocks.map(({ block, span }) => (
+          <div className="report-dash-grid grid grid-cols-1 items-start gap-3.5 @[720px]/dash:grid-cols-12">
+            {packedBlocks.map(({ block, span, stretch }) => (
               <PageBlockCard
                 key={block.key}
                 block={block}
@@ -974,6 +982,7 @@ export function PageView({
                 preview={preview}
                 staticMode={staticMode}
                 spanCols={span}
+                stretch={stretch}
               />
             ))}
           </div>

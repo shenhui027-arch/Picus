@@ -117,12 +117,49 @@ export function StatusPill({ tone, children }: { tone: Tone; children: ReactNode
 }
 
 /** Shown in place of content that is empty, loading or failed: say why, and what to do next. */
-export function EmptyState({ title, children, action, tone = 'neutral' }: { title: string; children?: ReactNode; action?: ReactNode; tone?: 'neutral' | 'bad' }) {
+export function EmptyState({
+  title,
+  children,
+  action,
+  icon,
+  tone = 'neutral',
+  compact = false,
+}: {
+  title: string;
+  children?: ReactNode;
+  action?: ReactNode;
+  icon?: ReactNode;
+  tone?: 'neutral' | 'bad';
+  compact?: boolean;
+}) {
   return (
-    <div role={tone === 'bad' ? 'alert' : 'status'} className="flex flex-col items-start gap-2 px-4 py-6">
-      <p className={`text-sm font-semibold ${tone === 'bad' ? 'text-bad' : ''}`}>{title}</p>
-      {children && <p className="text-[13px] leading-5 text-muted">{children}</p>}
-      {action}
+    <div
+      role={tone === 'bad' ? 'alert' : 'status'}
+      className={
+        compact
+          ? 'flex flex-col items-start gap-2 px-4 py-6'
+          : 'flex min-h-[260px] flex-col items-center justify-center gap-2.5 px-6 py-12 text-center'
+      }
+    >
+      {icon && (
+        <span
+          aria-hidden
+          className={
+            tone === 'bad'
+              ? 'grid size-10 place-items-center rounded-xl border border-bad/30 bg-bad-soft text-bad'
+              : 'grid size-10 place-items-center rounded-xl border border-line bg-panel-2/70 text-muted'
+          }
+        >
+          {icon}
+        </span>
+      )}
+      <p className={`text-sm font-semibold ${tone === 'bad' ? 'text-bad' : 'text-fg'}`}>{title}</p>
+      {children && (
+        <div className={compact ? 'text-[13px] leading-5 text-muted' : 'max-w-md text-[13px] leading-5 text-muted'}>
+          {children}
+        </div>
+      )}
+      {action && <div className={compact ? '' : 'mt-1 flex flex-wrap items-center justify-center gap-2'}>{action}</div>}
     </div>
   );
 }

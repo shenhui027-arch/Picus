@@ -564,7 +564,7 @@ const RouteEdge = memo(function RouteEdge({ data }: EdgeProps<Edge<RouteData, 'r
   const bundleDot = showBundlePill && (data.bundleHealth === 'bad' || data.bundleHealth === 'warn');
   const bundlePillWidth = showBundlePill ? 16 + digits * 6.8 + (bundleDot ? 10 : 0) : 0;
   const pillWidth = hasMetric
-    ? Math.max(42, (mainPill.length + (errPill ? errPill.length + 3 : 0)) * 5.8 + 14)
+    ? Math.max(40, (mainPill.length + (errPill ? errPill.length + 3 : 0)) * 5.4 + 12)
     : bundlePillWidth;
   const pinShift = pillWidth > 0 ? pillWidth / 2 + 10 : 0;
   const bundleClass = data.bundleHealth === 'bad' ? ' topo-edge-bad' : data.bundleHealth === 'warn' ? ' topo-edge-warn' : '';
@@ -628,9 +628,9 @@ const nodeZ = 5;
  * secondary loose clusters that would force zooming out below `minZoom`, it fits the primary
  * connected graph instead, starting from the top so content stays clear of the search bar.
  */
-const minFitZoomFlow = 0.68;
-const minFitZoomInfra = 0.62;
-const fitPadding = { top: 60, bottom: 56, left: 24, right: 24 };
+const minFitZoomFlow = 0.35;
+const minFitZoomInfra = 0.35;
+const fitPadding = { top: 56, bottom: 52, left: 20, right: 20 };
 
 /** Fits the drawing once React Flow and the node bounds are ready. */
 function fitDrawing(
@@ -687,6 +687,7 @@ function ZoomScale({ target }: { target: RefObject<HTMLDivElement | null> }) {
     const element = target.current;
     if (!element) return;
     element.style.setProperty('--topo-inv', Math.min(2.05, Math.max(1, 0.94 / zoom)).toFixed(3));
+    element.style.setProperty('--topo-pill-inv', Math.min(1.18, Math.max(1, 0.94 / zoom)).toFixed(3));
     element.classList.toggle('topo-far', zoom < 0.72);
   }, [zoom, target]);
   return null;
@@ -1392,7 +1393,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
         }
       }
       if (!highlight && revealed.size === 0) return css;
-      css += `${scope} .react-flow__node{--topo-dim:.2}${scope} .react-flow__edge{opacity:.12}`;
+      css += `${scope} .react-flow__node{--topo-dim:.4}${scope} .react-flow__edge{opacity:.26}`;
       css += `${scope} .react-flow__node:is(${byIds(lit)}){--topo-dim:1}`;
       css += pathRule(revealed, 'var(--color-accent-fg)', 1.8, 1)
         + pathRule(affected, 'var(--color-warn)', 2, 1)
@@ -1417,7 +1418,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
         else if (edge.ids.some(id => anomalyHighlight.affectedEdgeIds.has(id))) affected.add(edge.id);
       }
       if (lit.size === 0) return '';
-      let css = `${scope} .react-flow__node{--topo-dim:.24}${scope} .react-flow__edge{opacity:.14}`;
+      let css = `${scope} .react-flow__node{--topo-dim:.4}${scope} .react-flow__edge{opacity:.26}`;
       css += `${scope} .react-flow__node:is(${byIds(lit)}){--topo-dim:1}`;
       css += pathRule(affected, 'var(--color-warn)', 2.2, 1) + pathRule(fault, 'var(--color-bad)', 3, 2);
       return css;
@@ -1797,7 +1798,7 @@ function HoverLayer({ store, active, drawn, links, members, byId, edgeById, now,
       }
     }
     if (!lines.size) return '';
-    return `${scope} .react-flow__node{--topo-dim:.3}${scope} .react-flow__edge.topo-edge{opacity:.1}`
+    return `${scope} .react-flow__node{--topo-dim:.42}${scope} .react-flow__edge.topo-edge{opacity:.24}`
       + `${scope} .react-flow__node:is(${byIds(nodes)}){--topo-dim:1}`
       + `${scope} .react-flow__edge.topo-edge:is(${byIds(lines)}){opacity:1}`;
   }, [point, active, around, drawn, links]);

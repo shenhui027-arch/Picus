@@ -99,10 +99,10 @@ function healthDisplay(
   }
 }
 
-function IssueSummary({ asset, health }: { asset: Asset; health: AssetHealth }) {
+function IssueSummary({ asset, health, footnote }: { asset: Asset; health: AssetHealth; footnote?: string }) {
   const { t } = useTranslation('home');
   if (health === 'absent') return <span className="truncate text-dim">{t('assets.setupHint')}</span>;
-  if (health === 'error') return <span className="truncate text-bad-text">{t('loadFailed')}</span>;
+  if (health === 'error') return <span className="truncate text-bad-text">{footnote ?? t('loadFailed')}</span>;
   if (health === 'empty') return <span className="truncate text-dim">{t('assets.none')}</span>;
 
   const issues = asset.issues ?? [];
@@ -139,7 +139,19 @@ function IssueSummary({ asset, health }: { asset: Asset; health: AssetHealth }) 
   return <span className="truncate text-fg">{text}</span>;
 }
 
-function AssetTile({ asset, admin, wide = false }: { asset: Asset; admin: boolean; wide?: boolean }) {
+function AssetTile({
+  asset,
+  admin,
+  wide = false,
+  footnote,
+  className,
+}: {
+  asset: Asset;
+  admin: boolean;
+  wide?: boolean;
+  footnote?: string;
+  className?: string;
+}) {
   const { t } = useTranslation('home');
   const Icon = icons[asset.kind];
   const health = deriveHealth(asset);
@@ -161,8 +173,11 @@ function AssetTile({ asset, admin, wide = false }: { asset: Asset; admin: boolea
           <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
         </div>
         <div className="flex min-h-[18px] items-center text-xs">
-          <IssueSummary asset={asset} health={health} />
+          <IssueSummary asset={asset} health={health} footnote={footnote} />
         </div>
+        {footnote && health !== 'error' && (
+          <p className="m-0 truncate text-[11px] text-muted">{footnote}</p>
+        )}
       </div>
 
       {live && (
@@ -229,13 +244,20 @@ function AssetTile({ asset, admin, wide = false }: { asset: Asset; admin: boolea
           </div>
           <HealthBar ok={asset.ok} warn={asset.warn} bad={asset.bad} total={asset.total} className="h-1.5" />
         </div>
+      ) : health === 'error' ? (
+        <div className="flex h-6 flex-col justify-end">
+          <div className="h-1.5 rounded-full bg-bad-soft/70" aria-hidden />
+        </div>
       ) : (
         <div className="h-6" />
       )}
 
       <div className="flex min-h-[18px] items-center text-xs">
-        <IssueSummary asset={asset} health={health} />
+        <IssueSummary asset={asset} health={health} footnote={footnote} />
       </div>
+      {footnote && health !== 'error' && (
+        <p className="m-0 truncate text-[11px] text-muted">{footnote}</p>
+      )}
     </div>
   );
 
@@ -243,6 +265,7 @@ function AssetTile({ asset, admin, wide = false }: { asset: Asset; admin: boolea
     'flex min-w-0 flex-col rounded-lg border border-line bg-bg/45 p-3.5',
     absent && 'opacity-80',
     to && 'motion-fast transition-colors hover:border-line-strong hover:bg-panel-2/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
+    className,
   );
 
   if (to) {
@@ -299,7 +322,22 @@ export function AssetsPanel({ query, admin, className }: { query: UseQueryResult
   const ordered = assetKinds
     .map(kind => byKind.get(kind))
     .filter((asset): asset is Asset => Boolean(asset));
-  const activeAssets = ordered.filter(asset => asset.state !== 'absent');
+  const clusters = byKind.get('clusters');
+  const clustersUnavailable = Boolean(
+    clusters &&
+    (clusters.state === 'error' ||
+      (clusters.state === 'ok' && clusters.total > 0 && clusters.ok === 0 && clusters.bad === clusters.total)),
+  );
+  const collapseK8sChildren =
+    clustersUnavailable &&
+    ordered.some(asset => (asset.kind === 'nodes' || asset.kind === 'pods') && asset.state === 'error');
+  const activeAssets = ordered.filter(asset => {
+    if (asset.state === 'absent') return false;
+    if (collapseK8sChildren && (asset.kind === 'nodes' || asset.kind === 'pods') && asset.state === 'error') {
+      return false;
+    }
+    return true;
+  });
   const absentAssets = ordered.filter(asset => asset.state === 'absent');
 
   return (
@@ -318,12 +356,30 @@ export function AssetsPanel({ query, admin, className }: { query: UseQueryResult
             <div
               className={cx(
                 'grid grid-cols-1 gap-3 p-3.5',
-                activeAssets.length === 2 && '@[520px]:grid-cols-2',
-                activeAssets.length >= 3 && '@[520px]:grid-cols-2 @[820px]:grid-cols-3',
+                (activeAssets.length === 2 || activeAssets.length === 4) && '@[520px]:grid-cols-2',
+                activeAssets.length === 5 && '@[520px]:grid-cols-2 @[820px]:grid-cols-6',
+                (activeAssets.length === 3 || activeAssets.length >= 6) && '@[520px]:grid-cols-2 @[820px]:grid-cols-3',
               )}
             >
-              {activeAssets.map(asset => (
-                <AssetTile key={asset.kind} asset={asset} admin={admin} wide={activeAssets.length === 1} />
+              {activeAssets.map((asset, index) => (
+                <AssetTile
+                  key={asset.kind}
+                  asset={asset}
+                  admin={admin}
+                  wide={activeAssets.length === 1}
+                  footnote={
+                    collapseK8sChildren && asset.kind === 'clusters'
+                      ? t('assets.k8sChildrenUnavailable')
+                      : undefined
+                  }
+                  className={
+                    activeAssets.length === 5
+                      ? index < 3
+                        ? '@[820px]:col-span-2'
+                        : '@[820px]:col-span-3'
+                      : undefined
+                  }
+                />
               ))}
             </div>
           )}

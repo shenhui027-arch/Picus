@@ -245,6 +245,9 @@
   "reason": {
     "detail": "技術細節"
   },
+  "error": {
+    "checkSettings": "前往叢集設定檢查"
+  },
   "mode": {
     "direct": "平台直連",
     "edge": "經 Edge"

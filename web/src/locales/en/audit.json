@@ -232,5 +232,31 @@
   },
   "errors": {
     "invalid_time": "Invalid time range"
+  },
+  "targets": {
+    "page": "Report",
+    "assistant_conversation": "Conversation",
+    "incident": "Incident",
+    "topology_node": "Topology node",
+    "topology_edge": "Topology link",
+    "topology_snmp_profile": "SNMP profile",
+    "workflow": "Workflow",
+    "workflow_run": "Workflow run",
+    "device": "Device",
+    "inspection_task": "Inspection",
+    "kube_cluster": "Cluster",
+    "action": "Action",
+    "approval": "Approval",
+    "user": "User",
+    "mcp_server": "MCP server",
+    "notify_channel": "Notification channel",
+    "silence": "Silence",
+    "postmortem": "Postmortem",
+    "imbot_platform": "IM platform",
+    "datasource": "Data source",
+    "llm_provider": "Model provider",
+    "llm_model": "Model",
+    "skill": "Skill",
+    "skills": "Skill"
   }
 }

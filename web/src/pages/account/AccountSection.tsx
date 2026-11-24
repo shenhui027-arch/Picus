@@ -14,7 +14,7 @@ export function AccountSection() {
   const user = me.data;
   if (!user) return null;
   return (
-    <div className="flex max-w-[560px] flex-col gap-4">
+    <div className="flex max-w-[720px] flex-col gap-4">
       <Panel title={t('info.title')}>
         <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-2 px-4 py-3.5 text-[13px]">
           <dt className="text-muted">{t('info.username')}</dt><dd className="break-all">{user.username}</dd>

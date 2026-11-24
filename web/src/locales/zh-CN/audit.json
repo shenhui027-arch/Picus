@@ -232,5 +232,31 @@
   },
   "errors": {
     "invalid_time": "时间范围不合法"
+  },
+  "targets": {
+    "page": "报告",
+    "assistant_conversation": "AI 对话",
+    "incident": "事件",
+    "topology_node": "拓扑节点",
+    "topology_edge": "拓扑连线",
+    "topology_snmp_profile": "SNMP 凭据",
+    "workflow": "工作流",
+    "workflow_run": "工作流运行",
+    "device": "设备",
+    "inspection_task": "巡检任务",
+    "kube_cluster": "集群",
+    "action": "动作申请",
+    "approval": "审批",
+    "user": "用户",
+    "mcp_server": "MCP 服务",
+    "notify_channel": "通知渠道",
+    "silence": "静默",
+    "postmortem": "事件复盘",
+    "imbot_platform": "IM 平台",
+    "datasource": "数据源",
+    "llm_provider": "模型提供方",
+    "llm_model": "模型",
+    "skill": "技能",
+    "skills": "技能"
   }
 }

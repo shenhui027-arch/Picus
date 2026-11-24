@@ -262,7 +262,9 @@
     },
     "labels": {
       "title": "Labels",
-      "groupKey": "Group key"
+      "groupKey": "Group key",
+      "copyGroupKey": "Copy group key",
+      "copied": "Copied"
     },
     "kind": {
       "alert": "Alert",
