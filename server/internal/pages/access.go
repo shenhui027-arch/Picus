@@ -17,13 +17,15 @@ type permit struct {
 }
 
 type snapshotAccess struct {
-	Header  []string            `json:"header"`
-	Blocks  map[string][]string `json:"blocks"`
-	Sources []permit            `json:"sources"`
+	Header     []string            `json:"header"`
+	TitleKey   string              `json:"title_key,omitempty"`
+	SummaryKey string              `json:"summary_key,omitempty"`
+	Blocks     map[string][]string `json:"blocks"`
+	Sources    []permit            `json:"sources"`
 }
 
 func accessOf(s Snapshot) snapshotAccess {
-	a := snapshotAccess{Header: s.Header.Refs, Blocks: make(map[string][]string, len(s.Blocks)),
+	a := snapshotAccess{Header: s.Header.Refs, TitleKey: s.Header.TitleKey, SummaryKey: s.Header.SummaryKey, Blocks: make(map[string][]string, len(s.Blocks)),
 		Sources: make([]permit, 0, len(s.Sources))}
 	for _, b := range s.Blocks {
 		a.Blocks[b.Key] = b.Refs
@@ -140,6 +142,7 @@ type CoverBlock struct {
 	Type      string          `json:"type"`
 	Kind      string          `json:"kind,omitempty"`
 	Title     string          `json:"title,omitempty"`
+	TitleKey  string          `json:"title_key,omitempty"`
 	State     string          `json:"state"`
 	Data      json.RawMessage `json:"data,omitempty"`
 	Truncated bool            `json:"truncated,omitempty"`
@@ -158,7 +161,7 @@ func makeCover(blocks []ResolvedBlock, templateKey string) []CoverBlock {
 	}
 	for _, b := range blocks {
 		data, kind, truncated := thumbData(b)
-		all = append(all, CoverBlock{Key: b.Key, Type: b.Type, Kind: kind, Title: b.Title,
+		all = append(all, CoverBlock{Key: b.Key, Type: b.Type, Kind: kind, Title: b.Title, TitleKey: b.TitleKey,
 			State: b.State, Data: data, Truncated: b.Truncated || truncated})
 		preferred[b.Key] = b.Cover
 	}
@@ -257,8 +260,10 @@ func thumbValue(value any, depth int) (any, bool) {
 		truncated := false
 		for k, entry := range v {
 			switch k {
-			case "body", "summary", "supports", "against", "reason", "finding", "line", "message", "command", "params", "attributes":
+			case "body", "summary", "supports", "against", "reason", "finding", "line", "message", "command", "params", "label_params", "attributes":
 				truncated = true
+			case "label_key":
+				trimmed[k] = entry
 			default:
 				item, cut := thumbValue(entry, depth+1)
 				trimmed[k], truncated = item, truncated || cut

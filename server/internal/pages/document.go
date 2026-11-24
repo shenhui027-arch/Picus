@@ -23,23 +23,27 @@ type Document struct {
 }
 
 type Header struct {
-	Title   string   `json:"title"`
-	Summary string   `json:"summary,omitempty"`
-	Refs    []string `json:"refs,omitempty"`
-	Badges  []Field  `json:"badges,omitempty"`
+	Title      string   `json:"title,omitempty"`
+	TitleKey   string   `json:"title_key,omitempty"`
+	Summary    string   `json:"summary,omitempty"`
+	SummaryKey string   `json:"summary_key,omitempty"`
+	Refs       []string `json:"refs,omitempty"`
+	Badges     []Field  `json:"badges,omitempty"`
 }
 
 type Field struct {
-	Label  string            `json:"label,omitempty"`
-	Ref    string            `json:"ref"`
-	Pick   string            `json:"pick"`
-	Series map[string]string `json:"series,omitempty"`
-	Unit   string            `json:"unit,omitempty"`
-	Of     *Field            `json:"of,omitempty"`
+	Label    string            `json:"label,omitempty"`
+	LabelKey string            `json:"label_key,omitempty"`
+	Ref      string            `json:"ref"`
+	Pick     string            `json:"pick"`
+	Series   map[string]string `json:"series,omitempty"`
+	Unit     string            `json:"unit,omitempty"`
+	Of       *Field            `json:"of,omitempty"`
 }
 
 type Item struct {
 	Label     string            `json:"label,omitempty"`
+	LabelKey  string            `json:"label_key,omitempty"`
 	Ref       string            `json:"ref,omitempty"`
 	Pick      string            `json:"pick,omitempty"`
 	Series    map[string]string `json:"series,omitempty"`
@@ -58,10 +62,11 @@ type Item struct {
 }
 
 type Pair struct {
-	Key  string `json:"key"`
-	Text string `json:"text,omitempty"`
-	Ref  string `json:"ref,omitempty"`
-	Pick string `json:"pick,omitempty"`
+	Key      string `json:"key,omitempty"`
+	LabelKey string `json:"label_key,omitempty"`
+	Text     string `json:"text,omitempty"`
+	Ref      string `json:"ref,omitempty"`
+	Pick     string `json:"pick,omitempty"`
 }
 
 type EvidenceRow struct {
@@ -96,6 +101,7 @@ type Block struct {
 	Type         string              `json:"type"`
 	Key          string              `json:"key,omitempty"`
 	Title        string              `json:"title,omitempty"`
+	TitleKey     string              `json:"title_key,omitempty"`
 	Width        string              `json:"width,omitempty"`
 	Fold         bool                `json:"fold,omitempty"`
 	Cover        bool                `json:"cover,omitempty"`
@@ -160,7 +166,7 @@ func (b *Block) UnmarshalJSON(raw []byte) error {
 	if !ok {
 		return Issue{At: "type", Code: "schema_invalid", Hint: "unknown block type"}
 	}
-	if err := checkFields(fields, "type key title width fold cover "+allowed); err != nil {
+	if err := checkFields(fields, "type key title title_key width fold cover "+allowed); err != nil {
 		return err
 	}
 	if rawItems := fields["items"]; len(rawItems) > 0 {
@@ -219,8 +225,8 @@ var blockFields = map[string]string{
 }
 
 var itemFields = map[string]string{
-	"stats":       "label ref pick series unit of",
-	"checklist":   "text result refs",
+	"stats":       "label label_key ref pick series unit of",
+	"checklist":   "text label_key result refs",
 	"comparison":  "label before_ref after_ref pick unit direction",
 	"action_list": "kind title refs command request_id",
 }
@@ -304,9 +310,16 @@ func validSelectors(labels map[string]string) bool {
 	return len(labels) <= 12
 }
 
+func validLabel(text, key string, limit int) bool {
+	if key != "" {
+		return text == "" && keyPattern.MatchString(key)
+	}
+	return short(text, limit)
+}
+
 func validField(f Field, denominator bool) bool {
 	return validRef(f.Ref) && present(f.Pick) && short(f.Pick, 64) &&
-		short(f.Label, 32) && short(f.Unit, 24) && validSelectors(f.Series) &&
+		validLabel(f.Label, f.LabelKey, 32) && short(f.Unit, 24) && validSelectors(f.Series) &&
 		(f.Of == nil || denominator && validField(*f.Of, false))
 }
 
@@ -319,8 +332,8 @@ func validateBlock(b Block, language string) error {
 	if b.Type == "callout" {
 		titleLimit = 30
 	}
-	if !short(b.Title, titleLimit) {
-		return bad("title", "block title is too long")
+	if !validLabel(b.Title, b.TitleKey, titleLimit) {
+		return bad("title", "invalid block title or title key")
 	}
 	if !oneOf(b.Width, "", "full", "half", "two-thirds", "one-third") {
 		return bad("width", "unsupported width")
@@ -360,8 +373,8 @@ func validateBlock(b Block, language string) error {
 			return bad("items", "stats requires two to four items")
 		}
 		for _, i := range b.Items {
-			f := Field{Label: i.Label, Ref: i.Ref, Pick: i.Pick, Series: i.Series, Unit: i.Unit, Of: i.Of}
-			if !present(i.Label) || !validField(f, true) {
+			f := Field{Label: i.Label, LabelKey: i.LabelKey, Ref: i.Ref, Pick: i.Pick, Series: i.Series, Unit: i.Unit, Of: i.Of}
+			if (!present(i.Label) && i.LabelKey == "") || !validField(f, true) {
 				return bad("items", "each stat requires a label and a valid ref and pick")
 			}
 		}
@@ -408,7 +421,9 @@ func validateBlock(b Block, language string) error {
 			return bad("items", "checklist requires one to eight items")
 		}
 		for _, i := range b.Items {
-			if !present(i.Text) || !short(i.Text, 60) || !oneOf(i.Result, "pass", "fail", "unknown") || (i.Result != "unknown" && len(i.Refs) == 0) {
+			if (!present(i.Text) && i.LabelKey == "") || !validLabel(i.Text, i.LabelKey, 60) ||
+				!oneOf(i.Result, "pass", "fail", "unknown") ||
+				(i.Result != "unknown" && len(i.Refs) == 0) {
 				return bad("items", "pass and fail require evidence references")
 			}
 		}
@@ -417,7 +432,7 @@ func validateBlock(b Block, language string) error {
 			return bad("pairs", "kv requires one to 12 pairs")
 		}
 		for _, p := range b.Pairs {
-			if !present(p.Key) || !short(p.Key, 32) || !short(p.Text, 60) ||
+			if (!present(p.Key) && p.LabelKey == "") || !validLabel(p.Key, p.LabelKey, 32) || !short(p.Text, 60) ||
 				!((present(p.Text) && p.Ref == "" && p.Pick == "") ||
 					(p.Text == "" && validRef(p.Ref) && present(p.Pick))) {
 				return bad("pairs", "pair must supply either a label and text or ref and pick")
@@ -446,7 +461,7 @@ func validateBlock(b Block, language string) error {
 			return bad("body", "text length or Markdown is invalid")
 		}
 	case "callout":
-		if !present(b.Title) || len(b.Points) > 2 || !oneOf(b.Tone, "", "ok", "warn", "bad", "info") {
+		if (!present(b.Title) && b.TitleKey == "") || len(b.Points) > 2 || !oneOf(b.Tone, "", "ok", "warn", "bad", "info") {
 			return bad("points", "callout requires a title, at most two points and a supported tone")
 		}
 		for _, p := range b.Points {
@@ -513,8 +528,9 @@ func Validate(doc Document, language string) (Document, error) {
 	if err := json.Unmarshal(raw, &checked); err != nil {
 		return Document{}, err
 	}
-	if !present(checked.Header.Title) || !short(checked.Header.Title, 30) ||
-		!short(checked.Header.Summary, 40) || len(checked.Header.Badges) > 4 {
+	header := checked.Header
+	if (!present(header.Title) && header.TitleKey == "") || !validLabel(header.Title, header.TitleKey, 30) ||
+		!validLabel(header.Summary, header.SummaryKey, 40) || len(header.Badges) > 4 {
 		return Document{}, Issue{At: "header", Code: "schema_invalid", Hint: "invalid title, summary or badge count"}
 	}
 	if !within(len(checked.Blocks), 1, 12) {

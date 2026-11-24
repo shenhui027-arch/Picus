@@ -1,0 +1,420 @@
+{
+  "tabs": {
+    "all": "All",
+    "investigation": "Investigations",
+    "inspection": "Inspections",
+    "brief": "Briefs",
+    "conversation": "Conversations",
+    "templates": "Templates"
+  },
+  "kinds": {
+    "investigation": "Investigation",
+    "inspection": "Inspection",
+    "brief": "Brief",
+    "conversation": "Conversation"
+  },
+  "gallery": {
+    "title": "Reports Gallery",
+    "subtitle": "Structured pages from root-cause investigations, scheduled inspections, daily briefs, and conversations.",
+    "refresh": "Refresh",
+    "searchLabel": "Search reports",
+    "searchPlaceholder": "Search title, object, or summary",
+    "timeWindowLabel": "Time range",
+    "window": {
+      "all": "All time",
+      "24h": "Last 24 hours",
+      "7d": "Last 7 days",
+      "30d": "Last 30 days"
+    },
+    "scopeLabel": "Scope",
+    "scope": {
+      "all": "All visible",
+      "mine": "Mine only"
+    },
+    "resetFilters": "Reset filters",
+    "totalCount": "{{count}} reports",
+    "open": "Open",
+    "openOrigin": "Open source object",
+    "share": "Share",
+    "delete": "Delete",
+    "deletedToast": "Deleted \"{{title}}\" (admins can restore within 7 days)",
+    "deleteFailed": "Delete failed",
+    "softDeleteNotice": "\"{{title}}\" was soft-deleted and can be restored within 7 days.",
+    "dismiss": "Dismiss",
+    "loadFailed": "Could not load reports",
+    "loadFailedHint": "Check network or server status and try again.",
+    "retry": "Retry",
+    "emptyTitle": "No reports yet",
+    "emptyHint": "Structured outputs from investigations, inspections, and assistant runs will appear here.",
+    "emptyFilteredTitle": "No reports match these filters",
+    "emptyFilteredHint": "Try widening the time window, clearing search terms, or browsing the template library.",
+    "browseTemplates": "Browse templates",
+    "confirmDeleteTitle": "Delete this report?",
+    "confirmDeleteHint": "\"{{title}}\" will be soft-deleted. Admins can restore it within 7 days.",
+    "partialBadge": "Partial",
+    "deleteManagedBySource": "Kept with its source investigation or inspection",
+    "deleteForbidden": "Only the creator or an admin can delete"
+  },
+  "templates": {
+    "searchLabel": "Search templates",
+    "searchPlaceholder": "Filter by name, key, or skill",
+    "allEntrypoints": "All entrypoints",
+    "previewMode": "Preview mode",
+    "modeExample": "Sample data",
+    "modeEmpty": "Missing state",
+    "exampleBadge": "Sample",
+    "blocksUnit": "blocks",
+    "skillsUnit": "skills",
+    "skillsCount_one": "{{count}} skill",
+    "skillsCount_other": "{{count}} skills",
+    "inspect": "Inspect",
+    "loadFailed": "Could not load templates",
+    "emptyTitle": "No matching templates",
+    "emptyHint": "Try another search query or reset entrypoint filters.",
+    "layoutTitle": "Block layout ({{count}} blocks)",
+    "foldedBadge": "Folded",
+    "slotsTitle": "Data slots ({{count}})",
+    "slotKey": "Slot key",
+    "slotLabel": "Label",
+    "slotSources": "Sources / picks",
+    "required": "Required",
+    "copyKey": "Copy template key",
+    "openInspections": "Go to inspections",
+    "useInAssistant": "Generate in Assistant",
+    "entrypoints": {
+      "investigation": "Investigation",
+      "inspection": "Inspection",
+      "schedule": "Schedule",
+      "cron": "Scheduled brief",
+      "assistant": "Assistant",
+      "workflow": "Workflow",
+      "incident": "Incident",
+      "brief": "Brief",
+      "conversation": "Conversation",
+      "alert_workflow": "Alert workflow",
+      "incident_assistant": "Incident assistant",
+      "scheduled_workflow": "Scheduled workflow",
+      "manual_workflow": "Manual workflow",
+      "security_scan": "Security scan"
+    },
+    "titles": {
+      "rca-investigation": "Root-cause investigation",
+      "service-error-spike": "Service error-rate spike",
+      "latency-degradation": "Latency degradation",
+      "pod-oom-restart": "Pod OOM & restart review",
+      "log-surge-analysis": "Log surge analysis",
+      "daily-health-brief": "Daily infrastructure health brief",
+      "scheduled-inspection": "Scheduled inspection",
+      "k8s-cluster-audit": "Kubernetes cluster audit",
+      "post-release-verify": "Post-release health verification",
+      "capacity-forecast": "Capacity & disk forecast",
+      "middleware-health": "Database & middleware check",
+      "security-posture": "Host security posture",
+      "cert-and-dep-expiry": "Certificate & dependency expiry"
+    },
+    "summaries": {
+      "rca-investigation": "Headline verdict, 5D candidate ranking, evidence table, refutation checklist, and timeline",
+      "service-error-spike": "5xx spike attribution: metric cards, error patterns, service topology, and log excerpt",
+      "latency-degradation": "Latency regression: P50/P95/P99 stats, latency curve, and critical trace waterfall",
+      "pod-oom-restart": "Pod OOM & restarts: memory trend, restart events, and workload breakdown",
+      "log-surge-analysis": "Log surge diagnosis: severity breakdown, surge pattern table, and contextual lines",
+      "daily-health-brief": "Daily health brief: scorecard, KPIs, unresolved incidents, and anomaly highlights",
+      "scheduled-inspection": "Scheduled inspection summary: pass/warn/fail distribution and status transitions",
+      "k8s-cluster-audit": "Kubernetes cluster audit: node readiness, workload health, and cluster risks",
+      "post-release-verify": "Post-release verification: before/after delta cards and error-rate curve",
+      "capacity-forecast": "Capacity & disk forecast: mount growth curves and days-to-full projections",
+      "middleware-health": "Middleware health check: connection metrics and instance status table",
+      "security-posture": "Host security posture: severity breakdown, impacted hosts, and baseline findings",
+      "cert-and-dep-expiry": "Certificate & dependency expiry inventory with suggested actions"
+    }
+  },
+  "detail": {
+    "backToGallery": "Back to gallery",
+    "loadingTitle": "Report #{{id}}",
+    "invalidTitle": "Invalid report ID",
+    "invalidHint": "Choose a valid report from the gallery.",
+    "notFoundTitle": "Report not found",
+    "notFoundHint": "It may have been deleted, pruned beyond retained versions, or restricted by role.",
+    "loadFailed": "Could not load report details",
+    "versionLabel": "Version",
+    "versionLatest": "v{{version}} (latest)",
+    "historicalNotice": "Viewing historical snapshot v{{version}} (latest is v{{latest}}).",
+    "backToLatest": "Go to latest version",
+    "partialNotice": "Some restricted data sources are redacted or summarized for your role.",
+    "warningsTitle": "Verification notices ({{count}})"
+  },
+  "share": {
+    "title": "Visibility & Sharing",
+    "visibilityLabel": "Who can view this report",
+    "readOnlyVisibility": "Owner or admin only",
+    "visibility": {
+      "private": "Private (owner & admins)",
+      "privateHint": "Visible only to you and platform admins in the gallery.",
+      "platform": "Platform-wide",
+      "platformHint": "Visible to every signed-in user on the platform."
+    },
+    "updated": {
+      "private": "Visibility set to private",
+      "platform": "Visibility set to platform-wide"
+    },
+    "updateFailed": "Could not update visibility",
+    "latestLink": "Permalink (always latest version)",
+    "versionLink": "Pinned version link",
+    "copyLink": "Copy link",
+    "copyVersionLink": "Copy version link",
+    "sourceObjectHint": "Generated automatically from a platform entity",
+    "openSource": "Open source object",
+    "done": "Done"
+  },
+  "restore": {
+    "trigger": "Restore deleted",
+    "title": "Restore soft-deleted report",
+    "hint": "Admins can restore soft-deleted briefs and conversation pages within 7 days.",
+    "recent": "Deleted in this session",
+    "byIdLabel": "Restore by report ID",
+    "byIdPlaceholder": "Enter numeric page ID",
+    "action": "Restore",
+    "undo": "Undo delete",
+    "success": "Restored report #{{id}}",
+    "failed": "Restore failed"
+  },
+  "warnings": {
+    "interpolation_invalid": "Numeric interpolation could not be aligned with backend telemetry.",
+    "number_unverified": "Reported value did not match a verified tool slot; inspect raw evidence.",
+    "number_conflict": "Stated figure diverges from measured slot value; defer to registered fields."
+  },
+  "blocks": {
+    "interpolatedValue": "Verified measured value: {{value}}",
+    "clickToInspectRef": "Click to inspect referenced step",
+    "moreRefs": "Show {{count}} more references",
+    "allRefs": "All references ({{count}})",
+    "collapse": "Collapse",
+    "expandFull": "Expand full text",
+    "detail": "Details",
+    "missingData": "No observation data",
+    "missingShort": "Missing",
+    "unknown": "Unknown",
+    "delta": "Delta",
+    "emptyTable": "No rows to display",
+    "showingRows": "Showing first {{shown}} of {{total}} rows",
+    "truncated": "Truncated",
+    "truncatedHint": "Exceeded block display limit; inspect the source object for full output.",
+    "defaultTitle": {
+      "stats": "Key metrics",
+      "ranking": "Ranking",
+      "timeline": "Timeline",
+      "sparkline": "Trend",
+      "topology": "Topology",
+      "evidence": "Evidence",
+      "checklist": "Checklist",
+      "kv": "Details",
+      "table": "Table",
+      "text": "Notes",
+      "callout": "Summary",
+      "scorecard": "Scorecard",
+      "comparison": "Comparison",
+      "action_list": "Suggested actions",
+      "waterfall": "Latency waterfall",
+      "log_excerpt": "Log excerpt",
+      "chart": "Chart"
+    }
+  },
+  "agreement": {
+    "top": "Matches top pick",
+    "lower": "Not top pick",
+    "outside": "Outside candidates",
+    "no_candidates": "No candidates"
+  },
+  "checklist": {
+    "pass": "Pass",
+    "fail": "Fail",
+    "unknown": "Unverified"
+  },
+  "actions": {
+    "kind": {
+      "read_only": "Read-only",
+      "approval": "Needs approval",
+      "manual": "Manual"
+    },
+    "openApproval": "Open approval",
+    "copyCommand": "Copy command",
+    "advisoryNotice": "Suggestions only; write actions require approval before execution."
+  },
+  "scorecard": {
+    "insufficient": "Insufficient",
+    "outOf100": "/ 100",
+    "passedJudged": "{{passed}} / {{judged}} passed",
+    "noDataCount": "{{count}} no data",
+    "deviceCoverage": "Hosts covered {{covered}} / {{total}}",
+    "dimensions": {
+      "hosts": "Hosts",
+      "kube": "Kubernetes",
+      "services": "Services",
+      "security": "Security",
+      "warn": "{{count}} warn",
+      "fail": "{{count}} fail"
+    }
+  },
+  "evidence": {
+    "state": {
+      "abnormal": "Abnormal",
+      "normal": "Normal",
+      "empty": "Empty",
+      "unknown": "Unknown"
+    },
+    "noFinding": "No finding recorded",
+    "foldedNormal": "{{count}} normal evidence items (folded)",
+    "foldedEmpty": "{{count}} empty tool results (folded)"
+  },
+  "table": {
+    "yes": "Yes",
+    "no": "No",
+    "values": {
+      "pass": "Pass",
+      "ok": "OK",
+      "warn": "Warn",
+      "warning": "Warning",
+      "fail": "Fail",
+      "bad": "Fail",
+      "critical": "Critical",
+      "nodata": "No data",
+      "unknown": "Unknown",
+      "new": "New issue",
+      "recovered": "Recovered",
+      "worse": "Worse",
+      "better": "Better",
+      "high": "High",
+      "medium": "Medium",
+      "low": "Low"
+    },
+    "checks": {
+      "disk": "Disk usage",
+      "memory": "Memory",
+      "load": "System load",
+      "service": "Services",
+      "cert": "Certificates",
+      "time": "Clock sync"
+    },
+    "columns": {
+      "device_name": "Host",
+      "device_id": "Host ID",
+      "check_id": "Check",
+      "status": "Status",
+      "previous_status": "Previous",
+      "change": "Change",
+      "unit": "Unit",
+      "value": "Value",
+      "label": "Label",
+      "id": "ID",
+      "template": "Template",
+      "service": "Service",
+      "level": "Level",
+      "count": "Count",
+      "baseline_count": "Baseline",
+      "rate_ratio": "Ratio",
+      "host": "Host",
+      "rule": "Rule",
+      "severity": "Severity",
+      "category": "Category",
+      "title": "Title",
+      "name": "Name",
+      "object": "Object",
+      "kind": "Kind",
+      "metric": "Metric",
+      "mount": "Mount",
+      "usage": "Usage",
+      "growth": "Daily growth",
+      "days_remaining": "Days left",
+      "ready": "Ready",
+      "cpu": "CPU",
+      "memory": "Memory",
+      "restarts": "Restarts",
+      "at": "Time"
+    }
+  },
+  "ranking": {
+    "adopted": "Chosen",
+    "excluded": "Excluded",
+    "undecided": "Unconfirmed",
+    "coverage": "{{count}}/{{total}} dims"
+  },
+  "timeline": {
+    "omitted": "{{count}} more events folded",
+    "kinds": {
+      "first_alert": "First alert",
+      "alert": "Alert",
+      "onset": "Earliest shift",
+      "window_start": "Window start",
+      "window_end": "Window end",
+      "root_cause": "Root cause",
+      "restart": "Restart",
+      "recovery": "Recovery",
+      "resolved": "Resolved",
+      "investigation_started": "Investigation started",
+      "investigation_finished": "Investigation finished",
+      "alert_fired": "Alert fired",
+      "alert_fired_created": "Incident opened",
+      "alert_recovered": "Alert recovered"
+    }
+  },
+  "topology": {
+    "aria": "Service and host dependency topology",
+    "openFull": "Open full topology"
+  },
+  "waterfall": {
+    "openTrace": "Open full trace",
+    "operation": "Operation / Stage",
+    "durationLabel": "Duration {{value}}"
+  },
+  "chart": {
+    "threshold": "Threshold {{value}}",
+    "seriesAria": "Time-series line chart",
+    "pieAria": "Distribution chart",
+    "heatmapAria": "Heatmap chart",
+    "scatterAria": "Scatter plot"
+  },
+  "thumb": {
+    "noAnomaly": "No anomaly detected",
+    "eventsCount": "{{count}} events"
+  },
+  "pages": {
+    "report": {
+      "title": "Investigation report",
+      "refutation_checks": "Refutation checks",
+      "conclusion_details": "Conclusion details"
+    },
+    "conclusion": {
+      "title": "Investigation conclusion",
+      "insufficient_evidence": "Insufficient evidence"
+    },
+    "stats": {
+      "evidence": "Evidence",
+      "gaps": "Gaps",
+      "checks": "Checks",
+      "duration": "Duration"
+    },
+    "impact": {
+      "object": "Affected object",
+      "agreement": "Algorithm agreement"
+    },
+    "gaps": {
+      "unverified_text": "Some text needs verification. See investigation details.",
+      "candidates_unavailable": "Algorithm candidates unavailable",
+      "topology_unavailable": "Impact topology unavailable"
+    },
+    "inspection": {
+      "title": "Inspection report",
+      "partial": "Some checks have no data",
+      "issues": "Checks found issues",
+      "all_passed": "All checks passed",
+      "insufficient_data": "Insufficient data",
+      "pass": "Passed",
+      "warn": "Warnings",
+      "fail": "Failed",
+      "nodata": "No data",
+      "checks": "Checks",
+      "no_conclusive_checks": "No conclusive checks in this run",
+      "completed_checks_passed": "Completed checks passed"
+    }
+  }
+}

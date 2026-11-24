@@ -15,15 +15,16 @@ import (
 	"picus/internal/auth"
 	"picus/internal/incidents"
 	"picus/internal/pages"
-	"picus/internal/textutil"
 )
 
 func (m *Module) SetPages(service *pages.Service) { m.pages = service }
 
 type reportEvent struct {
-	At    time.Time `json:"at"`
-	Kind  string    `json:"kind"`
-	Label string    `json:"label"`
+	At          time.Time      `json:"at"`
+	Kind        string         `json:"kind"`
+	Label       string         `json:"label,omitempty"`
+	LabelKey    string         `json:"label_key,omitempty"`
+	LabelParams map[string]any `json:"label_params,omitempty"`
 }
 
 func reportPageStatus(status string) bool {
@@ -77,14 +78,24 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 	reportRef := fmt.Sprintf("report:%d", r.ID)
 	incidentRef := fmt.Sprintf("incident:%d", r.IncidentID)
 	p := pages.ReportPage{
-		Language: language, Title: title, Headline: r.Headline, Conclusion: cmp.Or(r.RootCause, r.NoFault),
+		Title: title, Headline: r.Headline, Conclusion: cmp.Or(r.RootCause, r.NoFault),
 		Status: r.Status, LegacyRefutation: r.Refutation, ReportRef: reportRef, IncidentRef: incidentRef,
 		HasObject: object != "", HasAgreement: r.Agreement != "",
-		Gaps: slices.Clone(r.Gaps),
 	}
+	for _, gap := range r.Gaps {
+		p.Gaps = append(p.Gaps, pages.Item{Text: gap})
+	}
+	gapCodes := GapCodes()
+	gapParams := make(map[string]map[string]any)
 	for _, gap := range r.SystemGaps {
-		if message := GapText(gap); message != "" {
-			p.Gaps = append(p.Gaps, message)
+		if slices.Contains(gapCodes, gap.Code) {
+			key := "investigate.systemGaps." + gap.Code
+			p.Gaps = append(p.Gaps, pages.Item{LabelKey: key})
+			if gap.Code == "draft_rejected" && gap.Params["problems"] != nil {
+				gapParams[key] = map[string]any{"problems": gap.Params["problems"]}
+			} else {
+				gapParams[key] = gap.Params
+			}
 		}
 	}
 	byRef, _ := citable(steps)
@@ -219,12 +230,12 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 			break
 		}
 	}
-	gaps := make([]string, 0, 2)
+	gaps := make([]pages.Item, 0, 2)
 	if p.CandidatesRef == "" {
-		gaps = append(gaps, reportPageText(language, "未保留可用的算法候选结果", "未保留可用的演算法候選結果", "Algorithm candidates unavailable"))
+		gaps = append(gaps, pages.Item{LabelKey: "pages.gaps.candidates_unavailable"})
 	}
 	if p.TopologyRef == "" && object != "" {
-		gaps = append(gaps, reportPageText(language, "未取得该对象的影响拓扑", "未取得該物件的影響拓撲", "Impact topology unavailable"))
+		gaps = append(gaps, pages.Item{LabelKey: "pages.gaps.topology_unavailable"})
 	}
 	p.Gaps = append(gaps, p.Gaps...)
 	var reportEvents []reportEvent
@@ -243,6 +254,7 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 		"evidence_count": len(r.Evidence), "gap_count": len(p.Gaps), "check_count": len(r.RefutationChecks),
 		"duration_ms": r.DurationMS, "agreement": r.Agreement, "object": object,
 		"status": r.Status, "started_at": r.StartedAt, "finished_at": r.FinishedAt, "events": reportEvents,
+		"system_gap_params": gapParams,
 	})
 	if err != nil {
 		return pages.Document{}, pages.Snapshot{}, err
@@ -258,16 +270,6 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 	return doc, snapshot, err
 }
 
-func reportPageText(language, simplified, traditional, english string) string {
-	switch language {
-	case "en":
-		return english
-	case "zh-TW":
-		return traditional
-	}
-	return simplified
-}
-
 func reportIncidentEvents(ctx context.Context, tx pgx.Tx, r Report, inc incidents.Incident) ([]reportEvent, error) {
 	rows, err := tx.Query(ctx, `SELECT id, at, kind, actor, code, params, text FROM incident_timeline
 		WHERE incident_id = $1 AND ($2::timestamptz IS NULL OR at <= $2)
@@ -281,13 +283,19 @@ func reportIncidentEvents(ctx context.Context, tx pgx.Tx, r Report, inc incident
 	}
 	episode := thisEpisode(timeline)
 	events := []reportEvent{{At: anchor(inc, episode), Kind: "alert"}}
+	codes := incidents.TimelineCodes()
 	for _, t := range episode {
 		kind := cmp.Or(t.Code, t.Kind)
 		switch kind {
 		case incidents.TimelineAutoResolved, incidents.TimelineMarkedResolved:
 			kind = "recovery"
 		}
-		events = append(events, reportEvent{At: t.At, Kind: kind, Label: textutil.ClipRunes(t.Line(), 119)})
+		event := reportEvent{At: t.At, Kind: kind, Label: t.Text}
+		if slices.Contains(codes, t.Code) {
+			event.LabelKey = "incidents.detail.timeline.code." + t.Code
+			event.LabelParams = t.Params
+		}
+		events = append(events, event)
 	}
 	return events, nil
 }

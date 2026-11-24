@@ -11,7 +11,7 @@ import (
 // ReportPage supplies saved report fields and the references that were available at publication.
 // It is assembled by the investigation service, with no model-authored page structure.
 type ReportPage struct {
-	Language, Title, Headline, Conclusion, Status, LegacyRefutation    string
+	Title, Headline, Conclusion, Status, LegacyRefutation              string
 	ReportRef, IncidentRef, CandidatesRef, TopologyRef, TopologyCenter string
 	Refs                                                               []string
 	TimelineRefs                                                       []string
@@ -21,7 +21,7 @@ type ReportPage struct {
 	Verdicts                                                           []Verdict
 	Checks                                                             []Item
 	Evidence                                                           []EvidenceRow
-	Gaps                                                               []string
+	Gaps                                                               []Item
 }
 
 func highlightIDs(ids []string) json.RawMessage {
@@ -35,16 +35,6 @@ func highlightIDs(ids []string) json.RawMessage {
 // FromReport uses the stable block keys of rca-investigation. Missing source material is recorded
 // in gaps; it cannot silently become a positive finding.
 func FromReport(r ReportPage, sources map[string]Source) Document {
-	words := func(cn, tw, en string) string {
-		switch r.Language {
-		case "en":
-			return en
-		case "zh-TW":
-			return tw
-		default:
-			return cn
-		}
-	}
 	refs := append([]string{r.ReportRef, r.IncidentRef}, r.Refs...)
 	refs = slices.DeleteFunc(refs, func(ref string) bool { return ref == "" })
 	slices.Sort(refs)
@@ -62,32 +52,35 @@ func FromReport(r ReportPage, sources map[string]Source) Document {
 		return s
 	}
 	title := copy(strings.NewReplacer("{{", "｛｛", "}}", "｝｝").Replace(r.Title), 30, refs)
+	header := Header{Title: title, Refs: refs}
 	if title == "" {
-		title = words("调查报告", "調查報告", "Investigation report")
+		header.TitleKey = "pages.report.title"
 	}
 	summary := copy(r.Headline, 40, refs)
 	if summary == "" {
 		summary = copy(r.Conclusion, 40, refs)
 	}
-	state := words("调查结论", "調查結論", "Investigation conclusion")
+	header.Summary = summary
+	titleKey := "pages.conclusion.title"
 	tone := "info"
 	if r.Status == "inconclusive" {
-		state = words("证据不足", "證據不足", "Insufficient evidence")
+		titleKey = "pages.conclusion.insufficient_evidence"
 		tone = "warn"
 	}
-	callout := Block{Type: "callout", Key: "conclusion", Title: state, Width: "two-thirds", Refs: refs, Tone: tone}
+	callout := Block{Type: "callout", Key: "conclusion", TitleKey: titleKey, Width: "two-thirds", Refs: refs, Tone: tone}
 	if summary != "" && len([]rune(summary)) <= 30 {
 		callout.Title = summary
+		callout.TitleKey = ""
 	} else if summary != "" {
 		callout.Points = []string{summary}
 	}
 	blocks := []Block{callout, {
 		Type: "stats", Key: "metrics", Width: "one-third", Cover: true,
 		Items: []Item{
-			{Label: words("依据", "依據", "Evidence"), Ref: r.ReportRef, Pick: "evidence_count"},
-			{Label: words("缺口", "缺口", "Gaps"), Ref: r.ReportRef, Pick: "gap_count"},
-			{Label: words("核验", "核驗", "Checks"), Ref: r.ReportRef, Pick: "check_count"},
-			{Label: words("用时", "耗時", "Duration"), Ref: r.ReportRef, Pick: "duration_ms"},
+			{LabelKey: "pages.stats.evidence", Ref: r.ReportRef, Pick: "evidence_count"},
+			{LabelKey: "pages.stats.gaps", Ref: r.ReportRef, Pick: "gap_count"},
+			{LabelKey: "pages.stats.checks", Ref: r.ReportRef, Pick: "check_count"},
+			{LabelKey: "pages.stats.duration", Ref: r.ReportRef, Pick: "duration_ms"},
 		},
 	}}
 	if r.CandidatesRef != "" {
@@ -113,10 +106,10 @@ func FromReport(r ReportPage, sources map[string]Source) Document {
 	}
 	var pairs []Pair
 	if r.HasObject {
-		pairs = append(pairs, Pair{Key: words("影响对象", "影響對象", "Affected object"), Ref: r.ReportRef, Pick: "object"})
+		pairs = append(pairs, Pair{LabelKey: "pages.impact.object", Ref: r.ReportRef, Pick: "object"})
 	}
 	if r.HasAgreement {
-		pairs = append(pairs, Pair{Key: words("算法一致性", "演算法一致性", "Algorithm agreement"), Ref: r.ReportRef, Pick: "agreement"})
+		pairs = append(pairs, Pair{LabelKey: "pages.impact.agreement", Ref: r.ReportRef, Pick: "agreement"})
 	}
 	if len(pairs) > 0 {
 		blocks = append(blocks, Block{Type: "kv", Key: "impact", Width: "one-third", Pairs: pairs})
@@ -128,30 +121,32 @@ func FromReport(r ReportPage, sources map[string]Source) Document {
 		}
 	}
 	if len(checks) > 0 {
-		blocks = append(blocks, Block{Type: "checklist", Key: "verification", Title: words("推翻核验", "推翻核驗", "Refutation checks"), Items: checks})
+		blocks = append(blocks, Block{Type: "checklist", Key: "verification", TitleKey: "pages.report.refutation_checks", Items: checks})
 	}
 	if len(r.Evidence) > 0 {
 		rows := slices.Clone(r.Evidence[:min(len(r.Evidence), 20)])
 		for i := range rows {
 			rows[i].Finding = copy(rows[i].Finding, 60, []string{rows[i].Ref})
 		}
-		blocks = append(blocks, Block{Type: "evidence", Key: "evidence", Title: words("依据", "依據", "Evidence"), Fold: true, EvidenceRows: rows})
+		blocks = append(blocks, Block{Type: "evidence", Key: "evidence", TitleKey: "pages.stats.evidence", Fold: true, EvidenceRows: rows})
 	}
 	body := copy(strings.TrimSpace(r.Conclusion+"\n"+r.LegacyRefutation), 196, refs)
 	if body != "" && body != summary {
-		blocks = append(blocks, Block{Type: "text", Key: "context", Title: words("结论原文", "結論原文", "Conclusion details"), Body: body, Fold: true, Refs: refs})
+		blocks = append(blocks, Block{Type: "text", Key: "context", TitleKey: "pages.report.conclusion_details", Body: body, Fold: true, Refs: refs})
 	}
 	gaps := make([]Item, 0, 8)
 	for _, gap := range r.Gaps[:min(len(r.Gaps), 7)] {
-		if s := copy(gap, 60, refs); s != "" {
-			gaps = append(gaps, Item{Text: s, Result: "unknown", Refs: refs})
+		gap.Text = copy(gap.Text, 60, refs)
+		if gap.Text != "" || gap.LabelKey != "" {
+			gap.Result, gap.Refs = "unknown", refs
+			gaps = append(gaps, gap)
 		}
 	}
 	if dropped {
-		gaps = append(gaps, Item{Text: words("部分原文仍需核对依据，请查看调查详情。", "部分原文仍需核對依據，請查看調查詳情。", "Some text needs verification. See investigation details."), Result: "unknown"})
+		gaps = append(gaps, Item{LabelKey: "pages.gaps.unverified_text", Result: "unknown"})
 	}
 	if len(gaps) > 0 {
-		blocks = append(blocks, Block{Type: "checklist", Key: "gaps", Title: words("缺口", "缺口", "Gaps"), Fold: true, Items: gaps})
+		blocks = append(blocks, Block{Type: "checklist", Key: "gaps", TitleKey: "pages.stats.gaps", Fold: true, Items: gaps})
 	}
-	return Document{Header: Header{Title: title, Summary: summary, Refs: refs}, Blocks: blocks}
+	return Document{Header: header, Blocks: blocks}
 }

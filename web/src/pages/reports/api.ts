@@ -1,0 +1,174 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '../../lib/api';
+import type {
+  GalleryResult,
+  PageDetail,
+  PageTab,
+  PageTemplate,
+  PageVisibility,
+} from './types';
+
+export interface GalleryQueryParams {
+  tab?: PageTab;
+  q?: string;
+  source?: string;
+  sourceId?: number;
+  mine?: boolean;
+  from?: string;
+  to?: string;
+  page?: number;
+}
+
+export function usePagesGallery(params: GalleryQueryParams, enabled = true) {
+  const qs = new URLSearchParams();
+  if (params.tab && params.tab !== 'all') qs.set('tab', params.tab);
+  if (params.q && params.q.trim()) qs.set('q', params.q.trim().slice(0, 100));
+  if (params.source) qs.set('source', params.source);
+  if (params.sourceId) qs.set('source_id', String(params.sourceId));
+  if (params.mine) qs.set('mine', 'true');
+  if (params.from) qs.set('from', params.from);
+  if (params.to) qs.set('to', params.to);
+  if (params.page && params.page > 1) qs.set('page', String(params.page));
+  const suffix = qs.toString();
+
+  return useQuery({
+    queryKey: ['pages', 'gallery', params],
+    queryFn: () => api<GalleryResult>(`/pages${suffix ? `?${suffix}` : ''}`),
+    enabled,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+export function usePageDetail(id: number | null, version?: number | null, enabled = true) {
+  return useQuery({
+    queryKey: ['pages', 'detail', id, version ?? 'current'],
+    queryFn: () =>
+      api<PageDetail>(version ? `/pages/${id}/versions/${version}` : `/pages/${id}`),
+    enabled: enabled && id !== null && id > 0,
+    retry: false,
+  });
+}
+
+/**
+ * Fetches the page snapshot associated with an investigation report or inspection run.
+ * Gracefully resolves to undefined when no snapshot has been projected yet.
+ */
+export function usePageBySource(
+  source: 'report' | 'inspection_run',
+  sourceId: number | null,
+  enabled = true,
+) {
+  const lookup = useQuery({
+    queryKey: ['pages', 'by-source', source, sourceId],
+    queryFn: () => api<GalleryResult>(`/pages?source=${source}&source_id=${sourceId}`),
+    enabled: enabled && sourceId !== null && sourceId > 0,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const summary = lookup.data?.items[0] ?? null;
+  const detail = usePageDetail(summary?.id ?? null, null, enabled && summary !== null);
+  return {
+    summary,
+    detail: detail.data ?? null,
+    isPending: lookup.isPending || (summary !== null && detail.isPending),
+    isError: lookup.isError || detail.isError,
+    refetch: () => {
+      void lookup.refetch();
+      if (summary) void detail.refetch();
+    },
+  };
+}
+
+export function usePageTemplates(enabled = true) {
+  return useQuery({
+    queryKey: ['pages', 'templates'],
+    queryFn: () => api<{ items: PageTemplate[] }>('/pages/templates'),
+    enabled,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+}
+
+export function useUpdateVisibility(id: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (visibility: PageVisibility) =>
+      api<{ id: number; visibility: PageVisibility; path: string }>(`/pages/${id}/visibility`, {
+        method: 'PATCH',
+        body: { visibility },
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['pages'] });
+    },
+  });
+}
+
+export function useDeletePage() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api<void>(`/pages/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['pages'] });
+      void client.invalidateQueries({ queryKey: ['nav', 'counts'] });
+    },
+  });
+}
+
+export function useRestorePage() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api<void>(`/pages/${id}/restore`, { method: 'POST', body: {} }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['pages'] });
+      void client.invalidateQueries({ queryKey: ['nav', 'counts'] });
+    },
+  });
+}
+
+export interface DeletedPageMemo {
+  id: number;
+  title: string;
+  deletedAt: string;
+}
+
+const deletedStorageKey = 'picus.reports.deleted';
+const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+
+export function loadDeletedPages(): DeletedPageMemo[] {
+  try {
+    const raw = sessionStorage.getItem(deletedStorageKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as DeletedPageMemo[];
+    if (!Array.isArray(parsed)) return [];
+    const cutoff = Date.now() - sevenDaysMs;
+    return parsed.filter(item => item && typeof item.id === 'number' && Date.parse(item.deletedAt) > cutoff);
+  } catch {
+    return [];
+  }
+}
+
+export function rememberDeletedPage(item: DeletedPageMemo): DeletedPageMemo[] {
+  const next = [item, ...loadDeletedPages().filter(entry => entry.id !== item.id)].slice(0, 12);
+  try {
+    sessionStorage.setItem(deletedStorageKey, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
+  return next;
+}
+
+export function forgetDeletedPage(id: number): DeletedPageMemo[] {
+  const next = loadDeletedPages().filter(entry => entry.id !== id);
+  try {
+    sessionStorage.setItem(deletedStorageKey, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors.
+  }
+  return next;
+}
+
+/** Extracts a localized user-facing message from an API or network error. */
+export function describeError(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}

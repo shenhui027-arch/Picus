@@ -72,11 +72,13 @@ func encodedTime(raw json.RawMessage) (float64, bool) {
 }
 
 type event struct {
-	At    float64 `json:"at"`
-	Kind  string  `json:"kind"`
-	Label string  `json:"label,omitempty"`
-	Ref   string  `json:"ref"`
-	Index int     `json:"index"`
+	At          float64        `json:"at"`
+	Kind        string         `json:"kind"`
+	Label       string         `json:"label,omitempty"`
+	LabelKey    string         `json:"label_key,omitempty"`
+	LabelParams map[string]any `json:"label_params,omitempty"`
+	Ref         string         `json:"ref"`
+	Index       int            `json:"index"`
 }
 
 func timelineOf(s Source, data map[string]any) []event {
@@ -104,7 +106,10 @@ func timelineOf(s Source, data map[string]any) []event {
 	default:
 		for i, raw := range list(data["events"]) {
 			row := record(raw)
-			add(row["at"], str(row["kind"]), str(row["label"]), i)
+			if ms, ok := timestamp(row["at"]); ok {
+				out = append(out, event{At: ms, Kind: str(row["kind"]), Label: truncate(str(row["label"]), 80),
+					LabelKey: str(row["label_key"]), LabelParams: record(row["label_params"]), Ref: s.Ref, Index: i})
+			}
 		}
 	}
 	return out
@@ -131,6 +136,7 @@ func (r *resolver) timeline(b Block) (any, bool, string, error) {
 			return nil, false, "", Issue{Code: "pick_invalid", Hint: "timeline mark points to a missing time"}
 		}
 		events[i].Label = mark.Label
+		events[i].LabelKey, events[i].LabelParams = "", nil
 	}
 	total := len(events)
 	priority := func(e event) int {

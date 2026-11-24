@@ -48,7 +48,9 @@ type pageSummary struct {
 	Visibility          string       `json:"visibility"`
 	Language            string       `json:"language"`
 	Title               string       `json:"title"`
+	TitleKey            string       `json:"title_key,omitempty"`
 	Summary             string       `json:"summary"`
+	SummaryKey          string       `json:"summary_key,omitempty"`
 	Object              string       `json:"object"`
 	Status              string       `json:"status"`
 	CurrentVersion      int          `json:"current_version"`
@@ -154,6 +156,7 @@ func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 		return
 	}
 	rows, err := s.pool.Query(r.Context(), `SELECT `+summaryColumns+`, p.cover, p.access->'header', p.access->'blocks',
+		COALESCE(p.access->>'title_key', ''), COALESCE(p.access->>'summary_key', ''),
 		`+allowedSourceRefs("p.access->'sources'")+` FROM pages p `+sourceJoins+
 		` WHERE p.deleted_at IS NULL AND `+pageScope+`
 		AND ($4 = '' OR p.source_type = $4) AND ($5::bigint = 0 OR p.source_id = $5)
@@ -174,7 +177,7 @@ func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 		var incidentID *int64
 		var header, blocks, cover []byte
 		var allowed []string
-		if err := scanSummary(rows, &p, &incidentID, &cover, &header, &blocks, &allowed); err != nil {
+		if err := scanSummary(rows, &p, &incidentID, &cover, &header, &blocks, &p.TitleKey, &p.SummaryKey, &allowed); err != nil {
 			httpapi.Fail(s.log, w, r, err)
 			return
 		}
@@ -194,6 +197,7 @@ func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 		showHeader := coversRefs(allowed, access.Header)
 		if !showHeader {
 			p.Title, p.Summary, p.Object = "", "", ""
+			p.TitleKey, p.SummaryKey = "", ""
 		}
 		haystack := strings.ToLower(p.Title + "\n" + p.Summary + "\n" + p.Object)
 		if !strings.Contains(haystack, f.query) {
@@ -274,6 +278,7 @@ func (s *Service) detail(w http.ResponseWriter, r *http.Request, u auth.User) {
 	}
 	p.Snapshot, p.Partial = shown, partial
 	p.Title, p.Summary = shown.Header.Title, shown.Header.Summary
+	p.TitleKey, p.SummaryKey = shown.Header.TitleKey, shown.Header.SummaryKey
 	if !headerAllowed {
 		p.Object = ""
 	}

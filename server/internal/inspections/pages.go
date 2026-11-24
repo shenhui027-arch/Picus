@@ -90,31 +90,22 @@ func (m *Module) publishRunPage(ctx context.Context, tx pgx.Tx, runID int64) err
 }
 
 func buildRunPage(id int64, task, language string, counts Counts, planned, covered int, rows []inspectionPageRow) (pages.Document, pages.Snapshot, error) {
-	words := func(cn, tw, en string) string {
-		switch language {
-		case "en":
-			return en
-		case "zh-TW":
-			return tw
-		}
-		return cn
-	}
 	ref := fmt.Sprintf("inspection_run:%d", id)
 	literal := strings.NewReplacer("{{", "｛｛", "}}", "｝｝")
 	title := strings.TrimSpace(literal.Replace(pages.SafeText(task)))
 	title = textutil.CutRunes(title, 30)
 	state := "unknown"
-	summary := words("部分检查无数据", "部分檢查無資料", "Some checks have no data")
+	summaryKey := "pages.inspection.partial"
 	switch {
 	case counts.Warn > 0 || counts.Fail > 0:
 		state = "abnormal"
-		summary = words("检查发现异常", "檢查發現異常", "Checks found issues")
+		summaryKey = "pages.inspection.issues"
 	case counts.NoData == 0 && counts.Pass > 0:
 		state = "normal"
-		summary = words("检查全部通过", "檢查全部通過", "All checks passed")
+		summaryKey = "pages.inspection.all_passed"
 	case counts.Pass == 0:
 		state = "empty"
-		summary = words("数据不足", "資料不足", "Insufficient data")
+		summaryKey = "pages.inspection.insufficient_data"
 	}
 	data, err := json.Marshal(struct {
 		Counts
@@ -130,14 +121,17 @@ func buildRunPage(id int64, task, language string, counts Counts, planned, cover
 		Ref: ref, Kind: "inspection_run", SourceType: "inspection_run", SourceID: id, MinRole: "viewer",
 		State: state, Result: data,
 	}}
-	if _, _, _, err := pages.Interpolate(title, []string{ref}, sources); title == "" || err != nil {
-		title = words("巡检报告", "巡檢報告", "Inspection report")
+	header := pages.Header{Title: title, SummaryKey: summaryKey, Refs: []string{ref}}
+	if _, _, _, err := pages.Interpolate(title, header.Refs, sources); title == "" || err != nil {
+		header.Title, header.TitleKey = "", "pages.inspection.title"
 	}
 	blocks := []pages.Block{
 		{Type: "scorecard", Key: "score", Width: "one-third", Ref: ref, Pick: "inspection"},
 		{Type: "stats", Key: "counts", Width: "two-thirds", Cover: true, Items: []pages.Item{
-			{Label: words("通过", "通過", "Passed"), Ref: ref, Pick: "pass"}, {Label: words("警告", "警告", "Warnings"), Ref: ref, Pick: "warn"},
-			{Label: words("失败", "失敗", "Failed"), Ref: ref, Pick: "fail"}, {Label: words("无数据", "無資料", "No data"), Ref: ref, Pick: "nodata"},
+			{LabelKey: "pages.inspection.pass", Ref: ref, Pick: "pass"},
+			{LabelKey: "pages.inspection.warn", Ref: ref, Pick: "warn"},
+			{LabelKey: "pages.inspection.fail", Ref: ref, Pick: "fail"},
+			{LabelKey: "pages.inspection.nodata", Ref: ref, Pick: "nodata"},
 		}},
 		{Type: "chart", Key: "distribution", Width: "one-third", Cover: true, Ref: ref, Pick: "slices", Kind: "donut"},
 	}
@@ -162,15 +156,15 @@ func buildRunPage(id int64, task, language string, counts Counts, planned, cover
 	} else {
 		switch {
 		case counts.Pass == 0:
-			checklist = []pages.Item{{Text: words("本次没有可判定的巡检结果", "本次沒有可判定的巡檢結果", "No conclusive checks in this run"), Result: "unknown", Refs: []string{ref}}}
+			checklist = []pages.Item{{LabelKey: "pages.inspection.no_conclusive_checks", Result: "unknown", Refs: []string{ref}}}
 		case state == "normal":
-			checklist = []pages.Item{{Text: words("已执行的检查通过", "已執行的檢查通過", "Completed checks passed"), Result: "pass", Refs: []string{ref}}}
+			checklist = []pages.Item{{LabelKey: "pages.inspection.completed_checks_passed", Result: "pass", Refs: []string{ref}}}
 		}
 	}
 	if len(checklist) > 0 {
-		blocks = append(blocks, pages.Block{Type: "checklist", Key: "checks", Title: words("巡检检查", "巡檢檢查", "Checks"), Items: checklist})
+		blocks = append(blocks, pages.Block{Type: "checklist", Key: "checks", TitleKey: "pages.inspection.checks", Items: checklist})
 	}
-	doc := pages.Document{Header: pages.Header{Title: title, Summary: summary, Refs: []string{ref}}, Blocks: blocks}
+	doc := pages.Document{Header: header, Blocks: blocks}
 	snapshot, err := pages.Resolve(doc, language, sources)
 	return doc, snapshot, err
 }

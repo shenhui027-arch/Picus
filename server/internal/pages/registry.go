@@ -167,7 +167,7 @@ func unitOf(s Source, metric, pick string) string {
 }
 
 func (r *resolver) field(block string, f Field) (ResolvedField, error) {
-	out := ResolvedField{Label: f.Label, Ref: f.Ref, Pick: f.Pick, State: "missing"}
+	out := ResolvedField{Label: f.Label, LabelKey: f.LabelKey, Ref: f.Ref, Pick: f.Pick, State: "missing"}
 	s, err := r.source(f.Ref)
 	if err != nil {
 		return out, err

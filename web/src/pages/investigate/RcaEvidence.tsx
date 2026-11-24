@@ -5,9 +5,12 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatClock, formatNumber } from '../../lib/format';
 import { Badge, Tooltip, type Tone } from '../../ui';
+import { cx } from '../../ui/cx';
 import type { Step } from '../assistant/types';
 import { useTimezone } from '../incidents/time';
 import { CopyButton, Expand } from '../mcp/parts';
+import { RefChips } from '../reports/blocks/RichText';
+import { extractInlineRefs } from '../reports/format';
 import type { Report } from './api';
 import { parseStep } from './LogEvidence';
 import { Truncated } from './Truncated';
@@ -154,12 +157,14 @@ function Fold({ title, count, children }: { title: string; count: number; childr
 function Evidence({ item, against }: { item: Support; against: boolean }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const siteTimes = useSiteTimes();
+  const parsed = extractInlineRefs(siteTimes(item.text) ?? '');
   return (
     <li className="flex items-start gap-2 text-xs leading-5">
       <Badge tone={against ? 'warn' : 'neutral'}>{against ? t('against') : t('supports')}</Badge>
       {item.signal && <span className="shrink-0 text-dim">{t(`signal.${item.signal}`, { defaultValue: item.signal })}</span>}
       <span className="min-w-0 flex-1 break-words">
-        {siteTimes(item.text)}
+        {parsed.clean}
+        <RefChips refs={parsed.refs} className="ml-1.5" />
         {item.trace_ids && item.trace_ids.length > 0 && <span className="ml-1.5 inline-flex flex-wrap gap-x-1.5"><TraceLinks ids={item.trace_ids} /></span>}
         {item.template_ids?.map(id => <span key={id} className="ml-1.5 font-mono text-[11px] text-dim">{id}</span>)}
         {item.query && <span className="ml-1 inline-flex align-middle"><CopyButton text={item.query} label={t('copyQuery')} showText={false} /></span>}
@@ -175,38 +180,131 @@ function changeText(candidate: Candidate, t: Translate): string | null {
   return [kind, change.what].filter(Boolean).join(' · ');
 }
 
-function CandidateRow({ index, candidate, selected, reason, reasonMark }: { index: number; candidate: Candidate; selected: boolean; reason: string | undefined; reasonMark?: ReactNode }) {
+function candidateBarScore(candidate: Candidate): { coverage: number; bar: number | null } {
+  const neutral = new Set(candidate.neutral_signals ?? []);
+  let sum = 0;
+  let coverage = 0;
+  for (const signal of rankSignals) {
+    const rank = candidate.ranks?.[signal];
+    if (typeof rank === 'number' && rank > 0 && !neutral.has(signal)) {
+      coverage += 1;
+      sum += rank;
+    }
+  }
+  return { coverage, bar: coverage > 0 ? (100 * coverage) / sum : null };
+}
+
+function CandidateRow({
+  index,
+  candidate,
+  selected,
+  tentative,
+  maxBar,
+  reason,
+  reasonMark,
+}: {
+  index: number;
+  candidate: Candidate;
+  selected: boolean;
+  tentative: boolean;
+  maxBar: number;
+  reason: string | undefined;
+  reasonMark?: ReactNode;
+}) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const at = useAt();
   const [open, setOpen] = useState(selected);
   const firstText = placeText(candidate.first_failure);
   const change = changeText(candidate, t);
   const onset = at(candidate.onset?.start);
-  // Evidence is cut to bare sentences when the tool output runs out of room.
-  const asSupport = (item: Support | string): Support => typeof item === 'string' ? { text: item } : item;
-  // The same sentence can arrive more than once, and the report's own reason is shown above already.
-  const unique = (items: Support[]) => items.filter((item, i) => item.text !== reason && items.findIndex(other => other.text === item.text) === i);
+  const asSupport = (item: Support | string): Support => (typeof item === 'string' ? { text: item } : item);
+  const unique = (items: Support[]) =>
+    items.filter((item, i) => item.text !== reason && items.findIndex(other => other.text === item.text) === i);
   const supports = unique((candidate.supports ?? []).map(asSupport));
   const against = unique((candidate.against ?? []).map(asSupport));
   const neutral = new Set(candidate.neutral_signals ?? []);
+
+  const { coverage, bar } = candidateBarScore(candidate);
+  const barPct = bar !== null && maxBar > 0 ? Math.max(8, Math.round((bar / maxBar) * 100)) : 0;
+  const cleanReason = extractInlineRefs(reason ?? '');
+
   return (
-    <li className="flex flex-col gap-1.5">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="motion-fast flex w-full flex-wrap items-start gap-x-2.5 gap-y-1 rounded text-left transition-colors hover:bg-panel-2/60 @[640px]:flex-nowrap">
-        <span className="w-4 shrink-0 tabular-nums text-dim">{index + 1}</span>
-        <span className="min-w-0 flex-1 break-words @[640px]:min-w-[auto] @[640px]:flex-initial"><Mono>{candidate.object ?? t('unknown')}</Mono></span>
-        {/* In a narrow list everything after the name goes under it, so the name and the arrow keep the first line. */}
-        <span className="order-last flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-1 pl-[26px] @[640px]:contents">
+    <li className={cx('rounded-lg border px-3 py-2', selected ? 'border-ok-line/80 bg-ok-soft/20' : 'border-panel-2 bg-bg/40')}>
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(value => !value)}
+          className="motion-fast flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-left transition-colors hover:text-accent-fg"
+        >
+          <span className="w-4 shrink-0 font-mono text-xs tabular-nums text-dim">{index + 1}</span>
+          <span className="max-w-[180px] truncate font-mono text-[13px] font-semibold text-fg">
+            {candidate.object ?? t('unknown')}
+          </span>
           {candidate.kind && <Badge>{t(`kind.${candidate.kind}`, { defaultValue: candidate.kind })}</Badge>}
-          <span className={`min-w-0 max-w-full break-words @[640px]:flex-1 ${reason !== undefined ? 'text-muted' : ''}`}>{change ?? <span className="text-dim">{t('unknown')}</span>}</span>
-          {(candidate.recurring?.earlier?.length ?? 0) > 0 && <Badge tone="warn">{t('recurring', { count: candidate.recurring?.earlier?.length ?? 0 })}</Badge>}
+          <div className="flex min-w-[96px] flex-1 items-center gap-2">
+            <div className="h-2 min-w-[68px] max-w-[160px] flex-1 overflow-hidden rounded-full bg-panel-2">
+              {bar !== null ? (
+                <div
+                  className={cx(
+                    'motion-base h-full rounded-full transition-[width]',
+                    selected ? 'bg-ok' : reason !== undefined ? 'bg-dim/60' : 'bg-accent-fg',
+                  )}
+                  style={{ width: `${barPct}%` }}
+                />
+              ) : (
+                <div className="h-full w-full border border-dashed border-line-strong/60" />
+              )}
+            </div>
+            <span className="hidden items-center gap-1 sm:inline-flex" aria-hidden>
+              {rankSignals.map(signal => {
+                const rank = candidate.ranks?.[signal];
+                const known = typeof rank === 'number' && rank > 0 && !neutral.has(signal);
+                return (
+                  <Tooltip key={signal} content={`${t(`signal.${signal}`)}: ${known ? `#${rank}` : t('unknown')}`}>
+                    <span className={cx('size-1.5 rounded-full', known ? (selected ? 'bg-ok' : 'bg-accent-fg') : 'bg-line-strong')} />
+                  </Tooltip>
+                );
+              })}
+            </span>
+          </div>
+          {(candidate.recurring?.earlier?.length ?? 0) > 0 && (
+            <Badge tone="warn">{t('recurring', { count: candidate.recurring?.earlier?.length ?? 0 })}</Badge>
+          )}
           {selected && <Badge tone="ok">{t('selected')}</Badge>}
           {reason !== undefined && <Badge>{t('ruledOut')}</Badge>}
-        </span>
-        <ChevronRight size={14} aria-hidden className={`motion-base mt-1 shrink-0 text-dim transition-transform ${open ? 'rotate-90' : ''}`} />
-      </button>
-      {reason !== undefined && reason !== '' && <p className="m-0 ml-[26px] text-xs text-muted">{reason}{reasonMark}</p>}
+          {!selected && reason === undefined && (
+            <Badge tone={tentative ? 'warn' : 'neutral'}>{tentative ? t('tentativeLead') : t('undecided')}</Badge>
+          )}
+          <ChevronRight size={14} aria-hidden className={`motion-base shrink-0 text-dim transition-transform ${open ? 'rotate-90' : ''}`} />
+        </button>
+        <RefChips refs={cleanReason.refs} />
+      </div>
+
+      {(cleanReason.clean || change) && (
+        <p className="m-0 mt-1 truncate pl-6 text-xs text-muted" title={cleanReason.clean || change || ''}>
+          {cleanReason.clean || change}
+          {reasonMark}
+        </p>
+      )}
+
       <Expand open={open}>
-        <div className="ml-[26px] flex flex-col gap-2 border-l border-line pl-3">
+        <div className="ml-6 mt-2 flex flex-col gap-2 border-t border-panel-2 pt-2">
+          <p className="m-0 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted">
+            <span className="font-mono text-dim">{t('coverageLabel', { count: coverage, total: rankSignals.length })}</span>
+            {rankSignals.map(signal => {
+              const rank = candidate.ranks?.[signal];
+              const known = typeof rank === 'number' && rank > 0 && !neutral.has(signal);
+              return (
+                <span key={signal}>
+                  {t(`signal.${signal}`)}{' '}
+                  <span className={cx('font-mono tabular-nums', known ? 'font-semibold text-code-fg' : 'text-dim')}>
+                    {known ? `#${rank}` : t('unknown')}
+                  </span>
+                </span>
+              );
+            })}
+          </p>
           <p className="m-0 flex flex-wrap gap-x-5 gap-y-0.5 text-xs text-muted">
             <span>{t('firstFailure')} {firstText ? <Mono>{firstText}</Mono> : <span className="text-dim">{t('missing')}</span>}</span>
             {onset && <Tooltip content={t('onsetHint')}><span tabIndex={0}>{t('onset')} <Mono>{onset}</Mono>{candidate.onset?.metric && <span className="text-dim"> · {candidate.onset.metric}</span>}</span></Tooltip>}
@@ -217,12 +315,6 @@ function CandidateRow({ index, candidate, selected, reason, reasonMark }: { inde
               <span className="ml-1.5">{t('recurringNote')}</span>
             </p>
           )}
-          <p className="m-0 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted">
-            {rankSignals.map(signal => {
-              const rank = candidate.ranks?.[signal];
-              return <span key={signal}>{t(`signal.${signal}`)} <span className="tabular-nums text-code-fg">{typeof rank === 'number' && !neutral.has(signal) ? rank : t('unknown')}</span></span>;
-            })}
-          </p>
           {supports.length + against.length > 0 && (
             <ul className="m-0 flex list-none flex-col gap-1 p-0">
               {supports.map((item, i) => <Evidence key={`s${i}`} item={item} against={false} />)}
@@ -249,7 +341,6 @@ function Line({ text }: { text: string }) {
     observer.observe(el);
     return () => observer.disconnect();
   }, [text, open]);
-  // The clamp sits on the text, not the item: a clamped item loses its bullet.
   const body = <span ref={ref} className={open ? '' : 'line-clamp-2'}>{text}</span>;
   if (!clipped && !open) return <li className="break-words">{body}</li>;
   return (
@@ -265,14 +356,15 @@ function Lines({ items }: { items: string[] }) {
   return <ul className="m-0 flex list-disc flex-col gap-0.5 pl-5 text-xs text-muted">{items.map((text, i) => <Line key={i} text={text} />)}</ul>;
 }
 
-/** The three folds under the candidates: how far it reaches, what was ruled out, what could not be seen. */
+/** The folds under the candidates: how far it reaches, what was ruled out, what could not be seen. */
 function Sections({ data }: { data: CandidatesData }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const affected = data.affected ?? [];
   const excluded = data.excluded ?? [];
   const blind = data.blind_spots ?? [];
+  if (affected.length + excluded.length + blind.length === 0) return null;
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-wrap gap-x-4 gap-y-1.5">
       {affected.length > 0 && <Fold title={t('affected')} count={affected.length}><p className="m-0 flex flex-wrap gap-x-3 gap-y-0.5">{affected.map(name => <Mono key={name}>{name}</Mono>)}</p></Fold>}
       {excluded.length > 0 && (
         <Fold title={t('excluded')} count={excluded.length}>
@@ -281,7 +373,6 @@ function Sections({ data }: { data: CandidatesData }) {
               <li key={i} className="flex flex-wrap items-start gap-x-2 gap-y-0.5 @[480px]:flex-nowrap">
                 <span className="min-w-0 break-words"><Mono>{item.object}</Mono></span>
                 {item.rule && <Badge>{t(`rule.${item.rule}`, { defaultValue: item.rule })}</Badge>}
-                {/* In a narrow list the reason goes under the name, at full width. */}
                 <span className="min-w-0 basis-full break-words text-muted @[480px]:basis-auto @[480px]:flex-1">{item.reason}</span>
               </li>
             ))}
@@ -293,7 +384,7 @@ function Sections({ data }: { data: CandidatesData }) {
   );
 }
 
-/** In the report body, under the root cause: the ranked candidates, which one the report chose, and what was ruled out. `step` is the newest successful candidates call of the investigation. */
+/** In the report body, under the root cause: the 5-dimension ranked candidates, which one the report chose, and what was ruled out. */
 export function RcaCandidates({ report, step, headingClass }: { report: Report; step: Step | null | undefined; headingClass: string }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const data = useMemo(() => (step ? parseStep<CandidatesData>(step) : null), [step]);
@@ -303,12 +394,19 @@ export function RcaCandidates({ report, step, headingClass }: { report: Report; 
   const ruledOutIndex = new Map((report.ruled_out ?? []).map((item, i) => [item.candidate, i]));
   const ambiguous = (data.ambiguous_scope?.length ?? 0) > 0;
   const none = !ambiguous && (data.verdict === 'no_anomaly' || candidates.length === 0);
-  // Without enough history nothing can be told apart from the usual: these are leads, not candidates.
   const leads = data.verdict === 'insufficient_baseline';
+  const maxBar = Math.max(1, ...candidates.map(c => candidateBarScore(c).bar ?? 0));
+
   return (
     <div className="flex flex-col gap-2">
-      <h3 className={`text-xs font-semibold leading-[18px] ${headingClass}`}>{leads ? t('leadsTitle') : t('title')}<Truncated report={report} field="ruled_out" /></h3>
-      {leads && <p className="m-0 text-xs text-warn">{t('insufficientBaseline', { have: data.baseline_minutes ?? t('missing'), need: data.baseline_required_minutes ?? 30 })}</p>}
+      <div className="flex items-center justify-between gap-2">
+        <h3 className={`m-0 text-xs font-semibold leading-[18px] ${headingClass}`}>
+          {leads ? t('leadsTitle') : t('title')}
+          {!none && candidates.length > 0 && <span className="ml-1.5 font-mono font-normal text-dim">({candidates.length})</span>}
+          <Truncated report={report} field="ruled_out" />
+        </h3>
+      </div>
+      {leads && <p className="m-0 rounded-md border border-warn/35 bg-warn-soft/40 px-2.5 py-1.5 text-xs text-warn">{t('insufficientBaseline', { have: data.baseline_minutes ?? t('missing'), need: data.baseline_required_minutes ?? 30 })}</p>}
       <ScopeConflicts items={data.ambiguous_scope} />
       {none ? (
         <p className="m-0 text-[13px] text-muted">{data.verdict === 'no_anomaly' ? t('noAnomaly') : t('noCandidates')}</p>
@@ -323,15 +421,18 @@ export function RcaCandidates({ report, step, headingClass }: { report: Report; 
         <ol className="@container m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-[22px]">
           {candidates.map((candidate, index) => (
             <CandidateRow
-              key={candidate.id ?? index} index={index} candidate={candidate}
-              selected={!!report.candidate && candidate.id === report.candidate}
+              key={candidate.id ?? index}
+              index={index}
+              candidate={candidate}
+              selected={!leads && !!report.candidate && candidate.id === report.candidate}
+              tentative={leads}
+              maxBar={maxBar}
               reason={candidate.id !== undefined ? ruledOut.get(candidate.id) : undefined}
               reasonMark={candidate.id !== undefined && ruledOutIndex.has(candidate.id) ? <Truncated report={report} field={`ruled_out[${ruledOutIndex.get(candidate.id)}].reason`} /> : null}
             />
           ))}
         </ol>
       )}
-      {report.refutation && <p className="m-0 text-xs text-muted"><span className="font-semibold text-warn">{t('refutation')}</span> {report.refutation}<Truncated report={report} field="refutation" /></p>}
       <Sections data={data} />
     </div>
   );

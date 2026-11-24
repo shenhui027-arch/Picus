@@ -38,7 +38,9 @@ type Snapshot struct {
 
 type ResolvedHeader struct {
 	Title          string          `json:"title"`
+	TitleKey       string          `json:"title_key,omitempty"`
 	Summary        string          `json:"summary,omitempty"`
+	SummaryKey     string          `json:"summary_key,omitempty"`
 	Refs           []string        `json:"refs,omitempty"`
 	Badges         []ResolvedField `json:"badges,omitempty"`
 	Interpolations []Interpolation `json:"interpolations,omitempty"`
@@ -48,6 +50,7 @@ type ResolvedBlock struct {
 	Type           string          `json:"type"`
 	Key            string          `json:"key"`
 	Title          string          `json:"title,omitempty"`
+	TitleKey       string          `json:"title_key,omitempty"`
 	Width          string          `json:"width"`
 	Fold           bool            `json:"fold,omitempty"`
 	Cover          bool            `json:"cover,omitempty"`
@@ -60,6 +63,7 @@ type ResolvedBlock struct {
 
 type ResolvedField struct {
 	Label         string            `json:"label,omitempty"`
+	LabelKey      string            `json:"label_key,omitempty"`
 	Ref           string            `json:"ref"`
 	Pick          string            `json:"pick"`
 	OfRef         string            `json:"of_ref,omitempty"`
@@ -175,6 +179,7 @@ func Resolve(doc Document, language string, sources map[string]Source) (Snapshot
 		}
 	}
 	header := checked.Header
+	out.Header.TitleKey, out.Header.SummaryKey = header.TitleKey, header.SummaryKey
 	for _, ref := range header.Refs {
 		if !allRefs[ref] {
 			return Snapshot{}, Issue{At: "header.refs", Code: "ref_not_found", Hint: ref}
@@ -228,7 +233,7 @@ func Resolve(doc Document, language string, sources map[string]Source) (Snapshot
 }
 
 func (r *resolver) block(b Block) (ResolvedBlock, []Issue, error) {
-	out := ResolvedBlock{Type: b.Type, Key: b.Key, Width: b.Width, Fold: b.Fold, Cover: b.Cover, Refs: blockRefs(b), State: "ok"}
+	out := ResolvedBlock{Type: b.Type, Key: b.Key, TitleKey: b.TitleKey, Width: b.Width, Fold: b.Fold, Cover: b.Cover, Refs: blockRefs(b), State: "ok"}
 	// A trusted platform topology loader supplies the publication-time topology under topology:current.
 	if b.Type == "topology" && b.Ref == "" {
 		b.Ref = "topology:current"
@@ -263,7 +268,7 @@ func (r *resolver) block(b Block) (ResolvedBlock, []Issue, error) {
 	case "stats":
 		items := make([]ResolvedField, 0, len(b.Items))
 		for _, item := range b.Items {
-			f, err := r.field("stats", Field{Label: item.Label, Ref: item.Ref, Pick: item.Pick, Series: item.Series, Unit: item.Unit, Of: item.Of})
+			f, err := r.field("stats", Field{Label: item.Label, LabelKey: item.LabelKey, Ref: item.Ref, Pick: item.Pick, Series: item.Series, Unit: item.Unit, Of: item.Of})
 			if err != nil {
 				return out, nil, err
 			}
@@ -277,6 +282,9 @@ func (r *resolver) block(b Block) (ResolvedBlock, []Issue, error) {
 		pairs := make([]map[string]any, 0, len(b.Pairs))
 		for i, p := range b.Pairs {
 			entry := map[string]any{"key": p.Key}
+			if p.LabelKey != "" {
+				entry = map[string]any{"label_key": p.LabelKey}
+			}
 			if p.Ref != "" {
 				f, err := r.field("kv", Field{Ref: p.Ref, Pick: p.Pick})
 				if err != nil {
@@ -327,7 +335,11 @@ func (r *resolver) block(b Block) (ResolvedBlock, []Issue, error) {
 		}
 		out.Data = map[string]any{"rows": rows, "counts": stateCounts, "total": len(rows)}
 	case "checklist":
-		items := make([]Item, 0, len(b.Items))
+		type checklistItem struct {
+			Item
+			LabelParams map[string]any `json:"label_params,omitempty"`
+		}
+		items := make([]checklistItem, 0, len(b.Items))
 		for i, item := range b.Items {
 			item.Text, err = resolveText(item.Text, fmt.Sprintf("items[%d].text", i), item.Refs)
 			if err != nil {
@@ -339,7 +351,22 @@ func (r *resolver) block(b Block) (ResolvedBlock, []Issue, error) {
 			}) {
 				item.Result = "unknown"
 			}
-			items = append(items, item)
+			resolved := checklistItem{Item: item}
+			if item.LabelKey != "" {
+				for _, ref := range item.Refs {
+					s, _ := r.source(ref)
+					if s.Kind != "report" {
+						continue
+					}
+					data, err := r.object(s)
+					if err != nil {
+						return out, nil, err
+					}
+					resolved.LabelParams = record(record(data["system_gap_params"])[item.LabelKey])
+					break
+				}
+			}
+			items = append(items, resolved)
 		}
 		out.Data = map[string]any{"items": items}
 	case "action_list":
