@@ -184,6 +184,8 @@ func ResolveValidated(checked Document, sources map[string]Source) (Snapshot, er
 	}
 	remainingCards := 12 - len(checked.Blocks)
 	var cards, charts []ResolvedBlock
+	var coverageNotes []string
+	var coverageRefs []string
 	flushCharts := func() {
 		out.Blocks = append(out.Blocks, cards...)
 		out.Blocks = append(out.Blocks, charts...)
@@ -198,6 +200,12 @@ func ResolveValidated(checked Document, sources map[string]Source) (Snapshot, er
 		}
 		for _, ref := range b.Refs {
 			allRefs[ref] = true
+		}
+		if notice := reportChartNotice(block, &b, checked.language); notice != "" {
+			coverageNotes = appendRef(coverageNotes, notice)
+			for _, ref := range b.Refs {
+				coverageRefs = appendRef(coverageRefs, ref)
+			}
 		}
 		if block.ChartStats {
 			if b.State == "ok" && len(metrics) > 0 && remainingCards > 0 {
@@ -265,6 +273,10 @@ func ResolveValidated(checked Document, sources map[string]Source) (Snapshot, er
 		for _, issue := range warnings {
 			out.Warnings = append(out.Warnings, atIssue(at, issue).(Issue))
 		}
+	}
+	out.Header.Points = append(out.Header.Points, coverageNotes...)
+	for _, ref := range coverageRefs {
+		out.Header.Refs = appendRef(out.Header.Refs, ref)
 	}
 	var refs []string
 	for ref := range allRefs {

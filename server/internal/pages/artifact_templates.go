@@ -363,11 +363,30 @@ func errorRatioUnit(expr parser.Expr) string {
 			expr, unit = binary.LHS, "%"
 		}
 	}
+	var traffic *parser.BinaryExpr
+	if gate, ok := unwrapPromQL(expr).(*parser.BinaryExpr); ok && gate.Op == parser.LAND && defaultVectorMatch(gate) {
+		traffic, _ = unwrapPromQL(gate.RHS).(*parser.BinaryExpr)
+		if traffic == nil || traffic.Op != parser.GTR || traffic.ReturnBool || !promNumber(traffic.RHS, 0) {
+			return ""
+		}
+		expr = gate.LHS
+	}
 	div, ok := unwrapPromQL(expr).(*parser.BinaryExpr)
-	if !ok || div.Op != parser.DIV {
+	if !ok || div.Op != parser.DIV || !defaultVectorMatch(div) ||
+		traffic != nil && !samePromExpression(traffic.LHS, div.RHS) {
 		return ""
 	}
-	left, right := rateSelector(div.LHS), rateSelector(div.RHS)
+	numerator := unwrapPromQL(div.LHS)
+	if fallback, ok := numerator.(*parser.BinaryExpr); ok && fallback.Op == parser.LOR && defaultVectorMatch(fallback) {
+		zero, _ := unwrapPromQL(fallback.RHS).(*parser.BinaryExpr)
+		if zero == nil || zero.Op != parser.MUL ||
+			!(promNumber(zero.LHS, 0) && samePromExpression(zero.RHS, div.RHS) ||
+				promNumber(zero.RHS, 0) && samePromExpression(zero.LHS, div.RHS)) {
+			return ""
+		}
+		numerator = unwrapPromQL(fallback.LHS)
+	}
+	left, right := rateSelector(numerator), rateSelector(div.RHS)
 	if left == nil || right == nil || left.Name == "" || left.Name != right.Name {
 		return ""
 	}
@@ -377,13 +396,27 @@ func errorRatioUnit(expr parser.Expr) string {
 		}
 		original := left.LabelMatchers
 		left.LabelMatchers = slices.Delete(slices.Clone(original), i, i+1)
-		same := unwrapPromQL(div.LHS).String() == unwrapPromQL(div.RHS).String()
+		same := samePromExpression(numerator, div.RHS)
 		left.LabelMatchers = original
 		if same {
 			return unit
 		}
 	}
 	return ""
+}
+
+func defaultVectorMatch(expr *parser.BinaryExpr) bool {
+	m := expr.VectorMatching
+	return m != nil && !m.On && len(m.MatchingLabels) == 0 && len(m.Include) == 0
+}
+
+func samePromExpression(a, b parser.Expr) bool {
+	return unwrapPromQL(a).String() == unwrapPromQL(b).String()
+}
+
+func promNumber(expr parser.Expr, value float64) bool {
+	n, ok := unwrapPromQL(expr).(*parser.NumberLiteral)
+	return ok && n.Val == value
 }
 
 func failureMatcher(metric string, m *labels.Matcher) bool {
@@ -488,6 +521,10 @@ func observedWindow(r *resolver, s Source) [2]float64 {
 	if at, ok := timestamp(data["at"]); ok {
 		return [2]float64{at, at}
 	}
+	return rangeWindow(data)
+}
+
+func rangeWindow(data map[string]any) [2]float64 {
 	w := record(data["window"])
 	start, startOK := timestamp(w["start"])
 	end, endOK := timestamp(w["end"])
