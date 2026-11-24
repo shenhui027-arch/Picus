@@ -183,6 +183,7 @@
     "delete": "删除",
     "deleteNamed": "删除 {{title}}",
     "sourceImported": "导入",
+    "contentUpdated": "内容更新于 {{date}}",
     "report": "调查报告 #{{id}}"
   },
   "document": {

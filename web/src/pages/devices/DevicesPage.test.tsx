@@ -1,0 +1,45 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createInstance } from 'i18next';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { I18nextProvider } from 'react-i18next';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { expect, it, vi } from 'vitest';
+import common from '../../locales/en/common.json';
+import devices from '../../locales/en/devices.json';
+import type { Device } from './api';
+import { DevicesPage } from './DevicesPage';
+
+vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
+
+it('shows the correct ID and Edge runtime in each row for hosts with the same name', async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', fallbackLng: false, resources: { en: { common, devices } } });
+  const client = new QueryClient();
+  const now = '2026-11-25T00:00:00Z';
+  const host: Device = {
+    id: 27, name: 'hadoop102', edge_runtime: 'host', edge_version: '0.1.1',
+    status: 'online', health: 'ok', warning_codes: [], primary_ip: '',
+    enrolled_at: now, last_seen_at: null, metrics: null,
+    facts: {
+      hostname: 'hadoop102', os: 'linux', platform: '', platform_version: '',
+      kernel_version: '', arch: '', cpu_model: '', cpu_cores: 0, memory_bytes: 0,
+      boot_time: '', disks: null, interfaces: null,
+    },
+  };
+  const k8s: Device = { ...host, id: 42, edge_runtime: 'k8s', edge_version: '0.1.2' };
+  client.setQueryData(['devices'], { items: [host, k8s], total: 2, now });
+
+  const html = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/devices']}>
+          <Routes><Route path="/devices/*" element={<DevicesPage />} /></Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </I18nextProvider>,
+  );
+  const body = html.match(/<tbody\b[^>]*>([\s\S]*?)<\/tbody>/)?.[1] ?? '';
+  const names = [...body.matchAll(/<tr\b[^>]*>\s*<td\b[^>]*>([\s\S]*?)<\/td>/g)]
+    .map(([, cell]) => cell.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+  expect(names).toEqual(['hadoop102 #27 Host Edge 0.1.1', 'hadoop102 #42 Kubernetes Edge 0.1.2']);
+});

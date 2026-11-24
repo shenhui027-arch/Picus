@@ -64,8 +64,23 @@ function checkSummary(t: TFunction<'knowledge'>, check: IndexCheck | null | unde
   return parts.join(t('index.check.separator'));
 }
 
+/** Inline hint for admins when no embedding model is configured (`state === 'off'`). */
+export function VectorIndexOffInline() {
+  const { t } = useTranslation('knowledge');
+  const { canManageRepos: admin } = useKnowledgeAccess();
+  const index = useVectorIndex();
+  const data = index.data;
+  if (!admin || !data || data.state !== 'off') return null;
+  return (
+    <span className="ml-auto inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+      <span className="inline-flex items-center gap-1">{t('index.off')}<InfoTip>{t('index.offTip')}</InfoTip></span>
+      <Link to="/settings/models" className="motion-fast text-accent-fg no-underline transition-colors hover:text-accent-text">{t('index.toSettings')}</Link>
+    </span>
+  );
+}
+
 /** The vector index: its state, how far along it is, what is left out, and what to do about it. Admins also get the actions. */
-export function VectorIndexPanel() {
+export function VectorIndexPanel({ hideOff = false }: { hideOff?: boolean } = {}) {
   const { t } = useTranslation('knowledge');
   const { canManageRepos: admin } = useKnowledgeAccess();
   const timezone = useSystemInfo().data?.site.timezone;
@@ -86,7 +101,7 @@ export function VectorIndexPanel() {
   // an admin holds that line's height and everyone else nothing, so the basic mode (the usual case
   // without a GPU) does not move the page when the answer comes.
   if (!data || data.state === 'off') {
-    if (!admin) return null;
+    if (!admin || hideOff) return null;
     return (
       <p aria-hidden={!data} className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted ${data ? '' : 'invisible'}`}>
         <span className="inline-flex items-center gap-1">{t('index.off')}<InfoTip>{t('index.offTip')}</InfoTip></span>

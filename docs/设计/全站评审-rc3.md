@@ -191,3 +191,34 @@
 ---
 
 > **建议执行顺序**：先由后端（Codex）并发完成 **B-P0-1 ~ B-P0-4**，同时前端（agy）并发完成 **F-P0-1 ~ F-P0-6**；一轮合并后在 rc 虚拟机真环境重截受影响页面（重点复测 `topo-layers`、`topo-flow`、`home`、`kube`、`settings-kubernetes`、`assistant`、`inspections`、`approvals`、`mcp`、`devices`、`slides-p1`、`incident-detail-en`），确认 P0 全绿后再进 P1。
+
+---
+
+## 四、rc.4 复查
+
+对照 rc.4 全站 44 张实机截图（`rc4-shots/`）完成逐页复检：前两轮 P0 全部及 P1 主体已明显改观（首页 3+2 栅格、K8s 断连引导、空状态居中单主按钮、报告瀑布去留白、调用链优先错误与慢链排序、审计目标可点击链接、工作流单主按钮均已生效）。本轮补齐剩余遗留问题、清单 `F-P2-1 ~ F-P2-3` 与 P1 遗留项，并挑出截图中的可读性/一致性细节收尾。
+
+### 1. rc.4 遗留问题与 P1/P2 收尾
+
+| 类别 | 改动项 | 涉及文件 | 借鉴思路 | 改后效果 |
+|---|---|---|---|---|
+| rc.4 遗留 | **设备页同名主机 `#ID` + Edge 形态与版本** | `DevicesPage.tsx`、`devices.json` | **NetBox Devices** | 当主机列表出现同名主机（如两台 `hadoop102`）时，行内 `#ID` 以高对比胶囊标出（其余行弱化呈现 `#ID`），副标题拼接 `主机版 Edge / Kubernetes Edge + edge_version`，搜索框支持按 `#ID` 或数字 ID 过滤。 |
+| rc.4 遗留 | **拓扑调用流非高亮节点提亮与画布边距** | `Canvas.tsx` | **Kiali Service Graph** | 活跃事件被动高亮时，背景节点/边对比度由 `--topo-dim:.4 / edge opacity:.26` 提高到 `.68 / .45`（主动选中与悬停调至 `.56 / .36`），保住红/黄故障链路焦点的同时让所有非高亮服务名可辨认；`fitPadding` 拓宽至 `{ top: 56, bottom: 64, left: 36, right: 36 }`，避免左端节点贴边。 |
+| rc.4 遗留 | **远程终端短列表去大片空白** | `SessionsPage.tsx`、`terminal.json` | **Teleport / HashiCorp Boundary** | 当列表 ≤ 3 条时默认自动展开最新一条时间窗以直接呈现终端会话与回放入口（仍可点击收起）；无行内操作时隐藏右侧空置 `操作` 列；收紧 `设备` 列宽并在未分页时于卡片底部增加条数与展开提示条。 |
+| rc.4 遗留 | **设置·关于空字段兜底** | `AboutSection.tsx`、`session.ts`、`settings.json` | **Grafana Settings** | `site.name` 与 `site.timezone` 为空时由浅灰 `—` 改为明确可读的 `未设置 / Not set`；`version` 缺省显示 `未知`；若接口携带 `build` 字段（哪怕为空）渲染 `构建` 行并兜底 `未记录`，待后端补齐构建信息后自动显示。 |
+| P1 遗留 | **服务监控与详情补齐命中数 InfoTip** | `ServicesPage.tsx`、`ServiceDetail.tsx`、`ServiceApmPanels.tsx` | **SigNoz Services** | 延续 P1 去噪结论（去掉恒定出现的 `采样情况未知` 灰胶囊），将 `traces_found / search_limit_reached` 与采样/RED 说明收进服务名旁的轻量 `InfoTip`；服务详情页同步收口并移除重复 `采样情况未知` 胶囊。 |
+| F-P2-1 | **事件列表默认「进行中」+ 根因调查状态微标** | `IncidentListPage.tsx`、`investigate/api.ts`、`incidents/parts.tsx`、`zh-CN/incidents.json` | **Grafana OnCall / PagerDuty** | 保持默认 `status=active`；在不改后端列表接口的前提下，用 `useQueries` 复用 `['investigate', 'incident', id]` 查询缓存为当前页每条主事件附带调查状态微标（排队中/调查中/待确认/已确认/已否定/未能得出结论/失败）；顺带把 `parts.tsx` P1 徽标硬编码 `text-white` 改为 `text-on-accent`，修复 `zh-CN/incidents.json` 中 `KafkaUnderReplicatedPartitions` 的 `????` 乱码占位。 |
+| F-P2-2 | **报告画廊瘦身 + 跨语言报告 `ZH/EN` 微标** | `ReportLanguageBadge.tsx`、`ReportsGalleryPage.tsx`、`ReportDetailPage.tsx`、`ReportPanel.tsx`、`reports.json` | **Metabase Collections + GitHub** | 画廊去掉页头副标题与每张卡片左下角冗余「打开」按钮（整图与标题直达报告），并将类型、版本、时间与分享/删除合并为单行页脚；当报告 `language` 与当前 UI 语言不同时，在画廊卡片、报告详情页、事件根因报告头显示轻量 `ZH / EN` 徽标与悬停说明。 |
+| F-P2-3 | **知识「内容更新于」、拓扑端口防撞、安全筛选收敛** | `KnowledgeListPage.tsx`、`VectorIndexPanel.tsx`、`knowledge.json`、`NodePanel.tsx`、`SecurityPage.tsx`、`FindingsTab.tsx`、`security.json` | **Outline + GitHub Security** | 知识卡片日期改为「内容更新于 {{date}}」以区分顶部「最近导入」；拓扑右侧抽屉 `UnrecognizedListeners` 限制端口宽度 `max-w-[110px] truncate`（带完整 `title`）防止挤压 `+ 新建规则`；安全页将与主 Tab 重叠的第二行分类下划线 Tab 收拢为 `类别` 下拉筛选与一键重置，并将末尾事件链接列表头文字由 `sr-only` 改为可见 `事件`。 |
+
+### 2. rc.4 截图自查新发现（每页 ≤ 2 条，均已修复）
+
+| 截图 / 页面 | 发现的问题 | 本轮改动 | 借鉴思路 |
+|---|---|---|---|
+| `explore-metrics.jpg`（数据探索·指标） | 每张 2×2 卡片标题下方常驻截断的原始 PromQL，视觉噪且挤占绘图高度 | 仅临时 `?query=` 卡片保留行内表达式；常规面板将 PromQL 收进标题旁 `InfoTip` | **Grafana Explore Panel** |
+| `service-detail.jpg`（服务详情） | 头栏常驻 `采样情况未知` 灰胶囊且顶部核心卡 `实例` 显示「缺失」无解释 | 头栏采样与命中数并入 `InfoTip`；`实例` 缺失卡片补 `telemetry:services.instancesHint` 提示 | **SigNoz Service Detail** |
+| `knowledge.jpg`（知识中心） | 顶部存在 5 层堆叠，无向量配置时的提示单独占一整行 | 将 `VectorIndexPanel` 的未配置提示（`关键词检索（基础模式）` + 去配置）内联并入统计条右侧 | **Outline Workspace** |
+| `skills.jpg`（技能目录） | 14 个分类标签换两行后，右侧「按使用次数排序」按钮孤立悬在第二行尾；卡片 2 行描述无悬停全文 | 工具栏拆为「搜索 + 来源 + 排序」首行与「分类标签」次行；描述段补全 `title` 属性 | **Linear / Raycast** |
+| `settings-audit.jpg`（审计日志） | `incident:ir:group:26->24` 这类复合 target 仍套用 `/incidents/:id` 路由生成死链 | `formatAuditTarget` 仅对纯数字 ID 资源生成站内直达链接，复合 ID 保留友好前缀与原始串 Tooltip | **Gitea Audit Log** |
+| `assistant-chat.jpg`（智能助手） | 报告结果卡标题未加 `min-w-0`，超长标题可能挤压右侧 `v1` 版本徽标 | 标题链接加 `min-w-0 truncate`，版本 `Badge` 外层加 `shrink-0` 防止压缩 | **Open WebUI** |
+| `home.jpg` / `incidents.jpg` / `kube.jpg` / `approvals.jpg` / `inspections.jpg` / `mcp.jpg` / `workflows.jpg` / `explore-traces.jpg` / `explore-logs.jpg` / 其余设置子页 | 整体布局、状态对比、空状态及三语对齐均达可用标准，无新增前端阻断项（`home.jpg` 未知服务数与 `incidents.jpg` 英文重启详情受后端 B-P1-1/B-P1-2 控制，不在前端越界处理） | 保持现状不冗余重构 | — |

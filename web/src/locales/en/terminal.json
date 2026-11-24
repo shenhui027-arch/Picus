@@ -33,7 +33,10 @@
     "requestFromDevices": "Request terminal on Devices",
     "end": "End",
     "replay": "Replay",
-    "terminate": "End session"
+    "terminate": "End session",
+    "summary_one": "{{count}} terminal window",
+    "summary_other": "{{count}} terminal windows",
+    "expandHint": "Click any row to view sessions and file transfers"
   },
   "windowDetail": {
     "terminals": "Terminals",

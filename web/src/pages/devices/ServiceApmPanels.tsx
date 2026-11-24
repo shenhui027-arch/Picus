@@ -16,7 +16,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { Badge, Button, Drawer, EmptyState, Input, Panel, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { Badge, Button, Drawer, EmptyState, InfoTip, Input, Panel, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import type { RuleInput } from '../alertrules/api';
 import { HomePanel } from '../home/parts';
 import { nodeHref } from './HostWorkloads';
@@ -123,7 +123,15 @@ export function HeroSummaryStrip({
   const threshold = latencyQuery.data?.apdex_threshold_ms ?? apdexThresholdMs;
   const missing = t('service.missing');
 
-  const cards = [
+  const cards: {
+    label: string;
+    value: string;
+    muted: boolean;
+    tone: string;
+    delta: ReactNode;
+    sub: string | undefined;
+    hint?: string;
+  }[] = [
     {
       label: t('service.figures.rps'),
       value: rps === null ? missing : t('service.perSecond', { value: formatNumber(rps, { maximumFractionDigits: rps < 1 ? 2 : 1 }) }),
@@ -166,6 +174,7 @@ export function HeroSummaryStrip({
       tone: 'text-fg',
       delta: undefined,
       sub: undefined,
+      hint: fig?.instances == null ? t('telemetry:services.instancesHint') : undefined,
     },
   ];
 
@@ -174,7 +183,10 @@ export function HeroSummaryStrip({
       {cards.map(card => (
         <div key={card.label} className="flex min-w-0 flex-col justify-between rounded-[10px] border border-line bg-panel px-4 py-3">
           <div className="flex items-center justify-between gap-2">
-            <dt className="truncate text-xs font-medium text-muted">{card.label}</dt>
+            <dt className="flex min-w-0 items-center gap-1 text-xs font-medium text-muted">
+              <span className="truncate">{card.label}</span>
+              {card.hint && <InfoTip>{card.hint}</InfoTip>}
+            </dt>
             {card.delta}
           </div>
           <dd className={`mt-1.5 truncate text-xl font-semibold leading-7 tabular-nums ${card.muted ? 'text-dim' : card.tone}`}>

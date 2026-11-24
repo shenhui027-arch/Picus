@@ -31,7 +31,9 @@
     "requestFromDevices": "前往设备发起终端申请",
     "end": "结束",
     "replay": "回放",
-    "terminate": "强制结束"
+    "terminate": "强制结束",
+    "summary": "共 {{count}} 条终端时间窗",
+    "expandHint": "点击任意行展开或收起会话与文件传输记录"
   },
   "windowDetail": {
     "terminals": "终端",

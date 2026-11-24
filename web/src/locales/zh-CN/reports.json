@@ -781,5 +781,12 @@
       "group_windows": "检查了 {{count}} 个时间窗",
       "group_checks": "执行了 {{count}} 项常规检查"
     }
+  },
+  "language": {
+    "names": {
+      "zh": "中文",
+      "en": "英文"
+    },
+    "mismatchTip": "此报告正文以{{lang}}生成（由服务端 report_language 或生成时界面语言决定）"
   }
 }

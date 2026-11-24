@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import {
   Ago, Button, EmptyState, Input, Pagination, PinnedPage, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
-  SelectTrigger, SelectValue, Table, Tabs, TabsContent, TabsList, TabsTrigger, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr,
+  SelectTrigger, SelectValue, Table, TabsContent, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
@@ -19,7 +19,6 @@ import { CategoryLabel, LevelBadge, useRuleText } from './parts';
 const pageSize = 50;
 const searchDebounceMs = 300;
 export const validStatuses: (FindingStatus | 'all')[] = ['open', 'accepted', 'ignored', 'fixed', 'all'];
-const categorySegments: ('all' | Category)[] = ['all', ...categories];
 
 function FindingRow({ finding, selected, onOpen }: { finding: Finding; selected: boolean; onOpen: () => void }) {
   const { t } = useTranslation('security');
@@ -169,7 +168,7 @@ export function FindingsTab({
   const hasAnyFilter = !isCleanOpen;
 
   const filters = (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ToggleChips
           single
@@ -210,19 +209,20 @@ export function FindingsTab({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Tabs
+        <Select
           value={category ?? 'all'}
-          onValueChange={next => onUpdateParams({ category: next === 'all' ? null : next, page: null })}
-          className="min-w-0"
+          onValueChange={value => onUpdateParams({ category: value === 'all' ? null : value, page: null })}
         >
-          <TabsList aria-label={t('filters.category')}>
-            {categorySegments.map(seg => (
-              <TabsTrigger key={seg} value={seg}>
-                {t(`category.${seg}`)}
-              </TabsTrigger>
+          <SelectTrigger aria-label={t('filters.category')} className="w-auto min-w-[116px] max-w-[160px] bg-panel">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t('filters.allCategories')}</SelectItem>
+            {categories.map(cat => (
+              <SelectItem key={cat} value={cat}>{t(`category.${cat}`)}</SelectItem>
             ))}
-          </TabsList>
-        </Tabs>
+          </SelectContent>
+        </Select>
 
         <Select
           value={level ?? 'all'}
@@ -281,6 +281,11 @@ export function FindingsTab({
             )}
           </SelectContent>
         </Select>
+        {hasAnyFilter && (
+          <Button size="sm" variant="ghost" onClick={clearFilters}>
+            {t('filters.clear')}
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -332,7 +337,7 @@ export function FindingsTab({
                   <Th>{t('columns.device')}</Th>
                   <Th>{t('columns.firstSeen')}</Th>
                   <Th>{t('columns.lastSeen')}</Th>
-                  <Th className="text-right"><span className="sr-only">{t('columns.incident')}</span></Th>
+                  <Th className="text-right">{t('columns.incident')}</Th>
                 </Tr>
               </THead>
               <TBody>

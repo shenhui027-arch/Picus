@@ -77,6 +77,7 @@
   "filters": {
     "status": "隐患状态",
     "category": "类别",
+    "allCategories": "全部类别",
     "level": "级别",
     "allLevels": "全部级别",
     "device": "主机",

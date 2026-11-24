@@ -6,7 +6,7 @@ import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatAgo } from '../../lib/format';
-import { AskAssistant, Badge, Button, buttonClass, EmptyState, Page, Panel, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip } from '../../ui';
+import { AskAssistant, Badge, Button, buttonClass, EmptyState, InfoTip, Page, Panel, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip } from '../../ui';
 import { ChangesPanel } from '../home/ChangesPanel';
 import { HomePanel } from '../home/parts';
 import { useTimezone } from '../incidents/time';
@@ -260,10 +260,15 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
                 </Badge>
               </Tooltip>
             )}
-            <Tooltip content={t('telemetry:apm.redObserved')}>
-              <Badge tone="neutral">{t('telemetry:apm.samplingUnknown')}</Badge>
-            </Tooltip>
-            {coverage && <Badge tone="neutral">{t(coverage.search_limit_reached ? 'telemetry:apm.traceMatchesLimited' : 'telemetry:apm.traceMatches', { traces: coverage.traces_found })}</Badge>}
+            <InfoTip>
+              {[
+                coverage
+                  ? t(coverage.search_limit_reached ? 'telemetry:apm.traceMatchesLimited' : 'telemetry:apm.traceMatches', { traces: coverage.traces_found })
+                  : '',
+                t('telemetry:apm.samplingUnknown'),
+                t('telemetry:apm.redObserved'),
+              ].filter(Boolean).join(' · ')}
+            </InfoTip>
             <AskAssistant subject={subject} />
           </div>
           <div className="flex flex-wrap items-center gap-2">

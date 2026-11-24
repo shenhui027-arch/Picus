@@ -23,8 +23,12 @@
     "retry": "重試",
     "product": "產品",
     "version": "版本",
+    "build": "構建",
     "site": "站點",
     "timezone": "顯示時區",
-    "siteTime": "站點目前時間"
+    "siteTime": "站點目前時間",
+    "notSet": "未設定",
+    "unknown": "未知",
+    "buildUnknown": "未記錄"
   }
 }

@@ -78,6 +78,7 @@
   "filters": {
     "status": "Finding status",
     "category": "Category",
+    "allCategories": "All categories",
     "level": "Severity",
     "allLevels": "All severities",
     "device": "Host",

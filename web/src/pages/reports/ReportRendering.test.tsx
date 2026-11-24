@@ -363,8 +363,7 @@ it('renders the filtered gallery page and links a report to both its snapshot an
   const html = render(<ReportsGalleryPage />, client, '/reports?tab=investigation&q=api&mine=true&page=2');
 
   expect(html).toMatch(/<a\b[^>]*href="\/reports\/7"[^>]*>API connection pool exhausted<\/a>/);
-  const open = i18n.t('reports:gallery.open');
-  expect(html).toMatch(new RegExp(`<a\\b[^>]*href="/incidents/23\\?report=19"[^>]*>${open}</a>`));
+  expect(html).toMatch(/<a\b(?=[^>]*\bhref="\/incidents\/23\?report=19")(?=[^>]*\baria-label="Open source object")[^>]*>/);
   expect(html).toContain(i18n.t('reports:gallery.partialBadge'));
   expect(html).toContain(i18n.t('ui:pagination.range', { from: 25, to: 25, total: 25 }));
 });

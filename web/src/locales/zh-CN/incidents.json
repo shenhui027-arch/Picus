@@ -49,7 +49,7 @@
     "KafkaConsumerGroupLagGrowing": "Kafka 消费组 {{consumergroup}} 在 {{topic}} 上积压增长",
     "KafkaOfflinePartitions": "Kafka {{instance}} 有离线分区",
     "KafkaUnderReplicatedPartitionsTopic": "Kafka {{instance}} 的主题 {{topic}} 副本不足",
-    "KafkaUnderReplicatedPartitions": "Kafka {{instance}} ????",
+    "KafkaUnderReplicatedPartitions": "Kafka {{instance}} 有副本不足的分区",
     "MysqlDown": "MySQL {{instance}} 无法连接",
     "MysqlConnectionsHigh": "MySQL {{instance}} 连接数接近上限",
     "MysqlReplicationIoThreadStopped": "MySQL {{instance}} 复制 IO 线程未运行",

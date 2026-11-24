@@ -183,6 +183,7 @@
     "delete": "Delete",
     "deleteNamed": "Delete {{title}}",
     "sourceImported": "Imported",
+    "contentUpdated": "Content updated {{date}}",
     "report": "Investigation report #{{id}}"
   },
   "document": {
