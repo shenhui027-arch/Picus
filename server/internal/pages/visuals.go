@@ -738,15 +738,23 @@ func (r *resolver) chart(b Block, s Source, data map[string]any, metrics *[]char
 func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool) ([]chartLine, bool, error) {
 	series := []chartLine{}
 	raw := list(data["series"])
+	var window [2]float64
 	var identity chartIdentity
 	if s.Kind == "query_promql" {
 		identity = promChartIdentity(str(data["query"]))
+		window = rangeWindow(data)
 	}
 	if s.Kind == "log_stats" {
 		raw = logSeries(data)
 	}
 	by := chartGroupBy(b)
+	if s.Truncated {
+		return nil, true, nil
+	}
 	if b.Pick == "rows" {
+		if trueValue(data["truncated"]) || trueValue(data["partial"]) || count(data["total"]) > float64(len(list(data["rows"]))) {
+			return nil, true, nil
+		}
 		if by != "" && !slices.Contains(tableColumns[s.Kind], by) {
 			return nil, false, Issue{At: "series", Code: "pick_invalid", Hint: "choose a registered table column"}
 		}
@@ -784,7 +792,10 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 		}
 		capPoints := min(120, cmp.Or(b.Limit, 120))
 		sampled := sampleExtrema(points, capPoints)
-		clipped = clipped || len(sampled) < len(points) || count(row["points"]) > float64(len(points))
+		// A range result samples across the window and keeps both endpoints.
+		if window[0] == 0 {
+			clipped = clipped || len(sampled) < len(points) || count(row["points"]) > float64(len(points))
+		}
 		if !slices.ContainsFunc(sampled, func(p sample) bool { return p.value != nil }) {
 			continue
 		}
@@ -810,7 +821,17 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 				originals = append(originals, [2]any{p.at, p.value})
 			}
 		}
-		resolved := map[string]any{"label": label.text, "labels": labels, "points": pointValues, "original_unit": unit, "unit": cmp.Or(b.Unit, unit)}
+		resolved := map[string]any{"label": label.text, "labels": labels, "original_unit": unit, "unit": cmp.Or(b.Unit, unit)}
+		if window[0] != 0 {
+			coverage := promSeriesCoverage(window, count(data["step_seconds"])*1000, row, points)
+			resolved["coverage"] = coverage
+			if coverage.Observed[0] < coverage.Observed[1] {
+				// Use null endpoints for the query domain, leaving unobserved time blank.
+				pointValues = extendSeriesDomain(pointValues, window)
+				originals = extendSeriesDomain(originals, window)
+			}
+		}
+		resolved["points"] = pointValues
 		semantic := logSemantic(labels["level"])
 		if semantic == "" && identity.labelKey == "errorRate" {
 			semantic = "error"
@@ -835,6 +856,19 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 		return nil, false, Issue{Code: "pick_invalid", Hint: "series selector does not match any labels"}
 	}
 	return series, clipped, nil
+}
+
+func extendSeriesDomain(points [][2]any, window [2]float64) [][2]any {
+	if len(points) == 0 {
+		return points
+	}
+	if points[0][0].(float64) > window[0] {
+		points = slices.Insert(points, 0, [2]any{window[0], nil})
+	}
+	if points[len(points)-1][0].(float64) < window[1] {
+		points = append(points, [2]any{window[1], nil})
+	}
+	return points
 }
 
 func logSeries(data map[string]any) []any {

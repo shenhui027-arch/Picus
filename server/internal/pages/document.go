@@ -30,6 +30,8 @@ const (
 type Document struct {
 	Header Header  `json:"header"`
 	Blocks []Block `json:"blocks"`
+	// Language is used for resolved notices and is supplied at validation time.
+	language string
 }
 
 type Header struct {
@@ -663,6 +665,7 @@ func Validate(doc Document, language string) (Document, error) {
 			return Document{}, Issue{At: fmt.Sprintf("header.badges[%d]", i), Code: "schema_invalid", Hint: "use a valid ref and scalar pick, for example {\"ref\":\"E1\",\"pick\":\"value\"} for an instant metric"}
 		}
 	}
+	checked.language = language
 	return checked, nil
 }
 

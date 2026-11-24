@@ -32,7 +32,9 @@ func PublishPage(publish func(context.Context, auth.User, pages.Draft, []agent.S
 		Description: "用已有依据发布固定模板。用户要求修改、刷新或按新时间范围重新发布已有报告时，先取得更新后的依据，再提交本会话原发布回执中的 page_id，追加同一页的新版本。" +
 			"新问题或用户要求另建报告时省略 page_id。只可修订本会话发布且你有权编辑的页面；目标不明确时先向用户确认。" +
 			"bindings 填槽位到引用号的映射，或给 refs 自动配位。用户选定模板时提交该 template_key，否则省略时用通用分析。" +
-			"报告需要同一服务的错误率和延迟时，先分别查同一时窗的两路时序并提交两路引用。用户未选定模板时用 error-latency-dual-axis。有一路无数据时说明缺口。" +
+			"服务错误率与延迟报告先用 query_promql 的范围模式查两路聚合时序，start/end 都按用户要求且两路一致，不能用逐条链路、span 或即时值拼时序。" +
+			"已确认有 spanmetrics 时，用 traces_spanmetrics_calls_total 聚合入口请求速率 T，错误速率 E 只多加 status_code=\"STATUS_CODE_ERROR\"。将 T、E 换成实际表达式，用 ((E or (0 * T)) / T) and (T > 0) 算错误率。用同一服务和入口范围的 traces_spanmetrics_latency_bucket 算 P99。" +
+			"用户未选定模板时用 error-latency-dual-axis，提交两路引用。零错误率也要提交；无流量或缺数据的时段留空。按各路样本首尾写实际覆盖，缺一路或只覆盖部分时段须在标题和结论写清。" +
 			"报告使用用户提问的语言。title 写结论式标题（最多 80 字），conclusion 写一句核心结论（最多 240 字），points 可列最多三条要点。" +
 			"用 {{ref:pick}} 引用要点里的测量值，并将引用号列入 refs 或 bindings。tone 可选 ok、warn、bad 或 info。缺数据的块省略，无依据时用文字。例 " + pages.MinimalDraftExample + "\n模板（键 用途 [槽位]）\n" + pages.DraftTemplateCatalog(),
 		Schema: pages.DraftSchema(),

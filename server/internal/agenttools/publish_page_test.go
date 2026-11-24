@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -266,6 +267,54 @@ func TestPublishServiceErrorRateAndLatency(t *testing.T) {
 		items[0].Unit != "ms" || items[0].Value != 250.0 || items[1].LabelKey != "pages.metrics.errorRateCurrent" ||
 		items[1].Unit != "%" || items[1].Value != 3.0 {
 		t.Errorf("general-analysis KPIs lack a signal, aggregation or unit: %+v", items)
+	}
+}
+
+func TestReportRangeSamplingKeepsActualCoverage(t *testing.T) {
+	start := time.Date(2026, 11, 25, 2, 0, 0, 0, time.UTC)
+	end := start.Add(30 * time.Minute)
+	for _, tc := range []struct {
+		name         string
+		first        time.Time
+		partial      bool
+		observedText string
+	}{
+		{"full range", start, false, "02:00:00–02:30:00 UTC"},
+		{"only 45 seconds observed", end.Add(-45 * time.Second), true, "02:29:15–02:30:00 UTC"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var points [][2]float64
+			for at := tc.first; !at.After(end); at = at.Add(15 * time.Second) {
+				points = append(points, [2]float64{float64(at.UnixMilli()), .1 + float64(len(points))/1000})
+			}
+			response, _ := json.Marshal(map[string]any{"step": 15, "items": []any{map[string]any{"points": points}}})
+			fake := newFake(map[string]reply{promRange: ok(string(response))})
+			res, _ := mustRun(t, fake, "query_promql", `{"query":"histogram_quantile(0.99, sum by (le) (rate(traces_spanmetrics_latency_bucket[5m])))","lookback_minutes":30,"end":"2026-11-25T02:30:00Z"}`)
+			sources := map[string]pages.Source{
+				"E1": {Kind: "query_promql", MinRole: "viewer", Result: json.RawMessage(res.Content)},
+				"E2": {Kind: "query_traces", MinRole: "viewer", Truncated: true, Result: json.RawMessage(`{"returned":1,"traces":[{"start":"2026-11-25T02:29:15Z","duration_ms":507}]}`)},
+			}
+			_, snapshot, _, issues, err := replayDraft(pages.Draft{TemplateKey: "error-latency-dual-axis", Refs: []string{"E2", "E1"}, Conclusion: "延迟已观测。"}, sources)
+			if err != nil || len(issues) > 0 {
+				t.Fatalf("report failed: %v, %v", err, issues)
+			}
+			index := slices.IndexFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "signals" })
+			if index < 0 || snapshot.Blocks[index].Truncated || !slices.Equal(snapshot.Blocks[index].Refs, []string{"E1"}) {
+				t.Fatalf("range chart missing or marked truncated: %+v", snapshot.Blocks)
+			}
+			chart := snapshot.Blocks[index].Data.(map[string]any)
+			series := chart["series"].([]map[string]any)[0]
+			shown := series["points"].([][2]any)
+			if shown[0][0] != float64(start.UnixMilli()) || shown[len(shown)-1][0] != float64(end.UnixMilli()) ||
+				(shown[0][1] == nil) != tc.partial || !tc.partial && len(shown) >= len(points) {
+				t.Fatalf("wrong domain, missing-data boundary or sampling: %+v", shown)
+			}
+			caption := chart["highlight"].(map[string]any)["text"].(string)
+			if !strings.Contains(caption, tc.observedText) || strings.Contains(caption, "部分覆盖") != tc.partial ||
+				!slices.Contains(snapshot.Header.Points, caption) {
+				t.Fatalf("chart and conclusion must show coverage: %q, %+v", caption, snapshot.Header)
+			}
+		})
 	}
 }
 

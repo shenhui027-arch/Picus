@@ -168,6 +168,45 @@ func TestArtifactChartsUseOnlyObservedData(t *testing.T) {
 	}
 }
 
+func TestArtifactChartKeepsZeroErrorRate(t *testing.T) {
+	const requests = `sum(rate(traces_spanmetrics_calls_total{service="checkout"}[5m]))`
+	const errors = `sum(rate(traces_spanmetrics_calls_total{service="checkout",status_code="STATUS_CODE_ERROR"}[5m]))`
+	query := "((" + errors + " or (0 * " + requests + ")) / " + requests + ") and (" + requests + " > 0)"
+	wire, _ := json.Marshal(map[string]any{"mode": "range", "query": query, "series": []any{
+		map[string]any{"samples": [][2]float64{{1000, 0}, {2000, 0}}},
+	}})
+	sources := map[string]Source{
+		"E1": testSource("query_promql", string(wire)),
+		"E2": testSource("query_promql", `{"mode":"range","query":"histogram_quantile(0.99, sum by (le) (rate(traces_spanmetrics_latency_bucket{service=\"checkout\"}[5m])))","series":[{"samples":[[1000,0.25],[2000,0.3]]}]}`),
+	}
+	for _, language := range []string{"zh-CN", "en"} {
+		t.Run(language, func(t *testing.T) {
+			key, doc, _, _, issues := ExpandDraft(Draft{Refs: []string{"E2", "E1"}, TemplateKey: GeneralAnalysisKey}, sources, false)
+			if len(issues) > 0 || key != "error-latency-dual-axis" {
+				t.Fatalf("expected dual-axis layout, got %q: %v", key, issues)
+			}
+			snapshot, err := Resolve(doc, language, sources)
+			if err != nil {
+				t.Fatal(err)
+			}
+			chart := snapshot.Blocks[2].Data.(map[string]any)
+			series := chart["series"].([]map[string]any)
+			if len(series) != 2 || !slices.Equal(chart["axis_units"].([]string), []string{"%", "ms"}) ||
+				series[0]["label_key"] != "pages.signals.errorRate" || series[1]["axis"] != 1 {
+				t.Fatalf("both error rate and P99 should be charted: %+v", chart)
+			}
+			points := series[0]["points"].([][2]any)
+			if len(points) != 2 || points[0][1] != 0.0 || points[1][1] != 0.0 {
+				t.Fatalf("zero error rate was not plotted: %+v", points)
+			}
+			latest := snapshot.Blocks[0].Data.(map[string]any)["items"].([]ResolvedField)[0]
+			if latest.State != "ok" || latest.Value != 0.0 || latest.Unit != "%" {
+				t.Fatalf("zero error rate was not shown on the metric card: %+v", latest)
+			}
+		})
+	}
+}
+
 func TestAssistantTemplateUsesHTTPErrorRatioAndP99(t *testing.T) {
 	for _, key := range []string{"service-error-spike", "latency-degradation", "pod-oom-restart", "log-surge-analysis", "post-release-verify"} {
 		if !strings.Contains(DraftTemplateCatalog(), key+" ") {
