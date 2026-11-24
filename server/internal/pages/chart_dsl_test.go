@@ -68,6 +68,64 @@ func TestChartDSLResolvesPromQLAndRegisteredTable(t *testing.T) {
 	}
 }
 
+func TestReportChartCoverageStaysWithChart(t *testing.T) {
+	const conclusion = "The checkout metric stayed flat."
+	const annotation = "Checkout release"
+	const start, middle, late, end = 1763956800000.0, 1763956860000.0, 1763956920000.0, 1763956980000.0
+	doc := Document{Header: Header{Title: "Checkout report", Points: []string{conclusion}}, Blocks: []Block{{
+		Type: "chart", Key: "signals", Kind: "line", Ref: "E1", Pick: "series",
+		Highlight: json.RawMessage(`{"text":"Checkout release"}`),
+	}}}
+	sources := map[string]Source{"E1": testSource("query_promql", `{
+		"mode":"range","window":{"start":1763956800000,"end":1763956980000},"step_seconds":60,
+		"series":[
+			{"label":"cart","samples":[[1763956800000,1],[1763956860000,2],[1763956920000,3],[1763956980000,4]]},
+			{"label":"checkout","samples":[[1763956860000,0],[1763956920000,0]]},
+			{"label":"currency","samples":[[1763956860000,1],[1763956920000,2]]}
+		]}`)}
+	snapshot, err := Resolve(doc, "en", sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chart := record(snapshot.Blocks[0].Data)
+	wantSummary := chartCoverageSummary{Observed: [2]float64{start, end}, Total: 3, Partial: 2}
+	if chart["coverage"] != wantSummary || !slices.Equal(snapshot.Header.Points, []string{conclusion}) || len(snapshot.Header.Refs) != 0 {
+		t.Fatalf("coverage should be summarized on the chart: %+v, %+v", chart, snapshot.Header)
+	}
+	series := chart["series"].([]map[string]any)
+	for i, observed := range [][2]float64{{start, end}, {middle, late}, {middle, late}} {
+		want := chartTimeCoverage{Queried: [2]float64{start, end}, Observed: observed, Partial: i > 0}
+		if series[i]["coverage"] != want {
+			t.Errorf("series %s coverage = %+v, want %+v", series[i]["label"], series[i]["coverage"], want)
+		}
+	}
+	if got := str(record(chart["highlight"])["text"]); got != annotation {
+		t.Fatalf("annotation = %q, want %q", got, annotation)
+	}
+
+	// Older resolved versions froze the notice both as a conclusion point and as a chart caption.
+	legacy := "Observed window cart 04:00:00–04:03:00 UTC · checkout 04:01:00–04:02:00 UTC"
+	snapshot.Header.Points = append(snapshot.Header.Points, legacy)
+	snapshot.Header.Refs = []string{"E1"}
+	delete(chart, "coverage")
+	record(chart["highlight"])["text"] = legacy + " · " + annotation
+	encoded, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored Snapshot
+	if err := json.Unmarshal(encoded, &stored); err != nil {
+		t.Fatal(err)
+	}
+	page := pageDetail{pageSummary: pageSummary{Language: "en"}}
+	page.filterVersion(stored, []string{"E1"})
+	shown := record(page.Snapshot.Blocks[0].Data)
+	if shown["coverage"] != wantSummary || str(record(shown["highlight"])["text"]) != annotation ||
+		!slices.Equal(page.Snapshot.Header.Points, []string{conclusion}) || len(stored.Header.Points) != 2 {
+		t.Fatalf("legacy coverage projection: %+v, %+v", shown, page.Snapshot.Header)
+	}
+}
+
 func TestTemplateDraftUsesBoundSources(t *testing.T) {
 	d, issues := DecodeDraft(json.RawMessage(`{"template_key":"service-error-spike","bindings":{
 		"scope":"E1","error_rate":"m2:E17","qps":"E3","error_groups":"E4"}}`))

@@ -293,13 +293,12 @@ func TestReportRangeSamplingKeepsActualCoverage(t *testing.T) {
 	start := time.Date(2026, 11, 25, 2, 0, 0, 0, time.UTC)
 	end := start.Add(30 * time.Minute)
 	for _, tc := range []struct {
-		name         string
-		first        time.Time
-		partial      bool
-		observedText string
+		name    string
+		first   time.Time
+		partial bool
 	}{
-		{"full range", start, false, "02:00:00–02:30:00 UTC"},
-		{"only 45 seconds observed", end.Add(-45 * time.Second), true, "02:29:15–02:30:00 UTC"},
+		{"full range", start, false},
+		{"only 45 seconds observed", end.Add(-45 * time.Second), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var points [][2]float64
@@ -328,10 +327,23 @@ func TestReportRangeSamplingKeepsActualCoverage(t *testing.T) {
 				(shown[0][1] == nil) != tc.partial || !tc.partial && len(shown) >= len(points) {
 				t.Fatalf("wrong domain, missing-data boundary or sampling: %+v", shown)
 			}
-			caption := chart["highlight"].(map[string]any)["text"].(string)
-			if !strings.Contains(caption, tc.observedText) || strings.Contains(caption, "部分覆盖") != tc.partial ||
-				!slices.Contains(snapshot.Header.Points, caption) {
-				t.Fatalf("chart and conclusion must show coverage: %q, %+v", caption, snapshot.Header)
+			var panel struct {
+				Coverage struct {
+					Observed [2]int64 `json:"observed"`
+					Total    int      `json:"total"`
+					Partial  int      `json:"partial"`
+				} `json:"coverage"`
+			}
+			wire, err := json.Marshal(chart)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(wire, &panel); err != nil {
+				t.Fatal(err)
+			}
+			if panel.Coverage.Observed != [2]int64{tc.first.UnixMilli(), end.UnixMilli()} ||
+				panel.Coverage.Total != 1 || (panel.Coverage.Partial == 1) != tc.partial || len(snapshot.Header.Points) != 0 {
+				t.Fatalf("coverage should be summarized on the chart: %+v, %+v", panel.Coverage, snapshot.Header)
 			}
 		})
 	}

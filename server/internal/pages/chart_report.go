@@ -3,11 +3,11 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
@@ -113,6 +113,24 @@ type chartTimeCoverage struct {
 	Partial  bool       `json:"partial"`
 }
 
+type chartCoverageSummary struct {
+	Observed [2]float64 `json:"observed"`
+	Total    int        `json:"total"`
+	Partial  int        `json:"partial"`
+}
+
+func (s *chartCoverageSummary) add(observed [2]float64, partial bool) {
+	if s.Total == 0 {
+		s.Observed = observed
+	} else {
+		s.Observed = [2]float64{min(s.Observed[0], observed[0]), max(s.Observed[1], observed[1])}
+	}
+	s.Total++
+	if partial {
+		s.Partial++
+	}
+}
+
 func promSeriesCoverage(window [2]float64, step float64, row map[string]any, points []sample) chartTimeCoverage {
 	first := slices.IndexFunc(points, func(p sample) bool { return p.value != nil })
 	last := len(points) - 1
@@ -144,72 +162,103 @@ func reportText(language, simplified, traditional, english string) string {
 	}
 }
 
-func reportWindowText(window [2]float64) string {
-	start, end := time.UnixMilli(int64(window[0])).UTC(), time.UnixMilli(int64(window[1])).UTC()
-	endLayout := "2006-01-02 15:04:05"
-	if start.Year() == end.Year() && start.YearDay() == end.YearDay() {
-		endLayout = "15:04:05"
-	}
-	return start.Format("2006-01-02 15:04:05") + "–" + end.Format(endLayout) + " UTC"
-}
-
-// Use the chart caption and the report's conclusion points so existing readers display coverage.
-func reportChartNotice(block Block, resolved *ResolvedBlock, language string) string {
+func reportChartMetadata(block Block, resolved *ResolvedBlock, language string) {
 	if resolved.State != "ok" || !oneOf(block.Type, "chart", "sparkline") {
-		return ""
+		return
 	}
 	data := record(resolved.Data)
 	series, _ := data["series"].([]map[string]any)
-	var windows, labeledWindows []string
+	var summary chartCoverageSummary
 	for _, line := range series {
-		coverage, ok := line["coverage"].(chartTimeCoverage)
-		if !ok {
-			continue
+		if coverage, ok := line["coverage"].(chartTimeCoverage); ok {
+			summary.add(coverage.Observed, coverage.Partial)
 		}
-		window := reportWindowText(coverage.Observed)
-		if coverage.Partial {
-			queried := reportWindowText(coverage.Queried)
-			window += reportText(language, "（部分覆盖，查询 "+queried+"）", "（部分涵蓋，查詢 "+queried+"）", " (partial coverage, queried "+queried+")")
-		}
-		windows = appendRef(windows, window)
-		label := str(line["label"])
-		params, _ := line["label_params"].(map[string]string)
-		switch str(line["label_key"]) {
-		case "pages.signals.errorRate":
-			label = params["prefix"] + reportText(language, "错误率", "錯誤率", "Error rate") + params["suffix"]
-		case "pages.signals.latency", "pages.signals.quantileLatency":
-			label = params["prefix"] + strings.TrimSpace(params["quantile"]+" "+reportText(language, "延迟", "延遲", "Latency")) + params["suffix"]
-		}
-		labeledWindows = appendRef(labeledWindows, label+" "+window)
 	}
-	var note []string
-	if len(windows) > 1 || len(windows) > 0 && len(labeledWindows) < len(series) {
-		windows = labeledWindows
+	if summary.Total > 0 {
+		data["coverage"] = summary
 	}
-	if len(windows) > 0 {
-		note = append(note, reportText(language, "实际样本时段 ", "實際樣本時段 ", "Observed window ")+strings.Join(windows, " · "))
+	if block.TitleKey != "templates.titles.error-latency-dual-axis" || block.SecondaryRef != nil {
+		return
 	}
-	if block.TitleKey == "templates.titles.error-latency-dual-axis" && block.SecondaryRef == nil {
-		if str(data["unit"]) == "%" {
-			resolved.Title = reportText(language, "错误率", "錯誤率", "Error rate")
-			note = append(note, reportText(language, "延迟无可绘数据", "延遲缺少可繪資料", "Latency unavailable"))
-		} else {
-			resolved.Title = reportText(language, "延迟", "延遲", "Latency")
-			note = append(note, reportText(language, "错误率无可绘数据", "錯誤率缺少可繪資料", "Error rate unavailable"))
-		}
-		resolved.TitleKey = ""
+	if str(data["unit"]) == "%" {
+		resolved.Title = reportText(language, "错误率", "錯誤率", "Error rate")
+	} else {
+		resolved.Title = reportText(language, "延迟", "延遲", "Latency")
 	}
-	if len(note) == 0 {
-		return ""
-	}
-	text := strings.Join(note, " · ")
+	resolved.TitleKey = ""
 	highlight := record(data["highlight"])
 	if highlight == nil {
 		highlight = map[string]any{}
 		data["highlight"] = highlight
 	}
-	highlight["text"] = strings.Join(appendRef([]string{text}, str(highlight["text"])), " · ")
-	return text
+	notice := missingChartSignal(str(data["unit"]), language)
+	highlight["text"] = strings.Join(appendRef([]string{notice}, str(highlight["text"])), " · ")
+}
+
+func missingChartSignal(unit, language string) string {
+	if unit == "%" {
+		return reportText(language, "延迟无可绘数据", "延遲缺少可繪資料", "Latency unavailable")
+	}
+	return reportText(language, "错误率无可绘数据", "錯誤率缺少可繪資料", "Error rate unavailable")
+}
+
+// rc.5 stored the same generated notice in the header and at the start of the chart caption.
+// Project the new layout onto the authorized response without changing the frozen version.
+func projectLegacyChartCoverage(snapshot *Snapshot, points []string, language string) {
+	removed := map[int]bool{}
+	for i := range snapshot.Blocks {
+		block := &snapshot.Blocks[i]
+		data := record(block.Data)
+		if !oneOf(block.Type, "chart", "sparkline") || data["coverage"] != nil {
+			continue
+		}
+		highlight := record(data["highlight"])
+		caption := str(highlight["text"])
+		if caption == "" {
+			continue
+		}
+		index := -1
+		for at, point := range slices.Backward(points) {
+			if (strings.HasPrefix(point, "实际样本时段 ") || strings.HasPrefix(point, "實際樣本時段 ") || strings.HasPrefix(point, "Observed window ")) &&
+				(caption == point || strings.HasPrefix(caption, point+" · ")) {
+				index = at
+				break
+			}
+		}
+		if index < 0 {
+			continue
+		}
+		var summary chartCoverageSummary
+		for _, line := range list(data["series"]) {
+			coverage := record(record(line)["coverage"])
+			observed := list(coverage["observed"])
+			if len(observed) == 2 {
+				summary.add([2]float64{count(observed[0]), count(observed[1])}, trueValue(coverage["partial"]))
+			}
+		}
+		if summary.Total == 0 {
+			continue
+		}
+		point := points[index]
+		removed[index] = true
+		text := strings.TrimPrefix(strings.TrimPrefix(caption, point), " · ")
+		if notice := missingChartSignal(str(data["unit"]), language); strings.HasSuffix(point, " · "+notice) {
+			text = strings.Join(appendRef([]string{notice}, text), " · ")
+		}
+		data, highlight = maps.Clone(data), maps.Clone(highlight)
+		highlight["text"] = text
+		data["highlight"], data["coverage"] = highlight, summary
+		block.Data = data
+	}
+	if len(removed) > 0 && len(snapshot.Header.Points) > 0 {
+		kept := make([]string, 0, len(snapshot.Header.Points)-len(removed))
+		for i, point := range snapshot.Header.Points {
+			if !removed[i] {
+				kept = append(kept, point)
+			}
+		}
+		snapshot.Header.Points = kept
+	}
 }
 
 func (l chartLine) label() observationLabel {

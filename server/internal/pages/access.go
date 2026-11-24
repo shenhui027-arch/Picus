@@ -241,6 +241,9 @@ func thumbData(block ResolvedBlock) (json.RawMessage, string, bool) {
 		if block.Type == "callout" {
 			delete(obj, "points")
 		}
+		if oneOf(block.Type, "chart", "sparkline") {
+			delete(obj, "coverage")
+		}
 	}
 	bounded, truncated := thumbValue(data, 0)
 	if obj, ok := data.(map[string]any); ok {

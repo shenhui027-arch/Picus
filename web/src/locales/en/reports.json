@@ -612,6 +612,15 @@
     "scatterAria": "Scatter plot",
     "showChart": "Show chart",
     "showTable": "View data table",
+    "coverage": {
+      "summaryFull": "Sample coverage {{window}} · {{total}} series fully covered",
+      "summaryPartial": "Sample coverage {{window}} · {{partial}} of {{total}} series partially covered",
+      "details": "Sample coverage details",
+      "full": "Full coverage",
+      "partial": "Partial coverage",
+      "observed": "Observed {{window}}",
+      "queried": "Queried {{window}}"
+    },
     "ariaSummary": "{{kind}}: {{summary}}",
     "kinds": {
       "line": "Line chart",
