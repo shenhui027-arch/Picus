@@ -3,11 +3,11 @@ import type { Layer } from './api';
 import { layerOrder } from './labels';
 
 export const NODE_W = 216;
-export const NODE_H = 54;
+export const NODE_H = 58;
 const COL_W = NODE_W + 30;
 
 /** Call flow: the horizontal room between two columns, where the curves bend. */
-const RANK_GAP = 112;
+const RANK_GAP = 124;
 /** Call flow: the vertical gap between two nodes of one column, and between two edges passing through it. */
 const NODE_GAP = 18;
 const EDGE_GAP = 10;
@@ -22,6 +22,14 @@ const CAPTION_H = 30;
 /** How far apart the ends of several edges on one side of a node sit, at most. */
 const PORT_GAP = 7;
 const ARROW = 7;
+/** Application swimlane header and inner padding. */
+const APP_HEAD = 38;
+const APP_PAD_Y = 14;
+const APP_PAD_X = 18;
+const APP_GAP_Y = 26;
+/** Compact frame size for idle/empty hosts. */
+const EMPTY_W = 224;
+const EMPTY_H = 44;
 
 export interface Placed {
   x: number;
@@ -37,6 +45,27 @@ export interface LayoutItem {
   name: string;
   /** Optional adaptive card width (defaults to `NODE_W`). */
   width?: number;
+  /** Optional owning application group key (`app-<id>`) in call-flow swimlane layout. */
+  appKey?: string;
+}
+
+export interface AppFrame {
+  key: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface ColumnHeader {
+  role: 'entry' | 'service' | 'store';
+  x: number;
+  width: number;
+}
+
+export interface HostLayoutOptions {
+  emptyBoxes?: Set<string>;
+  extraHeight?: Map<string, number>;
 }
 
 /** What an edge of the call flow stands for: a call between services, a dependency on middleware, or an application's way in. */
@@ -55,6 +84,10 @@ export interface Layout {
   labels: { layer: Layer; x: number; y: number }[];
   /** Call flow only: each edge as the points it passes through, from its source to its target. */
   routes?: Map<string, Placed[]>;
+  /** Call flow only: application swimlane containers. */
+  appFrames?: AppFrame[];
+  /** Call flow only: subtle top column role guides (Entry / Services / Stores). */
+  columnHeaders?: ColumnHeader[];
   /** Layered view only: the machines' frames (with their layers' bands), each line's path, and how far the drawing reaches. */
   frames?: Frame[];
   paths?: Map<string, EdgePath>;
@@ -127,6 +160,8 @@ export interface HostLink {
   backward: boolean;
   /** A bundle's nodes at each end, inside the frames it joins: where on the frame's side it leaves. */
   inner?: [string[], string[]];
+  /** True when a cross-region edge was explicitly expanded by selecting a host or service. */
+  expanded?: boolean;
 }
 
 export interface Frame {
@@ -416,7 +451,15 @@ const heading = (from: Placed, to: Placed) => ({ x: Math.sign(to.x - from.x), y:
  * one machine (`peers` given), the other machines are chips in a strip above its frame. A pure
  * function of its input, like layoutFlow.
  */
-export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[], peers: string[], maxCols: number, aspect = 1.5): Layout {
+export function layoutHosts(
+  items: HostItem[],
+  links: HostLink[],
+  boxes: string[],
+  peers: string[],
+  maxCols: number,
+  aspect = 1.5,
+  options?: HostLayoutOptions,
+): Layout {
   const regionOf = new Map<string, string>();
   const regionItems = new Map<string, HostItem[]>();
   for (const item of items) {
@@ -429,25 +472,31 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
   const region = (key: string) => regionOf.get(key) ?? key;
   const isPeer = new Set(peers);
 
+  const emptySet = !peers.length ? options?.emptyBoxes : undefined;
+  const activeBoxes = emptySet ? boxes.filter(key => !emptySet.has(key)) : boxes;
+  const emptyList = emptySet ? [...boxes.filter(key => emptySet.has(key))].sort(compare) : [];
+  const emptyKeySet = new Set(emptyList);
+
   const weights = new Map<string, Map<string, number>>();
   const weigh = (a: string, b: string, weight: number) => {
     const map = weights.get(a) ?? new Map<string, number>();
     map.set(b, (map.get(b) ?? 0) + weight);
     weights.set(a, map);
   };
-  const isBox = new Set(boxes);
+  const isActiveBox = new Set(activeBoxes);
   for (const link of links) {
     const [a, b] = [region(link.source), region(link.target)];
-    if (a === b || !isBox.has(a) || !isBox.has(b)) continue;
+    if (a === b || !isActiveBox.has(a) || !isActiveBox.has(b)) continue;
     weigh(a, b, link.count);
     weigh(b, a, link.count);
   }
-  // A machine with nothing drawn inside (a gateway seen only as a host) goes after the others: a header, no more.
-  const filled = boxes.filter(key => regionItems.has(key));
-  const order = [...orderRegions(filled, weights), ...boxes.filter(key => !regionItems.has(key))];
+  // A machine with nothing drawn inside (only shared workloads) still stays ordered with active hosts.
+  const filled = activeBoxes.filter(key => regionItems.has(key));
+  const order = [...orderRegions(filled, weights), ...activeBoxes.filter(key => !regionItems.has(key))];
   const columns = regionItems.has(SHARED) ? [...order, SHARED] : order;
   const column = new Map(columns.map((key, index) => [key, index]));
   for (const key of peers) column.set(key, -1);
+  emptyList.forEach((key, index) => column.set(key, columns.length + index));
   const columnOf = (key: string) => column.get(region(key)) ?? 0;
 
   // Each region on its own, its nodes leaning towards the side their bundles leave by.
@@ -468,14 +517,16 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
   }
   const linked = new Set(links.flatMap(link => [link.source, link.target, ...(link.inner?.flat() ?? [])]));
   const arranged = new Map<string, Arranged>();
+  const hasDedicatedSharedRow = regionItems.has(SHARED) && order.length >= 2;
   for (const key of columns) {
     const members = regionItems.get(key) ?? [];
-    const cols = Math.max(2, Math.min(maxCols, Math.ceil(Math.sqrt(members.length * 1.4))));
+    const cols = key === SHARED && hasDedicatedSharedRow
+      ? Math.max(3, Math.min(maxCols, Math.ceil(Math.sqrt(members.length * 1.6))))
+      : Math.max(2, Math.min(maxCols, Math.ceil(Math.sqrt(members.length * 1.4))));
     arranged.set(key, arrangeRegion(members, inside.get(key) ?? [], pull, linked, cols));
   }
 
-  // Each frame's own bands, as tall as its own rows: a frame with two services in a layer gives
-  // that layer the room of two services, whatever the frame beside it holds.
+  // Each frame's own bands, plus optional footer room for shared-workload chips.
   const shapes = columns.map(key => {
     const { width, rows, place } = arranged.get(key)!;
     const bands: Band[] = [];
@@ -488,30 +539,42 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
       bands.push({ layer, y: top, height, count });
       top += height + LANE_GAP;
     }
-    // An empty frame (or a single-column host frame) stays wide enough for the machine's name and metadata.
-    return { width: Math.max(width, key === SHARED ? NODE_W : NODE_W + 60) + 2 * BOX_PAD, height: Math.max(BOX_HEAD + 8, top - LANE_GAP + BOX_PAD - 4), bands };
+    const extra = options?.extraHeight?.get(key) ?? 0;
+    const minW = key === SHARED ? (hasDedicatedSharedRow ? NODE_W * 2 + 40 : NODE_W) : NODE_W + 64;
+    const baseH = bands.length > 0 ? top - LANE_GAP + BOX_PAD - 4 : BOX_HEAD + 8;
+    return {
+      width: Math.max(width, minW) + 2 * BOX_PAD,
+      height: baseH + extra,
+      bands,
+    };
   });
 
-  // Frames wrap into rows, so the drawing keeps about the canvas's proportions (`aspect`) instead of
-  // running off to one side: as many rows as the total width needs, the frames split over them in
-  // order so that the widest row is as narrow as it can be.
-  const area = shapes.reduce((sum, size) => sum + (size.width + BOX_GAP) * (size.height + FRAME_ROW_GAP), 0);
-  const total = shapes.reduce((sum, size) => sum + size.width, 0) + BOX_GAP * Math.max(0, shapes.length - 1);
-  const target = Math.max(...shapes.map(size => size.width), Math.sqrt(area * aspect));
-  const rowCount = Math.max(1, Math.min(shapes.length, Math.round(total / target)));
-  const rowsOfFrames = splitRows(shapes.map(size => size.width), rowCount, BOX_GAP);
-  const rowOf = new Map<string, number>();
-  rowsOfFrames.forEach((list, row) => list.forEach(index => rowOf.set(columns[index], row)));
-  for (const key of peers) rowOf.set(key, 0);
-  const rowOfKey = (key: string) => rowOf.get(region(key)) ?? 0;
-  const nextTo = (a: string, b: string) => {
-    const [ra, rb] = [region(a), region(b)];
-    return rowOf.get(ra) === rowOf.get(rb) && Math.abs((column.get(ra) ?? 0) - (column.get(rb) ?? 0)) === 1;
-  };
+  // Group active hosts into rows; when >= 2 active hosts exist, place SHARED in its own dedicated row directly beneath them.
+  let rowsOfFrames: number[][];
+  if (hasDedicatedSharedRow) {
+    const hostIndices = order.map((_, idx) => idx);
+    const sharedIdx = columns.indexOf(SHARED);
+    if (hostIndices.length <= 4) {
+      rowsOfFrames = [hostIndices, [sharedIdx]];
+    } else {
+      const hostShapes = hostIndices.map(i => shapes[i]);
+      const hArea = hostShapes.reduce((sum, size) => sum + (size.width + BOX_GAP) * (size.height + FRAME_ROW_GAP), 0);
+      const hTotal = hostShapes.reduce((sum, size) => sum + size.width, 0) + BOX_GAP * Math.max(0, hostShapes.length - 1);
+      const hTarget = Math.max(...hostShapes.map(size => size.width), Math.sqrt(hArea * aspect));
+      const hRows = Math.max(1, Math.min(hostShapes.length, Math.round(hTotal / hTarget)));
+      rowsOfFrames = [...splitRows(hostShapes.map(size => size.width), hRows, BOX_GAP), [sharedIdx]];
+    }
+  } else {
+    const area = shapes.reduce((sum, size) => sum + (size.width + BOX_GAP) * (size.height + FRAME_ROW_GAP), 0);
+    const total = shapes.reduce((sum, size) => sum + size.width, 0) + BOX_GAP * Math.max(0, shapes.length - 1);
+    const target = Math.max(...shapes.map(size => size.width), Math.sqrt(area * aspect));
+    const rowCount = Math.max(1, Math.min(shapes.length, Math.round(total / target)));
+    rowsOfFrames = splitRows(shapes.map(size => size.width), rowCount, BOX_GAP);
+  }
 
-  // Across first (x only): where each frame and node sits in its row.
-  interface Row { top: number; right: number; frames: string[] }
+  interface Row { top: number; right: number; frames: string[]; compact?: boolean }
   const rows: Row[] = rowsOfFrames.map(list => ({ top: 0, right: 0, frames: list.map(index => columns[index]) }));
+
   const local = new Map<string, Placed>();
   const frames: Frame[] = [];
   for (const row of rows) {
@@ -527,12 +590,42 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
       frames.push({ key, x: left, y: 0, width: shape.width, height: shape.height, bands: shape.bands });
       left += shape.width + BOX_GAP;
     }
-    row.right = left - BOX_GAP;
+    row.right = Math.max(0, left - BOX_GAP);
   }
+
+  // Compact footer rows for genuinely empty hosts.
+  if (emptyList.length > 0) {
+    const emptyGap = 14;
+    const maxW = Math.max(EMPTY_W * 4 + emptyGap * 3, ...rows.map(r => r.right));
+    let curFrames: string[] = [];
+    let curX = 0;
+    const flushEmptyRow = () => {
+      if (curFrames.length === 0) return;
+      rows.push({ top: 0, right: Math.max(0, curX - emptyGap), frames: curFrames, compact: true });
+      curFrames = [];
+      curX = 0;
+    };
+    for (const key of emptyList) {
+      if (curFrames.length > 0 && curX + EMPTY_W > maxW) flushEmptyRow();
+      frames.push({ key, x: curX, y: 0, width: EMPTY_W, height: EMPTY_H, bands: [] });
+      curFrames.push(key);
+      curX += EMPTY_W + emptyGap;
+    }
+    flushEmptyRow();
+  }
+
+  const rowOf = new Map<string, number>();
+  rows.forEach((row, index) => row.frames.forEach(key => rowOf.set(key, index)));
+  for (const key of peers) rowOf.set(key, 0);
+  const rowOfKey = (key: string) => rowOf.get(region(key)) ?? 0;
+  const nextTo = (a: string, b: string) => {
+    const [ra, rb] = [region(a), region(b)];
+    if (emptyKeySet.has(ra) || emptyKeySet.has(rb)) return false;
+    return rowOf.get(ra) === rowOf.get(rb) && Math.abs((column.get(ra) ?? 0) - (column.get(rb) ?? 0)) === 1;
+  };
   const frameOf = new Map(frames.map(frame => [frame.key, frame]));
 
-  // Bundles that cannot cross a gap between neighbours run in the corridor below the upper of their
-  // two rows, each in a track of its own; a corridor is as tall as its tracks need.
+  // Classify links into internal, peer chips, same-row adjacent (`across`), and corridor/orthogonal (`below`).
   const internal: HostLink[] = [];
   const across: HostLink[] = [];
   const below: HostLink[] = [];
@@ -540,27 +633,37 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
   for (const link of links) {
     if (region(link.source) === region(link.target)) internal.push(link);
     else if (isPeer.has(link.source) || isPeer.has(link.target)) up.push(link);
-    else if (nextTo(link.source, link.target)) across.push(link);
+    else if (!link.expanded && nextTo(link.source, link.target)) across.push(link);
     else below.push(link);
   }
-  // Where a bundle meets a frame's bottom (its row is the corridor's) or top (the row below), spread along that side.
-  const corridorOf = (link: HostLink) => Math.min(rowOfKey(link.source), rowOfKey(link.target));
+
+  // Where a link meets a frame's bottom or top, or leaves a specific node's outer side channel.
+  const corridorOf = (link: HostLink) => {
+    const r0 = rowOfKey(link.source);
+    const r1 = rowOfKey(link.target);
+    return r0 === r1 ? r0 : Math.min(r0, r1);
+  };
   const sideOf = (key: string, link: HostLink) => (rowOfKey(key) === corridorOf(link) ? 'b' : 't');
   const stubX = new Map<string, number>();
   const bySide = new Map<string, { id: string; end: 0 | 1; toward: number }[]>();
-  const channel = new Map<string, { id: string; end: 0 | 1; key: string; y: number }[]>();
+  const channel = new Map<string, { id: string; end: 0 | 1; key: string; y: number; side: 'l' | 'r' }[]>();
   for (const link of below) {
     [link.source, link.target].forEach((key, index) => {
       const other = index === 0 ? link.target : link.source;
       if (frameOf.has(key)) {
         const slot = `${key}|${sideOf(key, link)}`;
         const list = bySide.get(slot) ?? [];
-        list.push({ id: link.id, end: index as 0 | 1, toward: (local.get(other) ?? frameOf.get(other) ?? { x: 0 }).x });
+        const targetX = (local.get(other) ? (frameOf.get(region(other))?.x ?? 0) : 0) || (frameOf.get(other)?.x ?? 0);
+        list.push({ id: link.id, end: index as 0 | 1, toward: targetX });
         bySide.set(slot, list);
       } else {
-        const list = channel.get(region(key)) ?? [];
-        list.push({ id: link.id, end: index as 0 | 1, key, y: local.get(key)?.y ?? 0 });
-        channel.set(region(key), list);
+        const pf = frameOf.get(region(key));
+        const otherX = local.get(other)?.x ?? (frameOf.get(region(other))?.x ?? 0) + (frameOf.get(region(other))?.width ?? 0) / 2;
+        const side: 'l' | 'r' = pf && otherX > pf.x + pf.width / 2 ? 'r' : 'l';
+        const slot = `${region(key)}|${side}`;
+        const list = channel.get(slot) ?? [];
+        list.push({ id: link.id, end: index as 0 | 1, key, y: local.get(key)?.y ?? 0, side });
+        channel.set(slot, list);
       }
     });
   }
@@ -571,10 +674,14 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
     list.forEach((item, index) => stubX.set(`${item.id}|${item.end}`, frame.x + frame.width / 2 + (index - (list.length - 1) / 2) * gap));
   }
   const channelX = new Map<string, number>();
-  for (const [key, list] of channel) {
-    const frame = frameOf.get(key);
+  for (const [slot, list] of channel) {
+    const [reg, side] = slot.split('|');
+    const frame = frameOf.get(reg);
     list.sort((p, q) => p.y - q.y || compare(p.id, q.id));
-    list.forEach((item, index) => channelX.set(`${item.id}|${item.end}`, (frame?.x ?? 0) - 24 - index * 10));
+    list.forEach((item, index) => {
+      const cx = side === 'r' ? (frame ? frame.x + frame.width : 0) + 18 + index * 9 : (frame?.x ?? 0) - 18 - index * 9;
+      channelX.set(`${item.id}|${item.end}`, cx);
+    });
   }
   const endX = (link: HostLink, end: 0 | 1) => stubX.get(`${link.id}|${end}`) ?? channelX.get(`${link.id}|${end}`) ?? 0;
   const trackOf = new Map<string, number>();
@@ -593,13 +700,14 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
     trackOf.set(span.link.id, track);
   }
 
-  // Then down: each row below the one before it and its corridor.
+  // Position rows vertically with corridor height sized to active tracks.
   let top = 0;
   rows.forEach((row, index) => {
     row.top = top;
-    const tallest = Math.max(BOX_HEAD + 10, ...row.frames.map(key => frameOf.get(key)!.height));
+    const tallest = row.frames.length > 0 ? Math.max(...row.frames.map(key => frameOf.get(key)!.height)) : BOX_HEAD + 10;
     const corridor = tracksIn[index].length ? CORRIDOR + tracksIn[index].length * TRACK : 0;
-    top += tallest + Math.max(FRAME_ROW_GAP, corridor + 32);
+    const gap = row.compact ? 18 : Math.max(FRAME_ROW_GAP, corridor + 32);
+    top += tallest + gap;
   });
   const positions = new Map<string, Placed>();
   for (const [key, at] of local) positions.set(key, { x: at.x, y: at.y + rows[rowOfKey(key)].top });
@@ -652,7 +760,7 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
     paths.set(link.id, { line, arrow: arrows.join(''), mid: { x: round(mid.x), y: round(mid.y) } });
   };
 
-  // Neighbours: from the right side of the left one to the left side of the right one, several on one side of a frame spread out.
+  // Neighbours on the same row: orthogonal routes through the gap between adjacent frames.
   const pairs = new Map<string, [End | null, End | null]>();
   const sideWants = new Map<string, { id: string; end: 0 | 1; want: number }[]>();
   const leftOf = (key: string) => column.get(region(key)) ?? 0;
@@ -687,10 +795,25 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
       pairs.get(item.id)![item.end] = side === 'r' ? { point: { x: frame.x + frame.width, y: at }, dir: { x: -1, y: 0 } } : { point: { x: frame.x, y: at }, dir: { x: 1, y: 0 } };
     });
   }
+  const gapGroups = new Map<string, { link: HostLink; a: End; b: End }[]>();
   for (const link of across) {
     const [a, b] = pairs.get(link.id) ?? [null, null];
     if (!a || !b) continue;
-    finish(link, [a.point, b.point], { x: -a.dir.x, y: -a.dir.y }, b.dir, { x: (a.point.x + b.point.x) / 2, y: (a.point.y + b.point.y) / 2 }, 'curve');
+    const gapKey = `${rowOfKey(link.source)}|${Math.min(leftOf(link.source), leftOf(link.target))}`;
+    const list = gapGroups.get(gapKey) ?? [];
+    list.push({ link, a, b });
+    gapGroups.set(gapKey, list);
+  }
+  for (const list of gapGroups.values()) {
+    list.sort((p, q) => p.a.point.y + p.b.point.y - (q.a.point.y + q.b.point.y) || compare(p.link.id, q.link.id));
+    list.forEach(({ link, a, b }, idx) => {
+      const midX = (a.point.x + b.point.x) / 2 + (idx - (list.length - 1) / 2) * 10;
+      const midY = (a.point.y + b.point.y) / 2;
+      const pts = Math.abs(a.point.y - b.point.y) < 1
+        ? [a.point, b.point]
+        : [a.point, { x: midX, y: a.point.y }, { x: midX, y: b.point.y }, b.point];
+      finish(link, pts, { x: -a.dir.x, y: -a.dir.y }, b.dir, { x: midX, y: midY }, 'square');
+    });
   }
 
   // To a chip above: out of the frame's top (several spread along it), up into the chip's bottom.
@@ -713,17 +836,17 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
       const x = frame ? Math.max(frame.x + 16, Math.min(frame.x + frame.width - 16, placed[index])) : placed[index];
       const box = { x, y: frame ? frame.y : (positions.get(key)?.y ?? 0) };
       const chip = positions.get(item.end === 0 ? item.link.target : item.link.source)!;
-      const top = { x: chip.x + NODE_W / 2, y: chip.y + PEER_H };
-      const ends = item.end === 0 ? [box, top] : [top, box];
+      const topY = { x: chip.x + NODE_W / 2, y: chip.y + PEER_H };
+      const ends = item.end === 0 ? [box, topY] : [topY, box];
       const into = (point: Placed) => (point === box ? { x: 0, y: 1 } : { x: 0, y: -1 });
-      finish(item.link, ends, { x: -into(ends[0]).x, y: -into(ends[0]).y }, into(ends[1]), { x: (box.x + top.x) / 2, y: (box.y + top.y) / 2 }, 'curve');
+      const midX = (box.x + topY.x) / 2;
+      const midY = (box.y + topY.y) / 2;
+      const pts = Math.abs(box.x - topY.x) < 1 ? ends : [ends[0], { x: ends[0].x, y: midY }, { x: ends[1].x, y: midY }, ends[1]];
+      finish(item.link, pts, { x: -into(ends[0]).x, y: -into(ends[0]).y }, into(ends[1]), { x: midX, y: midY }, 'square');
     });
   }
 
-  // Further apart: out of a frame's bottom (or, in the row below, its top), along the corridor, into
-  // the other end the same way; an outside node is met on its left side, from the channel beside its region.
-  // Edges spanning across intermediate rows (or blocked vertically by another frame) detour along the
-  // outer left/right perimeter corridor instead of slicing through host frames.
+  // Orthogonal routing along inter-row corridors; only detour around the outer perimeter when strictly skipping an intermediate row.
   const rowBounds = rows.map(r => {
     let minX = Infinity;
     let maxX = -Infinity;
@@ -739,12 +862,11 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
   const globalMaxX = Math.max(0, ...rowBounds.map(b => b.maxX));
   let leftDetourCount = 0;
   let rightDetourCount = 0;
-  const crossesFrame = (x: number, rA: number, rB: number, selfA: string, selfB: string) => {
-    const lo = Math.min(rA, rB);
-    const hi = Math.max(rA, rB);
+  const crossesIntermediateFrame = (x: number, rA: number, rB: number) => {
+    const lo = Math.min(rA, rB) + 1;
+    const hi = Math.max(rA, rB) - 1;
     for (let r = lo; r <= hi; r += 1) {
       for (const k of rows[r].frames) {
-        if ((r === rA && k === region(selfA)) || (r === rB && k === region(selfB))) continue;
         const f = frameOf.get(k);
         if (f && x > f.x - 6 && x < f.x + f.width + 6) return true;
       }
@@ -754,14 +876,17 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
   let minExtentX = 0;
   let maxExtentX = Math.max(NODE_W, ...rows.map(row => row.right));
   for (const link of below) {
-    const row = rows[corridorOf(link)];
-    const tallest = Math.max(BOX_HEAD + 10, ...row.frames.map(key => frameOf.get(key)!.height));
+    const rowIdx = corridorOf(link);
+    const row = rows[rowIdx];
+    const tallest = row.frames.length > 0 ? Math.max(...row.frames.map(key => frameOf.get(key)!.height)) : BOX_HEAD + 10;
     const level = row.top + tallest + CORRIDOR / 2 + (trackOf.get(link.id) ?? 0) * TRACK;
     const r0 = rowOfKey(link.source);
     const r1 = rowOfKey(link.target);
     const x0 = endX(link, 0);
     const x1 = endX(link, 1);
-    const needsOuter = Math.abs(r0 - r1) > 1 || crossesFrame(x0, r0, r1, link.source, link.target) || crossesFrame(x1, r0, r1, link.source, link.target);
+    minExtentX = Math.min(minExtentX, x0 - 16, x1 - 16);
+    maxExtentX = Math.max(maxExtentX, x0 + 16, x1 + 16);
+    const needsOuter = Math.abs(r0 - r1) > 1 && (crossesIntermediateFrame(x0, r0, r1) || crossesIntermediateFrame(x1, r0, r1));
 
     if (needsOuter) {
       const avgX = (x0 + x1) / 2;
@@ -769,27 +894,28 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
       const outerX = goLeft ? globalMinX - 36 - leftDetourCount++ * TRACK : globalMaxX + 36 + rightDetourCount++ * TRACK;
       minExtentX = Math.min(minExtentX, outerX - 24);
       maxExtentX = Math.max(maxExtentX, outerX + 24);
-      const exitY = (key: string, end: 0 | 1) => {
+      const exitY = (key: string, end: 0 | 1): { points: Placed[]; laneY: number } => {
         const frame = frameOf.get(key);
         if (frame) {
           const rIdx = rowOfKey(key);
-          const corrY = rIdx === corridorOf(link) ? level : rows[rIdx].top - 16;
-          return { x: endX(link, end), edgeY: rIdx === corridorOf(link) ? frame.y + frame.height : frame.y, laneY: corrY };
+          const corrY = rIdx === rowIdx ? level : rows[rIdx].top - 16;
+          const x = endX(link, end);
+          const edgeY = rIdx === rowIdx ? frame.y + frame.height : frame.y;
+          return { points: [{ x, y: edgeY }, { x, y: corrY }], laneY: corrY };
         }
-        const side = nodeSide(key, goLeft ? 'l' : 'r');
-        return { x: side.point.x, edgeY: side.point.y, laneY: side.point.y };
+        const pos = positions.get(key) ?? { x: 0, y: 0 };
+        const cx = endX(link, end);
+        const goBottom = sideOf(key, link) === 'b';
+        const edgeY = goBottom ? pos.y + NODE_H : pos.y;
+        const gapY = goBottom ? pos.y + NODE_H + 10 : pos.y - 10;
+        const rIdx = rowOfKey(key);
+        const corrY = rIdx === rowIdx ? level : rows[rIdx].top - 16;
+        return { points: [{ x: pos.x + NODE_W / 2, y: edgeY }, { x: pos.x + NODE_W / 2, y: gapY }, { x: cx, y: gapY }, { x: cx, y: corrY }], laneY: corrY };
       };
       const a = exitY(link.source, 0);
       const b = exitY(link.target, 1);
       const midY = (a.laneY + b.laneY) / 2;
-      const points: Placed[] = [
-        { x: a.x, y: a.edgeY },
-        ...(a.laneY !== a.edgeY ? [{ x: a.x, y: a.laneY }] : []),
-        { x: outerX, y: a.laneY },
-        { x: outerX, y: b.laneY },
-        ...(b.laneY !== b.edgeY ? [{ x: b.x, y: b.laneY }] : []),
-        { x: b.x, y: b.edgeY },
-      ];
+      const points: Placed[] = [...a.points, { x: outerX, y: a.laneY }, { x: outerX, y: b.laneY }, ...[...b.points].reverse()];
       finish(link, points, heading(points[0], points[1]), heading(points[points.length - 2], points[points.length - 1]), { x: outerX, y: midY }, 'square');
       continue;
     }
@@ -800,9 +926,12 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
         const x = endX(link, end);
         return [{ x, y: sideOf(key, link) === 'b' ? frame.y + frame.height : frame.y }, { x, y: level }];
       }
-      const side = nodeSide(key, 'l');
-      const x = endX(link, end);
-      return [side.point, { x, y: side.point.y }, { x, y: level }];
+      const pos = positions.get(key) ?? { x: 0, y: 0 };
+      const cx = endX(link, end);
+      const goBottom = sideOf(key, link) === 'b';
+      const edgeY = goBottom ? pos.y + NODE_H : pos.y;
+      const gapY = goBottom ? pos.y + NODE_H + 10 : pos.y - 10;
+      return [{ x: pos.x + NODE_W / 2, y: edgeY }, { x: pos.x + NODE_W / 2, y: gapY }, { x: cx, y: gapY }, { x: cx, y: level }];
     };
     const head = leg(link.source, 0);
     const tail = leg(link.target, 1).reverse();
@@ -943,15 +1072,32 @@ function components(keys: string[], out: Map<string, FlowLink[]>): Map<string, n
   return component;
 }
 
+function isStoreLeaf(
+  key: string,
+  forward: Map<string, string[]>,
+  into: Map<string, FlowLink[]>,
+  back: Set<string>,
+  itemByKey?: Map<string, LayoutItem>,
+): boolean {
+  const incoming = into.get(key) ?? [];
+  if ((forward.get(key)?.length ?? 0) !== 0 || incoming.length === 0) return false;
+  const item = itemByKey?.get(key);
+  if (item?.appKey) return false;
+  return item?.layer === 'middleware' || incoming.every(link => link.kind === 'dep' && !back.has(link.id));
+}
+
 /**
  * Columns from the edges alone. Cycles are broken first: within a group of nodes that call each
  * other round, the edge that leads back towards the entry points (to a node fewer hops from them)
  * is laid out reversed. Then every node goes one column right of the furthest node calling it, so
- * entry points with no caller start the first column and each hop of a chain is the next. A node
- * that only things depend on and that depends on nothing (a database, a queue, a third-party API)
- * moves to the last column, so the stores line up on the right.
+ * entry points with no caller start the first column and each hop of a chain is the next. Pure
+ * stores/middleware leaves align into a dedicated rightmost column when non-stores share `last`.
  */
-function columnsOf(keys: string[], links: FlowLink[]): { column: Map<string, number>; back: Set<string> } {
+function columnsOf(
+  keys: string[],
+  links: FlowLink[],
+  itemByKey?: Map<string, LayoutItem>,
+): { column: Map<string, number>; back: Set<string>; storeCols: Set<string>; storeCol: number } {
   const out = new Map<string, FlowLink[]>(keys.map(key => [key, []]));
   const callers = new Map<string, number>(keys.map(key => [key, 0]));
   for (const link of links) {
@@ -1000,12 +1146,17 @@ function columnsOf(keys: string[], links: FlowLink[]): { column: Map<string, num
       if (left === 0) ready.push(next);
     }
   }
-  const last = Math.max(0, ...column.values());
+
+  const storeCols = new Set<string>();
   for (const key of keys) {
-    const incoming = into.get(key) ?? [];
-    if (forward.get(key)?.length === 0 && incoming.length > 0 && incoming.every(link => link.kind === 'dep' && !back.has(link.id))) column.set(key, last);
+    if (isStoreLeaf(key, forward, into, back, itemByKey)) storeCols.add(key);
   }
-  return { column, back };
+  const nonStoreLast = Math.max(0, ...keys.filter(key => !storeCols.has(key)).map(key => column.get(key) ?? 0));
+  const hasNonStore = keys.some(key => !storeCols.has(key));
+  const storeCol = storeCols.size > 0 && hasNonStore ? nonStoreLast + 1 : Math.max(0, ...column.values());
+  for (const key of storeCols) column.set(key, storeCol);
+
+  return { column, back, storeCols, storeCol };
 }
 
 /** dagre takes the columns as they are; it is left to order each column and to route the edges. */
@@ -1016,8 +1167,13 @@ const keepRanks = ((graph: Graph) => {
   }
 }) as unknown as GraphLabel['ranker'];
 
-function layoutChain(keys: string[], links: FlowLink[], widthOf: (k: string) => number): Chain {
-  const { column, back } = columnsOf(keys, links);
+function layoutChain(
+  keys: string[],
+  links: FlowLink[],
+  widthOf: (k: string) => number,
+  itemByKey?: Map<string, LayoutItem>,
+): Chain & { column: Map<string, number>; storeCols: Set<string>; storeCol: number } {
+  const { column, back, storeCols, storeCol } = columnsOf(keys, links, itemByKey);
   const graph = new dagre.graphlib.Graph();
   graph.setGraph({ rankdir: 'LR', nodesep: NODE_GAP, edgesep: EDGE_GAP, ranksep: RANK_GAP, ranker: keepRanks });
   graph.setDefaultEdgeLabel(() => ({}));
@@ -1055,17 +1211,43 @@ function layoutChain(keys: string[], links: FlowLink[], widthOf: (k: string) => 
     }
     bends.set(link.id, back.has(link.id) ? points.reverse() : points);
   }
-  return { width, height, positions, bends };
+  return { width, height, positions, bends, column, storeCols, storeCol };
+}
+
+function buildFlowColumnHeaders(
+  colX: number[],
+  colW: number[],
+  hasStores: boolean,
+): ColumnHeader[] {
+  const maxCol = colX.length - 1;
+  if (maxCol < 1) return [];
+  const headers: ColumnHeader[] = [{ role: 'entry', x: colX[0], width: colW[0] }];
+  if (hasStores) {
+    if (maxCol >= 2) {
+      headers.push({
+        role: 'service',
+        x: colX[1],
+        width: colX[maxCol - 1] + colW[maxCol - 1] - colX[1],
+      });
+    }
+    headers.push({ role: 'store', x: colX[maxCol], width: colW[maxCol] });
+  } else {
+    headers.push({
+      role: 'service',
+      x: colX[1],
+      width: colX[maxCol] + colW[maxCol] - colX[1],
+    });
+  }
+  return headers;
 }
 
 /**
- * The call flow: each connected group of calls and dependencies is laid out left to right along
- * the direction of the calls (see columnsOf), with dagre ordering each column against crossings
- * and threading long edges between the nodes they pass. Separate groups are packed in rows, the
- * biggest first; the nodes no edge reaches are set out in a grid below, grouped by layer, so they
- * do not push the chains apart. When `qpsByKey` is provided, higher-traffic chains and nodes sort first.
+ * The call flow: left-to-right from entry services to downstream stores. When applications own
+ * services (`appKey`), each application becomes a horizontal swimlane wrapping its members while
+ * keeping global Entry -> Service -> Store column alignment and zero overlap.
  */
 export function layoutFlow(nodes: LayoutItem[], links: FlowLink[], maxCols: number, qpsByKey?: Map<string, number>): Layout {
+  const itemByKey = new Map(nodes.map(node => [node.key, node]));
   const widthMap = new Map<string, number>();
   for (const item of nodes) if (item.width) widthMap.set(item.key, item.width);
   const widthOf = (key: string) => widthMap.get(key) ?? NODE_W;
@@ -1084,7 +1266,237 @@ export function layoutFlow(nodes: LayoutItem[], links: FlowLink[], maxCols: numb
     .filter(link => link.source !== link.target && order.has(link.source) && order.has(link.target))
     .sort((a, b) => at(a.source) - at(b.source) || at(a.target) - at(b.target) || compare(a.id, b.id));
 
-  // Connected groups, each listing its nodes in the sorted order; a group is named by its first node.
+  const hasSwimlanes = nodes.some(node => Boolean(node.appKey));
+  if (hasSwimlanes) {
+    const linked = new Set<string>();
+    for (const link of valid) {
+      linked.add(link.source);
+      linked.add(link.target);
+    }
+    const connectedItems = [...nodes]
+      .filter(node => linked.has(node.key) || Boolean(node.appKey))
+      .sort(itemOrder);
+    const connectedKeys = connectedItems.map(item => item.key);
+    const connectedSet = new Set(connectedKeys);
+
+    const { column, storeCols, storeCol } = columnsOf(connectedKeys, valid, itemByKey);
+    const maxCol = Math.max(0, ...column.values());
+    const colW = Array.from({ length: maxCol + 1 }, () => NODE_W);
+    for (const key of connectedKeys) {
+      const c = column.get(key) ?? 0;
+      colW[c] = Math.max(colW[c], widthOf(key));
+    }
+    const colX: number[] = [];
+    for (let c = 0; c <= maxCol; c += 1) {
+      colX.push(c === 0 ? APP_PAD_X : colX[c - 1] + colW[c - 1] + RANK_GAP);
+    }
+
+    const storeKeys = connectedKeys.filter(key => storeCols.has(key) && !itemByKey.get(key)?.appKey);
+    const storeKeySet = new Set(storeKeys);
+    const bandGroups = new Map<string, string[]>();
+    for (const key of connectedKeys) {
+      if (storeKeySet.has(key)) continue;
+      const bandId = itemByKey.get(key)?.appKey ?? '__ungrouped__';
+      const list = bandGroups.get(bandId);
+      if (list) list.push(key);
+      else bandGroups.set(bandId, [key]);
+    }
+    const peakQps = (keys: string[]) => Math.max(-1, ...keys.map(qpsOf));
+    const bandIds = [...bandGroups.keys()].sort((a, b) => {
+      if (a === '__ungrouped__') return 1;
+      if (b === '__ungrouped__') return -1;
+      const qa = qpsByKey && qpsByKey.size > 0 ? peakQps(bandGroups.get(a)!) : -1;
+      const qb = qpsByKey && qpsByKey.size > 0 ? peakQps(bandGroups.get(b)!) : -1;
+      if (qa !== qb) return qb - qa;
+      const lenDiff = bandGroups.get(b)!.length - bandGroups.get(a)!.length;
+      return lenDiff !== 0 ? lenDiff : compare(a, b);
+    });
+
+    const adj = new Map<string, string[]>();
+    for (const link of valid) {
+      adj.set(link.source, [...(adj.get(link.source) ?? []), link.target]);
+      adj.set(link.target, [...(adj.get(link.target) ?? []), link.source]);
+    }
+
+    const positions = new Map<string, Placed>();
+    const appFrames: AppFrame[] = [];
+    const headerOffset = maxCol >= 1 ? 34 : 0;
+    let bandTop = headerOffset;
+    let maxWidth = 0;
+
+    for (const bandId of bandIds) {
+      const members = bandGroups.get(bandId)!;
+      const memberSet = new Set(members);
+      const colsInBand = [...new Set(members.map(key => column.get(key) ?? 0))].sort((a, b) => a - b);
+      const colBuckets = new Map<number, string[]>();
+      for (const c of colsInBand) {
+        const list = members
+          .filter(key => (column.get(key) ?? 0) === c)
+          .sort((a, b) => {
+            if (qpsByKey && qpsByKey.size > 0) {
+              const qa = qpsOf(a);
+              const qb = qpsOf(b);
+              if (qa !== qb) return qb - qa;
+            }
+            return itemOrder(itemByKey.get(a)!, itemByKey.get(b)!);
+          });
+        colBuckets.set(c, list);
+      }
+
+      // Local barycenter ordering within the band so connected services align horizontally.
+      const rowPos = new Map<string, number>();
+      const refreshRows = () => {
+        for (const c of colsInBand) {
+          colBuckets.get(c)!.forEach((key, idx) => rowPos.set(key, idx));
+        }
+      };
+      refreshRows();
+      for (let sweep = 0; sweep < 2; sweep += 1) {
+        for (const c of colsInBand) {
+          const list = colBuckets.get(c)!;
+          list.sort((a, b) => {
+            const avg = (key: string) => {
+              const peers = (adj.get(key) ?? []).filter(p => memberSet.has(p) && (column.get(p) ?? 0) < c);
+              return peers.length ? peers.reduce((s, p) => s + (rowPos.get(p) ?? 0), 0) / peers.length : (rowPos.get(key) ?? 0);
+            };
+            return avg(a) - avg(b) || (rowPos.get(a) ?? 0) - (rowPos.get(b) ?? 0);
+          });
+          refreshRows();
+        }
+        for (let ci = colsInBand.length - 1; ci >= 0; ci -= 1) {
+          const c = colsInBand[ci];
+          const list = colBuckets.get(c)!;
+          list.sort((a, b) => {
+            const avg = (key: string) => {
+              const peers = (adj.get(key) ?? []).filter(p => memberSet.has(p) && (column.get(p) ?? 0) > c);
+              return peers.length ? peers.reduce((s, p) => s + (rowPos.get(p) ?? 0), 0) / peers.length : (rowPos.get(key) ?? 0);
+            };
+            return avg(a) - avg(b) || (rowPos.get(a) ?? 0) - (rowPos.get(b) ?? 0);
+          });
+          refreshRows();
+        }
+      }
+
+      const maxRows = Math.max(1, ...colsInBand.map(c => colBuckets.get(c)!.length));
+      const contentH = maxRows * NODE_H + (maxRows - 1) * NODE_GAP;
+      const isApp = bandId !== '__ungrouped__';
+      const head = isApp ? APP_HEAD : 0;
+      const padY = isApp ? APP_PAD_Y : 0;
+      const bandHeight = head + padY * 2 + contentH;
+
+      for (const c of colsInBand) {
+        const list = colBuckets.get(c)!;
+        const colH = list.length * NODE_H + (list.length - 1) * NODE_GAP;
+        const startY = bandTop + head + padY + Math.round((contentH - colH) / 2);
+        list.forEach((key, idx) => {
+          const px = colX[c];
+          const py = startY + idx * (NODE_H + NODE_GAP);
+          positions.set(key, { x: px, y: py });
+          maxWidth = Math.max(maxWidth, px + widthOf(key));
+        });
+      }
+
+      if (isApp) {
+        const minC = colsInBand[0];
+        const maxC = colsInBand[colsInBand.length - 1];
+        const fx = colX[minC] - APP_PAD_X;
+        const fw = Math.max(NODE_W + APP_PAD_X * 2, colX[maxC] + colW[maxC] - colX[minC] + APP_PAD_X * 2);
+        appFrames.push({ key: bandId, x: fx, y: bandTop, width: fw, height: bandHeight });
+        maxWidth = Math.max(maxWidth, fx + fw);
+      }
+      bandTop += bandHeight + APP_GAP_Y;
+    }
+
+    // Place shared rightmost stores aligned to the average Y of their callers across swimlanes.
+    if (storeKeys.length > 0) {
+      const callersOf = new Map<string, string[]>();
+      for (const link of valid) {
+        if (!storeKeySet.has(link.target)) continue;
+        callersOf.set(link.target, [...(callersOf.get(link.target) ?? []), link.source]);
+      }
+      const wants = storeKeys
+        .map(key => {
+          const cs = (callersOf.get(key) ?? []).filter(c => positions.has(c));
+          const want = cs.length ? cs.reduce((sum, c) => sum + positions.get(c)!.y, 0) / cs.length : headerOffset;
+          return { key, want };
+        })
+        .sort((a, b) => a.want - b.want || itemOrder(itemByKey.get(a.key)!, itemByKey.get(b.key)!));
+      const placedY = placeRow(wants.map(w => w.want), NODE_H + NODE_GAP);
+      const minAllowedY = headerOffset + (appFrames.length > 0 ? APP_HEAD : 0);
+      const shiftY = placedY.length > 0 && placedY[0] < minAllowedY ? minAllowedY - placedY[0] : 0;
+      wants.forEach((w, idx) => {
+        const px = colX[storeCol];
+        positions.set(w.key, { x: px, y: Math.round(placedY[idx] + shiftY) });
+        maxWidth = Math.max(maxWidth, px + widthOf(w.key));
+      });
+    }
+
+    // Build routes and insert clear detour waypoints when spanning across intermediate occupied columns.
+    const nodesByCol = new Map<number, Placed[]>();
+    for (const key of connectedKeys) {
+      const c = column.get(key) ?? 0;
+      const p = positions.get(key);
+      if (p) nodesByCol.set(c, [...(nodesByCol.get(c) ?? []), p]);
+    }
+    const routes = new Map<string, Placed[]>();
+    for (const link of valid) {
+      const from = positions.get(link.source);
+      const to = positions.get(link.target);
+      if (!from || !to) continue;
+      const back = from.x > to.x;
+      const start = { x: back ? from.x : from.x + widthOf(link.source), y: from.y + NODE_H / 2 };
+      const end = { x: back ? to.x + widthOf(link.target) : to.x, y: to.y + NODE_H / 2 };
+      const cFrom = column.get(link.source) ?? 0;
+      const cTo = column.get(link.target) ?? 0;
+      const waypoints: Placed[] = [];
+      if (!back && cTo - cFrom > 1) {
+        for (let c = cFrom + 1; c < cTo; c += 1) {
+          const midColX = colX[c] + colW[c] / 2;
+          const t = (midColX - start.x) / Math.max(1, end.x - start.x);
+          const yAtCol = start.y + (end.y - start.y) * t;
+          const blockers = (nodesByCol.get(c) ?? []).filter(p => yAtCol >= p.y - 8 && yAtCol <= p.y + NODE_H + 8);
+          if (blockers.length > 0) {
+            const allColNodes = [...(nodesByCol.get(c) ?? [])].sort((a, b) => a.y - b.y);
+            const aboveY = Math.min(...blockers.map(p => p.y)) - 14;
+            const belowY = Math.max(...blockers.map(p => p.y + NODE_H)) + 14;
+            const clearAbove = !allColNodes.some(p => aboveY >= p.y - 4 && aboveY <= p.y + NODE_H + 4);
+            const clearBelow = !allColNodes.some(p => belowY >= p.y - 4 && belowY <= p.y + NODE_H + 4);
+            const chosenY = clearAbove && clearBelow
+              ? (Math.abs(aboveY - yAtCol) <= Math.abs(belowY - yAtCol) ? aboveY : belowY)
+              : clearBelow ? belowY : clearAbove ? aboveY : Math.max(...allColNodes.map(p => p.y + NODE_H)) + 14;
+            waypoints.push({ x: colX[c] - 12, y: chosenY }, { x: colX[c] + colW[c] + 12, y: chosenY });
+          }
+        }
+      }
+      routes.set(link.id, [start, ...waypoints, end]);
+    }
+    spreadPorts(valid, routes);
+
+    // Place loose nodes (no edges and no owning application) in a tidy grid below all swimlanes and stores.
+    const labels: Layout['labels'] = [];
+    const loose = sorted.filter(node => !connectedSet.has(node.key));
+    const looseStep = Math.max(COL_W, ...loose.map(n => widthOf(n.key) + 30));
+    const perRow = connectedKeys.length ? Math.max(4, Math.min(12, Math.floor((maxWidth + 30) / looseStep))) : maxCols;
+    const maxNodeBottom = Math.max(
+      0,
+      ...[...positions.values()].map(p => p.y + NODE_H),
+      ...appFrames.map(f => f.y + f.height),
+    );
+    let top = connectedKeys.length ? maxNodeBottom + LOOSE_GAP : 0;
+    for (const layer of layerOrder) {
+      const members = loose.filter(node => node.layer === layer);
+      if (members.length === 0) continue;
+      labels.push({ layer, x: 0, y: top });
+      top += CAPTION_H;
+      members.forEach((node, index) => positions.set(node.key, { x: (index % perRow) * looseStep, y: top + Math.floor(index / perRow) * (NODE_H + NODE_GAP) }));
+      top += Math.ceil(members.length / perRow) * (NODE_H + NODE_GAP) - NODE_GAP + LOOSE_GAP / 2;
+    }
+
+    const columnHeaders = buildFlowColumnHeaders(colX, colW, storeCols.size > 0);
+    return { positions, labels, routes, appFrames, columnHeaders };
+  }
+
+  // Fallback chain packing when no application swimlanes are present.
   const parent = new Map<string, string>();
   const find = (key: string): string => {
     let root = key;
@@ -1109,13 +1521,13 @@ export function layoutFlow(nodes: LayoutItem[], links: FlowLink[], maxCols: numb
   const peakQps = (keys: string[]) => Math.max(-1, ...keys.map(qpsOf));
   const chains = [...groups.values()]
     .sort((a, b) => (qpsByKey && qpsByKey.size > 0 ? peakQps(b.keys) - peakQps(a.keys) : 0) || b.keys.length - a.keys.length || at(a.keys[0]) - at(b.keys[0]))
-    .map(group => layoutChain(group.keys, group.links, widthOf));
+    .map(group => layoutChain(group.keys, group.links, widthOf, itemByKey));
 
   const positions = new Map<string, Placed>();
   const bends = new Map<string, Placed[]>();
   const rowWidth = Math.max(maxCols * COL_W, ...chains.map(chain => chain.width));
   let x = 0;
-  let y = 0;
+  let y = chains.length === 1 ? 30 : 0;
   let rowHeight = 0;
   let width = 0;
   for (const chain of chains) {
@@ -1143,6 +1555,24 @@ export function layoutFlow(nodes: LayoutItem[], links: FlowLink[], maxCols: numb
   }
   spreadPorts(valid, routes);
 
+  let columnHeaders: ColumnHeader[] | undefined;
+  if (chains.length === 1) {
+    const chain = chains[0];
+    const maxC = Math.max(0, ...chain.column.values());
+    if (maxC >= 1) {
+      const cx: number[] = [];
+      const cw: number[] = [];
+      for (let c = 0; c <= maxC; c += 1) {
+        const xs = [...chain.positions.entries()].filter(([k]) => (chain.column.get(k) ?? 0) === c);
+        const minX = xs.length ? Math.min(...xs.map(([, p]) => p.x)) : 0;
+        const maxX = xs.length ? Math.max(...xs.map(([k, p]) => p.x + widthOf(k))) : NODE_W;
+        cx.push(minX);
+        cw.push(Math.max(NODE_W, maxX - minX));
+      }
+      columnHeaders = buildFlowColumnHeaders(cx, cw, chain.storeCols.size > 0);
+    }
+  }
+
   // The rest, by layer, in rows as wide as the chains above (or the canvas, when there are none).
   const labels: Layout['labels'] = [];
   const loose = sorted.filter(node => !parent.has(node.key));
@@ -1157,7 +1587,7 @@ export function layoutFlow(nodes: LayoutItem[], links: FlowLink[], maxCols: numb
     members.forEach((node, index) => positions.set(node.key, { x: (index % perRow) * looseStep, y: top + Math.floor(index / perRow) * (NODE_H + NODE_GAP) }));
     top += Math.ceil(members.length / perRow) * (NODE_H + NODE_GAP) - NODE_GAP + LOOSE_GAP / 2;
   }
-  return { positions, labels, routes };
+  return { positions, labels, routes, columnHeaders };
 }
 
 /**

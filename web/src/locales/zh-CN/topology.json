@@ -24,7 +24,12 @@
     "label": "主机",
     "only": "只看这台主机",
     "all": "看全部主机",
-    "shared": "不在单台主机上",
+    "shared": "跨主机 / 共享对象",
+    "sharedHint": "多机部署或外部依赖，未独占于单台主机",
+    "sharedHelp": "运行在多台主机上的服务或集群外共享中间件会统一放在此区域，并在对应主机底部以芯片标出；点击主机或服务可展开具体连线。",
+    "sharedStrip": "跨机运行",
+    "emptyHost": "当前无运行工作负载",
+    "moreShared_other": "+{{count}}",
     "links_one": "{{count}} 条连接",
     "links_other": "{{count}} 条连接",
     "nodes_one": "{{count}} 个节点",
@@ -150,7 +155,29 @@
   "node": {
     "subtitle": "{{type}} · {{reason}}",
     "unmanagedBadge": "未纳管",
-    "namespaced": "{{type}} · {{namespace}}"
+    "namespaced": "{{type}} · {{namespace}}",
+    "metricErr": "错误 {{value}}"
+  },
+  "flow": {
+    "colEntry": "入口",
+    "colService": "服务调用",
+    "colStore": "中间件与存储",
+    "appServices_other": "{{count}} 个服务",
+    "appUnhealthy_other": "{{count}} 个异常"
+  },
+  "hover": {
+    "clickEdge": "点击查看调用趋势与链路"
+  },
+  "summaryBar": {
+    "healthy": "全部运行正常",
+    "unhealthy_other": "{{count}} 个对象异常",
+    "unhealthyServices_other": "{{count}} 个服务异常",
+    "impacting": "，影响 {{chains}} 链路",
+    "incidents_other": "{{count}} 条活跃事件",
+    "highlightOn": "已高亮受影响链路",
+    "highlightPath": "高亮异常链路",
+    "showFull": "查看全图",
+    "focusRoot": "点击定位主异常节点"
   },
   "status": {
     "ok": "正常",
@@ -371,11 +398,15 @@
   },
   "legend": {
     "title": "图例",
+    "healthOk": "正常",
+    "healthWarn": "降级",
+    "healthBad": "故障",
     "flow": "调用流量",
-    "bundle": "跨主机连线（数字为条数）",
+    "warn": "降级 / 受影响",
+    "bundle": "跨主机聚合连线（数字为条数）",
     "pending": "待确认",
     "impact": "受影响",
-    "fault": "故障传播",
+    "fault": "故障链路",
     "dormant": "长期无流量",
     "offline": "已断开",
     "unknown": "无法确认",

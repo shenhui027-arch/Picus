@@ -24,7 +24,12 @@
     "label": "主機",
     "only": "只看這台主機",
     "all": "看全部主機",
-    "shared": "不在單台主機上",
+    "shared": "跨主機 / 共享物件",
+    "sharedHint": "多機部署或外部依賴，未獨佔於單台主機",
+    "sharedHelp": "執行在多台主機上的服務或叢集外共享中介軟體會統一放在此區域，並在對應主機底部以晶片標出；點選主機或服務可展開具體連線。",
+    "sharedStrip": "跨機執行",
+    "emptyHost": "當前無執行工作負載",
+    "moreShared_other": "+{{count}}",
     "links_one": "{{count}} 條連線",
     "links_other": "{{count}} 條連線",
     "nodes_one": "{{count}} 個節點",
@@ -150,7 +155,29 @@
   "node": {
     "subtitle": "{{type}} · {{reason}}",
     "unmanagedBadge": "未納管",
-    "namespaced": "{{type}} · {{namespace}}"
+    "namespaced": "{{type}} · {{namespace}}",
+    "metricErr": "錯誤 {{value}}"
+  },
+  "flow": {
+    "colEntry": "入口",
+    "colService": "服務呼叫",
+    "colStore": "中介軟體與儲存",
+    "appServices_other": "{{count}} 個服務",
+    "appUnhealthy_other": "{{count}} 個異常"
+  },
+  "hover": {
+    "clickEdge": "點選檢視呼叫趨勢與鏈路"
+  },
+  "summaryBar": {
+    "healthy": "全部執行正常",
+    "unhealthy_other": "{{count}} 個物件異常",
+    "unhealthyServices_other": "{{count}} 個服務異常",
+    "impacting": "，影響 {{chains}} 鏈路",
+    "incidents_other": "{{count}} 條活躍事件",
+    "highlightOn": "已高亮受影響鏈路",
+    "highlightPath": "高亮異常鏈路",
+    "showFull": "檢視全圖",
+    "focusRoot": "點選定位主異常節點"
   },
   "status": {
     "ok": "正常",
@@ -371,11 +398,15 @@
   },
   "legend": {
     "title": "圖例",
+    "healthOk": "正常",
+    "healthWarn": "降級",
+    "healthBad": "故障",
     "flow": "呼叫流量",
-    "bundle": "跨主機連線（數字為條數）",
+    "warn": "降級 / 受影響",
+    "bundle": "跨主機聚合連線（數字為條數）",
     "pending": "待確認",
     "impact": "受影響",
-    "fault": "故障傳播",
+    "fault": "故障鏈路",
     "dormant": "長期無流量",
     "offline": "已斷開",
     "unknown": "無法確認",

@@ -9,15 +9,7 @@ const outsideKinds = new Set(['host', 'external', 'network_device', 'cluster']);
 /** The `@host` part of an instance's name (`mysql@db-01:3306`, `node_exporter@db-01`). */
 const hostSuffix = /@([^@:]+)(?::\d+)?$/;
 
-/**
- * The machine each node is drawn on, from the graph alone. A node runs on the hosts it `runs_on`
- * (through its container, when containers are shown) or `belongs_to` directly; a process or an
- * instance without either names its host after an `@`; a logical node (a cluster, an application)
- * lives where all its members live. Exactly one machine puts the node in that machine's frame;
- * none or several (a service spread over hosts, an external system, a switch) leave it outside.
- * A host maps to itself.
- */
-export function homes(nodes: TopoNode[], edges: TopoEdge[]): Map<number, number | null> {
+export function hostsByNode(nodes: TopoNode[], edges: TopoEdge[]): Map<number, Set<number>> {
   const byId = new Map(nodes.map(node => [node.id, node]));
   const hostIds = new Set(nodes.filter(node => node.kind === 'host').map(node => node.id));
   // Only unambiguous host names resolve `@host` suffixes; duplicate names rely on explicit edges.
@@ -62,13 +54,32 @@ export function homes(nodes: TopoNode[], edges: TopoEdge[]): Map<number, number 
     if (result.size === 0) for (const member of members.get(id) ?? []) for (const host of hostsOf(member)) result.add(host);
     return result;
   };
+  const map = new Map<number, Set<number>>();
+  for (const node of nodes) {
+    if (node.kind === 'host') map.set(node.id, new Set([node.id]));
+    else if (outsideKinds.has(node.kind)) map.set(node.id, new Set());
+    else map.set(node.id, hostsOf(node.id));
+  }
+  return map;
+}
+
+/**
+ * The machine each node is drawn on, from the graph alone. A node runs on the hosts it `runs_on`
+ * (through its container, when containers are shown) or `belongs_to` directly; a process or an
+ * instance without either names its host after an `@`; a logical node (a cluster, an application)
+ * lives where all its members live. Exactly one machine puts the node in that machine's frame;
+ * none or several (a service spread over hosts, an external system, a switch) leave it outside.
+ * A host maps to itself.
+ */
+export function homes(nodes: TopoNode[], edges: TopoEdge[]): Map<number, number | null> {
+  const byNode = hostsByNode(nodes, edges);
   const home = new Map<number, number | null>();
   for (const node of nodes) {
     if (node.kind === 'host') home.set(node.id, node.id);
     else if (outsideKinds.has(node.kind)) home.set(node.id, null);
     else {
-      const hosts = hostsOf(node.id);
-      home.set(node.id, hosts.size === 1 ? [...hosts][0] : null);
+      const hosts = byNode.get(node.id);
+      home.set(node.id, hosts && hosts.size === 1 ? [...hosts][0] : null);
     }
   }
   return home;
@@ -84,6 +95,10 @@ export interface HostBox {
   host: TopoNode;
   /** Nodes drawn inside (for a chip: the nodes of that machine the shown one talks to). */
   count: number;
+  /** Multi-host nodes (placed in SHARED) that also run on this host. */
+  sharedNodes: TopoNode[];
+  /** True when neither dedicated nor shared workloads run on this host. */
+  empty: boolean;
   /** The worst health inside, the machine's own included; what is gone does not count. */
   status: NodeStatus;
 }
@@ -110,10 +125,13 @@ interface HostView {
   members: Map<string, BundleMember[]>;
   /** The region (frame, chip or SHARED) of every key drawn. */
   regionOfKey: Map<string, string>;
+  /** Cross-region edges expanded when a specific host or service is selected. */
+  expandedEdgeIds: Set<string>;
 }
 
 /** Relations that carry traffic, drawn as calls; the rest says where something is. */
 const traffic = new Set<Relation>(['calls', 'depends_on', 'talks_to']);
+const maxExpandedCrossEdges = 14;
 
 function familyOf(edge: TopoEdge, member: boolean): EdgeFamily {
   if (member || traffic.has(edge.relation)) return member ? 'member' : 'flow';
@@ -127,14 +145,29 @@ const liveStatus = (node: TopoNode): NodeStatus => (goneState(node.presence?.sta
 
 /**
  * The layered view: every machine is a frame holding what runs on it, layer by layer; what runs on
- * no single machine sits in a column of its own. Lines inside a frame are drawn one by one; lines
- * between two frames (or a frame and an outside node) merge into one bundle per pair, which keeps
- * the ids of every relation it stands for, so highlights and hiding work on it like on any line.
+ * no single machine sits in a shared zone. Lines inside a frame are drawn one by one; cross-region
+ * deployment lines to shared nodes stay folded into per-host shared chips until a host or service is
+ * selected (`expandedNodeId`), and traffic across regions merges into one clean bundle per pair.
  * Looking at one machine (`scope`), only its frame opens: the other machines it talks to fold into
  * chips, and outside nodes stay only when they are linked to it.
  */
-export function buildHostView(nodes: TopoNode[], edges: TopoEdge[], collapsed: Set<Layer>, scope: number | null): HostView {
-  const home = homes(nodes, edges);
+export function buildHostView(
+  nodes: TopoNode[],
+  edges: TopoEdge[],
+  collapsed: Set<Layer>,
+  scope: number | null,
+  expandedNodeId: number | null = null,
+): HostView {
+  const nodeHosts = hostsByNode(nodes, edges);
+  const home = new Map<number, number | null>();
+  for (const node of nodes) {
+    if (node.kind === 'host') home.set(node.id, node.id);
+    else if (outsideKinds.has(node.kind)) home.set(node.id, null);
+    else {
+      const hs = nodeHosts.get(node.id);
+      home.set(node.id, hs && hs.size === 1 ? [...hs][0] : null);
+    }
+  }
   const byId = new Map(nodes.map(node => [node.id, node]));
   const hosts = nodes.filter(node => node.kind === 'host');
   const focus = scope !== null && hosts.some(host => host.id === scope) ? scope : null;
@@ -205,27 +238,56 @@ export function buildHostView(nodes: TopoNode[], edges: TopoEdge[], collapsed: S
   }
   const shows = (key: string) => focus === null || visible.has(key);
 
-  // Lines inside one region, merged per pair and family; lines across regions, one bundle per pair of ends.
+  const anchor = (key: string) => regionOfKey.get(key) ?? key;
+
+  // Determine whether cross-region edges for a selected host or service should be expanded individually.
+  const expandedPairs = new Set<string>();
+  const selKey = expandedNodeId !== null ? keyById.get(expandedNodeId) : undefined;
+  if (selKey) {
+    const selIsBox = selKey.startsWith('box-');
+    const touched = new Set<string>();
+    for (const item of kept) {
+      const a = anchor(item.source);
+      const b = anchor(item.target);
+      if (a === b || regionOfKey.get(item.source) === regionOfKey.get(item.target)) continue;
+      const touches = selIsBox
+        ? regionOfKey.get(item.source) === selKey || regionOfKey.get(item.target) === selKey
+        : item.source === selKey || item.target === selKey;
+      if (touches) touched.add(`${item.source}|${item.target}|${item.family}`);
+    }
+    if (touched.size > 0 && touched.size <= maxExpandedCrossEdges) {
+      for (const pair of touched) expandedPairs.add(pair);
+    }
+  }
+
+  // Lines inside one region or expanded by selection, merged per pair and family; remaining cross-region lines merge into one bundle per region pair.
   const merged = new Map<string, DrawnEdge>();
   const members = new Map<string, BundleMember[]>();
   const inner = new Map<string, [Set<string>, Set<string>]>();
-  const anchor = (key: string) => {
-    const region = regionOfKey.get(key) ?? key;
-    return region === SHARED ? key : region;
-  };
+  const expandedEdgeIds = new Set<string>();
+
   for (const item of kept) {
     const a = anchor(item.source);
     const b = anchor(item.target);
-    if (a === b || regionOfKey.get(item.source) === regionOfKey.get(item.target)) {
+    const sameRegion = a === b || regionOfKey.get(item.source) === regionOfKey.get(item.target);
+    const isExpanded = !sameRegion && expandedPairs.has(`${item.source}|${item.target}|${item.family}`);
+
+    if (sameRegion || isExpanded) {
       let { source, target } = item;
       if (item.family === 'link' && source > target) [source, target] = [target, source];
-      const id = `${source}|${target}|${item.family}`;
+      const id = isExpanded ? `expanded|${source}|${target}|${item.family}` : `${source}|${target}|${item.family}`;
       const kind = item.family === 'member' ? 'member' : item.edge.relation === 'calls' ? 'call' : 'dep';
       const found = merged.get(id);
       if (found) found.ids.push(item.edge.id);
       else merged.set(id, { id, source, target, family: item.family, kind, ids: [item.edge.id] });
+      if (isExpanded) expandedEdgeIds.add(id);
       continue;
     }
+
+    // By default, hide multi-host `runs_on` deployment lines from SHARED to host boxes (shown inside each host box as shared chips).
+    const touchesSharedDeploy = item.family === 'deploy' && ((a === SHARED && b.startsWith('box-')) || (b === SHARED && a.startsWith('box-')));
+    if (touchesSharedDeploy) continue;
+
     const [first, second] = a < b ? [a, b] : [b, a];
     const id = `bundle|${first}|${second}`;
     const found = merged.get(id);
@@ -264,8 +326,26 @@ export function buildHostView(nodes: TopoNode[], edges: TopoEdge[], collapsed: S
       forward: flows && (!bundle || (edge.forward ?? 0) > 0),
       backward: flows && bundle && (edge.backward ?? 0) > 0,
       inner: ends ? [[...ends[0]], [...ends[1]]] : undefined,
+      expanded: expandedEdgeIds.has(edge.id),
     };
   });
+
+  // Shared multi-host nodes mapped back to each host frame so hosts never look mysteriously empty.
+  const sharedByHost = new Map<number, TopoNode[]>();
+  for (const node of nodes) {
+    if (node.kind === 'host' || node.kind === 'application' || goneState(node.presence?.state)) continue;
+    if (home.get(node.id) !== null) continue;
+    const hs = nodeHosts.get(node.id);
+    if (!hs || hs.size === 0) continue;
+    for (const hostId of hs) {
+      const list = sharedByHost.get(hostId);
+      if (list) list.push(node);
+      else sharedByHost.set(hostId, [node]);
+    }
+  }
+  for (const list of sharedByHost.values()) {
+    list.sort((a, b) => severity[b.status] - severity[a.status] || (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id - b.id));
+  }
 
   // Frames and chips with their counts and worst health.
   const boxes: HostBox[] = [];
@@ -295,10 +375,18 @@ export function buildHostView(nodes: TopoNode[], edges: TopoEdge[], collapsed: S
     const key = keyById.get(host.id);
     if (key === undefined) continue;
     const inside = byRegion.get(key) ?? { count: 0, status: 'ok' as NodeStatus };
-    const box: HostBox = { key, host, count: key.startsWith('peer-') ? (touched.get(key)?.size ?? 0) : inside.count, status: worse(inside.status, liveStatus(host)) };
+    const sharedNodes = key.startsWith('peer-') ? [] : (sharedByHost.get(host.id) ?? []);
+    const box: HostBox = {
+      key,
+      host,
+      count: key.startsWith('peer-') ? (touched.get(key)?.size ?? 0) : inside.count,
+      sharedNodes,
+      empty: !key.startsWith('peer-') && inside.count === 0 && sharedNodes.length === 0,
+      status: worse(inside.status, liveStatus(host)),
+    };
     if (key.startsWith('peer-')) peers.push(box);
     else boxes.push(box);
     layerOfKey.set(key, 'device');
   }
-  return { keyById, layerOfKey, foldKey, items, links, drawn, boxes, peers, members, regionOfKey };
+  return { keyById, layerOfKey, foldKey, items, links, drawn, boxes, peers, members, regionOfKey, expandedEdgeIds };
 }

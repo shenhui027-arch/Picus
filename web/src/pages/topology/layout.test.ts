@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { ActiveAlert } from '../incidents/api';
 import type { TopoNode } from './api';
+import { computeAnomalySummary } from './anomaly';
 import { buildHostView, homes } from './hosts';
 import { layerOrder } from './labels';
 import { layoutFlow, layoutHosts, NODE_H, NODE_W, orderRegions, placeRow, routePath, splitRows, type FlowLink, type Layout, type LayoutItem, type Placed } from './layout';
@@ -72,7 +74,6 @@ describe('layoutFlow', () => {
   it('lays the sample estate out downstream to the right, without overlaps', () => {
     const { graph, view, layout, place } = sampleFlow();
     expect(overlaps(layout.positions)).toEqual([]);
-    expect(place('shop').x).toBeLessThan(place('ingress-proxy').x);
     expect(place('ingress-proxy').x).toBeLessThan(place('web-gateway').x);
     expect(place('web-gateway').x).toBeLessThan(place('order-service').x);
     // The fan-out of the gateway shares a column.
@@ -132,12 +133,50 @@ describe('views', () => {
     expect(infra.edges.some(edge => edge.relation === 'calls')).toBe(true);
   });
 
-  it('points an application at the services it is entered by', () => {
-    const { view, graph, byName } = sampleFlow();
-    const names = new Map(graph.nodes.map((node: TopoNode) => [String(node.id), node.name]));
-    const ways = view.drawn.filter(edge => edge.family === 'member').map(edge => `${names.get(edge.source)}>${names.get(edge.target)}`).sort();
-    expect(ways).toEqual(['back-office>report-batch', 'data>etl-scheduler', 'data>metrics-api', 'portal>portal-web', 'shop>ingress-proxy']);
-    expect(byName.size).toBe(graph.nodes.length);
+  it('renders applications as non-overlapping swimlane containers wrapping their services', () => {
+    const { view, layout } = sampleFlow();
+    const frames = layout.appFrames ?? [];
+    expect(frames.length).toBe(4);
+    expect(view.drawn.some(edge => edge.family === 'member')).toBe(false);
+    // Application swimlanes do not overlap each other.
+    for (let i = 0; i < frames.length; i += 1) {
+      for (let j = i + 1; j < frames.length; j += 1) {
+        const [a, b] = [frames[i], frames[j]];
+        expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+      }
+    }
+    const frameByKey = new Map(frames.map(f => [f.key, f]));
+    for (const group of view.appGroups) {
+      const frame = frameByKey.get(group.key)!;
+      expect(frame).toBeDefined();
+      for (const mk of group.memberKeys) {
+        const pos = layout.positions.get(mk)!;
+        expect(pos.x).toBeGreaterThanOrEqual(frame.x);
+        expect(pos.x + NODE_W).toBeLessThanOrEqual(frame.x + frame.width);
+        expect(pos.y).toBeGreaterThanOrEqual(frame.y);
+        expect(pos.y + NODE_H).toBeLessThanOrEqual(frame.y + frame.height);
+      }
+    }
+  });
+
+  it('keeps application swimlanes out of the call-flow endpoints', () => {
+    const graph = sampleGraph();
+    const app = graph.nodes.find(node => node.name === 'shop')!;
+    const call = graph.edges.find(edge => edge.relation === 'calls')!;
+    const shown = viewGraph('flow', graph.nodes, [
+      ...graph.edges,
+      { ...call, id: 'from-app', from: app.id },
+      { ...call, id: 'to-app', to: app.id },
+    ]);
+    const view = buildView(shown.nodes, shown.edges, new Set());
+    const layout = layoutFlow(view.items, view.drawn, 10);
+    const key = view.keyById.get(app.id)!;
+
+    expect(layout.appFrames?.some(frame => frame.key === key)).toBe(true);
+    expect(layout.positions.has(String(app.id))).toBe(false);
+    expect(layout.positions.has(key)).toBe(false);
+    expect(view.drawn.some(edge => edge.source === key || edge.target === key)).toBe(false);
+    expect(view.drawn.some(edge => edge.ids.includes(call.id))).toBe(true);
   });
 
   it('folds a collapsed layer into one box that keeps its edges', () => {
@@ -247,6 +286,28 @@ describe('layoutHosts', () => {
     expect(between.every(edge => edge.family === 'bundle')).toBe(true);
   });
 
+  it('bundles calls in both directions between two hosts by default', () => {
+    const graph = sampleGraph();
+    const [hostA, hostB, ingress, gateway, order] = ['host-a', 'host-b', 'ingress-proxy', 'web-gateway', 'order-service']
+      .map(name => graph.nodes.find(node => node.name === name)!);
+    const edge = graph.edges[0];
+    const view = buildHostView([hostA, hostB, ingress, gateway, order], [
+      { ...edge, id: 'deploy-ingress', relation: 'runs_on', from: ingress.id, to: hostA.id },
+      { ...edge, id: 'deploy-gateway', relation: 'runs_on', from: gateway.id, to: hostB.id },
+      { ...edge, id: 'deploy-order', relation: 'runs_on', from: order.id, to: hostB.id },
+      { ...edge, id: 'outbound', relation: 'calls', from: ingress.id, to: gateway.id },
+      { ...edge, id: 'inbound', relation: 'calls', from: order.id, to: ingress.id },
+      { ...edge, id: 'local', relation: 'calls', from: gateway.id, to: order.id },
+    ], new Set(), null);
+
+    expect(view.drawn).toHaveLength(2);
+    const bundle = view.drawn.find(line => line.family === 'bundle')!;
+    expect([bundle.source, bundle.target].sort()).toEqual([`box-${hostA.id}`, `box-${hostB.id}`].sort());
+    expect(view.links.find(link => link.id === bundle.id)).toMatchObject({ count: 2, forward: true, backward: true });
+    expect(view.members.get(bundle.id)?.flatMap(member => member.ids).sort()).toEqual(['inbound', 'outbound']);
+    expect(view.drawn.find(line => line.family === 'flow')).toMatchObject({ source: String(gateway.id), target: String(order.id), ids: ['local'] });
+  });
+
   it('gives every line a path', () => {
     const { view, layout } = sampleHosts();
     for (const edge of view.drawn) expect(layout.paths?.get(edge.id)?.line).toMatch(/^M/);
@@ -267,6 +328,86 @@ describe('layoutHosts', () => {
     // Every bundle touches the machine looked at.
     for (const edge of view.drawn.filter(item => item.family === 'bundle')) expect([edge.source, edge.target].some(key => key === `box-${byName.get('host-b')}` || !key.startsWith('peer-'))).toBe(true);
     expect(overlaps(layout.positions)).toEqual([]);
+  });
+
+  it('folds multi-host deployment lines into per-host shared chips and expands on selection', () => {
+    const graph = sampleGraph();
+    const cart = graph.nodes.find(n => n.name === 'cart-service')!;
+    const hostA = graph.nodes.find(n => n.name === 'host-a')!;
+    const hostB = graph.nodes.find(n => n.name === 'host-b')!;
+    const idleHost: TopoNode = { ...hostA, id: 950, name: 'idle-host-z' };
+    graph.nodes.push(idleHost);
+    // Keep the selection below the expansion cap while putting the service on multiple hosts.
+    graph.edges.push({ ...graph.edges[0], id: 'multi-1', from: cart.id, to: hostA.id, relation: 'runs_on' });
+    graph.edges.push({ ...graph.edges[0], id: 'multi-2', from: cart.id, to: hostB.id, relation: 'runs_on' });
+
+    const shown = viewGraph('infra', graph.nodes, graph.edges);
+    const defaultView = buildHostView(shown.nodes, shown.edges, new Set(), null, null);
+    const boxA = defaultView.boxes.find(b => b.host.id === hostA.id)!;
+    const boxIdle = defaultView.boxes.find(b => b.host.id === idleHost.id)!;
+    expect(boxA.sharedNodes.some(n => n.id === cart.id)).toBe(true);
+    expect(boxIdle.empty).toBe(true);
+    expect(defaultView.expandedEdgeIds.size).toBe(0);
+    expect(defaultView.drawn.flatMap(edge => edge.ids)).not.toContain('multi-1');
+
+    const expandedView = buildHostView(shown.nodes, shown.edges, new Set(), null, cart.id);
+    const expandedIds = expandedView.drawn.filter(edge => expandedView.expandedEdgeIds.has(edge.id)).flatMap(edge => edge.ids);
+    expect(expandedIds).toEqual(expect.arrayContaining(['multi-1', 'multi-2']));
+
+    const layout = layoutHosts(
+      defaultView.items,
+      defaultView.links,
+      defaultView.boxes.map(b => b.key),
+      defaultView.peers.map(b => b.key),
+      10,
+      1.5,
+      { emptyBoxes: new Set(defaultView.boxes.filter(b => b.empty).map(b => b.key)) },
+    );
+    const idleFrame = layout.frames!.find(f => f.key === boxIdle.key)!;
+    expect(idleFrame.height).toBeLessThanOrEqual(48);
+  });
+});
+
+describe('computeAnomalySummary', () => {
+  it('traces impacted upstream and downstream chains and prioritizes active alerts', () => {
+    const graph = sampleGraph();
+    const shown = viewGraph('flow', graph.nodes, graph.edges);
+    const mysql = graph.nodes.find(n => n.name === 'mysql-primary')!;
+    const order = graph.nodes.find(n => n.name === 'order-service')!;
+    const web = graph.nodes.find(n => n.name === 'web-gateway')!;
+    const shop = graph.nodes.find(n => n.name === 'shop')!;
+    const alert: ActiveAlert = {
+      id: 1,
+      group_key: 'g1',
+      title: 'MySQL down',
+      description: '',
+      severity: 'P1',
+      status: 'firing',
+      service: 'mysql-primary',
+      assignee: '',
+      assignee_name: '',
+      labels: null,
+      alert_count: 1,
+      firing_count: 1,
+      started_at: '2026-11-01T00:00:00Z',
+      last_seen_at: '2026-11-01T00:00:00Z',
+      resolved_at: null,
+      closed_at: null,
+      rule: 'down',
+      object_kind: 'middleware',
+      object: 'mysql-primary',
+      group_id: 1,
+      activity: { id: 1, status: 'firing', trigger_count: 1, opened_at: '2026-11-01T00:00:00Z', last_triggered_at: '2026-11-01T00:00:00Z', resolve_after: null, resolved_at: null },
+    };
+
+    const summary = computeAnomalySummary(shown.nodes, shown.edges, [alert], null);
+    expect(summary.fromIncident).toBe(true);
+    expect(summary.primaryNodeId).toBe(mysql.id);
+    expect(summary.affectedNodeIds.has(order.id)).toBe(true);
+    expect(summary.affectedNodeIds.has(web.id)).toBe(true);
+    expect(summary.affectedNodeIds.has(shop.id)).toBe(true);
+    expect(summary.impactedChains).toContain('shop');
+    expect(summary.faultEdgeIds.size).toBeGreaterThan(0);
   });
 });
 
