@@ -24,7 +24,13 @@
     "label": "Host",
     "only": "Only this host",
     "all": "All hosts",
-    "shared": "Not on a single host",
+    "shared": "Multi-host & shared",
+    "sharedHint": "Spans multiple hosts or external dependencies",
+    "sharedHelp": "Services running across multiple hosts or shared external middleware live here and appear as compact chips inside each host frame. Select a host or service to expand direct lines.",
+    "sharedStrip": "Shared",
+    "emptyHost": "No running workloads",
+    "moreShared_one": "+{{count}}",
+    "moreShared_other": "+{{count}}",
     "links_one": "{{count}} connection",
     "links_other": "{{count}} connections",
     "nodes_one": "{{count}} node",
@@ -150,7 +156,34 @@
   "node": {
     "subtitle": "{{type}} · {{reason}}",
     "unmanagedBadge": "Unmanaged",
-    "namespaced": "{{type}} · {{namespace}}"
+    "namespaced": "{{type}} · {{namespace}}",
+    "metricErr": "{{value}} err"
+  },
+  "flow": {
+    "colEntry": "Entry",
+    "colService": "Services",
+    "colStore": "Stores & Middleware",
+    "appServices_one": "{{count}} service",
+    "appServices_other": "{{count}} services",
+    "appUnhealthy_one": "{{count}} unhealthy",
+    "appUnhealthy_other": "{{count}} unhealthy"
+  },
+  "hover": {
+    "clickEdge": "Click for trends & traces"
+  },
+  "summaryBar": {
+    "healthy": "All healthy",
+    "unhealthy_one": "{{count}} unhealthy",
+    "unhealthy_other": "{{count}} unhealthy",
+    "unhealthyServices_one": "{{count}} service unhealthy",
+    "unhealthyServices_other": "{{count}} services unhealthy",
+    "impacting": ", impacting {{chains}}",
+    "incidents_one": "{{count}} active incident",
+    "incidents_other": "{{count}} active incidents",
+    "highlightOn": "Path highlighted",
+    "highlightPath": "Highlight path",
+    "showFull": "Show full graph",
+    "focusRoot": "Click to locate primary issue"
   },
   "status": {
     "ok": "Healthy",
@@ -371,8 +404,12 @@
   },
   "legend": {
     "title": "Legend",
+    "healthOk": "Healthy",
+    "healthWarn": "Degraded",
+    "healthBad": "Failing",
     "flow": "Traffic",
-    "bundle": "Between hosts (number = count)",
+    "warn": "Degraded / Affected",
+    "bundle": "Cross-host bundle (number = count)",
     "pending": "Awaiting traffic",
     "impact": "Affected",
     "fault": "Failure path",

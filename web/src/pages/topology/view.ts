@@ -63,11 +63,20 @@ export interface DrawnEdge {
   backward?: number;
 }
 
+/** An application rendered as a swimlane/group container around its member services in the call flow. */
+export interface AppGroupInfo {
+  id: number;
+  key: string;
+  node: TopoNode;
+  memberKeys: string[];
+}
+
 const groupKey = (layer: Layer) => `group-${layer}`;
+export const appGroupKey = (id: number) => `app-${id}`;
 
 /**
  * The services an application is entered by: those of its services that no other service of it
- * calls. In the call flow the application points at these, so it heads its own chain; when every
+ * calls. In the layered view the application points at these; when every
  * service is called by another (a cycle), the first by name stands in.
  */
 export function entries(nodes: Map<number, TopoNode>, edges: TopoEdge[]): TopoEdge[] {
@@ -91,22 +100,69 @@ export function entries(nodes: Map<number, TopoNode>, edges: TopoEdge[]): TopoEd
   });
 }
 
-/** Everything the canvas lays out for the call flow: the items, which canvas key each node is drawn as, and the edges. (The layered view: buildHostView.) */
+/** Everything the canvas lays out for the call flow: the items, which canvas key each node is drawn as, the edges, and application swimlanes. */
 export function buildView(nodes: TopoNode[], edges: TopoEdge[], collapsed: Set<Layer>) {
+  const byId = new Map(nodes.map(node => [node.id, node]));
   const keyById = new Map<number, string>();
   const layerOfKey = new Map<string, Layer>();
   const foldKey = new Map<string, string>();
   const items: LayoutItem[] = [];
   const groupLayers = new Set<Layer>();
+
+  // Group non-application nodes under their primary owning application (`belongs_to`).
+  const appMembers = new Map<number, number[]>();
+  const memberApp = new Map<number, number>();
+  const appIds = new Set(nodes.filter(node => node.kind === 'application').map(node => node.id));
+  const sortedBelongs = [...edges]
+    .filter(edge => edge.relation === 'belongs_to' && appIds.has(edge.to) && byId.has(edge.from) && byId.get(edge.from)?.kind !== 'application')
+    .sort((a, b) => a.to - b.to || a.from - b.from);
+  for (const edge of sortedBelongs) {
+    if (!memberApp.has(edge.from)) {
+      memberApp.set(edge.from, edge.to);
+      const list = appMembers.get(edge.to);
+      if (list) list.push(edge.from);
+      else appMembers.set(edge.to, [edge.from]);
+    }
+  }
+
+  const appsCollapsed = collapsed.has('application');
+  const hasNonAppNodes = nodes.some(node => node.kind !== 'application');
+  const appGroups: AppGroupInfo[] = [];
+  const swimlaneAppIds = new Set<number>();
+
+  if (!appsCollapsed) {
+    for (const node of nodes) {
+      if (node.kind !== 'application') continue;
+      const members = appMembers.get(node.id) ?? [];
+      if (members.length === 0) continue;
+      swimlaneAppIds.add(node.id);
+      const key = appGroupKey(node.id);
+      keyById.set(node.id, key);
+      layerOfKey.set(key, 'application');
+      appGroups.push({
+        id: node.id,
+        key,
+        node,
+        memberKeys: members.map(id => (collapsed.has(byId.get(id)!.layer) ? groupKey(byId.get(id)!.layer) : String(id))),
+      });
+    }
+  }
+
   for (const node of nodes) {
+    if (swimlaneAppIds.has(node.id)) continue;
+    // When applications are collapsed and services exist, hide swimlane headers instead of rendering a standalone group box.
+    if (node.kind === 'application' && appsCollapsed && hasNonAppNodes) continue;
     if (collapsed.has(node.layer)) {
       keyById.set(node.id, groupKey(node.layer));
       groupLayers.add(node.layer);
     } else {
-      keyById.set(node.id, String(node.id));
-      layerOfKey.set(String(node.id), node.layer);
-      foldKey.set(String(node.id), groupKey(node.layer));
-      items.push({ key: String(node.id), layer: node.layer, kind: node.kind, name: node.name });
+      const key = String(node.id);
+      const ownerAppId = memberApp.get(node.id);
+      const appKey = ownerAppId !== undefined && swimlaneAppIds.has(ownerAppId) ? appGroupKey(ownerAppId) : undefined;
+      keyById.set(node.id, key);
+      layerOfKey.set(key, node.layer);
+      foldKey.set(key, groupKey(node.layer));
+      items.push({ key, layer: node.layer, kind: node.kind, name: node.name, appKey });
     }
   }
   for (const layer of groupLayers) {
@@ -114,28 +170,21 @@ export function buildView(nodes: TopoNode[], edges: TopoEdge[], collapsed: Set<L
     items.push({ key: groupKey(layer), layer, kind: '', name: '' });
   }
 
-  // In the call flow an application's membership edge is drawn from the application to its entry services.
-  const byId = new Map(nodes.map(node => [node.id, node]));
-  const ways = new Set(entries(byId, edges));
   const merged = new Map<string, DrawnEdge>();
   for (const edge of edges) {
-    let family: EdgeFamily;
-    let source = keyById.get(edge.from);
-    let target = keyById.get(edge.to);
-    if (edge.relation === 'belongs_to' && byId.get(edge.to)?.kind !== 'application') family = 'deploy'; // a member of a middleware cluster
-    else if (edge.relation === 'belongs_to') {
-      if (!ways.has(edge)) continue;
-      family = 'member';
-      [source, target] = [target, source];
-    } else family = edge.relation === 'monitors' ? 'watch' : 'flow';
+    if (swimlaneAppIds.has(edge.from) || swimlaneAppIds.has(edge.to)) continue;
+    if (edge.relation === 'belongs_to' && appIds.has(edge.to)) continue;
+    const source = keyById.get(edge.from);
+    const target = keyById.get(edge.to);
     if (source === undefined || target === undefined || source === target) continue;
+    const family = edge.relation === 'belongs_to' ? 'deploy' : edge.relation === 'monitors' ? 'watch' : 'flow';
     const id = `${source}|${target}|${family}`;
-    const kind: LinkKind = family === 'member' ? 'member' : edge.relation === 'depends_on' || edge.relation === 'talks_to' ? 'dep' : 'call';
+    const kind: LinkKind = edge.relation === 'depends_on' || edge.relation === 'talks_to' ? 'dep' : 'call';
     const found = merged.get(id);
     if (found) {
       found.ids.push(edge.id);
       if (kind !== 'dep' && found.kind === 'dep') found.kind = kind;
     } else merged.set(id, { id, source, target, family, kind, ids: [edge.id] });
   }
-  return { keyById, layerOfKey, foldKey, items, drawn: [...merged.values()] };
+  return { keyById, layerOfKey, foldKey, items, drawn: [...merged.values()], appGroups };
 }
