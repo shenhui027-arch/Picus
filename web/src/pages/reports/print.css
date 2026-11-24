@@ -89,6 +89,13 @@
     margin-bottom: 12px;
   }
 
+  .report-print-sheet .report-chart-grid {
+    stroke: #d1d5db;
+    stroke-width: 0.65px;
+    stroke-dasharray: none;
+    vector-effect: non-scaling-stroke;
+  }
+
   .report-print-sheet .report-kpi-grid {
     break-inside: avoid;
     page-break-inside: avoid;

@@ -355,7 +355,7 @@ func (m *Module) prepareHistory(ctx context.Context, user auth.User, t turn, con
 		used := agent.EstimateTokens(system, specs, in.history)
 		if n := len(in.history); n > 0 {
 			room := min(4096, max(0, lim.line-used-1)*agent.BytesPerToken)
-			in.history[n-1].Text += historyRefNote(in.pageHistory, room)
+			in.history[n-1].Text += in.pageHistory.note(room)
 		}
 	}()
 	before := agent.EstimateTokens(system, specs, in.history)

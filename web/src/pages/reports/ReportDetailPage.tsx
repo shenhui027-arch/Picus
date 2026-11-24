@@ -349,21 +349,22 @@ export function ReportDetailPage() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-56">
-                  <DropdownMenuItem
-                    onSelect={() => navigate(`/reports/${page.id}/v/${page.version}?print=1`)}
-                  >
-                    <Printer size={14} aria-hidden className="text-muted" />
-                    <div className="flex min-w-0 flex-col">
-                      <span>{t('export.pdf')}</span>
-                      <span className="text-[11px] text-dim">{t('export.pdfHint')}</span>
-                    </div>
+                  <DropdownMenuItem asChild className="h-auto min-h-8 py-2">
+                    <Link to={`/reports/${page.id}/v/${page.version}?print=1`}>
+                      <Printer size={14} aria-hidden className="shrink-0 text-muted" />
+                      <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
+                        <span>{t('export.pdf')}</span>
+                        <span className="text-[11px] text-dim">{t('export.pdfHint')}</span>
+                      </div>
+                    </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem
+                    className="h-auto min-h-8 py-2"
                     disabled={exportingHtml}
                     onSelect={() => void handleDownloadHtml()}
                   >
-                    <FileCode size={14} aria-hidden className="text-muted" />
-                    <div className="flex min-w-0 flex-col">
+                    <FileCode size={14} aria-hidden className="shrink-0 text-muted" />
+                    <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
                       <span>{t('export.html')}</span>
                       <span className="text-[11px] text-dim">{t('export.htmlHint')}</span>
                     </div>

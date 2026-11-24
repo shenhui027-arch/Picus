@@ -657,12 +657,17 @@ export function AppShell({ user }: { user: User }) {
   const narrow = useNarrow();
   const folded = useSidebarFolded();
   useFoldShortcut(!narrow);
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const section = pathname.split('/')[1];
   const reportDetail = Boolean(matchPath('/reports/:id', pathname) || matchPath('/reports/:id/v/:version', pathname));
   useEffect(() => {
     if (reportDetail) window.scrollTo(0, 0);
   }, [pathname, reportDetail]);
+
+  // The print view owns the viewport. The page animation would otherwise contain its fixed overlay.
+  if (reportDetail && new URLSearchParams(search).get('print') === '1') {
+    return <ErrorBoundary resetKey={pathname}><Outlet /></ErrorBoundary>;
+  }
 
   return (
     <div className={`shell-enter flex ${reportDetail ? 'min-h-full print:block' : 'h-full'}`}>

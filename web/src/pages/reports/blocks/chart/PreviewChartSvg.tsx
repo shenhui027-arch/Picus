@@ -117,8 +117,9 @@ export function PreviewChartSvg({
     const h = staticMode ? (compact ? 156 : 196) : compact ? 148 : 176;
     const padL = 52;
     const padR = hasAxis1 ? 52 : 14;
-    const padT = axisUnits ? 18 : 10;
+    const padT = axisUnits ? (staticMode ? 26 : 18) : 10;
     const padB = 22;
+    const axisFontSize = staticMode ? 8 : 10;
     const innerW = w - padL - padR;
     const innerH = h - padT - padB;
 
@@ -149,12 +150,12 @@ export function PreviewChartSvg({
             const v1 = max1 - ratio * (max1 - min1);
             return (
               <g key={idx}>
-                <line x1={padL} y1={y} x2={w - padR} y2={y} stroke={theme.panel2} strokeDasharray="3 3" strokeWidth="1" />
-                <text x={padL - 6} y={y + 3} textAnchor="end" fill={leftColor} fontSize="10" fontFamily={theme.fontMono}>
+                <line className="report-chart-grid" x1={padL} y1={y} x2={w - padR} y2={y} stroke={staticMode ? theme.line : theme.panel2} strokeDasharray={staticMode ? undefined : '3 3'} strokeWidth="1" />
+                <text x={padL - 6} y={y + 3} textAnchor="end" fill={leftColor} fontSize={axisFontSize} fontFamily={theme.fontMono}>
                   {formatMetricValue(v0, leftUnit)}
                 </text>
                 {hasAxis1 && (
-                  <text x={w - padR + 6} y={y + 3} textAnchor="start" fill={rightColor} fontSize="10" fontFamily={theme.fontMono}>
+                  <text x={w - padR + 6} y={y + 3} textAnchor="start" fill={rightColor} fontSize={axisFontSize} fontFamily={theme.fontMono}>
                     {formatMetricValue(v1, rightUnit)}
                   </text>
                 )}
@@ -164,11 +165,11 @@ export function PreviewChartSvg({
 
           {axisUnits && (
             <>
-              <text x={padL - 6} y={padT - 6} textAnchor="end" fill={leftColor} fontSize="10" fontFamily={theme.fontMono}>
+              <text x={staticMode ? padL : padL - 6} y={staticMode ? 12 : padT - 6} textAnchor={staticMode ? 'start' : 'end'} fill={leftColor} fontSize={axisFontSize} fontFamily={theme.fontMono}>
                 {formatUnitLabel(leftUnit)}
               </text>
               {hasAxis1 && (
-                <text x={w - padR + 6} y={padT - 6} textAnchor="start" fill={rightColor} fontSize="10" fontFamily={theme.fontMono}>
+                <text x={w - padR + (staticMode ? 0 : 6)} y={staticMode ? 12 : padT - 6} textAnchor={staticMode ? 'end' : 'start'} fill={rightColor} fontSize={axisFontSize} fontFamily={theme.fontMono}>
                   {formatUnitLabel(rightUnit)}
                 </text>
               )}
@@ -256,7 +257,7 @@ export function PreviewChartSvg({
             const x = xOf(ts);
             const anchor = idx === 0 ? 'start' : idx === 2 ? 'end' : 'middle';
             return (
-              <text key={idx} x={x} y={h - 4} textAnchor={anchor} fill={theme.dim} fontSize="10" fontFamily={theme.fontMono}>
+              <text key={idx} x={x} y={h - 4} textAnchor={anchor} fill={theme.dim} fontSize={axisFontSize} fontFamily={theme.fontMono}>
                 {formatAxisTime(ts, timezone, includeDate)}
               </text>
             );
@@ -493,7 +494,7 @@ export function PreviewChartSvg({
                 y={padT + yi * ch + ch / 2 + 3.5}
                 textAnchor="end"
                 fill={theme.muted}
-                fontSize="9.5"
+                fontSize={staticMode ? 8 : 9.5}
                 fontFamily={theme.fontMono}
               >
                 {yLabel.length > 11 ? `${yLabel.slice(0, 10)}…` : yLabel}
@@ -518,11 +519,11 @@ export function PreviewChartSvg({
             })}
             {xs.length > 0 && (
               <>
-                <text x={padL} y={svgH - 4} textAnchor="start" fill={theme.dim} fontSize="9.5" fontFamily={theme.fontMono}>
+                <text x={padL} y={svgH - 4} textAnchor="start" fill={theme.dim} fontSize={staticMode ? 8 : 9.5} fontFamily={theme.fontMono}>
                   {formatX(xs[0])}
                 </text>
                 {xs.length > 1 && (
-                  <text x={svgW - padR} y={svgH - 4} textAnchor="end" fill={theme.dim} fontSize="9.5" fontFamily={theme.fontMono}>
+                  <text x={svgW - padR} y={svgH - 4} textAnchor="end" fill={theme.dim} fontSize={staticMode ? 8 : 9.5} fontFamily={theme.fontMono}>
                     {formatX(xs[xs.length - 1])}
                   </text>
                 )}
@@ -578,9 +579,9 @@ export function PreviewChartSvg({
         <svg viewBox="0 0 360 128" className="block h-auto w-full" {...svgAriaProps}>
           {staticMode && (
             <>
-              <line x1={18} y1={16} x2={342} y2={16} stroke={theme.panel2} strokeDasharray="3 3" strokeWidth="1" />
-              <line x1={18} y1={60} x2={342} y2={60} stroke={theme.panel2} strokeDasharray="3 3" strokeWidth="1" />
-              <line x1={18} y1={104} x2={342} y2={104} stroke={theme.line} strokeWidth="1" />
+              {[16, 60, 104].map(y => (
+                <line key={y} className="report-chart-grid" x1={18} y1={y} x2={342} y2={y} stroke={theme.line} strokeWidth="1" />
+              ))}
             </>
           )}
           {pts.map((p, idx) => (

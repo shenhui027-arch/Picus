@@ -566,12 +566,12 @@ export function ReportDiffPage() {
             <>
               <div className="flex items-center gap-1.5">
                 <span className="text-xs text-dim">{t('diff.fromLabel')}</span>
-                <div className="w-28">
+                <div className="min-w-28">
                   <Select
                     value={String(fromVersion)}
                     onValueChange={val => setPair(Number.parseInt(val, 10), toVersion)}
                   >
-                    <SelectTrigger className="h-8 font-mono text-xs" aria-label={t('diff.fromLabel')}>
+                    <SelectTrigger className="h-8 whitespace-nowrap font-mono text-xs" aria-label={t('diff.fromLabel')}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -596,12 +596,12 @@ export function ReportDiffPage() {
 
               <div className="flex items-center gap-1.5">
                 <span className="text-xs text-dim">{t('diff.toLabel')}</span>
-                <div className="w-28">
+                <div className="min-w-28">
                   <Select
                     value={String(toVersion)}
                     onValueChange={val => setPair(fromVersion, Number.parseInt(val, 10))}
                   >
-                    <SelectTrigger className="h-8 font-mono text-xs" aria-label={t('diff.toLabel')}>
+                    <SelectTrigger className="h-8 whitespace-nowrap font-mono text-xs" aria-label={t('diff.toLabel')}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

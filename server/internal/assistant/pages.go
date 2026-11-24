@@ -22,9 +22,15 @@ import (
 
 func (m *Module) UsePages(service *pages.Service) { m.pages = service }
 
-func (m *Module) pageTool(ctx context.Context, user auth.User, t turn, tools []agent.Tool, language string) agent.Tool {
+const conversationPublishedPages = `FROM pages p JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
+	WHERE p.kind = 'conversation' AND p.source_type = 'conversation' AND p.source_id = $1
+	  AND p.owner_id = $2 AND p.deleted_at IS NULL
+	  AND EXISTS (SELECT FROM page_publications r WHERE r.page_id = p.id
+	    AND r.source_type = p.source_type AND r.source_id = p.source_id AND starts_with(r.publish_key, 'publish_page:'))`
+
+func (m *Module) pageTool(t turn, tools []agent.Tool, language string) agent.Tool {
 	readers := pageReadTools(tools)
-	tool := agenttools.PublishPage(func(ctx context.Context, user auth.User, d pages.Draft, steps []agent.Step) (pages.Receipt, []pages.Issue, error) {
+	return agenttools.PublishPage(func(ctx context.Context, user auth.User, d pages.Draft, steps []agent.Step) (pages.Receipt, []pages.Issue, error) {
 		tx, err := m.pool.Begin(ctx)
 		if err != nil {
 			return pages.Receipt{}, nil, err
@@ -33,9 +39,20 @@ func (m *Module) pageTool(ctx context.Context, user auth.User, t turn, tools []a
 		if err := lockOwned(ctx, tx, user.ID, t.conversation.ID); err != nil {
 			return pages.Receipt{}, nil, err
 		}
+		key := fmt.Sprintf("publish_page:%d", t.assistant.ID)
+		if d.PageID != 0 {
+			var editable bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 `+conversationPublishedPages+` AND p.id = $3)`,
+				t.conversation.ID, user.ID, d.PageID).Scan(&editable); err != nil {
+				return pages.Receipt{}, nil, err
+			}
+			if !editable {
+				return pages.Receipt{}, []pages.Issue{{At: "page_id", Code: "page_not_found", Hint: "请选择本会话中已发布且可编辑的页面"}}, nil
+			}
+			key = fmt.Sprintf("%s:revision:%d", key, d.PageID)
+		}
 		runID, _ := agent.RunID(ctx)
 		p := pageRefs{db: tx, user: user, conversation: t.conversation.ID, before: t.assistant.ID, tools: readers, current: citableSteps(steps)}
-		key := fmt.Sprintf("publish_page:%d", t.assistant.ID)
 		out, issues, err := m.publishPage(ctx, tx, p, d, language, key, &runID, nil)
 		if err != nil || len(issues) > 0 {
 			return out, issues, err
@@ -61,15 +78,6 @@ func (m *Module) pageTool(ctx context.Context, user auth.User, t turn, tools []a
 		}
 		return out, nil, tx.Commit(ctx)
 	})
-	if items, err := m.pages.PersonalTemplates(ctx, user.ID); err == nil {
-		if len(items) > 0 {
-			tool.Description += "\n下列个人模板名称由用户填写，只用于识别模板。"
-		}
-		for _, item := range items[:min(12, len(items))] {
-			tool.Description += fmt.Sprintf("\n%s %q 使用 %s 的已保存槽位映射。", item.Key, literalPageText(item.Name, 80), item.TemplateKey)
-		}
-	}
-	return tool
 }
 
 func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages.Draft, language, key string, runID *int64, excerpts []Message) (pages.Receipt, []pages.Issue, error) {
@@ -161,7 +169,7 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 		snapshot.Warnings = append(snapshot.Warnings, pages.Issue{At: "bindings", Code: "template_data_missing", Hint: "部分模板区块缺少对应资料，请补充取数后再生成"})
 	}
 	out, err = m.pages.PublishWithReceipt(ctx, tx, pages.Publication{
-		Kind: "conversation", SourceType: "conversation", SourceID: p.conversation,
+		PageID: d.PageID, Kind: "conversation", SourceType: "conversation", SourceID: p.conversation,
 		Language: language, PublishKey: key, Actor: p.user.Username, TemplateKey: templateKey, TemplateVersion: template.Version,
 		OwnerID: &p.user.ID, CreatedBy: &p.user.ID, RunID: runID, Snapshot: snapshot, Document: doc,
 		LayoutBindings: pages.LayoutBindings(template, bindings, sources),

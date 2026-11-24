@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -21,6 +22,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
+	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
 	"picus/internal/pages"
 )
@@ -94,9 +96,13 @@ func TestConversationPageReferences(t *testing.T) {
 	engine := agent.New(testPool, log)
 	tool := agent.Tool{Name: "query_promql", MinRole: "operator", Source: "builtin", Resident: chatting, ReadOnly: true,
 		Schema: json.RawMessage(`{"type":"object"}`),
-		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+		Run: func(_ context.Context, _ auth.User, args json.RawMessage) (agent.ToolResult, error) {
+			value := 7
+			if strings.Contains(string(args), `"window":"1h"`) {
+				value = 9
+			}
 			return agent.ToolResult{
-				Content: `{"mode":"instant","items":[{"labels":{"pod":"api"},"value":7}]}`,
+				Content: fmt.Sprintf(`{"mode":"instant","items":[{"labels":{"pod":"api"},"value":%d}]}`, value),
 				Summary: "1 series",
 			}, nil
 		}}
@@ -148,12 +154,15 @@ func TestConversationPageReferences(t *testing.T) {
 		}
 		return message.Pages[0]
 	}
-	verifyPublish()
+	original := verifyPublish()
 	if _, err := testPool.Exec(ctx, `INSERT INTO assistant_compactions (conversation_id, upto_message_id, summary, language)
 		VALUES ($1,$2,'较早对话已压缩','zh-CN')`, conv.ID, first.ID); err != nil {
 		t.Fatal(err)
 	}
 	receipt := verifyPublish()
+	if receipt.PageID == original.PageID || receipt.Version != 1 {
+		t.Fatalf("independent publication reused an existing page: %+v", receipt)
+	}
 	var owner auth.User
 	if err := testPool.QueryRow(ctx, `SELECT id, username, role FROM users WHERE username = 'olivia'`).Scan(&owner.ID, &owner.Username, &owner.Role); err != nil {
 		t.Fatal(err)
@@ -181,6 +190,30 @@ func TestConversationPageReferences(t *testing.T) {
 	if status != http.StatusCreated || decode[pages.Receipt](t, raw).Version != 1 {
 		t.Fatalf("convert one turn: %d %s", status, raw)
 	}
+	t.Run("revise previously published page", func(t *testing.T) {
+		converted := decode[pages.Receipt](t, raw)
+		model := llmtest.NewScripted(
+			llmtest.Tools(llmtest.Call("", tool.Name, `{"window":"1h"}`)),
+			llmtest.Tools(llmtest.Call("", agenttools.PublishPageName, fmt.Sprintf(`{"page_id":%d,"refs":["E1"]}`, converted.PageID))),
+			llmtest.Tools(llmtest.Call("", agenttools.PublishPageName, fmt.Sprintf(`{"page_id":%d,"template_key":"top-n-ranking","refs":["E1"]}`, receipt.PageID))),
+			llmtest.Text("已更新到最近 1 小时。"),
+		)
+		testModels.set(model)
+		msg := donePayload(t, chat(t, "olivia", conv.ID, "把时间范围改成最近 1 小时重新发布", nil))
+		if len(msg.Pages) != 1 || msg.Pages[0].PageID != receipt.PageID || msg.Pages[0].Version != 2 {
+			t.Fatalf("expected exactly one new version of page %d: %+v", receipt.PageID, msg.Pages)
+		}
+		requests := model.Requests()
+		if len(requests) < 3 || !slices.ContainsFunc(requests[2].Messages, func(msg llm.Message) bool {
+			return strings.Contains(msg.Text, `"code":"page_not_found"`)
+		}) {
+			t.Fatal("revision of a page created outside publish_page was not rejected")
+		}
+		status, body := api(t, "olivia", "GET", fmt.Sprintf("/api/v1/pages/%d/versions/2", receipt.PageID), nil)
+		if status != http.StatusOK || !strings.Contains(string(body), `"value":9`) {
+			t.Fatalf("new version did not use the new evidence: %d %s", status, body)
+		}
+	})
 	if _, err := testPool.Exec(ctx, `DELETE FROM agent_steps WHERE run_id = $1`, *first.RunID); err != nil {
 		t.Fatal(err)
 	}
@@ -200,12 +233,21 @@ func TestPageHistoryNoteFitsBudget(t *testing.T) {
 		{Ref: "m50:E1", Tool: "query_promql", Summary: "preferred", Picks: []string{"series"}},
 		{Ref: "m51:E2", Tool: "query_promql", Summary: "more recent", Picks: []string{"value"}},
 	}
-	first := historyRefNote(refs[:1], 4096)
-	if note := historyRefNote(refs, len(first)); note != first || !strings.Contains(note, refs[0].Ref) {
+	first := (pageHistoryContext{refs: refs[:1]}).note(4096)
+	history := pageHistoryContext{refs: refs}
+	if note := history.note(len(first)); note != first || !strings.Contains(note, refs[0].Ref) {
 		t.Fatalf("budget did not keep the preferred reference: %s", note)
 	}
-	if note := historyRefNote(refs, len(first)-1); note != "" {
+	if note := history.note(len(first) - 1); note != "" {
 		t.Fatalf("reference over budget: %s", note)
+	}
+	if strings.Contains(first, "<page_revision_targets>") {
+		t.Fatalf("unexpected revision list before publication: %s", first)
+	}
+	history.revisions = []string{"page_id=42 v2 回复消息 m50 模板 trend-comparison"}
+	revisions := (pageHistoryContext{revisions: history.revisions}).note(4096)
+	if note := history.note(len(revisions) + len(first)); revisions == "" || note != revisions+first || !strings.Contains(note, "page_id=42") {
+		t.Fatalf("revisions and references did not share the budget: %s", note)
 	}
 }
 

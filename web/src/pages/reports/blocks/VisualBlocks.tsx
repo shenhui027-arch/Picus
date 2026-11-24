@@ -845,7 +845,7 @@ function LineOrAreaChart({
         </defs>
         {[0, 0.5, 1].map(ratio => {
           const y = padY + ratio * (h - padY * 2);
-          return <line key={ratio} x1={padX} y1={y} x2={w - padX} y2={y} stroke="var(--color-panel-2)" strokeWidth="1" />;
+          return <line key={ratio} className="report-chart-grid" x1={padX} y1={y} x2={w - padX} y2={y} stroke="var(--color-panel-2)" strokeWidth="1" />;
         })}
         {hlStart !== undefined && hlEnd !== undefined && (
           <rect

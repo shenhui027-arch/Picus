@@ -18,6 +18,10 @@ export interface NodeApmMetric {
   p99Ms: number | null;
 }
 
+function finiteMetric(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 function matchesSelector(row: ApmRedRow, sel: Record<string, string>): boolean {
   for (const [k, v] of Object.entries(sel)) {
     if ((row.labels[k] ?? '') !== v) return false;
@@ -81,9 +85,9 @@ export function useTopologyApmOverlay(enabled = true) {
         serviceByName.get(node.name);
       if (!matched) return null;
       return {
-        rps: matched.rps,
-        errorRate: matched.error_rate,
-        p99Ms: matched.p99_seconds !== null ? matched.p99_seconds * 1000 : null,
+        rps: finiteMetric(matched.rps),
+        errorRate: finiteMetric(matched.error_rate),
+        p99Ms: matched.p99_seconds == null ? null : finiteMetric(matched.p99_seconds * 1000),
       };
     };
 
@@ -101,15 +105,17 @@ export function useTopologyApmOverlay(enabled = true) {
       const addMatch = (row: ApmRedRow, selector: ApmEdgeSelector) => {
         if (matchedRows.has(row)) return;
         matchedRows.set(row, selector);
-        if (row.rps !== null) totalRps = (totalRps ?? 0) + row.rps;
-        if (row.error_rate !== null) {
-          const rate = row.rps ?? 0;
-          const weight = rate > 0 ? rate : 1;
-          weightedErr += row.error_rate * weight;
+        const rps = finiteMetric(row.rps);
+        const errorRate = finiteMetric(row.error_rate);
+        const p95Ms = finiteMetric(row.p95_ms);
+        if (rps !== null) totalRps = (totalRps ?? 0) + rps;
+        if (errorRate !== null) {
+          const weight = rps || 1;
+          weightedErr += errorRate * weight;
           errWeight += weight;
         }
-        if (row.p95_ms !== null) {
-          maxP95 = maxP95 === null ? row.p95_ms : Math.max(maxP95, row.p95_ms);
+        if (p95Ms !== null) {
+          maxP95 = maxP95 === null ? p95Ms : Math.max(maxP95, p95Ms);
         }
       };
 
@@ -156,8 +162,8 @@ export function edgeHealthLevel(metric?: EdgeApmMetric | null): 'ok' | 'warn' | 
 }
 
 export function edgeWidthByRps(rps: number | null | undefined, fallback = 1.6): number {
-  if (rps === null || rps === undefined || rps <= 0) return fallback;
-  return Math.min(4.6, Math.max(1.5, 1.5 + Math.log10(rps + 1) * 0.95));
+  const rate = finiteMetric(rps);
+  return rate ? Math.min(4.6, Math.max(1.5, 1.5 + Math.log10(rate + 1) * 0.95)) : fallback;
 }
 
 export function formatCompactRps(rps: number): string {
