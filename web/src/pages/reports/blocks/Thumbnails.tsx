@@ -325,30 +325,48 @@ function ThumbChart({ block }: { block: CoverBlock }) {
   const kind = block.type === 'sparkline' ? 'line' : (data.kind || block.kind || 'line');
 
   if (kind === 'line' || kind === 'area') {
-    const pts = (data.series?.[0]?.points ?? []).filter(([, v]) => typeof v === 'number') as [number, number][];
-    if (pts.length < 2) return <ThumbSkeletonLines rows={2} framed />;
-    const minV = Math.min(...pts.map(([, v]) => v));
-    const maxV = Math.max(minV + 1e-6, ...pts.map(([, v]) => v));
-    const coords = pts.map(([, v], idx) => {
-      const x = 6 + (idx / (pts.length - 1)) * 188;
-      const y = 62 - ((v - minV) / (maxV - minV)) * 50;
-      return [x, y] as const;
-    });
-    const d = coords.map(([x, y], idx) => `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
-    const areaD = `${d} L${coords[coords.length - 1][0].toFixed(1)} 64 L${coords[0][0].toFixed(1)} 64 Z`;
+    const all = data.series ?? [];
+    const lines = data.axis_units
+      ? [all.find(s => !s.axis), all.find(s => s.axis === 1)].filter(s => s !== undefined)
+      : all.slice(0, 3);
+    const timestamps = lines.flatMap(s => s.points.map(([t]) => t));
+    if (timestamps.length === 0) return <ThumbSkeletonLines rows={2} framed />;
+    const minT = Math.min(...timestamps);
+    const span = Math.max(1, Math.max(...timestamps) - minT);
+    const range = (axis: number) => {
+      const values = lines.filter(s => (s.axis ?? 0) === axis).flatMap(s => s.points.flatMap(([, v]) => typeof v === 'number' ? [v] : []));
+      const lo = values.length ? Math.min(...values) : 0;
+      const hi = values.length ? Math.max(...values) : lo;
+      return [lo, Math.max(hi - lo, 1e-6)] as const;
+    };
+    const [lo, scale] = range(0);
     const threshold = typeof data.threshold?.value === 'number' ? data.threshold.value : null;
-    const thY =
-      threshold !== null
-        ? 62 - ((Math.min(maxV, Math.max(minV, threshold)) - minV) / (maxV - minV)) * 50
-        : null;
+    const thY = threshold === null ? null : 62 - Math.min(1, Math.max(0, (threshold - lo) / scale)) * 50;
     return (
       <div className={cx(cardFrame, 'flex items-center px-2 py-1.5')}>
         <svg viewBox="0 0 200 72" className="block h-full w-full" aria-hidden>
-          <path d={areaD} fill="var(--color-series-1)" fillOpacity="0.14" />
+          {lines.map((line, idx) => {
+            const [minV, extent] = line.axis === 1 ? range(1) : [lo, scale];
+            const color = data.palette === 'signals'
+              ? line.unit === 'ratio' || line.unit === '%' ? 'var(--color-bad)' : 'var(--color-accent-fg)'
+              : data.palette === 'capacity' && idx === 0 ? 'var(--color-accent-fg)' : thumbSeriesColors[idx % thumbSeriesColors.length];
+            const coords = line.points.map(([t, v]) => v === null ? null : [
+              (6 + (t - minT) / span * 188).toFixed(1), (62 - (v - minV) / extent * 50).toFixed(1),
+            ]);
+            const d = coords.map((point, i) => point ? `${i > 0 && coords[i - 1] ? 'L' : 'M'}${point.join(' ')}` : '').join(' ');
+            const area = kind === 'area' && coords.length > 1 && coords.every(point => point !== null);
+            return (
+              <g key={idx}>
+                {area && <path d={`${d} L${coords.at(-1)?.[0]} 64 L${coords[0]?.[0]} 64 Z`} fill={color} fillOpacity="0.14" />}
+                <path d={d} fill="none" stroke={color} strokeWidth="2.1" strokeLinejoin="round" strokeLinecap="round" />
+                {coords.map((point, i) => point && !coords[i - 1] && !coords[i + 1]
+                  ? <circle key={i} cx={point[0]} cy={point[1]} r="2" fill={color} /> : null)}
+              </g>
+            );
+          })}
           {thY !== null && (
             <line x1="4" y1={thY} x2="196" y2={thY} stroke="var(--color-bad)" strokeDasharray="4 3" strokeWidth="1.2" />
           )}
-          <path d={d} fill="none" stroke="var(--color-series-1)" strokeWidth="2.1" strokeLinejoin="round" strokeLinecap="round" />
         </svg>
       </div>
     );
@@ -407,6 +425,21 @@ function ThumbChart({ block }: { block: CoverBlock }) {
   if (kind === 'bar') {
     const cats = (data.categories ?? []).slice(0, 6);
     if (cats.length === 0) return <ThumbSkeletonLines rows={2} framed />;
+    if (data.orientation === 'horizontal') {
+      const min = Math.min(0, ...cats.map(c => c.value));
+      const span = Math.max(1e-6, Math.max(0, ...cats.map(c => c.value)) - min);
+      const origin = 8 + (-min / span) * 184;
+      return (
+        <div className={cx(cardFrame, 'flex items-center px-2 py-1.5')}>
+          <svg viewBox="0 0 200 72" className="block h-full w-full" aria-hidden>
+            {cats.map((c, idx) => {
+              const width = Math.abs(c.value) / span * 184;
+              return <rect key={idx} x={c.value >= 0 ? origin : origin - width} y={6 + idx * 10} width={width} height="7" rx="2" fill="var(--color-accent-fg)" />;
+            })}
+          </svg>
+        </div>
+      );
+    }
     const maxV = Math.max(1e-6, ...cats.map(c => c.value));
     const slotW = 180 / cats.length;
     const barW = Math.min(34, Math.max(10, slotW - 8));
@@ -524,18 +557,7 @@ function ThumbChart({ block }: { block: CoverBlock }) {
         </div>
       );
     }
-    return (
-      <div className={cx(cardFrame, 'flex items-center px-2 py-1.5')}>
-        <svg viewBox="0 0 200 72" className="block h-full w-full" aria-hidden>
-          {Array.from({ length: 24 }, (_, idx) => {
-            const x = (idx % 8) * 24 + 5;
-            const y = Math.floor(idx / 8) * 21 + 6;
-            const op = 0.18 + ((idx * 37) % 75) / 100;
-            return <rect key={idx} x={x} y={y} width="19" height="15" rx="2.5" fill="var(--color-accent-fg)" fillOpacity={op} />;
-          })}
-        </svg>
-      </div>
-    );
+    return <ThumbSkeletonLines rows={2} framed />;
   }
 
   if (kind === 'gauge' || kind === 'progress') {

@@ -54,23 +54,22 @@ func (m *Module) pageTool(t turn, tools []agent.Tool, language string) agent.Too
 
 func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages.Draft, language, key string, runID *int64, excerpts []Message) (pages.Receipt, []pages.Issue, error) {
 	var out pages.Receipt
-	doc := d.Document
 	var issues []pages.Issue
-	if d.TemplateKey == "" {
-		var err error
-		doc, err = pages.Validate(doc, language)
-		if err != nil {
-			return publicationError(out, err)
-		}
+	refs := make([]string, 0, len(d.Refs)+len(d.Bindings))
+	locations := map[string]string{}
+	for i, ref := range d.Refs {
+		refs = append(refs, ref)
+		locations[ref] = fmt.Sprintf("refs[%d]", i)
 	}
-	refs := pages.References(doc)
 	keys := make([]string, 0, len(d.Bindings))
 	for slot := range d.Bindings {
 		keys = append(keys, slot)
 	}
 	slices.Sort(keys)
-	for _, key := range keys {
-		refs = append(refs, d.Bindings[key].Ref)
+	for _, slot := range keys {
+		ref := d.Bindings[slot].Ref
+		refs = append(refs, ref)
+		locations[ref] = "bindings." + slot
 	}
 	sources := map[string]pages.Source{}
 	for _, ref := range refs {
@@ -83,6 +82,9 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 			if !errors.As(err, &issue) {
 				return out, nil, err
 			}
+			if at := locations[ref]; at != "" {
+				issue.At = at
+			}
 			issues = append(issues, issue)
 			if len(issues) == 5 {
 				break
@@ -93,12 +95,9 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	if len(issues) > 0 {
 		return out, issues, nil
 	}
-	dropped := []string{}
-	if d.TemplateKey != "" {
-		doc, dropped, issues = pages.ExpandTemplate(d, sources, excerpts != nil)
-		if len(issues) > 0 {
-			return out, issues, nil
-		}
+	templateKey, doc, dropped, warnings, issues := pages.ExpandDraft(d, sources, runID == nil)
+	if len(issues) > 0 {
+		return out, issues, nil
 	}
 	for _, msg := range excerpts {
 		if len(doc.Blocks) == 12 {
@@ -113,26 +112,24 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 			SourceType: "conversation", SourceID: p.conversation, OwnerID: &p.user.ID}
 		doc.Blocks = append(doc.Blocks, pages.Block{Key: fmt.Sprintf("excerpt-%d", msg.ID), Type: "text", Body: body, Refs: []string{ref}})
 	}
-	if d.TemplateKey != "" {
-		if len(excerpts) > 0 && len(doc.Blocks) == 0 {
-			return out, []pages.Issue{{At: "blocks", Code: "schema_invalid", Hint: "这条回复没有可写入报告的正文或数据，请补充取数后重试"}}, nil
-		}
-		var err error
-		doc, err = pages.Validate(doc, language)
-		if err != nil {
-			return publicationError(out, err)
-		}
+	if len(doc.Blocks) == 0 {
+		return out, []pages.Issue{{At: "refs", Code: "template_data_missing", Hint: "这条回复没有可写入报告的正文或数据，请补充取数后重试"}}, nil
+	}
+	doc, err := pages.Validate(doc, language)
+	if err != nil {
+		return publicationError(out, err)
 	}
 	snapshot, err := pages.ResolveValidated(doc, sources)
 	if err != nil {
 		return publicationError(out, err)
 	}
+	snapshot.Warnings = append(warnings, snapshot.Warnings...)
 	if excerpts != nil && len(dropped) > 0 {
 		snapshot.Warnings = append(snapshot.Warnings, pages.Issue{At: "bindings", Code: "template_data_missing", Hint: "部分模板区块缺少对应资料，请补充取数后再生成"})
 	}
 	out, err = m.pages.PublishWithReceipt(ctx, tx, pages.Publication{
-		PageID: d.PageID, Kind: "conversation", SourceType: "conversation", SourceID: p.conversation,
-		Language: language, PublishKey: key, Actor: p.user.Username, TemplateKey: d.TemplateKey,
+		Kind: "conversation", SourceType: "conversation", SourceID: p.conversation,
+		Language: language, PublishKey: key, Actor: p.user.Username, TemplateKey: templateKey,
 		OwnerID: &p.user.ID, CreatedBy: &p.user.ID, RunID: runID, Snapshot: snapshot, Document: doc,
 	})
 	out.Dropped = dropped
@@ -217,15 +214,21 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 	}
 	newest := replies[0].ID
 	p := pageRefs{db: tx, user: user, conversation: id, onlyMessage: req.MessageID, tools: pageReadTools(tools)}
+	d := pages.Draft{TemplateKey: template.Key, Title: literalPageText(c.Title, 30), Bindings: req.Bindings}
 	if req.Bindings == nil {
 		refs, err := p.history(ctx, req.MessageID)
 		if m.failed(w, r, err) {
 			return
 		}
-		req.Bindings = inferPageBindings(template, refs)
+		if template.ObservationLayout {
+			for _, ref := range refs {
+				d.Refs = append(d.Refs, ref.Ref)
+			}
+		} else {
+			req.Bindings = inferPageBindings(template, refs)
+			d.Bindings = req.Bindings
+		}
 	}
-	d := pages.Draft{TemplateKey: template.Key, Bindings: req.Bindings}
-	d.Header.Title = literalPageText(c.Title, 30)
 	excerpts := slices.DeleteFunc(replies, func(msg Message) bool { return strings.TrimSpace(msg.Content) == "" })
 	slices.Reverse(excerpts)
 	wire, err := json.Marshal(req)

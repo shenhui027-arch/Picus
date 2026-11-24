@@ -226,6 +226,50 @@ func thumbData(block ResolvedBlock) (json.RawMessage, string, bool) {
 		}
 	}
 	bounded, truncated := thumbValue(data, 0)
+	if obj, ok := data.(map[string]any); ok {
+		if thumb, ok := bounded.(map[string]any); ok && oneOf(block.Type, "chart", "sparkline") {
+			if categories := list(thumb["categories"]); len(categories) > 0 {
+				for _, value := range categories {
+					delete(record(value), "labels")
+				}
+			}
+			if raw := list(obj["series"]); len(raw) > 0 {
+				var series []map[string]any
+				seenAxis := map[float64]bool{}
+				for _, value := range raw {
+					row := record(value)
+					axis := count(row["axis"])
+					if len(series) == 3 || len(list(obj["axis_units"])) == 2 && seenAxis[axis] {
+						continue
+					}
+					points := sampleExtrema(samplesOf(list(row["points"])), 5)
+					pairs := make([][2]any, 0, len(points))
+					for _, p := range points {
+						pairs = append(pairs, [2]any{p.at, p.value})
+					}
+					entry := choose(row, "axis", "unit")
+					entry["label"], entry["points"] = truncate(str(row["label"]), 32), pairs
+					seenAxis[axis] = true
+					series = append(series, entry)
+				}
+				thumb["series"] = series
+			}
+			if kind == "heatmap" {
+				var cells []map[string]any
+				var xs, ys []string
+				for _, value := range list(obj["points"]) {
+					point := record(value)
+					x, y := itemID(point["x"]), itemID(point["y"])
+					if !slices.Contains(xs, x) && len(xs) >= 4 || !slices.Contains(ys, y) && len(ys) >= 3 {
+						continue
+					}
+					xs, ys = appendRef(xs, x), appendRef(ys, y)
+					cells = append(cells, choose(point, "x", "y", "value"))
+				}
+				thumb["points"] = cells
+			}
+		}
+	}
 	raw, _ = json.Marshal(bounded)
 	if len(raw) > 1000 {
 		return nil, kind, true

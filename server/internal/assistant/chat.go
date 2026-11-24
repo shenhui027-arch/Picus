@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/agent"
-	"picus/internal/agenttools"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/llm"
@@ -687,16 +686,12 @@ func forward(s *stream, e agent.Event) {
 	case agent.EventThinking:
 		s.send("thinking", map[string]any{"delta": e.Delta, "parent_step_id": e.ParentStepID})
 	case agent.EventStepStart, agent.EventStepEnd:
-		if receipt, ok := pageReceipt(*e.Step); ok {
-			s.send("page", receipt)
-			return
-		}
-		if e.Step.Name == agenttools.PublishPageName {
-			return
-		}
 		step := publicStep(*e.Step)
 		step.Result, step.FullResult = "", "" // fetched with the step when its row is opened
 		s.send(e.Type, map[string]any{"step": step})
+		if receipt, ok := pageReceipt(*e.Step); ok {
+			s.send("page", receipt)
+		}
 	case agent.EventNotice:
 		s.send("notice", map[string]string{"message": e.Message})
 	case agent.EventRetry:

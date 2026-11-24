@@ -33,7 +33,7 @@ var blockPicks = map[string]map[string][]string{
 	"waterfall":   {"get_trace": {"spans"}, "incident": {"ranges"}, "report": {"ranges"}, "platform": {"ranges"}},
 	"log_excerpt": {"query_logql": {"lines"}, "log_samples": {"lines"}},
 	"chart": {
-		"query_promql": {"series", "value", "series.last", "series.max", "series.min", "series.avg", "vector.topk"}, "inspection_run": {"slices", "rows"},
+		"query_promql": {"series", "histogram", "value", "series.last", "series.max", "series.min", "series.avg", "vector.topk"}, "inspection_run": {"slices", "rows"},
 		"log_stats": {"series", "categories", "levels", "services"}, "log_overview": {"patterns"},
 		"platform": {"series", "categories", "slices", "points", "links", "value", "rows"}, "security": {"categories", "slices", "rows"},
 	},

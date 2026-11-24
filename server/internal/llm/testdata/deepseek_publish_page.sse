@@ -6,9 +6,9 @@ data: {"id":"publish-replay","object":"chat.completion.chunk","model":"deepseek-
 
 data: {"id":"publish-replay","object":"chat.completion.chunk","model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"｜DS"},"finish_reason":null}]}
 
-data: {"id":"publish-replay","object":"chat.completion.chunk","model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"ML｜ calls>\n<｜DSML｜ invoke name=\"publish_page\">\n<｜DSML｜ parameter name=\"header\" string=\"false\">{\"title\":\"CPU 趋势\"}</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"blocks\" string=\"false\">["},"finish_reason":null}]}
+data: {"id":"publish-replay","object":"chat.completion.chunk","model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"ML｜ calls>\n<｜DSML｜ invoke name=\"publish_page\">\n<｜DSML｜ parameter name=\"template_key\" string=\"true\">trend-comparison</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"refs\" string=\"false\">["},"finish_reason":null}]}
 
-data: {"id":"publish-replay","object":"chat.completion.chunk","model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"{\"type\":\"chart\",\"kind\":\"line\",\"ref\":\"m2:E17\",\"pick\":\"series\"}]</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>"},"finish_reason":null}]}
+data: {"id":"publish-replay","object":"chat.completion.chunk","model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"\"m2:E17\"]</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>"},"finish_reason":null}]}
 
 data: {"id":"publish-replay","object":"chat.completion.chunk","model":"deepseek-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
 

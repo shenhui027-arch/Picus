@@ -81,6 +81,16 @@
     "copyKey": "Copy template key",
     "openInspections": "Go to inspections",
     "useInAssistant": "Generate in Assistant",
+    "anyReadSource": "Any authorized read result",
+    "notes": {
+      "general-analysis": "Uses the first drawable time series and shows two to four verified metrics if available. The evidence table lists available observations. With no evidence, the assistant answers in text.",
+      "trend-comparison": "Uses the first time series with up to three series in the same unit. One series is enough. With no time series, it uses General analysis.",
+      "error-latency-dual-axis": "Uses recognized error ratios and latency series with a known time unit. Error rate goes on the left and latency on the right. With one signal, the chart uses one axis.",
+      "top-n-ranking": "Uses the first usable vector or table of categories. Values are ranked from high to low. With no categories, it uses General analysis.",
+      "distribution-heatmap": "Uses platform points or a single PromQL histogram grouped by le. Cumulative values and gaps are preserved. With no distribution, it uses General analysis.",
+      "capacity-waterline": "The gauge requires a known ratio or percentage. The area chart keeps the original unit. Each chart can appear alone.",
+      "before-after": "Pairs two distinct windows for the same source, object, metric and unit. If the pair cannot be compared, the available evidence remains visible."
+    },
     "entrypoints": {
       "investigation": "Investigation",
       "inspection": "Inspection",
@@ -98,6 +108,13 @@
       "security_scan": "Security scan"
     },
     "titles": {
+      "general-analysis": "General analysis",
+      "trend-comparison": "Trend comparison",
+      "error-latency-dual-axis": "Error rate and latency",
+      "top-n-ranking": "Top-N ranking",
+      "distribution-heatmap": "Distribution heatmap",
+      "capacity-waterline": "Capacity and utilization",
+      "before-after": "Before and after",
       "rca-investigation": "Root-cause investigation",
       "service-error-spike": "Service error-rate spike",
       "latency-degradation": "Latency degradation",
@@ -113,6 +130,13 @@
       "cert-and-dep-expiry": "Certificate & dependency expiry"
     },
     "summaries": {
+      "general-analysis": "Conclusion, key metrics, trend and evidence",
+      "trend-comparison": "Compare up to three series from one query",
+      "error-latency-dual-axis": "Show error rate and latency on separate axes",
+      "top-n-ranking": "Rank up to ten categories by observation",
+      "distribution-heatmap": "Show distribution points or cumulative buckets",
+      "capacity-waterline": "Current utilization and capacity history",
+      "before-after": "Compare two windows for the same measurement",
       "rca-investigation": "Headline verdict, 5D candidate ranking, evidence table, refutation checklist, and timeline",
       "service-error-spike": "5xx spike attribution: metric cards, error patterns, service topology, and log excerpt",
       "latency-degradation": "Latency regression: P50/P95/P99 stats, latency curve, and critical trace waterfall",

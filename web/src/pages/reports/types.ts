@@ -35,6 +35,8 @@ export type ChartKind =
   | 'scatter'
   | 'sankey';
 
+export type ChartPalette = 'trend' | 'signals' | 'rank' | 'heat' | 'capacity';
+
 export interface Interpolation {
   at?: string;
   ref: string;
@@ -178,6 +180,9 @@ export interface TemplateBlock {
   key: string;
   type: BlockType;
   kind?: ChartKind | string;
+  title?: string;
+  palette?: ChartPalette;
+  orientation?: 'horizontal' | 'vertical';
   width: BlockWidth;
   fold?: boolean;
   slots: string[];
@@ -188,6 +193,8 @@ export interface PageTemplate {
   key: string;
   version: number;
   title: string;
+  purpose?: string;
+  notes?: string;
   entrypoints: string[];
   skills: string[];
   slots: TemplateSlot[];
@@ -458,6 +465,7 @@ export interface ChartSeries {
   points: [number, number | null][];
   unit?: string;
   original_unit?: string;
+  axis?: 0 | 1;
 }
 
 export interface ChartCategory {
@@ -501,6 +509,9 @@ export interface ChartBlockData {
   kind?: ChartKind;
   unit?: string;
   orientation?: 'horizontal' | 'vertical' | string;
+  palette?: ChartPalette;
+  axis_units?: [string, string];
+  time_x?: boolean;
   stack?: boolean;
   threshold?: ResolvedField;
   highlight?: ChartHighlight;

@@ -228,7 +228,7 @@ func (p pageRefs) history(ctx context.Context, preferred int64) ([]historyPageRe
 			if json.Unmarshal(args, &query) == nil {
 				entry.Picks = slices.DeleteFunc(entry.Picks, func(pick string) bool {
 					if query.Instant {
-						return pick == "series" || strings.HasPrefix(pick, "series.")
+						return pick == "series" || pick == "histogram" || strings.HasPrefix(pick, "series.")
 					}
 					return pick == "value" || pick == "vector.topk"
 				})

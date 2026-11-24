@@ -14,29 +14,28 @@ func TestChartDSLWhitelist(t *testing.T) {
 	} {
 		t.Run(extra, func(t *testing.T) {
 			raw := `{"header":{"title":"用量"},"blocks":[{"type":"chart","kind":"bar","ref":"E5","pick":"vector.topk",` + extra + `}]}`
-			d, issues := DecodeDraft(json.RawMessage(raw))
-			if len(issues) == 0 {
-				_, err := Validate(d.Document, "zh-CN")
-				if err == nil || !strings.Contains(err.Error(), "schema_invalid") {
-					t.Fatalf("accepted %s: %v", extra, err)
-				}
-			} else if len(issues) != 1 || issues[0].Code != "schema_invalid" || !strings.HasPrefix(issues[0].At, "blocks[0]") {
-				t.Fatalf("wrong diagnostic: %+v", issues)
+			var d Document
+			err := json.Unmarshal([]byte(raw), &d)
+			if err == nil {
+				_, err = Validate(d, "zh-CN")
+			}
+			if err == nil || !strings.Contains(err.Error(), "schema_invalid") {
+				t.Fatalf("accepted %s: %v", extra, err)
 			}
 		})
 	}
 }
 
 func TestChartDSLResolvesPromQLAndRegisteredTable(t *testing.T) {
-	d, issues := DecodeDraft(json.RawMessage(`{
+	var d Document
+	if err := json.Unmarshal([]byte(`{
 		"header":{"title":"用量"},
 		"blocks":[
 			{"type":"chart","kind":"line","ref":"m42:E1","pick":"series","series":[{"by":"pod"}],"unit":"KiB"},
 			{"type":"chart","kind":"bar","ref":"E2","pick":"rows","series":[{"by":"status"}],"stack":true},
 			{"type":"chart","kind":"line","ref":"E2","pick":"rows","series":[{"by":"host"}]}
-		]}`))
-	if len(issues) != 0 {
-		t.Fatal(issues)
+		]}`), &d); err != nil {
+		t.Fatal(err)
 	}
 	src := map[string]Source{
 		"m42:E1": {Kind: "query_promql", MinRole: "viewer", SourceType: "conversation", SourceID: 1,
@@ -45,7 +44,7 @@ func TestChartDSLResolvesPromQLAndRegisteredTable(t *testing.T) {
 			{"label":"api","status":"fail","host":"h1","at":"2025-11-24T04:00:00Z","value":7,"unit":"count"},
 			{"label":"api","status":"pass","host":"h1","at":"2025-11-24T04:01:00Z","value":3,"unit":"count"}]}`)},
 	}
-	out, err := Resolve(d.Document, "zh-CN", src)
+	out, err := Resolve(d, "zh-CN", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +69,7 @@ func TestChartDSLResolvesPromQLAndRegisteredTable(t *testing.T) {
 
 func TestTemplateDraftUsesBoundSources(t *testing.T) {
 	d, issues := DecodeDraft(json.RawMessage(`{"template_key":"service-error-spike","bindings":{
-		"scope":{"ref":"E1","pick":"scope"},"error_rate":"m2:E17","qps":"E3","error_groups":"E4"}}`))
+		"scope":"E1","error_rate":"m2:E17","qps":"E3","error_groups":"E4"}}`))
 	if len(issues) != 0 {
 		t.Fatal(issues)
 	}
@@ -81,7 +80,7 @@ func TestTemplateDraftUsesBoundSources(t *testing.T) {
 		"E3":     {Kind: "query_promql", MinRole: "viewer", Result: rangeResult},
 		"E4":     {Kind: "query_promql", MinRole: "viewer", Result: json.RawMessage(`{"mode":"instant","items":[{"value":7}]}`)},
 	}
-	doc, dropped, issues := ExpandTemplate(d, src, false)
+	_, doc, dropped, _, issues := ExpandDraft(d, src, false)
 	if len(issues) != 0 || len(dropped) != 3 || len(doc.Blocks) != 4 {
 		t.Fatalf("bad layout: blocks=%+v, dropped=%v, issues=%v", doc.Blocks, dropped, issues)
 	}

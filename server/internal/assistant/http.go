@@ -215,7 +215,7 @@ func (m *Module) attachSteps(ctx context.Context, msgs []Message) error {
 			return fmt.Errorf("load steps of replies: %w", err)
 		}
 		for _, step := range found {
-			if step.Name == agenttools.PublishPageName {
+			if step.Name == agenttools.PublishPageName && step.Status == agent.StepOK {
 				continue
 			}
 			byRun[step.RunID] = append(byRun[step.RunID], publicStep(step))

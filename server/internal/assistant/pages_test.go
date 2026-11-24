@@ -62,6 +62,31 @@ func TestReportExcerptDropsProtocol(t *testing.T) {
 	}
 }
 
+func TestPagePublicationStreamsFailedStepsAndSuccessReceipt(t *testing.T) {
+	w := httptest.NewRecorder()
+	s, err := newStream(w, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := agent.Step{ID: 1, Kind: agent.StepTool, Name: agenttools.PublishPageName, Status: agent.StepRunning}
+	forward(s, agent.Event{Type: agent.EventStepStart, Step: &step})
+	step.Status, step.Error = agent.StepError, "工具提交未通过校验"
+	step.Result = `{"ok":false,"errors":[{"at":"header.title","code":"schema_invalid"}]}`
+	forward(s, agent.Event{Type: agent.EventStepEnd, Step: &step})
+	step.ID, step.Ref, step.Status, step.Error = 2, "E2", agent.StepOK, ""
+	step.Result = `{"page_id":42,"version":1,"path":"/reports/42"}`
+	forward(s, agent.Event{Type: agent.EventStepEnd, Step: &step})
+	wire := w.Body.String()
+	for _, want := range []string{"event: step_start", `"status":"error"`, `"status":"ok"`, "event: page", `"page_id":42`} {
+		if !strings.Contains(wire, want) {
+			t.Fatalf("missing %q in %s", want, wire)
+		}
+	}
+	if strings.Count(wire, "event: step_end") != 2 || strings.Contains(wire, "header.title") {
+		t.Fatalf("unexpected stream events: %s", wire)
+	}
+}
+
 func TestConversationPageReferences(t *testing.T) {
 	setup(t)
 	ctx := context.Background()
@@ -95,7 +120,7 @@ func TestConversationPageReferences(t *testing.T) {
 		t.Fatal("no source run")
 	}
 	ref := fmt.Sprintf("m%d:E1", first.ID)
-	draft := fmt.Sprintf(`{"header":{"title":"Pod 用量"},"blocks":[{"type":"chart","kind":"bar","ref":%q,"pick":"vector.topk","series":[{"by":"pod"}]}]}`, ref)
+	draft := fmt.Sprintf(`{"template_key":"top-n-ranking","title":"Pod 用量","refs":[%q]}`, ref)
 	verifyPublish := func() pages.Receipt {
 		t.Helper()
 		model := llmtest.NewScripted(

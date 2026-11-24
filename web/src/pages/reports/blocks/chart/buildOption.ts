@@ -74,6 +74,7 @@ function buildLineOrAreaOption(
   const spanMs = Math.max(0, maxT - minT);
   const includeDate = spanMs > 20 * 3_600_000;
   const unit = data.unit || series[0]?.unit;
+  const axisUnits = data.axis_units;
   const thresholdVal = resolveThreshold(data);
 
   const hlStart = typeof data.highlight?.start === 'number' ? data.highlight.start : null;
@@ -81,8 +82,11 @@ function buildLineOrAreaOption(
   const showLegend = series.length > 1;
 
   const echartsSeries = series.map((s, idx) => {
-    const color = seriesColor(theme, idx);
     const sUnit = s.unit || unit;
+    const axis = axisUnits ? s.axis ?? 0 : 0;
+    const signal = sUnit === '%' || sUnit === 'ratio' ? theme.danger : theme.accent;
+    const color = data.palette === 'signals' ? signal : data.palette === 'capacity' && idx === 0 ? theme.accent : seriesColor(theme, idx);
+    const peers = series.slice(0, idx).filter(row => (row.axis ?? 0) === axis).length;
     const isPrimary = idx === 0;
     const markLine =
       isPrimary && thresholdVal !== null
@@ -113,11 +117,12 @@ function buildLineOrAreaOption(
     return {
       name: s.label || `S${idx + 1}`,
       type: 'line' as const,
+      yAxisIndex: axis,
       showSymbol: s.points.length <= 2,
       symbolSize: 5,
       smooth: false,
       connectNulls: false,
-      lineStyle: { width: 1.75, color },
+      lineStyle: { width: 1.75, color, type: data.palette === 'signals' ? (['solid', 'dashed', 'dotted'] as const)[peers % 3] : undefined },
       itemStyle: { color },
       areaStyle: filled
         ? {
@@ -140,6 +145,23 @@ function buildLineOrAreaOption(
       markArea,
       data: s.points.map(([ts, v]) => [ts, v]),
     };
+  });
+
+  const valueAxis = (axisUnit: string | undefined, color: string, right = false) => ({
+    type: 'value' as const,
+    position: right ? 'right' as const : 'left' as const,
+    name: axisUnits ? axisUnit === 'ratio' ? '%' : axisUnit : undefined,
+    nameTextStyle: { color },
+    splitNumber: 4,
+    axisLine: { show: false },
+    axisTick: { show: false },
+    splitLine: { show: !right, lineStyle: { color: theme.panel2, type: 'dashed' as const } },
+    axisLabel: {
+      color,
+      fontFamily: theme.fontMono,
+      fontSize: 10,
+      formatter: (val: number) => safeRichText(formatMetricValue(val, axisUnit)),
+    },
   });
 
   return {
@@ -186,7 +208,7 @@ function buildLineOrAreaOption(
           }
         : undefined,
       grid: {
-        top: showLegend ? 32 : 14,
+        top: axisUnits ? 48 : showLegend ? 32 : 14,
         right: 14,
         bottom: 24,
         left: 10,
@@ -206,19 +228,9 @@ function buildLineOrAreaOption(
           formatter: (val: number) => safeRichText(formatTimePoint(val, timezone, includeDate)),
         },
       },
-      yAxis: {
-        type: 'value',
-        splitNumber: 4,
-        axisLine: { show: false },
-        axisTick: { show: false },
-        splitLine: { lineStyle: { color: theme.panel2, type: 'dashed' } },
-        axisLabel: {
-          color: theme.dim,
-          fontFamily: theme.fontMono,
-          fontSize: 10,
-          formatter: (val: number) => safeRichText(formatMetricValue(val, unit)),
-        },
-      },
+      yAxis: axisUnits
+        ? [valueAxis(axisUnits[0], theme.danger), valueAxis(axisUnits[1], theme.accent, true)]
+        : valueAxis(unit, theme.dim),
       series: echartsSeries,
     },
   };
@@ -283,7 +295,7 @@ function buildBarOption(
   };
 
   const echartsSeries = seriesNames.map((sName, idx) => {
-    const color = seriesColor(theme, idx);
+    const color = data.palette === 'rank' ? theme.accent : seriesColor(theme, idx);
     return {
       name: sName,
       type: 'bar' as const,
@@ -456,6 +468,7 @@ function buildPieOption(
 function buildHeatmapOption(
   data: ChartBlockData,
   theme: ChartTheme,
+  timezone: string | undefined,
   compact?: boolean,
 ): CompiledChartOption | null {
   const pts = data.points ?? [];
@@ -471,14 +484,19 @@ function buildHeatmapOption(
   }
   const xIndex = new Map(xs.map((x, idx) => [x, idx]));
   const yIndex = new Map(ys.map((y, idx) => [y, idx]));
+  const formatX = (value: string) => data.time_x && Number.isFinite(Number(value))
+    ? formatTimePoint(Number(value), timezone, Number(xs.at(-1)) - Number(xs[0]) > 20 * 3_600_000)
+    : value;
 
   const vals: number[] = [];
   const matrixData: [number, number, number][] = [];
   for (const p of pts) {
-    const val = typeof p.value === 'number' && Number.isFinite(p.value) ? p.value : 0;
+    if (typeof p.value !== 'number' || !Number.isFinite(p.value)) continue;
+    const val = p.value;
     vals.push(val);
     matrixData.push([xIndex.get(String(p.x)) ?? 0, yIndex.get(String(p.y)) ?? 0, val]);
   }
+  if (matrixData.length === 0) return null;
   const minVal = Math.min(...vals);
   const maxVal = Math.max(...vals, minVal + 1e-6);
 
@@ -494,7 +512,7 @@ function buildHeatmapOption(
           const item = raw as { value?: [number, number, number] };
           const [xi, yi, val] = item.value ?? [0, 0, 0];
           const formatted = formatMetricValue(val, data.unit);
-          return `${safeRichText(xs[xi] ?? '')} · ${safeRichText(ys[yi] ?? '')}\n${safeRichText(formatted)}`;
+          return `${safeRichText(formatX(xs[xi] ?? ''))} · ${safeRichText(ys[yi] ?? '')}\n${safeRichText(formatted)}`;
         },
       },
       grid: {
@@ -510,7 +528,7 @@ function buildHeatmapOption(
         axisLine: { lineStyle: { color: theme.line } },
         axisTick: { show: false },
         splitArea: { show: false },
-        axisLabel: { color: theme.dim, fontFamily: theme.fontMono, fontSize: 10, hideOverlap: true },
+        axisLabel: { color: theme.dim, fontFamily: theme.fontMono, fontSize: 10, hideOverlap: true, formatter: formatX },
       },
       yAxis: {
         type: 'category',
@@ -531,7 +549,7 @@ function buildHeatmapOption(
         text: [formatMetricValue(maxVal, data.unit), formatMetricValue(minVal, data.unit)],
         textStyle: { color: theme.dim, fontFamily: theme.fontMono, fontSize: 10 },
         inRange: {
-          color: [theme.panel2, theme.accent, theme.warn, theme.danger],
+          color: data.palette === 'heat' ? [theme.panel2, theme.accent] : [theme.panel2, theme.accent, theme.warn, theme.danger],
         },
       },
       series: [
@@ -575,7 +593,7 @@ function buildGaugeOption(
     if (pct >= thrPct) toneColor = theme.danger;
     else if (pct >= thrPct * 0.8) toneColor = theme.warn;
   } else {
-    toneColor = theme.accent;
+    toneColor = data.palette === 'capacity' ? theme.ok : theme.accent;
   }
 
   const formattedVal = formatMetricValue(raw, unit);
@@ -876,7 +894,7 @@ export function compileChartOption(
     case 'donut':
       return buildPieOption(data, true, theme, opts.resolveSliceLabel, opts.compact);
     case 'heatmap':
-      return buildHeatmapOption(data, theme, opts.compact);
+      return buildHeatmapOption(data, theme, opts.timezone, opts.compact);
     case 'gauge':
     case 'progress':
       return buildGaugeOption(data, kind, theme, opts.compact);

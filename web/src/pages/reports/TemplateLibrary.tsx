@@ -249,6 +249,7 @@ function sampleDataForBlock(tplKey: string, blk: TemplateBlock): unknown {
     case 'sparkline':
     case 'chart': {
       const kind = blk.kind ?? 'line';
+      const palette = blk.palette;
       if (kind === 'pie' || kind === 'donut') {
         return {
           kind,
@@ -262,10 +263,12 @@ function sampleDataForBlock(tplKey: string, blk: TemplateBlock): unknown {
       if (kind === 'bar' || kind === 'stacked_bar') {
         return {
           kind,
+          palette,
+          orientation: blk.orientation,
           categories: [
+            { label: 'C', value: 91 },
             { label: 'A', value: 72 },
             { label: 'B', value: 48 },
-            { label: 'C', value: 91 },
             { label: 'D', value: 36 },
           ],
         };
@@ -273,6 +276,7 @@ function sampleDataForBlock(tplKey: string, blk: TemplateBlock): unknown {
       if (kind === 'heatmap') {
         return {
           kind,
+          palette,
           points: [
             { x: '1', y: 'a', value: 2 },
             { x: '2', y: 'a', value: 8 },
@@ -284,7 +288,7 @@ function sampleDataForBlock(tplKey: string, blk: TemplateBlock): unknown {
         };
       }
       if (kind === 'gauge' || kind === 'progress') {
-        return { kind, field: { ref: 'f', pick: 'p', value: 76, unit: '%', state: 'ok' } };
+        return { kind, palette, field: { ref: 'f', pick: 'p', value: 76, unit: '%', state: 'ok' } };
       }
       if (kind === 'scatter') {
         return {
@@ -308,8 +312,15 @@ function sampleDataForBlock(tplKey: string, blk: TemplateBlock): unknown {
           ],
         };
       }
+      if (palette === 'signals') {
+        return { kind, palette, axis_units: ['%', 'ms'], series: [
+          { label: 'Errors', unit: '%', points: [[1, 1], [2, 2], [3, 1], [4, 3.8], [5, 2.4]] },
+          { label: 'Latency', unit: 'ms', axis: 1, points: [[1, 210], [2, 200], [3, 290], [4, 315], [5, 285]] },
+        ] };
+      }
       return {
         kind,
+        palette,
         series: [
           {
             label: blk.key,
@@ -323,6 +334,7 @@ function sampleDataForBlock(tplKey: string, blk: TemplateBlock): unknown {
               [7, 42],
             ],
           },
+          ...(tplKey === 'trend-comparison' ? [{ label: 'Secondary', points: [[1, 40], [2, 28], [3, 31], [4, 35], [5, 53], [6, 64], [7, 62]] }] : []),
         ],
       };
     }
@@ -345,7 +357,7 @@ function buildCoverBlocks(
       key: blk.key,
       type: blk.type,
       kind: blk.kind,
-      title: blk.type === 'callout' ? t('pages.conclusion.title') : t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.key }),
+      title: blk.title || (blk.type === 'callout' ? t('pages.conclusion.title') : t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.key })),
       title_key: blk.type === 'callout' ? 'pages.conclusion.title' : undefined,
       state: showExample ? 'ok' : 'missing',
       data: showExample ? sampleDataForBlock(tpl.key, blk) : undefined,
@@ -386,7 +398,7 @@ function TemplateCard({
         <CoverPreview
           cover={cover}
           object={tpl.key}
-          summary={t(`templates.summaries.${tpl.key}`, { defaultValue: title })}
+          summary={t(`templates.summaries.${tpl.key}`, { defaultValue: tpl.purpose || title })}
           path={`${tpl.blocks.length} ${t('templates.blocksUnit')}`}
           status={showExample ? 'done' : undefined}
           example={showExample && tpl.example}
@@ -623,7 +635,7 @@ export function TemplateLibrary() {
               <CoverPreview
                 cover={selectedCover}
                 object={selected.key}
-                summary={t(`templates.summaries.${selected.key}`, { defaultValue: selectedTitle })}
+                summary={t(`templates.summaries.${selected.key}`, { defaultValue: selected.purpose || selectedTitle })}
                 path={`${selected.blocks.length} ${t('templates.blocksUnit')}`}
                 status={showExample ? 'done' : undefined}
                 example={showExample && selected.example}
@@ -658,7 +670,7 @@ export function TemplateLibrary() {
                     )}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-1">
-                      <span className="font-mono text-xs font-medium text-fg">{blk.key}</span>
+                      <span className="text-xs font-medium text-fg">{blk.title || blk.key}</span>
                       <div className="flex items-center gap-1">
                         <Badge tone="neutral">
                           {blk.kind ? `${blk.type}:${blk.kind}` : blk.type}
@@ -681,6 +693,7 @@ export function TemplateLibrary() {
                 <Blocks size={13} aria-hidden />
                 {t('templates.slotsTitle', { count: selected.slots.length })}
               </h3>
+              {selected.notes && <p className="text-xs leading-5 text-muted">{t(`templates.notes.${selected.key}`, { defaultValue: selected.notes })}</p>}
               <div className="overflow-hidden rounded-md border border-panel-2">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-panel-2 bg-bg/70 text-[11px] text-dim">
@@ -703,7 +716,7 @@ export function TemplateLibrary() {
                         </td>
                         <td className="px-2.5 py-1.5 text-muted">{slot.label}</td>
                         <td className="px-2.5 py-1.5 font-mono text-[10.5px] text-dim">
-                          {slot.sources.map(s => `${s.kind}:${s.pick}`).join(' · ')}
+                          {slot.sources.map(s => s.kind === '*' ? t('templates.anyReadSource') : s.pick ? `${s.kind}:${s.pick}` : s.kind).join(' · ')}
                         </td>
                       </tr>
                     ))}

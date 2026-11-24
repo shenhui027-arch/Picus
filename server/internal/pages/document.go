@@ -16,8 +16,14 @@ import (
 )
 
 const (
-	MaxDocumentBytes = 16 * 1024
-	MaxSnapshotBytes = 256 * 1024
+	MaxDocumentBytes   = 16 * 1024
+	MaxSnapshotBytes   = 256 * 1024
+	headerTitleLimit   = 30
+	headerSummaryLimit = 40
+	headerBadgeLimit   = 4
+	textBlockLimit     = 2
+	textBodyLimit      = 200
+	englishBodyLimit   = 120
 )
 
 type Document struct {
@@ -116,6 +122,7 @@ type Block struct {
 	Center       string              `json:"center,omitempty"`
 	Unit         string              `json:"unit,omitempty"`
 	Orientation  string              `json:"orientation,omitempty"`
+	Palette      string              `json:"palette,omitempty"`
 	Stack        bool                `json:"stack,omitempty"`
 	Depth        int                 `json:"depth,omitempty"`
 	Limit        int                 `json:"limit,omitempty"`
@@ -130,6 +137,7 @@ type Block struct {
 	Columns      []Column            `json:"columns,omitempty"`
 	Series       []map[string]string `json:"series,omitempty"`
 	ThresholdRef *Field              `json:"threshold_ref,omitempty"`
+	SecondaryRef *Field              `json:"secondary_ref,omitempty"`
 	Highlight    json.RawMessage     `json:"highlight,omitempty"`
 	Marks        []Mark              `json:"marks,omitempty"`
 	Sort         *Sort               `json:"sort,omitempty"`
@@ -178,6 +186,7 @@ func (b *Block) UnmarshalJSON(raw []byte) error {
 	if kind == "chart" {
 		for _, field := range []struct{ key, allowed string }{
 			{"threshold_ref", "label ref pick series unit"},
+			{"secondary_ref", "ref pick unit"},
 			{"highlight", "ids text start end"},
 		} {
 			rawField := bytes.TrimSpace(fields[field.key])
@@ -245,7 +254,7 @@ var blockFields = map[string]string{
 	"action_list": "items",
 	"waterfall":   "ref pick highlight",
 	"log_excerpt": "ref pick rows highlight",
-	"chart":       "kind ref pick series unit limit orientation highlight threshold_ref stack",
+	"chart":       "kind ref pick series unit limit orientation palette highlight threshold_ref secondary_ref stack",
 }
 
 var itemFields = map[string]string{
@@ -369,20 +378,24 @@ func validField(f Field, denominator bool) bool {
 		(f.Of == nil || denominator && validField(*f.Of, false))
 }
 
+func blockTitleLimit(kind, language string) int {
+	if kind == "callout" {
+		return 30
+	}
+	if language == "en" {
+		return 32
+	}
+	return 16
+}
+
 func validateBlock(b Block, language string) error {
 	bad := func(at, hint string) error { return Issue{At: at, Code: "schema_invalid", Hint: hint} }
-	titleLimit := 16
-	if language == "en" {
-		titleLimit = 32
-	}
-	if b.Type == "callout" {
-		titleLimit = 30
-	}
+	titleLimit := blockTitleLimit(b.Type, language)
 	if IsProtocolText(b.Title) {
 		return bad("title", "use prose without tool calls or raw JSON")
 	}
 	if !validLabel(b.Title, b.TitleKey, titleLimit) {
-		return bad("title", "invalid block title or title key")
+		return bad("title", fmt.Sprintf("use a title of at most %d characters or a title_key", titleLimit))
 	}
 	if !oneOf(b.Width, "", "full", "half", "two-thirds", "one-third") {
 		return bad("width", "unsupported width")
@@ -505,12 +518,12 @@ func validateBlock(b Block, language string) error {
 		if IsProtocolText(b.Body) {
 			return bad("body", "use prose without tool calls or raw JSON")
 		}
-		ok := short(b.Body, 200)
+		ok := short(b.Body, textBodyLimit)
 		if language == "en" {
-			ok = len(strings.Fields(b.Body)) <= 120
+			ok = len(strings.Fields(b.Body)) <= englishBodyLimit
 		}
 		if !present(b.Body) || !ok || !safeMarkdown(b.Body) {
-			return bad("body", "text length or Markdown is invalid")
+			return bad("body", "use nonempty Markdown up to 200 characters (120 words in English), with only console links")
 		}
 	case "callout":
 		if (!present(b.Title) && b.TitleKey == "") || len(b.Points) > 2 || !oneOf(b.Tone, "", "ok", "warn", "bad", "info") {
@@ -568,6 +581,13 @@ func validateBlock(b Block, language string) error {
 		if !short(b.Unit, 24) || (b.Stack && !oneOf(b.Kind, "bar", "stacked_bar")) {
 			return bad("unit", "unit is limited to 24 characters and stack is only available for bars")
 		}
+		if !oneOf(b.Palette, "", "trend", "signals", "rank", "heat", "capacity") {
+			return bad("palette", "use a registered chart palette")
+		}
+		if b.SecondaryRef != nil && (b.Kind != "line" || b.Pick != "series" || b.SecondaryRef.Pick != "series" || b.SecondaryRef.Ref == b.Ref ||
+			b.Unit == "" || b.SecondaryRef.Unit == "" || !validField(*b.SecondaryRef, false)) {
+			return bad("secondary_ref", "a second axis requires a different time series with a known unit")
+		}
 		if len(b.Series) > 0 && (len(b.Series) != 1 || len(b.Series[0]) != 1 || !keyPattern.MatchString(b.Series[0]["by"]) ||
 			!oneOf(b.Kind, "line", "area", "bar", "stacked_bar", "pie", "donut")) {
 			return bad("series", "use a single {by: label} on line, area, bar, pie or donut charts")
@@ -591,12 +611,14 @@ func Validate(doc Document, language string) (Document, error) {
 		return Document{}, err
 	}
 	header := checked.Header
-	if IsProtocolText(header.Title) || IsProtocolText(header.Summary) {
-		return Document{}, Issue{At: "header", Code: "schema_invalid", Hint: "use prose without tool calls or raw JSON"}
+	if IsProtocolText(header.Title) || (!present(header.Title) && header.TitleKey == "") || !validLabel(header.Title, header.TitleKey, headerTitleLimit) {
+		return Document{}, Issue{At: "header.title", Code: "schema_invalid", Hint: "use a nonempty plain title up to 30 characters, or a title_key on its own"}
 	}
-	if (!present(header.Title) && header.TitleKey == "") || !validLabel(header.Title, header.TitleKey, 30) ||
-		!validLabel(header.Summary, header.SummaryKey, 40) || len(header.Badges) > 4 {
-		return Document{}, Issue{At: "header", Code: "schema_invalid", Hint: "invalid title, summary or badge count"}
+	if IsProtocolText(header.Summary) || !validLabel(header.Summary, header.SummaryKey, headerSummaryLimit) {
+		return Document{}, Issue{At: "header.summary", Code: "schema_invalid", Hint: "omit it or use plain prose up to 40 characters, or a summary_key on its own"}
+	}
+	if len(header.Badges) > headerBadgeLimit {
+		return Document{}, Issue{At: "header.badges", Code: "schema_invalid", Hint: "use at most four badges"}
 	}
 	if !within(len(checked.Blocks), 1, 12) {
 		return Document{}, Issue{At: "blocks", Code: "schema_invalid", Hint: "page requires one to 12 blocks"}
@@ -609,7 +631,7 @@ func Validate(doc Document, language string) (Document, error) {
 		if b.Key == "" {
 			b.Key = fmt.Sprintf("%s-%d", b.Type, types[b.Type])
 		}
-		if !keyPattern.MatchString(b.Key) || keys[b.Key] || types["text"] > 2 {
+		if !keyPattern.MatchString(b.Key) || keys[b.Key] || types["text"] > textBlockLimit {
 			return Document{}, Issue{At: at, Code: "schema_invalid", Hint: "invalid key, duplicate key or too many text blocks"}
 		}
 		keys[b.Key] = true
@@ -620,9 +642,9 @@ func Validate(doc Document, language string) (Document, error) {
 			b.Width = "full"
 		}
 	}
-	for _, f := range checked.Header.Badges {
+	for i, f := range checked.Header.Badges {
 		if !validField(f, false) {
-			return Document{}, Issue{At: "header.badges", Code: "schema_invalid", Hint: "invalid badge selector"}
+			return Document{}, Issue{At: fmt.Sprintf("header.badges[%d]", i), Code: "schema_invalid", Hint: "use a valid ref and scalar pick, for example {\"ref\":\"E1\",\"pick\":\"value\"} for an instant metric"}
 		}
 	}
 	return checked, nil

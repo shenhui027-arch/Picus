@@ -5,15 +5,18 @@ import "slices"
 // PageTemplate declares the data and layout shared by the template library and publishers.
 // Cover lists stable block keys in display order. Example marks a template preview.
 type PageTemplate struct {
-	Key         string          `json:"key"`
-	Version     int             `json:"version"`
-	Title       string          `json:"title"`
-	Entrypoints []string        `json:"entrypoints"`
-	Skills      []string        `json:"skills"`
-	Slots       []TemplateSlot  `json:"slots"`
-	Blocks      []TemplateBlock `json:"blocks"`
-	Cover       []string        `json:"cover"`
-	Example     bool            `json:"example"`
+	Key               string          `json:"key"`
+	Version           int             `json:"version"`
+	Title             string          `json:"title"`
+	Purpose           string          `json:"purpose,omitempty"`
+	Notes             string          `json:"notes,omitempty"`
+	Entrypoints       []string        `json:"entrypoints"`
+	Skills            []string        `json:"skills"`
+	Slots             []TemplateSlot  `json:"slots"`
+	Blocks            []TemplateBlock `json:"blocks"`
+	Cover             []string        `json:"cover"`
+	Example           bool            `json:"example"`
+	ObservationLayout bool            `json:"-"`
 }
 
 type TemplateSlot struct {
@@ -34,6 +37,9 @@ type TemplateBlock struct {
 	Key           string   `json:"key"`
 	Type          string   `json:"type"`
 	Kind          string   `json:"kind,omitempty"`
+	Title         string   `json:"title,omitempty"`
+	Palette       string   `json:"palette,omitempty"`
+	Orientation   string   `json:"orientation,omitempty"`
 	Width         string   `json:"width"`
 	Fold          bool     `json:"fold,omitempty"`
 	Slots         []string `json:"slots"`
@@ -86,7 +92,9 @@ func (t PageTemplate) bind(bindings map[string]TemplateBinding, sources map[stri
 			addIssue(slot.Key, "ref_expired", "query the source again")
 		case source.Forbidden:
 			addIssue(slot.Key, "ref_forbidden", "choose an authorized source")
-		case !slices.Contains(slot.Sources, SlotSource{source.Kind, binding.Pick}):
+		case !slices.ContainsFunc(slot.Sources, func(choice SlotSource) bool {
+			return (choice.Kind == source.Kind || choice.Kind == "*") && choice.Pick == binding.Pick
+		}):
 			addIssue(slot.Key, "template_slot_mismatch", slot.Label)
 		default:
 			bound[slot.Key] = true
@@ -168,7 +176,7 @@ func optional(key, label string, sources ...SlotSource) TemplateSlot {
 func platform(pick string) SlotSource { return SlotSource{"platform", pick} }
 func prom(pick string) SlotSource     { return SlotSource{"query_promql", pick} }
 
-var pageTemplates = []PageTemplate{
+var pageTemplates = append(artifactTemplates(), []PageTemplate{
 	{
 		Key: "rca-investigation", Version: 1, Title: "故障根因调查",
 		Entrypoints: []string{"investigation"},
@@ -444,4 +452,4 @@ var pageTemplates = []PageTemplate{
 		},
 		Cover: []string{"counts", "expiry"},
 	},
-}
+}...)

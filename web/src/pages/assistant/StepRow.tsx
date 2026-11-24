@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { memo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
+import { stepFailureReason } from './activity';
 import { MarkdownBlocks } from './MarkdownBlocks';
 import type { Step } from './types';
 
@@ -74,6 +75,7 @@ function StepResult({ step, loadStep, title, empty }: { step: Step; loadStep: Lo
   const result = step.result || loaded.data?.result || '';
   const concluded = step.concluded || loaded.data?.concluded;
   const detail = concluded ? step.full_result || loaded.data?.full_result || '' : '';
+  const failure = stepFailureReason(step, result);
   if (result && detail) {
     // The model read only the tool's conclusion; people see the detail beneath it.
     return (
@@ -83,8 +85,14 @@ function StepResult({ step, loadStep, title, empty }: { step: Step; loadStep: Lo
       </>
     );
   }
-  if (result) return <Block title={concluded ? t('steps.conclusion') : title}>{result}</Block>;
-  return empty ? <p className="m-0 text-[13px] text-dim">{empty}</p> : null;
+  return (
+    <>
+      {failure && <p className="m-0 min-w-0 truncate text-xs leading-5 text-bad-text" title={failure}>{failure}</p>}
+      {result
+        ? <Block title={concluded ? t('steps.conclusion') : title}>{result}</Block>
+        : !failure && empty && <p className="m-0 text-[13px] text-dim">{empty}</p>}
+    </>
+  );
 }
 
 function seconds(ms: number): string {

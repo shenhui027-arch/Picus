@@ -133,6 +133,9 @@ func blockRefs(b Block) []string {
 	if b.ThresholdRef != nil {
 		refs = appendRef(refs, b.ThresholdRef.Ref)
 	}
+	if b.SecondaryRef != nil {
+		refs = appendRef(refs, b.SecondaryRef.Ref)
+	}
 	for _, item := range b.Items {
 		for _, ref := range append(slices.Clone(item.Refs), item.Ref, item.BeforeRef, item.AfterRef) {
 			refs = appendRef(refs, ref)

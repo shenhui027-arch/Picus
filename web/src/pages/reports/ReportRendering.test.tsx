@@ -10,6 +10,7 @@ import { MessageList } from '../assistant/MessageList';
 import { ReportPanel } from '../investigate/ReportPanel';
 import type { Report } from '../investigate/api';
 import { ReportsGalleryPage } from './ReportsGalleryPage';
+import { TemplateLibrary } from './TemplateLibrary';
 import { PageView } from './blocks/PageView';
 import type { GalleryResult, PageDetail, PageSummary } from './types';
 
@@ -41,6 +42,20 @@ function render(node: ReactNode, client = new QueryClient(), path = '/') {
 }
 
 const timestamp = '2026-11-24T00:00:00Z';
+
+it('renders the dual-axis template as a labeled two-color SVG example', () => {
+  const client = new QueryClient();
+  client.setQueryData(['pages', 'templates'], { items: [{
+    key: 'error-latency-dual-axis', title: '错误率与延迟', version: 1, entrypoints: ['assistant'],
+    skills: [], slots: [], blocks: [{ key: 'signals', type: 'chart', kind: 'line', palette: 'signals', width: 'full', slots: [] }],
+    cover: ['signals'], example: true,
+  }] });
+  const html = render(<TemplateLibrary />, client);
+  expect(html).toContain('Error rate and latency');
+  expect(html).toContain(i18n.t('reports:templates.exampleBadge'));
+  expect(html).toContain('stroke="var(--color-bad)"');
+  expect(html).toContain('stroke="var(--color-accent-fg)"');
+});
 
 it('renders a published page on its assistant reply using the receipt version and an SVG preview', () => {
   const client = new QueryClient();

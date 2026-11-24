@@ -13,12 +13,23 @@ import (
 
 const PublishPageName = "publish_page"
 
+type publishFeedback struct {
+	OK       bool                          `json:"ok"`
+	Errors   []pages.Issue                 `json:"errors"`
+	Slots    map[string][]pages.SlotSource `json:"slots,omitempty"`
+	Notes    string                        `json:"notes,omitempty"`
+	Example  json.RawMessage               `json:"example,omitempty"`
+	Fallback string                        `json:"fallback,omitempty"`
+}
+
+const maxPublishRejections = 3
+
 // PublishPage builds a tool scoped to a conversation or other page publisher.
 func PublishPage(publish func(context.Context, auth.User, pages.Draft, []agent.Step) (pages.Receipt, []pages.Issue, error)) agent.Tool {
 	return agent.Tool{
 		Name: PublishPageName, Source: "builtin", MinRole: "viewer",
 		Brief:       "需要图表、对比或正式报告时，用已有依据发布报告卡片。",
-		Description: "用已有数据发布报告。优先填 template_key 和 bindings，引用本轮 E5 或历史 m42:E5。无合适模板时填 header.title 和 blocks：text 填 body 和 refs，chart 填 kind、ref、pick（趋势用 line 和 series）。发布后简答，校验失败按提示修正。",
+		Description: "用已有依据发布固定模板。bindings 填槽位到引用号的映射，或给 refs 自动配位。省略模板时用通用分析。title、conclusion 各选填一句。缺数据的块省略，无依据时用文字。例 " + pages.MinimalDraftExample + "\n模板（键 用途 [槽位]）\n" + pages.DraftTemplateCatalog(),
 		Schema:      pages.DraftSchema(),
 		RunWithSteps: func(ctx context.Context, user auth.User, args json.RawMessage, steps []agent.Step) (agent.ToolResult, error) {
 			masked, _ := redact.String(string(args))
@@ -34,18 +45,25 @@ func PublishPage(publish func(context.Context, auth.User, pages.Draft, []agent.S
 				}
 				issues = problems
 			}
-			rejections := 0
+			rejections := 1 // This rejected submission counts toward the limit.
 			for _, step := range steps {
-				if step.Name == PublishPageName && step.Status == agent.StepError && json.Valid([]byte(step.Result)) {
+				if step.Name != PublishPageName || step.Status != agent.StepError {
+					continue
+				}
+				var previous publishFeedback
+				if json.Unmarshal([]byte(step.Result), &previous) == nil && !previous.OK && len(previous.Errors) > 0 {
 					rejections++
 				}
 			}
-			fallback := rejections >= 3
-			reply := struct {
-				OK       bool          `json:"ok"`
-				Errors   []pages.Issue `json:"errors"`
-				Fallback string        `json:"fallback,omitempty"`
-			}{Errors: slices.Clone(issues[:min(len(issues), 5)])}
+			fallback := rejections >= maxPublishRejections || len(issues) == 1 && issues[0].Code == "template_data_missing"
+			reply := publishFeedback{Errors: slices.Clone(issues[:min(len(issues), 5)]), Example: json.RawMessage(pages.MinimalDraftExample)}
+			if template, ok := pages.Template(draft.TemplateKey); ok {
+				reply.Notes = template.Notes
+				reply.Slots = make(map[string][]pages.SlotSource, len(template.Slots))
+				for _, slot := range template.Slots {
+					reply.Slots[slot.Key] = slot.Sources
+				}
+			}
 			if fallback {
 				reply.Fallback = "text_only"
 			}

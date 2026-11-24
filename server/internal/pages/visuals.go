@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"maps"
+	"math"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -475,6 +478,9 @@ func sampleExtrema(points []sample, limit int) []sample {
 func (r *resolver) chart(b Block, s Source, data map[string]any) (any, bool, string, error) {
 	h, _ := parseHighlight(b.Highlight)
 	out := map[string]any{"kind": b.Kind, "unit": b.Unit}
+	if b.Palette != "" {
+		out["palette"] = b.Palette
+	}
 	if b.Stack || b.Kind == "stacked_bar" {
 		out["stack"] = true
 	}
@@ -509,6 +515,41 @@ func (r *resolver) chart(b Block, s Source, data map[string]any) (any, bool, str
 		if err != nil {
 			return nil, false, "", err
 		}
+		if b.Palette == "trend" && len(series) > 0 {
+			unit := str(series[0]["unit"])
+			original := len(series)
+			series = slices.DeleteFunc(series, func(row map[string]any) bool { return str(row["unit"]) != unit })
+			cached = cached || original != len(series)
+		}
+		if other := b.SecondaryRef; other != nil {
+			second, err := r.source(other.Ref)
+			if err != nil {
+				return nil, false, "", err
+			}
+			secondData, err := r.object(second)
+			if err != nil {
+				return nil, false, "", err
+			}
+			if !Registered("chart", second.Kind, other.Pick) || second.Kind == "query_promql" && str(secondData["mode"]) != "range" {
+				return nil, false, "", Issue{Code: "pick_incompatible", Hint: "the second axis requires a range series"}
+			}
+			secondary := b
+			secondary.Ref, secondary.Pick, secondary.Unit = other.Ref, other.Pick, other.Unit
+			rows, partial, err := chartSeries(secondary, second, secondData, visible)
+			if err != nil {
+				return nil, false, "", err
+			}
+			for _, rows := range [][]map[string]any{series, rows} {
+				for _, row := range rows {
+					row["label"] = str(row["label"]) + " (" + str(row["unit"]) + ")"
+				}
+			}
+			for _, row := range rows {
+				row["axis"] = 1
+			}
+			out["axis_units"] = []string{b.Unit, other.Unit}
+			series, cached = append(series, rows...), cached || partial
+		}
 		out["series"], clipped, state = series, cached, resultState(len(series))
 	case oneOf(b.Kind, "bar", "stacked_bar", "pie", "donut"):
 		values, partial, err := chartValues(b, s, data)
@@ -541,12 +582,25 @@ func (r *resolver) chart(b Block, s Source, data map[string]any) (any, bool, str
 			}
 			out["slices"] = values
 		} else {
+			if b.Palette == "rank" {
+				slices.SortStableFunc(values, func(a, b map[string]any) int { return cmp.Compare(count(b["value"]), count(a["value"])) })
+				if len(values) > 0 {
+					unit := str(values[0]["unit"])
+					original := len(values)
+					values = slices.DeleteFunc(values, func(row map[string]any) bool { return str(row["unit"]) != unit })
+					partial = partial || original != len(values)
+					for _, row := range values {
+						row["label"] = cmp.Or(str(row["label"]), "value")
+						delete(row, "series")
+					}
+				}
+			}
 			values, clipped = capCategories(values, min(20, cmp.Or(b.Limit, 20)))
 			out["categories"] = values
 		}
 		clipped, state = clipped || partial, resultState(len(values))
 	case oneOf(b.Kind, "gauge", "progress"):
-		if b.Pick != "value" {
+		if !oneOf(b.Pick, "value", "series.last") {
 			return nil, false, "", Issue{Code: "pick_incompatible", Hint: "gauge and progress require a scalar value"}
 		}
 		f := Field{Ref: b.Ref, Pick: b.Pick, Unit: b.Unit}
@@ -564,10 +618,16 @@ func (r *resolver) chart(b Block, s Source, data map[string]any) (any, bool, str
 		}
 		out["field"], state = field, field.State
 	case oneOf(b.Kind, "scatter", "heatmap"):
-		if b.Pick != "points" {
+		var points []map[string]any
+		var trimmed bool
+		if b.Kind == "heatmap" && b.Pick == "histogram" && str(data["mode"]) == "range" {
+			points, trimmed = histogramCells(data)
+			out["time_x"] = true
+		} else if b.Pick == "points" {
+			points, trimmed = chartPoints(b, data)
+		} else {
 			return nil, false, "", Issue{Code: "pick_incompatible", Hint: "scatter and heatmap require points"}
 		}
-		points, trimmed := chartPoints(b, data)
 		for _, p := range points {
 			visible[str(p["label"])] = true
 		}
@@ -853,6 +913,70 @@ func capCategories(rows []map[string]any, limit int) ([]map[string]any, bool) {
 		out, series[group] = append(out, row), true
 	}
 	return out, len(out) < len(rows)
+}
+
+type histogramRow struct {
+	bound float64
+	label string
+	row   map[string]any
+}
+
+// Histogram cells retain cumulative bucket observations. A multi-object result needs
+// an explicit query regrouping it by le before it can populate this fixed heatmap.
+func histogramRows(data map[string]any) []histogramRow {
+	var rows []histogramRow
+	seen := map[float64]bool{}
+	var group map[string]string
+	for _, entry := range list(data["series"]) {
+		row := record(entry)
+		labels := labelsOf(row)
+		label := labels["le"]
+		bound, err := strconv.ParseFloat(label, 64)
+		delete(labels, "le")
+		if err != nil || math.IsNaN(bound) || seen[bound] || group != nil && !maps.Equal(group, labels) {
+			return nil
+		}
+		seen[bound], group = true, labels
+		rows = append(rows, histogramRow{bound, label, row})
+	}
+	slices.SortFunc(rows, func(a, b histogramRow) int { return cmp.Compare(a.bound, b.bound) })
+	return rows
+}
+
+func histogramCells(data map[string]any) ([]map[string]any, bool) {
+	rows := histogramRows(data)
+	if len(rows) < 2 {
+		return nil, false
+	}
+	var times []float64
+	seen := map[float64]bool{}
+	values := make([]map[float64]float64, len(rows))
+	for i, row := range rows {
+		values[i] = map[float64]float64{}
+		for _, sample := range samplesOf(list(row.row["samples"])) {
+			if sample.value == nil {
+				continue
+			}
+			values[i][sample.at] = *sample.value
+			if !seen[sample.at] {
+				times = append(times, sample.at)
+				seen[sample.at] = true
+			}
+		}
+	}
+	slices.Sort(times)
+	xCount, yCount := min(12, len(times)), min(10, len(rows))
+	var points []map[string]any
+	for x := range xCount {
+		at := times[x*(len(times)-1)/max(1, xCount-1)]
+		for y := range yCount {
+			i := y * (len(rows) - 1) / (yCount - 1)
+			if value, ok := values[i][at]; ok {
+				points = append(points, map[string]any{"x": at, "y": "≤ " + rows[i].label, "value": value})
+			}
+		}
+	}
+	return points, xCount < len(times) || yCount < len(rows) || count(data["omitted_series"]) > 0
 }
 
 func chartPoints(b Block, data map[string]any) ([]map[string]any, bool) {
