@@ -151,6 +151,8 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 
 // RankHistory scores the retrieved cases and renders the existing tool result without I/O.
 // The legacy scoring is retained for evaluation against the same corpus.
+// Live investigations use the cases available at lookup time. The replay cutoff is enforced
+// separately when building the evaluation library.
 func RankHistory(members []incidents.Incident, graph incidents.HistoryTopology, docs []HistoryDocument, legacy bool) (agent.ToolResult, error) {
 	inc := members[0]
 	terms := HistoryTerms(inc)
@@ -174,7 +176,7 @@ func RankHistory(members []incidents.Incident, graph incidents.HistoryTopology, 
 	}
 	profile := newHistoryProfile(members, graph, docs)
 	for _, doc := range docs {
-		if own[doc.IncidentID] || (!legacy && !inc.StartedAt.IsZero() && !doc.ImportedAt.IsZero() && !doc.ImportedAt.Before(inc.StartedAt)) {
+		if own[doc.IncidentID] {
 			continue
 		}
 		c := similarCase{IncidentID: doc.IncidentID, score: max(1, similarSearch-doc.Rank), id: doc.ID}

@@ -4,9 +4,38 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+	"time"
 
 	"picus/internal/incidents"
 )
+
+func TestRankHistoryIncludesCasesSavedAfterIncidentStarted(t *testing.T) {
+	start := time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC)
+	incident := incidents.Incident{ID: 9, Service: "checkout-api", StartedAt: start,
+		Labels: map[string]string{"alertname": "ServiceErrorRateHigh", "service": "checkout-api"}}
+	graph := incidents.HistoryTopology{
+		Nodes: []incidents.HistoryNode{{ID: 1, Kind: "service", Name: "checkout-api", Start: true}},
+	}
+	docs := []HistoryDocument{
+		{ID: 1, IncidentID: 5, Source: sourceConfirmed, ImportedAt: start.Add(100 * time.Millisecond),
+			Body: "- 告警名：ServiceErrorRateHigh\n- 服务：checkout-api\n- 根因：下游连接耗尽"},
+	}
+
+	got, err := RankHistory([]incidents.Incident{incident}, graph, docs, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Cases []similarCase `json:"cases"`
+	}
+	if err := json.Unmarshal([]byte(got.Content), &result); err != nil {
+		t.Fatal(err)
+	}
+	wantMatched := []string{"服务 checkout-api", "告警名 ServiceErrorRateHigh"}
+	if len(result.Cases) != 1 || result.Cases[0].IncidentID != 5 || !slices.Equal(result.Cases[0].Matched, wantMatched) {
+		t.Fatalf("similar: %s", got.Content)
+	}
+}
 
 func TestRankHistoryUsesFaultGroupAndNearbyObjects(t *testing.T) {
 	incident := incidents.Incident{ID: 1, Service: "proxy", Labels: map[string]string{"alertname": "ServiceHighErrorRate"}}

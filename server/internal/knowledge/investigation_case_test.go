@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,7 +93,9 @@ func TestInvestigationCases(t *testing.T) {
 	if err := json.Unmarshal([]byte(res.Content), &out); err != nil || res.Conclusion != "" || len(out.Cases) != 2 {
 		t.Fatalf("similar: %v %q %s", err, res.Conclusion, res.Content)
 	}
-	if c := out.Cases[0]; c.Kind != "confirmed" || c.ReportID != confirmedID || len(c.Matched) != 3 {
+	// Without a topology, the alert and tag match, but the service is unverified.
+	wantMatched := []string{"告警名 ServiceErrorRateHigh", "标签 env=prod"}
+	if c := out.Cases[0]; c.Kind != "confirmed" || c.ReportID != confirmedID || !slices.Equal(c.Matched, wantMatched) {
 		t.Fatalf("first: %+v", c)
 	}
 	if c := out.Cases[1]; c.Kind != "rejected" || c.Lesson != "上次判断「checkout-api 发布引入缺陷」被人否定了，原因是：发布前就有，是下游限流" {

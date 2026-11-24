@@ -131,7 +131,7 @@ func newHistoryProfile(members []incidents.Incident, graph incidents.HistoryTopo
 		own[member.ID] = true
 	}
 	for _, doc := range docs {
-		if own[doc.IncidentID] || (!doc.ImportedAt.IsZero() && !members[0].StartedAt.IsZero() && !doc.ImportedAt.Before(members[0].StartedAt)) {
+		if own[doc.IncidentID] {
 			continue
 		}
 		fields := caseFields(doc.Body)
