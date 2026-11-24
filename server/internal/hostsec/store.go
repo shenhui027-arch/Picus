@@ -434,6 +434,17 @@ type deviceOverview struct {
 	Open       levelCounts `json:"open"`
 }
 
+// OpenFindingCounts 使用安全概览的设备范围和未关闭发现口径。
+func (m *Module) OpenFindingCounts(ctx context.Context) (total, highRisk int, enabled bool, err error) {
+	list, err := m.devs.Devices(ctx)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	_, counts, err := m.deviceOverviews(ctx, list)
+	highRisk = counts.Critical + counts.High
+	return highRisk + counts.Medium + counts.Low, highRisk, m.opts.Config.Enabled, err
+}
+
 func (m *Module) deviceOverviews(ctx context.Context, list []devices.Device) ([]deviceOverview, levelCounts, error) {
 	byID := make(map[int64]string, len(list))
 	ids := make([]int64, 0, len(list))

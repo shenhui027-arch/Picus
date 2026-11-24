@@ -19,11 +19,12 @@ type db interface {
 
 var errNotFound = errors.New("incident not found")
 
-const incidentColumns = `i.id, i.group_key, i.title, i.description, i.severity, i.status, i.service,
-	i.assignee, i.assignee_name, i.labels, i.alert_count,
-	(SELECT count(*) FROM incident_alerts a WHERE a.incident_id = i.id AND a.status = 'firing'),
-	i.started_at, i.last_seen_at, i.resolved_at, i.closed_at, i.rule, i.object_kind, i.object,
+const incidentColumnsBeforeFiringCount = `i.id, i.group_key, i.title, i.description, i.severity, i.status, i.service,
+	i.assignee, i.assignee_name, i.labels, i.alert_count, `
+const incidentColumnsAfterFiringCount = `, i.started_at, i.last_seen_at, i.resolved_at, i.closed_at, i.rule, i.object_kind, i.object,
 	COALESCE((SELECT m.group_id FROM fault_group_members m WHERE m.incident_id = i.id), 0)`
+const incidentColumns = incidentColumnsBeforeFiringCount +
+	`(SELECT count(*) FROM incident_alerts a WHERE a.incident_id = i.id AND a.status = 'firing')` + incidentColumnsAfterFiringCount
 
 func scanIncident(row pgx.Row) (Incident, error) {
 	var inc Incident

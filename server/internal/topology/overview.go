@@ -5,7 +5,7 @@ import "context"
 // NetworkSummary counts network devices by whether they answer SNMP.
 type NetworkSummary struct {
 	Total, OK, Offline, Unknown int
-	Down                        []string
+	Down, UnknownNames          []string
 }
 
 func (m *Module) NetworkDevices(ctx context.Context) (NetworkSummary, error) {
@@ -34,6 +34,9 @@ func (m *Module) NetworkDevices(ctx context.Context) (NetworkSummary, error) {
 			}
 		case statusUnknown:
 			out.Unknown++
+			if len(out.UnknownNames) < 3 {
+				out.UnknownNames = append(out.UnknownNames, name)
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {

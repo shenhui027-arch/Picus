@@ -38,6 +38,7 @@ const (
 type Asset struct {
 	Kind    string `json:"kind"`
 	State   string `json:"state"`
+	Health  string `json:"health"`
 	Total   int    `json:"total"`
 	OK      int    `json:"ok"`
 	Warn    int    `json:"warn"`
@@ -154,8 +155,11 @@ func (m *Module) assets(w http.ResponseWriter, r *http.Request, _ auth.User) {
 			case "warn":
 				host.Warn++
 				host.Issues = append(host.Issues, Issue{d.Name, "warn"})
-			default:
+			case "ok":
 				host.OK++
+			default:
+				host.Unknown++
+				host.Issues = append(host.Issues, Issue{d.Name, "unknown"})
 			}
 		}
 	}
@@ -165,6 +169,9 @@ func (m *Module) assets(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		net.Total, net.OK, net.Bad, net.Unknown = network.Total, network.OK, network.Offline, network.Unknown
 		for _, name := range network.Down {
 			net.Issues = append(net.Issues, Issue{name, "bad"})
+		}
+		for _, name := range network.UnknownNames {
+			net.Issues = append(net.Issues, Issue{name, "unknown"})
 		}
 	}
 	service := asset(AssetServices, servicesOK, servicesAbsent)
@@ -184,14 +191,40 @@ func (m *Module) assets(w http.ResponseWriter, r *http.Request, _ auth.User) {
 				service.Idle++
 			default:
 				service.Unknown++
+				service.Issues = append(service.Issues, Issue{s.Name, "unknown"})
 			}
 		}
 	}
 	items := []Asset{host, cluster, node, pod, net, service}
 	for i := range items {
+		items[i].Health = items[i].health()
 		trimIssues(&items[i])
 	}
 	httpapi.WriteJSON(w, http.StatusOK, assetsResponse{Items: items, Now: time.Now()})
+}
+
+// health 用完整计数判断状态，异常明细截断或缺少名称时也能准确显示。
+func (a Asset) health() string {
+	switch {
+	case a.State != StateOK:
+		return a.State
+	case a.Unknown > a.Total/2:
+		return "unknown_majority"
+	case a.Bad > 0:
+		return "bad"
+	case a.Warn > 0:
+		return "warn"
+	case a.Partial:
+		return "partial"
+	case a.Unknown > 0:
+		return "unknown"
+	case a.Idle > 0:
+		return "idle"
+	case a.Total == 0:
+		return "empty"
+	default:
+		return "healthy"
+	}
 }
 
 func asset(kind string, ok, absent bool) Asset {
@@ -244,6 +277,12 @@ func clusterAssets(clusters []kube.ClusterSummary, ok bool) (Asset, Asset, Asset
 				}
 				n.Issues = append(n.Issues, Issue{name, "bad"})
 			}
+			for _, name := range s.UnknownNodes {
+				if len(clusters) > 1 {
+					name = s.Name + "/" + name
+				}
+				n.Issues = append(n.Issues, Issue{name, "unknown"})
+			}
 		} else {
 			n.Partial = true
 		}
@@ -254,6 +293,12 @@ func clusterAssets(clusters []kube.ClusterSummary, ok bool) (Asset, Asset, Asset
 			p.OK += s.Pods - s.PodsUnhealthy
 			if s.PodsUnhealthy > worstPods {
 				worstPods, p.Focus = s.PodsUnhealthy, s.ID
+			}
+			for _, name := range s.UnhealthyPods {
+				if len(clusters) > 1 {
+					name = s.Name + "/" + name
+				}
+				p.Issues = append(p.Issues, Issue{name, "bad"})
 			}
 		} else {
 			p.Partial = true

@@ -9,7 +9,10 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"picus/internal/actions"
+	"picus/internal/assistant"
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/devices"
@@ -57,11 +60,13 @@ type (
 	Incidents interface {
 		// Active is every firing or acknowledged incident, most severe first, at most limit items.
 		Active(ctx context.Context, limit int) (incidents.ActiveList, error)
+		Overview(ctx context.Context, incidentLimit, alertLimit int) (incidents.Overview, error)
 		Search(ctx context.Context, q incidents.Query, limit int) (items []incidents.Incident, total int, err error)
 	}
 	Investigations interface {
 		// Latest is the newest report of each of the incidents, in one query.
 		Latest(ctx context.Context, incidentIDs []int64) (map[int64]investigate.Brief, error)
+		SearchReports(ctx context.Context, keyword string, limit int) ([]investigate.ReportMatch, int, error)
 	}
 	Actions interface {
 		// Awaiting is the pending, unexpired requests user may decide (never their own), oldest first.
@@ -93,6 +98,12 @@ type (
 		AuditLog(ctx context.Context, filter auth.AuditFilter) ([]auth.AuditEntry, int, error)
 		Users(ctx context.Context) ([]auth.UserRow, error)
 	}
+	Assistant interface {
+		SearchConversations(ctx context.Context, user auth.User, keyword string, limit int) ([]assistant.Conversation, int, error)
+	}
+	Security interface {
+		OpenFindingCounts(ctx context.Context) (total, highRisk int, enabled bool, err error)
+	}
 )
 
 // Deps is everything the overview reads from.
@@ -109,6 +120,10 @@ type Deps struct {
 	Inspections    Inspections
 	Terminal       Terminal
 	Audit          Audit
+	Assistant      Assistant
+	Security       Security
+	SkillCount     func() int
+	Pool           *pgxpool.Pool
 }
 
 type Module struct {
@@ -126,6 +141,8 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/home/incidents", "viewer", m.incidents)
 	r.Handle("GET /api/v1/home/changes", "viewer", m.changes)
 	r.Handle("GET /api/v1/home/todo", "viewer", m.todo)
+	r.Handle("GET /api/v1/nav/counts", "viewer", m.navCounts)
+	r.Handle("GET /api/v1/nav/search", "viewer", m.navSearch)
 }
 
 // Source says how one of a block's sources fared, so the page can mark the part that is missing.
