@@ -1,6 +1,7 @@
 package agenttools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,7 +32,7 @@ import (
 //
 //	go test ./internal/agenttools -run TestRCAEval -v
 //
-// RCAEVAL_REPORT=<file> also writes the table as Markdown.
+// RCAEVAL_TIER=all runs both tiers. RCAEVAL_REPORT=<file> writes the table as Markdown.
 //
 // Two parts. The baseline replays what a model typically asks today and measures whether the root
 // cause is even visible in what it gets. The second part judges the tools (get_rca_candidates,
@@ -56,6 +57,7 @@ const (
 type rcaRow struct {
 	ungenerated string // why the generator could not draw the scenario; "" when it did
 	name, kind  string
+	tier        string
 	seed        int64
 	root        string
 	rootKind    string
@@ -67,16 +69,18 @@ type rcaRow struct {
 	baseBytes   int
 	baseQueries [3]int // Prometheus queries, Tempo searches + traces, Loki queries
 
-	verdict      string
-	candRank     int // 1-based among the candidates, 0 when absent
-	candBytes    int
-	anomBytes    int
-	errorBytes   int
-	symptomsTop3 int
-	onsetErr     string
-	queries      [3]int // of the get_rca_candidates call: Prometheus queries, Tempo traces, Loki queries
-	problems     []string
-	elapsed      time.Duration
+	verdict        string
+	candRank       int // 1-based among the candidates, 0 when absent
+	candidateCount int
+	candBytes      int
+	anomBytes      int
+	errorBytes     int
+	symptomsTop3   int
+	onsetErr       string
+	detectionDelay string
+	queries        [3]int // of the get_rca_candidates call: Prometheus queries, Tempo traces, Loki queries
+	problems       []string
+	elapsed        time.Duration
 }
 
 // rcaKnownLimits lists, one exact scenario/seed at a time (no patterns), the cases whose hard
@@ -111,8 +115,20 @@ func TestRCAEval(t *testing.T) {
 			seeds = append(seeds, seed)
 		}
 	}
+	tier := os.Getenv("RCAEVAL_TIER")
+	var names []string
+	switch tier {
+	case "":
+		names = rcaeval.Names(rcaeval.Regression)
+	case rcaeval.Regression, rcaeval.Benchmark:
+		names = rcaeval.Names(tier)
+	case "all":
+		names = rcaeval.Names()
+	default:
+		t.Fatalf("RCAEVAL_TIER = %q, want regression, benchmark or all", tier)
+	}
 	var jobs []job
-	for _, name := range rcaeval.Names() {
+	for _, name := range names {
 		for _, seed := range seeds {
 			jobs = append(jobs, job{name, seed})
 		}
@@ -188,7 +204,7 @@ func evalRCA(name string, seed int64) (row rcaRow) {
 	if ungenerated != "" {
 		return rcaRow{name: name, seed: seed, ungenerated: ungenerated}
 	}
-	row = rcaRow{name: name, kind: sc.Kind, seed: seed, root: sc.RootObject, rootKind: sc.RootKind, alert: sc.AlertService,
+	row = rcaRow{name: name, kind: sc.Kind, tier: sc.Tier, seed: seed, root: sc.RootObject, rootKind: sc.RootKind, alert: sc.AlertService,
 		symptoms: sc.Symptoms, noise: sc.Noise}
 	defer func() { row.elapsed = time.Since(began) }()
 
@@ -365,6 +381,10 @@ func evalRCA(name string, seed int64) (row rcaRow) {
 		fail("the noise %s is ranked first", cands.Candidates[0].Object)
 	}
 	row.verdict = cands.Verdict
+	row.candidateCount = len(cands.Candidates)
+	if row.verdict == "candidates" && row.candRank > 0 {
+		row.detectionDelay = fmt.Sprintf("%.0f", sc.Now.Sub(sc.FaultAt).Seconds())
+	}
 	if (name == "c27" || name == "c28" || name == "c30") && cands.Verdict != "candidates" {
 		fail("the root fault is on again, but the verdict is %q", cands.Verdict)
 	}
@@ -563,9 +583,9 @@ func rcaReport(rows []rcaRow) string {
 	var b strings.Builder
 	b.WriteString("第二期根因分析评测。数据来自机理模拟（rcaeval），经 Prometheus / Tempo / Loki 替身和真实的 telemetry 路由与工具。")
 	fmt.Fprintf(&b, "基线：get_service_overview、query_promql（错误率、P99 各一次）、query_traces（出错、20 条）、前 2 条 get_trace、log_overview，每个结果按 %d 字节截断、另加 %d 字节。\n\n", rcaResultCap, rcaHeader)
-	b.WriteString("| 场景 | 种子 | 类型 | 根因对象 | 告警服务 | 基线可见 | 基线排名 | 基线字节 | 候选排名 | 候选字节 | 症状进前3个数 | 起点误差（秒） | 查询次数（P/T/L） |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
-	type agg struct{ n, top1, top3, seen int }
+	b.WriteString("| 场景 | 分层 | 种子 | 类型 | 根因对象 | 告警服务 | 基线可见 | 基线排名 | 基线字节 | 候选排名 | 候选字节 | 症状进前3个数 | 起点误差（秒） | 检测延迟（秒） | 无故障误报 | 查询次数（P/T/L） |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	type agg struct{ n, top1, top3, seen, falsePos, noFault int }
 	byClass := map[string]*agg{}
 	var order []string
 	total := agg{}
@@ -596,24 +616,38 @@ func rcaReport(rows []rcaRow) string {
 		if r.candRank > 0 {
 			cand = fmt.Sprint(r.candRank)
 		}
+		falsePos := "—"
 		if r.root == "" {
-			cand = "（应为无候选）"
+			cand = "—"
+			if r.verdict != "" {
+				falsePos = fmt.Sprintf("否（%d 候选）", r.candidateCount)
+				a.noFault++
+				total.noFault++
+				if r.candidateCount > 0 {
+					falsePos = fmt.Sprintf("是（%d 候选）", r.candidateCount)
+					a.falsePos++
+					total.falsePos++
+				}
+			}
 		}
 		onset := r.onsetErr
 		if onset == "" {
 			onset = "—"
 		}
 		queries := fmt.Sprintf("%d/%d/%d", r.queries[0], r.queries[1], r.queries[2])
-		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s | %d | %s | %d | %d | %s | %s |\n",
-			r.name, r.seed, r.kind, root, r.alert, seen, rank, r.baseBytes, cand, r.candBytes, r.symptomsTop3, onset, queries)
+		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s | %s | %s | %s | %d | %s | %d | %d | %s | %s | %s | %s |\n",
+			r.name, r.tier, r.seed, r.kind, root, r.alert, seen, rank, r.baseBytes, cand, r.candBytes, r.symptomsTop3, onset, cmp.Or(r.detectionDelay, "—"), falsePos, queries)
+		if r.root == "" {
+			continue
+		}
 		a.n++
 		total.n++
 		if r.baseSeen {
 			a.seen++
 			total.seen++
 		}
-		hit1 := r.candRank == 1 || r.root == "" && len(r.problems) == 0
-		hit3 := r.candRank >= 1 && r.candRank <= rcaTopN || r.root == "" && len(r.problems) == 0
+		hit1 := r.candRank == 1
+		hit3 := r.candRank >= 1 && r.candRank <= rcaTopN
 		if hit1 {
 			a.top1++
 			total.top1++
@@ -623,7 +657,7 @@ func rcaReport(rows []rcaRow) string {
 			total.top3++
 		}
 	}
-	b.WriteString("\n按场景类汇总：\n\n| 场景 | 类型 | 基线可见 | 前 1 命中 | 前 3 命中 |\n|---|---|---|---|---|\n")
+	b.WriteString("\n按场景类汇总：\n\n| 场景 | 类型 | 基线可见 | 前 1 命中 | 前 3 命中 | 无故障误报 |\n|---|---|---|---|---|---|\n")
 	sort.Strings(order)
 	kinds := map[string]string{}
 	for _, r := range rows {
@@ -631,12 +665,36 @@ func rcaReport(rows []rcaRow) string {
 	}
 	for _, name := range order {
 		a := byClass[name]
-		fmt.Fprintf(&b, "| %s | %s | %d/%d | %d/%d | %d/%d |\n", name, kinds[name], a.seen, a.n, a.top1, a.n, a.top3, a.n)
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", name, kinds[name],
+			rcaRatio(a.seen, a.n), rcaRatio(a.top1, a.n), rcaRatio(a.top3, a.n), rcaRatio(a.falsePos, a.noFault))
 	}
-	fmt.Fprintf(&b, "| 合计 | | %d/%d | %d/%d | %d/%d |\n", total.seen, total.n, total.top1, total.n, total.top3, total.n)
+	fmt.Fprintf(&b, "| 合计 | | %s | %s | %s | %s |\n",
+		rcaRatio(total.seen, total.n), rcaRatio(total.top1, total.n), rcaRatio(total.top3, total.n), rcaRatio(total.falsePos, total.noFault))
+	b.WriteString("\n检测延迟从真实起点算到本次调查返回根因候选的模拟时刻。未检出根因或无故障时留空。无故障场景返回任何候选都记为误报。\n")
 	b.WriteString("\n「基线可见」只说明根因对象的名字出现在了给模型的文本里（边要两端都出现），不说明模型能认出它；数据存储、主机和边不会出现在服务概览的列表里，基线排名对它们恒为「—」。\n")
 	if len(ungenerated) > 0 {
 		fmt.Fprintf(&b, "\n生成器在这些种子下造不出场景（没有一次抽样在故障之后触发告警），未参与统计：%s\n", strings.Join(ungenerated, "、"))
 	}
 	return b.String()
+}
+
+func rcaRatio(n, total int) string {
+	if total == 0 {
+		return "—"
+	}
+	return fmt.Sprintf("%d/%d", n, total)
+}
+
+func TestRCAReportSeparatesDetectionAndFalsePositives(t *testing.T) {
+	report := rcaReport([]rcaRow{
+		{name: "c01", root: "db", detectionDelay: "80", onsetErr: "+5", candRank: 1},
+		{name: "c26", verdict: "no_anomaly"},
+		{name: "c29", verdict: "candidates", candidateCount: 2},
+	})
+	for _, want := range []string{"| 起点误差（秒） | 检测延迟（秒） | 无故障误报 |", "| +5 | 80 | — |",
+		"否（0 候选）", "是（2 候选）", "| 合计 | | 0/1 | 1/1 | 1/1 | 1/2 |"} {
+		if !strings.Contains(report, want) {
+			t.Fatalf("missing %q in report:\n%s", want, report)
+		}
+	}
 }

@@ -707,8 +707,8 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		})
 	}
 	tools = append(tools, agenttools.TCPInfo(m.api), agenttools.DiskUsage(m.api))
-	var proposing string
-	if settings.AllowPropose && m.proposals != nil {
+	proposing := settings.AllowPropose && m.proposals != nil
+	if proposing {
 		report, err := getReport(ctx, m.pool, reportID)
 		if err != nil {
 			m.log.Error("read investigation report for proposals", "report", reportID, "error", err)
@@ -716,7 +716,6 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			return
 		}
 		tools = append(tools, m.proposals(reportID, incidentID, report.RequestedBy)...)
-		proposing = promptProposals
 	}
 	for _, p := range problems {
 		m.log.Warn("tool source unavailable for investigation", "report", reportID, "error", p)
@@ -769,8 +768,9 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			}
 		}
 	}
-	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Alerts: detail.Alerts, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: joinNonEmpty(proposing, notes),
+	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Alerts: detail.Alerts, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: notes, ProposeActions: proposing,
 		Language: language, Started: started, RuleWait: m.ruleWait(ctx, detail.Incident.Rule), Location: m.loc, Limits: limits, SiteNotes: m.notesSection(ctx), Concurrent: run, Followup: base})
+	f.promptHash = req.PromptHash
 	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, session.steering
 	req.OnEvent = func(e agent.Event) {
 		m.follow(reportID, e, false)
@@ -782,7 +782,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		recorded = true
 		linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 		defer cancel()
-		if _, err := m.pool.Exec(linkCtx, `UPDATE investigation_reports SET run_id = $2 WHERE id = $1`, reportID, e.Step.RunID); err != nil {
+		if _, err := m.pool.Exec(linkCtx, `UPDATE investigation_reports SET run_id = $2, model_name = $3, prompt_hash = $4 WHERE id = $1`, reportID, e.Step.RunID, f.modelName, f.promptHash); err != nil {
 			m.log.Warn("link investigation run", "report", reportID, "error", err)
 		}
 	}

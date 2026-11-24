@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -32,6 +33,31 @@ func (f *fakeCases) WithdrawInvestigationCase(_ context.Context, _ auth.User, re
 	defer f.mu.Unlock()
 	f.withdrawn = append(f.withdrawn, reportID)
 	return nil
+}
+
+func TestInvestigationPromptHashTracksDefinitions(t *testing.T) {
+	setup := Setup{Language: "zh-CN", Tools: []agent.Tool{
+		{Name: "query_promql", MinRole: "viewer", Description: "read metrics", Schema: json.RawMessage(`{"type":"object","properties":{}}`)},
+		{Name: "get_rca_candidates", MinRole: "viewer", Description: "rank candidates", Schema: json.RawMessage(`{"type":"object"}`)},
+	}}
+	first := NewRequest(setup).PromptHash
+	setup.Incident.ID, setup.Incident.Title = 42, "新的事件"
+	setup.Started = time.Now()
+	setup.Notes, setup.SiteNotes, setup.Context, setup.DelegateBrief = "现场技能", "现场说明", "历史报告", "故障组摘要"
+	setup.Tools[0].Schema = json.RawMessage(`{ "properties": {}, "type": "object" }`)
+	setup.Tools[0], setup.Tools[1] = setup.Tools[1], setup.Tools[0]
+	if got := NewRequest(setup).PromptHash; len(got) != 64 || got != first {
+		t.Fatalf("context or definition ordering changed the hash: %q, want %q", got, first)
+	}
+	setup.Tools[1].Description = "read a metric series"
+	next := NewRequest(setup).PromptHash
+	if next == first {
+		t.Fatal("changed tool definition kept the same hash")
+	}
+	setup.ProposeActions = true
+	if got := NewRequest(setup).PromptHash; got == next {
+		t.Fatal("changed prompt template kept the same hash")
+	}
 }
 
 // A confirmed report becomes a case, a rejected one with a note an experience; undoing the review

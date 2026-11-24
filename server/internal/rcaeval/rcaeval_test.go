@@ -3,12 +3,27 @@ package rcaeval
 import (
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"testing"
 	"time"
 )
 
 var testEnd = time.Date(2026, 11, 13, 10, 0, 0, 0, time.FixedZone("CST", 8*3600))
+
+func TestScenarioTiers(t *testing.T) {
+	all, regression, benchmark := Names(), Names(Regression), Names(Benchmark)
+	combined := slices.Concat(regression, benchmark)
+	slices.Sort(combined)
+	if len(regression) == 0 || len(regression)*2 >= len(all) || !slices.Equal(combined, all) {
+		t.Fatalf("regression=%v, benchmark=%v, all=%v", regression, benchmark, all)
+	}
+	for _, name := range []string{"c26", "c29"} {
+		if !slices.Contains(regression, name) {
+			t.Fatalf("regression misses no-fault scenario %s", name)
+		}
+	}
+}
 
 // The generator checks itself: the truth agrees with the derived data. Nothing here knows about
 // any algorithm.

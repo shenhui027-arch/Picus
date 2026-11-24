@@ -16,6 +16,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/logpattern"
+	"picus/internal/redact"
 )
 
 const (
@@ -263,7 +264,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 				labels[key] = v
 			}
 		}
-		text := singleLine(item.Line)
+		text := singleLine(redact.EvidenceText(item.Line))
 		if clipped := clip(text, maxLogLineRunes); clipped != text {
 			out.LinesClipped++
 			text = clipped

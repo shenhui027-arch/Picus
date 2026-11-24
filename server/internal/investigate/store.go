@@ -59,7 +59,7 @@ func loadSettings(ctx context.Context, db llm.Querier) (Settings, error) {
 // stopped under has no end, so it lasts until the end of its last step), and the tokens of all
 // attempts are added up from their runs. The table is named in full, so the columns can follow the
 // RETURNING of an INSERT or UPDATE too.
-const reportColumns = `id, incident_id, trigger, requested_by, status, reason_code, reason, model_name, run_id,
+const reportColumns = `id, incident_id, trigger, requested_by, status, reason_code, reason, model_name, prompt_hash, run_id,
 	root_cause, candidate, refutation, headline, refutation_checks, ruled_out, object, window_start, window_end, evidence, gaps, system_gaps, actions,
 	tool_calls + (SELECT COALESCE(sum(ar.tool_calls), 0)::int FROM agent_runs ar WHERE ar.id = ANY(investigation_reports.earlier_runs)),
 	duration_ms + (SELECT COALESCE(sum(extract(epoch FROM COALESCE(ar.ended_at,
@@ -74,7 +74,7 @@ const reportColumns = `id, incident_id, trigger, requested_by, status, reason_co
 func scanReport(row pgx.Row) (Report, error) {
 	var r Report
 	var ruledOut, evidence, gaps, systemGaps, actions, traceResume, truncated, reasonParams, steerNotes []byte
-	err := row.Scan(&r.ID, &r.IncidentID, &r.Trigger, &r.RequestedBy, &r.Status, &r.ReasonCode, &r.Reason, &r.ModelName, &r.RunID,
+	err := row.Scan(&r.ID, &r.IncidentID, &r.Trigger, &r.RequestedBy, &r.Status, &r.ReasonCode, &r.Reason, &r.ModelName, &r.PromptHash, &r.RunID,
 		&r.RootCause, &r.Candidate, &r.Refutation, &r.Headline, &r.RefutationChecks, &ruledOut, &r.Object, &r.WindowStart, &r.WindowEnd, &evidence, &gaps, &systemGaps, &actions, &r.ToolCalls, &r.DurationMS,
 		&r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.ReviewedByName, &r.ReviewedAt, &r.ReviewNote, &traceResume, &r.Language, &truncated, &reasonParams, &r.ProcessPurgedAt,
 		&r.ModelRetries, &r.RetryAt, &r.EarlierRuns, &steerNotes, &r.Agreement, &r.TopObject, &r.NoFault, &r.InputTokens, &r.OutputTokens)
@@ -137,6 +137,7 @@ func claim(ctx context.Context, db llm.Querier, id int64) (incidentID int64, ok 
 type finished struct {
 	outcome
 	modelName  string
+	promptHash string
 	runID      *int64
 	toolCalls  int
 	durationMS int64
@@ -165,13 +166,13 @@ func saveFinished(ctx context.Context, db llm.Querier, id int64, f finished) err
 		        candidate = $16, refutation = $17, ruled_out = $18, trace_resume = $19, truncated_fields = $20,
 		        reason_params = (SELECT COALESCE(jsonb_object_agg(key, value), '{}'::jsonb) FROM jsonb_each(investigation_reports.reason_params) WHERE key = ANY($26)) || $21::jsonb,
 		        rca_agreement = $22, rca_top_object = $23, no_fault = $24,
-		        system_gaps = $25, headline = $27, refutation_checks = $28, finished_at = now()
+		        system_gaps = $25, headline = $27, refutation_checks = $28, prompt_hash = $29, finished_at = now()
 		  WHERE id = $1`,
 		id, f.status, f.reasonCode, f.reason, f.modelName, f.runID,
 		f.rootCause, f.object, f.windowStart, f.windowEnd,
 		string(evidence), string(gaps), string(actions), f.toolCalls, f.durationMS,
 		f.candidate, f.refutation, string(ruledOut), string(traceResume), string(truncatedFields), string(reasonParams), f.agreement, f.topObject, f.noFault, string(systemGaps), triggerParams,
-		f.headline, orEmpty(f.refutationChecks))
+		f.headline, orEmpty(f.refutationChecks), f.promptHash)
 	if err != nil {
 		return fmt.Errorf("save investigation report %d: %w", id, err)
 	}

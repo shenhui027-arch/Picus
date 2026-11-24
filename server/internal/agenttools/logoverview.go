@@ -20,6 +20,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/logpattern"
+	"picus/internal/redact"
 )
 
 type scopeArgs struct {
@@ -1538,7 +1539,7 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		CommonLabels map[string]string `json:"common_labels,omitempty"`
 		Lines        []logSampleLine   `json:"lines"`
 	}{
-		ID: id, Ref: entry.key.ref, Template: entry.text, LogQL: resp.Query,
+		ID: id, Ref: entry.key.ref, Template: redact.EvidenceText(entry.text), LogQL: resp.Query,
 		Window: windowOut{t.formatTime(time.Unix(resp.Start, 0)), t.formatTime(time.Unix(resp.End, 0))},
 		Order:  a.Order, More: resp.More, Lines: []logSampleLine{},
 	}
@@ -1568,7 +1569,7 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 			Service: item.Service,
 			Host:    cmp.Or(item.Labels["host_name"], item.Labels["host"], item.Labels["hostname"]),
 			TraceID: item.TraceID,
-			Line:    clip(item.Line, 1500),
+			Line:    clip(redact.EvidenceText(item.Line), 1500),
 		})
 	}
 	stage := 0

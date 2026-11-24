@@ -23,10 +23,11 @@ type Setup struct {
 	Alerts   []incidents.Alert         // as the incidents API lists them; their notes go into the user message
 	Context  string                    // what follows the incident in the user message: its fault group, the report followed up (group.go)
 	// DelegateBrief is told to every specialist the run delegates to: the fault group in brief (related.go).
-	DelegateBrief string
-	Concurrent    *concurrentRun
-	Tools         []agent.Tool
-	Notes         string // what the tool sources add to the instructions (agent.Toolbox.Collect)
+	DelegateBrief  string
+	Concurrent     *concurrentRun
+	Tools          []agent.Tool
+	Notes          string // what the tool sources add to the instructions (agent.Toolbox.Collect)
+	ProposeActions bool   // whether the static instructions for proposing actions are included
 	// SiteNotes is the section of the site notes (sitenotes.Section); "" when there are none.
 	SiteNotes string
 	Language  string // of the report: zh-CN, zh-TW or en
@@ -60,11 +61,16 @@ func NewRequest(b Setup) agent.Request {
 	final.Check = func(args json.RawMessage, steps []agent.Step) error {
 		return checkWithWaiver(args, steps, b.Limits)
 	}
-	return agent.Request{
+	var proposing string
+	if b.ProposeActions {
+		proposing = promptProposals
+	}
+	language := agent.AnswerLanguage(b.Language)
+	req := agent.Request{
 		Kind:          agent.KindInvestigation,
 		Role:          agent.RoleInvestigation,
 		User:          investigator,
-		Instructions:  joinNonEmpty(promptInvestigation, b.SiteNotes, b.Notes, promptFusion, agent.AnswerLanguage(b.Language)),
+		Instructions:  joinNonEmpty(promptInvestigation, b.SiteNotes, proposing, b.Notes, promptFusion, language),
 		History:       []llm.Message{{Role: llm.RoleUser, Text: joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline, Alerts: b.Alerts}, loc), b.Context)}},
 		Prefetch:      prefetch,
 		Tools:         b.Tools,
@@ -73,6 +79,8 @@ func NewRequest(b Setup) agent.Request {
 		DelegateBrief: b.DelegateBrief,
 		Limits:        b.Limits,
 	}
+	req.PromptHash = agent.DefinitionHash(req, joinNonEmpty(promptInvestigation, proposing, promptFusion, language))
+	return req
 }
 
 // Settle is the report a finished run makes, as the product would store it (before the text fields

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"strings"
 	"time"
 )
@@ -45,13 +46,15 @@ const promptFinal = `结束方式：查清楚之后，必须调用 %s 提交结�
 
 const promptSpecialistTail = `你只负责协调者交给你的这一个子任务，不要扩展到别的问题。查完后不再调用工具，直接用文字给出简短的结论：确认了什么（带引用号）、没能确认什么、建议协调者下一步查什么。这段文字会原样交给协调者，不直接给用户看。`
 
+const promptNowTemplate = "（当前时间：%s，%s）"
+
 // promptNow tells the model what time it is, with the zone, so it can turn "the last hour" into
 // a query range and say which zone a time it writes is in. It goes at the end of the newest user
 // message, never into the system prompt: providers reuse a request's prefix from one turn to the
 // next, and a time early in the request would make every turn start afresh. To the minute is
 // precise enough for the questions it answers.
 func promptNow(now time.Time) string {
-	return "（当前时间：" + now.Format("2006-01-02 15:04 -07:00") + "，" + now.Location().String() + "）"
+	return fmt.Sprintf(promptNowTemplate, now.Format("2006-01-02 15:04 -07:00"), now.Location())
 }
 
 func joinPrompt(parts ...string) string {

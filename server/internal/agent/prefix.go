@@ -1,10 +1,59 @@
 package agent
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	"picus/internal/llm"
 )
+
+// DefinitionHash fingerprints the templates and the definitions the run can load, independent
+// of the model, the selected resident tools and the data seen during the investigation.
+func DefinitionHash(req Request, instructions string) string {
+	type definition struct {
+		Description, Brief string
+		Schema             any
+	}
+	tools := map[string]definition{}
+	add := func(name, description, brief string, schema json.RawMessage) {
+		var value any
+		dec := json.NewDecoder(strings.NewReader(string(schema)))
+		dec.UseNumber()
+		if err := dec.Decode(&value); err != nil {
+			value = string(schema)
+		}
+		tools[name] = definition{description, brief, value}
+	}
+	var allowed []Tool
+	for _, tool := range req.Tools {
+		if req.User.Can(tool.MinRole) {
+			allowed = append(allowed, tool)
+			add(tool.Name, tool.Description, tool.brief(), tool.Schema)
+		}
+	}
+	if len(allowed) > 0 {
+		for _, spec := range []llm.ToolSpec{readResultSpec(), loadToolsSpec()} {
+			add(spec.Name, spec.Description, "", spec.Schema)
+		}
+	}
+	offered, _ := offeredSpecialists(allowed)
+	if len(offered) > 0 {
+		description, schema := delegateSpec(offered)
+		add(delegateToolName, description, "", schema)
+	}
+	if req.Final != nil {
+		add(req.Final.Name, req.Final.Description, "", req.Final.Schema)
+	}
+	content, _ := json.Marshal(struct {
+		Templates   []string
+		Specialists []specialist
+		Tools       map[string]definition
+	}{[]string{promptRules, promptCoordinator, promptDelegation, promptFinal, promptSpecialistTail,
+		promptLoadable, promptNowTemplate, prefetchIntro, msgClosing, msgClosingRefused, instructions}, offered, tools})
+	return fmt.Sprintf("%x", sha256.Sum256(content))
+}
 
 // coordinator sets up the tools of the run and returns the coordinator's loop without messages:
 // its tools (those to be loaded on demand among them), the specialists it may ask, and its system

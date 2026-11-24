@@ -347,7 +347,7 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 
 	report := settled(t, incidentID)
 	if report.Status != StatusAwaitingReview || report.RootCause != "api 内存耗尽被 OOMKilled" || report.Trigger != "auto" ||
-		report.ModelName != "测试模型" || report.RunID == nil || report.ToolCalls != 2 || report.FinishedAt == nil {
+		report.ModelName != "测试模型" || len(report.PromptHash) != 64 || report.RunID == nil || report.ToolCalls != 2 || report.FinishedAt == nil {
 		t.Fatalf("report = %+v", report)
 	}
 	if report.WindowStart == nil || !report.WindowStart.Equal(time.Date(2026, 11, 13, 1, 55, 0, 0, time.UTC)) {

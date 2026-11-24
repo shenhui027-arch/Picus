@@ -3,6 +3,7 @@ package investeval
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -26,43 +27,67 @@ type Outcome struct {
 	Judge  string `json:"judge,omitempty"`
 	// History says the questions were asked with a history that points at the answer (eval run --history):
 	// an upper bound of what history does, not comparable with a run without it.
-	History       bool      `json:"history,omitempty"`
-	Library       string    `json:"library,omitempty"`
-	LibraryLegacy bool      `json:"library_legacy,omitempty"`
-	Started       time.Time `json:"started"`
-	Finished      time.Time `json:"finished"`
-	Results       []Result  `json:"results"`
-	Summary       Summary   `json:"summary"`
+	History               bool      `json:"history,omitempty"`
+	Library               string    `json:"library,omitempty"`
+	LibraryLegacy         bool      `json:"library_legacy,omitempty"`
+	Started               time.Time `json:"started"`
+	Finished              time.Time `json:"finished"`
+	Results               []Result  `json:"results"`
+	Summary               Summary   `json:"summary"`
+	RegressionThresholdPP *float64  `json:"regression_threshold_pp,omitempty"`
+}
+
+const DefaultRegressionThresholdPP = 5.0
+
+// PassStats treats full credit as a pass and reports the population variance of those 0/1 results.
+type PassStats struct {
+	Trials   int     `json:"trials"`
+	Passed   int     `json:"passed"`
+	Rate     float64 `json:"rate"`
+	Variance float64 `json:"variance"`
+	points   float64
+}
+
+func (p *PassStats) add(score Score) {
+	p.Trials++
+	p.points += score.Points
+	if score.Points == 1 {
+		p.Passed++
+	}
+	p.Rate = ratio(float64(p.Passed), p.Trials)
+	p.Variance = p.Rate * (1 - p.Rate)
 }
 
 // Summary is the totals of a run.
 type Summary struct {
-	Questions   int `json:"questions"`
-	Errors      int `json:"errors"`    // could not be asked at all
-	Cancelled   int `json:"cancelled"` // stopped before done: left out of everything below
-	Failed      int `json:"failed"`    // the run failed (model unreachable, time out without a report)
-	ScoredQs    int `json:"scored_qs"`
-	RootCauseQs int `json:"root_cause_qs"` // questions with a root cause to find, scored
-	Hits        int `json:"hits"`
-	TopThree    int `json:"top_three_hits"`
-	TrapQs      int `json:"trap_questions"`
-	Misled      int `json:"misled"`
-	Partials    int `json:"partials"`
-	NoneQs      int `json:"none_qs"` // questions with nothing to find
-	FalsePos    int `json:"false_positives"`
-	GapQs       int `json:"gap_qs"`
-	CorrectGaps int `json:"correct_gaps"`
-	RejectedRep int `json:"rejected_again"`
-	Unscored    int `json:"unscored"`
-	WithTop     int `json:"with_top"` // questions where the algorithm gave a first candidate
-	Agree       int `json:"agree"`
-	ModelRight  int `json:"model_right"` // disagreed with the first candidate and was right
-	AlgoRight   int `json:"algo_right"`  // disagreed and the first candidate was right
-	BothWrong   int `json:"both_wrong"`
-	RootReports int `json:"root_reports"` // reports that name a root cause
-	ValidRefs   int `json:"valid_refs"`   // of them, with every citation valid
-	SupportRefs int `json:"support_refs"` // reports for a question with a root cause whose evidence supports it
-	SupportBase int `json:"support_base"`
+	Pass        PassStats            `json:"pass"`
+	ByQuestion  map[string]PassStats `json:"by_question"`
+	Questions   int                  `json:"questions"`
+	Errors      int                  `json:"errors"`    // could not be asked at all
+	Cancelled   int                  `json:"cancelled"` // stopped before done: left out of everything below
+	Failed      int                  `json:"failed"`    // the run failed (model unreachable, time out without a report)
+	ScoredQs    int                  `json:"scored_qs"`
+	RootCauseQs int                  `json:"root_cause_qs"` // questions with a root cause to find, scored
+	Hits        int                  `json:"hits"`
+	TopThree    int                  `json:"top_three_hits"`
+	TrapQs      int                  `json:"trap_questions"`
+	Misled      int                  `json:"misled"`
+	Partials    int                  `json:"partials"`
+	NoneQs      int                  `json:"none_qs"` // questions with nothing to find
+	FalsePos    int                  `json:"false_positives"`
+	GapQs       int                  `json:"gap_qs"`
+	CorrectGaps int                  `json:"correct_gaps"`
+	RejectedRep int                  `json:"rejected_again"`
+	Unscored    int                  `json:"unscored"`
+	WithTop     int                  `json:"with_top"` // questions where the algorithm gave a first candidate
+	Agree       int                  `json:"agree"`
+	ModelRight  int                  `json:"model_right"` // disagreed with the first candidate and was right
+	AlgoRight   int                  `json:"algo_right"`  // disagreed and the first candidate was right
+	BothWrong   int                  `json:"both_wrong"`
+	RootReports int                  `json:"root_reports"` // reports that name a root cause
+	ValidRefs   int                  `json:"valid_refs"`   // of them, with every citation valid
+	SupportRefs int                  `json:"support_refs"` // reports for a question with a root cause whose evidence supports it
+	SupportBase int                  `json:"support_base"`
 
 	CausalVerified int `json:"causal_evidence_verified"`
 	CausalBase     int `json:"causal_evidence_required"`
@@ -146,12 +171,14 @@ func spread(values []float64) Spread {
 
 // Summarize adds up the results.
 func Summarize(results []Result) Summary {
-	s := Summary{ByVerdict: map[string]VerdictAgreement{}, Stop: map[string]int{}, Timeline: map[string]int{}}
+	s := Summary{ByQuestion: map[string]PassStats{}, ByVerdict: map[string]VerdictAgreement{}, Stop: map[string]int{}, Timeline: map[string]int{}}
 	var rootPoints, points float64
 	var turns, calls, input, output, duration []float64
 	ok := 0
 	for _, r := range results {
 		s.Questions++
+		p := s.ByQuestion[r.Name]
+		s.ByQuestion[r.Name] = p
 		if r.Cancelled {
 			s.Cancelled++
 			continue
@@ -167,6 +194,9 @@ func Summarize(results []Result) Summary {
 		if sc.Scored {
 			s.ScoredQs++
 			points += sc.Points
+			s.Pass.add(sc)
+			p.add(sc)
+			s.ByQuestion[r.Name] = p
 		} else {
 			s.Unscored++
 		}
@@ -367,6 +397,55 @@ func ReadOutcome(path string) (Outcome, error) {
 
 func pct(v float64) string { return fmt.Sprintf("%.0f%%", v*100) }
 
+func (p PassStats) rateText() string {
+	if p.Trials == 0 {
+		return "未评估"
+	}
+	return fmt.Sprintf("%.1f%%（%d/%d）", p.Rate*100, p.Passed, p.Trials)
+}
+
+func (p PassStats) varianceText() string {
+	if p.Trials == 0 {
+		return "—"
+	}
+	return fmt.Sprintf("%.4f", p.Variance)
+}
+
+func questionValues(results []Result, value func(Result) string) map[string]string {
+	byQuestion := map[string]map[string]struct{}{}
+	for _, r := range results {
+		text := value(r)
+		if text == "" {
+			continue
+		}
+		if byQuestion[r.Name] == nil {
+			byQuestion[r.Name] = map[string]struct{}{}
+		}
+		byQuestion[r.Name][text] = struct{}{}
+	}
+	out := make(map[string]string, len(byQuestion))
+	for name, values := range byQuestion {
+		out[name] = strings.Join(slices.Sorted(maps.Keys(values)), "、")
+	}
+	return out
+}
+
+func questionHashes(results []Result) map[string]string {
+	return questionValues(results, func(r Result) string {
+		if r.Cancelled && r.PromptHash == "" {
+			return ""
+		}
+		return hashText(r.PromptHash)
+	})
+}
+
+func hashText(hash string) string {
+	if hash == "" {
+		return "未留痕"
+	}
+	return hash
+}
+
 // falsePositives is the false positive rate with its denominator: a run without a no-fault question
 // did not measure it, which is not the same as measuring none.
 func falsePositives(s Summary) string {
@@ -390,9 +469,11 @@ func Markdown(o Outcome) string {
 	if o.Effort != "" {
 		fmt.Fprintf(&b, "思考强度 %s；", o.Effort)
 	}
-	fmt.Fprintf(&b, "%d 题，开始于 %s，用时 %s。\n\n", s.Questions, o.Started.Format(time.RFC3339), o.Finished.Sub(o.Started).Round(time.Second))
+	fmt.Fprintf(&b, "%d 题，共 %d 次，开始于 %s，用时 %s。通过率按满分次数计算，部分命中只计入综合得分率。\n\n",
+		len(s.ByQuestion), s.Questions, o.Started.Format(time.RFC3339), o.Finished.Sub(o.Started).Round(time.Second))
 	b.WriteString("| 指标 | 值 |\n|---|---|\n")
-	fmt.Fprintf(&b, "| 综合得分率（部分命中算半） | %.1f%%（%d 道计分题） |\n", s.ScoreRate*100, s.ScoredQs)
+	fmt.Fprintf(&b, "| 通过率 / 方差 | %s / %s |\n", s.Pass.rateText(), s.Pass.varianceText())
+	fmt.Fprintf(&b, "| 综合得分率（部分命中算半） | %.1f%%（%d 次计分运行） |\n", s.ScoreRate*100, s.ScoredQs)
 	fmt.Fprintf(&b, "| 根因命中率（部分命中算半） | %s（%d 题中命中 %d、部分命中 %d） |\n", pct(s.HitRate), s.RootCauseQs, s.Hits, s.Partials)
 	if s.RootCauseQs > 0 {
 		fmt.Fprintf(&b, "| 首位 / 前三命中 | %d/%d / %d/%d |\n", s.Hits, s.RootCauseQs, s.TopThree, s.RootCauseQs)
@@ -465,19 +546,26 @@ func Markdown(o Outcome) string {
 		fmt.Fprintf(&b, "| %s | %.0f | %.0f | %.0f |\n", row.name, row.v.P50, row.v.P90, row.v.Max)
 	}
 
-	b.WriteString("\n| 题目 | 类型 | 结论 | 给出的对象 | 判定 | 算法第一候选 | 同期交代 | 停止方式 | 时间线 | 调用 | 输入 token | 耗时 | 原因 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	hashes := questionHashes(o.Results)
+	b.WriteString("\n| 题目 | 通过率 | 方差 | 提示词与工具哈希 |\n|---|---|---|---|\n")
+	for _, name := range slices.Sorted(maps.Keys(s.ByQuestion)) {
+		p := s.ByQuestion[name]
+		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", cell(name), p.rateText(), p.varianceText(), hashText(hashes[name]))
+	}
+	b.WriteString("\n| 题目 | 类型 | 结论 | 给出的对象 | 判定 | 算法第一候选 | 同期交代 | 停止方式 | 时间线 | 调用 | 输入 token | 耗时 | 原因 | 次序 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	judgmentText := map[string]string{"ok": "吻合", "wrong": "错误", "unknown": "未知", "": "不可评"}
 	for _, r := range o.Results {
+		attempt := max(r.Attempt, 1)
 		prefix := ""
 		if len(r.Incomplete) > 0 {
 			prefix = "录制不完整：" + strings.Join(r.Incomplete, "；") + "；"
 		}
 		if r.Cancelled {
-			fmt.Fprintf(&b, "| %s | %s | — | — | 已取消 | — | 不可评 | 不可评 | 不可评 | — | — | — | %s |\n", r.Name, cell(r.Kind), cell(prefix+"评测中途被取消，不计分"))
+			fmt.Fprintf(&b, "| %s | %s | — | — | 已取消 | — | 不可评 | 不可评 | 不可评 | — | — | — | %s | %d |\n", r.Name, cell(r.Kind), cell(prefix+"评测中途被取消，不计分"), attempt)
 			continue
 		}
 		if r.Error != "" {
-			fmt.Fprintf(&b, "| %s | %s | — | — | 无法出题 | — | 不可评 | 不可评 | 不可评 | — | — | — | %s |\n", r.Name, cell(r.Kind), cell(prefix+r.Error))
+			fmt.Fprintf(&b, "| %s | %s | — | — | 无法出题 | — | 不可评 | 不可评 | 不可评 | — | — | — | %s | %d |\n", r.Name, cell(r.Kind), cell(prefix+r.Error), attempt)
 			continue
 		}
 		sc, m := r.Score, r.Usage
@@ -493,9 +581,9 @@ func Markdown(o Outcome) string {
 		if sc.RelatedTotal > 0 {
 			related = fmt.Sprintf("%d/%d", sc.RelatedCovered, sc.RelatedTotal)
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %d | %d | %.0fs | %s |\n", r.Name, cell(r.Kind), sc.Conclusion, cell(object),
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %d | %d | %.0fs | %s | %d |\n", r.Name, cell(r.Kind), sc.Conclusion, cell(object),
 			judged, cell(dash(sc.AlgoTop)), related, judgmentText[sc.Stop], judgmentText[sc.Timeline],
-			m.ToolCalls, m.InputTokens, float64(m.DurationMS)/1000, cell(prefix+strings.Join(sc.Reasons, "；")))
+			m.ToolCalls, m.InputTokens, float64(m.DurationMS)/1000, cell(prefix+strings.Join(sc.Reasons, "；")), attempt)
 	}
 	return b.String()
 }
@@ -551,39 +639,74 @@ func Compare(a, b Outcome) string {
 			sa.Judge.InputTokens, sa.Judge.OutputTokens, sb.Judge.InputTokens, sb.Judge.OutputTokens)
 	}
 
-	before := map[string]Result{}
-	for _, r := range a.Results {
-		before[r.Name] = r
+	threshold := DefaultRegressionThresholdPP
+	if b.RegressionThresholdPP != nil {
+		threshold = *b.RegressionThresholdPP
 	}
+	beforeHashes, afterHashes := questionHashes(a.Results), questionHashes(b.Results)
+	beforeConclusions, afterConclusions := questionValues(a.Results, describe), questionValues(b.Results, describe)
+	var rows strings.Builder
 	var better, worse, changed []string
-	for _, r := range b.Results {
-		old, ok := before[r.Name]
+	var matched int
+	var beforeRate, afterRate float64
+	for _, name := range slices.Sorted(maps.Keys(sb.ByQuestion)) {
+		old, ok := sa.ByQuestion[name]
 		if !ok {
 			continue
 		}
-		line := fmt.Sprintf("%s：%s → %s", r.Name, describe(old), describe(r))
-		switch {
-		case r.Score.Points > old.Score.Points:
-			better = append(better, line)
-		case r.Score.Points < old.Score.Points:
-			worse = append(worse, line)
-		case describe(old) != describe(r):
-			changed = append(changed, line)
+		fresh := sb.ByQuestion[name]
+		delta := "—"
+		if old.Trials > 0 && fresh.Trials > 0 {
+			matched++
+			beforeRate += old.Rate
+			afterRate += fresh.Rate
+			delta = passDelta(old.Rate, fresh.Rate, threshold)
+			before, after := beforeConclusions[name], afterConclusions[name]
+			line := fmt.Sprintf("%s：%s → %s", name, before, after)
+			switch {
+			case ratio(old.points, old.Trials) < ratio(fresh.points, fresh.Trials):
+				better = append(better, line)
+			case ratio(old.points, old.Trials) > ratio(fresh.points, fresh.Trials):
+				worse = append(worse, line)
+			case before != after:
+				changed = append(changed, line)
+			}
 		}
+		beforeHash, afterHash := hashText(beforeHashes[name]), hashText(afterHashes[name])
+		if afterHash != beforeHash {
+			afterHash = "**" + afterHash + "**"
+		}
+		fmt.Fprintf(&rows, "| %s | %s | %s | %s | %s | %s |\n", cell(name), old.rateText(), fresh.rateText(), delta, beforeHash, afterHash)
 	}
-	list := func(title string, items []string) {
-		fmt.Fprintf(&out, "\n**%s（%d）**\n\n", title, len(items))
-		if len(items) == 0 {
+	fmt.Fprintf(&out, "\n通过率按同名计分题对比，下降超过 %g 个百分点标红。\n\n", threshold)
+	if matched > 0 {
+		before, after := ratio(beforeRate, matched), ratio(afterRate, matched)
+		fmt.Fprintf(&out, "同名题平均通过率（%d 题）为 %.1f%% → %.1f%%（%s）。\n\n", matched, before*100, after*100, passDelta(before, after, threshold))
+	}
+	out.WriteString("| 题目 | 基线通过率 | 本次通过率 | 变化 | 基线提示词与工具哈希 | 本次提示词与工具哈希 |\n|---|---|---|---|---|---|\n")
+	out.WriteString(rows.String())
+	for _, group := range []struct {
+		title string
+		items []string
+	}{{"变好", better}, {"变坏", worse}, {"得分不变、结论有变", changed}} {
+		fmt.Fprintf(&out, "\n**%s（%d）**\n\n", group.title, len(group.items))
+		if len(group.items) == 0 {
 			out.WriteString("- 无\n")
 		}
-		for _, item := range items {
+		for _, item := range group.items {
 			out.WriteString("- " + item + "\n")
 		}
 	}
-	list("变好", better)
-	list("变坏", worse)
-	list("得分不变、结论有变", changed)
 	return out.String()
+}
+
+func passDelta(before, after, threshold float64) string {
+	delta := (after - before) * 100
+	text := fmt.Sprintf("%+.1f pp", delta)
+	if -delta > threshold+1e-9 {
+		return "🟥 **" + text + "**"
+	}
+	return text
 }
 
 func agreed(counts map[string]int) string {

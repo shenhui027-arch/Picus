@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -45,7 +46,7 @@ import (
 func evalCommand(args []string, stdout, stderr io.Writer) int {
 	usage := func() int {
 		fmt.Fprintln(stderr, `用法：
-  picus eval run <场景目录|builtin[:c01/1,c03/2]|drills> --model <rules|模型名> [--library 种子|--history] [--library-legacy] [--provider 服务] [--effort 强度] [--out 目录] [--concurrency N] [--only 题目,…] [--merge 结果目录] [--baseline 结果目录] [--judge 模型名] [--skills 目录]
+  picus eval run <场景目录|builtin[:c01/1,c03/2]|drills> --model <rules|模型名> [--library 种子|--history] [--library-legacy] [--provider 服务] [--effort 强度] [--out 目录] [--concurrency N] [--repeat N] [--only 题目,…] [--merge 结果目录] [--baseline 结果目录] [--regression-threshold 百分点] [--judge 模型名] [--skills 目录]
   picus eval retrieval [--library 种子] [--holdout]
   picus eval export <调查报告ID> --out <目录> [--config 文件]
   picus eval compare <结果A> <结果B>
@@ -110,10 +111,12 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	keyEnv := flags.String("key-env", "", "读取密钥的环境变量名；不写时为 <服务>_API_KEY，如 DEEPSEEK_API_KEY")
 	effort := flags.String("effort", "", "思考强度 low|medium|high|xhigh|max；不写时用模型默认")
 	out := flags.String("out", "", "结果目录；不写时为 eval-results/<时间>-<模型>")
-	concurrency := flags.Int("concurrency", 2, "同时进行的题数")
+	concurrency := flags.Int("concurrency", 2, "同时进行的评测次数")
+	repeat := flags.Int("repeat", investeval.DefaultRepeat, "每题运行次数")
 	only := flags.String("only", "", "只跑这些题（逗号分隔的题目名）")
 	merge := flags.String("merge", "", "把这次的结果并入这个已有结果（只替换这次跑过的题），用于单独重跑失败的题")
 	baseline := flags.String("baseline", "", "与这个已有结果对比，写进汇总")
+	regressionThreshold := flags.Float64("regression-threshold", investeval.DefaultRegressionThresholdPP, "通过率下降超过多少个百分点时标红")
 	judgeName := flags.String("judge", "", "可选：用这个模型给报告文字打分（默认不评）")
 	history := flags.Bool("history", false, "给仿真题加一条相似的历史：有根因的题加一份确认过的同类案例，无故障的题加一份被驳回的误判；用于对比历史案例的作用")
 	library := flags.String("library", "", "固定案例库种子；演练和录制使用同目录中的 library.json")
@@ -126,6 +129,10 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if len(positional) != 1 {
 		fmt.Fprintln(stderr, "eval run 需要一个场景目录、builtin 或 drills")
+		return 2
+	}
+	if *repeat < 1 || math.IsNaN(*regressionThreshold) || *regressionThreshold < 0 || *regressionThreshold > 100 {
+		fmt.Fprintln(stderr, "--repeat 至少为 1，--regression-threshold 须在 0 到 100 个百分点之间")
 		return 2
 	}
 	if (*history && *library != "") || (*legacy && *library == "") {
@@ -177,7 +184,7 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	o := investeval.Options{ModelName: *modelName, Effort: *effort, Concurrency: max(*concurrency, 1), Log: log,
+	o := investeval.Options{ModelName: *modelName, Effort: *effort, Concurrency: max(*concurrency, 1), Repeat: *repeat, Log: log,
 		ToolConcurrency: agent.DefaultToolConcurrency, LibraryLegacy: *legacy}
 	o.Limits.MaxInputTokens = config.Defaults().Investigation.TokenBudget
 	if cfg, err := config.Load(*path); err == nil {
@@ -216,8 +223,9 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	// A run merged into another must be asked the same way: with history or without.
+	var previous investeval.Outcome
 	if *merge != "" {
-		previous, err := investeval.ReadOutcome(*merge)
+		previous, err = investeval.ReadOutcome(*merge)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -236,8 +244,8 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	outcome := investeval.Outcome{Model: *modelName, Effort: *effort, Judge: *judgeName, History: *history,
-		Library: *library, LibraryLegacy: *legacy, Started: time.Now()}
-	fmt.Fprintf(stdout, "共 %d 题，模型 %s，并发 %d\n", len(scenarios), *modelName, o.Concurrency)
+		Library: *library, LibraryLegacy: *legacy, Started: time.Now(), RegressionThresholdPP: regressionThreshold}
+	fmt.Fprintf(stdout, "共 %d 题，每题 %d 次，模型 %s，并发 %d\n", len(scenarios), *repeat, *modelName, o.Concurrency)
 	results := investeval.Run(ctx, scenarios, o, func(r investeval.Result) {
 		line := r.Score.Verdict
 		switch {
@@ -246,34 +254,15 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		case r.Error != "":
 			line = "无法出题：" + r.Error
 		}
-		fmt.Fprintf(stdout, "  %-14s %-14s 调用 %3d  输入 %7d token  %5.0fs\n", r.Name, line, r.Usage.ToolCalls, r.Usage.InputTokens, float64(r.Usage.DurationMS)/1000)
+		fmt.Fprintf(stdout, "  %-14s 第 %d 次 %-14s 调用 %3d  输入 %7d token  %5.0fs\n", r.Name, r.Attempt, line, r.Usage.ToolCalls, r.Usage.InputTokens, float64(r.Usage.DurationMS)/1000)
 	})
 	outcome.Finished = time.Now()
 	outcome.Results = results
 	if *merge != "" {
-		previous, err := investeval.ReadOutcome(*merge)
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		ran := map[string]investeval.Result{}
-		for _, r := range results {
-			ran[r.Name] = r
-		}
-		merged := previous
-		for i, r := range merged.Results {
-			if fresh, ok := ran[r.Name]; ok {
-				merged.Results[i] = fresh
-				delete(ran, r.Name)
-			}
-		}
-		for _, r := range results {
-			if _, ok := ran[r.Name]; ok {
-				merged.Results = append(merged.Results, r)
-			}
-		}
-		merged.Finished = outcome.Finished
-		outcome = merged
+		previous.Results = investeval.MergeResults(previous.Results, results)
+		previous.Finished = outcome.Finished
+		previous.RegressionThresholdPP = regressionThreshold
+		outcome = previous
 	}
 	var base *investeval.Outcome
 	if *baseline != "" {
@@ -289,8 +278,10 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	s := investeval.Summarize(outcome.Results)
-	fmt.Fprintf(stdout, "综合得分率 %.1f%%，根因命中率 %.1f%%，与算法一致率 %.1f%%",
-		s.ScoreRate*100, s.HitRate*100, s.AgreementRate*100)
+	if s.Pass.Trials > 0 {
+		fmt.Fprintf(stdout, "通过率 %.1f%%，方差 %.4f，", s.Pass.Rate*100, s.Pass.Variance)
+	}
+	fmt.Fprintf(stdout, "综合得分率 %.1f%%，根因命中率 %.1f%%，与算法一致率 %.1f%%", s.ScoreRate*100, s.HitRate*100, s.AgreementRate*100)
 	if s.NoneQs > 0 {
 		fmt.Fprintf(stdout, "，误报率 %.1f%%", s.FalsePosRate*100)
 	}

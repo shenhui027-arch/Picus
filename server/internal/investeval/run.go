@@ -22,6 +22,8 @@ import (
 	"picus/internal/sitenotes"
 )
 
+const DefaultRepeat = 3
+
 // Options say how the questions are asked.
 type Options struct {
 	Model         llm.Client
@@ -39,6 +41,7 @@ type Options struct {
 	Skills agent.Source
 	// Concurrency is how many questions run at once; at least 1.
 	Concurrency int
+	Repeat      int // trials per question; zero uses DefaultRepeat
 	// ToolConcurrency is how many read-only calls of one turn run at once (application.yaml
 	// agent.tool_concurrency); 0 is agent.DefaultToolConcurrency.
 	ToolConcurrency int
@@ -54,12 +57,14 @@ type Options struct {
 
 // Result is how one question went.
 type Result struct {
-	Name    string    `json:"name"`
-	Source  string    `json:"source"`
-	Kind    string    `json:"kind"`
-	Truth   Truth     `json:"truth"`
-	Model   string    `json:"model"`
-	Started time.Time `json:"started"`
+	Name       string    `json:"name"`
+	Source     string    `json:"source"`
+	Kind       string    `json:"kind"`
+	Truth      Truth     `json:"truth"`
+	Model      string    `json:"model"`
+	Attempt    int       `json:"attempt,omitempty"`
+	PromptHash string    `json:"prompt_hash,omitempty"`
+	Started    time.Time `json:"started"`
 	// Sim says how a simulated question is generated again (Rescore); nil for a recording.
 	Sim *SimSpec `json:"sim,omitempty"`
 	// History is set when the question was asked with the history of WithHistory (eval run --history).
@@ -123,10 +128,14 @@ type CallTrace struct {
 	Prefetch  bool   `json:"prefetch,omitempty"`
 }
 
-// Run asks every question, at most o.Concurrency at a time, and returns the results in the order
-// of the questions. done, when not nil, is called as each one finishes.
+// Run asks every question repeatedly, with at most o.Concurrency trials in flight. Results are
+// ordered by question then attempt. done, when not nil, is called as each trial finishes.
 func Run(ctx context.Context, scenarios []Scenario, o Options, done func(Result)) []Result {
-	results := make([]Result, len(scenarios))
+	repeat := o.Repeat
+	if repeat <= 0 {
+		repeat = DefaultRepeat
+	}
+	results := make([]Result, len(scenarios)*repeat)
 	work := make(chan int)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -135,7 +144,8 @@ func Run(ctx context.Context, scenarios []Scenario, o Options, done func(Result)
 		go func() {
 			defer wg.Done()
 			for i := range work {
-				r := RunOne(ctx, scenarios[i], o)
+				r := RunOne(ctx, scenarios[i/repeat], o)
+				r.Attempt = i%repeat + 1
 				results[i] = r
 				if done != nil {
 					mu.Lock()
@@ -146,20 +156,59 @@ func Run(ctx context.Context, scenarios []Scenario, o Options, done func(Result)
 		}()
 	}
 	sent := 0
-	for i := range scenarios {
+dispatch:
+	for i := range results {
 		if ctx.Err() != nil {
 			break
 		}
-		work <- i
-		sent++
+		select {
+		case work <- i:
+			sent++
+		case <-ctx.Done():
+			break dispatch
+		}
 	}
 	close(work)
 	wg.Wait()
-	for i := sent; i < len(scenarios); i++ { // never started
-		s := scenarios[i]
-		results[i] = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName, Incomplete: s.Incomplete, Cancelled: true}
+	for i := sent; i < len(results); i++ { // never started
+		s := scenarios[i/repeat]
+		results[i] = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName, Attempt: i%repeat + 1, Incomplete: s.Incomplete, Cancelled: true}
 	}
 	return results
+}
+
+// MergeResults replaces all prior attempts of a rerun question together. An interrupted question
+// keeps its previous attempts, if any.
+func MergeResults(previous, results []Result) []Result {
+	fresh := map[string][]Result{}
+	interrupted := map[string]bool{}
+	for _, r := range results {
+		fresh[r.Name] = append(fresh[r.Name], r)
+		if r.Cancelled {
+			interrupted[r.Name] = true
+		}
+	}
+	var merged []Result
+	replaced := map[string]bool{}
+	for _, r := range previous {
+		if replaced[r.Name] {
+			continue
+		}
+		trials := fresh[r.Name]
+		if len(trials) == 0 || interrupted[r.Name] {
+			merged = append(merged, r)
+		} else {
+			merged = append(merged, trials...)
+			replaced[r.Name] = true
+		}
+		delete(fresh, r.Name)
+	}
+	for _, r := range results {
+		if len(fresh[r.Name]) > 0 {
+			merged = append(merged, r)
+		}
+	}
+	return merged
 }
 
 // RunOne asks one question: it runs the investigation the product would, on the scenario's tools,
@@ -258,6 +307,7 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 		Tools: withSkills(env.tools, skillTools), Notes: skillNotes, Language: language,
 		Started: now(), Location: loc, Limits: limits, SiteNotes: sitenotes.Section(o.SiteNotes), Concurrent: env.concurrent})
 	req.Model, req.ModelName, req.ContextWindow, req.Reasoning = model, o.ModelName, o.ContextWindow, o.Effort
+	r.PromptHash = req.PromptHash
 	began := time.Now()
 	res, err := engine.Run(agenttools.WithIncident(ctx, s.Incident.ID), req)
 	res.Duration = time.Since(began) // the engine's clock stood still
@@ -281,6 +331,7 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 		o.onSteps(res, steps)
 	}
 
+	report.ModelName, report.PromptHash = r.Model, r.PromptHash
 	r.Report = &report
 	r.Usage = metrics(res, steps, len(req.Prefetch))
 	if env.unrecorded != nil {
