@@ -18,7 +18,7 @@ func PublishPage(publish func(context.Context, auth.User, pages.Draft, []agent.S
 	return agent.Tool{
 		Name: PublishPageName, Source: "builtin", MinRole: "viewer",
 		Brief:       "需要图表、对比或正式报告时，用已有依据发布报告卡片。",
-		Description: "用已有工具数据发布页面。自定义填 header 和 blocks；用模板填 template_key 和 bindings。图表只填平台字段，数字用注册 pick。E5 指本轮结果，m42:E5 指本会话历史结果。发布后给简短结论；校验失败按提示修改，达到上限后直接回答。",
+		Description: "用已有数据发布报告。优先填 template_key 和 bindings，引用本轮 E5 或历史 m42:E5。无合适模板时填 header.title 和 blocks：text 填 body 和 refs，chart 填 kind、ref、pick（趋势用 line 和 series）。发布后简答，校验失败按提示修正。",
 		Schema:      pages.DraftSchema(),
 		RunWithSteps: func(ctx context.Context, user auth.User, args json.RawMessage, steps []agent.Step) (agent.ToolResult, error) {
 			masked, _ := redact.String(string(args))

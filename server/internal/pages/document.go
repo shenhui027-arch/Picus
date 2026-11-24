@@ -5,11 +5,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"picus/internal/textutil"
 )
 
 const (
@@ -285,7 +288,24 @@ var (
 	keyPattern       = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 	markdownLink     = regexp.MustCompile(`!?\[([^\]\r\n]*)\]\(([^)\r\n]*)\)`)
 	unwantedMarkdown = regexp.MustCompile(`(?mi)<[!/a-z]|^\s*\[[^\]]+\]:|!\[|\]\s*\[`)
+	toolCallMarkup   = regexp.MustCompile(`(?i)<\s*/?\s*(?:tool_calls?|function_call)(?:\s|>)`)
+	jsonFence        = regexp.MustCompile("(?mi)^\\s*(?:`{3,}|~{3,})[ \\t]*json\\b")
+	jsonObjectField  = regexp.MustCompile(`\{\s*"[^"\r\n]*"\s*:`)
 )
+
+// IsProtocolText reports serialized calls or JSON embedded in prose. Check before converting to
+// safe Markdown or clipping excerpts, which could obscure the original delimiters.
+func IsProtocolText(s string) bool {
+	s = strings.TrimSpace(html.UnescapeString(strings.ReplaceAll(s, "‹", "<")))
+	if s == "" {
+		return false
+	}
+	if _, complete := textutil.DSMLStart(s); complete || toolCallMarkup.MatchString(s) ||
+		jsonFence.MatchString(s) || jsonObjectField.MatchString(s) {
+		return true
+	}
+	return (s[0] == '{' || s[0] == '[') && json.Valid([]byte(s))
+}
 
 func validLink(raw string) bool {
 	u, err := url.Parse(raw)
@@ -357,6 +377,9 @@ func validateBlock(b Block, language string) error {
 	}
 	if b.Type == "callout" {
 		titleLimit = 30
+	}
+	if IsProtocolText(b.Title) {
+		return bad("title", "use prose without tool calls or raw JSON")
 	}
 	if !validLabel(b.Title, b.TitleKey, titleLimit) {
 		return bad("title", "invalid block title or title key")
@@ -479,6 +502,9 @@ func validateBlock(b Block, language string) error {
 			return bad("sort", "sort requires a selected column and asc or desc")
 		}
 	case "text":
+		if IsProtocolText(b.Body) {
+			return bad("body", "use prose without tool calls or raw JSON")
+		}
 		ok := short(b.Body, 200)
 		if language == "en" {
 			ok = len(strings.Fields(b.Body)) <= 120
@@ -491,6 +517,9 @@ func validateBlock(b Block, language string) error {
 			return bad("points", "callout requires a title, at most two points and a supported tone")
 		}
 		for _, p := range b.Points {
+			if IsProtocolText(p) {
+				return bad("points", "use prose without tool calls or raw JSON")
+			}
 			if !present(p) || !short(p, 60) {
 				return bad("points", "callout points must be short")
 			}
@@ -562,6 +591,9 @@ func Validate(doc Document, language string) (Document, error) {
 		return Document{}, err
 	}
 	header := checked.Header
+	if IsProtocolText(header.Title) || IsProtocolText(header.Summary) {
+		return Document{}, Issue{At: "header", Code: "schema_invalid", Hint: "use prose without tool calls or raw JSON"}
+	}
 	if (!present(header.Title) && header.TitleKey == "") || !validLabel(header.Title, header.TitleKey, 30) ||
 		!validLabel(header.Summary, header.SummaryKey, 40) || len(header.Badges) > 4 {
 		return Document{}, Issue{At: "header", Code: "schema_invalid", Hint: "invalid title, summary or badge count"}

@@ -15,6 +15,7 @@ type Draft struct {
 	TemplateKey string                     `json:"template_key,omitempty"`
 	Bindings    map[string]TemplateBinding `json:"bindings,omitempty"`
 	Document
+	refOnly map[string]bool
 }
 
 func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
@@ -22,7 +23,7 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 	var input struct {
 		PageID      int64                      `json:"page_id"`
 		TemplateKey string                     `json:"template_key"`
-		Bindings    map[string]TemplateBinding `json:"bindings"`
+		Bindings    map[string]json.RawMessage `json:"bindings"`
 		Header      Header                     `json:"header"`
 		Blocks      []json.RawMessage          `json:"blocks"`
 	}
@@ -35,13 +36,34 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 	if err := strictJSON(raw, &input); err != nil {
 		return d, []Issue{atIssue("$", err).(Issue)}
 	}
-	d.PageID, d.TemplateKey, d.Bindings, d.Header = input.PageID, input.TemplateKey, input.Bindings, input.Header
-	if d.PageID < 0 || len(d.Bindings) > 24 || !short(d.TemplateKey, 64) ||
+	d.PageID, d.TemplateKey, d.Header = input.PageID, input.TemplateKey, input.Header
+	if d.PageID < 0 || len(input.Bindings) > 24 || !short(d.TemplateKey, 64) ||
 		(d.TemplateKey != "" && input.Blocks != nil) || (d.TemplateKey == "" && input.Bindings != nil) {
 		return d, []Issue{{At: "$", Code: "schema_invalid", Hint: "submit header and blocks, or template_key and bindings"}}
 	}
 	if len(input.Blocks) > 12 {
 		return d, []Issue{{At: "blocks", Code: "schema_invalid", Hint: "submit at most 12 blocks"}}
+	}
+	if input.Bindings != nil {
+		d.Bindings = make(map[string]TemplateBinding, len(input.Bindings))
+		d.refOnly = make(map[string]bool, len(input.Bindings))
+		for _, slot := range slices.Sorted(maps.Keys(input.Bindings)) {
+			raw := bytes.TrimSpace(input.Bindings[slot])
+			var binding TemplateBinding
+			switch raw[0] {
+			case '"':
+				_ = json.Unmarshal(raw, &binding.Ref)
+				d.refOnly[slot] = true
+			case '{':
+				if err := strictJSON(raw, &binding); err != nil {
+					return d, []Issue{atIssue("bindings."+slot, err).(Issue)}
+				}
+			}
+			if !validRef(binding.Ref) {
+				return d, []Issue{{At: "bindings." + slot, Code: "schema_invalid", Hint: "use a source reference such as E5 or m42:E5"}}
+			}
+			d.Bindings[slot] = binding
+		}
 	}
 	var issues []Issue
 	for i, rawBlock := range input.Blocks {
@@ -64,6 +86,16 @@ func ExpandTemplate(d Draft, sources map[string]Source, conversion bool) (Docume
 	t, ok := Template(d.TemplateKey)
 	if !ok {
 		return Document{}, nil, []Issue{{At: "template_key", Code: "template_not_found", Hint: "choose a registered page template"}}
+	}
+	if len(d.refOnly) > 0 {
+		d.Bindings = maps.Clone(d.Bindings)
+		for _, slot := range t.Slots {
+			if d.refOnly[slot.Key] {
+				binding := d.Bindings[slot.Key]
+				binding.Pick = templatePick(slot, sources[binding.Ref])
+				d.Bindings[slot.Key] = binding
+			}
+		}
 	}
 	layout, issues := t.bind(d.Bindings, sources, false, conversion)
 	if len(issues) > 0 {
@@ -91,6 +123,28 @@ func ExpandTemplate(d Draft, sources map[string]Source, conversion bool) (Docume
 	return doc, dropped, nil
 }
 
+func templatePick(slot TemplateSlot, source Source) string {
+	var picks []string
+	for _, choice := range slot.Sources {
+		if choice.Kind == source.Kind {
+			picks = append(picks, choice.Pick)
+		}
+	}
+	if len(picks) == 1 {
+		return picks[0]
+	}
+	if len(picks) > 1 && source.Kind == "query_promql" {
+		var query struct{ Mode string }
+		_ = json.Unmarshal(source.Result, &query)
+		for _, pick := range picks {
+			if query.Mode == "range" && strings.HasPrefix(pick, "series.") || query.Mode == "instant" && pick == "value" {
+				return pick
+			}
+		}
+	}
+	return ""
+}
+
 func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, sources map[string]Source, labels map[string]string, summary string) Block {
 	b := Block{Type: t.Type, Key: t.Key, Kind: t.Kind, Width: t.Width, Fold: t.Fold}
 	var refs []string
@@ -108,7 +162,11 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, sources
 	case "callout":
 		b.Refs, b.Title = refs, truncate(cmp.Or(summary, labels[t.Slots[0]]), 30)
 	case "text":
-		b.Refs, b.Body = refs, SafeText(truncate(cmp.Or(summary, s.Summary, labels[t.Slots[0]]), 200))
+		body := cmp.Or(summary, s.Summary)
+		if IsProtocolText(body) {
+			body = ""
+		}
+		b.Refs, b.Body = refs, SafeText(truncate(cmp.Or(body, labels[t.Slots[0]]), 200))
 	case "evidence":
 		for _, ref := range refs {
 			b.EvidenceRows = append(b.EvidenceRows, EvidenceRow{Ref: ref})
@@ -189,7 +247,7 @@ func Picks(kind string) []string {
 	return slices.Compact(picks)
 }
 
-// DraftSchema advertises the same field whitelist enforced by Document and validateBlock.
+// DraftSchema is the compact model-facing shape. DecodeDraft also accepts older drafts.
 func DraftSchema() json.RawMessage {
 	type schema = map[string]any
 	obj := func(properties schema, required ...string) schema {
@@ -199,84 +257,7 @@ func DraftSchema() json.RawMessage {
 		}
 		return out
 	}
-	arr := func(items schema) schema { return schema{"type": "array", "items": items} }
-	stringsOnly, integer, boolean := schema{"type": "string"}, schema{"type": "integer"}, schema{"type": "boolean"}
-	selector := schema{"type": "object", "additionalProperties": stringsOnly}
-	field := obj(schema{"label": stringsOnly, "ref": stringsOnly, "pick": stringsOnly, "series": selector, "unit": stringsOnly}, "ref", "pick")
-	item := func(kind string) schema {
-		p := schema{}
-		for _, key := range strings.Fields(itemFields[kind]) {
-			switch key {
-			case "of":
-				p[key] = field
-			case "refs":
-				p[key] = arr(stringsOnly)
-			case "series":
-				p[key] = selector
-			case "request_id":
-				p[key] = integer
-			case "label_key":
-			default:
-				p[key] = stringsOnly
-			}
-		}
-		return obj(p)
-	}
-	blocks := []schema{}
-	for _, kind := range slices.Sorted(maps.Keys(blockFields)) {
-		p := schema{"type": schema{"type": "string", "enum": []string{kind}}, "key": stringsOnly, "title": stringsOnly,
-			"width": schema{"type": "string", "enum": []string{"full", "half", "two-thirds", "one-third"}}, "fold": boolean, "cover": boolean}
-		required := []string{"type"}
-		for _, key := range strings.Fields(blockFields[kind]) {
-			switch key {
-			case "refs", "sources", "points":
-				p[key] = arr(stringsOnly)
-			case "series":
-				p[key] = arr(selector)
-				if kind == "chart" {
-					p[key] = schema{"type": "array", "maxItems": 1, "items": obj(schema{"by": stringsOnly}, "by")}
-				}
-			case "kind":
-				p[key] = schema{"type": "string", "enum": []string{"line", "area", "bar", "stacked_bar", "pie", "donut", "heatmap", "gauge", "progress", "scatter", "sankey"}}
-			case "orientation":
-				p[key] = schema{"type": "string", "enum": []string{"horizontal", "vertical"}}
-			case "threshold_ref":
-				p[key] = field
-			case "stack":
-				p[key] = boolean
-			case "limit", "depth":
-				p[key] = integer
-			case "items":
-				p[key] = arr(item(kind))
-			case "pairs":
-				p[key] = arr(obj(schema{"key": stringsOnly, "text": stringsOnly, "ref": stringsOnly, "pick": stringsOnly}, "key"))
-			case "rows":
-				p[key] = arr(integer)
-				if kind == "evidence" {
-					p[key] = arr(obj(schema{"ref": stringsOnly, "finding": stringsOnly}, "ref"))
-				}
-			case "columns":
-				p[key] = arr(obj(schema{"key": stringsOnly, "label": stringsOnly}, "key"))
-			case "sort":
-				p[key] = obj(schema{"key": stringsOnly, "direction": stringsOnly}, "key", "direction")
-			case "verdicts":
-				p[key] = arr(obj(schema{"id": stringsOnly, "status": stringsOnly, "reason": stringsOnly, "refs": arr(stringsOnly)}, "id", "status"))
-			case "marks":
-				p[key] = arr(obj(schema{"ref": stringsOnly, "index": integer, "label": stringsOnly}, "ref", "index"))
-			case "highlight":
-				p[key] = schema{"anyOf": []schema{stringsOnly, arr(stringsOnly), obj(schema{
-					"ids": arr(stringsOnly), "text": stringsOnly, "start": schema{"type": []string{"integer", "string"}}, "end": schema{"type": []string{"integer", "string"}},
-				})}}
-			default:
-				p[key] = stringsOnly
-			}
-		}
-		if kind == "chart" {
-			required = append(required, "kind", "ref", "pick")
-		}
-		blocks = append(blocks, obj(p, required...))
-	}
-	header := obj(schema{"title": stringsOnly, "summary": stringsOnly, "refs": arr(stringsOnly), "badges": arr(field)})
+	str := schema{"type": "string"}
 	templateKeys := make([]string, 0, len(pageTemplates))
 	templateSlots := make([]string, 0, len(pageTemplates))
 	for _, template := range pageTemplates {
@@ -291,12 +272,19 @@ func DraftSchema() json.RawMessage {
 		}
 		templateSlots = append(templateSlots, template.Key+": "+strings.Join(slots, ", "))
 	}
+	block := obj(schema{
+		"type":  schema{"type": "string", "enum": []string{"text", "chart"}},
+		"title": str, "body": str, "refs": schema{"type": "array", "items": str},
+		"kind": schema{"type": "string", "description": "图形，如 line、bar、area"},
+		"ref":  str, "pick": str,
+	}, "type")
 	root := obj(schema{
-		"page_id": integer, "header": header, "blocks": schema{"type": "array", "maxItems": 12, "items": schema{"oneOf": blocks}},
-		"template_key": schema{"type": "string", "enum": templateKeys, "description": strings.Join(templateSlots, "; ")},
-		"bindings":     schema{"type": "object", "additionalProperties": obj(schema{"ref": stringsOnly, "pick": stringsOnly}, "ref")},
+		"template_key": schema{"type": "string", "enum": templateKeys, "description": "槽位（? 为选填）：" + strings.Join(templateSlots, "; ")},
+		"bindings":     schema{"type": "object", "additionalProperties": str, "description": "槽名到引用号，例如 {\"memory\":\"m2:E17\"}"},
+		"page_id":      schema{"type": "integer"},
+		"header":       obj(schema{"title": str, "summary": str}),
+		"blocks":       schema{"type": "array", "maxItems": 12, "items": block},
 	})
-	root["oneOf"] = []schema{{"required": []string{"header", "blocks"}}, {"required": []string{"template_key", "bindings"}}}
 	raw, _ := json.Marshal(root)
 	return raw
 }

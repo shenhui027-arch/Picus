@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -14,6 +17,72 @@ import (
 	"picus/internal/llm/llmtest"
 	"picus/internal/pages"
 )
+
+func TestDeepSeekDSMLPublishesTrend(t *testing.T) {
+	replay, err := os.ReadFile("../llm/testdata/deepseek_publish_page.sse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if !strings.Contains(string(body), `"role":"tool"`) {
+			_, _ = w.Write(replay)
+			return
+		}
+		for _, want := range []string{`"tool_calls":[`, `"name":"publish_page"`, `"tool_call_id":"call_dsml_`, `"reasoning_content":"已有趋势数据 m2:E17。"`, `\"page_id\":42`} {
+			if !strings.Contains(string(body), want) {
+				t.Errorf("tool continuation missing %q in %s", want, body)
+			}
+		}
+		if strings.Contains(string(body), "DSML") {
+			t.Errorf("protocol leaked into model history: %s", body)
+		}
+		_, _ = io.WriteString(w, "data: {\"id\":\"publish-summary\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"报告已生成。\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	model, _, err := llm.NewDirect("deepseek", server.URL, "deepseek-flash", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes := 0
+	publish := PublishPage(func(_ context.Context, _ auth.User, draft pages.Draft, _ []agent.Step) (pages.Receipt, []pages.Issue, error) {
+		snapshot, err := pages.Resolve(draft.Document, "zh-CN", map[string]pages.Source{
+			"m2:E17": {Kind: "query_promql", MinRole: "viewer", Result: json.RawMessage(`{"mode":"range","series":[{"labels":{"instance":"api"},"samples":[[1763956800000,7],[1763956860000,9]]}]}`)},
+		})
+		if err != nil {
+			return pages.Receipt{}, nil, err
+		}
+		data, _ := json.Marshal(snapshot.Blocks[0].Data)
+		if snapshot.Blocks[0].State != "ok" || !strings.Contains(string(data), `"points":[[1763956800000,7],[1763956860000,9]]`) {
+			t.Errorf("historical samples were not resolved as a trend: %s", data)
+		}
+		writes++
+		return pages.Receipt{PageID: 42, Version: 1, Path: "/reports/42"}, nil, nil
+	})
+	var live strings.Builder
+	engine := agent.NewMemory(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	result, err := engine.Run(context.Background(), agent.Request{
+		Kind: agent.KindChat, User: auth.User{Role: "viewer"}, Model: model, Tools: []agent.Tool{publish},
+		History: []llm.Message{{Role: llm.RoleUser, Text: "把上面的数据做成一页报告，带趋势图"}},
+		OnEvent: func(e agent.Event) {
+			if e.Type == agent.EventText {
+				live.WriteString(e.Delta)
+			}
+		},
+	})
+	if err != nil || result.Status != agent.StatusCompleted || result.Text != "报告已生成。" || writes != 1 {
+		t.Fatalf("expected one publication and a conclusion, got %d writes, %+v, %v", writes, result, err)
+	}
+	if strings.Contains(live.String(), "DSML") || strings.Contains(live.String(), "m2:E17") {
+		t.Fatalf("protocol leaked into streamed text: %q", live.String())
+	}
+}
 
 func TestPublishPageCorrectionAndTextFallback(t *testing.T) {
 	for _, fallback := range []bool{false, true} {

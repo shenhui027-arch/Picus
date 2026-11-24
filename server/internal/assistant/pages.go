@@ -104,13 +104,19 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 		if len(doc.Blocks) == 12 {
 			break
 		}
+		body := literalPageText(msg.Content, 200)
+		if body == "" {
+			continue
+		}
 		ref := fmt.Sprintf("conversation_message:%d", msg.ID)
 		sources[ref] = pages.Source{Ref: ref, Kind: "conversation_message", MinRole: p.user.Role,
 			SourceType: "conversation", SourceID: p.conversation, OwnerID: &p.user.ID}
-		body := literalPageText(msg.Content, 200)
 		doc.Blocks = append(doc.Blocks, pages.Block{Key: fmt.Sprintf("excerpt-%d", msg.ID), Type: "text", Body: body, Refs: []string{ref}})
 	}
 	if d.TemplateKey != "" {
+		if len(excerpts) > 0 && len(doc.Blocks) == 0 {
+			return out, []pages.Issue{{At: "blocks", Code: "schema_invalid", Hint: "这条回复没有可写入报告的正文或数据，请补充取数后重试"}}, nil
+		}
 		var err error
 		doc, err = pages.Validate(doc, language)
 		if err != nil {
@@ -142,6 +148,9 @@ func publicationError(out pages.Receipt, err error) (pages.Receipt, []pages.Issu
 }
 
 func literalPageText(text string, limit int) string {
+	if pages.IsProtocolText(text) {
+		return ""
+	}
 	literal := strings.NewReplacer("{{", "｛｛", "}}", "｝｝")
 	return textutil.CutRunes(strings.TrimSpace(literal.Replace(pages.SafeText(text))), limit)
 }

@@ -69,15 +69,17 @@ func TestChartDSLResolvesPromQLAndRegisteredTable(t *testing.T) {
 }
 
 func TestTemplateDraftUsesBoundSources(t *testing.T) {
-	d := Draft{TemplateKey: "service-error-spike", Bindings: map[string]TemplateBinding{
-		"scope": {"E1", "scope"}, "error_rate": {"E2", "series"}, "qps": {"E3", "series"}, "error_groups": {"E4", "vector.topk"},
-	}}
+	d, issues := DecodeDraft(json.RawMessage(`{"template_key":"service-error-spike","bindings":{
+		"scope":{"ref":"E1","pick":"scope"},"error_rate":"m2:E17","qps":"E3","error_groups":"E4"}}`))
+	if len(issues) != 0 {
+		t.Fatal(issues)
+	}
 	rangeResult := json.RawMessage(`{"mode":"range","series":[{"labels":{"pod":"api"},"last":7,"samples":[[1763956800000,7]]}]}`)
 	src := map[string]Source{
-		"E1": {Kind: "platform", MinRole: "viewer", Result: json.RawMessage(`{"scope":"api"}`)},
-		"E2": {Kind: "query_promql", MinRole: "viewer", Result: rangeResult},
-		"E3": {Kind: "query_promql", MinRole: "viewer", Result: rangeResult},
-		"E4": {Kind: "query_promql", MinRole: "viewer", Result: json.RawMessage(`{"mode":"instant","items":[{"value":7}]}`)},
+		"E1":     {Kind: "platform", MinRole: "viewer", Result: json.RawMessage(`{"scope":"api"}`)},
+		"m2:E17": {Kind: "query_promql", MinRole: "viewer", Result: rangeResult},
+		"E3":     {Kind: "query_promql", MinRole: "viewer", Result: rangeResult},
+		"E4":     {Kind: "query_promql", MinRole: "viewer", Result: json.RawMessage(`{"mode":"instant","items":[{"value":7}]}`)},
 	}
 	doc, dropped, issues := ExpandTemplate(d, src, false)
 	if len(issues) != 0 || len(dropped) != 3 || len(doc.Blocks) != 4 {

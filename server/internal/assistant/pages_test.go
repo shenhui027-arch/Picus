@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -23,6 +24,43 @@ import (
 	"picus/internal/llm/llmtest"
 	"picus/internal/pages"
 )
+
+func TestReportExcerptDropsProtocol(t *testing.T) {
+	wire, err := os.ReadFile("../llm/testdata/deepseek_publish_page.sse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body strings.Builder
+	for _, line := range strings.Split(string(wire), "\n") {
+		data, ok := strings.CutPrefix(strings.TrimSpace(line), "data: ")
+		if !ok || data == "[DONE]" {
+			continue
+		}
+		var chunk struct {
+			Choices []struct{ Delta struct{ Content string } }
+		}
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			t.Fatal(err)
+		}
+		for _, choice := range chunk.Choices {
+			body.WriteString(choice.Delta.Content)
+		}
+	}
+	if !strings.Contains(body.String(), "m2:E17") {
+		t.Fatal("fixture did not contain the leaked draft")
+	}
+	for _, dirty := range []string{
+		body.String(), `走势见下方 {"blocks":[{"type":"chart"}]}`, "```json\n[1,2]\n```", `[1,2]`,
+		strings.Repeat("正常话术。", 250) + body.String(),
+	} {
+		if got := literalPageText(dirty, 200); got != "" {
+			t.Fatalf("converted protocol text: %q", got)
+		}
+	}
+	if got := literalPageText("  峰值低于阈值，见 [仪表盘](/explore)  ", 200); got != "峰值低于阈值，见 仪表盘" {
+		t.Fatalf("lost clean prose: %q", got)
+	}
+}
 
 func TestConversationPageReferences(t *testing.T) {
 	setup(t)

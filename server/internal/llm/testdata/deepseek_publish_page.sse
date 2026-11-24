@@ -1,0 +1,15 @@
+: 根据验收描述重建的回归样例。
+
+data: {"id":"publish-replay","object":"chat.completion.chunk","model":"deepseek-flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"已有趋势数据 m2:E17。"},"finish_reason":null}]}
+
+data: {"id":"publish-replay","object":"chat.completion.chunk","model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"我来整理成一页报告。\n<"},"finish_reason":null}]}
+
+data: {"id":"publish-replay","object":"chat.completion.chunk","model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"｜DS"},"finish_reason":null}]}
+
+data: {"id":"publish-replay","object":"chat.completion.chunk","model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"ML｜ calls>\n<｜DSML｜ invoke name=\"publish_page\">\n<｜DSML｜ parameter name=\"header\" string=\"false\">{\"title\":\"CPU 趋势\"}</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"blocks\" string=\"false\">["},"finish_reason":null}]}
+
+data: {"id":"publish-replay","object":"chat.completion.chunk","model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"{\"type\":\"chart\",\"kind\":\"line\",\"ref\":\"m2:E17\",\"pick\":\"series\"}]</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>"},"finish_reason":null}]}
+
+data: {"id":"publish-replay","object":"chat.completion.chunk","model":"deepseek-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]

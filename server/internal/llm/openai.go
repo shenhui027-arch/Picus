@@ -88,7 +88,7 @@ func (c *openAIClient) chat(ctx context.Context, req Request, onText func(string
 	// Retry without each rejected option at most once.
 	params.StreamOptions = openai.ChatCompletionStreamOptionsParam{IncludeUsage: param.NewOpt(true)}
 	for {
-		resp, err := c.stream(ctx, params, onText, req.OnReasoning)
+		resp, err := c.stream(ctx, params, req, onText)
 		var apiErr *Error
 		if !errors.As(err, &apiErr) || (apiErr.Status != 400 && apiErr.Status != 422) {
 			return resp, err
@@ -105,18 +105,18 @@ func (c *openAIClient) chat(ctx context.Context, req Request, onText func(string
 	}
 }
 
-func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionNewParams, onText, onReasoning func(string)) (Response, error) {
+func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionNewParams, req Request, onText func(string)) (Response, error) {
 	stream := c.client.Chat.Completions.NewStreaming(ctx, params)
 	defer stream.Close()
 
 	var (
-		text          strings.Builder
-		reasoning     strings.Builder
-		calls         []*pendingCall
-		position      = map[int64]int{} // the index the service gave a call -> its place in calls
-		finish        string
-		resp          Response
-		responseBytes int
+		text, reasoning           dsmlText
+		textBytes, reasoningBytes int
+		calls                     []*pendingCall
+		position                  = map[int64]int{} // the index the service gave a call -> its place in calls
+		finish                    string
+		resp                      Response
+		responseBytes             int
 	)
 	for stream.Next() {
 		chunk := stream.Current()
@@ -129,23 +129,19 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 		choice := chunk.Choices[0]
 		if d := reasoningDelta(choice.Delta); d != "" {
 			responseBytes += len(d)
-			reasoning.WriteString(d)
-			if reasoning.Len() > maxAnswerBytes || responseBytes > maxResponseBytes {
+			reasoningBytes += len(d)
+			if reasoningBytes > maxAnswerBytes || responseBytes > maxResponseBytes {
 				return Response{}, errTooLarge
 			}
-			if onReasoning != nil {
-				onReasoning(d)
-			}
+			reasoning.write(d, req.OnReasoning)
 		}
 		if d := choice.Delta.Content; d != "" {
 			responseBytes += len(d)
-			text.WriteString(d)
-			if text.Len() > maxAnswerBytes || responseBytes > maxResponseBytes {
+			textBytes += len(d)
+			if textBytes > maxAnswerBytes || responseBytes > maxResponseBytes {
 				return Response{}, errTooLarge
 			}
-			if onText != nil {
-				onText(d)
-			}
+			text.write(d, onText)
 		}
 		for _, tc := range choice.Delta.ToolCalls {
 			at, known := position[tc.Index]
@@ -195,9 +191,9 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 	if err != nil {
 		return Response{}, err
 	}
-	resp.Text = text.String()
-	if reasoning.Len() > 0 {
-		resp.Reasoning = &Reasoning{Text: reasoning.String()}
+	resp.Text = text.finish(onText)
+	if thought := reasoning.finish(req.OnReasoning); thought != "" {
+		resp.Reasoning = &Reasoning{Text: thought}
 	}
 	for i, p := range calls {
 		if p.name == "" {
@@ -207,6 +203,18 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 			p.id = fmt.Sprintf("call_%d", i+1) // some services send no id; the position keeps it stable
 		}
 		resp.ToolCalls = append(resp.ToolCalls, p.call())
+	}
+	if len(calls) == 0 && text.protocol.Len() > 0 && len(req.Tools) > 0 &&
+		toolChoice(req) != ToolChoiceNone && (stop == StopEnd || stop == StopToolUse) &&
+		(c.profile.Provider == "deepseek" || strings.Contains(strings.ToLower(c.model), "deepseek")) {
+		resp.ToolCalls = recoverDSML(text.protocol.String(), req.Tools)
+		if len(resp.ToolCalls) == 0 {
+			return Response{}, errors.New("model returned malformed tool calls in text")
+		}
+		if resp.Reasoning == nil && c.profile.Replay == catalog.ReplayWithTools {
+			// DeepSeek expects the field when replaying a tool turn in thinking mode.
+			resp.Reasoning = &Reasoning{}
+		}
 	}
 	resp.StopReason, resp.StopReasonRaw = stop, finish
 	if len(resp.ToolCalls) > 0 && resp.StopReason == StopEnd {
@@ -291,7 +299,7 @@ func openAIMessages(req Request, replayFrom int) []openai.ChatCompletionMessageP
 				// (cut off at the output limit) goes back with an empty one.
 				msg.Content.OfString = param.NewOpt(m.Text)
 			}
-			if i >= replayFrom && m.Reasoning != nil && m.Reasoning.Text != "" {
+			if i >= replayFrom && m.Reasoning != nil && (m.Reasoning.Text != "" || len(m.ToolCalls) > 0) {
 				msg.SetExtraFields(map[string]any{"reasoning_content": m.Reasoning.Text})
 			}
 			for _, tc := range m.ToolCalls {
