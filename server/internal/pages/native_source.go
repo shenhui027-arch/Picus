@@ -13,6 +13,8 @@ import (
 	"picus/internal/redact"
 )
 
+const reportGapCountSQL = `jsonb_array_length(r.gaps) + jsonb_array_length(r.system_gaps)`
+
 // ReadNativeSource projects registered fields from viewer-readable platform objects in the
 // publication transaction. The snapshot will recheck the same source access on every read.
 func ReadNativeSource(ctx context.Context, q interface {
@@ -39,7 +41,7 @@ func ReadNativeSource(ctx context.Context, q interface {
 			'started_at', r.started_at, 'finished_at', r.finished_at, 'status', r.status,
 			'duration_ms', r.duration_ms, 'object', COALESCE(NULLIF(r.object,''), NULLIF(i.object,''), i.service),
 			'agreement', NULLIF(r.rca_agreement,''), 'evidence_count', jsonb_array_length(r.evidence),
-			'gap_count', jsonb_array_length(r.gaps) + jsonb_array_length(r.system_gaps),
+			'gap_count', ` + reportGapCountSQL + `,
 			'check_count', jsonb_array_length(r.refutation_checks),
 			'events', jsonb_build_array(jsonb_build_object('at', r.started_at, 'kind', 'investigation_started'),
 				jsonb_build_object('at', r.finished_at, 'kind', 'investigation_finished')))

@@ -56,6 +56,22 @@ func assignSnapshotKeys(blocks []ResolvedBlock) {
 	}
 }
 
+// Project the saved report's count onto the current response of pages published before the
+// report count excluded page-only hints. Explicit versions keep the original frozen values.
+func (s *Snapshot) setReportGapCount(ref string, count int) {
+	for _, block := range s.Blocks {
+		if block.Type != "stats" {
+			continue
+		}
+		for _, raw := range list(record(block.Data)["items"]) {
+			item := record(raw)
+			if item["ref"] == ref && item["pick"] == "gap_count" {
+				item["value"] = count
+			}
+		}
+	}
+}
+
 var legacyQuantile = regexp.MustCompile(`(?i)\bP[0-9]+(?:\.[0-9]+)?\b`)
 
 func legacyMetricSignal(text, unit, language string) string {

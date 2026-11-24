@@ -137,7 +137,7 @@ func (m *Module) listClusters(w http.ResponseWriter, r *http.Request, _ auth.Use
 	names, apis := m.deviceMaps(r.Context())
 	items := make([]Cluster, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, view(row, names, apis))
+		items = append(items, view(m.health.latest(row), names, apis))
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
@@ -282,20 +282,17 @@ func (m *Module) seal(creds credentials) ([]byte, error) {
 // testSaved tests a saved cluster through its cached client and records the outcome; it returns
 // the row as it now stands. A failure to record is logged: the test result still stands.
 func (m *Module) testSaved(ctx context.Context, saved row) (TestResult, row) {
+	started := probeTime()
 	var result TestResult
 	if c, err := m.clients.of(saved); err != nil {
 		result.Reason = reasonOf(err, "")
 	} else {
 		result = m.test(ctx, c)
 	}
-	if err := m.store.recordTest(ctx, saved.ID, result); err != nil {
-		m.log.Error("record kube cluster test", "cluster", saved.ID, "error", err)
-		return result, saved
+	if ctx.Err() != nil {
+		return result, m.health.latest(saved)
 	}
-	if fresh, err := m.store.get(ctx, saved.ID); err == nil {
-		saved = fresh
-	}
-	return result, saved
+	return result, m.recordHealth(ctx, saved, started, result, true)
 }
 
 // writeSaveError answers a failed create or update.
@@ -376,6 +373,7 @@ func (m *Module) deleteCluster(w http.ResponseWriter, r *http.Request, actor aut
 	}
 	m.clients.forget(id)
 	m.cache.forget(id)
+	m.health.forget(id)
 	w.WriteHeader(http.StatusNoContent)
 }
 

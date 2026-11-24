@@ -49,3 +49,42 @@ func TestSlowClusterDoesNotHideTheOthers(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestClusterHealthOverridesSavedAndCachedStatus(t *testing.T) {
+	now := time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
+	savedAt := now.Add(-time.Minute)
+	saved := row{ID: 1, Status: "ok", Version: "v1.30.0", UpdatedAt: savedAt, CheckedAt: &savedAt}
+	m := &Module{health: clusterHealth{entries: make(map[int64]healthSnapshot)}}
+	cached := ClusterSummary{ID: saved.ID, NodesKnown: true, Nodes: 3}
+	failed := TestResult{Reason: newReason("edge_offline", nil)}
+
+	if _, write := m.health.observe(saved, now, failed, false); !write {
+		t.Fatal("failure transition should be persisted")
+	}
+	if got := view(m.health.latest(saved), nil, nil); got.Status != "edge_offline" || !got.CheckedAt.Equal(now) {
+		t.Fatalf("cluster list kept the saved healthy state: %+v", got)
+	}
+	if got := m.summaryHealth(saved, cached); got.Err == nil || got.Err.Code != "edge_offline" {
+		t.Fatalf("home kept the cached healthy state: %+v", got)
+	}
+	if _, write := m.health.observe(saved, now.Add(time.Second), failed, false); write {
+		t.Fatal("repeated failures should be throttled")
+	}
+
+	recoveredAt := now.Add(2 * time.Second)
+	if _, write := m.health.observe(saved, recoveredAt, TestResult{OK: true}, false); !write {
+		t.Fatal("recovery transition should be persisted")
+	}
+	m.health.observe(saved, now.Add(time.Second), failed, false)
+	if got := m.summaryHealth(saved, ClusterSummary{Err: failed.Reason}); got.Err != nil || got.Unchecked {
+		t.Fatalf("home kept a failure after recovery: %+v", got)
+	}
+	if got := view(m.health.latest(saved), nil, nil); got.Status != "ok" || got.Version != saved.Version || !got.CheckedAt.Equal(recoveredAt) {
+		t.Fatalf("cluster list missed recovery: %+v", got)
+	}
+
+	edited := row{ID: saved.ID, UpdatedAt: now.Add(3 * time.Second)}
+	if got := m.summaryHealth(edited, cached); !got.Unchecked || got.Err != nil {
+		t.Fatalf("edited cluster inherited the previous connection's health: %+v", got)
+	}
+}

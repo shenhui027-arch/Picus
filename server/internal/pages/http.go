@@ -285,18 +285,19 @@ type pageQuerier interface {
 func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.User) (pageDetail, error) {
 	var p pageDetail
 	var incidentID *int64
+	var reportGapCount *int
 	var resolved, cover []byte
 	var allowed []string
 	err := scanSummary(db.QueryRow(ctx, `SELECT `+summaryColumns+`,
 		v.version, v.resolved, v.template_key, v.template_version, v.created_at, v.status, v.object, v.language, v.cover,
-		p.workflow_id, p.publish_step,
+		p.workflow_id, p.publish_step, CASE WHEN $5::integer = 0 THEN `+reportGapCountSQL+` END,
 		`+allowedSourceRefs("v.resolved::jsonb->'sources'")+`
 		FROM pages p `+sourceJoins+` JOIN page_versions v ON v.page_id = p.id
 		AND v.version = COALESCE(NULLIF($5::integer, 0), p.current_version)
 		WHERE p.id = $4 AND p.deleted_at IS NULL AND v.min_role = ANY($1::text[]) AND `+pageScope,
 		rolesOf(u), u.ID, u.Can("admin"), id, version), &p.pageSummary, &incidentID,
 		&p.Version, &resolved, &p.TemplateKey, &p.TemplateVersion, &p.PublishedAt, &p.Status, &p.Object, &p.Language, &cover,
-		&p.workflowID, &p.publishStep, &allowed)
+		&p.workflowID, &p.publishStep, &reportGapCount, &allowed)
 	if err != nil {
 		return p, err
 	}
@@ -305,6 +306,9 @@ func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.
 		return p, err
 	}
 	p.filterVersion(snapshot, allowed)
+	if reportGapCount != nil && p.Kind == "investigation" {
+		p.Snapshot.setReportGapCount("report:"+strconv.FormatInt(p.SourceID, 10), *reportGapCount)
+	}
 	if len(p.Snapshot.Blocks) == 0 {
 		return p, errNotFound
 	}

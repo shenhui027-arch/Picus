@@ -81,6 +81,7 @@ type Module struct {
 	clients   *clients
 	cache     *cache
 	summaries *summaryCache
+	health    clusterHealth
 }
 
 func New(pool *pgxpool.Pool, box *secrets.Box, devicesModule Devices, log *slog.Logger) *Module {
@@ -88,6 +89,7 @@ func New(pool *pgxpool.Pool, box *secrets.Box, devicesModule Devices, log *slog.
 	m.clients = newClients(m)
 	m.cache = newCache()
 	m.summaries = &summaryCache{entries: map[int64]*summaryEntry{}, wait: summaryWait}
+	m.health.entries = make(map[int64]healthSnapshot)
 	return m
 }
 

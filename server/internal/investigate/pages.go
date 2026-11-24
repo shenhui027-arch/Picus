@@ -251,7 +251,7 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 		}
 	}
 	reportData, err := json.Marshal(map[string]any{
-		"evidence_count": len(r.Evidence), "gap_count": len(p.Gaps), "check_count": len(r.RefutationChecks),
+		"evidence_count": len(r.Evidence), "gap_count": len(r.Gaps) + len(r.SystemGaps), "check_count": len(r.RefutationChecks),
 		"duration_ms": r.DurationMS, "agreement": r.Agreement, "object": object,
 		"status": r.Status, "started_at": r.StartedAt, "finished_at": r.FinishedAt, "events": reportEvents,
 		"system_gap_params": gapParams,
