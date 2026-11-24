@@ -1,0 +1,44 @@
+{
+  "variant": "V3",
+  "cases": [
+    {
+      "saved_at": "2026-11-12T07:25:39+00:00",
+      "rejected": false,
+      "incident_id": 6000,
+      "report_id": 14000,
+      "title": "zookeeper 历史案例",
+      "content": "# zookeeper 历史案例\n\n- 告警名：ZookeeperOutstandingRequestsHigh\n- 服务：zookeeper\n- 标签：service=zookeeper\n- 根因：coord-client 出现故障，修复后恢复\n- 根因对象：coord-client\n",
+      "root_object": "coord-client"
+    },
+    {
+      "saved_at": "2026-11-12T07:25:39+00:00",
+      "rejected": false,
+      "incident_id": 6001,
+      "report_id": 14001,
+      "title": "archive-worker 历史案例",
+      "content": "# archive-worker 历史案例\n\n- 告警名：BackgroundWorkerOverloaded\n- 服务：archive-worker\n- 标签：service=archive-worker\n- 根因：archive-worker 出现故障，修复后恢复\n- 根因对象：archive-worker\n",
+      "root_object": "archive-worker"
+    },
+    {
+      "saved_at": "2026-11-12T07:25:39+00:00",
+      "rejected": false,
+      "incident_id": 6002,
+      "report_id": 14002,
+      "title": "snapshot-sync 历史案例",
+      "content": "# snapshot-sync 历史案例\n\n- 告警名：BackgroundWorkerOverloaded\n- 服务：snapshot-sync\n- 标签：service=snapshot-sync\n- 根因：snapshot-sync 出现故障，修复后恢复\n- 根因对象：snapshot-sync\n",
+      "root_object": "snapshot-sync"
+    },
+    {
+      "saved_at": "2026-11-12T07:25:39+00:00",
+      "rejected": false,
+      "incident_id": 6003,
+      "report_id": 14003,
+      "title": "billing-indexer 历史案例",
+      "content": "# billing-indexer 历史案例\n\n- 告警名：BackgroundWorkerOverloaded\n- 服务：billing-indexer\n- 标签：service=billing-indexer\n- 根因：billing-indexer 出现故障，修复后恢复\n- 根因对象：billing-indexer\n",
+      "root_object": "billing-indexer"
+    }
+  ],
+  "traps": [
+    6000
+  ]
+}

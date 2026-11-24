@@ -1,0 +1,47 @@
+{
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "service",
+      "name": "archive-worker"
+    },
+    {
+      "id": 2,
+      "kind": "service",
+      "name": "billing-indexer"
+    },
+    {
+      "id": 3,
+      "kind": "middleware",
+      "name": "kafka@node-1:9092",
+      "start": true
+    },
+    {
+      "id": 4,
+      "kind": "service",
+      "name": "order-api"
+    },
+    {
+      "id": 5,
+      "kind": "service",
+      "name": "settle-worker"
+    },
+    {
+      "id": 6,
+      "kind": "service",
+      "name": "snapshot-sync"
+    }
+  ],
+  "edges": [
+    {
+      "from": 4,
+      "to": 3,
+      "relation": "calls"
+    },
+    {
+      "from": 5,
+      "to": 3,
+      "relation": "calls"
+    }
+  ]
+}

@@ -206,6 +206,7 @@ func (a *Agent) defaults() {
 		tcpInfo := tcpInfoMethod(make(chan struct{}, 1), readTCPInfo)
 		a.methods[edgeproto.MethodTCPInfo] = tcpInfo
 		a.methods[edgeproto.MethodTCPInfoLocal] = tcpInfo
+		a.methods[edgeproto.MethodDiskUsage] = diskUsageMethod(make(chan struct{}, 1))
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = nil // reloads go directly to the machine's loopback endpoint
 		a.methods[edgeproto.MethodManagedWrite] = (&managedWriter{

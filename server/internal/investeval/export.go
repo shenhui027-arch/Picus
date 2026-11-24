@@ -106,6 +106,32 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 		labels[redact(k)] = redactValue(redact, k, v)
 	}
 	inc.Labels = labels
+	inc.Object, inc.Service, inc.Rule = redact(inc.Object), redact(inc.Service), redact(inc.Rule)
+	params := make(map[string]string, len(inc.TitleParams))
+	for key, value := range inc.TitleParams {
+		params[redact(key)] = redactValue(redact, key, value)
+	}
+	inc.TitleParams = params
+	for _, member := range rec.Group {
+		clean := incidents.Incident{ID: member.ID, Object: redact(member.Object), ObjectKind: member.ObjectKind,
+			Service: redact(member.Service), Rule: redact(member.Rule), StartedAt: member.StartedAt, Labels: map[string]string{}}
+		for key, value := range member.Labels {
+			clean.Labels[redact(key)] = redactValue(redact, key, value)
+		}
+		s.Group = append(s.Group, clean)
+	}
+	if rec.Topology != nil {
+		s.Topology = &incidents.HistoryTopology{Edges: slices.Clone(rec.Topology.Edges)}
+		for _, node := range rec.Topology.Nodes {
+			node.Name = redact(node.Name)
+			node.Aliases = slices.Clone(node.Aliases)
+			for i, alias := range node.Aliases {
+				node.Aliases[i] = redact(alias)
+			}
+			s.Topology.Nodes = append(s.Topology.Nodes, node)
+		}
+		s.Incomplete = append(s.Incomplete, "拓扑和故障组取自导出时，未记录当时的拓扑版本")
+	}
 	for i := range s.Timeline {
 		e := &s.Timeline[i]
 		e.Text, e.Actor = redact(e.Text), ""

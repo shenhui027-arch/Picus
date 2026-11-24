@@ -1,0 +1,97 @@
+{
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "service",
+      "name": "archive-worker"
+    },
+    {
+      "id": 2,
+      "kind": "service",
+      "name": "billing-indexer"
+    },
+    {
+      "id": 3,
+      "kind": "middleware",
+      "name": "envoy@node-1:8080"
+    },
+    {
+      "id": 4,
+      "kind": "middleware",
+      "name": "haproxy@node-1:3307"
+    },
+    {
+      "id": 5,
+      "kind": "middleware",
+      "name": "kafka@node-1:9092"
+    },
+    {
+      "id": 6,
+      "kind": "middleware",
+      "name": "nginx@node-1:80"
+    },
+    {
+      "id": 7,
+      "kind": "host",
+      "name": "node-1",
+      "start": true
+    },
+    {
+      "id": 8,
+      "kind": "middleware",
+      "name": "redis-sentinel@node-1:26379"
+    },
+    {
+      "id": 9,
+      "kind": "middleware",
+      "name": "redis@node-1:6379"
+    },
+    {
+      "id": 10,
+      "kind": "service",
+      "name": "snapshot-sync"
+    },
+    {
+      "id": 11,
+      "kind": "middleware",
+      "name": "zookeeper@node-1:2181"
+    }
+  ],
+  "edges": [
+    {
+      "from": 3,
+      "to": 7,
+      "relation": "runs_on"
+    },
+    {
+      "from": 4,
+      "to": 7,
+      "relation": "runs_on"
+    },
+    {
+      "from": 5,
+      "to": 7,
+      "relation": "runs_on"
+    },
+    {
+      "from": 6,
+      "to": 7,
+      "relation": "runs_on"
+    },
+    {
+      "from": 8,
+      "to": 7,
+      "relation": "runs_on"
+    },
+    {
+      "from": 9,
+      "to": 7,
+      "relation": "runs_on"
+    },
+    {
+      "from": 11,
+      "to": 7,
+      "relation": "runs_on"
+    }
+  ]
+}

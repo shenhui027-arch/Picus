@@ -1,0 +1,37 @@
+{
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "service",
+      "name": "archive-worker"
+    },
+    {
+      "id": 2,
+      "kind": "service",
+      "name": "billing-indexer"
+    },
+    {
+      "id": 3,
+      "kind": "host",
+      "name": "node-1",
+      "start": true
+    },
+    {
+      "id": 4,
+      "kind": "middleware",
+      "name": "pg-orders"
+    },
+    {
+      "id": 5,
+      "kind": "service",
+      "name": "snapshot-sync"
+    }
+  ],
+  "edges": [
+    {
+      "from": 4,
+      "to": 3,
+      "relation": "runs_on"
+    }
+  ]
+}
