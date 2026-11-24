@@ -63,12 +63,6 @@
     "modeExample": "Sample data",
     "modeEmpty": "Missing state",
     "exampleBadge": "Sample",
-    "sampleStats": {
-      "latest": "Latest",
-      "peak": "Peak",
-      "average": "Average",
-      "change": "Change from first point"
-    },
     "blocksUnit": "blocks",
     "skillsUnit": "skills",
     "skillsCount_one": "{{count}} skill",
@@ -172,7 +166,7 @@
     "backToLatest": "Go to latest version",
     "partialNotice": "Some restricted data sources are redacted or summarized for your role.",
     "warningsTitle": "Verification notices ({{count}})",
-    "warningsChip": "Notices · {{count}}"
+    "warningsChip": "Verification notices · {{count}}"
   },
   "share": {
     "title": "Visibility & Sharing",
@@ -210,10 +204,13 @@
     "failed": "Restore failed"
   },
   "warnings": {
-    "interpolation_invalid": "Numeric interpolation could not be aligned with backend telemetry.",
-    "number_unverified": "Reported value did not match a verified tool slot; inspect raw evidence.",
-    "number_conflict": "Stated figure diverges from measured slot value; defer to registered fields.",
-    "template_data_missing": "Some template sections lacked matching evidence; gather additional data before regenerating."
+    "interpolation_invalid": "Some numbers could not be filled in from the recorded observations.",
+    "number_unverified": "Some numbers in this report could not be verified against the cited evidence.",
+    "number_conflict": "A number in the report differs from the cited measurement.",
+    "template_data_missing": "Some sections were omitted because the required observations were unavailable.",
+    "template_fallback": "The selected layout had no matching data, so this report uses General analysis.",
+    "text_truncated": "Some report text was shortened to fit.",
+    "generic": "Review the cited evidence before relying on this report."
   },
   "blocks": {
     "interpolatedValue": "Verified measured value: {{value}}",
@@ -295,6 +292,28 @@
       "unknown": "Unknown"
     },
     "noFinding": "No finding recorded",
+    "latest": "{{label}} · Latest {{value}}",
+    "observation": "{{label}} · {{value}}",
+    "tools": {
+      "platform": "Platform data",
+      "report": "Investigation report",
+      "incident": "Incident record",
+      "inspection_run": "Inspection results"
+    },
+    "counts": {
+      "series_one": "{{value}} metric series",
+      "series_other": "{{value}} metric series",
+      "logLines_one": "{{value}} log entry",
+      "logLines_other": "{{value}} log entries",
+      "errorLines_one": "{{value}} error",
+      "errorLines_other": "{{value}} errors",
+      "traces_one": "{{value}} trace",
+      "traces_other": "{{value}} traces",
+      "errorTraces_one": "{{value}} with errors",
+      "errorTraces_other": "{{value}} with errors",
+      "restarts_one": "{{value}} restart",
+      "restarts_other": "{{value}} restarts"
+    },
     "foldedNormal": "{{count}} normal evidence items (folded)",
     "foldedEmpty": "{{count}} empty tool results (folded)"
   },
@@ -437,6 +456,69 @@
     "eventsCount": "{{count}} events"
   },
   "pages": {
+    "panels": {
+      "metricTrend": "Metric trend",
+      "waterline": "Current utilization",
+      "capacityTrend": "Capacity trend",
+      "comparisonEvidence": "Before-and-after evidence"
+    },
+    "metrics": {
+      "latest": "Latest",
+      "peak": "Peak",
+      "average": "Average",
+      "change": "Change from first point",
+      "current": "Current",
+      "shownItems": "Items shown",
+      "shownCells": "Cells shown",
+      "shownPoints": "Points shown",
+      "maximum": "Maximum",
+      "observed": "Observed value",
+      "duration": "Duration",
+      "logVolume": "Log volume",
+      "restarts": "Restarts"
+    },
+    "signals": {
+      "errorRate": "{{prefix}}Error rate{{suffix}}",
+      "latency": "{{prefix}}Latency{{suffix}}",
+      "quantileLatency": "{{prefix}}{{quantile}} latency{{suffix}}",
+      "series": "Series{{suffix}}"
+    },
+    "slots": {
+      "conclusion": "Investigation metrics",
+      "impact": "Affected object",
+      "scope": "Scope",
+      "error_rate": "Error rate",
+      "qps": "Requests per second",
+      "error_groups": "Error groups",
+      "p50": "P50 latency",
+      "p95": "P95 latency",
+      "p99": "P99 latency",
+      "baseline": "Baseline",
+      "restarts": "Restarts",
+      "memory": "Memory usage",
+      "memory_limit": "Memory limit",
+      "image": "Container image",
+      "window": "Incident window",
+      "levels": "Log levels",
+      "patterns": "Log patterns",
+      "health": "Infrastructure health",
+      "incidents": "Incidents",
+      "run": "Inspection results",
+      "cluster": "Cluster",
+      "nodes": "Nodes",
+      "pods": "Pods",
+      "mounts": "Mounts",
+      "growth": "Storage growth",
+      "resource_p95": "P95 utilization",
+      "instance": "Instance",
+      "connections": "Connections",
+      "throughput": "Throughput",
+      "latency": "Latency",
+      "backlog": "Backlog",
+      "severity": "Severity",
+      "expiry": "Expiring certificates",
+      "dependencies": "Expiring dependencies"
+    },
     "report": {
       "title": "Investigation report",
       "refutation_checks": "Refutation checks",

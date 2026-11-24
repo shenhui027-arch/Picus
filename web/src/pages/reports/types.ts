@@ -53,6 +53,7 @@ export interface Interpolation {
 export interface ResolvedField {
   label?: string;
   label_key?: string;
+  label_params?: Record<string, string>;
   ref: string;
   pick: string;
   of_ref?: string;
@@ -94,6 +95,7 @@ export interface ResolvedBlock {
   key: string;
   title?: string;
   title_key?: string;
+  title_params?: Record<string, string>;
   width: BlockWidth;
   fold?: boolean;
   cover?: boolean;
@@ -118,6 +120,7 @@ export interface CoverBlock {
   kind?: ChartKind | string;
   title?: string;
   title_key?: string;
+  title_params?: Record<string, string>;
   state: string;
   data?: unknown;
   truncated?: boolean;
@@ -186,6 +189,7 @@ export interface TemplateBlock {
   type: BlockType;
   kind?: ChartKind | string;
   title?: string;
+  title_key?: string;
   palette?: ChartPalette;
   orientation?: 'horizontal' | 'vertical';
   width: BlockWidth;
@@ -247,7 +251,8 @@ export interface TextBlockData {
 }
 
 export interface ComparisonItem {
-  label: string;
+  label?: string;
+  label_key?: string;
   direction: 'lower_better' | 'higher_better' | 'neutral' | string;
   before: ResolvedField;
   after: ResolvedField;
@@ -306,6 +311,8 @@ export interface EvidenceRowData {
   tool: string;
   finding?: string;
   summary?: string;
+  observation?: ResolvedField;
+  observed_counts?: Record<string, number>;
   state: 'normal' | 'empty' | 'abnormal' | 'unknown' | string;
 }
 
@@ -466,6 +473,8 @@ export interface LogExcerptBlockData {
 
 export interface ChartSeries {
   label: string;
+  label_key?: string;
+  label_params?: Record<string, string>;
   labels?: Record<string, string>;
   points: [number, number | null][];
   unit?: string;

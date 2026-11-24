@@ -354,6 +354,7 @@ function sampleDataForBlock(tplKey: string, blk: TemplateBlock): unknown {
         series: [
           {
             label: blk.title || blk.key,
+            label_key: blk.title_key,
             points: [
               [tsAt(0), 18],
               [tsAt(1), 24],
@@ -407,10 +408,10 @@ function buildTemplateSnapshot(
         state: 'ok',
         data: {
           items: [
-            { label: t('templates.sampleStats.latest'), ref: 'E8', pick: 'series.last', value: 0.31, unit: '%', state: 'ok' },
-            { label: t('templates.sampleStats.peak'), ref: 'E8', pick: 'series.max', value: 0.38, unit: '%', state: 'ok' },
-            { label: t('templates.sampleStats.average'), ref: 'E8', pick: 'series.avg', value: 0.31, unit: '%', state: 'ok' },
-            { label: t('templates.sampleStats.change'), ref: 'E8', pick: 'series.delta', value: 0.03, unit: 'pp', state: 'ok' },
+            { label_key: 'pages.metrics.latest', ref: 'E8', pick: 'series.last', value: 0.31, unit: '%', state: 'ok' },
+            { label_key: 'pages.metrics.peak', ref: 'E8', pick: 'series.max', value: 0.38, unit: '%', state: 'ok' },
+            { label_key: 'pages.metrics.average', ref: 'E8', pick: 'series.avg', value: 0.31, unit: '%', state: 'ok' },
+            { label_key: 'pages.metrics.change', ref: 'E8', pick: 'series.delta', value: 0.03, unit: 'pp', state: 'ok' },
           ],
         },
       },
@@ -422,10 +423,10 @@ function buildTemplateSnapshot(
         state: 'ok',
         data: {
           items: [
-            { label: t('templates.sampleStats.latest'), ref: 'E9', pick: 'series.last', value: 252, unit: 'ms', state: 'ok' },
-            { label: t('templates.sampleStats.peak'), ref: 'E9', pick: 'series.max', value: 265, unit: 'ms', state: 'ok' },
-            { label: t('templates.sampleStats.average'), ref: 'E9', pick: 'series.avg', value: 254, unit: 'ms', state: 'ok' },
-            { label: t('templates.sampleStats.change'), ref: 'E9', pick: 'series.delta', value: -13, unit: 'ms', state: 'ok' },
+            { label_key: 'pages.metrics.latest', ref: 'E9', pick: 'series.last', value: 252, unit: 'ms', state: 'ok' },
+            { label_key: 'pages.metrics.peak', ref: 'E9', pick: 'series.max', value: 265, unit: 'ms', state: 'ok' },
+            { label_key: 'pages.metrics.average', ref: 'E9', pick: 'series.avg', value: 254, unit: 'ms', state: 'ok' },
+            { label_key: 'pages.metrics.change', ref: 'E9', pick: 'series.delta', value: -13, unit: 'ms', state: 'ok' },
           ],
         },
       },
@@ -442,8 +443,8 @@ function buildTemplateSnapshot(
     blocks.push({
       key: blk.key,
       type: blk.type,
-      title: blk.title || (blk.type === 'callout' ? t('pages.conclusion.title') : t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.key })),
-      title_key: blk.type === 'callout' ? 'pages.conclusion.title' : undefined,
+        title: blk.title || t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.key }),
+        title_key: blk.title_key ?? (blk.type === 'callout' ? 'pages.conclusion.title' : undefined),
       width: blk.width,
       state: showExample ? 'ok' : 'missing',
       data,
@@ -765,7 +766,7 @@ export function TemplateLibrary() {
                     )}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-1">
-                      <span className="text-xs font-medium text-fg">{blk.title || blk.key}</span>
+                      <span className="text-xs font-medium text-fg">{blk.title_key ? t(blk.title_key) : blk.title || blk.key}</span>
                       <div className="flex items-center gap-1">
                         <Badge tone="neutral">
                           {blk.kind ? `${blk.type}:${blk.kind}` : blk.type}

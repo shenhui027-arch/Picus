@@ -63,12 +63,6 @@
     "modeExample": "示例数据",
     "modeEmpty": "缺数空态",
     "exampleBadge": "示例",
-    "sampleStats": {
-      "latest": "最新值",
-      "peak": "峰值",
-      "average": "平均值",
-      "change": "较首点变化"
-    },
     "blocksUnit": "块",
     "skillsUnit": "技能",
     "skillsCount": "{{count}} 个技能",
@@ -209,10 +203,13 @@
     "failed": "恢复失败"
   },
   "warnings": {
-    "interpolation_invalid": "文中数字与后端观测结果未能对齐，已按原样展示。",
-    "number_unverified": "该数值未命中受信任的工具字段记录，请核对原文依据。",
-    "number_conflict": "陈述中的数值与工具实测值存在偏差，请以注册字段为准。",
-    "template_data_missing": "部分模板区块缺少对应资料，请补充取数后再生成。"
+    "interpolation_invalid": "有些数值无法从观测记录中填入。",
+    "number_unverified": "报告中的部分数值未能从引用的依据中核实。",
+    "number_conflict": "报告中的数值与引用的实测值有出入。",
+    "template_data_missing": "部分区块缺少必要的观测数据，已省略。",
+    "template_fallback": "所选模板没有匹配的数据，本报告使用通用分析布局。",
+    "text_truncated": "部分报告文字已缩短。",
+    "generic": "使用这份报告前，请核对引用的依据。"
   },
   "blocks": {
     "interpolatedValue": "已校对实测数值：{{value}}",
@@ -293,7 +290,23 @@
       "empty": "无结果",
       "unknown": "未知"
     },
-    "noFinding": "未记发现摘要",
+    "noFinding": "暂无发现摘要",
+    "latest": "{{label}} · 最新 {{value}}",
+    "observation": "{{label}} · {{value}}",
+    "tools": {
+      "platform": "平台数据",
+      "report": "调查报告",
+      "incident": "事件记录",
+      "inspection_run": "巡检结果"
+    },
+    "counts": {
+      "series": "{{value}} 条指标序列",
+      "logLines": "{{value}} 条日志",
+      "errorLines": "{{value}} 条错误",
+      "traces": "{{value}} 条调用链",
+      "errorTraces": "{{value}} 条含错误",
+      "restarts": "{{value}} 次重启"
+    },
     "foldedNormal": "其余 {{count}} 项正常证据（已折叠）",
     "foldedEmpty": "{{count}} 项空结果（已折叠）"
   },
@@ -436,6 +449,69 @@
     "eventsCount": "{{count}} 个时间点"
   },
   "pages": {
+    "panels": {
+      "metricTrend": "指标趋势",
+      "waterline": "当前水位",
+      "capacityTrend": "容量趋势",
+      "comparisonEvidence": "前后依据"
+    },
+    "metrics": {
+      "latest": "最新值",
+      "peak": "峰值",
+      "average": "平均值",
+      "change": "较首点变化",
+      "current": "当前值",
+      "shownItems": "显示项数",
+      "shownCells": "显示单元数",
+      "shownPoints": "显示点数",
+      "maximum": "最大值",
+      "observed": "观测值",
+      "duration": "耗时",
+      "logVolume": "日志量",
+      "restarts": "重启次数"
+    },
+    "signals": {
+      "errorRate": "{{prefix}}错误率{{suffix}}",
+      "latency": "{{prefix}}延迟{{suffix}}",
+      "quantileLatency": "{{prefix}}{{quantile}} 延迟{{suffix}}",
+      "series": "序列{{suffix}}"
+    },
+    "slots": {
+      "conclusion": "调查指标",
+      "impact": "影响对象",
+      "scope": "观测范围",
+      "error_rate": "错误率",
+      "qps": "每秒请求数",
+      "error_groups": "错误分组",
+      "p50": "P50 延迟",
+      "p95": "P95 延迟",
+      "p99": "P99 延迟",
+      "baseline": "基线",
+      "restarts": "重启次数",
+      "memory": "内存用量",
+      "memory_limit": "内存限额",
+      "image": "容器镜像",
+      "window": "故障时间窗",
+      "levels": "日志级别",
+      "patterns": "日志模式",
+      "health": "基础设施健康度",
+      "incidents": "事件",
+      "run": "巡检结果",
+      "cluster": "集群",
+      "nodes": "节点",
+      "pods": "Pod",
+      "mounts": "挂载点",
+      "growth": "存储增长",
+      "resource_p95": "P95 使用率",
+      "instance": "实例",
+      "connections": "连接数",
+      "throughput": "吞吐量",
+      "latency": "延迟",
+      "backlog": "积压量",
+      "severity": "严重程度",
+      "expiry": "即将到期的证书",
+      "dependencies": "即将到期的依赖"
+    },
     "report": {
       "title": "调查报告",
       "refutation_checks": "推翻核验",

@@ -286,7 +286,7 @@ func TestPublishPageReplaysDeepSeekFailures(t *testing.T) {
 	}{
 		{"within limits", strings.Repeat("长", 80), strings.Repeat("长", 80), 240, []string{"template_fallback"}},
 		{"over limits", strings.Repeat("长", 81), strings.Repeat("长", 80), 241, []string{"text_truncated", "text_truncated", "template_fallback"}},
-		{"unbreakable title", "[" + strings.Repeat("长", 81) + "](/reports/2)", "通用分析", 240, []string{"text_truncated", "template_fallback"}},
+		{"unbreakable title", "[" + strings.Repeat("长", 81) + "](/reports/2)", "", 240, []string{"text_truncated", "template_fallback"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := call(t, fmt.Sprintf(`{"template_key":"distribution-heatmap","title":%q,"conclusion":%q,"refs":["E3"]}`, tc.title, strings.Repeat("结", tc.conclusionRunes)))
@@ -297,8 +297,14 @@ func TestPublishPageReplaysDeepSeekFailures(t *testing.T) {
 			if snapshot.Header.Title != tc.wantTitle || snapshot.Header.Summary != strings.Repeat("结", 240) {
 				t.Fatalf("unexpected normalized header: %+v", snapshot.Header)
 			}
+			if tc.wantTitle == "" && snapshot.Header.TitleKey != "templates.titles.general-analysis" {
+				t.Fatalf("missing fallback title key: %+v", snapshot.Header)
+			}
+			if len(receipt.Warnings) != 0 || len(receipt.Dropped) != 0 {
+				t.Fatalf("model-facing receipt contains verification details: %s", result.Content)
+			}
 			var codes []string
-			for _, warning := range receipt.Warnings {
+			for _, warning := range snapshot.Warnings {
 				codes = append(codes, warning.Code)
 			}
 			if !slices.Equal(codes, tc.warningCodes) {
@@ -310,6 +316,7 @@ func TestPublishPageReplaysDeepSeekFailures(t *testing.T) {
 		{`{"template_key":"trend-comparison","blocks":[],"refs":["m2:E11"]}`, "schema_invalid", "blocks"},
 		{`{"template_key":"top-n-ranking","bindings":{"items":{"ref":"E3","pick":"vector.topk"}}}`, "schema_invalid", "bindings"},
 		{`{"refs":["m2:E11","E4"]}`, "ref_forbidden", "refs[1]"},
+		{`{"refs":["E3"],"conclusion":"Observed elevated latency (number_unverified)."}`, "schema_invalid", "conclusion"},
 		{fmt.Sprintf(`{"title":%q,"refs":["E3"]}`, strings.Repeat("长标题", 30)+`<tool_call>{}</tool_call>`), "schema_invalid", "title"},
 	} {
 		result := call(t, tc.raw)

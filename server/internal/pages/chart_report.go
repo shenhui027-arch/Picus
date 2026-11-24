@@ -13,8 +13,14 @@ import (
 )
 
 type chartMetricGroup struct {
-	name  string
+	label observationLabel
 	items []ResolvedField
+}
+
+type observationLabel struct {
+	text   string
+	key    string
+	params map[string]string
 }
 
 func chartEvidence(blocks []Block) []EvidenceRow {
@@ -45,7 +51,8 @@ func chartMetricBlocks(chart ResolvedBlock, groups []chartMetricGroup) []Resolve
 	blocks := make([]ResolvedBlock, 0, len(groups))
 	for i, group := range groups {
 		blocks = append(blocks, ResolvedBlock{Key: fmt.Sprintf("%s-metrics-%d", chart.Key, i+1), Type: "stats",
-			Title: cmp.Or(group.name, chart.Title, "关键指标"), Width: width, State: "ok", Cover: chart.Cover && i == 0,
+			Title: group.label.text, TitleKey: group.label.key, TitleParams: group.label.params,
+			Width: width, State: "ok", Cover: chart.Cover && i == 0,
 			Refs: []string{group.items[0].Ref}, Data: map[string]any{"items": group.items}})
 	}
 	return blocks
@@ -97,6 +104,78 @@ func seriesRollup(kind string, row map[string]any, points []sample) chartRollup 
 type chartLine struct {
 	view   map[string]any
 	rollup chartRollup
+}
+
+func (l chartLine) label() observationLabel {
+	params, _ := l.view["label_params"].(map[string]string)
+	return observationLabel{str(l.view["label"]), str(l.view["label_key"]), params}
+}
+
+func (r *resolver) evidenceObservation(s Source, entry map[string]any) {
+	data, err := r.object(s)
+	if err != nil {
+		return
+	}
+	counts := map[string]float64{}
+	putCount := func(key string, raw any) {
+		if value, ok := numberValue(raw); ok {
+			counts[key] = value
+		}
+	}
+	switch s.Kind {
+	case "query_promql":
+		identity := promChartIdentity(str(data["query"]))
+		pick := "value"
+		raw := list(data["items"])
+		total := data["total"]
+		if str(data["mode"]) == "range" {
+			pick, raw, total = "series.last", list(data["series"]), data["series_total"]
+		}
+		if _, ok := numberValue(total); !ok && raw != nil {
+			total = float64(len(raw)) + count(data["omitted_series"])
+		}
+		if len(raw) == 1 && count(total) == 1 {
+			row := record(raw[0])
+			labels := labelsOf(row)
+			value, ok := numberValue(row[strings.TrimPrefix(pick, "series.")])
+			if !ok && pick == "series.last" {
+				rollup := seriesRollup(s.Kind, row, samplesOf(list(row["samples"])))
+				value, ok = rollup.last, rollup.n > 0
+			}
+			if ok {
+				label := chartSeriesName(identity, s, data, row, labels, "")
+				unit := cmp.Or(str(row["unit"]), str(data["unit"]), unitOf(s, metricOf(s, data, labels, pick), pick), identity.unit)
+				display := reportUnit(unit, math.Abs(value))
+				value, _ = convertUnit(value, unit, display)
+				entry["observation"] = ResolvedField{Label: label.text, LabelKey: label.key, LabelParams: label.params,
+					Ref: s.Ref, Pick: pick, Value: value, Unit: display, State: "ok"}
+				return
+			}
+		}
+		putCount("series", total)
+	case "log_stats":
+		putCount("logLines", data["total"])
+		for _, raw := range list(data["levels"]) {
+			if row := record(raw); str(row["level"]) == "error" {
+				putCount("errorLines", row["count"])
+			}
+		}
+	case "query_logql", "log_samples":
+		putCount("logLines", data["returned"])
+	case "query_traces":
+		putCount("traces", data["returned"])
+		putCount("errorTraces", data["traces_with_error"])
+	case "get_trace":
+		if value, ok := numberValue(data["duration_ms"]); ok {
+			entry["observation"] = ResolvedField{LabelKey: "pages.metrics.duration", Ref: s.Ref, Pick: "duration_ms",
+				Value: value, Unit: "ms", State: "ok"}
+		}
+	case "get_restarts":
+		putCount("restarts", data["total"])
+	}
+	if len(counts) > 0 {
+		entry["observed_counts"] = counts
+	}
 }
 
 func reportUnit(unit string, magnitude float64) string {
@@ -155,13 +234,13 @@ func reportLineGroup(lines []chartLine, ref, unit string, metrics *[]chartMetric
 		if original == "" {
 			original = display
 		}
-		group := chartMetricGroup{name: str(view["label"])}
-		group.add(ref, "最新值", "series.last", r.last, original, display)
+		group := chartMetricGroup{label: line.label()}
+		group.add(ref, "latest", "series.last", r.last, original, display)
 		if r.n > 1 {
-			group.add(ref, "峰值", "series.max", r.peak, original, display)
-			group.add(ref, "平均值", "series.avg", r.mean, original, display)
+			group.add(ref, "peak", "series.max", r.peak, original, display)
+			group.add(ref, "average", "series.avg", r.mean, original, display)
 			before := len(group.items)
-			group.add(ref, "较首点变化", "series.delta", r.last-r.first, original, display)
+			group.add(ref, "change", "series.delta", r.last-r.first, original, display)
 			if display == "%" && len(group.items) > before {
 				group.items[before].Unit = "pp"
 			}
@@ -173,26 +252,26 @@ func reportLineGroup(lines []chartLine, ref, unit string, metrics *[]chartMetric
 	return axisUnit
 }
 
-func (g *chartMetricGroup) add(ref, label, pick string, value float64, unit, display string) {
+func (g *chartMetricGroup) add(ref, labelKey, pick string, value float64, unit, display string) {
 	if _, valid := numberValue(value); !valid {
 		return
 	}
 	if converted, ok := convertUnit(value, unit, display); ok {
-		g.items = append(g.items, ResolvedField{Label: label, Ref: ref, Pick: pick, Value: converted,
+		g.items = append(g.items, ResolvedField{LabelKey: "pages.metrics." + labelKey, Ref: ref, Pick: pick, Value: converted,
 			Unit: display, OriginalValue: value, OriginalUnit: unit, State: "ok"})
 	}
 }
 
-func chartValueMetrics(ref, pick, name string, rows []map[string]any) chartMetricGroup {
-	group := chartMetricGroup{name: name}
+func chartValueMetrics(ref, pick string, rows []map[string]any) chartMetricGroup {
+	group := chartMetricGroup{label: observationLabel{key: "blocks.defaultTitle.stats"}}
 	if len(rows) == 0 {
 		return group
 	}
-	label := "显示项数"
+	label := "shownItems"
 	if pick == "histogram" {
-		label = "显示单元数"
+		label = "shownCells"
 	} else if pick == "points" {
-		label = "显示点数"
+		label = "shownPoints"
 	}
 	group.add(ref, label, pick, float64(len(rows)), "count", "count")
 	unit := str(rows[0]["unit"])
@@ -205,9 +284,9 @@ func chartValueMetrics(ref, pick, name string, rows []map[string]any) chartMetri
 		rollup.add(value)
 	}
 	display := reportUnit(unit, rollup.magnitude)
-	group.add(ref, "最大值", pick, rollup.peak, unit, display)
+	group.add(ref, "maximum", pick, rollup.peak, unit, display)
 	if rollup.n > 1 && pick != "histogram" {
-		group.add(ref, "平均值", pick, rollup.mean, unit, display)
+		group.add(ref, "average", pick, rollup.mean, unit, display)
 	}
 	return group
 }
@@ -245,9 +324,11 @@ func reportValueUnits(rows []map[string]any, unit string) string {
 }
 
 type chartIdentity struct {
-	name  string
-	unit  string
-	scope map[string]string
+	name     string
+	labelKey string
+	quantile string
+	unit     string
+	scope    map[string]string
 }
 
 func promChartIdentity(query string) chartIdentity {
@@ -291,25 +372,27 @@ func promChartIdentity(query string) chartIdentity {
 		}
 	}
 	if unit := errorRatioUnit(query); unit != "" {
-		out.name, out.unit = "错误率", unit
+		out.name, out.labelKey, out.unit = "Error rate", "errorRate", unit
 	} else if call, ok := expr.(*parser.Call); ok && call.Func.Name == "histogram_quantile" {
 		if rateMetric(call.Args[1]) == "traces_spanmetrics_latency_bucket" || unitScales[out.unit].dimension == "time" {
-			out.name, out.unit = "延迟", cmp.Or(out.unit, "s")
+			out.name, out.labelKey, out.unit = "Latency", "latency", cmp.Or(out.unit, "s")
 			if q, ok := call.Args[0].(*parser.NumberLiteral); ok {
-				out.name = "P" + strconv.FormatFloat(q.Val*100, 'f', -1, 64) + " 延迟"
+				out.quantile = "P" + strconv.FormatFloat(q.Val*100, 'f', -1, 64)
+				out.name, out.labelKey = out.quantile+" Latency", "quantileLatency"
 			}
 		}
 	}
 	return out
 }
 
-func chartSeriesName(identity chartIdentity, s Source, data, row map[string]any, labels map[string]string, by string) string {
+func chartSeriesName(identity chartIdentity, s Source, data, row map[string]any, labels map[string]string, by string) observationLabel {
 	parts := []string{}
+	name := cmp.Or(str(row["label"]), strings.ReplaceAll(cmp.Or(labels["__name__"], s.Metric, str(data["metric"])), "_", " "))
 	for _, part := range []string{
 		labels[by],
 		cmp.Or(labels["service_name"], labels["service"], identity.scope["service_name"], identity.scope["service"], s.Object, str(data["object"])),
 		cmp.Or(labels["pod"], labels["instance"], labels["host"], identity.scope["pod"], identity.scope["instance"], identity.scope["host"]),
-		cmp.Or(str(row["label"]), strings.ReplaceAll(cmp.Or(labels["__name__"], s.Metric, str(data["metric"]), identity.name), "_", " ")),
+		name,
 	} {
 		if IsProtocolText(part) {
 			continue
@@ -318,13 +401,24 @@ func chartSeriesName(identity chartIdentity, s Source, data, row map[string]any,
 			parts = append(parts, part)
 		}
 	}
-	if len(parts) == 0 {
-		if label := labelName(labels); !IsProtocolText(label) {
-			return cmp.Or(truncate(SafeText(label), 80), "序列")
+	if name == "" && identity.labelKey != "" {
+		prefix := strings.Join(parts, " · ")
+		if prefix != "" {
+			prefix = truncate(prefix, 56) + " · "
 		}
-		return "序列"
+		return observationLabel{prefix + identity.name, "pages.signals." + identity.labelKey,
+			map[string]string{"prefix": prefix, "quantile": identity.quantile, "suffix": ""}}
 	}
-	return truncate(strings.Join(parts, " · "), 80)
+	if name == "" && identity.name != "" {
+		parts = append(parts, strings.ReplaceAll(identity.name, "_", " "))
+	}
+	if len(parts) == 0 {
+		if label := labelName(labels); label != "" && !IsProtocolText(label) {
+			return observationLabel{text: truncate(SafeText(label), 80)}
+		}
+		return observationLabel{text: "Series", key: "pages.signals.series", params: map[string]string{"suffix": ""}}
+	}
+	return observationLabel{text: truncate(strings.Join(parts, " · "), 80)}
 }
 
 func distinguishReportLines(lines []chartLine) {
@@ -355,5 +449,8 @@ func distinguishReportLines(lines []chartLine) {
 		}
 		used[label] = true
 		line.view["label"] = label
+		if params, ok := line.view["label_params"].(map[string]string); ok {
+			params["suffix"] = strings.TrimPrefix(label, name)
+		}
 	}
 }

@@ -152,8 +152,16 @@ func TestArtifactChartsUseOnlyObservedData(t *testing.T) {
 						t.Errorf("metric card %d lost its scope: %+v", i, card)
 					}
 				}
-				if evidence := out.Blocks[len(out.Blocks)-1]; evidence.Type != "evidence" || !slices.Equal(evidence.Refs, chart.Refs) {
+				evidence := out.Blocks[len(out.Blocks)-1]
+				if evidence.Type != "evidence" || !slices.Equal(evidence.Refs, chart.Refs) {
 					t.Errorf("evidence lost chart references: %+v", evidence)
+				}
+				rows := evidence.Data.(map[string]any)["rows"].([]map[string]any)
+				errorRate := rows[0]["observation"].(ResolvedField)
+				latency := rows[1]["observation"].(ResolvedField)
+				if errorRate.LabelKey != "pages.signals.errorRate" || errorRate.Value != 3.0 || errorRate.Unit != "%" ||
+					latency.LabelKey != "pages.signals.quantileLatency" || latency.Value != 300.0 || latency.Unit != "ms" {
+					t.Errorf("evidence lacks human-readable metric values: %+v", rows)
 				}
 			}
 		})

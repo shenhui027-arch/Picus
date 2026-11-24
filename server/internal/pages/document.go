@@ -261,7 +261,7 @@ var blockFields = map[string]string{
 var itemFields = map[string]string{
 	"stats":       "label label_key ref pick series unit of",
 	"checklist":   "text label_key result refs",
-	"comparison":  "label before_ref after_ref pick unit direction",
+	"comparison":  "label label_key before_ref after_ref pick unit direction",
 	"action_list": "kind title refs command request_id",
 }
 
@@ -543,7 +543,7 @@ func validateBlock(b Block, language string) error {
 			return bad("items", "comparison requires one to five items")
 		}
 		for _, i := range b.Items {
-			if !present(i.Label) || !short(i.Label, 32) || !validRef(i.BeforeRef) || !validRef(i.AfterRef) ||
+			if (!present(i.Label) && i.LabelKey == "") || !validLabel(i.Label, i.LabelKey, 32) || !validRef(i.BeforeRef) || !validRef(i.AfterRef) ||
 				!present(i.Pick) || !present(i.Unit) || !short(i.Unit, 24) ||
 				!oneOf(i.Direction, "lower_better", "higher_better", "neutral") {
 				return bad("items", "comparison requires matching references, unit and direction")

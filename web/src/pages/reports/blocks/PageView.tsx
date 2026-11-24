@@ -6,7 +6,7 @@ import { readChartTheme } from '../../../ui/chart/theme';
 import { cx } from '../../../ui/cx';
 import { Expand } from '../../mcp/parts';
 import { formatMetricValue } from '../format';
-import { usePageLabels } from '../labels';
+import { cleanReportConclusion, formatVerificationNotice, legacySignalLabel, usePageLabels } from '../labels';
 import {
   ActionListBlock,
   blockCountLabel,
@@ -46,6 +46,7 @@ import type {
   PageSnapshot,
   RankingBlockData,
   ResolvedBlock,
+  ResolvedField,
   ScorecardBlockData,
   SnapshotWarning,
   StatsBlockData,
@@ -131,7 +132,6 @@ function BlockBody({
   onChartModeChange?: (mode: 'chart' | 'table') => void;
 }) {
   const { t } = useTranslation('reports');
-  const { resolveLabel } = usePageLabels();
   if (block.state === 'missing' && !block.data) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
   }
@@ -142,7 +142,7 @@ function BlockBody({
     case 'callout':
       return (
         <CalloutBlock
-          title={resolveLabel(block.title_key, block.title)}
+          title={block.title}
           data={data as CalloutBlockData}
           refs={block.refs}
           interpolations={block.title_key ? undefined : block.interpolations}
@@ -204,7 +204,6 @@ export function PageBlockCard({
   spanCols?: number;
 }) {
   const { t } = useTranslation('reports');
-  const { resolveLabel } = usePageLabels();
   const [open, setOpen] = useState(!block.fold);
   const [chartMode, setChartMode] = useState<'chart' | 'table'>('chart');
   const bodyId = useId();
@@ -220,8 +219,7 @@ export function PageBlockCard({
     );
   }
 
-  const resolvedTitle = resolveLabel(block.title_key, block.title);
-  const heading = resolvedTitle || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
+  const heading = block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
   const titleInterpolations = block.title_key ? undefined : block.interpolations;
   const showChartToggle = block.type === 'chart' && !block.fold && !preview && block.state !== 'missing';
 
@@ -306,6 +304,7 @@ function WarningsChip({ warnings }: { warnings: SnapshotWarning[] }) {
   const { t } = useTranslation('reports');
   const [open, setOpen] = useState(false);
   const panelId = useId();
+  const messages = [...new Set(warnings.map(w => formatVerificationNotice(t, w.code)))];
 
   return (
     <div className="flex flex-col items-end gap-2 pt-0.5">
@@ -317,7 +316,7 @@ function WarningsChip({ warnings }: { warnings: SnapshotWarning[] }) {
         className="motion-fast inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-panel/75 px-2.5 py-1 text-[11px] text-dim transition-colors hover:border-line-strong hover:text-muted"
       >
         <span aria-hidden className="size-1.5 rounded-full bg-warn/80" />
-        <span>{t('detail.warningsChip', { count: warnings.length })}</span>
+        <span>{t('detail.warningsChip', { count: messages.length })}</span>
         <ChevronRight
           size={11}
           aria-hidden
@@ -327,18 +326,34 @@ function WarningsChip({ warnings }: { warnings: SnapshotWarning[] }) {
       <div className="w-full">
         <Expand open={open} id={panelId}>
           <ul className="m-0 flex list-disc flex-col gap-1 rounded-lg border border-line bg-panel/75 py-2.5 pl-7 pr-3.5 text-xs text-muted">
-            {warnings.map((w, idx) => (
-              <li key={idx}>
-                <span className="font-mono text-fg">{w.at}</span> ·{' '}
-                {t(`warnings.${w.code}`, { defaultValue: w.hint || w.code })}
-              </li>
-            ))}
+            {messages.map(message => <li key={message}>{message}</li>)}
           </ul>
         </Expand>
       </div>
     </div>
   );
 }
+
+const legacyPanelKeys: Record<string, string> = {
+  'main:指标趋势': 'pages.panels.metricTrend',
+  'signals:错误率与延迟': 'templates.titles.error-latency-dual-axis',
+  'trend:趋势对比': 'templates.titles.trend-comparison',
+  'ranking:TopN 排行': 'templates.titles.top-n-ranking',
+  'heatmap:分布热力图': 'templates.titles.distribution-heatmap',
+  'waterline:当前水位': 'pages.panels.waterline',
+  'trend:容量趋势': 'pages.panels.capacityTrend',
+  'comparison:变更前后': 'templates.titles.before-after',
+  'evidence:前后依据': 'pages.panels.comparisonEvidence',
+  'evidence:依据': 'blocks.defaultTitle.evidence',
+  'chart-evidence:依据': 'blocks.defaultTitle.evidence',
+  'conclusion:结论': 'blocks.defaultTitle.callout',
+  'metrics:关键指标': 'blocks.defaultTitle.stats',
+};
+const legacyMetricKeys: Record<string, string> = {
+  最新值: 'latest', 峰值: 'peak', 平均值: 'average', 较首点变化: 'change',
+  当前值: 'current', 显示项数: 'shownItems', 显示单元数: 'shownCells',
+  显示点数: 'shownPoints', 最大值: 'maximum',
+};
 
 /**
  * Full-page dashboard snapshot renderer:
@@ -369,31 +384,89 @@ export function PageView({
 }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
+  const { header, warnings } = snapshot;
+  const blocks = useMemo(() => {
+    const raw = snapshot.blocks ?? [];
+    const rolls = new Map<string, { title?: string; value: ResolvedField }>();
+    const localized = raw.map(block => {
+      const legacyKey = legacyPanelKeys[`${block.key}:${block.title}`];
+      const rollup = block.type === 'stats' && /-metrics-\d+$/.test(block.key);
+      const title = block.title_key || legacyKey
+        ? resolveLabel(block.title_key ?? legacyKey, block.title, block.title_params)
+        : rollup && block.title
+          ? block.title === '关键指标' ? t('blocks.defaultTitle.stats') : legacySignalLabel(block.title, resolveLabel)
+          : block.title;
+      let data = block.data;
+      if (block.type === 'callout') {
+        const callout = (data ?? {}) as CalloutBlockData;
+        const points = callout.points?.map(point => cleanReportConclusion(point, warnings));
+        if (points?.some((point, index) => point !== callout.points?.[index])) {
+          return { ...block, title, data: { ...callout, points: points.filter(Boolean) }, interpolations: undefined };
+        }
+      }
+      if (rollup && data) {
+        const stats = data as StatsBlockData;
+        const items = (stats.items ?? []).map(item => {
+          const key = item.label && legacyMetricKeys[item.label];
+          return key && !item.label_key ? { ...item, label_key: `pages.metrics.${key}` } : item;
+        });
+        data = { ...stats, items };
+        const latest = items.find(item => item.pick === 'series.last' && item.state === 'ok');
+        if (latest) rolls.set(latest.ref, { title, value: latest });
+      }
+      if ((block.type === 'chart' || block.type === 'sparkline') && data) {
+        const chart = data as ChartBlockData;
+        const legacyChart = Boolean(legacyKey || raw.some(card => card.type === 'stats' &&
+          card.key.startsWith(`${block.key}-metrics-`) &&
+          (card.data as StatsBlockData | undefined)?.items?.some(item => item.label && !!legacyMetricKeys[item.label] && !item.label_key)));
+        if (chart.series?.some(series => series.label_key || legacyChart)) {
+          data = {
+            ...chart,
+            series: chart.series.map(series => ({
+              ...series,
+              label: series.label_key
+                ? resolveLabel(series.label_key, series.label, series.label_params)
+                : legacyChart ? legacySignalLabel(series.label, resolveLabel) : series.label,
+            })),
+          };
+        }
+      }
+      return { ...block, title, data };
+    });
+    return localized.map(block => {
+      if (block.type !== 'evidence' || !block.data) return block;
+      const data = block.data as EvidenceBlockData;
+      const rows = data.rows?.map(row => {
+        const roll = rolls.get(row.ref);
+        if (row.finding || row.observation || row.tool !== 'query_promql' || !/^1 条序列，最新值 /.test(row.summary ?? '') || !roll) return row;
+        return { ...row, observation: { ...roll.value, label: roll.title, label_key: undefined } };
+      });
+      return { ...block, data: { ...data, rows } };
+    });
+  }, [resolveLabel, snapshot.blocks, t, warnings]);
 
   const contextValue = useMemo(() => {
     const sources = new Map<string, RefSourceMeta>();
     for (const src of snapshot.sources ?? []) {
       sources.set(src.ref, { kind: src.kind });
     }
-    for (const block of snapshot.blocks ?? []) {
+    for (const block of blocks) {
       if (block.type === 'evidence') {
         const ev = (block.data ?? {}) as EvidenceBlockData;
         for (const row of ev.rows ?? []) {
           sources.set(row.ref, {
             kind: row.tool,
-            finding: row.finding,
-            summary: row.summary,
-            state: row.state,
+            evidence: row,
           });
         }
       }
     }
     return { sources, timezone: snapshot.timezone, onInspectRef };
-  }, [snapshot, onInspectRef]);
+  }, [blocks, snapshot.sources, snapshot.timezone, onInspectRef]);
 
-  const { header, blocks, warnings } = snapshot;
   const headerTitle = hideTitle ? '' : resolveLabel(header.title_key, header.title);
-  const headerSummary = resolveLabel(header.summary_key, header.summary);
+  const rawSummary = resolveLabel(header.summary_key, header.summary);
+  const headerSummary = cleanReportConclusion(rawSummary, warnings);
 
   // Deduplicate a single-point callout that repeats header.summary verbatim, folding its tone & refs up.
   const { conclusionTone, conclusionRefs, bodyBlocks } = useMemo(() => {
@@ -526,7 +599,7 @@ export function PageView({
                     <p className={cx('m-0 break-words text-[13px] leading-5 text-fg/90', headerTitle && 'mt-1')}>
                       <InterpolatedText
                         text={headerSummary}
-                        interpolations={header.summary_key ? undefined : header.interpolations}
+                        interpolations={header.summary_key || rawSummary !== headerSummary ? undefined : header.interpolations}
                         at="header.summary"
                       />
                     </p>
@@ -558,7 +631,7 @@ export function PageView({
           <div className="flex flex-col gap-1.5">
             {(() => {
               const b = topStats[0];
-              const rawTitle = resolveLabel(b.title_key, b.title);
+              const rawTitle = b.title;
               const genericTitle = t('blocks.defaultTitle.stats');
               const showEyebrow = Boolean(rawTitle && rawTitle !== genericTitle);
               const data = (b.data ?? {}) as StatsBlockData;
@@ -591,7 +664,7 @@ export function PageView({
             {topStats.map((block, idx) => {
               const data = (block.data ?? {}) as StatsBlockData;
               const items = data.items ?? [];
-              const title = resolveLabel(block.title_key, block.title) || t('blocks.defaultTitle.stats');
+              const title = block.title || t('blocks.defaultTitle.stats');
               const accent = seriesColorMap.get(title) ?? seriesColorMap.get(`#${idx}`);
               if (isSeriesRollupItems(items)) {
                 return (

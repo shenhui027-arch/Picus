@@ -41,6 +41,7 @@ function coverToSnapshot({
     type: b.type,
     title: b.title,
     title_key: b.title_key,
+    title_params: b.title_params,
     width: coverBlockWidth(b, nonKpiCount),
     state: b.state,
     truncated: b.truncated,

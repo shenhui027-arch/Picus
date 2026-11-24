@@ -625,7 +625,7 @@ func (r *resolver) chart(b Block, s Source, data map[string]any, metrics *[]char
 		}
 		clipped, state = clipped || partial, resultState(len(values))
 		if metrics != nil && state == "ok" {
-			*metrics = append(*metrics, chartValueMetrics(b.Ref, b.Pick, "关键指标", values))
+			*metrics = append(*metrics, chartValueMetrics(b.Ref, b.Pick, values))
 		}
 	case oneOf(b.Kind, "gauge", "progress"):
 		if !oneOf(b.Pick, "value", "series.last") {
@@ -650,8 +650,8 @@ func (r *resolver) chart(b Block, s Source, data map[string]any, metrics *[]char
 				field.Unit, out["unit"] = unit, unit
 			}
 			if metrics != nil {
-				field.Label = "当前值"
-				*metrics = append(*metrics, chartMetricGroup{name: "关键指标", items: []ResolvedField{field}})
+				field.LabelKey = "pages.metrics.current"
+				*metrics = append(*metrics, chartMetricGroup{label: observationLabel{key: "blocks.defaultTitle.stats"}, items: []ResolvedField{field}})
 			}
 		}
 		out["field"], state = field, field.State
@@ -674,7 +674,7 @@ func (r *resolver) chart(b Block, s Source, data map[string]any, metrics *[]char
 		}
 		out["points"], clipped, state = points, trimmed, resultState(len(points))
 		if metrics != nil && state == "ok" {
-			*metrics = append(*metrics, chartValueMetrics(b.Ref, b.Pick, "关键指标", points))
+			*metrics = append(*metrics, chartValueMetrics(b.Ref, b.Pick, points))
 		}
 	case b.Kind == "sankey":
 		if b.Pick != "links" {
@@ -733,11 +733,11 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 			continue
 		}
 		selected++
-		name := cmp.Or(labels[by], str(row["label"]), labelName(labels))
+		label := observationLabel{text: cmp.Or(labels[by], str(row["label"]), labelName(labels))}
 		if b.ChartStats {
-			name = chartSeriesName(identity, s, data, row, labels, by)
+			label = chartSeriesName(identity, s, data, row, labels, by)
 		}
-		visible[name] = true
+		visible[label.text] = true
 		if len(series) >= 3 {
 			clipped = true
 			continue
@@ -775,7 +775,10 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 				originals = append(originals, [2]any{p.at, p.value})
 			}
 		}
-		resolved := map[string]any{"label": name, "labels": labels, "points": pointValues, "original_unit": unit, "unit": cmp.Or(b.Unit, unit)}
+		resolved := map[string]any{"label": label.text, "labels": labels, "points": pointValues, "original_unit": unit, "unit": cmp.Or(b.Unit, unit)}
+		if label.key != "" {
+			resolved["label_key"], resolved["label_params"] = label.key, label.params
+		}
 		if len(originals) > 0 {
 			resolved["original_points"] = originals
 		}

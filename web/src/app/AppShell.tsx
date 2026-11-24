@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import { Link, matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { languages, type Language } from '../i18n';
 import { useAssistantDock } from '../lib/assistantDock';
 import { useLogout, useSystemInfo, type User } from '../lib/session';
@@ -603,7 +603,7 @@ function NarrowBar({ user }: { user: User }) {
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-panel-2 bg-sidebar px-2.5">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-panel-2 bg-sidebar px-2.5 print:hidden">
         <Dialog.Trigger
           data-nav-trigger
           aria-label={t('nav.open')}
@@ -659,18 +659,22 @@ export function AppShell({ user }: { user: User }) {
   useFoldShortcut(!narrow);
   const { pathname } = useLocation();
   const section = pathname.split('/')[1];
+  const reportDetail = Boolean(matchPath('/reports/:id', pathname) || matchPath('/reports/:id/v/:version', pathname));
+  useEffect(() => {
+    if (reportDetail) window.scrollTo(0, 0);
+  }, [pathname, reportDetail]);
 
   return (
-    <div className="shell-enter flex h-full">
+    <div className={`shell-enter flex ${reportDetail ? 'min-h-full print:block' : 'h-full'}`}>
       {!narrow && (
-        <nav aria-label={t('nav.label')} data-folded={folded || undefined} className={sidebarClass}>
+        <nav aria-label={t('nav.label')} data-folded={folded || undefined} className={`${sidebarClass} ${reportDetail ? 'sticky top-0 h-dvh self-start print:hidden' : ''}`}>
           <SidebarContent user={user} foldable />
         </nav>
       )}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className={`flex min-w-0 flex-1 flex-col ${reportDetail ? 'print:block' : ''}`}>
         {narrow && <NarrowBar user={user} />}
         {user.initial_password && (
-          <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-warn/30 bg-warn-soft px-4 py-1.5 text-[13px] md:px-7">
+          <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-warn/30 bg-warn-soft px-4 py-1.5 text-[13px] md:px-7 print:hidden">
             <TriangleAlert size={14} aria-hidden className="shrink-0 text-warn" />
             <span className="text-warn">{t('initialPasswordBanner.text')}</span>
             <Link to="/settings/account" className="font-medium text-fg underline underline-offset-2 hover:text-warn">
@@ -678,15 +682,15 @@ export function AppShell({ user }: { user: User }) {
             </Link>
           </div>
         )}
-        <main className="min-h-0 flex-1 overflow-y-auto">
-          <div key={section} className="page-enter h-full">
+        <main className={reportDetail ? 'min-w-0 flex-1' : 'min-h-0 flex-1 overflow-y-auto'}>
+          <div key={section} className={reportDetail ? 'page-enter print:animate-none' : 'page-enter h-full'}>
             <ErrorBoundary resetKey={pathname}>
               <Outlet />
             </ErrorBoundary>
           </div>
         </main>
       </div>
-      <AssistantDrawer />
+      <AssistantDrawer documentScroll={reportDetail} />
       <CommandPalette user={user} />
     </div>
   );

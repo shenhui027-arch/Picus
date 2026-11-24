@@ -48,23 +48,25 @@ type ResolvedHeader struct {
 }
 
 type ResolvedBlock struct {
-	Type           string          `json:"type"`
-	Key            string          `json:"key"`
-	Title          string          `json:"title,omitempty"`
-	TitleKey       string          `json:"title_key,omitempty"`
-	Width          string          `json:"width"`
-	Fold           bool            `json:"fold,omitempty"`
-	Cover          bool            `json:"cover,omitempty"`
-	Refs           []string        `json:"refs,omitempty"`
-	Data           any             `json:"data,omitempty"`
-	State          string          `json:"state"`
-	Truncated      bool            `json:"truncated,omitempty"`
-	Interpolations []Interpolation `json:"interpolations,omitempty"`
+	Type           string            `json:"type"`
+	Key            string            `json:"key"`
+	Title          string            `json:"title,omitempty"`
+	TitleKey       string            `json:"title_key,omitempty"`
+	TitleParams    map[string]string `json:"title_params,omitempty"`
+	Width          string            `json:"width"`
+	Fold           bool              `json:"fold,omitempty"`
+	Cover          bool              `json:"cover,omitempty"`
+	Refs           []string          `json:"refs,omitempty"`
+	Data           any               `json:"data,omitempty"`
+	State          string            `json:"state"`
+	Truncated      bool              `json:"truncated,omitempty"`
+	Interpolations []Interpolation   `json:"interpolations,omitempty"`
 }
 
 type ResolvedField struct {
 	Label         string            `json:"label,omitempty"`
 	LabelKey      string            `json:"label_key,omitempty"`
+	LabelParams   map[string]string `json:"label_params,omitempty"`
 	Ref           string            `json:"ref"`
 	Pick          string            `json:"pick"`
 	OfRef         string            `json:"of_ref,omitempty"`
@@ -367,7 +369,11 @@ func (r *resolver) block(b Block, metrics *[]chartMetricGroup) (ResolvedBlock, [
 				state = "unknown"
 			}
 			stateCounts[state]++
-			rows = append(rows, map[string]any{"ref": row.Ref, "tool": s.Kind, "finding": finding, "summary": truncate(s.Summary, 360), "state": state})
+			entry := map[string]any{"ref": row.Ref, "tool": s.Kind, "finding": finding, "summary": truncate(s.Summary, 360), "state": state}
+			if finding == "" && state != "empty" {
+				r.evidenceObservation(s, entry)
+			}
+			rows = append(rows, entry)
 			out.Truncated = out.Truncated || s.Truncated || !short(s.Summary, 360)
 		}
 		out.Data = map[string]any{"rows": rows, "counts": stateCounts, "total": len(rows)}
@@ -454,6 +460,9 @@ func (r *resolver) compare(items []Item) (any, string, error) {
 			return nil, "", err
 		}
 		entry := map[string]any{"label": item.Label, "direction": item.Direction, "before": before, "after": after, "state": "missing"}
+		if item.LabelKey != "" {
+			entry["label_key"] = item.LabelKey
+		}
 		a, aOK := numberValue(before.Value)
 		b, bOK := numberValue(after.Value)
 		if aOK && bOK {

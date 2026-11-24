@@ -30,7 +30,7 @@ import {
 import { cx } from '../../../ui/cx';
 import { CopyButton } from '../../mcp/parts';
 import { formatMetricValue, formatRelativePercent, formatSignedDelta, splitMetricValue } from '../format';
-import { usePageLabels } from '../labels';
+import { useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
 import { BlockFold, InterpolatedText, RefChips, SafeMarkdown } from './RichText';
 import type {
   ActionListBlockData,
@@ -466,6 +466,7 @@ export function TextBlock({
 /** Before / after or baseline comparison cards with delta, relative change, and direction coloring. */
 export function ComparisonBlock({ data }: { data: ComparisonBlockData }) {
   const { t } = useTranslation('reports');
+  const { resolveLabel } = usePageLabels();
   const items = data.items ?? [];
   if (items.length === 0) return null;
 
@@ -489,7 +490,7 @@ export function ComparisonBlock({ data }: { data: ComparisonBlockData }) {
         return (
           <div key={`${item.label}-${idx}`} className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-panel-2 bg-bg/50 px-3 py-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-xs font-medium text-muted">{item.label}</span>
+              <span className="truncate text-xs font-medium text-muted">{resolveLabel(item.label_key ?? (item.label === '观测值' ? 'pages.metrics.observed' : undefined), item.label)}</span>
               {missing ? (
                 <Badge tone="neutral">{t('blocks.unknown')}</Badge>
               ) : (
@@ -712,6 +713,8 @@ const evidenceStateDot: Record<string, string> = {
 
 function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
   const { t } = useTranslation('reports');
+  const formatFinding = useEvidenceFinding();
+  const toolLabel = useEvidenceToolLabel();
   const [open, setOpen] = useState(false);
   const dot = evidenceStateDot[row.state] ?? 'bg-warn';
   const hasDetail = Boolean(row.summary);
@@ -724,11 +727,11 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
             <span aria-hidden className={cx('size-2 rounded-full', dot)} />
           </span>
         </Tooltip>
-        <span className="shrink-0 rounded bg-panel-2 px-1.5 py-px font-mono text-[11px] font-medium text-code-fg">
-          {row.tool}
+        <span className="shrink-0 rounded bg-panel-2 px-1.5 py-px text-[11px] font-medium text-muted">
+          {toolLabel(row.tool)}
         </span>
         <span className="min-w-0 flex-1 break-words leading-5 text-fg">
-          {row.finding || row.summary || t('evidence.noFinding')}
+          {formatFinding(row)}
         </span>
         <RefChips refs={[row.ref]} className="shrink-0" />
         {hasDetail && (

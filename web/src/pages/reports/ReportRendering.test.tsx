@@ -138,6 +138,39 @@ it('renders a verified value at its UTF-8 byte range and labels an unavailable b
   expect(html).toContain(i18n.t('reports:detail.partialNotice'));
 });
 
+it.each([false, true])('localizes report observations and keeps verification details folded (legacy=%s)', legacy => {
+  const label = legacy ? 'order-api · 错误率' : 'order-api · Error rate';
+  const labelKey = legacy ? undefined : 'pages.signals.errorRate';
+  const labelParams = { prefix: 'order-api · ', suffix: '' };
+  const hint = 'measurement could not be matched to unique evidence';
+  const summary = `模型原文 stays as written.${legacy ? ` (number_unverified: ${hint})` : ''}`;
+  const items = [
+    { ref: 'E1', label: legacy ? '最新值' : undefined, label_key: legacy ? undefined : 'pages.metrics.latest', pick: 'series.last', value: 2.2807, unit: '%', state: 'ok' },
+    { ref: 'E1', label: legacy ? '峰值' : undefined, label_key: legacy ? undefined : 'pages.metrics.peak', pick: 'series.max', value: 11, unit: '%', state: 'ok' },
+    { ref: 'E1', label: legacy ? '平均值' : undefined, label_key: legacy ? undefined : 'pages.metrics.average', pick: 'series.avg', value: 7.08, unit: '%', state: 'ok' },
+  ];
+  const html = render(<PageView preview={false} snapshot={{
+    header: { title: 'Service report', summary },
+    blocks: [
+      { type: 'stats', key: 'signals-metrics-1', title: label, title_key: labelKey, title_params: labelParams, width: 'half', state: 'ok', data: { items } },
+      { type: 'stats', key: 'signals-metrics-2', title: 'order-api · P99 latency', width: 'half', state: 'ok', data: { items: items.map(item => ({ ...item, ref: 'E2' })) } },
+      { type: 'evidence', key: 'evidence', title: legacy ? '依据' : undefined, title_key: legacy ? undefined : 'blocks.defaultTitle.evidence', width: 'full', state: 'ok', data: { rows: [{
+        ref: 'E1', tool: 'query_promql', state: 'unknown', summary: '1 条序列，最新值 0.022807',
+        observation: legacy ? undefined : { ...items[0], label, label_key: labelKey, label_params: labelParams },
+      }] } },
+    ],
+    warnings: [{ at: 'header.summary', code: 'number_unverified', hint }],
+    sources: [],
+  }} />);
+  expect(html).toContain('模型原文 stays as written.');
+  expect(html).toContain('>Peak<');
+  expect(html).toContain('>Average<');
+  expect(html).toContain('>Query metrics<');
+  expect(html).toContain('order-api · Error rate · Latest 2.28%');
+  expect(html).toContain('Verification notices · 1');
+  expect(html).not.toMatch(/number_unverified|measurement could not|header\.summary|错误率|峰值|平均值|依据|0\.022807/);
+});
+
 it('renders the filtered gallery page and links a report to both its snapshot and its investigation', () => {
   const client = new QueryClient();
   const item: PageSummary = {

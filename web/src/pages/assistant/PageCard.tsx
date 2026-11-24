@@ -6,7 +6,7 @@ import { Badge, buttonClass, IconButton } from '../../ui';
 import { cx } from '../../ui/cx';
 import { usePageDetail } from '../reports/api';
 import { CoverPreview } from '../reports/blocks/Thumbnails';
-import { usePageLabels } from '../reports/labels';
+import { formatVerificationNotice, usePageLabels } from '../reports/labels';
 import { ShareDialog } from '../reports/ShareDialog';
 import type { PagePublishState } from './live';
 import type { PageReceipt } from './types';
@@ -47,7 +47,7 @@ export function PagePublishBanner({
 
 /**
  * Tier-3 assistant artifact card rendering a pure-SVG 16:9 CoverPreview (never loading ECharts),
- * open/share actions, and collapsible dropped/warning details from publish receipts.
+ * open/share actions, and collapsible verification notices.
  */
 export function PageArtifactCard({ receipt }: { receipt: PageReceipt }) {
   const { t } = useTranslation('assistant');
@@ -68,8 +68,11 @@ export function PageArtifactCard({ receipt }: { receipt: PageReceipt }) {
     : '';
 
   const dropped = receipt.dropped ?? [];
-  const warnings = receipt.warnings ?? [];
-  const issueCount = dropped.length + warnings.length;
+  const warnings = (snapshot ? snapshot.warnings : receipt.warnings) ?? [];
+  const notices = [...new Set([
+    ...warnings.map(w => formatVerificationNotice(tReports, w.code)),
+    ...(dropped.length ? [formatVerificationNotice(tReports, 'template_data_missing')] : []),
+  ])];
 
   return (
     <article className="ui-reveal overflow-hidden rounded-xl border border-line bg-panel shadow-sm shadow-black/25 transition-colors hover:border-line-strong">
@@ -146,7 +149,7 @@ export function PageArtifactCard({ receipt }: { receipt: PageReceipt }) {
           </div>
         </div>
 
-        {issueCount > 0 && (
+        {notices.length > 0 && (
           <div className="border-t border-panel-2/70 pt-1.5">
             <button
               type="button"
@@ -156,7 +159,7 @@ export function PageArtifactCard({ receipt }: { receipt: PageReceipt }) {
             >
               <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warn/75" />
               <span className="min-w-0 flex-1 truncate">
-                {t('pages.notesSummary', { count: issueCount })}
+                {tReports('detail.warningsChip', { count: notices.length })}
               </span>
               <ChevronRight
                 size={12}
@@ -167,18 +170,7 @@ export function PageArtifactCard({ receipt }: { receipt: PageReceipt }) {
             <div className="chat-fold" data-open={notesOpen} inert={!notesOpen}>
               <div>
                 <div className="mt-1 flex flex-col gap-1 rounded-md border border-line bg-bg/50 px-2.5 py-2 text-[11.5px] leading-4 text-muted">
-                  {dropped.length > 0 && (
-                    <p className="m-0">
-                      <span className="font-medium text-fg">{t('pages.droppedLabel')}</span>
-                      <span className="font-mono text-[11px]">{dropped.join(', ')}</span>
-                    </p>
-                  )}
-                  {warnings.map((w, idx) => (
-                    <p key={`${w.code}-${w.at}-${idx}`} className="m-0">
-                      <span className="font-mono text-[11px] text-warn">{w.code}</span>
-                      {w.hint ? ` — ${w.hint}` : ''}
-                    </p>
-                  ))}
+                  {notices.map(notice => <p key={notice} className="m-0">{notice}</p>)}
                 </div>
               </div>
             </div>

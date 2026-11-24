@@ -29,7 +29,7 @@ func PublishPage(publish func(context.Context, auth.User, pages.Draft, []agent.S
 	return agent.Tool{
 		Name: PublishPageName, Source: "builtin", MinRole: "viewer",
 		Brief:       "需要图表、对比或正式报告时，用已有依据发布报告卡片。",
-		Description: "用已有依据发布固定模板。bindings 填槽位到引用号的映射，或给 refs 自动配位。省略模板时用通用分析。title、conclusion 各选填一句。缺数据的块省略，无依据时用文字。例 " + pages.MinimalDraftExample + "\n模板（键 用途 [槽位]）\n" + pages.DraftTemplateCatalog(),
+		Description: "用已有依据发布固定模板。bindings 填槽位到引用号的映射，或给 refs 自动配位。省略模板时用通用分析。title、conclusion 各选填一句面向读者的文字，不复述校验码或工具反馈。缺数据的块省略，无依据时用文字。例 " + pages.MinimalDraftExample + "\n模板（键 用途 [槽位]）\n" + pages.DraftTemplateCatalog(),
 		Schema:      pages.DraftSchema(),
 		RunWithSteps: func(ctx context.Context, user auth.User, args json.RawMessage, steps []agent.Step) (agent.ToolResult, error) {
 			masked, _ := redact.String(string(args))
@@ -40,7 +40,12 @@ func PublishPage(publish func(context.Context, auth.User, pages.Draft, []agent.S
 					return agent.ToolResult{}, err
 				}
 				if len(problems) == 0 {
-					wire, err := json.Marshal(receipt)
+					// Verification details live in the snapshot, outside the model's context.
+					wire, err := json.Marshal(struct {
+						PageID  int64  `json:"page_id"`
+						Version int    `json:"version"`
+						Path    string `json:"path"`
+					}{receipt.PageID, receipt.Version, receipt.Path})
 					return agent.ToolResult{Content: string(wire), Summary: "已发布报告"}, err
 				}
 				issues = problems

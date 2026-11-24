@@ -20,8 +20,8 @@ import {
   ConfirmDialog,
   EmptyState,
   IconButton,
+  Page,
   PageHeader,
-  PinnedPage,
   Select,
   SelectContent,
   SelectItem,
@@ -150,24 +150,21 @@ export function ReportDetailPage() {
 
   if (pageId === null) {
     return (
-      <PinnedPage
-        header={
-          <PageHeader
-            title={t('detail.invalidTitle')}
-            actions={
-              <Link
-                to="/reports"
-                className={buttonClass({ variant: 'secondary', size: 'sm' })}
-              >
-                <ArrowLeft size={13} aria-hidden />
-                {t('detail.backToGallery')}
-              </Link>
-            }
-          />
-        }
-      >
+      <Page>
+        <PageHeader
+          title={t('detail.invalidTitle')}
+          actions={
+            <Link
+              to="/reports"
+              className={buttonClass({ variant: 'secondary', size: 'sm' })}
+            >
+              <ArrowLeft size={13} aria-hidden />
+              {t('detail.backToGallery')}
+            </Link>
+          }
+        />
         <EmptyState title={t('detail.invalidTitle')}>{t('detail.invalidHint')}</EmptyState>
-      </PinnedPage>
+      </Page>
     );
   }
 
@@ -188,102 +185,98 @@ export function ReportDetailPage() {
     : '';
 
   return (
-    <PinnedPage
-      scrollKey={`${pageId}-${versionNum ?? 'latest'}`}
-      header={
-        <header className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Link
-              to="/reports"
-              className="motion-fast inline-flex items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-fg"
-            >
-              <ArrowLeft size={13} aria-hidden />
-              <span>{t('detail.backToGallery')}</span>
-            </Link>
+    <Page className="print:block print:px-0">
+      <header className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+          <Link
+            to="/reports"
+            className="motion-fast inline-flex items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-fg"
+          >
+            <ArrowLeft size={13} aria-hidden />
+            <span>{t('detail.backToGallery')}</span>
+          </Link>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {page && versionOptions.length > 0 && (
-                <div className="w-28 shrink-0">
-                  <Select
-                    value={String(page.version)}
-                    onValueChange={handleVersionChange}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {page && versionOptions.length > 0 && (
+              <div className="w-28 shrink-0">
+                <Select
+                  value={String(page.version)}
+                  onValueChange={handleVersionChange}
+                >
+                  <SelectTrigger
+                    className="h-7 font-mono text-xs"
+                    aria-label={t('detail.versionLabel')}
                   >
-                    <SelectTrigger
-                      className="h-7 font-mono text-xs"
-                      aria-label={t('detail.versionLabel')}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {versionOptions.map(v => (
-                        <SelectItem key={v} value={String(v)}>
-                          {v === page.current_version
-                            ? t('detail.versionLatest', { version: v })
-                            : `v${v}`}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-
-              {page && hasOrigin && (
-                <Link
-                  to={page.open_path}
-                  className={buttonClass({ variant: 'secondary', size: 'sm' })}
-                >
-                  <span className="hidden sm:inline">{t('share.openSource')}</span>
-                  <ExternalLink size={12} aria-hidden />
-                </Link>
-              )}
-
-              {page && (
-                <Button size="sm" variant="primary" onClick={() => setShareOpen(true)}>
-                  <Share2 size={13} aria-hidden />
-                  {t('gallery.share')}
-                </Button>
-              )}
-
-              {page?.can_delete && (
-                <IconButton
-                  label={t('gallery.delete')}
-                  tone="danger"
-                  onClick={() => setDeleteOpen(true)}
-                >
-                  <Trash2 size={14} aria-hidden />
-                </IconButton>
-              )}
-            </div>
-          </div>
-
-          <div className="min-w-0">
-            <h1 className="m-0 break-words text-[20px] font-semibold leading-snug tracking-tight text-fg sm:text-[22px]">
-              {pageTitle}
-            </h1>
-            {page && (
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-                {templateLabel && <Badge tone="accent">{templateLabel}</Badge>}
-                <Badge tone="neutral">
-                  {t(`kinds.${page.kind}`, { defaultValue: page.kind })}
-                </Badge>
-                <span className="inline-flex items-center gap-1 text-dim">
-                  {page.visibility === 'platform' ? (
-                    <Globe size={12} aria-hidden />
-                  ) : (
-                    <Lock size={12} aria-hidden />
-                  )}
-                  {t(`share.visibility.${page.visibility}`)}
-                </span>
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-dim">
-                  <span aria-hidden>·</span>
-                  <Ago at={page.published_at || page.updated_at} timezone={timezone} />
-                </span>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {versionOptions.map(v => (
+                      <SelectItem key={v} value={String(v)}>
+                        {v === page.current_version
+                          ? t('detail.versionLatest', { version: v })
+                          : `v${v}`}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             )}
+
+            {page && hasOrigin && (
+              <Link
+                to={page.open_path}
+                className={buttonClass({ variant: 'secondary', size: 'sm' })}
+              >
+                <span className="hidden sm:inline">{t('share.openSource')}</span>
+                <ExternalLink size={12} aria-hidden />
+              </Link>
+            )}
+
+            {page && (
+              <Button size="sm" variant="primary" onClick={() => setShareOpen(true)}>
+                <Share2 size={13} aria-hidden />
+                {t('gallery.share')}
+              </Button>
+            )}
+
+            {page?.can_delete && (
+              <IconButton
+                label={t('gallery.delete')}
+                tone="danger"
+                onClick={() => setDeleteOpen(true)}
+              >
+                <Trash2 size={14} aria-hidden />
+              </IconButton>
+            )}
           </div>
-        </header>
-      }
-    >
+        </div>
+
+        <div className="min-w-0">
+          <h1 className="m-0 break-words text-[20px] font-semibold leading-snug tracking-tight text-fg sm:text-[22px]">
+            {pageTitle}
+          </h1>
+          {page && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+              {templateLabel && <Badge tone="accent">{templateLabel}</Badge>}
+              <Badge tone="neutral">
+                {t(`kinds.${page.kind}`, { defaultValue: page.kind })}
+              </Badge>
+              <span className="inline-flex items-center gap-1 text-dim">
+                {page.visibility === 'platform' ? (
+                  <Globe size={12} aria-hidden />
+                ) : (
+                  <Lock size={12} aria-hidden />
+                )}
+                {t(`share.visibility.${page.visibility}`)}
+              </span>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-dim">
+                <span aria-hidden>·</span>
+                <Ago at={page.published_at || page.updated_at} timezone={timezone} />
+              </span>
+            </div>
+          )}
+        </div>
+      </header>
       {detail.isPending ? (
         <DetailSkeleton />
       ) : detail.isError || !page ? (
@@ -353,7 +346,7 @@ export function ReportDetailPage() {
             </div>
           )}
 
-          <PageView snapshot={page.snapshot} partial={page.partial} showHeader hideTitle={hideSnapshotTitle} />
+          <PageView snapshot={page.snapshot} partial={page.partial} showHeader hideTitle={hideSnapshotTitle} className="print:mt-4" />
         </div>
       )}
 
@@ -377,6 +370,6 @@ export function ReportDetailPage() {
       >
         {t('gallery.confirmDeleteHint', { title: pageTitle })}
       </ConfirmDialog>
-    </PinnedPage>
+    </Page>
   );
 }

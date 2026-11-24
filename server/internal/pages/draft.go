@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -21,6 +22,8 @@ type Draft struct {
 
 const GeneralAnalysisKey = "general-analysis"
 const MinimalDraftExample = `{"template_key":"general-analysis","refs":["E1"]}`
+
+var draftDiagnostic = regexp.MustCompile(`(?i)\b(?:number_unverified|number_conflict|interpolation_invalid|template_data_missing|template_fallback|text_truncated|measurement could not be matched to unique evidence|written measurement conflicts with its source|kept up to \d+ characters|has no compatible data; used general-analysis)\b`)
 
 func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 	var input struct {
@@ -86,12 +89,17 @@ func draftHeader(d Draft, t PageTemplate) (Header, []Issue, []Issue) {
 		if IsProtocolText(field.raw) || !safeMarkdown(field.raw) {
 			return Header{}, nil, []Issue{{At: field.at, Code: "schema_invalid", Hint: "use one line of prose without HTML, tool calls or raw JSON"}}
 		}
+		if draftDiagnostic.MatchString(*field.text) {
+			return Header{}, nil, []Issue{{At: field.at, Code: "schema_invalid", Hint: "describe the findings without copying publication feedback"}}
+		}
 		if !short(*field.text, field.max) {
 			*field.text = clipDraftText(*field.text, len(string([]rune(*field.text)[:field.max])))
 			warnings = append(warnings, Issue{At: field.at, Code: "text_truncated", Hint: fmt.Sprintf("kept up to %d characters", field.max)})
 		}
 	}
-	h.Title = cmp.Or(h.Title, t.Title)
+	if h.Title == "" {
+		h.TitleKey = t.titleKey()
+	}
 	return h, warnings, nil
 }
 
@@ -204,7 +212,7 @@ func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Documen
 		dropped = append(dropped, tb.Key)
 	}
 	if evidence := chartEvidence(doc.Blocks); len(evidence) > 0 {
-		doc.Blocks = append(doc.Blocks, Block{Key: "chart-evidence", Type: "evidence", Title: "依据", Width: "full", EvidenceRows: evidence})
+		doc.Blocks = append(doc.Blocks, Block{Key: "chart-evidence", Type: "evidence", TitleKey: "blocks.defaultTitle.evidence", Width: "full", EvidenceRows: evidence})
 	}
 	// The optional header conclusion is checked against the observations used on the page.
 	if header.Summary != "" {
@@ -373,7 +381,7 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 			return Block{}
 		}
 	case "callout":
-		b.Refs, b.Title, b.Points = refs, "结论", []string{summary}
+		b.Refs, b.TitleKey, b.Points = refs, "blocks.defaultTitle.callout", []string{summary}
 	case "text":
 		body := cmp.Or(summary, s.Summary)
 		if IsProtocolText(body) {
@@ -405,11 +413,11 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 					}
 				}
 			}
-			label := truncate(labels[key], 32)
+			labelKey := "pages.slots." + key
 			if b.Type == "kv" {
-				b.Pairs = append(b.Pairs, Pair{Key: label, Ref: binding.Ref, Pick: pick})
+				b.Pairs = append(b.Pairs, Pair{LabelKey: labelKey, Ref: binding.Ref, Pick: pick})
 			} else if len(b.Items) < 4 {
-				b.Items = append(b.Items, Item{Label: label, Ref: binding.Ref, Pick: pick})
+				b.Items = append(b.Items, Item{LabelKey: labelKey, Ref: binding.Ref, Pick: pick})
 			}
 		}
 		if b.Type == "stats" && len(b.Items) < 2 || b.Type == "kv" && len(b.Pairs) == 0 {

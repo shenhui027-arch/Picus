@@ -40,6 +40,7 @@ type TemplateBlock struct {
 	Type          string   `json:"type"`
 	Kind          string   `json:"kind,omitempty"`
 	Title         string   `json:"title,omitempty"`
+	TitleKey      string   `json:"title_key,omitempty"`
 	Palette       string   `json:"palette,omitempty"`
 	Orientation   string   `json:"orientation,omitempty"`
 	Width         string   `json:"width"`

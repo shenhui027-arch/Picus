@@ -138,14 +138,15 @@ func filterSnapshot(s Snapshot, allowed []string) (Snapshot, bool, bool) {
 }
 
 type CoverBlock struct {
-	Key       string          `json:"key"`
-	Type      string          `json:"type"`
-	Kind      string          `json:"kind,omitempty"`
-	Title     string          `json:"title,omitempty"`
-	TitleKey  string          `json:"title_key,omitempty"`
-	State     string          `json:"state"`
-	Data      json.RawMessage `json:"data,omitempty"`
-	Truncated bool            `json:"truncated,omitempty"`
+	Key         string            `json:"key"`
+	Type        string            `json:"type"`
+	Kind        string            `json:"kind,omitempty"`
+	Title       string            `json:"title,omitempty"`
+	TitleKey    string            `json:"title_key,omitempty"`
+	TitleParams map[string]string `json:"title_params,omitempty"`
+	State       string            `json:"state"`
+	Data        json.RawMessage   `json:"data,omitempty"`
+	Truncated   bool              `json:"truncated,omitempty"`
 }
 
 // Retain lightweight data for each candidate. Selection happens after viewer filtering, so
@@ -161,7 +162,7 @@ func makeCover(blocks []ResolvedBlock, templateKey string) []CoverBlock {
 	}
 	for _, b := range blocks {
 		data, kind, truncated := thumbData(b)
-		all = append(all, CoverBlock{Key: b.Key, Type: b.Type, Kind: kind, Title: b.Title, TitleKey: b.TitleKey,
+		all = append(all, CoverBlock{Key: b.Key, Type: b.Type, Kind: kind, Title: b.Title, TitleKey: b.TitleKey, TitleParams: b.TitleParams,
 			State: b.State, Data: data, Truncated: b.Truncated || truncated})
 		preferred[b.Key] = b.Cover
 	}
@@ -247,7 +248,7 @@ func thumbData(block ResolvedBlock) (json.RawMessage, string, bool) {
 					for _, p := range points {
 						pairs = append(pairs, [2]any{p.at, p.value})
 					}
-					entry := choose(row, "axis", "unit")
+					entry := choose(row, "axis", "unit", "label_key", "label_params")
 					entry["label"], entry["points"] = truncate(str(row["label"]), 32), pairs
 					seenAxis[axis] = true
 					series = append(series, entry)
