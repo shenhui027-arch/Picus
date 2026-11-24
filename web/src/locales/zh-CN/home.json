@@ -2,6 +2,8 @@
   "title": "首页",
   "loadFailed": "读取失败",
   "retry": "重试",
+  "viewAll": "查看全部",
+  "moreCount": "另 {{count}} 项",
   "stale": "这次刷新没读到，显示的是上一次的数据；会自动重试",
   "refresh": {
     "updated": "更新于 {{time}}",
