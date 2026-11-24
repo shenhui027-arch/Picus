@@ -39,9 +39,10 @@ type RelatedFault struct {
 
 // Incident is one merged problem. Severity is "P1" (most severe) to "P4".
 type Incident struct {
-	ID           int64             `json:"id"`
-	GroupKey     string            `json:"group_key"` // 归并键
-	Title        string            `json:"title"`
+	ID       int64  `json:"id"`
+	GroupKey string `json:"group_key"` // 归并键
+	Title    string `json:"title"`
+	TitleTranslation
 	Description  string            `json:"description"`
 	Severity     string            `json:"severity"`
 	Status       string            `json:"status"`
@@ -62,6 +63,12 @@ type Incident struct {
 	Activity     *AlertCycle       `json:"activity,omitempty"`
 	RelatedFault *RelatedFault     `json:"related_fault,omitempty"`
 	RunbookURL   string            `json:"runbook_url,omitempty"` // only CardIncident and the notify hook fill it, from the highest-priority alert with a safe runbook
+}
+
+// TitleTranslation holds the message identifier and interpolation data for a system title.
+type TitleTranslation struct {
+	TitleKey    string            `json:"title_key,omitempty"`
+	TitleParams map[string]string `json:"title_params,omitempty"`
 }
 
 // TimelineEntry is one line of an incident's history. A line the platform writes has a Code (the

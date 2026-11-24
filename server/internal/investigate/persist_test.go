@@ -9,6 +9,12 @@ import (
 	"picus/internal/llm/llmtest"
 )
 
+func TestP4PersistenceFollowsAutoSettings(t *testing.T) {
+	if !persistable("P4", []string{"P1", "P2"}) || persistable("P4", []string{"P4"}) || persistable("P4", nil) {
+		t.Fatal("P4 should use persistence only when it is below the enabled levels")
+	}
+}
+
 // persistNow runs one look for low-severity incidents that stayed unresolved, as the periodic job does.
 func persistNow(t *testing.T) {
 	t.Helper()
@@ -28,13 +34,17 @@ func timelineCount(t *testing.T, incidentID int64, code string) int {
 }
 
 // A P3 that stays unresolved investigation.persist_after gets its group investigated automatically, once,
-// under the hourly budget, saying why on the report and on the incident's timeline. A P4 does not.
+// under the hourly budget, saying why on the report and on the incident's timeline. So does a P4.
 func TestUnresolvedLowSeverityIsInvestigated(t *testing.T) {
 	setup(t, llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("orders") }))
 	testModule.SetPersistAfter(15 * time.Minute)
 	start := time.Now().Add(-16 * time.Minute)
 	lag := alert(t, "ConsumerLagHigh", start, false, "service", unique("orders"), "severity", "warning")
 	info := alert(t, "ConsumerLagGrowing", start, false, "service", unique("payments"), "severity", "info")
+	infoSkip := settled(t, info)
+	if infoSkip.Status != StatusSkipped || infoSkip.ReasonCode != "severity_off" {
+		t.Fatalf("P4 investigated before the persistence check: %+v", infoSkip)
+	}
 	skip := settled(t, lag)
 	if skip.Status != StatusSkipped || skip.ReasonCode != "severity_off" || skip.ReasonParams["variant"] != "impact_persist" || skip.ReasonParams["persist_minutes"] != float64(15) {
 		t.Fatalf("before: %+v", skip)
@@ -55,7 +65,10 @@ func TestUnresolvedLowSeverityIsInvestigated(t *testing.T) {
 	if got := timelineCount(t, lag, TimelineInvestigationPersisted); got != 1 {
 		t.Fatalf("timeline lines: %d", got)
 	}
-	if got := usedThisHour(t); got != used+1 {
+	if r := settled(t, info); r.Status == StatusSkipped || r.ID == infoSkip.ID || r.ReasonParams[paramPersisted] != float64(info) {
+		t.Fatalf("P4 persistence did not trigger investigation: %+v", r)
+	}
+	if got := usedThisHour(t); got != used+2 {
 		t.Fatalf("hourly budget: %d, was %d", got, used)
 	}
 
@@ -63,11 +76,8 @@ func TestUnresolvedLowSeverityIsInvestigated(t *testing.T) {
 	if got := len(groupReportsOf(t, lag)); got != 2 {
 		t.Fatalf("investigated again: %d reports", got)
 	}
-	if r := settled(t, info); r.Status != StatusSkipped || r.ReasonCode != "severity_off" {
-		t.Fatalf("P4: %+v", r)
-	}
-	if got := len(groupReportsOf(t, info)); got != 1 {
-		t.Fatalf("P4 investigated: %d reports", got)
+	if got := len(groupReportsOf(t, info)); got != 2 {
+		t.Fatalf("P4 has %d reports after retry, want 2", got)
 	}
 }
 

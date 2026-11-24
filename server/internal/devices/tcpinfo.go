@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,17 @@ import (
 func (m *Module) tcpInfo(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	q := r.URL.Query()
 	host := strings.TrimSpace(q.Get("host"))
+	params := edgeproto.TCPInfoParams{Remote: strings.TrimSpace(q.Get("remote"))}
+	method := edgeproto.MethodTCPInfo
+	if value := q.Get("local_port"); value != "" {
+		port, err := strconv.ParseUint(value, 10, 16)
+		if err != nil || port == 0 {
+			httpapi.WriteError(w, http.StatusBadRequest, "本机端口须为 1–65535")
+			return
+		}
+		params.LocalPort = uint16(port)
+		method = edgeproto.MethodTCPInfoLocal
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	device, err := m.FindToolHost(ctx, host)
@@ -26,9 +38,9 @@ func (m *Module) tcpInfo(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	case err != nil:
 		httpapi.Fail(m.log, w, r, err)
 	case !device.Online:
-		httpapi.WriteError(w, http.StatusServiceUnavailable, "调用端 Edge 离线")
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "目标主机的 Edge 离线")
 	default:
-		out, err := m.Call(ctx, device.ID, edgeproto.MethodTCPInfo, edgeproto.TCPInfoParams{Remote: q.Get("remote")})
+		out, err := m.Call(ctx, device.ID, method, params)
 		var edgeErr *EdgeError
 		switch {
 		case err == nil:
@@ -38,7 +50,7 @@ func (m *Module) tcpInfo(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		case errors.As(err, &edgeErr):
 			httpapi.WriteError(w, http.StatusServiceUnavailable, edgeErr.Message)
 		default:
-			httpapi.WriteError(w, http.StatusServiceUnavailable, "未能从调用端 Edge 取得 TCP_INFO 快照")
+			httpapi.WriteError(w, http.StatusServiceUnavailable, "未能从目标主机取得 TCP_INFO 快照")
 		}
 	}
 }

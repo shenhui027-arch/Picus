@@ -91,7 +91,7 @@ func TestNativeToolTimeout(t *testing.T) {
 	}
 }
 
-func TestThirdConcurrentCallOnSameConnectionIsBusy(t *testing.T) {
+func TestThirdConcurrentCallOnSameConnectionWaits(t *testing.T) {
 	dir := trustedDir(t)
 	entered, release := make(chan struct{}, 2), make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -121,7 +121,7 @@ func TestThirdConcurrentCallOnSameConnectionIsBusy(t *testing.T) {
 	tool := skilltool.Tool{Name: "http_get", Description: "Check PD health.", Component: "tidb-pd", TimeoutSeconds: 5,
 		Diagnostic: &skilltool.Diagnostic{Protocol: skilltool.ProtocolHTTP}, Params: skilltool.DiagnosticParams(skilltool.ProtocolHTTP, "tidb-pd")}
 	params := edgeproto.SkillToolRunParams{Tool: tool, Connection: "pd", Args: map[string]any{"path": "/pd/api/v1/health"}}
-	done := make(chan error, 2)
+	done := make(chan error, 3)
 	for range 2 {
 		workers.Add(1)
 		go func() {
@@ -139,12 +139,23 @@ func TestThirdConcurrentCallOnSameConnectionIsBusy(t *testing.T) {
 			t.Fatal("native calls did not reach the registered connection")
 		}
 	}
-	_, err := runSkill(t, runner, params)
-	refusedWith(t, "third concurrent call to pd", err, "", "busy")
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		_, err := runSkill(t, runner, params)
+		done <- err
+	}()
+	select {
+	case <-entered:
+		t.Fatal("a third call reached the connection while both slots were occupied")
+	case err := <-done:
+		t.Fatalf("the third call left the queue: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
 	close(release)
-	for range 2 {
+	for range 3 {
 		if err := <-done; err != nil {
-			t.Errorf("one of the first two calls failed: %v", err)
+			t.Errorf("call failed: %v", err)
 		}
 	}
 }

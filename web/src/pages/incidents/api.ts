@@ -5,10 +5,16 @@ import type { Coded } from '../../lib/coded';
 export type Severity = 'P1' | 'P2' | 'P3' | 'P4';
 export type IncidentStatus = 'firing' | 'acknowledged' | 'resolved' | 'closed';
 
-export interface Incident {
+export interface IncidentTitle {
+  title: string;
+  title_key?: string;
+  title_params?: Record<string, string>;
+  labels?: Record<string, string> | null;
+}
+
+export interface Incident extends IncidentTitle {
   id: number;
   group_key: string;
-  title: string;
   description: string;
   severity: Severity;
   status: IncidentStatus;

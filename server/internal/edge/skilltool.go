@@ -20,6 +20,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/sync/semaphore"
+
 	"picus/internal/edgeproto"
 	"picus/internal/skillclient"
 	"picus/internal/skilltool"
@@ -40,7 +42,7 @@ type skillToolRunner struct {
 	containers ContainerConfig
 	stateDir   string
 	log        *slog.Logger
-	slots      chan struct{}
+	slots      *semaphore.Weighted
 	versions   skillVersionCache
 }
 
@@ -133,18 +135,17 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 	}
 	// The two Edge-wide slots also bound every individual connection to two calls.
 	// A script takes all slots so it never shares an execution window with another skill tool.
-	need := 1
+	need := int64(1)
 	if kind == skilltool.KindScript {
-		need = cap(r.slots)
+		need = edgeproto.SkillToolMaxConcurrent
 	}
-	for taken := 0; taken < need; taken++ {
-		select {
-		case r.slots <- struct{}{}:
-			defer func() { <-r.slots }()
-		default:
-			return nil, errors.New("busy")
-		}
+	waitCtx, stopWaiting := context.WithTimeout(ctx, 5*time.Second)
+	err = r.slots.Acquire(waitCtx, need)
+	stopWaiting()
+	if err != nil {
+		return nil, errors.New("queue_timeout")
 	}
+	defer r.slots.Release(need)
 
 	seconds := p.Tool.TimeoutSeconds
 	if seconds == 0 {

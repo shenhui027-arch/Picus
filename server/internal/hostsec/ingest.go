@@ -251,13 +251,14 @@ func (m *Module) syncIncident(ctx context.Context, tx pgx.Tx, d devices.Device, 
 		fmt.Fprintf(&description, "修复建议：%s\n", rule.Fix)
 		description.WriteString("在「主机安全」里查看证据与基线，或用 get_host_security 工具查询这台主机的全部隐患。")
 		in := incidents.NewIncident{
-			GroupKey:    groupKey,
-			Title:       rule.Title + "（" + d.Name + "）",
-			Description: description.String(),
-			Severity:    severity,
-			Quiet:       quiet,
-			Alert:       true,
-			AlertName:   rule.ID,
+			GroupKey:         groupKey,
+			Title:            rule.ID + " (" + d.Name + ")",
+			TitleTranslation: incidents.TitleTranslation{TitleKey: "hostSecurity.title", TitleParams: map[string]string{"check": rule.ID, "host": d.Name}},
+			Description:      description.String(),
+			Severity:         severity,
+			Quiet:            quiet,
+			Alert:            true,
+			AlertName:        rule.ID,
 			Labels: map[string]string{
 				"source": "host_security", "host": d.Name, "device_id": deviceID,
 				"host_security_rule": rule.ID, "host_security_category": rule.Category, "host_security_level": highest,

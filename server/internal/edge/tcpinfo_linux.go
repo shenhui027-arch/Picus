@@ -22,9 +22,10 @@ const (
 	diagScanBytes   = 1 << 20 // per socket family
 )
 
-func readTCPInfo(ctx context.Context, addr netip.Addr, record func(netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
+func readTCPInfo(ctx context.Context, addr netip.Addr, record func(netip.AddrPort, netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
 	limited := false
-	if addr.Is4() {
+	scanV4 := !addr.IsValid() || addr.Is4()
+	if scanV4 {
 		var err error
 		limited, err = dumpTCPInfo(ctx, unix.AF_INET, record)
 		if err != nil {
@@ -33,13 +34,13 @@ func readTCPInfo(ctx context.Context, addr netip.Addr, record func(netip.AddrPor
 	}
 	// An IPv4 connection can also be represented by an IPv4-mapped AF_INET6 socket.
 	v6Limited, err := dumpTCPInfo(ctx, unix.AF_INET6, record)
-	if addr.Is4() && errors.Is(err, unix.EAFNOSUPPORT) {
+	if scanV4 && errors.Is(err, unix.EAFNOSUPPORT) {
 		return limited, nil
 	}
 	return limited || v6Limited, err
 }
 
-func dumpTCPInfo(ctx context.Context, family byte, record func(netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
+func dumpTCPInfo(ctx context.Context, family byte, record func(netip.AddrPort, netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -111,8 +112,8 @@ func dumpTCPInfo(ctx context.Context, family byte, record func(netip.AddrPort, e
 				}
 				return false, errors.New("inet_diag 请求未完成")
 			case unix.SOCK_DIAG_BY_FAMILY:
-				if remote, info, ok := parseTCPInfo(msg.Data); ok {
-					record(remote, info)
+				if local, remote, info, ok := parseTCPInfo(msg.Data); ok {
+					record(local, remote, info)
 				}
 			default:
 				return false, errors.New("inet_diag 响应类型不匹配")
@@ -124,16 +125,18 @@ func dumpTCPInfo(ctx context.Context, family byte, record func(netip.AddrPort, e
 
 // An inet_diag_msg has a 72-byte header followed by aligned attributes. Ports and
 // addresses are in network order. The tcp_info counters are in native order.
-func parseTCPInfo(data []byte) (remote netip.AddrPort, info edgeproto.TCPInfoSample, ok bool) {
+func parseTCPInfo(data []byte) (local, remote netip.AddrPort, info edgeproto.TCPInfoSample, ok bool) {
 	if len(data) < 72 || data[1] != diagEstablished {
 		return
 	}
-	var addr netip.Addr
+	var src, dst netip.Addr
 	switch data[0] {
 	case unix.AF_INET:
-		addr = netip.AddrFrom4([4]byte(data[24:28]))
+		src = netip.AddrFrom4([4]byte(data[8:12]))
+		dst = netip.AddrFrom4([4]byte(data[24:28]))
 	case unix.AF_INET6:
-		addr = netip.AddrFrom16([16]byte(data[24:40])).Unmap()
+		src = netip.AddrFrom16([16]byte(data[8:24])).Unmap()
+		dst = netip.AddrFrom16([16]byte(data[24:40])).Unmap()
 	default:
 		return
 	}
@@ -155,7 +158,7 @@ func parseTCPInfo(data []byte) (remote netip.AddrPort, info edgeproto.TCPInfoSam
 					info.MinRTTUS = rtt
 				}
 			}
-			return netip.AddrPortFrom(addr, binary.BigEndian.Uint16(data[6:8])), info, true
+			return netip.AddrPortFrom(src, binary.BigEndian.Uint16(data[4:6])), netip.AddrPortFrom(dst, binary.BigEndian.Uint16(data[6:8])), info, true
 		}
 		attrs = attrs[aligned:]
 	}

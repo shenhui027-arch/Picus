@@ -1,6 +1,7 @@
 import { CircleSlash, EyeOff, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { incidentTitle } from '../incidents/parts';
 import { Link } from 'react-router';
 import { Ago, Button, ConfirmDialog, Drawer, EmptyState, Spinner, Tabs, TabsList, TabsTrigger, toast, WarningBanner } from '../../ui';
 import { useTimezone } from '../incidents/time';
@@ -21,7 +22,7 @@ export function OfflinePanel({ open, onClose, canOperate, defaultTab, onSelect }
   defaultTab: Tab;
   onSelect: (id: number, hint: { kind: NodeKind; gone: boolean }) => void;
 }) {
-  const { t } = useTranslation('topology');
+  const { t } = useTranslation(['topology', 'incidents']);
   const [tab, setTab] = useState<Tab>(defaultTab);
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
@@ -136,7 +137,7 @@ export function OfflinePanel({ open, onClose, canOperate, defaultTab, onSelect }
 }
 
 function Row({ item, picked, canOperate, onPick, onSelect }: { item: OfflineItem; picked: boolean; canOperate: boolean; onPick: (on: boolean) => void; onSelect: (id: number, kind: NodeKind) => void }) {
-  const { t } = useTranslation('topology');
+  const { t } = useTranslation(['topology', 'incidents']);
   const timezone = useTimezone();
   const p = item.presence;
   const kind = item.type === 'node' && item.kind ? typeName(item.kind, '') : t(`relation.${item.relation}_out`);
@@ -163,7 +164,7 @@ function Row({ item, picked, canOperate, onPick, onSelect }: { item: OfflineItem
           <div className="flex flex-wrap gap-1.5 pt-0.5">
             {(item.incidents ?? []).map(incident => (
               <Link key={incident.id} to={`/incidents/${incident.id}`} className="inline-flex max-w-full items-center gap-1 truncate rounded bg-bad-soft px-1.5 text-[11px] leading-[18px] text-bad-text hover:brightness-125">
-                <span className="font-semibold">{incident.severity}</span>{incident.title}
+                <span className="font-semibold">{incident.severity}</span>{incidentTitle(incident, t)}
               </Link>
             ))}
           </div>
