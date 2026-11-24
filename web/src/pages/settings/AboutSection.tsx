@@ -24,7 +24,7 @@ export function AboutSection() {
             <>
               <dt className="text-muted">{t('build')}</dt>
               <dd className="font-mono text-xs leading-[22px]">
-                {info.data.build?.trim() || <span className="font-sans text-muted">{t('buildUnknown')}</span>}
+                {buildLabel(info.data.build) || <span className="font-sans text-muted">{t('buildUnknown')}</span>}
               </dd>
             </>
           )}
@@ -35,4 +35,10 @@ export function AboutSection() {
       )}
     </Panel>
   );
+}
+
+function buildLabel(build: { commit?: string; time?: string } | string | undefined): string {
+  if (!build) return '';
+  if (typeof build === 'string') return build.trim();
+  return [build.commit?.trim().slice(0, 12), build.time?.trim()].filter(Boolean).join(' · ');
 }

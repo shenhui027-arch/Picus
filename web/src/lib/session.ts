@@ -21,7 +21,7 @@ interface PublicInfo {
 interface SystemInfo {
   name: string;
   version: string;
-  build?: string;
+  build?: { commit?: string; time?: string } | string;
   site: { name: string; timezone: string };
 }
 
