@@ -72,9 +72,9 @@
     outline-color var(--motion-fast) var(--ease-smooth);
 }
 
-/* A card: opaque layer-tinted surface keeping lines passing behind readable. */
+/* A card: neutral dark surface by default so abnormal states stand out at a glance. */
 .topo-card {
-  background: color-mix(in srgb, var(--topo-bg, var(--color-topo-card)) 75%, var(--color-topo-card));
+  background: var(--color-topo-card);
   border-color: var(--color-topo-card-line);
 }
 
@@ -83,12 +83,12 @@
 .topo-bar {
   position: absolute;
   left: 0;
-  top: 10px;
-  bottom: 10px;
-  width: 3px;
+  top: 11px;
+  bottom: 11px;
+  width: 2.5px;
   border-radius: 0 3px 3px 0;
   background: var(--topo-accent, var(--color-dim));
-  opacity: 0.85;
+  opacity: 0.45;
 }
 
 .topo-icon {
@@ -99,16 +99,28 @@
   place-items: center;
   border-radius: 7px;
   color: var(--topo-accent, var(--color-dim));
-  background: color-mix(in srgb, var(--topo-accent, var(--color-dim)) 13%, transparent);
+  background: color-mix(in srgb, var(--topo-accent, var(--color-dim)) 12%, transparent);
 }
 
 /* Gone: no layer color left, so it reads as absent at a glance. */
 .topo-gone { --topo-accent: var(--color-dim); --topo-bg: var(--color-topo-card); }
 .topo-gone .text-fg { color: var(--color-muted); }
 
-/* Something wrong: a ring in its color (a broken one with a soft glow), and a dot. */
-.topo-ring-bad { --topo-ring: var(--color-bad); box-shadow: 0 0 0 1.5px var(--color-bad), 0 0 18px -4px color-mix(in srgb, var(--color-bad) 70%, transparent); }
-.topo-ring-warn { --topo-ring: var(--color-warn); }
+/* Three-tier health contrast: normal stays neutral grey; degraded is amber; failing is crimson with soft glow. */
+.topo-ring-warn {
+  --topo-ring: var(--color-warn);
+  background: color-mix(in srgb, var(--color-warn-soft) 55%, var(--color-topo-card));
+  border-color: color-mix(in srgb, var(--color-warn) 50%, var(--color-topo-card-line));
+}
+.topo-ring-warn .topo-bar { background: var(--color-warn); opacity: 0.95; }
+
+.topo-ring-bad {
+  --topo-ring: var(--color-bad);
+  background: color-mix(in srgb, var(--color-bad-soft) 78%, var(--color-topo-card));
+  border-color: color-mix(in srgb, var(--color-bad) 65%, var(--color-topo-card-line));
+  box-shadow: 0 0 0 2px var(--color-bad), 0 0 22px -4px color-mix(in srgb, var(--color-bad) 75%, transparent);
+}
+.topo-ring-bad .topo-bar { background: var(--color-bad); opacity: 1; }
 
 .topo-dot {
   display: inline-block;
@@ -117,6 +129,7 @@
   height: 7px;
   border-radius: 999px;
 }
+.topo-dot-ok { background: var(--color-dim); }
 .topo-dot-bad { background: var(--color-bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-bad) 22%, transparent); }
 .topo-dot-warn { background: var(--color-warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-warn) 18%, transparent); }
 
@@ -137,17 +150,91 @@
 /* A machine's frame: a dashed outline, a lighter inside, a header for its name. */
 .topo-frame {
   position: relative;
+  opacity: var(--topo-dim, 1);
   border: calc(1.5px * var(--topo-inv, 1)) dashed var(--color-topo-box-line);
   border-radius: 16px;
   background: var(--color-topo-frame);
-  transition: border-color var(--motion-base) var(--ease-smooth);
+  transition: border-color var(--motion-base) var(--ease-smooth), opacity var(--motion-base) var(--ease-smooth);
 }
 .topo-frame:hover { border-color: var(--color-topo-box-hover); }
-.topo-frame-bad { border-color: color-mix(in srgb, var(--color-bad) 55%, var(--color-topo-box-line)); }
-.topo-frame-gone { opacity: 0.6; }
-/* The region of what runs on no single machine: no outline, no fill. */
-.topo-frame-shared,
-.topo-frame-shared:hover { border-color: transparent; background: none; }
+.topo-frame-bad { border-color: color-mix(in srgb, var(--color-bad) 60%, var(--color-topo-box-line)); }
+.topo-frame-warn { border-color: color-mix(in srgb, var(--color-warn) 48%, var(--color-topo-box-line)); }
+.topo-frame-gone { opacity: calc(0.6 * var(--topo-dim, 1)); }
+
+/* The region of multi-host / external / shared objects: clearly framed and explained. */
+.topo-frame-shared {
+  border: calc(1px * var(--topo-inv, 1)) solid var(--color-line-strong);
+  background: color-mix(in srgb, var(--color-panel) 82%, transparent);
+}
+.topo-frame-shared:hover { border-color: var(--color-topo-box-hover); }
+
+/* Compact single-row chip for an idle host with zero workloads. */
+.topo-frame-empty {
+  border-radius: 10px;
+  border-style: dashed;
+  border-width: calc(1px * var(--topo-inv, 1));
+  background: color-mix(in srgb, var(--color-topo-frame) 75%, transparent);
+}
+
+/* Shared workloads chip strip embedded inside a host frame. */
+.topo-shared-strip {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  border-top: 1px solid var(--color-line);
+  padding-top: 7px;
+}
+.topo-shared-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 170px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--color-line);
+  background: color-mix(in srgb, var(--color-panel-2) 78%, transparent);
+  font-size: 11px;
+  color: var(--color-muted);
+  transition: border-color var(--motion-fast) var(--ease-smooth), color var(--motion-fast) var(--ease-smooth);
+}
+.topo-shared-chip:hover {
+  border-color: var(--color-line-strong);
+  color: var(--color-fg);
+}
+
+/* Call-flow application swimlane container. */
+.topo-app-group {
+  position: relative;
+  opacity: var(--topo-dim, 1);
+  border: calc(1px * var(--topo-inv, 1)) solid var(--color-line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--color-panel) 78%, transparent);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--color-topo-app-line) 55%, transparent);
+  transition: border-color var(--motion-base) var(--ease-smooth), opacity var(--motion-base) var(--ease-smooth);
+}
+.topo-app-group:hover { border-color: var(--color-line-strong); }
+.topo-app-group-bad {
+  border-color: color-mix(in srgb, var(--color-bad) 45%, var(--color-line));
+  box-shadow: inset 3px 0 0 var(--color-bad);
+}
+.topo-app-group-warn {
+  border-color: color-mix(in srgb, var(--color-warn) 40%, var(--color-line));
+  box-shadow: inset 3px 0 0 var(--color-warn);
+}
+
+/* Subtle top column role guide in the call flow. */
+.topo-col-head {
+  display: flex;
+  align-items: center;
+  height: 22px;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-line) 65%, transparent);
+  font-size: calc(11px * var(--topo-inv, 1));
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: var(--color-dim);
+}
 
 .topo-head-row {
   position: absolute;
@@ -276,10 +363,15 @@
   stroke: var(--color-topo-flow);
   stroke-width: var(--topo-w, 1.4px);
   stroke-linecap: round;
+  opacity: 0.72;
   transition:
     opacity var(--motion-base) var(--ease-smooth),
     stroke var(--motion-base) var(--ease-smooth),
     stroke-width var(--motion-base) var(--ease-smooth);
+}
+
+.picus-topo .react-flow__edge.topo-edge.topo-edge-expanded .react-flow__edge-path {
+  opacity: 0.92;
 }
 
 .picus-topo .react-flow__edge.topo-edge .topo-arrow {
@@ -417,12 +509,15 @@
 /* APM edge health states & metric pills */
 .picus-topo .react-flow__edge.topo-edge-warn .react-flow__edge-path {
   stroke: var(--color-warn);
+  opacity: 0.95;
 }
 .picus-topo .react-flow__edge.topo-edge-warn .topo-arrow {
   fill: var(--color-warn);
 }
 .picus-topo .react-flow__edge.topo-edge-bad .react-flow__edge-path {
   stroke: var(--color-bad);
+  stroke-width: max(2.4px, var(--topo-w, 2.4px));
+  opacity: 1;
 }
 .picus-topo .react-flow__edge.topo-edge-bad .topo-arrow {
   fill: var(--color-bad);
@@ -430,12 +525,20 @@
 .picus-topo .react-flow__edge.topo-edge-selected .react-flow__edge-path {
   stroke: var(--color-accent-fg);
   stroke-width: max(2.6px, var(--topo-w, 2.2px));
+  opacity: 1;
 }
 .picus-topo .topo-edge-pill rect {
   fill: var(--color-panel);
   stroke: var(--color-line-strong);
   stroke-width: 1px;
-  transition: stroke var(--motion-fast) var(--ease-smooth);
+  transition: stroke var(--motion-fast) var(--ease-smooth), opacity var(--motion-fast) var(--ease-smooth);
+}
+.picus-topo .topo-edge-pill-quiet {
+  opacity: 0.82;
+}
+.picus-topo .react-flow__edge:hover .topo-edge-pill-quiet,
+.picus-topo .topo-edge-selected .topo-edge-pill-quiet {
+  opacity: 1;
 }
 .picus-topo .topo-edge-warn .topo-edge-pill rect { stroke: var(--color-warn); }
 .picus-topo .topo-edge-bad .topo-edge-pill rect { stroke: var(--color-bad); }
@@ -450,11 +553,15 @@
   fill: var(--color-bad);
   font-weight: 600;
 }
+.picus-topo .topo-count.topo-edge-warn .topo-count-body rect { stroke: var(--color-warn); }
+.picus-topo .topo-count.topo-edge-bad .topo-count-body rect { stroke: var(--color-bad); }
 
-/* The legend's 4 condensed categories: traffic, fault/warning, inactive, manual */
+/* The legend's semantic swatches: traffic, degraded, fault, bundle, inactive, manual */
 .topo-swatch path { fill: none; stroke: var(--color-topo-flow); stroke-width: 1.8px; stroke-linecap: round; }
 .topo-swatch-flow path { stroke: var(--color-topo-flow); stroke-width: 2px; }
+.topo-swatch-warn path { stroke: var(--color-warn); stroke-width: 2.2px; }
 .topo-swatch-fault path { stroke: var(--color-bad); stroke-width: 2.5px; }
+.topo-swatch-bundle path { stroke: var(--color-topo-flow); stroke-width: 2px; }
 .topo-swatch-inactive path { stroke: var(--color-dim); stroke-dasharray: 4 4; opacity: 0.7; }
 .topo-swatch-manual path { stroke-dasharray: 7 3 1.5 3; }
 

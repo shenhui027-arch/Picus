@@ -35,11 +35,13 @@ export function runOverdue(run: Pick<DiscoveryRun, 'finished_at'>, intervalSecon
   return Number.isFinite(age) && age > overdueRounds * intervalSeconds * 1000;
 }
 
-/** The point halfway along a route through `points` (a route's curves bend through their segments' midpoints, so this sits on the line). */
-export function routeMid(points: Placed[]): Placed | undefined {
+/** The point at `ratio` (0..1, default 0.5) along a route through `points`. */
+export function routePointAt(points: Placed[], ratio = 0.5): Placed | undefined {
   if (points.length === 0) return undefined;
   const lengths = points.slice(1).map((point, index) => Math.hypot(point.x - points[index].x, point.y - points[index].y));
-  let rest = lengths.reduce((sum, length) => sum + length, 0) / 2;
+  const total = lengths.reduce((sum, length) => sum + length, 0);
+  if (total === 0) return points[points.length - 1];
+  let rest = total * Math.min(0.85, Math.max(0.15, ratio));
   for (let index = 0; index < lengths.length; index += 1) {
     if (rest <= lengths[index] && lengths[index] > 0) {
       const a = points[index];
@@ -50,4 +52,9 @@ export function routeMid(points: Placed[]): Placed | undefined {
     rest -= lengths[index];
   }
   return points[points.length - 1];
+}
+
+/** The point halfway along a route through `points` (a route's curves bend through their segments' midpoints, so this sits on the line). */
+export function routeMid(points: Placed[]): Placed | undefined {
+  return routePointAt(points, 0.5);
 }
