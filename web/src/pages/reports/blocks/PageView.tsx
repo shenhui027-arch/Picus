@@ -1,12 +1,25 @@
-import { BarChart3, ChevronRight, Lock, Table as TableIcon } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { BarChart3, ChevronRight, Copy, Download, FileCode, Image, Lock, Table as TableIcon } from 'lucide-react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Badge, IconButton, Tooltip } from '../../../ui';
+import {
+  Badge,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  IconButton,
+  Spinner,
+  Tooltip,
+  toast,
+} from '../../../ui';
 import { readChartTheme } from '../../../ui/chart/theme';
 import { cx } from '../../../ui/cx';
 import { Expand } from '../../mcp/parts';
 import { formatMetricValue } from '../format';
 import { cleanReportConclusion, formatVerificationNotice, legacySignalLabel, usePageLabels } from '../labels';
+import type { PanelExportFormat } from '../exportPanel';
+import type { PrerenderedChart } from './chart/ssrChart';
 import {
   ActionListBlock,
   blockCountLabel,
@@ -23,7 +36,7 @@ import {
   TextBlock,
 } from './CoreBlocks';
 import { resolveLineSeriesVisuals } from './chart/buildOption';
-import { InterpolatedText, PageRenderContext, RefChips, type RefSourceMeta } from './RichText';
+import { InterpolatedText, PageRenderContext, RefChips, usePageRenderContext, type RefSourceMeta } from './RichText';
 import {
   ChartBlock,
   LogExcerptBlock,
@@ -44,6 +57,7 @@ import type {
   KvBlockData,
   LogExcerptBlockData,
   PageSnapshot,
+  PanelExportMeta,
   RankingBlockData,
   ResolvedBlock,
   ResolvedField,
@@ -184,6 +198,7 @@ function BlockBody({
       return (
         <ChartBlock
           data={data as ChartBlockData}
+          blockKey={block.key}
           compact={compact}
           viewMode={chartMode}
           onViewModeChange={onChartModeChange}
@@ -195,6 +210,102 @@ function BlockBody({
     default:
       return null;
   }
+}
+
+function PanelExportMenu({
+  block,
+  getPanelEl,
+  title,
+}: {
+  block: ResolvedBlock;
+  getPanelEl: () => HTMLElement | null;
+  title: string;
+}) {
+  const { t } = useTranslation('reports');
+  const { resolveSliceLabel } = usePageLabels();
+  const { exportMeta, timezone } = usePageRenderContext();
+  const [exporting, setExporting] = useState(false);
+
+  const runExport = async (format: PanelExportFormat) => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const { exportPanel } = await import('../exportPanel');
+      const outcome = await exportPanel(
+        block,
+        getPanelEl(),
+        format,
+        {
+          ...(exportMeta ?? {}),
+          timezone: exportMeta?.timezone ?? timezone,
+        },
+        {
+          title,
+          resolveSliceLabel,
+          legendLabels: {
+            series: t('chart.legend.series'),
+            last: t('chart.legend.last'),
+            peak: t('chart.legend.peak'),
+            avg: t('chart.legend.avg'),
+          },
+        },
+      );
+      toast({
+        title: outcome === 'copied' ? t('export.panelCopied') : t('export.panelDownloaded'),
+        tone: 'ok',
+      });
+    } catch (err) {
+      toast({
+        title: err instanceof Error ? err.message : t('export.exportFailed'),
+        tone: 'bad',
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <span className="print:hidden" data-export-hide="">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <IconButton label={t('export.panelMenu')} disabled={exporting}>
+            {exporting ? <Spinner size={12} /> : <Download size={13} aria-hidden />}
+          </IconButton>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuItem className="items-start gap-2.5 py-2" onSelect={() => void runExport('clipboard-png2x')}>
+            <Copy size={14} aria-hidden className="mt-0.5 shrink-0 text-accent-fg" />
+            <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
+              <span className="font-medium">{t('export.panelCopy')}</span>
+              <span className="text-[11px] text-dim">{t('export.panelCopyHint')}</span>
+            </div>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem className="items-start gap-2.5 py-2" onSelect={() => void runExport('png-2x')}>
+            <Image size={14} aria-hidden className="mt-0.5 shrink-0 text-muted" />
+            <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
+              <span>{t('export.panelPng2x')}</span>
+              <span className="text-[11px] text-dim">{t('export.panelPng2xHint')}</span>
+            </div>
+          </DropdownMenuItem>
+          <DropdownMenuItem className="items-start gap-2.5 py-2" onSelect={() => void runExport('png-3x')}>
+            <Image size={14} aria-hidden className="mt-0.5 shrink-0 text-muted" />
+            <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
+              <span>{t('export.panelPng3x')}</span>
+              <span className="text-[11px] text-dim">{t('export.panelPng3xHint')}</span>
+            </div>
+          </DropdownMenuItem>
+          <DropdownMenuItem className="items-start gap-2.5 py-2" onSelect={() => void runExport('svg')}>
+            <FileCode size={14} aria-hidden className="mt-0.5 shrink-0 text-muted" />
+            <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
+              <span>{t('export.panelSvg')}</span>
+              <span className="text-[11px] text-dim">{t('export.panelSvgHint')}</span>
+            </div>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </span>
+  );
 }
 
 export function PageBlockCard({
@@ -213,6 +324,7 @@ export function PageBlockCard({
   const { t } = useTranslation('reports');
   const [open, setOpen] = useState(!block.fold);
   const [chartMode, setChartMode] = useState<'chart' | 'table'>('chart');
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const bodyId = useId();
   const countLabel = blockCountLabel(block);
   const colClass = (spanCols && colSpanClass[spanCols]) || colSpanClass[widthCols[block.width] ?? 12];
@@ -296,16 +408,25 @@ export function PageBlockCard({
               <RefChips refs={block.refs} />
             )}
             {showChartToggle && (
-              <IconButton
-                label={chartMode === 'table' ? t('chart.showChart') : t('chart.showTable')}
-                aria-pressed={chartMode === 'table'}
-                onClick={() => setChartMode(m => (m === 'table' ? 'chart' : 'table'))}
-              >
-                {chartMode === 'table' ? <BarChart3 size={13} /> : <TableIcon size={13} />}
-              </IconButton>
+              <span className="print:hidden" data-export-hide="">
+                <IconButton
+                  label={chartMode === 'table' ? t('chart.showChart') : t('chart.showTable')}
+                  aria-pressed={chartMode === 'table'}
+                  onClick={() => setChartMode(m => (m === 'table' ? 'chart' : 'table'))}
+                >
+                  {chartMode === 'table' ? <BarChart3 size={13} /> : <TableIcon size={13} />}
+                </IconButton>
+              </span>
+            )}
+            {!preview && !staticMode && (
+              <PanelExportMenu
+                block={block}
+                getPanelEl={() => bodyRef.current}
+                title={heading}
+              />
             )}
           </div>
-          <div className={cx('flex-1', compact ? 'p-3' : 'p-4')}>
+          <div ref={bodyRef} className={cx('flex-1', compact ? 'p-3' : 'p-4')}>
             <BlockBody
               block={block}
               compact={compact}
@@ -328,6 +449,13 @@ const summaryStripeTone: Record<string, string> = {
   info: 'border-l-accent-fg',
 };
 
+const summaryPointDot: Record<string, string> = {
+  ok: 'bg-ok',
+  warn: 'bg-warn',
+  bad: 'bg-bad',
+  info: 'bg-accent-fg',
+};
+
 function WarningsChip({ warnings, staticMode = false }: { warnings: SnapshotWarning[]; staticMode?: boolean }) {
   const { t } = useTranslation('reports');
   const [open, setOpen] = useState(false);
@@ -335,21 +463,11 @@ function WarningsChip({ warnings, staticMode = false }: { warnings: SnapshotWarn
   const messages = [...new Set(warnings.map(w => formatVerificationNotice(t, w.code)))];
 
   if (staticMode) {
-    return (
-      <div className="flex flex-col gap-1.5 rounded-lg border border-line bg-panel/75 px-3.5 py-2.5">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
-          <span aria-hidden className="size-1.5 rounded-full bg-warn/80" />
-          <span>{t('detail.warningsChip', { count: messages.length })}</span>
-        </div>
-        <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-xs text-muted">
-          {messages.map(message => <li key={message}>{message}</li>)}
-        </ul>
-      </div>
-    );
+    return null;
   }
 
   return (
-    <div className="flex flex-col items-end gap-2 pt-0.5">
+    <div data-export-hide="" className="flex flex-col items-end gap-2 pt-0.5 print:hidden">
       <button
         type="button"
         aria-expanded={open}
@@ -506,6 +624,9 @@ export function PageView({
   hideTitle = false,
   preview = false,
   staticMode = false,
+  exportTheme,
+  prerenderedCharts,
+  exportMeta,
   eyebrow,
   meta,
   status,
@@ -518,6 +639,9 @@ export function PageView({
   hideTitle?: boolean;
   preview?: boolean;
   staticMode?: boolean;
+  exportTheme?: 'light' | 'dark';
+  prerenderedCharts?: Map<string, PrerenderedChart>;
+  exportMeta?: PanelExportMeta;
   eyebrow?: string;
   meta?: string;
   status?: string;
@@ -526,6 +650,7 @@ export function PageView({
 }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
+  const topStripRef = useRef<HTMLDivElement | null>(null);
   const { header, warnings } = snapshot;
   const blocks = useMemo(
     () => localizeSnapshotBlocks(snapshot.blocks ?? [], warnings, resolveLabel, t),
@@ -552,17 +677,33 @@ export function PageView({
         }
       }
     }
-    return { sources, timezone: snapshot.timezone, onInspectRef, staticMode };
-  }, [blocks, snapshot.sources, snapshot.timezone, onInspectRef, staticMode]);
+    return {
+      sources,
+      timezone: snapshot.timezone,
+      onInspectRef,
+      staticMode,
+      exportTheme,
+      prerenderedCharts,
+      exportMeta,
+    };
+  }, [blocks, snapshot.sources, snapshot.timezone, onInspectRef, staticMode, exportTheme, prerenderedCharts, exportMeta]);
 
   const headerTitle = hideTitle ? '' : resolveLabel(header.title_key, header.title);
   const rawSummary = resolveLabel(header.summary_key, header.summary);
   const headerSummary = cleanReportConclusion(rawSummary, warnings);
+  const rawPoints = header.points ?? [];
+  const headerPoints = useMemo(
+    () =>
+      rawPoints
+        .map(pt => ({ raw: pt, clean: cleanReportConclusion(pt, warnings) }))
+        .filter(item => item.clean.length > 0),
+    [rawPoints, warnings],
+  );
 
   // Deduplicate a single-point callout that repeats header.summary verbatim, folding its tone & refs up.
   const { conclusionTone, conclusionRefs, bodyBlocks } = useMemo(() => {
     const summaryTrimmed = headerSummary.trim();
-    let tone = 'info';
+    let tone = header.tone && summaryStripeTone[header.tone] ? header.tone : 'info';
     let extraRefs: string[] = [];
     const filtered: ResolvedBlock[] = [];
     let merged = false;
@@ -572,7 +713,9 @@ export function PageView({
         const data = (block.data ?? {}) as CalloutBlockData;
         const pts = data.points ?? [];
         if (pts.length <= 1 && (pts[0] ?? '').trim() === summaryTrimmed) {
-          tone = data.tone || 'info';
+          if (!header.tone && data.tone && summaryStripeTone[data.tone]) {
+            tone = data.tone;
+          }
           extraRefs = block.refs ?? [];
           merged = true;
           continue;
@@ -583,7 +726,7 @@ export function PageView({
 
     const mergedRefs = [...new Set([...(header.refs ?? []), ...extraRefs])];
     return { conclusionTone: tone, conclusionRefs: mergedRefs, bodyBlocks: filtered };
-  }, [blocks, header.refs, headerSummary]);
+  }, [blocks, header.refs, header.tone, headerSummary]);
 
   // Extract leading stats blocks into a unified top KPI strip when they stand as the KPI row.
   const { topStats, restBlocks, seriesColorMap } = useMemo(() => {
@@ -621,6 +764,7 @@ export function PageView({
   const hasHeaderContent = Boolean(
     headerTitle ||
       headerSummary ||
+      headerPoints.length > 0 ||
       (header.badges?.length ?? 0) > 0 ||
       (!hideTitle && conclusionRefs.length > 0),
   );
@@ -672,7 +816,8 @@ export function PageView({
             <header
               className={cx(
                 'flex flex-col gap-2 rounded-[10px] border border-line bg-panel px-4 py-3',
-                headerSummary && cx('border-l-[3px]', summaryStripeTone[conclusionTone] ?? summaryStripeTone.info),
+                (headerSummary || headerPoints.length > 0 || header.tone) &&
+                  cx('border-l-[3px]', summaryStripeTone[conclusionTone] ?? summaryStripeTone.info),
               )}
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -695,8 +840,29 @@ export function PageView({
                       />
                     </p>
                   )}
+                  {headerPoints.length > 0 && (
+                    <ul className="m-0 mt-2 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-5 text-muted">
+                      {headerPoints.map((item, idx) => (
+                        <li key={idx} className="flex items-start gap-2 break-words">
+                          <span
+                            aria-hidden
+                            className={cx('mt-2 size-1.5 shrink-0 rounded-full', summaryPointDot[conclusionTone] ?? summaryPointDot.info)}
+                          />
+                          <span className="min-w-0 flex-1">
+                            <InterpolatedText
+                              text={item.clean}
+                              interpolations={item.clean === item.raw ? header.interpolations : undefined}
+                              at={`header.points[${idx}]`}
+                            />
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-                {(!hideTitle || headerTitle || headerSummary) && <RefChips refs={conclusionRefs} />}
+                {(!hideTitle || headerTitle || headerSummary || headerPoints.length > 0) && (
+                  <RefChips refs={conclusionRefs} />
+                )}
               </div>
 
               {header.badges && header.badges.length > 0 && (
@@ -726,15 +892,27 @@ export function PageView({
               const genericTitle = t('blocks.defaultTitle.stats');
               const showEyebrow = Boolean(rawTitle && rawTitle !== genericTitle);
               const data = (b.data ?? {}) as StatsBlockData;
+              const exportTitle = rawTitle || genericTitle;
               return (
                 <>
-                  {showEyebrow && (
+                  {(showEyebrow || (!preview && !staticMode)) && (
                     <div className="flex items-center justify-between gap-2 px-0.5">
-                      <span className="truncate text-xs font-medium text-muted">{rawTitle}</span>
-                      <RefChips refs={b.refs} />
+                      <span className="truncate text-xs font-medium text-muted">{showEyebrow ? rawTitle : ''}</span>
+                      <div className="flex items-center gap-1.5">
+                        <RefChips refs={b.refs} />
+                        {!preview && !staticMode && (
+                          <PanelExportMenu
+                            block={b}
+                            getPanelEl={() => topStripRef.current}
+                            title={exportTitle}
+                          />
+                        )}
+                      </div>
                     </div>
                   )}
-                  <StatsBlock data={data} variant="strip" compact={preview} />
+                  <div ref={topStripRef}>
+                    <StatsBlock data={data} variant="strip" compact={preview} />
+                  </div>
                 </>
               );
             })()}
@@ -742,35 +920,47 @@ export function PageView({
         )}
 
         {topStats.length >= 2 && (
-          <div
-            className={cx(
-              'report-kpi-grid grid grid-cols-1 items-stretch gap-3',
-              topStats.length === 2
-                ? '@[520px]/dash:grid-cols-2'
-                : topStats.length === 3
-                  ? '@[520px]/dash:grid-cols-2 @[760px]/dash:grid-cols-3'
-                  : '@[520px]/dash:grid-cols-2 @[900px]/dash:grid-cols-4',
+          <div className="flex flex-col gap-1.5">
+            {!preview && !staticMode && (
+              <div className="flex items-center justify-end px-0.5 print:hidden" data-export-hide="">
+                <PanelExportMenu
+                  block={topStats[0]}
+                  getPanelEl={() => topStripRef.current}
+                  title={t('blocks.defaultTitle.stats')}
+                />
+              </div>
             )}
-          >
-            {topStats.map((block, idx) => {
-              const data = (block.data ?? {}) as StatsBlockData;
-              const items = data.items ?? [];
-              const title = block.title || t('blocks.defaultTitle.stats');
-              const accent = seriesColorMap.get(title) ?? seriesColorMap.get(`#${idx}`);
-              if (isSeriesRollupItems(items)) {
-                return (
-                  <SeriesMetricCard
-                    key={block.key}
-                    title={title}
-                    items={items}
-                    refs={block.refs}
-                    accentColor={accent}
-                    compact={preview}
-                  />
-                );
-              }
-              return <PageBlockCard key={block.key} block={block} compact={preview} preview={preview} staticMode={staticMode} spanCols={12} />;
-            })}
+            <div
+              ref={topStripRef}
+              className={cx(
+                'report-kpi-grid grid grid-cols-1 items-stretch gap-3',
+                topStats.length === 2
+                  ? '@[520px]/dash:grid-cols-2'
+                  : topStats.length === 3
+                    ? '@[520px]/dash:grid-cols-2 @[760px]/dash:grid-cols-3'
+                    : '@[520px]/dash:grid-cols-2 @[900px]/dash:grid-cols-4',
+              )}
+            >
+              {topStats.map((block, idx) => {
+                const data = (block.data ?? {}) as StatsBlockData;
+                const items = data.items ?? [];
+                const title = block.title || t('blocks.defaultTitle.stats');
+                const accent = seriesColorMap.get(title) ?? seriesColorMap.get(`#${idx}`);
+                if (isSeriesRollupItems(items)) {
+                  return (
+                    <SeriesMetricCard
+                      key={block.key}
+                      title={title}
+                      items={items}
+                      refs={block.refs}
+                      accentColor={accent}
+                      compact={preview}
+                    />
+                  );
+                }
+                return <PageBlockCard key={block.key} block={block} compact={preview} preview={preview} staticMode={staticMode} spanCols={12} />;
+              })}
+            </div>
           </div>
         )}
 

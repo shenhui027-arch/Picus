@@ -29,7 +29,7 @@ import {
 } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { CopyButton } from '../../mcp/parts';
-import { formatMetricValue, formatRelativePercent, formatSignedDelta, splitMetricValue } from '../format';
+import { computeColumnPercentDigits, formatMetricValue, formatRelativePercent, formatSignedDelta, splitMetricValue } from '../format';
 import { useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
 import { BlockFold, InterpolatedText, RefChips, SafeMarkdown, usePageRenderContext } from './RichText';
 import type {
@@ -64,17 +64,26 @@ export function isSeriesRollupItems(items?: ResolvedField[]): boolean {
   return hasLast && hasRollup;
 }
 
+function deltaToneClass(value: number, polarity?: string): string {
+  if (value === 0) return 'text-muted';
+  if (polarity === 'lower_better') return value > 0 ? 'text-bad' : 'text-ok';
+  if (polarity === 'higher_better') return value > 0 ? 'text-ok' : 'text-bad';
+  return 'text-info';
+}
+
 function DeltaReadout({
   value,
   unit,
+  polarity,
   compact = false,
 }: {
   value: number;
   unit?: string;
+  polarity?: string;
   compact?: boolean;
 }) {
   const Arrow = value === 0 ? Minus : value > 0 ? ArrowUpRight : ArrowDownRight;
-  const tone = value === 0 ? 'text-muted' : value > 0 ? 'text-warn' : 'text-info';
+  const tone = deltaToneClass(value, polarity);
   return (
     <span
       className={cx(
@@ -132,7 +141,7 @@ export function SeriesMetricCard({
       </div>
 
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <div className="flex min-w-0 items-baseline gap-1">
+        <div className={cx('flex min-w-0 items-baseline', split.unit === '%' ? 'gap-0' : 'gap-1')}>
           <span
             className={cx(
               'truncate font-mono font-semibold tracking-tight tabular-nums leading-none',
@@ -149,7 +158,7 @@ export function SeriesMetricCard({
 
         {deltaVal !== null && (
           <span className="inline-flex items-center gap-1 rounded-md border border-panel-2 bg-bg/60 px-1.5 py-0.5">
-            <DeltaReadout value={deltaVal} unit={delta?.unit} compact />
+            <DeltaReadout value={deltaVal} unit={delta?.unit} polarity={delta?.polarity ?? last?.polarity} compact />
           </span>
         )}
       </div>
@@ -157,7 +166,7 @@ export function SeriesMetricCard({
       {secondary.length > 0 && (
         <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-panel-2/70 pt-2 text-[11.5px]">
           {secondary.map((item, idx) => {
-            const label = resolveLabel(item.label_key, item.label) || item.pick;
+            const label = resolveLabel(item.label_key, item.label, item.label_params) || item.pick;
             const val = fieldDisplay(item, t('blocks.missingShort'));
             return (
               <span key={`${item.pick}-${idx}`} className="inline-flex items-baseline gap-1.5">
@@ -210,20 +219,20 @@ export function StatsBlock({
           const { text, missing } = fieldDisplay(item, '—');
           const split = splitMetricValue(item.value, item.unit, '—');
           const isDelta = item.pick === 'series.delta' && !missing && typeof item.value === 'number';
-          const label = resolveLabel(item.label_key, item.label) || item.pick;
+          const label = resolveLabel(item.label_key, item.label, item.label_params) || item.pick;
           const tip = item.ref ? `${item.ref}${item.pick ? ` · ${item.pick}` : ''}` : '';
           const valueNode = (
             <div
               tabIndex={!staticMode && tip ? 0 : undefined}
               title={!staticMode && !missing ? text : undefined}
-              className="flex min-w-0 items-baseline gap-1 outline-offset-2"
+              className={cx('flex min-w-0 items-baseline outline-offset-2', split.unit === '%' ? 'gap-0' : 'gap-1')}
             >
               {isDelta ? (
                 <span
                   className={cx(
                     'inline-flex items-center gap-1 font-mono font-semibold tabular-nums tracking-tight leading-none',
                     isStrip ? 'text-[22px]' : compact ? 'text-base' : 'text-lg',
-                    (item.value as number) === 0 ? 'text-muted' : (item.value as number) > 0 ? 'text-warn' : 'text-info',
+                    deltaToneClass(item.value as number, item.polarity),
                   )}
                 >
                   {(item.value as number) === 0 ? (
@@ -572,7 +581,8 @@ export function ActionListBlock({
                 {!staticMode && kind === 'approval' && (item.path || item.request_id) && (
                   <Link
                     to={item.path ?? `/approvals?scope=all&id=${item.request_id}`}
-                    className={buttonClass({ variant: 'secondary', size: 'sm' })}
+                    data-export-hide=""
+                    className={cx(buttonClass({ variant: 'secondary', size: 'sm' }), 'print:hidden')}
                   >
                     <span>{t('actions.openApproval')}</span>
                     <ExternalLink size={12} aria-hidden />
@@ -585,7 +595,11 @@ export function ActionListBlock({
                   <code className="min-w-0 flex-1 overflow-x-auto whitespace-pre font-mono text-xs text-code-fg">
                     {item.command}
                   </code>
-                  {!staticMode && <CopyButton text={item.command} label={t('actions.copyCommand')} showText={false} />}
+                  {!staticMode && (
+                    <span className="print:hidden" data-export-hide="">
+                      <CopyButton text={item.command} label={t('actions.copyCommand')} showText={false} />
+                    </span>
+                  )}
                 </div>
               )}
             </li>
@@ -726,6 +740,8 @@ export function ScorecardBlock({ data }: { data: ScorecardBlockData }) {
 
 const evidenceStateDot: Record<string, string> = {
   abnormal: 'bg-bad',
+  error: 'bg-bad',
+  ok: 'bg-info',
   normal: 'bg-ok',
   empty: 'bg-line-strong',
   unknown: 'bg-warn',
@@ -773,8 +789,9 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
           <button
             type="button"
             aria-expanded={open}
+            data-export-hide=""
             onClick={() => setOpen(prev => !prev)}
-            className="shrink-0 text-xs text-accent-fg hover:underline"
+            className="shrink-0 text-xs text-accent-fg hover:underline print:hidden"
           >
             {open ? t('blocks.collapse') : t('blocks.detail')}
           </button>
@@ -883,13 +900,21 @@ export function TableBlock({
       .map(col => col.key),
   );
 
+  const errorRateValues = rows
+    .map(row => row.error_rate)
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  const errorRateIsRatio = errorRateValues.every(v => Math.abs(v) <= 1);
+  const errorRateDigits = computeColumnPercentDigits(errorRateValues, errorRateIsRatio);
+
   const renderCell = (colKey: string, value: unknown) => {
     if (value === null || value === undefined || value === '') {
       return <span className="text-dim">—</span>;
     }
     if (typeof value === 'number') {
       if (colKey === 'error_rate') {
-        return formatMetricValue(value, value > 1 ? '%' : 'ratio');
+        return formatMetricValue(value, value > 1 ? '%' : 'ratio', '—', {
+          fixedFractionDigits: errorRateDigits,
+        });
       }
       if (colKey === 'p99_seconds') {
         return formatMetricValue(value, 's');
@@ -940,12 +965,24 @@ export function TableBlock({
                     col.key === 'service' ||
                     col.key === 'mount' ||
                     col.key === 'id';
+                  const rowStatus = typeof row.status === 'string' ? row.status.toLowerCase() : '';
+                  const emphasizeMetric =
+                    (col.key === 'p99_seconds' || col.key === 'error_rate') &&
+                    (rowStatus === 'degraded' || rowStatus === 'down' || rowStatus === 'unhealthy' || rowStatus === 'fail' || rowStatus === 'bad');
+                  const metricHighlightClass =
+                    rowStatus === 'down' || rowStatus === 'unhealthy' || rowStatus === 'fail' || rowStatus === 'bad'
+                      ? 'font-semibold text-bad'
+                      : 'font-semibold text-warn';
                   return (
                     <Td
                       key={col.key}
                       className={cx(
                         'py-2',
-                        isNumeric ? 'text-right font-mono tabular-nums text-fg' : isMono ? 'font-mono text-code-fg' : 'text-muted',
+                        isNumeric
+                          ? cx('text-right font-mono tabular-nums', emphasizeMetric ? metricHighlightClass : 'text-fg')
+                          : isMono
+                            ? 'font-mono text-code-fg'
+                            : 'text-muted',
                       )}
                     >
                       {renderCell(col.key, val)}

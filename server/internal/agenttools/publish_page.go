@@ -31,7 +31,10 @@ func PublishPage(publish func(context.Context, auth.User, pages.Draft, []agent.S
 		Brief: "用已有依据发布报告，或为本会话已发布的报告追加版本。",
 		Description: "用已有依据发布固定模板。用户要求修改、刷新或按新时间范围重新发布已有报告时，先取得更新后的依据，再提交本会话原发布回执中的 page_id，追加同一页的新版本。" +
 			"新问题或用户要求另建报告时省略 page_id。只可修订本会话发布且你有权编辑的页面；目标不明确时先向用户确认。" +
-			"bindings 填槽位到引用号的映射，或给 refs 自动配位。省略模板时用通用分析。title、conclusion 各选填一句面向读者的文字，不复述校验码或工具反馈。缺数据的块省略，无依据时用文字。例 " + pages.MinimalDraftExample + "\n模板（键 用途 [槽位]）\n" + pages.DraftTemplateCatalog(),
+			"bindings 填槽位到引用号的映射，或给 refs 自动配位。用户选定模板时提交该 template_key，否则省略时用通用分析。" +
+			"报告需要同一服务的错误率和延迟时，先分别查同一时窗的两路时序并提交两路引用。用户未选定模板时用 error-latency-dual-axis。有一路无数据时说明缺口。" +
+			"报告使用用户提问的语言。title 写结论式标题（最多 80 字），conclusion 写一句核心结论（最多 240 字），points 可列最多三条要点。" +
+			"用 {{ref:pick}} 引用要点里的测量值，并将引用号列入 refs 或 bindings。tone 可选 ok、warn、bad 或 info。缺数据的块省略，无依据时用文字。例 " + pages.MinimalDraftExample + "\n模板（键 用途 [槽位]）\n" + pages.DraftTemplateCatalog(),
 		Schema: pages.DraftSchema(),
 		RunWithSteps: func(ctx context.Context, user auth.User, args json.RawMessage, steps []agent.Step) (agent.ToolResult, error) {
 			masked, _ := redact.String(string(args))
@@ -64,7 +67,7 @@ func PublishPage(publish func(context.Context, auth.User, pages.Draft, []agent.S
 			}
 			fallback := rejections >= maxPublishRejections || len(issues) == 1 && issues[0].Code == "template_data_missing"
 			reply := publishFeedback{Errors: slices.Clone(issues[:min(len(issues), 5)]), Example: json.RawMessage(pages.MinimalDraftExample)}
-			if template, ok := pages.Template(draft.TemplateKey); ok {
+			if template, ok := pages.Template(draft.TemplateKey); ok && template.AssistantEligible {
 				reply.Notes = template.Notes
 				reply.Slots = make(map[string][]pages.SlotSource, len(template.Slots))
 				for _, slot := range template.Slots {

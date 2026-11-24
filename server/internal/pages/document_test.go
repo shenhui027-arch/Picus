@@ -81,7 +81,7 @@ func TestBlockValidationAndResolution(t *testing.T) {
 		{"log_excerpt", Block{Ref: "E7", Pick: "lines", Rows: []int{0}, Highlight: json.RawMessage(`{"text":"error"}`)},
 			func(b *Block) { b.Rows = []int{0, 0} }, `"highlight":"error","index":0`},
 		{"chart", Block{Kind: "donut", Ref: "inspection_run:1", Pick: "slices"},
-			func(b *Block) { b.Kind = "option" }, `"slices":[{"key":"pass","label":"pass","unit":"count","value":3}`},
+			func(b *Block) { b.Kind = "option" }, `"slices":[{"key":"pass","label":"pass","label_key":"pages.inspection.pass","unit":"count","value":3}`},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {

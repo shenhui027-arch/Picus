@@ -7,7 +7,8 @@ import { cx } from '../../../ui/cx';
 import { Expand } from '../../mcp/parts';
 import { formatMetricValue, parseSafeInlineMarkdown, sliceByUtf8Bytes } from '../format';
 import { useEvidenceFinding, useEvidenceToolLabel } from '../labels';
-import type { EvidenceRowData, Interpolation } from '../types';
+import type { EvidenceRowData, Interpolation, PanelExportMeta } from '../types';
+import type { PrerenderedChart } from './chart/ssrChart';
 
 export interface RefSourceMeta {
   kind: string;
@@ -21,6 +22,9 @@ export interface PageRenderContextValue {
   timezone?: string;
   onInspectRef?: (ref: string) => void;
   staticMode?: boolean;
+  exportTheme?: 'light' | 'dark';
+  prerenderedCharts?: Map<string, PrerenderedChart>;
+  exportMeta?: PanelExportMeta;
 }
 
 export const PageRenderContext = createContext<PageRenderContextValue>({
@@ -135,38 +139,15 @@ export function RefChips({
   const { sources, onInspectRef, staticMode } = usePageRenderContext();
   const formatFinding = useEvidenceFinding();
   const toolLabel = useEvidenceToolLabel();
-  if (!refs || refs.length === 0) return null;
+  if (!refs || refs.length === 0 || staticMode) return null;
   const unique = [...new Set(refs.filter(ref => ref && !ref.startsWith('workflow_step:')))];
   if (unique.length === 0) return null;
-
-  if (staticMode) {
-    const visibleLimit = Math.max(maxVisible, 4);
-    const shown = unique.slice(0, visibleLimit);
-    const restCount = unique.length - shown.length;
-    return (
-      <span className={cx('inline-flex flex-wrap items-center gap-1 align-middle', className)}>
-        {shown.map(ref => (
-          <span
-            key={ref}
-            className="inline-flex h-[18px] items-center rounded border border-line bg-panel-2/80 px-1.5 font-mono text-[10.5px] leading-none text-muted"
-          >
-            {ref}
-          </span>
-        ))}
-        {restCount > 0 && (
-          <span className="inline-flex h-[18px] items-center rounded border border-line bg-panel-2/60 px-1.5 font-mono text-[10.5px] leading-none text-dim">
-            +{restCount}
-          </span>
-        )}
-      </span>
-    );
-  }
 
   const shown = unique.slice(0, maxVisible);
   const rest = unique.slice(maxVisible);
 
   return (
-    <span className={cx('inline-flex flex-wrap items-center gap-1 align-middle', className)}>
+    <span data-export-hide="" className={cx('inline-flex flex-wrap items-center gap-1 align-middle print:hidden', className)}>
       {shown.map(ref => (
         <RefBadge key={ref} refId={ref} meta={sources.get(ref)} onInspect={onInspectRef} />
       ))}

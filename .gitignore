@@ -22,3 +22,6 @@ eval-cases/
 
 # go build ./cmd/picus 的产物
 /server/picus
+
+# pnpm content store created by sandboxed installs
+.pnpm-store/

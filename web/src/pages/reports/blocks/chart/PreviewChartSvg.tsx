@@ -348,11 +348,11 @@ export function PreviewChartSvg({
       );
     }
 
-    const maxV = Math.max(1e-6, ...cats.map(c => Math.abs(c.value)));
+    const maxV = data.scale === 'percent_fixed' ? 100 : Math.max(1e-6, ...cats.map(c => Math.abs(c.value)));
     return (
       <div className="flex flex-col gap-2">
         {cats.map((c, idx) => {
-          const pct = Math.max(6, Math.round((Math.abs(c.value) / maxV) * 100));
+          const pct = Math.max(data.scale === 'percent_fixed' ? 2 : 6, Math.min(100, Math.round((Math.abs(c.value) / maxV) * 100)));
           return (
             <div key={`${c.label}-${idx}`} className="flex items-center gap-2.5 text-xs">
               <span className="w-28 shrink-0 truncate font-mono text-muted" title={c.label}>{c.label}</span>

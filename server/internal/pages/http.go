@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,8 +22,12 @@ const pageSize = 24
 func (s *Service) Register(r *httpapi.Router) {
 	const base = "/api/v1/pages"
 	r.Handle("GET "+base, "viewer", s.gallery)
-	r.Handle("GET "+base+"/templates", "viewer", func(w http.ResponseWriter, _ *http.Request, _ auth.User) {
-		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": Templates()})
+	r.Handle("GET "+base+"/templates", "viewer", func(w http.ResponseWriter, r *http.Request, _ auth.User) {
+		items := Templates()
+		if r.URL.Query().Get("entrypoint") == "assistant" {
+			items = slices.DeleteFunc(items, func(t PageTemplate) bool { return !t.AssistantEligible })
+		}
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 	})
 	r.Handle("GET "+base+"/personal-templates", "viewer", s.listPersonalTemplates)
 	r.Handle("POST "+base+"/{id}/templates", "viewer", s.savePersonalTemplate)

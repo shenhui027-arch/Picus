@@ -7,7 +7,7 @@ export const DropdownMenu = Primitive.Root;
 export const DropdownMenuTrigger = Primitive.Trigger;
 export const DropdownMenuRadioGroup = Primitive.RadioGroup;
 
-const itemBase = 'ui-item relative flex h-8 cursor-default select-none items-center gap-2 rounded-md px-2.5 text-[13px] data-[disabled]:pointer-events-none data-[disabled]:opacity-50';
+const itemBase = 'ui-item relative flex min-h-8 py-1.5 cursor-default select-none items-center gap-2 rounded-md px-2.5 text-[13px] data-[disabled]:pointer-events-none data-[disabled]:opacity-50';
 
 /** Opens below its trigger, aligned to the trigger's right edge: menus here mostly sit at the end of a row or a header. */
 export function DropdownMenuContent({ className, ...props }: ComponentProps<typeof Primitive.Content>) {

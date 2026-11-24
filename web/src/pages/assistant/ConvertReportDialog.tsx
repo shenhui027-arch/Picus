@@ -46,7 +46,7 @@ function ConvertReportForm({
 }: ConvertReportFormProps & { onClose: () => void }) {
   const { t } = useTranslation('assistant');
   const { t: tReports } = useTranslation('reports');
-  const templates = usePageTemplates();
+  const templates = usePageTemplates(true, 'assistant');
   const convert = useConvertConversationReport(conversationId);
   const [selectedKey, setSelectedKey] = useState(defaultTemplateKey ?? '');
   const items = templates.data?.items ?? [];

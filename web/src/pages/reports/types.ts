@@ -61,6 +61,7 @@ export interface ResolvedField {
   original_value?: string | number | null;
   unit?: string;
   original_unit?: string;
+  polarity?: 'lower_better' | 'higher_better' | 'neutral' | string;
   labels?: Record<string, string>;
   state: string;
 }
@@ -85,6 +86,8 @@ export interface ResolvedHeader {
   title_key?: string;
   summary?: string;
   summary_key?: string;
+  points?: string[];
+  tone?: 'ok' | 'warn' | 'bad' | 'info' | string;
   refs?: string[];
   badges?: ResolvedField[];
   interpolations?: Interpolation[];
@@ -212,6 +215,7 @@ export interface PageTemplate {
   blocks: TemplateBlock[];
   cover: string[];
   example: boolean;
+  assistant_eligible?: boolean;
 }
 
 export interface PersonalTemplate {
@@ -328,7 +332,7 @@ export interface EvidenceRowData {
   summary?: string;
   observation?: ResolvedField;
   observed_counts?: Record<string, number>;
-  state: 'normal' | 'empty' | 'abnormal' | 'unknown' | string;
+  state: 'ok' | 'normal' | 'empty' | 'abnormal' | 'unknown' | 'error' | string;
 }
 
 export interface EvidenceBlockData {
@@ -495,6 +499,8 @@ export interface ChartSeries {
   unit?: string;
   original_unit?: string;
   axis?: 0 | 1;
+  semantic?: 'error' | 'warn' | 'info' | string;
+  polarity?: 'lower_better' | 'higher_better' | 'neutral' | string;
 }
 
 export interface ChartCategory {
@@ -504,6 +510,13 @@ export interface ChartCategory {
   at?: number;
   value: number;
   unit?: string;
+  semantic?: 'error' | 'warn' | 'info' | string;
+}
+
+export interface ChartThresholdLine {
+  value: number;
+  unit?: string;
+  tone?: 'ok' | 'warn' | 'bad' | 'info' | string;
 }
 
 export interface ChartSlice {
@@ -537,12 +550,14 @@ export interface ChartHighlight {
 export interface ChartBlockData {
   kind?: ChartKind;
   unit?: string;
+  scale?: 'percent_fixed' | string;
   orientation?: 'horizontal' | 'vertical' | string;
   palette?: ChartPalette;
   axis_units?: [string, string];
   time_x?: boolean;
   stack?: boolean;
   threshold?: ResolvedField;
+  thresholds?: ChartThresholdLine[];
   highlight?: ChartHighlight;
   series?: ChartSeries[];
   categories?: ChartCategory[];
@@ -551,6 +566,14 @@ export interface ChartBlockData {
   points?: ChartPoint[];
   links?: ChartSankeyLink[];
   nodes?: string[];
+}
+
+export interface PanelExportMeta {
+  reportTitle?: string;
+  object?: string;
+  version?: number;
+  timezone?: string;
+  sourceSummary?: string;
 }
 
 /* ---------- Batch 5: Version diff, subscription, and export ---------- */

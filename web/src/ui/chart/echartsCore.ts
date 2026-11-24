@@ -12,6 +12,7 @@ import {
   LegendComponent,
   MarkAreaComponent,
   MarkLineComponent,
+  MarkPointComponent,
   TooltipComponent,
   VisualMapComponent,
 } from 'echarts/components';
@@ -38,6 +39,7 @@ function ensureCore(): Promise<typeof init> {
         LegendComponent,
         MarkLineComponent,
         MarkAreaComponent,
+        MarkPointComponent,
         VisualMapComponent,
       ]);
       return init;
@@ -61,4 +63,26 @@ export async function loadECharts(needsSankey = false): Promise<typeof init> {
     await ensureSankey();
   }
   return initFn;
+}
+
+/** Renders an ECharts option in headless SSR mode to a crisp standalone SVG string. */
+export async function renderChartToSvgString(
+  option: EChartsCoreOption,
+  width: number,
+  height: number,
+  needsSankey = false,
+): Promise<string> {
+  const initFn = await loadECharts(needsSankey);
+  const chart = initFn(null, undefined, {
+    renderer: 'svg',
+    ssr: true,
+    width,
+    height,
+  });
+  try {
+    chart.setOption({ animation: false, ...option }, { notMerge: true });
+    return chart.renderToSVGString();
+  } finally {
+    chart.dispose();
+  }
 }

@@ -42,6 +42,8 @@ type ResolvedHeader struct {
 	TitleKey       string          `json:"title_key,omitempty"`
 	Summary        string          `json:"summary,omitempty"`
 	SummaryKey     string          `json:"summary_key,omitempty"`
+	Points         []string        `json:"points,omitempty"`
+	Tone           string          `json:"tone,omitempty"`
 	Refs           []string        `json:"refs,omitempty"`
 	Badges         []ResolvedField `json:"badges,omitempty"`
 	Interpolations []Interpolation `json:"interpolations,omitempty"`
@@ -74,6 +76,7 @@ type ResolvedField struct {
 	OriginalValue any               `json:"original_value,omitempty"`
 	Unit          string            `json:"unit,omitempty"`
 	OriginalUnit  string            `json:"original_unit,omitempty"`
+	Polarity      string            `json:"polarity,omitempty"`
 	Labels        map[string]string `json:"labels,omitempty"`
 	State         string            `json:"state"`
 	object        string
@@ -220,9 +223,13 @@ func ResolveValidated(checked Document, sources map[string]Source) (Snapshot, er
 	header := checked.Header
 	out.Header.TitleKey, out.Header.SummaryKey = header.TitleKey, header.SummaryKey
 	for _, ref := range header.Refs {
-		if !allRefs[ref] {
-			return Snapshot{}, Issue{At: "header.refs", Code: "ref_not_found", Hint: ref}
+		if !validRef(ref) {
+			return Snapshot{}, Issue{At: "header.refs", Code: "schema_invalid", Hint: "invalid source reference"}
 		}
+		if _, err := r.source(ref); err != nil {
+			return Snapshot{}, atIssue("header.refs", err)
+		}
+		allRefs[ref] = true
 		out.Header.Refs = appendRef(out.Header.Refs, ref)
 	}
 	for i, badge := range header.Badges {
@@ -235,10 +242,19 @@ func ResolveValidated(checked Document, sources map[string]Source) (Snapshot, er
 		}
 		out.Header.Badges = append(out.Header.Badges, f)
 	}
-	for _, item := range []struct {
+	out.Header.Points = make([]string, len(header.Points))
+	if header.Tone != "" {
+		out.Header.Tone = r.tone(Block{Refs: header.Refs, Tone: header.Tone})
+	}
+	type headerText struct {
 		key, in string
 		out     *string
-	}{{"title", header.Title, &out.Header.Title}, {"summary", header.Summary, &out.Header.Summary}} {
+	}
+	fields := []headerText{{"title", header.Title, &out.Header.Title}, {"summary", header.Summary, &out.Header.Summary}}
+	for i, point := range header.Points {
+		fields = append(fields, headerText{fmt.Sprintf("points[%d]", i), point, &out.Header.Points[i]})
+	}
+	for _, item := range fields {
 		text, values, warnings, err := r.interpolate(item.in, out.Header.Refs)
 		at := "header." + item.key
 		if err != nil {
@@ -376,7 +392,7 @@ func (r *resolver) block(b Block, metrics *[]chartMetricGroup) (ResolvedBlock, [
 			seen[row] = true
 			s, _ := r.source(row.Ref)
 			state := s.State
-			if _, ok := stateCounts[state]; !ok {
+			if !oneOf(state, "ok", "normal", "empty", "abnormal", "unknown", "error") {
 				state = "unknown"
 			}
 			out.Truncated = out.Truncated || s.Truncated || !short(s.Summary, 360)
@@ -396,11 +412,11 @@ func (r *resolver) block(b Block, metrics *[]chartMetricGroup) (ResolvedBlock, [
 			total += n
 			entry := map[string]any{"ref": e.refs[0], "tool": e.s.Kind, "state": e.state}
 			if n > 1 {
-				summary, label := fmt.Sprintf("检查了 %d 次", n), "pages.evidence.group_checks"
+				label := "pages.evidence.group_checks"
 				if oneOf(e.s.Kind, "search_traces", "query_traces") {
-					summary, label = fmt.Sprintf("检查了 %d 个时间窗", n), "pages.evidence.group_windows"
+					label = "pages.evidence.group_windows"
 				}
-				entry["refs"], entry["count"], entry["finding"] = e.refs, n, summary
+				entry["refs"], entry["count"] = e.refs, n
 				entry["finding_key"], entry["finding_params"] = label, map[string]int{"count": n}
 				rows = append(rows, entry)
 				continue
@@ -410,7 +426,7 @@ func (r *resolver) block(b Block, metrics *[]chartMetricGroup) (ResolvedBlock, [
 				return out, nil, err
 			}
 			entry["finding"], entry["summary"] = finding, truncate(e.s.Summary, 360)
-			if finding == "" && e.state != "empty" {
+			if finding == "" && e.state != "empty" && e.state != "error" {
 				r.evidenceObservation(e.s, entry)
 			}
 			rows = append(rows, entry)
@@ -429,7 +445,7 @@ func (r *resolver) block(b Block, metrics *[]chartMetricGroup) (ResolvedBlock, [
 			}
 			if item.Result != "unknown" && !slices.ContainsFunc(item.Refs, func(ref string) bool {
 				s, _ := r.source(ref)
-				return s.Observed || s.State != "empty" && (len(s.Result) > 0 || oneOf(s.State, "normal", "abnormal"))
+				return s.Observed || !oneOf(s.State, "empty", "error") && (len(s.Result) > 0 || oneOf(s.State, "ok", "normal", "abnormal"))
 			}) {
 				item.Result = "unknown"
 			}
@@ -537,7 +553,7 @@ func (r *resolver) tone(b Block) string {
 	for _, ref := range b.Refs {
 		s, _ := r.source(ref)
 		switch s.State {
-		case "abnormal":
+		case "abnormal", "error":
 			return "bad"
 		case "empty":
 			tone = "warn"

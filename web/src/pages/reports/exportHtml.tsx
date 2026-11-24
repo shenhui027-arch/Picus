@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';
 import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
+import { localizeSnapshotBlocks } from './blocks/PageView';
+import exportStylesCss from './exportStyles.css?raw';
 import { ReportExportDocument } from './ReportExportDocument';
 import type { VersionExport } from './types';
 
@@ -26,15 +28,64 @@ function safeFileName(title: string, id: number, version: number): string {
   return `${cleaned || `report-${id}`}-v${version}.html`;
 }
 
-function collectStylesheetCss(): string {
+const SKIP_SELECTOR_PREFIXES = ['.sc-', '.auth-', '.sidebar', '.chat-', '.term-', '.assistant-dock', '.xy-flow', '.xterm', '.ui-skeleton', '.ui-pop', '.ui-drawer', '.ui-toast'];
+
+function selectorUsesClass(selectorText: string, usedClasses: Set<string>): boolean {
+  if (SKIP_SELECTOR_PREFIXES.some(prefix => selectorText.includes(prefix))) {
+    return false;
+  }
+  const matches = selectorText.match(/\.([a-zA-Z_\\][a-zA-Z0-9_\\:/[\]-]*)/g);
+  if (!matches || matches.length === 0) {
+    // Keep element-level selectors (table, th, td, h1, etc.) unless tied to skipped shells.
+    return /^(?:html|body|\*|:root|article|header|footer|section|table|thead|tbody|tr|th|td|ul|ol|li|dl|dt|dd|code|pre|svg|mark)\b/i.test(
+      selectorText.trim(),
+    );
+  }
+  return matches.some(raw => {
+    const clean = raw.slice(1).replace(/\\(.)/g, '$1');
+    return usedClasses.has(clean);
+  });
+}
+
+function collectUsedExportCss(host: HTMLElement): string {
+  const usedClasses = new Set<string>();
+  usedClasses.add('report-export-page');
+  usedClasses.add('report-print-sheet');
+  usedClasses.add('report-theme-light');
+  usedClasses.add('report-theme-dark');
+  for (const el of Array.from(host.querySelectorAll('*'))) {
+    el.classList.forEach(cls => usedClasses.add(cls));
+  }
+
   const chunks: string[] = [];
+  const visitRules = (rules: CSSRuleList, into: string[]) => {
+    for (const rule of Array.from(rules)) {
+      if (rule instanceof CSSStyleRule) {
+        if (selectorUsesClass(rule.selectorText, usedClasses)) {
+          into.push(rule.cssText);
+        }
+      } else if (rule instanceof CSSMediaRule) {
+        const mediaText = rule.conditionText || rule.media.mediaText;
+        if (mediaText === 'print') continue;
+        const inner: string[] = [];
+        visitRules(rule.cssRules, inner);
+        if (inner.length > 0) {
+          into.push(`@media ${mediaText} {\n${inner.join('\n')}\n}`);
+        }
+      } else if (typeof CSSLayerBlockRule !== 'undefined' && rule instanceof CSSLayerBlockRule) {
+        const inner: string[] = [];
+        visitRules(rule.cssRules, inner);
+        if (inner.length > 0) {
+          into.push(inner.join('\n'));
+        }
+      }
+    }
+  };
+
   for (const sheet of Array.from(document.styleSheets)) {
     try {
-      const rules = sheet.cssRules;
-      if (!rules) continue;
-      for (const rule of Array.from(rules)) {
-        chunks.push(rule.cssText);
-      }
+      if (!sheet.cssRules) continue;
+      visitRules(sheet.cssRules, chunks);
     } catch {
       // Ignore cross-origin or unreadable stylesheets.
     }
@@ -67,97 +118,18 @@ function sanitizeExportHost(host: HTMLElement): void {
   }
 }
 
-const offlineFallbackCss = `
-:root {
-  --color-bg: #0b0b0f;
-  --color-sidebar: #0f0f14;
-  --color-panel: #121218;
-  --color-panel-2: #1c1c24;
-  --color-line: #26262f;
-  --color-line-strong: #34343f;
-  --color-fg: #ececf1;
-  --color-muted: #a1a1ae;
-  --color-dim: #7c7c8a;
-  --color-accent: #6d4aff;
-  --color-accent-fg: #a78bfa;
-  --color-accent-soft: #1e1936;
-  --color-accent-text: #c4b5fd;
-  --color-ok: #4ade80;
-  --color-ok-soft: #0f2a1a;
-  --color-ok-line: #14532d;
-  --color-warn: #fbbf24;
-  --color-warn-soft: #2a1f0a;
-  --color-bad: #f87171;
-  --color-bad-soft: #2a1215;
-  --color-bad-line: #7f1d1d;
-  --color-bad-text: #fca5a5;
-  --color-info: #60a5fa;
-  --color-info-soft: #0f1f33;
-  --color-code-bg: #08080b;
-  --color-code-fg: #d4d4dc;
-  --color-mark: #3b2f73;
-  --color-bar: #3f3f4d;
-  --color-series-1: #60a5fa;
-  --color-series-2: #4ade80;
-  --color-series-3: #fbbf24;
-  --color-series-4: #a78bfa;
-  --color-series-5: #f87171;
-  --color-series-6: #2dd4bf;
-  --color-topo-app-bg: #7c2d12;
-  --color-topo-app-line: #f97316;
-  --color-topo-app-fg: #ffedd5;
-  --color-topo-svc-bg: #312e81;
-  --color-topo-svc-line: #818cf8;
-  --color-topo-svc-fg: #e0e7ff;
-  --color-topo-wl-bg: #164e63;
-  --color-topo-wl-line: #22d3ee;
-  --color-topo-wl-fg: #cffafe;
-  --color-topo-mw-bg: #064e3b;
-  --color-topo-mw-line: #34d399;
-  --color-topo-mw-fg: #d1fae5;
-  --color-topo-dev-bg: #1e293b;
-  --color-topo-dev-line: #64748b;
-  --color-topo-dev-fg: #e2e8f0;
-  --color-topo-net-bg: #27272a;
-  --color-topo-net-line: #71717a;
-  --color-topo-net-fg: #e4e4e7;
-  --color-topo-card: #191921;
-  --color-topo-card-line: #2e2e3a;
-  --color-topo-flow: #5d7898;
-  --font-sans: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-mono: 'Cascadia Mono', 'SF Mono', Consolas, ui-monospace, monospace;
-}
-html, body {
-  height: auto;
-  margin: 0;
-  background: var(--color-bg);
-  color: var(--color-fg);
-  font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 22px;
-}
-.report-export-page {
-  max-width: 980px;
-  margin: 0 auto;
-  padding: 28px 24px 44px;
-}
-.report-export-page table {
-  width: 100%;
-  border-collapse: collapse;
-}
-`;
-
 export function buildOfflineHtml(
   title: string,
   version: number,
   language: string,
   sanitizedBodyHtml: string,
   stylesheetCss: string,
+  theme: 'light' | 'dark' = 'light',
 ): string {
-  const css = `${stylesheetCss}\n${offlineFallbackCss}`.replace(/<\/style/gi, '<\\/style');
+  const css = `${stylesheetCss}\n${exportStylesCss}`.replace(/<\/style/gi, '<\\/style');
   return [
     '<!doctype html>',
-    `<html lang="${escapeHtml(language)}">`,
+    `<html lang="${escapeHtml(language)}" data-theme="${theme}">`,
     '<head>',
     '<meta charset="utf-8" />',
     '<meta name="viewport" content="width=device-width, initial-scale=1" />',
@@ -165,8 +137,8 @@ export function buildOfflineHtml(
     `<title>${escapeHtml(title)} · v${version}</title>`,
     `<style>${css}</style>`,
     '</head>',
-    '<body>',
-    `<main class="report-export-page report-print-sheet">${sanitizedBodyHtml}</main>`,
+    `<body class="report-theme-${theme}">`,
+    `<main class="report-export-page report-print-sheet report-theme-${theme}">${sanitizedBodyHtml}</main>`,
     '</body>',
     '</html>',
   ].join('\n');
@@ -174,13 +146,51 @@ export function buildOfflineHtml(
 
 /**
  * Renders the permission-filtered fixed snapshot into a completely script-free,
- * self-contained HTML file (styles & SVG charts embedded) and triggers browser download.
+ * self-contained HTML file (light presentation theme by default, ECharts SSR SVG charts embedded)
+ * and triggers browser download.
  */
 export async function downloadOfflineHtml(
   data: VersionExport,
   queryClient: QueryClient,
+  opts?: { theme?: 'light' | 'dark'; layout?: 'document' | 'slides' },
 ): Promise<void> {
   await i18n.loadNamespaces(['reports', 'investigate', 'incidents', 'toolsets', 'common']);
+
+  const theme = opts?.theme ?? 'light';
+  const layout = opts?.layout ?? 'document';
+  const tReports = i18n.getFixedT(i18n.resolvedLanguage ?? data.language ?? 'zh-CN', 'reports');
+  const tInv = i18n.getFixedT(i18n.resolvedLanguage ?? data.language ?? 'zh-CN', 'investigate');
+  const resolveLabel = (key?: string, fallback?: string, params?: Record<string, unknown>) => {
+    if (!key) return fallback ?? '';
+    if (key.startsWith('investigate.systemGaps.')) {
+      const code = key.slice('investigate.systemGaps.'.length);
+      return tInv(`systemGaps.${code}`, { ...(params ?? {}), defaultValue: fallback || code });
+    }
+    return tReports(key, { ...(params ?? {}), defaultValue: fallback || key });
+  };
+  const resolveSliceLabel = (key?: string, label?: string) => {
+    if (key === 'pass' || key === 'warn' || key === 'fail' || key === 'nodata') {
+      return tReports(`pages.inspection.${key}`, {
+        defaultValue: tReports(`table.values.${key}`, { defaultValue: label || key }),
+      });
+    }
+    if (key) return tReports(`table.values.${key}`, { defaultValue: label || key });
+    return label || '—';
+  };
+
+  const localized = localizeSnapshotBlocks(
+    data.snapshot.blocks ?? [],
+    data.snapshot.warnings,
+    resolveLabel,
+    tReports,
+  );
+  const { prerenderSnapshotCharts } = await import('./blocks/chart/ssrChart');
+  const prerenderedCharts = await prerenderSnapshotCharts(localized, {
+    theme,
+    timezone: data.timezone,
+    resolveSliceLabel,
+    sizeForBlock: () => ({ width: layout === 'slides' ? 1120 : 880 }),
+  });
 
   const host = document.createElement('div');
   const root = createRoot(host);
@@ -190,7 +200,12 @@ export async function downloadOfflineHtml(
         <I18nextProvider i18n={i18n}>
           <QueryClientProvider client={queryClient}>
             <TooltipProvider>
-              <ReportExportDocument data={data} />
+              <ReportExportDocument
+                data={data}
+                layout={layout}
+                theme={theme}
+                prerenderedCharts={prerenderedCharts}
+              />
             </TooltipProvider>
           </QueryClientProvider>
         </I18nextProvider>,
@@ -199,8 +214,17 @@ export async function downloadOfflineHtml(
     sanitizeExportHost(host);
     const renderedTitle = host.querySelector('h1')?.textContent?.trim();
     const rawTitle = renderedTitle || data.snapshot.header.title || `#${data.id}`;
-    const docLang = i18n.resolvedLanguage || data.language || 'zh-CN';
-    const html = buildOfflineHtml(rawTitle, data.version, docLang, host.innerHTML, collectStylesheetCss());
+    const bodyText = host.textContent ?? '';
+    const hasCjk = /[\u4e00-\u9fff]/.test(bodyText);
+    const docLang = data.language || (hasCjk ? 'zh-CN' : i18n.resolvedLanguage || 'en');
+    const html = buildOfflineHtml(
+      rawTitle,
+      data.version,
+      docLang,
+      host.innerHTML,
+      collectUsedExportCss(host),
+      theme,
+    );
 
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);

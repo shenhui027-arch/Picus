@@ -161,6 +161,114 @@ func TestPublishPageCorrectionAndTextFallback(t *testing.T) {
 	}
 }
 
+func TestPublishServiceErrorRateAndLatency(t *testing.T) {
+	const latency = `histogram_quantile(0.99, sum by (le) (rate(traces_spanmetrics_latency_bucket{service="checkout"}[5m])))`
+	const errorRate = `sum(rate(traces_spanmetrics_calls_total{service="checkout",status_code="STATUS_CODE_ERROR"}[5m])) / sum(rate(traces_spanmetrics_calls_total{service="checkout"}[5m]))`
+	query := agent.Tool{Name: "query_promql", MinRole: "viewer", ReadOnly: true,
+		Run: func(_ context.Context, _ auth.User, args json.RawMessage) (agent.ToolResult, error) {
+			var input promqlArgs
+			if err := json.Unmarshal(args, &input); err != nil {
+				return agent.ToolResult{}, err
+			}
+			if input.Instant || input.LookbackMinutes == nil || *input.LookbackMinutes != 30 {
+				return agent.ToolResult{}, fmt.Errorf("expected a 30-minute range query, got %s", args)
+			}
+			var first, last float64
+			switch input.Query {
+			case latency:
+				first, last = .125, .25
+			case errorRate:
+				first, last = .01, .03
+			default:
+				return agent.ToolResult{}, fmt.Errorf("unexpected PromQL: %s", input.Query)
+			}
+			return agent.ToolResult{Content: fmt.Sprintf(`{"mode":"range","query":%q,"series_total":1,"series":[{"points":2,"max":%g,"last":%g,"samples":[[1795564800000,%g],[1795566600000,%g]]}]}`, input.Query, last, last, first, last)}, nil
+		}}
+	var key string
+	var snapshot pages.Snapshot
+	var submitted pages.Draft
+	sources := map[string]pages.Source{}
+	publish := PublishPage(func(_ context.Context, _ auth.User, draft pages.Draft, steps []agent.Step) (pages.Receipt, []pages.Issue, error) {
+		for _, step := range steps {
+			if step.Citable() && step.Name == query.Name {
+				sources[step.Ref] = pages.Source{Kind: step.Name, MinRole: query.MinRole, Result: json.RawMessage(step.ResultContent())}
+			}
+		}
+		var issues []pages.Issue
+		var err error
+		key, snapshot, _, issues, err = replayDraft(draft, sources)
+		if err != nil || len(issues) > 0 {
+			return pages.Receipt{}, issues, err
+		}
+		submitted = draft
+		return pages.Receipt{PageID: 42, Version: 1, Path: "/reports/42"}, nil, nil
+	})
+	model := llmtest.NewScripted(
+		llmtest.Tools(llmtest.Call("", query.Name, map[string]any{"query": latency, "lookback_minutes": 30})),
+		llmtest.Tools(llmtest.Call("", query.Name, map[string]any{"query": errorRate, "lookback_minutes": 30})),
+		llmtest.Tools(llmtest.Call("", PublishPageName, `{"template_key":"general-analysis","refs":["E1","E2"]}`)),
+		llmtest.Text("已生成报告。"),
+	)
+	engine := agent.NewMemory(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	result, err := engine.Run(context.Background(), agent.Request{
+		Kind: agent.KindChat, User: auth.User{Role: "viewer"}, Model: model, Tools: []agent.Tool{query, publish},
+		History: []llm.Message{{Role: llm.RoleUser, Text: "查 checkout 服务近 30 分钟的错误率和延迟并做成报告"}},
+	})
+	if err != nil || result.Status != agent.StatusCompleted || result.Text != "已生成报告。" {
+		t.Fatalf("report did not publish: %+v, %v", result, err)
+	}
+	requests := model.Requests()
+	last := requests[len(requests)-1].Messages
+	if !strings.Contains(last[len(last)-1].Text, `"page_id":42`) {
+		t.Fatalf("missing publication receipt: %+v", last[len(last)-1])
+	}
+	if key != "error-latency-dual-axis" {
+		t.Fatalf("got %s, want the dual-axis template", key)
+	}
+	i := slices.IndexFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "signals" })
+	if i < 2 {
+		t.Fatalf("missing chart or its two metric cards: %+v", snapshot.Blocks)
+	}
+	chart := snapshot.Blocks[i]
+	data := chart.Data.(map[string]any)
+	units, _ := data["axis_units"].([]string)
+	series, _ := data["series"].([]map[string]any)
+	if chart.State != "ok" || !slices.Equal(chart.Refs, []string{"E2", "E1"}) ||
+		!slices.Equal(units, []string{"%", "ms"}) || len(series) != 2 || series[1]["axis"] != 1 {
+		t.Fatalf("chart did not retain both signals: %+v", chart)
+	}
+	for idx, want := range []struct {
+		title, label, ref, pick, unit string
+		value                         float64
+	}{
+		{"pages.signals.errorRate", "pages.metrics.peak", "E2", "series.max", "%", 3},
+		{"pages.signals.quantileLatency", "pages.metrics.latest", "E1", "series.last", "ms", 250},
+	} {
+		card := snapshot.Blocks[i-2+idx]
+		items := card.Data.(map[string]any)["items"].([]pages.ResolvedField)
+		if card.TitleKey != want.title || !slices.ContainsFunc(items, func(f pages.ResolvedField) bool {
+			return f.LabelKey == want.label && f.Ref == want.ref && f.Pick == want.pick && f.Unit == want.unit && f.Value == want.value
+		}) {
+			t.Errorf("card %d lost its metric or unit: %+v", idx, card)
+		}
+	}
+	submitted.TemplatePinned = true
+	key, snapshot, _, issues, err := replayDraft(submitted, sources)
+	if err != nil || len(issues) > 0 || key != pages.GeneralAnalysisKey {
+		t.Fatalf("selected template was not preserved: %s, %v, %v", key, issues, err)
+	}
+	i = slices.IndexFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "metrics" })
+	if i < 0 {
+		t.Fatal("missing general-analysis KPI block")
+	}
+	items := snapshot.Blocks[i].Data.(map[string]any)["items"].([]pages.ResolvedField)
+	if len(items) != 2 || items[0].LabelKey != "pages.metrics.quantileLatencyCurrent" || items[0].LabelParams["quantile"] != "P99" ||
+		items[0].Unit != "ms" || items[0].Value != 250.0 || items[1].LabelKey != "pages.metrics.errorRateCurrent" ||
+		items[1].Unit != "%" || items[1].Value != 3.0 {
+		t.Errorf("general-analysis KPIs lack a signal, aggregation or unit: %+v", items)
+	}
+}
+
 func replayDraft(draft pages.Draft, sources map[string]pages.Source) (string, pages.Snapshot, []string, []pages.Issue, error) {
 	key, doc, dropped, warnings, issues := pages.ExpandDraft(draft, sources, false)
 	if len(issues) > 0 {
@@ -280,25 +388,21 @@ func TestPublishPageReplaysDeepSeekFailures(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name, title, wantTitle string
-		conclusionRunes        int
-		warningCodes           []string
+		name, title, conclusion, wantTitle, wantConclusion string
+		warningCodes                                       []string
 	}{
-		{"within limits", strings.Repeat("长", 80), strings.Repeat("长", 80), 240, []string{"template_fallback"}},
-		{"over limits", strings.Repeat("长", 81), strings.Repeat("长", 80), 241, []string{"text_truncated", "text_truncated", "template_fallback"}},
-		{"unbreakable title", "[" + strings.Repeat("长", 81) + "](/reports/2)", "", 240, []string{"text_truncated", "template_fallback"}},
+		{"within limits", strings.Repeat("长", 80), strings.Repeat("结", 240), strings.Repeat("长", 80), strings.Repeat("结", 240), []string{"template_fallback"}},
+		{"over limits", "Requests recovered. " + strings.Repeat("long ", 30), "服务已恢复。" + strings.Repeat("结", 241), "Requests recovered.…", "服务已恢复。…", []string{"text_truncated", "text_truncated", "template_fallback"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result := call(t, fmt.Sprintf(`{"template_key":"distribution-heatmap","title":%q,"conclusion":%q,"refs":["E3"]}`, tc.title, strings.Repeat("结", tc.conclusionRunes)))
+			result := call(t, fmt.Sprintf(`{"template_key":"distribution-heatmap","title":%q,"conclusion":%q,"refs":["E3"],"points":["Observed {{E3:value}}"],"tone":"warn"}`, tc.title, tc.conclusion))
 			var receipt pages.Receipt
 			if result.Rejected || key != pages.GeneralAnalysisKey || json.Unmarshal([]byte(result.Content), &receipt) != nil {
 				t.Fatalf("generic fallback failed: %q %s", key, result.Content)
 			}
-			if snapshot.Header.Title != tc.wantTitle || snapshot.Header.Summary != strings.Repeat("结", 240) {
+			if snapshot.Header.Title != tc.wantTitle || snapshot.Header.Summary != tc.wantConclusion ||
+				!slices.Equal(snapshot.Header.Points, []string{"Observed 7"}) || snapshot.Header.Tone != "warn" {
 				t.Fatalf("unexpected normalized header: %+v", snapshot.Header)
-			}
-			if tc.wantTitle == "" && snapshot.Header.TitleKey != "templates.titles.general-analysis" {
-				t.Fatalf("missing fallback title key: %+v", snapshot.Header)
 			}
 			if len(receipt.Warnings) != 0 || len(receipt.Dropped) != 0 {
 				t.Fatalf("model-facing receipt contains verification details: %s", result.Content)
@@ -317,6 +421,9 @@ func TestPublishPageReplaysDeepSeekFailures(t *testing.T) {
 		{`{"template_key":"top-n-ranking","bindings":{"items":{"ref":"E3","pick":"vector.topk"}}}`, "schema_invalid", "bindings"},
 		{`{"refs":["m2:E11","E4"]}`, "ref_forbidden", "refs[1]"},
 		{`{"refs":["E3"],"conclusion":"Observed elevated latency (number_unverified)."}`, "schema_invalid", "conclusion"},
+		{`{"refs":["E3"],"points":["Observed {{E3:series.max}}"]}`, "interpolation_invalid", "header.points[0]"},
+		{`{"refs":["E3"],"tone":"yellow"}`, "schema_invalid", "header.tone"},
+		{fmt.Sprintf(`{"refs":["E3"],"conclusion":%q}`, "Measured 2.5 ms "+strings.Repeat("without a boundary ", 20)), "schema_invalid", "conclusion"},
 		{fmt.Sprintf(`{"title":%q,"refs":["E3"]}`, strings.Repeat("长标题", 30)+`<tool_call>{}</tool_call>`), "schema_invalid", "title"},
 	} {
 		result := call(t, tc.raw)

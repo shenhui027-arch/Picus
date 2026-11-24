@@ -137,11 +137,10 @@ interface ChatProps {
 export function Chat({ id, onOpen, variant, header, subject = null, onDismissSubject, prompt, initialTemplateKey, onTemplateConsumed, inputRef: givenInputRef }: ChatProps) {
   const client = useQueryClient();
   const { t, i18n } = useTranslation('assistant');
-  const { t: tReports } = useTranslation('reports');
   const me = useMe();
   const models = useChatModels();
   const detail = useConversation(id);
-  const templatesQuery = usePageTemplates(true);
+  const templatesQuery = usePageTemplates(true, 'assistant');
   const templateItems = templatesQuery.data?.items ?? [];
 
   const [draft, setDraft] = useState('');
@@ -378,15 +377,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   async function reply(text: string | null, answer?: Answering) {
     const lang = i18n.resolvedLanguage ?? 'zh-CN';
     const activeTpl = text !== null && !answer ? selectedTemplate : null;
-    const outgoingText =
-      text !== null && activeTpl
-        ? (() => {
-            const tplName = tReports(`templates.titles.${activeTpl.key}`, { defaultValue: activeTpl.title || activeTpl.key });
-            return lang.startsWith('en')
-              ? `[Template: ${activeTpl.key} (${tplName})]\n\n${text}`
-              : `[使用报告模板：${activeTpl.key}（${tplName}）]\n\n${text}`;
-          })()
-        : text;
+    const outgoingText = text;
     setSendError(null);
     setNoModel(false);
     setBusy(true);
@@ -408,7 +399,13 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     let convId = id;
     // The reply's message, once the server has started it.
     let replyId: number | null = null;
-    const options: ReplyOptions = { model_id: model?.id ?? null, use_knowledge: useKnowledge, reasoning, language: lang };
+    const options: ReplyOptions = {
+      model_id: model?.id ?? null,
+      use_knowledge: useKnowledge,
+      reasoning,
+      language: lang,
+      ...(activeTpl ? { template_key: activeTpl.key } : {}),
+    };
     const context: ReplyContext | undefined = answer ? undefined : text === null ? (retryId === null ? undefined : contextsRef.current.get(retryId))
       : subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
     if (context) options.context = context;

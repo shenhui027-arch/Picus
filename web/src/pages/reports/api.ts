@@ -84,20 +84,22 @@ export function usePageBySource(
   };
 }
 
-export function usePageTemplates(enabled = true) {
+export function usePageTemplates(enabled = true, entrypoint?: 'assistant') {
+  const qs = entrypoint ? `?entrypoint=${encodeURIComponent(entrypoint)}` : '';
   return useQuery({
-    queryKey: ['pages', 'templates'],
-    queryFn: () => api<{ items: PageTemplate[] }>('/pages/templates'),
+    queryKey: ['pages', 'templates', entrypoint ?? 'all'],
+    queryFn: () => api<{ items: PageTemplate[] }>(`/pages/templates${qs}`),
     enabled,
     staleTime: 5 * 60_000,
     retry: false,
   });
 }
 
-export function usePersonalTemplates(enabled = true) {
+export function usePersonalTemplates(enabled = true, entrypoint?: 'assistant') {
+  const qs = entrypoint ? `?entrypoint=${encodeURIComponent(entrypoint)}` : '';
   return useQuery({
-    queryKey: ['pages', 'personal-templates'],
-    queryFn: () => api<{ items: PersonalTemplate[] }>('/pages/personal-templates'),
+    queryKey: ['pages', 'personal-templates', entrypoint ?? 'all'],
+    queryFn: () => api<{ items: PersonalTemplate[] }>(`/pages/personal-templates${qs}`),
     enabled,
     staleTime: 60_000,
     retry: false,

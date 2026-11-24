@@ -168,6 +168,49 @@ func TestArtifactChartsUseOnlyObservedData(t *testing.T) {
 	}
 }
 
+func TestAssistantTemplateUsesHTTPErrorRatioAndP99(t *testing.T) {
+	for _, key := range []string{"service-error-spike", "latency-degradation", "pod-oom-restart", "log-surge-analysis", "post-release-verify"} {
+		if !strings.Contains(DraftTemplateCatalog(), key+" ") {
+			t.Errorf("conversation catalog is missing %s", key)
+		}
+	}
+	if strings.Contains(DraftTemplateCatalog(), "daily-health-brief") || strings.Contains(DraftTemplateCatalog(), "scheduled-inspection") {
+		t.Fatal("catalog contains system templates")
+	}
+	for _, tc := range []struct {
+		name, numerator, denominator string
+		want                         bool
+	}{
+		{"same scope", `app="api",code=~"5.."`, `app="api"`, true},
+		{"wrong scope", `app="api",code=~"5.."`, `app="worker"`, false},
+		{"mixed status", `app="api",code=~"4..|5.."`, `app="api"`, false},
+		{"filtered denominator", `app="api",code=~"5.."`, `app="api",code=~"[45].."`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			makeSource := func(query string, value float64) Source {
+				raw, _ := json.Marshal(map[string]any{"mode": "range", "query": query,
+					"series": []any{map[string]any{"samples": [][2]float64{{1000, value}}}}})
+				return Source{Kind: "query_promql", MinRole: "viewer", Result: raw}
+			}
+			query := "100 * (sum(rate(http_requests_total{" + tc.numerator + "}[5m])) / sum(rate(http_requests_total{" + tc.denominator + "}[5m])))"
+			sources := map[string]Source{
+				"E1": makeSource(query, 2),
+				"E2": makeSource("histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))", .25),
+			}
+			const key = "error-latency-dual-axis"
+			_, doc, _, _, issues := ExpandDraft(Draft{TemplateKey: key, Refs: []string{"E2", "E1"}}, sources, false)
+			if len(issues) > 0 || len(doc.Blocks) == 0 {
+				t.Fatalf("template expansion failed: %v", issues)
+			}
+			chart := doc.Blocks[0]
+			if tc.want && (chart.Ref != "E1" || chart.SecondaryRef == nil || chart.SecondaryRef.Ref != "E2") ||
+				!tc.want && (chart.Ref != "E2" || chart.SecondaryRef != nil) {
+				t.Fatalf("wrong signal binding: %+v", chart)
+			}
+		})
+	}
+}
+
 func TestTemplateBinding(t *testing.T) {
 	preset, ok := Template("scheduled-inspection")
 	if !ok {

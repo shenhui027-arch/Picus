@@ -134,7 +134,7 @@ func TestConversationPageReferences(t *testing.T) {
 			llmtest.Tools(llmtest.Call("", agenttools.PublishPageName, draft)), llmtest.Text("已生成用量页。"),
 		)
 		testModels.set(model)
-		events := chat(t, "olivia", conv.ID, "生成报告", map[string]any{"reply_to_message_id": first.ID})
+		events := chat(t, "olivia", conv.ID, "生成报告", map[string]any{"reply_to_message_id": first.ID, "template_key": "top-n-ranking"})
 		message := donePayload(t, events)
 		if message.Status != statusComplete || len(message.Pages) != 1 {
 			t.Fatalf("publication was not attached: %+v", message)
@@ -148,7 +148,8 @@ func TestConversationPageReferences(t *testing.T) {
 		}
 		history := model.Requests()[0].Messages
 		note := history[len(history)-1].Text
-		if !strings.Contains(note, "<page_history_refs>") || !strings.Contains(note, ref) ||
+		if !strings.Contains(note, "<selected_page_template>") || !strings.Contains(note, `"template_key":"top-n-ranking"`) ||
+			!strings.Contains(note, "<page_history_refs>") || !strings.Contains(note, ref) ||
 			!strings.Contains(note, "vector.topk") || strings.Contains(note, `"value":7`) {
 			t.Fatalf("incorrect history reference section: %s", note)
 		}
@@ -228,7 +229,44 @@ func TestConversationPageReferences(t *testing.T) {
 	assertCode(read, ref, "ref_not_found")
 }
 
+func TestPageEvidenceStateUsesStructuredResults(t *testing.T) {
+	for _, tc := range []struct {
+		name, observation, result, want string
+	}{
+		{"query_promql", "", `{"mode":"range","series_total":1}`, "ok"},
+		{"query_promql", "", `{"mode":"instant","total":0}`, "empty"},
+		{"query_logql", "", `{"returned":2,"level_counts":{"info":2}}`, "ok"},
+		{"query_logql", "", `{"returned":2,"level_counts":{"error":1}}`, "abnormal"},
+		{"query_traces", "", `{"returned":1,"traces_with_error":0}`, "ok"},
+		{"query_traces", "", `{"returned":1,"traces_with_error":1}`, "abnormal"},
+		{"log_samples", agent.ObservationPartialScan, `{"returned":0}`, "unknown"},
+		{"query_promql", agent.ObservationNoData, `{"series_total":1}`, "empty"},
+	} {
+		for _, summary := range []string{"No anomaly", "）无异常：没有数据"} {
+			step := agent.Step{Name: tc.name, Status: agent.StepOK, Summary: summary, Result: summary, Concluded: true, Observation: tc.observation}
+			if got := pageEvidenceState(step, json.RawMessage(tc.result)); got != tc.want {
+				t.Errorf("%s %s: got %s, want %s", tc.name, tc.result, got, tc.want)
+			}
+		}
+	}
+	if got := pageEvidenceState(agent.Step{Status: agent.StepError}, nil); got != "error" {
+		t.Fatalf("failed query state = %s", got)
+	}
+}
+
 func TestPageHistoryNoteFitsBudget(t *testing.T) {
+	template, _ := pages.Template("service-error-spike")
+	note := pageTemplateNote(template)
+	for _, want := range []string{`"template_key":"service-error-spike"`, `"slots":`, `"skills":["service-error-rate"]`, `"notes":`} {
+		if !strings.Contains(note, want) || strings.Contains(note, `"kind":"platform"`) {
+			t.Fatalf("selected template guidance = %s", note)
+		}
+	}
+	tool := (&Module{}).pageTool(turn{}, nil, "en", template.Key)
+	result, err := tool.RunWithSteps(context.Background(), auth.User{}, json.RawMessage(`{"template_key":"trend-comparison"}`), nil)
+	if err != nil || !result.Rejected || !strings.Contains(result.Content, template.Key) || strings.Contains(tool.Description, template.Notes) {
+		t.Fatalf("selected template changed fixed tool text or did not constrain publication: %+v, %v", result, err)
+	}
 	refs := []historyPageRef{
 		{Ref: "m50:E1", Tool: "query_promql", Summary: "preferred", Picks: []string{"series"}},
 		{Ref: "m51:E2", Tool: "query_promql", Summary: "more recent", Picks: []string{"value"}},

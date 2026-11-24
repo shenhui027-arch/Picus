@@ -219,6 +219,7 @@ func (r *resolver) field(block string, f Field) (ResolvedField, error) {
 				}
 				matched = true
 				out.Labels, v = labels, row[selector]
+				out.OriginalUnit = str(row["unit"])
 			}
 			if len(out.Labels) > 0 {
 				keys := make([]string, 0, len(out.Labels))
@@ -262,7 +263,31 @@ func (r *resolver) field(block string, f Field) (ResolvedField, error) {
 		return out, Issue{Code: "pick_incompatible", Hint: "labels require a PromQL series value"}
 	}
 	out.metric = metricOf(s, data, out.Labels, f.Pick)
-	out.OriginalUnit = unitOf(s, out.metric, f.Pick)
+	metric, signal := out.metric, ""
+	if s.Kind == "query_promql" && f.Pick != "count" {
+		identity := promChartIdentity(str(data["query"]))
+		out.OriginalUnit = cmp.Or(out.OriginalUnit, str(data["unit"]), unitOf(s, metric, f.Pick), identity.unit)
+		metric, signal = cmp.Or(identity.metric, metric), identity.labelKey
+		if block == "stats" && f.LabelKey == "pages.metrics.observed" {
+			if signal != "" {
+				label := chartSeriesName(identity, s, data, nil, out.Labels, "")
+				out.Label, out.LabelKey, out.LabelParams = label.text+" · Current", "pages.metrics."+signal+"Current", label.params
+			} else if name := cmp.Or(out.Labels["__name__"], s.Metric, identity.metric); name != "" {
+				out.Label, out.LabelKey = truncate(name, 32), ""
+			}
+			if value, ok := numberValue(v); ok && f.Unit == "" {
+				f.Unit = reportUnit(out.OriginalUnit, math.Abs(value))
+			}
+		}
+	} else {
+		out.OriginalUnit = unitOf(s, metric, f.Pick)
+		switch s.Kind {
+		case "log_stats":
+			signal = logSemantic(strings.TrimPrefix(f.Pick, "levels."))
+		case "get_restarts":
+			metric = "restarts"
+		}
+	}
 	out.Unit = cmp.Or(f.Unit, out.OriginalUnit)
 	if f.Of != nil {
 		denom, err := r.field("stats", *f.Of)
@@ -289,6 +314,9 @@ func (r *resolver) field(block string, f Field) (ResolvedField, error) {
 		}
 		out.Value = truncate(n, 256)
 	case float64:
+		if block == "stats" {
+			out.Polarity = metricPolarity(metric, signal)
+		}
 		out.OriginalValue = n
 		if out.Unit != out.OriginalUnit && out.OriginalUnit != "" {
 			converted, ok := convertUnit(n, out.OriginalUnit, out.Unit)

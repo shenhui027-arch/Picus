@@ -19,6 +19,7 @@ type PageTemplate struct {
 	Blocks            []TemplateBlock `json:"blocks"`
 	Cover             []string        `json:"cover"`
 	Example           bool            `json:"example"`
+	AssistantEligible bool            `json:"assistant_eligible,omitempty"`
 	ObservationLayout bool            `json:"-"`
 }
 
@@ -230,9 +231,11 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 	},
 	{
 		Key: "service-error-spike", Version: 1, Title: "服务错误率突增诊断",
-		Entrypoints: []string{"assistant", "alert_workflow"}, Skills: []string{"service-error-rate"},
+		AssistantEligible: true,
+		Entrypoints:       []string{"assistant", "alert_workflow"}, Skills: []string{"service-error-rate"},
+		Notes: "分别查询错误率、总请求速率和错误分组。分组使用按状态码或下游聚合的即时查询。",
 		Slots: []TemplateSlot{
-			required("scope", "服务与故障窗", platform("scope")),
+			optional("scope", "服务与故障窗", platform("scope")),
 			required("error_rate", "错误率时序", prom("series")),
 			required("qps", "QPS 时序", prom("series")),
 			required("error_groups", "状态码或下游分组", prom("vector.topk"), platform("categories")),
@@ -241,8 +244,8 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 			optional("logs", "日志样本", SlotSource{"query_logql", "lines"}, SlotSource{"log_samples", "lines"}),
 		},
 		Blocks: []TemplateBlock{
-			{Key: "conclusion", Type: "callout", Width: "full", Slots: []string{"scope", "error_rate"}},
-			{Key: "metrics", Type: "stats", Width: "full", Slots: []string{"scope", "error_rate", "qps", "error_groups"}},
+			{Key: "conclusion", Type: "callout", Width: "full", Slots: []string{"error_rate"}, OptionalSlots: []string{"scope"}},
+			{Key: "metrics", Type: "stats", Width: "full", Slots: []string{"error_rate", "qps"}, OptionalSlots: []string{"scope", "error_groups"}},
 			{Key: "error_rate", Type: "chart", Kind: "line", Width: "two-thirds", Slots: []string{"error_rate"}, OptionalSlots: []string{"qps"}},
 			{Key: "error_groups", Type: "chart", Kind: "bar", Width: "one-third", Slots: []string{"error_groups"}},
 			{Key: "topology", Type: "topology", Width: "half", Slots: []string{"topology"}},
@@ -253,20 +256,22 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 	},
 	{
 		Key: "latency-degradation", Version: 1, Title: "接口延迟劣化分析",
-		Entrypoints: []string{"assistant", "alert_workflow"}, Skills: []string{"service-latency"},
+		AssistantEligible: true,
+		Entrypoints:       []string{"assistant", "alert_workflow"}, Skills: []string{"service-latency"},
+		Notes: "分别绑定各分位数，延迟分布用保留 le 标签的累计桶区间查询。",
 		Slots: []TemplateSlot{
-			required("scope", "服务与时窗", platform("scope")),
+			optional("scope", "服务与时窗", platform("scope")),
 			required("p50", "P50 延迟", prom("value"), prom("series.last")),
 			required("p95", "P95 延迟", prom("value"), prom("series.last")),
 			required("p99", "P99 延迟", prom("value"), prom("series.last")),
-			required("distribution", "延迟分布", platform("points")),
+			required("distribution", "延迟分布", prom("histogram"), platform("points")),
 			optional("baseline", "基线延迟", prom("value"), prom("series.last")),
 			optional("trace", "慢调用链", SlotSource{"get_trace", "spans"}),
 			optional("hotspots", "接口或下游耗时", prom("vector.topk"), platform("items")),
 			optional("actions", "建议动作", platform("actions")),
 		},
 		Blocks: []TemplateBlock{
-			{Key: "quantiles", Type: "stats", Width: "full", Slots: []string{"scope", "p50", "p95", "p99"}, OptionalSlots: []string{"baseline"}},
+			{Key: "quantiles", Type: "stats", Width: "full", Slots: []string{"p50", "p95", "p99"}, OptionalSlots: []string{"baseline", "scope"}},
 			{Key: "distribution", Type: "chart", Kind: "heatmap", Width: "full", Slots: []string{"distribution"}},
 			{Key: "trace", Type: "waterfall", Width: "two-thirds", Slots: []string{"trace"}},
 			{Key: "hotspots", Type: "ranking", Width: "one-third", Slots: []string{"hotspots"}},
@@ -276,9 +281,11 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 	},
 	{
 		Key: "pod-oom-restart", Version: 1, Title: "容器 OOM 与异常重启复盘",
-		Entrypoints: []string{"incident_assistant", "workflow"}, Skills: []string{"container-resources"},
+		AssistantEligible: true,
+		Entrypoints:       []string{"assistant", "incident_assistant", "workflow"}, Skills: []string{"container-resources"},
+		Notes: "重启记录与内存时序使用同一 Pod 和观测窗。",
 		Slots: []TemplateSlot{
-			required("scope", "Pod 与节点", platform("identity")),
+			optional("scope", "Pod 与节点", platform("identity")),
 			required("restarts", "重启及退出记录", SlotSource{"get_restarts", "events"}, platform("events")),
 			required("memory", "内存时序", prom("series")),
 			optional("memory_limit", "容器内存限额", prom("value"), prom("series.last")),
@@ -286,7 +293,7 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 			optional("actions", "建议动作", platform("actions")),
 		},
 		Blocks: []TemplateBlock{
-			{Key: "conclusion", Type: "callout", Width: "full", Slots: []string{"scope", "restarts", "memory"}},
+			{Key: "conclusion", Type: "callout", Width: "full", Slots: []string{"restarts", "memory"}, OptionalSlots: []string{"scope"}},
 			{Key: "metrics", Type: "stats", Width: "full", Slots: []string{"restarts", "memory"}, OptionalSlots: []string{"memory_limit"}},
 			{Key: "memory", Type: "sparkline", Width: "two-thirds", Slots: []string{"memory"}, OptionalSlots: []string{"memory_limit"}},
 			{Key: "timeline", Type: "timeline", Width: "one-third", Slots: []string{"restarts"}},
@@ -297,7 +304,9 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 	},
 	{
 		Key: "log-surge-analysis", Version: 1, Title: "日志异常突增分析",
-		Entrypoints: []string{"assistant", "alert_workflow"}, Skills: []string{"log-surge"},
+		AssistantEligible: true,
+		Entrypoints:       []string{"assistant", "alert_workflow"}, Skills: []string{"log-surge"},
+		Notes: "显式绑定故障窗和基线窗的 log_stats 引用。可将故障窗引用同时用于日志级别分布。",
 		Slots: []TemplateSlot{
 			required("window", "日志故障窗", SlotSource{"log_stats", "count"}, platform("window")),
 			required("baseline", "日志基线窗", SlotSource{"log_stats", "count"}, platform("window")),
@@ -328,9 +337,9 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		},
 		Blocks: []TemplateBlock{
 			{Key: "metrics", Type: "stats", Width: "full", Slots: []string{"alerts", "active_incidents", "approvals"}},
-			{Key: "incidents", Type: "chart", Kind: "bar", Width: "half", Title: "近 7 日事件", Unit: "count", Slots: []string{"incidents"}},
-			{Key: "waterline", Type: "chart", Kind: "bar", Width: "half", Title: "主机磁盘水位 Top 10", Unit: "%", Orientation: "horizontal", Slots: []string{"waterline"}},
-			{Key: "services", Type: "table", Width: "full", Title: "服务健康", Columns: []string{"name", "namespace", "environment", "status", "error_rate", "p99_seconds"}, Slots: []string{"services"}},
+			{Key: "incidents", Type: "chart", Kind: "bar", Width: "half", TitleKey: "pages.panels.recentIncidents", Unit: "count", Slots: []string{"incidents"}},
+			{Key: "waterline", Type: "chart", Kind: "bar", Width: "half", TitleKey: "pages.panels.hostDiskTop", Unit: "%", Orientation: "horizontal", Slots: []string{"waterline"}},
+			{Key: "services", Type: "table", Width: "full", TitleKey: "pages.panels.serviceHealth", Columns: []string{"name", "namespace", "environment", "status", "error_rate", "p99_seconds"}, Slots: []string{"services"}},
 		},
 		Cover: []string{"metrics", "waterline", "incidents"},
 	},
@@ -353,7 +362,7 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 	},
 	{
 		Key: "k8s-cluster-audit", Version: 1, Title: "K8s 集群资源与健康评估",
-		Entrypoints: []string{"scheduled_workflow", "assistant"}, Skills: []string{"k8s-pod-restarts", "container-resources"},
+		Entrypoints: []string{"scheduled_workflow"}, Skills: []string{"k8s-pod-restarts", "container-resources"},
 		Slots: []TemplateSlot{
 			required("cluster", "集群状态及标识", platform("identity")),
 			required("nodes", "节点就绪与分配率", platform("categories"), prom("vector.topk")),
@@ -372,21 +381,23 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 	},
 	{
 		Key: "post-release-verify", Version: 1, Title: "发布或变更后健康验证",
-		Entrypoints: []string{"assistant", "manual_workflow"}, Skills: []string{"post-release-check"},
+		AssistantEligible: true,
+		Entrypoints:       []string{"assistant", "manual_workflow"}, Skills: []string{"post-release-check"},
+		Notes: "显式绑定发布前后同对象、同指标、同单位且互不重叠的查询以生成对比；没有发布记录仍可展示观察时序。",
 		Slots: []TemplateSlot{
-			required("release", "发布点", platform("events")),
-			required("before", "发布前 30 分钟 QPS、错误率、P99、重启和 CPU", platform("metrics")),
-			required("after", "发布后 30 分钟同口径的指标", platform("metrics")),
+			optional("release", "发布点", platform("events")),
+			optional("before", "发布前标量观测", prom("value"), prom("series.last"), platform("metrics")),
+			optional("after", "发布后同口径标量观测", prom("value"), prom("series.last"), platform("metrics")),
 			required("error_rate", "错误率时序", prom("series")),
 			required("p99", "P99 时序", prom("series")),
 			optional("errors", "新增错误", SlotSource{"query_logql", "lines"}, SlotSource{"log_samples", "lines"}),
 			optional("probes", "探针和下游验证", platform("checks")),
 		},
 		Blocks: []TemplateBlock{
-			{Key: "conclusion", Type: "callout", Width: "full", Slots: []string{"release", "before", "after"}},
+			{Key: "conclusion", Type: "callout", Width: "full", Slots: []string{"error_rate", "p99"}, OptionalSlots: []string{"release", "before", "after"}},
 			{Key: "comparison", Type: "comparison", Width: "full", Slots: []string{"before", "after"}},
-			{Key: "error_rate", Type: "sparkline", Width: "half", Slots: []string{"error_rate", "release"}},
-			{Key: "p99", Type: "sparkline", Width: "half", Slots: []string{"p99", "release"}},
+			{Key: "error_rate", Type: "sparkline", Width: "half", Slots: []string{"error_rate"}, OptionalSlots: []string{"release"}},
+			{Key: "p99", Type: "sparkline", Width: "half", Slots: []string{"p99"}, OptionalSlots: []string{"release"}},
 			{Key: "errors", Type: "log_excerpt", Width: "full", Slots: []string{"errors"}},
 			{Key: "probes", Type: "checklist", Width: "full", Slots: []string{"probes"}},
 		},
@@ -394,7 +405,9 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 	},
 	{
 		Key: "capacity-forecast", Version: 2, Title: "容量周报与水位预测",
-		Entrypoints: []string{"scheduled_workflow", "assistant"}, Skills: []string{"disk-growth"},
+		AssistantEligible: true,
+		Entrypoints:       []string{"scheduled_workflow", "assistant"}, Skills: []string{"disk-growth"},
+		Notes: "显式区分主机磁盘和服务内存的水位时序，以及当前与预测的即时排行。",
 		Slots: []TemplateSlot{
 			required("hosts", "主机磁盘水位趋势", prom("series")),
 			required("services", "服务内存水位趋势", prom("series")),
@@ -402,16 +415,16 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 			required("forecast", "未来 14 日水位预测", prom("vector.topk")),
 		},
 		Blocks: []TemplateBlock{
-			{Key: "hosts", Type: "chart", Kind: "line", Width: "half", Title: "主机磁盘水位趋势", Unit: "%", Slots: []string{"hosts"}},
-			{Key: "services", Type: "chart", Kind: "line", Width: "half", Title: "服务内存水位趋势", Unit: "%", Slots: []string{"services"}},
-			{Key: "top", Type: "chart", Kind: "bar", Width: "half", Title: "当前水位 Top 10", Unit: "%", Orientation: "horizontal", Slots: []string{"top"}},
-			{Key: "forecast", Type: "chart", Kind: "bar", Width: "half", Title: "14 日后预计水位 Top 10", Unit: "%", Orientation: "horizontal", Slots: []string{"forecast"}},
+			{Key: "hosts", Type: "chart", Kind: "line", Width: "half", TitleKey: "pages.panels.hostDiskTrend", Unit: "%", Slots: []string{"hosts"}},
+			{Key: "services", Type: "chart", Kind: "line", Width: "half", TitleKey: "pages.panels.serviceMemoryTrend", Unit: "%", Slots: []string{"services"}},
+			{Key: "top", Type: "chart", Kind: "bar", Width: "half", TitleKey: "pages.panels.currentWaterlineTop", Unit: "%", Orientation: "horizontal", Slots: []string{"top"}},
+			{Key: "forecast", Type: "chart", Kind: "bar", Width: "half", TitleKey: "pages.panels.forecastWaterlineTop14d", Unit: "%", Orientation: "horizontal", Slots: []string{"forecast"}},
 		},
 		Cover: []string{"hosts", "services", "top", "forecast"},
 	},
 	{
 		Key: "middleware-health", Version: 1, Title: "数据库或中间件专项体检",
-		Entrypoints: []string{"assistant", "scheduled_workflow"},
+		Entrypoints: []string{"scheduled_workflow"},
 		Skills:      []string{"db-connections", "mysql-troubleshooting", "postgres-troubleshooting", "oracle-troubleshooting", "redis-troubleshooting", "kafka-troubleshooting", "rabbitmq-troubleshooting"},
 		Slots: []TemplateSlot{
 			required("instance", "实例、版本和角色", platform("identity")),
@@ -446,8 +459,8 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		},
 		Blocks: []TemplateBlock{
 			{Key: "severity", Type: "stats", Width: "full", Slots: []string{"critical", "high", "fixed", "scanned"}},
-			{Key: "progress", Type: "chart", Kind: "donut", Width: "one-third", Title: "高危发现处置进度", Slots: []string{"progress"}},
-			{Key: "findings", Type: "table", Width: "two-thirds", Title: "严重和高危发现", Columns: []string{"host", "rule", "severity", "status", "title"}, Slots: []string{"findings"}},
+			{Key: "progress", Type: "chart", Kind: "donut", Width: "one-third", TitleKey: "pages.panels.remediationProgress", Slots: []string{"progress"}},
+			{Key: "findings", Type: "table", Width: "two-thirds", TitleKey: "pages.panels.highRiskFindings", Columns: []string{"host", "rule", "severity", "status", "title"}, Slots: []string{"findings"}},
 		},
 		Cover: []string{"severity", "progress", "findings"},
 	},

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
 )
 
@@ -75,17 +76,18 @@ func artifactTemplates() []PageTemplate {
 	}
 	for i := range templates {
 		templates[i].ObservationLayout = true
+		templates[i].AssistantEligible = true
 	}
 	return templates
 }
 
 func draftPick(t PageTemplate, slot TemplateSlot, s Source, r *resolver, explicit *string) (string, bool) {
 	pick, ok := templatePick(slot, s, promMode(r, s, s.Ref), explicit)
-	if !ok || !t.ObservationLayout {
+	if !ok {
 		return pick, ok
 	}
 	switch {
-	case t.Key == "error-latency-dual-axis" || slot.Key == "waterline":
+	case t.Key == "error-latency-dual-axis" || t.Key == "capacity-waterline" && slot.Key == "waterline":
 		return pick, artifactUnit(r, s, slot.Key, pick) != ""
 	case pick == "histogram":
 		data, _ := r.object(s)
@@ -97,7 +99,7 @@ func draftPick(t PageTemplate, slot TemplateSlot, s Source, r *resolver, explici
 
 func artifactUsable(r *resolver, ref string) bool {
 	s, err := r.source(ref)
-	if err != nil || s.State == "empty" {
+	if err != nil || oneOf(s.State, "empty", "error") {
 		return false
 	}
 	data, err := r.object(s)
@@ -157,12 +159,12 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 	var blocks []Block
 	dropped := []string{}
 	var evidence []EvidenceRow
-	if t.Key == GeneralAnalysisKey {
+	if t.Key == GeneralAnalysisKey && slices.ContainsFunc(draftRefs(d), func(ref string) bool { return artifactUsable(r, ref) }) {
 		for _, ref := range draftRefs(d) {
 			if len(evidence) == 20 {
 				break
 			}
-			if artifactUsable(r, ref) && !slices.ContainsFunc(evidence, func(row EvidenceRow) bool { return row.Ref == ref }) {
+			if !slices.ContainsFunc(evidence, func(row EvidenceRow) bool { return row.Ref == ref }) {
 				evidence = append(evidence, EvidenceRow{Ref: ref})
 			}
 		}
@@ -176,10 +178,10 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 			if header.Summary == "" {
 				continue
 			}
-			for _, row := range evidence {
-				b.Refs = append(b.Refs, row.Ref)
+			if len(evidence) > 0 {
+				b.Refs = draftRefs(d)
 			}
-			b.Points = []string{header.Summary}
+			b.Points, b.Tone = []string{header.Summary}, header.Tone
 			populated = len(b.Refs) > 0
 		case "evidence":
 			b.EvidenceRows = evidence
@@ -207,7 +209,8 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 				if _, ok := numberValue(field.Value); err == nil && ok {
 					s, _ := r.source(binding.Ref)
 					item := Item{Label: truncate(cmp.Or(field.Labels["__name__"], s.Metric), 32), Ref: binding.Ref, Pick: binding.Pick}
-					if item.Label == "" {
+					if item.Label == "" || s.Kind == "query_promql" {
+						item.Label = ""
 						item.LabelKey = "pages.metrics.observed"
 						switch s.Kind {
 						case "log_stats":
@@ -245,8 +248,8 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 	if t.Key == "capacity-waterline" && len(blocks) == 2 {
 		blocks[0].Width = "full"
 	}
-	if header.Summary != "" {
-		header.Refs = References(Document{Blocks: blocks})
+	if header.Title != "" || header.Summary != "" || len(header.Points) > 0 {
+		header.Refs = draftRefs(d)
 	}
 	return blocks, dropped
 }
@@ -330,10 +333,13 @@ func artifactUnit(r *resolver, s Source, signal, pick string) string {
 			return unit
 		}
 	case "error_rate":
-		if strings.Contains(name, "error") && oneOf(unit, "%", "ratio") {
+		if oneOf(unit, "%", "ratio") && errorRateMetric(name) {
 			return unit
 		}
-		return errorRatioUnit(query)
+		identity := promChartIdentity(cmp.Or(query, name))
+		if identity.labelKey == "errorRate" {
+			return cmp.Or(unit, identity.unit)
+		}
 	case "latency":
 		if unitScales[unit].dimension == "time" && (strings.Contains(name, "latency") || strings.Contains(name, "duration")) {
 			return unit
@@ -345,48 +351,89 @@ func artifactUnit(r *resolver, s Source, signal, pick string) string {
 	return ""
 }
 
-// Recognize the error / total query emitted by the service error-rate skill.
-func errorRatioUnit(query string) string {
-	expr, err := parser.ParseExpr(query)
-	if err != nil {
-		return ""
-	}
+// An error ratio must divide the failing subset by the same population, with identical
+// aggregation, windows and other filters.
+func errorRatioUnit(expr parser.Expr) string {
+	expr = unwrapPromQL(expr)
 	unit := "ratio"
 	if binary, ok := expr.(*parser.BinaryExpr); ok && binary.Op == parser.MUL {
-		if n, ok := binary.LHS.(*parser.NumberLiteral); ok && n.Val == 100 {
+		if n, ok := unwrapPromQL(binary.LHS).(*parser.NumberLiteral); ok && n.Val == 100 {
 			expr, unit = binary.RHS, "%"
-		} else if n, ok := binary.RHS.(*parser.NumberLiteral); ok && n.Val == 100 {
+		} else if n, ok := unwrapPromQL(binary.RHS).(*parser.NumberLiteral); ok && n.Val == 100 {
 			expr, unit = binary.LHS, "%"
 		}
 	}
-	if paren, ok := expr.(*parser.ParenExpr); ok {
-		expr = paren.Expr
+	div, ok := unwrapPromQL(expr).(*parser.BinaryExpr)
+	if !ok || div.Op != parser.DIV {
+		return ""
 	}
-	if div, ok := expr.(*parser.BinaryExpr); ok && div.Op == parser.DIV {
-		left, right := div.LHS.String(), div.RHS.String()
-		const status = `status_code="STATUS_CODE_ERROR"`
-		if rateMetric(div.LHS) == "traces_spanmetrics_calls_total" && strings.Count(left, status) == 1 {
-			removed := strings.NewReplacer(status+",", "", ","+status, "", "{"+status+"}", "").Replace(left)
-			if removed == right {
-				return unit
-			}
+	left, right := rateSelector(div.LHS), rateSelector(div.RHS)
+	if left == nil || right == nil || left.Name == "" || left.Name != right.Name {
+		return ""
+	}
+	for i, matcher := range left.LabelMatchers {
+		if !failureMatcher(left.Name, matcher) || slices.ContainsFunc(right.LabelMatchers, func(m *labels.Matcher) bool { return m.Name == matcher.Name }) {
+			continue
+		}
+		original := left.LabelMatchers
+		left.LabelMatchers = slices.Delete(slices.Clone(original), i, i+1)
+		same := unwrapPromQL(div.LHS).String() == unwrapPromQL(div.RHS).String()
+		left.LabelMatchers = original
+		if same {
+			return unit
 		}
 	}
 	return ""
 }
 
-func rateMetric(expr parser.Expr) string {
-	if aggregate, ok := expr.(*parser.AggregateExpr); ok && aggregate.Op == parser.SUM {
-		expr = aggregate.Expr
+func failureMatcher(metric string, m *labels.Matcher) bool {
+	if metric == "traces_spanmetrics_calls_total" && m.Name == "status_code" {
+		return m.Type == labels.MatchEqual && m.Value == "STATUS_CODE_ERROR"
 	}
-	if call, ok := expr.(*parser.Call); ok && call.Func.Name == "rate" {
-		if window, ok := call.Args[0].(*parser.MatrixSelector); ok {
-			if metric, ok := window.VectorSelector.(*parser.VectorSelector); ok {
-				return metric.Name
-			}
+	if !httpStatusLabel(m.Name) || !requestCountMetric(metric) {
+		return false
+	}
+	switch m.Type {
+	case labels.MatchEqual:
+		return len(m.Value) == 3 && m.Value[0] == '5' && m.Value[1] >= '0' && m.Value[1] <= '9' && m.Value[2] >= '0' && m.Value[2] <= '9'
+	case labels.MatchRegexp:
+		return oneOf(m.Value, "5..", "5[0-9]{2}", "5[0-9][0-9]", `5\d\d`, `5\d{2}`)
+	}
+	return false
+}
+
+func httpStatusLabel(name string) bool {
+	return oneOf(name, "status", "status_code", "code", "http_status", "http_status_code", "http_response_status_code", "response_code")
+}
+
+func requestCountMetric(metric string) bool {
+	return metric == "traces_spanmetrics_calls_total" ||
+		(strings.Contains(metric, "request") || strings.Contains(metric, "response")) &&
+			(strings.HasSuffix(metric, "_total") || strings.HasSuffix(metric, "_count"))
+}
+
+func unwrapPromQL(expr parser.Expr) parser.Expr {
+	for {
+		paren, ok := expr.(*parser.ParenExpr)
+		if !ok {
+			return expr
+		}
+		expr = paren.Expr
+	}
+}
+
+func rateSelector(expr parser.Expr) *parser.VectorSelector {
+	expr = unwrapPromQL(expr)
+	if aggregate, ok := expr.(*parser.AggregateExpr); ok && aggregate.Op == parser.SUM {
+		expr = unwrapPromQL(aggregate.Expr)
+	}
+	if call, ok := expr.(*parser.Call); ok && oneOf(call.Func.Name, "rate", "irate", "increase") {
+		if window, ok := unwrapPromQL(call.Args[0]).(*parser.MatrixSelector); ok {
+			selector, _ := window.VectorSelector.(*parser.VectorSelector)
+			return selector
 		}
 	}
-	return ""
+	return nil
 }
 
 func bindComparison(slot TemplateSlot, refs []string, bindings map[string]TemplateBinding, r *resolver) {

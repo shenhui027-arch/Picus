@@ -1,0 +1,237 @@
+/* Standalone presentation & offline export stylesheet (light default + dark option). */
+
+.report-theme-light,
+html[data-theme='light'] {
+  --color-bg: #ffffff;
+  --color-sidebar: #f8fafc;
+  --color-panel: #ffffff;
+  --color-panel-2: #f1f5f9;
+  --color-line: #e2e8f0;
+  --color-line-strong: #cbd5e1;
+  --color-fg: #0f172a;
+  --color-muted: #475569;
+  --color-dim: #64748b;
+  --color-accent: #4f46e5;
+  --color-accent-fg: #4f46e5;
+  --color-accent-soft: #eef2ff;
+  --color-accent-text: #4338ca;
+  --color-ok: #059669;
+  --color-ok-soft: #ecfdf5;
+  --color-ok-line: #a7f3d0;
+  --color-warn: #d97706;
+  --color-warn-soft: #fffbeb;
+  --color-bad: #dc2626;
+  --color-bad-soft: #fef2f2;
+  --color-bad-line: #fecaca;
+  --color-bad-text: #b91c1c;
+  --color-info: #2563eb;
+  --color-info-soft: #eff6ff;
+  --color-selected: #eef2ff;
+  --color-code-bg: #f8fafc;
+  --color-code-fg: #1e293b;
+  --color-mark: #fef08a;
+  --color-bar: #64748b;
+  --color-series-1: #2563eb;
+  --color-series-2: #059669;
+  --color-series-3: #d97706;
+  --color-series-4: #7c3aed;
+  --color-series-5: #dc2626;
+  --color-series-6: #0891b2;
+  --color-topo-app-bg: #ffedd5;
+  --color-topo-app-line: #ea580c;
+  --color-topo-app-fg: #7c2d12;
+  --color-topo-svc-bg: #e0e7ff;
+  --color-topo-svc-line: #4f46e5;
+  --color-topo-svc-fg: #312e81;
+  --color-topo-wl-bg: #cffafe;
+  --color-topo-wl-line: #0891b2;
+  --color-topo-wl-fg: #164e63;
+  --color-topo-mw-bg: #d1fae5;
+  --color-topo-mw-line: #059669;
+  --color-topo-mw-fg: #064e3b;
+  --color-topo-dev-bg: #f1f5f9;
+  --color-topo-dev-line: #64748b;
+  --color-topo-dev-fg: #1e293b;
+  --color-topo-net-bg: #f4f4f5;
+  --color-topo-net-line: #71717a;
+  --color-topo-net-fg: #27272a;
+  --color-topo-card: #f8fafc;
+  --color-topo-card-line: #cbd5e1;
+  --color-topo-flow: #64748b;
+  --font-sans: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  --font-mono: 'Cascadia Mono', 'SF Mono', Consolas, 'Liberation Mono', Menlo, ui-monospace, monospace;
+  color: var(--color-fg);
+  background: var(--color-bg);
+}
+
+.report-theme-dark,
+html[data-theme='dark'] {
+  --color-bg: #0b0b0f;
+  --color-sidebar: #0f0f14;
+  --color-panel: #121218;
+  --color-panel-2: #1c1c24;
+  --color-line: #26262f;
+  --color-line-strong: #34343f;
+  --color-fg: #ececf1;
+  --color-muted: #a1a1ae;
+  --color-dim: #7c7c8a;
+  --color-accent: #6d4aff;
+  --color-accent-fg: #a78bfa;
+  --color-accent-soft: #1e1936;
+  --color-accent-text: #c4b5fd;
+  --color-ok: #4ade80;
+  --color-ok-soft: #0f2a1a;
+  --color-ok-line: #14532d;
+  --color-warn: #fbbf24;
+  --color-warn-soft: #2a1f0a;
+  --color-bad: #f87171;
+  --color-bad-soft: #2a1215;
+  --color-bad-line: #7f1d1d;
+  --color-bad-text: #fca5a5;
+  --color-info: #60a5fa;
+  --color-info-soft: #0f1f33;
+  --color-selected: #171327;
+  --color-code-bg: #08080b;
+  --color-code-fg: #d4d4dc;
+  --color-mark: #3b2f73;
+  --color-bar: #3f3f4d;
+  --color-series-1: #60a5fa;
+  --color-series-2: #4ade80;
+  --color-series-3: #fbbf24;
+  --color-series-4: #a78bfa;
+  --color-series-5: #f87171;
+  --color-series-6: #2dd4bf;
+  --color-topo-app-bg: #7c2d12;
+  --color-topo-app-line: #f97316;
+  --color-topo-app-fg: #ffedd5;
+  --color-topo-svc-bg: #312e81;
+  --color-topo-svc-line: #818cf8;
+  --color-topo-svc-fg: #e0e7ff;
+  --color-topo-wl-bg: #164e63;
+  --color-topo-wl-line: #22d3ee;
+  --color-topo-wl-fg: #cffafe;
+  --color-topo-mw-bg: #064e3b;
+  --color-topo-mw-line: #34d399;
+  --color-topo-mw-fg: #d1fae5;
+  --color-topo-dev-bg: #1e293b;
+  --color-topo-dev-line: #64748b;
+  --color-topo-dev-fg: #e2e8f0;
+  --color-topo-net-bg: #27272a;
+  --color-topo-net-line: #71717a;
+  --color-topo-net-fg: #e4e4e7;
+  --color-topo-card: #191921;
+  --color-topo-card-line: #2e2e3a;
+  --color-topo-flow: #5d7898;
+  --font-sans: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  --font-mono: 'Cascadia Mono', 'SF Mono', Consolas, 'Liberation Mono', Menlo, ui-monospace, monospace;
+  color: var(--color-fg);
+  background: var(--color-bg);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: auto;
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 22px;
+  -webkit-font-smoothing: antialiased;
+}
+
+[data-export-hide] {
+  display: none !important;
+}
+
+.report-static button {
+  cursor: default;
+  pointer-events: none;
+}
+
+.report-export-page {
+  max-width: 1020px;
+  margin: 0 auto;
+  padding: 32px 28px 48px;
+  background: var(--color-bg);
+  color: var(--color-fg);
+}
+
+.report-export-page table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.report-ssr-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.report-static-legend table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+/* 16:9 Presentation Slide Deck (1280 x 720) */
+
+.ppt-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.ppt-slide {
+  width: 1280px;
+  height: 720px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 38px 48px 28px;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.ppt-slide-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--color-line);
+  flex-shrink: 0;
+}
+
+.ppt-slide-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 16px;
+  padding: 18px 0 12px;
+  overflow: hidden;
+}
+
+.ppt-slide-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-line);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--color-dim);
+  flex-shrink: 0;
+}

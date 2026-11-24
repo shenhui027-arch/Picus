@@ -621,11 +621,46 @@ func (r *resolver) chart(b Block, s Source, data map[string]any, metrics *[]char
 				}
 			}
 			values, clipped = capCategories(values, min(20, cmp.Or(b.Limit, 20)))
+			for _, row := range values {
+				if s.Kind == "log_stats" {
+					if semantic := logSemantic(str(row["series"])); semantic != "" {
+						row["semantic"] = semantic
+					}
+				}
+			}
 			out["categories"] = values
+			if b.Kind == "bar" && !b.Stack && b.Key != "forecast" && len(values) > 0 &&
+				oneOf(cmp.Or(str(out["unit"]), str(values[0]["unit"])), "%", "ratio") &&
+				!slices.ContainsFunc(values, func(row map[string]any) bool {
+					unit := cmp.Or(str(row["unit"]), str(out["unit"]))
+					pct, ok := convertUnit(count(row["value"]), unit, "%")
+					return !ok || pct < 0 || pct > 100
+				}) {
+				unit := reportValueUnits(values, str(out["unit"]))
+				out["unit"], out["scale"] = unit, "percent_fixed"
+				if threshold, ok := out["threshold"].(ResolvedField); ok && threshold.State == "ok" {
+					value, ok := convertUnit(count(threshold.Value), cmp.Or(threshold.Unit, unit), unit)
+					if !ok {
+						return nil, false, "", Issue{Code: "pick_incompatible", Hint: "threshold unit is not a percentage or ratio"}
+					}
+					threshold.Value, threshold.Unit = value, unit
+					out["threshold"] = threshold
+				}
+				if b.ThresholdRef == nil && (s.Kind == "brief_host_disk" || b.TitleKey == "pages.panels.currentWaterlineTop") {
+					out["thresholds"] = []map[string]any{
+						{"value": 80, "unit": "%", "tone": "warn"},
+						{"value": 90, "unit": "%", "tone": "bad"},
+					}
+				}
+			}
 		}
 		clipped, state = clipped || partial, resultState(len(values))
 		if metrics != nil && state == "ok" {
-			*metrics = append(*metrics, chartValueMetrics(b.Ref, b.Pick, values))
+			metric := cmp.Or(str(data["metric"]), s.Metric)
+			if s.Kind == "query_promql" {
+				metric = cmp.Or(promChartIdentity(str(data["query"])).metric, metric)
+			}
+			*metrics = append(*metrics, chartValueMetrics(b.Ref, b.Pick, values, metricPolarity(metric, "")))
 		}
 	case oneOf(b.Kind, "gauge", "progress"):
 		if !oneOf(b.Pick, "value", "series.last") {
@@ -674,7 +709,7 @@ func (r *resolver) chart(b Block, s Source, data map[string]any, metrics *[]char
 		}
 		out["points"], clipped, state = points, trimmed, resultState(len(points))
 		if metrics != nil && state == "ok" {
-			*metrics = append(*metrics, chartValueMetrics(b.Ref, b.Pick, points))
+			*metrics = append(*metrics, chartValueMetrics(b.Ref, b.Pick, points, "neutral"))
 		}
 	case b.Kind == "sankey":
 		if b.Pick != "links" {
@@ -704,7 +739,7 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 	series := []chartLine{}
 	raw := list(data["series"])
 	var identity chartIdentity
-	if b.ChartStats && s.Kind == "query_promql" {
+	if s.Kind == "query_promql" {
 		identity = promChartIdentity(str(data["query"]))
 	}
 	if s.Kind == "log_stats" {
@@ -734,7 +769,7 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 		}
 		selected++
 		label := observationLabel{text: cmp.Or(labels[by], str(row["label"]), labelName(labels))}
-		if b.ChartStats {
+		if b.ChartStats || identity.labelKey != "" {
 			label = chartSeriesName(identity, s, data, row, labels, by)
 		}
 		visible[label.text] = true
@@ -776,6 +811,14 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 			}
 		}
 		resolved := map[string]any{"label": label.text, "labels": labels, "points": pointValues, "original_unit": unit, "unit": cmp.Or(b.Unit, unit)}
+		semantic := logSemantic(labels["level"])
+		if semantic == "" && identity.labelKey == "errorRate" {
+			semantic = "error"
+		}
+		if semantic != "" {
+			resolved["semantic"] = semantic
+		}
+		resolved["polarity"] = metricPolarity(cmp.Or(identity.metric, metric), cmp.Or(identity.labelKey, semantic))
 		if label.key != "" {
 			resolved["label_key"], resolved["label_params"] = label.key, label.params
 		}
@@ -850,7 +893,7 @@ func chartValues(b Block, s Source, data map[string]any) ([]map[string]any, bool
 		}
 		for _, key := range []string{"pass", "warn", "fail", "nodata"} {
 			if n, ok := numberValue(data[key]); ok {
-				out = append(out, map[string]any{"key": key, "label": key, "value": n, "unit": "count"})
+				out = append(out, map[string]any{"key": key, "label": key, "label_key": "pages.inspection." + key, "value": n, "unit": "count"})
 			}
 		}
 		return out, false, nil

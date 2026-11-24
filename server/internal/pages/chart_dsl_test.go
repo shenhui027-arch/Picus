@@ -98,3 +98,48 @@ func TestTemplateDraftUsesBoundSources(t *testing.T) {
 		}
 	}
 }
+
+func TestReportVisualMetadata(t *testing.T) {
+	sources := map[string]Source{
+		"E1": testSource("log_stats", `{"timeline":{"points":[{"time":"2026-11-24T08:00:00Z","counts":{"error":2,"info":8,"warn":1}},{"time":"2026-11-24T08:05:00Z","counts":{"error":3,"info":12,"warn":1}}]}}`),
+		"E2": testSource("brief_host_disk", `{"categories":[{"label":"host-a","value":23,"unit":"%"}]}`),
+		"E3": testSource("brief_host_disk", `{"categories":[{"label":"host-a","value":123,"unit":"%"}]}`),
+	}
+	daily, _ := Template("daily-health-brief")
+	slot, _ := templateSlot(daily, "waterline")
+	disk := sources["E2"]
+	disk.Ref = "E2"
+	if pick, ok := draftPick(daily, slot, disk, newResolver(sources), nil); !ok || pick != "categories" {
+		t.Fatalf("daily brief lost its disk categories: %q", pick)
+	}
+	doc := Document{Header: Header{Title: "Service review"}, Blocks: []Block{
+		{Type: "chart", Key: "trend", TitleKey: "pages.panels.metricTrend", Kind: "line", Ref: "E1", Pick: "series", ChartStats: true},
+		{Type: "chart", Key: "waterline", Kind: "bar", Ref: "E2", Pick: "categories", Unit: "%"},
+		{Type: "chart", Key: "forecast", Kind: "bar", Ref: "E3", Pick: "categories", Unit: "%"},
+	}}
+	snapshot, err := Resolve(doc, "en", sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := make(map[string]ResolvedBlock)
+	for _, b := range snapshot.Blocks {
+		blocks[b.Key] = b
+	}
+	trend := blocks["trend"]
+	series := trend.Data.(map[string]any)["series"].([]map[string]any)
+	for i, want := range []struct{ semantic, polarity string }{{"error", "lower_better"}, {"info", "neutral"}, {"warn", "lower_better"}} {
+		if series[i]["semantic"] != want.semantic {
+			t.Errorf("series %d = %+v", i, series[i])
+		}
+		items := snapshot.Blocks[i].Data.(map[string]any)["items"].([]ResolvedField)
+		if items[1].LabelKey != "pages.metrics.peak" || items[3].Polarity != want.polarity {
+			t.Errorf("KPI = %+v", items)
+		}
+	}
+	waterline := blocks["waterline"].Data.(map[string]any)
+	forecast := blocks["forecast"].Data.(map[string]any)
+	if trend.Title != "" || trend.TitleKey != "pages.panels.metricTrend" || waterline["scale"] != "percent_fixed" ||
+		len(waterline["thresholds"].([]map[string]any)) != 2 || forecast["scale"] != nil {
+		t.Fatalf("inconsistent visual metadata: trend=%+v waterline=%+v forecast=%+v", trend, waterline, forecast)
+	}
+}

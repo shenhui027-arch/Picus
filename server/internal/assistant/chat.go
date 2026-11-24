@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/llm"
+	"picus/internal/pages"
 )
 
 const (
@@ -36,6 +38,7 @@ type replyOptions struct {
 	Reasoning    string `json:"reasoning"`
 	Language     string `json:"language"`
 	ReplyTo      int64  `json:"reply_to_message_id,omitempty"`
+	TemplateKey  string `json:"template_key,omitempty"`
 	// Context is the page object the asker is looking at; it only shapes this turn and is not stored.
 	Context *pageContext `json:"context"`
 }
@@ -198,6 +201,25 @@ func filterKnowledgeTools(tools []agent.Tool, useKnowledge bool) []agent.Tool {
 func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User, id int64, opts replyOptions,
 	begin func(ctx context.Context, modelName string) (turn, error)) {
 	ctx := r.Context()
+	var pageHistory pageHistoryContext
+	var selected *pages.PageTemplate
+	templateKey := strings.TrimSpace(opts.TemplateKey)
+	if templateKey != "" {
+		if m.pages == nil {
+			writePageIssues(w, http.StatusBadRequest, []pages.Issue{{At: "template_key", Code: "template_not_found"}})
+			return
+		}
+		t, ok, err := pages.LoadTemplate(ctx, m.pool, user.ID, templateKey)
+		if m.failed(w, r, err) {
+			return
+		}
+		if !ok || !t.AssistantEligible {
+			writePageIssues(w, http.StatusBadRequest, []pages.Issue{{At: "template_key", Code: "template_not_found"}})
+			return
+		}
+		t.Key = templateKey
+		selected = &t
+	}
 	client, model, err := m.pickModel(ctx, opts.ModelID)
 	if errors.Is(err, llm.ErrNoModel) {
 		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.no_model", "还没有配置可用的模型，请先在「设置 → 模型」里添加并指定对话的默认模型")
@@ -245,7 +267,6 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	// Only here, in the console, is someone there to answer.
 	ask := &asking{inARow: questionsInARow(turn.prior, turn.user.ID), fixed: m.cursorQuestions}
 	tools = m.replyTools(ctx, tools, asker, id, turn.content, opts.UseKnowledge, ask)
-	var pageHistory pageHistoryContext
 	if m.pages != nil {
 		p := pageRefs{db: m.pool, user: asker, conversation: id, before: turn.assistant.ID, tools: pageReadTools(tools)}
 		pageHistory.refs, err = p.history(ctx, opts.ReplyTo)
@@ -257,9 +278,9 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 			m.log.Warn("list revisable pages", "conversation", id, "error", err)
 		}
 		if templates, err := m.pages.PersonalTemplates(ctx, asker.ID); err == nil {
-			pageHistory.personalTemplates = templates
+			pageHistory.personalTemplates = slices.DeleteFunc(templates, func(p pages.PersonalTemplate) bool { return !p.AssistantEligible() })
 		}
-		tools = append(tools, m.pageTool(turn, tools, opts.Language))
+		tools = append(tools, m.pageTool(turn, tools, opts.Language, templateKey))
 	}
 	content := turn.content
 	if q := answeredBy(turn.prior)[turn.user.ID]; q != nil {
@@ -268,6 +289,9 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	if opts.Context != nil {
 		// Data in the user turn, never in the instructions; the stored message stays as typed.
 		content = opts.Context.framed() + "\n\n" + content
+	}
+	if selected != nil {
+		content += pageTemplateNote(*selected)
 	}
 
 	stream, err := newStream(w, cancel)

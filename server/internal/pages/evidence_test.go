@@ -30,7 +30,7 @@ func TestEvidenceGroupsRepeatedToolResults(t *testing.T) {
 	if len(rows) != 3 || data["total"] != 20 || counts["normal"] != 17 || counts["empty"] != 2 || counts["abnormal"] != 1 {
 		t.Fatalf("evidence = %+v", data)
 	}
-	if rows[0]["finding"] != "检查了 17 个时间窗" || len(rows[0]["refs"].([]string)) != 17 ||
+	if rows[0]["finding_key"] != "pages.evidence.group_windows" || len(rows[0]["refs"].([]string)) != 17 ||
 		rows[1]["count"] != 2 || rows[2]["finding"] != "trace check" || len(snapshot.Blocks[0].Refs) != 20 {
 		t.Fatalf("grouped rows or evidence references were lost: %+v", data)
 	}

@@ -20,6 +20,7 @@ const (
 	MaxSnapshotBytes   = 256 * 1024
 	headerTitleLimit   = 80
 	headerSummaryLimit = 240
+	headerPointsLimit  = 3
 	headerBadgeLimit   = 4
 	textBlockLimit     = 2
 	textBodyLimit      = 200
@@ -36,6 +37,8 @@ type Header struct {
 	TitleKey   string   `json:"title_key,omitempty"`
 	Summary    string   `json:"summary,omitempty"`
 	SummaryKey string   `json:"summary_key,omitempty"`
+	Points     []string `json:"points,omitempty"`
+	Tone       string   `json:"tone,omitempty"`
 	Refs       []string `json:"refs,omitempty"`
 	Badges     []Field  `json:"badges,omitempty"`
 }
@@ -618,6 +621,18 @@ func Validate(doc Document, language string) (Document, error) {
 	if IsProtocolText(header.Summary) || !validLabel(header.Summary, header.SummaryKey, headerSummaryLimit) {
 		return Document{}, Issue{At: "header.summary", Code: "schema_invalid", Hint: fmt.Sprintf("omit it or use plain prose up to %d characters, or a summary_key on its own", headerSummaryLimit)}
 	}
+	if len(header.Points) > headerPointsLimit || header.Tone != "" && !oneOf(header.Tone, "ok", "warn", "bad", "info") {
+		at, hint := "header.tone", "use ok, warn, bad or info"
+		if len(header.Points) > headerPointsLimit {
+			at, hint = "header.points", "use at most three points"
+		}
+		return Document{}, Issue{At: at, Code: "schema_invalid", Hint: hint}
+	}
+	for i, point := range header.Points {
+		if !present(point) || !short(point, headerSummaryLimit) || !safeMarkdown(point) || IsProtocolText(point) || strings.ContainsAny(point, "\r\n") {
+			return Document{}, Issue{At: fmt.Sprintf("header.points[%d]", i), Code: "schema_invalid", Hint: "use one line of reader-facing prose up to 240 characters"}
+		}
+	}
 	if len(header.Badges) > headerBadgeLimit {
 		return Document{}, Issue{At: "header.badges", Code: "schema_invalid", Hint: "use at most four badges"}
 	}
@@ -673,6 +688,9 @@ func References(doc Document) []string {
 		for _, ref := range blockRefs(b) {
 			refs = appendRef(refs, ref)
 		}
+	}
+	for _, ref := range doc.Header.Refs {
+		refs = appendRef(refs, ref)
 	}
 	return refs
 }

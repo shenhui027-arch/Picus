@@ -88,13 +88,15 @@ export default function ChartBlock({
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-dim">
           <span className="min-w-0 truncate">{data.highlight?.text || ''}</span>
           {!hideToolbar && (
-            <IconButton
-              label={showTable ? t('chart.showChart') : t('chart.showTable')}
-              aria-pressed={showTable}
-              onClick={toggleTable}
-            >
-              {showTable ? <BarChart3 size={13} /> : <TableIcon size={13} />}
-            </IconButton>
+            <span className="print:hidden" data-export-hide="">
+              <IconButton
+                label={showTable ? t('chart.showChart') : t('chart.showTable')}
+                aria-pressed={showTable}
+                onClick={toggleTable}
+              >
+                {showTable ? <BarChart3 size={13} /> : <TableIcon size={13} />}
+              </IconButton>
+            </span>
           )}
         </div>
       )}
