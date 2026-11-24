@@ -97,6 +97,7 @@ export function VersionView({ version, definition, catalog, restorable, onRestor
           <RefsContext.Provider value={refs}>
             <Inspector
               node={nodes.find(node => node.id === kept.id) ?? kept} catalog={catalog} issues={[]} readOnly
+              steps={definition.steps} edges={definition.edges}
               limitsValue={{ max_concurrent: definition.max_concurrent, dedupe_minutes: definition.dedupe_minutes }}
               onLimits={noop} onStep={noop} onTrigger={noop} onDelete={noop} onClose={close}
             />

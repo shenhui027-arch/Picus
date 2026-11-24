@@ -1,0 +1,405 @@
+package pages
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/auth"
+	"picus/internal/httpapi"
+)
+
+const pageSize = 24
+
+func (s *Service) Register(r *httpapi.Router) {
+	const base = "/api/v1/pages"
+	r.Handle("GET "+base, "viewer", s.gallery)
+	r.Handle("GET "+base+"/templates", "viewer", func(w http.ResponseWriter, _ *http.Request, _ auth.User) {
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": Templates()})
+	})
+	r.Handle("GET "+base+"/personal-templates", "viewer", s.listPersonalTemplates)
+	r.Handle("POST "+base+"/{id}/templates", "viewer", s.savePersonalTemplate)
+	r.Handle("GET "+base+"/{id}", "viewer", s.detail)
+	r.Handle("GET "+base+"/{id}/versions/{version}", "viewer", s.detail)
+	r.Handle("PATCH "+base+"/{id}/visibility", "viewer", s.visibility)
+	r.Handle("DELETE "+base+"/{id}", "viewer", s.remove)
+	r.Handle("POST "+base+"/{id}/restore", "admin", s.restore)
+}
+
+type galleryFilter struct {
+	tab, source, query string
+	sourceID           int64
+	page               int
+	mine               bool
+	from, to           *time.Time
+}
+
+type pageSummary struct {
+	ID                  int64        `json:"id"`
+	Kind                string       `json:"kind"`
+	SourceType          string       `json:"source_type"`
+	SourceID            int64        `json:"source_id"`
+	OwnerID             *int64       `json:"owner_id"`
+	Visibility          string       `json:"visibility"`
+	Language            string       `json:"language"`
+	Title               string       `json:"title"`
+	TitleKey            string       `json:"title_key,omitempty"`
+	Summary             string       `json:"summary"`
+	SummaryKey          string       `json:"summary_key,omitempty"`
+	Object              string       `json:"object"`
+	Status              string       `json:"status"`
+	CurrentVersion      int          `json:"current_version"`
+	UpdatedAt           time.Time    `json:"updated_at"`
+	Path                string       `json:"path"`
+	OpenPath            string       `json:"open_path"`
+	Cover               []CoverBlock `json:"cover"`
+	Partial             bool         `json:"partial"`
+	CanManageVisibility bool         `json:"can_manage_visibility"`
+	CanDelete           bool         `json:"can_delete"`
+}
+
+func (p *pageSummary) canManage(u auth.User) bool {
+	return u.Can("admin") || (p.OwnerID != nil && *p.OwnerID == u.ID)
+}
+
+func (p *pageSummary) link(u auth.User, incidentID *int64) {
+	p.Path = "/reports/" + strconv.FormatInt(p.ID, 10)
+	p.OpenPath = p.Path
+	if incidentID != nil {
+		p.OpenPath = "/incidents/" + strconv.FormatInt(*incidentID, 10) + "?report=" + strconv.FormatInt(p.SourceID, 10)
+	}
+	p.CanManageVisibility = p.canManage(u)
+	p.CanDelete = p.CanManageVisibility && !native(p.Kind)
+}
+
+type galleryResult struct {
+	Items    []pageSummary  `json:"items"`
+	Counts   map[string]int `json:"counts"`
+	Total    int            `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"page_size"`
+}
+
+func readFilter(r *http.Request) (galleryFilter, bool) {
+	q := r.URL.Query()
+	f := galleryFilter{tab: q.Get("tab"), source: q.Get("source"), query: strings.ToLower(strings.TrimSpace(q.Get("q"))), page: 1}
+	switch f.tab {
+	case "":
+		f.tab = "all"
+	case "all", "investigation", "inspection", "brief", "conversation":
+	default:
+		return f, false
+	}
+	switch f.source {
+	case "", "report", "inspection_run", "workflow_run", "conversation":
+	default:
+		return f, false
+	}
+	if raw := q.Get("source_id"); raw != "" {
+		var err error
+		if f.sourceID, err = strconv.ParseInt(raw, 10, 64); err != nil || f.sourceID < 1 || f.source == "" {
+			return f, false
+		}
+	}
+	if raw := q.Get("page"); raw != "" {
+		var err error
+		if f.page, err = strconv.Atoi(raw); err != nil || f.page < 1 || f.page > 1_000_000 {
+			return f, false
+		}
+	}
+	if raw := q.Get("mine"); raw != "" {
+		var err error
+		if f.mine, err = strconv.ParseBool(raw); err != nil {
+			return f, false
+		}
+	}
+	for key, date := range map[string]**time.Time{"from": &f.from, "to": &f.to} {
+		if raw := q.Get(key); raw != "" {
+			parsed, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				return f, false
+			}
+			*date = &parsed
+		}
+	}
+	return f, utf8.RuneCountInString(f.query) <= 100 && (f.from == nil || f.to == nil || f.from.Before(*f.to))
+}
+
+const summaryColumns = `p.id, p.kind, p.source_type, p.source_id, p.owner_id, p.visibility, p.language,
+	p.title, p.summary, p.object, p.status, p.current_version, p.updated_at, i.id`
+
+const sourceJoins = ` LEFT JOIN investigation_reports r ON r.id = p.report_id
+	LEFT JOIN incidents i ON i.id = r.incident_id `
+
+const pageScope = `p.min_role = ANY($1::text[]) AND (p.visibility = 'platform' OR p.owner_id = $2 OR $3) AND ` + livePageSource
+
+func allowedSourceRefs(sources string) string {
+	return `ARRAY(SELECT s.ref FROM jsonb_to_recordset(` + sources + `) AS s(
+		ref text, min_role text, source_type text, source_id bigint, owner_id bigint) WHERE ` + permittedSource + `)`
+}
+
+func scanSummary(row pgx.Row, p *pageSummary, incidentID **int64, extra ...any) error {
+	fields := []any{&p.ID, &p.Kind, &p.SourceType, &p.SourceID, &p.OwnerID, &p.Visibility, &p.Language,
+		&p.Title, &p.Summary, &p.Object, &p.Status, &p.CurrentVersion, &p.UpdatedAt, incidentID}
+	return row.Scan(append(fields, extra...)...)
+}
+
+func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
+	f, ok := readFilter(r)
+	if !ok {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "pages.invalid_filter", "画廊筛选条件无效")
+		return
+	}
+	rows, err := s.pool.Query(r.Context(), `SELECT `+summaryColumns+`, p.cover, p.access->'header', p.access->'blocks',
+		COALESCE(p.access->>'title_key', ''), COALESCE(p.access->>'summary_key', ''),
+		`+allowedSourceRefs("p.access->'sources'")+` FROM pages p `+sourceJoins+
+		` WHERE p.deleted_at IS NULL AND `+pageScope+`
+		AND ($4 = '' OR p.source_type = $4) AND ($5::bigint = 0 OR p.source_id = $5)
+		AND (NOT $6 OR p.owner_id = $2)
+		AND ($7::timestamptz IS NULL OR p.updated_at >= $7)
+		AND ($8::timestamptz IS NULL OR p.updated_at < $8)
+		ORDER BY p.updated_at DESC, p.id DESC`,
+		rolesOf(u), u.ID, u.Can("admin"), f.source, f.sourceID, f.mine, f.from, f.to)
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	defer rows.Close()
+	out := galleryResult{Items: []pageSummary{}, Page: f.page, PageSize: pageSize,
+		Counts: map[string]int{"all": 0, "investigation": 0, "inspection": 0, "brief": 0, "conversation": 0}}
+	for rows.Next() {
+		var p pageSummary
+		var incidentID *int64
+		var header, blocks, cover []byte
+		var allowed []string
+		if err := scanSummary(rows, &p, &incidentID, &cover, &header, &blocks, &p.TitleKey, &p.SummaryKey, &allowed); err != nil {
+			httpapi.Fail(s.log, w, r, err)
+			return
+		}
+		var access snapshotAccess
+		if err := json.Unmarshal(header, &access.Header); err != nil {
+			httpapi.Fail(s.log, w, r, err)
+			return
+		}
+		if err := json.Unmarshal(blocks, &access.Blocks); err != nil {
+			httpapi.Fail(s.log, w, r, err)
+			return
+		}
+		visible := access.visibleBlocks(allowed)
+		if len(visible) == 0 {
+			continue
+		}
+		showHeader := coversRefs(allowed, access.Header)
+		if !showHeader {
+			p.Title, p.Summary, p.Object = "", "", ""
+			p.TitleKey, p.SummaryKey = "", ""
+		}
+		haystack := strings.ToLower(p.Title + "\n" + p.Summary + "\n" + p.Object)
+		if !strings.Contains(haystack, f.query) {
+			continue
+		}
+		out.Counts["all"]++
+		out.Counts[p.Kind]++
+		if f.tab != "all" && f.tab != p.Kind {
+			continue
+		}
+		out.Total++
+		if out.Total <= (f.page-1)*pageSize || len(out.Items) == pageSize {
+			continue
+		}
+		p.Cover, err = visibleCover(cover, visible)
+		if err != nil {
+			httpapi.Fail(s.log, w, r, err)
+			return
+		}
+		p.Partial = !showHeader || len(visible) != len(access.Blocks)
+		p.link(u, incidentID)
+		out.Items = append(out.Items, p)
+	}
+	if err := rows.Err(); err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+type pageDetail struct {
+	pageSummary
+	Version          int       `json:"version"`
+	VersionPath      string    `json:"version_path"`
+	TemplateKey      string    `json:"template_key,omitempty"`
+	TemplateTitle    string    `json:"template_title,omitempty"`
+	TemplateTitleKey string    `json:"template_title_key,omitempty"`
+	TemplateVersion  int       `json:"template_version,omitempty"`
+	PublishedAt      time.Time `json:"published_at"`
+	Snapshot         Snapshot  `json:"snapshot"`
+}
+
+func (s *Service) detail(w http.ResponseWriter, r *http.Request, u auth.User) {
+	id, valid := positiveID(r.PathValue("id"))
+	var version int64
+	if raw := r.PathValue("version"); raw != "" {
+		var good bool
+		version, good = positiveID(raw)
+		valid = valid && good && version <= 2147483647
+	}
+	if !valid {
+		s.writeError(w, r, errNotFound)
+		return
+	}
+	var p pageDetail
+	var incidentID *int64
+	var resolved, cover []byte
+	var allowed []string
+	err := scanSummary(s.pool.QueryRow(r.Context(), `SELECT `+summaryColumns+`,
+		v.version, v.resolved, v.template_key, v.template_version, v.created_at, v.status, v.object, v.language, v.cover,
+		`+allowedSourceRefs("v.resolved::jsonb->'sources'")+`
+		FROM pages p `+sourceJoins+` JOIN page_versions v ON v.page_id = p.id
+		AND v.version = COALESCE(NULLIF($5::integer, 0), p.current_version)
+		WHERE p.id = $4 AND p.deleted_at IS NULL AND v.min_role = ANY($1::text[]) AND `+pageScope,
+		rolesOf(u), u.ID, u.Can("admin"), id, version), &p.pageSummary, &incidentID,
+		&p.Version, &resolved, &p.TemplateKey, &p.TemplateVersion, &p.PublishedAt, &p.Status, &p.Object, &p.Language, &cover, &allowed)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	var snapshot Snapshot
+	if err := json.Unmarshal(resolved, &snapshot); err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	shown, headerAllowed, partial := filterSnapshot(snapshot, allowed)
+	if len(shown.Blocks) == 0 {
+		s.writeError(w, r, errNotFound)
+		return
+	}
+	p.Snapshot, p.Partial = shown, partial
+	p.Title, p.Summary = shown.Header.Title, shown.Header.Summary
+	p.TitleKey, p.SummaryKey = shown.Header.TitleKey, shown.Header.SummaryKey
+	if template, ok := templateVersion(p.TemplateKey, p.TemplateVersion); ok {
+		p.TemplateTitle, p.TemplateTitleKey = template.Title, template.titleKey()
+	}
+	if !headerAllowed {
+		p.Object = ""
+	}
+	p.Cover, err = visibleCover(cover, accessOf(snapshot).visibleBlocks(allowed))
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	p.link(u, incidentID)
+	p.VersionPath = p.Path + "/v/" + strconv.Itoa(p.Version)
+	httpapi.WriteJSON(w, http.StatusOK, p)
+}
+
+func positiveID(raw string) (int64, bool) {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	return id, err == nil && id > 0
+}
+
+func (s *Service) writeError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, errNotFound):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "pages.not_found", "页面或版本不存在")
+	case errors.Is(err, errForbidden):
+		httpapi.WriteErrorCode(w, http.StatusForbidden, "pages.forbidden", "没有权限执行该页面操作")
+	default:
+		httpapi.Fail(s.log, w, r, err)
+	}
+}
+
+func (s *Service) visibility(w http.ResponseWriter, r *http.Request, u auth.User) {
+	var body struct {
+		Visibility string `json:"visibility"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	if body.Visibility != "private" && body.Visibility != "platform" {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "pages.invalid_visibility", "可见范围无效")
+		return
+	}
+	s.mutate(w, r, u, "visibility", body.Visibility)
+}
+
+func (s *Service) remove(w http.ResponseWriter, r *http.Request, u auth.User) {
+	s.mutate(w, r, u, "delete", "")
+}
+
+func (s *Service) restore(w http.ResponseWriter, r *http.Request, u auth.User) {
+	s.mutate(w, r, u, "restore", "")
+}
+
+func (s *Service) mutate(w http.ResponseWriter, r *http.Request, u auth.User, action, visibility string) {
+	id, ok := positiveID(r.PathValue("id"))
+	if !ok {
+		s.writeError(w, r, errNotFound)
+		return
+	}
+	ctx := r.Context()
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		p, err := findMutable(ctx, tx, id, u, action == "restore")
+		if err != nil {
+			return err
+		}
+		if !p.canManage(u) || (action != "visibility" && native(p.Kind)) {
+			return errForbidden
+		}
+		var detail map[string]any
+		switch action {
+		case "visibility":
+			if p.Visibility == visibility {
+				return nil
+			}
+			_, err = tx.Exec(ctx, `UPDATE pages SET visibility = $2 WHERE id = $1`, id, visibility)
+			detail = map[string]any{"visibility": visibility}
+		case "delete":
+			_, err = tx.Exec(ctx, `UPDATE pages SET deleted_at = now() WHERE id = $1`, id)
+		case "restore":
+			_, err = tx.Exec(ctx, `UPDATE pages SET deleted_at = NULL WHERE id = $1`, id)
+		}
+		if err != nil {
+			return err
+		}
+		return auth.AuditDetailIn(ctx, tx, u.Username, "pages."+action, pageTarget(id), detail)
+	})
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if action == "visibility" {
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"id": id, "visibility": visibility, "path": "/reports/" + strconv.FormatInt(id, 10)})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func findMutable(ctx context.Context, tx pgx.Tx, id int64, u auth.User, restoring bool) (pageSummary, error) {
+	var p pageSummary
+	var blocks []byte
+	var allowed []string
+	err := tx.QueryRow(ctx, `SELECT p.kind, p.owner_id, p.visibility, p.access->'blocks', `+
+		allowedSourceRefs("p.access->'sources'")+` FROM pages p `+sourceJoins+
+		` WHERE p.id = $4 AND `+pageScope+` AND (
+			(NOT $5 AND p.deleted_at IS NULL) OR ($5 AND p.deleted_at > now() - interval '7 days'))
+		FOR UPDATE OF p`,
+		rolesOf(u), u.ID, u.Can("admin"), id, restoring).Scan(&p.Kind, &p.OwnerID, &p.Visibility, &blocks, &allowed)
+	if err != nil {
+		return p, err
+	}
+	var access snapshotAccess
+	if err := json.Unmarshal(blocks, &access.Blocks); err != nil {
+		return p, err
+	}
+	if len(access.visibleBlocks(allowed)) == 0 {
+		return p, errNotFound
+	}
+	return p, nil
+}

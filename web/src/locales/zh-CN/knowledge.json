@@ -1,4 +1,10 @@
 {
+  "hubTitle": "知识中心",
+  "tabs": {
+    "documents": "文档管理",
+    "search": "文档检索",
+    "repos": "代码仓库"
+  },
   "pack": {
     "choose": "选择文件",
     "noFile": "还没有选择",
@@ -149,6 +155,11 @@
       "all": "全部",
       "text": "按标题、路径或维护人筛选",
       "textPlaceholder": "标题、路径或维护人"
+    },
+    "viewMode": {
+      "label": "视图切换",
+      "cards": "卡片视图",
+      "table": "表格视图"
     },
     "listLabel": "文档列表",
     "columns": {

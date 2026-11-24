@@ -21,6 +21,14 @@
       "notInGrafana": "這個資料來源不經 Grafana 存取"
     }
   },
+  "explore": {
+    "title": "資料探索",
+    "tabs": {
+      "metrics": "指標",
+      "logs": "日誌",
+      "traces": "呼叫鏈"
+    }
+  },
   "services": {
     "title": "服務監控",
     "empty": "還沒有發現任何服務",
@@ -48,7 +56,7 @@
       "errorRate": "錯誤率",
       "p99": "P99 延遲",
       "trend": "錯誤率趨勢",
-      "instances": "例項",
+      "instances": "實例",
       "dependencies": "依賴"
     },
     "noMatch": "沒有符合條件的服務",
@@ -58,6 +66,8 @@
     "namespaceFilter": "名稱空間篩選",
     "onlyAbnormal": "只看異常 · {{count}}",
     "rate": "{{value}} 次/秒",
+    "cardInstances_one": "{{count}} 個實例",
+    "cardInstances_other": "{{count}} 個實例",
     "liveness": {
       "up": "存活",
       "partial": "部分異常",
@@ -118,12 +128,14 @@
         "host": "主機程序"
       },
       "hostSystem": "主機系統元件",
+      "showRest": "展開其餘 {{count}} 個元件",
+      "collapseRest": "只看前 10 個",
       "noMatch": "沒有符合條件的元件",
       "alert_one": "{{count}} 個未接入呼叫鏈的元件存活檢查失敗",
       "alert_other": "{{count}} 個未接入呼叫鏈的元件存活檢查失敗",
-      "middleware": "對應的中介軟體例項",
+      "middleware": "對應的中介軟體實例",
       "monitors": "監控 {{name}}",
-      "monitorsHint": "它採集或管理這個例項，本身不是該例項",
+      "monitorsHint": "它採集或管理這個實例，本身不是該實例",
       "logs": "看日誌",
       "metrics": "看抓取指標",
       "onboard": {
@@ -136,10 +148,20 @@
         "copyFailed": "複製失敗，請手動選中"
       }
     },
-    "instancesHint": "例項數來自呼叫鏈上報的 service.instance.id",
+    "instancesHint": "實例數來自呼叫鏈上報的 service.instance.id",
     "sparkline": {
       "empty": "沒有趨勢資料",
-      "label": "{{name}} 錯誤率趨勢"
+      "label": "{{name}} 錯誤率趨勢",
+      "peak": "峰值 {{val}}"
+    },
+    "sort": {
+      "label": "排序",
+      "status": "按狀態",
+      "name": "按名稱",
+      "rps": "按請求量",
+      "errorRate": "按錯誤率",
+      "p99": "按 P99",
+      "instances": "按實例數"
     },
     "dependencies": {
       "none": "無下游",
@@ -185,6 +207,7 @@
     "queryClose": "關閉查詢",
     "chartLabel_one": "{{title}}，{{count}} 條曲線",
     "chartLabel_other": "{{title}}，{{count}} 條曲線",
+    "legendHint": "點選顯示/隱藏該序列；雙擊或按住 Shift 點選只看這一條",
     "panels": {
       "cpu": "CPU 使用率",
       "memory": "記憶體使用率",
@@ -269,13 +292,27 @@
     "limitHint": "顯示最近 {{count}} 條",
     "filters": {
       "service": "服務",
+      "endpoint": "端點",
+      "endpointPlaceholder": "操作或端點名",
       "status": "狀態",
       "minDuration": "耗時大於",
+      "durationRange": "耗時",
+      "durationScope": "耗時口徑",
+      "scopeTrace": "整條鏈",
+      "scopeSpan": "單個跨度",
+      "traceIdPlaceholder": "直接跳轉 Trace ID",
+      "addTag": "標籤過濾",
+      "tagKey": "屬性名",
+      "tagValue": "屬性值",
+      "applyTag": "新增條件",
       "error": "出錯",
       "ok": "正常"
     },
     "list": {
       "label": "呼叫鏈列表",
+      "show": "展開列表",
+      "hide": "收起列表",
+      "selectHint": "在左側選擇一條呼叫鏈檢視詳情",
       "table": "呼叫鏈",
       "startTime": "開始時間",
       "entry": "入口",
@@ -287,6 +324,19 @@
       "noServices": "還沒有服務上報呼叫鏈",
       "noServicesHint": "把應用的 OTLP 匯出地址指向本平台的 OTel Collector 後，呼叫鏈會出現在這裡。",
       "noMatch": "這段時間沒有符合條件的呼叫鏈"
+    },
+    "views": {
+      "tree": "瀑布樹",
+      "table": "跨度表",
+      "stats": "服務統計",
+      "logs": "關聯日誌"
+    },
+    "table": {
+      "selfTime": "自耗時"
+    },
+    "stats": {
+      "errors": "錯誤數",
+      "share": "耗時佔比"
     },
     "detail": {
       "label": "呼叫鏈詳情",
@@ -300,7 +350,58 @@
       "truncated": "這條呼叫鏈有 {{total}} 個跨度，只顯示前 {{shown}} 個；完整內容可以在 Grafana 裡看",
       "operation": "服務與操作",
       "failure": "{{service}} · {{name}}：{{message}}，耗時 {{duration}}",
-      "defaultFailure": "返回錯誤"
+      "defaultFailure": "返回錯誤",
+      "criticalPath": "高亮關鍵路徑",
+      "clockSkew": "{{count}} 個跨度存在時鐘偏差",
+      "clockSkewMs": "時鐘偏差 {{ms}} ms",
+      "attributes": "跨度屬性",
+      "spanLogs": "該跨度關聯日誌",
+      "noLogs": "未匹配到關聯日誌",
+      "serviceErrorLogs_one": "同服務這段時間有 {{count}} 條錯誤日誌",
+      "serviceErrorLogs_other": "同服務這段時間有 {{count}} 條錯誤日誌"
+    },
+    "compare": {
+      "title": "慢/快呼叫鏈對比",
+      "action": "對比",
+      "close": "退出對比",
+      "slow": "慢鏈",
+      "normal": "基線鏈",
+      "delta": "差值",
+      "missingSpan": "缺失",
+      "empty": "兩條呼叫鏈沒有可對齊的相同跨度",
+      "pickFirst": "選為對比基準",
+      "pickSecond": "與已選呼叫鏈對比",
+      "withThis": "點此與它做結構對比",
+      "cancel": "取消選擇"
+    }
+  },
+  "apm": {
+    "ebpf": "eBPF 無侵入採集",
+    "samplingUnknown": "取樣情況未知",
+    "traceMatches": "搜尋命中 {{traces}} 條呼叫鏈",
+    "traceMatchesLimited": "搜尋命中 {{traces}} 條呼叫鏈，已達搜尋上限",
+    "redObserved": "RED 來自 Prometheus 的 span 指標，僅反映已觀測的 span。取樣策略和指標生成在取樣之前還是之後均未知。",
+    "charts": {
+      "heatmap": "延遲分佈熱力圖"
+    },
+    "heatmap": {
+      "bucket": "延遲分桶",
+      "count": "請求數"
+    },
+    "profiling": {
+      "title": "持續剖析火焰圖",
+      "noData": "這段時間沒有採集到剖析資料",
+      "searchPlaceholder": "搜尋函式或符號",
+      "foldRuntime": "摺疊執行時幀",
+      "resetZoom": "還原縮放",
+      "fullscreen": "全屏檢視",
+      "hotspots": "自耗時熱點函式",
+      "types": {
+        "cpu": "CPU",
+        "alloc": "記憶體分配",
+        "inuse": "常駐記憶體",
+        "goroutines": "協程"
+      }
     }
   },
   "errors": {

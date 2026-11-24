@@ -21,13 +21,13 @@ import "picus/internal/skilltool"
 //	permission_denied   connections_unreadable: <why>, cannot_switch_user
 //
 // and without a code: invalid_request, hash_mismatch, invalid_args:<param>, not_readonly,
-// unknown_connection, ambiguous_connection, connection_required, busy.
+// unknown_connection, ambiguous_connection, connection_required, queue_timeout.
 const MethodSkillToolRun = "skilltool.run"
 
 // Limits of one run, whatever the declaration says.
 const (
 	SkillToolMaxOutput     = 256 << 10 // bytes of output kept
-	SkillToolMaxConcurrent = 2         // runs at once on one Edge; one more is refused with "busy"
+	SkillToolMaxConcurrent = 2         // maximum weighted capacity on one Edge
 )
 
 type SkillToolRunParams struct {

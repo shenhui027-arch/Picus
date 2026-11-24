@@ -20,6 +20,7 @@
     "deleteTitle": "删除「{{name}}」？",
     "deleteText": "它的全部版本和运行记录会一并删除，不能恢复；已经提交的审批申请不受影响。",
     "deleteConfirm": "删除",
+    "neverRun": "尚未运行",
     "failed": "工作流列表没能载入",
     "empty": "还没有工作流",
     "enabledToast": "已启用「{{name}}」",
@@ -59,6 +60,7 @@
     "query": "查询",
     "condition": "条件",
     "ai": "AI 分析",
+    "page": "生成页面",
     "notify": "通知",
     "propose": "提出动作",
     "wait": "等待"
@@ -66,7 +68,8 @@
   "typeTip": {
     "query": "调用一个只读工具取数据",
     "condition": "比较两个值，按是或否走不同的分支",
-    "ai": "让 AI 分析，结果是候选，需人确认",
+    "ai": "让 AI 分析，结果是候选，需人工确认",
+    "page": "从上游查询结果确定性渲染简报页，不消耗模型",
     "notify": "发消息到通知渠道",
     "propose": "提交一个动作等人审批，批准后才执行",
     "wait": "等一段时间再继续"
@@ -123,6 +126,8 @@
     "noCondition": "未设置条件",
     "skill": "技能 · {{skill}}",
     "noPrompt": "未填写提示词",
+    "noTemplate": "未选择模板",
+    "pageSlots": "{{template}} · {{count}} 个槽位",
     "wait": "等待 {{duration}}",
     "noAction": "未选择动作",
     "noChannel": "未选择渠道"
@@ -150,7 +155,32 @@
     "prompt": "提示词",
     "skill": "技能",
     "noSkill": "不使用技能",
-    "candidate": "AI 候选"
+    "candidate": "AI 候选",
+    "enablePage": "允许发布简报页",
+    "pageHint": "启用后为 AI 提供固定版式的页面发布工具，可选指定输出模板。",
+    "pageTemplate": "输出模板",
+    "autoTemplate": "自动选择（任意内置模板）",
+    "slotsReady": "上游查询与槽位就绪"
+  },
+  "page": {
+    "template": "报告模板",
+    "pickTemplate": "选择模板",
+    "personalGroup": "个人模板",
+    "presetGroup": "预设模板",
+    "templatesLoadFailed": "模板列表没能载入",
+    "bindingsTitle": "槽位绑定",
+    "missingRequiredCount": "缺 {{count}} 个必填",
+    "slotsComplete": "必填槽位已齐",
+    "noUpstreamQueries": "当前节点前还没有可用的「查询」步骤，请先连接查询节点。",
+    "required": "必填",
+    "optional": "可选",
+    "missingSlot": "未绑定",
+    "pickUpstream": "选择上游查询步骤",
+    "compatibleQueries": "兼容的上游查询",
+    "incompatibleQueries": "不兼容的上游查询",
+    "pickSelector": "取值方式",
+    "wholeSource": "完整来源",
+    "anySource": "任意已授权查询"
   },
   "skillGap": {
     "skill_tools": "技能自带的 {{tools}} 要在主机上执行，工作流里调用不了",
@@ -281,7 +311,10 @@
     "input": "输入",
     "output": "输出",
     "truncated": "已截断",
-    "raw": "完整输出"
+    "raw": "完整输出",
+    "generatedPage": "生成的简报页面",
+    "pageVersion": "版本 v{{version}}",
+    "openPage": "打开简报 v{{version}}"
   },
   "reason": {
     "concurrency_limit": "同时运行的数量已达上限，这次没有运行",
@@ -323,7 +356,10 @@
       "interrupted": "平台中断",
       "final_rejected": "结论多次未通过校验"
     },
-    "model_error_generic": "模型调用出错"
+    "model_error_generic": "模型调用出错",
+    "page_invalid": "生成页面校验未通过",
+    "page_invalid_one": "生成页面失败：{{detail}}",
+    "page_invalid_multi": "生成页面失败（共 {{count}} 项）：{{first}}"
   },
   "issue": {
     "bad_trigger": "触发器设置不完整",
@@ -357,7 +393,17 @@
     "bad_json": "不是合法的 JSON",
     "bad_args": "要填一个 JSON 对象",
     "bad_concurrent": "并发上限须是 1 到 5 的整数",
-    "bad_dedupe": "去重须是 1 到 1440 的整数"
+    "bad_dedupe": "去重须是 1 到 1440 的整数",
+    "template_not_found": "所选模板不存在或不可访问",
+    "template_slot_required": "缺少必填槽位",
+    "template_slot_required_named": "缺少必填槽位「{{slot}}」",
+    "template_slot_mismatch": "所选上游查询与该槽位不匹配",
+    "template_slot_mismatch_named": "槽位「{{slot}}」绑定的查询类型或参数不匹配",
+    "template_slot_unknown": "模板中没有这个槽位",
+    "ref_not_found": "找不到可用的上游输出",
+    "ref_expired": "上游结果已清理",
+    "ref_forbidden": "没有权限引用该上游输出",
+    "template_data_missing": "缺少可用于渲染的数据"
   },
   "versions": {
     "label": "版本历史",
@@ -369,7 +415,20 @@
   },
   "templates": {
     "blank": "空白工作流",
-    "fromExample": "从示例开始"
+    "fromExample": "从示例开始",
+    "briefSection": "预设定时简报",
+    "briefHint": "开箱即用的确定性看板简报，不消耗模型额度",
+    "daily": "每天一次",
+    "weekly": "每周一次",
+    "noModel": "零模型",
+    "added": "已创建",
+    "customize": "打开草稿",
+    "enableNow": "一键启用",
+    "enabling": "启用中",
+    "enabledToast": "已创建并启用「{{name}}」",
+    "enableFailed": "启用预设失败",
+    "hidePresets": "收起预设",
+    "showPresets": "展开预设"
   },
   "confirm": {
     "on": "在 {{device}} 上",

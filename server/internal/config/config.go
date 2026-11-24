@@ -36,9 +36,11 @@ type Config struct {
 	Database      Database      `yaml:"database"`
 	Security      Security      `yaml:"security"`
 	Datasources   Datasources   `yaml:"datasources"`
+	APM           APM           `yaml:"apm"`
 	Topology      Topology      `yaml:"topology"`
 	Terminal      Terminal      `yaml:"terminal"`
 	Investigation Investigation `yaml:"investigation"`
+	Pages         Pages         `yaml:"pages"`
 	Notifications Notifications `yaml:"notifications"`
 	Alerting      Alerting      `yaml:"alerting"`
 	Fusion        Fusion        `yaml:"fusion"`
@@ -76,6 +78,11 @@ type Server struct {
 	// investigations, and requests that did not say (zh-CN, zh-TW or en).
 	ReportLanguage string `yaml:"report_language"`
 	CookieSecure   bool   `yaml:"cookie_secure"` // set when the console is served over HTTPS
+}
+
+type Pages struct {
+	RetentionDays int `yaml:"retention_days"`
+	MaxVersions   int `yaml:"max_versions"`
 }
 
 type Database struct {
@@ -117,6 +124,20 @@ type Datasources struct {
 
 type Source struct {
 	URL string `yaml:"url"`
+}
+
+const DefaultApdexThreshold = 500 * time.Millisecond
+
+type APM struct {
+	ApdexThreshold time.Duration `yaml:"apdex_threshold"`
+	Profiles       Profiles      `yaml:"profiles"`
+}
+
+type Profiles struct {
+	Provider     string `yaml:"provider"`
+	URL          string `yaml:"url"`
+	ServiceLabel string `yaml:"service_label"`
+	ProfileType  string `yaml:"profile_type"`
 }
 
 type GrafanaSource struct {
@@ -457,12 +478,14 @@ func (c Config) Component(name string) Component {
 // Defaults is the configuration of an empty file.
 func Defaults() Config {
 	return Config{
+		APM:      APM{ApdexThreshold: DefaultApdexThreshold, Profiles: Profiles{ServiceLabel: "service_name"}},
 		Server:   Server{Timezone: "Asia/Shanghai", ReportLanguage: "zh-CN"},
 		Database: Database{Host: "postgres", Port: 5432, Name: "picus", User: "picus", SSLMode: "disable"},
 		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, FreshnessFactor: 3,
 			EdgeIdleAfter: 168 * time.Hour, EdgeRetention: 720 * time.Hour, TraceOnlySilence: 30 * time.Minute,
 			AgentMaxNodes: 30, AgentMaxEdges: 60},
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
+		Pages:    Pages{RetentionDays: 180, MaxVersions: 20},
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5,
 			TokenBudget: 500000, ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3, ImpactSeverity: "P2", PersistAfter: 15 * time.Minute},
@@ -481,7 +504,7 @@ func Defaults() Config {
 			RepoCache: RepoCacheConfig{PerSourceMB: 1024, TotalMB: 4096}},
 		Deploy: Deploy{Project: "picus", Ports: Ports{HTTP: "5280", Grafana: "5281", OTLPGRPC: "4317", OTLPHTTP: "4318"},
 			Observability: Observability{Bundled: true, MetricsRetention: "30d"}},
-		Restarts: Restarts{RetentionDays: 90, Single: RestartIncident{Severity: "P4"}, Loop: RestartIncident{Severity: "P2", Notify: true},
+		Restarts: Restarts{RetentionDays: 90, Single: RestartIncident{Severity: "P4"}, Loop: RestartIncident{Severity: "P3", Notify: true},
 			LoopCount: 3, LoopWindow: 10 * time.Minute},
 		HostSecurity: HostSecurity{Enabled: true, RetentionDays: 90, Notify: true,
 			Incident: HostSecurityIncident{Critical: "P2", High: "P3"}},
@@ -698,6 +721,29 @@ func (c *Config) finish() error {
 			bad("%s 应为 http:// 或 https:// 开头的地址：%q", key, *value)
 		}
 	}
+	if c.APM.ApdexThreshold < time.Millisecond || c.APM.ApdexThreshold > time.Hour {
+		bad("apm.apdex_threshold 应在 1ms–1h 之间：%s", c.APM.ApdexThreshold)
+	}
+	p := &c.APM.Profiles
+	p.URL = strings.TrimRight(strings.TrimSpace(p.URL), "/")
+	if p.URL != "" || p.Provider != "" {
+		if p.Provider != "pyroscope" && p.Provider != "parca" {
+			bad("apm.profiles.provider 应为 pyroscope 或 parca")
+		}
+		u, err := url.Parse(p.URL)
+		if p.URL == "" || !httpURL(p.URL) || err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			bad("apm.profiles.url 应为不含凭据、查询参数和片段的 HTTP(S) 地址")
+		}
+		if !regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`).MatchString(p.ServiceLabel) || p.ServiceLabel == "__name__" {
+			bad("apm.profiles.service_label 应为服务名对应的 Prometheus 标签")
+		}
+		if p.ProfileType == "" {
+			p.ProfileType = "process_cpu:cpu:nanoseconds:cpu:nanoseconds"
+		}
+		if !regexp.MustCompile(`^[a-zA-Z0-9_.-]+(?::[a-zA-Z0-9_.-]+){4,5}$`).MatchString(p.ProfileType) || len(p.ProfileType) > 256 {
+			bad("apm.profiles.profile_type 格式不对")
+		}
+	}
 
 	for key, value := range map[string]time.Duration{"topology.interval": c.Topology.Interval,
 		"topology.snmp_interval": c.Topology.SNMPInterval} {
@@ -768,6 +814,8 @@ func (c *Config) finish() error {
 		{"investigation.token_budget", c.Investigation.TokenBudget, 0, 100000000},
 		{"investigation.max_followups", c.Investigation.MaxFollowups, 0, 10},
 		{"investigation.impact_objects", c.Investigation.ImpactObjects, 0, 100},
+		{"pages.retention_days", c.Pages.RetentionDays, 1, 3650},
+		{"pages.max_versions", c.Pages.MaxVersions, 1, 1000},
 		{"topology.agent_max_nodes", c.Topology.AgentMaxNodes, 1, 200},
 		{"topology.agent_max_edges", c.Topology.AgentMaxEdges, 1, 200},
 		{"agent.tool_concurrency", c.Agent.ToolConcurrency, 1, 16},

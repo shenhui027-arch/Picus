@@ -6,11 +6,10 @@ import { Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
 import { useHomeAssets, useHomeChanges, useHomeIncidents, useHomeTodo } from './api';
-import { AlertsPanel } from './AlertsPanel';
 import { AssetsPanel } from './AssetsPanel';
 import { ChangesPanel } from './ChangesPanel';
 import { ComponentsStrip } from './ComponentsStrip';
-import { IncidentsPanel } from './IncidentsPanel';
+import { CurrentPanel } from './CurrentPanel';
 import { Tiles } from './Tiles';
 import { TodoPanel } from './TodoPanel';
 
@@ -27,6 +26,7 @@ function Freshness({ at, failed }: { at: number; failed: boolean }) {
     void client.refetchQueries({ queryKey: ['home'], type: 'active' });
     void client.refetchQueries({ queryKey: ['system-components'], type: 'active' });
     void client.refetchQueries({ queryKey: ['restarts', 'summary', 24], type: 'active' });
+    void client.refetchQueries({ queryKey: ['incidents', 'groups'], type: 'active' });
   };
   return (
     <Tooltip content={failed ? t('refresh.failedTip') : t('refresh.tip')}>
@@ -82,18 +82,23 @@ export function HomePage() {
           onTodo={() => scrollTo('home-todo')} onComponents={() => scrollTo('home-components')}
         />
 
-        {/* Two columns when there is room; one column otherwise, with what waits for me first. */}
-        <div className="flex flex-col gap-4 @[1000px]:grid @[1000px]:grid-cols-[minmax(0,1fr)_360px] @[1000px]:items-start">
-          <div className="contents @[1000px]:flex @[1000px]:min-w-0 @[1000px]:flex-col @[1000px]:gap-4">
-            <AlertsPanel query={incidents} className="order-2" />
-            <IncidentsPanel query={incidents} className="order-3" />
-            <AssetsPanel query={assets} admin={admin} className="order-4" />
-          </div>
-          <div className="contents @[1000px]:flex @[1000px]:min-w-0 @[1000px]:flex-col @[1000px]:gap-4">
-            {!viewer && <TodoPanel id="home-todo" query={todo} className="order-1" />}
-            <ChangesPanel query={changes} className="order-5" />
-          </div>
+        {/* Three equal-width cards on wide screens, two columns below 1100px, single column on phones; equal height per row while hugging sparse content. */}
+        <div
+          className={cx(
+            'grid grid-cols-1 gap-4 @[680px]:grid-cols-2',
+            !viewer && '@[1100px]:grid-cols-3',
+          )}
+        >
+          <CurrentPanel query={incidents} />
+          {!viewer && <TodoPanel id="home-todo" query={todo} />}
+          <ChangesPanel
+            query={changes}
+            limit={5}
+            className={!viewer ? '@[680px]:col-span-2 @[1100px]:col-span-1' : undefined}
+          />
         </div>
+
+        <AssetsPanel query={assets} admin={admin} />
 
         <ComponentsStrip id="home-components" query={components} admin={admin} />
       </div>

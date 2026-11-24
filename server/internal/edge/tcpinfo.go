@@ -13,7 +13,7 @@ import (
 
 const maxTCPInfoRows = 20
 
-type tcpInfoSource func(context.Context, netip.Addr, func(netip.AddrPort, edgeproto.TCPInfoSample)) (limited bool, err error)
+type tcpInfoSource func(context.Context, netip.Addr, func(local, peer netip.AddrPort, info edgeproto.TCPInfoSample)) (limited bool, err error)
 
 func tcpInfoMethod(slots chan struct{}, source tcpInfoSource) Method {
 	return func(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -21,12 +21,17 @@ func tcpInfoMethod(slots chan struct{}, source tcpInfoSource) Method {
 		if err := decodeParams(raw, &p); err != nil {
 			return nil, err
 		}
-		remote, err := netip.ParseAddrPort(p.Remote)
-		addr := remote.Addr().Unmap()
-		if err != nil || remote.Port() == 0 || addr.Zone() != "" || addr.IsUnspecified() || addr.IsMulticast() {
-			return nil, errors.New("远端须为具体 IP 和端口，IPv6 用方括号且不带区域标识")
+		var remote netip.AddrPort
+		if p.Remote != "" {
+			parsed, err := netip.ParseAddrPort(p.Remote)
+			addr := parsed.Addr().Unmap()
+			if err != nil || parsed.Port() == 0 || addr.Zone() != "" || addr.IsUnspecified() || addr.IsMulticast() {
+				return nil, errors.New("远端须为具体 IP 和端口，IPv6 用方括号且不带区域标识")
+			}
+			remote = netip.AddrPortFrom(addr, parsed.Port())
+		} else if p.LocalPort == 0 {
+			return nil, errors.New("请指定远端地址或本机端口")
 		}
-		remote = netip.AddrPortFrom(addr, remote.Port())
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
@@ -36,12 +41,21 @@ func tcpInfoMethod(slots chan struct{}, source tcpInfoSource) Method {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		out := edgeproto.TCPInfoSnapshot{
-			Remote: remote.String(), ObservedAt: time.Now().UTC(), Connections: []edgeproto.TCPInfoSample{},
+			LocalPort: p.LocalPort, ObservedAt: time.Now().UTC(), Connections: []edgeproto.TCPInfoSample{},
 		}
-		limited, err := source(ctx, remote.Addr(), func(peer netip.AddrPort, info edgeproto.TCPInfoSample) {
-			if peer == remote {
+		if remote.IsValid() {
+			out.Remote = remote.String()
+		}
+		limited, err := source(ctx, remote.Addr(), func(local, peer netip.AddrPort, info edgeproto.TCPInfoSample) {
+			if p.LocalPort != 0 && local.Port() != p.LocalPort {
+				return
+			}
+			if !remote.IsValid() || peer == remote {
 				out.Matched++
 				if len(out.Connections) < maxTCPInfoRows {
+					if p.LocalPort != 0 {
+						info.Local, info.Remote = local.String(), peer.String()
+					}
 					out.Connections = append(out.Connections, info)
 				}
 				return

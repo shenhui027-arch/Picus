@@ -64,6 +64,26 @@ func (f *fakeStore) queries(path string) []string {
 	return out
 }
 
+func TestAPMCoverageReportsSearchLimitIndependentlyOfSampling(t *testing.T) {
+	const trace = `{"traceID":"abc"}`
+	for _, size := range []int{2, maxTraceLimit} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			tempo := newFakeStore(map[string]canned{"/api/search": {200, `{"traces":[` + strings.Repeat(trace+",", size-1) + trace + `]}`}})
+			defer tempo.Close()
+			prom := newFakeStore(nil)
+			defer prom.Close()
+			m := newModule(prom.URL, "", tempo.URL)
+			body := decode(t, call(m.apmCoverage, "/?service=checkout"+rangeQuery))
+			if body["sampling"] != "unknown" || body["traces_found"] != float64(1) || body["search_limit_reached"] != (size == maxTraceLimit) {
+				t.Fatalf("unexpected coverage: %v", body)
+			}
+			if _, inferred := body["observed_trace_to_request_ratio"]; inferred || len(prom.queries("/api/v1/query")) > 0 {
+				t.Fatalf("coverage compared trace counts with span metrics: %v", body)
+			}
+		})
+	}
+}
+
 const lokiStreams = `{"status":"success","data":{"resultType":"streams","result":[
  {"stream":{"service_name":"order-api","detected_level":"ERROR","trace_id":"abc"},"values":[["1790000003000000000","boom",{"k":"v"}],["1790000001000000000","first"]]},
  {"stream":{"service_name":"cart-api","level":"info"},"values":[["1790000002000000000","middle"]]}]}}`

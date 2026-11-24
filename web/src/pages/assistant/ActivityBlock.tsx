@@ -9,6 +9,7 @@ import {
   storedThoughts, summaryLead, timeline, writeOpenPref, type ReplyParts, type Thought,
 } from './activity';
 import { fetchThinking, type StepThinking } from './api';
+import { AssistantStepsContext, buildStepsLookup } from './MarkdownBlocks';
 import { Steps, type LoadStep } from './StepRow';
 import type { Message, Step } from './types';
 
@@ -230,8 +231,9 @@ export function ThoughtBlock({ thought, load = fetchThinking }: { thought: Thoug
 
 const noThoughts: Thought[] = [];
 
-/** The calls ask_user made leave the list: its card stands for it. */
+/** The calls ask_user and successful publish_page made leave the list: their cards stand for them. */
 const isAsk = (step: Step) => step.kind === 'tool' && step.name === 'ask_user' && step.status === 'ok';
+const isPublishPage = (step: Step) => step.kind === 'tool' && step.name === 'publish_page' && step.status === 'ok';
 
 /**
  * A reply as the reader sees it: the process (thinking and calls) folded into one line above the
@@ -239,7 +241,8 @@ const isAsk = (step: Step) => step.kind === 'tool' && step.name === 'ask_user' &
  */
 export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { message: Message; live: boolean; loadStep: LoadStep }) {
   const { t } = useTranslation('assistant');
-  const steps = useMemo(() => (message.steps ?? []).filter(step => !isAsk(step)), [message.steps]);
+  const steps = useMemo(() => (message.steps ?? []).filter(step => !isAsk(step) && !isPublishPage(step)), [message.steps]);
+  const stepsLookup = useMemo(() => buildStepsLookup(message.steps), [message.steps]);
   const streaming = live && message.status === 'streaming';
 
   // The thinking this session streamed: kept once the reply ends however it ends (done, stopped, a lost
@@ -308,7 +311,7 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
   const withChildren = (top: Step[]) => (children.length > 0 ? [...top, ...children] : top);
   const writing = streaming && parts.rest[parts.rest.length - 1]?.kind === 'model';
   return (
-    <>
+    <AssistantStepsContext.Provider value={stepsLookup}>
       {showFold && (
         <Fold
           open={open}
@@ -349,6 +352,6 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
         </Fold>
       )}
       {parts.rest.length > 0 && <Steps steps={withChildren(parts.rest)} parent={null} loadStep={loadStep} writing={writing} />}
-    </>
+    </AssistantStepsContext.Provider>
   );
 });

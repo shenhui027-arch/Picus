@@ -2,6 +2,8 @@
   "title": "首頁",
   "loadFailed": "讀取失敗",
   "retry": "重試",
+  "viewAll": "檢視全部",
+  "moreCount": "另 {{count}} 項",
   "stale": "這次重新整理沒讀到，顯示的是上一次的資料；會自動重試",
   "refresh": {
     "updated": "更新於 {{time}}",
@@ -23,6 +25,9 @@
     "merged_other": "歸併為 {{count}} 個事件",
     "offline": "{{count}} 台離線",
     "load": "{{count}} 台負載高",
+    "unknown": "{{count}} 台狀態未知",
+    "unmerged_one": "含 {{count}} 條未歸併告警",
+    "unmerged_other": "含 {{count}} 條未歸併告警",
     "approvals": "{{count}} 個待審批",
     "partial": "部分來源讀取失敗",
     "down": "{{count}} 個不可用"
@@ -39,7 +44,18 @@
   },
   "alerts": {
     "title": "活動告警",
-    "total": "活動告警 {{count}}"
+    "total": "活動告警 {{count}}",
+    "viewAll": "檢視全部告警"
+  },
+  "current": {
+    "title": "當前問題",
+    "none": "沒有進行中的事件或觸發告警",
+    "noFiring": "暫無觸發告警",
+    "firingTotal": "{{count}} 條活躍告警",
+    "unmergedTitle": "未歸併活躍告警",
+    "hiddenFiring": "共有 {{count}} 條活躍告警正在觸發，當前列表未全部展開。",
+    "recentResolved": "最近恢復",
+    "viewResolved": "檢視全部"
   },
   "assets": {
     "title": "資產健康",
@@ -56,6 +72,22 @@
     "fine": "正常",
     "partial": "有叢集讀取失敗，數字只覆蓋讀得到的叢集",
     "stale": "這一類這次沒讀到，顯示的是上一次的資料",
+    "incomplete": "部分資產讀取受限，展示資料可能不完整",
+    "setupHint": "尚未配置接入",
+    "unknownCount": "未知 {{count}}（{{pct}}%）",
+    "knownIssues": "{{count}} 項已知異常",
+    "partialCoverage": "僅覆蓋可讀取的叢集",
+    "health": {
+      "healthy": "正常",
+      "bad": "異常 {{count}}",
+      "warn": "告警 {{count}}",
+      "unknownMajority": "多數未知",
+      "unknown": "未知 {{count}}",
+      "partial": "部分覆蓋",
+      "idle": "空閒",
+      "empty": "0 項",
+      "error": "無法讀取"
+    },
     "issue": "{{names}} {{status}}",
     "nameSeparator": "、",
     "more": "，另 {{count}} 個",

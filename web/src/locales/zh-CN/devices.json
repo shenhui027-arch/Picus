@@ -209,8 +209,8 @@
       "socketHint": "填了才采集容器，也就等于让 Edge 能访问该运行时。",
       "commandLabel": "Kubernetes 安装命令",
       "generate": "生成令牌",
-      "tokenNote_one": "令牌可用 {{count}} 次，{{time}} 前有效，离开页面后不再显示。",
-      "tokenNote_other": "令牌可用 {{count}} 次，{{time}} 前有效，离开页面后不再显示。",
+      "tokenNoteSingle": "令牌仅可使用一次，有效期为 1 小时（{{time}} 到期）。离开页面后不再显示。",
+      "tokenNote": "令牌可用 {{count}} 次，{{time}} 前有效，离开页面后不再显示。",
       "privilegeTitle": "这个 DaemonSet 等同于节点的 root 权限",
       "privilegeBody": "Pod 以 root 运行在节点的网络和进程命名空间里。",
       "download": "下载清单",
@@ -506,6 +506,51 @@
       "metricsNone": "没有调用链数据，没有可看的调用指标",
       "tracesNone": "没有调用链数据"
     },
-    "callerOnly": "调用链里只有它发出的调用，没有它处理的请求，无法判定"
+    "callerOnly": "调用链里只有它发出的调用，没有它处理的请求，无法判定",
+    "apm": {
+      "baselineHint": "较过去 7 天均值变化",
+      "latencyP95": "P95 延迟",
+      "apdex": "Apdex 评分",
+      "latencyGrid": "APM 指标图表",
+      "noChartData": "这段时间没有该指标序列",
+      "noEndpoints": "这段时间没有端点级指标",
+      "noInstances": "这段时间没有实例级指标",
+      "noTemplates": "该对象暂无可用的推荐告警模板",
+      "topSlow": "最慢端点 Top 5",
+      "topError": "高错误端点 Top 5",
+      "viewAll": "查看全部",
+      "searchEndpoint": "搜索端点名",
+      "showingCount": "显示 {{shown}} / 共 {{total}} 个",
+      "alertTemplates": "告警模板",
+      "alertTemplatesTitle": "推荐 APM 告警模板",
+      "templateFor": "持续 {{duration}}",
+      "createAlert": "生成告警规则",
+      "resetZoom": "还原时间范围",
+      "instanceAbnormal": "异常",
+      "instanceSlow": "偏慢",
+      "instanceOk": "正常",
+      "tabs": {
+        "overview": "概览",
+        "endpoints": "端点",
+        "instances": "实例",
+        "dependencies": "依赖",
+        "profiling": "性能剖析"
+      },
+      "series": {
+        "okRps": "成功请求/s",
+        "errorRps": "错误请求/s"
+      },
+      "charts": {
+        "requests": "请求吞吐与错误构成",
+        "percentiles": "响应延迟分位（P50 / P95 / P99）",
+        "errorAndApdex": "错误率与 Apdex 趋势"
+      },
+      "cols": {
+        "endpoint": "端点",
+        "requests": "请求数",
+        "rps": "请求/秒",
+        "instance": "实例 ID"
+      }
+    }
   }
 }

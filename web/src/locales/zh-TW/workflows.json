@@ -20,6 +20,7 @@
     "deleteTitle": "刪除「{{name}}」？",
     "deleteText": "它的全部版本和執行記錄會一併刪除，不能恢復；已經提交的審批申請不受影響。",
     "deleteConfirm": "刪除",
+    "neverRun": "尚未執行",
     "failed": "工作流列表沒能載入",
     "empty": "還沒有工作流",
     "enabledToast": "已啟用「{{name}}」",
@@ -59,6 +60,7 @@
     "query": "查詢",
     "condition": "條件",
     "ai": "AI 分析",
+    "page": "生成頁面",
     "notify": "通知",
     "propose": "提出動作",
     "wait": "等待"
@@ -66,7 +68,8 @@
   "typeTip": {
     "query": "呼叫一個唯讀工具取資料",
     "condition": "比較兩個值，按是或否走不同的分支",
-    "ai": "讓 AI 分析，結果是候選，需人確認",
+    "ai": "讓 AI 分析，結果是候選，需人工確認",
+    "page": "從上游查詢結果確定性渲染簡報頁，不消耗模型",
     "notify": "發訊息到通知管道",
     "propose": "提交一個動作等人審批，批准後才執行",
     "wait": "等一段時間再繼續"
@@ -123,6 +126,8 @@
     "noCondition": "未設定條件",
     "skill": "技能 · {{skill}}",
     "noPrompt": "未填寫提示詞",
+    "noTemplate": "未選擇模板",
+    "pageSlots": "{{template}} · {{count}} 個槽位",
     "wait": "等待 {{duration}}",
     "noAction": "未選擇動作",
     "noChannel": "未選擇管道"
@@ -150,7 +155,32 @@
     "prompt": "提示詞",
     "skill": "技能",
     "noSkill": "不使用技能",
-    "candidate": "AI 候選"
+    "candidate": "AI 候選",
+    "enablePage": "允許釋出簡報頁",
+    "pageHint": "啟用後為 AI 提供固定版式的頁面釋出工具，可選指定輸出模板。",
+    "pageTemplate": "輸出模板",
+    "autoTemplate": "自動選擇（任意內建模板）",
+    "slotsReady": "上游查詢與槽位就緒"
+  },
+  "page": {
+    "template": "報告模板",
+    "pickTemplate": "選擇模板",
+    "personalGroup": "個人模板",
+    "presetGroup": "預設模板",
+    "templatesLoadFailed": "模板列表沒能載入",
+    "bindingsTitle": "槽位綁定",
+    "missingRequiredCount": "缺 {{count}} 個必填",
+    "slotsComplete": "必填槽位已齊",
+    "noUpstreamQueries": "當前節點前還沒有可用的「查詢」步驟，請先連線查詢節點。",
+    "required": "必填",
+    "optional": "可選",
+    "missingSlot": "未綁定",
+    "pickUpstream": "選擇上游查詢步驟",
+    "compatibleQueries": "相容的上游查詢",
+    "incompatibleQueries": "不相容的上游查詢",
+    "pickSelector": "取值方式",
+    "wholeSource": "完整來源",
+    "anySource": "任意已授權查詢"
   },
   "skillGap": {
     "skill_tools": "技能自帶的 {{tools}} 要在主機上執行，工作流裡調用不了",
@@ -281,7 +311,10 @@
     "input": "輸入",
     "output": "輸出",
     "truncated": "已截斷",
-    "raw": "完整輸出"
+    "raw": "完整輸出",
+    "generatedPage": "生成的簡報頁面",
+    "pageVersion": "版本 v{{version}}",
+    "openPage": "開啟簡報 v{{version}}"
   },
   "reason": {
     "concurrency_limit": "同時執行的數量已達上限，這次沒有執行",
@@ -323,7 +356,10 @@
       "interrupted": "平台中斷",
       "final_rejected": "結論多次未通過校驗"
     },
-    "model_error_generic": "模型調用出錯"
+    "model_error_generic": "模型調用出錯",
+    "page_invalid": "生成頁面校驗未通過",
+    "page_invalid_one": "生成頁面失敗：{{detail}}",
+    "page_invalid_multi": "生成頁面失敗（共 {{count}} 項）：{{first}}"
   },
   "issue": {
     "bad_trigger": "觸發器設定不完整",
@@ -357,7 +393,17 @@
     "bad_json": "不是合法的 JSON",
     "bad_args": "要填一個 JSON 物件",
     "bad_concurrent": "併發上限須是 1 到 5 的整數",
-    "bad_dedupe": "去重須是 1 到 1440 的整數"
+    "bad_dedupe": "去重須是 1 到 1440 的整數",
+    "template_not_found": "所選模板不存在或不可存取",
+    "template_slot_required": "缺少必填槽位",
+    "template_slot_required_named": "缺少必填槽位「{{slot}}」",
+    "template_slot_mismatch": "所選上游查詢與該槽位不匹配",
+    "template_slot_mismatch_named": "槽位「{{slot}}」綁定的查詢類型或引數不匹配",
+    "template_slot_unknown": "模板中沒有這個槽位",
+    "ref_not_found": "找不到可用的上游輸出",
+    "ref_expired": "上游結果已清理",
+    "ref_forbidden": "沒有權限引用該上游輸出",
+    "template_data_missing": "缺少可用於渲染的資料"
   },
   "versions": {
     "label": "版本歷史",
@@ -369,7 +415,20 @@
   },
   "templates": {
     "blank": "空白工作流",
-    "fromExample": "從示例開始"
+    "fromExample": "從示例開始",
+    "briefSection": "預設定時簡報",
+    "briefHint": "開箱即用的確定性看板簡報，不消耗模型額度",
+    "daily": "每天一次",
+    "weekly": "每週一次",
+    "noModel": "零模型",
+    "added": "已建立",
+    "customize": "開啟草稿",
+    "enableNow": "一鍵啟用",
+    "enabling": "啟用中",
+    "enabledToast": "已建立並啟用「{{name}}」",
+    "enableFailed": "啟用預設失敗",
+    "hidePresets": "收起預設",
+    "showPresets": "展開預設"
   },
   "confirm": {
     "on": "在 {{device}} 上",

@@ -300,5 +300,13 @@
     "bad_rule": "包含无效的规则，或包含由告警规则覆盖的规则",
     "bad_task": "扫描任务参数不正确，请检查名称、周期以及所选主机和规则",
     "bad_query": "查询参数不正确"
+  },
+  "pages": {
+    "invalid_filter": "筛选条件格式不正确",
+    "invalid_visibility": "不支持的可见范围设置",
+    "invalid_personal_template": "个人模板名称无效或缺少基础模板",
+    "template_not_found": "对应的个人模板不存在",
+    "forbidden": "你没有权限访问或操作这份报告",
+    "not_found": "这份报告不存在或已超过恢复期限"
   }
 }

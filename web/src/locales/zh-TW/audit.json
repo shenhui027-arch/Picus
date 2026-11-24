@@ -199,7 +199,7 @@
     "topology_offline_remove": "移除離線拓撲物件",
     "topology_offline_keep": "保留離線拓撲物件",
     "topology_rekey": "拓撲節點更換標識",
-    "topology_supersede": "拓撲節點併入同進程例項",
+    "topology_supersede": "拓撲節點併入同進程實例",
     "topology_transient": "拓撲移除短暫程序",
     "catalog_create": "新建配置項",
     "catalog_update": "修改配置項",

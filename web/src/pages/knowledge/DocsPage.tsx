@@ -10,6 +10,7 @@ import { AttrFilters, readAttrFilter } from './AttrFilters';
 import { actionLink, AttrTags, Highlighted, needsReview, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
 import { DocumentBody } from './DocumentBody';
 import { ImportDialog } from './ImportDialog';
+import { KnowledgeTabs } from './KnowledgeTabs';
 import { percent, useReasonText } from './VectorIndexPanel';
 
 const semanticKey = 'picus.docs.semantic';
@@ -126,9 +127,10 @@ export function DocsPage() {
       header={
         <>
           <PageHeader
-            title={t('docs.title')}
+            title={t('hubTitle')}
             actions={canImport && <Button variant="primary" onClick={() => setImporting(true)}>{t('docs.import')}</Button>}
           />
+          <KnowledgeTabs activeTab="search" />
 
           <div className="motion-fast flex min-h-12 items-center gap-2.5 rounded-[10px] border border-line-strong bg-panel px-3.5 transition-[border-color,box-shadow] focus-within:border-accent-fg/45 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_14%,transparent)]">
             <Search size={18} className="shrink-0 text-accent-fg" aria-hidden />

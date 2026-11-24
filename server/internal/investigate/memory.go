@@ -195,6 +195,7 @@ func (m *Module) undoReview(w http.ResponseWriter, r *http.Request, user auth.Us
 }
 
 func (m *Module) reopen(ctx context.Context, user auth.User, id int64) (Report, error) {
+	steps := m.reviewPageSteps(ctx, id)
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return Report{}, err
@@ -214,6 +215,9 @@ func (m *Module) reopen(ctx context.Context, user auth.User, id int64) (Report, 
 		return Report{}, err
 	}
 	if err := auth.AuditIn(ctx, tx, user.Username, "investigation.unreview", target(report)); err != nil {
+		return Report{}, err
+	}
+	if err := m.reviewPage(ctx, tx, report, user, steps); err != nil {
 		return Report{}, err
 	}
 	return report, tx.Commit(ctx)

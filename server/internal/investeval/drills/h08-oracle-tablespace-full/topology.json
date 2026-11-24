@@ -1,0 +1,47 @@
+{
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "service",
+      "name": "archive-worker"
+    },
+    {
+      "id": 2,
+      "kind": "service",
+      "name": "billing-indexer"
+    },
+    {
+      "id": 3,
+      "kind": "service",
+      "name": "erp-api",
+      "start": true
+    },
+    {
+      "id": 4,
+      "kind": "host",
+      "name": "node-2"
+    },
+    {
+      "id": 5,
+      "kind": "middleware",
+      "name": "ora-erp"
+    },
+    {
+      "id": 6,
+      "kind": "service",
+      "name": "snapshot-sync"
+    }
+  ],
+  "edges": [
+    {
+      "from": 3,
+      "to": 4,
+      "relation": "runs_on"
+    },
+    {
+      "from": 3,
+      "to": 5,
+      "relation": "calls"
+    }
+  ]
+}

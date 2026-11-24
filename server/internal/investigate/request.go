@@ -1,6 +1,7 @@
 package investigate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -90,6 +91,7 @@ func reportFromOutcome(res agent.Result, out outcome) Report {
 	r := Report{
 		Status: out.status, ReasonCode: out.reasonCode, ReasonParams: out.reasonParams, Reason: out.reason,
 		RootCause: out.rootCause, NoFault: out.noFault, Candidate: out.candidate, Agreement: out.agreement, TopObject: out.topObject, Refutation: out.refutation, RuledOut: orEmpty(out.ruledOut),
+		Headline: out.headline, RefutationChecks: orEmpty(out.refutationChecks),
 		Object: out.object, WindowStart: out.windowStart, WindowEnd: out.windowEnd, Evidence: orEmpty(out.evidence),
 		Gaps: orEmpty(out.gaps), SystemGaps: orEmpty(out.systemGaps), TraceResume: orEmpty(out.traceResume), Actions: orEmpty(out.actions),
 		ToolCalls: res.ToolCalls, DurationMS: res.Duration.Milliseconds(), TruncatedFields: orEmpty(out.truncated),
@@ -119,6 +121,24 @@ func ComparedCandidates(steps []agent.Step) (top, verdict string) {
 		}
 	}
 	return "", verdict
+}
+
+// LatestCandidateObjects reads the latest successful candidate result in rank order.
+func LatestCandidateObjects(steps []agent.Step) []string {
+	for i := len(steps) - 1; i >= 0; i-- {
+		if !isCandidatesCall(steps[i]) {
+			continue
+		}
+		ids, objects, _ := readCandidates(cmp.Or(steps[i].FullResult, steps[i].Result))
+		var out []string
+		for _, id := range ids {
+			if object := objects[id]; object != "" {
+				out = append(out, object)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 // SubmitName is the name of the tool an investigation ends with.

@@ -1,0 +1,411 @@
+import { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  BookmarkPlus,
+  ExternalLink,
+  Globe,
+  History,
+  Lock,
+  RotateCcw,
+  Share2,
+  Trash2,
+} from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { useTranslation } from 'react-i18next';
+import { ApiError } from '../../lib/api';
+import { useMe } from '../../lib/session';
+import {
+  Badge,
+  Button,
+  buttonClass,
+  ConfirmDialog,
+  EmptyState,
+  IconButton,
+  Page,
+  PageHeader,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tooltip,
+  toast,
+} from '../../ui';
+import { Ago } from '../../ui/Time';
+import { useTimezone } from '../incidents/time';
+import {
+  describeError,
+  forgetDeletedPage,
+  rememberDeletedPage,
+  useDeletePage,
+  usePageDetail,
+  useRestorePage,
+} from './api';
+import { PageView } from './blocks/PageView';
+import { usePageLabels } from './labels';
+import { SaveTemplateDialog } from './SaveTemplateDialog';
+import { ShareDialog } from './ShareDialog';
+
+function DetailSkeleton() {
+  return (
+    <div className="space-y-4 animate-pulse motion-reduce:animate-none">
+      <div className="h-24 rounded-[10px] border border-panel-2 bg-panel" />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="h-16 rounded-[10px] border border-panel-2 bg-panel" />
+        ))}
+      </div>
+      <div className="grid gap-3.5 lg:grid-cols-12">
+        <div className="h-56 rounded-[10px] border border-panel-2 bg-panel lg:col-span-8" />
+        <div className="h-56 rounded-[10px] border border-panel-2 bg-panel lg:col-span-4" />
+      </div>
+    </div>
+  );
+}
+
+export function ReportDetailPage() {
+  const { t } = useTranslation('reports');
+  const { resolveLabel } = usePageLabels();
+  const timezone = useTimezone();
+  const navigate = useNavigate();
+  const me = useMe();
+  const { id: rawId, version: rawVersion } = useParams<{ id: string; version?: string }>();
+
+  const pageId = useMemo(() => {
+    const n = Number.parseInt(rawId ?? '', 10);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }, [rawId]);
+
+  const versionNum = useMemo(() => {
+    if (!rawVersion) return null;
+    const n = Number.parseInt(rawVersion, 10);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }, [rawVersion]);
+
+  const detail = usePageDetail(pageId, versionNum);
+  const deletePage = useDeletePage();
+  const restorePage = useRestorePage();
+
+  const [shareOpen, setShareOpen] = useState(false);
+  const [saveTplOpen, setSaveTplOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+
+  const page = detail.data;
+  const pageTitle = page
+    ? resolveLabel(page.title_key, page.title) || t('detail.loadingTitle', { id: pageId ?? '' })
+    : t('detail.loadingTitle', { id: pageId ?? '' });
+  const versionOptions = useMemo(() => {
+    if (!page || page.current_version <= 0) return [];
+    const maxCount = Math.min(20, page.current_version);
+    const list: number[] = [];
+    for (let i = 0; i < maxCount; i += 1) {
+      const v = page.current_version - i;
+      if (v >= 1) list.push(v);
+    }
+    if (versionNum && !list.includes(versionNum)) {
+      list.push(versionNum);
+    }
+    return list;
+  }, [page, versionNum]);
+
+  const handleVersionChange = (nextVal: string) => {
+    if (!page) return;
+    const targetV = Number.parseInt(nextVal, 10);
+    if (!Number.isFinite(targetV) || targetV <= 0) return;
+    if (targetV === page.current_version) {
+      navigate(`/reports/${page.id}`);
+    } else {
+      navigate(`/reports/${page.id}/v/${targetV}`);
+    }
+  };
+
+  const handleConfirmDelete = () => {
+    if (!page) return;
+    deletePage.mutate(page.id, {
+      onSuccess: () => {
+        rememberDeletedPage({
+          id: page.id,
+          title: pageTitle,
+          deletedAt: new Date().toISOString(),
+        });
+        toast({ title: t('gallery.deletedToast', { title: pageTitle }), tone: 'ok' });
+        setDeleteOpen(false);
+        navigate('/reports');
+      },
+      onError: err => {
+        toast({ title: describeError(err, t('gallery.deleteFailed')), tone: 'bad' });
+      },
+    });
+  };
+
+  const handleRestore = () => {
+    if (!pageId) return;
+    restorePage.mutate(pageId, {
+      onSuccess: () => {
+        forgetDeletedPage(pageId);
+        toast({ title: t('restore.success', { id: pageId }), tone: 'ok' });
+        void detail.refetch();
+      },
+      onError: err => {
+        toast({ title: describeError(err, t('restore.failed')), tone: 'bad' });
+      },
+    });
+  };
+
+  if (pageId === null) {
+    return (
+      <Page>
+        <PageHeader
+          title={t('detail.invalidTitle')}
+          actions={
+            <Link
+              to="/reports"
+              className={buttonClass({ variant: 'secondary', size: 'sm' })}
+            >
+              <ArrowLeft size={13} aria-hidden />
+              {t('detail.backToGallery')}
+            </Link>
+          }
+        />
+        <EmptyState title={t('detail.invalidTitle')}>{t('detail.invalidHint')}</EmptyState>
+      </Page>
+    );
+  }
+
+  const is404 = detail.error instanceof ApiError && detail.error.status === 404;
+  const isAdmin = me.data?.role === 'admin';
+  const hasOrigin = Boolean(page?.open_path && page.open_path !== page.path);
+  const isHistorical = Boolean(page && versionNum !== null && page.version < page.current_version);
+  const snapHeaderTitle = page
+    ? resolveLabel(page.snapshot.header.title_key, page.snapshot.header.title)
+    : '';
+  const hasTitleInterp = Boolean(
+    page?.snapshot.header.interpolations?.some(item => item.at === 'header.title'),
+  );
+  const hideSnapshotTitle = Boolean(page && snapHeaderTitle === pageTitle && !hasTitleInterp);
+  const templateLabel = page
+    ? resolveLabel(page.template_title_key, page.template_title) ||
+      (page.template_key ? t(`templates.titles.${page.template_key}`, { defaultValue: '' }) : '')
+    : '';
+  const canSaveTemplate = Boolean(page && page.template_key && !page.partial);
+  const saveTemplateDisabledTip = !page?.template_key
+    ? t('personalTemplates.noBaseTemplate')
+    : page.partial
+      ? t('personalTemplates.partialForbidden')
+      : '';
+
+  return (
+    <Page className="print:block print:px-0">
+      <header className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+          <Link
+            to="/reports"
+            className="motion-fast inline-flex items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-fg"
+          >
+            <ArrowLeft size={13} aria-hidden />
+            <span>{t('detail.backToGallery')}</span>
+          </Link>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {page && versionOptions.length > 0 && (
+              <div className="w-max shrink-0">
+                <Select
+                  value={String(page.version)}
+                  onValueChange={handleVersionChange}
+                >
+                  <SelectTrigger
+                    className="h-7 whitespace-nowrap font-mono text-xs"
+                    aria-label={t('detail.versionLabel')}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {versionOptions.map(v => (
+                      <SelectItem key={v} value={String(v)}>
+                        {v === page.current_version
+                          ? t('detail.versionLatest', { version: v })
+                          : `v${v}`}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {page && hasOrigin && (
+              <Link
+                to={page.open_path}
+                className={buttonClass({ variant: 'secondary', size: 'sm' })}
+              >
+                <span className="hidden sm:inline">{t('share.openSource')}</span>
+                <ExternalLink size={12} aria-hidden />
+              </Link>
+            )}
+
+            {page && (
+              canSaveTemplate ? (
+                <Button size="sm" variant="secondary" onClick={() => setSaveTplOpen(true)}>
+                  <BookmarkPlus size={13} aria-hidden />
+                  <span className="hidden sm:inline">{t('personalTemplates.saveButton')}</span>
+                </Button>
+              ) : (
+                <Tooltip content={saveTemplateDisabledTip}>
+                  <span tabIndex={0} className="inline-flex">
+                    <Button size="sm" variant="secondary" disabled>
+                      <BookmarkPlus size={13} aria-hidden />
+                      <span className="hidden sm:inline">{t('personalTemplates.saveButton')}</span>
+                    </Button>
+                  </span>
+                </Tooltip>
+              )
+            )}
+
+            {page && (
+              <Button size="sm" variant="primary" onClick={() => setShareOpen(true)}>
+                <Share2 size={13} aria-hidden />
+                {t('gallery.share')}
+              </Button>
+            )}
+
+            {page?.can_delete && (
+              <IconButton
+                label={t('gallery.delete')}
+                tone="danger"
+                onClick={() => setDeleteOpen(true)}
+              >
+                <Trash2 size={14} aria-hidden />
+              </IconButton>
+            )}
+          </div>
+        </div>
+
+        <div className="min-w-0">
+          <h1 className="m-0 break-words text-[20px] font-semibold leading-snug tracking-tight text-fg sm:text-[22px]">
+            {pageTitle}
+          </h1>
+          {page && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+              {templateLabel && <Badge tone="accent">{templateLabel}</Badge>}
+              <Badge tone="neutral">
+                {t(`kinds.${page.kind}`, { defaultValue: page.kind })}
+              </Badge>
+              <span className="inline-flex items-center gap-1 text-dim">
+                {page.visibility === 'platform' ? (
+                  <Globe size={12} aria-hidden />
+                ) : (
+                  <Lock size={12} aria-hidden />
+                )}
+                {t(`share.visibility.${page.visibility}`)}
+              </span>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-dim">
+                <span aria-hidden>·</span>
+                <Ago at={page.published_at || page.updated_at} timezone={timezone} />
+              </span>
+            </div>
+          )}
+        </div>
+      </header>
+      {detail.isPending ? (
+        <DetailSkeleton />
+      ) : detail.isError || !page ? (
+        <div className="rounded-[12px] border border-line bg-panel">
+          <EmptyState
+            tone={is404 ? 'neutral' : 'bad'}
+            title={is404 ? t('detail.notFoundTitle') : t('detail.loadFailed')}
+            action={
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Link
+                  to="/reports"
+                  className={buttonClass({ variant: 'secondary', size: 'sm' })}
+                >
+                  <ArrowLeft size={13} aria-hidden />
+                  {t('detail.backToGallery')}
+                </Link>
+                {is404 && versionNum !== null && (
+                  <Link
+                    to={`/reports/${pageId}`}
+                    className={buttonClass({ variant: 'secondary', size: 'sm' })}
+                  >
+                    {t('detail.backToLatest')}
+                  </Link>
+                )}
+                {is404 && isAdmin && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={restorePage.isPending}
+                    onClick={handleRestore}
+                  >
+                    <RotateCcw size={13} aria-hidden />
+                    {t('restore.action')}
+                  </Button>
+                )}
+                {!is404 && (
+                  <Button size="sm" variant="primary" onClick={() => void detail.refetch()}>
+                    {t('gallery.retry')}
+                  </Button>
+                )}
+              </div>
+            }
+          >
+            {describeError(detail.error, t('detail.notFoundHint'))}
+          </EmptyState>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {isHistorical && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn/35 bg-warn-soft/35 px-3.5 py-2 text-xs text-warn"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <History size={13} aria-hidden />
+                {t('detail.historicalNotice', {
+                  version: page.version,
+                  latest: page.current_version,
+                })}
+              </span>
+              <Link
+                to={`/reports/${page.id}`}
+                className="font-medium text-fg underline-offset-2 hover:underline"
+              >
+                {t('detail.backToLatest')}
+              </Link>
+            </div>
+          )}
+
+          <PageView snapshot={page.snapshot} partial={page.partial} showHeader hideTitle={hideSnapshotTitle} className="print:mt-4" />
+        </div>
+      )}
+
+      {page && (
+        <ShareDialog
+          page={page}
+          version={page.version}
+          open={shareOpen}
+          onOpenChange={setShareOpen}
+        />
+      )}
+
+      {page && (
+        <SaveTemplateDialog
+          page={page}
+          open={saveTplOpen}
+          onOpenChange={setSaveTplOpen}
+        />
+      )}
+
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title={t('gallery.confirmDeleteTitle')}
+        confirm={t('gallery.delete')}
+        tone="danger"
+        pending={deletePage.isPending}
+        onConfirm={handleConfirmDelete}
+      >
+        {t('gallery.confirmDeleteHint', { title: pageTitle })}
+      </ConfirmDialog>
+    </Page>
+  );
+}

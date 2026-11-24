@@ -351,6 +351,13 @@ func (m *Module) prepareHistory(ctx context.Context, user auth.User, t turn, con
 	system, specs := m.runner.Prefix(&req)
 
 	lim := contextLimits(in.model)
+	defer func() {
+		used := agent.EstimateTokens(system, specs, in.history)
+		if n := len(in.history); n > 0 {
+			room := min(4096, max(0, lim.line-used-1)*agent.BytesPerToken)
+			in.history[n-1].Text += historyRefNote(in.pageHistory, room)
+		}
+	}()
 	before := agent.EstimateTokens(system, specs, in.history)
 	// A retry of a reply whose request was too long for the model compacts whatever the estimate:
 	// the estimate said it fitted, and it did not.

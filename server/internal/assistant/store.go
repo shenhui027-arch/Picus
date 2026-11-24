@@ -11,6 +11,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/llm"
+	"picus/internal/pages"
 )
 
 var (
@@ -52,19 +53,20 @@ type Conversation struct {
 
 // Message is one turn. Steps is set on assistant messages only, so a user message has no key.
 type Message struct {
-	ID          int64          `json:"id"`
-	Role        string         `json:"role"`
-	Content     string         `json:"content"`
-	Status      string         `json:"status"`
-	Error       string         `json:"error"`
-	Notice      string         `json:"notice"`
-	NoticeCode  string         `json:"notice_code,omitempty"`
-	ErrorCode   string         `json:"error_code,omitempty"`
-	ErrorParams map[string]any `json:"error_params,omitempty"`
-	ModelName   string         `json:"model_name"`
-	RunID       *int64         `json:"run_id"`
-	CreatedAt   time.Time      `json:"created_at"`
-	Steps       *[]agent.Step  `json:"steps,omitempty"`
+	ID          int64           `json:"id"`
+	Role        string          `json:"role"`
+	Content     string          `json:"content"`
+	Status      string          `json:"status"`
+	Error       string          `json:"error"`
+	Notice      string          `json:"notice"`
+	NoticeCode  string          `json:"notice_code,omitempty"`
+	ErrorCode   string          `json:"error_code,omitempty"`
+	ErrorParams map[string]any  `json:"error_params,omitempty"`
+	ModelName   string          `json:"model_name"`
+	RunID       *int64          `json:"run_id"`
+	CreatedAt   time.Time       `json:"created_at"`
+	Steps       *[]agent.Step   `json:"steps,omitempty"`
+	Pages       []pages.Receipt `json:"pages,omitempty"`
 	// Question is set on a reply that ended by asking the person (ask_user).
 	Question *Question `json:"question,omitempty"`
 	// Reasoning is the thinking of a reply's last model turn, which goes back with the reply on later
@@ -78,7 +80,7 @@ func isNotice(m Message) bool {
 }
 
 const conversationColumns = `id, title, model_id, role_cap, created_at, updated_at`
-const messageColumns = `id, role, content, status, error, notice, model_name, run_id, created_at, question, notice_code, error_code, error_params`
+const messageColumns = `id, role, content, status, error, notice, model_name, run_id, created_at, question, notice_code, error_code, error_params, page_receipts`
 
 func scanConversation(row pgx.Row) (Conversation, error) {
 	var c Conversation
@@ -90,7 +92,7 @@ func scanConversation(row pgx.Row) (Conversation, error) {
 func scanMessage(row pgx.Row, extra ...any) (Message, error) {
 	var m Message
 	err := row.Scan(append([]any{&m.ID, &m.Role, &m.Content, &m.Status, &m.Error, &m.Notice, &m.ModelName, &m.RunID, &m.CreatedAt, &m.Question,
-		&m.NoticeCode, &m.ErrorCode, &m.ErrorParams}, extra...)...)
+		&m.NoticeCode, &m.ErrorCode, &m.ErrorParams, &m.Pages}, extra...)...)
 	return m, err
 }
 
@@ -104,13 +106,18 @@ func conversation(ctx context.Context, q db, userID, id int64) (Conversation, er
 	return c, err
 }
 
-func conversations(ctx context.Context, q db, userID int64, limit int) ([]Conversation, int, error) {
+// SearchConversations 在调用者自己的会话中检索标题，limit 为 0 时只统计总数。
+func (m *Module) SearchConversations(ctx context.Context, user auth.User, keyword string, limit int) ([]Conversation, int, error) {
+	const where = ` FROM assistant_conversations WHERE user_id = $1
+		AND ($2::text = '' OR id::text = $2 OR strpos(lower(title), lower($2)) > 0)`
 	var total int
-	if err := q.QueryRow(ctx, `SELECT count(*) FROM assistant_conversations WHERE user_id = $1`, userID).Scan(&total); err != nil {
+	if err := m.pool.QueryRow(ctx, `SELECT count(*)`+where, user.ID, keyword).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := q.Query(ctx, `SELECT `+conversationColumns+` FROM assistant_conversations
-		WHERE user_id = $1 ORDER BY updated_at DESC, id DESC LIMIT $2`, userID, limit)
+	if limit == 0 {
+		return nil, total, nil
+	}
+	rows, err := m.pool.Query(ctx, `SELECT `+conversationColumns+where+` ORDER BY updated_at DESC, id DESC LIMIT $3`, user.ID, keyword, limit)
 	if err != nil {
 		return nil, 0, err
 	}

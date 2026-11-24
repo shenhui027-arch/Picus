@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -36,11 +37,18 @@ func (m *Module) getJSON(ctx context.Context, store config.Component, path strin
 	if len(params) > 0 {
 		target += "?" + params.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	return m.requestJSON(ctx, store, http.MethodGet, target, nil, out)
+}
+
+func (m *Module) requestJSON(ctx context.Context, store config.Component, method, target string, data []byte, out any) error {
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
+	if data != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := m.httpClient(store, http.DefaultTransport).Do(req)
 	if err != nil {
 		return err
@@ -98,8 +106,9 @@ func nanos(t time.Time) string { return strconv.FormatInt(t.UnixNano(), 10) }
 
 // logEntry is one [nanoseconds, line, (structured metadata)] tuple; the metadata is already in the stream labels.
 type logEntry struct {
-	ns   int64
-	line string
+	ns       int64
+	line     string
+	metadata map[string]string
 }
 
 func (e *logEntry) UnmarshalJSON(data []byte) error {
@@ -119,6 +128,10 @@ func (e *logEntry) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	e.ns = ns
+	if len(parts) > 2 {
+		// Some Loki versions return structured metadata in the tuple as well as the stream form.
+		_ = json.Unmarshal(parts[2], &e.metadata)
+	}
 	return json.Unmarshal(parts[1], &e.line)
 }
 
@@ -128,6 +141,8 @@ type logItem struct {
 	Level   string            `json:"level"`
 	Service string            `json:"service"`
 	Labels  map[string]string `json:"labels"`
+	TraceID string            `json:"trace_id,omitempty"`
+	ns      int64
 }
 
 func (m *Module) logQuery(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -146,6 +161,18 @@ func (m *Module) logQuery(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
+	items, label, err := m.readLogItems(ctx, query, tr, limit)
+	if err != nil {
+		m.fail(w, r, lokiSource, err)
+		return
+	}
+	body := list(items)
+	body["source"] = label
+	body["limit"] = limit
+	httpapi.WriteJSON(w, http.StatusOK, body)
+}
+
+func (m *Module) readLogItems(ctx context.Context, query string, tr timeRange, limit int) ([]logItem, string, error) {
 	resultType, raw, label, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
 		"query":     {query},
 		"start":     {nanos(tr.start)},
@@ -154,20 +181,17 @@ func (m *Module) logQuery(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		"direction": {"backward"},
 	})
 	if err != nil {
-		m.fail(w, r, lokiSource, err)
-		return
+		return nil, "", err
 	}
 	if resultType != "streams" {
-		m.fail(w, r, lokiSource, badRequest("telemetry.logs_only_query", "这里只支持日志查询；统计类语句请到指标页或 Grafana"))
-		return
+		return nil, "", badRequest("telemetry.logs_only_query", "这里只支持日志查询；统计类语句请到指标页或 Grafana")
 	}
 	var streams []struct {
 		Stream map[string]string `json:"stream"`
 		Values []logEntry        `json:"values"`
 	}
 	if err := json.Unmarshal(raw, &streams); err != nil {
-		m.fail(w, r, lokiSource, &badResponseError{err})
-		return
+		return nil, "", &badResponseError{err}
 	}
 	var items []logItem
 	var order []int64 // nanosecond timestamps, parallel to items, for sorting
@@ -179,6 +203,8 @@ func (m *Module) logQuery(w http.ResponseWriter, r *http.Request, _ auth.User) {
 				Level:   logLevel(stream.Stream),
 				Service: stream.Stream["service_name"],
 				Labels:  stream.Stream,
+				TraceID: logTraceID(stream.Stream, entry.metadata, entry.line),
+				ns:      entry.ns,
 			})
 			order = append(order, entry.ns)
 		}
@@ -187,10 +213,7 @@ func (m *Module) logQuery(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	if len(items) > limit {
 		items = items[:limit]
 	}
-	body := list(items)
-	body["source"] = label
-	body["limit"] = limit
-	httpapi.WriteJSON(w, http.StatusOK, body)
+	return items, label, nil
 }
 
 type byTimeDesc struct {

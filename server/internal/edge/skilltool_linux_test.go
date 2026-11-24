@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"picus/internal/edgeproto"
 	"picus/internal/skillclient"
 	"picus/internal/skilltool"
@@ -24,7 +26,7 @@ import (
 
 func skillRunner(cfg SkillToolConfig) *skillToolRunner {
 	return &skillToolRunner{cfg: cfg, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		slots: make(chan struct{}, edgeproto.SkillToolMaxConcurrent)}
+		slots: semaphore.NewWeighted(edgeproto.SkillToolMaxConcurrent)}
 }
 
 func scriptTool(script string, timeout, outputKB int) (skilltool.Tool, string) {

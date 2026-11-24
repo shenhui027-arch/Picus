@@ -238,7 +238,7 @@ func TestCrashLoopAndGiveUpEscalate(t *testing.T) {
 		t.Fatalf("records = %+v", got)
 	}
 	loop := e.incident(t, got[1])
-	if loop.Severity != "P2" || loop.Status != incidents.StatusFiring || *got[0].IncidentID != loop.ID {
+	if loop.Severity != "P3" || loop.Status != incidents.StatusFiring || *got[0].IncidentID != loop.ID {
 		t.Fatalf("loop incident %+v; the fourth crash went to %d", loop, *got[0].IncidentID)
 	}
 
@@ -249,7 +249,7 @@ func TestCrashLoopAndGiveUpEscalate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, r := range e.records(t) {
-		if r.Name == "other.service" && (r.IncidentKind != "loop" || e.incident(t, r).Severity != "P2") {
+		if r.Name == "other.service" && (r.IncidentKind != "loop" || e.incident(t, r).Severity != "P3") {
 			t.Fatalf("give-up = %+v", r)
 		}
 	}

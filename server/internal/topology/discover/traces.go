@@ -201,20 +201,40 @@ func FromServiceGraph(g ServiceGraph) Observation {
 			}
 			return map[string]any{"via": via, "rate": c.Rate, "failed_rate": c.FailedRate}
 		}
+		add := func(from, to string, relation Relation, via string) {
+			e := b.edge(from, to, relation, detail(via))
+			if e == nil {
+				return
+			}
+			e.Traffic = e.Traffic || c.Traffic
+			if c.Via == "trace_parent" {
+				return
+			}
+			port := ""
+			if c.ServerPort > 0 {
+				port = strconv.Itoa(c.ServerPort)
+			}
+			selectors, _ := e.Detail[EdgeAPMSelectors].([]any)
+			e.Detail[EdgeAPMSelectors] = append(selectors, map[string]string{
+				"client": c.Client, "server": c.Server,
+				"client_service_namespace": c.ClientNamespace, "server_service_namespace": c.ServerNamespace,
+				"client_deployment_environment": c.ClientEnvironment, "server_deployment_environment": c.ServerEnvironment,
+				"connection_type": c.ConnectionType, "virtual_node": c.VirtualNode,
+				"client_db_system": c.DBSystem, "client_server_address": c.ServerAddress, "client_server_port": port,
+			})
+		}
 		switch c.ConnectionType {
 		case "":
 			from, okFrom := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client, true)
 			to, okTo := resolve(c.ServerNamespace, c.ServerEnvironment, c.Server, true)
 			if okFrom && okTo && ServiceKey(from.Namespace, from.Environment, from.Name) != ServiceKey(to.Namespace, to.Environment, to.Name) {
-				e := b.edge(service(from), service(to), Calls, detail("trace"))
-				e.Traffic = e.Traffic || c.Traffic
+				add(service(from), service(to), Calls, "trace")
 			}
 		case "messaging_system":
 			from, okFrom := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client, true)
 			to, okTo := resolve(c.ServerNamespace, c.ServerEnvironment, c.Server, true)
 			if okFrom && okTo && ServiceKey(from.Namespace, from.Environment, from.Name) != ServiceKey(to.Namespace, to.Environment, to.Name) {
-				e := b.edge(service(from), service(to), Calls, detail("messaging"))
-				e.Traffic = e.Traffic || c.Traffic
+				add(service(from), service(to), Calls, "messaging")
 			}
 		case "database":
 			from, ok := resolve(c.ClientNamespace, c.ClientEnvironment, c.Client, true)
@@ -225,8 +245,7 @@ func FromServiceGraph(g ServiceGraph) Observation {
 			if subtype == "" {
 				subtype = "database"
 			}
-			e := b.edge(service(from), middlewareNode(b, from.Environment, subtype, c), DependsOn, detail("trace"))
-			e.Traffic = e.Traffic || c.Traffic
+			add(service(from), middlewareNode(b, from.Environment, subtype, c), DependsOn, "trace")
 		case "virtual_node":
 			if virtualSide(c, byName) != "server" {
 				continue
@@ -238,8 +257,7 @@ func FromServiceGraph(g ServiceGraph) Observation {
 			key := joinKey(from.Environment, c.Server)
 			to := "ext:" + key
 			b.node(Node{Ref: to, Kind: KindExternal, Key: key, Name: c.Server})
-			e := b.edge(service(from), to, DependsOn, detail("trace"))
-			e.Traffic = e.Traffic || c.Traffic
+			add(service(from), to, DependsOn, "trace")
 		}
 		// Any other connection type is one this code does not know the meaning of; leave it out
 		// rather than guess.

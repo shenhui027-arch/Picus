@@ -43,7 +43,7 @@ const kubeSchema = `{
   "additionalProperties": false,
   "required": ["action"],
   "properties": {
-    "action": {"type": "string", "enum": ["clusters", "overview", "list", "get", "logs"], "description": "clusters 列集群和连接状态。overview 汇总节点、Pod、工作负载的数量和健康、异常工作负载、重启最多的 Pod 及最近 Warning 事件。list 列资源。get 查详情和最近事件。logs 读 Pod 日志尾部，需 operator 及以上权限，viewer 改用 get pod。"},
+    "action": {"type": "string", "enum": ["clusters", "overview", "list", "get", "logs"], "description": "clusters 列集群和连接状态。overview 汇总节点、Pod、工作负载的数量和健康、异常工作负载、重启最多的 Pod 及最近 Warning 事件。list 列资源。get 查详情和最近事件。logs 读 Pod 日志尾部，事件调查中可用；对话中需 operator 及以上权限，viewer 可用 get pod。"},
     "cluster": {"type": "string", "description": "集群名（忽略大小写）或编号。单集群可省略。不确定时先用 clusters。"},
     "resource": {"type": "string", "enum": ["nodes", "namespaces", "workloads", "pods", "services", "ingresses", "events", "node", "workload", "pod"], "description": "list 必填复数，get 必填单数。"},
     "namespace": {"type": "string", "description": "list 按命名空间筛选（nodes、namespaces 除外）。get workload、get pod 和 logs 必填。"},
@@ -124,8 +124,8 @@ func (t *toolset) runKube(ctx context.Context, user auth.User, raw json.RawMessa
 	if err := a.check(); err != nil {
 		return agent.ToolResult{}, err
 	}
-	// The log route asks for operator; say so here instead of sending a request it will refuse.
-	if a.Action == "logs" && !user.Can("operator") {
+	isInvestigator := user.ID == 0 && user.Username == "picus-investigator"
+	if a.Action == "logs" && !isInvestigator && !user.Can("operator") {
 		return agent.ToolResult{}, userError("查看 Pod 日志需要 operator 及以上角色；可以改用 get pod 看容器状态、最近终止原因和事件")
 	}
 	if a.Action == "clusters" {
@@ -143,8 +143,12 @@ func (t *toolset) runKube(ctx context.Context, user auth.User, raw json.RawMessa
 		return t.kubeListOf(ctx, user, cluster, base, a)
 	case "get":
 		return t.kubeGetOne(ctx, user, cluster, base, a)
-	default:
-		return t.kubeLogs(ctx, user, cluster, base, a)
+	default: // logs
+		logUser := user
+		if isInvestigator {
+			logUser.Role = "operator" // Only the internal GET for Pod logs uses this role.
+		}
+		return t.kubeLogs(ctx, logUser, cluster, base, a)
 	}
 }
 
@@ -354,8 +358,9 @@ var (
 		"containers.name", "containers.init", "containers.ready", "containers.restarts", "containers.state", "containers.reason",
 		"containers.message", "containers.exit_code", "containers.last_termination.reason", "containers.last_termination.exit_code",
 		"containers.last_termination.signal", "containers.last_termination.message", "containers.last_termination.finished_at"}
-	kubePodDetailFields = join(kubePodFields, []string{"qos", "started_at", "containers.image", "containers.started_at"},
-		under("conditions", kubeConditionFields...), under("events", kubeEventFields...))
+	kubeContainerResourceFields = under("containers.resources", "requests.cpu", "requests.memory", "limits.cpu", "limits.memory")
+	kubePodDetailFields         = join(kubePodFields, []string{"qos", "started_at", "containers.image", "containers.started_at"},
+		kubeContainerResourceFields, under("conditions", kubeConditionFields...), under("events", kubeEventFields...))
 	kubeEventListFields = join([]string{"namespace"}, kubeEventFields)
 	kubeNestedPods      = under("pods", kubePodFields...)
 	kubeNestedEvents    = under("events", kubeEventFields...)
@@ -372,8 +377,9 @@ var (
 		"ingresses":  {"namespace", "name", "class", "rules", "addresses"},
 		"events":     kubeEventListFields,
 		"node":       join(kubeNodeFields, kubeNestedConds, under("taints", "key", "value", "effect"), kubeNestedPods, kubeNestedEvents),
-		"workload":   join(kubeWorkloadFields, []string{"strategy"}, kubeNestedConds, kubeNestedPods, kubeNestedEvents),
-		"pod":        kubePodDetailFields,
+		"workload": join(kubeWorkloadFields, []string{"strategy"}, kubeNestedConds, kubeNestedPods,
+			under("pods", kubeContainerResourceFields...), kubeNestedEvents),
+		"pod": kubePodDetailFields,
 		"overview": join([]string{"version", "nodes", "namespaces", "pods", "workloads", "cpu_cores", "memory_bytes", "warning_count", "missing", "truncated"},
 			under("unhealthy", kubeWorkloadFields...), under("restarting", kubePodFields...), under("warnings", kubeEventListFields...)),
 	}
@@ -642,7 +648,9 @@ func (t *toolset) kubeGetOne(ctx context.Context, user auth.User, c kubeCluster,
 	if err := t.kubeGetJSON(ctx, user, path, nil, &body); err != nil {
 		return agent.ToolResult{}, err
 	}
-	problemContainers(body["pods"])
+	if a.Resource == "node" {
+		problemContainers(body["pods"])
+	}
 	out := t.pick(body, kubeFields[a.Resource]).(map[string]any)
 	out["cluster"] = c.Name
 	content, _, err := kubeFit(out, []string{"pods", "events"}, maxKubeNested, 0)

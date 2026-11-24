@@ -1,0 +1,927 @@
+import { ChevronRight, ExternalLink, Search } from 'lucide-react';
+import { lazy, Suspense, useId, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
+import { formatClock } from '../../../lib/format';
+import { Badge, Tooltip, type Tone } from '../../../ui';
+import { cx } from '../../../ui/cx';
+import { useTimezone, formatTime } from '../../incidents/time';
+import { formatSpan } from '../../investigate/format';
+import { CopyButton, Expand } from '../../mcp/parts';
+import { TraceWaterfall } from '../../telemetry/TraceWaterfall';
+import { cleanSeriesLabel, extractInlineRefs, formatMetricValue } from '../format';
+import { usePageLabels } from '../labels';
+import { PreviewChartSvg } from './chart/PreviewChartSvg';
+import { RefChips, usePageRenderContext } from './RichText';
+import type {
+  ChartBlockData,
+  ChartSeries,
+  LogExcerptBlockData,
+  RankingBlockData,
+  RcaCandidateItem,
+  RcaSupportItem,
+  TimelineBlockData,
+  TopologyBlockData,
+  TopologyNodeCard,
+  ValueRankingItem,
+  WaterfallBlockData,
+} from '../types';
+
+const LazyChartBlock = lazy(() => import('./chart/ChartBlock'));
+
+const seriesStrokes = [
+  'var(--color-series-1)',
+  'var(--color-series-2)',
+  'var(--color-series-3)',
+  'var(--color-series-4)',
+  'var(--color-series-5)',
+  'var(--color-series-6)',
+];
+
+const rcaDims = ['strength', 'trace', 'order', 'change', 'log'] as const;
+
+function isRcaRanking(data: RankingBlockData): boolean {
+  if (data.verdict !== undefined) return true;
+  return (data.items ?? []).some(item => 'ranks' in item || 'object' in item);
+}
+
+function asSupport(item: RcaSupportItem | string): RcaSupportItem {
+  return typeof item === 'string' ? { text: item } : item;
+}
+
+function RcaCandidateRow({
+  index,
+  item,
+  maxBar,
+}: {
+  index: number;
+  item: RcaCandidateItem;
+  maxBar: number;
+}) {
+  const { t } = useTranslation('reports');
+  const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca' });
+  const { timezone: pageTz } = usePageRenderContext();
+  const siteTz = useTimezone();
+  const timezone = pageTz || siteTz;
+  const [open, setOpen] = useState(item.status === 'adopted');
+  const neutral = new Set(item.neutral_signals ?? []);
+  const barVal = typeof item.bar === 'number' && item.bar > 0 ? item.bar : null;
+  const barPct = barVal !== null && maxBar > 0 ? Math.max(8, Math.round((barVal / maxBar) * 100)) : 0;
+
+  const statusTone: Tone =
+    item.status === 'adopted' ? 'ok' : item.status === 'excluded' ? 'neutral' : 'warn';
+  const statusLabel =
+    item.status === 'adopted'
+      ? t('ranking.adopted')
+      : item.status === 'excluded'
+        ? t('ranking.excluded')
+        : t('ranking.undecided');
+
+  const reasonParts = extractInlineRefs(item.reason ?? '');
+  const mergedRefs = [...new Set([...(item.refs ?? []), ...reasonParts.refs])];
+  const supports = (item.supports ?? []).map(asSupport);
+  const against = (item.against ?? []).map(asSupport);
+  const onsetStr = item.onset?.start && !Number.isNaN(Date.parse(item.onset.start))
+    ? formatClock(item.onset.start, timezone)
+    : item.onset?.start;
+  const firstFailure = item.first_failure?.service
+    ? `${item.first_failure.service}${item.first_failure.operation ? ` · ${item.first_failure.operation}` : ''}${item.first_failure.peer ? ` → ${item.first_failure.peer}` : ''}`
+    : null;
+
+  return (
+    <li className="rounded-lg border border-panel-2 bg-bg/45 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(prev => !prev)}
+          className="motion-fast flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5 text-left transition-colors hover:text-accent-fg"
+        >
+          <span className="w-4 shrink-0 font-mono text-xs tabular-nums text-dim">{index + 1}</span>
+          <span className="max-w-[180px] truncate font-mono text-[13px] font-semibold text-fg">
+            {item.object ?? tInv('unknown')}
+          </span>
+          {item.kind && (
+            <Badge tone="neutral">{tInv(`kind.${item.kind}`, { defaultValue: item.kind })}</Badge>
+          )}
+          <div className="flex min-w-[100px] flex-1 items-center gap-2">
+            <div className="h-2 min-w-[72px] max-w-[180px] flex-1 overflow-hidden rounded-full bg-panel-2">
+              {barVal !== null ? (
+                <div
+                  className={cx(
+                    'h-full rounded-full transition-[width] motion-base',
+                    item.status === 'adopted'
+                      ? 'bg-ok'
+                      : item.status === 'excluded'
+                        ? 'bg-dim/70'
+                        : 'bg-accent-fg',
+                  )}
+                  style={{ width: `${barPct}%` }}
+                />
+              ) : (
+                <div className="h-full w-full border border-dashed border-line-strong/60 bg-transparent" />
+              )}
+            </div>
+            <div className="hidden items-center gap-1 sm:flex" aria-hidden>
+              {rcaDims.map(dim => {
+                const rank = item.ranks?.[dim];
+                const known = typeof rank === 'number' && rank > 0 && !neutral.has(dim);
+                return (
+                  <Tooltip
+                    key={dim}
+                    content={`${tInv(`signal.${dim}`)}: ${known ? `#${rank}` : tInv('unknown')}`}
+                  >
+                    <span
+                      className={cx(
+                        'size-1.5 rounded-full',
+                        known ? (item.status === 'adopted' ? 'bg-ok' : 'bg-accent-fg') : 'bg-line-strong',
+                      )}
+                    />
+                  </Tooltip>
+                );
+              })}
+            </div>
+          </div>
+          <Badge tone={statusTone}>{statusLabel}</Badge>
+          <ChevronRight
+            size={14}
+            aria-hidden
+            className={cx('motion-base shrink-0 text-dim transition-transform', open && 'rotate-90')}
+          />
+        </button>
+        <RefChips refs={mergedRefs} />
+      </div>
+
+      {reasonParts.clean && (
+        <p className="m-0 mt-1 truncate pl-6 text-xs text-muted" title={reasonParts.clean}>
+          {reasonParts.clean}
+        </p>
+      )}
+
+      <Expand open={open}>
+        <div className="mt-2 flex flex-col gap-2 border-t border-panel-2 pt-2 pl-6 text-xs">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted">
+            <span className="font-mono text-[11px] text-dim">
+              {t('ranking.coverage', { count: item.coverage ?? 0, total: 5 })}
+            </span>
+            {rcaDims.map(dim => {
+              const rank = item.ranks?.[dim];
+              const known = typeof rank === 'number' && rank > 0 && !neutral.has(dim);
+              return (
+                <span key={dim} className="inline-flex items-center gap-1">
+                  <span className="text-dim">{tInv(`signal.${dim}`)}</span>
+                  <span className={cx('font-mono tabular-nums', known ? 'font-semibold text-fg' : 'text-dim')}>
+                    {known ? `#${rank}` : tInv('unknown')}
+                  </span>
+                </span>
+              );
+            })}
+          </div>
+          {(firstFailure || onsetStr) && (
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted">
+              {firstFailure && (
+                <span>
+                  {tInv('firstFailure')} <span className="font-mono text-code-fg">{firstFailure}</span>
+                </span>
+              )}
+              {onsetStr && (
+                <span>
+                  {tInv('onset')} <span className="font-mono text-code-fg">{onsetStr}</span>
+                </span>
+              )}
+            </div>
+          )}
+          {supports.length + against.length > 0 && (
+            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+              {supports.map((s, idx) => (
+                <li key={`s-${idx}`} className="flex items-start gap-1.5 text-muted">
+                  <Badge tone="ok">{tInv('supports')}</Badge>
+                  <span className="min-w-0 flex-1 break-words">{s.text}</span>
+                </li>
+              ))}
+              {against.map((a, idx) => (
+                <li key={`a-${idx}`} className="flex items-start gap-1.5 text-muted">
+                  <Badge tone="warn">{tInv('against')}</Badge>
+                  <span className="min-w-0 flex-1 break-words">{a.text}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </Expand>
+    </li>
+  );
+}
+
+/** RCA 5-dimension ranking or generic metric/log ranking with horizontal bars. */
+export function RankingBlock({ data }: { data: RankingBlockData }) {
+  const { t } = useTranslation('reports');
+  const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca' });
+
+  if (isRcaRanking(data)) {
+    const items = (data.items ?? []) as RcaCandidateItem[];
+    if (data.verdict === 'no_anomaly') {
+      return (
+        <div className="rounded-lg border border-panel-2 bg-bg/40 px-3 py-2.5 text-[13px] text-muted">
+          {tInv('noAnomaly')}
+        </div>
+      );
+    }
+    const maxBar = Math.max(
+      1,
+      ...items.map(item => (typeof item.bar === 'number' && item.bar > 0 ? item.bar : 0)),
+    );
+    return (
+      <div className="flex flex-col gap-2">
+        {data.verdict === 'insufficient_baseline' && (
+          <p className="m-0 rounded-md border border-warn/35 bg-warn-soft/40 px-2.5 py-1.5 text-xs text-warn">
+            {tInv('insufficientBaseline', {
+              have: data.baseline_minutes ?? tInv('missing'),
+              need: data.baseline_required_minutes ?? 30,
+            })}
+          </p>
+        )}
+        {data.ambiguous_scope && data.ambiguous_scope.length > 0 && (
+          <p className="m-0 text-xs text-warn">{tInv('reason.ambiguous_scope')}</p>
+        )}
+        {items.length === 0 ? (
+          <p className="m-0 text-xs text-dim">{tInv('noCandidates')}</p>
+        ) : (
+          <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
+            {items.map((item, idx) => (
+              <RcaCandidateRow key={item.id ?? idx} index={idx} item={item} maxBar={maxBar} />
+            ))}
+          </ol>
+        )}
+      </div>
+    );
+  }
+
+  const items = (data.items ?? []) as ValueRankingItem[];
+  if (items.length === 0) {
+    return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
+  }
+  const maxVal = Math.max(1e-9, ...items.map(item => Math.abs(item.value || 0)));
+
+  return (
+    <ol className="m-0 flex list-none flex-col gap-2 p-0">
+      {items.map((item, idx) => {
+        const pct = Math.max(4, Math.min(100, Math.round((Math.abs(item.value) / maxVal) * 100)));
+        return (
+          <li key={`${item.label}-${idx}`} className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="w-4 shrink-0 font-mono text-dim">{idx + 1}</span>
+                {item.level && <Badge tone={item.level === 'error' ? 'bad' : 'warn'}>{item.level}</Badge>}
+                <span className="truncate font-mono text-fg" title={item.label}>{item.label}</span>
+              </span>
+              <span className="shrink-0 font-mono font-semibold tabular-nums text-fg">
+                {formatMetricValue(item.value, item.unit)}
+              </span>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-panel-2">
+              <div className="h-full rounded-full bg-accent-fg" style={{ width: `${pct}%` }} />
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function eventDotClass(kind: string): string {
+  switch (kind) {
+    case 'first_alert':
+    case 'alert':
+    case 'alert_fired':
+    case 'alert_fired_created':
+      return 'bg-bad ring-bad/25';
+    case 'onset':
+    case 'root_cause':
+    case 'restart':
+      return 'bg-warn ring-warn/25';
+    case 'recovery':
+    case 'resolved':
+    case 'alert_recovered':
+      return 'bg-ok ring-ok/25';
+    case 'investigation_started':
+    case 'investigation_finished':
+      return 'bg-accent-fg ring-accent-fg/25';
+    default:
+      return 'bg-info ring-info/25';
+  }
+}
+
+/** Event timeline: horizontal rail when <= 6 points in wide containers, vertical timeline otherwise. */
+export function TimelineBlock({ data }: { data: TimelineBlockData }) {
+  const { t } = useTranslation('reports');
+  const { resolveTimelineEvent } = usePageLabels();
+  const { timezone: pageTz } = usePageRenderContext();
+  const siteTz = useTimezone();
+  const timezone = pageTz || siteTz;
+  const events = data.events ?? [];
+  if (events.length === 0) {
+    return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
+  }
+
+  const useHorizontal = events.length <= 6;
+  const showHoriz = events.length >= 5 ? 'hidden @[560px]:block' : 'hidden @[460px]:block';
+  const showVert = events.length >= 5 ? '@[560px]:hidden' : '@[460px]:hidden';
+
+  return (
+    <div className="@container flex flex-col gap-2">
+      {useHorizontal && (
+        <div className={showHoriz}>
+          <div className="relative flex w-full items-start justify-between gap-2 pt-1">
+            <div aria-hidden className="absolute left-4 right-4 top-[13px] h-px bg-line-strong" />
+            {events.map((event, idx) => {
+              const iso = new Date(event.at).toISOString();
+              const shortClock = formatClock(iso, timezone);
+              const fullClock = formatClock(iso, timezone, true);
+              const label = resolveTimelineEvent(event);
+              return (
+                <div key={`${event.at}-${idx}`} className="relative z-[1] flex min-w-0 flex-1 flex-col items-center text-center">
+                  <Tooltip content={`${fullClock}${event.ref ? ` · ${event.ref}` : ''}`}>
+                    <span
+                      tabIndex={0}
+                      className={cx('mt-1.5 size-2.5 rounded-full ring-4', eventDotClass(event.kind))}
+                    />
+                  </Tooltip>
+                  <time dateTime={iso} className="mt-1.5 font-mono text-[11px] tabular-nums text-fg">
+                    {shortClock}
+                  </time>
+                  <span className="mt-0.5 line-clamp-2 max-w-[120px] break-words text-[11px] leading-4 text-muted" title={label}>
+                    {label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <ol className={cx('m-0 flex list-none flex-col gap-1.5 p-0', useHorizontal && showVert)}>
+        {events.map((event, idx) => {
+          const iso = new Date(event.at).toISOString();
+          const label = resolveTimelineEvent(event);
+          return (
+            <li key={`${event.at}-${idx}`} className="flex items-start gap-2.5 text-xs leading-5">
+              <span aria-hidden className={cx('mt-1.5 size-2 shrink-0 rounded-full ring-2', eventDotClass(event.kind))} />
+              <Tooltip content={formatClock(iso, timezone, true)}>
+                <time dateTime={iso} className="w-16 shrink-0 font-mono tabular-nums text-dim">
+                  {formatTime(iso, timezone)}
+                </time>
+              </Tooltip>
+              <span className="min-w-0 flex-1 break-words text-fg">{label}</span>
+              {event.ref && <RefChips refs={[event.ref]} maxVisible={1} />}
+            </li>
+          );
+        })}
+      </ol>
+
+      {(data.omitted ?? 0) > 0 && (
+        <p className="m-0 text-[11px] text-dim">{t('timeline.omitted', { count: data.omitted })}</p>
+      )}
+    </div>
+  );
+}
+
+const topoLayerColors: Record<string, { bg: string; line: string; fg: string }> = {
+  application: { bg: 'var(--color-topo-app-bg)', line: 'var(--color-topo-app-line)', fg: 'var(--color-topo-app-fg)' },
+  service: { bg: 'var(--color-topo-svc-bg)', line: 'var(--color-topo-svc-line)', fg: 'var(--color-topo-svc-fg)' },
+  workload: { bg: 'var(--color-topo-wl-bg)', line: 'var(--color-topo-wl-line)', fg: 'var(--color-topo-wl-fg)' },
+  middleware: { bg: 'var(--color-topo-mw-bg)', line: 'var(--color-topo-mw-line)', fg: 'var(--color-topo-mw-fg)' },
+  datastore: { bg: 'var(--color-topo-mw-bg)', line: 'var(--color-topo-mw-line)', fg: 'var(--color-topo-mw-fg)' },
+  device: { bg: 'var(--color-topo-dev-bg)', line: 'var(--color-topo-dev-line)', fg: 'var(--color-topo-dev-fg)' },
+  host: { bg: 'var(--color-topo-dev-bg)', line: 'var(--color-topo-dev-line)', fg: 'var(--color-topo-dev-fg)' },
+  network: { bg: 'var(--color-topo-net-bg)', line: 'var(--color-topo-net-line)', fg: 'var(--color-topo-net-fg)' },
+};
+
+function clipText(s: string, max: number): string {
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+/** Pure SVG 1–2 hop mini topology graph reusing the console's layer tokens. */
+export function TopologyBlock({ data }: { data: TopologyBlockData }) {
+  const { t } = useTranslation('reports');
+  const nodes = data.nodes ?? [];
+  const edges = data.edges ?? [];
+  if (nodes.length === 0) {
+    return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
+  }
+
+  const byHop = new Map<number, TopologyNodeCard[]>();
+  for (const node of nodes) {
+    const hop = node.hops ?? 0;
+    const list = byHop.get(hop) ?? [];
+    list.push(node);
+    byHop.set(hop, list);
+  }
+  const hops = [...byHop.keys()].sort((a, b) => a - b);
+  const maxRows = Math.max(1, ...hops.map(h => byHop.get(h)!.length));
+  const svgW = 420;
+  const rowH = 44;
+  const padY = 14;
+  const svgH = Math.max(120, padY * 2 + maxRows * rowH);
+  const colW = svgW / Math.max(1, hops.length);
+  const cardW = Math.min(124, Math.max(88, colW - 22));
+  const cardH = 28;
+
+  const pos = new Map<string, { x: number; y: number; w: number; h: number; node: TopologyNodeCard }>();
+  hops.forEach((hop, colIdx) => {
+    const list = byHop.get(hop)!;
+    const totalH = list.length * rowH;
+    const startY = (svgH - totalH) / 2 + (rowH - cardH) / 2;
+    list.forEach((node, rowIdx) => {
+      const id = String(node.id);
+      const x = colIdx * colW + (colW - cardW) / 2;
+      const y = startY + rowIdx * rowH;
+      pos.set(id, { x, y, w: cardW, h: cardH, node });
+    });
+  });
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="rounded-lg border border-panel-2 bg-bg/50 p-2">
+        <svg viewBox={`0 0 ${svgW} ${svgH}`} role="img" aria-label={t('topology.aria')} className="block h-auto w-full select-none">
+          {edges.map((edge, idx) => {
+            const from = pos.get(edge.from);
+            const to = pos.get(edge.to);
+            if (!from || !to) return null;
+            const x1 = from.x + from.w;
+            const y1 = from.y + from.h / 2;
+            const x2 = to.x;
+            const y2 = to.y + to.h / 2;
+            const d = `M${x1} ${y1} C${(x1 + x2) / 2} ${y1}, ${(x1 + x2) / 2} ${y2}, ${x2} ${y2}`;
+            const stroke =
+              edge.state === 'bad'
+                ? 'var(--color-bad)'
+                : edge.state === 'warn'
+                  ? 'var(--color-warn)'
+                  : 'var(--color-topo-flow)';
+            return (
+              <path
+                key={`${edge.from}-${edge.to}-${idx}`}
+                d={d}
+                fill="none"
+                stroke={stroke}
+                strokeWidth={edge.state === 'bad' ? 1.8 : 1.25}
+                strokeOpacity={0.75}
+              />
+            );
+          })}
+          {[...pos.entries()].map(([id, box]) => {
+            const { node } = box;
+            const layerStyle = topoLayerColors[(node.kind ?? 'service').toLowerCase()] ?? topoLayerColors.service;
+            const bad = node.status === 'bad' || node.status === 'down';
+            const warn = node.status === 'warn' || node.status === 'degraded';
+            const stroke = bad
+              ? 'var(--color-bad)'
+              : node.highlight
+                ? 'var(--color-accent-fg)'
+                : warn
+                  ? 'var(--color-warn)'
+                  : layerStyle.line;
+            const dotColor = bad ? 'var(--color-bad)' : warn ? 'var(--color-warn)' : 'var(--color-ok)';
+            const isCenter = id === data.center;
+            return (
+              <g key={id}>
+                <title>{`${node.name}${node.kind ? ` (${node.kind})` : ''}`}</title>
+                <rect
+                  x={box.x}
+                  y={box.y}
+                  width={box.w}
+                  height={box.h}
+                  rx={6}
+                  fill={bad ? 'var(--color-bad-soft)' : 'var(--color-topo-card)'}
+                  stroke={stroke}
+                  strokeWidth={isCenter || node.highlight ? 1.8 : 1.1}
+                />
+                <circle cx={box.x + 9} cy={box.y + box.h / 2} r={3} fill={dotColor} />
+                <text
+                  x={box.x + 16}
+                  y={box.y + box.h / 2 + 3.5}
+                  fill="var(--color-fg)"
+                  fontSize="10.5"
+                  fontFamily="var(--font-mono)"
+                >
+                  {clipText(node.name, Math.max(7, Math.floor((box.w - 22) / 6.2)))}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      {data.path && (
+        <div className="flex justify-end">
+          <Link to={data.path} className="inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline">
+            <span>{t('topology.openFull')}</span>
+            <ExternalLink size={12} aria-hidden />
+          </Link>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Shared pure React/CSS span or time-range waterfall powered by TraceWaterfall. */
+export function WaterfallBlock({
+  data,
+  truncated,
+}: {
+  data: WaterfallBlockData;
+  truncated?: boolean;
+}) {
+  const { t } = useTranslation('reports');
+  const rows = data.rows ?? [];
+  const isRanges = data.pick === 'ranges';
+
+  const spans = useMemo(() => {
+    return rows.map((row, idx) => ({
+      key: `${idx}-${row.span_id ?? row.id ?? idx}`,
+      span_id: row.span_id ?? String(row.id ?? idx),
+      parent_id: row.parent_id,
+      service: row.service || '',
+      name: isRanges
+        ? row.label || row.service || String(row.id ?? '')
+        : row.operation || row.label || '',
+      start: isRanges ? (row.start ?? 0) : Math.max(0, row.offset_ms ?? 0),
+      duration_ms: row.duration_ms,
+      status: row.status ?? 'ok',
+      status_message: row.status_message,
+      attributes: row.attributes,
+      highlight: row.highlight,
+    }));
+  }, [isRanges, rows]);
+
+  if (rows.length === 0) {
+    return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
+  }
+
+  const baseStart = isRanges ? Math.min(...rows.map(r => r.start ?? 0)) : 0;
+  const totalDuration = isRanges
+    ? Math.max(1, Math.max(...rows.map(r => r.end ?? baseStart)) - baseStart)
+    : Math.max(1, data.duration_ms ?? Math.max(...rows.map(r => (r.offset_ms ?? 0) + r.duration_ms)));
+
+  return (
+    <div className="flex flex-col gap-2">
+      {(data.trace_id || data.path) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+          <span className="font-mono">
+            {data.trace_id && <span>{data.trace_id.slice(0, 16)}</span>}
+            {data.duration_ms !== undefined && <span className="ml-2 text-fg">{formatSpan(data.duration_ms)}</span>}
+          </span>
+          {data.path && (
+            <Link to={data.path} className="inline-flex items-center gap-1 font-medium text-accent-fg hover:underline">
+              <span>{t('waterfall.openTrace')}</span>
+              <ExternalLink size={12} aria-hidden />
+            </Link>
+          )}
+        </div>
+      )}
+
+      <div className="overflow-x-auto rounded-lg border border-panel-2 bg-bg/40 p-2.5">
+        <TraceWaterfall
+          spans={spans}
+          startTime={baseStart}
+          totalDurationMs={totalDuration}
+          flat={isRanges}
+          compact
+          maxAttributes={8}
+          operationHeader={t('waterfall.operation')}
+          formatSpanDuration={(ms) => formatMetricValue(ms, 'ms')}
+          emptyDetailsLabel={t('waterfall.durationLabel', { value: '' }).trim()}
+        />
+      </div>
+
+      {(truncated || (typeof data.total === 'number' && data.total > rows.length)) && (
+        <p className="m-0 text-[11px] text-dim">
+          {t('blocks.showingRows', { shown: rows.length, total: data.total ?? rows.length })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const levelTone: Record<string, Tone> = {
+  error: 'bad',
+  fatal: 'bad',
+  warn: 'warn',
+  warning: 'warn',
+  info: 'info',
+  debug: 'neutral',
+};
+
+function HighlightedText({ text, highlight }: { text: string; highlight?: string }) {
+  if (!highlight) return <>{text}</>;
+  const idx = text.indexOf(highlight);
+  if (idx < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className="rounded bg-mark px-0.5 text-fg">{highlight}</mark>
+      {text.slice(idx + highlight.length)}
+    </>
+  );
+}
+
+/** Masked raw log lines in a code surface with level badges, site-timezone clock, and safe substring highlight. */
+export function LogExcerptBlock({
+  data,
+  truncated,
+}: {
+  data: LogExcerptBlockData;
+  truncated?: boolean;
+}) {
+  const { t } = useTranslation('reports');
+  const { timezone: pageTz } = usePageRenderContext();
+  const siteTz = useTimezone();
+  const timezone = pageTz || siteTz;
+  const lines = data.lines ?? [];
+  if (lines.length === 0) {
+    return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="overflow-x-auto rounded-lg border border-line bg-code-bg p-2 font-mono text-[11.5px] leading-5 text-code-fg">
+        {lines.map((entry, idx) => {
+          const level = (entry.level ?? '').toLowerCase();
+          return (
+            <div
+              key={`${entry.index}-${idx}`}
+              className="flex items-start gap-2 rounded px-1.5 py-0.5 hover:bg-panel-2/40"
+            >
+              {entry.at !== undefined && (
+                <span className="shrink-0 tabular-nums text-dim">
+                  {formatClock(new Date(entry.at).toISOString(), timezone)}
+                </span>
+              )}
+              {entry.level && <Badge tone={levelTone[level] ?? 'neutral'}>{entry.level}</Badge>}
+              {(entry.service || entry.host) && (
+                <span className="shrink-0 text-muted">{entry.service || entry.host}</span>
+              )}
+              <span className="min-w-0 flex-1 whitespace-pre-wrap break-all">
+                <HighlightedText text={entry.line ?? ''} highlight={entry.highlight} />
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      {(truncated || (typeof data.total === 'number' && data.total > lines.length)) && (
+        <p className="m-0 text-[11px] text-dim">
+          {t('blocks.showingRows', { shown: lines.length, total: data.total ?? lines.length })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function buildLinePaths(
+  series: ChartSeries[],
+  minT: number,
+  maxT: number,
+  minV: number,
+  maxV: number,
+  w: number,
+  h: number,
+  padX: number,
+  padY: number,
+): { d: string; areaD: string }[] {
+  const spanT = Math.max(1, maxT - minT);
+  const spanV = Math.max(1e-9, maxV - minV);
+  const innerW = w - padX * 2;
+  const innerH = h - padY * 2;
+  const xOf = (t: number) => padX + ((t - minT) / spanT) * innerW;
+  const yOf = (v: number) => padY + (1 - (v - minV) / spanV) * innerH;
+
+  return series.map(s => {
+    const segments: string[] = [];
+    const areaSegments: string[] = [];
+    let current: [number, number][] = [];
+    const flush = () => {
+      if (current.length === 0) return;
+      const lineCmds = current
+        .map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`)
+        .join(' ');
+      segments.push(lineCmds);
+      if (current.length > 1) {
+        const first = current[0];
+        const last = current[current.length - 1];
+        const base = padY + innerH;
+        areaSegments.push(`${lineCmds} L${last[0].toFixed(1)} ${base.toFixed(1)} L${first[0].toFixed(1)} ${base.toFixed(1)} Z`);
+      }
+      current = [];
+    };
+    for (const [t, val] of s.points) {
+      if (val === null || Number.isNaN(val)) {
+        flush();
+      } else {
+        current.push([xOf(t), yOf(val)]);
+      }
+    }
+    flush();
+    return { d: segments.join(' '), areaD: areaSegments.join(' ') };
+  });
+}
+
+function LineOrAreaChart({
+  data,
+  filled,
+  compact,
+}: {
+  data: ChartBlockData;
+  filled: boolean;
+  compact?: boolean;
+}) {
+  const { t } = useTranslation('reports');
+  const { timezone: pageTz } = usePageRenderContext();
+  const siteTz = useTimezone();
+  const timezone = pageTz || siteTz;
+  const gradId = useId();
+  const series = data.series ?? [];
+  const allPoints = series.flatMap(s => s.points);
+  const validVals = allPoints.map(([, v]) => v).filter((v): v is number => v !== null && !Number.isNaN(v));
+  const times = allPoints.map(([ts]) => ts);
+
+  if (series.length === 0 || validVals.length === 0 || times.length === 0) {
+    return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
+  }
+
+  const thresholdVal =
+    data.threshold && data.threshold.state === 'ok' && typeof data.threshold.value === 'number'
+      ? data.threshold.value
+      : null;
+
+  const minT = Math.min(...times);
+  const maxT = Math.max(...times);
+  const rawMinV = Math.min(...validVals, ...(thresholdVal !== null ? [thresholdVal] : []));
+  const rawMaxV = Math.max(...validVals, ...(thresholdVal !== null ? [thresholdVal] : []));
+  const minV = rawMinV > 0 && rawMinV < rawMaxV * 0.25 ? 0 : rawMinV;
+  const maxV = rawMaxV === minV ? minV + 1 : rawMaxV;
+
+  const w = 480;
+  const h = compact ? 116 : 156;
+  const padX = 8;
+  const padY = 12;
+  const paths = buildLinePaths(series, minT, maxT, minV, maxV, w, h, padX, padY);
+  const unit = data.unit || series[0]?.unit;
+
+  const hlStart = data.highlight?.start;
+  const hlEnd = data.highlight?.end;
+  const spanT = Math.max(1, maxT - minT);
+  const xOf = (ts: number) => padX + ((ts - minT) / spanT) * (w - padX * 2);
+  const yOf = (val: number) => padY + (1 - (val - minV) / Math.max(1e-9, maxV - minV)) * (h - padY * 2);
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {series.map((s, idx) => {
+            const nums = s.points.map(([, v]) => v).filter((v): v is number => v !== null);
+            const last = nums.length > 0 ? nums[nums.length - 1] : null;
+            const sUnit = s.unit || unit;
+            const label = cleanSeriesLabel(s.label, s.labels, sUnit, idx);
+            return (
+              <span key={`${label}-${idx}`} className="inline-flex items-center gap-1.5">
+                <span aria-hidden className="size-2 rounded-full" style={{ background: seriesStrokes[idx % seriesStrokes.length] }} />
+                <span className="max-w-[160px] truncate text-muted">{label}</span>
+                {last !== null && (
+                  <span className="font-mono font-semibold tabular-nums text-fg">
+                    {formatMetricValue(last, sUnit)}
+                  </span>
+                )}
+              </span>
+            );
+          })}
+        </div>
+        {thresholdVal !== null && (
+          <span className="font-mono text-[11px] tabular-nums text-bad">
+            {t('chart.threshold', { value: formatMetricValue(thresholdVal, data.threshold?.unit || unit) })}
+          </span>
+        )}
+      </div>
+
+      <svg viewBox={`0 0 ${w} ${h}`} className="block h-auto w-full overflow-visible" role="img" aria-label={t('chart.seriesAria')}>
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={seriesStrokes[0]} stopOpacity="0.22" />
+            <stop offset="100%" stopColor={seriesStrokes[0]} stopOpacity="0.01" />
+          </linearGradient>
+        </defs>
+        {[0, 0.5, 1].map(ratio => {
+          const y = padY + ratio * (h - padY * 2);
+          return <line key={ratio} x1={padX} y1={y} x2={w - padX} y2={y} stroke="var(--color-panel-2)" strokeWidth="1" />;
+        })}
+        {hlStart !== undefined && hlEnd !== undefined && (
+          <rect
+            x={Math.max(padX, xOf(hlStart))}
+            y={padY}
+            width={Math.max(2, Math.min(w - padX, xOf(hlEnd)) - Math.max(padX, xOf(hlStart)))}
+            height={h - padY * 2}
+            fill="var(--color-warn-soft)"
+            fillOpacity="0.55"
+          />
+        )}
+        {hlStart !== undefined && hlEnd === undefined && (
+          <line
+            x1={xOf(hlStart)}
+            y1={padY}
+            x2={xOf(hlStart)}
+            y2={h - padY}
+            stroke="var(--color-warn)"
+            strokeDasharray="3 3"
+            strokeWidth="1.2"
+          />
+        )}
+        {thresholdVal !== null && (
+          <line
+            x1={padX}
+            y1={yOf(thresholdVal)}
+            x2={w - padX}
+            y2={yOf(thresholdVal)}
+            stroke="var(--color-bad)"
+            strokeDasharray="4 3"
+            strokeWidth="1.2"
+          />
+        )}
+        {(filled || series.length === 1) && paths[0]?.areaD && (
+          <path d={paths[0].areaD} fill={`url(#${gradId})`} />
+        )}
+        {paths.map((p, idx) => (
+          <path
+            key={idx}
+            d={p.d}
+            fill="none"
+            stroke={seriesStrokes[idx % seriesStrokes.length]}
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        ))}
+      </svg>
+
+      <div className="flex items-center justify-between font-mono text-[10.5px] tabular-nums text-dim">
+        <span>{formatTime(new Date(minT).toISOString(), timezone)}</span>
+        <span>
+          {formatMetricValue(minV, unit)} – {formatMetricValue(maxV, unit)}
+        </span>
+        <span>{formatTime(new Date(maxT).toISOString(), timezone)}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Pure SVG sparkline block (<=3 series, threshold line, highlight window). */
+export function SparklineBlock({ data, compact }: { data: ChartBlockData; compact?: boolean }) {
+  return <LineOrAreaChart data={data} filled={(data.series?.length ?? 0) <= 1} compact={compact} />;
+}
+
+/** Lazy-loaded full ECharts chart block (or synchronous SVG in thumbnail preview mode). */
+export function ChartBlock({
+  data,
+  compact,
+  viewMode,
+  onViewModeChange,
+  hideToolbar,
+  preview,
+}: {
+  data: ChartBlockData;
+  compact?: boolean;
+  viewMode?: 'chart' | 'table';
+  onViewModeChange?: (mode: 'chart' | 'table') => void;
+  hideToolbar?: boolean;
+  preview?: boolean;
+}) {
+  if (preview) {
+    return <PreviewChartSvg data={data} compact={compact} />;
+  }
+  return (
+    <Suspense
+      fallback={
+        <div
+          aria-hidden="true"
+          className="ui-skeleton w-full rounded-md"
+          style={{ height: compact ? 184 : 238 }}
+        />
+      }
+    >
+      <LazyChartBlock
+        data={data}
+        compact={compact}
+        viewMode={viewMode}
+        onViewModeChange={onViewModeChange}
+        hideToolbar={hideToolbar}
+      />
+    </Suspense>
+  );
+}
+
+export function CopyQueryInline({ query, label }: { query: string; label: string }) {
+  return (
+    <span className="inline-flex items-center gap-1 text-xs text-dim">
+      <Search size={12} aria-hidden />
+      <CopyButton text={query} label={label} showText={false} />
+    </span>
+  );
+}

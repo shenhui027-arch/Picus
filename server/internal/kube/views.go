@@ -229,6 +229,18 @@ type Container struct {
 	StartedAt *time.Time `json:"started_at,omitempty"`
 	// LastTermination is the previous run of the container, when it has restarted.
 	LastTermination *Termination `json:"last_termination,omitempty"`
+	// Resources holds the CPU and memory quantities configured on the container spec.
+	Resources ContainerResources `json:"resources,omitzero"`
+}
+
+type ContainerResources struct {
+	Requests ResourceAmounts `json:"requests,omitzero"`
+	Limits   ResourceAmounts `json:"limits,omitzero"`
+}
+
+type ResourceAmounts struct {
+	CPU    string `json:"cpu,omitempty"`
+	Memory string `json:"memory,omitempty"`
 }
 
 // Pod is one pod. Status is the status column the API server computes for its table view (the

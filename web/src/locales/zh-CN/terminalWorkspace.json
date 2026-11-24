@@ -21,7 +21,6 @@
     "remaining": "时间窗剩余",
     "remainingHint": "时间窗剩余时间；到期后所有 shell 随之结束",
     "over": "已结束",
-    "privilegedHint": "以特权用户登录：命令拥有等同 root 的权限",
     "shells_one": "已打开 {{count}} 个 shell",
     "shells_other": "已打开 {{count}} 个 shell",
     "shellsHint": "这个窗口已打开的 shell，最多 {{max}} 个",
@@ -75,8 +74,7 @@
     "reconnect": "开一个新 shell",
     "close": "关闭窗格",
     "separator": "── 新的 shell ──",
-    "endWindow": "结束时间窗",
-    "windowStillOpen": "时间窗仍有效，可以重新连接。"
+    "exited": "终端已退出"
   },
   "close": {
     "paneTitle": "关闭这个窗格？",

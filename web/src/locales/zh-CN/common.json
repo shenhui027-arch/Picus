@@ -13,70 +13,231 @@
     "open": "打开导航",
     "collapse": "收起侧边栏",
     "expand": "展开侧边栏",
-    "items": {
-      "home": {
-        "label": "首页"
+    "home": "首页",
+    "incidents": "告警与事件",
+    "reports": "报告",
+    "assistant": "AI 助手",
+    "observe": "观测",
+    "topology": "拓扑",
+    "services": "服务监控",
+    "explore": "数据探索",
+    "assets": "资产与安全",
+    "devices": "设备与中间件",
+    "kube": "Kubernetes",
+    "security": "主机安全",
+    "terminal": "远程终端",
+    "automation": "自动化",
+    "workflows": "工作流",
+    "inspections": "巡检任务",
+    "approvals": "审批中心",
+    "skills": "技能",
+    "mcp": "MCP",
+    "knowledge": "知识中心",
+    "settings": "设置"
+  },
+  "navGroup": {
+    "overview": "概览",
+    "openAssistant": "进入对话",
+    "allConversations": "全部会话",
+    "expand": "展开{{name}}",
+    "collapse": "收起{{name}}"
+  },
+  "commandPalette": {
+    "title": "快速搜索与跳转",
+    "trigger": "搜索跳转…",
+    "placeholder": "搜索页面、设备、事件、报告或会话…",
+    "clear": "清空搜索",
+    "quickRoutes": "常用入口",
+    "empty": "未找到与「{{query}}」匹配的结果",
+    "error": "搜索服务暂不可用，请稍后重试",
+    "partialFailed": "部分来源未能搜索：{{sources}}",
+    "kinds": {
+      "route": "页面",
+      "incident": "事件",
+      "device": "设备",
+      "report": "报告",
+      "conversation": "对话"
+    },
+    "hints": {
+      "navigate": "↑↓ 选择",
+      "select": "Enter 打开",
+      "close": "Esc 关闭"
+    }
+  },
+  "reportsPlaceholder": {
+    "title": "报告画廊建设中",
+    "description": "统一汇总调查报告、巡检简报与常用分析模板，敬请期待。",
+    "descriptionWithCount": "当前已有 {{count}} 份事件调查报告；完整画廊与模板库将在后续版本上线。",
+    "action": "查看事件调查报告"
+  },
+  "overview": {
+    "refresh": "刷新",
+    "loadError": "概览状态读取失败，请稍后重试",
+    "defaultUnit": "项",
+    "recentIssue": "最近异常",
+    "openModule": "进入查看详情",
+    "enter": "进入",
+    "inactiveSection": "未接入或暂无数据",
+    "defaultAbsentHint": "暂未接入此数据源或能力",
+    "defaultEmptyHint": "当前还没有相关数据",
+    "defaultErrorHint": "暂时无法读取状态，可尝试刷新",
+    "states": {
+      "empty": "0 项",
+      "absent": "未接入",
+      "error": "无法读取"
+    },
+    "badges": {
+      "down": "故障 {{count}}",
+      "affected": "受影响 {{count}}",
+      "healthy": "正常",
+      "highRisk": "高危 {{count}}",
+      "findings": "待处理",
+      "pending": "待审批",
+      "abnormal": "有故障",
+      "attention": "需关注",
+      "unknownMajority": "多数未知",
+      "ready": "已接入"
+    },
+    "metrics": {
+      "down": "故障 {{count}}",
+      "affected": "受影响 {{count}}",
+      "components": "未接入调用链组件 {{count}}",
+      "devicesBreakdown": "主机 {{hosts}} · 中间件 {{middleware}}",
+      "securityBreakdown": "严重/高危发现 {{count}} 条",
+      "discoveredComponents": "发现 {{count}} 个组件待接入调用链"
+    },
+    "actions": {
+      "connect": "去接入",
+      "view": "查看",
+      "create": "去创建",
+      "open": "进入",
+      "retry": "重试"
+    },
+    "modules": {
+      "topology": {
+        "unit": "个节点",
+        "subtitle": "基础设施与应用拓扑关系",
+        "actionHint": "查看分层与调用关系图",
+        "absentHint": "接入 Edge、SNMP 或调用链后自动生成拓扑",
+        "emptyHint": "暂无已发现拓扑节点"
       },
       "services": {
-        "label": "服务监控"
+        "unit": "个服务",
+        "subtitle": "实时调用链与错误率监测",
+        "actionHint": "查看接口延迟、错误率与依赖",
+        "absentHint": "配置 Tempo 调用链即可观测服务健康",
+        "emptyHint": "暂无上报调用链的服务"
       },
-      "metrics": {
-        "label": "指标"
-      },
-      "logs": {
-        "label": "日志"
-      },
-      "traces": {
-        "label": "调用链"
-      },
-      "alertRules": {
-        "label": "告警规则"
-      },
-      "incidents": {
-        "label": "告警与事件"
+      "explore": {
+        "unit": "类数据源",
+        "subtitle": "指标 · 日志 · 调用链统一查询",
+        "actionHint": "关联时间窗与主机排障",
+        "absentHint": "配置 Prometheus / Loki / Tempo 数据源",
+        "emptyHint": "尚未配置可查询数据源"
       },
       "devices": {
-        "label": "全部设备"
+        "unit": "台对象",
+        "subtitle": "主机与中间件状态与巡检详情",
+        "actionHint": "查看在线状态与异常告警",
+        "absentHint": "安装 Edge 或录入纳管主机与中间件",
+        "emptyHint": "暂无已纳管主机或中间件"
       },
       "kube": {
-        "label": "Kubernetes"
-      },
-      "terminal": {
-        "label": "远程终端"
-      },
-      "topology": {
-        "label": "拓扑"
-      },
-      "assistant": {
-        "label": "AI 助手"
-      },
-      "workflows": {
-        "label": "工作流"
-      },
-      "skills": {
-        "label": "技能"
-      },
-      "mcp": {
-        "label": "MCP"
-      },
-      "knowledge": {
-        "label": "知识库"
-      },
-      "docs": {
-        "label": "文档检索"
-      },
-      "tasks": {
-        "label": "巡检任务"
+        "unit": "个集群",
+        "subtitle": "节点就绪率与工作负载健康",
+        "actionHint": "查看 Pod、节点与异常事件",
+        "absentHint": "在主机 Edge 接入 Kubernetes API 即可浏览",
+        "emptyHint": "暂无已接入的 Kubernetes 集群"
       },
       "security": {
-        "label": "主机安全"
+        "unit": "条未关闭发现",
+        "subtitle": "主机漏洞、配置基线与异常告警",
+        "actionHint": "按风险等级排查主机安全隐患",
+        "absentHint": "主机安全扫描尚未接入数据源",
+        "emptyHint": "当前无未关闭的主机安全风险"
+      },
+      "terminal": {
+        "unit": "个活跃窗口",
+        "subtitle": "经审批门控的远程维护终端",
+        "actionHint": "查看当前会话与历史审计回放",
+        "absentHint": "接入主机 Edge 后可使用远程终端",
+        "emptyHint": "当前没有进行中的远程终端窗口"
+      },
+      "workflows": {
+        "unit": "条工作流",
+        "subtitle": "事件触发与定时自动编排",
+        "actionHint": "编辑步骤或查看最近运行状态",
+        "absentHint": "尚未启用工作流引擎",
+        "emptyHint": "还没有建立工作流"
+      },
+      "inspections": {
+        "unit": "项巡检任务",
+        "subtitle": "周期性巡检与执行记录",
+        "actionHint": "查看上次巡检结果与频率",
+        "absentHint": "尚未开启定时巡检任务",
+        "emptyHint": "还没有创建巡检任务"
       },
       "approvals": {
-        "label": "审批"
+        "unit": "项待我审批",
+        "subtitle": "高风险写操作需人工放行",
+        "actionHint": "前往处理审批或查看申请",
+        "absentHint": "暂未启用动作审批流程",
+        "emptyHint": "目前没有待您审批的请求"
       },
-      "settings": {
-        "label": "设置"
+      "skills": {
+        "unit": "项技能",
+        "subtitle": "内置与自定义的运维排查经验",
+        "actionHint": "浏览、编辑排查技能与脚本",
+        "absentHint": "暂未装载排查技能库",
+        "emptyHint": "暂无可用排查技能"
+      },
+      "mcp": {
+        "unit": "个外部服务",
+        "subtitle": "Model Context Protocol 工具扩展",
+        "actionHint": "管理 MCP 工具接入与状态",
+        "absentHint": "还没有配置外部 MCP 服务",
+        "emptyHint": "还没有添加 MCP 服务"
       }
+    },
+    "dashboard": {
+      "servicesTitle": "服务健康",
+      "allServices": "全部服务",
+      "abnormalServices": "查看异常",
+      "errorRate": "错误率",
+      "latencyP99": "P99",
+      "topologyTitle": "拓扑概览",
+      "topologyCounts": "{{nodes}} 节点 · {{edges}} 连线",
+      "openTopology": "打开拓扑",
+      "topologyMore": "+{{count}}",
+      "activeIncidents": "关联进行中事件",
+      "recentObserveChanges": "近期观测变更",
+      "hostsTitle": "主机状态",
+      "allHosts": "全部主机",
+      "abnormalHosts": "查看异常",
+      "cpu": "CPU",
+      "mem": "内存",
+      "disk": "磁盘",
+      "middlewareTitle": "中间件实例",
+      "allMiddleware": "全部中间件",
+      "dependents_one": "{{count}} 个调用方",
+      "dependents_other": "{{count}} 个调用方",
+      "securityFindingsTitle": "待处理安全发现",
+      "allFindings": "全部发现",
+      "recentAssetChanges": "近期资产变更",
+      "pendingApprovalsTitle": "待审批操作",
+      "allApprovals": "全部审批",
+      "timelineTitle": "运行与巡检时间线",
+      "kindWorkflow": "工作流",
+      "kindInspection": "巡检",
+      "kindAction": "审批动作",
+      "skillsTitle": "排查技能库",
+      "allSkills": "全部技能",
+      "skillsAllCategories": "全部",
+      "skillsEnabledSummary": "已启用 {{enabled}} / {{total}}",
+      "toolsCount_one": "{{count}} 个工具",
+      "toolsCount_other": "{{count}} 个工具",
+      "usedCount_one": "用过 {{count}} 次",
+      "usedCount_other": "用过 {{count}} 次"
     }
   },
   "coming": "这个页面还没有实现",

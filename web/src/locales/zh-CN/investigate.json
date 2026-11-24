@@ -153,7 +153,7 @@
       "outputTail": "输出末尾"
     }
   },
-  "candidateNotice": "由模型生成，结论需人确认。",
+  "candidateNotice": "由模型生成，结论需人工确认。",
   "viewProcess": "查看调查过程",
   "review": {
     "confirmButton": "确认根因",
@@ -437,7 +437,10 @@
     "onsetHint": "这个对象在回溯范围内最早出现变化的时刻，可能早于本次发作",
     "reason": {
       "ambiguous_scope": "同名服务落在多个作用域，按服务名汇总的指标和调用链混在一起，证据不足"
-    }
+    },
+    "coverageLabel": "{{count}}/{{total}} 维",
+    "undecided": "待确认",
+    "tentativeLead": "领先线索"
   },
   "notes": {
     "title": "环境说明",
@@ -476,5 +479,21 @@
     "outside": "根因不在算法候选中",
     "outsideHint": "根因不在算法给出的候选里；报告里写明排除第一候选的理由和依据。",
     "topPick": "算法首选：{{object}}"
+  },
+  "panel": {
+    "statEvidence": "依据",
+    "statGaps": "缺口",
+    "statChecks": "推翻核对",
+    "statDuration": "耗时",
+    "openSnapshot": "报告视图",
+    "expandConclusion": "展开完整结论",
+    "collapseConclusion": "收起结论",
+    "refutationChecks": "推翻检查清单",
+    "normalEvidence": "正常依据（{{count}} 项）",
+    "emptyEvidence": "无结果依据（{{count}} 项）",
+    "gapsFold": "待补充与缺口（{{count}} 项）",
+    "viewTopology": "相关拓扑",
+    "impactTitle": "影响与范围",
+    "algorithmTop": "算法首选 {{object}}"
   }
 }

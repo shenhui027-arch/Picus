@@ -120,7 +120,7 @@ export function CodePage() {
   if (repo === null || (root.error instanceof ApiError && root.error.code === 'knowledge.repo_source_not_found')) {
     return (
       <Page>
-        <Panel><EmptyState title={t('code.notFound')} action={<Link to="/knowledge/repos" className={actionLink}>{t('code.backToRepos')}</Link>} /></Panel>
+        <Panel><EmptyState title={t('code.notFound')} action={<Link to="/knowledge?tab=repos" className={actionLink}>{t('code.backToRepos')}</Link>} /></Panel>
       </Page>
     );
   }
@@ -135,7 +135,7 @@ export function CodePage() {
             {path && <> · <span className="break-all font-mono text-xs">{path}</span></>}
           </span>
         }
-        actions={<Link to="/knowledge/repos" className={actionLink}>{t('code.backToRepos')}</Link>}
+        actions={<Link to="/knowledge?tab=repos" className={actionLink}>{t('code.backToRepos')}</Link>}
       />
       <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)] lg:has-[>aside]:grid-cols-[220px_minmax(0,1fr)_260px] xl:has-[>aside]:grid-cols-[240px_minmax(0,1fr)_300px] lg:items-start">
         <Panel className="max-h-[40vh] overflow-y-auto p-1.5 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]">

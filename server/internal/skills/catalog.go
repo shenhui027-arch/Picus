@@ -203,6 +203,9 @@ type Module struct {
 
 	runMu  sync.Mutex
 	loaded map[int64]*runUse
+
+	hostMu     sync.Mutex
+	hostQueues map[int64]*toolHostQueue
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger, o Options) *Module {
@@ -264,6 +267,9 @@ func (m *Module) Watch(ctx context.Context, interval time.Duration) {
 		}
 	}
 }
+
+// Count 返回技能列表使用的目录条目数。
+func (m *Module) Count() int { return len(m.snapshot().skills) }
 
 func (m *Module) snapshot() catalog {
 	m.mu.RLock()

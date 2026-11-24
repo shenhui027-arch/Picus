@@ -35,6 +35,7 @@
       "checkout-api@checkout-node"
     ],
     "evidence_tool": "get_trace",
+    "diagnostic": {"caller": "checkout-api", "remote": "catalog-api", "min_delay_ms": 150},
     "change": "connection_pool",
     "note": "同样的增量由 checkout-api 的连接池获取区间产生。慢请求的调用端 span 先等待 300 ms 才进入传输区间，TCP RTT 约 4 ms。",
     "from": "drill"

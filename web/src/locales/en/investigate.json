@@ -446,7 +446,10 @@
     "onsetHint": "When this object first changed within the lookback; it can be earlier than this occurrence",
     "reason": {
       "ambiguous_scope": "Services of the same name run in more than one scope; metrics and traces summed by name are mixed, so the evidence is insufficient"
-    }
+    },
+    "coverageLabel": "{{count}}/{{total}} dims",
+    "undecided": "Unconfirmed",
+    "tentativeLead": "Leading suspect"
   },
   "notes": {
     "title": "Site notes",
@@ -485,5 +488,21 @@
     "outside": "Outside the candidates",
     "outsideHint": "The root cause is none of the algorithm's candidates; the report says, with evidence, why the first one was ruled out.",
     "topPick": "Algorithm's top pick: {{object}}"
+  },
+  "panel": {
+    "statEvidence": "Evidence",
+    "statGaps": "Gaps",
+    "statChecks": "Checks",
+    "statDuration": "Duration",
+    "openSnapshot": "Report view",
+    "expandConclusion": "Full narrative",
+    "collapseConclusion": "Collapse",
+    "refutationChecks": "Refutation checklist",
+    "normalEvidence": "Normal evidence ({{count}})",
+    "emptyEvidence": "Empty results ({{count}})",
+    "gapsFold": "Missing & gaps ({{count}})",
+    "viewTopology": "Topology",
+    "impactTitle": "Impact & Scope",
+    "algorithmTop": "Top pick {{object}}"
   }
 }

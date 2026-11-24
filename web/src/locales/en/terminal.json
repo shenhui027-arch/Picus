@@ -227,7 +227,14 @@
   },
   "who": {
     "loginAs": "Logs in as {{user}}",
-    "privileged": "Logs in as root or the equivalent, with full control of this machine"
+    "privileged": "Logs in as root or the equivalent, with full control of this machine",
+    "privilegedUnknown": "{{user}} has root-equivalent rights",
+    "privLead": "{{user}} {{parts}}",
+    "privSudo": "has sudo rights and can elevate to root",
+    "privDocker": "is in the docker group and can get root through Docker",
+    "privOther": "is in the {{groups}} group (root-equivalent)",
+    "listJoin": ", ",
+    "partJoin": "; "
   },
   "card": {
     "requester": "Requester",

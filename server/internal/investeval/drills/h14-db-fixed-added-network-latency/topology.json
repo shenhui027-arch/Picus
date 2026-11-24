@@ -1,0 +1,26 @@
+{
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "service",
+      "name": "admin-portal",
+      "start": true
+    },
+    {
+      "id": 2,
+      "kind": "service",
+      "name": "archive-worker"
+    },
+    {
+      "id": 3,
+      "kind": "service",
+      "name": "billing-indexer"
+    },
+    {
+      "id": 4,
+      "kind": "service",
+      "name": "snapshot-sync"
+    }
+  ],
+  "edges": []
+}

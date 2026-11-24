@@ -17,7 +17,7 @@ import (
 // Low-severity incidents that stay unresolved. A fault group skipped as severity_off is investigated
 // automatically, once, when an incident it was skipped for stays unresolved persistAfter: a backlog
 // or a slow leak raises only warnings, and fires on. The incident must be below every severity
-// automatic investigation is on for but above P4, the informational level (persistable). Flapping
+// automatic investigation is on for (persistable). Flapping
 // does not add up: an incident that recovers and fires again starts a new episode. The group is
 // not investigated again when an investigation of it is waiting or running, or one that was not
 // skipped was made after the skip; the investigation is an automatic one, under the hourly budget.
@@ -29,9 +29,6 @@ const (
 	persistInterval = time.Minute
 	// persistBatch bounds the incidents one look handles.
 	persistBatch = 50
-	// lowestSeverity is the informational level: never investigated for staying unresolved.
-	lowestSeverity = "P4"
-
 	// paramPersisted (the incident that stayed unresolved) and paramPersistMinutes (for how long, in
 	// whole minutes) mark a report the rule queued; saveFinished keeps them (triggerParams).
 	paramPersisted      = "persisted"
@@ -59,9 +56,9 @@ func init() {
 func (m *Module) SetPersistAfter(d time.Duration) { m.persistAfter = max(d, 0) }
 
 // persistable says whether an incident of severity is investigated once it stays unresolved: less
-// severe than every severity in on (none: nothing is), and not the lowest level.
+// severe than every severity in on (none: nothing is).
 func persistable(severity string, on []string) bool {
-	if len(on) == 0 || severity == lowestSeverity {
+	if len(on) == 0 {
 		return false
 	}
 	for _, enabled := range on {
@@ -96,7 +93,7 @@ func (m *Module) persisted(ctx context.Context) error {
 		return nil
 	}
 	var levels []string
-	for _, level := range []string{"P1", "P2", "P3"} {
+	for _, level := range []string{"P1", "P2", "P3", "P4"} {
 		if persistable(level, settings.Severities) {
 			levels = append(levels, level)
 		}

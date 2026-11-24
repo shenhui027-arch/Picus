@@ -60,7 +60,7 @@ func TestResolveTerminalScope(t *testing.T) {
 	if got := cfg.groups; len(got) != 3 || got[0] != 1000 || got[1] != 29 || got[2] != 44 {
 		t.Errorf("groups = %v, want [1000 29 44] (staff lists alicex, not alice)", got)
 	}
-	if cfg.privileged || cfg.scope().Privileged {
+	if cfg.Privileged() || cfg.scope().Privileged {
 		t.Error("alice reported privileged")
 	}
 	if cfg, err := resolveTerminalScope("alice", "/bin/sh", false, testPasswd, testShells, testGroup); err != nil || cfg.Shell != "/bin/sh" {
@@ -79,7 +79,7 @@ func TestResolveTerminalScope(t *testing.T) {
 			t.Errorf("%s accepted without allow-root", user)
 		}
 		cfg, err := resolveTerminalScope(user, "", true, testPasswd, testShells, testGroup)
-		if err != nil || !cfg.privileged || !cfg.Root {
+		if err != nil || !cfg.Privileged() || !cfg.Root {
 			t.Errorf("%s with allow-root: %+v, %v", user, cfg, err)
 		}
 	}

@@ -25,9 +25,10 @@ type ClusterSummary struct {
 	// A failed list is unknown, rather than an empty resource.
 	NodesKnown                      bool
 	Nodes, NodesReady, NodesUnknown int
-	NotReady                        []string
+	NotReady, UnknownNodes          []string
 	PodsKnown                       bool
 	Pods, PodsUnhealthy             int
+	UnhealthyPods                   []string
 	// Truncated is set when the cluster has more nodes or pods than one read takes in: the counts
 	// then cover only the part that was read.
 	Truncated bool
@@ -145,6 +146,9 @@ func (m *Module) summary(ctx context.Context, r row) ClusterSummary {
 				out.NodesReady++
 			case "unknown":
 				out.NodesUnknown++
+				if len(out.UnknownNodes) < 3 {
+					out.UnknownNodes = append(out.UnknownNodes, n.view.Name)
+				}
 			case "not_ready":
 				if len(out.NotReady) < 3 {
 					out.NotReady = append(out.NotReady, n.view.Name)
@@ -158,6 +162,9 @@ func (m *Module) summary(ctx context.Context, r row) ClusterSummary {
 		for _, p := range pods.l.items {
 			if p.view.Health == "error" || p.view.Health == "warn" {
 				out.PodsUnhealthy++
+				if len(out.UnhealthyPods) < 3 {
+					out.UnhealthyPods = append(out.UnhealthyPods, p.view.Namespace+"/"+p.view.Name)
+				}
 			}
 		}
 	}

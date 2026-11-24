@@ -1,7 +1,8 @@
-import { Copy, LineChart, Lock, MoreHorizontal, Pencil, Plus, Power, Search, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Copy, LineChart, Lock, MoreHorizontal, Pencil, Plus, Power, Search, Sparkles, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { errorText } from '../../lib/api';
 import { useCatalogRestore } from '../../lib/catalog';
 import { useMe } from '../../lib/session';
@@ -10,8 +11,10 @@ import {
   Badge, Button, buttonClass, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, Input, PageHeader,
   PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Table, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
 } from '../../ui';
+import { fetchTraceServices } from '../telemetry/tracesApi';
+import { ApmAlertTemplatesDrawer } from '../devices/ServiceApmPanels';
 import { SkeletonRows } from '../mcp/parts';
-import { deletable, isUnsaved, rulesDir, useAlertRules, useRulesRefresh, useToggleRule, type Rule, type RuleSource } from './api';
+import { deletable, isUnsaved, rulesDir, useAlertRules, useRulesRefresh, useToggleRule, type Rule, type RuleInput, type RuleSource } from './api';
 import { DeliveryBar, EvalError, ExprTip, LevelLabel, SourceLabel, StatePill } from './parts';
 import { RuleDetail } from './RuleDetail';
 import { RuleEditor, type EditorTarget } from './RuleEditor';
@@ -54,11 +57,12 @@ function RowMenu({ rule, canWrite, onView, onEdit, onCopy, onToggle, onDelete }:
   );
 }
 
-/** Alert rules: what Prometheus watches for, where each rule stands, and (for administrators) the custom rules they own. The open rule lives in the URL. */
-export function AlertRulesPage() {
+/** Alert rules section: embeddable inside /incidents?view=rules or standalone via AlertRulesPage. */
+export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) {
   // The data-source namespace is loaded too: a load error may carry one of its codes.
   const { t } = useTranslation(['alertrules', 'telemetry']);
   const navigate = useNavigate();
+  const location = useLocation();
   const rules = useAlertRules();
   const toggle = useToggleRule();
   const refresh = useRulesRefresh();
@@ -73,6 +77,28 @@ export function AlertRulesPage() {
   const [level, setLevel] = useState('');
   const [editing, setEditing] = useState<{ target: EditorTarget; key: number; open: boolean } | null>(null);
   const [deleting, setDeleting] = useState<Rule | null>(null);
+  const [apmDrawerOpen, setApmDrawerOpen] = useState(false);
+  const [apmService, setApmService] = useState<string | null>(null);
+  const apmServicesQuery = useQuery({
+    queryKey: ['telemetry', 'trace-services', 'apm-templates'],
+    queryFn: () => {
+      const end = Math.floor(Date.now() / 1000);
+      return fetchTraceServices({ start: end - 3600, end });
+    },
+    enabled: apmDrawerOpen,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const apmServices = apmServicesQuery.data?.items ?? [];
+  const service = apmService ?? apmServices[0] ?? '';
+
+  useEffect(() => {
+    const navState = location.state as { ruleSeed?: Partial<RuleInput> } | null;
+    if (navState?.ruleSeed) {
+      setEditing({ target: { mode: 'create', seed: navState.ruleSeed }, key: Date.now(), open: true });
+      void navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+    }
+  }, [location, navigate]);
 
   const data = rules.data;
   const items = useMemo(() => data?.items ?? [], [data]);
@@ -108,7 +134,7 @@ export function AlertRulesPage() {
     setOpen(null);
     setEditing({ target, key: Date.now(), open: true });
   };
-  const view = (rule: Rule) => void navigate(`/metrics?query=${encodeURIComponent(rule.expr)}`);
+  const view = (rule: Rule) => void navigate(`/explore?tab=metrics&query=${encodeURIComponent(rule.expr)}`);
   const setEnabled = (rule: Rule, enabled: boolean) => !isUnsaved(rule) && toggle.mutate({ rule, enabled }, {
     onError: error => toast({ title: t('toggleFailed', { name: rule.name }), description: error.message, tone: 'bad' }),
   });
@@ -132,21 +158,21 @@ export function AlertRulesPage() {
   const create = () => edit({ mode: 'create' });
   const severities = data?.severities ?? [];
 
-  return (
-    <PinnedPage scroll="card" header={<>
-      <PageHeader
-        title={t('title')}
-        actions={
-          readonlyReason ? (
-            <Tooltip content={readonlyReason}>
-              <span tabIndex={0} className="inline-flex rounded">
-                <Badge><span className="inline-flex items-center gap-1"><Lock size={11} aria-hidden />{t('readonly.label')}</span></Badge>
-              </span>
-            </Tooltip>
-          ) : canWrite ? <Button variant="primary" onClick={create}><Plus size={15} aria-hidden />{t('create')}</Button> : undefined
-        }
-      />
+  const actionNode = readonlyReason ? (
+    <Tooltip content={readonlyReason}>
+      <span tabIndex={0} className="inline-flex rounded">
+        <Badge><span className="inline-flex items-center gap-1"><Lock size={11} aria-hidden />{t('readonly.label')}</span></Badge>
+      </span>
+    </Tooltip>
+  ) : canWrite ? (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant="secondary" onClick={() => setApmDrawerOpen(true)}><Sparkles size={14} aria-hidden />{t('apmTemplates.open')}</Button>
+      <Button variant="primary" onClick={create}><Plus size={15} aria-hidden />{t('create')}</Button>
+    </div>
+  ) : undefined;
 
+  const deliveryAndBanner = (
+    <>
       {data && (data.delivery.mode === 'ruler' || data.delivery.mode === 'file' || data.delivery.mode === 'unknown') && <DeliveryBar delivery={data.delivery} />}
 
       {loadError && (
@@ -166,49 +192,52 @@ export function AlertRulesPage() {
           </WarningBanner>
         </div>
       )}
+    </>
+  );
 
-      {items.length > 0 && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <div className="relative w-[260px] max-w-full">
-            <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
-            <Input aria-label={t('filters.search')} placeholder={t('filters.search')} className="pl-8" value={search} onChange={event => setSearch(event.target.value)} />
-          </div>
-          <ToggleChips
-            single aria-label={t('filters.state')} value={[state]} onChange={([next]) => setState(next)}
-            options={stateFilters.map(value => ({
-              value,
-              label: (
-                <>
-                  {t(`filters.states.${value}`)}
-                  <span className={`tabular-nums ${state === value ? 'text-accent-text/80' : 'text-dim'}`}>
-                    {loadError && (value === 'firing' || value === 'pending' || value === 'inactive') ? '—' : counts[value]}
-                  </span>
-                </>
-              ),
-            }))}
-          />
-          <FilterBox label={t('filters.source')}>
-            <Select value={source || any} onValueChange={value => setSource(value === any ? '' : value)}>
-              <SelectTrigger aria-label={t('filters.source')} className={filterTrigger}><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value={any}>{t('filters.all')}</SelectItem>
-                {sources.map(value => <SelectItem key={value} value={value}>{t(`source.${value}`)}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </FilterBox>
-          <FilterBox label={t('filters.level')}>
-            <Select value={level || any} onValueChange={value => setLevel(value === any ? '' : value)}>
-              <SelectTrigger aria-label={t('filters.level')} className={filterTrigger}><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value={any}>{t('filters.all')}</SelectItem>
-                {severities.map(item => <SelectItem key={item.incident_severity} value={item.incident_severity}>{item.incident_severity} · {item.value}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </FilterBox>
-        </div>
-      )}
+  const filterRow = items.length > 0 && (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="relative w-[260px] max-w-full">
+        <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
+        <Input aria-label={t('filters.search')} placeholder={t('filters.search')} className="pl-8" value={search} onChange={event => setSearch(event.target.value)} />
+      </div>
+      <ToggleChips
+        single aria-label={t('filters.state')} value={[state]} onChange={([next]) => setState(next)}
+        options={stateFilters.map(value => ({
+          value,
+          label: (
+            <>
+              {t(`filters.states.${value}`)}
+              <span className={`tabular-nums ${state === value ? 'text-accent-text/80' : 'text-dim'}`}>
+                {loadError && (value === 'firing' || value === 'pending' || value === 'inactive') ? '—' : counts[value]}
+              </span>
+            </>
+          ),
+        }))}
+      />
+      <FilterBox label={t('filters.source')}>
+        <Select value={source || any} onValueChange={value => setSource(value === any ? '' : value)}>
+          <SelectTrigger aria-label={t('filters.source')} className={filterTrigger}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value={any}>{t('filters.all')}</SelectItem>
+            {sources.map(value => <SelectItem key={value} value={value}>{t(`source.${value}`)}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </FilterBox>
+      <FilterBox label={t('filters.level')}>
+        <Select value={level || any} onValueChange={value => setLevel(value === any ? '' : value)}>
+          <SelectTrigger aria-label={t('filters.level')} className={filterTrigger}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value={any}>{t('filters.all')}</SelectItem>
+            {severities.map(item => <SelectItem key={item.incident_severity} value={item.incident_severity}>{item.incident_severity} · {item.value}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </FilterBox>
+    </div>
+  );
 
-    </>}>
+  const listAndDialogs = (
+    <>
       <div>
         {rules.isPending && <div role="status" aria-label={t('loading')}><SkeletonRows rows={6} /></div>}
         {rules.isError && !data && (
@@ -280,6 +309,59 @@ export function AlertRulesPage() {
       >
         {t('delete.text')}
       </ConfirmDialog>
+      <ApmAlertTemplatesDrawer
+        open={apmDrawerOpen}
+        onClose={() => setApmDrawerOpen(false)}
+        selector={{ service: service.trim() }}
+        servicePicker={
+          <div className="space-y-2">
+            {apmServices.length > 0 && (
+              <Select value={apmServices.includes(service) ? service : ''} onValueChange={setApmService}>
+                <SelectTrigger aria-label={t('apmTemplates.pickService')}><SelectValue placeholder={t('apmTemplates.pickService')} /></SelectTrigger>
+                <SelectContent>
+                  {apmServices.map(svc => <SelectItem key={svc} value={svc}>{svc}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            )}
+            <Input
+              aria-label={t('apmTemplates.serviceName')}
+              value={service}
+              onChange={e => setApmService(e.target.value)}
+              placeholder={t('apmTemplates.servicePlaceholder')}
+            />
+          </div>
+        }
+        onSelectTemplate={seed => edit({ mode: 'create', seed })}
+      />
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <>
+        <div className="flex flex-col gap-3 border-b border-panel-2 px-4 py-3.5 md:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">{deliveryAndBanner}</div>
+            {actionNode}
+          </div>
+          {filterRow}
+        </div>
+        {listAndDialogs}
+      </>
+    );
+  }
+
+  return (
+    <PinnedPage scroll="card" header={<>
+      <PageHeader title={t('title')} actions={actionNode} />
+      {deliveryAndBanner}
+      {filterRow}
+    </>}>
+      {listAndDialogs}
     </PinnedPage>
   );
+}
+
+export function AlertRulesPage() {
+  return <AlertRulesSection />;
 }

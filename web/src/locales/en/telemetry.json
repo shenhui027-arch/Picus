@@ -21,6 +21,14 @@
       "notInGrafana": "This data source isn't reached through Grafana"
     }
   },
+  "explore": {
+    "title": "Explore",
+    "tabs": {
+      "metrics": "Metrics",
+      "logs": "Logs",
+      "traces": "Traces"
+    }
+  },
   "services": {
     "title": "Services",
     "empty": "No services found yet",
@@ -58,6 +66,8 @@
     "namespaceFilter": "Namespace filter",
     "onlyAbnormal": "Abnormal only · {{count}}",
     "rate": "{{value}} req/s",
+    "cardInstances_one": "{{count}} instance",
+    "cardInstances_other": "{{count}} instances",
     "liveness": {
       "up": "Alive",
       "partial": "Partly failing",
@@ -118,6 +128,8 @@
         "host": "Host process"
       },
       "hostSystem": "Host system components",
+      "showRest": "Show {{count}} more",
+      "collapseRest": "Show first 10",
       "noMatch": "No matching components",
       "alert_one": "{{count}} component without traces is failing its liveness check",
       "alert_other": "{{count}} components without traces are failing their liveness checks",
@@ -139,7 +151,17 @@
     "instancesHint": "Instance count comes from the service.instance.id reported with traces",
     "sparkline": {
       "empty": "No trend data",
-      "label": "{{name}} error rate trend"
+      "label": "{{name}} error rate trend",
+      "peak": "peak {{val}}"
+    },
+    "sort": {
+      "label": "Sort",
+      "status": "Status",
+      "name": "Name",
+      "rps": "Requests",
+      "errorRate": "Error rate",
+      "p99": "P99 latency",
+      "instances": "Instances"
     },
     "dependencies": {
       "none": "No downstream",
@@ -185,6 +207,7 @@
     "queryClose": "Close query",
     "chartLabel_one": "{{title}}, {{count}} series",
     "chartLabel_other": "{{title}}, {{count}} series",
+    "legendHint": "Click to toggle; double-click or Shift-click to isolate",
     "panels": {
       "cpu": "CPU usage",
       "memory": "Memory usage",
@@ -269,13 +292,27 @@
     "limitHint": "Shows the latest {{count}} traces",
     "filters": {
       "service": "Service",
+      "endpoint": "Endpoint",
+      "endpointPlaceholder": "Operation or endpoint",
       "status": "Status",
       "minDuration": "Duration over",
+      "durationRange": "Duration",
+      "durationScope": "Duration scope",
+      "scopeTrace": "Whole trace",
+      "scopeSpan": "Single span",
+      "traceIdPlaceholder": "Jump by Trace ID",
+      "addTag": "Add tag",
+      "tagKey": "Attribute key",
+      "tagValue": "Value",
+      "applyTag": "Add filter",
       "error": "Error",
       "ok": "OK"
     },
     "list": {
       "label": "Trace list",
+      "show": "Show list",
+      "hide": "Hide list",
+      "selectHint": "Pick a trace on the left to inspect its waterfall",
       "table": "Traces",
       "startTime": "Start time",
       "entry": "Entry point",
@@ -287,6 +324,19 @@
       "noServices": "No services have reported traces yet",
       "noServicesHint": "Point your app's OTLP exporter at the platform's OTel Collector and traces will appear here.",
       "noMatch": "No traces match these filters in this period"
+    },
+    "views": {
+      "tree": "Tree",
+      "table": "Table",
+      "stats": "Stats",
+      "logs": "Logs"
+    },
+    "table": {
+      "selfTime": "Self time"
+    },
+    "stats": {
+      "errors": "Errors",
+      "share": "Time share"
     },
     "detail": {
       "label": "Trace details",
@@ -300,7 +350,58 @@
       "truncated": "This trace has {{total}} spans; showing the first {{shown}}. See the full trace in Grafana",
       "operation": "Service and operation",
       "failure": "{{service}} · {{name}}: {{message}}, took {{duration}}",
-      "defaultFailure": "Returned an error"
+      "defaultFailure": "Returned an error",
+      "criticalPath": "Critical path",
+      "clockSkew": "{{count}} skewed spans",
+      "clockSkewMs": "Clock skew {{ms}} ms",
+      "attributes": "Span attributes",
+      "spanLogs": "Span logs",
+      "noLogs": "No matching logs found",
+      "serviceErrorLogs_one": "{{count}} service error log in this window",
+      "serviceErrorLogs_other": "{{count}} service error logs in this window"
+    },
+    "compare": {
+      "title": "Slow vs normal trace comparison",
+      "action": "Compare",
+      "close": "Exit compare",
+      "slow": "Slow",
+      "normal": "Baseline",
+      "delta": "Delta",
+      "missingSpan": "Missing",
+      "empty": "No matching spans could be aligned between these traces",
+      "pickFirst": "Pick as comparison baseline",
+      "pickSecond": "Compare with selected trace",
+      "withThis": "Click to compare spans side by side",
+      "cancel": "Cancel"
+    }
+  },
+  "apm": {
+    "ebpf": "eBPF",
+    "samplingUnknown": "Sampling unknown",
+    "traceMatches": "{{traces}} trace matches",
+    "traceMatchesLimited": "{{traces}} trace matches, search limit reached",
+    "redObserved": "RED reflects observed spans from Prometheus span metrics. The sampling policy and whether metrics are generated before or after sampling are unknown.",
+    "charts": {
+      "heatmap": "Latency distribution heatmap"
+    },
+    "heatmap": {
+      "bucket": "Bucket",
+      "count": "Count"
+    },
+    "profiling": {
+      "title": "Continuous profiling flamegraph",
+      "noData": "No profiling samples in this window",
+      "searchPlaceholder": "Search frame or symbol",
+      "foldRuntime": "Fold runtime frames",
+      "resetZoom": "Reset zoom",
+      "fullscreen": "Fullscreen",
+      "hotspots": "Top self-time hotspots",
+      "types": {
+        "cpu": "CPU",
+        "alloc": "Allocations",
+        "inuse": "In-use memory",
+        "goroutines": "Goroutines"
+      }
     }
   },
   "errors": {

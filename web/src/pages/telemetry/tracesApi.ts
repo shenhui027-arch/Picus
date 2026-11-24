@@ -1,29 +1,38 @@
 import { api } from '../../lib/api';
 import { queryString, type TimeRange } from './common';
+import type { LogLine } from './logsApi';
 
-interface TraceSummary {
+export interface TraceSummary {
   trace_id: string;
   root_service: string;
   root_name: string;
-  /** Unix milliseconds. */
+  /** Unix milliseconds, fractional. */
   start: number;
   duration_ms: number;
   span_count: number;
+  service_count: number;
   error_count: number;
-  services: string[];
 }
 
 interface TraceSearchResult {
   items: TraceSummary[];
   total: number;
-  /** The TraceQL the server actually sent to Tempo; the Grafana link reuses it. */
+  truncated: boolean;
   query: string;
 }
 
-interface TraceSearchFilter {
-  service: string;
-  status: string;
-  minDurationMs: string;
+export interface TraceSearchFilter {
+  service?: string;
+  endpoint?: string;
+  root_name?: string;
+  instance?: string;
+  namespace?: string;
+  environment?: string;
+  status?: string;
+  minDurationMs?: string;
+  maxDurationMs?: string;
+  durationScope?: 'span' | 'trace';
+  tags?: string[];
 }
 
 export interface Span {
@@ -31,39 +40,139 @@ export interface Span {
   parent_id: string;
   service: string;
   name: string;
-  kind: 'server' | 'client' | 'internal' | 'producer' | 'consumer' | 'unspecified';
+  kind: string;
+  /** Unix milliseconds, fractional. */
   start: number;
   duration_ms: number;
-  status: 'ok' | 'error' | 'unset';
-  status_message: string;
+  status: string;
+  status_message?: string;
+  instrumentation?: string;
+  clock_skew_ms?: number;
   attributes: Record<string, string>;
 }
 
 export interface TraceDetail {
   trace_id: string;
+  environment?: string;
+  /** Unix milliseconds, fractional. */
   start: number;
   duration_ms: number;
   span_count: number;
   service_count: number;
   error_count: number;
-  /** True when Tempo returned only some of the spans. */
   partial: boolean;
-  /** `deployment.environment` of the root span; "demo" marks the bundled demo load. */
-  environment: string;
+  instrumentation?: string[];
+  skewed_spans?: number;
   spans: Span[];
 }
 
-export const traceSearchLimit = 20;
+export interface TraceTagValue {
+  type: string;
+  value: string;
+}
+
+export interface TraceLogsResult {
+  items: LogLine[];
+  total: number;
+  source: string;
+  window: [number, number];
+  trace_id: string;
+  service?: string;
+  service_error_log_count?: number;
+  instrumentation?: string[];
+  partial: boolean;
+  truncated: boolean;
+}
+
+export interface TraceCompareItem {
+  service: string;
+  name: string;
+  kind: string;
+  slow: Span | null;
+  normal: Span | null;
+  delta_ms: number | null;
+}
+
+export interface TraceCompareResult {
+  items: TraceCompareItem[];
+  total: number;
+  matched: number;
+  truncated: boolean;
+  source: string;
+  service: string;
+  endpoint: string;
+  slow_trace_id: string;
+  normal_trace_id: string;
+  partial?: boolean;
+}
+
+export const traceSearchLimit = 50;
 
 export function fetchTraceServices(range: TimeRange) {
   return api<{ items: string[] }>(`/telemetry/traces/services?${queryString(range)}`);
 }
 
 export function searchTraces(range: TimeRange, filter: TraceSearchFilter) {
-  const query = queryString(range, { service: filter.service, status: filter.status, min_duration_ms: filter.minDurationMs, limit: traceSearchLimit });
-  return api<TraceSearchResult>(`/telemetry/traces/search?${query}`);
+  const qs = queryString(range, {
+    service: filter.service,
+    endpoint: filter.endpoint,
+    root_name: filter.root_name,
+    instance: filter.instance,
+    namespace: filter.namespace,
+    environment: filter.environment,
+    status: filter.status,
+    min_duration_ms: filter.minDurationMs,
+    max_duration_ms: filter.maxDurationMs,
+    duration_scope: filter.durationScope && filter.durationScope !== 'trace' ? filter.durationScope : undefined,
+    limit: traceSearchLimit,
+  });
+  const params = new URLSearchParams(qs);
+  for (const tag of filter.tags ?? []) {
+    if (tag.trim()) params.append('tag', tag.trim());
+  }
+  return api<TraceSearchResult>(`/telemetry/traces/search?${params}`);
 }
 
-export function fetchTrace(id: string) {
-  return api<TraceDetail>(`/telemetry/traces/${encodeURIComponent(id)}`);
+export function fetchTrace(traceId: string) {
+  return api<TraceDetail>(`/telemetry/traces/${encodeURIComponent(traceId)}`);
+}
+
+export function fetchTraceTags(range: TimeRange, service?: string) {
+  return api<{ items: string[]; total: number; truncated: boolean }>(
+    `/telemetry/traces/tags?${queryString(range, { service, limit: 100 })}`,
+  );
+}
+
+export function fetchTraceTagValues(range: TimeRange, name: string, service?: string) {
+  return api<{ items: TraceTagValue[]; total: number; truncated: boolean }>(
+    `/telemetry/traces/tag-values?${queryString(range, { name, service, limit: 50 })}`,
+  );
+}
+
+export function fetchTraceLogs(traceId: string, options?: { service?: string; spanId?: string; limit?: number }) {
+  const params = new URLSearchParams();
+  if (options?.service) params.set('service', options.service);
+  if (options?.spanId) params.set('span_id', options.spanId);
+  if (options?.limit) params.set('limit', String(options.limit));
+  const qs = params.toString();
+  return api<TraceLogsResult>(`/telemetry/traces/${encodeURIComponent(traceId)}/logs${qs ? `?${qs}` : ''}`);
+}
+
+export function compareTraces(params: {
+  service: string;
+  endpoint: string;
+  slow_trace_id: string;
+  normal_trace_id: string;
+  namespace?: string;
+  environment?: string;
+}) {
+  const qs = new URLSearchParams({
+    service: params.service,
+    endpoint: params.endpoint,
+    slow_trace_id: params.slow_trace_id,
+    normal_trace_id: params.normal_trace_id,
+  });
+  if (params.namespace) qs.set('namespace', params.namespace);
+  if (params.environment) qs.set('environment', params.environment);
+  return api<TraceCompareResult>(`/telemetry/traces/compare?${qs}`);
 }

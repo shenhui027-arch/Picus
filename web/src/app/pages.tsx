@@ -1,34 +1,57 @@
 import type { ComponentType } from 'react';
+import { Navigate, useLocation } from 'react-router';
 import { lazyRetry as lazy } from './ErrorBoundary';
 
+function legacyRedirect(pathname: string, defaults?: Record<string, string>): ComponentType {
+  return function LegacyRedirect() {
+    const { search, hash } = useLocation();
+    const next = new URLSearchParams(search);
+    if (defaults) {
+      for (const [key, value] of Object.entries(defaults)) {
+        if (!next.has(key)) next.set(key, value);
+      }
+    }
+    const qs = next.toString();
+    return <Navigate to={{ pathname, search: qs ? `?${qs}` : '', hash }} replace />;
+  };
+}
+
 /**
- * The pages that exist, by route path. A module adds one line here when it builds its page;
- * every navigation entry without a line shows the "not built yet" placeholder.
- * A path may end in "/*" when the page has routes of its own below it.
+ * The pages that exist, by route path. A path may end in "/*" when the page handles sub-routes.
  */
 export const pages: Record<string, ComponentType> = {
   '/': lazy(() => import('../pages/home/HomePage').then(module => ({ default: module.HomePage }))),
-  '/services/*': lazy(() => import('../pages/telemetry/ServicesPage').then(module => ({ default: module.ServicesRoutes }))),
-  '/metrics': lazy(() => import('../pages/telemetry/MetricsPage').then(module => ({ default: module.MetricsPage }))),
-  '/logs': lazy(() => import('../pages/telemetry/LogsPage').then(module => ({ default: module.LogsPage }))),
-  '/traces': lazy(() => import('../pages/telemetry/TracesPage').then(module => ({ default: module.TracesPage }))),
-  '/alert-rules': lazy(() => import('../pages/alertrules/AlertRulesPage').then(module => ({ default: module.AlertRulesPage }))),
   '/incidents/*': lazy(() => import('../pages/incidents/IncidentsPage').then(module => ({ default: module.IncidentsPage }))),
-  '/topology': lazy(() => import('../pages/topology/TopologyPage').then(module => ({ default: module.TopologyPage }))),
+  '/alert-rules': legacyRedirect('/incidents', { view: 'rules' }),
+  '/reports/*': lazy(() => import('../pages/reports/ReportsPage').then(module => ({ default: module.ReportsPage }))),
   '/assistant/*': lazy(() => import('../pages/assistant/AssistantPage').then(module => ({ default: module.AssistantPage }))),
-  '/workflows/*': lazy(() => import('../pages/workflows/WorkflowsPage').then(module => ({ default: module.WorkflowsPage }))),
-  '/skills/*': lazy(() => import('../pages/skills/SkillsPage').then(module => ({ default: module.SkillsPage }))),
+
+  '/observe': lazy(() => import('../pages/overview/GroupOverviewPage').then(module => ({ default: () => <module.GroupOverviewPage group="observe" /> }))),
+  '/topology': lazy(() => import('../pages/topology/TopologyPage').then(module => ({ default: module.TopologyPage }))),
+  '/services/*': lazy(() => import('../pages/telemetry/ServicesPage').then(module => ({ default: module.ServicesRoutes }))),
+  '/explore': lazy(() => import('../pages/telemetry/ExplorePage').then(module => ({ default: module.ExplorePage }))),
+  '/metrics': legacyRedirect('/explore', { tab: 'metrics' }),
+  '/logs': legacyRedirect('/explore', { tab: 'logs' }),
+  '/traces': legacyRedirect('/explore', { tab: 'traces' }),
+
+  '/assets': lazy(() => import('../pages/overview/GroupOverviewPage').then(module => ({ default: () => <module.GroupOverviewPage group="assets" /> }))),
+  '/devices/*': lazy(() => import('../pages/devices/DevicesPage').then(module => ({ default: module.DevicesPage }))),
   '/kube/*': lazy(() => import('../pages/kube/KubePage').then(module => ({ default: module.KubePage }))),
+  '/security': lazy(() => import('../pages/security/SecurityPage').then(module => ({ default: module.SecurityPage }))),
   '/terminal': lazy(() => import('../pages/terminal/SessionsPage').then(module => ({ default: module.SessionsPage }))),
   '/terminal/sessions/:id': lazy(() => import('../pages/terminal/ReplayPage').then(module => ({ default: module.ReplayPage }))),
   '/terminal/w/:id': lazy(() => import('../pages/terminal/workspace/WorkspacePage').then(module => ({ default: module.WorkspacePage }))),
-  '/devices/*': lazy(() => import('../pages/devices/DevicesPage').then(module => ({ default: module.DevicesPage }))),
-  '/docs': lazy(() => import('../pages/knowledge/DocsPage').then(module => ({ default: module.DocsPage }))),
-  '/knowledge/*': lazy(() => import('../pages/knowledge/KnowledgePage').then(module => ({ default: module.KnowledgePage }))),
-  '/mcp': lazy(() => import('../pages/mcp/McpPage').then(module => ({ default: module.McpPage }))),
-  '/approvals': lazy(() => import('../pages/actions/ApprovalsPage').then(module => ({ default: module.ApprovalsPage }))),
+
+  '/automation': lazy(() => import('../pages/overview/GroupOverviewPage').then(module => ({ default: () => <module.GroupOverviewPage group="automation" /> }))),
+  '/workflows/*': lazy(() => import('../pages/workflows/WorkflowsPage').then(module => ({ default: module.WorkflowsPage }))),
   '/inspections': lazy(() => import('../pages/inspections/InspectionsPage').then(module => ({ default: module.InspectionsPage }))),
-  '/security': lazy(() => import('../pages/security/SecurityPage').then(module => ({ default: module.SecurityPage }))),
+  '/approvals': lazy(() => import('../pages/actions/ApprovalsPage').then(module => ({ default: module.ApprovalsPage }))),
+  '/skills/*': lazy(() => import('../pages/skills/SkillsPage').then(module => ({ default: module.SkillsPage }))),
+  '/mcp': lazy(() => import('../pages/mcp/McpPage').then(module => ({ default: module.McpPage }))),
+
+  '/knowledge/*': lazy(() => import('../pages/knowledge/KnowledgePage').then(module => ({ default: module.KnowledgePage }))),
+  '/docs': legacyRedirect('/knowledge', { tab: 'search' }),
+
   '/settings/*': lazy(() => import('../pages/settings/SettingsPage').then(module => ({ default: module.SettingsPage }))),
 };
 

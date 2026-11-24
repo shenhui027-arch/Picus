@@ -1,6 +1,7 @@
 import { Copy, LineChart, Pencil, Trash2 } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { incidentTitle } from '../incidents/parts';
 import { Link } from 'react-router';
 import { useCatalogEntry } from '../../lib/catalog';
 import { Ago, Badge, Button, Drawer, Switch } from '../../ui';
@@ -46,7 +47,7 @@ export function RuleDetail({ open, rule, canWrite, delivery, toggling, onClose, 
   onToggle: (rule: Rule, enabled: boolean) => void;
   onDelete: (rule: Rule) => void;
 }) {
-  const { t } = useTranslation('alertrules');
+  const { t } = useTranslation(['alertrules', 'incidents']);
   const timezone = useTimezone();
   const switchID = useId();
   // A rule the catalog does not know can only be looked at.
@@ -81,7 +82,7 @@ export function RuleDetail({ open, rule, canWrite, delivery, toggling, onClose, 
           )}
           <span className="flex-1" />
           <Link
-            to={`/metrics?query=${encodeURIComponent(rule.expr)}`}
+            to={`/explore?tab=metrics&query=${encodeURIComponent(rule.expr)}`}
             className="motion-fast inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-3 text-[13px] font-medium text-fg transition-[background-color,transform] hover:bg-panel-2 active:scale-[0.98]"
           >
             <LineChart size={15} aria-hidden />{t('actions.viewInMetrics')}
@@ -113,7 +114,7 @@ export function RuleDetail({ open, rule, canWrite, delivery, toggling, onClose, 
                   <li key={incident.id}>
                     <Link to={`/incidents/${incident.id}`} className="motion-fast -mx-2 flex items-baseline gap-2 rounded-md px-2 py-1 text-[13px] transition-colors hover:bg-panel-2">
                       <span className="tabular-nums text-dim">#{incident.id}</span>
-                      <span className="min-w-0 truncate font-medium text-fg">{incident.title}</span>
+                      <span className="min-w-0 truncate font-medium text-fg">{incidentTitle(incident, t)}</span>
                     </Link>
                   </li>
                 ))}

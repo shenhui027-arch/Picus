@@ -24,7 +24,7 @@ import {
   contentOf, emptyDefinition, fromFlow, GAP_X, GAP_Y, limits, localIssues, NODE_W, newStep, nextStepId, normalized, reaches, stepTypes, toEdge, toFlow, TRIGGER,
   type StepNode, type WfEdge, type WfNode,
 } from './model';
-import { TypeMark, useIssueText } from './parts';
+import { TypeMark, useIssueText, useWorkflowReportTemplates } from './parts';
 import { RunDialog, RunsDrawer } from './runs';
 import { VersionMenu, VersionView } from './versions';
 
@@ -137,6 +137,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
   const canOperate = useCanOperate();
   const isAdmin = useMe().data?.role === 'admin';
   const catalog = useCatalog();
+  const reportTemplates = useWorkflowReportTemplates();
   const create = useCreateWorkflow();
   const update = useSaveWorkflow(workflowID);
   const setEnabled = useSetEnabled();
@@ -419,7 +420,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
       nameField.current?.focus();
       return;
     }
-    const local = localIssues(definition, catalog.data);
+    const local = localIssues(definition, catalog.data, reportTemplates.templatesMap);
     if (local.length) { showIssues(local); return; }
     if (stale && !overwrite) { setConfirmOverwrite(true); return; }
     // A new definition of an enabled workflow would run unattended: the person says whether it stays on. Moved cards are not new.
@@ -594,6 +595,7 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
                   <RefsContext.Provider value={refGroups}>
                     <Inspector
                       node={shownNode} catalog={catalog.data} readOnly={readOnly}
+                      steps={definition.steps} edges={definition.edges}
                       issues={issues.filter(issue => (shownNode.id === TRIGGER ? !issue.step && !!issue.field : issue.step === shownNode.id))}
                       limitsValue={runLimits} onLimits={changeLimits}
                       onStep={step => changeNode(shownNode.id, step, shownNode.type === 'step' ? shownNode.data.step : step)}

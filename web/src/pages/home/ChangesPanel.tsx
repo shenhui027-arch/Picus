@@ -7,12 +7,13 @@ import i18n from '../../i18n';
 import { dayKey, formatDateTime } from '../../lib/format';
 import { Tooltip, useArrivals, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
+import { canVisitPath } from '../../app/nav';
 import { settingsSections } from '../../app/settings';
 import { useMe, type User } from '../../lib/session';
 import { useActionName } from '../actions/parts';
 import { useTimezone } from '../incidents/time';
 import type { Change, HomeChanges } from './api';
-import { Dot, HomePanel, PanelError, panelLink, Quiet, SkeletonRows, useAuditActionName, useDepartures } from './parts';
+import { Dot, HomePanel, PanelError, PanelFooter, panelLink, Quiet, SkeletonRows, useAuditActionName, useDepartures } from './parts';
 
 /** How many changes show before "more"; the feed holds up to 30. */
 const folded = 10;
@@ -22,7 +23,7 @@ const configPages: [prefix: string, page: (id: number) => string | null][] = [
   ['datasource.', () => '/settings/datasources'],
   ['workflow.', id => (id > 0 ? `/workflows/${id}` : '/workflows')],
   ['inspection.task.', id => (id > 0 ? `/inspections?task=${id}` : '/inspections')],
-  ['alertrule.', () => '/alert-rules'],
+  ['alertrule.', () => '/incidents?view=rules'],
   ['device.', id => (id > 0 ? `/devices/hosts/${id}` : '/devices')],
   ['kube.cluster.', () => '/settings/kubernetes'],
   ['llm.', () => '/settings/models'],
@@ -60,6 +61,7 @@ function target(change: Change, me: User | null | undefined): string | null {
       const page = configPages.find(([prefix]) => change.action.startsWith(prefix))?.[1](deleted ? 0 : change.id) ?? null;
       // The feed shows some configuration changes to every role; their settings page may still be admin-only.
       if (page && me?.role !== 'admin' && adminSettings.has(page)) return readerPages[page] ?? null;
+      if (page && !canVisitPath(page, me?.role)) return null;
       return page;
     }
   }
@@ -212,37 +214,61 @@ function Row({ change, here, timezone, arrived, gone, onGone }: { change: Change
 }
 
 /** The change feed: the site's on the home page, one machine's on its page (`here` is that page, `hint` what the feed covers). */
-export function ChangesPanel({ query, className, hint, here }: { query: UseQueryResult<HomeChanges>; className?: string; hint?: string; here?: string }) {
+export function ChangesPanel({ query, className, hint, here, limit = folded }: {
+  query: UseQueryResult<HomeChanges>;
+  className?: string;
+  hint?: string;
+  here?: string;
+  limit?: number;
+}) {
   const { t } = useTranslation('home');
   const timezone = useTimezone();
   const [open, setOpen] = useState(false);
   const { data } = query;
-  const items = data ? (data.items ?? []).slice(0, open ? undefined : folded) : undefined;
+  const items = data ? (data.items ?? []).slice(0, open ? undefined : limit) : undefined;
   const key = (change: Change) => `${change.kind}:${change.id}:${change.action}:${change.at}`;
   const arrived = useArrivals(items?.map(key));
   const { rows, done } = useDepartures(items, key);
   const failed = (data?.sources ?? []).filter(source => source.state === 'error').map(source => t(`changes.sources.${source.name}`));
-  const hidden = (data?.items?.length ?? 0) - folded;
+  const hidden = Math.max(0, (data?.items?.length ?? 0) - limit);
   return (
     <HomePanel
       title={t('changes.title')}
       hint={hint}
       warning={failed.length > 0 ? t('changes.sourcesFailed', { sources: failed.join(t('todo.listSeparator')) }) : data && query.isError ? t('stale') : undefined}
-      action={hidden > 0 && <button type="button" onClick={() => setOpen(value => !value)} className={panelLink}>{open ? t('changes.less') : t('changes.more', { count: hidden })}</button>}
+      action={hidden > 0 && open ? (
+        <button type="button" onClick={() => setOpen(false)} className={cx(panelLink, 'text-xs')}>
+          {t('changes.less')}
+        </button>
+      ) : undefined}
       className={className}
     >
       {items ? (
         rows.length === 0 ? (
           failed.length > 0 ? <PanelError onRetry={() => void query.refetch()} /> : <Quiet>{t('changes.none')}</Quiet>
         ) : (
-          <ul className="py-1.5">
-            {rows.map(({ item, key: id, gone }) => <Row key={id} change={item} here={here} timezone={timezone} arrived={arrived(id)} gone={gone} onGone={() => done(id)} />)}
-          </ul>
+          <div className="flex flex-1 flex-col">
+            <ul className="py-1.5">
+              {rows.map(({ item, key: id, gone }) => <Row key={id} change={item} here={here} timezone={timezone} arrived={arrived(id)} gone={gone} onGone={() => done(id)} />)}
+            </ul>
+            {hidden > 0 && (
+              <PanelFooter className={open ? 'justify-end' : undefined}>
+                {!open && <span className="tabular-nums text-dim">{t('moreCount', { count: hidden })}</span>}
+                <button
+                  type="button"
+                  onClick={() => setOpen(value => !value)}
+                  className={cx(panelLink, 'text-xs whitespace-nowrap')}
+                >
+                  {open ? t('changes.less') : t('viewAll')}
+                </button>
+              </PanelFooter>
+            )}
+          </div>
         )
       ) : query.isError ? (
         <PanelError onRetry={() => void query.refetch()} />
       ) : (
-        <SkeletonRows rows={4} />
+        <SkeletonRows rows={3} />
       )}
     </HomePanel>
   );

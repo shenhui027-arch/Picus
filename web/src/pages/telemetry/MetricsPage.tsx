@@ -6,8 +6,9 @@ import { useSearchParams } from 'react-router';
 import { errorText } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { useMe } from '../../lib/session';
-import { Button, EmptyState, IconButton, InfoTip, PageHeader, Panel, PinnedPage, Tabs, TabsList, TabsTrigger } from '../../ui';
+import { Button, EmptyState, IconButton, InfoTip, PageHeader, Panel, PinnedPage, ToggleChips } from '../../ui';
 import { defaultRangeSeconds, errorMessage, FilterSelect, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
+import { ExploreTabs } from './ExploreTabs';
 import { hostMatcher, withSelector } from './links';
 import { coverageQuery, fetchHosts, panelsQuery, rangeQuery, refreshCapabilities, seriesName, type MetricPanel, type RangeSeries } from './metricsApi';
 import { TimeSeriesChart } from './TimeSeriesChart';
@@ -47,7 +48,7 @@ function MetricPanelCard({ panel, sel, range, refreshSeq, onClose }: { panel: Me
   } else if (!hasPoints) {
     body = <EmptyState title={t('metrics.noData')} />;
   } else {
-    body = <TimeSeriesChart title={title} series={series} unit={panel.unit} range={range} height={chartHeight} />;
+    body = <TimeSeriesChart title={title} series={series} unit={panel.unit} range={range} height={chartHeight} syncKey="metrics-grid" />;
   }
 
   return (
@@ -65,12 +66,20 @@ function MetricPanelCard({ panel, sel, range, refreshSeq, onClose }: { panel: Me
   );
 }
 
+function fixedRange(from: string | null, to: string | null): TimeRange | undefined {
+  if (!from || !to || !/^\d+$/.test(from) || !/^\d+$/.test(to)) return undefined;
+  const start = Number(from);
+  const end = Number(to);
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end ? { start, end } : undefined;
+}
+
 export function MetricsPage() {
   const { t } = useTranslation('telemetry');
   const queryClient = useQueryClient();
   const isAdmin = useMe().data?.role === 'admin';
   const [params, setParams] = useSearchParams();
-  const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')));
+  const fixed = useMemo(() => fixedRange(params.get('from'), params.get('to')), [params]);
+  const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), fixed);
   const [refreshSeconds, setRefreshSeconds] = useState(60);
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [reprobing, setReprobing] = useState(false);
@@ -107,6 +116,8 @@ export function MetricsPage() {
     setSeconds(value);
     setParams(previous => {
       const next = new URLSearchParams(previous);
+      next.delete('from');
+      next.delete('to');
       if (value === defaultRangeSeconds) next.delete('range');
       else next.set('range', String(value));
       return next;
@@ -190,7 +201,7 @@ export function MetricsPage() {
       header={
         <div className="flex flex-col gap-2 border-b border-panel-2 px-4 pt-5 md:px-7">
           <PageHeader
-            title={t('metrics.title')}
+            title={t('explore.title')}
             actions={
               <Button onClick={() => (view === 'dialects' ? void retryProbe() : handleRefresh())}>
                 <RefreshCw size={14} aria-hidden className={isRefreshing ? 'animate-spin' : ''} />
@@ -198,26 +209,33 @@ export function MetricsPage() {
               </Button>
             }
           />
-          <div className="flex flex-wrap items-end gap-x-3">
-            <Tabs value={view} onValueChange={changeView}>
-              <TabsList className="border-b-0">
-                <TabsTrigger value="panels">{t('metrics.views.panels')}</TabsTrigger>
-                <TabsTrigger value="dialects">{t('metrics.views.dialects')}</TabsTrigger>
-              </TabsList>
-            </Tabs>
-            {view === 'panels' && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pb-2 max-md:order-first max-md:w-full md:ml-auto">
-                <TimeRangePicker seconds={seconds} onChange={changeRange} />
-                <FilterSelect
-                  label={t('common.refresh')}
-                  value={String(refreshSeconds)}
-                  onChange={value => setRefreshSeconds(Number(value))}
-                  options={refreshOptions.map(option => ({ value: String(option.seconds), label: t(`metrics.refreshOptions.${option.key}`) }))}
-                />
-                <FilterSelect label={t('metrics.device')} value={host} onChange={changeHost} options={hostOptions} />
-                {panels.data?.schema && <InfoTip>{t('metrics.schemaHint', { schema: panels.data.schema })}</InfoTip>}
-              </div>
-            )}
+          <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+            <ExploreTabs activeTab="metrics" />
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pb-2 md:ml-auto">
+              <ToggleChips
+                single
+                aria-label={t('metrics.title')}
+                value={[view]}
+                onChange={([next]) => changeView(next)}
+                options={[
+                  { value: 'panels', label: t('metrics.views.panels') },
+                  { value: 'dialects', label: t('metrics.views.dialects') },
+                ]}
+              />
+              {view === 'panels' && (
+                <>
+                  <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
+                  <FilterSelect
+                    label={t('common.refresh')}
+                    value={String(refreshSeconds)}
+                    onChange={value => setRefreshSeconds(Number(value))}
+                    options={refreshOptions.map(option => ({ value: String(option.seconds), label: t(`metrics.refreshOptions.${option.key}`) }))}
+                  />
+                  <FilterSelect label={t('metrics.device')} value={host} onChange={changeHost} options={hostOptions} />
+                  {panels.data?.schema && <InfoTip>{t('metrics.schemaHint', { schema: panels.data.schema })}</InfoTip>}
+                </>
+              )}
+            </div>
           </div>
         </div>
       }

@@ -1,6 +1,8 @@
 import { endThoughts, thoughtPosition, type Thought } from './activity';
 import { retryParams } from './retry';
-import type { Message, Notice, Step, StreamEvent } from './types';
+import type { Message, Notice, PageReceipt, Step, StreamEvent } from './types';
+
+export type PagePublishState = 'publishing' | 'retrying' | 'published' | 'fallback';
 
 /** The exchange being streamed right now, built up from events until the server's own copy arrives. */
 export interface Live {
@@ -8,6 +10,9 @@ export interface Live {
   assistant: Message;
   /** Passing remarks from the server (a limit being close, say), shown quietly. */
   notices: Notice[];
+  /** Live publish_page pipeline progress during streaming. */
+  pageState?: PagePublishState;
+  pageAttempts?: number;
 }
 
 function localModelStep(steps: Step[], parent: number | null, text: string): Step {
@@ -63,10 +68,26 @@ function upsertStep(steps: Step[], next: Step): Step[] {
   return steps.some(step => step.id === next.id) ? steps.map(step => (step.id === next.id ? next : step)) : [...steps, next];
 }
 
+function mergePageReceipt(existing: PageReceipt[] | undefined, next: PageReceipt): PageReceipt[] {
+  const list = existing ?? [];
+  const filtered = list.filter(p => !(p.page_id === next.page_id && p.version === next.version));
+  return [...filtered, next];
+}
+
 /** Folds one stream event into the live exchange. Pure, so the order of events is all that matters. */
 export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
   if (event.type === 'start') {
-    return { user: event.user_message, assistant: { ...event.assistant_message, status: 'streaming', steps: event.assistant_message.steps ?? [] }, notices: [] };
+    return {
+      user: event.user_message,
+      assistant: {
+        ...event.assistant_message,
+        status: 'streaming',
+        steps: event.assistant_message.steps ?? [],
+        pages: event.assistant_message.pages ?? [],
+      },
+      notices: [],
+      pageAttempts: 0,
+    };
   }
   if (!live) return live;
   const steps = live.assistant.steps ?? [];
@@ -83,14 +104,38 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
     case 'step_start': {
       // A new step means the next call of the model thinks afresh.
       const own = (event.step.parent_step_id ?? null) === null;
+      const isPublish = event.step.kind === 'tool' && event.step.name === 'publish_page';
+      const attempts = isPublish ? (live.pageAttempts ?? 0) + 1 : live.pageAttempts;
+      const pageState: PagePublishState | undefined = isPublish
+        ? attempts && attempts > 1 ? 'retrying' : 'publishing'
+        : live.pageState;
       return {
         ...live,
         notices: resumed(live.notices),
+        pageAttempts: attempts,
+        pageState,
         assistant: { ...live.assistant, thoughts: own ? closeThought(live.assistant.thoughts) : live.assistant.thoughts, steps: upsertStep(steps, event.step) },
       };
     }
-    case 'step_end':
-      return { ...live, assistant: { ...live.assistant, steps: upsertStep(steps, event.step) } };
+    case 'step_end': {
+      const isPublishFail = event.step.kind === 'tool' && event.step.name === 'publish_page' && event.step.status !== 'ok';
+      return {
+        ...live,
+        pageState: isPublishFail ? 'retrying' : live.pageState,
+        assistant: { ...live.assistant, steps: upsertStep(steps, event.step) },
+      };
+    }
+    case 'page': {
+      const { type: _eventType, ...receipt } = event;
+      return {
+        ...live,
+        pageState: 'published',
+        assistant: {
+          ...live.assistant,
+          pages: mergePageReceipt(live.assistant.pages, receipt),
+        },
+      };
+    }
     case 'notice':
       return { ...live, notices: [...live.notices, { message: event.message, code: event.code, params: event.params }] };
     case 'retry': {
@@ -107,8 +152,21 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
         assistant: { ...live.assistant, thoughts: kept, steps: event.retry.discard ? dropText(steps, parent) : steps },
       };
     }
-    case 'done':
-      return { ...live, assistant: { ...event.message, thoughts: closeThought(live.assistant.thoughts), steps: event.message.steps ?? [] } };
+    case 'done': {
+      const pages = (event.message.pages && event.message.pages.length > 0) ? event.message.pages : live.assistant.pages;
+      const pageFallback = (pages?.length ?? 0) === 0 && (live.pageAttempts ?? 0) > 0;
+      return {
+        ...live,
+        pageState: pageFallback ? 'fallback' : pages?.length ? 'published' : live.pageState,
+        assistant: {
+          ...event.message,
+          pages,
+          page_fallback: pageFallback,
+          thoughts: closeThought(live.assistant.thoughts),
+          steps: event.message.steps ?? [],
+        },
+      };
+    }
   }
 }
 

@@ -1,16 +1,18 @@
 import { Fragment, startTransition, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, GitBranch } from 'lucide-react';
 import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
-import { Button, EmptyState, IconButton, InfoTip, Input, PageHeader, Panel, PinnedPage, StatusPill, Tooltip, type Tone } from '../../ui';
+import { Button, Drawer, EmptyState, IconButton, InfoTip, Input, PageHeader, Panel, PinnedPage, StatusPill, Tooltip, type Tone } from '../../ui';
 import { defaultRangeSeconds, errorMessage, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useSiteTimezone, useTimeRange, type TimeRange } from './common';
+import { ExploreTabs } from './ExploreTabs';
+import { TraceDetailPanel } from './TraceDetail';
+import { defaultLogQuery, exploreLogQuery } from './links';
 import { fetchFacets, fetchLogs, fetchVolume, logLimit, type LogLine, type LogQueryResult, type VolumeResult } from './logsApi';
 import { facetValue, toggleFacet, withoutFacet } from './logqlFacets';
 
-const defaultQuery = '{service_name=~".+"}';
 const maxBars = 120;
 const barAreaHeight = 64;
 const previewChars = 600;
@@ -183,7 +185,7 @@ function FacetsAside({ query, range, runSeq, onPick }: { query: string; range: T
                       type="button"
                       aria-pressed={active}
                       onClick={() => onPick(group.label, item.value)}
-                      className={`flex min-h-[26px] w-full items-center gap-2 rounded text-left motion-fast transition-colors ${active ? 'bg-selected text-fg' : 'hover:bg-panel'}`}
+                      className={`-mx-1.5 flex min-h-[26px] items-center gap-2 rounded px-1.5 text-left motion-fast transition-colors ${active ? 'bg-selected text-fg' : 'hover:bg-panel'}`}
                     >
                       <span className="min-w-0 flex-1 truncate font-mono text-xs">{item.value}</span>
                       <span className="tabular-nums text-dim">{formatNumber(item.count)}</span>
@@ -199,9 +201,23 @@ function FacetsAside({ query, range, runSeq, onPick }: { query: string; range: T
   );
 }
 
-function LogRow({ line, expanded, onToggle, timeZone, rangeSeconds }: { line: LogLine; expanded: boolean; onToggle: () => void; timeZone: string | undefined; rangeSeconds?: number }) {
+function LogRow({
+  line,
+  expanded,
+  onToggle,
+  onOpenTrace,
+  timeZone,
+  rangeSeconds,
+}: {
+  line: LogLine;
+  expanded: boolean;
+  onToggle: () => void;
+  onOpenTrace: (traceId: string) => void;
+  timeZone: string | undefined;
+  rangeSeconds?: number;
+}) {
   const { t } = useTranslation('telemetry');
-  const traceId = line.labels.trace_id;
+  const traceId = line.trace_id || line.labels.trace_id;
   const traceParams = useMemo(() => {
     if (!traceId) return '';
     const search = new URLSearchParams({ trace: traceId });
@@ -236,11 +252,27 @@ function LogRow({ line, expanded, onToggle, timeZone, rangeSeconds }: { line: Lo
           {line.labels.deployment_environment === 'demo' && <span className="ml-1.5"><StatusPill tone="info">{t('common.demo')}</StatusPill></span>}
         </td>
         <td className="py-1.5 pl-2 pr-4 [overflow-wrap:anywhere] md:pr-7">
-          {expanded ? (
-            <span className="whitespace-pre-wrap">{line.line}</span>
-          ) : (
-            <span className="line-clamp-3">{line.line.length > previewChars ? `${line.line.slice(0, previewChars)}…` : line.line}</span>
-          )}
+          <div className="flex items-start justify-between gap-2">
+            {expanded ? (
+              <span className="min-w-0 flex-1 whitespace-pre-wrap">{line.line}</span>
+            ) : (
+              <span className="min-w-0 flex-1 line-clamp-3">{line.line.length > previewChars ? `${line.line.slice(0, previewChars)}…` : line.line}</span>
+            )}
+            {traceId && (
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  onOpenTrace(traceId);
+                }}
+                title={traceId}
+                className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/40 bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] text-accent-text hover:brightness-110"
+              >
+                <GitBranch size={11} aria-hidden />
+                {traceId.slice(0, 8)}
+              </button>
+            )}
+          </div>
         </td>
       </tr>
       {expanded && (
@@ -255,7 +287,7 @@ function LogRow({ line, expanded, onToggle, timeZone, rangeSeconds }: { line: Lo
               ))}
             </dl>
             {traceId && (
-              <Link to={`/traces?${traceParams}`} className="mt-2 inline-block font-sans text-[13px] text-accent-fg hover:underline">
+              <Link to={`/explore?tab=traces&${traceParams}`} className="mt-2 inline-block font-sans text-[13px] text-accent-fg hover:underline">
                 {t('logs.table.viewTrace')}
               </Link>
             )}
@@ -270,6 +302,7 @@ function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQue
   const { t } = useTranslation('telemetry');
   const timeZone = useSiteTimezone();
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [drawerTraceId, setDrawerTraceId] = useState<string | null>(null);
 
   // A new result set invalidates the row identities, so close whatever was open.
   useEffect(() => setExpanded(null), [logs.data]);
@@ -295,7 +328,17 @@ function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQue
           <tbody>
             {items.map((line, i) => {
               const id = `${i}-${line.time}`;
-              return <LogRow key={id} line={line} timeZone={timeZone} rangeSeconds={rangeSeconds} expanded={expanded === id} onToggle={() => setExpanded(expanded === id ? null : id)} />;
+              return (
+                <LogRow
+                  key={id}
+                  line={line}
+                  timeZone={timeZone}
+                  rangeSeconds={rangeSeconds}
+                  expanded={expanded === id}
+                  onToggle={() => setExpanded(expanded === id ? null : id)}
+                  onOpenTrace={setDrawerTraceId}
+                />
+              );
             })}
           </tbody>
         </table>
@@ -312,7 +355,33 @@ function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQue
       </>
     );
   }
-  return <section aria-label={t('logs.table.label')} className="shrink-0 overflow-x-auto md:min-h-0 md:flex-1 md:shrink md:overflow-auto">{body}</section>;
+  return (
+    <section aria-label={t('logs.table.label')} className="shrink-0 overflow-x-auto md:min-h-0 md:flex-1 md:shrink md:overflow-auto">
+      {body}
+      <Drawer
+        open={drawerTraceId !== null}
+        onClose={() => setDrawerTraceId(null)}
+        title={<span className="font-mono text-sm">{drawerTraceId}</span>}
+        width="w-[min(920px,100vw)]"
+        actions={
+          drawerTraceId && (
+            <Link
+              to={`/explore?tab=traces&trace=${encodeURIComponent(drawerTraceId)}`}
+              className="inline-flex h-7 items-center rounded-md border border-line-strong px-2.5 text-xs font-medium text-fg hover:bg-panel-2"
+            >
+              {t('logs.table.viewTrace')}
+            </Link>
+          )
+        }
+      >
+        {drawerTraceId && (
+          <div className="p-4">
+            <TraceDetailPanel traceId={drawerTraceId} />
+          </div>
+        )}
+      </Drawer>
+    </section>
+  );
 }
 
 export function LogsPage() {
@@ -322,7 +391,7 @@ export function LogsPage() {
   const navigate = useNavigate();
   const navigationType = useNavigationType();
   const depth = historyDepth(location.state);
-  const applied = params.get('q') ?? defaultQuery;
+  const applied = exploreLogQuery(params);
   const fromParam = params.get('from');
   const toParam = params.get('to');
   const fixed = useMemo(() => fixedRange(fromParam, toParam), [fromParam, toParam]);
@@ -352,8 +421,19 @@ export function LogsPage() {
     const query = input.trim();
     // The router applies the new URL in a transition; re-anchoring in the same one keeps the old query from being fetched again.
     startTransition(() => {
+      const next = new URLSearchParams(params);
+      next.set('q', query);
+      if (fixed) {
+        next.set('from', String(fixed.start));
+        next.set('to', String(fixed.end));
+        next.delete('range');
+      } else {
+        next.set('range', String(seconds));
+        next.delete('from');
+        next.delete('to');
+      }
       setParams(
-        fixed ? { q: query, from: String(fixed.start), to: String(fixed.end) } : { q: query, range: String(seconds) },
+        next,
         query === applied ? { replace: true, state: location.state } : { state: { logsDepth: depth + 1 } },
       );
       refresh();
@@ -365,7 +445,12 @@ export function LogsPage() {
   const changeRange = (value: number) => {
     startTransition(() => {
       setSeconds(value);
-      setParams({ q: applied, range: String(value) }, { state: { logsDepth: depth + 1 } });
+      const next = new URLSearchParams(params);
+      next.set('q', applied);
+      next.set('range', String(value));
+      next.delete('from');
+      next.delete('to');
+      setParams(next, { state: { logsDepth: depth + 1 } });
     });
   };
 
@@ -386,7 +471,7 @@ export function LogsPage() {
       header={
         <div className="flex flex-col gap-2.5 border-b border-panel-2 px-4 pb-3 pt-5 md:px-7">
           <PageHeader
-            title={t('logs.title')}
+            title={t('explore.title')}
             actions={
               <>
                 <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
@@ -394,6 +479,7 @@ export function LogsPage() {
               </>
             }
           />
+          <ExploreTabs activeTab="logs" />
           <form
             className="flex flex-wrap gap-2"
             onSubmit={event => {
@@ -422,7 +508,7 @@ export function LogsPage() {
           <FacetsAside query={applied} range={range} runSeq={runSeq} onPick={pick} />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden">
             <VolumeSection query={applied} range={range} runSeq={runSeq} />
-            <LogTable logs={logs} rangeSeconds={fixed ? undefined : seconds} onReset={applied === defaultQuery ? undefined : () => run(defaultQuery)} />
+            <LogTable logs={logs} rangeSeconds={fixed ? undefined : seconds} onReset={applied === defaultLogQuery ? undefined : () => run(defaultLogQuery)} />
           </div>
         </div>
       )}

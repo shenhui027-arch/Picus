@@ -73,11 +73,24 @@ tests:
   - interval: 1m
     input_series:
       - series: 'system_filesystem_usage_bytes{host_name="web-1", mountpoint="/data", state="used"}'
-        values: '96x15'
+        values: '90x5'
       - series: 'system_filesystem_usage_bytes{host_name="web-1", mountpoint="/data", state="free"}'
-        values: '4x15'
+        values: '6 5x4'
+      - series: 'system_filesystem_usage_bytes{host_name="web-1", mountpoint="/data", state="reserved"}'
+        values: '4 5x4'
+      - series: 'node_filesystem_avail_bytes{instance="db-2:9100", mountpoint="/", fstype="xfs"}'
+        values: '20 0x4'
+      - series: 'node_filesystem_size_bytes{instance="db-2:9100", mountpoint="/", fstype="xfs"}'
+        values: '100x5'
+      - series: 'node_filesystem_avail_bytes{instance="db-2:9100", mountpoint="/proc", fstype="proc"}'
+        values: '0x5'
+      - series: 'node_filesystem_size_bytes{instance="db-2:9100", mountpoint="/proc", fstype="proc"}'
+        values: '100x5'
     alert_rule_test:
-      - eval_time: 10m
+      - eval_time: 2m
+        alertname: HostDiskSpaceCritical
+        exp_alerts: []
+      - eval_time: 3m
         alertname: HostDiskSpaceCritical
         exp_alerts:
           - exp_labels:
@@ -87,7 +100,15 @@ tests:
               mountpoint: /data
             exp_annotations:
               summary: '主机 web-1 磁盘 /data 即将写满'
-              description: 'web-1 的 /data 已使用 96.0%，超过 95%。'
+              description: 'web-1 的 /data 不可用空间占 95.0%，已持续 2 分钟达到 95%。'
+          - exp_labels:
+              severity: critical
+              instance: db-2:9100
+              mountpoint: /
+              fstype: xfs
+            exp_annotations:
+              summary: '主机 db-2:9100 磁盘 / 即将写满'
+              description: 'db-2:9100 的 / 不可用空间占 100.0%，已持续 2 分钟达到 95%。'
   # The rule pack for exporters: a container OOM and a failed unit each raise their alert once.
   - interval: 1m
     input_series:

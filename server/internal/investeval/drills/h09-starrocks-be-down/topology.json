@@ -1,0 +1,97 @@
+{
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "service",
+      "name": "archive-worker"
+    },
+    {
+      "id": 2,
+      "kind": "service",
+      "name": "billing-indexer"
+    },
+    {
+      "id": 3,
+      "kind": "service",
+      "name": "report-api"
+    },
+    {
+      "id": 4,
+      "kind": "service",
+      "name": "snapshot-sync"
+    },
+    {
+      "id": 5,
+      "kind": "service",
+      "name": "sr-olap",
+      "start": true
+    },
+    {
+      "id": 6,
+      "kind": "middleware",
+      "name": "sr-olap FE node-1"
+    },
+    {
+      "id": 7,
+      "kind": "middleware",
+      "name": "sr-olap FE node-2"
+    },
+    {
+      "id": 8,
+      "kind": "middleware",
+      "name": "sr-olap FE node-3"
+    },
+    {
+      "id": 9,
+      "kind": "middleware",
+      "name": "starrocks-be@node-1"
+    },
+    {
+      "id": 10,
+      "kind": "middleware",
+      "name": "starrocks-be@node-2"
+    },
+    {
+      "id": 11,
+      "kind": "middleware",
+      "name": "starrocks-be@node-3"
+    }
+  ],
+  "edges": [
+    {
+      "from": 3,
+      "to": 5,
+      "relation": "calls"
+    },
+    {
+      "from": 5,
+      "to": 6,
+      "relation": "depends_on"
+    },
+    {
+      "from": 5,
+      "to": 7,
+      "relation": "depends_on"
+    },
+    {
+      "from": 5,
+      "to": 8,
+      "relation": "depends_on"
+    },
+    {
+      "from": 5,
+      "to": 9,
+      "relation": "depends_on"
+    },
+    {
+      "from": 5,
+      "to": 10,
+      "relation": "depends_on"
+    },
+    {
+      "from": 5,
+      "to": 11,
+      "relation": "depends_on"
+    }
+  ]
+}

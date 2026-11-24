@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ChevronRight } from 'lucide-react';
+import { ArrowLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
@@ -12,6 +12,7 @@ import { fetchActiveAlerts, pageSize, useIncidentGroups, useIngestStatus, type A
 import { FlappingBadge, groupDuration, GroupMembers } from './group';
 import { assigneeName, IncidentStatusPill, incidentTitle, SeverityBadge } from './parts';
 import { formatTime, useTimezone } from './time';
+import { AlertRulesSection } from '../alertrules/AlertRulesPage';
 import { SilencesView } from '../silences/SilencesView';
 import { FusionView } from '../fusion/FusionView';
 import { ToolsetsView } from '../toolsets/ToolsetsView';
@@ -20,9 +21,11 @@ import { PoliciesView } from '../alertpolicy/PoliciesView';
 import { InhibitsView } from '../alertpolicy/InhibitsView';
 import { IntervalsView } from '../alertpolicy/IntervalsView';
 
-const views = ['incidents', 'alerts', 'silences', 'policies', 'channels', 'inhibits', 'intervals', 'fusion', 'investigation'] as const;
-/** Views that set how alerts are handled rather than list them: no list filters, no pages. */
-const settingViews: readonly string[] = ['silences', 'policies', 'channels', 'inhibits', 'intervals', 'fusion', 'investigation'];
+const dutyViews = ['incidents', 'alerts', 'rules', 'silences'] as const;
+const configViews = ['policies', 'channels', 'inhibits', 'intervals', 'fusion', 'investigation'] as const;
+const views = [...dutyViews, ...configViews] as const;
+/** Views that set rules/silences/routing rather than list incidents/alerts: no list filters, no pagination. */
+const settingViews: readonly string[] = ['rules', 'silences', ...configViews];
 const statusOptions = ['active', 'firing', 'acknowledged', 'resolved', 'closed', 'all'] as const;
 const severities = ['P1', 'P2', 'P3', 'P4'];
 const apiStatus: Record<string, string> = { active: 'firing,acknowledged', all: '' };
@@ -45,6 +48,11 @@ export function IncidentListPage() {
   const [params, setParams] = useSearchParams();
   const view = views.find(value => value === params.get('view')) ?? 'incidents';
   const isAlerts = view === 'alerts';
+  const inConfig = (configViews as readonly string[]).includes(view);
+  const [lastConfigView, setLastConfigView] = useState<string>('policies');
+  useEffect(() => {
+    if (inConfig) setLastConfigView(view);
+  }, [inConfig, view]);
   const status = statusOptions.find(value => value === params.get('status')) ?? defaultStatus;
   const severity = severities.find(value => value === params.get('severity')) ?? '';
   const page = Math.max(1, Number(params.get('page')) || 1);
@@ -83,6 +91,7 @@ export function IncidentListPage() {
       if (value === '' || value === '1' || (key === 'status' && value === defaultStatus) || (key === 'view' && value === 'incidents')) next.delete(key);
       else next.set(key, value);
     }
+    if ('view' in changes && changes.view !== 'rules') next.delete('rule');
     setParams(next);
   }
   const toggle = (id: number) => setOpen(prev => {
@@ -239,27 +248,36 @@ export function IncidentListPage() {
     <Tabs className="flex min-h-0 flex-col md:h-full" value={view} onValueChange={value => update({ view: value, page: '' })}>
       <PinnedPage
         scroll="card"
-        fill
+        fill={(isAlerts && (alerts.data?.total ?? 0) > 0) || (view === 'incidents' && (groups.data?.total ?? 0) > 0)}
         scrollKey={`${view}:${page}`}
         footer={isAlerts ? alertsFooter : view === 'incidents' ? groupsFooter : undefined}
         header={(
           <>
-            <PageHeader title={t('title')} />
+            <PageHeader
+              title={inConfig ? t('configMode.title') : t('title')}
+              actions={
+                inConfig ? (
+                  <Button size="sm" variant="secondary" onClick={() => update({ view: 'incidents', page: '' })}>
+                    <ArrowLeft size={14} aria-hidden />
+                    {t('configMode.back')}
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="secondary" onClick={() => update({ view: lastConfigView, page: '' })}>
+                    <SlidersHorizontal size={14} aria-hidden />
+                    {t('configMode.open')}
+                  </Button>
+                )
+              }
+            />
             {notConfigured && (
               <WarningBanner title={t('ingest.title')}>
                 <Trans t={t} i18nKey="ingest.body" components={{ code: <code className="font-mono text-xs" /> }} />
               </WarningBanner>
             )}
-            <TabsList aria-label={t('title')}>
-              <TabsTrigger value="incidents">{t('views.incidents')}</TabsTrigger>
-              <TabsTrigger value="alerts">{t('views.alerts')}</TabsTrigger>
-              <TabsTrigger value="silences">{t('views.silences')}</TabsTrigger>
-              <TabsTrigger value="policies">{t('views.policies')}</TabsTrigger>
-              <TabsTrigger value="channels">{t('views.channels')}</TabsTrigger>
-              <TabsTrigger value="inhibits">{t('views.inhibits')}</TabsTrigger>
-              <TabsTrigger value="intervals">{t('views.intervals')}</TabsTrigger>
-              <TabsTrigger value="fusion">{t('views.fusion')}</TabsTrigger>
-              <TabsTrigger value="investigation">{t('views.investigation')}</TabsTrigger>
+            <TabsList aria-label={inConfig ? t('configMode.title') : t('title')}>
+              {(inConfig ? configViews : dutyViews).map(key => (
+                <TabsTrigger key={key} value={key}>{t(`views.${key}`)}</TabsTrigger>
+              ))}
             </TabsList>
             {settingViews.includes(view) ? null : isAlerts ? (
               <div className="flex flex-wrap gap-2">{severityFilter}</div>
@@ -350,6 +368,9 @@ export function IncidentListPage() {
               </Table>
             )}
           </>
+        </TabsContent>
+        <TabsContent value="rules" className="page-enter pt-0">
+          {view === 'rules' && <AlertRulesSection embedded />}
         </TabsContent>
         <TabsContent value="silences" className="page-enter pt-0">
           {view === 'silences' && <SilencesView />}

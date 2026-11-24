@@ -85,6 +85,9 @@ type Tool struct {
 	// call; return a *UserError for failures the model should read and react to (bad query, data
 	// source down, nothing found) and any other error for the unexpected.
 	Run func(ctx context.Context, user auth.User, args json.RawMessage) (ToolResult, error)
+	// RunWithSteps replaces Run for a checked call that depends on earlier steps. It runs
+	// serially and validates the raw arguments itself, including malformed submissions.
+	RunWithSteps func(ctx context.Context, user auth.User, args json.RawMessage, steps []Step) (ToolResult, error)
 }
 
 // TurnState is Tool.TurnState.
@@ -128,8 +131,10 @@ type Target struct {
 
 // ToolResult is what a call produced.
 type ToolResult struct {
-	Content string // what the model reads: text or JSON; the detail when Conclusion is set
-	Summary string // one short line for people, e.g. "42 台主机，41 台在线"
+	Rejected bool   // Content is structured feedback for a rejected checked call.
+	TextOnly bool   // Finish the current reply with a tool-free model turn.
+	Content  string // what the model reads: text or JSON; the detail when Conclusion is set
+	Summary  string // one short line for people, e.g. "42 台主机，41 台在线"
 	// Conclusion, when set, is all the model is given of the call: one sentence, decided by the tool
 	// in code, saying that the query found nothing wrong (or found no data) and over what it looked:
 	// what, which source, the time window, how many series, lines or traces. Content is then the

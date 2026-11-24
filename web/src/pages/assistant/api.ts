@@ -1,9 +1,9 @@
 import i18n from '../../i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError } from '../../lib/api';
+import { api, ApiError, apiError } from '../../lib/api';
 import { assistantDock } from '../../lib/assistantDock';
 import { sortSteps } from './live';
-import type { Conversation, Message, Reasoning, Step, Usage } from './types';
+import type { Conversation, Message, PageReceipt, PageReceiptWarning, Reasoning, Step, Usage } from './types';
 
 export const conversationsKey = ['assistant', 'conversations'] as const;
 export const conversationKey = (id: string) => ['assistant', 'conversation', id] as const;
@@ -133,6 +133,7 @@ export function useDeleteConversation(id: string) {
       // The drawer lets go of it too, or it would open on a conversation that is gone.
       assistantDock.forgetConversation(id);
       client.removeQueries({ queryKey: conversationKey(id) });
+      void client.invalidateQueries({ queryKey: ['nav', 'counts'] });
       return client.invalidateQueries({ queryKey: conversationsKey });
     },
   });
@@ -175,5 +176,62 @@ export function useAssistantTools(enabled: boolean, useKnowledge = true) {
     queryFn: () => api<{ items: AssistantTool[] }>(useKnowledge ? '/assistant/tools' : '/assistant/tools?use_knowledge=false'),
     enabled,
     staleTime: 60_000,
+  });
+}
+
+export interface ConvertReportRequest {
+  template_key: string;
+  message_id?: number;
+  language?: string;
+}
+
+export class ConvertReportError extends Error {
+  constructor(
+    message: string,
+    readonly issues: PageReceiptWarning[] = [],
+  ) {
+    super(message);
+  }
+}
+
+export async function convertConversationReport(
+  conversationId: string,
+  body: ConvertReportRequest,
+): Promise<PageReceipt> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1/assistant/conversations/${conversationId}/report`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, '', 'network.unreachable');
+  }
+
+  const parsed: (PageReceipt & { errors?: PageReceiptWarning[] }) | null = await response.json().catch(() => null);
+  if (response.ok) {
+    if (typeof parsed?.page_id === 'number' && typeof parsed.version === 'number' && typeof parsed.path === 'string') {
+      return parsed;
+    }
+    throw new ApiError(response.status, '', 'request.failed');
+  }
+
+  const issues = parsed?.errors;
+  if (Array.isArray(issues) && issues.length > 0) {
+    throw new ConvertReportError(issues[0].hint || issues[0].code, issues);
+  }
+  throw apiError(response.status, parsed);
+}
+
+export function useConvertConversationReport(conversationId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ConvertReportRequest) => convertConversationReport(conversationId, body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: conversationKey(conversationId) });
+      void client.invalidateQueries({ queryKey: ['pages', 'gallery'] });
+    },
   });
 }

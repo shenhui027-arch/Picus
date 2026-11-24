@@ -61,5 +61,5 @@ export function useEndText() {
   };
 }
 
-/** Reasons after which no new shell can start in this window. */
-export const windowOverReasons = new Set(['window_expired', 'window_ended', 'window_not_active', 'not_found', 'terminal_not_requester', 'user_revoked', 'scope_changed']);
+/** Reasons after which this pane cannot start a new shell: the window is over, or the shell exited (its pane closes, and the server ends the window with its last shell). */
+export const windowOverReasons = new Set(['exit', 'window_expired', 'window_ended', 'window_not_active', 'not_found', 'terminal_not_requester', 'user_revoked', 'scope_changed']);

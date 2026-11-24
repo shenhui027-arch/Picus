@@ -1,8 +1,8 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { Check, MoreHorizontal, PanelLeftOpen, Pencil, SquarePen, Trash2, X } from 'lucide-react';
+import { Check, FileText, MoreHorizontal, PanelLeftOpen, Pencil, SquarePen, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, IconButton, toast, Tooltip } from '../../ui';
 import { Chat, type ChatHeader } from './Chat';
@@ -28,7 +28,7 @@ function PaneButtons({ shown, onOpen, onNew }: { shown: boolean; onOpen: () => v
 }
 
 /** Title of the open conversation, with rename, compaction and delete behind its menu. */
-function TitleBar({ id, title, busy, onNew, onDeleted, onBeforeDelete, paneShown, onOpenPane }: ChatHeader & { onDeleted: () => void; paneShown: boolean; onOpenPane: () => void }) {
+function TitleBar({ id, title, busy, canConvert, onConvert, onNew, onDeleted, onBeforeDelete, paneShown, onOpenPane }: ChatHeader & { onDeleted: () => void; paneShown: boolean; onOpenPane: () => void }) {
   const { t } = useTranslation('assistant');
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
@@ -161,6 +161,18 @@ function TitleBar({ id, title, busy, onNew, onDeleted, onBeforeDelete, paneShown
               {remove.isError && <span role="alert" className="text-xs text-bad">{t('title.deleteFailed', { error: remove.error.message })}</span>}
             </span>
           )}
+          {canConvert && !confirming && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={onConvert}
+              className="ml-auto shrink-0"
+              aria-label={t('convert.actionConversation')}
+            >
+              <FileText size={13} aria-hidden />
+              <span className="hidden sm:inline">{t('convert.actionConversation')}</span>
+            </Button>
+          )}
         </>
       )}
     </header>
@@ -178,6 +190,8 @@ function ChatRoute() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTemplateKey = searchParams.get('template') ?? undefined;
   const folded = usePaneFolded();
   const narrow = usePaneNarrow();
   const [drawer, setDrawer] = useState(false);
@@ -245,6 +259,13 @@ function ChatRoute() {
         <Chat
           id={id}
           variant="page"
+          initialTemplateKey={initialTemplateKey}
+          onTemplateConsumed={() => {
+            if (!searchParams.has('template')) return;
+            const next = new URLSearchParams(searchParams);
+            next.delete('template');
+            setSearchParams(next, { replace: true });
+          }}
           onOpen={next => navigate(next === undefined ? '/assistant' : `/assistant/${next}`)}
           header={header => {
             chatRef.current = header;

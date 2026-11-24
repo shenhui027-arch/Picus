@@ -1,0 +1,43 @@
+{
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "service",
+      "name": "archive-worker"
+    },
+    {
+      "id": 2,
+      "kind": "service",
+      "name": "billing-indexer"
+    },
+    {
+      "id": 3,
+      "kind": "service",
+      "name": "nginx",
+      "start": true
+    },
+    {
+      "id": 4,
+      "kind": "middleware",
+      "name": "nginx@node-1:80"
+    },
+    {
+      "id": 5,
+      "kind": "host",
+      "name": "node-1",
+      "start": true
+    },
+    {
+      "id": 6,
+      "kind": "service",
+      "name": "snapshot-sync"
+    }
+  ],
+  "edges": [
+    {
+      "from": 3,
+      "to": 4,
+      "relation": "depends_on"
+    }
+  ]
+}

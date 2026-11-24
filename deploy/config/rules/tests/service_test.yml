@@ -28,7 +28,7 @@ tests:
               summary: '服务 order-api 错误率升高'
               description: '服务 order-api 最近 2 分钟的入口请求错误率为 20.0%，已持续 1 分钟超过 5%。'
 
-  # 100% errors but only ~0.07 requests per second -> too little traffic to alert.
+  # 100% errors but only ~0.07 errors per second -> too few failures to alert.
   - interval: 15s
     input_series:
       - series: 'traces_spanmetrics_calls_total{service="cron-job", span_kind="SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}'
@@ -76,6 +76,31 @@ tests:
       - eval_time: 6m
         alertname: ServiceHighErrorRate
         exp_alerts: []
+
+  # When both services lose traffic, only the one with more failures has a new fault.
+  - interval: 15s
+    input_series:
+      - series: 'traces_spanmetrics_calls_total{service="worker-a", span_kind="SPAN_KIND_SERVER", status_code="STATUS_CODE_OK"}'
+        values: '0+60x32 1920+2x28'
+      - series: 'traces_spanmetrics_calls_total{service="worker-a", span_kind="SPAN_KIND_SERVER", status_code="STATUS_CODE_ERROR"}'
+        values: '0+2x64'
+      - series: 'traces_spanmetrics_calls_total{service="worker-b", span_kind="SPAN_KIND_SERVER", status_code="STATUS_CODE_OK"}'
+        values: '0+60x32 1920+2x28'
+      - series: 'traces_spanmetrics_calls_total{service="worker-b", span_kind="SPAN_KIND_SERVER", status_code="STATUS_CODE_ERROR"}'
+        values: '0+2x32 64+8x28'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ServiceHighErrorRate
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: ServiceHighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: worker-b
+            exp_annotations:
+              summary: '服务 worker-b 错误率升高'
+              description: '服务 worker-b 最近 2 分钟的入口请求错误率为 80.0%，已持续 1 分钟超过 5%。'
 
   # P99 above 2s for a sustained period fires ServiceHighLatency; a fast service does not.
   - interval: 15s

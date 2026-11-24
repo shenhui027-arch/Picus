@@ -26,6 +26,25 @@ const needsAttention = (step: Step) => step.approval === 'awaiting' || step.appr
 
 export const failedStep = (step: Step) => step.status === 'error' || step.status === 'denied';
 
+export function stepFailureReason(step: Step, result: string): string {
+  if (!failedStep(step)) return '';
+  if (step.name === 'publish_page' && result) {
+    try {
+      const feedback = JSON.parse(result) as { errors?: unknown[] } | null;
+      const first = Array.isArray(feedback?.errors) ? feedback.errors[0] : undefined;
+      if (first && typeof first === 'object' && 'at' in first && typeof first.at === 'string') {
+        const reason = 'hint' in first && typeof first.hint === 'string' && first.hint.trim()
+          ? first.hint
+          : 'code' in first && typeof first.code === 'string' ? first.code : '';
+        if (reason) return `${first.at} · ${reason}`.replace(/\s+/g, ' ').trim();
+      }
+    } catch {
+      // A general runtime failure may have a plain-text result.
+    }
+  }
+  return (step.error || step.summary).replace(/\s+/g, ' ').trim();
+}
+
 /** Where a thought starting now sits: calls so far (ask_user leaves the list, so it is not counted) and text since the last. */
 export function thoughtPosition(steps: Step[]): { tools: number; texts: number } {
   let tools = 0;

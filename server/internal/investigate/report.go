@@ -104,6 +104,9 @@ type Report struct {
 	// ActionResults are the approval requests the investigation filed (propose_action), newest first,
 	// with what became of them, read live; an action of the report points at one by RequestID.
 	ActionResults []actions.Result `json:"action_results,omitempty"`
+
+	Headline         string            `json:"headline"`
+	RefutationChecks []RefutationCheck `json:"refutation_checks"`
 }
 
 // Gap is a gap the platform adds to a report: a code and its params, which the console words;
@@ -205,6 +208,13 @@ type RuledOut struct {
 	Reason    string `json:"reason"`
 }
 
+// RefutationCheck describes one attempt to disprove a candidate and cites this run's observations.
+type RefutationCheck struct {
+	Check  string   `json:"check"`
+	Result string   `json:"result"`
+	Refs   []string `json:"refs"`
+}
+
 // Action is a suggested next step. Nothing is ever carried out by the investigation itself.
 type Action struct {
 	Kind    string `json:"kind"` // readonly | approval | ticket
@@ -255,23 +265,27 @@ type submission struct {
 	} `json:"evidence"`
 	Gaps    []string `json:"gaps"`
 	Actions []Action `json:"actions"`
+
+	Headline         string            `json:"headline"`
+	RefutationChecks []RefutationCheck `json:"refutation_checks"`
 }
 
 const submitName = "submit_report"
 
 const submitDescription = `提交本次事件调查的结构化结论，调查到此结束。
-正文（root_cause、no_fault、refutation、evidence 的 finding、gaps、actions 的 title、ruled_out 的 reason）一律用 {{language}} 写，简洁直接，只写关键信息。
+正文（headline、root_cause、no_fault、refutation_checks 的 check、evidence 的 finding、gaps、actions 的 title、ruled_out 的 reason）一律用 {{language}} 写，简洁直接，只写关键信息。
 - conclusion：root_cause（证据足以支持一个根因）、no_fault（本次工具结果正面表明这次告警不对应真实故障）或 inconclusive（证据不足，没能确定）；依据不足时如实提交已有依据和缺口。
 - no_fault：conclusion 为 no_fault 时必填，一句话写明为什么不是故障、属于哪种情况。这时 candidate 留空串、不写 root_cause；依据至少一条来自指标、日志、调用链等工具；有排第一的候选时要在 ruled_out 里排除它并带引用号。没查到问题、工具失败或数据缺失都不是 no_fault，提交 inconclusive。
 - root_cause：一句话写明最可能的根因；conclusion 为 root_cause 时必填。对象的补充说明（上下游、告警对象等）也写在这里。
 - candidate：选中的候选编号，只写编号（如 C1），必须来自本次运行里最后一次成功的 get_rca_candidates 结果；根因不在候选里、或没有候选时留空串。给了 candidate 时，报告的对象由平台按该候选填写。
-- refutation：为推翻排第一的候选查了什么、有没有推翻，只写查询和结论；本次运行最后一次成功的 get_rca_candidates 的 verdict 为 candidates 或 insufficient_baseline 时，conclusion 为 root_cause 就必须填写；基线历史不足时，必须写明本次其它工具结果里的独立证据。
+- headline：页首结论，最多 40 字。数字可用 {{E5:series.max}} 或 {{E5:value}} 引用已在 evidence 或 refutation_checks 声明的单序列、单值结果，由平台回填。
+- refutation_checks：为推翻排第一的候选查了什么、结果如何。最多 5 条，每条 check 最多 40 字；result 写 held（仍成立）、refuted（已推翻）或 inconclusive（未能判断）；refs 写本次成功调用的引用号，前两种须有支持判定的依据。最后一次成功的 get_rca_candidates 的 verdict 为 candidates 或 insufficient_baseline 且 conclusion 为 root_cause 时，至少写一条；基线历史不足时，必须列出本次其它工具结果里的独立证据。
 - ruled_out：没选的候选为什么不是，格式为 [{"candidate":"C2","reason":"…"}]；candidate 只写编号，必须来自最后一次成功的 get_rca_candidates 结果。
 - object：涉及的对象名（服务、主机、设备、数据库等），没有 candidate 时才需要写；给了 candidate 时由平台按候选填写。
 - window_start / window_end：问题的时间窗，RFC3339 格式并带时区，如 2026-11-13T10:05:00+08:00；不确定就留空串。
 - evidence：依据，每条 ref 必须是本次运行里一次成功工具调用的引用号（如 E2），finding 只写那次调用里看到的事实，提到的候选编号和日志模板编号必须出现在那次调用的结果里；同一个引用号可以被多条依据引用，只列关键的几条。conclusion 为 root_cause 时至少一条。引用知识库内容时写明文档和节，并标明仅供参考；根因的依据不能只有知识库或代码。
 - gaps：没查到、工具失败或没能确认的部分。
-- actions：建议的后续操作，只是建议，不代表已经执行。kind 必填，取 readonly（只读查询，可以直接做）、approval（会改动环境，需要审批）或 ticket（变更类，走工单）；title 必填，command 可选。已用 propose_action 提交成审批单的，写上它返回的 request_id，报告里会显示它的审批和执行结果；没有提交成审批单的 approval 建议要由人去做，title 里注明「需人工执行」。`
+- actions：建议的后续操作，只是建议，不代表已经执行。kind 必填，取 readonly（只读查询，可以直接做）、approval（会改动环境，需要审批）或 ticket（变更类，走工单）；title 必填，command 可选。已用 propose_action 提交成审批单的，写上它返回的 request_id，报告里会显示它的审批和执行结果；没有提交成审批单的 approval 建议需要人工执行，title 里注明「需人工执行」。`
 
 // submitSchema describes the arguments. It holds only what the engine checks before the report is
 // read: the types, and the fields without which a report cannot be checked at all. Lengths, counts
@@ -285,6 +299,14 @@ var submitSchema = json.RawMessage(`{
     "root_cause": {"type": "string", "description": "用 {{language}} 写，一句话根因及对象的补充说明；conclusion 为 root_cause 时必填"},
     "no_fault": {"type": "string", "description": "用 {{language}} 写，一句话说明为什么这次告警不是故障；conclusion 为 no_fault 时必填"},
     "candidate": {"type": "string", "description": "只写最后一次成功的 get_rca_candidates 中的候选编号，如 C1；不在候选里时留空串。给了它，对象由平台按候选填写"},
+    "headline": {"type": "string", "maxLength": 40, "description": "用 {{language}} 写页首结论，可用 {{E5:value}} 引用有依据的数字"},
+    "refutation_checks": {"type": "array", "maxItems": 5, "items": {
+      "type": "object", "additionalProperties": false, "required": ["check", "result", "refs"],
+      "properties": {
+        "check": {"type": "string", "maxLength": 40, "description": "用 {{language}} 写核验问题与结果"},
+        "result": {"type": "string", "enum": ["held", "refuted", "inconclusive"]},
+        "refs": {"type": "array", "items": {"type": "string"}, "description": "支持该核验结果的本次工具调用引用号"}
+      }}},
     "refutation": {"type": "string", "description": "用 {{language}} 写，为推翻排第一的候选查了什么、有没有推翻；基线历史不足时写明本次其它工具的独立证据"},
     "ruled_out": {"type": "array", "description": "没选的候选及理由", "items": {
       "type": "object", "additionalProperties": false, "required": ["candidate"],
@@ -327,7 +349,7 @@ func citable(steps []agent.Step) (map[string]agent.Step, []string) {
 	byRef := map[string]agent.Step{}
 	var refs []string
 	for _, s := range steps {
-		if s.Kind == agent.StepTool && s.Status == agent.StepOK && s.Ref != "" {
+		if s.Citable() {
 			byRef[s.Ref] = s
 			refs = append(refs, s.Ref)
 		}
@@ -339,29 +361,7 @@ func citable(steps []agent.Step) (map[string]agent.Step, []string) {
 // It returns the first step and false when arguments cannot be read, a reference loops, or a call
 // is absent from byRef.
 func origin(step agent.Step, byRef map[string]agent.Step) (agent.Step, bool) {
-	first := step
-	seen := map[string]bool{step.Ref: true}
-	for {
-		ref := step.Origin
-		if ref == "" {
-			if step.Name != "read_result" {
-				return step, true
-			}
-			var args struct {
-				Ref string `json:"ref"`
-			}
-			if json.Unmarshal(step.Arguments, &args) != nil {
-				return first, false
-			}
-			ref = args.Ref
-		}
-		next, ok := byRef[ref]
-		if !ok || seen[ref] {
-			return first, false
-		}
-		seen[ref] = true
-		step = next
-	}
+	return agent.EvidenceOrigin(step, byRef)
 }
 
 // notObservations are the tools whose results do not observe the system: what the platform holds
@@ -565,13 +565,13 @@ func tidy(in submission, objects map[string]string) (out submission, cut []strin
 
 // check is the strict check of submit_report. It only refuses what would leave a conclusion unfounded or
 // impossible to match to the run; every problem found is listed, so the model can fix them in one
-// go. How the report is written (lengths, counts, times, language) never makes it refused.
+// go. Short page copy and structured checks also have limits at the report boundary.
 func check(args json.RawMessage, steps []agent.Step) error {
 	ps := draftProblems(args, steps)
-	if len(ps) == 0 {
-		return nil
+	if len(ps) != 0 {
+		return errors.New(submissionProblemsText(args, ps))
 	}
-	return errors.New(draftProblemsText(ps))
+	return checkPageFields(args, steps)
 }
 
 const waiveAfterRejections = 2
@@ -595,10 +595,10 @@ func checkWithWaiver(args json.RawMessage, steps []agent.Step, limits agent.Limi
 		waivableRootCause(args) && waiverDue(args, steps, limits) {
 		problems = slices.DeleteFunc(problems, func(p draftProblem) bool { return waivableProblems[p.Code] })
 	}
-	if len(problems) == 0 {
-		return nil
+	if len(problems) != 0 {
+		return errors.New(submissionProblemsText(args, problems))
 	}
-	return errors.New(draftProblemsText(problems))
+	return checkPageFields(args, steps)
 }
 
 func waiverDue(args json.RawMessage, steps []agent.Step, limits agent.Limits) bool {
@@ -744,6 +744,18 @@ func draftProblemsText(ps []draftProblem) string {
 	return strings.Join(texts, "；")
 }
 
+func submissionProblemsText(args json.RawMessage, problems []draftProblem) string {
+	text := draftProblemsText(problems)
+	in, _ := decodeSubmission(args)
+	if in.Headline == "" && in.RefutationChecks == nil {
+		return text
+	}
+	return strings.NewReplacer(
+		"refutation 不能为空", "refutation_checks 不能为空",
+		"refutation 里", "refutation_checks 里",
+	).Replace(text)
+}
+
 func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 	raw, ok := decodeSubmission(args)
 	if !ok {
@@ -802,7 +814,7 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 	if in.Candidate != "" && !slices.Contains(candidates, in.Candidate) {
 		problems = append(problems, draftProblem{Code: "candidate_unknown", Params: map[string]any{"candidate": in.Candidate, "available": candidates}})
 	}
-	if in.Conclusion == conclusionRootCause && strings.TrimSpace(in.Refutation) == "" {
+	if in.Conclusion == conclusionRootCause && strings.TrimSpace(in.Refutation) == "" && len(in.RefutationChecks) == 0 {
 		switch verdict {
 		case "candidates":
 			problems = append(problems, draftProblem{Code: "refutation_required"})
@@ -879,7 +891,7 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 	// out in refutation, citing a successful call: ruled_out can only name candidates of the last result.
 	switch cmp := compareWithCandidates(in, steps); {
 	case cmp.earlier:
-		if cmp.agreement == AgreementOutside && !refutes(in.Refutation, cmp, byRef) {
+		if cmp.agreement == AgreementOutside && !refutes(in.Refutation, cmp, byRef) && !checksRefute(in.RefutationChecks, cmp, byRef) {
 			if in.Conclusion == conclusionNoFault {
 				problems = append(problems, draftProblem{Code: "earlier_top_no_fault", Params: map[string]any{"top_object": cmp.topObject}})
 			} else {
@@ -902,7 +914,7 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 			} else {
 				problems = append(problems, draftProblem{Code: "top_not_ruled_out", Params: map[string]any{"top": top}})
 			}
-		case !slices.ContainsFunc(reasons, refutesTop) && !refutesTop(in.Refutation):
+		case !slices.ContainsFunc(reasons, refutesTop) && !refutesTop(in.Refutation) && !checksRefute(in.RefutationChecks, cmp, byRef):
 			problems = append(problems, draftProblem{Code: "ruled_out_uncited", Params: map[string]any{"top": top, "top_object": cmp.topObject}})
 		}
 	}
@@ -977,6 +989,9 @@ type outcome struct {
 	traceResume  []TraceResume
 	actions      []Action
 	truncated    []string // lists cut to what a report keeps; saveFinished adds the text fields it cuts
+
+	headline         string
+	refutationChecks []RefutationCheck
 }
 
 const noSummary = "（这次调用没有摘要，展开看结果）"
@@ -1032,7 +1047,7 @@ func recoverSubmission(res agent.Result, steps []agent.Step, run *concurrentRun)
 	}
 	before := steps[:at]
 	problems := draftProblems(args, before)
-	if len(problems) == 0 || slices.ContainsFunc(problems, func(p draftProblem) bool { return !waivableProblems[p.Code] }) {
+	if len(problems) == 0 || slices.ContainsFunc(problems, func(p draftProblem) bool { return !waivableProblems[p.Code] }) || checkPageFields(args, before) != nil {
 		return res, steps, false
 	}
 	var suggestOnly bool
@@ -1090,15 +1105,17 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 	byRef, _ := citable(steps)
 	cmp := compareWithCandidates(in, steps)
 	out := outcome{
-		candidate:  in.Candidate,
-		agreement:  cmp.agreement,
-		topObject:  cmp.topObject,
-		refutation: in.Refutation,
-		ruledOut:   append([]RuledOut{}, in.RuledOut...),
-		object:     in.Object,
-		gaps:       append([]string{}, in.Gaps...),
-		actions:    append([]Action{}, in.Actions...),
-		truncated:  cut,
+		candidate:        in.Candidate,
+		agreement:        cmp.agreement,
+		topObject:        cmp.topObject,
+		refutation:       in.Refutation,
+		headline:         strings.TrimSpace(in.Headline),
+		refutationChecks: in.RefutationChecks,
+		ruledOut:         append([]RuledOut{}, in.RuledOut...),
+		object:           in.Object,
+		gaps:             append([]string{}, in.Gaps...),
+		actions:          append([]Action{}, in.Actions...),
+		truncated:        cut,
 	}
 	out.windowStart, out.windowEnd = windowTime(in.WindowStart), windowTime(in.WindowEnd)
 	for _, e := range in.Evidence {
@@ -1241,12 +1258,12 @@ func rejectionProblems(steps []agent.Step, at int) (problems []draftProblem) {
 		return nil
 	}
 	ps := draftProblems(args, steps[:at])
-	if draftProblemsText(ps) == s.Error {
+	if submissionProblemsText(args, ps) == s.Error {
 		return ps
 	}
 	if waivableRootCause(args) {
 		ps = slices.DeleteFunc(ps, func(p draftProblem) bool { return waivableProblems[p.Code] })
-		if draftProblemsText(ps) == s.Error {
+		if submissionProblemsText(args, ps) == s.Error {
 			return ps
 		}
 	}

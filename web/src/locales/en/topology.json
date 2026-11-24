@@ -41,7 +41,8 @@
     "interfaces": "Interfaces",
     "containers": "Containers",
     "showOffline": "Show disconnected",
-    "monitors": "Collection"
+    "monitors": "Collection",
+    "displayOptions": "Display"
   },
   "chip": {
     "app": "Apps",
@@ -382,7 +383,8 @@
     "link": "Network link",
     "watch": "Collects",
     "status": "Failing · Warning",
-    "manual": "Added by hand"
+    "manual": "Added by hand",
+    "inactive": "Deployment / Disconnected"
   },
   "newNode": {
     "title": "New node",
@@ -781,5 +783,21 @@
   },
   "traffic": {
     "last": "Last traffic"
+  },
+  "focus": {
+    "hop1": "±1 hop focus",
+    "hop2": "±2 hops focus",
+    "clear": "Exit focus",
+    "badge": "Focus: {{name}} (±{{depth}} hops)"
+  },
+  "edgePanel": {
+    "label": "Edge details",
+    "badge": "Service edge",
+    "noApmMetrics": "No correlated APM call metrics on this edge",
+    "rps": "RPS",
+    "errorRate": "Error rate",
+    "rpsChart": "Edge throughput",
+    "latencyChart": "Edge latency percentiles",
+    "viewTraces": "View traces"
   }
 }

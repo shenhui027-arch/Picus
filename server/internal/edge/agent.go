@@ -49,6 +49,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"golang.org/x/sync/semaphore"
 
 	"picus/internal/actioncatalog"
 	"picus/internal/edgeproto"
@@ -199,10 +200,13 @@ func (a *Agent) defaults() {
 		a.methods[edgeproto.MethodRestartsList] = a.restarts.method
 		a.skillRunner = &skillToolRunner{
 			cfg: a.SkillTools, containers: a.Containers, stateDir: a.StateDir, log: a.Log,
-			slots: make(chan struct{}, edgeproto.SkillToolMaxConcurrent),
+			slots: semaphore.NewWeighted(edgeproto.SkillToolMaxConcurrent),
 		}
 		a.methods[edgeproto.MethodSkillToolRun] = a.skillRunner.Run
-		a.methods[edgeproto.MethodTCPInfo] = tcpInfoMethod(a.skillRunner.slots, readTCPInfo)
+		tcpInfo := tcpInfoMethod(make(chan struct{}, 1), readTCPInfo)
+		a.methods[edgeproto.MethodTCPInfo] = tcpInfo
+		a.methods[edgeproto.MethodTCPInfoLocal] = tcpInfo
+		a.methods[edgeproto.MethodDiskUsage] = diskUsageMethod(make(chan struct{}, 1))
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = nil // reloads go directly to the machine's loopback endpoint
 		a.methods[edgeproto.MethodManagedWrite] = (&managedWriter{

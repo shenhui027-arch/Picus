@@ -144,6 +144,8 @@ const cycleIncidentJoins = ` JOIN incidents i ON i.id = c.incident_id
 		ORDER BY (r.group_id = g.id) DESC, r.id DESC LIMIT 1
 	) fault ON true`
 
+const firingCycle = `c.status = 'firing'`
+
 // CardIncident reads the specified cycle, including ones that have already ended.
 func CardIncident(ctx context.Context, q db, incidentID, cycleID int64) (Incident, error) {
 	var inc Incident
@@ -164,12 +166,16 @@ func CardIncident(ctx context.Context, q db, incidentID, cycleID int64) (Inciden
 
 // ActiveAlerts lists unfinished cycles and their incidents, newest trigger first.
 func (s *Service) ActiveAlerts(ctx context.Context, severities []string, limit, offset int) ([]Incident, int, error) {
+	return activeAlerts(ctx, s.pool, severities, limit, offset, `c.status <> 'resolved'`)
+}
+
+func activeAlerts(ctx context.Context, q db, severities []string, limit, offset int, condition string) ([]Incident, int, error) {
 	var items []Incident
 	var total int
-	err := s.pool.QueryRow(ctx, `WITH active AS (
+	err := q.QueryRow(ctx, `WITH active AS (
 		SELECT c.id, c.last_triggered_at FROM incident_alert_cycles c
 		JOIN incidents i ON i.id = c.incident_id
-		WHERE c.status <> 'resolved' AND ($1::text[] IS NULL OR i.severity = ANY($1))
+		WHERE `+condition+` AND ($1::text[] IS NULL OR i.severity = ANY($1))
 	), page AS (
 		SELECT id, last_triggered_at FROM active ORDER BY last_triggered_at DESC, id DESC LIMIT $2 OFFSET $3
 	)

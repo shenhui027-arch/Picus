@@ -1,0 +1,206 @@
+package pages
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestPresetLayouts(t *testing.T) {
+	want := map[string][]string{
+		"general-analysis":        {"callout", "stats", "chart/line", "evidence"},
+		"trend-comparison":        {"chart/line"},
+		"error-latency-dual-axis": {"chart/line"},
+		"top-n-ranking":           {"chart/bar"},
+		"distribution-heatmap":    {"chart/heatmap"},
+		"capacity-waterline":      {"chart/gauge", "chart/area"},
+		"before-after":            {"comparison", "evidence"},
+		"rca-investigation":       {"callout", "stats", "ranking", "timeline", "topology", "kv", "checklist", "evidence", "text", "checklist"},
+		"service-error-spike":     {"callout", "stats", "chart/line", "chart/bar", "topology", "waterfall", "log_excerpt"},
+		"latency-degradation":     {"stats", "chart/heatmap", "waterfall", "ranking", "action_list"},
+		"pod-oom-restart":         {"callout", "stats", "sparkline", "timeline", "kv", "action_list"},
+		"log-surge-analysis":      {"stats", "chart/stacked_bar", "ranking", "log_excerpt", "timeline"},
+		"daily-health-brief":      {"stats", "chart/bar", "chart/bar", "table"},
+		"scheduled-inspection":    {"scorecard", "stats", "chart/donut", "table", "checklist"},
+		"k8s-cluster-audit":       {"stats", "chart/bar", "table", "table", "checklist"},
+		"post-release-verify":     {"callout", "comparison", "sparkline", "sparkline", "log_excerpt", "checklist"},
+		"capacity-forecast":       {"chart/line", "chart/line", "chart/bar", "chart/bar"},
+		"middleware-health":       {"kv", "stats", "chart/gauge", "sparkline", "table", "checklist"},
+		"security-posture":        {"stats", "chart/donut", "table"},
+		"cert-and-dep-expiry":     {"callout", "stats", "chart/bar", "table", "action_list"},
+	}
+	for _, preset := range Templates() {
+		expected, exists := want[preset.Key]
+		if !exists {
+			t.Errorf("unknown or duplicate preset %q", preset.Key)
+			continue
+		}
+		delete(want, preset.Key)
+		t.Run(preset.Key, func(t *testing.T) {
+			if preset.Version < 1 || !preset.Example || len(preset.Entrypoints) == 0 || len(preset.Cover) == 0 {
+				t.Fatalf("incomplete template: %+v", preset)
+			}
+			bindings := make(map[string]TemplateBinding)
+			sources := make(map[string]Source)
+			for _, slot := range preset.Slots {
+				if _, exists := bindings[slot.Key]; exists || slot.Key == "" || len(slot.Sources) == 0 {
+					t.Fatalf("invalid slot: %+v", slot)
+				}
+				bindings[slot.Key] = TemplateBinding{Ref: slot.Key, Pick: slot.Sources[0].Pick}
+				sources[slot.Key] = Source{Kind: slot.Sources[0].Kind}
+			}
+			layout, issues := preset.Bind(bindings, sources, false)
+			if len(issues) != 0 {
+				t.Fatal(issues)
+			}
+			if !slices.Equal(layout.Cover, preset.Cover) {
+				t.Errorf("cover %v, want %v", layout.Cover, preset.Cover)
+			}
+			var actual []string
+			usedSlots, keys := map[string]bool{}, map[string]bool{}
+			for _, block := range layout.Blocks {
+				if keys[block.Key] || block.Key == "" {
+					t.Errorf("duplicate or empty block key: %q", block.Key)
+				}
+				keys[block.Key] = true
+				for _, key := range append(slices.Clone(block.Slots), block.OptionalSlots...) {
+					usedSlots[key] = true
+				}
+				kind := block.Type
+				if block.Kind != "" {
+					kind += "/" + block.Kind
+				}
+				actual = append(actual, kind)
+			}
+			if !slices.Equal(actual, expected) {
+				t.Errorf("blocks %v, want %v", actual, expected)
+			}
+			for _, slot := range preset.Slots {
+				if !usedSlots[slot.Key] {
+					t.Errorf("unused slot %q", slot.Key)
+				}
+			}
+		})
+	}
+	if len(want) > 0 {
+		t.Errorf("unregistered presets: %v", want)
+	}
+}
+
+func TestArtifactChartsUseOnlyObservedData(t *testing.T) {
+	src := map[string]Source{
+		"E1": testSource("query_promql", `{"mode":"range","query":"sum(rate(traces_spanmetrics_calls_total{service=\"api\",status_code=\"STATUS_CODE_ERROR\"}[5m])) / sum(rate(traces_spanmetrics_calls_total{service=\"api\"}[5m]))","series":[{"samples":[[1000,0.02],[2000,null],[3000,0.03]]}]}`),
+		"E2": testSource("query_promql", `{"mode":"range","query":"histogram_quantile(0.99, sum by (le) (rate(traces_spanmetrics_latency_bucket[5m])))","series":[{"samples":[[1000,0.25],[3000,0.3]]}]}`),
+		"E3": testSource("query_promql", `{"mode":"range","series":[{"labels":{"le":"+Inf"},"samples":[[1000,12],[2000,14]]},{"labels":{"le":"0.5"},"samples":[[1000,7],[2000,null]]}]}`),
+		"E4": testSource("query_promql", `{"mode":"instant","query":"memory_bytes","at":"2026-11-24T08:00:00Z","items":[{"labels":{"service":"api"},"value":10}]}`),
+		"E5": testSource("query_promql", `{"mode":"instant","query":"memory_bytes","at":"2026-11-24T08:30:00Z","items":[{"labels":{"service":"api"},"value":21}]}`),
+		"E6": testSource("query_promql", `{"mode":"instant","query":"disk_used_ratio","items":[{"value":0.85}]}`),
+		"E7": testSource("query_promql", `{"mode":"instant","items":[{"labels":{"service":"A"},"value":-2},{"labels":{"service":"B"},"value":14},{"labels":{"service":"C"},"value":1}]}`),
+		"E8": testSource("query_promql", `{"mode":"instant","query":"memory_bytes","at":"2026-11-24T08:30:00Z","items":[{"labels":{"service":"db"},"value":30}]}`),
+	}
+	for _, tc := range []struct {
+		key      string
+		refs     []string
+		blocks   []string
+		contains []string
+	}{
+		{"error-latency-dual-axis", []string{"E2", "E1"}, []string{"signals-metrics-1", "signals-metrics-2", "signals", "evidence"}, []string{`"axis_units":["%","ms"]`, `"axis":1`, `[1000,2]`, `[1000,250]`, `[2000,null]`, `"unit":"pp"`}},
+		{"error-latency-dual-axis", []string{"E2"}, []string{"signals-metrics-1", "signals", "evidence"}, []string{`"unit":"ms"`, `[3000,300]`}},
+		{"distribution-heatmap", []string{"E1", "E3"}, []string{"heatmap-metrics-1", "heatmap", "evidence"}, []string{`"time_x":true`, `"value":7,"x":1000,"y":"≤ 0.5"`, `"value":14,"x":2000,"y":"≤ +Inf"`}},
+		{"capacity-waterline", []string{"E4", "E6", "E2"}, []string{"waterline-metrics-1", "trend-metrics-1", "waterline", "trend", "evidence"}, []string{`"kind":"gauge"`, `"original_value":0.85`, `"value":85`, `"kind":"area"`}},
+		{"top-n-ranking", []string{"E7"}, []string{"ranking-metrics-1", "ranking", "evidence"}, []string{`"orientation":"horizontal"`, `"label":"B"`, `"value":14`}},
+		{"before-after", []string{"E5", "E4"}, []string{"comparison", "evidence"}, []string{`"delta":11`, `"ref":"E4"`, `"ref":"E5"`}},
+		{"before-after", []string{"E4", "E8"}, []string{"evidence"}, []string{`"ref":"E4"`, `"ref":"E8"`}},
+	} {
+		t.Run(tc.key+"/"+strings.Join(tc.refs, "_"), func(t *testing.T) {
+			key, doc, _, _, issues := ExpandDraft(Draft{TemplateKey: tc.key, Refs: tc.refs}, src, false)
+			if len(issues) > 0 || key != tc.key {
+				t.Fatalf("wrong template: %q, %v", key, issues)
+			}
+			out, err := Resolve(doc, "zh-CN", src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var actual []string
+			for _, block := range out.Blocks {
+				actual = append(actual, block.Key)
+				if block.State != "ok" {
+					t.Fatalf("unexpected block state: %+v", block)
+				}
+			}
+			if !slices.Equal(actual, tc.blocks) {
+				t.Fatalf("blocks %v, want %v", actual, tc.blocks)
+			}
+			wire, _ := json.Marshal(out)
+			for _, want := range tc.contains {
+				if !strings.Contains(string(wire), want) {
+					t.Errorf("missing %s in %s", want, wire)
+				}
+			}
+			if key == "error-latency-dual-axis" && len(tc.refs) == 2 {
+				cover := makeCover(out.Blocks, key)
+				if !strings.Contains(string(cover[0].Data), `"axis":1`) || !strings.Contains(string(cover[0].Data), `[2000,null]`) {
+					t.Fatalf("thumbnail lost the second axis or filled its gaps: %s", cover[0].Data)
+				}
+				chart := out.Blocks[slices.Index(actual, "signals")]
+				if len(chart.Refs) != 2 || !slices.Contains(chart.Refs, "E2") {
+					t.Fatalf("the right axis lost its scope: %+v", chart)
+				}
+				for i, ref := range []string{"E1", "E2"} {
+					if card := out.Blocks[i]; card.Type != "stats" || !slices.Equal(card.Refs, []string{ref}) {
+						t.Errorf("metric card %d lost its scope: %+v", i, card)
+					}
+				}
+				evidence := out.Blocks[len(out.Blocks)-1]
+				if evidence.Type != "evidence" || !slices.Equal(evidence.Refs, chart.Refs) {
+					t.Errorf("evidence lost chart references: %+v", evidence)
+				}
+				rows := evidence.Data.(map[string]any)["rows"].([]map[string]any)
+				errorRate := rows[0]["observation"].(ResolvedField)
+				latency := rows[1]["observation"].(ResolvedField)
+				if errorRate.LabelKey != "pages.signals.errorRate" || errorRate.Value != 3.0 || errorRate.Unit != "%" ||
+					latency.LabelKey != "pages.signals.quantileLatency" || latency.Value != 300.0 || latency.Unit != "ms" {
+					t.Errorf("evidence lacks human-readable metric values: %+v", rows)
+				}
+			}
+		})
+	}
+}
+
+func TestTemplateBinding(t *testing.T) {
+	preset, ok := Template("scheduled-inspection")
+	if !ok {
+		t.Fatal("inspection template missing")
+	}
+	sources := map[string]Source{"inspection_run:7": {Kind: "inspection_run"}, "E5": {Kind: "query_promql"}}
+	bindings := map[string]TemplateBinding{
+		"run":      {Ref: "inspection_run:7", Pick: "inspection"},
+		"coverage": {Ref: "inspection_run:7", Pick: "devices"},
+	}
+	layout, issues := preset.Bind(bindings, sources, false)
+	if len(issues) != 0 || !slices.Equal(layout.Missing, []string{"previous"}) || len(layout.Blocks) != 5 || len(layout.Blocks[3].OptionalSlots) != 0 {
+		t.Fatalf("optional previous run: layout %+v, issues %+v", layout, issues)
+	}
+	bindings["previous"] = TemplateBinding{Ref: "E5", Pick: "rows"}
+	_, issues = preset.Bind(bindings, sources, true)
+	if len(issues) != 1 || issues[0].At != "bindings.previous" || issues[0].Code != "template_slot_mismatch" {
+		t.Fatalf("incompatible tool: %v", issues)
+	}
+	delete(bindings, "previous")
+	delete(bindings, "coverage")
+	_, issues = preset.Bind(bindings, sources, false)
+	if len(issues) != 1 || issues[0].At != "bindings.coverage" || issues[0].Code != "template_slot_required" {
+		t.Fatalf("missing required slot: %v", issues)
+	}
+	layout, issues = preset.Bind(bindings, sources, true)
+	if len(issues) != 0 || len(layout.Blocks) != 4 || layout.Blocks[0].Key != "counts" {
+		t.Fatalf("report with missing coverage: layout %+v, issues %+v", layout, issues)
+	}
+
+	preset.Blocks[0].Slots[0] = "edited"
+	original, _ := Template("scheduled-inspection")
+	if original.Blocks[0].Slots[0] != "run" {
+		t.Fatal("editing a returned template changed the registry")
+	}
+}

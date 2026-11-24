@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/agent"
+	"picus/internal/agenttools"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/llm"
@@ -56,7 +57,7 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
 		}
 		limit = n
 	}
-	items, total, err := conversations(r.Context(), m.pool, user.ID, limit)
+	items, total, err := m.SearchConversations(r.Context(), user, "", limit)
 	if m.failed(w, r, err) {
 		return
 	}
@@ -214,6 +215,9 @@ func (m *Module) attachSteps(ctx context.Context, msgs []Message) error {
 			return fmt.Errorf("load steps of replies: %w", err)
 		}
 		for _, step := range found {
+			if step.Name == agenttools.PublishPageName && step.Status == agent.StepOK {
+				continue
+			}
 			byRun[step.RunID] = append(byRun[step.RunID], publicStep(step))
 		}
 	}

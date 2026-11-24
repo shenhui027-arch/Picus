@@ -1,0 +1,262 @@
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/agent"
+	"picus/internal/agenttools"
+	"picus/internal/auth"
+	"picus/internal/config"
+	"picus/internal/httpapi"
+	"picus/internal/llm/llmtest"
+	"picus/internal/pages"
+)
+
+func TestReportExcerptDropsProtocol(t *testing.T) {
+	wire, err := os.ReadFile("../llm/testdata/deepseek_publish_page.sse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body strings.Builder
+	for _, line := range strings.Split(string(wire), "\n") {
+		data, ok := strings.CutPrefix(strings.TrimSpace(line), "data: ")
+		if !ok || data == "[DONE]" {
+			continue
+		}
+		var chunk struct {
+			Choices []struct{ Delta struct{ Content string } }
+		}
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			t.Fatal(err)
+		}
+		for _, choice := range chunk.Choices {
+			body.WriteString(choice.Delta.Content)
+		}
+	}
+	if !strings.Contains(body.String(), "m2:E17") {
+		t.Fatal("fixture did not contain the leaked draft")
+	}
+	for _, dirty := range []string{
+		body.String(), `走势见下方 {"blocks":[{"type":"chart"}]}`, "```json\n[1,2]\n```", `[1,2]`,
+		strings.Repeat("正常话术。", 250) + body.String(),
+	} {
+		if got := literalPageText(dirty, 200); got != "" {
+			t.Fatalf("converted protocol text: %q", got)
+		}
+	}
+	if got := literalPageText("  峰值低于阈值，见 [仪表盘](/explore)  ", 200); got != "峰值低于阈值，见 仪表盘" {
+		t.Fatalf("lost clean prose: %q", got)
+	}
+}
+
+func TestPagePublicationStreamsFailedStepsAndSuccessReceipt(t *testing.T) {
+	w := httptest.NewRecorder()
+	s, err := newStream(w, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := agent.Step{ID: 1, Kind: agent.StepTool, Name: agenttools.PublishPageName, Status: agent.StepRunning}
+	forward(s, agent.Event{Type: agent.EventStepStart, Step: &step})
+	step.Status, step.Error = agent.StepError, "工具提交未通过校验"
+	step.Result = `{"ok":false,"errors":[{"at":"header.title","code":"schema_invalid"}]}`
+	forward(s, agent.Event{Type: agent.EventStepEnd, Step: &step})
+	step.ID, step.Ref, step.Status, step.Error = 2, "E2", agent.StepOK, ""
+	step.Result = `{"page_id":42,"version":1,"path":"/reports/42"}`
+	forward(s, agent.Event{Type: agent.EventStepEnd, Step: &step})
+	wire := w.Body.String()
+	for _, want := range []string{"event: step_start", `"status":"error"`, `"status":"ok"`, "event: page", `"page_id":42`} {
+		if !strings.Contains(wire, want) {
+			t.Fatalf("missing %q in %s", want, wire)
+		}
+	}
+	if strings.Count(wire, "event: step_end") != 2 || strings.Contains(wire, "header.title") {
+		t.Fatalf("unexpected stream events: %s", wire)
+	}
+}
+
+func TestConversationPageReferences(t *testing.T) {
+	setup(t)
+	ctx := context.Background()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	engine := agent.New(testPool, log)
+	tool := agent.Tool{Name: "query_promql", MinRole: "operator", Source: "builtin", Resident: chatting, ReadOnly: true,
+		Schema: json.RawMessage(`{"type":"object"}`),
+		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{
+				Content: `{"mode":"instant","items":[{"labels":{"pod":"api"},"value":7}]}`,
+				Summary: "1 series",
+			}, nil
+		}}
+	service := pages.New(testPool, log, 180, 20)
+	zone, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.SetLocation(zone)
+	module := New(testPool, testModels, engine, agent.Toolbox{agent.Static{tool}}, log)
+	module.UsePages(service)
+	handler := httpapi.New(auth.NewService(testPool), config.Config{Server: config.Server{Timezone: "Asia/Shanghai"}}, "test", fstest.MapFS{}, log, testPool.Ping, module, service)
+	previousServer := testServer
+	testServer = httptest.NewServer(handler)
+	t.Cleanup(func() { testServer.Close(); testServer = previousServer })
+	conv := newConversation(t, "olivia")
+	path := fmt.Sprintf("/api/v1/assistant/conversations/%d", conv.ID)
+	testModels.set(llmtest.NewScripted(llmtest.Tools(llmtest.Call("", tool.Name, `{"instant":true}`)), llmtest.Text("Pod 查询已完成。")))
+	first := donePayload(t, chat(t, "olivia", conv.ID, "查询 Pod", nil))
+	if first.RunID == nil {
+		t.Fatal("no source run")
+	}
+	ref := fmt.Sprintf("m%d:E1", first.ID)
+	draft := fmt.Sprintf(`{"template_key":"top-n-ranking","title":"Pod 用量","refs":[%q]}`, ref)
+	verifyPublish := func() pages.Receipt {
+		t.Helper()
+		model := llmtest.NewScripted(
+			llmtest.Tools(llmtest.Call("", agent.LoadToolsName, map[string]any{"names": []string{agenttools.PublishPageName}})),
+			llmtest.Tools(llmtest.Call("", agenttools.PublishPageName, draft)), llmtest.Text("已生成用量页。"),
+		)
+		testModels.set(model)
+		events := chat(t, "olivia", conv.ID, "生成报告", map[string]any{"reply_to_message_id": first.ID})
+		message := donePayload(t, events)
+		if message.Status != statusComplete || len(message.Pages) != 1 {
+			t.Fatalf("publication was not attached: %+v", message)
+		}
+		pageEvent := false
+		for _, event := range events {
+			pageEvent = pageEvent || event.Name == "page"
+		}
+		if !pageEvent {
+			t.Fatal("missing page event")
+		}
+		history := model.Requests()[0].Messages
+		note := history[len(history)-1].Text
+		if !strings.Contains(note, "<page_history_refs>") || !strings.Contains(note, ref) ||
+			!strings.Contains(note, "vector.topk") || strings.Contains(note, `"value":7`) {
+			t.Fatalf("incorrect history reference section: %s", note)
+		}
+		return message.Pages[0]
+	}
+	verifyPublish()
+	if _, err := testPool.Exec(ctx, `INSERT INTO assistant_compactions (conversation_id, upto_message_id, summary, language)
+		VALUES ($1,$2,'较早对话已压缩','zh-CN')`, conv.ID, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	receipt := verifyPublish()
+	var owner auth.User
+	if err := testPool.QueryRow(ctx, `SELECT id, username, role FROM users WHERE username = 'olivia'`).Scan(&owner.ID, &owner.Username, &owner.Role); err != nil {
+		t.Fatal(err)
+	}
+	read := pageRefs{db: testPool, user: owner, conversation: conv.ID, tools: pageReadTools([]agent.Tool{tool})}
+	assertCode := func(reader pageRefs, ref, want string) {
+		t.Helper()
+		_, err := reader.lookup(ctx, ref)
+		if issue, ok := err.(pages.Issue); !ok || issue.Code != want {
+			t.Fatalf("lookup %s: got %v, want %s", ref, err, want)
+		}
+	}
+	other := newConversation(t, "olivia")
+	read.conversation = other.ID
+	assertCode(read, ref, "ref_not_found")
+	read.conversation = conv.ID
+	read.user.Role = "viewer"
+	assertCode(read, ref, "ref_forbidden")
+	read.user = owner
+	status, raw := api(t, "bob", "POST", path+"/report", map[string]any{"template_key": "service-error-spike"})
+	if status != http.StatusNotFound {
+		t.Fatalf("foreign conversion: %d %s", status, raw)
+	}
+	status, raw = api(t, "olivia", "POST", path+"/report", map[string]any{"template_key": "service-error-spike", "message_id": first.ID})
+	if status != http.StatusCreated || decode[pages.Receipt](t, raw).Version != 1 {
+		t.Fatalf("convert one turn: %d %s", status, raw)
+	}
+	if _, err := testPool.Exec(ctx, `DELETE FROM agent_steps WHERE run_id = $1`, *first.RunID); err != nil {
+		t.Fatal(err)
+	}
+	assertCode(read, ref, "ref_expired")
+	status, raw = api(t, "olivia", "GET", fmt.Sprintf("/api/v1/pages/%d/versions/%d", receipt.PageID, receipt.Version), nil)
+	if status != http.StatusOK || !strings.Contains(string(raw), `"value":7`) || !strings.Contains(string(raw), `"timezone":"Asia/Shanghai"`) {
+		t.Fatalf("frozen snapshot was lost: %d %s", status, raw)
+	}
+	if _, err := testPool.Exec(ctx, `DELETE FROM assistant_messages WHERE id = $1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertCode(read, ref, "ref_not_found")
+}
+
+func TestPageHistoryNoteFitsBudget(t *testing.T) {
+	refs := []historyPageRef{
+		{Ref: "m50:E1", Tool: "query_promql", Summary: "preferred", Picks: []string{"series"}},
+		{Ref: "m51:E2", Tool: "query_promql", Summary: "more recent", Picks: []string{"value"}},
+	}
+	first := historyRefNote(refs[:1], 4096)
+	if note := historyRefNote(refs, len(first)); note != first || !strings.Contains(note, refs[0].Ref) {
+		t.Fatalf("budget did not keep the preferred reference: %s", note)
+	}
+	if note := historyRefNote(refs, len(first)-1); note != "" {
+		t.Fatalf("reference over budget: %s", note)
+	}
+}
+
+type referenceRow func(...any) error
+
+func (r referenceRow) Scan(dest ...any) error { return r(dest...) }
+
+type referenceDB struct {
+	db
+	row pgx.Row
+}
+
+func (d referenceDB) QueryRow(context.Context, string, ...any) pgx.Row { return d.row }
+
+func TestPageReferenceErrorsBeforePayloadRead(t *testing.T) {
+	ctx := context.Background()
+	id := int64(12)
+	indexed := referenceRow(func(dest ...any) error {
+		*dest[0].(**int64) = &id
+		*dest[1].(*int64) = 3
+		return nil
+	})
+	base := agent.Step{ID: 3, RunID: id, Ref: "E1", Name: "query_promql", Status: agent.StepOK, Kind: agent.StepTool}
+	for _, tc := range []struct {
+		name, code string
+		row        pgx.Row
+		step       *agent.Step
+	}{
+		{"foreign or deleted message", "ref_not_found", referenceRow(func(...any) error { return pgx.ErrNoRows }), nil},
+		{"step deleted", "ref_expired", indexed, nil},
+		{"downgraded viewer", "ref_forbidden", indexed, &base},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			steps := map[string]agent.Step{}
+			if tc.step != nil {
+				steps["E1"] = *tc.step
+			}
+			reader := pageRefs{db: referenceDB{row: tc.row}, user: auth.User{ID: 1, Role: "viewer"}, conversation: 7,
+				saved: map[int64]map[string]agent.Step{id: steps},
+				tools: map[string]agent.Tool{"query_promql": {MinRole: "operator"}}}
+			if _, err := reader.lookup(ctx, "m42:E1"); err == nil || err.(pages.Issue).Code != tc.code {
+				t.Fatalf("got %v, want %s", err, tc.code)
+			}
+		})
+	}
+	base.Result = `{"mode":"instant","items":[{"value":7}]}`
+	reader := pageRefs{user: auth.User{ID: 1, Role: "operator"}, conversation: 7,
+		tools:   map[string]agent.Tool{"query_promql": {MinRole: "operator"}},
+		current: map[string]agent.Step{"E1": base, "E2": {Ref: "E2", Origin: "E1"}}}
+	source, err := reader.lookup(ctx, "E2")
+	if err != nil || source.Ref != "E2" || source.Kind != "query_promql" || string(source.Result) != base.Result {
+		t.Fatalf("original result was not resolved: %+v, %v", source, err)
+	}
+}

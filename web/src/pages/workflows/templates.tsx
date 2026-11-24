@@ -1,8 +1,13 @@
-import { ChevronDown, FilePlus2 } from 'lucide-react';
+import { ArrowRight, ChevronDown, Clock, FilePlus2, Play, Sparkles } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Spinner } from '../../ui';
-import { useTemplates, type Template } from './api';
+import { useMe } from '../../lib/session';
+import { Badge, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Spinner, toast, Tooltip } from '../../ui';
+import { usePageTemplates } from '../reports/api';
+import { CoverPreview } from '../reports/blocks/Thumbnails';
+import { buildTemplateSnapshot } from '../reports/templatePreview';
+import { useEnableTemplate, useTemplates, type Template, type Workflow } from './api';
 import { TypeMark, triggerIcons } from './parts';
 
 /** What an example is for: the first sentence of its description. What it needs set up first, the editor points out where it matters. */
@@ -56,27 +61,224 @@ export function NewWorkflowMenu() {
   );
 }
 
+function PresetBriefCard({
+  tpl,
+  added,
+  isAdmin,
+  enabling,
+  onEnable,
+  onCustomize,
+}: {
+  tpl: Template;
+  added: boolean;
+  isAdmin: boolean;
+  enabling: boolean;
+  onEnable: () => void;
+  onCustomize: () => void;
+}) {
+  const { t } = useTranslation('workflows');
+  const { t: tReports } = useTranslation('reports');
+  const pageTemplates = usePageTemplates();
+  const pageTpl = pageTemplates.data?.items.find(item => item.key === tpl.key);
+
+  const snapshot = useMemo(
+    () =>
+      pageTpl
+        ? buildTemplateSnapshot(pageTpl, true, tReports, {
+            title: tpl.name,
+            summary: tpl.description,
+            sampleKey: tpl.key,
+          })
+        : undefined,
+    [pageTpl, tReports, tpl.name, tpl.description, tpl.key],
+  );
+
+  const minutes = tpl.definition.trigger.interval_minutes ?? 1440;
+  const freqLabel = minutes >= 10080 ? t('templates.weekly') : t('templates.daily');
+
+  const enableButton = (
+    <Button
+      size="sm"
+      variant="primary"
+      disabled={!isAdmin || enabling}
+      onClick={onEnable}
+    >
+      {enabling ? <Spinner size={12} /> : <Play size={12} aria-hidden />}
+      <span>{enabling ? t('templates.enabling') : t('templates.enableNow')}</span>
+    </Button>
+  );
+
+  return (
+    <article className="group flex min-w-0 flex-col overflow-hidden rounded-xl border border-line bg-panel transition-[border-color,box-shadow] motion-fast hover:border-line-strong hover:shadow-[0_10px_28px_-14px_rgba(0,0,0,0.7)]">
+      {pageTpl ? (
+        <CoverPreview
+          snapshot={snapshot}
+          title={tpl.name}
+          summary={tpl.description}
+          object={tpl.key}
+          path={freqLabel}
+          templateLabel={tpl.name}
+          status="done"
+          example
+        />
+      ) : (
+        <div className="aspect-[16/9] w-full border-b border-line bg-code-bg p-3">
+          <div className="ui-skeleton h-full w-full rounded-lg" />
+        </div>
+      )}
+
+      <div className="flex flex-1 flex-col justify-between gap-3 p-4">
+        <div className="space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="m-0 text-[14px] font-semibold leading-5 text-fg">{tpl.name}</h3>
+            {added && <Badge tone="neutral">{t('templates.added')}</Badge>}
+          </div>
+          <p className="m-0 line-clamp-2 text-xs leading-[18px] text-muted">{tpl.description}</p>
+
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <Badge tone="info">
+              <span className="inline-flex items-center gap-1">
+                <Clock size={11} aria-hidden />
+                {freqLabel}
+              </span>
+            </Badge>
+            <Badge tone="ok">{t('templates.noModel')}</Badge>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-panel-2 bg-bg/50 px-2 py-1.5">
+            <TypeMark type="trigger" trigger="schedule" size="sm" />
+            <ArrowRight size={11} aria-hidden className="text-dim" />
+            <TypeMark type="query" size="sm" />
+            <span className="font-mono text-[11px] tabular-nums text-muted">
+              ×{tpl.definition.steps.filter(s => s.type === 'query').length}
+            </span>
+            <ArrowRight size={11} aria-hidden className="text-dim" />
+            <TypeMark type="page" size="sm" />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-panel-2 pt-2.5">
+          <Button size="sm" variant="ghost" onClick={onCustomize}>
+            {t('templates.customize')}
+          </Button>
+          {isAdmin ? (
+            enableButton
+          ) : (
+            <Tooltip content={t('list.adminOnly')}>
+              <span tabIndex={0} className="inline-flex">
+                {enableButton}
+              </span>
+            </Tooltip>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/** One-click deterministic brief presets (daily health brief, capacity forecast, security posture). */
+export function PresetBriefCards({ existingWorkflows = [] }: { existingWorkflows?: Workflow[] }) {
+  const { t, i18n } = useTranslation('workflows');
+  const navigate = useNavigate();
+  const isAdmin = useMe().data?.role === 'admin';
+  const templates = useLocalTemplates();
+  const enable = useEnableTemplate();
+  const start = useStart();
+  const [enablingKey, setEnablingKey] = useState<string | null>(null);
+
+  const briefs = (templates.data?.items ?? []).filter(item => item.can_enable);
+  if (templates.isPending) {
+    return (
+      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+        {Array.from({ length: 3 }).map((_, idx) => (
+          <div key={idx} className="animate-pulse overflow-hidden rounded-xl border border-line bg-panel">
+            <div className="aspect-[16/9] bg-panel-2/60" />
+            <div className="space-y-2 p-4">
+              <div className="h-4 w-1/2 rounded bg-panel-2" />
+              <div className="h-3 w-4/5 rounded bg-panel-2/70" />
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  if (briefs.length === 0) return null;
+
+  const existingNames = new Set(existingWorkflows.map(w => w.name));
+
+  return (
+    <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+      {briefs.map(tpl => (
+        <PresetBriefCard
+          key={tpl.key}
+          tpl={tpl}
+          added={existingNames.has(tpl.name)}
+          isAdmin={isAdmin}
+          enabling={enable.isPending && enablingKey === tpl.key}
+          onCustomize={() => start(tpl)}
+          onEnable={() => {
+            setEnablingKey(tpl.key);
+            enable.mutate(
+              { key: tpl.key, lang: i18n.language },
+              {
+                onSuccess: created => {
+                  setEnablingKey(null);
+                  toast({ title: t('templates.enabledToast', { name: created.name }), tone: 'ok' });
+                  void navigate(`/workflows/${created.id}`);
+                },
+                onError: error => {
+                  setEnablingKey(null);
+                  toast({ title: t('templates.enableFailed'), description: error.message, tone: 'bad' });
+                },
+              },
+            );
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
 /** The examples as cards, for an empty list: a blank start beside them. */
 export function TemplateCards() {
   const { t } = useTranslation('workflows');
   const templates = useLocalTemplates();
   const start = useStart();
-  const card = 'motion-fast flex min-h-[132px] flex-col gap-2 rounded-[10px] border border-line bg-bg p-4 text-left transition-[border-color,transform] hover:border-line-strong active:scale-[0.99]';
+  const examples = (templates.data?.items ?? []).filter(item => !item.can_enable);
+  const card = 'motion-fast flex min-h-[132px] min-w-0 flex-col gap-2 rounded-xl border border-line bg-panel p-4 text-left transition-[border-color,background-color,transform] hover:border-line-strong hover:bg-panel-2/40 active:scale-[0.99]';
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3 px-4 pb-4">
-      {templates.data?.items.map(template => (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3.5">
+      {examples.map(template => (
         <button key={template.key} type="button" onClick={() => start(template)} className={card}>
           <span className="flex items-center gap-1">
             {[...new Set(template.definition.steps.map(step => step.type))].map(type => <TypeMark key={type} type={type} size="sm" />)}
           </span>
-          <span className="text-[13px] font-semibold">{template.name}</span>
-          <span className="text-xs leading-[18px] text-muted">{purpose(template.description)}</span>
+          <span className="[overflow-wrap:anywhere] text-[13px] font-semibold">{template.name}</span>
+          <span className="[overflow-wrap:anywhere] text-xs leading-[18px] text-muted">{purpose(template.description)}</span>
         </button>
       ))}
       <button type="button" onClick={() => start()} className={`${card} items-center justify-center border-dashed text-muted hover:text-fg`}>
         <FilePlus2 size={18} aria-hidden />
         <span className="text-[13px]">{t('templates.blank')}</span>
       </button>
+    </div>
+  );
+}
+
+export function BriefPresetHeader({ open, onToggle }: { open?: boolean; onToggle?: () => void }) {
+  const { t } = useTranslation('workflows');
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center gap-2">
+        <Sparkles size={14} aria-hidden className="text-accent-fg" />
+        <h2 className="m-0 text-sm font-semibold text-fg">{t('templates.briefSection')}</h2>
+        <span className="text-xs text-dim">{t('templates.briefHint')}</span>
+      </div>
+      {onToggle && open !== undefined && (
+        <Button size="sm" variant="ghost" onClick={onToggle}>
+          {open ? t('templates.hidePresets') : t('templates.showPresets')}
+        </Button>
+      )}
     </div>
   );
 }

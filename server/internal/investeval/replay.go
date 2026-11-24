@@ -322,7 +322,8 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 	var tools []agent.Tool
 	for _, t := range defs {
 		// An opening call can be absent if the tool was unavailable or the run stopped early.
-		if slices.Contains(prefetchTools, t.Name) && len(recorded[t.Name]) == 0 {
+		if slices.Contains(prefetchTools, t.Name) && len(recorded[t.Name]) == 0 &&
+			(t.Name != agenttools.SimilarIncidentsName || s.Library == nil) {
 			continue
 		}
 		t.Run = answer(t.Name)

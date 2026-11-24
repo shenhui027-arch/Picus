@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { api, ApiError } from '../../lib/api';
+import type { IncidentTitle } from '../incidents/api';
 
 /** The node kinds the server knows. */
 export type NodeKind = 'application' | 'service' | 'workload' | 'middleware' | 'cluster' | 'external' | 'host' | 'container' | 'network_device' | 'interface' | 'process';
@@ -87,6 +88,8 @@ export interface TopoEdge {
   presence: Presence;
   /** The relations it shows, as a confirmation names them. */
   objects: string[] | null;
+  /** Live APM edge selectors from trace_service_graph metrics when correlated on the backend. */
+  apm_selectors?: Record<string, string>[] | null;
 }
 
 interface Graph {
@@ -95,7 +98,7 @@ interface Graph {
   total_nodes: number;
   total_edges: number;
   applications: { id: number; name: string }[] | null;
-  incident?: { id: number; title: string; matched: number[] | null; reason: '' | 'no_match' | 'not_found' };
+  incident?: IncidentTitle & { id: number; matched: number[] | null; reason: '' | 'no_match' | 'not_found' };
   discovery: { last_finished_at: string | null; running: boolean; unmanaged: number };
   /** The database clock; relative times are measured against it. */
   now: string;
@@ -115,6 +118,9 @@ export interface GraphQuery {
   containers?: boolean;
   /** Include what collects what (Prometheus scrapes, exporters, sentinels). */
   monitors?: boolean;
+  /** Focus neighborhood around this node id within `depth` hops. */
+  focus?: number;
+  depth?: number;
 }
 
 export type SummaryUnit = 'per_second' | 'ratio' | 'seconds' | 'percent' | 'count';
@@ -254,6 +260,10 @@ function graphPath(query: GraphQuery): string {
   if (query.interfaces) params.set('interfaces', '1');
   if (query.containers) params.set('containers', '1');
   if (query.monitors) params.set('monitors', '1');
+  if (query.focus) {
+    params.set('focus', String(query.focus));
+    if (query.depth) params.set('depth', String(query.depth));
+  }
   const text = params.toString();
   return `/topology/graph${text ? `?${text}` : ''}`;
 }
@@ -401,7 +411,7 @@ export interface OfflineItem {
   with: number;
   /** A machine with an Edge: it can be kept, not removed here. */
   managed: boolean;
-  incidents: { id: number; title: string; severity: string; status: string }[] | null;
+  incidents: (IncidentTitle & { id: number; severity: string; status: string })[] | null;
 }
 
 interface OfflineList {

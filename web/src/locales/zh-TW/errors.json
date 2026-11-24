@@ -300,5 +300,13 @@
     "bad_rule": "包含無效的規則，或包含由告警規則覆蓋的規則",
     "bad_task": "掃描任務引數不正確，請檢查名稱、週期以及所選主機和規則",
     "bad_query": "查詢引數不正確"
+  },
+  "pages": {
+    "invalid_filter": "篩選條件格式不正確",
+    "invalid_visibility": "不支援的可見範圍設定",
+    "invalid_personal_template": "個人模板名稱無效或缺少基礎模板",
+    "template_not_found": "對應的個人模板不存在",
+    "forbidden": "你沒有權限存取或操作這份報告",
+    "not_found": "這份報告不存在或已超過恢復期限"
   }
 }

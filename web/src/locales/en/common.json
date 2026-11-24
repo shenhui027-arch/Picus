@@ -13,70 +13,231 @@
     "open": "Open navigation",
     "collapse": "Collapse sidebar",
     "expand": "Expand sidebar",
-    "items": {
-      "home": {
-        "label": "Home"
+    "home": "Home",
+    "incidents": "Alerts & incidents",
+    "reports": "Reports",
+    "assistant": "AI Assistant",
+    "observe": "Observe",
+    "topology": "Topology",
+    "services": "Services",
+    "explore": "Explore",
+    "assets": "Assets & security",
+    "devices": "Devices & middleware",
+    "kube": "Kubernetes",
+    "security": "Host security",
+    "terminal": "Terminal",
+    "automation": "Automation",
+    "workflows": "Workflows",
+    "inspections": "Inspections",
+    "approvals": "Approvals",
+    "skills": "Skills",
+    "mcp": "MCP",
+    "knowledge": "Knowledge",
+    "settings": "Settings"
+  },
+  "navGroup": {
+    "overview": "Overview",
+    "openAssistant": "Open assistant",
+    "allConversations": "All conversations",
+    "expand": "Expand {{name}}",
+    "collapse": "Collapse {{name}}"
+  },
+  "commandPalette": {
+    "title": "Quick search & jump",
+    "trigger": "Search…",
+    "placeholder": "Search routes, devices, incidents, reports or conversations…",
+    "clear": "Clear search",
+    "quickRoutes": "Quick navigation",
+    "empty": "No results matching \"{{query}}\"",
+    "error": "Search failed. Please try again.",
+    "partialFailed": "Partial search unavailable: {{sources}}",
+    "kinds": {
+      "route": "Page",
+      "incident": "Incident",
+      "device": "Device",
+      "report": "Report",
+      "conversation": "Conversation"
+    },
+    "hints": {
+      "navigate": "↑↓ Navigate",
+      "select": "Enter Open",
+      "close": "Esc Close"
+    }
+  },
+  "reportsPlaceholder": {
+    "title": "Report gallery coming soon",
+    "description": "Investigation reports, inspection briefs, and analysis templates will live here.",
+    "descriptionWithCount": "{{count}} concluded investigation reports exist today; the full gallery and template library arrive in an upcoming update.",
+    "action": "View incident reports"
+  },
+  "overview": {
+    "refresh": "Refresh",
+    "loadError": "Could not load overview status. Try again.",
+    "defaultUnit": "items",
+    "recentIssue": "Latest issue",
+    "openModule": "Open module details",
+    "enter": "Open",
+    "inactiveSection": "Not connected or empty",
+    "defaultAbsentHint": "This source or capability is not connected yet",
+    "defaultEmptyHint": "No items recorded yet",
+    "defaultErrorHint": "Unable to read status right now",
+    "states": {
+      "empty": "0 items",
+      "absent": "Not connected",
+      "error": "Unable to load"
+    },
+    "badges": {
+      "down": "{{count}} down",
+      "affected": "{{count}} affected",
+      "healthy": "Healthy",
+      "highRisk": "{{count}} high risk",
+      "findings": "Findings",
+      "pending": "Pending",
+      "abnormal": "Abnormal",
+      "attention": "Needs attention",
+      "unknownMajority": "Mostly unknown",
+      "ready": "Connected"
+    },
+    "metrics": {
+      "down": "{{count}} down",
+      "affected": "{{count}} affected",
+      "components": "{{count}} untraced components",
+      "devicesBreakdown": "Hosts {{hosts}} · Middleware {{middleware}}",
+      "securityBreakdown": "{{count}} critical/high findings",
+      "discoveredComponents": "{{count}} discovered components without traces"
+    },
+    "actions": {
+      "connect": "Connect",
+      "view": "View",
+      "create": "Create",
+      "open": "Open",
+      "retry": "Retry"
+    },
+    "modules": {
+      "topology": {
+        "unit": "nodes",
+        "subtitle": "Infrastructure and service relationships",
+        "actionHint": "Explore layered topology and traffic graph",
+        "absentHint": "Connect Edge, SNMP or traces to map topology",
+        "emptyHint": "No topology nodes discovered yet"
       },
       "services": {
-        "label": "Services"
+        "unit": "services",
+        "subtitle": "Request rate, error rate and trace latency",
+        "actionHint": "Inspect endpoints, errors and dependencies",
+        "absentHint": "Configure Tempo traces to monitor service health",
+        "emptyHint": "No services reporting traces yet"
       },
-      "metrics": {
-        "label": "Metrics"
-      },
-      "logs": {
-        "label": "Logs"
-      },
-      "traces": {
-        "label": "Traces"
-      },
-      "alertRules": {
-        "label": "Alert rules"
-      },
-      "incidents": {
-        "label": "Alerts & incidents"
+      "explore": {
+        "unit": "sources",
+        "subtitle": "Metrics, logs and traces in one workspace",
+        "actionHint": "Correlate across aligned time windows",
+        "absentHint": "Configure Prometheus, Loki or Tempo data sources",
+        "emptyHint": "No telemetry sources configured"
       },
       "devices": {
-        "label": "Devices"
+        "unit": "assets",
+        "subtitle": "Managed hosts and middleware instances",
+        "actionHint": "Inspect availability and resource issues",
+        "absentHint": "Install Edge or register managed hosts",
+        "emptyHint": "No managed hosts or middleware yet"
       },
       "kube": {
-        "label": "Kubernetes"
-      },
-      "terminal": {
-        "label": "Terminal"
-      },
-      "topology": {
-        "label": "Topology"
-      },
-      "assistant": {
-        "label": "Assistant"
-      },
-      "workflows": {
-        "label": "Workflows"
-      },
-      "skills": {
-        "label": "Skills"
-      },
-      "mcp": {
-        "label": "MCP"
-      },
-      "knowledge": {
-        "label": "Knowledge base"
-      },
-      "docs": {
-        "label": "Doc search"
-      },
-      "tasks": {
-        "label": "Inspections"
+        "unit": "clusters",
+        "subtitle": "Node readiness and workload health",
+        "actionHint": "Browse pods, nodes and cluster events",
+        "absentHint": "Enable Kubernetes access on an Edge agent",
+        "emptyHint": "No Kubernetes clusters connected"
       },
       "security": {
-        "label": "Host security"
+        "unit": "open findings",
+        "subtitle": "Host vulnerabilities and baseline posture",
+        "actionHint": "Review security findings by severity",
+        "absentHint": "Host security scanning is not connected",
+        "emptyHint": "No open host security risks"
+      },
+      "terminal": {
+        "unit": "active sessions",
+        "subtitle": "Approval-gated remote maintenance",
+        "actionHint": "Open live sessions or audit replays",
+        "absentHint": "Connect a host with Edge to use terminals",
+        "emptyHint": "No active terminal sessions right now"
+      },
+      "workflows": {
+        "unit": "workflows",
+        "subtitle": "Event-driven and scheduled automations",
+        "actionHint": "Edit steps or inspect recent runs",
+        "absentHint": "Workflow automation not initialized",
+        "emptyHint": "No workflows created yet"
+      },
+      "inspections": {
+        "unit": "inspections",
+        "subtitle": "Periodic health checks and runs",
+        "actionHint": "Check schedules and latest reports",
+        "absentHint": "Scheduled inspections not configured",
+        "emptyHint": "No inspection tasks yet"
       },
       "approvals": {
-        "label": "Approvals"
+        "unit": "awaiting me",
+        "subtitle": "Write operations queued for human sign-off",
+        "actionHint": "Review pending actions or your requests",
+        "absentHint": "Approval workflow not enabled",
+        "emptyHint": "No pending requests awaiting your review"
       },
-      "settings": {
-        "label": "Settings"
+      "skills": {
+        "unit": "skills",
+        "subtitle": "Built-in and custom troubleshooting playbooks",
+        "actionHint": "Browse or edit troubleshooting skills",
+        "absentHint": "No skills library loaded",
+        "emptyHint": "No troubleshooting skills available"
+      },
+      "mcp": {
+        "unit": "servers",
+        "subtitle": "Model Context Protocol tool integrations",
+        "actionHint": "Manage external MCP servers and tools",
+        "absentHint": "No external MCP servers configured",
+        "emptyHint": "No MCP servers added yet"
       }
+    },
+    "dashboard": {
+      "servicesTitle": "Service health",
+      "allServices": "All services",
+      "abnormalServices": "View abnormal",
+      "errorRate": "Error rate",
+      "latencyP99": "P99",
+      "topologyTitle": "Topology snapshot",
+      "topologyCounts": "{{nodes}} nodes · {{edges}} edges",
+      "openTopology": "Open topology",
+      "topologyMore": "+{{count}}",
+      "activeIncidents": "Active incidents",
+      "recentObserveChanges": "Recent observe changes",
+      "hostsTitle": "Hosts",
+      "allHosts": "All hosts",
+      "abnormalHosts": "View abnormal",
+      "cpu": "CPU",
+      "mem": "Mem",
+      "disk": "Disk",
+      "middlewareTitle": "Middleware",
+      "allMiddleware": "All middleware",
+      "dependents_one": "{{count}} dependent",
+      "dependents_other": "{{count}} dependents",
+      "securityFindingsTitle": "Open security findings",
+      "allFindings": "All findings",
+      "recentAssetChanges": "Recent asset changes",
+      "pendingApprovalsTitle": "Pending approvals",
+      "allApprovals": "All approvals",
+      "timelineTitle": "Runs & inspections timeline",
+      "kindWorkflow": "Workflow",
+      "kindInspection": "Inspection",
+      "kindAction": "Action",
+      "skillsTitle": "Troubleshooting skills",
+      "allSkills": "All skills",
+      "skillsAllCategories": "All",
+      "skillsEnabledSummary": "{{enabled}} / {{total}} enabled",
+      "toolsCount_one": "{{count}} tool",
+      "toolsCount_other": "{{count}} tools",
+      "usedCount_one": "Used {{count}} time",
+      "usedCount_other": "Used {{count}} times"
     }
   },
   "coming": "This page isn't built yet",

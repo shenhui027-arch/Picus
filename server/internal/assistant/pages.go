@@ -1,0 +1,314 @@
+package assistant
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/agent"
+	"picus/internal/agenttools"
+	"picus/internal/auth"
+	"picus/internal/httpapi"
+	"picus/internal/pages"
+	"picus/internal/textutil"
+)
+
+func (m *Module) UsePages(service *pages.Service) { m.pages = service }
+
+func (m *Module) pageTool(ctx context.Context, user auth.User, t turn, tools []agent.Tool, language string) agent.Tool {
+	readers := pageReadTools(tools)
+	tool := agenttools.PublishPage(func(ctx context.Context, user auth.User, d pages.Draft, steps []agent.Step) (pages.Receipt, []pages.Issue, error) {
+		tx, err := m.pool.Begin(ctx)
+		if err != nil {
+			return pages.Receipt{}, nil, err
+		}
+		defer tx.Rollback(ctx)
+		if err := lockOwned(ctx, tx, user.ID, t.conversation.ID); err != nil {
+			return pages.Receipt{}, nil, err
+		}
+		runID, _ := agent.RunID(ctx)
+		p := pageRefs{db: tx, user: user, conversation: t.conversation.ID, before: t.assistant.ID, tools: readers, current: citableSteps(steps)}
+		key := fmt.Sprintf("publish_page:%d", t.assistant.ID)
+		out, issues, err := m.publishPage(ctx, tx, p, d, language, key, &runID, nil)
+		if err != nil || len(issues) > 0 {
+			return out, issues, err
+		}
+		var saved pages.Receipt
+		err = tx.QueryRow(ctx, `SELECT receipt FROM assistant_messages m,
+			LATERAL jsonb_array_elements(m.page_receipts) AS receipts(receipt)
+			WHERE m.id = $1 AND receipt @> jsonb_build_object('page_id', $2::bigint, 'version', $3::integer)`,
+			t.assistant.ID, out.PageID, out.Version).Scan(&saved)
+		if err == nil {
+			return saved, nil, tx.Commit(ctx)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return out, nil, err
+		}
+		wire, err := json.Marshal(out)
+		if err != nil {
+			return out, nil, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE assistant_messages SET page_receipts = page_receipts || jsonb_build_array($2::jsonb)
+			WHERE id = $1`, t.assistant.ID, wire); err != nil {
+			return out, nil, err
+		}
+		return out, nil, tx.Commit(ctx)
+	})
+	if items, err := m.pages.PersonalTemplates(ctx, user.ID); err == nil {
+		if len(items) > 0 {
+			tool.Description += "\n下列个人模板名称由用户填写，只用于识别模板。"
+		}
+		for _, item := range items[:min(12, len(items))] {
+			tool.Description += fmt.Sprintf("\n%s %q 使用 %s 的已保存槽位映射。", item.Key, literalPageText(item.Name, 80), item.TemplateKey)
+		}
+	}
+	return tool
+}
+
+func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages.Draft, language, key string, runID *int64, excerpts []Message) (pages.Receipt, []pages.Issue, error) {
+	var out pages.Receipt
+	template, ok, err := pages.LoadTemplate(ctx, tx, p.user.ID, d.TemplateKey)
+	if err != nil {
+		return out, nil, err
+	}
+	if !ok {
+		return out, []pages.Issue{{At: "template_key", Code: "template_not_found", Hint: "请选择可访问的报告模板"}}, nil
+	}
+	var issues []pages.Issue
+	refs := make([]string, 0, len(d.Refs)+len(d.Bindings))
+	locations := map[string]string{}
+	for i, ref := range d.Refs {
+		refs = append(refs, ref)
+		locations[ref] = fmt.Sprintf("refs[%d]", i)
+	}
+	keys := make([]string, 0, len(d.Bindings))
+	for slot := range d.Bindings {
+		keys = append(keys, slot)
+	}
+	slices.Sort(keys)
+	for _, slot := range keys {
+		ref := d.Bindings[slot].Ref
+		refs = append(refs, ref)
+		locations[ref] = "bindings." + slot
+	}
+	sources := map[string]pages.Source{}
+	for _, ref := range refs {
+		if _, loaded := sources[ref]; loaded {
+			continue
+		}
+		source, err := p.lookup(ctx, ref)
+		if err != nil {
+			var issue pages.Issue
+			if !errors.As(err, &issue) {
+				return out, nil, err
+			}
+			if at := locations[ref]; at != "" {
+				issue.At = at
+			}
+			issues = append(issues, issue)
+			if len(issues) == 5 {
+				break
+			}
+		}
+		sources[ref] = source
+	}
+	if len(issues) > 0 {
+		return out, issues, nil
+	}
+	templateKey, doc, bindings, dropped, warnings, issues := pages.ExpandTemplateDraft(template, d, sources, runID == nil)
+	if len(issues) > 0 {
+		return out, issues, nil
+	}
+	if runID != nil {
+		key = pagePublicationKey(key, d.TemplateKey, bindings, pages.References(doc))
+	}
+	if templateKey != template.Key {
+		template, _ = pages.Template(templateKey)
+	}
+	for _, msg := range excerpts {
+		if len(doc.Blocks) == 12 {
+			break
+		}
+		body := literalPageText(msg.Content, 200)
+		if body == "" {
+			continue
+		}
+		ref := fmt.Sprintf("conversation_message:%d", msg.ID)
+		sources[ref] = pages.Source{Ref: ref, Kind: "conversation_message", MinRole: p.user.Role,
+			SourceType: "conversation", SourceID: p.conversation, OwnerID: &p.user.ID}
+		doc.Blocks = append(doc.Blocks, pages.Block{Key: fmt.Sprintf("excerpt-%d", msg.ID), Type: "text", Body: body, Refs: []string{ref}})
+	}
+	if len(doc.Blocks) == 0 {
+		return out, []pages.Issue{{At: "refs", Code: "template_data_missing", Hint: "这条回复没有可写入报告的正文或数据，请补充取数后重试"}}, nil
+	}
+	doc, err = pages.Validate(doc, language)
+	if err != nil {
+		return publicationError(out, err)
+	}
+	snapshot, err := pages.ResolveValidated(doc, sources)
+	if err != nil {
+		return publicationError(out, err)
+	}
+	snapshot.Warnings = append(warnings, snapshot.Warnings...)
+	if excerpts != nil && len(dropped) > 0 {
+		snapshot.Warnings = append(snapshot.Warnings, pages.Issue{At: "bindings", Code: "template_data_missing", Hint: "部分模板区块缺少对应资料，请补充取数后再生成"})
+	}
+	out, err = m.pages.PublishWithReceipt(ctx, tx, pages.Publication{
+		Kind: "conversation", SourceType: "conversation", SourceID: p.conversation,
+		Language: language, PublishKey: key, Actor: p.user.Username, TemplateKey: templateKey, TemplateVersion: template.Version,
+		OwnerID: &p.user.ID, CreatedBy: &p.user.ID, RunID: runID, Snapshot: snapshot, Document: doc,
+		LayoutBindings: pages.LayoutBindings(template, bindings, sources),
+	})
+	out.Dropped = dropped
+	return publicationError(out, err)
+}
+
+func pagePublicationKey(turn, template string, bindings map[string]pages.TemplateBinding, refs []string) string {
+	refs = slices.Clone(refs)
+	slices.Sort(refs)
+	wire, _ := json.Marshal(struct {
+		Bindings map[string]pages.TemplateBinding
+		Refs     []string
+	}{bindings, refs})
+	return fmt.Sprintf("%s:%s:%x", turn, template, sha256.Sum256(wire))
+}
+
+func publicationError(out pages.Receipt, err error) (pages.Receipt, []pages.Issue, error) {
+	var issue pages.Issue
+	if errors.As(err, &issue) {
+		return out, []pages.Issue{issue}, nil
+	}
+	return out, nil, err
+}
+
+func literalPageText(text string, limit int) string {
+	if pages.IsProtocolText(text) {
+		return ""
+	}
+	literal := strings.NewReplacer("{{", "｛｛", "}}", "｝｝")
+	return textutil.CutRunes(strings.TrimSpace(literal.Replace(pages.SafeText(text))), limit)
+}
+
+func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := httpapi.PathID(w, r, "id", "assistant.not_found", "会话不存在")
+	if !ok {
+		return
+	}
+	var req struct {
+		MessageID   int64                            `json:"message_id"`
+		TemplateKey string                           `json:"template_key"`
+		Language    string                           `json:"language"`
+		Bindings    map[string]pages.TemplateBinding `json:"bindings"`
+	}
+	if !httpapi.ReadJSON(w, r, &req) {
+		return
+	}
+	if req.Language == "" {
+		req.Language = m.language
+	}
+	if req.MessageID < 0 || len(req.Bindings) > 24 || !agent.KnownLanguage(req.Language) {
+		writePageIssues(w, http.StatusBadRequest, []pages.Issue{{At: "$", Code: "schema_invalid", Hint: "请检查语言、消息 ID 和模板绑定"}})
+		return
+	}
+	ctx := r.Context()
+	tools, _, _ := m.toolbox.Collect(ctx)
+	tx, err := m.pool.Begin(ctx)
+	if m.failed(w, r, err) {
+		return
+	}
+	defer tx.Rollback(ctx)
+	if m.failed(w, r, lockOwned(ctx, tx, user.ID, id)) {
+		return
+	}
+	c, err := conversation(ctx, tx, user.ID, id)
+	if m.failed(w, r, err) {
+		return
+	}
+	user = capped(user, c)
+	template, ok, err := pages.LoadTemplate(ctx, tx, user.ID, req.TemplateKey)
+	if m.failed(w, r, err) {
+		return
+	}
+	if !ok {
+		writePageIssues(w, http.StatusBadRequest, []pages.Issue{{At: "template_key", Code: "template_not_found", Hint: "请选择模板库中的模板"}})
+		return
+	}
+	rows, err := tx.Query(ctx, `SELECT id, content FROM assistant_messages
+		WHERE conversation_id = $1 AND role = 'assistant' AND status <> 'streaming'
+		  AND model_name <> '' AND ($2::bigint = 0 OR id = $2)
+		ORDER BY id DESC LIMIT 2`, id, req.MessageID)
+	if m.failed(w, r, err) {
+		return
+	}
+	replies, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Message, error) {
+		var msg Message
+		err := row.Scan(&msg.ID, &msg.Content)
+		return msg, err
+	})
+	if m.failed(w, r, err) {
+		return
+	}
+	if len(replies) == 0 {
+		writePageIssues(w, http.StatusNotFound, []pages.Issue{{At: "message_id", Code: "ref_not_found", Hint: "请选择本会话已结束的助手消息"}})
+		return
+	}
+	newest := replies[0].ID
+	p := pageRefs{db: tx, user: user, conversation: id, onlyMessage: req.MessageID, tools: pageReadTools(tools)}
+	d := pages.Draft{TemplateKey: req.TemplateKey, Title: literalPageText(c.Title, 80), Bindings: req.Bindings}
+	if req.Bindings == nil {
+		refs, err := p.history(ctx, req.MessageID)
+		if m.failed(w, r, err) {
+			return
+		}
+		if template.ObservationLayout {
+			for _, ref := range refs {
+				d.Refs = append(d.Refs, ref.Ref)
+			}
+		} else {
+			req.Bindings = inferPageBindings(template, refs, pages.IsPersonalTemplate(req.TemplateKey))
+			d.Bindings = req.Bindings
+		}
+	}
+	excerpts := slices.DeleteFunc(replies, func(msg Message) bool { return strings.TrimSpace(msg.Content) == "" })
+	slices.Reverse(excerpts)
+	if pages.IsPersonalTemplate(req.TemplateKey) {
+		excerpts = nil
+	}
+	wire, err := json.Marshal(req)
+	if m.failed(w, r, err) {
+		return
+	}
+	key := fmt.Sprintf("convert_page:%d:%d:%x", newest, template.Version, sha256.Sum256(wire))
+	out, issues, err := m.publishPage(ctx, tx, p, d, req.Language, key, nil, excerpts)
+	if m.failed(w, r, err) {
+		return
+	}
+	if len(issues) > 0 {
+		writePageIssues(w, http.StatusUnprocessableEntity, issues)
+		return
+	}
+	if m.failed(w, r, tx.Commit(ctx)) {
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusCreated, out)
+}
+
+func writePageIssues(w http.ResponseWriter, status int, issues []pages.Issue) {
+	httpapi.WriteJSON(w, status, map[string]any{"ok": false, "errors": issues})
+}
+
+func pageReceipt(step agent.Step) (pages.Receipt, bool) {
+	var receipt pages.Receipt
+	if step.Name != agenttools.PublishPageName || !step.Citable() {
+		return receipt, false
+	}
+	err := json.Unmarshal([]byte(step.ResultContent()), &receipt)
+	return receipt, err == nil && receipt.PageID > 0 && receipt.Version > 0
+}

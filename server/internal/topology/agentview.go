@@ -87,6 +87,10 @@ type reached struct {
 // declaration and unrequested monitoring edges are skipped in all directions. Each node is
 // reported once, at its fewest hops.
 func (g *graph) walk(start int64, direction string, relations map[string]bool, hops int) []reached {
+	return g.walkWhere(start, direction, relations, hops, nil)
+}
+
+func (g *graph) walkWhere(start int64, direction string, relations map[string]bool, hops int, allowed func(*gedge) bool) []reached {
 	out := []reached{{id: start}}
 	if direction == "upstream" {
 		for _, hit := range g.walkImpact(start, relations, max(0, hops)) {
@@ -101,7 +105,7 @@ func (g *graph) walk(start int64, direction string, relations map[string]bool, h
 			break
 		}
 		for _, e := range g.adj[x.id] {
-			if (e.presence.State == presenceDormant && !e.Manual) ||
+			if (allowed != nil && !allowed(e)) || (e.presence.State == presenceDormant && !e.Manual) ||
 				(len(relations) == 0 && e.Relation == relationMonitors) ||
 				(len(relations) > 0 && !relations[e.Relation]) {
 				continue

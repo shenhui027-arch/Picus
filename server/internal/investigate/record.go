@@ -23,6 +23,8 @@ type Record struct {
 	Incident  incidents.Incident
 	Timeline  []incidents.TimelineEntry
 	Alerts    []incidents.Alert
+	Group     []incidents.Incident
+	Topology  *incidents.HistoryTopology
 	Steps     []agent.Step
 	SiteNotes string // the site notes when the record is exported, not necessarily those the run had
 }
@@ -82,6 +84,13 @@ func ReadRecord(ctx context.Context, db llm.Querier, api http.Handler, steps Ste
 		list[i].FullResult = whole.FullResult
 	}
 	rec := Record{Report: report, Incident: detail.Incident, Timeline: detail.Timeline, Alerts: detail.Alerts, Steps: list}
+	if detail.Group != nil {
+		for _, member := range detail.Group.Members {
+			if member.ID != rec.Incident.ID && (report.StartedAt == nil || !member.JoinedAt.After(*report.StartedAt)) {
+				rec.Group = append(rec.Group, member.Incident)
+			}
+		}
+	}
 	if report.StartedAt != nil {
 		// The incident as the investigation read it, not as it is now: what people wrote after it
 		// (often the very root cause) and a later reopening must not reach a replay.

@@ -47,6 +47,7 @@ import (
 	"picus/internal/managed"
 	"picus/internal/mcp"
 	"picus/internal/notify"
+	"picus/internal/pages"
 	"picus/internal/postmortem"
 	"picus/internal/redact"
 	"picus/internal/restarts"
@@ -226,6 +227,9 @@ func run(log *slog.Logger, path string) error {
 	}
 	catalog.OnActivate(alertrules.Dir, func(a catalog.Activation) { managedModule.Changed(managed.KindPrometheusRules, a.Actor) })
 	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
+	pagesModule := pages.New(pool, log, cfg.Pages.RetentionDays, cfg.Pages.MaxVersions)
+	inspectionsModule.SetPages(pagesModule)
+	inspectionsModule.SetPageLanguage(cfg.Server.ReportLanguage)
 	// The terminal is deliberately not in readAPI, the toolbox, MCP or workflows: only a person at the console opens one.
 	terminalModule := terminal.New(pool, queue, actionsModule, devicesModule, authService, terminal.Options{
 		IdleTimeout: cfg.Terminal.IdleTimeout, RecordingMaxBytes: int64(cfg.Terminal.RecordingMaxMB) << 20,
@@ -239,6 +243,7 @@ func run(log *slog.Logger, path string) error {
 		return err
 	}
 	siteNow := func() time.Time { return time.Now().In(siteZone) }
+	pagesModule.SetLocation(siteZone)
 	telemetryModule.SetLocation(siteZone)
 	// Restart records, pulled from the Edges and the clusters; an abnormal restart opens an incident.
 	restartsModule := restarts.New(pool, devicesModule, topologyModule, incidentService,
@@ -297,7 +302,9 @@ func run(log *slog.Logger, path string) error {
 	// Credentials in tool results, action output and page context are masked by the process default,
 	// which catalog.Activate built from catalog.d/redaction/ above.
 	agentEngine.SetToolConcurrency(cfg.Agent.ToolConcurrency)
-	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)
+	assistantTools := agent.Toolbox{agent.Static(builtinTools), agent.Static(workflows.BriefReadTools(pool, siteZone.String())), skillsModule, mcpModule}
+	assistantModule := assistant.New(pool, llmService, agentEngine, assistantTools, log)
+	assistantModule.UsePages(pagesModule)
 	siteNotesModule := sitenotes.New(pool, log)
 	assistantModule.SetSiteNotes(siteNotesModule.Section)
 	authService.OnPasswordReset(terminalModule.VoidWindowsOf)
@@ -313,6 +320,8 @@ func run(log *slog.Logger, path string) error {
 	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, queue, log)
 	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
 	investigateModule.SetAlertRules(telemetryModule)
+	investigateModule.SetPages(pagesModule)
+	pagesModule.RegisterMaintenance(ctx, queue, investigateModule.BackfillPages, inspectionsModule.BackfillPages)
 	investigateModule.SetLanguage(cfg.Server.ReportLanguage)
 	investigateModule.SetRetention(time.Duration(cfg.Investigation.ProcessRetentionDays) * 24 * time.Hour)
 	investigateModule.SetModelRetries(cfg.Investigation.ModelRetries, cfg.Investigation.ModelRetryBackoff)
@@ -346,7 +355,7 @@ func run(log *slog.Logger, path string) error {
 		return []agent.Tool{agenttools.ProposeAction(actionsModule, origin, agenttools.MaxActionProposals, incidentID), agenttools.ActionStatus(actionsModule, origin, incidentID)}
 	})
 	investigateModule.SetActionReader(actionsModule)
-	workflowsModule := workflows.New(pool, queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, SiteNotes: siteNotesModule.Section, Models: llmService, Runner: agentEngine, Actions: actionsModule, Withdraw: actions.WithdrawByOrigin, WithdrawOne: actions.WithdrawOne, Notifier: notifyService, Incidents: incidentService, PublicURL: cfg.Server.PublicURL, ReportLanguage: cfg.Server.ReportLanguage}, log)
+	workflowsModule := workflows.New(pool, queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, SiteNotes: siteNotesModule.Section, Models: llmService, Runner: agentEngine, Actions: actionsModule, Withdraw: actions.WithdrawByOrigin, WithdrawOne: actions.WithdrawOne, Notifier: notifyService, Incidents: incidentService, PublicURL: cfg.Server.PublicURL, ReportLanguage: cfg.Server.ReportLanguage, Pages: pagesModule, Timezone: siteZone.String()}, log)
 	defer func() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -392,6 +401,7 @@ func run(log *slog.Logger, path string) error {
 		Devices: devicesModule, Kube: kubeModule, Topology: topologyModule, Telemetry: telemetryModule,
 		Sources: sources, Incidents: incidentService, Investigations: investigateModule, Actions: actionsModule,
 		Workflows: workflowsModule, Inspections: inspectionsModule, Terminal: terminalModule, Audit: authService,
+		Assistant: assistantModule, Security: hostsecModule, SkillCount: skillsModule.Count, Pool: pool,
 	}, log)
 	// One module per line, so that modules added in parallel merge cleanly.
 	modules := []httpapi.Module{
@@ -415,6 +425,7 @@ func run(log *slog.Logger, path string) error {
 		accounts.New(authService, log),
 		actionsModule,
 		inspectionsModule,
+		pagesModule,
 		workflowsModule,
 		kubeModule,
 		imbotModule,

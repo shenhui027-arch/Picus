@@ -205,7 +205,7 @@ const promptFusion = `同期告警（融合分析）：
 - 调查中要明确回答：这些告警里哪些是同一个根因的表现（symptom），哪个最可能是起因（cause），哪些无关（unrelated，说明依据），哪些判断不了（unknown，写明还缺什么）。
 - 时间上先发生不等于原因；规则归组只说明可能相关，不说明因果；拓扑上依赖关系的方向、指标和日志的先后才是依据。
 - 标为反复自愈（flapping）的告警是环境里经常出现又很快恢复的抖动，默认不当作根因或前置信号，除非本次有独立证据表明它这次不同。
-- 提交 submit_report 时，在 related 里逐条交代组内成员（除本次调查的事件外），包括系统补充的成员。组内无关的写 unrelated 和依据，由人确认是否移出。
+- 提交 submit_report 时，在 related 里逐条交代组内成员（除本次调查的事件外），包括系统补充的成员。组内无关的写 unrelated 和依据，人工确认是否移出。
 - 组外告警也要全部交代。cause、symptom 逐条写；unrelated、unknown 优先用最新 outside_categories 的 category 键整类交代，也可用 incident_ids 归并或逐条写。写明依据或还缺什么，事件编号须来自同期告警结果或系统补充说明。`
 
 // relatedEntry is one judgment in submit_report.

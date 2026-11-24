@@ -1,0 +1,553 @@
+export type PageKind = 'investigation' | 'inspection' | 'brief' | 'conversation';
+export type PageTab = 'all' | PageKind;
+export type PageVisibility = 'private' | 'platform';
+export type BlockWidth = 'full' | 'half' | 'two-thirds' | 'one-third';
+
+export type BlockType =
+  | 'stats'
+  | 'ranking'
+  | 'timeline'
+  | 'sparkline'
+  | 'topology'
+  | 'evidence'
+  | 'checklist'
+  | 'kv'
+  | 'table'
+  | 'text'
+  | 'callout'
+  | 'scorecard'
+  | 'comparison'
+  | 'action_list'
+  | 'waterfall'
+  | 'log_excerpt'
+  | 'chart';
+
+export type ChartKind =
+  | 'line'
+  | 'area'
+  | 'bar'
+  | 'stacked_bar'
+  | 'pie'
+  | 'donut'
+  | 'heatmap'
+  | 'gauge'
+  | 'progress'
+  | 'scatter'
+  | 'sankey';
+
+export type ChartPalette = 'trend' | 'signals' | 'rank' | 'heat' | 'capacity';
+
+export interface Interpolation {
+  at?: string;
+  ref: string;
+  pick: string;
+  value: number;
+  unit?: string;
+  format: string;
+  text: string;
+  /** UTF-8 byte offsets in the resolved string. */
+  start: number;
+  end: number;
+}
+
+export interface ResolvedField {
+  label?: string;
+  label_key?: string;
+  label_params?: Record<string, string>;
+  ref: string;
+  pick: string;
+  of_ref?: string;
+  value: string | number | null;
+  original_value?: string | number | null;
+  unit?: string;
+  original_unit?: string;
+  labels?: Record<string, string>;
+  state: string;
+}
+
+export interface SnapshotSource {
+  ref: string;
+  kind: string;
+  min_role: string;
+  source_type?: string;
+  source_id?: number;
+  owner_id?: number | null;
+}
+
+export interface SnapshotWarning {
+  at: string;
+  code: string;
+  hint?: string;
+}
+
+export interface ResolvedHeader {
+  title: string;
+  title_key?: string;
+  summary?: string;
+  summary_key?: string;
+  refs?: string[];
+  badges?: ResolvedField[];
+  interpolations?: Interpolation[];
+}
+
+export interface ResolvedBlock {
+  type: BlockType;
+  key: string;
+  title?: string;
+  title_key?: string;
+  title_params?: Record<string, string>;
+  width: BlockWidth;
+  fold?: boolean;
+  cover?: boolean;
+  refs?: string[];
+  data?: unknown;
+  state: string;
+  truncated?: boolean;
+  interpolations?: Interpolation[];
+}
+
+export interface PageSnapshot {
+  timezone?: string;
+  header: ResolvedHeader;
+  blocks: ResolvedBlock[];
+  sources: SnapshotSource[];
+  warnings?: SnapshotWarning[];
+}
+
+export interface CoverBlock {
+  key: string;
+  type: BlockType;
+  kind?: ChartKind | string;
+  title?: string;
+  title_key?: string;
+  title_params?: Record<string, string>;
+  state: string;
+  data?: unknown;
+  truncated?: boolean;
+}
+
+export interface PageSummary {
+  id: number;
+  kind: PageKind;
+  source_type: string;
+  source_id: number;
+  owner_id: number | null;
+  visibility: PageVisibility;
+  language: string;
+  title: string;
+  title_key?: string;
+  summary: string;
+  summary_key?: string;
+  object: string;
+  status: string;
+  current_version: number;
+  updated_at: string;
+  path: string;
+  open_path: string;
+  cover: CoverBlock[] | null;
+  partial: boolean;
+  can_manage_visibility: boolean;
+  can_delete: boolean;
+  template_key?: string;
+  template_title?: string;
+  template_title_key?: string;
+}
+
+export interface GalleryResult {
+  items: PageSummary[];
+  counts: Record<PageTab, number>;
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface PageDetail extends PageSummary {
+  version: number;
+  version_path: string;
+  template_key?: string;
+  template_title?: string;
+  template_title_key?: string;
+  template_version?: number;
+  published_at: string;
+  snapshot: PageSnapshot;
+}
+
+export interface SlotSource {
+  kind: string;
+  pick: string;
+}
+
+export interface TemplateSlot {
+  key: string;
+  label?: string;
+  label_key?: string;
+  required: boolean;
+  sources: SlotSource[];
+}
+
+export interface TemplateBlock {
+  key: string;
+  type: BlockType;
+  kind?: ChartKind | string;
+  title?: string;
+  title_key?: string;
+  palette?: ChartPalette;
+  orientation?: 'horizontal' | 'vertical';
+  width: BlockWidth;
+  fold?: boolean;
+  slots: string[];
+  optional_slots?: string[];
+}
+
+export interface PageTemplate {
+  key: string;
+  version: number;
+  title: string;
+  purpose?: string;
+  notes?: string;
+  entrypoints: string[];
+  skills: string[];
+  slots: TemplateSlot[];
+  blocks: TemplateBlock[];
+  cover: string[];
+  example: boolean;
+}
+
+export interface PersonalTemplate {
+  key: string;
+  name: string;
+  template_key: string;
+  template_version: number;
+  bindings: Record<string, SlotSource>;
+  created_at: string;
+}
+
+/* ---------- Per-block resolved data payloads ---------- */
+
+export interface StatsBlockData {
+  items?: ResolvedField[];
+}
+
+export interface CalloutBlockData {
+  tone?: 'ok' | 'warn' | 'bad' | 'info' | string;
+  points?: string[];
+}
+
+export interface KvPair {
+  key?: string;
+  label_key?: string;
+  text?: string;
+  field?: ResolvedField;
+}
+
+export interface KvBlockData {
+  pairs?: KvPair[];
+}
+
+export interface ChecklistItem {
+  text?: string;
+  label_key?: string;
+  label_params?: Record<string, unknown>;
+  result: 'pass' | 'fail' | 'unknown' | string;
+  refs?: string[];
+}
+
+export interface ChecklistBlockData {
+  items?: ChecklistItem[];
+}
+
+export interface TextBlockData {
+  body?: string;
+}
+
+export interface ComparisonItem {
+  label?: string;
+  label_key?: string;
+  direction: 'lower_better' | 'higher_better' | 'neutral' | string;
+  before: ResolvedField;
+  after: ResolvedField;
+  delta?: number;
+  change?: number;
+  tone?: 'ok' | 'bad' | 'info' | string;
+  state: string;
+}
+
+export interface ComparisonBlockData {
+  items?: ComparisonItem[];
+}
+
+export interface ActionItem {
+  kind: 'read_only' | 'approval' | 'manual' | string;
+  title: string;
+  refs?: string[];
+  command?: string;
+  request_id?: number;
+  path?: string;
+}
+
+export interface ActionListBlockData {
+  items?: ActionItem[];
+}
+
+export interface ScorecardDimension {
+  key: string;
+  passed: number;
+  judged: number;
+  unknown: number;
+  score: number | null;
+}
+
+export interface ScorecardDeduction {
+  key: string;
+  count: number;
+}
+
+export interface ScorecardBlockData {
+  score: number | null;
+  dimensions?: ScorecardDimension[];
+  coverage?: {
+    passed?: number;
+    judged?: number;
+    unknown?: number;
+    scanned?: number;
+    devices?: number;
+    covered_devices?: number;
+  };
+  deductions?: ScorecardDeduction[];
+}
+
+export interface EvidenceRowData {
+  ref: string;
+  refs?: string[];
+  count?: number;
+  tool: string;
+  finding?: string;
+  finding_key?: string;
+  finding_params?: Record<string, unknown>;
+  summary?: string;
+  observation?: ResolvedField;
+  observed_counts?: Record<string, number>;
+  state: 'normal' | 'empty' | 'abnormal' | 'unknown' | string;
+}
+
+export interface EvidenceBlockData {
+  rows?: EvidenceRowData[];
+  counts?: Record<string, number>;
+  total?: number;
+}
+
+export interface TableColumn {
+  key: string;
+  label?: string;
+}
+
+export interface TableBlockData {
+  columns?: TableColumn[];
+  rows?: Record<string, unknown>[];
+  total?: number;
+}
+
+export interface RcaSupportItem {
+  signal?: string;
+  text?: string;
+  trace_ids?: string[];
+  template_ids?: string[];
+  query?: string;
+}
+
+export interface RcaCandidateItem {
+  id?: string;
+  object?: string;
+  kind?: string;
+  ranks?: Record<string, number | null | undefined>;
+  neutral_signals?: string[];
+  supports?: (RcaSupportItem | string)[];
+  against?: (RcaSupportItem | string)[];
+  onset?: { start?: string; end?: string; metric?: string };
+  first_failure?: { service?: string; operation?: string; peer?: string };
+  change?: { kind?: string; what?: string; at?: string; detail?: string };
+  coverage?: number;
+  bar?: number | null;
+  status?: 'adopted' | 'excluded' | 'undecided' | string;
+  reason?: string;
+  refs?: string[];
+}
+
+export interface ValueRankingItem {
+  label: string;
+  value: number;
+  unit?: string;
+  labels?: Record<string, string>;
+  id?: string;
+  service?: string;
+  level?: string;
+}
+
+export interface RankingBlockData {
+  verdict?: string;
+  baseline_minutes?: number;
+  baseline_required_minutes?: number;
+  tentative?: boolean;
+  note?: string;
+  blind_spots?: string[];
+  ambiguous_scope?: { service?: string; scopes?: { namespace?: string; environment?: string }[] }[];
+  affected?: string[];
+  items?: (RcaCandidateItem | ValueRankingItem)[];
+  total?: number;
+}
+
+export interface TimelineEvent {
+  at: number;
+  kind: string;
+  label?: string;
+  label_key?: string;
+  label_params?: Record<string, unknown>;
+  ref?: string;
+  index?: number;
+}
+
+export interface TimelineBlockData {
+  events?: TimelineEvent[];
+  total?: number;
+  omitted?: number;
+}
+
+export interface TopologyNodeCard {
+  id: string | number;
+  name: string;
+  kind?: string;
+  status?: string;
+  presence?: unknown;
+  subtype?: string;
+  hops?: number;
+  highlight?: boolean;
+}
+
+export interface TopologyEdgeLink {
+  from: string;
+  to: string;
+  relation?: string;
+  state?: string;
+}
+
+export interface TopologyBlockData {
+  center?: string;
+  nodes?: TopologyNodeCard[];
+  edges?: TopologyEdgeLink[];
+  path?: string;
+}
+
+export interface WaterfallSpanRow {
+  span_id?: string;
+  parent_id?: string;
+  service?: string;
+  operation?: string;
+  kind?: string;
+  offset_ms?: number;
+  duration_ms: number;
+  clock_skew_ms?: number;
+  status?: string;
+  status_message?: string;
+  attributes?: Record<string, unknown>;
+  highlight?: boolean;
+  // For pick === 'ranges'
+  id?: string | number;
+  label?: string;
+  start?: number;
+  end?: number;
+}
+
+export interface WaterfallBlockData {
+  pick?: 'spans' | 'ranges' | string;
+  trace_id?: string;
+  start?: number;
+  duration_ms?: number;
+  environment?: string;
+  partial?: boolean;
+  path?: string;
+  rows?: WaterfallSpanRow[];
+  total?: number;
+}
+
+export interface LogExcerptLine {
+  index: number;
+  line?: string;
+  at?: number;
+  level?: string;
+  service?: string;
+  host?: string;
+  trace_id?: string;
+  highlight?: string;
+}
+
+export interface LogExcerptBlockData {
+  lines?: LogExcerptLine[];
+  total?: number;
+}
+
+export interface ChartSeries {
+  label: string;
+  label_key?: string;
+  label_params?: Record<string, string>;
+  labels?: Record<string, string>;
+  points: [number, number | null][];
+  unit?: string;
+  original_unit?: string;
+  axis?: 0 | 1;
+}
+
+export interface ChartCategory {
+  label: string;
+  key?: string;
+  series?: string;
+  at?: number;
+  value: number;
+  unit?: string;
+}
+
+export interface ChartSlice {
+  label?: string;
+  key?: string;
+  value: number;
+  unit?: string;
+}
+
+export interface ChartPoint {
+  x: string | number;
+  y: string | number;
+  value?: number;
+  series?: string;
+  label?: string;
+}
+
+export interface ChartSankeyLink {
+  from: string;
+  to: string;
+  value: number;
+}
+
+export interface ChartHighlight {
+  ids?: string[];
+  text?: string;
+  start?: number;
+  end?: number;
+}
+
+export interface ChartBlockData {
+  kind?: ChartKind;
+  unit?: string;
+  orientation?: 'horizontal' | 'vertical' | string;
+  palette?: ChartPalette;
+  axis_units?: [string, string];
+  time_x?: boolean;
+  stack?: boolean;
+  threshold?: ResolvedField;
+  highlight?: ChartHighlight;
+  series?: ChartSeries[];
+  categories?: ChartCategory[];
+  slices?: ChartSlice[];
+  field?: ResolvedField;
+  points?: ChartPoint[];
+  links?: ChartSankeyLink[];
+  nodes?: string[];
+}

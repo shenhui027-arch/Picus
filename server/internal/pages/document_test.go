@@ -1,0 +1,204 @@
+package pages
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func testSource(kind, result string) Source {
+	return Source{Kind: kind, MinRole: "viewer", SourceType: "report", SourceID: 1, Result: json.RawMessage(result)}
+}
+
+func TestTextBlockRejectsToolOutput(t *testing.T) {
+	for _, body := range []string{
+		`<｜DSML｜ invoke name="publish_page">`, `结果 ‹｜DSML｜tool_calls›`, `&lt;|DSML|invoke name="publish_page"&gt;`,
+		`<tool_call>{}</tool_call>`, `[{"type":"chart"}]`, `趋势如下 {"blocks":[]}`, "```json\n[1,2]\n```",
+	} {
+		doc := Document{Header: Header{Title: "趋势"}, Blocks: []Block{{Type: "text", Body: body}}}
+		_, err := Validate(doc, "zh-CN")
+		var issue Issue
+		if !errors.As(err, &issue) || issue.At != "blocks[0].body" || issue.Code != "schema_invalid" {
+			t.Errorf("accepted protocol text %q or returned wrong error: %v", body, err)
+		}
+	}
+}
+
+func TestBlockValidationAndResolution(t *testing.T) {
+	sources := map[string]Source{
+		"E1":               testSource("query_promql", `{"mode":"instant","query":"latency_seconds","total":1,"items":[{"labels":{"job":"api"},"value":2}]}`),
+		"E2":               testSource("query_promql", `{"mode":"instant","query":"latency_seconds","total":1,"items":[{"labels":{"job":"api"},"value":4}]}`),
+		"E3":               testSource("query_promql", `{"mode":"range","query":"memory_bytes","series":[{"labels":{"job":"api"},"max":1073741800,"points":3,"samples":[[1000,10],[2000,1073741800],[3000,15]]}]}`),
+		"E4":               testSource("get_rca_candidates", `{"verdict":"candidates","candidates":[{"id":"C1","object":"api","kind":"service","ranks":{"strength":1,"trace":8,"order":3},"neutral_signals":["trace"],"supports":[{"summary":"dependency"}],"against":["recovering"]}]}`),
+		"E5":               testSource("get_topology", `{"nodes":[{"id":1,"name":"web","kind":"service"},{"id":2,"name":"api","kind":"service"},{"id":3,"name":"db","kind":"middleware"}],"edges":[{"from":"web","to":"api","relation":"calls"},{"from":"api","to":"db","relation":"calls"}]}`),
+		"E6":               testSource("get_trace", `{"trace_id":"a1","start":"2026-11-24T00:00:00Z","span_count":2,"spans":[{"span_id":"root","service":"web","offset_ms":0,"duration_ms":100},{"span_id":"child","parent_id":"root","service":"api","offset_ms":1,"duration_ms":90,"status":"error"}]}`),
+		"E7":               testSource("query_logql", `{"has_more":true,"lines":[{"time":"2026-11-24T00:00:02Z","line":"masked error","level":"error"},{"time":"2026-11-24T00:00:01Z","line":"ready","level":"info"}]}`),
+		"E8":               testSource("read_only_action", `{"command":"show status"}`),
+		"inspection_run:1": testSource("inspection_run", `{"pass":3,"warn":1,"fail":0,"nodata":4,"devices":2,"covered_devices":1,"rows":[{"device_name":"device","check_id":"cpu","status":"warn","previous_status":"pass","change":"worse","secret":"x"}]}`),
+		"incident:1":       testSource("incident", `{"severity":"P1","events":[{"at":2000,"kind":"recovery"},{"at":1000,"kind":"first_alert"}]}`),
+	}
+	log := sources["E7"]
+	log.State, log.Summary = "abnormal", "found matching logs"
+	sources["E7"] = log
+	cases := []struct {
+		name string
+		good Block
+		bad  func(*Block)
+		want string
+	}{
+		{"stats", Block{Items: []Item{{Label: "Before", Ref: "E1", Pick: "value"}, {Label: "Ratio", Ref: "E2", Pick: "value", Of: &Field{Ref: "E1", Pick: "value"}}}},
+			func(b *Block) { b.Items = b.Items[:1] }, `"of_ref":"E1","value":2`},
+		{"ranking", Block{Ref: "E4", Pick: "candidates", Limit: 3, Verdicts: []Verdict{{ID: "C1", Status: "adopted"}}},
+			func(b *Block) { b.Limit = 21 }, `"ranks":{"change":null,"log":null,"order":3,"strength":1,"trace":null}`},
+		{"timeline", Block{Sources: []string{"incident:1"}, Marks: []Mark{{Ref: "incident:1", Index: 1, Label: "First"}}},
+			func(b *Block) { b.Marks[0].Index = -1 }, `"at":1000,"kind":"first_alert","label":"First"`},
+		{"sparkline", Block{Ref: "E3", Series: []map[string]string{{"job": "api"}}, Unit: "GiB"},
+			func(b *Block) { b.Series = nil }, `"original_points":[[1000,10],[2000,1073741800],[3000,15]]`},
+		{"topology", Block{Ref: "E5", Center: "web", Depth: 2, Highlight: json.RawMessage(`"db"`)},
+			func(b *Block) { b.Depth = 3 }, `"highlight":true,"hops":2,"id":3`},
+		{"evidence", Block{EvidenceRows: []EvidenceRow{{Ref: "E7", Finding: "Contains an error"}}},
+			func(b *Block) { b.EvidenceRows[0].Finding = strings.Repeat("A", 61) }, `"counts":{"abnormal":1,"empty":0,"normal":0,"unknown":0}`},
+		{"checklist", Block{Items: []Item{{Text: "API errors", Result: "fail", Refs: []string{"E7"}}}},
+			func(b *Block) { b.Items[0].Refs = nil }, `"result":"fail"`},
+		{"kv", Block{Pairs: []Pair{{Key: "Level", Ref: "incident:1", Pick: "severity"}, {Key: "Object", Text: "api"}}},
+			func(b *Block) { b.Pairs[0].Text = "Mixed" }, `"value":"P1"`},
+		{"table", Block{Ref: "inspection_run:1", Pick: "rows", Columns: []Column{{Key: "device_name"}, {Key: "change"}}},
+			func(b *Block) { b.Columns[0].Key = "" }, `"rows":[{"change":"worse","device_name":"device"}]`},
+		{"text", Block{Body: "Read **evidence** in [incident](/incidents/1).", Refs: []string{"incident:1"}},
+			func(b *Block) { b.Body = "![asset](https://example.com/a.png)" }, `"body":"Read **evidence** in [incident](/incidents/1)."`},
+		{"callout", Block{Title: "API errors", Points: []string{"Check logs"}, Refs: []string{"E7"}, Tone: "ok"},
+			func(b *Block) { b.Points = []string{"one", "two", "three"} }, `"tone":"bad"`},
+		{"scorecard", Block{Ref: "inspection_run:1", Pick: "inspection"},
+			func(b *Block) { b.Pick = "" }, `"score":75`},
+		{"comparison", Block{Items: []Item{{Label: "Latency", BeforeRef: "E1", AfterRef: "E2", Pick: "value", Unit: "ms", Direction: "lower_better"}}},
+			func(b *Block) { b.Items[0].Direction = "up" }, `"change":1,"delta":2000`},
+		{"action_list", Block{Items: []Item{{Kind: "read_only", Title: "Query status", Refs: []string{"E8"}}}},
+			func(b *Block) { b.Items[0].Kind = "execute" }, `"command":"show status"`},
+		{"waterfall", Block{Ref: "E6", Pick: "spans", Highlight: json.RawMessage(`"child"`)},
+			func(b *Block) { b.Highlight = json.RawMessage(`{"html":true}`) }, `"parent_id":"root"`},
+		{"log_excerpt", Block{Ref: "E7", Pick: "lines", Rows: []int{0}, Highlight: json.RawMessage(`{"text":"error"}`)},
+			func(b *Block) { b.Rows = []int{0, 0} }, `"highlight":"error","index":0`},
+		{"chart", Block{Kind: "donut", Ref: "inspection_run:1", Pick: "slices"},
+			func(b *Block) { b.Kind = "option" }, `"slices":[{"key":"pass","label":"pass","unit":"count","value":3}`},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.good.Type = tt.name
+			doc := Document{Header: Header{Title: "Report"}, Blocks: []Block{tt.good}}
+			out, err := Resolve(doc, "en", sources)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(out.Blocks[0].Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(raw), tt.want) {
+				t.Fatalf("data = %s, want %s", raw, tt.want)
+			}
+			tt.bad(&doc.Blocks[0])
+			_, err = Resolve(doc, "en", sources)
+			assertIssue(t, err, "schema_invalid")
+		})
+	}
+}
+
+func TestRefACLAndRegisteredSelectors(t *testing.T) {
+	source := testSource("inspection_run", `{"pass":3,"warn":1,"secret":989}`)
+	source.MinRole = "admin"
+	doc := Document{
+		Header: Header{Title: "Inspection", Refs: []string{"inspection_run:1"}, Badges: []Field{{Ref: "inspection_run:1", Pick: "pass"}}},
+		Blocks: []Block{{Type: "stats", Items: []Item{
+			{Ref: "inspection_run:1", Pick: "pass", Label: "Pass"}, {Ref: "inspection_run:1", Pick: "warn", Label: "Warn"},
+		}}},
+	}
+	sources := map[string]Source{"inspection_run:1": source}
+	out, err := Resolve(doc, "en", sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Sources) != 1 || out.Sources[0].MinRole != "admin" || out.Sources[0].Result != nil || out.Header.Badges[0].Ref != "inspection_run:1" ||
+		!slices.Equal(out.Blocks[0].Refs, []string{"inspection_run:1"}) {
+		t.Fatalf("snapshot did not preserve only source permission metadata: %+v", out)
+	}
+	doc.Blocks[0].Items[0].Pick = "secret"
+	_, err = Resolve(doc, "en", sources)
+	assertIssue(t, err, "pick_invalid")
+	doc.Blocks[0].Items[0].Pick = "pass"
+	source.Forbidden = true
+	sources["inspection_run:1"] = source
+	_, err = Resolve(doc, "en", sources)
+	assertIssue(t, err, "ref_forbidden")
+}
+
+func TestInterpolateAndResidualNumbers(t *testing.T) {
+	sources := map[string]Source{
+		"E5":     testSource("query_promql", `{"query":"memory_bytes","mode":"range","series":[{"max":1073741800}]}`),
+		"m42:E5": testSource("query_promql", `{"query":"uptime_seconds","mode":"instant","items":[{"value":1822}]}`),
+	}
+	refs := []string{"E5", "m42:E5"}
+	text, result, warnings, err := Interpolate("峰值 {{E5:series.max}}，运行 {{m42:E5:value}}", refs, sources)
+	if err != nil || len(result) != 2 || len(warnings) != 0 || text != "峰值 1073741800 bytes，运行 1822 s" ||
+		result[0].Value != 1073741800 || result[0].Unit != "bytes" || text[result[0].Start:result[0].End] != result[0].Text {
+		t.Fatalf("got %q %+v %+v %v", text, result, warnings, err)
+	}
+	for _, sentence := range []string{"memory_bytes series.max 约 1 GiB", "uptime_seconds 约 30 分钟", "节点 web-01 在 2026-11-24 12:00 用 10.1.0.1:8080，版本 v0.1.0，引用 [E5]"} {
+		_, _, got, err := Interpolate(sentence, refs, sources)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("accepted sentence %q produced %+v %v", sentence, got, err)
+		}
+	}
+	_, _, _, err = Interpolate("memory_bytes series.max 5 GiB", refs, sources)
+	assertIssue(t, err, "number_conflict")
+	_, _, warnings, err = Interpolate("还有 35 次重试", refs, sources)
+	if err != nil || len(warnings) != 1 || warnings[0].Code != "number_unverified" {
+		t.Fatalf("unmatched number: %+v %v", warnings, err)
+	}
+	_, _, _, err = Interpolate("结果 {{m42:E5:value}}", refs[:1], sources)
+	assertIssue(t, err, "interpolation_invalid")
+	_, _, _, err = Interpolate("结果 {{E5:series.max}} ms", refs, sources)
+	assertIssue(t, err, "interpolation_invalid")
+	sources["E5"] = testSource("query_promql", `{"mode":"range","series":[{"max":2},{"max":3}]}`)
+	_, _, _, err = Interpolate("结果 {{E5:series.max}}", refs, sources)
+	assertIssue(t, err, "interpolation_invalid")
+}
+
+func TestRCAVerdictDegradesWithoutForgingRanks(t *testing.T) {
+	doc := Document{Header: Header{Title: "Investigation"}, Blocks: []Block{{Type: "ranking", Ref: "E1", Pick: "candidates", Limit: 3}}}
+	for _, verdict := range []string{"no_anomaly", "insufficient_baseline", "ambiguous_scope"} {
+		src := testSource("get_rca_candidates", `{"verdict":"`+verdict+`","candidates":[{"id":"C1","object":"api","ranks":{"trace":1},"neutral_signals":["trace"]}]}`)
+		out, err := Resolve(doc, "en", map[string]Source{"E1": src})
+		if err != nil || out.Blocks[0].State != verdict {
+			t.Fatalf("%s = %+v %v", verdict, out, err)
+		}
+		data := out.Blocks[0].Data.(map[string]any)
+		rows := data["items"].([]map[string]any)
+		if verdict == "no_anomaly" && len(rows) != 0 || verdict != "no_anomaly" &&
+			(len(rows) != 1 || rows[0]["bar"] != nil || rows[0]["coverage"] != 0) {
+			t.Fatalf("%s: %+v", verdict, data)
+		}
+	}
+}
+
+func TestBlockJSONRejectsUnknownProperties(t *testing.T) {
+	for _, raw := range []string{
+		`{"header":{"title":"Report","unsafe":true},"blocks":[]}`,
+		`{"header":{"title":"Report"},"blocks":[{"type":"chart","kind":"line","ref":"E1","pick":"series","formatter":"unsafe"}]}`,
+		`{"header":{"title":"Report"},"blocks":[{"type":"waterfall","ref":"E1","pick":"spans","center":"x"}]}`,
+	} {
+		var doc Document
+		if json.Unmarshal([]byte(raw), &doc) == nil {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
+}
+
+func assertIssue(t *testing.T, err error, code string) {
+	t.Helper()
+	var issue Issue
+	if !errors.As(err, &issue) || issue.Code != code {
+		t.Fatalf("error = %v, want %s", err, code)
+	}
+}

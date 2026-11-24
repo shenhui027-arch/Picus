@@ -1,4 +1,4 @@
-import { ChevronRight, CircleAlert, CircleStop, RotateCcw, TriangleAlert } from 'lucide-react';
+import { ChevronRight, CircleAlert, CircleStop, FileText, RotateCcw, TriangleAlert } from 'lucide-react';
 import { Fragment, memo, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatRecent } from '../../lib/format';
@@ -9,11 +9,13 @@ import { useConversationFeedback } from '../feedback/api';
 import { ReplyFeedback } from '../feedback/FeedbackButtons';
 import { byMessage, type Feedback } from '../feedback/state';
 import type { Compaction } from './api';
-import { MarkdownBlocks } from './MarkdownBlocks';
+import { AssistantStepsContext, MarkdownBlocks, type AssistantStepsLookup } from './MarkdownBlocks';
 import { QuestionCard, type Answering } from './QuestionCard';
 import { failureText } from './retry';
 import { ModelCalls } from './ModelCalls';
+import { PageArtifactList, PagePublishBanner } from './PageCard';
 import { ReplyBody } from './ActivityBlock';
+import type { PagePublishState } from './live';
 import type { LoadStep } from './StepRow';
 import type { Message, Notice, Step } from './types';
 
@@ -111,55 +113,87 @@ function EndNote({ message, onRetry }: { message: Message; onRetry?: () => void 
 type AnswerQuestion = (messageId: number, optionId: string, label: string) => void;
 
 // The card stands for the call that asked; a failed call stays a row, the model was told why.
-const isAsk = (step: { kind: string; name: string; status: string }) => step.kind === 'tool' && step.name === 'ask_user' && step.status === 'ok';
+const isHiddenTool = (step: { kind: string; name: string; status: string }) =>
+  step.kind === 'tool' && (step.name === 'ask_user' || step.name === 'publish_page') && step.status === 'ok';
 
-const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, notices, loadStep, onRetry, answering, onAnswer, conversationId, feedback }: {
-  message: Message; timezone: string | undefined; live: boolean; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void;
+function buildMessageLookup(message: Message, conversationByRef: Map<string, Step>): AssistantStepsLookup {
+  const byRef = new Map(conversationByRef);
+  for (const step of message.steps ?? []) {
+    if (step.ref) byRef.set(step.ref, step);
+  }
+  return { byRef };
+}
+
+const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, livePageState, notices, loadStep, onRetry, answering, onAnswer, conversationId, feedback, conversationByRef, onConvertMessage }: {
+  message: Message; timezone: string | undefined; live: boolean; livePageState?: PagePublishState; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void;
   answering: Answering | null;
   /** Given while the question can be answered here. */
   onAnswer?: AnswerQuestion;
   /** Given once the conversation is stored: its replies take feedback. */
   conversationId?: number;
   feedback: Feedback | null;
+  conversationByRef: Map<string, Step>;
+  onConvertMessage?: (messageId: number) => void;
 }) {
   const { t } = useTranslation('assistant');
+  const lookup = useMemo(() => buildMessageLookup(message, conversationByRef), [conversationByRef, message]);
+  const pages = message.pages ?? [];
+  const hasVisibleSteps = (message.steps ?? []).some(step => !isHiddenTool(step));
+
   return (
-    <div className="flex flex-col gap-3">
-      {(message.steps ?? []).some(step => !isAsk(step)) || (live && message.status === 'streaming') ? (
-        <ReplyBody message={message} live={live} loadStep={loadStep} />
-      ) : (
-        message.content !== '' && message.status !== 'streaming' && <MarkdownBlocks body={message.content} />
-      )}
-      {notices.map((notice, index) => (
-        <p key={index} className="ui-reveal m-0 text-xs text-dim">
-          {notice.code ? t(`notices.${notice.code.replace(/^assistant\./, '')}`, { ...notice.params, defaultValue: notice.message }) : notice.message}
-        </p>
-      ))}
-      {message.question && (
-        <QuestionCard
-          question={message.question}
-          answering={answering}
-          disabled={!onAnswer || answering !== null}
-          onAnswer={onAnswer && ((optionId, label) => onAnswer(message.id, optionId, label))}
+    <AssistantStepsContext.Provider value={lookup}>
+      <div className="flex flex-col gap-3">
+        {hasVisibleSteps || (live && message.status === 'streaming') ? (
+          <ReplyBody message={message} live={live} loadStep={loadStep} />
+        ) : (
+          message.content !== '' && message.status !== 'streaming' && <MarkdownBlocks body={message.content} />
+        )}
+        <PagePublishBanner
+          state={live ? livePageState : undefined}
+          fallback={message.page_fallback}
         />
-      )}
-      {(message.status === 'failed' || message.status === 'limit' || message.status === 'stopped') && <EndNote message={message} onRetry={onRetry} />}
-      {message.status !== 'streaming' && (
-        <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-dim">
-          <span>
-            {message.model_name && `${message.model_name} · `}
-            {formatRecent(message.created_at, timezone)}
-          </span>
-          <ModelCalls steps={message.steps ?? noSteps} separated />
-          {/* A notice the platform wrote (no model, no run) is no answer to judge. */}
-          {conversationId !== undefined && message.id > 0 && (message.run_id !== null || message.model_name !== '') && (
-            <span className="ml-1">
-              <ReplyFeedback conversationId={conversationId} messageId={message.id} current={feedback} />
+        {pages.length > 0 && <PageArtifactList pages={pages} />}
+        {notices.map((notice, index) => (
+          <p key={index} className="ui-reveal m-0 text-xs text-dim">
+            {notice.code ? t(`notices.${notice.code.replace(/^assistant\./, '')}`, { ...notice.params, defaultValue: notice.message }) : notice.message}
+          </p>
+        ))}
+        {message.question && (
+          <QuestionCard
+            question={message.question}
+            answering={answering}
+            disabled={!onAnswer || answering !== null}
+            onAnswer={onAnswer && ((optionId, label) => onAnswer(message.id, optionId, label))}
+          />
+        )}
+        {(message.status === 'failed' || message.status === 'limit' || message.status === 'stopped') && <EndNote message={message} onRetry={onRetry} />}
+        {message.status !== 'streaming' && (
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-dim">
+            <span>
+              {message.model_name && `${message.model_name} · `}
+              {formatRecent(message.created_at, timezone)}
             </span>
-          )}
-        </div>
-      )}
-    </div>
+            <ModelCalls steps={message.steps ?? noSteps} separated />
+            {!live && conversationId !== undefined && message.id > 0 && message.model_name !== '' && onConvertMessage && (
+              <button
+                type="button"
+                onClick={() => onConvertMessage(message.id)}
+                className="ml-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-dim motion-fast transition-colors hover:bg-panel-2 hover:text-fg"
+              >
+                <FileText size={12} aria-hidden />
+                <span>{t('convert.actionTurn')}</span>
+              </button>
+            )}
+            {/* A notice the platform wrote (no model, no run) is no answer to judge. */}
+            {conversationId !== undefined && message.id > 0 && (message.run_id !== null || message.model_name !== '') && (
+              <span className="ml-1">
+                <ReplyFeedback conversationId={conversationId} messageId={message.id} current={feedback} />
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+    </AssistantStepsContext.Provider>
   );
 });
 
@@ -170,6 +204,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
 export function MessageList({
   messages,
   liveId,
+  livePageState,
   notices,
   loadStep,
   earlier,
@@ -180,9 +215,11 @@ export function MessageList({
   onAnswer,
   compactions,
   conversationId,
+  onConvertMessage,
 }: {
   messages: ShownMessage[];
   liveId: number | null;
+  livePageState?: PagePublishState;
   notices: Notice[];
   loadStep: LoadStep;
   /** Given when older messages exist: shows the button at the top. */
@@ -199,11 +236,22 @@ export function MessageList({
   compactions?: Compaction[];
   /** The stored conversation the messages are of; undefined while it is a new one. */
   conversationId?: number;
+  onConvertMessage?: (messageId: number) => void;
 }) {
   const { t } = useTranslation('assistant');
   const timezone = useTimezone();
   const feedback = useConversationFeedback(conversationId);
   const feedbackOf = useMemo(() => byMessage(feedback.data?.items), [feedback.data]);
+  const conversationByRef = useMemo(() => {
+    const map = new Map<string, Step>();
+    for (const { message } of messages) {
+      if (message.role !== 'assistant' || message.id <= 0) continue;
+      for (const step of message.steps ?? []) {
+        if (step.ref) map.set(`m${message.id}:${step.ref}`, step);
+      }
+    }
+    return map;
+  }, [messages]);
   // A click is the reader's message, but the card already says what was chosen: its bubble is left out.
   const answers = new Set(messages.flatMap(({ message }) => (message.question?.answer ? [message.question.answer.message_id] : [])));
   return (
@@ -231,6 +279,7 @@ export function MessageList({
                 message={message}
                 timezone={timezone}
                 live={message.id === liveId}
+                livePageState={message.id === liveId ? livePageState : undefined}
                 notices={message.id === liveId ? notices : noNotices}
                 loadStep={loadStep}
                 onRetry={message.id === retryId ? onRetry : undefined}
@@ -238,6 +287,8 @@ export function MessageList({
                 onAnswer={message.question?.status === 'pending' ? onAnswer : undefined}
                 conversationId={conversationId}
                 feedback={feedbackOf.get(message.id) ?? null}
+                conversationByRef={conversationByRef}
+                onConvertMessage={onConvertMessage}
               />
             )}
           </div>

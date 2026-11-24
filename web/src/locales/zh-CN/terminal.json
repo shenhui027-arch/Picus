@@ -225,7 +225,14 @@
   },
   "who": {
     "loginAs": "以 {{user}} 登录",
-    "privileged": "以 root 或等同 root 的身份登录，拥有这台机器的完整控制权"
+    "privileged": "以 root 或等同 root 的身份登录，拥有这台机器的完整控制权",
+    "privilegedUnknown": "{{user}} 的权限等同 root",
+    "privLead": "{{user}} {{parts}}",
+    "privSudo": "有 sudo 权限，可提权为 root",
+    "privDocker": "在 docker 组，可经 Docker 取得 root 权限",
+    "privOther": "在 {{groups}} 组，权限等同 root",
+    "listJoin": "、",
+    "partJoin": "；"
   },
   "card": {
     "requester": "申请人",

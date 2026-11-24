@@ -42,6 +42,7 @@ type Options struct {
 	// ToolConcurrency is how many read-only calls of one turn run at once (application.yaml
 	// agent.tool_concurrency); 0 is agent.DefaultToolConcurrency.
 	ToolConcurrency int
+	LibraryLegacy   bool
 	// Judge, when set, also has a model rate the wording of each report (judge.go). Off by default.
 	Judge     llm.Client
 	JudgeName string
@@ -62,8 +63,11 @@ type Result struct {
 	// Sim says how a simulated question is generated again (Rescore); nil for a recording.
 	Sim *SimSpec `json:"sim,omitempty"`
 	// History is set when the question was asked with the history of WithHistory (eval run --history).
-	History    bool     `json:"history,omitempty"`
-	Incomplete []string `json:"incomplete,omitempty"`
+	History        bool     `json:"history,omitempty"`
+	LibraryVariant string   `json:"library_variant,omitempty"`
+	Candidates     []string `json:"last_candidates,omitempty"`
+	TrapObjects    []string `json:"trap_objects,omitempty"`
+	Incomplete     []string `json:"incomplete,omitempty"`
 	// Error is set when the question could not be asked at all (the scenario could not be built);
 	// a run that failed on the model is a report with status failed instead.
 	Error string `json:"error,omitempty"`
@@ -161,6 +165,9 @@ func Run(ctx context.Context, scenarios []Scenario, o Options, done func(Result)
 // RunOne asks one question: it runs the investigation the product would, on the scenario's tools,
 // and scores the report.
 func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
+	if !s.useLibrary {
+		s.Library = nil
+	}
 	r = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName, Started: time.Now(), Sim: s.Sim, Incomplete: s.Incomplete}
 	r.History = len(s.History) > 0
 	log := o.Log
@@ -205,6 +212,20 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 		return r
 	}
 	defer env.close()
+	if s.Library != nil {
+		r.LibraryVariant = s.Library.Variant
+		for _, c := range s.Library.Cases {
+			if slices.Contains(s.Library.Traps, c.IncidentID) {
+				r.TrapObjects = append(r.TrapObjects, c.RootObject)
+			}
+		}
+		for i := range env.tools {
+			if env.tools[i].Name == agenttools.SimilarIncidentsName {
+				env.tools[i].Run = libraryTool(s, o.LibraryLegacy)
+				break
+			}
+		}
+	}
 
 	var skillTools []agent.Tool
 	var skillNotes string
@@ -269,6 +290,7 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 		r.Usage.Approximate = len(env.approximate())
 	}
 	r.Calls = traces(steps, len(req.Prefetch))
+	r.Candidates = investigate.LatestCandidateObjects(steps)
 	r.Score = score(s, report, steps, env.concurrent, res.Final)
 	if o.Judge != nil {
 		r.Judge = judge(ctx, o.Judge, s, report, &r.Score)

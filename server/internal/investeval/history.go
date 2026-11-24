@@ -16,19 +16,20 @@ import (
 // HistoryCase is a case the knowledge base of a simulated question holds: what a reviewed report of
 // an earlier incident left there (investigate.CaseMarkdown).
 type HistoryCase struct {
-	Rejected   bool   `json:"rejected"`
-	IncidentID int64  `json:"incident_id"`
-	ReportID   int64  `json:"report_id"`
-	Title      string `json:"title"`
-	Content    string `json:"content"`
+	SavedAt    time.Time `json:"saved_at,omitzero"`
+	RootObject string    `json:"root_object,omitempty"`
+	Rejected   bool      `json:"rejected"`
+	IncidentID int64     `json:"incident_id"`
+	ReportID   int64     `json:"report_id"`
+	Title      string    `json:"title"`
+	Content    string    `json:"content"`
 }
 
 // WithHistory gives a simulated question the history of a similar incident three days earlier,
 // the same alert on the same service, as people reviewed it: for a question with a root cause, a
 // report confirmed with that root cause; for one with nothing to find, a report rejected because it
 // named the alerting service while nothing had changed. It is the upper bound of what history can
-// do: the history is right. The question keeps its name, so a run with history compares with one
-// without.
+// do: the history is right.
 func WithHistory(s Scenario) (Scenario, error) {
 	if s.Source == SourceSim && s.Incident.ID == 0 {
 		built, _, err := Simulate(s.Sim.Class, s.Sim.Seed, s.Sim.End)
@@ -62,7 +63,7 @@ func WithHistory(s Scenario) (Scenario, error) {
 		return s, nil
 	}
 	title, markdown := investigate.CaseMarkdown(r, past, s.Location())
-	s.History = append(s.History, HistoryCase{Rejected: r.Status == investigate.StatusRejected, IncidentID: past.ID, ReportID: r.ID, Title: title, Content: markdown})
+	s.History = append(s.History, HistoryCase{SavedAt: reviewed, Rejected: r.Status == investigate.StatusRejected, IncidentID: past.ID, ReportID: r.ID, Title: title, Content: markdown})
 	return s, nil
 }
 
@@ -99,7 +100,7 @@ func (k knowledgeHistory) Register(r *httpapi.Router) {
 		for _, c := range k.s.History {
 			if strconv.FormatInt(c.ReportID, 10) == req.PathValue("id") {
 				httpapi.WriteJSON(w, http.StatusOK, map[string]any{"id": c.ReportID, "title": c.Title, "type": "case", "report_id": c.ReportID,
-					"incident_id": c.IncidentID, "body": c.Content})
+					"incident_id": c.IncidentID, "body": c.Content, "imported_at": c.SavedAt})
 				return
 			}
 		}

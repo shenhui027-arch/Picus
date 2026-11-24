@@ -21,6 +21,14 @@
       "notInGrafana": "这个数据源不经 Grafana 访问"
     }
   },
+  "explore": {
+    "title": "数据探索",
+    "tabs": {
+      "metrics": "指标",
+      "logs": "日志",
+      "traces": "调用链"
+    }
+  },
   "services": {
     "title": "服务监控",
     "empty": "还没有发现任何服务",
@@ -58,6 +66,8 @@
     "namespaceFilter": "命名空间筛选",
     "onlyAbnormal": "只看异常 · {{count}}",
     "rate": "{{value}} 次/秒",
+    "cardInstances_one": "{{count}} 个实例",
+    "cardInstances_other": "{{count}} 个实例",
     "liveness": {
       "up": "存活",
       "partial": "部分异常",
@@ -118,6 +128,8 @@
         "host": "主机进程"
       },
       "hostSystem": "主机系统组件",
+      "showRest": "展开其余 {{count}} 个组件",
+      "collapseRest": "只看前 10 个",
       "noMatch": "没有符合条件的组件",
       "alert_one": "{{count}} 个未接入调用链的组件存活检查失败",
       "alert_other": "{{count}} 个未接入调用链的组件存活检查失败",
@@ -139,7 +151,17 @@
     "instancesHint": "实例数来自调用链上报的 service.instance.id",
     "sparkline": {
       "empty": "没有趋势数据",
-      "label": "{{name}} 错误率趋势"
+      "label": "{{name}} 错误率趋势",
+      "peak": "峰值 {{val}}"
+    },
+    "sort": {
+      "label": "排序",
+      "status": "按状态",
+      "name": "按名称",
+      "rps": "按请求量",
+      "errorRate": "按错误率",
+      "p99": "按 P99",
+      "instances": "按实例数"
     },
     "dependencies": {
       "none": "无下游",
@@ -185,6 +207,7 @@
     "queryClose": "关闭查询",
     "chartLabel_one": "{{title}}，{{count}} 条曲线",
     "chartLabel_other": "{{title}}，{{count}} 条曲线",
+    "legendHint": "点击显示/隐藏该序列；双击或按住 Shift 点击只看这一条",
     "panels": {
       "cpu": "CPU 使用率",
       "memory": "内存使用率",
@@ -269,13 +292,27 @@
     "limitHint": "显示最近 {{count}} 条",
     "filters": {
       "service": "服务",
+      "endpoint": "端点",
+      "endpointPlaceholder": "操作或端点名",
       "status": "状态",
       "minDuration": "耗时大于",
+      "durationRange": "耗时",
+      "durationScope": "耗时口径",
+      "scopeTrace": "整条链",
+      "scopeSpan": "单个跨度",
+      "traceIdPlaceholder": "直接跳转 Trace ID",
+      "addTag": "标签过滤",
+      "tagKey": "属性名",
+      "tagValue": "属性值",
+      "applyTag": "添加条件",
       "error": "出错",
       "ok": "正常"
     },
     "list": {
       "label": "调用链列表",
+      "show": "展开列表",
+      "hide": "收起列表",
+      "selectHint": "在左侧选择一条调用链查看详情",
       "table": "调用链",
       "startTime": "开始时间",
       "entry": "入口",
@@ -287,6 +324,19 @@
       "noServices": "还没有服务上报调用链",
       "noServicesHint": "把应用的 OTLP 导出地址指向本平台的 OTel Collector 后，调用链会出现在这里。",
       "noMatch": "这段时间没有符合条件的调用链"
+    },
+    "views": {
+      "tree": "瀑布树",
+      "table": "跨度表",
+      "stats": "服务统计",
+      "logs": "关联日志"
+    },
+    "table": {
+      "selfTime": "自耗时"
+    },
+    "stats": {
+      "errors": "错误数",
+      "share": "耗时占比"
     },
     "detail": {
       "label": "调用链详情",
@@ -300,7 +350,58 @@
       "truncated": "这条调用链有 {{total}} 个跨度，只显示前 {{shown}} 个；完整内容可以在 Grafana 里看",
       "operation": "服务与操作",
       "failure": "{{service}} · {{name}}：{{message}}，耗时 {{duration}}",
-      "defaultFailure": "返回错误"
+      "defaultFailure": "返回错误",
+      "criticalPath": "高亮关键路径",
+      "clockSkew": "{{count}} 个跨度存在时钟偏差",
+      "clockSkewMs": "时钟偏差 {{ms}} ms",
+      "attributes": "跨度属性",
+      "spanLogs": "该跨度关联日志",
+      "noLogs": "未匹配到关联日志",
+      "serviceErrorLogs_one": "同服务这段时间有 {{count}} 条错误日志",
+      "serviceErrorLogs_other": "同服务这段时间有 {{count}} 条错误日志"
+    },
+    "compare": {
+      "title": "慢/快调用链对比",
+      "action": "对比",
+      "close": "退出对比",
+      "slow": "慢链",
+      "normal": "基线链",
+      "delta": "差值",
+      "missingSpan": "缺失",
+      "empty": "两条调用链没有可对齐的相同跨度",
+      "pickFirst": "选为对比基准",
+      "pickSecond": "与已选调用链对比",
+      "withThis": "点此与它做结构对比",
+      "cancel": "取消选择"
+    }
+  },
+  "apm": {
+    "ebpf": "eBPF 无侵入采集",
+    "samplingUnknown": "采样情况未知",
+    "traceMatches": "搜索命中 {{traces}} 条调用链",
+    "traceMatchesLimited": "搜索命中 {{traces}} 条调用链，已达搜索上限",
+    "redObserved": "RED 来自 Prometheus 的 span 指标，仅反映已观测的 span。采样策略和指标生成在采样之前还是之后均未知。",
+    "charts": {
+      "heatmap": "延迟分布热力图"
+    },
+    "heatmap": {
+      "bucket": "延迟分桶",
+      "count": "请求数"
+    },
+    "profiling": {
+      "title": "持续剖析火焰图",
+      "noData": "这段时间没有采集到剖析数据",
+      "searchPlaceholder": "搜索函数或符号",
+      "foldRuntime": "折叠运行时帧",
+      "resetZoom": "还原缩放",
+      "fullscreen": "全屏查看",
+      "hotspots": "自耗时热点函数",
+      "types": {
+        "cpu": "CPU",
+        "alloc": "内存分配",
+        "inuse": "常驻内存",
+        "goroutines": "协程"
+      }
     }
   },
   "errors": {

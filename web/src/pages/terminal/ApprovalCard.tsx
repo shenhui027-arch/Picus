@@ -8,6 +8,7 @@ import type { ActionRequest, TerminalChoice } from '../actions/api';
 import type { Device } from '../devices/api';
 import { useTimezone } from '../incidents/time';
 import { approveDurations, defaultMinutes } from './api';
+import { PrivilegeNote } from './parts';
 
 /** What a terminal request asks for, read from its params (all strings). */
 export function askOf(request: Pick<ActionRequest, 'params'>) {
@@ -150,6 +151,7 @@ export function TerminalCard({ request, device, reason = true, choice, className
       <div aria-hidden={!root} className={cx('motion-base grid transition-[grid-template-rows,opacity]', root ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')}>
         <div className="overflow-hidden"><RootRisk /></div>
       </div>
+      {!root && ask.privileged && <PrivilegeNote user={ask.user} groups={device?.facts.terminal?.privileged_groups} className="mx-4 mb-3 text-xs" />}
       <dl className="m-0 grid grid-cols-3 divide-x divide-line border-t border-line">
         <Cell label={t('requester')}>
           <span className="inline-flex min-w-0 items-center gap-1.5"><Monogram name={requester} size="sm" round /><span className="truncate">{requester}</span></span>

@@ -1,4 +1,10 @@
 {
+  "hubTitle": "知識中心",
+  "tabs": {
+    "documents": "文件管理",
+    "search": "文件檢索",
+    "repos": "程式碼儲存庫"
+  },
   "pack": {
     "choose": "選擇檔案",
     "noFile": "還沒有選擇",
@@ -149,6 +155,11 @@
       "all": "全部",
       "text": "按標題、路徑或維護人篩選",
       "textPlaceholder": "標題、路徑或維護人"
+    },
+    "viewMode": {
+      "label": "檢視切換",
+      "cards": "卡片檢視",
+      "table": "表格檢視"
     },
     "listLabel": "文件列表",
     "columns": {

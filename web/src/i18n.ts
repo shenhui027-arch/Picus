@@ -18,8 +18,17 @@ const backend: BackendModule = {
   type: 'backend',
   init() {},
   read(language, namespace, callback) {
-    import(`./locales/${language}/${namespace}.json`).then(
-      module => callback(null, module.default),
+    const load = (name: string) => import(`./locales/${language}/${name}.json`).then(module => module.default);
+    const resource = namespace === 'incidents'
+      ? Promise.all([load(namespace), ...['Security', 'Fault', 'Anomaly', 'Malware'].map(category => load(`hostRules${category}`))])
+        .then(([incidents, ...checks]) => ({
+          ...incidents,
+          hostCheckTitles: Object.fromEntries((checks as Record<string, { title: string }>[])
+            .flatMap(category => Object.entries(category).map(([id, text]) => [id, text.title]))),
+        }))
+      : load(namespace);
+    resource.then(
+      messages => callback(null, messages),
       error => callback(error, null),
     );
   },

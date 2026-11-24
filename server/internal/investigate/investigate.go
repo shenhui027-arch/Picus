@@ -31,6 +31,7 @@ import (
 	"picus/internal/investigate/toolsets"
 	"picus/internal/jobs"
 	"picus/internal/llm"
+	"picus/internal/pages"
 )
 
 // Models is the part of llm.Service this package uses.
@@ -61,6 +62,7 @@ type Module struct {
 	toolbox      agent.Toolbox
 	api          http.Handler
 	queue        *jobs.Queue
+	pages        *pages.Service
 	log          *slog.Logger
 	limits       agent.Limits
 	rules        AlertRules // see SetAlertRules
@@ -563,6 +565,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	var f finished
 	var session *steerSession
 	var late []SteerNote
+	var pageSteps []agent.Step
 	defer func() {
 		if f.runID == nil {
 			f.durationMS = time.Since(started).Milliseconds()
@@ -623,6 +626,19 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 					return m.anchorToPrimary(saveCtx, tx, reportID)
 				}); err != nil {
 					m.log.Warn("anchor investigation to the group's primary", "report", reportID, "error", err)
+				}
+				if m.pages != nil && reportPageStatus(out.status) {
+					report, err := getReport(saveCtx, tx, reportID)
+					if err != nil {
+						return err
+					}
+					actor := "system"
+					if report.RequestedBy != "" {
+						actor = report.RequestedBy
+					}
+					if err := m.publishReportPage(saveCtx, tx, report, pageSteps, "finished", actor, nil); err != nil {
+						return err
+					}
 				}
 				return m.concluded(saveCtx, tx, reportID)
 			})
@@ -690,7 +706,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			return strings.HasPrefix(tool.Source, "mcp:")
 		})
 	}
-	tools = append(tools, agenttools.TCPInfo(m.api))
+	tools = append(tools, agenttools.TCPInfo(m.api), agenttools.DiskUsage(m.api))
 	var proposing string
 	if settings.AllowPropose && m.proposals != nil {
 		report, err := getReport(ctx, m.pool, reportID)
@@ -787,6 +803,11 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	} else {
 		var suggestOnly bool
 		f.outcome, res, steps, suggestOnly = settleRun(res, steps, run)
+		if m.pages != nil && reportPageStatus(f.status) {
+			pageCtx, done := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+			pageSteps = m.completePageSteps(pageCtx, steps, f.outcome)
+			done()
+		}
 		finalForSeen := res.Final
 		if suggestOnly {
 			finalForSeen = nil

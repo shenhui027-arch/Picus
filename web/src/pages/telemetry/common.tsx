@@ -215,11 +215,13 @@ function cachedNumber(value: number, options?: Intl.NumberFormatOptions): string
   return formatter.format(value);
 }
 
-/** A length with its unit in the current language: 38 ms / 4.20 s / 2.5 min in English, the Chinese unit names in Chinese. */
+/** A length with its unit in the current language: 420 µs / 38 ms / 4.20 s / 2.5 min. */
 export function formatDuration(ms: number): string {
-  const unit = (value: number, name: 'millisecond' | 'second' | 'minute', digits: number) =>
+  const unit = (value: number, name: 'microsecond' | 'millisecond' | 'second' | 'minute', digits: number) =>
     cachedNumber(value, { style: 'unit', unit: name, unitDisplay: 'short', minimumFractionDigits: digits, maximumFractionDigits: digits });
   const abs = Math.abs(ms);
+  if (abs === 0) return unit(0, 'millisecond', 0);
+  if (abs < 0.01) return unit(Math.round(ms * 1000), 'microsecond', 0);
   if (abs < 1) return unit(ms, 'millisecond', 2);
   if (abs < 1000) return unit(Math.round(ms), 'millisecond', 0);
   if (abs < 60_000) return unit(ms / 1000, 'second', 2);
@@ -236,8 +238,16 @@ export function formatUnit(value: number, unit: string): string {
   switch (unit) {
     case 'percent':
       return cachedNumber(value / 100, { style: 'percent', maximumFractionDigits: 1 });
+    case 'ratio':
+      return cachedNumber(value, { style: 'percent', maximumFractionDigits: 2 });
     case 'seconds':
       return formatDuration(value * 1000);
+    case 'ms':
+      return formatDuration(value);
+    case 'rps':
+      return `${cachedNumber(value, { maximumFractionDigits: value >= 100 ? 0 : value >= 10 ? 1 : 2 })}/s`;
+    case 'apdex':
+      return cachedNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 3 });
     case 'count':
       return cachedNumber(Math.round(value), { maximumFractionDigits: 0 });
     case 'bytes':
@@ -265,14 +275,15 @@ interface ExploreRef {
   org_id: number;
 }
 
-interface TelemetryConfig {
+export interface TelemetryConfig {
   grafana_url: string;
+  profiling?: '' | 'pyroscope' | 'parca';
   /** null for a source the configured Grafana cannot show. */
   explore: Record<GrafanaSource, ExploreRef | null>;
 }
 
 /** Where Grafana is reachable from the browser and how it names Picus's data sources. */
-function useTelemetryConfig() {
+export function useTelemetryConfig() {
   return useQuery({ queryKey: ['telemetry', 'config'], queryFn: () => api<TelemetryConfig>('/telemetry/config'), staleTime: 5 * 60_000 });
 }
 
