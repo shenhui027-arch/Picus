@@ -1,0 +1,457 @@
+package investigate
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/agent"
+	"picus/internal/auth"
+	"picus/internal/incidents"
+	"picus/internal/pages"
+	"picus/internal/textutil"
+)
+
+func (m *Module) SetPages(service *pages.Service) { m.pages = service }
+
+type reportEvent struct {
+	At    time.Time `json:"at"`
+	Kind  string    `json:"kind"`
+	Label string    `json:"label"`
+}
+
+func reportPageStatus(status string) bool {
+	switch status {
+	case StatusAwaitingReview, StatusConfirmed, StatusRejected, StatusInconclusive:
+		return true
+	}
+	return false
+}
+
+func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, steps []agent.Step, key, actor string, createdBy *int64) error {
+	if m.pages == nil || !reportPageStatus(r.Status) {
+		return nil
+	}
+	var inc incidents.Incident
+	err := tx.QueryRow(ctx, `SELECT title, service, object, started_at FROM incidents WHERE id = $1`, r.IncidentID).
+		Scan(&inc.Title, &inc.Service, &inc.Object, &inc.StartedAt)
+	if err != nil {
+		return fmt.Errorf("load page incident for report %d: %w", r.ID, err)
+	}
+	events, err := reportIncidentEvents(ctx, tx, r, inc)
+	if err != nil {
+		return err
+	}
+	language := r.Language
+	if !agent.KnownLanguage(language) {
+		language = m.language
+	}
+	object := cmp.Or(r.Object, inc.Object, inc.Service)
+	var ownerID *int64
+	if r.RequestedBy != "" {
+		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE username = $1`, r.RequestedBy).Scan(&ownerID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	}
+	if createdBy == nil && actor == r.RequestedBy {
+		createdBy = ownerID
+	}
+	doc, snapshot, err := buildReportPage(r, steps, inc.Title, object, language, events)
+	if err != nil {
+		return fmt.Errorf("resolve page for report %d: %w", r.ID, err)
+	}
+	return m.pages.Publish(ctx, tx, pages.Publication{
+		Kind: "investigation", SourceType: "report", SourceID: r.ID, OwnerID: ownerID, Status: r.Status,
+		Language: language, Object: object, TemplateKey: "rca-investigation", MinRole: "viewer",
+		RunID: r.RunID, CreatedBy: createdBy, PublishKey: key, Actor: actor, Document: doc, Snapshot: snapshot,
+	})
+}
+
+func buildReportPage(r Report, steps []agent.Step, title, object, language string, incidentEvents []reportEvent) (pages.Document, pages.Snapshot, error) {
+	reportRef := fmt.Sprintf("report:%d", r.ID)
+	incidentRef := fmt.Sprintf("incident:%d", r.IncidentID)
+	p := pages.ReportPage{
+		Language: language, Title: title, Headline: r.Headline, Conclusion: cmp.Or(r.RootCause, r.NoFault),
+		Status: r.Status, LegacyRefutation: r.Refutation, ReportRef: reportRef, IncidentRef: incidentRef,
+		HasObject: object != "", HasAgreement: r.Agreement != "",
+		Gaps: slices.Clone(r.Gaps),
+	}
+	for _, gap := range r.SystemGaps {
+		if message := GapText(gap); message != "" {
+			p.Gaps = append(p.Gaps, message)
+		}
+	}
+	byRef, _ := citable(steps)
+	sources := make(map[string]pages.Source)
+	add := func(ref string) bool {
+		step, ok := byRef[ref]
+		if !ok {
+			return false
+		}
+		if source, ok := origin(step, byRef); ok {
+			sources[ref] = pageStep(ref, source, r.ID)
+			return true
+		}
+		return false
+	}
+	for _, evidence := range r.Evidence {
+		if !add(evidence.Ref) {
+			if evidence.Ref == "" || evidence.Tool == "" {
+				continue
+			}
+			// Historical reports keep their original citation, finding and tool after steps expire.
+			sources[evidence.Ref] = pages.Source{Ref: evidence.Ref, Kind: evidence.Tool, State: "unknown", MinRole: "viewer", SourceType: "report", SourceID: r.ID}
+		}
+		p.Refs = append(p.Refs, evidence.Ref)
+		p.Evidence = append(p.Evidence, pages.EvidenceRow{Ref: evidence.Ref, Finding: evidence.Finding})
+	}
+	for _, check := range r.RefutationChecks {
+		var refs []string
+		for _, ref := range check.Refs {
+			if add(ref) || sources[ref].Ref != "" {
+				refs = append(refs, ref)
+			}
+		}
+		result := "unknown"
+		if len(refs) == len(check.Refs) && len(refs) > 0 {
+			switch check.Result {
+			case "held":
+				result = "pass"
+			case "refuted":
+				result = "fail"
+			}
+		}
+		p.Checks = append(p.Checks, pages.Item{Text: check.Check, Refs: refs, Result: result})
+		p.Refs = append(p.Refs, refs...)
+	}
+	for i := len(steps) - 1; i >= 0; i-- {
+		if s := steps[i]; isCandidatesCall(s) && add(s.Ref) {
+			if _, _, verdict := readCandidates(string(sources[s.Ref].Result)); verdict != "" {
+				p.CandidatesRef = s.Ref
+				p.Refs = append(p.Refs, s.Ref)
+			}
+			break
+		}
+	}
+	for i := len(steps) - 1; i >= 0; i-- {
+		s := steps[i]
+		if s.Name == "get_restarts" && add(s.Ref) && len(sources[s.Ref].Result) > 0 {
+			p.TimelineRefs = []string{s.Ref}
+			break
+		}
+	}
+	var affected struct {
+		Affected []string `json:"affected"`
+	}
+	if p.CandidatesRef != "" {
+		_ = json.Unmarshal(sources[p.CandidatesRef].Result, &affected)
+		candidates, _, _ := readCandidates(string(sources[p.CandidatesRef].Result))
+		if r.Status != StatusInconclusive && r.RootCause != "" && slices.Contains(candidates, r.Candidate) {
+			p.Verdicts = append(p.Verdicts, pages.Verdict{ID: r.Candidate, Status: "adopted"})
+		}
+		conclusion := conclusionRootCause
+		if r.NoFault != "" {
+			conclusion = conclusionNoFault
+		}
+		comparison := compareWithCandidates(submission{Conclusion: conclusion, RootCause: r.RootCause, Candidate: r.Candidate, Object: r.Object}, steps)
+		seen := map[string]bool{r.Candidate: true}
+		for _, v := range r.RuledOut {
+			if seen[v.Candidate] || !slices.Contains(candidates, v.Candidate) {
+				continue
+			}
+			var refs []string
+			first := len(candidates) > 0 && v.Candidate == candidates[0]
+			addRefs := func(candidates []string) {
+				for _, ref := range candidates {
+					if !slices.Contains(refs, ref) && (!first || refutes(ref, comparison, byRef)) && add(ref) {
+						refs = append(refs, ref)
+					}
+				}
+			}
+			addRefs(delimited(refMention, v.Reason))
+			if first && len(refs) == 0 {
+				addRefs(delimited(refMention, r.Refutation))
+				for _, check := range r.RefutationChecks {
+					if check.Result == "refuted" {
+						addRefs(check.Refs)
+					}
+				}
+			}
+			if len(refs) > 0 {
+				p.Verdicts = append(p.Verdicts, pages.Verdict{ID: v.Candidate, Status: "excluded", Reason: v.Reason, Refs: refs})
+				seen[v.Candidate] = true
+			}
+		}
+	}
+	for i := len(steps) - 1; i >= 0; i-- {
+		step := steps[i]
+		if step.Name != "get_topology" || !add(step.Ref) || object == "" {
+			continue
+		}
+		var graph struct {
+			Node struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"node"`
+			Nodes []json.RawMessage `json:"nodes"`
+		}
+		if json.Unmarshal(sources[step.Ref].Result, &graph) == nil && (graph.Node.Name == object || graph.Node.ID == object) && len(graph.Nodes) > 0 {
+			p.TopologyRef, p.TopologyCenter = step.Ref, cmp.Or(graph.Node.ID, graph.Node.Name)
+			for _, raw := range graph.Nodes {
+				var node struct {
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				}
+				if json.Unmarshal(raw, &node) == nil && node.ID != "" && len(node.ID) <= 120 &&
+					(node.Name == object || node.ID == object || slices.Contains(affected.Affected, node.Name)) {
+					p.TopologyHighlight = append(p.TopologyHighlight, node.ID)
+					if len(p.TopologyHighlight) == 8 {
+						break
+					}
+				}
+			}
+			break
+		}
+	}
+	gaps := make([]string, 0, 2)
+	if p.CandidatesRef == "" {
+		gaps = append(gaps, reportPageText(language, "未保留可用的算法候选结果", "未保留可用的演算法候選結果", "Algorithm candidates unavailable"))
+	}
+	if p.TopologyRef == "" && object != "" {
+		gaps = append(gaps, reportPageText(language, "未取得该对象的影响拓扑", "未取得該物件的影響拓撲", "Impact topology unavailable"))
+	}
+	p.Gaps = append(gaps, p.Gaps...)
+	var reportEvents []reportEvent
+	for _, event := range []struct {
+		at   *time.Time
+		kind string
+	}{
+		{r.WindowStart, "onset"}, {r.WindowEnd, "window_end"},
+		{r.StartedAt, "investigation_started"}, {r.FinishedAt, "investigation_finished"},
+	} {
+		if event.at != nil {
+			reportEvents = append(reportEvents, reportEvent{At: *event.at, Kind: event.kind})
+		}
+	}
+	reportData, err := json.Marshal(map[string]any{
+		"evidence_count": len(r.Evidence), "gap_count": len(p.Gaps), "check_count": len(r.RefutationChecks),
+		"duration_ms": r.DurationMS, "agreement": r.Agreement, "object": object,
+		"status": r.Status, "started_at": r.StartedAt, "finished_at": r.FinishedAt, "events": reportEvents,
+	})
+	if err != nil {
+		return pages.Document{}, pages.Snapshot{}, err
+	}
+	incidentData, err := json.Marshal(map[string]any{"events": incidentEvents})
+	if err != nil {
+		return pages.Document{}, pages.Snapshot{}, err
+	}
+	sources[reportRef] = pages.Source{Ref: reportRef, Kind: "report", SourceType: "report", SourceID: r.ID, MinRole: "viewer", Result: reportData}
+	sources[incidentRef] = pages.Source{Ref: incidentRef, Kind: "incident", SourceType: "incident", SourceID: r.IncidentID, MinRole: "viewer", Result: incidentData}
+	doc := pages.FromReport(p, sources)
+	snapshot, err := pages.Resolve(doc, language, sources)
+	return doc, snapshot, err
+}
+
+func reportPageText(language, simplified, traditional, english string) string {
+	switch language {
+	case "en":
+		return english
+	case "zh-TW":
+		return traditional
+	}
+	return simplified
+}
+
+func reportIncidentEvents(ctx context.Context, tx pgx.Tx, r Report, inc incidents.Incident) ([]reportEvent, error) {
+	rows, err := tx.Query(ctx, `SELECT id, at, kind, actor, code, params, text FROM incident_timeline
+		WHERE incident_id = $1 AND ($2::timestamptz IS NULL OR at <= $2)
+		ORDER BY id DESC LIMIT 120`, r.IncidentID, r.FinishedAt)
+	if err != nil {
+		return nil, err
+	}
+	timeline, err := pgx.CollectRows(rows, pgx.RowToStructByName[incidents.TimelineEntry])
+	if err != nil {
+		return nil, err
+	}
+	episode := thisEpisode(timeline)
+	events := []reportEvent{{At: anchor(inc, episode), Kind: "alert"}}
+	for _, t := range episode {
+		kind := cmp.Or(t.Code, t.Kind)
+		switch kind {
+		case incidents.TimelineAutoResolved, incidents.TimelineMarkedResolved:
+			kind = "recovery"
+		}
+		events = append(events, reportEvent{At: t.At, Kind: kind, Label: textutil.ClipRunes(t.Line(), 119)})
+	}
+	return events, nil
+}
+
+// reviewPageSteps gathers retained material for a legacy report before a review takes a pooled
+// transaction. Most reviews already have a frozen page and do no step reads.
+func (m *Module) reviewPageSteps(ctx context.Context, id int64) []agent.Step {
+	if m.pages == nil {
+		return nil
+	}
+	r, err := scanReport(m.pool.QueryRow(ctx, `SELECT `+reportColumns+` FROM investigation_reports
+		WHERE id = $1 AND run_id IS NOT NULL AND NOT EXISTS (
+			SELECT 1 FROM pages WHERE source_type = 'report' AND source_id = $1)`, id))
+	if errors.Is(err, errNotFound) {
+		return nil
+	}
+	var steps []agent.Step
+	if err == nil {
+		steps, err = m.storedPageSteps(ctx, r)
+	}
+	if err != nil {
+		m.log.Warn("read retained steps for legacy report page", "report", id, "error", err)
+	}
+	return steps
+}
+
+func (m *Module) storedPageSteps(ctx context.Context, r Report) ([]agent.Step, error) {
+	if r.RunID == nil {
+		return nil, nil
+	}
+	steps, err := m.runner.Steps(ctx, *r.RunID)
+	if err != nil {
+		return nil, err
+	}
+	return m.completePageSteps(ctx, steps, outcome{evidence: r.Evidence, refutationChecks: r.RefutationChecks, ruledOut: r.RuledOut}), nil
+}
+
+func (m *Module) reviewPage(ctx context.Context, tx pgx.Tx, r Report, user auth.User, steps []agent.Step) error {
+	if m.pages == nil {
+		return nil
+	}
+	var changedAt time.Time
+	if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&changedAt); err != nil {
+		return err
+	}
+	key := r.Status + ":" + changedAt.UTC().Format(time.RFC3339Nano)
+	found, err := m.pages.RepublishStatus(ctx, tx, "report", r.ID, r.Status, key, user.Username, &user.ID)
+	if err != nil || found {
+		return err
+	}
+	return m.publishReportPage(ctx, tx, r, steps, key, user.Username, &user.ID)
+}
+
+// completePageSteps asks the existing agent reader for the original, masked result of the few
+// calls needed by the page. Steps unrelated to the document keep their compact summaries.
+func (m *Module) completePageSteps(ctx context.Context, steps []agent.Step, out outcome) []agent.Step {
+	reader, ok := m.runner.(interface {
+		Step(context.Context, int64) (agent.Step, error)
+	})
+	if !ok {
+		return steps
+	}
+	byRef, _ := citable(steps)
+	wanted := map[string]bool{}
+	add := func(ref string) {
+		if source, ok := origin(byRef[ref], byRef); ok {
+			wanted[source.Ref] = true
+		}
+	}
+	for _, e := range out.evidence {
+		add(e.Ref)
+	}
+	for _, check := range out.refutationChecks {
+		for _, ref := range check.Refs {
+			add(ref)
+		}
+	}
+	for _, ruledOut := range out.ruledOut {
+		for _, ref := range delimited(refMention, ruledOut.Reason) {
+			add(ref)
+		}
+	}
+	var haveCandidates, haveTopology, haveRestarts bool
+	for i := len(steps) - 1; i >= 0; i-- {
+		s := steps[i]
+		switch {
+		case !haveCandidates && isCandidatesCall(s):
+			haveCandidates = true
+			add(s.Ref)
+		case !haveTopology && s.Name == "get_topology" && s.Status == agent.StepOK:
+			haveTopology = true
+			add(s.Ref)
+		case !haveRestarts && s.Name == "get_restarts" && s.Status == agent.StepOK:
+			haveRestarts = true
+			add(s.Ref)
+		}
+	}
+	steps = slices.Clone(steps)
+	for i, s := range steps {
+		if wanted[s.Ref] && s.ID > 0 && (s.Truncated || s.Concluded) && s.FullResult == "" {
+			if full, err := reader.Step(ctx, s.ID); err == nil {
+				steps[i].FullResult = full.FullResult
+			}
+		}
+	}
+	return steps
+}
+
+// BackfillPages projects retained v0.1.0 reports in bounded batches. The source row lock and a
+// second existence check keep this idempotent with live completion and review.
+func (m *Module) BackfillPages(ctx context.Context) error {
+	if m.pages == nil {
+		return nil
+	}
+	rows, err := m.pool.Query(ctx, `SELECT r.id FROM investigation_reports r
+		WHERE r.status IN ('awaiting_review','confirmed','rejected','inconclusive') AND r.finished_at IS NOT NULL
+		  AND (r.root_cause <> '' OR r.no_fault <> '' OR r.evidence <> '[]'::jsonb OR r.gaps <> '[]'::jsonb)
+		  AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.source_type = 'report' AND p.source_id = r.id)
+		ORDER BY r.finished_at DESC, r.id DESC LIMIT 20`)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return err
+	}
+	var failures error
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(failures, err)
+		}
+		r, err := getReport(ctx, m.pool, id)
+		if errors.Is(err, errNotFound) {
+			continue
+		}
+		if err != nil {
+			failures = errors.Join(failures, fmt.Errorf("read historical report %d: %w", id, err))
+			continue
+		}
+		steps, err := m.storedPageSteps(ctx, r)
+		if err != nil {
+			failures = errors.Join(failures, fmt.Errorf("read steps of historical report %d: %w", id, err))
+			continue
+		}
+		if err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+			var locked int64
+			if err := tx.QueryRow(ctx, `SELECT id FROM investigation_reports WHERE id = $1 FOR UPDATE`, id).Scan(&locked); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				return err
+			}
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pages WHERE source_type = 'report' AND source_id = $1)`, id).Scan(&exists); err != nil || exists {
+				return err
+			}
+			report, err := getReport(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			return m.publishReportPage(ctx, tx, report, steps, "finished", "system", nil)
+		}); err != nil {
+			failures = errors.Join(failures, fmt.Errorf("backfill historical report %d: %w", id, err))
+		}
+	}
+	return failures
+}

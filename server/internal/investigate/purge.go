@@ -40,7 +40,7 @@ func (m *Module) purge(ctx context.Context) error {
 }
 
 func (m *Module) purgeBatch(ctx context.Context) (int, error) {
-	rows, err := m.pool.Query(ctx, `SELECT id, run_id, earlier_runs, evidence FROM investigation_reports
+	rows, err := m.pool.Query(ctx, `SELECT id, run_id, earlier_runs, evidence, refutation_checks FROM investigation_reports
 		WHERE process_purged_at IS NULL AND (run_id IS NOT NULL OR cardinality(earlier_runs) > 0) AND finished_at < now() - make_interval(secs => $1)
 		ORDER BY id LIMIT $2`, m.retention.Seconds(), purgeLimit)
 	if err != nil {
@@ -51,6 +51,7 @@ func (m *Module) purgeBatch(ctx context.Context) (int, error) {
 		RunID       *int64
 		EarlierRuns []int64
 		Evidence    []byte
+		Checks      []RefutationCheck
 	}
 	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[due])
 	if err != nil {
@@ -66,6 +67,23 @@ func (m *Module) purgeBatch(ctx context.Context) (int, error) {
 			for _, e := range evidence {
 				if e.StepID > 0 {
 					keep = append(keep, e.StepID)
+				}
+			}
+			if len(r.Checks) > 0 {
+				steps, err := m.runner.Steps(ctx, *r.RunID)
+				if err != nil {
+					return 0, err
+				}
+				byRef, _ := citable(steps)
+				for _, c := range r.Checks {
+					for _, ref := range c.Refs {
+						if step, ok := byRef[ref]; ok {
+							keep = append(keep, step.ID)
+							if source, ok := origin(step, byRef); ok && source.ID != step.ID {
+								keep = append(keep, source.ID)
+							}
+						}
+					}
 				}
 			}
 			for _, tool := range []string{candidatesTool, agenttools.SimilarIncidentsName} {
