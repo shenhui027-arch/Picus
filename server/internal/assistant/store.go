@@ -11,6 +11,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/llm"
+	"picus/internal/pages"
 )
 
 var (
@@ -52,19 +53,20 @@ type Conversation struct {
 
 // Message is one turn. Steps is set on assistant messages only, so a user message has no key.
 type Message struct {
-	ID          int64          `json:"id"`
-	Role        string         `json:"role"`
-	Content     string         `json:"content"`
-	Status      string         `json:"status"`
-	Error       string         `json:"error"`
-	Notice      string         `json:"notice"`
-	NoticeCode  string         `json:"notice_code,omitempty"`
-	ErrorCode   string         `json:"error_code,omitempty"`
-	ErrorParams map[string]any `json:"error_params,omitempty"`
-	ModelName   string         `json:"model_name"`
-	RunID       *int64         `json:"run_id"`
-	CreatedAt   time.Time      `json:"created_at"`
-	Steps       *[]agent.Step  `json:"steps,omitempty"`
+	ID          int64           `json:"id"`
+	Role        string          `json:"role"`
+	Content     string          `json:"content"`
+	Status      string          `json:"status"`
+	Error       string          `json:"error"`
+	Notice      string          `json:"notice"`
+	NoticeCode  string          `json:"notice_code,omitempty"`
+	ErrorCode   string          `json:"error_code,omitempty"`
+	ErrorParams map[string]any  `json:"error_params,omitempty"`
+	ModelName   string          `json:"model_name"`
+	RunID       *int64          `json:"run_id"`
+	CreatedAt   time.Time       `json:"created_at"`
+	Steps       *[]agent.Step   `json:"steps,omitempty"`
+	Pages       []pages.Receipt `json:"pages,omitempty"`
 	// Question is set on a reply that ended by asking the person (ask_user).
 	Question *Question `json:"question,omitempty"`
 	// Reasoning is the thinking of a reply's last model turn, which goes back with the reply on later
@@ -78,7 +80,7 @@ func isNotice(m Message) bool {
 }
 
 const conversationColumns = `id, title, model_id, role_cap, created_at, updated_at`
-const messageColumns = `id, role, content, status, error, notice, model_name, run_id, created_at, question, notice_code, error_code, error_params`
+const messageColumns = `id, role, content, status, error, notice, model_name, run_id, created_at, question, notice_code, error_code, error_params, page_receipts`
 
 func scanConversation(row pgx.Row) (Conversation, error) {
 	var c Conversation
@@ -90,7 +92,7 @@ func scanConversation(row pgx.Row) (Conversation, error) {
 func scanMessage(row pgx.Row, extra ...any) (Message, error) {
 	var m Message
 	err := row.Scan(append([]any{&m.ID, &m.Role, &m.Content, &m.Status, &m.Error, &m.Notice, &m.ModelName, &m.RunID, &m.CreatedAt, &m.Question,
-		&m.NoticeCode, &m.ErrorCode, &m.ErrorParams}, extra...)...)
+		&m.NoticeCode, &m.ErrorCode, &m.ErrorParams, &m.Pages}, extra...)...)
 	return m, err
 }
 

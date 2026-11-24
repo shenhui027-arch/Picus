@@ -30,6 +30,7 @@ type Source struct {
 }
 
 type Snapshot struct {
+	Timezone string          `json:"timezone,omitempty"`
 	Header   ResolvedHeader  `json:"header"`
 	Blocks   []ResolvedBlock `json:"blocks"`
 	Sources  []Source        `json:"sources"`
@@ -161,6 +162,11 @@ func Resolve(doc Document, language string, sources map[string]Source) (Snapshot
 	if err != nil {
 		return Snapshot{}, err
 	}
+	return ResolveValidated(checked, sources)
+}
+
+// ResolveValidated materializes a document already normalized by Validate.
+func ResolveValidated(checked Document, sources map[string]Source) (Snapshot, error) {
 	r := newResolver(sources)
 	out := Snapshot{Blocks: make([]ResolvedBlock, 0, len(checked.Blocks)), Sources: []Source{}}
 	allRefs := map[string]bool{}

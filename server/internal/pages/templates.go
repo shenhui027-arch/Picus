@@ -55,6 +55,10 @@ type TemplateLayout struct {
 // that the available bindings can populate. Only platform report projections may allow gaps
 // in required slots; a supplied invalid binding is always an error.
 func (t PageTemplate) Bind(bindings map[string]TemplateBinding, sources map[string]Source, allowRequiredGaps bool) (TemplateLayout, []Issue) {
+	return t.bind(bindings, sources, allowRequiredGaps, false)
+}
+
+func (t PageTemplate) bind(bindings map[string]TemplateBinding, sources map[string]Source, allowRequiredGaps, conversion bool) (TemplateLayout, []Issue) {
 	layout := TemplateLayout{Blocks: []TemplateBlock{}, Cover: []string{}, Missing: []string{}}
 	var issues []Issue
 	addIssue := func(at, code, hint string) {
@@ -69,7 +73,7 @@ func (t PageTemplate) Bind(bindings map[string]TemplateBinding, sources map[stri
 		binding, ok := bindings[slot.Key]
 		if !ok {
 			layout.Missing = append(layout.Missing, slot.Key)
-			if slot.Required && !(allowRequiredGaps && (t.Key == "rca-investigation" || t.Key == "scheduled-inspection")) {
+			if slot.Required && !conversion && !(allowRequiredGaps && (t.Key == "rca-investigation" || t.Key == "scheduled-inspection")) {
 				addIssue(slot.Key, "template_slot_required", slot.Label)
 			}
 			continue
@@ -78,6 +82,10 @@ func (t PageTemplate) Bind(bindings map[string]TemplateBinding, sources map[stri
 		switch {
 		case !ok || binding.Ref == "":
 			addIssue(slot.Key, "ref_not_found", slot.Label)
+		case source.Expired:
+			addIssue(slot.Key, "ref_expired", "query the source again")
+		case source.Forbidden:
+			addIssue(slot.Key, "ref_forbidden", "choose an authorized source")
 		case !slices.Contains(slot.Sources, SlotSource{source.Kind, binding.Pick}):
 			addIssue(slot.Key, "template_slot_mismatch", slot.Label)
 		default:

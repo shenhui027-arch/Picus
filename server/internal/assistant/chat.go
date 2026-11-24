@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/agent"
+	"picus/internal/agenttools"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/llm"
@@ -35,6 +36,7 @@ type replyOptions struct {
 	UseKnowledge bool   `json:"use_knowledge"`
 	Reasoning    string `json:"reasoning"`
 	Language     string `json:"language"`
+	ReplyTo      int64  `json:"reply_to_message_id,omitempty"`
 	// Context is the page object the asker is looking at; it only shapes this turn and is not stored.
 	Context *pageContext `json:"context"`
 }
@@ -244,6 +246,15 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	// Only here, in the console, is someone there to answer.
 	ask := &asking{inARow: questionsInARow(turn.prior, turn.user.ID), fixed: m.cursorQuestions}
 	tools = m.replyTools(ctx, tools, asker, id, turn.content, opts.UseKnowledge, ask)
+	var pageHistory []historyPageRef
+	if m.pages != nil {
+		p := pageRefs{db: m.pool, user: asker, conversation: id, before: turn.assistant.ID, tools: pageReadTools(tools)}
+		pageHistory, err = p.history(ctx, opts.ReplyTo)
+		if err != nil {
+			m.log.Warn("list available page references", "conversation", id, "error", err)
+		}
+		tools = append(tools, m.pageTool(turn, tools, opts.Language))
+	}
 	content := turn.content
 	if q := answeredBy(turn.prior)[turn.user.ID]; q != nil {
 		content = q.framedAnswer()
@@ -270,7 +281,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 
 	in := runInput{client: client, model: model, tools: tools, language: opts.Language,
 		instructions: m.instructionsFor(ctx, instructions, opts.Language), reasoning: opts.Reasoning,
-		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask, steering: steering}
+		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask, steering: steering, pageHistory: pageHistory}
 	onCompact := func() {
 		stream.send("notice", map[string]string{"message": "正在压缩较早的对话", "code": "assistant.compacting"})
 	}
@@ -294,6 +305,11 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	defer cancel()
 	// On failure the reply keeps the empty step list it was started with.
 	finished := []Message{reply}
+	if m.pages != nil {
+		if err := m.pool.QueryRow(saveCtx, `SELECT page_receipts FROM assistant_messages WHERE id = $1`, reply.ID).Scan(&finished[0].Pages); err != nil {
+			m.log.Error("load published pages for reply", "message", reply.ID, "error", err)
+		}
+	}
 	if err := m.attachSteps(saveCtx, finished); err != nil {
 		m.log.Error("load steps for reply", "message", reply.ID, "error", err)
 	}
@@ -324,6 +340,7 @@ type runInput struct {
 	instructions string
 	language     string // of the reply, and of a summary written for it
 	history      []llm.Message
+	pageHistory  []historyPageRef
 	truncated    bool // older turns were left out of history
 	tools        []agent.Tool
 	loaded       []string // tools loaded earlier in the conversation
@@ -595,6 +612,11 @@ func (m *Module) save(ctx context.Context, conversationID int64, reply Message, 
 			return fmt.Errorf("delete run: %w", err)
 		}
 	}
+	if m.pages != nil {
+		if err := indexPageRefs(ctx, tx, reply.ID, reply.RunID); err != nil {
+			return fmt.Errorf("index page references: %w", err)
+		}
+	}
 	return tx.Commit(ctx)
 }
 
@@ -665,6 +687,13 @@ func forward(s *stream, e agent.Event) {
 	case agent.EventThinking:
 		s.send("thinking", map[string]any{"delta": e.Delta, "parent_step_id": e.ParentStepID})
 	case agent.EventStepStart, agent.EventStepEnd:
+		if receipt, ok := pageReceipt(*e.Step); ok {
+			s.send("page", receipt)
+			return
+		}
+		if e.Step.Name == agenttools.PublishPageName {
+			return
+		}
 		step := publicStep(*e.Step)
 		step.Result, step.FullResult = "", "" // fetched with the step when its row is opened
 		s.send(e.Type, map[string]any{"step": step})

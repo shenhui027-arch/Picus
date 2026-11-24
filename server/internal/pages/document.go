@@ -113,6 +113,7 @@ type Block struct {
 	Center       string              `json:"center,omitempty"`
 	Unit         string              `json:"unit,omitempty"`
 	Orientation  string              `json:"orientation,omitempty"`
+	Stack        bool                `json:"stack,omitempty"`
 	Depth        int                 `json:"depth,omitempty"`
 	Limit        int                 `json:"limit,omitempty"`
 	Refs         []string            `json:"refs,omitempty"`
@@ -159,15 +160,35 @@ func (b *Block) UnmarshalJSON(raw []byte) error {
 		blockAlias
 		Rows json.RawMessage `json:"rows"`
 	}
-	if err := strictJSON(raw, &in); err != nil {
-		return err
-	}
-	allowed, ok := blockFields[in.Type]
+	var kind string
+	_ = json.Unmarshal(fields["type"], &kind)
+	allowed, ok := blockFields[kind]
 	if !ok {
 		return Issue{At: "type", Code: "schema_invalid", Hint: "unknown block type"}
 	}
 	if err := checkFields(fields, "type key title title_key width fold cover "+allowed); err != nil {
 		return err
+	}
+	if err := strictJSON(raw, &in); err != nil {
+		return err
+	}
+	if kind == "chart" {
+		for _, field := range []struct{ key, allowed string }{
+			{"threshold_ref", "label ref pick series unit"},
+			{"highlight", "ids text start end"},
+		} {
+			rawField := bytes.TrimSpace(fields[field.key])
+			if len(rawField) == 0 || rawField[0] != '{' {
+				continue
+			}
+			var nested map[string]json.RawMessage
+			if err := json.Unmarshal(rawField, &nested); err != nil {
+				return atIssue(field.key, err)
+			}
+			if err := checkFields(nested, field.allowed); err != nil {
+				return atIssue(field.key, err)
+			}
+		}
 	}
 	if rawItems := fields["items"]; len(rawItems) > 0 {
 		var items []map[string]json.RawMessage
@@ -221,7 +242,7 @@ var blockFields = map[string]string{
 	"action_list": "items",
 	"waterfall":   "ref pick highlight",
 	"log_excerpt": "ref pick rows highlight",
-	"chart":       "kind ref pick series unit limit orientation highlight threshold_ref",
+	"chart":       "kind ref pick series unit limit orientation highlight threshold_ref stack",
 }
 
 var itemFields = map[string]string{
@@ -233,7 +254,12 @@ var itemFields = map[string]string{
 
 func checkFields(fields map[string]json.RawMessage, allowed string) error {
 	ok := strings.Fields(allowed)
+	names := make([]string, 0, len(fields))
 	for field := range fields {
+		names = append(names, field)
+	}
+	slices.Sort(names)
+	for _, field := range names {
 		if !slices.Contains(ok, field) {
 			return Issue{At: field, Code: "schema_invalid", Hint: "field is not allowed"}
 		}
@@ -510,6 +536,13 @@ func validateBlock(b Block, language string) error {
 		if oneOf(b.Kind, "line", "area") && (len(b.Series) > 3 || b.Limit > 0 && b.Limit < 4) {
 			return bad("series", "line and area support up to three series and need at least four points when a limit is specified")
 		}
+		if !short(b.Unit, 24) || (b.Stack && !oneOf(b.Kind, "bar", "stacked_bar")) {
+			return bad("unit", "unit is limited to 24 characters and stack is only available for bars")
+		}
+		if len(b.Series) > 0 && (len(b.Series) != 1 || len(b.Series[0]) != 1 || !keyPattern.MatchString(b.Series[0]["by"]) ||
+			!oneOf(b.Kind, "line", "area", "bar", "stacked_bar", "pie", "donut")) {
+			return bad("series", "use a single {by: label} on line, area, bar, pie or donut charts")
+		}
 	}
 	if oneOf(b.Type, "ranking", "table", "scorecard", "waterfall", "log_excerpt", "chart") && (b.Ref == "" || !present(b.Pick)) {
 		return bad("ref", "block requires a registered ref and pick")
@@ -572,4 +605,15 @@ func atIssue(at string, err error) error {
 		return issue
 	}
 	return Issue{At: at, Code: "schema_invalid", Hint: err.Error()}
+}
+
+// References lists document dependencies in display order.
+func References(doc Document) []string {
+	var refs []string
+	for _, b := range doc.Blocks {
+		for _, ref := range blockRefs(b) {
+			refs = appendRef(refs, ref)
+		}
+	}
+	return refs
 }

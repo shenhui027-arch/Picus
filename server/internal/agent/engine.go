@@ -214,7 +214,8 @@ type loop struct {
 
 	calls map[string]int // how often each call, in the form sameCall gives, came in this loop
 
-	blankCuts int // turns in a row cut off at the output limit with neither text nor a call
+	blankCuts int  // turns in a row cut off at the output limit with neither text nor a call
+	textOnly  bool // a checked tool asked to finish the reply in text
 
 	prefetch  int      // bytes of the prefetched results in the first user message; coordinator only
 	results   []result // results of tool calls carried out, in messages, oldest first
@@ -222,7 +223,7 @@ type loop struct {
 	lastBytes int      // size of the request of that turn
 }
 
-func (l *loop) allows(name string) bool { return slices.Contains(l.tools, name) }
+func (l *loop) allows(name string) bool { return !l.textOnly && slices.Contains(l.tools, name) }
 
 // available lists what a loop may call, for a model that called something else.
 func (r *run) available(l *loop) []string {
@@ -356,6 +357,9 @@ func (r *run) loop(l *loop) outcome {
 			return out
 		}
 		specs := r.specs(l)
+		if l.textOnly {
+			specs = nil
+		}
 		parts := r.fit(l, l.system, specs)
 		resp, out, ok := r.modelTurn(l, specs, parts)
 		// The run's thinking is that of the turn its text comes from (lastText), so that the two go
@@ -376,6 +380,14 @@ func (r *run) loop(l *loop) outcome {
 			}
 		}
 		calls := withIDs(resp.ToolCalls, r.turns)
+		if l.textOnly && len(calls) > 0 {
+			text := resp.Text
+			if strings.TrimSpace(text) == "" {
+				text = "本次页面未能生成。可以缩小取数范围后再试。"
+				r.emit(Event{Type: EventText, Delta: text, ParentStepID: l.parent})
+			}
+			return outcome{status: StatusCompleted, text: text}
+		}
 		blank := cutOff(resp) && len(calls) == 0 && strings.TrimSpace(resp.Text) == ""
 		if blank {
 			l.blankCuts++
@@ -408,7 +420,13 @@ func (r *run) loop(l *loop) outcome {
 			continue
 		}
 
-		l.messages = append(l.messages, assistantMessage(resp, calls))
+		echoed := slices.Clone(calls)
+		for i := range echoed {
+			if tool, ok := r.tools[echoed[i].Name]; ok && tool.RunWithSteps != nil && !json.Valid(echoed[i].Arguments) {
+				echoed[i].Arguments = json.RawMessage(`{}`)
+			}
+		}
+		l.messages = append(l.messages, assistantMessage(resp, echoed))
 		if r.concurrent(l, calls) {
 			if out, stopped := r.interrupted(l); stopped {
 				out.text = lastText
@@ -439,6 +457,10 @@ func (r *run) loop(l *loop) outcome {
 			continue
 		}
 		for _, call := range calls {
+			if l.textOnly {
+				l.messages = append(l.messages, llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, IsError: true, Text: "本轮工具已结束，请直接用文字回答。"})
+				continue
+			}
 			if out, stopped := r.interrupted(l); stopped {
 				out.text = lastText
 				return out
@@ -473,7 +495,7 @@ func (r *run) loop(l *loop) outcome {
 				}
 				return *stop
 			}
-			if reminder != "" {
+			if reminder != "" && !(reply.IsError && json.Valid([]byte(reply.Text))) {
 				// Only in what the model reads; the step keeps the result as the tool gave it.
 				reply.Text += "\n\n" + reminder
 			}
@@ -751,9 +773,13 @@ func (r *run) prepare(l *loop, call llm.ToolCall) (p *pending, reply llm.Message
 		step.Arguments = r.storableArgs(call.Arguments, &step.Redacted)
 		return nil, reply, r.record(l, step)
 	}
-	args, refused, stop := r.arguments(l, call, StepTool, tool.Schema)
-	if refused != nil {
-		return nil, *refused, stop
+	args := call.Arguments
+	if tool.RunWithSteps == nil {
+		var refused *llm.Message
+		args, refused, stop = r.arguments(l, call, StepTool, tool.Schema)
+		if refused != nil {
+			return nil, *refused, stop
+		}
 	}
 	r.refs++
 	step := Step{Kind: StepTool, Name: call.Name, ParentStepID: l.parent, Ref: fmt.Sprintf("E%d", r.refs)}
@@ -764,8 +790,10 @@ func (r *run) prepare(l *loop, call llm.ToolCall) (p *pending, reply llm.Message
 		return nil, reply, &out
 	}
 	p = &pending{call: call, tool: tool, args: args, idx: idx}
-	if reply, stop, reused := r.reuse(l, p); reused {
-		return nil, reply, stop
+	if tool.RunWithSteps == nil {
+		if reply, stop, reused := r.reuse(l, p); reused {
+			return nil, reply, stop
+		}
 	}
 	return p, reply, nil
 }
@@ -786,7 +814,7 @@ func (r *run) concurrent(l *loop, calls []llm.ToolCall) bool {
 			call.Name == LoadToolsName, call.Name == readResultToolName:
 			return false
 		}
-		if tool, ok := r.tools[call.Name]; ok && !tool.ReadOnly {
+		if tool, ok := r.tools[call.Name]; ok && (!tool.ReadOnly || tool.RunWithSteps != nil) {
 			return false
 		}
 	}
@@ -949,6 +977,10 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 		r.e.log.Error("agent tool failed", "run", r.id, "tool", call.Name, "err", r.e.redact(runErr.Error(), new(int)))
 		step.Status, step.Error = StepError, "工具内部出错"
 		reply.Text, reply.IsError = fmt.Sprintf(msgToolFailed, step.Ref, call.Name, step.Ref, msgInternalToolError), true
+	case res.Rejected:
+		step.Status, step.Error = StepError, "工具提交未通过校验"
+		reply.Text, reply.IsError = clean(res.Content), true
+		l.textOnly = res.TextOnly
 	case strings.TrimSpace(res.Conclusion) != "":
 		// The tool judged the result: the model gets the sentence, the detail stays readable.
 		step.Status, step.Summary, step.Concluded = StepOK, res.Summary, true
@@ -1069,13 +1101,23 @@ func (r *run) execute(tool Tool, args json.RawMessage) (ToolResult, error, bool,
 		err error
 	}
 	done := make(chan answer, 1)
+	var steps []Step
+	if tool.RunWithSteps != nil {
+		steps = slices.Clone(r.steps)
+	}
 	go func() {
 		defer func() {
 			if v := recover(); v != nil {
 				done <- answer{err: panicError{v}}
 			}
 		}()
-		res, err := tool.Run(WithRunID(tctx, r.id), r.req.User, args)
+		ctx := WithRunID(tctx, r.id)
+		if tool.RunWithSteps != nil {
+			res, err := tool.RunWithSteps(ctx, r.req.User, args, steps)
+			done <- answer{res, err}
+			return
+		}
+		res, err := tool.Run(ctx, r.req.User, args)
 		done <- answer{res, err}
 	}()
 	var a answer

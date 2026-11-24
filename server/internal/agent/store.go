@@ -279,7 +279,14 @@ func (e *Engine) Summaries(ctx context.Context, runIDs []int64) ([]Step, error) 
 	if e.mem != nil {
 		return nil, errMemory
 	}
-	rows, err := e.pool.Query(ctx,
+	return ReadSummaries(ctx, e.pool, runIDs)
+}
+
+// ReadSummaries reads step metadata on the caller's connection or transaction.
+func ReadSummaries(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, runIDs []int64) ([]Step, error) {
+	rows, err := q.Query(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, '', truncated, concluded, approval,
 		        status, error, ref, origin, observation, span_start, span_end, targets, started_at, duration_ms,
 		        '', `+stepUsageColumns+`, NULL::text, NULL::bytea,
@@ -305,7 +312,14 @@ func (e *Engine) Step(ctx context.Context, id int64) (Step, error) {
 		}
 		return Step{}, ErrNoStep
 	}
-	s, err := scanStep(e.pool.QueryRow(ctx,
+	return ReadStep(ctx, e.pool, id)
+}
+
+// ReadStep reads the masked result, including full_result, on the caller's transaction.
+func ReadStep(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, id int64) (Step, error) {
+	s, err := scanStep(q.QueryRow(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated, concluded, approval,
 		        status, error, ref, origin, observation, span_start, span_end, targets, started_at, duration_ms,
 		        COALESCE(full_result, ''), `+stepUsageColumns+`, reasoning_text, reasoning_state,
