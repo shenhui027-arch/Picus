@@ -21,6 +21,7 @@ const (
 	KindServer        Kind = "server"
 	KindProtocol      Kind = "protocol"
 	KindNoVariant     Kind = "no_variant"
+	KindWrongRole     Kind = "wrong_role"
 )
 
 type Error struct {

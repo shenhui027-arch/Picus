@@ -111,16 +111,17 @@ type rocketRule struct {
 	required string
 	optional string
 	fixed    map[string]string
+	namesrv  bool
 }
 
 // 每条码的字段名单是封闭的。4.x 不认识的码由驱动在发包前做版本门控。
 var rocketRules = map[string]rocketRule{
-	"105": {required: "topic", fixed: map[string]string{"acceptStandardJsonOnly": "true"}},
-	"106": {},
-	"224": {required: "cluster"},
-	"304": {},
-	"319": {},
-	"901": {required: "clusterName brokerName"},
+	"105": {required: "topic", fixed: map[string]string{"acceptStandardJsonOnly": "true"}, namesrv: true},
+	"106": {namesrv: true},
+	"224": {required: "cluster", namesrv: true},
+	"304": {namesrv: true},
+	"319": {namesrv: true},
+	"901": {required: "clusterName brokerName", namesrv: true},
 	"28":  {},
 	"26":  {},
 	"202": {required: "topic"},
@@ -147,11 +148,19 @@ var rocketRules = map[string]rocketRule{
 	"305": {},
 	"21":  {},
 	"43":  {},
-	"206": {},
+	"206": {namesrv: true},
 	"201": {},
 }
 
 var rocketHeavy = []string{"21", "43", "206", "201", "307"}
+
+// RocketMQRole returns the node role required by an approved request code.
+func RocketMQRole(code string) string {
+	if rocketRules[code].namesrv {
+		return "namesrv"
+	}
+	return "broker"
+}
 
 func rocketFieldPattern(name string) string {
 	switch name {

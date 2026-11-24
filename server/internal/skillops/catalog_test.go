@@ -8,8 +8,39 @@ import (
 	"testing"
 
 	"picus/internal/catalog"
+	"picus/internal/skillclient"
 	"picus/internal/skilltool"
 )
+
+func TestSQLServerAvailabilityGroupWithoutAlwaysOn(t *testing.T) {
+	for _, op := range Ops("sqlserver") {
+		if op.Name != "ag_replicas" && op.Name != "ag_databases" {
+			continue
+		}
+		for _, version := range []string{"15.0.4510.2", "16.0.1000.6"} {
+			t.Run(op.Name+"/"+version, func(t *testing.T) {
+				for _, hadr := range []string{"0", "1"} {
+					runs := 0
+					detected := skillclient.Detected{Raw: version, Traits: map[string]string{"hadr": hadr}}
+					_, attempts, unavailable, err := skillclient.RunOperation(op.Component, detected, op.Tool().Op, nil,
+						func(skillclient.Call) error {
+							runs++
+							return nil
+						}, func(call skillclient.Call) (string, error) {
+							if !strings.Contains(call.Request.SQL.Statement, "SERVERPROPERTY('IsHadrEnabled')") {
+								t.Fatalf("unexpected precheck: %+v", call.Request)
+							}
+							return "is_hadr_enabled\thadr_manager_status\n" + hadr + "\t1\n", nil
+						})
+					if err != nil || attempts != runs || hadr == "0" && (runs != 0 || !strings.Contains(unavailable, "未启用 AlwaysOn")) ||
+						hadr == "1" && (runs != 1 || unavailable != "") {
+						t.Fatalf("HADR=%s: attempts=%d, queries=%d, unavailable=%q, err=%v", hadr, attempts, runs, unavailable, err)
+					}
+				}
+			})
+		}
+	}
+}
 
 func TestBuiltinOperations(t *testing.T) {
 	built, err := loadBuiltin()
@@ -79,10 +110,6 @@ func TestBuiltinVariantRanges(t *testing.T) {
 	type versionCase struct {
 		raw  string
 		want int
-	}
-	sqlServerHADRCases := []versionCase{
-		{"14.99.99 hadr=1", -1}, {"15.0.0 hadr=1", 1}, {"15.99.99 hadr=1", 1}, {"16.0.0 hadr=1", 0},
-		{"15.0.0 hadr=0", -1}, {"16.0.0 hadr=0", -1},
 	}
 	mongoReplicaCases := []versionCase{
 		{"4.3.99 mode=replica", -1}, {"4.4.0 mode=replica", 0}, {"8.0.0 mode=replica", 0}, {"9.0.0 mode=replica", -1},
@@ -446,8 +473,6 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"4.0.0", -1},
 		},
 
-		"sqlserver.ag_replicas":  sqlServerHADRCases,
-		"sqlserver.ag_databases": sqlServerHADRCases,
 		"oracle.resource_limits": {
 			{"20.99.99 container=root", -1}, {"21.0.0 container=root", 0}, {"21.99.99 container=root", 0}, {"22.0.0 container=root", -1},
 			{"22.99.99 container=root", -1}, {"23.0.0 container=root", 0}, {"23.99.99 container=root", 0}, {"24.0.0 container=root", -1},
@@ -762,6 +787,7 @@ func TestBuiltinPrechecks(t *testing.T) {
 		"statement_summary":            {"ON", "OFF"},
 		"latency_tracking":             {"latency-tracking\nyes", "latency-tracking\nno"},
 		"latency_monitor":              {"latency-monitor-threshold\n1", "latency-monitor-threshold\n0"},
+		"hadr_enabled":                 {"is_hadr_enabled\thadr_manager_status\n1\t0", "is_hadr_enabled\thadr_manager_status\n0\t1"},
 	}
 	for _, ops := range built.byComponent {
 		for _, op := range ops {

@@ -183,11 +183,22 @@ func rocketVersion(t *Target, header rocketHeader) (Detected, bool) {
 	return Detected{Raw: raw}, ok
 }
 
-func (rocketMQDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) error {
+func (d rocketMQDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) error {
 	if v := skilltool.CheckRequest(skilltool.ProtocolRocketMQ, call.Request); v != nil {
 		return v
 	}
 	r := call.Request.RocketMQ
+	role := call.Traits["role"]
+	if role == "" {
+		detected, err := d.Version(ctx, t)
+		if err != nil {
+			return err
+		}
+		role = detected.Traits["role"]
+	}
+	if required := skilltool.RocketMQRole(r.Code); role != required {
+		return Errorf(KindWrongRole, "该 RocketMQ 操作需要 %s 节点，当前节点是 %s", required, role)
+	}
 	timeout := 8 * time.Second
 	switch r.Code {
 	case "105", "106", "206", "224", "304", "319", "901":
@@ -260,12 +271,8 @@ func rocketServerFailure(t *Target, header rocketHeader) error {
 func (rocketMQDriver) Version(ctx context.Context, t *Target) (Detected, error) {
 	ctx, cancel := s3Timeout(ctx, t, 5*time.Second)
 	defer cancel()
-	_, port, _ := net.SplitHostPort(strings.Join(t.Endpoints, ""))
-	codes := []string{"106", "28"}
-	if port == "10911" {
-		codes = []string{"28", "106"}
-	}
-	for _, code := range codes {
+	// Brokers reject the NameServer probe with code 3. NameServers may ignore a broker probe.
+	for _, code := range []string{"106", "28"} {
 		header, body, cut, err := rocketExchange(ctx, t, &skilltool.RocketMQRequest{Code: code})
 		if err != nil {
 			return Detected{}, err
@@ -276,15 +283,17 @@ func (rocketMQDriver) Version(ctx context.Context, t *Target) (Detected, error) 
 		if header.Code != 0 {
 			return Detected{}, rocketServerFailure(t, header)
 		}
+		traits := map[string]string{"role": skilltool.RocketMQRole(code)}
 		if code == "28" && !cut {
 			reply, _ := s3JSON(body)
 			desc, _ := s3Map(s3Map(reply)["table"])["brokerVersionDesc"].(string)
 			if _, ok := skilltool.DetectedVersion(skilltool.ProtocolRocketMQ, desc, nil); ok {
 				t.responseVersion = skilltool.VersionLabel(skilltool.ProtocolRocketMQ, desc, nil)
-				return Detected{Raw: t.responseVersion}, nil
+				return Detected{Raw: t.responseVersion, Traits: traits}, nil
 			}
 		}
 		if version, ok := rocketVersion(t, header); ok {
+			version.Traits = traits
 			return version, nil
 		}
 		return Detected{}, Errorf(KindProtocol, "RocketMQ 未确认服务端版本（序号 %d）", header.Version)

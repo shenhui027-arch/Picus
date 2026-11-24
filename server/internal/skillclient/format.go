@@ -84,20 +84,17 @@ func (w *rowWriter) line(s string) error {
 }
 
 func (w *rowWriter) add(row []string) error {
-	if w.maskSQL {
-		maskSQLRow(w.cols, row, w.shortenSQL)
-	}
-	if err := w.writeRow(row); err != nil {
-		return err
-	}
 	if w.limit > 0 && w.count == w.limit {
-		// Do not ask the driver for row N+1 just to discover whether it exists.
+		// This row confirms that there is more data than the output can show.
 		if err := w.done(); err != nil {
 			return err
 		}
 		return truncateRows(w.out, w.limit)
 	}
-	return nil
+	if w.maskSQL {
+		maskSQLRow(w.cols, row, w.shortenSQL)
+	}
+	return w.writeRow(row)
 }
 
 func (w *rowWriter) writeRow(row []string) error {

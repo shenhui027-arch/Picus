@@ -83,7 +83,7 @@ func TestNativeToolTimeout(t *testing.T) {
 	conn := &connection{Name: "pd", Component: "tidb-pd", Address: address}
 	out := &cappedBuffer{limit: skilltool.DefaultOutputKB << 10}
 
-	err = runner.runNative(ctx, tool, map[string]string{"path": "/pd/api/v1/health"}, conn, time.Second, out, &result)
+	err = runner.runNative(ctx, tool, map[string]string{"path": "/pd/api/v1/health"}, conn, nil, time.Second, out, &result)
 	output, _ := out.result()
 	if err != nil || ctx.Err() != context.DeadlineExceeded || !result.TimedOut || result.ExitCode != -1 ||
 		result.Version != "8.5.0" || !strings.Contains(output, "context deadline exceeded") {

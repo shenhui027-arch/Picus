@@ -419,17 +419,20 @@
   title: "可用性组副本"
   title.zh-TW: "可用性群組複本"
   title.en: "Availability group replicas"
-  intent: "单实例未启用 HADR：`hadr_enabled` 返回 `0|1`（manager status=1 表示未启动），`ag_replicas`、`ag_databases`、`mirroring` 均为 0 行且不报错（2019、2022 都已确认）。应先查 `hadr_enabled`，为 0 时结论是「不适用」而不是「健康」。`secondary_lag_seconds=0` 在数据移动被挂起时也出现，不等于"
+  intent: "检查可用性组副本的角色、连接和同步状态。实例未启用 AlwaysOn 时返回空结果并提示。"
   timeout_seconds: 10
   max_rows: 50
   max_output_kb: 64
   params: []
+  requires:
+    - name: hadr_enabled
+      sql: {"statement":"SELECT TOP (1) SERVERPROPERTY('IsHadrEnabled') AS is_hadr_enabled, SERVERPROPERTY('HadrManagerStatus') AS hadr_manager_status"}
+      expect: 'is_hadr_enabled\thadr_manager_status\r?\n1\t[^\r\n]+'
+      message: "此实例未启用 AlwaysOn，可用性组结果为空。"
   variants:
     - versions: ">=16.0"
-      when: {"hadr":"1"}
       sql: {"statement":"SELECT TOP (50) ar.replica_server_name, ar.availability_mode_desc, ar.failover_mode_desc, rs.role_desc, rs.operational_state_desc, rs.connected_state_desc, rs.recovery_health_desc, rs.synchronization_health_desc, rs.last_connect_error_number, LEFT(rs.last_connect_error_description,200) AS last_connect_error_description, rs.last_connect_error_timestamp FROM sys.availability_replicas AS ar LEFT JOIN sys.dm_hadr_availability_replica_states AS rs ON rs.replica_id = ar.replica_id AND rs.group_id = ar.group_id"}
     - versions: ">=15.0 <16"
-      when: {"hadr":"1"}
       sql: {"statement":"SELECT TOP (50) ar.replica_server_name, ar.availability_mode_desc, ar.failover_mode_desc, rs.role_desc, rs.operational_state_desc, rs.connected_state_desc, rs.recovery_health_desc, rs.synchronization_health_desc, rs.last_connect_error_number, LEFT(rs.last_connect_error_description,200) AS last_connect_error_description, rs.last_connect_error_timestamp FROM sys.availability_replicas AS ar LEFT JOIN sys.dm_hadr_availability_replica_states AS rs ON rs.replica_id = ar.replica_id AND rs.group_id = ar.group_id"}
 
 - id: sqlserver.ag_databases
@@ -437,17 +440,20 @@
   title: "可用性组数据库"
   title.zh-TW: "可用性群組資料庫"
   title.en: "Availability group databases"
-  intent: "单实例未启用 HADR：`hadr_enabled` 返回 `0|1`（manager status=1 表示未启动），`ag_replicas`、`ag_databases`、`mirroring` 均为 0 行且不报错（2019、2022 都已确认）。应先查 `hadr_enabled`，为 0 时结论是「不适用」而不是「健康」。`secondary_lag_seconds=0` 在数据移动被挂起时也出现，不等于"
+  intent: "检查可用性组数据库的同步状态和队列积压。数据移动挂起时，secondary_lag_seconds 仍可能为 0。实例未启用 AlwaysOn 时返回空结果并提示。"
   timeout_seconds: 10
   max_rows: 100
   max_output_kb: 64
   params: []
+  requires:
+    - name: hadr_enabled
+      sql: {"statement":"SELECT TOP (1) SERVERPROPERTY('IsHadrEnabled') AS is_hadr_enabled, SERVERPROPERTY('HadrManagerStatus') AS hadr_manager_status"}
+      expect: 'is_hadr_enabled\thadr_manager_status\r?\n1\t[^\r\n]+'
+      message: "此实例未启用 AlwaysOn，可用性组结果为空。"
   variants:
     - versions: ">=16.0"
-      when: {"hadr":"1"}
       sql: {"statement":"SELECT TOP (100) DB_NAME(drs.database_id) AS db_name, drs.is_local, drs.is_primary_replica, drs.synchronization_state_desc, drs.synchronization_health_desc, drs.database_state_desc, drs.is_suspended, drs.suspend_reason_desc, drs.log_send_queue_size AS log_send_queue_kb, drs.redo_queue_size AS redo_queue_kb, drs.redo_rate AS redo_rate_kb_s, drs.secondary_lag_seconds, drs.last_commit_time FROM sys.dm_hadr_database_replica_states AS drs"}
     - versions: ">=15.0 <16"
-      when: {"hadr":"1"}
       sql: {"statement":"SELECT TOP (100) DB_NAME(drs.database_id) AS db_name, drs.is_local, drs.is_primary_replica, drs.synchronization_state_desc, drs.synchronization_health_desc, drs.database_state_desc, drs.is_suspended, drs.suspend_reason_desc, drs.log_send_queue_size AS log_send_queue_kb, drs.redo_queue_size AS redo_queue_kb, drs.redo_rate AS redo_rate_kb_s, drs.secondary_lag_seconds, drs.last_commit_time FROM sys.dm_hadr_database_replica_states AS drs"}
 
 - id: sqlserver.mirroring
