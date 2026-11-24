@@ -31,7 +31,19 @@ func checkRequest(component string, r Request, catalog bool) *Violation {
 	if !ok || !matchesRequestField(info.Protocol, field) {
 		return refuseRequest("request.protocol", field, "请求必须且只能填写与组件协议匹配的字段")
 	}
+	if r.SQL != nil && r.SQL.IncludeSensitiveText != "" && info.Protocol != ProtocolSQLServer {
+		return refuseRequest("request.protocol", field, "当前组件不支持语句摘要选项")
+	}
 	switch info.Protocol {
+	case ProtocolSQLServer, ProtocolOracle:
+		_, v := S3SQLStatement(info.Protocol, r.SQL)
+		return v
+	case ProtocolMongoDB:
+		return checkMongoDBRequest(r.MongoDB)
+	case ProtocolEtcd:
+		return checkEtcdRequest(r.Etcd)
+	case ProtocolRocketMQ:
+		return checkRocketMQRequest(r.RocketMQ)
 	case ProtocolMySQL:
 		if !slices.Contains(mysqlFormats, r.SQL.Format) || r.SQL.Database != "" {
 			return refuseRequest("sql.syntax", "sql", "不支持该输出格式或数据库参数")

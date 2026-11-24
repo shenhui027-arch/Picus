@@ -1,0 +1,683 @@
+- id: sqlserver.version
+  component: sqlserver
+  title: "版本和实例状态"
+  title.zh-TW: "版本與執行個體狀態"
+  title.en: "Version and instance status"
+  intent: "product_version、CU、edition、is_hadr_enabled、启动时间、worker 上限。`ErrorLogFileName` 实测可用（Linux 为 `/var/opt/mssql/log/errorlog`）。"
+  timeout_seconds: 10
+  max_rows: 1
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (1) CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(40)) AS product_version, CAST(SERVERPROPERTY('ProductLevel') AS nvarchar(40)) AS product_level, CAST(SERVERPROPERTY('ProductUpdateLevel') AS nvarchar(40)) AS update_level, CAST(SERVERPROPERTY('Edition') AS nvarchar(100)) AS edition, SERVERPROPERTY('EngineEdition') AS engine_edition, SERVERPROPERTY('IsClustered') AS is_clustered, SERVERPROPERTY('IsHadrEnabled') AS is_hadr_enabled, SERVERPROPERTY('IsSingleUser') AS is_single_user, CAST(SERVERPROPERTY('ErrorLogFileName') AS nvarchar(260)) AS error_log, i.sqlserver_start_time, i.cpu_count, i.max_workers_count FROM sys.dm_os_sys_info AS i"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (1) CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(40)) AS product_version, CAST(SERVERPROPERTY('ProductLevel') AS nvarchar(40)) AS product_level, CAST(SERVERPROPERTY('ProductUpdateLevel') AS nvarchar(40)) AS update_level, CAST(SERVERPROPERTY('Edition') AS nvarchar(100)) AS edition, SERVERPROPERTY('EngineEdition') AS engine_edition, SERVERPROPERTY('IsClustered') AS is_clustered, SERVERPROPERTY('IsHadrEnabled') AS is_hadr_enabled, SERVERPROPERTY('IsSingleUser') AS is_single_user, CAST(SERVERPROPERTY('ErrorLogFileName') AS nvarchar(260)) AS error_log, i.sqlserver_start_time, i.cpu_count, i.max_workers_count FROM sys.dm_os_sys_info AS i"}
+
+- id: sqlserver.sessions_by_client
+  component: sqlserver
+  title: "按客户端汇总会话"
+  title.zh-TW: "依用戶端彙總工作階段"
+  title.en: "Sessions by client"
+  intent: "看哪个 login/host/program 占比高，`sleeping` 且 open_tran>0 是应用忘提交。`host_name` 由客户端自报；连接池复用不是泄漏。`@@MAX_CONNECTIONS` 默认 32767，现实中先撞连接池或 worker。"
+  timeout_seconds: 10
+  max_rows: 30
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (30) LEFT(s.login_name,60) AS login_name, LEFT(s.host_name,60) AS host_name, LEFT(s.program_name,60) AS program_name, s.status, COUNT(*) AS session_count, SUM(CASE WHEN s.open_transaction_count > 0 THEN 1 ELSE 0 END) AS sessions_with_open_tran FROM sys.dm_exec_sessions AS s WHERE s.is_user_process = 1 GROUP BY s.login_name, s.host_name, s.program_name, s.status ORDER BY COUNT(*) DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (30) LEFT(s.login_name,60) AS login_name, LEFT(s.host_name,60) AS host_name, LEFT(s.program_name,60) AS program_name, s.status, COUNT(*) AS session_count, SUM(CASE WHEN s.open_transaction_count > 0 THEN 1 ELSE 0 END) AS sessions_with_open_tran FROM sys.dm_exec_sessions AS s WHERE s.is_user_process = 1 GROUP BY s.login_name, s.host_name, s.program_name, s.status ORDER BY COUNT(*) DESC"}
+
+- id: sqlserver.connection_count
+  component: sqlserver
+  title: "连接数"
+  title.zh-TW: "連線數"
+  title.en: "Connection count"
+  intent: "看哪个 login/host/program 占比高，`sleeping` 且 open_tran>0 是应用忘提交。`host_name` 由客户端自报；连接池复用不是泄漏。`@@MAX_CONNECTIONS` 默认 32767，现实中先撞连接池或 worker。"
+  timeout_seconds: 10
+  max_rows: 1
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (1) @@MAX_CONNECTIONS AS max_connections, (SELECT COUNT(*) FROM sys.dm_exec_connections) AS current_connections, (SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE is_user_process = 1) AS user_sessions"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (1) @@MAX_CONNECTIONS AS max_connections, (SELECT COUNT(*) FROM sys.dm_exec_connections) AS current_connections, (SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE is_user_process = 1) AS user_sessions"}
+
+- id: sqlserver.blocked_requests
+  component: sqlserver
+  title: "被阻塞请求"
+  title.zh-TW: "遭阻塞的要求"
+  title.en: "Blocked requests"
+  intent: "实测造出 1 个头阻塞者（sleeping，open_tran=1）和 1 个被阻塞者（`LCK_M_X`，wait_resource 为 KEY）。`blocking_session_id` 为负值是特殊状态（-2/-3/-4/-5）不是阻塞。头阻塞者 sleeping 说明应用未提交，running 说明是慢语句。`wait_resource` 含对象键哈希，需截断。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (50) r.session_id, r.blocking_session_id, r.wait_type, r.wait_time AS wait_ms, LEFT(r.wait_resource,120) AS wait_resource, r.command, DB_NAME(r.database_id) AS db_name, LEFT(s.login_name,60) AS login_name, LEFT(s.host_name,60) AS host_name, LEFT(s.program_name,60) AS program_name FROM sys.dm_exec_requests AS r JOIN sys.dm_exec_sessions AS s ON s.session_id = r.session_id WHERE r.blocking_session_id <> 0 ORDER BY r.wait_time DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (50) r.session_id, r.blocking_session_id, r.wait_type, r.wait_time AS wait_ms, LEFT(r.wait_resource,120) AS wait_resource, r.command, DB_NAME(r.database_id) AS db_name, LEFT(s.login_name,60) AS login_name, LEFT(s.host_name,60) AS host_name, LEFT(s.program_name,60) AS program_name FROM sys.dm_exec_requests AS r JOIN sys.dm_exec_sessions AS s ON s.session_id = r.session_id WHERE r.blocking_session_id <> 0 ORDER BY r.wait_time DESC"}
+
+- id: sqlserver.head_blockers
+  component: sqlserver
+  title: "头阻塞会话"
+  title.zh-TW: "阻塞鏈起點"
+  title.en: "Head blockers"
+  intent: "实测造出 1 个头阻塞者（sleeping，open_tran=1）和 1 个被阻塞者（`LCK_M_X`，wait_resource 为 KEY）。`blocking_session_id` 为负值是特殊状态（-2/-3/-4/-5）不是阻塞。头阻塞者 sleeping 说明应用未提交，running 说明是慢语句。`wait_resource` 含对象键哈希，需截断。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (20) s.session_id, LEFT(s.login_name,60) AS login_name, LEFT(s.host_name,60) AS host_name, LEFT(s.program_name,60) AS program_name, s.status, s.open_transaction_count, s.last_request_start_time, s.last_request_end_time FROM sys.dm_exec_sessions AS s WHERE s.session_id IN (SELECT blocking_session_id FROM sys.dm_exec_requests WHERE blocking_session_id > 0) AND s.session_id NOT IN (SELECT session_id FROM sys.dm_exec_requests WHERE blocking_session_id > 0)"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (20) s.session_id, LEFT(s.login_name,60) AS login_name, LEFT(s.host_name,60) AS host_name, LEFT(s.program_name,60) AS program_name, s.status, s.open_transaction_count, s.last_request_start_time, s.last_request_end_time FROM sys.dm_exec_sessions AS s WHERE s.session_id IN (SELECT blocking_session_id FROM sys.dm_exec_requests WHERE blocking_session_id > 0) AND s.session_id NOT IN (SELECT session_id FROM sys.dm_exec_requests WHERE blocking_session_id > 0)"}
+
+- id: sqlserver.lock_waits
+  component: sqlserver
+  title: "锁等待汇总"
+  title.zh-TW: "鎖定等待彙總"
+  title.en: "Lock waits"
+  intent: "实测造出 1 个头阻塞者（sleeping，open_tran=1）和 1 个被阻塞者（`LCK_M_X`，wait_resource 为 KEY）。`blocking_session_id` 为负值是特殊状态（-2/-3/-4/-5）不是阻塞。头阻塞者 sleeping 说明应用未提交，running 说明是慢语句。`wait_resource` 含对象键哈希，需截断。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (50) l.resource_type, DB_NAME(l.resource_database_id) AS db_name, l.request_mode, l.request_status, COUNT(*) AS lock_count FROM sys.dm_tran_locks AS l WHERE l.request_status IN (N'WAIT', N'CONVERT') GROUP BY l.resource_type, l.resource_database_id, l.request_mode, l.request_status ORDER BY COUNT(*) DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (50) l.resource_type, DB_NAME(l.resource_database_id) AS db_name, l.request_mode, l.request_status, COUNT(*) AS lock_count FROM sys.dm_tran_locks AS l WHERE l.request_status IN (N'WAIT', N'CONVERT') GROUP BY l.resource_type, l.resource_database_id, l.request_mode, l.request_status ORDER BY COUNT(*) DESC"}
+
+- id: sqlserver.waiting_tasks
+  component: sqlserver
+  title: "等待任务"
+  title.zh-TW: "等待中的工作"
+  title.en: "Waiting tasks"
+  intent: "实测造出 1 个头阻塞者（sleeping，open_tran=1）和 1 个被阻塞者（`LCK_M_X`，wait_resource 为 KEY）。`blocking_session_id` 为负值是特殊状态（-2/-3/-4/-5）不是阻塞。头阻塞者 sleeping 说明应用未提交，running 说明是慢语句。`wait_resource` 含对象键哈希，需截断。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (50) w.session_id, w.wait_type, w.wait_duration_ms, w.blocking_session_id, LEFT(w.resource_description,120) AS resource_description FROM sys.dm_os_waiting_tasks AS w WHERE w.blocking_session_id IS NOT NULL AND w.wait_duration_ms > 0 ORDER BY w.wait_duration_ms DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (50) w.session_id, w.wait_type, w.wait_duration_ms, w.blocking_session_id, LEFT(w.resource_description,120) AS resource_description FROM sys.dm_os_waiting_tasks AS w WHERE w.blocking_session_id IS NOT NULL AND w.wait_duration_ms > 0 ORDER BY w.wait_duration_ms DESC"}
+
+- id: sqlserver.deadlocks
+  component: sqlserver
+  title: "死锁计数"
+  title.zh-TW: "死結計數"
+  title.en: "Deadlock counters"
+  intent: "实测造出 1 次死锁，`Locks|Key` 与 `_Total` 均为 1。累计值，需两次采样求差；重启清零，配 `version` 的启动时间。详情在 system_health 扩展事件文件，本目录不读（见排除）。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (20) RTRIM(object_name) AS object_name, RTRIM(instance_name) AS lock_resource, cntr_value AS deadlocks_since_start FROM sys.dm_os_performance_counters WHERE RTRIM(counter_name) = N'Number of Deadlocks/sec' AND object_name LIKE N'%:Locks%' ORDER BY cntr_value DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (20) RTRIM(object_name) AS object_name, RTRIM(instance_name) AS lock_resource, cntr_value AS deadlocks_since_start FROM sys.dm_os_performance_counters WHERE RTRIM(counter_name) = N'Number of Deadlocks/sec' AND object_name LIKE N'%:Locks%' ORDER BY cntr_value DESC"}
+
+- id: sqlserver.lock_counters
+  component: sqlserver
+  title: "锁计数器"
+  title.zh-TW: "鎖定計數器"
+  title.en: "Lock counters"
+  intent: "实测造出 1 次死锁，`Locks|Key` 与 `_Total` 均为 1。累计值，需两次采样求差；重启清零，配 `version` 的启动时间。详情在 system_health 扩展事件文件，本目录不读（见排除）。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (20) RTRIM(instance_name) AS lock_resource, RTRIM(counter_name) AS counter_name, cntr_value FROM sys.dm_os_performance_counters WHERE object_name LIKE N'%:Locks%' AND RTRIM(counter_name) IN (N'Lock Waits/sec', N'Lock Timeouts/sec', N'Lock Wait Time (ms)', N'Average Wait Time (ms)') AND RTRIM(instance_name) = N'_Total'"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (20) RTRIM(instance_name) AS lock_resource, RTRIM(counter_name) AS counter_name, cntr_value FROM sys.dm_os_performance_counters WHERE object_name LIKE N'%:Locks%' AND RTRIM(counter_name) IN (N'Lock Waits/sec', N'Lock Timeouts/sec', N'Lock Wait Time (ms)', N'Average Wait Time (ms)') AND RTRIM(instance_name) = N'_Total'"}
+
+- id: sqlserver.wait_stats
+  component: sqlserver
+  title: "累计等待统计"
+  title.zh-TW: "累計等待統計"
+  title.en: "Wait statistics"
+  intent: "累计值，只看累计易被旧高峰拖偏，需两次采样。新容器的 Top 等待是 `SOS_WORK_DISPATCHER`、`SQLTRACE_INCREMENTAL_FLUSH_SLEEP` 等后台空闲项，排除清单需持续补充，不要当故障。`signal_wait` 占比高才是 CPU 排队。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (20) wait_type, waiting_tasks_count, wait_time_ms, signal_wait_time_ms, wait_time_ms - signal_wait_time_ms AS resource_wait_ms, max_wait_time_ms FROM sys.dm_os_wait_stats WHERE waiting_tasks_count > 0 AND wait_type NOT IN (N'LAZYWRITER_SLEEP', N'KSOURCE_WAKEUP', N'ONDEMAND_TASK_QUEUE', N'DISPATCHER_QUEUE_SEMAPHORE', N'BROKER_TRANSMITTER', N'HADR_WORK_QUEUE', N'HADR_GROUP_COMMIT', N'LOGMGR_QUEUE', N'CHECKPOINT_QUEUE', N'SLEEP_TASK', N'SLEEP_SYSTEMTASK', N'XE_TIMER_EVENT', N'XE_DISPATCHER_WAIT', N'REQUEST_FOR_DEADLOCK_SEARCH', N'SQLTRACE_BUFFER_FLUSH', N'DIRTY_PAGE_POLL', N'WAITFOR', N'SP_SERVER_DIAGNOSTICS_SLEEP', N'FT_IFTS_SCHEDULER_IDLE_WAIT') ORDER BY wait_time_ms DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (20) wait_type, waiting_tasks_count, wait_time_ms, signal_wait_time_ms, wait_time_ms - signal_wait_time_ms AS resource_wait_ms, max_wait_time_ms FROM sys.dm_os_wait_stats WHERE waiting_tasks_count > 0 AND wait_type NOT IN (N'LAZYWRITER_SLEEP', N'KSOURCE_WAKEUP', N'ONDEMAND_TASK_QUEUE', N'DISPATCHER_QUEUE_SEMAPHORE', N'BROKER_TRANSMITTER', N'HADR_WORK_QUEUE', N'HADR_GROUP_COMMIT', N'LOGMGR_QUEUE', N'CHECKPOINT_QUEUE', N'SLEEP_TASK', N'SLEEP_SYSTEMTASK', N'XE_TIMER_EVENT', N'XE_DISPATCHER_WAIT', N'REQUEST_FOR_DEADLOCK_SEARCH', N'SQLTRACE_BUFFER_FLUSH', N'DIRTY_PAGE_POLL', N'WAITFOR', N'SP_SERVER_DIAGNOSTICS_SLEEP', N'FT_IFTS_SCHEDULER_IDLE_WAIT') ORDER BY wait_time_ms DESC"}
+
+- id: sqlserver.memory
+  component: sqlserver
+  title: "系统与进程内存"
+  title.zh-TW: "系統與程序記憶體"
+  title.en: "System and process memory"
+  intent: "看 `system_memory_state_desc`、`process_physical_memory_low`、Grants Pending>0 且持续。容器内 `sql_in_use_mb` 可能大于 `os_total_mb`（cgroup 限额口径不同），不要据此判故障。PLE 看趋势与 NUMA 节点，不套 300 秒。空结果：无排队授予时 `memory_grants_waiting` 为 0 行（正"
+  timeout_seconds: 10
+  max_rows: 1
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (1) m.total_physical_memory_kb / 1024 AS os_total_mb, m.available_physical_memory_kb / 1024 AS os_available_mb, m.system_memory_state_desc, p.physical_memory_in_use_kb / 1024 AS sql_in_use_mb, p.process_physical_memory_low, p.process_virtual_memory_low, p.page_fault_count FROM sys.dm_os_sys_memory AS m CROSS JOIN sys.dm_os_process_memory AS p"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (1) m.total_physical_memory_kb / 1024 AS os_total_mb, m.available_physical_memory_kb / 1024 AS os_available_mb, m.system_memory_state_desc, p.physical_memory_in_use_kb / 1024 AS sql_in_use_mb, p.process_physical_memory_low, p.process_virtual_memory_low, p.page_fault_count FROM sys.dm_os_sys_memory AS m CROSS JOIN sys.dm_os_process_memory AS p"}
+
+- id: sqlserver.memory_counters
+  component: sqlserver
+  title: "内存计数器"
+  title.zh-TW: "記憶體計數器"
+  title.en: "Memory counters"
+  intent: "看 `system_memory_state_desc`、`process_physical_memory_low`、Grants Pending>0 且持续。容器内 `sql_in_use_mb` 可能大于 `os_total_mb`（cgroup 限额口径不同），不要据此判故障。PLE 看趋势与 NUMA 节点，不套 300 秒。空结果：无排队授予时 `memory_grants_waiting` 为 0 行（正"
+  timeout_seconds: 10
+  max_rows: 40
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (40) RTRIM(object_name) AS object_name, RTRIM(counter_name) AS counter_name, cntr_value FROM sys.dm_os_performance_counters WHERE RTRIM(counter_name) IN (N'Page life expectancy', N'Memory Grants Pending', N'Total Server Memory (KB)', N'Target Server Memory (KB)')"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (40) RTRIM(object_name) AS object_name, RTRIM(counter_name) AS counter_name, cntr_value FROM sys.dm_os_performance_counters WHERE RTRIM(counter_name) IN (N'Page life expectancy', N'Memory Grants Pending', N'Total Server Memory (KB)', N'Target Server Memory (KB)')"}
+
+- id: sqlserver.memory_grants_waiting
+  component: sqlserver
+  title: "等待内存授予"
+  title.zh-TW: "等待記憶體授權"
+  title.en: "Pending memory grants"
+  intent: "看 `system_memory_state_desc`、`process_physical_memory_low`、Grants Pending>0 且持续。容器内 `sql_in_use_mb` 可能大于 `os_total_mb`（cgroup 限额口径不同），不要据此判故障。PLE 看趋势与 NUMA 节点，不套 300 秒。空结果：无排队授予时 `memory_grants_waiting` 为 0 行（正"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (50) g.session_id, g.request_time, g.requested_memory_kb, g.required_memory_kb, g.wait_time_ms, g.dop, g.query_cost FROM sys.dm_exec_query_memory_grants AS g WHERE g.grant_time IS NULL ORDER BY g.wait_time_ms DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (50) g.session_id, g.request_time, g.requested_memory_kb, g.required_memory_kb, g.wait_time_ms, g.dop, g.query_cost FROM sys.dm_exec_query_memory_grants AS g WHERE g.grant_time IS NULL ORDER BY g.wait_time_ms DESC"}
+
+- id: sqlserver.tempdb_space
+  component: sqlserver
+  title: "TempDB 空间"
+  title.zh-TW: "TempDB 空間"
+  title.en: "TempDB space"
+  intent: "`version_store_mb` 大配快照事务找长事务；`internal_object_mb` 大是排序/哈希溢出；`user_object_mb` 是临时表。实测造出 1 个持有 `#big` 的会话（user_obj 约 10 MB）。无快照事务时 `tempdb_snapshot_txns` 为 0 行（正常）。文件大小要同时看 growth 设置，空间低不等于马上满。"
+  timeout_seconds: 10
+  max_rows: 1
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (1) SUM(unallocated_extent_page_count) * 8.0 / 1024 AS free_mb, SUM(version_store_reserved_page_count) * 8.0 / 1024 AS version_store_mb, SUM(internal_object_reserved_page_count) * 8.0 / 1024 AS internal_object_mb, SUM(user_object_reserved_page_count) * 8.0 / 1024 AS user_object_mb FROM tempdb.sys.dm_db_file_space_usage"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (1) SUM(unallocated_extent_page_count) * 8.0 / 1024 AS free_mb, SUM(version_store_reserved_page_count) * 8.0 / 1024 AS version_store_mb, SUM(internal_object_reserved_page_count) * 8.0 / 1024 AS internal_object_mb, SUM(user_object_reserved_page_count) * 8.0 / 1024 AS user_object_mb FROM tempdb.sys.dm_db_file_space_usage"}
+
+- id: sqlserver.tempdb_sessions
+  component: sqlserver
+  title: "TempDB 会话占用"
+  title.zh-TW: "TempDB 工作階段使用量"
+  title.en: "TempDB sessions"
+  intent: "`version_store_mb` 大配快照事务找长事务；`internal_object_mb` 大是排序/哈希溢出；`user_object_mb` 是临时表。实测造出 1 个持有 `#big` 的会话（user_obj 约 10 MB）。无快照事务时 `tempdb_snapshot_txns` 为 0 行（正常）。文件大小要同时看 growth 设置，空间低不等于马上满。"
+  timeout_seconds: 10
+  max_rows: 10
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (10) su.session_id, LEFT(es.login_name,60) AS login_name, LEFT(es.program_name,60) AS program_name, (su.user_objects_alloc_page_count - su.user_objects_dealloc_page_count) * 8 AS user_obj_kb, (su.internal_objects_alloc_page_count - su.internal_objects_dealloc_page_count) * 8 AS internal_obj_kb FROM sys.dm_db_session_space_usage AS su JOIN sys.dm_exec_sessions AS es ON es.session_id = su.session_id ORDER BY (su.user_objects_alloc_page_count - su.user_objects_dealloc_page_count + su.internal_objects_alloc_page_count - su.internal_objects_dealloc_page_count) DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (10) su.session_id, LEFT(es.login_name,60) AS login_name, LEFT(es.program_name,60) AS program_name, (su.user_objects_alloc_page_count - su.user_objects_dealloc_page_count) * 8 AS user_obj_kb, (su.internal_objects_alloc_page_count - su.internal_objects_dealloc_page_count) * 8 AS internal_obj_kb FROM sys.dm_db_session_space_usage AS su JOIN sys.dm_exec_sessions AS es ON es.session_id = su.session_id ORDER BY (su.user_objects_alloc_page_count - su.user_objects_dealloc_page_count + su.internal_objects_alloc_page_count - su.internal_objects_dealloc_page_count) DESC"}
+
+- id: sqlserver.tempdb_snapshot_txns
+  component: sqlserver
+  title: "TempDB 快照事务"
+  title.zh-TW: "TempDB 快照交易"
+  title.en: "TempDB snapshot transactions"
+  intent: "`version_store_mb` 大配快照事务找长事务；`internal_object_mb` 大是排序/哈希溢出；`user_object_mb` 是临时表。实测造出 1 个持有 `#big` 的会话（user_obj 约 10 MB）。无快照事务时 `tempdb_snapshot_txns` 为 0 行（正常）。文件大小要同时看 growth 设置，空间低不等于马上满。"
+  timeout_seconds: 10
+  max_rows: 5
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (5) session_id, transaction_id, elapsed_time_seconds FROM sys.dm_tran_active_snapshot_database_transactions ORDER BY elapsed_time_seconds DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (5) session_id, transaction_id, elapsed_time_seconds FROM sys.dm_tran_active_snapshot_database_transactions ORDER BY elapsed_time_seconds DESC"}
+
+- id: sqlserver.tempdb_files
+  component: sqlserver
+  title: "TempDB 文件"
+  title.zh-TW: "TempDB 檔案"
+  title.en: "TempDB files"
+  intent: "`version_store_mb` 大配快照事务找长事务；`internal_object_mb` 大是排序/哈希溢出；`user_object_mb` 是临时表。实测造出 1 个持有 `#big` 的会话（user_obj 约 10 MB）。无快照事务时 `tempdb_snapshot_txns` 为 0 行（正常）。文件大小要同时看 growth 设置，空间低不等于马上满。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (50) name AS file_name, type_desc, size * 8.0 / 1024 AS size_mb, CASE WHEN max_size = -1 THEN NULL ELSE max_size * 8.0 / 1024 END AS max_size_mb, growth, is_percent_growth FROM tempdb.sys.database_files"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (50) name AS file_name, type_desc, size * 8.0 / 1024 AS size_mb, CASE WHEN max_size = -1 THEN NULL ELSE max_size * 8.0 / 1024 END AS max_size_mb, growth, is_percent_growth FROM tempdb.sys.database_files"}
+
+- id: sqlserver.log_reuse
+  component: sqlserver
+  title: "日志复用等待"
+  title.zh-TW: "交易記錄重複使用等待"
+  title.en: "Log reuse waits"
+  intent: "实测 `master` 行为 `ACTIVE_TRANSACTION`（Agent 的事务）。`log_reuse_wait_desc` 只反映上次检查点的状态，没有日志压力时即使有长事务也显示 NOTHING（本夹具的 `itlogfull` 即如此）。FULL 库缺日志备份应出现 `LOG_BACKUP`，本夹具未复现。SIMPLE 库不可能 `LOG_BACKUP`。收缩不能解决日志满。`log_files_l"
+  timeout_seconds: 10
+  max_rows: 100
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (100) d.name, d.state_desc, d.recovery_model_desc, d.log_reuse_wait_desc FROM sys.databases AS d WHERE d.log_reuse_wait_desc <> N'NOTHING'"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (100) d.name, d.state_desc, d.recovery_model_desc, d.log_reuse_wait_desc FROM sys.databases AS d WHERE d.log_reuse_wait_desc <> N'NOTHING'"}
+
+- id: sqlserver.log_usage
+  component: sqlserver
+  title: "日志使用量"
+  title.zh-TW: "交易記錄使用量"
+  title.en: "Log usage"
+  intent: "实测 `master` 行为 `ACTIVE_TRANSACTION`（Agent 的事务）。`log_reuse_wait_desc` 只反映上次检查点的状态，没有日志压力时即使有长事务也显示 NOTHING（本夹具的 `itlogfull` 即如此）。FULL 库缺日志备份应出现 `LOG_BACKUP`，本夹具未复现。SIMPLE 库不可能 `LOG_BACKUP`。收缩不能解决日志满。`log_files_l"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (200) RTRIM(instance_name) AS db_name, MAX(CASE WHEN RTRIM(counter_name) = N'Log File(s) Size (KB)' THEN cntr_value END) AS log_size_kb, MAX(CASE WHEN RTRIM(counter_name) = N'Log File(s) Used Size (KB)' THEN cntr_value END) AS log_used_kb, MAX(CASE WHEN RTRIM(counter_name) = N'Percent Log Used' THEN cntr_value END) AS percent_log_used FROM sys.dm_os_performance_counters WHERE object_name LIKE N'%:Databases%' AND RTRIM(counter_name) IN (N'Log File(s) Size (KB)', N'Log File(s) Used Size (KB)', N'Percent Log Used') GROUP BY RTRIM(instance_name)"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (200) RTRIM(instance_name) AS db_name, MAX(CASE WHEN RTRIM(counter_name) = N'Log File(s) Size (KB)' THEN cntr_value END) AS log_size_kb, MAX(CASE WHEN RTRIM(counter_name) = N'Log File(s) Used Size (KB)' THEN cntr_value END) AS log_used_kb, MAX(CASE WHEN RTRIM(counter_name) = N'Percent Log Used' THEN cntr_value END) AS percent_log_used FROM sys.dm_os_performance_counters WHERE object_name LIKE N'%:Databases%' AND RTRIM(counter_name) IN (N'Log File(s) Size (KB)', N'Log File(s) Used Size (KB)', N'Percent Log Used') GROUP BY RTRIM(instance_name)"}
+
+- id: sqlserver.log_files_limited
+  component: sqlserver
+  title: "受限日志文件"
+  title.zh-TW: "受限的交易記錄檔"
+  title.en: "Constrained log files"
+  intent: "实测 `master` 行为 `ACTIVE_TRANSACTION`（Agent 的事务）。`log_reuse_wait_desc` 只反映上次检查点的状态，没有日志压力时即使有长事务也显示 NOTHING（本夹具的 `itlogfull` 即如此）。FULL 库缺日志备份应出现 `LOG_BACKUP`，本夹具未复现。SIMPLE 库不可能 `LOG_BACKUP`。收缩不能解决日志满。`log_files_l"
+  timeout_seconds: 10
+  max_rows: 100
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (100) DB_NAME(database_id) AS db_name, name AS log_name, size * 8 / 1024 AS size_mb, CASE WHEN max_size IN (-1, 268435456) THEN NULL ELSE max_size * 8 / 1024 END AS max_size_mb, growth, is_percent_growth FROM sys.master_files WHERE type_desc = N'LOG' AND (growth = 0 OR max_size NOT IN (-1, 268435456))"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (100) DB_NAME(database_id) AS db_name, name AS log_name, size * 8 / 1024 AS size_mb, CASE WHEN max_size IN (-1, 268435456) THEN NULL ELSE max_size * 8 / 1024 END AS max_size_mb, growth, is_percent_growth FROM sys.master_files WHERE type_desc = N'LOG' AND (growth = 0 OR max_size NOT IN (-1, 268435456))"}
+
+- id: sqlserver.io_stats
+  component: sqlserver
+  title: "文件 I/O 统计"
+  title.zh-TW: "檔案 I/O 統計"
+  title.en: "File I/O statistics"
+  intent: "累计平均，要看「现在」需两次采样；读次数极少的文件平均值失真。日志写延迟对应 `WRITELOG`，数据读延迟对应 `PAGEIOLATCH_*`。Linux 上 `volume_mount_point` 为 NULL（实测），只能看 total/available，需结合 Edge 的文件系统指标。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (50) DB_NAME(vfs.database_id) AS db_name, mf.type_desc, vfs.num_of_reads, vfs.num_of_writes, CASE WHEN vfs.num_of_reads = 0 THEN 0 ELSE vfs.io_stall_read_ms * 1.0 / vfs.num_of_reads END AS avg_read_ms, CASE WHEN vfs.num_of_writes = 0 THEN 0 ELSE vfs.io_stall_write_ms * 1.0 / vfs.num_of_writes END AS avg_write_ms, vfs.io_stall_queued_read_ms, vfs.io_stall_queued_write_ms, vfs.sample_ms FROM sys.dm_io_virtual_file_stats(NULL, NULL) AS vfs JOIN sys.master_files AS mf ON mf.database_id = vfs.database_id AND mf.file_id = vfs.file_id ORDER BY (vfs.io_stall_read_ms + vfs.io_stall_write_ms) DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (50) DB_NAME(vfs.database_id) AS db_name, mf.type_desc, vfs.num_of_reads, vfs.num_of_writes, CASE WHEN vfs.num_of_reads = 0 THEN 0 ELSE vfs.io_stall_read_ms * 1.0 / vfs.num_of_reads END AS avg_read_ms, CASE WHEN vfs.num_of_writes = 0 THEN 0 ELSE vfs.io_stall_write_ms * 1.0 / vfs.num_of_writes END AS avg_write_ms, vfs.io_stall_queued_read_ms, vfs.io_stall_queued_write_ms, vfs.sample_ms FROM sys.dm_io_virtual_file_stats(NULL, NULL) AS vfs JOIN sys.master_files AS mf ON mf.database_id = vfs.database_id AND mf.file_id = vfs.file_id ORDER BY (vfs.io_stall_read_ms + vfs.io_stall_write_ms) DESC"}
+
+- id: sqlserver.backups
+  component: sqlserver
+  title: "备份历史"
+  title.zh-TW: "備份歷程"
+  title.en: "Backup history"
+  intent: "实测：`itdb` 有全备+日志备份，`itlogfull` 仅全备，`itnobackup`/`model`/`master`/`msdb` 与 OFFLINE、RESTORING 的库显示 NULL。`backupset` 只记成功备份，失败看 Agent 历史；`sp_delete_backuphistory` 或清理作业会缩短历史；AG 上备份可能在其他副本。新实例的 NULL 要与「已有业务却无备份」区分。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (200) d.name AS db_name, d.recovery_model_desc, d.state_desc, MAX(CASE WHEN b.type = 'D' THEN b.backup_finish_date END) AS last_full, MAX(CASE WHEN b.type = 'I' THEN b.backup_finish_date END) AS last_diff, MAX(CASE WHEN b.type = 'L' THEN b.backup_finish_date END) AS last_log, DATEDIFF(HOUR, MAX(CASE WHEN b.type = 'D' THEN b.backup_finish_date END), GETDATE()) AS hours_since_full FROM sys.databases AS d LEFT JOIN msdb.dbo.backupset AS b ON b.database_name = d.name COLLATE DATABASE_DEFAULT WHERE d.name <> N'tempdb' GROUP BY d.name, d.recovery_model_desc, d.state_desc ORDER BY MAX(CASE WHEN b.type = 'D' THEN b.backup_finish_date END)"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (200) d.name AS db_name, d.recovery_model_desc, d.state_desc, MAX(CASE WHEN b.type = 'D' THEN b.backup_finish_date END) AS last_full, MAX(CASE WHEN b.type = 'I' THEN b.backup_finish_date END) AS last_diff, MAX(CASE WHEN b.type = 'L' THEN b.backup_finish_date END) AS last_log, DATEDIFF(HOUR, MAX(CASE WHEN b.type = 'D' THEN b.backup_finish_date END), GETDATE()) AS hours_since_full FROM sys.databases AS d LEFT JOIN msdb.dbo.backupset AS b ON b.database_name = d.name COLLATE DATABASE_DEFAULT WHERE d.name <> N'tempdb' GROUP BY d.name, d.recovery_model_desc, d.state_desc ORDER BY MAX(CASE WHEN b.type = 'D' THEN b.backup_finish_date END)"}
+
+- id: sqlserver.agent_failed_jobs
+  component: sqlserver
+  title: "失败的 Agent 作业"
+  title.zh-TW: "失敗的 Agent 作業"
+  title.en: "Failed Agent jobs"
+  intent: "实测 `it_job_fail` 的整体行（step_id=0）与步骤行（step 1，Error 8134）均被读到，`it_job_ok` 成功，`it_job_disabled` 被列出。`run_status`：0 失败、1 成功、2 重试、3 取消、4 进行中。`message` 可能含路径或数据片段，已截断 500。Agent 未启用时历史为空，不等于无故障（默认 Linux 容器未开 Agent）。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (50) j.name AS job_name, h.step_id, h.step_name, h.run_status, DATETIMEFROMPARTS(h.run_date / 10000, h.run_date % 10000 / 100, h.run_date % 100, h.run_time / 10000, h.run_time % 10000 / 100, h.run_time % 100, 0) AS started_at, h.sql_severity, h.sql_message_id, LEFT(h.message, 200) AS message FROM msdb.dbo.sysjobhistory AS h JOIN msdb.dbo.sysjobs AS j ON j.job_id = h.job_id WHERE h.run_status = 0 AND h.run_date >= CONVERT(int, CONVERT(char(8), DATEADD(DAY, -7, GETDATE()), 112)) ORDER BY h.instance_id DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (50) j.name AS job_name, h.step_id, h.step_name, h.run_status, DATETIMEFROMPARTS(h.run_date / 10000, h.run_date % 10000 / 100, h.run_date % 100, h.run_time / 10000, h.run_time % 10000 / 100, h.run_time % 100, 0) AS started_at, h.sql_severity, h.sql_message_id, LEFT(h.message, 200) AS message FROM msdb.dbo.sysjobhistory AS h JOIN msdb.dbo.sysjobs AS j ON j.job_id = h.job_id WHERE h.run_status = 0 AND h.run_date >= CONVERT(int, CONVERT(char(8), DATEADD(DAY, -7, GETDATE()), 112)) ORDER BY h.instance_id DESC"}
+
+- id: sqlserver.agent_jobs_disabled
+  component: sqlserver
+  title: "停用的 Agent 作业"
+  title.zh-TW: "停用的 Agent 作業"
+  title.en: "Disabled Agent jobs"
+  intent: "实测 `it_job_fail` 的整体行（step_id=0）与步骤行（step 1，Error 8134）均被读到，`it_job_ok` 成功，`it_job_disabled` 被列出。`run_status`：0 失败、1 成功、2 重试、3 取消、4 进行中。`message` 可能含路径或数据片段，已截断 500。Agent 未启用时历史为空，不等于无故障（默认 Linux 容器未开 Agent）。"
+  timeout_seconds: 10
+  max_rows: 100
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (100) name, enabled, date_modified FROM msdb.dbo.sysjobs WHERE enabled = 0"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (100) name, enabled, date_modified FROM msdb.dbo.sysjobs WHERE enabled = 0"}
+
+- id: sqlserver.agent_job_runs
+  component: sqlserver
+  title: "Agent 作业历史"
+  title.zh-TW: "Agent 作業歷程"
+  title.en: "Agent job history"
+  intent: "实测 `it_job_fail` 的整体行（step_id=0）与步骤行（step 1，Error 8134）均被读到，`it_job_ok` 成功，`it_job_disabled` 被列出。`run_status`：0 失败、1 成功、2 重试、3 取消、4 进行中。`message` 可能含路径或数据片段，已截断 500。Agent 未启用时历史为空，不等于无故障（默认 Linux 容器未开 Agent）。"
+  timeout_seconds: 10
+  max_rows: 100
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (100) j.name AS job_name, h.step_id, h.run_status, h.run_date, h.run_time, h.run_duration FROM msdb.dbo.sysjobhistory AS h JOIN msdb.dbo.sysjobs AS j ON j.job_id = h.job_id WHERE h.step_id = 0 ORDER BY h.instance_id DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (100) j.name AS job_name, h.step_id, h.run_status, h.run_date, h.run_time, h.run_duration FROM msdb.dbo.sysjobhistory AS h JOIN msdb.dbo.sysjobs AS j ON j.job_id = h.job_id WHERE h.step_id = 0 ORDER BY h.instance_id DESC"}
+
+- id: sqlserver.hadr_enabled
+  component: sqlserver
+  title: "HADR 启用状态"
+  title.zh-TW: "HADR 啟用狀態"
+  title.en: "HADR status"
+  intent: "单实例未启用 HADR：`hadr_enabled` 返回 `0|1`（manager status=1 表示未启动），`ag_replicas`、`ag_databases`、`mirroring` 均为 0 行且不报错（2019、2022 都已确认）。应先查 `hadr_enabled`，为 0 时结论是「不适用」而不是「健康」。`secondary_lag_seconds=0` 在数据移动被挂起时也出现，不等于"
+  timeout_seconds: 10
+  max_rows: 1
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (1) SERVERPROPERTY('IsHadrEnabled') AS is_hadr_enabled, SERVERPROPERTY('HadrManagerStatus') AS hadr_manager_status"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (1) SERVERPROPERTY('IsHadrEnabled') AS is_hadr_enabled, SERVERPROPERTY('HadrManagerStatus') AS hadr_manager_status"}
+
+- id: sqlserver.ag_replicas
+  component: sqlserver
+  title: "可用性组副本"
+  title.zh-TW: "可用性群組複本"
+  title.en: "Availability group replicas"
+  intent: "检查可用性组副本的角色、连接和同步状态。实例未启用 AlwaysOn 时返回空结果并提示。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  requires:
+    - name: hadr_enabled
+      sql: {"statement":"SELECT TOP (1) SERVERPROPERTY('IsHadrEnabled') AS is_hadr_enabled, SERVERPROPERTY('HadrManagerStatus') AS hadr_manager_status"}
+      expect: 'is_hadr_enabled\thadr_manager_status\r?\n1\t[^\r\n]+'
+      message: "此实例未启用 AlwaysOn，可用性组结果为空。"
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (50) ar.replica_server_name, ar.availability_mode_desc, ar.failover_mode_desc, rs.role_desc, rs.operational_state_desc, rs.connected_state_desc, rs.recovery_health_desc, rs.synchronization_health_desc, rs.last_connect_error_number, LEFT(rs.last_connect_error_description,200) AS last_connect_error_description, rs.last_connect_error_timestamp FROM sys.availability_replicas AS ar LEFT JOIN sys.dm_hadr_availability_replica_states AS rs ON rs.replica_id = ar.replica_id AND rs.group_id = ar.group_id"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (50) ar.replica_server_name, ar.availability_mode_desc, ar.failover_mode_desc, rs.role_desc, rs.operational_state_desc, rs.connected_state_desc, rs.recovery_health_desc, rs.synchronization_health_desc, rs.last_connect_error_number, LEFT(rs.last_connect_error_description,200) AS last_connect_error_description, rs.last_connect_error_timestamp FROM sys.availability_replicas AS ar LEFT JOIN sys.dm_hadr_availability_replica_states AS rs ON rs.replica_id = ar.replica_id AND rs.group_id = ar.group_id"}
+
+- id: sqlserver.ag_databases
+  component: sqlserver
+  title: "可用性组数据库"
+  title.zh-TW: "可用性群組資料庫"
+  title.en: "Availability group databases"
+  intent: "检查可用性组数据库的同步状态和队列积压。数据移动挂起时，secondary_lag_seconds 仍可能为 0。实例未启用 AlwaysOn 时返回空结果并提示。"
+  timeout_seconds: 10
+  max_rows: 100
+  max_output_kb: 64
+  params: []
+  requires:
+    - name: hadr_enabled
+      sql: {"statement":"SELECT TOP (1) SERVERPROPERTY('IsHadrEnabled') AS is_hadr_enabled, SERVERPROPERTY('HadrManagerStatus') AS hadr_manager_status"}
+      expect: 'is_hadr_enabled\thadr_manager_status\r?\n1\t[^\r\n]+'
+      message: "此实例未启用 AlwaysOn，可用性组结果为空。"
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (100) DB_NAME(drs.database_id) AS db_name, drs.is_local, drs.is_primary_replica, drs.synchronization_state_desc, drs.synchronization_health_desc, drs.database_state_desc, drs.is_suspended, drs.suspend_reason_desc, drs.log_send_queue_size AS log_send_queue_kb, drs.redo_queue_size AS redo_queue_kb, drs.redo_rate AS redo_rate_kb_s, drs.secondary_lag_seconds, drs.last_commit_time FROM sys.dm_hadr_database_replica_states AS drs"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (100) DB_NAME(drs.database_id) AS db_name, drs.is_local, drs.is_primary_replica, drs.synchronization_state_desc, drs.synchronization_health_desc, drs.database_state_desc, drs.is_suspended, drs.suspend_reason_desc, drs.log_send_queue_size AS log_send_queue_kb, drs.redo_queue_size AS redo_queue_kb, drs.redo_rate AS redo_rate_kb_s, drs.secondary_lag_seconds, drs.last_commit_time FROM sys.dm_hadr_database_replica_states AS drs"}
+
+- id: sqlserver.mirroring
+  component: sqlserver
+  title: "数据库镜像"
+  title.zh-TW: "資料庫鏡像"
+  title.en: "Database mirroring"
+  intent: "单实例未启用 HADR：`hadr_enabled` 返回 `0|1`（manager status=1 表示未启动），`ag_replicas`、`ag_databases`、`mirroring` 均为 0 行且不报错（2019、2022 都已确认）。应先查 `hadr_enabled`，为 0 时结论是「不适用」而不是「健康」。`secondary_lag_seconds=0` 在数据移动被挂起时也出现，不等于"
+  timeout_seconds: 10
+  max_rows: 100
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (100) DB_NAME(database_id) AS db_name, mirroring_state_desc, mirroring_role_desc, mirroring_safety_level_desc, mirroring_partner_name FROM sys.database_mirroring WHERE mirroring_guid IS NOT NULL"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (100) DB_NAME(database_id) AS db_name, mirroring_state_desc, mirroring_role_desc, mirroring_safety_level_desc, mirroring_partner_name FROM sys.database_mirroring WHERE mirroring_guid IS NOT NULL"}
+
+- id: sqlserver.database_state
+  component: sqlserver
+  title: "数据库状态"
+  title.zh-TW: "資料庫狀態"
+  title.en: "Database state"
+  intent: "实测 `itoffline`=OFFLINE、`itrestoring`=RESTORING 被列出。RECOVERING 在大库崩溃恢复时是正常过程。`page_verify`、`auto_close`、`auto_shrink` 属配置隐患，分级展示。注意：`is_cleanly_shutdown=0` 对 `master/tempdb/msdb` 等系统库在容器里常见，是噪声。`suspect_pages` 为"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (200) name, state_desc, user_access_desc, is_read_only, is_in_standby, is_cleanly_shutdown, recovery_model_desc, page_verify_option_desc, is_auto_close_on, is_auto_shrink_on FROM sys.databases WHERE state <> 0 OR user_access <> 0 OR is_read_only = 1 OR is_cleanly_shutdown = 0 OR page_verify_option <> 2 OR is_auto_close_on = 1 OR is_auto_shrink_on = 1"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (200) name, state_desc, user_access_desc, is_read_only, is_in_standby, is_cleanly_shutdown, recovery_model_desc, page_verify_option_desc, is_auto_close_on, is_auto_shrink_on FROM sys.databases WHERE state <> 0 OR user_access <> 0 OR is_read_only = 1 OR is_cleanly_shutdown = 0 OR page_verify_option <> 2 OR is_auto_close_on = 1 OR is_auto_shrink_on = 1"}
+
+- id: sqlserver.suspect_pages
+  component: sqlserver
+  title: "可疑数据页"
+  title.zh-TW: "可疑的資料頁面"
+  title.en: "Suspect pages"
+  intent: "实测 `itoffline`=OFFLINE、`itrestoring`=RESTORING 被列出。RECOVERING 在大库崩溃恢复时是正常过程。`page_verify`、`auto_close`、`auto_shrink` 属配置隐患，分级展示。注意：`is_cleanly_shutdown=0` 对 `master/tempdb/msdb` 等系统库在容器里常见，是噪声。`suspect_pages` 为"
+  timeout_seconds: 10
+  max_rows: 100
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (100) database_id, file_id, page_id, event_type, error_count, last_update_date FROM msdb.dbo.suspect_pages"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (100) database_id, file_id, page_id, event_type, error_count, last_update_date FROM msdb.dbo.suspect_pages"}
+
+- id: sqlserver.long_transactions
+  component: sqlserver
+  title: "长事务"
+  title.zh-TW: "長時間交易"
+  title.en: "Long transactions"
+  intent: "实测三条：sleeping 头阻塞者、running 被阻塞者（open_tran=2）、`itlogfull` 里占 684 KB 日志的事务。`transaction_state=7`（回滚中）不要建议再杀。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (20) st.session_id, DATEDIFF(SECOND, at.transaction_begin_time, GETDATE()) AS tran_age_s, at.transaction_type, at.transaction_state, LEFT(es.login_name,60) AS login_name, LEFT(es.host_name,60) AS host_name, LEFT(es.program_name,60) AS program_name, es.status, es.last_request_end_time, es.open_transaction_count FROM sys.dm_tran_active_transactions AS at JOIN sys.dm_tran_session_transactions AS st ON st.transaction_id = at.transaction_id LEFT JOIN sys.dm_exec_sessions AS es ON es.session_id = st.session_id ORDER BY at.transaction_begin_time"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (20) st.session_id, DATEDIFF(SECOND, at.transaction_begin_time, GETDATE()) AS tran_age_s, at.transaction_type, at.transaction_state, LEFT(es.login_name,60) AS login_name, LEFT(es.host_name,60) AS host_name, LEFT(es.program_name,60) AS program_name, es.status, es.last_request_end_time, es.open_transaction_count FROM sys.dm_tran_active_transactions AS at JOIN sys.dm_tran_session_transactions AS st ON st.transaction_id = at.transaction_id LEFT JOIN sys.dm_exec_sessions AS es ON es.session_id = st.session_id ORDER BY at.transaction_begin_time"}
+
+- id: sqlserver.transaction_log_bytes
+  component: sqlserver
+  title: "事务日志占用"
+  title.zh-TW: "交易記錄使用量"
+  title.en: "Transaction log bytes"
+  intent: "实测三条：sleeping 头阻塞者、running 被阻塞者（open_tran=2）、`itlogfull` 里占 684 KB 日志的事务。`transaction_state=7`（回滚中）不要建议再杀。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (50) DB_NAME(dt.database_id) AS db_name, st.session_id, dt.database_transaction_begin_time, dt.database_transaction_log_record_count, dt.database_transaction_log_bytes_used FROM sys.dm_tran_database_transactions AS dt LEFT JOIN sys.dm_tran_session_transactions AS st ON st.transaction_id = dt.transaction_id WHERE dt.database_transaction_begin_time IS NOT NULL ORDER BY dt.database_transaction_begin_time"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (50) DB_NAME(dt.database_id) AS db_name, st.session_id, dt.database_transaction_begin_time, dt.database_transaction_log_record_count, dt.database_transaction_log_bytes_used FROM sys.dm_tran_database_transactions AS dt LEFT JOIN sys.dm_tran_session_transactions AS st ON st.transaction_id = dt.transaction_id WHERE dt.database_transaction_begin_time IS NOT NULL ORDER BY dt.database_transaction_begin_time"}
+
+- id: sqlserver.top_cpu_statements
+  component: sqlserver
+  title: "高耗 CPU 查询摘要"
+  title.zh-TW: "高 CPU 查詢摘要"
+  title.en: "Top CPU query digests"
+  intent: "计划被淘汰行就没了，只含已完成的执行；`query_hash` 归并只差字面量的语句。`statement_text` 实测含完整字面量（INSERT 值、字符串常量），需 Edge 遮蔽后才可交付。CPU 高但 signal_wait 占比高更像 CPU 排队。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (20) qs.query_hash, SUM(qs.execution_count) AS exec_count, SUM(qs.total_worker_time) / NULLIF(SUM(qs.execution_count), 0) / 1000.0 AS avg_cpu_ms, SUM(qs.total_elapsed_time) / NULLIF(SUM(qs.execution_count), 0) / 1000.0 AS avg_elapsed_ms, SUM(qs.total_logical_reads) / NULLIF(SUM(qs.execution_count), 0) AS avg_logical_reads, MAX(qs.last_execution_time) AS last_exec, MIN(qs.creation_time) AS oldest_plan FROM sys.dm_exec_query_stats AS qs GROUP BY qs.query_hash ORDER BY SUM(qs.total_worker_time) DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (20) qs.query_hash, SUM(qs.execution_count) AS exec_count, SUM(qs.total_worker_time) / NULLIF(SUM(qs.execution_count), 0) / 1000.0 AS avg_cpu_ms, SUM(qs.total_elapsed_time) / NULLIF(SUM(qs.execution_count), 0) / 1000.0 AS avg_elapsed_ms, SUM(qs.total_logical_reads) / NULLIF(SUM(qs.execution_count), 0) AS avg_logical_reads, MAX(qs.last_execution_time) AS last_exec, MIN(qs.creation_time) AS oldest_plan FROM sys.dm_exec_query_stats AS qs GROUP BY qs.query_hash ORDER BY SUM(qs.total_worker_time) DESC"}
+
+- id: sqlserver.running_requests
+  component: sqlserver
+  title: "运行中的请求"
+  title.zh-TW: "執行中的要求"
+  title.en: "Running requests"
+  intent: "`runnable_tasks` 持续>0 说明 CPU 排队。ring buffer 是未文档化格式，只作辅助；必须在 `QUOTED_IDENTIFIER ON` 的会话执行（sqlcmd 默认 OFF，报 1934，加 `-I` 通过；Go 驱动默认 ON，Edge 需自检）。容器里 CPU 百分比读数为 0 属虚拟化口径，不能当「空闲」。"
+  timeout_seconds: 10
+  max_rows: 10
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (10) r.session_id, r.status, r.command, r.cpu_time AS cpu_ms, r.total_elapsed_time AS elapsed_ms, r.logical_reads, r.dop, DB_NAME(r.database_id) AS db_name, r.wait_type FROM sys.dm_exec_requests AS r JOIN sys.dm_exec_sessions AS s ON s.session_id = r.session_id WHERE s.is_user_process = 1 AND r.session_id <> @@SPID ORDER BY r.cpu_time DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (10) r.session_id, r.status, r.command, r.cpu_time AS cpu_ms, r.total_elapsed_time AS elapsed_ms, r.logical_reads, r.dop, DB_NAME(r.database_id) AS db_name, r.wait_type FROM sys.dm_exec_requests AS r JOIN sys.dm_exec_sessions AS s ON s.session_id = r.session_id WHERE s.is_user_process = 1 AND r.session_id <> @@SPID ORDER BY r.cpu_time DESC"}
+
+- id: sqlserver.statement_text
+  component: sqlserver
+  title: "高耗语句摘要"
+  title.zh-TW: "高耗用語句摘要"
+  title.en: "Top statement metadata"
+  intent: "比较语句哈希或会话和资源统计；SQL 自由文本以遮蔽标记显示。"
+  timeout_seconds: 10
+  max_rows: 10
+  max_output_kb: 64
+  params:
+    - {"name":"include_sensitive_text","type":"enum","values":["true"],"required":true}
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (10) qs.query_hash, qs.execution_count, qs.total_worker_time / NULLIF(qs.execution_count, 0) / 1000.0 AS avg_cpu_ms, LEFT(SUBSTRING(st.text, (qs.statement_start_offset / 2) + 1, ((CASE qs.statement_end_offset WHEN -1 THEN DATALENGTH(st.text) ELSE qs.statement_end_offset END - qs.statement_start_offset) / 2) + 1), 200) AS statement_text FROM sys.dm_exec_query_stats AS qs CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS st ORDER BY qs.total_worker_time DESC","include_sensitive_text":"{{include_sensitive_text}}"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (10) qs.query_hash, qs.execution_count, qs.total_worker_time / NULLIF(qs.execution_count, 0) / 1000.0 AS avg_cpu_ms, LEFT(SUBSTRING(st.text, (qs.statement_start_offset / 2) + 1, ((CASE qs.statement_end_offset WHEN -1 THEN DATALENGTH(st.text) ELSE qs.statement_end_offset END - qs.statement_start_offset) / 2) + 1), 200) AS statement_text FROM sys.dm_exec_query_stats AS qs CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS st ORDER BY qs.total_worker_time DESC","include_sensitive_text":"{{include_sensitive_text}}"}
+
+- id: sqlserver.blocked_statement_text
+  component: sqlserver
+  title: "阻塞语句摘要"
+  title.zh-TW: "阻塞語句摘要"
+  title.en: "Blocked statement metadata"
+  intent: "比较语句哈希或会话和资源统计；SQL 自由文本以遮蔽标记显示。"
+  timeout_seconds: 10
+  max_rows: 20
+  max_output_kb: 64
+  params:
+    - {"name":"include_sensitive_text","type":"enum","values":["true"],"required":true}
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (20) r.session_id, r.blocking_session_id, LEFT(t.text, 200) AS statement_text FROM sys.dm_exec_requests AS r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) AS t WHERE r.blocking_session_id > 0 ORDER BY r.wait_time DESC","include_sensitive_text":"{{include_sensitive_text}}"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (20) r.session_id, r.blocking_session_id, LEFT(t.text, 200) AS statement_text FROM sys.dm_exec_requests AS r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) AS t WHERE r.blocking_session_id > 0 ORDER BY r.wait_time DESC","include_sensitive_text":"{{include_sensitive_text}}"}
+
+- id: sqlserver.cpu_ring_buffer
+  component: sqlserver
+  title: "CPU 环形缓冲区"
+  title.zh-TW: "CPU 環形緩衝區"
+  title.en: "CPU ring buffer"
+  intent: "`runnable_tasks` 持续>0 说明 CPU 排队。ring buffer 是未文档化格式，只作辅助；必须在 `QUOTED_IDENTIFIER ON` 的会话执行（sqlcmd 默认 OFF，报 1934，加 `-I` 通过；Go 驱动默认 ON，Edge 需自检）。容器里 CPU 百分比读数为 0 属虚拟化口径，不能当「空闲」。"
+  timeout_seconds: 10
+  max_rows: 30
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (30) DATEADD(ms, -1 * (si.ms_ticks - rb.[timestamp]), GETDATE()) AS event_time, rb.record.value('(./Record/SchedulerMonitorEvent/SystemHealth/ProcessUtilization)[1]', 'int') AS sql_cpu_pct, rb.record.value('(./Record/SchedulerMonitorEvent/SystemHealth/SystemIdle)[1]', 'int') AS idle_pct FROM (SELECT [timestamp], CONVERT(xml, record) AS record FROM sys.dm_os_ring_buffers WHERE ring_buffer_type = N'RING_BUFFER_SCHEDULER_MONITOR' AND record LIKE N'%<SystemHealth>%') AS rb CROSS JOIN sys.dm_os_sys_info AS si ORDER BY rb.[timestamp] DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (30) DATEADD(ms, -1 * (si.ms_ticks - rb.[timestamp]), GETDATE()) AS event_time, rb.record.value('(./Record/SchedulerMonitorEvent/SystemHealth/ProcessUtilization)[1]', 'int') AS sql_cpu_pct, rb.record.value('(./Record/SchedulerMonitorEvent/SystemHealth/SystemIdle)[1]', 'int') AS idle_pct FROM (SELECT [timestamp], CONVERT(xml, record) AS record FROM sys.dm_os_ring_buffers WHERE ring_buffer_type = N'RING_BUFFER_SCHEDULER_MONITOR' AND record LIKE N'%<SystemHealth>%') AS rb CROSS JOIN sys.dm_os_sys_info AS si ORDER BY rb.[timestamp] DESC"}
+
+- id: sqlserver.schedulers
+  component: sqlserver
+  title: "CPU 调度器"
+  title.zh-TW: "CPU 排程器"
+  title.en: "CPU schedulers"
+  intent: "`runnable_tasks` 持续>0 说明 CPU 排队。ring buffer 是未文档化格式，只作辅助；必须在 `QUOTED_IDENTIFIER ON` 的会话执行（sqlcmd 默认 OFF，报 1934，加 `-I` 通过；Go 驱动默认 ON，Edge 需自检）。容器里 CPU 百分比读数为 0 属虚拟化口径，不能当「空闲」。"
+  timeout_seconds: 10
+  max_rows: 1
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (1) COUNT(*) AS visible_schedulers, SUM(current_tasks_count) AS current_tasks, SUM(runnable_tasks_count) AS runnable_tasks, SUM(work_queue_count) AS work_queue, SUM(current_workers_count) AS workers, SUM(pending_disk_io_count) AS pending_io FROM sys.dm_os_schedulers WHERE scheduler_id < 255 AND status = N'VISIBLE ONLINE'"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (1) COUNT(*) AS visible_schedulers, SUM(current_tasks_count) AS current_tasks, SUM(runnable_tasks_count) AS runnable_tasks, SUM(work_queue_count) AS work_queue, SUM(current_workers_count) AS workers, SUM(pending_disk_io_count) AS pending_io FROM sys.dm_os_schedulers WHERE scheduler_id < 255 AND status = N'VISIBLE ONLINE'"}
+
+- id: sqlserver.settings
+  component: sqlserver
+  title: "关键配置"
+  title.zh-TW: "關鍵設定"
+  title.en: "Key settings"
+  intent: "看 `system_memory_state_desc`、`process_physical_memory_low`、Grants Pending>0 且持续。容器内 `sql_in_use_mb` 可能大于 `os_total_mb`（cgroup 限额口径不同），不要据此判故障。PLE 看趋势与 NUMA 节点，不套 300 秒。空结果：无排队授予时 `memory_grants_waiting` 为 0 行（正"
+  timeout_seconds: 10
+  max_rows: 60
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (60) name, value, value_in_use FROM sys.configurations WHERE name IN (N'max server memory (MB)', N'min server memory (MB)', N'max degree of parallelism', N'cost threshold for parallelism', N'max worker threads', N'optimize for ad hoc workloads', N'user connections', N'remote admin connections', N'backup compression default')"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (60) name, value, value_in_use FROM sys.configurations WHERE name IN (N'max server memory (MB)', N'min server memory (MB)', N'max degree of parallelism', N'cost threshold for parallelism', N'max worker threads', N'optimize for ad hoc workloads', N'user connections', N'remote admin connections', N'backup compression default')"}
+
+- id: sqlserver.database_sizes
+  component: sqlserver
+  title: "数据库大小"
+  title.zh-TW: "資料庫大小"
+  title.en: "Database sizes"
+  intent: "累计平均，要看「现在」需两次采样；读次数极少的文件平均值失真。日志写延迟对应 `WRITELOG`，数据读延迟对应 `PAGEIOLATCH_*`。Linux 上 `volume_mount_point` 为 NULL（实测），只能看 total/available，需结合 Edge 的文件系统指标。"
+  timeout_seconds: 10
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (200) DB_NAME(database_id) AS db_name, type_desc, SUM(size) * 8 / 1024 AS size_mb, MIN(growth) AS min_growth FROM sys.master_files GROUP BY database_id, type_desc ORDER BY SUM(size) DESC"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (200) DB_NAME(database_id) AS db_name, type_desc, SUM(size) * 8 / 1024 AS size_mb, MIN(growth) AS min_growth FROM sys.master_files GROUP BY database_id, type_desc ORDER BY SUM(size) DESC"}
+
+- id: sqlserver.volume_space
+  component: sqlserver
+  title: "存储卷余量"
+  title.zh-TW: "儲存磁碟區可用空間"
+  title.en: "Volume space"
+  intent: "累计平均，要看「现在」需两次采样；读次数极少的文件平均值失真。日志写延迟对应 `WRITELOG`，数据读延迟对应 `PAGEIOLATCH_*`。Linux 上 `volume_mount_point` 为 NULL（实测），只能看 total/available，需结合 Edge 的文件系统指标。"
+  timeout_seconds: 10
+  max_rows: 50
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=16.0"
+      sql: {"statement":"SELECT TOP (50) v.volume_mount_point, v.total_mb, v.available_mb FROM (SELECT DISTINCT vs.volume_mount_point, vs.total_bytes / 1048576 AS total_mb, vs.available_bytes / 1048576 AS available_mb FROM sys.master_files AS f CROSS APPLY sys.dm_os_volume_stats(f.database_id, f.file_id) AS vs) AS v"}
+    - versions: ">=15.0 <16"
+      sql: {"statement":"SELECT TOP (50) v.volume_mount_point, v.total_mb, v.available_mb FROM (SELECT DISTINCT vs.volume_mount_point, vs.total_bytes / 1048576 AS total_mb, vs.available_bytes / 1048576 AS available_mb FROM sys.master_files AS f CROSS APPLY sys.dm_os_volume_stats(f.database_id, f.file_id) AS vs) AS v"}

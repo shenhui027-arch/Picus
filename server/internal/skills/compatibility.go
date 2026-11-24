@@ -93,8 +93,14 @@ func loadVersionNotices(ctx context.Context, compatible []Compat, inventory devi
 
 func diagnosticName(component, protocol string) string {
 	switch protocol {
-	case skilltool.ProtocolMySQL, skilltool.ProtocolPostgres, skilltool.ProtocolClickHouse:
+	case skilltool.ProtocolMySQL, skilltool.ProtocolPostgres, skilltool.ProtocolClickHouse, skilltool.ProtocolSQLServer, skilltool.ProtocolOracle:
 		return component + "_sql"
+	case skilltool.ProtocolMongoDB:
+		return "mongodb_command"
+	case skilltool.ProtocolEtcd:
+		return "etcd_request"
+	case skilltool.ProtocolRocketMQ:
+		return "rocketmq_request"
 	case skilltool.ProtocolRedis:
 		return "redis_command"
 	case skilltool.ProtocolKafka:
@@ -160,7 +166,7 @@ func catalogTools(e entry, diagnostics bool) []declaredTool {
 				description += "请选择单张白名单 system 表。"
 			} else if info.SQL != nil {
 				description += "只能查系统库和系统视图。"
-			} else if info.HTTP != nil {
+			} else if info.Protocol == skilltool.ProtocolHTTP && info.HTTP != nil {
 				description = "从 path 参数列出的只读路径里选一个，填路径里的参数。"
 			}
 			kb := 64

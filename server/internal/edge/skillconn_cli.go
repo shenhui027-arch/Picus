@@ -154,7 +154,9 @@ func connectionsAdd(args []string, file string, stdin *os.File, stdout, stderr i
 		invalid = "--context-path 只支持 Nacos、Eureka 和 DolphinScheduler 的 Web 路径前缀。"
 	case !validStatusEndpoint:
 		invalid = "--status-path 只支持 nginx 状态路径，--stats-uri 只支持 HAProxy stats URI（查询串只能是 ?stats）。"
-	case !skillConnDatabase.MatchString(conn.Database):
+	case conn.Component == skilltool.ProtocolOracle && !validSkillDatabase(conn.Component, conn.Database):
+		invalid = "Oracle 连接需要 --database 服务名，可用字母、数字、点、连字符和下划线，最长 128 个字符。"
+	case !validSkillDatabase(conn.Component, conn.Database):
 		invalid = "--database 只能用字母、数字和 _，最长 64 个字符。"
 	case passwordStdinSet && passwordFileSet:
 		invalid = "--password-stdin 和 --password-file 只能用一个。"

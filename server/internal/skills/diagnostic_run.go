@@ -87,6 +87,14 @@ func diagnosticRefusal(v *skilltool.Violation) *agent.UserError {
 
 func diagnosticArgRule(protocol, name string) string {
 	switch protocol {
+	case skilltool.ProtocolSQLServer, skilltool.ProtocolOracle:
+		return "s3.sql"
+	case skilltool.ProtocolMongoDB:
+		return "mongodb.command"
+	case skilltool.ProtocolEtcd:
+		return "etcd.request"
+	case skilltool.ProtocolRocketMQ:
+		return "rocketmq.request"
 	case skilltool.ProtocolClickHouse:
 		return "clickhouse.sql"
 	case skilltool.ProtocolMySQL, skilltool.ProtocolPostgres:

@@ -106,6 +106,7 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 	native := p.Container == "" && kind != skilltool.KindScript
 	info, registered := skilltool.LookupComponent(p.Tool.Component)
 	var conn *connection
+	var all []connection
 	var address string
 	if native && info.Local {
 		conn, address, err = pickConnection(nil, p.Tool.Component, p.Connection)
@@ -113,7 +114,7 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 			return nil, err
 		}
 	} else if p.Container == "" {
-		all, err := loadConnections(r.cfg.ConnectionsFile)
+		all, err = loadConnections(r.cfg.ConnectionsFile)
 		if err != nil {
 			return nil, skillConnectionsError(err)
 		}
@@ -166,7 +167,7 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 		result.Connection = conn.Name
 	}
 	if native {
-		if err := r.runNative(ctx, p.Tool, values, conn, timeout, out, &result); err != nil {
+		if err := r.runNative(ctx, p.Tool, values, conn, all, timeout, out, &result); err != nil {
 			return nil, err
 		}
 	} else {
@@ -488,7 +489,7 @@ func nativeSkillCall(tool skilltool.Tool, values map[string]string, address stri
 	return call, err
 }
 
-func (r *skillToolRunner) runNative(ctx context.Context, tool skilltool.Tool, values map[string]string, conn *connection, timeout time.Duration, out *cappedBuffer, result *edgeproto.SkillToolResult) error {
+func (r *skillToolRunner) runNative(ctx context.Context, tool skilltool.Tool, values map[string]string, conn *connection, all []connection, timeout time.Duration, out *cappedBuffer, result *edgeproto.SkillToolResult) error {
 	var call skillclient.Call
 	if tool.Op == nil {
 		var err error
@@ -532,14 +533,45 @@ func (r *skillToolRunner) runNative(ctx context.Context, tool skilltool.Tool, va
 	})
 	result.Version, result.Traits = detected.Raw, detected.Traits
 
+	execute := func(call skillclient.Call, output *cappedBuffer) error {
+		err := r.callNative(target, func() error {
+			return driver.Run(ctx, target, call, nativeSkillOutput{output})
+		})
+		var clientErr *skillclient.Error
+		if errors.As(err, &clientErr) && clientErr.Kind == skillclient.KindWrongRole {
+			role := skilltool.RocketMQRole(call.Request.RocketMQ.Code)
+			var matches, unknown []string
+			now := time.Now()
+			for _, candidate := range all {
+				if candidate.Component != tool.Component || candidate.Name == result.Connection {
+					continue
+				}
+				cached, _ := r.versions.get(candidate.versionKey(), now)
+				switch cached.Traits["role"] {
+				case role:
+					matches = append(matches, candidate.Name)
+				case "":
+					unknown = append(unknown, candidate.Name)
+				}
+			}
+			available := strings.Join(matches, "、")
+			if available == "" {
+				available = "无已确认节点"
+			}
+			message := clientErr.Msg + "。可用 " + role + " 连接：" + available
+			if len(unknown) > 0 {
+				message += "。已登记、角色待确认的连接：" + strings.Join(unknown, "、")
+			}
+			return &skillclient.Error{Kind: clientErr.Kind, Msg: message}
+		}
+		return err
+	}
 	run := func(call skillclient.Call) error {
 		attempt := &cappedBuffer{limit: out.limit}
 		if tool.Diagnostic == nil {
 			call.MaxRows = tool.MaxRows
 		}
-		err := r.callNative(target, func() error {
-			return driver.Run(ctx, target, call, nativeSkillOutput{attempt})
-		})
+		err := execute(call, attempt)
 		out.truncated = attempt.truncated
 		if err == nil {
 			out.buf = attempt.buf
@@ -550,9 +582,7 @@ func (r *skillToolRunner) runNative(ctx context.Context, tool skilltool.Tool, va
 	if tool.Op != nil {
 		probe := func(call skillclient.Call) (string, error) {
 			check := &cappedBuffer{limit: out.limit}
-			err := r.callNative(target, func() error {
-				return driver.Run(ctx, target, call, nativeSkillOutput{check})
-			})
+			err := execute(call, check)
 			if err == nil && check.truncated {
 				err = skillclient.Errorf(skillclient.KindProtocol, "precheck output was truncated")
 			}

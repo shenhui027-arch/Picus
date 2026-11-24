@@ -1,0 +1,139 @@
+- id: etcd.health
+  component: etcd
+  title: "成员健康"
+  title.zh-TW: "成員健康"
+  title.en: "Member health"
+  intent: "查看当前成员的健康以及 HTTP 状态；失败时核对该成员的 Raft 状态。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=3.4 <3.8"
+      etcd: {"method":"GET","path":"/health"}
+
+- id: etcd.livez
+  component: etcd
+  title: "成员存活检查"
+  title.zh-TW: "成員存活檢查"
+  title.en: "Member liveness"
+  intent: "查看该成员的存活探测状态，判断本地进程是否仍能响应。"
+  timeout_seconds: 8
+  max_rows: 20
+  max_output_kb: 4
+  params: []
+  variants:
+    - versions: ">=3.5.12 <3.8"
+      etcd: {"method":"GET","path":"/livez"}
+
+- id: etcd.readyz
+  component: etcd
+  title: "成员就绪检查"
+  title.zh-TW: "成員就緒檢查"
+  title.en: "Member readiness"
+  intent: "查看该成员是否已就绪并可接收流量。"
+  timeout_seconds: 8
+  max_rows: 20
+  max_output_kb: 4
+  params: []
+  variants:
+    - versions: ">=3.5.12 <3.8"
+      etcd: {"method":"GET","path":"/readyz"}
+
+- id: etcd.version
+  component: etcd
+  title: "服务与集群版本"
+  title.zh-TW: "服務與叢集版本"
+  title.en: "Server and cluster versions"
+  intent: "逐个成员核对二进制和集群版本，结合滚动升级窗口。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=3.4 <3.8"
+      etcd: {"method":"GET","path":"/version"}
+
+- id: etcd.members
+  component: etcd
+  title: "成员列表"
+  title.zh-TW: "成員清單"
+  title.en: "Member list"
+  intent: "按成员 ID 核对成员表和 learner，结合健康采样计算投票多数。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=3.4 <3.8"
+      etcd: {"method":"POST","path":"/v3/cluster/member/list","body":"{}"}
+
+- id: etcd.status
+  component: etcd
+  title: "Raft 状态"
+  title.zh-TW: "Raft 狀態"
+  title.en: "Raft status"
+  intent: "查看当前成员认为的 leader、term、提交索引和应用索引。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=3.4 <3.8"
+      etcd: {"method":"POST","path":"/v3/maintenance/status","body":"{}"}
+
+- id: etcd.db_size
+  component: etcd
+  title: "数据库用量和配额"
+  title.zh-TW: "資料庫用量與配額"
+  title.en: "Database size and quota"
+  intent: "比较文件大小、使用大小和配额，结合 NOSPACE 和趋势。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=3.4 <3.8"
+      etcd: {"method":"GET","path":"/metrics","view":"storage"}
+
+- id: etcd.alarms
+  component: etcd
+  title: "成员告警"
+  title.zh-TW: "成員警示"
+  title.en: "Member alarms"
+  intent: "核对 NOSPACE、CORRUPT 及触发的成员 ID。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=3.4 <3.8"
+      etcd: {"method":"POST","path":"/v3/maintenance/alarm","body":"{\"action\":\"GET\"}"}
+
+- id: etcd.latency
+  component: etcd
+  title: "磁盘与对端延迟"
+  title.zh-TW: "磁碟與對端延遲"
+  title.en: "Disk and peer latency"
+  intent: "采样 WAL fsync、后端提交和对端 RTT 直方图，按时间窗作差。"
+  timeout_seconds: 8
+  max_rows: 1000
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=3.4 <3.8"
+      etcd: {"method":"GET","path":"/metrics","view":"latency"}
+
+- id: etcd.elections
+  component: etcd
+  title: "选举与提案"
+  title.zh-TW: "選舉與提案"
+  title.en: "Elections and proposals"
+  intent: "查看 leader 变化以及失败、待提交和已应用提案。"
+  timeout_seconds: 8
+  max_rows: 200
+  max_output_kb: 64
+  params: []
+  variants:
+    - versions: ">=3.4 <3.8"
+      etcd: {"method":"GET","path":"/metrics","view":"elections"}

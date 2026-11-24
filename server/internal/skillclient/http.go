@@ -552,7 +552,11 @@ func exchangeHTTP(ctx context.Context, t *Target, method, path, rawQuery, accept
 	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", "picus-edge")
 	if data != nil {
-		req.Header.Set("Content-Type", "text/plain; charset=utf-8")
+		if t.Component == "etcd" {
+			req.Header.Set("Content-Type", "application/json")
+		} else {
+			req.Header.Set("Content-Type", "text/plain; charset=utf-8")
+		}
 	}
 	switch t.Info.HTTP.Auth {
 	case skilltool.HTTPAuthAccessToken:

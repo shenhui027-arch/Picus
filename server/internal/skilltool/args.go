@@ -92,6 +92,12 @@ func CheckArgs(t Tool, args map[string]any) (map[string]string, error) {
 var stringArgPattern = regexp.MustCompile("^[A-Za-z0-9_.:@/,=+%-]+$")
 
 func checkToolArgValue(t Tool, p Param, value any) (string, string) {
+	if t.Component == ProtocolRocketMQ && t.Kind() == KindOp && p.Type == TypeString &&
+		(p.Pattern == rocketName || p.Pattern == rocketNumber) {
+		if s, ok := value.(string); ok && matchHTTPPattern(p.Pattern, s) {
+			return s, ""
+		}
+	}
 	// 通配符只用于 Elasticsearch 原生目录请求，命令和脚本仍使用通用字符集。
 	if t.Component == "elasticsearch" && t.Kind() == KindOp && p.Type == TypeString && p.Pattern == elasticsearchIndex {
 		if index, ok := value.(string); ok && !strings.HasPrefix(index, "-") && matchHTTPPattern(p.Pattern, index) {

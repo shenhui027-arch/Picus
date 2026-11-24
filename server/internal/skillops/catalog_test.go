@@ -8,8 +8,39 @@ import (
 	"testing"
 
 	"picus/internal/catalog"
+	"picus/internal/skillclient"
 	"picus/internal/skilltool"
 )
+
+func TestSQLServerAvailabilityGroupWithoutAlwaysOn(t *testing.T) {
+	for _, op := range Ops("sqlserver") {
+		if op.Name != "ag_replicas" && op.Name != "ag_databases" {
+			continue
+		}
+		for _, version := range []string{"15.0.4510.2", "16.0.1000.6"} {
+			t.Run(op.Name+"/"+version, func(t *testing.T) {
+				for _, hadr := range []string{"0", "1"} {
+					runs := 0
+					detected := skillclient.Detected{Raw: version, Traits: map[string]string{"hadr": hadr}}
+					_, attempts, unavailable, err := skillclient.RunOperation(op.Component, detected, op.Tool().Op, nil,
+						func(skillclient.Call) error {
+							runs++
+							return nil
+						}, func(call skillclient.Call) (string, error) {
+							if !strings.Contains(call.Request.SQL.Statement, "SERVERPROPERTY('IsHadrEnabled')") {
+								t.Fatalf("unexpected precheck: %+v", call.Request)
+							}
+							return "is_hadr_enabled\thadr_manager_status\n" + hadr + "\t1\n", nil
+						})
+					if err != nil || attempts != runs || hadr == "0" && (runs != 0 || !strings.Contains(unavailable, "未启用 AlwaysOn")) ||
+						hadr == "1" && (runs != 1 || unavailable != "") {
+						t.Fatalf("HADR=%s: attempts=%d, queries=%d, unavailable=%q, err=%v", hadr, attempts, runs, unavailable, err)
+					}
+				}
+			})
+		}
+	}
+}
 
 func TestBuiltinOperations(t *testing.T) {
 	built, err := loadBuiltin()
@@ -79,6 +110,16 @@ func TestBuiltinVariantRanges(t *testing.T) {
 	type versionCase struct {
 		raw  string
 		want int
+	}
+	mongoReplicaCases := []versionCase{
+		{"4.3.99 mode=replica", -1}, {"4.4.0 mode=replica", 0}, {"8.0.0 mode=replica", 0}, {"9.0.0 mode=replica", -1},
+		{"4.4.0 mode=standalone", -1},
+	}
+	etcdProbeCases := []versionCase{
+		{"3.5.11", -1}, {"3.5.12", 0}, {"3.6.0", 0}, {"3.7.0", 0}, {"3.8.0", -1},
+	}
+	rocketMQ53Cases := []versionCase{
+		{"4.9.7", -1}, {"5.3.0", -1}, {"5.3.1", 0}, {"5.99.99", 0}, {"6.0.0", -1},
 	}
 	checks := map[string][]versionCase{
 		"mysqlrouter.guidelines":                 {{"8.0.32", -1}, {"8.4.10", -1}, {"9.5.0", 0}, {"10.0.0", -1}},
@@ -431,6 +472,32 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"3.99.99", 0},
 			{"4.0.0", -1},
 		},
+
+		"oracle.resource_limits": {
+			{"20.99.99 container=root", -1}, {"21.0.0 container=root", 0}, {"21.99.99 container=root", 0}, {"22.0.0 container=root", -1},
+			{"22.99.99 container=root", -1}, {"23.0.0 container=root", 0}, {"23.99.99 container=root", 0}, {"24.0.0 container=root", -1},
+			{"23.0.0 container=pdb", -1},
+		},
+		"oracle.resource_limits_pdb": {
+			{"20.99.99 container=pdb", -1}, {"21.0.0 container=pdb", 0}, {"21.99.99 container=pdb", 0}, {"22.0.0 container=pdb", -1},
+			{"22.99.99 container=pdb", -1}, {"23.0.0 container=pdb", 0}, {"23.99.99 container=pdb", 0}, {"24.0.0 container=pdb", -1},
+			{"23.0.0 container=root", -1},
+		},
+		"mongodb.replica_status": mongoReplicaCases,
+		"mongodb.flow_control":   mongoReplicaCases,
+		"mongodb.repl":           mongoReplicaCases,
+		"mongodb.top": {
+			{"4.3.99 mode=standalone", -1}, {"4.4.0 mode=standalone", 0}, {"8.0.0 mode=replica", 1},
+			{"8.0.0 mode=mongos", -1}, {"9.0.0 mode=replica", -1},
+		},
+		"etcd.livez":                   etcdProbeCases,
+		"etcd.readyz":                  etcdProbeCases,
+		"rocketmq.broker_member_group": rocketMQ53Cases,
+		"rocketmq.topic_config":        rocketMQ53Cases,
+		"rocketmq.group_config":        rocketMQ53Cases,
+		"rocketmq.group_topics":        rocketMQ53Cases,
+		"rocketmq.group_subscription":  rocketMQ53Cases,
+		"rocketmq.ha_status":           rocketMQ53Cases,
 	}
 	// 共用版本区间和变体顺序的操作可共用用例。单独验证不同的区间或特征。
 	componentChecks := map[string][]versionCase{
@@ -479,17 +546,32 @@ func TestBuiltinVariantRanges(t *testing.T) {
 		"prometheus": {
 			{"2.44.99", -1}, {"2.45.0", 0}, {"2.99.99", 0}, {"3.0.0", 0}, {"3.99.99", 0}, {"4.0.0", -1},
 		},
+		"sqlserver": {
+			{"14.99.99", -1}, {"15.0.0", 1}, {"15.99.99", 1}, {"16.0.0", 0},
+		},
+		"oracle": {
+			{"20.99.99", -1}, {"21.0.0", 0}, {"21.99.99", 0}, {"22.0.0", -1},
+			{"22.99.99", -1}, {"23.0.0", 0}, {"23.99.99", 0}, {"24.0.0", -1},
+		},
+		"mongodb": {
+			{"4.3.99", -1}, {"4.4.0", 0}, {"8.0.0", 0}, {"8.99.99", 0}, {"9.0.0", -1},
+		},
+		"etcd": {
+			{"3.3.99", -1}, {"3.4.0", 0}, {"3.6.0", 0}, {"3.7.0", 0}, {"3.8.0", -1},
+		},
+		"rocketmq": {
+			{"4.9.6", -1}, {"4.9.7", 0}, {"4.99.99", 0}, {"5.0.0", -1},
+			{"5.3.0", -1}, {"5.3.1", 0}, {"5.99.99", 0}, {"6.0.0", -1},
+		},
 	}
 	for component, ops := range built.byComponent {
 		for _, op := range ops {
 			cases := checks[op.ID]
 			if len(cases) == 0 {
 				cases = componentChecks[component]
-				if len(op.Variants) > 1 && component != "clickhouse" && component != "nginx" && component != "haproxy" &&
-					component != "elasticsearch" && component != "rabbitmq" && component != "nacos" &&
-					component != "eureka" && component != "dolphinscheduler" && component != "mysqlrouter" && component != "orchestrator" {
-					t.Errorf("%s has no version test", op.ID)
-				}
+			}
+			if len(cases) == 0 && len(op.Variants) > 1 {
+				t.Errorf("%s has no version test", op.ID)
 			}
 			for _, tc := range cases {
 				t.Run(op.ID+"/"+tc.raw, func(t *testing.T) {
@@ -705,6 +787,7 @@ func TestBuiltinPrechecks(t *testing.T) {
 		"statement_summary":            {"ON", "OFF"},
 		"latency_tracking":             {"latency-tracking\nyes", "latency-tracking\nno"},
 		"latency_monitor":              {"latency-monitor-threshold\n1", "latency-monitor-threshold\n0"},
+		"hadr_enabled":                 {"is_hadr_enabled\thadr_manager_status\n1\t0", "is_hadr_enabled\thadr_manager_status\n0\t1"},
 	}
 	for _, ops := range built.byComponent {
 		for _, op := range ops {
