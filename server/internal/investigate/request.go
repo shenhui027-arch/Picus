@@ -1,6 +1,7 @@
 package investigate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -120,6 +121,24 @@ func ComparedCandidates(steps []agent.Step) (top, verdict string) {
 		}
 	}
 	return "", verdict
+}
+
+// LatestCandidateObjects reads the latest successful candidate result in rank order.
+func LatestCandidateObjects(steps []agent.Step) []string {
+	for i := len(steps) - 1; i >= 0; i-- {
+		if !isCandidatesCall(steps[i]) {
+			continue
+		}
+		ids, objects, _ := readCandidates(cmp.Or(steps[i].FullResult, steps[i].Result))
+		var out []string
+		for _, id := range ids {
+			if object := objects[id]; object != "" {
+				out = append(out, object)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 // SubmitName is the name of the tool an investigation ends with.

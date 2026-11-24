@@ -68,7 +68,11 @@ type Scenario struct {
 	// Incomplete 是回放无法还原的输入，每条一句话。
 	Incomplete []string `json:"incomplete,omitempty"`
 	// History is what the knowledge base of a simulated question holds of earlier incidents (WithHistory).
-	History []HistoryCase `json:"history,omitempty"`
+	History    []HistoryCase              `json:"history,omitempty"`
+	Group      []incidents.Incident       `json:"group_members,omitempty"`
+	Topology   *incidents.HistoryTopology `json:"-"`
+	Library    *HistoryLibrary            `json:"-"`
+	useLibrary bool
 	// Sim says how a simulated scenario is generated again; nil for a recording.
 	Sim *SimSpec `json:"sim,omitempty"`
 
@@ -91,8 +95,9 @@ type Truth struct {
 	Rejected []string `json:"rejected,omitempty"`
 	// Change is what changed on the root (deploy, disk, cpu, ...), when known.
 	Change string `json:"change,omitempty"`
-	// EvidenceTool requires a citation to this diagnostic tool for any root-cause points.
-	EvidenceTool string `json:"evidence_tool,omitempty"`
+	// EvidenceTool requires a verified diagnostic observation for any root-cause points.
+	EvidenceTool string      `json:"evidence_tool,omitempty"`
+	Diagnostic   *Diagnostic `json:"diagnostic,omitempty"`
 	// Stop is how the root-cause object stopped: manual or abnormal. Empty is not scored.
 	Stop string `json:"stop,omitempty"`
 	// Down and Up bound the fault on the root-cause object. Zero times are not scored.
@@ -104,6 +109,14 @@ type Truth struct {
 	Note string `json:"note,omitempty"`
 	// From says where the truth comes from: "simulation", "confirmed" or "rejected".
 	From string `json:"from"`
+}
+
+// Diagnostic is the target and minimum observable delay for a controlled fixture.
+type Diagnostic struct {
+	Host       string  `json:"host,omitempty"`
+	Caller     string  `json:"caller,omitempty"`
+	Remote     string  `json:"remote"` // endpoint for TCP_INFO, downstream service for a trace
+	MinDelayMS float64 `json:"min_delay_ms"`
 }
 
 // SimSpec generates a simulated scenario again.
@@ -175,6 +188,16 @@ func Save(dir string, s Scenario) error {
 	if err := writeJSON(filepath.Join(dir, scenarioFile), s); err != nil {
 		return err
 	}
+	if s.Topology != nil {
+		if err := writeJSON(filepath.Join(dir, "topology.json"), s.Topology); err != nil {
+			return err
+		}
+	}
+	if s.Library != nil {
+		if err := writeJSON(filepath.Join(dir, "library.json"), s.Library); err != nil {
+			return err
+		}
+	}
 	if s.Source != SourceRecorded && s.Source != SourceDrill {
 		return nil
 	}
@@ -210,6 +233,20 @@ func loadScenario(fsys fs.FS, dir, name string) (Scenario, error) {
 	}
 	if s.Name == "" {
 		s.Name = name
+	}
+	for _, sidecar := range []struct {
+		name   string
+		target any
+	}{{"topology.json", &s.Topology}, {"library.json", &s.Library}} {
+		file := path.Join(dir, sidecar.name)
+		if raw, err := fs.ReadFile(fsys, file); !errors.Is(err, fs.ErrNotExist) {
+			if err != nil {
+				return s, err
+			}
+			if err := json.Unmarshal(raw, sidecar.target); err != nil {
+				return s, fmt.Errorf("%s: %w", file, err)
+			}
+		}
 	}
 	switch s.Source {
 	case SourceSim:

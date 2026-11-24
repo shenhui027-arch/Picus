@@ -185,7 +185,8 @@ func (f fuser) locate(items []*fusionItem) {
 			scope := ScopeOf(it.Labels)
 			it.nodes = f.view.Locate(it.Object.Kind, bareName(it.Object, it.Labels), scope)
 			if len(it.nodes) == 0 {
-				for _, part := range objectParts(it.Labels)[1:] { // the first part is the object itself
+				parts := objectParts(it.Labels)
+				for _, part := range parts[min(1, len(parts)):] { // the first part is the object itself
 					if nodes := f.view.Locate(part.kind, part.value, scope); len(nodes) > 0 {
 						it.nodes = nodes
 						break

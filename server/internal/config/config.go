@@ -504,7 +504,7 @@ func Defaults() Config {
 			RepoCache: RepoCacheConfig{PerSourceMB: 1024, TotalMB: 4096}},
 		Deploy: Deploy{Project: "picus", Ports: Ports{HTTP: "5280", Grafana: "5281", OTLPGRPC: "4317", OTLPHTTP: "4318"},
 			Observability: Observability{Bundled: true, MetricsRetention: "30d"}},
-		Restarts: Restarts{RetentionDays: 90, Single: RestartIncident{Severity: "P4"}, Loop: RestartIncident{Severity: "P2", Notify: true},
+		Restarts: Restarts{RetentionDays: 90, Single: RestartIncident{Severity: "P4"}, Loop: RestartIncident{Severity: "P3", Notify: true},
 			LoopCount: 3, LoopWindow: 10 * time.Minute},
 		HostSecurity: HostSecurity{Enabled: true, RetentionDays: 90, Notify: true,
 			Incident: HostSecurityIncident{Critical: "P2", High: "P3"}},

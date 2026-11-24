@@ -13,6 +13,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/incidents"
 	"picus/internal/topology/discover"
 )
 
@@ -160,8 +161,7 @@ type offlineItem struct {
 }
 
 type incidentRef struct {
-	ID       int64  `json:"id"`
-	Title    string `json:"title"`
+	incidents.IncidentRef
 	Severity string `json:"severity"`
 	Status   string `json:"status"`
 }
@@ -268,7 +268,7 @@ func (m *Module) relatedIncidents(ctx context.Context, g *graph, items []offline
 	}
 	byNode := map[int64][]incidentRef{}
 	for _, inc := range list.Items {
-		ref := incidentRef{ID: inc.ID, Title: inc.Title, Severity: inc.Severity, Status: inc.Status}
+		ref := incidentRef{IncidentRef: incidents.IncidentRef{ID: inc.ID, Title: inc.Title, TitleTranslation: inc.TitleTranslation}, Severity: inc.Severity, Status: inc.Status}
 		for _, id := range g.matchIncident(inc.Service, inc.Labels, aliases) {
 			byNode[id] = append(byNode[id], ref)
 		}

@@ -51,6 +51,18 @@ export const hostLogQuery = (host: string) => `{service_name=~".+"} | host_name=
 
 export const serviceLogQuery = (service: string) => `{service_name=${quoted(service)}}`;
 
+export const defaultLogQuery = '{service_name=~".+"}';
+
+export function exploreLogQuery(params: URLSearchParams): string {
+  const explicit = params.get('q');
+  if (explicit !== null) return explicit;
+  const service = params.get('service');
+  const host = params.get('host');
+  if (!service) return host ? hostLogQuery(host) : defaultLogQuery;
+  const selector = serviceLogQuery(service);
+  return host ? `${selector} | ${exactly('host_name', host)}` : selector;
+}
+
 /** Calls a service handled, by outcome; the span kinds are the ones the services page counts as "handled". A namespace or environment narrows it to that identity. */
 export function serviceCallsQuery(service: string, namespace = '', environment = ''): string {
   const identity = [namespace && `service_namespace=${quoted(namespace)}`, environment && `deployment_environment=${quoted(environment)}`].filter(Boolean).map(label => `,${label}`).join('');

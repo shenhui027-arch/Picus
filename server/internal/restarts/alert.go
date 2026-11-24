@@ -98,8 +98,8 @@ func (m *Module) raise(ctx context.Context, tx pgx.Tx, r Record) error {
 
 // incidentFor words the incident for record r. loop says which kind; count is the abnormal
 // restarts of the object within the loop window (r included). Times are written in loc as
-// "2006-01-02 15:04:05". The title names the object and its host ("nginx.service 异常重启（web-01）",
-// "… 崩溃循环（…）", "… 被放弃拉起（…）"); the description has one line each for 挂掉时间, 拉起时间
+// "2006-01-02 15:04:05". The title is rendered from the restart kind, object and optional host;
+// the description has one line each for 挂掉时间, 拉起时间
 // (未拉起 when nil), 中断时长, 原因 (reason, exit code, signal), 触发方式, 累计重启次数 (when known), 来源与精度,
 // and, for a loop, the count within the window. Labels: source=restarts, restart_form,
 // restart_object, host; Service the object's name. The TimelineRestartRecorded entry shows down → up, reason.
@@ -110,15 +110,17 @@ func (m *Module) raise(ctx context.Context, tx pgx.Tx, r Record) error {
 // 补记, kube Kubernetes; precisions exact 精确, down_upper_bound 挂掉时间为上界, count_only 仅见重启次数变化.
 func incidentFor(r Record, loop bool, count int, window time.Duration, loc *time.Location) incidents.NewIncident {
 	host, _ := r.Attrs["host"].(string)
-	title := r.Name + " 异常重启"
+	kind := "single"
 	if loop {
-		title = r.Name + " 崩溃循环"
+		kind = "loop"
 	}
 	if r.GaveUp {
-		title = r.Name + " 被放弃拉起"
+		kind = "gaveUp"
 	}
+	title, titleKey := r.Name, "restart."+kind
 	if host != "" {
-		title += "（" + host + "）"
+		title += " (" + host + ")"
+		titleKey += "Host"
 	}
 	down, up, downtime := "", "", "未知"
 	if r.DownAt != nil {
@@ -153,6 +155,7 @@ func incidentFor(r Record, loop bool, count int, window time.Duration, loc *time
 		lines = append(lines, fmt.Sprintf("%s 内异常重启：%d 次", window, count))
 	}
 	return incidents.NewIncident{Title: title, Description: strings.Join(lines, "\n"), Service: r.Name,
-		Labels:       map[string]string{"source": "restarts", "restart_form": r.Form, "restart_object": r.ObjectKey, "host": host},
-		TimelineCode: TimelineRestartRecorded, TimelineParams: params}
+		TitleTranslation: incidents.TitleTranslation{TitleKey: titleKey, TitleParams: map[string]string{"name": r.Name, "host": host}},
+		Labels:           map[string]string{"source": "restarts", "restart_form": r.Form, "restart_object": r.ObjectKey, "host": host},
+		TimelineCode:     TimelineRestartRecorded, TimelineParams: params}
 }

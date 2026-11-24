@@ -1,0 +1,44 @@
+{
+  "variant": "V1",
+  "cases": [
+    {
+      "saved_at": "2026-11-10T16:19:16.864000+00:00",
+      "rejected": false,
+      "incident_id": 6000,
+      "report_id": 14000,
+      "title": "nginx 历史案例",
+      "content": "# nginx 历史案例\n\n- 告警名：NginxDown\n- 服务：nginx\n- 标签：service=nginx\n- 根因：nginx@node-1:80 出现故障，修复后恢复\n- 根因对象：nginx@node-1:80\n",
+      "root_object": "nginx@node-1:80"
+    },
+    {
+      "saved_at": "2026-11-10T16:19:16.864000+00:00",
+      "rejected": false,
+      "incident_id": 6001,
+      "report_id": 14001,
+      "title": "archive-worker 历史案例",
+      "content": "# archive-worker 历史案例\n\n- 告警名：BackgroundWorkerOverloaded\n- 服务：archive-worker\n- 标签：service=archive-worker\n- 根因：archive-worker 出现故障，修复后恢复\n- 根因对象：archive-worker\n",
+      "root_object": "archive-worker"
+    },
+    {
+      "saved_at": "2026-11-10T16:19:16.864000+00:00",
+      "rejected": false,
+      "incident_id": 6002,
+      "report_id": 14002,
+      "title": "snapshot-sync 历史案例",
+      "content": "# snapshot-sync 历史案例\n\n- 告警名：BackgroundWorkerOverloaded\n- 服务：snapshot-sync\n- 标签：service=snapshot-sync\n- 根因：snapshot-sync 出现故障，修复后恢复\n- 根因对象：snapshot-sync\n",
+      "root_object": "snapshot-sync"
+    },
+    {
+      "saved_at": "2026-11-10T16:19:16.864000+00:00",
+      "rejected": false,
+      "incident_id": 6003,
+      "report_id": 14003,
+      "title": "billing-indexer 历史案例",
+      "content": "# billing-indexer 历史案例\n\n- 告警名：BackgroundWorkerOverloaded\n- 服务：billing-indexer\n- 标签：service=billing-indexer\n- 根因：billing-indexer 出现故障，修复后恢复\n- 根因对象：billing-indexer\n",
+      "root_object": "billing-indexer"
+    }
+  ],
+  "related": [
+    6000
+  ]
+}

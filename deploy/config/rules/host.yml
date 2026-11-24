@@ -73,18 +73,21 @@ groups:
           summary: '主机 {{ $labels.instance }} 磁盘 {{ $labels.mountpoint }} 空间不足'
           description: '{{ $labels.instance }} 的 {{ $labels.mountpoint }} 已使用 {{ $value | printf "%.1f" }}%，超过 85%。'
 
+      # Exhaustion is a current capacity signal and needs no prediction history.
       - alert: HostDiskSpaceCritical
         expr: |
           label_replace(
-            100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name!="", service_name="", state="used"})
-                / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name!="", service_name="", state=~"used|free"}),
-            "instance", "$1", "host_name", "(.*)") > 95
-        for: 5m
+            100 * (1 - sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name!="", service_name="", state="free"})
+                / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name!="", service_name="", state=~"used|free|reserved"})),
+            "instance", "$1", "host_name", "(.*)") >= 95
+          or 100 * (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs|proc|sysfs|cgroup2?",mountpoint!~"/(proc|sys|dev)(/.*)?"}
+                    / node_filesystem_size_bytes) >= 95
+        for: 2m
         labels:
           severity: critical
         annotations:
           summary: '主机 {{ $labels.instance }} 磁盘 {{ $labels.mountpoint }} 即将写满'
-          description: '{{ $labels.instance }} 的 {{ $labels.mountpoint }} 已使用 {{ $value | printf "%.1f" }}%，超过 95%。'
+          description: '{{ $labels.instance }} 的 {{ $labels.mountpoint }} 不可用空间占 {{ $value | printf "%.1f" }}%，已持续 2 分钟达到 95%。'
 
       - alert: HostDiskWillFillIn24h
         expr: |

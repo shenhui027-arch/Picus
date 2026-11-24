@@ -13,17 +13,18 @@ func TestTCPInfoSnapshot(t *testing.T) {
 	remote := netip.MustParseAddrPort("192.0.2.44:8443")
 	slots := make(chan struct{}, 1)
 	calls := 0
-	method := tcpInfoMethod(slots, func(_ context.Context, addr netip.Addr, record func(netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
+	method := tcpInfoMethod(slots, func(_ context.Context, addr netip.Addr, record func(netip.AddrPort, netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
 		calls++
+		local := netip.MustParseAddrPort("192.0.2.80:50000")
 		if addr != remote.Addr() {
 			t.Fatalf("unexpected target %s", addr)
 		}
 		for range maxTCPInfoRows + 1 {
-			record(remote, edgeproto.TCPInfoSample{RTTUS: 300000, RTTVarUS: 800, MinRTTUS: 4000, TotalRetrans: 4})
+			record(local, remote, edgeproto.TCPInfoSample{RTTUS: 300000, RTTVarUS: 800, MinRTTUS: 4000, TotalRetrans: 4})
 		}
-		record(netip.MustParseAddrPort("192.0.2.44:443"), edgeproto.TCPInfoSample{RTTUS: 300000})
-		record(netip.MustParseAddrPort("192.0.2.45:443"), edgeproto.TCPInfoSample{RTTUS: 4000})
-		record(netip.MustParseAddrPort("127.0.0.1:443"), edgeproto.TCPInfoSample{RTTUS: 10})
+		record(local, netip.MustParseAddrPort("192.0.2.44:443"), edgeproto.TCPInfoSample{RTTUS: 300000})
+		record(local, netip.MustParseAddrPort("192.0.2.45:443"), edgeproto.TCPInfoSample{RTTUS: 4000})
+		record(local, netip.MustParseAddrPort("127.0.0.1:443"), edgeproto.TCPInfoSample{RTTUS: 10})
 		return true, nil
 	})
 	args := json.RawMessage(`{"remote":"[::ffff:192.0.2.44]:8443"}`)
@@ -42,5 +43,30 @@ func TestTCPInfoSnapshot(t *testing.T) {
 	slots <- struct{}{}
 	if _, err := method(t.Context(), args); err == nil || calls != 1 {
 		t.Fatalf("busy request reached the source: calls=%d, err=%v", calls, err)
+	}
+}
+
+func TestTCPInfoLocalPort(t *testing.T) {
+	method := tcpInfoMethod(make(chan struct{}, 1), func(_ context.Context, _ netip.Addr, record func(netip.AddrPort, netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
+		record(netip.MustParseAddrPort("192.0.2.44:8443"), netip.MustParseAddrPort("192.0.2.80:50000"), edgeproto.TCPInfoSample{RTTUS: 3000})
+		record(netip.MustParseAddrPort("[2001:db8::1]:8443"), netip.MustParseAddrPort("[2001:db8::2]:50001"), edgeproto.TCPInfoSample{RTTUS: 4000})
+		record(netip.MustParseAddrPort("192.0.2.44:443"), netip.MustParseAddrPort("192.0.2.80:8443"), edgeproto.TCPInfoSample{RTTUS: 5000})
+		return false, nil
+	})
+	for _, tc := range []struct {
+		args string
+		want int
+	}{
+		{`{"local_port":8443}`, 2},
+		{`{"local_port":8443,"remote":"192.0.2.80:50000"}`, 1},
+	} {
+		got, err := method(t.Context(), json.RawMessage(tc.args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := got.(edgeproto.TCPInfoSnapshot)
+		if out.LocalPort != 8443 || out.Matched != tc.want || len(out.Connections) != tc.want || out.Connections[0] != (edgeproto.TCPInfoSample{Local: "192.0.2.44:8443", Remote: "192.0.2.80:50000", RTTUS: 3000}) {
+			t.Fatalf("%s: unexpected snapshot %+v", tc.args, out)
+		}
 	}
 }

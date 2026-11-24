@@ -23,11 +23,12 @@ func Rescore(o Outcome) Outcome {
 		sc.RelatedCovered, sc.RelatedTotal = old.RelatedCovered, old.RelatedTotal
 		sc.Stop, sc.Timeline = old.Stop, old.Timeline
 		sc.EvidenceValid, sc.EvidenceSupports, sc.EvidenceUnknown = old.EvidenceValid, old.EvidenceSupports, true
+		sc.CausalEvidenceVerified = old.CausalEvidenceVerified
 		sc.AlgoVerdict, sc.AlgoTop, sc.ReportAgreement = old.AlgoVerdict, old.AlgoTop, r.Report.Agreement
 		if sc.AlgoTop == "" && r.Report.TopObject != "" {
 			sc.AlgoTop = r.Report.TopObject
 		}
-		checkEvidenceRequirement(r.Truth, &sc)
+		checkEvidenceRequirement(r.Truth, *r.Report, nil, &sc)
 		agree(r.Truth, &sc)
 		r.Score = sc
 		out.Results[i] = r

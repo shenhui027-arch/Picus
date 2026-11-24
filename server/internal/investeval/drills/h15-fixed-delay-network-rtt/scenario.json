@@ -42,6 +42,7 @@
       "catalog-api"
     ],
     "evidence_tool": "get_tcp_info",
+    "diagnostic": {"host": "checkout-node", "remote": "192.0.2.44:8443", "min_delay_ms": 150},
     "change": "network",
     "note": "调用端两条目标连接的 RTT 约 300 ms，同一连接的最小 RTT 约 4 ms，同机其它远端 RTT 为 3–5 ms。证据支持两端之间的路径附加延迟。",
     "from": "drill"

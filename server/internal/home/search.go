@@ -19,6 +19,7 @@ type navSearchItem struct {
 	Path  string `json:"path"`
 	Title string `json:"title"`
 	Key   string `json:"key,omitempty"`
+	incidents.TitleTranslation
 }
 
 type navSearchResponse struct {
@@ -114,7 +115,7 @@ func (m *Module) searchIncidents(ctx context.Context, keyword string, limit int)
 	rows, _, err := m.deps.Incidents.Search(ctx, incidents.Query{Keyword: keyword}, limit)
 	items := make([]navSearchItem, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, navSearchItem{Kind: "incident", Path: fmt.Sprintf("/incidents/%d", row.ID), Title: row.Title})
+		items = append(items, navSearchItem{Kind: "incident", Path: fmt.Sprintf("/incidents/%d", row.ID), Title: row.Title, TitleTranslation: row.TitleTranslation})
 	}
 	return items, err
 }

@@ -12,6 +12,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/incidents"
 	"picus/internal/textutil"
 )
 
@@ -76,28 +77,83 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 		return agent.ToolResult{}, err
 	}
 	var detail struct {
-		Incident incidentView `json:"incident"`
-		Group    struct {
-			Members []struct {
-				ID int64 `json:"id"`
-			} `json:"members"`
-		} `json:"group"`
+		Incident incidents.Incident `json:"incident"`
+		Group    incidents.Group    `json:"group"`
 	}
 	if err := t.get(ctx, user, "/api/v1/incidents/"+strconv.FormatInt(a.IncidentID, 10), nil, &detail); err != nil {
 		return agent.ToolResult{}, err
 	}
 	inc := detail.Incident
-	own := map[int64]bool{a.IncidentID: true}
+	members := []incidents.Incident{inc}
 	for _, member := range detail.Group.Members {
-		own[member.ID] = true
-	}
-	alertname := inc.Labels["alertname"]
-	terms := []string{}
-	for _, term := range append([]string{alertname, inc.Service}, strings.Fields(inc.Title)...) {
-		if term = strings.TrimSpace(term); term != "" && !slices.Contains(terms, term) {
-			terms = append(terms, term)
+		if member.ID != inc.ID {
+			members = append(members, member.Incident)
 		}
 	}
+	var graph incidents.HistoryTopology
+	if topo, ok := t.topology.(interface {
+		HistorySnapshot(context.Context, auth.User, []incidents.Incident, int) (incidents.HistoryTopology, error)
+	}); ok {
+		graph, _ = topo.HistorySnapshot(ctx, user, members, 1)
+	}
+	base := HistoryTerms(inc)
+	extra := HistoryExtraTerms(members, graph)
+	type hit struct {
+		Document struct {
+			ID         int64  `json:"id"`
+			Source     string `json:"source"`
+			IncidentID *int64 `json:"incident_id"`
+		} `json:"document"`
+	}
+	search := func(terms []string, keywordsOnly bool) ([]hit, error) {
+		if len(terms) == 0 {
+			return nil, nil
+		}
+		q := url.Values{"q": {textutil.ClipRunes(strings.Join(terms, " "), 1000)}, "type": {"case"}, "source": {"case"}, "page_size": {strconv.Itoa(similarSearch)}, "page": {"1"}, "wait_ms": {"3000"}}
+		if keywordsOnly {
+			q.Set("semantic", "false")
+		}
+		var resp struct {
+			Items []hit `json:"items"`
+		}
+		err := t.get(ctx, user, "/api/v1/knowledge/search", q, &resp)
+		return resp.Items, err
+	}
+	hits, err := search(base, false)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	if len(extra) > 0 {
+		more, err := search(extra, true)
+		if err != nil {
+			return agent.ToolResult{}, err
+		}
+		hits = append(hits, more...)
+	}
+	seen, own := map[int64]bool{}, map[int64]bool{inc.ID: true}
+	for _, member := range members {
+		own[member.ID] = true
+	}
+	var docs []HistoryDocument
+	for rank, item := range hits {
+		d := item.Document
+		if d.IncidentID == nil || own[*d.IncidentID] || seen[d.ID] {
+			continue
+		}
+		seen[d.ID] = true
+		doc := HistoryDocument{ID: d.ID, IncidentID: *d.IncidentID, Source: d.Source, Rank: rank}
+		if err := t.get(ctx, user, "/api/v1/knowledge/documents/"+strconv.FormatInt(d.ID, 10), nil, &doc); err == nil {
+			docs = append(docs, doc)
+		}
+	}
+	return RankHistory(members, graph, docs, false)
+}
+
+// RankHistory scores the retrieved cases and renders the existing tool result without I/O.
+// The legacy scoring is retained for evaluation against the same corpus.
+func RankHistory(members []incidents.Incident, graph incidents.HistoryTopology, docs []HistoryDocument, legacy bool) (agent.ToolResult, error) {
+	inc := members[0]
+	terms := HistoryTerms(inc)
 	out := struct {
 		IncidentID int64         `json:"incident_id"`
 		Searched   string        `json:"searched"`
@@ -105,38 +161,24 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 		Note       string        `json:"note"`
 	}{IncidentID: inc.ID, Searched: textutil.ClipRunes(strings.Join(terms, " "), 200), Cases: []similarCase{},
 		Note: "历史案例只是参考线索：可以作为假设来源，根因依据必须有本次的工具结果。rejected 表示上次那样判断被人否定了。"}
+	if !legacy {
+		out.Note = "仅供参考，须用本次证据核对。"
+	}
 	nothing := func() (agent.ToolResult, error) {
 		return concluded(out, "没有相似的历史案例",
 			fmt.Sprintf("没有找到与事件 %d 相似的已确认案例、驳回经验或复盘案例（按告警名、服务和事件标题「%s」在知识库的历史案例里查找）。", inc.ID, out.Searched))
 	}
-	if len(terms) == 0 {
-		return nothing()
+	own := map[int64]bool{}
+	for _, member := range members {
+		own[member.ID] = true
 	}
-
-	// Only the cases written from an incident (source=case): a document someone filed as a case by
-	// hand has no incident to be similar to.
-	q := url.Values{"q": {strings.Join(terms, " ")}, "type": {"case"}, "source": {"case"}, "page_size": {strconv.Itoa(similarSearch)}, "page": {"1"}, "wait_ms": {"3000"}}
-	var resp struct {
-		Items []struct {
-			Document struct {
-				ID         int64  `json:"id"`
-				Source     string `json:"source"`
-				IncidentID *int64 `json:"incident_id"`
-			} `json:"document"`
-		} `json:"items"`
-	}
-	if err := t.get(ctx, user, "/api/v1/knowledge/search", q, &resp); err != nil {
-		return agent.ToolResult{}, err
-	}
-	seen := map[int64]bool{}
-	for rank, item := range resp.Items {
-		d := item.Document
-		if d.IncidentID == nil || own[*d.IncidentID] || seen[d.ID] {
-			continue // not from an incident, this incident or its fault group, or already seen
+	profile := newHistoryProfile(members, graph, docs)
+	for _, doc := range docs {
+		if own[doc.IncidentID] || (!legacy && !inc.StartedAt.IsZero() && !doc.ImportedAt.IsZero() && !doc.ImportedAt.Before(inc.StartedAt)) {
+			continue
 		}
-		seen[d.ID] = true
-		c := similarCase{IncidentID: *d.IncidentID, score: similarSearch - rank, id: d.ID}
-		switch d.Source {
+		c := similarCase{IncidentID: doc.IncidentID, score: max(1, similarSearch-doc.Rank), id: doc.ID}
+		switch doc.Source {
 		case sourceConfirmed:
 			c.Kind = "confirmed"
 		case sourceRejected:
@@ -146,40 +188,9 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 		default:
 			continue
 		}
-		// The whole case, not the section the search hit: a postmortem keeps its features, its root
-		// cause and its lessons in different sections.
-		var doc struct {
-			Title      string    `json:"title"`
-			ReportID   int64     `json:"report_id"`
-			Body       string    `json:"body"`
-			ImportedAt time.Time `json:"imported_at"`
-		}
-		if err := t.get(ctx, user, "/api/v1/knowledge/documents/"+strconv.FormatInt(d.ID, 10), nil, &doc); err != nil {
-			continue // removed since the search, or unreadable: left out
-		}
 		c.Title, c.ReportID, c.at = doc.Title, doc.ReportID, doc.ImportedAt
 		fields := caseFields(doc.Body)
-		// The features a case shares with this incident, each compared whole: what makes it similar.
-		if alertname != "" && fields["告警名"] == alertname {
-			c.Matched, c.score = append(c.Matched, "告警名 "+alertname), c.score+20
-		}
-		if inc.Service != "" && slices.Contains(splitList(fields["服务"]), inc.Service) {
-			c.Matched, c.score = append(c.Matched, "服务 "+inc.Service), c.score+10
-		}
-		labels := splitList(fields["标签"])
-		keys := make([]string, 0, len(inc.Labels))
-		for k := range inc.Labels {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		for _, k := range keys {
-			if k == "alertname" || k == "service" {
-				continue
-			}
-			if pair := k + "=" + inc.Labels[k]; slices.Contains(labels, pair) {
-				c.Matched, c.score = append(c.Matched, "标签 "+pair), c.score+3
-			}
-		}
+		c.Matched, c.score = profile.score(inc, fields, legacy, c.score)
 		if len(c.Matched) == 0 {
 			continue // only a word in common: not similar enough to show
 		}
@@ -190,7 +201,7 @@ func (t *toolset) runSimilar(ctx context.Context, user auth.User, raw json.RawMe
 		if c.Kind == "rejected" {
 			c.Lesson = textutil.ClipRunes(rejectionLesson(fields), similarLessonRune)
 		}
-		c.Content = textutil.ClipRunes(caseDigest(doc.Body), similarContentRune)
+		c.Content = textutil.ClipRunes(caseDigest(doc.Body, !legacy), similarContentRune)
 		out.Cases = append(out.Cases, c)
 	}
 	if len(out.Cases) == 0 {
@@ -301,7 +312,7 @@ func splitList(value string) []string {
 
 // caseDigest is what of a case the model reads: an investigation case with its conclusion and
 // evidence first; of a postmortem, its feature lines, root cause and lessons.
-func caseDigest(body string) string {
+func caseDigest(body string, compact bool) string {
 	if !strings.HasPrefix(body, "## ") && !strings.Contains(body, "\n## ") {
 		lines := strings.Split(body, "\n")
 		selected := make([]bool, len(lines))
@@ -322,11 +333,20 @@ func caseDigest(body string) string {
 			}
 		}
 		for i, line := range lines {
+			if compact && (strings.HasPrefix(line, "# ") || strings.HasPrefix(line, "- 事件：") ||
+				strings.HasPrefix(line, "- 告警名：") || strings.HasPrefix(line, "- 服务：") ||
+				strings.HasPrefix(line, "- 标签：") || strings.HasPrefix(line, "- 来源：")) {
+				continue
+			}
 			if !selected[i] {
 				ordered = append(ordered, line)
 			}
 		}
-		return strings.Join(ordered, "\n")
+		text := strings.Join(ordered, "\n")
+		if compact {
+			text = strings.TrimSpace(text)
+		}
+		return text
 	}
 	var b strings.Builder
 	for _, section := range strings.Split(strings.TrimPrefix(body, "## "), "\n## ") {

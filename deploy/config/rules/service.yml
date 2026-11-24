@@ -9,8 +9,10 @@ groups:
       # Window 2m / for 1m: the demo fault lasts 3 minutes and must be caught inside it, yet the
       # rate() window plus `for` still need about 3 scrape cycles of sustained errors, so one noisy
       # scrape does not fire. Threshold 5% equals the "down" verdict of the service monitor
-      # (errorRateDown in server/internal/telemetry/services.go). Requests must exceed 0.1/s
-      # (about 6 per minute), otherwise one or two failed requests would read as 100%.
+      # (errorRateDown in server/internal/telemetry/services.go). Failures must exceed 0.1/s
+      # (about 6 per minute), so a trickle of residual errors cannot turn into a critical alert.
+      # During a traffic drop, require an increase in failures relative to the 15 minutes
+      # preceding the current window. Losing successful requests alone can inflate the ratio.
       - alert: ServiceHighErrorRate
         expr: |
           (
@@ -19,7 +21,14 @@ groups:
               sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[2m]))
           ) * 100 > 5
           and
-          sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[2m])) > 0.1
+          sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[2m])) > 0.1
+          unless (
+            sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[2m]))
+              < 0.75 * avg_over_time((sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[2m])))[15m:1m] offset 2m)
+            and
+            sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[2m]))
+              <= 1.05 * avg_over_time((sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[2m])))[15m:1m] offset 2m)
+          )
         for: 1m
         labels:
           severity: critical

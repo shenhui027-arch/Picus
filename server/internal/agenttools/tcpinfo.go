@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -14,36 +15,39 @@ import (
 	"picus/internal/edgeproto"
 )
 
-// TCPInfo is a live caller-side snapshot. Construct one tool for each investigation,
+// TCPInfo is a live snapshot from either endpoint. Construct one tool for each investigation,
 // so parallel calls (including delegated work) share the same allowance.
 func TCPInfo(api http.Handler) agent.Tool {
 	var calls atomic.Uint32
 	t := &toolset{api: api}
 	return tool("get_tcp_info",
-		brief("怀疑传输延迟时，读取调用端 Edge 上既有 TCP 连接的 RTT、重传和同机对照。"),
-		"在调用方所在 Edge 的当前网络命名空间读取发往指定 IP 和端口的已建立 TCP 连接。只读快照，不发探测包。"+
+		brief("怀疑传输延迟时，读取 Edge 上既有 TCP 连接的 RTT 和重传。"),
+		"在 Edge 的当前网络命名空间读取已建立的 TCP 连接。调用端可按 remote 匹配；服务端可按 local_port 匹配监听端口下的已建立连接，样本含双方地址。两个条件同时指定时取交集。只读快照，不发探测包。"+
 			"每次最多列出 20 条样本，matched 是读到 TCP_INFO 的匹配连接数。other_destination_rtt 汇总同机同地址族、不同远端 IP 的连接 RTT，只有范围和样本数，不能代替同一端点的历史基线。"+
 			"RTT 单位为微秒，total_retrans 是单连接累计值。observed_at 是本次采样时间，不是故障历史。"+
-			"没有数据、scan_limited 或调用端位于另一网络命名空间时，都不能据此判定路径正常。每轮调查最多调用 3 次。",
+			"没有数据、scan_limited 或实际端点位于另一网络命名空间时，都不能据此判定路径正常。每轮调查最多调用 3 次。",
 		`{
   "type": "object",
   "additionalProperties": false,
-  "required": ["host", "remote"],
+  "required": ["host"],
+  "anyOf": [{"required": ["remote"]}, {"required": ["local_port"]}],
   "properties": {
-    "host": {"type": "string", "description": "调用方设备名或主机名，精确匹配。"},
-    "remote": {"type": "string", "description": "实际远端 IP 和端口，例如 192.0.2.8:443 或 [2001:db8::8]:443，不填 DNS 名。"}
+    "host": {"type": "string", "description": "设备名或主机名，精确匹配。"},
+    "remote": {"type": "string", "description": "实际远端 IP 和端口，例如 192.0.2.8:443 或 [2001:db8::8]:443，不填 DNS 名。"},
+    "local_port": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "本机端口，例如服务监听的 443。"}
   }
 }`, func(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 			var a struct {
-				Host   string `json:"host"`
-				Remote string `json:"remote"`
+				Host      string  `json:"host"`
+				Remote    string  `json:"remote"`
+				LocalPort *uint16 `json:"local_port"`
 			}
 			if err := decodeArgs(raw, &a); err != nil {
 				return agent.ToolResult{}, err
 			}
 			a.Host, a.Remote = strings.TrimSpace(a.Host), strings.TrimSpace(a.Remote)
-			if a.Host == "" || len(a.Host) > 255 || a.Remote == "" || len(a.Remote) > 64 {
-				return agent.ToolResult{}, userError("请指定调用端主机名和远端 IP:端口")
+			if a.Host == "" || len(a.Host) > 255 || len(a.Remote) > 64 || (a.LocalPort == nil && a.Remote == "") || (a.LocalPort != nil && *a.LocalPort == 0) {
+				return agent.ToolResult{}, userError("请指定主机名和远端 IP:端口或本机端口")
 			}
 			if calls.Add(1) > 3 {
 				return agent.ToolResult{}, userError("这轮调查的 TCP_INFO 快照已达 3 次上限")
@@ -52,10 +56,21 @@ func TCPInfo(api http.Handler) agent.Tool {
 				Host string `json:"host"`
 				edgeproto.TCPInfoSnapshot
 			}{Host: a.Host}
-			if err := t.get(ctx, user, "/api/v1/devices/tcp-info", url.Values{"host": {a.Host}, "remote": {a.Remote}}, &out.TCPInfoSnapshot); err != nil {
+			q := url.Values{"host": {a.Host}, "remote": {a.Remote}}
+			if a.LocalPort != nil {
+				q.Set("local_port", strconv.Itoa(int(*a.LocalPort)))
+			}
+			if err := t.get(ctx, user, "/api/v1/devices/tcp-info", q, &out.TCPInfoSnapshot); err != nil {
 				return agent.ToolResult{}, err
 			}
-			res, err := result(out, fmt.Sprintf("TCP_INFO：%s 到 %s 读到 %d 条连接的样本", a.Host, out.Remote, out.Matched))
+			scope := "到 " + out.Remote
+			if out.LocalPort != 0 {
+				scope = fmt.Sprintf("本机端口 %d", out.LocalPort)
+				if out.Remote != "" {
+					scope += " 到 " + out.Remote
+				}
+			}
+			res, err := result(out, fmt.Sprintf("TCP_INFO：%s %s 读到 %d 条连接的样本", a.Host, scope, out.Matched))
 			if out.Matched == 0 {
 				res.Observation = agent.ObservationNoData
 			}
