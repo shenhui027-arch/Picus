@@ -30,14 +30,13 @@ import { useTimezone } from '../incidents/time';
 import { CopyButton, Expand } from '../mcp/parts';
 import { usePageBySource } from '../reports/api';
 import { ReportLanguageBadge } from '../reports/ReportLanguageBadge';
-import { ChecklistBlock, KvBlock, StatsBlock } from '../reports/blocks/CoreBlocks';
+import { ChecklistBlock, KvBlock } from '../reports/blocks/CoreBlocks';
 import { BlockFold, PageRenderContext, RefChips, type RefSourceMeta } from '../reports/blocks/RichText';
 import { TimelineBlock, TopologyBlock } from '../reports/blocks/VisualBlocks';
 import { extractInlineRefs } from '../reports/format';
 import type {
   EvidenceBlockData,
   KvBlockData,
-  StatsBlockData,
   TimelineBlockData,
   TimelineEvent,
   TopologyBlockData,
@@ -251,6 +250,16 @@ const evidenceDot: Record<EvidenceState, string> = {
   unknown: 'bg-warn',
 };
 
+function useReadableToolName() {
+  const { t: tToolsets } = useTranslation('toolsets', { useSuspense: false });
+  const { t: tReports } = useTranslation('reports', { useSuspense: false });
+  return (tool: string): string => {
+    const fromToolsets = tToolsets(`tools.${tool}.name`, { defaultValue: '' });
+    if (fromToolsets) return fromToolsets;
+    return tReports(`evidence.tools.${tool}`, { defaultValue: tool });
+  };
+}
+
 function EvidenceRows({
   report,
   entries,
@@ -267,6 +276,7 @@ function EvidenceRows({
   onToggle: (index: number) => void;
 }) {
   const { t } = useTranslation('investigate');
+  const readableTool = useReadableToolName();
   return (
     <ol className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-[22px]">
       {entries.map(({ item, index, state }) => {
@@ -274,6 +284,7 @@ function EvidenceRows({
         const step = steps.data?.find(candidate => candidate.id === item.step_id);
         const cleanFinding = extractInlineRefs(item.finding);
         const isHighlighted = highlightedRef !== null && item.ref === highlightedRef;
+        const toolLabel = readableTool(item.tool);
 
         return (
           <li
@@ -292,8 +303,14 @@ function EvidenceRows({
             >
               <span className={cx('mt-2 size-2 shrink-0 rounded-full', evidenceDot[state])} aria-hidden />
               <span className="w-4 shrink-0 font-mono text-xs tabular-nums text-dim">{index + 1}</span>
-              <span className="min-w-0 shrink self-start truncate rounded bg-panel-2 px-1.5 font-mono text-xs font-medium leading-[22px] text-code-fg sm:shrink-0">
-                {item.tool}
+              <span
+                title={toolLabel !== item.tool ? item.tool : undefined}
+                className={cx(
+                  'min-w-0 shrink self-start truncate rounded bg-panel-2 px-1.5 text-xs font-medium leading-[22px] text-code-fg sm:shrink-0',
+                  toolLabel === item.tool && 'font-mono',
+                )}
+              >
+                {toolLabel}
               </span>
               <span className="order-last min-w-0 basis-full break-words pl-[26px] text-fg sm:order-none sm:flex-1 sm:basis-0 sm:pl-0">
                 {cleanFinding.clean || item.finding}
@@ -446,13 +463,13 @@ function Process({ reportId, pages, active }: { reportId: number; pages: ReturnT
   );
 }
 
-function GapsFold({ report, gaps }: { report: Report; gaps: string[] }) {
+function GapsFold({ report, gaps, open = false }: { report: Report; gaps: string[]; open?: boolean }) {
   const { t } = useTranslation('investigate');
   const system = report.system_gaps ?? [];
   const total = gaps.length + system.length;
   if (total === 0) return null;
   return (
-    <BlockFold title={t('panel.gapsFold', { count: total })} count={total} tone="warn">
+    <BlockFold title={t('panel.gapsFold', { count: total })} count={total} tone="warn" defaultOpen={open}>
       <div className="text-[13px] leading-5 text-warn">
         <Truncated report={report} field="gaps" />
         <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
@@ -663,6 +680,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const [wantSteps, setWantSteps] = useState(false);
   const [showProcess, setShowProcess] = useState(false);
   const [showFullConclusion, setShowFullConclusion] = useState(false);
+  const [openGaps, setOpenGaps] = useState(false);
   const [openEvidence, setOpenEvidence] = useState<Set<number>>(() => new Set());
   const [highlightedRef, setHighlightedRef] = useState<string | null>(null);
 
@@ -691,7 +709,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const noFault = complete ? report.no_fault ?? '' : '';
   const absolute = (iso: string) => formatClock(iso, timezone, true);
   const retrying = status === 'queued' && report.reason_code === 'retry_scheduled';
-  const window = formatWindow(report.window_start, report.window_end, timezone);
+  const timeWindow = formatWindow(report.window_start, report.window_end, timezone);
   const title = status === 'skipped' ? t('noAutoTitle') : t('title');
   const reason = reasonOf(report);
   const admitted = status === 'skipped' ? '' : admittedNote(report, t);
@@ -708,7 +726,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
     for (const row of data.rows ?? []) {
       const s = row.state;
       if (s === 'abnormal' || s === 'normal' || s === 'empty' || s === 'unknown') {
-        map.set(row.ref, s);
+        for (const ref of row.refs?.length ? row.refs : [row.ref]) map.set(ref, s);
       }
     }
     return map;
@@ -750,16 +768,23 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
     });
   };
 
-  // Build 4-cell header stats
   const checksList = report.refutation_checks ?? [];
   const checkCountValue = checksList.length > 0 ? checksList.length : report.refutation ? 1 : 0;
-  const headerStatsData: StatsBlockData = {
-    items: [
-      { label: t('panel.statEvidence'), ref: '', pick: 'evidence', value: evidence.length, unit: 'count', state: 'ok' },
-      { label: t('panel.statGaps'), ref: '', pick: 'gaps', value: gapCount, unit: 'count', state: 'ok' },
-      { label: t('panel.statChecks'), ref: '', pick: 'checks', value: checkCountValue, unit: 'count', state: 'ok' },
-      { label: t('panel.statDuration'), ref: '', pick: 'duration', value: report.duration_ms, unit: 'ms', state: 'ok' },
-    ],
+  const primaryEvidenceRefs = useMemo(
+    () =>
+      evidence
+        .filter(item => evidenceStateMap.get(item.ref) === 'abnormal')
+        .map(item => item.ref)
+        .filter(Boolean)
+        .slice(0, 4),
+    [evidence, evidenceStateMap],
+  );
+  const scrollToSection = (sectionId: string, expandGaps = false) => {
+    if (expandGaps) setOpenGaps(true);
+    requestAnimationFrame(() => {
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+    });
   };
 
   // Timeline fallback when snapshot hasn't loaded or doesn't exist yet
@@ -797,12 +822,12 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
     if (snapshotImpactBlock?.data) return snapshotImpactBlock.data as KvBlockData;
     const pairs: NonNullable<KvBlockData['pairs']> = [];
     if (report.object) pairs.push({ key: t('object'), text: report.object });
-    if (window) pairs.push({ key: t('window'), text: window });
+    if (timeWindow) pairs.push({ key: t('window'), text: timeWindow });
     if (report.rca_top_object && report.rca_agreement !== 'top') {
       pairs.push({ key: t('panel.algorithmTop'), text: report.rca_top_object });
     }
     return pairs.length > 0 ? { pairs } : null;
-  }, [snapshotImpactBlock, report.object, report.rca_top_object, report.rca_agreement, window, t]);
+  }, [snapshotImpactBlock, report.object, report.rca_top_object, report.rca_agreement, timeWindow, t]);
 
   const hasRightRail = ran && (Boolean(topologyData?.nodes?.length) || Boolean(impactKvData?.pairs?.length));
 
@@ -915,8 +940,6 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           {status === 'investigating' && <Investigating retry={report.retry} />}
           {(status === 'investigating' || retrying) && canOperate && <SteerBox reportId={report.id} />}
 
-          {ran && <StatsBlock data={headerStatsData} compact />}
-
           {ran ? (
             <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
               <div className={cx('flex min-w-0 flex-col gap-3.5', hasRightRail ? 'lg:col-span-8' : 'lg:col-span-12')}>
@@ -949,9 +972,10 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                           {t('noFaultRuledOut')} {report.rca_top_object}
                         </span>
                       )}
-                      {window && (
-                        <span className="ml-auto font-mono text-[11px] text-dim">{window}</span>
-                      )}
+                      <span className="ml-auto flex flex-wrap items-center gap-2">
+                        {primaryEvidenceRefs.length > 0 && <RefChips refs={primaryEvidenceRefs} maxVisible={3} />}
+                        {timeWindow && <span className="font-mono text-[11px] text-dim">{timeWindow}</span>}
+                      </span>
                     </div>
 
                     <p className="m-0 text-[15px] font-semibold leading-6 text-fg">
@@ -986,9 +1010,52 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                   </div>
                 )}
 
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-panel-2 bg-bg/45 px-3 py-2 text-xs">
+                  <button
+                    type="button"
+                    disabled={evidence.length === 0}
+                    onClick={() => scrollToSection('inv-evidence')}
+                    title={evidence.length > 0 ? t('panel.jumpToEvidence') : undefined}
+                    className="motion-fast inline-flex items-center gap-1.5 rounded text-muted transition-colors hover:text-fg disabled:cursor-default disabled:hover:text-muted"
+                  >
+                    <span className="text-dim">{t('panel.statEvidence')}</span>
+                    <span className="font-mono font-semibold tabular-nums text-fg">{evidence.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={gapCount === 0}
+                    onClick={() => scrollToSection('inv-gaps', true)}
+                    title={gapCount > 0 ? t('panel.jumpToGaps') : undefined}
+                    className={cx(
+                      'motion-fast inline-flex items-center gap-1.5 rounded transition-colors disabled:cursor-default',
+                      gapCount > 0 ? 'text-warn hover:brightness-110' : 'text-dim',
+                    )}
+                  >
+                    {gapCount > 0 && <span aria-hidden className="size-1.5 rounded-full bg-warn" />}
+                    <span>{t('panel.statGaps')}</span>
+                    <span className="font-mono font-semibold tabular-nums">{gapCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={checkCountValue === 0}
+                    onClick={() => scrollToSection('inv-checks')}
+                    title={checkCountValue > 0 ? t('panel.jumpToChecks') : undefined}
+                    className="motion-fast inline-flex items-center gap-1.5 rounded text-muted transition-colors hover:text-fg disabled:cursor-default disabled:hover:text-muted"
+                  >
+                    <span className="text-dim">{t('panel.statChecks')}</span>
+                    <span className="font-mono font-semibold tabular-nums text-fg">{checkCountValue}</span>
+                  </button>
+                  <span className="ml-auto inline-flex items-center gap-1.5 text-dim">
+                    <span>{t('panel.statDuration')}</span>
+                    <span className="font-mono tabular-nums text-muted">{formatSpan(report.duration_ms)}</span>
+                  </span>
+                </div>
+
+                {status !== 'failed' && <Actions report={report} tone={tone} />}
+
                 {fallbackTimelineData && (fallbackTimelineData.events?.length ?? 0) > 0 && (
                   <div className="rounded-lg border border-panel-2 bg-bg/35 px-3.5 py-2.5">
-                    <Heading tone={tone}>{tReports('blocks.defaultTitle.timeline')}</Heading>
+                    <Heading tone={tone}>{t('panel.faultTimeline')}</Heading>
                     <TimelineBlock data={fallbackTimelineData} />
                   </div>
                 )}
@@ -1006,7 +1073,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                 )}
 
                 {checksList.length > 0 ? (
-                  <div>
+                  <div id="inv-checks" className="scroll-mt-4">
                     <Heading tone={tone}>{t('panel.refutationChecks')}</Heading>
                     <ChecklistBlock
                       data={{
@@ -1019,17 +1086,19 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                     />
                   </div>
                 ) : report.refutation ? (
-                  <BlockFold title={t('rca.refutation')} count={1}>
-                    <div className="flex flex-wrap items-start gap-2 text-xs leading-5 text-muted">
-                      <span className="min-w-0 flex-1 break-words">{extractInlineRefs(report.refutation).clean}</span>
-                      <RefChips refs={extractInlineRefs(report.refutation).refs} />
-                      <Truncated report={report} field="refutation" />
-                    </div>
-                  </BlockFold>
+                  <div id="inv-checks" className="scroll-mt-4">
+                    <BlockFold title={t('rca.refutation')} count={1}>
+                      <div className="flex flex-wrap items-start gap-2 text-xs leading-5 text-muted">
+                        <span className="min-w-0 flex-1 break-words">{extractInlineRefs(report.refutation).clean}</span>
+                        <RefChips refs={extractInlineRefs(report.refutation).refs} />
+                        <Truncated report={report} field="refutation" />
+                      </div>
+                    </BlockFold>
+                  </div>
                 ) : null}
 
                 {evidence.length > 0 && (
-                  <div className={status === 'rejected' ? 'opacity-70' : ''}>
+                  <div id="inv-evidence" className={cx('scroll-mt-4', status === 'rejected' && 'opacity-70')}>
                     <Heading tone={tone}>
                       {complete ? t('evidence') : t('evidenceCollected')}
                       <span className="ml-1.5 font-mono font-normal text-dim">({evidence.length})</span>
@@ -1057,9 +1126,9 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                   </div>
                 ))}
 
-                {status !== 'failed' && <Actions report={report} tone={tone} />}
-
-                <GapsFold report={report} gaps={gaps} />
+                <div id="inv-gaps" className="scroll-mt-4">
+                  <GapsFold report={report} gaps={gaps} open={openGaps} />
+                </div>
 
                 {similar.isError ? (
                   <p role="alert" className="m-0 text-[13px] text-bad-text">

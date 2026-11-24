@@ -1,5 +1,5 @@
 import { ArrowUp, BookOpen, Boxes, ChartLine, Container, CornerDownRight, Database, Network, ScrollText, Server, Siren, Square, Wrench, X, type LucideIcon } from 'lucide-react';
-import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import type { PageSubject, SubjectKind } from '../../lib/assistantDock';
@@ -162,54 +162,59 @@ const codeKinds = new Set<SubjectKind>(['log_query', 'metric_query']);
  * The object the next message carries, as a chip over the text; removable. It folds open and shut
  * rather than popping, and keeps showing the last object while it folds away.
  */
-function SubjectChip({ subject, onDismiss }: { subject: PageSubject | null; onDismiss?: () => void }) {
+function SubjectChip({ subject, onDismiss, trailing }: { subject: PageSubject | null; onDismiss?: () => void; trailing?: ReactNode }) {
   const { t } = useTranslation('assistant');
   const timezone = useTimezone();
   const kept = useKept(subject);
   const shown = subject !== null;
+  const open = shown || Boolean(trailing);
   const Icon = kept ? subjectIcons[kept.kind] : null;
   const kind = kept ? t(`subject.kinds.${kept.kind}`) : '';
   const tooLong = kept?.tooLong ? t('subject.tooLong') : '';
   const range = kept?.range ? t('subject.range', { from: formatRecent(kept.range.from, timezone), to: formatRecent(kept.range.to, timezone) }) : '';
+  const showKeptChip = Boolean(kept && Icon && (shown || !trailing));
   return (
-    <div className="chat-fold" data-open={shown} inert={!shown}>
+    <div className="chat-fold" data-open={open} inert={!open}>
       <div>
-        {kept && Icon && (
-          <div className="px-3 pt-2.5">
-            <span
-              key={`${kept.kind} ${kept.id}`}
-              role="group"
-              aria-label={`${kind}: ${kept.name}${tooLong ? `. ${tooLong}` : ''}`}
-              className={`ui-swap inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border ${tooLong ? 'border-warn/50' : 'border-line'} bg-panel-2/70 pl-2 pr-0.5 text-xs leading-4`}
-            >
-              <Icon size={13} aria-hidden className={`shrink-0 ${tooLong ? 'text-warn' : 'text-accent-fg'}`} />
-              <Tooltip
-                content={
-                  <span className="flex flex-col gap-0.5">
-                    <span className="break-all">{kept.name}</span>
-                    {range && <span className="text-muted">{range}</span>}
-                    {tooLong && <span className="text-warn">{tooLong}</span>}
-                  </span>
-                }
+        {(showKeptChip || trailing) && (
+          <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2.5">
+            {showKeptChip && kept && Icon && (
+              <span
+                key={`${kept.kind} ${kept.id}`}
+                role="group"
+                aria-label={`${kind}: ${kept.name}${tooLong ? `. ${tooLong}` : ''}`}
+                className={`ui-swap inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border ${tooLong ? 'border-warn/50' : 'border-line'} bg-panel-2/70 pl-2 pr-0.5 text-xs leading-4`}
               >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="shrink-0 text-dim">{kind}</span>
-                  <span className={`truncate ${tooLong ? 'text-dim line-through' : 'text-fg'} ${codeKinds.has(kept.kind) ? 'font-mono text-[11.5px]' : 'font-medium'}`}>{kept.name}</span>
-                </span>
-              </Tooltip>
-              {onDismiss && (
-                <Tooltip content={t('subject.remove')}>
-                  <button
-                    type="button"
-                    aria-label={t('subject.remove')}
-                    onClick={onDismiss}
-                    className="grid size-5 shrink-0 place-items-center rounded text-dim motion-fast transition-colors hover:bg-line hover:text-fg"
-                  >
-                    <X size={12} aria-hidden />
-                  </button>
+                <Icon size={13} aria-hidden className={`shrink-0 ${tooLong ? 'text-warn' : 'text-accent-fg'}`} />
+                <Tooltip
+                  content={
+                    <span className="flex flex-col gap-0.5">
+                      <span className="break-all">{kept.name}</span>
+                      {range && <span className="text-muted">{range}</span>}
+                      {tooLong && <span className="text-warn">{tooLong}</span>}
+                    </span>
+                  }
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="shrink-0 text-dim">{kind}</span>
+                    <span className={`truncate ${tooLong ? 'text-dim line-through' : 'text-fg'} ${codeKinds.has(kept.kind) ? 'font-mono text-[11.5px]' : 'font-medium'}`}>{kept.name}</span>
+                  </span>
                 </Tooltip>
-              )}
-            </span>
+                {onDismiss && (
+                  <Tooltip content={t('subject.remove')}>
+                    <button
+                      type="button"
+                      aria-label={t('subject.remove')}
+                      onClick={onDismiss}
+                      className="grid size-5 shrink-0 place-items-center rounded text-dim motion-fast transition-colors hover:bg-line hover:text-fg"
+                    >
+                      <X size={12} aria-hidden />
+                    </button>
+                  </Tooltip>
+                )}
+              </span>
+            )}
+            {trailing}
           </div>
         )}
       </div>
@@ -352,19 +357,25 @@ export function Composer({
                 inputRef.current?.focus();
               })
             }
+            trailing={
+              template ? (
+                <TemplateChip
+                  template={template}
+                  onDismiss={
+                    onTemplateChange &&
+                    (() => {
+                      onTemplateChange(null);
+                      inputRef.current?.focus();
+                    })
+                  }
+                />
+              ) : undefined
+            }
           />
-          {template && (
-            <div className="px-3 pt-2.5">
-              <TemplateChip
-                template={template}
-                onDismiss={
-                  onTemplateChange &&
-                  (() => {
-                    onTemplateChange(null);
-                    inputRef.current?.focus();
-                  })
-                }
-              />
+          {busy && onSteer && (
+            <div role="status" className="ui-reveal flex items-center gap-2 border-b border-panel-2 bg-bg/40 px-4 py-1.5 text-[11.5px] text-muted">
+              <span aria-hidden className="home-pulse size-1.5 shrink-0 rounded-full bg-accent-fg" />
+              <span className="truncate">{t('composer.steerBanner')}</span>
             </div>
           )}
           {missing && !empty && (

@@ -497,6 +497,10 @@
     "gapsFold": "待補充與缺口（{{count}} 項）",
     "viewTopology": "相關拓撲",
     "impactTitle": "影響與範圍",
-    "algorithmTop": "演算法首選 {{object}}"
+    "algorithmTop": "演算法首選 {{object}}",
+    "faultTimeline": "故障演進時間線",
+    "jumpToEvidence": "檢視依據",
+    "jumpToGaps": "檢視缺口",
+    "jumpToChecks": "檢視核對"
   }
 }

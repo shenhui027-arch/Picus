@@ -336,13 +336,14 @@ function eventDotClass(kind: string): string {
   }
 }
 
-/** Event timeline: horizontal rail when <= 6 points in wide containers, vertical timeline otherwise. */
+/** Event timeline: horizontal rail when <= 6 points in wide containers, vertical timeline otherwise (capped at 8 rows when interactive). */
 export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   const { t } = useTranslation('reports');
   const { resolveTimelineEvent } = usePageLabels();
   const { timezone: pageTz, staticMode } = usePageRenderContext();
   const siteTz = useTimezone();
   const timezone = pageTz || siteTz;
+  const [showAll, setShowAll] = useState(false);
   const events = data.events ?? [];
   if (events.length === 0) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
@@ -351,6 +352,9 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   const useHorizontal = events.length <= 6;
   const showHoriz = events.length >= 5 ? 'hidden @[560px]:block' : 'hidden @[460px]:block';
   const showVert = events.length >= 5 ? '@[560px]:hidden' : '@[460px]:hidden';
+  const verticalCap = 8;
+  const canFoldVertical = !staticMode && !useHorizontal && events.length > verticalCap;
+  const visibleVertical = canFoldVertical && !showAll ? events.slice(0, verticalCap) : events;
 
   return (
     <div className="@container flex flex-col gap-2">
@@ -390,7 +394,7 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
       )}
 
       <ol className={cx('m-0 flex list-none flex-col gap-1.5 p-0', useHorizontal && showVert)}>
-        {events.map((event, idx) => {
+        {visibleVertical.map((event, idx) => {
           const iso = new Date(event.at).toISOString();
           const label = resolveTimelineEvent(event);
           const timeEl = (
@@ -412,6 +416,18 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
           );
         })}
       </ol>
+
+      {canFoldVertical && (
+        <button
+          type="button"
+          aria-expanded={showAll}
+          onClick={() => setShowAll(prev => !prev)}
+          className="inline-flex w-fit items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+        >
+          <ChevronRight size={12} aria-hidden className={cx('motion-base transition-transform', showAll && 'rotate-90')} />
+          {showAll ? t('timeline.showLess') : t('timeline.showMore', { count: events.length - verticalCap })}
+        </button>
+      )}
 
       {(data.omitted ?? 0) > 0 && (
         <p className="m-0 text-[11px] text-dim">{t('timeline.omitted', { count: data.omitted })}</p>

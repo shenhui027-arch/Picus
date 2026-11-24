@@ -506,6 +506,10 @@
     "gapsFold": "Missing & gaps ({{count}})",
     "viewTopology": "Topology",
     "impactTitle": "Impact & Scope",
-    "algorithmTop": "Top pick {{object}}"
+    "algorithmTop": "Top pick {{object}}",
+    "faultTimeline": "Fault timeline",
+    "jumpToEvidence": "Jump to evidence",
+    "jumpToGaps": "Jump to gaps",
+    "jumpToChecks": "Jump to checks"
   }
 }

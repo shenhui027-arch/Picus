@@ -312,6 +312,16 @@ export function ReportDetailPage() {
               </div>
             )}
 
+            {page && page.kind === 'investigation' && hasOrigin && (
+              <Link
+                to={page.open_path}
+                className={buttonClass({ variant: 'secondary', size: 'sm' })}
+              >
+                <ExternalLink size={13} aria-hidden />
+                <span className="hidden sm:inline">{t('detail.openIncident')}</span>
+              </Link>
+            )}
+
             {page && <SubscriptionControl pageId={page.id} briefSeries={page.brief_series} />}
 
             {page && (

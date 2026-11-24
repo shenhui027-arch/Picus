@@ -76,6 +76,7 @@
   "composer": {
     "steer": "Add",
     "steerHint": "While the reply is written: what you add is handed over once the current queries finish",
+    "steerBanner": "AI is replying — sending adds a clue to the current run",
     "placeholderSteer": "Add a clue or correct the course; it is handed over once the current queries finish",
     "label": "Message to the assistant",
     "placeholder": "Ask anything…",
@@ -150,6 +151,11 @@
     "limit": "Hit the call limit; the answer may be incomplete",
     "stopped": "Stopped",
     "retry": "Retry",
+    "copy": "Copy reply",
+    "copied": "Copied",
+    "copyCode": "Copy code",
+    "emptyReply": "No answer was produced for this turn. Expand the steps above to inspect failed tools, or refill your prompt to try again.",
+    "reusePrompt": "Refill prompt",
     "retried_one": " (retried once)",
     "retried_other": " (retried {{count}} times)",
     "retryTooLong": " (the service asked to wait {{asked}} before trying again, longer than the {{max}} we wait at most, so it was not retried)",
@@ -330,8 +336,8 @@
     "toolbarTooltip": "Choose a report template or type /"
   },
   "convert": {
-    "actionConversation": "Save as report",
-    "actionTurn": "Convert to report",
+    "actionConversation": "Save conversation",
+    "actionTurn": "Turn to report",
     "title": "Convert conversation to report",
     "descriptionConversation": "Pick a template to turn this conversation's verified findings into a shareable report.",
     "descriptionTurn": "Pick a template to turn this reply and its linked evidence into a shareable report.",

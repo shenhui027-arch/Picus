@@ -1,12 +1,13 @@
 import type { TFunction } from 'i18next';
-import { Crown, GitMerge, Repeat2, Undo2 } from 'lucide-react';
-import { useState } from 'react';
+import { ChevronRight, Crown, GitMerge, Repeat2, Undo2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDuration } from '../../lib/format';
 import { useMe } from '../../lib/session';
-import { Badge, Button, Input, Panel, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
+import { Badge, Button, Input, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
+import { Expand } from '../mcp/parts';
 import { useGroupAction, useIncidentGroups, type GroupMember, type Incident, type IncidentGroup, type Reason } from './api';
 import { incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 
@@ -187,28 +188,50 @@ export function GroupPanel({ incident, group }: { incident: Incident; group: Inc
   const action = useGroupAction(incident.id);
   const canOperate = me.data?.role === 'admin' || me.data?.role === 'operator';
   const alone = !group || group.member_count <= 1;
+  const primary = Boolean(group && incident.id === group.primary_id);
+  const [open, setOpen] = useState(!primary);
+  useEffect(() => {
+    setOpen(!primary);
+  }, [incident.id, primary]);
   if (alone) return null;
-  const primary = incident.id === group.primary_id;
   const lastPrimary = group.log?.find(entry => entry.kind === 'primary');
   return (
-    <Panel
-      title={<>{t('group.title', { id: group.id })} <span className="font-normal text-dim">· {t('group.members', { count: group.member_count })} · {formatDuration(groupDuration(group))}</span></>}
-      actions={canOperate && (
-        <span className="flex flex-wrap items-center gap-1">
-          {!primary && <Button size="sm" variant="ghost" disabled={action.isPending} onClick={() => action.mutate({ action: 'primary' })}><Crown size={14} aria-hidden />{t('group.makePrimary')}</Button>}
-          <MoveTo incident={incident} group={group} />
-          <Button size="sm" variant="ghost" disabled={action.isPending} onClick={() => action.mutate({ action: 'remove' })}><Undo2 size={14} aria-hidden />{t('group.remove')}</Button>
-        </span>
-      )}
-    >
-      <GroupMembers group={group} current={incident.id} />
-      {lastPrimary?.detail.reason && (
-        <p className="border-t border-panel-2 px-4 py-2 text-xs text-dim">
-          {t('group.primaryBecause', { reason: reasonText(lastPrimary.detail.reason, t) })}
-        </p>
-      )}
+    <section aria-label={t('group.title', { id: group.id })} className="rounded-[10px] border border-line bg-panel">
+      <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(prev => !prev)}
+          className="motion-fast flex min-w-0 flex-1 items-center gap-2 rounded-md py-0.5 text-left transition-colors hover:text-accent-fg"
+        >
+          <ChevronRight size={14} aria-hidden className={cx('motion-base shrink-0 text-dim transition-transform', open && 'rotate-90')} />
+          <h2 className="m-0 text-sm font-semibold text-fg">{t('group.title', { id: group.id })}</h2>
+          <span className="truncate text-xs font-normal text-dim">
+            · {t('group.members', { count: group.member_count })} · {formatDuration(groupDuration(group))}
+          </span>
+          <Badge tone="accent">{t('group.primarySummary', { id: group.primary_id })}</Badge>
+          <span className="sr-only">{open ? t('group.collapse') : t('group.expand')}</span>
+        </button>
+        {canOperate && open && (
+          <span className="flex flex-wrap items-center gap-1">
+            {!primary && <Button size="sm" variant="ghost" disabled={action.isPending} onClick={() => action.mutate({ action: 'primary' })}><Crown size={14} aria-hidden />{t('group.makePrimary')}</Button>}
+            <MoveTo incident={incident} group={group} />
+            <Button size="sm" variant="ghost" disabled={action.isPending} onClick={() => action.mutate({ action: 'remove' })}><Undo2 size={14} aria-hidden />{t('group.remove')}</Button>
+          </span>
+        )}
+      </div>
+      <Expand open={open}>
+        <div className="border-t border-panel-2">
+          <GroupMembers group={group} current={incident.id} />
+          {lastPrimary?.detail.reason && (
+            <p className="border-t border-panel-2 px-4 py-2 text-xs text-dim">
+              {t('group.primaryBecause', { reason: reasonText(lastPrimary.detail.reason, t) })}
+            </p>
+          )}
+        </div>
+      </Expand>
       {action.isError && <p role="alert" className="border-t border-panel-2 px-4 py-2 text-[13px] text-bad">{action.error.message}</p>}
-    </Panel>
+    </section>
   );
 }
 

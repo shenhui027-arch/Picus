@@ -203,7 +203,8 @@
     "partialNotice": "Some restricted data sources are redacted or summarized for your role.",
     "warningsTitle": "Verification notices ({{count}})",
     "warningsChip": "Verification notices · {{count}}",
-    "moreActions": "More actions"
+    "moreActions": "More actions",
+    "openIncident": "Open incident"
   },
   "diff": {
     "title": "Version diff",
@@ -578,6 +579,9 @@
   },
   "timeline": {
     "omitted": "{{count}} more events folded",
+    "showMore_one": "Show {{count}} more event",
+    "showMore_other": "Show {{count}} more events",
+    "showLess": "Show fewer",
     "kinds": {
       "first_alert": "First alert",
       "alert": "Alert",
