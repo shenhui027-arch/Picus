@@ -12,7 +12,7 @@ import {
   GitBranch,
   Search,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { formatNumber } from '../../lib/format';
@@ -39,7 +39,7 @@ import { LatencyHeatmap } from '../telemetry/LatencyHeatmap';
 import { tracesHref } from '../telemetry/links';
 import { TimeSeriesChart, type ChartSeries } from '../telemetry/TimeSeriesChart';
 
-function latestPoint(series?: [number, number][]): number | null {
+function latestPoint(series?: [number, number | null][]): number | null {
   if (!series || series.length === 0) return null;
   for (let i = series.length - 1; i >= 0; i -= 1) {
     const v = series[i]?.[1];
@@ -113,7 +113,8 @@ export function HeroSummaryStrip({
 
   const fig = service.figures;
   const series = latencyQuery.data?.series;
-  const rps = fig?.rps ?? latestPoint(series?.requests);
+  const requests = latestPoint(series?.requests);
+  const rps = fig?.rps ?? (latencyQuery.data && requests !== null ? requests / latencyQuery.data.step : null);
   const errorRate = fig?.error_rate ?? latestPoint(series?.error_rate);
   const p50 = latestPoint(series?.p50_ms);
   const p95 = latestPoint(series?.p95_ms);
@@ -214,7 +215,7 @@ export function ServiceLatencyGrid({
       range.start,
       range.end,
     ],
-    queryFn: () => fetchApmLatency({ kind: 'service', selector }, range, { summary: true }),
+    queryFn: () => fetchApmLatency({ kind: 'service', selector }, range, { summary: false }),
     placeholderData: keepPreviousData,
     staleTime: 20_000,
     retry: false,
@@ -223,16 +224,16 @@ export function ServiceLatencyGrid({
   const syncKey = `apm-service-${selector.service}-${selector.endpoint ?? ''}`;
 
   const throughputSeries = useMemo<ChartSeries[]>(() => {
-    const reqs = query.data?.series.requests ?? [];
-    const errs = query.data?.series.error_rate ?? [];
-    if (reqs.length === 0) return [];
-    const errByTs = new Map(errs.map(([ts, v]) => [ts, v]));
+    if (!query.data?.series.requests.length) return [];
+    const { series, step } = query.data;
+    const errByTs = new Map(series.error_rate);
     const okPts: [number, number | null][] = [];
     const errPts: [number, number | null][] = [];
-    for (const [ts, total] of reqs) {
+    for (const [ts, total] of series.requests) {
+      const rps = total === null ? null : total / step;
       const rate = Math.max(0, Math.min(1, errByTs.get(ts) ?? 0));
-      okPts.push([ts, total * (1 - rate)]);
-      errPts.push([ts, total * rate]);
+      okPts.push([ts, rps === null ? null : rps * (1 - rate)]);
+      errPts.push([ts, rps === null ? null : rps * rate]);
     }
     return [
       { name: t('service.apm.series.okRps'), points: okPts, colorVar: '--color-ok', fill: true },
@@ -537,7 +538,7 @@ export function ServiceEndpointsTab({
               <Tr>
                 {sortHeader('name', t('service.apm.cols.endpoint'), 'left')}
                 {sortHeader('requests', t('service.apm.cols.requests'))}
-                {sortHeader('rps', t('service.figures.rps'))}
+                {sortHeader('rps', t('service.apm.cols.rps'))}
                 {sortHeader('error_rate', t('service.figures.errorRate'))}
                 {sortHeader('p50_ms', 'P50')}
                 {sortHeader('p95_ms', 'P95')}
@@ -556,7 +557,7 @@ export function ServiceEndpointsTab({
                     <Td className="max-w-[320px] truncate font-mono text-xs text-fg" title={ep}>{ep}</Td>
                     <Td className="text-right font-mono text-xs tabular-nums">
                       <div className="ml-auto flex max-w-[120px] flex-col items-end gap-1">
-                        <span>{row.requests !== null ? formatNumber(row.requests) : '—'}</span>
+                        <span>{row.requests !== null ? formatNumber(row.requests, { maximumFractionDigits: 0 }) : '—'}</span>
                         <span aria-hidden className="block h-1 w-full overflow-hidden rounded-full bg-panel-2">
                           <span className="block h-full rounded-full bg-accent-fg/75" style={{ width: `${share}%` }} />
                         </span>
@@ -663,7 +664,7 @@ export function ServiceInstancesTab({
               <Th>{t('service.apm.cols.instance')}</Th>
               <Th>{t('service.status')}</Th>
               <Th className="text-right">{t('service.apm.cols.requests')}</Th>
-              <Th className="text-right">{t('service.figures.rps')}</Th>
+              <Th className="text-right">{t('service.apm.cols.rps')}</Th>
               <Th className="text-right">{t('service.figures.errorRate')}</Th>
               <Th className="text-right">P50</Th>
               <Th className="text-right">P95</Th>
@@ -686,7 +687,7 @@ export function ServiceInstancesTab({
                       {highErr || warnErr ? t('service.apm.instanceAbnormal') : highLat ? t('service.apm.instanceSlow') : t('service.apm.instanceOk')}
                     </Badge>
                   </Td>
-                  <Td className="text-right font-mono text-xs tabular-nums">{row.requests !== null ? formatNumber(row.requests) : '—'}</Td>
+                  <Td className="text-right font-mono text-xs tabular-nums">{row.requests !== null ? formatNumber(row.requests, { maximumFractionDigits: 0 }) : '—'}</Td>
                   <Td className="text-right font-mono text-xs tabular-nums">{row.rps !== null ? `${row.rps.toFixed(row.rps < 1 ? 2 : 1)}/s` : '—'}</Td>
                   <Td className={`text-right font-mono text-xs tabular-nums ${highErr ? 'font-semibold text-bad' : warnErr ? 'font-semibold text-warn' : ''}`}>
                     {row.error_rate !== null ? formatPercent(row.error_rate) : '—'}
@@ -799,11 +800,13 @@ export function ApmAlertTemplatesDrawer({
   open,
   onClose,
   selector,
+  servicePicker,
   onSelectTemplate,
 }: {
   open: boolean;
   onClose: () => void;
   selector: ApmServiceSelector;
+  servicePicker?: ReactNode;
   /** Optional override (used on AlertRulesPage to open RuleEditor in-place instead of navigating). */
   onSelectTemplate?: (seed: Partial<RuleInput>) => void;
 }) {
@@ -849,15 +852,16 @@ export function ApmAlertTemplatesDrawer({
       open={open}
       onClose={onClose}
       title={t('service.apm.alertTemplatesTitle')}
-      meta={
+      meta={selector.service && !servicePicker && (
         <span className="font-mono text-xs text-muted">
           {selector.service}
           {selector.endpoint ? ` · ${selector.endpoint}` : ''}
         </span>
-      }
+      )}
     >
       <div className="space-y-3 p-5">
-        {query.isPending ? (
+        {servicePicker}
+        {!selector.service ? null : query.isPending ? (
           <Rows count={4} />
         ) : query.isError ? (
           <EmptyState tone="bad" title={errorMessage(query.error)} action={<Button size="sm" onClick={() => void query.refetch()}>{t('list.retry')}</Button>} />

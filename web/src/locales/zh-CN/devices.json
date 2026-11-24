@@ -548,6 +548,7 @@
       "cols": {
         "endpoint": "端点",
         "requests": "请求数",
+        "rps": "请求/秒",
         "instance": "实例 ID"
       }
     }

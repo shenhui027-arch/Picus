@@ -548,6 +548,7 @@
       "cols": {
         "endpoint": "Endpoint",
         "requests": "Requests",
+        "rps": "Requests/sec",
         "instance": "Instance ID"
       }
     }

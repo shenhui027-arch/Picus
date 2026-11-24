@@ -61,7 +61,8 @@ export interface ApmLatencyResult {
   window: [number, number];
   step: number;
   apdex_threshold_ms: number;
-  series: Record<'requests' | 'error_rate' | 'p50_ms' | 'p95_ms' | 'p99_ms' | 'apdex', [number, number][]>;
+  /** Request samples contain the count in the preceding `step` seconds. */
+  series: Record<'requests' | 'error_rate' | 'p50_ms' | 'p95_ms' | 'p99_ms' | 'apdex', [number, number | null][]>;
   heatmap: ApmHeatmapBucket[];
   warnings: string[];
 }

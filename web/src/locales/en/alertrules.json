@@ -172,8 +172,8 @@
   },
   "apmTemplates": {
     "open": "APM templates",
-    "pickTitle": "Create alert rule from APM template",
-    "pickHint": "Choose or enter a service name to inspect preset error-rate, latency, and Apdex PromQL templates.",
+    "pickService": "Select a service",
+    "serviceName": "Service name",
     "servicePlaceholder": "Service name, e.g. checkout"
   }
 }

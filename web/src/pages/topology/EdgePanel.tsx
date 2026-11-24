@@ -87,8 +87,8 @@ export function EdgePanel({
   });
 
   const latencyQuery = useQuery({
-    queryKey: ['topology', 'edge-latency', activeSelector],
-    queryFn: () => fetchApmLatency({ kind: 'edge', selector: activeSelector! }, range, { summary: true }),
+    queryKey: ['topology', 'edge-latency', activeSelector, range.start, range.end],
+    queryFn: () => fetchApmLatency({ kind: 'edge', selector: activeSelector! }, range, { summary: false }),
     enabled: Boolean(activeSelector),
     placeholderData: keepPreviousData,
     staleTime: 25_000,
@@ -107,9 +107,9 @@ export function EdgePanel({
   const firstEdge = summaryQuery.data?.items[0] ?? null;
 
   const rpsSeries = useMemo<ChartSeries[]>(() => {
-    const reqs = latencyQuery.data?.series.requests ?? [];
-    if (reqs.length === 0) return [];
-    return [{ name: t('edgePanel.rps'), points: reqs, colorVar: '--color-series-1', fill: true }];
+    if (!latencyQuery.data?.series.requests.length) return [];
+    const { series, step } = latencyQuery.data;
+    return [{ name: t('edgePanel.rps'), points: series.requests.map(([ts, total]) => [ts, total === null ? null : total / step]), colorVar: '--color-series-1', fill: true }];
   }, [latencyQuery.data, t]);
 
   const latencySeries = useMemo<ChartSeries[]>(() => {

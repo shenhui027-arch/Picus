@@ -172,8 +172,8 @@
   },
   "apmTemplates": {
     "open": "APM 模板",
-    "pickTitle": "按服務生成 APM 告警規則",
-    "pickHint": "選擇或輸入服務名，拉取預設的錯誤率、慢請求與低 Apdex PromQL 告警模板。",
+    "pickService": "選擇服務",
+    "serviceName": "服務名",
     "servicePlaceholder": "服務名，如 checkout"
   }
 }

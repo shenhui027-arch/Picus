@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import { Copy, LineChart, Lock, MoreHorizontal, Pencil, Plus, Power, Search, Sparkles, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -76,10 +77,20 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   const [level, setLevel] = useState('');
   const [editing, setEditing] = useState<{ target: EditorTarget; key: number; open: boolean } | null>(null);
   const [deleting, setDeleting] = useState<Rule | null>(null);
-  const [apmPickerOpen, setApmPickerOpen] = useState(false);
   const [apmDrawerOpen, setApmDrawerOpen] = useState(false);
-  const [apmService, setApmService] = useState('');
-  const [apmServices, setApmServices] = useState<string[]>([]);
+  const [apmService, setApmService] = useState<string | null>(null);
+  const apmServicesQuery = useQuery({
+    queryKey: ['telemetry', 'trace-services', 'apm-templates'],
+    queryFn: () => {
+      const end = Math.floor(Date.now() / 1000);
+      return fetchTraceServices({ start: end - 3600, end });
+    },
+    enabled: apmDrawerOpen,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const apmServices = apmServicesQuery.data?.items ?? [];
+  const service = apmService ?? apmServices[0] ?? '';
 
   useEffect(() => {
     const navState = location.state as { ruleSeed?: Partial<RuleInput> } | null;
@@ -88,23 +99,6 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
       void navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
     }
   }, [location, navigate]);
-
-  useEffect(() => {
-    if (!apmPickerOpen || apmServices.length > 0) return;
-    let active = true;
-    const end = Math.floor(Date.now() / 1000);
-    fetchTraceServices({ start: end - 3600, end })
-      .then(res => {
-        if (!active) return;
-        const list = res.items ?? [];
-        setApmServices(list);
-        if (!apmService && list.length > 0) setApmService(list[0]);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [apmPickerOpen, apmServices.length, apmService]);
 
   const data = rules.data;
   const items = useMemo(() => data?.items ?? [], [data]);
@@ -172,7 +166,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
     </Tooltip>
   ) : canWrite ? (
     <div className="flex flex-wrap items-center gap-2">
-      <Button variant="secondary" onClick={() => setApmPickerOpen(true)}><Sparkles size={14} aria-hidden />{t('apmTemplates.open')}</Button>
+      <Button variant="secondary" onClick={() => setApmDrawerOpen(true)}><Sparkles size={14} aria-hidden />{t('apmTemplates.open')}</Button>
       <Button variant="primary" onClick={create}><Plus size={15} aria-hidden />{t('create')}</Button>
     </div>
   ) : undefined;
@@ -315,41 +309,30 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
       >
         {t('delete.text')}
       </ConfirmDialog>
-      <ConfirmDialog
-        open={apmPickerOpen}
-        onOpenChange={setApmPickerOpen}
-        title={t('apmTemplates.pickTitle')}
-        confirm={t('apmTemplates.open')}
-        tone="primary"
-        onConfirm={() => {
-          const picked = apmService.trim() || apmServices[0] || '';
-          if (!picked) return;
-          setApmService(picked);
-          setApmPickerOpen(false);
-          setApmDrawerOpen(true);
-        }}
-      >
-        <div className="space-y-2 py-1">
-          <p className="text-xs text-muted">{t('apmTemplates.pickHint')}</p>
-          {apmServices.length > 0 && (
-            <Select value={apmService} onValueChange={setApmService}>
-              <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {apmServices.map(svc => <SelectItem key={svc} value={svc}>{svc}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          )}
-          <Input value={apmService} onChange={e => setApmService(e.target.value)} placeholder={t('apmTemplates.servicePlaceholder')} />
-        </div>
-      </ConfirmDialog>
-      {apmService.trim() && (
-        <ApmAlertTemplatesDrawer
-          open={apmDrawerOpen}
-          onClose={() => setApmDrawerOpen(false)}
-          selector={{ service: apmService.trim() }}
-          onSelectTemplate={seed => edit({ mode: 'create', seed })}
-        />
-      )}
+      <ApmAlertTemplatesDrawer
+        open={apmDrawerOpen}
+        onClose={() => setApmDrawerOpen(false)}
+        selector={{ service: service.trim() }}
+        servicePicker={
+          <div className="space-y-2">
+            {apmServices.length > 0 && (
+              <Select value={apmServices.includes(service) ? service : ''} onValueChange={setApmService}>
+                <SelectTrigger aria-label={t('apmTemplates.pickService')}><SelectValue placeholder={t('apmTemplates.pickService')} /></SelectTrigger>
+                <SelectContent>
+                  {apmServices.map(svc => <SelectItem key={svc} value={svc}>{svc}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            )}
+            <Input
+              aria-label={t('apmTemplates.serviceName')}
+              value={service}
+              onChange={e => setApmService(e.target.value)}
+              placeholder={t('apmTemplates.servicePlaceholder')}
+            />
+          </div>
+        }
+        onSelectTemplate={seed => edit({ mode: 'create', seed })}
+      />
     </>
   );
 
