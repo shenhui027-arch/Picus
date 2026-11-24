@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -137,9 +138,10 @@ func (m *Module) traceSearch(w http.ResponseWriter, r *http.Request, _ auth.User
 		m.fail(w, r, tempoSource, err)
 		return
 	}
-	query := strings.TrimSpace(q.Get("q"))
-	if query == "" {
-		query = buildTraceQL(q.Get("service"), status, minDuration)
+	query, err := traceSearchQuery(q, status, minDuration)
+	if err != nil {
+		m.fail(w, r, tempoSource, err)
+		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
@@ -326,15 +328,42 @@ type otlpSpan struct {
 		Code    flexStr `json:"code"`
 		Message string  `json:"message"`
 	} `json:"status"`
+	scopeName string
+}
+
+type otlpScopeSpans = struct {
+	Spans []otlpSpan `json:"spans"`
 }
 
 type otlpResourceSpans struct {
 	Resource struct {
 		Attributes []otlpAttr `json:"attributes"`
 	} `json:"resource"`
-	ScopeSpans []struct {
-		Spans []otlpSpan `json:"spans"`
-	} `json:"scopeSpans"`
+	ScopeSpans []otlpScopeSpans `json:"scopeSpans"`
+}
+
+func (s *otlpResourceSpans) UnmarshalJSON(data []byte) error {
+	type resourceSpans otlpResourceSpans
+	raw := struct {
+		*resourceSpans
+		ScopeSpans []struct {
+			otlpScopeSpans
+			Scope struct {
+				Name string `json:"name"`
+			} `json:"scope"`
+		} `json:"scopeSpans"`
+	}{resourceSpans: (*resourceSpans)(s)}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	s.ScopeSpans = make([]otlpScopeSpans, 0, len(raw.ScopeSpans))
+	for _, scoped := range raw.ScopeSpans {
+		for i := range scoped.Spans {
+			scoped.Spans[i].scopeName = scoped.Scope.Name
+		}
+		s.ScopeSpans = append(s.ScopeSpans, scoped.otlpScopeSpans)
+	}
+	return nil
 }
 
 // otlpTrace accepts both shapes Tempo has used: {"trace": {"resourceSpans"}} and {"batches"}.
@@ -347,30 +376,33 @@ type otlpTrace struct {
 }
 
 type spanView struct {
-	SpanID        string            `json:"span_id"`
-	ParentID      string            `json:"parent_id"`
-	Service       string            `json:"service"`
-	Name          string            `json:"name"`
-	Kind          string            `json:"kind"`
-	Start         float64           `json:"start"`
-	DurationMs    float64           `json:"duration_ms"`
-	ClockSkewMs   float64           `json:"clock_skew_ms,omitempty"`
-	Status        string            `json:"status"`
-	StatusMessage string            `json:"status_message"`
-	Attributes    map[string]string `json:"attributes"`
+	SpanID                           string            `json:"span_id"`
+	ParentID                         string            `json:"parent_id"`
+	Service                          string            `json:"service"`
+	Name                             string            `json:"name"`
+	Kind                             string            `json:"kind"`
+	Start                            float64           `json:"start"`
+	DurationMs                       float64           `json:"duration_ms"`
+	ClockSkewMs                      float64           `json:"clock_skew_ms,omitempty"`
+	Status                           string            `json:"status"`
+	StatusMessage                    string            `json:"status_message"`
+	Attributes                       map[string]string `json:"attributes"`
+	Instrumentation                  string            `json:"instrumentation,omitempty"`
+	namespace, environment, instance string
 }
 
 type traceView struct {
-	TraceID      string     `json:"trace_id"`
-	Start        float64    `json:"start"`
-	DurationMs   float64    `json:"duration_ms"`
-	SpanCount    int        `json:"span_count"`
-	ServiceCount int        `json:"service_count"`
-	ErrorCount   int        `json:"error_count"`
-	SkewedSpans  int        `json:"skewed_spans,omitempty"`
-	Partial      bool       `json:"partial"`
-	Environment  string     `json:"environment"`
-	Spans        []spanView `json:"spans"`
+	TraceID         string     `json:"trace_id"`
+	Start           float64    `json:"start"`
+	DurationMs      float64    `json:"duration_ms"`
+	SpanCount       int        `json:"span_count"`
+	ServiceCount    int        `json:"service_count"`
+	ErrorCount      int        `json:"error_count"`
+	SkewedSpans     int        `json:"skewed_spans,omitempty"`
+	Partial         bool       `json:"partial"`
+	Environment     string     `json:"environment"`
+	Spans           []spanView `json:"spans"`
+	Instrumentation []string   `json:"instrumentation"`
 }
 
 var errTraceNotFound = errors.New("trace not found")
@@ -390,8 +422,19 @@ func (m *Module) traceByID(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
+	view, err := m.loadTraceView(ctx, base, id)
+	if m.failTrace(w, r, err) {
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, struct {
+		Source string `json:"source"`
+		traceView
+	}{Source: base.Label, traceView: view})
+}
+
+func (m *Module) loadTraceView(ctx context.Context, base config.Component, id string) (traceView, error) {
 	var raw otlpTrace
-	err = m.getJSON(ctx, base, "/api/v2/traces/"+strings.ToLower(id), nil, &raw)
+	err := m.getJSON(ctx, base, "/api/v2/traces/"+strings.ToLower(id), nil, &raw)
 	var status *statusError
 	if errors.As(err, &status) && status.status == http.StatusNotFound {
 		err = errTraceNotFound
@@ -403,18 +446,16 @@ func (m *Module) traceByID(w http.ResponseWriter, r *http.Request, _ auth.User) 
 			err = errTraceNotFound
 		}
 	}
+	return view, err
+}
+
+func (m *Module) failTrace(w http.ResponseWriter, r *http.Request, err error) bool {
 	if errors.Is(err, errTraceNotFound) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "telemetry.trace_not_found", "找不到这条调用链，可能已超过保留时间")
-		return
-	}
-	if err != nil {
+	} else if err != nil {
 		m.fail(w, r, tempoSource, err)
-		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, struct {
-		Source string `json:"source"`
-		traceView
-	}{Source: base.Label, traceView: view})
+	return err != nil
 }
 
 func buildTraceView(requestedID string, raw otlpTrace) traceView {
@@ -422,14 +463,14 @@ func buildTraceView(requestedID string, raw otlpTrace) traceView {
 	if len(batches) == 0 {
 		batches = raw.Batches
 	}
-	view := traceView{TraceID: requestedID, Spans: []spanView{}, Partial: strings.EqualFold(string(raw.Status), "PARTIAL")}
+	view := traceView{TraceID: requestedID, Spans: []spanView{}, Instrumentation: []string{}, Partial: strings.EqualFold(string(raw.Status), "PARTIAL")}
 	services := map[string]bool{}
 	var starts []int64 // nanoseconds, parallel to view.Spans; integers keep 1 ns apart spans in order
 	var ends []int64
 	var traceStart, traceEnd int64
 	var rootEnv, firstEnv string
 	for _, batch := range batches {
-		service, env := "unknown_service", ""
+		service, env, envName, namespace, instance, sdk, library := "unknown_service", "", "", "", "", "", ""
 		for _, attr := range batch.Resource.Attributes {
 			switch attr.Key {
 			case "service.name":
@@ -438,8 +479,19 @@ func buildTraceView(requestedID string, raw otlpTrace) traceView {
 				}
 			case "deployment.environment":
 				env = attr.Value.text()
+			case "deployment.environment.name":
+				envName = attr.Value.text()
+			case "service.namespace":
+				namespace = attr.Value.text()
+			case "service.instance.id":
+				instance = attr.Value.text()
+			case "telemetry.sdk.name":
+				sdk = attr.Value.text()
+			case "otel.library.name", "otel.scope.name":
+				library = attr.Value.text()
 			}
 		}
+		env = cmp.Or(env, envName)
 		if firstEnv == "" {
 			firstEnv = env
 		}
@@ -458,16 +510,21 @@ func buildTraceView(requestedID string, raw otlpTrace) traceView {
 					attrs[attr.Key] = attr.Value.text()
 				}
 				item := spanView{
-					SpanID:        normalizeID(span.SpanID, 8),
-					ParentID:      normalizeID(span.ParentSpanID, 8),
-					Service:       service,
-					Name:          span.Name,
-					Kind:          spanKind(string(span.Kind)),
-					Start:         nsToMs(start),
-					DurationMs:    nsToMs(duration),
-					Status:        spanStatus(string(span.Status.Code)),
-					StatusMessage: span.Status.Message,
-					Attributes:    attrs,
+					SpanID:          normalizeID(span.SpanID, 8),
+					ParentID:        normalizeID(span.ParentSpanID, 8),
+					Service:         service,
+					Name:            span.Name,
+					Kind:            spanKind(string(span.Kind)),
+					Start:           nsToMs(start),
+					DurationMs:      nsToMs(duration),
+					Status:          spanStatus(string(span.Status.Code)),
+					StatusMessage:   span.Status.Message,
+					Attributes:      attrs,
+					Instrumentation: instrumentation(span.scopeName, sdk, library, attrs["otel.library.name"], attrs["otel.scope.name"]),
+					namespace:       namespace, environment: env, instance: instance,
+				}
+				if item.Instrumentation != "" && !slices.Contains(view.Instrumentation, item.Instrumentation) {
+					view.Instrumentation = append(view.Instrumentation, item.Instrumentation)
 				}
 				if strings.Trim(item.ParentID, "0") == "" {
 					item.ParentID = ""
@@ -540,6 +597,7 @@ func buildTraceView(requestedID string, raw otlpTrace) traceView {
 	view.DurationMs = nsToMs(traceEnd - traceStart)
 	// The root's resource decides; without one (partial traces) fall back to the first resource that has the attribute.
 	view.Environment = cmp.Or(rootEnv, firstEnv)
+	slices.Sort(view.Instrumentation)
 	return view
 }
 

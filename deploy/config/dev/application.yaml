@@ -13,6 +13,9 @@ catalog:
 datasources:
   grafana:
     public_url: http://127.0.0.1:5281
+apm:
+  apdex_threshold: 500ms
+
 deploy:
   observability:
     grafana_admin_password: picus-dev

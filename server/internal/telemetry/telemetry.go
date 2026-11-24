@@ -33,6 +33,7 @@ type Module struct {
 	now     func() time.Time
 	loc     *time.Location
 	sockets Sockets // what the Edges see listening; nil when not connected
+	apm     config.APM
 
 	devices DeviceLister
 	// capabilities is shared by the copies some routes make of the module.
@@ -48,8 +49,11 @@ func (m *Module) UseSources(r interface{ Source(string) config.Component }) { m.
 func (m *Module) SetLocation(loc *time.Location) { m.loc = loc }
 
 func New(cfg config.Config, log *slog.Logger) *Module {
+	if cfg.APM.ApdexThreshold == 0 {
+		cfg.APM.ApdexThreshold = config.DefaultApdexThreshold
+	}
 	return &Module{source: cfg.Component, log: log, timeout: upstreamTimeout, maxBody: defaultMaxBody,
-		now: time.Now, capabilities: &capabilityState{kick: make(chan struct{}, 1)}}
+		now: time.Now, apm: cfg.APM, capabilities: &capabilityState{kick: make(chan struct{}, 1)}}
 }
 
 // sourceTransport is the one way requests reach a data source: scoped credentials and scrubbed errors.
@@ -133,8 +137,21 @@ func (m *Module) Register(r *httpapi.Router) {
 		{"/rca/traces", m.rcaTraces},
 		{"/traces/services", m.traceServices},
 		{"/traces/search", m.traceSearch},
+		{"/traces/tags", m.traceTags},
+		{"/traces/tag-values", m.traceTags},
+		{"/traces/compare", m.compareTraces},
 		{"/traces/{id}", m.traceByID},
+		{"/traces/{id}/logs", m.traceLogs},
 		{"/services", m.services},
+		{"/apm/capabilities", m.apmCapabilities},
+		{"/apm/endpoints", m.apmBreakdown},
+		{"/apm/instances", m.apmBreakdown},
+		{"/apm/edges", m.apmBreakdown},
+		{"/apm/latency", m.apmLatency},
+		{"/apm/coverage", m.apmCoverage},
+		{"/apm/alert-templates", m.apmAlertTemplates},
+		{"/apm/baseline", m.apmBaseline},
+		{"/apm/profiles", m.apmProfiles},
 	}
 	for _, route := range routes {
 		r.Handle("GET "+apiPrefix+route.path, "viewer", route.handler)
@@ -147,6 +164,7 @@ func (m *Module) Register(r *httpapi.Router) {
 func (m *Module) config(w http.ResponseWriter, _ *http.Request, _ auth.User) {
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"grafana_url": m.source("Grafana").PublicURL,
+		"profiling":   m.apm.Profiles.Provider,
 		"explore": map[string]*config.ExploreRef{
 			"prometheus": m.source(prometheusSource.name).Explore,
 			"loki":       m.source(lokiSource.name).Explore,

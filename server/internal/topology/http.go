@@ -122,12 +122,20 @@ type edgeView struct {
 	Sources       []edgeSource `json:"sources"`
 	Presence      presenceView `json:"presence"`
 	// Objects are the relations it shows (presence.go), as a confirm names them.
-	Objects []string `json:"objects"`
+	Objects      []string `json:"objects"`
+	APMSelectors []any    `json:"apm_selectors,omitempty"`
 }
 
 func presentEdge(e *gedge) edgeView {
+	var selectors []any
+	for _, source := range e.Sources {
+		if source.Source == string(discover.SourceTraces) && source.row != nil {
+			raw, _ := source.row.Detail[discover.EdgeAPMSelectors].([]any)
+			selectors = append(selectors, raw...)
+		}
+	}
 	return edgeView{ID: e.ID, IDs: e.IDs, ManualIDs: e.ManualIDs, From: e.From, To: e.To, Relation: e.Relation, Stale: e.Stale, Manual: e.Manual,
-		LastSeenAt: e.LastSeen, LastTrafficAt: e.LastTraffic, FromPort: e.FromPort, ToPort: e.ToPort, Sources: e.Sources, Presence: e.presence, Objects: e.objects}
+		LastSeenAt: e.LastSeen, LastTrafficAt: e.LastTraffic, FromPort: e.FromPort, ToPort: e.ToPort, Sources: e.Sources, Presence: e.presence, Objects: e.objects, APMSelectors: selectors}
 }
 
 // statusFor reads what node statuses are judged from, side by side. A source that cannot be read

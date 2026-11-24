@@ -159,6 +159,92 @@ SkyWalking 最新稳定版：OAP 11.1.0（2026-11-06）、Java Agent 9.8.0、Rov
 
 ## 排期决定（2026-11-24）
 
-- 并入 v0.1.1，作为页面产物五个批次之后的「批次 6：APM 补强」：① 端点级指标与慢端点榜、② P50/P95/P99 与延迟热力图与 Apdex、④ 拓扑边上的调用量/延迟/错误率与实例级对比、⑤ 日志与链路双向跳转及采样/eBPF 来源提示。这四项直接提升根因调查的证据质量，且只用用户已有的 Tempo/Prometheus/Loki 数据。
-- 放到 v0.1.2：③ 链路搜索增强与慢快链路对比、⑥ APM 告警模板与基线、⑦ 接入 Pyroscope/Parca 剖析数据。
-- 不做：见上文「不建议做」。
+第 4 节七项全部纳入 v0.1.1「批次 6：APM 补强」。数据来自用户已有的 Prometheus、Tempo、Loki 和可选剖析服务，OBI 与 Beyla 来源从已写入 Tempo 的 span 识别。第 5 节的产品边界继续适用。
+
+## 接口（批次 6）
+
+以下均为 viewer 可用的 GET，路径以 `/api/v1/telemetry` 为前缀。查询参数 `start`、`end` 是 Unix 秒，缺省为最近一小时。响应的 `window` 为 `[start_ms, end_ms]`，趋势点为 `[unix_ms, value]`。集合响应的 `total` 是这次返回的条数。上游故障继续使用现有的 `{"error":"…","code":"…","params":{…}}` 格式。数组为空或数值为 `null` 表示当前口径下没有观测值。
+
+### 能力、端点、实例与调用边
+
+| 路径 | 参数 | 响应 |
+|---|---|---|
+| `/apm/capabilities` | 可选 `service,start,end` | `{metrics_status, metrics?, source?, warnings?, tempo_configured, loki_configured, profiling, apdex_threshold_ms, window}` |
+| `/apm/endpoints` | `service`，可选 `namespace,environment,endpoint,instance,start,end,sort,limit` | 通用指标列表，行的 `labels.span_name` 为端点名 |
+| `/apm/instances` | `service`，可选 `namespace,environment,endpoint,instance,start,end,sort,limit` | 通用指标列表，行的 `labels.service_instance_id` 为实例 ID |
+| `/apm/edges` | 可选边选择器、`start,end,sort,limit` | 通用指标列表，`labels` 为调用边的 Prometheus 标签 |
+
+能力探测基于所选窗口的指标和标签。`metrics_status` 为 `ok`、`partial` 或 `unconfigured`，`metrics` 的键为 `requests,errors,endpoints,instances,latency,edges,edge_errors,edge_latency`，值为布尔值。`profiling` 为 `""`、`"pyroscope"` 或 `"parca"`，表示剖析源的配置状态。
+
+通用指标列表为 `{items,total,matched,truncated,sort,window,source,warnings}`。`matched` 是截断前的行数，`limit` 默认 30，上限 100。`sort` 支持 `requests, error_rate, p50, p95, p99`，按降序排列，缺值排在最后。端点榜默认按 P99 排序，实例与调用边默认按请求量排序。
+
+```json
+{
+  "labels": {"span_name": "GET /orders/{id}"},
+  "requests": 120,
+  "rps": 2,
+  "error_rate": 0.02,
+  "p50_ms": 22,
+  "p95_ms": 95,
+  "p99_ms": 180
+}
+```
+
+请求量来自 `increase()`，可能带小数。错误率为 0 到 1 的比例。端点、实例与服务聚合使用入口 SERVER span。错误依赖 `status_code`，延迟和分布依赖 classic `traces_spanmetrics_latency_bucket`。实例需要生成器有 `service_instance_id` 维度。调用边依赖 `traces_service_graph_request_total`、`traces_service_graph_request_failed_total` 与 `traces_service_graph_request_server_seconds_bucket`。
+
+边选择器使用 `client,server,client_service_namespace,server_service_namespace,client_deployment_environment,server_deployment_environment,connection_type,virtual_node,client_db_system,client_server_address,client_server_port`。显式空值匹配标签为空或缺失，省略才表示不限。拓扑 `GET /api/v1/topology/graph` 的 trace 边在下一轮发现后增加 `apm_selectors?: Array<Record<string,string>>`，每个对象可直接用作指标查询参数。折叠边可以对应多条选择器，分别下钻以保留各调用关系的分位数。
+
+### 延迟、热力图和 Apdex
+
+`GET /apm/latency` 接受服务筛选 `service[,namespace,environment,endpoint,instance]`，也可用 `client,server` 和其余边标签改查一条调用边。可选 `start,end,step,summary`。`step` 单位为秒，实际步长由窗口长度、最多约 240 点和 60 秒的最小步长共同决定。`summary=1` 汇总整个窗口。
+
+```json
+{
+  "source": "Prometheus",
+  "window": [1795485600000, 1795485660000],
+  "step": 60,
+  "apdex_threshold_ms": 500,
+  "series": {
+    "requests": [[1795485660000, 120]],
+    "error_rate": [[1795485660000, 0.02]],
+    "p50_ms": [[1795485660000, 22]],
+    "p95_ms": [[1795485660000, 95]],
+    "p99_ms": [[1795485660000, 180]],
+    "apdex": [[1795485660000, 0.95]]
+  },
+  "heatmap": [
+    {"upper_ms": 100, "points": [[1795485660000, 115]]},
+    {"upper_ms": null, "points": [[1795485660000, 5]]}
+  ],
+  "warnings": []
+}
+```
+
+以 `end` 对齐完整步窗，最前面的不足一步区间省略。热力图点是各桶独立的估计增量，`upper_ms: null` 代表开放上界。Apdex 按延迟分桶计算 `(满意数 + 可容忍数 / 2) / 总数`，阈值 `T` 和 `4T` 落在有限桶内时做线性插值。桶缺失、无流量或开放桶无法插值时返回 `null`。在通用 `application.yaml` 的 `apm.apdex_threshold` 设置 `T`，默认 `500ms`，范围 `1ms` 到 `1h`。
+
+### 链路搜索、比较和相关日志
+
+| 路径 | 参数 | 响应 |
+|---|---|---|
+| `/traces/search` | `service,endpoint,root_name,instance,namespace,environment,status,min_duration_ms,max_duration_ms,duration_scope,tag,start,end,limit` | 仍为 `{items,total,source,query}`，每行含 `trace_id,root_service,root_name,start,duration_ms,span_count,error_count,services` |
+| `/traces/tags` | 可选 `service,start,end,limit` | `{items: string[],total,truncated,source,window}` |
+| `/traces/tag-values` | `name`，可选 `service,start,end,limit` | `{items: [{type,value}],total,truncated,source,window}` |
+| `/traces/compare` | `service,endpoint,slow_trace_id,normal_trace_id`，可选 `namespace,environment,limit` | `{items,total,matched,truncated,source,service,endpoint,slow_trace_id,normal_trace_id,partial}` |
+| `/traces/{id}/logs` | 可选 `service,span_id,limit` | `{items,total,source,window,trace_id,service,service_error_log_count,instrumentation,partial,truncated}` |
+| `/apm/coverage` | `service`，可选 `endpoint,instance,namespace,environment,start,end` | 下方所述的链路覆盖与来源对象 |
+
+`endpoint` 匹配入口 SERVER span 的名称，`root_name` 匹配根 span。耗时范围默认按命中的 span，`duration_scope=trace` 改用全链路耗时，正数下限为开区间，上限为闭区间。`status=error` 匹配筛选范围内的出错 span，`status=ok` 根据 Tempo 返回的 span 错误计数排除已知出错链路。`tag` 可重复，最多 10 条，例如 `tag=resource.k8s.namespace.name=shop`、`tag=span.http.response.status_code:int=500`。等号前可附加 `:string`、`:int`、`:float` 或 `:bool`，默认字符串。原始 `q` 查询可独立使用。标签补全默认返回 50 项，上限 100。
+
+比较使用两条调用链中所选部署的同名入口 span，有多个时用最早的匹配项。只比较该入口及其子树，并在匹配父 span 下按服务、名称、类型和开始顺序配对。第一行是入口，其余按耗时差绝对值排序，缺单侧时按剩余 span 的耗时排序。响应行是 `{service,name,kind,slow,normal,delta_ms}`，`slow` 或 `normal` 缺失时为 `null`，`delta_ms` 也为 `null`。span 对象沿用详情的 ID、父 ID、服务、名称、开始时刻、耗时和状态。比较默认 60 行，上限 200，`matched` 包含单侧行。
+
+`/logs/query` 的日志行增加可选 `trace_id`，取自 Loki 标签、结构化元数据或日志行中常见的 `trace_id` 字段，前端可用其请求 `/traces/{id}`。反向关联在链路或指定 span 的时间窗查同 ID 日志，`items` 同日志查询，默认 30 行，上限 100。指定服务或 span 时，`service_error_log_count` 是该服务同窗口内 Loki 已归类的 error/fatal 日志计数，包含其它 trace 的日志。该名称须由 Loki 存为 `service_name`。`/traces/{id}` 增加 `instrumentation: string[]`，各 span 可带 `instrumentation`，可见值为 `obi`、`beyla` 或 `other`。
+
+`/apm/coverage` 返回 `{source,metrics_source,metrics_error,warnings,window,traces_found,search_limit_reached,requests,observed_trace_to_request_ratio,instrumentation,traces_inspected,traces_unavailable,partial_traces,downstream,downstream_truncated,note}`。Tempo 搜索最多 100 条并去重，抽取最多 5 条详情补充来源，未识别的 sampled span 标为 `unknown`。请求量根据同窗口入口 span 指标计算。搜索到上限、请求量缺失或为零，或 Prometheus 有查询警告时比值为空。采样、保留期、上报延迟和重复入口都可能影响比值。指定端点时，`downstream` 返回抽样子树中直接调用的 `[{service,connection_type,traces}]`，按观测到该依赖的链路数排序，最多 30 行。
+
+### 告警与剖析
+
+- `GET /apm/alert-templates` 接受 `service` 及可选 `endpoint,namespace,environment,instance`。返回 `{scope,labels,items,total}`，每个模板为 `{id,name,expr,for,unit,threshold}`。三种模板为较高错误率、P95 过高、较七天前同一时段流量下降。前端可把 `expr`、`for` 和建议 `labels` 填入现有告警规则编辑页，由其权限和发布流程处理。检测由 Prometheus 执行，Alertmanager 处理路由、分组与静默。
+- `GET /apm/baseline` 接受与延迟接口相同的服务或边选择器，窗口最多 24 小时。返回 `{items,total,source,warnings,window}`，每行为 `{metric,current,baseline,change_ratio,history,samples}`。指标是 `rps`、`error_rate` 和 `p95_ms`。`history` 从前 1 天到前 7 天排列，缺值为 `null`，`baseline` 是有效样本均值，`change_ratio` 在历史均值为正且有当前值时计算。
+- `GET /apm/profiles` 接受 `service` 和可选 `profile_type,start,end,summary,limit`。未配置时仅返回 `{"configured":false}`，前端也可读 `/config` 的 `profiling` 字段决定入口是否显示。配置后响应为 `{configured,provider,service,profile_type,unit,window,has_data,total,flamegraph,hotspots}`。`flamegraph` 为对应后端的原生图对象，`summary=1` 返回按自耗指标排序的 `hotspots: [{name,self}]` 而省略图数据。管理员在 `apm.profiles` 设置 `provider`、`url`，可覆盖 `service_label`（默认 `service_name`）和 `profile_type`（默认 `process_cpu:cpu:nanoseconds:cpu:nanoseconds`）。Pyroscope 使用合并查询，Parca 使用 HTTP gateway。 [Pyroscope HTTP API](https://grafana.com/docs/pyroscope/latest/reference-server-api/) · [Parca Query API](https://github.com/parca-dev/parca/blob/main/proto/parca/query/v1alpha1/query.proto)
+
+调查中用 `query_traces` 搜索增强后的链路，用 `query_apm` 选择 `capabilities`、`endpoints`、`instances`、`edges`、`latency`、`coverage`、`baseline`、`alert-templates`、`profiles`、`compare` 或 `trace-logs`。这两种工具走同一组授权接口。剖析和分布默认给调查模型摘要。
