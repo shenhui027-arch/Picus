@@ -42,6 +42,8 @@ export interface LayoutItem {
   layer: Layer;
   /** Initial order inside the layer, before the crossing reduction: kind, then name, then key. */
   kind: string;
+  /** Optional subtype (e.g. mysql, redis, kafka) used to group host-grid items uniformly by type. */
+  subtype?: string;
   name: string;
   /** Optional adaptive card width (defaults to `NODE_W`). */
   width?: number;
@@ -88,6 +90,8 @@ export interface Layout {
   appFrames?: AppFrame[];
   /** Call flow only: subtle top column role guides (Entry / Services / Stores). */
   columnHeaders?: ColumnHeader[];
+  /** Call flow only: primary connected component / chain keys for readable viewport fitting. */
+  primaryKeys?: string[];
   /** Layered view only: the machines' frames (with their layers' bands), each line's path, and how far the drawing reaches. */
   frames?: Frame[];
   paths?: Map<string, EdgePath>;
@@ -115,15 +119,15 @@ const byKindName = (a: LayoutItem, b: LayoutItem) => (a.kind === b.kind ? compar
 const itemOrder = (a: LayoutItem, b: LayoutItem) => layerIndex(a) - layerIndex(b) || byKindName(a, b);
 
 /** The layered view: one frame per machine, its contents in a band per layer. */
-const HCOL = NODE_W + 22;
-const HROW = NODE_H + 22;
+const HCOL = NODE_W + 18;
+const HROW = NODE_H + 16;
 const BOX_PAD = 18;
 /** The frame's header, where the machine's name sits. */
-const BOX_HEAD = 48;
+const BOX_HEAD = 50;
 /** Between two frames: the room bundles cross. */
 const BOX_GAP = 104;
 /** A band's top, where its layer's name sits, and its bottom. */
-export const LANE_TOP = 30;
+export const LANE_TOP = 34;
 const LANE_BOTTOM = 14;
 const LANE_GAP = 8;
 /** Looking at one machine: the chips of the others, in a strip above its frame. */
@@ -136,9 +140,6 @@ const FRAME_ROW_GAP = 72;
 const TRACK = 12;
 const BUNDLE_GAP = 18;
 const CORNER = 10;
-/** Calls inside one band of a frame go down at most this many rows before they share one. */
-const MAX_DEPTH = 8;
-const ORDER_SWEEPS = 4;
 /** The region of nodes that run on no single machine. */
 export const SHARED = 'shared';
 
@@ -269,141 +270,37 @@ interface Arranged {
 }
 
 /**
- * One region's nodes, band by band. Inside a band, calls run downwards: a node goes one row below
- * the furthest node of its band calling it (a cycle is cut where it closes), nodes with no call
- * inside the band come after, and nodes with no line at all last. A long row wraps. Then barycenter
- * sweeps order each row against its neighbours, and each row is placed as close to their places
- * as the spacing allows, so lines run as straight as they can. `pull` leans a node towards the side
- * its bundles leave by.
+ * One region's nodes, band by band, arranged as a clean left-aligned grid sorted by component
+ * type and name so deployment views read at a glance without intra-host wire clutter.
  */
-function arrangeRegion(items: HostItem[], links: HostLink[], pull: Map<string, number>, linked: Set<string>, cols: number): Arranged {
+function arrangeRegion(items: HostItem[], cols: number): Arranged {
   const lanes = new Map<Layer, HostItem[]>();
-  for (const item of [...items].sort(byKindName)) {
+  const byTypeThenName = (a: HostItem, b: HostItem) =>
+    compare(a.kind, b.kind) ||
+    compare(a.subtype ?? '', b.subtype ?? '') ||
+    compare(a.name, b.name) ||
+    compare(a.key, b.key);
+  for (const item of [...items].sort(byTypeThenName)) {
     const lane = lanes.get(item.layer);
     if (lane) lane.push(item);
     else lanes.set(item.layer, [item]);
   }
-  const groups: { layer: Layer; members: string[]; rows: number; first: number }[] = [];
   const rows = new Map<Layer, number>();
+  const place = new Map<string, { layer: Layer; row: number; x: number }>();
+  const laneCols = Math.max(1, cols);
+  let maxColsUsed = 0;
   for (const layer of layerOrder) {
     const lane = lanes.get(layer);
-    if (!lane) continue;
-    const keys = lane.map(item => item.key);
-    const inLane = new Set(keys);
-    const preds = new Map<string, string[]>(keys.map(key => [key, []]));
-    const touched = new Set<string>();
-    for (const link of links) {
-      if (!link.traffic || !inLane.has(link.source) || !inLane.has(link.target) || link.source === link.target) continue;
-      preds.get(link.target)?.push(link.source);
-      touched.add(link.source);
-      touched.add(link.target);
-    }
-    const rank = new Map<string, number>();
-    while (rank.size < keys.length) {
-      let ready = keys.filter(key => !rank.has(key) && (preds.get(key) ?? []).every(pred => rank.has(pred)));
-      if (ready.length === 0) ready = [keys.find(key => !rank.has(key))!];
-      const ranks = ready.map(key => Math.max(-1, ...(preds.get(key) ?? []).filter(pred => rank.has(pred)).map(pred => rank.get(pred)!)) + 1);
-      ready.forEach((key, index) => rank.set(key, Math.min(ranks[index], MAX_DEPTH - 1)));
-    }
-    // The rows of the calls, then the nodes with no call inside the band: first into the room left
-    // in those rows, deepest first, then in rows of their own below (those with no line at all last).
-    const levels = [...new Set([...touched].map(key => rank.get(key) ?? 0))].sort((a, b) => a - b);
-    const lines: string[][] = levels.map(level => keys.filter(key => touched.has(key) && rank.get(key) === level));
-    const rest = [...keys.filter(key => !touched.has(key) && linked.has(key)), ...keys.filter(key => !touched.has(key) && !linked.has(key))];
-    for (let level = lines.length - 1; level >= 0 && rest.length; level -= 1) {
-      const room = Math.ceil(lines[level].length / cols) * cols - lines[level].length;
-      lines[level].push(...rest.splice(0, room));
-    }
-    for (let start = 0; start < rest.length; start += cols) lines.push(rest.slice(start, start + cols));
-    let first = 0;
-    for (const members of lines) {
-      const count = Math.ceil(members.length / cols);
-      groups.push({ layer, members, rows: count, first });
-      first += count;
-    }
-    rows.set(layer, first);
+    if (!lane || lane.length === 0) continue;
+    lane.forEach((item, index) => {
+      const col = index % laneCols;
+      const row = Math.floor(index / laneCols);
+      place.set(item.key, { layer, row, x: col * HCOL });
+      maxColsUsed = Math.max(maxColsUsed, col + 1);
+    });
+    rows.set(layer, Math.ceil(lane.length / laneCols));
   }
-
-  const neighbours = new Map<string, { key: string; weight: number }[]>();
-  const add = (a: string, b: string, weight: number) => {
-    const list = neighbours.get(a);
-    if (list) list.push({ key: b, weight });
-    else neighbours.set(a, [{ key: b, weight }]);
-  };
-  for (const link of links) {
-    if (link.source === link.target) continue;
-    add(link.source, link.target, link.traffic ? 1 : 0.4);
-    add(link.target, link.source, link.traffic ? 1 : 0.4);
-  }
-  const groupOf = new Map<string, number>();
-  groups.forEach((group, index) => group.members.forEach(key => groupOf.set(key, index)));
-  const x = new Map<string, number>();
-  const rowOf = new Map<string, number>();
-  const settle = (group: (typeof groups)[number], order: string[], want: Map<string, number>) => {
-    group.members = order;
-    for (let row = 0; row < group.rows; row += 1) {
-      const members = order.filter((_, index) => index % group.rows === row);
-      const placed = placeRow(members.map(key => want.get(key) ?? 0), HCOL);
-      members.forEach((key, index) => {
-        x.set(key, placed[index]);
-        rowOf.set(key, group.first + row);
-      });
-    }
-  };
-  for (const group of groups) {
-    const count = Math.ceil(group.members.length / group.rows);
-    settle(group, group.members, new Map(group.members.map((key, index) => [key, (Math.floor(index / group.rows) - (count - 1) / 2) * HCOL])));
-  }
-  const sweep = (index: number, towards: (other: number) => boolean) => {
-    const group = groups[index];
-    let left = Infinity;
-    let right = -Infinity;
-    for (const value of x.values()) {
-      left = Math.min(left, value);
-      right = Math.max(right, value);
-    }
-    // The side a node leans to: just past the region's usual half width, from its middle (never from its edge, or each sweep would push it further).
-    const middle = (left + right) / 2;
-    const span = ((cols - 1) * HCOL) / 2;
-    const reach = span + HCOL;
-    const want = new Map<string, number>();
-    for (const key of group.members) {
-      let sum = 0;
-      let total = 0;
-      for (const peer of neighbours.get(key) ?? []) {
-        const other = groupOf.get(peer.key);
-        if (other === undefined || !towards(other)) continue;
-        sum += peer.weight * (x.get(peer.key) ?? 0);
-        total += peer.weight;
-      }
-      const lean = pull.get(key) ?? 0;
-      if (lean) {
-        const weight = Math.min(2, Math.abs(lean)) * 0.5;
-        sum += weight * (middle + Math.sign(lean) * reach);
-        total += weight;
-      }
-      // Within the region's width: a row is ordered by its neighbours, not stretched out to them.
-      want.set(key, Math.max(-span, Math.min(span, total ? sum / total : (x.get(key) ?? 0))));
-    }
-    const at = new Map(group.members.map((key, position) => [key, position]));
-    const order = [...group.members].sort((a, b) => want.get(a)! - want.get(b)! || (at.get(a) ?? 0) - (at.get(b) ?? 0));
-    settle(group, order, want);
-  };
-  for (let pass = 0; pass < ORDER_SWEEPS; pass += 1) {
-    for (let index = 0; index < groups.length; index += 1) sweep(index, other => other < index);
-    for (let index = groups.length - 1; index >= 0; index -= 1) sweep(index, other => other > index);
-  }
-  let min = Infinity;
-  let max = -Infinity;
-  for (const value of x.values()) {
-    min = Math.min(min, value);
-    max = Math.max(max, value);
-  }
-  const place = new Map<string, { layer: Layer; row: number; x: number }>();
-  for (const group of groups) {
-    for (const key of group.members) place.set(key, { layer: group.layer, row: rowOf.get(key) ?? group.first, x: Math.round((x.get(key) ?? 0) - min) });
-  }
-  return { width: x.size ? max - min + NODE_W : 0, rows, place };
+  return { width: maxColsUsed > 0 ? (maxColsUsed - 1) * HCOL + NODE_W : 0, rows, place };
 }
 
 const pt = (point: Placed) => `${round(point.x)},${round(point.y)}`;
@@ -497,33 +394,19 @@ export function layoutHosts(
   const column = new Map(columns.map((key, index) => [key, index]));
   for (const key of peers) column.set(key, -1);
   emptyList.forEach((key, index) => column.set(key, columns.length + index));
-  const columnOf = (key: string) => column.get(region(key)) ?? 0;
 
-  // Each region on its own, its nodes leaning towards the side their bundles leave by.
-  const pull = new Map<string, number>();
-  const inside = new Map<string, HostLink[]>();
-  for (const link of links) {
-    const [a, b] = [region(link.source), region(link.target)];
-    if (a === b) {
-      const list = inside.get(a);
-      if (list) list.push(link);
-      else inside.set(a, [link]);
-      continue;
-    }
-    const [from, to] = link.inner ?? [[link.source], [link.target]];
-    const lean = Math.sign(columnOf(link.target) - columnOf(link.source));
-    for (const key of from) pull.set(key, (pull.get(key) ?? 0) + lean);
-    for (const key of to) pull.set(key, (pull.get(key) ?? 0) - lean);
-  }
-  const linked = new Set(links.flatMap(link => [link.source, link.target, ...(link.inner?.flat() ?? [])]));
+  // Each region arranges its layers as left-aligned, type-sorted grids for fast scanning.
   const arranged = new Map<string, Arranged>();
   const hasDedicatedSharedRow = regionItems.has(SHARED) && order.length >= 2;
   for (const key of columns) {
     const members = regionItems.get(key) ?? [];
+    const bandCounts = new Map<Layer, number>();
+    for (const member of members) bandCounts.set(member.layer, (bandCounts.get(member.layer) ?? 0) + 1);
+    const maxBand = Math.max(1, ...bandCounts.values());
     const cols = key === SHARED && hasDedicatedSharedRow
-      ? Math.max(3, Math.min(maxCols, Math.ceil(Math.sqrt(members.length * 1.6))))
-      : Math.max(2, Math.min(maxCols, Math.ceil(Math.sqrt(members.length * 1.4))));
-    arranged.set(key, arrangeRegion(members, inside.get(key) ?? [], pull, linked, cols));
+      ? Math.max(2, Math.min(5, maxCols, maxBand <= 5 ? maxBand : Math.ceil(Math.sqrt(maxBand * 1.5))))
+      : maxBand <= 3 ? maxBand : maxBand <= 6 ? 3 : maxBand <= 16 ? 4 : Math.min(5, maxCols);
+    arranged.set(key, arrangeRegion(members, cols));
   }
 
   // Each frame's own bands, plus optional footer room for shared-workload chips.
@@ -948,7 +831,10 @@ export function layoutHosts(
     const p = positions.get(link.source);
     const q = positions.get(link.target);
     if (!p || !q) continue;
-    const sides: [Side, Side] = q.y >= p.y + NODE_H ? ['b', 't'] : q.y + NODE_H <= p.y ? ['t', 'b'] : q.x > p.x ? ['r', 'l'] : ['l', 'r'];
+    const sameRowNonAdjacent = Math.abs(p.y - q.y) < 1 && Math.abs(p.x - q.x) > HCOL + 10;
+    const sides: [Side, Side] = sameRowNonAdjacent
+      ? ['b', 'b']
+      : q.y >= p.y + NODE_H ? ['b', 't'] : q.y + NODE_H <= p.y ? ['t', 'b'] : q.x > p.x ? ['r', 'l'] : ['l', 'r'];
     sidesOf.set(link.id, sides);
     [link.source, link.target].forEach((key, index) => {
       const other = index === 0 ? q : p;
@@ -980,7 +866,9 @@ export function layoutHosts(
     if (!sides) continue;
     const a = endAt(link.source, sides[0], offsets.get(`${link.id}|0`) ?? 0);
     const b = endAt(link.target, sides[1], offsets.get(`${link.id}|1`) ?? 0);
-    finish(link, [a, b], { x: -into[sides[0]].x, y: -into[sides[0]].y }, into[sides[1]], { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, 'curve');
+    const sameSideBow = sides[0] === 'b' && sides[1] === 'b';
+    const mid = sameSideBow ? { x: (a.x + b.x) / 2, y: a.y + 18 } : { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    finish(link, [a, b], { x: -into[sides[0]].x, y: -into[sides[0]].y }, into[sides[1]], mid, 'curve');
   }
 
   return { positions, labels: [], frames, paths, extent: { left: minExtentX, right: maxExtentX, bottom: top } };
@@ -1493,7 +1381,7 @@ export function layoutFlow(nodes: LayoutItem[], links: FlowLink[], maxCols: numb
     }
 
     const columnHeaders = buildFlowColumnHeaders(colX, colW, storeCols.size > 0);
-    return { positions, labels, routes, appFrames, columnHeaders };
+    return { positions, labels, routes, appFrames, columnHeaders, primaryKeys: connectedKeys };
   }
 
   // Fallback chain packing when no application swimlanes are present.
@@ -1587,7 +1475,8 @@ export function layoutFlow(nodes: LayoutItem[], links: FlowLink[], maxCols: numb
     members.forEach((node, index) => positions.set(node.key, { x: (index % perRow) * looseStep, y: top + Math.floor(index / perRow) * (NODE_H + NODE_GAP) }));
     top += Math.ceil(members.length / perRow) * (NODE_H + NODE_GAP) - NODE_GAP + LOOSE_GAP / 2;
   }
-  return { positions, labels, routes, columnHeaders };
+  const primaryKeys = chains.length > 0 ? [...chains[0].positions.keys()] : undefined;
+  return { positions, labels, routes, columnHeaders, primaryKeys };
 }
 
 /**

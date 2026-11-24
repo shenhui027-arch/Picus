@@ -37,6 +37,8 @@ export interface SlideSpec {
     tone: string;
     badges: ResolvedField[];
     interpolations?: Interpolation[];
+    /** Leading visual panel mirrored as a cover preview thumbnail (kept in full on later slides). */
+    previewBlock?: ResolvedBlock;
   };
 }
 
@@ -167,6 +169,20 @@ export function paginateSlides(
     rest = rest.slice(1);
   }
 
+  // Mirror the first visual panel (chart / sparkline / topology) as a cover thumbnail when
+  // the cover has no visual hero block yet, keeping the full-size version in the deck flow.
+  const hasHeroVisual = heroBlocks.some(
+    b => b.type === 'chart' || b.type === 'sparkline' || b.type === 'topology',
+  );
+  const previewBlock = !hasHeroVisual
+    ? rest.find(
+        b =>
+          (b.type === 'chart' || b.type === 'sparkline' || b.type === 'topology') &&
+          b.state !== 'missing' &&
+          b.data,
+      )
+    : undefined;
+
   const slides: Omit<SlideSpec, 'pageNumber' | 'totalPages'>[] = [
     {
       id: 'slide-cover',
@@ -183,6 +199,7 @@ export function paginateSlides(
         tone,
         badges: (header.badges ?? []).slice(0, 4),
         interpolations: header.interpolations,
+        previewBlock,
       },
     },
   ];
@@ -270,6 +287,12 @@ export function paginateSlides(
     pageNumber: idx + 1,
     totalPages,
   }));
+}
+
+export const coverPreviewKey = (blockKey: string) => `cover:${blockKey}`;
+
+export function coverPreviewChartSize(hasKpis: boolean): { width: number; height: number } {
+  return hasKpis ? { width: 452, height: 212 } : { width: 540, height: 320 };
 }
 
 /** Computes target pixel dimensions for ECharts SSR SVG inside a 1280x720 presentation slide. */

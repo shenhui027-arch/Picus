@@ -6,7 +6,7 @@ import { buildHostView, homes } from './hosts';
 import { layerOrder } from './labels';
 import { layoutFlow, layoutHosts, NODE_H, NODE_W, orderRegions, placeRow, routePath, splitRows, type FlowLink, type Layout, type LayoutItem, type Placed } from './layout';
 import { sampleGraph } from './testdata';
-import { buildView, viewGraph } from './view';
+import { buildView, partitionFlowGraph, viewGraph } from './view';
 
 const item = (key: string, layer: LayoutItem['layer'] = 'service'): LayoutItem => ({ key, layer, kind: layer, name: key });
 const link = (source: string, target: string, kind: FlowLink['kind'] = 'call'): FlowLink => ({ id: `${source}>${target}`, source, target, kind });
@@ -118,6 +118,44 @@ describe('layoutFlow', () => {
       expect(route[route.length - 1].y).toBeGreaterThanOrEqual(to.y);
       expect(route[route.length - 1].y).toBeLessThanOrEqual(to.y + NODE_H);
     }
+  });
+});
+
+describe('partitionFlowGraph', () => {
+  it('keeps traced call chains in the main graph and moves unobserved middleware/services aside', () => {
+    const graph = sampleGraph();
+    const shown = viewGraph('flow', graph.nodes, graph.edges);
+    const { mainNodes, mainEdges, unobservedNodes } = partitionFlowGraph(shown.nodes, shown.edges);
+    const mainNames = new Set(mainNodes.map(n => n.name));
+    const unobservedNames = new Set(unobservedNodes.map(n => n.name));
+
+    expect(mainNames.has('ingress-proxy')).toBe(true);
+    expect(mainNames.has('order-service')).toBe(true);
+    expect(mainNames.has('mysql-primary')).toBe(true);
+    expect(mainNames.has('shop')).toBe(true);
+
+    for (const name of ['redis-sentinel-1', 'redis-sentinel-2', 'zookeeper-1', 'zookeeper-3', 'legacy-cron', 'etcd-1', 'nginx@edge-01:80']) {
+      expect(mainNames.has(name)).toBe(false);
+      expect(unobservedNames.has(name)).toBe(true);
+    }
+    expect(mainEdges.every(e => mainNodes.some(n => n.id === e.from) && mainNodes.some(n => n.id === e.to))).toBe(true);
+  });
+
+  it('excludes middleware-only TCP/dependency clusters when service call chains exist, and falls back when no edges exist', () => {
+    const graph = sampleGraph();
+    const shown = viewGraph('flow', graph.nodes, graph.edges);
+    const s1 = shown.nodes.find(n => n.name === 'redis-sentinel-1')!;
+    const r1 = shown.nodes.find(n => n.name === 'redis-replica-1')!;
+    const baseEdge = shown.edges[0];
+    const withMwCluster = partitionFlowGraph(shown.nodes, [
+      ...shown.edges,
+      { ...baseEdge, id: 'mw-talk', from: s1.id, to: r1.id, relation: 'talks_to', manual: false },
+    ]);
+    expect(withMwCluster.unobservedNodes.some(n => n.id === s1.id)).toBe(true);
+
+    const noEdges = partitionFlowGraph(shown.nodes, []);
+    expect(noEdges.mainNodes).toHaveLength(shown.nodes.length);
+    expect(noEdges.unobservedNodes).toHaveLength(0);
   });
 });
 
@@ -268,12 +306,27 @@ describe('layoutHosts', () => {
     }
   });
 
-  it('sends calls inside a frame downwards', () => {
-    const { view, layout } = sampleHosts();
-    const inside = view.drawn.filter(edge => edge.family === 'flow' && edge.kind === 'call' && layout.positions.has(edge.source) && layout.positions.has(edge.target));
-    const down = inside.filter(edge => at_(layout, edge.target).y > at_(layout, edge.source).y);
-    expect(inside.length).toBeGreaterThan(0);
-    expect(down.length / inside.length).toBeGreaterThan(0.6);
+  it('hides intra-host call lines by default in a tidy grid and reveals them when selecting a service or host', () => {
+    const { graph, view, layout } = sampleHosts();
+    // Default layered view omits intra-region edges so host frames show a clean type-sorted grid.
+    const sameRegionDrawn = view.drawn.filter(edge => view.regionOfKey.get(edge.source) === view.regionOfKey.get(edge.target));
+    expect(sameRegionDrawn).toHaveLength(0);
+
+    // Selecting a service reveals its intra-region edges without rearranging the cards in each frame.
+    const order = graph.nodes.find(n => n.name === 'order-service')!;
+    const shown = viewGraph('infra', graph.nodes, graph.edges);
+    const expanded = buildHostView(shown.nodes, shown.edges, new Set(), null, order.id);
+    const expandedIntra = expanded.drawn.filter(edge => expanded.expandedEdgeIds.has(edge.id) && expanded.regionOfKey.get(edge.source) === expanded.regionOfKey.get(edge.target));
+    expect(expandedIntra.length).toBeGreaterThan(0);
+    const expandedLayout = layoutHosts(expanded.items, expanded.links, expanded.boxes.map(box => box.key), expanded.peers.map(box => box.key), 10);
+    for (const { key, region } of view.items) {
+      const before = at(layout, key);
+      const after = at(expandedLayout, key);
+      const beforeFrame = layout.frames!.find(frame => frame.key === region)!;
+      const afterFrame = expandedLayout.frames!.find(frame => frame.key === region)!;
+      expect({ x: after.x - afterFrame.x, y: after.y - afterFrame.y })
+        .toEqual({ x: before.x - beforeFrame.x, y: before.y - beforeFrame.y });
+    }
   });
 
   it('merges the lines between two frames into one bundle that keeps every relation', () => {
@@ -286,26 +339,32 @@ describe('layoutHosts', () => {
     expect(between.every(edge => edge.family === 'bundle')).toBe(true);
   });
 
-  it('bundles calls in both directions between two hosts by default', () => {
+  it('bundles calls in both directions between two hosts by default and expands intra-host calls on selection', () => {
     const graph = sampleGraph();
     const [hostA, hostB, ingress, gateway, order] = ['host-a', 'host-b', 'ingress-proxy', 'web-gateway', 'order-service']
       .map(name => graph.nodes.find(node => node.name === name)!);
     const edge = graph.edges[0];
-    const view = buildHostView([hostA, hostB, ingress, gateway, order], [
-      { ...edge, id: 'deploy-ingress', relation: 'runs_on', from: ingress.id, to: hostA.id },
-      { ...edge, id: 'deploy-gateway', relation: 'runs_on', from: gateway.id, to: hostB.id },
-      { ...edge, id: 'deploy-order', relation: 'runs_on', from: order.id, to: hostB.id },
-      { ...edge, id: 'outbound', relation: 'calls', from: ingress.id, to: gateway.id },
-      { ...edge, id: 'inbound', relation: 'calls', from: order.id, to: ingress.id },
-      { ...edge, id: 'local', relation: 'calls', from: gateway.id, to: order.id },
-    ], new Set(), null);
+    const edges = [
+      { ...edge, id: 'deploy-ingress', relation: 'runs_on' as const, from: ingress.id, to: hostA.id },
+      { ...edge, id: 'deploy-gateway', relation: 'runs_on' as const, from: gateway.id, to: hostB.id },
+      { ...edge, id: 'deploy-order', relation: 'runs_on' as const, from: order.id, to: hostB.id },
+      { ...edge, id: 'outbound', relation: 'calls' as const, from: ingress.id, to: gateway.id },
+      { ...edge, id: 'inbound', relation: 'calls' as const, from: order.id, to: ingress.id },
+      { ...edge, id: 'local', relation: 'calls' as const, from: gateway.id, to: order.id },
+    ];
+    const view = buildHostView([hostA, hostB, ingress, gateway, order], edges, new Set(), null);
 
-    expect(view.drawn).toHaveLength(2);
-    const bundle = view.drawn.find(line => line.family === 'bundle')!;
+    expect(view.drawn).toHaveLength(1);
+    const bundle = view.drawn[0];
+    expect(bundle.family).toBe('bundle');
     expect([bundle.source, bundle.target].sort()).toEqual([`box-${hostA.id}`, `box-${hostB.id}`].sort());
     expect(view.links.find(link => link.id === bundle.id)).toMatchObject({ count: 2, forward: true, backward: true });
     expect(view.members.get(bundle.id)?.flatMap(member => member.ids).sort()).toEqual(['inbound', 'outbound']);
-    expect(view.drawn.find(line => line.family === 'flow')).toMatchObject({ source: String(gateway.id), target: String(order.id), ids: ['local'] });
+
+    const selectedView = buildHostView([hostA, hostB, ingress, gateway, order], edges, new Set(), null, gateway.id);
+    const localEdge = selectedView.drawn.find(line => line.family === 'flow' && line.ids.includes('local'));
+    expect(localEdge).toMatchObject({ source: String(gateway.id), target: String(order.id), ids: ['local'] });
+    expect(selectedView.expandedEdgeIds.has(localEdge!.id)).toBe(true);
   });
 
   it('gives every line a path', () => {

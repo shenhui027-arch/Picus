@@ -6,8 +6,10 @@ import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
 import { localizeSnapshotBlocks } from './blocks/PageView';
 import exportStylesCss from './exportStyles.css?raw';
+import { cleanReportConclusion } from './labels';
+import { coverPreviewChartSize, coverPreviewKey, paginateSlides, slideChartSize } from './paginateSlides';
 import { ReportExportDocument } from './ReportExportDocument';
-import type { VersionExport } from './types';
+import type { ResolvedBlock, VersionExport } from './types';
 
 function escapeHtml(raw: string): string {
   return raw
@@ -184,12 +186,48 @@ export async function downloadOfflineHtml(
     resolveLabel,
     tReports,
   );
+  const chartSizes = new Map<string, { width: number; height?: number }>();
+  const extraCharts: { key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean }[] = [];
+  if (layout === 'slides') {
+    const title =
+      resolveLabel(data.snapshot.header.title_key, data.snapshot.header.title) ||
+      tReports('detail.loadingTitle', { id: data.id });
+    const slides = paginateSlides(data.snapshot, localized, {
+      title,
+      titleFallback: tReports('detail.loadingTitle', { id: data.id }),
+      appendixTitle: tReports('export.appendixTitle'),
+      partLabel: (part, total) => tReports('export.partOfTotal', { part, total }),
+      cleanText: raw => cleanReportConclusion(raw, data.snapshot.warnings),
+      resolveLabel,
+      defaultBlockTitle: block =>
+        block.title || tReports(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type }),
+    });
+    const coverPreview = slides[0]?.cover?.previewBlock;
+    if (coverPreview?.type === 'chart') {
+      const size = coverPreviewChartSize(slides[0].blocks.length > 0);
+      extraCharts.push({
+        key: coverPreviewKey(coverPreview.key),
+        block: coverPreview,
+        width: size.width,
+        height: size.height,
+        compact: true,
+      });
+    }
+    for (const slide of slides) {
+      slide.blocks.forEach((block, idx) => {
+        if (block.type === 'chart') {
+          chartSizes.set(block.key, slideChartSize(slide, idx));
+        }
+      });
+    }
+  }
   const { prerenderSnapshotCharts } = await import('./blocks/chart/ssrChart');
   const prerenderedCharts = await prerenderSnapshotCharts(localized, {
     theme,
     timezone: data.timezone,
     resolveSliceLabel,
-    sizeForBlock: () => ({ width: layout === 'slides' ? 1120 : 880 }),
+    sizeForBlock: block => chartSizes.get(block.key) ?? { width: layout === 'slides' ? 1120 : 880 },
+    extraCharts,
   });
 
   const host = document.createElement('div');

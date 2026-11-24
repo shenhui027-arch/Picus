@@ -46,6 +46,63 @@ export function viewShows(mode: ViewMode, kind: NodeKind): boolean {
   return mode === 'infra' || flowKinds.has(kind);
 }
 
+/**
+ * Splits a call-flow graph into the connected call topology (`mainNodes` / `mainEdges`) and
+ * components with no observed service calls (`unobservedNodes`).
+ *
+ * Observed call traffic means `calls`, manual call/dependency edges, or `depends_on` originating
+ * from a service/application/process. If no such traffic exists yet (e.g. a TCP-only view or
+ * middleware-only filter), any `calls`/`depends_on`/`talks_to` edge keeps its endpoints in the
+ * main graph. Isolated middleware and unlinked nodes stay out of the main layout so they do not
+ * inflate the canvas bounds.
+ */
+export function partitionFlowGraph(
+  nodes: TopoNode[],
+  edges: TopoEdge[],
+): { mainNodes: TopoNode[]; mainEdges: TopoEdge[]; unobservedNodes: TopoNode[] } {
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const isServiceOrigin = (kind: NodeKind | undefined) =>
+    kind === 'service' || kind === 'application' || kind === 'process';
+  const isObservedCallEdge = (edge: TopoEdge) =>
+    edge.relation === 'calls' ||
+    (edge.relation === 'talks_to' && edge.manual) ||
+    (edge.relation === 'depends_on' && (edge.manual || isServiceOrigin(byId.get(edge.from)?.kind)));
+
+  const observed = edges.filter(e => byId.has(e.from) && byId.has(e.to) && isObservedCallEdge(e));
+  const activeIds = new Set<number>();
+
+  if (observed.length > 0) {
+    for (const edge of observed) {
+      activeIds.add(edge.from);
+      activeIds.add(edge.to);
+    }
+  } else {
+    for (const edge of edges) {
+      if (!byId.has(edge.from) || !byId.has(edge.to)) continue;
+      if (edge.relation === 'calls' || edge.relation === 'depends_on' || edge.relation === 'talks_to') {
+        activeIds.add(edge.from);
+        activeIds.add(edge.to);
+      }
+    }
+  }
+
+  for (const edge of edges) {
+    if (edge.relation === 'belongs_to' && byId.get(edge.to)?.kind === 'application' && activeIds.has(edge.from)) {
+      activeIds.add(edge.to);
+    }
+  }
+
+  if (activeIds.size === 0) {
+    return { mainNodes: nodes, mainEdges: edges, unobservedNodes: [] };
+  }
+
+  return {
+    mainNodes: nodes.filter(node => activeIds.has(node.id)),
+    mainEdges: edges.filter(edge => activeIds.has(edge.from) && activeIds.has(edge.to)),
+    unobservedNodes: nodes.filter(node => !activeIds.has(node.id)),
+  };
+}
+
 /** `bundle`: the layered view's merged lines between two machines' frames. */
 export type EdgeFamily = 'flow' | 'member' | 'deploy' | 'link' | 'watch' | 'bundle';
 

@@ -5,12 +5,14 @@ import { Badge, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { SeriesMetricCard, StatsBlock, isSeriesRollupItems } from './blocks/CoreBlocks';
 import { localizeSnapshotBlocks, PageBlockCard, PageView } from './blocks/PageView';
-import { InterpolatedText, PageRenderContext, type RefSourceMeta } from './blocks/RichText';
+import { InterpolatedText, PageRenderContext, usePageRenderContext, type RefSourceMeta } from './blocks/RichText';
+import { SparklineBlock, TopologyBlock } from './blocks/VisualBlocks';
+import { PreviewChartSvg } from './blocks/chart/PreviewChartSvg';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import { formatMetricValue } from './format';
 import { cleanReportConclusion, useEvidenceToolLabel, usePageLabels } from './labels';
-import { paginateSlides } from './paginateSlides';
-import type { EvidenceBlockData, ResolvedBlock, StatsBlockData, VersionExport } from './types';
+import { coverPreviewKey, paginateSlides } from './paginateSlides';
+import type { ChartBlockData, EvidenceBlockData, ResolvedBlock, StatsBlockData, TopologyBlockData, VersionExport } from './types';
 
 function exportStatusTone(status: string): Tone {
   switch (status) {
@@ -46,6 +48,13 @@ const coverStripeTone: Record<string, string> = {
   info: 'border-l-accent-fg bg-panel-2/60 border-line',
 };
 
+const coverSlideTopTone: Record<string, string> = {
+  ok: 'ppt-cover-tone-ok',
+  warn: 'ppt-cover-tone-warn',
+  bad: 'ppt-cover-tone-bad',
+  info: 'ppt-cover-tone-info',
+};
+
 const coverPointDot: Record<string, string> = {
   ok: 'bg-ok',
   warn: 'bg-warn',
@@ -53,13 +62,62 @@ const coverPointDot: Record<string, string> = {
   info: 'bg-accent-fg',
 };
 
-function SlideKpiStrip({ blocks }: { blocks: ResolvedBlock[] }) {
+function SlideCoverPreview({ block }: { block: ResolvedBlock }) {
+  const { prerenderedCharts } = usePageRenderContext();
+  if (block.type === 'chart') {
+    const pre = prerenderedCharts?.get(coverPreviewKey(block.key));
+    const chartData = (block.data ?? {}) as ChartBlockData;
+    if (pre) {
+      const isTimeSeries = pre.kind === 'line' || pre.kind === 'area';
+      return (
+        <div className="flex min-h-0 flex-1 flex-col justify-between gap-2">
+          <div
+            className="ppt-cover-svg flex min-h-0 flex-1 items-center justify-center"
+            dangerouslySetInnerHTML={{ __html: pre.svg }}
+          />
+          {isTimeSeries && pre.visuals.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-panel-2/80 pt-2 text-[11px]">
+              {pre.visuals.slice(0, 3).map(vis => (
+                <span key={vis.name} className="inline-flex min-w-0 items-center gap-1.5">
+                  <span
+                    aria-hidden
+                    className="inline-block h-0.5 w-3 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor: vis.dash === 'solid' ? vis.color : 'transparent',
+                      borderTop: vis.dash !== 'solid' ? `2px ${vis.dash} ${vis.color}` : undefined,
+                    }}
+                  />
+                  <span className="max-w-[140px] truncate text-muted">{vis.name}</span>
+                  {vis.lastValue !== null && (
+                    <span className="font-mono font-semibold tabular-nums text-fg">
+                      {formatMetricValue(vis.lastValue, vis.unit)}
+                    </span>
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+    return <PreviewChartSvg data={chartData} compact staticMode />;
+  }
+  if (block.type === 'sparkline') {
+    return <SparklineBlock data={(block.data ?? {}) as ChartBlockData} compact />;
+  }
+  if (block.type === 'topology') {
+    return <TopologyBlock data={(block.data ?? {}) as TopologyBlockData} />;
+  }
+  return null;
+}
+
+function SlideKpiStrip({ blocks, compact = false }: { blocks: ResolvedBlock[]; compact?: boolean }) {
   const { t } = useTranslation('reports');
   if (blocks.length === 0) return null;
 
   if (blocks.length === 1 && blocks[0].type === 'stats') {
     const data = (blocks[0].data ?? {}) as StatsBlockData;
-    return <StatsBlock data={data} variant="strip" />;
+    return <StatsBlock data={data} compact={compact} variant="strip" />;
   }
 
   if (blocks.length >= 2 && blocks.every(b => b.type === 'stats')) {
@@ -76,9 +134,9 @@ function SlideKpiStrip({ blocks }: { blocks: ResolvedBlock[] }) {
           const items = data.items ?? [];
           const title = block.title || t('blocks.defaultTitle.stats');
           if (isSeriesRollupItems(items)) {
-            return <SeriesMetricCard key={block.key} title={title} items={items} />;
+            return <SeriesMetricCard key={block.key} title={title} items={items} compact={compact} />;
           }
-          return <PageBlockCard key={block.key} block={block} staticMode spanCols={12} />;
+          return <PageBlockCard key={block.key} block={block} compact={compact} staticMode spanCols={12} />;
         })}
       </div>
     );
@@ -87,7 +145,7 @@ function SlideKpiStrip({ blocks }: { blocks: ResolvedBlock[] }) {
   return (
     <div className="grid grid-cols-12 items-stretch gap-4">
       {blocks.map(block => (
-        <PageBlockCard key={block.key} block={block} staticMode spanCols={12} />
+        <PageBlockCard key={block.key} block={block} compact={compact} staticMode spanCols={12} />
       ))}
     </div>
   );
@@ -193,7 +251,11 @@ export function ReportExportDocument({
               <section
                 key={slide.id}
                 data-slide-kind={slide.kind}
-                className="ppt-slide shadow-xl shadow-black/15"
+                className={cx(
+                  'ppt-slide shadow-xl shadow-black/15',
+                  slide.kind === 'cover' && 'ppt-slide-cover',
+                  slide.kind === 'cover' && (coverSlideTopTone[slide.cover?.tone ?? 'info'] ?? 'ppt-cover-tone-info'),
+                )}
               >
                 <header className="ppt-slide-header">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -212,15 +274,17 @@ export function ReportExportDocument({
                         </span>
                       )}
                     </div>
-                    {slide.subtitle && (
+                    {slide.kind === 'cover' ? (
+                      <span className="font-mono text-[11px] text-dim">{`v${data.version} · ${exportedAtText}`}</span>
+                    ) : slide.subtitle ? (
                       <span className="font-mono text-xs text-dim">{slide.subtitle}</span>
-                    )}
+                    ) : null}
                   </div>
                   <h1
                     className={cx(
                       'm-0 break-words font-bold tracking-tight text-fg',
                       slide.kind === 'cover'
-                        ? 'text-[24px] leading-[32px]'
+                        ? 'line-clamp-2 text-[26px] leading-[34px]'
                         : 'text-[20px] leading-[28px]',
                     )}
                   >
@@ -229,44 +293,75 @@ export function ReportExportDocument({
                 </header>
 
                 <div className="ppt-slide-body">
-                  {slide.kind === 'cover' && slide.cover && (
-                    <>
-                      {(slide.cover.summary || slide.cover.points.length > 0 || slide.cover.badges.length > 0) && (
-                        <div
-                          className={cx(
-                            'flex flex-col gap-2.5 rounded-xl border border-l-[4px] px-5 py-4',
-                            coverStripeTone[slide.cover.tone] ?? coverStripeTone.info,
-                          )}
-                        >
-                          {slide.cover.summary && (
-                            <p className="m-0 break-words text-[15px] font-medium leading-[23px] text-fg">
+                  {slide.kind === 'cover' && slide.cover && (() => {
+                    const cover = slide.cover;
+                    const hasNarrative = Boolean(
+                      cover.summary || cover.points.length > 0 || cover.badges.length > 0,
+                    );
+                    const hasKpis = slide.blocks.length > 0;
+                    const preview = cover.previewBlock;
+                    const pointCount = cover.points.length;
+                    const summaryTextClass = preview
+                      ? pointCount === 0
+                        ? 'text-[18px] leading-[27px]'
+                        : pointCount <= 2
+                          ? 'text-[16px] leading-[24px]'
+                          : 'text-[15px] leading-[22px]'
+                      : pointCount === 0
+                        ? 'text-[19px] leading-[29px]'
+                        : 'text-[17px] leading-[26px]';
+                    const previewTitle = preview
+                      ? preview.title || t(`blocks.defaultTitle.${preview.type}`, { defaultValue: preview.type })
+                      : '';
+
+                    const narrativeCard = hasNarrative ? (
+                      <div
+                        className={cx(
+                          'flex min-h-0 flex-col justify-between gap-3 rounded-xl border border-l-[4px]',
+                          preview
+                            ? cx('px-5 py-4', hasKpis ? 'col-span-7' : 'col-span-6')
+                            : 'px-6 py-5',
+                          coverStripeTone[cover.tone] ?? coverStripeTone.info,
+                        )}
+                      >
+                        <div className="flex flex-col gap-2.5">
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-dim">
+                            {t('export.coverSummary')}
+                          </span>
+                          {cover.summary && (
+                            <p className={cx('m-0 break-words font-medium text-fg', summaryTextClass)}>
                               <InterpolatedText
-                                text={slide.cover.summary}
+                                text={cover.summary}
                                 interpolations={
-                                  slide.cover.summaryKey || slide.cover.rawSummary !== slide.cover.summary
+                                  cover.summaryKey || cover.rawSummary !== cover.summary
                                     ? undefined
-                                    : slide.cover.interpolations
+                                    : cover.interpolations
                                 }
                                 at="header.summary"
                               />
                             </p>
                           )}
-                          {slide.cover.points.length > 0 && (
-                            <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[14px] leading-[21px] text-muted">
-                              {slide.cover.points.map((pt, idx) => (
+                          {cover.points.length > 0 && (
+                            <ul
+                              className={cx(
+                                'm-0 flex list-none flex-col gap-1.5 p-0 text-muted',
+                                preview && hasKpis ? 'text-[13.5px] leading-[21px]' : 'text-[14px] leading-[22px]',
+                              )}
+                            >
+                              {cover.points.slice(0, 4).map((pt, idx) => (
                                 <li key={idx} className="flex items-start gap-2.5 break-words">
                                   <span
                                     aria-hidden
                                     className={cx(
                                       'mt-2 size-2 shrink-0 rounded-full',
-                                      coverPointDot[slide.cover!.tone] ?? coverPointDot.info,
+                                      coverPointDot[cover.tone] ?? coverPointDot.info,
                                     )}
                                   />
                                   <span className="min-w-0 flex-1">
                                     <InterpolatedText
                                       text={pt.clean}
                                       interpolations={
-                                        pt.clean === pt.raw ? slide.cover!.interpolations : undefined
+                                        pt.clean === pt.raw ? cover.interpolations : undefined
                                       }
                                       at={`header.points[${idx}]`}
                                     />
@@ -275,34 +370,69 @@ export function ReportExportDocument({
                               ))}
                             </ul>
                           )}
-                          {slide.cover.badges.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-2 pt-1">
-                              {slide.cover.badges.map((badge, idx) => (
-                                <span
-                                  key={`${badge.ref}-${badge.pick}-${idx}`}
-                                  className="inline-flex items-center gap-1.5 rounded-md border border-line bg-panel px-2.5 py-1 text-xs"
-                                >
-                                  <span className="text-dim">
-                                    {resolveLabel(badge.label_key, badge.label) || badge.pick}
-                                  </span>
-                                  <span className="font-mono font-semibold tabular-nums text-fg">
-                                    {badge.state === 'missing'
-                                      ? '—'
-                                      : formatMetricValue(badge.value, badge.unit)}
-                                  </span>
+                        </div>
+                        {cover.badges.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {cover.badges.map((badge, idx) => (
+                              <span
+                                key={`${badge.ref}-${badge.pick}-${idx}`}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-line bg-panel px-2.5 py-1 text-xs"
+                              >
+                                <span className="text-dim">
+                                  {resolveLabel(badge.label_key, badge.label) || badge.pick}
                                 </span>
-                              ))}
+                                <span className="font-mono font-semibold tabular-nums text-fg">
+                                  {badge.state === 'missing'
+                                    ? '—'
+                                    : formatMetricValue(badge.value, badge.unit)}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : null;
+
+                    if (preview) {
+                      return (
+                        <div className="flex min-h-0 flex-1 flex-col justify-between gap-4">
+                          <div className="grid min-h-0 flex-1 grid-cols-12 items-stretch gap-5">
+                            {narrativeCard}
+                            <div
+                              className={cx(
+                                'flex min-h-0 flex-col overflow-hidden rounded-xl border border-line bg-panel',
+                                !hasNarrative ? 'col-span-12' : hasKpis ? 'col-span-5' : 'col-span-6',
+                              )}
+                            >
+                              <div className="flex items-center justify-between gap-2 border-b border-panel-2 px-4 py-2.5">
+                                <h2 className="m-0 min-w-0 truncate text-[13px] font-semibold text-fg">
+                                  {previewTitle}
+                                </h2>
+                                <span className="shrink-0 rounded border border-line bg-panel-2 px-1.5 py-0.5 font-mono text-[10px] font-medium text-dim">
+                                  {t('export.coverVisualTag')}
+                                </span>
+                              </div>
+                              <div className="flex min-h-0 flex-1 flex-col p-3.5">
+                                <SlideCoverPreview block={preview} />
+                              </div>
+                            </div>
+                          </div>
+                          {hasKpis && (
+                            <div className="shrink-0">
+                              <SlideKpiStrip blocks={slide.blocks} compact />
                             </div>
                           )}
                         </div>
-                      )}
-                      {slide.blocks.length > 0 && (
-                        <div className="mt-auto">
-                          <SlideKpiStrip blocks={slide.blocks} />
-                        </div>
-                      )}
-                    </>
-                  )}
+                      );
+                    }
+
+                    return (
+                      <div className="flex min-h-0 flex-1 flex-col justify-center gap-6">
+                        {narrativeCard}
+                        {hasKpis && <SlideKpiStrip blocks={slide.blocks} />}
+                      </div>
+                    );
+                  })()}
 
                   {slide.kind !== 'cover' && (
                     <div className="grid min-h-0 flex-1 grid-cols-12 items-stretch gap-5">

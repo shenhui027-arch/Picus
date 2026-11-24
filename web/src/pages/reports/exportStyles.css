@@ -202,6 +202,22 @@ body {
   box-sizing: border-box;
 }
 
+.ppt-slide-cover {
+  border-top-width: 4px;
+}
+
+.ppt-cover-tone-info { border-top-color: var(--color-accent-fg); }
+.ppt-cover-tone-ok { border-top-color: var(--color-ok); }
+.ppt-cover-tone-warn { border-top-color: var(--color-warn); }
+.ppt-cover-tone-bad { border-top-color: var(--color-bad); }
+
+.ppt-cover-svg svg {
+  display: block;
+  width: 100%;
+  max-height: 100%;
+  height: auto;
+}
+
 .ppt-slide-header {
   display: flex;
   flex-direction: column;

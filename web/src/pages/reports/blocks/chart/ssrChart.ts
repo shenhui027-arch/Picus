@@ -82,23 +82,41 @@ export async function prerenderSnapshotCharts(
     timezone?: string;
     resolveSliceLabel: (key?: string, fallback?: string) => string;
     sizeForBlock?: (block: ResolvedBlock) => { width: number; height?: number };
+    extraCharts?: { key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean }[];
   },
 ): Promise<Map<string, PrerenderedChart>> {
   const map = new Map<string, PrerenderedChart>();
   const chartBlocks = blocks.filter(b => b.type === 'chart' && b.state !== 'missing' && b.data);
-  if (chartBlocks.length === 0) return map;
+  const extras = (opts.extraCharts ?? []).filter(
+    item => item.block.type === 'chart' && item.block.state !== 'missing' && item.block.data,
+  );
+  if (chartBlocks.length === 0 && extras.length === 0) return map;
+
+  const tasks = [
+    ...chartBlocks.map(block => {
+      const size = opts.sizeForBlock?.(block) ?? { width: 880 };
+      return { key: block.key, block, width: size.width, height: size.height, compact: undefined as boolean | undefined };
+    }),
+    ...extras.map(item => ({
+      key: item.key,
+      block: item.block,
+      width: item.width,
+      height: item.height,
+      compact: item.compact ?? true,
+    })),
+  ];
 
   const rendered = await Promise.all(
-    chartBlocks.map(async block => {
-      const size = opts.sizeForBlock?.(block) ?? { width: 880 };
-      const res = await renderSingleChartSvg(block.data as ChartBlockData, {
+    tasks.map(async task => {
+      const res = await renderSingleChartSvg(task.block.data as ChartBlockData, {
         theme: opts.theme,
-        width: size.width,
-        height: size.height,
+        width: task.width,
+        height: task.height,
+        compact: task.compact,
         timezone: opts.timezone,
         resolveSliceLabel: opts.resolveSliceLabel,
       });
-      return { key: block.key, res };
+      return { key: task.key, res };
     }),
   );
 

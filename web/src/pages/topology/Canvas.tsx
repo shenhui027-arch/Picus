@@ -7,7 +7,7 @@ import {
   type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
-import { ChevronDown, ChevronRight, CircleHelp, Focus, Globe, Pin, Search, Server, SlidersHorizontal, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, CircleHelp, EyeOff, Focus, Globe, Pin, Search, Server, SlidersHorizontal, X } from 'lucide-react';
 import { InfoTip, Tooltip } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { NodeMarks, RestartMark } from '../restarts/RestartMark';
@@ -23,7 +23,7 @@ import { goneState, layerOrder, severity } from './labels';
 import { columnsFor, LANE_TOP, layoutFlow, layoutHosts, NODE_H, NODE_W, PEER_H, routePath, SHARED, type Band, type HostLink, type Layout, type Placed } from './layout';
 import { motionMs, usePresence, viewMotion } from './motion';
 import { manualLook, quietTraffic, routeMid, routePointAt } from './marks';
-import { buildView, type AppGroupInfo, type DrawnEdge, type ViewMode } from './view';
+import { buildView, partitionFlowGraph, type AppGroupInfo, type DrawnEdge, type ViewMode } from './view';
 import {
   edgeHealthLevel,
   edgeWidthByRps,
@@ -624,41 +624,70 @@ const edgeTypes = { route: RouteEdge };
 const nodeZ = 5;
 
 /**
- * Fitting the view: the whole drawing when that keeps names readable, otherwise this zoom from the
- * top left (the rest is a pan away, and the minimap shows it). Either way the drawing starts at the
- * top, clear of the search box, never floating in the middle of empty space.
+ * Fitting the view: keeps node names readable (`>= 12px` at 1440px width). When a graph has
+ * secondary loose clusters that would force zooming out below `minZoom`, it fits the primary
+ * connected graph instead, starting from the top so content stays clear of the search bar.
  */
-const minFitZoom = 0.35;
+const minFitZoomFlow = 0.68;
+const minFitZoomInfra = 0.62;
 const fitPadding = { top: 60, bottom: 56, left: 24, right: 24 };
 
 /** Fits the drawing once React Flow and the node bounds are ready. */
-function fitDrawing(flow: ReturnType<typeof useReactFlow<FlowNode, Edge>>, element: HTMLElement | null, options: { duration?: number } = {}): boolean {
+function fitDrawing(
+  flow: ReturnType<typeof useReactFlow<FlowNode, Edge>>,
+  element: HTMLElement | null,
+  options: { duration?: number; minZoom?: number; primaryIds?: string[] } = {},
+): boolean {
   if (!element || !flow.viewportInitialized) return false;
   const nodes = flow.getNodes();
   if (nodes.length === 0) return false;
-  const bounds = flow.getNodesBounds(nodes);
+  const contentNodes = nodes.filter(node => node.type !== 'colHead');
+  const fitNodes = contentNodes.length > 0 ? contentNodes : nodes;
+  const bounds = flow.getNodesBounds(fitNodes);
   const width = element.clientWidth - fitPadding.left - fitPadding.right;
   const height = element.clientHeight - fitPadding.top - fitPadding.bottom;
   if (width <= 0 || height <= 0 || bounds.width <= 0 || bounds.height <= 0
       || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) return false;
-  const zoom = Math.min(1, Math.max(minFitZoom, Math.min(width / bounds.width, height / bounds.height)));
-  const x = bounds.width * zoom <= width ? fitPadding.left + (width - bounds.width * zoom) / 2 - bounds.x * zoom : fitPadding.left - bounds.x * zoom;
-  void flow.setViewport({ x, y: fitPadding.top - bounds.y * zoom, zoom }, options);
+
+  const minZoom = options.minZoom ?? minFitZoomInfra;
+  const rawZoom = Math.min(1, Math.min(width / bounds.width, height / bounds.height));
+  let targetBounds = bounds;
+  if (rawZoom < minZoom && options.primaryIds && options.primaryIds.length > 0) {
+    const primarySet = new Set(options.primaryIds);
+    const primaryNodes = fitNodes.filter(node => primarySet.has(node.id));
+    if (primaryNodes.length > 0 && primaryNodes.length < fitNodes.length) {
+      const primaryBounds = flow.getNodesBounds(primaryNodes);
+      if (primaryBounds.width > 0 && primaryBounds.height > 0
+          && [primaryBounds.x, primaryBounds.y, primaryBounds.width, primaryBounds.height].every(Number.isFinite)) {
+        targetBounds = primaryBounds;
+      }
+    }
+  }
+
+  const zoom = Math.min(1, Math.max(minZoom, Math.min(width / targetBounds.width, height / targetBounds.height)));
+  const x = targetBounds.width * zoom <= width
+    ? fitPadding.left + (width - targetBounds.width * zoom) / 2 - targetBounds.x * zoom
+    : fitPadding.left - targetBounds.x * zoom;
+  const y = targetBounds.height * zoom <= height
+    ? fitPadding.top + Math.min(40, (height - targetBounds.height * zoom) / 3) - targetBounds.y * zoom
+    : fitPadding.top - targetBounds.y * zoom;
+  void flow.setViewport({ x, y, zoom }, { duration: options.duration });
   return true;
 }
 
 /**
- * Semantic zoom: below a readable zoom a card keeps its name at a readable size on screen and drops
- * its second line, and frame headers and band names grow the same way. It writes two values on the
- * canvas element (no node re-renders), in steps, so a zoom gesture restyles the canvas a few times only.
+ * Semantic zoom: below a readable zoom a card keeps its name at a readable size on screen (>= 12px)
+ * and drops its second line, and frame headers and band names grow the same way. It writes two
+ * values on the canvas element (no node re-renders), in steps, so a zoom gesture restyles the
+ * canvas a few times only.
  */
 function ZoomScale({ target }: { target: RefObject<HTMLDivElement | null> }) {
   const zoom = useStore(state => Math.round(state.transform[2] * 20) / 20);
   useLayoutEffect(() => {
     const element = target.current;
     if (!element) return;
-    element.style.setProperty('--topo-inv', Math.min(1.9, Math.max(1, 0.85 / zoom)).toFixed(3));
-    element.classList.toggle('topo-far', zoom < 0.75);
+    element.style.setProperty('--topo-inv', Math.min(2.05, Math.max(1, 0.94 / zoom)).toFixed(3));
+    element.classList.toggle('topo-far', zoom < 0.72);
   }, [zoom, target]);
   return null;
 }
@@ -925,8 +954,9 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
   // Collapsed layers become one group each (one per frame, in the layered view); everything below works on canvas keys.
   const view = useMemo(() => {
     if (mode === 'flow') {
-      const built = buildView(shapeNodes, shapeEdges, collapsed);
-      const preliminaryLabels = frameLabels(shapeNodes, [], new Map(), new Map());
+      const partitioned = partitionFlowGraph(shapeNodes, shapeEdges);
+      const built = buildView(partitioned.mainNodes, partitioned.mainEdges, collapsed);
+      const preliminaryLabels = frameLabels(partitioned.mainNodes, [], new Map(), new Map());
       const weightedItems = built.items.map(item => {
         const nid = Number(item.key);
         const clean = Number.isInteger(nid) ? preliminaryLabels.get(nid)?.label ?? item.name : item.name;
@@ -942,6 +972,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
         regionOfKey: new Map<string, string>(),
         sharedCount: 0,
         expandedEdgeIds: new Set<string>(),
+        unobservedIds: partitioned.unobservedNodes.map(node => node.id),
       };
     }
     const built = buildHostView(shapeNodes, shapeEdges, collapsed, hostScope, infraExpandId);
@@ -967,9 +998,16 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
       appGroups: [] as AppGroupInfo[],
       layout,
       sharedCount: built.items.filter(item => item.region === SHARED).length,
+      unobservedIds: [] as number[],
     };
   }, [mode, shapeNodes, shapeEdges, collapsed, cols, hostScope, aspect, qpsByKey, infraExpandId]);
   const { keyById, foldKey, drawn, layout, members, regionOfKey } = view;
+  const unobservedNodes = useMemo(
+    () => view.unobservedIds
+      .map(id => byId.get(id))
+      .filter((node): node is TopoNode => node !== undefined && (!hideOffline || !goneState(node.presence?.state))),
+    [view.unobservedIds, byId, hideOffline],
+  );
   const addresses = useHostAddresses(view.boxes.map(item => item.host.id));
 
   // A collapsed layer's count and worst status follow every refresh, like a frame's; the health of what is gone is of when it was last seen, so it does not count.
@@ -1319,23 +1357,46 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
       let css = selected
         ? `${scope} .react-flow__node[data-id="${CSS.escape(selected)}"] .topo-node{box-shadow:0 0 0 2px var(--topo-ring,var(--color-accent)),0 0 0 4px var(--color-accent)}`
         : '';
-      if (!highlight) return css;
-      const lit = new Set([...highlight.lit].flatMap(id => keyById.get(id) ?? []));
-      if (selected) lit.add(selected);
-      for (const id of highlight.lit) {
-        const key = keyById.get(id);
-        const reg = key ? regionOfKey.get(key) : undefined;
-        if (reg) lit.add(reg);
+      const lit = new Set<string>();
+      if (highlight) {
+        for (const id of highlight.lit) {
+          const key = keyById.get(id);
+          if (key) {
+            lit.add(key);
+            const reg = regionOfKey.get(key);
+            if (reg) lit.add(reg);
+          }
+        }
+      }
+      if (selected) {
+        lit.add(selected);
+        const selReg = regionOfKey.get(selected);
+        if (selReg) lit.add(selReg);
       }
       const fault = new Set<string>();
       const affected = new Set<string>();
+      const revealed = new Set<string>();
       for (const edge of drawn) {
-        if (edge.ids.some(id => highlight.fault.has(id))) fault.add(edge.id);
-        else if (edge.ids.some(id => highlight.onPath.has(id)) || view.expandedEdgeIds.has(edge.id)) affected.add(edge.id);
+        if (highlight && edge.ids.some(id => highlight.fault.has(id))) {
+          fault.add(edge.id);
+        } else if (highlight && edge.ids.some(id => highlight.onPath.has(id))) {
+          affected.add(edge.id);
+        } else if (view.expandedEdgeIds.has(edge.id)) {
+          revealed.add(edge.id);
+          lit.add(edge.source);
+          lit.add(edge.target);
+          const srcReg = regionOfKey.get(edge.source);
+          const tgtReg = regionOfKey.get(edge.target);
+          if (srcReg) lit.add(srcReg);
+          if (tgtReg) lit.add(tgtReg);
+        }
       }
+      if (!highlight && revealed.size === 0) return css;
       css += `${scope} .react-flow__node{--topo-dim:.2}${scope} .react-flow__edge{opacity:.12}`;
       css += `${scope} .react-flow__node:is(${byIds(lit)}){--topo-dim:1}`;
-      css += pathRule(affected, 'var(--color-warn)', 2, 1) + pathRule(fault, 'var(--color-bad)', 3, 2);
+      css += pathRule(revealed, 'var(--color-accent-fg)', 1.8, 1)
+        + pathRule(affected, 'var(--color-warn)', 2, 1)
+        + pathRule(fault, 'var(--color-bad)', 3, 2);
       return css;
     }
 
@@ -1415,6 +1476,11 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
   // first graph), never on a refresh.
   const fitKey = `${filterKey}|${cols}|${aspect}`;
   const hasNodes = nodes.length > 0;
+  const fitOptsRef = useRef({ minZoom: minFitZoomInfra, primaryIds: undefined as string[] | undefined });
+  fitOptsRef.current = {
+    minZoom: mode === 'flow' ? minFitZoomFlow : minFitZoomInfra,
+    primaryIds: layout.primaryKeys,
+  };
   useEffect(() => {
     if (!hasNodes || fitted.current === fitKey) return;
     const first = fitted.current === null;
@@ -1430,7 +1496,8 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
         if (left > 0) timer = window.setTimeout(() => attempt(left - 1), 50);
       };
       if (cancelled) return;
-      if (fitDrawing(flow, box.current, first ? { duration: 0 } : viewMotion('slow'))) {
+      const motion = first ? { duration: 0 } : viewMotion('slow');
+      if (fitDrawing(flow, box.current, { ...motion, ...fitOptsRef.current })) {
         fitted.current = fitKey;
         // A selected node (the page may have opened on one) is not left out of sight by the fit.
         requestAnimationFrame(() => revealRef.current());
@@ -1521,7 +1588,8 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
     if ((highlight && highlight.onPath.size > highlight.fault.size) || (anomalyHighlight && anomalyHighlight.affectedEdgeIds.size > anomalyHighlight.faultEdgeIds.size)) found.add('warn');
     return found;
   }, [flowEdges, highlight, anomalyHighlight]);
-  const minimap = nodes.length > 40;
+  const laidOutCount = mode === 'flow' ? nodes.length - view.unobservedIds.length : nodes.length;
+  const minimap = laidOutCount > 36;
   return (
     <CanvasContext.Provider value={actions}>
       <div ref={box} className={`picus-topo relative h-full min-h-[420px] w-full overflow-hidden ${relayout ? 'topo-moving' : ''}`}>
@@ -1617,10 +1685,14 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
             </button>
           </Tooltip>
         </div>
+        {/* Bottom left: compact dock for middleware/nodes with no observed calls in call-flow mode. */}
+        {mode === 'flow' && unobservedNodes.length > 0 && (
+          <UnobservedDock nodes={unobservedNodes} selectedId={selectedId} onSelect={onSelect} />
+        )}
         {/* Bottom right, under the minimap: the left edge belongs to the bands' names. */}
         <div className="absolute bottom-4 right-4 z-20 flex items-center gap-2">
           <Legend nodes={nodes} collapsed={collapsed} looks={looks} />
-          <ZoomButtons />
+          <ZoomButtons onFit={() => fitDrawing(flow, box.current, { ...viewMotion('slow'), ...fitOptsRef.current })} />
         </div>
       </div>
     </CanvasContext.Provider>
@@ -1989,7 +2061,7 @@ function SearchBox({ nodes, onPick }: { nodes: TopoNode[]; onPick: (id: number) 
 
 const zoomButton = 'motion-fast grid h-[30px] w-8 place-items-center text-base text-fg transition-colors hover:bg-panel-2';
 
-function ZoomButtons() {
+function ZoomButtons({ onFit }: { onFit: () => void }) {
   const { t } = useTranslation('topology');
   const flow = useReactFlow<FlowNode, Edge>();
   return (
@@ -2001,10 +2073,260 @@ function ZoomButtons() {
         <button type="button" aria-label={t('canvas.zoomIn')} data-topo-zoom="in" className={`${zoomButton} border-r border-line`} onClick={() => void flow.zoomIn(viewMotion())}>+</button>
       </Tooltip>
       <Tooltip content={t('canvas.fit')} side="top">
-        <button type="button" aria-label={t('canvas.fit')} data-topo-zoom="fit" className={zoomButton} onClick={() => fitDrawing(flow, document.querySelector<HTMLElement>('.picus-topo'), viewMotion('slow'))}>
+        <button type="button" aria-label={t('canvas.fit')} data-topo-zoom="fit" className={zoomButton} onClick={onFit}>
           <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
         </button>
       </Tooltip>
+    </div>
+  );
+}
+
+interface UnobservedGroup {
+  typeKey: string;
+  label: string;
+  kind: TopoNode['kind'];
+  subtype: string;
+  layer: Layer;
+  nodes: TopoNode[];
+  worst: NodeStatus;
+  abnormalCount: number;
+}
+
+/**
+ * Call flow: compact grouped drawer for middleware/instances without observed service calls,
+ * keeping them out of the main canvas bounds while remaining searchable and inspectable by type.
+ */
+function UnobservedDock({ nodes, selectedId, onSelect }: { nodes: TopoNode[]; selectedId: number | null; onSelect: (id: number | null) => void }) {
+  const { t } = useTranslation('topology');
+  useCatalog();
+  const [open, setOpen] = useState(false);
+  const [expandedTypes, setExpandedTypes] = useState<Set<string>>(() => new Set());
+
+  const { groups, totalAbnormal, overallWorst } = useMemo(() => {
+    const map = new Map<string, UnobservedGroup>();
+    let abnormal = 0;
+    let worstAll: NodeStatus = 'ok';
+    for (const node of nodes) {
+      const typeKey = `${node.kind}:${node.subtype}`;
+      const gone = goneState(node.presence?.state);
+      const liveSt: NodeStatus = gone ? 'ok' : node.status;
+      if (!gone && (node.status === 'bad' || node.status === 'warn')) abnormal += 1;
+      if (severity[liveSt] > severity[worstAll]) worstAll = liveSt;
+      let group = map.get(typeKey);
+      if (!group) {
+        group = {
+          typeKey,
+          label: typeName(node.kind, node.subtype),
+          kind: node.kind,
+          subtype: node.subtype,
+          layer: node.layer,
+          nodes: [],
+          worst: 'ok',
+          abnormalCount: 0,
+        };
+        map.set(typeKey, group);
+      }
+      group.nodes.push(node);
+      if (!gone && (node.status === 'bad' || node.status === 'warn')) group.abnormalCount += 1;
+      if (severity[liveSt] > severity[group.worst]) group.worst = liveSt;
+    }
+    const list = [...map.values()];
+    for (const group of list) {
+      group.nodes.sort((a, b) => {
+        const sa = goneState(a.presence?.state) ? 0 : severity[a.status];
+        const sb = goneState(b.presence?.state) ? 0 : severity[b.status];
+        return sb - sa || (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id - b.id);
+      });
+    }
+    list.sort((a, b) => severity[b.worst] - severity[a.worst] || b.nodes.length - a.nodes.length || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+    return { groups: list, totalAbnormal: abnormal, overallWorst: worstAll };
+  }, [nodes]);
+
+  useEffect(() => {
+    if (selectedId === null) return;
+    const match = nodes.find(node => node.id === selectedId);
+    if (!match) return;
+    const typeKey = `${match.kind}:${match.subtype}`;
+    setOpen(true);
+    setExpandedTypes(prev => {
+      if (prev.has(typeKey)) return prev;
+      const next = new Set(prev);
+      next.add(typeKey);
+      return next;
+    });
+  }, [selectedId, nodes]);
+
+  const toggleType = (typeKey: string) => {
+    setExpandedTypes(prev => {
+      const next = new Set(prev);
+      if (next.has(typeKey)) next.delete(typeKey);
+      else next.add(typeKey);
+      return next;
+    });
+  };
+
+  const openToType = (typeKey: string) => {
+    setOpen(true);
+    setExpandedTypes(prev => {
+      if (prev.has(typeKey)) return prev;
+      const next = new Set(prev);
+      next.add(typeKey);
+      return next;
+    });
+  };
+
+  const previewGroups = groups.slice(0, 3);
+  const moreTypeCount = Math.max(0, groups.length - previewGroups.length);
+
+  return (
+    <div className="absolute bottom-4 left-4 z-20 max-w-[calc(100%-22rem)] max-sm:max-w-[calc(100%-2rem)]">
+      {!open ? (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-lg backdrop-blur-sm">
+          <button
+            type="button"
+            aria-expanded={false}
+            onClick={() => setOpen(true)}
+            className="motion-fast inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-medium text-fg transition-colors hover:bg-panel-2"
+          >
+            <EyeOff size={13} strokeWidth={1.9} aria-hidden className="shrink-0 text-muted" />
+            <span>{t('flow.unobservedTitle')}</span>
+            <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[11px] font-semibold tabular-nums text-fg">
+              {nodes.length}
+            </span>
+          </button>
+          {totalAbnormal > 0 && (
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className={`motion-fast inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-opacity hover:opacity-85 ${
+                overallWorst === 'bad' ? 'bg-bad-soft text-bad-text' : 'bg-warn-soft text-warn'
+              }`}
+            >
+              <StatusDot status={overallWorst} />
+              <span>{t('flow.unobservedAbnormal', { count: totalAbnormal })}</span>
+            </button>
+          )}
+          <span aria-hidden className="h-3.5 w-px bg-line max-sm:hidden" />
+          <div className="flex flex-wrap items-center gap-1 max-sm:hidden">
+            {previewGroups.map(group => (
+              <button
+                key={group.typeKey}
+                type="button"
+                onClick={() => openToType(group.typeKey)}
+                className="motion-fast inline-flex items-center gap-1 rounded-md border border-line bg-bg/60 px-2 py-0.5 text-[11px] text-muted transition-colors hover:border-line-strong hover:text-fg"
+              >
+                {group.abnormalCount > 0 && <StatusDot status={group.worst} />}
+                <span className="max-w-[110px] truncate">{group.label}</span>
+                <span className="font-mono tabular-nums text-dim">{group.nodes.length}</span>
+              </button>
+            ))}
+            {moreTypeCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setOpen(true)}
+                className="px-1 text-[11px] tabular-nums text-dim hover:text-fg"
+              >
+                {t('flow.unobservedMore', { count: moreTypeCount })}
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            aria-label={t('flow.unobservedExpand')}
+            title={t('flow.unobservedExpand')}
+            onClick={() => setOpen(true)}
+            className="motion-fast ml-0.5 grid size-6 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+          >
+            <ChevronUp size={14} aria-hidden />
+          </button>
+        </div>
+      ) : (
+        <div className="topo-fade-in flex max-h-[min(420px,54vh)] w-[min(368px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl">
+          <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <EyeOff size={14} strokeWidth={1.9} aria-hidden className="shrink-0 text-muted" />
+              <span className="truncate text-xs font-semibold text-fg">{t('flow.unobservedTitle')}</span>
+              <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[11px] font-semibold tabular-nums text-fg">
+                {nodes.length}
+              </span>
+              {totalAbnormal > 0 && (
+                <span className={`inline-flex items-center gap-1 rounded px-1.5 py-px text-[11px] font-medium ${
+                  overallWorst === 'bad' ? 'bg-bad-soft text-bad-text' : 'bg-warn-soft text-warn'
+                }`}>
+                  <StatusDot status={overallWorst} />
+                  {t('flow.unobservedAbnormal', { count: totalAbnormal })}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              aria-expanded={true}
+              aria-label={t('flow.unobservedCollapse')}
+              title={t('flow.unobservedCollapse')}
+              onClick={() => setOpen(false)}
+              className="motion-fast grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+            >
+              <ChevronDown size={14} aria-hidden />
+            </button>
+          </div>
+          <p className="m-0 border-b border-panel-2 bg-bg/40 px-3 py-1.5 text-[11px] leading-4 text-dim">
+            {t('flow.unobservedHint')}
+          </p>
+          <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+            <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+              {groups.map(group => {
+                const isExpanded = expandedTypes.has(group.typeKey);
+                const GroupIcon = iconOf(group.kind, group.subtype);
+                return (
+                  <li key={group.typeKey}>
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() => toggleType(group.typeKey)}
+                      className="motion-fast flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-panel-2/70"
+                    >
+                      {isExpanded
+                        ? <ChevronDown size={13} aria-hidden className="shrink-0 text-dim" />
+                        : <ChevronRight size={13} aria-hidden className="shrink-0 text-dim" />}
+                      <GroupIcon size={14} strokeWidth={1.8} aria-hidden className="shrink-0 text-muted" />
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-fg">{group.label}</span>
+                      {group.abnormalCount > 0 && <StatusDot status={group.worst} />}
+                      <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[11px] tabular-nums text-muted">
+                        {group.nodes.length}
+                      </span>
+                    </button>
+                    {isExpanded && (
+                      <ul className="m-0 mb-1 ml-3.5 flex list-none flex-col gap-0.5 border-l border-line pl-2 pt-0.5">
+                        {group.nodes.map(node => {
+                          const gone = goneState(node.presence?.state);
+                          const selected = node.id === selectedId;
+                          return (
+                            <li key={node.id}>
+                              <button
+                                type="button"
+                                onClick={() => onSelect(node.id)}
+                                className={`motion-fast flex w-full items-center gap-2 rounded-md px-2 py-1 text-left transition-colors ${
+                                  selected
+                                    ? 'bg-selected text-fg ring-1 ring-accent/50'
+                                    : 'text-muted hover:bg-panel-2/60 hover:text-fg'
+                                } ${gone ? 'opacity-65' : ''}`}
+                              >
+                                <span aria-hidden className={`size-1.5 shrink-0 rounded-full bg-[var(--topo-accent)] ${layerAccent[node.layer]}`} />
+                                <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{node.name}</span>
+                                {!gone && <StatusDot status={node.status} />}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
