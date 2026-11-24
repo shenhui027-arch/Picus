@@ -1,11 +1,12 @@
-import { AlertTriangle, ChevronRight, Lock } from 'lucide-react';
+import { BarChart3, ChevronRight, Lock, Table as TableIcon } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Badge, Tooltip } from '../../../ui';
+import { Badge, IconButton, Tooltip } from '../../../ui';
+import { readChartTheme } from '../../../ui/chart/theme';
 import { cx } from '../../../ui/cx';
 import { Expand } from '../../mcp/parts';
 import { formatMetricValue } from '../format';
-import { usePageLabels } from '../labels';
+import { cleanReportConclusion, formatVerificationNotice, legacySignalLabel, usePageLabels } from '../labels';
 import {
   ActionListBlock,
   blockCountLabel,
@@ -13,13 +14,16 @@ import {
   ChecklistBlock,
   ComparisonBlock,
   EvidenceBlock,
+  isSeriesRollupItems,
   KvBlock,
   ScorecardBlock,
+  SeriesMetricCard,
   StatsBlock,
   TableBlock,
   TextBlock,
 } from './CoreBlocks';
-import { BlockFold, InterpolatedText, PageRenderContext, RefChips, type RefSourceMeta } from './RichText';
+import { resolveLineSeriesVisuals } from './chart/buildOption';
+import { InterpolatedText, PageRenderContext, RefChips, type RefSourceMeta } from './RichText';
 import {
   ChartBlock,
   LogExcerptBlock,
@@ -42,7 +46,9 @@ import type {
   PageSnapshot,
   RankingBlockData,
   ResolvedBlock,
+  ResolvedField,
   ScorecardBlockData,
+  SnapshotWarning,
   StatsBlockData,
   TableBlockData,
   TextBlockData,
@@ -51,16 +57,81 @@ import type {
   WaterfallBlockData,
 } from '../types';
 
-const widthClass: Record<BlockWidth, string> = {
-  full: 'lg:col-span-12',
-  'two-thirds': 'lg:col-span-8',
-  half: 'lg:col-span-6',
-  'one-third': 'lg:col-span-4',
+const widthCols: Record<BlockWidth, number> = {
+  full: 12,
+  'two-thirds': 8,
+  half: 6,
+  'one-third': 4,
 };
 
-function BlockBody({ block, compact }: { block: ResolvedBlock; compact?: boolean }) {
+const colSpanClass: Record<number, string> = {
+  12: '@[720px]/dash:col-span-12',
+  8: '@[720px]/dash:col-span-8',
+  6: '@[720px]/dash:col-span-6',
+  4: '@[720px]/dash:col-span-4',
+};
+
+function fitRowSpans(row: ResolvedBlock[]): number[] {
+  if (row.length === 1) return [12];
+  const cols = row.map(b => widthCols[b.width] ?? 12);
+  const sum = cols.reduce((acc, n) => acc + n, 0);
+  if (sum === 12) return cols;
+  if (row.length === 2 && sum < 12) {
+    if (cols[0] === cols[1]) return [6, 6];
+    return cols[0] > cols[1] ? [8, 4] : [4, 8];
+  }
+  if (row.length === 3 && sum < 12) return [4, 4, 4];
+  return cols;
+}
+
+/** Packs blocks into 12-column rows and expands sparse rows so panels align without trailing gaps. */
+function packDashboardBlocks(blocks: ResolvedBlock[]): { block: ResolvedBlock; span: number }[] {
+  const rows: ResolvedBlock[][] = [];
+  let current: ResolvedBlock[] = [];
+  let sum = 0;
+
+  for (const block of blocks) {
+    const cols = widthCols[block.width] ?? 12;
+    if (current.length > 0 && sum + cols > 12) {
+      rows.push(current);
+      current = [block];
+      sum = cols;
+    } else {
+      current.push(block);
+      sum += cols;
+      if (sum >= 12) {
+        rows.push(current);
+        current = [];
+        sum = 0;
+      }
+    }
+  }
+  if (current.length > 0) rows.push(current);
+
+  const packed: { block: ResolvedBlock; span: number }[] = [];
+  for (const row of rows) {
+    const spans = fitRowSpans(row);
+    row.forEach((block, idx) => {
+      packed.push({ block, span: spans[idx] ?? 12 });
+    });
+  }
+  return packed;
+}
+
+function BlockBody({
+  block,
+  compact,
+  preview,
+  chartMode,
+  onChartModeChange,
+}: {
+  block: ResolvedBlock;
+  compact?: boolean;
+  preview?: boolean;
+  chartMode?: 'chart' | 'table';
+  onChartModeChange?: (mode: 'chart' | 'table') => void;
+}) {
   const { t } = useTranslation('reports');
-  const { resolveLabel } = usePageLabels();
   if (block.state === 'missing' && !block.data) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
   }
@@ -71,7 +142,7 @@ function BlockBody({ block, compact }: { block: ResolvedBlock; compact?: boolean
     case 'callout':
       return (
         <CalloutBlock
-          title={resolveLabel(block.title_key, block.title)}
+          title={block.title}
           data={data as CalloutBlockData}
           refs={block.refs}
           interpolations={block.title_key ? undefined : block.interpolations}
@@ -106,7 +177,16 @@ function BlockBody({ block, compact }: { block: ResolvedBlock; compact?: boolean
     case 'sparkline':
       return <SparklineBlock data={data as ChartBlockData} compact={compact} />;
     case 'chart':
-      return <ChartBlock data={data as ChartBlockData} compact={compact} />;
+      return (
+        <ChartBlock
+          data={data as ChartBlockData}
+          compact={compact}
+          viewMode={chartMode}
+          onViewModeChange={onChartModeChange}
+          hideToolbar
+          preview={preview}
+        />
+      );
     default:
       return null;
   }
@@ -115,35 +195,40 @@ function BlockBody({ block, compact }: { block: ResolvedBlock; compact?: boolean
 export function PageBlockCard({
   block,
   compact = false,
+  preview = false,
+  spanCols,
 }: {
   block: ResolvedBlock;
   compact?: boolean;
+  preview?: boolean;
+  spanCols?: number;
 }) {
   const { t } = useTranslation('reports');
-  const { resolveLabel } = usePageLabels();
   const [open, setOpen] = useState(!block.fold);
+  const [chartMode, setChartMode] = useState<'chart' | 'table'>('chart');
   const bodyId = useId();
   const countLabel = blockCountLabel(block);
+  const colClass = (spanCols && colSpanClass[spanCols]) || colSpanClass[widthCols[block.width] ?? 12];
 
   // Callout without fold renders directly as its own styled banner without double card chrome.
   if (block.type === 'callout' && !block.fold) {
     return (
-      <div className={widthClass[block.width] ?? 'lg:col-span-12'}>
-        <BlockBody block={block} compact={compact} />
+      <div className={cx('flex flex-col', colClass)}>
+        <BlockBody block={block} compact={compact} preview={preview} />
       </div>
     );
   }
 
-  const resolvedTitle = resolveLabel(block.title_key, block.title);
-  const heading = resolvedTitle || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
+  const heading = block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
   const titleInterpolations = block.title_key ? undefined : block.interpolations;
+  const showChartToggle = block.type === 'chart' && !block.fold && !preview && block.state !== 'missing';
 
   return (
     <section
       aria-label={heading}
       className={cx(
-        'min-w-0 rounded-[10px] border border-line bg-panel',
-        widthClass[block.width] ?? 'lg:col-span-12',
+        'flex h-full min-w-0 flex-col rounded-[10px] border border-line bg-panel',
+        colClass,
       )}
     >
       {block.fold ? (
@@ -164,7 +249,7 @@ export function PageBlockCard({
           </button>
           <Expand open={open} id={bodyId}>
             <div className="border-t border-panel-2 px-4 py-3">
-              <BlockBody block={block} compact={compact} />
+              <BlockBody block={block} compact={compact} preview={preview} />
             </div>
           </Expand>
         </>
@@ -183,9 +268,24 @@ export function PageBlockCard({
             {block.type !== 'text' && block.type !== 'checklist' && block.type !== 'evidence' && (
               <RefChips refs={block.refs} />
             )}
+            {showChartToggle && (
+              <IconButton
+                label={chartMode === 'table' ? t('chart.showChart') : t('chart.showTable')}
+                aria-pressed={chartMode === 'table'}
+                onClick={() => setChartMode(m => (m === 'table' ? 'chart' : 'table'))}
+              >
+                {chartMode === 'table' ? <BarChart3 size={13} /> : <TableIcon size={13} />}
+              </IconButton>
+            )}
           </div>
-          <div className={compact ? 'p-3' : 'p-4'}>
-            <BlockBody block={block} compact={compact} />
+          <div className={cx('flex-1', compact ? 'p-3' : 'p-4')}>
+            <BlockBody
+              block={block}
+              compact={compact}
+              preview={preview}
+              chartMode={chartMode}
+              onChartModeChange={setChartMode}
+            />
           </div>
         </>
       )}
@@ -193,12 +293,81 @@ export function PageBlockCard({
   );
 }
 
-/** Full-page snapshot renderer: 12-column responsive grid, header badges/interpolations, and ref hover context. */
+const summaryStripeTone: Record<string, string> = {
+  ok: 'border-l-ok',
+  warn: 'border-l-warn',
+  bad: 'border-l-bad',
+  info: 'border-l-accent-fg',
+};
+
+function WarningsChip({ warnings }: { warnings: SnapshotWarning[] }) {
+  const { t } = useTranslation('reports');
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const messages = [...new Set(warnings.map(w => formatVerificationNotice(t, w.code)))];
+
+  return (
+    <div className="flex flex-col items-end gap-2 pt-0.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen(v => !v)}
+        className="motion-fast inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-panel/75 px-2.5 py-1 text-[11px] text-dim transition-colors hover:border-line-strong hover:text-muted"
+      >
+        <span aria-hidden className="size-1.5 rounded-full bg-warn/80" />
+        <span>{t('detail.warningsChip', { count: messages.length })}</span>
+        <ChevronRight
+          size={11}
+          aria-hidden
+          className={cx('motion-base transition-transform', open && 'rotate-90')}
+        />
+      </button>
+      <div className="w-full">
+        <Expand open={open} id={panelId}>
+          <ul className="m-0 flex list-disc flex-col gap-1 rounded-lg border border-line bg-panel/75 py-2.5 pl-7 pr-3.5 text-xs text-muted">
+            {messages.map(message => <li key={message}>{message}</li>)}
+          </ul>
+        </Expand>
+      </div>
+    </div>
+  );
+}
+
+const legacyPanelKeys: Record<string, string> = {
+  'main:指标趋势': 'pages.panels.metricTrend',
+  'signals:错误率与延迟': 'templates.titles.error-latency-dual-axis',
+  'trend:趋势对比': 'templates.titles.trend-comparison',
+  'ranking:TopN 排行': 'templates.titles.top-n-ranking',
+  'heatmap:分布热力图': 'templates.titles.distribution-heatmap',
+  'waterline:当前水位': 'pages.panels.waterline',
+  'trend:容量趋势': 'pages.panels.capacityTrend',
+  'comparison:变更前后': 'templates.titles.before-after',
+  'evidence:前后依据': 'pages.panels.comparisonEvidence',
+  'evidence:依据': 'blocks.defaultTitle.evidence',
+  'chart-evidence:依据': 'blocks.defaultTitle.evidence',
+  'conclusion:结论': 'blocks.defaultTitle.callout',
+  'metrics:关键指标': 'blocks.defaultTitle.stats',
+};
+const legacyMetricKeys: Record<string, string> = {
+  最新值: 'latest', 峰值: 'peak', 平均值: 'average', 较首点变化: 'change',
+  当前值: 'current', 显示项数: 'shownItems', 显示单元数: 'shownCells',
+  显示点数: 'shownPoints', 最大值: 'maximum',
+};
+
+/**
+ * Full-page dashboard snapshot renderer:
+ * container-query 12-column grid, top KPI strip, sparse-row packing, and optional synchronous preview mode.
+ */
 export function PageView({
   snapshot,
   partial = false,
   showHeader = true,
   hideTitle = false,
+  preview = false,
+  eyebrow,
+  meta,
+  status,
   onInspectRef,
   className = '',
 }: {
@@ -206,119 +375,329 @@ export function PageView({
   partial?: boolean;
   showHeader?: boolean;
   hideTitle?: boolean;
+  preview?: boolean;
+  eyebrow?: string;
+  meta?: string;
+  status?: string;
   onInspectRef?: (ref: string) => void;
   className?: string;
 }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
+  const { header, warnings } = snapshot;
+  const blocks = useMemo(() => {
+    const raw = snapshot.blocks ?? [];
+    const rolls = new Map<string, { title?: string; value: ResolvedField }>();
+    const localized = raw.map(block => {
+      const legacyKey = legacyPanelKeys[`${block.key}:${block.title}`];
+      const rollup = block.type === 'stats' && /-metrics-\d+$/.test(block.key);
+      const title = block.title_key || legacyKey
+        ? resolveLabel(block.title_key ?? legacyKey, block.title, block.title_params)
+        : rollup && block.title
+          ? block.title === '关键指标' ? t('blocks.defaultTitle.stats') : legacySignalLabel(block.title, resolveLabel)
+          : block.title;
+      let data = block.data;
+      if (block.type === 'callout') {
+        const callout = (data ?? {}) as CalloutBlockData;
+        const points = callout.points?.map(point => cleanReportConclusion(point, warnings));
+        if (points?.some((point, index) => point !== callout.points?.[index])) {
+          return { ...block, title, data: { ...callout, points: points.filter(Boolean) }, interpolations: undefined };
+        }
+      }
+      if (rollup && data) {
+        const stats = data as StatsBlockData;
+        const items = (stats.items ?? []).map(item => {
+          const key = item.label && legacyMetricKeys[item.label];
+          return key && !item.label_key ? { ...item, label_key: `pages.metrics.${key}` } : item;
+        });
+        data = { ...stats, items };
+        const latest = items.find(item => item.pick === 'series.last' && item.state === 'ok');
+        if (latest) rolls.set(latest.ref, { title, value: latest });
+      }
+      if ((block.type === 'chart' || block.type === 'sparkline') && data) {
+        const chart = data as ChartBlockData;
+        const legacyChart = Boolean(legacyKey || raw.some(card => card.type === 'stats' &&
+          card.key.startsWith(`${block.key}-metrics-`) &&
+          (card.data as StatsBlockData | undefined)?.items?.some(item => item.label && !!legacyMetricKeys[item.label] && !item.label_key)));
+        if (chart.series?.some(series => series.label_key || legacyChart)) {
+          data = {
+            ...chart,
+            series: chart.series.map(series => ({
+              ...series,
+              label: series.label_key
+                ? resolveLabel(series.label_key, series.label, series.label_params)
+                : legacyChart ? legacySignalLabel(series.label, resolveLabel) : series.label,
+            })),
+          };
+        }
+      }
+      return { ...block, title, data };
+    });
+    return localized.map(block => {
+      if (block.type !== 'evidence' || !block.data) return block;
+      const data = block.data as EvidenceBlockData;
+      const rows = data.rows?.map(row => {
+        const roll = rolls.get(row.ref);
+        if (row.finding || row.observation || row.tool !== 'query_promql' || !/^1 条序列，最新值 /.test(row.summary ?? '') || !roll) return row;
+        return { ...row, observation: { ...roll.value, label: roll.title, label_key: undefined } };
+      });
+      return { ...block, data: { ...data, rows } };
+    });
+  }, [resolveLabel, snapshot.blocks, t, warnings]);
 
   const contextValue = useMemo(() => {
     const sources = new Map<string, RefSourceMeta>();
     for (const src of snapshot.sources ?? []) {
       sources.set(src.ref, { kind: src.kind });
     }
-    for (const block of snapshot.blocks ?? []) {
+    for (const block of blocks) {
       if (block.type === 'evidence') {
         const ev = (block.data ?? {}) as EvidenceBlockData;
         for (const row of ev.rows ?? []) {
           sources.set(row.ref, {
             kind: row.tool,
-            finding: row.finding,
-            summary: row.summary,
-            state: row.state,
+            evidence: row,
           });
         }
       }
     }
-    return { sources, onInspectRef };
-  }, [snapshot, onInspectRef]);
+    return { sources, timezone: snapshot.timezone, onInspectRef };
+  }, [blocks, snapshot.sources, snapshot.timezone, onInspectRef]);
 
-  const { header, blocks, warnings } = snapshot;
   const headerTitle = hideTitle ? '' : resolveLabel(header.title_key, header.title);
-  const headerSummary = resolveLabel(header.summary_key, header.summary);
+  const rawSummary = resolveLabel(header.summary_key, header.summary);
+  const headerSummary = cleanReportConclusion(rawSummary, warnings);
+
+  // Deduplicate a single-point callout that repeats header.summary verbatim, folding its tone & refs up.
+  const { conclusionTone, conclusionRefs, bodyBlocks } = useMemo(() => {
+    const summaryTrimmed = headerSummary.trim();
+    let tone = 'info';
+    let extraRefs: string[] = [];
+    const filtered: ResolvedBlock[] = [];
+    let merged = false;
+
+    for (const block of blocks ?? []) {
+      if (!merged && summaryTrimmed && block.type === 'callout' && !block.fold) {
+        const data = (block.data ?? {}) as CalloutBlockData;
+        const pts = data.points ?? [];
+        if (pts.length <= 1 && (pts[0] ?? '').trim() === summaryTrimmed) {
+          tone = data.tone || 'info';
+          extraRefs = block.refs ?? [];
+          merged = true;
+          continue;
+        }
+      }
+      filtered.push(block);
+    }
+
+    const mergedRefs = [...new Set([...(header.refs ?? []), ...extraRefs])];
+    return { conclusionTone: tone, conclusionRefs: mergedRefs, bodyBlocks: filtered };
+  }, [blocks, header.refs, headerSummary]);
+
+  // Extract leading stats blocks into a unified top KPI strip when they stand as the KPI row.
+  const { topStats, restBlocks, seriesColorMap } = useMemo(() => {
+    const leading: ResolvedBlock[] = [];
+    for (const block of bodyBlocks) {
+      if (block.type === 'stats' && !block.fold && block.state !== 'missing') {
+        leading.push(block);
+      } else {
+        break;
+      }
+    }
+
+    const useTopStrip =
+      leading.length >= 2 ||
+      (leading.length === 1 && (leading[0].width === 'full' || bodyBlocks.length === 1));
+
+    const extracted = useTopStrip ? leading : [];
+    const remainder = useTopStrip ? bodyBlocks.slice(leading.length) : bodyBlocks;
+
+    const colorMap = new Map<string, string>();
+    const theme = readChartTheme(null);
+    const firstChart = remainder.find(b => b.type === 'chart' || b.type === 'sparkline');
+    if (firstChart?.data) {
+      const visuals = resolveLineSeriesVisuals(firstChart.data as ChartBlockData, theme);
+      visuals.forEach((v, idx) => {
+        colorMap.set(v.name, v.color);
+        colorMap.set(`#${idx}`, v.color);
+      });
+    }
+
+    return { topStats: extracted, restBlocks: remainder, seriesColorMap: colorMap };
+  }, [bodyBlocks]);
+
+  const packedBlocks = useMemo(() => packDashboardBlocks(restBlocks), [restBlocks]);
   const hasHeaderContent = Boolean(
     headerTitle ||
       headerSummary ||
       (header.badges?.length ?? 0) > 0 ||
-      (!hideTitle && (header.refs?.length ?? 0) > 0),
+      (!hideTitle && conclusionRefs.length > 0),
   );
+
+  const statusDot =
+    status === 'confirmed' || status === 'done'
+      ? 'bg-ok'
+      : status === 'awaiting_review' || status === 'inconclusive'
+        ? 'bg-warn'
+        : status === 'rejected'
+          ? 'bg-dim'
+          : 'bg-accent-fg';
 
   return (
     <PageRenderContext.Provider value={contextValue}>
-      <div className={cx('flex flex-col gap-4', className)}>
-        {partial && (
+      <div className={cx('@container/dash flex flex-col gap-3.5', className)}>
+        {!preview && partial && (
           <div role="status" className="flex items-center gap-2 rounded-lg border border-warn/35 bg-warn-soft/45 px-3.5 py-2 text-xs text-warn">
             <Lock size={14} aria-hidden className="shrink-0" />
             <span>{t('detail.partialNotice')}</span>
           </div>
         )}
 
-        {showHeader && hasHeaderContent && (
-          <header className="flex flex-col gap-2 rounded-[10px] border border-line bg-panel px-4 py-3.5">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                {headerTitle && (
-                  <h2 className="m-0 break-words text-base font-semibold leading-6 text-fg">
-                    <InterpolatedText
-                      text={headerTitle}
-                      interpolations={header.title_key ? undefined : header.interpolations}
-                      at="header.title"
-                    />
-                  </h2>
-                )}
-                {headerSummary && (
-                  <p className={cx('m-0 break-words text-[13px] leading-5 text-muted', headerTitle && 'mt-1')}>
-                    <InterpolatedText
-                      text={headerSummary}
-                      interpolations={header.summary_key ? undefined : header.interpolations}
-                      at="header.summary"
-                    />
-                  </p>
-                )}
-              </div>
-              {(!hideTitle || headerTitle) && <RefChips refs={header.refs} />}
-            </div>
-
-            {header.badges && header.badges.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                {header.badges.slice(0, 4).map((badge, idx) => (
-                  <span
-                    key={`${badge.ref}-${badge.pick}-${idx}`}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-panel-2 bg-bg/60 px-2 py-0.5 text-xs"
-                  >
-                    <span className="text-dim">{resolveLabel(badge.label_key, badge.label) || badge.pick}</span>
-                    <span className="font-mono font-semibold tabular-nums text-fg">
-                      {badge.state === 'missing' ? '—' : formatMetricValue(badge.value, badge.unit)}
-                    </span>
-                  </span>
-                ))}
+        {preview ? (
+          <header className="flex flex-col gap-1.5 border-b border-line/80 pb-3">
+            {(eyebrow || meta) && (
+              <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                <span className="flex min-w-0 items-center gap-1.5 font-medium text-accent-fg">
+                  <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', statusDot)} />
+                  <span className="truncate">{eyebrow}</span>
+                </span>
+                {meta && <span className="shrink-0 font-mono text-[11px] text-dim">{meta}</span>}
               </div>
             )}
+            {headerTitle && (
+              <h2 className="m-0 line-clamp-1 text-[17px] font-semibold leading-6 tracking-tight text-fg">
+                {headerTitle}
+              </h2>
+            )}
+            {headerSummary && (
+              <p className="m-0 line-clamp-2 text-[12.5px] leading-[18px] text-muted">
+                {headerSummary}
+              </p>
+            )}
           </header>
+        ) : (
+          showHeader &&
+          hasHeaderContent && (
+            <header
+              className={cx(
+                'flex flex-col gap-2 rounded-[10px] border border-line bg-panel px-4 py-3',
+                headerSummary && cx('border-l-[3px]', summaryStripeTone[conclusionTone] ?? summaryStripeTone.info),
+              )}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  {headerTitle && (
+                    <h2 className="m-0 break-words text-base font-semibold leading-6 text-fg">
+                      <InterpolatedText
+                        text={headerTitle}
+                        interpolations={header.title_key ? undefined : header.interpolations}
+                        at="header.title"
+                      />
+                    </h2>
+                  )}
+                  {headerSummary && (
+                    <p className={cx('m-0 break-words text-[13px] leading-5 text-fg/90', headerTitle && 'mt-1')}>
+                      <InterpolatedText
+                        text={headerSummary}
+                        interpolations={header.summary_key || rawSummary !== headerSummary ? undefined : header.interpolations}
+                        at="header.summary"
+                      />
+                    </p>
+                  )}
+                </div>
+                {(!hideTitle || headerTitle || headerSummary) && <RefChips refs={conclusionRefs} />}
+              </div>
+
+              {header.badges && header.badges.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  {header.badges.slice(0, 4).map((badge, idx) => (
+                    <span
+                      key={`${badge.ref}-${badge.pick}-${idx}`}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-panel-2 bg-bg/60 px-2 py-0.5 text-xs"
+                    >
+                      <span className="text-dim">{resolveLabel(badge.label_key, badge.label) || badge.pick}</span>
+                      <span className="font-mono font-semibold tabular-nums text-fg">
+                        {badge.state === 'missing' ? '—' : formatMetricValue(badge.value, badge.unit)}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </header>
+          )
         )}
 
-        <div className="grid grid-cols-1 items-start gap-3.5 lg:grid-cols-12">
-          {blocks.map(block => (
-            <PageBlockCard key={block.key} block={block} />
-          ))}
-        </div>
+        {topStats.length === 1 && (
+          <div className="flex flex-col gap-1.5">
+            {(() => {
+              const b = topStats[0];
+              const rawTitle = b.title;
+              const genericTitle = t('blocks.defaultTitle.stats');
+              const showEyebrow = Boolean(rawTitle && rawTitle !== genericTitle);
+              const data = (b.data ?? {}) as StatsBlockData;
+              return (
+                <>
+                  {showEyebrow && (
+                    <div className="flex items-center justify-between gap-2 px-0.5">
+                      <span className="truncate text-xs font-medium text-muted">{rawTitle}</span>
+                      <RefChips refs={b.refs} />
+                    </div>
+                  )}
+                  <StatsBlock data={data} variant="strip" compact={preview} />
+                </>
+              );
+            })()}
+          </div>
+        )}
 
-        {warnings && warnings.length > 0 && (
-          <BlockFold
-            title={t('detail.warningsTitle', { count: warnings.length })}
-            count={warnings.length}
-            badge={<AlertTriangle size={13} aria-hidden className="text-warn" />}
-            tone="warn"
+        {topStats.length >= 2 && (
+          <div
+            className={cx(
+              'grid grid-cols-1 items-stretch gap-3',
+              topStats.length === 2
+                ? '@[520px]/dash:grid-cols-2'
+                : topStats.length === 3
+                  ? '@[520px]/dash:grid-cols-2 @[760px]/dash:grid-cols-3'
+                  : '@[520px]/dash:grid-cols-2 @[900px]/dash:grid-cols-4',
+            )}
           >
-            <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-xs text-muted">
-              {warnings.map((w, idx) => (
-                <li key={idx}>
-                  <span className="font-mono text-fg">{w.at}</span> · {t(`warnings.${w.code}`, { defaultValue: w.hint || w.code })}
-                </li>
-              ))}
-            </ul>
-          </BlockFold>
+            {topStats.map((block, idx) => {
+              const data = (block.data ?? {}) as StatsBlockData;
+              const items = data.items ?? [];
+              const title = block.title || t('blocks.defaultTitle.stats');
+              const accent = seriesColorMap.get(title) ?? seriesColorMap.get(`#${idx}`);
+              if (isSeriesRollupItems(items)) {
+                return (
+                  <SeriesMetricCard
+                    key={block.key}
+                    title={title}
+                    items={items}
+                    refs={block.refs}
+                    accentColor={accent}
+                    compact={preview}
+                  />
+                );
+              }
+              return <PageBlockCard key={block.key} block={block} compact={preview} preview={preview} spanCols={12} />;
+            })}
+          </div>
         )}
+
+        {packedBlocks.length > 0 && (
+          <div className="grid grid-cols-1 items-stretch gap-3.5 @[720px]/dash:grid-cols-12">
+            {packedBlocks.map(({ block, span }) => (
+              <PageBlockCard
+                key={block.key}
+                block={block}
+                compact={preview}
+                preview={preview}
+                spanCols={span}
+              />
+            ))}
+          </div>
+        )}
+
+        {!preview && warnings && warnings.length > 0 && <WarningsChip warnings={warnings} />}
       </div>
     </PageRenderContext.Provider>
   );

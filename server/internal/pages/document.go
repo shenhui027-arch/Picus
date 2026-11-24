@@ -5,16 +5,25 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"picus/internal/textutil"
 )
 
 const (
-	MaxDocumentBytes = 16 * 1024
-	MaxSnapshotBytes = 256 * 1024
+	MaxDocumentBytes   = 16 * 1024
+	MaxSnapshotBytes   = 256 * 1024
+	headerTitleLimit   = 80
+	headerSummaryLimit = 240
+	headerBadgeLimit   = 4
+	textBlockLimit     = 2
+	textBodyLimit      = 200
+	englishBodyLimit   = 120
 )
 
 type Document struct {
@@ -113,6 +122,8 @@ type Block struct {
 	Center       string              `json:"center,omitempty"`
 	Unit         string              `json:"unit,omitempty"`
 	Orientation  string              `json:"orientation,omitempty"`
+	Palette      string              `json:"palette,omitempty"`
+	Stack        bool                `json:"stack,omitempty"`
 	Depth        int                 `json:"depth,omitempty"`
 	Limit        int                 `json:"limit,omitempty"`
 	Refs         []string            `json:"refs,omitempty"`
@@ -126,6 +137,8 @@ type Block struct {
 	Columns      []Column            `json:"columns,omitempty"`
 	Series       []map[string]string `json:"series,omitempty"`
 	ThresholdRef *Field              `json:"threshold_ref,omitempty"`
+	SecondaryRef *Field              `json:"secondary_ref,omitempty"`
+	ChartStats   bool                `json:"chart_stats,omitempty"`
 	Highlight    json.RawMessage     `json:"highlight,omitempty"`
 	Marks        []Mark              `json:"marks,omitempty"`
 	Sort         *Sort               `json:"sort,omitempty"`
@@ -159,15 +172,36 @@ func (b *Block) UnmarshalJSON(raw []byte) error {
 		blockAlias
 		Rows json.RawMessage `json:"rows"`
 	}
-	if err := strictJSON(raw, &in); err != nil {
-		return err
-	}
-	allowed, ok := blockFields[in.Type]
+	var kind string
+	_ = json.Unmarshal(fields["type"], &kind)
+	allowed, ok := blockFields[kind]
 	if !ok {
 		return Issue{At: "type", Code: "schema_invalid", Hint: "unknown block type"}
 	}
 	if err := checkFields(fields, "type key title title_key width fold cover "+allowed); err != nil {
 		return err
+	}
+	if err := strictJSON(raw, &in); err != nil {
+		return err
+	}
+	if kind == "chart" {
+		for _, field := range []struct{ key, allowed string }{
+			{"threshold_ref", "label ref pick series unit"},
+			{"secondary_ref", "ref pick unit"},
+			{"highlight", "ids text start end"},
+		} {
+			rawField := bytes.TrimSpace(fields[field.key])
+			if len(rawField) == 0 || rawField[0] != '{' {
+				continue
+			}
+			var nested map[string]json.RawMessage
+			if err := json.Unmarshal(rawField, &nested); err != nil {
+				return atIssue(field.key, err)
+			}
+			if err := checkFields(nested, field.allowed); err != nil {
+				return atIssue(field.key, err)
+			}
+		}
 	}
 	if rawItems := fields["items"]; len(rawItems) > 0 {
 		var items []map[string]json.RawMessage
@@ -208,7 +242,7 @@ var blockFields = map[string]string{
 	"stats":       "items",
 	"ranking":     "ref pick limit verdicts",
 	"timeline":    "sources marks",
-	"sparkline":   "ref series unit threshold_ref highlight",
+	"sparkline":   "ref series unit threshold_ref highlight chart_stats",
 	"topology":    "ref center depth highlight",
 	"evidence":    "rows",
 	"checklist":   "items",
@@ -221,19 +255,24 @@ var blockFields = map[string]string{
 	"action_list": "items",
 	"waterfall":   "ref pick highlight",
 	"log_excerpt": "ref pick rows highlight",
-	"chart":       "kind ref pick series unit limit orientation highlight threshold_ref",
+	"chart":       "kind ref pick series unit limit orientation palette highlight threshold_ref secondary_ref stack chart_stats",
 }
 
 var itemFields = map[string]string{
 	"stats":       "label label_key ref pick series unit of",
 	"checklist":   "text label_key result refs",
-	"comparison":  "label before_ref after_ref pick unit direction",
+	"comparison":  "label label_key before_ref after_ref pick unit direction",
 	"action_list": "kind title refs command request_id",
 }
 
 func checkFields(fields map[string]json.RawMessage, allowed string) error {
 	ok := strings.Fields(allowed)
+	names := make([]string, 0, len(fields))
 	for field := range fields {
+		names = append(names, field)
+	}
+	slices.Sort(names)
+	for _, field := range names {
 		if !slices.Contains(ok, field) {
 			return Issue{At: field, Code: "schema_invalid", Hint: "field is not allowed"}
 		}
@@ -259,7 +298,24 @@ var (
 	keyPattern       = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 	markdownLink     = regexp.MustCompile(`!?\[([^\]\r\n]*)\]\(([^)\r\n]*)\)`)
 	unwantedMarkdown = regexp.MustCompile(`(?mi)<[!/a-z]|^\s*\[[^\]]+\]:|!\[|\]\s*\[`)
+	toolCallMarkup   = regexp.MustCompile(`(?i)<\s*/?\s*(?:tool_calls?|function_call)(?:\s|>)`)
+	jsonFence        = regexp.MustCompile("(?mi)^\\s*(?:`{3,}|~{3,})[ \\t]*json\\b")
+	jsonObjectField  = regexp.MustCompile(`\{\s*"[^"\r\n]*"\s*:`)
 )
+
+// IsProtocolText reports serialized calls or JSON embedded in prose. Check before converting to
+// safe Markdown or clipping excerpts, which could obscure the original delimiters.
+func IsProtocolText(s string) bool {
+	s = strings.TrimSpace(html.UnescapeString(strings.ReplaceAll(s, "‹", "<")))
+	if s == "" {
+		return false
+	}
+	if _, complete := textutil.DSMLStart(s); complete || toolCallMarkup.MatchString(s) ||
+		jsonFence.MatchString(s) || jsonObjectField.MatchString(s) {
+		return true
+	}
+	return (s[0] == '{' || s[0] == '[') && json.Valid([]byte(s))
+}
 
 func validLink(raw string) bool {
 	u, err := url.Parse(raw)
@@ -323,17 +379,24 @@ func validField(f Field, denominator bool) bool {
 		(f.Of == nil || denominator && validField(*f.Of, false))
 }
 
+func blockTitleLimit(kind, language string) int {
+	if kind == "callout" {
+		return 30
+	}
+	if language == "en" {
+		return 32
+	}
+	return 16
+}
+
 func validateBlock(b Block, language string) error {
 	bad := func(at, hint string) error { return Issue{At: at, Code: "schema_invalid", Hint: hint} }
-	titleLimit := 16
-	if language == "en" {
-		titleLimit = 32
-	}
-	if b.Type == "callout" {
-		titleLimit = 30
+	titleLimit := blockTitleLimit(b.Type, language)
+	if IsProtocolText(b.Title) {
+		return bad("title", "use prose without tool calls or raw JSON")
 	}
 	if !validLabel(b.Title, b.TitleKey, titleLimit) {
-		return bad("title", "invalid block title or title key")
+		return bad("title", fmt.Sprintf("use a title of at most %d characters or a title_key", titleLimit))
 	}
 	if !oneOf(b.Width, "", "full", "half", "two-thirds", "one-third") {
 		return bad("width", "unsupported width")
@@ -453,19 +516,25 @@ func validateBlock(b Block, language string) error {
 			return bad("sort", "sort requires a selected column and asc or desc")
 		}
 	case "text":
-		ok := short(b.Body, 200)
+		if IsProtocolText(b.Body) {
+			return bad("body", "use prose without tool calls or raw JSON")
+		}
+		ok := short(b.Body, textBodyLimit)
 		if language == "en" {
-			ok = len(strings.Fields(b.Body)) <= 120
+			ok = len(strings.Fields(b.Body)) <= englishBodyLimit
 		}
 		if !present(b.Body) || !ok || !safeMarkdown(b.Body) {
-			return bad("body", "text length or Markdown is invalid")
+			return bad("body", "use nonempty Markdown up to 200 characters (120 words in English), with only console links")
 		}
 	case "callout":
 		if (!present(b.Title) && b.TitleKey == "") || len(b.Points) > 2 || !oneOf(b.Tone, "", "ok", "warn", "bad", "info") {
 			return bad("points", "callout requires a title, at most two points and a supported tone")
 		}
 		for _, p := range b.Points {
-			if !present(p) || !short(p, 60) {
+			if IsProtocolText(p) {
+				return bad("points", "use prose without tool calls or raw JSON")
+			}
+			if !present(p) || !short(p, headerSummaryLimit) {
 				return bad("points", "callout points must be short")
 			}
 		}
@@ -474,7 +543,7 @@ func validateBlock(b Block, language string) error {
 			return bad("items", "comparison requires one to five items")
 		}
 		for _, i := range b.Items {
-			if !present(i.Label) || !short(i.Label, 32) || !validRef(i.BeforeRef) || !validRef(i.AfterRef) ||
+			if (!present(i.Label) && i.LabelKey == "") || !validLabel(i.Label, i.LabelKey, 32) || !validRef(i.BeforeRef) || !validRef(i.AfterRef) ||
 				!present(i.Pick) || !present(i.Unit) || !short(i.Unit, 24) ||
 				!oneOf(i.Direction, "lower_better", "higher_better", "neutral") {
 				return bad("items", "comparison requires matching references, unit and direction")
@@ -510,6 +579,20 @@ func validateBlock(b Block, language string) error {
 		if oneOf(b.Kind, "line", "area") && (len(b.Series) > 3 || b.Limit > 0 && b.Limit < 4) {
 			return bad("series", "line and area support up to three series and need at least four points when a limit is specified")
 		}
+		if !short(b.Unit, 24) || (b.Stack && !oneOf(b.Kind, "bar", "stacked_bar")) {
+			return bad("unit", "unit is limited to 24 characters and stack is only available for bars")
+		}
+		if !oneOf(b.Palette, "", "trend", "signals", "rank", "heat", "capacity") {
+			return bad("palette", "use a registered chart palette")
+		}
+		if b.SecondaryRef != nil && (b.Kind != "line" || b.Pick != "series" || b.SecondaryRef.Pick != "series" || b.SecondaryRef.Ref == b.Ref ||
+			b.Unit == "" || b.SecondaryRef.Unit == "" || !validField(*b.SecondaryRef, false)) {
+			return bad("secondary_ref", "a second axis requires a different time series with a known unit")
+		}
+		if len(b.Series) > 0 && (len(b.Series) != 1 || len(b.Series[0]) != 1 || !keyPattern.MatchString(b.Series[0]["by"]) ||
+			!oneOf(b.Kind, "line", "area", "bar", "stacked_bar", "pie", "donut")) {
+			return bad("series", "use a single {by: label} on line, area, bar, pie or donut charts")
+		}
 	}
 	if oneOf(b.Type, "ranking", "table", "scorecard", "waterfall", "log_excerpt", "chart") && (b.Ref == "" || !present(b.Pick)) {
 		return bad("ref", "block requires a registered ref and pick")
@@ -529,9 +612,14 @@ func Validate(doc Document, language string) (Document, error) {
 		return Document{}, err
 	}
 	header := checked.Header
-	if (!present(header.Title) && header.TitleKey == "") || !validLabel(header.Title, header.TitleKey, 30) ||
-		!validLabel(header.Summary, header.SummaryKey, 40) || len(header.Badges) > 4 {
-		return Document{}, Issue{At: "header", Code: "schema_invalid", Hint: "invalid title, summary or badge count"}
+	if IsProtocolText(header.Title) || (!present(header.Title) && header.TitleKey == "") || !validLabel(header.Title, header.TitleKey, headerTitleLimit) {
+		return Document{}, Issue{At: "header.title", Code: "schema_invalid", Hint: fmt.Sprintf("use a nonempty plain title up to %d characters, or a title_key on its own", headerTitleLimit)}
+	}
+	if IsProtocolText(header.Summary) || !validLabel(header.Summary, header.SummaryKey, headerSummaryLimit) {
+		return Document{}, Issue{At: "header.summary", Code: "schema_invalid", Hint: fmt.Sprintf("omit it or use plain prose up to %d characters, or a summary_key on its own", headerSummaryLimit)}
+	}
+	if len(header.Badges) > headerBadgeLimit {
+		return Document{}, Issue{At: "header.badges", Code: "schema_invalid", Hint: "use at most four badges"}
 	}
 	if !within(len(checked.Blocks), 1, 12) {
 		return Document{}, Issue{At: "blocks", Code: "schema_invalid", Hint: "page requires one to 12 blocks"}
@@ -544,7 +632,7 @@ func Validate(doc Document, language string) (Document, error) {
 		if b.Key == "" {
 			b.Key = fmt.Sprintf("%s-%d", b.Type, types[b.Type])
 		}
-		if !keyPattern.MatchString(b.Key) || keys[b.Key] || types["text"] > 2 {
+		if !keyPattern.MatchString(b.Key) || keys[b.Key] || types["text"] > textBlockLimit {
 			return Document{}, Issue{At: at, Code: "schema_invalid", Hint: "invalid key, duplicate key or too many text blocks"}
 		}
 		keys[b.Key] = true
@@ -555,9 +643,9 @@ func Validate(doc Document, language string) (Document, error) {
 			b.Width = "full"
 		}
 	}
-	for _, f := range checked.Header.Badges {
+	for i, f := range checked.Header.Badges {
 		if !validField(f, false) {
-			return Document{}, Issue{At: "header.badges", Code: "schema_invalid", Hint: "invalid badge selector"}
+			return Document{}, Issue{At: fmt.Sprintf("header.badges[%d]", i), Code: "schema_invalid", Hint: "use a valid ref and scalar pick, for example {\"ref\":\"E1\",\"pick\":\"value\"} for an instant metric"}
 		}
 	}
 	return checked, nil
@@ -572,4 +660,15 @@ func atIssue(at string, err error) error {
 		return issue
 	}
 	return Issue{At: at, Code: "schema_invalid", Hint: err.Error()}
+}
+
+// References lists document dependencies in display order.
+func References(doc Document) []string {
+	var refs []string
+	for _, b := range doc.Blocks {
+		for _, ref := range blockRefs(b) {
+			refs = appendRef(refs, ref)
+		}
+	}
+	return refs
 }

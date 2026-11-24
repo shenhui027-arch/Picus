@@ -3,18 +3,12 @@ import { useTranslation } from 'react-i18next';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { formatTime, formatUnit, useSiteTimezone, type TimeRange } from './common';
+import { readChartTheme, SERIES_VAR_COUNT, seriesColor } from '../../ui/chart/theme';
 
 interface ChartSeries {
   name: string;
   /** [Unix milliseconds, value]; null draws a gap. */
   points: [number, number | null][];
-}
-
-const seriesColorCount = 6;
-
-/** Reads a design token at draw time: canvas cannot use Tailwind classes, and the tokens stay the only place colors live. */
-function token(name: string): string {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
 function yRange(unit: string, min: number | null, max: number | null): [number, number] {
@@ -68,11 +62,9 @@ export function TimeSeriesChart({ title, series, unit, range, height = 150, lege
   useEffect(() => {
     const element = host.current;
     if (!element) return;
-    const line = token('--color-line-strong');
-    const grid = token('--color-panel-2');
-    const text = token('--color-dim');
-    const font = `11px ${getComputedStyle(element).fontFamily}`;
-    const axisDefaults = { stroke: text, font, ticks: { stroke: line, width: 1 }, grid: { stroke: grid, width: 1, dash: [3, 4] } };
+    const theme = readChartTheme(element);
+    const font = `11px ${theme.fontSans}`;
+    const axisDefaults = { stroke: theme.dim, font, ticks: { stroke: theme.lineStrong, width: 1 }, grid: { stroke: theme.panel2, width: 1, dash: [3, 4] } };
 
     const options: uPlot.Options = {
       width: Math.max(element.clientWidth, 100),
@@ -99,7 +91,7 @@ export function TimeSeriesChart({ title, series, unit, range, height = 150, lege
       ],
       series: [
         {},
-        ...seriesRef.current.map((s, i) => ({ label: s.name, stroke: token(`--color-series-${(i % seriesColorCount) + 1}`), width: 1.6, points: { show: false } })),
+        ...seriesRef.current.map((s, i) => ({ label: s.name, stroke: seriesColor(theme, i), width: 1.6, points: { show: false } })),
       ],
       hooks: { setCursor: [u => setHover(u.cursor.idx ?? null)] },
     };
@@ -136,7 +128,7 @@ export function TimeSeriesChart({ title, series, unit, range, height = 150, lege
           const value = safeHover === null ? undefined : data[i + 1][safeHover];
           return (
             <li key={`${i}-${s.name}`} className="flex min-w-0 max-w-full items-center gap-1.5">
-              <span aria-hidden className="h-2 w-3.5 shrink-0 rounded-sm" style={{ background: `var(--color-series-${(i % seriesColorCount) + 1})` }} />
+              <span aria-hidden className="h-2 w-3.5 shrink-0 rounded-sm" style={{ background: `var(--color-series-${(i % SERIES_VAR_COUNT) + 1})` }} />
               <span className="truncate" title={s.name}>{s.name}</span>
               {safeHover !== null && <span className="shrink-0 font-medium tabular-nums text-fg">{value == null ? '—' : formatUnit(value, unit)}</span>}
             </li>

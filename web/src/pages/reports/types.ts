@@ -35,6 +35,8 @@ export type ChartKind =
   | 'scatter'
   | 'sankey';
 
+export type ChartPalette = 'trend' | 'signals' | 'rank' | 'heat' | 'capacity';
+
 export interface Interpolation {
   at?: string;
   ref: string;
@@ -51,6 +53,7 @@ export interface Interpolation {
 export interface ResolvedField {
   label?: string;
   label_key?: string;
+  label_params?: Record<string, string>;
   ref: string;
   pick: string;
   of_ref?: string;
@@ -92,6 +95,7 @@ export interface ResolvedBlock {
   key: string;
   title?: string;
   title_key?: string;
+  title_params?: Record<string, string>;
   width: BlockWidth;
   fold?: boolean;
   cover?: boolean;
@@ -103,6 +107,7 @@ export interface ResolvedBlock {
 }
 
 export interface PageSnapshot {
+  timezone?: string;
   header: ResolvedHeader;
   blocks: ResolvedBlock[];
   sources: SnapshotSource[];
@@ -115,6 +120,7 @@ export interface CoverBlock {
   kind?: ChartKind | string;
   title?: string;
   title_key?: string;
+  title_params?: Record<string, string>;
   state: string;
   data?: unknown;
   truncated?: boolean;
@@ -142,6 +148,9 @@ export interface PageSummary {
   partial: boolean;
   can_manage_visibility: boolean;
   can_delete: boolean;
+  template_key?: string;
+  template_title?: string;
+  template_title_key?: string;
 }
 
 export interface GalleryResult {
@@ -156,6 +165,8 @@ export interface PageDetail extends PageSummary {
   version: number;
   version_path: string;
   template_key?: string;
+  template_title?: string;
+  template_title_key?: string;
   template_version?: number;
   published_at: string;
   snapshot: PageSnapshot;
@@ -177,6 +188,10 @@ export interface TemplateBlock {
   key: string;
   type: BlockType;
   kind?: ChartKind | string;
+  title?: string;
+  title_key?: string;
+  palette?: ChartPalette;
+  orientation?: 'horizontal' | 'vertical';
   width: BlockWidth;
   fold?: boolean;
   slots: string[];
@@ -187,6 +202,8 @@ export interface PageTemplate {
   key: string;
   version: number;
   title: string;
+  purpose?: string;
+  notes?: string;
   entrypoints: string[];
   skills: string[];
   slots: TemplateSlot[];
@@ -234,7 +251,8 @@ export interface TextBlockData {
 }
 
 export interface ComparisonItem {
-  label: string;
+  label?: string;
+  label_key?: string;
   direction: 'lower_better' | 'higher_better' | 'neutral' | string;
   before: ResolvedField;
   after: ResolvedField;
@@ -293,6 +311,8 @@ export interface EvidenceRowData {
   tool: string;
   finding?: string;
   summary?: string;
+  observation?: ResolvedField;
+  observed_counts?: Record<string, number>;
   state: 'normal' | 'empty' | 'abnormal' | 'unknown' | string;
 }
 
@@ -453,10 +473,13 @@ export interface LogExcerptBlockData {
 
 export interface ChartSeries {
   label: string;
+  label_key?: string;
+  label_params?: Record<string, string>;
   labels?: Record<string, string>;
   points: [number, number | null][];
   unit?: string;
   original_unit?: string;
+  axis?: 0 | 1;
 }
 
 export interface ChartCategory {
@@ -500,6 +523,10 @@ export interface ChartBlockData {
   kind?: ChartKind;
   unit?: string;
   orientation?: 'horizontal' | 'vertical' | string;
+  palette?: ChartPalette;
+  axis_units?: [string, string];
+  time_x?: boolean;
+  stack?: boolean;
   threshold?: ResolvedField;
   highlight?: ChartHighlight;
   series?: ChartSeries[];

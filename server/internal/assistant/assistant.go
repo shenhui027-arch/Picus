@@ -14,6 +14,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/llm"
+	"picus/internal/pages"
 )
 
 // Models is the part of llm.Service this package uses; tests pass a fake.
@@ -43,6 +44,7 @@ type Module struct {
 	models  Models
 	runner  Runner
 	toolbox agent.Toolbox
+	pages   *pages.Service
 	// proposals builds one reply's approval tools; nil leaves them out.
 	proposals func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool
 	// siteNotes gives the section of the site notes for the system prompt; nil gives none.
@@ -95,6 +97,9 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("POST /api/v1/assistant/conversations/{id}/stop", "viewer", m.stop)
 	r.Handle("POST /api/v1/assistant/conversations/{id}/steer", "viewer", m.steer)
 	r.Handle("POST /api/v1/assistant/conversations/{id}/compact", "viewer", m.compactByHand)
+	if m.pages != nil {
+		r.Handle("POST /api/v1/assistant/conversations/{id}/report", "viewer", m.convertPage)
+	}
 	r.Handle("GET /api/v1/assistant/tools", "viewer", m.tools)
 	r.Handle("GET /api/v1/assistant/steps/{id}", "viewer", m.step)
 	r.Handle("GET /api/v1/assistant/steps/{id}/thinking", "viewer", m.stepThinking)

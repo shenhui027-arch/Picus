@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  endThoughts, foldState, groupTurns, hasContent, processDuration, readOpenPref, recall, remember, splitReply, storedThoughts, summaryLead, thoughtPosition, timeline,
+  endThoughts, foldState, groupTurns, hasContent, processDuration, readOpenPref, recall, remember, splitReply, stepFailureReason, storedThoughts, summaryLead, thoughtPosition, timeline,
   unusedSteers, writeOpenPref, type Thought,
 } from './activity';
 import { applyEvent, stopLocally, type Live } from './live';
@@ -24,6 +24,14 @@ const message = (steps: Step[], status: Message['status'] = 'complete', created 
 });
 const thought = (tools: number, body = 'weighing it', texts = 0, ended: number | null = 2): Thought => ({ tools, texts, text: body, started: 1, ended });
 const ids = (steps: Step[]) => steps.map(s => s.id);
+
+it('shows the first publish error as one line after loading the detail', () => {
+  const rejected = call('publish_page', { status: 'error', error: '工具提交未通过校验' });
+  const result = JSON.stringify({ errors: [{ at: 'header.title', hint: 'Use a\n short title' }, { at: 'refs', hint: 'Choose an existing reference' }] });
+  expect(stepFailureReason(rejected, result)).toBe('header.title · Use a short title');
+  expect(stepFailureReason(rejected, 'unstructured result')).toBe(rejected.error);
+  expect(stepFailureReason(call('publish_page'), result)).toBe('');
+});
 
 describe('splitReply', () => {
   it('folds everything up to the last call and counts every call and failure', () => {

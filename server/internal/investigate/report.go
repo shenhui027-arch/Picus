@@ -349,7 +349,7 @@ func citable(steps []agent.Step) (map[string]agent.Step, []string) {
 	byRef := map[string]agent.Step{}
 	var refs []string
 	for _, s := range steps {
-		if s.Kind == agent.StepTool && s.Status == agent.StepOK && s.Ref != "" {
+		if s.Citable() {
 			byRef[s.Ref] = s
 			refs = append(refs, s.Ref)
 		}
@@ -361,29 +361,7 @@ func citable(steps []agent.Step) (map[string]agent.Step, []string) {
 // It returns the first step and false when arguments cannot be read, a reference loops, or a call
 // is absent from byRef.
 func origin(step agent.Step, byRef map[string]agent.Step) (agent.Step, bool) {
-	first := step
-	seen := map[string]bool{step.Ref: true}
-	for {
-		ref := step.Origin
-		if ref == "" {
-			if step.Name != "read_result" {
-				return step, true
-			}
-			var args struct {
-				Ref string `json:"ref"`
-			}
-			if json.Unmarshal(step.Arguments, &args) != nil {
-				return first, false
-			}
-			ref = args.Ref
-		}
-		next, ok := byRef[ref]
-		if !ok || seen[ref] {
-			return first, false
-		}
-		seen[ref] = true
-		step = next
-	}
+	return agent.EvidenceOrigin(step, byRef)
 }
 
 // notObservations are the tools whose results do not observe the system: what the platform holds

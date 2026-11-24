@@ -1,4 +1,4 @@
-import { Maximize2, Sparkles, SquarePen, X } from 'lucide-react';
+import { FileText, Maximize2, Sparkles, SquarePen, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
@@ -8,7 +8,7 @@ import { Chat, type ChatHeader } from './Chat';
 import { HistoryMenu } from './HistoryMenu';
 
 /** One compact row: the title, then recent, new, open as a page and close. Rename and delete live on the page. */
-function DockHeader({ id, title, busy, canNew, onNew, onOpen, onClose }: ChatHeader & { onOpen: (id: string | undefined) => void; onClose: () => void }) {
+function DockHeader({ id, title, busy, canNew, canConvert, onConvert, onNew, onOpen, onClose }: ChatHeader & { onOpen: (id: string | undefined) => void; onClose: () => void }) {
   const { t } = useTranslation('assistant');
   const navigate = useNavigate();
   return (
@@ -17,6 +17,11 @@ function DockHeader({ id, title, busy, canNew, onNew, onOpen, onClose }: ChatHea
       <h2 className="m-0 min-w-0 flex-1 truncate pr-2 text-sm font-semibold leading-5" title={title}>
         {title}
       </h2>
+      {canConvert && (
+        <IconButton label={t('convert.actionConversation')} onClick={onConvert}>
+          <FileText size={14} aria-hidden />
+        </IconButton>
+      )}
       <HistoryMenu currentId={id} onOpen={onOpen} />
       <IconButton label={t('newConversation')} disabled={!canNew} onClick={onNew}>
         <SquarePen size={15} aria-hidden />

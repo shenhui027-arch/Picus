@@ -81,6 +81,16 @@
     "copyKey": "Copy template key",
     "openInspections": "Go to inspections",
     "useInAssistant": "Generate in Assistant",
+    "anyReadSource": "Any authorized read result",
+    "notes": {
+      "general-analysis": "Uses the first drawable time series and shows two to four verified metrics if available. The evidence table lists available observations. With no evidence, the assistant answers in text.",
+      "trend-comparison": "Uses the first time series with up to three series in the same unit. One series is enough. With no time series, it uses General analysis.",
+      "error-latency-dual-axis": "Uses recognized error ratios and latency series with a known time unit. Error rate goes on the left and latency on the right. With one signal, the chart uses one axis.",
+      "top-n-ranking": "Uses the first usable vector or table of categories. Values are ranked from high to low. With no categories, it uses General analysis.",
+      "distribution-heatmap": "Uses platform points or a single PromQL histogram grouped by le. Cumulative values and gaps are preserved. With no distribution, it uses General analysis.",
+      "capacity-waterline": "The gauge requires a known ratio or percentage. The area chart keeps the original unit. Each chart can appear alone.",
+      "before-after": "Pairs two distinct windows for the same source, object, metric and unit. If the pair cannot be compared, the available evidence remains visible."
+    },
     "entrypoints": {
       "investigation": "Investigation",
       "inspection": "Inspection",
@@ -98,6 +108,13 @@
       "security_scan": "Security scan"
     },
     "titles": {
+      "general-analysis": "General analysis",
+      "trend-comparison": "Trend comparison",
+      "error-latency-dual-axis": "Error rate and latency",
+      "top-n-ranking": "Top-N ranking",
+      "distribution-heatmap": "Distribution heatmap",
+      "capacity-waterline": "Capacity and utilization",
+      "before-after": "Before and after",
       "rca-investigation": "Root-cause investigation",
       "service-error-spike": "Service error-rate spike",
       "latency-degradation": "Latency degradation",
@@ -113,6 +130,13 @@
       "cert-and-dep-expiry": "Certificate & dependency expiry"
     },
     "summaries": {
+      "general-analysis": "Conclusion, key metrics, trend and evidence",
+      "trend-comparison": "Compare up to three series from one query",
+      "error-latency-dual-axis": "Show error rate and latency on separate axes",
+      "top-n-ranking": "Rank up to ten categories by observation",
+      "distribution-heatmap": "Show distribution points or cumulative buckets",
+      "capacity-waterline": "Current utilization and capacity history",
+      "before-after": "Compare two windows for the same measurement",
       "rca-investigation": "Headline verdict, 5D candidate ranking, evidence table, refutation checklist, and timeline",
       "service-error-spike": "5xx spike attribution: metric cards, error patterns, service topology, and log excerpt",
       "latency-degradation": "Latency regression: P50/P95/P99 stats, latency curve, and critical trace waterfall",
@@ -141,7 +165,8 @@
     "historicalNotice": "Viewing historical snapshot v{{version}} (latest is v{{latest}}).",
     "backToLatest": "Go to latest version",
     "partialNotice": "Some restricted data sources are redacted or summarized for your role.",
-    "warningsTitle": "Verification notices ({{count}})"
+    "warningsTitle": "Verification notices ({{count}})",
+    "warningsChip": "Verification notices · {{count}}"
   },
   "share": {
     "title": "Visibility & Sharing",
@@ -179,9 +204,13 @@
     "failed": "Restore failed"
   },
   "warnings": {
-    "interpolation_invalid": "Numeric interpolation could not be aligned with backend telemetry.",
-    "number_unverified": "Reported value did not match a verified tool slot; inspect raw evidence.",
-    "number_conflict": "Stated figure diverges from measured slot value; defer to registered fields."
+    "interpolation_invalid": "Some numbers could not be filled in from the recorded observations.",
+    "number_unverified": "Some numbers in this report could not be verified against the cited evidence.",
+    "number_conflict": "A number in the report differs from the cited measurement.",
+    "template_data_missing": "Some sections were omitted because the required observations were unavailable.",
+    "template_fallback": "The selected layout had no matching data, so this report uses General analysis.",
+    "text_truncated": "Some report text was shortened to fit.",
+    "generic": "Review the cited evidence before relying on this report."
   },
   "blocks": {
     "interpolatedValue": "Verified measured value: {{value}}",
@@ -263,6 +292,28 @@
       "unknown": "Unknown"
     },
     "noFinding": "No finding recorded",
+    "latest": "{{label}} · Latest {{value}}",
+    "observation": "{{label}} · {{value}}",
+    "tools": {
+      "platform": "Platform data",
+      "report": "Investigation report",
+      "incident": "Incident record",
+      "inspection_run": "Inspection results"
+    },
+    "counts": {
+      "series_one": "{{value}} metric series",
+      "series_other": "{{value}} metric series",
+      "logLines_one": "{{value}} log entry",
+      "logLines_other": "{{value}} log entries",
+      "errorLines_one": "{{value}} error",
+      "errorLines_other": "{{value}} errors",
+      "traces_one": "{{value}} trace",
+      "traces_other": "{{value}} traces",
+      "errorTraces_one": "{{value}} with errors",
+      "errorTraces_other": "{{value}} with errors",
+      "restarts_one": "{{value}} restart",
+      "restarts_other": "{{value}} restarts"
+    },
     "foldedNormal": "{{count}} normal evidence items (folded)",
     "foldedEmpty": "{{count}} empty tool results (folded)"
   },
@@ -371,13 +422,103 @@
     "seriesAria": "Time-series line chart",
     "pieAria": "Distribution chart",
     "heatmapAria": "Heatmap chart",
-    "scatterAria": "Scatter plot"
+    "scatterAria": "Scatter plot",
+    "showChart": "Show chart",
+    "showTable": "View data table",
+    "ariaSummary": "{{kind}}: {{summary}}",
+    "kinds": {
+      "line": "Line chart",
+      "area": "Area chart",
+      "bar": "Bar chart",
+      "stacked_bar": "Stacked bar chart",
+      "pie": "Pie chart",
+      "donut": "Donut chart",
+      "heatmap": "Heatmap",
+      "gauge": "Gauge",
+      "progress": "Progress",
+      "scatter": "Scatter plot",
+      "sankey": "Sankey diagram"
+    },
+    "table": {
+      "metric": "Metric",
+      "current": "Current",
+      "value": "Value",
+      "category": "Category",
+      "share": "Share",
+      "series": "Series",
+      "from": "From",
+      "to": "To",
+      "time": "Time"
+    }
   },
   "thumb": {
     "noAnomaly": "No anomaly detected",
     "eventsCount": "{{count}} events"
   },
   "pages": {
+    "panels": {
+      "metricTrend": "Metric trend",
+      "waterline": "Current utilization",
+      "capacityTrend": "Capacity trend",
+      "comparisonEvidence": "Before-and-after evidence"
+    },
+    "metrics": {
+      "latest": "Latest",
+      "peak": "Peak",
+      "average": "Average",
+      "change": "Change from first point",
+      "current": "Current",
+      "shownItems": "Items shown",
+      "shownCells": "Cells shown",
+      "shownPoints": "Points shown",
+      "maximum": "Maximum",
+      "observed": "Observed value",
+      "duration": "Duration",
+      "logVolume": "Log volume",
+      "restarts": "Restarts"
+    },
+    "signals": {
+      "errorRate": "{{prefix}}Error rate{{suffix}}",
+      "latency": "{{prefix}}Latency{{suffix}}",
+      "quantileLatency": "{{prefix}}{{quantile}} latency{{suffix}}",
+      "series": "Series{{suffix}}"
+    },
+    "slots": {
+      "conclusion": "Investigation metrics",
+      "impact": "Affected object",
+      "scope": "Scope",
+      "error_rate": "Error rate",
+      "qps": "Requests per second",
+      "error_groups": "Error groups",
+      "p50": "P50 latency",
+      "p95": "P95 latency",
+      "p99": "P99 latency",
+      "baseline": "Baseline",
+      "restarts": "Restarts",
+      "memory": "Memory usage",
+      "memory_limit": "Memory limit",
+      "image": "Container image",
+      "window": "Incident window",
+      "levels": "Log levels",
+      "patterns": "Log patterns",
+      "health": "Infrastructure health",
+      "incidents": "Incidents",
+      "run": "Inspection results",
+      "cluster": "Cluster",
+      "nodes": "Nodes",
+      "pods": "Pods",
+      "mounts": "Mounts",
+      "growth": "Storage growth",
+      "resource_p95": "P95 utilization",
+      "instance": "Instance",
+      "connections": "Connections",
+      "throughput": "Throughput",
+      "latency": "Latency",
+      "backlog": "Backlog",
+      "severity": "Severity",
+      "expiry": "Expiring certificates",
+      "dependencies": "Expiring dependencies"
+    },
     "report": {
       "title": "Investigation report",
       "refutation_checks": "Refutation checks",

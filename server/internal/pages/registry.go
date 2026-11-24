@@ -33,9 +33,9 @@ var blockPicks = map[string]map[string][]string{
 	"waterfall":   {"get_trace": {"spans"}, "incident": {"ranges"}, "report": {"ranges"}, "platform": {"ranges"}},
 	"log_excerpt": {"query_logql": {"lines"}, "log_samples": {"lines"}},
 	"chart": {
-		"query_promql": {"series", "value", "vector.topk"}, "inspection_run": {"slices"},
+		"query_promql": {"series", "histogram", "value", "series.last", "series.max", "series.min", "series.avg", "vector.topk"}, "inspection_run": {"slices", "rows"},
 		"log_stats": {"series", "categories", "levels", "services"}, "log_overview": {"patterns"},
-		"platform": {"series", "categories", "slices", "points", "links", "value"}, "security": {"categories", "slices"},
+		"platform": {"series", "categories", "slices", "points", "links", "value", "rows"}, "security": {"categories", "slices", "rows"},
 	},
 }
 
@@ -153,6 +153,10 @@ func unitOf(s Source, metric, pick string) string {
 		return "bytes"
 	case strings.HasSuffix(metric, "_seconds"):
 		return "s"
+	case strings.HasSuffix(metric, "_ratio"):
+		return "ratio"
+	case strings.HasSuffix(metric, "_percent") || strings.HasSuffix(metric, "_pct"):
+		return "%"
 	case strings.HasSuffix(pick, "_ms") || strings.HasSuffix(metric, "_milliseconds"):
 		return "ms"
 	case strings.HasSuffix(pick, "_minutes") || pick == "minutes":
@@ -297,7 +301,7 @@ func (r *resolver) field(block string, f Field) (ResolvedField, error) {
 	return out, nil
 }
 
-func (r *resolver) fetch(b Block) (any, bool, string, error) {
+func (r *resolver) fetch(b Block, metrics *[]chartMetricGroup) (any, bool, string, error) {
 	s, err := r.source(b.Ref)
 	if err != nil {
 		return nil, false, "", err
@@ -331,7 +335,7 @@ func (r *resolver) fetch(b Block) (any, bool, string, error) {
 	case "log_excerpt":
 		return logExcerpt(b, data)
 	case "chart", "sparkline":
-		return r.chart(b, s, data)
+		return r.chart(b, s, data, metrics)
 	}
 	return nil, false, "", Issue{Code: "schema_invalid", Hint: "unknown block type"}
 }

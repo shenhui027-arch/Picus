@@ -243,6 +243,7 @@ func run(log *slog.Logger, path string) error {
 		return err
 	}
 	siteNow := func() time.Time { return time.Now().In(siteZone) }
+	pagesModule.SetLocation(siteZone)
 	telemetryModule.SetLocation(siteZone)
 	// Restart records, pulled from the Edges and the clusters; an abnormal restart opens an incident.
 	restartsModule := restarts.New(pool, devicesModule, topologyModule, incidentService,
@@ -302,6 +303,7 @@ func run(log *slog.Logger, path string) error {
 	// which catalog.Activate built from catalog.d/redaction/ above.
 	agentEngine.SetToolConcurrency(cfg.Agent.ToolConcurrency)
 	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)
+	assistantModule.UsePages(pagesModule)
 	siteNotesModule := sitenotes.New(pool, log)
 	assistantModule.SetSiteNotes(siteNotesModule.Section)
 	authService.OnPasswordReset(terminalModule.VoidWindowsOf)

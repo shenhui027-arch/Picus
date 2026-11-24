@@ -30,6 +30,7 @@ type Source struct {
 }
 
 type Snapshot struct {
+	Timezone string          `json:"timezone,omitempty"`
 	Header   ResolvedHeader  `json:"header"`
 	Blocks   []ResolvedBlock `json:"blocks"`
 	Sources  []Source        `json:"sources"`
@@ -47,23 +48,25 @@ type ResolvedHeader struct {
 }
 
 type ResolvedBlock struct {
-	Type           string          `json:"type"`
-	Key            string          `json:"key"`
-	Title          string          `json:"title,omitempty"`
-	TitleKey       string          `json:"title_key,omitempty"`
-	Width          string          `json:"width"`
-	Fold           bool            `json:"fold,omitempty"`
-	Cover          bool            `json:"cover,omitempty"`
-	Refs           []string        `json:"refs,omitempty"`
-	Data           any             `json:"data,omitempty"`
-	State          string          `json:"state"`
-	Truncated      bool            `json:"truncated,omitempty"`
-	Interpolations []Interpolation `json:"interpolations,omitempty"`
+	Type           string            `json:"type"`
+	Key            string            `json:"key"`
+	Title          string            `json:"title,omitempty"`
+	TitleKey       string            `json:"title_key,omitempty"`
+	TitleParams    map[string]string `json:"title_params,omitempty"`
+	Width          string            `json:"width"`
+	Fold           bool              `json:"fold,omitempty"`
+	Cover          bool              `json:"cover,omitempty"`
+	Refs           []string          `json:"refs,omitempty"`
+	Data           any               `json:"data,omitempty"`
+	State          string            `json:"state"`
+	Truncated      bool              `json:"truncated,omitempty"`
+	Interpolations []Interpolation   `json:"interpolations,omitempty"`
 }
 
 type ResolvedField struct {
 	Label         string            `json:"label,omitempty"`
 	LabelKey      string            `json:"label_key,omitempty"`
+	LabelParams   map[string]string `json:"label_params,omitempty"`
 	Ref           string            `json:"ref"`
 	Pick          string            `json:"pick"`
 	OfRef         string            `json:"of_ref,omitempty"`
@@ -132,6 +135,9 @@ func blockRefs(b Block) []string {
 	if b.ThresholdRef != nil {
 		refs = appendRef(refs, b.ThresholdRef.Ref)
 	}
+	if b.SecondaryRef != nil {
+		refs = appendRef(refs, b.SecondaryRef.Ref)
+	}
 	for _, item := range b.Items {
 		for _, ref := range append(slices.Clone(item.Refs), item.Ref, item.BeforeRef, item.AfterRef) {
 			refs = appendRef(refs, ref)
@@ -161,23 +167,56 @@ func Resolve(doc Document, language string, sources map[string]Source) (Snapshot
 	if err != nil {
 		return Snapshot{}, err
 	}
+	return ResolveValidated(checked, sources)
+}
+
+// ResolveValidated materializes a document already normalized by Validate.
+func ResolveValidated(checked Document, sources map[string]Source) (Snapshot, error) {
 	r := newResolver(sources)
 	out := Snapshot{Blocks: make([]ResolvedBlock, 0, len(checked.Blocks)), Sources: []Source{}}
 	allRefs := map[string]bool{}
+	keys := make(map[string]bool, len(checked.Blocks))
+	for _, b := range checked.Blocks {
+		keys[b.Key] = true
+	}
+	remainingCards := 12 - len(checked.Blocks)
+	var cards, charts []ResolvedBlock
+	flushCharts := func() {
+		out.Blocks = append(out.Blocks, cards...)
+		out.Blocks = append(out.Blocks, charts...)
+		cards, charts = cards[:0], charts[:0]
+	}
 	for i, block := range checked.Blocks {
 		at := fmt.Sprintf("blocks[%d]", i)
-		b, issues, err := r.block(block)
+		var metrics []chartMetricGroup
+		b, issues, err := r.block(block, &metrics)
 		if err != nil {
 			return Snapshot{}, atIssue(at, err)
 		}
 		for _, ref := range b.Refs {
 			allRefs[ref] = true
 		}
-		out.Blocks = append(out.Blocks, b)
+		if block.ChartStats {
+			if b.State == "ok" && len(metrics) > 0 && remainingCards > 0 {
+				group := chartMetricBlocks(b, metrics[:min(len(metrics), remainingCards)])
+				for _, card := range group {
+					if !keys[card.Key] {
+						keys[card.Key] = true
+						cards = append(cards, card)
+						remainingCards--
+					}
+				}
+			}
+			charts = append(charts, b)
+		} else {
+			flushCharts()
+			out.Blocks = append(out.Blocks, b)
+		}
 		for _, issue := range issues {
 			out.Warnings = append(out.Warnings, atIssue(at, issue).(Issue))
 		}
 	}
+	flushCharts()
 	header := checked.Header
 	out.Header.TitleKey, out.Header.SummaryKey = header.TitleKey, header.SummaryKey
 	for _, ref := range header.Refs {
@@ -232,7 +271,7 @@ func Resolve(doc Document, language string, sources map[string]Source) (Snapshot
 	return out, nil
 }
 
-func (r *resolver) block(b Block) (ResolvedBlock, []Issue, error) {
+func (r *resolver) block(b Block, metrics *[]chartMetricGroup) (ResolvedBlock, []Issue, error) {
 	out := ResolvedBlock{Type: b.Type, Key: b.Key, TitleKey: b.TitleKey, Width: b.Width, Fold: b.Fold, Cover: b.Cover, Refs: blockRefs(b), State: "ok"}
 	// A trusted platform topology loader supplies the publication-time topology under topology:current.
 	if b.Type == "topology" && b.Ref == "" {
@@ -330,7 +369,11 @@ func (r *resolver) block(b Block) (ResolvedBlock, []Issue, error) {
 				state = "unknown"
 			}
 			stateCounts[state]++
-			rows = append(rows, map[string]any{"ref": row.Ref, "tool": s.Kind, "finding": finding, "summary": truncate(s.Summary, 360), "state": state})
+			entry := map[string]any{"ref": row.Ref, "tool": s.Kind, "finding": finding, "summary": truncate(s.Summary, 360), "state": state}
+			if finding == "" && state != "empty" {
+				r.evidenceObservation(s, entry)
+			}
+			rows = append(rows, entry)
 			out.Truncated = out.Truncated || s.Truncated || !short(s.Summary, 360)
 		}
 		out.Data = map[string]any{"rows": rows, "counts": stateCounts, "total": len(rows)}
@@ -393,7 +436,10 @@ func (r *resolver) block(b Block) (ResolvedBlock, []Issue, error) {
 				return out, nil, err
 			}
 		}
-		out.Data, out.Truncated, out.State, err = r.fetch(b)
+		if !b.ChartStats {
+			metrics = nil
+		}
+		out.Data, out.Truncated, out.State, err = r.fetch(b, metrics)
 	}
 	for _, ref := range out.Refs {
 		out.Truncated = out.Truncated || r.sources[ref].Truncated
@@ -414,6 +460,9 @@ func (r *resolver) compare(items []Item) (any, string, error) {
 			return nil, "", err
 		}
 		entry := map[string]any{"label": item.Label, "direction": item.Direction, "before": before, "after": after, "state": "missing"}
+		if item.LabelKey != "" {
+			entry["label_key"] = item.LabelKey
+		}
 		a, aOK := numberValue(before.Value)
 		b, bOK := numberValue(after.Value)
 		if aOK && bOK {

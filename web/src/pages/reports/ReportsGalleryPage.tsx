@@ -50,7 +50,7 @@ import {
   type DeletedPageMemo,
 } from './api';
 import { CoverPreview } from './blocks/Thumbnails';
-import { usePageLabels } from './labels';
+import { cleanReportConclusion, usePageLabels } from './labels';
 import { RestoreDeletedPopover, ShareDialog } from './ShareDialog';
 import { TemplateLibrary } from './TemplateLibrary';
 import type { PageSummary, PageTab } from './types';
@@ -90,7 +90,7 @@ function GalleryCard({
   const openPath = item.kind === 'investigation' && item.open_path ? item.open_path : detailPath;
   const hasOrigin = Boolean(item.open_path && item.open_path !== openPath);
   const title = resolveLabel(item.title_key, item.title) || `#${item.id}`;
-  const summary = resolveLabel(item.summary_key, item.summary);
+  const summary = cleanReportConclusion(resolveLabel(item.summary_key, item.summary));
   const visLabel =
     item.visibility === 'platform'
       ? t('share.visibility.platform')
@@ -114,10 +114,16 @@ function GalleryCard({
       >
         <CoverPreview
           cover={item.cover}
+          title={title}
+          titleKey={item.title_key}
           summary={summary}
           summaryKey={item.summary_key}
           object={item.object}
           path={item.path}
+          templateLabel={
+            resolveLabel(item.template_title_key, item.template_title) ||
+            (item.template_key ? t(`templates.titles.${item.template_key}`, { defaultValue: '' }) : '')
+          }
           partial={item.partial}
           status={item.status}
           kind={item.kind}

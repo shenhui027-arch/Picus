@@ -9,10 +9,14 @@ import { usePageTemplates } from './api';
 import { CoverPreview } from './blocks/Thumbnails';
 import type {
   BlockWidth,
-  CoverBlock,
+  PageSnapshot,
   PageTemplate,
+  ResolvedBlock,
   TemplateBlock,
 } from './types';
+
+const SAMPLE_BASE_TS = 1763975700000;
+const tsAt = (idx: number) => SAMPLE_BASE_TS + idx * 60_000;
 
 function sampleDataForBlock(tplKey: string, blk: TemplateBlock): unknown {
   const k = `${tplKey}:${blk.key}`;
@@ -249,6 +253,7 @@ function sampleDataForBlock(tplKey: string, blk: TemplateBlock): unknown {
     case 'sparkline':
     case 'chart': {
       const kind = blk.kind ?? 'line';
+      const palette = blk.palette;
       if (kind === 'pie' || kind === 'donut') {
         return {
           kind,
@@ -262,10 +267,12 @@ function sampleDataForBlock(tplKey: string, blk: TemplateBlock): unknown {
       if (kind === 'bar' || kind === 'stacked_bar') {
         return {
           kind,
+          palette,
+          orientation: blk.orientation,
           categories: [
+            { label: 'C', value: 91 },
             { label: 'A', value: 72 },
             { label: 'B', value: 48 },
-            { label: 'C', value: 91 },
             { label: 'D', value: 36 },
           ],
         };
@@ -273,6 +280,7 @@ function sampleDataForBlock(tplKey: string, blk: TemplateBlock): unknown {
       if (kind === 'heatmap') {
         return {
           kind,
+          palette,
           points: [
             { x: '1', y: 'a', value: 2 },
             { x: '2', y: 'a', value: 8 },
@@ -284,7 +292,7 @@ function sampleDataForBlock(tplKey: string, blk: TemplateBlock): unknown {
         };
       }
       if (kind === 'gauge' || kind === 'progress') {
-        return { kind, field: { ref: 'f', pick: 'p', value: 76, unit: '%', state: 'ok' } };
+        return { kind, palette, field: { ref: 'f', pick: 'p', value: 76, unit: '%', state: 'ok' } };
       }
       if (kind === 'scatter') {
         return {
@@ -308,21 +316,71 @@ function sampleDataForBlock(tplKey: string, blk: TemplateBlock): unknown {
           ],
         };
       }
+      if (palette === 'signals') {
+        return {
+          kind,
+          palette,
+          axis_units: ['%', 'ms'],
+          series: [
+            {
+              label: 'order-api (%)',
+              unit: '%',
+              points: [
+                [tsAt(0), 0.28],
+                [tsAt(1), 0.31],
+                [tsAt(2), 0.26],
+                [tsAt(3), 0.38],
+                [tsAt(4), 0.31],
+              ],
+            },
+            {
+              label: 'order-api (ms)',
+              unit: 'ms',
+              axis: 1,
+              points: [
+                [tsAt(0), 265],
+                [tsAt(1), 240],
+                [tsAt(2), 255],
+                [tsAt(3), 260],
+                [tsAt(4), 252],
+              ],
+            },
+          ],
+        };
+      }
       return {
         kind,
+        palette,
         series: [
           {
-            label: blk.key,
+            label: blk.title || blk.key,
+            label_key: blk.title_key,
             points: [
-              [1, 18],
-              [2, 24],
-              [3, 21],
-              [4, 48],
-              [5, 76],
-              [6, 54],
-              [7, 42],
+              [tsAt(0), 18],
+              [tsAt(1), 24],
+              [tsAt(2), 21],
+              [tsAt(3), 48],
+              [tsAt(4), 76],
+              [tsAt(5), 54],
+              [tsAt(6), 42],
             ],
           },
+          ...(tplKey === 'trend-comparison'
+            ? [
+                {
+                  label: 'order-api',
+                  points: [
+                    [tsAt(0), 40],
+                    [tsAt(1), 28],
+                    [tsAt(2), 31],
+                    [tsAt(3), 35],
+                    [tsAt(4), 53],
+                    [tsAt(5), 64],
+                    [tsAt(6), 62],
+                  ],
+                },
+              ]
+            : []),
         ],
       };
     }
@@ -331,27 +389,73 @@ function sampleDataForBlock(tplKey: string, blk: TemplateBlock): unknown {
   }
 }
 
-function buildCoverBlocks(
+function buildTemplateSnapshot(
   tpl: PageTemplate,
   showExample: boolean,
   t: ReturnType<typeof useTranslation<'reports'>>['t'],
-): CoverBlock[] {
-  const coverKeys = tpl.cover && tpl.cover.length > 0 ? tpl.cover : tpl.blocks.slice(0, 3).map(b => b.key);
-  const blocks: CoverBlock[] = [];
-  for (const key of coverKeys.slice(0, 3)) {
-    const blk = tpl.blocks.find(b => b.key === key);
-    if (!blk) continue;
+): PageSnapshot {
+  const title = t(`templates.titles.${tpl.key}`, { defaultValue: tpl.title });
+  const summary = t(`templates.summaries.${tpl.key}`, { defaultValue: tpl.purpose || title });
+  const blocks: ResolvedBlock[] = [];
+
+  if (showExample && tpl.key === 'error-latency-dual-axis') {
+    blocks.push(
+      {
+        key: 'signals-metrics-1',
+        type: 'stats',
+        title: 'order-api (%)',
+        width: 'half',
+        state: 'ok',
+        data: {
+          items: [
+            { label_key: 'pages.metrics.latest', ref: 'E8', pick: 'series.last', value: 0.31, unit: '%', state: 'ok' },
+            { label_key: 'pages.metrics.peak', ref: 'E8', pick: 'series.max', value: 0.38, unit: '%', state: 'ok' },
+            { label_key: 'pages.metrics.average', ref: 'E8', pick: 'series.avg', value: 0.31, unit: '%', state: 'ok' },
+            { label_key: 'pages.metrics.change', ref: 'E8', pick: 'series.delta', value: 0.03, unit: 'pp', state: 'ok' },
+          ],
+        },
+      },
+      {
+        key: 'signals-metrics-2',
+        type: 'stats',
+        title: 'order-api (ms)',
+        width: 'half',
+        state: 'ok',
+        data: {
+          items: [
+            { label_key: 'pages.metrics.latest', ref: 'E9', pick: 'series.last', value: 252, unit: 'ms', state: 'ok' },
+            { label_key: 'pages.metrics.peak', ref: 'E9', pick: 'series.max', value: 265, unit: 'ms', state: 'ok' },
+            { label_key: 'pages.metrics.average', ref: 'E9', pick: 'series.avg', value: 254, unit: 'ms', state: 'ok' },
+            { label_key: 'pages.metrics.change', ref: 'E9', pick: 'series.delta', value: -13, unit: 'ms', state: 'ok' },
+          ],
+        },
+      },
+    );
+  }
+
+  for (const blk of tpl.blocks) {
+    if (blk.fold) continue;
+    const rawData = showExample ? sampleDataForBlock(tpl.key, blk) : undefined;
+    const data =
+      blk.kind && rawData && typeof rawData === 'object' && !('kind' in rawData)
+        ? { ...(rawData as Record<string, unknown>), kind: blk.kind }
+        : rawData;
     blocks.push({
       key: blk.key,
       type: blk.type,
-      kind: blk.kind,
-      title: blk.type === 'callout' ? t('pages.conclusion.title') : t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.key }),
-      title_key: blk.type === 'callout' ? 'pages.conclusion.title' : undefined,
+        title: blk.title || t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.key }),
+        title_key: blk.title_key ?? (blk.type === 'callout' ? 'pages.conclusion.title' : undefined),
+      width: blk.width,
       state: showExample ? 'ok' : 'missing',
-      data: showExample ? sampleDataForBlock(tpl.key, blk) : undefined,
+      data,
     });
   }
-  return blocks;
+
+  return {
+    header: { title, summary },
+    blocks,
+    sources: [],
+  };
 }
 
 const widthColSpan: Record<BlockWidth, string> = {
@@ -371,7 +475,7 @@ function TemplateCard({
   onSelect: () => void;
 }) {
   const { t } = useTranslation('reports');
-  const cover = useMemo(() => buildCoverBlocks(tpl, showExample, t), [tpl, showExample, t]);
+  const snapshot = useMemo(() => buildTemplateSnapshot(tpl, showExample, t), [tpl, showExample, t]);
   const title = t(`templates.titles.${tpl.key}`, { defaultValue: tpl.title });
 
   return (
@@ -384,10 +488,12 @@ function TemplateCard({
         className="w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
       >
         <CoverPreview
-          cover={cover}
+          snapshot={snapshot}
+          title={title}
           object={tpl.key}
-          summary={t(`templates.summaries.${tpl.key}`, { defaultValue: title })}
+          summary={t(`templates.summaries.${tpl.key}`, { defaultValue: tpl.purpose || title })}
           path={`${tpl.blocks.length} ${t('templates.blocksUnit')}`}
+          templateLabel={title}
           status={showExample ? 'done' : undefined}
           example={showExample && tpl.example}
         />
@@ -472,8 +578,8 @@ export function TemplateLibrary() {
     });
   }, [items, entrypoint, query, t]);
 
-  const selectedCover = useMemo(
-    () => (selected ? buildCoverBlocks(selected, showExample, t) : []),
+  const selectedSnapshot = useMemo(
+    () => (selected ? buildTemplateSnapshot(selected, showExample, t) : undefined),
     [selected, showExample, t],
   );
   const selectedTitle = selected
@@ -621,10 +727,12 @@ export function TemplateLibrary() {
           <div className="space-y-5">
             <div className="overflow-hidden rounded-[12px] border border-line bg-bg/50">
               <CoverPreview
-                cover={selectedCover}
+                snapshot={selectedSnapshot}
+                title={selectedTitle}
                 object={selected.key}
-                summary={t(`templates.summaries.${selected.key}`, { defaultValue: selectedTitle })}
+                summary={t(`templates.summaries.${selected.key}`, { defaultValue: selected.purpose || selectedTitle })}
                 path={`${selected.blocks.length} ${t('templates.blocksUnit')}`}
+                templateLabel={selectedTitle}
                 status={showExample ? 'done' : undefined}
                 example={showExample && selected.example}
               />
@@ -658,7 +766,7 @@ export function TemplateLibrary() {
                     )}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-1">
-                      <span className="font-mono text-xs font-medium text-fg">{blk.key}</span>
+                      <span className="text-xs font-medium text-fg">{blk.title_key ? t(blk.title_key) : blk.title || blk.key}</span>
                       <div className="flex items-center gap-1">
                         <Badge tone="neutral">
                           {blk.kind ? `${blk.type}:${blk.kind}` : blk.type}
@@ -681,6 +789,7 @@ export function TemplateLibrary() {
                 <Blocks size={13} aria-hidden />
                 {t('templates.slotsTitle', { count: selected.slots.length })}
               </h3>
+              {selected.notes && <p className="text-xs leading-5 text-muted">{t(`templates.notes.${selected.key}`, { defaultValue: selected.notes })}</p>}
               <div className="overflow-hidden rounded-md border border-panel-2">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-panel-2 bg-bg/70 text-[11px] text-dim">
@@ -703,7 +812,7 @@ export function TemplateLibrary() {
                         </td>
                         <td className="px-2.5 py-1.5 text-muted">{slot.label}</td>
                         <td className="px-2.5 py-1.5 font-mono text-[10.5px] text-dim">
-                          {slot.sources.map(s => `${s.kind}:${s.pick}`).join(' · ')}
+                          {slot.sources.map(s => s.kind === '*' ? t('templates.anyReadSource') : s.pick ? `${s.kind}:${s.pick}` : s.kind).join(' · ')}
                         </td>
                       </tr>
                     ))}

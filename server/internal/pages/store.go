@@ -21,10 +21,44 @@ type Service struct {
 	log           *slog.Logger
 	retentionDays int
 	maxVersions   int
+	timezone      string
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger, retentionDays, maxVersions int) *Service {
 	return &Service{pool: pool, log: log, retentionDays: retentionDays, maxVersions: maxVersions}
+}
+
+func (s *Service) SetLocation(location *time.Location) { s.timezone = location.String() }
+
+type Receipt struct {
+	PageID   int64    `json:"page_id"`
+	Version  int      `json:"version"`
+	Path     string   `json:"path"`
+	Dropped  []string `json:"dropped"`
+	Warnings []Issue  `json:"warnings"`
+}
+
+// PublishWithReceipt stores an authorized page and returns the fixed version of this publication.
+func (s *Service) PublishWithReceipt(ctx context.Context, tx pgx.Tx, in Publication) (Receipt, error) {
+	var out Receipt
+	if err := s.Publish(ctx, tx, in); err != nil {
+		if errors.Is(err, errNotFound) || errors.Is(err, pgx.ErrNoRows) {
+			return out, Issue{At: "page_id", Code: "page_not_found", Hint: "choose a page from this conversation"}
+		}
+		return out, err
+	}
+	err := tx.QueryRow(ctx, `SELECT p.id, v.version FROM page_publications r
+		JOIN pages p ON p.id = r.page_id AND p.deleted_at IS NULL
+		JOIN page_versions v ON v.page_id = p.id AND v.publish_key = r.publish_key
+		WHERE r.source_type = $1 AND r.source_id = $2 AND r.publish_key = $3`,
+		in.SourceType, in.SourceID, in.PublishKey).Scan(&out.PageID, &out.Version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, Issue{At: "page_id", Code: "page_not_found", Hint: "the page or version was removed"}
+	}
+	out.Path = fmt.Sprintf("/reports/%d", out.PageID)
+	out.Dropped = []string{}
+	out.Warnings = append([]Issue{}, in.Snapshot.Warnings...)
+	return out, err
 }
 
 type Publication struct {
@@ -130,6 +164,9 @@ func (s *Service) RepublishStatus(ctx context.Context, tx pgx.Tx, sourceType str
 }
 
 func (s *Service) saveVersion(ctx context.Context, tx pgx.Tx, id int64, version int, in Publication) error {
+	if in.Snapshot.Timezone == "" {
+		in.Snapshot.Timezone = s.timezone
+	}
 	doc, err := json.Marshal(in.Document)
 	if err != nil {
 		return err

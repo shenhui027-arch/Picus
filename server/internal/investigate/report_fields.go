@@ -1,7 +1,6 @@
 package investigate
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -103,7 +102,7 @@ func checkPageFields(args json.RawMessage, steps []agent.Step) error {
 // Result and FullResult before either is saved. A successful call alone does not mean normal.
 func pageStep(ref string, step agent.Step, reportID int64) pages.Source {
 	var raw json.RawMessage
-	if value := cmp.Or(step.FullResult, step.Result); json.Valid([]byte(value)) {
+	if value := step.ResultContent(); json.Valid([]byte(value)) {
 		raw = json.RawMessage(value)
 	}
 	state := "unknown"

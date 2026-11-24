@@ -6,17 +6,19 @@ import { Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { Expand } from '../../mcp/parts';
 import { formatMetricValue, parseSafeInlineMarkdown, sliceByUtf8Bytes } from '../format';
-import type { Interpolation } from '../types';
+import { useEvidenceFinding, useEvidenceToolLabel } from '../labels';
+import type { EvidenceRowData, Interpolation } from '../types';
 
 export interface RefSourceMeta {
   kind: string;
-  summary?: string;
   finding?: string;
   state?: string;
+  evidence?: EvidenceRowData;
 }
 
 export interface PageRenderContextValue {
   sources: Map<string, RefSourceMeta>;
+  timezone?: string;
   onInspectRef?: (ref: string) => void;
 }
 
@@ -24,7 +26,7 @@ export const PageRenderContext = createContext<PageRenderContextValue>({
   sources: new Map(),
 });
 
-export function usePageRenderContext() {
+export function usePageRenderContext(): PageRenderContextValue {
   return useContext(PageRenderContext);
 }
 
@@ -76,12 +78,14 @@ function RefBadge({
   onInspect?: (ref: string) => void;
 }) {
   const { t } = useTranslation('reports');
-  const detail = meta?.finding || meta?.summary || '';
+  const formatFinding = useEvidenceFinding();
+  const toolLabel = useEvidenceToolLabel();
+  const detail = meta?.evidence ? formatFinding(meta.evidence) : meta?.finding;
   const tooltip = (
     <span className="flex flex-col gap-0.5">
       <span className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-fg">
         <span>{refId}</span>
-        {meta?.kind && <span className="font-sans font-normal text-muted">· {meta.kind}</span>}
+        {meta?.kind && <span className="font-sans font-normal text-muted">· {toolLabel(meta.kind)}</span>}
       </span>
       {detail && <span className="line-clamp-3 text-[11px] leading-4 text-muted">{detail}</span>}
       {onInspect && <span className="text-[10px] text-accent-fg">{t('blocks.clickToInspectRef')}</span>}
@@ -121,6 +125,8 @@ export function RefChips({
 }) {
   const { t } = useTranslation('reports');
   const { sources, onInspectRef } = usePageRenderContext();
+  const formatFinding = useEvidenceFinding();
+  const toolLabel = useEvidenceToolLabel();
   if (!refs || refs.length === 0) return null;
   const unique = [...new Set(refs.filter(Boolean))];
   if (unique.length === 0) return null;
@@ -153,10 +159,10 @@ export function RefChips({
                   <>
                     <span className="flex items-center gap-1.5">
                       <span className="rounded bg-panel-2 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-fg">{ref}</span>
-                      {meta?.kind && <span className="font-mono text-[11px] text-dim">{meta.kind}</span>}
+                      {meta?.kind && <span className="text-[11px] text-dim">{toolLabel(meta.kind)}</span>}
                     </span>
-                    {(meta?.finding || meta?.summary) && (
-                      <span className="line-clamp-2 text-xs leading-4 text-muted">{meta.finding || meta.summary}</span>
+                    {(meta?.evidence || meta?.finding) && (
+                      <span className="line-clamp-2 text-xs leading-4 text-muted">{meta.evidence ? formatFinding(meta.evidence) : meta.finding}</span>
                     )}
                   </>
                 );

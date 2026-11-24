@@ -12,6 +12,20 @@ func testSource(kind, result string) Source {
 	return Source{Kind: kind, MinRole: "viewer", SourceType: "report", SourceID: 1, Result: json.RawMessage(result)}
 }
 
+func TestTextBlockRejectsToolOutput(t *testing.T) {
+	for _, body := range []string{
+		`<｜DSML｜ invoke name="publish_page">`, `结果 ‹｜DSML｜tool_calls›`, `&lt;|DSML|invoke name="publish_page"&gt;`,
+		`<tool_call>{}</tool_call>`, `[{"type":"chart"}]`, `趋势如下 {"blocks":[]}`, "```json\n[1,2]\n```",
+	} {
+		doc := Document{Header: Header{Title: "趋势"}, Blocks: []Block{{Type: "text", Body: body}}}
+		_, err := Validate(doc, "zh-CN")
+		var issue Issue
+		if !errors.As(err, &issue) || issue.At != "blocks[0].body" || issue.Code != "schema_invalid" {
+			t.Errorf("accepted protocol text %q or returned wrong error: %v", body, err)
+		}
+	}
+}
+
 func TestBlockValidationAndResolution(t *testing.T) {
 	sources := map[string]Source{
 		"E1":               testSource("query_promql", `{"mode":"instant","query":"latency_seconds","total":1,"items":[{"labels":{"job":"api"},"value":2}]}`),

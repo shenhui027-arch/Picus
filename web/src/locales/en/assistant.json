@@ -298,5 +298,49 @@
     "running": "Compacting…",
     "done": "Earlier conversation compacted",
     "failed": "Compaction failed: {{error}}"
+  },
+  "pages": {
+    "publishing": "Generating structured page…",
+    "retrying": "Verifying references and refining page layout…",
+    "fallback": "Page output did not pass validation; kept full text reply instead.",
+    "untitled": "Page #{{id}}",
+    "open": "Open",
+    "share": "Share",
+    "notesSummary_one": "{{count}} notice or omitted block",
+    "notesSummary_other": "{{count}} notices or omitted blocks",
+    "droppedLabel": "Omitted blocks: "
+  },
+  "citations": {
+    "sourceRef": "Evidence ref {{ref}}",
+    "moreAria": "Show {{count}} more references",
+    "popoverTitle": "Linked evidence"
+  },
+  "unconfirmed": {
+    "summary": "{{title}} ({{count}})"
+  },
+  "templates": {
+    "selectedChip": "Template: {{name}}",
+    "clear": "Clear template",
+    "menuLabel": "Report templates",
+    "slashHint": "Pick a report template (↑↓ navigate, Enter select)",
+    "noMatch": "No matching templates",
+    "toolbarLabel": "Template",
+    "toolbarTooltip": "Choose a report template or type /"
+  },
+  "convert": {
+    "actionConversation": "Save as report",
+    "actionTurn": "Convert to report",
+    "title": "Convert conversation to report",
+    "descriptionConversation": "Pick a template to turn this conversation's verified findings into a shareable report.",
+    "descriptionTurn": "Pick a template to turn this reply and its linked evidence into a shareable report.",
+    "selectTemplate": "Select a report template",
+    "loadingTemplates": "Loading templates…",
+    "templatesFailed": "Could not load templates",
+    "cancel": "Cancel",
+    "submit": "Generate report",
+    "generating": "Generating…",
+    "success": "Report created. Open it now or review omitted blocks below.",
+    "close": "Done",
+    "failed": "Could not generate report"
   }
 }

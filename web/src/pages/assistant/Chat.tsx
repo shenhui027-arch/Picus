@@ -7,7 +7,10 @@ import { ApiError } from '../../lib/api';
 import type { PageSubject } from '../../lib/assistantDock';
 import { useMe } from '../../lib/session';
 import { Button, buttonClass, EmptyState, Tooltip, toast } from '../../ui';
+import { usePageTemplates } from '../reports/api';
+import type { PageTemplate } from '../reports/types';
 import { Composer, type ComposerSettings } from './Composer';
+import { ConvertReportDialog } from './ConvertReportDialog';
 import { MessageList, type ShownMessage } from './MessageList';
 import { unusedSteers } from './activity';
 import { conversationKey, conversationsKey, createConversation, discardConversation, fetchConversation, fetchEarlier, fetchStep, steerReply, stopReply, useChatModels, useConversation } from './api';
@@ -107,6 +110,8 @@ export interface ChatHeader {
   busy: boolean;
   canNew: boolean;
   onNew: () => void;
+  canConvert: boolean;
+  onConvert: () => void;
 }
 
 interface ChatProps {
@@ -121,19 +126,27 @@ interface ChatProps {
   onDismissSubject?: () => void;
   /** Text to place in the input (never sent on its own); applied whenever `seq` changes. */
   prompt?: { seq: number; text: string } | null;
+  /** Optional template key pre-selected from URL (?template=...). */
+  initialTemplateKey?: string;
+  onTemplateConsumed?: () => void;
   /** The input, for a caller that moves focus into it. */
   inputRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
 /** One conversation: its messages, the stream of the reply being written, and the input. Shared by the page and the drawer. */
-export function Chat({ id, onOpen, variant, header, subject = null, onDismissSubject, prompt, inputRef: givenInputRef }: ChatProps) {
+export function Chat({ id, onOpen, variant, header, subject = null, onDismissSubject, prompt, initialTemplateKey, onTemplateConsumed, inputRef: givenInputRef }: ChatProps) {
   const client = useQueryClient();
   const { t, i18n } = useTranslation('assistant');
+  const { t: tReports } = useTranslation('reports');
   const me = useMe();
   const models = useChatModels();
   const detail = useConversation(id);
+  const templatesQuery = usePageTemplates(true);
+  const templateItems = templatesQuery.data?.items ?? [];
 
   const [draft, setDraft] = useState('');
+  const [selectedTemplate, setSelectedTemplate] = useState<PageTemplate | null>(null);
+  const [convertState, setConvertState] = useState<{ open: boolean; messageId?: number }>({ open: false });
   const [liveState, setLiveState] = useState<LiveState | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   // The reply a retry replaces: hidden from the moment the retry starts.
@@ -351,8 +364,29 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     void replyRef.current(null, { messageId, optionId, label });
   }, [inputRef]);
 
+  const onTemplateConsumedRef = useRef(onTemplateConsumed);
+  onTemplateConsumedRef.current = onTemplateConsumed;
+
+  useEffect(() => {
+    if (!initialTemplateKey || templateItems.length === 0) return;
+    const match = templateItems.find(item => item.key === initialTemplateKey);
+    if (match) setSelectedTemplate(match);
+    onTemplateConsumedRef.current?.();
+  }, [initialTemplateKey, templateItems]);
+
   /** Sends `text`, answers a question with `answer`, or with neither retries the last reply; all stream the same way. */
   async function reply(text: string | null, answer?: Answering) {
+    const lang = i18n.resolvedLanguage ?? 'zh-CN';
+    const activeTpl = text !== null && !answer ? selectedTemplate : null;
+    const outgoingText =
+      text !== null && activeTpl
+        ? (() => {
+            const tplName = tReports(`templates.titles.${activeTpl.key}`, { defaultValue: activeTpl.title || activeTpl.key });
+            return lang.startsWith('en')
+              ? `[Template: ${activeTpl.key} (${tplName})]\n\n${text}`
+              : `[使用报告模板：${activeTpl.key}（${tplName}）]\n\n${text}`;
+          })()
+        : text;
     setSendError(null);
     setNoModel(false);
     setBusy(true);
@@ -363,15 +397,18 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     sendingRef.current = id ?? 'pending';
     steersRef.current = [];
     const key = `out-${++sentCount.current}`;
-    setPending({ key, text: text ?? '' });
+    setPending({ key, text: outgoingText ?? '' });
     if (answer) setAnswering(answer);
     else if (text === null) setReplacing(retryId);
-    else setDraft('');
+    else {
+      setDraft('');
+      setSelectedTemplate(null);
+    }
     follow.toBottom();
     let convId = id;
     // The reply's message, once the server has started it.
     let replyId: number | null = null;
-    const options: ReplyOptions = { model_id: model?.id ?? null, use_knowledge: useKnowledge, reasoning, language: i18n.resolvedLanguage ?? 'zh-CN' };
+    const options: ReplyOptions = { model_id: model?.id ?? null, use_knowledge: useKnowledge, reasoning, language: lang };
     const context: ReplyContext | undefined = answer ? undefined : text === null ? (retryId === null ? undefined : contextsRef.current.get(retryId))
       : subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
     if (context) options.context = context;
@@ -399,7 +436,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
       const onEvent = (event: StreamEvent) => {
         if (event.type === 'start') {
           replyId = event.assistant_message.id;
-          if (text !== null) keysRef.current.set(event.user_message.id, `${key}-u`);
+          if (outgoingText !== null) keysRef.current.set(event.user_message.id, `${key}-u`);
           keysRef.current.set(event.assistant_message.id, `${key}-a`);
           contextsRef.current.set(event.assistant_message.id, context);
           void client.invalidateQueries({ queryKey: conversationsKey });
@@ -408,7 +445,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
       };
       const finished = answer
         ? await answerQuestion(target, answer.messageId, answer.optionId, options, controller.signal, onEvent)
-        : text === null ? await retryReply(target, options, controller.signal, onEvent) : await sendMessage(target, text, options, controller.signal, onEvent);
+        : outgoingText === null ? await retryReply(target, options, controller.signal, onEvent) : await sendMessage(target, outgoingText, options, controller.signal, onEvent);
       if (!mine()) return;
       await pacer.flush();
       if (!finished && mine()) setSendError(t('page.interrupted'));
@@ -487,9 +524,16 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   const canNew = id !== undefined || draft !== '';
   const startNew = () => {
     setDraft('');
+    setSelectedTemplate(null);
+    setConvertState({ open: false });
     setSendError(null);
     onOpen(undefined);
   };
+  const numericConvId = id !== undefined && /^\d+$/.test(id);
+  const canConvert =
+    numericConvId
+    && !working
+    && messages.some(({ message }) => message.role === 'assistant' && message.id > 0 && message.model_name !== '');
   // The page's blank conversation: the welcome and the input sit together in the middle, until the first message.
   // Not while a send is under way: between the conversation being created and the view moving to it there
   // can be a render with nothing to show, and the input must not bounce back to the middle for it.
@@ -536,9 +580,10 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   } else {
     body = (
       <MessageList
-        conversationId={id === undefined || !/^\d+$/.test(id) ? undefined : Number(id)}
+        conversationId={numericConvId ? Number(id) : undefined}
         messages={messages}
         liveId={live?.assistant.id ?? (tail.length > 0 ? -2 : (elsewhere?.id ?? null))}
+        livePageState={live?.pageState}
         notices={live?.notices ?? []}
         loadStep={fetchStep}
         earlier={hasMore ? { loading: loadingEarlier, error: earlierError, onLoad: () => void loadEarlier() } : undefined}
@@ -548,6 +593,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         answering={answering}
         onAnswer={working ? undefined : answerOne}
         compactions={detail.data?.compactions}
+        onConvertMessage={canConvert ? (messageId => setConvertState({ open: true, messageId })) : undefined}
       />
     );
   }
@@ -557,7 +603,16 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   return (
     // A size container: the welcome grid and the input's toolbar fit the width they are given, not the window's.
     <div className="@container flex h-full flex-col">
-      {header({ id, title, busy: working, canNew, onNew: startNew, onBeforeDelete: () => working && stop() })}
+      {header({
+        id,
+        title,
+        busy: working,
+        canNew,
+        onNew: startNew,
+        canConvert,
+        onConvert: () => setConvertState({ open: true }),
+        onBeforeDelete: () => working && stop(),
+      })}
       {centered && <div aria-hidden className="min-h-0 flex-1" />}
       <div
         className={`relative min-h-0 ${centered ? 'flex-initial' : 'flex-1'} ${
@@ -625,6 +680,9 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
           }}
           subject={subject}
           onDismissSubject={onDismissSubject}
+          templates={templateItems}
+          template={selectedTemplate}
+          onTemplateChange={setSelectedTemplate}
           usage={detail.data?.usage}
           replied={messages.some(({ message }) => message.role === 'assistant' && message.id > 0)}
           onSend={() => void reply(draft.trim())}
@@ -634,6 +692,16 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         {centered && !missing && <Examples onPick={pick} className="ui-reveal mx-auto w-full max-w-[848px] px-6 pb-2 pt-5" />}
       </div>
       {centered && <div aria-hidden className="min-h-0 flex-[1.4]" />}
+      {numericConvId && (
+        <ConvertReportDialog
+          open={convertState.open}
+          onOpenChange={open => setConvertState(s => ({ ...s, open }))}
+          conversationId={id!}
+          messageId={convertState.messageId}
+          defaultTemplateKey={selectedTemplate?.key}
+          language={i18n.resolvedLanguage ?? 'zh-CN'}
+        />
+      )}
     </div>
   );
 }

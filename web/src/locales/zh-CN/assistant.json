@@ -292,5 +292,48 @@
     "running": "正在压缩…",
     "done": "已压缩较早的对话",
     "failed": "压缩失败：{{error}}"
+  },
+  "pages": {
+    "publishing": "正在生成结构化页面…",
+    "retrying": "正在校验引用并修正页面结构…",
+    "fallback": "页面结构未能通过校验，已为你保留完整文字结论。",
+    "untitled": "页面 #{{id}}",
+    "open": "打开页面",
+    "share": "分享",
+    "notesSummary": "{{count}} 项提示或已省略区块",
+    "droppedLabel": "已省略区块："
+  },
+  "citations": {
+    "sourceRef": "证据依据 {{ref}}",
+    "moreAria": "展开其余 {{count}} 条引用",
+    "popoverTitle": "关联证据"
+  },
+  "unconfirmed": {
+    "summary": "{{title}}（{{count}} 项）"
+  },
+  "templates": {
+    "selectedChip": "模板：{{name}}",
+    "clear": "清除模板",
+    "menuLabel": "报告模板",
+    "slashHint": "选择报告模板（↑↓ 切换，Enter 确认）",
+    "noMatch": "没有匹配的模板",
+    "toolbarLabel": "模板",
+    "toolbarTooltip": "选择报告模板或输入 /"
+  },
+  "convert": {
+    "actionConversation": "转成报告",
+    "actionTurn": "转成报告",
+    "title": "对话转成结构化报告",
+    "descriptionConversation": "选择模板，将当前会话中的调查依据与结论固定为可分享的报告。",
+    "descriptionTurn": "选择模板，将该轮回复及关联依据固定为结构化报告。",
+    "selectTemplate": "选择报告模板",
+    "loadingTemplates": "正在加载模板…",
+    "templatesFailed": "模板列表加载失败",
+    "cancel": "取消",
+    "submit": "生成报告",
+    "generating": "生成中…",
+    "success": "报告已生成，可直接打开或查看省略说明。",
+    "close": "完成",
+    "failed": "生成报告失败"
   }
 }

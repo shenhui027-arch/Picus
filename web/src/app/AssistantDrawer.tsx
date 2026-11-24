@@ -67,7 +67,7 @@ export function AssistantEntry({ folded = false }: { folded?: boolean }) {
  * the page's right edge. Once opened it stays mounted, so closing it or changing pages neither stops
  * a reply being written nor loses the draft.
  */
-export function AssistantDrawer() {
+export function AssistantDrawer({ documentScroll = false }: { documentScroll?: boolean } = {}) {
   const { t } = useTranslation();
   const { open } = useAssistantDock();
   const { pathname } = useLocation();
@@ -125,7 +125,7 @@ export function AssistantDrawer() {
   return (
     <div
       // Clips the panel while it slides; the left inset leaves room for the floating shadow.
-      className={`fixed inset-y-0 right-0 z-40 w-[min(440px,100vw)] [clip-path:inset(0_0_0_-64px)] dock:relative dock:z-auto dock:w-[440px] dock:shrink-0 dock:[clip-path:inset(0)] ${shown ? '' : 'invisible dock:w-0'}`}
+      className={`fixed inset-y-0 right-0 z-40 w-[min(440px,100vw)] [clip-path:inset(0_0_0_-64px)] dock:z-auto dock:w-[440px] dock:shrink-0 dock:[clip-path:inset(0)] print:hidden ${documentScroll ? 'dock:sticky dock:top-0 dock:h-dvh dock:self-start' : 'dock:relative'} ${shown ? '' : 'invisible dock:w-0'}`}
     >
       <aside
         ref={asideRef}

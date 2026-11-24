@@ -80,6 +80,16 @@
     "copyKey": "复制模板标识",
     "openInspections": "前往巡检",
     "useInAssistant": "去对话中生成",
+    "anyReadSource": "任意已授权的只读结果",
+    "notes": {
+      "general-analysis": "按引用顺序取首组可绘时序。至少有两个可核验数值才显示指标卡，最多四项。依据表收录可用结果，无依据时直接用文字回答。",
+      "trend-comparison": "取第一组时序，按来源标签绘制最多三条同单位序列。单序列仍可绘制，无时序时转通用分析。",
+      "error-latency-dual-axis": "识别错误比例或百分比以及带时间单位的延迟时序。错误率在左、延迟在右，只有一路时使用单轴。",
+      "top-n-ranking": "取第一组有效分类或即时向量，按真实数值降序取前十项。分类数据缺失时转通用分析。",
+      "distribution-heatmap": "接受平台坐标点或一组按 le 分桶的 PromQL 时序。桶按上界排列，保留累计值和空洞。数据不足时转通用分析。",
+      "capacity-waterline": "仪表只接收可确认的比例或百分比。面积图取第一组时序并保留原单位，两块独立降级。",
+      "before-after": "按观测时间配对互不重叠的同对象、同指标、同单位结果。缺任一侧或口径不同时只保留可引用依据。"
+    },
     "entrypoints": {
       "investigation": "根因调查",
       "inspection": "定时巡检",
@@ -97,6 +107,13 @@
       "security_scan": "安全扫描"
     },
     "titles": {
+      "general-analysis": "通用分析",
+      "trend-comparison": "趋势对比",
+      "error-latency-dual-axis": "错误率与延迟",
+      "top-n-ranking": "TopN 排行",
+      "distribution-heatmap": "分布热力图",
+      "capacity-waterline": "容量与水位",
+      "before-after": "变更前后对比",
       "rca-investigation": "故障根因调查",
       "service-error-spike": "服务错误率突增诊断",
       "latency-degradation": "接口延迟劣化分析",
@@ -112,6 +129,13 @@
       "cert-and-dep-expiry": "证书到期与外部依赖巡检"
     },
     "summaries": {
+      "general-analysis": "一页汇总结论、指标、趋势和依据",
+      "trend-comparison": "对比同组同单位时序",
+      "error-latency-dual-axis": "双轴查看错误率与延迟",
+      "top-n-ranking": "按观测值列出前十个分类",
+      "distribution-heatmap": "查看分布坐标或实际累计桶",
+      "capacity-waterline": "查看当前水位和容量历史",
+      "before-after": "对比同一测量的前后两个时窗",
       "rca-investigation": "结论头条、五维候选排序、关键依据表、推翻清单与时间线",
       "service-error-spike": "5xx 飙升归因：指标对照、错误模式、依赖拓扑与局部日志",
       "latency-degradation": "慢响应定位：P50/P95/P99 分位、耗时分布与关键调用链瀑布",
@@ -140,7 +164,8 @@
     "historicalNotice": "正在查看历史版本 v{{version}}（当前最新为 v{{latest}}）。",
     "backToLatest": "回到最新版本",
     "partialNotice": "受当前角色的数据权限限制，部分受限数据源的积木仅显示脱敏占位或摘要。",
-    "warningsTitle": "核对提示（{{count}}）"
+    "warningsTitle": "核对提示（{{count}}）",
+    "warningsChip": "核对提示 · {{count}}"
   },
   "share": {
     "title": "可见范围与分享",
@@ -178,9 +203,13 @@
     "failed": "恢复失败"
   },
   "warnings": {
-    "interpolation_invalid": "文中数字与后端观测结果未能对齐，已按原样展示。",
-    "number_unverified": "该数值未命中受信任的工具字段记录，请核对原文依据。",
-    "number_conflict": "陈述中的数值与工具实测值存在偏差，请以注册字段为准。"
+    "interpolation_invalid": "有些数值无法从观测记录中填入。",
+    "number_unverified": "报告中的部分数值未能从引用的依据中核实。",
+    "number_conflict": "报告中的数值与引用的实测值有出入。",
+    "template_data_missing": "部分区块缺少必要的观测数据，已省略。",
+    "template_fallback": "所选模板没有匹配的数据，本报告使用通用分析布局。",
+    "text_truncated": "部分报告文字已缩短。",
+    "generic": "使用这份报告前，请核对引用的依据。"
   },
   "blocks": {
     "interpolatedValue": "已校对实测数值：{{value}}",
@@ -261,7 +290,23 @@
       "empty": "无结果",
       "unknown": "未知"
     },
-    "noFinding": "未记发现摘要",
+    "noFinding": "暂无发现摘要",
+    "latest": "{{label}} · 最新 {{value}}",
+    "observation": "{{label}} · {{value}}",
+    "tools": {
+      "platform": "平台数据",
+      "report": "调查报告",
+      "incident": "事件记录",
+      "inspection_run": "巡检结果"
+    },
+    "counts": {
+      "series": "{{value}} 条指标序列",
+      "logLines": "{{value}} 条日志",
+      "errorLines": "{{value}} 条错误",
+      "traces": "{{value}} 条调用链",
+      "errorTraces": "{{value}} 条含错误",
+      "restarts": "{{value}} 次重启"
+    },
     "foldedNormal": "其余 {{count}} 项正常证据（已折叠）",
     "foldedEmpty": "{{count}} 项空结果（已折叠）"
   },
@@ -370,13 +415,103 @@
     "seriesAria": "时序折线图",
     "pieAria": "分布占比图",
     "heatmapAria": "热力图",
-    "scatterAria": "散点分布图"
+    "scatterAria": "散点分布图",
+    "showChart": "切回图表",
+    "showTable": "查看数据表",
+    "ariaSummary": "{{kind}}（{{summary}}）",
+    "kinds": {
+      "line": "折线图",
+      "area": "面积图",
+      "bar": "柱状图",
+      "stacked_bar": "堆叠柱状图",
+      "pie": "饼图",
+      "donut": "环形图",
+      "heatmap": "热力图",
+      "gauge": "仪表盘",
+      "progress": "进度条",
+      "scatter": "散点图",
+      "sankey": "桑基流向图"
+    },
+    "table": {
+      "metric": "指标",
+      "current": "当前值",
+      "value": "数值",
+      "category": "分类",
+      "share": "占比",
+      "series": "序列",
+      "from": "来源",
+      "to": "去向",
+      "time": "时间"
+    }
   },
   "thumb": {
     "noAnomaly": "未见明显异常",
     "eventsCount": "{{count}} 个时间点"
   },
   "pages": {
+    "panels": {
+      "metricTrend": "指标趋势",
+      "waterline": "当前水位",
+      "capacityTrend": "容量趋势",
+      "comparisonEvidence": "前后依据"
+    },
+    "metrics": {
+      "latest": "最新值",
+      "peak": "峰值",
+      "average": "平均值",
+      "change": "较首点变化",
+      "current": "当前值",
+      "shownItems": "显示项数",
+      "shownCells": "显示单元数",
+      "shownPoints": "显示点数",
+      "maximum": "最大值",
+      "observed": "观测值",
+      "duration": "耗时",
+      "logVolume": "日志量",
+      "restarts": "重启次数"
+    },
+    "signals": {
+      "errorRate": "{{prefix}}错误率{{suffix}}",
+      "latency": "{{prefix}}延迟{{suffix}}",
+      "quantileLatency": "{{prefix}}{{quantile}} 延迟{{suffix}}",
+      "series": "序列{{suffix}}"
+    },
+    "slots": {
+      "conclusion": "调查指标",
+      "impact": "影响对象",
+      "scope": "观测范围",
+      "error_rate": "错误率",
+      "qps": "每秒请求数",
+      "error_groups": "错误分组",
+      "p50": "P50 延迟",
+      "p95": "P95 延迟",
+      "p99": "P99 延迟",
+      "baseline": "基线",
+      "restarts": "重启次数",
+      "memory": "内存用量",
+      "memory_limit": "内存限额",
+      "image": "容器镜像",
+      "window": "故障时间窗",
+      "levels": "日志级别",
+      "patterns": "日志模式",
+      "health": "基础设施健康度",
+      "incidents": "事件",
+      "run": "巡检结果",
+      "cluster": "集群",
+      "nodes": "节点",
+      "pods": "Pod",
+      "mounts": "挂载点",
+      "growth": "存储增长",
+      "resource_p95": "P95 使用率",
+      "instance": "实例",
+      "connections": "连接数",
+      "throughput": "吞吐量",
+      "latency": "延迟",
+      "backlog": "积压量",
+      "severity": "严重程度",
+      "expiry": "即将到期的证书",
+      "dependencies": "即将到期的依赖"
+    },
     "report": {
       "title": "调查报告",
       "refutation_checks": "推翻核验",
