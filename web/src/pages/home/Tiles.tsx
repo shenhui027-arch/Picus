@@ -118,7 +118,7 @@ export function Tiles({ incidents, assets, todo, components, viewer, onTodo, onC
     last = (
       <Tile
         onClick={onTodo} icon={ClipboardCheck} label={t('tiles.todo')}
-        value={todo.data ? sources.reduce((sum, source) => sum + source.total, 0) : todo.isError ? null : undefined}
+        value={todo.data ? todo.data.actionable_total : todo.isError ? null : undefined}
         note={failed ? { text: t('notes.partial'), tone: 'warn' } : approvals > 0 ? { text: t('notes.approvals', { count: approvals }) } : null}
       />
     );

@@ -177,25 +177,15 @@ func (s *store) remove(ctx context.Context, actor auth.User, id int64) error {
 	return nil
 }
 
-// recordTest stores the outcome of a connection test: status "ok" or the reason's code, its
-// params, the version, checked_at now. It does not touch updated_at (the client cache keys on it)
-// and is not audited: it changes no configuration.
-func (s *store) recordTest(ctx context.Context, id int64, result TestResult) error {
-	status, params := "ok", map[string]any{}
-	if !result.OK {
-		status = "failed"
-		if result.Reason != nil {
-			status = result.Reason.Code
-			if result.Reason.Params != nil {
-				params = result.Reason.Params
-			}
-		}
-	}
+// recordHealth updates the observation only if the same configuration still exists and no newer
+// probe has been stored. This changes no configuration.
+func (s *store) recordHealth(ctx context.Context, r row) error {
 	_, err := s.pool.Exec(ctx,
-		`UPDATE kube_clusters SET status = $2, status_params = $3, version = $4, checked_at = now() WHERE id = $1`,
-		id, status, params, result.Version)
+		`UPDATE kube_clusters SET status = $2, status_params = $3, version = $4, checked_at = $5
+		 WHERE id = $1 AND updated_at = $6 AND (checked_at IS NULL OR checked_at < $5)`,
+		r.ID, r.Status, r.StatusParams, r.Version, r.CheckedAt, r.UpdatedAt)
 	if err != nil {
-		return fmt.Errorf("record kube cluster test: %w", err)
+		return fmt.Errorf("record kube cluster health: %w", err)
 	}
 	return nil
 }

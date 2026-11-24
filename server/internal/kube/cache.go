@@ -54,6 +54,7 @@ type cache struct {
 
 type cacheKey struct {
 	cluster   int64
+	revision  time.Time
 	resource  string
 	namespace string
 }
@@ -191,9 +192,10 @@ func fetchAll[T any](ctx context.Context, c *clusterClient, resource string,
 // converted with conv as soon as its page arrives, so only the converted items are kept.
 func listCached[T, V any](ctx context.Context, m *Module, c *clusterClient, resource, namespace string,
 	list func(ctx context.Context, opts metav1.ListOptions) ([]T, string, error), conv func(*T) V) (listing[V], error) {
-	key := cacheKey{cluster: c.row.ID, resource: resource, namespace: namespace}
+	key := cacheKey{cluster: c.row.ID, revision: c.row.UpdatedAt, resource: resource, namespace: namespace}
 	return cached(ctx, m.cache, key, func(ctx context.Context) (listing[V], error) {
-		return fetchAll(ctx, c, resource, func(ctx context.Context, limit int64, cont string) ([]V, string, error) {
+		started := probeTime()
+		result, err := fetchAll(ctx, c, resource, func(ctx context.Context, limit int64, cont string) ([]V, string, error) {
 			items, next, err := list(ctx, metav1.ListOptions{Limit: limit, Continue: cont})
 			if err != nil {
 				return nil, "", err
@@ -204,6 +206,8 @@ func listCached[T, V any](ctx context.Context, m *Module, c *clusterClient, reso
 			}
 			return out, next, nil
 		})
+		m.recordResourceHealth(ctx, c.row, started, err, resource)
+		return result, err
 	})
 }
 

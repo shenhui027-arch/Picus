@@ -105,6 +105,8 @@ export type TodoSourceName = 'approvals' | 'incidents' | 'terminal' | 'requests'
 export interface HomeTodo {
   items: TodoItem[] | null;
   sources: { name: TodoSourceName; state: 'ok' | 'error'; total: number }[] | null;
+  actionable_total: number;
+  notification_total: number;
 }
 
 // Every block polls on its own and keeps what it shows while the next answer is on its way, so a

@@ -64,8 +64,10 @@ type TodoSource struct {
 }
 
 type todoResponse struct {
-	Items   []TodoItem   `json:"items"`
-	Sources []TodoSource `json:"sources"` // approvals, incidents, terminal, requests, inspections
+	Items             []TodoItem   `json:"items"`
+	Sources           []TodoSource `json:"sources"`
+	ActionableTotal   int          `json:"actionable_total"`
+	NotificationTotal int          `json:"notification_total"`
 }
 
 // todo answers what waits for the caller. A viewer can act on nothing, so they get empty lists and
@@ -202,11 +204,14 @@ func (m *Module) todo(w http.ResponseWriter, r *http.Request, user auth.User) {
 	} else {
 		inspectionTotal = 0
 	}
+	terminalTotal := len(groups[TodoTerminal])
+	body.ActionableTotal = approvalTotal + incidentTotal + terminalTotal + inspectionTotal
+	body.NotificationTotal = len(groups[TodoRejected]) + len(groups[TodoExpired])
 	body.Sources = []TodoSource{
 		{Source: sourceState("approvals", approvalsOK), Total: approvalTotal},
 		{Source: sourceState("incidents", incidentsOK), Total: incidentTotal},
-		{Source: sourceState("terminal", terminalOK), Total: len(groups[TodoTerminal])},
-		{Source: sourceState("requests", requestsOK), Total: len(groups[TodoRejected]) + len(groups[TodoExpired])},
+		{Source: sourceState("terminal", terminalOK), Total: terminalTotal},
+		{Source: sourceState("requests", requestsOK), Total: body.NotificationTotal},
 		{Source: sourceState("inspections", inspectionsOK), Total: inspectionTotal},
 	}
 	for _, kind := range []string{TodoApproval, TodoUnclaimed, TodoMine, TodoTerminal, TodoRejected, TodoExpired, TodoInspection} {

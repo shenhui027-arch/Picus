@@ -19,9 +19,10 @@ const (
 
 // ClusterSummary is the health of one connected cluster in a few numbers.
 type ClusterSummary struct {
-	ID   int64
-	Name string
-	Err  *Reason
+	ID        int64
+	Name      string
+	Err       *Reason
+	Unchecked bool
 	// A failed list is unknown, rather than an empty resource.
 	NodesKnown                      bool
 	Nodes, NodesReady, NodesUnknown int
@@ -41,9 +42,10 @@ type summaryCache struct {
 }
 
 type summaryEntry struct {
-	last    ClusterSummary
-	at      time.Time
-	reading *summaryRead
+	revision time.Time
+	last     ClusterSummary
+	at       time.Time
+	reading  *summaryRead
 }
 
 type summaryRead struct {
@@ -60,12 +62,22 @@ func (m *Module) Summaries(ctx context.Context) ([]ClusterSummary, error) {
 	var g errgroup.Group
 	for i, r := range rows {
 		g.Go(func() error {
-			out[i] = m.summaries.of(ctx, r, m.summary)
+			out[i] = m.summaryHealth(r, m.summaries.of(ctx, r, m.summary))
 			return nil
 		})
 	}
 	_ = g.Wait()
 	return out, nil
+}
+
+func (m *Module) summaryHealth(r row, summary ClusterSummary) ClusterSummary {
+	current := m.health.latest(r)
+	summary.Err = nil
+	summary.Unchecked = current.Status == ""
+	if current.Status != "" && current.Status != "ok" {
+		summary.Err = newReason(current.Status, current.StatusParams)
+	}
+	return summary
 }
 
 // of returns the summary of one cluster, waiting at most c.wait for read. A read that takes longer
@@ -75,9 +87,12 @@ func (m *Module) Summaries(ctx context.Context) ([]ClusterSummary, error) {
 func (c *summaryCache) of(ctx context.Context, r row, read func(context.Context, row) ClusterSummary) ClusterSummary {
 	c.mu.Lock()
 	e := c.entries[r.ID]
-	if e == nil {
-		e = &summaryEntry{}
-		c.entries[r.ID] = e
+	if e == nil || !e.revision.Equal(r.UpdatedAt) {
+		previous := e
+		e = &summaryEntry{revision: r.UpdatedAt}
+		if previous == nil || r.UpdatedAt.After(previous.revision) {
+			c.entries[r.ID] = e
+		}
 	}
 	pending := e.reading
 	if pending == nil {
@@ -91,6 +106,8 @@ func (c *summaryCache) of(ctx context.Context, r row, read func(context.Context,
 			pending.value = value
 			if value.Err == nil {
 				e.last, e.at = value, time.Now()
+			} else {
+				e.at = time.Time{}
 			}
 			e.reading = nil
 			close(pending.done)
@@ -120,6 +137,7 @@ func (m *Module) summary(ctx context.Context, r row) ClusterSummary {
 	c, err := m.clients.of(r)
 	if err != nil {
 		out.Err = reasonOf(err, "")
+		m.recordHealth(ctx, r, probeTime(), TestResult{Reason: out.Err}, false)
 		return out
 	}
 	var g errgroup.Group

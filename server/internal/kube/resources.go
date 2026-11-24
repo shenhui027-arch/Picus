@@ -82,6 +82,7 @@ func (m *Module) client(w http.ResponseWriter, r *http.Request) (*clusterClient,
 	}
 	c, err := m.clients.of(row)
 	if err != nil {
+		m.recordHealth(r.Context(), row, probeTime(), TestResult{Reason: reasonOf(err, "")}, false)
 		m.unavailable(w, r, err)
 		return nil, false
 	}
@@ -377,7 +378,7 @@ func (m *Module) listKind(ctx context.Context, c *clusterClient, kind, namespace
 // resource that cannot be listed (forbidden, resource_unsupported, or any other Reason) leaves its
 // section nil and is named in Missing; when every resource failed and some failure is a connection
 // problem (not forbidden or resource_unsupported), the route answers kube.unavailable instead of
-// an empty overview. Truncated names lists cut at maxObjects. Version comes from the cluster's last test.
+// an empty overview. Truncated names lists cut at maxObjects. Version comes from the shared health state.
 func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	ctx, cancel, c, ok := m.begin(w, r)
 	if !ok {
@@ -419,7 +420,7 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		return
 	}
 
-	ov := Overview{Version: c.row.Version, Workloads: map[string]*Tally{}, Missing: map[string]Reason{}}
+	ov := Overview{Version: m.health.latest(c.row).Version, Workloads: map[string]*Tally{}, Missing: map[string]Reason{}}
 	var oldest time.Time
 	miss := func(resource string, err error) { ov.Missing[resource] = *reasonOf(err, resource) }
 	for resource, truncated := range map[string]bool{
@@ -1042,6 +1043,7 @@ func (m *Module) podLogs(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 
 	limit := int64(maxLogBytes)
+	started := probeTime()
 	var raw []byte
 	err := c.do(ctx, func(ctx context.Context) error {
 		var err error
@@ -1050,6 +1052,7 @@ func (m *Module) podLogs(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		}).Do(ctx).Raw()
 		return err
 	})
+	m.recordResourceHealth(ctx, c.row, started, err, resPods)
 	switch {
 	case apierrors.IsNotFound(err):
 		notFound(w)
