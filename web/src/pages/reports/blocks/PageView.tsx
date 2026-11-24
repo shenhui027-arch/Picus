@@ -36,6 +36,7 @@ import {
   TextBlock,
 } from './CoreBlocks';
 import { resolveLineSeriesVisuals } from './chart/buildOption';
+import { ChartCoverageHint } from './chart/ChartCoverageHint';
 import { InterpolatedText, PageRenderContext, RefChips, usePageRenderContext, type RefSourceMeta } from './RichText';
 import {
   ChartBlock,
@@ -363,6 +364,8 @@ export function PageBlockCard({
   }
   const folded = Boolean(block.fold) && !staticMode;
   const showChartToggle = block.type === 'chart' && !folded && !preview && !staticMode;
+  const chart = block.type === 'chart' || block.type === 'sparkline' ? block.data as ChartBlockData | undefined : undefined;
+  const coverageHint = chart?.coverage && <ChartCoverageHint data={chart} staticMode={staticMode || preview} />;
 
   return (
     <section
@@ -392,6 +395,7 @@ export function PageBlockCard({
           </button>
           <Expand open={open} id={bodyId}>
             <div className="border-t border-panel-2 px-4 py-3">
+              {coverageHint && <div className="mb-1 flex justify-end">{coverageHint}</div>}
               <BlockBody block={block} compact={compact} preview={preview} staticMode={staticMode} />
             </div>
           </Expand>
@@ -402,6 +406,7 @@ export function PageBlockCard({
             <h2 className="m-0 min-w-0 flex-1 truncate text-[13px] font-semibold text-fg">
               <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
             </h2>
+            {coverageHint}
             {countLabel && <span className="font-mono text-xs tabular-nums text-dim">{countLabel}</span>}
             {block.truncated && (
               staticMode ? (

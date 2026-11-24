@@ -604,6 +604,15 @@
     "scatterAria": "散點分佈圖",
     "showChart": "切回圖表",
     "showTable": "檢視資料表",
+    "coverage": {
+      "summaryFull": "樣本覆蓋 {{window}}，{{total}} 條序列全部覆蓋",
+      "summaryPartial": "樣本覆蓋 {{window}}，{{total}} 條序列中 {{partial}} 條部分覆蓋",
+      "details": "樣本覆蓋明細",
+      "full": "完整覆蓋",
+      "partial": "部分覆蓋",
+      "observed": "實際 {{window}}",
+      "queried": "查詢 {{window}}"
+    },
     "ariaSummary": "{{kind}}（{{summary}}）",
     "kinds": {
       "line": "折線圖",

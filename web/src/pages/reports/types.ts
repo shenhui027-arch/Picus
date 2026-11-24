@@ -501,6 +501,11 @@ export interface ChartSeries {
   axis?: 0 | 1;
   semantic?: 'error' | 'warn' | 'info' | string;
   polarity?: 'lower_better' | 'higher_better' | 'neutral' | string;
+  coverage?: {
+    queried: [number, number];
+    observed: [number, number];
+    partial: boolean;
+  };
 }
 
 export interface ChartCategory {
@@ -559,6 +564,11 @@ export interface ChartBlockData {
   threshold?: ResolvedField;
   thresholds?: ChartThresholdLine[];
   highlight?: ChartHighlight;
+  coverage?: {
+    observed: [number, number];
+    total: number;
+    partial: number;
+  };
   series?: ChartSeries[];
   categories?: ChartCategory[];
   slices?: ChartSlice[];
