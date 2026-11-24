@@ -24,11 +24,21 @@ type snapshotAccess struct {
 	Sources    []permit            `json:"sources"`
 }
 
+type badgeIdentity struct{ ref, pick, ofRef string }
+
+func badgeID(b ResolvedField) badgeIdentity { return badgeIdentity{b.Ref, b.Pick, b.OfRef} }
+
+func badgeVisible(b ResolvedField, allowed []string) bool {
+	return slices.Contains(allowed, b.Ref) && (b.OfRef == "" || slices.Contains(allowed, b.OfRef))
+}
+
 func accessOf(s Snapshot) snapshotAccess {
 	a := snapshotAccess{Header: s.Header.Refs, TitleKey: s.Header.TitleKey, SummaryKey: s.Header.SummaryKey, Blocks: make(map[string][]string, len(s.Blocks)),
 		Sources: make([]permit, 0, len(s.Sources))}
 	for _, b := range s.Blocks {
-		a.Blocks[b.Key] = b.Refs
+		if b.State != "hidden" {
+			a.Blocks[b.Key] = b.Refs
+		}
 	}
 	for _, src := range s.Sources {
 		a.Sources = append(a.Sources, permit{src.Ref, src.MinRole, src.SourceType, src.SourceID, src.OwnerID})
@@ -110,19 +120,18 @@ func filterSnapshot(s Snapshot, allowed []string) (Snapshot, bool, bool) {
 		out.Header = ResolvedHeader{}
 	}
 	for _, b := range s.Header.Badges {
-		refs := []string{b.Ref}
-		if b.OfRef != "" {
-			refs = append(refs, b.OfRef)
-		}
-		if coversRefs(allowed, refs) {
+		if badgeVisible(b, allowed) {
 			out.Header.Badges = append(out.Header.Badges, b)
-			add(refs)
+			used[b.Ref] = true
+			if b.OfRef != "" {
+				used[b.OfRef] = true
+			}
 		} else {
 			partial = true
 		}
 	}
 	for _, b := range s.Blocks {
-		if coversRefs(allowed, b.Refs) {
+		if b.State != "hidden" && coversRefs(allowed, b.Refs) {
 			out.Blocks = append(out.Blocks, b)
 			add(b.Refs)
 		} else {

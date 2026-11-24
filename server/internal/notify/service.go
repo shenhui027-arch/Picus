@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -108,14 +109,16 @@ func (f *DeliveryFailure) Error() string {
 }
 
 type Service struct {
-	pool   *pgxpool.Pool
-	box    *secrets.Box
-	queue  *jobs.Queue
-	cfg    config.Config
-	log    *slog.Logger
-	loc    *time.Location
-	client *http.Client
-	bot    Bot // nil until UseBot
+	pool       *pgxpool.Pool
+	box        *secrets.Box
+	queue      *jobs.Queue
+	cfg        config.Config
+	log        *slog.Logger
+	loc        *time.Location
+	client     *http.Client
+	bot        Bot // nil until UseBot
+	pageReader func(context.Context, pgx.Tx, int64, int, int64) (title, path string, err error)
+	pageAcks   sync.Map // confirmed sends awaiting a committed delivery outcome
 
 	// retryAt overrides the queue's default backoff; tests use it to avoid waiting.
 	retryAt func(attempt int) time.Time
@@ -364,8 +367,11 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 	if err != nil {
 		return fmt.Errorf("load delivery: %w", err)
 	}
-	if status != "pending" && status != "retrying" {
+	if !waitingForSend(status) {
 		return nil // a duplicate or stale job must not send again
+	}
+	if event == pagePublished {
+		return s.sendPageDelivery(ctx, id, job.Attempt >= job.MaxAttempts)
 	}
 
 	var tx pgx.Tx
@@ -431,7 +437,7 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 		if err != nil {
 			return fmt.Errorf("lock email delivery: %w", err)
 		}
-		if status != "pending" && status != "retrying" {
+		if !waitingForSend(status) {
 			return nil
 		}
 

@@ -28,6 +28,11 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("POST "+base+"/{id}/templates", "viewer", s.savePersonalTemplate)
 	r.Handle("GET "+base+"/{id}", "viewer", s.detail)
 	r.Handle("GET "+base+"/{id}/versions/{version}", "viewer", s.detail)
+	r.Handle("GET "+base+"/{id}/diff", "viewer", s.diff)
+	r.Handle("GET "+base+"/{id}/versions/{version}/export", "viewer", s.exportVersion)
+	r.Handle("GET "+base+"/{id}/subscription", "viewer", s.subscription)
+	r.Handle("PUT "+base+"/{id}/subscription", "viewer", s.subscription)
+	r.Handle("DELETE "+base+"/{id}/subscription", "viewer", s.unsubscribe)
 	r.Handle("PATCH "+base+"/{id}/visibility", "viewer", s.visibility)
 	r.Handle("DELETE "+base+"/{id}", "viewer", s.remove)
 	r.Handle("POST "+base+"/{id}/restore", "admin", s.restore)
@@ -240,6 +245,9 @@ type pageDetail struct {
 	TemplateVersion  int       `json:"template_version,omitempty"`
 	PublishedAt      time.Time `json:"published_at"`
 	Snapshot         Snapshot  `json:"snapshot"`
+	headerVisible    bool
+	hiddenBlocks     map[string]bool
+	hiddenBadges     map[badgeIdentity]bool
 }
 
 func (s *Service) detail(w http.ResponseWriter, r *http.Request, u auth.User) {
@@ -247,18 +255,31 @@ func (s *Service) detail(w http.ResponseWriter, r *http.Request, u auth.User) {
 	var version int64
 	if raw := r.PathValue("version"); raw != "" {
 		var good bool
-		version, good = positiveID(raw)
-		valid = valid && good && version <= 2147483647
+		version, good = versionID(raw)
+		valid = valid && good
 	}
 	if !valid {
 		s.writeError(w, r, errNotFound)
 		return
 	}
+	p, err := readVersion(r.Context(), s.pool, id, version, u)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, p)
+}
+
+type pageQuerier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.User) (pageDetail, error) {
 	var p pageDetail
 	var incidentID *int64
 	var resolved, cover []byte
 	var allowed []string
-	err := scanSummary(s.pool.QueryRow(r.Context(), `SELECT `+summaryColumns+`,
+	err := scanSummary(db.QueryRow(ctx, `SELECT `+summaryColumns+`,
 		v.version, v.resolved, v.template_key, v.template_version, v.created_at, v.status, v.object, v.language, v.cover,
 		`+allowedSourceRefs("v.resolved::jsonb->'sources'")+`
 		FROM pages p `+sourceJoins+` JOIN page_versions v ON v.page_id = p.id
@@ -267,36 +288,52 @@ func (s *Service) detail(w http.ResponseWriter, r *http.Request, u auth.User) {
 		rolesOf(u), u.ID, u.Can("admin"), id, version), &p.pageSummary, &incidentID,
 		&p.Version, &resolved, &p.TemplateKey, &p.TemplateVersion, &p.PublishedAt, &p.Status, &p.Object, &p.Language, &cover, &allowed)
 	if err != nil {
-		s.writeError(w, r, err)
-		return
+		return p, err
 	}
 	var snapshot Snapshot
 	if err := json.Unmarshal(resolved, &snapshot); err != nil {
-		httpapi.Fail(s.log, w, r, err)
-		return
+		return p, err
 	}
-	shown, headerAllowed, partial := filterSnapshot(snapshot, allowed)
-	if len(shown.Blocks) == 0 {
-		s.writeError(w, r, errNotFound)
-		return
+	p.filterVersion(snapshot, allowed)
+	if len(p.Snapshot.Blocks) == 0 {
+		return p, errNotFound
 	}
-	p.Snapshot, p.Partial = shown, partial
-	p.Title, p.Summary = shown.Header.Title, shown.Header.Summary
-	p.TitleKey, p.SummaryKey = shown.Header.TitleKey, shown.Header.SummaryKey
 	if template, ok := templateVersion(p.TemplateKey, p.TemplateVersion); ok {
 		p.TemplateTitle, p.TemplateTitleKey = template.Title, template.titleKey()
 	}
-	if !headerAllowed {
-		p.Object = ""
-	}
-	p.Cover, err = visibleCover(cover, accessOf(snapshot).visibleBlocks(allowed))
+	p.Cover, err = visibleCover(cover, accessOf(p.Snapshot).visibleBlocks(allowed))
 	if err != nil {
-		httpapi.Fail(s.log, w, r, err)
-		return
+		return p, err
 	}
 	p.link(u, incidentID)
 	p.VersionPath = p.Path + "/v/" + strconv.Itoa(p.Version)
-	httpapi.WriteJSON(w, http.StatusOK, p)
+	return p, nil
+}
+
+func (p *pageDetail) filterVersion(snapshot Snapshot, allowed []string) {
+	assignSnapshotKeys(snapshot.Blocks)
+	p.Snapshot, p.headerVisible, p.Partial = filterSnapshot(snapshot, allowed)
+	if p.Partial {
+		visible := accessOf(p.Snapshot).Blocks
+		p.hiddenBlocks = make(map[string]bool)
+		for _, block := range snapshot.Blocks {
+			if _, ok := visible[block.Key]; !ok {
+				p.hiddenBlocks[block.Key] = true
+			}
+		}
+		p.hiddenBadges = make(map[badgeIdentity]bool)
+		for _, badge := range snapshot.Header.Badges {
+			if !badgeVisible(badge, allowed) {
+				p.hiddenBadges[badgeID(badge)] = true
+			}
+		}
+	}
+	header := p.Snapshot.Header
+	p.Title, p.Summary = header.Title, header.Summary
+	p.TitleKey, p.SummaryKey = header.TitleKey, header.SummaryKey
+	if !p.headerVisible {
+		p.Object = ""
+	}
 }
 
 func positiveID(raw string) (int64, bool) {
@@ -304,8 +341,15 @@ func positiveID(raw string) (int64, bool) {
 	return id, err == nil && id > 0
 }
 
+func versionID(raw string) (int64, bool) {
+	id, ok := positiveID(raw)
+	return id, ok && id <= 2147483647
+}
+
 func (s *Service) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, errVersionUnavailable):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "pages.version_unavailable", "页面版本不可用")
 	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, errNotFound):
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "pages.not_found", "页面或版本不存在")
 	case errors.Is(err, errForbidden):

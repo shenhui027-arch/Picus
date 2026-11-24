@@ -208,9 +208,13 @@ func (f *feishu) sendText(ctx context.Context, to target, text string) error {
 	if err != nil {
 		return err
 	}
+	return f.sendTextOnce(ctx, to, text, key)
+}
+
+func (f *feishu) sendTextOnce(ctx context.Context, to target, text, deliveryID string) error {
 	// Entity handling in text messages still needs live verification.
 	text = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(text)
-	_, err = f.send(ctx, to, "text", map[string]string{"text": text}, key)
+	_, err := f.send(ctx, to, "text", map[string]string{"text": text}, deliveryID)
 	return err
 }
 

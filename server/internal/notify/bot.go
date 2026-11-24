@@ -11,6 +11,8 @@ type Bot interface {
 	// Deliver posts a notification into a chat of the bot. For an incident (incidentID != 0) the
 	// bot builds a card people can act on; anything else goes out as title and text.
 	Deliver(ctx context.Context, deliveryID int64, platform, chat string, incidentID int64, title, text string) error
+	BoundRecipientEnabled(platform string) bool
+	DeliverToBoundUser(ctx context.Context, deliveryID int64, platform, imUserID, title, text string) error
 }
 
 // UseBot lets channels of kind "imbot" deliver through the IM bot. Call it before serving.

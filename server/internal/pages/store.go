@@ -22,6 +22,7 @@ type Service struct {
 	retentionDays int
 	maxVersions   int
 	timezone      string
+	subscriptions subscriptionNotifier
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger, retentionDays, maxVersions int) *Service {
@@ -242,9 +243,15 @@ func (s *Service) saveVersion(ctx context.Context, tx pgx.Tx, id int64, version 
 	if receipt.RowsAffected() == 0 {
 		return nil
 	}
-	return auth.AuditDetailIn(ctx, tx, in.Actor, "pages.publish", pageTarget(id), map[string]any{
+	if err := auth.AuditDetailIn(ctx, tx, in.Actor, "pages.publish", pageTarget(id), map[string]any{
 		"version": version, "source_type": in.SourceType, "source_id": in.SourceID,
-	})
+	}); err != nil {
+		return err
+	}
+	if s.subscriptions != nil {
+		return s.subscriptions.QueuePagePublication(ctx, tx, id, version)
+	}
+	return nil
 }
 
 func native(kind string) bool { return kind == "investigation" || kind == "inspection" }
