@@ -1,11 +1,14 @@
-import { AlertTriangle, ChevronRight } from 'lucide-react';
+import { AlertTriangle, Check, ChevronRight, Copy } from 'lucide-react';
 import {
   Children,
   createContext,
   isValidElement,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
   useState,
+  type ComponentProps,
   type ReactElement,
   type ReactNode,
 } from 'react';
@@ -195,7 +198,7 @@ function tryExtractKvCards(children: ReactNode): { label: string; value: ReactNo
   if (headerCells.length !== 2) return null;
 
   const bodyRows = Children.toArray(tbody.props.children).filter(isValidElement) as ReactElement<{ children?: ReactNode }>[];
-  if (bodyRows.length < 2 || bodyRows.length > 6) return null;
+  if (bodyRows.length < 2 || bodyRows.length > 10) return null;
 
   const pairs: { label: string; value: ReactNode }[] = [];
   for (const row of bodyRows) {
@@ -203,10 +206,47 @@ function tryExtractKvCards(children: ReactNode): { label: string; value: ReactNo
     if (cells.length !== 2) return null;
     const keyText = extractPlainText(cells[0].props.children).trim();
     const valText = extractPlainText(cells[1].props.children).trim();
-    if (!keyText || !valText || keyText.length > 28 || valText.length > 42) return null;
+    if (!keyText || !valText || keyText.length > 32 || valText.length > 56) return null;
     pairs.push({ label: keyText, value: cells[1].props.children });
   }
   return pairs;
+}
+
+function CodePre({ children, ...props }: ComponentProps<'pre'>) {
+  const { t } = useTranslation('assistant');
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+
+  const copyCode = () => {
+    const text = extractPlainText(children);
+    if (!text || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopied(true);
+      window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopied(false), 1800);
+    });
+  };
+
+  return (
+    <div className="group/code relative">
+      <pre
+        {...props}
+        className="m-0 overflow-x-auto rounded-lg border border-line bg-code-bg px-3 py-2.5 pr-10 font-mono text-xs font-normal leading-[18px] text-code-fg [&_code]:rounded-none [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-xs"
+      >
+        {children}
+      </pre>
+      <button
+        type="button"
+        onClick={copyCode}
+        aria-label={copied ? t('message.copied') : t('message.copyCode')}
+        title={copied ? t('message.copied') : t('message.copyCode')}
+        className="motion-fast absolute right-2 top-2 grid size-6 place-items-center rounded border border-line bg-panel/90 text-dim opacity-0 transition-opacity hover:border-line-strong hover:text-fg focus-visible:opacity-100 group-hover/code:opacity-100"
+      >
+        {copied ? <Check size={12} className="text-ok" aria-hidden /> : <Copy size={12} aria-hidden />}
+      </button>
+    </div>
+  );
 }
 
 function AssistantMarkdownTable({ children }: { children?: ReactNode }) {
@@ -272,9 +312,7 @@ const assistantComponents: Components = {
   ol: ({ node: _node, ...props }) => <ol {...props} className="m-0 flex list-decimal flex-col gap-2 pl-5" />,
   ul: ({ node: _node, ...props }) => <ul {...props} className="m-0 flex list-disc flex-col gap-2 pl-5" />,
   li: ({ node: _node, ...props }) => <li {...props} className="[&>pre]:mt-1.5 [&>ol]:mt-2 [&>ul]:mt-2" />,
-  pre: ({ node: _node, ...props }) => (
-    <pre {...props} className="m-0 overflow-x-auto rounded-lg border border-line bg-code-bg px-3 py-2.5 font-mono text-xs font-normal leading-[18px] text-code-fg [&_code]:rounded-none [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-xs" />
-  ),
+  pre: ({ node: _node, ...props }) => <CodePre {...props} />,
   code: ({ node: _node, ...props }) => <code {...props} className="rounded bg-panel-2 px-1 font-mono text-[0.9em]" />,
   table: ({ node: _node, children }) => <AssistantMarkdownTable>{children}</AssistantMarkdownTable>,
   tr: ({ node: _node, ...props }) => <tr {...props} className="border-t border-panel-2 first:border-t-0 hover:bg-panel-2/35" />,

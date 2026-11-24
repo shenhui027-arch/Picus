@@ -12,11 +12,24 @@ import type { HomeAssets, HomeIncidents, HomeTodo } from './api';
 type Note = { text: string; tone?: 'bad' | 'warn' | 'quiet' } | null;
 const noteColor = { bad: 'text-bad-text', warn: 'text-warn', quiet: 'text-muted' };
 
+const tileSurface = {
+  bad: 'border-bad-line bg-bad-soft hover:border-bad',
+  warn: 'border-warn/40 bg-warn-soft/20 hover:border-warn/70',
+  accent: 'border-accent-fg/40 bg-accent-soft/25 hover:border-accent-fg/70',
+  neutral: 'border-line bg-panel hover:border-line-strong hover:bg-panel-2/50',
+};
+const tileLabelColor = {
+  bad: 'text-bad-text',
+  warn: 'text-warn',
+  accent: 'text-accent-text',
+  neutral: 'text-muted',
+};
+
 /**
  * One headline figure. `value` is undefined while it loads and null when it could not be read; a
  * string stands in for a figure that does not apply (nothing connected).
  */
-function Tile({ to, onClick, icon: Icon, label, value, total, note, alarm }: {
+function Tile({ to, onClick, icon: Icon, label, value, total, note, tone = 'neutral' }: {
   to?: string;
   onClick?: () => void;
   icon?: LucideIcon;
@@ -24,16 +37,15 @@ function Tile({ to, onClick, icon: Icon, label, value, total, note, alarm }: {
   value: number | string | null | undefined;
   total?: number;
   note?: Note;
-  /** The figure is bad news: the card takes the bad tone. */
-  alarm?: boolean;
+  tone?: 'bad' | 'warn' | 'accent' | 'neutral';
 }) {
   const { t } = useTranslation('home');
   const shownNote: Note = value === null ? { text: t('loadFailed'), tone: 'warn' } : note ?? null;
   const body = (
     <>
       <span className="flex items-center justify-between gap-2">
-        <span className={cx('motion-base truncate text-xs transition-colors', alarm ? 'text-bad-text' : 'text-muted')}>{label}</span>
-        {Icon && <Icon size={14} strokeWidth={1.8} aria-hidden className={cx('shrink-0 transition-colors', alarm ? 'text-bad-text' : 'text-dim/70 group-hover:text-muted')} />}
+        <span className={cx('motion-base truncate text-xs transition-colors', tileLabelColor[tone])}>{label}</span>
+        {Icon && <Icon size={14} strokeWidth={1.8} aria-hidden className={cx('shrink-0 transition-colors', tone === 'neutral' ? 'text-dim/70 group-hover:text-muted' : tileLabelColor[tone])} />}
       </span>
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
         {value === undefined ? (
@@ -54,7 +66,7 @@ function Tile({ to, onClick, icon: Icon, label, value, total, note, alarm }: {
   );
   const frame = cx(
     'group motion-fast flex min-w-0 flex-col gap-0.5 rounded-[10px] border px-3.5 py-3 text-left transition-[background-color,border-color,transform] active:scale-[0.99]',
-    alarm ? 'border-bad-line bg-bad-soft hover:border-bad' : 'border-line bg-panel hover:border-line-strong hover:bg-panel-2/50',
+    tileSurface[tone],
   );
   if (to) return <Link to={to} className={frame}>{body}</Link>;
   return <button type="button" onClick={onClick} className={frame}>{body}</button>;
@@ -76,6 +88,8 @@ export function Tiles({ incidents, assets, todo, components, viewer, onTodo, onC
   // A block counts as unread when the request failed with nothing kept, or the server could not read its source.
   const active = incidents.data ? (incidents.data.state === 'ok' ? incidents.data : null) : incidents.isError ? null : undefined;
   const p1 = active?.by_severity.P1 ?? 0;
+  const p2 = active?.by_severity.P2 ?? 0;
+  const pendingReviews = (active?.items ?? []).filter(item => item.finding?.status === 'awaiting_review').length;
 
   const hosts = assets.data?.items.find(asset => asset.kind === 'hosts');
   const hostValue = hosts ? (hosts.state === 'ok' ? hosts.ok + hosts.warn : hosts.state === 'absent' ? t('assets.absent') : null) : assets.isError ? null : undefined;
@@ -108,7 +122,7 @@ export function Tiles({ incidents, assets, todo, components, viewer, onTodo, onC
         onClick={onComponents} icon={Activity} label={t('tiles.components')}
         value={list ? list.filter(component => component.status === 'ok').length : components.isError ? null : undefined} total={list?.length}
         note={down > 0 ? { text: t('notes.down', { count: down }), tone: 'bad' } : null}
-        alarm={down > 0}
+        tone={down > 0 ? 'bad' : 'neutral'}
       />
     );
   } else {
@@ -119,18 +133,22 @@ export function Tiles({ incidents, assets, todo, components, viewer, onTodo, onC
     const actionableTotal = sources
       .filter(source => source.name !== 'requests')
       .reduce((sum, source) => sum + source.total, 0);
+    const todoValue = todo.data ? (todo.data.actionable_total ?? actionableTotal) : todo.isError ? null : undefined;
     last = (
       <Tile
         onClick={onTodo} icon={ClipboardCheck} label={t('tiles.todo')}
-        value={todo.data ? (todo.data.actionable_total ?? actionableTotal) : todo.isError ? null : undefined}
+        value={todoValue}
+        tone={typeof todoValue === 'number' && todoValue > 0 ? 'accent' : 'neutral'}
         note={
           failed
             ? { text: t('notes.partial'), tone: 'warn' }
             : approvals > 0
               ? { text: t('notes.approvals', { count: approvals }) }
-              : requestsTotal > 0
-                ? { text: t('notes.requests', { count: requestsTotal }) }
-                : null
+              : pendingReviews > 0
+                ? { text: t('notes.pendingReviews', { count: pendingReviews }) }
+                : requestsTotal > 0
+                  ? { text: t('notes.requests', { count: requestsTotal }) }
+                  : null
         }
       />
     );
@@ -140,8 +158,16 @@ export function Tiles({ incidents, assets, todo, components, viewer, onTodo, onC
     <div className="grid grid-cols-2 gap-3 @[720px]:grid-cols-4">
       <Tile
         to="/incidents" icon={Bell} label={t('tiles.incidents')} value={active === undefined ? undefined : active && active.total}
-        note={p1 > 0 ? { text: t('notes.p1', { count: p1 }), tone: 'bad' } : null}
-        alarm={p1 > 0}
+        note={
+          p1 > 0
+            ? { text: t('notes.p1', { count: p1 }), tone: 'bad' }
+            : p2 > 0
+              ? { text: t('notes.p2', { count: p2 }), tone: 'warn' }
+              : active && active.total === 0 && activeAlertsTotal === 0 && !active.stale && !incidents.isError
+                ? { text: t('notes.allClear'), tone: 'quiet' }
+                : null
+        }
+        tone={p1 > 0 ? 'bad' : p2 > 0 ? 'warn' : 'neutral'}
       />
       <Tile
         to="/incidents?view=alerts" icon={Flame} label={t('tiles.alerts')} value={active === undefined ? undefined : active && activeAlertsTotal}

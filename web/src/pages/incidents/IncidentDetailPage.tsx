@@ -33,6 +33,7 @@ import {
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { ReportPanel } from '../investigate/ReportPanel';
+import { Expand } from '../mcp/parts';
 import { usePostmortemStatuses, usePostmortemView } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { PostmortemPanel } from '../postmortem/PostmortemPanel';
@@ -371,13 +372,14 @@ function HeaderActions({
   const closeDisabledReason = reasonFor(closedReason);
   const silenceDisabled = silences.data?.configured === false || !canOperate || silences.isPending;
 
-  // Primary action: Acknowledge when firing & unassigned, otherwise Resolve.
+  // Primary action: Acknowledge when firing & unassigned, Resolve when active & assigned; hidden once resolved/closed.
+  const isActiveIncident = incident.status === 'firing' || incident.status === 'acknowledged';
   const primaryIsAck = incident.status === 'firing' && !incident.assignee;
   const loneIncident = canOperate && (!group || group.member_count <= 1);
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {primaryIsAck ? (
+      {isActiveIncident && (primaryIsAck ? (
         <WithReason reason={ackDisabledReason}>
           <Button
             size="sm"
@@ -399,7 +401,7 @@ function HeaderActions({
             {t('actions.resolve')}
           </Button>
         </WithReason>
-      )}
+      ))}
 
       {subject && <AskAssistant variant="button" subject={subject} />}
 
@@ -577,29 +579,39 @@ export function IncidentDetailPage() {
           ) : (
             incident.group_key && <GroupKey value={incident.group_key} compact />
           )}
-          {incident.service && (
-            <Badge tone="neutral"><span className="font-mono">{incident.service}</span></Badge>
-          )}
-          <Tooltip content={`${t('detail.started')} ${formatTime(incident.started_at, timezone)} · ${t('detail.lastSeen')} ${formatAgo(incident.last_seen_at)}`}>
-            <span tabIndex={0} className="inline-flex rounded">
-              <Badge tone="neutral">{t('detail.durationChip', { duration })}</Badge>
+          <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+            {incident.service && (
+              <span className="font-mono text-fg">{incident.service}</span>
+            )}
+            <Tooltip content={`${t('detail.started')} ${formatTime(incident.started_at, timezone)} · ${t('detail.lastSeen')} ${formatAgo(incident.last_seen_at)}`}>
+              <span tabIndex={0} className="rounded tabular-nums text-muted">
+                {t('detail.durationChip', { duration })}
+              </span>
+            </Tooltip>
+            <span aria-hidden className="text-dim">·</span>
+            {incident.firing_count > 0 ? (
+              <Badge tone="bad">
+                {t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}
+              </Badge>
+            ) : (
+              <span className="text-dim">
+                {t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}
+              </span>
+            )}
+            <span aria-hidden className="text-dim">·</span>
+            <span className={assigneeName(incident) ? 'font-medium text-fg' : 'text-dim'}>
+              {assigneeName(incident) ? assigneeName(incident) : t('unassigned')}
             </span>
-          </Tooltip>
-          <Badge tone={incident.firing_count > 0 ? 'bad' : 'neutral'}>
-            {t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}
-          </Badge>
-          <Badge tone={assigneeName(incident) ? 'info' : 'neutral'}>
-            {assigneeName(incident) ? assigneeName(incident) : t('unassigned')}
-          </Badge>
+          </span>
         </div>
         <CompactIncidentBrief incident={incident} alerts={alerts} />
       </header>
 
       <Sections incident={incident}>
-        <GroupPanel incident={incident} group={group} />
         <ReportPanel incidentId={incident.id} reportId={reportId} />
+        <GroupPanel incident={incident} group={group} />
         <div className="flex flex-wrap items-start gap-4">
-          <Panel title={<>{t('detail.timeline.title')} <span className="font-normal text-dim">· {t('detail.timeline.count', { count: timeline.length })}</span></>} className="min-w-0 flex-[999_1_520px]">
+          <Panel title={<>{t('detail.timeline.activityTitle')} <span className="font-normal text-dim">· {t('detail.timeline.count', { count: timeline.length })}</span></>} className="min-w-0 flex-[999_1_520px]">
             <ul className="text-[13px] leading-5">
               {timeline.map((entry, index) => (
                 <li key={entry.id} className="flex gap-3 border-t border-panel-2 px-4 py-2.5 first:border-t-0">
@@ -612,22 +624,44 @@ export function IncidentDetailPage() {
           </Panel>
           <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
             <AlertsPanel incident={incident} alerts={alerts} />
-            <Panel title={t('detail.labels.title')}>
-              <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-5 gap-y-1.5 px-4 py-3 text-[13px]">
-                <dt className="text-muted">{t('detail.labels.groupKey')}</dt>
-                <dd className="min-w-0"><GroupKey value={incident.group_key} /></dd>
-                {labels.map(([key, value]) => (
-                  <div key={key} className="contents">
-                    <dt className="font-mono text-xs leading-5 text-muted">{key}</dt>
-                    <dd className="font-mono text-xs leading-5 [overflow-wrap:anywhere]">{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </Panel>
+            <LabelsPanel groupKey={incident.group_key} labels={labels} />
           </div>
         </div>
       </Sections>
     </div>
+  );
+}
+
+function LabelsPanel({ groupKey, labels }: { groupKey: string; labels: [string, string][] }) {
+  const { t } = useTranslation('incidents');
+  const [open, setOpen] = useState(false);
+  const totalCount = labels.length + (groupKey ? 1 : 0);
+
+  return (
+    <section aria-label={t('detail.labels.title')} className="rounded-[10px] border border-line bg-panel">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(prev => !prev)}
+        className="motion-fast flex w-full items-center gap-2 px-4 py-3 text-left transition-colors hover:bg-panel-2/40"
+      >
+        <ChevronRight size={14} aria-hidden className={cx('motion-base shrink-0 text-dim transition-transform', open && 'rotate-90')} />
+        <span className="min-w-0 flex-1 text-sm font-semibold text-fg">{t('detail.labels.title')}</span>
+        <span className="font-mono text-xs tabular-nums text-dim">{t('detail.labels.count', { count: totalCount })}</span>
+      </button>
+      <Expand open={open}>
+        <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-5 gap-y-1.5 border-t border-panel-2 px-4 py-3 text-[13px]">
+          <dt className="text-muted">{t('detail.labels.groupKey')}</dt>
+          <dd className="min-w-0"><GroupKey value={groupKey} /></dd>
+          {labels.map(([key, value]) => (
+            <div key={key} className="contents">
+              <dt className="font-mono text-xs leading-5 text-muted">{key}</dt>
+              <dd className="font-mono text-xs leading-5 [overflow-wrap:anywhere]">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </Expand>
+    </section>
   );
 }
 

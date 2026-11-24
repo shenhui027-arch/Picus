@@ -201,7 +201,8 @@
     "partialNotice": "受當前角色的資料權限限制，部分受限資料來源的積木僅顯示脫敏佔位或摘要。",
     "warningsTitle": "核對提示（{{count}}）",
     "warningsChip": "核對提示 · {{count}}",
-    "moreActions": "更多操作"
+    "moreActions": "更多操作",
+    "openIncident": "前往原事件"
   },
   "diff": {
     "title": "版本差異",
@@ -570,6 +571,9 @@
   },
   "timeline": {
     "omitted": "其餘 {{count}} 個事件已摺疊",
+    "showMore_one": "展開其餘 {{count}} 條",
+    "showMore_other": "展開其餘 {{count}} 條",
+    "showLess": "收起時間線",
     "kinds": {
       "first_alert": "首次告警",
       "alert": "告警",

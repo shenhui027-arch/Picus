@@ -3,7 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDateTime, formatDuration } from '../../lib/format';
-import { Ago, Count, Swap, Tooltip, useArrivals, type Tone } from '../../ui';
+import { Ago, Badge, Count, Swap, Tooltip, useArrivals, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useIncidentGroups, type Incident } from '../incidents/api';
 import { assigneeName, incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
@@ -39,14 +39,17 @@ function Finding({ incident }: { incident: ActiveIncident }) {
   const { t } = useTranslation(['home', 'investigate']);
   const { finding } = incident;
   if (!finding || !hasFinding(incident)) return null;
-  const status = (
+  const needsConfirm = finding.status === 'awaiting_review';
+  const status = needsConfirm ? (
+    <Badge tone="accent">{t(`investigate:status.${finding.status}`)}</Badge>
+  ) : (
     <span className={cx('shrink-0 whitespace-nowrap', findingText[finding.status] ?? 'text-dim')}>
       {t(`investigate:status.${finding.status}`)}
     </span>
   );
   return (
     <Swap token={`${finding.status}:${finding.root_cause}:${finding.no_fault ?? ''}`} className="flex min-w-0 items-center gap-1.5">
-      <Dot tone={findingTone[finding.status]} className={finding.status === 'investigating' ? 'home-pulse' : undefined} />
+      {!needsConfirm && <Dot tone={findingTone[finding.status]} className={finding.status === 'investigating' ? 'home-pulse' : undefined} />}
       {status}
       {finding.root_cause && <span className="truncate text-muted">{finding.root_cause}</span>}
       {!finding.root_cause && finding.no_fault && (

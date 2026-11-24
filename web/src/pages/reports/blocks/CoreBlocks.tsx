@@ -12,7 +12,7 @@ import {
   Terminal,
   XCircle,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import {
@@ -219,6 +219,7 @@ export function StatsBlock({
           const { text, missing } = fieldDisplay(item, '—');
           const split = splitMetricValue(item.value, item.unit, '—');
           const isDelta = item.pick === 'series.delta' && !missing && typeof item.value === 'number';
+          const isWarnGap = item.pick === 'gaps' && !missing && typeof item.value === 'number' && item.value > 0;
           const label = resolveLabel(item.label_key, item.label, item.label_params) || item.pick;
           const tip = item.ref ? `${item.ref}${item.pick ? ` · ${item.pick}` : ''}` : '';
           const valueNode = (
@@ -250,7 +251,7 @@ export function StatsBlock({
                     className={cx(
                       'truncate font-mono font-semibold tabular-nums tracking-tight leading-none',
                       isStrip ? 'text-[22px]' : compact ? 'text-base' : 'text-xl',
-                      missing ? 'text-dim' : 'text-fg',
+                      isWarnGap ? 'text-warn' : missing ? 'text-dim' : 'text-fg',
                     )}
                   >
                     {split.num}
@@ -267,9 +268,11 @@ export function StatsBlock({
               key={`${item.label_key ?? item.label ?? item.pick}-${idx}`}
               className={cx(
                 'flex min-w-0 flex-col justify-between gap-1.5',
-                isStrip
-                  ? 'rounded-[10px] border border-line bg-panel px-4 py-3'
-                  : cx('rounded-lg border border-panel-2 bg-bg/50', compact ? 'px-3 py-2' : 'px-3.5 py-2.5'),
+                isWarnGap
+                  ? 'rounded-[10px] border border-warn/40 bg-warn-soft/20 px-4 py-3'
+                  : isStrip
+                    ? 'rounded-[10px] border border-line bg-panel px-4 py-3'
+                    : cx('rounded-lg border border-panel-2 bg-bg/50', compact ? 'px-3 py-2' : 'px-3.5 py-2.5'),
               )}
             >
               <div className="flex items-center justify-between gap-1.5">
@@ -751,16 +754,27 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
   const { t } = useTranslation('reports');
   const formatFinding = useEvidenceFinding();
   const toolLabel = useEvidenceToolLabel();
-  const { staticMode } = usePageRenderContext();
+  const { staticMode, highlightedRef } = usePageRenderContext();
   const [open, setOpen] = useState(false);
   const dot = evidenceStateDot[row.state] ?? 'bg-warn';
   const hasDetail = Boolean(row.summary);
   const refs = row.refs && row.refs.length > 0 ? row.refs : [row.ref];
   const mergedCount = row.count ?? (refs.length > 1 ? refs.length : 1);
   const showStaticSummary = staticMode && hasDetail && row.state === 'abnormal';
+  const isHighlighted = Boolean(highlightedRef && refs.includes(highlightedRef));
+
+  useEffect(() => {
+    if (isHighlighted && hasDetail) setOpen(true);
+  }, [isHighlighted, hasDetail]);
 
   return (
-    <li className="px-3 py-2 text-[12.5px] transition-colors hover:bg-panel-2/25">
+    <li
+      data-evidence-refs={refs.join(' ')}
+      className={cx(
+        'px-3 py-2 text-[12.5px] transition-colors hover:bg-panel-2/25',
+        isHighlighted && 'bg-selected/70 shadow-[inset_2px_0_0_var(--color-accent-fg)]',
+      )}
+    >
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
         {staticMode ? (
           <span className="inline-flex shrink-0 rounded-full" aria-label={t(`evidence.state.${row.state}`, { defaultValue: row.state })}>
@@ -809,6 +823,7 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
 /** Evidence list: dense Ongrid-style structured rows with abnormal findings upfront and normal/empty folded. */
 export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
   const { t } = useTranslation('reports');
+  const { highlightedRef } = usePageRenderContext();
   const rows = data.rows ?? [];
   if (rows.length === 0) return null;
 
@@ -819,6 +834,8 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
     items.reduce((acc, row) => acc + (row.count ?? row.refs?.length ?? 1), 0);
   const normalCount = data.counts?.normal ?? countRows(normal);
   const emptyCount = data.counts?.empty ?? countRows(empty);
+  const hasHighlighted = (items: EvidenceRowData[]) =>
+    Boolean(highlightedRef && items.some(r => r.ref === highlightedRef || r.refs?.includes(highlightedRef)));
 
   return (
     <div className="flex flex-col gap-2">
@@ -830,7 +847,7 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
         </ul>
       )}
       {normal.length > 0 && (
-        <BlockFold title={t('evidence.foldedNormal', { count: normalCount })} count={normalCount} tone="ok">
+        <BlockFold title={t('evidence.foldedNormal', { count: normalCount })} count={normalCount} tone="ok" defaultOpen={hasHighlighted(normal)}>
           <ul className="m-0 flex list-none flex-col divide-y divide-panel-2/70 rounded-lg border border-panel-2/80 bg-bg/35 p-0">
             {normal.map((row, idx) => (
               <EvidenceRowItem key={`${row.ref}-${idx}`} row={row} />
@@ -839,7 +856,7 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
         </BlockFold>
       )}
       {empty.length > 0 && (
-        <BlockFold title={t('evidence.foldedEmpty', { count: emptyCount })} count={emptyCount}>
+        <BlockFold title={t('evidence.foldedEmpty', { count: emptyCount })} count={emptyCount} defaultOpen={hasHighlighted(empty)}>
           <ul className="m-0 flex list-none flex-col divide-y divide-panel-2/70 rounded-lg border border-panel-2/80 bg-bg/35 p-0">
             {empty.map((row, idx) => (
               <EvidenceRowItem key={`${row.ref}-${idx}`} row={row} />

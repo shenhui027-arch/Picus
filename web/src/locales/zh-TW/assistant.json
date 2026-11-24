@@ -76,6 +76,7 @@
   "composer": {
     "steer": "補充",
     "steerHint": "回覆進行中：補充的內容會在當前這批查詢結束後交給助手",
+    "steerBanner": "AI 正在回覆，直接傳送將作為補充線索插入當前步驟",
     "placeholderSteer": "補充線索或糾正方向，會在當前這批查詢結束後交給助手",
     "label": "給助手的訊息",
     "placeholder": "問點什麼…",
@@ -150,6 +151,11 @@
     "limit": "已達呼叫上限，回答可能不完整",
     "stopped": "已停止",
     "retry": "重試",
+    "copy": "複製回答",
+    "copied": "已複製",
+    "copyCode": "複製程式碼",
+    "emptyReply": "本輪未生成有效回答，可展開上方過程檢視失敗工具，或重新填入提問再試。",
+    "reusePrompt": "重新填入提問",
     "retried": "（已重試 {{count}} 次）",
     "retryTooLong": "（服務端要求等待 {{asked}}後再試，超過了最多等待的 {{max}}，沒有再試）",
     "errorCodes": {
@@ -323,8 +329,8 @@
     "toolbarTooltip": "選擇報告模板或輸入 /"
   },
   "convert": {
-    "actionConversation": "轉成報告",
-    "actionTurn": "轉成報告",
+    "actionConversation": "會話轉報告",
+    "actionTurn": "此條轉報告",
     "title": "對話轉成結構化報告",
     "descriptionConversation": "選擇模板，將當前會話中的調查依據與結論固定為可分享的報告。",
     "descriptionTurn": "選擇模板，將該輪迴復及關聯依據固定為結構化報告。",

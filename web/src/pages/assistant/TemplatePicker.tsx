@@ -156,12 +156,12 @@ export function TemplateToolbarButton({
             aria-label={t('templates.toolbarLabel')}
             aria-pressed={selected !== null}
             className={cx(
-              'inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs font-medium motion-fast transition-colors disabled:pointer-events-none disabled:opacity-45',
+              'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium motion-fast transition-colors disabled:pointer-events-none disabled:opacity-45',
               selected ? 'bg-accent-soft text-accent-fg' : 'text-muted hover:bg-panel-2 hover:text-fg',
             )}
           >
-            <LayoutTemplate size={13} aria-hidden />
-            <span className="hidden sm:inline">{t('templates.toolbarLabel')}</span>
+            <LayoutTemplate size={14} aria-hidden />
+            <span className="@max-[560px]:hidden">{t('templates.toolbarLabel')}</span>
           </button>
         </PopoverTrigger>
       </Tooltip>

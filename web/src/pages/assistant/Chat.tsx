@@ -609,6 +609,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         onAnswer={working ? undefined : answerOne}
         compactions={detail.data?.compactions}
         onConvertMessage={canConvert ? (messageId => setConvertState({ open: true, messageId })) : undefined}
+        onReusePrompt={pick}
       />
     );
   }

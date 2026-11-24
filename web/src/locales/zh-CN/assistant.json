@@ -76,6 +76,7 @@
   "composer": {
     "steer": "补充",
     "steerHint": "回复进行中：补充的内容会在当前这批查询结束后交给助手",
+    "steerBanner": "AI 正在回复，直接发送将作为补充线索插入当前步骤",
     "placeholderSteer": "补充线索或纠正方向，会在当前这批查询结束后交给助手",
     "label": "给助手的消息",
     "placeholder": "问点什么…",
@@ -150,6 +151,11 @@
     "limit": "已达调用上限，回答可能不完整",
     "stopped": "已停止",
     "retry": "重试",
+    "copy": "复制回答",
+    "copied": "已复制",
+    "copyCode": "复制代码",
+    "emptyReply": "本轮未生成有效回答，可展开上方过程查看失败工具，或重新填入提问再试。",
+    "reusePrompt": "重新填入提问",
     "retried": "（已重试 {{count}} 次）",
     "retryTooLong": "（服务端要求等待 {{asked}}后再试，超过了最多等待的 {{max}}，没有再试）",
     "errorCodes": {
@@ -323,8 +329,8 @@
     "toolbarTooltip": "选择报告模板或输入 /"
   },
   "convert": {
-    "actionConversation": "转成报告",
-    "actionTurn": "转成报告",
+    "actionConversation": "会话转报告",
+    "actionTurn": "此条转报告",
     "title": "对话转成结构化报告",
     "descriptionConversation": "选择模板，将当前会话中的调查依据与结论固定为可分享的报告。",
     "descriptionTurn": "选择模板，将该轮回复及关联依据固定为结构化报告。",

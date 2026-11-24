@@ -201,6 +201,7 @@
     },
     "timeline": {
       "title": "时间线",
+      "activityTitle": "事件流转",
       "count_one": "{{count}} 条",
       "count_other": "{{count}} 条",
       "withText": "{{line}}：{{text}}",
@@ -261,6 +262,8 @@
     },
     "labels": {
       "title": "标签",
+      "count_one": "{{count}} 项",
+      "count_other": "{{count}} 项",
       "groupKey": "归并键",
       "copyGroupKey": "复制归并键",
       "copied": "已复制"
@@ -326,6 +329,9 @@
     "makePrimary": "设为主事件",
     "move": "并入故障组",
     "remove": "移出故障组",
+    "expand": "展开成员",
+    "collapse": "收起成员",
+    "primarySummary": "主事件 #{{id}}",
     "noTargets": "没有其他进行中的故障组",
     "groupNumber": "故障组号",
     "moveConfirm": "并入",
