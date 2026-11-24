@@ -8,6 +8,7 @@ import { useTimezone } from '../incidents/time';
 import { CopyButton, SearchBox } from '../mcp/parts';
 import { usePageTemplates, usePersonalTemplates } from './api';
 import { CoverPreview } from './blocks/Thumbnails';
+import { usePageLabels } from './labels';
 import { buildTemplateSnapshot, resolvePersonalTemplate, templateDisplayTitle } from './templatePreview';
 import type {
   BlockWidth,
@@ -206,6 +207,7 @@ function PersonalTemplateCard({
 
 export function TemplateLibrary() {
   const { t } = useTranslation('reports');
+  const { resolveLabel } = usePageLabels();
   const timezone = useTimezone();
   const { data, isPending, isError, refetch } = usePageTemplates();
   const personals = usePersonalTemplates();
@@ -654,7 +656,7 @@ export function TemplateLibrary() {
                               </span>
                             )}
                           </td>
-                          <td className="px-2.5 py-1.5 text-muted">{slot.label}</td>
+                          <td className="px-2.5 py-1.5 text-muted">{resolveLabel(slot.label_key, slot.label ?? slot.key)}</td>
                           <td className="px-2.5 py-1.5 font-mono text-[10.5px] text-dim">
                             {lockedBinding ? (
                               <span className="inline-flex items-center gap-1.5 text-accent-fg">

@@ -216,16 +216,16 @@ func briefTemplates(lang string) []Template {
 	forecast := "clamp_min(predict_linear((" + combined + ")[7d:12h], 14 * 86400), 0)"
 	return []Template{
 		build(0, 1440, "daily-health-brief", []Step{
-			query("activity", briefActivity, nil), query("services", "get_service_overview", nil),
-			prom("waterline", "topk(10, ("+hostDisk+"))", true),
+			query("activity", briefActivity, map[string]any{}), query("services", "get_service_overview", map[string]any{}),
+			query("waterline", briefHostDisk, map[string]any{}),
 		}, map[string]pages.TemplateBinding{"alerts": bind("activity", "alerts"), "active_incidents": bind("activity", "active_incidents"),
-			"approvals": bind("activity", "approvals"), "incidents": bind("activity", "categories"), "services": bind("services", "rows"), "waterline": bind("waterline", "vector.topk")}),
+			"approvals": bind("activity", "approvals"), "incidents": bind("activity", "categories"), "services": bind("services", "rows"), "waterline": bind("waterline", "categories")}),
 		build(1, 10080, "capacity-forecast", []Step{
 			prom("hosts", "topk(4, ("+hostDisk+"))", false), prom("service_memory", "topk(4, ("+serviceMemory+"))", false),
 			prom("top", "topk(10, ("+combined+"))", true), prom("forecast", "topk(10, "+forecast+")", true),
 		}, map[string]pages.TemplateBinding{"hosts": bind("hosts", "series"), "services": bind("service_memory", "series"),
 			"top": bind("top", "vector.topk"), "forecast": bind("forecast", "vector.topk")}),
-		build(2, 10080, "security-posture", []Step{query("security", briefSecurity, nil)},
+		build(2, 10080, "security-posture", []Step{query("security", briefSecurity, map[string]any{})},
 			map[string]pages.TemplateBinding{"critical": bind("security", "critical"), "high": bind("security", "high"),
 				"fixed": bind("security", "fixed"), "scanned": bind("security", "scanned"), "progress": bind("security", "categories"), "findings": bind("security", "rows")}),
 	}

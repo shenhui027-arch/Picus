@@ -1,6 +1,9 @@
 package pages
 
-import "slices"
+import (
+	"cmp"
+	"slices"
+)
 
 // PageTemplate declares the data and layout shared by the template library and publishers.
 // Cover lists stable block keys in display order. Example marks a template preview.
@@ -21,7 +24,8 @@ type PageTemplate struct {
 
 type TemplateSlot struct {
 	Key      string       `json:"key"`
-	Label    string       `json:"label"`
+	Label    string       `json:"label,omitempty"`
+	LabelKey string       `json:"label_key,omitempty"`
 	Required bool         `json:"required"`
 	Sources  []SlotSource `json:"sources"`
 }
@@ -81,18 +85,19 @@ func (t PageTemplate) bind(bindings map[string]TemplateBinding, sources map[stri
 	bound := make(map[string]bool, len(t.Slots))
 	for _, slot := range t.Slots {
 		known[slot.Key] = true
+		label := cmp.Or(slot.Label, slot.Key)
 		binding, ok := bindings[slot.Key]
 		if !ok {
 			layout.Missing = append(layout.Missing, slot.Key)
 			if slot.Required && !conversion && !(allowRequiredGaps && (t.Key == "rca-investigation" || t.Key == "scheduled-inspection")) {
-				addIssue(slot.Key, "template_slot_required", slot.Label)
+				addIssue(slot.Key, "template_slot_required", label)
 			}
 			continue
 		}
 		source, ok := sources[binding.Ref]
 		switch {
 		case !ok || binding.Ref == "":
-			addIssue(slot.Key, "ref_not_found", slot.Label)
+			addIssue(slot.Key, "ref_not_found", label)
 		case source.Expired:
 			addIssue(slot.Key, "ref_expired", "query the source again")
 		case source.Forbidden:
@@ -100,7 +105,7 @@ func (t PageTemplate) bind(bindings map[string]TemplateBinding, sources map[stri
 		case !slices.ContainsFunc(slot.Sources, func(choice SlotSource) bool {
 			return (choice.Kind == source.Kind || choice.Kind == "*") && choice.Pick == binding.Pick
 		}):
-			addIssue(slot.Key, "template_slot_mismatch", slot.Label)
+			addIssue(slot.Key, "template_slot_mismatch", label)
 		default:
 			bound[slot.Key] = true
 		}
@@ -311,15 +316,15 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		Cover: []string{"metrics", "levels", "patterns"},
 	},
 	{
-		Key: "daily-health-brief", Version: 2, Title: "每日基础设施健康简报",
+		Key: "daily-health-brief", Version: 2, Title: "每日健康简报",
 		Entrypoints: []string{"scheduled_workflow"},
 		Slots: []TemplateSlot{
-			required("alerts", "活跃告警", SlotSource{"brief_activity", "alerts"}),
-			required("active_incidents", "未解决事件", SlotSource{"brief_activity", "active_incidents"}),
-			required("approvals", "待审批", SlotSource{"brief_activity", "approvals"}),
-			required("incidents", "近 7 日事件", SlotSource{"brief_activity", "categories"}),
-			required("services", "服务健康", SlotSource{"get_service_overview", "rows"}),
-			required("waterline", "主机磁盘水位", prom("vector.topk")),
+			{Key: "alerts", LabelKey: "pages.briefSlots.alerts", Required: true, Sources: []SlotSource{{"brief_activity", "alerts"}}},
+			{Key: "active_incidents", LabelKey: "pages.briefSlots.activeIncidents", Required: true, Sources: []SlotSource{{"brief_activity", "active_incidents"}}},
+			{Key: "approvals", LabelKey: "pages.briefSlots.approvals", Required: true, Sources: []SlotSource{{"brief_activity", "approvals"}}},
+			{Key: "incidents", LabelKey: "pages.briefSlots.incidents", Required: true, Sources: []SlotSource{{"brief_activity", "categories"}}},
+			{Key: "services", LabelKey: "pages.briefSlots.services", Required: true, Sources: []SlotSource{{"get_service_overview", "rows"}}},
+			{Key: "waterline", LabelKey: "pages.briefSlots.waterline", Required: true, Sources: []SlotSource{{"brief_host_disk", "categories"}, prom("vector.topk")}},
 		},
 		Blocks: []TemplateBlock{
 			{Key: "metrics", Type: "stats", Width: "full", Slots: []string{"alerts", "active_incidents", "approvals"}},

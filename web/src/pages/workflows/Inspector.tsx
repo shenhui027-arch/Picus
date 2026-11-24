@@ -10,6 +10,7 @@ import { useDevices } from '../devices/api';
 import { intervals, useIntervalLabel } from '../inspections/parts';
 import { Expand } from '../mcp/parts';
 import { CoverPreview } from '../reports/blocks/Thumbnails';
+import { usePageLabels } from '../reports/labels';
 import { buildTemplateSnapshot } from '../reports/templatePreview';
 import { useSkills } from '../skills/api';
 import type { Catalog, ConditionOp, Edge, Issue, PageBinding, Schema, Step, StepOf, Trigger, TriggerType } from './api';
@@ -309,6 +310,7 @@ function PageForm({
 }) {
   const { t } = useTranslation('workflows');
   const { t: tReports } = useTranslation('reports');
+  const { resolveLabel } = usePageLabels();
   const { byKey, isError } = useWorkflowReportTemplates();
   const upstreamQueries = useUpstreamQueries(step.id, steps, edges);
   const entry = step.config.template_key ? byKey.get(step.config.template_key) : undefined;
@@ -389,6 +391,7 @@ function PageForm({
 
             <div className="flex flex-col gap-2.5">
               {slots.map(slot => {
+                const label = resolveLabel(slot.label_key, slot.label ?? slot.key);
                 const binding = bindings[slot.key];
                 const currentRef = binding?.ref ?? '';
                 const currentPick = binding?.pick ?? '';
@@ -424,7 +427,7 @@ function PageForm({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-fg">
-                        <span className="truncate">{slot.label}</span>
+                        <span className="truncate">{label}</span>
                         <span className="font-mono text-[10.5px] text-dim">{slot.key}</span>
                       </span>
                       <div className="flex shrink-0 items-center gap-1">
@@ -455,7 +458,7 @@ function PageForm({
                       }}
                     >
                       <SelectTrigger
-                        aria-label={slot.label}
+                        aria-label={label}
                         aria-invalid={Boolean(slotErr) || isMissingReq || undefined}
                         className="text-xs"
                       >
@@ -568,6 +571,7 @@ function AIForm({
   disabled?: boolean;
 }) {
   const { t } = useTranslation('workflows');
+  const { resolveLabel } = usePageLabels();
   const skills = useSkills();
   const { byKey } = useWorkflowReportTemplates();
   const upstreamQueries = useUpstreamQueries(step.id, steps, edges);
@@ -661,7 +665,7 @@ function AIForm({
                               ) : (
                                 <AlertTriangle size={12} aria-hidden className={cx('shrink-0', slot.required ? 'text-warn' : 'text-dim')} />
                               )}
-                              <span className="truncate text-fg">{slot.label}</span>
+                              <span className="truncate text-fg">{resolveLabel(slot.label_key, slot.label ?? slot.key)}</span>
                             </span>
                             <span className="shrink-0 font-mono text-[10.5px] text-dim">
                               {slot.required ? t('page.required') : t('page.optional')}

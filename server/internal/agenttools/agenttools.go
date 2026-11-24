@@ -60,6 +60,7 @@ func BuiltinWith(api http.Handler, topology Topology, now func() time.Time, verd
 		t.queryTraces(),
 		t.getTrace(),
 		t.getServiceOverview(),
+		t.queryAPM(),
 		t.queryDevices(),
 		t.queryIncidents(),
 		t.similarIncidents(),

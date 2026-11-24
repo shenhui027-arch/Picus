@@ -14,7 +14,10 @@ import (
 	"picus/internal/httpapi"
 )
 
-var errVersionUnavailable = errors.New("page version unavailable")
+var (
+	errVersionUnavailable       = errors.New("page version unavailable")
+	errPreviousIssueUnavailable = errors.New("previous brief issue unavailable")
+)
 
 // Only disclose version availability once the caller can read the page.
 func readFixedVersion(ctx context.Context, db pageQuerier, id, version int64, user auth.User) (pageDetail, error) {
@@ -50,6 +53,35 @@ func assignSnapshotKeys(blocks []ResolvedBlock) {
 	}
 }
 
+func comparePreviousIssue(ctx context.Context, db pageQuerier, id int64, user auth.User) (versionDiff, error) {
+	after, err := readVersion(ctx, db, id, 0, user)
+	if err != nil {
+		return versionDiff{}, err
+	}
+	if !after.BriefSeries {
+		return versionDiff{}, errPreviousIssueUnavailable
+	}
+	var previousID int64
+	err = db.QueryRow(ctx, `SELECT id FROM pages WHERE workflow_id = $1 AND publish_step = $2
+		AND id < $3 AND deleted_at IS NULL ORDER BY id DESC LIMIT 1`, after.workflowID, after.publishStep, id).Scan(&previousID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return versionDiff{}, errPreviousIssueUnavailable
+	}
+	if err != nil {
+		return versionDiff{}, err
+	}
+	before, err := readVersion(ctx, db, previousID, 0, user)
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, errNotFound) {
+		return versionDiff{}, errPreviousIssueUnavailable
+	}
+	if err != nil {
+		return versionDiff{}, err
+	}
+	out := compareVersions(before, after)
+	out.BeforePath, out.AfterPath = before.VersionPath, after.VersionPath
+	return out, nil
+}
+
 func (s *Service) diff(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, ok := positiveID(r.PathValue("id"))
 	if !ok {
@@ -57,30 +89,39 @@ func (s *Service) diff(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 	query := r.URL.Query()
+	previous := query.Get("previous") == "1"
 	from, fromOK := versionID(query.Get("from"))
 	to, toOK := versionID(query.Get("to"))
-	if !fromOK || !toOK {
+	if !previous && (!fromOK || !toOK) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "pages.invalid_version", "请选择两个版本")
 		return
 	}
-	var before, after pageDetail
+	var out versionDiff
 	err := pgx.BeginTxFunc(r.Context(), s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		var err error
-		before, err = readFixedVersion(r.Context(), tx, id, from, user)
+		if previous {
+			var err error
+			out, err = comparePreviousIssue(r.Context(), tx, id, user)
+			return err
+		}
+		before, err := readFixedVersion(r.Context(), tx, id, from, user)
 		if err != nil {
 			return err
 		}
-		after = before
+		after := before
 		if from != to {
 			after, err = readFixedVersion(r.Context(), tx, id, to, user)
+			if err != nil {
+				return err
+			}
 		}
-		return err
+		out = compareVersions(before, after)
+		return nil
 	})
 	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, compareVersions(before, after))
+	httpapi.WriteJSON(w, http.StatusOK, out)
 }
 
 type versionExport struct {

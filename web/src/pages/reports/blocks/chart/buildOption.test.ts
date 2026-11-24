@@ -58,3 +58,12 @@ it('uses the preset axes and colors and leaves missing observations out of the h
     series: [{ data: [[0, 0, 7], [0, 1, 10]] }],
   });
 });
+
+it('uses integer intervals on the value axis of count charts', () => {
+  const theme = readChartTheme();
+  const opts = { resolveSliceLabel: () => '' };
+  const chart = compileChartOption({
+    kind: 'bar', categories: [{ label: '11-23', unit: 'count', value: 0 }, { label: '11-24', unit: 'count', value: 1 }],
+  }, theme, opts);
+  expect(chart?.option).toMatchObject({ yAxis: { minInterval: 1 } });
+});

@@ -414,18 +414,48 @@
 .picus-topo .react-flow__edge.topo-tipped { pointer-events: visibleStroke; }
 .picus-topo .topo-hit { stroke: transparent; stroke-width: 16px; pointer-events: stroke; }
 
-/* The legend's samples, drawn by the same rules. */
-.topo-swatch path { fill: none; stroke: var(--color-topo-flow); stroke-width: 1.6px; stroke-linecap: round; }
-.topo-swatch-bundle path { stroke-width: 3.2px; }
-.topo-swatch-pending path { stroke: var(--color-warn); stroke-dasharray: 6 5; }
-.topo-swatch-impact path { stroke: var(--color-warn); stroke-width: 2px; }
-.topo-swatch-fault path { stroke: var(--color-bad); stroke-width: 3px; }
-.topo-swatch-dormant path { opacity: 0.3; }
-.topo-swatch-offline path { stroke: var(--color-dim); stroke-dasharray: 5 5; opacity: 0.6; }
-.topo-swatch-unknown path { stroke: var(--color-dim); stroke-dasharray: 0.5 5; }
-.topo-swatch-deploy path { stroke: var(--color-topo-deploy); stroke-width: 1.2px; stroke-dasharray: 4 4; }
-.topo-swatch-link path { stroke: var(--color-topo-link); stroke-dasharray: 2 4; }
-.topo-swatch-watch path { stroke: var(--color-dim); stroke-width: 1px; stroke-dasharray: 1 4; }
+/* APM edge health states & metric pills */
+.picus-topo .react-flow__edge.topo-edge-warn .react-flow__edge-path {
+  stroke: var(--color-warn);
+}
+.picus-topo .react-flow__edge.topo-edge-warn .topo-arrow {
+  fill: var(--color-warn);
+}
+.picus-topo .react-flow__edge.topo-edge-bad .react-flow__edge-path {
+  stroke: var(--color-bad);
+}
+.picus-topo .react-flow__edge.topo-edge-bad .topo-arrow {
+  fill: var(--color-bad);
+}
+.picus-topo .react-flow__edge.topo-edge-selected .react-flow__edge-path {
+  stroke: var(--color-accent-fg);
+  stroke-width: max(2.6px, var(--topo-w, 2.2px));
+}
+.picus-topo .topo-edge-pill rect {
+  fill: var(--color-panel);
+  stroke: var(--color-line-strong);
+  stroke-width: 1px;
+  transition: stroke var(--motion-fast) var(--ease-smooth);
+}
+.picus-topo .topo-edge-warn .topo-edge-pill rect { stroke: var(--color-warn); }
+.picus-topo .topo-edge-bad .topo-edge-pill rect { stroke: var(--color-bad); }
+.picus-topo .topo-edge-selected .topo-edge-pill rect { stroke: var(--color-accent-fg); }
+.picus-topo .topo-edge-pill text {
+  fill: var(--color-fg);
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.picus-topo .topo-edge-pill .topo-pill-err {
+  fill: var(--color-bad);
+  font-weight: 600;
+}
+
+/* The legend's 4 condensed categories: traffic, fault/warning, inactive, manual */
+.topo-swatch path { fill: none; stroke: var(--color-topo-flow); stroke-width: 1.8px; stroke-linecap: round; }
+.topo-swatch-flow path { stroke: var(--color-topo-flow); stroke-width: 2px; }
+.topo-swatch-fault path { stroke: var(--color-bad); stroke-width: 2.5px; }
+.topo-swatch-inactive path { stroke: var(--color-dim); stroke-dasharray: 4 4; opacity: 0.7; }
 .topo-swatch-manual path { stroke-dasharray: 7 3 1.5 3; }
 
 /* The add-relation dialog's arrow between the two ends, drawn like a hand-made line. */

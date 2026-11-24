@@ -95,7 +95,7 @@ func (m *Module) runPage(ctx context.Context, run Run, node string, cfg PageConf
 			return err
 		}
 		receipt, err := m.deps.Pages.PublishWithReceipt(ctx, tx, pages.Publication{
-			Kind: "brief", SourceType: "workflow_run", SourceID: run.ID,
+			Kind: "brief", SourceType: "workflow_run", SourceID: run.ID, WorkflowID: run.WorkflowID,
 			Language: language, PublishKey: workflowStepRef + node, Actor: workflowUser.Username, TemplateKey: t.Key, TemplateVersion: t.Version,
 			Status: "published", OwnerID: run.onBehalfOfID, CreatedBy: run.onBehalfOfID, Snapshot: snapshot, Document: doc,
 			LayoutBindings: pages.LayoutBindings(t, bindings, sources),
@@ -128,7 +128,11 @@ func (m *Module) workflowPageTool(ctx context.Context, run Run, node string, cfg
 		fmt.Fprintf(&description, "\n指定模板：%s", cfg.TemplateKey)
 		if t, ok, err := pages.LoadTemplate(ctx, m.pool, templateOwner(run.authorID), cfg.TemplateKey); err == nil && ok {
 			for _, slot := range t.Slots {
-				fmt.Fprintf(&description, "\n%s（%s）：%v", slot.Key, slot.Label, slot.Sources)
+				fmt.Fprintf(&description, "\n%s", slot.Key)
+				if slot.Label != "" {
+					fmt.Fprintf(&description, "（%s）", slot.Label)
+				}
+				fmt.Fprintf(&description, "：%v", slot.Sources)
 			}
 		}
 	} else {

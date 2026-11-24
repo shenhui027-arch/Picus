@@ -162,6 +162,7 @@ export interface GalleryResult {
 }
 
 export interface PageDetail extends PageSummary {
+  brief_series?: boolean;
   version: number;
   version_path: string;
   template_key?: string;
@@ -179,7 +180,8 @@ export interface SlotSource {
 
 export interface TemplateSlot {
   key: string;
-  label: string;
+  label?: string;
+  label_key?: string;
   required: boolean;
   sources: SlotSource[];
 }
@@ -577,6 +579,8 @@ export interface BlockChange {
 export interface VersionDiff {
   from: number;
   to: number;
+  before_path?: string;
+  after_path?: string;
   header?: HeaderDiff;
   blocks: BlockChange[];
 }

@@ -253,7 +253,7 @@
     "args_not_object": "引數不是合法的 JSON 物件",
     "root_cause_empty": "結論是根因，但沒寫根因",
     "root_cause_no_evidence": "結論是根因，但沒有依據",
-    "object_unseen": "物件寫的例項 {{object}} 沒有出現在本次的工具結果裡",
+    "object_unseen": "物件寫的實例 {{object}} 沒有出現在本次的工具結果裡",
     "no_fault_empty": "結論是沒有故障，但沒寫理由",
     "no_fault_with_candidate": "結論是沒有故障，卻選了候選",
     "no_fault_no_evidence": "結論是沒有故障，但沒有依據",
@@ -396,7 +396,7 @@
       "edge": "呼叫邊"
     },
     "change": {
-      "instances": "例項數變化",
+      "instances": "實例數變化",
       "saturation": "資源飽和",
       "traffic": "流量變化",
       "unavailable": "不可用",

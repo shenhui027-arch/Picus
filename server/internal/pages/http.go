@@ -245,6 +245,9 @@ type pageDetail struct {
 	TemplateVersion  int       `json:"template_version,omitempty"`
 	PublishedAt      time.Time `json:"published_at"`
 	Snapshot         Snapshot  `json:"snapshot"`
+	BriefSeries      bool      `json:"brief_series,omitempty"`
+	workflowID       *int64
+	publishStep      *string
 	headerVisible    bool
 	hiddenBlocks     map[string]bool
 	hiddenBadges     map[badgeIdentity]bool
@@ -281,12 +284,14 @@ func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.
 	var allowed []string
 	err := scanSummary(db.QueryRow(ctx, `SELECT `+summaryColumns+`,
 		v.version, v.resolved, v.template_key, v.template_version, v.created_at, v.status, v.object, v.language, v.cover,
+		p.workflow_id, p.publish_step,
 		`+allowedSourceRefs("v.resolved::jsonb->'sources'")+`
 		FROM pages p `+sourceJoins+` JOIN page_versions v ON v.page_id = p.id
 		AND v.version = COALESCE(NULLIF($5::integer, 0), p.current_version)
 		WHERE p.id = $4 AND p.deleted_at IS NULL AND v.min_role = ANY($1::text[]) AND `+pageScope,
 		rolesOf(u), u.ID, u.Can("admin"), id, version), &p.pageSummary, &incidentID,
-		&p.Version, &resolved, &p.TemplateKey, &p.TemplateVersion, &p.PublishedAt, &p.Status, &p.Object, &p.Language, &cover, &allowed)
+		&p.Version, &resolved, &p.TemplateKey, &p.TemplateVersion, &p.PublishedAt, &p.Status, &p.Object, &p.Language, &cover,
+		&p.workflowID, &p.publishStep, &allowed)
 	if err != nil {
 		return p, err
 	}
@@ -306,6 +311,7 @@ func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.
 		return p, err
 	}
 	p.link(u, incidentID)
+	p.BriefSeries = p.workflowID != nil
 	p.VersionPath = p.Path + "/v/" + strconv.Itoa(p.Version)
 	return p, nil
 }
@@ -348,6 +354,8 @@ func versionID(raw string) (int64, bool) {
 
 func (s *Service) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, errPreviousIssueUnavailable):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "pages.previous_issue_unavailable", "暂无可对比的上一期")
 	case errors.Is(err, errVersionUnavailable):
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "pages.version_unavailable", "页面版本不可用")
 	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, errNotFound):

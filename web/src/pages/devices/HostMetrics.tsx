@@ -35,7 +35,7 @@ function Chart({ object, panel, sel, range }: { object: MetricObject; panel: Met
   else if (!result.data) body = <div className="px-3.5 pb-3 pt-2"><div role="status" aria-label={t('common:loading')} className="ui-skeleton rounded-lg" style={{ height: chartHeight + 36 }} /></div>;
   // The source has the metric and the object is found in it: an empty chart means this object had none in the range.
   else if (!hasPoints) body = <Missing className="min-h-[156px]">{t('metrics.none', { metric: title })}</Missing>;
-  else body = <div className="page-enter"><TimeSeriesChart title={title} series={series} unit={panel.unit} range={range} height={chartHeight} /></div>;
+  else body = <div className="page-enter"><TimeSeriesChart title={title} series={series} unit={panel.unit} range={range} height={chartHeight} syncKey={`host-${object}`} /></div>;
 
   return (
     <section aria-label={title} className="flex min-w-0 flex-col bg-panel">

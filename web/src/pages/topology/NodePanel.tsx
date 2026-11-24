@@ -274,7 +274,7 @@ function useHostCpuQuery(deviceId: number | undefined): string {
   return cpu && target && 'sel' in target ? withSelector(cpu.query, target.sel) : '';
 }
 
-function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, onScopeHost, scopedHost }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; candidates: TopoNode[]; onSelect: (id: number | null) => void; onLocate: Locate; onScopeHost?: (id: number | null) => void; scopedHost: number | null }) {
+function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, onScopeHost, scopedHost, focusHops, onFocusHops }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; candidates: TopoNode[]; onSelect: (id: number | null) => void; onLocate: Locate; onScopeHost?: (id: number | null) => void; scopedHost: number | null; focusHops?: number | null; onFocusHops?: (hops: number | null) => void }) {
   const { t } = useTranslation('topology');
   const { node } = detail;
   useCatalog(); // the type chip reads as the catalog says once it has arrived
@@ -338,6 +338,21 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
           <span>
             <Button size="sm" onClick={() => onScopeHost(scopedHost === node.id ? null : node.id)}>{t(scopedHost === node.id ? 'host.all' : 'host.only')}</Button>
           </span>
+        )}
+        {onFocusHops && (
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            <Button size="sm" variant={focusHops === 1 ? 'primary' : 'secondary'} onClick={() => onFocusHops(focusHops === 1 ? null : 1)}>
+              {t('focus.hop1')}
+            </Button>
+            <Button size="sm" variant={focusHops === 2 ? 'primary' : 'secondary'} onClick={() => onFocusHops(focusHops === 2 ? null : 2)}>
+              {t('focus.hop2')}
+            </Button>
+            {focusHops != null && (
+              <Button size="sm" variant="ghost" onClick={() => onFocusHops(null)}>
+                {t('focus.clear')}
+              </Button>
+            )}
+          </div>
         )}
         {description && <p className="whitespace-pre-line break-words text-[13px] leading-5 text-muted">{description}</p>}
         {node.presence && node.presence.state !== 'online' && <PresenceLine node={node} />}
@@ -470,6 +485,8 @@ interface PanelProps {
   /** The layered view: look at one machine alone (null: all again). */
   onScopeHost?: (id: number | null) => void;
   scopedHost?: number | null;
+  focusHops?: number | null;
+  onFocusHops?: (hops: number | null) => void;
 }
 
 /**
@@ -477,7 +494,7 @@ interface PanelProps {
  * wide screen it slides in over the canvas's right edge (the canvas keeps its width, so nothing
  * is laid out again), on a narrow one it sits below the canvas.
  */
-export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOperate, candidates, onSelect, onLocate, onScopeHost, scopedHost = null }: PanelProps) {
+export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOperate, candidates, onSelect, onLocate, onScopeHost, scopedHost = null, focusHops, onFocusHops }: PanelProps) {
   const { t } = useTranslation('topology');
   // While the panel slides out, it keeps showing what it showed.
   const [leaving, setLeaving] = useState<{ id: number | null; box: TopoNode[] } | null>(null);
@@ -526,7 +543,7 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
             {detail.error.message}
           </EmptyState>
         ))}
-        {shownId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} candidates={candidates} onSelect={onSelect} onLocate={onLocate} onScopeHost={onScopeHost} scopedHost={scopedHost} />}
+        {shownId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} candidates={candidates} onSelect={onSelect} onLocate={onLocate} onScopeHost={onScopeHost} scopedHost={scopedHost} focusHops={focusHops} onFocusHops={onFocusHops} />}
       </div>
     </aside>
   );

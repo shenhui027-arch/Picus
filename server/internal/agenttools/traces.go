@@ -28,8 +28,16 @@ const tracesSchema = `{
   "additionalProperties": false,
   "properties": {
     "service": {"type": "string", "description": "只看这个服务（resource.service.name）的调用链。"},
+    "endpoint": {"type": "string", "description": "入口 SERVER span 的名称（端点榜中的 span_name）。"},
+    "root_name": {"type": "string", "description": "根 span 的名称。"},
+    "instance": {"type": "string", "description": "service.instance.id 实例 ID。"},
+    "namespace": {"type": "string", "description": "service.namespace。"},
+    "environment": {"type": "string", "description": "部署环境。"},
     "status": {"type": "string", "enum": ["error", "ok"], "description": "error 只要含出错 span 的调用链；ok 只要没有出错的。不填则都要。"},
-    "min_duration_ms": {"type": "integer", "minimum": 0, "description": "只要耗时超过这个毫秒数的调用链，用来找慢请求。"},
+    "min_duration_ms": {"type": "integer", "minimum": 0, "description": "耗时下限（毫秒，不含边界）。"},
+    "max_duration_ms": {"type": "integer", "minimum": 0, "description": "耗时上限（毫秒，含边界）。"},
+    "duration_scope": {"type": "string", "enum": ["span", "trace"], "description": "默认按命中 span 的耗时，trace 按全链路耗时。"},
+    "tags": {"type": "array", "maxItems": 10, "items": {"type": "string"}, "description": "精确匹配标签，例如 resource.k8s.namespace.name=shop、span.http.status_code:int=500。"},
     "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "往前看多少分钟，默认 60。与 start 二选一。"},
     "start": {"type": "string", "description": "开始时间，RFC3339，例如 2026-11-13T02:00:00+08:00。"},
     "end": {"type": "string", "description": "结束时间，RFC3339，默认现在。"},
@@ -39,20 +47,27 @@ const tracesSchema = `{
 
 func (t *toolset) queryTraces() agent.Tool {
 	return tool("query_traces",
-		brief("要找某个服务的出错或慢请求时用：按服务、状态、耗时搜索调用链，返回 trace_id 列表。"),
-		"在 Tempo 里按服务、状态、最小耗时搜索调用链，新的在前。每条给出 trace_id、根服务与操作、开始时间、耗时、span 数、出错 span 数和涉及的服务，并回显实际查询的时间窗口。"+
-			"何时用：找某个服务在故障窗口里的错误请求或慢请求，拿到 trace_id 后再用 get_trace 看每个 span。"+
-			"参数全部可选：service、status（error 或 ok）、min_duration_ms、时间范围（默认最近 60 分钟）、limit（默认 20，上限 100）。"+
+		brief("按服务、端点、实例、状态、耗时区间及标签搜索调用链，返回 trace_id 列表。"),
+		"在 Tempo 中搜索调用链，默认查询最近 60 分钟，新的在前。每条给出 trace_id、根服务与操作、开始时间、耗时、span 数、出错 span 数和涉及的服务。"+
+			"可按服务及端点、根 span、实例、命中 span 的状态和持续时间、整条调用链持续时间、资源或 span 标签筛选。拿到 trace_id 后用 get_trace 看详情，或用 query_apm 比较同端点的两条链路。"+
 			"没有结果不等于出错：可能是这段时间没有符合条件的请求，也可能服务没有上报调用链。",
 		tracesSchema, t.runTraceSearch)
 }
 
 type traceSearchArgs struct {
 	timeArgs
-	Service       string `json:"service"`
-	Status        string `json:"status"`
-	MinDurationMS *int   `json:"min_duration_ms"`
-	Limit         *int   `json:"limit"`
+	Service       string   `json:"service"`
+	Endpoint      string   `json:"endpoint"`
+	RootName      string   `json:"root_name"`
+	Instance      string   `json:"instance"`
+	Namespace     string   `json:"namespace"`
+	Environment   string   `json:"environment"`
+	Status        string   `json:"status"`
+	MinDurationMS *int     `json:"min_duration_ms"`
+	MaxDurationMS *int     `json:"max_duration_ms"`
+	DurationScope string   `json:"duration_scope"`
+	Tags          []string `json:"tags"`
+	Limit         *int     `json:"limit"`
 }
 
 func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
@@ -79,6 +94,18 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 	}
 	if a.MinDurationMS != nil {
 		q.Set("min_duration_ms", strconv.Itoa(*a.MinDurationMS))
+	}
+	if a.MaxDurationMS != nil {
+		q.Set("max_duration_ms", strconv.Itoa(*a.MaxDurationMS))
+	}
+	for key, value := range map[string]string{"endpoint": a.Endpoint, "root_name": a.RootName, "instance": a.Instance,
+		"namespace": a.Namespace, "environment": a.Environment, "duration_scope": a.DurationScope} {
+		if value != "" {
+			q.Set(key, value)
+		}
+	}
+	for _, tag := range a.Tags {
+		q.Add("tag", tag)
 	}
 	var resp struct {
 		Source string `json:"source"`
@@ -145,6 +172,12 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 	if a.MinDurationMS != nil {
 		filters = append(filters, fmt.Sprintf("耗时超过 %d ms", *a.MinDurationMS))
 	}
+	if a.MaxDurationMS != nil {
+		filters = append(filters, fmt.Sprintf("耗时至多 %d ms", *a.MaxDurationMS))
+	}
+	if a.Endpoint != "" {
+		filters = append(filters, "端点="+a.Endpoint)
+	}
 	if len(filters) > 0 {
 		subject += "（" + strings.Join(filters, "，") + "）"
 	}
@@ -163,7 +196,9 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 	finish := win.withTargets(targets)
 	// Traces asked for by duration or as the ok ones are the answer itself, not a sample to judge; nor
 	// are the newest traces up to the limit, which say nothing of the others.
-	if t.verdicts.Off || out.ErrorOnes > t.verdicts.TraceErrors || a.MinDurationMS != nil || a.Status == "ok" || len(resp.Items) >= limit {
+	if t.verdicts.Off || out.ErrorOnes > t.verdicts.TraceErrors || a.MinDurationMS != nil || a.MaxDurationMS != nil ||
+		a.Endpoint != "" || a.Instance != "" || a.RootName != "" || a.Namespace != "" || a.Environment != "" || len(a.Tags) != 0 ||
+		a.Status == "ok" || len(resp.Items) >= limit {
 		return finish(result(out, summary))
 	}
 	lo, hi := resp.Items[0].DurationMs, resp.Items[0].DurationMs

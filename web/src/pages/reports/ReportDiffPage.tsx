@@ -116,11 +116,11 @@ function DeltaPillStrip({ deltas }: { deltas: MetricDelta[] }) {
 
 function HeaderSnapshotCard({
   header,
-  version,
+  label,
   tint,
 }: {
   header: DiffHeader;
-  version: number;
+  label: string;
   tint: 'before' | 'after';
 }) {
   const { t } = useTranslation('reports');
@@ -138,7 +138,7 @@ function HeaderSnapshotCard({
       )}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-[11px] font-semibold text-muted">{`v${version}`}</span>
+        <span className="font-mono text-[11px] font-semibold text-muted">{label}</span>
         <div className="flex flex-wrap items-center gap-1.5">
           {header.object && (
             <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[10.5px] text-muted">
@@ -190,11 +190,13 @@ function HeaderDiffSection({
   header,
   from,
   to,
+  previousIssue,
   viewMode,
 }: {
   header: HeaderDiff;
   from: number;
   to: number;
+  previousIssue: boolean;
   viewMode: DiffViewMode;
 }) {
   const { t } = useTranslation('reports');
@@ -221,8 +223,8 @@ function HeaderDiffSection({
           viewMode === 'side-by-side' ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1',
         )}
       >
-        <HeaderSnapshotCard header={header.before} version={from} tint="before" />
-        <HeaderSnapshotCard header={header.after} version={to} tint="after" />
+        <HeaderSnapshotCard header={header.before} label={previousIssue ? t('diff.previousIssue') : `v${from}`} tint="before" />
+        <HeaderSnapshotCard header={header.after} label={previousIssue ? t('diff.currentIssue') : `v${to}`} tint="after" />
       </div>
     </section>
   );
@@ -232,17 +234,21 @@ function BlockDiffCard({
   change,
   from,
   to,
+  previousIssue,
   viewMode,
   timezone,
 }: {
   change: BlockChange;
   from: number;
   to: number;
+  previousIssue: boolean;
   viewMode: DiffViewMode;
   timezone: string | undefined;
 }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
+  const beforeLabel = previousIssue ? t('diff.previousIssue') : t('diff.beforeLabel', { version: from });
+  const afterLabel = previousIssue ? t('diff.currentIssue') : t('diff.afterLabel', { version: to });
 
   const localizedBefore = useMemo(() => {
     if (!change.before) return undefined;
@@ -320,7 +326,7 @@ function BlockDiffCard({
           <div className="grid grid-cols-1 gap-3 p-4 xl:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-2">
               <div className="flex items-center justify-between text-[11px] font-mono">
-                <span className="font-semibold text-muted">{t('diff.beforeLabel', { version: from })}</span>
+                <span className="font-semibold text-muted">{beforeLabel}</span>
                 {change.before_index !== undefined && (
                   <span className="text-dim">#{change.before_index + 1}</span>
                 )}
@@ -331,14 +337,14 @@ function BlockDiffCard({
                 </div>
               ) : (
                 <div className="flex min-h-24 items-center justify-center rounded-lg border border-dashed border-line bg-bg/35 px-3 py-6 text-xs text-dim">
-                  {t('diff.notInVersion', { version: from })}
+                  {previousIssue ? t('diff.notInPreviousIssue') : t('diff.notInVersion', { version: from })}
                 </div>
               )}
             </div>
 
             <div className="flex min-w-0 flex-col gap-2">
               <div className="flex items-center justify-between text-[11px] font-mono">
-                <span className="font-semibold text-muted">{t('diff.afterLabel', { version: to })}</span>
+                <span className="font-semibold text-muted">{afterLabel}</span>
                 {change.after_index !== undefined && (
                   <span className="text-dim">#{change.after_index + 1}</span>
                 )}
@@ -349,7 +355,7 @@ function BlockDiffCard({
                 </div>
               ) : (
                 <div className="flex min-h-24 items-center justify-center rounded-lg border border-dashed border-line bg-bg/35 px-3 py-6 text-xs text-dim">
-                  {t('diff.removedInVersion', { version: to })}
+                  {previousIssue ? t('diff.notInCurrentIssue') : t('diff.removedInVersion', { version: to })}
                 </div>
               )}
             </div>
@@ -359,7 +365,7 @@ function BlockDiffCard({
             {localizedBefore && (
               <div className="flex flex-col gap-1.5">
                 <span className="font-mono text-[11px] font-semibold text-bad-text">
-                  {`− ${t('diff.beforeLabel', { version: from })}`}
+                  {`− ${beforeLabel}`}
                 </span>
                 <div className="rounded-lg border border-bad-line/50 bg-bad-soft/15 p-2">
                   <PageBlockCard block={localizedBefore} staticMode compact spanCols={12} />
@@ -369,7 +375,7 @@ function BlockDiffCard({
             {localizedAfter && (
               <div className="flex flex-col gap-1.5">
                 <span className="font-mono text-[11px] font-semibold text-ok">
-                  {`+ ${t('diff.afterLabel', { version: to })}`}
+                  {`+ ${afterLabel}`}
                 </span>
                 <div className="rounded-lg border border-ok-line/50 bg-ok-soft/15 p-2">
                   <PageBlockCard block={localizedAfter} staticMode compact spanCols={12} />
@@ -398,6 +404,7 @@ export function ReportDiffPage() {
   const timezone = useTimezone();
   const { id: rawId } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
+  const previousIssue = searchParams.get('previous') === '1';
   const [viewMode, setViewMode] = useState<DiffViewMode>('side-by-side');
   const [changeFilter, setChangeFilter] = useState<ChangeFilter>('all');
 
@@ -421,7 +428,7 @@ export function ReportDiffPage() {
   const page = detail.data;
 
   useEffect(() => {
-    if (!page || page.current_version < 2) return;
+    if (previousIssue || !page || page.current_version < 2) return;
     if (parsedFrom !== null && parsedTo !== null) return;
     const defaultFrom = parsedFrom ?? Math.max(1, page.current_version - 1);
     const defaultTo = parsedTo ?? page.current_version;
@@ -434,12 +441,12 @@ export function ReportDiffPage() {
       },
       { replace: true },
     );
-  }, [page, parsedFrom, parsedTo, setSearchParams]);
+  }, [page, parsedFrom, parsedTo, previousIssue, setSearchParams]);
 
   const fromVersion = parsedFrom ?? (page && page.current_version >= 2 ? page.current_version - 1 : null);
   const toVersion = parsedTo ?? (page && page.current_version >= 2 ? page.current_version : null);
 
-  const diffQuery = usePageDiff(pageId, fromVersion, toVersion);
+  const diffQuery = usePageDiff(pageId, fromVersion, toVersion, previousIssue);
 
   const versionOptions = useMemo(() => {
     const set = new Set<number>();
@@ -467,7 +474,7 @@ export function ReportDiffPage() {
     );
   };
 
-  const diff = diffQuery.data;
+  const diff = diffQuery.isError ? undefined : diffQuery.data;
   const counts = useMemo(() => {
     const c: Record<BlockChangeKind, number> = { added: 0, removed: 0, changed: 0, moved: 0 };
     for (const b of diff?.blocks ?? []) {
@@ -505,15 +512,17 @@ export function ReportDiffPage() {
     : t('detail.loadingTitle', { id: pageId });
 
   const backTarget =
-    page && toVersion && toVersion !== page.current_version
+    !previousIssue && page && toVersion && toVersion !== page.current_version
       ? `/reports/${pageId}/v/${toVersion}`
       : `/reports/${pageId}`;
 
   const isVersionUnavailable =
     diffQuery.error instanceof ApiError && diffQuery.error.code === 'pages.version_unavailable';
+  const isPreviousIssueUnavailable =
+    diffQuery.error instanceof ApiError && diffQuery.error.code === 'pages.previous_issue_unavailable';
   const isPage404 =
     (detail.error instanceof ApiError && detail.error.status === 404) ||
-    (diffQuery.error instanceof ApiError && diffQuery.error.status === 404 && !isVersionUnavailable);
+    (diffQuery.error instanceof ApiError && diffQuery.error.status === 404 && !isVersionUnavailable && !isPreviousIssueUnavailable);
 
   return (
     <Page>
@@ -535,7 +544,7 @@ export function ReportDiffPage() {
           <Badge tone="accent">
             <span className="inline-flex items-center gap-1">
               <GitCompare size={11} aria-hidden />
-              {t('diff.title')}
+              {t(previousIssue ? 'diff.comparePreviousIssue' : 'diff.title')}
             </span>
           </Badge>
         </div>
@@ -543,7 +552,17 @@ export function ReportDiffPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-line bg-panel p-3">
         <div className="flex flex-wrap items-center gap-2">
-          {fromVersion !== null && toVersion !== null && versionOptions.length > 0 && (
+          {previousIssue && diff?.before_path && diff.after_path && (
+            <>
+              <Link to={diff.before_path} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+                {t('diff.previousIssue')} <span className="font-mono text-dim">v{diff.from}</span>
+              </Link>
+              <Link to={diff.after_path} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+                {t('diff.currentIssue')} <span className="font-mono text-dim">v{diff.to}</span>
+              </Link>
+            </>
+          )}
+          {!previousIssue && fromVersion !== null && toVersion !== null && versionOptions.length > 0 && (
             <>
               <div className="flex items-center gap-1.5">
                 <span className="text-xs text-dim">{t('diff.fromLabel')}</span>
@@ -631,6 +650,10 @@ export function ReportDiffPage() {
             {describeError(detail.error ?? diffQuery.error, t('detail.notFoundHint'))}
           </EmptyState>
         </div>
+      ) : isPreviousIssueUnavailable ? (
+        <div className="rounded-[12px] border border-line bg-panel">
+          <EmptyState title={t('diff.previousIssueUnavailable')} />
+        </div>
       ) : isVersionUnavailable ? (
         <div className="rounded-[12px] border border-warn/35 bg-warn-soft/20">
           <EmptyState
@@ -659,7 +682,7 @@ export function ReportDiffPage() {
             {t('diff.versionUnavailableHint')}
           </EmptyState>
         </div>
-      ) : page && page.current_version < 2 && (fromVersion === null || toVersion === null || fromVersion === toVersion) ? (
+      ) : !previousIssue && page && page.current_version < 2 && (fromVersion === null || toVersion === null || fromVersion === toVersion) ? (
         <div className="rounded-[12px] border border-line bg-panel">
           <EmptyState
             title={t('diff.singleVersionNotice')}
@@ -670,7 +693,7 @@ export function ReportDiffPage() {
             }
           />
         </div>
-      ) : fromVersion !== null && toVersion !== null && fromVersion === toVersion ? (
+      ) : !previousIssue && fromVersion !== null && toVersion !== null && fromVersion === toVersion ? (
         <div className="rounded-[12px] border border-line bg-panel">
           <EmptyState title={t('diff.sameVersionNotice', { version: fromVersion })} />
         </div>
@@ -695,7 +718,7 @@ export function ReportDiffPage() {
           <CheckCircle2 size={18} aria-hidden className="shrink-0 text-ok" />
           <div>
             <p className="m-0 text-sm font-semibold text-fg">
-              {t('diff.noChangesTitle', { from: diff.from, to: diff.to })}
+              {previousIssue ? t('diff.noIssueChanges') : t('diff.noChangesTitle', { from: diff.from, to: diff.to })}
             </p>
             <p className="m-0 mt-0.5 text-xs text-muted">{t('diff.noChangesHint')}</p>
           </div>
@@ -731,7 +754,7 @@ export function ReportDiffPage() {
           </div>
 
           {diff.header && (changeFilter === 'all' || changeFilter === 'changed') && (
-            <HeaderDiffSection header={diff.header} from={diff.from} to={diff.to} viewMode={viewMode} />
+            <HeaderDiffSection header={diff.header} from={diff.from} to={diff.to} previousIssue={previousIssue} viewMode={viewMode} />
           )}
 
           {filteredBlocks.length === 0 ? (
@@ -748,6 +771,7 @@ export function ReportDiffPage() {
                   change={change}
                   from={diff.from}
                   to={diff.to}
+                  previousIssue={previousIssue}
                   viewMode={viewMode}
                   timezone={timezone}
                 />

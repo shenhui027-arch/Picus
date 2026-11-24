@@ -506,6 +506,51 @@
       "metricsNone": "No trace data, so no call metrics",
       "tracesNone": "No trace data"
     },
-    "callerOnly": "Traces only show the calls it makes, not requests it serves, so no verdict"
+    "callerOnly": "Traces only show the calls it makes, not requests it serves, so no verdict",
+    "apm": {
+      "baselineHint": "Delta vs 7-day baseline",
+      "latencyP95": "P95 latency",
+      "apdex": "Apdex",
+      "latencyGrid": "APM metric charts",
+      "noChartData": "No metric samples in this window",
+      "noEndpoints": "No endpoint metrics in this window",
+      "noInstances": "No instance metrics in this window",
+      "noTemplates": "No recommended alert templates available",
+      "topSlow": "Top 5 slow endpoints",
+      "topError": "Top 5 error endpoints",
+      "viewAll": "View all",
+      "searchEndpoint": "Filter endpoints",
+      "showingCount": "Showing {{shown}} of {{total}}",
+      "alertTemplates": "Alert templates",
+      "alertTemplatesTitle": "Recommended APM alert templates",
+      "templateFor": "For {{duration}}",
+      "createAlert": "Create alert rule",
+      "resetZoom": "Reset zoom",
+      "instanceAbnormal": "Abnormal",
+      "instanceSlow": "Slow",
+      "instanceOk": "Healthy",
+      "tabs": {
+        "overview": "Overview",
+        "endpoints": "Endpoints",
+        "instances": "Instances",
+        "dependencies": "Dependencies",
+        "profiling": "Profiling"
+      },
+      "series": {
+        "okRps": "OK req/s",
+        "errorRps": "Error req/s"
+      },
+      "charts": {
+        "requests": "Request rate & errors",
+        "percentiles": "Latency percentiles (P50 / P95 / P99)",
+        "errorAndApdex": "Error rate & Apdex"
+      },
+      "cols": {
+        "endpoint": "Endpoint",
+        "requests": "Requests",
+        "rps": "Requests/sec",
+        "instance": "Instance ID"
+      }
+    }
   }
 }

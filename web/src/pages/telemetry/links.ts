@@ -28,7 +28,23 @@ export const metricsHref = (query: string, seconds?: number) => `/explore?${with
 /** The logs tab in Explore running this LogQL; `seconds` is kept only when it is one of the picker's presets (the page ignores anything else). */
 export const logsHref = (query: string, seconds?: number) => `/explore?${withPresetRange(new URLSearchParams({ tab: 'logs', q: query }), seconds)}`;
 
-export const tracesHref = (service: string, seconds?: number) => `/explore?${withPresetRange(new URLSearchParams({ tab: 'traces', service }), seconds)}`;
+export function tracesHref(
+  service: string,
+  seconds?: number,
+  extra?: { endpoint?: string; minDurationMs?: number; from?: number; to?: number; trace?: string },
+) {
+  const params = new URLSearchParams({ tab: 'traces', service });
+  if (extra?.endpoint) params.set('endpoint', extra.endpoint);
+  if (extra?.minDurationMs) params.set('min', String(extra.minDurationMs));
+  if (extra?.from !== undefined && extra?.to !== undefined) {
+    params.set('from', String(extra.from));
+    params.set('to', String(extra.to));
+  } else {
+    withPresetRange(params, seconds);
+  }
+  if (extra?.trace) params.set('trace', extra.trace);
+  return `/explore?${params}`;
+}
 
 /** Every service's logs from one machine, on the logs page's own stream selector. */
 export const hostLogQuery = (host: string) => `{service_name=~".+"} | host_name=${quoted(host)}`;

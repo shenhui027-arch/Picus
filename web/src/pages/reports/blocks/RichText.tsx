@@ -136,7 +136,7 @@ export function RefChips({
   const formatFinding = useEvidenceFinding();
   const toolLabel = useEvidenceToolLabel();
   if (!refs || refs.length === 0) return null;
-  const unique = [...new Set(refs.filter(Boolean))];
+  const unique = [...new Set(refs.filter(ref => ref && !ref.startsWith('workflow_step:')))];
   if (unique.length === 0) return null;
 
   if (staticMode) {

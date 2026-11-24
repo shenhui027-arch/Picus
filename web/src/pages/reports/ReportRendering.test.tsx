@@ -74,6 +74,32 @@ it('shows both selected versions and the converted delta for a changed metric', 
   expect(html).toContain('>+0.25 s<');
 });
 
+it('compares and links two different brief pages even when both are at version one', () => {
+  const client = new QueryClient();
+  const block = (title: string): ResolvedBlock => ({
+    type: 'text', key: 'finding', title, width: 'full', state: 'ok', data: {},
+  });
+  client.setQueryData<Pick<PageDetail, 'title' | 'current_version'>>(['pages', 'detail', 8, 'current'], {
+    title: 'Daily brief', current_version: 1,
+  });
+  client.setQueryData<VersionDiff>(['pages', 'diff', 8, 'previous'], {
+    from: 1, to: 1, before_path: '/reports/7/v/1', after_path: '/reports/8/v/1',
+    blocks: [{ key: 'finding', changes: ['changed'], before: block('Earlier finding'), after: block('Current finding') }],
+  });
+
+  const html = render(
+    <Routes><Route path="/reports/:id/diff" element={<ReportDiffPage />} /></Routes>,
+    client,
+    '/reports/8/diff?previous=1',
+  );
+
+  expect(html).toContain('href="/reports/7/v/1"');
+  expect(html).toContain('href="/reports/8/v/1"');
+  expect(html).toContain('Earlier finding');
+  expect(html).toContain('Current finding');
+  expect(html).not.toContain(i18n.t('reports:diff.singleVersionNotice'));
+});
+
 it('exports a fixed-version report with inline styles and SVG, with script-like text escaped', () => {
   const title = 'Checkout </title><script>alert(1)</script>';
   const data: VersionExport = {
@@ -202,15 +228,20 @@ it('renders a verified value at its UTF-8 byte range and labels an unavailable b
       title: '峰值为42 ms',
       interpolations: [{ at: 'header.title', ref: 'E1', pick: 'series.max', value: 42, unit: 'ms', format: 'ms', text: '42 ms', start: 9, end: 14 }],
     },
-    blocks: [{ type: 'stats', key: 'throughput', title: 'Throughput', width: 'half', state: 'missing' }],
+    blocks: [
+      { type: 'table', key: 'services', title: 'Service health', width: 'half', state: 'ok', refs: ['workflow_step:services', 'E1'] },
+      { type: 'chart', key: 'waterline', title: 'Host disk top usage', width: 'half', state: 'missing', data: { kind: 'bar', categories: [] } },
+    ],
     sources: [],
   }} />);
 
   expect(html).toContain('峰值为');
   expect(html).toContain(`aria-label="${i18n.t('reports:blocks.interpolatedValue', { value: '42 ms' })}"`);
-  expect(html).toContain('aria-label="Throughput"');
+  expect(html).toMatch(/<section aria-label="Host disk top usage"[^>]*col-span-12/);
   expect(html).toContain(i18n.t('reports:blocks.missingData'));
   expect(html).toContain(i18n.t('reports:detail.partialNotice'));
+  expect(html).toContain('>E1<');
+  expect(html).not.toContain('workflow_step:services');
 });
 
 it.each([false, true])('localizes report observations and keeps verification details folded (legacy=%s)', legacy => {

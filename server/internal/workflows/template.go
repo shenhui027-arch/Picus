@@ -1,6 +1,7 @@
 package workflows
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,10 +39,11 @@ func validatePage(cfg PageConfig, nodes map[string]Step, before map[string]bool,
 	var issues []pages.Issue
 	for _, slot := range t.Slots {
 		at := "bindings." + slot.Key
+		label := cmp.Or(slot.LabelKey, slot.Label)
 		binding, ok := cfg.Bindings[slot.Key]
 		if !ok {
 			if slot.Required {
-				issues = append(issues, pages.Issue{At: at, Code: "template_slot_required", Hint: slot.Label})
+				issues = append(issues, pages.Issue{At: at, Code: "template_slot_required", Hint: label})
 			}
 			continue
 		}
@@ -66,7 +68,7 @@ func validatePage(cfg PageConfig, nodes map[string]Step, before map[string]bool,
 			rangePick := choice.Pick == "series" || choice.Pick == "histogram" || strings.HasPrefix(choice.Pick, "series.")
 			return !resolved && q.Args["instant"] != nil || instant != rangePick
 		}) {
-			issues = append(issues, pages.Issue{At: at, Code: "template_slot_mismatch", Hint: slot.Label})
+			issues = append(issues, pages.Issue{At: at, Code: "template_slot_mismatch", Hint: label})
 		}
 	}
 	for _, name := range sortedNames(cfg.Bindings) {

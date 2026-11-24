@@ -9,10 +9,12 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/edgeproto"
 )
 
 const briefActivity = "brief_activity"
 const briefSecurity = "brief_security"
+const briefHostDisk = "brief_host_disk"
 
 func (m *Module) queryTools() []agent.Tool {
 	return append(slices.Clone(m.deps.Tools), BriefReadTools(m.pool, m.deps.Timezone)...)
@@ -41,8 +43,25 @@ func BriefReadTools(pool *pgxpool.Pool, zone string) []agent.Tool {
 	return []agent.Tool{
 		read(briefActivity, "告警、事件和待审批汇总", activitySQL, zone),
 		read(briefSecurity, "主机安全高危发现与处置进度", securitySQL),
+		read(briefHostDisk, "在线 Edge 主机磁盘使用率前 10 名", hostDiskSQL, edgeproto.OfflineAfter.Seconds()),
 	}
 }
+
+// The heartbeat reports the fullest mount of each device and retains the last snapshot after it goes offline.
+const hostDiskSQL = `
+WITH ranked AS (
+	SELECT id, concat_ws(' · ', name, NULLIF(metrics->>'disk_mountpoint', '')) AS label,
+		(metrics->'disk_percent')::numeric AS value
+	FROM devices
+	WHERE last_seen_at > now() - make_interval(secs => $1)
+	  AND jsonb_typeof(metrics->'disk_percent') = 'number'
+	ORDER BY value DESC, id
+	LIMIT 10
+)
+SELECT jsonb_build_object('categories', COALESCE(jsonb_agg(jsonb_build_object(
+	'label', CASE WHEN copies > 1 THEN label || ' (#' || id || ')' ELSE label END,
+	'value', value, 'unit', '%') ORDER BY value DESC, id), '[]'::jsonb))
+FROM (SELECT *, count(*) OVER (PARTITION BY label) AS copies FROM ranked) labeled`
 
 // Count ongoing alert cycles independently from the state of their parent incidents, as the
 // incident overview does. Event buckets count episode starts so reopened events are included.

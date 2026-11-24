@@ -11,10 +11,12 @@ import (
 )
 
 type versionDiff struct {
-	From   int           `json:"from"`
-	To     int           `json:"to"`
-	Header *headerDiff   `json:"header,omitempty"`
-	Blocks []blockChange `json:"blocks"`
+	From       int           `json:"from"`
+	To         int           `json:"to"`
+	BeforePath string        `json:"before_path,omitempty"`
+	AfterPath  string        `json:"after_path,omitempty"`
+	Header     *headerDiff   `json:"header,omitempty"`
+	Blocks     []blockChange `json:"blocks"`
 }
 
 type diffHeader struct {

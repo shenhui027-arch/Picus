@@ -12,6 +12,10 @@ import (
 
 const pagePublished = "page_published"
 
+// Use the same scope and starting point when queuing and just before sending.
+const eligiblePageSubscription = `((sub.page_id = p.id AND sub.start_version < $2) OR
+	(sub.workflow_id = p.workflow_id AND sub.publish_step = p.publish_step AND $2 = 1 AND sub.start_page_id < p.id))`
+
 func (s *Service) UsePageReader(read func(context.Context, pgx.Tx, int64, int, int64) (title, path string, err error)) {
 	s.pageReader = read
 }
@@ -62,9 +66,10 @@ func (s *Service) pageRecipient(ctx context.Context, tx pgx.Tx, user, channel, b
 func (s *Service) QueuePagePublication(ctx context.Context, tx pgx.Tx, page int64, version int) error {
 	rows, err := tx.Query(ctx, `INSERT INTO notify_deliveries
 		(channel_id, event, title, message, page_id, page_version, page_user_id, page_binding_id)
-		SELECT c.id, 'page_published', '', '{}', sub.page_id, $2, sub.user_id, sub.binding_id
-		FROM page_subscriptions sub JOIN notify_channels c ON c.id = sub.channel_id
-		WHERE sub.page_id = $1 AND sub.start_version < $2 AND sub.binding_id IS NOT NULL AND c.enabled
+		SELECT c.id, 'page_published', '', '{}', p.id, $2, sub.user_id, sub.binding_id
+		FROM pages p JOIN page_subscriptions sub ON `+eligiblePageSubscription+`
+		JOIN notify_channels c ON c.id = sub.channel_id
+		WHERE p.id = $1 AND sub.binding_id IS NOT NULL AND c.enabled
 		ON CONFLICT (page_id, page_version, page_user_id) WHERE event = 'page_published' DO NOTHING
 		RETURNING id`, page, version)
 	if err != nil {
@@ -143,8 +148,9 @@ func (s *Service) attemptPageDelivery(ctx context.Context, tx pgx.Tx, id int64, 
 
 func (s *Service) deliverPage(ctx context.Context, tx pgx.Tx, id int64, d pageDelivery) (reason string, err error) {
 	var active bool
-	err = tx.QueryRow(ctx, `SELECT true FROM page_subscriptions WHERE page_id = $1 AND user_id = $2
-		AND start_version < $3 AND channel_id = $4 AND binding_id = $5 FOR SHARE`, d.page, d.user, d.version, d.channel, d.binding).Scan(&active)
+	err = tx.QueryRow(ctx, `SELECT true FROM pages p JOIN page_subscriptions sub ON `+eligiblePageSubscription+`
+		WHERE p.id = $1 AND sub.user_id = $3 AND sub.channel_id = $4 AND sub.binding_id = $5 FOR SHARE OF sub`,
+		d.page, d.version, d.user, d.channel, d.binding).Scan(&active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "page_subscription_unavailable", nil
 	}

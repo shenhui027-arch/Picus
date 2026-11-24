@@ -51,7 +51,13 @@ func briefTestTools(t *testing.T, alerts *int) []agent.Tool {
 
 func TestBriefPresetsResolveFromTheirQuerySteps(t *testing.T) {
 	alerts := 4
-	m := &Module{deps: Deps{Tools: briefTestTools(t, &alerts)}}
+	tools := append(briefTestTools(t, &alerts), agent.Tool{
+		Name: briefHostDisk, MinRole: "viewer", ReadOnly: true,
+		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: `{"categories":[{"label":"edge-1 · /data","value":70,"unit":"%"}]}`}, nil
+		},
+	})
+	m := &Module{deps: Deps{Tools: tools}}
 	for _, preset := range briefTemplates("en") {
 		t.Run(preset.Key, func(t *testing.T) {
 			def := preset.Definition
@@ -61,8 +67,8 @@ func TestBriefPresetsResolveFromTheirQuerySteps(t *testing.T) {
 			var steps []RunStep
 			for _, step := range def.Steps[:len(def.Steps)-1] {
 				var cfg QueryConfig
-				if err := decodeConfig(step.Config, &cfg); err != nil {
-					t.Fatal(err)
+				if err := decodeConfig(step.Config, &cfg); err != nil || cfg.Args == nil {
+					t.Fatalf("query %s must have an argument object: %s (%v)", step.ID, step.Config, err)
 				}
 				result := m.runQuery(context.Background(), cfg)
 				if result.status != StepSucceeded {
@@ -138,6 +144,18 @@ func TestBriefPresetPublicationAndRetry(t *testing.T) {
 		d.Tools = briefTestTools(t, &alerts)
 		d.Pages = pages.New(testPool, e.log, 180, 20)
 	})
+	if _, err := testPool.Exec(ctx, `INSERT INTO devices (name, metrics, last_seen_at) VALUES
+		('brief-disk-small', '{"disk_percent":22,"disk_mountpoint":"/"}', now()),
+		('brief-disk-large', '{"disk_percent":78.5,"disk_mountpoint":"/data"}', now()),
+		('brief-disk-offline', '{"disk_percent":99}', now() - interval '1 day'),
+		('brief-disk-missing', '{"disk_percent":null}', now())`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := testPool.Exec(ctx, `DELETE FROM devices WHERE name LIKE 'brief-disk-%'`); err != nil {
+			t.Error(err)
+		}
+	})
 	for _, preset := range briefTemplates("en") {
 		t.Run(preset.Key, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/workflows/templates/"+preset.Key+"/enable?lang=en", nil)
@@ -164,6 +182,12 @@ func TestBriefPresetPublicationAndRetry(t *testing.T) {
 			got = readReceipt()
 			if preset.Key != "daily-health-brief" {
 				return
+			}
+			var diskValue string
+			if err := testPool.QueryRow(ctx, `SELECT resolved::jsonb #>> '{blocks,2,data,categories,0,label}'
+				|| '=' || (resolved::jsonb #>> '{blocks,2,data,categories,0,value}')
+				FROM page_versions WHERE page_id = $1 AND version = 1`, got.PageID).Scan(&diskValue); err != nil || diskValue != "brief-disk-large · /data=78.5" {
+				t.Fatalf("expected highest online Edge disk in published report, got %q (%v)", diskValue, err)
 			}
 			// Replay the same node on the same run with a changed upstream observation.
 			alerts++

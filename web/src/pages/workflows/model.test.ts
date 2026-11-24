@@ -1,7 +1,20 @@
 import { expect, it } from 'vitest';
 import type { PageTemplate } from '../reports/types';
 import type { StepOf } from './api';
-import { emptyDefinition, localIssues, TRIGGER } from './model';
+import { emptyDefinition, localIssues, normalized, TRIGGER } from './model';
+
+it('round-trips older queries with null or omitted arguments through the editor', () => {
+  const definition = emptyDefinition();
+  definition.steps = JSON.parse(`[
+    {"id":"activity","name":"Activity","type":"query","config":{"tool":"brief_activity","args":null}},
+    {"id":"services","name":"Services","type":"query","config":{"tool":"get_service_overview"}}
+  ]`);
+
+  expect(normalized(definition).steps.map(step => step.config)).toEqual([
+    { tool: 'brief_activity', args: {} },
+    { tool: 'get_service_overview', args: {} },
+  ]);
+});
 
 it('validates a page slot against a compatible upstream query before saving', () => {
   const definition = emptyDefinition();

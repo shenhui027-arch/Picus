@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import { Badge, Button, buttonClass, Popover, PopoverContent, PopoverTrigger, Spinner, toast } from '../../ui';
 import { describeError, usePageSubscription, useSubscribePage, useUnsubscribePage } from './api';
 
-export function SubscriptionControl({ pageId }: { pageId: number }) {
+export function SubscriptionControl({ pageId, briefSeries }: { pageId: number; briefSeries?: boolean }) {
   const { t } = useTranslation('reports');
   const subQuery = usePageSubscription(pageId);
   const subscribe = useSubscribePage(pageId);
@@ -31,17 +31,11 @@ export function SubscriptionControl({ pageId }: { pageId: number }) {
   }
 
   const handleSubscribe = () => {
-    if (pending) return;
-    if (missingTarget) {
-      setOpen(true);
-      return;
-    }
+    if (pending || missingTarget) return;
     subscribe.mutate(undefined, {
       onSuccess: res => {
         if (res.subscribed) {
           toast({ title: t('subscription.subscribedToast'), tone: 'ok' });
-        } else {
-          setOpen(true);
         }
       },
       onError: err => {
@@ -63,21 +57,6 @@ export function SubscriptionControl({ pageId }: { pageId: number }) {
     });
   };
 
-  if (!subscribed && !missingTarget) {
-    return (
-      <Button
-        size="sm"
-        variant="secondary"
-        disabled={pending}
-        onClick={handleSubscribe}
-        aria-label={t('subscription.subscribe')}
-      >
-        {subscribe.isPending ? <Spinner size={12} /> : <Bell size={13} aria-hidden />}
-        <span className="hidden md:inline">{t('subscription.subscribe')}</span>
-      </Button>
-    );
-  }
-
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -98,8 +77,10 @@ export function SubscriptionControl({ pageId }: { pageId: number }) {
             <Spinner size={12} />
           ) : missingTarget ? (
             <BellOff size={13} aria-hidden className="text-warn" />
-          ) : (
+          ) : subscribed ? (
             <BellRing size={13} aria-hidden className="text-accent-fg" />
+          ) : (
+            <Bell size={13} aria-hidden />
           )}
           <span className="hidden md:inline">
             {subscribed ? t('subscription.subscribed') : t('subscription.subscribe')}
@@ -111,6 +92,9 @@ export function SubscriptionControl({ pageId }: { pageId: number }) {
       </PopoverTrigger>
 
       <PopoverContent align="end" className="w-76 space-y-3 p-3.5">
+        <p className="m-0 text-xs font-medium text-fg">
+          {t(briefSeries ? 'subscription.seriesScope' : 'subscription.pageScope')}
+        </p>
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="text-dim">{t('subscription.statusLabel')}</span>
@@ -150,16 +134,16 @@ export function SubscriptionControl({ pageId }: { pageId: number }) {
           <p className="m-0 text-[11.5px] leading-4 text-muted">{t('subscription.deliveryHint')}</p>
         )}
 
-        {subscribed && (
+        {(subscribed || !missingTarget) && (
           <div className="flex justify-end border-t border-panel-2 pt-2.5">
             <Button
               size="sm"
-              variant="danger"
+              variant={subscribed ? 'danger' : 'primary'}
               disabled={pending}
-              onClick={handleUnsubscribe}
+              onClick={subscribed ? handleUnsubscribe : handleSubscribe}
             >
-              {unsubscribe.isPending && <Spinner size={12} />}
-              <span>{t('subscription.unsubscribe')}</span>
+              {pending && <Spinner size={12} />}
+              <span>{t(subscribed ? 'subscription.unsubscribe' : 'subscription.subscribe')}</span>
             </Button>
           </div>
         )}

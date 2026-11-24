@@ -7,6 +7,7 @@ import { Badge, type Tone } from '../../ui';
 import { useActionName } from '../actions/parts';
 import { useIntervalLabel } from '../inspections/parts';
 import { usePageTemplates, usePersonalTemplates } from '../reports/api';
+import { usePageLabels } from '../reports/labels';
 import { resolvePersonalTemplate } from '../reports/templatePreview';
 import type { PageTemplate, PersonalTemplate } from '../reports/types';
 import type { Catalog, Issue, RunStatus, SkillGap, Step, StepStatus, StepType, Trigger, TriggerType } from './api';
@@ -160,11 +161,13 @@ export function useReason(): (code: string, params: Record<string, unknown> | nu
 
 export function useIssueText(): (issue: Issue) => string {
   const { t } = useTranslation('workflows');
+  const { resolveLabel } = usePageLabels();
   return issue => {
     if (issue.hint && (issue.code === 'template_slot_required' || issue.code === 'template_slot_mismatch')) {
+      const slot = issue.hint.startsWith('pages.') ? resolveLabel(issue.hint) : issue.hint;
       return t(`issue.${issue.code}_named`, {
-        slot: issue.hint,
-        defaultValue: `${t(`issue.${issue.code}`, { defaultValue: issue.code })}: ${issue.hint}`,
+        slot,
+        defaultValue: `${t(`issue.${issue.code}`, { defaultValue: issue.code })}: ${slot}`,
       });
     }
     return t(`issue.${issue.code}`, { defaultValue: issue.hint || issue.code });

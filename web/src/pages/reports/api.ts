@@ -205,20 +205,15 @@ export function usePageDiff(
   id: number | null,
   from: number | null,
   to: number | null,
-  enabled = true,
+  previousIssue = false,
 ) {
   return useQuery({
-    queryKey: ['pages', 'diff', id, from, to],
-    queryFn: () => api<VersionDiff>(`/pages/${id}/diff?from=${from}&to=${to}`),
+    queryKey: previousIssue ? ['pages', 'diff', id, 'previous'] : ['pages', 'diff', id, from, to],
+    queryFn: () => api<VersionDiff>(`/pages/${id}/diff?${previousIssue ? 'previous=1' : `from=${from}&to=${to}`}`),
     enabled:
-      enabled &&
       id !== null &&
       id > 0 &&
-      from !== null &&
-      from > 0 &&
-      to !== null &&
-      to > 0 &&
-      from !== to,
+      (previousIssue || (from !== null && from > 0 && to !== null && to > 0 && from !== to)),
     retry: false,
   });
 }
@@ -240,6 +235,7 @@ export function useSubscribePage(id: number) {
         method: 'PUT',
       }),
     onSuccess: data => {
+      void client.invalidateQueries({ queryKey: ['pages', 'subscription'], refetchType: 'none' });
       client.setQueryData(['pages', 'subscription', id], data);
     },
   });
@@ -253,7 +249,7 @@ export function useUnsubscribePage(id: number) {
         method: 'DELETE',
       }),
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['pages', 'subscription', id] });
+      void client.invalidateQueries({ queryKey: ['pages', 'subscription'] });
     },
   });
 }

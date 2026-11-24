@@ -87,6 +87,8 @@ export interface TopoEdge {
   presence: Presence;
   /** The relations it shows, as a confirmation names them. */
   objects: string[] | null;
+  /** Live APM edge selectors from trace_service_graph metrics when correlated on the backend. */
+  apm_selectors?: Record<string, string>[] | null;
 }
 
 interface Graph {
@@ -115,6 +117,9 @@ export interface GraphQuery {
   containers?: boolean;
   /** Include what collects what (Prometheus scrapes, exporters, sentinels). */
   monitors?: boolean;
+  /** Focus neighborhood around this node id within `depth` hops. */
+  focus?: number;
+  depth?: number;
 }
 
 export type SummaryUnit = 'per_second' | 'ratio' | 'seconds' | 'percent' | 'count';
@@ -254,6 +259,10 @@ function graphPath(query: GraphQuery): string {
   if (query.interfaces) params.set('interfaces', '1');
   if (query.containers) params.set('containers', '1');
   if (query.monitors) params.set('monitors', '1');
+  if (query.focus) {
+    params.set('focus', String(query.focus));
+    if (query.depth) params.set('depth', String(query.depth));
+  }
   const text = params.toString();
   return `/topology/graph${text ? `?${text}` : ''}`;
 }
