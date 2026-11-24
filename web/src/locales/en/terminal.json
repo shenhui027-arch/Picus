@@ -30,6 +30,7 @@
     "actions": "Actions",
     "expand": "Expand",
     "open": "Open",
+    "requestFromDevices": "Request terminal on Devices",
     "end": "End",
     "replay": "Replay",
     "terminate": "End session"

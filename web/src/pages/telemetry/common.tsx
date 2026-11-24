@@ -299,30 +299,20 @@ function grafanaExploreUrl(grafanaUrl: string, ref: ExploreRef, source: GrafanaS
 }
 
 /**
- * "Open in Grafana": a link to Explore in a new tab. Without a configured Grafana address it is
- * shown disabled and a tooltip says why. `compact` renders the icon alone, for a panel's corner;
- * `size="sm"` matches the small buttons inside a panel header.
+ * "Open in Grafana": a link to Explore in a new tab. Hidden when Grafana isn't configured or the
+ * target datasource has no Grafana reference.
  */
 export function GrafanaLink({ source, query, range, compact = false, size = 'md', label }: { source: GrafanaSource; query: string; range: TimeRange; compact?: boolean; size?: 'sm' | 'md'; label?: string }) {
   const { t } = useTranslation('telemetry');
   const config = useTelemetryConfig().data;
   const grafanaUrl = config?.grafana_url ?? '';
   const ref = config?.explore[source] ?? null;
+  if (!grafanaUrl || !ref) {
+    return null;
+  }
   const text = label ?? t('common.grafana.open');
   const sizeClass = size === 'sm' ? 'h-7 px-2.5' : 'h-[34px] px-3';
   const content = compact ? <ExternalLink size={14} aria-hidden /> : text;
-  if (!grafanaUrl || !ref) {
-    const disabledShape = compact
-      ? 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-dim opacity-50 cursor-not-allowed'
-      : `inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-panel text-[13px] font-medium text-dim opacity-60 cursor-not-allowed ${sizeClass}`;
-    return (
-      <Tooltip content={t(grafanaUrl ? 'common.grafana.notInGrafana' : 'common.grafana.notConfigured')}>
-        <span role="link" tabIndex={0} aria-disabled="true" aria-label={compact ? text : undefined} className={disabledShape}>
-          {content}
-        </span>
-      </Tooltip>
-    );
-  }
   const enabledShape = compact
     ? 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-dim motion-fast transition-colors hover:text-fg'
     : `inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong bg-panel text-[13px] font-medium text-fg motion-fast transition-colors hover:bg-panel-2 ${sizeClass}`;

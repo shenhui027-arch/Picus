@@ -325,6 +325,12 @@
       "noServicesHint": "把應用的 OTLP 匯出地址指向本平台的 OTel Collector 後，呼叫鏈會出現在這裡。",
       "noMatch": "這段時間沒有符合條件的呼叫鏈"
     },
+    "sort": {
+      "label": "列表排序",
+      "priority": "錯誤優先",
+      "slowest": "最慢",
+      "newest": "最新"
+    },
     "views": {
       "tree": "瀑布樹",
       "table": "跨度表",

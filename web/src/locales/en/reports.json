@@ -202,7 +202,8 @@
     "backToLatest": "Go to latest version",
     "partialNotice": "Some restricted data sources are redacted or summarized for your role.",
     "warningsTitle": "Verification notices ({{count}})",
-    "warningsChip": "Verification notices · {{count}}"
+    "warningsChip": "Verification notices · {{count}}",
+    "moreActions": "More actions"
   },
   "diff": {
     "title": "Version diff",

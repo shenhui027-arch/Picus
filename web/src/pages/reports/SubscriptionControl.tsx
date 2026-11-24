@@ -75,7 +75,7 @@ export function SubscriptionControl({ pageId, briefSeries }: { pageId: number; b
         >
           {pending ? (
             <Spinner size={12} />
-          ) : missingTarget ? (
+          ) : subscribed && missingTarget ? (
             <BellOff size={13} aria-hidden className="text-warn" />
           ) : subscribed ? (
             <BellRing size={13} aria-hidden className="text-accent-fg" />
@@ -85,9 +85,6 @@ export function SubscriptionControl({ pageId, briefSeries }: { pageId: number; b
           <span className="hidden md:inline">
             {subscribed ? t('subscription.subscribed') : t('subscription.subscribe')}
           </span>
-          {!subscribed && missingTarget && (
-            <span aria-hidden className="size-1.5 rounded-full bg-warn" />
-          )}
         </Button>
       </PopoverTrigger>
 
@@ -155,7 +152,7 @@ export function SubscriptionControl({ pageId, briefSeries }: { pageId: number; b
 export function SubscriptionTargetBadge({ pageId }: { pageId: number }) {
   const { t } = useTranslation('reports');
   const subQuery = usePageSubscription(pageId);
-  if (!subQuery.data) return null;
+  if (!subQuery.data || !subQuery.data.subscribed) return null;
 
   const { subscribed, target_status } = subQuery.data;
   const missing = target_status === 'missing_target';

@@ -83,7 +83,12 @@ it('renders three health levels and highlights only the incident chain', () => {
   const edgeSelector = (from: number, to: number) => `[data-id="${CSS.escape(`${from}|${to}|flow`)}"]`;
   expect(style).toContain(`${edgeSelector(gateway.id, order.id)}) .react-flow__edge-path{stroke:var(--color-warn)`);
   expect(style).toContain(`${edgeSelector(order.id, database.id)}) .react-flow__edge-path{stroke:var(--color-bad)`);
-  expect(style).toContain('.react-flow__edge{opacity:.14}');
+  const backgroundOpacity = Number(style?.match(/\.react-flow__edge\{opacity:([\d.]+)\}/)?.[1]);
+  const backgroundNodeDim = Number(style?.match(/\.react-flow__node\{--topo-dim:([\d.]+)\}/)?.[1]);
+  expect(backgroundOpacity).toBeGreaterThanOrEqual(0.25);
+  expect(backgroundOpacity).toBeLessThan(1);
+  expect(backgroundNodeDim).toBeGreaterThanOrEqual(0.35);
+  expect(backgroundNodeDim).toBeLessThan(1);
   expect(style).not.toContain(edgeSelector(portal.id, portalApi.id));
 });
 

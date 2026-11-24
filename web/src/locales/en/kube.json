@@ -251,6 +251,9 @@
   "reason": {
     "detail": "Technical detail"
   },
+  "error": {
+    "checkSettings": "Check cluster settings"
+  },
   "mode": {
     "direct": "Direct",
     "edge": "Through Edge"

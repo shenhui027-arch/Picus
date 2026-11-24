@@ -314,7 +314,10 @@
     "perHourHint": "1 to 100. Once this hour's limit is used, new incidents are not investigated automatically.",
     "usedThisHour": "{{used}} of {{max}} used this hour",
     "allowPropose": "Let investigations propose actions",
-    "allowProposeHint": "An investigation may propose actions such as restarting a service or cleaning files, but it only files a request for approval and runs nothing; an operator has to approve it."
+    "allowProposeHint": "An investigation may propose actions such as restarting a service or cleaning files, but it only files a request for approval and runs nothing; an operator has to approve it.",
+    "reportLanguage": "Auto-investigation report language",
+    "reportLanguageDefault": "Follows server config (default zh-CN)",
+    "reportLanguageTip": "Controlled by server.report_language in application.yaml; manual investigations use the requester's current console language."
   },
   "errors": {
     "not_found": "Report not found",

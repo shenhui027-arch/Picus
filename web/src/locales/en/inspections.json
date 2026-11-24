@@ -31,6 +31,7 @@
   "list": {
     "failed": "The inspections could not be loaded",
     "empty": "No inspections yet",
+    "emptyHint": "Run scheduled read-only checks on your hosts and surface findings automatically.",
     "task": "Task",
     "interval": "Schedule",
     "lastRun": "Last run",

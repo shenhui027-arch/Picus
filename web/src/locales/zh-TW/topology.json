@@ -560,6 +560,7 @@
     "loading": "正在讀取 SNMP 設定",
     "failed": "SNMP 設定讀取失敗",
     "emptyTitle": "還沒有 SNMP 設定",
+    "emptyHint": "配置掃描網段與憑據，自動發現網路裝置並補充物理拓撲連線。",
     "colName": "名稱",
     "colEdge": "執行的 Edge",
     "colTargets": "目標",

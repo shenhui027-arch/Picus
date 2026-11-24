@@ -261,7 +261,9 @@
     },
     "labels": {
       "title": "标签",
-      "groupKey": "归并键"
+      "groupKey": "归并键",
+      "copyGroupKey": "复制归并键",
+      "copied": "已复制"
     },
     "kind": {
       "alert": "告警",

@@ -1,4 +1,4 @@
-import { Pencil } from 'lucide-react';
+import { ClipboardCheck, Pencil } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
@@ -108,12 +108,13 @@ export function InspectionsPage() {
   });
   const create = () => setEditing({ key: Date.now(), open: true });
   const createButton = <Button variant="primary" disabled={!canOperate} onClick={create}>{t('create')}</Button>;
+  const emptyList = Boolean(tasks.data) && items.length === 0;
 
   return (
     <PinnedPage scroll="card" header={
       <PageHeader
         title={t('title')}
-        actions={canOperate ? createButton : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{createButton}</span></Tooltip>}
+        actions={!emptyList ? (canOperate ? createButton : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{createButton}</span></Tooltip>) : undefined}
       />
     }>
       <div>
@@ -122,7 +123,15 @@ export function InspectionsPage() {
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void tasks.refetch()}>{t('retry')}</Button>}>{tasks.error.message}</EmptyState>
         )}
         {tasks.data && items.length === 0 && (
-          <div className="page-enter"><EmptyState title={t('list.empty')} action={canOperate ? <Button size="sm" onClick={create}>{t('create')}</Button> : undefined} /></div>
+          <div className="page-enter">
+            <EmptyState
+              icon={<ClipboardCheck size={18} strokeWidth={1.8} />}
+              title={t('list.empty')}
+              action={canOperate ? createButton : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{createButton}</span></Tooltip>}
+            >
+              {t('list.emptyHint')}
+            </EmptyState>
+          </div>
         )}
         {items.length > 0 && (
             <Table className="min-w-[860px]">

@@ -245,6 +245,9 @@
   "reason": {
     "detail": "技术细节"
   },
+  "error": {
+    "checkSettings": "前往集群设置检查"
+  },
   "mode": {
     "direct": "平台直连",
     "edge": "经 Edge"

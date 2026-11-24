@@ -196,7 +196,7 @@ function PlatformDetail({ platform }: { platform: Platform }) {
         <div className="px-5 pt-4"><WarningBanner title={t('credentialsLost')} /></div>
       )}
 
-      <div className="grid grid-cols-[128px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 px-5 py-4 max-sm:grid-cols-1 max-sm:gap-y-1.5">
+      <div className="grid max-w-[720px] grid-cols-[128px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 px-5 py-4 max-sm:grid-cols-1 max-sm:gap-y-1.5">
         {chooseMode && (
           <Row label={t('field.mode')} tip={id === 'feishu' ? t('streamOfficialTip') : undefined}>
             {fid => (
@@ -288,7 +288,7 @@ function PlatformDetail({ platform }: { platform: Platform }) {
           {t('advanced')}
         </button>
         {advanced && (
-          <div className="ui-reveal mt-3 grid grid-cols-[128px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 max-sm:grid-cols-1 max-sm:gap-y-1.5">
+          <div className="ui-reveal mt-3 grid max-w-[720px] grid-cols-[128px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 max-sm:grid-cols-1 max-sm:gap-y-1.5">
             <Row label={t('field.base_url')} tip={t('baseUrlTip')}>
               {fid => (
                 <Input id={fid} value={draft.base_url} onChange={event => set('base_url', event.target.value)} placeholder={officialUrl[id]} maxLength={512} spellCheck={false} className="font-mono" />

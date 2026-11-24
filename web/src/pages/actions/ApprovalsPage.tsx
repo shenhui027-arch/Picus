@@ -1,3 +1,4 @@
+import { CheckCircle2, ClipboardList } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
@@ -93,6 +94,7 @@ export function ApprovalsPage() {
 
   const propose = () => setProposing({ key: Date.now(), open: true });
   const proposeButton = <Button variant="primary" disabled={!canOperate} onClick={propose}>{t('propose.open')}</Button>;
+  const emptyShowsPropose = Boolean(list.data) && items.length === 0 && (scope === 'mine' || scope === 'all') && canOperate;
   const todo = list.data?.todo_count ?? 0;
   const waiting = list.data?.waiting_count ?? 0;
   const counts: Partial<Record<Scope, number>> = { todo, waiting };
@@ -100,27 +102,27 @@ export function ApprovalsPage() {
   const empty = {
     // Nothing to decide, but some of one's own wait for someone else: say so, since that is where they are.
     todo: waiting > 0
-      ? { title: t('empty.todo'), text: t('empty.todoWaiting', { count: waiting }), action: <Button size="sm" onClick={() => update({ scope: 'waiting', page: null })}>{t('empty.showWaiting')}</Button> }
-      : { title: t('empty.todo'), action: <Button size="sm" onClick={() => update({ scope: 'all', page: null })}>{t('empty.showAll')}</Button> },
-    waiting: { title: t('empty.waiting'), action: <Button size="sm" onClick={() => update({ scope: 'mine', page: null })}>{t('scope.mine')}</Button> },
-    mine: { title: t('empty.mine'), action: canOperate ? <Button size="sm" onClick={propose}>{t('propose.open')}</Button> : undefined },
-    all: { title: t('empty.all'), action: canOperate ? <Button size="sm" onClick={propose}>{t('propose.open')}</Button> : undefined },
+      ? { icon: <CheckCircle2 size={18} strokeWidth={1.8} />, title: t('empty.todo'), text: t('empty.todoWaiting', { count: waiting }), action: <Button size="sm" onClick={() => update({ scope: 'waiting', page: null })}>{t('empty.showWaiting')}</Button> }
+      : { icon: <CheckCircle2 size={18} strokeWidth={1.8} />, title: t('empty.todo'), action: <Button size="sm" onClick={() => update({ scope: 'all', page: null })}>{t('empty.showAll')}</Button> },
+    waiting: { icon: <ClipboardList size={18} strokeWidth={1.8} />, title: t('empty.waiting'), action: <Button size="sm" onClick={() => update({ scope: 'mine', page: null })}>{t('scope.mine')}</Button> },
+    mine: { icon: <ClipboardList size={18} strokeWidth={1.8} />, title: t('empty.mine'), action: canOperate ? <Button variant="primary" onClick={propose}>{t('propose.open')}</Button> : undefined },
+    all: { icon: <ClipboardList size={18} strokeWidth={1.8} />, title: t('empty.all'), action: canOperate ? <Button variant="primary" onClick={propose}>{t('propose.open')}</Button> : undefined },
   }[scope];
 
   return (
     <Tabs value={scope} onValueChange={value => update({ scope: value, page: null })} className="flex min-h-0 flex-col md:h-full">
       <PinnedPage
         scroll="card"
-        fill
+        fill={items.length > 0}
         scrollKey={`${scope}:${page}`}
         footer={total > pageSize && <Pagination page={page} pageSize={pageSize} total={total} onPage={next => update({ page: String(next) })} />}
         header={(
           <>
             <PageHeader
               title={t('title')}
-              actions={canOperate ? proposeButton : (
+              actions={!emptyShowsPropose ? (canOperate ? proposeButton : (
                 <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{proposeButton}</span></Tooltip>
-              )}
+              )) : undefined}
             />
             <TabsList aria-label={t('scope.label')}>
               {scopes.map(value => (
@@ -139,7 +141,13 @@ export function ApprovalsPage() {
         {list.isError && !list.data && (
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void list.refetch()}>{t('retry')}</Button>}>{list.error.message}</EmptyState>
         )}
-        {list.data && items.length === 0 && <div className="page-enter"><EmptyState title={empty.title} action={empty.action}>{'text' in empty ? empty.text : undefined}</EmptyState></div>}
+        {list.data && items.length === 0 && (
+          <div className="page-enter">
+            <EmptyState icon={empty.icon} title={empty.title} action={empty.action}>
+              {'text' in empty ? empty.text : undefined}
+            </EmptyState>
+          </div>
+        )}
         {items.length > 0 && (
           <div className={`motion-fast transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
             <Table className="min-w-[760px]">

@@ -1,4 +1,4 @@
-import { BellOff, BookOpen, ChevronLeft, ChevronRight, GitMerge, MoreHorizontal, Network } from 'lucide-react';
+import { BellOff, BookOpen, Check, ChevronLeft, ChevronRight, Copy, GitMerge, MoreHorizontal, Network } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -81,7 +81,33 @@ function identityParts(groupKey: string): string[] | null {
   return null;
 }
 
-function GroupKey({ value }: { value: string }) {
+function GroupKey({ value, compact = false }: { value: string; compact?: boolean }) {
+  const { t } = useTranslation('incidents');
+  const [copied, setCopied] = useState(false);
+
+  if (compact) {
+    const copy = () => {
+      if (!navigator.clipboard) return;
+      void navigator.clipboard.writeText(value).then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1500);
+      });
+    };
+    return (
+      <Tooltip content={copied ? t('detail.labels.copied') : value}>
+        <button
+          type="button"
+          onClick={copy}
+          aria-label={t('detail.labels.copyGroupKey')}
+          className="motion-fast inline-flex max-w-[260px] items-center gap-1.5 rounded bg-panel-2 px-1.5 py-0.5 font-mono text-[11.5px] text-code-fg transition-colors hover:bg-panel-2/80"
+        >
+          <span className="min-w-0 truncate">{value}</span>
+          {copied ? <Check size={11} aria-hidden className="shrink-0 text-ok" /> : <Copy size={11} aria-hidden className="shrink-0 text-dim" />}
+        </button>
+      </Tooltip>
+    );
+  }
+
   const labels = groupLabels(value);
   if (labels) return <Labels labels={labels} />;
   const parts = identityParts(value);
@@ -542,9 +568,14 @@ export function IncidentDetailPage() {
           {self && <FlappingBadge member={self} />}
           {detail.data.alert_route && <RouteBadge route={detail.data.alert_route} />}
           {incident.object ? (
-            <span className="rounded bg-panel-2 px-1.5 font-mono text-[11.5px] text-code-fg">{incident.rule} · {incident.object}</span>
+            <span
+              className="max-w-[280px] truncate rounded bg-panel-2 px-1.5 font-mono text-[11.5px] text-code-fg"
+              title={`${incident.rule} · ${incident.object}`}
+            >
+              {incident.rule} · {incident.object}
+            </span>
           ) : (
-            incident.group_key && <span className="min-w-0 max-w-full"><GroupKey value={incident.group_key} /></span>
+            incident.group_key && <GroupKey value={incident.group_key} compact />
           )}
           {incident.service && (
             <Badge tone="neutral"><span className="font-mono">{incident.service}</span></Badge>

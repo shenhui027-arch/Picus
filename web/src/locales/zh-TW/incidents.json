@@ -261,7 +261,9 @@
     },
     "labels": {
       "title": "標籤",
-      "groupKey": "歸併鍵"
+      "groupKey": "歸併鍵",
+      "copyGroupKey": "複製歸併鍵",
+      "copied": "已複製"
     },
     "kind": {
       "alert": "告警",

@@ -17,7 +17,7 @@ const maxVisible = 5;
 const sourceOf: Record<TodoKind, TodoSourceName> = {
   approval: 'approvals', unclaimed: 'incidents', mine: 'incidents', terminal: 'terminal', rejected: 'requests', expired: 'requests', inspection: 'inspections',
 };
-const sourceOrder: TodoSourceName[] = ['approvals', 'incidents', 'terminal', 'inspections', 'requests'];
+const actionableOrder: TodoSourceName[] = ['approvals', 'incidents', 'terminal', 'inspections'];
 const sourceList: Record<TodoSourceName, string> = {
   approvals: '/approvals', incidents: '/incidents', terminal: '/terminal', requests: '/approvals?scope=mine', inspections: '/inspections',
 };
@@ -101,23 +101,25 @@ export function TodoPanel({ query, className, id }: { query: UseQueryResult<Home
   const { data } = query;
   const key = (item: TodoItem) => `${item.kind}:${item.id}`;
   const orderedItems = data
-    ? sourceOrder.flatMap(name => (data.items ?? []).filter(item => sourceOf[item.kind] === name))
+    ? actionableOrder.flatMap(name => (data.items ?? []).filter(item => sourceOf[item.kind] === name))
     : undefined;
+  const requestItems = data ? (data.items ?? []).filter(item => sourceOf[item.kind] === 'requests') : [];
   const visibleItems = orderedItems ? (open ? orderedItems : orderedItems.slice(0, maxVisible)) : undefined;
   const arrived = useArrivals(visibleItems?.map(key));
   const { rows, done } = useDepartures(visibleItems, key);
   const sources = data?.sources ?? [];
+  const actionableSources = sources.filter(source => source.name !== 'requests');
   const failed = sources.filter(source => source.state === 'error').map(source => t(`todo.sources.${source.name}`));
   const total = Math.max(
-    data ? data.actionable_total + data.notification_total : 0,
+    actionableSources.reduce((sum, source) => sum + source.total, 0),
     orderedItems?.length ?? 0,
   );
   const shownCount = visibleItems?.length ?? 0;
   const hiddenCount = orderedItems ? Math.max(0, total - shownCount) : 0;
   const overflowSources = orderedItems
-    ? sourceOrder.filter(name => {
+    ? actionableOrder.filter(name => {
         const sourceTotal = Math.max(
-          sources.find(source => source.name === name)?.total ?? 0,
+          actionableSources.find(source => source.name === name)?.total ?? 0,
           orderedItems.filter(item => sourceOf[item.kind] === name).length,
         );
         const sourceShown = (visibleItems ?? []).filter(item => sourceOf[item.kind] === name).length;
@@ -128,15 +130,20 @@ export function TodoPanel({ query, className, id }: { query: UseQueryResult<Home
   const singleOverflowSource = overflowSources.length === 1 ? overflowSources[0] : null;
   const showExpandFooter = !singleOverflowSource && (open || (canExpand && hiddenCount > 0));
 
-  const groups = sourceOrder
-    .map(name => ({ name, rows: rows.filter(row => sourceOf[row.item.kind] === name), total: sources.find(source => source.name === name)?.total ?? 0 }))
+  const groups = actionableOrder
+    .map(name => ({ name, rows: rows.filter(row => sourceOf[row.item.kind] === name), total: actionableSources.find(source => source.name === name)?.total ?? 0 }))
     .filter(group => group.rows.length > 0);
+  const requestsTotal = Math.max(
+    sources.find(source => source.name === 'requests')?.total ?? 0,
+    requestItems.length,
+  );
+  const visibleRequests = requestItems.slice(0, 3);
 
   return (
     <HomePanel
       id={id}
       title={t('todo.title')}
-      count={data?.actionable_total}
+      count={data ? total : undefined}
       warning={failed.length > 0 ? t('todo.sourcesFailed', { sources: failed.join(t('todo.listSeparator')) }) : data && query.isError ? t('stale') : undefined}
       action={open ? (
         <button type="button" onClick={() => setOpen(false)} className={cx(panelLink, 'text-xs')}>
@@ -146,62 +153,91 @@ export function TodoPanel({ query, className, id }: { query: UseQueryResult<Home
       className={className}
     >
       {orderedItems ? (
-        groups.length === 0 ? (
-          // With a source unread, an empty list is not the all-clear.
-          failed.length > 0 ? <PanelError onRetry={() => void query.refetch()} /> : <Quiet>{t('todo.none')}</Quiet>
-        ) : (
-          <div className="flex flex-1 flex-col">
-            <div className="flex flex-col pb-1.5">
-              {groups.map(group => {
-                const listed = group.rows.filter(row => !row.gone).length;
-                return (
-                  <section key={group.name} aria-label={t(`todo.sources.${group.name}`)} className="border-t border-panel-2 pt-1.5 first:border-t-0">
-                    <h3 className="flex items-center gap-2 px-4 pb-0.5 pt-1 text-xs text-dim">
-                      <span className="font-medium">{t(`todo.sources.${group.name}`)}</span>
-                      <span className="tabular-nums">{formatNumber(Math.max(group.total, listed))}</span>
-                    </h3>
-                    <ul>
-                      {group.rows.map(({ item, key: id, gone }) => (
-                        <li key={id} className={cx(arrived(id) && 'ui-reveal', gone && 'ui-leave')} onAnimationEnd={gone ? () => done(id) : undefined}>
-                          <Link to={target(item)} data-quiet-focus className="motion-fast mx-1.5 flex flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]">
-                            <Lines item={item} />
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                    {/* The source's total counts what each kind lists only in part (unclaimed and mine share one). */}
-                    {group.total > listed && !singleOverflowSource && (open || !canExpand) && (
-                      <Link to={sourceList[group.name]} className={cx(panelLink, 'mx-4 mt-0.5 block w-fit text-xs')}>{t('todo.more', { count: group.total - listed })}</Link>
-                    )}
-                  </section>
-                );
-              })}
+        <div className="flex flex-1 flex-col justify-between">
+          {groups.length === 0 ? (
+            // With a source unread, an empty list is not the all-clear.
+            failed.length > 0 ? <PanelError onRetry={() => void query.refetch()} /> : <Quiet>{t('todo.none')}</Quiet>
+          ) : (
+            <div className="flex flex-1 flex-col">
+              <div className="flex flex-col pb-1.5">
+                {groups.map(group => {
+                  const listed = group.rows.filter(row => !row.gone).length;
+                  return (
+                    <section key={group.name} aria-label={t(`todo.sources.${group.name}`)} className="border-t border-panel-2 pt-1.5 first:border-t-0">
+                      <h3 className="flex items-center gap-2 px-4 pb-0.5 pt-1 text-xs text-dim">
+                        <span className="font-medium">{t(`todo.sources.${group.name}`)}</span>
+                        <span className="tabular-nums">{formatNumber(Math.max(group.total, listed))}</span>
+                      </h3>
+                      <ul>
+                        {group.rows.map(({ item, key: id, gone }) => (
+                          <li key={id} className={cx(arrived(id) && 'ui-reveal', gone && 'ui-leave')} onAnimationEnd={gone ? () => done(id) : undefined}>
+                            <Link to={target(item)} data-quiet-focus className="motion-fast mx-1.5 flex flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]">
+                              <Lines item={item} />
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                      {/* The source's total counts what each kind lists only in part (unclaimed and mine share one). */}
+                      {group.total > listed && !singleOverflowSource && (open || !canExpand) && (
+                        <Link to={sourceList[group.name]} className={cx(panelLink, 'mx-4 mt-0.5 block w-fit text-xs')}>{t('todo.more', { count: group.total - listed })}</Link>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+              {singleOverflowSource && hiddenCount > 0 ? (
+                <PanelFooter>
+                  <span className="tabular-nums text-dim">{t('moreCount', { count: hiddenCount })}</span>
+                  <Link
+                    to={sourceList[singleOverflowSource]}
+                    className={cx(panelLink, 'inline-flex items-center gap-0.5 text-xs whitespace-nowrap')}
+                  >
+                    <span>{t('viewAll')}</span>
+                    <ChevronRight size={13} aria-hidden />
+                  </Link>
+                </PanelFooter>
+              ) : showExpandFooter ? (
+                <PanelFooter className={open ? 'justify-end' : undefined}>
+                  {!open && <span className="tabular-nums text-dim">{t('moreCount', { count: hiddenCount })}</span>}
+                  <button
+                    type="button"
+                    onClick={() => setOpen(value => !value)}
+                    className={cx(panelLink, 'text-xs whitespace-nowrap')}
+                  >
+                    {open ? t('changes.less') : t('viewAll')}
+                  </button>
+                </PanelFooter>
+              ) : null}
             </div>
-            {singleOverflowSource && hiddenCount > 0 ? (
-              <PanelFooter>
-                <span className="tabular-nums text-dim">{t('moreCount', { count: hiddenCount })}</span>
-                <Link
-                  to={sourceList[singleOverflowSource]}
-                  className={cx(panelLink, 'inline-flex items-center gap-0.5 text-xs whitespace-nowrap')}
-                >
-                  <span>{t('viewAll')}</span>
-                  <ChevronRight size={13} aria-hidden />
+          )}
+
+          {visibleRequests.length > 0 && (
+            <section aria-label={t('todo.fyiHeading')} className="border-t border-panel-2 bg-bg/25 py-1.5">
+              <div className="flex items-center justify-between gap-2 px-4 pb-0.5 pt-1 text-xs text-dim">
+                <span className="font-medium">{t('todo.fyiHeading')}</span>
+                <span className="tabular-nums">{formatNumber(requestsTotal)}</span>
+              </div>
+              <ul>
+                {visibleRequests.map(item => (
+                  <li key={key(item)}>
+                    <Link
+                      to={target(item)}
+                      data-quiet-focus
+                      className="motion-fast mx-1.5 flex flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-[13px] text-muted transition-colors hover:bg-panel-2 hover:text-fg focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
+                    >
+                      <Lines item={item} />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              {requestsTotal > visibleRequests.length && (
+                <Link to={sourceList.requests} className={cx(panelLink, 'mx-4 mt-0.5 block w-fit text-xs')}>
+                  {t('todo.more', { count: requestsTotal - visibleRequests.length })}
                 </Link>
-              </PanelFooter>
-            ) : showExpandFooter ? (
-              <PanelFooter className={open ? 'justify-end' : undefined}>
-                {!open && <span className="tabular-nums text-dim">{t('moreCount', { count: hiddenCount })}</span>}
-                <button
-                  type="button"
-                  onClick={() => setOpen(value => !value)}
-                  className={cx(panelLink, 'text-xs whitespace-nowrap')}
-                >
-                  {open ? t('changes.less') : t('viewAll')}
-                </button>
-              </PanelFooter>
-            ) : null}
-          </div>
-        )
+              )}
+            </section>
+          )}
+        </div>
       ) : query.isError ? (
         <PanelError onRetry={() => void query.refetch()} />
       ) : (

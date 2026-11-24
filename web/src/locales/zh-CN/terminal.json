@@ -28,6 +28,7 @@
     "actions": "操作",
     "expand": "展开",
     "open": "打开",
+    "requestFromDevices": "前往设备发起终端申请",
     "end": "结束",
     "replay": "回放",
     "terminate": "强制结束"

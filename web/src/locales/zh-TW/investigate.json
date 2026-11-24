@@ -308,7 +308,10 @@
     "perHourHint": "1 到 100。本小時的次數用完後，新事件不再自動調查。",
     "usedThisHour": "本小時已用 {{used}} / {{max}}",
     "allowPropose": "允許自動調查提出動作候選",
-    "allowProposeHint": "調查可以提出重啟服務、清理檔案等動作，但只會建立待審批單，不會執行；需要維運批准後才執行。"
+    "allowProposeHint": "調查可以提出重啟服務、清理檔案等動作，但只會建立待審批單，不會執行；需要維運批准後才執行。",
+    "reportLanguage": "自動調查報告語言",
+    "reportLanguageDefault": "跟隨站點配置（預設 zh-CN）",
+    "reportLanguageTip": "由 application.yaml 中的 server.report_language 控制；手動發起調查時會使用操作者當前介面語言。"
   },
   "errors": {
     "not_found": "報告不存在",

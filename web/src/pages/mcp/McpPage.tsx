@@ -1,9 +1,9 @@
-import { Pencil, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
+import { Blocks, Pencil, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatAgo, formatNumber, formatRecent } from '../../lib/format';
 import { useMe } from '../../lib/session';
-import { Badge, Button, ConfirmDialog, EmptyState, IconButton, InfoTip, PinnedPage, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept } from '../../ui';
+import { Badge, Button, ConfirmDialog, EmptyState, IconButton, InfoTip, PageHeader, PinnedPage, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useConnectServer, useDeleteServer, useServers, useToolStats, type McpServer, type ToolStats } from './api';
 import { EndpointDialog } from './EndpointDialog';
@@ -119,19 +119,24 @@ export function McpPage() {
     );
   }
 
+  const emptyList = Boolean(servers.data) && items.length === 0;
+
   return (
     <PinnedPage
       scroll="card"
       header={
         <>
-          <header className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
-            <div className="flex min-w-0 flex-1 items-center gap-1">
-              <h1 className="text-xl font-semibold leading-7">{t('title')}</h1>
-              <InfoTip>{t('about')}</InfoTip>
-            </div>
-            <Button onClick={() => setEndpoint({ key: Date.now(), open: true })}>{t('viewEndpoint')}</Button>
-            <Button variant="primary" onClick={() => setEditing({ key: Date.now() })}>{t('addServer')}</Button>
-          </header>
+          <PageHeader
+            title={<span className="inline-flex items-center gap-1">{t('title')}<InfoTip>{t('about')}</InfoTip></span>}
+            actions={(
+              <>
+                <Button onClick={() => setEndpoint({ key: Date.now(), open: true })}>{t('viewEndpoint')}</Button>
+                {!emptyList && (
+                  <Button variant="primary" onClick={() => setEditing({ key: Date.now() })}>{t('addServer')}</Button>
+                )}
+              </>
+            )}
+          />
 
           {items.length > 0 && (
             <div className="flex items-center gap-3">
@@ -149,7 +154,13 @@ export function McpPage() {
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void servers.refetch()}>{t('retry')}</Button>}>{servers.error.message}</EmptyState>
         )}
         {servers.data && items.length === 0 && (
-          <EmptyState title={t('list.emptyTitle')} action={<Button size="sm" onClick={() => setEditing({ key: Date.now() })}>{t('addServer')}</Button>} />
+          <EmptyState
+            icon={<Blocks size={18} strokeWidth={1.8} />}
+            title={t('list.emptyTitle')}
+            action={<Button variant="primary" onClick={() => setEditing({ key: Date.now() })}>{t('addServer')}</Button>}
+          >
+            {t('list.emptyHint')}
+          </EmptyState>
         )}
         {items.length > 0 && (
           shown.length === 0 ? (

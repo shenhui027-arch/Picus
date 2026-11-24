@@ -308,7 +308,10 @@
     "perHourHint": "1 到 100。本小时的次数用完后，新事件不再自动调查。",
     "usedThisHour": "本小时已用 {{used}} / {{max}}",
     "allowPropose": "允许自动调查提出动作候选",
-    "allowProposeHint": "调查可以提出重启服务、清理文件等动作，但只会创建待审批单，不会执行；需要运维批准后才执行。"
+    "allowProposeHint": "调查可以提出重启服务、清理文件等动作，但只会创建待审批单，不会执行；需要运维批准后才执行。",
+    "reportLanguage": "自动调查报告语言",
+    "reportLanguageDefault": "跟随站点配置（默认 zh-CN）",
+    "reportLanguageTip": "由 application.yaml 中的 server.report_language 控制；手动发起调查时会使用操作者当前界面语言。"
   },
   "errors": {
     "not_found": "报告不存在",

@@ -8,13 +8,13 @@ import {
   Button, EmptyState, IconButton, Page, PageHeader, Panel, PinnedPage, Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone,
 } from '../../ui';
 import { cx } from '../../ui/cx';
-import { kubeKey, useClusters, useNamespaces, type Cluster } from './api';
+import { kubeKey, useClusters, useNamespaces, useOverview, type Cluster } from './api';
 import { EventsTab } from './EventsTab';
 import { KubeDrawer } from './KubeDrawer';
 import { NetworkTab } from './NetworkTab';
 import { NodesTab } from './NodesTab';
 import { OverviewTab } from './OverviewTab';
-import { Dot, useReasonText } from './parts';
+import { Dot, reasonOf, useReasonText } from './parts';
 import { PodsTab } from './PodsTab';
 import { WorkloadsTab } from './WorkloadsTab';
 
@@ -98,6 +98,14 @@ function ClusterPage({ cluster, clusters, tab }: { cluster: Cluster; clusters: C
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   const namespace = search.get('namespace') ?? '';
+  const overview = useOverview(cluster.id);
+  const liveReason = overview.isError && !overview.data ? reasonOf(overview.error) : null;
+  const effectiveCluster: Cluster = liveReason
+    ? { ...cluster, status: liveReason.code, status_params: liveReason.params }
+    : cluster;
+  const effectiveClusters = liveReason
+    ? clusters.map(item => (item.id === cluster.id ? effectiveCluster : item))
+    : clusters;
   // Another cluster or tab starts clean but for the namespace (dropped with the cluster).
   const go = (next: { cluster?: number; tab?: Tab }) => {
     const ns = next.cluster && next.cluster !== cluster.id ? '' : namespace;
@@ -119,13 +127,13 @@ function ClusterPage({ cluster, clusters, tab }: { cluster: Cluster; clusters: C
         title={t('title')}
         actions={(
           <div className="flex flex-wrap items-center gap-2">
-            <ClusterSwitch cluster={cluster} clusters={clusters} onChange={id => go({ cluster: id, tab: 'overview' })} />
+            <ClusterSwitch cluster={effectiveCluster} clusters={effectiveClusters} onChange={id => go({ cluster: id, tab: 'overview' })} />
             <NamespaceSelect cluster={cluster.id} value={clusterWide.includes(tab) ? '' : namespace} disabled={clusterWide.includes(tab)} onChange={setNamespace} />
             <RefreshButton cluster={cluster.id} />
           </div>
         )}
       />
-      <TabsList aria-label={t('tabs.label')} className="overflow-x-auto">
+      <TabsList aria-label={t('tabs.label')}>
         {tabs.map(value => <TabsTrigger key={value} value={value} className="motion-fast whitespace-nowrap transition-colors">{t(`tabs.${value}`)}</TabsTrigger>)}
       </TabsList>
     </>

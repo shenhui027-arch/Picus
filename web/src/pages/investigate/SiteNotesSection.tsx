@@ -143,11 +143,11 @@ export function SiteNotesSection() {
   const [dirty, setDirty] = useState(false);
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex max-w-[720px] flex-col gap-4">
       <h2 className="text-base font-semibold leading-6">{t('title')}</h2>
       {me.data && !admin && <p className="m-0 text-[13px] text-muted">{t('adminOnly')}</p>}
       <Panel>
-        {notes.isPending && <EmptyState title={t('loading')} />}
+        {notes.isPending && <EmptyState compact title={t('loading')} />}
         {notes.isError && (
           <EmptyState tone="bad" title={t('loadFailed')} action={<Button onClick={() => void notes.refetch()}>{t('retry')}</Button>}>
             {notes.error.message}

@@ -325,6 +325,12 @@
       "noServicesHint": "把应用的 OTLP 导出地址指向本平台的 OTel Collector 后，调用链会出现在这里。",
       "noMatch": "这段时间没有符合条件的调用链"
     },
+    "sort": {
+      "label": "列表排序",
+      "priority": "错误优先",
+      "slowest": "最慢",
+      "newest": "最新"
+    },
     "views": {
       "tree": "瀑布树",
       "table": "跨度表",

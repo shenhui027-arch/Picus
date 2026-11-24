@@ -278,7 +278,7 @@ export function ListPage() {
       {list.data && items.length === 0 && (
         <div className="page-enter flex flex-col gap-5">
           <Panel>
-            <EmptyState title={t('list.empty')} />
+            <EmptyState compact title={t('list.empty')} />
           </Panel>
           {canOperate && (
             <section className="space-y-3">

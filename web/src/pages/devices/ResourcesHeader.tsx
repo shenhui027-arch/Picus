@@ -11,7 +11,7 @@ function Tab({ to, label, count }: { to: string; label: string; count: number | 
       to={to}
       end
       className={({ isActive }) => cx(
-        'motion-fast -mb-px inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap border-b-2 px-3 transition-colors',
+        'motion-fast inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap border-b-2 px-3 transition-colors',
         isActive ? 'border-accent-fg font-semibold text-fg' : 'border-transparent font-medium text-muted hover:text-fg',
       )}
     >
@@ -31,7 +31,7 @@ export function ResourcesHeader({ hideEnroll = false }: { hideEnroll?: boolean }
   return (
     <>
       <PageHeader title={t('title')} actions={isAdmin && !hideEnroll && <Button variant="primary" onClick={() => navigate('/settings/edge')}>{t('enroll')}</Button>} />
-      <nav aria-label={t('tabs.label')} className="flex gap-1 overflow-x-auto border-b border-line">
+      <nav aria-label={t('tabs.label')} className="flex gap-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-line)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <Tab to="/devices" label={t('tabs.hosts')} count={devices.data?.total} />
         <Tab to="/devices/middleware" label={t('tabs.middleware')} count={middleware.data} />
       </nav>

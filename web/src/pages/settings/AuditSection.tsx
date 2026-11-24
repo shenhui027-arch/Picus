@@ -1,6 +1,8 @@
+import type { TFunction } from 'i18next';
 import { Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import { formatClock } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import {
@@ -74,7 +76,7 @@ export function AuditSection() {
                       <Td className="whitespace-nowrap text-muted">{formatClock(row.at, timezone, true)}</Td>
                       <Td className="max-w-0 truncate">{row.actor || <span className="text-dim">—</span>}</Td>
                       <Td className="max-w-0 truncate"><ActionName action={row.action} /></Td>
-                      <Td className="max-w-0 truncate" title={row.target}>{row.target || <span className="text-dim">—</span>}</Td>
+                      <Td className="max-w-0 truncate"><AuditTarget target={row.target} /></Td>
                       <Td className="max-w-0 truncate font-mono text-xs text-muted">{row.source || <span className="font-sans text-dim">—</span>}</Td>
                     </Tr>
                   ))}
@@ -104,6 +106,68 @@ function ActionName({ action }: { action: string }) {
     <Tooltip content={<span className="font-mono">{action}</span>}>
       <span>{name}</span>
     </Tooltip>
+  );
+}
+
+const targetRoutes: Record<string, (id: string) => string> = {
+  page: id => `/reports/${encodeURIComponent(id)}`,
+  assistant_conversation: id => `/assistant/${encodeURIComponent(id)}`,
+  incident: id => `/incidents/${encodeURIComponent(id)}`,
+  topology_node: id => `/topology?node=${encodeURIComponent(id)}`,
+  workflow: id => `/workflows/${encodeURIComponent(id)}`,
+  device: id => `/devices/${encodeURIComponent(id)}`,
+  inspection_task: id => `/inspections?task=${encodeURIComponent(id)}`,
+  kube_cluster: id => `/kube/${encodeURIComponent(id)}/overview`,
+  action: id => `/approvals?id=${encodeURIComponent(id)}`,
+  approval: id => `/approvals?id=${encodeURIComponent(id)}`,
+};
+
+function splitAuditTarget(raw: string): { kind: string; id: string } | null {
+  const colon = raw.indexOf(':');
+  const slash = raw.indexOf('/');
+  const sep = colon >= 0 && slash >= 0 ? Math.min(colon, slash) : Math.max(colon, slash);
+  if (sep <= 0 || sep === raw.length - 1) return null;
+  return { kind: raw.slice(0, sep), id: raw.slice(sep + 1) };
+}
+
+function formatAuditTarget(target: string, t: TFunction<'audit'>): { label: string; href: string | null } | null {
+  const parsed = splitAuditTarget(target);
+  if (!parsed) return null;
+  const kindLabel = t(`targets.${parsed.kind}`, { defaultValue: '' });
+  if (!kindLabel) return null;
+  const label = /^\d+$/.test(parsed.id) ? `${kindLabel} #${parsed.id}` : `${kindLabel}: ${parsed.id}`;
+  const route = targetRoutes[parsed.kind];
+  return { label, href: route ? route(parsed.id) : null };
+}
+
+function AuditTarget({ target, showRaw = false }: { target: string; showRaw?: boolean }) {
+  const { t } = useTranslation('audit');
+  if (!target) return <span className="text-dim">—</span>;
+  const formatted = formatAuditTarget(target, t);
+  if (!formatted) {
+    return <span className="font-mono text-xs" title={target}>{target}</span>;
+  }
+  const node = formatted.href ? (
+    <Tooltip content={<span className="font-mono">{target}</span>}>
+      <Link
+        to={formatted.href}
+        onClick={event => event.stopPropagation()}
+        className="text-accent-fg hover:underline"
+      >
+        {formatted.label}
+      </Link>
+    </Tooltip>
+  ) : (
+    <Tooltip content={<span className="font-mono">{target}</span>}>
+      <span>{formatted.label}</span>
+    </Tooltip>
+  );
+  if (!showRaw) return node;
+  return (
+    <div className="flex flex-col gap-0.5">
+      <div>{node}</div>
+      <span className="break-all font-mono text-xs leading-5 text-muted">{target}</span>
+    </div>
   );
 }
 
@@ -160,7 +224,7 @@ function EntryDrawer({ entry, timezone, onClose }: { entry: AuditRow | null; tim
             <dt className="text-muted">{t('columns.at')}</dt><dd className="tabular-nums">{formatClock(kept.at, timezone, true)}</dd>
             <dt className="text-muted">{t('columns.actor')}</dt><dd className="break-words">{kept.actor || '—'}</dd>
             <dt className="text-muted">{t('columns.action')}</dt><dd>{name && <span className="block">{name}</span>}<span className={name ? 'break-all font-mono text-xs leading-5 text-muted' : 'break-all font-mono text-xs leading-5'}>{kept.action}</span></dd>
-            <dt className="text-muted">{t('columns.target')}</dt><dd className="break-words">{kept.target || '—'}</dd>
+            <dt className="text-muted">{t('columns.target')}</dt><dd className="break-words"><AuditTarget target={kept.target} showRaw /></dd>
             <dt className="text-muted">{t('columns.source')}</dt><dd className="break-all font-mono text-xs leading-5">{kept.source || '—'}</dd>
           </dl>
           {detail.length > 0 && (

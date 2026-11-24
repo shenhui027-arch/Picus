@@ -232,5 +232,31 @@
   },
   "errors": {
     "invalid_time": "時間範圍不合法"
+  },
+  "targets": {
+    "page": "報告",
+    "assistant_conversation": "AI 對話",
+    "incident": "事件",
+    "topology_node": "拓撲節點",
+    "topology_edge": "拓撲連線",
+    "topology_snmp_profile": "SNMP 憑據",
+    "workflow": "工作流",
+    "workflow_run": "工作流執行",
+    "device": "裝置",
+    "inspection_task": "巡檢任務",
+    "kube_cluster": "叢集",
+    "action": "動作申請",
+    "approval": "審批",
+    "user": "使用者",
+    "mcp_server": "MCP 服務",
+    "notify_channel": "通知管道",
+    "silence": "靜默",
+    "postmortem": "事件復盤",
+    "imbot_platform": "IM 平台",
+    "datasource": "資料來源",
+    "llm_provider": "模型提供方",
+    "llm_model": "模型",
+    "skill": "技能",
+    "skills": "技能"
   }
 }

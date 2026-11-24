@@ -29,6 +29,7 @@
     "unmerged_one": "含 {{count}} 条未归并告警",
     "unmerged_other": "含 {{count}} 条未归并告警",
     "approvals": "{{count}} 个待审批",
+    "requests": "{{count}} 条我的申请已变更",
     "partial": "部分来源读取失败",
     "down": "{{count}} 个不可用"
   },
@@ -74,6 +75,7 @@
     "stale": "这一类这次没读到，显示的是上一次的数据",
     "incomplete": "部分资产读取受限，展示数据可能不完整",
     "setupHint": "尚未配置接入",
+    "k8sChildrenUnavailable": "集群不可达，节点与 Pod 状态暂不可用",
     "unknownCount": "未知 {{count}}（{{pct}}%）",
     "knownIssues": "{{count}} 项已知异常",
     "partialCoverage": "仅覆盖可读取的集群",
@@ -120,6 +122,7 @@
   "todo": {
     "title": "待我处理",
     "none": "没有等你处理的事",
+    "fyiHeading": "我的申请 · 仅提醒",
     "sources": {
       "approvals": "待审批",
       "incidents": "事件",

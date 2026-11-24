@@ -265,6 +265,9 @@ function buildLineOrAreaOption(
         : undefined;
 
     const showPeak = peakSeriesIndexByAxis.get(vis.axis) === idx && vis.maxValue !== null && vis.maxAt !== null;
+    const peakRatio = showPeak && spanMs > 0 ? (vis.maxAt! - minT) / spanMs : 0.5;
+    const peakAlign: 'left' | 'center' | 'right' =
+      peakRatio < 0.22 ? 'left' : peakRatio > 0.78 ? 'right' : 'center';
     const markPoint = showPeak
       ? {
           silent: true,
@@ -274,6 +277,7 @@ function buildLineOrAreaOption(
           label: {
             show: true,
             position: 'top' as const,
+            align: peakAlign,
             distance: 6,
             formatter: () => {
               const valStr = formatMetricValue(vis.maxValue!, sUnit);
@@ -422,7 +426,7 @@ function buildLineOrAreaOption(
           : undefined,
       grid: {
         top: exportMode
-          ? (axisUnits ? 44 : hasPeak ? 36 : 22)
+          ? (axisUnits ? 48 : hasPeak ? 42 : 22)
           : externalLegend
             ? (axisUnits ? (hasPeak ? 38 : 28) : (hasPeak ? 28 : 14))
             : axisUnits
@@ -441,6 +445,7 @@ function buildLineOrAreaOption(
       xAxis: {
         type: 'time',
         boundaryGap: false,
+        splitNumber: exportMode ? 5 : undefined,
         axisLine: { lineStyle: { color: theme.line } },
         axisTick: { lineStyle: { color: theme.lineStrong } },
         splitLine: { show: false },

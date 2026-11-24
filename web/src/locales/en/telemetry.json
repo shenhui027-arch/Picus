@@ -325,6 +325,12 @@
       "noServicesHint": "Point your app's OTLP exporter at the platform's OTel Collector and traces will appear here.",
       "noMatch": "No traces match these filters in this period"
     },
+    "sort": {
+      "label": "Sort traces",
+      "priority": "Errors first",
+      "slowest": "Slowest",
+      "newest": "Newest"
+    },
     "views": {
       "tree": "Tree",
       "table": "Table",
