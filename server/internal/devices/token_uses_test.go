@@ -2,10 +2,12 @@ package devices_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
+	"picus/internal/devices"
 	"picus/internal/edgeproto"
 )
 
@@ -28,13 +30,37 @@ func TestEnrollmentTokenUses(t *testing.T) {
 	}
 	token := out.Token
 	want := []int{http.StatusCreated, http.StatusCreated, http.StatusUnauthorized}
+	runtimes := []string{"host", "k8s", "host"}
+	var enrolled []int64
 	for i, w := range want {
-		if status, body := e.do("POST", "/api/v1/devices/enroll", "", edgeproto.EnrollRequest{Token: token, Facts: facts("node-" + itoa(int64(i)))}); status != w {
-			t.Errorf("enrollment %d: %d %s, want %d", i+1, status, body, w)
+		f := facts("shared-node")
+		f.EdgeRuntime = runtimes[i]
+		status, body := e.do("POST", "/api/v1/devices/enroll", "", edgeproto.EnrollRequest{Token: token, Facts: f})
+		if status != w {
+			t.Fatalf("enrollment %d: %d %s, want %d", i+1, status, body, w)
+		}
+		if status == http.StatusCreated {
+			var enrollment edgeproto.EnrollResponse
+			if err := json.Unmarshal(body, &enrollment); err != nil {
+				t.Fatal(err)
+			}
+			enrolled = append(enrolled, enrollment.DeviceID)
 		}
 	}
 	if n := e.count(`SELECT count(*) FROM devices`); n != 2 {
 		t.Errorf("devices = %d, want 2", n)
+	}
+	if enrolled[0] == enrolled[1] {
+		t.Fatal("same-named Edges share a device ID")
+	}
+	for i, id := range enrolled {
+		host, err := e.mod.FindToolHost(t.Context(), "device:"+itoa(id), devices.ToolHostTarget{PreferHost: true})
+		if err != nil || host.ID != id || host.EdgeRuntime != runtimes[i] || host.Online {
+			t.Fatalf("ID lookup = %+v, %v, want device %d (%s, offline)", host, err, id, runtimes[i])
+		}
+	}
+	if _, err := e.mod.FindToolHost(t.Context(), "shared-node", devices.ToolHostTarget{PreferHost: true}); !errors.Is(err, devices.ErrToolHostOffline) {
+		t.Fatalf("lookup with both Edges offline: %v", err)
 	}
 }
 

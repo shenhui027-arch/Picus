@@ -29,10 +29,10 @@ export function Section({ title, children }: { title: string; children: ReactNod
 /** The name the machine's metrics and logs carry in `host_name`: the hostname it reports, else its name here. */
 export const hostNameOf = (device: Device) => device.facts.hostname || device.name;
 
-/** "32 核 · 128 GB 内存 · 2 块磁盘", leaving out what was not reported; the Edge itself has its own section. */
+/** Edge runtime and reported hardware facts. */
 export function hostSummary(device: Device, t: ReturnType<typeof useTranslation>['t']): string {
   const { facts } = device;
-  const parts: string[] = [];
+  const parts = [t(`edgeRuntime.${device.edge_runtime ?? 'unknown'}`)];
   if (facts.cpu_cores > 0) parts.push(t('summary.cores', { count: facts.cpu_cores }));
   if (facts.memory_bytes > 0) parts.push(t('summary.memory', { size: formatBytes(facts.memory_bytes) }));
   if (facts.disks && facts.disks.length > 0) parts.push(t('summary.disks', { count: facts.disks.length }));

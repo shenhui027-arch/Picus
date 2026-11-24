@@ -23,7 +23,7 @@ const (
 	symbolRefs    = "GET /api/v1/knowledge/symbols/references"
 )
 
-const deviceJSON = `{"id":3,"name":"web-01","status":"online","health":"warn","warnings":["磁盘"],"primary_ip":"10.0.0.5","edge_version":"0.1.0",
+const deviceJSON = `{"id":3,"name":"web-01","status":"online","health":"warn","warnings":["磁盘"],"primary_ip":"10.0.0.5","edge_runtime":"host","edge_version":"0.1.0",
  "enrolled_at":"2026-10-01T00:00:00Z","last_seen_at":"2026-11-13T01:59:50Z",
  "facts":{"hostname":"web-01.lan","os":"linux","platform":"ubuntu","platform_version":"24.04","kernel_version":"6.8.0","arch":"x86_64","cpu_model":"Xeon","cpu_cores":8,"memory_bytes":17179869184,
   "boot_time":"2026-11-01T00:00:00Z","disks":[{"mountpoint":"/","device":"/dev/sda1","fstype":"ext4","total_bytes":107374182400}],
@@ -46,7 +46,7 @@ func TestDevicesDetailByIDAndByName(t *testing.T) {
 	if f.only(t).path != "/api/v1/devices/3" {
 		t.Errorf("path = %s", f.only(t).path)
 	}
-	if out["hostname"] != "web-01.lan" || out["cpu_cores"] != float64(8) || out["memory_gb"] != float64(16) || out["kernel"] != "6.8.0" {
+	if out["hostname"] != "web-01.lan" || out["edge_runtime"] != "host" || out["cpu_cores"] != float64(8) || out["memory_gb"] != float64(16) || out["kernel"] != "6.8.0" {
 		t.Errorf("detail = %v", out)
 	}
 	disk := asMap(t, asList(t, out["disks"])[0])
@@ -67,6 +67,21 @@ func TestDevicesDetailByIDAndByName(t *testing.T) {
 	}
 	if f.only(t).path != "/api/v1/devices" {
 		t.Error("a lookup by name reads the list once")
+	}
+}
+
+func TestDevicesWithSameName(t *testing.T) {
+	const kube = `{"id":8,"name":"web-01","edge_runtime":"k8s","status":"offline","last_seen_at":"2026-11-13T01:59:50Z"}`
+	f := newFake(map[string]reply{devicesList: ok(`{"items":[` + deviceJSON + `,` + kube + `,` + offlineDeviceJSON + `]}`)})
+	_, out := mustRun(t, f, "query_devices", `{"name":"WEB-01"}`)
+	items := asList(t, out["devices"])
+	if len(items) != 2 {
+		t.Fatalf("same-name devices = %v", items)
+	}
+	host, pod := asMap(t, items[0]), asMap(t, items[1])
+	if host["id"] != float64(3) || host["edge_runtime"] != "host" ||
+		pod["id"] != float64(8) || pod["edge_runtime"] != "k8s" || pod["status"] != "offline" || pod["last_seen_at"] != "2026-11-13T09:59:50+08:00" {
+		t.Fatalf("same-name devices = %v", items)
 	}
 }
 

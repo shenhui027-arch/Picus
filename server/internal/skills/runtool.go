@@ -27,7 +27,7 @@ import (
 
 // Hosts is the part of package devices that running a tool needs.
 type Hosts interface {
-	FindToolHost(ctx context.Context, name string) (devices.ToolHost, error)
+	FindToolHost(ctx context.Context, name string, target devices.ToolHostTarget) (devices.ToolHost, error)
 	Call(ctx context.Context, deviceID int64, method string, params any) (json.RawMessage, error)
 }
 
@@ -107,7 +107,7 @@ const runSkillToolSchema = `{
   "properties": {
     "skill": {"type": "string", "description": "技能名，照 load_skill 时的写法。"},
     "tool": {"type": "string", "description": "工具名，取自该技能返回里的「自带工具」。"},
-    "host": {"type": "string", "description": "设备名或主机名：组件所在的那台主机。"},
+    "host": {"type": "string", "description": "组件所在的设备名、主机名，或 device:<id>（如 device:42）。同名时可用候选设备的 ID 重试。"},
     "args": {"type": "object", "description": "工具的参数，按名字给值。"},
     "container": {"type": "string", "description": "组件跑在容器里时的容器名（Pod 里写 Pod名/容器名）；跑在主机上时省略。"},
     "connection": {"type": "string", "description": "主机上登记的连接名；只有一个或没有时省略。"}
@@ -124,7 +124,7 @@ func runSkillToolDefinition(resident []string, run func(context.Context, auth.Us
 		TurnState:   agent.TurnStateNeeds,
 		Resident:    resident,
 		Brief:       "调用已加载技能自带的只读工具，在目标主机上查询组件的实时状态。",
-		Description: "调用技能自带的只读工具：由目标主机上的 Edge 执行只读查询、命令或脚本，返回输出。用来查指标和日志给不了的信息（例如消费组明细、当前会话、复制状态）。何时用：先用 load_skill 加载技能，它的返回里列出了自带工具和参数；指标能回答的问题先查指标。参数：skill 是技能名，tool 是工具名，host 是设备名或主机名（组件所在的主机），args 是工具的参数；组件跑在容器里时用 container 指定容器名；一台主机上同类组件有多个连接时用 connection 指定连接名。地址和凭据由主机上的配置提供，不要在参数里给。",
+		Description: "调用技能自带的只读工具：由目标主机上的 Edge 执行只读查询、命令或脚本，返回输出。用来查指标和日志给不了的信息（例如消费组明细、当前会话、复制状态）。何时用：先用 load_skill 加载技能，它的返回里列出了自带工具和参数；指标能回答的问题先查指标。参数：skill 是技能名，tool 是工具名，host 是设备名、主机名或 device:<id>，args 是工具的参数；组件跑在容器里时用 container 指定容器名；同类组件有多个连接时用 connection 指定连接名。地址和凭据由主机上的配置提供，不要在参数里给。",
 		Schema:      json.RawMessage(runSkillToolSchema),
 		Digest:      digestSkillToolResult,
 		Run:         run,
@@ -267,15 +267,22 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 		}
 	}
 
-	host, err := m.hosts.FindToolHost(ctx, in.Host)
+	target := devices.ToolHostTarget{}
+	if in.Container == "" {
+		target = devices.ToolHostTarget{Component: t.Component, Connection: in.Connection, PreferHost: true}
+	}
+	host, err := m.hosts.FindToolHost(ctx, in.Host, target)
 	switch {
 	case errors.Is(err, devices.ErrNotFound):
-		return agent.ToolResult{}, skillToolError("没有名为「%s」的设备。", in.Host)
+		return agent.ToolResult{}, skillToolError("没有匹配「%s」的设备。", in.Host)
 	case errors.Is(err, devices.ErrAmbiguousHost):
-		return agent.ToolResult{}, skillToolError("有多台设备叫「%s」，请用设备名。", in.Host)
+		return agent.ToolResult{}, skillToolError("%s", err)
+	case errors.Is(err, devices.ErrToolHostOffline):
+		return agent.ToolResult{}, skillToolError("与「%s」匹配的设备均离线。", in.Host)
 	case err != nil:
 		return agent.ToolResult{}, skillToolError("无法查找设备「%s」。", in.Host)
 	}
+	hostLabel := host.DisplayName()
 
 	record := toolRun{
 		Host: host.Name, Container: in.Container, Connection: in.Connection,
@@ -310,7 +317,7 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 		if ctx.Err() != nil {
 			return refuse("queue_cancelled", ctx.Err())
 		}
-		return refuse("queue_timeout", skillToolError("等待主机「%s」执行技能工具超时，本次调用未发送。", in.Host))
+		return refuse("queue_timeout", skillToolError("等待主机「%s」执行技能工具超时，本次调用未发送。", hostLabel))
 	}
 	defer releaseHost()
 
@@ -347,14 +354,14 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 	}
 
 	if !host.Online {
-		return refuse("offline", skillToolError("主机「%s」不在线，无法执行。", in.Host))
+		return refuse("offline", skillToolError("主机「%s」不在线，无法执行。", hostLabel))
 	}
 	if scope := host.SkillTools; scope != nil {
 		if !scope.Enabled {
-			return refuse("skill_tools_disabled", skillToolError(toolGrantMessage, in.Host))
+			return refuse("skill_tools_disabled", skillToolError(toolGrantMessage, hostLabel))
 		}
 		if t.Script != nil && !scope.Scripts {
-			return refuse("skill_scripts_disabled", skillToolError(scriptGrantMessage, in.Host))
+			return refuse("skill_scripts_disabled", skillToolError(scriptGrantMessage, hostLabel))
 		}
 	}
 
@@ -373,7 +380,7 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 		Connection: in.Connection, Container: in.Container,
 	})
 	if err != nil {
-		detail, userErr := skillCallError(err, host, t.Component, in.Host, in.Container, in.Connection)
+		detail, userErr := skillCallError(err, host, t.Component, hostLabel, in.Container, in.Connection)
 		// An Edge that answered refused it; no answer at all leaves what happened unknown.
 		var edgeErr *devices.EdgeError
 		if errors.As(err, &edgeErr) {
@@ -385,7 +392,7 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 	var result *edgeproto.SkillToolResult
 	if err := json.Unmarshal(response, &result); err != nil || result == nil {
 		record.Status = "failed"
-		return refuse("invalid_response", skillToolError("主机「%s」的 Edge 返回了无法读取的技能工具结果。", in.Host))
+		return refuse("invalid_response", skillToolError("主机「%s」的 Edge 返回了无法读取的技能工具结果。", hostLabel))
 	}
 	record.Status = "ok"
 	switch {
@@ -399,7 +406,7 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 	}
 	record.ExitCode, record.DurationMS = result.ExitCode, result.DurationMS
 	record.OutputBytes, record.Truncated = len(result.Output), result.Truncated
-	return renderToolResult(name, t, in.Host, in.Container, *result), nil
+	return renderToolResult(name, t, hostLabel, in.Container, *result), nil
 }
 
 func checkedToolArgs(t declaredTool, raw map[string]any) (map[string]string, error) {

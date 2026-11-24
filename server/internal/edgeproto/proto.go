@@ -107,12 +107,18 @@ type Hello struct {
 	Features []string `json:"features,omitempty"`
 }
 
+const (
+	EdgeRuntimeHost = "host"
+	EdgeRuntimeK8s  = "k8s"
+)
+
 // HostFacts are what the machine is. They change rarely, so they are sent on connect and every FactsInterval.
 type HostFacts struct {
 	Hostname        string      `json:"hostname"`
-	OS              string      `json:"os"`               // "linux", "windows", ...
-	Platform        string      `json:"platform"`         // "ubuntu", "rocky", "alpine", ...
-	PlatformVersion string      `json:"platform_version"` // "24.04"
+	EdgeRuntime     string      `json:"edge_runtime,omitempty"` // how the Edge itself is deployed
+	OS              string      `json:"os"`                     // "linux", "windows", ...
+	Platform        string      `json:"platform"`               // "ubuntu", "rocky", "alpine", ...
+	PlatformVersion string      `json:"platform_version"`       // "24.04"
 	KernelVersion   string      `json:"kernel_version"`
 	Arch            string      `json:"arch"` // "x86_64", "aarch64"
 	CPUModel        string      `json:"cpu_model"`

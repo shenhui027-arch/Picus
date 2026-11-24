@@ -11,6 +11,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/devices"
 	"picus/internal/edgeproto"
 )
 
@@ -29,7 +30,7 @@ func DiskUsage(api http.Handler) agent.Tool {
   "additionalProperties": false,
   "required": ["host", "mountpoint"],
   "properties": {
-    "host": {"type": "string", "description": "设备名或主机名，精确匹配。"},
+    "host": {"type": "string", "description": "设备名、主机名或 device:<id>，精确匹配。"},
     "mountpoint": {"type": "string", "description": "告警指向的绝对挂载点，例如 / 或 /data。"}
   }
 }`, func(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
@@ -48,10 +49,15 @@ func DiskUsage(api http.Handler) agent.Tool {
 				return agent.ToolResult{}, userError("这轮调查的磁盘占用扫描已达 3 次上限")
 			}
 			out := struct {
-				Host string `json:"host"`
+				Host   string           `json:"host"`
+				Device devices.ToolHost `json:"device"`
 				edgeproto.DiskUsageSnapshot
 			}{Host: a.Host}
-			if err := t.get(ctx, user, "/api/v1/devices/disk-usage", url.Values{"host": {a.Host}, "mountpoint": {a.Mountpoint}}, &out.DiskUsageSnapshot); err != nil {
+			reply := struct {
+				Device   *devices.ToolHost            `json:"device"`
+				Snapshot *edgeproto.DiskUsageSnapshot `json:"snapshot"`
+			}{Device: &out.Device, Snapshot: &out.DiskUsageSnapshot}
+			if err := t.get(ctx, user, "/api/v1/devices/disk-usage", url.Values{"host": {a.Host}, "mountpoint": {a.Mountpoint}}, &reply); err != nil {
 				return agent.ToolResult{}, err
 			}
 			summary := fmt.Sprintf("磁盘占用：%s %s 扫描 %d 项，列出 %d 个目录和 %d 个文件",

@@ -91,7 +91,7 @@ func checkDaemonSet(t *testing.T, p DaemonSetParams, ds appsv1.DaemonSet) {
 		!slices.Equal(caps.Add, []corev1.Capability{"SYS_PTRACE", "DAC_READ_SEARCH"}) {
 		t.Errorf("%+v: unexpected container capabilities: %+v", p, caps)
 	}
-	tokenFromSecret, containers, scriptsOff := false, false, false
+	tokenFromSecret, containers, scriptsOff, k8sRuntime := false, false, false, false
 	for _, e := range c.Env {
 		switch e.Name {
 		case "PICUS_EDGE_TOKEN":
@@ -100,6 +100,8 @@ func checkDaemonSet(t *testing.T, p DaemonSetParams, ds appsv1.DaemonSet) {
 			containers = true
 		case "PICUS_EDGE_ALLOW_SKILL_SCRIPTS":
 			scriptsOff = e.Value == "false"
+		case "PICUS_EDGE_RUNTIME":
+			k8sRuntime = e.Value == "k8s"
 		}
 	}
 	if !tokenFromSecret {
@@ -110,6 +112,9 @@ func checkDaemonSet(t *testing.T, p DaemonSetParams, ds appsv1.DaemonSet) {
 	}
 	if !scriptsOff {
 		t.Errorf("%+v: script tools are not disabled by default", p)
+	}
+	if !k8sRuntime {
+		t.Errorf("%+v: DaemonSet Edge does not declare its runtime", p)
 	}
 	for _, v := range spec.Volumes {
 		if v.HostPath == nil {

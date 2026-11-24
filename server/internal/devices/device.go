@@ -23,6 +23,7 @@ type Device struct {
 	// WarningCodes names the same readings as Warnings ("cpu", "memory", "disk"), for the console to word.
 	WarningCodes []string            `json:"warning_codes"`
 	PrimaryIP    string              `json:"primary_ip"`
+	EdgeRuntime  string              `json:"edge_runtime"`
 	EdgeVersion  string              `json:"edge_version"`
 	EdgeLink     *Link               `json:"edge_link,omitempty"`
 	EnrolledAt   time.Time           `json:"enrolled_at"`
@@ -35,7 +36,7 @@ type Device struct {
 // present builds the console view of a row. Whether the device is online was decided by the database.
 func present(r row) Device {
 	d := Device{
-		ID: r.ID, Name: r.Name, EdgeVersion: r.EdgeVersion, EnrolledAt: r.EnrolledAt, LastSeenAt: r.LastSeenAt,
+		ID: r.ID, Name: r.Name, EdgeRuntime: reportedRuntime(r.Facts), EdgeVersion: r.EdgeVersion, EnrolledAt: r.EnrolledAt, LastSeenAt: r.LastSeenAt,
 		Facts: r.Facts, Metrics: r.Metrics, PrimaryIP: primaryIP(r.Facts.Interfaces), Warnings: []string{}, WarningCodes: []string{},
 		Status: "offline", Health: "offline",
 	}
@@ -58,6 +59,15 @@ func present(r row) Device {
 		}
 	}
 	return d
+}
+
+func reportedRuntime(facts edgeproto.HostFacts) string {
+	switch facts.EdgeRuntime {
+	case edgeproto.EdgeRuntimeHost, edgeproto.EdgeRuntimeK8s:
+		return facts.EdgeRuntime
+	default:
+		return "unknown"
+	}
 }
 
 // maxHostnameBytes is the longest DNS name.
