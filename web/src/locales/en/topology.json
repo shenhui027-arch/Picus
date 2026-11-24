@@ -41,7 +41,8 @@
     "interfaces": "Interfaces",
     "containers": "Containers",
     "showOffline": "Show disconnected",
-    "monitors": "Collection"
+    "monitors": "Collection",
+    "displayOptions": "Display"
   },
   "chip": {
     "app": "Apps",

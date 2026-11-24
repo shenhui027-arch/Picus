@@ -13,70 +13,231 @@
     "open": "開啟導航",
     "collapse": "收起側邊欄",
     "expand": "展開側邊欄",
-    "items": {
-      "home": {
-        "label": "首頁"
+    "home": "首頁",
+    "incidents": "告警與事件",
+    "reports": "報告",
+    "assistant": "AI 助手",
+    "observe": "觀測",
+    "topology": "拓撲",
+    "services": "服務監控",
+    "explore": "資料探索",
+    "assets": "資產與安全",
+    "devices": "裝置與中介軟體",
+    "kube": "Kubernetes",
+    "security": "主機安全",
+    "terminal": "遠端終端",
+    "automation": "自動化",
+    "workflows": "工作流",
+    "inspections": "巡檢任務",
+    "approvals": "審批中心",
+    "skills": "技能",
+    "mcp": "MCP",
+    "knowledge": "知識中心",
+    "settings": "設定"
+  },
+  "navGroup": {
+    "overview": "概覽",
+    "openAssistant": "進入對話",
+    "allConversations": "全部會話",
+    "expand": "展開{{name}}",
+    "collapse": "收起{{name}}"
+  },
+  "commandPalette": {
+    "title": "快速搜尋與跳轉",
+    "trigger": "搜尋跳轉…",
+    "placeholder": "搜尋頁面、裝置、事件、報告或會話…",
+    "clear": "清空搜尋",
+    "quickRoutes": "常用入口",
+    "empty": "未找到與「{{query}}」匹配的結果",
+    "error": "搜尋服務暫不可用，請稍後重試",
+    "partialFailed": "部分來源未能搜尋：{{sources}}",
+    "kinds": {
+      "route": "頁面",
+      "incident": "事件",
+      "device": "裝置",
+      "report": "報告",
+      "conversation": "對話"
+    },
+    "hints": {
+      "navigate": "↑↓ 選擇",
+      "select": "Enter 開啟",
+      "close": "Esc 關閉"
+    }
+  },
+  "reportsPlaceholder": {
+    "title": "報告畫廊建設中",
+    "description": "統一彙總調查報告、巡檢簡報與常用分析模板，敬請期待。",
+    "descriptionWithCount": "當前已有 {{count}} 份事件調查報告；完整畫廊與模板庫將在後續版本上線。",
+    "action": "檢視事件調查報告"
+  },
+  "overview": {
+    "refresh": "重新整理",
+    "loadError": "概覽狀態讀取失敗，請稍後重試",
+    "defaultUnit": "項",
+    "recentIssue": "最近異常",
+    "openModule": "進入檢視詳情",
+    "enter": "進入",
+    "inactiveSection": "未接入或暫無資料",
+    "defaultAbsentHint": "暫未接入此資料來源或能力",
+    "defaultEmptyHint": "當前還沒有相關資料",
+    "defaultErrorHint": "暫時無法讀取狀態，可嘗試重新整理",
+    "states": {
+      "empty": "0 項",
+      "absent": "未接入",
+      "error": "無法讀取"
+    },
+    "badges": {
+      "down": "故障 {{count}}",
+      "affected": "受影響 {{count}}",
+      "healthy": "正常",
+      "highRisk": "高危 {{count}}",
+      "findings": "待處理",
+      "pending": "待審批",
+      "abnormal": "有故障",
+      "attention": "需關注",
+      "unknownMajority": "多數未知",
+      "ready": "已接入"
+    },
+    "metrics": {
+      "down": "故障 {{count}}",
+      "affected": "受影響 {{count}}",
+      "components": "未接入呼叫鏈元件 {{count}}",
+      "devicesBreakdown": "主機 {{hosts}} · 中介軟體 {{middleware}}",
+      "securityBreakdown": "嚴重/高危發現 {{count}} 條",
+      "discoveredComponents": "發現 {{count}} 個元件待接入呼叫鏈"
+    },
+    "actions": {
+      "connect": "去接入",
+      "view": "檢視",
+      "create": "去建立",
+      "open": "進入",
+      "retry": "重試"
+    },
+    "modules": {
+      "topology": {
+        "unit": "個節點",
+        "subtitle": "基礎設施與應用拓撲關係",
+        "actionHint": "檢視分層與呼叫關係圖",
+        "absentHint": "接入 Edge、SNMP 或呼叫鏈後自動生成拓撲",
+        "emptyHint": "暫無已發現拓撲節點"
       },
       "services": {
-        "label": "服務監控"
+        "unit": "個服務",
+        "subtitle": "即時呼叫鏈與錯誤率監測",
+        "actionHint": "檢視介面延遲、錯誤率與依賴",
+        "absentHint": "配置 Tempo 呼叫鏈即可觀測服務健康",
+        "emptyHint": "暫無上報呼叫鏈的服務"
       },
-      "metrics": {
-        "label": "指標"
-      },
-      "logs": {
-        "label": "日誌"
-      },
-      "traces": {
-        "label": "呼叫鏈"
-      },
-      "alertRules": {
-        "label": "告警規則"
-      },
-      "incidents": {
-        "label": "告警與事件"
+      "explore": {
+        "unit": "類資料來源",
+        "subtitle": "指標 · 日誌 · 呼叫鏈統一查詢",
+        "actionHint": "關聯時間窗與主機排障",
+        "absentHint": "配置 Prometheus / Loki / Tempo 資料來源",
+        "emptyHint": "尚未配置可查詢資料來源"
       },
       "devices": {
-        "label": "全部裝置"
+        "unit": "台物件",
+        "subtitle": "主機與中介軟體狀態與巡檢詳情",
+        "actionHint": "檢視線上狀態與異常告警",
+        "absentHint": "安裝 Edge 或錄入納管主機與中介軟體",
+        "emptyHint": "暫無已納管主機或中介軟體"
       },
       "kube": {
-        "label": "Kubernetes"
-      },
-      "terminal": {
-        "label": "遠端終端"
-      },
-      "topology": {
-        "label": "拓撲"
-      },
-      "assistant": {
-        "label": "AI 助手"
-      },
-      "workflows": {
-        "label": "工作流"
-      },
-      "skills": {
-        "label": "技能"
-      },
-      "mcp": {
-        "label": "MCP"
-      },
-      "knowledge": {
-        "label": "知識庫"
-      },
-      "docs": {
-        "label": "文件檢索"
-      },
-      "tasks": {
-        "label": "巡檢任務"
+        "unit": "個叢集",
+        "subtitle": "節點就緒率與工作負載健康",
+        "actionHint": "檢視 Pod、節點與異常事件",
+        "absentHint": "在主機 Edge 接入 Kubernetes API 即可瀏覽",
+        "emptyHint": "暫無已接入的 Kubernetes 叢集"
       },
       "security": {
-        "label": "主機安全"
+        "unit": "條未關閉發現",
+        "subtitle": "主機漏洞、配置基線與異常告警",
+        "actionHint": "按風險等級排查主機安全隱患",
+        "absentHint": "主機安全掃描尚未接入資料來源",
+        "emptyHint": "當前無未關閉的主機安全風險"
+      },
+      "terminal": {
+        "unit": "個活躍視窗",
+        "subtitle": "經審批門控的遠端維護終端",
+        "actionHint": "檢視當前會話與歷史審計回放",
+        "absentHint": "接入主機 Edge 後可使用遠端終端",
+        "emptyHint": "當前沒有進行中的遠端終端視窗"
+      },
+      "workflows": {
+        "unit": "條工作流",
+        "subtitle": "事件觸發與定時自動編排",
+        "actionHint": "編輯步驟或檢視最近執行狀態",
+        "absentHint": "尚未啟用工作流引擎",
+        "emptyHint": "還沒有建立工作流"
+      },
+      "inspections": {
+        "unit": "項巡檢任務",
+        "subtitle": "週期性巡檢與執行記錄",
+        "actionHint": "檢視上次巡檢結果與頻率",
+        "absentHint": "尚未開啟定時巡檢任務",
+        "emptyHint": "還沒有建立巡檢任務"
       },
       "approvals": {
-        "label": "審批"
+        "unit": "項待我審批",
+        "subtitle": "高風險寫操作需人工放行",
+        "actionHint": "前往處理審批或檢視申請",
+        "absentHint": "暫未啟用動作審批流程",
+        "emptyHint": "目前沒有待您審批的請求"
       },
-      "settings": {
-        "label": "設定"
+      "skills": {
+        "unit": "項技能",
+        "subtitle": "內建與自定義的維運排查經驗",
+        "actionHint": "瀏覽、編輯排查技能與指令碼",
+        "absentHint": "暫未裝載排查技能庫",
+        "emptyHint": "暫無可用排查技能"
+      },
+      "mcp": {
+        "unit": "個外部服務",
+        "subtitle": "Model Context Protocol 工具擴充套件",
+        "actionHint": "管理 MCP 工具接入與狀態",
+        "absentHint": "還沒有配置外部 MCP 服務",
+        "emptyHint": "還沒有新增 MCP 服務"
       }
+    },
+    "dashboard": {
+      "servicesTitle": "服務健康",
+      "allServices": "全部服務",
+      "abnormalServices": "檢視異常",
+      "errorRate": "錯誤率",
+      "latencyP99": "P99",
+      "topologyTitle": "拓撲概覽",
+      "topologyCounts": "{{nodes}} 節點 · {{edges}} 連線",
+      "openTopology": "開啟拓撲",
+      "topologyMore": "+{{count}}",
+      "activeIncidents": "關聯進行中事件",
+      "recentObserveChanges": "近期觀測變更",
+      "hostsTitle": "主機狀態",
+      "allHosts": "全部主機",
+      "abnormalHosts": "檢視異常",
+      "cpu": "CPU",
+      "mem": "記憶體",
+      "disk": "磁碟",
+      "middlewareTitle": "中介軟體例項",
+      "allMiddleware": "全部中介軟體",
+      "dependents_one": "{{count}} 個呼叫方",
+      "dependents_other": "{{count}} 個呼叫方",
+      "securityFindingsTitle": "待處理安全發現",
+      "allFindings": "全部發現",
+      "recentAssetChanges": "近期資產變更",
+      "pendingApprovalsTitle": "待審批操作",
+      "allApprovals": "全部審批",
+      "timelineTitle": "執行與巡檢時間線",
+      "kindWorkflow": "工作流",
+      "kindInspection": "巡檢",
+      "kindAction": "審批動作",
+      "skillsTitle": "排查技能庫",
+      "allSkills": "全部技能",
+      "skillsAllCategories": "全部",
+      "skillsEnabledSummary": "已啟用 {{enabled}} / {{total}}",
+      "toolsCount_one": "{{count}} 個工具",
+      "toolsCount_other": "{{count}} 個工具",
+      "usedCount_one": "用過 {{count}} 次",
+      "usedCount_other": "用過 {{count}} 次"
     }
   },
   "coming": "這個頁面還沒有實現",

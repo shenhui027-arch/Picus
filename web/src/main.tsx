@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from 'react-router';
 import { AppShell } from './app/AppShell';
 import { ErrorBoundary } from './app/ErrorBoundary';
-import { allNavItems } from './app/nav';
+import { allNavItems, canVisitPath } from './app/nav';
 import { ApiError, isPasswordChangeRequired } from './lib/api';
 import { followPasswordChangeRequired, followSessionExpired, usePasswordPromptSkipped, useMe } from './lib/session';
 import { isBuilt, pages } from './app/pages';
@@ -42,10 +42,8 @@ const queryClient = new QueryClient({
 followPasswordChangeRequired(queryClient);
 followSessionExpired(queryClient);
 
-const operatorPrefixes = allNavItems.filter(item => item.operatorOnly).map(item => item.path);
 function canVisit(path: string, role: string): boolean {
-  if (role !== 'viewer') return true;
-  return !operatorPrefixes.some(prefix => path === prefix || path.startsWith(`${prefix}/`) || path === `${prefix}/*`);
+  return canVisitPath(path, role);
 }
 
 // The component gallery is a development aid; the condition is a compile-time constant, so production builds drop the import.

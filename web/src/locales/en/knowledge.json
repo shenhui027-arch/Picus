@@ -1,4 +1,10 @@
 {
+  "hubTitle": "Knowledge center",
+  "tabs": {
+    "documents": "Documents",
+    "search": "Search",
+    "repos": "Repositories"
+  },
   "pack": {
     "choose": "Choose file",
     "noFile": "No file chosen",
@@ -149,6 +155,11 @@
       "all": "All",
       "text": "Filter by title, path or owner",
       "textPlaceholder": "Title, path or owner"
+    },
+    "viewMode": {
+      "label": "View mode",
+      "cards": "Cards",
+      "table": "Table"
     },
     "listLabel": "Documents",
     "columns": {

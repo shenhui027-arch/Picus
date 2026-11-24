@@ -41,7 +41,8 @@
     "interfaces": "显示接口",
     "containers": "显示容器",
     "showOffline": "显示已断开",
-    "monitors": "采集关系"
+    "monitors": "采集关系",
+    "displayOptions": "显示选项"
   },
   "chip": {
     "app": "应用",

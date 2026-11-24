@@ -249,7 +249,13 @@ export function useRun(id: number, runID: number) {
 
 function useWorkflowMutation<Input, Output>(request: (input: Input) => Promise<Output>) {
   const client = useQueryClient();
-  return useMutation({ mutationFn: request, onSuccess: () => client.invalidateQueries({ queryKey: ['workflows'] }) });
+  return useMutation({
+    mutationFn: request,
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['nav', 'counts'] });
+      return client.invalidateQueries({ queryKey: ['workflows'] });
+    },
+  });
 }
 
 export const useCreateWorkflow = () => useWorkflowMutation((input: WorkflowInput) => api<Workflow>('/workflows', { method: 'POST', body: input }));

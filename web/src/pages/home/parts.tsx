@@ -39,7 +39,7 @@ export function HomePanel({ title, hint, count, warning, action, className, chil
 }) {
   return (
     <section id={id} aria-label={title} className={cx('@container flex min-w-0 scroll-mt-4 flex-col rounded-[10px] border border-line bg-panel', className)}>
-      <div className="flex min-h-[46px] items-center gap-2 border-b border-panel-2 px-4">
+      <div className="flex min-h-[46px] flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-panel-2 px-4 py-2">
         <h2 className="text-sm font-semibold">{title}</h2>
         {hint && <InfoTip>{hint}</InfoTip>}
         {count !== undefined && count > 0 && <Count value={count} className="text-xs text-dim" />}
@@ -75,7 +75,7 @@ export function PanelError({ onRetry }: { onRetry: () => void }) {
 /** Nothing to show, and that is good news. */
 export function Quiet({ children }: { children: ReactNode }) {
   return (
-    <p role="status" className="flex items-center gap-2.5 px-4 py-6 text-[13px] text-muted">
+    <p role="status" className="flex flex-1 items-center gap-2.5 px-4 py-6 text-[13px] text-muted">
       <CircleCheck size={16} aria-hidden className="shrink-0 text-ok" />
       {children}
     </p>

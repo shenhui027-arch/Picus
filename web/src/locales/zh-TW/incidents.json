@@ -3,6 +3,7 @@
   "views": {
     "incidents": "事件",
     "alerts": "活動告警",
+    "rules": "告警規則",
     "silences": "靜默",
     "policies": "通知策略",
     "channels": "通知管道",
@@ -10,6 +11,11 @@
     "intervals": "靜默時段",
     "fusion": "融合規則",
     "investigation": "調查設定"
+  },
+  "configMode": {
+    "title": "告警配置",
+    "open": "告警配置",
+    "back": "返回告警與事件"
   },
   "alerts": {
     "triggered_one": "已觸發 {{count}} 次",

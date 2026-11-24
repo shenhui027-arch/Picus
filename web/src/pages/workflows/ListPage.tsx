@@ -1,76 +1,216 @@
-import { Trash2 } from 'lucide-react';
+import { ArrowRight, Trash2 } from 'lucide-react';
+import { useQueries } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
+import { api } from '../../lib/api';
 import { useMe } from '../../lib/session';
-import { Ago, Badge, Button, ConfirmDialog, EmptyState, IconButton, PageHeader, PinnedPage, Swap, Switch, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useLeaving } from '../../ui';
+import {
+  Ago,
+  Badge,
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  IconButton,
+  PageHeader,
+  Panel,
+  PinnedPage,
+  Swap,
+  Switch,
+  toast,
+  Tooltip,
+  useLeaving,
+} from '../../ui';
 import { useCanOperate } from '../actions/parts';
 import { useTimezone } from '../incidents/time';
 import { SkeletonRows } from '../mcp/parts';
-import { useDeleteWorkflow, useSetEnabled, useWorkflows, type Workflow } from './api';
+import { useDeleteWorkflow, useSetEnabled, useWorkflows, type Definition, type Step, type Workflow } from './api';
 import { EnableDialog } from './confirm';
-import { RunStatusBadge, triggerIcons, useTriggerSummary } from './parts';
+import { RunStatusBadge, TypeMark, useTriggerSummary } from './parts';
 import { NewWorkflowMenu, TemplateCards } from './templates';
 
-function Row({ workflow, isAdmin, onOpen, onDelete, onEnable, rowProps }: { workflow: Workflow; isAdmin: boolean; onOpen: () => void; onDelete: () => void; onEnable: () => void; rowProps: { className?: string; onAnimationEnd?: () => void } }) {
+const maxPreviewSteps = 4;
+
+function orderedSteps(definition: Definition | undefined): Step[] {
+  if (!definition || definition.steps.length === 0) return [];
+  const byId = new Map(definition.steps.map(step => [step.id, step]));
+  const adj = new Map<string, string[]>();
+  for (const edge of definition.edges) {
+    const next = adj.get(edge.from);
+    if (next) next.push(edge.to);
+    else adj.set(edge.from, [edge.to]);
+  }
+  const seen = new Set<string>();
+  const ordered: Step[] = [];
+  const queue: string[] = [...(adj.get('trigger') ?? [])];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    if (seen.has(id)) continue;
+    const step = byId.get(id);
+    if (!step) continue;
+    seen.add(id);
+    ordered.push(step);
+    for (const target of adj.get(id) ?? []) {
+      if (!seen.has(target)) queue.push(target);
+    }
+  }
+  for (const step of definition.steps) {
+    if (!seen.has(step.id)) ordered.push(step);
+  }
+  return ordered;
+}
+
+function WorkflowCard({
+  workflow,
+  definition,
+  isAdmin,
+  onOpen,
+  onDelete,
+  onEnable,
+  rowProps,
+}: {
+  workflow: Workflow;
+  definition?: Definition;
+  isAdmin: boolean;
+  onOpen: () => void;
+  onDelete: () => void;
+  onEnable: () => void;
+  rowProps: { className?: string; onAnimationEnd?: () => void };
+}) {
   const { t } = useTranslation('workflows');
   const timezone = useTimezone();
   const summary = useTriggerSummary();
   const toggle = useSetEnabled();
-  const Icon = triggerIcons[workflow.trigger.type];
   const last = workflow.last_run;
-  const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
   const manual = workflow.trigger.type === 'manual';
-  const enable = (
+  const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
+
+  const steps = orderedSteps(definition);
+  const shownSteps = steps.slice(0, maxPreviewSteps);
+  const extraSteps = steps.length > maxPreviewSteps ? steps.length - maxPreviewSteps : 0;
+
+  const enableSwitch = (
     <Switch
-      checked={workflow.enabled} disabled={!isAdmin || toggle.isPending} aria-label={t('list.enable', { name: workflow.name })} onClick={stop}
-      // Turning on runs it unattended: that goes through the confirmation that shows what will run. Turning off is immediate.
-      onCheckedChange={enabled => (enabled ? onEnable() : toggle.mutate({ id: workflow.id, enabled, version: workflow.version }, {
-        onSuccess: () => toast({ title: t('list.disabledToast', { name: workflow.name }), tone: 'ok' }),
-        onError: error => toast({ title: t('list.toggleFailed'), description: error.message, tone: 'bad' }),
-      }))}
+      checked={workflow.enabled}
+      disabled={!isAdmin || toggle.isPending}
+      aria-label={t('list.enable', { name: workflow.name })}
+      onClick={stop}
+      onCheckedChange={enabled =>
+        enabled
+          ? onEnable()
+          : toggle.mutate(
+              { id: workflow.id, enabled, version: workflow.version },
+              {
+                onSuccess: () => toast({ title: t('list.disabledToast', { name: workflow.name }), tone: 'ok' }),
+                onError: error => toast({ title: t('list.toggleFailed'), description: error.message, tone: 'bad' }),
+              },
+            )
+      }
     />
   );
+
   return (
-    <Tr
-      {...rowProps} onClick={onOpen} tabIndex={0}
-      onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onOpen(); } }}
-      data-quiet-focus className={`motion-fast transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)] ${rowProps.className ?? ""}`}
+    <article
+      {...rowProps}
+      onClick={onOpen}
+      onKeyDown={event => {
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          onOpen();
+        }
+      }}
+      tabIndex={0}
+      data-quiet-focus
+      className={`group motion-fast flex min-w-0 cursor-pointer flex-col justify-between gap-3 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-line-strong hover:bg-panel-2/40 focus-visible:bg-panel-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${rowProps.className ?? ''}`}
     >
-      <Td className="max-w-[360px]">
-        <span className="block truncate font-medium text-fg">{workflow.name}</span>
-        <span className="block truncate text-xs text-dim">{workflow.description || t('list.steps', { count: workflow.step_count })}</span>
-      </Td>
-      <Td className="max-w-[280px]">
-        <span className="flex min-w-0 items-center gap-1.5 text-muted">
-          <Icon size={14} aria-hidden className="shrink-0 text-dim" />
-          <span className="truncate">{summary(workflow.trigger)}</span>
-        </span>
-      </Td>
-      <Td className="w-[1%]">
-        {manual ? <span className="text-dim">—</span> : isAdmin ? enable : (
-          <Tooltip content={t('list.adminOnly')}><span tabIndex={0} className="inline-flex rounded-full">{enable}</span></Tooltip>
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start gap-2">
+            <h2 title={workflow.name} className="min-w-0 line-clamp-2 [overflow-wrap:anywhere] text-sm font-semibold leading-5 text-fg">
+              {workflow.name}
+            </h2>
+            <span className="mt-0.5 shrink-0"><Badge>v{workflow.version}</Badge></span>
+          </div>
+          <p className="mt-1 line-clamp-2 [overflow-wrap:anywhere] text-xs leading-[18px] text-dim">
+            {workflow.description || t('list.steps', { count: workflow.step_count })}
+          </p>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2" onClick={stop} onKeyDown={stop}>
+          {!manual &&
+            (isAdmin ? (
+              enableSwitch
+            ) : (
+              <Tooltip content={t('list.adminOnly')}>
+                <span tabIndex={0} className="inline-flex rounded-full">
+                  {enableSwitch}
+                </span>
+              </Tooltip>
+            ))}
+          {isAdmin && (
+            <IconButton label={t('list.delete', { name: workflow.name })} tone="danger" onClick={onDelete}>
+              <Trash2 size={15} aria-hidden />
+            </IconButton>
+          )}
+        </div>
+      </div>
+
+      {/* Miniature trigger -> step flow chain */}
+      <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-panel-2 bg-bg/50 px-2.5 py-2">
+        <Tooltip content={summary(workflow.trigger)}>
+          <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-panel-2 bg-panel px-1.5 py-0.5 text-xs text-muted">
+            <TypeMark type="trigger" trigger={workflow.trigger.type} size="sm" />
+            <span className="max-w-[120px] truncate">{summary(workflow.trigger)}</span>
+          </span>
+        </Tooltip>
+
+        {shownSteps.length > 0 ? (
+          <>
+            {shownSteps.map(step => (
+              <span key={step.id} className="inline-flex items-center gap-1">
+                <ArrowRight size={11} aria-hidden className="shrink-0 text-dim" />
+                <Tooltip content={step.name || step.type}>
+                  <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-panel-2 bg-panel px-1.5 py-0.5 text-xs text-fg">
+                    <TypeMark type={step.type} size="sm" />
+                    {step.name && <span className="max-w-[76px] truncate">{step.name}</span>}
+                  </span>
+                </Tooltip>
+              </span>
+            ))}
+            {extraSteps > 0 && (
+              <span className="rounded-md bg-panel-2 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-dim">
+                +{extraSteps}
+              </span>
+            )}
+          </>
+        ) : (
+          workflow.step_count > 0 && (
+            <span className="inline-flex items-center gap-1 text-xs text-dim">
+              <ArrowRight size={11} aria-hidden />
+              <span>{t('list.steps', { count: workflow.step_count })}</span>
+            </span>
+          )
         )}
-      </Td>
-      <Td className="w-[1%] whitespace-nowrap"><Badge>v{workflow.version}</Badge></Td>
-      <Td className="w-[1%] whitespace-nowrap">
+      </div>
+
+      <div className="mt-auto flex items-center justify-between gap-2 border-t border-panel-2 pt-2.5 text-xs text-dim">
         {last ? (
           <span className="inline-flex items-center gap-2">
-            <Swap token={last.status}><RunStatusBadge status={last.status} /></Swap>
+            <Swap token={last.status}>
+              <RunStatusBadge status={last.status} />
+            </Swap>
             <Ago at={last.created_at} timezone={timezone} />
           </span>
-        ) : <span className="text-dim">—</span>}
-      </Td>
-      <Td className="w-[1%] whitespace-nowrap">
-        <span className="flex justify-end" onClick={stop} onKeyDown={stop}>
-          {isAdmin && <IconButton label={t('list.delete', { name: workflow.name })} tone="danger" onClick={onDelete}><Trash2 size={15} aria-hidden /></IconButton>}
-        </span>
-      </Td>
-    </Tr>
+        ) : (
+          <span>{t('list.neverRun')}</span>
+        )}
+        <span className="text-muted group-hover:text-fg">{t('list.steps', { count: workflow.step_count })}</span>
+      </div>
+    </article>
   );
 }
 
-/** Workflows: fixed procedures started by hand, by an incident or on a schedule. A row opens its editor. */
+/** Workflows: fixed procedures started by hand, by an incident or on a schedule. */
 export function ListPage() {
   const { t } = useTranslation('workflows');
   const navigate = useNavigate();
@@ -82,57 +222,92 @@ export function ListPage() {
   const [deleting, setDeleting] = useState<Workflow | null>(null);
   const items = (list.data?.items ?? []).filter(item => !leaving.isHidden(item.id));
 
+  // Fetch definitions for cards on screen so each renders a real trigger -> step chain preview.
+  const definitions = useQueries({
+    queries: items.slice(0, 24).map(workflow => ({
+      queryKey: ['workflows', 'one', workflow.id],
+      queryFn: () => api<Workflow>(`/workflows/${workflow.id}`),
+      staleTime: 60_000,
+      retry: false,
+    })),
+  });
+  const definitionMap = new Map<number, Definition | undefined>();
+  items.slice(0, 24).forEach((wf, index) => {
+    definitionMap.set(wf.id, definitions[index]?.data?.definition);
+  });
+
   const [enabling, setEnabling] = useState<{ id: number; open: boolean } | null>(null);
   const confirmDelete = () => {
     const target = deleting;
     if (!target) return;
     setDeleting(null);
-    leaving.leave(target.id, () => remove.mutate(target.id, {
-      onSuccess: () => toast({ title: t('list.deleted', { name: target.name }), tone: 'ok' }),
-      onError: error => { leaving.restore(target.id); toast({ title: t('list.deleteFailed'), description: error.message, tone: 'bad' }); },
-    }));
+    leaving.leave(target.id, () =>
+      remove.mutate(target.id, {
+        onSuccess: () => toast({ title: t('list.deleted', { name: target.name }), tone: 'ok' }),
+        onError: error => {
+          leaving.restore(target.id);
+          toast({ title: t('list.deleteFailed'), description: error.message, tone: 'bad' });
+        },
+      }),
+    );
   };
 
   return (
-    <PinnedPage
-      scroll="card"
-      header={<PageHeader title={t('title')} actions={canOperate ? <NewWorkflowMenu /> : undefined} />}
-    >
-        {list.isPending && <SkeletonRows rows={4} />}
-        {list.isError && !list.data && (
-          <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void list.refetch()}>{t('retry')}</Button>}>{list.error.message}</EmptyState>
-        )}
-        {list.data && items.length === 0 && (
-          <div className="page-enter">
+    <PinnedPage header={<PageHeader title={t('title')} actions={canOperate ? <NewWorkflowMenu /> : undefined} />}>
+      {list.isPending && (
+        <Panel>
+          <SkeletonRows rows={4} />
+        </Panel>
+      )}
+      {list.isError && !list.data && (
+        <Panel>
+          <EmptyState
+            tone="bad"
+            title={t('list.failed')}
+            action={
+              <Button size="sm" onClick={() => void list.refetch()}>
+                {t('retry')}
+              </Button>
+            }
+          >
+            {list.error.message}
+          </EmptyState>
+        </Panel>
+      )}
+      {list.data && items.length === 0 && (
+        <div className="page-enter flex flex-col gap-4">
+          <Panel>
             <EmptyState title={t('list.empty')} />
-            {canOperate && <TemplateCards />}
-          </div>
-        )}
-        {items.length > 0 && (
-          <>
-            <Table className="min-w-[860px]">
-              <THead>
-                <Tr>
-                  <Th>{t('list.name')}</Th><Th>{t('list.trigger')}</Th><Th>{t('list.enabled')}</Th><Th>{t('list.version')}</Th><Th>{t('list.lastRun')}</Th>
-                  <Th><span className="sr-only">{t('list.actions')}</span></Th>
-                </Tr>
-              </THead>
-              <TBody>
-                {items.map(workflow => (
-                  <Row
-                    key={workflow.id} workflow={workflow} isAdmin={isAdmin} rowProps={leaving.rowProps(workflow.id)}
-                    onOpen={() => navigate(`/workflows/${workflow.id}`)} onDelete={() => setDeleting(workflow)}
-                    onEnable={() => setEnabling({ id: workflow.id, open: true })}
-                  />
-                ))}
-              </TBody>
-            </Table>
-          </>
-        )}
+          </Panel>
+          {canOperate && <TemplateCards />}
+        </div>
+      )}
+      {items.length > 0 && (
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+          {items.map(workflow => (
+            <WorkflowCard
+              key={workflow.id}
+              workflow={workflow}
+              definition={definitionMap.get(workflow.id)}
+              isAdmin={isAdmin}
+              rowProps={leaving.rowProps(workflow.id)}
+              onOpen={() => navigate(`/workflows/${workflow.id}`)}
+              onDelete={() => setDeleting(workflow)}
+              onEnable={() => setEnabling({ id: workflow.id, open: true })}
+            />
+          ))}
+        </div>
+      )}
+
       {enabling && <EnableDialog workflowID={enabling.id} open={enabling.open} onClose={() => setEnabling({ ...enabling, open: false })} />}
       <ConfirmDialog
-        open={!!deleting} onOpenChange={open => { if (!open) setDeleting(null); }}
-        title={t('list.deleteTitle', { name: deleting?.name ?? '' })} confirm={t('list.deleteConfirm')} onConfirm={confirmDelete}
+        open={!!deleting}
+        onOpenChange={open => {
+          if (!open) setDeleting(null);
+        }}
+        title={t('list.deleteTitle', { name: deleting?.name ?? '' })}
+        confirm={t('list.deleteConfirm')}
+        onConfirm={confirmDelete}
       >
         {t('list.deleteText')}
       </ConfirmDialog>

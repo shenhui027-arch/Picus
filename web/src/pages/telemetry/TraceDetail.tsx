@@ -177,7 +177,7 @@ function TraceBody({ trace }: { trace: TraceDetail }) {
             })}
           </span>
           <span className="ml-auto flex items-center gap-2">
-            <Link to={`/logs?${logsParams.toString()}`} className="inline-flex h-7 items-center rounded-md border border-line-strong px-2.5 text-[13px] font-medium motion-fast transition-colors hover:bg-panel-2">
+            <Link to={`/explore?tab=logs&${logsParams.toString()}`} className="inline-flex h-7 items-center rounded-md border border-line-strong px-2.5 text-[13px] font-medium motion-fast transition-colors hover:bg-panel-2">
               {t('traces.detail.viewLogs')}
             </Link>
             <GrafanaLink source="tempo" query={trace.trace_id} range={traceRange} size="sm" />

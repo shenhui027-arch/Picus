@@ -21,6 +21,7 @@
     "deleteTitle": "Delete “{{name}}”?",
     "deleteText": "All its versions and runs are deleted with it and cannot be restored. Approval requests already filed are not affected.",
     "deleteConfirm": "Delete",
+    "neverRun": "Never run",
     "failed": "The workflows did not load",
     "empty": "No workflows yet",
     "enabledToast": "Enabled “{{name}}”",

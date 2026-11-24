@@ -81,7 +81,7 @@ export function RuleDetail({ open, rule, canWrite, delivery, toggling, onClose, 
           )}
           <span className="flex-1" />
           <Link
-            to={`/metrics?query=${encodeURIComponent(rule.expr)}`}
+            to={`/explore?tab=metrics&query=${encodeURIComponent(rule.expr)}`}
             className="motion-fast inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-3 text-[13px] font-medium text-fg transition-[background-color,transform] hover:bg-panel-2 active:scale-[0.98]"
           >
             <LineChart size={15} aria-hidden />{t('actions.viewInMetrics')}

@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import type { NavGroupKey } from './nav';
 
 /**
  * Whether the sidebar is folded to its rail of icons. Kept per browser; storage that is blocked or
@@ -38,6 +39,62 @@ export const useSidebarFolded = () => useSyncExternalStore(subscribe, () => fold
 
 export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
 export const foldShortcut = isMac ? 'Meta+B' : 'Control+B';
+export const searchShortcut = isMac ? '⌘K' : 'Ctrl+K';
+
+const groupsStorageKey = 'picus.sidebar.groups';
+const defaultGroups: Record<NavGroupKey, boolean> = {
+  assistant: false,
+  observe: false,
+  assets: false,
+  automation: false,
+};
+
+function loadGroups(): Record<NavGroupKey, boolean> {
+  try {
+    const raw = localStorage.getItem(groupsStorageKey);
+    if (!raw) return { ...defaultGroups };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      assistant: typeof parsed.assistant === 'boolean' ? parsed.assistant : defaultGroups.assistant,
+      observe: typeof parsed.observe === 'boolean' ? parsed.observe : defaultGroups.observe,
+      assets: typeof parsed.assets === 'boolean' ? parsed.assets : defaultGroups.assets,
+      automation: typeof parsed.automation === 'boolean' ? parsed.automation : defaultGroups.automation,
+    };
+  } catch {
+    return { ...defaultGroups };
+  }
+}
+
+let expandedGroups = loadGroups();
+const groupListeners = new Set<() => void>();
+
+function saveGroups() {
+  try {
+    localStorage.setItem(groupsStorageKey, JSON.stringify(expandedGroups));
+  } catch {
+    // Storage unavailable; expansion stays in memory for this session.
+  }
+  for (const listener of groupListeners) listener();
+}
+
+export const navGroups = {
+  toggle(key: NavGroupKey) {
+    expandedGroups = { ...expandedGroups, [key]: !expandedGroups[key] };
+    saveGroups();
+  },
+  ensureExpanded(key: NavGroupKey) {
+    if (expandedGroups[key]) return;
+    expandedGroups = { ...expandedGroups, [key]: true };
+    saveGroups();
+  },
+};
+
+function subscribeGroups(onChange: () => void) {
+  groupListeners.add(onChange);
+  return () => groupListeners.delete(onChange);
+}
+
+export const useExpandedGroups = () => useSyncExternalStore(subscribeGroups, () => expandedGroups);
 
 /** Ctrl+B (⌘B) folds and unfolds the sidebar, except where the keys mean something else: text being edited, the terminal, a dialog. */
 export function useFoldShortcut(enabled: boolean) {

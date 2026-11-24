@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
-import { ScanSearch } from 'lucide-react';
+import { ScanSearch, SlidersHorizontal } from 'lucide-react';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/session';
 import { Button, buttonClass, EmptyState, InfoTip, PageHeader, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, toast, WarningBanner } from '../../ui';
@@ -158,6 +158,15 @@ export function TopologyPage() {
   const { mode, visible } = shown;
   // The machines to look at one by one, and the one looked at (a machine no longer in the graph lets go).
   const hosts = useMemo(() => visible.nodes.filter(node => node.kind === 'host').sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id - b.id)), [visible.nodes]);
+  const duplicateHostNames = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const host of hosts) {
+      const lower = host.name.toLowerCase();
+      counts.set(lower, (counts.get(lower) ?? 0) + 1);
+    }
+    return new Set([...counts.entries()].filter(([, n]) => n > 1).map(([lower]) => lower));
+  }, [hosts]);
+  const displayOptionChanges = (containers ? 1 : 0) + (interfaces ? 1 : 0) + (monitors ? 1 : 0) + (hideOffline ? 1 : 0) + (incident !== undefined && !incidentScope ? 1 : 0);
   const hostScope = mode === 'infra' && hosts.some(host => host.id === hostParam) ? hostParam : null;
   const fitKey = JSON.stringify([mode, query, onlyUnmanaged, collapsedParam, monitors, hostScope]);
   const boxSet = useMemo(() => new Set(boxIds), [boxIds]);
@@ -377,7 +386,11 @@ export function TopologyPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={allHosts}>{t('filter.all')}</SelectItem>
-                {hosts.map(host => <SelectItem key={host.id} value={String(host.id)}>{host.name}</SelectItem>)}
+                {hosts.map(host => (
+                  <SelectItem key={host.id} value={String(host.id)}>
+                    {host.name}{duplicateHostNames.has(host.name.toLowerCase()) ? ` (#${host.id})` : ''}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           )}
@@ -401,24 +414,45 @@ export function TopologyPage() {
             <button type="button" aria-pressed="true" onClick={() => setFilter('unmanaged', null)} className={chipOn} title={t('filter.clearUnmanaged')}>{t('filter.onlyUnmanaged')} ×</button>
           )}
           {data && <span className="text-xs text-dim">{t('filter.counts', { nodes: shownCount, edges: visible.edges.length, total: data.total_nodes })}</span>}
-          <span className="ml-auto flex flex-wrap items-center gap-x-4">
-            {incident !== undefined && (
-              <FilterSwitch
-                label={t('filter.incidentOnly')}
-                checked={incidentScope}
-                onChange={checked => setFilter('scope', checked ? null : 'all')}
-                title={data?.incident ? t('filter.incidentTitle', { id: data.incident.id, title: data.incident.title }) : undefined}
-              />
-            )}
-            {anyGone && <FilterSwitch label={t('filter.showOffline')} checked={!hideOffline} onChange={checked => setHideOffline(!checked)} />}
-            {mode === 'infra' && (
-              <>
-                <FilterSwitch label={t('filter.containers')} checked={containers} onChange={checked => setFilter('containers', checked ? '1' : null)} />
-                <FilterSwitch label={t('filter.interfaces')} checked={interfaces} onChange={checked => setFilter('interfaces', checked ? '1' : null)} />
-              </>
-            )}
-            <FilterSwitch label={t('filter.monitors')} checked={monitors} onChange={checked => setFilter('monitors', checked ? '1' : null)} />
-          </span>
+          <div className="ml-auto flex items-center gap-2">
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button size="sm" variant="secondary">
+                  <SlidersHorizontal size={14} aria-hidden />
+                  {t('filter.displayOptions')}
+                  {displayOptionChanges > 0 && (
+                    <span className="rounded-full bg-accent-soft px-1.5 text-[11px] font-semibold tabular-nums text-accent-text">
+                      {displayOptionChanges}
+                    </span>
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="flex w-[236px] flex-col gap-2 p-3">
+                {incident !== undefined && (
+                  <FilterSwitch
+                    label={t('filter.incidentOnly')}
+                    checked={incidentScope}
+                    onChange={checked => setFilter('scope', checked ? null : 'all')}
+                    title={data?.incident ? t('filter.incidentTitle', { id: data.incident.id, title: data.incident.title }) : undefined}
+                  />
+                )}
+                {anyGone && (
+                  <FilterSwitch
+                    label={t('filter.showOffline')}
+                    checked={!hideOffline}
+                    onChange={checked => setHideOffline(!checked)}
+                  />
+                )}
+                {mode === 'infra' && (
+                  <>
+                    <FilterSwitch label={t('filter.containers')} checked={containers} onChange={checked => setFilter('containers', checked ? '1' : null)} />
+                    <FilterSwitch label={t('filter.interfaces')} checked={interfaces} onChange={checked => setFilter('interfaces', checked ? '1' : null)} />
+                  </>
+                )}
+                <FilterSwitch label={t('filter.monitors')} checked={monitors} onChange={checked => setFilter('monitors', checked ? '1' : null)} />
+              </PopoverContent>
+            </Popover>
+          </div>
         </div>
       </header>
 

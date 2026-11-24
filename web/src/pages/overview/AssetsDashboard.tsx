@@ -1,0 +1,476 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { ChevronRight } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
+import { canVisitPath } from '../../app/nav';
+import type { NavCountEntry } from '../../app/navApi';
+import { api } from '../../lib/api';
+import { useMe } from '../../lib/session';
+import { Ago, Tooltip, type Tone } from '../../ui';
+import { cx } from '../../ui/cx';
+import { endpointText, type Device, type Liveness, type MiddlewareInstance } from '../devices/api';
+import { LivenessBadge } from '../devices/blocks';
+import { currentMetrics, DeviceStatus } from '../devices/status';
+import type { Change } from '../home/api';
+import { Dot, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
+import { useTimezone } from '../incidents/time';
+import { type Finding, type Level } from '../security/api';
+import { LevelBadge, useRuleText } from '../security/parts';
+import { typeName } from '../topology/format';
+
+const hostHealthRank: Record<Device['health'], number> = {
+  offline: 0,
+  warn: 1,
+  ok: 2,
+};
+
+const hostDotTone: Record<Device['health'], Tone> = {
+  offline: 'bad',
+  warn: 'warn',
+  ok: 'ok',
+};
+
+const levelRank: Record<Level, number> = {
+  critical: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+};
+
+const livenessRank: Record<Liveness, number> = {
+  down: 0,
+  unknown: 1,
+  up: 2,
+};
+
+const livenessDotTone: Record<Liveness, Tone> = {
+  down: 'bad',
+  unknown: 'neutral',
+  up: 'ok',
+};
+
+const assetChangePrefixes = [
+  'host.',
+  'middleware.',
+  'edge.',
+  'device.',
+  'kube.',
+  'cluster.',
+  'security.',
+  'hostsec.',
+  'terminal.',
+];
+
+function MetricReadout({ label, value }: { label: string; value: number | null | undefined }) {
+  const missing = value === null || value === undefined;
+  return (
+    <span className="inline-flex items-baseline gap-1 whitespace-nowrap tabular-nums text-xs">
+      <span className="text-dim">{label}</span>
+      <span className={missing ? 'text-dim' : value >= 90 ? 'font-semibold text-warn' : 'text-muted'}>
+        {missing ? '—' : `${Math.round(value)}%`}
+      </span>
+    </span>
+  );
+}
+
+function HostsOverviewPanel({
+  items,
+  loading,
+  className,
+}: {
+  items: Device[];
+  loading: boolean;
+  className?: string;
+}) {
+  const { t } = useTranslation('common');
+  const timezone = useTimezone();
+
+  if (loading) {
+    return (
+      <HomePanel title={t('overview.dashboard.hostsTitle')} className={className}>
+        <SkeletonRows rows={3} />
+      </HomePanel>
+    );
+  }
+  if (items.length === 0) return null;
+
+  const abnormal = items.filter(device => device.health !== 'ok').length;
+  const sorted = [...items]
+    .sort((a, b) => {
+      const rank = hostHealthRank[a.health] - hostHealthRank[b.health];
+      return rank !== 0 ? rank : a.name.localeCompare(b.name);
+    })
+    .slice(0, 8);
+
+  return (
+    <HomePanel
+      title={t('overview.dashboard.hostsTitle')}
+      count={items.length}
+      className={className}
+      action={
+        <span className="flex items-center gap-3">
+          {abnormal > 0 && (
+            <Link to="/devices?health=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-bad-text hover:text-bad')}>
+              <Dot tone="bad" />
+              <span>{t('overview.dashboard.abnormalHosts')}</span>
+            </Link>
+          )}
+          <Link to="/devices" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
+            <span>{t('overview.dashboard.allHosts')}</span>
+            <ChevronRight size={13} aria-hidden />
+          </Link>
+        </span>
+      }
+    >
+      <ul>
+        {sorted.map(device => {
+          const metrics = currentMetrics(device);
+          return (
+            <li key={device.id} className="border-t border-panel-2 first:border-t-0">
+              <Link
+                to={`/devices/hosts/${device.id}`}
+                data-quiet-focus
+                className="motion-fast flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
+              >
+                <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <Dot tone={hostDotTone[device.health]} />
+                  <span className="min-w-0 truncate font-mono font-medium text-fg">{device.name}</span>
+                  {device.primary_ip && (
+                    <span className="hidden shrink-0 font-mono text-xs text-dim sm:inline">{device.primary_ip}</span>
+                  )}
+                  <DeviceStatus device={device} />
+                </span>
+
+                <span className="flex shrink-0 items-center gap-3">
+                  <MetricReadout label={t('overview.dashboard.cpu')} value={metrics?.cpu_percent} />
+                  <MetricReadout label={t('overview.dashboard.mem')} value={metrics?.memory_percent} />
+                  <MetricReadout label={t('overview.dashboard.disk')} value={metrics?.disk_percent} />
+                  {device.last_seen_at && (
+                    <Ago
+                      at={device.last_seen_at}
+                      timezone={timezone}
+                      className="hidden whitespace-nowrap text-xs tabular-nums text-dim md:inline"
+                    />
+                  )}
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </HomePanel>
+  );
+}
+
+function SecurityFindingsPanel({
+  items,
+  total,
+  loading,
+  className,
+}: {
+  items: Finding[];
+  total: number;
+  loading: boolean;
+  className?: string;
+}) {
+  const { t } = useTranslation('common');
+  const timezone = useTimezone();
+  const ruleText = useRuleText();
+
+  if (loading) {
+    return (
+      <HomePanel title={t('overview.dashboard.securityFindingsTitle')} className={className}>
+        <SkeletonRows rows={3} />
+      </HomePanel>
+    );
+  }
+  if (items.length === 0) return null;
+
+  const sorted = [...items].sort((a, b) => levelRank[a.level] - levelRank[b.level]);
+
+  return (
+    <HomePanel
+      title={t('overview.dashboard.securityFindingsTitle')}
+      count={total}
+      className={className}
+      action={
+        <Link to="/security" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
+          <span>{t('overview.dashboard.allFindings')}</span>
+          <ChevronRight size={13} aria-hidden />
+        </Link>
+      }
+    >
+      <ul>
+        {sorted.map(finding => {
+          const text = ruleText(finding.rule_id, finding.category);
+          return (
+            <li key={finding.id} className="border-t border-panel-2 first:border-t-0">
+              <Link
+                to={`/security?finding=${finding.id}`}
+                data-quiet-focus
+                className="motion-fast flex items-start gap-2.5 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
+              >
+                <span className="pt-0.5">
+                  <LevelBadge level={finding.level} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-baseline gap-2">
+                    <span className="min-w-0 truncate font-medium text-fg">{text.title}</span>
+                    {finding.device_name && (
+                      <span className="shrink-0 font-mono text-xs text-muted">{finding.device_name}</span>
+                    )}
+                  </span>
+                  {finding.summary && (
+                    <Tooltip content={finding.summary}>
+                      <span className="block truncate text-xs text-dim">{finding.summary}</span>
+                    </Tooltip>
+                  )}
+                </span>
+                <Ago
+                  at={finding.last_seen_at}
+                  timezone={timezone}
+                  className="shrink-0 whitespace-nowrap pt-0.5 text-xs tabular-nums text-dim"
+                />
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </HomePanel>
+  );
+}
+
+function MiddlewareOverviewPanel({
+  items,
+  total,
+  loading,
+  className,
+}: {
+  items: MiddlewareInstance[];
+  total: number;
+  loading: boolean;
+  className?: string;
+}) {
+  const { t } = useTranslation(['common', 'topology']);
+
+  if (loading) {
+    return (
+      <HomePanel title={t('common:overview.dashboard.middlewareTitle')} className={className}>
+        <SkeletonRows rows={3} />
+      </HomePanel>
+    );
+  }
+  if (items.length === 0) return null;
+
+  const sorted = [...items]
+    .sort((a, b) => {
+      const rank = livenessRank[a.liveness] - livenessRank[b.liveness];
+      if (rank !== 0) return rank;
+      if (a.stale !== b.stale) return a.stale ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    })
+    .slice(0, 6);
+
+  return (
+    <HomePanel
+      title={t('common:overview.dashboard.middlewareTitle')}
+      count={total}
+      className={className}
+      action={
+        <Link to="/devices/middleware" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
+          <span>{t('common:overview.dashboard.allMiddleware')}</span>
+          <ChevronRight size={13} aria-hidden />
+        </Link>
+      }
+    >
+      <ul>
+        {sorted.map(item => {
+          const endpoint = item.address || (item.peer_endpoints ?? []).map(endpointText)[0] || '';
+          const dependents = item.dependents?.length ?? 0;
+          return (
+            <li key={item.id} className="border-t border-panel-2 first:border-t-0">
+              <Link
+                to={`/devices/middleware/${item.id}`}
+                data-quiet-focus
+                className="motion-fast flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
+              >
+                <span className="flex min-w-0 flex-1 items-center gap-2">
+                  <Dot tone={livenessDotTone[item.liveness]} />
+                  <span className="min-w-0 truncate font-mono font-medium text-fg">{item.name}</span>
+                  <span className="shrink-0 rounded bg-panel-2 px-1.5 text-[11px] font-medium leading-4 text-muted">
+                    {typeName(item.kind, item.subtype)}
+                  </span>
+                </span>
+
+                <span className="flex shrink-0 items-center gap-2.5 text-xs">
+                  {item.host?.name && <span className="max-w-[130px] truncate font-mono text-muted">{item.host.name}</span>}
+                  {!item.host?.name && endpoint && <span className="max-w-[140px] truncate font-mono text-dim">{endpoint}</span>}
+                  {dependents > 0 && (
+                    <span className="hidden text-dim sm:inline">
+                      {t('common:overview.dashboard.dependents', { count: dependents })}
+                    </span>
+                  )}
+                  <LivenessBadge liveness={item.liveness} reason={item.liveness_reason} />
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </HomePanel>
+  );
+}
+
+function changeTarget(change: Change, role?: string): string | null {
+  if (change.action.startsWith('device.') && change.action !== 'device.remove' && change.id > 0) {
+    return `/devices/hosts/${change.id}`;
+  }
+  if (change.action.startsWith('kube.') && canVisitPath('/kube', role)) return '/kube';
+  if ((change.action.startsWith('security.') || change.action.startsWith('hostsec.')) && canVisitPath('/security', role)) {
+    return '/security';
+  }
+  if (change.kind === 'terminal' && canVisitPath('/terminal', role)) return '/terminal';
+  return null;
+}
+
+function AssetChangesPanel({ changes, className }: { changes: Change[]; className?: string }) {
+  const { t } = useTranslation(['common', 'home']);
+  const timezone = useTimezone();
+  const auditActionName = useAuditActionName();
+  const role = useMe().data?.role;
+
+  if (changes.length === 0) return null;
+
+  return (
+    <HomePanel title={t('common:overview.dashboard.recentAssetChanges')} className={className}>
+      <ul className="py-1.5">
+        {changes.map(change => {
+          const to = changeTarget(change, role);
+          const label =
+            change.kind === 'terminal'
+              ? t('home:changes.terminal.window')
+              : (auditActionName(change.action) ?? change.action);
+          const row = (
+            <span className="flex min-w-0 flex-1 items-center gap-2.5">
+              <Ago at={change.at} timezone={timezone} className="w-16 shrink-0 truncate text-right text-xs tabular-nums text-dim" />
+              <span aria-hidden className="relative flex w-1.5 shrink-0 justify-center">
+                <span className="absolute -bottom-2 -top-2 w-px bg-line group-first:top-2 group-last:bottom-auto group-last:h-3.5" />
+                <Dot tone={change.action === 'edge.offline' ? 'warn' : 'neutral'} className="relative" />
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[13px] text-muted">
+                <span>{label}</span>
+                {change.subject && <span className="ml-1.5 font-mono text-xs text-fg">{change.subject}</span>}
+              </span>
+            </span>
+          );
+          return (
+            <li key={`${change.kind}:${change.id}:${change.action}:${change.at}`} className="group">
+              {to ? (
+                <Link
+                  to={to}
+                  data-quiet-focus
+                  className="motion-fast flex px-4 py-1.5 transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
+                >
+                  {row}
+                </Link>
+              ) : (
+                <div className="flex px-4 py-1.5">{row}</div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </HomePanel>
+  );
+}
+
+export function AssetsDashboard({
+  countItems,
+  changes,
+}: {
+  countItems: Record<string, NavCountEntry>;
+  changes: Change[] | null | undefined;
+}) {
+  const hasHosts = countItems.devices?.state === 'ok' && (countItems.devices.counts?.hosts ?? 0) > 0;
+  const hasMiddleware = countItems.devices?.state === 'ok' && (countItems.devices.counts?.middleware ?? 0) > 0;
+  const hasSecurity = countItems.security?.state === 'ok' && (countItems.security.counts?.total ?? 0) > 0;
+
+  const devicesQuery = useQuery({
+    queryKey: ['devices'],
+    queryFn: () => api<{ items: Device[]; total: number }>('/devices'),
+    enabled: hasHosts,
+    refetchInterval: 10_000,
+  });
+  const middlewareQuery = useQuery({
+    queryKey: ['assets', 'middleware', 'list', '', 1],
+    queryFn: () => api<{ items: MiddlewareInstance[] | null; total: number }>('/assets/middleware?page=1&page_size=50'),
+    enabled: hasMiddleware,
+    refetchInterval: 30_000,
+    retry: 1,
+    placeholderData: keepPreviousData,
+  });
+  const findingsQuery = useQuery({
+    queryKey: ['host-security', 'findings', 'status=open&limit=6'],
+    queryFn: () => api<{ total: number; items: Finding[] }>('/host-security/findings?status=open&limit=6'),
+    enabled: hasSecurity,
+    placeholderData: keepPreviousData,
+  });
+
+  const assetChanges = (changes ?? [])
+    .filter(change => assetChangePrefixes.some(prefix => change.action.startsWith(prefix)))
+    .slice(0, 6);
+
+  const hostItems = devicesQuery.data?.items ?? [];
+  const hostsLoading = hasHosts && devicesQuery.isPending && !devicesQuery.data;
+  const showHosts = hostsLoading || (hasHosts && hostItems.length > 0);
+
+  const middlewareItems = middlewareQuery.data?.items ?? [];
+  const middlewareLoading = hasMiddleware && middlewareQuery.isPending && !middlewareQuery.data;
+  const showMiddleware = middlewareLoading || (hasMiddleware && middlewareItems.length > 0);
+
+  const findingItems = findingsQuery.data?.items ?? [];
+  const findingsLoading = hasSecurity && findingsQuery.isPending && !findingsQuery.data;
+  const showSecurity = findingsLoading || (hasSecurity && findingItems.length > 0);
+
+  const showChanges = assetChanges.length > 0;
+
+  const panelCount = [showSecurity, showHosts, showMiddleware, showChanges].filter(Boolean).length;
+  if (panelCount === 0) return null;
+
+  const spanLast = panelCount === 3;
+  const lastPanelKey = showChanges ? 'changes' : showMiddleware ? 'middleware' : showHosts ? 'hosts' : 'security';
+
+  return (
+    <div className={cx('grid grid-cols-1 gap-4', panelCount > 1 && 'xl:grid-cols-2 xl:items-start')}>
+      {showSecurity && (
+        <SecurityFindingsPanel
+          items={findingItems}
+          total={findingsQuery.data?.total ?? findingItems.length}
+          loading={findingsLoading}
+          className={spanLast && lastPanelKey === 'security' ? 'xl:col-span-2' : undefined}
+        />
+      )}
+      {showHosts && (
+        <HostsOverviewPanel
+          items={hostItems}
+          loading={hostsLoading}
+          className={spanLast && lastPanelKey === 'hosts' ? 'xl:col-span-2' : undefined}
+        />
+      )}
+      {showMiddleware && (
+        <MiddlewareOverviewPanel
+          items={middlewareItems}
+          total={middlewareQuery.data?.total ?? middlewareItems.length}
+          loading={middlewareLoading}
+          className={spanLast && lastPanelKey === 'middleware' ? 'xl:col-span-2' : undefined}
+        />
+      )}
+      {showChanges && (
+        <AssetChangesPanel
+          changes={assetChanges}
+          className={spanLast && lastPanelKey === 'changes' ? 'xl:col-span-2' : undefined}
+        />
+      )}
+    </div>
+  );
+}

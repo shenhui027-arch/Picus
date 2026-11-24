@@ -27,7 +27,7 @@ export function AssistantEntry({ folded = false }: { folded?: boolean }) {
   const { pathname } = useLocation();
   const onPage = onAssistantPage(pathname);
   const active = open || onPage;
-  const keys = `${isMac ? '⌘' : 'Ctrl'} I`;
+  const keys = isMac ? '⌘I' : 'Ctrl+I';
   return (
     <Tooltip side="right" sideOffset={14} disabled={!folded} content={<span className="flex items-center gap-2">{t('assistantDock.entry')}<span className="font-mono text-dim">{keys}</span></span>}>
       <button
@@ -40,18 +40,18 @@ export function AssistantEntry({ folded = false }: { folded?: boolean }) {
           if (onPage) document.querySelector<HTMLTextAreaElement>('main textarea')?.focus();
           else assistantDock.toggle();
         }}
-        className={`group flex h-8 shrink-0 items-center gap-2 overflow-hidden whitespace-nowrap rounded-lg border pl-[10px] pr-1.5 text-left text-[13px] motion-fast transition-colors ${
+        className={`group flex h-8 shrink-0 items-center gap-2 overflow-hidden whitespace-nowrap rounded-lg border px-2.5 text-left text-[13px] motion-fast transition-colors ${
           active
             ? 'border-accent-fg/30 bg-accent-soft text-accent-text'
-            : 'border-line bg-panel/50 text-dim hover:border-line-strong hover:bg-panel hover:text-muted'
+            : 'border-line bg-bg/70 text-dim hover:border-line-strong hover:bg-panel hover:text-muted'
         }`}
       >
         <Sparkles size={14} aria-hidden className="shrink-0 text-accent-fg" />
         <span className="side-fade min-w-0 flex-1 truncate">{t('assistantDock.entry')}</span>
         <kbd
           aria-hidden
-          className={`side-fade rounded border bg-bg/60 px-1 font-mono text-[10.5px] leading-4 motion-fast transition-colors ${
-            active ? 'border-accent-fg/25 text-accent-text' : 'border-line text-dim'
+          className={`side-fade rounded border px-1.5 py-0.5 font-mono text-[10px] leading-none motion-fast transition-colors ${
+            active ? 'border-accent-fg/30 bg-bg/60 text-accent-text' : 'border-line bg-panel text-dim'
           }`}
         >
           {keys}

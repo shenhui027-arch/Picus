@@ -33,12 +33,12 @@ export function iconOf(kind: NodeKind | '', subtype = ''): LucideIcon {
   return (key ? byIconKey[key] : undefined) ?? bySubtype[subtype] ?? (kind ? byKind[kind] : undefined) ?? Hexagon;
 }
 
-/** A layer's accent: the thin bar and the icon of its nodes, the dot of its band. Literal class names so Tailwind can see them. */
+/** A layer's accent and subtle card surface tint. Literal class names so Tailwind can see them. */
 export const layerAccent: Record<Layer, string> = {
-  application: '[--topo-accent:var(--color-topo-app-line)]',
-  service: '[--topo-accent:var(--color-topo-svc-line)]',
-  workload: '[--topo-accent:var(--color-topo-wl-line)]',
-  middleware: '[--topo-accent:var(--color-topo-mw-line)]',
-  device: '[--topo-accent:var(--color-topo-dev-line)]',
-  network: '[--topo-accent:var(--color-topo-net-line)]',
+  application: '[--topo-accent:var(--color-topo-app-line)] [--topo-bg:var(--color-topo-app-bg)]',
+  service: '[--topo-accent:var(--color-topo-svc-line)] [--topo-bg:var(--color-topo-svc-bg)]',
+  workload: '[--topo-accent:var(--color-topo-wl-line)] [--topo-bg:var(--color-topo-wl-bg)]',
+  middleware: '[--topo-accent:var(--color-topo-mw-line)] [--topo-bg:var(--color-topo-mw-bg)]',
+  device: '[--topo-accent:var(--color-topo-dev-line)] [--topo-bg:var(--color-topo-dev-bg)]',
+  network: '[--topo-accent:var(--color-topo-net-line)] [--topo-bg:var(--color-topo-net-bg)]',
 };

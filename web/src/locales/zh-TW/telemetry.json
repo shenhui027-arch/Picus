@@ -21,6 +21,14 @@
       "notInGrafana": "這個資料來源不經 Grafana 存取"
     }
   },
+  "explore": {
+    "title": "資料探索",
+    "tabs": {
+      "metrics": "指標",
+      "logs": "日誌",
+      "traces": "呼叫鏈"
+    }
+  },
   "services": {
     "title": "服務監控",
     "empty": "還沒有發現任何服務",
@@ -58,6 +66,8 @@
     "namespaceFilter": "名稱空間篩選",
     "onlyAbnormal": "只看異常 · {{count}}",
     "rate": "{{value}} 次/秒",
+    "cardInstances_one": "{{count}} 個例項",
+    "cardInstances_other": "{{count}} 個例項",
     "liveness": {
       "up": "存活",
       "partial": "部分異常",
@@ -118,6 +128,8 @@
         "host": "主機程序"
       },
       "hostSystem": "主機系統元件",
+      "showRest": "展開其餘 {{count}} 個元件",
+      "collapseRest": "只看前 10 個",
       "noMatch": "沒有符合條件的元件",
       "alert_one": "{{count}} 個未接入呼叫鏈的元件存活檢查失敗",
       "alert_other": "{{count}} 個未接入呼叫鏈的元件存活檢查失敗",

@@ -20,7 +20,19 @@ const hostSuffix = /@([^@:]+)(?::\d+)?$/;
 export function homes(nodes: TopoNode[], edges: TopoEdge[]): Map<number, number | null> {
   const byId = new Map(nodes.map(node => [node.id, node]));
   const hostIds = new Set(nodes.filter(node => node.kind === 'host').map(node => node.id));
-  const hostByName = new Map(nodes.filter(node => node.kind === 'host').map(node => [node.name.toLowerCase(), node.id]));
+  // Only unambiguous host names resolve `@host` suffixes; duplicate names rely on explicit edges.
+  const hostIdsByName = new Map<string, number[]>();
+  for (const node of nodes) {
+    if (node.kind !== 'host') continue;
+    const lower = node.name.toLowerCase();
+    const list = hostIdsByName.get(lower);
+    if (list) list.push(node.id);
+    else hostIdsByName.set(lower, [node.id]);
+  }
+  const hostByName = new Map<string, number>();
+  for (const [lower, ids] of hostIdsByName) {
+    if (ids.length === 1) hostByName.set(lower, ids[0]);
+  }
   const placedOn = new Map<number, number[]>();
   const members = new Map<number, number[]>();
   const push = (map: Map<number, number[]>, key: number, value: number) => {

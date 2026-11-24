@@ -6,11 +6,10 @@ import { Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
 import { useHomeAssets, useHomeChanges, useHomeIncidents, useHomeTodo } from './api';
-import { AlertsPanel } from './AlertsPanel';
 import { AssetsPanel } from './AssetsPanel';
 import { ChangesPanel } from './ChangesPanel';
 import { ComponentsStrip } from './ComponentsStrip';
-import { IncidentsPanel } from './IncidentsPanel';
+import { CurrentPanel } from './CurrentPanel';
 import { Tiles } from './Tiles';
 import { TodoPanel } from './TodoPanel';
 
@@ -27,6 +26,7 @@ function Freshness({ at, failed }: { at: number; failed: boolean }) {
     void client.refetchQueries({ queryKey: ['home'], type: 'active' });
     void client.refetchQueries({ queryKey: ['system-components'], type: 'active' });
     void client.refetchQueries({ queryKey: ['restarts', 'summary', 24], type: 'active' });
+    void client.refetchQueries({ queryKey: ['incidents', 'groups'], type: 'active' });
   };
   return (
     <Tooltip content={failed ? t('refresh.failedTip') : t('refresh.tip')}>
@@ -82,16 +82,15 @@ export function HomePage() {
           onTodo={() => scrollTo('home-todo')} onComponents={() => scrollTo('home-components')}
         />
 
-        {/* Two columns when there is room; one column otherwise, with what waits for me first. */}
+        {/* Two columns aligned to the top so CurrentPanel hugs its content and Asset health sits directly below it; one column on narrow screens, with what waits for me first. */}
         <div className="flex flex-col gap-4 @[1000px]:grid @[1000px]:grid-cols-[minmax(0,1fr)_360px] @[1000px]:items-start">
-          <div className="contents @[1000px]:flex @[1000px]:min-w-0 @[1000px]:flex-col @[1000px]:gap-4">
-            <AlertsPanel query={incidents} className="order-2" />
-            <IncidentsPanel query={incidents} className="order-3" />
-            <AssetsPanel query={assets} admin={admin} className="order-4" />
+          <div className="contents @[1000px]:col-start-1 @[1000px]:flex @[1000px]:min-w-0 @[1000px]:flex-col @[1000px]:gap-4">
+            <CurrentPanel query={incidents} className="order-2 @[1000px]:order-none" />
+            <AssetsPanel query={assets} admin={admin} className="order-3 @[1000px]:order-none" />
           </div>
-          <div className="contents @[1000px]:flex @[1000px]:min-w-0 @[1000px]:flex-col @[1000px]:gap-4">
-            {!viewer && <TodoPanel id="home-todo" query={todo} className="order-1" />}
-            <ChangesPanel query={changes} className="order-5" />
+          <div className="contents @[1000px]:col-start-2 @[1000px]:flex @[1000px]:min-w-0 @[1000px]:flex-col @[1000px]:gap-4">
+            {!viewer && <TodoPanel id="home-todo" query={todo} className="order-1 @[1000px]:order-none" />}
+            <ChangesPanel query={changes} className="order-4 @[1000px]:order-none" />
           </div>
         </div>
 

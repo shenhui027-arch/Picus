@@ -47,8 +47,8 @@ type TopoNodeData = Motion & { node: TopoNode; now: string; label?: string; port
 type GroupData = Motion & { layer: Layer; count: number; abnormal: number; status: NodeStatus };
 type LabelData = { layer: Layer; collapsed: boolean };
 /** A machine's frame, or (no `host`) the region of what runs on no single machine; `bands` are its layers. */
-type BoxData = { host?: TopoNode; address?: string; status: NodeStatus; count: number; focused: boolean; alone?: boolean; bands: Band[]; collapsed: string };
-type PeerData = { host: TopoNode; status: NodeStatus; links: number };
+type BoxData = { host?: TopoNode; address?: string; status: NodeStatus; count: number; focused: boolean; duplicate?: boolean; alone?: boolean; bands: Band[]; collapsed: string };
+type PeerData = { host: TopoNode; status: NodeStatus; links: number; duplicate?: boolean };
 type FlowNode =
   | Node<TopoNodeData, 'topo'> | Node<GroupData, 'group'> | Node<LabelData, 'layer'>
   | Node<BoxData, 'box'> | Node<PeerData, 'peer'>;
@@ -277,9 +277,10 @@ const BoxView = memo(function BoxView({ data }: NodeProps<Node<BoxData, 'box'>>)
           className="topo-node topo-head motion-fast pointer-events-auto flex min-w-0 items-center rounded-md text-left transition-colors hover:bg-panel-2"
         >
           <Server aria-hidden className="topo-head-icon text-muted" />
-          <span className="topo-head-text min-w-[3em] truncate font-semibold text-fg">{host.name}</span>
-          {data.address && data.address !== host.name && <span className="topo-head-meta shrink-0 tabular-nums text-muted">{data.address}</span>}
-          {data.count > 0 && <span className="topo-head-meta shrink-0 tabular-nums text-dim">{t('host.nodes', { count: data.count })}</span>}
+          <span className="topo-head-text truncate font-semibold text-fg">{host.name}</span>
+          {data.duplicate && <span className="topo-head-meta truncate font-mono text-dim">#{host.id}</span>}
+          {data.address && data.address !== host.name && <span className="topo-head-meta truncate tabular-nums text-muted">{data.address}</span>}
+          {data.count > 0 && <span className="topo-head-meta truncate tabular-nums text-dim">{t('host.nodes', { count: data.count })}</span>}
           {!gone && <StatusDot status={data.status} />}
         </button>
         <span className="flex-1" />
@@ -313,7 +314,10 @@ const PeerView = memo(function PeerView({ data }: NodeProps<Node<PeerData, 'peer
       >
         <Server size={15} strokeWidth={1.8} aria-hidden className="shrink-0 text-muted" />
         <span className="min-w-0 flex-1">
-          <span className="topo-name block truncate font-medium text-fg">{data.host.name}</span>
+          <span className="topo-name flex items-baseline gap-1 font-medium text-fg">
+            <span className="min-w-0 truncate" title={data.host.name}>{data.host.name}</span>
+            {data.duplicate && <span className="shrink-0 font-mono text-[11px] font-normal text-dim">#{data.host.id}</span>}
+          </span>
           <span className="topo-sub block truncate text-[11px] leading-4 text-dim">{t('host.links', { count: data.links })}</span>
         </span>
         {!gone && <StatusDot status={data.status} />}
@@ -698,6 +702,15 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
       result.push(chosen);
     };
     const boxes = new Map(view.boxes.map(item => [item.key, item]));
+    const hostNameCounts = new Map<string, number>();
+    for (const item of view.boxes) {
+      const lower = item.host.name.toLowerCase();
+      hostNameCounts.set(lower, (hostNameCounts.get(lower) ?? 0) + 1);
+    }
+    for (const peer of view.peers) {
+      const lower = peer.host.name.toLowerCase();
+      hostNameCounts.set(lower, (hostNameCounts.get(lower) ?? 0) + 1);
+    }
     for (const frame of layout.frames ?? []) {
       const item = boxes.get(frame.key);
       const host = item ? byId.get(item.host.id) ?? item.host : undefined;
@@ -706,10 +719,11 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
       const count = item ? item.count : view.sharedCount;
       const focused = hostScope !== null && host?.id === hostScope;
       const address = host ? addresses.get(host.id) : undefined;
+      const duplicate = host ? (hostNameCounts.get(host.name.toLowerCase()) ?? 0) > 1 : false;
       const folded = [...collapsed].join(',');
-      keep(`${host ? nodeLook(host, now) : ''}|${status}|${count}|${focused}|${address ?? ''}|${folded}|${frame.bands.map(band => `${band.layer}:${band.y}:${band.height}:${band.count}`).join(' ')}`, {
+      keep(`${host ? nodeLook(host, now) : ''}|${status}|${count}|${focused}|${duplicate}|${address ?? ''}|${folded}|${frame.bands.map(band => `${band.layer}:${band.y}:${band.height}:${band.count}`).join(' ')}`, {
         id: frame.key, type: 'box', position: { x: frame.x, y: frame.y },
-        data: { host, address, status: host ? status : 'ok', count, focused, alone: view.boxes.length === 0, bands: frame.bands, collapsed: folded },
+        data: { host, address, status: host ? status : 'ok', count, focused, duplicate, alone: view.boxes.length === 0, bands: frame.bands, collapsed: folded },
         selectable: false, focusable: false, width: frame.width, height: frame.height, zIndex: -1,
       });
     }
@@ -720,8 +734,9 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
       const inside = regionHealth.get(peer.key) ?? 'ok';
       const status = !goneState(host.presence?.state) && severity[host.status] > severity[inside] ? host.status : inside;
       const links = drawn.filter(edge => edge.source === peer.key || edge.target === peer.key).reduce((sum, edge) => sum + (members.get(edge.id)?.length ?? 0), 0);
-      keep(`${nodeLook(host, now)}|${status}|${links}`, {
-        id: peer.key, type: 'peer', position, data: { host, status, links },
+      const duplicate = (hostNameCounts.get(host.name.toLowerCase()) ?? 0) > 1;
+      keep(`${nodeLook(host, now)}|${status}|${links}|${duplicate}`, {
+        id: peer.key, type: 'peer', position, data: { host, status, links, duplicate },
         selectable: false, focusable: false, width: NODE_W, height: PEER_H, zIndex: nodeZ,
       });
     }

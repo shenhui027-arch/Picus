@@ -61,16 +61,16 @@ export function TemplateCards() {
   const { t } = useTranslation('workflows');
   const templates = useLocalTemplates();
   const start = useStart();
-  const card = 'motion-fast flex min-h-[132px] flex-col gap-2 rounded-[10px] border border-line bg-bg p-4 text-left transition-[border-color,transform] hover:border-line-strong active:scale-[0.99]';
+  const card = 'motion-fast flex min-h-[132px] min-w-0 flex-col gap-2 rounded-xl border border-line bg-panel p-4 text-left transition-[border-color,background-color,transform] hover:border-line-strong hover:bg-panel-2/40 active:scale-[0.99]';
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3 px-4 pb-4">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3.5">
       {templates.data?.items.map(template => (
         <button key={template.key} type="button" onClick={() => start(template)} className={card}>
           <span className="flex items-center gap-1">
             {[...new Set(template.definition.steps.map(step => step.type))].map(type => <TypeMark key={type} type={type} size="sm" />)}
           </span>
-          <span className="text-[13px] font-semibold">{template.name}</span>
-          <span className="text-xs leading-[18px] text-muted">{purpose(template.description)}</span>
+          <span className="[overflow-wrap:anywhere] text-[13px] font-semibold">{template.name}</span>
+          <span className="[overflow-wrap:anywhere] text-xs leading-[18px] text-muted">{purpose(template.description)}</span>
         </button>
       ))}
       <button type="button" onClick={() => start()} className={`${card} items-center justify-center border-dashed text-muted hover:text-fg`}>

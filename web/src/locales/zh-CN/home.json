@@ -23,6 +23,9 @@
     "merged_other": "归并为 {{count}} 个事件",
     "offline": "{{count}} 台离线",
     "load": "{{count}} 台负载高",
+    "unknown": "{{count}} 台状态未知",
+    "unmerged_one": "含 {{count}} 条未归并告警",
+    "unmerged_other": "含 {{count}} 条未归并告警",
     "approvals": "{{count}} 个待审批",
     "partial": "部分来源读取失败",
     "down": "{{count}} 个不可用"
@@ -39,7 +42,18 @@
   },
   "alerts": {
     "title": "活动告警",
-    "total": "活动告警 {{count}}"
+    "total": "活动告警 {{count}}",
+    "viewAll": "查看全部告警"
+  },
+  "current": {
+    "title": "当前问题",
+    "none": "没有进行中的事件或触发告警",
+    "noFiring": "暂无触发告警",
+    "firingTotal": "{{count}} 条活跃告警",
+    "unmergedTitle": "未归并活跃告警",
+    "hiddenFiring": "共有 {{count}} 条活跃告警正在触发，当前列表未全部展开。",
+    "recentResolved": "最近恢复",
+    "viewResolved": "查看全部"
   },
   "assets": {
     "title": "资产健康",
@@ -56,6 +70,22 @@
     "fine": "正常",
     "partial": "有集群读取失败，数字只覆盖读得到的集群",
     "stale": "这一类这次没读到，显示的是上一次的数据",
+    "incomplete": "部分资产读取受限，展示数据可能不完整",
+    "setupHint": "尚未配置接入",
+    "unknownCount": "未知 {{count}}（{{pct}}%）",
+    "knownIssues": "{{count}} 项已知异常",
+    "partialCoverage": "仅覆盖可读取的集群",
+    "health": {
+      "healthy": "正常",
+      "bad": "异常 {{count}}",
+      "warn": "告警 {{count}}",
+      "unknownMajority": "多数未知",
+      "unknown": "未知 {{count}}",
+      "partial": "部分覆盖",
+      "idle": "空闲",
+      "empty": "0 项",
+      "error": "无法读取"
+    },
     "issue": "{{names}} {{status}}",
     "nameSeparator": "、",
     "more": "，另 {{count}} 个",

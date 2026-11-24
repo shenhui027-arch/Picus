@@ -41,7 +41,8 @@
     "interfaces": "顯示介面",
     "containers": "顯示容器",
     "showOffline": "顯示已斷開",
-    "monitors": "採集關係"
+    "monitors": "採集關係",
+    "displayOptions": "顯示選項"
   },
   "chip": {
     "app": "應用",

@@ -215,24 +215,34 @@ function ServicesPage() {
         />
           {ready && data && (
             <>
-                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                  <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
-                    <span className="text-xs text-muted">{t('services.stats.services')}</span>
-                    <p className="mt-0.5 text-xl font-semibold leading-7 tabular-nums">{formatNumber(data.total)}</p>
-                    {unknown > 0 && <p className="text-xs text-dim">{t('services.stats.unknown', { count: unknown })}</p>}
-                  </div>
-                  <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
-                    <span className="text-xs text-muted">{t('services.status.ok')}</span>
-                    <p className="mt-0.5 text-xl font-semibold leading-7 tabular-nums text-ok">{formatNumber(count('ok'))}</p>
-                  </div>
-                  <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
-                    <span className="text-xs text-muted">{t('services.status.degraded')}</span>
-                    <p className="mt-0.5 text-xl font-semibold leading-7 tabular-nums text-warn">{formatNumber(count('degraded'))}</p>
-                  </div>
-                  <div className={down > 0 ? 'rounded-[10px] border border-bad-line bg-bad-soft px-3.5 py-3' : 'rounded-[10px] border border-line bg-panel px-3.5 py-3'}>
-                    <span className={`text-xs ${down > 0 ? 'text-bad-text' : 'text-muted'}`}>{t('services.status.down')}</span>
-                    <p className={`mt-0.5 text-xl font-semibold leading-7 tabular-nums ${down > 0 ? 'text-bad' : ''}`}>{formatNumber(down)}</p>
-                  </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-line bg-panel px-3.5 py-2 text-xs text-muted">
+                  <span>
+                    {t('services.stats.services')}{' '}
+                    <strong className="font-semibold tabular-nums text-fg">{formatNumber(data.total)}</strong>
+                    {unknown > 0 && <span className="ml-1 text-dim">({t('services.stats.unknown', { count: unknown })})</span>}
+                  </span>
+                  <span aria-hidden className="text-line-strong">·</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span aria-hidden className="size-1.5 rounded-full bg-ok" />
+                    {t('services.status.ok')}{' '}
+                    <strong className="font-semibold tabular-nums text-ok">{formatNumber(count('ok'))}</strong>
+                  </span>
+                  <span aria-hidden className="text-line-strong">·</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span aria-hidden className="size-1.5 rounded-full bg-warn" />
+                    {t('services.status.degraded')}{' '}
+                    <strong className={`font-semibold tabular-nums ${count('degraded') > 0 ? 'text-warn' : 'text-fg'}`}>
+                      {formatNumber(count('degraded'))}
+                    </strong>
+                  </span>
+                  <span aria-hidden className="text-line-strong">·</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span aria-hidden className={`size-1.5 rounded-full ${down > 0 ? 'bg-bad' : 'bg-dim'}`} />
+                    {t('services.status.down')}{' '}
+                    <strong className={`font-semibold tabular-nums ${down > 0 ? 'text-bad' : 'text-fg'}`}>
+                      {formatNumber(down)}
+                    </strong>
+                  </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -302,11 +312,84 @@ function ServicesPage() {
           )}
 
           {data.items.length === 0 ? (
-            <Panel><EmptyState title={t('services.noTraced')} /></Panel>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-panel px-4 py-2.5 text-[13px] text-muted">
+              <span>{t('services.noTraced')}</span>
+              <Button size="sm" variant="ghost" onClick={manualRefresh}>{t('common.refresh')}</Button>
+            </div>
           ) : visible.length === 0 ? (
             <Panel>
               <EmptyState title={t('services.noMatch')} action={<Button size="sm" onClick={clearFilters}>{t('services.clearFilters')}</Button>} />
             </Panel>
+          ) : data.items.length < 6 ? (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {visible.map(service => {
+                const detailId = pages.get(identityKey(service.name, service.namespace, service.environment));
+                const href = detailId !== undefined ? `/services/${detailId}` : tracesHref(service.name, seconds);
+                const meta = [service.namespace, service.environment].filter(Boolean).join(' · ');
+                return (
+                  <article
+                    key={JSON.stringify([service.environment, service.namespace, service.name])}
+                    className="group motion-fast flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-line-strong hover:bg-panel-2/40"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <Link to={href} className="truncate font-mono text-sm font-semibold text-fg motion-fast transition-colors hover:text-accent-fg">
+                            {service.name}
+                          </Link>
+                          {service.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
+                        </div>
+                        {meta && <p className="mt-0.5 truncate text-xs text-dim">{meta}</p>}
+                      </div>
+                      <StatusPill tone={statusTones[service.status]}>{t(`services.status.${service.status}`)}</StatusPill>
+                    </div>
+
+                    {service.reason_code && (
+                      <p className="line-clamp-2 [overflow-wrap:anywhere] text-xs text-muted">
+                        {t(`services.reasons.${service.reason_code}`, { ...reasonValues(service.reason_params), defaultValue: service.reason_code })}
+                      </p>
+                    )}
+
+                    <div className="grid grid-cols-3 gap-2 rounded-lg bg-bg/50 px-3 py-2 tabular-nums">
+                      <div>
+                        <span className="block text-[11px] text-dim">{t('services.table.requests')}</span>
+                        <span className={`text-[13px] font-medium ${service.rps === null ? 'text-dim' : emphasis[service.status] ?? 'text-fg'}`}>
+                          {service.rps === null ? '—' : rate(service.rps)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[11px] text-dim">{t('services.table.errorRate')}</span>
+                        <span className={`text-[13px] font-medium ${service.error_rate === null ? 'text-dim' : emphasis[service.status] ?? 'text-fg'}`}>
+                          {service.error_rate === null ? '—' : formatPercent(service.error_rate)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[11px] text-dim">{t('services.table.p99')}</span>
+                        <span className={`text-[13px] font-medium ${service.p99_seconds === null ? 'text-dim' : emphasis[service.status] ?? 'text-fg'}`}>
+                          {service.p99_seconds === null ? '—' : formatDuration(service.p99_seconds * 1000)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <Sparkline service={service} />
+                      <span className="flex items-center gap-1.5 text-xs text-muted tabular-nums">
+                        {service.instances !== null && (
+                          <span>{t('services.cardInstances', { count: service.instances })}</span>
+                        )}
+                        <GrafanaLink compact source="prometheus" range={range}
+                          query={`sum(rate(traces_spanmetrics_calls_total{service=${JSON.stringify(service.name)},span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`} />
+                        <AskAssistant subject={{ kind: 'service', id: service.name, name: service.name, range: rangeToIso(range) }} />
+                      </span>
+                    </div>
+
+                    <div className="border-t border-panel-2 pt-2 text-xs text-muted">
+                      <Dependencies service={service} />
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
           ) : (
           <Panel className="overflow-x-auto">
             <Table aria-label={t('services.table.label')} className="min-w-[860px] tabular-nums">

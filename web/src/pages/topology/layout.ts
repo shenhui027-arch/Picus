@@ -486,8 +486,8 @@ export function layoutHosts(items: HostItem[], links: HostLink[], boxes: string[
       bands.push({ layer, y: top, height, count });
       top += height + LANE_GAP;
     }
-    // An empty frame is a header only, wide enough for the machine's name.
-    return { width: Math.max(width, bands.length ? NODE_W : NODE_W + 60) + 2 * BOX_PAD, height: Math.max(BOX_HEAD + 8, top - LANE_GAP + BOX_PAD - 4), bands };
+    // An empty frame (or a single-column host frame) stays wide enough for the machine's name and metadata.
+    return { width: Math.max(width, key === SHARED ? NODE_W : NODE_W + 60) + 2 * BOX_PAD, height: Math.max(BOX_HEAD + 8, top - LANE_GAP + BOX_PAD - 4), bands };
   });
 
   // Frames wrap into rows, so the drawing keeps about the canvas's proportions (`aspect`) instead of

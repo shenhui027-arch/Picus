@@ -21,6 +21,14 @@
       "notInGrafana": "This data source isn't reached through Grafana"
     }
   },
+  "explore": {
+    "title": "Explore",
+    "tabs": {
+      "metrics": "Metrics",
+      "logs": "Logs",
+      "traces": "Traces"
+    }
+  },
   "services": {
     "title": "Services",
     "empty": "No services found yet",
@@ -58,6 +66,8 @@
     "namespaceFilter": "Namespace filter",
     "onlyAbnormal": "Abnormal only · {{count}}",
     "rate": "{{value}} req/s",
+    "cardInstances_one": "{{count}} instance",
+    "cardInstances_other": "{{count}} instances",
     "liveness": {
       "up": "Alive",
       "partial": "Partly failing",
@@ -118,6 +128,8 @@
         "host": "Host process"
       },
       "hostSystem": "Host system components",
+      "showRest": "Show {{count}} more",
+      "collapseRest": "Show first 10",
       "noMatch": "No matching components",
       "alert_one": "{{count}} component without traces is failing its liveness check",
       "alert_other": "{{count}} components without traces are failing their liveness checks",
