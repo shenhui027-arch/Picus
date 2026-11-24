@@ -1,25 +1,45 @@
-import { ChartLine, ChevronRight, GitBranch, ScrollText, Waypoints } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { BellPlus, ChartLine, ChevronRight, Cpu, GitBranch, RotateCcw, ScrollText, ShieldCheck, Waypoints } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useParams } from 'react-router';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
-import { formatAgo, formatNumber } from '../../lib/format';
-import { AskAssistant, Badge, Button, buttonClass, EmptyState, Page, Panel, Tooltip } from '../../ui';
+import { formatAgo } from '../../lib/format';
+import { AskAssistant, Badge, Button, buttonClass, EmptyState, Page, Panel, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip } from '../../ui';
 import { ChangesPanel } from '../home/ChangesPanel';
-import { SilenceButton } from '../silences/SilenceButton';
 import { HomePanel } from '../home/parts';
 import { useTimezone } from '../incidents/time';
-import { formatDuration, formatPercent } from '../telemetry/common';
+import { RestartsPanel } from '../restarts/RestartsPanel';
+import { SilenceButton } from '../silences/SilenceButton';
+import {
+  fetchApmCoverage,
+  fetchApmProfiles,
+  hasEbpfInstrumentation,
+  useApmCapabilities,
+  type ApmServiceSelector,
+} from '../telemetry/apmApi';
+import { defaultRangeSeconds, errorMessage, formatPercent, parseRangeSeconds, TimeRangePicker, useTelemetryConfig, useTimeRange, type TimeRange } from '../telemetry/common';
+import { FlamegraphPanel } from '../telemetry/FlamegraphPanel';
 import { logsHref, metricsHref, serviceCallsQuery, serviceLogQuery, tracesHref } from '../telemetry/links';
 import { reasonText, siteTime } from '../topology/format';
 import { useService, useServiceChanges, type AssetRelation, type ServiceDetail as Service } from './api';
-import { Crumbs, JumpLink, Missing, NodeStatus, sourceText, StaleStrip, TypeChip } from './blocks';
+import { Crumbs, JumpLink, Missing, NodeStatus, Rows, sourceText, StaleStrip, TypeChip } from './blocks';
 import { nodeHref } from './HostWorkloads';
-import { RestartsPanel } from '../restarts/RestartsPanel';
 import { RelatedIncidents } from './RelatedIncidents';
+import {
+  ApmAlertTemplatesDrawer,
+  HeroSummaryStrip,
+  ServiceDependenciesTab,
+  ServiceEndpointsTab,
+  ServiceInstancesTab,
+  ServiceLatencyGrid,
+  TopEndpointsPair,
+} from './ServiceApmPanels';
 
-/** `/services/:id`: one service in depth; the id is its topology node. Every block reads on its own. */
+type ServiceTab = 'overview' | 'endpoints' | 'instances' | 'dependencies' | 'profiling';
+
+/** `/services/:id`: full-screen APM workbench for one service. */
 export function ServiceDetail() {
   const { t } = useTranslation(['devices', 'topology']);
   const id = Number(useParams().id);
@@ -34,10 +54,10 @@ export function ServiceDetail() {
       {query.isPending ? (
         <div role="status" aria-label={t('common:loading')} className="flex flex-col gap-4">
           <span aria-hidden className="ui-skeleton h-7 w-64 rounded-md" />
-          <div className="grid gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_380px]">
-            <span aria-hidden className="ui-skeleton h-[320px] rounded-[10px]" />
-            <span aria-hidden className="ui-skeleton h-[320px] rounded-[10px]" />
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+            {[0, 1, 2, 3, 4].map(idx => <span key={idx} aria-hidden className="ui-skeleton h-[86px] rounded-[10px]" />)}
           </div>
+          <span aria-hidden className="ui-skeleton h-[340px] rounded-[10px]" />
         </div>
       ) : missing || !Number.isInteger(id) || id <= 0 ? (
         <Panel>
@@ -61,35 +81,15 @@ function Fact({ label, children, missing = false }: { label: string; children: R
   );
 }
 
-/** A figure the metrics store may not have: missing is said as missing, never as 0. */
-function Figure({ label, value }: { label: string; value: string | null }) {
-  const { t } = useTranslation('devices');
-  return (
-    <div className="min-w-0 rounded-lg border border-line px-3 py-2">
-      <dt className="truncate text-xs text-muted">{label}</dt>
-      <dd className={`truncate text-base font-semibold leading-6 tabular-nums ${value === null ? 'text-dim' : ''}`}>{value ?? t('service.missing')}</dd>
-    </div>
-  );
-}
-
-function Overview({ service, now }: { service: Service; now: string }) {
+function ServiceMetadata({ service, now }: { service: Service; now: string }) {
   const { t } = useTranslation(['devices', 'topology']);
   const timezone = useTimezone();
   const none = t('middleware.none');
-  const figures = service.figures;
   const sources = (service.sources ?? []).map(sourceText);
   const identity = [service.namespace, service.environment].filter(Boolean).join(' · ');
-  const rate = figures?.rps ?? null;
-  // In the traces only as a caller: its own requests are not traced, so there is no verdict to give.
   const callerOnly = service.reason?.code === 'not_traced' && (service.sources ?? []).includes('traces');
   return (
-    <HomePanel title={t('middleware.overview')} hint={figures ? undefined : t('service.noFigures')}>
-      <dl className="grid grid-cols-2 gap-2 px-4 pt-3.5 @[560px]:grid-cols-4">
-        <Figure label={t('service.figures.instances')} value={figures?.instances == null ? null : formatNumber(figures.instances)} />
-        <Figure label={t('service.figures.rps')} value={rate === null ? null : t('service.perSecond', { value: formatNumber(rate, { maximumFractionDigits: rate < 0.1 ? 2 : 1 }) })} />
-        <Figure label={t('service.figures.errorRate')} value={figures?.error_rate == null ? null : formatPercent(figures.error_rate)} />
-        <Figure label={t('service.figures.p99')} value={figures?.p99_seconds == null ? null : formatDuration(figures.p99_seconds * 1000)} />
-      </dl>
+    <HomePanel title={t('middleware.overview')}>
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-2 px-4 py-3.5 text-[13px] leading-5">
         <Fact label={t('service.status')}>
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -115,7 +115,6 @@ function Overview({ service, now }: { service: Service; now: string }) {
   );
 }
 
-/** One node beside the service, going to its own page when it has one. */
 function RelationRow({ relation }: { relation: AssetRelation }) {
   const { t } = useTranslation(['devices', 'topology']);
   const { node } = relation;
@@ -129,36 +128,6 @@ function RelationRow({ relation }: { relation: AssetRelation }) {
         <ChevronRight size={14} aria-hidden className="motion-fast shrink-0 text-dim transition-transform group-hover:translate-x-0.5" />
       </Link>
     </li>
-  );
-}
-
-function Group({ label, items }: { label: string; items: AssetRelation[] }) {
-  if (items.length === 0) return null;
-  return (
-    <div className="flex flex-col">
-      <h3 className="flex items-center gap-1.5 border-b border-panel-2 bg-panel-2/40 px-4 py-1.5 text-xs font-medium text-dim">
-        {label}<span className="tabular-nums">{items.length}</span>
-      </h3>
-      <ul>{items.map(item => <RelationRow key={`${item.relation}:${item.node.id}`} relation={item} />)}</ul>
-    </div>
-  );
-}
-
-function Dependencies({ service }: { service: Service }) {
-  const { t } = useTranslation('devices');
-  const upstream = service.upstream ?? [];
-  const downstream = service.downstream ?? [];
-  return (
-    <HomePanel title={t('service.dependencies')} count={upstream.length + downstream.length}>
-      {upstream.length + downstream.length === 0 ? (
-        <Missing>{t('service.noDependencies')}</Missing>
-      ) : (
-        <div className="flex flex-col">
-          <Group label={t('service.upstream')} items={upstream} />
-          <Group label={t('service.downstream')} items={downstream} />
-        </div>
-      )}
-    </HomePanel>
   );
 }
 
@@ -207,22 +176,119 @@ function Jumps({ service }: { service: Service }) {
 }
 
 function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Service; now: string; crumbs: { label: string; to?: string }[]; stale: boolean; onRetry: () => void }) {
-  // The topology namespace words the type chip and statuses below.
-  useTranslation(['devices', 'topology']);
+  const { t } = useTranslation(['devices', 'topology', 'telemetry']);
+  const [params, setParams] = useSearchParams();
+  const [zoomRange, setZoomRange] = useState<TimeRange | undefined>(undefined);
+  const { range, seconds, setSeconds } = useTimeRange(parseRangeSeconds(params.get('range')), zoomRange);
+  const [templateEndpoint, setTemplateEndpoint] = useState<string | undefined>(undefined);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [pendingEndpoint, setPendingEndpoint] = useState<string | null>(null);
+  const [profileType, setProfileType] = useState('cpu');
+
+  const selector = useMemo<ApmServiceSelector>(
+    () => ({ service: service.name, namespace: service.namespace || undefined, environment: service.environment || undefined }),
+    [service.name, service.namespace, service.environment],
+  );
+
+  const caps = useApmCapabilities(range, service.name);
+  const telemetryCfg = useTelemetryConfig();
+  const profilingProvider = caps.data?.profiling || telemetryCfg.data?.profiling || '';
+  const hasProfiling = Boolean(profilingProvider);
+
+  const rawTab = params.get('tab');
+  const activeTab: ServiceTab =
+    rawTab === 'endpoints' || rawTab === 'instances' || rawTab === 'dependencies' || (rawTab === 'profiling' && hasProfiling)
+      ? rawTab
+      : 'overview';
+
+  const setTab = (nextTab: string) => {
+    setParams(prev => {
+      const next = new URLSearchParams(prev);
+      if (nextTab === 'overview') next.delete('tab');
+      else next.set('tab', nextTab);
+      return next;
+    }, { replace: true });
+  };
+
+  const coverageQuery = useQuery({
+    queryKey: ['telemetry', 'apm', 'coverage', selector.service, selector.namespace ?? '', selector.environment ?? '', range.start, range.end],
+    queryFn: () => fetchApmCoverage(selector, range),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const profilesQuery = useQuery({
+    queryKey: ['telemetry', 'apm', 'profiles', selector.service, profileType, range.start, range.end],
+    queryFn: () => fetchApmProfiles(selector, range, profileType, 25),
+    enabled: hasProfiling && activeTab === 'profiling',
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const coverage = coverageQuery.data;
+  const isEbpf = hasEbpfInstrumentation(coverage?.instrumentation);
+  const sampleRatio = coverage?.observed_trace_to_request_ratio ?? null;
+
   const subject = { kind: 'service' as const, id: service.name, name: service.name };
   usePageSubject(subject);
+
+  const handleRangeChange = (nextSeconds: number) => {
+    setZoomRange(undefined);
+    setSeconds(nextSeconds);
+    setParams(prev => {
+      const next = new URLSearchParams(prev);
+      if (nextSeconds === defaultRangeSeconds) next.delete('range');
+      else next.set('range', String(nextSeconds));
+      return next;
+    }, { replace: true });
+  };
+
   return (
     <Page>
       <div className="flex flex-col gap-2.5">
         <Crumbs items={[...crumbs, { label: service.name }]} />
         <header className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
-          <div className="flex min-w-0 flex-[1_1_320px] flex-wrap items-center gap-x-2.5 gap-y-1">
+          <div className="flex min-w-0 flex-[1_1_360px] flex-wrap items-center gap-x-2.5 gap-y-1">
             <h1 className="min-w-0 break-all font-mono text-xl font-semibold leading-7">{service.name}</h1>
             <TypeChip node={service} />
             <NodeStatus status={service.status} />
+            {isEbpf && (
+              <Tooltip content={coverage?.instrumentation.join(', ')}>
+                <Badge tone="info">
+                  <span className="inline-flex items-center gap-1"><ShieldCheck size={11} aria-hidden />{t('telemetry:apm.ebpf')}</span>
+                </Badge>
+              </Tooltip>
+            )}
+            {sampleRatio !== null && (
+              <Tooltip content={coverage?.note || t('telemetry:apm.samplingHint', { traces: coverage?.traces_found ?? 0 })}>
+                <Badge tone={sampleRatio < 0.05 ? 'warn' : 'neutral'}>
+                  {t('telemetry:apm.samplingRate', { pct: formatPercent(Math.min(1, sampleRatio)) })}
+                </Badge>
+              </Tooltip>
+            )}
             <AskAssistant subject={subject} />
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <TimeRangePicker seconds={seconds} onChange={handleRangeChange} fixed={zoomRange} />
+            {zoomRange && (
+              <Button size="sm" variant="secondary" onClick={() => setZoomRange(undefined)}>
+                <RotateCcw size={13} aria-hidden />
+                {t('service.apm.resetZoom')}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setTemplateEndpoint(undefined);
+                setTemplatesOpen(true);
+              }}
+            >
+              <BellPlus size={14} aria-hidden />
+              {t('service.apm.alertTemplates')}
+            </Button>
             <Jumps service={service} />
             <SilenceButton seed={{ labels: { service: service.name }, picked: ['service'] }} subject={service.name} />
           </div>
@@ -231,18 +297,95 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
 
       {stale && <StaleStrip onRetry={onRetry} />}
 
-      <div className="page-enter grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="flex min-w-0 flex-col gap-4">
-          <Overview service={service} now={now} />
-          <Dependencies service={service} />
-        </div>
-        <div className="flex min-w-0 flex-col gap-4">
-          <RunsOn service={service} />
-          <RelatedIncidents path={`services/${service.id}`} scope="service" />
-          <RestartsPanel scope={{ nodeIds: [service.id, ...(service.workloads ?? []).map(item => item.node.id)] }} />
-          <Changes id={service.id} />
-        </div>
-      </div>
+      <HeroSummaryStrip service={service} selector={selector} range={range} apdexThresholdMs={caps.data?.apdex_threshold_ms} />
+
+      <Tabs value={activeTab} onValueChange={setTab}>
+        <TabsList>
+          <TabsTrigger value="overview">{t('service.apm.tabs.overview')}</TabsTrigger>
+          <TabsTrigger value="endpoints">{t('service.apm.tabs.endpoints')}</TabsTrigger>
+          <TabsTrigger value="instances">{t('service.apm.tabs.instances')}</TabsTrigger>
+          <TabsTrigger value="dependencies">{t('service.apm.tabs.dependencies')}</TabsTrigger>
+          {hasProfiling && (
+            <TabsTrigger value="profiling">
+              <Cpu size={13} aria-hidden />
+              {t('service.apm.tabs.profiling')}
+            </TabsTrigger>
+          )}
+        </TabsList>
+
+        <TabsContent value="overview" className="space-y-4">
+          <ServiceLatencyGrid selector={selector} range={range} onZoom={setZoomRange} />
+
+          <TopEndpointsPair
+            selector={selector}
+            range={range}
+            onSelectEndpoint={ep => {
+              setPendingEndpoint(ep);
+              setTab('endpoints');
+            }}
+            onViewAll={() => {
+              setPendingEndpoint(null);
+              setTab('endpoints');
+            }}
+          />
+
+          <div className="grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_380px]">
+            <div className="flex min-w-0 flex-col gap-4">
+              <ServiceMetadata service={service} now={now} />
+              <RunsOn service={service} />
+            </div>
+            <div className="flex min-w-0 flex-col gap-4">
+              <RelatedIncidents path={`services/${service.id}`} scope="service" />
+              <RestartsPanel scope={{ nodeIds: [service.id, ...(service.workloads ?? []).map(item => item.node.id)] }} />
+              <Changes id={service.id} />
+            </div>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="endpoints">
+          <ServiceEndpointsTab
+            selector={selector}
+            range={range}
+            onZoom={setZoomRange}
+            initialEndpoint={pendingEndpoint}
+            onClearInitialEndpoint={() => setPendingEndpoint(null)}
+            onOpenTemplates={ep => {
+              setTemplateEndpoint(ep);
+              setTemplatesOpen(true);
+            }}
+          />
+        </TabsContent>
+
+        <TabsContent value="instances">
+          <ServiceInstancesTab selector={selector} range={range} />
+        </TabsContent>
+
+        <TabsContent value="dependencies">
+          <ServiceDependenciesTab service={service} range={range} />
+        </TabsContent>
+
+        {hasProfiling && (
+          <TabsContent value="profiling">
+            <Panel title={`${t('telemetry:apm.profiling.title')} · ${profilingProvider}`}>
+              <div className="p-4">
+                {profilesQuery.isPending && !profilesQuery.data ? (
+                  <Rows count={5} />
+                ) : profilesQuery.isError ? (
+                  <EmptyState tone="bad" title={errorMessage(profilesQuery.error)} action={<Button size="sm" onClick={() => void profilesQuery.refetch()}>{t('list.retry')}</Button>} />
+                ) : profilesQuery.data ? (
+                  <FlamegraphPanel data={profilesQuery.data} profileType={profileType} onProfileTypeChange={setProfileType} />
+                ) : null}
+              </div>
+            </Panel>
+          </TabsContent>
+        )}
+      </Tabs>
+
+      <ApmAlertTemplatesDrawer
+        open={templatesOpen}
+        onClose={() => setTemplatesOpen(false)}
+        selector={templateEndpoint ? { ...selector, endpoint: templateEndpoint } : selector}
+      />
     </Page>
   );
 }

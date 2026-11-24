@@ -52,6 +52,16 @@ datasources:
     # 浏览器能访问到的 Grafana 地址，控制台里「在 Grafana 打开」用它；留空则该按钮不可用。
     public_url: ""
 
+apm:
+  # Apdex 的满意阈值，T 到 4T 为可容忍范围。
+  apdex_threshold: 500ms
+  # 接入已有剖析服务时填写 provider 和 url。服务标签和剖析类型可按实际数据覆盖。
+  profiles:
+    provider: ""
+    url: ""
+    service_label: service_name
+    profile_type: ""
+
 topology:
   # traces、设备、Edge 三个来源的发现间隔；0 关闭后台发现。
   interval: 1m

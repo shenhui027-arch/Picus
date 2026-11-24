@@ -169,5 +169,11 @@
       "group_limit": "規則組告警數量上限",
       "keep_firing_for": "恢復保持時間（keep_firing_for）"
     }
+  },
+  "apmTemplates": {
+    "open": "APM 模板",
+    "pickService": "選擇服務",
+    "serviceName": "服務名",
+    "servicePlaceholder": "服務名，如 checkout"
   }
 }

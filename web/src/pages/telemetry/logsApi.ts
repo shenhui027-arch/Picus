@@ -7,6 +7,7 @@ export interface LogLine {
   line: string;
   level: string;
   service: string;
+  trace_id?: string;
   labels: Record<string, string>;
 }
 

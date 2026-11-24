@@ -36,6 +36,7 @@ type Config struct {
 	Database      Database      `yaml:"database"`
 	Security      Security      `yaml:"security"`
 	Datasources   Datasources   `yaml:"datasources"`
+	APM           APM           `yaml:"apm"`
 	Topology      Topology      `yaml:"topology"`
 	Terminal      Terminal      `yaml:"terminal"`
 	Investigation Investigation `yaml:"investigation"`
@@ -123,6 +124,20 @@ type Datasources struct {
 
 type Source struct {
 	URL string `yaml:"url"`
+}
+
+const DefaultApdexThreshold = 500 * time.Millisecond
+
+type APM struct {
+	ApdexThreshold time.Duration `yaml:"apdex_threshold"`
+	Profiles       Profiles      `yaml:"profiles"`
+}
+
+type Profiles struct {
+	Provider     string `yaml:"provider"`
+	URL          string `yaml:"url"`
+	ServiceLabel string `yaml:"service_label"`
+	ProfileType  string `yaml:"profile_type"`
 }
 
 type GrafanaSource struct {
@@ -463,6 +478,7 @@ func (c Config) Component(name string) Component {
 // Defaults is the configuration of an empty file.
 func Defaults() Config {
 	return Config{
+		APM:      APM{ApdexThreshold: DefaultApdexThreshold, Profiles: Profiles{ServiceLabel: "service_name"}},
 		Server:   Server{Timezone: "Asia/Shanghai", ReportLanguage: "zh-CN"},
 		Database: Database{Host: "postgres", Port: 5432, Name: "picus", User: "picus", SSLMode: "disable"},
 		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, FreshnessFactor: 3,
@@ -703,6 +719,29 @@ func (c *Config) finish() error {
 		*value = strings.TrimRight(*value, "/")
 		if !httpURL(*value) {
 			bad("%s 应为 http:// 或 https:// 开头的地址：%q", key, *value)
+		}
+	}
+	if c.APM.ApdexThreshold < time.Millisecond || c.APM.ApdexThreshold > time.Hour {
+		bad("apm.apdex_threshold 应在 1ms–1h 之间：%s", c.APM.ApdexThreshold)
+	}
+	p := &c.APM.Profiles
+	p.URL = strings.TrimRight(strings.TrimSpace(p.URL), "/")
+	if p.URL != "" || p.Provider != "" {
+		if p.Provider != "pyroscope" && p.Provider != "parca" {
+			bad("apm.profiles.provider 应为 pyroscope 或 parca")
+		}
+		u, err := url.Parse(p.URL)
+		if p.URL == "" || !httpURL(p.URL) || err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			bad("apm.profiles.url 应为不含凭据、查询参数和片段的 HTTP(S) 地址")
+		}
+		if !regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`).MatchString(p.ServiceLabel) || p.ServiceLabel == "__name__" {
+			bad("apm.profiles.service_label 应为服务名对应的 Prometheus 标签")
+		}
+		if p.ProfileType == "" {
+			p.ProfileType = "process_cpu:cpu:nanoseconds:cpu:nanoseconds"
+		}
+		if !regexp.MustCompile(`^[a-zA-Z0-9_.-]+(?::[a-zA-Z0-9_.-]+){4,5}$`).MatchString(p.ProfileType) || len(p.ProfileType) > 256 {
+			bad("apm.profiles.profile_type 格式不对")
 		}
 	}
 

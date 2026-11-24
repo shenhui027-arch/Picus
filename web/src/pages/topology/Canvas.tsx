@@ -23,6 +23,16 @@ import { columnsFor, LANE_TOP, layoutFlow, layoutHosts, NODE_H, NODE_W, PEER_H, 
 import { motionMs, usePresence, viewMotion } from './motion';
 import { manualLook, quietTraffic, routeMid } from './marks';
 import { buildView, type DrawnEdge, type ViewMode } from './view';
+import {
+  edgeHealthLevel,
+  edgeWidthByRps,
+  formatCompactMs,
+  formatCompactRps,
+  useTopologyApmOverlay,
+  type EdgeApmMetric,
+  type NodeApmMetric,
+} from './apmOverlay';
+import type { SelectedEdgeTarget } from './EdgePanel';
 
 /** Only stable callbacks travel by context; selection and highlight never do, so they re-render no node. */
 interface CanvasActions {
@@ -43,7 +53,7 @@ type Motion = {
  * `now` is the server clock the node's relative times are measured against. Inside its machine's
  * frame a node is drawn by `label` (its name without the machine) and its port goes to the second line.
  */
-type TopoNodeData = Motion & { node: TopoNode; now: string; label?: string; port?: string };
+type TopoNodeData = Motion & { node: TopoNode; now: string; label?: string; port?: string; apm?: NodeApmMetric | null };
 type GroupData = Motion & { layer: Layer; count: number; abnormal: number; status: NodeStatus };
 type LabelData = { layer: Layer; collapsed: boolean };
 /** A machine's frame, or (no `host`) the region of what runs on no single machine; `bands` are its layers. */
@@ -124,7 +134,7 @@ function StatusDot({ status, className = '' }: { status: NodeStatus; className?:
 
 const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeProps<Node<TopoNodeData, 'topo'>>) {
   const { t } = useTranslation('topology');
-  const { node, now } = data;
+  const { node, now, apm } = data;
   const { onSelect } = useContext(CanvasContext);
   useCatalog(); // draws again with the component's icon once the catalog has arrived
   // Presence (gone, unknown) comes first; health comes on top of it.
@@ -134,13 +144,23 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
   const presence = presenceLine(node, now, t);
   const gone = goneState(state);
   const Icon = iconOf(node.kind, node.subtype);
+  const hasApm = !gone && apm && (apm.rps !== null || apm.p99Ms !== null || apm.errorRate !== null);
+  const apmLine = hasApm
+    ? [
+        apm.rps !== null ? formatCompactRps(apm.rps) : null,
+        apm.p99Ms !== null ? `P99 ${formatCompactMs(apm.p99Ms)}` : null,
+        apm.errorRate !== null && apm.errorRate >= 0.005 ? `${(apm.errorRate * 100).toFixed(1)}%` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
   return (
     <>
       <Handles />
       <Underlay data={data} />
       <button
         type="button"
-        title={[node.name, subtitle, presence].filter(Boolean).join('\n')}
+        title={[node.name, subtitle, apmLine, presence].filter(Boolean).join('\n')}
         onClick={() => onSelect(node.id)}
         className={`${boxBase} ${gone ? 'topo-gone' : layerAccent[node.layer]} ${presenceClass[state] ?? ''} ${gone ? '' : `${ringClass[node.status] ?? ''} ${rest}`} ${boxed ? 'outline-accent-fg' : 'outline-transparent'} ${motionClass(data)}`}
       >
@@ -148,7 +168,13 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
         <span aria-hidden className="topo-icon"><Icon size={15} strokeWidth={1.9} /></span>
         <span className="min-w-0 flex-1">
           <span className="topo-name block truncate font-medium text-fg">{data.label ?? node.name}</span>
-          <span className="topo-sub block truncate text-[11px] leading-4 text-dim">{subtitle}</span>
+          {apmLine ? (
+            <span className="topo-sub block truncate font-mono text-[10.5px] leading-4 tabular-nums text-muted">
+              {apmLine}
+            </span>
+          ) : (
+            <span className="topo-sub block truncate text-[11px] leading-4 text-dim">{subtitle}</span>
+          )}
         </span>
         {!gone && <StatusDot status={node.status} className="absolute right-2 top-2" />}
         {state !== 'online' ? (
@@ -278,8 +304,15 @@ const BoxView = memo(function BoxView({ data }: NodeProps<Node<BoxData, 'box'>>)
         >
           <Server aria-hidden className="topo-head-icon text-muted" />
           <span className="topo-head-text truncate font-semibold text-fg">{host.name}</span>
-          {data.duplicate && <span className="topo-head-meta truncate font-mono text-dim">#{host.id}</span>}
-          {data.address && data.address !== host.name && <span className="topo-head-meta truncate tabular-nums text-muted">{data.address}</span>}
+          {data.address && data.address !== host.name && (
+            <span className="topo-head-meta truncate font-mono tabular-nums text-muted">{data.address}</span>
+          )}
+          {data.duplicate && !data.address && <span className="topo-head-meta truncate font-mono text-dim">#{host.id}</span>}
+          {data.duplicate && (
+            <span className={`topo-head-meta rounded px-1 font-medium ${data.status === 'bad' ? 'text-bad' : data.status === 'warn' ? 'text-warn' : 'text-dim'}`}>
+              {t(`status.${data.status}`)}
+            </span>
+          )}
           {data.count > 0 && <span className="topo-head-meta truncate tabular-nums text-dim">{t('host.nodes', { count: data.count })}</span>}
           {!gone && <StatusDot status={data.status} />}
         </button>
@@ -330,17 +363,33 @@ const nodeTypes = { topo: TopoNodeView, group: GroupNodeView, layer: LayerLabel,
 
 /** An edge on a path the layout made, ending in an arrowhead; a bundle shows its count, and live traffic a few moving dots. */
 /** `pin` is where a relation a person added carries its pin; `hit` widens a plain line for the pointer, for one with a tooltip. */
-type RouteData = { line: string; arrow: string; count?: number; mid?: Placed; live?: 'forward' | 'backward'; width?: number; pin?: Placed; hit?: boolean };
+type RouteData = { line: string; arrow: string; count?: number; mid?: Placed; live?: 'forward' | 'backward'; width?: number; pin?: Placed; hit?: boolean; metric?: EdgeApmMetric | null };
 const RouteEdge = memo(function RouteEdge({ data }: EdgeProps<Edge<RouteData, 'route'>>) {
   if (!data) return null;
   const style = data.width ? ({ '--topo-w': `${data.width}px` } as CSSProperties) : undefined;
   const digits = String(data.count ?? '').length;
-  // Beside the count pill when there is one, on the line otherwise.
-  const pinShift = data.count !== undefined && data.count > 1 ? 8 + digits * 3.4 + 10 : 0;
+  const metric = data.metric;
+  const hasMetric = Boolean(metric && (metric.rps !== null || metric.p95Ms !== null));
+  const mainPill = hasMetric
+    ? [
+        metric!.rps !== null ? formatCompactRps(metric!.rps) : null,
+        metric!.p95Ms !== null ? formatCompactMs(metric!.p95Ms) : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
+  const errPill = metric?.errorRate != null && metric.errorRate >= 0.005 ? `${(metric.errorRate * 100).toFixed(1)}%` : '';
+  const showCountOnly = !hasMetric && data.count !== undefined && data.count > 1;
+  const pillWidth = hasMetric
+    ? Math.max(48, (mainPill.length + (errPill ? errPill.length + 3 : 0)) * 5.8 + 16)
+    : showCountOnly
+      ? 16 + digits * 6.8
+      : 0;
+  const pinShift = pillWidth > 0 ? pillWidth / 2 + 10 : 0;
   return (
     <>
       <path d={data.line} fill="none" className="react-flow__edge-path" style={style} />
-      {(data.count !== undefined || data.hit) && <path d={data.line} fill="none" className="topo-hit" />}
+      {(data.count !== undefined || data.hit || hasMetric) && <path d={data.line} fill="none" className="topo-hit" />}
       {data.pin && (
         <g className="topo-pin" transform={`translate(${data.pin.x},${data.pin.y})`}>
           <g className="topo-count-body">
@@ -355,7 +404,18 @@ const RouteEdge = memo(function RouteEdge({ data }: EdgeProps<Edge<RouteData, 'r
       )}
       {data.live && <path d={data.line} fill="none" className={`topo-dots ${data.live === 'backward' ? 'topo-dots-back' : ''}`} />}
       {data.arrow && <path d={data.arrow} className="topo-arrow" />}
-      {data.count !== undefined && data.count > 1 && data.mid && (
+      {hasMetric && data.mid && (
+        <g className="topo-count topo-edge-pill" transform={`translate(${data.mid.x},${data.mid.y})`}>
+          <g className="topo-count-body">
+            <rect x={-pillWidth / 2} y={-9} width={pillWidth} height={18} rx={9} />
+            <text textAnchor="middle" dominantBaseline="central">
+              <tspan>{mainPill}</tspan>
+              {errPill && <tspan className="topo-pill-err"> · {errPill}</tspan>}
+            </text>
+          </g>
+        </g>
+      )}
+      {showCountOnly && data.mid && (
         <g className="topo-count" transform={`translate(${data.mid.x},${data.mid.y})`}>
           {/* Kept a readable size on screen whatever the zoom (topology.css). */}
           <g className="topo-count-body">
@@ -378,7 +438,7 @@ const nodeZ = 5;
  * top left (the rest is a pan away, and the minimap shows it). Either way the drawing starts at the
  * top, clear of the search box, never floating in the middle of empty space.
  */
-const minFitZoom = 0.55;
+const minFitZoom = 0.35;
 const fitPadding = { top: 60, bottom: 56, left: 24, right: 24 };
 
 /** Fits the drawing into the canvas (see minFitZoom); false while React Flow has no nodes yet. */
@@ -546,21 +606,29 @@ function frameLabels(nodes: TopoNode[], boxes: HostBox[], regionOfKey: Map<strin
   const machine = new Map(boxes.map(item => [item.key, [item.host.name.toLowerCase(), addresses.get(item.host.id)?.toLowerCase() ?? '']]));
   const found = new Map<number, { label: string; port?: string; region: string; name: string }>();
   for (const node of nodes) {
-    const region = regionOfKey.get(String(node.id));
-    const names = region && machine.get(region);
-    const match = names && instanceName.exec(node.name);
-    if (!names || !match || !match[1] || !names.includes(match[2].toLowerCase())) continue;
-    found.set(node.id, { label: match[1], port: match[3], region: region!, name: node.name });
+    const region = regionOfKey.get(String(node.id)) ?? '';
+    const match = instanceName.exec(node.name);
+    if (!match || !match[1]) continue;
+    const names = region ? machine.get(region) : undefined;
+    const hostSuffixMatch = names ? names.includes(match[2].toLowerCase()) : false;
+    const isIdOrPortSuffix = Boolean(match[3]) || /^[a-f0-9]{8,}$/i.test(match[2]) || match[2].toLowerCase() === match[1].toLowerCase();
+    if (hostSuffixMatch || isIdOrPortSuffix) {
+      const subPort = match[3] ? `:${match[3]}` : /^[a-f0-9]{8,}$/i.test(match[2]) ? match[2].slice(0, 8) : undefined;
+      found.set(node.id, { label: match[1], port: subPort, region, name: node.name });
+    }
   }
   const seen = new Map<string, number>();
   for (const item of found.values()) seen.set(`${item.region}|${item.label}`, (seen.get(`${item.region}|${item.label}`) ?? 0) + 1);
   const result = new Map<number, { label: string; port?: string }>();
   for (const [id, item] of found) {
     const twin = (seen.get(`${item.region}|${item.label}`) ?? 0) > 1;
-    // Two of a kind with no port to tell them apart keep their whole names.
-    result.set(id, twin ? (item.port ? { label: `${item.label} :${item.port}`, port: item.port } : { label: item.name }) : { label: item.label, port: item.port });
+    result.set(id, twin ? (item.port ? { label: `${item.label} ${item.port}`, port: item.port } : { label: item.name }) : { label: item.label, port: item.port });
   }
   return result;
+}
+
+function adaptiveCardWidth(label: string): number {
+  return Math.max(NODE_W, Math.min(240, Math.round(76 + label.length * 7.2)));
 }
 
 interface CanvasProps {
@@ -590,6 +658,8 @@ interface CanvasProps {
   /** The layered view: the one machine looked at, or null for all of them. */
   hostScope: number | null;
   onScopeHost: (id: number | null) => void;
+  selectedEdgeId?: string | null;
+  onSelectEdge?: (target: SelectedEdgeTarget | null) => void;
 }
 
 export function TopologyCanvas(props: CanvasProps) {
@@ -620,7 +690,7 @@ function hoverStore() {
 }
 type HoverStore = ReturnType<typeof hoverStore>;
 
-function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, now, onSelect, boxSelected, onBoxSelect, collapsed, onToggleLayer, locate, onLocate, fitKey: filterKey, hideOffline, hostScope, onScopeHost }: CanvasProps) {
+function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, now, onSelect, boxSelected, onBoxSelect, collapsed, onToggleLayer, locate, onLocate, fitKey: filterKey, hideOffline, hostScope, onScopeHost, selectedEdgeId = null, onSelectEdge }: CanvasProps) {
   const { t } = useTranslation('topology');
   const flow = useReactFlow<FlowNode, Edge>();
   const box = useRef<HTMLDivElement>(null);
@@ -644,21 +714,38 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
   const shapeNodes = useStableBy(nodes, nodeShape);
   const shapeEdges = useStableBy(edges, edgeShape);
 
+  // Live APM overlay metrics for nodes and edges.
+  const apmOverlay = useTopologyApmOverlay(nodes.length > 0);
+  const byId = useMemo(() => new Map(nodes.map(node => [node.id, node])), [nodes]);
+  const qpsByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const node of nodes) {
+      const m = apmOverlay.resolveNode(node);
+      if (m?.rps != null) map.set(String(node.id), m.rps);
+    }
+    return map;
+  }, [nodes, apmOverlay]);
+
   // Collapsed layers become one group each (one per frame, in the layered view); everything below works on canvas keys.
   const view = useMemo(() => {
     if (mode === 'flow') {
       const built = buildView(shapeNodes, shapeEdges, collapsed);
+      const preliminaryLabels = frameLabels(shapeNodes, [], new Map(), new Map());
+      const weightedItems = built.items.map(item => {
+        const nid = Number(item.key);
+        const clean = Number.isInteger(nid) ? preliminaryLabels.get(nid)?.label ?? item.name : item.name;
+        return { ...item, width: adaptiveCardWidth(clean) };
+      });
       return {
-        ...built, layout: layoutFlow(built.items, built.drawn, cols), boxes: [] as HostBox[], peers: [] as HostBox[], members: new Map<string, BundleMember[]>(),
+        ...built, layout: layoutFlow(weightedItems, built.drawn, cols, qpsByKey), boxes: [] as HostBox[], peers: [] as HostBox[], members: new Map<string, BundleMember[]>(),
         links: [] as HostLink[], regionOfKey: new Map<string, string>(), sharedCount: 0,
       };
     }
     const built = buildHostView(shapeNodes, shapeEdges, collapsed, hostScope);
     const layout = layoutHosts(built.items, built.links, built.boxes.map(item => item.key), built.peers.map(item => item.key), cols, aspect);
     return { ...built, layout, sharedCount: built.items.filter(item => item.region === SHARED).length };
-  }, [mode, shapeNodes, shapeEdges, collapsed, cols, hostScope, aspect]);
+  }, [mode, shapeNodes, shapeEdges, collapsed, cols, hostScope, aspect, qpsByKey]);
   const { keyById, foldKey, drawn, layout, members, regionOfKey } = view;
-  const byId = useMemo(() => new Map(nodes.map(node => [node.id, node])), [nodes]);
   const addresses = useHostAddresses(view.boxes.map(item => item.host.id));
 
   // A collapsed layer's count and worst status follow every refresh, like a frame's; the health of what is gone is of when it was last seen, so it does not count.
@@ -756,11 +843,14 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
       const position = layout.positions.get(key);
       if (!position) continue;
       const { label, port } = labels.get(node.id) ?? {};
-      keep(`${nodeLook(node, now)}|${label ?? ''}|${port ?? ''}`, { id: key, type: 'topo', position, data: { node, now, label, port }, selected: boxSelected.has(node.id), focusable: false, width: NODE_W, height: NODE_H, zIndex: nodeZ });
+      const apm = apmOverlay.resolveNode(node);
+      const cardW = mode === 'flow' ? adaptiveCardWidth(label ?? node.name) : NODE_W;
+      const apmSig = apm ? `${apm.rps ?? ''},${apm.errorRate ?? ''},${apm.p99Ms ?? ''}` : '';
+      keep(`${nodeLook(node, now)}|${label ?? ''}|${port ?? ''}|${cardW}|${apmSig}`, { id: key, type: 'topo', position, data: { node, now, label, port, apm }, selected: boxSelected.has(node.id), focusable: false, width: cardW, height: NODE_H, zIndex: nodeZ });
     }
     nodeCache.current = next;
     return result;
-  }, [layout, groups, nodes, now, collapsed, boxSelected, view, byId, regionHealth, hostScope, drawn, members, regionOfKey, addresses]);
+  }, [layout, groups, nodes, now, collapsed, boxSelected, view, byId, regionHealth, hostScope, drawn, members, regionOfKey, addresses, apmOverlay, mode]);
 
   // Relayout animation. The plan is made before the browser paints the new layout, so the first
   // frame already shows the starting places and the edges are already out of sight.
@@ -824,33 +914,47 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
       let data: RouteData | undefined;
       const stands = edge.ids.map(id => edgeById.get(id));
       const manual = manualLook(stands);
+      const metric = apmOverlay.resolveDrawnEdge(edge, edgeById, byId);
+      const health = edgeHealthLevel(metric);
+      const healthClass = health === 'bad' ? ' topo-edge-bad' : health === 'warn' ? ' topo-edge-warn' : '';
+      const selectedClass = selectedEdgeId === edge.id ? ' topo-edge-selected' : '';
       // A hand-made line is dash-dotted and carries no traffic dots; any line with a hand-made relation in it is pinned.
       const marks = `${manual === 'only' ? ' topo-manual' : ''}${manual ? ' topo-pinned' : ''}`;
       if (edge.family === 'bundle') {
         const relations = edge.ids.map(id => relationById.get(id));
         const family = edge.kind === 'call' ? 'flow' : relations.every(item => item === 'connects') ? 'link' : relations.every(item => item === 'monitors') ? 'watch' : 'deploy';
         const look = family === 'flow' ? bundleLook(states) : edgeLook(states);
-        className = `topo-edge topo-bundle topo-${family}${look}${marks}`;
+        className = `topo-edge topo-bundle topo-${family}${look}${marks}${healthClass}${selectedClass}`;
         const path = layout.paths?.get(edge.id);
         const count = linkById.get(edge.id)?.count ?? edge.ids.length;
         if (path) {
+          const fallbackWidth = family === 'flow' ? Math.min(4.5, 1.6 + Math.log2(count) * 0.8) : undefined;
           data = {
-            ...path, count, width: family === 'flow' ? Math.min(4.5, 1.6 + Math.log2(count) * 0.8) : undefined,
+            ...path,
+            count,
+            metric,
+            hit: true,
+            width: metric ? edgeWidthByRps(metric.rps, fallbackWidth ?? 1.8) : fallbackWidth,
             live: live && family === 'flow' && look === '' && manual !== 'only' ? ((edge.forward ?? 0) > 0 ? 'forward' : 'backward') : undefined,
             pin: manual ? path.mid : undefined,
           };
         }
       } else {
         const look = edgeLook(states);
-        // A line worth a tooltip: a hand-made relation, or one gone quiet whose last traffic is known.
-        const tipped = manual !== '' || stands.some(item => item && quietTraffic(item));
-        className = `topo-edge topo-${edge.family}${look}${marks}${tipped ? ' topo-tipped' : ''}`;
+        const isFlow = traffic(edge);
+        className = `topo-edge topo-${edge.family}${look}${marks}${healthClass}${selectedClass} topo-tipped`;
         const route = layout.routes?.get(edge.id);
+        const mid = layout.paths?.get(edge.id)?.mid ?? (route ? routeMid(route) : undefined);
         const path = layout.paths?.get(edge.id) ?? (route ? routePath(route) : undefined);
         if (path) {
           data = {
-            ...path, live: live && traffic(edge) && look === '' && manual !== 'only' ? 'forward' : undefined,
-            pin: manual ? (layout.paths?.get(edge.id)?.mid ?? (route ? routeMid(route) : undefined)) : undefined, hit: tipped || undefined,
+            ...path,
+            mid,
+            metric,
+            width: metric && isFlow ? edgeWidthByRps(metric.rps, 1.6) : undefined,
+            live: live && isFlow && look === '' && manual !== 'only' ? 'forward' : undefined,
+            pin: manual ? mid : undefined,
+            hit: true,
           };
         }
       }
@@ -858,8 +962,11 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
       const shape: Edge = { id: edge.id, source: edge.source, target: edge.target, type: 'route', className, data };
       const old = edgeCache.current.get(edge.id);
       const was = old?.data as RouteData | undefined;
+      const metricSig = metric ? `${metric.rps ?? ''}|${metric.errorRate ?? ''}|${metric.p95Ms ?? ''}` : '';
+      const wasSig = was?.metric ? `${was.metric.rps ?? ''}|${was.metric.errorRate ?? ''}|${was.metric.p95Ms ?? ''}` : '';
       const same = old && old.className === shape.className && old.source === shape.source && old.target === shape.target
         && was?.line === data.line && was?.arrow === data.arrow && was?.count === data.count && was?.live === data.live
+        && was?.width === data.width && metricSig === wasSig
         && was?.pin?.x === data.pin?.x && was?.pin?.y === data.pin?.y && was?.hit === data.hit;
       const flowEdge = same ? old : shape;
       next.set(edge.id, flowEdge);
@@ -867,7 +974,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
     });
     edgeCache.current = next;
     return result;
-  }, [drawn, layout, presenceById, relationById, edgeById, view.links]);
+  }, [drawn, layout, presenceById, relationById, edgeById, view.links, apmOverlay, byId, selectedEdgeId]);
 
   // While the impact of a newly selected node is loading, the previous highlight stays, so the
   // canvas fades once from one highlight to the next instead of lighting up everything in between.
@@ -1046,22 +1153,17 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
   };
   const hoverable = (node: FlowNode) => node.type === 'topo' || node.type === 'group' || node.type === 'peer';
 
-  // The legend lists only what is drawn.
+  // The legend shows 4 condensed categories reflecting lines present on screen.
   const looks = useMemo(() => {
     const found = new Set<string>();
     for (const edge of flowEdges) {
       const name = edge.className ?? '';
-      const quiet = / topo-(pend|dorm|off|unk)/.exec(name)?.[1];
-      if (name.includes('topo-bundle')) found.add('bundle');
-      if (quiet) found.add({ pend: 'pending', dorm: 'dormant', off: 'offline', unk: 'unknown' }[quiet]!);
-      else if (/topo-(flow|member)/.test(name)) found.add('flow');
-      if (name.includes('topo-deploy')) found.add('deploy');
-      if (name.includes('topo-link')) found.add('link');
-      if (name.includes('topo-watch')) found.add('watch');
-      if (name.includes('topo-pinned')) found.add('manual');
+      if (name.includes('topo-manual')) found.add('manual');
+      else if (name.includes('topo-edge-bad') || name.includes('topo-edge-warn') || name.includes('topo-pend')) found.add('fault');
+      else if (/topo-(dorm|off|unk|deploy|watch|link)/.test(name)) found.add('inactive');
+      else found.add('flow');
     }
-    if (highlight?.fault.size) found.add('fault');
-    if (highlight && highlight.onPath.size > highlight.fault.size) found.add('impact');
+    if (highlight?.fault.size || highlight && highlight.onPath.size > highlight.fault.size) found.add('fault');
     return found;
   }, [flowEdges, highlight]);
   const minimap = nodes.length > 40;
@@ -1092,10 +1194,29 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, no
           onEdgeMouseEnter={(event, edge) => hover.set({ edge: edge.id, ...where(event) })}
           onEdgeMouseMove={(event, edge) => hover.set({ edge: edge.id, ...where(event) })}
           onEdgeMouseLeave={() => hover.set(null)}
+          onEdgeClick={(_event, edge) => {
+            if (!onSelectEdge) return;
+            const match = drawn.find(item => item.id === edge.id);
+            if (!match) return;
+            const hostName = (key: string) =>
+              view.boxes.find(b => b.key === key)?.host.name ??
+              view.peers.find(p => p.key === key)?.host.name ??
+              byId.get(Number(key))?.name ??
+              key;
+            onSelectEdge({
+              drawnId: match.id,
+              sourceLabel: hostName(match.source),
+              targetLabel: hostName(match.target),
+              edgeIds: match.ids,
+            });
+          }}
           onMoveStart={() => hover.set(null)}
           onlyRenderVisibleElements
           defaultEdgeOptions={{ interactionWidth: 0, selectable: false }}
-          onPaneClick={() => onSelect(null)}
+          onPaneClick={() => {
+            onSelect(null);
+            onSelectEdge?.(null);
+          }}
           proOptions={{ hideAttribution: true }}
           aria-label={t('canvas.label')}
         >
@@ -1402,8 +1523,8 @@ function ZoomButtons() {
   );
 }
 
-/** The legend's line kinds, in the order it lists them; each sample is drawn by the canvas's own stroke rules (topology.css). */
-const legendOrder = ['flow', 'bundle', 'manual', 'pending', 'impact', 'fault', 'dormant', 'offline', 'unknown', 'deploy', 'link', 'watch'];
+/** Four semantic edge legend categories. */
+const legendOrder = ['flow', 'fault', 'inactive', 'manual'];
 
 /** A compact legend behind a button: the lines on the canvas now, then the layers, each a switch that folds it. */
 function Legend({ nodes, collapsed, looks }: { nodes: TopoNode[]; collapsed: Set<Layer>; looks: Set<string> }) {

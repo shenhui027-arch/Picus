@@ -11,8 +11,8 @@ import { fetchInstant } from '../telemetry/metricsApi';
 import { layerFor, rulesDir, toInput, toValue, useRulesRefresh, type Rule, type RuleInput, type RuleValue, type SeverityLevel } from './api';
 import { useRuleFields } from './parts';
 
-/** How the editor was opened: a new rule, a rule of its own, or a copy of a built-in one. */
-export type EditorTarget = { mode: 'create' } | { mode: 'edit'; rule: Rule } | { mode: 'copy'; rule: Rule };
+/** How the editor was opened: a new rule (with optional prefill seed), a rule of its own, or a copy of a built-in one. */
+export type EditorTarget = { mode: 'create'; seed?: Partial<RuleInput> } | { mode: 'edit'; rule: Rule } | { mode: 'copy'; rule: Rule };
 
 const durationChips = ['', '1m', '5m', '10m', '30m'];
 const shownSeries = 5;
@@ -40,7 +40,19 @@ const fieldOf: Record<string, 'name' | 'expr' | 'for' | 'severity' | 'labels'> =
 };
 
 function initial(target: EditorTarget): RuleInput {
-  if (target.mode === 'create') return { name: '', expr: '', for: '5m', severity: 'warning', labels: {}, summary: '', description: '', enabled: true };
+  if (target.mode === 'create') {
+    return {
+      name: '',
+      expr: '',
+      for: '5m',
+      severity: 'warning',
+      labels: {},
+      summary: '',
+      description: '',
+      enabled: true,
+      ...target.seed,
+    };
+  }
   if (target.mode === 'edit') return toInput(target.rule);
   return toInput(target.rule, { name: `${target.rule.name}Custom`, enabled: true });
 }

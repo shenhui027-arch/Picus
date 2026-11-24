@@ -24,6 +24,9 @@ const (
 	KindExternal      Kind = "external"       // 外部依赖：不归我们管的对端
 )
 
+// EdgeAPMSelectors holds the raw series identities before a trace edge is folded.
+const EdgeAPMSelectors = "apm_selectors"
+
 // Kinds lists every kind, in the order the console's layers show them.
 var Kinds = []Kind{KindApplication, KindService, KindWorkload, KindMiddleware, KindExternal, KindCluster, KindHost, KindContainer, KindProcess, KindNetworkDevice, KindInterface}
 

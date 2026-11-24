@@ -216,16 +216,27 @@ func TestSearchKnowledgeSharesTheContentBudgetInRankOrder(t *testing.T) {
 func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 	// Each tool gets enough samples to use every parameter in its schema at least once.
 	samples := map[string][]string{
-		"query_promql":         {`{"query":"up","instant":false,"lookback_minutes":5}`, `{"query":"up","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
-		"query_logql":          {`{"query":"{a=\"b\"}","lookback_minutes":5,"limit":5}`, `{"query":"{a=\"b\"}","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
-		"log_stats":            {`{"service":"a","lookback_minutes":5}`, `{"services":["a","b"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
-		"similar_incidents":    {`{"incident_id":12}`},
-		"log_overview":         {`{"service":"a","lookback_minutes":5}`, `{"service":"a","environment":"prod"}`, `{"services":["a"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","baseline_start":"2026-11-13T08:00:00+08:00","baseline_end":"2026-11-13T08:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
-		"log_samples":          {`{"ref":"S0123456789abcdef:T-0a1b2c","order":"peak","limit":5,"window":"baseline"}`},
-		"service_anomalies":    {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`, `{"service":"a","namespace":"shop","environment":"prod"}`},
-		"trace_error_summary":  {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`, `{"service":"a","namespace":"shop","environment":"prod"}`},
-		"get_rca_candidates":   {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`, `{"service":"a","namespace":"shop","environment":"prod"}`},
-		"query_traces":         {`{"service":"a","status":"ok","min_duration_ms":1,"lookback_minutes":5,"limit":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"query_promql":        {`{"query":"up","instant":false,"lookback_minutes":5}`, `{"query":"up","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"query_logql":         {`{"query":"{a=\"b\"}","lookback_minutes":5,"limit":5}`, `{"query":"{a=\"b\"}","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"log_stats":           {`{"service":"a","lookback_minutes":5}`, `{"services":["a","b"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
+		"similar_incidents":   {`{"incident_id":12}`},
+		"log_overview":        {`{"service":"a","lookback_minutes":5}`, `{"service":"a","environment":"prod"}`, `{"services":["a"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","baseline_start":"2026-11-13T08:00:00+08:00","baseline_end":"2026-11-13T08:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
+		"log_samples":         {`{"ref":"S0123456789abcdef:T-0a1b2c","order":"peak","limit":5,"window":"baseline"}`},
+		"service_anomalies":   {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`, `{"service":"a","namespace":"shop","environment":"prod"}`},
+		"trace_error_summary": {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`, `{"service":"a","namespace":"shop","environment":"prod"}`},
+		"get_rca_candidates":  {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","alert_at":"2026-11-13T09:05:00+08:00"}`, `{"service":"a","namespace":"shop","environment":"prod"}`},
+		"query_traces": {
+			`{"service":"a","status":"ok","min_duration_ms":1,"lookback_minutes":5,"limit":5}`,
+			`{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`,
+			`{"endpoint":"GET /orders","root_name":"GET /orders","instance":"pod-1","namespace":"shop","environment":"prod","max_duration_ms":500,"duration_scope":"trace","tags":["span.http.status_code:int=500"]}`,
+		},
+		"query_apm": {
+			`{"view":"endpoints","service":"orders","endpoint":"GET /orders","instance":"pod-1","namespace":"shop","environment":"prod","lookback_minutes":10,"sort":"p99","limit":3}`,
+			`{"view":"latency","client":"gateway","server":"orders","client_service_namespace":"shop","server_service_namespace":"shop","client_deployment_environment":"prod","server_deployment_environment":"prod","connection_type":"","virtual_node":"","client_db_system":"","client_server_address":"","client_server_port":"","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`,
+			`{"view":"compare","service":"orders","endpoint":"GET /orders","slow_trace_id":"0af7651916cd43dd8448eb211c80319c","normal_trace_id":"0af7651916cd43dd8448eb211c80319d"}`,
+			`{"view":"trace-logs","trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"12345678ab"}`,
+			`{"view":"profiles","service":"orders","profile_type":"process_cpu:cpu:nanoseconds:cpu:nanoseconds"}`,
+		},
 		"get_trace":            {`{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`},
 		"get_service_overview": {`{"lookback_minutes":5,"service":"a"}`},
 		"query_devices":        {`{"name":"a"}`, `{"id":1}`},
@@ -293,10 +304,11 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		devicesList: ok(`{"items":[]}`), deviceByID: ok(`{"device":` + deviceJSON + `}`), incidentsList: ok(`{"items":[],"total":0}`),
 		incidentByID: ok(`{"incident":` + incidentJSON + `,"timeline":[]}`), knowledgeFind: ok(`{"items":[],"total":0}`),
 		symbolDefs: ok(`{"items":[],"total":0}`), symbolRefs: ok(`{"items":[],"total":0,"files":0}`),
-		"GET /api/v1/restarts":               ok(`{"items":[],"total":0,"coverage":{"state":"unknown","missing":[]}}`),
-		"GET /api/v1/host-security/findings": ok(`{"items":[],"total":0}`),
-		"GET /api/v1/host-security/rules":    ok(`{"enabled":true,"items":[]}`),
-		"GET /api/v1/telemetry/capabilities": ok(`{"source":"prom","objects":[],"hosts":[]}`),
+		"GET /api/v1/restarts":                   ok(`{"items":[],"total":0,"coverage":{"state":"unknown","missing":[]}}`),
+		"GET /api/v1/host-security/findings":     ok(`{"items":[],"total":0}`),
+		"GET /api/v1/host-security/rules":        ok(`{"enabled":true,"items":[]}`),
+		"GET /api/v1/telemetry/capabilities":     ok(`{"source":"prom","objects":[],"hosts":[]}`),
+		"GET /api/v1/telemetry/apm/capabilities": ok(`{"metrics_status":"ok","window":[1790003600000,1790007200000]}`),
 	}
 	all[knowledgeReadRoute] = ok(`{"document":{"id":7,"title":"处置步骤","updated_at":"2026-11-13T02:00:00Z"},"section":1,"content":"核对指标","section_runes":4}`)
 	f := newFake(all)
@@ -307,6 +319,7 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		"query_incidents": `{"id":12}`, "search_knowledge": `{"query":"x"}`, "similar_incidents": `{"incident_id":12}`,
 		"read_knowledge": `{"ref":"K7:1@1a2b3c4d5e6f.3"}`,
 		"get_restarts":   `{}`, "get_metric_capabilities": `{}`,
+		"query_apm": `{"view":"capabilities"}`,
 	}
 	for _, tool := range tools {
 		if tool.Name == "get_topology" || tool.Name == "query_kube" || strings.HasPrefix(tool.Name, "log_") ||
@@ -320,8 +333,8 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		}
 	}
 	seen := f.all()
-	if len(seen) != 15 { // similar_incidents reads the incident, then searches
-		t.Fatalf("%d calls reached the modules, want 15", len(seen))
+	if len(seen) != 16 { // similar_incidents reads the incident, then searches
+		t.Fatalf("%d calls reached the modules, want 16", len(seen))
 	}
 	for _, c := range seen {
 		if c.method != http.MethodGet {

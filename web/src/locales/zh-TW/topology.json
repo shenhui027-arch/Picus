@@ -383,7 +383,8 @@
     "link": "網路連線",
     "watch": "採集",
     "status": "故障 · 告警",
-    "manual": "手工新增"
+    "manual": "手工新增",
+    "inactive": "靜態部署 / 已斷開"
   },
   "newNode": {
     "title": "新增節點",
@@ -462,7 +463,7 @@
     "retry_later": "Edge 正忙，下一輪重試",
     "trace_links_unavailable": "呼叫鏈補邊查詢暫停，{{skip_rounds}} 輪後再試",
     "links_ambiguous": "{{count}} 條連線的對端不唯一，沒有連線",
-    "metrics_unmatched": "{{count}} 條指標裡的關係對不上主機或例項",
+    "metrics_unmatched": "{{count}} 條指標裡的關係對不上主機或實例",
     "section_incomplete": "{{section}}有一部分沒讀到（{{reason}}）",
     "declared_conflict": "容器 {{container}} 標註的服務是 {{declared}}，程序自報的是 {{observed}}，按 {{observed}} 處理",
     "unrecognized_listeners": "{{count}} 個常駐監聽程序認不出是什麼元件",
@@ -645,7 +646,7 @@
     "endpointDown": {
       "container": "一端的容器已停止",
       "kube": "一端的工作負載已下線",
-      "edge": "一端的例項已不在",
+      "edge": "一端的實例已不在",
       "traces": "一端已下線（僅憑呼叫鏈）",
       "none": "一端已下線"
     }
@@ -775,5 +776,21 @@
   },
   "traffic": {
     "last": "最後一次流量"
+  },
+  "focus": {
+    "hop1": "±1 跳聚焦",
+    "hop2": "±2 跳聚焦",
+    "clear": "退出聚焦",
+    "badge": "聚焦：{{name}} (±{{depth}} 跳)"
+  },
+  "edgePanel": {
+    "label": "呼叫邊詳情",
+    "badge": "呼叫關係",
+    "noApmMetrics": "該連線當前沒有可關聯的 APM 呼叫指標",
+    "rps": "請求速率",
+    "errorRate": "錯誤率",
+    "rpsChart": "呼叫吞吐趨勢",
+    "latencyChart": "邊延遲分位趨勢",
+    "viewTraces": "檢視呼叫鏈"
   }
 }

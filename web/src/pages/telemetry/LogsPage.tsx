@@ -1,13 +1,14 @@
 import { Fragment, startTransition, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, GitBranch } from 'lucide-react';
 import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
-import { Button, EmptyState, IconButton, InfoTip, Input, PageHeader, Panel, PinnedPage, StatusPill, Tooltip, type Tone } from '../../ui';
+import { Button, Drawer, EmptyState, IconButton, InfoTip, Input, PageHeader, Panel, PinnedPage, StatusPill, Tooltip, type Tone } from '../../ui';
 import { defaultRangeSeconds, errorMessage, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useSiteTimezone, useTimeRange, type TimeRange } from './common';
 import { ExploreTabs } from './ExploreTabs';
+import { TraceDetailPanel } from './TraceDetail';
 import { hostLogQuery, serviceLogQuery } from './links';
 import { fetchFacets, fetchLogs, fetchVolume, logLimit, type LogLine, type LogQueryResult, type VolumeResult } from './logsApi';
 import { facetValue, toggleFacet, withoutFacet } from './logqlFacets';
@@ -201,9 +202,23 @@ function FacetsAside({ query, range, runSeq, onPick }: { query: string; range: T
   );
 }
 
-function LogRow({ line, expanded, onToggle, timeZone, rangeSeconds }: { line: LogLine; expanded: boolean; onToggle: () => void; timeZone: string | undefined; rangeSeconds?: number }) {
+function LogRow({
+  line,
+  expanded,
+  onToggle,
+  onOpenTrace,
+  timeZone,
+  rangeSeconds,
+}: {
+  line: LogLine;
+  expanded: boolean;
+  onToggle: () => void;
+  onOpenTrace: (traceId: string) => void;
+  timeZone: string | undefined;
+  rangeSeconds?: number;
+}) {
   const { t } = useTranslation('telemetry');
-  const traceId = line.labels.trace_id;
+  const traceId = line.trace_id || line.labels.trace_id;
   const traceParams = useMemo(() => {
     if (!traceId) return '';
     const search = new URLSearchParams({ trace: traceId });
@@ -238,11 +253,27 @@ function LogRow({ line, expanded, onToggle, timeZone, rangeSeconds }: { line: Lo
           {line.labels.deployment_environment === 'demo' && <span className="ml-1.5"><StatusPill tone="info">{t('common.demo')}</StatusPill></span>}
         </td>
         <td className="py-1.5 pl-2 pr-4 [overflow-wrap:anywhere] md:pr-7">
-          {expanded ? (
-            <span className="whitespace-pre-wrap">{line.line}</span>
-          ) : (
-            <span className="line-clamp-3">{line.line.length > previewChars ? `${line.line.slice(0, previewChars)}…` : line.line}</span>
-          )}
+          <div className="flex items-start justify-between gap-2">
+            {expanded ? (
+              <span className="min-w-0 flex-1 whitespace-pre-wrap">{line.line}</span>
+            ) : (
+              <span className="min-w-0 flex-1 line-clamp-3">{line.line.length > previewChars ? `${line.line.slice(0, previewChars)}…` : line.line}</span>
+            )}
+            {traceId && (
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  onOpenTrace(traceId);
+                }}
+                title={traceId}
+                className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/40 bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] text-accent-text hover:brightness-110"
+              >
+                <GitBranch size={11} aria-hidden />
+                {traceId.slice(0, 8)}
+              </button>
+            )}
+          </div>
         </td>
       </tr>
       {expanded && (
@@ -272,6 +303,7 @@ function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQue
   const { t } = useTranslation('telemetry');
   const timeZone = useSiteTimezone();
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [drawerTraceId, setDrawerTraceId] = useState<string | null>(null);
 
   // A new result set invalidates the row identities, so close whatever was open.
   useEffect(() => setExpanded(null), [logs.data]);
@@ -297,7 +329,17 @@ function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQue
           <tbody>
             {items.map((line, i) => {
               const id = `${i}-${line.time}`;
-              return <LogRow key={id} line={line} timeZone={timeZone} rangeSeconds={rangeSeconds} expanded={expanded === id} onToggle={() => setExpanded(expanded === id ? null : id)} />;
+              return (
+                <LogRow
+                  key={id}
+                  line={line}
+                  timeZone={timeZone}
+                  rangeSeconds={rangeSeconds}
+                  expanded={expanded === id}
+                  onToggle={() => setExpanded(expanded === id ? null : id)}
+                  onOpenTrace={setDrawerTraceId}
+                />
+              );
             })}
           </tbody>
         </table>
@@ -314,7 +356,33 @@ function LogTable({ logs, rangeSeconds, onReset }: { logs: UseQueryResult<LogQue
       </>
     );
   }
-  return <section aria-label={t('logs.table.label')} className="shrink-0 overflow-x-auto md:min-h-0 md:flex-1 md:shrink md:overflow-auto">{body}</section>;
+  return (
+    <section aria-label={t('logs.table.label')} className="shrink-0 overflow-x-auto md:min-h-0 md:flex-1 md:shrink md:overflow-auto">
+      {body}
+      <Drawer
+        open={drawerTraceId !== null}
+        onClose={() => setDrawerTraceId(null)}
+        title={<span className="font-mono text-sm">{drawerTraceId}</span>}
+        width="w-[min(920px,100vw)]"
+        actions={
+          drawerTraceId && (
+            <Link
+              to={`/explore?tab=traces&trace=${encodeURIComponent(drawerTraceId)}`}
+              className="inline-flex h-7 items-center rounded-md border border-line-strong px-2.5 text-xs font-medium text-fg hover:bg-panel-2"
+            >
+              {t('logs.table.viewTrace')}
+            </Link>
+          )
+        }
+      >
+        {drawerTraceId && (
+          <div className="p-4">
+            <TraceDetailPanel traceId={drawerTraceId} />
+          </div>
+        )}
+      </Drawer>
+    </section>
+  );
 }
 
 export function LogsPage() {
