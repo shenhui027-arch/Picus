@@ -17,7 +17,7 @@ Collector 拒收、发送失败、队列积压、扩展未就绪或管道配置�
 ## 步骤
 
 1. 按实际端口分别选择自监控、health_check 和 zPages 的登记连接。
-2. 在相同故障窗口对照 `otel-collector.metrics` 样本和历史指标。
+2. 在故障窗口比较同一信号和同一管道的接收、拒收、发送失败和队列增量。用 `otel-collector.metrics` 核对当前样本，短时失败时看重试后队列是否回落。
 3. 用 `otel-collector.health` 与各 zPage 核对 Collector 启动和管道接线，确认是哪条管道或扩展受影响。
 
 ## 用操作核对
@@ -31,7 +31,7 @@ Collector 拒收、发送失败、队列积压、扩展未就绪或管道配置�
 
 ## 自带工具
 
-使用 `run_skill_tool` 选择有登记地址的 Edge。同类连接有多个时指定 `connection`。 调用时，`tool` 填操作 ID 中点号后的名称。
+使用 `run_skill_tool` 选择有登记地址的 Edge。同类连接有多个时指定 `connection`。用 `load_skill` 返回的调用名填写 `tool`。
 遇到端点或版本差异时用 `otel_collector_get` 选择白名单内的只读请求，按结果中的版本和错误记录证据缺口。
 
 ## 版本差异
@@ -47,6 +47,7 @@ Collector 拒收、发送失败、队列积压、扩展未就绪或管道配置�
 - receiver_refused 增量伴随 RSS 接近 memory_limiter 限制时，优先定位内存压力。
 - 发送失败伴随队列容量逼近耗尽时检查 exporter 重试与丢弃。短时失败后队列恢复要结合重试指标。
 - 指标缺失先核对 telemetry level。health_check 就绪只反映扩展自身回答。
+- 目标管道有输入和输出，拒收及发送失败未增加且队列回落时，只记录对应管道在窗口内未见传输异常。
 
 ## 需要人来做的后续
 

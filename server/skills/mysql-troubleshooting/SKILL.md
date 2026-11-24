@@ -23,19 +23,14 @@ MySQL 或 MariaDB 连接被拒、磁盘空间告警、刷盘慢、活跃线程�
 4. 磁盘看 `node_filesystem_avail_bytes / node_filesystem_size_bytes` 与增长速率，先确认 datadir 所在的挂载点。空间下降时区分数据文件、日志和其它共享卷写入。出现错误时用日志采集核对相对路径或 stderr。
 5. 告警指向慢查询或锁等待时进入 MySQL 慢查询排查，复制线程或延迟异常时进入 MySQL 复制排查。
 
-- **连接打满或拒绝**。看 Threads_connected、Threads_running、Max_used_connections、max_connections 和 Connection_errors_max_connections 增量。Aborted_connects 也含认证、握手失败。 用 `mysql.global_status`、`mysql.settings` 核对。
-- **缓冲池与刷盘**。比较物理读与逻辑读增量、脏页和 wait_free；待刷数量上升需与磁盘延迟对齐。 用 `mysql.buffer_pool` 核对。
-- **表空间与磁盘占用**。看文件或数据与索引字节汇总；稀疏文件和预分配会造成差异，用文件系统余量确认风险。 用 `mysql.tablespace_summary`、`mysql.mariadb_tablespaces` 核对。
-- **关键参数与错误日志位置**。核对连接、缓冲池、慢日志设置及 log_error；相对路径和容器 stderr 结合实际采集目标。 用 `mysql.settings` 核对。
+- **连接打满或拒绝**。看 Threads_connected、Threads_running、Max_used_connections、max_connections 和 Connection_errors_max_connections 增量。Aborted_connects 也含认证、握手失败。用 `mysql.global_status`、`mysql.settings` 核对。
+- **缓冲池与刷盘**。比较物理读与逻辑读增量、脏页和 wait_free；待刷数量上升需与磁盘延迟对齐。用 `mysql.buffer_pool` 核对。
+- **表空间与磁盘占用**。看文件或数据与索引字节汇总；稀疏文件和预分配会造成差异，用文件系统余量确认风险。用 `mysql.tablespace_summary`、`mysql.mariadb_tablespaces` 核对。
+- **关键参数与错误日志位置**。核对连接、缓冲池、慢日志设置及 log_error；相对路径和容器 stderr 结合实际采集目标。用 `mysql.settings` 核对。
 
 ## 自带工具
 
-- 连接打满或拒绝用 `global_status`、`settings`。
-- 缓冲池与刷盘用 `buffer_pool`。
-- 表空间与磁盘占用用 `tablespace_summary`、`mariadb_tablespaces`。
-- 关键参数与错误日志位置用 `settings`。
-
-使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `mysql_sql` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
+用 `run_skill_tool` 按 `load_skill` 返回的工具名调用，多连接时指定 `connection`。结果带组件和版本。失败时按目标版本用 `mysql_sql` 改写只读诊断。诊断持续失败时，记录版本、错误和缺少的证据。
 
 ### 版本差异
 
@@ -43,11 +38,7 @@ MySQL 或 MariaDB 连接被拒、磁盘空间告警、刷盘慢、活跃线程�
 |---|---|
 | MySQL 5.7 | 表空间文件与分配字节在旧 InnoDB 表空间系统视图。 |
 | MySQL 8.0／8.4 | 使用新 InnoDB 表空间视图，仍要用卷指标确认可用量。 |
-| MariaDB 10.5+ | 按 InnoDB 表空间汇总文件与分配字节，以卷指标确认余量。 |
-
-| MySQL 8.4、9.7 LTS | 复制用 `SHOW REPLICA STATUS`，8.4 起删除旧写法。 |
-| MySQL 26.x | 9.7 后改用日历版本。26.7 改过指纹计算，升级前后分别比较。 |
-| MariaDB 10.5.1+ | 多源用 `SHOW ALL REPLICAS STATUS`，输出仍为 Slave 和 Master 字段。 |
+| MariaDB 10.5+ | 用 `mysql.mariadb_tablespaces` 按库看表和索引的估计字节，以实际卷指标确认余量。 |
 
 MySQL 5.7 已于 2023-10 停止上游支持，8.0 已于 2026-04-30 停止上游支持。MariaDB 10.5 已于 2025-06 停止上游支持，10.6 已于 2026-07-06 停止上游支持。
 
@@ -56,8 +47,7 @@ MySQL 5.7 已于 2023-10 停止上游支持，8.0 已于 2026-04-30 停止上游
 - 容量拒绝计数在增长，且并发接近配置上限或日志报 Too many connections，才归为连接打满。仅 Aborted_connects 增长时核对握手、网络和认证。
 - 脏页、wait_free 与磁盘延迟同时升高时，检查刷盘压力。只有逻辑读取增长时先核对负载变化。
 - 表空间字节是数据文件或估计占用。容量告警以实际挂载点可用空间为准。
-
-- 容量拒绝看 Connection_errors_max_connections 的增量。Aborted_connects 也包含握手或认证失败。缓冲池命中率较高时仍要对照物理读增量、磁盘延迟及脏页等待。
+- 目标实例无新增容量拒绝、刷盘等待未增加且相关卷余量稳定时，只记录已检查方向在窗口内未见异常。
 
 ## 需要人来做的后续
 

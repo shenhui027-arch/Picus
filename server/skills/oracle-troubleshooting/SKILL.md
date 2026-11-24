@@ -16,12 +16,12 @@ Oracle 响应变慢、拒绝连接、写入失败，或触发空间、归档、�
 
 ## 原生只读取证
 
-- 先用 `oracle.instance_info` 与 `oracle.pdb_status` 确认版本、服务和容器。按实际目标登记 Oracle 21c XE 或 23ai Free 的服务名。根容器用 `oracle.resource_limits`，PDB 用 `oracle.resource_limits_pdb`。PDB 里的会话数只代表本 PDB，不能直接作为全实例余量。
+- 先用 `oracle.instance_info` 与 `oracle.pdb_status` 确认版本、服务和容器。按实际目标登记根容器或 PDB 的服务名。目录覆盖 21.x 和 23.x。根容器用 `oracle.resource_limits`，PDB 用 `oracle.resource_limits_pdb`。PDB 里的会话数只代表本 PDB，不能直接作为全实例余量。
 - 连接与锁争用用 `oracle.session_summary`、`oracle.session_origin`、`oracle.active_waits`、`oracle.blocking_sessions` 和 `oracle.long_transactions`。用 `oracle.lock_waiters` 或 `oracle.dba_waiters` 核对等待者与持有者，用 `oracle.locked_objects` 确认对象。连接池的 INACTIVE 会话需要结合未提交事务与阻塞证据判断。
 - 空间告警用 `oracle.tablespace_usage` 与 `oracle.datafile_autoextend` 对照，自动扩展会改变占用百分比的分母。用 `oracle.datafile_status`、`oracle.recover_and_corruption` 核对恢复异常，用 `oracle.temp_usage`、`oracle.temp_consumers` 和 `oracle.undo_usage` 区分短时落盘与持续的空间压力。
 - 归档和备库先查 `oracle.fra_usage`、`oracle.fra_breakdown`、`oracle.archive_dest` 与 `oracle.redo_groups`，再用 `oracle.redo_switch_rate` 及 `oracle.dataguard_stats` 核对变化。备库延迟在主库上可能没有行；ASM 和 RMAN 部署分别用 `oracle.asm_diskgroups`、`oracle.rman_backups`，空结果结合实际组件和授权判断。
 - 性能与故障时点用 `oracle.system_events_top`、`oracle.sysstat_key` 对比两次增量，结合 `oracle.memory_pga`、`oracle.sga_info`、`oracle.process_memory`、`oracle.library_cache`、`oracle.cursor_usage` 与 `oracle.parameters` 查资源。PDB 的 PGA 目标可能显示为零，核对参数。需要高耗语句归因时，用具备可选视图授权的 `oracle.top_sql` 查 SQL ID 和摘要；用 `oracle.session_longops` 核对进度，空行仅表示没看到长操作。
-- 调度与登录报错用 `oracle.scheduler_failures`、`oracle.scheduler_jobs_state`、`oracle.invalid_objects`、`oracle.user_accounts` 和 `oracle.alert_log_errors` 对齐时间。固定操作失败时，可用 `oracle_sql(template="blocking_sessions", rows=10)` 改用同类模板或缩小行数。将 ORA 原始报错和已识别版本列为证据，继续用可用操作核对。
+- 调度与登录报错用 `oracle.scheduler_failures`、`oracle.scheduler_jobs_state`、`oracle.invalid_objects`、`oracle.user_accounts` 和 `oracle.alert_log_errors` 对齐时间。固定操作失败时，可用 `run_skill_tool` 调 `oracle_sql`，按 `load_skill` 给出的参数选择模板和行数。将 ORA 原始报错和已识别版本列为证据，继续用可用操作核对。
 
 ## 步骤
 1. 用 `get_metric_capabilities` 查看采集覆盖，再用 `query_promql` 以 `instant=true` 查 `count by (__name__) ({__name__=~"oracledb_.*"})`。必要时用 `end` 选故障时点。发现结果只列指标名和序列数，查原始序列确认标签。
@@ -51,6 +51,7 @@ Oracle 响应变慢、拒绝连接、写入失败，或触发空间、归档、�
 - 实例仍在线也可能因归档失败而挂起写入。`ORA-00257` 说明归档失败，恢复区是否已满看同期日志。Data Guard 日志能说明滞后或中断，延迟量和目的地状态缺证据时写待确认。
 - 等待占比与数据库 span 延迟同升时，写明主导等待类和受影响操作。提交下降、回滚上升可用于界定写入影响。缺少 SQL 原文、`sql_id` 或 span 时，写明具体缺项。
 - 把变化前后的相邻有效样本与首次报错对齐，写清实例、影响起点及采样精度。缺测、抓取失败或观察范围不足时，写出仍待确认的时段与证据。
+- 目标实例和 PDB 状态符合预期、故障窗内无新增阻塞或归档失败且相关空间有余量时，只记录已检查的方向未见异常。
 
 ## 需要人来做的后续
 授权人员可只读补查持锁会话、数据文件 `AUTOEXTEND` 和 `MAXSIZE`、归档目的地、备库延迟和 SQL 执行计划。终止会话、调整上限或 SQL、扩容、清理归档、切换主备均需审批或工单。

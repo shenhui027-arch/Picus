@@ -21,7 +21,7 @@ metadata:
    - 查 `jvm_heap_size_bytes` 的 used/max 和 `jvm_gc` 按收集器的次数、耗时增量。根据 GC 类型确认是否为 Full GC；日志搜 `transfer from`、`InsufficientReplicasException`、`MASTER`、`UNKNOWN`、`lost connection`、`bdbje`，核对选举及投票节点。
 4. BE 下线。发现：`count by (__name__) ({__name__=~"up|node_info|doris_fe_.*(backend|heartbeat|node).*"})`。
    - 查各 BE 的 `up` 和主 FE 的 `node_info{type="be_node_num"}`，按 `state` 对照总数、存活数与下线状态。FE 日志搜 `heartbeat`、`backend is not alive`，按 BE ID 或地址对齐。
-   - 用同期 BE、容器或内核日志中的 `OOMKilled`、`oom-kill`、`Killed process`、崩溃和停止记录核对退出原因。
+   - 裸进程和主机容器先定位重启对象，Pod 先核对容器上次终止和节点事件。用同期 BE、容器或内核日志中的 `OOMKilled`、`oom-kill`、`Killed process`、崩溃和停止记录核对退出原因。
 5. 查询失败与延迟。发现：`count by (__name__) ({__name__=~"doris_fe_(query_.*|connection_.*)"})`。
    - 查 `rate(doris_fe_query_total[5m])`，失败和超时分别除以同一 FE 的查询速率。失败率用 `rate(doris_fe_query_err[5m]) / (rate(doris_fe_query_total[5m]) > 0)`，超时按发现结果里含 `timeout` 的查询计数核实；缺少独立计数时用超时日志取证。
    - 查 `doris_fe_query_latency_ms{quantile="0.99"}` 与 `doris_fe_connection_total`，连接总数和按用户的序列分别看。按 FE 看分位数，不跨 FE 相加。对齐 BE 下线时间，日志搜 `Memory limit exceeded`、`Mem usage has exceed the limit`、`MEM_LIMIT_EXCEEDED`。
@@ -57,6 +57,7 @@ metadata:
 - 系统正在下线 BE 时用 SystemDecommissioned 与心跳区分故障。多次采样后再判断下线时点。
 - 工作负载组队列上限为零时，超过并发会直接被拒。PAUSED 用状态和已采集日志分辨可恢复错误、手工暂停和数据质量问题。
 - 导入小批次过多会让合并落后。把版本数和合并吞吐与写入频率对齐，再核对是否集中在少数节点。
+- 预期 FE、BE 状态正常且查询、导入指标处于基线时，只记录已覆盖节点和时段未见异常。
 
 ## 需要人来做的后续
 经授权可只读确认 FE 投票成员、热点表或 tablet、导入批量及内存上限。调整导入频率、合并参数、资源上限、节点或副本，以及重启，均由人确认并走审批或工单。

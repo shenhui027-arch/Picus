@@ -20,7 +20,7 @@ MongoDB 连接数接近上限、操作延迟升高、副本集成员落后或存
 
 ### 实例角色、副本集与复制
 
-用 `mongodb.hello`、`mongodb.build_info` 核对实例角色和版本。用 `mongodb.replica_status` 比较同一时间段的 term、成员健康、心跳和 optimeDate；相同的 optimeDate 也可能是主库一段时间没有写入。复制落后时用 `mongodb.repl` 核对副本集配置与上报的复制位点，再对照 `mongodb.flow_control`、磁盘和网络指标。未初始化与已经失去多数需要分别记录。
+用 `mongodb.hello`、`mongodb.build_info` 核对实例角色和版本。仅在副本集成员上用 `mongodb.replica_status` 比较同一时间段的 term、成员健康、心跳和 optimeDate；相同的 optimeDate 也可能是主库一段时间没有写入。复制落后时用 `mongodb.repl` 核对副本集配置与上报的复制位点，再对照 `mongodb.flow_control`、磁盘和网络指标。未初始化与已经失去多数需要分别记录。
 
 ### 连接与慢操作
 
@@ -37,6 +37,8 @@ MongoDB 连接数接近上限、操作延迟升高、副本集成员落后或存
 ## 判断依据
 
 连接余量持续偏低且长操作或锁等待增加时，核对两者的时间关系。复制延迟结合主从位点差、心跳新鲜度和成员状态判断。缓存压力结合驱逐增量与内存限额判断。
+
+- 目标副本集成员健康、位点差未扩大时，只记录该副本集在已采样窗口内未见复制异常。无写入的窗口注明写入量。
 
 ## 需要人来做的后续
 

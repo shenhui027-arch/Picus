@@ -110,6 +110,11 @@
   max_rows: 120
   max_output_kb: 32
   normal_pattern: "^$"
+  requires:
+    - name: slow_query_log
+      sql: {"statement":"SELECT CASE WHEN COUNT(DISTINCT instance) = (SELECT COUNT(*) FROM information_schema.cluster_info WHERE type = 'tidb') AND MIN(CASE WHEN value = 'true' THEN 1 ELSE 0 END) = 1 THEN 1 ELSE 0 END FROM information_schema.cluster_config WHERE type = 'tidb' AND `key` = 'instance.tidb_enable_slow_log' LIMIT 1","format":"batch-noheader"}
+      expect: "1"
+      message: "未确认所有 TiDB 节点已启用慢日志。"
   params:
     - name: limit
       type: "int"

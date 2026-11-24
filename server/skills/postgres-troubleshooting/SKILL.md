@@ -36,35 +36,27 @@ PostgreSQL 变慢、客户端报错或收到告警，需要把实例异常、会
    - 查 `pg_stat_user_tables_n_dead_tup` 对照 `pg_stat_user_tables_n_live_tup`，按表看 `pg_stat_user_tables_last_autovacuum`、`pg_stat_user_tables_autovacuum_count`，对照 `pg_database_size_bytes` 的走势及长事务。
    - 用 `count by (__name__) ({__name__=~"pg_database_wraparound_.*"})` 发现事务号年龄指标，如 `pg_database_wraparound_age_datfrozenxid`。旧名带 `_seconds` 时仍按事务号个数解读。日志查 `automatic vacuum of table`、`oldest xmin is far in the past`、`must be vacuumed within`。
 
-
 ### 用操作核对
 
-- **连接耗尽**。核对 connections、active、max_connections 和保留连接，拒绝以日志为准；连接池积压可能在数据库外。 用 `postgres.connections`、`postgres.settings` 核对。
-- **长事务、事务中空闲与锁等待**。比较 xact_age、query_age 及 idle in transaction；按 PID 和 blocked_by 找阻塞链。语句年龄是等待的上界。 用 `postgres.activity`、`postgres.lock_waits` 核对。
-- **慢语句**。核对当前库已安装的 schema，用诊断看 queryid、calls 和耗时。累计值需按时间做差。 用 `postgres.statement_extension` 核对。
-- **复制链路、复制槽积压**。比对 state、sync_state、replay_lag_bytes；看 restart_lsn 和 retained_wal_bytes 的连续变化。 用 `postgres.replication`、`postgres.replication_slots` 核对。
-- **清理与膨胀**。看 n_dead_tup、清理时间及 phase、扫描页。估计死元组数仅指示风险，未直接测量膨胀。 用 `postgres.vacuum_stats`、`postgres.vacuum_progress` 核对。
-- **检查点、WAL 与归档**。比对 requested、write_ms、sync_ms 增量；结合归档失败和 WAL 写满分辨压力来源。 用 `postgres.checkpoints`、`postgres.wal_archive`、`postgres.wal_generation`、`postgres.settings` 核对。
-- **关键配置**。根据 unit、source 解释当前值，核对连接、内存、超时与 WAL。 用 `postgres.settings` 核对。
-
+- **连接耗尽**。核对 connections、active、max_connections 和保留连接，拒绝以日志为准；连接池积压可能在数据库外。用 `postgres.connections`、`postgres.settings` 核对。
+- **长事务、事务中空闲与锁等待**。比较 xact_age、query_age 及 idle in transaction；按 PID 和 blocked_by 找阻塞链。语句年龄是等待的上界。用 `postgres.activity`、`postgres.lock_waits` 核对。
+- **慢语句**。核对当前库已安装的 schema，用诊断看 queryid、calls 和耗时。累计值需按时间做差。用 `postgres.statement_extension` 核对。
+- **复制链路、复制槽积压**。比对 state、sync_state、replay_lag_bytes；看 restart_lsn 和 retained_wal_bytes 的连续变化。用 `postgres.replication`、`postgres.replication_slots` 核对。
+- **清理与膨胀**。看 n_dead_tup、清理时间及 phase、扫描页。估计死元组数仅指示风险，未直接测量膨胀。用 `postgres.vacuum_stats`、`postgres.vacuum_progress` 核对。
+- **检查点、WAL 与归档**。比对 requested、write_ms、sync_ms 增量；先用 `postgres.checkpoints`、`postgres.wal_archive`、`postgres.settings` 核对。14 起用 `postgres.wal_generation` 比较 WAL 生成量。
+- **关键配置**。根据 unit、source 解释当前值，核对连接、内存、超时与 WAL。用 `postgres.settings` 核对。
 
 当前库未安装或未预加载 pg_stat_statements 时转看已有慢日志。可用时按扩展实际 schema 查询 queryid、calls 与对应版本的耗时列，避免取 query。
 
 ## 自带工具
 
-- 在备库用 `wal_receiver` 核对接收器和最近消息时间。用 `replication` 看当前节点的下游。
-- 清理受阻时依次用 `xmin_holders`、`slot_xmin_holders`、`prepared_xacts` 排查旧快照。
-- 比较 `database_stats` 临时文件、会话和冲突计数，再用 `bgwriter`、`io` 区分后端写入和刷盘。
+- 在 PostgreSQL 13 及以上的备库用 `postgres.wal_receiver` 核对接收器和最近消息时间。主库用 `postgres.replication` 看下游。
+- 清理受阻时依次用 `postgres.xmin_holders`、`postgres.slot_xmin_holders`、`postgres.prepared_xacts` 排查旧快照。
+- 比较 `postgres.database_stats` 临时文件、会话和冲突计数，再用 `postgres.bgwriter` 和 PostgreSQL 16 及以上的 `postgres.io` 区分后端写入和刷盘。`postgres.wal_generation` 从 14 起可用。
 
-- 连接耗尽用 `connections`、`settings`。
-- 长事务、事务中空闲与锁等待用 `activity`、`lock_waits`。
-- 慢语句用 `statement_digests`；扩展装在其他 schema 时，用 `statement_extension` 找位置，再用 `postgres_sql` 查看指纹和耗时。
-- 复制链路、复制槽积压用 `replication`、`replication_slots`。
-- 清理与膨胀用 `vacuum_stats`、`vacuum_progress`。
-- 检查点、WAL 与归档用 `checkpoints`、`wal_archive`、`wal_generation`、`settings`。
-- 关键配置用 `settings`。
+用 `postgres.statement_digests` 查指纹。扩展装在其他 schema 时，用 `postgres.statement_extension` 找位置，再用 `postgres_sql` 查。
 
-使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `postgres_sql` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
+用 `run_skill_tool` 按 `load_skill` 返回的工具名调用，多连接时指定 `connection`。结果带组件和版本。失败时按目标版本用 `postgres_sql` 改写只读诊断。诊断持续失败时，记录版本、错误和缺少的证据。
 
 ### 版本差异
 
@@ -74,8 +66,7 @@ PostgreSQL 变慢、客户端报错或收到告警，需要把实例异常、会
 | 10–12 | 复制视图区分写入、刷盘与回放延迟。扩展旧版使用 total_time。 |
 | 13–16 | 扩展新版区分 total_exec_time 和 total_plan_time，规划统计需开启；14 起另有 WAL 生成统计。 |
 | 17 | 检查点列移到 pg_stat_checkpointer，不再从 pg_stat_bgwriter 取。 |
-
-| 18 | timed/requested 包含跳过的检查点，done 才是完成数；WAL 写入与同步统计移到 io。复制槽可配置闲置失效。 |
+| 18 | timed/requested 包含跳过的检查点，done 才是完成数。WAL 写入与同步统计用 `postgres.io`。复制槽可配置闲置失效。 |
 | 19（2026-11-19 发布） | log_lock_waits 默认开启，锁等待日志的数量应按新基线比较。 |
 
 PostgreSQL 14 已于 2026-11-12 停止上游支持。
@@ -92,6 +83,7 @@ PostgreSQL 14 已于 2026-11-12 停止上游支持。
 - 备库比较接收与回放的 WAL 位点。主库的 write_lag、flush_lag、replay_lag 在长时间无 WAL 活动时可为 NULL。复制槽同时看 wal_status、safe_wal_size 和失效原因（按版本提供）。
 - 空闲未提交的 READ COMMITTED 会话可能依旧持锁。只有看到旧 backend_xmin 才把该会话记为清理阻塞候选；也检查复制槽及遗留两阶段事务。
 - 语句指纹在大版本之间可能变化。规划统计和 I/O 计时依赖独立开关，计时为零时先核对配置。
+- 目标实例连接仍有余量、阻塞链为空且相关计数未增长时，只记录已覆盖范围未见连接耗尽或阻塞。
 
 ## 需要人来做的后续
 可由有授权的人只读补查 `pg_stat_activity`、`pg_blocking_pids`、复制槽状态、语句统计或执行计划。终止会话、改连接上限或日志配置、调整复制、执行 vacuum 都会改动环境，只作建议，需走审批或工单。

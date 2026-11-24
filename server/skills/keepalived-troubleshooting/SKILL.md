@@ -1,6 +1,6 @@
 ---
 name: keepalived-troubleshooting
-description: "VRRP 丢失或重复持有 VIP、状态反复变动、进程重启或健康检查失败时，核对VRRP 实例、地址所有权、进程与状态日志，确定问题实例和最早可确认的异常证据。"
+description: "VRRP 丢失或重复持有 VIP、状态反复变动、进程重启或健康检查失败时，核对 VRRP 实例、地址所有权、进程与状态日志，确定问题实例和最早可确认的异常证据。"
 compatibility: "keepalived >=1.3 <3"
 metadata:
   category: "网络"
@@ -16,8 +16,8 @@ VRRP 丢失或重复持有 VIP、状态反复变动、进程重启或健康检�
 
 ## 步骤
 
-1. 选运行 Keepalived 的 Linux Edge，用 `keepalived.process` 核对进程树、启动时间和 PID 文件。
-2. 用 `keepalived.vip` 对照配置声明和本机接口地址，用 `keepalived.config` 核对实例优先级和跟踪定义。
+1. 选能看到 Keepalived 进程和网络命名空间的 Linux Edge。VIP 告警在两端用 `keepalived.vip` 核对接口实际地址。进程告警用 `keepalived.process` 核对进程树、启动时间和 PID 文件。
+2. VIP 归属异常时，用 `keepalived.config` 核对实例优先级、接口和跟踪定义。
 3. 用 `keepalived.log` 的 state 或 errors 筛选对照时间，在对端重复采样以判断双主或漂移。
 
 ## 用操作核对
@@ -29,7 +29,7 @@ VRRP 丢失或重复持有 VIP、状态反复变动、进程重启或健康检�
 
 ## 自带工具
 
-使用 `run_skill_tool` 选择实际运行组件的 Linux Edge。连接留空。 调用时，`tool` 填操作 ID 中点号后的名称。
+使用 `run_skill_tool` 选择实际运行组件的 Linux Edge。省略 `connection` 和 `container`。用 `load_skill` 返回的调用名填写 `tool`。
 遇到端点或版本差异时用 `keepalived_read` 选择白名单内的只读请求，按结果中的版本和错误记录证据缺口。
 
 ## 版本差异
@@ -44,6 +44,7 @@ VRRP 丢失或重复持有 VIP、状态反复变动、进程重启或健康检�
 - 配置 state 表示启动意图。结合实际接口上的 VIP、状态变迁和对端记录判断当前角色。
 - 若 PID 文件残留而 PID 不在当前进程清单里，核对启动方式、命名空间和重启记录。
 - 未查到普通日志文件时检查日志接收方式。单机只能说明本机是否持有 VIP。
+- 同一 VRRP 实例的对端视图显示预期 VIP 恰由一端持有，且故障窗内角色稳定时，只记录该 VIP 未见漂移或双主。
 
 ## 需要人来做的后续
 

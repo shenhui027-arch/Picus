@@ -18,7 +18,7 @@ Tempo 查询不可用、模块启动失败、成员环异常或租户写入到�
 
 1. 用 `tempo.buildinfo` 和 `tempo.ready` 确认版本及就绪。
 2. 对各实例用 `tempo.services` 和 `tempo.endpoints` 核对角色，再选择相关 `tempo.ring`。
-3. 用 `tempo.config` 核对存储，2.7 起可结合 `tempo.overrides` 检查租户限额。用 `tempo.echo` 和 `tempo.search_tags` 核对查询侧。
+3. 用 `tempo.config` 核对存储，2.7 起可结合 `tempo.overrides` 检查租户限额。查不到链路时，用 `tempo.echo` 区分查询端点不可达，再用 `tempo.search_tags` 核对租户和标签范围。对照接收端丢弃、采样策略和对象存储读取日志判断缺在哪一段。
 
 ## 用操作核对
 
@@ -34,7 +34,7 @@ Tempo 查询不可用、模块启动失败、成员环异常或租户写入到�
 
 ## 自带工具
 
-使用 `run_skill_tool` 选择有登记地址的 Edge。同类连接有多个时指定 `connection`。 调用时，`tool` 填操作 ID 中点号后的名称。
+使用 `run_skill_tool` 选择有登记地址的 Edge。同类连接有多个时指定 `connection`。用 `load_skill` 返回的调用名填写 `tool`。
 遇到端点或版本差异时用 `tempo_get` 选择白名单内的只读请求，按结果中的版本和错误记录证据缺口。
 
 ## 版本差异
@@ -50,6 +50,7 @@ Tempo 查询不可用、模块启动失败、成员环异常或租户写入到�
 - 模块 Failed 是当前实例的直接证据，相关组件缺失时先确认此实例所属角色。
 - 查不到标签名称还需核对索引、租户和范围。echo 成功只证实查询端点可达。
 - 持续 compaction 失败或块清单增长要结合对象存储错误和对应实例模块状态。
+- 目标读写模块就绪，租户请求有覆盖且未见新增错误或拒写时，只记录对应读写路径在窗口内未见异常。
 
 ## 需要人来做的后续
 

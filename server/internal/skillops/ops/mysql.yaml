@@ -80,6 +80,11 @@
     # https://dev.mysql.com/doc/refman/8.4/en/performance-schema-data-locks-table.html
     - versions: ">=8.0.1"
       when: {flavor: mysql}
+      requires:
+        - name: performance_schema
+          sql: {"statement":"SELECT @@performance_schema","format":"batch-noheader"}
+          expect: "1|ON"
+          message: "Performance Schema 未启用。"
       sql: {"statement":"SELECT r.trx_id AS waiting_trx_id, r.trx_mysql_thread_id AS waiting_pid, b.trx_id AS blocking_trx_id, b.trx_mysql_thread_id AS blocking_pid, l.object_schema, l.object_name, timestampdiff(SECOND, r.trx_wait_started, now()) AS wait_seconds FROM performance_schema.data_lock_waits w LEFT JOIN performance_schema.data_locks l ON l.engine = w.engine AND l.engine_lock_id = w.requesting_engine_lock_id JOIN information_schema.innodb_trx r ON r.trx_id = w.requesting_engine_transaction_id JOIN information_schema.innodb_trx b ON b.trx_id = w.blocking_engine_transaction_id ORDER BY wait_seconds DESC LIMIT {{limit}}","format":"batch"}
     # https://dev.mysql.com/doc/refman/5.7/en/information-schema-innodb-lock-waits-table.html
     - versions: ">=5.7 <8.0"

@@ -20,7 +20,7 @@ etcd 健康检查失败、选举频繁、读写延迟升高或触发 NOSPACE、C
 
 ### 成员、选举和提案
 
-逐个登记成员直连，用 `etcd.health` 查看健康和 HTTP 状态。从 3.5.12 起可用 `etcd.livez` 检查本地进程存活，用 `etcd.readyz` 检查成员是否可接收流量。用 `etcd.members`、`etcd.status` 比较 leader、term、提交和应用索引。learner 不计入投票多数；负载均衡地址可能令相邻快照命中不同节点。用 `etcd.elections` 对比 leader 变化、失败提案与待提交量，两次采样之间若有重启则重新取基线。
+用 `run_skill_tool` 选成员直连和 `load_skill` 返回的调用名。用 `etcd.health` 查看健康和 HTTP 状态。从 3.5.12 起可用 `etcd.livez` 检查本地进程存活，用 `etcd.readyz` 检查成员是否可接收流量。用 `etcd.members`、`etcd.status` 比较 leader、term、提交和应用索引。learner 不计入投票多数；负载均衡地址可能令相邻快照命中不同节点。用 `etcd.elections` 对比 leader 变化、失败提案与待提交量，两次采样之间若有重启则重新取基线。
 
 ### 配额、告警与一致性
 
@@ -33,6 +33,8 @@ etcd 健康检查失败、选举频繁、读写延迟升高或触发 NOSPACE、C
 ## 判断依据
 
 依据有投票权成员的健康状态判断是否满足多数。把选举计数增量与各成员的磁盘延迟和对端 RTT 对齐，并按触发告警的成员 ID 核对配额或损坏证据。
+
+- 预期投票成员可达、同报一个 leader、任期稳定且没有告警时，只记录本次采样未见仲裁或配额异常。历史故障以窗口内证据为准。
 
 ## 需要人来做的后续
 

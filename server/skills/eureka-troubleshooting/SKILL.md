@@ -16,13 +16,13 @@ metadata:
 
 ## 步骤
 
-1. 用 `health` 看 Spring 应用状态，用 `status` 核对运行时长及 peer。注册表较大时首选 `app`，填大写应用名。看全局分布时用 `apps` 的 `apps__hashcode`。
-2. 用 `instance` 对照最后续约时间与租约时长，用 `delta` 查近期变更。客户端按 VIP 路由时，用 `vip` 填小写名称，安全 VIP 选 `kind=svips`。
-3. 用 `dashboard` 查租约剔除开关、续约阈值和上一分钟续约数。负载异常时用 `metrics` 查已暴露的 JVM、CPU 和 HTTP 指标。
+1. 用 `eureka.health` 看 Spring 应用状态，用 `eureka.status` 核对运行时长及 peer。注册表较大时首选 `eureka.app`，填大写应用名。看全局分布时用 `eureka.apps` 的 `apps__hashcode`。
+2. 用 `eureka.instance` 对照最后续约时间与租约时长，用 `eureka.delta` 查近期变更。客户端按 VIP 路由时，用 `eureka.vip` 填小写名称，安全 VIP 选 `kind=svips`。
+3. 用 `eureka.dashboard` 查租约剔除开关、续约阈值和上一分钟续约数。部署暴露 actuator 指标时，用 `eureka.metrics` 查 JVM、CPU 和 HTTP 指标。接口未暴露时用已有指标和日志补证。
 
 ## 自带工具
 
-用 `run_skill_tool` 在登记连接执行操作，例如 `tool=app`、`app=ORDERS`。用 `eureka_get` 查询白名单内的路径。路由 `/` 只返回仪表盘的三个租约字段。
+用 `run_skill_tool` 在登记连接执行操作，查询目标应用时，将实际注册名转成大写。用 `eureka_get` 查询白名单内的路径。路由 `/` 只返回仪表盘的三个租约字段。
 
 ## 版本差异
 
@@ -34,6 +34,7 @@ metadata:
 - 上一分钟续约数持续低于阈值、租约剔除关闭且超过启动预热期时，考虑自我保护。列表里的实例也要对照最后续约时间。
 - `OUT_OF_SERVICE` 常是人工摘流。`DOWN` 要核对客户端健康检查。delta 只覆盖约三分钟，空结果也可能是变更已过窗口。
 - peer 断线后可用列表会滞后。比对各节点的应用和实例，再核对复制错误。
+- 各注册节点的目标应用视图一致且租约在持续续约时，只记录已查节点在窗口内未见注册分歧。
 
 ## 需要人来做的后续
 

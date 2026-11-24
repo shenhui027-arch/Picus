@@ -39,7 +39,7 @@ metadata:
 
 ## 自带工具
 
-使用 `run_skill_tool` 选择实际运行组件的 Linux Edge。连接留空。 调用时，`tool` 填操作 ID 中点号后的名称。
+用 `run_skill_tool` 选择能访问 Docker Engine socket 的 Linux Edge。省略 `connection` 和 `container`，目标容器传给操作的 `id` 参数。用 `load_skill` 返回的调用名填写 `tool`。
 遇到端点或版本差异时用 `docker_get` 选择白名单内的只读请求，按结果中的版本和错误记录证据缺口。
 
 ## 版本差异
@@ -54,6 +54,7 @@ metadata:
 - `State.OOMKilled` 与 `oom` 事件、限制及日志一起解释；ExitCode 137 也可能由其他 SIGKILL 导致。
 - 重启次数与事件窗口互证。资源快照看连续变化，优先使用宿主机指标评估趋势。
 - 磁盘总量与镜像、容器写层和卷对照，共享层影响简单求和。
+- 目标容器在窗口内持续运行且无退出或 OOM 事件时，只记录该容器未见重启异常。事件保留窗口不足时注明缺口。
 
 ## 需要人来做的后续
 

@@ -36,11 +36,13 @@ SQL Server 连接被拒绝、请求变慢或出现存储、高可用告警时，
 
 先用 `sqlserver.hadr_enabled` 确认实例启用了 HADR，再用 `sqlserver.ag_replicas`、`sqlserver.ag_databases` 检查各副本的同步状态，数据移动挂起时 lag 可能仍为零。镜像用 `sqlserver.mirroring`。用 `sqlserver.database_state` 和 `sqlserver.suspect_pages` 核对恢复、离线和受损页，结合实例错误日志确认时间。
 
-固定操作失败时，用 `sqlserver_sql(template="blocked_requests", rows=10)` 缩小行数，或换用另一条目录模板。核对返回的报错和版本。`statement_text` 和 `blocked_statement_text` 需要显式启用，只交付会话、哈希、统计与遮蔽标记。
+固定操作失败时，用 `run_skill_tool` 调 `sqlserver_sql`，按 `load_skill` 给出的参数选择模板、缩小行数。核对返回的报错和版本。`sqlserver.statement_text` 和 `sqlserver.blocked_statement_text` 需要显式启用，只交付会话、哈希、统计与遮蔽标记。
 
 ## 判断依据
 
 用阻塞链、事务状态和等待持续时长定位持锁会话。判断性能瓶颈时，将同一实例的等待增量与 CPU、内存授予或文件 I/O 的同期变化对齐。
+
+- 故障窗内无新增拒绝或死锁、目标存储有余量，且已启用的副本保持同步时，只记录已查方向未见异常。
 
 ## 需要人来做的后续
 
