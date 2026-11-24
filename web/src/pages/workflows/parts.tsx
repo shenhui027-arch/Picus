@@ -1,10 +1,14 @@
-import { Bell, Check, CircleDashed, CircleHelp, Clock, Hand, Hourglass, LoaderCircle, Search, ShieldAlert, ShieldCheck, Siren, SkipForward, Sparkles, Split, TriangleAlert, X, type LucideIcon } from 'lucide-react';
+import { Bell, Check, CircleDashed, CircleHelp, Clock, Hand, Hourglass, LayoutTemplate, LoaderCircle, Search, ShieldAlert, ShieldCheck, Siren, SkipForward, Sparkles, Split, TriangleAlert, X, type LucideIcon } from 'lucide-react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { errorText } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import { Badge, type Tone } from '../../ui';
 import { useActionName } from '../actions/parts';
 import { useIntervalLabel } from '../inspections/parts';
+import { usePageTemplates, usePersonalTemplates } from '../reports/api';
+import { resolvePersonalTemplate } from '../reports/templatePreview';
+import type { PageTemplate, PersonalTemplate } from '../reports/types';
 import type { Catalog, Issue, RunStatus, SkillGap, Step, StepStatus, StepType, Trigger, TriggerType } from './api';
 import { plainRefs, unary } from './model';
 
@@ -14,6 +18,7 @@ const typeDot: Record<StepType | 'trigger', string> = {
   query: 'bg-wf-query',
   condition: 'bg-wf-condition',
   ai: 'bg-wf-ai',
+  page: 'bg-wf-page',
   notify: 'bg-wf-notify',
   propose: 'bg-wf-propose',
   wait: 'bg-wf-wait',
@@ -23,12 +28,13 @@ export const typeText: Record<StepType | 'trigger', string> = {
   query: 'text-wf-query',
   condition: 'text-wf-condition',
   ai: 'text-wf-ai',
+  page: 'text-wf-page',
   notify: 'text-wf-notify',
   propose: 'text-wf-propose',
   wait: 'text-wf-wait',
 };
 
-const stepIcons: Record<StepType, LucideIcon> = { query: Search, condition: Split, ai: Sparkles, notify: Bell, propose: ShieldCheck, wait: Hourglass };
+const stepIcons: Record<StepType, LucideIcon> = { query: Search, condition: Split, ai: Sparkles, page: LayoutTemplate, notify: Bell, propose: ShieldCheck, wait: Hourglass };
 export const triggerIcons: Record<TriggerType, LucideIcon> = { manual: Hand, incident: Siren, schedule: Clock };
 
 /** The colored square with the type's icon, at the head of a card or a palette entry. */
@@ -47,6 +53,62 @@ const runTones: Record<RunStatus, Tone> = { queued: 'neutral', running: 'info', 
 export function RunStatusBadge({ status }: { status: RunStatus }) {
   const { t } = useTranslation('workflows');
   return <Badge tone={runTones[status]}>{t(`runStatus.${status}`)}</Badge>;
+}
+
+export interface ResolvedTemplateEntry {
+  template: PageTemplate;
+  sampleKey: string;
+  isPersonal: boolean;
+  title: string;
+  summary: string;
+}
+
+/** Shared catalog of preset + personal report templates for workflow configuration and validation. */
+export function useWorkflowReportTemplates() {
+  const { t: tReports } = useTranslation('reports');
+  const presetsQuery = usePageTemplates();
+  const personalsQuery = usePersonalTemplates();
+  const presets = presetsQuery.data?.items ?? [];
+  const rawPersonals = personalsQuery.data?.items ?? [];
+  const isPending = presetsQuery.isPending || personalsQuery.isPending;
+  const isError = presetsQuery.isError || personalsQuery.isError;
+
+  return useMemo(() => {
+    const byKey = new Map<string, ResolvedTemplateEntry>();
+    const templatesMap = new Map<string, PageTemplate>();
+    const personals: { personal: PersonalTemplate; resolved: PageTemplate; baseTitle: string }[] = [];
+
+    for (const tpl of presets) {
+      const title = tReports(`templates.titles.${tpl.key}`, { defaultValue: tpl.title || tpl.key });
+      const summary = tReports(`templates.summaries.${tpl.key}`, { defaultValue: tpl.purpose || title });
+      byKey.set(tpl.key, { template: tpl, sampleKey: tpl.key, isPersonal: false, title, summary });
+      templatesMap.set(tpl.key, tpl);
+    }
+
+    for (const personal of rawPersonals) {
+      const resolved = resolvePersonalTemplate(personal, presets);
+      if (!resolved) continue;
+      const baseTitle = byKey.get(personal.template_key)?.title ?? personal.template_key;
+      personals.push({ personal, resolved, baseTitle });
+      byKey.set(personal.key, {
+        template: resolved,
+        sampleKey: personal.template_key,
+        isPersonal: true,
+        title: personal.name,
+        summary: baseTitle,
+      });
+      templatesMap.set(personal.key, resolved);
+    }
+
+    return {
+      presets,
+      personals,
+      byKey,
+      templatesMap: isPending || isError ? undefined : templatesMap,
+      isPending,
+      isError,
+    };
+  }, [presets, rawPersonals, isPending, isError, tReports]);
 }
 
 const stepTones: Record<StepStatus, Tone> = { pending: 'neutral', running: 'info', succeeded: 'ok', failed: 'bad', skipped: 'neutral', waiting_approval: 'warn', unknown: 'warn' };
@@ -81,13 +143,32 @@ export function useReason(): (code: string, params: Record<string, unknown> | nu
       const why = params?.code ? errorText(String(params.code), (params.params ?? {}) as Record<string, unknown>, '') : String(params?.message ?? '');
       return why ? t('reason.model_error', { message: why }) : t('reason.model_error_generic');
     }
+    if (code === 'page_invalid') {
+      const list = Array.isArray(params?.issues) ? params.issues : [];
+      const first = list[0] as { code?: string; hint?: string } | undefined;
+      if (first?.code) {
+        const msg = t(`issue.${first.code}`, { defaultValue: first.hint || first.code });
+        return list.length > 1
+          ? t('reason.page_invalid_multi', { first: msg, count: list.length })
+          : t('reason.page_invalid_one', { detail: msg });
+      }
+      return t('reason.page_invalid');
+    }
     return t(`reason.${code}`, { ...params, defaultValue: code });
   };
 }
 
 export function useIssueText(): (issue: Issue) => string {
   const { t } = useTranslation('workflows');
-  return issue => t(`issue.${issue.code}`, { defaultValue: issue.code });
+  return issue => {
+    if (issue.hint && (issue.code === 'template_slot_required' || issue.code === 'template_slot_mismatch')) {
+      return t(`issue.${issue.code}_named`, {
+        slot: issue.hint,
+        defaultValue: `${t(`issue.${issue.code}`, { defaultValue: issue.code })}: ${issue.hint}`,
+      });
+    }
+    return t(`issue.${issue.code}`, { defaultValue: issue.hint || issue.code });
+  };
 }
 
 /** The trigger in a few words: "手动 · 2 个输入", "事件 · 创建、重新触发 · P1", "每天". */
@@ -124,6 +205,7 @@ export function useStepSummary(catalog: Catalog | undefined): (step: Step) => st
   const { t } = useTranslation('workflows');
   const actionName = useActionName();
   const seconds = useSeconds();
+  const { byKey } = useWorkflowReportTemplates();
   return step => {
     switch (step.type) {
       case 'query': return step.config.tool || t('summary.noTool');
@@ -133,7 +215,19 @@ export function useStepSummary(catalog: Catalog | undefined): (step: Step) => st
         const sign = opSigns[op] ?? t(`op.${op}`);
         return unary(op) ? `${plainRefs(left)} ${sign}` : `${plainRefs(left)} ${sign} ${plainRefs(right) || '…'}`;
       }
-      case 'ai': return step.config.skill ? t('summary.skill', { skill: step.config.skill }) : plainRefs(step.config.prompt.split('\n')[0]) || t('summary.noPrompt');
+      case 'ai': {
+        const base = step.config.skill ? t('summary.skill', { skill: step.config.skill }) : plainRefs(step.config.prompt.split('\n')[0]) || t('summary.noPrompt');
+        if (!step.config.page) return base;
+        const tplTitle = step.config.page.template_key ? (byKey.get(step.config.page.template_key)?.title ?? step.config.page.template_key) : t('ai.autoTemplate');
+        return `${tplTitle} · ${base}`;
+      }
+      case 'page': {
+        const key = step.config.template_key;
+        if (!key) return t('summary.noTemplate');
+        const title = byKey.get(key)?.title ?? key;
+        const bound = Object.keys(step.config.bindings ?? {}).length;
+        return bound > 0 ? t('summary.pageSlots', { template: title, count: bound }) : title;
+      }
       case 'notify': {
         const channel = step.config.channel_id ? catalog?.channels.find(item => item.id === step.config.channel_id)?.name ?? `#${step.config.channel_id}` : t('summary.noChannel');
         return step.config.title ? `${channel} · ${plainRefs(step.config.title)}` : channel;

@@ -13,7 +13,7 @@ import type { Report } from '../investigate/api';
 import { ReportsGalleryPage } from './ReportsGalleryPage';
 import { TemplateLibrary } from './TemplateLibrary';
 import { PageView } from './blocks/PageView';
-import type { GalleryResult, PageDetail, PageSummary } from './types';
+import type { GalleryResult, PageDetail, PageSummary, PageTemplate, PersonalTemplate } from './types';
 
 vi.mock('../../i18n', async () => {
   const { createInstance } = await import('i18next');
@@ -62,6 +62,27 @@ it('renders the dual-axis template as a labeled two-color SVG example', () => {
   const seriesColors = [...html.matchAll(/<path\b[^>]*stroke="([^"]+)"[^>]*stroke-width="2"/g)]
     .map(([, color]) => color);
   expect(seriesColors).toEqual(expect.arrayContaining([theme.danger, theme.accent]));
+});
+
+it('shows a saved personal template with its base template title and locked slot count', () => {
+  const client = new QueryClient();
+  const base: PageTemplate = {
+    key: 'custom-capacity', title: 'Capacity overview', version: 3,
+    entrypoints: ['workflow'], skills: [], blocks: [], cover: [], example: false,
+    slots: [{ key: 'capacity', label: 'Capacity', required: true, sources: [{ kind: 'query_promql', pick: 'value' }] }],
+  };
+  const personal: PersonalTemplate = {
+    key: 'personal-7', name: 'My capacity report', template_key: base.key, template_version: 2,
+    bindings: { capacity: { kind: 'query_promql', pick: 'value' } }, created_at: timestamp,
+  };
+  client.setQueryData(['pages', 'templates'], { items: [base] });
+  client.setQueryData(['pages', 'personal-templates'], { items: [personal] });
+
+  const html = render(<TemplateLibrary />, client);
+  const card = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/g)?.find(article => article.includes(personal.name));
+  expect(card).toContain(base.title);
+  expect(card).toContain('v2');
+  expect(card).toContain(i18n.t('reports:personalTemplates.boundSlots', { count: 1 }));
 });
 
 it('renders a published page on its assistant reply using the receipt version and cover data', () => {

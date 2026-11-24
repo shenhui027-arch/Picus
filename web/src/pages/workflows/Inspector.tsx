@@ -1,19 +1,21 @@
-import { ArrowUpRight, ChevronRight, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, CheckCircle2, ChevronRight, LayoutTemplate, Trash2, X } from 'lucide-react';
 import { Link } from 'react-router';
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMe } from '../../lib/session';
-import { Badge, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Textarea, TagInput, ToggleChips } from '../../ui';
+import { Badge, IconButton, InfoTip, Input, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue, Switch, Textarea, TagInput, ToggleChips } from '../../ui';
 import { cx } from '../../ui/cx';
 import { RiskBadge, useActionName } from '../actions/parts';
 import { useDevices } from '../devices/api';
 import { intervals, useIntervalLabel } from '../inspections/parts';
 import { Expand } from '../mcp/parts';
+import { CoverPreview } from '../reports/blocks/Thumbnails';
+import { buildTemplateSnapshot } from '../reports/templatePreview';
 import { useSkills } from '../skills/api';
-import type { Catalog, ConditionOp, Issue, Schema, Step, StepOf, Trigger, TriggerType } from './api';
+import type { Catalog, ConditionOp, Edge, Issue, PageBinding, Schema, Step, StepOf, Trigger, TriggerType } from './api';
 import { RefInput, Row, Section, type Control } from './fields';
-import { BadJson, defaultTimeout, timeoutMax, events, inputName, issueFor, limits, ops, severities, unary, type WfNode } from './model';
-import { SkillGaps, triggerIcons, TypeMark, typeText, useIssueText, useSeconds } from './parts';
+import { ancestorsOf, BadJson, compatibleSlotPicks, defaultTimeout, timeoutMax, events, inputName, issueFor, limits, ops, severities, unary, workflowStepRefPrefix, type WfNode } from './model';
+import { SkillGaps, triggerIcons, TypeMark, typeText, useIssueText, useSeconds, useWorkflowReportTemplates, type ResolvedTemplateEntry } from './parts';
 
 type Errors = (field: string) => string | undefined;
 
@@ -184,14 +186,398 @@ function ConditionForm({ step, onChange, error, disabled }: { step: StepOf<'cond
   );
 }
 
+// ——— Template helpers (Page & AI) ———
+
+function TemplateSelect({
+  control,
+  value,
+  disabled,
+  allowAuto = false,
+  onValueChange,
+}: {
+  control: Control;
+  value: string;
+  disabled?: boolean;
+  allowAuto?: boolean;
+  onValueChange: (next: string) => void;
+}) {
+  const { t } = useTranslation('workflows');
+  const { presets, personals, byKey, isPending } = useWorkflowReportTemplates();
+  const autoValue = '\u0000';
+  const effectiveValue = allowAuto ? (value || autoValue) : value;
+  const missing = Boolean(value && !isPending && !byKey.has(value));
+
+  return (
+    <Select value={effectiveValue} disabled={disabled} onValueChange={next => onValueChange(next === autoValue ? '' : next)}>
+      <SelectTrigger {...control}>
+        <SelectValue placeholder={isPending ? t('loading') : t('page.pickTemplate')} />
+      </SelectTrigger>
+      <SelectContent>
+        {allowAuto && (
+          <SelectItem value={autoValue} className="text-muted">
+            {t('ai.autoTemplate')}
+          </SelectItem>
+        )}
+        {missing && (
+          <SelectItem value={value} className="font-mono text-xs">
+            {value}
+          </SelectItem>
+        )}
+        {personals.length > 0 && (
+          <SelectGroup>
+            <SelectLabel>{t('page.personalGroup')}</SelectLabel>
+            {personals.map(({ personal, baseTitle }) => (
+              <SelectItem key={personal.key} value={personal.key}>
+                <span className="inline-flex items-center gap-1.5">
+                  <span>{personal.name}</span>
+                  <span className="text-xs text-dim">{baseTitle}</span>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        )}
+        {presets.length > 0 && (
+          <SelectGroup>
+            <SelectLabel>{t('page.presetGroup')}</SelectLabel>
+            {presets.map(tpl => {
+              const entry = byKey.get(tpl.key);
+              return (
+                <SelectItem key={tpl.key} value={tpl.key}>
+                  {entry?.title || tpl.title}
+                </SelectItem>
+              );
+            })}
+          </SelectGroup>
+        )}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function TemplateThumbnail({ entry }: { entry: ResolvedTemplateEntry }) {
+  const { t } = useTranslation('reports');
+  const snapshot = useMemo(
+    () =>
+      buildTemplateSnapshot(entry.template, true, t, {
+        title: entry.title,
+        summary: entry.summary,
+        sampleKey: entry.sampleKey,
+      }),
+    [entry, t],
+  );
+  return (
+    <div className="ui-reveal overflow-hidden rounded-lg border border-line bg-bg/50">
+      <CoverPreview
+        snapshot={snapshot}
+        title={entry.title}
+        summary={entry.summary}
+        object={entry.template.key}
+        path={`${entry.template.blocks.length} ${t('templates.blocksUnit')}`}
+        templateLabel={entry.title}
+        status="done"
+        example={!entry.isPersonal && entry.template.example}
+      />
+    </div>
+  );
+}
+
+function useUpstreamQueries(stepID: string, steps: Step[] | undefined, edges: Edge[] | undefined): StepOf<'query'>[] {
+  return useMemo(() => {
+    const byID = new Map((steps ?? []).map(item => [item.id, item]));
+    return ancestorsOf(edges ?? [], stepID)
+      .map(id => byID.get(id))
+      .filter((item): item is StepOf<'query'> => item?.type === 'query');
+  }, [steps, edges, stepID]);
+}
+
+// ——— Page ———
+
+function PageForm({
+  step,
+  steps,
+  edges,
+  onChange,
+  error,
+  disabled,
+}: {
+  step: StepOf<'page'>;
+  steps?: Step[];
+  edges?: Edge[];
+  onChange: (step: Step) => void;
+  error: Errors;
+  disabled?: boolean;
+}) {
+  const { t } = useTranslation('workflows');
+  const { t: tReports } = useTranslation('reports');
+  const { byKey, isError } = useWorkflowReportTemplates();
+  const upstreamQueries = useUpstreamQueries(step.id, steps, edges);
+  const entry = step.config.template_key ? byKey.get(step.config.template_key) : undefined;
+  const bindings = step.config.bindings ?? {};
+
+  const setConfig = (patch: Partial<StepOf<'page'>['config']>) =>
+    onChange({ ...step, config: { ...step.config, ...patch } });
+
+  const handleTemplateChange = (nextKey: string) => {
+    const nextEntry = byKey.get(nextKey);
+    if (!nextEntry) {
+      setConfig({ template_key: nextKey });
+      return;
+    }
+    const allowedSlots = new Set(nextEntry.template.slots.map(s => s.key));
+    const nextBindings: Record<string, PageBinding> = {};
+    for (const [slotKey, binding] of Object.entries(bindings)) {
+      if (allowedSlots.has(slotKey) && binding?.ref) nextBindings[slotKey] = binding;
+    }
+    setConfig({ template_key: nextKey, bindings: nextBindings });
+  };
+
+  const setSlotBinding = (slotKey: string, binding: PageBinding | undefined) => {
+    const nextBindings = { ...bindings };
+    if (!binding || !binding.ref) delete nextBindings[slotKey];
+    else nextBindings[slotKey] = binding;
+    setConfig({ bindings: nextBindings });
+  };
+
+  const slots = entry?.template.slots ?? [];
+  const boundCount = slots.filter(slot => Boolean(bindings[slot.key]?.ref?.trim())).length;
+  const missingRequired = slots.filter(slot => slot.required && !bindings[slot.key]?.ref?.trim());
+  const emptyOption = '\u0000';
+
+  return (
+    <>
+      <Row label={t('page.template')} error={error('template_key')}>
+        {control => (
+          <TemplateSelect
+            control={control}
+            value={step.config.template_key}
+            disabled={disabled}
+            onValueChange={handleTemplateChange}
+          />
+        )}
+      </Row>
+
+      {isError && (
+        <p role="alert" className="m-0 text-xs text-bad">
+          {t('page.templatesLoadFailed')}
+        </p>
+      )}
+
+      {entry && (
+        <>
+          <TemplateThumbnail entry={entry} />
+
+          <div className="flex flex-col gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[13px] font-medium text-fg">{t('page.bindingsTitle')}</span>
+                <span className="font-mono text-[11px] tabular-nums text-dim">
+                  {boundCount}/{slots.length}
+                </span>
+              </div>
+              {missingRequired.length > 0 ? (
+                <Badge tone="bad">{t('page.missingRequiredCount', { count: missingRequired.length })}</Badge>
+              ) : slots.length > 0 ? (
+                <Badge tone="ok">{t('page.slotsComplete')}</Badge>
+              ) : null}
+            </div>
+
+            {upstreamQueries.length === 0 && (
+              <p className="m-0 rounded-lg border border-dashed border-line-strong px-3 py-2 text-xs text-muted">
+                {t('page.noUpstreamQueries')}
+              </p>
+            )}
+
+            <div className="flex flex-col gap-2.5">
+              {slots.map(slot => {
+                const binding = bindings[slot.key];
+                const currentRef = binding?.ref ?? '';
+                const currentPick = binding?.pick ?? '';
+                const slotErr = error(`bindings.${slot.key}`);
+                const isMissingReq = slot.required && !currentRef;
+
+                const compatible: { query: StepOf<'query'>; picks: string[] }[] = [];
+                const incompatible: StepOf<'query'>[] = [];
+                for (const q of upstreamQueries) {
+                  const picks = compatibleSlotPicks(slot, q);
+                  if (picks.length > 0) compatible.push({ query: q, picks });
+                  else incompatible.push(q);
+                }
+
+                const matchedCompat = compatible.find(item => `${workflowStepRefPrefix}${item.query.id}` === currentRef);
+                const refOrphan = Boolean(currentRef && !matchedCompat);
+                const multiPick = Boolean(matchedCompat && matchedCompat.picks.length > 1);
+                const sourceHint = slot.sources
+                  .map(s => (s.kind === '*' ? tReports('templates.anyReadSource') : s.pick ? `${s.kind}:${s.pick}` : s.kind))
+                  .join(' · ');
+
+                return (
+                  <div
+                    key={slot.key}
+                    className={cx(
+                      'flex flex-col gap-2 rounded-lg border p-2.5 transition-colors',
+                      slotErr || isMissingReq
+                        ? 'border-bad-line/75 bg-bad-soft/20'
+                        : currentRef
+                          ? 'border-line bg-bg/50'
+                          : 'border-line bg-bg/30',
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-fg">
+                        <span className="truncate">{slot.label}</span>
+                        <span className="font-mono text-[10.5px] text-dim">{slot.key}</span>
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {isMissingReq && <Badge tone="bad">{t('page.missingSlot')}</Badge>}
+                        {!isMissingReq && (
+                          <Badge tone={slot.required ? 'warn' : 'neutral'}>
+                            {slot.required ? t('page.required') : t('page.optional')}
+                          </Badge>
+                        )}
+                      </div>
+                    </div>
+
+                    <Select
+                      value={currentRef || (slot.required ? '' : emptyOption)}
+                      disabled={disabled}
+                      onValueChange={nextRef => {
+                        if (nextRef === emptyOption) {
+                          setSlotBinding(slot.key, undefined);
+                          return;
+                        }
+                        const match = compatible.find(item => `${workflowStepRefPrefix}${item.query.id}` === nextRef);
+                        if (!match) {
+                          setSlotBinding(slot.key, { ref: nextRef });
+                          return;
+                        }
+                        const autoPick = match.picks.includes(currentPick) ? currentPick : match.picks[0];
+                        setSlotBinding(slot.key, autoPick ? { ref: nextRef, pick: autoPick } : { ref: nextRef });
+                      }}
+                    >
+                      <SelectTrigger
+                        aria-label={slot.label}
+                        aria-invalid={Boolean(slotErr) || isMissingReq || undefined}
+                        className="text-xs"
+                      >
+                        <SelectValue placeholder={t('page.pickUpstream')} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {!slot.required && (
+                          <SelectItem value={emptyOption} className="text-dim">
+                            {t('form.unset')}
+                          </SelectItem>
+                        )}
+                        {refOrphan && (
+                          <SelectItem value={currentRef} className="font-mono text-xs text-bad-text">
+                            {currentRef}
+                          </SelectItem>
+                        )}
+                        {compatible.length > 0 && (
+                          <SelectGroup>
+                            <SelectLabel>{t('page.compatibleQueries')}</SelectLabel>
+                            {compatible.map(({ query: q }) => {
+                              const refVal = `${workflowStepRefPrefix}${q.id}`;
+                              return (
+                                <SelectItem key={q.id} value={refVal}>
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <span>{q.name || q.id}</span>
+                                    <span className="font-mono text-[11px] text-dim">{q.config.tool}</span>
+                                  </span>
+                                </SelectItem>
+                              );
+                            })}
+                          </SelectGroup>
+                        )}
+                        {incompatible.length > 0 && (
+                          <SelectGroup>
+                            <SelectLabel>{t('page.incompatibleQueries')}</SelectLabel>
+                            {incompatible.map(q => (
+                              <SelectItem key={q.id} value={`${workflowStepRefPrefix}${q.id}`} disabled>
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span>{q.name || q.id}</span>
+                                  <span className="font-mono text-[11px] text-dim">
+                                    {q.config.tool || t('summary.noTool')}
+                                  </span>
+                                </span>
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        )}
+                      </SelectContent>
+                    </Select>
+
+                    {multiPick && matchedCompat && (
+                      <div className="flex items-center gap-2">
+                        <span className="shrink-0 text-[11px] text-dim">{t('page.pickSelector')}</span>
+                        <Select
+                          value={currentPick || (matchedCompat.picks.includes('') ? emptyOption : matchedCompat.picks[0])}
+                          disabled={disabled}
+                          onValueChange={nextPick => setSlotBinding(slot.key, nextPick === emptyOption ? { ref: currentRef } : { ref: currentRef, pick: nextPick })}
+                        >
+                          <SelectTrigger className="h-7 flex-1 font-mono text-[11px]">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {matchedCompat.picks.map(p => (
+                              <SelectItem key={p || emptyOption} value={p || emptyOption} className="font-mono text-xs">
+                                {p || t('page.wholeSource')}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
+
+                    <p className="m-0 truncate font-mono text-[10.5px] text-dim" title={sourceHint}>
+                      {sourceHint}
+                    </p>
+
+                    {slotErr && (
+                      <p role="alert" className="m-0 text-xs text-bad-text">
+                        {slotErr}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
 // ——— AI ———
 
-function AIForm({ step, catalog, onChange, error, disabled }: { step: StepOf<'ai'>; catalog: Catalog | undefined; onChange: (step: Step) => void; error: Errors; disabled?: boolean }) {
+function AIForm({
+  step,
+  catalog,
+  steps,
+  edges,
+  onChange,
+  error,
+  disabled,
+}: {
+  step: StepOf<'ai'>;
+  catalog: Catalog | undefined;
+  steps?: Step[];
+  edges?: Edge[];
+  onChange: (step: Step) => void;
+  error: Errors;
+  disabled?: boolean;
+}) {
   const { t } = useTranslation('workflows');
   const skills = useSkills();
+  const { byKey } = useWorkflowReportTemplates();
+  const upstreamQueries = useUpstreamQueries(step.id, steps, edges);
   const none = '\u0000';
   const enabled = skills.data?.items.filter(skill => skill.enabled) ?? [];
   const missing = step.config.skill && !enabled.some(skill => skill.name === step.config.skill);
+  const pageCfg = step.config.page;
+  const pageEnabled = pageCfg !== undefined;
+  const selectedEntry = pageCfg?.template_key ? byKey.get(pageCfg.template_key) : undefined;
+
   return (
     <>
       <Row label={t('ai.prompt')} error={error('prompt')}>
@@ -210,6 +596,88 @@ function AIForm({ step, catalog, onChange, error, disabled }: { step: StepOf<'ai
         )}
       </Row>
       {step.config.skill && <SkillGaps key={step.config.skill} gaps={catalog?.skill_gaps?.[step.config.skill]} />}
+
+      <div className="flex flex-col gap-3 rounded-lg border border-line bg-bg/40 p-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
+              <LayoutTemplate size={14} aria-hidden className="shrink-0 text-wf-page" />
+              <span>{t('ai.enablePage')}</span>
+            </div>
+            <p className="m-0 mt-0.5 text-[11.5px] leading-4 text-dim">{t('ai.pageHint')}</p>
+          </div>
+          <Switch
+            checked={pageEnabled}
+            disabled={disabled}
+            aria-label={t('ai.enablePage')}
+            onCheckedChange={checked =>
+              onChange({
+                ...step,
+                config: {
+                  ...step.config,
+                  page: checked ? { template_key: pageCfg?.template_key } : undefined,
+                },
+              })
+            }
+          />
+        </div>
+
+        <Expand open={pageEnabled}>
+          <div className="flex flex-col gap-3 pt-1">
+            <Row label={t('ai.pageTemplate')} optional error={error('page.template_key')}>
+              {control => (
+                <TemplateSelect
+                  control={control}
+                  value={pageCfg?.template_key ?? ''}
+                  disabled={disabled}
+                  allowAuto
+                  onValueChange={nextKey =>
+                    onChange({
+                      ...step,
+                      config: {
+                        ...step.config,
+                        page: nextKey ? { template_key: nextKey } : {},
+                      },
+                    })
+                  }
+                />
+              )}
+            </Row>
+
+            {selectedEntry && (
+              <>
+                <TemplateThumbnail entry={selectedEntry} />
+                {selectedEntry.template.slots.length > 0 && (
+                  <div className="flex flex-col gap-1.5 rounded-md border border-panel-2 bg-panel/60 p-2.5">
+                    <span className="text-[11px] font-medium text-muted">{t('ai.slotsReady')}</span>
+                    <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
+                      {selectedEntry.template.slots.map(slot => {
+                        const ready = upstreamQueries.some(q => compatibleSlotPicks(slot, q).length > 0);
+                        return (
+                          <li key={slot.key} className="flex items-center justify-between gap-2">
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              {ready ? (
+                                <CheckCircle2 size={12} aria-hidden className="shrink-0 text-ok" />
+                              ) : (
+                                <AlertTriangle size={12} aria-hidden className={cx('shrink-0', slot.required ? 'text-warn' : 'text-dim')} />
+                              )}
+                              <span className="truncate text-fg">{slot.label}</span>
+                            </span>
+                            <span className="shrink-0 font-mono text-[10.5px] text-dim">
+                              {slot.required ? t('page.required') : t('page.optional')}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </Expand>
+      </div>
+
       <p className="m-0 flex items-center gap-1.5 text-xs text-muted"><Badge tone="accent">{t('ai.candidate')}</Badge></p>
     </>
   );
@@ -507,9 +975,11 @@ function TriggerForm({ trigger, onChange, limitsValue, onLimits, error, disabled
 
 // ——— The panel ———
 
-export function Inspector({ node, catalog, issues, readOnly, limitsValue, onLimits, onStep, onTrigger, onDelete, onClose }: {
+export function Inspector({ node, catalog, steps, edges, issues, readOnly, limitsValue, onLimits, onStep, onTrigger, onDelete, onClose }: {
   node: WfNode;
   catalog: Catalog | undefined;
+  steps?: Step[];
+  edges?: Edge[];
   issues: Issue[];
   readOnly: boolean;
   limitsValue: RunLimits;
@@ -535,7 +1005,8 @@ export function Inspector({ node, catalog, issues, readOnly, limitsValue, onLimi
     switch (step.type) {
       case 'query': form = <QueryForm step={step} catalog={catalog} {...props} />; break;
       case 'condition': form = <ConditionForm step={step} {...props} />; break;
-      case 'ai': form = <AIForm step={step} catalog={catalog} {...props} />; break;
+      case 'ai': form = <AIForm step={step} catalog={catalog} steps={steps} edges={edges} {...props} />; break;
+      case 'page': form = <PageForm step={step} steps={steps} edges={edges} {...props} />; break;
       case 'notify': form = <NotifyForm step={step} catalog={catalog} {...props} />; break;
       case 'propose': form = <ProposeForm step={step} catalog={catalog} {...props} />; break;
       case 'wait': form = <WaitForm step={step} {...props} />; break;

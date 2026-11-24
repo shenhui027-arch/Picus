@@ -53,7 +53,40 @@
     "confirmDeleteHint": "\"{{title}}\" will be soft-deleted. Admins can restore it within 7 days.",
     "partialBadge": "Partial",
     "deleteManagedBySource": "Kept with its source investigation or inspection",
-    "deleteForbidden": "Only the creator or an admin can delete"
+    "deleteForbidden": "Only the creator or an admin can delete",
+    "briefEmptyTitle": "No briefs yet",
+    "briefEmptyHint": "Enable a preset workflow such as Daily Health Brief, Capacity Forecast, or Security Posture to populate briefs here.",
+    "openWorkflows": "Enable preset workflows"
+  },
+  "personalTemplates": {
+    "saveButton": "Save as template",
+    "noBaseTemplate": "This page has no base template and cannot be saved",
+    "partialForbidden": "Partially visible pages cannot be saved as templates",
+    "saveTitle": "Save as personal template",
+    "saveHint": "Save this page's base template and data structure as a reusable personal template for workflows and the template library.",
+    "baseTemplate": "Base template: {{name}}",
+    "nameLabel": "Template name",
+    "namePlaceholder": "e.g. Core service daily brief",
+    "nameRequired": "Enter a template name",
+    "nameTooLong": "Template name cannot exceed {{max}} characters",
+    "saveAction": "Save template",
+    "cancel": "Cancel",
+    "savedToast": "Saved personal template \"{{name}}\"",
+    "saveFailed": "Could not save personal template",
+    "badge": "Personal",
+    "presetBadge": "Preset",
+    "boundSlots_one": "{{count}} locked slot",
+    "boundSlots_other": "{{count}} locked slots",
+    "deleteUnsupported": "Deleting personal templates is not available yet",
+    "sourceFilterLabel": "Template source",
+    "filterAll": "All",
+    "filterPersonal": "Personal",
+    "filterPreset": "Preset",
+    "sectionTitle": "Personal templates",
+    "presetSectionTitle": "Preset templates",
+    "emptyTitle": "No personal templates yet",
+    "emptyHint": "Open any template-backed report and click \"Save as template\" to keep a reusable personal copy.",
+    "lockedSource": "Locked binding"
   },
   "templates": {
     "searchLabel": "Search templates",
@@ -124,7 +157,7 @@
       "scheduled-inspection": "Scheduled inspection",
       "k8s-cluster-audit": "Kubernetes cluster audit",
       "post-release-verify": "Post-release health verification",
-      "capacity-forecast": "Capacity & disk forecast",
+      "capacity-forecast": "Weekly capacity & utilization forecast",
       "middleware-health": "Database & middleware check",
       "security-posture": "Host security posture",
       "cert-and-dep-expiry": "Certificate & dependency expiry"
@@ -142,13 +175,13 @@
       "latency-degradation": "Latency regression: P50/P95/P99 stats, latency curve, and critical trace waterfall",
       "pod-oom-restart": "Pod OOM & restarts: memory trend, restart events, and workload breakdown",
       "log-surge-analysis": "Log surge diagnosis: severity breakdown, surge pattern table, and contextual lines",
-      "daily-health-brief": "Daily health brief: scorecard, KPIs, unresolved incidents, and anomaly highlights",
+      "daily-health-brief": "Daily health brief: incidents, approvals, host disk ranking, and service health",
       "scheduled-inspection": "Scheduled inspection summary: pass/warn/fail distribution and status transitions",
       "k8s-cluster-audit": "Kubernetes cluster audit: node readiness, workload health, and cluster risks",
       "post-release-verify": "Post-release verification: before/after delta cards and error-rate curve",
-      "capacity-forecast": "Capacity & disk forecast: mount growth curves and days-to-full projections",
+      "capacity-forecast": "Capacity & utilization forecast: disk/memory trends plus current and 7d projected top rankings",
       "middleware-health": "Middleware health check: connection metrics and instance status table",
-      "security-posture": "Host security posture: severity breakdown, impacted hosts, and baseline findings",
+      "security-posture": "Host security posture: high/medium/low distribution, remediation progress, and high-risk findings",
       "cert-and-dep-expiry": "Certificate & dependency expiry inventory with suggested actions"
     }
   },
@@ -298,7 +331,19 @@
       "platform": "Platform data",
       "report": "Investigation report",
       "incident": "Incident record",
-      "inspection_run": "Inspection results"
+      "inspection_run": "Inspection results",
+      "brief_activity": "Brief activity",
+      "brief_security": "Security summary",
+      "get_service_overview": "Service overview",
+      "query_promql": "Metric query",
+      "query_traces": "Trace query",
+      "search_traces": "Trace search",
+      "query_logql": "Log query",
+      "log_stats": "Log stats",
+      "log_samples": "Log samples",
+      "get_topology": "Topology",
+      "get_restarts": "Restart events",
+      "get_rca_candidates": "RCA candidates"
     },
     "counts": {
       "series_one": "{{value}} metric series",
@@ -336,7 +381,16 @@
       "better": "Better",
       "high": "High",
       "medium": "Medium",
-      "low": "Low"
+      "low": "Low",
+      "healthy": "Healthy",
+      "fixed": "Fixed",
+      "open": "Open",
+      "down": "Down",
+      "unhealthy": "Unhealthy",
+      "degraded": "Degraded",
+      "affected": "Affected",
+      "accepted": "Accepted",
+      "ignored": "Ignored"
     },
     "checks": {
       "disk": "Disk usage",
@@ -380,7 +434,11 @@
       "cpu": "CPU",
       "memory": "Memory",
       "restarts": "Restarts",
-      "at": "Time"
+      "at": "Time",
+      "namespace": "Namespace",
+      "environment": "Environment",
+      "error_rate": "Error rate",
+      "p99_seconds": "P99 latency"
     }
   },
   "ranking": {
@@ -460,7 +518,16 @@
       "metricTrend": "Metric trend",
       "waterline": "Current utilization",
       "capacityTrend": "Capacity trend",
-      "comparisonEvidence": "Before-and-after evidence"
+      "comparisonEvidence": "Before-and-after evidence",
+      "recentIncidents": "Recent incidents",
+      "hostDiskTop": "Host disk top usage",
+      "serviceHealth": "Service health breakdown",
+      "hostDiskTrend": "Host disk trend",
+      "serviceMemoryTrend": "Service memory trend",
+      "currentWaterlineTop": "Current utilization top",
+      "forecastWaterlineTop": "7d projected top",
+      "remediationProgress": "Remediation progress",
+      "highRiskFindings": "High-risk findings"
     },
     "metrics": {
       "latest": "Latest",
@@ -517,7 +584,21 @@
       "backlog": "Backlog",
       "severity": "Severity",
       "expiry": "Expiring certificates",
-      "dependencies": "Expiring dependencies"
+      "dependencies": "Expiring dependencies",
+      "alerts": "Alerts overview",
+      "active_incidents": "Active incidents",
+      "approvals": "Pending approvals",
+      "hosts": "Hosts",
+      "services": "Services",
+      "top": "Top items",
+      "forecast": "7d forecast",
+      "critical": "Critical alerts",
+      "high": "High-risk items",
+      "fixed": "Fixed (7d)",
+      "scanned": "Scanned hosts",
+      "progress": "Remediation rate",
+      "findings": "Baseline findings",
+      "waterline": "Current utilization"
     },
     "report": {
       "title": "Investigation report",
@@ -556,6 +637,12 @@
       "checks": "Checks",
       "no_conclusive_checks": "No conclusive checks in this run",
       "completed_checks_passed": "Completed checks passed"
+    },
+    "evidence": {
+      "group_windows_one": "Checked {{count}} time window",
+      "group_windows_other": "Checked {{count}} time windows",
+      "group_checks_one": "Executed {{count}} routine check",
+      "group_checks_other": "Executed {{count}} routine checks"
     }
   }
 }

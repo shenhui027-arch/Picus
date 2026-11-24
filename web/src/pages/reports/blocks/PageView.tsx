@@ -348,11 +348,29 @@ const legacyPanelKeys: Record<string, string> = {
   'chart-evidence:依据': 'blocks.defaultTitle.evidence',
   'conclusion:结论': 'blocks.defaultTitle.callout',
   'metrics:关键指标': 'blocks.defaultTitle.stats',
+  'incidents:近 7 日事件': 'pages.panels.recentIncidents',
+  'waterline:主机磁盘水位 Top 10': 'pages.panels.hostDiskTop',
+  'services:服务健康': 'pages.panels.serviceHealth',
+  'hosts:主机磁盘水位趋势': 'pages.panels.hostDiskTrend',
+  'services:服务内存水位趋势': 'pages.panels.serviceMemoryTrend',
+  'top:当前水位 Top 10': 'pages.panels.currentWaterlineTop',
+  'forecast:14 日后预计水位 Top 10': 'pages.panels.forecastWaterlineTop',
+  'progress:高危发现处置进度': 'pages.panels.remediationProgress',
+  'findings:严重和高危发现': 'pages.panels.highRiskFindings',
 };
 const legacyMetricKeys: Record<string, string> = {
   最新值: 'latest', 峰值: 'peak', 平均值: 'average', 较首点变化: 'change',
   当前值: 'current', 显示项数: 'shownItems', 显示单元数: 'shownCells',
   显示点数: 'shownPoints', 最大值: 'maximum',
+};
+const legacySlotLabelKeys: Record<string, string> = {
+  活跃告警: 'pages.slots.alerts',
+  未解决事件: 'pages.slots.active_incidents',
+  待审批: 'pages.slots.approvals',
+  未处理严重发现: 'pages.slots.critical',
+  未处理高危发现: 'pages.slots.high',
+  本周已修复高危发现: 'pages.slots.fixed',
+  本周已扫描主机: 'pages.slots.scanned',
 };
 
 /**
@@ -402,6 +420,18 @@ export function PageView({
         const points = callout.points?.map(point => cleanReportConclusion(point, warnings));
         if (points?.some((point, index) => point !== callout.points?.[index])) {
           return { ...block, title, data: { ...callout, points: points.filter(Boolean) }, interpolations: undefined };
+        }
+      }
+      if (block.type === 'stats' && data && !rollup) {
+        const stats = data as StatsBlockData;
+        if (stats.items?.some(item => item.label && !item.label_key && legacySlotLabelKeys[item.label])) {
+          data = {
+            ...stats,
+            items: stats.items.map(item => {
+              const key = item.label && !item.label_key ? legacySlotLabelKeys[item.label] : undefined;
+              return key ? { ...item, label_key: key } : item;
+            }),
+          };
         }
       }
       if (rollup && data) {
@@ -454,10 +484,14 @@ export function PageView({
       if (block.type === 'evidence') {
         const ev = (block.data ?? {}) as EvidenceBlockData;
         for (const row of ev.rows ?? []) {
-          sources.set(row.ref, {
+          const meta: RefSourceMeta = {
             kind: row.tool,
             evidence: row,
-          });
+          };
+          sources.set(row.ref, meta);
+          for (const ref of row.refs ?? []) {
+            if (!sources.has(ref)) sources.set(ref, meta);
+          }
         }
       }
     }

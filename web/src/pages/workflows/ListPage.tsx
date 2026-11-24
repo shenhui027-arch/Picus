@@ -27,7 +27,7 @@ import { SkeletonRows } from '../mcp/parts';
 import { useDeleteWorkflow, useSetEnabled, useWorkflows, type Definition, type Step, type Workflow } from './api';
 import { EnableDialog } from './confirm';
 import { RunStatusBadge, TypeMark, useTriggerSummary } from './parts';
-import { NewWorkflowMenu, TemplateCards } from './templates';
+import { BriefPresetHeader, NewWorkflowMenu, PresetBriefCards, TemplateCards } from './templates';
 
 const maxPreviewSteps = 4;
 
@@ -220,6 +220,7 @@ export function ListPage() {
   const remove = useDeleteWorkflow();
   const leaving = useLeaving();
   const [deleting, setDeleting] = useState<Workflow | null>(null);
+  const [presetsOpen, setPresetsOpen] = useState(true);
   const items = (list.data?.items ?? []).filter(item => !leaving.isHidden(item.id));
 
   // Fetch definitions for cards on screen so each renders a real trigger -> step chain preview.
@@ -275,27 +276,42 @@ export function ListPage() {
         </Panel>
       )}
       {list.data && items.length === 0 && (
-        <div className="page-enter flex flex-col gap-4">
+        <div className="page-enter flex flex-col gap-5">
           <Panel>
             <EmptyState title={t('list.empty')} />
           </Panel>
+          {canOperate && (
+            <section className="space-y-3">
+              <BriefPresetHeader />
+              <PresetBriefCards />
+            </section>
+          )}
           {canOperate && <TemplateCards />}
         </div>
       )}
       {items.length > 0 && (
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
-          {items.map(workflow => (
-            <WorkflowCard
-              key={workflow.id}
-              workflow={workflow}
-              definition={definitionMap.get(workflow.id)}
-              isAdmin={isAdmin}
-              rowProps={leaving.rowProps(workflow.id)}
-              onOpen={() => navigate(`/workflows/${workflow.id}`)}
-              onDelete={() => setDeleting(workflow)}
-              onEnable={() => setEnabling({ id: workflow.id, open: true })}
-            />
-          ))}
+        <div className="flex flex-col gap-5">
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+            {items.map(workflow => (
+              <WorkflowCard
+                key={workflow.id}
+                workflow={workflow}
+                definition={definitionMap.get(workflow.id)}
+                isAdmin={isAdmin}
+                rowProps={leaving.rowProps(workflow.id)}
+                onOpen={() => navigate(`/workflows/${workflow.id}`)}
+                onDelete={() => setDeleting(workflow)}
+                onEnable={() => setEnabling({ id: workflow.id, open: true })}
+              />
+            ))}
+          </div>
+
+          {canOperate && (
+            <section className="space-y-3 border-t border-panel-2 pt-4">
+              <BriefPresetHeader open={presetsOpen} onToggle={() => setPresetsOpen(v => !v)} />
+              {presetsOpen && <PresetBriefCards existingWorkflows={items} />}
+            </section>
+          )}
         </div>
       )}
 

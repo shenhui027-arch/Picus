@@ -212,6 +212,15 @@ export interface PageTemplate {
   example: boolean;
 }
 
+export interface PersonalTemplate {
+  key: string;
+  name: string;
+  template_key: string;
+  template_version: number;
+  bindings: Record<string, SlotSource>;
+  created_at: string;
+}
+
 /* ---------- Per-block resolved data payloads ---------- */
 
 export interface StatsBlockData {
@@ -308,8 +317,12 @@ export interface ScorecardBlockData {
 
 export interface EvidenceRowData {
   ref: string;
+  refs?: string[];
+  count?: number;
   tool: string;
   finding?: string;
+  finding_key?: string;
+  finding_params?: Record<string, unknown>;
   summary?: string;
   observation?: ResolvedField;
   observed_counts?: Record<string, number>;

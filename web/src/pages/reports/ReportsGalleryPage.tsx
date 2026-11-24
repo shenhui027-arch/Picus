@@ -46,6 +46,7 @@ import {
   useDeletePage,
   usePagesGallery,
   usePageTemplates,
+  usePersonalTemplates,
   useRestorePage,
   type DeletedPageMemo,
 } from './api';
@@ -288,6 +289,7 @@ export function ReportsGalleryPage() {
   });
 
   const templates = usePageTemplates();
+  const personalTemplates = usePersonalTemplates();
   const deletePage = useDeletePage();
   const restorePage = useRestorePage();
 
@@ -347,7 +349,10 @@ export function ReportsGalleryPage() {
   };
 
   const counts = gallery.data?.counts;
-  const templateCount = templates.data?.items.length;
+  const templateCount =
+    templates.data || personalTemplates.data
+      ? (templates.data?.items.length ?? 0) + (personalTemplates.data?.items.length ?? 0)
+      : undefined;
   const hasFilters = Boolean(urlQuery || mineOnly || timeWindow !== 'all');
   const isAdmin = me.data?.role === 'admin';
 
@@ -396,6 +401,7 @@ export function ReportsGalleryPage() {
                   onClick={() => {
                     void gallery.refetch();
                     void templates.refetch();
+                    void personalTemplates.refetch();
                   }}
                 >
                   <RefreshCw
@@ -541,13 +547,24 @@ export function ReportsGalleryPage() {
           ) : items.length === 0 ? (
             <div className="rounded-[12px] border border-line bg-panel">
               <EmptyState
-                title={hasFilters ? t('gallery.emptyFilteredTitle') : t('gallery.emptyTitle')}
+                title={
+                  hasFilters
+                    ? t('gallery.emptyFilteredTitle')
+                    : activeTab === 'brief'
+                      ? t('gallery.briefEmptyTitle')
+                      : t('gallery.emptyTitle')
+                }
                 action={
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     {hasFilters && (
                       <Button size="sm" variant="primary" onClick={resetAllFilters}>
                         {t('gallery.resetFilters')}
                       </Button>
+                    )}
+                    {!hasFilters && activeTab === 'brief' && (
+                      <Link to="/workflows" className={buttonClass({ variant: 'primary', size: 'sm' })}>
+                        {t('gallery.openWorkflows')}
+                      </Link>
                     )}
                     <Button size="sm" onClick={() => handleTabChange('templates')}>
                       <Layers size={13} aria-hidden />
@@ -556,7 +573,11 @@ export function ReportsGalleryPage() {
                   </div>
                 }
               >
-                {hasFilters ? t('gallery.emptyFilteredHint') : t('gallery.emptyHint')}
+                {hasFilters
+                  ? t('gallery.emptyFilteredHint')
+                  : activeTab === 'brief'
+                    ? t('gallery.briefEmptyHint')
+                    : t('gallery.emptyHint')}
               </EmptyState>
             </div>
           ) : (
