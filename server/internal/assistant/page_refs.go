@@ -258,7 +258,7 @@ func historyRefNote(refs []historyPageRef, budget int) string {
 
 // inferPageBindings only binds a result if the available references and the template identify
 // its slot unambiguously. In particular, two PromQL results do not establish which one is P99.
-func inferPageBindings(template pages.PageTemplate, refs []historyPageRef) map[string]pages.TemplateBinding {
+func inferPageBindings(template pages.PageTemplate, refs []historyPageRef, allowShared bool) map[string]pages.TemplateBinding {
 	bindings := map[string]pages.TemplateBinding{}
 	uses := map[string]int{}
 	ambiguous := map[string]bool{}
@@ -277,7 +277,7 @@ func inferPageBindings(template pages.PageTemplate, refs []historyPageRef) map[s
 		}
 	}
 	for key, binding := range bindings {
-		if ambiguous[key] || uses[binding.Ref] > 1 {
+		if ambiguous[key] || !allowShared && uses[binding.Ref] > 1 {
 			delete(bindings, key)
 		}
 	}

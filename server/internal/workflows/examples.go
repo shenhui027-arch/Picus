@@ -1,6 +1,10 @@
 package workflows
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"picus/internal/pages"
+)
 
 // Template is an unsaved example. Its notify channel is deliberately unset; a person must pick
 // a channel before saving it as an ordinary workflow. Templates never create database rows.
@@ -9,6 +13,7 @@ type Template struct {
 	Name        string     `json:"name"`
 	Description string     `json:"description"`
 	Definition  Definition `json:"definition"`
+	CanEnable   bool       `json:"can_enable,omitempty"`
 }
 
 type exampleText struct {
@@ -116,7 +121,7 @@ func templates(lang string) []Template {
 		return Step{ID: id, Type: StepQuery, Name: name, Position: Position{X: x, Y: y}, Config: exampleConfig(QueryConfig{Tool: tool, Args: args})}
 	}
 	p1, daily, restart := words[0], words[1], words[2]
-	return []Template{
+	examples := []Template{
 		{Key: "p1-evidence", Name: p1.name, Description: p1.description, Definition: Definition{
 			Trigger: Trigger{Type: TriggerIncident, Events: []string{"created", "reopened"}, Severities: []string{"P1"}, Position: Position{X: 0, Y: 120}},
 			Steps: []Step{
@@ -148,6 +153,81 @@ func templates(lang string) []Template {
 			},
 			Edges: []Edge{{From: TriggerNode, To: "devices"}, {From: "devices", To: "restart"}, {From: "restart", To: "notify"}, {From: TriggerNode, To: "notify"}},
 		}},
+	}
+	return append(examples, briefTemplates(lang)...)
+}
+
+// Keep the observed and projected waterlines on the same percent scale. Selectors
+// distinguish hosts and service processes that report the same OpenTelemetry metric names.
+const hostDisk = `(100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name!="",service_name="",state="used"})
+	/ sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name!="",service_name="",state=~"used|free"}))
+	or (100 * (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"}
+	/ node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs"}))`
+const serviceMemory = `100 * sum by (service_name, service_namespace, deployment_environment) (system_memory_usage_bytes{service_name!="",state="used"})
+	/ sum by (service_name, service_namespace, deployment_environment) (system_memory_usage_bytes{service_name!="",state=~"used|free|buffered|cached"})`
+
+func briefTemplates(lang string) []Template {
+	names := [3]string{"每日健康简报", "容量周报", "安全周报"}
+	descriptions := [3]string{"告警、事件、服务健康、主机磁盘和待审批", "主机与服务水位趋势、Top 10 和 14 日预测", "严重和高危主机发现与本周处置进度"}
+	labels := map[string]string{"activity": "告警、事件与审批", "services": "服务健康", "waterline": "主机磁盘水位",
+		"hosts": "主机磁盘趋势", "service_memory": "服务内存趋势", "top": "当前水位 Top 10", "forecast": "14 日水位预测", "security": "高危发现与处置"}
+	switch lang {
+	case "en":
+		names = [3]string{"Daily health brief", "Weekly capacity report", "Weekly security report"}
+		descriptions = [3]string{"Alerts, incidents, service health, host disks and pending approvals", "Host and service utilization, top 10 and a 14-day forecast", "Critical and high host findings and this week's remediation"}
+		labels = map[string]string{"activity": "Alerts, incidents and approvals", "services": "Service health", "waterline": "Host disk utilization",
+			"hosts": "Host disk trend", "service_memory": "Service memory trend", "top": "Current top 10", "forecast": "14-day forecast", "security": "High-risk findings and remediation"}
+	case "zh-TW":
+		names = [3]string{"每日健康簡報", "容量週報", "安全週報"}
+		descriptions = [3]string{"告警、事件、服務健康、主機磁碟和待審批", "主機與服務水位趨勢、Top 10 和 14 日預測", "嚴重和高危主機發現與本週處置進度"}
+		labels = map[string]string{"activity": "告警、事件與審批", "services": "服務健康", "waterline": "主機磁碟水位",
+			"hosts": "主機磁碟趨勢", "service_memory": "服務記憶體趨勢", "top": "目前水位 Top 10", "forecast": "14 日水位預測", "security": "高危發現與處置"}
+	}
+	query := func(id, tool string, args map[string]any) Step {
+		return Step{ID: id, Name: labels[id], Type: StepQuery, Config: exampleConfig(QueryConfig{Tool: tool, Args: args})}
+	}
+	prom := func(id, expr string, instant bool) Step {
+		// Arithmetic strips the metric name. Label the resulting percent series so the
+		// chart resolver keeps the output unit instead of inferring bytes from its inputs.
+		promQL := `label_replace((` + expr + `), "__name__", "picus_waterline_pct", "__name__", ".*")`
+		args := map[string]any{"instant": instant, "query": promQL}
+		if !instant {
+			args["lookback_minutes"] = 10080
+		}
+		return query(id, "query_promql", args)
+	}
+	bind := func(step, pick string) pages.TemplateBinding {
+		return pages.TemplateBinding{Ref: workflowStepRef + step, Pick: pick}
+	}
+	build := func(index, interval int, key string, queries []Step, bindings map[string]pages.TemplateBinding) Template {
+		def := Definition{Trigger: Trigger{Type: TriggerSchedule, IntervalMinutes: interval, Position: Position{Y: 60}}}
+		for i, node := range queries {
+			node.Position = Position{X: 260, Y: float64(i * 120)}
+			def.Steps = append(def.Steps, node)
+			def.Edges = append(def.Edges, Edge{From: TriggerNode, To: node.ID}, Edge{From: node.ID, To: "page"})
+		}
+		def.Steps = append(def.Steps, Step{ID: "page", Type: StepPage, Name: names[index], Position: Position{X: 520, Y: 60},
+			Config: exampleConfig(PageConfig{TemplateKey: key, Bindings: bindings})})
+		return Template{Key: key, Name: names[index], Description: descriptions[index], Definition: def, CanEnable: true}
+	}
+	combined := "(" + hostDisk + ") or (" + serviceMemory + ")"
+	// Require at least two half-day observations, as predict_linear does, and keep the
+	// projection visibly separate from measured utilization. Values above 100% show risk.
+	forecast := "clamp_min(predict_linear((" + combined + ")[7d:12h], 14 * 86400), 0)"
+	return []Template{
+		build(0, 1440, "daily-health-brief", []Step{
+			query("activity", briefActivity, map[string]any{}), query("services", "get_service_overview", map[string]any{}),
+			query("waterline", briefHostDisk, map[string]any{}),
+		}, map[string]pages.TemplateBinding{"alerts": bind("activity", "alerts"), "active_incidents": bind("activity", "active_incidents"),
+			"approvals": bind("activity", "approvals"), "incidents": bind("activity", "categories"), "services": bind("services", "rows"), "waterline": bind("waterline", "categories")}),
+		build(1, 10080, "capacity-forecast", []Step{
+			prom("hosts", "topk(4, ("+hostDisk+"))", false), prom("service_memory", "topk(4, ("+serviceMemory+"))", false),
+			prom("top", "topk(10, ("+combined+"))", true), prom("forecast", "topk(10, "+forecast+")", true),
+		}, map[string]pages.TemplateBinding{"hosts": bind("hosts", "series"), "services": bind("service_memory", "series"),
+			"top": bind("top", "vector.topk"), "forecast": bind("forecast", "vector.topk")}),
+		build(2, 10080, "security-posture", []Step{query("security", briefSecurity, map[string]any{})},
+			map[string]pages.TemplateBinding{"critical": bind("security", "critical"), "high": bind("security", "high"),
+				"fixed": bind("security", "fixed"), "scanned": bind("security", "scanned"), "progress": bind("security", "categories"), "findings": bind("security", "rows")}),
 	}
 }
 

@@ -53,7 +53,39 @@
     "confirmDeleteHint": "「{{title}}」将进入软删除状态，管理员可在 7 天内恢复。",
     "partialBadge": "部分可见",
     "deleteManagedBySource": "随原调查或巡检保留，不可单独删除",
-    "deleteForbidden": "仅创建者或管理员可删除"
+    "deleteForbidden": "仅创建者或管理员可删除",
+    "briefEmptyTitle": "还没有生成任何简报",
+    "briefEmptyHint": "从预设工作流启用每日健康简报、容量周报或安全周报后，自动生成的简报看板会归档在这里。",
+    "openWorkflows": "前往启用预设工作流"
+  },
+  "personalTemplates": {
+    "saveButton": "另存为模板",
+    "noBaseTemplate": "该页面未关联基础模板，无法另存",
+    "partialForbidden": "部分可见的页面不能另存为模板",
+    "saveTitle": "另存为个人模板",
+    "saveHint": "将当前页面所属模板及数据源结构保存为个人模板，可在工作流与模板库中直接复用。",
+    "baseTemplate": "基于模板：{{name}}",
+    "nameLabel": "模板名称",
+    "namePlaceholder": "例如：核心链路每日简报",
+    "nameRequired": "请输入模板名称",
+    "nameTooLong": "模板名称不能超过 {{max}} 个字符",
+    "saveAction": "保存模板",
+    "cancel": "取消",
+    "savedToast": "已保存个人模板「{{name}}」",
+    "saveFailed": "保存个人模板失败",
+    "badge": "个人模板",
+    "presetBadge": "预设模板",
+    "boundSlots": "已固定 {{count}} 个槽位",
+    "deleteUnsupported": "当前版本暂不支持删除个人模板",
+    "sourceFilterLabel": "模板来源",
+    "filterAll": "全部",
+    "filterPersonal": "个人模板",
+    "filterPreset": "预设模板",
+    "sectionTitle": "个人模板",
+    "presetSectionTitle": "预设模板",
+    "emptyTitle": "还没有个人模板",
+    "emptyHint": "在任意基于模板生成的报告页点击「另存为模板」，即可沉淀可复用的个人模板。",
+    "lockedSource": "已锁定绑定"
   },
   "templates": {
     "searchLabel": "搜索模板",
@@ -119,11 +151,11 @@
       "latency-degradation": "接口延迟劣化分析",
       "pod-oom-restart": "容器 OOM 与异常重启复盘",
       "log-surge-analysis": "日志异常突增分析",
-      "daily-health-brief": "每日基础设施健康简报",
+      "daily-health-brief": "每日健康简报",
       "scheduled-inspection": "定时巡检结果",
       "k8s-cluster-audit": "K8s 集群资源与健康评估",
       "post-release-verify": "发布或变更后健康验证",
-      "capacity-forecast": "容量周报与磁盘写满预测",
+      "capacity-forecast": "容量周报与水位预测",
       "middleware-health": "数据库或中间件专项体检",
       "security-posture": "主机安全态势与合规周报",
       "cert-and-dep-expiry": "证书到期与外部依赖巡检"
@@ -141,13 +173,13 @@
       "latency-degradation": "慢响应定位：P50/P95/P99 分位、耗时分布与关键调用链瀑布",
       "pod-oom-restart": "Pod 异常重启：内存走势、重启前事件与工作负载明细",
       "log-surge-analysis": "日志突增排查：各级别占比、突增模式表格与样本上下文",
-      "daily-health-brief": "每日健康简报：环境评分卡、关键指标、遗留事件与异常摘要",
+      "daily-health-brief": "每日健康简报：事件与审批摘要、主机磁盘榜、服务健康明细及趋势",
       "scheduled-inspection": "定时巡检总结：通过/告警/失败饼图与新出现或恢复的变化",
       "k8s-cluster-audit": "Kubernetes 集群体检：节点就绪、工作负载副本与风险清单",
       "post-release-verify": "发布后回归核验：发布前后对比卡片与错误率变化曲线",
-      "capacity-forecast": "容量与磁盘预测：挂载点趋势曲线与预计触顶天数清单",
+      "capacity-forecast": "容量与水位预测：主机磁盘/服务内存趋势与当前、未来 7 天预测榜",
       "middleware-health": "中间件健康度：连接池与活跃实例状态概览",
-      "security-posture": "主机安全态势：告警级别分布、受影响主机与高危基线项",
+      "security-posture": "主机安全态势：高/中/低危分布、处置进度与高危检查清单",
       "cert-and-dep-expiry": "证书与依赖到期盘点：临期清单与建议操作"
     }
   },
@@ -297,7 +329,20 @@
       "platform": "平台数据",
       "report": "调查报告",
       "incident": "事件记录",
-      "inspection_run": "巡检结果"
+      "inspection_run": "巡检结果",
+      "brief_activity": "运营简报统计",
+      "brief_host_disk": "Edge 主机磁盘使用率",
+      "brief_security": "安全扫描汇总",
+      "get_service_overview": "服务健康概览",
+      "query_promql": "指标查询",
+      "query_traces": "链路检索",
+      "search_traces": "链路检索",
+      "query_logql": "日志查询",
+      "log_stats": "日志统计",
+      "log_samples": "日志样本",
+      "get_topology": "依赖拓扑",
+      "get_restarts": "重启记录",
+      "get_rca_candidates": "根因候选"
     },
     "counts": {
       "series": "{{value}} 条指标序列",
@@ -329,7 +374,16 @@
       "better": "好转",
       "high": "高危",
       "medium": "中危",
-      "low": "低危"
+      "low": "低危",
+      "healthy": "健康",
+      "fixed": "已修复",
+      "open": "未处置",
+      "down": "宕机",
+      "unhealthy": "异常",
+      "degraded": "降级",
+      "affected": "受影响",
+      "accepted": "已接受",
+      "ignored": "已忽略"
     },
     "checks": {
       "disk": "磁盘容量",
@@ -373,7 +427,11 @@
       "cpu": "CPU",
       "memory": "内存",
       "restarts": "重启次数",
-      "at": "时间"
+      "at": "时间",
+      "namespace": "命名空间",
+      "environment": "环境",
+      "error_rate": "错误率",
+      "p99_seconds": "P99 延迟"
     }
   },
   "ranking": {
@@ -453,7 +511,16 @@
       "metricTrend": "指标趋势",
       "waterline": "当前水位",
       "capacityTrend": "容量趋势",
-      "comparisonEvidence": "前后依据"
+      "comparisonEvidence": "前后依据",
+      "recentIncidents": "近期事件列表",
+      "hostDiskTop": "主机磁盘排行",
+      "serviceHealth": "服务健康明细",
+      "hostDiskTrend": "主机磁盘走势",
+      "serviceMemoryTrend": "服务内存走势",
+      "currentWaterlineTop": "当前水位排行",
+      "forecastWaterlineTop": "7 日预测排行",
+      "remediationProgress": "基线处置进度",
+      "highRiskFindings": "高危基线检查项"
     },
     "metrics": {
       "latest": "最新值",
@@ -475,6 +542,14 @@
       "latency": "{{prefix}}延迟{{suffix}}",
       "quantileLatency": "{{prefix}}{{quantile}} 延迟{{suffix}}",
       "series": "序列{{suffix}}"
+    },
+    "briefSlots": {
+      "alerts": "活跃告警",
+      "activeIncidents": "未解决事件",
+      "approvals": "待审批",
+      "incidents": "近 7 日事件",
+      "services": "服务健康",
+      "waterline": "主机磁盘水位"
     },
     "slots": {
       "conclusion": "调查指标",
@@ -510,7 +585,21 @@
       "backlog": "积压量",
       "severity": "严重程度",
       "expiry": "即将到期的证书",
-      "dependencies": "即将到期的依赖"
+      "dependencies": "即将到期的依赖",
+      "alerts": "告警概览",
+      "active_incidents": "活跃事件",
+      "approvals": "待审批事项",
+      "hosts": "主机列表",
+      "services": "服务列表",
+      "top": "重点关注排行",
+      "forecast": "未来 7 天预测",
+      "critical": "严重告警",
+      "high": "高危基线",
+      "fixed": "近 7 天已修复",
+      "scanned": "已扫描主机",
+      "progress": "修复处置率",
+      "findings": "基线检查明细",
+      "waterline": "当前水位"
     },
     "report": {
       "title": "调查报告",
@@ -549,6 +638,10 @@
       "checks": "巡检检查",
       "no_conclusive_checks": "本次没有可判定的巡检结果",
       "completed_checks_passed": "已执行的检查通过"
+    },
+    "evidence": {
+      "group_windows": "检查了 {{count}} 个时间窗",
+      "group_checks": "执行了 {{count}} 项常规检查"
     }
   }
 }

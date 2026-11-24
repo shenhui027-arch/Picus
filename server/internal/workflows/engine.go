@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -18,6 +19,7 @@ import (
 	"picus/internal/jobs"
 	"picus/internal/llm"
 	"picus/internal/notify"
+	"picus/internal/pages"
 	"picus/internal/redact"
 	"picus/internal/skills"
 )
@@ -319,7 +321,7 @@ func (m *Module) drive(ctx context.Context, runID int64) {
 			if byID[step.ID].Status != StepPending {
 				continue
 			}
-			ready, live, otherBranch := true, false, false
+			ready, live, otherBranch, failedParent := true, false, false, false
 			for _, edge := range def.Edges {
 				if edge.To != step.ID {
 					continue
@@ -334,6 +336,7 @@ func (m *Module) drive(ctx context.Context, runID int64) {
 					break
 				}
 				if source.Status != StepSucceeded {
+					failedParent = failedParent || source.Status == StepFailed || source.Status == StepUnknown
 					continue
 				}
 				if source.Type == StepCondition {
@@ -359,7 +362,7 @@ func (m *Module) drive(ctx context.Context, runID int64) {
 			if next.reasonCode != "" {
 				break
 			}
-			if !live {
+			if !live && !(step.Type == StepPage && failedParent && !otherBranch) {
 				reason := "upstream"
 				if otherBranch {
 					reason = "branch"
@@ -381,6 +384,9 @@ func (m *Module) drive(ctx context.Context, runID int64) {
 					m.log.Error("start workflow step", "run", runID, "step", chosen.ID, "error", next.err)
 				}
 				return
+			}
+			if next.saved {
+				continue
 			}
 			saveCtx, cancel := context.WithTimeout(ctx, saveTimeout)
 			err := saveStep(saveCtx, m.pool, runID, chosen.ID, next, nil, 0)
@@ -438,6 +444,7 @@ type outcome struct {
 	reasonParams map[string]any
 	wait         *waitState
 	err          error // persistence failed before an executor could be called
+	saved        bool  // the step and its dashboard were committed together
 }
 
 // execute runs one step. It first marks the step running with its resolved input (the config with
@@ -507,12 +514,28 @@ func (m *Module) execute(ctx context.Context, run Run, def Definition, step Step
 			return badInput(err)
 		}
 		result = m.runQuery(stepCtx, cfg)
+	case StepPage:
+		var cfg PageConfig
+		if err := decodeConfig(raw, &cfg); err != nil {
+			return badInput(err)
+		}
+		result = m.runPage(stepCtx, run, step.ID, cfg, m.pageSources(run, def, step.ID, steps), true)
 	case StepAI:
 		var cfg AIConfig
 		if err := decodeConfig(raw, &cfg); err != nil {
 			return badInput(err)
 		}
-		result = m.runAI(stepCtx, cfg, time.Duration(seconds)*time.Second)
+		var tools []agent.Tool
+		var receipt atomic.Pointer[pages.Receipt]
+		if cfg.Page != nil && m.deps.Pages != nil {
+			tools = append(tools, m.workflowPageTool(stepCtx, run, step.ID, *cfg.Page, m.pageSources(run, def, step.ID, steps), &receipt))
+		}
+		result = m.runAI(stepCtx, cfg, time.Duration(seconds)*time.Second, tools...)
+		if output, ok := result.output.(map[string]any); ok {
+			if published := receipt.Load(); published != nil {
+				output["page"] = published
+			}
+		}
 	case StepNotify:
 		var cfg NotifyConfig
 		if err := decodeConfig(raw, &cfg); err != nil {
@@ -535,7 +558,9 @@ func (m *Module) execute(ctx context.Context, run Run, def Definition, step Step
 	default:
 		result = failed("internal", nil)
 	}
-	if (step.Type == StepQuery || step.Type == StepAI) && errors.Is(stepCtx.Err(), context.DeadlineExceeded) {
+	if (step.Type == StepQuery || step.Type == StepAI || step.Type == StepPage) &&
+		!result.saved && errors.Is(stepCtx.Err(), context.DeadlineExceeded) {
+		result.err = nil
 		result.status, result.reasonCode, result.reasonParams, result.wait = StepFailed, "timeout", nil, nil
 	}
 	return result
@@ -570,7 +595,7 @@ func buildScope(run Run, steps []RunStep) scope {
 // decoded when it is JSON, else the text}. An *agent.UserError fails the step with tool_error and
 // its message; any other error with internal (and is logged).
 func (m *Module) runQuery(ctx context.Context, cfg QueryConfig) outcome {
-	for _, tool := range m.deps.Tools {
+	for _, tool := range m.queryTools() {
 		if tool.Name != cfg.Tool || !workflowUser.Can(tool.MinRole) {
 			continue
 		}
@@ -669,7 +694,7 @@ func runCondition(left, right any, op string) outcome {
 // "skill_gaps" when the skill asks for unavailable tools}.
 // completed -> succeeded; failed -> model_error; limit -> agent_stopped; cancelled -> agent_cancelled.
 // Each outcome keeps the text so far in the output.
-func (m *Module) runAI(ctx context.Context, cfg AIConfig, timeout time.Duration) outcome {
+func (m *Module) runAI(ctx context.Context, cfg AIConfig, timeout time.Duration, extra ...agent.Tool) outcome {
 	if m.deps.Models == nil || m.deps.Runner == nil {
 		return failed("no_model", nil)
 	}
@@ -715,7 +740,7 @@ func (m *Module) runAI(ctx context.Context, cfg AIConfig, timeout time.Duration)
 	prompt, _ := redact.String(cfg.Prompt)
 	res, err := m.deps.Runner.Run(ctx, agent.Request{Kind: agent.KindWorkflow, User: workflowUser, Model: client, ModelName: model.Name,
 		ContextWindow: model.ContextWindow, Instructions: instructions, History: []llm.Message{{Role: llm.RoleUser, Text: prompt}},
-		Tools: append(slices.Clone(m.deps.Tools), skill.Tools...), Limits: agent.Limits{MaxDuration: min(timeout, 15*time.Minute)}})
+		Tools: append(append(slices.Clone(m.deps.Tools), skill.Tools...), extra...), Limits: agent.Limits{MaxDuration: min(timeout, 15*time.Minute)}})
 	if err != nil {
 		m.log.Error("start workflow agent", "error", err)
 		return failed("internal", nil)

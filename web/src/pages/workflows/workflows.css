@@ -33,6 +33,7 @@
 .picus-wf .react-flow__minimap-node.wf-mm-query { fill: var(--color-wf-query); }
 .picus-wf .react-flow__minimap-node.wf-mm-condition { fill: var(--color-wf-condition); }
 .picus-wf .react-flow__minimap-node.wf-mm-ai { fill: var(--color-wf-ai); }
+.picus-wf .react-flow__minimap-node.wf-mm-page { fill: var(--color-wf-page); }
 .picus-wf .react-flow__minimap-node.wf-mm-notify { fill: var(--color-wf-notify); }
 .picus-wf .react-flow__minimap-node.wf-mm-propose { fill: var(--color-wf-propose); }
 .picus-wf .react-flow__minimap-node.wf-mm-wait { fill: var(--color-wf-wait); }

@@ -5,9 +5,11 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatClock } from '../../lib/format';
-import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Spinner, Swap, toast, Tooltip, useKept } from '../../ui';
+import { Badge, Button, buttonClass, ConfirmDialog, EmptyState, IconButton, Spinner, Swap, toast, Tooltip, useKept } from '../../ui';
 import { useCanOperate } from '../actions/parts';
 import { cx } from '../../ui/cx';
+import { PageArtifactCard } from '../assistant/PageCard';
+import type { PageReceipt } from '../assistant/types';
 import { useTimezone } from '../incidents/time';
 import { CopyButton } from '../mcp/parts';
 import { runActive, useCancelRun, useCatalog, useRun, useVersion, type Definition, type Run, type RunStep, type SkillGap } from './api';
@@ -67,6 +69,18 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+function extractPageReceipt(step: RunStep | undefined): PageReceipt | null {
+  if (!step?.output || typeof step.output !== 'object' || Array.isArray(step.output)) return null;
+  const out = step.output as Record<string, unknown>;
+  const candidate = step.type === 'page' ? out : step.type === 'ai' ? out.page : null;
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return null;
+  const obj = candidate as Record<string, unknown>;
+  if (typeof obj.page_id === 'number' && typeof obj.version === 'number' && typeof obj.path === 'string') {
+    return obj as unknown as PageReceipt;
+  }
+  return null;
+}
+
 /** One step of the run: its state, why, what went in and what came out. */
 function StepDetail({ node, step, run, onClose }: { node: WfNode; step: RunStep | undefined; run: Run; onClose: () => void }) {
   const { t } = useTranslation('workflows');
@@ -79,6 +93,11 @@ function StepDetail({ node, step, run, onClose }: { node: WfNode; step: RunStep 
   const status = isTrigger ? null : step?.status ?? (run.status === 'skipped' ? 'skipped' : 'pending');
   const output = step?.output as Record<string, unknown> | null | undefined;
   const requestID = type === 'propose' && output && typeof output.request_id === 'number' ? output.request_id : null;
+  const pageReceipt = !isTrigger ? extractPageReceipt(step) : null;
+  const pageIssues =
+    step?.reason_code === 'page_invalid' && Array.isArray(step.reason_params?.issues)
+      ? (step.reason_params.issues as { at?: string; code?: string; hint?: string }[])
+      : [];
   const clock = (at: string | null | undefined) => (at ? formatClock(at, timezone, true) : '—');
   return (
     <div key={node.id} className="ui-swap flex h-full flex-col">
@@ -114,12 +133,34 @@ function StepDetail({ node, step, run, onClose }: { node: WfNode; step: RunStep 
               <Fact label={t('detail.duration')}>{elapsed(step?.started_at ?? null, step?.finished_at ?? null)}</Fact>
             </dl>
             {step?.reason_code && (
-              <p className={cx(
-                'ui-reveal m-0 rounded-lg border px-3 py-2 text-[13px] leading-5',
+              <div className={cx(
+                'ui-reveal rounded-lg border px-3 py-2 text-[13px] leading-5',
                 step.status === 'failed' && step.reason_code !== 'cancelled' ? 'border-bad-line bg-bad-soft text-bad-text' : step.reason_code === 'cancelled' || step.status === 'skipped' ? 'border-line bg-panel-2 text-muted' : 'border-warn/40 bg-warn-soft text-warn',
               )}>
-                {reason(step.reason_code, step.reason_params)}
-              </p>
+                <p className="m-0">{reason(step.reason_code, step.reason_params)}</p>
+                {pageIssues.length > 0 && (
+                  <ul className="m-0 mt-1.5 flex list-disc flex-col gap-0.5 pl-4 text-xs">
+                    {pageIssues.map((iss, idx) => (
+                      <li key={idx}>
+                        {iss.at && <span className="mr-1 font-mono text-[11px] opacity-85">{iss.at}:</span>}
+                        <span>{t(`issue.${iss.code ?? ''}`, { defaultValue: iss.hint || iss.code || '' })}</span>
+                        {iss.hint && <span className="ml-1 opacity-80">({iss.hint})</span>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            {pageReceipt && (
+              <section className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="m-0 text-xs font-semibold text-muted">{t('detail.generatedPage')}</h3>
+                  <span className="font-mono text-[11px] tabular-nums text-dim">
+                    {t('detail.pageVersion', { version: pageReceipt.version })}
+                  </span>
+                </div>
+                <PageArtifactCard receipt={pageReceipt} />
+              </section>
             )}
             {requestID !== null && (
               <Link
@@ -169,7 +210,9 @@ function RunCanvas({ run, definition, notice }: { run: Run; definition: Definiti
   // The graph is the run's version and does not change while the run is polled; only the states do.
   const [graph] = useState(() => {
     const flow = toFlow(definition);
-    const first = (run.steps ?? []).find(step => step.status === 'failed' || step.status === 'waiting_approval');
+    const first =
+      (run.steps ?? []).find(step => step.status === 'failed' || step.status === 'waiting_approval') ??
+      (run.steps ?? []).find(step => extractPageReceipt(step) !== null);
     return { nodes: flow.nodes.map(node => (node.id === first?.step_id ? { ...node, selected: true } : node)), edges: flow.edges };
   });
   const [nodes, setNodes] = useState<WfNode[]>(graph.nodes);
@@ -236,6 +279,7 @@ export function RunPage() {
     );
   }
   const r = data!;
+  const producedPage = (r.steps ?? []).map(extractPageReceipt).find((p): p is PageReceipt => p !== null) ?? null;
   // The reason names a step by its id; the person knows it by the name on its card.
   const stepName = (id: unknown) => r.steps?.find(step => step.step_id === id)?.name || definition?.steps.find(step => step.id === id)?.name || id;
   const reasonParams = r.reason_params?.step ? { ...r.reason_params, step: stepName(r.reason_params.step) } : r.reason_params;
@@ -259,6 +303,12 @@ export function RunPage() {
           )}
         </span>
         <span className="ml-auto flex items-center gap-2">
+          {producedPage && (
+            <Link to={producedPage.path} className={buttonClass({ variant: 'primary', size: 'sm' })}>
+              <span>{t('detail.openPage', { version: producedPage.version })}</span>
+              <ArrowUpRight size={13} aria-hidden />
+            </Link>
+          )}
           {canOperate && runActive(r.status) && (
             <Button variant="danger" disabled={cancel.isPending} onClick={() => setCancelling(true)}>{cancel.isPending ? <Spinner /> : <CircleStop size={14} aria-hidden />}{t('run.cancel')}</Button>
           )}

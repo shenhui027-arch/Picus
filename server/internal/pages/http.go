@@ -24,6 +24,8 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("GET "+base+"/templates", "viewer", func(w http.ResponseWriter, _ *http.Request, _ auth.User) {
 		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": Templates()})
 	})
+	r.Handle("GET "+base+"/personal-templates", "viewer", s.listPersonalTemplates)
+	r.Handle("POST "+base+"/{id}/templates", "viewer", s.savePersonalTemplate)
 	r.Handle("GET "+base+"/{id}", "viewer", s.detail)
 	r.Handle("GET "+base+"/{id}/versions/{version}", "viewer", s.detail)
 	r.Handle("PATCH "+base+"/{id}/visibility", "viewer", s.visibility)
@@ -281,7 +283,7 @@ func (s *Service) detail(w http.ResponseWriter, r *http.Request, u auth.User) {
 	p.Snapshot, p.Partial = shown, partial
 	p.Title, p.Summary = shown.Header.Title, shown.Header.Summary
 	p.TitleKey, p.SummaryKey = shown.Header.TitleKey, shown.Header.SummaryKey
-	if template, ok := Template(p.TemplateKey); ok {
+	if template, ok := templateVersion(p.TemplateKey, p.TemplateVersion); ok {
 		p.TemplateTitle, p.TemplateTitleKey = template.Title, template.titleKey()
 	}
 	if !headerAllowed {

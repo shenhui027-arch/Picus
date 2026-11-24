@@ -1,6 +1,9 @@
 package pages
 
-import "slices"
+import (
+	"cmp"
+	"slices"
+)
 
 // PageTemplate declares the data and layout shared by the template library and publishers.
 // Cover lists stable block keys in display order. Example marks a template preview.
@@ -21,7 +24,8 @@ type PageTemplate struct {
 
 type TemplateSlot struct {
 	Key      string       `json:"key"`
-	Label    string       `json:"label"`
+	Label    string       `json:"label,omitempty"`
+	LabelKey string       `json:"label_key,omitempty"`
 	Required bool         `json:"required"`
 	Sources  []SlotSource `json:"sources"`
 }
@@ -45,6 +49,8 @@ type TemplateBlock struct {
 	Orientation   string   `json:"orientation,omitempty"`
 	Width         string   `json:"width"`
 	Fold          bool     `json:"fold,omitempty"`
+	Columns       []string `json:"columns,omitempty"`
+	Unit          string   `json:"unit,omitempty"`
 	Slots         []string `json:"slots"`
 	OptionalSlots []string `json:"optional_slots,omitempty"`
 }
@@ -79,18 +85,19 @@ func (t PageTemplate) bind(bindings map[string]TemplateBinding, sources map[stri
 	bound := make(map[string]bool, len(t.Slots))
 	for _, slot := range t.Slots {
 		known[slot.Key] = true
+		label := cmp.Or(slot.Label, slot.Key)
 		binding, ok := bindings[slot.Key]
 		if !ok {
 			layout.Missing = append(layout.Missing, slot.Key)
 			if slot.Required && !conversion && !(allowRequiredGaps && (t.Key == "rca-investigation" || t.Key == "scheduled-inspection")) {
-				addIssue(slot.Key, "template_slot_required", slot.Label)
+				addIssue(slot.Key, "template_slot_required", label)
 			}
 			continue
 		}
 		source, ok := sources[binding.Ref]
 		switch {
 		case !ok || binding.Ref == "":
-			addIssue(slot.Key, "ref_not_found", slot.Label)
+			addIssue(slot.Key, "ref_not_found", label)
 		case source.Expired:
 			addIssue(slot.Key, "ref_expired", "query the source again")
 		case source.Forbidden:
@@ -98,7 +105,7 @@ func (t PageTemplate) bind(bindings map[string]TemplateBinding, sources map[stri
 		case !slices.ContainsFunc(slot.Sources, func(choice SlotSource) bool {
 			return (choice.Kind == source.Kind || choice.Kind == "*") && choice.Pick == binding.Pick
 		}):
-			addIssue(slot.Key, "template_slot_mismatch", slot.Label)
+			addIssue(slot.Key, "template_slot_mismatch", label)
 		default:
 			bound[slot.Key] = true
 		}
@@ -151,6 +158,18 @@ func Template(key string) (PageTemplate, bool) {
 	return PageTemplate{}, false
 }
 
+func templateVersion(key string, version int) (PageTemplate, bool) {
+	if t, ok := Template(key); ok && (version == 0 || version == t.Version) {
+		return t, true
+	}
+	for _, t := range briefTemplatesV1 {
+		if t.Key == key && t.Version == version {
+			return cloneTemplate(t), true
+		}
+	}
+	return PageTemplate{}, false
+}
+
 func cloneTemplate(t PageTemplate) PageTemplate {
 	t.Entrypoints = slices.Clone(t.Entrypoints)
 	t.Skills = append([]string{}, t.Skills...)
@@ -163,6 +182,7 @@ func cloneTemplate(t PageTemplate) PageTemplate {
 	for i := range t.Blocks {
 		t.Blocks[i].Slots = slices.Clone(t.Blocks[i].Slots)
 		t.Blocks[i].OptionalSlots = slices.Clone(t.Blocks[i].OptionalSlots)
+		t.Blocks[i].Columns = slices.Clone(t.Blocks[i].Columns)
 	}
 	t.Example = true
 	return t
@@ -296,23 +316,23 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		Cover: []string{"metrics", "levels", "patterns"},
 	},
 	{
-		Key: "daily-health-brief", Version: 1, Title: "每日基础设施健康简报",
+		Key: "daily-health-brief", Version: 2, Title: "每日健康简报",
 		Entrypoints: []string{"scheduled_workflow"},
 		Slots: []TemplateSlot{
-			required("health", "设备、K8s、服务与安全合格率", SlotSource{"health", "health"}),
-			required("incidents", "近 7 日事件分布", platform("categories")),
-			required("restarts", "24 小时重启数", SlotSource{"get_restarts", "count"}, platform("restart_count")),
-			required("components", "组件检查", platform("checks")),
-			optional("exceptions", "异常对象", platform("rows")),
+			{Key: "alerts", LabelKey: "pages.briefSlots.alerts", Required: true, Sources: []SlotSource{{"brief_activity", "alerts"}}},
+			{Key: "active_incidents", LabelKey: "pages.briefSlots.activeIncidents", Required: true, Sources: []SlotSource{{"brief_activity", "active_incidents"}}},
+			{Key: "approvals", LabelKey: "pages.briefSlots.approvals", Required: true, Sources: []SlotSource{{"brief_activity", "approvals"}}},
+			{Key: "incidents", LabelKey: "pages.briefSlots.incidents", Required: true, Sources: []SlotSource{{"brief_activity", "categories"}}},
+			{Key: "services", LabelKey: "pages.briefSlots.services", Required: true, Sources: []SlotSource{{"get_service_overview", "rows"}}},
+			{Key: "waterline", LabelKey: "pages.briefSlots.waterline", Required: true, Sources: []SlotSource{{"brief_host_disk", "categories"}, prom("vector.topk")}},
 		},
 		Blocks: []TemplateBlock{
-			{Key: "score", Type: "scorecard", Width: "one-third", Slots: []string{"health"}},
-			{Key: "metrics", Type: "stats", Width: "two-thirds", Slots: []string{"health", "incidents", "restarts"}},
-			{Key: "incidents", Type: "chart", Kind: "stacked_bar", Width: "two-thirds", Slots: []string{"incidents"}},
-			{Key: "exceptions", Type: "table", Width: "one-third", Slots: []string{"exceptions"}},
-			{Key: "components", Type: "checklist", Width: "full", Slots: []string{"components"}},
+			{Key: "metrics", Type: "stats", Width: "full", Slots: []string{"alerts", "active_incidents", "approvals"}},
+			{Key: "incidents", Type: "chart", Kind: "bar", Width: "half", Title: "近 7 日事件", Unit: "count", Slots: []string{"incidents"}},
+			{Key: "waterline", Type: "chart", Kind: "bar", Width: "half", Title: "主机磁盘水位 Top 10", Unit: "%", Orientation: "horizontal", Slots: []string{"waterline"}},
+			{Key: "services", Type: "table", Width: "full", Title: "服务健康", Columns: []string{"name", "namespace", "environment", "status", "error_rate", "p99_seconds"}, Slots: []string{"services"}},
 		},
-		Cover: []string{"score", "metrics", "incidents", "exceptions"},
+		Cover: []string{"metrics", "waterline", "incidents"},
 	},
 	{
 		Key: "scheduled-inspection", Version: 1, Title: "定时巡检结果",
@@ -373,24 +393,21 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		Cover: []string{"conclusion", "comparison", "error_rate"},
 	},
 	{
-		Key: "capacity-forecast", Version: 1, Title: "容量周报与磁盘写满预测",
+		Key: "capacity-forecast", Version: 2, Title: "容量周报与水位预测",
 		Entrypoints: []string{"scheduled_workflow", "assistant"}, Skills: []string{"disk-growth"},
 		Slots: []TemplateSlot{
-			required("mounts", "挂载点水位", platform("rows")),
-			required("growth", "近 7 日磁盘增速和剩余天数", platform("categories"), prom("vector.topk")),
-			required("forecast", "14 日历史与预测", platform("series"), prom("series")),
-			optional("resource_p95", "CPU 与内存 P95", platform("metrics")),
-			optional("actions", "建议动作", platform("actions")),
+			required("hosts", "主机磁盘水位趋势", prom("series")),
+			required("services", "服务内存水位趋势", prom("series")),
+			required("top", "当前水位 Top 10", prom("vector.topk")),
+			required("forecast", "未来 14 日水位预测", prom("vector.topk")),
 		},
 		Blocks: []TemplateBlock{
-			{Key: "risk", Type: "callout", Width: "full", Slots: []string{"mounts", "growth", "forecast"}},
-			{Key: "metrics", Type: "stats", Width: "full", Slots: []string{"mounts", "growth"}, OptionalSlots: []string{"resource_p95"}},
-			{Key: "mounts", Type: "table", Width: "full", Slots: []string{"mounts", "growth"}},
-			{Key: "forecast", Type: "chart", Kind: "line", Width: "two-thirds", Slots: []string{"forecast"}},
-			{Key: "growth", Type: "chart", Kind: "bar", Width: "one-third", Slots: []string{"growth"}},
-			{Key: "actions", Type: "action_list", Width: "full", Slots: []string{"actions"}},
+			{Key: "hosts", Type: "chart", Kind: "line", Width: "half", Title: "主机磁盘水位趋势", Unit: "%", Slots: []string{"hosts"}},
+			{Key: "services", Type: "chart", Kind: "line", Width: "half", Title: "服务内存水位趋势", Unit: "%", Slots: []string{"services"}},
+			{Key: "top", Type: "chart", Kind: "bar", Width: "half", Title: "当前水位 Top 10", Unit: "%", Orientation: "horizontal", Slots: []string{"top"}},
+			{Key: "forecast", Type: "chart", Kind: "bar", Width: "half", Title: "14 日后预计水位 Top 10", Unit: "%", Orientation: "horizontal", Slots: []string{"forecast"}},
 		},
-		Cover: []string{"metrics", "forecast", "mounts"},
+		Cover: []string{"hosts", "services", "top", "forecast"},
 	},
 	{
 		Key: "middleware-health", Version: 1, Title: "数据库或中间件专项体检",
@@ -417,24 +434,22 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		Cover: []string{"metrics", "connections", "instance"},
 	},
 	{
-		Key: "security-posture", Version: 1, Title: "主机安全态势与合规周报",
+		Key: "security-posture", Version: 2, Title: "主机安全态势与合规周报",
 		Entrypoints: []string{"security_scan", "scheduled_workflow"},
 		Slots: []TemplateSlot{
-			required("coverage", "扫描覆盖与基线检查", SlotSource{"security", "security"}),
-			required("severity", "严重、高、中、低风险数", platform("metrics")),
-			required("hosts", "主机和风险分类分布", platform("categories")),
-			required("findings", "主机与分类明细", platform("rows")),
-			optional("previous", "上周风险快照", platform("metrics")),
+			required("critical", "未处理严重发现", SlotSource{"brief_security", "critical"}),
+			required("high", "未处理高危发现", SlotSource{"brief_security", "high"}),
+			required("fixed", "本周已修复高危发现", SlotSource{"brief_security", "fixed"}),
+			required("scanned", "本周已扫描主机", SlotSource{"brief_security", "scanned"}),
+			required("progress", "本周处置进度", SlotSource{"brief_security", "categories"}),
+			required("findings", "严重和高危发现", SlotSource{"brief_security", "rows"}),
 		},
 		Blocks: []TemplateBlock{
-			{Key: "score", Type: "scorecard", Width: "one-third", Slots: []string{"coverage"}},
-			{Key: "severity", Type: "stats", Width: "two-thirds", Slots: []string{"severity"}},
-			{Key: "comparison", Type: "comparison", Width: "full", Slots: []string{"severity", "previous"}},
-			{Key: "hosts", Type: "chart", Kind: "stacked_bar", Width: "two-thirds", Slots: []string{"hosts"}},
-			{Key: "categories", Type: "chart", Kind: "pie", Width: "one-third", Slots: []string{"hosts"}},
-			{Key: "findings", Type: "table", Width: "full", Slots: []string{"findings"}},
+			{Key: "severity", Type: "stats", Width: "full", Slots: []string{"critical", "high", "fixed", "scanned"}},
+			{Key: "progress", Type: "chart", Kind: "donut", Width: "one-third", Title: "高危发现处置进度", Slots: []string{"progress"}},
+			{Key: "findings", Type: "table", Width: "two-thirds", Title: "严重和高危发现", Columns: []string{"host", "rule", "severity", "status", "title"}, Slots: []string{"findings"}},
 		},
-		Cover: []string{"severity", "hosts", "findings"},
+		Cover: []string{"severity", "progress", "findings"},
 	},
 	{
 		Key: "cert-and-dep-expiry", Version: 1, Title: "证书到期与外部依赖巡检",

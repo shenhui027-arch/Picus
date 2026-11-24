@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  BookmarkPlus,
   ExternalLink,
   Globe,
   History,
@@ -27,6 +28,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Tooltip,
   toast,
 } from '../../ui';
 import { Ago } from '../../ui/Time';
@@ -41,6 +43,7 @@ import {
 } from './api';
 import { PageView } from './blocks/PageView';
 import { usePageLabels } from './labels';
+import { SaveTemplateDialog } from './SaveTemplateDialog';
 import { ShareDialog } from './ShareDialog';
 
 function DetailSkeleton() {
@@ -84,6 +87,7 @@ export function ReportDetailPage() {
   const restorePage = useRestorePage();
 
   const [shareOpen, setShareOpen] = useState(false);
+  const [saveTplOpen, setSaveTplOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const page = detail.data;
@@ -183,6 +187,12 @@ export function ReportDetailPage() {
     ? resolveLabel(page.template_title_key, page.template_title) ||
       (page.template_key ? t(`templates.titles.${page.template_key}`, { defaultValue: '' }) : '')
     : '';
+  const canSaveTemplate = Boolean(page && page.template_key && !page.partial);
+  const saveTemplateDisabledTip = !page?.template_key
+    ? t('personalTemplates.noBaseTemplate')
+    : page.partial
+      ? t('personalTemplates.partialForbidden')
+      : '';
 
   return (
     <Page className="print:block print:px-0">
@@ -198,13 +208,13 @@ export function ReportDetailPage() {
 
           <div className="flex flex-wrap items-center gap-1.5">
             {page && versionOptions.length > 0 && (
-              <div className="w-28 shrink-0">
+              <div className="w-max shrink-0">
                 <Select
                   value={String(page.version)}
                   onValueChange={handleVersionChange}
                 >
                   <SelectTrigger
-                    className="h-7 font-mono text-xs"
+                    className="h-7 whitespace-nowrap font-mono text-xs"
                     aria-label={t('detail.versionLabel')}
                   >
                     <SelectValue />
@@ -230,6 +240,24 @@ export function ReportDetailPage() {
                 <span className="hidden sm:inline">{t('share.openSource')}</span>
                 <ExternalLink size={12} aria-hidden />
               </Link>
+            )}
+
+            {page && (
+              canSaveTemplate ? (
+                <Button size="sm" variant="secondary" onClick={() => setSaveTplOpen(true)}>
+                  <BookmarkPlus size={13} aria-hidden />
+                  <span className="hidden sm:inline">{t('personalTemplates.saveButton')}</span>
+                </Button>
+              ) : (
+                <Tooltip content={saveTemplateDisabledTip}>
+                  <span tabIndex={0} className="inline-flex">
+                    <Button size="sm" variant="secondary" disabled>
+                      <BookmarkPlus size={13} aria-hidden />
+                      <span className="hidden sm:inline">{t('personalTemplates.saveButton')}</span>
+                    </Button>
+                  </span>
+                </Tooltip>
+              )
             )}
 
             {page && (
@@ -356,6 +384,14 @@ export function ReportDetailPage() {
           version={page.version}
           open={shareOpen}
           onOpenChange={setShareOpen}
+        />
+      )}
+
+      {page && (
+        <SaveTemplateDialog
+          page={page}
+          open={saveTplOpen}
+          onOpenChange={setSaveTplOpen}
         />
       )}
 

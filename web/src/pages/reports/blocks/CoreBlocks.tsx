@@ -718,6 +718,8 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
   const [open, setOpen] = useState(false);
   const dot = evidenceStateDot[row.state] ?? 'bg-warn';
   const hasDetail = Boolean(row.summary);
+  const refs = row.refs && row.refs.length > 0 ? row.refs : [row.ref];
+  const mergedCount = row.count ?? (refs.length > 1 ? refs.length : 1);
 
   return (
     <li className="px-3 py-2 text-[12.5px] transition-colors hover:bg-panel-2/25">
@@ -730,10 +732,15 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
         <span className="shrink-0 rounded bg-panel-2 px-1.5 py-px text-[11px] font-medium text-muted">
           {toolLabel(row.tool)}
         </span>
+        {mergedCount > 1 && (
+          <span className="shrink-0 rounded bg-panel-2/70 px-1.5 py-px font-mono text-[10.5px] tabular-nums text-dim">
+            ×{mergedCount}
+          </span>
+        )}
         <span className="min-w-0 flex-1 break-words leading-5 text-fg">
           {formatFinding(row)}
         </span>
-        <RefChips refs={[row.ref]} className="shrink-0" />
+        <RefChips refs={refs} className="shrink-0" />
         {hasDetail && (
           <button
             type="button"
@@ -763,6 +770,10 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
   const primary = rows.filter(r => r.state !== 'normal' && r.state !== 'empty');
   const normal = rows.filter(r => r.state === 'normal');
   const empty = rows.filter(r => r.state === 'empty');
+  const countRows = (items: EvidenceRowData[]) =>
+    items.reduce((acc, row) => acc + (row.count ?? row.refs?.length ?? 1), 0);
+  const normalCount = data.counts?.normal ?? countRows(normal);
+  const emptyCount = data.counts?.empty ?? countRows(empty);
 
   return (
     <div className="flex flex-col gap-2">
@@ -774,7 +785,7 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
         </ul>
       )}
       {normal.length > 0 && (
-        <BlockFold title={t('evidence.foldedNormal', { count: normal.length })} count={normal.length} tone="ok">
+        <BlockFold title={t('evidence.foldedNormal', { count: normalCount })} count={normalCount} tone="ok">
           <ul className="m-0 flex list-none flex-col divide-y divide-panel-2/70 rounded-lg border border-panel-2/80 bg-bg/35 p-0">
             {normal.map((row, idx) => (
               <EvidenceRowItem key={`${row.ref}-${idx}`} row={row} />
@@ -783,7 +794,7 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
         </BlockFold>
       )}
       {empty.length > 0 && (
-        <BlockFold title={t('evidence.foldedEmpty', { count: empty.length })} count={empty.length}>
+        <BlockFold title={t('evidence.foldedEmpty', { count: emptyCount })} count={emptyCount}>
           <ul className="m-0 flex list-none flex-col divide-y divide-panel-2/70 rounded-lg border border-panel-2/80 bg-bg/35 p-0">
             {empty.map((row, idx) => (
               <EvidenceRowItem key={`${row.ref}-${idx}`} row={row} />
@@ -798,12 +809,20 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
 const statusBadgeTone: Record<string, Tone> = {
   pass: 'ok',
   ok: 'ok',
+  healthy: 'ok',
+  fixed: 'ok',
   recovered: 'ok',
   better: 'info',
+  accepted: 'info',
   warn: 'warn',
   warning: 'warn',
+  degraded: 'warn',
+  affected: 'warn',
   fail: 'bad',
   bad: 'bad',
+  open: 'bad',
+  down: 'bad',
+  unhealthy: 'bad',
   critical: 'bad',
   new: 'bad',
   worse: 'bad',
@@ -811,6 +830,7 @@ const statusBadgeTone: Record<string, Tone> = {
   medium: 'warn',
   low: 'info',
   nodata: 'neutral',
+  ignored: 'neutral',
   unknown: 'neutral',
 };
 
@@ -840,6 +860,12 @@ export function TableBlock({
       return <span className="text-dim">—</span>;
     }
     if (typeof value === 'number') {
+      if (colKey === 'error_rate') {
+        return formatMetricValue(value, value > 1 ? '%' : 'ratio');
+      }
+      if (colKey === 'p99_seconds') {
+        return formatMetricValue(value, 's');
+      }
       return formatMetricValue(value);
     }
     if (typeof value === 'boolean') {

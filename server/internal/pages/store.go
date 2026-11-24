@@ -69,7 +69,8 @@ type Publication struct {
 	OwnerID, RunID, CreatedBy                  *int64
 	Snapshot                                   Snapshot
 	Document                                   Document
-	templateVersion                            int
+	LayoutBindings                             map[string]SlotSource
+	TemplateVersion                            int
 	frozenCover                                []byte
 }
 
@@ -81,6 +82,12 @@ var errForbidden = errors.New("page operation forbidden")
 func (s *Service) Publish(ctx context.Context, tx pgx.Tx, in Publication) error {
 	if in.SourceID <= 0 || in.PublishKey == "" || in.Actor == "" {
 		return errors.New("publication requires source, stable key and actor")
+	}
+	if in.MinRole == "" {
+		in.MinRole = "viewer"
+	}
+	if in.Language == "" {
+		in.Language = "zh-CN"
 	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
 		"pages:"+in.SourceType+":"+strconv.FormatInt(in.SourceID, 10)); err != nil {
@@ -94,6 +101,17 @@ func (s *Service) Publish(ctx context.Context, tx pgx.Tx, in Publication) error 
 	case err == nil:
 		if in.PageID != 0 && in.PageID != existing {
 			return errNotFound
+		}
+		if in.Kind == "brief" && in.SourceType == "workflow_run" {
+			var version int
+			err := tx.QueryRow(ctx, `SELECT v.version FROM pages p JOIN page_versions v
+				ON v.page_id = p.id AND v.version = p.current_version
+				WHERE p.id = $1 AND p.deleted_at IS NULL AND v.publish_key = $2 FOR UPDATE OF p`,
+				existing, in.PublishKey).Scan(&version)
+			if err != nil {
+				return err
+			}
+			return s.saveVersion(ctx, tx, existing, version, in)
 		}
 		return nil
 	case !errors.Is(err, pgx.ErrNoRows):
@@ -114,12 +132,6 @@ func (s *Service) Publish(ctx context.Context, tx pgx.Tx, in Publication) error 
 	}
 	if deletedAt != nil {
 		return errNotFound
-	}
-	if in.MinRole == "" {
-		in.MinRole = "viewer"
-	}
-	if in.Language == "" {
-		in.Language = "zh-CN"
 	}
 	if id == 0 {
 		visibility := "platform"
@@ -146,7 +158,7 @@ func (s *Service) RepublishStatus(ctx context.Context, tx pgx.Tx, sourceType str
 	err := tx.QueryRow(ctx, `SELECT p.id, p.kind, v.language, v.min_role, v.doc, v.resolved, v.object, v.run_id, v.template_key, v.template_version, v.cover
 		FROM pages p JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
 		WHERE p.source_type = $1 AND p.source_id = $2 AND p.deleted_at IS NULL`, sourceType, sourceID).
-		Scan(&in.PageID, &in.Kind, &in.Language, &in.MinRole, &doc, &resolved, &in.Object, &in.RunID, &in.TemplateKey, &in.templateVersion, &in.frozenCover)
+		Scan(&in.PageID, &in.Kind, &in.Language, &in.MinRole, &doc, &resolved, &in.Object, &in.RunID, &in.TemplateKey, &in.TemplateVersion, &in.frozenCover)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -184,27 +196,41 @@ func (s *Service) saveVersion(ctx context.Context, tx pgx.Tx, id int64, version 
 	}
 	cover := in.frozenCover
 	if cover == nil {
-		cover, err = json.Marshal(makeCover(in.Snapshot.Blocks, in.TemplateKey))
+		cover, err = json.Marshal(makeCover(in.Snapshot.Blocks, in.TemplateKey, in.TemplateVersion))
 		if err != nil {
 			return err
 		}
 	}
-	templateVersion := in.templateVersion
-	if in.TemplateKey != "" && templateVersion == 0 {
-		t, ok := Template(in.TemplateKey)
+	versionOfTemplate := in.TemplateVersion
+	if in.TemplateKey != "" {
+		t, ok := templateVersion(in.TemplateKey, versionOfTemplate)
 		if !ok {
 			return fmt.Errorf("unknown page template %q", in.TemplateKey)
 		}
-		templateVersion = t.Version
+		versionOfTemplate = t.Version
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO page_versions
-		(page_id, version, doc, resolved, run_id, created_by, publish_key, template_key, template_version, status, object, language, min_role, cover)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, id, version, doc, resolved, in.RunID, in.CreatedBy,
-		in.PublishKey, in.TemplateKey, templateVersion, in.Status, in.Object, in.Language, in.MinRole, cover); err != nil {
+	var layoutBindings any
+	if in.LayoutBindings != nil {
+		layoutBindings = in.LayoutBindings
+	}
+	written, err := tx.Exec(ctx, `INSERT INTO page_versions
+		(page_id, version, doc, resolved, run_id, created_by, publish_key, template_key, template_version, status, object, language, min_role, cover, layout_bindings)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+		ON CONFLICT (page_id, version) DO UPDATE SET doc = EXCLUDED.doc, resolved = EXCLUDED.resolved,
+			run_id = EXCLUDED.run_id, template_key = EXCLUDED.template_key, template_version = EXCLUDED.template_version,
+			status = EXCLUDED.status, object = EXCLUDED.object, language = EXCLUDED.language, min_role = EXCLUDED.min_role,
+			cover = EXCLUDED.cover, layout_bindings = EXCLUDED.layout_bindings
+			WHERE page_versions.publish_key = EXCLUDED.publish_key`, id, version, doc, resolved, in.RunID, in.CreatedBy,
+		in.PublishKey, in.TemplateKey, versionOfTemplate, in.Status, in.Object, in.Language, in.MinRole, cover, layoutBindings)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO page_publications (source_type, source_id, publish_key, page_id)
-		VALUES ($1,$2,$3,$4)`, in.SourceType, in.SourceID, in.PublishKey, id); err != nil {
+	if written.RowsAffected() == 0 {
+		return errors.New("page version belongs to another publication")
+	}
+	receipt, err := tx.Exec(ctx, `INSERT INTO page_publications (source_type, source_id, publish_key, page_id)
+		VALUES ($1,$2,$3,$4) ON CONFLICT (source_type, source_id, publish_key) DO NOTHING`, in.SourceType, in.SourceID, in.PublishKey, id)
+	if err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE pages SET current_version = $2, title = $3, summary = $4, object = $5,
@@ -212,6 +238,9 @@ func (s *Service) saveVersion(ctx context.Context, tx pgx.Tx, id int64, version 
 		WHERE id = $1`, id, version, in.Snapshot.Header.Title, in.Snapshot.Header.Summary, in.Object,
 		in.Status, cover, access, in.Language, in.MinRole); err != nil {
 		return err
+	}
+	if receipt.RowsAffected() == 0 {
+		return nil
 	}
 	return auth.AuditDetailIn(ctx, tx, in.Actor, "pages.publish", pageTarget(id), map[string]any{
 		"version": version, "source_type": in.SourceType, "source_id": in.SourceID,

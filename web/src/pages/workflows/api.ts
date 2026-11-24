@@ -5,7 +5,7 @@ import type { Coded } from '../../lib/coded';
 
 export type TriggerType = 'manual' | 'incident' | 'schedule';
 export type IncidentEvent = 'created' | 'reopened' | 'resolved';
-export type StepType = 'query' | 'condition' | 'ai' | 'notify' | 'propose' | 'wait';
+export type StepType = 'query' | 'condition' | 'ai' | 'page' | 'notify' | 'propose' | 'wait';
 export type ConditionOp = 'eq' | 'ne' | 'contains' | 'not_contains' | 'gt' | 'lt' | 'empty' | 'not_empty';
 
 export interface Position {
@@ -28,7 +28,10 @@ export interface Trigger {
 
 export interface QueryConfig { tool: string; args: Record<string, unknown> }
 export interface ConditionConfig { left: string; op: ConditionOp; right: string }
-export interface AIConfig { prompt: string; skill?: string }
+export interface AIPageConfig { template_key?: string }
+export interface AIConfig { prompt: string; skill?: string; page?: AIPageConfig }
+export interface PageBinding { ref: string; pick?: string }
+export interface PageConfig { template_key: string; bindings: Record<string, PageBinding> }
 /** `channel_id` 0 is every enabled channel. */
 export interface NotifyConfig { channel_id: number; title: string; text: string }
 /** `device_id` is a device, or a string holding one reference that resolves to one. */
@@ -47,6 +50,7 @@ export type Step = StepBase & (
   | { type: 'query'; config: QueryConfig }
   | { type: 'condition'; config: ConditionConfig }
   | { type: 'ai'; config: AIConfig }
+  | { type: 'page'; config: PageConfig }
   | { type: 'notify'; config: NotifyConfig }
   | { type: 'propose'; config: ProposeConfig }
   | { type: 'wait'; config: WaitConfig }
@@ -141,7 +145,7 @@ export type SkillGap = Coded;
 export interface Catalog { tools: Tool[]; actions: CatalogAction[]; channels: Channel[]; skill_gaps?: Record<string, SkillGap[]> }
 
 /** One thing wrong with a definition; `step` '' is the trigger or the graph as a whole. */
-export interface Issue { step: string; field?: string; code: string }
+export interface Issue { step: string; field?: string; code: string; hint?: string }
 
 export interface Version { version: number; created_by: string; created_at: string; definition?: Definition }
 
@@ -157,7 +161,7 @@ export interface WorkflowInput {
 }
 
 /** A built-in example to start a new workflow from, in the interface language. */
-export interface Template { key: string; name: string; description: string; definition: Definition }
+export interface Template { key: string; name: string; description: string; definition: Definition; can_enable?: boolean }
 
 /** The run has not ended: poll it. */
 export const runActive = (status: RunStatus | undefined) => status === 'queued' || status === 'running' || status === 'waiting';
@@ -259,6 +263,10 @@ function useWorkflowMutation<Input, Output>(request: (input: Input) => Promise<O
 }
 
 export const useCreateWorkflow = () => useWorkflowMutation((input: WorkflowInput) => api<Workflow>('/workflows', { method: 'POST', body: input }));
+export const useEnableTemplate = () =>
+  useWorkflowMutation(({ key, lang }: { key: string; lang: string }) =>
+    api<Workflow>(`/workflows/templates/${encodeURIComponent(key)}/enable?lang=${encodeURIComponent(lang)}`, { method: 'POST', body: {} }),
+  );
 export const useSaveWorkflow = (id: number | null) => useWorkflowMutation((input: WorkflowInput) => api<Workflow>(`/workflows/${id}`, { method: 'PUT', body: input }));
 export const useDeleteWorkflow = () => useWorkflowMutation((id: number) => api<void>(`/workflows/${id}`, { method: 'DELETE' }));
 export const useCancelRun = (id: number) => useWorkflowMutation((runID: number) => api<Run>(`/workflows/${id}/runs/${runID}/cancel`, { method: 'POST', body: {} }));

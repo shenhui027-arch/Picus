@@ -1,8 +1,11 @@
 import type { Edge as FlowEdge, Node as FlowNode } from '@xyflow/react';
-import type { Catalog, ConditionOp, Definition, Edge, Issue, Position, Step, StepType, Trigger } from './api';
+import type { PageTemplate, TemplateSlot } from '../reports/types';
+import type { AIConfig, Catalog, ConditionOp, Definition, Edge, Issue, Position, Step, StepOf, StepType, Trigger } from './api';
 
-/** The six kinds of step, in the order the palette lists them. */
-export const stepTypes: StepType[] = ['query', 'condition', 'ai', 'notify', 'propose', 'wait'];
+export const workflowStepRefPrefix = 'workflow_step:';
+
+/** The seven kinds of step, in the order the palette lists them. */
+export const stepTypes: StepType[] = ['query', 'condition', 'ai', 'page', 'notify', 'propose', 'wait'];
 export const ops: ConditionOp[] = ['eq', 'ne', 'contains', 'not_contains', 'gt', 'lt', 'empty', 'not_empty'];
 export const unary = (op: ConditionOp) => op === 'empty' || op === 'not_empty';
 export const severities = ['P1', 'P2', 'P3', 'P4'];
@@ -26,6 +29,7 @@ export function defaultTimeout(step: Step): number {
     case 'query': return 60;
     case 'condition': return 5;
     case 'ai': return 600;
+    case 'page': return 60;
     case 'notify': return 180;
     case 'propose': return 86400;
     case 'wait': return (step.config.seconds || 0) + 30;
@@ -36,7 +40,8 @@ export function defaultTimeout(step: Step): number {
 export const outputFields: Record<StepType, string[]> = {
   query: ['summary', 'data'],
   condition: ['result', 'left', 'right'],
-  ai: ['text', 'candidate', 'model', 'agent_run_id', 'tool_calls', 'status', 'stop_reason'],
+  ai: ['text', 'candidate', 'model', 'agent_run_id', 'tool_calls', 'status', 'stop_reason', 'page'],
+  page: ['page_id', 'version', 'path'],
   notify: ['deliveries'],
   propose: ['request_id', 'existing', 'status', 'decided_by', 'decision_note', 'exit_code', 'error_text'],
   wait: ['seconds'],
@@ -50,6 +55,7 @@ export function newStep(type: StepType, id: string, name: string, position: Posi
     case 'query': return { ...base, type, config: { tool: '', args: {} } };
     case 'condition': return { ...base, type, config: { left: '', op: 'eq', right: '' } };
     case 'ai': return { ...base, type, config: { prompt: '' } };
+    case 'page': return { ...base, type, config: { template_key: '', bindings: {} } };
     case 'notify': return { ...base, type, config: { channel_id: 0, title: '', text: '' } };
     case 'propose': return { ...base, type, config: { action: '', device_id: 0, params: {}, reason: '' } };
     case 'wait': return { ...base, type, config: { seconds: 60 } };
@@ -91,7 +97,12 @@ export function toEdge(edge: Edge): WfEdge {
 
 export function toFlow(def: Definition): { nodes: WfNode[]; edges: WfEdge[] } {
   const trigger: TriggerNode = { id: TRIGGER, type: 'trigger', position: def.trigger.position ?? { x: 0, y: 0 }, data: { trigger: def.trigger }, deletable: false };
-  const steps: StepNode[] = def.steps.map(step => ({ id: step.id, type: 'step', position: step.position ?? { x: 0, y: 0 }, data: { step } }));
+  const steps: StepNode[] = def.steps.map(step => ({
+    id: step.id,
+    type: 'step',
+    position: step.position ?? { x: 0, y: 0 },
+    data: { step: step.type === 'query' && step.config.args == null ? { ...step, config: { ...step.config, args: {} } } : step },
+  }));
   return { nodes: [trigger, ...steps], edges: def.edges.map(toEdge) };
 }
 
@@ -124,7 +135,22 @@ function cleanTrigger(trigger: Trigger): Trigger {
 function cleanStep(step: Step): Step {
   const out = { ...step } as Step;
   if (!out.timeout_seconds) delete out.timeout_seconds;
-  if (step.type === 'ai' && !step.config.skill) return { ...step, config: { prompt: step.config.prompt } };
+  if (step.type === 'ai') {
+    const config: AIConfig = { prompt: step.config.prompt };
+    if (step.config.skill) config.skill = step.config.skill;
+    if (step.config.page) {
+      config.page = step.config.page.template_key ? { template_key: step.config.page.template_key } : {};
+    }
+    return { ...out, type: 'ai', config };
+  }
+  if (step.type === 'page') {
+    const bindings = Object.fromEntries(
+      Object.entries(step.config.bindings ?? {})
+        .filter(([, binding]) => binding && binding.ref.trim() !== '')
+        .map(([slot, binding]) => [slot, binding.pick ? { ref: binding.ref, pick: binding.pick } : { ref: binding.ref }]),
+    );
+    return { ...out, type: 'page', config: { template_key: step.config.template_key, bindings } };
+  }
   if (step.type === 'propose') {
     // The server takes only filled-in parameters: an empty value is refused, not ignored.
     const params = Object.fromEntries(Object.entries(step.config.params).filter(([, value]) => value.trim() !== ''));
@@ -194,13 +220,37 @@ function hasCycle(def: Definition): boolean {
 
 const blank = (value: unknown) => value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
 
+/** Compatible pick selectors a query step can supply to a template slot (mirrors server validatePage). */
+export function compatibleSlotPicks(slot: TemplateSlot, queryStep: StepOf<'query'>): string[] {
+  const tool = queryStep.config.tool;
+  if (!tool) return [];
+  const rawInstant = queryStep.config.args?.instant;
+  const resolvedInstant = typeof rawInstant === 'boolean';
+  const instantVal = resolvedInstant ? rawInstant : false;
+  const picks: string[] = [];
+  for (const choice of slot.sources) {
+    if (choice.kind !== tool && choice.kind !== '*') continue;
+    if (tool === 'query_promql' && choice.pick !== '' && choice.pick !== 'count') {
+      const rangePick =
+        choice.pick === 'series' ||
+        choice.pick === 'histogram' ||
+        choice.pick.startsWith('series.');
+      const ok = (!resolvedInstant && rawInstant !== undefined) || instantVal !== rangePick;
+      if (!ok) continue;
+    }
+    if (!picks.includes(choice.pick)) picks.push(choice.pick);
+  }
+  return picks;
+}
+
 /**
  * What can be told before asking the server: nothing to run, required fields left empty, a loop,
  * steps nothing leads to. The server checks everything again and has the last word.
  */
-export function localIssues(def: Definition, catalog: Catalog | undefined): Issue[] {
+export function localIssues(def: Definition, catalog: Catalog | undefined, templatesByKey?: Map<string, PageTemplate>): Issue[] {
   const issues: Issue[] = [];
-  const add = (step: string, code: string, field?: string) => issues.push({ step, code, ...(field ? { field } : {}) });
+  const add = (step: string, code: string, field?: string, hint?: string) => issues.push({ step, code, ...(field ? { field } : {}), ...(hint ? { hint } : {}) });
+  const byID = new Map(def.steps.map(step => [step.id, step]));
   const { trigger } = def;
   if (trigger.type === 'incident' && !trigger.events?.length) add('', 'required', 'events');
   if (trigger.type === 'schedule') {
@@ -235,7 +285,44 @@ export function localIssues(def: Definition, catalog: Catalog | undefined): Issu
         break;
       case 'ai':
         required(step.config.prompt, 'prompt');
+        if (step.config.page?.template_key && templatesByKey && templatesByKey.size > 0 && !templatesByKey.has(step.config.page.template_key)) {
+          add(step.id, 'template_not_found', 'page.template_key');
+        }
         break;
+      case 'page': {
+        required(step.config.template_key, 'template_key');
+        const key = step.config.template_key;
+        if (!key || !templatesByKey || templatesByKey.size === 0) break;
+        const tpl = templatesByKey.get(key);
+        if (!tpl) {
+          add(step.id, 'template_not_found', 'template_key');
+          break;
+        }
+        const before = new Set(ancestorsOf(def.edges, step.id));
+        const bindings = step.config.bindings ?? {};
+        for (const slot of tpl.slots) {
+          const binding = bindings[slot.key];
+          if (!binding || blank(binding.ref)) {
+            if (slot.required) add(step.id, 'template_slot_required', `bindings.${slot.key}`, slot.label_key ?? slot.label);
+            continue;
+          }
+          if (!binding.ref.startsWith(workflowStepRefPrefix)) {
+            add(step.id, 'unknown_ref', `bindings.${slot.key}`);
+            continue;
+          }
+          const targetId = binding.ref.slice(workflowStepRefPrefix.length);
+          const source = byID.get(targetId);
+          if (!before.has(targetId) || !source || source.type !== 'query') {
+            add(step.id, 'unknown_ref', `bindings.${slot.key}`);
+            continue;
+          }
+          const picks = compatibleSlotPicks(slot, source);
+          if (picks.length === 0 || (binding.pick && !picks.includes(binding.pick))) {
+            add(step.id, 'template_slot_mismatch', `bindings.${slot.key}`, slot.label_key ?? slot.label);
+          }
+        }
+        break;
+      }
       case 'notify':
         if (!step.config.channel_id) add(step.id, 'required', 'channel_id');
         required(step.config.title, 'title');

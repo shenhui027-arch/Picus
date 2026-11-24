@@ -53,7 +53,39 @@
     "confirmDeleteHint": "「{{title}}」將進入軟刪除狀態，管理員可在 7 天內恢復。",
     "partialBadge": "部分可見",
     "deleteManagedBySource": "隨原調查或巡檢保留，不可單獨刪除",
-    "deleteForbidden": "僅建立者或管理員可刪除"
+    "deleteForbidden": "僅建立者或管理員可刪除",
+    "briefEmptyTitle": "還沒有生成任何簡報",
+    "briefEmptyHint": "從預設工作流啟用每日健康簡報、容量週報或安全週報後，自動生成的簡報看板會歸檔在這裡。",
+    "openWorkflows": "前往啟用預設工作流"
+  },
+  "personalTemplates": {
+    "saveButton": "另存為模板",
+    "noBaseTemplate": "該頁面未關聯基礎模板，無法另存",
+    "partialForbidden": "部分可見的頁面不能另存為模板",
+    "saveTitle": "另存為個人模板",
+    "saveHint": "將當前頁面所屬模板及資料來源結構儲存為個人模板，可在工作流與模板庫中直接複用。",
+    "baseTemplate": "基於模板：{{name}}",
+    "nameLabel": "模板名稱",
+    "namePlaceholder": "例如：核心鏈路每日簡報",
+    "nameRequired": "請輸入模板名稱",
+    "nameTooLong": "模板名稱不能超過 {{max}} 個字元",
+    "saveAction": "儲存模板",
+    "cancel": "取消",
+    "savedToast": "已儲存個人模板「{{name}}」",
+    "saveFailed": "儲存個人模板失敗",
+    "badge": "個人模板",
+    "presetBadge": "預設模板",
+    "boundSlots": "已固定 {{count}} 個槽位",
+    "deleteUnsupported": "當前版本暫不支援刪除個人模板",
+    "sourceFilterLabel": "模板來源",
+    "filterAll": "全部",
+    "filterPersonal": "個人模板",
+    "filterPreset": "預設模板",
+    "sectionTitle": "個人模板",
+    "presetSectionTitle": "預設模板",
+    "emptyTitle": "還沒有個人模板",
+    "emptyHint": "在任意基於模板生成的報告頁點選「另存為模板」，即可沉澱可複用的個人模板。",
+    "lockedSource": "已鎖定綁定"
   },
   "templates": {
     "searchLabel": "搜尋模板",
@@ -119,11 +151,11 @@
       "latency-degradation": "介面延遲劣化分析",
       "pod-oom-restart": "容器 OOM 與異常重啟復盤",
       "log-surge-analysis": "日誌異常突增分析",
-      "daily-health-brief": "每日基礎設施健康簡報",
+      "daily-health-brief": "每日健康簡報",
       "scheduled-inspection": "定時巡檢結果",
       "k8s-cluster-audit": "K8s 叢集資源與健康評估",
       "post-release-verify": "釋出或變更後健康驗證",
-      "capacity-forecast": "容量週報與磁碟寫滿預測",
+      "capacity-forecast": "容量週報與水位預測",
       "middleware-health": "資料庫或中介軟體專項體檢",
       "security-posture": "主機安全態勢與合規週報",
       "cert-and-dep-expiry": "證書到期與外部依賴巡檢"
@@ -141,13 +173,13 @@
       "latency-degradation": "慢響應定位：P50/P95/P99 分位、耗時分佈與關鍵呼叫鏈瀑布",
       "pod-oom-restart": "Pod 異常重啟：記憶體走勢、重啟前事件與工作負載明細",
       "log-surge-analysis": "日誌突增排查：各級別佔比、突增模式表格與樣本上下文",
-      "daily-health-brief": "每日健康簡報：環境評分卡、關鍵指標、遺留事件與異常摘要",
+      "daily-health-brief": "每日健康簡報：事件與審批摘要、主機磁碟榜、服務健康明細及趨勢",
       "scheduled-inspection": "定時巡檢總結：通過/告警/失敗餅圖與新出現或恢復的變化",
       "k8s-cluster-audit": "Kubernetes 叢集體檢：節點就緒、工作負載副本與風險清單",
       "post-release-verify": "釋出後迴歸核驗：釋出前後對比卡片與錯誤率變化曲線",
-      "capacity-forecast": "容量與磁碟預測：掛載點趨勢曲線與預計觸頂天數清單",
-      "middleware-health": "中介軟體健康度：連線池與活躍實例狀態概覽",
-      "security-posture": "主機安全態勢：告警級別分佈、受影響主機與高危基線項",
+      "capacity-forecast": "容量與水位預測：主機磁碟/服務記憶體趨勢與當前、未來 7 天預測榜",
+      "middleware-health": "中介軟體健康度：連線池與活躍例項狀態概覽",
+      "security-posture": "主機安全態勢：高/中/低危分佈、處置進度與高危檢查清單",
       "cert-and-dep-expiry": "證書與依賴到期盤點：臨期清單與建議操作"
     }
   },
@@ -297,7 +329,20 @@
       "platform": "平台數據",
       "report": "調查報告",
       "incident": "事件記錄",
-      "inspection_run": "巡檢結果"
+      "inspection_run": "巡檢結果",
+      "brief_activity": "運營簡報統計",
+      "brief_host_disk": "Edge 主機磁碟使用率",
+      "brief_security": "安全掃描彙總",
+      "get_service_overview": "服務健康概覽",
+      "query_promql": "指標查詢",
+      "query_traces": "鏈路檢索",
+      "search_traces": "鏈路檢索",
+      "query_logql": "日誌查詢",
+      "log_stats": "日誌統計",
+      "log_samples": "日誌樣本",
+      "get_topology": "依賴拓撲",
+      "get_restarts": "重啟記錄",
+      "get_rca_candidates": "根因候選"
     },
     "counts": {
       "series": "{{value}} 條指標序列",
@@ -329,7 +374,16 @@
       "better": "好轉",
       "high": "高危",
       "medium": "中危",
-      "low": "低危"
+      "low": "低危",
+      "healthy": "健康",
+      "fixed": "已修復",
+      "open": "未處置",
+      "down": "宕機",
+      "unhealthy": "異常",
+      "degraded": "降級",
+      "affected": "受影響",
+      "accepted": "已接受",
+      "ignored": "已忽略"
     },
     "checks": {
       "disk": "磁碟容量",
@@ -373,7 +427,11 @@
       "cpu": "CPU",
       "memory": "記憶體",
       "restarts": "重啟次數",
-      "at": "時間"
+      "at": "時間",
+      "namespace": "名稱空間",
+      "environment": "環境",
+      "error_rate": "錯誤率",
+      "p99_seconds": "P99 延遲"
     }
   },
   "ranking": {
@@ -453,7 +511,16 @@
       "metricTrend": "指標趨勢",
       "waterline": "當前水位",
       "capacityTrend": "容量趨勢",
-      "comparisonEvidence": "前後依據"
+      "comparisonEvidence": "前後依據",
+      "recentIncidents": "近期事件列表",
+      "hostDiskTop": "主機磁碟排行",
+      "serviceHealth": "服務健康明細",
+      "hostDiskTrend": "主機磁碟走勢",
+      "serviceMemoryTrend": "服務記憶體走勢",
+      "currentWaterlineTop": "當前水位排行",
+      "forecastWaterlineTop": "7 日預測排行",
+      "remediationProgress": "基線處置進度",
+      "highRiskFindings": "高危基線檢查項"
     },
     "metrics": {
       "latest": "最新值",
@@ -475,6 +542,14 @@
       "latency": "{{prefix}}延遲{{suffix}}",
       "quantileLatency": "{{prefix}}{{quantile}} 延遲{{suffix}}",
       "series": "序列{{suffix}}"
+    },
+    "briefSlots": {
+      "alerts": "活躍告警",
+      "activeIncidents": "未解決事件",
+      "approvals": "待審批",
+      "incidents": "近 7 日事件",
+      "services": "服務健康",
+      "waterline": "主機磁碟水位"
     },
     "slots": {
       "conclusion": "調查指標",
@@ -503,14 +578,28 @@
       "mounts": "掛載點",
       "growth": "儲存增長",
       "resource_p95": "P95 使用率",
-      "instance": "實例",
+      "instance": "例項",
       "connections": "連線數",
       "throughput": "吞吐量",
       "latency": "延遲",
       "backlog": "積壓量",
       "severity": "嚴重程度",
       "expiry": "即將到期的證書",
-      "dependencies": "即將到期的依賴"
+      "dependencies": "即將到期的依賴",
+      "alerts": "告警概覽",
+      "active_incidents": "活躍事件",
+      "approvals": "待審批事項",
+      "hosts": "主機列表",
+      "services": "服務列表",
+      "top": "重點關注排行",
+      "forecast": "未來 7 天預測",
+      "critical": "嚴重告警",
+      "high": "高危基線",
+      "fixed": "近 7 天已修復",
+      "scanned": "已掃描主機",
+      "progress": "修復處置率",
+      "findings": "基線檢查明細",
+      "waterline": "當前水位"
     },
     "report": {
       "title": "調查報告",
@@ -549,6 +638,10 @@
       "checks": "巡檢檢查",
       "no_conclusive_checks": "本次沒有可判定的巡檢結果",
       "completed_checks_passed": "已執行的檢查通過"
+    },
+    "evidence": {
+      "group_windows": "檢查了 {{count}} 個時間窗",
+      "group_checks": "執行了 {{count}} 項常規檢查"
     }
   }
 }

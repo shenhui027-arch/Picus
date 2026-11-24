@@ -179,7 +179,8 @@ export interface SlotSource {
 
 export interface TemplateSlot {
   key: string;
-  label: string;
+  label?: string;
+  label_key?: string;
   required: boolean;
   sources: SlotSource[];
 }
@@ -210,6 +211,15 @@ export interface PageTemplate {
   blocks: TemplateBlock[];
   cover: string[];
   example: boolean;
+}
+
+export interface PersonalTemplate {
+  key: string;
+  name: string;
+  template_key: string;
+  template_version: number;
+  bindings: Record<string, SlotSource>;
+  created_at: string;
 }
 
 /* ---------- Per-block resolved data payloads ---------- */
@@ -308,8 +318,12 @@ export interface ScorecardBlockData {
 
 export interface EvidenceRowData {
   ref: string;
+  refs?: string[];
+  count?: number;
   tool: string;
   finding?: string;
+  finding_key?: string;
+  finding_params?: Record<string, unknown>;
   summary?: string;
   observation?: ResolvedField;
   observed_counts?: Record<string, number>;

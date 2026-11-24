@@ -334,6 +334,25 @@ func (m *Module) templatesHTTP(w http.ResponseWriter, r *http.Request, _ auth.Us
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
+func (m *Module) enableTemplateHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
+	for _, template := range briefTemplates(r.URL.Query().Get("lang")) {
+		if template.Key != r.PathValue("key") {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), saveTimeout)
+		defer cancel()
+		enabled := true
+		item, err := m.save(ctx, user, 0, template.Name, template.Description, template.Definition, &enabled, 0, nil)
+		if err != nil {
+			m.writeError(w, r, err)
+			return
+		}
+		httpapi.WriteJSON(w, http.StatusCreated, item)
+		return
+	}
+	m.writeError(w, r, errNotFound)
+}
+
 func (m *Module) catalogHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	type toolRef struct {
 		Name        string          `json:"name"`
@@ -341,7 +360,7 @@ func (m *Module) catalogHTTP(w http.ResponseWriter, r *http.Request, _ auth.User
 		Schema      json.RawMessage `json:"schema"`
 	}
 	tools := []toolRef{}
-	for _, tool := range m.deps.Tools {
+	for _, tool := range m.queryTools() {
 		if workflowUser.Can(tool.MinRole) {
 			tools = append(tools, toolRef{Name: tool.Name, Description: tool.Description, Schema: tool.Schema})
 		}
