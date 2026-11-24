@@ -4,8 +4,11 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"net/http"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -50,6 +53,101 @@ func assignSnapshotKeys(blocks []ResolvedBlock) {
 			block.Key = defaultBlockKey(base, suffix)
 		}
 		used[block.Key] = true
+	}
+}
+
+var legacyQuantile = regexp.MustCompile(`(?i)\bP[0-9]+(?:\.[0-9]+)?\b`)
+
+func legacyMetricSignal(text, unit, language string) string {
+	lower := strings.ToLower(text)
+	timeUnit := unitScales[unit].dimension == "time"
+	errorRate := strings.Contains(lower, "error rate") || errorRateMetric(lower) || strings.Contains(text, "错误率") || strings.Contains(text, "錯誤率")
+	latency := strings.Contains(lower, "latency") || strings.Contains(lower, "duration") || strings.Contains(text, "延迟") || strings.Contains(text, "延遲") || strings.Contains(text, "耗时") || strings.Contains(text, "耗時")
+	switch {
+	case errorRate && !timeUnit && (!latency || oneOf(unit, "%", "ratio")):
+		return reportText(language, "错误率", "錯誤率", "Error rate")
+	case latency && (!errorRate || timeUnit), timeUnit && legacyQuantile.MatchString(text):
+		quantiles := legacyQuantile.FindAllString(text, -1)
+		if len(quantiles) == 1 {
+			return strings.ToUpper(quantiles[0]) + " " + reportText(language, "延迟", "延遲", "latency")
+		}
+		return reportText(language, "延迟", "延遲", "Latency")
+	}
+	return ""
+}
+
+// Project readable labels onto the authorized response of legacy versions.
+func labelLegacyMetricCards(snapshot *Snapshot, language string) {
+	labels := map[string][]string{}
+	for _, block := range snapshot.Blocks {
+		data := record(block.Data)
+		switch block.Type {
+		case "chart", "sparkline":
+			if len(block.Refs) == 1 && len(list(data["series"])) == 1 {
+				series := record(list(data["series"])[0])
+				ref := block.Refs[0]
+				unit := str(series["unit"])
+				label := cmp.Or(legacyMetricSignal(str(series["label"]), unit, language), legacyMetricSignal(block.Title, unit, language))
+				labels[ref] = appendRef(labels[ref], label)
+			}
+		case "evidence":
+			for _, item := range list(data["rows"]) {
+				row := record(item)
+				observation := record(row["observation"])
+				ref := str(row["ref"])
+				label := legacyMetricSignal(str(observation["label"]), str(observation["unit"]), language)
+				labels[ref] = appendRef(labels[ref], label)
+			}
+		}
+	}
+	for i := range snapshot.Blocks {
+		block := &snapshot.Blocks[i]
+		if !oneOf(block.Type, "stats", "comparison") {
+			continue
+		}
+		data := record(block.Data)
+		items := list(data["items"])
+		var updated []any
+		for j, raw := range items {
+			item := record(raw)
+			if str(item["label_key"]) != "" || !oneOf(strings.ToLower(str(item["label"])), "", "观测值", "觀測值", "observed value") {
+				continue
+			}
+			field := item
+			if block.Type == "comparison" {
+				field = record(item["after"])
+			}
+			ref, unit, pick := str(field["ref"]), str(field["unit"]), str(field["pick"])
+			label := ""
+			if len(labels[ref]) == 1 {
+				label = labels[ref][0]
+			}
+			if label == "" && len(items) == 1 {
+				label = legacyMetricSignal(block.Title, unit, language)
+			}
+			if label == "" {
+				label = legacyMetricSignal(str(record(field["labels"])["__name__"]), unit, language)
+			}
+			if label == "" && len(items) == 1 {
+				label = legacyMetricSignal(snapshot.Header.Title, unit, language)
+			}
+			if label == "" {
+				continue
+			}
+			if pick == "series.last" {
+				label += reportText(language, " 最新", " 最新", " · Latest")
+			}
+			if updated == nil {
+				updated = slices.Clone(items)
+			}
+			fieldLabel := maps.Clone(item)
+			fieldLabel["label"] = label
+			updated[j] = fieldLabel
+		}
+		if updated != nil {
+			block.Data = maps.Clone(data)
+			record(block.Data)["items"] = updated
+		}
 	}
 }
 

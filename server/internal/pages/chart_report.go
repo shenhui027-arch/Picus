@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
@@ -104,6 +105,111 @@ func seriesRollup(kind string, row map[string]any, points []sample) chartRollup 
 type chartLine struct {
 	view   map[string]any
 	rollup chartRollup
+}
+
+type chartTimeCoverage struct {
+	Queried  [2]float64 `json:"queried"`
+	Observed [2]float64 `json:"observed"`
+	Partial  bool       `json:"partial"`
+}
+
+func promSeriesCoverage(window [2]float64, step float64, row map[string]any, points []sample) chartTimeCoverage {
+	first := slices.IndexFunc(points, func(p sample) bool { return p.value != nil })
+	last := len(points) - 1
+	for points[last].value == nil {
+		last--
+	}
+	observed := [2]float64{points[first].at, points[last].at}
+	lastExpected := window[1]
+	partial := count(row["null_points"]) > 0 || slices.ContainsFunc(points, func(p sample) bool { return p.value == nil })
+	if step > 0 {
+		steps := math.Floor((window[1] - window[0]) / step)
+		lastExpected = window[0] + steps*step
+		if total, ok := numberValue(row["points"]); ok && total < steps+1 {
+			partial = true
+		}
+	}
+	return chartTimeCoverage{Queried: window, Observed: observed,
+		Partial: partial || observed[0] > window[0] || observed[1] < lastExpected}
+}
+
+func reportText(language, simplified, traditional, english string) string {
+	switch language {
+	case "en":
+		return english
+	case "zh-TW":
+		return traditional
+	default:
+		return simplified
+	}
+}
+
+func reportWindowText(window [2]float64) string {
+	start, end := time.UnixMilli(int64(window[0])).UTC(), time.UnixMilli(int64(window[1])).UTC()
+	endLayout := "2006-01-02 15:04:05"
+	if start.Year() == end.Year() && start.YearDay() == end.YearDay() {
+		endLayout = "15:04:05"
+	}
+	return start.Format("2006-01-02 15:04:05") + "–" + end.Format(endLayout) + " UTC"
+}
+
+// Use the chart caption and the report's conclusion points so existing readers display coverage.
+func reportChartNotice(block Block, resolved *ResolvedBlock, language string) string {
+	if resolved.State != "ok" || !oneOf(block.Type, "chart", "sparkline") {
+		return ""
+	}
+	data := record(resolved.Data)
+	series, _ := data["series"].([]map[string]any)
+	var windows, labeledWindows []string
+	for _, line := range series {
+		coverage, ok := line["coverage"].(chartTimeCoverage)
+		if !ok {
+			continue
+		}
+		window := reportWindowText(coverage.Observed)
+		if coverage.Partial {
+			queried := reportWindowText(coverage.Queried)
+			window += reportText(language, "（部分覆盖，查询 "+queried+"）", "（部分涵蓋，查詢 "+queried+"）", " (partial coverage, queried "+queried+")")
+		}
+		windows = appendRef(windows, window)
+		label := str(line["label"])
+		params, _ := line["label_params"].(map[string]string)
+		switch str(line["label_key"]) {
+		case "pages.signals.errorRate":
+			label = params["prefix"] + reportText(language, "错误率", "錯誤率", "Error rate") + params["suffix"]
+		case "pages.signals.latency", "pages.signals.quantileLatency":
+			label = params["prefix"] + strings.TrimSpace(params["quantile"]+" "+reportText(language, "延迟", "延遲", "Latency")) + params["suffix"]
+		}
+		labeledWindows = appendRef(labeledWindows, label+" "+window)
+	}
+	var note []string
+	if len(windows) > 1 || len(windows) > 0 && len(labeledWindows) < len(series) {
+		windows = labeledWindows
+	}
+	if len(windows) > 0 {
+		note = append(note, reportText(language, "实际样本时段 ", "實際樣本時段 ", "Observed window ")+strings.Join(windows, " · "))
+	}
+	if block.TitleKey == "templates.titles.error-latency-dual-axis" && block.SecondaryRef == nil {
+		if str(data["unit"]) == "%" {
+			resolved.Title = reportText(language, "错误率", "錯誤率", "Error rate")
+			note = append(note, reportText(language, "延迟无可绘数据", "延遲缺少可繪資料", "Latency unavailable"))
+		} else {
+			resolved.Title = reportText(language, "延迟", "延遲", "Latency")
+			note = append(note, reportText(language, "错误率无可绘数据", "錯誤率缺少可繪資料", "Error rate unavailable"))
+		}
+		resolved.TitleKey = ""
+	}
+	if len(note) == 0 {
+		return ""
+	}
+	text := strings.Join(note, " · ")
+	highlight := record(data["highlight"])
+	if highlight == nil {
+		highlight = map[string]any{}
+		data["highlight"] = highlight
+	}
+	highlight["text"] = strings.Join(appendRef([]string{text}, str(highlight["text"])), " · ")
+	return text
 }
 
 func (l chartLine) label() observationLabel {

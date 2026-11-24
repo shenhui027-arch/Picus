@@ -324,6 +324,7 @@ func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.
 func (p *pageDetail) filterVersion(snapshot Snapshot, allowed []string) {
 	assignSnapshotKeys(snapshot.Blocks)
 	p.Snapshot, p.headerVisible, p.Partial = filterSnapshot(snapshot, allowed)
+	labelLegacyMetricCards(&p.Snapshot, p.Language)
 	if p.Partial {
 		visible := accessOf(p.Snapshot).Blocks
 		p.hiddenBlocks = make(map[string]bool)
