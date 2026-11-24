@@ -192,6 +192,12 @@ func setup(t *testing.T) {
 	if testPool == nil {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")
 	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		testModule.Stop(ctx)
+		waitIdle(t)
+	})
 	ctx := context.Background()
 	for _, statement := range []string{`TRUNCATE assistant_conversations CASCADE`, `TRUNCATE agent_runs CASCADE`, `TRUNCATE audit_log`} {
 		if _, err := testPool.Exec(ctx, statement); err != nil {
@@ -785,7 +791,6 @@ func TestRunIsLinkedWhileStreamingAndGoesWithTheConversation(t *testing.T) {
 	testModels.set(llmtest.NewScripted(llmtest.Hang()))
 	conv := newConversation(t, "alice")
 	ctx, cancel := context.WithCancel(context.Background())
-	defer waitIdle(t)
 	defer cancel()
 	response, reader := open(ctx, t, "alice", conv.ID, map[string]any{"content": "hi"})
 	defer response.Body.Close()
@@ -807,9 +812,11 @@ func TestRunIsLinkedWhileStreamingAndGoesWithTheConversation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	cancel()
 	if status, raw := api(t, "alice", "DELETE", fmt.Sprintf("/api/v1/assistant/conversations/%d", conv.ID), nil); status != http.StatusNoContent {
 		t.Fatalf("delete: %d %s", status, raw)
 	}
+	waitIdle(t)
 	var runs int
 	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM agent_runs WHERE id = $1`, *runID).Scan(&runs); err != nil {
 		t.Fatal(err)
@@ -822,12 +829,11 @@ func TestRunIsLinkedWhileStreamingAndGoesWithTheConversation(t *testing.T) {
 func TestTooManyRepliesAtOnce(t *testing.T) {
 	setup(t)
 	testModels.set(llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return llmtest.Hang() }))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer waitIdle(t)
-	defer cancel()
+	var running []int64
 	for i := 0; i < maxRepliesPerUser; i++ {
 		conv := newConversation(t, "alice")
-		response, reader := open(ctx, t, "alice", conv.ID, map[string]any{"content": "q"})
+		running = append(running, conv.ID)
+		response, reader := open(context.Background(), t, "alice", conv.ID, map[string]any{"content": "q"})
 		defer response.Body.Close()
 		if e, ok := reader.next(); !ok || e.Name != "start" {
 			t.Fatalf("reply %d: first event = %+v", i, e)
@@ -841,6 +847,12 @@ func TestTooManyRepliesAtOnce(t *testing.T) {
 	if _, messages := detail(t, "alice", conv.ID); len(messages) != 0 {
 		t.Fatalf("a refused send stored messages: %+v", messages)
 	}
+	for _, id := range running {
+		if status, raw := api(t, "alice", "POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/stop", id), nil); status != http.StatusNoContent {
+			t.Fatalf("stop reply in %d: %d %s", id, status, raw)
+		}
+	}
+	waitIdle(t)
 }
 
 func TestDetailPagesAndStepResultsOnDemand(t *testing.T) {

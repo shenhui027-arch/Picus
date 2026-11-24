@@ -342,12 +342,16 @@ func (m *Module) enableTemplateHTTP(w http.ResponseWriter, r *http.Request, user
 		ctx, cancel := context.WithTimeout(r.Context(), saveTimeout)
 		defer cancel()
 		enabled := true
-		item, err := m.save(ctx, user, 0, template.Name, template.Description, template.Definition, &enabled, 0, nil)
+		item, created, err := m.saveWorkflow(ctx, user, 0, template.Name, template.Description, template.Definition, &enabled, 0, nil, template.Key)
 		if err != nil {
 			m.writeError(w, r, err)
 			return
 		}
-		httpapi.WriteJSON(w, http.StatusCreated, item)
+		status := http.StatusOK
+		if created {
+			status = http.StatusCreated
+		}
+		httpapi.WriteJSON(w, status, item)
 		return
 	}
 	m.writeError(w, r, errNotFound)

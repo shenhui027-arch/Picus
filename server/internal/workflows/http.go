@@ -25,6 +25,7 @@ import (
 //	POST   /api/v1/workflows                          {name, description, definition} -> 201 Workflow (with definition)
 //	GET    /api/v1/workflows/catalog                  {"tools": [{name, description, schema}], "actions": [actioncatalog.Action], "channels": [notify.ChannelRef]}
 //	GET    /api/v1/workflows/templates                ?lang=zh-CN|zh-TW|en -> {"items": [Template], "total"}
+//	POST   /api/v1/workflows/templates/{key}/enable   -> 201 for a new preset, 200 with the existing Workflow
 //	GET    /api/v1/workflows/{id}                     Workflow with definition
 //	PUT    /api/v1/workflows/{id}                     {name, description, definition, keep_enabled?, version, updated_at} -> Workflow; behavior changes make a new version
 //	DELETE /api/v1/workflows/{id}                     204
@@ -75,14 +76,20 @@ func (m *Module) Register(r *httpapi.Router) {
 // also requires keepEnabled: true confirms the new version as the saver, false disables it and
 // records workflow.disable. A changed schedule is reset to now + interval when kept enabled.
 func (m *Module) save(ctx context.Context, user auth.User, id int64, name, description string, def Definition, keepEnabled *bool, baseVersion int, baseUpdatedAt *time.Time) (Workflow, error) {
+	item, _, err := m.saveWorkflow(ctx, user, id, name, description, def, keepEnabled, baseVersion, baseUpdatedAt, "")
+	return item, err
+}
+
+func (m *Module) saveWorkflow(ctx context.Context, user auth.User, id int64, name, description string, def Definition, keepEnabled *bool, baseVersion int, baseUpdatedAt *time.Time, presetKey string) (Workflow, bool, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return Workflow{}, apiError(http.StatusBadRequest, "name_required", "请填写工作流名称")
+		return Workflow{}, false, apiError(http.StatusBadRequest, "name_required", "请填写工作流名称")
 	}
 	if utf8.RuneCountInString(name) > 80 {
-		return Workflow{}, apiError(http.StatusBadRequest, "name_too_long", "工作流名称最多 80 字")
+		return Workflow{}, false, apiError(http.StatusBadRequest, "name_too_long", "工作流名称最多 80 字")
 	}
 	var result Workflow
+	created := false
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		cat := m.definitionCatalog()
 		version, action, changed := 1, "workflow.create", true
@@ -92,6 +99,22 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 		}
 		if enableNew && def.Trigger.Type == TriggerManual {
 			return apiError(http.StatusBadRequest, "manual_trigger", "手动触发的工作流不能启用自动触发")
+		}
+		if presetKey != "" {
+			// Serialize one-click creation across users, locales and server processes.
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "workflow.preset:"+presetKey); err != nil {
+				return err
+			}
+			var existingID int64
+			err := tx.QueryRow(ctx, `SELECT id FROM workflows WHERE preset_key = $1
+				ORDER BY enabled DESC, id LIMIT 1 FOR KEY SHARE`, presetKey).Scan(&existingID)
+			if err == nil {
+				result, err = getWorkflow(ctx, tx, existingID, false)
+				return err
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
 		}
 		cat.requireEnabledChannels = enableNew
 		var cur Workflow
@@ -168,13 +191,14 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 			return fmt.Errorf("encode workflow definition: %w", err)
 		}
 		if id == 0 {
-			if err := tx.QueryRow(ctx, `INSERT INTO workflows (name, description, trigger_type, created_by, updated_by, enabled, enabled_by, enabled_by_id, next_run_at)
+			if err := tx.QueryRow(ctx, `INSERT INTO workflows (name, description, trigger_type, created_by, updated_by, enabled, enabled_by, enabled_by_id, next_run_at, preset_key)
 				VALUES ($1, $2, $3, $4, $4, $5, CASE WHEN $5 THEN $4 ELSE '' END,
-				CASE WHEN $5 THEN $6::bigint END, CASE WHEN $5 AND $3 = 'schedule' THEN now() + make_interval(mins => $7) END)
+				CASE WHEN $5 THEN $6::bigint END, CASE WHEN $5 AND $3 = 'schedule' THEN now() + make_interval(mins => $7) END, NULLIF($8, ''))
 				RETURNING id`, name, description, def.Trigger.Type, user.Username, enableNew, userID(user.ID),
-				def.Trigger.IntervalMinutes).Scan(&id); err != nil {
+				def.Trigger.IntervalMinutes, presetKey).Scan(&id); err != nil {
 				return fmt.Errorf("create workflow: %w", err)
 			}
+			created = true
 		} else {
 			version, action = cur.Version, "workflow.update"
 			enabled := cur.Enabled
@@ -230,7 +254,7 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 		result, err = getWorkflow(ctx, tx, id, false)
 		return err
 	})
-	return result, err
+	return result, created && err == nil, err
 }
 
 // setEnabled turns the trigger on or off, recording who did (enabled_by, enabled_by_id) and, for a
