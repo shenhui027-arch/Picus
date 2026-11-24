@@ -257,7 +257,7 @@ func finishRun(ctx context.Context, db querier, runID int64, status, reasonCode 
 
 const workflowSelect = `SELECT w.id, w.name, w.description, w.enabled, w.enabled_by,
 	w.enabled_by_id, w.version, w.next_run_at, w.created_by, w.updated_by, w.created_at, w.updated_at,
-	v.definition, last.id, last.status, last.created_at FROM workflows w
+	v.definition, last.id, last.status, last.created_at, COALESCE(w.preset_key, '') FROM workflows w
 	JOIN workflow_versions v ON v.workflow_id = w.id AND v.version = w.version
 	LEFT JOIN LATERAL (SELECT id, status, created_at FROM workflow_runs WHERE workflow_id = w.id ORDER BY id DESC LIMIT 1) last ON true`
 
@@ -269,7 +269,7 @@ func scanWorkflow(row pgx.Row) (Workflow, error) {
 	var lastAt *time.Time
 	if err := row.Scan(&w.ID, &w.Name, &w.Description, &w.Enabled, &w.EnabledBy, &w.enabledByID,
 		&w.Version, &w.NextRunAt, &w.CreatedBy, &w.UpdatedBy, &w.CreatedAt, &w.UpdatedAt,
-		&raw, &lastID, &lastStatus, &lastAt); err != nil {
+		&raw, &lastID, &lastStatus, &lastAt, &w.PresetKey); err != nil {
 		return w, err
 	}
 	w.Definition = &Definition{}

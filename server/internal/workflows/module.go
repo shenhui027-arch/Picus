@@ -126,6 +126,7 @@ const (
 type Workflow struct {
 	ID          int64      `json:"id"`
 	Name        string     `json:"name"`
+	PresetKey   string     `json:"preset_key,omitempty"`
 	Description string     `json:"description"`
 	Enabled     bool       `json:"enabled"`
 	EnabledBy   string     `json:"enabled_by"`

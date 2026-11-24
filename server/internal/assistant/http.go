@@ -350,22 +350,26 @@ func (m *Module) remove(w http.ResponseWriter, r *http.Request, user auth.User) 
 		return
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
-	err = m.deleteIn(ctx, tx, user, id)
-	if err == nil {
-		err = tx.Commit(ctx)
-	}
-	if m.failed(w, r, err) {
+	if m.failed(w, r, m.deleteConversation(ctx, tx, user, id)) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (m *Module) deleteIn(ctx context.Context, tx pgx.Tx, user auth.User, id int64) error {
+func (m *Module) deleteConversation(ctx context.Context, tx pgx.Tx, user auth.User, id int64) error {
 	// The row lock keeps a concurrent send from adding messages while the runs are collected.
 	if err := lockOwned(ctx, tx, user.ID, id); err != nil {
 		return err
 	}
-	ids, err := runIDs(ctx, tx, id)
+	// Take the run IDs from the deleted rows so a concurrent link is either returned here or
+	// sees that its message disappeared and removes its own run.
+	rows, err := tx.Query(ctx, `WITH deleted AS (
+		DELETE FROM assistant_messages WHERE conversation_id = $1 RETURNING run_id
+	) SELECT run_id FROM deleted WHERE run_id IS NOT NULL`, id)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 	if err != nil {
 		return err
 	}
@@ -374,13 +378,17 @@ func (m *Module) deleteIn(ctx context.Context, tx pgx.Tx, user auth.User, id int
 			return fmt.Errorf("delete runs: %w", err)
 		}
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM assistant_messages WHERE conversation_id = $1`, id); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(ctx, `DELETE FROM assistant_conversations WHERE id = $1`, id); err != nil {
 		return err
 	}
-	return auth.AuditIn(ctx, tx, user.Username, "assistant.conversation.delete", target(id))
+	if err := auth.AuditIn(ctx, tx, user.Username, "assistant.conversation.delete", target(id)); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	m.replies.stop(id)
+	return nil
 }
 
 type toolInfo struct {

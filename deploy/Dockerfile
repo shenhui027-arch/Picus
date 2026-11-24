@@ -53,6 +53,8 @@ RUN pnpm build
 FROM golang:1.24-alpine AS server
 ARG GOPROXY=https://goproxy.cn,direct
 ARG VERSION=dev
+ARG BUILD_COMMIT
+ARG BUILD_TIME
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
 # Modules and compiled packages live in build cache mounts, so later builds fetch and compile only what changed.
@@ -62,7 +64,9 @@ COPY --from=web /src/web/dist ./internal/web/dist
 # timetzdata embeds the time zone database, so the runtime image needs no tzdata package;
 # build.tags selects the syntax grammars linked in (see internal/knowledge/code_treesitter.go).
 RUN --mount=type=cache,id=picus-gomod,target=/go/pkg/mod --mount=type=cache,id=picus-gobuild,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -tags "timetzdata,$(cat build.tags)" -ldflags "-s -w -X main.version=${VERSION}" -o /out/picus ./cmd/picus
+    CGO_ENABLED=0 go build -trimpath -tags "timetzdata,$(cat build.tags)" \
+      -ldflags "-s -w -X main.version=${VERSION} -X picus/internal/httpapi.buildCommit=${BUILD_COMMIT} -X picus/internal/httpapi.buildTime=${BUILD_TIME}" \
+      -o /out/picus ./cmd/picus
 
 FROM alpine:3.21
 # /rules holds the custom alert rules; a new named volume mounted there takes this owner.

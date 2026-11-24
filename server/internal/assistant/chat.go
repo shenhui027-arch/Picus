@@ -240,14 +240,12 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		httpapi.WriteErrorCode(w, http.StatusTooManyRequests, "assistant.too_many", msg)
 		return
 	}
-	defer m.replies.release(user.ID)
-
 	if ctx.Err() != nil {
+		m.replies.release(user.ID)
 		return
 	}
 	ctx, active := m.replies.trackConsole(ctx, id, user.ID)
-	defer active.cancel(nil)
-	defer m.replies.untrack(active)
+	defer m.replies.finish(active)
 
 	turn, err := begin(ctx, model.Name)
 	if errors.Is(err, errCompacting) {
@@ -403,8 +401,14 @@ func (m *Module) run(ctx context.Context, user auth.User, t turn, content string
 	req.OnStart = func(runID int64) {
 		linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 		defer cancel()
-		if _, err := m.pool.Exec(linkCtx, `UPDATE assistant_messages SET run_id = $2 WHERE id = $1`, t.assistant.ID, runID); err != nil {
+		tag, err := m.pool.Exec(linkCtx, `UPDATE assistant_messages SET run_id = $2 WHERE id = $1`, t.assistant.ID, runID)
+		if err != nil {
 			m.log.Error("link run to reply", "message", t.assistant.ID, "run", runID, "error", err)
+		} else if tag.RowsAffected() == 0 {
+			// The conversation was deleted between starting the run and linking its reply.
+			if err := m.runner.DeleteRuns(linkCtx, m.pool, []int64{runID}); err != nil {
+				m.log.Error("delete unlinked run", "run", runID, "error", err)
+			}
 		}
 	}
 	result, runErr := m.runner.Run(ctx, req)

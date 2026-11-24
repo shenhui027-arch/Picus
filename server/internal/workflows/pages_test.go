@@ -137,6 +137,54 @@ func TestWorkflowAIPageSchema(t *testing.T) {
 	}
 }
 
+func TestBriefPresetEnableIsIdempotentAcrossLocales(t *testing.T) {
+	ctx := context.Background()
+	alerts := 0
+	e := newEnvWith(t, func(e *env, d *Deps) {
+		d.Tools = briefTestTools(t, &alerts)
+		d.Pages = pages.New(testPool, e.log, 180, 20)
+	})
+	preset := briefTemplates("zh-CN")[0]
+	custom, err := e.m.save(ctx, adminUser, 0, preset.Name, preset.Description, preset.Definition, nil, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(lang string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/workflows/templates/"+preset.Key+"/enable?lang="+lang, nil)
+		req.SetPathValue("key", preset.Key)
+		response := httptest.NewRecorder()
+		e.m.enableTemplateHTTP(response, req, adminUser)
+		return response
+	}
+	responses := make(chan *httptest.ResponseRecorder, 2)
+	for _, lang := range []string{"zh-CN", "en"} {
+		go func() { responses <- request(lang) }()
+	}
+	first, second := <-responses, <-responses
+	if first.Code == http.StatusOK {
+		first, second = second, first
+	}
+	if first.Code != http.StatusCreated || second.Code != http.StatusOK {
+		t.Fatalf("enable responses: %d %s, %d %s", first.Code, first.Body, second.Code, second.Body)
+	}
+	var created, existing Workflow
+	if json.Unmarshal(first.Body.Bytes(), &created) != nil || json.Unmarshal(second.Body.Bytes(), &existing) != nil ||
+		created.ID == 0 || created.ID == custom.ID || existing.ID != created.ID || !existing.Enabled || existing.PresetKey != preset.Key {
+		t.Fatalf("enable workflow: created %+v, existing %+v, custom %d", created, existing, custom.ID)
+	}
+	if _, err := e.m.save(ctx, adminUser, created.ID, "renamed", created.Description, *created.Definition, nil, created.Version, &created.UpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	response := request("zh-TW")
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &existing) != nil || existing.ID != created.ID || existing.Name != "renamed" {
+		t.Fatalf("enable renamed preset: %d %s", response.Code, response.Body)
+	}
+	items, err := listWorkflows(ctx, testPool)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("want one custom workflow and one preset, got %+v: %v", items, err)
+	}
+}
+
 func TestBriefPresetPublicationAndRetry(t *testing.T) {
 	ctx := context.Background()
 	alerts := 4

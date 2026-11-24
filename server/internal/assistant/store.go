@@ -187,15 +187,16 @@ func (m *Module) MarkInterrupted(ctx context.Context) error {
 // finishReply stores the outcome of a reply and bumps the conversation. The run_id is not written
 // here: OnStart links the run as soon as it exists.
 func finishReply(ctx context.Context, q db, conversationID int64, m Message, truncated bool) error {
+	// Take the conversation lock before changing messages, in the same order as deletion.
+	if _, err := q.Exec(ctx, `UPDATE assistant_conversations SET updated_at = now() WHERE id = $1`, conversationID); err != nil {
+		return err
+	}
 	reasoningText, reasoningState := agent.ReasoningParams(m.Reasoning)
-	if _, err := q.Exec(ctx, `UPDATE assistant_messages
+	_, err := q.Exec(ctx, `UPDATE assistant_messages
 		SET content = $2, status = $3, error = $4, notice = $5, model_name = $6, truncated_history = $7, question = $8,
 		    notice_code = $9, error_code = $10, error_params = $11, reasoning_text = $12, reasoning_state = $13 WHERE id = $1`,
 		m.ID, m.Content, m.Status, m.Error, m.Notice, m.ModelName, truncated, m.Question, m.NoticeCode, m.ErrorCode, m.ErrorParams,
-		reasoningText, reasoningState); err != nil {
-		return err
-	}
-	_, err := q.Exec(ctx, `UPDATE assistant_conversations SET updated_at = now() WHERE id = $1`, conversationID)
+		reasoningText, reasoningState)
 	return err
 }
 
