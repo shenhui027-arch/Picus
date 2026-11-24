@@ -32,7 +32,7 @@ metadata:
    - 读请求在客户端连着的节点本地处理。只有写慢而读正常，指向刷盘或多数确认；读写都慢，指向这台节点的 CPU、GC 或请求量。
    - 请求量是否突增：`rate(packets_received[5m])`、`rate(commit_count[5m])`。
    - JVM 停顿：`rate(jvm_gc_collection_seconds_sum[5m])`、`jvm_pause_time_ms` 相关序列。
-   - 刷盘慢时，用 node_exporter 指标核对 leader 所在主机的磁盘：`rate(node_disk_io_time_seconds_total[5m])` 接近 1 表示磁盘已打满，再看 `rate(node_disk_written_bytes_total[5m])` 是谁在写。是哪个进程在写没有指标时需人工确认。容器或 Pod 形态下事务日志落在哪块盘、Pod 在哪台主机，拓扑和标签里没有时也需人工确认。
+   - 刷盘慢时，用 node_exporter 指标核对 leader 所在主机的磁盘：`rate(node_disk_io_time_seconds_total[5m])` 接近 1 表示磁盘已打满，再看 `rate(node_disk_written_bytes_total[5m])` 核对该设备写入量。需要进程级指标或已有日志才能归因到占用者。容器或 Pod 形态下事务日志落在哪块盘、Pod 在哪台主机，拓扑和标签里没有时也需人工确认。
 5. 连接数、watch 数、znode 数异常增长：
    - `num_alive_connections`、`watch_count`、`znode_count`、`ephemerals_count`、`approximate_data_size`，各自与故障前同一节点的水平比较，找到开始增长的时间。
    - 连接被拒绝或被断开：`connection_rejected`、`connection_drop_count` 的增量。
@@ -44,30 +44,22 @@ metadata:
    - Hadoop 系（HDFS 的主备切换、YARN ResourceManager、HBase）没有通用的指标名，按现场已有的指标或它们的日志核对；用 `query_logql` 在依赖方日志里搜 `(?i)session expired|session timed out|ConnectionLoss`。
    - 把依赖方出现异常的时间与 ZooKeeper 异常的时间对齐，ZooKeeper 在前、依赖方在后才能写成因果。
 
-
 ### 用操作核对
 
-- **角色、选举与服务可用性**。用 srvr/stat 核对 Mode、Zxid，先确定 leader，再用其 mntr 看 zk_synced_followers 与 zk_pending_syncs；ruok 仅确认进程应答，isro 区分 ro/rw。 用 `zookeeper.four_letter` 核对。
-- **请求延迟与待处理请求**。mntr 的 zk_avg_latency、zk_outstanding_requests 对照 fsync 和 GC；历史最大值无法界定本次起点。 用 `zookeeper.four_letter` 核对。
-- **连接与客户端**。mntr 看当前连接数，cons 按连接看队列、包数和地址；瞬时样本不能证明客户端频繁重连。 用 `zookeeper.four_letter` 核对。
-- **Watch、znode 与数据量**。mntr 的 watch/znode/approximate_data_size 与 wchs 汇总看增量。数量增长同时核对会话和短期批量操作。 用 `zookeeper.four_letter` 核对。
-- **四字命令白名单**。conf 查看实际运行参数；被白名单拒绝需人工核实配置，拒绝不代表服务下线。 用 `zookeeper.four_letter` 核对。
-
+- **角色、选举与服务可用性**。用 srvr/stat 核对 Mode、Zxid，先确定 leader，再用其 mntr 看 zk_synced_followers 与 zk_pending_syncs；ruok 仅确认进程应答，isro 区分 ro/rw。用 `zookeeper.four_letter` 核对。
+- **请求延迟与待处理请求**。mntr 的 zk_avg_latency、zk_outstanding_requests 对照 fsync 和 GC；历史最大值无法界定本次起点。用 `zookeeper.four_letter` 核对。
+- **连接与客户端**。mntr 看当前连接数，cons 按连接看队列、包数和地址；瞬时样本不能证明客户端频繁重连。用 `zookeeper.four_letter` 核对。
+- **Watch、znode 与数据量**。mntr 的 watch/znode/approximate_data_size 与 wchs 汇总看增量。数量增长同时核对会话和短期批量操作。用 `zookeeper.four_letter` 核对。
+- **四字命令白名单**。conf 查看实际运行参数；被白名单拒绝需人工核实配置，拒绝不代表服务下线。用 `zookeeper.four_letter` 核对。
 
 逐节点查询。角色看 srvr，进程应答看 ruok，有请求积压看 mntr，连接归因用 cons，watch 汇总用 wchs，实际运行参数用 conf。四字命令默认只开 srvr。其他命令需由运维配置 4lw.commands.whitelist。被拒时用同一节点登记的 zookeeper-admin 连接，拒绝表示该命令不可用。
 
 ## 自带工具
 
-- TCP 命令被挡时，调用 `admin_command` 的 server_stats、monitor、watch_summary 等只读项。
-- 事务日志和快照体积用 TCP `dirs` 或 AdminServer 的 `zookeeper_admin_dirs`，再对照宿主文件系统余量。
+- TCP 命令被挡时，调用 `zookeeper-admin.admin_command` 的 server_stats、monitor、watch_summary 等只读项。
+- 3.9.2 及以上用 `zookeeper.dirs` 或 `zookeeper-admin.dirs` 查事务日志与快照体积，再按数据目录实际挂载点核对余量。AdminServer 连接没有版本探测，先用同一节点的 srvr 或部署记录确认版本。
 
-- 角色、选举与服务可用性用 `four_letter`。
-- 请求延迟与待处理请求用 `four_letter`。
-- 连接与客户端用 `four_letter`。
-- Watch、znode 与数据量用 `four_letter`。
-- 四字命令白名单用 `four_letter`。
-
-使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `zookeeper_four_letter` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
+用 `run_skill_tool` 按 `load_skill` 返回的工具名调用，多连接时指定 `connection`。结果带组件和版本。四字命令用 `zookeeper_four_letter` 补查。AdminServer 用 `zookeeper_admin_get` 补查白名单接口。诊断持续失败时，记录版本、错误和缺少的证据。
 
 ### 版本差异
 
@@ -75,7 +67,6 @@ metadata:
 |---|---|
 | 3.5.3+ | 四字命令使用 4lw.commands.whitelist，通常仅默认启用 srvr。 |
 | 3.6–3.9 | 可配置内置 Prometheus provider；现场确认实际配置和指标名。 |
-
 | 3.5+ | AdminServer 提供 HTTP JSON 命令，通常使用 8080。 |
 | 3.9.2+ | 修复 dirs 目录体积查询。 |
 
@@ -87,6 +78,7 @@ metadata:
 - 延迟升高与请求量、连接数或 watch 数突增同时开始：是客户端行为变化，根因对象在客户端一侧，具体是哪个客户端需人工确认。
 - znode 数或数据量持续上涨不回落：有客户端在不断创建节点而不清理，快照变大也会拖慢 `snapshottime` 和重启后的恢复。
 - 依赖方的影响按因果写清：ZooKeeper 失去多数或延迟超过会话超时，Kafka broker 会断开与 ZooKeeper 的连接，消息读写通常照常，但 controller 选举、ISR 与元数据变更会受阻；会话超过超时时间才会过期，之后可能出现 controller 重新选举和分区 leader 切换。同样会使 HDFS 的自动主备切换失效或误切换，使 YARN ResourceManager、HBase Master 丢失 leader 身份。依赖方的告警是受影响方，不是根因。反过来，依赖方异常而 ZooKeeper 的在线数、延迟、未完成请求都正常时，不要归因到 ZooKeeper。
+- 投票成员能形成多数、leader 稳定且延迟与待处理请求处于基线时，只记录已采集窗口内未见仲裁或请求积压异常。
 
 ## 需要人来做的后续
 以下都会改动环境，只作建议，需走审批或工单：重启 ZooKeeper 节点、迁移事务日志目录到独立磁盘、停止占用磁盘的任务、调整会话超时或连接上限、清理无用的 znode、扩容节点。

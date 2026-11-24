@@ -63,7 +63,7 @@
   intent: "查看生效的租户覆盖与限额，结合拒写和队列等指标判断。"
   timeout_seconds: 10
   variants:
-    - versions: ">=2.7"
+    - versions: ">=2.7 <3"
       http: {"path":"/status/overrides"}
 
 - id: tempo.ring

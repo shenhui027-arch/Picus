@@ -450,6 +450,10 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"3.9.1", -1},
 			{"3.9.2", 0},
 		},
+		"zookeeper-admin.dirs": {
+			{"3.9.1", -1},
+			{"3.9.2", 0},
+		},
 		"loki.index_volume": {
 			{"2.99.99", -1},
 			{"3.0.0", 0},
@@ -465,6 +469,7 @@ func TestBuiltinVariantRanges(t *testing.T) {
 			{"2.3.1", -1},
 			{"2.6.99", -1},
 			{"2.7.0", 0},
+			{"3.0.0", -1},
 		},
 		"prometheus.scrape_pools": {
 			{"2.99.99", -1},
@@ -787,6 +792,9 @@ func TestBuiltinPrechecks(t *testing.T) {
 		"statement_summary":            {"ON", "OFF"},
 		"latency_tracking":             {"latency-tracking\nyes", "latency-tracking\nno"},
 		"latency_monitor":              {"latency-monitor-threshold\n1", "latency-monitor-threshold\n0"},
+		"slowlog_threshold":            {"slowlog-log-slower-than\n0", "slowlog-log-slower-than\n-1"},
+		"slowlog_retention":            {"slowlog-max-len\n1", "slowlog-max-len\n0"},
+		"slow_query_log":               {"1", "0"},
 		"hadr_enabled":                 {"is_hadr_enabled\thadr_manager_status\n1\t0", "is_hadr_enabled\thadr_manager_status\n0\t1"},
 	}
 	for _, ops := range built.byComponent {

@@ -21,11 +21,20 @@
   title: "慢日志"
   title.zh-TW: "慢日誌"
   title.en: "Slow log"
-  intent: "返回最近的慢命令名、客户端、时间和耗时微秒。用来核对服务端执行时间和同类慢命令。"
+  intent: "查看已保留的慢命令名、时间和服务端执行耗时。空结果仅表示当前没有保留条目。"
   timeout_seconds: 10
   max_rows: 128
   max_output_kb: 32
   normal_pattern: "^$"
+  requires:
+    - name: slowlog_threshold
+      redis: ["CONFIG","GET","slowlog-log-slower-than"]
+      expect: "slowlog-log-slower-than\\s+[0-9]+"
+      message: "Redis 慢日志阈值为负或配置不可读。"
+    - name: slowlog_retention
+      redis: ["CONFIG","GET","slowlog-max-len"]
+      expect: "slowlog-max-len\\s+[1-9][0-9]*"
+      message: "Redis 未保留慢日志条目或配置不可读。"
   params:
     - name: count
       type: "int"

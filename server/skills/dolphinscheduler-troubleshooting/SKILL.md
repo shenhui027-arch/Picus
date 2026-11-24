@@ -16,9 +16,9 @@ metadata:
 
 ## 步骤
 
-1. 首选 `health`、`monitor_databases` 查元数据库与调度组件，再用 `monitor_masters`、`monitor_workers` 查节点心跳、负载和过载状态。
-2. 用 `worker_groups` 核对目标分组地址，用 `queue_count`、`command_state_count` 查排队和命令错误，再用 `task_state_count`、`workflow_state_count` 查看故障时间内的状态分布。
-3. 用 `metric` 或 `prometheus_subset` 查连接池、调度过载和待发告警。告警异常时在 3.2、3.3 用 `monitor_alert_servers` 查告警服务注册。
+1. 实例不可用时先用 `dolphinscheduler.health`、`dolphinscheduler.monitor_databases` 查元数据库与调度组件。排队时先看第 2 步，再用 `dolphinscheduler.monitor_masters`、`dolphinscheduler.monitor_workers` 查目标节点的心跳、负载和过载状态。
+2. 用 `dolphinscheduler.worker_groups` 核对目标分组地址，用 `dolphinscheduler.queue_count`、`dolphinscheduler.command_state_count` 查排队和命令错误，再用 `dolphinscheduler.task_state_count`、`dolphinscheduler.workflow_state_count` 查看故障时间内的状态分布。
+3. 用 `dolphinscheduler.metric` 或 `dolphinscheduler.prometheus_subset` 查连接池、调度过载和待发告警。告警异常时在 3.2、3.3 用 `dolphinscheduler.monitor_alert_servers` 查告警服务注册。
 
 ## 自带工具
 
@@ -28,13 +28,14 @@ metadata:
 
 - 3.1 使用 `/monitor/masters`、`/monitor/workers`，心跳在 `resInfo`。3.2 起节点类型大写。3.3 改为 `heartBeatInfo` 和 `workflow-state-count`。
 - 版本根据健康和分析接口的形状判断。HTTP 200 中的业务错误按失败处理。API 返回前端 HTML 时，核对路径、版本与部署前缀。
-- 指标可能在首次事件发生后才注册。`ds.task.running` 在 3.2、3.3 夹具中没有注册，可用队列和状态计数交叉判断。
+- 指标可能在首次事件发生后才注册。任务运行数缺失时，用队列和状态计数核对，缺失的指标记为未知。
 
 ## 判断依据
 
 - 分组无地址或心跳过期时，用排队增量确认是否无法分配。空闲 Worker 可能属于其他分组。
 - Hikari 的 pending 持续大于零且 active 接近 max，支持连接池耗尽判断。H2 的 maxConnections 为 0 时无法用它估算连接余量。
 - 状态统计限当前用户可见项目与所选时间窗。日期使用服务端本地时间。API 健康与调度积压可同时存在。
+- 目标 Worker 分组有新鲜心跳、队列能消化且可见项目无新增失败时，只记录当前可见范围未见调度积压。
 
 ## 需要人来做的后续
 

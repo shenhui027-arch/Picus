@@ -36,32 +36,24 @@ StarRocks 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证
    - 按 `path` 查 `starrocks_be_disks_avail_capacity`、`starrocks_be_disks_total_capacity`、`starrocks_be_disks_state`；同一实例、同一路径计算剩余比例 `starrocks_be_disks_avail_capacity / (starrocks_be_disks_total_capacity > 0)`。
    - 查 `starrocks_be_process_mem_bytes`，对照发现结果里进程口径的内存上限或已记录的上限，上限缺失则人工核实。主机资源口径用 `get_metric_capabilities(device="<设备 ID>")` 确认可用性。容器或 Pod 参照「容器资源与 OOM」用已有日志和终止记录核对限制与退出原因，原生 BE 进程内存与容器内存分别报告。
 
-
 ### 用操作核对
 
-- **FE 角色与选举**。对照 Role（LEADER、FOLLOWER、OBSERVER）、Alive、ReplayedJournalId 与选举日志，看投票成员能否形成多数。 用 `starrocks.frontends` 核对。
-- **BE/CN 存活与磁盘**。心跳、Alive、MaxDiskUsedPct 与每盘可用空间互证；CN 不按 BE 副本口径判断。 用 `starrocks.backends`、`starrocks.compute_nodes` 核对。
-- **Tablet 副本健康**。按库看 Tablet、异常和副本总数，修复中与卡住用连续样本区分。 用 `starrocks.tablet_health` 核对。
-- **查询排队与运行**。区分单 FE 会话状态、队列中的查询、运行查询和资源组限制。会话多也可能是连接池空闲。 用 `starrocks.processlist`、`starrocks.running_queries` 核对。
-- **导入失败、积压**。看状态、进度和创建时间，再按导入类型对齐日志。进度停在 100% 仍需确认发布或可见状态。 用 `starrocks.load_jobs` 核对。
+- **FE 角色与选举**。对照 Role（LEADER、FOLLOWER、OBSERVER）、Alive、ReplayedJournalId 与选举日志，看投票成员能否形成多数。用 `starrocks.frontends` 核对。
+- **BE/CN 存活与磁盘**。心跳、Alive、MaxDiskUsedPct 与每盘可用空间互证；CN 不按 BE 副本口径判断。用 `starrocks.backends`、`starrocks.compute_nodes` 核对。
+- **Tablet 副本健康**。存算一体按库看 Tablet、异常和副本总数，修复中与卡住用连续样本区分。用 `starrocks.tablet_health` 核对。
+- **查询排队与运行**。先用 `starrocks.processlist` 查单 FE 会话。3.1.4 起可用 `starrocks.running_queries` 区分排队和运行。空闲连接池也会占会话。
+- **导入失败、积压**。3.1 起看作业状态、进度和创建时间，再按导入类型对齐日志。进度停在 100% 仍需确认发布或可见状态。用 `starrocks.load_jobs` 核对。
 - **Compaction**。跟踪最大 Compaction Score、版本数、合并吞吐和磁盘 IO。单次高分无法断定积压。
-
 
 以 FE 上的查询 ID 和状态对齐资源组及日志，导入靠作业 ID 或已有日志。Compaction 用已有统计指标和日志。
 
 ## 自带工具
 
-- 用 `global_queries` 核对所有 FE 的运行查询及资源消耗，`running_queries` 用于排队。
-- 查看存算一体的 `be_compactions` 与 `tablet_schedules`。存算分离用 `compute_nodes`、`partition_compaction_score` 和 `compactions`。
-- 持续导入用 `routine_load_jobs`，按作业状态对照 Kafka 端积压和 FE 日志。
+- 3.4 起用 `starrocks.global_queries` 核对所有 FE 的运行查询及资源消耗，3.1.4 起用 `starrocks.running_queries` 区分排队和执行。
+- 3.4 起可用存算一体的 `starrocks.be_compactions`、`starrocks.tablet_schedules`。存算分离用 `starrocks.compute_nodes` 看计算节点，3.3 起用 `starrocks.compactions`，3.4 起用 `starrocks.partition_compaction_score`。
+- 3.4 起可用 `starrocks.routine_load_jobs` 核对持续导入，按作业状态对照 Kafka 端积压和 FE 日志。
 
-- FE 角色与选举用 `frontends`。
-- BE/CN 存活与磁盘用 `backends`、`compute_nodes`。
-- Tablet 副本健康用 `tablet_health`。
-- 查询排队与运行用 `processlist`、`running_queries`。
-- 导入失败、积压用 `load_jobs`。
-
-使用 `run_skill_tool`，选择登记对应连接的主机，多实例时指定 `connection`。结果带组件和版本。失败时按目标版本用 `starrocks_sql` 改写只读诊断。同一连接连续失败 3 次，把缺少的证据记进缺口。
+用 `run_skill_tool` 按 `load_skill` 返回的工具名调用，多连接时指定 `connection`。结果带组件和版本。失败时按目标版本用 `starrocks_sql` 改写只读诊断。诊断持续失败时，记录版本、错误和缺少的证据。
 
 ### 版本差异
 
@@ -70,7 +62,6 @@ StarRocks 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证
 | 2.5／3.0 | 按 FE 和 BE 检查角色和副本，查询排队和导入优先取指标和日志。 |
 | 3.x 存算分离 | CN 健康独立判断，Tablet 本地副本和 BE 容量的口径不能套到 CN。 |
 | 3.1+ | loads 提供聚合的作业状态。3.1.4 起用 `SHOW RUNNING QUERIES` 区分运行和排队。 |
-
 | 3.4 | SHUTDOWN 可能是节点正在优雅退出。3.4.5 起 loads 包含部分子任务行，按 type 对照。 |
 | 4.0／4.1 | Tablet 调度视图改名部分列。4.1 起默认开启 Query Queue v2，Slots 表示估算的资源槽。 |
 
@@ -85,6 +76,7 @@ StarRocks 查询失败或变慢、导入失败或积压、FE 或 BE 告警。证
 
 - 单次 Compaction Score 偏高时追踪分区分数、合并进度、写入批次与磁盘吞吐。存算分离的 CN 与存算一体的 BE 用各自的容量指标。
 - FE 角色以 Role 为准。短暂 Join 或心跳波动应与选举日志、回放位点的趋势一起核对。
+- 预期 FE、BE 或 CN 均在线，受影响查询或导入回到基线且合并队列未持续增长时，只记录该集群在已覆盖窗口内未见积压异常。
 
 ## 需要人来做的后续
 经授权可只读确认 FE 投票成员、热点表或 tablet、导入批量及内存上限。调整导入频率、合并参数、资源上限、节点或副本，以及重启，均由人确认并走审批或工单。

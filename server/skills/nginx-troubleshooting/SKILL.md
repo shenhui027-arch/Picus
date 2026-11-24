@@ -12,16 +12,17 @@ metadata:
 
 ## 适用场景
 
-先确认上游告警对应的 nginx 实例与时间窗。用 `run_skill_tool` 在登记了该实例的 Edge 上调用 `stub_status`。同类连接有多个时指定 `connection`。诊断可用 `nginx_get`，`path` 写 `/nginx_status`，Edge 读取登记的 location。
+连接数异常、请求 5xx 或上游超时时，先确认 nginx 实例与故障时间窗。用 `run_skill_tool` 在登记了该实例的 Edge 上调用 `nginx.stub_status`。同类连接有多个时指定 `connection`。诊断可用 `nginx_get`，`path` 写 `/nginx_status`，Edge 读取登记的 location。
 
 - `Active connections` 是当前连接数，`Reading`、`Writing`、`Waiting` 是状态分布。读状态页本身至少占一个 Writing。Waiting 多可由正常的 keepalive 空闲连接造成。
-- `accepts` 大于 `handled` 时核对 worker_connections 与 fd 限制，并找错误日志里资源不足的记录。二者相等时还要结合上游超时、日志和历史采样。
+- `accepts` 的增量超过 `handled` 时核对 worker_connections 与 fd 限制，并找错误日志里资源不足的记录。二者相等时还要结合上游超时、日志和历史采样。
 - `accepts`、`handled`、`requests` 自启动累计。算速率或平均每连接请求数时，用两个采样间的增量。增长为负时核对是否发生进程重启。
 
 ## 步骤
 
-1. 确认故障节点和状态页登记路径，用 `nginx.stub_status` 看当前连接。
-2. 在故障窗口间隔采样，对比 accepts、handled、requests 的增量。
+1. 先确认故障节点和时间窗。连接告警用 `nginx.stub_status` 读已登记的状态页。
+2. 连接拒绝或资源告警时，按同一实例和进程生命周期对比 accepts、handled、requests 增量。
+3. 5xx 或上游超时先用 `log_overview`、`log_samples` 查故障窗内的错误原文。按上游和状态码核对 502、503、504，用已有请求延迟和上游日志区分连接失败、限流或排队和响应超时。
 
 ## 版本差异与失败判断
 
@@ -33,6 +34,7 @@ metadata:
 
 - accepts 与 handled 的增量差持续扩大时，结合错误日志和连接限额判断。
 - Waiting 高可能只是长连接空闲。stub_status 没有上游延迟或错误码，需要相应指标或日志佐证。
+- accepts 和 handled 的增量一致，且故障窗的请求错误和上游耗时处于基线时，只记录对应实例未见连接拒绝或上游异常。
 
 ## 需要人来做的后续
 

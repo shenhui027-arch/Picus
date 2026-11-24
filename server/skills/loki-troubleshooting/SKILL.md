@@ -18,7 +18,7 @@ metadata:
 
 1. 确认部署了哪个模块和登记地址，用 `loki.buildinfo` 和 `loki.services` 核对版本及模块状态。
 2. 用 `loki.ready` 和对应模块的 `loki.ring` 核对节点状态、心跳和启动阶段。
-3. 用 `loki.labels` 找流标签，再用 `loki.index_stats` 或 `loki.index_volume` 查有限相对时间窗的估算结果。
+3. 写入缺失先查目标租户的拒写计数及 distributor、ingester 日志。查询为空时，用 `loki.labels` 核对租户和流标签，再用 `loki.index_stats` 查看有限时间窗的索引估算。Loki 3.x 可用 `loki.index_volume` 查流量分布。
 
 ## 用操作核对
 
@@ -35,7 +35,7 @@ metadata:
 
 ## 自带工具
 
-使用 `run_skill_tool` 选择有登记地址的 Edge。同类连接有多个时指定 `connection`。 调用时，`tool` 填操作 ID 中点号后的名称。
+使用 `run_skill_tool` 选择有登记地址的 Edge。同类连接有多个时指定 `connection`。用 `load_skill` 返回的调用名填写 `tool`。
 遇到端点或版本差异时用 `loki_get` 选择白名单内的只读请求，按结果中的版本和错误记录证据缺口。
 
 ## 版本差异
@@ -50,6 +50,7 @@ metadata:
 - 模块 Failed 与同一实例的失败日志对应后，再归因于启动依赖。ingester 刚启动的短时 503 结合就绪延迟理解。
 - 在实际承载该模块的实例看环。暂时缺席或不同实例看到不同成员时核对心跳和复制状态。
 - 索引统计近似且有时间范围。多租户响应缺少 `X-Scope-OrgID` 时，先记录证据缺口。
+- 所查写入或查询模块就绪、目标租户在窗口内的请求和错误指标稳定时，只记录对应路径未见异常。
 
 ## 需要人来做的后续
 
