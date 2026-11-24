@@ -184,7 +184,7 @@
     "unhealthy_other": "{{count}} unhealthy",
     "unhealthyServices_one": "{{count}} service unhealthy",
     "unhealthyServices_other": "{{count}} services unhealthy",
-    "impacting": ", impacting {{chains}}",
+    "impacting": "Impacting {{chains}}",
     "incidents_one": "{{count}} active incident",
     "incidents_other": "{{count}} active incidents",
     "highlightOn": "Path highlighted",

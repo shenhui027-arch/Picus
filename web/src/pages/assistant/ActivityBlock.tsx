@@ -9,7 +9,7 @@ import {
   storedThoughts, summaryLead, timeline, writeOpenPref, type ReplyParts, type Thought,
 } from './activity';
 import { fetchThinking, type StepThinking } from './api';
-import { AssistantStepsContext, buildStepsLookup } from './MarkdownBlocks';
+import { AssistantStepsContext, buildStepsLookup, MarkdownBlocks } from './MarkdownBlocks';
 import { Steps, type LoadStep } from './StepRow';
 import type { Message, Step } from './types';
 
@@ -352,6 +352,7 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
         </Fold>
       )}
       {parts.rest.length > 0 && <Steps steps={withChildren(parts.rest)} parent={null} loadStep={loadStep} writing={writing} />}
+      {message.status !== 'streaming' && !parts.answering && message.content.trim() !== '' && <MarkdownBlocks body={message.content} />}
     </AssistantStepsContext.Provider>
   );
 });

@@ -77,8 +77,8 @@ func (m *Module) Ask(ctx context.Context, user auth.User, req AskRequest) (AskRe
 			return AskResult{}, err
 		}
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	defer m.replies.untrack(m.replies.track(id, user.ID, cancel))
 
 	turn, err := m.begin(ctx, user, id, req.Content, nil, model.Name)

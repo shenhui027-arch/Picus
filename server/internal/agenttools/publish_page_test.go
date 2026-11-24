@@ -96,16 +96,14 @@ func TestDeepSeekDSMLPublishesTrend(t *testing.T) {
 }
 
 func TestPublishPageCorrectionAndTextFallback(t *testing.T) {
-	for _, fallback := range []bool{false, true} {
-		name := "corrected"
-		if fallback {
-			name = "fallback"
-		}
+	const fakeCredential = "example-only.123"
+	for _, name := range []string{"corrected", "model_fallback", "empty_fallback"} {
 		t.Run(name, func(t *testing.T) {
+			fallback := name != "corrected"
 			writes := 0
 			query := agent.Tool{Name: "query_promql", MinRole: "viewer", ReadOnly: true,
 				Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
-					return agent.ToolResult{Content: `{"mode":"instant","items":[{"value":7,"labels":{"pod":"api"}}]}`}, nil
+					return agent.ToolResult{Content: `{"mode":"instant","items":[{"value":7,"labels":{"pod":"api"}}]}`, Summary: "api 观测值为 7"}, nil
 				}}
 			publish := PublishPage(func(_ context.Context, _ auth.User, d pages.Draft, steps []agent.Step) (pages.Receipt, []pages.Issue, error) {
 				sources := map[string]pages.Source{}
@@ -115,6 +113,9 @@ func TestPublishPageCorrectionAndTextFallback(t *testing.T) {
 					}
 				}
 				if _, _, _, issues, err := replayDraft(d, sources); err != nil || len(issues) > 0 {
+					if len(issues) > 0 {
+						issues[0].Hint += " Authorization: Bearer " + fakeCredential
+					}
 					return pages.Receipt{}, issues, err
 				}
 				writes++
@@ -129,7 +130,13 @@ func TestPublishPageCorrectionAndTextFallback(t *testing.T) {
 			} else {
 				script = append(script, call(good))
 			}
-			script = append(script, llmtest.Text("本轮观察到 7。"))
+			wantText := "本轮观察到 7。"
+			final := llmtest.Text(wantText)
+			if name == "empty_fallback" {
+				final = llmtest.Step{Response: llm.Response{StopReason: llm.StopMaxTokens}}
+				wantText = "本轮可以确认以下观测结果：\n\n- [E1] api 观测值为 7"
+			}
+			script = append(script, final)
 			model := llmtest.NewScripted(script...)
 			engine := agent.NewMemory(slog.New(slog.NewTextHandler(io.Discard, nil)))
 			rejected := 0
@@ -142,13 +149,25 @@ func TestPublishPageCorrectionAndTextFallback(t *testing.T) {
 					}
 				},
 			})
-			if err != nil || result.Status != agent.StatusCompleted || result.Text != "本轮观察到 7。" {
+			if err != nil || result.Status != agent.StatusCompleted || result.Text != wantText {
 				t.Fatalf("reply did not finish normally: %+v, %v", result, err)
 			}
 			requests := model.Requests()
 			firstError := requests[2].Messages[len(requests[2].Messages)-1]
-			if !firstError.IsError || !json.Valid([]byte(firstError.Text)) || !strings.Contains(firstError.Text, "ref_not_found") {
+			if !firstError.IsError || !json.Valid([]byte(firstError.Text)) || !strings.Contains(firstError.Text, "ref_not_found") ||
+				strings.Contains(firstError.Text, fakeCredential) {
 				t.Fatalf("missing structured feedback: %+v", firstError)
+			}
+			steps, err := engine.Steps(context.Background(), result.RunID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			step := steps[slices.IndexFunc(steps, func(s agent.Step) bool { return s.Name == PublishPageName && s.Status == agent.StepError })]
+			var recorded map[string][]pages.Issue
+			if json.Unmarshal([]byte(step.Result), &recorded) != nil || len(recorded) != 1 || len(recorded["errors"]) != 1 ||
+				recorded["errors"][0].Code != "ref_not_found" || recorded["errors"][0].At == "" || recorded["errors"][0].Hint == "" || step.Summary == "" ||
+				strings.Contains(step.Result, fakeCredential) || strings.Contains(step.Summary, fakeCredential) {
+				t.Fatalf("step should retain only validation diagnostics: %+v", step)
 			}
 			last := requests[len(requests)-1]
 			if fallback {
@@ -329,6 +348,126 @@ func replayDraft(draft pages.Draft, sources map[string]pages.Source) (string, pa
 	}
 	snapshot.Warnings = append(warnings, snapshot.Warnings...)
 	return key, snapshot, dropped, nil, err
+}
+
+func TestPublishPageReplaysRC3Calls(t *testing.T) {
+	raw, err := os.ReadFile("testdata/publish_page_rc3.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var conversations []struct {
+		Conversation string
+		Calls        []json.RawMessage
+		Steps        []struct {
+			Ref, Name, Summary string
+			Arguments          struct {
+				Query, End string
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &conversations); err != nil || len(conversations) != 2 {
+		t.Fatalf("invalid rc.3 replay fixture: %v", err)
+	}
+	services := []string{"cart", "checkout", "currency", "email", "payment", "product-catalog", "shipping"}
+	latencies := []float64{.0078, .50688, .002, .0634, .0158, .059, .0627}
+	for _, c := range conversations {
+		t.Run(c.Conversation, func(t *testing.T) {
+			if len(c.Calls) != 3 {
+				t.Fatalf("expected three captured calls, got %d", len(c.Calls))
+			}
+			// The capture has the original publish arguments and source metadata, with empty result
+			// bodies. Rebuild representative payloads from the observed summaries and timestamps.
+			multi := c.Conversation == "conversation_11"
+			errorRef, latencyRef := "E10", "E9"
+			wide := `service="checkout"`
+			aggregate := "sum"
+			if multi {
+				errorRef, latencyRef = "E7", "E8"
+				wide = `service=~"checkout|payment|email|shipping|cart|currency|product-catalog"`
+				aggregate = "sum by (service)"
+			}
+			selector := wide + `,span_kind="SPAN_KIND_SERVER"`
+			traffic := aggregate + "(rate(traces_spanmetrics_calls_total{" + selector + "}[5m]))"
+			errors := aggregate + "(rate(traces_spanmetrics_calls_total{" + selector + `,status_code="STATUS_CODE_ERROR"}[5m]))`
+			ratio := fmt.Sprintf("((%s or (0 * %s)) / %s) and (%s > 0)", errors, traffic, traffic, traffic)
+			sources := map[string]pages.Source{}
+			for _, step := range c.Steps {
+				query := step.Arguments.Query
+				if step.Ref == errorRef {
+					query = ratio
+				}
+				source := pages.Source{Kind: step.Name, MinRole: "viewer", Summary: step.Summary}
+				switch step.Ref {
+				case errorRef, latencyRef, "E15":
+					end, err := time.Parse(time.RFC3339, step.Arguments.End)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var series []map[string]any
+					for i, service := range services {
+						if !multi && service != "checkout" {
+							continue
+						}
+						value := latencies[i]
+						switch step.Ref {
+						case errorRef:
+							value = 0
+						case "E15":
+							value = .4864
+						}
+						series = append(series, map[string]any{
+							"labels": map[string]string{"service": service}, "last": value,
+							"samples": [][2]float64{{float64(end.Add(-30 * time.Second).UnixMilli()), value}, {float64(end.UnixMilli()), value}},
+						})
+					}
+					source.Result, _ = json.Marshal(map[string]any{"query": query, "mode": "range", "series": series, "series_total": len(series)})
+				case "E13":
+					var items []map[string]any
+					for i, service := range services {
+						items = append(items, map[string]any{"labels": map[string]string{"service": service}, "value": latencies[i]})
+					}
+					source.Result, _ = json.Marshal(map[string]any{"query": query, "mode": "instant", "items": items, "total": len(items)})
+				case "E11", "E17":
+					// E11 is a read_result page. The assistant publisher resolves it to the original PromQL tool.
+					source.Kind = "query_promql"
+					source.Result = json.RawMessage(`{"mode":"instant","items":[{"labels":{"le":"0.512"},"value":0.00765641}]}`)
+				case "E12":
+					source.Result = json.RawMessage(`{"total":58,"levels":[{"level":"info","count":58}]}`)
+				}
+				sources[step.Ref] = source
+			}
+			var snapshot pages.Snapshot
+			publish := PublishPage(func(_ context.Context, _ auth.User, draft pages.Draft, _ []agent.Step) (pages.Receipt, []pages.Issue, error) {
+				_, resolved, _, issues, err := replayDraft(draft, sources)
+				snapshot = resolved
+				return pages.Receipt{PageID: 42, Version: 1}, issues, err
+			})
+			for i, call := range c.Calls {
+				result, err := publish.RunWithSteps(context.Background(), auth.User{Role: "viewer"}, call, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if multi && i == 0 {
+					var feedback publishFeedback
+					example := `{{E7:series.last:service="checkout"}}`
+					if !result.Rejected || json.Unmarshal([]byte(result.Content), &feedback) != nil || len(feedback.Errors) != 1 ||
+						feedback.Errors[0].At != "header.points[0]" || feedback.Errors[0].Code != "interpolation_invalid" ||
+						!strings.Contains(feedback.Errors[0].Hint, example) {
+						t.Fatalf("positional series should get a copyable label example: %s", result.Content)
+					}
+					continue
+				}
+				if result.Rejected || len(snapshot.Header.Interpolations) < 2 ||
+					snapshot.Header.Interpolations[0].Ref != errorRef || snapshot.Header.Interpolations[0].Value != 0 ||
+					snapshot.Header.Interpolations[1].Ref != latencyRef || snapshot.Header.Interpolations[1].Value != .50688 ||
+					!slices.ContainsFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool {
+						return b.Key == "signals" && b.State == "ok" && slices.Equal(b.Refs, []string{errorRef, latencyRef})
+					}) {
+					t.Fatalf("call %d failed to resolve the captured evidence: %s %+v", i+1, result.Content, snapshot.Header)
+				}
+			}
+		})
+	}
 }
 
 func TestPublishPageReplaysDeepSeekFailures(t *testing.T) {

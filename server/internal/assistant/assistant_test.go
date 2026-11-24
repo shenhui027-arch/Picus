@@ -629,31 +629,32 @@ func waitSettled(t *testing.T, conv int64) Message {
 	return Message{}
 }
 
-func TestDisconnectStopsTheReplyAndKeepsTheText(t *testing.T) {
+func TestDisconnectedReplyContinuesAndCanBeReadAgain(t *testing.T) {
 	setup(t)
-	testModels.set(llmtest.NewScripted(func() llmtest.Step {
-		step := llmtest.Hang()
-		step.Chunks = []string{"已经写出的部分"}
-		return step
-	}()))
+	proceed := make(chan struct{})
+	testModels.set(llmtest.NewFunc(func(int, llm.Request) llmtest.Step {
+		<-proceed
+		return llmtest.Text("离开页面后生成的回答")
+	}))
 	conv := newConversation(t, "alice")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	response, reader := open(ctx, t, "alice", conv.ID, map[string]any{"content": "hi"})
 	defer response.Body.Close()
-	for {
-		e, ok := reader.next()
-		if !ok {
-			t.Fatal("stream ended before any text")
-		}
-		if e.Name == "text" {
-			break
-		}
-	}
+	event, ok := reader.next()
 	cancel()
+	response.Body.Close()
+	close(proceed)
+	if !ok || event.Name != "start" {
+		t.Fatalf("first event = %+v", event)
+	}
 	got := waitSettled(t, conv.ID)
-	if got.Status != statusStopped || got.Content != "已经写出的部分" || got.RunID == nil {
-		t.Fatalf("stopped reply = %+v", got)
+	if got.Status != statusComplete || got.Content != "离开页面后生成的回答" || got.RunID == nil {
+		t.Fatalf("stored reply = %+v", got)
+	}
+	_, reopened := detail(t, "alice", conv.ID)
+	if reopened[1].Content != got.Content || reopened[1].Status != statusComplete {
+		t.Fatalf("reopened reply = %+v", reopened[1])
 	}
 }
 
@@ -672,7 +673,10 @@ func TestOneReplyAtATime(t *testing.T) {
 	if status != http.StatusConflict || decode[map[string]string](t, raw)["code"] != "assistant.busy" {
 		t.Fatalf("second send: %d %s", status, raw)
 	}
-	cancel()
+	stop := fmt.Sprintf("/api/v1/assistant/conversations/%d/stop", conv.ID)
+	if status, _ := api(t, "alice", "POST", stop, nil); status != http.StatusNoContent {
+		t.Fatalf("stop: %d", status)
+	}
 	waitSettled(t, conv.ID)
 }
 
@@ -990,8 +994,12 @@ func TestStopEndsTheReplyOfItsOwner(t *testing.T) {
 		t.Fatalf("stop: %d %s", status, raw)
 	}
 	reply := donePayload(t, reader.all())
-	if reply.Status != statusStopped || reply.Content != "写到一半" {
+	if reply.Status != statusStopped || reply.Content != "写到一半" || reply.RunID == nil {
 		t.Fatalf("stopped reply %+v", reply)
+	}
+	var reason string
+	if err := testPool.QueryRow(context.Background(), `SELECT stop_reason FROM agent_runs WHERE id = $1`, *reply.RunID).Scan(&reason); err != nil || reason != agent.StopUserCancelled {
+		t.Fatalf("stop reason = %q, error = %v", reason, err)
 	}
 	// Nothing going on: still fine.
 	if status, _ := api(t, "alice", "POST", path, nil); status != http.StatusNoContent {

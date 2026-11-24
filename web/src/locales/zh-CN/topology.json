@@ -178,7 +178,7 @@
     "healthy": "全部运行正常",
     "unhealthy_other": "{{count}} 个对象异常",
     "unhealthyServices_other": "{{count}} 个服务异常",
-    "impacting": "，影响 {{chains}} 链路",
+    "impacting": "影响 {{chains}} 链路",
     "incidents_other": "{{count}} 条活跃事件",
     "highlightOn": "已高亮受影响链路",
     "highlightPath": "高亮异常链路",

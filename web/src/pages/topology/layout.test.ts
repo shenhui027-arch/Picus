@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { createInstance } from 'i18next';
+import zhCN from '../../locales/zh-CN/topology.json';
 import type { ActiveAlert } from '../incidents/api';
 import type { TopoNode } from './api';
-import { computeAnomalySummary } from './anomaly';
+import { anomalySummaryText, computeAnomalySummary } from './anomaly';
 import { buildHostView, homes } from './hosts';
 import { layerOrder } from './labels';
 import { layoutFlow, layoutHosts, NODE_H, NODE_W, orderRegions, placeRow, routePath, splitRows, type FlowLink, type Layout, type LayoutItem, type Placed } from './layout';
@@ -459,14 +461,30 @@ describe('computeAnomalySummary', () => {
       activity: { id: 1, status: 'firing', trigger_count: 1, opened_at: '2026-11-01T00:00:00Z', last_triggered_at: '2026-11-01T00:00:00Z', resolve_after: null, resolved_at: null },
     };
 
-    const summary = computeAnomalySummary(shown.nodes, shown.edges, [alert], null);
+    const resolved: ActiveAlert = { ...alert, id: 2, status: 'resolved', activity: { ...alert.activity, status: 'resolving' } };
+    const summary = computeAnomalySummary(shown.nodes, shown.edges, [alert, resolved], null);
     expect(summary.fromIncident).toBe(true);
+    expect(summary.activeIncidentCount).toBe(1);
     expect(summary.primaryNodeId).toBe(mysql.id);
     expect(summary.affectedNodeIds.has(order.id)).toBe(true);
     expect(summary.affectedNodeIds.has(web.id)).toBe(true);
     expect(summary.affectedNodeIds.has(shop.id)).toBe(true);
     expect(summary.impactedChains).toContain('shop');
     expect(summary.faultEdgeIds.size).toBeGreaterThan(0);
+  });
+
+  it('uses the full firing total and keeps chain-only text complete', async () => {
+    const graph = sampleGraph();
+    const nodes = graph.nodes.map(node => ({ ...node, status: 'ok' as const }));
+    const root = nodes.find(node => node.name === 'order-service')!;
+    const summary = computeAnomalySummary(nodes, graph.edges, [], [root.id], 14);
+    expect(summary.unhealthyNodes).toHaveLength(0);
+    expect(summary.impactedChains).toContain('shop');
+    const i18n = createInstance();
+    await i18n.init({ lng: 'zh-CN', resources: { 'zh-CN': { topology: zhCN } } });
+    const t = i18n.getFixedT('zh-CN', 'topology');
+    expect(anomalySummaryText(summary, t)).toMatch(/^14 条活跃事件 · 影响 .*shop.*链路$/);
+    expect(anomalySummaryText({ ...summary, activeIncidentCount: 0 }, t)).toMatch(/^影响 .*shop.*链路$/);
   });
 });
 

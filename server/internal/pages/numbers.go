@@ -2,11 +2,15 @@ package pages
 
 import (
 	"cmp"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/prometheus/prometheus/model/labels"
+	"github.com/prometheus/prometheus/promql/parser"
 )
 
 type Interpolation struct {
@@ -82,28 +86,24 @@ func (r *resolver) interpolate(text string, refs []string) (string, []Interpolat
 	var out strings.Builder
 	var values []Interpolation
 	last := 0
-	bad := func(why string) (string, []Interpolation, []Issue, error) {
-		return "", nil, nil, Issue{Code: "interpolation_invalid", Hint: why}
+	bad := func(why, ref, near string) (string, []Interpolation, []Issue, error) {
+		return "", nil, nil, Issue{Code: "interpolation_invalid", Hint: why + "。" + r.interpolationExample(ref, near, refs)}
 	}
 	for _, span := range interpolationToken.FindAllStringSubmatchIndex(text, -1) {
 		prefix := text[last:span[0]]
 		if strings.Contains(prefix, "{{") || strings.Contains(prefix, "}}") {
-			return bad("malformed interpolation")
+			return bad("占位符格式错误", "", "")
 		}
 		out.WriteString(prefix)
-		token := text[span[2]:span[3]]
-		colon := strings.LastIndexByte(token, ':')
-		if colon <= 0 || colon == len(token)-1 {
-			return bad("expected ref:pick")
+		token := strings.TrimSpace(text[span[2]:span[3]])
+		f, ok := r.interpolationField(token, refs)
+		if !ok {
+			return bad("请使用已声明的引用、取数器和精确的序列标签", f.Ref, prefix)
 		}
-		ref, pick := token[:colon], token[colon+1:]
-		if !slices.Contains(refs, ref) {
-			return bad("interpolation requires a declared source")
-		}
-		field, err := r.field("interpolation", Field{Ref: ref, Pick: pick})
+		field, err := r.field("interpolation", f)
 		n, ok := numberValue(field.Value)
 		if err != nil || !ok {
-			return bad("selector has no unique numeric value")
+			return bad("该引用和取数器未得到唯一数值", f.Ref, prefix)
 		}
 		unit := field.OriginalUnit
 		display := n
@@ -111,7 +111,7 @@ func (r *resolver) interpolate(text string, refs []string) (string, []Interpolat
 		if requestedUnit != "" && unit != "" {
 			converted, ok := convertUnit(n, unit, requestedUnit)
 			if !ok {
-				return bad("written unit is not compatible with the source")
+				return bad("占位符后的单位与来源不兼容，请省略该单位", f.Ref, prefix)
 			}
 			display = converted
 		}
@@ -125,12 +125,12 @@ func (r *resolver) interpolate(text string, refs []string) (string, []Interpolat
 		}
 		start := out.Len()
 		out.WriteString(formatted)
-		values = append(values, Interpolation{Ref: ref, Pick: pick, Value: n, Unit: unit, Format: "decimal", Text: formatted, Start: start, End: out.Len()})
+		values = append(values, Interpolation{Ref: f.Ref, Pick: f.Pick, Value: n, Unit: unit, Format: "decimal", Text: formatted, Start: start, End: out.Len()})
 		last = span[1]
 	}
 	suffix := text[last:]
 	if strings.Contains(suffix, "{{") || strings.Contains(suffix, "}}") {
-		return bad("malformed interpolation")
+		return bad("占位符格式错误", "", "")
 	}
 	out.WriteString(suffix)
 	warnings, err := r.checkNumbers(interpolationToken.ReplaceAllString(text, " "), refs)
@@ -138,6 +138,141 @@ func (r *resolver) interpolate(text string, refs []string) (string, []Interpolat
 		return "", nil, nil, err
 	}
 	return out.String(), values, warnings, nil
+}
+
+func (r *resolver) defaultInterpolationPick(source Source) string {
+	if source.Kind == "query_promql" && promMode(r, source, source.Ref) == "range" {
+		return "series.last"
+	}
+	return "value"
+}
+
+func (r *resolver) interpolationField(token string, refs []string) (Field, bool) {
+	ref, rest := "", ""
+	// Match the longest declared prefix so a historical or native ref keeps its internal colon.
+	for _, candidate := range refs {
+		if len(candidate) <= len(ref) || !strings.HasPrefix(token, candidate) {
+			continue
+		}
+		tail := strings.TrimSpace(token[len(candidate):])
+		if tail == "" || strings.HasPrefix(tail, ":") {
+			ref, rest = candidate, strings.TrimPrefix(tail, ":")
+		}
+	}
+	if alias, ok := strings.CutPrefix(token, "ref:"); ref == "" && ok && slices.Contains(refs, strings.TrimSpace(alias)) {
+		ref = strings.TrimSpace(alias)
+	}
+	if ref == "" {
+		return Field{}, false
+	}
+	source, err := r.source(ref)
+	if err != nil {
+		return Field{}, false
+	}
+	f := Field{Ref: ref, Pick: r.defaultInterpolationPick(source)}
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return f, !strings.HasSuffix(token, ":")
+	}
+	pick, selector, hasSelector := strings.Cut(rest, ":")
+	if Registered("interpolation", source.Kind, strings.TrimSpace(pick)) {
+		f.Pick = strings.TrimSpace(pick)
+		if !hasSelector {
+			return f, true
+		}
+	} else {
+		selector = rest
+	}
+	// A bare label selector is shorthand for the latest point (or the instant value).
+	parts := strings.Split(selector, ",")
+	for i, part := range parts {
+		key, value, ok := strings.Cut(strings.TrimSpace(part), "=")
+		value = strings.TrimSpace(value)
+		if !ok || value == "" {
+			return f, false
+		}
+		if !strings.HasPrefix(value, `"`) {
+			value = strconv.Quote(value)
+		}
+		parts[i] = strings.TrimSpace(key) + "=" + value
+	}
+	matchers, err := parser.ParseMetricSelector("{" + strings.Join(parts, ",") + "}")
+	if err != nil {
+		return f, false
+	}
+	f.Series = make(map[string]string, len(matchers))
+	for _, m := range matchers {
+		if _, duplicate := f.Series[m.Name]; duplicate || m.Type != labels.MatchEqual || m.Value == "" {
+			return f, false
+		}
+		f.Series[m.Name] = m.Value
+	}
+	return f, len(f.Series) > 0
+}
+
+func (r *resolver) interpolationExample(preferred, near string, refs []string) string {
+	ordered := refs
+	if preferred != "" {
+		ordered = append([]string{preferred}, refs...)
+	}
+	for _, ref := range ordered {
+		source, err := r.source(ref)
+		if err != nil {
+			continue
+		}
+		pick := r.defaultInterpolationPick(source)
+		f := Field{Ref: ref, Pick: pick}
+		if field, err := r.field("interpolation", f); err == nil {
+			if _, ok := numberValue(field.Value); ok {
+				return "可直接使用 {{" + ref + ":" + pick + "}}，或删除无法绑定的占位符。"
+			}
+		}
+		if source.Kind != "query_promql" {
+			continue
+		}
+		data, _ := r.object(source)
+		rows := list(data["items"])
+		if pick == "series.last" {
+			rows = list(data["series"])
+		}
+		example := ""
+		for _, row := range rows {
+			f.Series = labelsOf(record(row))
+			var selectors []string
+			mentioned := false
+			for _, key := range slices.Sorted(maps.Keys(f.Series)) {
+				value := f.Series[key]
+				if value != "" && !strings.ContainsAny(value, "{},\r\n") {
+					selectors = append(selectors, key+"="+strconv.Quote(value))
+					mentioned = mentioned || len(value) > 1 && strings.Contains(near, value)
+				}
+			}
+			if len(selectors) == 0 || len(selectors) != len(f.Series) {
+				continue
+			}
+			token := ref + ":" + pick + ":" + strings.Join(selectors, ",")
+			if len(token) > 160 {
+				continue
+			}
+			// Test the copyable example through the same parser and selector as the input.
+			if selected, ok := r.interpolationField(token, refs); ok {
+				if field, err := r.field("interpolation", selected); err == nil {
+					if _, ok := numberValue(field.Value); ok {
+						if mentioned || example == "" {
+							example = token
+						}
+						if mentioned || near == "" {
+							break
+						}
+					}
+				}
+			}
+		}
+		if example != "" {
+			return "可直接使用 {{" + example + "}}，将标签值换成对应对象，或删除无法绑定的占位符。"
+		}
+	}
+	return "格式示例 {{E5:series.last}} 或 {{m42:E5:value}}，请替换为本次已声明且有唯一数值的引用，或删除占位符。"
 }
 
 func readUnit(after string) string {

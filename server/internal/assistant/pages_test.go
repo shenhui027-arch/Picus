@@ -66,10 +66,7 @@ func TestReportExcerptDropsProtocol(t *testing.T) {
 
 func TestPagePublicationStreamsFailedStepsAndSuccessReceipt(t *testing.T) {
 	w := httptest.NewRecorder()
-	s, err := newStream(w, func() {})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newStream(context.Background(), w)
 	step := agent.Step{ID: 1, Kind: agent.StepTool, Name: agenttools.PublishPageName, Status: agent.StepRunning}
 	forward(s, agent.Event{Type: agent.EventStepStart, Step: &step})
 	step.Status, step.Error = agent.StepError, "工具提交未通过校验"

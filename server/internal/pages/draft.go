@@ -32,6 +32,13 @@ const GeneralAnalysisKey = "general-analysis"
 const MinimalDraftExample = `{"template_key":"general-analysis","refs":["E1"]}`
 
 var draftDiagnostic = regexp.MustCompile(`(?i)\b(?:number_unverified|number_conflict|interpolation_invalid|template_data_missing|template_fallback|text_truncated|measurement could not be matched to unique evidence|written measurement conflicts with its source|kept up to \d+ characters|has no compatible data; used general-analysis)\b`)
+var adjacentEvidenceRefs = regexp.MustCompile(`(?:\[(?:m[1-9][0-9]*:)?E[1-9][0-9]*\]){2,}`)
+
+func separateEvidenceRefs(text string) string {
+	return adjacentEvidenceRefs.ReplaceAllStringFunc(text, func(refs string) string {
+		return strings.ReplaceAll(refs, "][", "], [")
+	})
+}
 
 func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 	var input struct {
@@ -92,7 +99,7 @@ func draftHeader(d Draft, t PageTemplate) (Header, []Issue, []Issue) {
 	h := Header{
 		Title:   strings.Join(strings.Fields(d.Title), " "),
 		Summary: strings.Join(strings.Fields(d.Conclusion), " "),
-		Points:  d.Points,
+		Points:  slices.Clone(d.Points),
 		Tone:    d.Tone,
 	}
 	var warnings []Issue
@@ -102,9 +109,10 @@ func draftHeader(d Draft, t PageTemplate) (Header, []Issue, []Issue) {
 		at   string
 		max  int
 	}{{&h.Title, d.Title, "title", headerTitleLimit}, {&h.Summary, d.Conclusion, "conclusion", headerSummaryLimit}} {
-		if IsProtocolText(field.raw) || !safeMarkdown(field.raw) {
+		if IsProtocolText(field.raw) || !safeMarkdown(separateEvidenceRefs(field.raw)) {
 			return Header{}, nil, []Issue{{At: field.at, Code: "schema_invalid", Hint: "use one line of prose without HTML, tool calls or raw JSON"}}
 		}
+		*field.text = separateEvidenceRefs(*field.text)
 		if draftDiagnostic.MatchString(*field.text) {
 			return Header{}, nil, []Issue{{At: field.at, Code: "schema_invalid", Hint: "describe the findings without copying publication feedback"}}
 		}
@@ -121,9 +129,26 @@ func draftHeader(d Draft, t PageTemplate) (Header, []Issue, []Issue) {
 		if draftDiagnostic.MatchString(point) {
 			return Header{}, nil, []Issue{{At: fmt.Sprintf("points[%d]", i), Code: "schema_invalid", Hint: "describe the findings without copying publication feedback"}}
 		}
+		h.Points[i] = separateEvidenceRefs(point)
 	}
 	if h.Title == "" {
 		h.TitleKey = t.titleKey()
+	}
+	if len(d.Bindings) > 0 {
+		normalize := func(text string) string {
+			return interpolationToken.ReplaceAllStringFunc(text, func(token string) string {
+				inside := strings.TrimSpace(token[2 : len(token)-2])
+				slot, ok := strings.CutPrefix(inside, "ref:")
+				if binding, found := d.Bindings[strings.TrimSpace(slot)]; ok && found {
+					return "{{" + binding.Ref + "}}"
+				}
+				return token
+			})
+		}
+		h.Title, h.Summary = normalize(h.Title), normalize(h.Summary)
+		for i, point := range h.Points {
+			h.Points[i] = normalize(point)
+		}
 	}
 	return h, warnings, nil
 }

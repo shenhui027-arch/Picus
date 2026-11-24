@@ -1,0 +1,250 @@
+[
+    {
+        "conversation":  "conversation_10",
+        "calls":  [
+                      {
+                          "template_key":  "error-latency-dual-axis",
+                          "title":  "checkout 近30分钟错误率0%、入口P99稳定0.51s，但窗口内仅最后半分钟有请求样本",
+                          "conclusion":  "2026-11-25 02:33–03:03（+08:00），checkout 入口 CheckoutService/PlaceOrder 错误率全程为0，P99 0.507s、P95 0.486s 保持平稳；但该服务流量极稀疏，30分钟窗口内只有 03:02:30 之后才有调用链样本，此数据仅代表最近几分钟，不能覆盖整个窗口。",
+                          "points":  [
+                                         "入口错误率 {{ref:E10}}；30分钟内 checkout 所有 span 的状态均为 STATUS_CODE_UNSET，未出现 ERROR span [E16]",
+                                         "入口 P99 {{ref:E9}}、P95 {{ref:E15}}；延迟桶显示全部请求落在 0.256–0.512s，属整体偏慢而非长尾，且窗口内前28分钟无请求 [E17]",
+                                         "下游依赖 P99 均 ≤0.064s（payment 0.0158s、cart 0.0078s、currency 0.002s、product-catalog 0.059s、shipping 0.0627s、email 0.0634s），耗时集中在 checkout 自身处理 [E13]"
+                                     ],
+                          "refs":  [
+                                       "E10",
+                                       "E9",
+                                       "E15",
+                                       "E16",
+                                       "E17",
+                                       "E13"
+                                   ],
+                          "tone":  "warn"
+                      },
+                      {
+                          "template_key":  "error-latency-dual-axis",
+                          "bindings":  {
+                                           "error_rate":  "E10",
+                                           "latency":  "E9"
+                                       },
+                          "title":  "（同上）",
+                          "conclusion":  "（同上，略改）",
+                          "points":  [
+                                         "入口错误率 {{ref:error_rate}}；30分钟内 checkout 所有 span 状态均为 STATUS_CODE_UNSET，未出现 ERROR span [E16]",
+                                         "入口 P99 {{ref:latency}}，P95 0.486s；延迟桶显示全部请求落在 0.256–0.512s ... [E15][E17]",
+                                         "下游依赖 P99 均 ≤0.064s（...） [E13]"
+                                     ],
+                          "refs":  [
+                                       "E10",
+                                       "E9",
+                                       "E15",
+                                       "E16",
+                                       "E17",
+                                       "E13"
+                                   ],
+                          "tone":  "warn"
+                      },
+                      {
+                          "template_key":  "error-latency-dual-axis",
+                          "bindings":  {
+                                           "error_rate":  "E10",
+                                           "latency":  "E9"
+                                       },
+                          "title":  "（同上）",
+                          "conclusion":  "2026-11-25 02:33–03:03（+08:00），checkout 入口 PlaceOrder 错误率全程为0，P99 0.507s、P95 0.486s 平稳；但流量极稀疏，窗口内只有 03:02:30 之后有调用链样本，数据仅代表最近几分钟。",
+                          "points":  [
+                                         "入口错误率 {{ref:error_rate}}，窗口内 checkout 无 ERROR span",
+                                         "入口 P99 {{ref:latency}}，全部请求落在 0.256–0.512s，整体偏慢而非长尾",
+                                         "下游依赖 P99 均不超过 0.064s，耗时集中在 checkout 自身处理"
+                                     ],
+                          "refs":  [
+                                       "E10",
+                                       "E9",
+                                       "E15",
+                                       "E16",
+                                       "E17",
+                                       "E13"
+                                   ],
+                          "tone":  "warn"
+                      }
+                  ],
+        "steps":  [
+                      {
+                          "ref":  "E9",
+                          "name":  "query_promql",
+                          "arguments":  {
+                                            "start":  "2026-11-25T02:33:00+08:00",
+                                            "end":  "2026-11-25T03:03:00+08:00",
+                                            "query":  "histogram_quantile(0.99, sum by (le) (rate(traces_spanmetrics_latency_bucket{service=\"checkout\", span_kind=\"SPAN_KIND_SERVER\"}[5m])))"
+                                        },
+                          "summary":  "1 条序列，最新值 0.50688"
+                      },
+                      {
+                          "ref":  "E10",
+                          "name":  "query_promql",
+                          "arguments":  {
+                                            "start":  "2026-11-25T02:33:00+08:00",
+                                            "end":  "2026-11-25T03:03:00+08:00",
+                                            "query":  "((sum(rate(...status_code=\"STATUS_CODE_ERROR\"}[5m])) or (0 * sum(rate(...[5m])))) / sum(rate(...[5m]))) and (sum(rate(...[5m])) \u003e 0)  [checkout SERVER span 错误率]"
+                                        },
+                          "summary":  "1 条序列，最新值 0"
+                      },
+                      {
+                          "ref":  "E13",
+                          "name":  "query_promql",
+                          "arguments":  {
+                                            "instant":  true,
+                                            "query":  "histogram_quantile(0.99, sum by (service, le) (rate(traces_spanmetrics_latency_bucket{span_kind=\"SPAN_KIND_SERVER\", service=~\"checkout|cart|currency|email|payment|product-catalog|shipping\"}[5m])))"
+                                        },
+                          "summary":  "7 条结果，最大值 0.50688"
+                      },
+                      {
+                          "ref":  "E15",
+                          "name":  "query_promql",
+                          "arguments":  {
+                                            "start":  "2026-11-25T02:33:00+08:00",
+                                            "end":  "2026-11-25T03:03:00+08:00",
+                                            "query":  "histogram_quantile(0.95, sum by (le) (rate(traces_spanmetrics_latency_bucket{service=\"checkout\", span_kind=\"SPAN_KIND_SERVER\"}[5m])))"
+                                        },
+                          "summary":  "1 条序列，最新值 0.4864"
+                      },
+                      {
+                          "ref":  "E16",
+                          "name":  "query_promql",
+                          "arguments":  {
+                                            "start":  "2026-11-25T02:33:00+08:00",
+                                            "end":  "2026-11-25T03:03:00+08:00",
+                                            "query":  "sum by (span_kind, status_code) (rate(traces_spanmetrics_calls_total{service=\"checkout\"}[5m]))"
+                                        },
+                          "summary":  "4 条序列，最新值最大 0.105447"
+                      },
+                      {
+                          "ref":  "E17",
+                          "name":  "query_promql",
+                          "arguments":  {
+                                            "instant":  true,
+                                            "query":  "sum by (le) (rate(traces_spanmetrics_latency_bucket{service=\"checkout\", span_kind=\"SPAN_KIND_SERVER\"}[5m]))"
+                                        },
+                          "summary":  "15 条结果，最大值 0.00765641"
+                      }
+                  ]
+    },
+    {
+        "conversation":  "conversation_11",
+        "calls":  [
+                      {
+                          "template_key":  "error-latency-dual-axis",
+                          "bindings":  {
+                                           "error_rate":  "E7",
+                                           "latency":  "E8"
+                                       },
+                          "title":  "checkout 近 30 分钟入口错误率 0、P99 约 0.51s 平稳，但数据仅覆盖最后约 2 分钟",
+                          "conclusion":  "2026-11-25 02:34–03:04（+08:00）checkout 及其 6 个下游服务入口错误率始终为 0，checkout P99 约 0.507s、为组内最高但无上升趋势。需注意：spanmetrics 只覆盖 03:02–03:04 约 2 分钟，checkout 30 分钟内仅约 2 次入口请求，样本很小，0 错误率不能说明更高流量下同样稳健。",
+                          "points":  [
+                                         "checkout 入口错误率 {{E7:2}}，cart、currency、email、payment、product-catalog、shipping 同为 0，窗口内无错误 span",
+                                         "checkout P99 {{E8:2}} 为组内最高，payment {{E8:5}}、product-catalog {{E8:6}}、email {{E8:4}}、shipping {{E8:7}}、cart {{E8:1}}、currency {{E8:3}} 均在 0.07s 以内",
+                                         "checkout 日志 58 行且无 warn 及以上；但 30 分钟内 SERVER span 仅约 2 次，延迟与错误率样本都很小"
+                                     ],
+                          "refs":  [
+                                       "E7",
+                                       "E8",
+                                       "E6",
+                                       "E11",
+                                       "E12"
+                                   ],
+                          "tone":  "info"
+                      },
+                      {
+                          "template_key":  "error-latency-dual-axis",
+                          "bindings":  {
+                                           "error_rate":  "E7",
+                                           "latency":  "E8"
+                                       },
+                          "points":  [
+                                         "checkout 入口错误率 {{E7:service=checkout}}，...",
+                                         "checkout P99 {{E8:service=checkout}} 为组内最高，payment 0.0158s、... 均在 0.07s 以内",
+                                         "（同上）"
+                                     ],
+                          "refs":  [
+                                       "E7",
+                                       "E8",
+                                       "E6",
+                                       "E11",
+                                       "E12"
+                                   ],
+                          "tone":  "info"
+                      },
+                      {
+                          "template_key":  "error-latency-dual-axis",
+                          "bindings":  {
+                                           "error_rate":  "E7",
+                                           "latency":  "E8"
+                                       },
+                          "points":  [
+                                         "checkout 入口错误率 {{E7:service=\"checkout\"}}，...",
+                                         "checkout P99 {{E8:service=\"checkout\"}} 为组内最高，...",
+                                         "（同上）"
+                                     ],
+                          "refs":  [
+                                       "E7",
+                                       "E8",
+                                       "E6",
+                                       "E11",
+                                       "E12"
+                                   ],
+                          "tone":  "info"
+                      }
+                  ],
+        "steps":  [
+                      {
+                          "ref":  "E6",
+                          "name":  "query_promql",
+                          "arguments":  {
+                                            "query":  "sum by (service) (rate(traces_spanmetrics_calls_total{service=~\"checkout|payment|email|shipping|cart|currency|product-catalog\", span_kind=\"SPAN_KIND_SERVER\"}[5m]))",
+                                            "start":  "2026-11-25T02:34:29+08:00",
+                                            "end":  "2026-11-25T03:04:29+08:00"
+                                        },
+                          "summary":  "7 条序列，最新值最大 0.208333"
+                      },
+                      {
+                          "ref":  "E7",
+                          "name":  "query_promql",
+                          "arguments":  {
+                                            "query":  "（按服务分组的 SERVER span 错误率，结构同会话 10 的 E10，service=~checkout|payment|email|shipping|cart|currency|product-catalog）",
+                                            "start":  "2026-11-25T02:34:29+08:00",
+                                            "end":  "2026-11-25T03:04:29+08:00"
+                                        },
+                          "summary":  "7 条序列，最新值最大 0"
+                      },
+                      {
+                          "ref":  "E8",
+                          "name":  "query_promql",
+                          "arguments":  {
+                                            "query":  "histogram_quantile(0.99, sum by (le, service) (rate(traces_spanmetrics_latency_bucket{service=~\"checkout|payment|email|shipping|cart|currency|product-catalog\", span_kind=\"SPAN_KIND_SERVER\"}[5m])))",
+                                            "start":  "2026-11-25T02:34:29+08:00",
+                                            "end":  "2026-11-25T03:04:29+08:00"
+                                        },
+                          "summary":  "7 条序列，最新值最大 0.50688"
+                      },
+                      {
+                          "ref":  "E11",
+                          "name":  "read_result",
+                          "arguments":  {
+                                            "ref":  "E10",
+                                            "offset":  10
+                                        },
+                          "summary":  "E10 的第 11–15 条，共 15 条"
+                      },
+                      {
+                          "ref":  "E12",
+                          "name":  "log_stats",
+                          "arguments":  {
+                                            "service":  "checkout",
+                                            "start":  "2026-11-25T02:34:29+08:00",
+                                            "end":  "2026-11-25T03:04:29+08:00"
+                                        },
+                          "summary":  "共 58 行，error 0 行，1 个服务"
+                      }
+                  ]
+    }
+]

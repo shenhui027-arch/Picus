@@ -46,6 +46,7 @@
     "earlierFailed": "加载失败：{{error}}",
     "interrupted": "连接中断，显示的是已保存的内容",
     "sendFailed": "发送失败，请重试",
+    "stopFailed": "停止失败，请重试",
     "toBottom": "回到底部",
     "disclaimer": "由模型生成，结论需人工确认"
   },
@@ -296,7 +297,8 @@
   "pages": {
     "publishing": "正在生成结构化页面…",
     "retrying": "正在校验引用并修正页面结构…",
-    "fallback": "页面结构未能通过校验，已为你保留完整文字结论。",
+    "fallback": "报告未生成：{{reason}}",
+    "fallbackReason": "发布未完成",
     "untitled": "页面 #{{id}}",
     "open": "打开页面",
     "share": "分享",

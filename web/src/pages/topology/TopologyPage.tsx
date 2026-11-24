@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { incidentTitle } from '../incidents/parts';
-import { fetchActiveAlerts } from '../incidents/api';
+import { useHomeIncidents } from '../home/api';
 import { Link, useSearchParams } from 'react-router';
 import { ScanSearch, SlidersHorizontal } from 'lucide-react';
 import { ApiError } from '../../lib/api';
@@ -10,7 +9,7 @@ import { useMe } from '../../lib/session';
 import { Button, buttonClass, EmptyState, InfoTip, PageHeader, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, toast, WarningBanner } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useDiscovery, useGraph, useImpact, useInvalidateTopology, usePresenceWatch, useRunDiscovery, type Coded, type GraphQuery, type Layer, type NodeKind, type TopoNode } from './api';
-import { computeAnomalySummary } from './anomaly';
+import { anomalySummaryText, computeAnomalySummary } from './anomaly';
 import { homes } from './hosts';
 import { TopologyCanvas } from './Canvas';
 import { codeText, formatAge, siteTime, warningDetail } from './format';
@@ -146,12 +145,7 @@ export function TopologyPage() {
   }), [type, app, incidentScope, incident, interfaces, containers, focusId, focusDepth]);
   const graph = useGraph(query);
   const impact = useImpact(selectedId);
-  const activeAlertsQuery = useQuery({
-    queryKey: ['topology', 'active-alerts'],
-    queryFn: () => fetchActiveAlerts({ page_size: 20 }),
-    refetchInterval: 30_000,
-    retry: false,
-  });
+  const activeAlerts = useHomeIncidents().data;
   const data = graph.data;
   // A round that changed what is seen refreshes the page at once.
   usePresenceWatch(data?.presence_cursor);
@@ -189,11 +183,13 @@ export function TopologyPage() {
     () => computeAnomalySummary(
       visible.nodes,
       visible.edges,
-      activeAlertsQuery.data?.items ?? [],
+      activeAlerts?.active_alerts ?? [],
       data?.incident?.matched ?? null,
+      activeAlerts?.active_alert_total,
     ),
-    [visible.nodes, visible.edges, activeAlertsQuery.data, data?.incident?.matched],
+    [visible.nodes, visible.edges, activeAlerts, data?.incident?.matched],
   );
+  const anomalyText = anomalySummaryText(anomaly, t);
   const [anomalyPref, setAnomalyPref] = useState<{ sig: string; mode: 'on' | 'off' } | null>(null);
   const seedSig = anomaly.seedIds.join(',');
   const activeOverride = anomalyPref && anomalyPref.sig === seedSig ? anomalyPref.mode : null;
@@ -507,7 +503,7 @@ export function TopologyPage() {
             </button>
           )}
           {data && <span className="text-xs text-dim">{t('filter.counts', { nodes: shownCount, edges: visible.edges.length, total: data.total_nodes })}</span>}
-          {data && shownCount > 0 && anomaly.unhealthyNodes.length === 0 && anomaly.activeIncidentCount === 0 && (
+          {data && shownCount > 0 && !anomalyText && (
             <span className="inline-flex items-center gap-1.5 text-xs text-muted">
               <span aria-hidden className="size-1.5 rounded-full bg-ok" />
               {t('summaryBar.healthy')}
@@ -553,22 +549,8 @@ export function TopologyPage() {
             </Popover>
           </div>
         </div>
-        {data && (anomaly.unhealthyNodes.length > 0 || anomaly.activeIncidentCount > 0) && (() => {
+        {data && anomalyText && (() => {
           const hasBad = anomaly.unhealthyNodes.some(n => n.status === 'bad');
-          const svcCount = anomaly.unhealthyNodes.filter(n => n.kind === 'service').length;
-          const totalAbnormal = anomaly.unhealthyNodes.length;
-          const issueText = svcCount > 0
-            ? t('summaryBar.unhealthyServices', { count: svcCount })
-            : totalAbnormal > 0
-              ? t('summaryBar.unhealthy', { count: totalAbnormal })
-              : '';
-          const chainText = anomaly.impactedChains.length > 0
-            ? t('summaryBar.impacting', { chains: anomaly.impactedChains.join(t('list.separator')) })
-            : '';
-          const incidentText = anomaly.activeIncidentCount > 0
-            ? t('summaryBar.incidents', { count: anomaly.activeIncidentCount })
-            : '';
-          const message = [incidentText, `${issueText}${chainText}`].filter(Boolean).join(' · ');
           const tone = hasBad
             ? 'border-bad-line bg-bad-soft/60 text-bad-text'
             : 'border-warn/40 bg-warn-soft/50 text-warn';
@@ -584,7 +566,7 @@ export function TopologyPage() {
                 className="motion-fast flex min-w-0 flex-1 items-center gap-2 text-left font-medium transition-opacity hover:opacity-85"
               >
                 <span aria-hidden className={`home-pulse size-2 shrink-0 rounded-full ${hasBad ? 'bg-bad' : 'bg-warn'}`} />
-                <span className="truncate">{message}</span>
+                <span className="truncate">{anomalyText}</span>
               </button>
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
                 {anomalyHighlightActive ? (

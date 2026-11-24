@@ -810,8 +810,8 @@ func (m *Module) compactConversation(ctx context.Context, user auth.User, id int
 		return compaction{}, err
 	}
 	// Held like a reply, so no reply starts meanwhile and stopping the conversation stops this too.
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	active := m.replies.tryCompact(id, user.ID, cancel)
 	if active == nil {
 		if m.replies.compacting(id) {

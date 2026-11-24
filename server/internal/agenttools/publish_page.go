@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -36,7 +37,7 @@ func PublishPage(publish func(context.Context, auth.User, pages.Draft, []agent.S
 			"已确认有 spanmetrics 时，用 traces_spanmetrics_calls_total 聚合入口请求速率 T，错误速率 E 只多加 status_code=\"STATUS_CODE_ERROR\"。将 T、E 换成实际表达式，用 ((E or (0 * T)) / T) and (T > 0) 算错误率。用同一服务和入口范围的 traces_spanmetrics_latency_bucket 算 P99。" +
 			"用户未选定模板时用 error-latency-dual-axis，提交两路引用。零错误率也要提交；无流量或缺数据的时段留空。按各路样本首尾写实际覆盖，缺一路或只覆盖部分时段须在标题和结论写清。" +
 			"报告使用用户提问的语言。title 写结论式标题（最多 80 字），conclusion 写一句核心结论（最多 240 字），points 可列最多三条要点。" +
-			"用 {{ref:pick}} 引用要点里的测量值，并将引用号列入 refs 或 bindings。tone 可选 ok、warn、bad 或 info。缺数据的块省略，无依据时用文字。例 " + pages.MinimalDraftExample + "\n模板（键 用途 [槽位]）\n" + pages.DraftTemplateCatalog(),
+			"测量值示例：{{E5:series.last}}、{{m42:E5:value}}。多序列用实际标签选唯一一条，例如 {{E5:series.last:service=\"checkout\"}}。将对应引用号列入 refs 或 bindings。tone 可选 ok、warn、bad 或 info。缺数据的块省略，无依据时用文字。例 " + pages.MinimalDraftExample + "\n模板（键 用途 [槽位]）\n" + pages.DraftTemplateCatalog(),
 		Schema: pages.DraftSchema(),
 		RunWithSteps: func(ctx context.Context, user auth.User, args json.RawMessage, steps []agent.Step) (agent.ToolResult, error) {
 			masked, _ := redact.String(string(args))
@@ -68,7 +69,7 @@ func PublishPage(publish func(context.Context, auth.User, pages.Draft, []agent.S
 				}
 			}
 			fallback := rejections >= maxPublishRejections || len(issues) == 1 && issues[0].Code == "template_data_missing"
-			reply := publishFeedback{Errors: slices.Clone(issues[:min(len(issues), 5)]), Example: json.RawMessage(pages.MinimalDraftExample)}
+			reply := publishFeedback{Errors: issues[:min(len(issues), 5)], Example: json.RawMessage(pages.MinimalDraftExample)}
 			if template, ok := pages.Template(draft.TemplateKey); ok && template.AssistantEligible {
 				reply.Notes = template.Notes
 				reply.Slots = make(map[string][]pages.SlotSource, len(template.Slots))
@@ -76,11 +77,56 @@ func PublishPage(publish func(context.Context, auth.User, pages.Draft, []agent.S
 					reply.Slots[slot.Key] = slot.Sources
 				}
 			}
+			var fallbackText string
 			if fallback {
 				reply.Fallback = "text_only"
+				reply.Notes = "请直接用用户的语言回答，给出已取得的数据、覆盖范围和结论。不要再调用工具，也不要输出占位符。"
+				fallbackText = pageFallbackText(draft, steps)
 			}
 			wire, err := json.Marshal(reply)
-			return agent.ToolResult{Content: string(wire), Rejected: true, TextOnly: fallback}, err
+			if err != nil {
+				return agent.ToolResult{}, err
+			}
+			recorded, err := json.Marshal(struct {
+				Errors []pages.Issue `json:"errors"`
+			}{reply.Errors})
+			first := reply.Errors[0]
+			return agent.ToolResult{Content: string(wire), Rejected: true, RejectedResult: string(recorded),
+				Summary: first.At + " · " + first.Hint, TextOnly: fallback, FallbackText: fallbackText}, err
 		},
 	}
+}
+
+func pageFallbackText(draft pages.Draft, steps []agent.Step) string {
+	var evidence []string
+	for _, referenced := range []bool{true, false} {
+		for _, step := range slices.Backward(steps) {
+			if !step.Citable() || strings.TrimSpace(step.Summary) == "" {
+				continue
+			}
+			switch step.Name {
+			case PublishPageName, "load_skill", "load_tools", "ask_user", "propose_action", "read_result":
+				continue
+			}
+			selected := slices.Contains(draft.Refs, step.Ref)
+			for _, binding := range draft.Bindings {
+				selected = selected || binding.Ref == step.Ref
+			}
+			if selected != referenced {
+				continue
+			}
+			evidence = append(evidence, "- ["+step.Ref+"] "+pages.SafeText(strings.Join(strings.Fields(step.Summary), " ")))
+			if len(evidence) == 6 {
+				break
+			}
+		}
+		if len(evidence) > 0 {
+			break
+		}
+	}
+	if len(evidence) == 0 {
+		return "本轮没有取得可供总结的观测结果，暂时无法给出数据结论。"
+	}
+	slices.Reverse(evidence)
+	return "本轮可以确认以下观测结果：\n\n" + strings.Join(evidence, "\n")
 }

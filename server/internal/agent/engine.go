@@ -141,6 +141,14 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 	} else {
 		out = r.loop(coordinator)
 	}
+	if out.status == StatusCancelled && errors.Is(context.Cause(ctx), ErrUserCancelled) {
+		out.stop = StopUserCancelled
+	}
+	if coordinator.textOnly && strings.TrimSpace(out.text) == "" && out.status != StatusCancelled && out.errReason.Code != "store_failed" {
+		out = outcome{status: StatusCompleted, text: coordinator.fallbackText}
+		r.reasoning = nil
+		r.emit(Event{Type: EventText, Delta: out.text})
+	}
 
 	ended := e.now()
 	res := Result{
@@ -214,8 +222,9 @@ type loop struct {
 
 	calls map[string]int // how often each call, in the form sameCall gives, came in this loop
 
-	blankCuts int  // turns in a row cut off at the output limit with neither text nor a call
-	textOnly  bool // a checked tool asked to finish the reply in text
+	blankCuts    int  // turns in a row cut off at the output limit with neither text nor a call
+	textOnly     bool // a checked tool asked to finish the reply in text
+	fallbackText string
 
 	prefetch  int      // bytes of the prefetched results in the first user message; coordinator only
 	results   []result // results of tool calls carried out, in messages, oldest first
@@ -353,7 +362,9 @@ func (r *run) loop(l *loop) outcome {
 			}
 		}
 		if out, stopped := r.budget(l); stopped {
-			out.text = cmp.Or(out.text, lastText)
+			if !l.textOnly {
+				out.text = cmp.Or(out.text, lastText)
+			}
 			return out
 		}
 		specs := r.specs(l)
@@ -362,6 +373,20 @@ func (r *run) loop(l *loop) outcome {
 		}
 		parts := r.fit(l, l.system, specs)
 		resp, out, ok := r.modelTurn(l, specs, parts)
+		if l.textOnly {
+			if !ok {
+				return out
+			}
+			if l.parent == nil {
+				r.reasoning = resp.Reasoning
+			}
+			text := strings.TrimSpace(resp.Text)
+			if text != "" && cutOff(resp) {
+				r.notice(l, StopMaxTokens)
+				return outcome{status: StatusLimit, stop: StopMaxTokens, text: text}
+			}
+			return outcome{status: StatusCompleted, text: text}
+		}
 		// The run's thinking is that of the turn its text comes from (lastText), so that the two go
 		// back together: a failed turn has none, and leaves the last text and its thinking as they
 		// were unless the text of the reply is what it streamed before it failed.
@@ -380,14 +405,6 @@ func (r *run) loop(l *loop) outcome {
 			}
 		}
 		calls := withIDs(resp.ToolCalls, r.turns)
-		if l.textOnly && len(calls) > 0 {
-			text := resp.Text
-			if strings.TrimSpace(text) == "" {
-				text = "本次页面未能生成。可以缩小取数范围后再试。"
-				r.emit(Event{Type: EventText, Delta: text, ParentStepID: l.parent})
-			}
-			return outcome{status: StatusCompleted, text: text}
-		}
 		blank := cutOff(resp) && len(calls) == 0 && strings.TrimSpace(resp.Text) == ""
 		if blank {
 			l.blankCuts++
@@ -979,8 +996,13 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 		reply.Text, reply.IsError = fmt.Sprintf(msgToolFailed, step.Ref, call.Name, step.Ref, msgInternalToolError), true
 	case res.Rejected:
 		step.Status, step.Error = StepError, "工具提交未通过校验"
+		step.Summary = clean(res.Summary)
 		reply.Text, reply.IsError = clean(res.Content), true
+		step.Result = clean(r.e.redact(res.RejectedResult, &step.Redacted))
 		l.textOnly = res.TextOnly
+		if l.textOnly {
+			l.fallbackText = cmp.Or(r.e.redact(res.FallbackText, &step.Redacted), "已结束报告生成，但没有可供总结的观测结果。")
+		}
 	case strings.TrimSpace(res.Conclusion) != "":
 		// The tool judged the result: the model gets the sentence, the detail stays readable.
 		step.Status, step.Summary, step.Concluded = StepOK, res.Summary, true
@@ -1051,7 +1073,9 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 		}
 		reply.Text = fmt.Sprintf(msgToolResult, step.Ref, call.Name, step.Ref, content)
 	}
-	step.Result = reply.Text
+	if step.Result == "" {
+		step.Result = reply.Text
+	}
 	if p.tool.FilesApproval && !approvalUnknown {
 		if step.Status == StepOK {
 			step.Approval = ApprovalAwaiting

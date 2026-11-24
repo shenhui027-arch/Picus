@@ -19,6 +19,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
@@ -131,10 +132,13 @@ type Target struct {
 
 // ToolResult is what a call produced.
 type ToolResult struct {
-	Rejected bool   // Content is structured feedback for a rejected checked call.
-	TextOnly bool   // Finish the current reply with a tool-free model turn.
-	Content  string // what the model reads: text or JSON; the detail when Conclusion is set
-	Summary  string // one short line for people, e.g. "42 台主机，41 台在线"
+	Rejected bool // Content is structured feedback for a rejected checked call.
+	// RejectedResult overrides the recorded result of a rejected call with a diagnostic-only payload.
+	RejectedResult string
+	TextOnly       bool   // Finish the current reply with a tool-free model turn.
+	FallbackText   string // Evidence summary to use if that turn produces no answer.
+	Content        string // what the model reads: text or JSON; the detail when Conclusion is set
+	Summary        string // one short line for people, e.g. "42 台主机，41 台在线"
 	// Conclusion, when set, is all the model is given of the call: one sentence, decided by the tool
 	// in code, saying that the query found nothing wrong (or found no data) and over what it looked:
 	// what, which source, the time window, how many series, lines or traces. Content is then the
@@ -293,9 +297,13 @@ const (
 	StopModelError    = "model_error"     // the model call failed
 	StopNoFinalAnswer = "no_final_answer" // a FinalTool was required and the model answered in text instead
 	StopInterrupted   = "interrupted"     // the server stopped while the run was going
-	StopFinalRejected = "final_rejected"  // calls of the FinalTool were sent back Limits.MaxFinalRejections times, or twice in a row with the same arguments
-	StopBudget        = "token_budget"    // the run used up Limits.MaxInputTokens without a final answer
+	StopUserCancelled = "user_cancelled"
+	StopFinalRejected = "final_rejected" // calls of the FinalTool were sent back Limits.MaxFinalRejections times, or twice in a row with the same arguments
+	StopBudget        = "token_budget"   // the run used up Limits.MaxInputTokens without a final answer
 )
+
+// ErrUserCancelled marks the explicit stop action as the cause of a run's cancellation.
+var ErrUserCancelled = errors.New(StopUserCancelled)
 
 // Result is the outcome of a run. Whatever the status, the steps taken so far are stored.
 type Result struct {

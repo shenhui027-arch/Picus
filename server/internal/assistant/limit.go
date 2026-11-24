@@ -28,7 +28,7 @@ func (r *replies) stopAll(ctx context.Context) {
 	r.mu.Lock()
 	active := make([]*activeReply, 0, len(r.active))
 	for a := range r.active {
-		a.cancel()
+		a.cancel(nil)
 		active = append(active, a)
 	}
 	r.mu.Unlock()
@@ -44,7 +44,7 @@ func (r *replies) stopAll(ctx context.Context) {
 type activeReply struct {
 	conversation int64
 	user         int64
-	cancel       context.CancelFunc
+	cancel       context.CancelCauseFunc
 	done         chan struct{}
 	compacting   bool // a compaction by hand, not a reply
 	// steering is opened only for a console reply that owns the conversation.
@@ -78,7 +78,7 @@ func (r *replies) release(userID int64) {
 }
 
 // track records a reply before it starts, alongside any other reply of the same conversation.
-func (r *replies) track(conversationID, userID int64, cancel context.CancelFunc) *activeReply {
+func (r *replies) track(conversationID, userID int64, cancel context.CancelCauseFunc) *activeReply {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.active == nil {
@@ -87,6 +87,11 @@ func (r *replies) track(conversationID, userID int64, cancel context.CancelFunc)
 	a := &activeReply{conversation: conversationID, user: userID, cancel: cancel, done: make(chan struct{})}
 	r.active[a] = true
 	return a
+}
+
+func (r *replies) trackConsole(request context.Context, conversationID, userID int64) (context.Context, *activeReply) {
+	ctx, cancel := context.WithCancelCause(context.WithoutCancel(request))
+	return ctx, r.track(conversationID, userID, cancel)
 }
 
 func (r *replies) openSteering(a *activeReply) *agent.Steering {
@@ -123,7 +128,7 @@ func (r *replies) stop(conversationID int64) {
 	defer r.mu.Unlock()
 	for a := range r.active {
 		if a.conversation == conversationID {
-			a.cancel()
+			a.cancel(agent.ErrUserCancelled)
 		}
 	}
 }
@@ -134,7 +139,7 @@ func (m *Module) StopRepliesOf(ctx context.Context, tx pgx.Tx, actor string, use
 	defer m.replies.mu.Unlock()
 	for a := range m.replies.active {
 		if a.user == userID {
-			a.cancel()
+			a.cancel(nil)
 		}
 	}
 	return nil
@@ -142,7 +147,7 @@ func (m *Module) StopRepliesOf(ctx context.Context, tx pgx.Tx, actor string, use
 
 // tryCompact records a compaction by hand of a conversation in which nothing is going on; nil when
 // a reply or another compaction is.
-func (r *replies) tryCompact(conversationID, userID int64, cancel context.CancelFunc) *activeReply {
+func (r *replies) tryCompact(conversationID, userID int64, cancel context.CancelCauseFunc) *activeReply {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for a := range r.active {

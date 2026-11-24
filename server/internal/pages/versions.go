@@ -90,6 +90,11 @@ func labelLegacyMetricCards(snapshot *Snapshot, language string) {
 				label := cmp.Or(legacyMetricSignal(str(series["label"]), unit, language), legacyMetricSignal(block.Title, unit, language))
 				labels[ref] = appendRef(labels[ref], label)
 			}
+		case "stats":
+			if len(block.Refs) == 1 {
+				ref := block.Refs[0]
+				labels[ref] = appendRef(labels[ref], legacyMetricSignal(block.Title, "", language))
+			}
 		case "evidence":
 			for _, item := range list(data["rows"]) {
 				row := record(item)
@@ -110,7 +115,9 @@ func labelLegacyMetricCards(snapshot *Snapshot, language string) {
 		var updated []any
 		for j, raw := range items {
 			item := record(raw)
-			if str(item["label_key"]) != "" || !oneOf(strings.ToLower(str(item["label"])), "", "观测值", "觀測值", "observed value") {
+			genericKey := str(item["label_key"]) == "pages.metrics.observed"
+			genericLabel := oneOf(strings.ToLower(strings.TrimSpace(str(item["label"]))), "", "观测值", "觀測值", "observed value")
+			if !genericKey && (str(item["label_key"]) != "" || !genericLabel) {
 				continue
 			}
 			field := item
@@ -119,7 +126,10 @@ func labelLegacyMetricCards(snapshot *Snapshot, language string) {
 			}
 			ref, unit, pick := str(field["ref"]), str(field["unit"]), str(field["pick"])
 			label := ""
-			if len(labels[ref]) == 1 {
+			if !genericLabel {
+				label = str(item["label"])
+			}
+			if label == "" && len(labels[ref]) == 1 {
 				label = labels[ref][0]
 			}
 			if label == "" && len(items) == 1 {
@@ -134,13 +144,15 @@ func labelLegacyMetricCards(snapshot *Snapshot, language string) {
 			if label == "" {
 				continue
 			}
-			if pick == "series.last" {
+			if genericLabel && pick == "series.last" {
 				label += reportText(language, " 最新", " 最新", " · Latest")
 			}
 			if updated == nil {
 				updated = slices.Clone(items)
 			}
 			fieldLabel := maps.Clone(item)
+			delete(fieldLabel, "label_key")
+			delete(fieldLabel, "label_params")
 			fieldLabel["label"] = label
 			updated[j] = fieldLabel
 		}
