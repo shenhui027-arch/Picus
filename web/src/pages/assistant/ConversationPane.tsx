@@ -12,13 +12,13 @@ import type { Conversation } from './types';
  * Whether the conversation pane is folded away. Kept per browser; storage that is blocked or
  * cleared simply starts it open.
  */
-const storageKey = 'picus.assistant.paneFolded';
+const storageKey = 'picus.assistant.paneOpen';
 
 function stored() {
   try {
-    return localStorage.getItem(storageKey) === '1';
+    return localStorage.getItem(storageKey) !== '1';
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -26,10 +26,20 @@ let folded = stored();
 const listeners = new Set<() => void>();
 
 export const paneFold = {
+  open() {
+    if (!folded) return;
+    folded = false;
+    try {
+      localStorage.setItem(storageKey, '1');
+    } catch {
+      // Not remembered past this page; it still opens.
+    }
+    for (const listener of listeners) listener();
+  },
   toggle() {
     folded = !folded;
     try {
-      localStorage.setItem(storageKey, folded ? '1' : '0');
+      localStorage.setItem(storageKey, folded ? '0' : '1');
     } catch {
       // Not remembered past this page; it still folds.
     }

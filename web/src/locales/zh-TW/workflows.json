@@ -20,6 +20,7 @@
     "deleteTitle": "刪除「{{name}}」？",
     "deleteText": "它的全部版本和執行記錄會一併刪除，不能恢復；已經提交的審批申請不受影響。",
     "deleteConfirm": "刪除",
+    "neverRun": "尚未執行",
     "failed": "工作流列表沒能載入",
     "empty": "還沒有工作流",
     "enabledToast": "已啟用「{{name}}」",

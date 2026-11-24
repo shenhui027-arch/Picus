@@ -56,7 +56,7 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
 		}
 		limit = n
 	}
-	items, total, err := conversations(r.Context(), m.pool, user.ID, limit)
+	items, total, err := m.SearchConversations(r.Context(), user, "", limit)
 	if m.failed(w, r, err) {
 		return
 	}

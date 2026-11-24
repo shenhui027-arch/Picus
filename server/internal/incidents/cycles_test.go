@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // cycles lists the incident's alert cycles, oldest first.
@@ -128,5 +130,46 @@ func TestActiveAlertListFollowsTheCycle(t *testing.T) {
 	e.passStabilityWindow()
 	if items = active(); len(items) != 0 {
 		t.Fatalf("settled alert still listed: %+v", items)
+	}
+}
+
+func TestOverviewCountsFiringCycles(t *testing.T) {
+	e := newEnv(t, testToken)
+	ctx := context.Background()
+	for _, key := range []string{"local:one", "local:two", "local:recovering"} {
+		if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+			inc, err := e.service.Open(ctx, tx, NewIncident{GroupKey: key, Title: key, Severity: "P2"})
+			if err == nil && key == "local:recovering" {
+				err = e.service.ResolveSystem(ctx, tx, inc.ID, TimelineCreated, nil, true)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 平台事件无需写入告警指纹也能打开告警周期。
+	var fingerprints int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM incident_alerts`).Scan(&fingerprints); err != nil || fingerprints != 0 {
+		t.Fatalf("fingerprints = %d, err = %v", fingerprints, err)
+	}
+	full, err := e.service.Overview(ctx, 2, 2)
+	if err != nil || full.Total != 2 || full.AlertTotal != 2 || len(full.Items) != 2 || len(full.Alerts) != 2 || len(full.Unmerged) != 0 {
+		t.Fatalf("overview = %+v, err = %v", full, err)
+	}
+	shown := map[int64]int{}
+	for _, alert := range full.Alerts {
+		if alert.Activity == nil || alert.Activity.Status != "firing" || alert.FiringCount != 1 {
+			t.Fatalf("alert = %+v", alert)
+		}
+		shown[alert.ID]++
+	}
+	for _, item := range full.Items {
+		if item.FiringCount != 1 || item.FiringCount != shown[item.ID] {
+			t.Fatalf("incident = %+v, firing alerts = %v", item, shown)
+		}
+	}
+	page, err := e.service.Overview(ctx, 1, 1)
+	if err != nil || page.Total != 2 || page.AlertTotal != 2 || len(page.Items) != 1 || len(page.Alerts) != 1 {
+		t.Fatalf("truncated overview = %+v, err = %v", page, err)
 	}
 }

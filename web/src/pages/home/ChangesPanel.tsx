@@ -7,6 +7,7 @@ import i18n from '../../i18n';
 import { dayKey, formatDateTime } from '../../lib/format';
 import { Tooltip, useArrivals, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
+import { canVisitPath } from '../../app/nav';
 import { settingsSections } from '../../app/settings';
 import { useMe, type User } from '../../lib/session';
 import { useActionName } from '../actions/parts';
@@ -22,7 +23,7 @@ const configPages: [prefix: string, page: (id: number) => string | null][] = [
   ['datasource.', () => '/settings/datasources'],
   ['workflow.', id => (id > 0 ? `/workflows/${id}` : '/workflows')],
   ['inspection.task.', id => (id > 0 ? `/inspections?task=${id}` : '/inspections')],
-  ['alertrule.', () => '/alert-rules'],
+  ['alertrule.', () => '/incidents?view=rules'],
   ['device.', id => (id > 0 ? `/devices/hosts/${id}` : '/devices')],
   ['kube.cluster.', () => '/settings/kubernetes'],
   ['llm.', () => '/settings/models'],
@@ -60,6 +61,7 @@ function target(change: Change, me: User | null | undefined): string | null {
       const page = configPages.find(([prefix]) => change.action.startsWith(prefix))?.[1](deleted ? 0 : change.id) ?? null;
       // The feed shows some configuration changes to every role; their settings page may still be admin-only.
       if (page && me?.role !== 'admin' && adminSettings.has(page)) return readerPages[page] ?? null;
+      if (page && !canVisitPath(page, me?.role)) return null;
       return page;
     }
   }

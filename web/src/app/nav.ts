@@ -1,48 +1,167 @@
+import type { LucideIcon } from 'lucide-react';
 import {
-  Activity, BellPlus, BellRing, BookOpen, Boxes, CalendarCheck, FileSearch, GitBranch, Home, LineChart, ListTree, MessagesSquare, Network, Plug,
-  ScrollText, Settings, ShieldAlert, ShieldCheck, ShipWheel, SquareTerminal, Wrench, type LucideIcon,
+  Activity,
+  BarChart2,
+  Bell,
+  BookOpen,
+  Bot,
+  Boxes,
+  CheckCircle2,
+  ClipboardCheck,
+  Compass,
+  Cpu,
+  HardDrive,
+  Home,
+  Network,
+  Plug,
+  Server,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+  Workflow,
 } from 'lucide-react';
 
+export type NavGroupKey = 'assistant' | 'observe' | 'assets' | 'automation';
+
 export interface NavItem {
-  path: string;
-  /** Names the entry in the `common` namespace: `nav.items.<key>.label`, and `.summary` for pages not built yet. */
   key: string;
+  path: string;
+  labelKey: string;
   icon: LucideIcon;
-  /** The milestone that builds this page; absent once the page exists. */
-  milestone?: string;
-  /** Hidden from read-only accounts, who cannot do anything there. */
+  exact?: boolean;
   operatorOnly?: boolean;
+  adminOnly?: boolean;
+  group?: NavGroupKey;
+  children?: NavItem[];
+  /** Additional URL prefixes whose active page should highlight this item. */
+  matchPrefixes?: string[];
+  milestone?: string;
 }
 
-/**
- * The console's sections as one flat list, in the order an on-call engineer reaches for them: the
- * daily view, alerts, the assistant and the map first, then the telemetry behind them; then the
- * machines and clusters to act on; then the routine checks and rules; then knowledge and the
- * assistant's extensions. Settings sits apart at the bottom.
- */
-export const navItems: NavItem[] = [
-  { path: '/', key: 'home', icon: Home },
-  { path: '/incidents', key: 'incidents', icon: BellRing, milestone: 'M5' },
-  { path: '/assistant', key: 'assistant', icon: MessagesSquare, milestone: 'M6' },
-  { path: '/topology', key: 'topology', icon: Network, milestone: 'M4' },
-  { path: '/services', key: 'services', icon: Activity, milestone: 'M3' },
-  { path: '/traces', key: 'traces', icon: ListTree, milestone: 'M3' },
-  { path: '/logs', key: 'logs', icon: ScrollText, milestone: 'M3' },
-  { path: '/metrics', key: 'metrics', icon: LineChart, milestone: 'M3' },
-  { path: '/devices', key: 'devices', icon: Boxes },
-  { path: '/kube', key: 'kube', icon: ShipWheel },
-  { path: '/terminal', key: 'terminal', icon: SquareTerminal, operatorOnly: true },
-  { path: '/inspections', key: 'tasks', icon: CalendarCheck, milestone: 'M8' },
-  { path: '/security', key: 'security', icon: ShieldAlert },
-  { path: '/approvals', key: 'approvals', icon: ShieldCheck, milestone: 'M8' },
-  { path: '/alert-rules', key: 'alertRules', icon: BellPlus },
-  { path: '/knowledge', key: 'knowledge', icon: BookOpen, milestone: 'M7' },
-  { path: '/docs', key: 'docs', icon: FileSearch, milestone: 'M7' },
-  { path: '/workflows', key: 'workflows', icon: GitBranch, milestone: 'M8' },
-  { path: '/skills', key: 'skills', icon: Wrench, milestone: 'M6' },
-  { path: '/mcp', key: 'mcp', icon: Plug, milestone: 'M6' },
+export const primaryNavItems: NavItem[] = [
+  { key: 'home', path: '/', labelKey: 'nav.home', icon: Home, exact: true },
+  {
+    key: 'incidents',
+    path: '/incidents',
+    labelKey: 'nav.incidents',
+    icon: Bell,
+    matchPrefixes: ['/alert-rules'],
+  },
+  { key: 'reports', path: '/reports', labelKey: 'nav.reports', icon: BarChart2 },
+  {
+    key: 'assistant',
+    path: '/assistant',
+    labelKey: 'nav.assistant',
+    icon: Bot,
+    group: 'assistant',
+  },
+  {
+    key: 'observe',
+    path: '/observe',
+    labelKey: 'nav.observe',
+    icon: Activity,
+    group: 'observe',
+    children: [
+      { key: 'topology', path: '/topology', labelKey: 'nav.topology', icon: Network, group: 'observe' },
+      { key: 'services', path: '/services', labelKey: 'nav.services', icon: Cpu, group: 'observe' },
+      {
+        key: 'explore',
+        path: '/explore',
+        labelKey: 'nav.explore',
+        icon: Compass,
+        group: 'observe',
+        matchPrefixes: ['/metrics', '/logs', '/traces'],
+      },
+    ],
+  },
+  {
+    key: 'assets',
+    path: '/assets',
+    labelKey: 'nav.assets',
+    icon: Server,
+    group: 'assets',
+    children: [
+      { key: 'devices', path: '/devices', labelKey: 'nav.devices', icon: HardDrive, group: 'assets' },
+      { key: 'kube', path: '/kube', labelKey: 'nav.kube', icon: Boxes, group: 'assets' },
+      { key: 'security', path: '/security', labelKey: 'nav.security', icon: ShieldCheck, group: 'assets' },
+      { key: 'terminal', path: '/terminal', labelKey: 'nav.terminal', icon: Terminal, operatorOnly: true, group: 'assets' },
+    ],
+  },
+  {
+    key: 'automation',
+    path: '/automation',
+    labelKey: 'nav.automation',
+    icon: Workflow,
+    group: 'automation',
+    children: [
+      { key: 'workflows', path: '/workflows', labelKey: 'nav.workflows', icon: Workflow, group: 'automation' },
+      { key: 'inspections', path: '/inspections', labelKey: 'nav.inspections', icon: ClipboardCheck, group: 'automation' },
+      { key: 'approvals', path: '/approvals', labelKey: 'nav.approvals', icon: CheckCircle2, group: 'automation' },
+      { key: 'skills', path: '/skills', labelKey: 'nav.skills', icon: Sparkles, group: 'automation' },
+      { key: 'mcp', path: '/mcp', labelKey: 'nav.mcp', icon: Plug, adminOnly: true, group: 'automation' },
+    ],
+  },
+  {
+    key: 'knowledge',
+    path: '/knowledge',
+    labelKey: 'nav.knowledge',
+    icon: BookOpen,
+    matchPrefixes: ['/docs'],
+  },
 ];
 
-export const settingsItem: NavItem = { path: '/settings', key: 'settings', icon: Settings, milestone: 'M2' };
+export const settingsNavItem: NavItem = {
+  key: 'settings',
+  path: '/settings',
+  labelKey: 'nav.settings',
+  icon: Settings,
+};
 
-export const allNavItems: NavItem[] = [...navItems, settingsItem];
+export const flatNavItems: NavItem[] = [
+  ...primaryNavItems.flatMap(item => (item.children ? item.children : [item])),
+  settingsNavItem,
+];
+
+export const allNavItems: NavItem[] = [
+  ...primaryNavItems.flatMap(item => (item.children ? [item, ...item.children] : [item])),
+  settingsNavItem,
+];
+
+const byKey = new Map(allNavItems.map(item => [item.key, item]));
+
+export function navItemByKey(key: string): NavItem | undefined {
+  return byKey.get(key);
+}
+
+export function canAccessItem(item: Pick<NavItem, 'operatorOnly' | 'adminOnly'>, role?: string): boolean {
+  if (item.adminOnly) return role === 'admin';
+  if (item.operatorOnly) return role !== undefined && role !== 'viewer';
+  return true;
+}
+
+const restrictedItems = allNavItems.filter(item => item.adminOnly || item.operatorOnly);
+
+export function canVisitPath(path: string, role?: string): boolean {
+  for (const item of restrictedItems) {
+    if (path === item.path || path.startsWith(`${item.path}/`) || path === `${item.path}/*`) {
+      if (!canAccessItem(item, role)) return false;
+    }
+  }
+  return true;
+}
+
+export function matchesNavPath(item: Pick<NavItem, 'path' | 'exact' | 'matchPrefixes'>, pathname: string): boolean {
+  if (item.exact) return pathname === item.path;
+  if (pathname === item.path || pathname.startsWith(`${item.path}/`)) return true;
+  return item.matchPrefixes?.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`)) ?? false;
+}
+
+export function groupOfPath(pathname: string): NavGroupKey | null {
+  for (const item of primaryNavItems) {
+    if (!item.group) continue;
+    if (matchesNavPath(item, pathname)) return item.group;
+    if (item.children?.some(child => matchesNavPath(child, pathname))) return item.group;
+  }
+  return null;
+}

@@ -1,0 +1,153 @@
+package home
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"picus/internal/assistant"
+	"picus/internal/auth"
+	"picus/internal/config"
+	"picus/internal/devices"
+	"picus/internal/httpapi"
+	"picus/internal/incidents"
+	"picus/internal/investigate"
+	"picus/internal/kube"
+	"picus/internal/telemetry"
+	"picus/internal/topology"
+)
+
+type overviewIncidents struct{ Incidents }
+
+func (overviewIncidents) Overview(context.Context, int, int) (incidents.Overview, error) {
+	first := incidents.Incident{ID: 1, FiringCount: 1, Activity: &incidents.AlertCycle{Status: "firing"}}
+	second := incidents.Incident{ID: 2, FiringCount: 1, Activity: &incidents.AlertCycle{Status: "firing"}}
+	return incidents.Overview{
+		ActiveList: incidents.ActiveList{Total: 2, Items: []incidents.Incident{first, second}},
+		Alerts:     []incidents.Incident{first, second}, Unmerged: []incidents.Incident{}, AlertTotal: 2,
+	}, nil
+}
+
+type overviewInvestigations struct{ Investigations }
+
+func (overviewInvestigations) Latest(context.Context, []int64) (map[int64]investigate.Brief, error) {
+	return nil, nil
+}
+
+func TestHomeIncidentsReturnsTheSameFiringTotal(t *testing.T) {
+	m := New(Deps{Incidents: overviewIncidents{}, Investigations: overviewInvestigations{}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/home/incidents", nil)
+	w := httptest.NewRecorder()
+	httpapi.ReadOnly(m).ServeHTTP(w, r.WithContext(httpapi.WithUser(r.Context(), auth.User{Role: "viewer"})))
+	var body incidentsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusOK || body.State != StateOK || body.FiringAlerts != 2 || body.ActiveAlertTotal != 2 ||
+		len(body.Items) != 2 || len(body.ActiveAlerts) != 2 {
+		t.Fatalf("GET home/incidents = %d %s", w.Code, w.Body)
+	}
+	for _, item := range body.Items {
+		if item.FiringCount != 1 {
+			t.Fatalf("incident = %+v", item)
+		}
+	}
+}
+
+type overviewAssets struct{}
+
+func (overviewAssets) Summaries(context.Context) ([]kube.ClusterSummary, error) {
+	return nil, nil
+}
+
+func (overviewAssets) NetworkDevices(context.Context) (topology.NetworkSummary, error) {
+	return topology.NetworkSummary{
+		Total: 4, Offline: 1, Unknown: 3, Down: []string{"router-1"}, UnknownNames: []string{"router-2", "router-3", "router-4"},
+	}, nil
+}
+
+func (overviewAssets) Source(string) config.Component { return config.Component{URL: "configured"} }
+
+func (overviewAssets) Services(context.Context) ([]telemetry.ServiceState, error) {
+	return []telemetry.ServiceState{
+		{Name: "api", Status: "ok"}, {Name: "web", Status: "unknown"}, {Name: "queue", Status: "unknown"},
+	}, nil
+}
+
+func TestHomeAssetsMarksUnknownMajority(t *testing.T) {
+	assets := overviewAssets{}
+	m := New(Deps{Devices: deviceEvents{}, Kube: assets, Topology: assets, Sources: assets, Telemetry: assets},
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w := httptest.NewRecorder()
+	m.assets(w, httptest.NewRequest(http.MethodGet, "/api/v1/home/assets", nil), auth.User{Role: "viewer"})
+	var body assetsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	byKind := map[string]Asset{}
+	for _, item := range body.Items {
+		byKind[item.Kind] = item
+	}
+	service := byKind[AssetServices]
+	if service.State != StateOK || service.Health != "unknown_majority" || service.OK != 1 || service.Unknown != 2 ||
+		len(service.Issues) != 2 || service.Issues[0].Status != "unknown" {
+		t.Fatalf("service health = %+v", service)
+	}
+	network := byKind[AssetNetwork]
+	if network.Health != "unknown_majority" || network.Bad != 1 || network.Unknown != 3 || len(network.Issues) != 3 ||
+		network.Issues[0].Status != "bad" || network.Issues[1].Status != "unknown" {
+		t.Fatalf("network health = %+v", network)
+	}
+}
+
+type searchFixtures struct {
+	Incidents
+	Investigations
+	deviceEvents
+}
+
+func (searchFixtures) Devices(context.Context) ([]devices.Device, error) {
+	return []devices.Device{{ID: 1, Name: "mcp-1"}, {ID: 2, Name: "MCP-2"}}, nil
+}
+
+func (searchFixtures) Search(context.Context, incidents.Query, int) ([]incidents.Incident, int, error) {
+	return nil, 0, nil
+}
+
+func (searchFixtures) SearchReports(context.Context, string, int) ([]investigate.ReportMatch, int, error) {
+	return nil, 0, nil
+}
+
+func (searchFixtures) SearchConversations(_ context.Context, user auth.User, _ string, _ int) ([]assistant.Conversation, int, error) {
+	return []assistant.Conversation{{ID: user.ID, Title: "MCP 会话"}}, 1, nil
+}
+
+func TestNavSearchFiltersRoutesAndLimitsResults(t *testing.T) {
+	fixtures := searchFixtures{}
+	m := New(Deps{Devices: fixtures, Incidents: fixtures, Investigations: fixtures, Assistant: fixtures},
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handler := httpapi.ReadOnly(m)
+	for _, tc := range []struct {
+		role      string
+		firstPath string
+		count     int
+	}{{"viewer", "/devices/hosts/1", 2}, {"operator", "/devices/hosts/1", 2}, {"admin", "/mcp", 3}} {
+		t.Run(tc.role, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/api/v1/nav/search?q=MCP&limit=1", nil)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r.WithContext(httpapi.WithUser(r.Context(), auth.User{ID: 7, Role: tc.role})))
+			var body navSearchResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if w.Code != http.StatusOK || len(body.Failed) != 0 || len(body.Items) != tc.count ||
+				body.Items[0].Path != tc.firstPath || body.Items[tc.count-1].Path != "/assistant/7" {
+				t.Fatalf("GET nav/search = %d %s", w.Code, w.Body)
+			}
+		})
+	}
+}

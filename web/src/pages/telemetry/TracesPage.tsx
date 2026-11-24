@@ -3,17 +3,26 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { Button, EmptyState, InfoTip, PageHeader, Panel, PinnedPage, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
-import { defaultRangeSeconds, formatDuration, formatTime, FilterSelect, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, useSiteTimezone, useTimeRange } from './common';
+import { defaultRangeSeconds, formatDuration, formatTime, FilterSelect, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, useSiteTimezone, useTimeRange, type TimeRange } from './common';
+import { ExploreTabs } from './ExploreTabs';
 import { TraceDetailPanel } from './TraceDetail';
 import { fetchTraceServices, searchTraces, traceSearchLimit } from './tracesApi';
 
 // Milliseconds; the labels are formatted per language, so only the values live here.
 const durationThresholds = [100, 500, 1000, 5000];
 
+function fixedRange(from: string | null, to: string | null): TimeRange | undefined {
+  if (!from || !to || !/^\d+$/.test(from) || !/^\d+$/.test(to)) return undefined;
+  const start = Number(from);
+  const end = Number(to);
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end ? { start, end } : undefined;
+}
+
 export function TracesPage() {
   const { t } = useTranslation('telemetry');
   const [params, setParams] = useSearchParams();
-  const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')));
+  const fixed = fixedRange(params.get('from'), params.get('to'));
+  const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), fixed);
   const timeZone = useSiteTimezone();
   // Bumped by the search button so that searching again with unchanged filters still re-queries.
   const [searchCount, setSearchCount] = useState(0);
@@ -41,6 +50,8 @@ export function TracesPage() {
   function changeRange(value: number) {
     setSeconds(value);
     const next = new URLSearchParams(params);
+    next.delete('from');
+    next.delete('to');
     if (value === defaultRangeSeconds) next.delete('range');
     else next.set('range', String(value));
     next.delete('trace');
@@ -79,7 +90,7 @@ export function TracesPage() {
       header={
         <>
           <PageHeader
-            title={t('traces.title')}
+            title={t('explore.title')}
             actions={
               <>
                 <GrafanaLink source="tempo" query={search.data?.query ?? '{}'} range={range} />
@@ -89,6 +100,7 @@ export function TracesPage() {
               </>
             }
           />
+          <ExploreTabs activeTab="traces" />
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <FilterSelect label={t('traces.filters.service')} value={service} onChange={value => updateFilter('service', value)} options={[{ value: '', label: t('common.all') }, ...serviceNames.map(name => ({ value: name, label: name }))]} />
             <FilterSelect
@@ -107,7 +119,7 @@ export function TracesPage() {
               onChange={value => updateFilter('min', value)}
               options={[{ value: '', label: t('common.all') }, ...durationThresholds.map(ms => ({ value: String(ms), label: formatDuration(ms) }))]}
             />
-            <TimeRangePicker seconds={seconds} onChange={changeRange} />
+            <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
             <InfoTip>{t('traces.limitHint', { count: traceSearchLimit })}</InfoTip>
           </div>
         </>

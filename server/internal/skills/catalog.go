@@ -265,6 +265,9 @@ func (m *Module) Watch(ctx context.Context, interval time.Duration) {
 	}
 }
 
+// Count 返回技能列表使用的目录条目数。
+func (m *Module) Count() int { return len(m.snapshot().skills) }
+
 func (m *Module) snapshot() catalog {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

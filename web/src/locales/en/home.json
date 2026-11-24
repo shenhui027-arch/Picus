@@ -23,6 +23,9 @@
     "merged_other": "in {{count}} incidents",
     "offline": "{{count}} offline",
     "load": "{{count}} under load",
+    "unknown": "{{count}} unknown",
+    "unmerged_one": "{{count}} unmerged alert",
+    "unmerged_other": "{{count}} unmerged alerts",
     "approvals": "{{count}} to approve",
     "partial": "Some sources couldn't load",
     "down": "{{count}} down"
@@ -39,7 +42,18 @@
   },
   "alerts": {
     "title": "Active alerts",
-    "total": "Active alerts {{count}}"
+    "total": "Active alerts {{count}}",
+    "viewAll": "View all alerts"
+  },
+  "current": {
+    "title": "Current issues",
+    "none": "No active incidents or firing alerts",
+    "noFiring": "0 firing",
+    "firingTotal": "{{count}} firing",
+    "unmergedTitle": "Unmerged firing alerts",
+    "hiddenFiring": "{{count}} firing alerts active (not listed in this preview).",
+    "recentResolved": "Recently resolved",
+    "viewResolved": "View all"
   },
   "assets": {
     "title": "Asset health",
@@ -56,6 +70,22 @@
     "fine": "Healthy",
     "partial": "Some clusters couldn't be read; the figures cover the readable ones only",
     "stale": "Couldn't read this just now; showing the last figures that loaded",
+    "incomplete": "Some asset classes couldn't be read completely",
+    "setupHint": "Not connected yet",
+    "unknownCount": "{{count}} unknown ({{pct}}%)",
+    "knownIssues": "{{count}} known abnormal",
+    "partialCoverage": "Readable clusters only",
+    "health": {
+      "healthy": "Healthy",
+      "bad": "{{count}} abnormal",
+      "warn": "{{count}} warning",
+      "unknownMajority": "Mostly unknown",
+      "unknown": "{{count}} unknown",
+      "partial": "Partial",
+      "idle": "Idle",
+      "empty": "0 items",
+      "error": "Load failed"
+    },
     "issue": "{{names}} {{status}}",
     "nameSeparator": ", ",
     "more": ", +{{count}} more",

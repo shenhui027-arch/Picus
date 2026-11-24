@@ -196,6 +196,7 @@ export function useGroupAction(id: number) {
     onSuccess: detail => {
       client.setQueryData(['incidents', 'detail', String(id)], detail);
       void client.invalidateQueries({ queryKey: ['incidents'] });
+      void client.invalidateQueries({ queryKey: ['nav', 'counts'] });
     },
   });
 }
@@ -231,6 +232,7 @@ export function useIncidentAction(id: string) {
       void client.invalidateQueries({ queryKey: ['incidents', 'detail'], predicate: query => query.queryKey[2] !== id });
       void client.invalidateQueries({ queryKey: ['postmortems', 'incident', detail.incident.id] });
       void client.invalidateQueries({ queryKey: ['home'] });
+      void client.invalidateQueries({ queryKey: ['nav', 'counts'] });
     },
   });
 }

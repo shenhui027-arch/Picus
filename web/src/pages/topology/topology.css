@@ -72,9 +72,9 @@
     outline-color var(--motion-fast) var(--ease-smooth);
 }
 
-/* A card: neutral, the layer's color only in its thin bar and its icon. Healthy needs no mark. */
+/* A card: opaque layer-tinted surface keeping lines passing behind readable. */
 .topo-card {
-  background: var(--color-topo-card);
+  background: color-mix(in srgb, var(--topo-bg, var(--color-topo-card)) 75%, var(--color-topo-card));
   border-color: var(--color-topo-card-line);
 }
 
@@ -103,7 +103,7 @@
 }
 
 /* Gone: no layer color left, so it reads as absent at a glance. */
-.topo-gone { --topo-accent: var(--color-dim); }
+.topo-gone { --topo-accent: var(--color-dim); --topo-bg: var(--color-topo-card); }
 .topo-gone .text-fg { color: var(--color-muted); }
 
 /* Something wrong: a ring in its color (a broken one with a soft glow), and a dot. */
@@ -158,9 +158,9 @@
   gap: 4px;
   padding: 0 8px 0 10px;
 }
-.topo-head { gap: calc(8px * var(--topo-inv, 1)); padding: 3px 6px; }
-.topo-head-text { font-size: calc(14px * var(--topo-inv, 1)); line-height: 1.2; }
-.topo-head-meta { font-size: calc(12px * var(--topo-inv, 1)); }
+.topo-head { gap: calc(6px * var(--topo-inv, 1)); padding: 3px 6px; }
+.topo-head-text { font-size: calc(14px * var(--topo-inv, 1)); line-height: 1.2; flex: 0 1 auto; min-width: min(100%, 4.5em); }
+.topo-head-meta { font-size: calc(12px * var(--topo-inv, 1)); flex: 0 4 auto; min-width: 0; }
 .topo-head-icon { width: calc(15px * var(--topo-inv, 1)); height: calc(15px * var(--topo-inv, 1)); flex: none; }
 .topo-focus { width: calc(28px * var(--topo-inv, 1)); height: calc(28px * var(--topo-inv, 1)); opacity: 0.55; }
 .topo-frame:hover .topo-focus,

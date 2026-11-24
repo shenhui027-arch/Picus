@@ -22,13 +22,13 @@ function withPresetRange(params: URLSearchParams, seconds?: number): URLSearchPa
   return params;
 }
 
-/** The metrics page with this PromQL as its ad-hoc query card. `$__rate_interval` is fine: the server fills it in for every range query. */
-export const metricsHref = (query: string, seconds?: number) => `/metrics?${withPresetRange(new URLSearchParams({ query }), seconds)}`;
+/** The metrics tab in Explore with this PromQL as its ad-hoc query card. `$__rate_interval` is fine: the server fills it in for every range query. */
+export const metricsHref = (query: string, seconds?: number) => `/explore?${withPresetRange(new URLSearchParams({ tab: 'metrics', query }), seconds)}`;
 
-/** The logs page running this LogQL; `seconds` is kept only when it is one of the picker's presets (the page ignores anything else). */
-export const logsHref = (query: string, seconds?: number) => `/logs?${withPresetRange(new URLSearchParams({ q: query }), seconds)}`;
+/** The logs tab in Explore running this LogQL; `seconds` is kept only when it is one of the picker's presets (the page ignores anything else). */
+export const logsHref = (query: string, seconds?: number) => `/explore?${withPresetRange(new URLSearchParams({ tab: 'logs', q: query }), seconds)}`;
 
-export const tracesHref = (service: string, seconds?: number) => `/traces?${withPresetRange(new URLSearchParams({ service }), seconds)}`;
+export const tracesHref = (service: string, seconds?: number) => `/explore?${withPresetRange(new URLSearchParams({ tab: 'traces', service }), seconds)}`;
 
 /** Every service's logs from one machine, on the logs page's own stream selector. */
 export const hostLogQuery = (host: string) => `{service_name=~".+"} | host_name=${quoted(host)}`;

@@ -21,6 +21,14 @@
       "notInGrafana": "这个数据源不经 Grafana 访问"
     }
   },
+  "explore": {
+    "title": "数据探索",
+    "tabs": {
+      "metrics": "指标",
+      "logs": "日志",
+      "traces": "调用链"
+    }
+  },
   "services": {
     "title": "服务监控",
     "empty": "还没有发现任何服务",
@@ -58,6 +66,8 @@
     "namespaceFilter": "命名空间筛选",
     "onlyAbnormal": "只看异常 · {{count}}",
     "rate": "{{value}} 次/秒",
+    "cardInstances_one": "{{count}} 个实例",
+    "cardInstances_other": "{{count}} 个实例",
     "liveness": {
       "up": "存活",
       "partial": "部分异常",
@@ -118,6 +128,8 @@
         "host": "主机进程"
       },
       "hostSystem": "主机系统组件",
+      "showRest": "展开其余 {{count}} 个组件",
+      "collapseRest": "只看前 10 个",
       "noMatch": "没有符合条件的组件",
       "alert_one": "{{count}} 个未接入调用链的组件存活检查失败",
       "alert_other": "{{count}} 个未接入调用链的组件存活检查失败",

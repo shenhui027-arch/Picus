@@ -392,6 +392,7 @@ func run(log *slog.Logger, path string) error {
 		Devices: devicesModule, Kube: kubeModule, Topology: topologyModule, Telemetry: telemetryModule,
 		Sources: sources, Incidents: incidentService, Investigations: investigateModule, Actions: actionsModule,
 		Workflows: workflowsModule, Inspections: inspectionsModule, Terminal: terminalModule, Audit: authService,
+		Assistant: assistantModule, Security: hostsecModule, SkillCount: skillsModule.Count, Pool: pool,
 	}, log)
 	// One module per line, so that modules added in parallel merge cleanly.
 	modules := []httpapi.Module{

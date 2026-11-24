@@ -133,6 +133,7 @@ export function useDeleteConversation(id: string) {
       // The drawer lets go of it too, or it would open on a conversation that is gone.
       assistantDock.forgetConversation(id);
       client.removeQueries({ queryKey: conversationKey(id) });
+      void client.invalidateQueries({ queryKey: ['nav', 'counts'] });
       return client.invalidateQueries({ queryKey: conversationsKey });
     },
   });

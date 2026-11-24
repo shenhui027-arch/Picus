@@ -7,6 +7,8 @@ import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
 import { Button, EmptyState, IconButton, InfoTip, Input, PageHeader, Panel, PinnedPage, StatusPill, Tooltip, type Tone } from '../../ui';
 import { defaultRangeSeconds, errorMessage, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useSiteTimezone, useTimeRange, type TimeRange } from './common';
+import { ExploreTabs } from './ExploreTabs';
+import { hostLogQuery, serviceLogQuery } from './links';
 import { fetchFacets, fetchLogs, fetchVolume, logLimit, type LogLine, type LogQueryResult, type VolumeResult } from './logsApi';
 import { facetValue, toggleFacet, withoutFacet } from './logqlFacets';
 
@@ -183,7 +185,7 @@ function FacetsAside({ query, range, runSeq, onPick }: { query: string; range: T
                       type="button"
                       aria-pressed={active}
                       onClick={() => onPick(group.label, item.value)}
-                      className={`flex min-h-[26px] w-full items-center gap-2 rounded text-left motion-fast transition-colors ${active ? 'bg-selected text-fg' : 'hover:bg-panel'}`}
+                      className={`-mx-1.5 flex min-h-[26px] items-center gap-2 rounded px-1.5 text-left motion-fast transition-colors ${active ? 'bg-selected text-fg' : 'hover:bg-panel'}`}
                     >
                       <span className="min-w-0 flex-1 truncate font-mono text-xs">{item.value}</span>
                       <span className="tabular-nums text-dim">{formatNumber(item.count)}</span>
@@ -255,7 +257,7 @@ function LogRow({ line, expanded, onToggle, timeZone, rangeSeconds }: { line: Lo
               ))}
             </dl>
             {traceId && (
-              <Link to={`/traces?${traceParams}`} className="mt-2 inline-block font-sans text-[13px] text-accent-fg hover:underline">
+              <Link to={`/explore?tab=traces&${traceParams}`} className="mt-2 inline-block font-sans text-[13px] text-accent-fg hover:underline">
                 {t('logs.table.viewTrace')}
               </Link>
             )}
@@ -322,7 +324,9 @@ export function LogsPage() {
   const navigate = useNavigate();
   const navigationType = useNavigationType();
   const depth = historyDepth(location.state);
-  const applied = params.get('q') ?? defaultQuery;
+  const serviceContext = params.get('service') ?? '';
+  const hostContext = params.get('host') ?? '';
+  const applied = params.get('q') ?? (serviceContext ? serviceLogQuery(serviceContext) : hostContext ? hostLogQuery(hostContext) : defaultQuery);
   const fromParam = params.get('from');
   const toParam = params.get('to');
   const fixed = useMemo(() => fixedRange(fromParam, toParam), [fromParam, toParam]);
@@ -352,8 +356,19 @@ export function LogsPage() {
     const query = input.trim();
     // The router applies the new URL in a transition; re-anchoring in the same one keeps the old query from being fetched again.
     startTransition(() => {
+      const next = new URLSearchParams(params);
+      next.set('q', query);
+      if (fixed) {
+        next.set('from', String(fixed.start));
+        next.set('to', String(fixed.end));
+        next.delete('range');
+      } else {
+        next.set('range', String(seconds));
+        next.delete('from');
+        next.delete('to');
+      }
       setParams(
-        fixed ? { q: query, from: String(fixed.start), to: String(fixed.end) } : { q: query, range: String(seconds) },
+        next,
         query === applied ? { replace: true, state: location.state } : { state: { logsDepth: depth + 1 } },
       );
       refresh();
@@ -365,7 +380,12 @@ export function LogsPage() {
   const changeRange = (value: number) => {
     startTransition(() => {
       setSeconds(value);
-      setParams({ q: applied, range: String(value) }, { state: { logsDepth: depth + 1 } });
+      const next = new URLSearchParams(params);
+      next.set('q', applied);
+      next.set('range', String(value));
+      next.delete('from');
+      next.delete('to');
+      setParams(next, { state: { logsDepth: depth + 1 } });
     });
   };
 
@@ -386,7 +406,7 @@ export function LogsPage() {
       header={
         <div className="flex flex-col gap-2.5 border-b border-panel-2 px-4 pb-3 pt-5 md:px-7">
           <PageHeader
-            title={t('logs.title')}
+            title={t('explore.title')}
             actions={
               <>
                 <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
@@ -394,6 +414,7 @@ export function LogsPage() {
               </>
             }
           />
+          <ExploreTabs activeTab="logs" />
           <form
             className="flex flex-wrap gap-2"
             onSubmit={event => {

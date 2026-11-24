@@ -1,12 +1,13 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
-import type { ActiveAlert, Incident, Severity } from '../incidents/api';
+import type { ActiveAlert, AlertCycle, Incident, RelatedFault, Severity } from '../incidents/api';
 
 /** How one source or asset class fared: `absent` means nothing of the kind is connected. */
 export type SourceState = 'ok' | 'absent' | 'error';
 
 export const assetKinds = ['hosts', 'clusters', 'nodes', 'pods', 'network', 'services'] as const;
 export type AssetKind = (typeof assetKinds)[number];
+export type AssetHealth = 'healthy' | 'warn' | 'bad' | 'unknown_majority' | 'unknown' | 'idle' | 'partial' | 'empty' | 'absent' | 'error';
 
 export interface Issue {
   name: string;
@@ -17,6 +18,7 @@ export interface Issue {
 export interface Asset {
   kind: AssetKind;
   state: SourceState;
+  health?: AssetHealth;
   total: number;
   ok: number;
   warn: number;
@@ -39,6 +41,11 @@ export interface ActiveIncident extends Incident {
   finding: { status: FindingStatus; root_cause: string; no_fault?: string } | null;
 }
 
+export interface HomeAlert extends Incident {
+  activity?: AlertCycle;
+  related_fault?: RelatedFault;
+}
+
 export interface HomeIncidents {
   state: 'ok' | 'error';
   total: number;
@@ -47,6 +54,7 @@ export interface HomeIncidents {
   items: ActiveIncident[] | null;
   active_alerts: ActiveAlert[] | null;
   active_alert_total: number;
+  unmerged_alerts?: HomeAlert[] | null;
   findings_state: 'ok' | 'error';
   /** Set by the page, not the server: this read failed and this is the last good answer. */
   stale?: boolean;

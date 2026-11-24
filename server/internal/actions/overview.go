@@ -20,6 +20,9 @@ func (m *Module) Awaiting(ctx context.Context, user auth.User, limit int) (items
 		user.Username, user.ID).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count awaiting requests: %w", err)
 	}
+	if limit == 0 {
+		return nil, total, nil
+	}
 	items, err = m.overviewRequests(ctx, `SELECT `+selectColumns(false)+` FROM action_requests WHERE `+where+
 		` ORDER BY created_at, id LIMIT $3`, user.Username, user.ID, limit)
 	return items, total, err

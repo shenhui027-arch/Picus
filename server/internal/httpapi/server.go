@@ -240,7 +240,7 @@ func (s *Server) serveConsole(w http.ResponseWriter, r *http.Request) {
 		name = "index.html"
 	}
 	if info, err := fs.Stat(s.console, name); err != nil || info.IsDir() {
-		if name == "assets" || strings.HasPrefix(name, "assets/") {
+		if strings.HasPrefix(name, "assets/") && name != "assets/" {
 			w.Header().Set("Cache-Control", "no-store")
 			http.NotFound(w, r)
 			return

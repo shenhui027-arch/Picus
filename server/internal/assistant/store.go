@@ -104,13 +104,18 @@ func conversation(ctx context.Context, q db, userID, id int64) (Conversation, er
 	return c, err
 }
 
-func conversations(ctx context.Context, q db, userID int64, limit int) ([]Conversation, int, error) {
+// SearchConversations 在调用者自己的会话中检索标题，limit 为 0 时只统计总数。
+func (m *Module) SearchConversations(ctx context.Context, user auth.User, keyword string, limit int) ([]Conversation, int, error) {
+	const where = ` FROM assistant_conversations WHERE user_id = $1
+		AND ($2::text = '' OR id::text = $2 OR strpos(lower(title), lower($2)) > 0)`
 	var total int
-	if err := q.QueryRow(ctx, `SELECT count(*) FROM assistant_conversations WHERE user_id = $1`, userID).Scan(&total); err != nil {
+	if err := m.pool.QueryRow(ctx, `SELECT count(*)`+where, user.ID, keyword).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := q.Query(ctx, `SELECT `+conversationColumns+` FROM assistant_conversations
-		WHERE user_id = $1 ORDER BY updated_at DESC, id DESC LIMIT $2`, userID, limit)
+	if limit == 0 {
+		return nil, total, nil
+	}
+	rows, err := m.pool.Query(ctx, `SELECT `+conversationColumns+where+` ORDER BY updated_at DESC, id DESC LIMIT $3`, user.ID, keyword, limit)
 	if err != nil {
 		return nil, 0, err
 	}

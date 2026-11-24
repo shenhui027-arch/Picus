@@ -1,0 +1,475 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { ChevronRight } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
+import type { NavCountEntry } from '../../app/navApi';
+import { api } from '../../lib/api';
+import { formatDuration } from '../../lib/format';
+import { Ago, Badge, Spinner, Tooltip, type Tone } from '../../ui';
+import { cx } from '../../ui/cx';
+import { type ActionRequest } from '../actions/api';
+import { isMcp, riskOf, RiskBadge, useActionName, useRequester } from '../actions/parts';
+import type { Change } from '../home/api';
+import { Dot, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
+import { useTimezone } from '../incidents/time';
+import { active as inspectionActive, type Task as InspectionTask } from '../inspections/api';
+import { CountBar } from '../inspections/parts';
+import { useSkills, type Skill } from '../skills/api';
+import type { RunStatus, Workflow } from '../workflows/api';
+import { RunStatusBadge } from '../workflows/parts';
+
+const soonMs = 15 * 60_000;
+const maxTimelineItems = 10;
+const maxSkillsShown = 8;
+const maxCategoryChips = 7;
+
+const automationChangePrefixes = ['workflow.', 'inspection.', 'action.', 'approval.', 'skills.', 'skill.', 'mcp.'];
+
+const wfDotTone: Record<RunStatus, Tone> = {
+  queued: 'neutral',
+  running: 'info',
+  waiting: 'warn',
+  succeeded: 'ok',
+  failed: 'bad',
+  interrupted: 'warn',
+  skipped: 'neutral',
+  cancelled: 'neutral',
+};
+
+function PendingApprovalsPanel({
+  items,
+  total,
+  loading,
+  className,
+}: {
+  items: ActionRequest[];
+  total: number;
+  loading: boolean;
+  className?: string;
+}) {
+  const { t } = useTranslation('common');
+  const actionName = useActionName();
+  const requester = useRequester();
+
+  if (loading) {
+    return (
+      <HomePanel title={t('overview.dashboard.pendingApprovalsTitle')} className={className}>
+        <SkeletonRows rows={3} />
+      </HomePanel>
+    );
+  }
+  if (items.length === 0) return null;
+
+  const now = Date.now();
+  return (
+    <HomePanel
+      title={t('overview.dashboard.pendingApprovalsTitle')}
+      count={total}
+      className={className}
+      action={
+        <Link to="/approvals" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
+          <span>{t('overview.dashboard.allApprovals')}</span>
+          <ChevronRight size={13} aria-hidden />
+        </Link>
+      }
+    >
+      <ul>
+        {items.slice(0, 6).map(item => {
+          const target = isMcp(item) ? [item.mcp?.server, item.mcp?.tool].filter(Boolean).join(' / ') : item.device_name;
+          const remainingMs = new Date(item.expires_at).getTime() - now;
+          return (
+            <li key={item.id} className="border-t border-panel-2 first:border-t-0">
+              <Link
+                to={`/approvals?id=${item.id}`}
+                data-quiet-focus
+                className="motion-fast flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
+              >
+                <span className="flex min-w-0 flex-1 items-center gap-2">
+                  <RiskBadge risk={riskOf(item)} />
+                  <span className="min-w-0 truncate font-medium text-fg">{actionName(item.action)}</span>
+                  {target && <span className="max-w-[150px] truncate font-mono text-xs text-muted">{target}</span>}
+                </span>
+                <span className="flex shrink-0 items-center gap-2 text-xs text-muted">
+                  <span className="truncate">{requester(item)}</span>
+                  {remainingMs > 0 && (
+                    <span className={cx('whitespace-nowrap tabular-nums', remainingMs < soonMs && 'font-medium text-warn')}>
+                      {formatDuration(remainingMs)}
+                    </span>
+                  )}
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </HomePanel>
+  );
+}
+
+interface TimelineEntry {
+  key: string;
+  at: string;
+  kindLabel: string;
+  title: string;
+  subject?: string;
+  tone: Tone;
+  to: string | null;
+  trailing: ReactNode;
+}
+
+function AutomationTimelinePanel({
+  entries,
+  loading,
+  className,
+}: {
+  entries: TimelineEntry[];
+  loading: boolean;
+  className?: string;
+}) {
+  const { t } = useTranslation('common');
+  const timezone = useTimezone();
+
+  if (loading && entries.length === 0) {
+    return (
+      <HomePanel title={t('overview.dashboard.timelineTitle')} className={className}>
+        <SkeletonRows rows={3} />
+      </HomePanel>
+    );
+  }
+  if (entries.length === 0) return null;
+
+  return (
+    <HomePanel title={t('overview.dashboard.timelineTitle')} count={entries.length} className={className}>
+      <ul className="py-1.5">
+        {entries.map(entry => {
+          const content = (
+            <span className="flex min-w-0 flex-1 items-center gap-2.5">
+              <Ago at={entry.at} timezone={timezone} className="w-16 shrink-0 truncate text-right text-xs tabular-nums text-dim" />
+              <span aria-hidden className="relative flex w-1.5 shrink-0 justify-center">
+                <span className="absolute -bottom-2.5 -top-2.5 w-px bg-line group-first:top-2.5 group-last:bottom-auto group-last:h-4" />
+                <Dot tone={entry.tone} className="relative" />
+              </span>
+              <span className="shrink-0 rounded bg-panel-2 px-1.5 text-[11px] font-medium leading-4 text-muted">
+                {entry.kindLabel}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">
+                {entry.title}
+                {entry.subject && <span className="ml-1.5 font-mono text-xs font-normal text-muted">{entry.subject}</span>}
+              </span>
+              {entry.trailing && <span className="shrink-0">{entry.trailing}</span>}
+            </span>
+          );
+
+          return (
+            <li key={entry.key} className="group">
+              {entry.to ? (
+                <Link
+                  to={entry.to}
+                  data-quiet-focus
+                  className="motion-fast flex px-4 py-2 transition-colors hover:bg-panel-2/60 focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
+                >
+                  {content}
+                </Link>
+              ) : (
+                <div className="flex px-4 py-2">{content}</div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </HomePanel>
+  );
+}
+
+function SkillsShowcasePanel() {
+  const { t } = useTranslation(['common', 'skills']);
+  const skills = useSkills();
+  const [selectedCategory, setSelectedCategory] = useState<string>('');
+
+  const items = skills.data?.items ?? [];
+  const categories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const skill of items) {
+      if (!skill.category) continue;
+      counts.set(skill.category, (counts.get(skill.category) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, maxCategoryChips);
+  }, [items]);
+
+  if (skills.isPending && !skills.data) {
+    return (
+      <HomePanel title={t('common:overview.dashboard.skillsTitle')}>
+        <SkeletonRows rows={3} />
+      </HomePanel>
+    );
+  }
+  if (items.length === 0) return null;
+
+  const activeCategory = selectedCategory && categories.some(([cat]) => cat === selectedCategory) ? selectedCategory : '';
+  const enabledCount = items.filter(skill => skill.enabled).length;
+  const filtered = items
+    .filter(skill => (!activeCategory || skill.category === activeCategory) && (activeCategory ? true : skill.enabled))
+    .sort((a, b) => b.uses - a.uses || (a.display_title || a.title || a.name).localeCompare(b.display_title || b.title || b.name));
+  const shown = (filtered.length > 0 ? filtered : items).slice(0, maxSkillsShown);
+
+  return (
+    <HomePanel
+      title={t('common:overview.dashboard.skillsTitle')}
+      count={items.length}
+      action={
+        <span className="flex items-center gap-3">
+          <span className="hidden text-xs tabular-nums text-dim sm:inline">
+            {t('common:overview.dashboard.skillsEnabledSummary', { enabled: enabledCount, total: items.length })}
+          </span>
+          <Link to="/skills" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
+            <span>{t('common:overview.dashboard.allSkills')}</span>
+            <ChevronRight size={13} aria-hidden />
+          </Link>
+        </span>
+      }
+    >
+      <div className="flex flex-col">
+        {categories.length >= 2 && (
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-panel-2 px-4 py-2.5">
+            <button
+              type="button"
+              onClick={() => setSelectedCategory('')}
+              className={cx(
+                'motion-fast rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+                activeCategory === ''
+                  ? 'border-accent bg-accent-soft text-accent-text'
+                  : 'border-line bg-bg/50 text-muted hover:border-line-strong hover:text-fg',
+              )}
+            >
+              {t('common:overview.dashboard.skillsAllCategories')}
+            </button>
+            {categories.map(([category, count]) => {
+              const selected = activeCategory === category;
+              return (
+                <button
+                  key={category}
+                  type="button"
+                  onClick={() => setSelectedCategory(selected ? '' : category)}
+                  className={cx(
+                    'motion-fast inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors',
+                    selected
+                      ? 'border-accent bg-accent-soft font-medium text-accent-text'
+                      : 'border-line bg-bg/50 text-muted hover:border-line-strong hover:text-fg',
+                  )}
+                >
+                  <span>{t(`skills:categories.${category}`, { defaultValue: category })}</span>
+                  <span className={cx('tabular-nums text-[11px]', selected ? 'text-accent-text/80' : 'text-dim')}>{count}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-2.5 p-3.5 sm:grid-cols-2 xl:grid-cols-4">
+          {shown.map((skill: Skill) => {
+            const title = skill.display_title || skill.title || skill.name;
+            const description = skill.display_description || skill.description;
+            const toolsCount = skill.skill_tools?.length ?? skill.tools?.length ?? 0;
+            return (
+              <Link
+                key={skill.name}
+                to={`/skills/${encodeURIComponent(skill.name)}`}
+                data-quiet-focus
+                className="group motion-fast flex min-w-0 flex-col justify-between gap-2 rounded-lg border border-line bg-bg/45 p-3 transition-colors hover:border-line-strong hover:bg-panel-2/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <Tooltip content={title}>
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg group-hover:text-accent-text">
+                        {title}
+                      </span>
+                    </Tooltip>
+                    {skill.category && (
+                      <span className="shrink-0 rounded bg-panel-2 px-1.5 text-[11px] leading-4 text-muted">
+                        {t(`skills:categories.${skill.category}`, { defaultValue: skill.category })}
+                      </span>
+                    )}
+                  </div>
+                  {description && <p className="line-clamp-2 text-xs leading-4 text-muted">{description}</p>}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums text-dim">
+                  <span className="truncate font-mono">{skill.name}</span>
+                  <span className="flex shrink-0 items-center gap-2">
+                    {toolsCount > 0 && <span>{t('common:overview.dashboard.toolsCount', { count: toolsCount })}</span>}
+                    {skill.uses > 0 && <span>{t('common:overview.dashboard.usedCount', { count: skill.uses })}</span>}
+                  </span>
+                </div>
+              </Link>
+            );
+          })}
+        </div>
+      </div>
+    </HomePanel>
+  );
+}
+
+export function AutomationDashboard({
+  countItems,
+  changes,
+  canConfigure,
+}: {
+  countItems: Record<string, NavCountEntry>;
+  changes: Change[] | null | undefined;
+  canConfigure: boolean;
+}) {
+  const { t } = useTranslation(['common', 'home', 'inspections']);
+  const actionName = useActionName();
+  const auditActionName = useAuditActionName();
+
+  const canCheckApprovals = canConfigure && countItems.approvals?.state === 'ok' && (countItems.approvals.counts?.total ?? 0) > 0;
+  const hasWorkflows = countItems.workflows?.state === 'ok' && (countItems.workflows.counts?.total ?? 0) > 0;
+  const hasInspections = countItems.inspections?.state === 'ok' && (countItems.inspections.counts?.total ?? 0) > 0;
+  const showSkills = countItems.skills?.state === 'ok' && (countItems.skills.counts?.total ?? 0) > 0;
+
+  const approvalsQuery = useQuery({
+    queryKey: ['actions', 'approvals', 'todo', 1],
+    queryFn: () => api<{ items: ActionRequest[]; total: number; todo_count: number }>('/approvals?scope=todo&page=1&page_size=20'),
+    enabled: canCheckApprovals,
+    placeholderData: keepPreviousData,
+    refetchInterval: 15_000,
+  });
+
+  const workflowsQuery = useQuery({
+    queryKey: ['workflows', 'list'],
+    queryFn: () => api<{ items: Workflow[]; total: number }>('/workflows'),
+    enabled: hasWorkflows,
+    refetchInterval: 15_000,
+  });
+
+  const inspectionsQuery = useQuery({
+    queryKey: ['inspections', 'tasks'],
+    queryFn: () => api<{ items: InspectionTask[]; total: number }>('/inspections/tasks'),
+    enabled: hasInspections,
+    refetchInterval: 15_000,
+  });
+
+  const automationChanges = useMemo(
+    () =>
+      (changes ?? [])
+        .filter(change => automationChangePrefixes.some(prefix => change.action.startsWith(prefix)))
+        .slice(0, maxTimelineItems),
+    [changes],
+  );
+
+  const timelineEntries = useMemo(() => {
+    const list: TimelineEntry[] = [];
+    const seenWorkflowRuns = new Set<number>();
+
+    for (const wf of workflowsQuery.data?.items ?? []) {
+      const run = wf.last_run;
+      if (!run) continue;
+      seenWorkflowRuns.add(run.id);
+      list.push({
+        key: `wf:${wf.id}:${run.id}`,
+        at: run.created_at,
+        kindLabel: t('common:overview.dashboard.kindWorkflow'),
+        title: wf.name,
+        tone: wfDotTone[run.status],
+        to: `/workflows/${wf.id}/runs/${run.id}`,
+        trailing: <RunStatusBadge status={run.status} />,
+      });
+    }
+
+    for (const task of inspectionsQuery.data?.items ?? []) {
+      const run = task.last_run;
+      if (!run) continue;
+      const running = inspectionActive(run);
+      const tone: Tone = running ? 'info' : run.status === 'failed' || run.counts.fail > 0 ? 'bad' : run.counts.warn > 0 ? 'warn' : 'ok';
+      list.push({
+        key: `insp:${task.id}:${run.id}`,
+        at: run.started_at ?? run.created_at,
+        kindLabel: t('common:overview.dashboard.kindInspection'),
+        title: task.name,
+        tone,
+        to: `/inspections?task=${task.id}`,
+        trailing: running ? (
+          <span className="inline-flex items-center gap-1.5 text-xs text-accent-fg">
+            <Spinner size={12} />
+            {t('inspections:runStatus.running')}
+          </span>
+        ) : run.status === 'failed' ? (
+          <Badge tone="bad">{t('inspections:runStatus.failed')}</Badge>
+        ) : (
+          <CountBar counts={run.counts} />
+        ),
+      });
+    }
+
+    for (const change of automationChanges) {
+      if (change.kind === 'workflow' && seenWorkflowRuns.has(change.id)) continue;
+      let title = auditActionName(change.action) ?? change.action;
+      if (change.kind === 'action') {
+        title = actionName(change.action);
+      } else if (change.kind === 'workflow') {
+        const wfKey = ['manual', 'incident', 'schedule'].includes(change.action) ? change.action : 'other';
+        title = t(`home:changes.workflow.${wfKey}`);
+      }
+      const to =
+        change.kind === 'workflow' && change.parent_id > 0
+          ? `/workflows/${change.parent_id}/runs/${change.id}`
+          : change.kind === 'action'
+            ? `/approvals?scope=all&id=${change.id}`
+            : change.action.startsWith('inspection.task.') && change.id > 0
+              ? `/inspections?task=${change.id}`
+              : change.action.startsWith('skills.')
+                ? '/skills'
+                : change.action.startsWith('mcp.')
+                  ? '/mcp'
+                  : null;
+      list.push({
+        key: `chg:${change.kind}:${change.id}:${change.action}:${change.at}`,
+        at: change.at,
+        kindLabel: t('common:overview.dashboard.kindAction'),
+        title,
+        subject: change.subject || undefined,
+        tone: change.status === 'failed' ? 'bad' : change.status === 'running' ? 'info' : 'neutral',
+        to,
+        trailing: null,
+      });
+    }
+
+    return list
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+      .slice(0, maxTimelineItems);
+  }, [workflowsQuery.data?.items, inspectionsQuery.data?.items, automationChanges, t, actionName, auditActionName]);
+
+  const approvalsLoading = canCheckApprovals && approvalsQuery.isPending && !approvalsQuery.data;
+  const approvalItems = approvalsQuery.data?.items ?? [];
+  const showApprovals = approvalsLoading || (canCheckApprovals && approvalItems.length > 0);
+
+  const timelineLoading =
+    (hasWorkflows && workflowsQuery.isPending && !workflowsQuery.data) ||
+    (hasInspections && inspectionsQuery.isPending && !inspectionsQuery.data);
+  const showTimeline = timelineLoading || timelineEntries.length > 0;
+
+  if (!showApprovals && !showTimeline && !showSkills) return null;
+
+  return (
+    <div className="flex flex-col gap-4">
+      {(showApprovals || showTimeline) && (
+        <div className={cx('grid grid-cols-1 gap-4', showApprovals && showTimeline && 'xl:grid-cols-2 xl:items-start')}>
+          {showApprovals && (
+            <PendingApprovalsPanel
+              items={approvalItems}
+              total={approvalsQuery.data?.todo_count ?? approvalsQuery.data?.total ?? approvalItems.length}
+              loading={approvalsLoading}
+            />
+          )}
+          {showTimeline && (
+            <AutomationTimelinePanel entries={timelineEntries} loading={timelineLoading} />
+          )}
+        </div>
+      )}
+      {showSkills && <SkillsShowcasePanel />}
+    </div>
+  );
+}

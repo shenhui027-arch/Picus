@@ -214,9 +214,12 @@ function Tally({ tone, label, value }: { tone: string; label: string; value: num
  * default, open on its own when a liveness check failed, those rows pinned on top. A machine's
  * own system parts come last, behind one more click.
  */
+const defaultVisibleComponents = 10;
+
 export function ServiceComponents({ items, counts, search, onlyAbnormal, seconds, openSignal = 0 }: { items: ServiceComponent[]; counts: ComponentCounts; search: string; onlyAbnormal: boolean; seconds: number; openSignal?: number }) {
   const { t } = useTranslation('telemetry');
   const [open, setOpen] = useState<boolean | null>(null);
+  const [showAllRows, setShowAllRows] = useState(false);
   const [lastSignal, setLastSignal] = useState(openSignal);
   if (openSignal !== lastSignal) {
     setLastSignal(openSignal);
@@ -226,8 +229,11 @@ export function ServiceComponents({ items, counts, search, onlyAbnormal, seconds
   const groups = groupComponents(items, { search, onlyAbnormal });
   const searching = search.trim() !== '';
   const matched = groups.abnormal.length + groups.rest.length + groups.hostSystem.length;
-  const shown = open ?? (groups.abnormal.length > 0 || (searching && matched > 0));
+  const shown = open ?? true;
   const hostShown = hostOpen ?? (searching && groups.hostSystem.length > 0);
+  const primaryRows = [...groups.abnormal, ...groups.rest];
+  const capped = !searching && !showAllRows && primaryRows.length > defaultVisibleComponents;
+  const shownPrimary = capped ? primaryRows.slice(0, defaultVisibleComponents) : primaryRows;
   const abnormal = counts.down + counts.partial;
   const panel = `${componentsAnchor}-list`;
 
@@ -245,8 +251,21 @@ export function ServiceComponents({ items, counts, search, onlyAbnormal, seconds
             <span role="columnheader" className="sr-only">{t('services.components.table.links')}</span>
           </div>
           <div role="rowgroup">
-            {[...groups.abnormal, ...groups.rest].map(item => <Row key={JSON.stringify([item.environment, item.name])} component={item} seconds={seconds} />)}
+            {shownPrimary.map(item => <Row key={JSON.stringify([item.environment, item.name])} component={item} seconds={seconds} />)}
           </div>
+          {!searching && primaryRows.length > defaultVisibleComponents && (
+            <div className="border-t border-panel-2 px-4 py-2">
+              <button
+                type="button"
+                onClick={() => setShowAllRows(prev => !prev)}
+                className="text-xs font-medium text-accent-fg hover:text-accent-text"
+              >
+                {showAllRows
+                  ? t('services.components.collapseRest')
+                  : t('services.components.showRest', { count: primaryRows.length - defaultVisibleComponents })}
+              </button>
+            </div>
+          )}
           {groups.hostSystem.length > 0 && (
             <div role="rowgroup">
               <div role="row" className="border-t border-panel-2">

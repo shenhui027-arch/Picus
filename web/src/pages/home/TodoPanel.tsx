@@ -1,3 +1,4 @@
+import { CircleCheck } from 'lucide-react';
 import type { UseQueryResult } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -105,6 +106,25 @@ export function TodoPanel({ query, className, id }: { query: UseQueryResult<Home
   const groups = sourceOrder
     .map(name => ({ name, rows: rows.filter(row => sourceOf[row.item.kind] === name), total: sources.find(source => source.name === name)?.total ?? 0 }))
     .filter(group => group.rows.length > 0);
+
+  if (items && groups.length === 0 && failed.length === 0 && !query.isError) {
+    return (
+      <section
+        id={id}
+        aria-label={t('todo.title')}
+        className={cx(
+          'flex min-h-[44px] items-center justify-between gap-3 rounded-[10px] border border-line bg-panel px-4 text-[13px]',
+          className,
+        )}
+      >
+        <span className="flex items-center gap-2 font-medium text-fg">
+          <CircleCheck size={15} aria-hidden className="shrink-0 text-ok" />
+          {t('todo.title')}
+        </span>
+        <span className="text-xs text-muted">{t('todo.none')}</span>
+      </section>
+    );
+  }
 
   return (
     <HomePanel

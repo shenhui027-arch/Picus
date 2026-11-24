@@ -3,6 +3,7 @@
   "views": {
     "incidents": "Incidents",
     "alerts": "Active alerts",
+    "rules": "Alert rules",
     "silences": "Silences",
     "policies": "Notification policies",
     "channels": "Channels",
@@ -10,6 +11,11 @@
     "intervals": "Time windows",
     "fusion": "Fusion rules",
     "investigation": "Investigation"
+  },
+  "configMode": {
+    "title": "Alert configuration",
+    "open": "Alert settings",
+    "back": "Back to alerts & incidents"
   },
   "alerts": {
     "triggered_one": "Triggered {{count}} time",

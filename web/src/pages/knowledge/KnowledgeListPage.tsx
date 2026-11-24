@@ -1,42 +1,24 @@
-import { MoreHorizontal, Search, Trash2 } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { LayoutGrid, List, MoreHorizontal, Search, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, InfoTip, Input, PageHeader, Pagination, PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tr } from '../../ui';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, InfoTip, Input, PageHeader, Pagination, Panel, PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tr } from '../../ui';
 import { formatNumber } from '../../lib/format';
 import { docTypes, listPageSize, useDocumentList, useKnowledgeStats, type AttrFilter, type DocType, type KnowledgeDocument } from './api';
 import { AttrFilters, readAttrFilter } from './AttrFilters';
-import { actionLink, AttrTags, needsReview, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
+import { AttrTags, needsReview, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
 import { DeleteDialog } from './DeleteDialog';
 import { ImportDialog } from './ImportDialog';
 import { ExportDialog } from './ExportDialog';
+import { KnowledgeTabs } from './KnowledgeTabs';
 import { PackImportDialog, PackImportWatcher } from './PackImportDialog';
 import { UnresolvedLinksDialog } from './UnresolvedLinksDialog';
 import { VectorIndexPanel } from './VectorIndexPanel';
 
-
-/** A stat whose value is still loading. */
-const statSkeleton = <span aria-hidden className="ui-skeleton inline-block h-5 w-12 rounded-md align-middle" />;
-
 /** Radix Select cannot hold an empty value, so "all types" is this stand-in. */
 const allTypes = 'all';
 
-function StatCard({ label, tip, value, note }: { label: string; tip?: string; value: ReactNode; note?: string }) {
-  return (
-    <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
-      <span className="flex h-[18px] items-center gap-1 text-xs text-muted">
-        {label}
-        {tip && <InfoTip>{tip}</InfoTip>}
-      </span>
-      <p className="mt-0.5 text-xl font-semibold leading-7 tabular-nums">
-        {value}
-        {note && <span className="ml-2 text-xs font-normal text-muted">{note}</span>}
-      </p>
-    </div>
-  );
-}
-
-/** The knowledge base page: totals, and the table of imported documents. */
+/** The knowledge base page: compact stats summary, document cards or table. */
 export function KnowledgeListPage() {
   const { t } = useTranslation('knowledge');
   const date = useDateFormat();
@@ -58,6 +40,7 @@ export function KnowledgeListPage() {
   const [packRunning, setPackRunning] = useState<number | null>(null);
   const [deleting, setDeleting] = useState<KnowledgeDocument | null>(null);
   const [unresolved, setUnresolved] = useState(false);
+  const [viewOverride, setViewOverride] = useState<'cards' | 'table' | null>(null);
   const list = useDocumentList({ type, q, page, ...attrs });
   // A page emptied by a delete goes back to the last page that still has rows.
   const lastPage = Math.max(1, Math.ceil((list.data?.total ?? 0) / listPageSize));
@@ -82,22 +65,23 @@ export function KnowledgeListPage() {
   const total = list.data?.total ?? 0;
   const items = list.data?.items ?? [];
   const filtered = type !== '' || q !== '' || attrs.service !== '' || attrs.environment !== '';
+  const viewMode = viewOverride ?? (page === 1 && total <= 12 ? 'cards' : 'table');
+  const useCardGrid = !list.isError && !list.isPending && items.length > 0 && viewMode === 'cards';
+  const pagination = !list.isError && !list.isPending && items.length > 0 && total > 0 ? (
+    <Pagination page={page} pageSize={listPageSize} total={total} onPage={setPage} />
+  ) : undefined;
 
   return (
     <PinnedPage
-      scroll="card"
-      fill
+      scroll={useCardGrid ? 'page' : 'card'}
       scrollKey={`${page}:${type}:${q}:${attrs.service}:${attrs.environment}`}
-      footer={!list.isError && !list.isPending && items.length > 0 && total > 0 && <Pagination page={page} pageSize={listPageSize} total={total} onPage={setPage} />}
+      footer={!useCardGrid ? pagination : undefined}
       header={
         <>
       <PageHeader
-        title={t('list.title')}
+        title={t('hubTitle')}
         actions={
-          // One group, so a narrow window moves the three together instead of dropping the last one alone.
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <Link to="/docs" className={`${actionLink} h-[34px]`}>{t('list.toSearch')}</Link>
-            <Link to="/knowledge/repos" className={`${actionLink} h-[34px]`}>{t('repos.title')}</Link>
             {canImport && <Button variant="primary" onClick={() => setImporting(true)}>{t('docs.import')}</Button>}
             {canDelete && (
               <DropdownMenu>
@@ -111,18 +95,44 @@ export function KnowledgeListPage() {
           </div>
         }
       />
+      <KnowledgeTabs activeTab="documents" />
 
       {stats.isError ? (
-        <div role="alert" className="flex items-center gap-3 rounded-[10px] border border-line bg-panel px-3.5 py-3 text-[13px] text-bad-text">
+        <div role="alert" className="flex items-center gap-3 rounded-lg border border-line bg-panel px-3 py-2 text-[13px] text-bad-text">
           <span className="min-w-0 flex-1">{stats.error.message}</span>
           <Button size="sm" onClick={() => void stats.refetch()}>{t('retry')}</Button>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <StatCard label={t('list.stats.documents')} value={s ? formatNumber(s.documents) : statSkeleton} note={s ? t('list.stats.addedThisWeek', { count: s.added_this_week }) : undefined} />
-          <StatCard label={t('list.stats.chunks')} value={s ? formatNumber(s.chunks) : statSkeleton} />
-          <StatCard label={t('list.stats.needsReview')} tip={t('list.stats.needsReviewTip')} value={s ? formatNumber(s.needs_review) : statSkeleton} />
-          <StatCard label={t('list.stats.lastImported')} value={!s ? statSkeleton : s.last_imported_at ? <span className="text-base sm:text-xl">{date.dateTime(s.last_imported_at)}</span> : '—'} />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-line bg-panel px-3.5 py-2 text-xs text-muted">
+          <span>
+            {t('list.stats.documents')}{' '}
+            <strong className="font-semibold tabular-nums text-fg">{s ? formatNumber(s.documents) : '—'}</strong>
+            {s && s.added_this_week > 0 && (
+              <span className="ml-1 text-dim">({t('list.stats.addedThisWeek', { count: s.added_this_week })})</span>
+            )}
+          </span>
+          <span aria-hidden className="text-line-strong">·</span>
+          <span>
+            {t('list.stats.chunks')}{' '}
+            <strong className="font-semibold tabular-nums text-fg">{s ? formatNumber(s.chunks) : '—'}</strong>
+          </span>
+          <span aria-hidden className="text-line-strong">·</span>
+          <span className="inline-flex items-center gap-1">
+            {t('list.stats.needsReview')}
+            <InfoTip>{t('list.stats.needsReviewTip')}</InfoTip>
+            <strong className={`font-semibold tabular-nums ${s && s.needs_review > 0 ? 'text-warn' : 'text-fg'}`}>
+              {s ? formatNumber(s.needs_review) : '—'}
+            </strong>
+          </span>
+          {s?.last_imported_at && (
+            <>
+              <span aria-hidden className="text-line-strong">·</span>
+              <span>
+                {t('list.stats.lastImported')}{' '}
+                <span className="tabular-nums text-fg">{date.dateTime(s.last_imported_at)}</span>
+              </span>
+            </>
+          )}
         </div>
       )}
 
@@ -145,16 +155,40 @@ export function KnowledgeListPage() {
           </Select>
         </FilterBox>
         <AttrFilters value={attrs} onChange={chooseAttrs} />
-        <div className="relative min-w-[240px]">
+        <div className="relative min-w-[220px] flex-1 sm:max-w-[260px]">
           <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" aria-hidden />
           <Input type="search" aria-label={t('list.filter.text')} placeholder={t('list.filter.textPlaceholder')} value={input} onChange={event => setInput(event.target.value)} className="pl-8" />
         </div>
-        {canEdit && s && s.unresolved_links > 0 && (
-          <button type="button" onClick={() => setUnresolved(true)} className="motion-fast ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted transition-colors hover:bg-panel hover:text-fg">
-            {t('links.unresolved')}
-            <span className="tabular-nums text-dim">{formatNumber(s.unresolved_links)}</span>
-          </button>
-        )}
+        <div className="ml-auto flex items-center gap-2">
+          {canEdit && s && s.unresolved_links > 0 && (
+            <button type="button" onClick={() => setUnresolved(true)} className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted transition-colors hover:bg-panel hover:text-fg">
+              {t('links.unresolved')}
+              <span className="tabular-nums text-dim">{formatNumber(s.unresolved_links)}</span>
+            </button>
+          )}
+          <div role="group" aria-label={t('list.viewMode.label')} className="inline-flex rounded-lg border border-line bg-bg p-0.5">
+            <button
+              type="button"
+              aria-pressed={viewMode === 'cards'}
+              aria-label={t('list.viewMode.cards')}
+              title={t('list.viewMode.cards')}
+              onClick={() => setViewOverride('cards')}
+              className={`grid size-7 place-items-center rounded-md motion-fast transition-colors ${viewMode === 'cards' ? 'bg-panel-2 text-fg' : 'text-dim hover:text-fg'}`}
+            >
+              <LayoutGrid size={14} aria-hidden />
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'table'}
+              aria-label={t('list.viewMode.table')}
+              title={t('list.viewMode.table')}
+              onClick={() => setViewOverride('table')}
+              className={`grid size-7 place-items-center rounded-md motion-fast transition-colors ${viewMode === 'table' ? 'bg-panel-2 text-fg' : 'text-dim hover:text-fg'}`}
+            >
+              <List size={14} aria-hidden />
+            </button>
+          </div>
+        </div>
       </div>
         </>
       }
@@ -176,6 +210,64 @@ export function KnowledgeListPage() {
               action={canImport ? <Button onClick={() => setImporting(true)}>{t('docs.import')}</Button> : undefined}
             />
           )
+        ) : viewMode === 'cards' ? (
+          <div className="flex flex-col gap-4">
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+              {items.map(doc => (
+                <article
+                  key={doc.id}
+                  className="motion-fast flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-line-strong hover:bg-panel-2/40"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <Link
+                        to={`/knowledge/documents/${doc.id}`}
+                        title={doc.title}
+                        className="line-clamp-2 [overflow-wrap:anywhere] text-sm font-semibold leading-5 text-fg no-underline motion-fast transition-colors hover:text-accent-fg"
+                      >
+                        {doc.title}
+                      </Link>
+                      <p className="mt-1 truncate font-mono text-xs text-dim" title={doc.path}>{doc.path}</p>
+                    </div>
+                    <TypeBadge type={doc.type} />
+                  </div>
+
+                  {(doc.service || doc.environment || doc.incident_id != null) && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                      {doc.service && <span className="max-w-full truncate rounded bg-panel-2 px-1.5 py-0.5 text-muted">{doc.service}</span>}
+                      {doc.environment && <span className="max-w-full truncate rounded bg-panel-2 px-1.5 py-0.5 text-muted">{doc.environment}</span>}
+                      {doc.incident_id != null && (
+                        <Link
+                          to={doc.report_id ? `/incidents/${doc.incident_id}` : `/incidents/${doc.incident_id}?tab=postmortem`}
+                          className="text-dim hover:text-accent-fg"
+                        >
+                          {doc.report_id ? t('list.report', { id: doc.report_id }) : t('list.incident', { id: doc.incident_id })}
+                        </Link>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="mt-auto flex items-center justify-between gap-2 border-t border-panel-2 pt-2.5 text-xs">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <StatusPill tone={needsReview(doc) ? 'warn' : 'ok'}>
+                        {needsReview(doc) ? t('list.status.needsReview') : t('list.status.indexed')}
+                      </StatusPill>
+                      {doc.needs_verification && <StatusPill tone="warn">{t('attrs.needsVerification')}</StatusPill>}
+                      <span className="truncate text-dim">
+                        {doc.source || t('list.sourceImported')} · {date.day(doc.updated_at)}
+                      </span>
+                    </div>
+                    {canDelete && doc.repo_id == null && (
+                      <IconButton tone="danger" label={t('list.deleteNamed', { title: doc.title })} onClick={() => setDeleting(doc)}>
+                        <Trash2 size={14} aria-hidden />
+                      </IconButton>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+            {total > listPageSize && <Panel>{pagination}</Panel>}
+          </div>
         ) : (
           <Table className="min-w-[820px]">
               <THead>

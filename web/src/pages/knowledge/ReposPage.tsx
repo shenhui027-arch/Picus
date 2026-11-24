@@ -7,7 +7,8 @@ import { formatNumber } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import { Ago, Button, ConfirmDialog, EmptyState, PageHeader, PinnedPage, Spinner, StatusPill, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept, type Tone } from '../../ui';
 import { codeLink, shortCommit, useCheckHistory, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoStatus, type RepoSummary } from './api';
-import { actionLink, RepoReason, RowsSkeleton, useKnowledgeAccess } from './common';
+import { RepoReason, RowsSkeleton, useKnowledgeAccess } from './common';
+import { KnowledgeTabs } from './KnowledgeTabs';
 import { intervalLabel, RepoDialog } from './RepoDialog';
 
 const statusTone: Record<RepoStatus, Tone> = { pending: 'neutral', syncing: 'info', ok: 'ok', partial: 'warn', failed: 'bad' };
@@ -234,15 +235,13 @@ export function ReposPage() {
     <PinnedPage
       scroll="card"
       header={
-        <PageHeader
-          title={t('repos.title')}
-          actions={
-            <>
-              <Link to="/knowledge" className={`${actionLink} h-[34px]`}>{t('document.backToList')}</Link>
-              {canManageRepos && data && data.items.length > 0 && <Button variant="primary" onClick={add}>{t('repos.add')}</Button>}
-            </>
-          }
-        />
+        <>
+          <PageHeader
+            title={t('hubTitle')}
+            actions={canManageRepos && data && data.items.length > 0 && <Button variant="primary" onClick={add}>{t('repos.add')}</Button>}
+          />
+          <KnowledgeTabs activeTab="repos" />
+        </>
       }
     >
       <div>

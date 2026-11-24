@@ -2,7 +2,6 @@ package home
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
 	"picus/internal/auth"
@@ -11,8 +10,10 @@ import (
 	"picus/internal/investigate"
 )
 
-// maxIncidents is how many active incidents the page lists; the totals cover all of them.
-const maxIncidents = 8
+const (
+	maxIncidents = 8
+	maxAlerts    = 10
+)
 
 // Finding is where the AI investigation of an incident stands.
 type Finding struct {
@@ -32,11 +33,12 @@ type incidentsResponse struct {
 	State        string           `json:"state"` // StateOK or StateError; with StateError the rest is empty
 	Total        int              `json:"total"`
 	BySeverity   map[string]int   `json:"by_severity"`   // "P1".."P4", only the levels that occur
-	FiringAlerts int              `json:"firing_alerts"` // alerts still firing across all active incidents
+	FiringAlerts int              `json:"firing_alerts"` // 与 active_alert_total 同口径，供现有首页读取。
 	Items        []ActiveIncident `json:"items"`         // most severe first, then the newest; at most maxIncidents
 
 	ActiveAlerts     []incidents.Incident `json:"active_alerts"`
 	ActiveAlertTotal int                  `json:"active_alert_total"`
+	UnmergedAlerts   []incidents.Incident `json:"unmerged_alerts"`
 	// FindingsState is StateError when the incidents were read but their investigation reports were not.
 	FindingsState string `json:"findings_state"`
 }
@@ -45,33 +47,20 @@ type incidentsResponse struct {
 func (m *Module) incidents(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	body := incidentsResponse{
 		State: StateError, FindingsState: StateOK, Items: []ActiveIncident{},
-		BySeverity: map[string]int{}, ActiveAlerts: []incidents.Incident{},
+		BySeverity: map[string]int{}, ActiveAlerts: []incidents.Incident{}, UnmergedAlerts: []incidents.Incident{},
 	}
-	var active incidents.ActiveList
-	var alerts []incidents.Incident
-	var alertTotal int
+	var active incidents.Overview
 	if !m.read(r.Context(), "incidents", func(ctx context.Context) error {
 		var err error
-		active, err = m.deps.Incidents.Active(ctx, maxIncidents)
+		active, err = m.deps.Incidents.Overview(ctx, maxIncidents, maxAlerts)
 		return err
 	}) {
 		httpapi.WriteJSON(w, http.StatusOK, body)
 		return
 	}
-	body.State, body.Total, body.FiringAlerts = StateOK, active.Total, active.FiringAlerts
-	if m.read(r.Context(), "active alerts", func(ctx context.Context) error {
-		source, ok := m.deps.Incidents.(interface {
-			ActiveAlerts(ctx context.Context, severities []string, limit, offset int) ([]incidents.Incident, int, error)
-		})
-		if !ok {
-			return errors.New("incident source cannot read active alerts")
-		}
-		var err error
-		alerts, alertTotal, err = source.ActiveAlerts(ctx, nil, 10, 0)
-		return err
-	}) {
-		body.ActiveAlerts, body.ActiveAlertTotal = alerts, alertTotal
-	}
+	body.State, body.Total = StateOK, active.Total
+	body.FiringAlerts, body.ActiveAlertTotal = active.AlertTotal, active.AlertTotal
+	body.ActiveAlerts, body.UnmergedAlerts = active.Alerts, active.Unmerged
 	if active.BySeverity != nil {
 		body.BySeverity = active.BySeverity
 	}
