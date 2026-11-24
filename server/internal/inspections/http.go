@@ -414,8 +414,11 @@ func newIncident(taskID int64, taskName string, res Result) incidents.NewInciden
 		lines = append(lines, line)
 	}
 	return incidents.NewIncident{
-		GroupKey:    fmt.Sprintf("inspection:%d:%d:%s", taskID, res.DeviceID, res.CheckID),
-		Title:       fmt.Sprintf("inspection: %s %s %s", res.DeviceName, res.CheckID, res.Status),
+		GroupKey: fmt.Sprintf("inspection:%d:%d:%s", taskID, res.DeviceID, res.CheckID),
+		Title:    fmt.Sprintf("inspection: %s %s %s", res.DeviceName, res.CheckID, res.Status),
+		TitleTranslation: incidents.TitleTranslation{TitleKey: "inspection.title", TitleParams: map[string]string{
+			"device": res.DeviceName, "check": res.CheckID, "status": res.Status,
+		}},
 		Description: strings.Join(lines, "\n"),
 		Severity:    severity,
 		Labels: map[string]string{

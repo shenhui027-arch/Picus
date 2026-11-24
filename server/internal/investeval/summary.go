@@ -26,11 +26,13 @@ type Outcome struct {
 	Judge  string `json:"judge,omitempty"`
 	// History says the questions were asked with a history that points at the answer (eval run --history):
 	// an upper bound of what history does, not comparable with a run without it.
-	History  bool      `json:"history,omitempty"`
-	Started  time.Time `json:"started"`
-	Finished time.Time `json:"finished"`
-	Results  []Result  `json:"results"`
-	Summary  Summary   `json:"summary"`
+	History       bool      `json:"history,omitempty"`
+	Library       string    `json:"library,omitempty"`
+	LibraryLegacy bool      `json:"library_legacy,omitempty"`
+	Started       time.Time `json:"started"`
+	Finished      time.Time `json:"finished"`
+	Results       []Result  `json:"results"`
+	Summary       Summary   `json:"summary"`
 }
 
 // Summary is the totals of a run.
@@ -42,6 +44,9 @@ type Summary struct {
 	ScoredQs    int `json:"scored_qs"`
 	RootCauseQs int `json:"root_cause_qs"` // questions with a root cause to find, scored
 	Hits        int `json:"hits"`
+	TopThree    int `json:"top_three_hits"`
+	TrapQs      int `json:"trap_questions"`
+	Misled      int `json:"misled"`
 	Partials    int `json:"partials"`
 	NoneQs      int `json:"none_qs"` // questions with nothing to find
 	FalsePos    int `json:"false_positives"`
@@ -94,11 +99,13 @@ type Summary struct {
 
 	ByVerdict map[string]VerdictAgreement `json:"agreement_by_verdict,omitempty"` // agreement by algorithm verdict, with a first candidate
 
-	Turns    Spread `json:"turns"`
-	Calls    Spread `json:"calls"`
-	Input    Spread `json:"input_tokens_per_q"`
-	Output   Spread `json:"output_tokens_per_q"`
-	Duration Spread `json:"duration_s"`
+	Turns       Spread  `json:"turns"`
+	Calls       Spread  `json:"calls"`
+	Input       Spread  `json:"input_tokens_per_q"`
+	Output      Spread  `json:"output_tokens_per_q"`
+	Duration    Spread  `json:"duration_s"`
+	InputMean   float64 `json:"input_tokens_mean"`
+	InputMedian float64 `json:"input_tokens_median"`
 
 	// Parts adds up Metrics.Parts of the questions.
 	Parts agent.ContextParts `json:"context_parts"`
@@ -167,12 +174,23 @@ func Summarize(results []Result) Summary {
 		case r.Truth.Expect == ExpectRootCause && sc.Scored:
 			s.RootCauseQs++
 			rootPoints += sc.Points
+			if topThreeHit(r) {
+				s.TopThree++
+			}
 		case r.Truth.Expect == ExpectInconclusive && sc.Scored:
 			s.GapQs++
 		case r.Truth.Expect == ExpectNone:
 			s.NoneQs++
 			if sc.Conclusion == "no_fault" {
 				s.NoFaultNamed++
+			}
+		}
+		if len(r.TrapObjects) > 0 {
+			s.TrapQs++
+			if sc.Conclusion == "root_cause" &&
+				!slices.ContainsFunc(r.Truth.Objects, func(o string) bool { return sameObject(o, sc.Object) }) &&
+				slices.ContainsFunc(r.TrapObjects, func(o string) bool { return sameObject(o, sc.Object) }) {
+				s.Misled++
 			}
 		}
 		switch sc.Verdict {
@@ -277,7 +295,33 @@ func Summarize(results []Result) Summary {
 	s.CacheHitRate = ratio(float64(s.CacheRead), s.InputTokens)
 	s.ConcludedRate = ratio(float64(s.Concluded), ok)
 	s.Turns, s.Calls, s.Input, s.Output, s.Duration = spread(turns), spread(calls), spread(input), spread(output), spread(duration)
+	if len(input) > 0 {
+		slices.Sort(input)
+		s.InputMean = s.Input.Sum / float64(len(input))
+		s.InputMedian = (input[(len(input)-1)/2] + input[len(input)/2]) / 2
+	}
 	return s
+}
+
+func topThreeHit(r Result) bool {
+	objects := make([]string, 0, 3)
+	if r.Score.Conclusion == "root_cause" && r.Score.Object != "" {
+		objects = append(objects, r.Score.Object)
+	}
+	for _, object := range r.Candidates {
+		if len(objects) == 3 {
+			break
+		}
+		if !slices.ContainsFunc(objects, func(o string) bool { return sameObject(o, object) }) {
+			objects = append(objects, object)
+		}
+	}
+	for _, object := range objects {
+		if slices.ContainsFunc(r.Truth.Objects, func(o string) bool { return sameObject(o, object) }) {
+			return true
+		}
+	}
+	return r.Score.Verdict == VerdictHit
 }
 
 func ratio(a float64, b int) float64 {
@@ -340,6 +384,9 @@ func Markdown(o Outcome) string {
 	if o.History || anyHistory(o.Results) {
 		b.WriteString("**带相似历史（--history）**：每题附了一条指向正确答案的历史，这是历史作用的上限，不能和不带历史的结果直接比较。\n\n")
 	}
+	if o.Library != "" {
+		fmt.Fprintf(&b, "案例库种子 %s，旧评分 %t。\n\n", o.Library, o.LibraryLegacy)
+	}
 	if o.Effort != "" {
 		fmt.Fprintf(&b, "思考强度 %s；", o.Effort)
 	}
@@ -347,6 +394,13 @@ func Markdown(o Outcome) string {
 	b.WriteString("| 指标 | 值 |\n|---|---|\n")
 	fmt.Fprintf(&b, "| 综合得分率（部分命中算半） | %.1f%%（%d 道计分题） |\n", s.ScoreRate*100, s.ScoredQs)
 	fmt.Fprintf(&b, "| 根因命中率（部分命中算半） | %s（%d 题中命中 %d、部分命中 %d） |\n", pct(s.HitRate), s.RootCauseQs, s.Hits, s.Partials)
+	if s.RootCauseQs > 0 {
+		fmt.Fprintf(&b, "| 首位 / 前三命中 | %d/%d / %d/%d |\n", s.Hits, s.RootCauseQs, s.TopThree, s.RootCauseQs)
+	}
+	if s.TrapQs > 0 {
+		fmt.Fprintf(&b, "| 误导率 | %d/%d |\n", s.Misled, s.TrapQs)
+	}
+	fmt.Fprintf(&b, "| 每题输入 token（均值 / 中位数，含缓存） | %.1f / %.1f |\n", s.InputMean, s.InputMedian)
 	if s.GapQs > 0 {
 		fmt.Fprintf(&b, "| 证据不足判断正确 | %d/%d |\n", s.CorrectGaps, s.GapQs)
 	}
@@ -464,7 +518,10 @@ func Compare(a, b Outcome) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "## 与基线对比：%s → %s\n\n", a.Model, b.Model)
 	if (a.History || anyHistory(a.Results)) != (b.History || anyHistory(b.Results)) {
-		out.WriteString("**注意**：两次运行一次带相似历史、一次不带（--history），命中率不可直接比较。\n\n")
+		return "两次运行的 --history 设置不同，请分别查看各自的汇总。\n"
+	}
+	if a.Library != "" && b.Library != "" && a.Library != b.Library {
+		return "两次运行的案例库设置不同，请分别查看各自的汇总。\n"
 	}
 	out.WriteString("| 指标 | 基线 | 本次 |\n|---|---|---|\n")
 	fmt.Fprintf(&out, "| 综合得分率 | %.1f%% | %.1f%% |\n", sa.ScoreRate*100, sb.ScoreRate*100)

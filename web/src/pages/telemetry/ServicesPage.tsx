@@ -118,9 +118,6 @@ function CoverageBadges({ coverage }: { coverage?: ApmCoverage }) {
   const { t } = useTranslation('telemetry');
   if (!coverage) return null;
   const ebpf = hasEbpfInstrumentation(coverage.instrumentation);
-  const ratio = coverage.observed_trace_to_request_ratio;
-  const showSample = ratio !== null && ratio < 0.99;
-  if (!ebpf && !showSample) return null;
   return (
     <span className="inline-flex items-center gap-1">
       {ebpf && (
@@ -130,13 +127,10 @@ function CoverageBadges({ coverage }: { coverage?: ApmCoverage }) {
           </Badge>
         </Tooltip>
       )}
-      {showSample && (
-        <Tooltip content={coverage.note || t('apm.samplingHint', { traces: coverage.traces_found })}>
-          <Badge tone={ratio < 0.05 ? 'warn' : 'neutral'}>
-            {t('apm.samplingRate', { pct: formatPercent(Math.min(1, ratio)) })}
-          </Badge>
-        </Tooltip>
-      )}
+      <Tooltip content={t('apm.redObserved')}>
+        <Badge tone="neutral">{t('apm.samplingUnknown')}</Badge>
+      </Tooltip>
+      <Badge tone="neutral">{t(coverage.search_limit_reached ? 'apm.traceMatchesLimited' : 'apm.traceMatches', { traces: coverage.traces_found })}</Badge>
     </span>
   );
 }
@@ -277,7 +271,7 @@ function ServicesPage() {
     }
   };
 
-  // Lazy-load eBPF / sampling coverage for the first 12 visible services without blocking table render.
+  // Lazy-load instrumentation and search coverage without blocking table render.
   const coverageTargets = useMemo(() => visible.slice(0, 12), [visible]);
   const coverageQueries = useQueries({
     queries: coverageTargets.map(svc => ({

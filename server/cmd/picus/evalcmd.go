@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -27,8 +28,10 @@ import (
 	"picus/internal/investeval"
 	"picus/internal/investigate"
 	"picus/internal/llm"
+	"picus/internal/rcaeval"
 	"picus/internal/sitenotes"
 	"picus/internal/skills"
+	"picus/internal/topology"
 )
 
 // evalCommand evaluates investigations end to end (package investeval). It is part of this binary,
@@ -42,7 +45,8 @@ import (
 func evalCommand(args []string, stdout, stderr io.Writer) int {
 	usage := func() int {
 		fmt.Fprintln(stderr, `用法：
-  picus eval run <场景目录|builtin[:c01/1,c03/2]|drills> --model <rules|模型名> [--provider 服务] [--effort 强度] [--out 目录] [--concurrency N] [--only 题目,…] [--merge 结果目录] [--baseline 结果目录] [--judge 模型名] [--skills 目录]
+  picus eval run <场景目录|builtin[:c01/1,c03/2]|drills> --model <rules|模型名> [--library 种子|--history] [--library-legacy] [--provider 服务] [--effort 强度] [--out 目录] [--concurrency N] [--only 题目,…] [--merge 结果目录] [--baseline 结果目录] [--judge 模型名] [--skills 目录]
+  picus eval retrieval [--library 种子] [--holdout]
   picus eval export <调查报告ID> --out <目录> [--config 文件]
   picus eval compare <结果A> <结果B>
   picus eval rescore <结果目录> [--out 目录]`)
@@ -56,6 +60,8 @@ func evalCommand(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "run":
 		return evalRun(ctx, args[1:], stdout, stderr)
+	case "retrieval":
+		return evalRetrieval(args[1:], stdout, stderr)
 	case "export":
 		return evalExport(ctx, args[1:], stdout, stderr)
 	case "rescore":
@@ -110,6 +116,8 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	baseline := flags.String("baseline", "", "与这个已有结果对比，写进汇总")
 	judgeName := flags.String("judge", "", "可选：用这个模型给报告文字打分（默认不评）")
 	history := flags.Bool("history", false, "给仿真题加一条相似的历史：有根因的题加一份确认过的同类案例，无故障的题加一份被驳回的误判；用于对比历史案例的作用")
+	library := flags.String("library", "", "固定案例库种子；演练和录制使用同目录中的 library.json")
+	legacy := flags.Bool("library-legacy", false, "在同一个案例库中使用修正前的评分")
 	skillsDir := flags.String("skills", "", "技能目录；不写时用当前目录下的 skills（在仓库的 server/ 里运行时），没有就用内置目录")
 	path := flags.String("config", config.DefaultPath, "配置文件 application.yaml 的路径；存在时取其中 agent.verdicts 的结论化阈值和 agent.tool_concurrency")
 	positional, err := parseInterleaved(flags, args)
@@ -118,6 +126,10 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if len(positional) != 1 {
 		fmt.Fprintln(stderr, "eval run 需要一个场景目录、builtin 或 drills")
+		return 2
+	}
+	if (*history && *library != "") || (*legacy && *library == "") {
+		fmt.Fprintln(stderr, "--history 与 --library 互斥，--library-legacy 需要 --library")
 		return 2
 	}
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
@@ -146,9 +158,27 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
+	if *library != "" {
+		seed, seedErr := strconv.ParseInt(*library, 10, 64)
+		if seedErr != nil {
+			fmt.Fprintln(stderr, "--library 需要整数种子")
+			return 2
+		}
+		*library = strconv.FormatInt(seed, 10)
+		if positional[0] == "drills" && *only == "" {
+			scenarios = slices.DeleteFunc(scenarios, func(s investeval.Scenario) bool { return s.Library == nil })
+		}
+		for i := range scenarios {
+			scenarios[i], err = investeval.WithLibrary(scenarios[i], seed)
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+		}
+	}
 
 	o := investeval.Options{ModelName: *modelName, Effort: *effort, Concurrency: max(*concurrency, 1), Log: log,
-		ToolConcurrency: agent.DefaultToolConcurrency}
+		ToolConcurrency: agent.DefaultToolConcurrency, LibraryLegacy: *legacy}
 	o.Limits.MaxInputTokens = config.Defaults().Investigation.TokenBudget
 	if cfg, err := config.Load(*path); err == nil {
 		v := cfg.Agent.Verdicts
@@ -196,12 +226,17 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "--merge 的结果与这次运行一个带 --history、一个不带，不能合并")
 			return 2
 		}
+		if previous.Library != *library || previous.LibraryLegacy != *legacy {
+			fmt.Fprintln(stderr, "--merge 的结果与这次运行的案例库设置不同")
+			return 2
+		}
 		if previous.Model != *modelName || previous.Effort != *effort {
 			fmt.Fprintln(stderr, "--merge 的结果与这次运行的模型或思考强度不同，不能合并")
 			return 2
 		}
 	}
-	outcome := investeval.Outcome{Model: *modelName, Effort: *effort, Judge: *judgeName, History: *history, Started: time.Now()}
+	outcome := investeval.Outcome{Model: *modelName, Effort: *effort, Judge: *judgeName, History: *history,
+		Library: *library, LibraryLegacy: *legacy, Started: time.Now()}
 	fmt.Fprintf(stdout, "共 %d 题，模型 %s，并发 %d\n", len(scenarios), *modelName, o.Concurrency)
 	results := investeval.Run(ctx, scenarios, o, func(r investeval.Result) {
 		line := r.Score.Verdict
@@ -260,6 +295,81 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "，误报率 %.1f%%", s.FalsePosRate*100)
 	}
 	fmt.Fprintf(stdout, "；结果在 %s\n", *out)
+	return 0
+}
+
+func evalRetrieval(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("picus eval retrieval", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	seed := flags.Int64("library", 1, "固定案例库种子")
+	holdout := flags.Bool("holdout", false, "只汇总留出集（仿真种子 4～6、演练 h08～h14）")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+		return 2
+	}
+	simulated := []investeval.Scenario{}
+	simSeeds := rcaeval.Seeds
+	drillFirst, drillEnd := "h01", "h08"
+	if *holdout {
+		simSeeds = []int64{4, 5, 6}
+		drillFirst, drillEnd = "h08", "h15"
+	}
+	for _, class := range rcaeval.Names() {
+		for _, simSeed := range simSeeds {
+			s := investeval.Scenario{Name: fmt.Sprintf("%s-%d", class, simSeed), Source: investeval.SourceSim,
+				Sim: &investeval.SimSpec{Class: class, Seed: simSeed, End: investeval.SimEnd}}
+			simulated = append(simulated, s)
+		}
+	}
+	drills, err := investeval.Drills()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	drills = slices.DeleteFunc(drills, func(s investeval.Scenario) bool { return s.Name < drillFirst || s.Name >= drillEnd })
+	type comparison struct {
+		Before investeval.RetrievalScore `json:"before"`
+		After  investeval.RetrievalScore `json:"after"`
+	}
+	out := map[string]any{}
+	var unavailable []string
+	for _, data := range []struct {
+		name      string
+		scenarios []investeval.Scenario
+	}{{"simulation", simulated}, {"drills", drills}} {
+		var available []investeval.Scenario
+		for _, s := range data.scenarios {
+			built, err := investeval.WithLibrary(s, *seed)
+			if errors.Is(err, investeval.ErrLibrarySimulation) {
+				fmt.Fprintln(stderr, err)
+				unavailable = append(unavailable, s.Name)
+				continue
+			}
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+			available = append(available, built)
+		}
+		scores, err := investeval.MeasureHistory(available)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		summary := map[string]comparison{}
+		for key, score := range scores {
+			summary[key] = comparison{Before: score[0], After: score[1]}
+		}
+		out[data.name] = summary
+	}
+	if len(unavailable) > 0 {
+		out["unavailable"] = unavailable
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(out); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	return 0
 }
 
@@ -425,6 +535,16 @@ func evalExport(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 1
 	}
 	rec.SiteNotes = notes.Content
+	cfg.Topology.Interval = 0
+	topologyModule := topology.New(pool, nil, nil, nil, nil, nil, cfg, log)
+	defer topologyModule.Stop(ctx)
+	members := append([]incidents.Incident{rec.Incident}, rec.Group...)
+	graph, err := topologyModule.HistorySnapshot(ctx, auth.User{Role: "admin"}, members, 2)
+	if err != nil {
+		fmt.Fprintln(stderr, "读取拓扑快照：", err)
+		return 1
+	}
+	rec.Topology = &graph
 	s := investeval.Export(rec, nil)
 	if err := investeval.Save(*out, s); err != nil {
 		fmt.Fprintln(stderr, err)

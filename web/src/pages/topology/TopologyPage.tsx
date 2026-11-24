@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { incidentTitle } from '../incidents/parts';
 import { Link, useSearchParams } from 'react-router';
 import { ScanSearch, SlidersHorizontal } from 'lucide-react';
 import { ApiError } from '../../lib/api';
@@ -81,7 +82,7 @@ function FilterSwitch({ label, checked, onChange, title }: { label: string; chec
  * ?node=<selected node id>.
  */
 export function TopologyPage() {
-  const { t } = useTranslation(['topology', 'telemetry', 'topoRules']);
+  const { t } = useTranslation(['topology', 'telemetry', 'topoRules', 'incidents']);
   const [params, setParams] = useSearchParams();
   const me = useMe();
   const timezone = useTimezone();
@@ -502,7 +503,7 @@ export function TopologyPage() {
                     label={t('filter.incidentOnly')}
                     checked={incidentScope}
                     onChange={checked => setFilter('scope', checked ? null : 'all')}
-                    title={data?.incident ? t('filter.incidentTitle', { id: data.incident.id, title: data.incident.title }) : undefined}
+                    title={data?.incident ? t('filter.incidentTitle', { id: data.incident.id, title: incidentTitle(data.incident, t) }) : undefined}
                   />
                 )}
                 {anyGone && (

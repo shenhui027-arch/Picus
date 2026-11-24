@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
-import type { ActiveAlert, AlertCycle, Incident, RelatedFault, Severity } from '../incidents/api';
+import type { ActiveAlert, AlertCycle, Incident, IncidentTitle, RelatedFault, Severity } from '../incidents/api';
 
 /** How one source or asset class fared: `absent` means nothing of the kind is connected. */
 export type SourceState = 'ok' | 'absent' | 'error';
@@ -86,11 +86,10 @@ export interface HomeChanges {
 export const todoKinds = ['approval', 'unclaimed', 'mine', 'terminal', 'rejected', 'expired', 'inspection'] as const;
 export type TodoKind = (typeof todoKinds)[number];
 
-export interface TodoItem {
+export interface TodoItem extends IncidentTitle {
   kind: TodoKind;
   id: number;
   at: string;
-  title: string;
   action: string;
   device: string;
   severity: Severity | '';

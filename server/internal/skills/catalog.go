@@ -203,6 +203,9 @@ type Module struct {
 
 	runMu  sync.Mutex
 	loaded map[int64]*runUse
+
+	hostMu     sync.Mutex
+	hostQueues map[int64]*toolHostQueue
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger, o Options) *Module {

@@ -1,0 +1,77 @@
+{
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "service",
+      "name": "archive-worker"
+    },
+    {
+      "id": 2,
+      "kind": "service",
+      "name": "billing-indexer"
+    },
+    {
+      "id": 3,
+      "kind": "service",
+      "name": "clickstream-loader"
+    },
+    {
+      "id": 4,
+      "kind": "middleware",
+      "name": "doris-be@node-1"
+    },
+    {
+      "id": 5,
+      "kind": "middleware",
+      "name": "doris-be@node-2"
+    },
+    {
+      "id": 6,
+      "kind": "middleware",
+      "name": "doris-be@node-3"
+    },
+    {
+      "id": 7,
+      "kind": "service",
+      "name": "doris-dw",
+      "start": true
+    },
+    {
+      "id": 8,
+      "kind": "middleware",
+      "name": "doris-dw FE node-1"
+    },
+    {
+      "id": 9,
+      "kind": "service",
+      "name": "snapshot-sync"
+    }
+  ],
+  "edges": [
+    {
+      "from": 3,
+      "to": 7,
+      "relation": "calls"
+    },
+    {
+      "from": 7,
+      "to": 4,
+      "relation": "depends_on"
+    },
+    {
+      "from": 7,
+      "to": 5,
+      "relation": "depends_on"
+    },
+    {
+      "from": 7,
+      "to": 6,
+      "relation": "depends_on"
+    },
+    {
+      "from": 7,
+      "to": 8,
+      "relation": "depends_on"
+    }
+  ]
+}

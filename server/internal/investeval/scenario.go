@@ -68,7 +68,11 @@ type Scenario struct {
 	// Incomplete 是回放无法还原的输入，每条一句话。
 	Incomplete []string `json:"incomplete,omitempty"`
 	// History is what the knowledge base of a simulated question holds of earlier incidents (WithHistory).
-	History []HistoryCase `json:"history,omitempty"`
+	History    []HistoryCase              `json:"history,omitempty"`
+	Group      []incidents.Incident       `json:"group_members,omitempty"`
+	Topology   *incidents.HistoryTopology `json:"-"`
+	Library    *HistoryLibrary            `json:"-"`
+	useLibrary bool
 	// Sim says how a simulated scenario is generated again; nil for a recording.
 	Sim *SimSpec `json:"sim,omitempty"`
 
@@ -184,6 +188,16 @@ func Save(dir string, s Scenario) error {
 	if err := writeJSON(filepath.Join(dir, scenarioFile), s); err != nil {
 		return err
 	}
+	if s.Topology != nil {
+		if err := writeJSON(filepath.Join(dir, "topology.json"), s.Topology); err != nil {
+			return err
+		}
+	}
+	if s.Library != nil {
+		if err := writeJSON(filepath.Join(dir, "library.json"), s.Library); err != nil {
+			return err
+		}
+	}
 	if s.Source != SourceRecorded && s.Source != SourceDrill {
 		return nil
 	}
@@ -219,6 +233,20 @@ func loadScenario(fsys fs.FS, dir, name string) (Scenario, error) {
 	}
 	if s.Name == "" {
 		s.Name = name
+	}
+	for _, sidecar := range []struct {
+		name   string
+		target any
+	}{{"topology.json", &s.Topology}, {"library.json", &s.Library}} {
+		file := path.Join(dir, sidecar.name)
+		if raw, err := fs.ReadFile(fsys, file); !errors.Is(err, fs.ErrNotExist) {
+			if err != nil {
+				return s, err
+			}
+			if err := json.Unmarshal(raw, sidecar.target); err != nil {
+				return s, fmt.Errorf("%s: %w", file, err)
+			}
+		}
 	}
 	switch s.Source {
 	case SourceSim:

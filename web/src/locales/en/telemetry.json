@@ -377,8 +377,10 @@
   },
   "apm": {
     "ebpf": "eBPF",
-    "samplingRate": "~{{pct}} sampled",
-    "samplingHint": "Observed {{traces}} traces relative to total metered requests",
+    "samplingUnknown": "Sampling unknown",
+    "traceMatches": "{{traces}} trace matches",
+    "traceMatchesLimited": "{{traces}} trace matches, search limit reached",
+    "redObserved": "RED reflects observed spans from Prometheus span metrics. The sampling policy and whether metrics are generated before or after sampling are unknown.",
     "charts": {
       "heatmap": "Latency distribution heatmap"
     },

@@ -289,6 +289,7 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 	body := map[string]any{}
 	if incidentID != 0 {
 		matched, title := []int64{}, ""
+		var translation incidents.TitleTranslation
 		if inc != nil {
 			aliases, err := m.store.aliases(r.Context(), nil)
 			if err != nil {
@@ -296,12 +297,17 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 				return
 			}
 			matched, title = g.matchIncident(inc.Service, inc.Labels, aliases), inc.Title
+			translation = inc.TitleTranslation
 			if len(matched) == 0 {
 				incidentReason = "no_match"
 			}
 		}
 		keep = intersect(keep, g.incidentView(matched))
-		body["incident"] = map[string]any{"id": incidentID, "title": title, "matched": matched, "reason": incidentReason}
+		body["incident"] = struct {
+			incidents.IncidentRef
+			Matched []int64 `json:"matched"`
+			Reason  string  `json:"reason"`
+		}{incidents.IncidentRef{ID: incidentID, Title: title, TitleTranslation: translation}, matched, incidentReason}
 	}
 
 	nodes := []nodeView{}

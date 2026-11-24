@@ -69,21 +69,16 @@ export interface ApmLatencyResult {
 
 export interface ApmCoverage {
   source?: string;
-  metrics_source?: string;
-  metrics_error?: string;
-  warnings: string[];
   window: [number, number];
   traces_found: number;
   search_limit_reached: boolean;
-  requests: number | null;
-  observed_trace_to_request_ratio: number | null;
+  sampling: 'unknown';
   instrumentation: string[];
   traces_inspected: number;
   traces_unavailable: number;
   partial_traces: number;
   downstream: { service: string; connection_type: string; traces: number }[];
   downstream_truncated: boolean;
-  note?: string;
 }
 
 export interface ApmAlertTemplate {

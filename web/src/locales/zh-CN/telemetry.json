@@ -377,8 +377,10 @@
   },
   "apm": {
     "ebpf": "eBPF 无侵入采集",
-    "samplingRate": "采样约 {{pct}}",
-    "samplingHint": "观测到 {{traces}} 条调用链相对指标总请求的比例",
+    "samplingUnknown": "采样情况未知",
+    "traceMatches": "搜索命中 {{traces}} 条调用链",
+    "traceMatchesLimited": "搜索命中 {{traces}} 条调用链，已达搜索上限",
+    "redObserved": "RED 来自 Prometheus 的 span 指标，仅反映已观测的 span。采样策略和指标生成在采样之前还是之后均未知。",
     "charts": {
       "heatmap": "延迟分布热力图"
     },

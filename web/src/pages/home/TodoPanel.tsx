@@ -7,7 +7,7 @@ import { formatAgo, formatDuration, formatNumber } from '../../lib/format';
 import { useArrivals } from '../../ui';
 import { cx } from '../../ui/cx';
 import { RiskBadge, useActionName } from '../actions/parts';
-import { SeverityBadge } from '../incidents/parts';
+import { incidentTitle, SeverityBadge } from '../incidents/parts';
 import type { HomeTodo, TodoItem, TodoKind, TodoSourceName } from './api';
 import { HomePanel, PanelError, PanelFooter, panelLink, Quiet, SkeletonRows, useDepartures } from './parts';
 
@@ -38,7 +38,7 @@ function target(item: TodoItem): string {
 const soonMs = 15 * 60_000;
 
 function Lines({ item }: { item: TodoItem }) {
-  const { t } = useTranslation('home');
+  const { t } = useTranslation(['home', 'incidents']);
   const actionName = useActionName();
   const now = Date.now();
   const left = item.until ? new Date(item.until).getTime() - now : null;
@@ -63,7 +63,7 @@ function Lines({ item }: { item: TodoItem }) {
     case 'unclaimed':
     case 'mine':
       if (item.severity) lead = <SeverityBadge severity={item.severity} />;
-      main = <span className="truncate">{item.title}</span>;
+      main = <span className="truncate">{incidentTitle(item, t)}</span>;
       sub = <span className="truncate">{t(`todo.${item.kind}`, { duration: since })}</span>;
       break;
     case 'terminal':

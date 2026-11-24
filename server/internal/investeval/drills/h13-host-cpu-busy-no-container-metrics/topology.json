@@ -1,0 +1,37 @@
+{
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "service",
+      "name": "ad"
+    },
+    {
+      "id": 2,
+      "kind": "service",
+      "name": "archive-worker"
+    },
+    {
+      "id": 3,
+      "kind": "service",
+      "name": "billing-indexer"
+    },
+    {
+      "id": 4,
+      "kind": "host",
+      "name": "node-1",
+      "start": true
+    },
+    {
+      "id": 5,
+      "kind": "service",
+      "name": "snapshot-sync"
+    }
+  ],
+  "edges": [
+    {
+      "from": 1,
+      "to": 4,
+      "relation": "runs_on"
+    }
+  ]
+}

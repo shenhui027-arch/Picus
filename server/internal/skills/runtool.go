@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/sync/semaphore"
+
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/devices"
@@ -27,6 +29,39 @@ import (
 type Hosts interface {
 	FindToolHost(ctx context.Context, name string) (devices.ToolHost, error)
 	Call(ctx context.Context, deviceID int64, method string, params any) (json.RawMessage, error)
+}
+
+type toolHostQueue struct {
+	slot *semaphore.Weighted
+	refs int
+}
+
+// waitToolHost queues by device ID so aliases and different investigations share a slot.
+func (m *Module) waitToolHost(ctx context.Context, id int64) (func(), error) {
+	m.hostMu.Lock()
+	if m.hostQueues == nil {
+		m.hostQueues = make(map[int64]*toolHostQueue)
+	}
+	q := m.hostQueues[id]
+	if q == nil {
+		q = &toolHostQueue{slot: semaphore.NewWeighted(1)}
+		m.hostQueues[id] = q
+	}
+	q.refs++
+	m.hostMu.Unlock()
+	forget := func() {
+		m.hostMu.Lock()
+		defer m.hostMu.Unlock()
+		q.refs--
+		if q.refs == 0 {
+			delete(m.hostQueues, id)
+		}
+	}
+	if err := q.slot.Acquire(ctx, 1); err != nil {
+		forget()
+		return nil, err
+	}
+	return func() { q.slot.Release(1); forget() }, nil
 }
 
 type runUse struct {
@@ -268,6 +303,17 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 		return agent.ToolResult{}, err
 	}
 
+	waitCtx, stopWaiting := context.WithTimeout(ctx, time.Minute)
+	releaseHost, err := m.waitToolHost(waitCtx, host.ID)
+	stopWaiting()
+	if err != nil {
+		if ctx.Err() != nil {
+			return refuse("queue_cancelled", ctx.Err())
+		}
+		return refuse("queue_timeout", skillToolError("等待主机「%s」执行技能工具超时，本次调用未发送。", in.Host))
+	}
+	defer releaseHost()
+
 	if t.Diagnostic != nil {
 		release, detail, err := m.beginDiagnostic(ctx, diagnosticKey(host, t.Component, in.Connection))
 		if err != nil {
@@ -439,7 +485,9 @@ func skillCallError(err error, host devices.ToolHost, component, name, container
 		}
 		return reason, skillToolError("主机「%s」上的连接配置不可用：%s。", name, message)
 	case edgeproto.CodeBusy:
-		return reason, skillToolError("主机「%s」正在执行别的技能工具，稍后再试。", name)
+		return reason, skillToolError("主机「%s」的 Edge 正忙，稍后再试。", name)
+	case "queue_timeout":
+		return reason, skillToolError("等待主机「%s」上的技能工具执行槽位超时。", name)
 	case "local_component_connection":
 		return reason, skillToolError("%s 读取 Edge 所在主机的状态，请省略 connection。", component)
 	case "connection_required":

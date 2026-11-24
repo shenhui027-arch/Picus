@@ -32,18 +32,19 @@ const (
 
 // Features, each the set of methods and stream types FeatureOf assigns to it.
 const (
-	FeatureTopology  = "topology"
-	FeatureSNMP      = "snmp"
-	FeatureKube      = "kube"
-	FeatureAction    = "action"
-	FeatureInspect   = "inspect"
-	FeatureRestarts  = "restarts"
-	FeatureTerminal  = "terminal"
-	FeatureFile      = "file"
-	FeatureSecurity  = "security" // host threat monitoring (security.go)
-	FeatureSkillTool = "skilltool"
-	FeatureTCPInfo   = "tcp.info"
-	FeatureDiskUsage = "disk.usage"
+	FeatureTopology     = "topology"
+	FeatureSNMP         = "snmp"
+	FeatureKube         = "kube"
+	FeatureAction       = "action"
+	FeatureInspect      = "inspect"
+	FeatureRestarts     = "restarts"
+	FeatureTerminal     = "terminal"
+	FeatureFile         = "file"
+	FeatureSecurity     = "security" // host threat monitoring (security.go)
+	FeatureSkillTool    = "skilltool"
+	FeatureTCPInfo      = "tcp.info"
+	FeatureTCPInfoLocal = "tcp.info_local"
+	FeatureDiskUsage    = "disk.usage"
 	// FeatureSNMPProfile is the profile-aware snmp.walk_profile method.
 	FeatureSNMPProfile = "snmp.profile"
 )
@@ -51,7 +52,7 @@ const (
 // Features lists every feature of this build. An Edge names the ones it implements in its hello.
 var Features = []string{
 	FeatureTopology, FeatureSNMP, FeatureKube, FeatureAction, FeatureInspect, FeatureRestarts,
-	FeatureTerminal, FeatureFile, FeatureSecurity, FeatureSkillTool, FeatureSNMPProfile, FeatureManaged, FeatureTCPInfo, FeatureDiskUsage,
+	FeatureTerminal, FeatureFile, FeatureSecurity, FeatureSkillTool, FeatureSNMPProfile, FeatureManaged, FeatureTCPInfo, FeatureTCPInfoLocal, FeatureDiskUsage,
 }
 
 // FeatureOf maps each request method and each stream-opening frame type to its feature. "ping"
@@ -67,6 +68,7 @@ var FeatureOf = map[string]string{
 	MethodSecurityScan:    FeatureSecurity,
 	MethodSkillToolRun:    FeatureSkillTool,
 	MethodTCPInfo:         FeatureTCPInfo,
+	MethodTCPInfoLocal:    FeatureTCPInfoLocal,
 	MethodDiskUsage:       FeatureDiskUsage,
 	MethodManagedWrite:    FeatureManaged,
 	TypeTermOpen:          FeatureTerminal,
