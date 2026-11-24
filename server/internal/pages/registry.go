@@ -153,6 +153,10 @@ func unitOf(s Source, metric, pick string) string {
 		return "bytes"
 	case strings.HasSuffix(metric, "_seconds"):
 		return "s"
+	case strings.HasSuffix(metric, "_ratio"):
+		return "ratio"
+	case strings.HasSuffix(metric, "_percent") || strings.HasSuffix(metric, "_pct"):
+		return "%"
 	case strings.HasSuffix(pick, "_ms") || strings.HasSuffix(metric, "_milliseconds"):
 		return "ms"
 	case strings.HasSuffix(pick, "_minutes") || pick == "minutes":
@@ -297,7 +301,7 @@ func (r *resolver) field(block string, f Field) (ResolvedField, error) {
 	return out, nil
 }
 
-func (r *resolver) fetch(b Block) (any, bool, string, error) {
+func (r *resolver) fetch(b Block, metrics *[]chartMetricGroup) (any, bool, string, error) {
 	s, err := r.source(b.Ref)
 	if err != nil {
 		return nil, false, "", err
@@ -331,7 +335,7 @@ func (r *resolver) fetch(b Block) (any, bool, string, error) {
 	case "log_excerpt":
 		return logExcerpt(b, data)
 	case "chart", "sparkline":
-		return r.chart(b, s, data)
+		return r.chart(b, s, data, metrics)
 	}
 	return nil, false, "", Issue{Code: "schema_invalid", Hint: "unknown block type"}
 }

@@ -173,20 +173,48 @@ func ResolveValidated(checked Document, sources map[string]Source) (Snapshot, er
 	r := newResolver(sources)
 	out := Snapshot{Blocks: make([]ResolvedBlock, 0, len(checked.Blocks)), Sources: []Source{}}
 	allRefs := map[string]bool{}
+	keys := make(map[string]bool, len(checked.Blocks))
+	for _, b := range checked.Blocks {
+		keys[b.Key] = true
+	}
+	remainingCards := 12 - len(checked.Blocks)
+	var cards, charts []ResolvedBlock
+	flushCharts := func() {
+		out.Blocks = append(out.Blocks, cards...)
+		out.Blocks = append(out.Blocks, charts...)
+		cards, charts = cards[:0], charts[:0]
+	}
 	for i, block := range checked.Blocks {
 		at := fmt.Sprintf("blocks[%d]", i)
-		b, issues, err := r.block(block)
+		var metrics []chartMetricGroup
+		b, issues, err := r.block(block, &metrics)
 		if err != nil {
 			return Snapshot{}, atIssue(at, err)
 		}
 		for _, ref := range b.Refs {
 			allRefs[ref] = true
 		}
-		out.Blocks = append(out.Blocks, b)
+		if block.ChartStats {
+			if b.State == "ok" && len(metrics) > 0 && remainingCards > 0 {
+				group := chartMetricBlocks(b, metrics[:min(len(metrics), remainingCards)])
+				for _, card := range group {
+					if !keys[card.Key] {
+						keys[card.Key] = true
+						cards = append(cards, card)
+						remainingCards--
+					}
+				}
+			}
+			charts = append(charts, b)
+		} else {
+			flushCharts()
+			out.Blocks = append(out.Blocks, b)
+		}
 		for _, issue := range issues {
 			out.Warnings = append(out.Warnings, atIssue(at, issue).(Issue))
 		}
 	}
+	flushCharts()
 	header := checked.Header
 	out.Header.TitleKey, out.Header.SummaryKey = header.TitleKey, header.SummaryKey
 	for _, ref := range header.Refs {
@@ -241,7 +269,7 @@ func ResolveValidated(checked Document, sources map[string]Source) (Snapshot, er
 	return out, nil
 }
 
-func (r *resolver) block(b Block) (ResolvedBlock, []Issue, error) {
+func (r *resolver) block(b Block, metrics *[]chartMetricGroup) (ResolvedBlock, []Issue, error) {
 	out := ResolvedBlock{Type: b.Type, Key: b.Key, TitleKey: b.TitleKey, Width: b.Width, Fold: b.Fold, Cover: b.Cover, Refs: blockRefs(b), State: "ok"}
 	// A trusted platform topology loader supplies the publication-time topology under topology:current.
 	if b.Type == "topology" && b.Ref == "" {
@@ -402,7 +430,10 @@ func (r *resolver) block(b Block) (ResolvedBlock, []Issue, error) {
 				return out, nil, err
 			}
 		}
-		out.Data, out.Truncated, out.State, err = r.fetch(b)
+		if !b.ChartStats {
+			metrics = nil
+		}
+		out.Data, out.Truncated, out.State, err = r.fetch(b, metrics)
 	}
 	for _, ref := range out.Refs {
 		out.Truncated = out.Truncated || r.sources[ref].Truncated

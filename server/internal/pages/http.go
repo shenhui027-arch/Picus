@@ -230,12 +230,14 @@ func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 
 type pageDetail struct {
 	pageSummary
-	Version         int       `json:"version"`
-	VersionPath     string    `json:"version_path"`
-	TemplateKey     string    `json:"template_key,omitempty"`
-	TemplateVersion int       `json:"template_version,omitempty"`
-	PublishedAt     time.Time `json:"published_at"`
-	Snapshot        Snapshot  `json:"snapshot"`
+	Version          int       `json:"version"`
+	VersionPath      string    `json:"version_path"`
+	TemplateKey      string    `json:"template_key,omitempty"`
+	TemplateTitle    string    `json:"template_title,omitempty"`
+	TemplateTitleKey string    `json:"template_title_key,omitempty"`
+	TemplateVersion  int       `json:"template_version,omitempty"`
+	PublishedAt      time.Time `json:"published_at"`
+	Snapshot         Snapshot  `json:"snapshot"`
 }
 
 func (s *Service) detail(w http.ResponseWriter, r *http.Request, u auth.User) {
@@ -279,6 +281,9 @@ func (s *Service) detail(w http.ResponseWriter, r *http.Request, u auth.User) {
 	p.Snapshot, p.Partial = shown, partial
 	p.Title, p.Summary = shown.Header.Title, shown.Header.Summary
 	p.TitleKey, p.SummaryKey = shown.Header.TitleKey, shown.Header.SummaryKey
+	if template, ok := Template(p.TemplateKey); ok {
+		p.TemplateTitle, p.TemplateTitleKey = template.Title, template.titleKey()
+	}
 	if !headerAllowed {
 		p.Object = ""
 	}

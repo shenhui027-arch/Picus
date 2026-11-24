@@ -105,11 +105,11 @@ func TestArtifactChartsUseOnlyObservedData(t *testing.T) {
 		blocks   []string
 		contains []string
 	}{
-		{"error-latency-dual-axis", []string{"E2", "E1"}, []string{"signals"}, []string{`"axis_units":["ratio","s"]`, `"axis":1`, `[2000,null]`}},
-		{"error-latency-dual-axis", []string{"E2"}, []string{"signals"}, []string{`"unit":"s"`}},
-		{"distribution-heatmap", []string{"E1", "E3"}, []string{"heatmap"}, []string{`"time_x":true`, `"value":7,"x":1000,"y":"≤ 0.5"`, `"value":14,"x":2000,"y":"≤ +Inf"`}},
-		{"capacity-waterline", []string{"E4", "E6", "E2"}, []string{"waterline", "trend"}, []string{`"kind":"gauge"`, `"value":0.85`, `"kind":"area"`}},
-		{"top-n-ranking", []string{"E7"}, []string{"ranking"}, []string{`"orientation":"horizontal"`, `"label":"B"`, `"value":14`}},
+		{"error-latency-dual-axis", []string{"E2", "E1"}, []string{"signals-metrics-1", "signals-metrics-2", "signals", "evidence"}, []string{`"axis_units":["%","ms"]`, `"axis":1`, `[1000,2]`, `[1000,250]`, `[2000,null]`, `"unit":"pp"`}},
+		{"error-latency-dual-axis", []string{"E2"}, []string{"signals-metrics-1", "signals", "evidence"}, []string{`"unit":"ms"`, `[3000,300]`}},
+		{"distribution-heatmap", []string{"E1", "E3"}, []string{"heatmap-metrics-1", "heatmap", "evidence"}, []string{`"time_x":true`, `"value":7,"x":1000,"y":"≤ 0.5"`, `"value":14,"x":2000,"y":"≤ +Inf"`}},
+		{"capacity-waterline", []string{"E4", "E6", "E2"}, []string{"waterline-metrics-1", "trend-metrics-1", "waterline", "trend", "evidence"}, []string{`"kind":"gauge"`, `"original_value":0.85`, `"value":85`, `"kind":"area"`}},
+		{"top-n-ranking", []string{"E7"}, []string{"ranking-metrics-1", "ranking", "evidence"}, []string{`"orientation":"horizontal"`, `"label":"B"`, `"value":14`}},
 		{"before-after", []string{"E5", "E4"}, []string{"comparison", "evidence"}, []string{`"delta":11`, `"ref":"E4"`, `"ref":"E5"`}},
 		{"before-after", []string{"E4", "E8"}, []string{"evidence"}, []string{`"ref":"E4"`, `"ref":"E8"`}},
 	} {
@@ -143,8 +143,17 @@ func TestArtifactChartsUseOnlyObservedData(t *testing.T) {
 				if !strings.Contains(string(cover[0].Data), `"axis":1`) || !strings.Contains(string(cover[0].Data), `[2000,null]`) {
 					t.Fatalf("thumbnail lost the second axis or filled its gaps: %s", cover[0].Data)
 				}
-				if len(out.Blocks[0].Refs) != 2 || !slices.Contains(out.Blocks[0].Refs, "E2") {
-					t.Fatalf("the right axis lost its scope: %+v", out.Blocks[0])
+				chart := out.Blocks[slices.Index(actual, "signals")]
+				if len(chart.Refs) != 2 || !slices.Contains(chart.Refs, "E2") {
+					t.Fatalf("the right axis lost its scope: %+v", chart)
+				}
+				for i, ref := range []string{"E1", "E2"} {
+					if card := out.Blocks[i]; card.Type != "stats" || !slices.Equal(card.Refs, []string{ref}) {
+						t.Errorf("metric card %d lost its scope: %+v", i, card)
+					}
+				}
+				if evidence := out.Blocks[len(out.Blocks)-1]; evidence.Type != "evidence" || !slices.Equal(evidence.Refs, chart.Refs) {
+					t.Errorf("evidence lost chart references: %+v", evidence)
 				}
 			}
 		})

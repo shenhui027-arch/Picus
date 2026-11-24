@@ -2,6 +2,7 @@ package pages
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -81,11 +82,19 @@ func TestTemplateDraftUsesBoundSources(t *testing.T) {
 		"E4":     {Kind: "query_promql", MinRole: "viewer", Result: json.RawMessage(`{"mode":"instant","items":[{"value":7}]}`)},
 	}
 	_, doc, dropped, _, issues := ExpandDraft(d, src, false)
-	if len(issues) != 0 || len(dropped) != 3 || len(doc.Blocks) != 4 {
+	if len(issues) != 0 || !slices.Equal(dropped, []string{"topology", "trace", "logs"}) || len(doc.Blocks) != 4 ||
+		slices.ContainsFunc(doc.Blocks, func(b Block) bool { return b.Type == "callout" }) {
 		t.Fatalf("bad layout: blocks=%+v, dropped=%v, issues=%v", doc.Blocks, dropped, issues)
 	}
 	snapshot, err := Resolve(doc, "zh-CN", src)
-	if err != nil || snapshot.Blocks[2].State != "ok" || snapshot.Blocks[3].State != "ok" {
-		t.Fatalf("bound chart data was not resolved: %+v %v", snapshot, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, ref := range map[string]string{"error_rate": "m2:E17", "error_groups": "E4"} {
+		if !slices.ContainsFunc(snapshot.Blocks, func(b ResolvedBlock) bool {
+			return b.Key == key && b.Type == "chart" && b.State == "ok" && slices.Contains(b.Refs, ref)
+		}) {
+			t.Errorf("bound chart %s from %s was not resolved: %+v", key, ref, snapshot.Blocks)
+		}
 	}
 }

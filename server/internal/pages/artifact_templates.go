@@ -173,12 +173,13 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 		var populated bool
 		switch b.Type {
 		case "callout":
+			if header.Summary == "" {
+				continue
+			}
 			for _, row := range evidence {
 				b.Refs = append(b.Refs, row.Ref)
 			}
-			if header.Summary != "" {
-				b.Points = []string{header.Summary}
-			}
+			b.Points = []string{header.Summary}
 			populated = len(b.Refs) > 0
 		case "evidence":
 			b.EvidenceRows = evidence
@@ -224,6 +225,14 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 			dropped = append(dropped, tb.Key)
 		}
 	}
+	if !oneOf(t.Key, GeneralAnalysisKey, "before-after") {
+		if rows := chartEvidence(blocks); len(rows) > 0 {
+			blocks = append(blocks, Block{Key: "evidence", Type: "evidence", Title: "依据", Width: "full", EvidenceRows: rows})
+		}
+	}
+	if t.Key == "capacity-waterline" && len(blocks) == 2 {
+		blocks[0].Width = "full"
+	}
 	if header.Summary != "" {
 		header.Refs = References(Document{Blocks: blocks})
 	}
@@ -231,6 +240,7 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 }
 
 func artifactChart(b Block, tb TemplateBlock, bindings map[string]TemplateBinding, r *resolver) (Block, bool) {
+	b.ChartStats = true
 	if len(tb.Slots) > 0 {
 		binding := bindings[tb.Slots[0]]
 		b.Ref, b.Pick = binding.Ref, binding.Pick
@@ -247,7 +257,7 @@ func artifactChart(b Block, tb TemplateBlock, bindings map[string]TemplateBindin
 		if !artifactUsable(r, b.Ref) {
 			return b, false
 		}
-		_, _, state, err := r.fetch(b)
+		_, _, state, err := r.fetch(b, nil)
 		return b, err == nil && state == "ok"
 	}
 	// The dual-axis layout accepts either signal as a stand-alone chart.
@@ -260,13 +270,13 @@ func artifactChart(b Block, tb TemplateBlock, bindings map[string]TemplateBindin
 		unit := artifactUnit(r, s, key, binding.Pick)
 		single := b
 		single.Ref, single.Pick, single.Unit = binding.Ref, binding.Pick, unit
-		_, _, state, err := r.fetch(single)
+		_, _, state, err := r.fetch(single, nil)
 		if unit == "" || err != nil || state != "ok" {
 			continue
 		}
 		if b.Ref == "" {
 			b = single
-		} else {
+		} else if b.Ref != binding.Ref {
 			b.SecondaryRef = &Field{Ref: binding.Ref, Pick: binding.Pick, Unit: unit}
 		}
 	}
@@ -280,6 +290,11 @@ func artifactUnit(r *resolver, s Source, signal, pick string) string {
 	data, _ := r.object(s)
 	unit := cmp.Or(s.Unit, str(data["unit"]))
 	name := cmp.Or(s.Metric, str(data["metric"]))
+	if name == "" {
+		if series := list(data["series"]); len(series) > 0 {
+			name = labelsOf(record(series[0]))["__name__"]
+		}
+	}
 	query := str(data["query"])
 	if names := metricName.FindStringSubmatch(query); len(names) > 1 {
 		name = cmp.Or(name, names[1])
@@ -311,12 +326,8 @@ func artifactUnit(r *resolver, s Source, signal, pick string) string {
 		if unitScales[unit].dimension == "time" && (strings.Contains(name, "latency") || strings.Contains(name, "duration")) {
 			return unit
 		}
-		// Picus ships this histogram with seconds as its bucket unit.
-		if expr, err := parser.ParseExpr(query); err == nil {
-			if call, ok := expr.(*parser.Call); ok && call.Func.Name == "histogram_quantile" &&
-				rateMetric(call.Args[1]) == "traces_spanmetrics_latency_bucket" {
-				return "s"
-			}
+		if identity := promChartIdentity(query); strings.HasSuffix(identity.name, "延迟") {
+			return identity.unit
 		}
 	}
 	return ""

@@ -9,8 +9,9 @@ import { useTimezone, formatTime } from '../../incidents/time';
 import { formatSpan } from '../../investigate/format';
 import { CopyButton, Expand } from '../../mcp/parts';
 import { TraceWaterfall } from '../../telemetry/TraceWaterfall';
-import { extractInlineRefs, formatMetricValue } from '../format';
+import { cleanSeriesLabel, extractInlineRefs, formatMetricValue } from '../format';
 import { usePageLabels } from '../labels';
+import { PreviewChartSvg } from './chart/PreviewChartSvg';
 import { RefChips, usePageRenderContext } from './RichText';
 import type {
   ChartBlockData,
@@ -779,13 +780,15 @@ function LineOrAreaChart({
           {series.map((s, idx) => {
             const nums = s.points.map(([, v]) => v).filter((v): v is number => v !== null);
             const last = nums.length > 0 ? nums[nums.length - 1] : null;
+            const sUnit = s.unit || unit;
+            const label = cleanSeriesLabel(s.label, s.labels, sUnit, idx);
             return (
-              <span key={s.label || idx} className="inline-flex items-center gap-1.5">
+              <span key={`${label}-${idx}`} className="inline-flex items-center gap-1.5">
                 <span aria-hidden className="size-2 rounded-full" style={{ background: seriesStrokes[idx % seriesStrokes.length] }} />
-                <span className="max-w-[160px] truncate text-muted">{s.label}</span>
+                <span className="max-w-[160px] truncate text-muted">{label}</span>
                 {last !== null && (
                   <span className="font-mono font-semibold tabular-nums text-fg">
-                    {formatMetricValue(last, s.unit || unit)}
+                    {formatMetricValue(last, sUnit)}
                   </span>
                 )}
               </span>
@@ -874,19 +877,42 @@ export function SparklineBlock({ data, compact }: { data: ChartBlockData; compac
   return <LineOrAreaChart data={data} filled={(data.series?.length ?? 0) <= 1} compact={compact} />;
 }
 
-/** Lazy-loaded full ECharts chart block (splitting echarts-core + sankey into separate chunks). */
-export function ChartBlock({ data, compact }: { data: ChartBlockData; compact?: boolean }) {
+/** Lazy-loaded full ECharts chart block (or synchronous SVG in thumbnail preview mode). */
+export function ChartBlock({
+  data,
+  compact,
+  viewMode,
+  onViewModeChange,
+  hideToolbar,
+  preview,
+}: {
+  data: ChartBlockData;
+  compact?: boolean;
+  viewMode?: 'chart' | 'table';
+  onViewModeChange?: (mode: 'chart' | 'table') => void;
+  hideToolbar?: boolean;
+  preview?: boolean;
+}) {
+  if (preview) {
+    return <PreviewChartSvg data={data} compact={compact} />;
+  }
   return (
     <Suspense
       fallback={
         <div
           aria-hidden="true"
           className="ui-skeleton w-full rounded-md"
-          style={{ height: compact ? 185 : 228 }}
+          style={{ height: compact ? 184 : 238 }}
         />
       }
     >
-      <LazyChartBlock data={data} compact={compact} />
+      <LazyChartBlock
+        data={data}
+        compact={compact}
+        viewMode={viewMode}
+        onViewModeChange={onViewModeChange}
+        hideToolbar={hideToolbar}
+      />
     </Suspense>
   );
 }

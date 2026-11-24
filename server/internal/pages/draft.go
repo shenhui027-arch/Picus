@@ -72,9 +72,10 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 }
 
 func draftHeader(d Draft, t PageTemplate) (Header, []Issue, []Issue) {
-	title := strings.Join(strings.Fields(d.Title), " ")
-	conclusion := strings.Join(strings.Fields(d.Conclusion), " ")
-	h := Header{Title: cmp.Or(title, t.Title), Summary: conclusion}
+	h := Header{
+		Title:   strings.Join(strings.Fields(d.Title), " "),
+		Summary: strings.Join(strings.Fields(d.Conclusion), " "),
+	}
 	var warnings []Issue
 	for _, field := range []struct {
 		text *string
@@ -86,10 +87,11 @@ func draftHeader(d Draft, t PageTemplate) (Header, []Issue, []Issue) {
 			return Header{}, nil, []Issue{{At: field.at, Code: "schema_invalid", Hint: "use one line of prose without HTML, tool calls or raw JSON"}}
 		}
 		if !short(*field.text, field.max) {
-			*field.text = clipDraftText(*field.text, len(string([]rune(*field.text)[:field.max-1])))
+			*field.text = clipDraftText(*field.text, len(string([]rune(*field.text)[:field.max])))
 			warnings = append(warnings, Issue{At: field.at, Code: "text_truncated", Hint: fmt.Sprintf("kept up to %d characters", field.max)})
 		}
 	}
+	h.Title = cmp.Or(h.Title, t.Title)
 	return h, warnings, nil
 }
 
@@ -113,30 +115,36 @@ func clipDraftText(text string, cut int) string {
 			cut = span[0]
 		}
 	}
-	return strings.TrimSpace(text[:cut]) + "…"
+	return strings.TrimSpace(text[:cut])
 }
 
 // ExpandDraft assembles only blocks declared by the selected template. A model draft
 // without compatible data tries the general template with the same authorized refs.
 func ExpandDraft(d Draft, sources map[string]Source, conversion bool) (string, Document, []string, []Issue, []Issue) {
+	key, doc, _, dropped, warnings, issues := ExpandDraftBindings(d, sources, conversion)
+	return key, doc, dropped, warnings, issues
+}
+
+// ExpandDraftBindings also returns the effective slot bindings for publication deduplication.
+func ExpandDraftBindings(d Draft, sources map[string]Source, conversion bool) (string, Document, map[string]TemplateBinding, []string, []Issue, []Issue) {
 	t, ok := Template(d.TemplateKey)
 	if !ok {
-		return "", Document{}, nil, nil, []Issue{{At: "template_key", Code: "template_not_found", Hint: "choose a registered page template"}}
+		return "", Document{}, nil, nil, nil, []Issue{{At: "template_key", Code: "template_not_found", Hint: "choose a registered page template"}}
 	}
 	r := newResolver(sources)
-	doc, dropped, warnings, issues := expandDraft(t, d, r, conversion)
+	doc, bindings, dropped, warnings, issues := expandDraft(t, d, r, conversion)
 	if len(issues) == 0 && len(doc.Blocks) == 0 && !conversion && t.Key != GeneralAnalysisKey {
 		original := t.Key
 		t, _ = Template(GeneralAnalysisKey)
 		d.Refs = draftRefs(d)
 		d.Bindings = nil
-		doc, dropped, warnings, issues = expandDraft(t, d, r, false)
+		doc, bindings, dropped, warnings, issues = expandDraft(t, d, r, false)
 		warnings = append(warnings, Issue{At: "template_key", Code: "template_fallback", Hint: original + " has no compatible data; used general-analysis"})
 	}
 	if len(issues) == 0 && len(doc.Blocks) == 0 && !conversion {
 		issues = []Issue{{At: "refs", Code: "template_data_missing", Hint: "no usable observations; answer in text and explain what data is missing"}}
 	}
-	return t.Key, doc, dropped, warnings, issues
+	return t.Key, doc, bindings, dropped, warnings, issues
 }
 
 func draftRefs(d Draft) []string {
@@ -150,46 +158,59 @@ func draftRefs(d Draft) []string {
 	return refs
 }
 
-func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Document, []string, []Issue, []Issue) {
+func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Document, map[string]TemplateBinding, []string, []Issue, []Issue) {
 	header, warnings, issues := draftHeader(d, t)
 	if len(issues) > 0 {
-		return Document{}, nil, nil, issues
+		return Document{}, nil, nil, nil, issues
 	}
 	bindings, issues := conversationBindings(t, d, r, conversion)
 	if len(issues) > 0 {
-		return Document{}, nil, nil, issues
+		return Document{}, nil, nil, nil, issues
 	}
 	doc := Document{Header: header}
 	var dropped []string
 	if t.ObservationLayout {
 		doc.Blocks, dropped = artifactBlocks(t, d, bindings, r, &doc.Header)
-		return doc, dropped, warnings, nil
+		return doc, bindings, dropped, warnings, nil
 	}
 	layout, issues := t.bind(bindings, r.sources, false, true)
 	if len(issues) > 0 {
-		return Document{}, nil, nil, issues
+		return Document{}, nil, nil, nil, issues
 	}
 	labels := map[string]string{}
 	for _, slot := range t.Slots {
 		labels[slot.Key] = slot.Label
 	}
 	for _, tb := range t.Blocks {
+		if tb.Type == "callout" && header.Summary == "" {
+			continue
+		}
 		i := slices.IndexFunc(layout.Blocks, func(b TemplateBlock) bool { return tb.Key == b.Key })
 		if i >= 0 {
 			b := templateBlock(layout.Blocks[i], bindings, r, labels, header.Summary)
 			if b.Type != "" && (conversion || slices.ContainsFunc(blockRefs(b), func(ref string) bool { return artifactUsable(r, ref) })) {
 				b.Cover = slices.Contains(layout.Cover, b.Key)
+				b.ChartStats = oneOf(b.Type, "chart", "sparkline")
+				if b.ChartStats {
+					if _, _, state, err := r.fetch(b, nil); err != nil || state != "ok" {
+						dropped = append(dropped, tb.Key)
+						continue
+					}
+				}
 				doc.Blocks = append(doc.Blocks, b)
 				continue
 			}
 		}
 		dropped = append(dropped, tb.Key)
 	}
+	if evidence := chartEvidence(doc.Blocks); len(evidence) > 0 {
+		doc.Blocks = append(doc.Blocks, Block{Key: "chart-evidence", Type: "evidence", Title: "依据", Width: "full", EvidenceRows: evidence})
+	}
 	// The optional header conclusion is checked against the observations used on the page.
 	if header.Summary != "" {
 		doc.Header.Refs = References(doc)
 	}
-	return doc, dropped, warnings, nil
+	return doc, bindings, dropped, warnings, nil
 }
 
 func conversationBindings(t PageTemplate, d Draft, r *resolver, conversion bool) (map[string]TemplateBinding, []Issue) {
@@ -352,7 +373,7 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 			return Block{}
 		}
 	case "callout":
-		b.Refs, b.Title = refs, truncate(cmp.Or(summary, labels[t.Slots[0]]), 30)
+		b.Refs, b.Title, b.Points = refs, "结论", []string{summary}
 	case "text":
 		body := cmp.Or(summary, s.Summary)
 		if IsProtocolText(body) {

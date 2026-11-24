@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { formatClock, formatDateTime, formatNumber } from '../../../../lib/format';
 import { Table, TBody, Td, Th, THead, Tr } from '../../../../ui';
-import { formatMetricValue } from '../../format';
+import { cleanSeriesLabel, formatMetricValue } from '../../format';
 import { usePageLabels } from '../../labels';
 import type { ChartBlockData } from '../../types';
 
@@ -191,18 +191,20 @@ export function ChartDataTable({
           </THead>
           <TBody>
             {series.slice(0, 6).flatMap((s, sIdx) => {
+              const sUnit = s.unit || unit;
+              const sName = cleanSeriesLabel(s.label, s.labels, sUnit, sIdx);
               const pts = s.points.filter(([, v]) => v !== null);
               const step = pts.length > 24 ? Math.ceil(pts.length / 24) : 1;
               return pts
                 .filter((_, idx) => idx % step === 0 || idx === pts.length - 1)
                 .map(([ts, val], pIdx) => (
-                  <Tr key={`${s.label}-${sIdx}-${pIdx}`}>
-                    <Td>{s.label}</Td>
+                  <Tr key={`${sName}-${sIdx}-${pIdx}`}>
+                    <Td>{sName}</Td>
                     <Td className="font-mono tabular-nums text-muted">
                       {formatClock(new Date(ts).toISOString(), timezone)}
                     </Td>
                     <Td className="text-right font-mono tabular-nums">
-                      {formatMetricValue(val as number, s.unit || unit)}
+                      {formatMetricValue(val as number, sUnit)}
                     </Td>
                   </Tr>
                 ));

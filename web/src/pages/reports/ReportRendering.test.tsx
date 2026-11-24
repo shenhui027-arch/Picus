@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
+import { readChartTheme } from '../../ui/chart/theme';
 import { MessageList } from '../assistant/MessageList';
 import { ReportPanel } from '../investigate/ReportPanel';
 import type { Report } from '../investigate/api';
@@ -51,13 +52,19 @@ it('renders the dual-axis template as a labeled two-color SVG example', () => {
     cover: ['signals'], example: true,
   }] });
   const html = render(<TemplateLibrary />, client);
+  const theme = readChartTheme();
   expect(html).toContain('Error rate and latency');
   expect(html).toContain(i18n.t('reports:templates.exampleBadge'));
-  expect(html).toContain('stroke="var(--color-bad)"');
-  expect(html).toContain('stroke="var(--color-accent-fg)"');
+  expect(html).toContain('>order-api (%)<');
+  expect(html).toContain('>order-api (ms)<');
+  expect(html).toContain('>Peak<');
+  expect(html).toContain('>Average<');
+  const seriesColors = [...html.matchAll(/<path\b[^>]*stroke="([^"]+)"[^>]*stroke-width="2"/g)]
+    .map(([, color]) => color);
+  expect(seriesColors).toEqual(expect.arrayContaining([theme.danger, theme.accent]));
 });
 
-it('renders a published page on its assistant reply using the receipt version and an SVG preview', () => {
+it('renders a published page on its assistant reply using the receipt version and cover data', () => {
   const client = new QueryClient();
   const title = 'Checkout latency report';
   const receipt = { page_id: 7, version: 2, path: '/reports/7' };
@@ -109,7 +116,8 @@ it('renders a published page on its assistant reply using the receipt version an
 
   const card = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/)?.[0];
   expect(card).toMatch(/<a\b[^>]*href="\/reports\/7"[^>]*>Checkout latency report<\/a>/);
-  expect(card).toMatch(/<svg\b[^>]*viewBox="0 0 200 72"[^>]*><rect\b/);
+  expect(card).toContain('>checkout</span>');
+  expect(card).toContain('>42</span>');
   expect(card).toContain('>v2<');
 });
 

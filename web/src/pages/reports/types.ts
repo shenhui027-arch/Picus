@@ -145,6 +145,9 @@ export interface PageSummary {
   partial: boolean;
   can_manage_visibility: boolean;
   can_delete: boolean;
+  template_key?: string;
+  template_title?: string;
+  template_title_key?: string;
 }
 
 export interface GalleryResult {
@@ -159,6 +162,8 @@ export interface PageDetail extends PageSummary {
   version: number;
   version_path: string;
   template_key?: string;
+  template_title?: string;
+  template_title_key?: string;
   template_version?: number;
   published_at: string;
   snapshot: PageSnapshot;

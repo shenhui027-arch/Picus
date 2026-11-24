@@ -63,6 +63,12 @@
     "modeExample": "Sample data",
     "modeEmpty": "Missing state",
     "exampleBadge": "Sample",
+    "sampleStats": {
+      "latest": "Latest",
+      "peak": "Peak",
+      "average": "Average",
+      "change": "Change from first point"
+    },
     "blocksUnit": "blocks",
     "skillsUnit": "skills",
     "skillsCount_one": "{{count}} skill",
@@ -165,7 +171,8 @@
     "historicalNotice": "Viewing historical snapshot v{{version}} (latest is v{{latest}}).",
     "backToLatest": "Go to latest version",
     "partialNotice": "Some restricted data sources are redacted or summarized for your role.",
-    "warningsTitle": "Verification notices ({{count}})"
+    "warningsTitle": "Verification notices ({{count}})",
+    "warningsChip": "Notices · {{count}}"
   },
   "share": {
     "title": "Visibility & Sharing",

@@ -26,6 +26,8 @@ type TemplateSlot struct {
 	Sources  []SlotSource `json:"sources"`
 }
 
+func (t PageTemplate) titleKey() string { return "templates.titles." + t.Key }
+
 // A slot's source must match both Kind and Pick. An empty Pick binds the reference itself.
 type SlotSource struct {
 	Kind string `json:"kind"`

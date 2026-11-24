@@ -475,7 +475,7 @@ func sampleExtrema(points []sample, limit int) []sample {
 	return append(out, points[len(points)-1])
 }
 
-func (r *resolver) chart(b Block, s Source, data map[string]any) (any, bool, string, error) {
+func (r *resolver) chart(b Block, s Source, data map[string]any, metrics *[]chartMetricGroup) (any, bool, string, error) {
 	h, _ := parseHighlight(b.Highlight)
 	out := map[string]any{"kind": b.Kind, "unit": b.Unit}
 	if b.Palette != "" {
@@ -511,15 +511,29 @@ func (r *resolver) chart(b Block, s Source, data map[string]any) (any, bool, str
 		if s.Kind == "query_promql" && str(data["mode"]) == "instant" {
 			return nil, false, "", Issue{Code: "pick_incompatible", Hint: "time series requires a range query"}
 		}
-		series, cached, err := chartSeries(b, s, data, visible)
+		primary, cached, err := chartSeries(b, s, data, visible)
 		if err != nil {
 			return nil, false, "", err
 		}
-		if b.Palette == "trend" && len(series) > 0 {
-			unit := str(series[0]["unit"])
-			original := len(series)
-			series = slices.DeleteFunc(series, func(row map[string]any) bool { return str(row["unit"]) != unit })
-			cached = cached || original != len(series)
+		if (b.Palette == "trend" || b.ChartStats) && len(primary) > 0 {
+			unit := str(primary[0].view["unit"])
+			original := len(primary)
+			primary = slices.DeleteFunc(primary, func(line chartLine) bool {
+				from := str(line.view["unit"])
+				_, compatible := convertUnit(line.rollup.magnitude, from, unit)
+				return from != unit && !(b.ChartStats && compatible)
+			})
+			cached = cached || original != len(primary)
+		}
+		leftUnit := b.Unit
+		if b.ChartStats {
+			distinguishReportLines(primary)
+			leftUnit = reportLineGroup(primary, b.Ref, b.Unit, metrics)
+			out["unit"] = leftUnit
+		}
+		series := make([]map[string]any, 0, len(primary))
+		for _, line := range primary {
+			series = append(series, line.view)
 		}
 		if other := b.SecondaryRef; other != nil {
 			second, err := r.source(other.Ref)
@@ -535,20 +549,28 @@ func (r *resolver) chart(b Block, s Source, data map[string]any) (any, bool, str
 			}
 			secondary := b
 			secondary.Ref, secondary.Pick, secondary.Unit = other.Ref, other.Pick, other.Unit
-			rows, partial, err := chartSeries(secondary, second, secondData, visible)
+			lines, partial, err := chartSeries(secondary, second, secondData, visible)
 			if err != nil {
 				return nil, false, "", err
 			}
-			for _, rows := range [][]map[string]any{series, rows} {
-				for _, row := range rows {
+			rightUnit := other.Unit
+			if b.ChartStats {
+				distinguishReportLines(lines)
+				rightUnit = reportLineGroup(lines, other.Ref, other.Unit, metrics)
+			} else {
+				for _, row := range series {
 					row["label"] = str(row["label"]) + " (" + str(row["unit"]) + ")"
 				}
 			}
-			for _, row := range rows {
-				row["axis"] = 1
+			for _, line := range lines {
+				if !b.ChartStats {
+					line.view["label"] = str(line.view["label"]) + " (" + str(line.view["unit"]) + ")"
+				}
+				line.view["axis"] = 1
+				series = append(series, line.view)
 			}
-			out["axis_units"] = []string{b.Unit, other.Unit}
-			series, cached = append(series, rows...), cached || partial
+			out["axis_units"] = []string{leftUnit, rightUnit}
+			cached = cached || partial
 		}
 		out["series"], clipped, state = series, cached, resultState(len(series))
 	case oneOf(b.Kind, "bar", "stacked_bar", "pie", "donut"):
@@ -566,6 +588,9 @@ func (r *resolver) chart(b Block, s Source, data map[string]any) (any, bool, str
 				}
 				row["original_value"], row["original_unit"], row["value"], row["unit"] = raw, unit, value, b.Unit
 			}
+		}
+		if b.ChartStats {
+			out["unit"] = reportValueUnits(values, b.Unit)
 		}
 		if oneOf(b.Kind, "pie", "donut") {
 			if slices.ContainsFunc(values, func(row map[string]any) bool { return count(row["value"]) < 0 }) {
@@ -599,6 +624,9 @@ func (r *resolver) chart(b Block, s Source, data map[string]any) (any, bool, str
 			out["categories"] = values
 		}
 		clipped, state = clipped || partial, resultState(len(values))
+		if metrics != nil && state == "ok" {
+			*metrics = append(*metrics, chartValueMetrics(b.Ref, b.Pick, "关键指标", values))
+		}
 	case oneOf(b.Kind, "gauge", "progress"):
 		if !oneOf(b.Pick, "value", "series.last") {
 			return nil, false, "", Issue{Code: "pick_incompatible", Hint: "gauge and progress require a scalar value"}
@@ -612,8 +640,18 @@ func (r *resolver) chart(b Block, s Source, data map[string]any) (any, bool, str
 			return nil, false, "", err
 		}
 		if field.State == "ok" {
-			if _, ok := numberValue(field.Value); !ok {
+			value, ok := numberValue(field.Value)
+			if !ok {
 				return nil, false, "", Issue{Code: "pick_incompatible", Hint: "gauge and progress require a number"}
+			}
+			if b.ChartStats {
+				unit := reportUnit(field.Unit, math.Abs(value))
+				field.Value, _ = convertUnit(value, field.Unit, unit)
+				field.Unit, out["unit"] = unit, unit
+			}
+			if metrics != nil {
+				field.Label = "当前值"
+				*metrics = append(*metrics, chartMetricGroup{name: "关键指标", items: []ResolvedField{field}})
 			}
 		}
 		out["field"], state = field, field.State
@@ -631,7 +669,13 @@ func (r *resolver) chart(b Block, s Source, data map[string]any) (any, bool, str
 		for _, p := range points {
 			visible[str(p["label"])] = true
 		}
+		if b.ChartStats && b.Kind == "heatmap" {
+			out["unit"] = reportValueUnits(points, cmp.Or(b.Unit, str(data["unit"])))
+		}
 		out["points"], clipped, state = points, trimmed, resultState(len(points))
+		if metrics != nil && state == "ok" {
+			*metrics = append(*metrics, chartValueMetrics(b.Ref, b.Pick, "关键指标", points))
+		}
 	case b.Kind == "sankey":
 		if b.Pick != "links" {
 			return nil, false, "", Issue{Code: "pick_incompatible", Hint: "sankey requires links"}
@@ -656,9 +700,13 @@ func (r *resolver) chart(b Block, s Source, data map[string]any) (any, bool, str
 	return out, clipped, state, nil
 }
 
-func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool) ([]map[string]any, bool, error) {
-	series := []map[string]any{}
+func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool) ([]chartLine, bool, error) {
+	series := []chartLine{}
 	raw := list(data["series"])
+	var identity chartIdentity
+	if b.ChartStats && s.Kind == "query_promql" {
+		identity = promChartIdentity(str(data["query"]))
+	}
 	if s.Kind == "log_stats" {
 		raw = logSeries(data)
 	}
@@ -686,6 +734,9 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 		}
 		selected++
 		name := cmp.Or(labels[by], str(row["label"]), labelName(labels))
+		if b.ChartStats {
+			name = chartSeriesName(identity, s, data, row, labels, by)
+		}
 		visible[name] = true
 		if len(series) >= 3 {
 			clipped = true
@@ -702,7 +753,8 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 		if !slices.ContainsFunc(sampled, func(p sample) bool { return p.value != nil }) {
 			continue
 		}
-		unit := cmp.Or(str(row["unit"]), unitOf(s, metricOf(s, data, labels, "series"), "series"))
+		metric := cmp.Or(str(data["metric"]), metricOf(s, data, labels, "series"))
+		unit := cmp.Or(str(row["unit"]), str(data["unit"]), unitOf(s, metric, "series"), identity.unit)
 		pointValues := make([][2]any, 0, len(sampled))
 		var originals [][2]any
 		for _, p := range sampled {
@@ -727,7 +779,11 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 		if len(originals) > 0 {
 			resolved["original_points"] = originals
 		}
-		series = append(series, resolved)
+		line := chartLine{view: resolved}
+		if b.ChartStats {
+			line.rollup = seriesRollup(s.Kind, row, points)
+		}
+		series = append(series, line)
 	}
 	if selected == 0 && len(raw) > 0 && len(b.Series) > 0 {
 		return nil, false, Issue{Code: "pick_invalid", Hint: "series selector does not match any labels"}

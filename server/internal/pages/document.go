@@ -18,8 +18,8 @@ import (
 const (
 	MaxDocumentBytes   = 16 * 1024
 	MaxSnapshotBytes   = 256 * 1024
-	headerTitleLimit   = 30
-	headerSummaryLimit = 40
+	headerTitleLimit   = 80
+	headerSummaryLimit = 240
 	headerBadgeLimit   = 4
 	textBlockLimit     = 2
 	textBodyLimit      = 200
@@ -138,6 +138,7 @@ type Block struct {
 	Series       []map[string]string `json:"series,omitempty"`
 	ThresholdRef *Field              `json:"threshold_ref,omitempty"`
 	SecondaryRef *Field              `json:"secondary_ref,omitempty"`
+	ChartStats   bool                `json:"chart_stats,omitempty"`
 	Highlight    json.RawMessage     `json:"highlight,omitempty"`
 	Marks        []Mark              `json:"marks,omitempty"`
 	Sort         *Sort               `json:"sort,omitempty"`
@@ -241,7 +242,7 @@ var blockFields = map[string]string{
 	"stats":       "items",
 	"ranking":     "ref pick limit verdicts",
 	"timeline":    "sources marks",
-	"sparkline":   "ref series unit threshold_ref highlight",
+	"sparkline":   "ref series unit threshold_ref highlight chart_stats",
 	"topology":    "ref center depth highlight",
 	"evidence":    "rows",
 	"checklist":   "items",
@@ -254,7 +255,7 @@ var blockFields = map[string]string{
 	"action_list": "items",
 	"waterfall":   "ref pick highlight",
 	"log_excerpt": "ref pick rows highlight",
-	"chart":       "kind ref pick series unit limit orientation palette highlight threshold_ref secondary_ref stack",
+	"chart":       "kind ref pick series unit limit orientation palette highlight threshold_ref secondary_ref stack chart_stats",
 }
 
 var itemFields = map[string]string{
@@ -533,7 +534,7 @@ func validateBlock(b Block, language string) error {
 			if IsProtocolText(p) {
 				return bad("points", "use prose without tool calls or raw JSON")
 			}
-			if !present(p) || !short(p, 60) {
+			if !present(p) || !short(p, headerSummaryLimit) {
 				return bad("points", "callout points must be short")
 			}
 		}
@@ -612,10 +613,10 @@ func Validate(doc Document, language string) (Document, error) {
 	}
 	header := checked.Header
 	if IsProtocolText(header.Title) || (!present(header.Title) && header.TitleKey == "") || !validLabel(header.Title, header.TitleKey, headerTitleLimit) {
-		return Document{}, Issue{At: "header.title", Code: "schema_invalid", Hint: "use a nonempty plain title up to 30 characters, or a title_key on its own"}
+		return Document{}, Issue{At: "header.title", Code: "schema_invalid", Hint: fmt.Sprintf("use a nonempty plain title up to %d characters, or a title_key on its own", headerTitleLimit)}
 	}
 	if IsProtocolText(header.Summary) || !validLabel(header.Summary, header.SummaryKey, headerSummaryLimit) {
-		return Document{}, Issue{At: "header.summary", Code: "schema_invalid", Hint: "omit it or use plain prose up to 40 characters, or a summary_key on its own"}
+		return Document{}, Issue{At: "header.summary", Code: "schema_invalid", Hint: fmt.Sprintf("omit it or use plain prose up to %d characters, or a summary_key on its own", headerSummaryLimit)}
 	}
 	if len(header.Badges) > headerBadgeLimit {
 		return Document{}, Issue{At: "header.badges", Code: "schema_invalid", Hint: "use at most four badges"}

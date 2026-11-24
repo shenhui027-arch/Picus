@@ -63,6 +63,12 @@
     "modeExample": "示例数据",
     "modeEmpty": "缺数空态",
     "exampleBadge": "示例",
+    "sampleStats": {
+      "latest": "最新值",
+      "peak": "峰值",
+      "average": "平均值",
+      "change": "较首点变化"
+    },
     "blocksUnit": "块",
     "skillsUnit": "技能",
     "skillsCount": "{{count}} 个技能",
@@ -164,7 +170,8 @@
     "historicalNotice": "正在查看历史版本 v{{version}}（当前最新为 v{{latest}}）。",
     "backToLatest": "回到最新版本",
     "partialNotice": "受当前角色的数据权限限制，部分受限数据源的积木仅显示脱敏占位或摘要。",
-    "warningsTitle": "核对提示（{{count}}）"
+    "warningsTitle": "核对提示（{{count}}）",
+    "warningsChip": "核对提示 · {{count}}"
   },
   "share": {
     "title": "可见范围与分享",

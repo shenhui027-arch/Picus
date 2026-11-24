@@ -1,7 +1,7 @@
 import { formatClock, formatDateTime, formatNumber } from '../../../../lib/format';
 import type { EChartsCoreOption } from '../../../../ui/chart/echartsCore';
 import { seriesColor, type ChartTheme } from '../../../../ui/chart/theme';
-import { formatMetricValue } from '../../format';
+import { cleanSeriesLabel, formatMetricValue, formatUnitLabel } from '../../format';
 import type { ChartBlockData, ChartKind } from '../../types';
 
 export interface CompiledChartOption {
@@ -9,6 +9,24 @@ export interface CompiledChartOption {
   needsSankey: boolean;
   height: number;
   summaryText: string;
+}
+
+export interface LineSeriesVisual {
+  index: number;
+  name: string;
+  axis: 0 | 1;
+  unit?: string;
+  color: string;
+  dash: 'solid' | 'dashed' | 'dotted';
+  lastValue: number | null;
+}
+
+export interface CompileChartOpts {
+  timezone?: string;
+  compact?: boolean;
+  resolveSliceLabel: (key?: string, fallback?: string) => string;
+  hiddenSeries?: ReadonlySet<string>;
+  externalLegend?: boolean;
 }
 
 /** Prevents ZRender rich-text style tag injection (`{style|text}`) and strips HTML-like brackets safely. */
@@ -51,12 +69,53 @@ function resolveThreshold(data: ChartBlockData): number | null {
   return null;
 }
 
+/** Computes consistent colors, line styles, axis assignments, and cleaned names for line/area series. */
+export function resolveLineSeriesVisuals(data: ChartBlockData, theme: ChartTheme): LineSeriesVisual[] {
+  const series = data.series ?? [];
+  const unit = data.unit || series[0]?.unit;
+  const axisUnits = data.axis_units;
+  const warmPalette = [theme.danger, theme.warn, theme.series[1] ?? theme.ok];
+  const coolPalette = [theme.accent, theme.series[0] ?? theme.accent, theme.series[5] ?? theme.ok];
+  const capPalette = [theme.accent, theme.series[0] ?? theme.accent, theme.series[5] ?? theme.ok];
+  const dashCycle: ('solid' | 'dashed' | 'dotted')[] = ['solid', 'dashed', 'dotted'];
+  const usedNames = new Map<string, number>();
+
+  return series.map((s, idx) => {
+    const sUnit = s.unit || unit;
+    const axis: 0 | 1 = axisUnits && s.axis === 1 ? 1 : 0;
+    const peers = series.slice(0, idx).filter(row => (axisUnits && row.axis === 1 ? 1 : 0) === axis).length;
+    const isLeftSignal = axisUnits ? axis === 0 : sUnit === '%' || sUnit === 'ratio';
+    const color =
+      data.palette === 'signals'
+        ? (isLeftSignal ? warmPalette[peers % warmPalette.length] : coolPalette[peers % coolPalette.length])
+        : data.palette === 'capacity'
+          ? capPalette[idx % capPalette.length]
+          : seriesColor(theme, idx);
+    const dash: 'solid' | 'dashed' | 'dotted' = data.palette === 'signals' ? dashCycle[peers % dashCycle.length] : 'solid';
+
+    let name = cleanSeriesLabel(s.label, s.labels, sUnit, idx);
+    const count = usedNames.get(name) ?? 0;
+    usedNames.set(name, count + 1);
+    if (count > 0) name = `${name} #${count + 1}`;
+
+    let lastValue: number | null = null;
+    for (let i = s.points.length - 1; i >= 0; i -= 1) {
+      const v = s.points[i]?.[1];
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        lastValue = v;
+        break;
+      }
+    }
+
+    return { index: idx, name, axis, unit: sUnit, color, dash, lastValue };
+  });
+}
+
 function buildLineOrAreaOption(
   data: ChartBlockData,
   filled: boolean,
   theme: ChartTheme,
-  timezone: string | undefined,
-  compact?: boolean,
+  opts: Pick<CompileChartOpts, 'timezone' | 'compact' | 'hiddenSeries' | 'externalLegend'>,
 ): CompiledChartOption | null {
   const series = data.series ?? [];
   const validValues: number[] = [];
@@ -69,6 +128,8 @@ function buildLineOrAreaOption(
   }
   if (series.length === 0 || validValues.length === 0 || timestamps.length === 0) return null;
 
+  const { timezone, compact, hiddenSeries, externalLegend } = opts;
+  const visuals = resolveLineSeriesVisuals(data, theme);
   const minT = Math.min(...timestamps);
   const maxT = Math.max(...timestamps);
   const spanMs = Math.max(0, maxT - minT);
@@ -79,14 +140,18 @@ function buildLineOrAreaOption(
 
   const hlStart = typeof data.highlight?.start === 'number' ? data.highlight.start : null;
   const hlEnd = typeof data.highlight?.end === 'number' ? data.highlight.end : null;
-  const showLegend = series.length > 1;
+  const showLegend = !externalLegend && series.length > 1;
+
+  const selected: Record<string, boolean> = {};
+  if (hiddenSeries && hiddenSeries.size > 0) {
+    for (const v of visuals) {
+      selected[v.name] = !hiddenSeries.has(v.name);
+    }
+  }
 
   const echartsSeries = series.map((s, idx) => {
-    const sUnit = s.unit || unit;
-    const axis = axisUnits ? s.axis ?? 0 : 0;
-    const signal = sUnit === '%' || sUnit === 'ratio' ? theme.danger : theme.accent;
-    const color = data.palette === 'signals' ? signal : data.palette === 'capacity' && idx === 0 ? theme.accent : seriesColor(theme, idx);
-    const peers = series.slice(0, idx).filter(row => (row.axis ?? 0) === axis).length;
+    const vis = visuals[idx];
+    const sUnit = vis.unit;
     const isPrimary = idx === 0;
     const markLine =
       isPrimary && thresholdVal !== null
@@ -114,17 +179,22 @@ function buildLineOrAreaOption(
           }
         : undefined;
 
+    const showArea = filled || series.length === 1;
     return {
-      name: s.label || `S${idx + 1}`,
+      name: vis.name,
       type: 'line' as const,
-      yAxisIndex: axis,
+      yAxisIndex: vis.axis,
       showSymbol: s.points.length <= 2,
       symbolSize: 5,
       smooth: false,
       connectNulls: false,
-      lineStyle: { width: 1.75, color, type: data.palette === 'signals' ? (['solid', 'dashed', 'dotted'] as const)[peers % 3] : undefined },
-      itemStyle: { color },
-      areaStyle: filled
+      lineStyle: {
+        width: 1.8,
+        color: vis.color,
+        type: data.palette === 'signals' ? vis.dash : undefined,
+      },
+      itemStyle: { color: vis.color },
+      areaStyle: showArea
         ? {
             color: {
               type: 'linear' as const,
@@ -133,11 +203,11 @@ function buildLineOrAreaOption(
               x2: 0,
               y2: 1,
               colorStops: [
-                { offset: 0, color },
+                { offset: 0, color: vis.color },
                 { offset: 1, color: theme.bg },
               ],
             },
-            opacity: 0.22,
+            opacity: filled ? 0.22 : 0.08,
           }
         : undefined,
       emphasis: { focus: 'series' as const },
@@ -150,8 +220,8 @@ function buildLineOrAreaOption(
   const valueAxis = (axisUnit: string | undefined, color: string, right = false) => ({
     type: 'value' as const,
     position: right ? 'right' as const : 'left' as const,
-    name: axisUnits ? axisUnit === 'ratio' ? '%' : axisUnit : undefined,
-    nameTextStyle: { color },
+    name: axisUnits ? formatUnitLabel(axisUnit) || undefined : undefined,
+    nameTextStyle: { color, fontFamily: theme.fontMono, fontSize: 10 },
     splitNumber: 4,
     axisLine: { show: false },
     axisTick: { show: false },
@@ -166,7 +236,7 @@ function buildLineOrAreaOption(
 
   return {
     needsSankey: false,
-    height: compact ? 185 : 236,
+    height: compact ? 184 : 238,
     summaryText: `${series.length} series, ${validValues.length} samples`,
     option: {
       color: theme.series,
@@ -174,8 +244,17 @@ function buildLineOrAreaOption(
         ...baseTooltip(theme),
         trigger: 'axis',
         axisPointer: {
-          type: 'line',
-          lineStyle: { color: theme.lineStrong, width: 1 },
+          type: 'cross',
+          lineStyle: { color: theme.lineStrong, width: 1, type: 'dashed' as const },
+          crossStyle: { color: theme.lineStrong, width: 1, type: 'dashed' as const },
+          label: {
+            backgroundColor: theme.panel2,
+            borderColor: theme.lineStrong,
+            borderWidth: 1,
+            color: theme.text,
+            fontFamily: theme.fontMono,
+            fontSize: 10,
+          },
         },
         formatter: (raw: unknown) => {
           const items = Array.isArray(raw) ? raw : [raw];
@@ -189,28 +268,32 @@ function buildLineOrAreaOption(
             .map((entry) => {
               const item = entry as { seriesName?: string; seriesIndex?: number; value?: [number, number | null] };
               const v = item.value?.[1];
-              const sUnit = series[item.seriesIndex ?? 0]?.unit || unit;
+              const vis = visuals[item.seriesIndex ?? 0];
+              const sUnit = vis?.unit || unit;
               const formatted = v === null || v === undefined ? '—' : formatMetricValue(v, sUnit);
-              return `${safeRichText(item.seriesName || '')}: ${safeRichText(formatted)}`;
+              return `${safeRichText(item.seriesName || vis?.name || '')}: ${safeRichText(formatted)}`;
             })
             .filter(Boolean);
           return header ? `${safeRichText(header)}\n${lines.join('\n')}` : lines.join('\n');
         },
       },
-      legend: showLegend
-        ? {
-            top: 0,
-            left: 0,
-            type: 'scroll',
-            itemWidth: 10,
-            itemHeight: 3,
-            textStyle: { color: theme.muted, fontFamily: theme.fontSans, fontSize: 11 },
-          }
-        : undefined,
+      legend: externalLegend
+        ? { show: false, selected }
+        : showLegend
+          ? {
+              top: 0,
+              left: 0,
+              type: 'scroll',
+              itemWidth: 10,
+              itemHeight: 3,
+              selected,
+              textStyle: { color: theme.muted, fontFamily: theme.fontSans, fontSize: 11 },
+            }
+          : undefined,
       grid: {
-        top: axisUnits ? 48 : showLegend ? 32 : 14,
-        right: 14,
-        bottom: 24,
+        top: externalLegend ? (axisUnits ? 28 : 14) : axisUnits ? 48 : showLegend ? 32 : 14,
+        right: axisUnits ? 12 : 14,
+        bottom: 22,
         left: 10,
         containLabel: true,
       },
@@ -872,19 +955,15 @@ function containsFunction(value: unknown): boolean {
 export function compileChartOption(
   data: ChartBlockData,
   theme: ChartTheme,
-  opts: {
-    timezone?: string;
-    compact?: boolean;
-    resolveSliceLabel: (key?: string, fallback?: string) => string;
-  },
+  opts: CompileChartOpts,
 ): CompiledChartOption | null {
   if (containsFunction(data)) return null;
   const kind: ChartKind = data.kind ?? 'line';
   switch (kind) {
     case 'line':
-      return buildLineOrAreaOption(data, false, theme, opts.timezone, opts.compact);
+      return buildLineOrAreaOption(data, false, theme, opts);
     case 'area':
-      return buildLineOrAreaOption(data, true, theme, opts.timezone, opts.compact);
+      return buildLineOrAreaOption(data, true, theme, opts);
     case 'bar':
       return buildBarOption(data, Boolean(data.stack), theme, opts.compact);
     case 'stacked_bar':

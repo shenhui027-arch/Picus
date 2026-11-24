@@ -29,7 +29,7 @@ import {
 } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { CopyButton } from '../../mcp/parts';
-import { formatMetricValue, formatRelativePercent, formatSignedDelta } from '../format';
+import { formatMetricValue, formatRelativePercent, formatSignedDelta, splitMetricValue } from '../format';
 import { usePageLabels } from '../labels';
 import { BlockFold, InterpolatedText, RefChips, SafeMarkdown } from './RichText';
 import type {
@@ -56,13 +56,133 @@ function fieldDisplay(field: ResolvedField | undefined, missingLabel: string) {
   return { text: formatMetricValue(field.value, field.unit, missingLabel), missing: false };
 }
 
-/** 2–4 compact numeric KPI cells with bold monospace values and missing-data indicators. */
+/** Returns true when a stats block represents a single-series rollup (latest, peak, average, delta). */
+export function isSeriesRollupItems(items?: ResolvedField[]): boolean {
+  if (!items || items.length < 2) return false;
+  const hasLast = items.some(i => i.pick === 'series.last');
+  const hasRollup = items.some(i => i.pick === 'series.max' || i.pick === 'series.avg' || i.pick === 'series.delta');
+  return hasLast && hasRollup;
+}
+
+function DeltaReadout({
+  value,
+  unit,
+  compact = false,
+}: {
+  value: number;
+  unit?: string;
+  compact?: boolean;
+}) {
+  const Arrow = value === 0 ? Minus : value > 0 ? ArrowUpRight : ArrowDownRight;
+  const tone = value === 0 ? 'text-muted' : value > 0 ? 'text-warn' : 'text-info';
+  return (
+    <span
+      className={cx(
+        'inline-flex items-center gap-0.5 font-mono font-semibold tabular-nums',
+        compact ? 'text-[11.5px]' : 'text-xs',
+        tone,
+      )}
+    >
+      <Arrow size={compact ? 12 : 13} aria-hidden />
+      <span>{formatSignedDelta(value, unit)}</span>
+    </span>
+  );
+}
+
+/** Hero KPI card merging a single series' latest value, change delta, and peak/avg rollups. */
+export function SeriesMetricCard({
+  title,
+  items,
+  refs,
+  accentColor,
+  compact = false,
+}: {
+  title: string;
+  items: ResolvedField[];
+  refs?: string[];
+  accentColor?: string;
+  compact?: boolean;
+}) {
+  const { t } = useTranslation('reports');
+  const { resolveLabel } = usePageLabels();
+  const last = items.find(i => i.pick === 'series.last') ?? items[0];
+  const delta = items.find(i => i.pick === 'series.delta');
+  const secondary = items.filter(i => i !== last && i !== delta);
+  const lastMissing = !last || last.state === 'missing' || last.value === null || last.value === undefined;
+  const split = splitMetricValue(last?.value, last?.unit, '—');
+  const deltaVal = delta && delta.state !== 'missing' && typeof delta.value === 'number' ? delta.value : null;
+
+  return (
+    <article
+      className={cx(
+        'flex h-full min-w-0 flex-col justify-between gap-2.5 rounded-[10px] border border-line bg-panel',
+        compact ? 'px-3.5 py-3' : 'px-4 py-3.5',
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex min-w-0 items-center gap-2">
+          {accentColor && (
+            <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: accentColor }} />
+          )}
+          <span className="truncate text-xs font-medium text-muted" title={title}>
+            {title}
+          </span>
+        </span>
+        <RefChips refs={refs} maxVisible={1} className="shrink-0" />
+      </div>
+
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <div className="flex min-w-0 items-baseline gap-1">
+          <span
+            className={cx(
+              'truncate font-mono font-semibold tracking-tight tabular-nums leading-none',
+              compact ? 'text-[21px]' : 'text-[24px]',
+              lastMissing ? 'text-dim' : 'text-fg',
+            )}
+          >
+            {split.num}
+          </span>
+          {!lastMissing && split.unit && (
+            <span className="shrink-0 font-mono text-xs font-medium text-muted">{split.unit}</span>
+          )}
+        </div>
+
+        {deltaVal !== null && (
+          <span className="inline-flex items-center gap-1 rounded-md border border-panel-2 bg-bg/60 px-1.5 py-0.5">
+            <DeltaReadout value={deltaVal} unit={delta?.unit} compact />
+          </span>
+        )}
+      </div>
+
+      {secondary.length > 0 && (
+        <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-panel-2/70 pt-2 text-[11.5px]">
+          {secondary.map((item, idx) => {
+            const label = resolveLabel(item.label_key, item.label) || item.pick;
+            const val = fieldDisplay(item, t('blocks.missingShort'));
+            return (
+              <span key={`${item.pick}-${idx}`} className="inline-flex items-baseline gap-1.5">
+                <span className="text-dim">{label}</span>
+                <span className={cx('font-mono font-medium tabular-nums', val.missing ? 'text-dim' : 'text-muted')}>
+                  {val.text}
+                </span>
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </article>
+  );
+}
+
+/** 1–4 KPI stat cells with prominent monospace numbers, separated units, and missing-data indicators. */
 export function StatsBlock({
   data,
   compact = false,
+  variant = 'panel',
 }: {
   data: StatsBlockData;
   compact?: boolean;
+  variant?: 'panel' | 'strip';
 }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
@@ -72,29 +192,37 @@ export function StatsBlock({
   }
 
   const colsClass =
-    items.length === 2
-      ? 'grid-cols-2'
-      : items.length === 3
-        ? 'grid-cols-2 @[420px]:grid-cols-3'
-        : 'grid-cols-2 @[520px]:grid-cols-4';
+    items.length === 1
+      ? 'grid-cols-1'
+      : items.length === 2
+        ? 'grid-cols-2'
+        : items.length === 3
+          ? 'grid-cols-2 @[420px]:grid-cols-3'
+          : 'grid-cols-2 @[520px]:grid-cols-4';
+
+  const isStrip = variant === 'strip';
 
   return (
     <div className="@container">
       <div className={cx('grid gap-2.5', colsClass)}>
         {items.map((item, idx) => {
           const { text, missing } = fieldDisplay(item, '—');
+          const split = splitMetricValue(item.value, item.unit, '—');
+          const isDelta = item.pick === 'series.delta' && !missing && typeof item.value === 'number';
           const label = resolveLabel(item.label_key, item.label) || item.pick;
           const tip = item.ref ? `${item.ref}${item.pick ? ` · ${item.pick}` : ''}` : '';
           return (
             <div
               key={`${item.label_key ?? item.label ?? item.pick}-${idx}`}
               className={cx(
-                'flex min-w-0 flex-col justify-between gap-1 rounded-lg border border-panel-2 bg-bg/50',
-                compact ? 'px-3 py-2' : 'px-3.5 py-2.5',
+                'flex min-w-0 flex-col justify-between gap-1.5',
+                isStrip
+                  ? 'rounded-[10px] border border-line bg-panel px-4 py-3'
+                  : cx('rounded-lg border border-panel-2 bg-bg/50', compact ? 'px-3 py-2' : 'px-3.5 py-2.5'),
               )}
             >
               <div className="flex items-center justify-between gap-1.5">
-                <span className="truncate text-[11.5px] font-medium text-dim" title={label}>{label}</span>
+                <span className="truncate text-[11.5px] font-medium text-muted" title={label}>{label}</span>
                 {missing && (
                   <Tooltip content={t('blocks.missingData')}>
                     <span tabIndex={0} className="shrink-0 text-[10px] text-dim">{t('blocks.missingShort')}</span>
@@ -102,17 +230,45 @@ export function StatsBlock({
                 )}
               </div>
               <Tooltip content={tip || undefined} disabled={!tip}>
-                <span
+                <div
                   tabIndex={tip ? 0 : undefined}
                   title={!missing ? text : undefined}
-                  className={cx(
-                    'truncate font-mono font-semibold tabular-nums leading-tight outline-offset-2',
-                    compact ? 'text-base' : 'text-lg',
-                    missing ? 'text-dim' : 'text-fg',
-                  )}
+                  className="flex min-w-0 items-baseline gap-1 outline-offset-2"
                 >
-                  {text}
-                </span>
+                  {isDelta ? (
+                    <span
+                      className={cx(
+                        'inline-flex items-center gap-1 font-mono font-semibold tabular-nums tracking-tight leading-none',
+                        isStrip ? 'text-[22px]' : compact ? 'text-base' : 'text-lg',
+                        (item.value as number) === 0 ? 'text-muted' : (item.value as number) > 0 ? 'text-warn' : 'text-info',
+                      )}
+                    >
+                      {(item.value as number) === 0 ? (
+                        <Minus size={16} aria-hidden />
+                      ) : (item.value as number) > 0 ? (
+                        <ArrowUpRight size={16} aria-hidden />
+                      ) : (
+                        <ArrowDownRight size={16} aria-hidden />
+                      )}
+                      <span>{formatSignedDelta(item.value as number, item.unit)}</span>
+                    </span>
+                  ) : (
+                    <>
+                      <span
+                        className={cx(
+                          'truncate font-mono font-semibold tabular-nums tracking-tight leading-none',
+                          isStrip ? 'text-[22px]' : compact ? 'text-base' : 'text-xl',
+                          missing ? 'text-dim' : 'text-fg',
+                        )}
+                      >
+                        {split.num}
+                      </span>
+                      {!missing && split.unit && (
+                        <span className="shrink-0 font-mono text-xs font-medium text-muted">{split.unit}</span>
+                      )}
+                    </>
+                  )}
+                </div>
               </Tooltip>
             </div>
           );
@@ -561,14 +717,14 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
   const hasDetail = Boolean(row.summary);
 
   return (
-    <li className="rounded-md border border-panel-2/80 bg-bg/40 px-2.5 py-1.5 text-[13px]">
-      <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
+    <li className="px-3 py-2 text-[12.5px] transition-colors hover:bg-panel-2/25">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
         <Tooltip content={t(`evidence.state.${row.state}`, { defaultValue: row.state })}>
-          <span tabIndex={0} className="mt-1.5 inline-flex shrink-0 rounded-full">
+          <span tabIndex={0} className="inline-flex shrink-0 rounded-full">
             <span aria-hidden className={cx('size-2 rounded-full', dot)} />
           </span>
         </Tooltip>
-        <span className="shrink-0 rounded bg-panel-2 px-1.5 py-px font-mono text-[11.5px] font-medium text-code-fg">
+        <span className="shrink-0 rounded bg-panel-2 px-1.5 py-px font-mono text-[11px] font-medium text-code-fg">
           {row.tool}
         </span>
         <span className="min-w-0 flex-1 break-words leading-5 text-fg">
@@ -580,14 +736,14 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
             type="button"
             aria-expanded={open}
             onClick={() => setOpen(prev => !prev)}
-            className="text-xs text-accent-fg hover:underline"
+            className="shrink-0 text-xs text-accent-fg hover:underline"
           >
             {open ? t('blocks.collapse') : t('blocks.detail')}
           </button>
         )}
       </div>
       {open && row.summary && (
-        <pre className="m-0 mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-code-bg px-2.5 py-1.5 font-mono text-[11.5px] leading-4 text-code-fg">
+        <pre className="m-0 mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-code-bg px-2.5 py-1.5 font-mono text-[11.5px] leading-4 text-code-fg">
           {row.summary}
         </pre>
       )}
@@ -595,7 +751,7 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
   );
 }
 
-/** Evidence table: shows abnormal/unknown findings upfront and folds normal/empty rows by count. */
+/** Evidence list: dense Ongrid-style structured rows with abnormal findings upfront and normal/empty folded. */
 export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
   const { t } = useTranslation('reports');
   const rows = data.rows ?? [];
@@ -608,7 +764,7 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
   return (
     <div className="flex flex-col gap-2">
       {primary.length > 0 && (
-        <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+        <ul className="m-0 flex list-none flex-col divide-y divide-panel-2/70 rounded-lg border border-panel-2/80 bg-bg/35 p-0">
           {primary.map((row, idx) => (
             <EvidenceRowItem key={`${row.ref}-${idx}`} row={row} />
           ))}
@@ -616,7 +772,7 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
       )}
       {normal.length > 0 && (
         <BlockFold title={t('evidence.foldedNormal', { count: normal.length })} count={normal.length} tone="ok">
-          <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+          <ul className="m-0 flex list-none flex-col divide-y divide-panel-2/70 rounded-lg border border-panel-2/80 bg-bg/35 p-0">
             {normal.map((row, idx) => (
               <EvidenceRowItem key={`${row.ref}-${idx}`} row={row} />
             ))}
@@ -625,7 +781,7 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
       )}
       {empty.length > 0 && (
         <BlockFold title={t('evidence.foldedEmpty', { count: empty.length })} count={empty.length}>
-          <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+          <ul className="m-0 flex list-none flex-col divide-y divide-panel-2/70 rounded-lg border border-panel-2/80 bg-bg/35 p-0">
             {empty.map((row, idx) => (
               <EvidenceRowItem key={`${row.ref}-${idx}`} row={row} />
             ))}

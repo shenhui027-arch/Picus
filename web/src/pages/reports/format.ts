@@ -148,6 +148,14 @@ export function formatBytes(bytes: number): string {
   return `${formatNumber(signed, { maximumFractionDigits: idx === 0 ? 0 : 1 })} ${units[idx]}`;
 }
 
+export function formatUnitLabel(unit?: string): string {
+  const u = (unit ?? '').trim();
+  if (!u || u === 'count') return '';
+  if (u === 'ratio') return '%';
+  if (u === 'bytes') return 'B';
+  return u;
+}
+
 /** Formats a resolved scalar metric with its unit for display in stats, kv, comparison, and tables. */
 export function formatMetricValue(value: unknown, unit?: string, empty = '—'): string {
   if (value === null || value === undefined || value === '') return empty;
@@ -171,16 +179,76 @@ export function formatMetricValue(value: unknown, unit?: string, empty = '—'):
     return formatBytes(value);
   }
   if (u === 'ratio') {
-    return `${formatNumber(value * 100, { maximumFractionDigits: 1 })}%`;
+    const pct = value * 100;
+    const digits = Math.abs(pct) > 0 && Math.abs(pct) < 10 ? 2 : 1;
+    return `${formatNumber(pct, { maximumFractionDigits: digits })}%`;
   }
   if (u === '%') {
-    return `${formatNumber(value, { maximumFractionDigits: 1 })}%`;
+    const digits = Math.abs(value) > 0 && Math.abs(value) < 10 ? 2 : 1;
+    return `${formatNumber(value, { maximumFractionDigits: digits })}%`;
+  }
+  if (u === 'pp') {
+    const digits = Math.abs(value) > 0 && Math.abs(value) < 10 ? 2 : 1;
+    return `${formatNumber(value, { maximumFractionDigits: digits })} pp`;
   }
   if (u === 'count') {
     return formatNumber(value, { maximumFractionDigits: 0 });
   }
   const num = formatNumber(value, { maximumFractionDigits: Math.abs(value) >= 100 ? 1 : 2 });
   return u ? `${num} ${u}` : num;
+}
+
+/** Splits a formatted metric value into its numeric core and trailing unit for KPI typography hierarchy. */
+export function splitMetricValue(
+  value: unknown,
+  unit?: string,
+  empty = '—',
+): { num: string; unit: string; missing: boolean } {
+  if (value === null || value === undefined || value === '' || (typeof value === 'number' && Number.isNaN(value))) {
+    return { num: empty, unit: '', missing: true };
+  }
+  const formatted = formatMetricValue(value, unit, empty);
+  if (formatted === empty) return { num: empty, unit: '', missing: true };
+  if (formatted.endsWith('%')) {
+    return { num: formatted.slice(0, -1), unit: '%', missing: false };
+  }
+  const match = /^([+\-\u2212]?[\d.,]+)\s+(.+)$/.exec(formatted);
+  if (match) {
+    return { num: match[1], unit: match[2], missing: false };
+  }
+  return { num: formatted, unit: '', missing: false };
+}
+
+/** Normalizes legacy series labels (e.g. `(ratio)` or empty label with unit) into readable names. */
+export function cleanSeriesLabel(
+  label: string | undefined,
+  labels: Record<string, string> | undefined,
+  unit: string | undefined,
+  index: number,
+): string {
+  const raw = (label ?? '').trim().replace(/\(ratio\)/g, '(%)');
+  const bareParen = /^\(([^)]+)\)$/.exec(raw);
+  if (raw && !bareParen) return raw;
+
+  const identityKeys = ['service_name', 'service', 'pod', 'instance', 'host', 'job', 'method'];
+  const parts: string[] = [];
+  if (labels) {
+    for (const key of identityKeys) {
+      const v = labels[key]?.trim();
+      if (v && !parts.includes(v)) {
+        parts.push(v);
+        if (parts.length >= 2) break;
+      }
+    }
+    if (parts.length === 0 && labels.__name__) {
+      parts.push(labels.__name__.replaceAll('_', ' ').trim());
+    }
+  }
+  const unitText = formatUnitLabel(unit || bareParen?.[1]);
+  if (parts.length > 0) {
+    return unitText ? `${parts.join(' · ')} (${unitText})` : parts.join(' · ');
+  }
+  return unitText ? `S${index + 1} (${unitText})` : `S${index + 1}`;
 }
 
 export function formatSignedDelta(delta: number, unit?: string): string {

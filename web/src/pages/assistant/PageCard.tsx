@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronRight, ExternalLink, Info, LoaderCircle, Share2 } from 'lucide-react';
+import { ChevronRight, ExternalLink, Info, LoaderCircle, Share2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -62,6 +62,10 @@ export function PageArtifactCard({ receipt }: { receipt: PageReceipt }) {
   const title = page
     ? resolveLabel(page.title_key, page.title) || t('pages.untitled', { id: receipt.page_id })
     : t('pages.untitled', { id: receipt.page_id });
+  const templateLabel = page
+    ? resolveLabel(page.template_title_key, page.template_title) ||
+      (page.template_key ? tReports(`templates.titles.${page.template_key}`, { defaultValue: '' }) : '')
+    : '';
 
   const dropped = receipt.dropped ?? [];
   const warnings = receipt.warnings ?? [];
@@ -75,11 +79,15 @@ export function PageArtifactCard({ receipt }: { receipt: PageReceipt }) {
       >
         {page ? (
           <CoverPreview
+            snapshot={snapshot}
             cover={page.cover}
+            title={title}
+            titleKey={page.title_key}
             summary={snapshot?.header?.summary || page.summary}
             summaryKey={snapshot?.header?.summary_key || page.summary_key}
             object={page.object}
             path={receipt.path}
+            templateLabel={templateLabel}
             partial={page.partial}
             status={page.status}
             kind={page.kind}
@@ -112,9 +120,9 @@ export function PageArtifactCard({ receipt }: { receipt: PageReceipt }) {
               </Link>
               <Badge tone="neutral">v{receipt.version}</Badge>
             </div>
-            {page?.template_key && (
+            {templateLabel && (
               <p className="m-0 mt-0.5 truncate text-[11px] text-dim">
-                {tReports(`templates.titles.${page.template_key}`, { defaultValue: page.template_key })}
+                {templateLabel}
               </p>
             )}
           </div>
@@ -139,26 +147,26 @@ export function PageArtifactCard({ receipt }: { receipt: PageReceipt }) {
         </div>
 
         {issueCount > 0 && (
-          <div className="rounded-lg border border-warn/30 bg-warn-soft/50">
+          <div className="border-t border-panel-2/70 pt-1.5">
             <button
               type="button"
               aria-expanded={notesOpen}
               onClick={() => setNotesOpen(v => !v)}
-              className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-xs text-warn"
+              className="motion-fast flex w-full cursor-pointer items-center gap-1.5 py-0.5 text-left text-[11px] text-dim transition-colors hover:text-muted"
             >
-              <AlertTriangle size={12} className="shrink-0" aria-hidden />
-              <span className="min-w-0 flex-1 truncate font-medium">
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warn/75" />
+              <span className="min-w-0 flex-1 truncate">
                 {t('pages.notesSummary', { count: issueCount })}
               </span>
               <ChevronRight
-                size={13}
+                size={12}
                 aria-hidden
                 className={cx('motion-base shrink-0 transition-transform', notesOpen && 'rotate-90')}
               />
             </button>
             <div className="chat-fold" data-open={notesOpen} inert={!notesOpen}>
               <div>
-                <div className="flex flex-col gap-1.5 border-t border-warn/20 px-2.5 py-2 text-xs leading-5 text-muted">
+                <div className="mt-1 flex flex-col gap-1 rounded-md border border-line bg-bg/50 px-2.5 py-2 text-[11.5px] leading-4 text-muted">
                   {dropped.length > 0 && (
                     <p className="m-0">
                       <span className="font-medium text-fg">{t('pages.droppedLabel')}</span>

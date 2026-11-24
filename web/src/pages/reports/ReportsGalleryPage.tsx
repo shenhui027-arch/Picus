@@ -114,10 +114,16 @@ function GalleryCard({
       >
         <CoverPreview
           cover={item.cover}
+          title={title}
+          titleKey={item.title_key}
           summary={summary}
           summaryKey={item.summary_key}
           object={item.object}
           path={item.path}
+          templateLabel={
+            resolveLabel(item.template_title_key, item.template_title) ||
+            (item.template_key ? t(`templates.titles.${item.template_key}`, { defaultValue: '' }) : '')
+          }
           partial={item.partial}
           status={item.status}
           kind={item.kind}

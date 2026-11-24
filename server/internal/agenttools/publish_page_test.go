@@ -61,9 +61,16 @@ func TestDeepSeekDSMLPublishesTrend(t *testing.T) {
 		if err != nil || len(issues) > 0 {
 			return pages.Receipt{}, issues, err
 		}
-		data, _ := json.Marshal(snapshot.Blocks[0].Data)
-		if snapshot.Blocks[0].State != "ok" || !strings.Contains(string(data), `"points":[[1763956800000,7],[1763956860000,9]]`) {
-			t.Errorf("historical samples were not resolved as a trend: %s", data)
+		i := slices.IndexFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "trend" })
+		if i < 0 {
+			t.Errorf("trend chart missing: %+v", snapshot.Blocks)
+		} else {
+			chart := snapshot.Blocks[i]
+			data, _ := json.Marshal(chart.Data)
+			if chart.Type != "chart" || chart.State != "ok" || !slices.Equal(chart.Refs, []string{"m2:E17"}) ||
+				!strings.Contains(string(data), `"points":[[1763956800000,7],[1763956860000,9]]`) {
+				t.Errorf("historical samples were not resolved as a trend: %+v", chart)
+			}
 		}
 		writes++
 		return pages.Receipt{PageID: 42, Version: 1, Path: "/reports/42"}, nil, nil
@@ -272,11 +279,32 @@ func TestPublishPageReplaysDeepSeekFailures(t *testing.T) {
 		t.Fatalf("missing correction details: %s", result.Content)
 	}
 
-	result = call(t, fmt.Sprintf(`{"template_key":"distribution-heatmap","title":%q,"conclusion":%q,"refs":["E3"]}`,
-		strings.Repeat("长标题", 20), strings.Repeat("事件摘要", 20)))
-	var receipt pages.Receipt
-	if result.Rejected || key != pages.GeneralAnalysisKey || json.Unmarshal([]byte(result.Content), &receipt) != nil || len(receipt.Warnings) != 3 {
-		t.Fatalf("generic fallback or normalization was lost: %q %s", key, result.Content)
+	for _, tc := range []struct {
+		name, title, wantTitle string
+		conclusionRunes        int
+		warningCodes           []string
+	}{
+		{"within limits", strings.Repeat("长", 80), strings.Repeat("长", 80), 240, []string{"template_fallback"}},
+		{"over limits", strings.Repeat("长", 81), strings.Repeat("长", 80), 241, []string{"text_truncated", "text_truncated", "template_fallback"}},
+		{"unbreakable title", "[" + strings.Repeat("长", 81) + "](/reports/2)", "通用分析", 240, []string{"text_truncated", "template_fallback"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := call(t, fmt.Sprintf(`{"template_key":"distribution-heatmap","title":%q,"conclusion":%q,"refs":["E3"]}`, tc.title, strings.Repeat("结", tc.conclusionRunes)))
+			var receipt pages.Receipt
+			if result.Rejected || key != pages.GeneralAnalysisKey || json.Unmarshal([]byte(result.Content), &receipt) != nil {
+				t.Fatalf("generic fallback failed: %q %s", key, result.Content)
+			}
+			if snapshot.Header.Title != tc.wantTitle || snapshot.Header.Summary != strings.Repeat("结", 240) {
+				t.Fatalf("unexpected normalized header: %+v", snapshot.Header)
+			}
+			var codes []string
+			for _, warning := range receipt.Warnings {
+				codes = append(codes, warning.Code)
+			}
+			if !slices.Equal(codes, tc.warningCodes) {
+				t.Errorf("warning codes %v, want %v", codes, tc.warningCodes)
+			}
+		})
 	}
 	for _, tc := range []struct{ raw, code, at string }{
 		{`{"template_key":"trend-comparison","blocks":[],"refs":["m2:E11"]}`, "schema_invalid", "blocks"},

@@ -35,17 +35,28 @@ func (m *Module) pageTool(t turn, tools []agent.Tool, language string) agent.Too
 		}
 		runID, _ := agent.RunID(ctx)
 		p := pageRefs{db: tx, user: user, conversation: t.conversation.ID, before: t.assistant.ID, tools: readers, current: citableSteps(steps)}
-		key := fmt.Sprintf("publish_page:%d:%s", runID, steps[len(steps)-1].Ref)
+		key := fmt.Sprintf("publish_page:%d", t.assistant.ID)
 		out, issues, err := m.publishPage(ctx, tx, p, d, language, key, &runID, nil)
 		if err != nil || len(issues) > 0 {
 			return out, issues, err
+		}
+		var saved pages.Receipt
+		err = tx.QueryRow(ctx, `SELECT receipt FROM assistant_messages m,
+			LATERAL jsonb_array_elements(m.page_receipts) AS receipts(receipt)
+			WHERE m.id = $1 AND receipt @> jsonb_build_object('page_id', $2::bigint, 'version', $3::integer)`,
+			t.assistant.ID, out.PageID, out.Version).Scan(&saved)
+		if err == nil {
+			return saved, nil, tx.Commit(ctx)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return out, nil, err
 		}
 		wire, err := json.Marshal(out)
 		if err != nil {
 			return out, nil, err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE assistant_messages SET page_receipts = page_receipts || jsonb_build_array($2::jsonb)
-			WHERE id = $1 AND NOT page_receipts @> jsonb_build_array($2::jsonb)`, t.assistant.ID, wire); err != nil {
+			WHERE id = $1`, t.assistant.ID, wire); err != nil {
 			return out, nil, err
 		}
 		return out, nil, tx.Commit(ctx)
@@ -95,9 +106,12 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	if len(issues) > 0 {
 		return out, issues, nil
 	}
-	templateKey, doc, dropped, warnings, issues := pages.ExpandDraft(d, sources, runID == nil)
+	templateKey, doc, bindings, dropped, warnings, issues := pages.ExpandDraftBindings(d, sources, runID == nil)
 	if len(issues) > 0 {
 		return out, issues, nil
+	}
+	if runID != nil {
+		key = pagePublicationKey(key, templateKey, bindings, pages.References(doc))
 	}
 	for _, msg := range excerpts {
 		if len(doc.Blocks) == 12 {
@@ -134,6 +148,16 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	})
 	out.Dropped = dropped
 	return publicationError(out, err)
+}
+
+func pagePublicationKey(turn, template string, bindings map[string]pages.TemplateBinding, refs []string) string {
+	refs = slices.Clone(refs)
+	slices.Sort(refs)
+	wire, _ := json.Marshal(struct {
+		Bindings map[string]pages.TemplateBinding
+		Refs     []string
+	}{bindings, refs})
+	return fmt.Sprintf("%s:%s:%x", turn, template, sha256.Sum256(wire))
 }
 
 func publicationError(out pages.Receipt, err error) (pages.Receipt, []pages.Issue, error) {
@@ -214,7 +238,7 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 	}
 	newest := replies[0].ID
 	p := pageRefs{db: tx, user: user, conversation: id, onlyMessage: req.MessageID, tools: pageReadTools(tools)}
-	d := pages.Draft{TemplateKey: template.Key, Title: literalPageText(c.Title, 30), Bindings: req.Bindings}
+	d := pages.Draft{TemplateKey: template.Key, Title: literalPageText(c.Title, 80), Bindings: req.Bindings}
 	if req.Bindings == nil {
 		refs, err := p.history(ctx, req.MessageID)
 		if m.failed(w, r, err) {
