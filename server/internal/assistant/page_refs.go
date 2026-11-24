@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/agent"
-	"picus/internal/agenttools"
 	"picus/internal/auth"
 	"picus/internal/pages"
 	"picus/internal/textutil"
@@ -150,20 +149,113 @@ func (p *pageRefs) lookup(ctx context.Context, ref string) (pages.Source, error)
 	}
 	source.Kind, source.MinRole = base.Name, role
 	source.SourceType, source.SourceID, source.OwnerID = "conversation", p.conversation, &p.user.ID
-	source.Summary, source.State = base.Summary, "unknown"
-	switch {
-	case base.Observation == agent.ObservationNoData || base.Observation == agent.ObservationNotFound || agenttools.NoData(base.Summary):
-		source.State = "empty"
-		source.Observed = base.Observation == agent.ObservationNotFound
-	case base.Concluded && base.Observation == "" && strings.Contains(base.Result, "）无异常："):
-		source.State = "normal"
-	}
+	source.Summary = base.Summary
 	if json.Valid([]byte(content)) && strings.HasPrefix(strings.TrimSpace(content), "{") {
 		source.Result = json.RawMessage(content)
 	} else {
 		source.Truncated = base.Truncated
 	}
+	source.State = pageEvidenceState(base, source.Result)
+	source.Observed = base.Observation == agent.ObservationNotFound
 	return source, nil
+}
+
+func pageEvidenceState(step agent.Step, result json.RawMessage) string {
+	switch step.Status {
+	case agent.StepError:
+		return "error"
+	case agent.StepOK:
+	default:
+		return "unknown"
+	}
+	switch step.Observation {
+	case agent.ObservationNoData, agent.ObservationNotFound:
+		return "empty"
+	case agent.ObservationPartialScan, agent.ObservationAmbiguousScope:
+		return "unknown"
+	}
+	var data struct {
+		Total           *int           `json:"total"`
+		SeriesTotal     *int           `json:"series_total"`
+		Returned        *int           `json:"returned"`
+		SpanCount       *int           `json:"span_count"`
+		ErrorSpans      int            `json:"error_spans"`
+		TracesWithError int            `json:"traces_with_error"`
+		LevelCounts     map[string]int `json:"level_counts"`
+		Levels          []struct {
+			Level string
+			Count int
+		}
+		Lines     []struct{ Level string }
+		Items     []struct{ Abnormal bool }
+		Coverage  struct{ State string }
+		Incidents []struct {
+			FiringCount int `json:"firing_count"`
+		}
+		FiringCount int `json:"firing_count"`
+	}
+	if json.Unmarshal(result, &data) != nil {
+		return "ok"
+	}
+	isError := func(level string) bool {
+		switch strings.ToLower(level) {
+		case "error", "fatal", "critical", "panic":
+			return true
+		}
+		return false
+	}
+	switch step.Name {
+	case "query_promql":
+		if data.SeriesTotal != nil {
+			data.Total = data.SeriesTotal
+		}
+	case "query_logql", "log_samples", "log_stats":
+		for level, n := range data.LevelCounts {
+			if n > 0 && isError(level) {
+				return "abnormal"
+			}
+		}
+		for _, level := range data.Levels {
+			if level.Count > 0 && isError(level.Level) {
+				return "abnormal"
+			}
+		}
+		for _, line := range data.Lines {
+			if isError(line.Level) {
+				return "abnormal"
+			}
+		}
+	case "query_traces", "get_trace":
+		if data.TracesWithError > 0 || data.ErrorSpans > 0 {
+			return "abnormal"
+		}
+	case "get_restarts":
+		for _, item := range data.Items {
+			if item.Abnormal {
+				return "abnormal"
+			}
+		}
+		if data.Total != nil && *data.Total == 0 && data.Coverage.State != "observed" {
+			return "unknown"
+		}
+	case "query_incidents":
+		for _, item := range data.Incidents {
+			if item.FiringCount > 0 {
+				return "abnormal"
+			}
+		}
+		if data.FiringCount > 0 {
+			return "abnormal"
+		}
+	default:
+		return "ok"
+	}
+	for _, count := range []*int{data.Total, data.Returned, data.SpanCount} {
+		if count != nil && *count == 0 {
+			return "empty"
+		}
+	}
+	return "ok"
 }
 
 func pageResultRole(tool agent.Tool, step agent.Step) string {
@@ -195,6 +287,23 @@ type pageHistoryContext struct {
 	refs              []historyPageRef
 	revisions         []string
 	personalTemplates []pages.PersonalTemplate
+}
+
+func pageTemplateNote(t pages.PageTemplate) string {
+	var slots []pages.TemplateSlot
+	for _, slot := range t.Slots {
+		slot.Sources = slices.DeleteFunc(slices.Clone(slot.Sources), func(s pages.SlotSource) bool { return s.Kind == "platform" })
+		if len(slot.Sources) > 0 {
+			slots = append(slots, slot)
+		}
+	}
+	wire, _ := json.Marshal(struct {
+		Key    string               `json:"template_key"`
+		Slots  []pages.TemplateSlot `json:"slots"`
+		Skills []string             `json:"skills"`
+		Notes  string               `json:"notes,omitempty"`
+	}{t.Key, slots, t.Skills, t.Notes})
+	return "\n\n<selected_page_template>\n用户为本轮选择了报告模板。按槽位取证，可参考列出的排查技能；发布时提交此 template_key。\n" + string(wire) + "\n</selected_page_template>"
 }
 
 func (p pageRefs) revisions(ctx context.Context) ([]string, error) {

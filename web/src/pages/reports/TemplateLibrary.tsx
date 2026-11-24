@@ -698,13 +698,15 @@ export function TemplateLibrary() {
                     <ArrowUpRight size={13} aria-hidden />
                   </Link>
                 )}
-                <Link
-                  to={`/assistant?template=${encodeURIComponent(selected.template.key)}`}
-                  className={buttonClass({ variant: 'primary', size: 'sm' })}
-                >
-                  {t('templates.useInAssistant')}
-                  <ArrowUpRight size={13} aria-hidden />
-                </Link>
+                {selected.template.assistant_eligible && (
+                  <Link
+                    to={`/assistant?template=${encodeURIComponent(selected.template.key)}`}
+                    className={buttonClass({ variant: 'primary', size: 'sm' })}
+                  >
+                    {t('templates.useInAssistant')}
+                    <ArrowUpRight size={13} aria-hidden />
+                  </Link>
+                )}
               </div>
             </div>
           </div>

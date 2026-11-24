@@ -1,11 +1,131 @@
-@page {
-  size: auto;
-  margin: 14mm 12mm;
-}
+/* Print & presentation-slide layout stylesheet (paired with ReportPrintView.tsx & exportStyles.css). */
 
 .report-static button {
   cursor: default;
   pointer-events: none;
+}
+
+.report-theme-light {
+  --color-bg: #ffffff;
+  --color-sidebar: #f8fafc;
+  --color-panel: #ffffff;
+  --color-panel-2: #f1f5f9;
+  --color-line: #e2e8f0;
+  --color-line-strong: #cbd5e1;
+  --color-fg: #0f172a;
+  --color-muted: #475569;
+  --color-dim: #64748b;
+  --color-accent: #4f46e5;
+  --color-accent-fg: #4f46e5;
+  --color-accent-soft: #eef2ff;
+  --color-accent-text: #4338ca;
+  --color-ok: #059669;
+  --color-ok-soft: #ecfdf5;
+  --color-ok-line: #a7f3d0;
+  --color-warn: #d97706;
+  --color-warn-soft: #fffbeb;
+  --color-bad: #dc2626;
+  --color-bad-soft: #fef2f2;
+  --color-bad-line: #fecaca;
+  --color-bad-text: #b91c1c;
+  --color-info: #2563eb;
+  --color-info-soft: #eff6ff;
+  --color-selected: #eef2ff;
+  --color-code-bg: #f8fafc;
+  --color-code-fg: #1e293b;
+  --color-mark: #fef08a;
+  --color-bar: #64748b;
+  --color-series-1: #2563eb;
+  --color-series-2: #059669;
+  --color-series-3: #d97706;
+  --color-series-4: #7c3aed;
+  --color-series-5: #dc2626;
+  --color-series-6: #0891b2;
+  --color-topo-app-bg: #ffedd5;
+  --color-topo-app-line: #ea580c;
+  --color-topo-app-fg: #7c2d12;
+  --color-topo-svc-bg: #e0e7ff;
+  --color-topo-svc-line: #4f46e5;
+  --color-topo-svc-fg: #312e81;
+  --color-topo-wl-bg: #cffafe;
+  --color-topo-wl-line: #0891b2;
+  --color-topo-wl-fg: #164e63;
+  --color-topo-mw-bg: #d1fae5;
+  --color-topo-mw-line: #059669;
+  --color-topo-mw-fg: #064e3b;
+  --color-topo-dev-bg: #f1f5f9;
+  --color-topo-dev-line: #64748b;
+  --color-topo-dev-fg: #1e293b;
+  --color-topo-net-bg: #f4f4f5;
+  --color-topo-net-line: #71717a;
+  --color-topo-net-fg: #27272a;
+  --color-topo-card: #f8fafc;
+  --color-topo-card-line: #cbd5e1;
+  --color-topo-flow: #64748b;
+  color: var(--color-fg);
+  background: var(--color-bg);
+}
+
+.report-ssr-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.ppt-deck {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+}
+
+.ppt-slide {
+  width: 1280px;
+  height: 720px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 38px 48px 28px;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.ppt-slide-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--color-line);
+  flex-shrink: 0;
+}
+
+.ppt-slide-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 16px;
+  padding: 18px 0 12px;
+  overflow: hidden;
+}
+
+.ppt-slide-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-line);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--color-dim);
+  flex-shrink: 0;
 }
 
 @media print {
@@ -15,53 +135,57 @@
     height: auto !important;
     overflow: visible !important;
     background: #ffffff !important;
-    color: #111827 !important;
+    color: #0f172a !important;
   }
 
   :root {
     --color-bg: #ffffff;
-    --color-sidebar: #ffffff;
+    --color-sidebar: #f8fafc;
     --color-panel: #ffffff;
-    --color-panel-2: #f3f4f6;
-    --color-line: #d1d5db;
-    --color-line-strong: #9ca3af;
-    --color-fg: #111827;
-    --color-muted: #4b5563;
-    --color-dim: #6b7280;
-    --color-accent: #5b21b6;
-    --color-accent-fg: #5b21b6;
-    --color-accent-soft: #f5f3ff;
-    --color-accent-text: #5b21b6;
-    --color-ok: #15803d;
-    --color-ok-soft: #f0fdf4;
-    --color-ok-line: #bbf7d0;
-    --color-warn: #b45309;
+    --color-panel-2: #f1f5f9;
+    --color-line: #e2e8f0;
+    --color-line-strong: #cbd5e1;
+    --color-fg: #0f172a;
+    --color-muted: #475569;
+    --color-dim: #64748b;
+    --color-accent: #4f46e5;
+    --color-accent-fg: #4f46e5;
+    --color-accent-soft: #eef2ff;
+    --color-accent-text: #4338ca;
+    --color-ok: #059669;
+    --color-ok-soft: #ecfdf5;
+    --color-ok-line: #a7f3d0;
+    --color-warn: #d97706;
     --color-warn-soft: #fffbeb;
-    --color-bad: #b91c1c;
+    --color-bad: #dc2626;
     --color-bad-soft: #fef2f2;
     --color-bad-line: #fecaca;
     --color-bad-text: #b91c1c;
-    --color-info: #1d4ed8;
+    --color-info: #2563eb;
     --color-info-soft: #eff6ff;
     --color-selected: #eef2ff;
     --color-code-bg: #f8fafc;
-    --color-code-fg: #1f2937;
+    --color-code-fg: #1e293b;
     --color-mark: #fef08a;
-    --color-bar: #94a3b8;
-    --color-topo-card: #f9fafb;
-    --color-topo-card-line: #d1d5db;
+    --color-bar: #64748b;
+    --color-topo-card: #f8fafc;
+    --color-topo-card-line: #cbd5e1;
     --color-topo-flow: #64748b;
     --color-series-1: #2563eb;
-    --color-series-2: #16a34a;
+    --color-series-2: #059669;
     --color-series-3: #d97706;
     --color-series-4: #7c3aed;
     --color-series-5: #dc2626;
-    --color-series-6: #0d9488;
+    --color-series-6: #0891b2;
   }
 
   * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+
+  [data-export-hide] {
+    display: none !important;
   }
 
   .report-print-overlay {
@@ -78,20 +202,56 @@
     padding: 0 !important;
     border: 0 !important;
     box-shadow: none !important;
+    background: #ffffff !important;
   }
 
-  /* Break outer CSS grid in print so tall multi-page blocks never clip across page breaks. */
-  .report-print-sheet .report-dash-grid {
+  /* Strict 1280x720 slide printing: reset preview scaling & enforce one slide per PDF page. */
+  .ppt-deck {
+    display: block;
+  }
+
+  .ppt-slide-stage {
+    width: 1280px !important;
+    height: 720px !important;
+    overflow: visible !important;
+  }
+
+  .ppt-slide-scale-inner {
+    transform: none !important;
+  }
+
+  .ppt-slide {
+    margin: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .ppt-deck > .ppt-slide-stage,
+  .ppt-deck > .ppt-slide {
+    break-after: page;
+    page-break-after: always;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .ppt-deck > :last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  /* Break outer CSS grid in A4 document mode so tall multi-page blocks never clip across page breaks. */
+  .report-doc-sheet .report-dash-grid {
     display: block !important;
   }
 
-  .report-print-sheet .report-block-card {
+  .report-doc-sheet .report-block-card {
     margin-bottom: 12px;
   }
 
   .report-print-sheet .report-chart-grid {
-    stroke: #d1d5db;
-    stroke-width: 0.65px;
+    stroke: #e2e8f0;
+    stroke-width: 0.75px;
     stroke-dasharray: none;
     vector-effect: non-scaling-stroke;
   }
@@ -115,13 +275,13 @@
     page-break-inside: avoid;
   }
 
-  .report-block-card[data-block-type='table'],
-  .report-block-card[data-block-type='waterfall'],
-  .report-block-card[data-block-type='evidence'],
-  .report-block-card[data-block-type='log_excerpt'],
-  .report-block-card[data-block-type='ranking'],
-  .report-block-card[data-block-type='text'],
-  .report-block-card[data-block-type='action_list'] {
+  .report-doc-sheet .report-block-card[data-block-type='table'],
+  .report-doc-sheet .report-block-card[data-block-type='waterfall'],
+  .report-doc-sheet .report-block-card[data-block-type='evidence'],
+  .report-doc-sheet .report-block-card[data-block-type='log_excerpt'],
+  .report-doc-sheet .report-block-card[data-block-type='ranking'],
+  .report-doc-sheet .report-block-card[data-block-type='text'],
+  .report-doc-sheet .report-block-card[data-block-type='action_list'] {
     break-inside: auto;
     page-break-inside: auto;
   }

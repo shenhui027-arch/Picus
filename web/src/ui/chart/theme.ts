@@ -2,6 +2,7 @@ export interface ChartTheme {
   bg: string;
   panel: string;
   panel2: string;
+  gridLine?: string;
   line: string;
   lineStrong: string;
   text: string;

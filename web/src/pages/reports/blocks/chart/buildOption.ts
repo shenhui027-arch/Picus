@@ -19,6 +19,12 @@ export interface LineSeriesVisual {
   color: string;
   dash: 'solid' | 'dashed' | 'dotted';
   lastValue: number | null;
+  maxValue: number | null;
+  maxAt: number | null;
+  minValue: number | null;
+  avgValue: number | null;
+  semantic?: string;
+  polarity?: string;
 }
 
 export interface CompileChartOpts {
@@ -27,6 +33,8 @@ export interface CompileChartOpts {
   resolveSliceLabel: (key?: string, fallback?: string) => string;
   hiddenSeries?: ReadonlySet<string>;
   externalLegend?: boolean;
+  exportMode?: boolean;
+  showPeakMarker?: boolean;
 }
 
 /** Prevents ZRender rich-text style tag injection (`{style|text}`) and strips HTML-like brackets safely. */
@@ -71,7 +79,20 @@ function resolveThreshold(data: ChartBlockData): number | null {
 
 const valueAxisInterval = (unit?: string) => unit?.trim() === 'count' ? 1 : undefined;
 
-/** Computes consistent colors, line styles, axis assignments, and cleaned names for line/area series. */
+function resolveSemanticColor(semantic: string | undefined, theme: ChartTheme): string | null {
+  switch (semantic) {
+    case 'error':
+      return theme.danger;
+    case 'warn':
+      return theme.warn;
+    case 'info':
+      return theme.series[0] ?? theme.accent;
+    default:
+      return null;
+  }
+}
+
+/** Computes consistent colors, line styles, axis assignments, stats, and cleaned names for line/area series. */
 export function resolveLineSeriesVisuals(data: ChartBlockData, theme: ChartTheme): LineSeriesVisual[] {
   const series = data.series ?? [];
   const unit = data.unit || series[0]?.unit;
@@ -87,12 +108,14 @@ export function resolveLineSeriesVisuals(data: ChartBlockData, theme: ChartTheme
     const axis: 0 | 1 = axisUnits && s.axis === 1 ? 1 : 0;
     const peers = series.slice(0, idx).filter(row => (axisUnits && row.axis === 1 ? 1 : 0) === axis).length;
     const isLeftSignal = axisUnits ? axis === 0 : sUnit === '%' || sUnit === 'ratio';
+    const semanticColor = resolveSemanticColor(s.semantic, theme);
     const color =
       data.palette === 'signals'
-        ? (isLeftSignal ? warmPalette[peers % warmPalette.length] : coolPalette[peers % coolPalette.length])
-        : data.palette === 'capacity'
-          ? capPalette[idx % capPalette.length]
-          : seriesColor(theme, idx);
+        ? (s.semantic === 'error' ? theme.danger : isLeftSignal ? warmPalette[peers % warmPalette.length] : coolPalette[peers % coolPalette.length])
+        : semanticColor ??
+          (data.palette === 'capacity'
+            ? capPalette[idx % capPalette.length]
+            : seriesColor(theme, idx));
     const dash: 'solid' | 'dashed' | 'dotted' = data.palette === 'signals' ? dashCycle[peers % dashCycle.length] : 'solid';
 
     let name = cleanSeriesLabel(s.label, s.labels, sUnit, idx);
@@ -101,15 +124,45 @@ export function resolveLineSeriesVisuals(data: ChartBlockData, theme: ChartTheme
     if (count > 0) name = `${name} #${count + 1}`;
 
     let lastValue: number | null = null;
-    for (let i = s.points.length - 1; i >= 0; i -= 1) {
-      const v = s.points[i]?.[1];
+    let maxValue: number | null = null;
+    let maxAt: number | null = null;
+    let minValue: number | null = null;
+    let sum = 0;
+    let validCount = 0;
+    for (let i = 0; i < s.points.length; i += 1) {
+      const pt = s.points[i];
+      const ts = pt?.[0];
+      const v = pt?.[1];
       if (typeof v === 'number' && Number.isFinite(v)) {
         lastValue = v;
-        break;
+        if (maxValue === null || v > maxValue) {
+          maxValue = v;
+          maxAt = typeof ts === 'number' ? ts : null;
+        }
+        if (minValue === null || v < minValue) {
+          minValue = v;
+        }
+        sum += v;
+        validCount += 1;
       }
     }
+    const avgValue = validCount > 0 ? sum / validCount : null;
 
-    return { index: idx, name, axis, unit: sUnit, color, dash, lastValue };
+    return {
+      index: idx,
+      name,
+      axis,
+      unit: sUnit,
+      color,
+      dash,
+      lastValue,
+      maxValue,
+      maxAt,
+      minValue,
+      avgValue,
+      semantic: s.semantic,
+      polarity: s.polarity,
+    };
   });
 }
 
@@ -117,21 +170,29 @@ function buildLineOrAreaOption(
   data: ChartBlockData,
   filled: boolean,
   theme: ChartTheme,
-  opts: Pick<CompileChartOpts, 'timezone' | 'compact' | 'hiddenSeries' | 'externalLegend'>,
+  opts: Pick<CompileChartOpts, 'timezone' | 'compact' | 'hiddenSeries' | 'externalLegend' | 'exportMode' | 'showPeakMarker'>,
 ): CompiledChartOption | null {
   const series = data.series ?? [];
   const validValues: number[] = [];
+  const axis0Values: number[] = [];
+  const axis1Values: number[] = [];
   const timestamps: number[] = [];
-  for (const s of series) {
+  const visuals = resolveLineSeriesVisuals(data, theme);
+
+  series.forEach((s, idx) => {
+    const axis = visuals[idx]?.axis ?? 0;
     for (const [ts, v] of s.points) {
       timestamps.push(ts);
-      if (v !== null && Number.isFinite(v)) validValues.push(v);
+      if (v !== null && Number.isFinite(v)) {
+        validValues.push(v);
+        if (axis === 1) axis1Values.push(v);
+        else axis0Values.push(v);
+      }
     }
-  }
+  });
   if (series.length === 0 || validValues.length === 0 || timestamps.length === 0) return null;
 
-  const { timezone, compact, hiddenSeries, externalLegend } = opts;
-  const visuals = resolveLineSeriesVisuals(data, theme);
+  const { timezone, compact, hiddenSeries, externalLegend, exportMode = false, showPeakMarker = true } = opts;
   const minT = Math.min(...timestamps);
   const maxT = Math.max(...timestamps);
   const spanMs = Math.max(0, maxT - minT);
@@ -151,6 +212,28 @@ function buildLineOrAreaOption(
     }
   }
 
+  // Pick at most one peak series per axis when there is a meaningful non-flat peak > 0.
+  const peakSeriesIndexByAxis = new Map<0 | 1, number>();
+  if (showPeakMarker) {
+    for (const axis of [0, 1] as const) {
+      let bestIdx = -1;
+      let bestVal = -Infinity;
+      visuals.forEach((v, idx) => {
+        if (v.axis !== axis) return;
+        if (v.maxValue === null || v.maxAt === null || v.maxValue <= 0) return;
+        if (v.minValue !== null && v.maxValue <= v.minValue) return;
+        if (v.maxValue > bestVal) {
+          bestVal = v.maxValue;
+          bestIdx = idx;
+        }
+      });
+      if (bestIdx >= 0) peakSeriesIndexByAxis.set(axis, bestIdx);
+    }
+  }
+
+  const gridLineColor = theme.gridLine ?? theme.panel2;
+  const axisFontSize = exportMode ? 12 : 10;
+
   const echartsSeries = series.map((s, idx) => {
     const vis = visuals[idx];
     const sUnit = vis.unit;
@@ -165,7 +248,7 @@ function buildLineOrAreaOption(
               formatter: () => safeRichText(formatMetricValue(thresholdVal, sUnit)),
               color: theme.warn,
               fontFamily: theme.fontMono,
-              fontSize: 10,
+              fontSize: exportMode ? 11 : 10,
               position: 'insideEndTop' as const,
             },
             data: [{ yAxis: thresholdVal }],
@@ -181,6 +264,38 @@ function buildLineOrAreaOption(
           }
         : undefined;
 
+    const showPeak = peakSeriesIndexByAxis.get(vis.axis) === idx && vis.maxValue !== null && vis.maxAt !== null;
+    const markPoint = showPeak
+      ? {
+          silent: true,
+          symbol: 'circle',
+          symbolSize: exportMode ? 8 : 6,
+          itemStyle: { color: vis.color, borderColor: theme.panel, borderWidth: 2 },
+          label: {
+            show: true,
+            position: 'top' as const,
+            distance: 6,
+            formatter: () => {
+              const valStr = formatMetricValue(vis.maxValue!, sUnit);
+              if (exportMode && vis.maxAt !== null) {
+                return safeRichText(`${valStr} @ ${formatTimePoint(vis.maxAt, timezone, includeDate)}`);
+              }
+              return safeRichText(valStr);
+            },
+            color: theme.text,
+            backgroundColor: theme.panel,
+            borderColor: vis.color,
+            borderWidth: 1,
+            borderRadius: 4,
+            padding: exportMode ? [3, 7] : [2, 5],
+            fontFamily: theme.fontMono,
+            fontSize: exportMode ? 11.5 : 10,
+            fontWeight: 600,
+          },
+          data: [{ coord: [vis.maxAt!, vis.maxValue!] }],
+        }
+      : undefined;
+
     const showArea = filled || series.length === 1;
     return {
       name: vis.name,
@@ -191,7 +306,7 @@ function buildLineOrAreaOption(
       smooth: false,
       connectNulls: false,
       lineStyle: {
-        width: 1.8,
+        width: exportMode ? 2.4 : 1.8,
         color: vis.color,
         type: data.palette === 'signals' ? vis.dash : undefined,
       },
@@ -209,39 +324,51 @@ function buildLineOrAreaOption(
                 { offset: 1, color: theme.bg },
               ],
             },
-            opacity: filled ? 0.22 : 0.08,
+            opacity: filled ? (exportMode ? 0.18 : 0.22) : 0.08,
           }
         : undefined,
       emphasis: { focus: 'series' as const },
       markLine,
       markArea,
+      markPoint,
       data: s.points.map(([ts, v]) => [ts, v]),
     };
   });
 
-  const valueAxis = (axisUnit: string | undefined, color: string, right = false) => ({
+  const nonNegAxis0 = axis0Values.length === 0 || axis0Values.every(v => v >= 0);
+  const nonNegAxis1 = axis1Values.length === 0 || axis1Values.every(v => v >= 0);
+
+  const valueAxis = (axisUnit: string | undefined, color: string, right = false, minZero = true) => ({
     type: 'value' as const,
     position: right ? 'right' as const : 'left' as const,
+    min: minZero ? 0 : undefined,
     name: axisUnits ? formatUnitLabel(axisUnit) || undefined : undefined,
-    nameTextStyle: { color, fontFamily: theme.fontMono, fontSize: 10 },
+    nameGap: exportMode ? 14 : 10,
+    nameTextStyle: { color, fontFamily: theme.fontMono, fontSize: axisFontSize },
     splitNumber: 4,
     minInterval: valueAxisInterval(axisUnit),
     axisLine: { show: false },
     axisTick: { show: false },
-    splitLine: { show: !right, lineStyle: { color: theme.panel2, type: 'dashed' as const } },
+    splitLine: {
+      show: !right,
+      lineStyle: { color: gridLineColor, type: exportMode ? 'solid' as const : 'dashed' as const, width: 1 },
+    },
     axisLabel: {
       color,
       fontFamily: theme.fontMono,
-      fontSize: 10,
+      fontSize: axisFontSize,
       formatter: (val: number) => safeRichText(formatMetricValue(val, axisUnit)),
     },
   });
+
+  const hasPeak = peakSeriesIndexByAxis.size > 0;
 
   return {
     needsSankey: false,
     height: compact ? 184 : 238,
     summaryText: `${series.length} series, ${validValues.length} samples`,
     option: {
+      animation: exportMode ? false : undefined,
       color: theme.series,
       tooltip: {
         ...baseTooltip(theme),
@@ -290,15 +417,26 @@ function buildLineOrAreaOption(
               itemWidth: 10,
               itemHeight: 3,
               selected,
-              textStyle: { color: theme.muted, fontFamily: theme.fontSans, fontSize: 11 },
+              textStyle: { color: theme.muted, fontFamily: theme.fontSans, fontSize: exportMode ? 12 : 11 },
             }
           : undefined,
       grid: {
-        top: externalLegend ? (axisUnits ? 28 : 14) : axisUnits ? 48 : showLegend ? 32 : 14,
-        right: axisUnits ? 12 : 14,
-        bottom: 22,
+        top: exportMode
+          ? (axisUnits ? 44 : hasPeak ? 36 : 22)
+          : externalLegend
+            ? (axisUnits ? (hasPeak ? 38 : 28) : (hasPeak ? 28 : 14))
+            : axisUnits
+              ? 48
+              : showLegend
+                ? 36
+                : hasPeak
+                  ? 28
+                  : 14,
+        right: axisUnits ? 14 : 16,
+        bottom: exportMode ? 24 : 22,
         left: 10,
-        containLabel: true,
+        outerBoundsMode: 'same',
+        outerBoundsContain: 'axisLabel',
       },
       xAxis: {
         type: 'time',
@@ -309,14 +447,17 @@ function buildLineOrAreaOption(
         axisLabel: {
           color: theme.dim,
           fontFamily: theme.fontMono,
-          fontSize: 10,
+          fontSize: axisFontSize,
           hideOverlap: true,
           formatter: (val: number) => safeRichText(formatTimePoint(val, timezone, includeDate)),
         },
       },
       yAxis: axisUnits
-        ? [valueAxis(axisUnits[0], theme.danger), valueAxis(axisUnits[1], theme.accent, true)]
-        : valueAxis(unit, theme.dim),
+        ? [
+            valueAxis(axisUnits[0], theme.danger, false, nonNegAxis0),
+            valueAxis(axisUnits[1], theme.accent, true, nonNegAxis1),
+          ]
+        : valueAxis(unit, theme.dim, false, nonNegAxis0),
       series: echartsSeries,
     },
   };
@@ -327,6 +468,7 @@ function buildBarOption(
   stacked: boolean,
   theme: ChartTheme,
   compact?: boolean,
+  exportMode = false,
 ): CompiledChartOption | null {
   const rows = data.categories ?? [];
   if (rows.length === 0) return null;
@@ -334,12 +476,14 @@ function buildBarOption(
   const labels: string[] = [];
   const labelKeys = new Map<string, string>();
   const seriesNames: string[] = [];
+  const seriesSemantic = new Map<string, string>();
   const matrix = new Map<string, Map<string, number>>();
   for (const r of rows) {
     if (!labels.includes(r.label)) labels.push(r.label);
     if (r.key) labelKeys.set(r.label, r.key);
     const sName = r.series || 'value';
     if (!seriesNames.includes(sName)) seriesNames.push(sName);
+    if (r.semantic && !seriesSemantic.has(sName)) seriesSemantic.set(sName, r.semantic);
     const g = matrix.get(r.label) ?? new Map<string, number>();
     g.set(sName, (g.get(sName) ?? 0) + r.value);
     matrix.set(r.label, g);
@@ -350,6 +494,9 @@ function buildBarOption(
   const highlightIds = new Set(data.highlight?.ids ?? []);
   const thresholdVal = resolveThreshold(data);
   const showLegend = seriesNames.length > 1;
+  const isPercentFixed = data.scale === 'percent_fixed' && !stacked;
+  const gridLineColor = theme.gridLine ?? theme.panel2;
+  const axisFontSize = exportMode ? 12 : 10;
 
   const catAxis = {
     type: 'category' as const,
@@ -360,66 +507,132 @@ function buildBarOption(
     axisLabel: {
       color: theme.muted,
       fontFamily: theme.fontSans,
-      fontSize: 11,
-      width: horizontal ? 116 : 86,
+      fontSize: exportMode ? 12 : 11,
+      width: horizontal ? 128 : 86,
       overflow: 'truncate' as const,
       hideOverlap: !horizontal,
     },
   };
   const valAxis = {
     type: 'value' as const,
+    min: isPercentFixed ? 0 : undefined,
+    max: isPercentFixed ? 100 : undefined,
+    interval: isPercentFixed ? 25 : undefined,
     splitNumber: 4,
-    minInterval: valueAxisInterval(unit),
+    minInterval: isPercentFixed ? undefined : valueAxisInterval(unit),
     axisLine: { show: false },
     axisTick: { show: false },
-    splitLine: { lineStyle: { color: theme.panel2, type: 'dashed' as const } },
+    splitLine: {
+      lineStyle: { color: gridLineColor, type: exportMode ? 'solid' as const : 'dashed' as const, width: 1 },
+    },
     axisLabel: {
       color: theme.dim,
       fontFamily: theme.fontMono,
-      fontSize: 10,
+      fontSize: axisFontSize,
       formatter: (val: number) => safeRichText(formatMetricValue(val, unit)),
     },
   };
 
+  const extraThresholds = data.thresholds ?? [];
+  const thresholdLines: Record<string, unknown>[] = [];
+  if (thresholdVal !== null) {
+    thresholdLines.push({
+      [horizontal ? 'xAxis' : 'yAxis']: thresholdVal,
+      lineStyle: { color: theme.warn, type: 'dashed' as const, width: 1.2 },
+      label: {
+        show: true,
+        formatter: () => safeRichText(formatMetricValue(thresholdVal, unit)),
+        color: theme.warn,
+        fontFamily: theme.fontMono,
+        fontSize: exportMode ? 11 : 10,
+        position: 'insideEndTop' as const,
+      },
+    });
+  } else if (extraThresholds.length > 0) {
+    for (const thr of extraThresholds) {
+      const thrColor = thr.tone === 'bad' ? theme.danger : thr.tone === 'warn' ? theme.warn : theme.accent;
+      thresholdLines.push({
+        [horizontal ? 'xAxis' : 'yAxis']: thr.value,
+        lineStyle: { color: thrColor, type: 'dashed' as const, width: 1.2 },
+        label: {
+          show: true,
+          formatter: () => safeRichText(formatMetricValue(thr.value, thr.unit || unit)),
+          color: thrColor,
+          fontFamily: theme.fontMono,
+          fontSize: exportMode ? 11 : 10,
+          position: 'insideEndTop' as const,
+        },
+      });
+    }
+  }
+
   const echartsSeries = seriesNames.map((sName, idx) => {
-    const color = data.palette === 'rank' ? theme.accent : seriesColor(theme, idx);
+    const semanticColor = resolveSemanticColor(seriesSemantic.get(sName), theme);
+    const color = semanticColor ?? (data.palette === 'rank' ? theme.accent : seriesColor(theme, idx));
     return {
       name: sName,
       type: 'bar' as const,
       stack: stacked ? 'total' : undefined,
       barMaxWidth: 26,
+      showBackground: isPercentFixed,
+      backgroundStyle: isPercentFixed
+        ? { color: theme.panel2, borderRadius: horizontal ? [0, 4, 4, 0] : [4, 4, 0, 0] }
+        : undefined,
+      label: isPercentFixed
+        ? {
+            show: true,
+            position: horizontal ? 'right' as const : 'top' as const,
+            distance: 6,
+            color: theme.text,
+            fontFamily: theme.fontMono,
+            fontSize: exportMode ? 12 : 11,
+            fontWeight: 600,
+            formatter: (raw: unknown) => {
+              const entry = raw as { value?: number | { value?: number } };
+              const num = typeof entry.value === 'number' ? entry.value : (entry.value?.value ?? 0);
+              return safeRichText(formatMetricValue(num, unit));
+            },
+          }
+        : undefined,
       itemStyle: {
         color,
         borderRadius: stacked ? 0 : horizontal ? [0, 3, 3, 0] : [3, 3, 0, 0],
       },
       markLine:
-        idx === 0 && thresholdVal !== null
+        idx === 0 && thresholdLines.length > 0
           ? {
               silent: true,
               symbol: 'none',
-              lineStyle: { color: theme.warn, type: 'dashed' as const, width: 1.2 },
-              data: [horizontal ? { xAxis: thresholdVal } : { yAxis: thresholdVal }],
+              data: thresholdLines,
             }
           : undefined,
       data: labels.map((label) => {
         const v = matrix.get(label)?.get(sName) ?? 0;
         const key = labelKeys.get(label) || label;
         const isHl = highlightIds.has(key) || highlightIds.has(label);
-        if (!isHl) return v;
-        return {
-          value: v,
-          itemStyle: {
-            color: theme.accent,
-            borderColor: theme.text,
-            borderWidth: 1,
-          },
-        };
+        if (isHl) {
+          return {
+            value: v,
+            itemStyle: {
+              color: theme.accent,
+              borderColor: theme.text,
+              borderWidth: 1,
+            },
+          };
+        }
+        if (isPercentFixed && seriesNames.length === 1 && extraThresholds.length > 0) {
+          const itemColor = v >= 90 ? theme.danger : v >= 80 ? theme.warn : color;
+          if (itemColor !== color) {
+            return { value: v, itemStyle: { color: itemColor } };
+          }
+        }
+        return v;
       }),
     };
   });
 
   const dynHeight = horizontal
-    ? Math.max(compact ? 175 : 210, Math.min(380, labels.length * 28 + (showLegend ? 56 : 34)))
+    ? Math.max(compact ? 175 : 210, Math.min(380, labels.length * 30 + (showLegend ? 56 : 36)))
     : compact
       ? 185
       : 228;
@@ -429,6 +642,7 @@ function buildBarOption(
     height: dynHeight,
     summaryText: `${labels.length} categories`,
     option: {
+      animation: exportMode ? false : undefined,
       color: theme.series,
       tooltip: {
         ...baseTooltip(theme),
@@ -454,15 +668,16 @@ function buildBarOption(
             type: 'scroll',
             itemWidth: 10,
             itemHeight: 10,
-            textStyle: { color: theme.muted, fontFamily: theme.fontSans, fontSize: 11 },
+            textStyle: { color: theme.muted, fontFamily: theme.fontSans, fontSize: exportMode ? 12 : 11 },
           }
         : undefined,
       grid: {
-        top: showLegend ? 32 : 14,
-        right: 16,
+        top: showLegend ? 32 : isPercentFixed && !horizontal ? 24 : 14,
+        right: horizontal && isPercentFixed ? (exportMode ? 64 : 54) : 16,
         bottom: 18,
         left: 10,
-        containLabel: true,
+        outerBoundsMode: 'same',
+        outerBoundsContain: 'axisLabel',
       },
       xAxis: horizontal ? valAxis : catAxis,
       yAxis: horizontal ? catAxis : valAxis,
@@ -477,6 +692,7 @@ function buildPieOption(
   theme: ChartTheme,
   resolveSliceLabel: (key?: string, fallback?: string) => string,
   compact?: boolean,
+  exportMode = false,
 ): CompiledChartOption | null {
   const slices = data.slices ?? [];
   const total = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0);
@@ -509,6 +725,7 @@ function buildPieOption(
     height: compact ? 190 : 228,
     summaryText: `${slices.length} slices, total ${formatNumber(total)}`,
     option: {
+      animation: exportMode ? false : undefined,
       tooltip: {
         ...baseTooltip(theme),
         trigger: 'item',
@@ -525,7 +742,7 @@ function buildPieOption(
         type: 'scroll',
         itemWidth: 10,
         itemHeight: 10,
-        textStyle: { color: theme.muted, fontFamily: theme.fontSans, fontSize: 11 },
+        textStyle: { color: theme.muted, fontFamily: theme.fontSans, fontSize: exportMode ? 12 : 11 },
       },
       series: [
         {
@@ -557,6 +774,7 @@ function buildHeatmapOption(
   theme: ChartTheme,
   timezone: string | undefined,
   compact?: boolean,
+  exportMode = false,
 ): CompiledChartOption | null {
   const pts = data.points ?? [];
   if (pts.length === 0) return null;
@@ -592,6 +810,7 @@ function buildHeatmapOption(
     height: Math.max(compact ? 185 : 220, Math.min(360, ys.length * 26 + 70)),
     summaryText: `${xs.length} × ${ys.length} heatmap`,
     option: {
+      animation: exportMode ? false : undefined,
       tooltip: {
         ...baseTooltip(theme),
         trigger: 'item',
@@ -607,7 +826,8 @@ function buildHeatmapOption(
         right: 16,
         bottom: 42,
         left: 10,
-        containLabel: true,
+        outerBoundsMode: 'same',
+        outerBoundsContain: 'axisLabel',
       },
       xAxis: {
         type: 'category',
@@ -615,7 +835,7 @@ function buildHeatmapOption(
         axisLine: { lineStyle: { color: theme.line } },
         axisTick: { show: false },
         splitArea: { show: false },
-        axisLabel: { color: theme.dim, fontFamily: theme.fontMono, fontSize: 10, hideOverlap: true, formatter: formatX },
+        axisLabel: { color: theme.dim, fontFamily: theme.fontMono, fontSize: exportMode ? 12 : 10, hideOverlap: true, formatter: formatX },
       },
       yAxis: {
         type: 'category',
@@ -623,7 +843,7 @@ function buildHeatmapOption(
         axisLine: { lineStyle: { color: theme.line } },
         axisTick: { show: false },
         splitArea: { show: false },
-        axisLabel: { color: theme.muted, fontFamily: theme.fontSans, fontSize: 11, width: 100, overflow: 'truncate' },
+        axisLabel: { color: theme.muted, fontFamily: theme.fontSans, fontSize: exportMode ? 12 : 11, width: 100, overflow: 'truncate' },
       },
       visualMap: {
         min: minVal,
@@ -634,7 +854,7 @@ function buildHeatmapOption(
         itemWidth: 10,
         itemHeight: 96,
         text: [formatMetricValue(maxVal, data.unit), formatMetricValue(minVal, data.unit)],
-        textStyle: { color: theme.dim, fontFamily: theme.fontMono, fontSize: 10 },
+        textStyle: { color: theme.dim, fontFamily: theme.fontMono, fontSize: exportMode ? 11 : 10 },
         inRange: {
           color: data.palette === 'heat' ? [theme.panel2, theme.accent] : [theme.panel2, theme.accent, theme.warn, theme.danger],
         },
@@ -665,6 +885,7 @@ function buildGaugeOption(
   kind: 'gauge' | 'progress',
   theme: ChartTheme,
   compact?: boolean,
+  exportMode = false,
 ): CompiledChartOption | null {
   const field = data.field;
   if (!field || field.state !== 'ok' || typeof field.value !== 'number') return null;
@@ -692,6 +913,7 @@ function buildGaugeOption(
     height: compact ? 165 : 196,
     summaryText: formattedVal,
     option: {
+      animation: exportMode ? false : undefined,
       tooltip: {
         ...baseTooltip(theme),
         trigger: 'item',
@@ -722,9 +944,9 @@ function buildGaugeOption(
           axisLabel: { show: false },
           title: { show: false },
           detail: {
-            valueAnimation: true,
+            valueAnimation: !exportMode,
             offsetCenter: [0, kind === 'progress' ? '-12%' : '4%'],
-            fontSize: 22,
+            fontSize: exportMode ? 24 : 22,
             fontWeight: 600,
             fontFamily: theme.fontMono,
             color: theme.text,
@@ -742,6 +964,7 @@ function buildScatterOption(
   theme: ChartTheme,
   timezone: string | undefined,
   compact?: boolean,
+  exportMode = false,
 ): CompiledChartOption | null {
   const pts = data.points ?? [];
   if (pts.length === 0) return null;
@@ -769,6 +992,7 @@ function buildScatterOption(
     height: compact ? 190 : 236,
     summaryText: `${pts.length} points across ${seriesEntries.length} series`,
     option: {
+      animation: exportMode ? false : undefined,
       color: theme.series,
       tooltip: {
         ...baseTooltip(theme),
@@ -800,17 +1024,18 @@ function buildScatterOption(
         right: 16,
         bottom: 24,
         left: 10,
-        containLabel: true,
+        outerBoundsMode: 'same',
+        outerBoundsContain: 'axisLabel',
       },
       xAxis: {
         type: numericX ? (timeX ? 'time' : 'value') : 'category',
         axisLine: { lineStyle: { color: theme.line } },
         axisTick: { lineStyle: { color: theme.lineStrong } },
-        splitLine: { lineStyle: { color: theme.panel2, type: 'dashed' } },
+        splitLine: { lineStyle: { color: theme.gridLine ?? theme.panel2, type: exportMode ? 'solid' : 'dashed' } },
         axisLabel: {
           color: theme.dim,
           fontFamily: theme.fontMono,
-          fontSize: 10,
+          fontSize: exportMode ? 12 : 10,
           hideOverlap: true,
           formatter: timeX
             ? (val: number) => safeRichText(formatTimePoint(val, timezone, true))
@@ -822,11 +1047,11 @@ function buildScatterOption(
         minInterval: numericY ? valueAxisInterval(data.unit) : undefined,
         axisLine: { show: false },
         axisTick: { show: false },
-        splitLine: { lineStyle: { color: theme.panel2, type: 'dashed' } },
+        splitLine: { lineStyle: { color: theme.gridLine ?? theme.panel2, type: exportMode ? 'solid' : 'dashed' } },
         axisLabel: {
           color: theme.dim,
           fontFamily: theme.fontMono,
-          fontSize: 10,
+          fontSize: exportMode ? 12 : 10,
           formatter: numericY
             ? (val: number) => safeRichText(formatMetricValue(val, data.unit))
             : undefined,
@@ -852,6 +1077,7 @@ function buildSankeyOption(
   data: ChartBlockData,
   theme: ChartTheme,
   compact?: boolean,
+  exportMode = false,
 ): CompiledChartOption | null {
   const rawLinks = data.links ?? [];
   if (rawLinks.length === 0) return null;
@@ -908,6 +1134,7 @@ function buildSankeyOption(
     height: Math.max(compact ? 200 : 248, Math.min(380, nodes.length * 24 + 40)),
     summaryText: `${nodes.length} nodes, ${links.length} flows`,
     option: {
+      animation: exportMode ? false : undefined,
       tooltip: {
         ...baseTooltip(theme),
         trigger: 'item',
@@ -970,22 +1197,22 @@ export function compileChartOption(
     case 'area':
       return buildLineOrAreaOption(data, true, theme, opts);
     case 'bar':
-      return buildBarOption(data, Boolean(data.stack), theme, opts.compact);
+      return buildBarOption(data, Boolean(data.stack), theme, opts.compact, opts.exportMode);
     case 'stacked_bar':
-      return buildBarOption(data, true, theme, opts.compact);
+      return buildBarOption(data, true, theme, opts.compact, opts.exportMode);
     case 'pie':
-      return buildPieOption(data, false, theme, opts.resolveSliceLabel, opts.compact);
+      return buildPieOption(data, false, theme, opts.resolveSliceLabel, opts.compact, opts.exportMode);
     case 'donut':
-      return buildPieOption(data, true, theme, opts.resolveSliceLabel, opts.compact);
+      return buildPieOption(data, true, theme, opts.resolveSliceLabel, opts.compact, opts.exportMode);
     case 'heatmap':
-      return buildHeatmapOption(data, theme, opts.timezone, opts.compact);
+      return buildHeatmapOption(data, theme, opts.timezone, opts.compact, opts.exportMode);
     case 'gauge':
     case 'progress':
-      return buildGaugeOption(data, kind, theme, opts.compact);
+      return buildGaugeOption(data, kind, theme, opts.compact, opts.exportMode);
     case 'scatter':
-      return buildScatterOption(data, theme, opts.timezone, opts.compact);
+      return buildScatterOption(data, theme, opts.timezone, opts.compact, opts.exportMode);
     case 'sankey':
-      return buildSankeyOption(data, theme, opts.compact);
+      return buildSankeyOption(data, theme, opts.compact, opts.exportMode);
     default:
       return null;
   }

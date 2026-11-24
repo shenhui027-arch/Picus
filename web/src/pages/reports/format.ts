@@ -156,8 +156,29 @@ export function formatUnitLabel(unit?: string): string {
   return u;
 }
 
+/** Determines uniform decimal precision across a percentage/ratio table column. */
+export function computeColumnPercentDigits(values: number[], isRatio: boolean): number {
+  let digits = 0;
+  for (const raw of values) {
+    if (!Number.isFinite(raw) || raw === 0) continue;
+    const pct = isRatio && Math.abs(raw) <= 1 ? raw * 100 : raw;
+    if (Math.abs(pct - Math.round(pct)) >= 1e-6) {
+      if (Math.abs(pct * 10 - Math.round(pct * 10)) >= 1e-6) {
+        return 2;
+      }
+      digits = 1;
+    }
+  }
+  return digits;
+}
+
 /** Formats a resolved scalar metric with its unit for display in stats, kv, comparison, and tables. */
-export function formatMetricValue(value: unknown, unit?: string, empty = '—'): string {
+export function formatMetricValue(
+  value: unknown,
+  unit?: string,
+  empty = '—',
+  opts?: { fixedFractionDigits?: number },
+): string {
   if (value === null || value === undefined || value === '') return empty;
   if (typeof value === 'string') return value;
   if (typeof value === 'boolean') return value ? 'true' : 'false';
@@ -169,6 +190,10 @@ export function formatMetricValue(value: unknown, unit?: string, empty = '—'):
     return formatSpan(value);
   }
   if (u === 's') {
+    if (value !== 0 && Math.abs(value) < 1) {
+      const ms = value * 1000;
+      return `${formatNumber(ms, { maximumFractionDigits: Math.abs(ms) < 10 ? 1 : 0 })} ms`;
+    }
     if (Math.abs(value) < 60) return `${formatNumber(value, { maximumFractionDigits: Math.abs(value) < 10 ? 2 : 1 })} s`;
     return formatSpan(value * 1000);
   }
@@ -180,16 +205,28 @@ export function formatMetricValue(value: unknown, unit?: string, empty = '—'):
   }
   if (u === 'ratio') {
     const pct = value * 100;
-    const digits = Math.abs(pct) > 0 && Math.abs(pct) < 10 ? 2 : 1;
-    return `${formatNumber(pct, { maximumFractionDigits: digits })}%`;
+    const digits = opts?.fixedFractionDigits ?? (Math.abs(pct) > 0 && Math.abs(pct) < 10 ? 2 : 1);
+    const numOpts =
+      opts?.fixedFractionDigits !== undefined
+        ? { minimumFractionDigits: digits, maximumFractionDigits: digits }
+        : { maximumFractionDigits: digits };
+    return `${formatNumber(pct, numOpts)}%`;
   }
   if (u === '%') {
-    const digits = Math.abs(value) > 0 && Math.abs(value) < 10 ? 2 : 1;
-    return `${formatNumber(value, { maximumFractionDigits: digits })}%`;
+    const digits = opts?.fixedFractionDigits ?? (Math.abs(value) > 0 && Math.abs(value) < 10 ? 2 : 1);
+    const numOpts =
+      opts?.fixedFractionDigits !== undefined
+        ? { minimumFractionDigits: digits, maximumFractionDigits: digits }
+        : { maximumFractionDigits: digits };
+    return `${formatNumber(value, numOpts)}%`;
   }
   if (u === 'pp') {
-    const digits = Math.abs(value) > 0 && Math.abs(value) < 10 ? 2 : 1;
-    return `${formatNumber(value, { maximumFractionDigits: digits })} pp`;
+    const digits = opts?.fixedFractionDigits ?? (Math.abs(value) > 0 && Math.abs(value) < 10 ? 2 : 1);
+    const numOpts =
+      opts?.fixedFractionDigits !== undefined
+        ? { minimumFractionDigits: digits, maximumFractionDigits: digits }
+        : { maximumFractionDigits: digits };
+    return `${formatNumber(value, numOpts)} pp`;
   }
   if (u === 'count') {
     return formatNumber(value, { maximumFractionDigits: 0 });

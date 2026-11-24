@@ -1,5 +1,5 @@
 import { ChevronRight, ExternalLink, Search } from 'lucide-react';
-import { lazy, Suspense, useId, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatClock } from '../../../lib/format';
@@ -9,9 +9,11 @@ import { useTimezone, formatTime } from '../../incidents/time';
 import { formatSpan } from '../../investigate/format';
 import { CopyButton, Expand } from '../../mcp/parts';
 import { TraceWaterfall } from '../../telemetry/TraceWaterfall';
-import { cleanSeriesLabel, extractInlineRefs, formatMetricValue } from '../format';
+import { cleanSeriesLabel, extractInlineRefs, formatMetricValue, formatUnitLabel } from '../format';
 import { usePageLabels } from '../labels';
 import { PreviewChartSvg } from './chart/PreviewChartSvg';
+import type { LineSeriesVisual } from './chart/buildOption';
+import type { PrerenderedChart } from './chart/ssrChart';
 import { RefChips, usePageRenderContext } from './RichText';
 import type {
   ChartBlockData,
@@ -546,7 +548,7 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
         </svg>
       </div>
       {!staticMode && data.path && (
-        <div className="flex justify-end">
+        <div className="flex justify-end print:hidden" data-export-hide="">
           <Link to={data.path} className="inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline">
             <span>{t('topology.openFull')}</span>
             <ExternalLink size={12} aria-hidden />
@@ -606,7 +608,7 @@ export function WaterfallBlock({
             {data.duration_ms !== undefined && <span className="ml-2 text-fg">{formatSpan(data.duration_ms)}</span>}
           </span>
           {!staticMode && data.path && (
-            <Link to={data.path} className="inline-flex items-center gap-1 font-medium text-accent-fg hover:underline">
+            <Link to={data.path} data-export-hide="" className="inline-flex items-center gap-1 font-medium text-accent-fg hover:underline print:hidden">
               <span>{t('waterfall.openTrace')}</span>
               <ExternalLink size={12} aria-hidden />
             </Link>
@@ -911,9 +913,131 @@ export function SparklineBlock({ data, compact }: { data: ChartBlockData; compac
   return <LineOrAreaChart data={data} filled={(data.series?.length ?? 0) <= 1} compact={compact} />;
 }
 
+function StaticSeriesLegend({
+  visuals,
+  axisUnits,
+}: {
+  visuals: LineSeriesVisual[];
+  axisUnits?: [string, string];
+}) {
+  const { t } = useTranslation('reports');
+  if (visuals.length === 0) return null;
+
+  return (
+    <div className="report-static-legend overflow-x-auto border-t border-panel-2/80 pt-2">
+      <table className="w-full border-collapse text-[11.5px]">
+        <thead>
+          <tr className="text-left text-[10.5px] font-medium text-dim">
+            <th className="py-0.5 pr-3 font-medium">{t('chart.legend.series')}</th>
+            <th className="py-0.5 px-2 text-right font-medium">{t('chart.legend.last')}</th>
+            <th className="py-0.5 px-2 text-right font-medium">{t('chart.legend.peak')}</th>
+            <th className="py-0.5 pl-2 text-right font-medium">{t('chart.legend.avg')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {visuals.map(vis => {
+            const unitTag = axisUnits ? formatUnitLabel(vis.unit) : '';
+            return (
+              <tr key={vis.name} className="border-t border-panel-2/50">
+                <td className="py-1 pr-3">
+                  <span className="inline-flex items-center gap-2">
+                    <span
+                      aria-hidden
+                      className="inline-block h-0.5 w-3.5 shrink-0 rounded-full"
+                      style={{
+                        backgroundColor: vis.dash === 'solid' ? vis.color : 'transparent',
+                        borderTop: vis.dash !== 'solid' ? `2px ${vis.dash} ${vis.color}` : undefined,
+                      }}
+                    />
+                    <span className="font-medium text-muted">{vis.name}</span>
+                    {unitTag && (
+                      <span className="font-mono text-[10px] text-dim">{`(${unitTag})`}</span>
+                    )}
+                  </span>
+                </td>
+                <td className="py-1 px-2 text-right font-mono font-semibold tabular-nums text-fg">
+                  {vis.lastValue === null ? '—' : formatMetricValue(vis.lastValue, vis.unit)}
+                </td>
+                <td className="py-1 px-2 text-right font-mono tabular-nums text-muted">
+                  {vis.maxValue === null ? '—' : formatMetricValue(vis.maxValue, vis.unit)}
+                </td>
+                <td className="py-1 pl-2 text-right font-mono tabular-nums text-muted">
+                  {vis.avgValue === null ? '—' : formatMetricValue(vis.avgValue, vis.unit)}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function StaticChartView({
+  data,
+  blockKey,
+  compact,
+}: {
+  data: ChartBlockData;
+  blockKey?: string;
+  compact?: boolean;
+}) {
+  const { resolveSliceLabel } = usePageLabels();
+  const { prerenderedCharts, exportTheme = 'light', timezone: pageTz } = usePageRenderContext();
+  const siteTz = useTimezone();
+  const timezone = pageTz || siteTz;
+
+  const pre = blockKey ? prerenderedCharts?.get(blockKey) : undefined;
+  const [asyncChart, setAsyncChart] = useState<PrerenderedChart | null>(null);
+
+  useEffect(() => {
+    if (pre) return;
+    let cancelled = false;
+    void import('./chart/ssrChart')
+      .then(({ renderSingleChartSvg }) =>
+        renderSingleChartSvg(data, {
+          theme: exportTheme,
+          width: 720,
+          compact,
+          timezone,
+          resolveSliceLabel,
+        }),
+      )
+      .then(rendered => {
+        if (!cancelled) setAsyncChart(rendered);
+      })
+      .catch(() => {
+        // Fallback to PreviewChartSvg below if SSR fails.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pre, data, exportTheme, compact, timezone, resolveSliceLabel]);
+
+  const rendered = pre ?? asyncChart;
+  if (!rendered) {
+    return <PreviewChartSvg data={data} compact={compact} staticMode />;
+  }
+
+  const isTimeSeries = rendered.kind === 'line' || rendered.kind === 'area';
+  return (
+    <div className="flex flex-col gap-2">
+      <div
+        className="report-ssr-chart w-full"
+        // Safe: SVG is produced locally by ECharts SVGRenderer from validated snapshot data.
+        dangerouslySetInnerHTML={{ __html: rendered.svg }}
+      />
+      {isTimeSeries && rendered.visuals.length > 0 && (
+        <StaticSeriesLegend visuals={rendered.visuals} axisUnits={data.axis_units} />
+      )}
+    </div>
+  );
+}
+
 /** Lazy-loaded full ECharts chart block (or synchronous SVG in thumbnail preview / static mode). */
 export function ChartBlock({
   data,
+  blockKey,
   compact,
   viewMode,
   onViewModeChange,
@@ -922,6 +1046,7 @@ export function ChartBlock({
   staticMode,
 }: {
   data: ChartBlockData;
+  blockKey?: string;
   compact?: boolean;
   viewMode?: 'chart' | 'table';
   onViewModeChange?: (mode: 'chart' | 'table') => void;
@@ -929,8 +1054,11 @@ export function ChartBlock({
   preview?: boolean;
   staticMode?: boolean;
 }) {
-  if (preview || staticMode) {
-    return <PreviewChartSvg data={data} compact={compact} staticMode={staticMode} />;
+  if (preview) {
+    return <PreviewChartSvg data={data} compact={compact} />;
+  }
+  if (staticMode) {
+    return <StaticChartView data={data} blockKey={blockKey} compact={compact} />;
   }
   return (
     <Suspense

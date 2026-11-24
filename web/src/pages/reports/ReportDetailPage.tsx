@@ -6,14 +6,16 @@ import {
   ChevronDown,
   Download,
   ExternalLink,
-  FileCode,
   GitCompare,
   Globe,
   History,
   Lock,
+  Moon,
+  Presentation,
   Printer,
   RotateCcw,
   Share2,
+  Sun,
   Trash2,
 } from 'lucide-react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -28,6 +30,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
   IconButton,
@@ -55,7 +58,7 @@ import {
 } from './api';
 import { PageView } from './blocks/PageView';
 import { downloadOfflineHtml } from './exportHtml';
-import { usePageLabels } from './labels';
+import { useEvidenceToolLabel, usePageLabels } from './labels';
 import './print.css';
 import { ReportPrintView } from './ReportPrintView';
 import { SaveTemplateDialog } from './SaveTemplateDialog';
@@ -82,6 +85,7 @@ function DetailSkeleton() {
 export function ReportDetailPage() {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
+  const toolLabel = useEvidenceToolLabel();
   const timezone = useTimezone();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -89,6 +93,7 @@ export function ReportDetailPage() {
   const { id: rawId, version: rawVersion } = useParams<{ id: string; version?: string }>();
   const [searchParams] = useSearchParams();
   const printMode = searchParams.get('print') === '1';
+  const printLayout = searchParams.get('layout') === 'document' ? 'document' : 'slides';
 
   const pageId = useMemo(() => {
     const n = Number.parseInt(rawId ?? '', 10);
@@ -172,12 +177,12 @@ export function ReportDetailPage() {
     });
   };
 
-  const handleDownloadHtml = async () => {
+  const handleDownloadHtml = async (theme: 'light' | 'dark' = 'light') => {
     if (!page || exportingHtml) return;
     setExportingHtml(true);
     try {
       const exported = await fetchVersionExport(page.id, page.version);
-      await downloadOfflineHtml(exported, queryClient);
+      await downloadOfflineHtml(exported, queryClient, { theme });
       toast({ title: t('export.htmlDownloaded'), tone: 'ok' });
     } catch (err) {
       toast({ title: describeError(err, t('export.exportFailed')), tone: 'bad' });
@@ -213,6 +218,7 @@ export function ReportDetailPage() {
           pageId={pageId}
           version={versionNum}
           backTo={`/reports/${pageId}/v/${versionNum}`}
+          initialLayout={printLayout}
         />
       );
     }
@@ -222,6 +228,7 @@ export function ReportDetailPage() {
           pageId={pageId}
           version={page.version}
           backTo={`/reports/${pageId}`}
+          initialLayout={printLayout}
         />
       );
     }
@@ -260,6 +267,12 @@ export function ReportDetailPage() {
     : page.partial
       ? t('personalTemplates.partialForbidden')
       : '';
+  const sourceSummary = useMemo(() => {
+    if (!page) return '';
+    const names = [...new Set((page.snapshot.sources ?? []).map(s => toolLabel(s.kind)).filter(Boolean))];
+    if (names.length <= 3) return names.join(' · ');
+    return `${names.slice(0, 3).join(' · ')} +${names.length - 3}`;
+  }, [page, toolLabel]);
 
   return (
     <Page className="print:block print:px-0">
@@ -275,13 +288,13 @@ export function ReportDetailPage() {
 
           <div className="flex flex-wrap items-center gap-1.5">
             {page && versionOptions.length > 0 && (
-              <div className="w-max shrink-0">
+              <div className="shrink-0">
                 <Select
                   value={String(page.version)}
                   onValueChange={handleVersionChange}
                 >
                   <SelectTrigger
-                    className="h-7 whitespace-nowrap font-mono text-xs"
+                    className="h-7 w-auto min-w-[7.5rem] whitespace-nowrap font-mono text-xs"
                     aria-label={t('detail.versionLabel')}
                   >
                     <SelectValue />
@@ -348,27 +361,52 @@ export function ReportDetailPage() {
                     <ChevronDown size={12} aria-hidden />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56">
-                  <DropdownMenuItem asChild className="h-auto min-h-8 py-2">
-                    <Link to={`/reports/${page.id}/v/${page.version}?print=1`}>
-                      <Printer size={14} aria-hidden className="shrink-0 text-muted" />
+                <DropdownMenuContent align="end" className="w-72">
+                  <DropdownMenuItem asChild className="items-start gap-2.5 py-2">
+                    <Link to={`/reports/${page.id}/v/${page.version}?print=1&layout=slides`}>
+                      <Presentation size={15} aria-hidden className="mt-0.5 shrink-0 text-accent-fg" />
                       <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                        <span>{t('export.pdf')}</span>
-                        <span className="text-[11px] text-dim">{t('export.pdfHint')}</span>
+                        <span className="font-medium">{t('export.pdfSlides')}</span>
+                        <span className="text-[11px] text-dim">{t('export.pdfSlidesHint')}</span>
                       </div>
                     </Link>
                   </DropdownMenuItem>
+                  <DropdownMenuItem asChild className="items-start gap-2.5 py-2">
+                    <Link to={`/reports/${page.id}/v/${page.version}?print=1&layout=document`}>
+                      <Printer size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
+                      <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
+                        <span>{t('export.pdfDoc')}</span>
+                        <span className="text-[11px] text-dim">{t('export.pdfDocHint')}</span>
+                      </div>
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem
-                    className="h-auto min-h-8 py-2"
+                    className="items-start gap-2.5 py-2"
                     disabled={exportingHtml}
-                    onSelect={() => void handleDownloadHtml()}
+                    onSelect={() => void handleDownloadHtml('light')}
                   >
-                    <FileCode size={14} aria-hidden className="shrink-0 text-muted" />
+                    <Sun size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
                     <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                      <span>{t('export.html')}</span>
-                      <span className="text-[11px] text-dim">{t('export.htmlHint')}</span>
+                      <span>{t('export.htmlLight')}</span>
+                      <span className="text-[11px] text-dim">{t('export.htmlLightHint')}</span>
                     </div>
                   </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className="items-start gap-2.5 py-2"
+                    disabled={exportingHtml}
+                    onSelect={() => void handleDownloadHtml('dark')}
+                  >
+                    <Moon size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
+                    <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
+                      <span>{t('export.htmlDark')}</span>
+                      <span className="text-[11px] text-dim">{t('export.htmlDarkHint')}</span>
+                    </div>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <p className="m-0 px-2.5 py-1.5 text-[11px] leading-4 text-dim">
+                    {t('export.panelTip')}
+                  </p>
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -430,7 +468,7 @@ export function ReportDetailPage() {
               <Badge tone="neutral">
                 {t(`kinds.${page.kind}`, { defaultValue: page.kind })}
               </Badge>
-              <span className="inline-flex items-center gap-1 text-dim">
+              <span data-export-hide="" className="inline-flex items-center gap-1 text-dim print:hidden">
                 {page.visibility === 'platform' ? (
                   <Globe size={12} aria-hidden />
                 ) : (
@@ -438,7 +476,7 @@ export function ReportDetailPage() {
                 )}
                 {t(`share.visibility.${page.visibility}`)}
               </span>
-              <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-dim">
+              <span data-export-hide="" className="inline-flex items-center gap-1.5 whitespace-nowrap text-dim print:hidden">
                 <span aria-hidden>·</span>
                 <Ago at={page.published_at || page.updated_at} timezone={timezone} />
               </span>
@@ -532,7 +570,20 @@ export function ReportDetailPage() {
             </div>
           )}
 
-          <PageView snapshot={page.snapshot} partial={page.partial} showHeader hideTitle={hideSnapshotTitle} className="print:mt-4" />
+          <PageView
+            snapshot={page.snapshot}
+            partial={page.partial}
+            showHeader
+            hideTitle={hideSnapshotTitle}
+            exportMeta={{
+              reportTitle: pageTitle,
+              object: page.object,
+              version: page.version,
+              timezone,
+              sourceSummary,
+            }}
+            className="print:mt-4"
+          />
         </div>
       )}
 

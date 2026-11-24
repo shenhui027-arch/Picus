@@ -248,16 +248,19 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 	}
 	seriesShown = len(out.Series)
 	out.OmittedSeries = seriesTotal - seriesShown
+	finish := win.withTargets(promQLTargets(query, targets))
 	summary := fmt.Sprintf("%d 条序列", len(resp.Items))
 	switch {
 	case latestMax == nil:
 		summary += "，没有有效数值"
+		res, err := finish(result(out, summary))
+		res.Observation = agent.ObservationNoData
+		return res, err
 	case len(resp.Items) == 1:
 		summary += "，最新值 " + fmt.Sprint(number(*latestMax))
 	default:
 		summary += "，最新值最大 " + fmt.Sprint(number(*latestMax))
 	}
-	finish := win.withTargets(promQLTargets(query, targets))
 	if found, ok := t.steadyRange(query, win, resp.Step, resp.Items, resp.Warnings); ok {
 		return finish(concluded(out, summary, steadyConclusion("query_promql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Prometheus"), found)))
 	}

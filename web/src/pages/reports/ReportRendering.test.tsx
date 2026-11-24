@@ -15,6 +15,7 @@ import { ReportExportDocument } from './ReportExportDocument';
 import { ReportsGalleryPage } from './ReportsGalleryPage';
 import { TemplateLibrary } from './TemplateLibrary';
 import { PageView } from './blocks/PageView';
+import { prerenderSnapshotCharts } from './blocks/chart/ssrChart';
 import { buildOfflineHtml } from './exportHtml';
 import type { GalleryResult, PageDetail, PageSummary, PageTemplate, PersonalTemplate, ResolvedBlock, VersionDiff, VersionExport } from './types';
 
@@ -71,7 +72,7 @@ it('shows both selected versions and the converted delta for a changed metric', 
   expect(html).toContain(i18n.t('reports:diff.afterLabel', { version: 3 }));
   expect(html).toContain('750 ms');
   expect(html).toContain('>1 s<');
-  expect(html).toContain('>+0.25 s<');
+  expect(html).toContain('>+250 ms<');
 });
 
 it('compares and links two different brief pages even when both are at version one', () => {
@@ -124,9 +125,60 @@ it('exports a fixed-version report with inline styles and SVG, with script-like 
   expect(html).not.toMatch(/<script\b|<link\b[^>]*rel="stylesheet"/i);
 });
 
+it('embeds the rendered chart in script-free offline HTML with the light presentation theme', async () => {
+  const title = 'Checkout health';
+  const chart: ResolvedBlock = {
+    key: 'requests', type: 'chart', width: 'full', state: 'ok',
+    data: { kind: 'bar', categories: [{ label: 'Checkout API', value: 42 }] },
+  };
+  const data: VersionExport = {
+    id: 7, version: 2, exported_at: timestamp, timezone: 'Asia/Taipei', language: 'en', status: 'done',
+    snapshot: { header: { title }, blocks: [chart], sources: [] },
+  };
+  const prerenderedCharts = await prerenderSnapshotCharts([chart], {
+    theme: 'light', resolveSliceLabel: (key, fallback) => fallback ?? key ?? '',
+  });
+  const body = render(<ReportExportDocument data={data} prerenderedCharts={prerenderedCharts} />);
+  const html = buildOfflineHtml(title, data.version, data.language, body, '');
+
+  expect(html).toContain('<html lang="en" data-theme="light">');
+  expect(html).toContain('<body class="report-theme-light">');
+  expect(html).toMatch(/class="report-ssr-chart [^"]*"><svg\b/);
+  expect(html).toContain('Checkout API');
+  expect(html).toContain("script-src 'none'");
+  expect(html).not.toMatch(/<script\b/i);
+});
+
+it('keeps all rows of a legacy long table on complete, numbered 16:9 slides', () => {
+  const services = Array.from({ length: 17 }, (_, index) => `checkout-${String(index + 1).padStart(2, '0')}`);
+  const data: VersionExport = {
+    id: 7, version: 2, exported_at: timestamp, timezone: 'Asia/Taipei', language: 'en', status: 'done',
+    snapshot: {
+      header: { title: 'Checkout health' },
+      blocks: [{
+        key: 'services', type: 'table', width: 'full', state: 'ok',
+        data: { columns: [{ key: 'service', label: 'Service' }], rows: services.map(service => ({ service })) },
+      }],
+      sources: [],
+    },
+  };
+  const html = render(<ReportExportDocument data={data} layout="slides" slideScale={0.75} />);
+  const pages = html.split(/<section\b[^>]*data-slide-kind="(?:cover|table)"[^>]*>/).slice(1);
+
+  expect(pages).toHaveLength(4);
+  expect(html).toContain('width:960px;height:540px');
+  expect(pages[0]).not.toContain('<table');
+  expect(pages.map(page => [...page.matchAll(/>(checkout-\d{2})<\//g)].map(([, service]) => service)))
+    .toEqual([[], services.slice(0, 8), services.slice(8, 16), services.slice(16)]);
+  for (const [index, page] of pages.entries()) {
+    expect(page).toContain(`>${index + 1} / ${pages.length}<`);
+    if (index > 0) expect(page).toContain('>Service<');
+  }
+});
+
 it('renders the dual-axis template as a labeled two-color SVG example', () => {
   const client = new QueryClient();
-  client.setQueryData(['pages', 'templates'], { items: [{
+  client.setQueryData(['pages', 'templates', 'all'], { items: [{
     key: 'error-latency-dual-axis', title: '错误率与延迟', version: 1, entrypoints: ['assistant'],
     skills: [], slots: [], blocks: [{ key: 'signals', type: 'chart', kind: 'line', palette: 'signals', width: 'full', slots: [] }],
     cover: ['signals'], example: true,
@@ -155,8 +207,8 @@ it('shows a saved personal template with its base template title and locked slot
     key: 'personal-7', name: 'My capacity report', template_key: base.key, template_version: 2,
     bindings: { capacity: { kind: 'query_promql', pick: 'value' } }, created_at: timestamp,
   };
-  client.setQueryData(['pages', 'templates'], { items: [base] });
-  client.setQueryData(['pages', 'personal-templates'], { items: [personal] });
+  client.setQueryData(['pages', 'templates', 'all'], { items: [base] });
+  client.setQueryData(['pages', 'personal-templates', 'all'], { items: [personal] });
 
   const html = render(<TemplateLibrary />, client);
   const card = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/g)?.find(article => article.includes(personal.name));

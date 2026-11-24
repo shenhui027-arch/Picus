@@ -8,6 +8,7 @@ export interface ReplyOptions {
   use_knowledge: boolean;
   reasoning: Reasoning;
   language: string;
+  template_key?: string;
   /** What the reader is looking at, so the model knows what "this" is. */
   context?: ReplyContext;
 }

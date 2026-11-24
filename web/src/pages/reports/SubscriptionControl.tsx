@@ -164,6 +164,7 @@ export function SubscriptionTargetBadge({ pageId }: { pageId: number }) {
     return (
       <Link
         to="/settings/account"
+        data-export-hide=""
         className="inline-flex items-center gap-1 text-warn hover:underline print:hidden"
       >
         <span aria-hidden className="text-dim">·</span>
@@ -176,7 +177,7 @@ export function SubscriptionTargetBadge({ pageId }: { pageId: number }) {
   }
 
   return (
-    <span className="inline-flex items-center gap-1 text-dim print:hidden">
+    <span data-export-hide="" className="inline-flex items-center gap-1 text-dim print:hidden">
       <span aria-hidden>·</span>
       <CheckCircle2 size={12} aria-hidden className="text-ok" />
       <span>{subscribed ? t('subscription.badgeSubscribedReady') : t('subscription.badgeReady')}</span>

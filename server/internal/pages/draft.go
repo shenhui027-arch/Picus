@@ -10,15 +10,22 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
+
+	"github.com/prometheus/prometheus/model/labels"
+	"github.com/prometheus/prometheus/promql/parser"
 )
 
 type Draft struct {
-	PageID      int64
-	TemplateKey string
-	Title       string
-	Conclusion  string
-	Bindings    map[string]TemplateBinding
-	Refs        []string
+	PageID         int64
+	TemplateKey    string
+	TemplatePinned bool
+	Title          string
+	Conclusion     string
+	Points         []string
+	Tone           string
+	Bindings       map[string]TemplateBinding
+	Refs           []string
 }
 
 const GeneralAnalysisKey = "general-analysis"
@@ -32,6 +39,8 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 		TemplateKey string            `json:"template_key"`
 		Title       string            `json:"title"`
 		Conclusion  string            `json:"conclusion"`
+		Points      []string          `json:"points"`
+		Tone        string            `json:"tone"`
 		Bindings    map[string]string `json:"bindings"`
 		Refs        []string          `json:"refs"`
 	}
@@ -43,9 +52,9 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 	}
 	err := strictJSON(raw, &input)
 	d := Draft{TemplateKey: cmp.Or(strings.TrimSpace(input.TemplateKey), GeneralAnalysisKey),
-		Title: input.Title, Conclusion: input.Conclusion, Refs: input.Refs}
+		Title: input.Title, Conclusion: input.Conclusion, Points: input.Points, Tone: input.Tone, Refs: input.Refs}
 	if err != nil {
-		at, hint := "$", "use page_id, template_key, bindings (slot to reference string), refs, title or conclusion"
+		at, hint := "$", "use page_id, template_key, bindings (slot to reference string), refs, title, conclusion, points or tone"
 		if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
 			at = strings.Trim(name, `"`)
 			hint = "remove this field; the template defines all blocks and chart settings"
@@ -57,8 +66,8 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 	if input.PageID != nil && (json.Unmarshal(input.PageID, &d.PageID) != nil || d.PageID <= 0) {
 		return d, []Issue{{At: "page_id", Code: "schema_invalid", Hint: "use a positive page ID or omit it for a new page"}}
 	}
-	if _, ok := Template(d.TemplateKey); !ok && !IsPersonalTemplate(d.TemplateKey) {
-		return d, []Issue{{At: "template_key", Code: "template_not_found", Hint: "choose a template in the tool description or use general-analysis"}}
+	if t, ok := Template(d.TemplateKey); !(ok && t.AssistantEligible) && !IsPersonalTemplate(d.TemplateKey) {
+		return d, []Issue{{At: "template_key", Code: "template_not_found", Hint: "choose a conversation template in the tool description or use general-analysis"}}
 	}
 	if len(d.Refs)+len(input.Bindings) > 24 {
 		return d, []Issue{{At: "refs", Code: "schema_invalid", Hint: "submit at most 24 references across refs and bindings"}}
@@ -83,6 +92,8 @@ func draftHeader(d Draft, t PageTemplate) (Header, []Issue, []Issue) {
 	h := Header{
 		Title:   strings.Join(strings.Fields(d.Title), " "),
 		Summary: strings.Join(strings.Fields(d.Conclusion), " "),
+		Points:  d.Points,
+		Tone:    d.Tone,
 	}
 	var warnings []Issue
 	for _, field := range []struct {
@@ -98,8 +109,17 @@ func draftHeader(d Draft, t PageTemplate) (Header, []Issue, []Issue) {
 			return Header{}, nil, []Issue{{At: field.at, Code: "schema_invalid", Hint: "describe the findings without copying publication feedback"}}
 		}
 		if !short(*field.text, field.max) {
-			*field.text = clipDraftText(*field.text, len(string([]rune(*field.text)[:field.max])))
-			warnings = append(warnings, Issue{At: field.at, Code: "text_truncated", Hint: fmt.Sprintf("kept up to %d characters", field.max)})
+			clipped := clipDraftText(*field.text, field.max)
+			if clipped == "" {
+				return Header{}, nil, []Issue{{At: field.at, Code: "schema_invalid", Hint: fmt.Sprintf("rewrite as one complete sentence up to %d characters", field.max)}}
+			}
+			*field.text = clipped
+			warnings = append(warnings, Issue{At: field.at, Code: "text_truncated", Hint: fmt.Sprintf("shortened at a sentence boundary within %d characters", field.max)})
+		}
+	}
+	for i, point := range d.Points {
+		if draftDiagnostic.MatchString(point) {
+			return Header{}, nil, []Issue{{At: fmt.Sprintf("points[%d]", i), Code: "schema_invalid", Hint: "describe the findings without copying publication feedback"}}
 		}
 	}
 	if h.Title == "" {
@@ -108,27 +128,47 @@ func draftHeader(d Draft, t PageTemplate) (Header, []Issue, []Issue) {
 	return h, warnings, nil
 }
 
-func clipDraftText(text string, cut int) string {
-	for _, span := range markdownLink.FindAllStringIndex(text, -1) {
-		if span[0] < cut && cut < span[1] {
-			cut = span[0]
-		}
+var draftAbbreviation = regexp.MustCompile(`(?i)(?:\b(?:e\.g|i\.e|mr|mrs|ms|dr|vs|etc)|\b[A-Z])$`)
+var draftCode = regexp.MustCompile("\x60[^`]*\x60")
+
+func clipDraftText(text string, limit int) string {
+	if short(text, limit) {
+		return text
 	}
-	for _, span := range interpolationToken.FindAllStringIndex(text, -1) {
-		if span[0] < cut && cut < span[1] {
-			cut = span[0]
+	protected := markdownLink.FindAllStringIndex(text, -1)
+	protected = append(protected, interpolationToken.FindAllStringIndex(text, -1)...)
+	protected = append(protected, draftCode.FindAllStringIndex(text, -1)...)
+	cut, seen := 0, 0
+	for i, ch := range text {
+		seen++
+		if seen >= limit {
+			break // reserve one character for the ellipsis
 		}
+		if !strings.ContainsRune("。！？.!?", ch) || slices.ContainsFunc(protected, func(span []int) bool {
+			return span[0] <= i && i < span[1]
+		}) {
+			continue
+		}
+		end, length := i+utf8.RuneLen(ch), seen
+		for end < len(text) {
+			closing, size := utf8.DecodeRuneInString(text[end:])
+			if !strings.ContainsRune("\"'”’」』）)]", closing) {
+				break
+			}
+			end += size
+			length++
+		}
+		next, _ := utf8.DecodeRuneInString(text[end:])
+		if length >= limit || ch <= unicode.MaxASCII && end < len(text) && !unicode.IsSpace(next) ||
+			ch == '.' && draftAbbreviation.MatchString(text[:i]) {
+			continue
+		}
+		cut = end
 	}
-	for _, span := range numberToken.FindAllStringIndex(text, -1) {
-		unit := unitsAtStart.FindStringIndex(text[span[1]:])
-		if unit != nil {
-			span[1] += unit[1]
-		}
-		if span[0] < cut && cut < span[1] {
-			cut = span[0]
-		}
+	if cut == 0 {
+		return ""
 	}
-	return strings.TrimSpace(text[:cut])
+	return text[:cut] + "…"
 }
 
 // ExpandDraft assembles only blocks declared by the selected template. A model draft
@@ -149,6 +189,16 @@ func ExpandDraftBindings(d Draft, sources map[string]Source, conversion bool) (s
 
 func ExpandTemplateDraft(t PageTemplate, d Draft, sources map[string]Source, conversion bool) (string, Document, map[string]TemplateBinding, []string, []Issue, []Issue) {
 	r := newResolver(sources)
+	if !conversion && !d.TemplatePinned && d.PageID == 0 && t.Key == GeneralAnalysisKey &&
+		len(d.Bindings) == 0 && len(d.Refs) >= 2 {
+		dual, _ := Template("error-latency-dual-axis")
+		bindings := map[string]TemplateBinding{}
+		bindArtifactRefs(dual, d.Refs, bindings, r)
+		errorRate, latency := bindings["error_rate"].Ref, bindings["latency"].Ref
+		if errorRate != "" && latency != "" && errorRate != latency {
+			t, d.Bindings = dual, bindings
+		}
+	}
 	doc, bindings, dropped, warnings, issues := expandDraft(t, d, r, conversion)
 	if len(issues) == 0 && len(doc.Blocks) == 0 && !conversion && t.Key != GeneralAnalysisKey && !IsPersonalTemplate(d.TemplateKey) {
 		original := t.Key
@@ -195,15 +245,11 @@ func ExpandWorkflowTemplate(t PageTemplate, bindings map[string]TemplateBinding,
 	if t.ObservationLayout {
 		doc.Blocks, dropped = artifactBlocks(t, Draft{Bindings: resolved}, resolved, r, &doc.Header)
 	} else {
-		labels := make(map[string]string, len(t.Slots))
-		for _, slot := range t.Slots {
-			labels[slot.Key] = slot.Label
-		}
 		for _, tb := range layout.Blocks {
 			if tb.Type == "callout" {
 				continue // a workflow publication has no authored conclusion
 			}
-			block := templateBlock(tb, resolved, r, labels, "")
+			block := templateBlock(tb, resolved, r, t.Slots, "")
 			if block.Type == "" {
 				continue
 			}
@@ -253,18 +299,18 @@ func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Documen
 	if len(issues) > 0 {
 		return Document{}, nil, nil, nil, issues
 	}
-	labels := map[string]string{}
-	for _, slot := range t.Slots {
-		labels[slot.Key] = slot.Label
-	}
 	for _, tb := range t.Blocks {
 		if tb.Type == "callout" && header.Summary == "" {
 			continue
 		}
 		i := slices.IndexFunc(layout.Blocks, func(b TemplateBlock) bool { return tb.Key == b.Key })
 		if i >= 0 {
-			b := templateBlock(layout.Blocks[i], bindings, r, labels, header.Summary)
+			b := templateBlock(layout.Blocks[i], bindings, r, t.Slots, header.Summary)
 			if b.Type != "" && (conversion || slices.ContainsFunc(blockRefs(b), func(ref string) bool { return artifactUsable(r, ref) })) {
+				if b.Type == "callout" {
+					b.Tone = header.Tone
+					b.Refs = draftRefs(d)
+				}
 				b.Cover = slices.Contains(layout.Cover, b.Key)
 				b.ChartStats = oneOf(b.Type, "chart", "sparkline")
 				if b.ChartStats {
@@ -283,8 +329,8 @@ func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Documen
 		doc.Blocks = append(doc.Blocks, Block{Key: "chart-evidence", Type: "evidence", TitleKey: "blocks.defaultTitle.evidence", Width: "full", EvidenceRows: evidence})
 	}
 	// The optional header conclusion is checked against the observations used on the page.
-	if header.Summary != "" {
-		doc.Header.Refs = References(doc)
+	if header.Title != "" || header.Summary != "" || len(header.Points) > 0 {
+		doc.Header.Refs = draftRefs(d)
 	}
 	return doc, bindings, dropped, warnings, nil
 }
@@ -312,7 +358,7 @@ func conversationBindings(t PageTemplate, d Draft, r *resolver, conversion bool)
 		}
 		keys[slot.Key] = true
 		var explicit *string
-		if conversion {
+		if conversion && binding.Pick != "" {
 			explicit = &binding.Pick
 		}
 		pick, ok := draftPick(t, slot, s, r, explicit)
@@ -343,17 +389,17 @@ func bindUnambiguousRefs(t PageTemplate, refs []string, bindings map[string]Temp
 	candidates := map[string][]TemplateBinding{}
 	for _, ref := range slices.Compact(slices.Clone(refs)) {
 		s := r.sources[ref]
-		// The older templates name specific metrics which a query shape cannot identify.
-		if s.Kind == "query_promql" {
-			continue
-		}
+		s.Ref = ref
 		var matches []string
 		var pick string
 		for _, slot := range t.Slots {
 			if _, bound := bindings[slot.Key]; bound {
 				continue
 			}
-			if candidate, ok := templatePick(slot, s, "", nil); ok {
+			if s.Kind == "query_promql" && !matchesPromSlot(slot.Key, s, r) {
+				continue
+			}
+			if candidate, ok := draftPick(t, slot, s, r, nil); ok {
 				matches, pick = append(matches, slot.Key), candidate
 			}
 		}
@@ -366,6 +412,42 @@ func bindUnambiguousRefs(t PageTemplate, refs []string, bindings map[string]Temp
 			bindings[key] = matches[0]
 		}
 	}
+}
+
+func matchesPromSlot(slot string, source Source, r *resolver) bool {
+	data, _ := r.object(source)
+	query := str(data["query"])
+	identity := promChartIdentity(query)
+	switch slot {
+	case "error_rate":
+		return identity.labelKey == "errorRate"
+	case "latency":
+		return oneOf(identity.labelKey, "latency", "quantileLatency")
+	case "p50", "p95", "p99":
+		return strings.EqualFold(identity.quantile, slot) ||
+			identity.labelKey == "latency" && slices.Contains(strings.FieldsFunc(identity.metric, func(ch rune) bool { return ch == '_' || ch == ':' }), slot)
+	case "distribution":
+		return strings.HasSuffix(identity.metric, "_bucket") && latencyMetric(identity.metric, identity.unit)
+	case "memory", "memory_limit":
+		return strings.Contains(identity.metric, "_memory_") && identity.unit == "bytes" &&
+			(strings.Contains(identity.metric, "_limit") == (slot == "memory_limit"))
+	case "qps", "error_groups":
+		expr, err := parser.ParseExpr(query)
+		if err != nil {
+			return false
+		}
+		selector := rateSelector(expr)
+		if selector == nil || !requestCountMetric(selector.Name) {
+			return false
+		}
+		if slot == "error_groups" {
+			return slices.ContainsFunc(selector.LabelMatchers, func(m *labels.Matcher) bool { return failureMatcher(selector.Name, m) })
+		}
+		return !slices.ContainsFunc(selector.LabelMatchers, func(m *labels.Matcher) bool {
+			return httpStatusLabel(m.Name)
+		})
+	}
+	return false
 }
 
 func templateSlot(t PageTemplate, name string) (TemplateSlot, bool) {
@@ -433,10 +515,13 @@ func templatePick(slot TemplateSlot, source Source, mode string, explicit *strin
 	return match, found
 }
 
-func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *resolver, labels map[string]string, summary string) Block {
+func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *resolver, slots []TemplateSlot, summary string) Block {
 	sources := r.sources
 	b := Block{Type: t.Type, Key: t.Key, Kind: t.Kind, Width: t.Width, Fold: t.Fold,
 		Title: t.Title, TitleKey: t.TitleKey, Unit: t.Unit, Orientation: t.Orientation, Palette: t.Palette}
+	if b.Title == "" && b.TitleKey == "" {
+		b.TitleKey = "blocks.defaultTitle." + b.Type
+	}
 	var refs []string
 	for _, key := range append(slices.Clone(t.Slots), t.OptionalSlots...) {
 		refs = appendRef(refs, bindings[key].Ref)
@@ -456,11 +541,22 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 		if IsProtocolText(body) {
 			body = ""
 		}
-		b.Refs, b.Body = refs, SafeText(truncate(cmp.Or(body, labels[t.Slots[0]]), 200))
+		label := t.Slots[0]
+		if i := slices.IndexFunc(slots, func(s TemplateSlot) bool { return s.Key == label }); i >= 0 {
+			label = cmp.Or(slots[i].Label, label)
+		}
+		b.Refs, b.Body = refs, SafeText(truncate(cmp.Or(body, label), 200))
 	case "evidence":
 		for _, ref := range refs {
 			b.EvidenceRows = append(b.EvidenceRows, EvidenceRow{Ref: ref})
 		}
+	case "comparison":
+		before, after := bindings[t.Slots[0]], bindings[t.Slots[1]]
+		field, ok := comparableFields(r, before, after)
+		if !ok {
+			return Block{}
+		}
+		b.Items = []Item{{LabelKey: "pages.metrics.observed", BeforeRef: before.Ref, AfterRef: after.Ref, Pick: before.Pick, Unit: field.OriginalUnit, Direction: metricPolarity(field.metric, "")}}
 	case "stats", "kv":
 		for _, key := range append(slices.Clone(t.Slots), t.OptionalSlots...) {
 			binding := bindings[key]
@@ -471,6 +567,10 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 				pick = "series.last"
 			case "patterns":
 				pick = "pattern_count"
+			case "events":
+				if source.Kind == "get_restarts" {
+					pick = "count"
+				}
 			}
 			if !Registered(b.Type, source.Kind, pick) {
 				continue
@@ -483,6 +583,9 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 				}
 			}
 			labelKey := "pages.slots." + key
+			if i := slices.IndexFunc(slots, func(s TemplateSlot) bool { return s.Key == key }); i >= 0 {
+				labelKey = cmp.Or(slots[i].LabelKey, labelKey)
+			}
 			if b.Type == "kv" {
 				b.Pairs = append(b.Pairs, Pair{LabelKey: labelKey, Ref: binding.Ref, Pick: pick})
 			} else if len(b.Items) < 4 {
@@ -555,9 +658,14 @@ func Picks(kind string) []string {
 func DraftTemplateCatalog() string {
 	lines := make([]string, 0, len(pageTemplates))
 	for _, t := range pageTemplates {
+		if !t.AssistantEligible {
+			continue
+		}
 		keys := make([]string, 0, len(t.Slots))
 		for _, slot := range t.Slots {
-			keys = append(keys, slot.Key)
+			if slices.ContainsFunc(slot.Sources, func(s SlotSource) bool { return s.Kind != "platform" }) {
+				keys = append(keys, slot.Key)
+			}
 		}
 		lines = append(lines, t.Key+" "+cmp.Or(t.Purpose, t.Title)+" ["+strings.Join(keys, ",")+"]")
 	}
@@ -571,6 +679,8 @@ func DraftSchema() json.RawMessage {
 		"type": "object", "additionalProperties": false,
 		"properties": schema{
 			"template_key": str, "title": str, "conclusion": str,
+			"points":   schema{"type": "array", "maxItems": headerPointsLimit, "items": schema{"type": "string", "maxLength": headerSummaryLimit}},
+			"tone":     schema{"type": "string", "enum": []string{"ok", "warn", "bad", "info"}},
 			"page_id":  schema{"type": "integer", "minimum": 1, "description": "Existing page ID to revise in this conversation. Omit for a new page."},
 			"refs":     schema{"type": "array", "maxItems": 24, "items": str},
 			"bindings": schema{"type": "object", "maxProperties": 24, "additionalProperties": str},

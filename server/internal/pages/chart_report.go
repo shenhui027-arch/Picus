@@ -235,12 +235,13 @@ func reportLineGroup(lines []chartLine, ref, unit string, metrics *[]chartMetric
 			original = display
 		}
 		group := chartMetricGroup{label: line.label()}
-		group.add(ref, "latest", "series.last", r.last, original, display)
+		polarity := str(view["polarity"])
+		group.add(ref, "latest", "series.last", r.last, original, display, polarity)
 		if r.n > 1 {
-			group.add(ref, "peak", "series.max", r.peak, original, display)
-			group.add(ref, "average", "series.avg", r.mean, original, display)
+			group.add(ref, "peak", "series.max", r.peak, original, display, polarity)
+			group.add(ref, "average", "series.avg", r.mean, original, display, polarity)
 			before := len(group.items)
-			group.add(ref, "change", "series.delta", r.last-r.first, original, display)
+			group.add(ref, "change", "series.delta", r.last-r.first, original, display, polarity)
 			if display == "%" && len(group.items) > before {
 				group.items[before].Unit = "pp"
 			}
@@ -252,17 +253,17 @@ func reportLineGroup(lines []chartLine, ref, unit string, metrics *[]chartMetric
 	return axisUnit
 }
 
-func (g *chartMetricGroup) add(ref, labelKey, pick string, value float64, unit, display string) {
+func (g *chartMetricGroup) add(ref, labelKey, pick string, value float64, unit, display, polarity string) {
 	if _, valid := numberValue(value); !valid {
 		return
 	}
 	if converted, ok := convertUnit(value, unit, display); ok {
 		g.items = append(g.items, ResolvedField{LabelKey: "pages.metrics." + labelKey, Ref: ref, Pick: pick, Value: converted,
-			Unit: display, OriginalValue: value, OriginalUnit: unit, State: "ok"})
+			Unit: display, OriginalValue: value, OriginalUnit: unit, Polarity: polarity, State: "ok"})
 	}
 }
 
-func chartValueMetrics(ref, pick string, rows []map[string]any) chartMetricGroup {
+func chartValueMetrics(ref, pick string, rows []map[string]any, polarity string) chartMetricGroup {
 	group := chartMetricGroup{label: observationLabel{key: "blocks.defaultTitle.stats"}}
 	if len(rows) == 0 {
 		return group
@@ -273,7 +274,7 @@ func chartValueMetrics(ref, pick string, rows []map[string]any) chartMetricGroup
 	} else if pick == "points" {
 		label = "shownPoints"
 	}
-	group.add(ref, label, pick, float64(len(rows)), "count", "count")
+	group.add(ref, label, pick, float64(len(rows)), "count", "count", "neutral")
 	unit := str(rows[0]["unit"])
 	var rollup chartRollup
 	for _, row := range rows {
@@ -284,9 +285,9 @@ func chartValueMetrics(ref, pick string, rows []map[string]any) chartMetricGroup
 		rollup.add(value)
 	}
 	display := reportUnit(unit, rollup.magnitude)
-	group.add(ref, "maximum", pick, rollup.peak, unit, display)
+	group.add(ref, "maximum", pick, rollup.peak, unit, display, polarity)
 	if rollup.n > 1 && pick != "histogram" {
-		group.add(ref, "average", pick, rollup.mean, unit, display)
+		group.add(ref, "average", pick, rollup.mean, unit, display, polarity)
 	}
 	return group
 }
@@ -325,6 +326,7 @@ func reportValueUnits(rows []map[string]any, unit string) string {
 
 type chartIdentity struct {
 	name     string
+	metric   string
 	labelKey string
 	quantile string
 	unit     string
@@ -367,27 +369,83 @@ func promChartIdentity(query string) chartIdentity {
 	}
 	if len(names) == 1 {
 		for name := range names {
-			out.name = name
+			out.name, out.metric = name, name
 			out.unit = unitOf(Source{}, strings.TrimSuffix(name, "_bucket"), "series")
 		}
 	}
-	if unit := errorRatioUnit(query); unit != "" {
+	root := unwrapPromQL(expr)
+	if unit := errorRatioUnit(root); unit != "" {
 		out.name, out.labelKey, out.unit = "Error rate", "errorRate", unit
-	} else if call, ok := expr.(*parser.Call); ok && call.Func.Name == "histogram_quantile" {
-		if rateMetric(call.Args[1]) == "traces_spanmetrics_latency_bucket" || unitScales[out.unit].dimension == "time" {
+	} else if call, ok := root.(*parser.Call); ok && call.Func.Name == "histogram_quantile" {
+		if latencyMetric(out.metric, out.unit) {
 			out.name, out.labelKey, out.unit = "Latency", "latency", cmp.Or(out.unit, "s")
-			if q, ok := call.Args[0].(*parser.NumberLiteral); ok {
+			if q, ok := unwrapPromQL(call.Args[0]).(*parser.NumberLiteral); ok && q.Val >= 0 && q.Val <= 1 {
 				out.quantile = "P" + strconv.FormatFloat(q.Val*100, 'f', -1, 64)
 				out.name, out.labelKey = out.quantile+" Latency", "quantileLatency"
+			}
+		}
+	} else {
+		for agg, ok := root.(*parser.AggregateExpr); ok && (agg.Op == parser.AVG || agg.Op == parser.MIN || agg.Op == parser.MAX); agg, ok = root.(*parser.AggregateExpr) {
+			root = unwrapPromQL(agg.Expr)
+		}
+		if _, ok := root.(*parser.VectorSelector); ok {
+			switch {
+			case oneOf(out.unit, "ratio", "%") && errorRateMetric(out.metric):
+				out.name, out.labelKey = "Error rate", "errorRate"
+			case !strings.HasSuffix(out.metric, "_bucket") && latencyMetric(out.metric, out.unit):
+				out.name, out.labelKey = "Latency", "latency"
 			}
 		}
 	}
 	return out
 }
 
+func latencyMetric(metric, unit string) bool {
+	return metric == "traces_spanmetrics_latency_bucket" || unitScales[unit].dimension == "time" &&
+		(strings.Contains(metric, "latency") || strings.Contains(metric, "duration") || strings.Contains(metric, "request_time") || strings.Contains(metric, "response_time"))
+}
+
+func errorRateMetric(metric string) bool {
+	metric = "_" + strings.ToLower(metric) + "_"
+	return strings.Contains(metric, "_error_rate_") || strings.Contains(metric, "_error_ratio_") ||
+		strings.Contains(metric, "_errors_ratio_") || strings.Contains(metric, "_error_percent_") ||
+		strings.Contains(metric, "_error_pct_") || strings.Contains(metric, "_5xx_")
+}
+
+func metricPolarity(metric, signal string) string {
+	if oneOf(signal, "error", "warn", "errorRate", "latency", "quantileLatency") {
+		return "lower_better"
+	}
+	metric = "_" + strings.ToLower(metric) + "_"
+	switch {
+	case strings.Contains(metric, "_error_budget_"), strings.Contains(metric, "_availability_"), strings.Contains(metric, "_success_rate_"), strings.Contains(metric, "_success_ratio_"):
+		return "higher_better"
+	case errorRateMetric(strings.Trim(metric, "_")),
+		strings.Contains(metric, "_restarts_"), strings.Contains(metric, "_latency_"),
+		strings.Contains(metric, "_error_spans_"):
+		return "lower_better"
+	}
+	return "neutral"
+}
+
+func logSemantic(level string) string {
+	switch strings.ToLower(level) {
+	case "error", "fatal", "critical", "panic":
+		return "error"
+	case "warn", "warning":
+		return "warn"
+	case "info", "informational":
+		return "info"
+	}
+	return ""
+}
+
 func chartSeriesName(identity chartIdentity, s Source, data, row map[string]any, labels map[string]string, by string) observationLabel {
 	parts := []string{}
-	name := cmp.Or(str(row["label"]), strings.ReplaceAll(cmp.Or(labels["__name__"], s.Metric, str(data["metric"])), "_", " "))
+	name := str(row["label"])
+	if identity.labelKey == "" {
+		name = cmp.Or(name, strings.ReplaceAll(cmp.Or(labels["__name__"], s.Metric, str(data["metric"])), "_", " "))
+	}
 	for _, part := range []string{
 		labels[by],
 		cmp.Or(labels["service_name"], labels["service"], identity.scope["service_name"], identity.scope["service"], s.Object, str(data["object"])),

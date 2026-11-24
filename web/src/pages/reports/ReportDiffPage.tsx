@@ -167,6 +167,14 @@ function HeaderSnapshotCard({
         </div>
       )}
 
+      {header.points && header.points.length > 0 && (
+        <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-xs leading-5 text-muted">
+          {header.points.map((pt, idx) => (
+            <li key={idx} className="break-words">{pt}</li>
+          ))}
+        </ul>
+      )}
+
       {header.badges && header.badges.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 pt-1">
           {header.badges.map((badge, idx) => (
@@ -566,12 +574,12 @@ export function ReportDiffPage() {
             <>
               <div className="flex items-center gap-1.5">
                 <span className="text-xs text-dim">{t('diff.fromLabel')}</span>
-                <div className="min-w-28">
+                <div className="min-w-[8.5rem] shrink-0">
                   <Select
                     value={String(fromVersion)}
                     onValueChange={val => setPair(Number.parseInt(val, 10), toVersion)}
                   >
-                    <SelectTrigger className="h-8 whitespace-nowrap font-mono text-xs" aria-label={t('diff.fromLabel')}>
+                    <SelectTrigger className="h-8 w-auto min-w-[8.5rem] whitespace-nowrap font-mono text-xs" aria-label={t('diff.fromLabel')}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -596,12 +604,12 @@ export function ReportDiffPage() {
 
               <div className="flex items-center gap-1.5">
                 <span className="text-xs text-dim">{t('diff.toLabel')}</span>
-                <div className="min-w-28">
+                <div className="min-w-[8.5rem] shrink-0">
                   <Select
                     value={String(toVersion)}
                     onValueChange={val => setPair(fromVersion, Number.parseInt(val, 10))}
                   >
-                    <SelectTrigger className="h-8 whitespace-nowrap font-mono text-xs" aria-label={t('diff.toLabel')}>
+                    <SelectTrigger className="h-8 w-auto min-w-[8.5rem] whitespace-nowrap font-mono text-xs" aria-label={t('diff.toLabel')}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

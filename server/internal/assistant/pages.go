@@ -28,9 +28,13 @@ const conversationPublishedPages = `FROM pages p JOIN page_versions v ON v.page_
 	  AND EXISTS (SELECT FROM page_publications r WHERE r.page_id = p.id
 	    AND r.source_type = p.source_type AND r.source_id = p.source_id AND starts_with(r.publish_key, 'publish_page:'))`
 
-func (m *Module) pageTool(t turn, tools []agent.Tool, language string) agent.Tool {
+func (m *Module) pageTool(t turn, tools []agent.Tool, language, templateKey string) agent.Tool {
 	readers := pageReadTools(tools)
 	return agenttools.PublishPage(func(ctx context.Context, user auth.User, d pages.Draft, steps []agent.Step) (pages.Receipt, []pages.Issue, error) {
+		if templateKey != "" && d.TemplateKey != templateKey {
+			return pages.Receipt{}, []pages.Issue{{At: "template_key", Code: "template_slot_mismatch", Hint: "use the template selected for this turn: " + templateKey}}, nil
+		}
+		d.TemplatePinned = templateKey != ""
 		tx, err := m.pool.Begin(ctx)
 		if err != nil {
 			return pages.Receipt{}, nil, err
@@ -86,7 +90,7 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	if err != nil {
 		return out, nil, err
 	}
-	if !ok {
+	if !ok || !template.AssistantEligible {
 		return out, []pages.Issue{{At: "template_key", Code: "template_not_found", Hint: "请选择可访问的报告模板"}}, nil
 	}
 	var issues []pages.Issue
@@ -135,7 +139,7 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 		return out, issues, nil
 	}
 	if runID != nil {
-		key = pagePublicationKey(key, d.TemplateKey, bindings, pages.References(doc))
+		key = pagePublicationKey(key, templateKey, bindings, pages.References(doc))
 	}
 	if templateKey != template.Key {
 		template, _ = pages.Template(templateKey)
@@ -244,7 +248,7 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 	if m.failed(w, r, err) {
 		return
 	}
-	if !ok {
+	if !ok || !template.AssistantEligible {
 		writePageIssues(w, http.StatusBadRequest, []pages.Issue{{At: "template_key", Code: "template_not_found", Hint: "请选择模板库中的模板"}})
 		return
 	}
@@ -275,7 +279,7 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 		if m.failed(w, r, err) {
 			return
 		}
-		if template.ObservationLayout {
+		if !pages.IsPersonalTemplate(req.TemplateKey) || template.ObservationLayout {
 			for _, ref := range refs {
 				d.Refs = append(d.Refs, ref.Ref)
 			}

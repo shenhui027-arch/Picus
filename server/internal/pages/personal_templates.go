@@ -32,6 +32,14 @@ func IsPersonalTemplate(key string) bool {
 	return ok && valid
 }
 
+func (p PersonalTemplate) AssistantEligible() bool {
+	t, ok := templateVersion(p.TemplateKey, p.TemplateVersion)
+	return ok && t.AssistantEligible && !slices.ContainsFunc(t.Slots, func(s TemplateSlot) bool {
+		binding, saved := p.Bindings[s.Key]
+		return s.Required && saved && binding.Kind == "platform"
+	})
+}
+
 // LoadTemplate resolves a library key in the owner's scope. The returned template keeps the
 // base key for the page snapshot and does not depend on the page it was saved from.
 func LoadTemplate(ctx context.Context, db interface {
@@ -63,6 +71,7 @@ func LoadTemplate(ctx context.Context, db interface {
 			t.Slots[i].Sources = []SlotSource{binding}
 		}
 	}
+	t.AssistantEligible = p.AssistantEligible()
 	return t, true, nil
 }
 
@@ -88,6 +97,9 @@ func (s *Service) listPersonalTemplates(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		s.writeError(w, r, err)
 		return
+	}
+	if r.URL.Query().Get("entrypoint") == "assistant" {
+		items = slices.DeleteFunc(items, func(p PersonalTemplate) bool { return !p.AssistantEligible() })
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }

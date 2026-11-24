@@ -240,13 +240,20 @@ export function extractBlockMetricDeltas(
   if (before.type === 'stats' && after.type === 'stats') {
     const bItems = ((before.data ?? {}) as StatsBlockData).items ?? [];
     const aItems = ((after.data ?? {}) as StatsBlockData).items ?? [];
-    const keyOf = (f: ResolvedField, idx: number) => f.label_key || f.label || `${f.pick}-${idx}`;
+    const keyOf = (f: ResolvedField, idx: number) => {
+      if (f.label_key && f.label_params && f.label) return `${f.label_key}:${f.label}`;
+      return f.label_key || f.label || `${f.pick}-${idx}`;
+    };
     const bMap = new Map(bItems.map((f, idx) => [keyOf(f, idx), f]));
     const aMap = new Map(aItems.map((f, idx) => [keyOf(f, idx), f]));
     for (const key of new Set([...bMap.keys(), ...aMap.keys()])) {
       const b = bMap.get(key);
       const a = aMap.get(key);
-      const label = resolveLabel(a?.label_key ?? b?.label_key, a?.label ?? b?.label) || a?.pick || b?.pick || key;
+      const label = resolveLabel(
+        a?.label_key ?? b?.label_key,
+        a?.label ?? b?.label,
+        a?.label_params ?? b?.label_params,
+      ) || a?.pick || b?.pick || key;
       const d = compareFields(key, label, b, a);
       if (d) deltas.push(d);
     }
