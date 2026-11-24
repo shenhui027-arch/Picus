@@ -57,6 +57,15 @@ export function HomePanel({ title, hint, count, warning, action, className, chil
   );
 }
 
+/** Footer bar pinned to the bottom of a HomePanel when its list is capped. */
+export function PanelFooter({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={cx('mt-auto flex items-center justify-between gap-2 border-t border-panel-2 px-4 py-2 text-xs', className)}>
+      {children}
+    </div>
+  );
+}
+
 /** A link in a panel's title row. */
 export const panelLink = 'motion-fast rounded text-[13px] text-accent-fg transition-colors hover:text-accent-text';
 

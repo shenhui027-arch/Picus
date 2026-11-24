@@ -82,17 +82,23 @@ export function HomePage() {
           onTodo={() => scrollTo('home-todo')} onComponents={() => scrollTo('home-components')}
         />
 
-        {/* Two columns aligned to the top so CurrentPanel hugs its content and Asset health sits directly below it; one column on narrow screens, with what waits for me first. */}
-        <div className="flex flex-col gap-4 @[1000px]:grid @[1000px]:grid-cols-[minmax(0,1fr)_360px] @[1000px]:items-start">
-          <div className="contents @[1000px]:col-start-1 @[1000px]:flex @[1000px]:min-w-0 @[1000px]:flex-col @[1000px]:gap-4">
-            <CurrentPanel query={incidents} className="order-2 @[1000px]:order-none" />
-            <AssetsPanel query={assets} admin={admin} className="order-3 @[1000px]:order-none" />
-          </div>
-          <div className="contents @[1000px]:col-start-2 @[1000px]:flex @[1000px]:min-w-0 @[1000px]:flex-col @[1000px]:gap-4">
-            {!viewer && <TodoPanel id="home-todo" query={todo} className="order-1 @[1000px]:order-none" />}
-            <ChangesPanel query={changes} className="order-4 @[1000px]:order-none" />
-          </div>
+        {/* Three equal-width cards on wide screens, two columns below 1100px, single column on phones; equal height per row while hugging sparse content. */}
+        <div
+          className={cx(
+            'grid grid-cols-1 gap-4 @[680px]:grid-cols-2',
+            !viewer && '@[1100px]:grid-cols-3',
+          )}
+        >
+          <CurrentPanel query={incidents} />
+          {!viewer && <TodoPanel id="home-todo" query={todo} />}
+          <ChangesPanel
+            query={changes}
+            limit={5}
+            className={!viewer ? '@[680px]:col-span-2 @[1100px]:col-span-1' : undefined}
+          />
         </div>
+
+        <AssetsPanel query={assets} admin={admin} />
 
         <ComponentsStrip id="home-components" query={components} admin={admin} />
       </div>

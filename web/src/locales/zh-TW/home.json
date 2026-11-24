@@ -2,6 +2,8 @@
   "title": "首頁",
   "loadFailed": "讀取失敗",
   "retry": "重試",
+  "viewAll": "檢視全部",
+  "moreCount": "另 {{count}} 項",
   "stale": "這次重新整理沒讀到，顯示的是上一次的資料；會自動重試",
   "refresh": {
     "updated": "更新於 {{time}}",
