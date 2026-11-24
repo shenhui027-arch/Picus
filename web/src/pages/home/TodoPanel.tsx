@@ -95,7 +95,12 @@ function Lines({ item }: { item: TodoItem }) {
   );
 }
 
-export function TodoPanel({ query, className, id }: { query: UseQueryResult<HomeTodo>; className?: string; id?: string }) {
+export function TodoPanel({ query, activeFollowup, className, id }: {
+  query: UseQueryResult<HomeTodo>;
+  activeFollowup?: { awaitingReview: number; unassigned: number };
+  className?: string;
+  id?: string;
+}) {
   const { t } = useTranslation('home');
   const [open, setOpen] = useState(false);
   const { data } = query;
@@ -156,7 +161,30 @@ export function TodoPanel({ query, className, id }: { query: UseQueryResult<Home
         <div className="flex flex-1 flex-col justify-between">
           {groups.length === 0 ? (
             // With a source unread, an empty list is not the all-clear.
-            failed.length > 0 ? <PanelError onRetry={() => void query.refetch()} /> : <Quiet>{t('todo.none')}</Quiet>
+            failed.length > 0 ? (
+              <PanelError onRetry={() => void query.refetch()} />
+            ) : (
+              <div className="flex flex-1 flex-col justify-between">
+                {activeFollowup && activeFollowup.awaitingReview + activeFollowup.unassigned > 0 ? (
+                  <Link
+                    to="/incidents"
+                    data-quiet-focus
+                    className="motion-fast m-3 flex items-center justify-between gap-2 rounded-lg border border-accent-fg/30 bg-accent-soft/25 px-3 py-2 text-xs transition-colors hover:border-accent-fg/60 hover:bg-accent-soft/45"
+                  >
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="font-medium text-fg">{t('todo.followupLead')}</span>
+                      <span className="truncate text-muted">
+                        {[
+                          activeFollowup.awaitingReview > 0 && t('todo.followupReview', { count: activeFollowup.awaitingReview }),
+                          activeFollowup.unassigned > 0 && t('todo.followupUnassigned', { count: activeFollowup.unassigned }),
+                        ].filter(Boolean).join(' · ')}
+                      </span>
+                    </span>
+                    <ChevronRight size={14} aria-hidden className="shrink-0 text-accent-fg" />
+                  </Link>
+                ) : <Quiet>{t('todo.none')}</Quiet>}
+              </div>
+            )
           ) : (
             <div className="flex flex-1 flex-col">
               <div className="flex flex-col pb-1.5">

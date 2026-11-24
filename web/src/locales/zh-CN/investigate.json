@@ -497,6 +497,10 @@
     "gapsFold": "待补充与缺口（{{count}} 项）",
     "viewTopology": "相关拓扑",
     "impactTitle": "影响与范围",
-    "algorithmTop": "算法首选 {{object}}"
+    "algorithmTop": "算法首选 {{object}}",
+    "faultTimeline": "故障演进时间线",
+    "jumpToEvidence": "查看依据",
+    "jumpToGaps": "查看缺口",
+    "jumpToChecks": "查看核对"
   }
 }

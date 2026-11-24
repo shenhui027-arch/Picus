@@ -21,6 +21,7 @@ export interface PageRenderContextValue {
   sources: Map<string, RefSourceMeta>;
   timezone?: string;
   onInspectRef?: (ref: string) => void;
+  highlightedRef?: string | null;
   staticMode?: boolean;
   exportTheme?: 'light' | 'dark';
   prerenderedCharts?: Map<string, PrerenderedChart>;
@@ -320,6 +321,9 @@ export function BlockFold({
   const { staticMode } = usePageRenderContext();
   const [open, setOpen] = useState(defaultOpen);
   const panelId = useId();
+  useEffect(() => {
+    if (defaultOpen) setOpen(true);
+  }, [defaultOpen]);
   const titleColor = tone === 'warn' ? 'text-warn' : tone === 'ok' ? 'text-ok' : 'text-muted';
   if (staticMode) {
     return (

@@ -1,5 +1,18 @@
 {
   "title": "首頁",
+  "situation": {
+    "critical_one": "{{count}} 個 P1 緊急事件",
+    "critical_other": "{{count}} 個 P1 緊急事件",
+    "componentsDown_one": "{{count}} 個平台元件不可用",
+    "componentsDown_other": "{{count}} 個平台元件不可用",
+    "attention_one": "{{count}} 個進行中事件",
+    "attention_other": "{{count}} 個進行中事件",
+    "todoSuffix_one": "{{count}} 項待處理",
+    "todoSuffix_other": "{{count}} 項待處理",
+    "reviewSuffix_one": "當前列表有 {{count}} 條結論待確認",
+    "reviewSuffix_other": "當前列表有 {{count}} 條結論待確認",
+    "allClear": "無活躍事件或觸發告警 · 無待處理事項"
+  },
   "loadFailed": "讀取失敗",
   "retry": "重試",
   "viewAll": "檢視全部",
@@ -21,6 +34,8 @@
   },
   "notes": {
     "p1": "{{count}} 個 P1",
+    "p2": "{{count}} 個 P2",
+    "allClear": "當前平穩",
     "merged_one": "歸併為 {{count}} 個事件",
     "merged_other": "歸併為 {{count}} 個事件",
     "offline": "{{count}} 台離線",
@@ -29,6 +44,8 @@
     "unmerged_one": "含 {{count}} 條未歸併告警",
     "unmerged_other": "含 {{count}} 條未歸併告警",
     "approvals": "{{count}} 個待審批",
+    "pendingReviews_one": "當前列表有 {{count}} 條結論待確認",
+    "pendingReviews_other": "當前列表有 {{count}} 條結論待確認",
     "requests": "{{count}} 條我的申請已變更",
     "partial": "部分來源讀取失敗",
     "down": "{{count}} 個不可用"
@@ -69,6 +86,8 @@
       "services": "服務"
     },
     "absent": "未接入",
+    "absentLabel": "未接入",
+    "idleCount": "空閒 {{count}}",
     "none": "暫無",
     "fine": "正常",
     "partial": "有叢集讀取失敗，數字只覆蓋讀得到的叢集",
@@ -122,6 +141,11 @@
   "todo": {
     "title": "待我處理",
     "none": "沒有等你處理的事",
+    "followupLead": "當前事件列表中仍有待跟進項",
+    "followupReview_one": "{{count}} 條待確認結論",
+    "followupReview_other": "{{count}} 條待確認結論",
+    "followupUnassigned_one": "{{count}} 個未認領",
+    "followupUnassigned_other": "{{count}} 個未認領",
     "fyiHeading": "我的申請 · 僅提醒",
     "sources": {
       "approvals": "待審批",

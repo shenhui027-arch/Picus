@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, LoaderCircle, Pin } from 'lucide-react';
+import { ChevronRight, CircleCheck, CircleX, LoaderCircle, Pin } from 'lucide-react';
 import { memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
@@ -10,7 +10,7 @@ import {
 } from './activity';
 import { fetchThinking, type StepThinking } from './api';
 import { AssistantStepsContext, buildStepsLookup, MarkdownBlocks } from './MarkdownBlocks';
-import { Steps, type LoadStep } from './StepRow';
+import { Steps, useToolDisplayName, type LoadStep } from './StepRow';
 import type { Message, Step } from './types';
 
 /** "12s", with a tenth below ten seconds. */
@@ -241,6 +241,7 @@ const isPublishPage = (step: Step) => step.kind === 'tool' && step.name === 'pub
  */
 export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { message: Message; live: boolean; loadStep: LoadStep }) {
   const { t } = useTranslation('assistant');
+  const toolDisplay = useToolDisplayName();
   const steps = useMemo(() => (message.steps ?? []).filter(step => !isAsk(step) && !isPublishPage(step)), [message.steps]);
   const stepsLookup = useMemo(() => buildStepsLookup(message.steps), [message.steps]);
   const streaming = live && message.status === 'streaming';
@@ -283,10 +284,17 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
 
   const thinking = openThought(thoughts);
   const running = parts.running;
+  const recentCalls = active
+    ? parts.process.filter(step => step.kind === 'tool' || step.kind === 'delegate').slice(-2)
+    : [];
   let head: ReactNode;
   let summary: string;
   if (active) {
-    summary = running ? t(running.kind === 'delegate' ? 'activity.delegating' : 'activity.calling', { name: running.name }) : t('activity.thinking');
+    summary = running
+      ? t(running.kind === 'delegate' ? 'activity.delegating' : 'activity.calling', {
+          name: toolDisplay(running.name, running.kind === 'delegate'),
+        })
+      : t('activity.thinking');
     head = (
       <>
         <Spin />
@@ -334,6 +342,28 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
           below={
             active && thinking && thinking.text.trim() !== '' ? (
               <p key={thinking.started} className="ui-reveal m-0 truncate pl-[22px] text-xs leading-5 text-dim">{tailOf(thinking.text)}</p>
+            ) : recentCalls.length > 0 ? (
+              <div className="ui-reveal flex flex-col gap-0.5 pl-[22px] text-xs leading-5 text-dim">
+                {recentCalls.map(call => {
+                  const callFailed = call.status === 'error' || call.status === 'denied';
+                  const callSummary = callFailed ? call.error || call.summary : call.summary;
+                  return (
+                    <div key={call.id} className="flex min-w-0 items-center gap-1.5">
+                      {call.status === 'running' ? (
+                        <LoaderCircle size={11} aria-hidden className="shrink-0 animate-spin text-accent-fg" />
+                      ) : callFailed ? (
+                        <CircleX size={11} aria-hidden className="shrink-0 text-bad" />
+                      ) : (
+                        <CircleCheck size={11} aria-hidden className="shrink-0 text-ok" />
+                      )}
+                      <span className="shrink-0 font-medium text-muted">
+                        {toolDisplay(call.name, call.kind === 'delegate')}
+                      </span>
+                      {callSummary && <span className="min-w-0 truncate">{callSummary}</span>}
+                    </div>
+                  );
+                })}
+              </div>
             ) : undefined
           }
         >

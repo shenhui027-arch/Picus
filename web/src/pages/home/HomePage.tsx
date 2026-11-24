@@ -10,6 +10,7 @@ import { AssetsPanel } from './AssetsPanel';
 import { ChangesPanel } from './ChangesPanel';
 import { ComponentsStrip } from './ComponentsStrip';
 import { CurrentPanel } from './CurrentPanel';
+import { Dot } from './parts';
 import { Tiles } from './Tiles';
 import { TodoPanel } from './TodoPanel';
 
@@ -69,12 +70,77 @@ export function HomePage() {
     document.getElementById(id)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
   };
 
+  const activeIncidents = incidents.data?.state === 'ok' ? incidents.data : null;
+  const activeItems = activeIncidents?.items ?? [];
+  const activeFollowup = {
+    awaitingReview: activeItems.filter(item => item.finding?.status === 'awaiting_review').length,
+    unassigned: activeItems.filter(item => !item.assignee).length,
+  };
+  const componentsDown = components.data?.filter(c => c.status === 'down').length ?? 0;
+  const todoCount = !viewer && todo.data
+    ? (todo.data.actionable_total ??
+      (todo.data.sources ?? []).filter(s => s.name !== 'requests').reduce((sum, s) => sum + s.total, 0))
+    : 0;
+  const p1Count = activeIncidents?.by_severity.P1 ?? 0;
+  const incidentTotal = activeIncidents?.total ?? 0;
+  const alertTotal = activeIncidents ? (activeIncidents.active_alert_total ?? activeIncidents.firing_alerts) : 0;
+
+  let situation: { tone: 'bad' | 'warn' | 'ok'; text: string } | null = null;
+  if (activeIncidents) {
+    if (p1Count > 0) {
+      situation = {
+        tone: 'bad',
+        text: [
+          t('situation.critical', { count: p1Count }),
+          todoCount > 0 && t('situation.todoSuffix', { count: todoCount }),
+        ].filter(Boolean).join(' · '),
+      };
+    } else if (componentsDown > 0) {
+      situation = {
+        tone: 'bad',
+        text: [
+          t('situation.componentsDown', { count: componentsDown }),
+          incidentTotal > 0 && t('situation.attention', { count: incidentTotal }),
+        ].filter(Boolean).join(' · '),
+      };
+    } else if (incidentTotal > 0 || alertTotal > 0 || todoCount > 0) {
+      situation = {
+        tone: 'warn',
+        text: [
+          incidentTotal > 0 && t('situation.attention', { count: incidentTotal }),
+          incidentTotal === 0 && alertTotal > 0 && t('current.firingTotal', { count: alertTotal }),
+          todoCount > 0 && t('situation.todoSuffix', { count: todoCount }),
+          activeFollowup.awaitingReview > 0 && t('situation.reviewSuffix', { count: activeFollowup.awaitingReview }),
+        ].filter(Boolean).join(' · '),
+      };
+    } else if (role && !failed && components.isSuccess && (viewer || todo.isSuccess)) {
+      situation = { tone: 'ok', text: t(viewer ? 'current.none' : 'situation.allClear') };
+    }
+  }
+
   return (
     <div className="@container">
       <div className="flex flex-col gap-4 px-7 py-5 @max-[520px]:px-4">
-        <header className="flex items-center gap-3">
-          <h1 className="min-w-0 flex-1 text-xl font-semibold leading-7">{t('title')}</h1>
-          <Freshness at={updated} failed={failed} />
+        <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h1 className="text-xl font-semibold leading-7">{t('title')}</h1>
+          {situation && (
+            <span
+              className={cx(
+                'hidden min-w-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium @[640px]:inline-flex',
+                situation.tone === 'bad'
+                  ? 'border-bad-line bg-bad-soft text-bad-text'
+                  : situation.tone === 'warn'
+                    ? 'border-warn/35 bg-warn-soft/35 text-warn'
+                    : 'border-ok-line/60 bg-ok-soft/30 text-ok',
+              )}
+            >
+              <Dot tone={situation.tone} />
+              <span className="truncate">{situation.text}</span>
+            </span>
+          )}
+          <div className="ml-auto">
+            <Freshness at={updated} failed={failed} />
+          </div>
         </header>
 
         <Tiles
@@ -82,19 +148,29 @@ export function HomePage() {
           onTodo={() => scrollTo('home-todo')} onComponents={() => scrollTo('home-components')}
         />
 
-        {/* Three equal-width cards on wide screens, two columns below 1100px, single column on phones; equal height per row while hugging sparse content. */}
+        {/* Primary/secondary 12-column grid on desktop (5:4:3), two columns on medium viewports, single column on phones. */}
         <div
           className={cx(
             'grid grid-cols-1 gap-4 @[680px]:grid-cols-2',
-            !viewer && '@[1100px]:grid-cols-3',
+            viewer ? '@[680px]:grid-cols-12' : '@[1100px]:grid-cols-12',
           )}
         >
-          <CurrentPanel query={incidents} />
-          {!viewer && <TodoPanel id="home-todo" query={todo} />}
+          <CurrentPanel
+            query={incidents}
+            className={viewer ? '@[680px]:col-span-7' : '@[1100px]:col-span-5'}
+          />
+          {!viewer && (
+            <TodoPanel
+              id="home-todo"
+              query={todo}
+              activeFollowup={activeFollowup}
+              className="@[1100px]:col-span-4"
+            />
+          )}
           <ChangesPanel
             query={changes}
             limit={5}
-            className={!viewer ? '@[680px]:col-span-2 @[1100px]:col-span-1' : undefined}
+            className={!viewer ? '@[680px]:col-span-2 @[1100px]:col-span-3' : '@[680px]:col-span-5'}
           />
         </div>
 

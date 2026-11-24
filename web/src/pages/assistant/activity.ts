@@ -47,7 +47,7 @@ export function stepFailureReason(step: Step, result: string): string {
 }
 
 export function pageFailureReason(message: Message): string | undefined {
-  if (message.status === 'streaming' || message.pages?.length) return undefined;
+  if (message.status === 'streaming' || message.pages?.length || message.error_code === 'assistant.publish_failed') return undefined;
   const step = [...(message.steps ?? [])].reverse().find(step => step.kind === 'tool' && step.name === 'publish_page' && failedStep(step));
   return step ? stepFailureReason(step, step.result) : undefined;
 }

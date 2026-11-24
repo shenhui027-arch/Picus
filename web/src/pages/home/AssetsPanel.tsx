@@ -187,10 +187,15 @@ function AssetTile({
               {formatNumber(asset.ok)}
               <span className="text-xs font-normal text-dim"> / {formatNumber(asset.total)}</span>
             </span>
-            <span className="flex items-center gap-2 text-[11px] tabular-nums">
+            <span className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
               {health === 'unknown_majority' && knownIssuesCount > 0 && (
                 <span className={asset.bad > 0 ? 'text-bad-text' : 'text-warn'}>
                   {t('assets.knownIssues', { count: knownIssuesCount })}
+                </span>
+              )}
+              {asset.idle > 0 && (
+                <span className="text-dim">
+                  {t('assets.idleCount', { count: asset.idle })}
                 </span>
               )}
               {asset.unknown > 0 && (
@@ -226,10 +231,15 @@ function AssetTile({
               {formatNumber(asset.ok)}
               <span className="text-xs font-normal text-dim"> / {formatNumber(asset.total)}</span>
             </span>
-            <span className="flex items-center gap-2 text-[11px] tabular-nums">
+            <span className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
               {health === 'unknown_majority' && knownIssuesCount > 0 && (
                 <span className={asset.bad > 0 ? 'text-bad-text' : 'text-warn'}>
                   {t('assets.knownIssues', { count: knownIssuesCount })}
+                </span>
+              )}
+              {asset.idle > 0 && (
+                <span className="text-dim">
+                  {t('assets.idleCount', { count: asset.idle })}
                 </span>
               )}
               {asset.unknown > 0 && (
@@ -278,37 +288,32 @@ function AssetTile({
   return <div className={cardClass}>{content}</div>;
 }
 
-function AbsentAssetTile({ asset, admin }: { asset: Asset; admin: boolean }) {
+function AbsentAssetChip({ asset, admin }: { asset: Asset; admin: boolean }) {
   const { t } = useTranslation('home');
   const Icon = icons[asset.kind];
   const to = setup(asset.kind, admin);
 
   const inner = (
     <>
-      <span className="flex min-w-0 items-center gap-2">
-        <Icon size={14} strokeWidth={1.8} aria-hidden className="shrink-0 text-dim" />
-        <span className="truncate font-medium text-muted">{t(`assets.kinds.${asset.kind}`)}</span>
-      </span>
-      <span className="flex shrink-0 items-center gap-1 text-[11px] text-dim">
-        <span>{t('assets.absent')}</span>
-        {to && <ChevronRight size={12} aria-hidden />}
-      </span>
+      <Icon size={12} strokeWidth={1.8} aria-hidden className="shrink-0 text-dim" />
+      <span className="truncate font-medium text-muted">{t(`assets.kinds.${asset.kind}`)}</span>
+      {to && <ChevronRight size={11} aria-hidden className="shrink-0 text-dim" />}
     </>
   );
 
-  const rowClass = cx(
-    'flex min-w-0 items-center justify-between gap-2.5 rounded-lg border border-dashed border-line/80 bg-bg/40 px-3 py-2 text-xs',
+  const chipClass = cx(
+    'inline-flex min-w-0 items-center gap-1.5 rounded-md border border-dashed border-line/80 bg-bg/40 px-2.5 py-1 text-xs',
     to && 'motion-fast transition-colors hover:border-line-strong hover:bg-panel-2/50 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
   );
 
   if (to) {
     return (
-      <Link to={to} className={rowClass}>
+      <Link to={to} className={chipClass}>
         {inner}
       </Link>
     );
   }
-  return <div className={rowClass}>{inner}</div>;
+  return <span className={chipClass}>{inner}</span>;
 }
 
 export function AssetsPanel({ query, admin, className }: { query: UseQueryResult<HomeAssets>; admin: boolean; className?: string }) {
@@ -386,12 +391,13 @@ export function AssetsPanel({ query, admin, className }: { query: UseQueryResult
           {absentAssets.length > 0 && (
             <div
               className={cx(
-                'grid grid-cols-1 gap-2 p-3.5 @[480px]:grid-cols-2 @[820px]:grid-cols-3',
+                'flex flex-wrap items-center gap-2 px-3.5 py-2 text-xs',
                 activeAssets.length > 0 && 'border-t border-panel-2 bg-bg/25',
               )}
             >
+              <span className="text-dim">{t('assets.absentLabel')}</span>
               {absentAssets.map(asset => (
-                <AbsentAssetTile key={asset.kind} asset={asset} admin={admin} />
+                <AbsentAssetChip key={asset.kind} asset={asset} admin={admin} />
               ))}
             </div>
           )}

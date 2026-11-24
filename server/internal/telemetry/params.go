@@ -11,6 +11,8 @@ import (
 // maxPoints is Prometheus' own limit on points per series in a range query.
 const maxPoints = 11000
 
+const defaultRangeSpan = time.Hour
+
 // maxRangeSpan bounds how much history one request may scan; wider ranges only produce huge answers.
 const maxRangeSpan = 31 * 24 * time.Hour
 
@@ -32,7 +34,7 @@ func (m *Module) parseRange(r *http.Request) (timeRange, error) {
 		return timeRange{}, err
 	}
 	if start.IsZero() {
-		start = end.Add(-time.Hour)
+		start = end.Add(-defaultRangeSpan)
 	}
 	if !start.Before(end) {
 		return timeRange{}, badRequest("telemetry.invalid_time_range", "开始时间必须早于结束时间")

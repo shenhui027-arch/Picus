@@ -1,8 +1,8 @@
-import { ChevronRight, ExternalLink, Info, LoaderCircle, Share2 } from 'lucide-react';
+import { ChevronRight, ExternalLink, LoaderCircle, RotateCcw, Share2, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Badge, buttonClass, IconButton } from '../../ui';
+import { Badge, Button, buttonClass, IconButton } from '../../ui';
 import { cx } from '../../ui/cx';
 import { usePageDetail } from '../reports/api';
 import { CoverPreview } from '../reports/blocks/Thumbnails';
@@ -16,10 +16,12 @@ export function PagePublishBanner({
   state,
   fallback = false,
   reason,
+  onReusePrompt,
 }: {
   state?: PagePublishState;
   fallback?: boolean;
   reason?: string;
+  onReusePrompt?: () => void;
 }) {
   const { t } = useTranslation('assistant');
   if (state === 'publishing' || state === 'retrying') {
@@ -37,10 +39,16 @@ export function PagePublishBanner({
     return (
       <div
         role="status"
-        className="ui-reveal flex items-start gap-2 rounded-xl border border-line bg-panel-2/60 px-3 py-2 text-xs leading-5 text-muted"
+        className="ui-reveal flex flex-wrap items-center gap-2 rounded-xl border border-warn/40 bg-warn-soft/30 px-3 py-2 text-xs leading-5 text-fg"
       >
-        <Info size={13} className="mt-0.5 shrink-0 text-dim" aria-hidden />
-        <span>{t('pages.fallback', { reason: reason || t('pages.fallbackReason') })}</span>
+        <TriangleAlert size={14} className="shrink-0 text-warn" aria-hidden />
+        <span className="min-w-0 flex-1">{t('pages.fallback', { reason: reason || t('pages.fallbackReason') })}</span>
+        {onReusePrompt && (
+          <Button size="sm" variant="secondary" onClick={onReusePrompt} className="ml-auto h-7 shrink-0 px-2.5 text-xs">
+            <RotateCcw size={12} aria-hidden />
+            {t('message.reusePrompt')}
+          </Button>
+        )}
       </div>
     );
   }
@@ -199,7 +207,7 @@ export function PageArtifactList({ pages }: { pages: PageReceipt[] }) {
     <div
       className={cx(
         'grid gap-3',
-        pages.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 max-w-[440px]',
+        pages.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 max-w-[560px]',
       )}
     >
       {pages.map(receipt => (

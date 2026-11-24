@@ -1,5 +1,5 @@
 import { BarChart3, ChevronRight, Copy, Download, FileCode, Image, Lock, Table as TableIcon } from 'lucide-react';
-import { useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Badge,
@@ -88,6 +88,13 @@ const colSpanClass: Record<number, string> = {
 
 const isMissingChart = (block: ResolvedBlock) => block.type === 'chart' && block.state === 'missing';
 
+function isCompactEmptyRanking(block: ResolvedBlock): boolean {
+  if (block.type !== 'ranking' || block.fold || block.state === 'missing' || !block.data) return false;
+  const data = (block.data ?? {}) as RankingBlockData;
+  if (data.verdict === 'no_anomaly') return true;
+  return (data.items?.length ?? 0) === 0 && !(data.ambiguous_scope?.length) && data.verdict !== 'insufficient_baseline';
+}
+
 function fitRowSpans(row: ResolvedBlock[]): number[] {
   if (row.length === 1) return [12];
   const cols = row.map(b => widthCols[b.width] ?? 12);
@@ -108,7 +115,7 @@ function packDashboardBlocks(blocks: ResolvedBlock[]): { block: ResolvedBlock; s
   let sum = 0;
 
   for (const block of blocks) {
-    const cols = isMissingChart(block) ? 12 : widthCols[block.width] ?? 12;
+    const cols = isMissingChart(block) || isCompactEmptyRanking(block) ? 12 : widthCols[block.width] ?? 12;
     if (current.length > 0 && sum + cols > 12) {
       rows.push(current);
       current = [block];
@@ -327,6 +334,7 @@ export function PageBlockCard({
   stretch?: boolean;
 }) {
   const { t } = useTranslation('reports');
+  const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca', useSuspense: false });
   const [open, setOpen] = useState(!block.fold);
   const [chartMode, setChartMode] = useState<'chart' | 'table'>('chart');
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -359,6 +367,27 @@ export function PageBlockCard({
           <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
         </h2>
         <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>
+      </section>
+    );
+  }
+  if (isCompactEmptyRanking(block)) {
+    const rankData = (block.data ?? {}) as RankingBlockData;
+    const message = rankData.verdict === 'no_anomaly'
+      ? tInv('noAnomaly')
+      : rankData.verdict === undefined ? t('blocks.missingData') : tInv('noCandidates');
+    return (
+      <section
+        aria-label={heading}
+        data-block-type={block.type}
+        className={cx('flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-[10px] border border-line bg-panel px-4 py-2.5', colClass)}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <h2 className="m-0 text-[13px] font-semibold text-fg">
+            <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
+          </h2>
+          <span className="text-xs text-muted">{message}</span>
+        </div>
+        <RefChips refs={block.refs} />
       </section>
     );
   }
@@ -626,6 +655,13 @@ export function localizeSnapshotBlocks(
   });
 }
 
+function splitPointPrefix(text: string): { prefix: string; sep: string; rest: string } | null {
+  const m = /^([^:：\n]{2,18})([:：])\s*(.+)$/.exec(text.trim());
+  if (!m) return null;
+  if (/https?:\/\//i.test(m[1])) return null;
+  return { prefix: m[1], sep: m[2], rest: m[3] };
+}
+
 /**
  * Full-page dashboard snapshot renderer:
  * container-query 12-column grid, top KPI strip, sparse-row packing, and optional synchronous preview/static mode.
@@ -664,11 +700,35 @@ export function PageView({
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
   const topStripRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const highlightTimerRef = useRef<number | undefined>(undefined);
+  const [internalHighlightedRef, setInternalHighlightedRef] = useState<string | null>(null);
   const { header, warnings } = snapshot;
   const blocks = useMemo(
     () => localizeSnapshotBlocks(snapshot.blocks ?? [], warnings, resolveLabel, t),
     [resolveLabel, snapshot.blocks, t, warnings],
   );
+  const hasEvidenceBlock = useMemo(() => blocks.some(b => b.type === 'evidence'), [blocks]);
+
+  useEffect(() => () => window.clearTimeout(highlightTimerRef.current), []);
+
+  const defaultInspectRef = useCallback((ref: string) => {
+    setInternalHighlightedRef(ref);
+    window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => setInternalHighlightedRef(null), 2600);
+    requestAnimationFrame(() => {
+      const container = rootRef.current;
+      if (!container) return;
+      const target = Array.from(container.querySelectorAll<HTMLElement>('[data-evidence-refs]')).find(
+        el => el.dataset.evidenceRefs?.split(' ').includes(ref),
+      );
+      if (!target) return;
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+    });
+  }, []);
+
+  const effectiveOnInspectRef = onInspectRef ?? (!preview && !staticMode && hasEvidenceBlock ? defaultInspectRef : undefined);
 
   const contextValue = useMemo(() => {
     const sources = new Map<string, RefSourceMeta>();
@@ -693,13 +753,14 @@ export function PageView({
     return {
       sources,
       timezone: snapshot.timezone,
-      onInspectRef,
+      onInspectRef: effectiveOnInspectRef,
+      highlightedRef: internalHighlightedRef,
       staticMode,
       exportTheme,
       prerenderedCharts,
       exportMeta,
     };
-  }, [blocks, snapshot.sources, snapshot.timezone, onInspectRef, staticMode, exportTheme, prerenderedCharts, exportMeta]);
+  }, [blocks, snapshot.sources, snapshot.timezone, effectiveOnInspectRef, internalHighlightedRef, staticMode, exportTheme, prerenderedCharts, exportMeta]);
 
   const headerTitle = hideTitle ? '' : resolveLabel(header.title_key, header.title);
   const rawSummary = resolveLabel(header.summary_key, header.summary);
@@ -708,7 +769,7 @@ export function PageView({
   const headerPoints = useMemo(
     () =>
       rawPoints
-        .map(pt => ({ raw: pt, clean: cleanReportConclusion(pt, warnings) }))
+        .map((pt, rawIdx) => ({ raw: pt, rawIdx, clean: cleanReportConclusion(pt, warnings) }))
         .filter(item => item.clean.length > 0),
     [rawPoints, warnings],
   );
@@ -752,9 +813,11 @@ export function PageView({
       }
     }
 
+    const leadingSingleItems =
+      leading.length === 1 ? ((leading[0].data as StatsBlockData | undefined)?.items?.length ?? 0) : 0;
     const useTopStrip =
       leading.length >= 2 ||
-      (leading.length === 1 && (leading[0].width === 'full' || bodyBlocks.length === 1));
+      (leading.length === 1 && (leading[0].width === 'full' || bodyBlocks.length === 1 || leadingSingleItems >= 3));
 
     const extracted = useTopStrip ? leading : [];
     const remainder = useTopStrip ? bodyBlocks.slice(leading.length) : bodyBlocks;
@@ -793,7 +856,7 @@ export function PageView({
 
   return (
     <PageRenderContext.Provider value={contextValue}>
-      <div className={cx('@container/dash flex flex-col gap-3.5', className)}>
+      <div ref={rootRef} className={cx('@container/dash flex flex-col gap-3.5', className)}>
         {!preview && partial && (
           <div role="status" className="flex items-center gap-2 rounded-lg border border-warn/35 bg-warn-soft/45 px-3.5 py-2 text-xs text-warn">
             <Lock size={14} aria-hidden className="shrink-0" />
@@ -855,21 +918,35 @@ export function PageView({
                   )}
                   {headerPoints.length > 0 && (
                     <ul className="m-0 mt-2 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-5 text-muted">
-                      {headerPoints.map((item, idx) => (
-                        <li key={idx} className="flex items-start gap-2 break-words">
-                          <span
-                            aria-hidden
-                            className={cx('mt-2 size-1.5 shrink-0 rounded-full', summaryPointDot[conclusionTone] ?? summaryPointDot.info)}
-                          />
-                          <span className="min-w-0 flex-1">
-                            <InterpolatedText
-                              text={item.clean}
-                              interpolations={item.clean === item.raw ? header.interpolations : undefined}
-                              at={`header.points[${idx}]`}
+                      {headerPoints.map(item => {
+                        const at = `header.points[${item.rawIdx}]`;
+                        const hasInterp =
+                          item.clean === item.raw &&
+                          Boolean(header.interpolations?.some(interp => interp.at === at));
+                        const split = !hasInterp ? splitPointPrefix(item.clean) : null;
+                        return (
+                          <li key={item.rawIdx} className="flex items-start gap-2 break-words">
+                            <span
+                              aria-hidden
+                              className={cx('mt-2 size-1.5 shrink-0 rounded-full', summaryPointDot[conclusionTone] ?? summaryPointDot.info)}
                             />
-                          </span>
-                        </li>
-                      ))}
+                            <span className="min-w-0 flex-1">
+                              {split ? (
+                                <>
+                                  <strong className="font-medium text-fg">{split.prefix}{split.sep}</strong>{' '}
+                                  <span>{split.rest}</span>
+                                </>
+                              ) : (
+                                <InterpolatedText
+                                  text={item.clean}
+                                  interpolations={item.clean === item.raw ? header.interpolations : undefined}
+                                  at={at}
+                                />
+                              )}
+                            </span>
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </div>

@@ -1,5 +1,18 @@
 {
   "title": "首页",
+  "situation": {
+    "critical_one": "{{count}} 个 P1 紧急事件",
+    "critical_other": "{{count}} 个 P1 紧急事件",
+    "componentsDown_one": "{{count}} 个平台组件不可用",
+    "componentsDown_other": "{{count}} 个平台组件不可用",
+    "attention_one": "{{count}} 个进行中事件",
+    "attention_other": "{{count}} 个进行中事件",
+    "todoSuffix_one": "{{count}} 项待处理",
+    "todoSuffix_other": "{{count}} 项待处理",
+    "reviewSuffix_one": "当前列表有 {{count}} 条结论待确认",
+    "reviewSuffix_other": "当前列表有 {{count}} 条结论待确认",
+    "allClear": "无活跃事件或触发告警 · 无待处理事项"
+  },
   "loadFailed": "读取失败",
   "retry": "重试",
   "viewAll": "查看全部",
@@ -21,6 +34,8 @@
   },
   "notes": {
     "p1": "{{count}} 个 P1",
+    "p2": "{{count}} 个 P2",
+    "allClear": "当前平稳",
     "merged_one": "归并为 {{count}} 个事件",
     "merged_other": "归并为 {{count}} 个事件",
     "offline": "{{count}} 台离线",
@@ -29,6 +44,8 @@
     "unmerged_one": "含 {{count}} 条未归并告警",
     "unmerged_other": "含 {{count}} 条未归并告警",
     "approvals": "{{count}} 个待审批",
+    "pendingReviews_one": "当前列表有 {{count}} 条结论待确认",
+    "pendingReviews_other": "当前列表有 {{count}} 条结论待确认",
     "requests": "{{count}} 条我的申请已变更",
     "partial": "部分来源读取失败",
     "down": "{{count}} 个不可用"
@@ -69,6 +86,8 @@
       "services": "服务"
     },
     "absent": "未接入",
+    "absentLabel": "未接入",
+    "idleCount": "空闲 {{count}}",
     "none": "暂无",
     "fine": "正常",
     "partial": "有集群读取失败，数字只覆盖读得到的集群",
@@ -122,6 +141,11 @@
   "todo": {
     "title": "待我处理",
     "none": "没有等你处理的事",
+    "followupLead": "当前事件列表中仍有待跟进项",
+    "followupReview_one": "{{count}} 条待确认结论",
+    "followupReview_other": "{{count}} 条待确认结论",
+    "followupUnassigned_one": "{{count}} 个未认领",
+    "followupUnassigned_other": "{{count}} 个未认领",
     "fyiHeading": "我的申请 · 仅提醒",
     "sources": {
       "approvals": "待审批",

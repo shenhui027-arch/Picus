@@ -1,5 +1,18 @@
 {
   "title": "Home",
+  "situation": {
+    "critical_one": "{{count}} P1 critical",
+    "critical_other": "{{count}} P1 critical",
+    "componentsDown_one": "{{count}} platform component down",
+    "componentsDown_other": "{{count}} platform components down",
+    "attention_one": "{{count}} active incident",
+    "attention_other": "{{count}} active incidents",
+    "todoSuffix_one": "{{count}} waiting",
+    "todoSuffix_other": "{{count}} waiting",
+    "reviewSuffix_one": "{{count}} finding to confirm in this list",
+    "reviewSuffix_other": "{{count}} findings to confirm in this list",
+    "allClear": "No active incidents or firing alerts · Nothing waiting"
+  },
   "loadFailed": "Couldn't load",
   "retry": "Retry",
   "viewAll": "View all",
@@ -21,6 +34,8 @@
   },
   "notes": {
     "p1": "{{count}} P1",
+    "p2": "{{count}} P2",
+    "allClear": "All clear",
     "merged_one": "in {{count}} incident",
     "merged_other": "in {{count}} incidents",
     "offline": "{{count}} offline",
@@ -29,6 +44,8 @@
     "unmerged_one": "{{count}} unmerged alert",
     "unmerged_other": "{{count}} unmerged alerts",
     "approvals": "{{count}} to approve",
+    "pendingReviews_one": "{{count}} finding to confirm in the current list",
+    "pendingReviews_other": "{{count}} findings to confirm in the current list",
     "requests": "{{count}} request updates",
     "partial": "Some sources couldn't load",
     "down": "{{count}} down"
@@ -69,6 +86,8 @@
       "services": "Services"
     },
     "absent": "Not connected",
+    "absentLabel": "Not connected",
+    "idleCount": "{{count}} idle",
     "none": "None yet",
     "fine": "Healthy",
     "partial": "Some clusters couldn't be read; the figures cover the readable ones only",
@@ -122,6 +141,11 @@
   "todo": {
     "title": "Waiting for me",
     "none": "Nothing is waiting for you",
+    "followupLead": "Incidents in the current list need attention",
+    "followupReview_one": "{{count}} to confirm",
+    "followupReview_other": "{{count}} to confirm",
+    "followupUnassigned_one": "{{count}} unassigned",
+    "followupUnassigned_other": "{{count}} unassigned",
     "fyiHeading": "My requests · FYI",
     "sources": {
       "approvals": "Approvals",

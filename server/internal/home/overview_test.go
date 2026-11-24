@@ -75,6 +75,7 @@ func (overviewAssets) Source(string) config.Component { return config.Component{
 func (overviewAssets) Services(context.Context) ([]telemetry.ServiceState, error) {
 	return []telemetry.ServiceState{
 		{Name: "api", Status: "ok"}, {Name: "web", Status: "unknown"}, {Name: "queue", Status: "unknown"},
+		{Name: "exporter", Status: "untraced", Source: "scrape"}, {Name: "syslog", Status: "untraced", Source: "logs"},
 	}, nil
 }
 
@@ -93,7 +94,7 @@ func TestHomeAssetsMarksUnknownMajority(t *testing.T) {
 		byKind[item.Kind] = item
 	}
 	service := byKind[AssetServices]
-	if service.State != StateOK || service.Health != "unknown_majority" || service.OK != 1 || service.Unknown != 2 ||
+	if service.State != StateOK || service.Health != "unknown_majority" || service.Total != 3 || service.Idle != 0 || service.OK != 1 || service.Unknown != 2 ||
 		len(service.Issues) != 2 || service.Issues[0].Status != "unknown" {
 		t.Fatalf("service health = %+v", service)
 	}

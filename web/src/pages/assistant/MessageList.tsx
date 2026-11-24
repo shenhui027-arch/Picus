@@ -1,5 +1,5 @@
-import { ChevronRight, CircleAlert, CircleStop, FileText, RotateCcw, TriangleAlert } from 'lucide-react';
-import { Fragment, memo, useId, useMemo, useState } from 'react';
+import { Check, ChevronRight, CircleAlert, CircleStop, Copy, FileText, RotateCcw, TriangleAlert } from 'lucide-react';
+import { Fragment, memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatRecent } from '../../lib/format';
 import { useTimezone } from '../incidents/time';
@@ -85,7 +85,7 @@ function EndNote({ message, onRetry }: { message: Message; onRetry?: () => void 
     icon = <CircleAlert size={14} className="shrink-0 text-bad" aria-hidden />;
     const code = message.error_code ?? '';
     const params = message.error_params ?? {};
-    const error = failureText(tLlm, t, code, params, message.error, known => t(`message.errorCodes.${known}`, { ...params, defaultValue: message.error }));
+    const error = failureText(tLlm, t, code, params, message.error, known => t(`message.errorCodes.${known.replace(/^assistant\./, '')}`, { ...params, defaultValue: message.error }));
     text = t('message.failed', { error: error || t('message.unknown') });
   } else if (message.status === 'limit') {
     tone = 'text-warn';
@@ -125,7 +125,7 @@ function buildMessageLookup(message: Message, conversationByRef: Map<string, Ste
   return { byRef };
 }
 
-const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, livePageState, notices, loadStep, onRetry, answering, onAnswer, conversationId, feedback, conversationByRef, onConvertMessage }: {
+const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, livePageState, notices, loadStep, onRetry, answering, onAnswer, conversationId, feedback, conversationByRef, onConvertMessage, previousUserPrompt, onReusePrompt }: {
   message: Message; timezone: string | undefined; live: boolean; livePageState?: PagePublishState; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void;
   answering: Answering | null;
   /** Given while the question can be answered here. */
@@ -135,11 +135,31 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
   feedback: Feedback | null;
   conversationByRef: Map<string, Step>;
   onConvertMessage?: (messageId: number) => void;
+  previousUserPrompt?: string;
+  onReusePrompt?: (prompt: string) => void;
 }) {
   const { t } = useTranslation('assistant');
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
+
   const lookup = useMemo(() => buildMessageLookup(message, conversationByRef), [conversationByRef, message]);
   const pages = message.pages ?? [];
   const hasVisibleSteps = (message.steps ?? []).some(step => !isHiddenTool(step));
+  const publishFailure = pageFailureReason(message);
+  const hasPublishBanner = Boolean((live && livePageState) || message.page_fallback || publishFailure);
+  const hasContent = message.content.trim() !== '' || pages.length > 0 || Boolean(message.question);
+  const isEmptyFinished = !live && message.status === 'complete' && !hasContent;
+  const reuse = isEmptyFinished && previousUserPrompt && onReusePrompt ? () => onReusePrompt(previousUserPrompt) : undefined;
+
+  const copyReply = () => {
+    if (!message.content.trim() || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(message.content).then(() => {
+      setCopied(true);
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
+    });
+  };
 
   return (
     <AssistantStepsContext.Provider value={lookup}>
@@ -152,8 +172,24 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
         <PagePublishBanner
           state={live ? livePageState : undefined}
           fallback={message.page_fallback}
-          reason={pageFailureReason(message)}
+          reason={publishFailure}
+          onReusePrompt={reuse}
         />
+        {isEmptyFinished && !hasPublishBanner && (
+          <div
+            role="status"
+            className="ui-reveal flex flex-wrap items-center gap-2 rounded-xl border border-warn/40 bg-warn-soft/30 px-3 py-2 text-xs leading-5 text-fg"
+          >
+            <TriangleAlert size={14} className="shrink-0 text-warn" aria-hidden />
+            <span className="min-w-0 flex-1">{t('message.emptyReply')}</span>
+            {reuse && (
+              <Button size="sm" variant="secondary" onClick={reuse} className="ml-auto h-7 shrink-0 px-2.5 text-xs">
+                <RotateCcw size={12} aria-hidden />
+                {t('message.reusePrompt')}
+              </Button>
+            )}
+          </div>
+        )}
         {pages.length > 0 && <PageArtifactList pages={pages} />}
         {notices.map((notice, index) => (
           <p key={index} className="ui-reveal m-0 text-xs text-dim">
@@ -176,7 +212,17 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
               {formatRecent(message.created_at, timezone)}
             </span>
             <ModelCalls steps={message.steps ?? noSteps} separated />
-            {!live && conversationId !== undefined && message.id > 0 && message.model_name !== '' && onConvertMessage && (
+            {!live && message.content.trim() !== '' && (
+              <button
+                type="button"
+                onClick={copyReply}
+                className="ml-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-dim motion-fast transition-colors hover:bg-panel-2 hover:text-fg"
+              >
+                {copied ? <Check size={12} aria-hidden className="text-ok" /> : <Copy size={12} aria-hidden />}
+                <span>{copied ? t('message.copied') : t('message.copy')}</span>
+              </button>
+            )}
+            {!live && hasContent && conversationId !== undefined && message.id > 0 && message.model_name !== '' && onConvertMessage && (
               <button
                 type="button"
                 onClick={() => onConvertMessage(message.id)}
@@ -186,8 +232,8 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
                 <span>{t('convert.actionTurn')}</span>
               </button>
             )}
-            {/* A notice the platform wrote (no model, no run) is no answer to judge. */}
-            {conversationId !== undefined && message.id > 0 && (message.run_id !== null || message.model_name !== '') && (
+            {/* A notice the platform wrote (no model, no run) or an empty failed turn is no answer to judge. */}
+            {hasContent && conversationId !== undefined && message.id > 0 && (message.run_id !== null || message.model_name !== '') && (
               <span className="ml-1">
                 <ReplyFeedback conversationId={conversationId} messageId={message.id} current={feedback} />
               </span>
@@ -218,6 +264,7 @@ export function MessageList({
   compactions,
   conversationId,
   onConvertMessage,
+  onReusePrompt,
 }: {
   messages: ShownMessage[];
   liveId: number | null;
@@ -239,6 +286,7 @@ export function MessageList({
   /** The stored conversation the messages are of; undefined while it is a new one. */
   conversationId?: number;
   onConvertMessage?: (messageId: number) => void;
+  onReusePrompt?: (prompt: string) => void;
 }) {
   const { t } = useTranslation('assistant');
   const timezone = useTimezone();
@@ -256,6 +304,7 @@ export function MessageList({
   }, [messages]);
   // A click is the reader's message, but the card already says what was chosen: its bubble is left out.
   const answers = new Set(messages.flatMap(({ message }) => (message.question?.answer ? [message.question.answer.message_id] : [])));
+  const shownMessages = messages.filter(({ message }) => !(message.role === 'user' && answers.has(message.id)));
   return (
     <div className="flex flex-col gap-6">
       {earlier && (
@@ -271,32 +320,45 @@ export function MessageList({
         ?.filter(c => messages.length > 0 && messages[0].message.id > c.upto_message_id)
         .slice(-1)
         .map(c => <CompactionDivider key={c.id} compaction={c} timezone={timezone} />)}
-      {messages.filter(({ message }) => !(message.role === 'user' && answers.has(message.id))).map(({ message, key }) => (
-        <Fragment key={key ?? message.id}>
-          <div className={message.id < 0 || message.id > enterAfter ? 'chat-enter' : undefined}>
-            {message.role === 'user' ? (
-              <UserMessage message={message} timezone={timezone} />
-            ) : (
-              <AssistantMessage
-                message={message}
-                timezone={timezone}
-                live={message.id === liveId}
-                livePageState={message.id === liveId ? livePageState : undefined}
-                notices={message.id === liveId ? notices : noNotices}
-                loadStep={loadStep}
-                onRetry={message.id === retryId ? onRetry : undefined}
-                answering={answering?.messageId === message.id ? answering : null}
-                onAnswer={message.question?.status === 'pending' ? onAnswer : undefined}
-                conversationId={conversationId}
-                feedback={feedbackOf.get(message.id) ?? null}
-                conversationByRef={conversationByRef}
-                onConvertMessage={onConvertMessage}
-              />
-            )}
-          </div>
-          {compactions?.filter(c => c.upto_message_id === message.id).map(c => <CompactionDivider key={c.id} compaction={c} timezone={timezone} />)}
-        </Fragment>
-      ))}
+      {shownMessages.map(({ message, key }, index) => {
+        let previousUserPrompt: string | undefined;
+        if (message.role === 'assistant') {
+          for (let i = index - 1; i >= 0; i -= 1) {
+            if (shownMessages[i].message.role === 'user') {
+              previousUserPrompt = shownMessages[i].message.content;
+              break;
+            }
+          }
+        }
+        return (
+          <Fragment key={key ?? message.id}>
+            <div className={message.id < 0 || message.id > enterAfter ? 'chat-enter' : undefined}>
+              {message.role === 'user' ? (
+                <UserMessage message={message} timezone={timezone} />
+              ) : (
+                <AssistantMessage
+                  message={message}
+                  timezone={timezone}
+                  live={message.id === liveId}
+                  livePageState={message.id === liveId ? livePageState : undefined}
+                  notices={message.id === liveId ? notices : noNotices}
+                  loadStep={loadStep}
+                  onRetry={message.id === retryId ? onRetry : undefined}
+                  answering={answering?.messageId === message.id ? answering : null}
+                  onAnswer={message.question?.status === 'pending' ? onAnswer : undefined}
+                  conversationId={conversationId}
+                  feedback={feedbackOf.get(message.id) ?? null}
+                  conversationByRef={conversationByRef}
+                  onConvertMessage={onConvertMessage}
+                  previousUserPrompt={previousUserPrompt}
+                  onReusePrompt={onReusePrompt}
+                />
+              )}
+            </div>
+            {compactions?.filter(c => c.upto_message_id === message.id).map(c => <CompactionDivider key={c.id} compaction={c} timezone={timezone} />)}
+          </Fragment>
+        );
+      })}
     </div>
   );
 }

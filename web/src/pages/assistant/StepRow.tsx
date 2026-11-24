@@ -10,6 +10,18 @@ import type { Step } from './types';
 /** Fetches one step in full: only called for a step opened without its result. */
 export type LoadStep = (id: number) => Promise<Step>;
 
+export function useToolDisplayName() {
+  const { t: tToolsets } = useTranslation('toolsets', { useSuspense: false });
+  const { t: tReports } = useTranslation('reports', { useSuspense: false });
+  return (name: string, delegate = false): string => {
+    if (delegate) return name;
+    const fromToolsets = tToolsets(`tools.${name}.name`, { defaultValue: '' });
+    if (fromToolsets) return fromToolsets;
+    const fromReports = tReports(`evidence.tools.${name}`, { defaultValue: '' });
+    return fromReports || name;
+  };
+}
+
 const finalIcon: Record<string, ReactNode> = {
   ok: <CircleCheck size={14} className="text-ok" aria-hidden />,
   error: <CircleX size={14} className="text-bad" aria-hidden />,
@@ -183,12 +195,14 @@ function InlineStepSparkline({ values }: { values: number[] }) {
  */
 const ToolRow = memo(function ToolRow({ step, steps, loadStep }: { step: Step; steps: Step[]; loadStep: LoadStep | undefined }) {
   const { t } = useTranslation('assistant');
+  const toolDisplay = useToolDisplayName();
   const delegate = step.kind === 'delegate';
   // A specialist's work is the interesting part while it runs, so its row starts open.
   const [open, setOpen] = useState(delegate && step.status === 'running');
   const [mounted, setMounted] = useState(open);
   const failed = step.status === 'error' || step.status === 'denied';
   const line = failed ? step.error || step.summary : step.summary;
+  const label = toolDisplay(step.name, delegate);
   const args = prettyArguments(step.arguments);
   const sparkValues =
     step.kind === 'tool' && step.name === 'query_promql' && step.status === 'ok'
@@ -206,7 +220,12 @@ const ToolRow = memo(function ToolRow({ step, steps, loadStep }: { step: Step; s
         className={`group flex h-9 w-full items-center gap-2.5 px-3 text-left motion-fast transition-colors hover:bg-panel-2 ${step.status === 'error' ? 'bg-bad-soft/60' : ''}`}
       >
         <StatusIcon status={step.status} />
-        <span className={`shrink-0 leading-5 ${delegate ? 'text-[13px] font-medium' : 'font-mono text-[12.5px] text-fg'}`}>{step.name}</span>
+        <span
+          title={label !== step.name ? step.name : undefined}
+          className={`shrink-0 leading-5 ${delegate || label !== step.name ? 'text-[13px] font-medium text-fg' : 'font-mono text-[12.5px] text-fg'}`}
+        >
+          {label}
+        </span>
         <span className={`min-w-0 flex-1 truncate text-[13px] ${step.status === 'error' ? 'text-bad-text' : 'text-muted'}`}>{line}</span>
         {sparkValues && <InlineStepSparkline values={sparkValues} />}
         {step.truncated && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-xs leading-5 text-warn">{t('steps.truncated')}</span>}
@@ -227,6 +246,7 @@ const ToolRow = memo(function ToolRow({ step, steps, loadStep }: { step: Step; s
                 </>
               ) : (
                 <>
+                  {label !== step.name && <p className="m-0 font-mono text-[11px] text-dim">{step.name}</p>}
                   {args && <Block title={t('steps.arguments')}>{args}</Block>}
                   {step.status === 'running' ? <p className="m-0 text-[13px] text-dim">{t('steps.waiting')}</p> : <StepResult step={step} loadStep={loadStep} title={t('steps.result')} empty={t('steps.empty')} />}
                 </>

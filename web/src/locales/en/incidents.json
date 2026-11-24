@@ -201,6 +201,7 @@
     },
     "timeline": {
       "title": "Timeline",
+      "activityTitle": "Incident activity",
       "count_one": "{{count}} entry",
       "count_other": "{{count}} entries",
       "withText": "{{line}}: {{text}}",
@@ -262,6 +263,8 @@
     },
     "labels": {
       "title": "Labels",
+      "count_one": "{{count}} label",
+      "count_other": "{{count}} labels",
       "groupKey": "Group key",
       "copyGroupKey": "Copy group key",
       "copied": "Copied"
@@ -327,6 +330,9 @@
     "makePrimary": "Make primary",
     "move": "Move to group",
     "remove": "Take out of group",
+    "expand": "Show members",
+    "collapse": "Hide members",
+    "primarySummary": "Primary #{{id}}",
     "noTargets": "No other active fault groups",
     "groupNumber": "Group number",
     "moveConfirm": "Move",
