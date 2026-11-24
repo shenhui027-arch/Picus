@@ -9,14 +9,16 @@
 **根因候选评测。** 在 `server/` 下运行：
 
 ```bash
-go test ./internal/agenttools -run TestRCAEval -v
+go test ./internal/agenttools -run '^TestRCAEval$' -v
+RCAEVAL_TIER=all go test ./internal/agenttools -run '^TestRCAEval$' -v
 ```
 
 - 场景由 `internal/rcaeval` 生成，是一个小型的机理模拟：请求流过服务拓扑，故障改变节点、主机或边的物理参数（处理时间、失败概率、容量、耗尽的资源）。
 - 指标、调用链、日志都从模拟出的请求派生；告警也由派生指标上的规则触发，而不是由场景直接指定。
 - Prometheus、Tempo、Loki 三个替身按真实接口提供数据，数据经过真实的 telemetry 路由和工具。
 - 同一个（场景、种子）每次生成的结果相同。
-- 门禁里跑的是种子 1–3（`rcaeval.Seeds`）。`RCAEVAL_SEEDS=4,5,6` 跑别的种子，`RCAEVAL_REPORT=<文件>` 把结果写成下面这种表。
+- 日常默认跑 `regression` 的 8 类场景，发版前用 `RCAEVAL_TIER=all` 跑全部 30 类。只跑剩下的场景用 `RCAEVAL_TIER=benchmark`。每类默认跑种子 1–3（`rcaeval.Seeds`），`RCAEVAL_SEEDS=4,5,6` 可改种子。
+- `RCAEVAL_REPORT=<文件>` 输出 Markdown。检测延迟从真实起点算到本次调查返回根因候选的模拟时刻，未检出留空。`c26` 和 `c29` 返回任何候选均计入无故障误报，候选命中率单独按有根因的场景计算。
 
 每个用例的通过条件（`agenttools/rcaeval_test.go`）：
 

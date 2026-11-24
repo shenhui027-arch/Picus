@@ -93,7 +93,7 @@ func TestCancelled(t *testing.T) {
 			t.Fatalf("result: %+v", r)
 		}
 	}
-	if s := Summarize(results); s.Cancelled != 2 || s.RootCauseQs != 0 || s.HitRate != 0 || s.Duration.Max != 0 {
+	if s := Summarize(results); s.Cancelled != 2*DefaultRepeat || s.RootCauseQs != 0 || s.HitRate != 0 || s.Duration.Max != 0 {
 		t.Fatalf("summary: %+v", s)
 	}
 	if md := Markdown(Outcome{Model: "m", Results: results}); !strings.Contains(md, "| replay-2 | 录制 | — | — | 已取消 |") {
@@ -101,6 +101,57 @@ func TestCancelled(t *testing.T) {
 	}
 	if r := RunOne(ctx, recorded(), Options{Model: investigator(), ModelName: "scripted"}); !r.Cancelled {
 		t.Fatalf("a run under a cancelled context: %+v", r)
+	}
+}
+
+func TestRepeatedQuestionAndRegression(t *testing.T) {
+	s := recorded()
+	s.Truth = Truth{Expect: ExpectInconclusive}
+	model := llmtest.NewFunc(func(call int, _ llm.Request) llmtest.Step {
+		if call == 1 {
+			return llmtest.Text("未提交报告")
+		}
+		return llmtest.Tools(llmtest.Call("submit", investigate.SubmitName, map[string]any{
+			"conclusion": "inconclusive", "gaps": []string{"缺少诊断数据"},
+		}))
+	})
+	results := Run(context.Background(), []Scenario{s}, Options{Model: model, ModelName: "scripted"}, nil)
+	if len(results) != 3 {
+		t.Fatalf("results = %d, want 3", len(results))
+	}
+	for i, r := range results {
+		if r.Attempt != i+1 || len(r.PromptHash) != 64 || r.PromptHash != results[0].PromptHash {
+			t.Fatalf("attempt %d: %+v", i+1, r)
+		}
+	}
+	p := Summarize(results).ByQuestion[s.Name]
+	if p.Passed != 2 || p.Trials != 3 || p.Variance != p.Rate*(1-p.Rate) {
+		t.Fatalf("pass stats: %+v, verdicts %s/%s/%s", p, results[0].Score.Verdict, results[1].Score.Verdict, results[2].Score.Verdict)
+	}
+	before := results[0]
+	before.PromptHash = "older-template"
+	current := Outcome{Model: "scripted", Results: results}
+	if md := Markdown(current); !strings.Contains(md, "| replay | 66.7%（2/3） | 0.2222 | "+results[0].PromptHash+" |") {
+		t.Fatalf("summary lacks repeated result: %s", md)
+	}
+	baseline := Outcome{Model: "scripted", Results: []Result{before}}
+	if md := Compare(baseline, current); !strings.Contains(md, "🟥 **-33.3 pp** | older-template | **"+results[0].PromptHash+"**") {
+		t.Fatalf("comparison lacks regression or hash change: %s", md)
+	}
+	threshold := 34.0
+	current.RegressionThresholdPP = &threshold
+	if md := Compare(baseline, current); strings.Contains(md, "🟥") {
+		t.Fatalf("drop below threshold was marked: %s", md)
+	}
+}
+
+func TestMergeResultsReplacesWholeQuestion(t *testing.T) {
+	old := []Result{{Name: "one", Attempt: 1}, {Name: "one", Attempt: 2}, {Name: "two"}}
+	fresh := []Result{{Name: "one", Attempt: 1}, {Name: "one", Attempt: 2}, {Name: "two", Attempt: 1, Cancelled: true}}
+	merged := MergeResults(old, fresh)
+	want := []Result{fresh[0], fresh[1], old[2]}
+	if !reflect.DeepEqual(merged, want) {
+		t.Fatalf("merged: %+v", merged)
 	}
 }
 

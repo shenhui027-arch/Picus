@@ -231,6 +231,8 @@ type Request struct {
 	User      auth.User // who the run acts for; tools are filtered and checked against this role
 	Model     llm.Client
 	ModelName string
+	// PromptHash identifies the static instructions and tool definitions of an investigation.
+	PromptHash string
 	// Instructions is added to the system prompt of the coordinator: the task framing (an
 	// incident to investigate, the list of skills, ...). It comes from the server, never from
 	// tool output.

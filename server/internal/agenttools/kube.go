@@ -16,6 +16,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/redact"
 )
 
 const (
@@ -402,7 +403,9 @@ func kubeStr(m map[string]any, key string) string { s, _ := m[key].(string); ret
 func kubeNum(m map[string]any, key string) int    { f, _ := m[key].(float64); return int(f) }
 func kubeList(m map[string]any, key string) []any { l, _ := m[key].([]any); return l }
 
-func kubeMessage(s string) string { return clip(singleLine(s), maxKubeMessageRunes) }
+func kubeMessage(s string) string {
+	return clip(singleLine(redact.EvidenceText(s)), maxKubeMessageRunes)
+}
 
 // pick copies the parts of v that paths name; null and empty strings are left out.
 func (t *toolset) pick(v any, paths []string) any {
@@ -693,7 +696,7 @@ func (t *toolset) kubeLogs(ctx context.Context, user auth.User, c kubeCluster, b
 	if err := t.kubeGetJSON(ctx, user, path, q, &logs); err != nil {
 		return agent.ToolResult{}, err
 	}
-	text, cut := tailKubeLog(logs.Text, maxKubeLogBytes)
+	text, cut := tailKubeLog(redact.EvidenceText(logs.Text), maxKubeLogBytes)
 	lines := strings.Count(text, "\n")
 	if text != "" && !strings.HasSuffix(text, "\n") {
 		lines++

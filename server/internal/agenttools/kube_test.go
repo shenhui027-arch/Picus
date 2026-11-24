@@ -4,13 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/llm"
+	"picus/internal/redact"
 )
 
 const (
@@ -20,6 +26,77 @@ const (
 )
 
 const oneCluster = `{"items":[{"id":3,"name":"Prod","mode":"direct","status":"ok","version":"v1.33.1","checked_at":null}],"total":1}`
+
+func TestKubeEventsAndLogSamplesPreserveAddressesInModelRequest(t *testing.T) {
+	ipv4, ipv6, email, opaque := "192.0.2.44", "2001:db8::44", "operator@example.test", "test-opaque-value"
+	const format = "peer=svc@%s:9092 upstream=[%s]:9092 operator=%s token=%s"
+	line := fmt.Sprintf(format, ipv4, ipv6, email, opaque)
+	f := newFake(map[string]reply{
+		kubeClustersAPI: ok(oneCluster),
+		"GET /api/v1/kube/clusters/{id}/events": ok(fmt.Sprintf(
+			`{"total":1,"items":[{"type":"Warning","reason":"FailedMount","message":%q}]}`, "kube-event "+line)),
+		kubeLogsAPI: ok(fmt.Sprintf(`{"container":"app","text":%q}`, "kube-log "+line)),
+		"GET /api/v1/telemetry/logs/samples": ok(fmt.Sprintf(
+			`{"items":[{"line":%q}],"start":1790000000,"end":1790000060}`, "log-sample "+line)),
+	})
+	captured := make(chan string, 1)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read model request: %v", err)
+		}
+		select {
+		case captured <- string(body):
+		default:
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"id\":\"fixture\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer endpoint.Close()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	model, _, err := llm.NewDirect("custom", endpoint.URL, "fixture", "", log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := viewer
+	user.Role = "operator"
+	ts := &toolset{api: f.handler(), now: func() time.Time { return testNow }, templates: newTemplateCache()}
+	req := agent.Request{
+		Kind: agent.KindInvestigation, User: user, Model: model,
+		History: []llm.Message{{Role: llm.RoleUser, Text: "Read the warning and its logs."}},
+		Tools:   []agent.Tool{ts.queryKube(), ts.logSamples()},
+		Prefetch: []agent.Prefetch{
+			{Name: "query_kube", Arguments: json.RawMessage(`{"action":"list","resource":"events"}`)},
+			{Name: "query_kube", Arguments: json.RawMessage(`{"action":"logs","namespace":"shop","name":"cart-1"}`)},
+			{Name: "log_samples", Arguments: json.RawMessage(`{"ref":"E1:T1"}`)},
+		},
+		OnStart: func(id int64) {
+			ts.templates.put(templateKey{runID: id, userID: user.ID, ref: "E1:T1"},
+				templateEntry{query: `{service="cart"}`, text: "fixture", inserted: testNow, fault: window{testNow.Add(-time.Minute), testNow}})
+		},
+	}
+	result, err := agent.NewMemory(log).Run(context.Background(), req)
+	if err != nil || result.Status != agent.StatusCompleted {
+		t.Fatalf("run: %+v, %v", result, err)
+	}
+	var body string
+	select {
+	case body = <-captured:
+	default:
+		t.Fatal("no model request")
+	}
+	for _, plain := range []string{email, opaque} {
+		if strings.Contains(body, plain) {
+			t.Fatal("unmasked value in model request")
+		}
+	}
+	masked := fmt.Sprintf(format, ipv4, ipv6, redact.Placeholder, redact.Placeholder)
+	for _, marker := range []string{"kube-event", "kube-log", "log-sample"} {
+		if !strings.Contains(body, marker+" "+masked) {
+			t.Fatalf("%s did not reach the model with credentials masked and addresses intact", marker)
+		}
+	}
+}
 
 func TestKubeSingleClusterIsResolvedAndListPodsPassesParameters(t *testing.T) {
 	f := newFake(map[string]reply{

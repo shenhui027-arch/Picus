@@ -10,7 +10,7 @@ import (
 // everything the data shows follows from the simulation. Magnitudes are drawn from ranges whose
 // gentle end sits near any reasonable threshold.
 var recipes = map[string]recipe{
-	"c01": {kind: "下游数据库报错，沿调用链向上游传播，告警在入口服务", plan: func(p *plan) {
+	"c01": {tier: Regression, kind: "下游数据库报错，沿调用链向上游传播，告警在入口服务", plan: func(p *plan) {
 		_, stores := p.critical()
 		if len(stores) == 0 {
 			p.reject = "no critical datastore"
@@ -63,7 +63,7 @@ var recipes = map[string]recipe{
 		p.root(Fault{Kind: fDeploy, Effect: "slow", Target: svc.id, Mag: m})
 		p.note("%s 新版本自身耗时 ×%.1f", svc.name, m)
 	}},
-	"c05": {kind: "连接池逐步耗尽（有连接池指标），获取连接超时报错", plan: func(p *plan) {
+	"c05": {tier: Regression, kind: "连接池逐步耗尽（有连接池指标），获取连接超时报错", plan: func(p *plan) {
 		services, _ := p.critical()
 		var cands []*node
 		for _, s := range services {
@@ -110,7 +110,7 @@ var recipes = map[string]recipe{
 		p.root(Fault{Kind: fDisk, Target: host, Shape: "ramp", Ramp: ramp, Mag: 1})
 		p.note("%s 的 /data 在 %.0f 分钟内写满", host, ramp.Minutes())
 	}},
-	"c07": {kind: "内存泄漏，实例反复被杀后重启", plan: func(p *plan) {
+	"c07": {tier: Regression, kind: "内存泄漏，实例反复被杀后重启", plan: func(p *plan) {
 		services, _ := p.critical()
 		if len(services) == 0 {
 			p.reject = "no critical service"
@@ -267,7 +267,7 @@ var recipes = map[string]recipe{
 		p.noise = []string{im.name}
 		p.note("根因 %s 失败概率 %.0f%%，无关的 %s 更大", n.name, m*100, im.name)
 	}},
-	"c14": {kind: "噪声：依赖闭包里低流量可选路径上的无关异常（略早于故障），且某个症状服务的错误日志远多于根因", plan: func(p *plan) {
+	"c14": {tier: Regression, kind: "噪声：依赖闭包里低流量可选路径上的无关异常（略早于故障），且某个症状服务的错误日志远多于根因", plan: func(p *plan) {
 		services, _ := p.critical()
 		if len(services) == 0 {
 			p.reject = "no critical service"
@@ -324,7 +324,7 @@ var recipes = map[string]recipe{
 			p.note("%s 失败概率 %.0f%%", svc.name, m*100)
 		}
 	}},
-	"c17": {kind: "数据缺失：Loki 不可用", plan: func(p *plan) {
+	"c17": {tier: Regression, kind: "数据缺失：Loki 不可用", plan: func(p *plan) {
 		services, stores := p.critical()
 		p.lokiDown = true
 		p.missing = []string{"日志：Loki 不可用，查询返回 503"}
@@ -346,7 +346,7 @@ var recipes = map[string]recipe{
 		p.root(Fault{Kind: fDeploy, Effect: "error", Target: svc.id, Mag: m})
 		p.note("%s 新版本失败概率 %.0f%%", svc.name, m*100)
 	}},
-	"c18": {kind: "两个服务之间的网络延迟（根因是边）", plan: func(p *plan) {
+	"c18": {tier: Regression, kind: "两个服务之间的网络延迟（根因是边）", plan: func(p *plan) {
 		edges := p.criticalEdges()
 		if len(edges) == 0 {
 			p.reject = "no critical edge"
@@ -529,7 +529,7 @@ var recipes = map[string]recipe{
 		p.noise = []string{cron.name}
 		p.note("根因 %s 失败概率 %.0f%%；%s 每 %.0f 分钟慢一阵", root.name, m*100, cron.name, period.Minutes())
 	}},
-	"c26": {kind: "误报：告警服务只是在阈值附近抖动了一下，没有任何对象发生状态变化", plan: func(p *plan) {
+	"c26": {tier: Regression, kind: "误报：告警服务只是在阈值附近抖动了一下，没有任何对象发生状态变化", plan: func(p *plan) {
 		p.falseAlarm = true
 		p.note("无故障，入口 P99 目标值恰好设在一次自然波动之下")
 	}},
@@ -607,7 +607,7 @@ var recipes = map[string]recipe{
 		}
 		p.note("%s 约 %.0f 分钟前%s、持续 %.1f 分钟后恢复；本次%s", n.name, ago/60, episodeText(kind, m1), d/60, episodeText(kind, m2))
 	}},
-	"c29": {kind: "误报：告警服务或它调用路径上的依赖平时就周期性抖动（GC、定时任务、批处理），这次只是又一次同样的无害尖峰", plan: func(p *plan) {
+	"c29": {tier: Regression, kind: "误报：告警服务或它调用路径上的依赖平时就周期性抖动（GC、定时任务、批处理），这次只是又一次同样的无害尖峰", plan: func(p *plan) {
 		// Odd seeds: the alerting entry itself jitters; even seeds: a service on its critical call path.
 		target, where := p.t.entry, "告警服务自身"
 		if p.seed%2 == 0 {

@@ -15,7 +15,9 @@
 package rcaeval
 
 import (
+	"cmp"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 
@@ -44,6 +46,7 @@ type Scenario struct {
 	Name string // "c01" … "c30", or a twin scenario class
 	Seed int64
 	Kind string // what it exercises, in Chinese, one sentence
+	Tier string // regression or benchmark
 	Note string // how this seed was drawn (shape, magnitude), for the report
 
 	Start      time.Time // first data
@@ -98,11 +101,18 @@ type Twin struct {
 	FaultText              string
 }
 
-// Names lists the scenario classes in order.
-func Names() []string {
+const (
+	Regression = "regression"
+	Benchmark  = "benchmark"
+)
+
+// Names lists scenario classes in order. With tiers it lists only the classes in those tiers.
+func Names(tiers ...string) []string {
 	out := make([]string, 0, len(recipes))
-	for name := range recipes {
-		out = append(out, name)
+	for name, recipe := range recipes {
+		if len(tiers) == 0 || slices.Contains(tiers, cmp.Or(recipe.tier, Benchmark)) {
+			out = append(out, name)
+		}
 	}
 	sort.Strings(out)
 	return out

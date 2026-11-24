@@ -1,6 +1,7 @@
 package rcaeval
 
 import (
+	"cmp"
 	"fmt"
 	"hash/fnv"
 	"math"
@@ -177,6 +178,7 @@ func (p *plan) crowdHost(services []*node, want int) string {
 
 type recipe struct {
 	kind   string
+	tier   string        // empty is benchmark
 	window time.Duration // fault window before the end of the simulation
 	plan   func(p *plan)
 }
@@ -232,7 +234,7 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 	}
 	t.flow()
 
-	sc := Scenario{Name: name, Seed: seed, Kind: rc.kind, Start: start, FaultAt: p.at(p.faultAt),
+	sc := Scenario{Name: name, Seed: seed, Kind: rc.kind, Tier: cmp.Or(rc.tier, Benchmark), Start: start, FaultAt: p.at(p.faultAt),
 		RootObject: p.rootObj, RootKind: p.rootKind, Change: p.change, Noise: p.noise, Missing: p.missing,
 		Step: time.Duration(p.step) * time.Second, LokiDown: p.lokiDown, Twin: p.twin}
 	lag := 5 + 15*r.Float64()

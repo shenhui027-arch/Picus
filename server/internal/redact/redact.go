@@ -911,6 +911,16 @@ func SetDefault(r *Redactor) {
 // did not write (an evaluation export, a notice).
 func String(s string) (string, int) { return Default().Redact(s) }
 
+// A final label starting with a letter distinguishes email domains from user@IPv4 endpoints.
+var evidenceEmail = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+@(?:[a-z0-9\-]+\.)+[a-z][a-z0-9\-]*\b`)
+
+// EvidenceText masks credentials and email addresses in event messages and logs, retaining IPs
+// as evidence for diagnosis.
+func EvidenceText(s string) string {
+	s, _ = String(s)
+	return evidenceEmail.ReplaceAllString(s, Placeholder)
+}
+
 // nameFollows: the word is in the name of an environment variable whose value comes next
 // ("name":"DB_PASSWORD","value":… or name: DB_PASSWORD then value: on the next line).
 func nameFollows(lower string, p int) bool {
