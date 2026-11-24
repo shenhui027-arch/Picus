@@ -15,9 +15,11 @@ import type { PageReceipt } from './types';
 export function PagePublishBanner({
   state,
   fallback = false,
+  reason,
 }: {
   state?: PagePublishState;
   fallback?: boolean;
+  reason?: string;
 }) {
   const { t } = useTranslation('assistant');
   if (state === 'publishing' || state === 'retrying') {
@@ -31,14 +33,14 @@ export function PagePublishBanner({
       </div>
     );
   }
-  if (fallback || state === 'fallback') {
+  if (reason || fallback || state === 'fallback') {
     return (
       <div
         role="status"
         className="ui-reveal flex items-start gap-2 rounded-xl border border-line bg-panel-2/60 px-3 py-2 text-xs leading-5 text-muted"
       >
         <Info size={13} className="mt-0.5 shrink-0 text-dim" aria-hidden />
-        <span>{t('pages.fallback')}</span>
+        <span>{t('pages.fallback', { reason: reason || t('pages.fallbackReason') })}</span>
       </div>
     );
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  endThoughts, foldState, groupTurns, hasContent, processDuration, readOpenPref, recall, remember, splitReply, stepFailureReason, storedThoughts, summaryLead, thoughtPosition, timeline,
+  endThoughts, foldState, groupTurns, hasContent, pageFailureReason, processDuration, readOpenPref, recall, remember, splitReply, stepFailureReason, storedThoughts, summaryLead, thoughtPosition, timeline,
   unusedSteers, writeOpenPref, type Thought,
 } from './activity';
 import { applyEvent, stopLocally, type Live } from './live';
@@ -31,6 +31,15 @@ it('shows the first publish error as one line after loading the detail', () => {
   expect(stepFailureReason(rejected, result)).toBe('header.title · Use a short title');
   expect(stepFailureReason(rejected, 'unstructured result')).toBe(rejected.error);
   expect(stepFailureReason(call('publish_page'), result)).toBe('');
+});
+
+it('keeps the final publication reason after reopening a reply', () => {
+  const old = call('publish_page', { status: 'error', error: 'first attempt' });
+  const rejected = call('publish_page', { status: 'error', summary: 'header.points[0] · 使用实际序列标签' });
+  const stored = message([old, rejected, text('已有观测结果')]);
+  expect(pageFailureReason(stored)).toBe(rejected.summary);
+  expect(pageFailureReason({ ...stored, status: 'streaming' })).toBeUndefined();
+  expect(pageFailureReason({ ...stored, pages: [{ page_id: 42, version: 1, path: '/reports/42' }] })).toBeUndefined();
 });
 
 describe('splitReply', () => {

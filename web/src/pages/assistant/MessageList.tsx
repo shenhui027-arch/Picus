@@ -15,6 +15,7 @@ import { failureText } from './retry';
 import { ModelCalls } from './ModelCalls';
 import { PageArtifactList, PagePublishBanner } from './PageCard';
 import { ReplyBody } from './ActivityBlock';
+import { pageFailureReason } from './activity';
 import type { PagePublishState } from './live';
 import type { LoadStep } from './StepRow';
 import type { Message, Notice, Step } from './types';
@@ -151,6 +152,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
         <PagePublishBanner
           state={live ? livePageState : undefined}
           fallback={message.page_fallback}
+          reason={pageFailureReason(message)}
         />
         {pages.length > 0 && <PageArtifactList pages={pages} />}
         {notices.map((notice, index) => (

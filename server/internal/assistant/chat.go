@@ -242,9 +242,11 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	}
 	defer m.replies.release(user.ID)
 
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	active := m.replies.track(id, user.ID, cancel)
+	if ctx.Err() != nil {
+		return
+	}
+	ctx, active := m.replies.trackConsole(ctx, id, user.ID)
+	defer active.cancel(nil)
 	defer m.replies.untrack(active)
 
 	turn, err := begin(ctx, model.Name)
@@ -294,12 +296,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		content += pageTemplateNote(*selected)
 	}
 
-	stream, err := newStream(w, cancel)
-	if err != nil {
-		m.abandon(turn, ctx.Err() != nil)
-		httpapi.Fail(m.log, w, r, err)
-		return
-	}
+	stream := newStream(r.Context(), w)
 	steering := m.replies.openSteering(active)
 	stream.send("start", map[string]any{"conversation": turn.conversation, "user_message": turn.user, "assistant_message": turn.assistant})
 	stopPing := stream.keepAlive(m.pingEvery)
@@ -823,47 +820,44 @@ func toolNote(steps []agent.Step) string {
 // writeTimeout bounds one write to the stream: a browser that stops reading must not hold the run.
 const writeTimeout = 10 * time.Second
 
-// stream writes server-sent events. Events come from the goroutine running the agent loop and
-// pings from another, so writes are serialised. Once a write fails or times out the browser is
-// gone: the rest is dropped and the run is cancelled, as when the browser disconnects.
+// stream writes server-sent events from the agent loop and the keepalive goroutine.
+// A broken connection drops subsequent events while the reply continues to its stored outcome.
 type stream struct {
 	mu     sync.Mutex
+	ctx    context.Context
 	w      http.ResponseWriter
 	rc     *http.ResponseController
 	broken bool
-	cancel context.CancelFunc
 }
 
-func newStream(w http.ResponseWriter, cancel context.CancelFunc) (*stream, error) {
+func newStream(ctx context.Context, w http.ResponseWriter) *stream {
 	rc := http.NewResponseController(w)
+	s := &stream{ctx: ctx, w: w, rc: rc}
+	if ctx.Err() != nil {
+		return s
+	}
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-cache")
 	h.Set("X-Accel-Buffering", "no")
 	_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
 	w.WriteHeader(http.StatusOK)
-	if err := rc.Flush(); err != nil {
-		return nil, fmt.Errorf("response does not support streaming: %w", err)
-	}
-	return &stream{w: w, rc: rc, cancel: cancel}, nil
+	s.broken = rc.Flush() != nil
+	return s
 }
 
 func (s *stream) write(text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.broken {
+	if s.broken || s.ctx.Err() != nil {
 		return
 	}
 	_ = s.rc.SetWriteDeadline(time.Now().Add(writeTimeout))
 	if _, err := s.w.Write([]byte(text)); err != nil {
 		s.broken = true
-		s.cancel()
 		return
 	}
-	if err := s.rc.Flush(); err != nil {
-		s.broken = true
-		s.cancel()
-	}
+	s.broken = s.rc.Flush() != nil
 }
 
 func (s *stream) send(event string, data any) {

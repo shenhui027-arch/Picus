@@ -42,7 +42,14 @@ export function stepFailureReason(step: Step, result: string): string {
       // A general runtime failure may have a plain-text result.
     }
   }
+  if (step.name === 'publish_page' && step.summary.trim()) return step.summary;
   return (step.error || step.summary).replace(/\s+/g, ' ').trim();
+}
+
+export function pageFailureReason(message: Message): string | undefined {
+  if (message.status === 'streaming' || message.pages?.length) return undefined;
+  const step = [...(message.steps ?? [])].reverse().find(step => step.kind === 'tool' && step.name === 'publish_page' && failedStep(step));
+  return step ? stepFailureReason(step, step.result) : undefined;
 }
 
 /** Where a thought starting now sits: calls so far (ask_user leaves the list, so it is not counted) and text since the last. */

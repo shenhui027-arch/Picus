@@ -1,4 +1,5 @@
 import type { ActiveAlert } from '../incidents/api';
+import type { TFunction } from 'i18next';
 import type { TopoEdge, TopoNode } from './api';
 import { goneState, severity } from './labels';
 
@@ -66,6 +67,7 @@ export function computeAnomalySummary(
   edges: TopoEdge[],
   activeAlerts: ActiveAlert[] = [],
   explicitIncidentMatchedIds: number[] | null = null,
+  activeAlertTotal?: number,
 ): AnomalySummary {
   const liveNodes = nodes.filter(node => !goneState(node.presence?.state));
   const byId = new Map(liveNodes.map(node => [node.id, node]));
@@ -121,7 +123,7 @@ export function computeAnomalySummary(
     fromIncident = false;
   }
 
-  const activeIncidentCount = explicit.length > 0 ? Math.max(1, openAlerts.length) : openAlerts.length;
+  const activeIncidentCount = activeAlertTotal ?? openAlerts.length;
 
   const affectedNodeIds = new Set<number>();
   const affectedEdgeIds = new Set<string>();
@@ -231,4 +233,15 @@ export function computeAnomalySummary(
     impactedChains,
     primaryNodeId,
   };
+}
+
+export function anomalySummaryText(anomaly: AnomalySummary, t: TFunction<'topology'>): string {
+  const serviceCount = anomaly.unhealthyNodes.filter(node => node.kind === 'service').length;
+  const abnormalCount = anomaly.unhealthyNodes.length;
+  return [
+    anomaly.activeIncidentCount > 0 && t('summaryBar.incidents', { count: anomaly.activeIncidentCount }),
+    serviceCount > 0 ? t('summaryBar.unhealthyServices', { count: serviceCount })
+      : abnormalCount > 0 && t('summaryBar.unhealthy', { count: abnormalCount }),
+    anomaly.impactedChains.length > 0 && t('summaryBar.impacting', { chains: anomaly.impactedChains.join(t('list.separator')) }),
+  ].filter(Boolean).join(' · ');
 }

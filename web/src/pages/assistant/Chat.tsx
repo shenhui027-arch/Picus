@@ -161,6 +161,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   const ownInputRef = useRef<HTMLTextAreaElement>(null);
   const inputRef = givenInputRef ?? ownInputRef;
   const abortRef = useRef<AbortController | null>(null);
+  const stopSendRef = useRef<(() => void) | null>(null);
   // The conversation the running send belongs to ('pending' while it is still being created).
   const sendingRef = useRef<string | null>(null);
   // What the user added while the reply was written, and the reply as last seen: what the run did
@@ -205,7 +206,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     }),
   );
 
-  // Leaving the conversation a stream belongs to cancels it; the server keeps what was produced.
+  // Leaving the conversation closes this view's stream. The server keeps writing the reply.
   useEffect(() => {
     if (sendingRef.current !== null && sendingRef.current !== id && !(sendingRef.current === 'pending' && id === undefined)) {
       // The view is the new conversation's at once: nothing of the old send stays on it or blocks its input,
@@ -213,6 +214,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
       opRef.current++;
       abortRef.current?.abort();
       abortRef.current = null;
+      stopSendRef.current = null;
       sendingRef.current = null;
       pacer.reset();
       setLiveState(null);
@@ -237,7 +239,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     setLoadingEarlier(false);
     setEarlierError(null);
   }, [id]);
-  // Leaving altogether: the running send has lost the view, and stops.
+  // Leaving altogether closes the view's stream.
   useEffect(
     () => () => {
       opRef.current++;
@@ -430,9 +432,15 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
       }
       const target = convId;
       targetRef.current = target;
+      let stopRequested = false;
+      stopSendRef.current = () => {
+        if (replyId === null) stopRequested = true;
+        else stopRun(target);
+      };
       const onEvent = (event: StreamEvent) => {
         if (event.type === 'start') {
           replyId = event.assistant_message.id;
+          if (stopRequested) stopRun(target);
           if (outgoingText !== null) keysRef.current.set(event.user_message.id, `${key}-u`);
           keysRef.current.set(event.assistant_message.id, `${key}-a`);
           contextsRef.current.set(event.assistant_message.id, context);
@@ -476,18 +484,28 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         setAnswering(null);
         setBusy(false);
         abortRef.current = null;
+        stopSendRef.current = null;
         sendingRef.current = null;
       }
     }
   }
 
+  function stopRun(target: string) {
+    const op = opRef.current;
+    void stopReply(target).then(() => {
+      if (op !== opRef.current || idRef.current !== target) return;
+      setLiveState(previous => previous?.convId === target ? { ...previous, live: stopLocally(previous.live) } : previous);
+    }).catch((error: unknown) => {
+      if (op === opRef.current && idRef.current === target) {
+        setSendError(error instanceof ApiError ? error.message : t('page.stopFailed'));
+      }
+    });
+  }
+
   function stop() {
-    // This view's reply, or one written elsewhere: the server stops whatever runs in the conversation.
-    const target = sendingRef.current ?? id;
-    if (target && target !== 'pending') void stopReply(target).catch(() => undefined);
-    abortRef.current?.abort();
-    // Stopped as far as the reader can see, until the server's copy says how it ended.
-    setLiveState(previous => previous && { ...previous, live: stopLocally(previous.live) });
+    if (stopSendRef.current) stopSendRef.current();
+    else if (sendingRef.current === 'pending') abortRef.current?.abort();
+    else if (id) stopRun(id);
   }
 
   // Adds the text in the box to the reply being written. It leaves the box at once, so it cannot go twice;

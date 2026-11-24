@@ -165,6 +165,40 @@ func TestInterpolateAndResidualNumbers(t *testing.T) {
 	assertIssue(t, err, "interpolation_invalid")
 }
 
+func TestLegacyStatsReplaceGenericLabelKeys(t *testing.T) {
+	report := Snapshot{Blocks: []ResolvedBlock{
+		{Type: "stats", Data: map[string]any{"items": []any{
+			map[string]any{"label_key": "pages.metrics.observed", "ref": "E12", "pick": "series.last", "value": .01576},
+			map[string]any{"label_key": "pages.metrics.observed", "ref": "E13", "pick": "value", "value": .0165226},
+			map[string]any{"label": "觀測值", "ref": "E14", "pick": "value", "value": .19679},
+			map[string]any{"label_key": "pages.metrics.observed", "ref": "E11", "pick": "series.last", "value": 0.0},
+		}}},
+		{Type: "stats", Title: "frontend · Error rate", Refs: []string{"E11"}, Data: map[string]any{"items": []any{
+			map[string]any{"label_key": "pages.metrics.latest", "ref": "E11", "pick": "series.last", "value": 0.0},
+		}}},
+		{Type: "chart", Title: "frontend · P99 latency", Refs: []string{"E12"}, Data: map[string]any{"series": []any{
+			map[string]any{"label": "P99 latency", "unit": "s"},
+		}}},
+		{Type: "evidence", Data: map[string]any{"rows": []any{
+			map[string]any{"ref": "E13", "observation": map[string]any{"label": "P95 latency"}},
+			map[string]any{"ref": "E14", "observation": map[string]any{"label": "P50 latency"}},
+		}}},
+	}}
+	original := record(list(record(report.Blocks[0].Data)["items"])[0])
+	labelLegacyMetricCards(&report, "zh-CN")
+	items := list(record(report.Blocks[0].Data)["items"])
+	for i, want := range []string{"P99 延迟 最新", "P95 延迟", "P50 延迟", "错误率 最新"} {
+		got := record(items[i])
+		if got["label"] != want || got["label_key"] != nil {
+			t.Fatalf("card %d = %+v, want label %q", i, got, want)
+		}
+	}
+	if original["label_key"] != "pages.metrics.observed" || record(items[3])["value"] != 0.0 ||
+		record(list(record(report.Blocks[1].Data)["items"])[0])["label_key"] != "pages.metrics.latest" {
+		t.Fatalf("projection changed stored fields: %+v", report.Blocks[:2])
+	}
+}
+
 func TestRCAVerdictDegradesWithoutForgingRanks(t *testing.T) {
 	doc := Document{Header: Header{Title: "Investigation"}, Blocks: []Block{{Type: "ranking", Ref: "E1", Pick: "candidates", Limit: 3}}}
 	for _, verdict := range []string{"no_anomaly", "insufficient_baseline", "ambiguous_scope"} {

@@ -46,6 +46,7 @@
     "earlierFailed": "載入失敗：{{error}}",
     "interrupted": "連線中斷，顯示的是已儲存的內容",
     "sendFailed": "傳送失敗，請重試",
+    "stopFailed": "停止失敗，請重試",
     "toBottom": "回到底部",
     "disclaimer": "由模型生成，結論需人工確認"
   },
@@ -296,7 +297,8 @@
   "pages": {
     "publishing": "正在生成結構化頁面…",
     "retrying": "正在校驗引用並修正頁面結構…",
-    "fallback": "頁面結構未能通過校驗，已為你保留完整文字結論。",
+    "fallback": "報告未生成：{{reason}}",
+    "fallbackReason": "釋出未完成",
     "untitled": "頁面 #{{id}}",
     "open": "開啟頁面",
     "share": "分享",
