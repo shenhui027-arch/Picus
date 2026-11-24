@@ -17,7 +17,7 @@ import { TemplateLibrary } from './TemplateLibrary';
 import { PageView } from './blocks/PageView';
 import { prerenderSnapshotCharts } from './blocks/chart/ssrChart';
 import { buildOfflineHtml } from './exportHtml';
-import type { GalleryResult, PageDetail, PageSummary, PageTemplate, PersonalTemplate, ResolvedBlock, VersionDiff, VersionExport } from './types';
+import type { ChartBlockData, GalleryResult, PageDetail, PageSummary, PageTemplate, PersonalTemplate, ResolvedBlock, VersionDiff, VersionExport } from './types';
 
 vi.mock('../../i18n', async () => {
   const { createInstance } = await import('i18next');
@@ -47,6 +47,34 @@ function render(node: ReactNode, client = new QueryClient(), path = '/') {
 }
 
 const timestamp = '2026-11-24T00:00:00Z';
+
+it('keeps the sample coverage summary in the chart controls and the conclusion in the report header', () => {
+  const start = Date.parse('2026-11-24T12:13:00Z');
+  const end = Date.parse('2026-11-24T13:44:00Z');
+  const chart: ChartBlockData = {
+    kind: 'line',
+    coverage: { observed: [start, end], total: 2, partial: 1 },
+    series: [
+      { label: 'Cart', points: [[start, 5], [end, 5]], coverage: { observed: [start, end], queried: [start, end], partial: false } },
+      { label: 'Checkout', points: [[start + 60_000, 0], [end, 0]], coverage: { observed: [start + 60_000, end], queried: [start, end], partial: true } },
+    ],
+  };
+  const html = render(<PageView snapshot={{
+    header: { title: 'Report', points: ['Checkout error rate stayed flat.'] },
+    timezone: 'Asia/Taipei',
+    blocks: [{ type: 'chart', key: 'signals', title: 'Signals', width: 'full', state: 'ok', data: chart }],
+    sources: [],
+  }} />);
+
+  const header = html.match(/<header\b.*?<\/header>/s)?.[0];
+  const panel = html.match(/<section\b[^>]*data-block-type="chart".*?<\/section>/s)?.[0];
+  const summary = 'Sample coverage 20:13–21:44 · 1 of 2 series partially covered';
+  expect(header).toContain('Checkout error rate stayed flat.');
+  expect(header).not.toContain('Sample coverage');
+  expect(panel).toMatch(/<button\b[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"/);
+  expect(panel).toContain(`>${summary}</span>`);
+  expect(panel).not.toContain('Partial coverage</');
+});
 
 it('shows both selected versions and the converted delta for a changed metric', () => {
   const client = new QueryClient();
