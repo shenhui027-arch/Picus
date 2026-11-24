@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { api, ApiError } from '../../lib/api';
+import type { IncidentTitle } from '../incidents/api';
 
 /** The node kinds the server knows. */
 export type NodeKind = 'application' | 'service' | 'workload' | 'middleware' | 'cluster' | 'external' | 'host' | 'container' | 'network_device' | 'interface' | 'process';
@@ -97,7 +98,7 @@ interface Graph {
   total_nodes: number;
   total_edges: number;
   applications: { id: number; name: string }[] | null;
-  incident?: { id: number; title: string; matched: number[] | null; reason: '' | 'no_match' | 'not_found' };
+  incident?: IncidentTitle & { id: number; matched: number[] | null; reason: '' | 'no_match' | 'not_found' };
   discovery: { last_finished_at: string | null; running: boolean; unmanaged: number };
   /** The database clock; relative times are measured against it. */
   now: string;
@@ -410,7 +411,7 @@ export interface OfflineItem {
   with: number;
   /** A machine with an Edge: it can be kept, not removed here. */
   managed: boolean;
-  incidents: { id: number; title: string; severity: string; status: string }[] | null;
+  incidents: (IncidentTitle & { id: number; severity: string; status: string })[] | null;
 }
 
 interface OfflineList {

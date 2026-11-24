@@ -172,8 +172,9 @@ func (r *ingestRun) fire(ctx context.Context, alert webhookAlert) (bool, error) 
 	tx, payload, group := r.tx, r.payload, r.group
 	startedAt := alert.startedAt(r.received)
 	if !r.found {
+		title, translation := payload.incidentTitle(group, alert)
 		id, err := createIncident(ctx, tx, Incident{
-			GroupKey: group.key, Title: payload.title(group, alert), Description: payload.description(group, alert),
+			GroupKey: group.key, Title: title, TitleTranslation: translation, Description: payload.description(group, alert),
 			Severity: alert.severity(), Service: alert.service(), Labels: payload.labels(group), StartedAt: startedAt,
 			Rule: group.rule, ObjectKind: group.object.Kind, Object: group.object.Name,
 		})
@@ -228,7 +229,8 @@ func (r *ingestRun) fire(ctx context.Context, alert webhookAlert) (bool, error) 
 	if err := upsertFiringAlert(ctx, tx, id, alert); err != nil {
 		return false, err
 	}
-	if err := countFiring(ctx, tx, id, alert.severity(), payload.title(group, alert), payload.description(group, alert)); err != nil {
+	title, translation := payload.incidentTitle(group, alert)
+	if err := countFiring(ctx, tx, id, alert.severity(), title, payload.description(group, alert), translation); err != nil {
 		return false, err
 	}
 	if err := addTimeline(ctx, tx, id, "alert", "", TimelineAlertFired, params, alert.Annotations["summary"]); err != nil {

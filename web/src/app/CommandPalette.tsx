@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { incidentTitle } from '../pages/incidents/parts';
 import { useNavigate } from 'react-router';
 import type { User } from '../lib/session';
 import { Spinner, Tooltip, WarningBanner } from '../ui';
@@ -126,7 +127,7 @@ export function CommandPaletteTrigger({ folded }: { folded?: boolean }) {
 
 /** Global ⌘K / Ctrl+K command palette backed by GET /api/v1/nav/search. */
 export function CommandPalette({ user }: { user: User }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation(['common', 'incidents']);
   const navigate = useNavigate();
   const open = usePaletteOpen();
   const [query, setQuery] = useState('');
@@ -198,7 +199,7 @@ export function CommandPalette({ user }: { user: User }) {
     rawItems.forEach((item, index) => {
       if (!canVisitPath(item.path, user.role)) return;
       const nav = item.kind === 'route' && item.key ? navItemByKey(item.key) : undefined;
-      const localizedTitle = nav ? t(nav.labelKey, { defaultValue: item.title }) : item.title;
+      const localizedTitle = nav ? t(nav.labelKey, { defaultValue: item.title }) : incidentTitle(item, t);
       const hasGroupSubtitle = Boolean(nav?.group && nav.group !== nav.key);
       const subtitle = hasGroupSubtitle ? t(`nav.${nav!.group}`) : item.path;
       const bucket = byKind.get(item.kind);

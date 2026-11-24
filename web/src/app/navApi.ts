@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
+import type { IncidentTitle } from '../pages/incidents/api';
 
 export type NavCountState = 'ok' | 'absent' | 'error';
 
@@ -38,10 +39,9 @@ export function useNavCounts(enabled = true) {
 
 export type NavSearchKind = 'route' | 'device' | 'incident' | 'report' | 'conversation';
 
-export interface NavSearchItem {
+export interface NavSearchItem extends IncidentTitle {
   kind: NavSearchKind;
   key?: string;
-  title: string;
   path: string;
 }
 

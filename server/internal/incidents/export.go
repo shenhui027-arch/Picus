@@ -30,9 +30,10 @@ func (s *Service) IncidentIn(ctx context.Context, tx pgx.Tx, id int64) (Incident
 // NewIncident is an incident raised by a person or another module rather than by an alert.
 type NewIncident struct {
 	GroupKey, Title, Description, Severity, Service string
-	Labels                                          map[string]string
-	TimelineCode                                    string
-	TimelineParams                                  map[string]any
+	TitleTranslation
+	Labels         map[string]string
+	TimelineCode   string
+	TimelineParams map[string]any
 	// Quiet keeps the creation off the notification channels (Change.Quiet); the incident is
 	// otherwise like any other.
 	Quiet bool
@@ -68,7 +69,7 @@ func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident
 		return inc, nil
 	}
 	id, err := createIncident(ctx, tx, Incident{
-		GroupKey: in.GroupKey, Title: in.Title, Description: in.Description, Severity: in.Severity,
+		GroupKey: in.GroupKey, Title: in.Title, TitleTranslation: in.TitleTranslation, Description: in.Description, Severity: in.Severity,
 		Service: in.Service, Labels: orEmpty(in.Labels), StartedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -187,6 +188,7 @@ func (s *Service) Timeline(ctx context.Context, id int64) ([]TimelineEntry, erro
 type IncidentRef struct {
 	ID    int64  `json:"id"`
 	Title string `json:"title"`
+	TitleTranslation
 }
 
 // OpenByAlertName returns, for each alert name, the incidents that are not closed and have an alert

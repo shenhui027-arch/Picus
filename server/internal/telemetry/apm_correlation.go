@@ -164,7 +164,7 @@ func (m *Module) traceLogs(w http.ResponseWriter, r *http.Request, _ auth.User) 
 
 func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	q := r.URL.Query()
-	s, err := apmSelect(q, "coverage")
+	_, err := apmSelect(q, "coverage")
 	if m.failTrace(w, r, err) {
 		return
 	}
@@ -219,25 +219,6 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 			return nil
 		})
 	}
-	var requests *float64
-	var metricWarnings []string
-	var metricsSource, metricsError string
-	group.Go(func() error {
-		prom, source, err := m.promAPI()
-		metricsSource = source.Label
-		if err == nil {
-			query := s.aggregate(apmCalls, "", "increase", tr.seconds(), 0, false)
-			vector, warnings, queryErr := m.instantVector(ctx, prom, query, tr.end)
-			err, metricWarnings = queryErr, warnings
-			if err == nil && len(vector) == 1 {
-				requests = finiteMetric(float64(vector[0].Value))
-			}
-		}
-		if err != nil {
-			_, metricsError, _, _ = m.classify(prometheusSource, err)
-		}
-		return nil
-	})
 	_ = group.Wait()
 	sources := []string{}
 	type downstream struct {
@@ -308,18 +289,11 @@ func (m *Module) apmCoverage(w http.ResponseWriter, r *http.Request, _ auth.User
 	slices.SortFunc(downstreams, func(a, b downstream) int {
 		return cmp.Or(cmp.Compare(b.Traces, a.Traces), cmp.Compare(a.Service, b.Service), cmp.Compare(a.ConnectionType, b.ConnectionType))
 	})
-	var observedRatio *float64
-	capped := len(refs) >= maxTraceLimit
-	if requests != nil && *requests > 0 && !capped && len(metricWarnings) == 0 {
-		observedRatio = finiteMetric(float64(len(idSet)) / *requests)
-	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
-		"source": base.Label, "metrics_source": metricsSource, "metrics_error": metricsError, "warnings": nonNil(metricWarnings),
-		"window": apmWindow(tr), "traces_found": len(idSet), "search_limit_reached": capped,
-		"requests": requests, "observed_trace_to_request_ratio": observedRatio,
+		"source": base.Label, "window": apmWindow(tr), "traces_found": len(idSet),
+		"search_limit_reached": len(refs) >= maxTraceLimit, "sampling": "unknown",
 		"instrumentation": sources, "traces_inspected": checked, "traces_unavailable": unresolved,
 		"partial_traces": partial, "downstream": downstreams[:min(30, len(downstreams))], "downstream_truncated": len(downstreams) > 30,
-		"note": "Tempo 搜索去重后的调用链数与 Prometheus 入口 span 增量口径不同。采样、保留期、上报延迟和重复入口 span 均会影响比值。",
 	})
 }
 

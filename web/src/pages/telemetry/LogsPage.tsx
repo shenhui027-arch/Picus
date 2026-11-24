@@ -9,11 +9,10 @@ import { Button, Drawer, EmptyState, IconButton, InfoTip, Input, PageHeader, Pan
 import { defaultRangeSeconds, errorMessage, GrafanaLink, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useSiteTimezone, useTimeRange, type TimeRange } from './common';
 import { ExploreTabs } from './ExploreTabs';
 import { TraceDetailPanel } from './TraceDetail';
-import { hostLogQuery, serviceLogQuery } from './links';
+import { defaultLogQuery, exploreLogQuery } from './links';
 import { fetchFacets, fetchLogs, fetchVolume, logLimit, type LogLine, type LogQueryResult, type VolumeResult } from './logsApi';
 import { facetValue, toggleFacet, withoutFacet } from './logqlFacets';
 
-const defaultQuery = '{service_name=~".+"}';
 const maxBars = 120;
 const barAreaHeight = 64;
 const previewChars = 600;
@@ -392,9 +391,7 @@ export function LogsPage() {
   const navigate = useNavigate();
   const navigationType = useNavigationType();
   const depth = historyDepth(location.state);
-  const serviceContext = params.get('service') ?? '';
-  const hostContext = params.get('host') ?? '';
-  const applied = params.get('q') ?? (serviceContext ? serviceLogQuery(serviceContext) : hostContext ? hostLogQuery(hostContext) : defaultQuery);
+  const applied = exploreLogQuery(params);
   const fromParam = params.get('from');
   const toParam = params.get('to');
   const fixed = useMemo(() => fixedRange(fromParam, toParam), [fromParam, toParam]);
@@ -511,7 +508,7 @@ export function LogsPage() {
           <FacetsAside query={applied} range={range} runSeq={runSeq} onPick={pick} />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden">
             <VolumeSection query={applied} range={range} runSeq={runSeq} />
-            <LogTable logs={logs} rangeSeconds={fixed ? undefined : seconds} onReset={applied === defaultQuery ? undefined : () => run(defaultQuery)} />
+            <LogTable logs={logs} rangeSeconds={fixed ? undefined : seconds} onReset={applied === defaultLogQuery ? undefined : () => run(defaultLogQuery)} />
           </div>
         </div>
       )}

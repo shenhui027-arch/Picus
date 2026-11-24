@@ -104,7 +104,7 @@ SkyWalking 最新稳定版：OAP 11.1.0（2026-11-06）、Java Agent 9.8.0、Rov
 ### 5. 日志与链路双向打通、采样与来源提示
 
 - 用户价值：从日志行一键到该链路，是排障闭环；而用户的采样配置会让 RED 与链路不全，不提示会误导。
-- 做法：日志页识别 `trace_id`（或 Loki derived field 对应的字段）显示为可点击链接，跳到链路详情，同时在链路详情带出同一时段该服务的错误日志数。服务页对「请求量与 Tempo 实际可搜到的链路数」做比值提示采样存在；识别 OBI / Beyla 产生的 span（如 `telemetry.sdk.name`、`otel.library.name` 带 obi 或 beyla）并在服务行标注「eBPF 来源，无应用内 span」，避免用户期待业务级 span。
+- 做法：日志页识别 `trace_id`（或 Loki derived field 对应的字段）显示为可点击链接，跳到链路详情，同时在链路详情带出同一时段该服务的错误日志数。服务页展示 Tempo 搜索命中数和是否达到搜索上限。缺少可信的采集配置或元数据时显示「采样情况未知」，RED 只代表 Prometheus span 指标中已观测的 span。识别 OBI / Beyla 产生的 span（如 `telemetry.sdk.name`、`otel.library.name` 带 obi 或 beyla）并在服务行标注 eBPF 来源。
 - 工作量：S。
 
 ### 6. APM 告警模板与基线
@@ -239,7 +239,7 @@ SkyWalking 最新稳定版：OAP 11.1.0（2026-11-06）、Java Agent 9.8.0、Rov
 
 `/logs/query` 的日志行增加可选 `trace_id`，取自 Loki 标签、结构化元数据或日志行中常见的 `trace_id` 字段，前端可用其请求 `/traces/{id}`。反向关联在链路或指定 span 的时间窗查同 ID 日志，`items` 同日志查询，默认 30 行，上限 100。指定服务或 span 时，`service_error_log_count` 是该服务同窗口内 Loki 已归类的 error/fatal 日志计数，包含其它 trace 的日志。该名称须由 Loki 存为 `service_name`。`/traces/{id}` 增加 `instrumentation: string[]`，各 span 可带 `instrumentation`，可见值为 `obi`、`beyla` 或 `other`。
 
-`/apm/coverage` 返回 `{source,metrics_source,metrics_error,warnings,window,traces_found,search_limit_reached,requests,observed_trace_to_request_ratio,instrumentation,traces_inspected,traces_unavailable,partial_traces,downstream,downstream_truncated,note}`。Tempo 搜索最多 100 条并去重，抽取最多 5 条详情补充来源，未识别的 sampled span 标为 `unknown`。请求量根据同窗口入口 span 指标计算。搜索到上限、请求量缺失或为零，或 Prometheus 有查询警告时比值为空。采样、保留期、上报延迟和重复入口都可能影响比值。指定端点时，`downstream` 返回抽样子树中直接调用的 `[{service,connection_type,traces}]`，按观测到该依赖的链路数排序，最多 30 行。
+`/apm/coverage` 返回 `{source,window,traces_found,search_limit_reached,sampling,instrumentation,traces_inspected,traces_unavailable,partial_traces,downstream,downstream_truncated}`。Tempo 搜索上限为 100 条，命中数按 trace ID 去重，抽取最多 5 条详情补充来源。采集策略缺少可信证据时，`sampling` 为 `unknown`。指定端点时，`downstream` 返回抽样子树中直接调用的 `[{service,connection_type,traces}]`，按观测到该依赖的链路数排序，最多 30 行。
 
 ### 告警与剖析
 

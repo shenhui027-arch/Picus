@@ -19,7 +19,7 @@ import {
   useApmCapabilities,
   type ApmServiceSelector,
 } from '../telemetry/apmApi';
-import { defaultRangeSeconds, errorMessage, formatPercent, parseRangeSeconds, TimeRangePicker, useTelemetryConfig, useTimeRange, type TimeRange } from '../telemetry/common';
+import { defaultRangeSeconds, errorMessage, parseRangeSeconds, TimeRangePicker, useTelemetryConfig, useTimeRange, type TimeRange } from '../telemetry/common';
 import { FlamegraphPanel } from '../telemetry/FlamegraphPanel';
 import { logsHref, metricsHref, serviceCallsQuery, serviceLogQuery, tracesHref } from '../telemetry/links';
 import { reasonText, siteTime } from '../topology/format';
@@ -229,7 +229,6 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
 
   const coverage = coverageQuery.data;
   const isEbpf = hasEbpfInstrumentation(coverage?.instrumentation);
-  const sampleRatio = coverage?.observed_trace_to_request_ratio ?? null;
 
   const subject = { kind: 'service' as const, id: service.name, name: service.name };
   usePageSubject(subject);
@@ -261,13 +260,10 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
                 </Badge>
               </Tooltip>
             )}
-            {sampleRatio !== null && (
-              <Tooltip content={coverage?.note || t('telemetry:apm.samplingHint', { traces: coverage?.traces_found ?? 0 })}>
-                <Badge tone={sampleRatio < 0.05 ? 'warn' : 'neutral'}>
-                  {t('telemetry:apm.samplingRate', { pct: formatPercent(Math.min(1, sampleRatio)) })}
-                </Badge>
-              </Tooltip>
-            )}
+            <Tooltip content={t('telemetry:apm.redObserved')}>
+              <Badge tone="neutral">{t('telemetry:apm.samplingUnknown')}</Badge>
+            </Tooltip>
+            {coverage && <Badge tone="neutral">{t(coverage.search_limit_reached ? 'telemetry:apm.traceMatchesLimited' : 'telemetry:apm.traceMatches', { traces: coverage.traces_found })}</Badge>}
             <AskAssistant subject={subject} />
           </div>
           <div className="flex flex-wrap items-center gap-2">

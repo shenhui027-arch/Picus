@@ -43,7 +43,8 @@ type TodoItem struct {
 	At time.Time `json:"at"` // created (requests), started (incidents, windows), the run's time (inspection)
 	// Title is the incident title, the inspection task name; empty for requests and windows, which
 	// are named by Action and Device.
-	Title    string `json:"title"`
+	Title string `json:"title"`
+	incidents.TitleTranslation
 	Action   string `json:"action"`   // the catalog action id of a request ("terminal.open" for a terminal request)
 	Device   string `json:"device"`   // the device a request or window is for
 	Severity string `json:"severity"` // incidents
@@ -161,7 +162,7 @@ func (m *Module) todo(w http.ResponseWriter, r *http.Request, user auth.User) {
 	if incidentsOK {
 		for kind, items := range map[string][]incidents.Incident{TodoUnclaimed: unclaimed, TodoMine: mine} {
 			for _, i := range items {
-				groups[kind] = append(groups[kind], TodoItem{Kind: kind, ID: i.ID, At: i.StartedAt, Title: i.Title, Severity: i.Severity})
+				groups[kind] = append(groups[kind], TodoItem{Kind: kind, ID: i.ID, At: i.StartedAt, Title: i.Title, TitleTranslation: i.TitleTranslation, Severity: i.Severity})
 			}
 		}
 	} else {

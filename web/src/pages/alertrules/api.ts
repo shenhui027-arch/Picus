@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { catalogKeys, patchOver, type CatalogEntry, type Layer } from '../../lib/catalog';
+import type { IncidentTitle } from '../incidents/api';
 
 export type RuleSource = 'builtin' | 'custom' | 'external';
 export type RuleState = 'inactive' | 'pending' | 'firing' | 'disabled' | 'unknown';
@@ -34,7 +35,7 @@ export interface Rule {
   health: 'ok' | 'err' | 'unknown';
   last_error: string;
   last_evaluation: string | null;
-  incidents: { id: number; title: string }[];
+  incidents: ({ id: number } & IncidentTitle)[];
   updated_at: string | null;
   updated_by: string;
 }
