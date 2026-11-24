@@ -252,7 +252,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		if err != nil {
 			m.log.Warn("list available page references", "conversation", id, "error", err)
 		}
-		tools = append(tools, m.pageTool(turn, tools, opts.Language))
+		tools = append(tools, m.pageTool(ctx, user, turn, tools, opts.Language))
 	}
 	content := turn.content
 	if q := answeredBy(turn.prior)[turn.user.ID]; q != nil {

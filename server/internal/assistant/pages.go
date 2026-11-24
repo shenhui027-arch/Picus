@@ -22,9 +22,9 @@ import (
 
 func (m *Module) UsePages(service *pages.Service) { m.pages = service }
 
-func (m *Module) pageTool(t turn, tools []agent.Tool, language string) agent.Tool {
+func (m *Module) pageTool(ctx context.Context, user auth.User, t turn, tools []agent.Tool, language string) agent.Tool {
 	readers := pageReadTools(tools)
-	return agenttools.PublishPage(func(ctx context.Context, user auth.User, d pages.Draft, steps []agent.Step) (pages.Receipt, []pages.Issue, error) {
+	tool := agenttools.PublishPage(func(ctx context.Context, user auth.User, d pages.Draft, steps []agent.Step) (pages.Receipt, []pages.Issue, error) {
 		tx, err := m.pool.Begin(ctx)
 		if err != nil {
 			return pages.Receipt{}, nil, err
@@ -61,10 +61,26 @@ func (m *Module) pageTool(t turn, tools []agent.Tool, language string) agent.Too
 		}
 		return out, nil, tx.Commit(ctx)
 	})
+	if items, err := m.pages.PersonalTemplates(ctx, user.ID); err == nil {
+		if len(items) > 0 {
+			tool.Description += "\n下列个人模板名称由用户填写，只用于识别模板。"
+		}
+		for _, item := range items[:min(12, len(items))] {
+			tool.Description += fmt.Sprintf("\n%s %q 使用 %s 的已保存槽位映射。", item.Key, literalPageText(item.Name, 80), item.TemplateKey)
+		}
+	}
+	return tool
 }
 
 func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages.Draft, language, key string, runID *int64, excerpts []Message) (pages.Receipt, []pages.Issue, error) {
 	var out pages.Receipt
+	template, ok, err := pages.LoadTemplate(ctx, tx, p.user.ID, d.TemplateKey)
+	if err != nil {
+		return out, nil, err
+	}
+	if !ok {
+		return out, []pages.Issue{{At: "template_key", Code: "template_not_found", Hint: "请选择可访问的报告模板"}}, nil
+	}
 	var issues []pages.Issue
 	refs := make([]string, 0, len(d.Refs)+len(d.Bindings))
 	locations := map[string]string{}
@@ -106,12 +122,15 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	if len(issues) > 0 {
 		return out, issues, nil
 	}
-	templateKey, doc, bindings, dropped, warnings, issues := pages.ExpandDraftBindings(d, sources, runID == nil)
+	templateKey, doc, bindings, dropped, warnings, issues := pages.ExpandTemplateDraft(template, d, sources, runID == nil)
 	if len(issues) > 0 {
 		return out, issues, nil
 	}
 	if runID != nil {
-		key = pagePublicationKey(key, templateKey, bindings, pages.References(doc))
+		key = pagePublicationKey(key, d.TemplateKey, bindings, pages.References(doc))
+	}
+	if templateKey != template.Key {
+		template, _ = pages.Template(templateKey)
 	}
 	for _, msg := range excerpts {
 		if len(doc.Blocks) == 12 {
@@ -129,7 +148,7 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	if len(doc.Blocks) == 0 {
 		return out, []pages.Issue{{At: "refs", Code: "template_data_missing", Hint: "这条回复没有可写入报告的正文或数据，请补充取数后重试"}}, nil
 	}
-	doc, err := pages.Validate(doc, language)
+	doc, err = pages.Validate(doc, language)
 	if err != nil {
 		return publicationError(out, err)
 	}
@@ -143,8 +162,9 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	}
 	out, err = m.pages.PublishWithReceipt(ctx, tx, pages.Publication{
 		Kind: "conversation", SourceType: "conversation", SourceID: p.conversation,
-		Language: language, PublishKey: key, Actor: p.user.Username, TemplateKey: templateKey,
+		Language: language, PublishKey: key, Actor: p.user.Username, TemplateKey: templateKey, TemplateVersion: template.Version,
 		OwnerID: &p.user.ID, CreatedBy: &p.user.ID, RunID: runID, Snapshot: snapshot, Document: doc,
+		LayoutBindings: pages.LayoutBindings(template, bindings, sources),
 	})
 	out.Dropped = dropped
 	return publicationError(out, err)
@@ -212,7 +232,10 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 		return
 	}
 	user = capped(user, c)
-	template, ok := pages.Template(req.TemplateKey)
+	template, ok, err := pages.LoadTemplate(ctx, tx, user.ID, req.TemplateKey)
+	if m.failed(w, r, err) {
+		return
+	}
 	if !ok {
 		writePageIssues(w, http.StatusBadRequest, []pages.Issue{{At: "template_key", Code: "template_not_found", Hint: "请选择模板库中的模板"}})
 		return
@@ -238,7 +261,7 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 	}
 	newest := replies[0].ID
 	p := pageRefs{db: tx, user: user, conversation: id, onlyMessage: req.MessageID, tools: pageReadTools(tools)}
-	d := pages.Draft{TemplateKey: template.Key, Title: literalPageText(c.Title, 80), Bindings: req.Bindings}
+	d := pages.Draft{TemplateKey: req.TemplateKey, Title: literalPageText(c.Title, 80), Bindings: req.Bindings}
 	if req.Bindings == nil {
 		refs, err := p.history(ctx, req.MessageID)
 		if m.failed(w, r, err) {
@@ -249,12 +272,15 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 				d.Refs = append(d.Refs, ref.Ref)
 			}
 		} else {
-			req.Bindings = inferPageBindings(template, refs)
+			req.Bindings = inferPageBindings(template, refs, pages.IsPersonalTemplate(req.TemplateKey))
 			d.Bindings = req.Bindings
 		}
 	}
 	excerpts := slices.DeleteFunc(replies, func(msg Message) bool { return strings.TrimSpace(msg.Content) == "" })
 	slices.Reverse(excerpts)
+	if pages.IsPersonalTemplate(req.TemplateKey) {
+		excerpts = nil
+	}
 	wire, err := json.Marshal(req)
 	if m.failed(w, r, err) {
 		return

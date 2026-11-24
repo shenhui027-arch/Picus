@@ -1,13 +1,111 @@
 package workflows
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+
+	"picus/internal/pages"
 )
+
+const workflowStepRef = "workflow_step:"
+
+func templateOwner(id *int64) int64 {
+	if id != nil {
+		return *id
+	}
+	return 0
+}
+
+func catalogTemplate(cat Catalog, key string) (pages.PageTemplate, bool) {
+	if pages.IsPersonalTemplate(key) {
+		t, ok := cat.PersonalTemplates[key]
+		return t, ok
+	}
+	return pages.Template(key)
+}
+
+func validatePage(cfg PageConfig, nodes map[string]Step, before map[string]bool, cat Catalog) []pages.Issue {
+	t, ok := catalogTemplate(cat, cfg.TemplateKey)
+	if !ok {
+		return []pages.Issue{{At: "template_key", Code: "template_not_found"}}
+	}
+	var issues []pages.Issue
+	for _, slot := range t.Slots {
+		at := "bindings." + slot.Key
+		binding, ok := cfg.Bindings[slot.Key]
+		if !ok {
+			if slot.Required {
+				issues = append(issues, pages.Issue{At: at, Code: "template_slot_required", Hint: slot.Label})
+			}
+			continue
+		}
+		id, valid := strings.CutPrefix(binding.Ref, workflowStepRef)
+		source := nodes[id]
+		if !valid || len(binding.Ref) > 100 || !before[id] || source.Type != StepQuery {
+			issues = append(issues, pages.Issue{At: at, Code: "unknown_ref", Hint: "请选择可达的上游查询步骤"})
+			continue
+		}
+		var q QueryConfig
+		if decodeConfig(source.Config, &q) != nil {
+			continue
+		}
+		if !slices.ContainsFunc(slot.Sources, func(choice pages.SlotSource) bool {
+			if choice.Kind != q.Tool && choice.Kind != "*" || binding.Pick != "" && choice.Pick != binding.Pick {
+				return false
+			}
+			if q.Tool != "query_promql" || choice.Pick == "" || choice.Pick == "count" {
+				return true
+			}
+			instant, resolved := q.Args["instant"].(bool)
+			rangePick := choice.Pick == "series" || choice.Pick == "histogram" || strings.HasPrefix(choice.Pick, "series.")
+			return !resolved && q.Args["instant"] != nil || instant != rangePick
+		}) {
+			issues = append(issues, pages.Issue{At: at, Code: "template_slot_mismatch", Hint: slot.Label})
+		}
+	}
+	for _, name := range sortedNames(cfg.Bindings) {
+		if !slices.ContainsFunc(t.Slots, func(slot pages.TemplateSlot) bool { return slot.Key == name }) {
+			issues = append(issues, pages.Issue{At: "bindings." + name, Code: "template_slot_unknown"})
+		}
+	}
+	return issues
+}
+
+func (m *Module) loadPersonalTemplates(ctx context.Context, db querier, cat *Catalog, def Definition, ownerID int64) error {
+	cat.PersonalTemplates = map[string]pages.PageTemplate{}
+	for _, step := range def.Steps {
+		var key string
+		switch step.Type {
+		case StepPage:
+			var cfg PageConfig
+			if decodeConfig(step.Config, &cfg) == nil {
+				key = cfg.TemplateKey
+			}
+		case StepAI:
+			var cfg AIConfig
+			if decodeConfig(step.Config, &cfg) == nil && cfg.Page != nil {
+				key = cfg.Page.TemplateKey
+			}
+		}
+		if !pages.IsPersonalTemplate(key) {
+			continue
+		}
+		t, ok, err := pages.LoadTemplate(ctx, db, ownerID, key)
+		if err != nil {
+			return err
+		}
+		if ok {
+			cat.PersonalTemplates[key] = t
+		}
+	}
+	return nil
+}
 
 // References let a step use what the trigger carried and what earlier steps produced. They only
 // read a field: "{{ trigger.incident.title }}", "{{ steps.logs.output.data.lines.0 }}". There are

@@ -55,6 +55,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("POST "+base, "operator", m.createHTTP)
 	r.Handle("GET "+base+"/catalog", "viewer", m.catalogHTTP)
 	r.Handle("GET "+base+"/templates", "viewer", m.templatesHTTP)
+	r.Handle("POST "+base+"/templates/{key}/enable", "admin", m.enableTemplateHTTP)
 	r.Handle("GET "+base+"/{id}", "viewer", m.getHTTP)
 	r.Handle("PUT "+base+"/{id}", "operator", m.updateHTTP)
 	r.Handle("DELETE "+base+"/{id}", "admin", m.removeHTTP)
@@ -85,6 +86,14 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		cat := m.definitionCatalog()
 		version, action, changed := 1, "workflow.create", true
+		enableNew := id == 0 && keepEnabled != nil && *keepEnabled
+		if enableNew && !user.Can("admin") {
+			return apiError(http.StatusForbidden, "enabled_needs_admin", "自动触发需要管理员设置")
+		}
+		if enableNew && def.Trigger.Type == TriggerManual {
+			return apiError(http.StatusBadRequest, "manual_trigger", "手动触发的工作流不能启用自动触发")
+		}
+		cat.requireEnabledChannels = enableNew
 		var cur Workflow
 		if id != 0 {
 			// Read the definition in a fresh snapshot after the row lock, since a writer may
@@ -129,6 +138,28 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 			}
 			cat.Channels = states
 		}
+		ownerID := user.ID
+		if id != 0 {
+			previous, err := behaviorDefinition(*cur.Definition)
+			if err != nil {
+				return err
+			}
+			current, err := behaviorDefinition(def)
+			if err != nil {
+				return err
+			}
+			changed = string(previous) != string(current)
+			if !changed {
+				v, err := getVersion(ctx, tx, id, cur.Version)
+				if err != nil {
+					return err
+				}
+				ownerID = templateOwner(v.createdByID)
+			}
+		}
+		if err := m.loadPersonalTemplates(ctx, tx, &cat, def, ownerID); err != nil {
+			return err
+		}
 		if issues := Validate(def, cat); len(issues) > 0 {
 			return definitionIssues(issues)
 		}
@@ -137,20 +168,14 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 			return fmt.Errorf("encode workflow definition: %w", err)
 		}
 		if id == 0 {
-			if err := tx.QueryRow(ctx, `INSERT INTO workflows (name, description, trigger_type, created_by, updated_by)
-				VALUES ($1, $2, $3, $4, $4) RETURNING id`, name, description, def.Trigger.Type, user.Username).Scan(&id); err != nil {
+			if err := tx.QueryRow(ctx, `INSERT INTO workflows (name, description, trigger_type, created_by, updated_by, enabled, enabled_by, enabled_by_id, next_run_at)
+				VALUES ($1, $2, $3, $4, $4, $5, CASE WHEN $5 THEN $4 ELSE '' END,
+				CASE WHEN $5 THEN $6::bigint END, CASE WHEN $5 AND $3 = 'schedule' THEN now() + make_interval(mins => $7) END)
+				RETURNING id`, name, description, def.Trigger.Type, user.Username, enableNew, userID(user.ID),
+				def.Trigger.IntervalMinutes).Scan(&id); err != nil {
 				return fmt.Errorf("create workflow: %w", err)
 			}
 		} else {
-			previous, err := behaviorDefinition(*cur.Definition)
-			if err != nil {
-				return fmt.Errorf("encode current workflow definition: %w", err)
-			}
-			behavior, err := behaviorDefinition(def)
-			if err != nil {
-				return fmt.Errorf("encode workflow behavior: %w", err)
-			}
-			changed = string(previous) != string(behavior)
 			version, action = cur.Version, "workflow.update"
 			enabled := cur.Enabled
 			if changed {
@@ -197,6 +222,11 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 		if err := auth.AuditDetailIn(ctx, tx, user.Username, action, workflowTarget(id), map[string]any{"name": name, "version": version}); err != nil {
 			return err
 		}
+		if enableNew {
+			if err := auth.AuditDetailIn(ctx, tx, user.Username, "workflow.enable", workflowTarget(id), map[string]any{"name": name, "version": version}); err != nil {
+				return err
+			}
+		}
 		result, err = getWorkflow(ctx, tx, id, false)
 		return err
 	})
@@ -228,6 +258,13 @@ func (m *Module) setEnabled(ctx context.Context, user auth.User, id int64, enabl
 		if enabled {
 			if version != cur.Version {
 				return apiError(http.StatusConflict, "version_conflict", "工作流版本已变化，请重新查看后启用")
+			}
+			v, err := getVersion(ctx, tx, id, cur.Version)
+			if err != nil {
+				return err
+			}
+			if err := m.loadPersonalTemplates(ctx, tx, &cat, *cur.Definition, templateOwner(v.createdByID)); err != nil {
+				return err
 			}
 			if issues := Validate(*cur.Definition, cat); len(issues) > 0 {
 				return definitionIssues(issues)

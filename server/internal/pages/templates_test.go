@@ -21,13 +21,13 @@ func TestPresetLayouts(t *testing.T) {
 		"latency-degradation":     {"stats", "chart/heatmap", "waterfall", "ranking", "action_list"},
 		"pod-oom-restart":         {"callout", "stats", "sparkline", "timeline", "kv", "action_list"},
 		"log-surge-analysis":      {"stats", "chart/stacked_bar", "ranking", "log_excerpt", "timeline"},
-		"daily-health-brief":      {"scorecard", "stats", "chart/stacked_bar", "table", "checklist"},
+		"daily-health-brief":      {"stats", "chart/bar", "chart/bar", "table"},
 		"scheduled-inspection":    {"scorecard", "stats", "chart/donut", "table", "checklist"},
 		"k8s-cluster-audit":       {"stats", "chart/bar", "table", "table", "checklist"},
 		"post-release-verify":     {"callout", "comparison", "sparkline", "sparkline", "log_excerpt", "checklist"},
-		"capacity-forecast":       {"callout", "stats", "table", "chart/line", "chart/bar", "action_list"},
+		"capacity-forecast":       {"chart/line", "chart/line", "chart/bar", "chart/bar"},
 		"middleware-health":       {"kv", "stats", "chart/gauge", "sparkline", "table", "checklist"},
-		"security-posture":        {"scorecard", "stats", "comparison", "chart/stacked_bar", "chart/pie", "table"},
+		"security-posture":        {"stats", "chart/donut", "table"},
 		"cert-and-dep-expiry":     {"callout", "stats", "chart/bar", "table", "action_list"},
 	}
 	for _, preset := range Templates() {

@@ -52,7 +52,7 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 		}
 		return d, []Issue{{At: at, Code: "schema_invalid", Hint: hint}}
 	}
-	if _, ok := Template(d.TemplateKey); !ok {
+	if _, ok := Template(d.TemplateKey); !ok && !IsPersonalTemplate(d.TemplateKey) {
 		return d, []Issue{{At: "template_key", Code: "template_not_found", Hint: "choose a template in the tool description or use general-analysis"}}
 	}
 	if len(d.Refs)+len(input.Bindings) > 24 {
@@ -139,9 +139,13 @@ func ExpandDraftBindings(d Draft, sources map[string]Source, conversion bool) (s
 	if !ok {
 		return "", Document{}, nil, nil, nil, []Issue{{At: "template_key", Code: "template_not_found", Hint: "choose a registered page template"}}
 	}
+	return ExpandTemplateDraft(t, d, sources, conversion)
+}
+
+func ExpandTemplateDraft(t PageTemplate, d Draft, sources map[string]Source, conversion bool) (string, Document, map[string]TemplateBinding, []string, []Issue, []Issue) {
 	r := newResolver(sources)
 	doc, bindings, dropped, warnings, issues := expandDraft(t, d, r, conversion)
-	if len(issues) == 0 && len(doc.Blocks) == 0 && !conversion && t.Key != GeneralAnalysisKey {
+	if len(issues) == 0 && len(doc.Blocks) == 0 && !conversion && t.Key != GeneralAnalysisKey && !IsPersonalTemplate(d.TemplateKey) {
 		original := t.Key
 		t, _ = Template(GeneralAnalysisKey)
 		d.Refs = draftRefs(d)
@@ -153,6 +157,65 @@ func ExpandDraftBindings(d Draft, sources map[string]Source, conversion bool) (s
 		issues = []Issue{{At: "refs", Code: "template_data_missing", Hint: "no usable observations; answer in text and explain what data is missing"}}
 	}
 	return t.Key, doc, bindings, dropped, warnings, issues
+}
+
+// ExpandWorkflowTemplate uses the saved choices and the same renderers as conversation pages.
+// A successful upstream query can return no samples. That leaves a missing panel in the brief.
+func ExpandWorkflowTemplate(t PageTemplate, bindings map[string]TemplateBinding, sources map[string]Source) (Document, map[string]TemplateBinding, []string, []Issue) {
+	r := newResolver(sources)
+	resolved := make(map[string]TemplateBinding, len(bindings))
+	for _, name := range slices.Sorted(maps.Keys(bindings)) {
+		binding := bindings[name]
+		if slot, ok := templateSlot(t, name); ok {
+			if source, err := r.source(binding.Ref); err == nil {
+				var explicit *string
+				if binding.Pick != "" {
+					explicit = &binding.Pick
+				}
+				if pick, ok := draftPick(t, slot, source, r, explicit); ok {
+					binding.Pick = pick
+				} else {
+					return Document{}, nil, nil, []Issue{{At: "bindings." + name, Code: "template_slot_mismatch", Hint: slotSources(slot)}}
+				}
+			}
+		}
+		resolved[name] = binding
+	}
+	layout, issues := t.Bind(resolved, sources, false)
+	if len(issues) > 0 {
+		return Document{}, nil, nil, issues
+	}
+	doc := Document{Header: Header{TitleKey: t.titleKey()}}
+	var dropped []string
+	if t.ObservationLayout {
+		doc.Blocks, dropped = artifactBlocks(t, Draft{Bindings: resolved}, resolved, r, &doc.Header)
+	} else {
+		labels := make(map[string]string, len(t.Slots))
+		for _, slot := range t.Slots {
+			labels[slot.Key] = slot.Label
+		}
+		for _, tb := range layout.Blocks {
+			if tb.Type == "callout" {
+				continue // a workflow publication has no authored conclusion
+			}
+			block := templateBlock(tb, resolved, r, labels, "")
+			if block.Type == "" {
+				continue
+			}
+			block.Cover = slices.Contains(layout.Cover, block.Key)
+			block.ChartStats = oneOf(block.Type, "chart", "sparkline") && block.Kind == "line"
+			doc.Blocks = append(doc.Blocks, block)
+		}
+		for _, tb := range t.Blocks {
+			if !slices.ContainsFunc(doc.Blocks, func(b Block) bool { return b.Key == tb.Key }) {
+				dropped = append(dropped, tb.Key)
+			}
+		}
+	}
+	if len(doc.Blocks) == 0 {
+		return Document{}, nil, dropped, []Issue{{At: "bindings", Code: "template_data_missing", Hint: "provide observations for at least one template panel"}}
+	}
+	return doc, resolved, dropped, nil
 }
 
 func draftRefs(d Draft) []string {
@@ -367,7 +430,8 @@ func templatePick(slot TemplateSlot, source Source, mode string, explicit *strin
 
 func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *resolver, labels map[string]string, summary string) Block {
 	sources := r.sources
-	b := Block{Type: t.Type, Key: t.Key, Kind: t.Kind, Width: t.Width, Fold: t.Fold}
+	b := Block{Type: t.Type, Key: t.Key, Kind: t.Kind, Width: t.Width, Fold: t.Fold,
+		Title: t.Title, TitleKey: t.TitleKey, Unit: t.Unit, Orientation: t.Orientation, Palette: t.Palette}
 	var refs []string
 	for _, key := range append(slices.Clone(t.Slots), t.OptionalSlots...) {
 		refs = appendRef(refs, bindings[key].Ref)
@@ -417,7 +481,11 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 			if b.Type == "kv" {
 				b.Pairs = append(b.Pairs, Pair{LabelKey: labelKey, Ref: binding.Ref, Pick: pick})
 			} else if len(b.Items) < 4 {
-				b.Items = append(b.Items, Item{LabelKey: labelKey, Ref: binding.Ref, Pick: pick})
+				item := Item{LabelKey: labelKey, Ref: binding.Ref, Pick: pick}
+				if source.Kind == "brief_activity" || source.Kind == "brief_security" {
+					item.Label, item.LabelKey, item.Unit = labels[key], "", "count"
+				}
+				b.Items = append(b.Items, item)
 			}
 		}
 		if b.Type == "stats" && len(b.Items) < 2 || b.Type == "kv" && len(b.Pairs) == 0 {
@@ -435,7 +503,10 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 			if main.Pick == "inspection" {
 				b.Pick = "rows"
 			}
-			columns := tableColumns[s.Kind]
+			columns := t.Columns
+			if len(columns) == 0 {
+				columns = tableColumns[s.Kind]
+			}
 			for _, key := range columns[:min(6, len(columns))] {
 				b.Columns = append(b.Columns, Column{Key: key})
 			}

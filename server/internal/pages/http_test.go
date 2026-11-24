@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -185,4 +186,53 @@ func TestGalleryLifecycle(t *testing.T) {
 		Scan(&exists); err != nil || exists {
 		t.Fatalf("expired page still exists: %t (%v)", exists, err)
 	}
+
+	t.Run("personal template", func(t *testing.T) {
+		template, _ := Template("trend-comparison")
+		observations := map[string]Source{
+			"E1": {Ref: "E1", Kind: "query_promql", MinRole: "viewer", SourceType: "incident", SourceID: incidentID,
+				Result: json.RawMessage(`{"mode":"range","series":[{"labels":{"instance":"old-host"},"samples":[[1,2],[3,4]]}]}`)},
+		}
+		draft := Draft{TemplateKey: template.Key, Refs: []string{"E1"}}
+		_, doc, bindings, _, _, issues := ExpandDraftBindings(draft, observations, false)
+		if len(issues) != 0 {
+			t.Fatal(issues)
+		}
+		snapshot, err := Resolve(doc, "en", observations)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.PageID, in.PublishKey, in.TemplateKey, in.Object = 0, "save-layout", template.Key, ""
+		in.Document, in.Snapshot = doc, snapshot
+		in.LayoutBindings = LayoutBindings(template, bindings, observations)
+		publish()
+		if err := pool.QueryRow(ctx, `SELECT page_id FROM page_publications WHERE source_id = $1 AND publish_key = 'save-layout'`, conversationID).Scan(&in.PageID); err != nil {
+			t.Fatal(err)
+		}
+		path := "/api/v1/pages/" + strconv.FormatInt(in.PageID, 10) + "/templates"
+		call(404, "POST", path, `{"name":"Mine"}`, viewer, s.savePersonalTemplate)
+		created := call(201, "POST", path, `{"name":"Mine","version":1}`, owner, s.savePersonalTemplate)
+		var personal PersonalTemplate
+		if json.Unmarshal(created.Body.Bytes(), &personal) != nil || personal.Bindings["series"] != (SlotSource{"query_promql", "series"}) ||
+			strings.Contains(created.Body.String(), "old-host") || strings.Contains(created.Body.String(), "E1") {
+			t.Fatalf("invalid saved layout: %s", created.Body)
+		}
+		if _, ok, err := LoadTemplate(ctx, pool, viewer.ID, personal.Key); err != nil || ok {
+			t.Fatalf("foreign template lookup: ok=%v err=%v", ok, err)
+		}
+		if _, err := pool.Exec(ctx, `DELETE FROM pages WHERE id = $1`, in.PageID); err != nil {
+			t.Fatal(err)
+		}
+		layout, ok, err := LoadTemplate(ctx, pool, owner.ID, personal.Key)
+		if err != nil || !ok || layout.Key != template.Key {
+			t.Fatalf("owner template lookup: %+v, %v", layout, err)
+		}
+		src := observations["E1"]
+		src.Ref = "workflow_step:trend"
+		src.Result = json.RawMessage(`{"mode":"range","series":[{"labels":{"instance":"new-host"},"samples":[[5,10],[7,20]]}]}`)
+		out, _, _, issues := ExpandWorkflowTemplate(layout, map[string]TemplateBinding{"series": {Ref: src.Ref}}, map[string]Source{src.Ref: src})
+		if len(issues) != 0 || !slices.Contains(References(out), src.Ref) || slices.Contains(References(out), "E1") {
+			t.Fatalf("saved layout did not bind fresh data: %+v %v", out, issues)
+		}
+	})
 }

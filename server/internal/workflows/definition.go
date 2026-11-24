@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"picus/internal/actioncatalog"
+	"picus/internal/pages"
 )
 
 // Trigger types.
@@ -30,6 +31,7 @@ const (
 // Step types.
 const (
 	StepQuery     = "query"     // one read-only tool of agenttools.Builtin
+	StepPage      = "page"      // publish a dashboard from upstream query results
 	StepCondition = "condition" // compares two values; its outgoing edges carry branch "true" or "false"
 	StepAI        = "ai"        // one agent run; the output is a candidate
 	StepNotify    = "notify"    // a message to a notify channel
@@ -135,8 +137,18 @@ type ConditionConfig struct {
 
 // AIConfig is one agent run. Skill, when set, is the name of a skill whose text is given to the agent.
 type AIConfig struct {
-	Prompt string `json:"prompt"`
-	Skill  string `json:"skill,omitempty"`
+	Prompt string        `json:"prompt"`
+	Skill  string        `json:"skill,omitempty"`
+	Page   *AIPageConfig `json:"page,omitempty"`
+}
+
+type AIPageConfig struct {
+	TemplateKey string `json:"template_key,omitempty"`
+}
+
+type PageConfig struct {
+	TemplateKey string                           `json:"template_key"`
+	Bindings    map[string]pages.TemplateBinding `json:"bindings"`
 }
 
 // NotifyConfig sends Title and Text to one known channel; ChannelID must be positive.
@@ -171,12 +183,14 @@ type Issue struct {
 	Step  string `json:"step"`
 	Field string `json:"field,omitempty"`
 	Code  string `json:"code"`
+	Hint  string `json:"hint,omitempty"`
 }
 
 // Catalog is what a definition may refer to, as known when it is checked.
 type Catalog struct {
 	Tools                  map[string]bool // names of the read-only tools
 	Channels               map[int64]bool  // existing notify channel ids and their enabled states
+	PersonalTemplates      map[string]pages.PageTemplate
 	requireEnabledChannels bool
 }
 
@@ -270,6 +284,8 @@ func Validate(def Definition, cat Catalog) []Issue {
 		switch s.Type {
 		case StepQuery:
 			cfg = &QueryConfig{}
+		case StepPage:
+			cfg = &PageConfig{}
 		case StepCondition:
 			cfg = &ConditionConfig{}
 		case StepAI:
@@ -419,6 +435,23 @@ func Validate(def Definition, cat Catalog) []Issue {
 	for _, s := range def.Steps {
 		if !reachable[s.ID] {
 			add(s.ID, "edges", "unreachable")
+		}
+		switch s.Type {
+		case StepPage:
+			var cfg PageConfig
+			if decodeConfig(s.Config, &cfg) == nil {
+				for _, issue := range validatePage(cfg, byID, before[s.ID], cat) {
+					issues = append(issues, Issue{Step: s.ID, Field: issue.At, Code: issue.Code, Hint: issue.Hint})
+				}
+			}
+			continue
+		case StepAI:
+			var cfg AIConfig
+			if decodeConfig(s.Config, &cfg) == nil && cfg.Page != nil && cfg.Page.TemplateKey != "" {
+				if _, ok := catalogTemplate(cat, cfg.Page.TemplateKey); !ok {
+					add(s.ID, "page.template_key", "template_not_found")
+				}
+			}
 		}
 		var cfg any
 		if decodeJSON(s.Config, &cfg) != nil {
