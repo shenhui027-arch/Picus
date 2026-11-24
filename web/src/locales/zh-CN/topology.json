@@ -163,7 +163,13 @@
     "colService": "服务调用",
     "colStore": "中间件与存储",
     "appServices_other": "{{count}} 个服务",
-    "appUnhealthy_other": "{{count}} 个异常"
+    "appUnhealthy_other": "{{count}} 个异常",
+    "unobservedTitle": "未观测到调用",
+    "unobservedHint": "未发现调用连线的中间件或孤立组件已收纳至此，按类型折叠以保持主链路清晰",
+    "unobservedAbnormal_other": "{{count}} 个异常",
+    "unobservedExpand": "展开未观测到调用的组件",
+    "unobservedCollapse": "收起列表",
+    "unobservedMore": "+{{count}} 类"
   },
   "hover": {
     "clickEdge": "点击查看调用趋势与链路"
@@ -353,6 +359,8 @@
   "impactCount": {
     "service_one": "{{count}} 个服务",
     "service_other": "{{count}} 个服务",
+    "process_one": "{{count}} 个进程",
+    "process_other": "{{count}} 个进程",
     "application_one": "{{count}} 个应用",
     "application_other": "{{count}} 个应用",
     "middleware_one": "{{count}} 个中间件",

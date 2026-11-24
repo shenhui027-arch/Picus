@@ -11,8 +11,9 @@ import { localizeSnapshotBlocks } from './blocks/PageView';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import { downloadOfflineHtml } from './exportHtml';
 import { cleanReportConclusion, usePageLabels } from './labels';
-import { paginateSlides, slideChartSize } from './paginateSlides';
+import { coverPreviewChartSize, coverPreviewKey, paginateSlides, slideChartSize } from './paginateSlides';
 import { ReportExportDocument } from './ReportExportDocument';
+import type { ResolvedBlock } from './types';
 
 function PrintSkeleton() {
   return (
@@ -68,9 +69,10 @@ export function ReportPrintView({
   }, [layout]);
 
   const exportData = exportQuery.data;
-  const chartSizes = useMemo(() => {
+  const slideChartPlan = useMemo(() => {
     const sizes = new Map<string, { width: number; height?: number }>();
-    if (!exportData || layout !== 'slides') return sizes;
+    const extraCharts: { key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean }[] = [];
+    if (!exportData || layout !== 'slides') return { sizes, extraCharts };
     const localized = localizeSnapshotBlocks(
       exportData.snapshot.blocks ?? [],
       exportData.snapshot.warnings,
@@ -90,6 +92,17 @@ export function ReportPrintView({
       defaultBlockTitle: block =>
         block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type }),
     });
+    const coverPreview = slides[0]?.cover?.previewBlock;
+    if (coverPreview?.type === 'chart') {
+      const size = coverPreviewChartSize(slides[0].blocks.length > 0);
+      extraCharts.push({
+        key: coverPreviewKey(coverPreview.key),
+        block: coverPreview,
+        width: size.width,
+        height: size.height,
+        compact: true,
+      });
+    }
     for (const slide of slides) {
       slide.blocks.forEach((block, idx) => {
         if (block.type === 'chart') {
@@ -97,7 +110,7 @@ export function ReportPrintView({
         }
       });
     }
-    return sizes;
+    return { sizes, extraCharts };
   }, [exportData, layout, resolveLabel, t]);
 
   useEffect(() => {
@@ -119,7 +132,8 @@ export function ReportPrintView({
           theme: 'light',
           timezone: exportData.timezone,
           resolveSliceLabel,
-          sizeForBlock: block => chartSizes.get(block.key) ?? { width: 880 },
+          sizeForBlock: block => slideChartPlan.sizes.get(block.key) ?? { width: 880 },
+          extraCharts: slideChartPlan.extraCharts,
         }),
       )
       .then(map => {
@@ -134,7 +148,7 @@ export function ReportPrintView({
     return () => {
       cancelled = true;
     };
-  }, [chartSizes, exportData, resolveLabel, resolveSliceLabel, t]);
+  }, [slideChartPlan, exportData, resolveLabel, resolveSliceLabel, t]);
 
   const handleDownloadHtml = async () => {
     if (!exportQuery.data || downloadingHtml) return;

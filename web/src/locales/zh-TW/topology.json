@@ -163,7 +163,13 @@
     "colService": "服務呼叫",
     "colStore": "中介軟體與儲存",
     "appServices_other": "{{count}} 個服務",
-    "appUnhealthy_other": "{{count}} 個異常"
+    "appUnhealthy_other": "{{count}} 個異常",
+    "unobservedTitle": "未觀測到呼叫",
+    "unobservedHint": "未發現呼叫連線的中介軟體或孤立元件已收納至此，按類型摺疊以保持主鏈路清晰",
+    "unobservedAbnormal_other": "{{count}} 個異常",
+    "unobservedExpand": "展開未觀測到呼叫的元件",
+    "unobservedCollapse": "收起列表",
+    "unobservedMore": "+{{count}} 類"
   },
   "hover": {
     "clickEdge": "點選檢視呼叫趨勢與鏈路"
@@ -353,6 +359,8 @@
   "impactCount": {
     "service_one": "{{count}} 個服務",
     "service_other": "{{count}} 個服務",
+    "process_one": "{{count}} 個程序",
+    "process_other": "{{count}} 個程序",
     "application_one": "{{count}} 個應用",
     "application_other": "{{count}} 個應用",
     "middleware_one": "{{count}} 個中介軟體",

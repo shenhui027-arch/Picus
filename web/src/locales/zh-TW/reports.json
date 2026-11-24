@@ -308,6 +308,8 @@
     "layoutLabel": "列印版式",
     "layoutSlides": "16:9 演示版 (PPT)",
     "layoutDocument": "A4 文件版",
+    "coverSummary": "核心結論",
+    "coverVisualTag": "主圖預覽",
     "appendixTitle": "附錄 · 排查依據與資料來源",
     "partOfTotal": "第 {{part}} / {{total}} 頁",
     "sourcePrefix": "來源",

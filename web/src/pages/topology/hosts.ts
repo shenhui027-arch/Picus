@@ -144,12 +144,13 @@ const worse = (a: NodeStatus, b: NodeStatus) => (severity[b] > severity[a] ? b :
 const liveStatus = (node: TopoNode): NodeStatus => (goneState(node.presence?.state) ? 'ok' : node.status);
 
 /**
- * The layered view: every machine is a frame holding what runs on it, layer by layer; what runs on
- * no single machine sits in a shared zone. Lines inside a frame are drawn one by one; cross-region
- * deployment lines to shared nodes stay folded into per-host shared chips until a host or service is
- * selected (`expandedNodeId`), and traffic across regions merges into one clean bundle per pair.
- * Looking at one machine (`scope`), only its frame opens: the other machines it talks to fold into
- * chips, and outside nodes stay only when they are linked to it.
+ * The layered view: every machine is a frame holding what runs on it, layer by layer in a clean
+ * type-sorted grid; what runs on no single machine sits in a shared zone. Intra-region lines inside
+ * a frame/shared zone and cross-region deployment lines stay hidden by default so the deployment map
+ * stays legible, and expand on demand when a host or service is selected (`expandedNodeId`). Traffic
+ * across regions merges into one clean bundle per pair. Looking at one machine (`scope`), only its
+ * frame opens: the other machines it talks to fold into chips, and outside nodes stay only when they
+ * are linked to it.
  */
 export function buildHostView(
   nodes: TopoNode[],
@@ -199,7 +200,7 @@ export function buildHostView(
       if (!itemByKey.has(key)) itemByKey.set(key, { key, layer: node.layer, kind: '', name: '', region });
     } else {
       foldKey.set(key, group);
-      itemByKey.set(key, { key, layer: node.layer, kind: node.kind, name: node.name, region });
+      itemByKey.set(key, { key, layer: node.layer, kind: node.kind, subtype: node.subtype, name: node.name, region });
     }
   }
 
@@ -243,8 +244,8 @@ export function buildHostView(
   // Determine whether cross-region edges for a selected host or service should be expanded individually.
   const expandedPairs = new Set<string>();
   const selKey = expandedNodeId !== null ? keyById.get(expandedNodeId) : undefined;
+  const selIsBox = Boolean(selKey?.startsWith('box-'));
   if (selKey) {
-    const selIsBox = selKey.startsWith('box-');
     const touched = new Set<string>();
     for (const item of kept) {
       const a = anchor(item.source);
@@ -260,7 +261,8 @@ export function buildHostView(
     }
   }
 
-  // Lines inside one region or expanded by selection, merged per pair and family; remaining cross-region lines merge into one bundle per region pair.
+  // Intra-region edges are hidden by default and revealed when selecting a node or its host frame;
+  // expanded cross-region edges render individually, and remaining cross-region lines merge into one bundle per region pair.
   const merged = new Map<string, DrawnEdge>();
   const members = new Map<string, BundleMember[]>();
   const inner = new Map<string, [Set<string>, Set<string>]>();
@@ -270,17 +272,33 @@ export function buildHostView(
     const a = anchor(item.source);
     const b = anchor(item.target);
     const sameRegion = a === b || regionOfKey.get(item.source) === regionOfKey.get(item.target);
-    const isExpanded = !sameRegion && expandedPairs.has(`${item.source}|${item.target}|${item.family}`);
-
-    if (sameRegion || isExpanded) {
+    if (sameRegion) {
+      if (!selKey) continue;
+      const revealedIntra = selIsBox
+        ? regionOfKey.get(item.source) === selKey && regionOfKey.get(item.target) === selKey
+        : item.source === selKey || item.target === selKey;
+      if (!revealedIntra) continue;
       let { source, target } = item;
       if (item.family === 'link' && source > target) [source, target] = [target, source];
-      const id = isExpanded ? `expanded|${source}|${target}|${item.family}` : `${source}|${target}|${item.family}`;
+      const id = `${source}|${target}|${item.family}`;
       const kind = item.family === 'member' ? 'member' : item.edge.relation === 'calls' ? 'call' : 'dep';
       const found = merged.get(id);
       if (found) found.ids.push(item.edge.id);
       else merged.set(id, { id, source, target, family: item.family, kind, ids: [item.edge.id] });
-      if (isExpanded) expandedEdgeIds.add(id);
+      expandedEdgeIds.add(id);
+      continue;
+    }
+
+    const isExpanded = expandedPairs.has(`${item.source}|${item.target}|${item.family}`);
+    if (isExpanded) {
+      let { source, target } = item;
+      if (item.family === 'link' && source > target) [source, target] = [target, source];
+      const id = `expanded|${source}|${target}|${item.family}`;
+      const kind = item.family === 'member' ? 'member' : item.edge.relation === 'calls' ? 'call' : 'dep';
+      const found = merged.get(id);
+      if (found) found.ids.push(item.edge.id);
+      else merged.set(id, { id, source, target, family: item.family, kind, ids: [item.edge.id] });
+      expandedEdgeIds.add(id);
       continue;
     }
 

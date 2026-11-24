@@ -240,7 +240,7 @@
   position: absolute;
   inset: 0 0 auto 0;
   display: flex;
-  height: 46px;
+  height: 48px;
   align-items: center;
   gap: 4px;
   padding: 0 8px 0 10px;
@@ -267,13 +267,13 @@
 .topo-lane-label {
   position: absolute;
   left: 10px;
-  top: 3px;
+  top: 4px;
   display: inline-flex;
   align-items: center;
   gap: calc(6px * var(--topo-inv, 1));
   border-radius: 6px;
   padding: 0 6px;
-  font-size: calc(12px * var(--topo-inv, 1));
+  font-size: calc(12.5px * var(--topo-inv, 1));
   line-height: 1;
   white-space: nowrap;
   color: var(--color-muted);

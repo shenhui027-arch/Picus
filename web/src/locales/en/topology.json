@@ -166,7 +166,14 @@
     "appServices_one": "{{count}} service",
     "appServices_other": "{{count}} services",
     "appUnhealthy_one": "{{count}} unhealthy",
-    "appUnhealthy_other": "{{count}} unhealthy"
+    "appUnhealthy_other": "{{count}} unhealthy",
+    "unobservedTitle": "No observed calls",
+    "unobservedHint": "Components without observed call traffic are grouped here by type to keep the main call graph legible.",
+    "unobservedAbnormal_one": "{{count}} unhealthy",
+    "unobservedAbnormal_other": "{{count}} unhealthy",
+    "unobservedExpand": "Expand components without observed calls",
+    "unobservedCollapse": "Collapse list",
+    "unobservedMore": "+{{count}} more"
   },
   "hover": {
     "clickEdge": "Click for trends & traces"
@@ -359,6 +366,8 @@
   "impactCount": {
     "service_one": "{{count}} service",
     "service_other": "{{count}} services",
+    "process_one": "{{count}} process",
+    "process_other": "{{count}} processes",
     "application_one": "{{count}} application",
     "application_other": "{{count}} applications",
     "middleware_one": "{{count}} middleware",

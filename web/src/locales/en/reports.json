@@ -310,6 +310,8 @@
     "layoutLabel": "Print layout",
     "layoutSlides": "16:9 Slides (PPT)",
     "layoutDocument": "A4 Document",
+    "coverSummary": "Executive summary",
+    "coverVisualTag": "Key visual",
     "appendixTitle": "Appendix · Evidence & Data Sources",
     "partOfTotal": "Part {{part}} of {{total}}",
     "sourcePrefix": "Sources",
