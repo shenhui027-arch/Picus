@@ -163,6 +163,7 @@
       "internal": "Internal server error",
       "save_failed": "The reply was generated but could not be saved",
       "no_answer": "The model gave no answer",
+      "publish_failed": "The report failed validation and no written reply was produced",
       "model_timeout": "The model did not finish within {{seconds}} seconds. Try again later, or switch to a faster model.",
       "store_failed": "The run could not be written to the database and was stopped. Try again later; if it keeps happening, check the database."
     },

@@ -8,6 +8,46 @@ import (
 	"time"
 )
 
+func TestLegacyInvestigationHeaderUsesVisibleVersionData(t *testing.T) {
+	const ref = "report:42"
+	const raw = `{"header":{"title":"saved finding","refs":["report:42","E1"]},"blocks":[
+		{"type":"stats","refs":["report:42"],"data":{"items":[{"pick":"gap_count","ref":"report:42","value":4}]}}
+	]}`
+	for _, tc := range []struct {
+		name        string
+		allowed     []string
+		latestCount *int
+		wantVerdict string
+		wantCount   int
+	}{
+		{"fixed", []string{ref, "E1"}, nil, "no_fault", 4},
+		{"current", []string{ref, "E1"}, new(int), "no_fault", 0},
+		{"restricted", []string{ref}, new(int), "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var snapshot Snapshot
+			if err := json.Unmarshal([]byte(raw), &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			var page pageDetail
+			page.Status = "confirmed"
+			page.filterVersion(snapshot, tc.allowed)
+			page.projectInvestigationHeader(ref, tc.latestCount, false, true)
+			header := page.Snapshot.Header
+			if header.Verdict != tc.wantVerdict {
+				t.Fatalf("verdict = %q, want %q", header.Verdict, tc.wantVerdict)
+			}
+			if tc.wantVerdict == "" {
+				if header.GapCount != nil {
+					t.Fatal("restricted header exposed the gap count")
+				}
+			} else if header.GapCount == nil || *header.GapCount != tc.wantCount {
+				t.Fatalf("projected gap count = %v, want %d", header.GapCount, tc.wantCount)
+			}
+		})
+	}
+}
+
 func TestVersionDiffAlignsVisibleBlocksAndComparesOriginalValues(t *testing.T) {
 	metric := func(display, original float64, unit string) ResolvedBlock {
 		return ResolvedBlock{Type: "stats", State: "ok", Data: map[string]any{

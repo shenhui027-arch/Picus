@@ -24,6 +24,20 @@ type ReportPage struct {
 	Gaps                                                               []Item
 }
 
+// InvestigationVerdict classifies saved conclusions independently of their wording or review state.
+func InvestigationVerdict(status string, rootCause, noFault bool) string {
+	switch {
+	case status == "inconclusive":
+		return "inconclusive"
+	case rootCause:
+		return "root_cause"
+	case noFault:
+		return "no_fault"
+	default:
+		return "inconclusive"
+	}
+}
+
 func highlightIDs(ids []string) json.RawMessage {
 	if len(ids) == 0 {
 		return nil

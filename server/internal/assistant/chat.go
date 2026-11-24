@@ -398,6 +398,15 @@ func (m *Module) agentRequest(user auth.User, in runInput) agent.Request {
 // The reply is stored even when ctx is cancelled; err says that storing it failed.
 func (m *Module) run(ctx context.Context, user auth.User, t turn, content string, in *runInput, onCompact func()) (Message, error) {
 	req := m.agentRequest(user, *in)
+	var publication replyPublication
+	req.OnEvent = func(event agent.Event) {
+		if event.Type == agent.EventStepEnd {
+			publication.observe(*event.Step)
+		}
+		if in.onEvent != nil {
+			in.onEvent(event)
+		}
+	}
 	req.OnStart = func(runID int64) {
 		linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 		defer cancel()
@@ -440,6 +449,7 @@ func (m *Module) run(ctx context.Context, user auth.User, t turn, content string
 	if in.asking != nil && reply.Status == statusComplete {
 		reply.Question = in.asking.question()
 	}
+	publication.settle(&reply)
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
 	return reply, m.save(saveCtx, t.conversation.ID, reply, in.truncated, retired)

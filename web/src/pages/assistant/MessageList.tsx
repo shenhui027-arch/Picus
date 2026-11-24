@@ -85,7 +85,7 @@ function EndNote({ message, onRetry }: { message: Message; onRetry?: () => void 
     icon = <CircleAlert size={14} className="shrink-0 text-bad" aria-hidden />;
     const code = message.error_code ?? '';
     const params = message.error_params ?? {};
-    const error = failureText(tLlm, t, code, params, message.error, known => t(`message.errorCodes.${known}`, { ...params, defaultValue: message.error }));
+    const error = failureText(tLlm, t, code, params, message.error, known => t(`message.errorCodes.${known.replace(/^assistant\./, '')}`, { ...params, defaultValue: message.error }));
     text = t('message.failed', { error: error || t('message.unknown') });
   } else if (message.status === 'limit') {
     tone = 'text-warn';

@@ -86,6 +86,8 @@ export interface ResolvedHeader {
   title_key?: string;
   summary?: string;
   summary_key?: string;
+  verdict?: 'root_cause' | 'no_fault' | 'inconclusive';
+  gap_count?: number;
   points?: string[];
   tone?: 'ok' | 'warn' | 'bad' | 'info' | string;
   refs?: string[];
