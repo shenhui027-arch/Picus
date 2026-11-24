@@ -39,6 +39,7 @@ type Config struct {
 	Topology      Topology      `yaml:"topology"`
 	Terminal      Terminal      `yaml:"terminal"`
 	Investigation Investigation `yaml:"investigation"`
+	Pages         Pages         `yaml:"pages"`
 	Notifications Notifications `yaml:"notifications"`
 	Alerting      Alerting      `yaml:"alerting"`
 	Fusion        Fusion        `yaml:"fusion"`
@@ -76,6 +77,11 @@ type Server struct {
 	// investigations, and requests that did not say (zh-CN, zh-TW or en).
 	ReportLanguage string `yaml:"report_language"`
 	CookieSecure   bool   `yaml:"cookie_secure"` // set when the console is served over HTTPS
+}
+
+type Pages struct {
+	RetentionDays int `yaml:"retention_days"`
+	MaxVersions   int `yaml:"max_versions"`
 }
 
 type Database struct {
@@ -463,6 +469,7 @@ func Defaults() Config {
 			EdgeIdleAfter: 168 * time.Hour, EdgeRetention: 720 * time.Hour, TraceOnlySilence: 30 * time.Minute,
 			AgentMaxNodes: 30, AgentMaxEdges: 60},
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
+		Pages:    Pages{RetentionDays: 180, MaxVersions: 20},
 
 		Investigation: Investigation{ProcessRetentionDays: 90, ModelRetries: 2, ModelRetryBackoff: 2 * time.Minute, MaxReportRejections: 5,
 			TokenBudget: 500000, ConvergenceWait: 45 * time.Second, ConvergenceWaitP1: 20 * time.Second, MaxFollowups: 2, ImpactObjects: 3, ImpactSeverity: "P2", PersistAfter: 15 * time.Minute},
@@ -768,6 +775,8 @@ func (c *Config) finish() error {
 		{"investigation.token_budget", c.Investigation.TokenBudget, 0, 100000000},
 		{"investigation.max_followups", c.Investigation.MaxFollowups, 0, 10},
 		{"investigation.impact_objects", c.Investigation.ImpactObjects, 0, 100},
+		{"pages.retention_days", c.Pages.RetentionDays, 1, 3650},
+		{"pages.max_versions", c.Pages.MaxVersions, 1, 1000},
 		{"topology.agent_max_nodes", c.Topology.AgentMaxNodes, 1, 200},
 		{"topology.agent_max_edges", c.Topology.AgentMaxEdges, 1, 200},
 		{"agent.tool_concurrency", c.Agent.ToolConcurrency, 1, 16},

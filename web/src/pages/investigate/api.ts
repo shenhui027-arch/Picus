@@ -46,6 +46,13 @@ export interface ActionResult {
   finished_at?: string;
 }
 
+/** One structured verification check trying to disprove the top candidate. */
+export interface RefutationCheck {
+  check: string;
+  result: 'held' | 'refuted' | 'inconclusive';
+  refs: string[];
+}
+
 /** One investigation report; mirrors the server's JSON. */
 export interface Report {
   id: number;
@@ -101,7 +108,9 @@ export interface Report {
   process_purged_at?: string | null;
   /** The candidate the report chose ("C1"); empty when it chose none. */
   candidate?: string;
+  headline?: string;
   refutation?: string;
+  refutation_checks?: RefutationCheck[] | null;
   ruled_out?: { candidate: string; reason: string }[] | null;
   /** Fields the platform cut short as it stored the report: "root_cause", "evidence[2].finding" (indexes from 0), or a whole list ("evidence"). */
   truncated_fields?: string[];

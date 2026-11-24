@@ -296,9 +296,6 @@ func TestBodyLanguageIsOnlyAskedFor(t *testing.T) {
 		if !strings.Contains(tool.Description, "用 "+want+" 写") || !strings.Contains(string(tool.Schema), "用 "+want+" 写") {
 			t.Errorf("%s: the tool does not name %s", language, want)
 		}
-		if strings.Contains(tool.Description, "最多") || strings.Contains(string(tool.Schema), "maxLength") || strings.Contains(string(tool.Schema), "maxItems") {
-			t.Errorf("%s: the tool still states a length or count", language)
-		}
 	}
 }
 

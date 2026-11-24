@@ -29,6 +29,7 @@ import (
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/jobs"
+	"picus/internal/pages"
 	"picus/internal/store"
 )
 
@@ -393,6 +394,7 @@ func TestManualRunStoresResultsAndComparesWithThePreviousRun(t *testing.T) {
 		device(2, "b-offline", "offline"),
 		device(3, "c-dropped", "online"),
 		device(4, "d-broken", "online"))
+	e.mod.SetPages(pages.New(e.pool, e.mod.log, 180, 20))
 	e.devs.setAnswer(func(id int64) (any, error) {
 		switch id {
 		case 1:
@@ -467,6 +469,29 @@ func TestManualRunStoresResultsAndComparesWithThePreviousRun(t *testing.T) {
 	}
 	if got := byDeviceAndCheck(second)["a-online/disk"]; got.Status != StatusPass || got.PreviousStatus != StatusWarn {
 		t.Fatalf("second a-online/disk = %+v", got)
+	}
+	ctx := context.Background()
+	var recovered bool
+	err := e.pool.QueryRow(ctx, `SELECT jsonb_path_exists(v.resolved::jsonb,
+		'$.blocks[*] ? (@.key == "changes").data.rows[*] ? (@.device_name == "a-online" && @.check_id == "disk" && @.change == "recovered")')
+		FROM pages p JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
+		WHERE p.source_type = 'inspection_run' AND p.source_id = $1 AND p.current_version = 1`, second.Run.ID).Scan(&recovered)
+	if err != nil || !recovered {
+		t.Fatalf("live inspection snapshot did not retain the recovery: %t, %v", recovered, err)
+	}
+	if _, err := e.pool.Exec(ctx, `DELETE FROM pages WHERE source_type = 'inspection_run' AND source_id = $1`, first.Run.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := e.mod.BackfillPages(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var version int
+	err = e.pool.QueryRow(ctx, `SELECT current_version FROM pages
+		WHERE source_type = 'inspection_run' AND source_id = $1`, first.Run.ID).Scan(&version)
+	if err != nil || version != 1 {
+		t.Fatalf("historical inspection was not backfilled once: %d, %v", version, err)
 	}
 
 	var tasks struct{ Items []Task }

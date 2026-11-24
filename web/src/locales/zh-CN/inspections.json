@@ -154,7 +154,8 @@
     "past": "正在看 {{time}} 的运行，不是最新一次",
     "latest": "回到最新",
     "next": "下次 {{time}}",
-    "pastLoading": "正在看一次过去的运行"
+    "pastLoading": "正在看一次过去的运行",
+    "openReportPage": "打开完整报告"
   },
   "dialog": {
     "createTitle": "新建巡检",

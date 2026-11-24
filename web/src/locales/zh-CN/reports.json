@@ -1,0 +1,419 @@
+{
+  "tabs": {
+    "all": "全部",
+    "investigation": "调查",
+    "inspection": "巡检",
+    "brief": "简报",
+    "conversation": "对话",
+    "templates": "模板库"
+  },
+  "kinds": {
+    "investigation": "调查报告",
+    "inspection": "巡检报告",
+    "brief": "系统简报",
+    "conversation": "对话产物"
+  },
+  "gallery": {
+    "title": "报告画廊",
+    "subtitle": "统一浏览根因调查、定时巡检、健康简报与对话生成的结构化报告。",
+    "refresh": "刷新",
+    "searchLabel": "搜索报告",
+    "searchPlaceholder": "搜索标题、对象或摘要",
+    "timeWindowLabel": "时间范围",
+    "window": {
+      "all": "全部时间",
+      "24h": "最近 24 小时",
+      "7d": "最近 7 天",
+      "30d": "最近 30 天"
+    },
+    "scopeLabel": "可见范围",
+    "scope": {
+      "all": "全部可见",
+      "mine": "只看我的"
+    },
+    "resetFilters": "重置筛选",
+    "totalCount": "共 {{count}} 份",
+    "open": "打开",
+    "openOrigin": "查看原对象",
+    "share": "分享",
+    "delete": "删除",
+    "deletedToast": "已删除「{{title}}」（7 天内管理员可恢复）",
+    "deleteFailed": "删除失败",
+    "softDeleteNotice": "已软删除「{{title}}」，7 天内可恢复。",
+    "dismiss": "关闭",
+    "loadFailed": "报告列表读取失败",
+    "loadFailedHint": "请检查网络或服务状态后重试。",
+    "retry": "重试",
+    "emptyTitle": "还没有生成任何报告",
+    "emptyHint": "事件调查、定时巡检或对话分析产出结构化结果后会自动收入这里。",
+    "emptyFilteredTitle": "没有符合当前筛选条件的报告",
+    "emptyFilteredHint": "试试放宽时间范围、清空搜索关键词，或去模板库看看可用格式。",
+    "browseTemplates": "浏览模板库",
+    "confirmDeleteTitle": "确认删除这份报告？",
+    "confirmDeleteHint": "「{{title}}」将进入软删除状态，管理员可在 7 天内恢复。",
+    "partialBadge": "部分可见",
+    "deleteManagedBySource": "随原调查或巡检保留，不可单独删除",
+    "deleteForbidden": "仅创建者或管理员可删除"
+  },
+  "templates": {
+    "searchLabel": "搜索模板",
+    "searchPlaceholder": "按模板名、ID 或技能过滤",
+    "allEntrypoints": "全部入口",
+    "previewMode": "预览数据模式",
+    "modeExample": "示例数据",
+    "modeEmpty": "缺数空态",
+    "exampleBadge": "示例",
+    "blocksUnit": "块",
+    "skillsUnit": "技能",
+    "skillsCount": "{{count}} 个技能",
+    "inspect": "查看结构",
+    "loadFailed": "模板列表读取失败",
+    "emptyTitle": "没有匹配的模板",
+    "emptyHint": "更换关键词或重置入口筛选再试试。",
+    "layoutTitle": "积木布局（{{count}} 块）",
+    "foldedBadge": "默认折叠",
+    "slotsTitle": "数据槽位（{{count}} 项）",
+    "slotKey": "槽位标识",
+    "slotLabel": "说明",
+    "slotSources": "来源 / 取值",
+    "required": "必填",
+    "copyKey": "复制模板标识",
+    "openInspections": "前往巡检",
+    "useInAssistant": "去对话中生成",
+    "entrypoints": {
+      "investigation": "根因调查",
+      "inspection": "定时巡检",
+      "schedule": "定时任务",
+      "cron": "定时简报",
+      "assistant": "智能对话",
+      "workflow": "工作流",
+      "incident": "事件详情",
+      "brief": "简报",
+      "conversation": "对话",
+      "alert_workflow": "告警工作流",
+      "incident_assistant": "事件对话",
+      "scheduled_workflow": "定时工作流",
+      "manual_workflow": "手动工作流",
+      "security_scan": "安全扫描"
+    },
+    "titles": {
+      "rca-investigation": "故障根因调查",
+      "service-error-spike": "服务错误率突增诊断",
+      "latency-degradation": "接口延迟劣化分析",
+      "pod-oom-restart": "容器 OOM 与异常重启复盘",
+      "log-surge-analysis": "日志异常突增分析",
+      "daily-health-brief": "每日基础设施健康简报",
+      "scheduled-inspection": "定时巡检结果",
+      "k8s-cluster-audit": "K8s 集群资源与健康评估",
+      "post-release-verify": "发布或变更后健康验证",
+      "capacity-forecast": "容量周报与磁盘写满预测",
+      "middleware-health": "数据库或中间件专项体检",
+      "security-posture": "主机安全态势与合规周报",
+      "cert-and-dep-expiry": "证书到期与外部依赖巡检"
+    },
+    "summaries": {
+      "rca-investigation": "结论头条、五维候选排序、关键依据表、推翻清单与时间线",
+      "service-error-spike": "5xx 飙升归因：指标对照、错误模式、依赖拓扑与局部日志",
+      "latency-degradation": "慢响应定位：P50/P95/P99 分位、耗时分布与关键调用链瀑布",
+      "pod-oom-restart": "Pod 异常重启：内存走势、重启前事件与工作负载明细",
+      "log-surge-analysis": "日志突增排查：各级别占比、突增模式表格与样本上下文",
+      "daily-health-brief": "每日健康简报：环境评分卡、关键指标、遗留事件与异常摘要",
+      "scheduled-inspection": "定时巡检总结：通过/告警/失败饼图与新出现或恢复的变化",
+      "k8s-cluster-audit": "Kubernetes 集群体检：节点就绪、工作负载副本与风险清单",
+      "post-release-verify": "发布后回归核验：发布前后对比卡片与错误率变化曲线",
+      "capacity-forecast": "容量与磁盘预测：挂载点趋势曲线与预计触顶天数清单",
+      "middleware-health": "中间件健康度：连接池与活跃实例状态概览",
+      "security-posture": "主机安全态势：告警级别分布、受影响主机与高危基线项",
+      "cert-and-dep-expiry": "证书与依赖到期盘点：临期清单与建议操作"
+    }
+  },
+  "detail": {
+    "backToGallery": "返回画廊",
+    "loadingTitle": "报告 #{{id}}",
+    "invalidTitle": "无效的报告编号",
+    "invalidHint": "请从报告画廊选择一份有效报告打开。",
+    "notFoundTitle": "找不到这份报告",
+    "notFoundHint": "它可能已被删除、超出保留版本，或你没有访问权限。",
+    "loadFailed": "报告详情读取失败",
+    "versionLabel": "报告版本",
+    "versionLatest": "v{{version}}（最新）",
+    "historicalNotice": "正在查看历史版本 v{{version}}（当前最新为 v{{latest}}）。",
+    "backToLatest": "回到最新版本",
+    "partialNotice": "受当前角色的数据权限限制，部分受限数据源的积木仅显示脱敏占位或摘要。",
+    "warningsTitle": "核对提示（{{count}}）"
+  },
+  "share": {
+    "title": "可见范围与分享",
+    "visibilityLabel": "谁可以查看这份报告",
+    "readOnlyVisibility": "仅创建者或管理员可修改",
+    "visibility": {
+      "private": "仅自己与管理员",
+      "privateHint": "只在你的画廊与详情中可见，不向平台其他成员公开。",
+      "platform": "平台内公开",
+      "platformHint": "平台所有登录用户都能查看此报告快照。"
+    },
+    "updated": {
+      "private": "已设为仅自己与管理员可见",
+      "platform": "已设为平台内公开"
+    },
+    "updateFailed": "更新可见范围失败",
+    "latestLink": "永久链接（始终指向最新）",
+    "versionLink": "版本快照链接",
+    "copyLink": "复制链接",
+    "copyVersionLink": "复制版本链接",
+    "sourceObjectHint": "这份报告由平台实体自动生成",
+    "openSource": "前往原对象",
+    "done": "完成"
+  },
+  "restore": {
+    "trigger": "恢复已删除",
+    "title": "恢复软删除的报告",
+    "hint": "管理员可恢复 7 天内软删除的简报或对话报告。",
+    "recent": "本会话刚删除",
+    "byIdLabel": "按报告 ID 恢复",
+    "byIdPlaceholder": "输入报告数字 ID",
+    "action": "恢复",
+    "undo": "撤销删除",
+    "success": "报告 #{{id}} 已恢复",
+    "failed": "恢复失败"
+  },
+  "warnings": {
+    "interpolation_invalid": "文中数字与后端观测结果未能对齐，已按原样展示。",
+    "number_unverified": "该数值未命中受信任的工具字段记录，请核对原文依据。",
+    "number_conflict": "陈述中的数值与工具实测值存在偏差，请以注册字段为准。"
+  },
+  "blocks": {
+    "interpolatedValue": "已校对实测数值：{{value}}",
+    "clickToInspectRef": "点击定位对应依据",
+    "moreRefs": "展开其余 {{count}} 条引用",
+    "allRefs": "全部引用（{{count}}）",
+    "collapse": "收起",
+    "expandFull": "展开全文",
+    "detail": "详情",
+    "missingData": "暂无观测数据",
+    "missingShort": "缺失",
+    "unknown": "未知",
+    "delta": "变化量",
+    "emptyTable": "暂无表格数据",
+    "showingRows": "仅展示前 {{shown}} 条（共 {{total}} 条）",
+    "truncated": "已截断",
+    "truncatedHint": "内容超出单块展示上限，完整数据请看原对象",
+    "defaultTitle": {
+      "stats": "关键指标",
+      "ranking": "排序与候选",
+      "timeline": "时间线",
+      "sparkline": "趋势曲线",
+      "topology": "关系拓扑",
+      "evidence": "排查依据",
+      "checklist": "核对清单",
+      "kv": "属性概览",
+      "table": "明细表",
+      "text": "补充说明",
+      "callout": "结论",
+      "scorecard": "健康评分卡",
+      "comparison": "前后对照",
+      "action_list": "建议动作",
+      "waterfall": "耗时瀑布",
+      "log_excerpt": "日志片段",
+      "chart": "图表分析"
+    }
+  },
+  "agreement": {
+    "top": "与算法首选一致",
+    "lower": "未采用算法首选",
+    "outside": "根因不在算法候选中",
+    "no_candidates": "算法未给出候选"
+  },
+  "checklist": {
+    "pass": "通过",
+    "fail": "未通过",
+    "unknown": "待确认"
+  },
+  "actions": {
+    "kind": {
+      "read_only": "只读排查",
+      "approval": "写操作 · 需审批",
+      "manual": "人工建议"
+    },
+    "openApproval": "查看审批单",
+    "copyCommand": "复制命令",
+    "advisoryNotice": "以下均为模型给出的候选动作建议，需由运维人员确认或审批后才会执行。"
+  },
+  "scorecard": {
+    "insufficient": "样本不足",
+    "outOf100": "/ 100",
+    "passedJudged": "已判定 {{passed}} / {{judged}} 项通过",
+    "noDataCount": "无数据 {{count}} 项",
+    "deviceCoverage": "覆盖主机 {{covered}} / {{total}} 台",
+    "dimensions": {
+      "hosts": "主机系统",
+      "kube": "Kubernetes",
+      "services": "应用服务",
+      "security": "安全基线",
+      "warn": "告警 {{count}}",
+      "fail": "异常 {{count}}"
+    }
+  },
+  "evidence": {
+    "state": {
+      "abnormal": "异常",
+      "normal": "正常",
+      "empty": "无结果",
+      "unknown": "未知"
+    },
+    "noFinding": "未记发现摘要",
+    "foldedNormal": "其余 {{count}} 项正常证据（已折叠）",
+    "foldedEmpty": "{{count}} 项空结果（已折叠）"
+  },
+  "table": {
+    "yes": "是",
+    "no": "否",
+    "values": {
+      "pass": "通过",
+      "ok": "正常",
+      "warn": "告警",
+      "warning": "告警",
+      "fail": "异常",
+      "bad": "异常",
+      "critical": "严重",
+      "nodata": "无数据",
+      "unknown": "未知",
+      "new": "新增异常",
+      "recovered": "已恢复",
+      "worse": "恶化",
+      "better": "好转",
+      "high": "高危",
+      "medium": "中危",
+      "low": "低危"
+    },
+    "checks": {
+      "disk": "磁盘容量",
+      "memory": "内存使用",
+      "load": "系统负载",
+      "service": "关键服务",
+      "cert": "证书有效期",
+      "time": "时钟同步"
+    },
+    "columns": {
+      "device_name": "设备",
+      "device_id": "设备 ID",
+      "check_id": "检查项",
+      "status": "状态",
+      "previous_status": "上次状态",
+      "change": "变化",
+      "unit": "单位",
+      "value": "实测值",
+      "label": "名称",
+      "id": "标识",
+      "template": "模式模板",
+      "service": "服务",
+      "level": "级别",
+      "count": "次数",
+      "baseline_count": "基线次数",
+      "rate_ratio": "变化倍率",
+      "host": "主机",
+      "rule": "规则",
+      "severity": "严重度",
+      "category": "分类",
+      "title": "标题",
+      "name": "名称",
+      "object": "对象",
+      "kind": "类型",
+      "metric": "指标",
+      "mount": "挂载点",
+      "usage": "使用率",
+      "growth": "日增速",
+      "days_remaining": "预计剩余(天)",
+      "ready": "就绪",
+      "cpu": "CPU",
+      "memory": "内存",
+      "restarts": "重启次数",
+      "at": "时间"
+    }
+  },
+  "ranking": {
+    "adopted": "报告采纳",
+    "excluded": "已排除",
+    "undecided": "待确认",
+    "coverage": "{{count}}/{{total}} 维"
+  },
+  "timeline": {
+    "omitted": "其余 {{count}} 个事件已折叠",
+    "kinds": {
+      "first_alert": "首次告警",
+      "alert": "告警",
+      "onset": "异常最早变化",
+      "window_start": "窗口开始",
+      "window_end": "窗口结束",
+      "root_cause": "确认根因",
+      "restart": "进程重启",
+      "recovery": "恢复",
+      "resolved": "已解决",
+      "investigation_started": "开始调查",
+      "investigation_finished": "结束调查",
+      "alert_fired": "告警触发",
+      "alert_fired_created": "告警建单",
+      "alert_recovered": "告警恢复"
+    }
+  },
+  "topology": {
+    "aria": "服务与节点调用关系拓扑",
+    "openFull": "打开完整拓扑"
+  },
+  "waterfall": {
+    "openTrace": "查看完整调用链",
+    "operation": "操作 / 阶段",
+    "durationLabel": "耗时 {{value}}"
+  },
+  "chart": {
+    "threshold": "阈值 {{value}}",
+    "seriesAria": "时序折线图",
+    "pieAria": "分布占比图",
+    "heatmapAria": "热力图",
+    "scatterAria": "散点分布图"
+  },
+  "thumb": {
+    "noAnomaly": "未见明显异常",
+    "eventsCount": "{{count}} 个时间点"
+  },
+  "pages": {
+    "report": {
+      "title": "调查报告",
+      "refutation_checks": "推翻核验",
+      "conclusion_details": "结论原文"
+    },
+    "conclusion": {
+      "title": "调查结论",
+      "insufficient_evidence": "证据不足"
+    },
+    "stats": {
+      "evidence": "依据",
+      "gaps": "缺口",
+      "checks": "核验",
+      "duration": "用时"
+    },
+    "impact": {
+      "object": "影响对象",
+      "agreement": "算法一致性"
+    },
+    "gaps": {
+      "unverified_text": "部分原文仍需核对依据，请查看调查详情。",
+      "candidates_unavailable": "未保留可用的算法候选结果",
+      "topology_unavailable": "未取得该对象的影响拓扑"
+    },
+    "inspection": {
+      "title": "巡检报告",
+      "partial": "部分检查无数据",
+      "issues": "检查发现异常",
+      "all_passed": "检查全部通过",
+      "insufficient_data": "数据不足",
+      "pass": "通过",
+      "warn": "警告",
+      "fail": "失败",
+      "nodata": "无数据",
+      "checks": "巡检检查",
+      "no_conclusive_checks": "本次没有可判定的巡检结果",
+      "completed_checks_passed": "已执行的检查通过"
+    }
+  }
+}

@@ -17,6 +17,7 @@ import (
 	"picus/internal/edgeproto"
 	"picus/internal/incidents"
 	"picus/internal/jobs"
+	"picus/internal/pages"
 )
 
 const (
@@ -45,11 +46,13 @@ type Incidents interface {
 }
 
 type Module struct {
-	pool  *pgxpool.Pool
-	queue *jobs.Queue
-	devs  Devices
-	incs  Incidents
-	log   *slog.Logger
+	pool         *pgxpool.Pool
+	queue        *jobs.Queue
+	devs         Devices
+	incs         Incidents
+	log          *slog.Logger
+	pages        *pages.Service
+	pageLanguage string
 }
 
 // New registers the plan, device and tick jobs before the queue starts.
@@ -303,7 +306,7 @@ func (m *Module) finish(ctx context.Context, tx pgx.Tx, runID int64) error {
 		  WHERE id = $1 AND status = 'running'`, runID, counts.Pass, counts.Warn, counts.Fail, counts.NoData); err != nil {
 		return fmt.Errorf("finish run: %w", err)
 	}
-	return nil
+	return m.publishRunPage(ctx, tx, runID)
 }
 
 // inspectDevice asks one device. A device that cannot answer yields no-data results, never passes.

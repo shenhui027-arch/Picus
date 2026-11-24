@@ -67,7 +67,7 @@ func migrationProvider(t *testing.T) (*goose.Provider, *sql.DB) {
 func TestBaseline(t *testing.T) {
 	ctx := context.Background()
 	provider, db := migrationProvider(t)
-	if _, err := provider.Up(ctx); err != nil {
+	if _, err := provider.UpTo(ctx, 1); err != nil {
 		t.Fatalf("apply baseline: %v", err)
 	}
 	version, err := provider.GetDBVersion(ctx)
@@ -98,7 +98,7 @@ func TestBaseline(t *testing.T) {
 		}
 	}
 
-	applied, err := provider.Up(ctx)
+	applied, err := provider.UpTo(ctx, 1)
 	if err != nil {
 		t.Fatalf("apply baseline again: %v", err)
 	}
@@ -116,6 +116,48 @@ func TestBaseline(t *testing.T) {
 	}
 	if !usersExists {
 		t.Error("users table is missing after Down")
+	}
+}
+
+func TestPageArtifactsUpgrade(t *testing.T) {
+	const pageVersion = 20261124120000
+	ctx := context.Background()
+	provider, db := migrationProvider(t)
+	if _, err := provider.UpTo(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	var reportID int64
+	err := db.QueryRowContext(ctx, `WITH inc AS (
+		INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at)
+		VALUES ('upgrade', 'legacy', 'P2', 'closed', now(), now()) RETURNING id
+	) INSERT INTO investigation_reports (incident_id, trigger, status, root_cause, refutation)
+		SELECT id, 'manual', 'confirmed', 'legacy cause', 'legacy check' FROM inc RETURNING id`).Scan(&reportID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied, err := provider.UpTo(ctx, pageVersion)
+	if err != nil || len(applied) != 1 {
+		t.Fatalf("upgrade applied %d migrations: %v", len(applied), err)
+	}
+	if version, err := provider.GetDBVersion(ctx); err != nil || version != pageVersion {
+		t.Fatalf("upgrade version = %d, error = %v", version, err)
+	}
+	var root, previous, headline string
+	var checks int
+	err = db.QueryRowContext(ctx, `SELECT root_cause, refutation, headline, jsonb_array_length(refutation_checks)
+		FROM investigation_reports WHERE id = $1`, reportID).Scan(&root, &previous, &headline, &checks)
+	if err != nil || root != "legacy cause" || previous != "legacy check" || headline != "" || checks != 0 {
+		t.Fatalf("legacy report changed: %q / %q / %q / %d: %v", root, previous, headline, checks, err)
+	}
+	if applied, err := provider.UpTo(ctx, pageVersion); err != nil || len(applied) != 0 {
+		t.Fatalf("repeated upgrade applied %d migrations: %v", len(applied), err)
+	}
+	if _, err := provider.Down(ctx); err != nil {
+		t.Fatalf("rollback page artifacts: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT refutation FROM investigation_reports WHERE id = $1`, reportID).
+		Scan(&previous); err != nil || previous != "legacy check" {
+		t.Fatalf("legacy refutation missing after rollback: %q: %v", previous, err)
 	}
 }
 

@@ -89,6 +89,10 @@
     "topology": "Related topology",
     "runbook": "Runbook",
     "newWindow": "(opens in a new window)",
+    "moreActions": "More actions",
+    "durationChip": "Duration {{duration}}",
+    "expandBrief": "Show full brief",
+    "collapseBrief": "Collapse",
     "alertList": {
       "title": "Alerts",
       "unnamed": "Unnamed alert",

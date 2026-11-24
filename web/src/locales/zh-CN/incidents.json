@@ -89,6 +89,10 @@
     "topology": "相关拓扑",
     "runbook": "Runbook",
     "newWindow": "（在新窗口打开）",
+    "moreActions": "更多操作",
+    "durationChip": "持续 {{duration}}",
+    "expandBrief": "展开完整背景",
+    "collapseBrief": "收起背景",
     "alertList": {
       "title": "告警",
       "unnamed": "未命名告警",

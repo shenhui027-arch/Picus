@@ -90,6 +90,7 @@ func reportFromOutcome(res agent.Result, out outcome) Report {
 	r := Report{
 		Status: out.status, ReasonCode: out.reasonCode, ReasonParams: out.reasonParams, Reason: out.reason,
 		RootCause: out.rootCause, NoFault: out.noFault, Candidate: out.candidate, Agreement: out.agreement, TopObject: out.topObject, Refutation: out.refutation, RuledOut: orEmpty(out.ruledOut),
+		Headline: out.headline, RefutationChecks: orEmpty(out.refutationChecks),
 		Object: out.object, WindowStart: out.windowStart, WindowEnd: out.windowEnd, Evidence: orEmpty(out.evidence),
 		Gaps: orEmpty(out.gaps), SystemGaps: orEmpty(out.systemGaps), TraceResume: orEmpty(out.traceResume), Actions: orEmpty(out.actions),
 		ToolCalls: res.ToolCalls, DurationMS: res.Duration.Milliseconds(), TruncatedFields: orEmpty(out.truncated),

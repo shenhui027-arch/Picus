@@ -1,22 +1,59 @@
-import { ChevronLeft, Network } from 'lucide-react';
-import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { BellOff, BookOpen, ChevronLeft, ChevronRight, GitMerge, MoreHorizontal, Network } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject, type PageSubject } from '../../lib/assistantDock';
-import { formatAgo } from '../../lib/format';
+import { formatAgo, formatDuration } from '../../lib/format';
 import { useMe } from '../../lib/session';
-import { AskAssistant, Button, buttonClass, EmptyState, Labels, Panel, StatusPill, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone } from '../../ui';
+import {
+  AskAssistant,
+  Badge,
+  Button,
+  ConfirmDialog,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  EmptyState,
+  Input,
+  Labels,
+  Panel,
+  StatusPill,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Tooltip,
+  type Tone,
+} from '../../ui';
+import { cx } from '../../ui/cx';
 import { ReportPanel } from '../investigate/ReportPanel';
 import { usePostmortemStatuses, usePostmortemView } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { PostmortemPanel } from '../postmortem/PostmortemPanel';
-import { AlertsPanel, IncidentBrief } from './AlertList';
-import { SilenceButton } from '../silences/SilenceButton';
-import { alertSeed } from '../silences/SilenceDialog';
-import { useIncident, useIncidentAction, type AlertRoute, type Incident, type IncidentActionInput, type TimelineEntry } from './api';
-import { FlappingBadge, GroupPanel, JoinGroup } from './group';
-import { assigneeName, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
+import { useSilences } from '../silences/api';
+import { alertSeed, SilenceDialog } from '../silences/SilenceDialog';
+import { AlertsPanel } from './AlertList';
+import { runbooksOf } from './annotations';
+import {
+  useGroupAction,
+  useIncident,
+  useIncidentAction,
+  useIncidentGroups,
+  type AlertRoute,
+  type Incident,
+  type IncidentActionInput,
+  type IncidentAlert,
+  type IncidentGroup,
+  type TimelineEntry,
+} from './api';
+import { FlappingBadge, GroupPanel } from './group';
+import { assigneeName, incidentDuration, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime, useTimezone } from './time';
 import { timelineLine } from './timeline';
 
@@ -27,7 +64,6 @@ function KindChip({ kind }: { kind: TimelineEntry['kind'] }) {
   return <StatusPill tone={kindTone[kind]}>{t(`detail.kind.${kind}`)}</StatusPill>;
 }
 
-/** The labels an alert group key is made of when it is a JSON object of strings (Alertmanager's); null for any other key. */
 function groupLabels(groupKey: string): Record<string, string> | null {
   try {
     const value: unknown = JSON.parse(groupKey);
@@ -36,7 +72,6 @@ function groupLabels(groupKey: string): Record<string, string> | null {
   return null;
 }
 
-/** The rule and scope/object pairs of Picus's own `obj:[...]` identity key; null for any other key. */
 function identityParts(groupKey: string): string[] | null {
   if (!groupKey.startsWith('obj:')) return null;
   try {
@@ -76,10 +111,6 @@ function BackLink() {
   );
 }
 
-/**
- * Where an alert Picus detected itself stands with Alertmanager, shown only while it says something:
- * held for routing, held by a silence or inhibition, or raised without Alertmanager.
- */
 function RouteBadge({ route }: { route: AlertRoute }) {
   const { t } = useTranslation('incidents');
   if (route.state === 'routed' || route.state === 'dropped') return null;
@@ -95,23 +126,212 @@ function RouteBadge({ route }: { route: AlertRoute }) {
   );
 }
 
-/** A disabled button shows no tooltip of its own, so the reason hangs on a focusable wrapper. */
 function WithReason({ reason, children }: { reason: string | null; children: ReactElement }) {
   if (!reason) return children;
   return <Tooltip content={reason}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{children}</span></Tooltip>;
 }
 
-/** The actions a person can take on an incident; each is enabled only where its state allows it. */
-function Actions({ incident }: { incident: Incident }) {
+/** Deduplicates a first line identical to the incident title and folds long descriptions past 2 lines. */
+function CompactIncidentBrief({ incident, alerts }: { incident: Incident; alerts: IncidentAlert[] }) {
   const { t } = useTranslation('incidents');
+  const [expanded, setExpanded] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  const descRef = useRef<HTMLParagraphElement>(null);
+
+  const runbooks = runbooksOf(alerts);
+  const titleNorm = incidentTitle(incident, t).replace(/\s+/g, ' ').trim();
+  const description = useMemo(() => {
+    const raw = incident.description.trim();
+    if (!raw) return '';
+    const lines = raw.split(/\r?\n/);
+    const firstClean = lines[0]
+      .replace(/^\[(?:critical|high|medium|low|info|p[1-4])\]\s*/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (firstClean && titleNorm && (firstClean === titleNorm || titleNorm.includes(firstClean) || firstClean.includes(titleNorm))) {
+      return lines.slice(1).join('\n').trim();
+    }
+    return raw;
+  }, [incident.description, titleNorm]);
+
+  useEffect(() => {
+    const el = descRef.current;
+    if (!el || expanded) return;
+    const check = () => setClipped(el.scrollHeight > el.clientHeight + 2);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [description, expanded]);
+
+  if (!description && runbooks.length === 0) return null;
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      {description && (
+        <div className="flex flex-col gap-1">
+          <p
+            ref={descRef}
+            className={cx(
+              'm-0 max-w-4xl whitespace-pre-line break-words text-[13px] leading-5 text-muted',
+              !expanded && 'line-clamp-2',
+            )}
+          >
+            {description}
+          </p>
+          {(clipped || expanded) && (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(prev => !prev)}
+              className="inline-flex w-fit items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+            >
+              <ChevronRight size={12} aria-hidden className={cx('motion-base transition-transform', expanded && 'rotate-90')} />
+              {expanded ? t('detail.collapseBrief') : t('detail.expandBrief')}
+            </button>
+          )}
+        </div>
+      )}
+      {runbooks.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {runbooks.map(item => (
+            <a
+              key={item.url}
+              href={item.url}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="motion-fast inline-flex max-w-full items-center gap-1 rounded-md border border-line bg-panel px-2 py-0.5 text-xs font-medium text-fg no-underline transition-colors hover:border-line-strong hover:text-accent-fg"
+              title={item.url}
+            >
+              <BookOpen size={12} aria-hidden className="shrink-0 text-dim" />
+              <span className="truncate">{runbooks.length > 1 && item.alert ? `${t('detail.runbook')} · ${item.alert}` : t('detail.runbook')}</span>
+              <span className="sr-only">{t('detail.newWindow')}</span>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MoveGroupDialog({
+  open,
+  onOpenChange,
+  incident,
+  group,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  incident: Incident;
+  group: IncidentGroup | null;
+}) {
+  const { t } = useTranslation('incidents');
+  const groups = useIncidentGroups({ status: 'firing,acknowledged', severity: '', page: 1 }, open);
+  const action = useGroupAction(incident.id);
+  const [typed, setTyped] = useState('');
+  const choices = (groups.data?.items ?? []).filter(g => g.id !== group?.id);
+  const typedId = /^#?\d+$/.test(typed.trim()) ? Number(typed.trim().replace('#', '')) : 0;
+  const moveTo = (groupId: number) =>
+    action.mutate(
+      { action: 'move', groupId },
+      {
+        onSuccess: () => {
+          onOpenChange(false);
+          setTyped('');
+        },
+      },
+    );
+
+  return (
+    <Dialog open={open} onOpenChange={next => { action.reset(); onOpenChange(next); }}>
+      <DialogContent size="sm" title={t('group.move')}>
+        <form
+          className="flex items-center gap-1.5"
+          onSubmit={event => {
+            event.preventDefault();
+            if (typedId > 0) moveTo(typedId);
+          }}
+        >
+          <Input
+            data-autofocus
+            value={typed}
+            onChange={event => { action.reset(); setTyped(event.target.value); }}
+            inputMode="numeric"
+            placeholder={t('group.groupNumber')}
+            aria-label={t('group.groupNumber')}
+            aria-invalid={typed.trim() !== '' && typedId === 0}
+            className="tabular-nums"
+          />
+          <Button type="submit" size="sm" variant="primary" disabled={typedId === 0 || action.isPending}>
+            {t('group.moveConfirm')}
+          </Button>
+        </form>
+        {groups.isPending && <div className="ui-skeleton h-8 rounded-md" />}
+        {groups.isError && !groups.data && (
+          <p role="alert" className="m-0 text-xs text-bad">{groups.error.message}</p>
+        )}
+        {groups.data && choices.length === 0 && <p className="m-0 text-xs text-muted">{t('group.noTargets')}</p>}
+        <ul className="m-0 flex max-h-60 list-none flex-col gap-1 overflow-y-auto p-0">
+          {choices.map(g => {
+            const primary = g.members[0];
+            return (
+              <li key={g.id}>
+                <button
+                  type="button"
+                  disabled={action.isPending}
+                  onClick={() => moveTo(g.id)}
+                  className="motion-fast flex w-full items-center gap-2 rounded-md border border-panel-2 px-2.5 py-1.5 text-left text-[13px] transition-colors hover:bg-panel-2 disabled:opacity-50"
+                >
+                  <SeverityBadge severity={g.severity} />
+                  <span className="min-w-0 flex-1 truncate">{primary ? incidentTitle(primary, t) : `#${g.id}`}</span>
+                  {g.member_count > 1 && <span className="shrink-0 text-xs text-dim">{t('group.members', { count: g.member_count })}</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        {action.isError && <p role="alert" className="m-0 text-xs text-bad">{action.error.message}</p>}
+        <DialogFooter>
+          <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>{t('actions.cancel')}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Focused header toolbar: 1 primary action + Ask Picus + "More" dropdown menu. */
+function HeaderActions({
+  incident,
+  group,
+  alertRouteLabels,
+  subject,
+}: {
+  incident: Incident;
+  group: IncidentGroup | null;
+  alertRouteLabels?: Record<string, string>;
+  subject: PageSubject | null;
+}) {
+  const { t } = useTranslation('incidents');
+  const { t: tSilence } = useTranslation('silences');
+  const navigate = useNavigate();
   const me = useMe();
+  const silences = useSilences();
   const action = useIncidentAction(String(incident.id));
+
   const [confirmingClose, setConfirmingClose] = useState(false);
   const [confirmingTakeover, setConfirmingTakeover] = useState(false);
-  const canOperate = me.data?.role === 'admin' || me.data?.role === 'operator';
-  const run = (input: IncidentActionInput) => action.mutate(input, { onSuccess: () => { setConfirmingClose(false); setConfirmingTakeover(false); } });
+  const [silenceOpen, setSilenceOpen] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
 
-  // Taking an incident from someone else needs a confirmation; the server refuses it otherwise.
+  const canOperate = me.data?.role === 'admin' || me.data?.role === 'operator';
+  const run = (input: IncidentActionInput) =>
+    action.mutate(input, {
+      onSuccess: () => {
+        setConfirmingClose(false);
+        setConfirmingTakeover(false);
+      },
+    });
+
   const mine = !!incident.assignee && me.data?.username === incident.assignee;
   const takeover = !!incident.assignee && !mine;
   const closed = incident.status === 'closed';
@@ -119,39 +339,135 @@ function Actions({ incident }: { incident: Incident }) {
   const closedReason = closed ? t('actions.reason.closed') : null;
   const resolvedReason = closedReason ?? (incident.status === 'resolved' ? t('actions.reason.alreadyResolved') : null);
   const reasonFor = (stateReason: string | null) => (canOperate ? stateReason : t('actions.reason.forbidden'));
-  const disabled = (reason: string | null) => !!reason || action.isPending;
-  const ack = reasonFor(ackReason);
-  const resolve = reasonFor(resolvedReason);
-  const close = reasonFor(closedReason);
+
+  const ackDisabledReason = reasonFor(ackReason);
+  const resolveDisabledReason = reasonFor(resolvedReason);
+  const closeDisabledReason = reasonFor(closedReason);
+  const silenceDisabled = silences.data?.configured === false || !canOperate || silences.isPending;
+
+  // Primary action: Acknowledge when firing & unassigned, otherwise Resolve.
+  const primaryIsAck = incident.status === 'firing' && !incident.assignee;
+  const loneIncident = canOperate && (!group || group.member_count <= 1);
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {confirmingTakeover ? (
-        <span className="ui-reveal inline-flex flex-wrap items-center gap-2 text-[13px]">
-          <span className="text-muted">{t('actions.takeoverPrompt', { name: assigneeName(incident) })}</span>
-          <Button size="sm" disabled={action.isPending} onClick={() => run({ action: 'acknowledge', takeover: true })}>{t('actions.confirmTakeover')}</Button>
-          <Button size="sm" variant="ghost" onClick={() => setConfirmingTakeover(false)}>{t('actions.cancel')}</Button>
-        </span>
+      {primaryIsAck ? (
+        <WithReason reason={ackDisabledReason}>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!!ackDisabledReason || action.isPending}
+            onClick={() => (takeover ? setConfirmingTakeover(true) : run({ action: 'acknowledge' }))}
+          >
+            {takeover ? t('actions.takeover') : t('actions.acknowledge')}
+          </Button>
+        </WithReason>
       ) : (
-        <WithReason reason={ack}>
-          <Button size="sm" disabled={disabled(ack)} onClick={() => (takeover ? setConfirmingTakeover(true) : run({ action: 'acknowledge' }))}>{takeover ? t('actions.takeover') : t('actions.acknowledge')}</Button>
+        <WithReason reason={resolveDisabledReason}>
+          <Button
+            size="sm"
+            variant="success"
+            disabled={!!resolveDisabledReason || action.isPending}
+            onClick={() => run({ action: 'resolve' })}
+          >
+            {t('actions.resolve')}
+          </Button>
         </WithReason>
       )}
-      <WithReason reason={resolve}>
-        <Button size="sm" variant="success" disabled={disabled(resolve)} onClick={() => run({ action: 'resolve' })}>{t('actions.resolve')}</Button>
-      </WithReason>
-      {confirmingClose ? (
-        <span className="ui-reveal inline-flex flex-wrap items-center gap-2 text-[13px]">
-          <span className="text-muted">{t('actions.closePrompt')}</span>
-          <Button size="sm" variant="danger" disabled={action.isPending} onClick={() => run({ action: 'close' })}>{t('actions.confirmClose')}</Button>
-          <Button size="sm" variant="ghost" onClick={() => setConfirmingClose(false)}>{t('actions.cancel')}</Button>
-        </span>
-      ) : (
-        <WithReason reason={close}>
-          <Button size="sm" disabled={disabled(close)} onClick={() => setConfirmingClose(true)}>{t('actions.close')}</Button>
-        </WithReason>
-      )}
+
+      {subject && <AskAssistant variant="button" subject={subject} />}
+
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button size="sm" variant="secondary" aria-label={t('detail.moreActions')}>
+            <MoreHorizontal size={14} aria-hidden />
+            <span>{t('detail.moreActions')}</span>
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>
+          {primaryIsAck ? (
+            <DropdownMenuItem
+              disabled={!!resolveDisabledReason || action.isPending}
+              onSelect={() => run({ action: 'resolve' })}
+            >
+              {t('actions.resolve')}
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem
+              disabled={!!ackDisabledReason || action.isPending}
+              onSelect={() => (takeover ? setConfirmingTakeover(true) : run({ action: 'acknowledge' }))}
+            >
+              {takeover ? t('actions.takeover') : t('actions.acknowledge')}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            disabled={!!closeDisabledReason || action.isPending}
+            tone="danger"
+            onSelect={() => setConfirmingClose(true)}
+          >
+            {t('actions.close')}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          {loneIncident && (
+            <DropdownMenuItem onSelect={() => setMoveOpen(true)}>
+              <GitMerge size={14} aria-hidden />
+              <span>{t('group.move')}</span>
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem disabled={silenceDisabled} onSelect={() => setSilenceOpen(true)}>
+            <BellOff size={14} aria-hidden />
+            <span>{tSilence('button.label')}</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void navigate(`/topology?incident=${incident.id}`)}>
+            <Network size={14} aria-hidden />
+            <span>{t('detail.topology')}</span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
       {action.isError && <p role="alert" className="basis-full text-[13px] text-bad">{action.error.message}</p>}
+
+      <ConfirmDialog
+        open={confirmingTakeover}
+        onOpenChange={setConfirmingTakeover}
+        title={takeover ? t('actions.takeover') : t('actions.acknowledge')}
+        confirm={t('actions.confirmTakeover')}
+        tone="primary"
+        pending={action.isPending}
+        onConfirm={() => run({ action: 'acknowledge', takeover: true })}
+      >
+        {t('actions.takeoverPrompt', { name: assigneeName(incident) })}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={confirmingClose}
+        onOpenChange={setConfirmingClose}
+        title={t('actions.close')}
+        confirm={t('actions.confirmClose')}
+        tone="danger"
+        pending={action.isPending}
+        onConfirm={() => run({ action: 'close' })}
+      >
+        {t('actions.closePrompt')}
+      </ConfirmDialog>
+
+      {!silenceDisabled && (
+        <SilenceDialog
+          open={silenceOpen}
+          onOpenChange={setSilenceOpen}
+          seed={alertSeed(alertRouteLabels ?? incident.labels ?? {})}
+          subject={incidentTitle(incident, t)}
+        />
+      )}
+
+      {loneIncident && (
+        <MoveGroupDialog
+          open={moveOpen}
+          onOpenChange={setMoveOpen}
+          incident={incident}
+          group={group}
+        />
+      )}
     </div>
   );
 }
@@ -165,7 +481,6 @@ export function IncidentDetailPage() {
   const detail = useIncident(id);
   const timezone = useTimezone();
   const incidentData = detail.data?.incident;
-  // The window runs from half an hour before the incident to its end (or now while it is open).
   const subject = useMemo<PageSubject | null>(() => {
     if (!incidentData) return null;
     const started = Date.parse(incidentData.started_at);
@@ -204,41 +519,49 @@ export function IncidentDetailPage() {
   const labels = Object.entries(incident.labels ?? {}).sort(([a], [b]) => a.localeCompare(b));
   const times = timeline.map(entry => formatTime(entry.at, timezone));
   const timeWidth = times.some(time => time.length > 5) ? 'w-[84px]' : 'w-11';
+  const duration = formatDuration(incidentDuration(incident));
 
   return (
     <div>
-      <header className="flex flex-col gap-2 border-b border-panel-2 px-4 py-4 md:px-7">
+      <header className="flex flex-col gap-2.5 border-b border-panel-2 px-4 py-4 md:px-7">
         <div><BackLink /></div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
           <h1 className="min-w-0 flex-[1_1_280px] text-xl font-semibold leading-7">{incidentTitle(incident, t)}</h1>
-          <div className="flex flex-wrap items-start gap-2">
-            <Actions key={incident.id} incident={incident} />
-            <JoinGroup incident={incident} group={group} />
-            <SilenceButton seed={alertSeed(detail.data.alert_route?.labels ?? incident.labels ?? {})} subject={incidentTitle(incident, t)} />
-            {subject && <AskAssistant variant="button" subject={subject} />}
-            <Link to={`/topology?incident=${incident.id}`} className={buttonClass({ size: 'sm' })}>
-              <Network size={14} aria-hidden />{t('detail.topology')}
-            </Link>
-          </div>
+          <HeaderActions
+            key={incident.id}
+            incident={incident}
+            group={group}
+            alertRouteLabels={detail.data.alert_route?.labels}
+            subject={subject}
+          />
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs leading-5">
           <SeverityBadge severity={incident.severity} />
           <IncidentStatusPill status={incident.status} />
-          <span className="text-muted">#{incident.id}</span>
+          <span className="font-mono text-muted">#{incident.id}</span>
           {self && <FlappingBadge member={self} />}
           {detail.data.alert_route && <RouteBadge route={detail.data.alert_route} />}
-          {incident.object
-            ? <span className="font-mono text-xs text-muted">{incident.rule} · {incident.object}</span>
-            : incident.group_key && <span className="min-w-0 max-w-full"><GroupKey value={incident.group_key} /></span>}
+          {incident.object ? (
+            <span className="rounded bg-panel-2 px-1.5 font-mono text-[11.5px] text-code-fg">{incident.rule} · {incident.object}</span>
+          ) : (
+            incident.group_key && <span className="min-w-0 max-w-full"><GroupKey value={incident.group_key} /></span>
+          )}
+          {incident.service && (
+            <Badge tone="neutral"><span className="font-mono">{incident.service}</span></Badge>
+          )}
+          <Tooltip content={`${t('detail.started')} ${formatTime(incident.started_at, timezone)} · ${t('detail.lastSeen')} ${formatAgo(incident.last_seen_at)}`}>
+            <span tabIndex={0} className="inline-flex rounded">
+              <Badge tone="neutral">{t('detail.durationChip', { duration })}</Badge>
+            </span>
+          </Tooltip>
+          <Badge tone={incident.firing_count > 0 ? 'bad' : 'neutral'}>
+            {t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}
+          </Badge>
+          <Badge tone={assigneeName(incident) ? 'info' : 'neutral'}>
+            {assigneeName(incident) ? assigneeName(incident) : t('unassigned')}
+          </Badge>
         </div>
-        <div className="flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-muted">
-          <span>{t('detail.service')} <span className="font-mono text-xs text-fg">{incident.service || '—'}</span></span>
-          <span>{t('detail.started')} {formatTime(incident.started_at, timezone)}</span>
-          <span>{t('detail.lastSeen')} {formatAgo(incident.last_seen_at)}</span>
-          <span>{t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}</span>
-          <span>{t('detail.assignee')} {assigneeName(incident) ? <span className="text-fg">{assigneeName(incident)}</span> : t('unassigned')}</span>
-        </div>
-        <IncidentBrief incident={incident} alerts={alerts} />
+        <CompactIncidentBrief incident={incident} alerts={alerts} />
       </header>
 
       <Sections incident={incident}>
@@ -279,16 +602,10 @@ export function IncidentDetailPage() {
 
 const postmortemTab = 'postmortem';
 
-/**
- * The page body. Once the incident is over (or already has a postmortem) it splits into the
- * overview and the postmortem, with `?tab=postmortem` opening the second directly. The postmortem
- * stays mounted while hidden, so unsaved edits survive a look back at the overview.
- */
 function Sections({ incident, children }: { incident: Incident; children: ReactNode }) {
   const { t } = useTranslation('postmortem');
   const [params, setParams] = useSearchParams();
   const over = incident.status === 'resolved' || incident.status === 'closed';
-  // An open incident is asked about only if it has a postmortem (a reopened one); a finished one always is.
   const marks = usePostmortemStatuses(over ? [] : [incident.id]);
   const existing = over || marks.data?.has(incident.id) === true;
   const view = usePostmortemView(incident.id, existing);

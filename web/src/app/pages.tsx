@@ -23,7 +23,7 @@ export const pages: Record<string, ComponentType> = {
   '/': lazy(() => import('../pages/home/HomePage').then(module => ({ default: module.HomePage }))),
   '/incidents/*': lazy(() => import('../pages/incidents/IncidentsPage').then(module => ({ default: module.IncidentsPage }))),
   '/alert-rules': legacyRedirect('/incidents', { view: 'rules' }),
-  '/reports': lazy(() => import('../pages/reports/ReportsPage').then(module => ({ default: module.ReportsPage }))),
+  '/reports/*': lazy(() => import('../pages/reports/ReportsPage').then(module => ({ default: module.ReportsPage }))),
   '/assistant/*': lazy(() => import('../pages/assistant/AssistantPage').then(module => ({ default: module.AssistantPage }))),
 
   '/observe': lazy(() => import('../pages/overview/GroupOverviewPage').then(module => ({ default: () => <module.GroupOverviewPage group="observe" /> }))),

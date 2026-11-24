@@ -165,7 +165,8 @@
     "past": "Viewing the run of {{time}}, not the latest",
     "latest": "Back to latest",
     "next": "Next {{time}}",
-    "pastLoading": "Viewing a past run"
+    "pastLoading": "Viewing a past run",
+    "openReportPage": "Open full report"
   },
   "dialog": {
     "createTitle": "New inspection",

@@ -1,0 +1,505 @@
+package pages
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+)
+
+// Source is supplied by the publisher after checking access to the masked result. The snapshot
+// keeps the fields needed to check a different reader, with the result removed.
+type Source struct {
+	Ref        string          `json:"ref"`
+	Kind       string          `json:"kind"`
+	MinRole    string          `json:"min_role"`
+	SourceType string          `json:"source_type,omitempty"`
+	SourceID   int64           `json:"source_id,omitempty"`
+	OwnerID    *int64          `json:"owner_id,omitempty"`
+	Summary    string          `json:"-"`
+	State      string          `json:"-"`
+	Result     json.RawMessage `json:"-"`
+	Object     string          `json:"-"`
+	Metric     string          `json:"-"`
+	Unit       string          `json:"-"`
+	Observed   bool            `json:"-"`
+	Truncated  bool            `json:"-"`
+	Forbidden  bool            `json:"-"`
+	Expired    bool            `json:"-"`
+}
+
+type Snapshot struct {
+	Header   ResolvedHeader  `json:"header"`
+	Blocks   []ResolvedBlock `json:"blocks"`
+	Sources  []Source        `json:"sources"`
+	Warnings []Issue         `json:"warnings,omitempty"`
+}
+
+type ResolvedHeader struct {
+	Title          string          `json:"title"`
+	TitleKey       string          `json:"title_key,omitempty"`
+	Summary        string          `json:"summary,omitempty"`
+	SummaryKey     string          `json:"summary_key,omitempty"`
+	Refs           []string        `json:"refs,omitempty"`
+	Badges         []ResolvedField `json:"badges,omitempty"`
+	Interpolations []Interpolation `json:"interpolations,omitempty"`
+}
+
+type ResolvedBlock struct {
+	Type           string          `json:"type"`
+	Key            string          `json:"key"`
+	Title          string          `json:"title,omitempty"`
+	TitleKey       string          `json:"title_key,omitempty"`
+	Width          string          `json:"width"`
+	Fold           bool            `json:"fold,omitempty"`
+	Cover          bool            `json:"cover,omitempty"`
+	Refs           []string        `json:"refs,omitempty"`
+	Data           any             `json:"data,omitempty"`
+	State          string          `json:"state"`
+	Truncated      bool            `json:"truncated,omitempty"`
+	Interpolations []Interpolation `json:"interpolations,omitempty"`
+}
+
+type ResolvedField struct {
+	Label         string            `json:"label,omitempty"`
+	LabelKey      string            `json:"label_key,omitempty"`
+	Ref           string            `json:"ref"`
+	Pick          string            `json:"pick"`
+	OfRef         string            `json:"of_ref,omitempty"`
+	Value         any               `json:"value"`
+	OriginalValue any               `json:"original_value,omitempty"`
+	Unit          string            `json:"unit,omitempty"`
+	OriginalUnit  string            `json:"original_unit,omitempty"`
+	Labels        map[string]string `json:"labels,omitempty"`
+	State         string            `json:"state"`
+	object        string
+	metric        string
+}
+
+type resolver struct {
+	sources map[string]Source
+	decoded map[string]map[string]any
+}
+
+func newResolver(sources map[string]Source) *resolver {
+	return &resolver{sources: sources, decoded: make(map[string]map[string]any)}
+}
+
+func (r *resolver) source(ref string) (Source, error) {
+	s, ok := r.sources[ref]
+	switch {
+	case !ok:
+		return s, Issue{Code: "ref_not_found", Hint: ref}
+	case s.Expired:
+		return s, Issue{Code: "ref_expired", Hint: ref}
+	case s.Forbidden || !oneOf(s.MinRole, "viewer", "operator", "admin"):
+		return s, Issue{Code: "ref_forbidden", Hint: ref}
+	}
+	s.Ref = ref
+	return s, nil
+}
+
+func (r *resolver) object(s Source) (map[string]any, error) {
+	if data, ok := r.decoded[s.Ref]; ok {
+		return data, nil
+	}
+	var data map[string]any
+	if len(s.Result) > 0 {
+		if err := json.Unmarshal(s.Result, &data); err != nil {
+			return nil, Issue{Code: "source_invalid", Hint: s.Ref}
+		}
+	}
+	r.decoded[s.Ref] = data
+	return data, nil
+}
+
+func appendRef(refs []string, ref string) []string {
+	if ref != "" && !slices.Contains(refs, ref) {
+		return append(refs, ref)
+	}
+	return refs
+}
+
+func blockRefs(b Block) []string {
+	var refs []string
+	refs = appendRef(refs, b.Ref)
+	for _, group := range [][]string{b.Refs, b.Sources} {
+		for _, ref := range group {
+			refs = appendRef(refs, ref)
+		}
+	}
+	if b.ThresholdRef != nil {
+		refs = appendRef(refs, b.ThresholdRef.Ref)
+	}
+	for _, item := range b.Items {
+		for _, ref := range append(slices.Clone(item.Refs), item.Ref, item.BeforeRef, item.AfterRef) {
+			refs = appendRef(refs, ref)
+		}
+		if item.Of != nil {
+			refs = appendRef(refs, item.Of.Ref)
+		}
+	}
+	for _, pair := range b.Pairs {
+		refs = appendRef(refs, pair.Ref)
+	}
+	for _, row := range b.EvidenceRows {
+		refs = appendRef(refs, row.Ref)
+	}
+	for _, v := range b.Verdicts {
+		for _, ref := range v.Refs {
+			refs = appendRef(refs, ref)
+		}
+	}
+	return refs
+}
+
+// Resolve validates the document, then materializes only registered selectors. Source IDs and
+// roles survive publication independently of the lifetime of individual run steps.
+func Resolve(doc Document, language string, sources map[string]Source) (Snapshot, error) {
+	checked, err := Validate(doc, language)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	r := newResolver(sources)
+	out := Snapshot{Blocks: make([]ResolvedBlock, 0, len(checked.Blocks)), Sources: []Source{}}
+	allRefs := map[string]bool{}
+	for i, block := range checked.Blocks {
+		at := fmt.Sprintf("blocks[%d]", i)
+		b, issues, err := r.block(block)
+		if err != nil {
+			return Snapshot{}, atIssue(at, err)
+		}
+		for _, ref := range b.Refs {
+			allRefs[ref] = true
+		}
+		out.Blocks = append(out.Blocks, b)
+		for _, issue := range issues {
+			out.Warnings = append(out.Warnings, atIssue(at, issue).(Issue))
+		}
+	}
+	header := checked.Header
+	out.Header.TitleKey, out.Header.SummaryKey = header.TitleKey, header.SummaryKey
+	for _, ref := range header.Refs {
+		if !allRefs[ref] {
+			return Snapshot{}, Issue{At: "header.refs", Code: "ref_not_found", Hint: ref}
+		}
+		out.Header.Refs = appendRef(out.Header.Refs, ref)
+	}
+	for i, badge := range header.Badges {
+		if !allRefs[badge.Ref] {
+			return Snapshot{}, Issue{At: fmt.Sprintf("header.badges[%d]", i), Code: "ref_not_found", Hint: badge.Ref}
+		}
+		f, err := r.field("stats", badge)
+		if err != nil {
+			return Snapshot{}, atIssue(fmt.Sprintf("header.badges[%d]", i), err)
+		}
+		out.Header.Badges = append(out.Header.Badges, f)
+	}
+	for _, item := range []struct {
+		key, in string
+		out     *string
+	}{{"title", header.Title, &out.Header.Title}, {"summary", header.Summary, &out.Header.Summary}} {
+		text, values, warnings, err := r.interpolate(item.in, out.Header.Refs)
+		at := "header." + item.key
+		if err != nil {
+			return Snapshot{}, atIssue(at, err)
+		}
+		*item.out = text
+		out.Header.Interpolations = append(out.Header.Interpolations, locatedValues(at, values)...)
+		for _, issue := range warnings {
+			out.Warnings = append(out.Warnings, atIssue(at, issue).(Issue))
+		}
+	}
+	var refs []string
+	for ref := range allRefs {
+		refs = append(refs, ref)
+	}
+	slices.Sort(refs)
+	for _, ref := range refs {
+		s, _ := r.source(ref) // successful block resolution already checked this ref
+		out.Sources = append(out.Sources, Source{
+			Ref: s.Ref, Kind: s.Kind, MinRole: s.MinRole, SourceType: s.SourceType, SourceID: s.SourceID, OwnerID: s.OwnerID,
+		})
+	}
+	wire, err := json.Marshal(out)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if len(wire) > MaxSnapshotBytes {
+		return Snapshot{}, Issue{Code: "snapshot_too_large", Hint: "resolved snapshot exceeds 256 KiB"}
+	}
+	return out, nil
+}
+
+func (r *resolver) block(b Block) (ResolvedBlock, []Issue, error) {
+	out := ResolvedBlock{Type: b.Type, Key: b.Key, TitleKey: b.TitleKey, Width: b.Width, Fold: b.Fold, Cover: b.Cover, Refs: blockRefs(b), State: "ok"}
+	// A trusted platform topology loader supplies the publication-time topology under topology:current.
+	if b.Type == "topology" && b.Ref == "" {
+		b.Ref = "topology:current"
+		out.Refs = appendRef(out.Refs, b.Ref)
+	}
+	for _, ref := range out.Refs {
+		if !validRef(ref) {
+			return out, nil, Issue{At: "refs", Code: "schema_invalid", Hint: "invalid source reference"}
+		}
+		if _, err := r.source(ref); err != nil {
+			return out, nil, err
+		}
+	}
+	var warnings []Issue
+	resolveText := func(text, at string, refs []string) (string, error) {
+		resolved, values, issues, err := r.interpolate(text, refs)
+		for _, issue := range issues {
+			warnings = append(warnings, atIssue(at, issue).(Issue))
+		}
+		out.Interpolations = append(out.Interpolations, locatedValues(at, values)...)
+		if err != nil {
+			return "", atIssue(at, err)
+		}
+		return resolved, nil
+	}
+	var err error
+	out.Title, err = resolveText(b.Title, "title", out.Refs)
+	if err != nil {
+		return out, nil, err
+	}
+	switch b.Type {
+	case "stats":
+		items := make([]ResolvedField, 0, len(b.Items))
+		for _, item := range b.Items {
+			f, err := r.field("stats", Field{Label: item.Label, LabelKey: item.LabelKey, Ref: item.Ref, Pick: item.Pick, Series: item.Series, Unit: item.Unit, Of: item.Of})
+			if err != nil {
+				return out, nil, err
+			}
+			items = append(items, f)
+		}
+		out.Data = map[string]any{"items": items}
+		if !slices.ContainsFunc(items, func(f ResolvedField) bool { return f.State == "ok" }) {
+			out.State = "missing"
+		}
+	case "kv":
+		pairs := make([]map[string]any, 0, len(b.Pairs))
+		for i, p := range b.Pairs {
+			entry := map[string]any{"key": p.Key}
+			if p.LabelKey != "" {
+				entry = map[string]any{"label_key": p.LabelKey}
+			}
+			if p.Ref != "" {
+				f, err := r.field("kv", Field{Ref: p.Ref, Pick: p.Pick})
+				if err != nil {
+					return out, nil, err
+				}
+				entry["field"] = f
+			} else {
+				entry["text"], err = resolveText(p.Text, fmt.Sprintf("pairs[%d].text", i), out.Refs)
+				if err != nil {
+					return out, nil, err
+				}
+			}
+			pairs = append(pairs, entry)
+		}
+		out.Data = map[string]any{"pairs": pairs}
+	case "comparison":
+		out.Data, out.State, err = r.compare(b.Items)
+	case "text":
+		var body string
+		body, err = resolveText(b.Body, "body", b.Refs)
+		out.Data = map[string]any{"body": body}
+	case "callout":
+		points := make([]string, 0, len(b.Points))
+		for i, p := range b.Points {
+			point, err := resolveText(p, fmt.Sprintf("points[%d]", i), b.Refs)
+			if err != nil {
+				return out, nil, err
+			}
+			points = append(points, point)
+		}
+		out.Data = map[string]any{"points": points, "tone": r.tone(b)}
+	case "evidence":
+		stateCounts := map[string]int{"normal": 0, "empty": 0, "abnormal": 0, "unknown": 0}
+		rows := make([]map[string]any, 0, len(b.EvidenceRows))
+		for i, row := range b.EvidenceRows {
+			s, _ := r.source(row.Ref)
+			finding, err := resolveText(row.Finding, fmt.Sprintf("rows[%d].finding", i), []string{row.Ref})
+			if err != nil {
+				return out, nil, err
+			}
+			state := s.State
+			if _, ok := stateCounts[state]; !ok {
+				state = "unknown"
+			}
+			stateCounts[state]++
+			rows = append(rows, map[string]any{"ref": row.Ref, "tool": s.Kind, "finding": finding, "summary": truncate(s.Summary, 360), "state": state})
+			out.Truncated = out.Truncated || s.Truncated || !short(s.Summary, 360)
+		}
+		out.Data = map[string]any{"rows": rows, "counts": stateCounts, "total": len(rows)}
+	case "checklist":
+		type checklistItem struct {
+			Item
+			LabelParams map[string]any `json:"label_params,omitempty"`
+		}
+		items := make([]checklistItem, 0, len(b.Items))
+		for i, item := range b.Items {
+			item.Text, err = resolveText(item.Text, fmt.Sprintf("items[%d].text", i), item.Refs)
+			if err != nil {
+				return out, nil, err
+			}
+			if item.Result != "unknown" && !slices.ContainsFunc(item.Refs, func(ref string) bool {
+				s, _ := r.source(ref)
+				return s.Observed || s.State != "empty" && (len(s.Result) > 0 || oneOf(s.State, "normal", "abnormal"))
+			}) {
+				item.Result = "unknown"
+			}
+			resolved := checklistItem{Item: item}
+			if item.LabelKey != "" {
+				for _, ref := range item.Refs {
+					s, _ := r.source(ref)
+					if s.Kind != "report" {
+						continue
+					}
+					data, err := r.object(s)
+					if err != nil {
+						return out, nil, err
+					}
+					resolved.LabelParams = record(record(data["system_gap_params"])[item.LabelKey])
+					break
+				}
+			}
+			items = append(items, resolved)
+		}
+		out.Data = map[string]any{"items": items}
+	case "action_list":
+		var items []map[string]any
+		for i, item := range b.Items {
+			item.Title, err = resolveText(item.Title, fmt.Sprintf("items[%d].title", i), item.Refs)
+			if err != nil {
+				return out, nil, err
+			}
+			entry, err := r.action(item)
+			if err != nil {
+				return out, nil, err
+			}
+			items = append(items, entry)
+		}
+		out.Data = map[string]any{"items": items}
+	case "timeline":
+		out.Data, out.Truncated, out.State, err = r.timeline(b)
+	default:
+		for i := range b.Verdicts {
+			v := &b.Verdicts[i]
+			v.Reason, err = resolveText(v.Reason, fmt.Sprintf("verdicts[%d].reason", i), v.Refs)
+			if err != nil {
+				return out, nil, err
+			}
+		}
+		out.Data, out.Truncated, out.State, err = r.fetch(b)
+	}
+	for _, ref := range out.Refs {
+		out.Truncated = out.Truncated || r.sources[ref].Truncated
+	}
+	return out, warnings, err
+}
+
+func (r *resolver) compare(items []Item) (any, string, error) {
+	result := make([]map[string]any, 0, len(items))
+	state := "missing"
+	for _, item := range items {
+		before, err := r.field("comparison", Field{Ref: item.BeforeRef, Pick: item.Pick, Unit: item.Unit})
+		if err != nil {
+			return nil, "", err
+		}
+		after, err := r.field("comparison", Field{Ref: item.AfterRef, Pick: item.Pick, Unit: item.Unit})
+		if err != nil {
+			return nil, "", err
+		}
+		entry := map[string]any{"label": item.Label, "direction": item.Direction, "before": before, "after": after, "state": "missing"}
+		a, aOK := numberValue(before.Value)
+		b, bOK := numberValue(after.Value)
+		if aOK && bOK {
+			if before.OriginalUnit != after.OriginalUnit || before.object != after.object || before.metric != after.metric {
+				return nil, "", Issue{Code: "pick_incompatible", Hint: "comparison requires the same object, metric and unit"}
+			}
+			delta := b - a
+			if !math.IsInf(delta, 0) {
+				entry["delta"], entry["state"] = delta, "ok"
+				state = "ok"
+				if a != 0 {
+					if relative := delta / math.Abs(a); !math.IsInf(relative, 0) {
+						entry["change"] = relative
+					}
+				}
+				switch {
+				case delta == 0 || item.Direction == "neutral":
+					entry["tone"] = "info"
+				case (delta < 0) == (item.Direction == "lower_better"):
+					entry["tone"] = "ok"
+				default:
+					entry["tone"] = "bad"
+				}
+			}
+		}
+		result = append(result, entry)
+	}
+	return map[string]any{"items": result}, state, nil
+}
+
+func (r *resolver) tone(b Block) string {
+	tone := "info"
+	for _, ref := range b.Refs {
+		s, _ := r.source(ref)
+		switch s.State {
+		case "abnormal":
+			return "bad"
+		case "empty":
+			tone = "warn"
+		case "normal":
+			if tone == "info" {
+				tone = "ok"
+			}
+		}
+	}
+	if tone == "info" && len(b.Refs) > 0 && b.Tone != "" {
+		return b.Tone
+	}
+	return tone
+}
+
+func (r *resolver) action(item Item) (map[string]any, error) {
+	entry := map[string]any{"kind": item.Kind, "title": item.Title, "refs": item.Refs}
+	if item.Kind == "manual" {
+		return entry, nil
+	}
+	for _, ref := range item.Refs {
+		s, _ := r.source(ref)
+		data, err := r.object(s)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case item.Kind == "approval" && oneOf(s.Kind, "propose_action", "approval"):
+			id, ok := numberValue(data["request_id"])
+			if ok && id > 0 && id == float64(int64(id)) && (item.RequestID == 0 || int64(id) == item.RequestID) {
+				entry["request_id"], entry["path"] = int64(id), fmt.Sprintf("/approvals?scope=all&id=%d", int64(id))
+				return entry, nil
+			}
+		case item.Kind == "read_only" && s.Kind == "read_only_action":
+			if command, ok := data["command"].(string); ok && command != "" && (item.Command == "" || item.Command == command) {
+				entry["command"] = command
+				return entry, nil
+			}
+		}
+	}
+	if item.Kind == "read_only" && item.Command == "" {
+		// A recommendation can stay textual when there is no registered command.
+		return entry, nil
+	}
+	return nil, Issue{Code: "pick_invalid", Hint: "action parameters have no registered source"}
+}
+
+func truncate(s string, n int) string {
+	if short(s, n) {
+		return s
+	}
+	return strings.TrimSpace(string([]rune(s)[:n-1])) + "…"
+}

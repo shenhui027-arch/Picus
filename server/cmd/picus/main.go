@@ -47,6 +47,7 @@ import (
 	"picus/internal/managed"
 	"picus/internal/mcp"
 	"picus/internal/notify"
+	"picus/internal/pages"
 	"picus/internal/postmortem"
 	"picus/internal/redact"
 	"picus/internal/restarts"
@@ -226,6 +227,9 @@ func run(log *slog.Logger, path string) error {
 	}
 	catalog.OnActivate(alertrules.Dir, func(a catalog.Activation) { managedModule.Changed(managed.KindPrometheusRules, a.Actor) })
 	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
+	pagesModule := pages.New(pool, log, cfg.Pages.RetentionDays, cfg.Pages.MaxVersions)
+	inspectionsModule.SetPages(pagesModule)
+	inspectionsModule.SetPageLanguage(cfg.Server.ReportLanguage)
 	// The terminal is deliberately not in readAPI, the toolbox, MCP or workflows: only a person at the console opens one.
 	terminalModule := terminal.New(pool, queue, actionsModule, devicesModule, authService, terminal.Options{
 		IdleTimeout: cfg.Terminal.IdleTimeout, RecordingMaxBytes: int64(cfg.Terminal.RecordingMaxMB) << 20,
@@ -313,6 +317,8 @@ func run(log *slog.Logger, path string) error {
 	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, queue, log)
 	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
 	investigateModule.SetAlertRules(telemetryModule)
+	investigateModule.SetPages(pagesModule)
+	pagesModule.RegisterMaintenance(ctx, queue, investigateModule.BackfillPages, inspectionsModule.BackfillPages)
 	investigateModule.SetLanguage(cfg.Server.ReportLanguage)
 	investigateModule.SetRetention(time.Duration(cfg.Investigation.ProcessRetentionDays) * 24 * time.Hour)
 	investigateModule.SetModelRetries(cfg.Investigation.ModelRetries, cfg.Investigation.ModelRetryBackoff)
@@ -416,6 +422,7 @@ func run(log *slog.Logger, path string) error {
 		accounts.New(authService, log),
 		actionsModule,
 		inspectionsModule,
+		pagesModule,
 		workflowsModule,
 		kubeModule,
 		imbotModule,
