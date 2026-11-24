@@ -92,7 +92,15 @@ const StepView = memo(function StepView({ id, data, selected }: NodeProps<StepNo
   const { mode, issues, catalog, runSteps, runSkipped } = useContext(CanvasContext);
   const { step } = data;
   const summary = useStepSummary(catalog)(step);
-  const status = mode === 'run' ? runSteps?.get(id)?.status ?? (runSkipped ? 'skipped' : 'pending') : undefined;
+  const runStep = mode === 'run' ? runSteps?.get(id) : undefined;
+  const status = mode === 'run' ? runStep?.status ?? (runSkipped ? 'skipped' : 'pending') : undefined;
+  const outputObj = runStep?.output as Record<string, unknown> | null | undefined;
+  const pageVersion =
+    step.type === 'page' && outputObj && typeof outputObj.version === 'number'
+      ? outputObj.version
+      : step.type === 'ai' && outputObj?.page && typeof (outputObj.page as { version?: unknown }).version === 'number'
+        ? (outputObj.page as { version: number }).version
+        : null;
   const count = issues.get(id) ?? 0;
   const edit = mode === 'edit';
   return (
@@ -104,6 +112,11 @@ const StepView = memo(function StepView({ id, data, selected }: NodeProps<StepNo
           <p className="m-0 truncate text-[13px] font-semibold leading-5">{step.name || t(`type.${step.type}`)}</p>
           <p className="m-0 truncate text-[11px] leading-4 text-muted">{summary}</p>
         </div>
+        {pageVersion !== null && (
+          <span className="shrink-0 rounded bg-accent-soft px-1.5 py-px font-mono text-[10px] font-semibold text-accent-text">
+            v{pageVersion}
+          </span>
+        )}
         {status && <StatusMark status={status} />}
       </div>
       <IssueMark count={count} />

@@ -1,0 +1,223 @@
+package workflows
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/prometheus/prometheus/promql/parser"
+
+	"picus/internal/agent"
+	"picus/internal/auth"
+	"picus/internal/pages"
+)
+
+func briefTestTools(t *testing.T, alerts *int) []agent.Tool {
+	t.Helper()
+	return []agent.Tool{
+		{Name: briefActivity, MinRole: "viewer", ReadOnly: true, Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: fmt.Sprintf(`{"alerts":%d,"active_incidents":2,"approvals":3,"categories":[{"label":"11-24","value":2,"unit":"count"}]}`, *alerts)}, nil
+		}},
+		{Name: "get_service_overview", MinRole: "viewer", ReadOnly: true, Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: `{"services":[{"name":"checkout","status":"degraded","error_rate":0.03,"p99_seconds":0.5}]}`}, nil
+		}},
+		{Name: "query_promql", MinRole: "viewer", ReadOnly: true, Run: func(_ context.Context, _ auth.User, args json.RawMessage) (agent.ToolResult, error) {
+			var q struct {
+				Query   string `json:"query"`
+				Instant bool   `json:"instant"`
+			}
+			if err := json.Unmarshal(args, &q); err != nil {
+				return agent.ToolResult{}, err
+			}
+			if _, err := parser.ParseExpr(q.Query); err != nil {
+				t.Errorf("invalid preset PromQL: %v", err)
+				return agent.ToolResult{}, err
+			}
+			if q.Instant {
+				return agent.ToolResult{Content: fmt.Sprintf(`{"mode":"instant","query":%q,"items":[{"labels":{"instance":"edge-1","__name__":"picus_waterline_pct"},"value":70}]}`, q.Query)}, nil
+			}
+			return agent.ToolResult{Content: fmt.Sprintf(`{"mode":"range","query":%q,"series":[{"labels":{"instance":"edge-1","__name__":"picus_waterline_pct"},"samples":[[1763956800000,60],[1763956860000,70]]}]}`, q.Query)}, nil
+		}},
+		{Name: briefSecurity, MinRole: "viewer", ReadOnly: true, Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: `{"critical":1,"high":1,"fixed":2,"scanned":4,"categories":[{"label":"open","value":2},{"label":"fixed","value":2}],"rows":[{"host":"edge-1","severity":"critical","status":"open","title":"Configuration finding"}]}`}, nil
+		}},
+	}
+}
+
+func TestBriefPresetsResolveFromTheirQuerySteps(t *testing.T) {
+	alerts := 4
+	tools := append(briefTestTools(t, &alerts), agent.Tool{
+		Name: briefHostDisk, MinRole: "viewer", ReadOnly: true,
+		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: `{"categories":[{"label":"edge-1 · /data","value":70,"unit":"%"}]}`}, nil
+		},
+	})
+	m := &Module{deps: Deps{Tools: tools}}
+	for _, preset := range briefTemplates("en") {
+		t.Run(preset.Key, func(t *testing.T) {
+			def := preset.Definition
+			if issues := Validate(def, m.definitionCatalog()); len(issues) != 0 {
+				t.Fatal(issues)
+			}
+			var steps []RunStep
+			for _, step := range def.Steps[:len(def.Steps)-1] {
+				var cfg QueryConfig
+				if err := decodeConfig(step.Config, &cfg); err != nil || cfg.Args == nil {
+					t.Fatalf("query %s must have an argument object: %s (%v)", step.ID, step.Config, err)
+				}
+				result := m.runQuery(context.Background(), cfg)
+				if result.status != StepSucceeded {
+					t.Fatalf("%s: %+v", step.ID, result)
+				}
+				steps = append(steps, RunStep{StepID: step.ID, Type: StepQuery, Status: result.status, Output: exampleConfig(result.output)})
+			}
+			node := def.Steps[len(def.Steps)-1]
+			var cfg PageConfig
+			if err := decodeConfig(node.Config, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			sources := m.pageSources(Run{ID: 12, WorkflowID: 8}, def, node.ID, steps)
+			tpl, _ := pages.Template(cfg.TemplateKey)
+			doc, _, dropped, issues := pages.ExpandWorkflowTemplate(tpl, cfg.Bindings, sources)
+			if len(issues) != 0 || len(dropped) != 0 {
+				t.Fatalf("issues=%v dropped=%v", issues, dropped)
+			}
+			snapshot, err := pages.Resolve(doc, "en", sources)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, b := range snapshot.Blocks {
+				if b.State != "ok" {
+					t.Errorf("panel %s: state %s", b.Key, b.State)
+				}
+			}
+			if len(snapshot.Blocks) < 3 {
+				t.Fatalf("incomplete brief: %+v", snapshot.Blocks)
+			}
+			slot := tpl.Slots[0].Key
+			binding := cfg.Bindings[slot]
+			delete(cfg.Bindings, slot)
+			node.Config = exampleConfig(cfg)
+			def.Steps[len(def.Steps)-1] = node
+			problems := Validate(def, m.definitionCatalog())
+			if len(problems) != 1 || problems[0].Field != "bindings."+slot || problems[0].Code != "template_slot_required" {
+				t.Fatalf("missing slot: %v", problems)
+			}
+			cfg.Bindings[slot] = binding
+			delete(sources, binding.Ref)
+			_, _, _, issues = pages.ExpandWorkflowTemplate(tpl, cfg.Bindings, sources)
+			for _, issue := range issues {
+				if issue.At == "bindings."+slot && issue.Code == "ref_not_found" {
+					return
+				}
+			}
+			t.Fatalf("missing upstream output: %v", issues)
+		})
+	}
+}
+
+func TestWorkflowAIPageSchema(t *testing.T) {
+	m := &Module{deps: Deps{Pages: pages.New(nil, nil, 180, 20)}}
+	var receipt atomic.Pointer[pages.Receipt]
+	tool := m.workflowPageTool(context.Background(), Run{}, "ai", AIPageConfig{TemplateKey: "trend-comparison"}, nil, &receipt)
+	for _, tc := range []struct{ input, code string }{
+		{`{"template_key":"trend-comparison","bindings":{},"blocks":[]}`, "schema_invalid"},
+		{`{"template_key":"general-analysis","bindings":{}}`, "template_not_found"},
+		{`{"template_key":"trend-comparison","bindings":{"series":"m99:E1"}}`, "ref_not_found"},
+	} {
+		result, err := tool.RunWithSteps(context.Background(), workflowUser, json.RawMessage(tc.input), nil)
+		if err != nil || !result.Rejected || !strings.Contains(result.Content, tc.code) || receipt.Load() != nil {
+			t.Fatalf("%s: %+v, %v", tc.input, result, err)
+		}
+	}
+}
+
+func TestBriefPresetPublicationAndRetry(t *testing.T) {
+	ctx := context.Background()
+	alerts := 4
+	e := newEnvWith(t, func(e *env, d *Deps) {
+		d.Tools = briefTestTools(t, &alerts)
+		d.Pages = pages.New(testPool, e.log, 180, 20)
+	})
+	if _, err := testPool.Exec(ctx, `INSERT INTO devices (name, metrics, last_seen_at) VALUES
+		('brief-disk-small', '{"disk_percent":22,"disk_mountpoint":"/"}', now()),
+		('brief-disk-large', '{"disk_percent":78.5,"disk_mountpoint":"/data"}', now()),
+		('brief-disk-offline', '{"disk_percent":99}', now() - interval '1 day'),
+		('brief-disk-missing', '{"disk_percent":null}', now())`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := testPool.Exec(ctx, `DELETE FROM devices WHERE name LIKE 'brief-disk-%'`); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, preset := range briefTemplates("en") {
+		t.Run(preset.Key, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/workflows/templates/"+preset.Key+"/enable?lang=en", nil)
+			req.SetPathValue("key", preset.Key)
+			response := httptest.NewRecorder()
+			e.m.enableTemplateHTTP(response, req, adminUser)
+			var w Workflow
+			if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &w) != nil || !w.Enabled || w.NextRunAt == nil {
+				t.Fatalf("enable: %d %s", response.Code, response.Body)
+			}
+			run := e.runManually(w)
+			e.start(run.ID, RunSucceeded)
+			var got pages.Receipt
+			readReceipt := func() pages.Receipt {
+				t.Helper()
+				var r pages.Receipt
+				err := testPool.QueryRow(ctx, `SELECT output FROM workflow_run_steps
+					WHERE run_id = $1 AND step_id = 'page' AND status = 'succeeded'`, run.ID).Scan(&r)
+				if err != nil || r.PageID == 0 || r.Version != 1 {
+					t.Fatalf("receipt: %+v, %v", r, err)
+				}
+				return r
+			}
+			got = readReceipt()
+			if preset.Key != "daily-health-brief" {
+				return
+			}
+			var diskValue string
+			if err := testPool.QueryRow(ctx, `SELECT resolved::jsonb #>> '{blocks,2,data,categories,0,label}'
+				|| '=' || (resolved::jsonb #>> '{blocks,2,data,categories,0,value}')
+				FROM page_versions WHERE page_id = $1 AND version = 1`, got.PageID).Scan(&diskValue); err != nil || diskValue != "brief-disk-large · /data=78.5" {
+				t.Fatalf("expected highest online Edge disk in published report, got %q (%v)", diskValue, err)
+			}
+			// Replay the same node on the same run with a changed upstream observation.
+			alerts++
+			if _, err := testPool.Exec(ctx, `UPDATE workflow_runs SET status = 'running', finished_at = NULL WHERE id = $1`, run.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := testPool.Exec(ctx, `UPDATE workflow_run_steps
+				SET status = CASE WHEN step_id = 'page' THEN 'running' ELSE status END,
+				    output = CASE WHEN step_id = 'activity' THEN jsonb_set(output, '{data,alerts}', to_jsonb($2::int)) ELSE output END
+				WHERE run_id = $1`, run.ID, alerts); err != nil {
+				t.Fatal(err)
+			}
+			steps, err := runSteps(ctx, testPool, run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			def := *w.Definition
+			result := e.m.execute(ctx, run, def, def.Steps[len(def.Steps)-1], steps)
+			if !result.saved || result.err != nil {
+				t.Fatalf("retry: %+v", result)
+			}
+			var count, audit, value int
+			err = testPool.QueryRow(ctx, `SELECT (SELECT count(*) FROM pages WHERE kind = 'brief' AND source_id = $1),
+				(SELECT count(*) FROM audit_log WHERE action = 'pages.publish' AND target = $3),
+				(v.resolved::jsonb #>> '{blocks,0,data,items,0,value}')::int
+				FROM page_versions v WHERE v.page_id = $2 AND v.version = 1`,
+				run.ID, got.PageID, fmt.Sprintf("page:%d", got.PageID)).Scan(&count, &audit, &value)
+			if replay := readReceipt(); err != nil || replay.PageID != got.PageID || count != 1 || audit != 1 || value != alerts {
+				t.Fatalf("receipt=%+v copies=%d audit=%d alerts=%d error=%v", replay, count, audit, value, err)
+			}
+		})
+	}
+}

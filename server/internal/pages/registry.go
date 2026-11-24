@@ -29,6 +29,7 @@ var blockPicks = map[string]map[string][]string{
 	"table": {
 		"inspection_run": {"rows"}, "query_promql": {"vector.topk"}, "log_overview": {"patterns"},
 		"log_stats": {"services", "levels"}, "platform": {"rows"}, "security": {"rows"},
+		"get_service_overview": {"rows"}, "brief_security": {"rows"},
 	},
 	"waterfall":   {"get_trace": {"spans"}, "incident": {"ranges"}, "report": {"ranges"}, "platform": {"ranges"}},
 	"log_excerpt": {"query_logql": {"lines"}, "log_samples": {"lines"}},
@@ -36,6 +37,7 @@ var blockPicks = map[string]map[string][]string{
 		"query_promql": {"series", "histogram", "value", "series.last", "series.max", "series.min", "series.avg", "vector.topk"}, "inspection_run": {"slices", "rows"},
 		"log_stats": {"series", "categories", "levels", "services"}, "log_overview": {"patterns"},
 		"platform": {"series", "categories", "slices", "points", "links", "value", "rows"}, "security": {"categories", "slices", "rows"},
+		"brief_activity": {"categories"}, "brief_security": {"categories"}, "brief_host_disk": {"categories"},
 	},
 }
 
@@ -53,6 +55,8 @@ var scalarPicks = map[string][]string{
 	"inspection_run":     {"pass", "warn", "fail", "nodata", "devices", "covered_devices", "started_at", "finished_at", "status", "coverage"},
 	"health":             {"pass", "total", "unknown", "duration_ms"},
 	"security":           {"pass", "total", "unknown", "critical", "high", "medium", "low", "scanned"},
+	"brief_activity":     {"alerts", "active_incidents", "approvals"},
+	"brief_security":     {"critical", "high", "fixed", "scanned"},
 	"platform":           {"value", "count", "scope", "window", "identity", "coverage", "minutes", "restart_count", "p50", "p95", "p99", "cpu", "qps", "error_rate", "days_remaining", "critical", "high", "medium", "low"},
 }
 
@@ -489,12 +493,14 @@ func rankValues(s Source, pick string, data map[string]any, selectors []map[stri
 }
 
 var tableColumns = map[string][]string{
-	"inspection_run": {"device_name", "device_id", "check_id", "status", "previous_status", "change", "unit", "value"},
-	"query_promql":   {"label", "value", "unit"},
-	"log_overview":   {"id", "template", "service", "level", "count", "baseline_count", "change", "rate_ratio"},
-	"log_stats":      {"service", "level", "count"},
-	"security":       {"host", "rule", "severity", "status", "count", "category", "title"},
-	"platform":       {"id", "name", "label", "title", "object", "host", "service", "status", "value", "unit", "count", "kind", "metric", "mount", "usage", "growth", "days_remaining", "ready", "cpu", "memory", "restarts", "category", "at"},
+	"get_service_overview": {"name", "namespace", "environment", "status", "error_rate", "p99_seconds"},
+	"brief_security":       {"host", "rule", "severity", "status", "title"},
+	"inspection_run":       {"device_name", "device_id", "check_id", "status", "previous_status", "change", "unit", "value"},
+	"query_promql":         {"label", "value", "unit"},
+	"log_overview":         {"id", "template", "service", "level", "count", "baseline_count", "change", "rate_ratio"},
+	"log_stats":            {"service", "level", "count"},
+	"security":             {"host", "rule", "severity", "status", "count", "category", "title"},
+	"platform":             {"id", "name", "label", "title", "object", "host", "service", "status", "value", "unit", "count", "kind", "metric", "mount", "usage", "growth", "days_remaining", "ready", "cpu", "memory", "restarts", "category", "at"},
 }
 
 func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
@@ -506,6 +512,8 @@ func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 	}
 	key := "rows"
 	switch s.Kind {
+	case "get_service_overview":
+		key = "services"
 	case "log_stats":
 		key = b.Pick
 	case "log_overview":

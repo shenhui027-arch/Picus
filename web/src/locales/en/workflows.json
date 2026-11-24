@@ -61,6 +61,7 @@
     "query": "Query",
     "condition": "Condition",
     "ai": "AI analysis",
+    "page": "Generate page",
     "notify": "Notify",
     "propose": "Propose action",
     "wait": "Wait"
@@ -69,6 +70,7 @@
     "query": "Read data through a read-only tool",
     "condition": "Compare two values and branch on yes or no",
     "ai": "Ask the AI to analyze; the result is a candidate a person confirms",
+    "page": "Render a fixed-template brief deterministically from upstream queries without model calls",
     "notify": "Send a message to a notification channel",
     "propose": "File an action for approval; it runs only once approved",
     "wait": "Pause for a while before going on"
@@ -125,6 +127,9 @@
     "noCondition": "No condition set",
     "skill": "Skill · {{skill}}",
     "noPrompt": "No prompt yet",
+    "noTemplate": "No template chosen",
+    "pageSlots_one": "{{template}} · {{count}} slot",
+    "pageSlots_other": "{{template}} · {{count}} slots",
     "wait": "Wait {{duration}}",
     "noAction": "No action chosen",
     "noChannel": "No channel chosen"
@@ -155,7 +160,33 @@
     "prompt": "Prompt",
     "skill": "Skill",
     "noSkill": "No skill",
-    "candidate": "AI candidate"
+    "candidate": "AI candidate",
+    "enablePage": "Allow publishing brief page",
+    "pageHint": "Exposes the fixed-layout publish_page tool to the AI step, with an optional bound template.",
+    "pageTemplate": "Output template",
+    "autoTemplate": "Auto-select (any built-in template)",
+    "slotsReady": "Upstream query readiness"
+  },
+  "page": {
+    "template": "Report template",
+    "pickTemplate": "Choose a template",
+    "personalGroup": "Personal templates",
+    "presetGroup": "Preset templates",
+    "templatesLoadFailed": "Could not load report templates",
+    "bindingsTitle": "Slot bindings",
+    "missingRequiredCount_one": "{{count}} required missing",
+    "missingRequiredCount_other": "{{count}} required missing",
+    "slotsComplete": "All required slots bound",
+    "noUpstreamQueries": "No upstream query steps are connected yet. Connect a Query step before binding slots.",
+    "required": "Required",
+    "optional": "Optional",
+    "missingSlot": "Missing",
+    "pickUpstream": "Choose an upstream query",
+    "compatibleQueries": "Compatible queries",
+    "incompatibleQueries": "Incompatible queries",
+    "pickSelector": "Selector",
+    "wholeSource": "Whole source",
+    "anySource": "Any authorized query"
   },
   "skillGap": {
     "skill_tools": "The skill's own tools {{tools}} run on hosts and can't be called from a workflow",
@@ -288,7 +319,10 @@
     "input": "Input",
     "output": "Output",
     "truncated": "Truncated",
-    "raw": "Full output"
+    "raw": "Full output",
+    "generatedPage": "Generated brief",
+    "pageVersion": "Version v{{version}}",
+    "openPage": "Open brief v{{version}}"
   },
   "reason": {
     "concurrency_limit": "Too many runs at once; this one did not run",
@@ -330,7 +364,10 @@
       "interrupted": "the platform was interrupted",
       "final_rejected": "its conclusion failed the checks repeatedly"
     },
-    "model_error_generic": "The model call failed"
+    "model_error_generic": "The model call failed",
+    "page_invalid": "Page validation failed",
+    "page_invalid_one": "Could not publish page: {{detail}}",
+    "page_invalid_multi": "Could not publish page ({{count}} issues): {{first}}"
   },
   "issue": {
     "bad_trigger": "The trigger is incomplete",
@@ -364,7 +401,17 @@
     "bad_json": "Not valid JSON",
     "bad_args": "Enter a JSON object",
     "bad_concurrent": "The concurrency limit is a whole number from 1 to 5",
-    "bad_dedupe": "Deduplication is a whole number from 1 to 1440"
+    "bad_dedupe": "Deduplication is a whole number from 1 to 1440",
+    "template_not_found": "The chosen template does not exist or is inaccessible",
+    "template_slot_required": "Missing required slot",
+    "template_slot_required_named": "Missing required slot “{{slot}}”",
+    "template_slot_mismatch": "The bound query does not match this slot",
+    "template_slot_mismatch_named": "Slot “{{slot}}” does not match the selected query tool or mode",
+    "template_slot_unknown": "Unknown slot for this template",
+    "ref_not_found": "Upstream step output unavailable",
+    "ref_expired": "Upstream step output has expired",
+    "ref_forbidden": "Not permitted to cite this upstream output",
+    "template_data_missing": "No usable observation data for this template"
   },
   "versions": {
     "label": "Version history",
@@ -376,7 +423,20 @@
   },
   "templates": {
     "blank": "Blank workflow",
-    "fromExample": "Start from an example"
+    "fromExample": "Start from an example",
+    "briefSection": "Scheduled brief presets",
+    "briefHint": "Deterministic dashboard briefs with zero model usage",
+    "daily": "Daily",
+    "weekly": "Weekly",
+    "noModel": "Zero model",
+    "added": "Added",
+    "customize": "Open draft",
+    "enableNow": "Enable now",
+    "enabling": "Enabling",
+    "enabledToast": "Created and enabled “{{name}}”",
+    "enableFailed": "Could not enable preset",
+    "hidePresets": "Hide presets",
+    "showPresets": "Show presets"
   },
   "confirm": {
     "on": "on {{device}}",

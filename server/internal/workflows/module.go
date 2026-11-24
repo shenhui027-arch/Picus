@@ -19,6 +19,7 @@ import (
 	"picus/internal/jobs"
 	"picus/internal/llm"
 	"picus/internal/notify"
+	"picus/internal/pages"
 	"picus/internal/skills"
 )
 
@@ -79,6 +80,8 @@ type Deps struct {
 	Incidents      Incidents
 	PublicURL      string // for the link in notifications; may be empty
 	ReportLanguage string // site default for AI steps
+	Pages          *pages.Service
+	Timezone       string
 }
 
 // Run statuses.
@@ -291,7 +294,7 @@ func (m *Module) callable(name string) bool {
 
 func (m *Module) definitionCatalog() Catalog {
 	cat := Catalog{Tools: map[string]bool{}, Channels: map[int64]bool{}}
-	for _, tool := range m.deps.Tools {
+	for _, tool := range m.queryTools() {
 		if workflowUser.Can(tool.MinRole) {
 			cat.Tools[tool.Name] = true
 		}

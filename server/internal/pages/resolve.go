@@ -358,25 +358,64 @@ func (r *resolver) block(b Block, metrics *[]chartMetricGroup) (ResolvedBlock, [
 	case "evidence":
 		stateCounts := map[string]int{"normal": 0, "empty": 0, "abnormal": 0, "unknown": 0}
 		rows := make([]map[string]any, 0, len(b.EvidenceRows))
-		for i, row := range b.EvidenceRows {
-			s, _ := r.source(row.Ref)
-			finding, err := resolveText(row.Finding, fmt.Sprintf("rows[%d].finding", i), []string{row.Ref})
-			if err != nil {
-				return out, nil, err
+		type groupKey struct{ tool, state string }
+		type evidenceEntry struct {
+			s       Source
+			state   string
+			finding string
+			refs    []string
+		}
+		entries := make([]evidenceEntry, 0, len(b.EvidenceRows))
+		groups := map[groupKey]int{}
+		seen := map[EvidenceRow]bool{}
+		total := 0
+		for _, row := range b.EvidenceRows {
+			if seen[row] {
+				continue
 			}
+			seen[row] = true
+			s, _ := r.source(row.Ref)
 			state := s.State
 			if _, ok := stateCounts[state]; !ok {
 				state = "unknown"
 			}
-			stateCounts[state]++
-			entry := map[string]any{"ref": row.Ref, "tool": s.Kind, "finding": finding, "summary": truncate(s.Summary, 360), "state": state}
-			if finding == "" && state != "empty" {
-				r.evidenceObservation(s, entry)
+			out.Truncated = out.Truncated || s.Truncated || !short(s.Summary, 360)
+			if state == "normal" || state == "empty" {
+				key := groupKey{s.Kind, state}
+				if index, ok := groups[key]; ok {
+					entries[index].refs = appendRef(entries[index].refs, row.Ref)
+					continue
+				}
+				groups[key] = len(entries)
+			}
+			entries = append(entries, evidenceEntry{s, state, row.Finding, []string{row.Ref}})
+		}
+		for i, e := range entries {
+			n := len(e.refs)
+			stateCounts[e.state] += n
+			total += n
+			entry := map[string]any{"ref": e.refs[0], "tool": e.s.Kind, "state": e.state}
+			if n > 1 {
+				summary, label := fmt.Sprintf("检查了 %d 次", n), "pages.evidence.group_checks"
+				if oneOf(e.s.Kind, "search_traces", "query_traces") {
+					summary, label = fmt.Sprintf("检查了 %d 个时间窗", n), "pages.evidence.group_windows"
+				}
+				entry["refs"], entry["count"], entry["finding"] = e.refs, n, summary
+				entry["finding_key"], entry["finding_params"] = label, map[string]int{"count": n}
+				rows = append(rows, entry)
+				continue
+			}
+			finding, err := resolveText(e.finding, fmt.Sprintf("rows[%d].finding", i), e.refs)
+			if err != nil {
+				return out, nil, err
+			}
+			entry["finding"], entry["summary"] = finding, truncate(e.s.Summary, 360)
+			if finding == "" && e.state != "empty" {
+				r.evidenceObservation(e.s, entry)
 			}
 			rows = append(rows, entry)
-			out.Truncated = out.Truncated || s.Truncated || !short(s.Summary, 360)
 		}
-		out.Data = map[string]any{"rows": rows, "counts": stateCounts, "total": len(rows)}
+		out.Data = map[string]any{"rows": rows, "counts": stateCounts, "total": total}
 	case "checklist":
 		type checklistItem struct {
 			Item

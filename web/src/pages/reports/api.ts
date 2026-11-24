@@ -6,6 +6,7 @@ import type {
   PageTab,
   PageTemplate,
   PageVisibility,
+  PersonalTemplate,
 } from './types';
 
 export interface GalleryQueryParams {
@@ -87,6 +88,30 @@ export function usePageTemplates(enabled = true) {
     enabled,
     staleTime: 5 * 60_000,
     retry: false,
+  });
+}
+
+export function usePersonalTemplates(enabled = true) {
+  return useQuery({
+    queryKey: ['pages', 'personal-templates'],
+    queryFn: () => api<{ items: PersonalTemplate[] }>('/pages/personal-templates'),
+    enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+export function useSavePersonalTemplate(pageId: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { name: string; version?: number }) =>
+      api<PersonalTemplate>(`/pages/${pageId}/templates`, {
+        method: 'POST',
+        body: input,
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['pages', 'personal-templates'] });
+    },
   });
 }
 

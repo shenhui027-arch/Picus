@@ -47,6 +47,7 @@ const permittedSource = `s.min_role = ANY($1::text[])
 		WHEN 'incident' THEN EXISTS (SELECT FROM incidents WHERE id = s.source_id)
 		WHEN 'conversation' THEN EXISTS (SELECT FROM assistant_conversations WHERE id = s.source_id AND user_id = $2)
 		WHEN 'workflow_run' THEN EXISTS (SELECT FROM workflow_runs WHERE id = s.source_id)
+		WHEN 'workflow' THEN EXISTS (SELECT FROM workflows WHERE id = s.source_id)
 		WHEN 'approval' THEN EXISTS (SELECT FROM action_requests WHERE id = s.source_id)
 		ELSE false
 	END`
@@ -56,6 +57,8 @@ const livePageSource = `CASE p.source_type
 	WHEN 'inspection_run' THEN p.inspection_run_id IS NOT NULL
 	WHEN 'conversation' THEN EXISTS (SELECT FROM assistant_conversations WHERE id = p.source_id)
 	WHEN 'workflow_run' THEN EXISTS (SELECT FROM workflow_runs WHERE id = p.source_id)
+		OR EXISTS (SELECT FROM jsonb_to_recordset(COALESCE(p.access->'sources', '[]'::jsonb)) AS src(source_type text, source_id bigint)
+			JOIN workflows w ON w.id = src.source_id WHERE src.source_type = 'workflow')
 	ELSE false
 END`
 
@@ -151,11 +154,15 @@ type CoverBlock struct {
 
 // Retain lightweight data for each candidate. Selection happens after viewer filtering, so
 // a hidden preferred block cannot mask a readable fallback.
-func makeCover(blocks []ResolvedBlock, templateKey string) []CoverBlock {
+func makeCover(blocks []ResolvedBlock, templateKey string, versions ...int) []CoverBlock {
 	all := make([]CoverBlock, 0, len(blocks))
 	preferred := make(map[string]bool, len(blocks))
 	order := map[string]int{}
-	if t, ok := Template(templateKey); ok {
+	version := 0
+	if len(versions) > 0 {
+		version = versions[0]
+	}
+	if t, ok := templateVersion(templateKey, version); ok {
 		for i, key := range t.Cover {
 			order[key] = i + 1
 		}

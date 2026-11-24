@@ -21,6 +21,9 @@ export function useEvidenceFinding() {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
   return (row: EvidenceRowData): string => {
+    if (row.finding_key) {
+      return resolveLabel(row.finding_key, row.finding, row.finding_params);
+    }
     if (row.finding) return row.finding;
     if (row.observation) {
       const { label_key, label, label_params, value, unit, pick } = row.observation;

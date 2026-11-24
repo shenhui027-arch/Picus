@@ -71,6 +71,8 @@ const colSpanClass: Record<number, string> = {
   4: '@[720px]/dash:col-span-4',
 };
 
+const isMissingChart = (block: ResolvedBlock) => block.type === 'chart' && block.state === 'missing';
+
 function fitRowSpans(row: ResolvedBlock[]): number[] {
   if (row.length === 1) return [12];
   const cols = row.map(b => widthCols[b.width] ?? 12);
@@ -91,7 +93,7 @@ function packDashboardBlocks(blocks: ResolvedBlock[]): { block: ResolvedBlock; s
   let sum = 0;
 
   for (const block of blocks) {
-    const cols = widthCols[block.width] ?? 12;
+    const cols = isMissingChart(block) ? 12 : widthCols[block.width] ?? 12;
     if (current.length > 0 && sum + cols > 12) {
       rows.push(current);
       current = [block];
@@ -221,7 +223,20 @@ export function PageBlockCard({
 
   const heading = block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
   const titleInterpolations = block.title_key ? undefined : block.interpolations;
-  const showChartToggle = block.type === 'chart' && !block.fold && !preview && block.state !== 'missing';
+  if (isMissingChart(block)) {
+    return (
+      <section
+        aria-label={heading}
+        className={cx('flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 rounded-[10px] border border-line bg-panel px-4 py-2.5', colClass)}
+      >
+        <h2 className="m-0 text-[13px] font-semibold text-fg">
+          <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
+        </h2>
+        <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>
+      </section>
+    );
+  }
+  const showChartToggle = block.type === 'chart' && !block.fold && !preview;
 
   return (
     <section
@@ -348,11 +363,29 @@ const legacyPanelKeys: Record<string, string> = {
   'chart-evidence:依据': 'blocks.defaultTitle.evidence',
   'conclusion:结论': 'blocks.defaultTitle.callout',
   'metrics:关键指标': 'blocks.defaultTitle.stats',
+  'incidents:近 7 日事件': 'pages.panels.recentIncidents',
+  'waterline:主机磁盘水位 Top 10': 'pages.panels.hostDiskTop',
+  'services:服务健康': 'pages.panels.serviceHealth',
+  'hosts:主机磁盘水位趋势': 'pages.panels.hostDiskTrend',
+  'services:服务内存水位趋势': 'pages.panels.serviceMemoryTrend',
+  'top:当前水位 Top 10': 'pages.panels.currentWaterlineTop',
+  'forecast:14 日后预计水位 Top 10': 'pages.panels.forecastWaterlineTop',
+  'progress:高危发现处置进度': 'pages.panels.remediationProgress',
+  'findings:严重和高危发现': 'pages.panels.highRiskFindings',
 };
 const legacyMetricKeys: Record<string, string> = {
   最新值: 'latest', 峰值: 'peak', 平均值: 'average', 较首点变化: 'change',
   当前值: 'current', 显示项数: 'shownItems', 显示单元数: 'shownCells',
   显示点数: 'shownPoints', 最大值: 'maximum',
+};
+const legacySlotLabelKeys: Record<string, string> = {
+  活跃告警: 'pages.slots.alerts',
+  未解决事件: 'pages.slots.active_incidents',
+  待审批: 'pages.slots.approvals',
+  未处理严重发现: 'pages.slots.critical',
+  未处理高危发现: 'pages.slots.high',
+  本周已修复高危发现: 'pages.slots.fixed',
+  本周已扫描主机: 'pages.slots.scanned',
 };
 
 /**
@@ -402,6 +435,18 @@ export function PageView({
         const points = callout.points?.map(point => cleanReportConclusion(point, warnings));
         if (points?.some((point, index) => point !== callout.points?.[index])) {
           return { ...block, title, data: { ...callout, points: points.filter(Boolean) }, interpolations: undefined };
+        }
+      }
+      if (block.type === 'stats' && data && !rollup) {
+        const stats = data as StatsBlockData;
+        if (stats.items?.some(item => item.label && !item.label_key && legacySlotLabelKeys[item.label])) {
+          data = {
+            ...stats,
+            items: stats.items.map(item => {
+              const key = item.label && !item.label_key ? legacySlotLabelKeys[item.label] : undefined;
+              return key ? { ...item, label_key: key } : item;
+            }),
+          };
         }
       }
       if (rollup && data) {
@@ -454,10 +499,14 @@ export function PageView({
       if (block.type === 'evidence') {
         const ev = (block.data ?? {}) as EvidenceBlockData;
         for (const row of ev.rows ?? []) {
-          sources.set(row.ref, {
+          const meta: RefSourceMeta = {
             kind: row.tool,
             evidence: row,
-          });
+          };
+          sources.set(row.ref, meta);
+          for (const ref of row.refs ?? []) {
+            if (!sources.has(ref)) sources.set(ref, meta);
+          }
         }
       }
     }
