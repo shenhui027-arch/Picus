@@ -153,7 +153,7 @@
       "latency-degradation": "Latency degradation",
       "pod-oom-restart": "Pod OOM & restart review",
       "log-surge-analysis": "Log surge analysis",
-      "daily-health-brief": "Daily infrastructure health brief",
+      "daily-health-brief": "Daily health brief",
       "scheduled-inspection": "Scheduled inspection",
       "k8s-cluster-audit": "Kubernetes cluster audit",
       "post-release-verify": "Post-release health verification",
@@ -333,6 +333,7 @@
       "incident": "Incident record",
       "inspection_run": "Inspection results",
       "brief_activity": "Brief activity",
+      "brief_host_disk": "Edge host disk usage",
       "brief_security": "Security summary",
       "get_service_overview": "Service overview",
       "query_promql": "Metric query",
@@ -549,6 +550,14 @@
       "latency": "{{prefix}}Latency{{suffix}}",
       "quantileLatency": "{{prefix}}{{quantile}} latency{{suffix}}",
       "series": "Series{{suffix}}"
+    },
+    "briefSlots": {
+      "alerts": "Active alerts",
+      "activeIncidents": "Unresolved incidents",
+      "approvals": "Pending approvals",
+      "incidents": "Incidents in the last 7 days",
+      "services": "Service health",
+      "waterline": "Host disk utilization"
     },
     "slots": {
       "conclusion": "Investigation metrics",

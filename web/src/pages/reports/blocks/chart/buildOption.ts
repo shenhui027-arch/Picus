@@ -69,6 +69,8 @@ function resolveThreshold(data: ChartBlockData): number | null {
   return null;
 }
 
+const valueAxisInterval = (unit?: string) => unit?.trim() === 'count' ? 1 : undefined;
+
 /** Computes consistent colors, line styles, axis assignments, and cleaned names for line/area series. */
 export function resolveLineSeriesVisuals(data: ChartBlockData, theme: ChartTheme): LineSeriesVisual[] {
   const series = data.series ?? [];
@@ -223,6 +225,7 @@ function buildLineOrAreaOption(
     name: axisUnits ? formatUnitLabel(axisUnit) || undefined : undefined,
     nameTextStyle: { color, fontFamily: theme.fontMono, fontSize: 10 },
     splitNumber: 4,
+    minInterval: valueAxisInterval(axisUnit),
     axisLine: { show: false },
     axisTick: { show: false },
     splitLine: { show: !right, lineStyle: { color: theme.panel2, type: 'dashed' as const } },
@@ -366,6 +369,7 @@ function buildBarOption(
   const valAxis = {
     type: 'value' as const,
     splitNumber: 4,
+    minInterval: valueAxisInterval(unit),
     axisLine: { show: false },
     axisTick: { show: false },
     splitLine: { lineStyle: { color: theme.panel2, type: 'dashed' as const } },
@@ -815,6 +819,7 @@ function buildScatterOption(
       },
       yAxis: {
         type: numericY ? 'value' : 'category',
+        minInterval: numericY ? valueAxisInterval(data.unit) : undefined,
         axisLine: { show: false },
         axisTick: { show: false },
         splitLine: { lineStyle: { color: theme.panel2, type: 'dashed' } },

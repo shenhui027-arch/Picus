@@ -97,7 +97,12 @@ export function toEdge(edge: Edge): WfEdge {
 
 export function toFlow(def: Definition): { nodes: WfNode[]; edges: WfEdge[] } {
   const trigger: TriggerNode = { id: TRIGGER, type: 'trigger', position: def.trigger.position ?? { x: 0, y: 0 }, data: { trigger: def.trigger }, deletable: false };
-  const steps: StepNode[] = def.steps.map(step => ({ id: step.id, type: 'step', position: step.position ?? { x: 0, y: 0 }, data: { step } }));
+  const steps: StepNode[] = def.steps.map(step => ({
+    id: step.id,
+    type: 'step',
+    position: step.position ?? { x: 0, y: 0 },
+    data: { step: step.type === 'query' && step.config.args == null ? { ...step, config: { ...step.config, args: {} } } : step },
+  }));
   return { nodes: [trigger, ...steps], edges: def.edges.map(toEdge) };
 }
 
@@ -298,7 +303,7 @@ export function localIssues(def: Definition, catalog: Catalog | undefined, templ
         for (const slot of tpl.slots) {
           const binding = bindings[slot.key];
           if (!binding || blank(binding.ref)) {
-            if (slot.required) add(step.id, 'template_slot_required', `bindings.${slot.key}`, slot.label);
+            if (slot.required) add(step.id, 'template_slot_required', `bindings.${slot.key}`, slot.label_key ?? slot.label);
             continue;
           }
           if (!binding.ref.startsWith(workflowStepRefPrefix)) {
@@ -313,7 +318,7 @@ export function localIssues(def: Definition, catalog: Catalog | undefined, templ
           }
           const picks = compatibleSlotPicks(slot, source);
           if (picks.length === 0 || (binding.pick && !picks.includes(binding.pick))) {
-            add(step.id, 'template_slot_mismatch', `bindings.${slot.key}`, slot.label);
+            add(step.id, 'template_slot_mismatch', `bindings.${slot.key}`, slot.label_key ?? slot.label);
           }
         }
         break;

@@ -438,9 +438,22 @@ func normalizedDefinition(def Definition) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var value any
+	var value map[string]any
 	if err := decodeJSON(raw, &value); err != nil {
 		return nil, err
+	}
+	// Use the same argument shape for storage and version comparison, including legacy definitions.
+	steps, _ := value["steps"].([]any)
+	for _, rawStep := range steps {
+		step, ok := rawStep.(map[string]any)
+		if !ok {
+			continue
+		}
+		if step["type"] == StepQuery {
+			if config, ok := step["config"].(map[string]any); ok && config["args"] == nil {
+				config["args"] = map[string]any{}
+			}
+		}
 	}
 	return json.Marshal(value)
 }

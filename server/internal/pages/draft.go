@@ -374,7 +374,7 @@ func templateSlot(t PageTemplate, name string) (TemplateSlot, bool) {
 	}
 	key := normalize(name)
 	for _, slot := range t.Slots {
-		if key == normalize(slot.Key) || key == normalize(slot.Label) {
+		if key == normalize(slot.Key) || slot.Label != "" && key == normalize(slot.Label) {
 			return slot, true
 		}
 	}
@@ -483,7 +483,7 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 			} else if len(b.Items) < 4 {
 				item := Item{LabelKey: labelKey, Ref: binding.Ref, Pick: pick}
 				if source.Kind == "brief_activity" || source.Kind == "brief_security" {
-					item.Label, item.LabelKey, item.Unit = labels[key], "", "count"
+					item.Unit = "count"
 				}
 				b.Items = append(b.Items, item)
 			}

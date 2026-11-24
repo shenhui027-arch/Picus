@@ -148,15 +148,20 @@ it('renders a verified value at its UTF-8 byte range and labels an unavailable b
       title: '峰值为42 ms',
       interpolations: [{ at: 'header.title', ref: 'E1', pick: 'series.max', value: 42, unit: 'ms', format: 'ms', text: '42 ms', start: 9, end: 14 }],
     },
-    blocks: [{ type: 'stats', key: 'throughput', title: 'Throughput', width: 'half', state: 'missing' }],
+    blocks: [
+      { type: 'table', key: 'services', title: 'Service health', width: 'half', state: 'ok', refs: ['workflow_step:services', 'E1'] },
+      { type: 'chart', key: 'waterline', title: 'Host disk top usage', width: 'half', state: 'missing', data: { kind: 'bar', categories: [] } },
+    ],
     sources: [],
   }} />);
 
   expect(html).toContain('峰值为');
   expect(html).toContain(`aria-label="${i18n.t('reports:blocks.interpolatedValue', { value: '42 ms' })}"`);
-  expect(html).toContain('aria-label="Throughput"');
+  expect(html).toMatch(/<section aria-label="Host disk top usage"[^>]*col-span-12/);
   expect(html).toContain(i18n.t('reports:blocks.missingData'));
   expect(html).toContain(i18n.t('reports:detail.partialNotice'));
+  expect(html).toContain('>E1<');
+  expect(html).not.toContain('workflow_step:services');
 });
 
 it.each([false, true])('localizes report observations and keeps verification details folded (legacy=%s)', legacy => {

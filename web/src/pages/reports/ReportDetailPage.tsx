@@ -208,13 +208,13 @@ export function ReportDetailPage() {
 
           <div className="flex flex-wrap items-center gap-1.5">
             {page && versionOptions.length > 0 && (
-              <div className="w-28 shrink-0">
+              <div className="w-max shrink-0">
                 <Select
                   value={String(page.version)}
                   onValueChange={handleVersionChange}
                 >
                   <SelectTrigger
-                    className="h-7 font-mono text-xs"
+                    className="h-7 whitespace-nowrap font-mono text-xs"
                     aria-label={t('detail.versionLabel')}
                   >
                     <SelectValue />

@@ -3,7 +3,7 @@ package pages
 // Older coverage and forecast layouts can still be saved from retained version-1 pages.
 var briefTemplatesV1 = []PageTemplate{
 	{
-		Key: "daily-health-brief", Version: 1, Title: "每日基础设施健康简报",
+		Key: "daily-health-brief", Version: 1, Title: "每日健康简报",
 		Entrypoints: []string{"scheduled_workflow"},
 		Slots: []TemplateSlot{
 			required("health", "设备、K8s、服务与安全合格率", SlotSource{"health", "health"}),

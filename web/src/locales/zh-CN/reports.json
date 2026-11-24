@@ -151,7 +151,7 @@
       "latency-degradation": "接口延迟劣化分析",
       "pod-oom-restart": "容器 OOM 与异常重启复盘",
       "log-surge-analysis": "日志异常突增分析",
-      "daily-health-brief": "每日基础设施健康简报",
+      "daily-health-brief": "每日健康简报",
       "scheduled-inspection": "定时巡检结果",
       "k8s-cluster-audit": "K8s 集群资源与健康评估",
       "post-release-verify": "发布或变更后健康验证",
@@ -331,6 +331,7 @@
       "incident": "事件记录",
       "inspection_run": "巡检结果",
       "brief_activity": "运营简报统计",
+      "brief_host_disk": "Edge 主机磁盘使用率",
       "brief_security": "安全扫描汇总",
       "get_service_overview": "服务健康概览",
       "query_promql": "指标查询",
@@ -541,6 +542,14 @@
       "latency": "{{prefix}}延迟{{suffix}}",
       "quantileLatency": "{{prefix}}{{quantile}} 延迟{{suffix}}",
       "series": "序列{{suffix}}"
+    },
+    "briefSlots": {
+      "alerts": "活跃告警",
+      "activeIncidents": "未解决事件",
+      "approvals": "待审批",
+      "incidents": "近 7 日事件",
+      "services": "服务健康",
+      "waterline": "主机磁盘水位"
     },
     "slots": {
       "conclusion": "调查指标",

@@ -151,7 +151,7 @@
       "latency-degradation": "介面延遲劣化分析",
       "pod-oom-restart": "容器 OOM 與異常重啟復盤",
       "log-surge-analysis": "日誌異常突增分析",
-      "daily-health-brief": "每日基礎設施健康簡報",
+      "daily-health-brief": "每日健康簡報",
       "scheduled-inspection": "定時巡檢結果",
       "k8s-cluster-audit": "K8s 叢集資源與健康評估",
       "post-release-verify": "釋出或變更後健康驗證",
@@ -331,6 +331,7 @@
       "incident": "事件記錄",
       "inspection_run": "巡檢結果",
       "brief_activity": "運營簡報統計",
+      "brief_host_disk": "Edge 主機磁碟使用率",
       "brief_security": "安全掃描彙總",
       "get_service_overview": "服務健康概覽",
       "query_promql": "指標查詢",
@@ -541,6 +542,14 @@
       "latency": "{{prefix}}延遲{{suffix}}",
       "quantileLatency": "{{prefix}}{{quantile}} 延遲{{suffix}}",
       "series": "序列{{suffix}}"
+    },
+    "briefSlots": {
+      "alerts": "活躍告警",
+      "activeIncidents": "未解決事件",
+      "approvals": "待審批",
+      "incidents": "近 7 日事件",
+      "services": "服務健康",
+      "waterline": "主機磁碟水位"
     },
     "slots": {
       "conclusion": "調查指標",

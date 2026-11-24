@@ -37,7 +37,7 @@ var blockPicks = map[string]map[string][]string{
 		"query_promql": {"series", "histogram", "value", "series.last", "series.max", "series.min", "series.avg", "vector.topk"}, "inspection_run": {"slices", "rows"},
 		"log_stats": {"series", "categories", "levels", "services"}, "log_overview": {"patterns"},
 		"platform": {"series", "categories", "slices", "points", "links", "value", "rows"}, "security": {"categories", "slices", "rows"},
-		"brief_activity": {"categories"}, "brief_security": {"categories"},
+		"brief_activity": {"categories"}, "brief_security": {"categories"}, "brief_host_disk": {"categories"},
 	},
 }
 

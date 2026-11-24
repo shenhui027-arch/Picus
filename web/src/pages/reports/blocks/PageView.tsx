@@ -71,6 +71,8 @@ const colSpanClass: Record<number, string> = {
   4: '@[720px]/dash:col-span-4',
 };
 
+const isMissingChart = (block: ResolvedBlock) => block.type === 'chart' && block.state === 'missing';
+
 function fitRowSpans(row: ResolvedBlock[]): number[] {
   if (row.length === 1) return [12];
   const cols = row.map(b => widthCols[b.width] ?? 12);
@@ -91,7 +93,7 @@ function packDashboardBlocks(blocks: ResolvedBlock[]): { block: ResolvedBlock; s
   let sum = 0;
 
   for (const block of blocks) {
-    const cols = widthCols[block.width] ?? 12;
+    const cols = isMissingChart(block) ? 12 : widthCols[block.width] ?? 12;
     if (current.length > 0 && sum + cols > 12) {
       rows.push(current);
       current = [block];
@@ -221,7 +223,20 @@ export function PageBlockCard({
 
   const heading = block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
   const titleInterpolations = block.title_key ? undefined : block.interpolations;
-  const showChartToggle = block.type === 'chart' && !block.fold && !preview && block.state !== 'missing';
+  if (isMissingChart(block)) {
+    return (
+      <section
+        aria-label={heading}
+        className={cx('flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 rounded-[10px] border border-line bg-panel px-4 py-2.5', colClass)}
+      >
+        <h2 className="m-0 text-[13px] font-semibold text-fg">
+          <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
+        </h2>
+        <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>
+      </section>
+    );
+  }
+  const showChartToggle = block.type === 'chart' && !block.fold && !preview;
 
   return (
     <section

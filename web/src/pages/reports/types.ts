@@ -179,7 +179,8 @@ export interface SlotSource {
 
 export interface TemplateSlot {
   key: string;
-  label: string;
+  label?: string;
+  label_key?: string;
   required: boolean;
   sources: SlotSource[];
 }
