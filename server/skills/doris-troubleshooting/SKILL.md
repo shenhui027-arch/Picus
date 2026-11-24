@@ -14,7 +14,7 @@ metadata:
 适用于 Apache Doris 1.2 及以上版本，覆盖查询失败或变慢、导入失败或积压、FE 或 BE 告警。使用已有的 FE、BE 指标和日志取证，缺少节点或作业明细时请运维人员执行对应的只读 SHOW。
 
 ## 步骤
-1. 发现指标与标签：每个方向先用 `query_promql`（`instant=true`）跑发现查询。看原始序列的实际 `job`、`instance` 和环境标签，再用这些标签限定范围查询。发现结果截断时，缩小实例或指标名范围。
+1. 先按报错选分支。日志已报版本数超限时，优先走导入和 Compaction 两步。指标名未知时用 `query_promql`（`instant=true`）发现，已有指标名时可直接查原序列并核对标签。发现结果截断时，缩小实例或指标名范围。
 2. 按实际指标和日志标签确认 FE、BE 及其所属集群。用 `log_overview` 对比同一服务在等长故障窗口和基线窗口中的日志，用 `log_samples(ref=<sample_ref>)` 取原文。按已有的 Loki 流标签用 `query_logql` 带 `start`、`end` 查下列关键字。
 3. FE 失联与主节点切换。发现：`count by (__name__) ({__name__=~"up|node_info|jvm_.*|doris_fe_.*(node|leader|master).*"})`。
    - 查 FE 的 `up`、`node_info{type="fe_node_num"}` 按 `state` 看总数和现场有的存活数，只有 total 时用 FE 日志核实存活，查 `node_info{type="is_master"}` 确认哪台报主身份；未返回主身份序列的实例按缺失处理。
@@ -27,7 +27,7 @@ metadata:
    - 查 `doris_fe_query_latency_ms{quantile="0.99"}` 与 `doris_fe_connection_total`，连接总数和按用户的序列分别看。按 FE 看分位数，不跨 FE 相加。对齐 BE 下线时间，日志搜 `Memory limit exceeded`、`Mem usage has exceed the limit`、`MEM_LIMIT_EXCEEDED`。
 6. 导入失败或积压。发现：`count by (__name__) ({__name__=~"doris_fe_(txn_.*|routine_load_.*)|doris_be_.*stream.*load.*"})`。
    - 查主 FE 的 `rate(doris_fe_txn_counter[5m])`，按 `type` 区分 `begin`、`success`、`failed`、`reject`。Routine Load 查 `rate(doris_fe_routine_load_error_rows[5m])` 与 `doris_fe_routine_load_lag`。Doris 3.0 的 lag 是所有作业的 offset 差之和，无作业或分区标签。Stream Load 查 `rate(doris_be_stream_load_txn_request[5m])`，按 `type` 查看，并用日志区分 Stream Load 与 Routine Load。
-   - 查导入方和 FE、BE 日志中的 `too many versions`、`Too many tablet versions`、`-235`、`publish timeout`、`exceed memory limit`，用日志中的任务、表或 tablet 标识对齐。
+   - 查导入方和 FE、BE 日志中的 `too many versions`、`Too many tablet versions`、`-235`、`publish timeout`、`exceed memory limit`，用导入标签、表或 tablet 对齐。已确认客户端时，向前查该端的批量、提交频率和配置变更，看它们是否先于版本数上升。缺合并速率或变更记录时，仍可报告已证实的超限与受影响表，缺口写清。
 7. Compaction 积压。发现：`count by (__name__) ({__name__=~"doris_fe_.*compaction.*|doris_be_.*(compaction|rowset|tablet.*version|disk.*io).*"})`。
    - 查主 FE 的 `doris_fe_max_tablet_compaction_score`；BE 按发现结果里含 `rowset` 或 `version` 的 tablet 最大值或版本数分布指标核对。分布只能界定范围，具体 tablet、版本数与阈值看日志。
    - 查 `rate(doris_be_compaction_bytes_total[5m])`、`rate(doris_be_compaction_deltas_total[5m])`，按 `type` 看合并的输入字节和 rowset 数速率。对齐导入事务速率、`rate(doris_be_disk_io_time_ms[5m]) / 1000`（按设备，结果为占比）、BE 内存与 Compaction 日志。

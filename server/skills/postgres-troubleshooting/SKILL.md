@@ -21,8 +21,9 @@ PostgreSQL 变慢、客户端报错或收到告警，需要把实例异常、会
    - 查 `pg_up` 和现场的启动时间指标（如 `pg_postmaster_start_time_seconds`），核对故障前后可达性及启动时间是否变化。
 3. 按故障时间窗和等长基线用 `log_overview`（`service`、`start`、`end`、`baseline_start`、`baseline_end`）找新模板及突增，用 `log_samples(ref=<sample_ref>)` 取原文。用 `query_logql` 指定 `start`、`end`，按各场景的关键字查数据库和客户端日志。事务起点早于查询窗口时，往前扩窗查持锁 PID 的语句与客户端身份。
 4. **锁等待与死锁**
+   - 已有 `Process holding the lock` 时，先按同实例、同一轮事务的 PID 找持锁语句和 `application_name`、连接来源。持锁事务已映射到客户端时，将该客户端服务或任务填入 `object`，在正文交代数据库实例和等待方。缺会话指标时可用能串起同一 PID 的日志取证。
    - 查 `pg_locks_count` 按 `mode` 看走势。标准 collector 仅统计库内的锁，事务号上的等待用会话或日志核对。查 `pg_stat_activity_count` 按 `state` 看会话，有 `wait_event_type` 标签时查 `pg_stat_activity_count{wait_event_type="Lock"}`。某组缺样时，先确认同一时刻 `pg_up` 为 1、同实例其他 activity 序列有样本，且查询范围和标签正确，再判断当时未观测到这类会话。
-   - 查 `pg_stat_activity_max_tx_duration`（从 `xact_start` 起算），按 `state`、`application_name`、`usename` 找先增长的事务。查 `rate(pg_stat_database_deadlocks[5m])` 核对死锁。用 `still waiting for`、`Process holding the lock`、`deadlock detected`、`canceling statement due to lock timeout` 找等待方、持锁 PID 和相关语句。
+   - 查 `pg_stat_activity_max_tx_duration`（从 `xact_start` 起算），按 `state`、`application_name`、`usename` 找先增长的事务。查 `rate(pg_stat_database_deadlocks[5m])`，结合 `deadlock detected` 与 `canceling statement due to lock timeout` 区分死锁和等锁超时。
 5. **连接耗尽**
    - 用 `pg_stat_database_numbackends` 核对同一实例各库占用，用 `pg_stat_activity_count` 拆状态和来源（collector 排除自身）。用 `pg_settings_max_connections` 按版本及连接角色扣除适用的 `pg_settings_superuser_reserved_connections` 和 `pg_settings_reserved_connections`（有则用），按「数据库连接数打满」核对实际限制层。
    - 查 `remaining connection slots are reserved`、`too many clients already`，区分数据库拒绝和客户端连接池等待。

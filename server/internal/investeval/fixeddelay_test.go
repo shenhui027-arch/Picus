@@ -3,11 +3,14 @@ package investeval
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"picus/internal/agent"
 	"picus/internal/investigate"
+	"picus/internal/llm"
+	"picus/internal/llm/llmtest"
 )
 
 func TestFixedDelayDrillsScoreDiagnosticEvidence(t *testing.T) {
@@ -89,5 +92,56 @@ func TestFixedDelayDrillsScoreDiagnosticEvidence(t *testing.T) {
 				t.Fatalf("%s: credited a reference without causal evidence: %+v", name, got)
 			}
 		}
+	}
+}
+
+func TestFixedDelayReplayScoresFramedEvidence(t *testing.T) {
+	drills, err := Drills()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"h15-fixed-delay-network-rtt", "h16-fixed-delay-caller-pool"} {
+		t.Run(name, func(t *testing.T) {
+			i := slices.IndexFunc(drills, func(s Scenario) bool { return s.Name == name })
+			if i < 0 {
+				t.Fatal("missing drill")
+			}
+			s := drills[i]
+			i = slices.IndexFunc(s.Calls, func(c Call) bool { return c.Tool == s.Truth.EvidenceTool && !c.Failed })
+			if i < 0 {
+				t.Fatal("missing recorded observation")
+			}
+			call := s.Calls[i]
+			model := llmtest.NewFunc(func(turn int, req llm.Request) llmtest.Step {
+				if turn == 0 {
+					return llmtest.Tools(llmtest.Call("observe", call.Tool, call.Args))
+				}
+				var ref string
+				for _, msg := range req.Messages {
+					if msg.Role == llm.RoleTool && msg.ToolCallID == "observe" && !msg.IsError {
+						header, _, _ := strings.Cut(msg.Text, "]")
+						ref = strings.TrimPrefix(header, "[")
+						break
+					}
+				}
+				return llmtest.Tools(llmtest.Call("submit", investigate.SubmitName, map[string]any{
+					"conclusion": "root_cause", "object": s.Truth.Objects[0], "root_cause": s.Kind,
+					"evidence": []map[string]string{{"ref": ref, "finding": "故障窗内取得目标观测"}},
+				}))
+			})
+			var observed agent.Step
+			r := RunOne(t.Context(), s, Options{Model: model, ModelName: "scripted", onSteps: func(_ agent.Result, steps []agent.Step) {
+				if i := slices.IndexFunc(steps, func(st agent.Step) bool { return st.Name == call.Tool && st.Citable() }); i >= 0 {
+					observed = steps[i]
+				}
+			}})
+			if observed.Ref == "" || observed.FullResult != "" || json.Valid([]byte(observed.Result)) || observed.ResultContent() != call.Content {
+				t.Fatalf("expected the original observation with a tool heading in Result: %+v", observed)
+			}
+			if got := r.Score; r.Error != "" || got.Verdict != VerdictHit || got.Points != 1 || !got.EvidenceValid ||
+				got.CausalEvidenceVerified == nil || !*got.CausalEvidenceVerified {
+				t.Fatalf("replay did not credit the structured observation: error=%q score=%+v", r.Error, got)
+			}
+		})
 	}
 }

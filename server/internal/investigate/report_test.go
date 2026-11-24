@@ -142,6 +142,9 @@ func TestCheckCandidates(t *testing.T) {
 		{"short baseline, root cause without refutation", map[string]any{}, "基线历史不足", short},
 		{"short baseline, chosen candidate without refutation", map[string]any{"candidate": "C1"}, "基线历史不足", short},
 		{"short baseline, independent evidence given", map[string]any{"candidate": "C1", "refutation": "E1 的 CPU 指标独立显示内存耗尽"}, "", short},
+		{"short baseline, independent root with an unresolved clue", map[string]any{
+			"object": "node-2", "refutation_checks": []RefutationCheck{{Check: "基线不足，线索待核验", Result: "inconclusive", Refs: []string{}}},
+		}, "", short},
 		{"short baseline, inconclusive needs none", map[string]any{"conclusion": "inconclusive"}, "", short},
 		{"a lower candidate, the first not ruled out", map[string]any{"candidate": "C2", "refutation": "查过"}, "排第一的候选 C1", nil},
 		{"a lower candidate, ruled out without evidence", map[string]any{"candidate": "C2", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "不像"}}}, "要带证据", nil},
