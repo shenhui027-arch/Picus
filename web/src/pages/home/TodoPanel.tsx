@@ -17,7 +17,7 @@ const maxVisible = 5;
 const sourceOf: Record<TodoKind, TodoSourceName> = {
   approval: 'approvals', unclaimed: 'incidents', mine: 'incidents', terminal: 'terminal', rejected: 'requests', expired: 'requests', inspection: 'inspections',
 };
-const sourceOrder: TodoSourceName[] = ['approvals', 'incidents', 'terminal', 'requests', 'inspections'];
+const sourceOrder: TodoSourceName[] = ['approvals', 'incidents', 'terminal', 'inspections', 'requests'];
 const sourceList: Record<TodoSourceName, string> = {
   approvals: '/approvals', incidents: '/incidents', terminal: '/terminal', requests: '/approvals?scope=mine', inspections: '/inspections',
 };
@@ -109,7 +109,7 @@ export function TodoPanel({ query, className, id }: { query: UseQueryResult<Home
   const sources = data?.sources ?? [];
   const failed = sources.filter(source => source.state === 'error').map(source => t(`todo.sources.${source.name}`));
   const total = Math.max(
-    sources.reduce((sum, source) => sum + source.total, 0),
+    data ? data.actionable_total + data.notification_total : 0,
     orderedItems?.length ?? 0,
   );
   const shownCount = visibleItems?.length ?? 0;
@@ -136,7 +136,7 @@ export function TodoPanel({ query, className, id }: { query: UseQueryResult<Home
     <HomePanel
       id={id}
       title={t('todo.title')}
-      count={data ? total : undefined}
+      count={data?.actionable_total}
       warning={failed.length > 0 ? t('todo.sourcesFailed', { sources: failed.join(t('todo.listSeparator')) }) : data && query.isError ? t('stale') : undefined}
       action={open ? (
         <button type="button" onClick={() => setOpen(false)} className={cx(panelLink, 'text-xs')}>

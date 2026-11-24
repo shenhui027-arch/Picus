@@ -459,6 +459,11 @@ func run(log *slog.Logger, path string) error {
 	go telemetryModule.StartCapabilityProbe(ctx)
 	go skillsModule.Watch(ctx, cfg.Skills.RescanInterval)
 	go func() {
+		if err := incidentService.RefreshLegacyPrimaryReasons(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("refresh legacy fault group primary reasons", "error", err)
+		}
+	}()
+	go func() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		for {

@@ -230,6 +230,43 @@ func TestSameObjectRulesShareAGroup(t *testing.T) {
 	}
 }
 
+func TestPrimaryReasonRefreshesWhenTheWinnerStays(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.mustSend(firing("HighCPU", "fp1", t0, "host", "node-1"))
+	cpu := e.incidentOf("HighCPU", "node-1")
+	initial := e.group(cpu.ID)
+	e.mustSend(firing("DiskFull", "fp2", t0.Add(time.Minute), "host", "node-1"))
+
+	assertReason := func() int64 {
+		t.Helper()
+		g := e.group(cpu.ID)
+		if g.PrimaryID != cpu.ID || g.MemberCount != 2 || len(g.Log) == 0 || g.Log[0].Kind != "primary" {
+			t.Fatalf("want the same winner with a decision for the two-member group: %+v", g)
+		}
+		reason, _ := g.Log[0].Detail["reason"].(map[string]any)
+		if reason["code"] != "primary_earliest" {
+			t.Fatalf("want the new primary reason, got %+v", reason)
+		}
+		return g.Log[0].ID
+	}
+	revised := assertReason()
+
+	// Reproduce a group persisted by the old code, then check that repair appends only once.
+	if _, err := e.pool.Exec(t.Context(), `DELETE FROM fault_group_log WHERE id = $1`, revised); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.service.RefreshLegacyPrimaryReasons(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	repaired := assertReason()
+	if err := e.service.RefreshLegacyPrimaryReasons(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if repaired == initial.Log[0].ID || repaired != assertReason() {
+		t.Fatal("repair should append a new decision once")
+	}
+}
+
 // Different objects firing the same rule are different incidents, and one recovering does not get
 // reopened by the other, even when the sender groups by alert name only.
 func TestSameRuleOnOtherObjectsDoesNotReopen(t *testing.T) {

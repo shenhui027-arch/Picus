@@ -332,7 +332,7 @@ export const kubeKey = (cluster: number) => ['kube', cluster];
 const clustersKey = ['kube', 'clusters'];
 
 export function useClusters() {
-  return useQuery({ queryKey: clustersKey, queryFn: () => api<{ items: Cluster[] | null; total: number }>('/kube/clusters'), refetchInterval: 60_000 });
+  return useQuery({ queryKey: clustersKey, queryFn: () => api<{ items: Cluster[] | null; total: number }>('/kube/clusters'), refetchInterval: viewRefresh });
 }
 
 /** The view queries of a cluster: refreshed every 15 seconds, the last answer kept on screen meanwhile. */

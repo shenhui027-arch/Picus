@@ -483,7 +483,17 @@ func (s *Service) refreshPrimary(ctx context.Context, tx pgx.Tx, f fuser, groupI
 		return err
 	}
 	if current != nil && *current == top.ID {
-		return nil
+		encoded, _ := json.Marshal(why)
+		var unchanged bool
+		if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT incident_id = $2 AND detail->'reason' = $3::jsonb
+			FROM fault_group_log WHERE group_id = $1 AND kind = 'primary' ORDER BY id DESC LIMIT 1), false)`,
+			groupID, top.ID, string(encoded)).Scan(&unchanged); err != nil {
+			return fmt.Errorf("load last primary decision: %w", err)
+		}
+		if unchanged {
+			return nil
+		}
+		return logGroup(ctx, tx, groupID, "primary", &top.ID, "", map[string]any{"reason": why})
 	}
 	if _, err := tx.Exec(ctx, `UPDATE fault_groups SET primary_incident_id = $2, primary_pinned = false WHERE id = $1`, groupID, top.ID); err != nil {
 		return fmt.Errorf("set fault group primary: %w", err)
@@ -493,6 +503,41 @@ func (s *Service) refreshPrimary(ctx context.Context, tx pgx.Tx, f fuser, groupI
 		detail["from"] = *current
 	}
 	return logGroup(ctx, tx, groupID, "primary", &top.ID, "", detail)
+}
+
+// RefreshLegacyPrimaryReasons re-evaluates groups whose latest recorded decision still describes
+// a single member. The original decisions are retained in the log.
+func (s *Service) RefreshLegacyPrimaryReasons(ctx context.Context) error {
+	rows, err := s.pool.Query(ctx, `SELECT g.id FROM fault_groups g
+		WHERE NOT g.primary_pinned AND g.primary_incident_id IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM fault_group_members m
+		              WHERE m.group_id = g.id AND m.incident_id <> g.primary_incident_id)
+		  AND (SELECT detail->'reason'->>'code' FROM fault_group_log
+		       WHERE group_id = g.id AND kind = 'primary' ORDER BY id DESC LIMIT 1) = 'primary_only'
+		ORDER BY g.id`)
+	if err != nil {
+		return fmt.Errorf("find fault groups with stale primary reasons: %w", err)
+	}
+	groups, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil || len(groups) == 0 {
+		return err
+	}
+	f := s.fuser(ctx)
+	for _, id := range groups {
+		if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(fusionLock)); err != nil {
+				return fmt.Errorf("lock fault groups: %w", err)
+			}
+			err := s.refreshPrimary(ctx, tx, f, id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil // the group was merged or removed
+			}
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // refreshImpact picks the eligible member nearest an entry service, the smaller id on a tie.

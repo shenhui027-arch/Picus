@@ -140,3 +140,32 @@ func TestReportPageUsesMaskedFactsAndRetainsLegacyCopy(t *testing.T) {
 		t.Fatalf("missing resolved RCA candidates: %+v", snapshot.Blocks)
 	}
 }
+
+func TestReportPageGapCountUsesOnlySavedReportGaps(t *testing.T) {
+	r := Report{
+		ID: 2, IncidentID: 5, Status: StatusInconclusive,
+		Gaps: []string{"没有内存曲线"}, SystemGaps: []Gap{{Code: "tools_missing"}},
+	}
+	doc, snapshot, err := buildReportPage(r, nil, "数据库连接告警", "db", "zh-CN", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(doc.Blocks, func(b pages.Block) bool {
+		return b.Key == "gaps" && slices.ContainsFunc(b.Items, func(i pages.Item) bool {
+			return i.LabelKey == "pages.gaps.topology_unavailable"
+		})
+	}) {
+		t.Fatal("the page should still flag the missing topology")
+	}
+	for _, block := range snapshot.Blocks {
+		if block.Key != "metrics" {
+			continue
+		}
+		for _, field := range block.Data.(map[string]any)["items"].([]pages.ResolvedField) {
+			if field.Pick == "gap_count" && field.Value == float64(2) {
+				return
+			}
+		}
+	}
+	t.Fatalf("want two persisted report gaps: %+v", snapshot.Blocks)
+}

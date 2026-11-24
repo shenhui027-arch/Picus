@@ -248,6 +248,12 @@ func clusterAssets(clusters []kube.ClusterSummary, ok bool) (Asset, Asset, Asset
 	var nodesKnown, podsKnown, worstNodes, worstPods int
 	for _, s := range clusters {
 		c.Total++
+		if s.Unchecked {
+			c.Unknown++
+			c.Issues = append(c.Issues, Issue{s.Name, "unknown"})
+			n.Partial, p.Partial = true, true
+			continue
+		}
 		if s.Err != nil {
 			if c.Bad == 0 {
 				c.Focus = s.ID
