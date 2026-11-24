@@ -26,7 +26,7 @@ func diagnosticVerified(s Scenario, st agent.Step) bool {
 			(st.Span == nil || (st.Span.Start.IsZero() || !at.Before(st.Span.Start)) &&
 				(st.Span.End.IsZero() || !at.After(st.Span.End)))
 	}
-	body := []byte(cmp.Or(st.FullResult, st.Result))
+	body := []byte(st.ResultContent())
 	switch st.Name {
 	case "get_tcp_info":
 		var obs struct {
