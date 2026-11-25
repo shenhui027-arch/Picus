@@ -803,6 +803,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	} else {
 		var suggestOnly bool
 		f.outcome, res, steps, suggestOnly = settleRun(res, steps, run)
+		base.supplement(&f.outcome, res, detail.Group, m.loc)
 		if m.pages != nil && reportPageStatus(f.status) {
 			pageCtx, done := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 			pageSteps = m.completePageSteps(pageCtx, steps, f.outcome)

@@ -44,9 +44,19 @@ func (r *run) budget(l *loop) (out outcome, stopped bool) {
 		return outcome{}, false
 	}
 	used := r.usage.InputTokens
-	if !r.closing && used >= limit*closeAtPercent/100 {
-		r.closing = true
-		r.emit(Event{Type: EventNotice, Message: "调查的 token 预算即将用完，已进入结案轮。"})
+	reserve := r.limits.ReserveFinalTurn && l.parent == nil && l.final != nil
+	if !r.closing {
+		closeNow := used >= limit*closeAtPercent/100
+		if reserve && !closeNow {
+			parts := measure(l.system, r.specs(l), l.messages, l.prefetch)
+			// Another evidence turn and the submission both send this context. Results
+			// from another tool call can only make the following turn larger.
+			closeNow = max(l.estimate(parts.total()), 1) > (limit-used)/2
+		}
+		if closeNow {
+			r.closing = true
+			r.emit(Event{Type: EventNotice, Message: "调查的 token 预算即将用完，已进入结案轮。"})
+		}
 	}
 	if !r.closing {
 		return outcome{}, false
@@ -56,6 +66,10 @@ func (r *run) budget(l *loop) (out outcome, stopped bool) {
 	}
 	// A specialist may have reached the threshold before the coordinator's next turn.
 	const closingPrompt = "closing_prompt"
+	if used >= limit && l.final != nil && (!reserve || r.notified[closingPrompt]) {
+		r.notice(l, StopBudget)
+		return outcome{status: StatusLimit, stop: StopBudget}, true
+	}
 	if !r.notified[closingPrompt] {
 		r.notified[closingPrompt] = true
 		l.messages = append(l.messages, llm.Message{
@@ -63,10 +77,6 @@ func (r *run) budget(l *loop) (out outcome, stopped bool) {
 			Text:    fmt.Sprintf(msgClosing, l.finalName()),
 			MidTurn: true,
 		})
-	}
-	if used >= limit && l.final != nil {
-		r.notice(l, StopBudget)
-		return outcome{status: StatusLimit, stop: StopBudget}, true
 	}
 	return outcome{}, false
 }

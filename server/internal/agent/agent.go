@@ -198,6 +198,9 @@ type Limits struct {
 	// and other calls are no longer carried out (closing.go). A run with a FinalTool still without an
 	// answer once all of it is spent ends as StopBudget. 0: no budget.
 	MaxInputTokens int
+	// ReserveFinalTurn leaves room for a submission in short runs, even if one request
+	// overshoots the estimate and the closing turn has not been sent yet.
+	ReserveFinalTurn bool
 }
 
 // Run kinds.

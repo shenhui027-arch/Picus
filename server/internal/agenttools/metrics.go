@@ -238,7 +238,7 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 	var targets []agent.Target
 	for i, item := range resp.Items {
 		targets = appendTarget(targets, item.Labels)
-		view := t.describeSeries(item.Labels, item.Points, resp.Step)
+		view := t.describeSeries(item.Labels, item.Points, resp.Step, win)
 		if view.lastValue != nil && (latestMax == nil || *view.lastValue > *latestMax) {
 			latestMax = view.lastValue
 		}
@@ -367,16 +367,25 @@ type promSeries struct {
 
 // seriesView is one series boiled down to what a model can reason about.
 type seriesView struct {
-	Labels     map[string]string `json:"labels"`
-	Points     int               `json:"points"`
-	NullPoints int               `json:"null_points,omitempty"`
-	First      any               `json:"first,omitempty"`
-	Last       any               `json:"last,omitempty"`
-	Min        any               `json:"min,omitempty"`
-	Max        any               `json:"max,omitempty"`
-	Avg        any               `json:"avg,omitempty"`
-	Samples    [][2]any          `json:"samples,omitempty"`
-	Changes    [][2]any          `json:"changes,omitempty"`
+	Labels          map[string]string `json:"labels"`
+	Points          int               `json:"points"`
+	NullPoints      int               `json:"null_points,omitempty"`
+	First           any               `json:"first,omitempty"`
+	Last            any               `json:"last,omitempty"`
+	Min             any               `json:"min,omitempty"`
+	Max             any               `json:"max,omitempty"`
+	Avg             any               `json:"avg,omitempty"`
+	Samples         [][2]any          `json:"samples,omitempty"`
+	Changes         [][2]any          `json:"changes,omitempty"`
+	DataGaps        []seriesGap       `json:"data_gaps,omitempty"`
+	OmittedDataGaps int               `json:"omitted_data_gaps,omitempty"`
+}
+
+// Start and End are the first and last missing evaluation timestamps, inclusive.
+type seriesGap struct {
+	Start      string  `json:"start"`
+	End        string  `json:"end"`
+	NextSample *[2]any `json:"next_sample,omitempty"`
 }
 
 type describedSeries struct {
@@ -384,7 +393,7 @@ type describedSeries struct {
 	lastValue *float64
 }
 
-func (t *toolset) describeSeries(labels map[string]string, points [][2]*float64, step int) describedSeries {
+func (t *toolset) describeSeries(labels map[string]string, points [][2]*float64, step int, win window) describedSeries {
 	if labels == nil {
 		labels = map[string]string{}
 	}
@@ -402,6 +411,28 @@ func (t *toolset) describeSeries(labels map[string]string, points [][2]*float64,
 		}
 		valid = append(valid, sample{index: i, ms: *p[0], value: *p[1]})
 	}
+	stepMS := float64(step) * 1000
+	if step > 0 {
+		next := float64(win.start.UnixMilli())
+		last := next + math.Floor((float64(win.end.UnixMilli())-next)/stepMS)*stepMS
+		for _, s := range valid {
+			if s.ms-next >= stepMS {
+				view.DataGaps = append(view.DataGaps, seriesGap{
+					Start: t.formatMillis(next), End: t.formatMillis(s.ms - stepMS),
+					NextSample: &[2]any{t.formatMillis(s.ms), number(s.value)},
+				})
+			}
+			next = s.ms + stepMS
+		}
+		if next <= last {
+			view.DataGaps = append(view.DataGaps, seriesGap{Start: t.formatMillis(next), End: t.formatMillis(last)})
+		}
+		const maxDataGaps = 10
+		if len(view.DataGaps) > maxDataGaps {
+			view.OmittedDataGaps = len(view.DataGaps) - maxDataGaps
+			view.DataGaps = append(view.DataGaps[:maxDataGaps/2], view.DataGaps[len(view.DataGaps)-maxDataGaps/2:]...)
+		}
+	}
 	described := describedSeries{seriesView: view}
 	if len(valid) == 0 {
 		return described
@@ -413,7 +444,6 @@ func (t *toolset) describeSeries(labels map[string]string, points [][2]*float64,
 	// A state (up/down, running/stopped: a few distinct values) gets the exact points around each
 	// change and each gap, which even sampling may miss; a value that keeps varying does not.
 	const maxChangesShown, maxStates = 20, 4
-	stepMS := float64(step) * 1000
 	gap := func(prev, next sample) bool {
 		return next.index > prev.index+1 || (step > 0 && next.ms-prev.ms > 1.5*stepMS)
 	}

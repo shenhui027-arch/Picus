@@ -428,6 +428,52 @@ func TestPromQLRangeGivesTheChangesOfAState(t *testing.T) {
 	}
 }
 
+func TestPromQLRangePreservesDataGapsInTheDigest(t *testing.T) {
+	start := testNow.Add(-15 * time.Minute)
+	at := func(i int) time.Time { return start.Add(time.Duration(i) * 15 * time.Second) }
+	var points []string
+	for i := 1; i < 60; i++ {
+		if i >= 20 && i <= 24 {
+			continue
+		}
+		value := strconv.Itoa(i)
+		if i == 19 {
+			value = "null"
+		}
+		points = append(points, fmt.Sprintf("[%d,%s]", at(i).UnixMilli(), value))
+	}
+	body := `{"items":[{"labels":{"mountpoint":"/var/log/app"},"points":[` + strings.Join(points, ",") + `]}],"step":15}`
+	fake := newFake(map[string]reply{promRange: ok(body)})
+	res, out := mustRun(t, fake, "query_promql", `{"query":"disk_used_percent","lookback_minutes":15}`)
+	check := func(out map[string]any) {
+		t.Helper()
+		series := asMap(t, asList(t, out["series"])[0])
+		gaps := asList(t, series["data_gaps"])
+		want := [][2]int{{0, 0}, {19, 24}, {60, 60}}
+		if len(gaps) != len(want) {
+			t.Fatalf("gaps = %v", gaps)
+		}
+		for i, span := range want {
+			gap := asMap(t, gaps[i])
+			if gap["start"] != at(span[0]).Format(time.RFC3339) || gap["end"] != at(span[1]).Format(time.RFC3339) {
+				t.Errorf("gap %d = %v", i, gap)
+			}
+		}
+		next := asList(t, asMap(t, gaps[1])["next_sample"])
+		if len(next) != 2 || next[0] != at(25).Format(time.RFC3339) || next[1] != float64(25) {
+			t.Errorf("first sample after the gap = %v", next)
+		}
+	}
+	check(out)
+	tool := toolNamed(t, Builtin(fake.handler(), nil, func() time.Time { return testNow }), "query_promql")
+	short, _, ok := tool.Digest(res.Content)
+	if !ok {
+		t.Fatal("expected a digest of the range result")
+	}
+	res.Content = short
+	check(content(t, res))
+}
+
 // Spans whose clock disagrees with their parent's are shown with how far off they are and said so,
 // and offsets keep their milliseconds however large (drill F-02: every offset read 86621700, a day's
 // worth rounded to six digits, so no span could be told from the next).

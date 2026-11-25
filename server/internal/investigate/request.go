@@ -62,6 +62,7 @@ func NewRequest(b Setup) agent.Request {
 		b.Tools = followupTools(b.Tools)
 		b.Notes, b.DelegateBrief, b.ProposeActions = "", "", false
 		b.Limits.MaxInputTokens = min(cmp.Or(b.Limits.MaxInputTokens, 30000), 30000)
+		b.Limits.ReserveFinalTurn = true
 		b.Limits.MaxDuration = min(cmp.Or(b.Limits.MaxDuration, 90*time.Second), 90*time.Second)
 		b.Limits.MaxFinalRejections = min(cmp.Or(b.Limits.MaxFinalRejections, 2), 2)
 	}

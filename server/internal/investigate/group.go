@@ -19,6 +19,7 @@ import (
 	"picus/internal/incidents"
 	"picus/internal/jobs"
 	"picus/internal/llm"
+	"picus/internal/redact"
 	"picus/internal/textutil"
 )
 
@@ -526,7 +527,7 @@ func memberLine(g *incidents.Group, gm incidents.GroupMember, loc *time.Location
 	if gm.EpisodeStartedAt != nil {
 		started = *gm.EpisodeStartedAt
 	}
-	fmt.Fprintf(&b, "，开始 %s", started.In(loc).Format(time.RFC3339))
+	fmt.Fprintf(&b, "，触发 %s", started.In(loc).Format(time.RFC3339))
 	if gm.ResolvedAt != nil {
 		fmt.Fprintf(&b, "，恢复 %s", gm.ResolvedAt.In(loc).Format(time.RFC3339))
 	}
@@ -595,6 +596,7 @@ func groupMessage(d incidentDetail, previous *Report, why string, loc *time.Loca
 type followupBase struct {
 	Previous Report
 	Covered  []int64
+	Joined   int64
 }
 
 // lightFollowup tells whether a follow-up for why starts from the report it follows: a member joined
@@ -605,7 +607,43 @@ func lightFollowup(why string) bool { return why == "joined_after" }
 const maxCarriedEvidence = 12
 
 // promptLightFollowup closes what a light follow-up is told of the report it follows.
-const promptLightFollowup = "先用预取和系统补充的组内告警与上份报告核对。按对象、时间、拓扑方向和证据逐条写 related，关系用 symptom、cause、unrelated 或 unknown。新告警符合已有解释时，直接提交补记并注明沿用哪份报告的结论。上份报告的引用号属于历史证据；本次引用号只指本次观察，不能把旧发现写成新观察。只有存在冲突或缺少判别证据时，才针对新事件的对象和冲突时段做少量只读取证。无法核实的写入缺口；如需完整重查，记录原因。"
+const promptLightFollowup = "用预取和系统补充的组内告警核对上份报告。提交补记时在 headline 概括关联，在 related 逐条写新告警、触发时间和同因依据，关系用 symptom、cause、unrelated 或 unknown。符合已有解释就直接提交并注明沿用的报告；旧报告的引用号不能作为本次引用。只有存在冲突或缺少判别证据时才补查。收尾时按已有证据提交，无法判断的写 unknown 并在 gaps 说明缺口。"
+
+// supplement records observed arrivals when a light follow-up has no accepted submission.
+func (base *followupBase) supplement(out *outcome, res agent.Result, group *incidents.Group, loc *time.Location) {
+	if base == nil || group == nil || res.Final != nil || out.status != StatusInconclusive {
+		return
+	}
+	prior := fmt.Sprintf("报告 #%d 记录的故障", base.Previous.ID)
+	if base.Previous.RootCause != "" {
+		cause, _ := redact.String(textutil.ClipRunes(base.Previous.RootCause, maxTimelineText))
+		prior = fmt.Sprintf("报告 #%d 所述的根因「%s」", base.Previous.ID, cause)
+	}
+	var notes []string
+	for _, gm := range group.Members {
+		if slices.Contains(base.Covered, gm.ID) {
+			continue
+		}
+		notice, _ := redact.String(memberLine(group, gm, loc))
+		note := fmt.Sprintf("%s。已有证据不足以确认是否与%s同因。", notice, prior)
+		if gm.ID == base.Joined {
+			notes = append([]string{note}, notes...)
+		} else {
+			notes = append(notes, note)
+		}
+	}
+	if len(notes) == 0 {
+		return
+	}
+	out.headline = "新增组内告警已记录，同因待核实"
+	out.gaps = append(notes, out.gaps...)
+	if len(out.gaps) > maxGaps {
+		out.gaps = out.gaps[:maxGaps]
+		if !slices.Contains(out.truncated, "gaps") {
+			out.truncated = append(out.truncated, "gaps")
+		}
+	}
+}
 
 // carriedEvidence gives a supplement the previous findings and their time window.
 func carriedEvidence(previous Report, loc *time.Location) string {
@@ -674,7 +712,7 @@ func (m *Module) groupContext(ctx context.Context, reportID int64, d incidentDet
 	}
 	var base *followupBase
 	if previous != nil && lightFollowup(why) {
-		base = &followupBase{Previous: *previous}
+		base = &followupBase{Previous: *previous, Joined: joined}
 		if d.Group != nil {
 			for _, gm := range d.Group.Members {
 				if gm.ID != joined && looked(*previous, gm) &&

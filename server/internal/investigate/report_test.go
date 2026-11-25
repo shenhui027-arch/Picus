@@ -971,6 +971,27 @@ func TestIncidentMessageIsRedacted(t *testing.T) {
 	}
 }
 
+func TestIncidentMessageGivesActualAlertFiringsForThisEpisode(t *testing.T) {
+	start := time.Date(2026, 11, 25, 6, 1, 0, 0, time.UTC)
+	low := start.Add(8 * time.Minute)
+	setup := Setup{
+		Incident: incidents.Incident{StartedAt: start.Add(-2 * time.Hour), LastSeenAt: low.Add(time.Minute)},
+		Timeline: []incidents.TimelineEntry{{Kind: "system", Code: incidents.TimelineReopened, At: start}},
+		Alerts: []incidents.Alert{
+			{Name: "OldDiskAlert", StartsAt: start.Add(-2 * time.Hour)},
+			{Name: "HostDiskSpaceCritical", StartsAt: start},
+			{Name: "HostDiskSpaceLow", StartsAt: low},
+		},
+		Location: time.UTC,
+	}
+	got := NewRequest(setup).History[0].Text
+	const firings = `[{"name":"HostDiskSpaceCritical","starts_at":"2026-11-25T06:01:00Z"},{"name":"HostDiskSpaceLow","starts_at":"2026-11-25T06:09:00Z"}]`
+	if !strings.Contains(got, firings) || strings.Contains(got, "OldDiskAlert") ||
+		!strings.Contains(got, "最近收到告警通知："+low.Add(time.Minute).Format(time.RFC3339)) {
+		t.Fatalf("message = %s", got)
+	}
+}
+
 func TestIncidentMessageAddsAlertNotes(t *testing.T) {
 	setup := Setup{
 		Incident: incidents.Incident{Description: "磁盘将满", Labels: map[string]string{"service": "db"}},

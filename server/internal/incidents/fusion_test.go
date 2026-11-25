@@ -910,11 +910,11 @@ func TestCorrectionsAreRespected(t *testing.T) {
 		t.Fatalf("remove again: %d", rec.Code)
 	}
 
-	// Recovering and firing again does not put it back.
+	// Reopening inside the fusion window keeps the operator's correction.
 	e.mustSend(resolved(disk))
-	e.mustSend(firing("DiskFull", "fp2", t0.Add(time.Hour), "host", "node-1"))
-	if got := e.incidentOf("DiskFull", "node-1").GroupID; got == original {
-		t.Fatal("removed incident put back by the rules")
+	e.mustSend(firing("DiskFull", "fp2", t0.Add(3*time.Minute), "host", "node-1"))
+	if got := e.incidentOf("DiskFull", "node-1"); got.ID != b.ID || got.GroupID != detail.Group.ID || got.Status != StatusFiring {
+		t.Fatalf("reopening did not keep the incident in its corrected group: %+v", got)
 	}
 	// A new incident on the same host still joins the original group.
 	e.mustSend(firing("MemoryHigh", "fp3", t0.Add(2*time.Minute), "host", "node-1"))
