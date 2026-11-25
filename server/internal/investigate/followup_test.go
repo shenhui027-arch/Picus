@@ -4,9 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -17,22 +16,33 @@ import (
 	"picus/internal/llm/llmtest"
 )
 
-// A follow-up for a member that joined later starts from the report it follows: it is told that
-// report's evidence and window, and the opening looks up only the concurrent alerts.
-func TestLightFollowupStartsFromThePreviousReport(t *testing.T) {
+func TestLightFollowupStartsFromTheBaselineReport(t *testing.T) {
 	start, end := time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC), time.Date(2026, 11, 13, 9, 30, 0, 0, time.UTC)
-	previous := Report{ID: 7, Status: StatusAwaitingReview, RootCause: "主库磁盘满", WindowStart: &start, WindowEnd: &end,
-		Evidence: []Evidence{{Ref: "E3", Tool: "query_promql", Finding: "磁盘使用率 09:05 起到 100%"}}}
-	base := &followupBase{Previous: previous}
-	text := groupMessage(incidentDetail{}, &previous, "joined_after", time.UTC, base)
-	if !strings.Contains(text, "- query_promql：磁盘使用率 09:05 起到 100%") || !strings.Contains(text, "2026-11-13T09:00:00Z") {
-		t.Fatalf("message:\n%s", text)
+	primary := incidents.Incident{ID: 9, Service: "db"}
+	detail := incidentDetail{Incident: primary, Group: &incidents.Group{PrimaryID: primary.ID,
+		Members: []incidents.GroupMember{{Incident: primary}, {Incident: incidents.Incident{ID: 10}}, {Incident: incidents.Incident{ID: 11}}}}}
+	first := Report{ID: 7, Trigger: "auto", IncidentID: primary.ID, Status: StatusAwaitingReview, RootCause: "主库磁盘满",
+		WindowStart: &start, WindowEnd: &end, Evidence: []Evidence{{Ref: "E73", Tool: "query_promql", Finding: "磁盘使用率 09:05 起到 100%"}}}
+	second := Report{ID: 8, Trigger: triggerFollowup, IncidentID: primary.ID, Status: StatusInconclusive,
+		ReasonParams: map[string]any{"previous": 7.0, "why": "joined_after", paramSeen: []any{9.0, 10.0}}}
+	third := Report{ID: 9, Trigger: triggerFollowup, IncidentID: primary.ID,
+		ReasonParams: map[string]any{"previous": 8.0, "why": "joined_after", "joined": 11.0}}
+	reports := map[int64]Report{first.ID: first, second.ID: second}
+	load := func(id int64) (Report, error) { return reports[id], nil }
+	message, base := followupContext(third, detail, time.UTC, load)
+	for _, want := range []string{"上一份调查报告 #8", "基线报告 #7", first.RootCause, first.Evidence[0].Finding, start.Format(time.RFC3339), end.Format(time.RFC3339)} {
+		if !strings.Contains(message, want) {
+			t.Errorf("message lacks %q:\n%s", want, message)
+		}
+	}
+	if strings.Contains(message, first.Evidence[0].Ref) || base == nil || base.Baseline.ID != first.ID || !slices.Equal(base.Covered, []int64{9, 10}) {
+		t.Fatalf("baseline: %+v, message:\n%s", base, message)
 	}
 	var tools []agent.Tool
 	for _, name := range []string{overviewTool, candidatesTool, concurrentTool} {
 		tools = append(tools, agent.Tool{Name: name})
 	}
-	req := NewRequest(Setup{Incident: incidents.Incident{ID: 9, Service: "db"}, Tools: tools, Started: end, Followup: base})
+	req := NewRequest(Setup{Incident: primary, Context: message, Tools: tools, Started: end, Followup: base})
 	if len(req.Prefetch) != 1 || req.Prefetch[0].Name != concurrentTool {
 		t.Fatalf("prefetch %+v", req.Prefetch)
 	}
@@ -40,9 +50,27 @@ func TestLightFollowupStartsFromThePreviousReport(t *testing.T) {
 		!req.NoDelegation || req.Limits.MaxInputTokens > 30000 || !strings.Contains(req.Instructions, promptLightFollowup) {
 		t.Fatalf("supplement uses the full investigation scope: %+v", req)
 	}
-	if lightFollowup("primary_changed") {
-		t.Fatal("a changed primary is investigated afresh")
-	}
+	t.Run("new round", func(t *testing.T) {
+		newRound := second
+		newRound.Trigger = "auto"
+		reports[second.ID] = newRound
+		message, base := followupContext(third, detail, time.UTC, load)
+		if base == nil || base.Baseline.ID != newRound.ID || strings.Contains(message, first.RootCause) {
+			t.Fatalf("new round used the old baseline:\n%s", message)
+		}
+		reports[second.ID] = second
+	})
+	t.Run("changed primary after queueing", func(t *testing.T) {
+		detail.Group.PrimaryID = 10
+		reanchored := second
+		reanchored.IncidentID = detail.Group.PrimaryID
+		reanchored.ReasonParams = map[string]any{"previous": 7.0, "why": "joined_after", paramInvestigationPrimary: 9.0}
+		reports[second.ID] = reanchored
+		message, base := followupContext(third, detail, time.UTC, load)
+		if base != nil || strings.Contains(message, "基线报告") || strings.Contains(message, first.RootCause) {
+			t.Fatalf("changed primary used the old baseline:\n%s", message)
+		}
+	})
 }
 
 func TestLightFollowupSharesThreeEvidenceReads(t *testing.T) {
@@ -68,7 +96,7 @@ func TestLightFollowupRecordsNewAlertWhenBudgetRunsOut(t *testing.T) {
 	primary := incidents.Incident{ID: 66, Title: "HostDiskSpaceCritical", StartedAt: started.Add(-8 * time.Minute)}
 	joined := incidents.Incident{ID: 67, Title: "HostDiskSpaceLow", StartedAt: started}
 	group := &incidents.Group{PrimaryID: primary.ID, Members: []incidents.GroupMember{{Incident: primary}, {Incident: joined}}}
-	base := &followupBase{Previous: Report{ID: 7, RootCause: "小容量卷写满"}, Covered: []int64{primary.ID}, Joined: joined.ID}
+	base := &followupBase{Baseline: Report{ID: 7, RootCause: "小容量卷写满"}, Covered: []int64{primary.ID}, Joined: joined.ID}
 
 	// The first response overshoots the cap. The agent must still get a closing turn.
 	query := call("query_promql", nil)
@@ -96,50 +124,82 @@ func TestLightFollowupRecordsNewAlertWhenBudgetRunsOut(t *testing.T) {
 		len(out.evidence) != 1 || out.evidence[0].Tool != "query_promql" {
 		t.Fatalf("supplement: %+v", out)
 	}
-	for _, text := range []string{"HostDiskSpaceLow", started.Format(time.RFC3339), "已有证据不足以确认", "报告 #7", "同因"} {
+	for _, text := range []string{"HostDiskSpaceLow", started.Format(time.RFC3339), "已有证据不足以确认", "报告 #7 所述的根因「小容量卷写满」", "同因"} {
 		if !strings.Contains(out.gaps[0], text) {
 			t.Errorf("supplement %q missing %q", out.gaps[0], text)
 		}
 	}
 }
 
-// A member that joins after a report with evidence is followed up from that report: the follow-up is
-// told its findings and does not look the group over again.
-func TestLateJoinerFollowUpStartsFromTheReport(t *testing.T) {
-	var mu sync.Mutex
-	var followup *llm.Request
-	cluster := unique("main-db")
-	db := func(n int) string { return fmt.Sprintf("db-%d.%s:5432", n, cluster) }
-	ref := regexp.MustCompile(`^\[(E\d+)\] 工具 query_promql`)
-	model := llmtest.NewFunc(func(_ int, req llm.Request) llmtest.Step {
-		mu.Lock()
-		defer mu.Unlock()
-		if strings.Contains(req.Messages[0].Text, "补充调查") {
-			if followup == nil {
-				followup = &req
+func TestConsecutiveFollowupsKeepTheBaseline(t *testing.T) {
+	const cause = "CPU 饱和导致请求超时"
+	const finding = "故障窗口内 CPU 使用率升至 98%"
+	const gap = "新告警报告 CPU 空闲，缺少对应时点的 CPU 观测，无法判断是否同因"
+	for _, tc := range []struct {
+		name, rule, relation string
+	}{
+		{"consistent", "CPUThrottling", RelationSymptom},
+		{"conflicting", "HighCPUIdle", RelationUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := unique("node")
+			now := time.Now().Add(-time.Minute).Truncate(time.Second)
+			windowStart, windowEnd := now.Add(-time.Minute), now.Add(time.Minute)
+			initial := llmtest.NewScripted(call("query_promql", nil), call(submitName, map[string]any{
+				"conclusion": conclusionRootCause, "root_cause": cause, "object": host,
+				"window_start": windowStart.Format(time.RFC3339), "window_end": windowEnd.Format(time.RFC3339),
+				"evidence": []map[string]string{{"ref": "E1", "finding": finding}},
+			}))
+			setup(t, initial)
+			endEarlierIncidents(t)
+			primary := alert(t, "HostTimeout", now, false, "host", host, "severity", "critical")
+			first := settled(t, primary)
+			if first.RootCause != cause || len(first.Evidence) != 1 {
+				t.Fatalf("initial report: %+v", first)
 			}
-			return gapsOnly(db(2))
-		}
-		if last := req.Messages[len(req.Messages)-1]; last.Role == llm.RoleTool {
-			if m := ref.FindStringSubmatch(last.Text); m != nil {
-				return submit(conclusionInconclusive, "", m[1])
+			testModule.noConcurrentPrefetch = false
+			arrive := func(rule string, offset time.Duration, relation, reason string, gaps []string) (int64, Report, []llm.Request) {
+				ready := make(chan struct{})
+				var id int64
+				model := llmtest.NewFunc(func(_ int, req llm.Request) llmtest.Step {
+					<-ready
+					if message := req.Messages[0].Text; !strings.Contains(message, finding) || !strings.Contains(message, rule) {
+						return judge(rel(id, RelationUnknown, "缺少基线观察或新增告警"))
+					}
+					return call(submitName, map[string]any{
+						"conclusion": conclusionInconclusive, "headline": "已核对新增告警",
+						"gaps": gaps, "related": []any{rel(id, relation, reason)},
+					})
+				})
+				testModels.set(model)
+				id = alert(t, rule, now.Add(offset), false, "host", host, "severity", "warning")
+				close(ready)
+				report := settled(t, primary)
+				if report.Trigger != triggerFollowup || report.IncidentID != primary || report.RootCause != "" || len(report.Evidence) != 0 {
+					t.Fatalf("supplement for %s: %+v", rule, report)
+				}
+				return id, report, model.Requests()
 			}
-		}
-		return call("query_promql", map[string]any{})
-	})
-	setup(t, model)
-	now := time.Now().Add(-time.Minute)
-	a := alert(t, "InstanceDown", now, false, "instance", db(1), "replicaset", cluster, "namespace", "data", "severity", "critical")
-	if first := settled(t, a); len(first.Evidence) == 0 {
-		t.Fatalf("first report has no evidence: %+v", first)
-	}
-	alert(t, "RoleChanged", now.Add(2*time.Second), false, "instance", db(2), "replicaset", cluster, "namespace", "data")
-	if r := settled(t, a); r.Trigger != triggerFollowup {
-		t.Fatalf("follow-up: %+v", r)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if followup == nil || !strings.Contains(followup.Messages[0].Text, "上一份报告的依据") || strings.Contains(followup.Messages[0].Text, "[E1] 工具 log_overview") {
-		t.Fatalf("follow-up was not told the report it follows: %+v", followup)
+			source := fmt.Sprintf("沿用报告 #%d", first.ID)
+			_, second, _ := arrive("HighLoad", 2*time.Second, RelationSymptom, source+" 的 CPU 饱和观察", []string{})
+			reason, gaps := source+" 的 CPU 饱和观察，新增节流告警相符", []string{}
+			if tc.relation == RelationUnknown {
+				reason, gaps = gap, []string{gap}
+			}
+			id, third, requests := arrive(tc.rule, 4*time.Second, tc.relation, reason, gaps)
+			if third.ID <= second.ID || len(requests) != 1 {
+				t.Fatalf("second supplement: %+v, model turns: %d", third, len(requests))
+			}
+			for _, want := range []string{fmt.Sprintf("上一份调查报告 #%d", second.ID), fmt.Sprintf("基线报告 #%d", first.ID),
+				cause, finding, windowStart.In(testModule.loc).Format(time.RFC3339), windowEnd.In(testModule.loc).Format(time.RFC3339)} {
+				if !strings.Contains(requests[0].Messages[0].Text, want) {
+					t.Errorf("the second supplement was not told %q", want)
+				}
+			}
+			judgment := judgmentsOf(t, third.ID)[id]
+			if judgment.Relation != tc.relation || judgment.Reason != reason || len(judgment.Refs) != 0 || !slices.Equal(third.Gaps, gaps) {
+				t.Fatalf("judgment: %+v, gaps: %v", judgment, third.Gaps)
+			}
+		})
 	}
 }

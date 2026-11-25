@@ -831,6 +831,9 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			}
 		}
 		f.reasonParams = withParam(f.reasonParams, paramSeen, seen)
+		if detail.Group != nil {
+			f.reasonParams = withParam(f.reasonParams, paramInvestigationPrimary, detail.Group.PrimaryID)
+		}
 	}
 	if len(problems) > 0 {
 		f.systemGaps = append([]Gap{{Code: "tools_missing"}}, f.systemGaps...)

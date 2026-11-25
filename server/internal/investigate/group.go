@@ -575,26 +575,27 @@ func groupMessage(d incidentDetail, previous *Report, why string, loc *time.Loca
 	if previous != nil {
 		reason := map[string]string{"primary_changed": "故障组的主事件变了", "joined_after": "故障组在上次调查完成后加入了新成员，上次调查没有看过它"}[why]
 		fmt.Fprintf(&b, "\n这是对故障组的补充调查（%s）。上一份调查报告 #%d（状态 %s）", reason, previous.ID, previous.Status)
-		if conclusion := conclusionText(*previous); conclusion != "" {
-			fmt.Fprintf(&b, "的结论：%s", textutil.ClipRunes(conclusion, maxDescription))
-			if previous.Object != "" {
-				fmt.Fprintf(&b, "（对象 %s）", previous.Object)
-			}
-		} else {
-			b.WriteString("没有得出根因")
-		}
-		b.WriteString("。它是背景，不是结论：请核对之后加入的事件，结论需要修正时以本次的证据为准。\n")
 		if base != nil {
-			b.WriteString(carriedEvidence(base.Previous, loc))
+			b.WriteString("。\n")
+			b.WriteString(carriedEvidence(base.Baseline, loc))
+		} else {
+			if conclusion := conclusionText(*previous); conclusion != "" {
+				fmt.Fprintf(&b, "的结论：%s", textutil.ClipRunes(conclusion, maxDescription))
+				if previous.Object != "" {
+					fmt.Fprintf(&b, "（对象 %s）", previous.Object)
+				}
+			} else {
+				b.WriteString("没有得出根因")
+			}
+			b.WriteString("。它是背景，不是结论：请核对之后加入的事件，结论需要修正时以本次的证据为准。\n")
 		}
 	}
 	return strings.TrimSpace(b.String())
 }
 
-// followupBase is what a follow-up starts from when it need not investigate the group afresh: the
-// report it follows, whose conclusion, evidence and window it checks the new members against.
+// followupBase holds the historical report to check against and the members the latest report saw.
 type followupBase struct {
-	Previous Report
+	Baseline Report
 	Covered  []int64
 	Joined   int64
 }
@@ -603,21 +604,23 @@ type followupBase struct {
 // after it. A changed primary is investigated afresh.
 func lightFollowup(why string) bool { return why == "joined_after" }
 
-// maxCarriedEvidence bounds the findings of the earlier report a follow-up is told.
-const maxCarriedEvidence = 12
+const (
+	maxFollowupPredecessors   = 3
+	maxCarriedEvidence        = 12
+	paramInvestigationPrimary = "investigation_primary"
+)
 
-// promptLightFollowup closes what a light follow-up is told of the report it follows.
-const promptLightFollowup = "用预取和系统补充的组内告警核对上份报告。提交补记时在 headline 概括关联，在 related 逐条写新告警、触发时间和同因依据，关系用 symptom、cause、unrelated 或 unknown。符合已有解释就直接提交并注明沿用的报告；旧报告的引用号不能作为本次引用。只有存在冲突或缺少判别证据时才补查。收尾时按已有证据提交，无法判断的写 unknown 并在 gaps 说明缺口。"
+const promptLightFollowup = "用预取和系统补充的组内告警核对基线报告。提交补记时在 headline 概括关联，在 related 逐条写新告警、触发时间和同因依据，关系用 symptom、cause、unrelated 或 unknown。符合基线解释就直接提交并注明来源报告 ID。新断言须用本轮证据，历史引用号不能作为本次引用。只有存在冲突或缺少判别证据时才补查。收尾时按已有证据提交，无法判断的写 unknown 并在 gaps 说明缺口。"
 
 // supplement records observed arrivals when a light follow-up has no accepted submission.
 func (base *followupBase) supplement(out *outcome, res agent.Result, group *incidents.Group, loc *time.Location) {
 	if base == nil || group == nil || res.Final != nil || out.status != StatusInconclusive {
 		return
 	}
-	prior := fmt.Sprintf("报告 #%d 记录的故障", base.Previous.ID)
-	if base.Previous.RootCause != "" {
-		cause, _ := redact.String(textutil.ClipRunes(base.Previous.RootCause, maxTimelineText))
-		prior = fmt.Sprintf("报告 #%d 所述的根因「%s」", base.Previous.ID, cause)
+	prior := fmt.Sprintf("报告 #%d 记录的故障", base.Baseline.ID)
+	if base.Baseline.RootCause != "" {
+		cause, _ := redact.String(textutil.ClipRunes(base.Baseline.RootCause, maxTimelineText))
+		prior = fmt.Sprintf("报告 #%d 所述的根因「%s」", base.Baseline.ID, cause)
 	}
 	var notes []string
 	for _, gm := range group.Members {
@@ -645,17 +648,24 @@ func (base *followupBase) supplement(out *outcome, res agent.Result, group *inci
 	}
 }
 
-// carriedEvidence gives a supplement the previous findings and their time window.
-func carriedEvidence(previous Report, loc *time.Location) string {
+// carriedEvidence summarizes one historical report without importing its citation IDs.
+func carriedEvidence(baseline Report, loc *time.Location) string {
 	var b strings.Builder
-	b.WriteString("上一份报告的依据：\n")
-	for _, e := range previous.Evidence[:min(len(previous.Evidence), maxCarriedEvidence)] {
+	fmt.Fprintf(&b, "基线报告 #%d（历史背景）：\n", baseline.ID)
+	if conclusion := conclusionText(baseline); conclusion != "" {
+		fmt.Fprintf(&b, "结论：%s", textutil.ClipRunes(conclusion, maxDescription))
+		if baseline.Object != "" {
+			fmt.Fprintf(&b, "（对象 %s）", baseline.Object)
+		}
+		b.WriteByte('\n')
+	}
+	for _, e := range baseline.Evidence[:min(len(baseline.Evidence), maxCarriedEvidence)] {
 		line := "- " + e.Tool + "：" + e.Finding
 		fmt.Fprintln(&b, textutil.ClipRunes(line, 200))
 	}
-	if previous.WindowStart != nil && previous.WindowEnd != nil {
-		fmt.Fprintf(&b, "上一份报告的时间窗：%s 至 %s\n",
-			previous.WindowStart.In(loc).Format(time.RFC3339), previous.WindowEnd.In(loc).Format(time.RFC3339))
+	if baseline.WindowStart != nil && baseline.WindowEnd != nil {
+		fmt.Fprintf(&b, "时间窗：%s 至 %s\n",
+			baseline.WindowStart.In(loc).Format(time.RFC3339), baseline.WindowEnd.In(loc).Format(time.RFC3339))
 	}
 	return b.String()
 }
@@ -693,36 +703,67 @@ func (m *Module) roundSpent(ctx context.Context, reportID int64) (int, error) {
 	return spent, nil
 }
 
-// groupContext is groupMessage for the report about to run: a follow-up names the report it follows
-// in its params. base is set for a light follow-up (lightFollowup).
+// groupContext loads the historical context for a follow-up from the same group.
 func (m *Module) groupContext(ctx context.Context, reportID int64, d incidentDetail) (string, *followupBase) {
-	var previous *Report
-	why := ""
-	var joined int64
-	if r, err := getReport(ctx, m.pool, reportID); err == nil && r.Trigger == triggerFollowup {
-		why, _ = r.ReasonParams["why"].(string)
-		if id, ok := r.ReasonParams["joined"].(float64); ok {
-			joined = int64(id)
+	r, err := getReport(ctx, m.pool, reportID)
+	if err != nil || r.Trigger != triggerFollowup || d.Group == nil {
+		return groupMessage(d, nil, "", m.loc, nil), nil
+	}
+	return followupContext(r, d, m.loc, func(id int64) (Report, error) {
+		return scanReport(m.pool.QueryRow(ctx, `SELECT `+reportColumns+` FROM investigation_reports WHERE id = $1 AND group_id = $2`, id, d.Group.ID))
+	})
+}
+
+func followupContext(current Report, d incidentDetail, loc *time.Location, load func(int64) (Report, error)) (string, *followupBase) {
+	why, _ := current.ReasonParams["why"].(string)
+	id, _ := current.ReasonParams["previous"].(float64)
+	if id <= 0 || int64(id) >= current.ID {
+		return groupMessage(d, nil, "", loc, nil), nil
+	}
+	previous, err := load(int64(id))
+	if err != nil {
+		return groupMessage(d, nil, "", loc, nil), nil
+	}
+	if !lightFollowup(why) || !sameFollowupPrimary(previous, d.Group.PrimaryID) {
+		return groupMessage(d, &previous, "primary_changed", loc, nil), nil
+	}
+	baseline := previous
+	for range maxFollowupPredecessors - 1 {
+		why, _ := baseline.ReasonParams["why"].(string)
+		// A full investigation starts a new round or checks a new primary from scratch.
+		if baseline.Trigger != triggerFollowup || !lightFollowup(why) {
+			break
 		}
-		if id, ok := r.ReasonParams["previous"].(float64); ok {
-			if p, err := getReport(ctx, m.pool, int64(id)); err == nil {
-				previous = &p
-			}
+		id, _ := baseline.ReasonParams["previous"].(float64)
+		if id <= 0 || int64(id) >= baseline.ID {
+			break
+		}
+		prior, err := load(int64(id))
+		if err != nil || !sameFollowupPrimary(prior, d.Group.PrimaryID) {
+			break
+		}
+		baseline = prior
+	}
+	joined, _ := current.ReasonParams["joined"].(float64)
+	base := &followupBase{Baseline: baseline, Joined: int64(joined)}
+	for _, gm := range d.Group.Members {
+		if gm.ID != base.Joined && looked(previous, gm) &&
+			(previous.FinishedAt == nil || gm.EpisodeStartedAt == nil || !gm.EpisodeStartedAt.After(*previous.FinishedAt)) {
+			base.Covered = append(base.Covered, gm.ID)
 		}
 	}
-	var base *followupBase
-	if previous != nil && lightFollowup(why) {
-		base = &followupBase{Previous: *previous, Joined: joined}
-		if d.Group != nil {
-			for _, gm := range d.Group.Members {
-				if gm.ID != joined && looked(*previous, gm) &&
-					(previous.FinishedAt == nil || gm.EpisodeStartedAt == nil || !gm.EpisodeStartedAt.After(*previous.FinishedAt)) {
-					base.Covered = append(base.Covered, gm.ID)
-				}
-			}
-		}
+	return groupMessage(d, &previous, why, loc, base), base
+}
+
+func sameFollowupPrimary(r Report, primaryID int64) bool {
+	if id, ok := r.ReasonParams[paramInvestigationPrimary].(float64); ok {
+		return int64(id) == primaryID
 	}
-	return groupMessage(d, previous, why, m.loc, base), base
+	// Older reports can be reanchored to a primary that changed while they ran.
+	if id, ok := r.ReasonParams["investigated"].(float64); ok && int64(id) != primaryID {
+		return false
+	}
+	return r.IncidentID == primaryID
 }
 
 // maxListedMembers bounds the members an investigation's first message lists: a group of hundreds would
