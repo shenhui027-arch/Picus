@@ -68,15 +68,15 @@ func TestBuildUnits(t *testing.T) {
 
 	g := build(f.snap, staleAfter, true, false)
 	want := []unit{
-		{"unit:2", "postgresql", []int64{2}, "single"},
-		{"unit:3", "postgresql", []int64{3}, "single"},
-		{"unit:4", "redis", []int64{4, 5, 6}, "primary_replica"},
-		{"unit:7", "kafka", []int64{7, 8}, "cluster"},
-		{"unit:10", "zookeeper", []int64{10, 11}, "cluster"},
-		{"unit:12", "starrocks", []int64{12, 13}, "split"},
-		{"unit:14", "redis", []int64{14}, "single"},
-		{"unit:15", "redis-sentinel", []int64{15}, "single"},
-		{"unit:16", "zookeeper", []int64{16}, "single"},
+		{"unit:2", "postgresql", []int64{2}, "single", 1},
+		{"unit:3", "postgresql", []int64{3}, "single", 1},
+		{"unit:4", "redis", []int64{4, 5, 6}, "primary_replica", 3},
+		{"unit:7", "kafka", []int64{7, 8}, "cluster", 2},
+		{"unit:10", "zookeeper", []int64{10, 11}, "cluster", 2},
+		{"unit:12", "starrocks", []int64{12, 13}, "split", 2},
+		{"unit:14", "redis", []int64{14}, "single", 1},
+		{"unit:15", "redis-sentinel", []int64{15}, "single", 1},
+		{"unit:16", "zookeeper", []int64{16}, "single", 1},
 	}
 	if got := buildUnits(g, nil); !reflect.DeepEqual(got, want) {
 		t.Fatalf("units = %+v, want %+v", got, want)
@@ -120,9 +120,9 @@ func TestBuildUnitsFromSiteClusterRules(t *testing.T) {
 
 	g := build(f.snap, staleAfter, true, false)
 	want := []unit{
-		{"unit:1", engine, []int64{1, 2, 3}, "split"},
-		{"unit:4", observer, []int64{4}, "single"},
-		{"unit:5", engine, []int64{5, 6}, "cluster"},
+		{"unit:1", engine, []int64{1, 2, 3}, "split", 3},
+		{"unit:4", observer, []int64{4}, "single", 1},
+		{"unit:5", engine, []int64{5, 6}, "cluster", 2},
 	}
 	if got := buildUnits(g, nil); !reflect.DeepEqual(got, want) {
 		t.Fatalf("site units = %+v, want %+v", got, want)
@@ -133,8 +133,8 @@ func TestBuildUnitsFromSiteClusterRules(t *testing.T) {
 	}
 	f.edge(7, 2, 1, relationMonitors, nil, 0)
 	want = append([]unit{
-		{"unit:1", observer, []int64{1}, "single"},
-		{"unit:2", engine, []int64{2, 3}, "split"},
+		{"unit:1", observer, []int64{1}, "single", 1},
+		{"unit:2", engine, []int64{2, 3}, "split", 2},
 	}, want[1:]...)
 	if got := buildUnits(build(f.snap, staleAfter, true, false), nil); !reflect.DeepEqual(got, want) {
 		t.Fatalf("site units with monitoring cycle = %+v, want %+v", got, want)
@@ -200,7 +200,7 @@ func TestMapLinks(t *testing.T) {
 
 	g := build(f.snap, staleAfter, true, false)
 	components, keys := mapComponents(g, nil)
-	links := mapLinks(g, components, keys)
+	links := mapLinks(g, components, keys, nil)
 	if len(links) != 2 {
 		t.Fatalf("links = %+v", links)
 	}
@@ -306,6 +306,239 @@ func TestMapSummaryAndOrder(t *testing.T) {
 	if !reflect.DeepEqual(view.Orphans, want) || view.Coverage != (MapCoverage{WithHealth: 1, Total: 4}) ||
 		!slices.Equal(view.Hosts, []MapHost{{2, "a-host"}, {1, "z-host"}}) {
 		t.Fatalf("unexpected summary: %+v", view)
+	}
+}
+
+func TestMapInstanceAliasesKeepDistinctContainers(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "node-a", 0)
+	f.node(2, "host", "another report of node-a", 0)
+	f.attr(1, discover.AttrIPs, []any{"10.0.0.1"})
+	f.attr(2, discover.AttrIPs, []any{"10.0.0.1"})
+	f.snap.aliases = []aliasRow{{NodeID: 1, Type: "mac", Value: "00:00:00:00:00:01"}}
+	f.attr(1, "listeners", []any{map[string]any{
+		"port": 5432, "protocol": "tcp", "address": "::", "subtype": "postgresql", "container": "container-a",
+	}})
+	for _, tc := range []struct {
+		id, host int64
+		ct       string
+		scope    string
+	}{
+		{3, 1, "container-a", discover.ScopeHost},
+		{4, 2, "container-a", discover.ScopeHost},
+		{5, 1, "", discover.ScopeHost},
+		{6, 1, "container-b", discover.ScopeContainer},
+	} {
+		a := mapFixtureNode(f, tc.id, MapKindMiddleware, "opaque@container:5432", "postgresql", tc.host)
+		a[discover.AttrScope], a[discover.AttrContainerID], a[discover.AttrProtocol] = tc.scope, tc.ct, "tcp"
+		a[discover.AttrPort], a[discover.AttrAddress] = 5432, "[::]:5432"
+	}
+	f.attr(4, discover.AttrContainerName, "postgres")
+	f.attr(6, discover.AttrContainerName, "postgresql")
+	view := buildMap(build(f.snap, staleAfter, true, false), nil)
+	if len(view.Components) != 2 {
+		t.Fatalf("expected two databases, got %+v", view.Components)
+	}
+	a, b := mapComponent(t, view, "unit:3"), mapComponent(t, view, "unit:6")
+	if a.Name != "PostgreSQL · node-a · postgres" || b.Name != "PostgreSQL · node-a · postgresql" ||
+		a.Topology != "single" || a.Instances != 1 || b.Instances != 1 ||
+		!slices.Equal(a.NodeIDs, []int64{3, 4, 5}) || !slices.Equal(a.HostIDs, []int64{1}) {
+		t.Fatalf("instance identity or label: %+v, %+v", a, b)
+	}
+}
+
+func TestMapSingleInstanceNamesUseServiceThenPort(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "node-a", 0)
+	f.node(2, "host", "node-b", 0)
+	for i, port := range []int{5432, 5433, 5434, 5432} {
+		id, host := int64(i+3), int64(1)
+		if id == 6 {
+			host = 2
+		}
+		a := mapFixtureNode(f, id, MapKindMiddleware, "internal", "postgresql", host)
+		a[discover.AttrPort] = port
+		a[discover.AttrContainerName] = "same-name"
+	}
+	const unnamedContainer = "2e066f913cad04e3969239a7016f0e60"
+	f.node(7, "container", unnamedContainer[:12], 1)
+	f.snap.nodes[6].Key = unnamedContainer
+	f.attr(3, discover.AttrContainerID, unnamedContainer)
+	f.node(8, MapKindService, "catalog-db", 0)
+	f.edge(1, 8, 7, relationRunsOn, map[string]any{"via": "declared"}, 0)
+	view := buildMap(build(f.snap, staleAfter, true, false), nil)
+	for key, want := range map[string]string{
+		"unit:3": "PostgreSQL · node-a · catalog-db",
+		"unit:4": "PostgreSQL · node-a · 5433",
+		"unit:5": "PostgreSQL · node-a · 5434",
+		"unit:6": "PostgreSQL · node-b",
+	} {
+		if got := mapComponent(t, view, key).Name; got != want {
+			t.Errorf("%s name = %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestMapRetiresUnlistedContainerOnlyWithCompleteInventory(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "node-a", 0)
+	inventory := map[string]any{"state": discover.ContainersCollected, "dropped": 0}
+	f.attr(1, discover.AttrContainers, inventory)
+	a := mapFixtureNode(f, 2, MapKindMiddleware, "old", "nginx", 1)
+	a[discover.AttrContainerID] = "removed-container"
+	f.snap.nodes[1].Sources[0].LastSeen = testNow.Add(-time.Hour)
+	mapFixtureNode(f, 3, MapKindMiddleware, "current", "nginx", 1)
+	view := buildMap(build(f.snap, staleAfter, true, false), nil)
+	if len(view.Components) != 1 || view.Components[0].Key != "unit:3" {
+		t.Fatalf("retired container in the map: %+v", view.Components)
+	}
+	inventory["dropped"] = 1
+	if view := buildMap(build(f.snap, staleAfter, true, false), nil); len(view.Components) != 2 {
+		t.Fatalf("partial inventory retired an instance: %+v", view.Components)
+	}
+}
+
+func TestMapClusterEvidence(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "node-a", 0)
+	f.node(2, "host", "node-b", 0)
+	for _, id := range []int64{3, 4, 5} {
+		mapFixtureNode(f, id, MapKindMiddleware, "proxy", "haproxy", 1)
+	}
+	mapFixtureNode(f, 6, MapKindMiddleware, "redundancy group", "haproxy-cluster", 0)
+	f.snap.nodes[5].Key = "cluster/haproxy/failover"
+	f.edge(1, 3, 6, relationBelongsTo, nil, 0)
+	f.edge(2, 4, 6, relationBelongsTo, nil, 0)
+	for _, tc := range []struct {
+		id, host int64
+		ct       string
+	}{
+		{7, 1, "replica"}, {8, 2, "primary"},
+	} {
+		a := mapFixtureNode(f, tc.id, MapKindMiddleware, "db", "mysql", tc.host)
+		a[discover.AttrContainerID], a[discover.AttrPort] = tc.ct, 3306
+	}
+	f.edge(3, 7, 8, relationDependsOn, map[string]any{"via": "replication"}, time.Hour)
+	f.snap.edges[2].Source = "metrics"
+	view := buildMap(build(f.snap, staleAfter, true, false), nil)
+	proxy := mapComponent(t, view, "unit:3")
+	if proxy.Name != "HAProxy" || proxy.Instances != 2 || proxy.Topology != "cluster" || len(view.Components) != 4 {
+		t.Fatalf("membership or stale replication: %+v", view.Components)
+	}
+	f.edge(4, 7, 8, relationTalksTo, map[string]any{"tcp_remotes": []any{"10.0.0.2:3306"}, "port": 3306}, 0)
+	view = buildMap(build(f.snap, staleAfter, true, false), nil)
+	db := mapComponent(t, view, "unit:7")
+	if db.Name != "MySQL" || db.Topology != "primary_replica" || db.Instances != 2 || len(view.Components) != 3 {
+		t.Fatalf("corroborated replication: %+v", view.Components)
+	}
+}
+
+func TestMapUnaddressedPeerMatchesUniqueUnit(t *testing.T) {
+	previous := catalog.Active()
+	withAlias, err := catalog.Merge(previous, []filecatalog.Item[catalog.Family]{
+		{File: "site.yaml", Value: catalog.Family{Family: "kafka", Aliases: []string{"event-bus"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.Use(withAlias)
+	t.Cleanup(func() { catalog.Use(previous) })
+	f := newFixture()
+	f.node(1, MapKindService, "producer", 0)
+	mapFixtureNode(f, 2, MapKindMiddleware, "broker-a", "kafka", 0)
+	mapFixtureNode(f, 3, MapKindMiddleware, "broker-b", "kafka", 0)
+	mapFixtureNode(f, 4, MapKindMiddleware, "brokers", "kafka-cluster", 0)
+	f.snap.nodes[3].Key = "cluster/kafka/events"
+	a := mapFixtureNode(f, 5, MapKindExternal, "event-bus", "kafka", 0)
+	a[discover.AttrPeerUnaddressed] = true
+	f.edge(1, 2, 4, relationBelongsTo, nil, 0)
+	f.edge(2, 3, 4, relationBelongsTo, nil, 0)
+	mapFixtureEdge(f, 3, 1, 5, relationDependsOn, "traces", map[string]any{"rate": 2.0})
+	g := build(f.snap, staleAfter, true, false)
+	view := buildMap(g, nil)
+	if len(view.Components) != 2 || len(view.Links) != 1 || view.Links[0].To != "unit:2" ||
+		view.Links[0].Evidence != MapEvidenceTrace || view.Links[0].Mode != MapModeAsync {
+		t.Fatalf("unique logical unit: %+v", view)
+	}
+	mapFixtureNode(f, 6, MapKindMiddleware, "independent-broker", "kafka", 0)
+	view = buildMap(build(f.snap, staleAfter, true, false), nil)
+	if len(view.Links) != 1 || view.Links[0].To != "external:5" {
+		t.Fatalf("ambiguous logical units: %+v", view)
+	}
+}
+
+func TestMapEntryUsesCallGraphAndNamespace(t *testing.T) {
+	f := newFixture()
+	for i, name := range []string{"backend", "gateway", "loader", "background", "isolated", "second-gateway", "second-backend"} {
+		a := mapFixtureNode(f, int64(i+1), MapKindService, name, "", 0)
+		a[discover.AttrEntry] = name != "loader"
+		if i < 4 {
+			a[discover.AttrNamespace] = "shop"
+		}
+	}
+	mapFixtureEdge(f, 1, 3, 2, relationCalls, "traces", nil)
+	f.edge(2, 2, 1, relationDependsOn, map[string]any{"via": "declared"}, 0)
+	mapFixtureEdge(f, 3, 4, 1, relationCalls, "traces", map[string]any{"via": "trace_parent"})
+	mapFixtureEdge(f, 4, 6, 7, relationCalls, "traces", map[string]any{"via": "trace_parent"})
+	f.edge(5, 4, 3, relationTalksTo, map[string]any{"port": 9000}, 0)
+	view := buildMap(build(f.snap, staleAfter, true, false), nil)
+	if len(view.Systems) != 2 || view.Systems[0].Name != "second-gateway" || view.Systems[1].Name != "shop" ||
+		!slices.Equal(view.Systems[0].EntryIDs, []string{"service://second-gateway"}) ||
+		!slices.Equal(view.Systems[1].EntryIDs, []string{"service:shop//loader"}) {
+		t.Fatalf("system roots = %+v", view.Systems)
+	}
+	if c := mapComponent(t, view, "service:shop//backend"); c.Role == MapRoleEntry || len(c.SystemIDs) != 1 {
+		t.Fatalf("backend role or membership: %+v", c)
+	}
+}
+
+func TestMapPublishedPortAndNoise(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "docker-host", 0)
+	f.node(2, MapKindService, "caller", 0)
+	f.node(3, MapKindService, "backend", 0)
+	f.node(4, "process", "docker-proxy@docker-host", 1)
+	f.node(5, "process", "probe@docker-host", 1)
+	f.node(6, MapKindWorkload, "coredns", 0)
+	f.node(7, MapKindWorkload, "unconnected-web", 0)
+	f.node(8, "container", "app", 1)
+	f.node(9, "container", "telemetry", 1)
+	f.attr(9, discover.AttrImage, "otel/opentelemetry-collector-contrib:1")
+	for i, published := range []int{8000, 4318} {
+		id := int64(i + 8)
+		f.attr(id, discover.AttrRuntime, "docker")
+		f.attr(id, discover.AttrContainerState, "running")
+		f.attr(id, discover.AttrPorts, []any{
+			map[string]any{"host_ip": "0.0.0.0", "host_port": published, "container_port": 9000, "protocol": "tcp"},
+			map[string]any{"host_ip": "::", "host_port": published, "container_port": 9000, "protocol": "tcp"},
+		})
+	}
+	f.edge(1, 3, 8, relationRunsOn, map[string]any{"via": "declared"}, 0)
+	f.edge(2, 2, 4, relationTalksTo, map[string]any{"ports": []any{8000, 4318, 8000}}, 0)
+	f.edge(3, 5, 3, relationTalksTo, map[string]any{"port": 8000}, 0)
+	mapFixtureEdge(f, 4, 2, 3, relationCalls, "traces", nil)
+	view := buildMap(build(f.snap, staleAfter, true, false), nil)
+	want := []MapOrphan{{"process:5", OrphanClientOnly}, {"workload:6", OrphanInfraOnly}, {"workload:7", OrphanNotTraced}}
+	if !slices.Equal(view.Orphans, want) || len(view.Links) != 2 || view.Links[0].To != "container:9" ||
+		view.Links[0].Port != 4318 || view.Links[1].To != "service://backend" || view.Links[1].Port != 8000 {
+		t.Fatalf("forwarding or orphan classification: %+v", view)
+	}
+	if c := mapComponent(t, view, "container:9"); c.Tier != MapTierObservability || len(c.SystemIDs) != 0 {
+		t.Fatalf("collector on business lane: %+v", c)
+	}
+	f.snap.edges[1].Detail["ports"] = []any{9999}
+	view = buildMap(build(f.snap, staleAfter, true, false), nil)
+	if len(view.Links) != 1 || !slices.Contains(view.Orphans, MapOrphan{"process:4", OrphanUnresolvedPeer}) {
+		t.Fatalf("unresolved port forwarder: %+v", view)
+	}
+	f.snap.edges[1].Detail["ports"] = []any{8000}
+	f.attr(9, discover.AttrPorts, []any{
+		map[string]any{"host_ip": "10.0.0.2", "host_port": 8000, "container_port": 9000, "protocol": "tcp"},
+	})
+	view = buildMap(build(f.snap, staleAfter, true, false), nil)
+	if len(view.Links) != 1 || view.Links[0].Port != 0 ||
+		!slices.Contains(view.Orphans, MapOrphan{"process:4", OrphanUnresolvedPeer}) {
+		t.Fatalf("ambiguous address binding: %+v", view)
 	}
 }
 

@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"maps"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
@@ -27,7 +29,7 @@ type MapView struct {
 	Systems    []MapSystem    `json:"systems"`
 	Components []MapComponent `json:"components"`
 	Links      []MapLink      `json:"links"`
-	Orphans    []MapOrphan    `json:"orphans"`  // components with no link at all
+	Orphans    []MapOrphan    `json:"orphans"`  // components with no map link
 	Coverage   MapCoverage    `json:"coverage"` // components with health data / all
 	Hosts      []MapHost      `json:"hosts"`    // a fixed order for the deployment view
 }
@@ -75,6 +77,7 @@ type MapComponent struct {
 	NodeIDs   []int64  `json:"node_ids"`
 	Status    string   `json:"status"` // ok | warn | bad | unknown
 	Reason    *reason  `json:"reason,omitempty"`
+	orphan    string
 }
 
 // Link modes and evidence, strongest evidence first.
@@ -107,7 +110,8 @@ const (
 	OrphanNoTraffic      = "no_traffic"      // traced, but no call seen in the window
 	OrphanNotTraced      = "not_traced"      // found by Edge only, no trace or TCP evidence
 	OrphanInfraOnly      = "infra_only"      // monitoring, exporters, collectors
-	OrphanUnresolvedPeer = "unresolved_peer" // a trace peer that matched no instance
+	OrphanUnresolvedPeer = "unresolved_peer" // no unique instance or published port target
+	OrphanClientOnly     = "client_only"     // outbound-only process with no listener or service
 )
 
 type MapOrphan struct {
@@ -159,7 +163,8 @@ func buildMap(g *graph, keep keepSet) MapView {
 
 func buildMapFor(g *graph, keep keepSet, app string) MapView {
 	components, keys := mapComponents(g, keep)
-	links := mapLinks(g, components, keys)
+	routes := mapTraffic(g, keep, components, keys)
+	links := mapLinks(g, components, keys, routes)
 	systems, selected := mapSystems(g, keep, components, keys, links, app)
 	if app != "" {
 		maps.DeleteFunc(components, func(key string, _ *MapComponent) bool { return !selected[key] })
@@ -178,10 +183,31 @@ func buildMapFor(g *graph, keep keepSet, app string) MapView {
 func mapComponents(g *graph, keep keepSet) (map[string]*MapComponent, map[int64]string) {
 	defs := catalog.Active()
 	families := map[string]catalog.Family{}
+	peerFamilies := map[string]string{}
 	for _, family := range defs.Families() {
 		families[family.Family] = family
+		if family.Kind != catalog.Middleware {
+			continue
+		}
+		for _, name := range append([]string{family.Family}, family.Aliases...) {
+			name = strings.ToLower(strings.TrimSpace(name))
+			if previous, exists := peerFamilies[name]; exists && previous != family.Family {
+				peerFamilies[name] = ""
+			} else {
+				peerFamilies[name] = family.Family
+			}
+		}
 	}
 	components, keys := map[string]*MapComponent{}, map[int64]string{}
+	hosts := map[int64]int64{}
+	for _, view := range graphNodes(g, g.aliases, nil, nil) {
+		if view.SameMachineAs != 0 {
+			hosts[view.ID] = view.SameMachineAs
+		}
+	}
+	addHost := func(c *MapComponent, id int64) {
+		c.HostIDs = append(c.HostIDs, cmp.Or(hosts[id], id))
+	}
 	severity := map[string]int{statusOK: 1, statusWarn: 2, statusBad: 3}
 	add := func(key, name, kind, family, topology string, id int64) {
 		n := g.nodes[id]
@@ -212,26 +238,62 @@ func mapComponents(g *graph, keep keepSet) (map[string]*MapComponent, map[int64]
 			c.Status, c.Reason = status, n.reason
 		}
 		if host := g.ownerHost(id); host != nil {
-			c.HostIDs = append(c.HostIDs, host.row.ID)
+			addHost(c, host.row.ID)
 		}
 		for _, e := range g.adj[id] {
 			if e.From == id && e.Relation == relationRunsOn && !e.Stale && g.nodes[e.To] != nil {
 				if h := g.nodes[e.To]; h.kind() == string(discover.KindHost) {
-					c.HostIDs = append(c.HostIDs, e.To)
+					addHost(c, e.To)
 				} else if owner := g.ownerHost(e.To); owner != nil {
-					c.HostIDs = append(c.HostIDs, owner.row.ID)
+					addHost(c, owner.row.ID)
 				}
 			}
 		}
 	}
+	byFamily := map[string][]string{}
+	type hostFamily struct {
+		host   int64
+		family string
+	}
+	singletons := map[hostFamily][]*MapComponent{}
 	for _, u := range buildUnits(g, keep) {
-		name := g.nodes[u.Members[0]].row.Name
-		if display := families[u.Family].Display; len(u.Members) > 1 && display != "" {
-			name = display
-		}
 		for _, id := range u.Members {
-			add(u.Key, name, MapKindMiddleware, u.Family, u.Topology, id)
+			add(u.Key, "", MapKindMiddleware, u.Family, u.Topology, id)
 		}
+		c := components[u.Key]
+		c.Instances = u.Instances
+		c.Name = cmp.Or(families[u.Family].Display, u.Family, g.nodes[u.Members[0]].row.Name)
+		if u.Instances == 1 && len(c.HostIDs) > 0 {
+			host := slices.Min(c.HostIDs)
+			c.Name += " · " + g.nodes[host].row.Name
+			if u.Family != "" {
+				group := hostFamily{host, u.Family}
+				singletons[group] = append(singletons[group], c)
+			}
+		}
+		if slices.ContainsFunc(u.Members, func(id int64) bool {
+			_, peer := g.nodes[id].row.Attrs[discover.AttrPeerUnaddressed]
+			return !peer
+		}) {
+			byFamily[u.Family] = append(byFamily[u.Family], u.Key)
+		}
+	}
+	var containers map[string]*gnode
+	for _, group := range singletons {
+		if len(group) < 2 {
+			continue
+		}
+		if containers == nil {
+			containers = make(map[string]*gnode, len(g.containers))
+			for _, n := range g.containers {
+				key := n.row.Key
+				if prior := containers[key]; prior == nil || (prior.stale && !n.stale) ||
+					(prior.stale == n.stale && n.row.ID < prior.row.ID) {
+					containers[key] = n
+				}
+			}
+		}
+		mapNameInstances(g, group, containers)
 	}
 	for _, id := range g.order {
 		if keep != nil && !keep[id] {
@@ -247,7 +309,15 @@ func mapComponents(g *graph, keep keepSet) (map[string]*MapComponent, map[int64]
 			key = "service:" + discover.ServiceKey(ns, env, name)
 		case string(discover.KindProcess):
 			kind = MapKindWorkload
-		case MapKindWorkload, MapKindExternal:
+		case MapKindExternal:
+			if n.row.Attrs[discover.AttrPeerUnaddressed] == true {
+				family := peerFamilies[strings.ToLower(strings.TrimSpace(name))]
+				if candidates := byFamily[family]; family != "" && len(candidates) == 1 {
+					keys[id] = candidates[0]
+					continue
+				}
+			}
+		case MapKindWorkload:
 		default:
 			continue
 		}
@@ -268,6 +338,61 @@ func mapComponents(g *graph, keep keepSet) (map[string]*MapComponent, map[int64]
 		c.HostIDs = slices.Compact(c.HostIDs)
 	}
 	return components, keys
+}
+
+// mapNameInstances adds a suffix when several single instances of one family are on a host.
+func mapNameInstances(g *graph, group []*MapComponent, containers map[string]*gnode) {
+	type label struct {
+		container, service string
+		port               int
+	}
+	labels := make([]label, len(group))
+	containerNames := map[string]int{}
+	for i, component := range group {
+		l := &labels[i]
+		for _, id := range component.NodeIDs {
+			row := g.nodes[id].row
+			socket := instanceSocket(row.Attrs, row.Key)
+			l.port = cmp.Or(l.port, socket.port)
+			name, _ := row.Attrs[discover.AttrContainerName].(string)
+			runtimeNames := discover.NewContainerNames([]string{socket.containerID}, nil)
+			serviceID := g.placements[id]
+			if container := containers[socket.containerID]; container != nil {
+				if runtimeName := container.row.Name; runtimeName != "" && !runtimeNames.Has(runtimeName) {
+					name = runtimeName
+				}
+				serviceID = cmp.Or(g.placements[container.row.ID], serviceID)
+			}
+			if name = strings.TrimSpace(name); name != "" && !runtimeNames.Has(name) {
+				l.container = cmp.Or(l.container, name)
+			}
+			if service := g.nodes[serviceID]; service != nil {
+				l.service = cmp.Or(l.service, service.row.Name)
+			}
+		}
+		containerNames[l.container]++
+	}
+	used, serviceNames := map[string]bool{}, map[string]int{}
+	for _, l := range labels {
+		if l.container != "" && containerNames[l.container] == 1 {
+			used[l.container] = true
+		} else {
+			serviceNames[l.service]++
+		}
+	}
+	for i, l := range labels {
+		suffix := l.container
+		switch {
+		case suffix != "" && containerNames[suffix] == 1:
+		case l.service != "" && serviceNames[l.service] == 1 && !used[l.service]:
+			suffix = l.service
+		case l.port > 0:
+			suffix = strconv.Itoa(l.port)
+		default:
+			continue
+		}
+		group[i].Name += " · " + suffix
+	}
 }
 
 func mapSubtype(n *gnode) string {
@@ -308,6 +433,220 @@ func mapTier(n *gnode, family catalog.Family) string {
 	return cmp.Or(family.Tier, MapTierMiddleware)
 }
 
+// mapTraffic resolves port forwarders before building business links. One process can
+// expose several containers, so redirects belong to the edge and published port.
+func mapTraffic(g *graph, keep keepSet, components map[string]*MapComponent, keys map[int64]string) map[*gedge]map[int]string {
+	defs := catalog.Active()
+	var forwarders []int64
+	for _, id := range g.order {
+		n, c := g.nodes[id], components[keys[id]]
+		if c == nil || c.Kind != MapKindWorkload {
+			continue
+		}
+		process, _ := n.row.Attrs[discover.AttrProcess].(string)
+		name, _, _ := strings.Cut(n.row.Name, "@")
+		process = strings.ToLower(cmp.Or(process, name))
+		family, strong := defs.ProcessFamily(process, nil)
+		switch {
+		case n.kind() == string(discover.KindProcess) && strong && defs.HasTrait(family, catalog.TraitPublishedPort):
+			forwarders = append(forwarders, id)
+		case strong && defs.Kind(family) == catalog.InfraDaemon:
+			c.orphan, c.Tier = OrphanInfraOnly, MapTierObservability
+		case n.kind() == string(discover.KindProcess) && c.Tier != MapTierObservability && mapClientOnly(g, n, process):
+			c.orphan = OrphanClientOnly
+		}
+	}
+	if len(forwarders) == 0 {
+		return nil
+	}
+	routes := map[*gedge]map[int]string{}
+	published := map[int64]map[int][]mapPortBinding{}
+	for id, n := range g.containers {
+		if n.stale || n.row.Attrs[discover.AttrRuntime] != "docker" ||
+			n.row.Attrs[discover.AttrContainerState] != "running" || (keep != nil && !keep[id]) {
+			continue
+		}
+		ports, _ := n.row.Attrs[discover.AttrPorts].([]any)
+		rawStart, _ := n.row.Attrs[discover.AttrStartedAt].(string)
+		start, _ := time.Parse(time.RFC3339, rawStart)
+		host := n.row.OwnerID
+		for _, item := range ports {
+			port, _ := item.(map[string]any)
+			hostPort, containerPort := instancePortNumber(port["host_port"]), instancePortNumber(port["container_port"])
+			if port["protocol"] != "tcp" || hostPort <= 0 || containerPort <= 0 {
+				continue
+			}
+			if published[host] == nil {
+				published[host] = map[int][]mapPortBinding{}
+			}
+			address, _ := port["host_ip"].(string)
+			ip, err := netip.ParseAddr(address)
+			if address != "" && err != nil {
+				continue
+			}
+			published[host][hostPort] = append(published[host][hostPort], mapPortBinding{id, containerPort, ip.Unmap(), start})
+		}
+	}
+	instances := map[string][]int64{}
+	for id, key := range keys {
+		n := g.nodes[id]
+		if n.kind() == MapKindMiddleware && components[key] != nil && !n.stale {
+			if container := instanceSocket(n.row.Attrs, n.row.Key).containerID; container != "" {
+				instances[container] = append(instances[container], id)
+			}
+		}
+	}
+	containerKey := func(id int64, port int) string {
+		if key := keys[g.placements[id]]; key != "" {
+			return key
+		}
+		n := g.containers[id]
+		var candidates []string
+		for _, instance := range instances[n.row.Key] {
+			if instanceHasPort(g.nodes[instance].row, port) && !slices.Contains(candidates, keys[instance]) {
+				candidates = append(candidates, keys[instance])
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0]
+		}
+		key := "container:" + strconv.FormatInt(id, 10)
+		if components[key] == nil {
+			c := &MapComponent{Key: key, Name: n.row.Name, Kind: MapKindWorkload, Tier: MapTierApp,
+				Topology: "single", Instances: 1, HostIDs: []int64{n.row.OwnerID}, NodeIDs: []int64{id},
+				SystemIDs: []string{}, Status: statusUnknown}
+			image, _ := n.row.Attrs[discover.AttrImage].(string)
+			repository, fullRepository, name, tag := catalog.ImageParts(image)
+			c.Family, _ = defs.Image(repository, fullRepository, name, tag)
+			if defs.Kind(c.Family) == catalog.Collector || discover.CollectorProcess("", image) {
+				c.Tier = MapTierObservability
+			}
+			c.Status, c.Reason = containerStatus(n.row.Attrs)
+			components[key] = c
+		}
+		return key
+	}
+	for _, id := range forwarders {
+		key := keys[id]
+		host := g.nodes[id].row.OwnerID
+		resolved, unresolved := false, false
+		for _, edge := range g.adj[id] {
+			from := components[keys[edge.From]]
+			if edge.To != id || edge.Relation != relationTalksTo || from == nil || from.orphan != "" {
+				continue
+			}
+			ports := mapEdgePorts(edge)
+			slices.Sort(ports)
+			ports = slices.Compact(ports)
+			unresolved = unresolved || len(ports) == 0
+			for _, port := range ports {
+				target := mapPortTarget(edge, port, published[host][port])
+				if target.node == 0 {
+					unresolved = true
+					continue
+				}
+				if routes[edge] == nil {
+					routes[edge] = map[int]string{}
+				}
+				routes[edge][port] = containerKey(target.node, target.port)
+				resolved = true
+			}
+		}
+		if resolved && !unresolved {
+			delete(components, key)
+			delete(keys, id)
+		} else {
+			components[key].orphan = OrphanUnresolvedPeer
+		}
+	}
+	return routes
+}
+
+type mapPortBinding struct {
+	node  int64
+	port  int
+	ip    netip.Addr
+	start time.Time
+}
+
+func mapPortTarget(edge *gedge, port int, bindings []mapPortBinding) mapPortBinding {
+	if len(bindings) == 0 {
+		return mapPortBinding{}
+	}
+	remotes := map[netip.Addr]bool{}
+	for _, s := range edge.Sources {
+		if s.row == nil || (s.Stale && !edge.Stale) {
+			continue
+		}
+		for _, raw := range tcpStrings(s.row.Detail["tcp_remotes"]) {
+			if endpoint, err := netip.ParseAddrPort(raw); err == nil && int(endpoint.Port()) == port {
+				remotes[endpoint.Addr().Unmap()] = true
+			}
+		}
+	}
+	if len(remotes) == 0 {
+		remotes[netip.Addr{}] = true
+	}
+	var target mapPortBinding
+	for remote := range remotes {
+		matched := false
+		for _, b := range bindings {
+			if (edge.LastSeen != nil && b.start.After(*edge.LastSeen)) ||
+				(remote.IsValid() && b.ip.IsValid() && b.ip != remote &&
+					(!b.ip.IsUnspecified() || b.ip.Is4() != remote.Is4())) {
+				continue
+			}
+			if target.node != 0 && (target.node != b.node || target.port != b.port) {
+				return mapPortBinding{}
+			}
+			target, matched = b, true
+		}
+		if !matched {
+			return mapPortBinding{}
+		}
+	}
+	return target
+}
+
+func mapClientOnly(g *graph, n *gnode, process string) bool {
+	if n.row.Manual || instanceSocket(n.row.Attrs, n.row.Key).port > 0 {
+		return false
+	}
+	outbound := false
+	for _, e := range g.adj[n.row.ID] {
+		switch e.Relation {
+		case relationTalksTo:
+			if e.To == n.row.ID {
+				return false
+			}
+			outbound = true
+		case relationCalls, relationDependsOn:
+			return false
+		case relationRunsOn, relationBelongsTo:
+			if peer := g.nodes[e.other(n.row.ID)]; peer != nil &&
+				(peer.kind() == MapKindService || peer.kind() == string(discover.KindApplication)) {
+				return false
+			}
+		}
+	}
+	if host := g.ownerHost(n.row.ID); host != nil {
+		if host.row.Attrs[discover.AttrListenersMissing] == true || host.row.Attrs["listeners_truncated"] == true ||
+			instancePortNumber(host.row.Attrs[discover.AttrUnrecognizedDropped]) > 0 {
+			return false
+		}
+		for _, field := range []string{"listeners", discover.AttrUnrecognizedListeners} {
+			listeners, _ := host.row.Attrs[field].([]any)
+			for _, item := range listeners {
+				listener, _ := item.(map[string]any)
+				if name, _ := listener[discover.AttrProcess].(string); strings.EqualFold(name, process) {
+					return false
+				}
+			}
+		}
+	}
+	return outbound
+}
+
 func mapEdgePorts(e *gedge) []int {
 	var ports []int
 	if port, _ := strconv.Atoi(e.ToPort); port > 0 {
@@ -325,7 +664,7 @@ func mapEdgePorts(e *gedge) []int {
 	return ports
 }
 
-func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]string) []MapLink {
+func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]string, routes map[*gedge]map[int]string) []MapLink {
 	defs := catalog.Active()
 	queues := map[string]bool{}
 	for _, f := range defs.Families() {
@@ -334,11 +673,9 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 	ranks := []string{MapEvidenceTCP, MapEvidenceDeclared, MapEvidenceTrace, MapEvidenceManual}
 	links := map[[2]string]*MapLink{}
 	failures := map[[2]string]float64{}
-	for _, e := range g.edges {
-		from, to := keys[e.From], keys[e.To]
-		if from == "" || to == "" || from == to ||
-			(e.Relation != relationCalls && e.Relation != relationDependsOn && e.Relation != relationTalksTo) {
-			continue
+	add := func(e *gedge, from, to string, ports []int) {
+		if from == "" || to == "" || from == to || components[from].orphan != "" || components[to].orphan != "" {
+			return
 		}
 		pair := [2]string{from, to}
 		link := links[pair]
@@ -382,12 +719,24 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 		if slices.Index(ranks, evidence) > slices.Index(ranks, link.Evidence) {
 			link.Evidence = evidence
 		}
-		ports := mapEdgePorts(e)
 		if len(ports) > 0 {
 			port := slices.Min(ports)
 			if link.Port == 0 || port < link.Port {
 				link.Port = port
 			}
+		}
+	}
+	for _, e := range g.edges {
+		if e.Relation != relationCalls && e.Relation != relationDependsOn && e.Relation != relationTalksTo {
+			continue
+		}
+		from := keys[e.From]
+		if ports := routes[e]; len(ports) > 0 {
+			for port, to := range ports {
+				add(e, from, to, []int{port})
+			}
+		} else {
+			add(e, from, keys[e.To], mapEdgePorts(e))
 		}
 	}
 	out := make([]MapLink, 0, len(links))
@@ -415,6 +764,7 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 			link.Protocol = "messaging"
 		}
 		slices.Sort(link.EdgeIDs)
+		link.EdgeIDs = slices.Compact(link.EdgeIDs)
 		out = append(out, *link)
 	}
 	slices.SortFunc(out, func(a, b MapLink) int {
@@ -427,34 +777,131 @@ func mapSystems(g *graph, keep keepSet, components map[string]*MapComponent, key
 	systems := []MapSystem{}
 	downstream := map[string][]string{}
 	for _, e := range links {
+		if components[e.From].Tier == MapTierObservability || components[e.To].Tier == MapTierObservability {
+			continue
+		}
 		downstream[e.From] = append(downstream[e.From], e.To)
 		if e.Mode == MapModeAsync && components[e.From].Kind == MapKindMiddleware && components[e.To].Kind == MapKindService {
 			downstream[e.To] = append(downstream[e.To], e.From)
 		}
 	}
+	calls, weak := map[string][]string{}, map[string][]string{}
+	direct := map[string]bool{}
+	for _, e := range g.edges {
+		a, b := keys[e.From], keys[e.To]
+		if a == "" || b == "" || a == b || components[a].orphan != "" || components[b].orphan != "" ||
+			components[a].Tier == MapTierObservability || components[b].Tier == MapTierObservability ||
+			(e.Relation != relationCalls && e.Relation != relationDependsOn) {
+			continue
+		}
+		inferred := slices.ContainsFunc(e.Sources, func(s edgeSource) bool {
+			return s.Source == string(discover.SourceTraces) && s.Via == "trace_parent"
+		})
+		observed := e.Manual || slices.ContainsFunc(e.Sources, func(s edgeSource) bool {
+			return s.Source == string(discover.SourceTraces) && s.Via != "trace_parent" || s.Via == "declared"
+		})
+		if !observed && !inferred && e.Relation != relationCalls {
+			continue
+		}
+		direct[a] = direct[a] || observed || !inferred
+		calls[a] = append(calls[a], b)
+		if components[a].Kind == MapKindService && components[b].Kind == MapKindService {
+			weak[a], weak[b] = append(weak[a], b), append(weak[b], a)
+		}
+	}
+	reachable := func(seeds []string, members map[string]bool) map[string]bool {
+		queue, seen := slices.Clone(seeds), map[string]bool{}
+		for _, seed := range seeds {
+			seen[seed] = true
+		}
+		for i := 0; i < len(queue); i++ {
+			for _, to := range calls[queue[i]] {
+				if members[to] && !seen[to] {
+					seen[to] = true
+					queue = append(queue, to)
+				}
+			}
+		}
+		return seen
+	}
+	entries := func(seeds []string, members map[string]bool) []string {
+		incoming := map[string]bool{}
+		for from := range members {
+			for _, to := range calls[from] {
+				if members[to] {
+					incoming[to] = true
+				}
+			}
+		}
+		roots := []string{}
+		var observed []string
+		for _, key := range seeds {
+			c := components[key]
+			if !incoming[key] && (c.Kind == MapKindService || c.Role == MapRoleGateway || c.Role == MapRoleEntry) {
+				roots = append(roots, key)
+				if direct[key] {
+					observed = append(observed, key)
+				}
+			}
+		}
+		// Inferred parents that only call into an already observed path add no entry to it.
+		if len(observed) > 0 {
+			covered := reachable(observed, members)
+			roots = slices.DeleteFunc(roots, func(key string) bool {
+				return len(calls[key]) > 0 && !direct[key] && !slices.ContainsFunc(calls[key], func(to string) bool {
+					return members[to] && !covered[to]
+				})
+			})
+		}
+		return roots
+	}
+	entryKeys := map[string]bool{}
 	var selected map[string]bool
 	add := func(system MapSystem, seeds []string) {
-		system.EntryIDs = []string{}
 		slices.Sort(seeds)
-		queue := slices.Compact(seeds)
+		seeds = slices.Compact(seeds)
+		queue := slices.Clone(seeds)
 		seen := map[string]bool{}
 		for _, key := range queue {
-			if components[key].Role == MapRoleEntry {
-				system.EntryIDs = append(system.EntryIDs, key)
-			}
 			seen[key] = true
 		}
 		for len(queue) > 0 {
 			key := queue[0]
 			queue = queue[1:]
-			c := components[key]
-			c.SystemIDs = append(c.SystemIDs, system.ID)
 			for _, to := range downstream[key] {
 				if !seen[to] && components[to].Kind != MapKindService {
 					seen[to] = true
 					queue = append(queue, to)
 				}
 			}
+		}
+		system.EntryIDs = entries(seeds, seen)
+		for _, key := range system.EntryIDs {
+			entryKeys[key] = true
+		}
+		if system.Derived {
+			entry := seeds[0]
+			most := -1
+			for _, root := range system.EntryIDs {
+				if count := len(reachable([]string{root}, seen)); count > most {
+					entry, most = root, count
+				}
+			}
+			system.ID = "derived:" + entry
+			system.Name = components[entry].Name
+			for _, id := range components[entry].NodeIDs {
+				attrs := g.nodes[id].row.Attrs
+				namespace, _ := attrs[discover.AttrNamespace].(string)
+				resourceNamespace, _ := attrs["service.namespace"].(string)
+				if name := cmp.Or(namespace, resourceNamespace); name != "" {
+					system.Name = name
+					break
+				}
+			}
+		}
+		for key := range seen {
+			c := components[key]
+			c.SystemIDs = append(c.SystemIDs, system.ID)
 		}
 		if system.ID == app {
 			selected = seen
@@ -468,7 +915,7 @@ func mapSystems(g *graph, keep keepSet, components map[string]*MapComponent, key
 		}
 		var seeds []string
 		for _, e := range g.adj[id] {
-			if e.To == id && e.Relation == relationBelongsTo && keys[e.From] != "" {
+			if e.To == id && e.Relation == relationBelongsTo && keys[e.From] != "" && components[keys[e.From]].orphan == "" {
 				seeds = append(seeds, keys[e.From])
 			}
 		}
@@ -476,18 +923,10 @@ func mapSystems(g *graph, keep keepSet, components map[string]*MapComponent, key
 	}
 	if len(systems) == 0 {
 		// Shared dependencies cannot join two otherwise independent service call graphs.
-		weak := map[string][]string{}
-		for _, e := range g.edges {
-			a, b := keys[e.From], keys[e.To]
-			if e.Relation == relationCalls && a != "" && b != "" &&
-				components[a].Kind == MapKindService && components[b].Kind == MapKindService {
-				weak[a], weak[b] = append(weak[a], b), append(weak[b], a)
-			}
-		}
 		seen := map[string]bool{}
 		for _, entry := range slices.Sorted(maps.Keys(components)) {
 			c := components[entry]
-			if seen[entry] || c.Kind != MapKindService || c.Role != MapRoleEntry {
+			if seen[entry] || c.Kind != MapKindService || (len(weak[entry]) == 0 && len(calls[entry]) == 0) {
 				continue
 			}
 			seeds := []string{entry}
@@ -500,10 +939,18 @@ func mapSystems(g *graph, keep keepSet, components map[string]*MapComponent, key
 					}
 				}
 			}
-			add(MapSystem{ID: "derived:" + entry, Name: c.Name, Derived: true}, seeds)
+			add(MapSystem{Derived: true}, seeds)
 		}
 	}
 	for _, c := range components {
+		if entryKeys[c.Key] {
+			c.Role = MapRoleEntry
+		} else if c.Role == MapRoleEntry {
+			c.Role = ""
+			if defs := catalog.Active(); defs.HasTrait(defs.ComponentFamily(strings.ToLower(c.Name)), catalog.TraitServiceEntry) {
+				c.Role = MapRoleGateway
+			}
+		}
 		slices.Sort(c.SystemIDs)
 		if c.Kind == MapKindMiddleware && len(c.SystemIDs) > 1 {
 			c.SystemIDs, c.Role = []string{}, MapRoleShared
@@ -571,13 +1018,15 @@ func mapSummary(g *graph, keep keepSet, filtered bool, view *MapView) {
 		}
 		code := OrphanNotTraced
 		switch {
+		case c.orphan != "":
+			code = c.orphan
 		case c.Tier == MapTierObservability:
 			code = OrphanInfraOnly
 		case c.Kind == MapKindExternal:
 			code = OrphanUnresolvedPeer
 		default:
 			for _, id := range c.NodeIDs {
-				n := g.nodes[id]
+				n := cmp.Or(g.nodes[id], g.containers[id])
 				if _, peer := n.row.Attrs[discover.AttrPeerUnaddressed]; peer {
 					code = OrphanUnresolvedPeer
 					break

@@ -1,0 +1,9 @@
+family: docker-proxy
+display: "Docker Port Proxy"
+kind: infra_daemon
+icon: generic
+traits: [published_port]
+match:
+  process: ["docker-proxy"]
+samples:
+  - {process: "docker-proxy", expect_role: "infra_daemon"}
