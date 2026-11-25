@@ -323,7 +323,8 @@ func TestReopenedMemberIsInvestigatedWhenThePrimaryHasNotReopened(t *testing.T) 
 	settled(t, primary)
 	alert(t, "HostDown", start, true, "host", host, "severity", "critical")
 	alert(t, "HighLoad", start.Add(time.Second), true, "host", host, "severity", "error")
-	if got := alert(t, "HighLoad", start.Add(2*time.Minute), false, "host", host, "severity", "error"); got != member {
+	// After the primary recovered (at receipt) and within the fusion window of the member's own end.
+	if got := alert(t, "HighLoad", time.Now(), false, "host", host, "severity", "error"); got != member {
 		t.Fatalf("alert within the fusion window opened incident %d, want reopening of %d", got, member)
 	}
 	waitUntil(t, "a second report settled", func() bool {
