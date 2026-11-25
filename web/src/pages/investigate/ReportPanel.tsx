@@ -633,6 +633,7 @@ function Actions({ report, tone }: { report: Report; tone: FrameTone }) {
       <ul className="m-0 flex list-none flex-col gap-2 p-0 text-[13px] leading-[22px]">
         {actions.map((action, index) => {
           const result = action.request_id === undefined ? undefined : results.find(item => item.id === action.request_id);
+          const commandTruncated = report.truncated_fields?.includes(`actions[${index}].command`) ?? false;
           return (
             <li key={index} className="flex flex-col gap-2 rounded-lg border border-panel-2 bg-bg/40 px-3 py-2.5">
               <div className="flex flex-wrap items-start justify-between gap-x-2.5 gap-y-1.5">
@@ -656,11 +657,11 @@ function Actions({ report, tone }: { report: Report; tone: FrameTone }) {
                     <code className="block whitespace-pre-wrap font-mono text-xs leading-[18px] text-code-fg">{action.command}</code>
                   </div>
                   <span className="shrink-0">
-                    <CopyButton text={action.command} label={t('copyCommand', { title: action.title })} showText />
+                    <CopyButton text={action.command} label={t('copyCommand', { title: action.title })} disabled={commandTruncated} />
                   </span>
                 </div>
               )}
-              <Truncated report={report} field={`actions[${index}].command`} />
+              {commandTruncated && <p className="m-0 text-xs text-dim">{t('commandTruncated')}</p>}
               {result && <ActionOutcome result={result} />}
             </li>
           );

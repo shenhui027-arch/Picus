@@ -1,6 +1,10 @@
 import { formatNumber } from '../../lib/format';
 import { formatSpan } from '../investigate/format';
-import type { Interpolation } from './types';
+import type { EvidenceRowData, Interpolation } from './types';
+
+export function evidenceRowCount(row: EvidenceRowData): number {
+  return row.count ?? row.refs?.length ?? 1;
+}
 
 export interface TextSegment {
   text: string;

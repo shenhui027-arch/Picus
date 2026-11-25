@@ -175,9 +175,13 @@ func TestBriefPresetEnableIsIdempotentAcrossLocales(t *testing.T) {
 	if _, err := e.m.save(ctx, adminUser, created.ID, "renamed", created.Description, *created.Definition, nil, created.Version, &created.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := e.m.setEnabled(ctx, adminUser, created.ID, false, created.Version); err != nil {
+		t.Fatal(err)
+	}
 	response := request("zh-TW")
-	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &existing) != nil || existing.ID != created.ID || existing.Name != "renamed" {
-		t.Fatalf("enable renamed preset: %d %s", response.Code, response.Body)
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &existing) != nil ||
+		existing.ID != created.ID || existing.Name != "renamed" || existing.PresetKey != preset.Key || existing.Enabled || existing.NextRunAt != nil {
+		t.Fatalf("look up renamed, disabled preset: %d %s", response.Code, response.Body)
 	}
 	items, err := listWorkflows(ctx, testPool)
 	if err != nil || len(items) != 2 {

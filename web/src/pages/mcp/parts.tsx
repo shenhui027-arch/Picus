@@ -25,7 +25,13 @@ export function Expand({ open, id, children }: { open: boolean; id?: string; chi
 }
 
 /** Copies text and shows the result. */
-export function CopyButton({ text, label, variant = 'secondary', showText = true }: { text: string; label: string; variant?: 'secondary' | 'primary'; showText?: boolean }) {
+export function CopyButton({ text, label, variant = 'secondary', showText = true, disabled = false }: {
+  text: string;
+  label: string;
+  variant?: 'secondary' | 'primary';
+  showText?: boolean;
+  disabled?: boolean;
+}) {
   const { t } = useTranslation('mcp', { keyPrefix: 'copy' });
   const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle');
   const timer = useRef<number>(undefined);
@@ -36,9 +42,9 @@ export function CopyButton({ text, label, variant = 'secondary', showText = true
     timer.current = window.setTimeout(() => setState('idle'), 2000);
   }
   const icon = state === 'done' ? <Check size={14} aria-hidden className="text-ok" /> : <Copy size={14} aria-hidden />;
-  if (!showText) return <IconButton label={state === 'failed' ? t('failed') : label} onClick={copy}>{icon}</IconButton>;
+  if (!showText) return <IconButton label={state === 'failed' ? t('failed') : label} disabled={disabled} onClick={copy}>{icon}</IconButton>;
   return (
-    <Button size="sm" variant={variant} aria-label={label} onClick={copy}>
+    <Button size="sm" variant={variant} aria-label={label} disabled={disabled} onClick={copy}>
       {icon}
       <span>{state === 'done' ? t('done') : state === 'failed' ? t('failed') : t('action')}</span>
     </Button>

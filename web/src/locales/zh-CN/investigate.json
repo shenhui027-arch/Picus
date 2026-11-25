@@ -130,6 +130,7 @@
     },
     "manual": "仅建议，需人确认执行",
     "copyCommand": "复制命令：{{title}}",
+    "commandTruncated": "命令已截断，无法一键复制。",
     "filed": "已建审批单",
     "noticeFiled": "仅为建议。提交成审批单的，要有人批准后才执行；审批和执行结果显示在它下面。",
     "result": {

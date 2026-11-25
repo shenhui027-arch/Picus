@@ -1,5 +1,5 @@
 import { ArrowRight, ChevronDown, Clock, FilePlus2, Play, Sparkles } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { useMe } from '../../lib/session';
@@ -95,6 +95,7 @@ function PresetBriefCard({
 
   const minutes = tpl.definition.trigger.interval_minutes ?? 1440;
   const freqLabel = minutes >= 10080 ? t('templates.weekly') : t('templates.daily');
+  const stopped = existingWorkflow?.enabled === false;
 
   const enableButton = (
     <Button
@@ -104,7 +105,7 @@ function PresetBriefCard({
       onClick={onEnable}
     >
       {enabling ? <Spinner size={12} /> : <Play size={12} aria-hidden />}
-      <span>{enabling ? t('templates.enabling') : t('templates.enableNow')}</span>
+      <span>{enabling ? t('templates.enabling') : t(stopped ? 'templates.reenable' : 'templates.enableNow')}</span>
     </Button>
   );
 
@@ -131,7 +132,7 @@ function PresetBriefCard({
         <div className="space-y-2">
           <div className="flex items-start justify-between gap-2">
             <h3 className="m-0 text-[14px] font-semibold leading-5 text-fg">{tpl.name}</h3>
-            {existingWorkflow && <Badge tone="neutral">{t('templates.added')}</Badge>}
+            {existingWorkflow && <Badge tone="neutral">{t(stopped ? 'templates.disabled' : 'templates.added')}</Badge>}
           </div>
           <p className="m-0 line-clamp-2 text-xs leading-[18px] text-muted">{tpl.description}</p>
 
@@ -161,7 +162,7 @@ function PresetBriefCard({
           <Button size="sm" variant="ghost" onClick={onCustomize}>
             {t('templates.customize')}
           </Button>
-          {existingWorkflow ? (
+          {existingWorkflow && (!stopped || !isAdmin) ? (
             <Link to={`/workflows/${existingWorkflow.id}`} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
               {t('templates.viewWorkflow')}
             </Link>
@@ -181,14 +182,16 @@ function PresetBriefCard({
 }
 
 /** One-click deterministic brief presets (daily health brief, capacity forecast, security posture). */
-export function PresetBriefCards({ existingWorkflows = [] }: { existingWorkflows?: Workflow[] }) {
+export function PresetBriefCards({ existingWorkflows = [], onEnableExisting }: {
+  existingWorkflows?: Workflow[];
+  onEnableExisting: (id: number) => void;
+}) {
   const { t, i18n } = useTranslation('workflows');
   const navigate = useNavigate();
   const isAdmin = useMe().data?.role === 'admin';
   const templates = useLocalTemplates();
   const enable = useEnableTemplate();
   const start = useStart();
-  const [enablingKey, setEnablingKey] = useState<string | null>(null);
 
   const briefs = (templates.data?.items ?? []).filter(item => item.can_enable);
   if (templates.isPending) {
@@ -208,7 +211,34 @@ export function PresetBriefCards({ existingWorkflows = [] }: { existingWorkflows
   }
   if (briefs.length === 0) return null;
 
-  const existingByName = new Map(existingWorkflows.map(w => [w.name, w]));
+  const existingByKey = new Map<string, Workflow>();
+  for (const workflow of existingWorkflows) {
+    if (!workflow.preset_key) continue;
+    const existing = existingByKey.get(workflow.preset_key);
+    // Match the server's selection for historical presets with the same key.
+    if (!existing || (workflow.enabled !== existing.enabled ? workflow.enabled : workflow.id < existing.id)) {
+      existingByKey.set(workflow.preset_key, workflow);
+    }
+  }
+
+  async function enablePreset(tpl: Template) {
+    const existing = existingByKey.get(tpl.key);
+    if (existing) {
+      onEnableExisting(existing.id);
+      return;
+    }
+    try {
+      const { data: workflow, status } = await enable.mutateAsync({ key: tpl.key, lang: i18n.language });
+      if (!workflow.enabled) {
+        onEnableExisting(workflow.id);
+        return;
+      }
+      if (status === 201) toast({ title: t('templates.enabledToast', { name: workflow.name }), tone: 'ok' });
+      void navigate(`/workflows/${workflow.id}`);
+    } catch (error) {
+      toast({ title: t('templates.enableFailed'), description: error instanceof Error ? error.message : undefined, tone: 'bad' });
+    }
+  }
 
   return (
     <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
@@ -216,27 +246,11 @@ export function PresetBriefCards({ existingWorkflows = [] }: { existingWorkflows
         <PresetBriefCard
           key={tpl.key}
           tpl={tpl}
-          existingWorkflow={existingByName.get(tpl.name)}
+          existingWorkflow={existingByKey.get(tpl.key)}
           isAdmin={isAdmin}
-          enabling={enable.isPending && enablingKey === tpl.key}
+          enabling={enable.isPending && enable.variables?.key === tpl.key}
           onCustomize={() => start(tpl)}
-          onEnable={() => {
-            setEnablingKey(tpl.key);
-            enable.mutate(
-              { key: tpl.key, lang: i18n.language },
-              {
-                onSuccess: created => {
-                  setEnablingKey(null);
-                  toast({ title: t('templates.enabledToast', { name: created.name }), tone: 'ok' });
-                  void navigate(`/workflows/${created.id}`);
-                },
-                onError: error => {
-                  setEnablingKey(null);
-                  toast({ title: t('templates.enableFailed'), description: error.message, tone: 'bad' });
-                },
-              },
-            );
-          }}
+          onEnable={() => void enablePreset(tpl)}
         />
       ))}
     </div>

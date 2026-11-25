@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { api, apiWithStatus } from '../../lib/api';
 import type { CatalogAction } from '../actions/api';
 import type { Coded } from '../../lib/coded';
 
@@ -91,6 +91,7 @@ export interface Workflow {
   updated_by: string;
   created_at: string;
   updated_at: string;
+  preset_key?: string;
   definition?: Definition;
 }
 
@@ -265,7 +266,7 @@ function useWorkflowMutation<Input, Output>(request: (input: Input) => Promise<O
 export const useCreateWorkflow = () => useWorkflowMutation((input: WorkflowInput) => api<Workflow>('/workflows', { method: 'POST', body: input }));
 export const useEnableTemplate = () =>
   useWorkflowMutation(({ key, lang }: { key: string; lang: string }) =>
-    api<Workflow>(`/workflows/templates/${encodeURIComponent(key)}/enable?lang=${encodeURIComponent(lang)}`, { method: 'POST', body: {} }),
+    apiWithStatus<Workflow>(`/workflows/templates/${encodeURIComponent(key)}/enable?lang=${encodeURIComponent(lang)}`, { method: 'POST', body: {} }),
   );
 export const useSaveWorkflow = (id: number | null) => useWorkflowMutation((input: WorkflowInput) => api<Workflow>(`/workflows/${id}`, { method: 'PUT', body: input }));
 export const useDeleteWorkflow = () => useWorkflowMutation((id: number) => api<void>(`/workflows/${id}`, { method: 'DELETE' }));
