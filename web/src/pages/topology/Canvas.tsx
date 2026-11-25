@@ -1059,7 +1059,8 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
   const flow = useReactFlow<FlowNode, Edge>();
   const box = useRef<HTMLDivElement>(null);
   const [cols, setCols] = useState(() => columnsFor(0));
-  const [gridCols, setGridCols] = useState(3);
+  // The canvas size in 40px steps, so the layered view picks its column count without relaying out on every pixel.
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   // The canvas's proportions, in steps, so that the layered view's frames wrap to fit it without a relayout on every pixel.
   const [aspect, setAspect] = useState(1.5);
   useEffect(() => {
@@ -1067,7 +1068,9 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
     if (!element) return;
     const measure = () => {
       setCols(columnsFor(element.clientWidth));
-      setGridCols(element.clientWidth >= 1080 ? 3 : 2);
+      const step = (v: number) => Math.round(v / 40) * 40;
+      setCanvasSize(prev => (prev.width === step(element.clientWidth) && prev.height === step(element.clientHeight)
+        ? prev : { width: step(element.clientWidth), height: step(element.clientHeight) }));
       if (element.clientHeight > 0) setAspect(Math.max(1, Math.min(3, Math.round((element.clientWidth / element.clientHeight) * 2) / 2)));
     };
     measure();
@@ -1175,7 +1178,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
       built.peers.map(item => item.key),
       cols,
       aspect,
-      { gridCols, cardSections },
+      { viewport: canvasSize, cardSections },
     );
     return {
       ...built,
@@ -1184,7 +1187,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
       sharedCount: built.items.filter(item => item.region === SHARED).length,
       unobservedIds: [] as number[],
     };
-  }, [mode, shapeNodes, shapeEdges, collapsed, cols, gridCols, hostScope, aspect, qpsByKey, infraExpandId, hideOffline, showCrossLinks, expandedSections]);
+  }, [mode, shapeNodes, shapeEdges, collapsed, cols, canvasSize, hostScope, aspect, qpsByKey, infraExpandId, hideOffline, showCrossLinks, expandedSections]);
   const { keyById, foldKey, drawn, layout, members, regionOfKey } = view;
   const unobservedNodes = useMemo(
     () => view.unobservedIds
@@ -1692,9 +1695,14 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
       const normalIds = new Set([...directOverlay.edgeIds].filter(id => !directOverlay.faultEdgeIds.has(id) && !directOverlay.warnEdgeIds.has(id)));
       css += `${scope} .react-flow__node{--topo-dim:.35}${scope} .react-flow__edge{opacity:.15}`;
       css += `${scope} .react-flow__node:is(${byIds(directOverlay.litNodeKeys)}){--topo-dim:1}`;
-      css += pathRule(normalIds, 'var(--color-accent-fg)', 1.7, 2)
-        + pathRule(directOverlay.warnEdgeIds, 'var(--color-warn)', 2, 2)
-        + pathRule(directOverlay.faultEdgeIds, 'var(--color-bad)', 2.5, 3);
+      // The cards fill the hosts, so direct curves lie above them (nodeZ + 1); they take no
+      // pointer events, so moving across a curve keeps the hover on the card below.
+      const over = nodeZ + 1;
+      css += pathRule(normalIds, 'var(--color-accent-fg)', 1.7, over)
+        + pathRule(directOverlay.warnEdgeIds, 'var(--color-warn)', 2, over)
+        + pathRule(directOverlay.faultEdgeIds, 'var(--color-bad)', 2.5, over)
+        + `${scope} .react-flow__edge.topo-direct-curve{pointer-events:none}`
+        + `${scope} .react-flow__edge.topo-direct-curve.topo-edge.topo-edge.topo-edge .react-flow__edge-path{stroke-dasharray:7 5;animation:topo-direct-flow .9s linear infinite}`;
       return css;
     }
 
@@ -1821,7 +1829,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
 
   // Fit the view when the filters change, when the canvas width changes the row length (and on the
   // first graph), never on a refresh.
-  const fitKey = `${filterKey}|${mode === 'infra' ? gridCols : cols}|${aspect}`;
+  const fitKey = `${filterKey}|${mode === 'infra' ? `${canvasSize.width}x${canvasSize.height}` : cols}|${aspect}`;
   const hasNodes = nodes.length > 0;
   const fitOptsRef = useRef({ minZoom: minFitZoomInfra, primaryIds: undefined as string[] | undefined });
   fitOptsRef.current = {

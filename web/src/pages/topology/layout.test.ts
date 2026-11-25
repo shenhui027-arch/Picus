@@ -354,12 +354,13 @@ describe('layoutHosts', () => {
     expect(k8sSec!.sourceHosts?.map(h => h.name)).toEqual(['host-b-k3s']);
   });
 
-  it('sorts abnormal components first, caps each section at 8 items, and expands on demand', () => {
+  it('sorts abnormal components first, caps long sections, and expands on demand', () => {
     const graph = sampleGraph();
     const hostA = graph.nodes.find(n => n.name === 'host-a')!;
-    for (let i = 0; i < 12; i += 1) {
+    const extra = MAX_SECTION_ITEMS + 4;
+    for (let i = 0; i < extra; i += 1) {
       const id = 1100 + i;
-      const status = i === 10 ? 'bad' : i === 11 ? 'warn' : 'ok';
+      const status = i === extra - 2 ? 'bad' : i === extra - 1 ? 'warn' : 'ok';
       const node: TopoNode = { ...graph.nodes[1], id, kind: 'service', layer: 'service', name: `z-svc-${String(i).padStart(2, '0')}`, status };
       graph.nodes.push(node);
       graph.edges.push({ ...graph.edges[0], id: `extra-run-${i}`, from: id, to: hostA.id, relation: 'runs_on' });
@@ -381,6 +382,23 @@ describe('layoutHosts', () => {
     const expandedSec = expandedView.boxes.find(b => b.host.id === hostA.id)!.sections.find(s => s.key === 'service')!;
     expect(expandedSec.shown).toHaveLength(svcSec.total);
     expect(expandedSec.hidden).toHaveLength(0);
+  });
+
+  it('shows a section that is one over the cap in full instead of folding a single component', () => {
+    const graph = sampleGraph();
+    const hostA = graph.nodes.find(n => n.name === 'host-a')!;
+    const existing = graph.edges.filter(e => e.relation === 'runs_on' && e.to === hostA.id && graph.nodes.find(n => n.id === e.from)?.layer === 'service').length;
+    for (let i = 0; i < MAX_SECTION_ITEMS + 1 - existing; i += 1) {
+      const id = 1300 + i;
+      graph.nodes.push({ ...graph.nodes[1], id, kind: 'service', layer: 'service', name: `y-svc-${String(i).padStart(2, '0')}`, status: 'ok' });
+      graph.edges.push({ ...graph.edges[0], id: `one-over-${i}`, from: id, to: hostA.id, relation: 'runs_on' });
+    }
+    const shown = viewGraph('infra', graph.nodes, graph.edges);
+    const view = buildHostView(shown.nodes, shown.edges, new Set(), null);
+    const svcSec = view.boxes.find(b => b.host.id === hostA.id)!.sections.find(s => s.key === 'service')!;
+    expect(svcSec.total).toBe(MAX_SECTION_ITEMS + 1);
+    expect(svcSec.hidden).toHaveLength(0);
+    expect(svcSec.shown).toHaveLength(svcSec.total);
   });
 
   it('hides cross-host bundles by default, shows them when showCrossLinks is enabled, and builds direct component curves', () => {
