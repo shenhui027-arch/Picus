@@ -94,6 +94,10 @@ type nodeView struct {
 	Sources    []string     `json:"sources"`
 	LastSeenAt *time.Time   `json:"last_seen_at"`
 	Presence   presenceView `json:"presence"`
+
+	Host          *hostView   `json:"host,omitempty"`
+	SameMachineAs int64       `json:"same_machine_as,omitempty"`
+	Counts        *hostCounts `json:"counts,omitempty"`
 }
 
 func presentNode(n *gnode) nodeView {
@@ -310,12 +314,7 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 		}{incidents.IncidentRef{ID: incidentID, Title: title, TitleTranslation: translation}, matched, incidentReason}
 	}
 
-	nodes := []nodeView{}
-	for _, id := range g.order {
-		if keep == nil || keep[id] {
-			nodes = append(nodes, presentNode(g.nodes[id]))
-		}
-	}
+	nodes := graphNodes(g, snap.aliases, data.devices, keep)
 	edges := []edgeView{}
 	for _, e := range g.edges {
 		// What collects what is shown only when asked for (?monitors=1): it would cover the map.
