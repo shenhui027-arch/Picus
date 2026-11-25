@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"golang.org/x/sync/semaphore"
+	"gopkg.in/yaml.v3"
 
 	"picus/internal/edgeproto"
 	"picus/internal/skillclient"
@@ -107,6 +108,61 @@ func rootOnly(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root")
 	}
+}
+
+func TestBuiltinSkillScriptDefaultGrant(t *testing.T) {
+	dir := "../../skills/service-latency"
+	data, err := os.ReadFile(filepath.Join(dir, skilltool.File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest skilltool.Manifest
+	if err := yaml.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(manifest.Tools, func(t skilltool.Tool) bool { return t.Name == "transport_check" })
+	if index < 0 || manifest.Tools[index].Script == nil {
+		t.Fatal("missing transport_check script")
+	}
+	tool := manifest.Tools[index]
+	script, err := os.ReadFile(filepath.Join(dir, tool.Script.File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := skillRunner(SkillToolConfig{Enabled: true})
+	request := edgeproto.SkillToolRunParams{Skill: "service-latency", Tool: tool, Script: string(script),
+		Args: map[string]any{"port": 3306, "direction": "client"}}
+	for _, tc := range []struct {
+		name   string
+		change func(*edgeproto.SkillToolRunParams)
+	}{
+		{"changed bytes", func(p *edgeproto.SkillToolRunParams) { p.Script += "\n" }},
+		{"changed declaration", func(p *edgeproto.SkillToolRunParams) { p.Tool.TimeoutSeconds = skilltool.MaxTimeout }},
+		{"changed skill", func(p *edgeproto.SkillToolRunParams) { p.Skill = "user-skill" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := request
+			tc.change(&p)
+			// Even replacing the request hash with the new bytes and declaration earns no grant.
+			_, err := runSkill(t, r, p)
+			refusedWith(t, tc.name, err, edgeproto.ReasonNotGranted, "skill_scripts_disabled")
+		})
+	}
+	t.Run("disabled skill tools", func(t *testing.T) {
+		_, err := runSkill(t, skillRunner(SkillToolConfig{}), request)
+		refusedWith(t, "disabled skill tools", err, edgeproto.ReasonNotGranted, "skill_tools_disabled")
+	})
+	t.Run("matching built-in executes", func(t *testing.T) {
+		rootOnly(t)
+		got, err := runSkill(t, r, request)
+		if err != nil || got.ExitCode != 0 || got.TimedOut || got.Truncated || !json.Valid([]byte(got.Output)) {
+			t.Fatalf("builtin script did not run: %+v %v", got, err)
+		}
+		scope := r.scope()
+		if scope.Scripts || !slices.Contains(scope.BuiltinScriptHashes[request.Skill], tool.Hash(script)) {
+			t.Fatalf("wrong reported whitelist: %+v", scope)
+		}
+	})
 }
 
 // A script runs as nobody with no capabilities, its argument as one word, within its timeout and

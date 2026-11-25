@@ -484,7 +484,6 @@ type alertView struct {
 	Object     string `json:"object,omitempty"`
 	StartedAt  string `json:"started_at"`
 	ResolvedAt string `json:"resolved_at,omitempty"`
-	Episode    int    `json:"episode,omitempty"`
 	Primary    bool   `json:"primary,omitempty"`
 	Topology   string `json:"topology,omitempty"`
 	Grouping   string `json:"grouping,omitempty"`
@@ -843,9 +842,6 @@ func alertViewOf(it incidents.ConcurrentItem, loc *time.Location) alertView {
 		StartedAt: it.EpisodeStart.In(loc).Format(time.RFC3339), Primary: it.Primary,
 		item: it}
 	a.item.EpisodeStart = it.EpisodeStart.In(loc)
-	if it.Episodes > 1 {
-		a.Episode = it.Episodes
-	}
 	switch {
 	case it.Rule != "" || it.Object != "":
 		a.Object = it.Rule + "@" + it.Object
@@ -870,7 +866,7 @@ func alertViewOf(it incidents.ConcurrentItem, loc *time.Location) alertView {
 	}
 	a.Grouping = strings.Join(why, "；")
 	if it.Flapping.Flapping {
-		a.Flapping = fmt.Sprintf("反复自愈：近期触发 %d 次，通常 %d 秒内恢复", it.Flapping.Count, it.Flapping.TypicalSeconds)
+		a.Flapping = fmt.Sprintf("同一归并键近期反复自愈，通常 %d 秒内恢复", it.Flapping.TypicalSeconds)
 	}
 	return a
 }

@@ -1070,6 +1070,12 @@ func recoverSubmission(res agent.Result, steps []agent.Step, run *concurrentRun)
 // settleFinal turns the accepted or recovered submission, or the remaining evidence, into a report.
 func settleFinal(res agent.Result, steps []agent.Step) (out outcome) {
 	defer func() {
+		for _, step := range steps {
+			if step.Name == TransportCheckName && step.Observation == agent.ObservationNoData &&
+				step.Summary != "" && !slices.Contains(out.gaps, step.Summary) {
+				out.gaps = append(out.gaps, step.Summary)
+			}
+		}
 		out.systemGaps = append(out.systemGaps, traceGaps(steps)...)
 		out.traceResume = traceResumes(steps)
 	}()

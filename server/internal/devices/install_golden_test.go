@@ -16,13 +16,14 @@ var updateGolden = flag.Bool("update", false, "rewrite the golden unit files und
 var goldenUnitVariants = map[string]map[string]string{
 	"minimal": {
 		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge", "RW_PATHS": "/var/lib/picus-edge",
-		"PRIVATE_TMP": "yes", "PRIVATE_DEVICES": "yes", "CAPS": "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH",
+		"PRIVATE_TMP": "yes", "PRIVATE_DEVICES": "yes", "CAPS": skillScriptCaps,
+		"CAPS_COMMENT": skillScriptComment + "\n",
 	},
 	"scripts": {
 		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge",
 		"EXEC_ARGS": " --allow-skill-scripts", "RW_PATHS": "/var/lib/picus-edge",
-		"PRIVATE_TMP": "yes", "PRIVATE_DEVICES": "yes", "CAPS": "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL",
-		"CAPS_COMMENT": "# Skill script tools: CAP_SETUID and CAP_SETGID start scripts as nobody, CAP_KILL ends the process group at timeout.\n",
+		"PRIVATE_TMP": "yes", "PRIVATE_DEVICES": "yes", "CAPS": skillScriptCaps,
+		"CAPS_COMMENT": skillScriptComment + "\n",
 	},
 	"terminal": {
 		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge",
@@ -34,7 +35,8 @@ var goldenUnitVariants = map[string]map[string]string{
 		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge",
 		"EXEC_ARGS":   ` --managed-prometheus-rules-dir "/etc/prometheus/rules.d/picus" --managed-alertmanager-file "/etc/alertmanager/alertmanager.yml"`,
 		"RW_PATHS":    `/var/lib/picus-edge "/etc/prometheus/rules.d/picus" "/etc/alertmanager"`,
-		"PRIVATE_TMP": "yes", "PRIVATE_DEVICES": "yes", "CAPS": "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH",
+		"PRIVATE_TMP": "yes", "PRIVATE_DEVICES": "yes", "CAPS": skillScriptCaps,
+		"CAPS_COMMENT": skillScriptComment + "\n",
 	},
 	"nopty": {
 		"USER_NAME": "picus-edge", "BIN": "/usr/local/bin/picus-edge", "STATE": "/var/lib/picus-edge",

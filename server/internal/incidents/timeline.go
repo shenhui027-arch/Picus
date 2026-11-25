@@ -30,6 +30,34 @@ const (
 	TimelineGroupAttached = "group_attached"
 )
 
+// CurrentEpisodeTimeline keeps the latest episode of a newest-first incident timeline.
+// The reopening firing was written immediately before the reopening entry.
+func CurrentEpisodeTimeline(timeline []TimelineEntry) []TimelineEntry {
+	for i, e := range timeline {
+		if e.Kind == "system" && e.Code == TimelineReopened {
+			return timeline[:min(i+2, len(timeline))]
+		}
+	}
+	return timeline
+}
+
+// EpisodeAlertCount counts new firings in the current episode, as alert_count does for the incident.
+func EpisodeAlertCount(total int, timeline []TimelineEntry) int {
+	current := CurrentEpisodeTimeline(timeline)
+	if !slices.ContainsFunc(current, func(e TimelineEntry) bool {
+		return e.Kind == "system" && e.Code == TimelineReopened
+	}) {
+		return total
+	}
+	count := 0
+	for _, e := range current {
+		if e.Kind == "alert" && (e.Code == TimelineAlertFired || e.Code == TimelineAlertCreated) {
+			count++
+		}
+	}
+	return count
+}
+
 var builtinTimelineCodes = [...]string{
 	TimelineCreated, TimelineAlertFired, TimelineAlertCreated, TimelineAlertRecovered, TimelineReopened,
 	TimelineAutoResolved, TimelineAcknowledged, TimelineTakenOver, TimelineMarkedResolved, TimelineClosed,

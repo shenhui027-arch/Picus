@@ -83,7 +83,7 @@ func (r *skillToolRunner) Run(ctx context.Context, raw json.RawMessage) (any, er
 		if p.Container != "" {
 			return nil, reasonError{edgeproto.ReasonNotApplicable, "scripts_run_on_host_only"}
 		}
-		if !r.cfg.Scripts {
+		if !r.cfg.Scripts && !isBuiltinSkillScript(p) {
 			return nil, reasonError{edgeproto.ReasonNotGranted, "skill_scripts_disabled"}
 		}
 	} else if p.Script != "" {
@@ -233,6 +233,12 @@ func (r *skillToolRunner) scope() *edgeproto.SkillToolScope {
 	scope := &edgeproto.SkillToolScope{Enabled: r.cfg.Enabled, Scripts: r.cfg.Enabled && r.cfg.Scripts}
 	if !scope.Enabled || runtime.GOOS != "linux" {
 		return scope
+	}
+	if len(builtinSkillScripts) != 0 && skillCanIsolateTool() {
+		scope.BuiltinScriptHashes = make(map[string][]string)
+		for _, script := range builtinSkillScripts {
+			scope.BuiltinScriptHashes[script.skill] = append(scope.BuiltinScriptHashes[script.skill], script.toolHash)
+		}
 	}
 	all, err := loadConnections(r.cfg.ConnectionsFile)
 	if err != nil {

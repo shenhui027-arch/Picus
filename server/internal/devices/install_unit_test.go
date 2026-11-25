@@ -146,9 +146,9 @@ func TestInstallUnitSkillToolCapabilities(t *testing.T) {
 		name, noTools, scripts string
 		modern, legacy         string
 	}{
-		{"default", "", "", baseCaps, baseCaps + setIDCaps},
+		{"default", "", "", skillScriptCaps, skillScriptCaps},
 		{"turned off", "1", "", baseCaps, baseCaps + setIDCaps},
-		{"scripts allowed", "", "1", baseCaps + setIDCaps + " CAP_KILL", baseCaps + setIDCaps + " CAP_KILL"},
+		{"scripts allowed", "", "1", skillScriptCaps, skillScriptCaps},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			planned := planSkillTools(t, tt.noTools, tt.scripts, "")

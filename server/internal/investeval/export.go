@@ -197,8 +197,8 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 			}
 			c.Targets = append(c.Targets, agent.Target{Labels: labels})
 		}
-		// The calls the system made itself come first, under no delegate step, numbered prefetch_<n>.
-		if step.ParentStepID == nil && prefetched < len(prefetchTools) && slices.Contains(prefetchTools, step.Name) && step.Seq == prefetched+1 {
+		// The calls the system made itself come first, before any model step.
+		if step.ParentStepID == nil && (step.Name == investigate.TransportCheckName || slices.Contains(prefetchTools, step.Name)) && step.Seq == prefetched+1 {
 			c.Prefetch = true
 			prefetched++
 		}

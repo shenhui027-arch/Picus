@@ -1,0 +1,87 @@
+package skills
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestTransportCheckScript(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh is unavailable")
+	}
+	script, err := filepath.Abs(filepath.Join(shippedDir, "service-latency", "scripts", "transport_check.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	controls := []string{
+		"0 0 192.0.2.1:41001 192.0.2.21:443\n cubic rtt:0.2/0.1\n",
+		"0 0 192.0.2.1:41002 192.0.2.22:8080\n cubic rtt:0.3/0.1\n",
+		"0 0 192.0.2.1:41003 192.0.2.23:6379\n cubic rtt:0.4/0.1\n",
+	}
+	for _, tc := range []struct {
+		name, minInfo, basis string
+		controls             int
+	}{
+		{"new connection", " minrtt:300", "host", 3},
+		{"insufficient controls", " minrtt:1", "min_rtt", 2},
+		{"kernel has no min RTT", "", "host", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			// Other peers on port 3306 and the server side of 3306 are excluded from controls.
+			output := "Recv-Q Send-Q Local Address:Port Peer Address:Port\n" +
+				"0 0 192.0.2.1:42001 [::ffff:192.0.2.10]:3306\n cubic rtt:300/0.1" + tc.minInfo + "\n" +
+				"0 0 192.0.2.1:42002 192.0.2.11:3306\n cubic rtt:450/0.1 minrtt:450\n" +
+				"0 0 192.0.2.1:3306 192.0.2.12:42003\n cubic rtt:450/0.1 minrtt:450\n" +
+				strings.Join(controls[:tc.controls], "")
+			for name, content := range map[string]string{
+				"ss":        "#!/bin/sh\n[ \"$*\" = '-tin state established' ] || exit 1\nprintf . >> calls\ncat ss-output\n",
+				"sleep":     "#!/bin/sh\nexit 0\n",
+				"ss-output": output,
+			} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.CommandContext(t.Context(), sh, "-c", `cd "$1" || exit; PATH="$PWD:$PATH"; export PATH; shift; exec sh "$@"`,
+				"transport-test", filepath.ToSlash(dir), filepath.ToSlash(script), "3306", "client", "--remote-ip", "192.0.2.10")
+			data, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("transport_check: %v\n%s", err, data)
+			}
+			var got struct {
+				Status       string   `json:"status"`
+				Matched      int      `json:"matched"`
+				MinDelta     *float64 `json:"rtt_minus_min_ms"`
+				HostBaseline *float64 `json:"host_baseline_rtt_ms"`
+				HostDelta    *float64 `json:"rtt_minus_host_ms"`
+				Elevated     bool     `json:"elevated"`
+				Basis        string   `json:"basis"`
+			}
+			if err := json.Unmarshal(data, &got); err != nil {
+				t.Fatalf("invalid JSON: %v\n%s", err, data)
+			}
+			if got.Status != "ok" || got.Matched != 1 || !got.Elevated || got.Basis != tc.basis {
+				t.Fatalf("unexpected verdict: %s", data)
+			}
+			if tc.basis == "host" && (got.HostBaseline == nil || *got.HostBaseline != 0.3 || got.HostDelta == nil || *got.HostDelta != 299.7) {
+				t.Fatalf("wrong host comparison: %s", data)
+			}
+			if tc.minInfo == " minrtt:300" && (got.MinDelta == nil || *got.MinDelta != 0) {
+				t.Fatalf("new connection should have zero increase from its min RTT: %s", data)
+			}
+			if tc.controls < 3 && (got.HostBaseline != nil || got.HostDelta != nil) {
+				t.Fatalf("insufficient host comparisons must stay unavailable: %s", data)
+			}
+			calls, err := os.ReadFile(filepath.Join(dir, "calls"))
+			if err != nil || string(calls) != "..." {
+				t.Fatalf("want one ss read per sample, got %q (%v)", calls, err)
+			}
+		})
+	}
+}

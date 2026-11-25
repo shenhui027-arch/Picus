@@ -140,7 +140,7 @@ func skillToolError(format string, args ...any) *agent.UserError {
 	return &agent.UserError{Message: message}
 }
 
-func (m *Module) toolForRun(ctx context.Context, skill, tool string) (string, declaredTool, error) {
+func (m *Module) toolForRun(ctx context.Context, skill, tool string, builtinScript bool) (string, declaredTool, error) {
 	m.writeMu.Lock()
 	defer m.writeMu.Unlock()
 	c := m.snapshot()
@@ -167,9 +167,13 @@ func (m *Module) toolForRun(ctx context.Context, skill, tool string) (string, de
 		return "", declaredTool{}, skillToolError("技能「%s」没有名为「%s」的工具。它的工具有：%s。", name, tool, strings.Join(names, "、"))
 	}
 	t := tools[i]
+	t.builtin = e.source == SourceBuiltin
+	if builtinScript && (!t.builtin || t.Script == nil) {
+		return "", declaredTool{}, skillToolError("技能「%s」的内置脚本「%s」不可用。", name, tool)
+	}
 
 	var use *runUse
-	if id, ok := agent.RunID(ctx); ok {
+	if id, ok := agent.RunID(ctx); ok && !builtinScript {
 		m.runMu.Lock()
 		use = m.loaded[id]
 		loaded := use != nil && use.skills[name]
@@ -223,6 +227,18 @@ var (
 )
 
 func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+	return m.runTool(ctx, user, raw, nil)
+}
+
+// RunBuiltinScript runs a shipped script for a platform prefetch without loading it into model state.
+// Enabled state, Edge grants, argument checks and auditing are shared with run_skill_tool.
+func (m *Module) RunBuiltinScript(ctx context.Context, user auth.User, raw json.RawMessage) (edgeproto.SkillToolResult, error) {
+	var result edgeproto.SkillToolResult
+	_, err := m.runTool(ctx, user, raw, &result)
+	return result, err
+}
+
+func (m *Module) runTool(ctx context.Context, user auth.User, raw json.RawMessage, builtinResult *edgeproto.SkillToolResult) (agent.ToolResult, error) {
 	if !m.toolsEnabled || m.hosts == nil {
 		return agent.ToolResult{}, skillToolError("技能工具未启用。")
 	}
@@ -242,7 +258,7 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 		return agent.ToolResult{}, skillToolError("参数不对：需要 skill、tool 和 host。")
 	}
 
-	name, t, err := m.toolForRun(ctx, in.Skill, in.Tool)
+	name, t, err := m.toolForRun(ctx, in.Skill, in.Tool, builtinResult != nil)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
@@ -356,13 +372,12 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 	if !host.Online {
 		return refuse("offline", skillToolError("主机「%s」不在线，无法执行。", hostLabel))
 	}
-	if scope := host.SkillTools; scope != nil {
-		if !scope.Enabled {
-			return refuse("skill_tools_disabled", skillToolError(toolGrantMessage, hostLabel))
-		}
-		if t.Script != nil && !scope.Scripts {
-			return refuse("skill_scripts_disabled", skillToolError(scriptGrantMessage, hostLabel))
-		}
+	scope := host.SkillTools
+	if scope != nil && !scope.Enabled {
+		return refuse("skill_tools_disabled", skillToolError(toolGrantMessage, hostLabel))
+	}
+	if t.Script != nil && !t.scriptGranted(scope, name) {
+		return refuse("skill_scripts_disabled", skillToolError(scriptGrantMessage, hostLabel))
 	}
 
 	sent := record
@@ -406,7 +421,15 @@ func (m *Module) runSkillTool(ctx context.Context, user auth.User, raw json.RawM
 	}
 	record.ExitCode, record.DurationMS = result.ExitCode, result.DurationMS
 	record.OutputBytes, record.Truncated = len(result.Output), result.Truncated
+	if builtinResult != nil {
+		*builtinResult = *result
+		return agent.ToolResult{}, nil
+	}
 	return renderToolResult(name, t, hostLabel, in.Container, *result), nil
+}
+
+func (t declaredTool) scriptGranted(scope *edgeproto.SkillToolScope, skill string) bool {
+	return scope != nil && (scope.Scripts || t.builtin && slices.Contains(scope.BuiltinScriptHashes[skill], t.hash))
 }
 
 func checkedToolArgs(t declaredTool, raw map[string]any) (map[string]string, error) {
@@ -440,7 +463,7 @@ func checkedToolArgs(t declaredTool, raw map[string]any) (map[string]string, err
 
 const (
 	toolGrantMessage      = "主机「%s」的 Edge 关闭了技能工具（安装时加了 --no-skill-tools）。要使用，需要主机主人去掉这个参数重新运行安装命令。"
-	scriptGrantMessage    = "主机「%s」未授权脚本类技能工具。需要主机主人在安装 Edge 时加上 --allow-skill-scripts（设备页的安装命令里可以勾选）。"
+	scriptGrantMessage    = "主机「%s」未授权此脚本。内置脚本需要 Edge 具备匹配的白名单，自定义脚本需要主机主人在安装 Edge 时加上 --allow-skill-scripts（设备页的安装命令里可以勾选）。"
 	defaultConnectionHint = "这台主机没有为这个组件登记连接，Edge 按默认地址 %s 不带口令连接；组件要口令或不在这个地址时会失败，需要主机主人在这台主机上执行 picus-edge connections add 登记连接、connections test 测试。"
 )
 

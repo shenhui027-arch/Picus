@@ -114,6 +114,13 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 	var texts []string
 	var stopped *outcome
 	for i, p := range req.Prefetch {
+		if p.Tool != nil {
+			if _, exists := r.tools[p.Name]; exists || !req.User.Can(p.Tool.MinRole) {
+				continue
+			}
+			r.tools[p.Name] = *p.Tool
+			coordinator.tools = append(coordinator.tools, p.Name)
+		}
 		if _, ok := r.tools[p.Name]; !ok {
 			continue
 		}
@@ -122,6 +129,10 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 			coordinator.loaded[p.Name] = true
 		}
 		reply, _, stop := r.callTool(coordinator, llm.ToolCall{ID: fmt.Sprintf("prefetch_%d", i+1), Name: p.Name, Arguments: p.Arguments})
+		if p.Tool != nil {
+			delete(r.tools, p.Name)
+			coordinator.tools = coordinator.tools[:len(coordinator.tools)-1]
+		}
 		if stop != nil {
 			stopped = stop
 			break

@@ -2,11 +2,37 @@ package topology
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
+	"picus/internal/incidents"
 	"picus/internal/topology/discover"
 )
+
+func TestTCPSampleTargetsThroughObservedProxy(t *testing.T) {
+	f := joinFixture()
+	f.node(11, "host", "app-host", 0)
+	f.node(12, "host", "db-host", 0)
+	f.node(13, "middleware", "db", 12)
+	f.edge(25, 10, 11, relationRunsOn, nil, 0)
+	f.snap.edges[0].Source = "traces"
+	f.snap.edges[0].Detail["rate"] = 50.0
+	f.snap.edges[1].Source = "traces"
+	f.snap.edges[1].Detail["rate"] = 10.0
+	f.edge(26, 2, 13, relationTalksTo, map[string]any{discover.EdgeTCPRemotes: []any{"192.0.2.12:6379"}, "count": 4.0}, 0)
+	f.edge(27, 13, 2, relationTalksTo, map[string]any{discover.EdgeTCPRemotes: []any{"192.0.2.13:50000"}}, 0)
+	view := newFusionView(build(f.snap, staleAfter, true, true), f.snap.aliases)
+	targets, err := view.tcpSampleTargets("ruoyi", incidents.Scope{})
+	want := []TCPSampleTarget{
+		{Host: "app-host", Remote: "10.0.0.100:6380", Path: "ruoyi → haproxy@h1:3307"},
+		{Host: "h1", Remote: "192.0.2.12:6379", Path: "haproxy@h1:3307 → db"},
+		{Host: "app-host", Remote: "10.0.0.1:6379", Path: "ruoyi → valkey@h1:6379"},
+	}
+	if err != nil || !slices.Equal(targets, want) {
+		t.Fatalf("targets = %+v, error %v; want %+v", targets, err, want)
+	}
+}
 
 // joinFixture: host 1 (10.0.0.1, and the VIP 10.0.0.100) runs HAProxy on 3307 and 6380 and Valkey
 // on 6379; service 10 calls Redis at the VIP's 6380 and at 10.0.0.1:6379.

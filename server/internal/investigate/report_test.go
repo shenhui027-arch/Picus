@@ -987,7 +987,7 @@ func TestIncidentMessageGivesActualAlertFiringsForThisEpisode(t *testing.T) {
 	got := NewRequest(setup).History[0].Text
 	const firings = `[{"name":"HostDiskSpaceCritical","starts_at":"2026-11-25T06:01:00Z"},{"name":"HostDiskSpaceLow","starts_at":"2026-11-25T06:09:00Z"}]`
 	if !strings.Contains(got, firings) || strings.Contains(got, "OldDiskAlert") ||
-		!strings.Contains(got, "最近收到告警通知："+low.Add(time.Minute).Format(time.RFC3339)) {
+		!strings.Contains(got, "最近收到告警："+low.Add(time.Minute).Format(time.RFC3339)) {
 		t.Fatalf("message = %s", got)
 	}
 }

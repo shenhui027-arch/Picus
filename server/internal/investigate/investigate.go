@@ -7,6 +7,7 @@
 package investigate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -56,22 +57,24 @@ const saveTimeout = 10 * time.Second
 
 // Module serves /api/v1/investigations and runs the investigations.
 type Module struct {
-	pool         *pgxpool.Pool
-	models       Models
-	runner       Runner
-	toolbox      agent.Toolbox
-	api          http.Handler
-	queue        *jobs.Queue
-	pages        *pages.Service
-	log          *slog.Logger
-	limits       agent.Limits
-	rules        AlertRules // see SetAlertRules
-	loc          *time.Location
-	language     string // of automatic investigations, and of manual ones that named none
-	proposals    func(reportID, incidentID int64, requestedBy string) []agent.Tool
-	actionReader ActionReader
-	cases        CaseStore  // where reviewed reports are kept; nil keeps none
-	caseSync     sync.Mutex // one review, undo or case save at a time: see syncCase
+	pool            *pgxpool.Pool
+	models          Models
+	runner          Runner
+	toolbox         agent.Toolbox
+	api             http.Handler
+	queue           *jobs.Queue
+	pages           *pages.Service
+	log             *slog.Logger
+	limits          agent.Limits
+	rules           AlertRules // see SetAlertRules
+	tcpTargets      tcpTargetLookup
+	transportScript transportScript
+	loc             *time.Location
+	language        string // of automatic investigations, and of manual ones that named none
+	proposals       func(reportID, incidentID int64, requestedBy string) []agent.Tool
+	actionReader    ActionReader
+	cases           CaseStore  // where reviewed reports are kept; nil keeps none
+	caseSync        sync.Mutex // one review, undo or case save at a time: see syncCase
 	// siteNotes gives the section of the site notes for the system prompt; nil gives none.
 	siteNotes func(context.Context) string
 	retention time.Duration // how long the process of a finished investigation is kept; see purge.go
@@ -679,9 +682,6 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		}
 		return
 	}
-	// Only this episode: a reopened incident's earlier fault is not this one (group.go).
-	detail.Timeline = thisEpisode(detail.Timeline)
-
 	client, model, err := m.models.Default(ctx, llm.PurposeInvestigation)
 	if errors.Is(err, llm.ErrNoModel) {
 		fail("no_model", "还没有配置事件调查用的默认模型（或它已停用）。配置后可以重新分析")
@@ -768,8 +768,13 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			}
 		}
 	}
+	rule := m.alertRule(ctx, cmp.Or(detail.Incident.Rule, detail.Incident.Labels["alertname"]))
+	var tcpPrefetch []agent.Prefetch
+	if base == nil && m.tcpTargets != nil {
+		tcpPrefetch = m.transportPrefetch(ctx, detail.Incident, rule.Query)
+	}
 	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Alerts: detail.Alerts, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: notes, ProposeActions: proposing,
-		Language: language, Started: started, RuleWait: m.ruleWait(ctx, detail.Incident.Rule), Location: m.loc, Limits: limits, SiteNotes: m.notesSection(ctx), Concurrent: run, Followup: base})
+		Language: language, Started: started, RuleWait: time.Duration(rule.Duration * float64(time.Second)), TCPPrefetch: tcpPrefetch, Location: m.loc, Limits: limits, SiteNotes: m.notesSection(ctx), Concurrent: run, Followup: base})
 	f.promptHash = req.PromptHash
 	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, session.steering
 	req.OnEvent = func(e agent.Event) {

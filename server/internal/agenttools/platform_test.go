@@ -101,6 +101,19 @@ const incidentJSON = `{"id":12,"group_key":"HighErrorRate|checkout","title":"che
  "service":"checkout","assignee":"","assignee_name":"","labels":{"service":"checkout","alertname":"HighErrorRate"},"alert_count":4,"firing_count":1,
  "started_at":"2026-11-13T01:30:00Z","last_seen_at":"2026-11-13T01:58:00Z","resolved_at":null,"closed_at":null}`
 
+func TestIncidentDetailCountsOnlyNewFiringsInCurrentEpisode(t *testing.T) {
+	f := newFake(map[string]reply{incidentByID: ok(`{"incident":` + incidentJSON + `,"timeline":[
+		{"id":9,"kind":"system","code":"reopened","at":"2026-11-13T01:58:00Z"},
+		{"id":8,"kind":"alert","code":"alert_fired","at":"2026-11-13T01:58:00Z"},
+		{"id":7,"kind":"alert","code":"alert_recovered","at":"2026-11-13T01:45:00Z"},
+		{"id":6,"kind":"alert","code":"alert_fired_created","at":"2026-11-13T01:30:00Z"}
+	]}`)})
+	_, out := mustRun(t, f, "query_incidents", `{"id":12}`)
+	if out["episode_alert_firings"] != float64(1) || out["alert_count"] != nil || out["timeline_total"] != float64(2) {
+		t.Fatalf("query_incidents detail mixes episodes: %v", out)
+	}
+}
+
 func TestIncidentDetailKeepsTheLatestTimelineEntries(t *testing.T) {
 	// The incidents route lists the timeline newest first (ORDER BY id DESC).
 	entries := []string{`{"id":54,"at":"2026-11-13T01:59:00Z","kind":"human","actor":"小王","text":"` + strings.Repeat("长", 400) + `"}`}

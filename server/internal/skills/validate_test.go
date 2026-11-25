@@ -145,7 +145,7 @@ func TestShippedSkillsFollowTheRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	checker := Checker{Tools: platformTools}
-	count, tools := 0, 0
+	count := 0
 	for _, item := range items {
 		if !item.IsDir() {
 			t.Errorf("%s: only skill directories belong here", item.Name())
@@ -161,7 +161,15 @@ func TestShippedSkillsFollowTheRules(t *testing.T) {
 		pkg, findings := checker.Check(item.Name(), data, files, func(file string) ([]byte, error) {
 			return os.ReadFile(filepath.Join(dir, filepath.FromSlash(file)))
 		})
-		tools += len(pkg.Tools)
+		// Shared operations come from the catalog; skill-specific scripts live with the skill.
+		for _, tool := range pkg.Tools {
+			if tool.Script == nil {
+				t.Errorf("%s: built-in %s must be a script or come from the shared catalog", item.Name(), tool.Name)
+			}
+		}
+		if item.Name() == "service-latency" && (len(pkg.Tools) != 1 || pkg.Tools[0].Name != "transport_check") {
+			t.Error("service-latency: missing transport_check script declaration")
+		}
 		for _, f := range findings {
 			if f.Level == LevelError || f.Rule == "unknown-tool" || f.Rule == "description-no-trigger" || f.Rule == "unknown-field" {
 				t.Errorf("%s: %s (%s line %d): %s", item.Name(), f.Rule, f.File, f.Line, f.Message["zh-CN"])
@@ -179,10 +187,6 @@ func TestShippedSkillsFollowTheRules(t *testing.T) {
 				t.Errorf("%s has no %q", item.Name(), heading)
 			}
 		}
-	}
-	// Built-in operations now live in the shared skill-ops catalog.
-	if tools != 0 {
-		t.Errorf("%d built-in tools.yaml declarations, want none", tools)
 	}
 	if count < 8 {
 		t.Fatalf("%d built-in skills, want at least 8", count)

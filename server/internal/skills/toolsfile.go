@@ -26,6 +26,7 @@ type declaredTool struct {
 	versions        string
 	retryDiagnostic string
 	callName        string
+	builtin         bool // the tool resolved for this run came from the shipped skill
 }
 
 func (t declaredTool) nameForCall() string {

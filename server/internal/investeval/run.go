@@ -307,7 +307,17 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 	if o.SiteNotes == "" && s.SiteNotes != "" {
 		o.SiteNotes = s.SiteNotes
 	}
-	req := investigate.NewRequest(investigate.Setup{Incident: s.Incident, Timeline: s.Timeline, Alerts: s.Alerts,
+	var tcpPrefetch []agent.Prefetch
+	if index := slices.IndexFunc(env.tools, func(tool agent.Tool) bool { return tool.Name == investigate.TransportCheckName }); index >= 0 {
+		tool := env.tools[index]
+		env.tools = slices.Delete(env.tools, index, index+1)
+		for _, call := range s.Calls {
+			if call.Prefetch && call.Tool == tool.Name {
+				tcpPrefetch = append(tcpPrefetch, agent.Prefetch{Name: call.Tool, Arguments: call.Args, Tool: &tool})
+			}
+		}
+	}
+	req := investigate.NewRequest(investigate.Setup{Incident: s.Incident, Timeline: s.Timeline, Alerts: s.Alerts, TCPPrefetch: tcpPrefetch,
 		Tools: withSkills(env.tools, skillTools), Notes: skillNotes, Language: language,
 		Started: now(), Location: loc, Limits: limits, SiteNotes: sitenotes.Section(o.SiteNotes), Concurrent: env.concurrent})
 	req.Model, req.ModelName, req.ContextWindow, req.Reasoning = model, o.ModelName, o.ContextWindow, o.Effort

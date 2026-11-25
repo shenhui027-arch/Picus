@@ -9,8 +9,8 @@ import "picus/internal/skilltool"
 //
 //	skilltool.run   SkillToolRunParams -> SkillToolResult
 //
-// An Edge started with --no-skill-tools refuses every call; a host script also needs
-// --allow-skill-scripts. Host addresses and credentials come from the owner's connections file or
+// An Edge started with --no-skill-tools refuses every call. Shipped scripts are hash-pinned by the
+// Edge; other scripts need --allow-skill-scripts. Host addresses and credentials come from the owner's connections file or
 // local defaults. Container commands do not use host connections.
 //
 // A refusal comes back as the response's error with a Reason in Response.Code:
@@ -70,7 +70,9 @@ type SkillToolResult struct {
 // sends them with facts. The scope is nil when unreported.
 type SkillToolScope struct {
 	Enabled bool `json:"enabled"` // false only with --no-skill-tools
-	Scripts bool `json:"scripts"` // --allow-skill-scripts
+	Scripts bool `json:"scripts"` // custom scripts (--allow-skill-scripts)
+	// BuiltinScriptHashes lists runnable shipped tools by skill name and Tool.Hash (declaration and bytes).
+	BuiltinScriptHashes map[string][]string `json:"builtin_script_hashes,omitempty"`
 	// Connections reports the configured endpoints without credentials.
 	Connections []SkillConnection `json:"connections,omitempty"`
 	// LocalComponents reports supported local drivers and their versions when known.

@@ -36,9 +36,10 @@ type Setup struct {
 	Started   time.Time
 	// RuleWait is how long the incident's alert rule waits for its condition to hold (its `for`)
 	// before it fires; 0 when unknown. The opening window starts that much earlier.
-	RuleWait time.Duration
-	Location *time.Location // the site's time zone, in which times are written for the model
-	Limits   agent.Limits
+	RuleWait    time.Duration
+	TCPPrefetch []agent.Prefetch // live topology targets or the calls recorded for replay
+	Location    *time.Location   // the site's time zone, in which times are written for the model
+	Limits      agent.Limits
 	// Followup, for a light follow-up, is the report it starts from. The run prefetches only
 	// the concurrent alerts.
 	Followup *followupBase
@@ -55,7 +56,8 @@ func NewRequest(b Setup) agent.Request {
 	instructions := promptInvestigation
 	fusion := promptFusion
 	if b.Followup == nil {
-		prefetch = opening(b.Incident, anchor(b.Incident, b.Timeline), b.RuleWait, b.Tools, b.Started, loc)
+		prefetch = append(prefetch, b.TCPPrefetch...)
+		prefetch = append(prefetch, opening(b.Incident, anchor(b.Incident, b.Timeline), b.RuleWait, b.Tools, b.Started, loc)...)
 	} else {
 		instructions = "为故障组的新增成员补记。" + promptLightFollowup
 		fusion = ""
@@ -204,25 +206,24 @@ type AlertRules interface {
 // before the queue starts; without it the opening window uses the default lead alone.
 func (m *Module) SetAlertRules(rules AlertRules) { m.rules = rules }
 
-// ruleWait is the `for` of the first alerting rule named rule; 0 when there is none, it cannot be
-// read (logged at debug), or no rules source is set.
-func (m *Module) ruleWait(ctx context.Context, rule string) time.Duration {
+// alertRule reads the effective Prometheus rule once for the opening window and signal.
+func (m *Module) alertRule(ctx context.Context, rule string) v1.AlertingRule {
 	if rule == "" || m.rules == nil {
-		return 0
+		return v1.AlertingRule{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	groups, err := m.rules.AlertRules(ctx)
 	if err != nil {
 		m.log.Debug("read alert rules for investigation", "rule", rule, "error", err)
-		return 0
+		return v1.AlertingRule{}
 	}
 	for _, group := range groups {
 		for _, raw := range group.Rules {
 			if r, ok := raw.(v1.AlertingRule); ok && r.Name == rule {
-				return time.Duration(r.Duration * float64(time.Second))
+				return r
 			}
 		}
 	}
-	return 0
+	return v1.AlertingRule{}
 }

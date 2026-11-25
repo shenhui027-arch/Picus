@@ -230,6 +230,7 @@ type FinalTool struct {
 type Prefetch struct {
 	Name      string          // a tool of the run
 	Arguments json.RawMessage // a JSON object
+	Tool      *Tool           // optional implementation available only for this prefetch
 }
 
 // Request is one run.

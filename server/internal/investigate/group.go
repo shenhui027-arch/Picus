@@ -548,7 +548,7 @@ func memberLine(g *incidents.Group, gm incidents.GroupMember, loc *time.Location
 		b.WriteString(strings.Join(why, "；"))
 	}
 	if gm.Flapping.Flapping {
-		fmt.Fprintf(&b, " ［反复自愈：近期触发 %d 次，通常 %d 秒内恢复］", gm.Flapping.Count, gm.Flapping.TypicalSeconds)
+		fmt.Fprintf(&b, " ［同一归并键近期反复自愈，通常 %d 秒内恢复］", gm.Flapping.TypicalSeconds)
 	}
 	return b.String()
 }
@@ -1036,17 +1036,4 @@ func objectCount(group *incidents.Group) int {
 // (latency, backlog, host load) are often one real fault.
 func (m *Module) wide(group *incidents.Group) bool {
 	return m.impactObjects > 0 && objectCount(group) >= m.impactObjects
-}
-
-// thisEpisode keeps the timeline entries of the episode under investigation: an incident that
-// recovered and fired again is a new fault, and what happened in the earlier one must not leak into
-// this investigation. The timeline is newest first; the episode begins with the alert that reopened
-// the incident, written just before the reopening line.
-func thisEpisode(timeline []incidents.TimelineEntry) []incidents.TimelineEntry {
-	for i, e := range timeline {
-		if e.Kind == "system" && e.Code == incidents.TimelineReopened {
-			return timeline[:min(i+2, len(timeline))]
-		}
-	}
-	return timeline
 }

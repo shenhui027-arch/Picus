@@ -355,11 +355,16 @@ func FromConnections(hosts []HostLinks) Observation {
 				relation = Monitors
 			}
 			port := int(c.RemotePort)
+			endpoint := netip.AddrPortFrom(remote, c.RemotePort).String()
 			if e := b.edges[edgeID{from.Ref, to.Ref, relation}]; e != nil {
 				e.Detail["count"] = e.Detail["count"].(int) + c.Count
 				ports := e.Detail["ports"].([]int)
 				if !slices.Contains(ports, port) {
 					e.Detail["ports"] = append(ports, port)
+				}
+				remotes := e.Detail[EdgeTCPRemotes].([]string)
+				if !slices.Contains(remotes, endpoint) {
+					e.Detail[EdgeTCPRemotes] = append(remotes, endpoint)
 				}
 				continue
 			}
@@ -369,6 +374,7 @@ func FromConnections(hosts []HostLinks) Observation {
 			b.node(to)
 			e := b.edge(from.Ref, to.Ref, relation, map[string]any{
 				"via": "tcp", "port": port, "ports": []int{port}, "process": c.Process, "count": c.Count,
+				EdgeTCPRemotes: []string{endpoint},
 			})
 			e.Traffic = true
 		}
