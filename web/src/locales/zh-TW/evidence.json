@@ -1,0 +1,54 @@
+{
+  "source": {
+    "metrics": "在指標探索中開啟",
+    "logs": "在日誌探索中開啟",
+    "traces": "在呼叫鏈中開啟",
+    "device": "在裝置詳情中開啟",
+    "knowledge": "在知識庫中開啟"
+  },
+  "status": {
+    "ok": "成功",
+    "error": "失敗",
+    "denied": "被拒絕",
+    "running": "進行中"
+  },
+  "chip": {
+    "inspectAria": "檢視引用 {{code}} 的證據",
+    "clickToInspect": "點選檢視完整證據",
+    "moreAria": "展開其餘 {{count}} 條引用",
+    "popoverTitle": "關聯證據（{{count}}）",
+    "unknownRef": "證據依據 {{code}}"
+  },
+  "drawer": {
+    "howQueried": "怎麼查的",
+    "query": "查詢",
+    "command": "命令",
+    "arguments": "呼叫引數",
+    "allArguments": "完整引數",
+    "facts": "執行資訊",
+    "rawResult": "完整結果",
+    "copy": "複製",
+    "copied": "已複製",
+    "findPlaceholder": "在結果中查詢…",
+    "findClear": "清空查詢",
+    "findPrev": "上一處",
+    "findNext": "下一處",
+    "findCount": "{{current}} / {{total}}",
+    "findNone": "無匹配",
+    "supportingLines_other": "命中 {{count}} 行支撐依據",
+    "jumpSupporting": "跳到支撐行",
+    "lineCount_other": "共 {{count}} 行",
+    "loading": "正在讀取完整結果…",
+    "loadFailed": "讀取完整結果失敗：{{error}}",
+    "retry": "重試",
+    "emptyResult": "沒有返回內容",
+    "openInConsole": "在控制台開啟",
+    "redacted_other": "已遮蔽 {{count}} 處憑據",
+    "factLabels": {
+      "device": "裝置",
+      "component": "元件版本",
+      "exitCode": "退出碼",
+      "redacted": "憑據脫敏"
+    }
+  }
+}

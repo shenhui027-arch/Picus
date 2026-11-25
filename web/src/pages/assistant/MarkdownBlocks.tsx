@@ -3,6 +3,7 @@ import {
   Children,
   createContext,
   isValidElement,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -17,9 +18,11 @@ import { copyToClipboard } from '../../lib/clipboard';
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
-import { Popover, PopoverContent, PopoverTrigger, Tooltip, toast } from '../../ui';
+import { toast } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useToolDisplayName } from './toolDisplay';
+import { CitationChipGroup } from '../evidence/CitationChip';
+import type { EvidenceItem } from '../evidence/EvidenceDrawer';
+import { fetchStep } from './api';
 import type { Step } from './types';
 import { splitUnconfirmedSection } from './unconfirmed';
 
@@ -52,6 +55,33 @@ interface HastNode {
 const CITE_GROUP_RE = /(?:\[(?:E\d+|m\d+:E\d+)(?:\s*,\s*(?:E\d+|m\d+:E\d+))*\])+/g;
 const SINGLE_REF_RE = /m\d+:E\d+|E\d+/g;
 
+function hastPlainText(node: HastNode): string {
+  if (node.type === 'text') return node.value ?? '';
+  if (!node.children) return '';
+  return node.children.map(hastPlainText).join('');
+}
+
+const SENTENCE_DELIM_RE = /[。！？\n]|(?<!\d)\.(?!\d)/g;
+
+function extractSentenceAround(text: string, matchStart: number, matchEnd: number): string {
+  let start = 0;
+  SENTENCE_DELIM_RE.lastIndex = 0;
+  let delim: RegExpExecArray | null;
+  while ((delim = SENTENCE_DELIM_RE.exec(text)) !== null) {
+    if (delim.index + delim[0].length <= matchStart) {
+      start = delim.index + delim[0].length;
+    } else {
+      break;
+    }
+  }
+  let end = text.length;
+  SENTENCE_DELIM_RE.lastIndex = matchEnd;
+  if ((delim = SENTENCE_DELIM_RE.exec(text)) !== null) {
+    end = delim.index + delim[0].length;
+  }
+  return text.slice(start, end).replace(CITE_GROUP_RE, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+}
+
 /**
  * Converts inline `[E5]` and `[m42:E5]` citations in text nodes (excluding code/pre/links)
  * into `<sup data-cite-refs="...">` nodes rendered cleanly as compact interactive chips.
@@ -63,12 +93,18 @@ function rehypeCitationChips() {
         return;
       }
       if (!node.children || node.children.length === 0) return;
+      let prefix = '';
       for (let i = 0; i < node.children.length; i += 1) {
         const child = node.children[i];
         if (child.type === 'text' && child.value) {
           const text = child.value;
           CITE_GROUP_RE.lastIndex = 0;
-          if (!CITE_GROUP_RE.test(text)) continue;
+          if (!CITE_GROUP_RE.test(text)) {
+            prefix = (prefix + text).slice(-300);
+            continue;
+          }
+          const combined = prefix + text;
+          const offset = prefix.length;
           CITE_GROUP_RE.lastIndex = 0;
           const out: HastNode[] = [];
           let last = 0;
@@ -80,10 +116,14 @@ function rehypeCitationChips() {
             const refs = m[0].match(SINGLE_REF_RE) ?? [];
             const uniq = [...new Set(refs)];
             if (uniq.length > 0) {
+              const citeText = extractSentenceAround(combined, offset + m.index, offset + m.index + m[0].length);
               out.push({
                 type: 'element',
                 tagName: 'sup',
-                properties: { dataCiteRefs: uniq.join(',') },
+                properties: {
+                  dataCiteRefs: uniq.join(','),
+                  ...(citeText ? { dataCiteText: citeText } : {}),
+                },
                 children: [],
               });
             }
@@ -96,8 +136,10 @@ function rehypeCitationChips() {
             node.children.splice(i, 1, ...out);
             i += out.length - 1;
           }
+          prefix = (prefix + text).slice(-300);
         } else {
           visitNode(child, [...ancestors, node]);
+          prefix = (prefix + hastPlainText(child)).slice(-300);
         }
       }
     };
@@ -105,73 +147,67 @@ function rehypeCitationChips() {
   };
 }
 
-function CitationChip({ refCode }: { refCode: string }) {
+function CitationChipsGroup({ refsCsv, citedText }: { refsCsv: string; citedText?: string }) {
   const { byRef } = useContext(AssistantStepsContext);
-  const { t } = useTranslation('assistant');
-  const toolDisplay = useToolDisplayName();
-  const bare = refCode.includes(':') ? refCode.split(':')[1] : refCode;
-  const step = byRef.get(refCode) ?? byRef.get(bare);
-  const stepLabel = step ? toolDisplay(step.name, step.kind === 'delegate') : '';
-  const tip = step
-    ? `${stepLabel}${step.summary ? ` · ${step.summary}` : ''}`
-    : t('citations.sourceRef', { ref: refCode });
+  const { t: tEvidence } = useTranslation('evidence', { useSuspense: false });
+  const refs = useMemo(() => refsCsv.split(',').filter(Boolean), [refsCsv]);
 
-  return (
-    <Tooltip content={tip}>
-      <span
-        tabIndex={0}
-        className="mx-0.5 inline-flex items-center rounded border border-line bg-panel-2 px-1 py-0 font-mono text-[10px] leading-4 text-muted motion-fast transition-colors hover:border-accent-fg hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
-      >
-        {refCode}
-      </span>
-    </Tooltip>
+  const resolve = useCallback(
+    (refCode: string): EvidenceItem | null => {
+      const bare = refCode.includes(':') ? refCode.split(':')[1] : refCode;
+      const step = byRef.get(refCode) ?? byRef.get(bare);
+      if (!step) return null;
+
+      const inlineResult =
+        step.concluded && step.full_result
+          ? step.full_result
+          : step.result || undefined;
+
+      const needsFetch =
+        step.id > 0 && (!inlineResult || (step.concluded === true && !step.full_result));
+
+      const facts =
+        (step.redacted ?? 0) > 0
+          ? [
+              {
+                label: tEvidence('drawer.factLabels.redacted'),
+                value: tEvidence('drawer.redacted', { count: step.redacted }),
+              },
+            ]
+          : undefined;
+
+      return {
+        ref: refCode,
+        tool: step.name,
+        args: step.arguments,
+        at: step.started_at,
+        durationMs: step.duration_ms,
+        status: step.status,
+        summary: step.summary || step.error || '',
+        result: inlineResult,
+        loadFull: needsFetch
+          ? async () => {
+              const full = await fetchStep(step.id);
+              if (full.concluded && full.full_result) return full.full_result;
+              return full.result || full.error || '';
+            }
+          : undefined,
+        facts,
+        citedText,
+      };
+    },
+    [byRef, citedText, tEvidence],
   );
-}
 
-function CitationChipsGroup({ refsCsv }: { refsCsv: string }) {
-  const { byRef } = useContext(AssistantStepsContext);
-  const { t } = useTranslation('assistant');
-  const toolDisplay = useToolDisplayName();
-  const refs = refsCsv.split(',').filter(Boolean);
   if (refs.length === 0) return null;
-  const visible = refs.slice(0, 2);
-  const extra = refs.slice(2);
-
   return (
-    <sup className="ml-0.5 inline-flex items-baseline align-baseline">
-      {visible.map(ref => (
-        <CitationChip key={ref} refCode={ref} />
-      ))}
-      {extra.length > 0 && (
-        <Popover>
-          <PopoverTrigger
-            type="button"
-            aria-label={t('citations.moreAria', { count: extra.length })}
-            className="mx-0.5 inline-flex cursor-pointer items-center rounded border border-line bg-panel px-1 font-mono text-[10px] leading-4 text-dim motion-fast transition-colors hover:border-accent-fg hover:text-fg"
-          >
-            +{extra.length}
-          </PopoverTrigger>
-          <PopoverContent className="w-72 p-2.5 text-xs">
-            <p className="m-0 mb-1.5 font-medium text-fg">{t('citations.popoverTitle')}</p>
-            <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-              {refs.map(ref => {
-                const bare = ref.includes(':') ? ref.split(':')[1] : ref;
-                const step = byRef.get(ref) ?? byRef.get(bare);
-                const stepLabel = step ? toolDisplay(step.name, step.kind === 'delegate') : '';
-                return (
-                  <li key={ref} className="flex items-start gap-2 rounded bg-panel-2/60 px-2 py-1">
-                    <span className="shrink-0 font-mono text-[11px] font-semibold text-accent-fg">{ref}</span>
-                    <span className="min-w-0 flex-1 break-words text-muted">
-                      {step ? `${stepLabel}${step.summary ? ` · ${step.summary}` : ''}` : t('citations.sourceRef', { ref })}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          </PopoverContent>
-        </Popover>
-      )}
-    </sup>
+    <CitationChipGroup
+      as="sup"
+      refs={refs}
+      resolve={resolve}
+      maxVisible={2}
+      className="ml-0.5 inline-flex items-baseline align-baseline"
+    />
   );
 }
 
@@ -358,9 +394,11 @@ const assistantComponents: Components = {
     ),
   hr: ({ node: _node, ...props }) => <hr {...props} className="m-0 border-line" />,
   sup: ({ node: _node, ...props }) => {
-    const citeRefs = (props as Record<string, unknown>)['data-cite-refs'];
+    const record = props as Record<string, unknown>;
+    const citeRefs = record['data-cite-refs'];
+    const citeText = record['data-cite-text'];
     if (typeof citeRefs === 'string') {
-      return <CitationChipsGroup refsCsv={citeRefs} />;
+      return <CitationChipsGroup refsCsv={citeRefs} citedText={typeof citeText === 'string' ? citeText : undefined} />;
     }
     return <sup {...props} />;
   },
