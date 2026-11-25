@@ -48,6 +48,10 @@ interface Point {
 
 const CORNER = 8;
 const PORT_GAP = 6;
+const CORRIDOR_STEP = 8;
+const CORRIDOR_MARGIN = 12;
+const CORRIDOR_EDGE_PAD = 6;
+const CARD_CLEARANCE = 12;
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const round = (v: number) => Math.round(v * 10) / 10;
@@ -104,17 +108,32 @@ function placeRow(desired: number[], sizes: number[], gap: number): number[] {
   return result;
 }
 
-function packIntervalTracks(spans: { id: number; minX: number; maxX: number }[]): Map<number, number> {
-  const trackOf = new Map<number, number>();
-  const trackEnds: number[] = [];
-  const sorted = [...spans].sort((a, b) => a.minX - b.minX || a.maxX - b.maxX || a.id - b.id);
+/** Longest-span-first interval track packer so long spans sit outermost without crossing shorter nested spans. */
+function packCorridorTracks(
+  spans: { id: string; min: number; max: number }[],
+  gap = 12,
+): Map<string, number> {
+  const trackOf = new Map<string, number>();
+  const tracks: { min: number; max: number }[][] = [];
+  const sorted = [...spans].sort(
+    (a, b) => (b.max - b.min) - (a.max - a.min) || a.min - b.min || compare(a.id, b.id),
+  );
   for (const span of sorted) {
-    let assigned = trackEnds.findIndex(end => end + 12 <= span.minX);
+    const lo = Math.min(span.min, span.max);
+    const hi = Math.max(span.min, span.max);
+    let assigned = -1;
+    for (let t = 0; t < tracks.length; t += 1) {
+      const occupied = tracks[t].some(iv => lo < iv.max + gap && iv.min < hi + gap);
+      if (!occupied) {
+        assigned = t;
+        break;
+      }
+    }
     if (assigned < 0) {
-      assigned = trackEnds.length;
-      trackEnds.push(span.maxX);
+      assigned = tracks.length;
+      tracks.push([{ min: lo, max: hi }]);
     } else {
-      trackEnds[assigned] = span.maxX;
+      tracks[assigned].push({ min: lo, max: hi });
     }
     trackOf.set(span.id, assigned);
   }
@@ -252,22 +271,6 @@ function orderBucket(
   return result;
 }
 
-function buildCubicPath(points: Point[]): string {
-  if (points.length < 2) return '';
-  let d = `M${pt(points[0])}`;
-  for (let i = 1; i < points.length; i += 1) {
-    const a = points[i - 1];
-    const b = points[i];
-    if (Math.abs(a.y - b.y) < 0.5) {
-      d += `L${pt(b)}`;
-    } else {
-      const midX = round((a.x + b.x) / 2);
-      d += `C${midX},${round(a.y)} ${midX},${round(b.y)} ${pt(b)}`;
-    }
-  }
-  return d;
-}
-
 function buildRoundedOrthogonalPath(rawPoints: Point[]): { path: string; points: Point[] } {
   const clean: Point[] = [];
   for (const p of rawPoints) {
@@ -368,9 +371,27 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
     }
 
     const groupNames = [...byGroup.keys()].sort(compare);
-    let cursorY = 0;
-    let maxGroupRankIdx = -1;
+    const groupIndexByName = new Map(groupNames.map((g, i) => [g, i]));
 
+    // Pass 1: compute local vertical positions within each swimlane / ungrouped region.
+    interface GroupDraft {
+      groupName: string;
+      groupRanks: number[];
+      bucketOrder: Map<number, string[]>;
+      colHeights: number[];
+      contentH: number;
+      minIdx: number;
+      maxIdx: number;
+      localBoxes: Map<string, { x: number; y: number; w: number; h: number }>;
+      localByRankIdx: Map<number, { y: number; h: number }[]>;
+    }
+    const groupDrafts: GroupDraft[] = [];
+    const regionOfNode = new Map<string, string>();
+    const regionContentH = new Map<string, number>();
+    const regionLocalBoxes = new Map<string, { x: number; y: number; w: number; h: number }>();
+    const regionLocalByRankIdx = new Map<string, Map<number, { y: number; h: number }[]>>();
+
+    let maxGroupRankIdx = -1;
     for (const groupName of groupNames) {
       const members = byGroup.get(groupName)!;
       const memberSet = new Set(members.map(n => n.key));
@@ -383,10 +404,11 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
         return list.reduce((sum, k) => sum + nodeByKey.get(k)!.h, 0) + Math.max(0, list.length - 1) * options.nodeGap;
       });
       const contentH = Math.max(0, ...colHeights);
-      const groupH = options.groupPad.top + contentH + options.groupPad.bottom;
 
       let minIdx = Infinity;
       let maxIdx = -Infinity;
+      const localBoxes = new Map<string, { x: number; y: number; w: number; h: number }>();
+      const localByRankIdx = new Map<number, { y: number; h: number }[]>();
       for (let i = 0; i < groupRanks.length; i += 1) {
         const r = groupRanks[i];
         const idx = rankToIdx.get(r)!;
@@ -396,32 +418,52 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
 
         const list = bucketOrder.get(r)!;
         const colH = colHeights[i];
-        let y = cursorY + options.groupPad.top + Math.round((contentH - colH) / 2);
+        let localY = Math.round((contentH - colH) / 2);
+        const colList: { y: number; h: number }[] = [];
         for (const key of list) {
           const node = nodeByKey.get(key)!;
-          placedNodes.set(key, { x: colX[idx], y, w: node.w, h: node.h });
-          y += node.h + options.nodeGap;
+          const box = { x: colX[idx], y: localY, w: node.w, h: node.h };
+          localBoxes.set(key, box);
+          regionLocalBoxes.set(key, box);
+          regionOfNode.set(key, groupName);
+          colList.push({ y: localY, h: node.h });
+          localY += node.h + options.nodeGap;
         }
+        localByRankIdx.set(idx, colList);
       }
 
-      if (minIdx <= maxIdx) {
-        const gx = colX[minIdx] - options.groupPad.left;
-        const gw = colX[maxIdx] + colW[maxIdx] - colX[minIdx] + options.groupPad.left + options.groupPad.right;
-        placedGroups.set(groupName, { x: gx, y: cursorY, w: gw, h: groupH });
-      }
-      cursorY += groupH + options.groupGap;
+      regionContentH.set(groupName, contentH);
+      regionLocalByRankIdx.set(groupName, localByRankIdx);
+      groupDrafts.push({
+        groupName,
+        groupRanks,
+        bucketOrder,
+        colHeights,
+        contentH,
+        minIdx,
+        maxIdx,
+        localBoxes,
+        localByRankIdx,
+      });
     }
 
-    // Place ungrouped nodes: ranks strictly beyond all grouped columns align horizontally to their
-    // callers across swimlanes; ranks overlapping groups sit cleanly below all groups.
     const sideNodes = hasGroups
       ? ungrouped.filter(n => rankToIdx.get(n.rank)! > maxGroupRankIdx)
       : [];
     const bottomNodes = hasGroups
       ? ungrouped.filter(n => rankToIdx.get(n.rank)! <= maxGroupRankIdx)
       : ungrouped;
+    const sideNodeSet = new Set(sideNodes.map(n => n.key));
+
+    let bottomDraft: {
+      ranks: number[];
+      bucketOrder: Map<number, string[]>;
+      colHeights: number[];
+      contentH: number;
+    } | null = null;
 
     if (bottomNodes.length > 0) {
+      const bottomRegion = '__ungrouped__';
       const bottomSet = new Set(bottomNodes.map(n => n.key));
       const bottomLinks = canonicalLinks.filter(l => bottomSet.has(l.from) && bottomSet.has(l.to));
       const bucketOrder = orderBucket(bottomNodes, bottomLinks, rankToIdx, options);
@@ -431,17 +473,284 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
         return list.reduce((sum, k) => sum + nodeByKey.get(k)!.h, 0) + Math.max(0, list.length - 1) * options.nodeGap;
       });
       const contentH = Math.max(0, ...colHeights);
-      const startTop = groupNames.length > 0 ? cursorY : 0;
+      const localByRankIdx = new Map<number, { y: number; h: number }[]>();
       for (let i = 0; i < ranks.length; i += 1) {
         const r = ranks[i];
         const idx = rankToIdx.get(r)!;
         const list = bucketOrder.get(r)!;
-        let y = startTop + Math.round((contentH - colHeights[i]) / 2);
+        let localY = Math.round((contentH - colHeights[i]) / 2);
+        const colList: { y: number; h: number }[] = [];
         for (const key of list) {
           const node = nodeByKey.get(key)!;
-          placedNodes.set(key, { x: colX[idx], y, w: node.w, h: node.h });
-          y += node.h + options.nodeGap;
+          regionLocalBoxes.set(key, { x: colX[idx], y: localY, w: node.w, h: node.h });
+          regionOfNode.set(key, bottomRegion);
+          colList.push({ y: localY, h: node.h });
+          localY += node.h + options.nodeGap;
         }
+        localByRankIdx.set(idx, colList);
+      }
+      regionContentH.set(bottomRegion, contentH);
+      regionLocalByRankIdx.set(bottomRegion, localByRankIdx);
+      bottomDraft = { ranks, bucketOrder, colHeights, contentH };
+    }
+
+    // Classify every canonical link into adj / directA / directB / corridor, and assign corridor tracks.
+    type LinkClass =
+      | { kind: 'adj'; link: { from: string; to: string; weight: number }; rFrom: number; rTo: number }
+      | { kind: 'directA'; link: { from: string; to: string; weight: number }; rFrom: number; rTo: number }
+      | { kind: 'directB'; link: { from: string; to: string; weight: number }; rFrom: number; rTo: number }
+      | {
+          kind: 'corridor';
+          link: { from: string; to: string; weight: number };
+          rFrom: number;
+          rTo: number;
+          region: string;
+          side: 'top' | 'bottom';
+          bundleKey: string;
+        };
+
+    const isHorizontalClearInRegion = (region: string, rStart: number, rEnd: number, y: number): boolean => {
+      const byIdx = regionLocalByRankIdx.get(region);
+      if (!byIdx) return true;
+      for (let rIdx = rStart; rIdx <= rEnd; rIdx += 1) {
+        for (const box of byIdx.get(rIdx) ?? []) {
+          if (y >= box.y - CARD_CLEARANCE && y <= box.y + box.h + CARD_CLEARANCE) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
+
+    const hasIntermediateCardsInRegion = (region: string, rStart: number, rEnd: number): boolean => {
+      const byIdx = regionLocalByRankIdx.get(region);
+      if (!byIdx) return false;
+      for (let rIdx = rStart; rIdx <= rEnd; rIdx += 1) {
+        if ((byIdx.get(rIdx)?.length ?? 0) > 0) return true;
+      }
+      return false;
+    };
+
+    const linkClasses: LinkClass[] = [];
+    const corridorRaw: {
+      link: { from: string; to: string; weight: number };
+      rFrom: number;
+      rTo: number;
+      region: string;
+      side: 'top' | 'bottom';
+    }[] = [];
+
+    for (const link of canonicalLinks) {
+      const rFrom = rankToIdx.get(nodeByKey.get(link.from)!.rank)!;
+      const rTo = rankToIdx.get(nodeByKey.get(link.to)!.rank)!;
+      const regFrom = regionOfNode.get(link.from);
+      const regTo = regionOfNode.get(link.to);
+      const toSide = sideNodeSet.has(link.to);
+      const fromSide = sideNodeSet.has(link.from);
+      const sameRegionOrToSide = (regFrom !== undefined && regFrom === regTo) || (regFrom !== undefined && toSide);
+
+      if (rTo === rFrom + 1 && (sameRegionOrToSide || (fromSide && toSide))) {
+        linkClasses.push({ kind: 'adj', link, rFrom, rTo });
+        continue;
+      }
+
+      if (sameRegionOrToSide && rTo - rFrom >= 2) {
+        const fromLocal = regionLocalBoxes.get(link.from)!;
+        const toLocal = regionLocalBoxes.get(link.to);
+        const fromCy = fromLocal.y + fromLocal.h / 2;
+        const isTwoHop = rTo - rFrom === 2;
+        const noIntermediateCards = !hasIntermediateCardsInRegion(regFrom!, rFrom + 1, rTo - 1);
+
+        if ((isTwoHop || noIntermediateCards) && isHorizontalClearInRegion(regFrom!, rFrom + 1, rTo - 1, fromCy)) {
+          linkClasses.push({ kind: 'directA', link, rFrom, rTo });
+          continue;
+        }
+        if (isTwoHop && !toSide && toLocal) {
+          const toCy = toLocal.y + toLocal.h / 2;
+          if (isHorizontalClearInRegion(regFrom!, rFrom + 1, rTo - 1, toCy)) {
+            linkClasses.push({ kind: 'directB', link, rFrom, rTo });
+            continue;
+          }
+        }
+      }
+
+      const ownerRegion = regFrom ?? regTo ?? '__ungrouped__';
+      let side: 'top' | 'bottom' = 'bottom';
+      if (regFrom && regTo && regFrom !== regTo) {
+        const giFrom = groupIndexByName.get(regFrom);
+        const giTo = groupIndexByName.get(regTo);
+        if (giFrom !== undefined && giTo !== undefined) {
+          side = giTo > giFrom ? 'bottom' : 'top';
+        } else if (regFrom === '__ungrouped__') {
+          side = 'top';
+        } else {
+          side = 'bottom';
+        }
+      } else {
+        const fromLocal = regionLocalBoxes.get(link.from);
+        const toLocal = regionLocalBoxes.get(link.to);
+        const contentH = regionContentH.get(ownerRegion) ?? 0;
+        const avgY =
+          fromLocal && toLocal
+            ? (fromLocal.y + fromLocal.h / 2 + toLocal.y + toLocal.h / 2) / 2
+            : fromLocal
+              ? fromLocal.y + fromLocal.h / 2
+              : toLocal
+                ? toLocal.y + toLocal.h / 2
+                : 0;
+        side = avgY <= contentH / 2 ? 'top' : 'bottom';
+      }
+
+      corridorRaw.push({ link, rFrom, rTo, region: ownerRegion, side });
+    }
+
+    // Bundle corridor edges sharing the same source or target in the same (region, side).
+    const corridorGroupCounts = new Map<string, { src: Map<string, number>; dst: Map<string, number> }>();
+    for (const item of corridorRaw) {
+      const rsKey = `${item.region}|${item.side}`;
+      let counts = corridorGroupCounts.get(rsKey);
+      if (!counts) {
+        counts = { src: new Map(), dst: new Map() };
+        corridorGroupCounts.set(rsKey, counts);
+      }
+      counts.src.set(item.link.from, (counts.src.get(item.link.from) ?? 0) + 1);
+      counts.dst.set(item.link.to, (counts.dst.get(item.link.to) ?? 0) + 1);
+    }
+
+    const nominalExitX = (rFrom: number) =>
+      rFrom >= uniqueRanks.length - 1
+        ? colX[rFrom] + colW[rFrom] + Math.min(10, Math.max(4, options.groupPad.right / 2))
+        : colX[rFrom] + colW[rFrom] + 10;
+    const nominalEnterX = (rTo: number) =>
+      rTo <= 0
+        ? colX[0] - Math.min(8, Math.max(4, options.groupPad.left / 2))
+        : colX[rTo] - 14;
+
+    const bundleSpansByRS = new Map<string, Map<string, { min: number; max: number }>>();
+    for (const item of corridorRaw) {
+      const rsKey = `${item.region}|${item.side}`;
+      const counts = corridorGroupCounts.get(rsKey)!;
+      const sc = counts.src.get(item.link.from) ?? 0;
+      const dc = counts.dst.get(item.link.to) ?? 0;
+      const bundleKey =
+        dc >= sc && dc > 1
+          ? `${rsKey}|dst:${item.link.to}`
+          : sc > 1
+            ? `${rsKey}|src:${item.link.from}`
+            : `${rsKey}|edge:${item.link.from}>${item.link.to}`;
+
+      linkClasses.push({
+        kind: 'corridor',
+        link: item.link,
+        rFrom: item.rFrom,
+        rTo: item.rTo,
+        region: item.region,
+        side: item.side,
+        bundleKey,
+      });
+
+      const x1 = nominalExitX(item.rFrom);
+      const x2 = nominalEnterX(item.rTo);
+      const lo = Math.min(x1, x2);
+      const hi = Math.max(x1, x2);
+      let bMap = bundleSpansByRS.get(rsKey);
+      if (!bMap) {
+        bMap = new Map();
+        bundleSpansByRS.set(rsKey, bMap);
+      }
+      const prev = bMap.get(bundleKey);
+      if (prev) {
+        prev.min = Math.min(prev.min, lo);
+        prev.max = Math.max(prev.max, hi);
+      } else {
+        bMap.set(bundleKey, { min: lo, max: hi });
+      }
+    }
+
+    const bundleTrackOf = new Map<string, number>();
+    const trackCountByRS = new Map<string, number>();
+    for (const [rsKey, bMap] of bundleSpansByRS) {
+      const spans = [...bMap.entries()].map(([id, s]) => ({ id, min: s.min, max: s.max }));
+      const packed = packCorridorTracks(spans, 12);
+      let maxT = -1;
+      for (const [id, tr] of packed) {
+        bundleTrackOf.set(id, tr);
+        if (tr > maxT) maxT = tr;
+      }
+      trackCountByRS.set(rsKey, maxT + 1);
+    }
+
+    const corridorHeight = (count: number) =>
+      count > 0 ? CORRIDOR_EDGE_PAD + (count - 1) * CORRIDOR_STEP + CORRIDOR_MARGIN : 0;
+
+    // Pass 2: final Y placement enclosing top and bottom perimeter corridors inside each swimlane box.
+    const corridorTrackY = new Map<string, (trackIdx: number) => number>();
+    let cursorY = 0;
+
+    for (const draft of groupDrafts) {
+      const topCount = trackCountByRS.get(`${draft.groupName}|top`) ?? 0;
+      const bottomCount = trackCountByRS.get(`${draft.groupName}|bottom`) ?? 0;
+      const topCorridorH = corridorHeight(topCount);
+      const bottomCorridorH = corridorHeight(bottomCount);
+      const groupH = options.groupPad.top + topCorridorH + draft.contentH + bottomCorridorH + options.groupPad.bottom;
+
+      const contentTop = cursorY + options.groupPad.top + topCorridorH;
+      for (const [key, local] of draft.localBoxes) {
+        placedNodes.set(key, { x: local.x, y: contentTop + local.y, w: local.w, h: local.h });
+      }
+
+      if (topCount > 0) {
+        const baseTop = cursorY + options.groupPad.top + CORRIDOR_EDGE_PAD;
+        corridorTrackY.set(`${draft.groupName}|top`, tr => baseTop + tr * CORRIDOR_STEP);
+      }
+      if (bottomCount > 0) {
+        const baseBottom = contentTop + draft.contentH + CORRIDOR_MARGIN;
+        corridorTrackY.set(
+          `${draft.groupName}|bottom`,
+          tr => baseBottom + (bottomCount - 1 - tr) * CORRIDOR_STEP,
+        );
+      }
+
+      if (draft.minIdx <= draft.maxIdx) {
+        const gx = colX[draft.minIdx] - options.groupPad.left;
+        const gw =
+          colX[draft.maxIdx] +
+          colW[draft.maxIdx] -
+          colX[draft.minIdx] +
+          options.groupPad.left +
+          options.groupPad.right;
+        placedGroups.set(draft.groupName, { x: gx, y: cursorY, w: gw, h: groupH });
+      }
+      cursorY += groupH + options.groupGap;
+    }
+
+    if (bottomDraft) {
+      const bottomRegion = '__ungrouped__';
+      const topCount = trackCountByRS.get(`${bottomRegion}|top`) ?? 0;
+      const bottomCount = trackCountByRS.get(`${bottomRegion}|bottom`) ?? 0;
+      const topCorridorH = corridorHeight(topCount);
+      const regionTop = groupNames.length > 0 ? cursorY : 0;
+      const contentTop = regionTop + topCorridorH;
+
+      for (let i = 0; i < bottomDraft.ranks.length; i += 1) {
+        const r = bottomDraft.ranks[i];
+        const list = bottomDraft.bucketOrder.get(r)!;
+        for (const key of list) {
+          const local = regionLocalBoxes.get(key)!;
+          placedNodes.set(key, { x: local.x, y: contentTop + local.y, w: local.w, h: local.h });
+        }
+      }
+
+      if (topCount > 0) {
+        const baseTop = regionTop + CORRIDOR_EDGE_PAD;
+        corridorTrackY.set(`${bottomRegion}|top`, tr => baseTop + tr * CORRIDOR_STEP);
+      }
+      if (bottomCount > 0) {
+        const baseBottom = contentTop + bottomDraft.contentH + CORRIDOR_MARGIN;
+        corridorTrackY.set(
+          `${bottomRegion}|bottom`,
+          tr => baseBottom + (bottomCount - 1 - tr) * CORRIDOR_STEP,
+        );
       }
     }
 
@@ -464,9 +773,10 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
         const memIndex = new Map(mem.map((k, i) => [k, i]));
         const wants = list.map(node => {
           const placedPeers = (peersOf.get(node.key) ?? []).map(k => placedNodes.get(k)).filter(Boolean);
-          const avgY = placedPeers.length > 0
-            ? placedPeers.reduce((sum, p) => sum + p!.y + p!.h / 2, 0) / placedPeers.length - node.h / 2
-            : options.groupPad.top;
+          const avgY =
+            placedPeers.length > 0
+              ? placedPeers.reduce((sum, p) => sum + p!.y + p!.h / 2, 0) / placedPeers.length - node.h / 2
+              : options.groupPad.top;
           return { node, want: Math.max(options.groupPad.top, avgY) };
         });
         wants.sort((a, b) => {
@@ -495,71 +805,155 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
       order.set(r, keysInRank);
     }
 
-    // Route edges left-to-right (or backward for cycle edges) with port spreading and obstacle detour.
-    const nodesByRankIdx = new Map<number, { x: number; y: number; w: number; h: number }[]>();
-    for (const node of sortedNodes) {
-      const idx = rankToIdx.get(node.rank)!;
-      const box = placedNodes.get(node.key)!;
-      nodesByRankIdx.set(idx, [...(nodesByRankIdx.get(idx) ?? []), box]);
+    // Compute shared vertical bus trunks per inter-column gap, then build rounded orthogonal routes.
+    const adjOutCountInGap = new Map<string, number>();
+    const adjInCountInGap = new Map<string, number>();
+    for (const item of linkClasses) {
+      if (item.kind !== 'adj') continue;
+      const from = placedNodes.get(item.link.from)!;
+      const to = placedNodes.get(item.link.to)!;
+      if (Math.abs((from.y + from.h / 2) - (to.y + to.h / 2)) < 0.5) continue;
+      const sk = `${item.rFrom}|${item.link.from}`;
+      const dk = `${item.rFrom}|${item.link.to}`;
+      adjOutCountInGap.set(sk, (adjOutCountInGap.get(sk) ?? 0) + 1);
+      adjInCountInGap.set(dk, (adjInCountInGap.get(dk) ?? 0) + 1);
     }
 
-    const rawRoutes = new Map<string, Point[]>();
-    for (const link of canonicalLinks) {
-      const from = placedNodes.get(link.from)!;
-      const to = placedNodes.get(link.to)!;
-      const back = from.x > to.x;
-      const start: Point = { x: back ? from.x : from.x + from.w, y: from.y + from.h / 2 };
-      const end: Point = { x: back ? to.x + to.w : to.x, y: to.y + to.h / 2 };
-      const rFrom = rankToIdx.get(nodeByKey.get(link.from)!.rank)!;
-      const rTo = rankToIdx.get(nodeByKey.get(link.to)!.rank)!;
-      const waypoints: Point[] = [];
-      if (!back && rTo - rFrom > 1) {
-        for (let rIdx = rFrom + 1; rIdx < rTo; rIdx += 1) {
-          const midX = colX[rIdx] + colW[rIdx] / 2;
-          const ratio = (midX - start.x) / Math.max(1, end.x - start.x);
-          const yAtCol = start.y + (end.y - start.y) * ratio;
-          const colBoxes = [...(nodesByRankIdx.get(rIdx) ?? [])].sort((a, b) => a.y - b.y);
-          const blockers = colBoxes.filter(b => yAtCol >= b.y - 8 && yAtCol <= b.y + b.h + 8);
-          if (blockers.length > 0) {
-            const aboveY = Math.min(...blockers.map(b => b.y)) - 12;
-            const belowY = Math.max(...blockers.map(b => b.y + b.h)) + 12;
-            const clearAbove = aboveY >= 4 && !colBoxes.some(b => aboveY >= b.y - 4 && aboveY <= b.y + b.h + 4);
-            const clearBelow = !colBoxes.some(b => belowY >= b.y - 4 && belowY <= b.y + b.h + 4);
-            const chosenY = clearAbove && clearBelow
-              ? (Math.abs(aboveY - yAtCol) <= Math.abs(belowY - yAtCol) ? aboveY : belowY)
-              : clearBelow ? belowY : clearAbove ? aboveY : Math.max(...colBoxes.map(b => b.y + b.h)) + 12;
-            waypoints.push({ x: colX[rIdx] - 10, y: chosenY }, { x: colX[rIdx] + colW[rIdx] + 10, y: chosenY });
+    const gapTrunkSpans = new Map<number, Map<string, { min: number; max: number }>>();
+    const addTrunkSpan = (gapIdx: number, trunkKey: string, y1: number, y2: number) => {
+      let map = gapTrunkSpans.get(gapIdx);
+      if (!map) {
+        map = new Map();
+        gapTrunkSpans.set(gapIdx, map);
+      }
+      const lo = Math.min(y1, y2);
+      const hi = Math.max(y1, y2);
+      const prev = map.get(trunkKey);
+      if (prev) {
+        prev.min = Math.min(prev.min, lo);
+        prev.max = Math.max(prev.max, hi);
+      } else {
+        map.set(trunkKey, { min: lo, max: hi });
+      }
+    };
+
+    interface PlannedRoute {
+      id: string;
+      straight?: boolean;
+      start: Point;
+      end: Point;
+      gapA?: number;
+      trunkA?: string;
+      gapB?: number;
+      trunkB?: string;
+      laneY?: number;
+    }
+
+    const plannedRoutes: PlannedRoute[] = [];
+    for (const item of linkClasses) {
+      const id = `${item.link.from}>${item.link.to}`;
+      const from = placedNodes.get(item.link.from)!;
+      const to = placedNodes.get(item.link.to)!;
+      const start: Point = { x: round(from.x + from.w), y: round(from.y + from.h / 2) };
+      const end: Point = { x: round(to.x), y: round(to.y + to.h / 2) };
+
+      if (item.kind === 'adj') {
+        if (Math.abs(start.y - end.y) < 0.5) {
+          plannedRoutes.push({ id, straight: true, start, end });
+          continue;
+        }
+        const oc = adjOutCountInGap.get(`${item.rFrom}|${item.link.from}`) ?? 0;
+        const ic = adjInCountInGap.get(`${item.rFrom}|${item.link.to}`) ?? 0;
+        const trunkKey =
+          oc >= ic && oc > 1
+            ? `src:${item.link.from}`
+            : ic > 1
+              ? `dst:${item.link.to}`
+              : `adj:${id}`;
+        addTrunkSpan(item.rFrom, trunkKey, start.y, end.y);
+        plannedRoutes.push({ id, start, end, gapA: item.rFrom, trunkA: trunkKey });
+      } else if (item.kind === 'directA') {
+        const gap = item.rTo - 1;
+        const trunkKey = `dst:${item.link.to}`;
+        addTrunkSpan(gap, trunkKey, start.y, end.y);
+        plannedRoutes.push({ id, start, end, gapA: gap, trunkA: trunkKey });
+      } else if (item.kind === 'directB') {
+        const gap = item.rFrom;
+        const trunkKey = `src:${item.link.from}`;
+        addTrunkSpan(gap, trunkKey, start.y, end.y);
+        plannedRoutes.push({ id, start, end, gapA: gap, trunkA: trunkKey });
+      } else {
+        const rsKey = `${item.region}|${item.side}`;
+        const tr = bundleTrackOf.get(item.bundleKey) ?? 0;
+        const laneYFn = corridorTrackY.get(rsKey);
+        const laneY = round(laneYFn ? laneYFn(tr) : start.y);
+        const exitGap = item.rFrom;
+        const enterGap = item.rTo - 1;
+        const trunkA = `src:${item.link.from}`;
+        const trunkB = `dst:${item.link.to}`;
+        addTrunkSpan(exitGap, trunkA, start.y, laneY);
+        addTrunkSpan(enterGap, trunkB, laneY, end.y);
+        plannedRoutes.push({ id, start, end, gapA: exitGap, trunkA, gapB: enterGap, trunkB, laneY });
+      }
+    }
+
+    const gapTrunkX = new Map<number, Map<string, number>>();
+    for (const [gapIdx, spanMap] of gapTrunkSpans) {
+      const spans = [...spanMap.entries()].map(([id, s]) => ({ id, min: s.min, max: s.max }));
+      const packed = packCorridorTracks(spans, 8);
+      let maxT = -1;
+      for (const tr of packed.values()) if (tr > maxT) maxT = tr;
+      const trackCount = maxT + 1;
+
+      const xMap = new Map<string, number>();
+      for (const [tKey, tr] of packed) {
+        let x: number;
+        if (gapIdx < 0) {
+          x = round(colX[0] - Math.min(8, Math.max(4, options.groupPad.left / 2)));
+        } else if (gapIdx >= uniqueRanks.length - 1) {
+          const last = uniqueRanks.length - 1;
+          x = round(colX[last] + colW[last] + Math.min(10, Math.max(4, options.groupPad.right / 2)));
+        } else {
+          const gapLeft = colX[gapIdx] + colW[gapIdx] + 10;
+          const gapRight = colX[gapIdx + 1] - 14;
+          if (gapRight <= gapLeft) {
+            x = round((colX[gapIdx] + colW[gapIdx] + colX[gapIdx + 1]) / 2);
+          } else if (trackCount <= 1) {
+            x = round((gapLeft + gapRight) / 2);
+          } else {
+            x = round(gapLeft + (tr / (trackCount - 1)) * (gapRight - gapLeft));
           }
         }
+        xMap.set(tKey, x);
       }
-      rawRoutes.set(`${link.from}>${link.to}`, [start, ...waypoints, end]);
+      gapTrunkX.set(gapIdx, xMap);
     }
 
-    // Spread multiple edge ports along the same vertical side of a node.
-    const sideBuckets = new Map<string, { point: Point; toward: number; id: string; box: { y: number; h: number } }[]>();
-    for (const link of canonicalLinks) {
-      const id = `${link.from}>${link.to}`;
-      const pts = rawRoutes.get(id)!;
-      const fromBox = placedNodes.get(link.from)!;
-      const toBox = placedNodes.get(link.to)!;
-      const sKey = `${link.from}|${pts[0].x}`;
-      sideBuckets.set(sKey, [...(sideBuckets.get(sKey) ?? []), { point: pts[0], toward: pts[1].y, id, box: fromBox }]);
-      const eKey = `${link.to}|${pts[pts.length - 1].x}`;
-      sideBuckets.set(eKey, [...(sideBuckets.get(eKey) ?? []), { point: pts[pts.length - 1], toward: pts[pts.length - 2].y, id, box: toBox }]);
-    }
-    for (const list of sideBuckets.values()) {
-      if (list.length < 2) continue;
-      list.sort((a, b) => a.toward - b.toward || compare(a.id, b.id));
-      const box = list[0].box;
-      const gap = Math.min(PORT_GAP, Math.max(2, (box.h - 14) / (list.length - 1)));
-      const center = box.y + box.h / 2;
-      list.forEach((item, i) => {
-        item.point.y = round(center + (i - (list.length - 1) / 2) * gap);
-      });
-    }
-
-    for (const [id, pts] of rawRoutes) {
-      routes.set(id, { path: buildCubicPath(pts), points: pts });
+    for (const pr of plannedRoutes) {
+      let pts: Point[];
+      if (pr.straight) {
+        pts = [pr.start, pr.end];
+      } else if (pr.laneY !== undefined && pr.gapB !== undefined && pr.trunkB !== undefined) {
+        const exitX = gapTrunkX.get(pr.gapA!)?.get(pr.trunkA!) ?? pr.start.x;
+        const enterX = gapTrunkX.get(pr.gapB)?.get(pr.trunkB) ?? pr.end.x;
+        pts = [
+          pr.start,
+          { x: exitX, y: pr.start.y },
+          { x: exitX, y: pr.laneY },
+          { x: enterX, y: pr.laneY },
+          { x: enterX, y: pr.end.y },
+          pr.end,
+        ];
+      } else {
+        const busX = gapTrunkX.get(pr.gapA!)?.get(pr.trunkA!) ?? round((pr.start.x + pr.end.x) / 2);
+        pts = [
+          pr.start,
+          { x: busX, y: pr.start.y },
+          { x: busX, y: pr.end.y },
+          pr.end,
+        ];
+      }
+      routes.set(pr.id, buildRoundedOrthogonalPath(pts));
     }
   } else {
     // Top-to-bottom layout (architecture view).
@@ -688,10 +1082,13 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
     const trackCounts = new Map<number, number>();
     const trackOf = new Map<number, number>();
     for (const [gapIdx, spans] of gapSpans) {
-      const packed = packIntervalTracks(spans);
+      const packed = packCorridorTracks(
+        spans.map(s => ({ id: String(s.id), min: s.minX, max: s.maxX })),
+        12,
+      );
       let maxT = -1;
-      for (const [id, tr] of packed) {
-        trackOf.set(id, tr);
+      for (const [idStr, tr] of packed) {
+        trackOf.set(Number(idStr), tr);
         if (tr > maxT) maxT = tr;
       }
       trackCounts.set(gapIdx, maxT + 1);
@@ -765,6 +1162,12 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
   for (const box of placedGroups.values()) {
     width = Math.max(width, box.x + box.w);
     height = Math.max(height, box.y + box.h);
+  }
+  for (const route of routes.values()) {
+    for (const p of route.points) {
+      width = Math.max(width, p.x);
+      height = Math.max(height, p.y);
+    }
   }
 
   return { width, height, nodes: placedNodes, groups: placedGroups, routes, order };

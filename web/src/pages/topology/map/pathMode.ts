@@ -1,4 +1,4 @@
-import type { MapLink } from './api';
+import type { MapComponent, MapLink, MapStatus } from './api';
 
 /** Path mode (§5.4): everything upstream of a component up to the entries, and everything downstream to the leaves. */
 export interface PathSelection {
@@ -168,4 +168,130 @@ export function pathCrumbs(links: MapLink[], entry: string, focus: string, chose
       forks: branchTargets.length >= 2 ? branchTargets : [],
     };
   });
+}
+
+const statusSeverity: Record<MapStatus, number> = {
+  unknown: 0,
+  ok: 1,
+  warn: 2,
+  bad: 3,
+};
+
+/**
+ * Picks the primary entry component among candidates by highest outgoing RPS within `reachableScope`,
+ * then widest downstream reach, then non-TCP outgoing evidence, then preferred keys, then key order.
+ */
+export function pickPrimaryEntry(
+  links: MapLink[],
+  candidates: string[],
+  reachableScope: ReadonlySet<string>,
+  preferredKeys?: ReadonlySet<string>,
+): string | null {
+  const unique = [...new Set(candidates)].filter(Boolean);
+  if (unique.length === 0) return null;
+  if (unique.length === 1) return unique[0];
+
+  const outgoing = new Map<string, MapLink[]>();
+  for (const link of links) {
+    if (link.from === link.to) continue;
+    const list = outgoing.get(link.from);
+    if (list) list.push(link);
+    else outgoing.set(link.from, [link]);
+  }
+
+  const scored = unique.map(key => {
+    const out = outgoing.get(key) ?? [];
+    let scopedRps = 0;
+    let totalRps = 0;
+    let traceOut = 0;
+    for (const l of out) {
+      const r = l.rps ?? 0;
+      totalRps += r;
+      if (reachableScope.has(l.to)) scopedRps += r;
+      if (l.evidence !== 'tcp') traceOut += 1;
+    }
+    const outRps = scopedRps > 0 ? scopedRps : totalRps;
+
+    const visited = new Set<string>([key]);
+    const queue = [key];
+    for (let i = 0; i < queue.length; i += 1) {
+      for (const l of outgoing.get(queue[i]) ?? []) {
+        if (reachableScope.has(l.to) && !visited.has(l.to)) {
+          visited.add(l.to);
+          queue.push(l.to);
+        }
+      }
+    }
+
+    return {
+      key,
+      outRps,
+      reachCount: visited.size,
+      traceOut,
+      preferred: preferredKeys?.has(key) ? 1 : 0,
+    };
+  });
+
+  scored.sort(
+    (a, b) =>
+      b.outRps - a.outRps ||
+      b.reachCount - a.reachCount ||
+      b.traceOut - a.traceOut ||
+      b.preferred - a.preferred ||
+      compare(a.key, b.key),
+  );
+  return scored[0].key;
+}
+
+/**
+ * Picks the default Path Mode focus component when active incidents exist:
+ * prioritizes abnormal (`bad` / `warn`) components matching alert labels, then highest-severity
+ * abnormal component, then alert-matched component. Never falls back to an unrelated healthy entry.
+ */
+export function pickDefaultIncidentFocus(
+  components: Pick<MapComponent, 'key' | 'name' | 'status'>[],
+  firingAlerts: ReadonlyArray<{
+    service?: string;
+    object?: string;
+    labels?: Record<string, string> | null;
+  }>,
+  hasActiveIncident?: boolean,
+): string | null {
+  const active = hasActiveIncident ?? firingAlerts.length > 0;
+  if (!active || components.length === 0) return null;
+
+  const tokens = new Set<string>();
+  for (const alert of firingAlerts) {
+    const candidates = [
+      alert.service,
+      alert.object,
+      alert.labels?.service,
+      alert.labels?.service_name,
+      alert.labels?.component,
+      alert.labels?.app,
+    ];
+    for (const raw of candidates) {
+      if (raw && raw.trim()) tokens.add(raw.trim().toLowerCase());
+    }
+  }
+
+  const abnormal = components
+    .filter(c => c.status === 'bad' || c.status === 'warn')
+    .sort(
+      (a, b) =>
+        statusSeverity[b.status] - statusSeverity[a.status] ||
+        compare(a.name, b.name) ||
+        compare(a.key, b.key),
+    );
+
+  const matchedAbnormal = abnormal.find(
+    c => tokens.has(c.name.toLowerCase()) || tokens.has(c.key.toLowerCase()),
+  );
+  if (matchedAbnormal) return matchedAbnormal.key;
+  if (abnormal.length > 0) return abnormal[0].key;
+
+  const matchedAny = [...components]
+    .sort((a, b) => compare(a.name, b.name) || compare(a.key, b.key))
+    .find(c => tokens.has(c.name.toLowerCase()) || tokens.has(c.key.toLowerCase()));
+  return matchedAny?.key ?? null;
 }
