@@ -101,7 +101,8 @@ type HostObservation struct {
 	// the OpenTelemetry identities of Listener, Connection and Container.
 	Incomplete map[string]string `json:"incomplete,omitempty"`
 	// TCPRTTUS holds median RTTs in the Edge's network namespace. Keys are peer IP:port
-	// or, for sockets accepted on a local TCP listener, the decimal listening port.
+	// for outbound sockets and port@peer-IP for accepted sockets. A decimal port alone
+	// holds the median across all accepted sockets on that port.
 	TCPRTTUS map[string]uint32 `json:"tcp_rtt_us,omitempty"`
 }
 

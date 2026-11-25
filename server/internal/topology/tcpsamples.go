@@ -21,7 +21,8 @@ import (
 type TCPSampleTarget struct {
 	Host, Remote string
 	LocalPort    int
-	RemotePort   int // used when the topology knows the port but has no verified peer IP
+	PeerIP       string // verified peer of the local listener; empty for a port aggregate
+	RemotePort   int    // used when the topology knows the port but has no verified peer IP
 	Path         string
 }
 
@@ -61,6 +62,13 @@ func (m *Module) TCPSampleHistory(ctx context.Context, target TCPSampleTarget, f
 	var key string
 	if target.LocalPort > 0 && target.LocalPort <= 65535 {
 		key = strconv.Itoa(target.LocalPort)
+		if target.PeerIP != "" {
+			peer, err := netip.ParseAddr(target.PeerIP)
+			if err != nil {
+				return nil, nil
+			}
+			key = edgeproto.TCPServerRTTKey(uint16(target.LocalPort), peer)
+		}
 	} else if peer, err := netip.ParseAddrPort(target.Remote); err == nil && peer.Port() > 0 {
 		key = netip.AddrPortFrom(peer.Addr().Unmap(), peer.Port()).String()
 	} else {
@@ -184,11 +192,13 @@ func (g *graph) tcpTargets(edge *gedge, path string) []TCPSampleTarget {
 	host := tcpSampleHost(g.hostOf(edge.From))
 	var out []TCPSampleTarget
 	var ports []int
+	serverPeers := map[int][]string{}
 	add := func(raw string) {
 		endpoint, err := netip.ParseAddrPort(raw)
 		ip := endpoint.Addr().Unmap()
 		if err == nil && host != "" && endpoint.Port() > 0 && ip.Zone() == "" && !ip.IsUnspecified() && !ip.IsMulticast() {
 			out = append(out, TCPSampleTarget{Host: host, Remote: netip.AddrPortFrom(ip, endpoint.Port()).String(), Path: path})
+			ports = append(ports, int(endpoint.Port()))
 		}
 	}
 	addPeer := func(address string, port int) {
@@ -202,6 +212,16 @@ func (g *graph) tcpTargets(edge *gedge, path string) []TCPSampleTarget {
 	for _, source := range edge.Sources {
 		if source.Stale {
 			continue
+		}
+		if source.Source == string(discover.SourceEdge) {
+			peers, _ := source.row.Detail[discover.EdgeTCPServerPeers].([]any)
+			for _, raw := range peers {
+				address, _ := raw.(string)
+				if peer, err := netip.ParseAddrPort(address); err == nil {
+					port := int(peer.Port())
+					serverPeers[port] = append(serverPeers[port], peer.Addr().String())
+				}
+			}
 		}
 		remotes, _ := source.row.Detail[discover.EdgeTCPRemotes].([]any)
 		for _, raw := range remotes {
@@ -231,10 +251,8 @@ func (g *graph) tcpTargets(edge *gedge, path string) []TCPSampleTarget {
 			}
 		}
 	}
-	if len(out) > 0 {
-		return out
-	}
-	if host != "" {
+	hasClientEndpoint := len(out) > 0
+	if !hasClientEndpoint && host != "" {
 		slices.Sort(ports)
 		for _, port := range slices.Compact(ports) {
 			if port > 0 && port <= 65535 {
@@ -242,7 +260,7 @@ func (g *graph) tcpTargets(edge *gedge, path string) []TCPSampleTarget {
 			}
 		}
 	}
-	// A topology-matched listener is usable on the receiving host when only a DNS name is known.
+	// A receiving host can be sampled by peer, or by listener alone as a fallback.
 	socket := instanceSocket(target.row.Attrs, target.row.Key)
 	host = tcpSampleHost(g.hostOf(edge.To))
 	if host == "" || socket.protocol != "tcp" || socket.scope != discover.ScopeHost {
@@ -251,7 +269,12 @@ func (g *graph) tcpTargets(edge *gedge, path string) []TCPSampleTarget {
 	listening := socket.reachablePorts(target.row.Attrs)
 	for _, port := range listening {
 		if port > 0 && port <= 65535 && (slices.Contains(ports, port) || len(ports) == 0 && len(listening) == 1) {
-			out = append(out, TCPSampleTarget{Host: host, LocalPort: port, Path: path})
+			for _, peer := range serverPeers[port] {
+				out = append(out, TCPSampleTarget{Host: host, LocalPort: port, PeerIP: peer, Path: path})
+			}
+			if !hasClientEndpoint && len(serverPeers[port]) == 0 {
+				out = append(out, TCPSampleTarget{Host: host, LocalPort: port, Path: path})
+			}
 		}
 	}
 	return out

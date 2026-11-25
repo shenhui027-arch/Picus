@@ -2,6 +2,7 @@ package discover
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -147,6 +148,24 @@ func TestFromConnectionsLinksInstancesAcrossHosts(t *testing.T) {
 				t.Errorf("instance %s is not one the host observation makes", n.Name)
 			}
 		}
+	}
+}
+
+func TestFromConnectionsVerifiesListenerPeer(t *testing.T) {
+	hosts := threeHosts()
+	for i := range hosts[0].Conns {
+		hosts[0].Conns[i].LocalAddr = "192.168.10.101"
+	}
+	hosts[1].Seen.Connections = append(hosts[1].Seen.Connections,
+		edgeproto.Connection{Inbound: true, LocalAddr: "192.168.10.102", LocalPort: 3306, RemoteAddr: "192.168.10.101"},
+		edgeproto.Connection{Inbound: true, LocalAddr: "192.168.10.102", LocalPort: 6379, RemoteAddr: "192.168.10.103"},
+	)
+	links := linkSet(FromConnections(hosts))
+	mysql := links["haproxy@h101:3307 -talks_to-> mysql@h102:3306"].Detail
+	redis := links["haproxy@h101:3307 -talks_to-> redis@h102:6379"].Detail
+	peers, _ := mysql[EdgeTCPServerPeers].([]string)
+	if !slices.Equal(peers, []string{"192.168.10.101:3306"}) || redis[EdgeTCPServerPeers] != nil {
+		t.Fatalf("mysql listener peers = %v, redis listener peers = %v", peers, redis[EdgeTCPServerPeers])
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -132,6 +133,7 @@ func (m *Module) transportPrefetch(ctx context.Context, inc incidents.Incident, 
 		sample := transportSample{Host: target.Host, Port: target.RemotePort, Direction: "client"}
 		if target.LocalPort != 0 {
 			sample.Port, sample.Direction = target.LocalPort, "server"
+			sample.RemoteIP = target.PeerIP
 		} else if endpoint, err := netip.ParseAddrPort(target.Remote); err == nil {
 			sample.Port, sample.RemoteIP = int(endpoint.Port()), endpoint.Addr().Unmap().String()
 		}
@@ -161,15 +163,28 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 	}
 	endpoint := fmt.Sprintf("本机端口 %d", sample.Port)
 	target := topology.TCPSampleTarget{Host: sample.Host}
+	var verdict struct {
+		Basis             string `json:"basis"`
+		PeerIP            string `json:"peer_ip,omitempty"`
+		CorroborationOnly bool   `json:"corroboration_only"`
+		Elevated          *bool  `json:"elevated"`
+	}
 	if sample.Direction == "client" {
 		endpoint = fmt.Sprintf("远端端口 %d，未限定对端 IP", sample.Port)
 		if ip, err := netip.ParseAddr(sample.RemoteIP); err == nil {
 			endpoint = netip.AddrPortFrom(ip, uint16(sample.Port)).String()
 			target.Remote = endpoint
 		}
-	} else if sample.RemoteIP == "" {
-		endpoint += "，未限定对端 IP"
+	} else {
 		target.LocalPort = sample.Port
+		target.PeerIP = sample.RemoteIP
+		if target.PeerIP == "" {
+			endpoint += "，对端 IP 未核实，端口聚合，仅作旁证"
+			verdict.Basis, verdict.CorroborationOnly = "port_aggregate", true
+		} else {
+			endpoint += "，已核实对端 IP " + target.PeerIP
+			verdict.Basis, verdict.PeerIP = "no_link_baseline", target.PeerIP
+		}
 	}
 	path := fmt.Sprintf("%s（%s，%s）", sample.Path, sample.Host, endpoint)
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -201,8 +216,14 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 				m.log.Warn("read transport RTT history", "device", sample.Host, "error", err)
 			}
 			result = transportGap(path, "数据缺失：无法读取目标 RTT 历史")
+		} else if verdict.CorroborationOnly {
+			result = transportPortAggregate(path, history, faultStart, now)
 		} else {
-			result = transportTrend(path, history, faultStart, now)
+			trend := transportTrend(path, history, faultStart, now)
+			result, verdict.Elevated = trend.ToolResult, trend.elevated
+			if verdict.Elevated != nil {
+				verdict.Basis = "link_history"
+			}
 		}
 	}
 	reply := edgeproto.SkillToolResult{Unavailable: "Edge 传输检查不可用"}
@@ -228,6 +249,11 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 	}
 	result.Content = reply.Output
 	result.Conclusion += "。\n" + transportScriptObservation(reply) + "。"
+	if sample.Direction == "server" {
+		// Conclusion is the only part of this result included in the model's opening context.
+		fields, _ := json.Marshal(verdict)
+		result.Conclusion += "\n" + string(fields)
+	}
 	return result
 }
 
@@ -239,9 +265,38 @@ func transportGap(path, reason string) agent.ToolResult {
 	return agent.ToolResult{Summary: line, Conclusion: line, Observation: agent.ObservationNoData}
 }
 
-func transportTrend(path string, history []topology.TCPRTTSample, faultStart, now time.Time) agent.ToolResult {
+func transportPortAggregate(path string, history []topology.TCPRTTSample, faultStart, now time.Time) agent.ToolResult {
+	var before, during []uint32
+	for _, sample := range history {
+		if sample.ObservedAt.Before(faultStart) {
+			before = append(before, sample.RTTUS)
+		} else {
+			during = append(during, sample.RTTUS)
+		}
+	}
+	if len(before) == 0 || len(during) == 0 {
+		return transportGap(path, "缺少故障前或故障期的端口聚合 RTT 历史")
+	}
+	medianMS := func(values []uint32) float64 {
+		slices.Sort(values)
+		return float64(values[(len(values)-1)/2]) / 1000
+	}
+	line := fmt.Sprintf("%s：该端口连接的聚合 RTT 变化，故障前 %.3f ms，故障期 %.3f ms（各期按分钟中位数汇总）",
+		path, medianMS(before), medianMS(during))
+	return agent.ToolResult{Summary: line, Conclusion: line, Span: &agent.Span{Start: faultStart, End: now}}
+}
+
+type transportTrendResult struct {
+	agent.ToolResult
+	elevated *bool
+}
+
+func transportTrend(path string, history []topology.TCPRTTSample, faultStart, now time.Time) transportTrendResult {
+	gap := func(reason string) transportTrendResult {
+		return transportTrendResult{ToolResult: transportGap(path, reason)}
+	}
 	if len(history) == 0 {
-		return transportGap(path, "历史不足：缺少覆盖本轮故障的目标端点逐分钟 RTT 历史")
+		return gap("历史不足：缺少覆盖本轮故障的目标端点逐分钟 RTT 历史")
 	}
 	const step = time.Minute
 	start := faultStart.Add(-topology.TCPRTTLookback).Truncate(step)
@@ -272,7 +327,7 @@ func transportTrend(path string, history []topology.TCPRTTSample, faultStart, no
 		quality = fmt.Sprintf("历史采样缺失 %.1f%%", onset.Quality.MissingRatio*100)
 	}
 	if onset.Status == rca.StatusInsufficient {
-		return transportGap(path, fmt.Sprintf("基线不足：需要至少 %.0f 分钟有效基线，%s", opt.MinBaseline.Minutes(), quality))
+		return gap(fmt.Sprintf("基线不足：需要至少 %.0f 分钟有效基线，%s", opt.MinBaseline.Minutes(), quality))
 	}
 
 	var latest rca.Onset
@@ -289,9 +344,12 @@ func transportTrend(path string, history []topology.TCPRTTSample, faultStart, no
 			latest = episode
 		}
 	}
-	observed := func(line string) agent.ToolResult {
+	observed := func(elevated bool, line string) transportTrendResult {
 		line = path + "：" + line
-		return agent.ToolResult{Summary: line, Conclusion: line, Span: &agent.Span{Start: faultStart, End: now}}
+		return transportTrendResult{
+			ToolResult: agent.ToolResult{Summary: line, Conclusion: line, Span: &agent.Span{Start: faultStart, End: now}},
+			elevated:   &elevated,
+		}
 	}
 	if !latest.DetectedAt.IsZero() {
 		if latest.Quality.Recurring {
@@ -301,7 +359,7 @@ func transportTrend(path string, history []topology.TCPRTTSample, faultStart, no
 		if latest.Shape == rca.ShapeIntermittent {
 			duration = "间歇偏离累计"
 		}
-		return observed(fmt.Sprintf("故障窗内 RTT 持续升高，基线中位 %.3f ms，升高段峰值 %.3f ms，%s %.0f 分钟，稳健偏离分数 %.2f，%s",
+		return observed(true, fmt.Sprintf("故障窗内 RTT 持续升高，基线中位 %.3f ms，升高段峰值 %.3f ms，%s %.0f 分钟，稳健偏离分数 %.2f，%s",
 			latest.Baseline*1000, latest.Peak*1000, duration, latest.AbnormalDuration.Minutes(), latest.Score, quality))
 	}
 
@@ -312,7 +370,7 @@ func transportTrend(path string, history []topology.TCPRTTSample, faultStart, no
 		}
 	}
 	if peak == 0 {
-		return transportGap(path, fmt.Sprintf("数据缺失：故障窗内没有 RTT 样本，基线中位 %.3f ms，%s",
+		return gap(fmt.Sprintf("数据缺失：故障窗内没有 RTT 样本，基线中位 %.3f ms，%s",
 			onset.ReferenceBaseline*1000, quality))
 	}
 	verdict := "故障窗内未见 RTT 持续升高"
@@ -322,11 +380,11 @@ func transportTrend(path string, history []topology.TCPRTTSample, faultStart, no
 	}
 	for _, known := range onset.Known {
 		if !known.Start.After(faultBucket) && !known.End.Before(end) {
-			return observed(fmt.Sprintf("%s，基线中位 %.3f ms，故障期峰值 %.3f ms，新发升高检出 0 分钟，峰值上行稳健偏离分数 %.2f，%s",
+			return observed(false, fmt.Sprintf("%s，基线中位 %.3f ms，故障期峰值 %.3f ms，新发升高检出 0 分钟，峰值上行稳健偏离分数 %.2f，%s",
 				verdict, onset.ReferenceBaseline*1000, peak*1000, onset.ReferenceUpScore(rca.MetricLatency, peak), quality))
 		}
 	}
-	return transportGap(path, fmt.Sprintf("数据缺失：故障窗内连续 RTT 样本不足以覆盖判定，基线中位 %.3f ms，已采样峰值 %.3f ms，%s",
+	return gap(fmt.Sprintf("数据缺失：故障窗内连续 RTT 样本不足以覆盖判定，基线中位 %.3f ms，已采样峰值 %.3f ms，%s",
 		onset.ReferenceBaseline*1000, peak*1000, quality))
 }
 
