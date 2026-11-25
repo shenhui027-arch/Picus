@@ -1,6 +1,8 @@
 package investigate
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"picus/internal/agent"
+	"picus/internal/auth"
 	"picus/internal/incidents"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
@@ -22,7 +25,7 @@ func TestLightFollowupStartsFromThePreviousReport(t *testing.T) {
 		Evidence: []Evidence{{Ref: "E3", Tool: "query_promql", Finding: "磁盘使用率 09:05 起到 100%"}}}
 	base := &followupBase{Previous: previous}
 	text := groupMessage(incidentDetail{}, &previous, "joined_after", time.UTC, base)
-	if !strings.Contains(text, "- query_promql：磁盘使用率 09:05 起到 100%") || !strings.Contains(text, "2026-11-13T09:00:00Z") || !strings.Contains(text, promptLightFollowup) {
+	if !strings.Contains(text, "- query_promql：磁盘使用率 09:05 起到 100%") || !strings.Contains(text, "2026-11-13T09:00:00Z") {
 		t.Fatalf("message:\n%s", text)
 	}
 	var tools []agent.Tool
@@ -33,8 +36,30 @@ func TestLightFollowupStartsFromThePreviousReport(t *testing.T) {
 	if len(req.Prefetch) != 1 || req.Prefetch[0].Name != concurrentTool {
 		t.Fatalf("prefetch %+v", req.Prefetch)
 	}
+	if len(req.Tools) != 2 || req.Tools[0].Name != overviewTool || req.Tools[1].Name != concurrentTool ||
+		!req.NoDelegation || req.Limits.MaxInputTokens > 30000 || !strings.Contains(req.Instructions, promptLightFollowup) {
+		t.Fatalf("supplement uses the full investigation scope: %+v", req)
+	}
 	if lightFollowup("primary_changed") {
 		t.Fatal("a changed primary is investigated afresh")
+	}
+}
+
+func TestLightFollowupSharesThreeEvidenceReads(t *testing.T) {
+	reads := 0
+	read := func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+		reads++
+		return agent.ToolResult{}, nil
+	}
+	tools := followupTools([]agent.Tool{{Name: "query_promql", Run: read}, {Name: "query_logql", Run: read}})
+	for i := range 4 {
+		_, err := tools[i%2].Run(t.Context(), auth.User{}, nil)
+		if (err != nil) != (i == 3) {
+			t.Fatalf("read %d: %v", i+1, err)
+		}
+	}
+	if reads != 3 {
+		t.Fatalf("performed %d evidence reads", reads)
 	}
 }
 

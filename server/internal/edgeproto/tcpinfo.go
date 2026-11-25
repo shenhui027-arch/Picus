@@ -28,12 +28,19 @@ type TCPInfoComparison struct {
 	MaxRTTUS uint32 `json:"max_rtt_us,omitempty"`
 }
 
+type TCPInfoCandidate struct {
+	TCPInfoSample
+	RTTAboveMinUS uint32 `json:"rtt_above_min_us,omitempty"`
+}
+
 type TCPInfoSnapshot struct {
-	Remote      string            `json:"remote,omitempty"`
-	LocalPort   uint16            `json:"local_port,omitempty"`
-	ObservedAt  time.Time         `json:"observed_at"`
-	Connections []TCPInfoSample   `json:"connections"`
-	Matched     int               `json:"matched"`
-	OtherRTT    TCPInfoComparison `json:"other_destination_rtt"`
-	ScanLimited bool              `json:"scan_limited,omitempty"`
+	Remote         string             `json:"remote,omitempty"`
+	LocalPort      uint16             `json:"local_port,omitempty"`
+	ObservedAt     time.Time          `json:"observed_at"`
+	Connections    []TCPInfoSample    `json:"connections"`
+	Matched        int                `json:"matched"`
+	OtherRTT       TCPInfoComparison  `json:"other_destination_rtt"`
+	SameRemotePort []TCPInfoCandidate `json:"same_remote_port_candidates,omitempty"`
+	RTTOutlier     *TCPInfoCandidate  `json:"rtt_outlier,omitempty"`
+	ScanLimited    bool               `json:"scan_limited,omitempty"`
 }

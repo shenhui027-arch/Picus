@@ -123,7 +123,7 @@ func permutations(n int) [][]int {
 func TestDeliveryOrderDoesNotChangeTheOutcome(t *testing.T) {
 	m := func(d time.Duration) time.Time { return t0.Add(d) }
 	sameGen := firing("Order", "fp1", t0)
-	first, again := firing("Order", "fp1", t0), firing("Order", "fp1", m(30*time.Minute))
+	first, again := firing("Order", "fp1", t0), firing("Order", "fp1", m(15*time.Minute))
 	a, b := firing("Order", "fp1", t0), firing("Order", "fp2", t0)
 	recoveredBoth := orderOutcome{Incidents: 1, Status: StatusResolved, AlertCount: 2, Investigations: 1, Resolved: 1,
 		Episodes: []string{"0s→20m0s alert"}, Cycles: []string{"resolving×2"},
@@ -152,7 +152,7 @@ func TestDeliveryOrderDoesNotChangeTheOutcome(t *testing.T) {
 		deliveries: [][]webhookAlert{{first}, {recoveredAt(first, m(10*time.Minute))}, {again}},
 		orders:     [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}},
 		want: orderOutcome{Incidents: 1, Status: StatusFiring, Firing: 1, AlertCount: 2, Investigations: 2, Resolved: 1,
-			Episodes: []string{"0s→10m0s alert", "30m0s→"}, Cycles: []string{"firing×2"},
+			Episodes: []string{"0s→10m0s alert", "15m0s→"}, Cycles: []string{"firing×2"},
 			Timeline: []string{TimelineAlertCreated, TimelineAlertRecovered, TimelineAutoResolved, TimelineAlertFired, TimelineReopened}},
 	}, {
 		// Two alerts of a round recover at 12:20 and 12:10, in one body in either order.

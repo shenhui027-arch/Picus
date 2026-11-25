@@ -101,8 +101,10 @@ type ingestRun struct {
 	tx      pgx.Tx
 	payload webhookPayload
 	group   alertGroup
+	f       fuser
 
 	inc      Incident // the group key's incident that is not closed, once found
+	before   Incident // the incident at the start of this notification, if the same one
 	found    bool
 	received time.Time
 
@@ -120,15 +122,14 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 	if err != nil {
 		return err
 	}
-	before := inc
-	r := &ingestRun{s: s, tx: tx, payload: payload, group: group, inc: inc, found: found, received: time.Now()}
+	r := &ingestRun{s: s, tx: tx, payload: payload, group: group, f: f, inc: inc, before: inc, found: found, received: time.Now()}
 	for _, alert := range group.alerts {
-		// A closed incident already handled this firing, even if another incident is open.
-		closed, err := closedHasAlert(ctx, tx, alert.Fingerprint, alert.StartsAt)
+		// A historical incident may already have handled this firing.
+		historical, err := historicalHasAlert(ctx, tx, r.inc.ID, group.key, alert.Fingerprint, alert.StartsAt)
 		if err != nil {
 			return err
 		}
-		if closed {
+		if historical {
 			continue
 		}
 		if alert.Status == "resolved" {
@@ -140,30 +141,39 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 			return err
 		}
 	}
+	if err := r.flush(ctx); err != nil {
+		return err
+	}
+	return s.emit(ctx, tx, r.changes)
+}
 
+// flush finishes the changes of the current incident before emitting them or moving to another incident.
+func (r *ingestRun) flush(ctx context.Context) error {
+	var err error
 	if r.changeKind != "" {
-		if err := s.fuse(ctx, tx, f, r.inc.ID, r.changeKind == ChangeReopened); err != nil {
+		if err := r.s.fuse(ctx, r.tx, r.f, r.inc.ID, r.changeKind == ChangeReopened); err != nil {
 			return err
 		}
-		if r.inc, err = getIncident(ctx, tx, r.inc.ID); err != nil {
+		if r.inc, err = getIncident(ctx, r.tx, r.inc.ID); err != nil {
 			return err
 		}
 		r.changes = append(r.changes, Change{Kind: r.changeKind, Incident: r.inc})
+		r.changeKind = ""
 	}
 
 	if r.newTriggers > 0 {
-		r.changes, err = s.recordCycleTriggers(ctx, tx, r.inc.ID, before, r.newTriggers, false, r.changes)
+		r.changes, err = r.s.recordCycleTriggers(ctx, r.tx, r.inc.ID, r.before, r.newTriggers, false, r.changes)
 		if err != nil {
 			return err
 		}
+		r.newTriggers = 0
 	}
 
 	if r.found && r.recovered {
-		if err := r.endRoundIfRecovered(ctx); err != nil {
-			return err
-		}
+		r.recovered = false
+		return r.endRoundIfRecovered(ctx)
 	}
-	return s.emit(ctx, tx, r.changes)
+	return nil
 }
 
 // fire takes in a firing of the alert (alert.Status is not read) and reports whether it was a new
@@ -172,29 +182,7 @@ func (r *ingestRun) fire(ctx context.Context, alert webhookAlert) (bool, error) 
 	tx, payload, group := r.tx, r.payload, r.group
 	startedAt := alert.startedAt(r.received)
 	if !r.found {
-		title, translation := payload.incidentTitle(group, alert)
-		id, err := createIncident(ctx, tx, Incident{
-			GroupKey: group.key, Title: title, TitleTranslation: translation, Description: payload.description(group, alert),
-			Severity: alert.severity(), Service: alert.service(), Labels: payload.labels(group), StartedAt: startedAt,
-			Rule: group.rule, ObjectKind: group.object.Kind, Object: group.object.Name,
-		})
-		if err != nil {
-			return false, err
-		}
-		if err := upsertFiringAlert(ctx, tx, id, alert); err != nil {
-			return false, err
-		}
-		if err := addGeneration(ctx, tx, id, alert); err != nil {
-			return false, err
-		}
-		if err := addTimeline(ctx, tx, id, "alert", "", TimelineAlertCreated, map[string]any{"alert": alert.name()}, alert.Annotations["summary"]); err != nil {
-			return false, err
-		}
-		r.inc = Incident{ID: id, Status: StatusFiring}
-		r.found = true
-		r.changeKind = ChangeCreated
-		r.newTriggers++
-		return true, nil
+		return r.open(ctx, alert, startedAt)
 	}
 
 	id := r.inc.ID
@@ -207,6 +195,19 @@ func (r *ingestRun) fire(ctx context.Context, alert webhookAlert) (bool, error) 
 		return false, nil
 	case firingRepeat:
 		return false, touchIncident(ctx, tx, id)
+	}
+	if r.inc.Status == StatusResolved || r.recovered {
+		ended, err := incidentRecoveredAt(ctx, tx, r.inc)
+		if err != nil {
+			return false, err
+		}
+		if ended != nil && startedAt.Sub(*ended) > r.s.fusion.Window {
+			if err := r.flush(ctx); err != nil {
+				return false, err
+			}
+			r.before = Incident{}
+			return r.open(ctx, alert, startedAt)
+		}
 	}
 
 	params := map[string]any{"alert": alert.name()}
@@ -249,6 +250,33 @@ func (r *ingestRun) fire(ctx context.Context, alert webhookAlert) (bool, error) 
 	if err := addGeneration(ctx, tx, id, alert); err != nil {
 		return false, err
 	}
+	r.newTriggers++
+	return true, nil
+}
+
+func (r *ingestRun) open(ctx context.Context, alert webhookAlert, startedAt time.Time) (bool, error) {
+	tx, payload, group := r.tx, r.payload, r.group
+	title, translation := payload.incidentTitle(group, alert)
+	id, err := createIncident(ctx, tx, Incident{
+		GroupKey: group.key, Title: title, TitleTranslation: translation, Description: payload.description(group, alert),
+		Severity: alert.severity(), Service: alert.service(), Labels: payload.labels(group), StartedAt: startedAt,
+		Rule: group.rule, ObjectKind: group.object.Kind, Object: group.object.Name,
+	})
+	if err != nil {
+		return false, err
+	}
+	if err := upsertFiringAlert(ctx, tx, id, alert); err != nil {
+		return false, err
+	}
+	if err := addGeneration(ctx, tx, id, alert); err != nil {
+		return false, err
+	}
+	if err := addTimeline(ctx, tx, id, "alert", "", TimelineAlertCreated, map[string]any{"alert": alert.name()}, alert.Annotations["summary"]); err != nil {
+		return false, err
+	}
+	r.inc = Incident{ID: id, Status: StatusFiring}
+	r.found = true
+	r.changeKind = ChangeCreated
 	r.newTriggers++
 	return true, nil
 }

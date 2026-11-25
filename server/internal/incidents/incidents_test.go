@@ -354,7 +354,7 @@ func TestAlertsRecoveringResolveAndReopen(t *testing.T) {
 	}
 
 	// The same alert firing again (a new startsAt) reopens the incident.
-	e.mustSend(firing("CPU", "fp1", t0.Add(time.Hour)))
+	e.mustSend(firing("CPU", "fp1", t0.Add(5*time.Minute)))
 	inc = e.only()
 	if inc.Status != StatusFiring || inc.ResolvedAt != nil || inc.AlertCount != 3 || inc.FiringCount != 1 {
 		t.Fatalf("reopened: %+v", inc)
@@ -595,6 +595,7 @@ func TestLateFiringIsIgnored(t *testing.T) {
 	e := newEnv(t, testToken)
 	ctx := context.Background()
 	a := firing("Late", "fp1", t0)
+	later := t0.Add(5 * time.Minute)
 	e.mustSend(a)
 	e.mustSend(resolved(a))
 	before := e.only()
@@ -634,7 +635,7 @@ func TestLateFiringIsIgnored(t *testing.T) {
 	// An earlier firing, while the incident is open (resolved) and while it is firing.
 	e.mustSend(firing("Late", "fp1", t0.Add(-time.Hour)))
 	unchanged("earlier firing")
-	e.mustSend(firing("Late", "fp1", t0.Add(time.Hour)))
+	e.mustSend(firing("Late", "fp1", later))
 	before = e.only()
 	timeline, changes = len(e.timeline(before.ID)), len(e.changes.kinds())
 	if before.Status != StatusFiring {
@@ -642,7 +643,7 @@ func TestLateFiringIsIgnored(t *testing.T) {
 	}
 	e.mustSend(firing("Late", "fp1", t0))
 	unchanged("earlier firing while firing")
-	if status, startsAt := alertRow(); status != "firing" || !startsAt.Equal(t0.Add(time.Hour).Truncate(time.Microsecond)) {
+	if status, startsAt := alertRow(); status != "firing" || !startsAt.Equal(later.Truncate(time.Microsecond)) {
 		t.Fatalf("earlier firing rewrote the alert: %s %v", status, startsAt)
 	}
 
@@ -651,7 +652,7 @@ func TestLateFiringIsIgnored(t *testing.T) {
 	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/close", before.ID), `{}`, operator); rec.Code != 200 {
 		t.Fatalf("close: %d %s", rec.Code, rec.Body)
 	}
-	e.mustSend(firing("Late", "fp1", t0.Add(time.Hour)))
+	e.mustSend(firing("Late", "fp1", later))
 	e.mustSend(firing("Late", "fp1", t0))
 	if inc := e.only(); inc.Status != StatusClosed {
 		t.Fatalf("closed incident: %+v", inc)

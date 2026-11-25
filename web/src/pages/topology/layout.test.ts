@@ -430,6 +430,21 @@ describe('layoutHosts', () => {
 });
 
 describe('computeAnomalySummary', () => {
+  it('uses a host fault to highlight the same affected service chain in both views', () => {
+    const { nodes, edges } = sampleGraph();
+    const service = nodes.find(node => node.name === 'order-service')!;
+    const deployment = edges.find(edge => edge.relation === 'runs_on' && edge.from === service.id)!;
+    const hostId = deployment.to;
+    const summary = computeAnomalySummary(nodes, edges, [], [hostId]);
+    expect(summary.seedIds).toEqual([hostId]);
+    expect(summary.impactedChains).toContain('shop');
+    for (const mode of ['flow', 'infra'] as const) {
+      const visible = viewGraph(mode, nodes, edges);
+      expect(visible.nodes.some(node => node.id === hostId)).toBe(mode === 'infra');
+      expect(visible.nodes.filter(node => summary.affectedNodeIds.has(node.id))).toContain(service);
+    }
+  });
+
   it('traces impacted upstream and downstream chains and prioritizes active alerts', () => {
     const graph = sampleGraph();
     const shown = viewGraph('flow', graph.nodes, graph.edges);

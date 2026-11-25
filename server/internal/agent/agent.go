@@ -279,6 +279,8 @@ type Request struct {
 	// DelegateBrief, when set, is added to every task the coordinator delegates to a specialist: shared
 	// background (an investigation's fault group) the specialist would otherwise not have.
 	DelegateBrief string
+	// NoDelegation keeps a bounded request with its coordinator.
+	NoDelegation bool
 }
 
 // How a run ended.

@@ -727,7 +727,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	run := m.openRun(reportID)
 	defer m.closeRun(reportID)
 	if !m.noConcurrentPrefetch {
-		tools = append(tools, m.concurrentAlertsTool(detail.Incident, anchor(detail.Incident, detail.Timeline), run))
+		tools = append(tools, m.concurrentAlertsTool(detail.Incident, anchor(detail.Incident, detail.Timeline), run, base))
 	}
 	defer m.follow(reportID, agent.Event{}, true)
 	session = m.openSteering(reportID)

@@ -59,8 +59,8 @@ function alertTokens(alert: ActiveAlert): string[] {
 }
 
 /**
- * Computes active incident / anomaly chains across the visible topology graph so the UI can
- * highlight affected upstream callers and downstream dependencies and render a one-line summary.
+ * Computes incident and anomaly chains from the topology before a view projects it.
+ * Each canvas highlights the affected nodes and edges it renders.
  */
 export function computeAnomalySummary(
   nodes: TopoNode[],

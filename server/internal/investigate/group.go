@@ -30,9 +30,8 @@ import (
 //     flapping members, a model, the hourly budget) and queued after the convergence wait, giving
 //     groups made up of flapping members time to recover;
 //   - waiting or running: nothing is queued; a running one is told about the new member, as data;
-//   - finished: a new member the report did not see is followed up when the group's severity allows automatic
-//     investigation, or when the group's primary changed, a few times at most, with the earlier
-//     conclusion as background. Follow-ups do not count against the hourly budget.
+//   - finished: an unseen member gets a bounded supplement when the group's severity allows
+//     automatic investigation; a changed primary can require a fresh investigation.
 //
 // A reopened incident whose group has no investigation waiting or running is admitted again: the
 // earlier investigation was of an earlier episode. Manual investigations are not limited by any of
@@ -595,22 +594,20 @@ func groupMessage(d incidentDetail, previous *Report, why string, loc *time.Loca
 // report it follows, whose conclusion, evidence and window it checks the new members against.
 type followupBase struct {
 	Previous Report
+	Covered  []int64
 }
 
 // lightFollowup tells whether a follow-up for why starts from the report it follows: a member joined
-// after it. A changed primary is a different fault to explain, and is investigated afresh, as is a
-// follow-up of a report with no evidence to start from.
+// after it. A changed primary is investigated afresh.
 func lightFollowup(why string) bool { return why == "joined_after" }
 
 // maxCarriedEvidence bounds the findings of the earlier report a follow-up is told.
 const maxCarriedEvidence = 12
 
 // promptLightFollowup closes what a light follow-up is told of the report it follows.
-const promptLightFollowup = "上一份报告的依据如下，引用号属于上一份报告，本次不能引用；需要引用时用本次的工具重新取得。这次只查新加入的事件和与上一份结论冲突的地方，时间窗沿用上一份报告的；主事件出现实质变化或查到推翻上一份结论的强反证时，再完整重查。"
+const promptLightFollowup = "先用预取和系统补充的组内告警与上份报告核对。按对象、时间、拓扑方向和证据逐条写 related，关系用 symptom、cause、unrelated 或 unknown。新告警符合已有解释时，直接提交补记并注明沿用哪份报告的结论。上份报告的引用号属于历史证据；本次引用号只指本次观察，不能把旧发现写成新观察。只有存在冲突或缺少判别证据时，才针对新事件的对象和冲突时段做少量只读取证。无法核实的写入缺口；如需完整重查，记录原因。"
 
-// carriedEvidence is the part of groupMessage a light follow-up adds: the findings of previous (at
-// most maxCarriedEvidence, each "- <tool>：<finding>" clipped to 200 characters), its window, then
-// promptLightFollowup. A report without evidence is followed up afresh (groupContext).
+// carriedEvidence gives a supplement the previous findings and their time window.
 func carriedEvidence(previous Report, loc *time.Location) string {
 	var b strings.Builder
 	b.WriteString("上一份报告的依据：\n")
@@ -622,7 +619,6 @@ func carriedEvidence(previous Report, loc *time.Location) string {
 		fmt.Fprintf(&b, "上一份报告的时间窗：%s 至 %s\n",
 			previous.WindowStart.In(loc).Format(time.RFC3339), previous.WindowEnd.In(loc).Format(time.RFC3339))
 	}
-	b.WriteString(promptLightFollowup)
 	return b.String()
 }
 
@@ -664,8 +660,12 @@ func (m *Module) roundSpent(ctx context.Context, reportID int64) (int, error) {
 func (m *Module) groupContext(ctx context.Context, reportID int64, d incidentDetail) (string, *followupBase) {
 	var previous *Report
 	why := ""
+	var joined int64
 	if r, err := getReport(ctx, m.pool, reportID); err == nil && r.Trigger == triggerFollowup {
 		why, _ = r.ReasonParams["why"].(string)
+		if id, ok := r.ReasonParams["joined"].(float64); ok {
+			joined = int64(id)
+		}
 		if id, ok := r.ReasonParams["previous"].(float64); ok {
 			if p, err := getReport(ctx, m.pool, int64(id)); err == nil {
 				previous = &p
@@ -673,8 +673,16 @@ func (m *Module) groupContext(ctx context.Context, reportID int64, d incidentDet
 		}
 	}
 	var base *followupBase
-	if previous != nil && lightFollowup(why) && len(previous.Evidence) > 0 {
+	if previous != nil && lightFollowup(why) {
 		base = &followupBase{Previous: *previous}
+		if d.Group != nil {
+			for _, gm := range d.Group.Members {
+				if gm.ID != joined && looked(*previous, gm) &&
+					(previous.FinishedAt == nil || gm.EpisodeStartedAt == nil || !gm.EpisodeStartedAt.After(*previous.FinishedAt)) {
+					base.Covered = append(base.Covered, gm.ID)
+				}
+			}
+		}
 	}
 	return groupMessage(d, previous, why, m.loc, base), base
 }

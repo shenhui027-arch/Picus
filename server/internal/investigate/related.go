@@ -648,7 +648,7 @@ func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) 
 }
 
 // concurrentAlertsTool lists the concurrent alerts of the incident under investigation.
-func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, run *concurrentRun) agent.Tool {
+func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, run *concurrentRun, base *followupBase) agent.Tool {
 	return agent.Tool{
 		Name:        concurrentTool,
 		Brief:       "列出这次故障前后的同期告警和事件：故障组内与组外、拓扑关系、关联原因、是否反复自愈。",
@@ -676,6 +676,9 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, r
 				return m.concurrentCategory(ctx, inc.ID, run, *in.Category)
 			}
 			first := run.begin()
+			if base != nil && !first {
+				return agent.ToolResult{}, &agent.UserError{Message: "补记请使用已经取得的组内告警"}
+			}
 			before, after := concurrentBefore, concurrentAfter
 			if in.Before > 0 {
 				before = time.Duration(min(in.Before, 24*60)) * time.Minute
@@ -696,6 +699,15 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, r
 				return agent.ToolResult{}, err
 			}
 			view := concurrentViewOf(c, inc.ID, m.loc)
+			if base != nil {
+				view.InGroup = slices.DeleteFunc(view.InGroup, func(a alertView) bool {
+					return a.ID != inc.ID && slices.Contains(base.Covered, a.ID)
+				})
+				// This supplement adjudicates the new members of this group. The previous report
+				// keeps its review of outside alerts, which otherwise has to be performed again.
+				view.Outside, view.OutsideCategories = []alertView{}, nil
+				view.Note = "本次补记只列未覆盖的组内告警。归组只说明可能相关，须核对对象、时间和证据。"
+			}
 			outside := len(view.Outside)
 			for _, category := range view.OutsideCategories {
 				outside += category.Count
@@ -704,7 +716,7 @@ func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, r
 			run.add(view, first)
 			result := agent.ToolResult{Content: string(raw), Summary: fmt.Sprintf("同期告警：组内 %d 条，组外 %d 条",
 				len(view.InGroup)+view.InGroupOmitted, outside)}
-			if view.InGroupOmitted == 0 && outside == 0 &&
+			if base == nil && view.InGroupOmitted == 0 && outside == 0 &&
 				!slices.ContainsFunc(view.InGroup, func(a alertView) bool { return a.ID != inc.ID }) {
 				result.Conclusion = fmt.Sprintf("故障窗口（%s 至 %s）内除本事件外没有其他告警或事件。", view.Window[0], view.Window[1])
 			}

@@ -57,10 +57,11 @@ func lockIncident(ctx context.Context, tx pgx.Tx, id int64) (Incident, error) {
 	return scanIncident(tx.QueryRow(ctx, `SELECT `+incidentColumns+` FROM incidents i WHERE i.id = $1 FOR NO KEY UPDATE`, id))
 }
 
-// lockOpenIncident finds the incident of a group key that is not closed; found is false when there is none.
+// lockOpenIncident prefers the active incident and otherwise finds the latest resolved one.
 func lockOpenIncident(ctx context.Context, tx pgx.Tx, groupKey string) (inc Incident, found bool, err error) {
 	inc, err = scanIncident(tx.QueryRow(ctx,
-		`SELECT `+incidentColumns+` FROM incidents i WHERE i.group_key = $1 AND i.status <> 'closed' FOR NO KEY UPDATE`, groupKey))
+		`SELECT `+incidentColumns+` FROM incidents i WHERE i.group_key = $1 AND i.status IN ('firing', 'acknowledged', 'resolved')
+		 ORDER BY (i.status = 'resolved'), i.id DESC LIMIT 1 FOR NO KEY UPDATE`, groupKey))
 	if errors.Is(err, errNotFound) {
 		return Incident{}, false, nil
 	}
@@ -181,18 +182,34 @@ func endEpisode(ctx context.Context, tx pgx.Tx, id int64, at time.Time, by strin
 	return nil
 }
 
-// closedHasAlert reports whether a closed incident already holds this firing of the alert or a
-// later one, so the notification is a repeat or a late delivery rather than a new firing.
-func closedHasAlert(ctx context.Context, tx pgx.Tx, fingerprint string, startsAt time.Time) (bool, error) {
+// historicalHasAlert detects replay or late delivery from a closed or superseded incident.
+func historicalHasAlert(ctx context.Context, tx pgx.Tx, currentID int64, groupKey, fingerprint string, startsAt time.Time) (bool, error) {
 	var exists bool
 	err := tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM incident_alerts a JOIN incidents i ON i.id = a.incident_id
-		                 WHERE a.fingerprint = $1 AND a.starts_at >= $2 AND i.status = 'closed')`,
-		fingerprint, startsAt).Scan(&exists)
+		                 WHERE a.fingerprint = $1 AND a.starts_at >= $2
+		                   AND (i.status = 'closed' OR (i.group_key = $3 AND i.id <> $4 AND i.status = 'resolved')))`,
+		fingerprint, startsAt, groupKey, currentID).Scan(&exists)
 	if err != nil {
-		return false, fmt.Errorf("look up closed alert: %w", err)
+		return false, fmt.Errorf("look up historical alert: %w", err)
 	}
 	return exists, nil
+}
+
+// incidentRecoveredAt returns the latest episode's end, including recoveries received in this body
+// before the episode has been finalized. An episode with any firing alert is still going on.
+func incidentRecoveredAt(ctx context.Context, tx pgx.Tx, inc Incident) (at *time.Time, err error) {
+	err = tx.QueryRow(ctx, `SELECT COALESCE((
+		SELECT COALESCE(e.ended_at, CASE WHEN NOT EXISTS (
+			SELECT 1 FROM incident_alerts a WHERE a.incident_id = $1 AND a.status = 'firing'
+		) THEN GREATEST(e.started_at, (SELECT max(COALESCE(g.ends_at, g.superseded_at))
+			FROM incident_alert_generations g WHERE g.episode_id = e.id)) END)
+		FROM incident_episodes e WHERE e.incident_id = $1 ORDER BY e.id DESC LIMIT 1
+	), $2::timestamptz)`, inc.ID, inc.ResolvedAt).Scan(&at)
+	if err != nil {
+		return nil, fmt.Errorf("load current episode end: %w", err)
+	}
+	return at, nil
 }
 
 // firingKind is how a firing notification relates to the alert already in the incident.

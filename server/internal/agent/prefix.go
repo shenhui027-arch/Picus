@@ -71,10 +71,12 @@ func (r *run) coordinator() *loop {
 		}
 	}
 	var delegation string
-	if offered, toolsBySpecialist := offeredSpecialists(tools); len(offered) > 0 {
-		l.specialists = offered
-		r.specialistTools = toolsBySpecialist
-		delegation = fmt.Sprintf(promptDelegation, specialistLines(offered))
+	if !r.req.NoDelegation {
+		if offered, toolsBySpecialist := offeredSpecialists(tools); len(offered) > 0 {
+			l.specialists = offered
+			r.specialistTools = toolsBySpecialist
+			delegation = fmt.Sprintf(promptDelegation, specialistLines(offered))
+		}
 	}
 	var finalPrompt string
 	if r.req.Final != nil {

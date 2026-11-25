@@ -291,8 +291,8 @@ const (
 // reopened incident joins the group of the most related incident that is going on or recovered less
 // than Window ago, when the score of their relation reaches Threshold; otherwise it is a group of its own.
 type Fusion struct {
-	// Window is how long after recovering an incident still draws related ones, and what "close in time"
-	// is: a topology or peer relation between incidents that started further apart counts half.
+	// Window is how long a recovered incident can reopen or draw related ones, and what "close in
+	// time" is: a topology or peer relation between incidents that started further apart counts half.
 	Window    time.Duration `yaml:"window"`
 	Hops      int           `yaml:"hops"`      // topology hops within which two objects count as related
 	Threshold int           `yaml:"threshold"` // the score at which two incidents are one fault

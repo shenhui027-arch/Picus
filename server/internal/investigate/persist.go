@@ -41,8 +41,8 @@ const (
 	TimelineInvestigationPersisted = "investigation_persisted"
 )
 
-// triggerParams record why the report was admitted and are kept when it finishes.
-var triggerParams = []string{paramAdmitted, paramImpact, paramObjects, paramPersisted, paramPersistMinutes}
+// triggerParams keep how a report was admitted and which report a supplement follows.
+var triggerParams = []string{paramAdmitted, paramImpact, paramObjects, paramPersisted, paramPersistMinutes, "previous", "why", "joined"}
 
 func init() {
 	incidents.RegisterTimelineLine(TimelineInvestigationPersisted, func(params map[string]any) string {

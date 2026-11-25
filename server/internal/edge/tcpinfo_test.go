@@ -70,3 +70,23 @@ func TestTCPInfoLocalPort(t *testing.T) {
 		}
 	}
 }
+
+func TestTCPInfoRemoteMissRanksPortCandidatesAndKeepsOtherOutlier(t *testing.T) {
+	method := tcpInfoMethod(make(chan struct{}, 1), func(_ context.Context, _ netip.Addr, record func(netip.AddrPort, netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
+		local := netip.MustParseAddrPort("192.0.2.5:50000")
+		record(local, netip.MustParseAddrPort("192.0.2.21:8443"), edgeproto.TCPInfoSample{RTTUS: 90000, MinRTTUS: 89000})
+		record(local, netip.MustParseAddrPort("192.0.2.22:8443"), edgeproto.TCPInfoSample{RTTUS: 66000, MinRTTUS: 4000})
+		record(netip.MustParseAddrPort("192.0.2.5:5432"), netip.MustParseAddrPort("192.0.2.23:50001"), edgeproto.TCPInfoSample{RTTUS: 327403, MinRTTUS: 4000})
+		return false, nil
+	})
+	got, err := method(t.Context(), json.RawMessage(`{"remote":"192.0.2.20:8443"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := got.(edgeproto.TCPInfoSnapshot)
+	if out.Matched != 0 || len(out.Connections) != 0 || len(out.SameRemotePort) != 2 ||
+		out.SameRemotePort[0].Remote != "192.0.2.22:8443" || out.SameRemotePort[0].RTTAboveMinUS != 62000 ||
+		out.RTTOutlier == nil || out.RTTOutlier.Local != "192.0.2.5:5432" || out.RTTOutlier.RTTAboveMinUS != 323403 {
+		t.Fatalf("fallback must expose endpoints without counting them as matches: %+v", out)
+	}
+}

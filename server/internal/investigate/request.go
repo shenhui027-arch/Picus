@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 
 	"picus/internal/agent"
+	"picus/internal/auth"
 	"picus/internal/incidents"
 	"picus/internal/llm"
 )
@@ -50,8 +52,18 @@ func NewRequest(b Setup) agent.Request {
 		loc = time.Local
 	}
 	var prefetch []agent.Prefetch
+	instructions := promptInvestigation
+	fusion := promptFusion
 	if b.Followup == nil {
 		prefetch = opening(b.Incident, anchor(b.Incident, b.Timeline), b.RuleWait, b.Tools, b.Started, loc)
+	} else {
+		instructions = "为故障组的新增成员补记。" + promptLightFollowup
+		fusion = ""
+		b.Tools = followupTools(b.Tools)
+		b.Notes, b.DelegateBrief, b.ProposeActions = "", "", false
+		b.Limits.MaxInputTokens = min(cmp.Or(b.Limits.MaxInputTokens, 30000), 30000)
+		b.Limits.MaxDuration = min(cmp.Or(b.Limits.MaxDuration, 90*time.Second), 90*time.Second)
+		b.Limits.MaxFinalRejections = min(cmp.Or(b.Limits.MaxFinalRejections, 2), 2)
 	}
 	// The concurrent alerts, when the run has the tool: the model starts from the whole fault (related.go).
 	if slices.ContainsFunc(b.Tools, func(t agent.Tool) bool { return t.Name == concurrentTool }) {
@@ -70,7 +82,7 @@ func NewRequest(b Setup) agent.Request {
 		Kind:          agent.KindInvestigation,
 		Role:          agent.RoleInvestigation,
 		User:          investigator,
-		Instructions:  joinNonEmpty(promptInvestigation, b.SiteNotes, proposing, b.Notes, promptFusion, language),
+		Instructions:  joinNonEmpty(instructions, b.SiteNotes, proposing, b.Notes, fusion, language),
 		History:       []llm.Message{{Role: llm.RoleUser, Text: joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline, Alerts: b.Alerts}, loc), b.Context)}},
 		Prefetch:      prefetch,
 		Tools:         b.Tools,
@@ -79,8 +91,38 @@ func NewRequest(b Setup) agent.Request {
 		DelegateBrief: b.DelegateBrief,
 		Limits:        b.Limits,
 	}
-	req.PromptHash = agent.DefinitionHash(req, joinNonEmpty(promptInvestigation, proposing, promptFusion, language))
+	if b.Followup != nil {
+		// All the few permitted tools fit in the initial prompt, without a load_tools turn.
+		req.Role, req.Resident = "", nil
+		req.NoDelegation = true
+	}
+	req.PromptHash = agent.DefinitionHash(req, joinNonEmpty(instructions, proposing, fusion, language))
 	return req
+}
+
+// Follow-ups can check conflicting metrics, logs, traces or runtime observations, within a
+// shared allowance even when the model requests them in parallel.
+func followupTools(tools []agent.Tool) []agent.Tool {
+	var reads atomic.Uint32
+	var out []agent.Tool
+	for _, t := range tools {
+		switch t.Name {
+		case concurrentTool:
+			out = append(out, t)
+		case "query_promql", "query_logql", "log_overview", "log_samples", "get_trace", "query_traces", "get_tcp_info", "get_restarts", "get_disk_usage":
+			if t.Run != nil {
+				run := t.Run
+				t.Run = func(ctx context.Context, user auth.User, args json.RawMessage) (agent.ToolResult, error) {
+					if reads.Add(1) > 3 {
+						return agent.ToolResult{}, &agent.UserError{Message: "补查已取证 3 次，请记录结论和缺口"}
+					}
+					return run(ctx, user, args)
+				}
+			}
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // Settle is the report a finished run makes, as the product would store it (before the text fields
