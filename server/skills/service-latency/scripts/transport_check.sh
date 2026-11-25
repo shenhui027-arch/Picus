@@ -147,6 +147,7 @@ source == "ss" && socket != "" && NF {
         if ($i ~ /^rtt:[0-9.]+\/[0-9.]+$/) {
             split(substr($i,5), pair, "/")
             rtt = pair[1]+0
+            if (rtt <= 0) continue
             if (target) {
                 observe("rtt", rtt); observe("rttvar", pair[2]+0)
             } else observe("host_rtt", rtt)
@@ -158,7 +159,7 @@ source == "ss" && socket != "" && NF {
         }
     }
     if (target && rtt >= 0) {
-        if (min_rtt > 0) observe("delta", rtt > min_rtt ? rtt-min_rtt : 0)
+        if (rtt > 0 && min_rtt > 0) observe("delta", rtt > min_rtt ? rtt-min_rtt : 0)
         if (last_sample[socket] == sample-1 && sample > 1 && total >= last_total[socket]) {
             retrans[sample] += total-last_total[socket]
             pairs[sample]++
@@ -176,6 +177,7 @@ END {
         if (count[key]) values["sample_deltas",++deltas] = median(key,count[key])
         host_key = sample ":host_rtt"
         rtt_key = sample ":rtt"
+        if (count[rtt_key]) values["sample_rtts",++rtt_samples] = median(rtt_key,count[rtt_key])
         host_count = count[host_key]+0
         baseline = host_diff = "null"
         if (host_count >= 3) {
@@ -196,11 +198,10 @@ END {
     else if (peer_hex == "!") status = "invalid_remote_ip"
     else if (!peak) status = "no_connections"
     else if (source == "proc" || !rtts) status = "rtt_unavailable"
-    else if (!deltas && !host_samples) status = "min_rtt_unavailable"
-    printf "],\"status\":\"%s\",\"matched\":%d,\"threshold_ms\":%d,", status, peak, threshold
+    rtt_ms = min_diff = baseline = host_diff = elevated = basis = "null"
     if (status == "ok") {
+        rtt_ms = sprintf("%.3f", median("sample_rtts",rtt_samples))
         min_diff = deltas ? sprintf("%.3f", median("sample_deltas",deltas)) : "null"
-        baseline = host_diff = "null"
         if (host_samples) {
             # Keep the baseline from the snapshot that supplied the median paired difference.
             host_diff = sprintf("%.3f", median("host_deltas",host_samples))
@@ -210,15 +211,17 @@ END {
                     break
                 }
         }
-        min_hit = deltas && min_diff+0 >= threshold
-        host_hit = host_samples && host_diff+0 >= threshold
-        elevated = min_hit || host_hit
-        use_min = elevated ? min_hit : deltas
-        use_host = elevated ? host_hit : host_samples
-        basis = use_min ? (use_host ? "both" : "min_rtt") : "host"
-        printf "\"rtt_minus_min_ms\":%s,\"host_baseline_rtt_ms\":%s,\"rtt_minus_host_ms\":%s,\"elevated\":%s,\"basis\":\"%s\"}\n", \
-            min_diff, baseline, host_diff, elevated ? "true" : "false", basis
-    } else print "\"rtt_minus_min_ms\":null,\"host_baseline_rtt_ms\":null,\"rtt_minus_host_ms\":null,\"elevated\":null,\"basis\":null}"
+        # A nearly equal minimum may already include the fault on a new socket.
+        if (!deltas || min_diff+0 < 1) status = "no_link_baseline"
+        else {
+            elevated = min_diff+0 >= threshold ? "true" : "false"
+            basis = "\"min_rtt\""
+        }
+    }
+    printf "],\"status\":\"%s\",\"matched\":%d,\"threshold_ms\":%d,\"rtt_ms\":%s,\"rtt_minus_min_ms\":%s,", \
+        status, peak, threshold, rtt_ms, min_diff
+    printf "\"host_baseline_rtt_ms\":%s,\"rtt_minus_host_ms\":%s,\"elevated\":%s,\"basis\":%s}\n", \
+        baseline, host_diff, elevated, basis
 }
 AWK
 )

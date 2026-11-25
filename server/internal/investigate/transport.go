@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"regexp"
 	"strconv"
@@ -22,11 +23,29 @@ import (
 )
 
 type tcpTargetLookup func(context.Context, incidents.Incident) ([]topology.TCPSampleTarget, error)
+type tcpBaselineLookup func(context.Context, topology.TCPSampleTarget, time.Time) (uint32, error)
 type transportScript func(context.Context, auth.User, json.RawMessage) (edgeproto.SkillToolResult, error)
 
 // SetTransportCheck supplies topology and the shipped skill script runner before investigations start.
-func (m *Module) SetTransportCheck(lookup tcpTargetLookup, script transportScript) {
-	m.tcpTargets, m.transportScript = lookup, script
+func (m *Module) SetTransportCheck(lookup tcpTargetLookup, baseline tcpBaselineLookup, script transportScript) {
+	m.tcpTargets, m.tcpBaseline, m.transportScript = lookup, baseline, script
+}
+
+func transportBaselineBefore(detail incidentDetail, ruleWait time.Duration) time.Time {
+	inc := detail.Incident
+	// The stored episode uses the alert's time, even if the webhook announcing
+	// the reopening was delayed. The rule's hold time is already part of the fault.
+	if detail.Group != nil {
+		for _, member := range detail.Group.Members {
+			if member.ID == inc.ID && member.EpisodeStartedAt != nil && !member.EpisodeStartedAt.IsZero() {
+				return member.EpisodeStartedAt.Add(-max(ruleWait, 0))
+			}
+		}
+	}
+	if inc.StartedAt.IsZero() || anchor(inc, detail.Timeline).After(inc.StartedAt) {
+		return time.Time{}
+	}
+	return inc.StartedAt.Add(-max(ruleWait, 0))
 }
 
 // TransportCheckName is the recorded name of the prefetch step.
@@ -71,14 +90,14 @@ type transportSample struct {
 	Gap       string `json:"gap,omitempty"`
 }
 
-func (m *Module) transportPrefetch(ctx context.Context, inc incidents.Incident, query string) []agent.Prefetch {
+func (m *Module) transportPrefetch(ctx context.Context, inc incidents.Incident, query string, before time.Time) []agent.Prefetch {
 	tool := &agent.Tool{Name: TransportCheckName, MinRole: "viewer", ReadOnly: true, Schema: json.RawMessage(`{"type":"object"}`)}
 	tool.Run = func(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 		var sample transportSample
 		if err := json.Unmarshal(raw, &sample); err != nil {
 			return agent.ToolResult{}, err
 		}
-		return m.runTransportCheck(ctx, user, inc, sample), nil
+		return m.runTransportCheck(ctx, user, inc, sample, before), nil
 	}
 	prefetch := func(sample transportSample) agent.Prefetch {
 		raw, _ := json.Marshal(sample)
@@ -136,18 +155,21 @@ func transportFiring(inc incidents.Incident) bool {
 	return inc.ResolvedAt == nil && (inc.Status == incidents.StatusFiring || inc.Status == incidents.StatusAcknowledged)
 }
 
-func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc incidents.Incident, sample transportSample) agent.ToolResult {
+func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc incidents.Incident, sample transportSample, before time.Time) agent.ToolResult {
 	if sample.Gap != "" {
 		return transportGap("", sample.Gap)
 	}
 	endpoint := fmt.Sprintf("本机端口 %d", sample.Port)
+	target := topology.TCPSampleTarget{Host: sample.Host}
 	if sample.Direction == "client" {
 		endpoint = fmt.Sprintf("远端端口 %d，未限定对端 IP", sample.Port)
 		if ip, err := netip.ParseAddr(sample.RemoteIP); err == nil {
 			endpoint = netip.AddrPortFrom(ip, uint16(sample.Port)).String()
+			target.Remote = endpoint
 		}
 	} else if sample.RemoteIP == "" {
 		endpoint += "，未限定对端 IP"
+		target.LocalPort = sample.Port
 	}
 	path := fmt.Sprintf("%s（%s，%s）", sample.Path, sample.Host, endpoint)
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -178,9 +200,24 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 		}
 		return transportGap(path, "Edge 传输检查不可用")
 	}
-	result := transportConclusion(path, reply)
+	sampledUntil := time.Now()
+	var baseline uint32
+	if m.tcpBaseline != nil && !before.IsZero() && (target.Remote != "" || target.LocalPort != 0) &&
+		reply.ExitCode == 0 && !reply.TimedOut && !reply.Truncated && reply.Unavailable == "" {
+		queryCtx, cancel := context.WithTimeout(ctx, time.Second)
+		var err error
+		baseline, err = m.tcpBaseline(queryCtx, target, before)
+		cancel()
+		if err != nil {
+			baseline = 0
+			if m.log != nil {
+				m.log.Warn("read transport RTT baseline", "device", sample.Host, "error", err)
+			}
+		}
+	}
+	result := transportConclusion(path, reply, baseline)
 	if result.Observation == "" {
-		result.Span = &agent.Span{Start: started, End: time.Now()}
+		result.Span = &agent.Span{Start: started, End: sampledUntil}
 		if sample.RemoteIP == "" {
 			result.Observation = agent.ObservationPartialScan
 		}
@@ -196,7 +233,7 @@ func transportGap(path, reason string) agent.ToolResult {
 	return agent.ToolResult{Summary: line, Conclusion: line, Observation: agent.ObservationNoData}
 }
 
-func transportConclusion(path string, reply edgeproto.SkillToolResult) agent.ToolResult {
+func transportConclusion(path string, reply edgeproto.SkillToolResult, baselineUS uint32) agent.ToolResult {
 	gap := func(reason string) agent.ToolResult {
 		result := transportGap(path, reason)
 		result.Content = reply.Output
@@ -211,15 +248,19 @@ func transportConclusion(path string, reply edgeproto.SkillToolResult) agent.Too
 		return gap("脚本执行失败或输出未收全")
 	}
 	var data struct {
-		Source       string   `json:"source"`
-		Status       string   `json:"status"`
-		Matched      int      `json:"matched"`
-		Threshold    int      `json:"threshold_ms"`
-		MinDelta     *float64 `json:"rtt_minus_min_ms"`
-		HostBaseline *float64 `json:"host_baseline_rtt_ms"`
-		HostDelta    *float64 `json:"rtt_minus_host_ms"`
-		Elevated     *bool    `json:"elevated"`
-		Basis        string   `json:"basis"`
+		Samples      json.RawMessage `json:"samples"`
+		Source       string          `json:"source"`
+		Status       string          `json:"status"`
+		Matched      int             `json:"matched"`
+		Threshold    int             `json:"threshold_ms"`
+		RTT          *float64        `json:"rtt_ms"`
+		MinDelta     *float64        `json:"rtt_minus_min_ms"`
+		HostBaseline *float64        `json:"host_baseline_rtt_ms"`
+		HostDelta    *float64        `json:"rtt_minus_host_ms"`
+		LinkBaseline float64         `json:"link_history_rtt_ms,omitempty"`
+		LinkDelta    *float64        `json:"rtt_minus_link_history_ms,omitempty"`
+		Elevated     *bool           `json:"elevated"`
+		Basis        string          `json:"basis"`
 	}
 	if err := json.Unmarshal([]byte(reply.Output), &data); err != nil {
 		return gap("脚本未返回可读的 JSON")
@@ -235,35 +276,56 @@ func transportConclusion(path string, reply edgeproto.SkillToolResult) agent.Too
 			return gap(fmt.Sprintf("主机无 ss，/proc 最多匹配 %d 条连接，无法读取 RTT", data.Matched))
 		}
 		return gap("ss 未提供匹配连接的 RTT")
-	case "min_rtt_unavailable":
-		return gap("ss 未提供同一连接的最小 RTT，有目标 RTT 的样本中同机对照也不足 3 条")
 	case "socket_read_failed":
 		return gap("无法读取套接字数据，请核对 Edge 取样权限及系统支持")
 	case "invalid_remote_ip":
 		return gap("远端 IP 无法用于取样")
-	case "ok":
-		useMin := data.Basis == "min_rtt" || data.Basis == "both"
-		useHost := data.Basis == "host" || data.Basis == "both"
-		if data.Source != "ss" || data.Matched <= 0 || data.Threshold <= 0 || data.Elevated == nil ||
-			!useMin && !useHost || useMin && (data.MinDelta == nil || *data.MinDelta < 0) ||
-			useHost && (data.HostDelta == nil || data.HostBaseline == nil || *data.HostBaseline < 0) {
+	case "ok", "no_link_baseline":
+		if data.Source != "ss" || data.Matched <= 0 || data.Threshold <= 0 || data.RTT == nil || *data.RTT <= 0 {
+			break
+		}
+		if data.Status == "ok" && (data.Basis != "min_rtt" || data.MinDelta == nil || *data.MinDelta <= 0 ||
+			data.Elevated == nil || *data.Elevated != (*data.MinDelta >= float64(data.Threshold))) {
+			break
+		}
+		if data.Status == "no_link_baseline" && (data.Basis != "" || data.Elevated != nil) {
 			break
 		}
 		ms := func(n float64) string { return strconv.FormatFloat(n, 'f', -1, 64) }
-		var comparisons []string
-		if useMin {
-			comparisons = append(comparisons, fmt.Sprintf("RTT 较同一连接的最小 RTT 高约 %s ms（增量中位数）", ms(*data.MinDelta)))
+		hasHostComparison := data.HostBaseline != nil && data.HostDelta != nil
+		if baselineUS > 0 && (data.Elevated == nil || !*data.Elevated) {
+			baseline := float64(baselineUS) / 1000
+			delta := math.Round((*data.RTT-baseline)*1000) / 1000
+			elevated := delta >= float64(data.Threshold)
+			data.Status, data.Basis, data.Elevated = "ok", "link_history", &elevated
+			data.LinkBaseline, data.LinkDelta = baseline, &delta
+			encoded, _ := json.Marshal(data)
+			reply.Output = string(encoded)
 		}
-		if useHost {
-			comparisons = append(comparisons, fmt.Sprintf("目标 RTT 中位数与同机其他连接的差值为 %s ms（同机基线 %s ms）", ms(*data.HostDelta), ms(*data.HostBaseline)))
-		} else if data.HostDelta == nil {
-			comparisons = append(comparisons, "有目标 RTT 的样本中同机对照不足 3 条")
+		if data.Status == "no_link_baseline" {
+			if hasHostComparison {
+				pairedRTT := math.Round((*data.HostBaseline+*data.HostDelta)*1000) / 1000
+				return gap(fmt.Sprintf("缺少目标链路基线，跨对端差值仅作旁证（目标 RTT %s ms，同机其他连接中位 %s ms）",
+					ms(pairedRTT), ms(*data.HostBaseline)))
+			}
+			return gap(fmt.Sprintf("缺少目标链路基线（目标 RTT %s ms，同机对照不足 3 条）", ms(*data.RTT)))
+		}
+		var comparison string
+		if data.Basis == "link_history" {
+			comparison = fmt.Sprintf("目标 RTT 中位数 %s ms，故障前同链路中位数 %s ms，差值 %s ms",
+				ms(*data.RTT), ms(data.LinkBaseline), ms(*data.LinkDelta))
+		} else {
+			comparison = fmt.Sprintf("RTT 较同一连接的最小 RTT 高约 %s ms（增量中位数）", ms(*data.MinDelta))
+		}
+		host := "有目标 RTT 的样本中同机对照不足 3 条"
+		if hasHostComparison {
+			host = fmt.Sprintf("同机其他连接的差值为 %s ms（同机其他连接中位 %s ms），仅作旁证", ms(*data.HostDelta), ms(*data.HostBaseline))
 		}
 		verdict := fmt.Sprintf("采样未见传输层 RTT 增量达到 %d ms 阈值", data.Threshold)
 		if *data.Elevated {
-			verdict = "采样显示传输层延迟升高"
+			verdict = "采样观察到目标 RTT 增量达到阈值"
 		}
-		line := fmt.Sprintf("%s：%s，%s。", path, strings.Join(comparisons, "，"), verdict)
+		line := fmt.Sprintf("%s：%s，%s。%s。", path, comparison, verdict, host)
 		return agent.ToolResult{Content: reply.Output, Summary: line, Conclusion: line}
 	}
 	return gap("脚本结果缺少可用于判定的字段")

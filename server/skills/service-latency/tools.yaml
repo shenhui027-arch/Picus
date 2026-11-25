@@ -1,7 +1,7 @@
 version: 1
 tools:
   - name: transport_check
-    description: 在 Edge 网络命名空间对指定端口的已建立连接取样三次，返回 RTT、最小 RTT、同机对照、重传增量及延迟判定。
+    description: 在 Edge 网络命名空间对指定端口的已建立连接取样三次，返回 RTT、最小 RTT、同机其他连接旁证、重传增量及延迟判定。
     runtimes: [process]
     max_output_kb: 4
     params:
@@ -22,7 +22,7 @@ tools:
         type: int
         min: 1
         max: 60000
-        description: RTT 相对同一连接最小 RTT 或同机其他连接的升高阈值，默认 20 毫秒。
+        description: RTT 相对同一连接最小 RTT 的升高阈值，默认 20 毫秒。
     script:
       interpreter: sh
       file: scripts/transport_check.sh

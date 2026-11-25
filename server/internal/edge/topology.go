@@ -117,6 +117,7 @@ func (c *collector) sockets(ctx context.Context) {
 			socks = append(socks, sk)
 		}
 	}
+	c.obs.TCPRTTUS = topologyTCPRTT(ctx, socks, readTCPInfo)
 	names := newProcessNames(ctx)
 	// A process of a container on the host's network holds host sockets.
 	for i := range socks {

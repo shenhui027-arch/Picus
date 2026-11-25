@@ -27,7 +27,7 @@ func TestOpeningTransportPrefetch(t *testing.T) {
 	}{
 		{"latency metric and proxy", "服务请求异常", "histogram_quantile(0.99, traces_spanmetrics_latency_bucket) > 2", incidents.StatusFiring,
 			[]topology.TCPSampleTarget{target, target, backend, {Host: "app-host", LocalPort: 6380, Path: "api → cache"}, {Host: "app-host", Remote: "192.0.2.13:443"}}, 1, 3,
-			[]string{"[E1]", "api → proxy", "[E2]", "proxy → db", "同机其他连接的差值为 299.7 ms（同机基线 0.3 ms）", "传输层延迟升高", "[E3]", "没有匹配"}},
+			[]string{"[E1]", "api → proxy", "[E2]", "proxy → db", "故障前同链路中位数 0.3 ms，差值 299.7 ms", "目标 RTT 增量达到阈值", "[E3]", "没有匹配"}},
 		{"latency title and acknowledged", "响应时间升高", "", incidents.StatusAcknowledged, []topology.TCPSampleTarget{target}, 1, 1, []string{"api → proxy", "最小 RTT 高约 2 ms", "同机对照不足 3 条", "未见传输层 RTT 增量"}},
 		{"unrelated rule", "请求错误率升高", "traces_spanmetrics_calls_total > 10", incidents.StatusFiring, []topology.TCPSampleTarget{target}, 0, 0, []string{"缺口", "未识别为延迟类"}},
 		{"no downstream", "P99 升高", "", incidents.StatusFiring, nil, 1, 0, []string{"缺口", "没有可取样的出向下游"}},
@@ -37,6 +37,7 @@ func TestOpeningTransportPrefetch(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inc := incidents.Incident{Service: "api", Rule: "SiteDefinedRule", Title: tc.title, Status: tc.status}
+			before := time.Date(2026, 11, 25, 6, 10, 0, 0, time.UTC)
 			var lookups int
 			type arguments struct {
 				Skill, Tool, Host string
@@ -51,6 +52,14 @@ func TestOpeningTransportPrefetch(t *testing.T) {
 			m.SetTransportCheck(func(context.Context, incidents.Incident) ([]topology.TCPSampleTarget, error) {
 				lookups++
 				return tc.targets, nil
+			}, func(_ context.Context, target topology.TCPSampleTarget, cutoff time.Time) (uint32, error) {
+				if !cutoff.Equal(before) {
+					t.Fatalf("baseline cutoff = %v, want %v", cutoff, before)
+				}
+				if target.Host == backend.Host && target.Remote == backend.Remote {
+					return 300, nil
+				}
+				return 0, nil
 			}, func(_ context.Context, _ auth.User, raw json.RawMessage) (edgeproto.SkillToolResult, error) {
 				var call arguments
 				if err := json.Unmarshal(raw, &call); err != nil {
@@ -60,17 +69,17 @@ func TestOpeningTransportPrefetch(t *testing.T) {
 				if call.Host == "offline" {
 					return edgeproto.SkillToolResult{}, &agent.UserError{Message: "Edge 不在线"}
 				}
-				output := `{"source":"ss","status":"ok","matched":4,"threshold_ms":20,"rtt_minus_min_ms":2,"host_baseline_rtt_ms":null,"rtt_minus_host_ms":null,"elevated":false,"basis":"min_rtt"}`
+				output := `{"source":"ss","status":"ok","matched":4,"threshold_ms":20,"rtt_ms":77,"rtt_minus_min_ms":2,"host_baseline_rtt_ms":null,"rtt_minus_host_ms":null,"elevated":false,"basis":"min_rtt"}`
 				switch call.Args.Port {
 				case 3306:
-					output = `{"source":"ss","status":"ok","matched":4,"threshold_ms":20,"rtt_minus_min_ms":0,"host_baseline_rtt_ms":0.3,"rtt_minus_host_ms":299.7,"elevated":true,"basis":"host"}`
+					output = `{"source":"ss","status":"no_link_baseline","matched":4,"threshold_ms":20,"rtt_ms":300,"rtt_minus_min_ms":0,"host_baseline_rtt_ms":2,"rtt_minus_host_ms":298,"elevated":null,"basis":null}`
 				case 6380:
 					output = `{"source":"ss","status":"no_connections","matched":0}`
 				}
 				return edgeproto.SkillToolResult{Output: output}, nil
 			})
 
-			req := NewRequest(Setup{Incident: inc, TCPPrefetch: m.transportPrefetch(t.Context(), inc, tc.query)})
+			req := NewRequest(Setup{Incident: inc, TCPPrefetch: m.transportPrefetch(t.Context(), inc, tc.query, before)})
 			model := llmtest.NewFunc(func(_ int, _ llm.Request) llmtest.Step { return gapsOnly("api") })
 			req.Model = model
 			engine := agent.NewMemory(nil)
@@ -106,13 +115,44 @@ func TestOpeningTransportPrefetch(t *testing.T) {
 	}
 }
 
-func TestTransportConclusionUsesBothComparisons(t *testing.T) {
+func TestTransportConclusionUsesLinkEvidence(t *testing.T) {
+	const fixed = `{"source":"ss","status":"no_link_baseline","matched":1,"threshold_ms":20,"rtt_ms":75,"rtt_minus_min_ms":0,"host_baseline_rtt_ms":2,"rtt_minus_host_ms":73,"elevated":null,"basis":null}`
+	gap := transportConclusion("a → b", edgeproto.SkillToolResult{Output: fixed}, 0)
+	if gap.Observation != agent.ObservationNoData || !strings.Contains(gap.Conclusion, "缺少目标链路基线，跨对端差值仅作旁证（目标 RTT 75 ms，同机其他连接中位 2 ms）") ||
+		strings.Contains(gap.Conclusion, "升高") || strings.Contains(gap.Conclusion, "正常") {
+		t.Fatalf("fixed target RTT became a verdict: %+v", gap)
+	}
+
 	out := transportConclusion("a → b", edgeproto.SkillToolResult{
-		Output: `{"source":"ss","status":"ok","matched":1,"threshold_ms":20,"rtt_minus_min_ms":299,"host_baseline_rtt_ms":0.3,"rtt_minus_host_ms":299.7,"elevated":true,"basis":"both"}`,
-	})
-	if out.Observation != "" || !strings.Contains(out.Conclusion, "最小 RTT 高约 299 ms") ||
-		!strings.Contains(out.Conclusion, "同机其他连接的差值为 299.7 ms") {
+		Output: `{"source":"ss","status":"no_link_baseline","matched":1,"threshold_ms":20,"rtt_ms":300,"rtt_minus_min_ms":0,"host_baseline_rtt_ms":2,"rtt_minus_host_ms":298,"elevated":null,"basis":null}`,
+	}, 300)
+	var data struct {
+		Status   string  `json:"status"`
+		Basis    string  `json:"basis"`
+		Delta    float64 `json:"rtt_minus_link_history_ms"`
+		Elevated *bool   `json:"elevated"`
+	}
+	if err := json.Unmarshal([]byte(out.Content), &data); err != nil || out.Observation != "" ||
+		data.Status != "ok" || data.Basis != "link_history" || data.Delta != 299.7 || data.Elevated == nil || !*data.Elevated ||
+		!strings.Contains(out.Conclusion, "故障前同链路中位数 0.3 ms，差值 299.7 ms") || !strings.Contains(out.Conclusion, "仅作旁证") {
 		t.Fatalf("transportConclusion = %+v", out)
+	}
+}
+
+func TestTransportBaselinePrecedesReopenedEpisodeAndRuleHold(t *testing.T) {
+	first := time.Date(2026, 11, 25, 5, 0, 0, 0, time.UTC)
+	reopened := first.Add(time.Hour)
+	inc := incidents.Incident{ID: 8, StartedAt: first}
+	detail := incidentDetail{Incident: inc,
+		Timeline: []incidents.TimelineEntry{{Kind: "system", Code: incidents.TimelineReopened, At: reopened.Add(time.Minute)}},
+		Group:    &incidents.Group{Members: []incidents.GroupMember{{Incident: inc, EpisodeStartedAt: &reopened}}},
+	}
+	if got := transportBaselineBefore(detail, 2*time.Minute); !got.Equal(reopened.Add(-2 * time.Minute)) {
+		t.Fatalf("cutoff = %v", got)
+	}
+	detail.Group = nil
+	if got := transportBaselineBefore(detail, 0); !got.IsZero() {
+		t.Fatalf("webhook receive time used as the fault start: %v", got)
 	}
 }
 
@@ -123,10 +163,10 @@ func TestTransportResultWithoutObservation(t *testing.T) {
 	}{
 		{edgeproto.SkillToolResult{Output: `not JSON`}, "JSON"},
 		{edgeproto.SkillToolResult{Output: `{"source":"proc","status":"rtt_unavailable","matched":4}`}, "最多匹配 4 条"},
-		{edgeproto.SkillToolResult{Output: `{"source":"ss","status":"min_rtt_unavailable","matched":1}`}, "最小 RTT"},
+		{edgeproto.SkillToolResult{Output: `{"source":"ss","status":"ok","matched":1,"threshold_ms":20,"rtt_ms":75,"rtt_minus_host_ms":73,"elevated":true,"basis":"host"}`}, "缺少可用于判定的字段"},
 		{edgeproto.SkillToolResult{TimedOut: true}, "超时"},
 	} {
-		out := transportConclusion("a → b", tc.reply)
+		out := transportConclusion("a → b", tc.reply, 0)
 		if out.Observation != agent.ObservationNoData || !strings.Contains(out.Conclusion, tc.want) {
 			t.Errorf("transportConclusion(%+v) = %+v, want gap containing %q", tc.reply, out, tc.want)
 		}
