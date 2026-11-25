@@ -1,5 +1,5 @@
 import { Check, ChevronDown, ChevronUp, Copy, ExternalLink, RotateCcw, Search, Sparkles, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { copyToClipboard } from '../../lib/clipboard';
@@ -323,6 +323,7 @@ export function EvidenceDrawer({ item, onClose }: { item: EvidenceItem | null; o
     () => (shown ? sourceLinkFor({ tool: shown.tool, args: shown.args, at: shown.at }) : null),
     [shown],
   );
+  const sourceNoteId = useId();
 
   if (!shown) return null;
 
@@ -356,10 +357,19 @@ export function EvidenceDrawer({ item, onClose }: { item: EvidenceItem | null; o
       }
       footer={
         sourceLink ? (
-          <div className="flex w-full items-center justify-end">
+          <div className="flex w-full flex-wrap items-center justify-end gap-2">
+            {sourceLink.approximate && (
+              <div id={sourceNoteId} className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <Badge tone="warn">{t('drawer.approximateQuery')}</Badge>
+                <span className="break-words text-xs text-muted">
+                  {t('drawer.droppedConditions', { conditions: sourceLink.dropped.join(', ') })}
+                </span>
+              </div>
+            )}
             <Link
               to={sourceLink.href}
               onClick={onClose}
+              aria-describedby={sourceLink.approximate ? sourceNoteId : undefined}
               className={buttonClass({ variant: 'primary', size: 'sm' })}
             >
               <span>{t('drawer.openInConsole')} · {t(`source.${sourceLink.labelKey}`)}</span>
