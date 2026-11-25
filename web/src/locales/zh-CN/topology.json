@@ -17,7 +17,7 @@
   },
   "view": {
     "label": "视图",
-    "flow": "调用链",
+    "flow": "链路",
     "infra": "分层",
     "arch": "架构"
   },
@@ -889,5 +889,62 @@
     "rpsChart": "调用吞吐趋势",
     "latencyChart": "边延迟分位趋势",
     "viewTraces": "查看调用链"
+  },
+  "map": {
+    "systemLabel": "系统",
+    "searchPlaceholder": "搜索组件",
+    "entryBadge": "入口",
+    "userNode": "用户",
+    "publicDeps": "公共依赖",
+    "sharedColumn": "共享中间件",
+    "expandSystem": "展开系统泳道",
+    "collapseSystem": "折叠系统泳道",
+    "laneEntry": "入口 {{name}}",
+    "laneServices_other": "{{count}} 个组件",
+    "laneAbnormal_other": "{{count}} 异常",
+    "abnormalCapsule_other": "{{count}} 异常",
+    "coverage": "健康数据 {{withHealth}}/{{total}}",
+    "coverageTitle": "暂无健康数据的组件",
+    "coverageAllKnown": "所有组件均已有健康结论。",
+    "coverageUnknown": "无健康数据",
+    "kindFilter": "组件类型",
+    "showWeakLinks": "显示仅连接证据",
+    "showDeployDots": "显示部署点",
+    "hostCount": "{{count}} 台",
+    "hubFoldedTip": "收起的 {{count}} 条进线（悬停或点击展开）",
+    "tcpOnlyHint": "当前仅有连接证据（未接入追踪）",
+    "setupTracing": "查看接入配置",
+    "pathLabel": "路径",
+    "hopConnected": "连接",
+    "exitPathMode": "退出路径模式",
+    "forkAfter": "分叉 {{name}} 之后：",
+    "viewPathTrace": "查看这条路径的 Trace",
+    "edgeEvidence": {
+      "manual": "手工声明",
+      "trace": "追踪调用",
+      "declared": "声明依赖",
+      "tcp": "观测到连接"
+    },
+    "topology": {
+      "primary_replica": "主从",
+      "cluster": "集群",
+      "split": "FE+CN"
+    },
+    "orphanTitle": "未接入",
+    "orphanReason": {
+      "not_traced": "未接追踪",
+      "no_traffic": "无流量",
+      "infra_only": "仅基础设施",
+      "unresolved_peer": "对端未解析"
+    },
+    "orphanActionTrace": "接入说明",
+    "legendUnknown": "无数据",
+    "legendSync": "调用",
+    "legendAsync": "异步消息",
+    "legendTcp": "观测到连接",
+    "legendHub": "收起的进线",
+    "emptyTitle": "还没有发现组件链路",
+    "emptySystemTitle": "这个系统里没有在线组件",
+    "emptyHelp": "服务接入调用链或主机安装 Edge 后，组件链路会自动呈现。"
   }
 }

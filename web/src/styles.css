@@ -154,48 +154,53 @@ html[data-theme='light'] {
   background: var(--color-bg);
 }
 
-/* Topology nodes, one fill / border / text triple per layer (the prototype's `types` in
-   docs/原型/Topology.dc.html). Static because the canvas stylesheet and the minimap read them too. */
+/* Topology tokens used by the canvas, overview, reports, and SVG export. */
 @theme static {
-  /* Application layer nodes. */
+  /* Layer colors for overview, reports, and the existing topology views. */
   --color-topo-app-bg: #7c2d12;
   --color-topo-app-line: #f97316;
   --color-topo-app-fg: #ffedd5;
-  /* Service layer nodes. */
   --color-topo-svc-bg: #312e81;
   --color-topo-svc-line: #818cf8;
   --color-topo-svc-fg: #e0e7ff;
-  /* Workload layer nodes (Kubernetes Deployments, StatefulSets, ...). */
   --color-topo-wl-bg: #164e63;
   --color-topo-wl-line: #22d3ee;
   --color-topo-wl-fg: #cffafe;
-  /* Middleware and cluster layer nodes (external systems and Kubernetes clusters included). */
   --color-topo-mw-bg: #064e3b;
   --color-topo-mw-line: #34d399;
   --color-topo-mw-fg: #d1fae5;
-  /* Device layer nodes (hosts and containers). */
   --color-topo-dev-bg: #1e293b;
   --color-topo-dev-line: #64748b;
   --color-topo-dev-fg: #e2e8f0;
-  /* Network layer nodes (network devices and interfaces). */
   --color-topo-net-bg: #27272a;
   --color-topo-net-line: #71717a;
   --color-topo-net-fg: #e4e4e7;
-  /* The canvas itself: a node's card and its border; a machine's frame (a step lighter than the
-     canvas), its dashed outline and that outline under the pointer; a layer's band inside a frame. */
+  /* Canvas surfaces: card, frame, band, and neutral borders. */
   --color-topo-card: #191921;
   --color-topo-card-line: #2e2e3a;
   --color-topo-frame: #111117;
   --color-topo-box-line: #545469;
   --color-topo-box-hover: #6e6e86;
   --color-topo-band: #15151c;
-  /* Lines: traffic (cool, a step brighter than the canvas) and the dots that drift along it while
-     it is live; what runs where (background); a network cable. Waiting, affected and broken use
-     warn and bad. */
   --color-topo-flow: #5d7898;
-  --color-topo-flow-dot: #a9cdf5;
+  /* Neutral edges: strong calls, weak TCP-only evidence, deployment, and network links. */
+  --color-topo-edge: #6b7689;
+  --color-topo-edge-weak: #4a5262;
   --color-topo-deploy: #3d3d4c;
   --color-topo-link: #6a6a7a;
+  /* Light-theme export tokens matching the screen tokens 1:1. */
+  --color-export-bg: #ffffff;
+  --color-export-card: #f8fafc;
+  --color-export-card-line: #cbd5e1;
+  --color-export-frame: #f1f5f9;
+  --color-export-band: #f8fafc;
+  --color-export-fg: #0f172a;
+  --color-export-muted: #475569;
+  --color-export-dim: #64748b;
+  --color-export-line: #e2e8f0;
+  --color-export-line-strong: #cbd5e1;
+  --color-export-edge: #64748b;
+  --color-export-edge-weak: #94a3b8;
 }
 
 /* Workflow steps (web/src/pages/workflows): one color per node type, for the dot on a node card, the

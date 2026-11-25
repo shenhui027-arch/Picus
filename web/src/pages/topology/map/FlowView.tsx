@@ -1,0 +1,2018 @@
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from 'react';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
+import { Link } from 'react-router';
+import {
+  Handle,
+  MiniMap,
+  Position,
+  ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
+  useStore,
+  type Edge,
+  type Node,
+  type NodeProps,
+} from '@xyflow/react';
+import '@xyflow/react/dist/base.css';
+import {
+  Activity,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  EyeOff,
+  GitBranch,
+  Maximize2,
+  Minus,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
+import {
+  Button,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+} from '../../../ui';
+import { useHomeIncidents } from '../../home/api';
+import { tracesHref } from '../../telemetry/links';
+import { formatCompactMs, formatCompactRps } from '../apmOverlay';
+import { codeText } from '../format';
+import { motionMs, viewMotion } from '../motion';
+import '../topology.css';
+import type { MapComponent, MapLink, MapOrphan, MapStatus, MapSystem, MapView } from './api';
+import { UserBadge } from './ComponentBadge';
+import { ComponentCard } from './ComponentCard';
+import { FlowEdge, type FlowEdgeData } from './FlowEdge';
+import { layoutLayered, type LayeredLink, type LayeredNode } from './layoutLayered';
+import { pathCrumbs, selectPath } from './pathMode';
+import {
+  CARD_HEIGHT,
+  detectHubs,
+  edgeWidthByTraffic,
+  flowEdgeStyle,
+  GROUP_GAP,
+  GROUP_PAD,
+  isMiddlewareInternalLink,
+  measureCardWidth,
+  NODE_GAP,
+  RANK_GAP,
+  USER_H,
+  USER_W,
+} from './visual';
+
+type ComponentKind = MapComponent['kind'];
+type OrphanReason = MapOrphan['reason'];
+
+const ALL_KINDS: ComponentKind[] = ['service', 'middleware', 'external', 'workload'];
+const ORPHAN_REASONS: OrphanReason[] = ['not_traced', 'no_traffic', 'infra_only', 'unresolved_peer'];
+
+const statusRank: Record<MapStatus, number> = { unknown: 0, ok: 1, warn: 2, bad: 3 };
+
+interface FlowActions {
+  onClickComponent: (key: string) => void;
+  onClickUser: (entryKey: string) => void;
+  onToggleCollapse: (systemId: string) => void;
+}
+
+const FlowActionsContext = createContext<FlowActions>({
+  onClickComponent: () => undefined,
+  onClickUser: () => undefined,
+  onToggleCollapse: () => undefined,
+});
+
+type ComponentNodeData = {
+  component: MapComponent;
+  width: number;
+  techLine: string;
+  metricText?: string;
+  reasonLabel?: string;
+  selected: boolean;
+  onPath: boolean;
+  isNew: boolean;
+  hubInCount: number;
+  hubTone: 'ok' | 'warn' | 'bad';
+  showDeployDots: boolean;
+  hosts: { id: number; name: string }[];
+};
+
+type UserNodeData = {
+  entryKey: string;
+  selected: boolean;
+  onPath: boolean;
+};
+
+type LaneNodeData = {
+  system: MapSystem;
+  entryName: string;
+  serviceCount: number;
+  abnormalCount: number;
+  worstStatus: MapStatus;
+  collapsed: boolean;
+  rpsText?: string;
+};
+
+type SharedFrameNodeData = {
+  count: number;
+};
+
+type HubDividerNodeData = {
+  label: string;
+};
+
+type FlowCanvasNode =
+  | Node<ComponentNodeData, 'component'>
+  | Node<UserNodeData, 'user'>
+  | Node<LaneNodeData, 'lane'>
+  | Node<SharedFrameNodeData, 'sharedFrame'>
+  | Node<HubDividerNodeData, 'hubDivider'>;
+
+type FlowCanvasEdge = Edge<FlowEdgeData, 'flow'>;
+
+const sides = [Position.Left, Position.Right];
+
+function HiddenHandles() {
+  return sides.flatMap(side => [
+    <Handle key={`${side}-s`} id={`${side}-s`} type="source" position={side} isConnectable={false} className="topo-handle" />,
+    <Handle key={`${side}-t`} id={`${side}-t`} type="target" position={side} isConnectable={false} className="topo-handle" />,
+  ]);
+}
+
+const FlowComponentNode = memo(function FlowComponentNode({ data }: NodeProps<Node<ComponentNodeData, 'component'>>) {
+  const { onClickComponent } = useContext(FlowActionsContext);
+  return (
+    <div className="flow-node-shell h-full w-full">
+      <HiddenHandles />
+      <ComponentCard
+        component={data.component}
+        width={data.width}
+        techLine={data.techLine}
+        metricText={data.metricText}
+        reasonLabel={data.reasonLabel}
+        selected={data.selected}
+        onPath={data.onPath}
+        isNew={data.isNew}
+        hubInCount={data.hubInCount}
+        hubTone={data.hubTone}
+        showDeployDots={data.showDeployDots}
+        hosts={data.hosts}
+        onClick={() => onClickComponent(data.component.key)}
+      />
+    </div>
+  );
+});
+
+const FlowUserNode = memo(function FlowUserNode({ data }: NodeProps<Node<UserNodeData, 'user'>>) {
+  const { t } = useTranslation('topology');
+  const { onClickUser } = useContext(FlowActionsContext);
+  return (
+    <div className="flow-node-shell h-full w-full">
+      <HiddenHandles />
+      <button
+        type="button"
+        onClick={() => onClickUser(data.entryKey)}
+        aria-pressed={data.selected}
+        className={`flow-capsule ${data.selected || data.onPath ? 'flow-capsule-focus' : ''}`}
+      >
+        <UserBadge />
+        <span>{t('map.userNode')}</span>
+      </button>
+    </div>
+  );
+});
+
+const FlowLaneNode = memo(function FlowLaneNode({ data }: NodeProps<Node<LaneNodeData, 'lane'>>) {
+  const { t } = useTranslation('topology');
+  const { onToggleCollapse } = useContext(FlowActionsContext);
+  const { system, entryName, serviceCount, abnormalCount, worstStatus, collapsed, rpsText } = data;
+  const toneCls = worstStatus === 'bad' ? 'flow-lane-bad' : worstStatus === 'warn' ? 'flow-lane-warn' : '';
+
+  return (
+    <div
+      className={`flow-lane ${toneCls}`}
+      onDoubleClick={() => onToggleCollapse(system.id)}
+    >
+      <div className="flex h-8 items-center gap-2 px-3">
+        <button
+          type="button"
+          onClick={() => onToggleCollapse(system.id)}
+          aria-expanded={!collapsed}
+          title={t(collapsed ? 'map.expandSystem' : 'map.collapseSystem')}
+          className="motion-fast pointer-events-auto inline-flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left transition-colors hover:bg-panel-2"
+        >
+          {collapsed
+            ? <ChevronRight size={13} aria-hidden className="shrink-0 text-dim" />
+            : <ChevronDown size={13} aria-hidden className="shrink-0 text-dim" />}
+          <span className="truncate text-[12px] font-semibold text-fg">{system.name}</span>
+        </button>
+        {entryName && !collapsed && (
+          <span className="truncate text-[11px] text-dim">
+            {t('map.laneEntry', { name: entryName })}
+          </span>
+        )}
+        <span className="shrink-0 text-[11px] text-dim tabular-nums">
+          {t('map.laneServices', { count: serviceCount })}
+        </span>
+        {rpsText && (
+          <span className="shrink-0 font-mono text-[11px] text-muted tabular-nums">{rpsText}</span>
+        )}
+        {abnormalCount > 0 && (
+          <span className={`ml-auto inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums ${
+            worstStatus === 'bad' ? 'bg-bad-soft text-bad-text' : 'bg-warn-soft text-warn'
+          }`}>
+            <span aria-hidden className={`size-1.5 rounded-full ${worstStatus === 'bad' ? 'bg-bad' : 'bg-warn'}`} />
+            {t('map.laneAbnormal', { count: abnormalCount })}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+});
+
+const FlowSharedFrameNode = memo(function FlowSharedFrameNode({ data }: NodeProps<Node<SharedFrameNodeData, 'sharedFrame'>>) {
+  const { t } = useTranslation('topology');
+  return (
+    <div className="flow-shared-frame pointer-events-none">
+      <div className="flex h-8 items-center gap-2 px-3">
+        <span className="text-[12px] font-semibold text-dim">{t('map.sharedColumn')}</span>
+        <span className="font-mono text-[11px] text-dim tabular-nums">{data.count}</span>
+      </div>
+    </div>
+  );
+});
+
+const FlowHubDividerNode = memo(function FlowHubDividerNode({ data }: NodeProps<Node<HubDividerNodeData, 'hubDivider'>>) {
+  return (
+    <div className="flow-hub-divider pointer-events-none">
+      <span className="block text-[11px] font-medium text-dim">{data.label}</span>
+    </div>
+  );
+});
+
+const nodeTypes = {
+  component: FlowComponentNode,
+  user: FlowUserNode,
+  lane: FlowLaneNode,
+  sharedFrame: FlowSharedFrameNode,
+  hubDivider: FlowHubDividerNode,
+};
+
+const edgeTypes = {
+  flow: FlowEdge,
+};
+
+/** Three-tier zoom detail classes on the container (no inverse font scaling). */
+function ZoomDetail({ target }: { target: RefObject<HTMLDivElement | null> }) {
+  const zoom = useStore(state => Math.round(state.transform[2] * 20) / 20);
+  useLayoutEffect(() => {
+    const el = target.current;
+    if (!el) return;
+    el.classList.toggle('flow-zoom-mid', zoom >= 0.5 && zoom < 0.85);
+    el.classList.toggle('flow-zoom-far', zoom < 0.5);
+  }, [zoom, target]);
+  return null;
+}
+
+function useStableBy<T>(value: T, key: string): T {
+  const ref = useRef({ key, value });
+  if (ref.current.key !== key) ref.current = { key, value };
+  return ref.current.value;
+}
+
+const byIds = (ids: Iterable<string>) => [...ids].map(id => `[data-id="${CSS.escape(id)}"]`).join(',');
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+const MIN_FIT_ZOOM = 0.85;
+const MAX_FIT_ZOOM = 1.0;
+
+function fitFlowViewport(
+  flow: ReturnType<typeof useReactFlow<FlowCanvasNode, FlowCanvasEdge>>,
+  container: HTMLElement | null,
+  bounds: { width: number; height: number },
+  duration: number,
+): boolean {
+  if (!container || !flow.viewportInitialized) return false;
+  const cw = container.clientWidth;
+  const ch = container.clientHeight;
+  if (cw <= 0 || ch <= 0 || bounds.width <= 0 || bounds.height <= 0) return false;
+
+  const padX = 28;
+  const padTop = 56;
+  const padBottom = 64;
+  const availW = Math.max(240, cw - padX * 2);
+  const availH = Math.max(200, ch - padTop - padBottom);
+  const rawZoom = Math.min(availW / bounds.width, availH / bounds.height);
+  const zoom = Math.min(MAX_FIT_ZOOM, Math.max(MIN_FIT_ZOOM, rawZoom));
+  const x = bounds.width * zoom <= availW ? padX + (availW - bounds.width * zoom) / 2 : padX;
+  const y = bounds.height * zoom <= availH ? padTop + Math.min(36, (availH - bounds.height * zoom) / 3) : padTop;
+  void flow.setViewport({ x, y, zoom }, { duration });
+  return true;
+}
+
+function linkMetricsText(link: Pick<MapLink, 'rps' | 'p95_ms'>): string {
+  return [
+    link.rps !== undefined ? formatCompactRps(link.rps) : null,
+    link.p95_ms !== undefined ? `P95 ${formatCompactMs(link.p95_ms)}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function componentTechLine(
+  comp: MapComponent,
+  t: TFunction<'topology'>,
+): string {
+  const familyLabel = comp.family
+    ? codeText('subtype', comp.family)
+    : t(`kind.${comp.kind}`);
+  const parts = [familyLabel];
+  if (comp.instances > 1) parts.push(`×${comp.instances}`);
+  if (comp.topology && comp.topology !== 'single') {
+    parts.push(t(`map.topology.${comp.topology}`, { defaultValue: comp.topology }));
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * The flow view (链路, ?view=flow, the default): one swimlane per system, a "users" start per entry,
+ * shared middleware in a column on the right, hubs folded to a badge, orphans in a tray, path mode
+ * on click (§5.4). Reads only the component map; instance details stay in the existing node panel.
+ */
+export function FlowView({ map, onSelectNode }: { map: MapView; onSelectNode: (nodeId: number) => void }) {
+  return (
+    <ReactFlowProvider>
+      <FlowViewInner map={map} onSelectNode={onSelectNode} />
+    </ReactFlowProvider>
+  );
+}
+
+function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nodeId: number) => void }) {
+  const { t } = useTranslation('topology');
+  const flow = useReactFlow<FlowCanvasNode, FlowCanvasEdge>();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const weakSwitchId = useId();
+  const deploySwitchId = useId();
+
+  const [selectedSystem, setSelectedSystem] = useState<string>('all');
+  const [enabledKinds, setEnabledKinds] = useState<Set<ComponentKind>>(() => new Set(ALL_KINDS));
+  const [showWeak, setShowWeak] = useState(true);
+  const [showDeployDots, setShowDeployDots] = useState(false);
+  const [collapsedSystems, setCollapsedSystems] = useState<Set<string>>(() => new Set());
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const [forkChoices, setForkChoices] = useState<Map<string, string>>(() => new Map());
+  const [dismissedAutoIncident, setDismissedAutoIncident] = useState(false);
+  const [hovered, setHovered] = useState<
+    | { kind: 'node'; key: string; x: number; y: number }
+    | { kind: 'edge'; edgeId: string; x: number; y: number }
+    | null
+  >(null);
+  const [trayOpen, setTrayOpen] = useState(false);
+  const [legendOpen, setLegendOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [searchActiveIdx, setSearchActiveIdx] = useState(0);
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
+  const [moving, setMoving] = useState(false);
+
+  const legendRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!legendOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!legendRef.current?.contains(e.target as globalThis.Node)) setLegendOpen(false);
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setLegendOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [legendOpen]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = () => {
+      setViewportSize({ width: el.clientWidth, height: el.clientHeight });
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Reset system filter if selected system disappears.
+  useEffect(() => {
+    if (selectedSystem !== 'all' && !map.systems.some(s => s.id === selectedSystem)) {
+      setSelectedSystem('all');
+    }
+  }, [map.systems, selectedSystem]);
+
+  const rawCompByKey = useMemo(() => new Map(map.components.map(c => [c.key, c])), [map.components]);
+  const hostById = useMemo(() => new Map(map.hosts.map(h => [h.id, h])), [map.hosts]);
+
+  // 1. Project map data into visible components, links, hubs, shared middleware, and orphans.
+  const projection = useMemo(() => {
+    const systems = selectedSystem === 'all'
+      ? map.systems
+      : map.systems.filter(s => s.id === selectedSystem);
+
+    const activeSystemIds = new Set(systems.map(s => s.id));
+    const sysEntrySet = new Set(systems.flatMap(s => s.entry_ids));
+
+    const kindFiltered = map.components.filter(c => enabledKinds.has(c.kind));
+    const kindKeys = new Set(kindFiltered.map(c => c.key));
+
+    // When scoped to one system, include its members + any shared component linked directly to them.
+    const rawVisibleLinks = map.links.filter(l => {
+      if (!kindKeys.has(l.from) || !kindKeys.has(l.to)) return false;
+      if (isMiddlewareInternalLink(l, rawCompByKey)) return false;
+      if (!showWeak && l.evidence === 'tcp') return false;
+      return true;
+    });
+
+    const inScopeKeys = new Set<string>();
+    if (selectedSystem === 'all') {
+      for (const c of kindFiltered) inScopeKeys.add(c.key);
+    } else {
+      for (const c of kindFiltered) {
+        if (c.system_ids.some(sid => activeSystemIds.has(sid))) inScopeKeys.add(c.key);
+      }
+      for (const l of rawVisibleLinks) {
+        if (inScopeKeys.has(l.from) && rawCompByKey.get(l.to)?.role === 'shared') inScopeKeys.add(l.to);
+        if (inScopeKeys.has(l.to) && rawCompByKey.get(l.from)?.role === 'shared') inScopeKeys.add(l.from);
+      }
+    }
+
+    const visibleLinks = rawVisibleLinks.filter(l => inScopeKeys.has(l.from) && inScopeKeys.has(l.to));
+    const connectedKeys = new Set<string>();
+    const outDegree = new Map<string, number>();
+    for (const l of visibleLinks) {
+      connectedKeys.add(l.from);
+      connectedKeys.add(l.to);
+      outDegree.set(l.from, (outDegree.get(l.from) ?? 0) + 1);
+    }
+
+    const orphanReasonByKey = new Map<string, OrphanReason>(map.orphans.map(o => [o.key, o.reason]));
+    const trayGroups = new Map<OrphanReason, MapComponent[]>();
+    for (const r of ORPHAN_REASONS) trayGroups.set(r, []);
+
+    const connectedComps: MapComponent[] = [];
+    for (const comp of kindFiltered) {
+      if (!inScopeKeys.has(comp.key)) continue;
+      if (!connectedKeys.has(comp.key) || orphanReasonByKey.has(comp.key)) {
+        const reason = orphanReasonByKey.get(comp.key) ?? 'no_traffic';
+        trayGroups.get(reason)!.push(comp);
+      } else {
+        connectedComps.push(comp);
+      }
+    }
+    for (const list of trayGroups.values()) {
+      list.sort((a, b) => statusRank[b.status] - statusRank[a.status] || compare(a.name, b.name));
+    }
+
+    // Shared middleware column (when showing multiple systems and component serves >=2 systems or has role==='shared').
+    const multiSystem = selectedSystem === 'all' && systems.length > 1;
+    const sharedKeys = new Set<string>();
+    if (multiSystem) {
+      for (const comp of connectedComps) {
+        if (comp.kind === 'middleware' && (comp.role === 'shared' || comp.system_ids.length === 0 || comp.system_ids.length > 1)) {
+          sharedKeys.add(comp.key);
+        }
+      }
+    }
+
+    // Systems ordered by entry outgoing traffic descending, then member count, then ID.
+    const entryTrafficBySys = new Map<string, number>();
+    for (const sys of systems) {
+      let rps = 0;
+      const entries = sys.entry_ids.length > 0 ? sys.entry_ids : [];
+      for (const l of visibleLinks) {
+        if (entries.includes(l.from) && l.rps !== undefined) rps += l.rps;
+      }
+      entryTrafficBySys.set(sys.id, rps);
+    }
+
+    const orderedSystems = [...systems].sort((a, b) => {
+      const ra = entryTrafficBySys.get(a.id) ?? 0;
+      const rb = entryTrafficBySys.get(b.id) ?? 0;
+      if (ra !== rb) return rb - ra;
+      const ca = connectedComps.filter(c => c.system_ids.includes(a.id)).length;
+      const cb = connectedComps.filter(c => c.system_ids.includes(b.id)).length;
+      if (ca !== cb) return cb - ca;
+      return compare(a.id, b.id);
+    });
+
+    // Assign each non-shared connected component to its primary swimlane system.
+    const laneMembers = new Map<string, MapComponent[]>();
+    for (const sys of orderedSystems) laneMembers.set(sys.id, []);
+    const fallbackSysId = orderedSystems[0]?.id;
+    for (const comp of connectedComps) {
+      if (sharedKeys.has(comp.key)) continue;
+      const ownerId = comp.system_ids.find(sid => laneMembers.has(sid)) ?? fallbackSysId;
+      if (ownerId) laneMembers.get(ownerId)!.push(comp);
+    }
+
+    // Hubs: components with >=4 incoming links and 0 outgoing links (not in shared column).
+    const hubCandidates = connectedComps.filter(c => !sharedKeys.has(c.key));
+    const hubKeys = detectHubs(hubCandidates, visibleLinks);
+
+    return {
+      systems: orderedSystems,
+      sysEntrySet,
+      entryTrafficBySys,
+      connectedComps,
+      visibleLinks,
+      sharedKeys,
+      laneMembers,
+      hubKeys,
+      outDegree,
+      trayGroups,
+      tcpOnlyGraph: visibleLinks.length > 0 && visibleLinks.every(l => l.evidence === 'tcp'),
+    };
+  }, [map, selectedSystem, enabledKinds, showWeak, rawCompByKey]);
+
+  // Structural signature (§5.2): changes ONLY when nodes/links/collapsed/filters change, NOT on 30s status/metric polls.
+  const structSig = useMemo(() => {
+    const compSig = projection.connectedComps
+      .map(c => `${c.key}:${c.name}:${c.role}:${c.depth}:${c.system_ids.join(',')}`)
+      .sort(compare)
+      .join('|');
+    const linkSig = projection.visibleLinks
+      .map(l => `${l.from}>${l.to}:${l.mode}:${l.evidence}`)
+      .sort(compare)
+      .join('|');
+    const colSig = [...collapsedSystems].sort(compare).join(',');
+    const sysSig = projection.systems.map(s => s.id).join(',');
+    return `${sysSig}##${compSig}##${linkSig}##${colSig}`;
+  }, [projection, collapsedSystems]);
+
+  const stableStructure = useStableBy(projection, structSig);
+
+  // Track newly arrived component keys across structural updates.
+  const prevKeysRef = useRef<Set<string> | null>(null);
+  const newKeys = useMemo(() => {
+    const cur = new Set(stableStructure.connectedComps.map(c => c.key));
+    const prev = prevKeysRef.current;
+    const added = new Set<string>();
+    if (prev) {
+      for (const k of cur) if (!prev.has(k)) added.add(k);
+    }
+    prevKeysRef.current = cur;
+    return added;
+  }, [stableStructure]);
+
+  // Persistent order memory per scope (system filter + collapsed set).
+  const scopeKey = `${selectedSystem}|${[...collapsedSystems].sort(compare).join(',')}`;
+  const orderMemoryRef = useRef(new Map<string, Map<number, string[]>>());
+
+  // 2. Compute stable layered geometry from `stableStructure`.
+  const layoutPlan = useMemo(() => {
+    const layeredNodes: LayeredNode[] = [];
+    const layeredLinks: LayeredLink[] = [];
+    const userNodes: { id: string; entryKey: string; groupKey: string }[] = [];
+    const collapsedNodes: { id: string; sys: MapSystem; groupKey: string }[] = [];
+    const laneGroupMeta = new Map<string, { sys: MapSystem; members: MapComponent[]; hubKeys: string[] }>();
+
+    const collapsedMemberToNode = new Map<string, string>();
+    const activeLanes = stableStructure.systems.filter(s => (stableStructure.laneMembers.get(s.id)?.length ?? 0) > 0);
+    let globalMaxRank = 0;
+
+    activeLanes.forEach((sys, laneIdx) => {
+      const groupKey = `lane:${String(laneIdx).padStart(4, '0')}:${sys.id}`;
+      const members = stableStructure.laneMembers.get(sys.id) ?? [];
+      if (collapsedSystems.has(sys.id)) {
+        const colId = `collapsed:${sys.id}`;
+        collapsedNodes.push({ id: colId, sys, groupKey });
+        layeredNodes.push({ key: colId, w: 232, h: 48, rank: 0, group: groupKey });
+        for (const m of members) collapsedMemberToNode.set(m.key, colId);
+        laneGroupMeta.set(groupKey, { sys, members, hubKeys: [] });
+        return;
+      }
+
+      const memberSet = new Set(members.map(m => m.key));
+      const nonHubs = members.filter(m => !stableStructure.hubKeys.has(m.key));
+      const laneHubs = members.filter(m => stableStructure.hubKeys.has(m.key)).map(m => m.key);
+      const minDepth = nonHubs.length > 0 ? Math.min(...nonHubs.map(m => m.depth)) : 0;
+
+      const rawRanks = new Map<string, number>();
+      let maxServiceRank = 0;
+      for (const m of nonHubs) {
+        const d = Math.max(0, m.depth - minDepth);
+        rawRanks.set(m.key, d);
+        const isLeafStore =
+          (m.tier === 'data' || m.kind === 'middleware') &&
+          (stableStructure.outDegree.get(m.key) ?? 0) === 0;
+        if (!isLeafStore) maxServiceRank = Math.max(maxServiceRank, d);
+      }
+
+      let laneMaxRank = 0;
+      for (const m of nonHubs) {
+        const isLeafStore =
+          (m.tier === 'data' || m.kind === 'middleware') &&
+          (stableStructure.outDegree.get(m.key) ?? 0) === 0;
+        const r = isLeafStore ? Math.max(rawRanks.get(m.key) ?? 0, maxServiceRank + 1) : (rawRanks.get(m.key) ?? 0);
+        laneMaxRank = Math.max(laneMaxRank, r);
+        globalMaxRank = Math.max(globalMaxRank, r);
+        const w = measureCardWidth(m.name, { isEntry: m.role === 'entry' });
+        layeredNodes.push({ key: m.key, w, h: CARD_HEIGHT, rank: r, group: groupKey });
+      }
+
+      const hubRank = laneMaxRank + 1;
+      if (laneHubs.length > 0) {
+        globalMaxRank = Math.max(globalMaxRank, hubRank);
+        for (const hk of laneHubs) {
+          const m = rawCompByKey.get(hk)!;
+          const w = measureCardWidth(m.name, { isEntry: false });
+          layeredNodes.push({ key: hk, w, h: CARD_HEIGHT, rank: hubRank, group: groupKey });
+        }
+      }
+
+      // Entry user capsules at rank = -1.
+      const entries = sys.entry_ids.filter(eid => memberSet.has(eid));
+      const fallbackEntries = entries.length > 0
+        ? entries
+        : nonHubs.filter(m => m.role === 'entry' || (rawRanks.get(m.key) ?? 0) === 0).slice(0, 1).map(m => m.key);
+
+      for (const eid of fallbackEntries) {
+        const uid = `user:${sys.id}:${eid}`;
+        userNodes.push({ id: uid, entryKey: eid, groupKey });
+        layeredNodes.push({ key: uid, w: USER_W, h: USER_H, rank: -1, group: groupKey });
+        layeredLinks.push({ from: uid, to: eid, weight: 10 });
+      }
+
+      laneGroupMeta.set(groupKey, { sys, members, hubKeys: laneHubs });
+    });
+
+    // Shared middleware column on the far right.
+    const sharedRank = globalMaxRank + 1;
+    const sharedList = stableStructure.connectedComps.filter(c => stableStructure.sharedKeys.has(c.key));
+    for (const comp of sharedList) {
+      const w = measureCardWidth(comp.name, { isEntry: false });
+      layeredNodes.push({ key: comp.key, w, h: CARD_HEIGHT, rank: sharedRank });
+    }
+
+    // Add layout links (mapping collapsed lanes to their collapsed summary node).
+    const foldedHubLinks = new Map<string, MapLink[]>();
+    for (const link of stableStructure.visibleLinks) {
+      const fromKey = collapsedMemberToNode.get(link.from) ?? link.from;
+      const toKey = collapsedMemberToNode.get(link.to) ?? link.to;
+      if (fromKey === toKey) continue;
+      if (stableStructure.hubKeys.has(link.to) && !collapsedMemberToNode.has(link.to)) {
+        const list = foldedHubLinks.get(link.to) ?? [];
+        list.push(link);
+        foldedHubLinks.set(link.to, list);
+        layeredLinks.push({ from: fromKey, to: toKey, weight: 0.1 });
+      } else {
+        layeredLinks.push({
+          from: fromKey,
+          to: toKey,
+          weight: Math.max(1, (link.rps ?? 1) + (link.evidence === 'tcp' ? 0.5 : 2)),
+        });
+      }
+    }
+
+    const result = layoutLayered(layeredNodes, layeredLinks, {
+      direction: 'LR',
+      rankGap: RANK_GAP,
+      nodeGap: NODE_GAP,
+      groupGap: GROUP_GAP,
+      groupPad: GROUP_PAD,
+      memory: orderMemoryRef.current.get(scopeKey),
+    });
+    orderMemoryRef.current.set(scopeKey, result.order);
+
+    // Compute hub divider bounds per lane and shared column frame bounds.
+    const hubDividers: { id: string; x: number; y: number; h: number }[] = [];
+    for (const [groupKey, meta] of laneGroupMeta) {
+      if (meta.hubKeys.length === 0) continue;
+      const laneBox = result.groups.get(groupKey);
+      if (!laneBox) continue;
+      const hubXs = meta.hubKeys.map(k => result.nodes.get(k)?.x).filter((v): v is number => v !== undefined);
+      if (hubXs.length === 0) continue;
+      const minHubX = Math.min(...hubXs);
+      hubDividers.push({
+        id: `hubdiv:${meta.sys.id}`,
+        x: minHubX - Math.round(RANK_GAP / 2),
+        y: laneBox.y + 34,
+        h: Math.max(40, laneBox.h - 44),
+      });
+    }
+
+    let sharedFrame: { x: number; y: number; w: number; h: number } | null = null;
+    if (sharedList.length > 0) {
+      const boxes = sharedList.map(c => result.nodes.get(c.key)).filter((b): b is NonNullable<typeof b> => Boolean(b));
+      if (boxes.length > 0) {
+        const minX = Math.min(...boxes.map(b => b.x)) - 14;
+        const minY = Math.min(...boxes.map(b => b.y)) - 36;
+        const maxX = Math.max(...boxes.map(b => b.x + b.w)) + 14;
+        const maxY = Math.max(...boxes.map(b => b.y + b.h)) + 14;
+        sharedFrame = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+      }
+    }
+
+    return {
+      result,
+      userNodes,
+      collapsedNodes,
+      collapsedMemberToNode,
+      laneGroupMeta,
+      foldedHubLinks,
+      hubDividers,
+      sharedFrame,
+      sharedCount: sharedList.length,
+    };
+  }, [stableStructure, collapsedSystems, scopeKey, rawCompByKey]);
+
+  // Trigger smooth relayout transition when geometry changes after first mount.
+  const prevLayoutRef = useRef(layoutPlan.result);
+  useEffect(() => {
+    if (prevLayoutRef.current === layoutPlan.result) return;
+    prevLayoutRef.current = layoutPlan.result;
+    const ms = motionMs('slow');
+    if (ms === 0) return;
+    setMoving(true);
+    const timer = window.setTimeout(() => setMoving(false), ms + 30);
+    return () => window.clearTimeout(timer);
+  }, [layoutPlan.result]);
+
+  // Auto-collapse lowest-traffic systems on initial scope load if layout is wider than 0.85 fit zoom.
+  const autoFittedScopeRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (viewportSize.width <= 0 || viewportSize.height <= 0 || layoutPlan.result.width <= 0) return;
+    const fitScope = `${selectedSystem}|${map.systems.map(s => s.id).join(',')}`;
+    if (autoFittedScopeRef.current === fitScope) return;
+
+    const availW = Math.max(240, viewportSize.width - 56);
+    const expandedSystems = stableStructure.systems.filter(
+      s => !collapsedSystems.has(s.id) && (stableStructure.laneMembers.get(s.id)?.length ?? 0) > 0,
+    );
+    if (layoutPlan.result.width * MIN_FIT_ZOOM > availW && expandedSystems.length > 1) {
+      // Collapse the lowest-traffic system and wait for re-measurement before locking fit.
+      const lowest = expandedSystems[expandedSystems.length - 1];
+      setCollapsedSystems(prev => {
+        if (prev.has(lowest.id)) return prev;
+        const next = new Set(prev);
+        next.add(lowest.id);
+        return next;
+      });
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (
+        fitFlowViewport(
+          flow,
+          containerRef.current,
+          { width: layoutPlan.result.width, height: layoutPlan.result.height },
+          0,
+        )
+      ) {
+        autoFittedScopeRef.current = fitScope;
+      }
+    }, 20);
+    return () => window.clearTimeout(timer);
+  }, [viewportSize, layoutPlan.result, selectedSystem, map.systems, stableStructure, collapsedSystems, flow]);
+
+  // Active incident auto-entry into Path Mode (§5.4).
+  const homeIncidents = useHomeIncidents();
+  useEffect(() => {
+    if (focusKey !== null || dismissedAutoIncident) return;
+    const activeAlerts = homeIncidents.data?.active_alerts ?? [];
+    const firing = activeAlerts.filter(a => a.status === 'firing' || a.status === 'acknowledged');
+    if (firing.length === 0) {
+      // Also auto-enter if there is an unhealthy component while active incidents exist.
+      return;
+    }
+    const tokens = new Set<string>();
+    for (const a of firing) {
+      for (const raw of [a.service, a.object, a.labels?.service, a.labels?.service_name]) {
+        if (raw) tokens.add(raw.trim().toLowerCase());
+      }
+    }
+    const matched = projection.connectedComps.find(c => tokens.has(c.name.toLowerCase()));
+    const fallbackBad = projection.connectedComps.find(c => c.status === 'bad');
+    const target = matched ?? fallbackBad;
+    if (target) {
+      setFocusKey(target.key);
+    }
+  }, [homeIncidents.data, projection.connectedComps, focusKey, dismissedAutoIncident]);
+
+  // Keep focusKey valid if filters remove it.
+  useEffect(() => {
+    if (focusKey && !rawCompByKey.has(focusKey)) {
+      setFocusKey(null);
+      setForkChoices(new Map());
+    }
+  }, [focusKey, rawCompByKey]);
+
+  // Path mode selection & breadcrumbs.
+  const pathSelection = useMemo(() => {
+    if (!focusKey) return null;
+    return selectPath(projection.visibleLinks, focusKey);
+  }, [focusKey, projection.visibleLinks]);
+
+  const activeEntry = useMemo(() => {
+    if (!focusKey || !pathSelection) return null;
+    const focusComp = rawCompByKey.get(focusKey);
+    if (focusComp?.role === 'entry') return focusKey;
+    const upstreamEntries = [...pathSelection.upstream].filter(k => {
+      const c = rawCompByKey.get(k);
+      return c?.role === 'entry' || projection.sysEntrySet.has(k);
+    });
+    if (upstreamEntries.length > 0) {
+      upstreamEntries.sort(compare);
+      return upstreamEntries[0];
+    }
+    // Fall back to any upstream root with 0 incoming links.
+    const hasIncoming = new Set(projection.visibleLinks.map(l => l.to));
+    const roots = [...pathSelection.upstream].filter(k => !hasIncoming.has(k)).sort(compare);
+    return roots[0] ?? focusKey;
+  }, [focusKey, pathSelection, rawCompByKey, projection.sysEntrySet, projection.visibleLinks]);
+
+  const crumbs = useMemo(() => {
+    if (!focusKey || !activeEntry) return [];
+    return pathCrumbs(projection.visibleLinks, activeEntry, focusKey, forkChoices);
+  }, [focusKey, activeEntry, projection.visibleLinks, forkChoices]);
+
+  // Determine which hub incoming edges should dynamically reveal on hover or Path Mode.
+  const activeNodeKey = hovered?.kind === 'node' ? hovered.key : null;
+
+  // Build React Flow nodes using latest live `map` status/metrics without changing positions.
+  const flowNodes = useMemo<FlowCanvasNode[]>(() => {
+    const out: FlowCanvasNode[] = [];
+
+    for (const [groupKey, meta] of layoutPlan.laneGroupMeta) {
+      const box = layoutPlan.result.groups.get(groupKey);
+      if (!box) continue;
+      let abnormalCount = 0;
+      let worstStatus: MapStatus = 'unknown';
+      for (const m of meta.members) {
+        const live = rawCompByKey.get(m.key) ?? m;
+        if (live.status === 'bad' || live.status === 'warn') abnormalCount += 1;
+        if (statusRank[live.status] > statusRank[worstStatus]) worstStatus = live.status;
+      }
+      const entryNames = meta.sys.entry_ids.map(k => rawCompByKey.get(k)?.name).filter(Boolean);
+      const rps = projection.entryTrafficBySys.get(meta.sys.id) ?? 0;
+      out.push({
+        id: groupKey,
+        type: 'lane',
+        position: { x: box.x, y: box.y },
+        width: box.w,
+        height: box.h,
+        zIndex: -2,
+        selectable: false,
+        focusable: false,
+        data: {
+          system: meta.sys,
+          entryName: entryNames[0] ?? '',
+          serviceCount: meta.members.filter(m => m.kind === 'service' || m.kind === 'workload').length || meta.members.length,
+          abnormalCount,
+          worstStatus,
+          collapsed: collapsedSystems.has(meta.sys.id),
+          rpsText: rps > 0 ? formatCompactRps(rps) : undefined,
+        },
+      });
+    }
+
+    if (layoutPlan.sharedFrame) {
+      out.push({
+        id: 'shared-frame',
+        type: 'sharedFrame',
+        position: { x: layoutPlan.sharedFrame.x, y: layoutPlan.sharedFrame.y },
+        width: layoutPlan.sharedFrame.w,
+        height: layoutPlan.sharedFrame.h,
+        zIndex: -2,
+        selectable: false,
+        focusable: false,
+        data: { count: layoutPlan.sharedCount },
+      });
+    }
+
+    for (const div of layoutPlan.hubDividers) {
+      out.push({
+        id: div.id,
+        type: 'hubDivider',
+        position: { x: div.x, y: div.y },
+        width: 96,
+        height: div.h,
+        zIndex: -1,
+        selectable: false,
+        focusable: false,
+        data: { label: t('map.publicDeps') },
+      });
+    }
+
+    for (const u of layoutPlan.userNodes) {
+      const box = layoutPlan.result.nodes.get(u.id);
+      if (!box) continue;
+      const isActiveEntry = Boolean(pathSelection && (u.entryKey === focusKey || pathSelection.upstream.has(u.entryKey)));
+      out.push({
+        id: u.id,
+        type: 'user',
+        position: { x: box.x, y: box.y },
+        width: box.w,
+        height: box.h,
+        zIndex: 4,
+        selectable: false,
+        focusable: false,
+        data: {
+          entryKey: u.entryKey,
+          selected: focusKey === u.entryKey,
+          onPath: isActiveEntry,
+        },
+      });
+    }
+
+    for (const col of layoutPlan.collapsedNodes) {
+      const box = layoutPlan.result.nodes.get(col.id);
+      if (!box) continue;
+      const meta = layoutPlan.laneGroupMeta.get(col.groupKey);
+      const members = meta?.members ?? [];
+      let badOrWarn = 0;
+      let worst: MapStatus = 'unknown';
+      for (const m of members) {
+        const live = rawCompByKey.get(m.key) ?? m;
+        if (live.status === 'bad' || live.status === 'warn') badOrWarn += 1;
+        if (statusRank[live.status] > statusRank[worst]) worst = live.status;
+      }
+      const proxyComp: MapComponent = {
+        key: col.id,
+        name: col.sys.name,
+        kind: 'service',
+        family: '',
+        abbr: '',
+        tier: 'app',
+        role: '',
+        system_ids: [col.sys.id],
+        depth: 0,
+        instances: members.length,
+        topology: 'single',
+        host_ids: [],
+        node_ids: [],
+        status: worst,
+      };
+      out.push({
+        id: col.id,
+        type: 'component',
+        position: { x: box.x, y: box.y },
+        width: box.w,
+        height: box.h,
+        zIndex: 5,
+        selectable: false,
+        focusable: false,
+        data: {
+          component: proxyComp,
+          width: box.w,
+          techLine: badOrWarn > 0
+            ? `${t('map.laneServices', { count: members.length })} · ${t('map.laneAbnormal', { count: badOrWarn })}`
+            : t('map.laneServices', { count: members.length }),
+          selected: false,
+          onPath: false,
+          isNew: false,
+          hubInCount: 0,
+          hubTone: 'ok',
+          showDeployDots: false,
+          hosts: [],
+        },
+      });
+    }
+
+    // Aggregate incoming/outgoing traffic metrics per component from live links.
+    const compTraffic = new Map<string, { rps?: number; p95?: number }>();
+    for (const l of projection.visibleLinks) {
+      if (l.rps !== undefined) {
+        const prev = compTraffic.get(l.to) ?? {};
+        compTraffic.set(l.to, { rps: (prev.rps ?? 0) + l.rps, p95: prev.p95 ?? l.p95_ms });
+        if (rawCompByKey.get(l.from)?.role === 'entry') {
+          const prevEntry = compTraffic.get(l.from) ?? {};
+          compTraffic.set(l.from, { rps: (prevEntry.rps ?? 0) + l.rps, p95: prevEntry.p95 ?? l.p95_ms });
+        }
+      }
+    }
+
+    for (const comp of stableStructure.connectedComps) {
+      if (layoutPlan.collapsedMemberToNode.has(comp.key)) continue;
+      const box = layoutPlan.result.nodes.get(comp.key);
+      if (!box) continue;
+      const live = rawCompByKey.get(comp.key) ?? comp;
+      const hubLinks = layoutPlan.foldedHubLinks.get(comp.key) ?? [];
+      let hubTone: 'ok' | 'warn' | 'bad' = 'ok';
+      for (const hl of hubLinks) {
+        const ls = projection.visibleLinks.find(v => v.from === hl.from && v.to === hl.to)?.status ?? hl.status;
+        if (ls === 'bad') { hubTone = 'bad'; break; }
+        if (ls === 'warn') hubTone = 'warn';
+      }
+      const traffic = compTraffic.get(comp.key);
+      const metricText = traffic?.rps !== undefined
+        ? [formatCompactRps(traffic.rps), traffic.p95 !== undefined ? `P95 ${formatCompactMs(traffic.p95)}` : null].filter(Boolean).join(' · ')
+        : undefined;
+      const reasonLabel = live.reason ? codeText('reason', live.reason.code, live.reason.params ?? undefined) : undefined;
+      const isSelected = focusKey === comp.key;
+      const isOnPath = Boolean(
+        pathSelection && (pathSelection.upstream.has(comp.key) || pathSelection.downstream.has(comp.key)),
+      );
+
+      out.push({
+        id: comp.key,
+        type: 'component',
+        position: { x: box.x, y: box.y },
+        width: box.w,
+        height: box.h,
+        zIndex: 5,
+        selectable: false,
+        focusable: false,
+        data: {
+          component: live,
+          width: box.w,
+          techLine: componentTechLine(live, t),
+          metricText,
+          reasonLabel,
+          selected: isSelected,
+          onPath: isOnPath,
+          isNew: newKeys.has(comp.key),
+          hubInCount: hubLinks.length,
+          hubTone,
+          showDeployDots: showDeployDots,
+          hosts: map.hosts,
+        },
+      });
+    }
+
+    return out;
+  }, [
+    layoutPlan,
+    rawCompByKey,
+    projection.entryTrafficBySys,
+    projection.visibleLinks,
+    collapsedSystems,
+    t,
+    pathSelection,
+    focusKey,
+    stableStructure.connectedComps,
+    newKeys,
+    showDeployDots,
+    map.hosts,
+  ]);
+
+  // Build React Flow edges (folded hub edges appear only on hover or when in active path mode).
+  const { flowEdges, linkByEdgeId } = useMemo(() => {
+    const edges: FlowCanvasEdge[] = [];
+    const byId = new Map<string, MapLink>();
+    const liveLinkMap = new Map(projection.visibleLinks.map(l => [`${l.from}>${l.to}`, l]));
+
+    // Synthetic user -> entry edges.
+    for (const u of layoutPlan.userNodes) {
+      const route = layoutPlan.result.routes.get(`${u.id}>${u.entryKey}`);
+      if (!route) continue;
+      const onPath = Boolean(pathSelection && (u.entryKey === focusKey || pathSelection.upstream.has(u.entryKey)));
+      const entryComp = rawCompByKey.get(u.entryKey);
+      const status: MapStatus = entryComp?.status ?? 'unknown';
+      const edgeId = `${u.id}>${u.entryKey}`;
+      edges.push({
+        id: edgeId,
+        source: u.id,
+        target: u.entryKey,
+        type: 'flow',
+        zIndex: onPath ? 3 : 1,
+        className: `flow-edge ${onPath ? 'flow-edge-active' : ''}`,
+        data: {
+          points: route.points,
+          style: 'sync',
+          strokeWidth: 1.5,
+          status,
+          onPath,
+        },
+      });
+    }
+
+    // Aggregate links (handling collapsed lanes).
+    const aggMap = new Map<string, { from: string; to: string; items: MapLink[]; isHub: boolean }>();
+    for (const link of projection.visibleLinks) {
+      const fromKey = layoutPlan.collapsedMemberToNode.get(link.from) ?? link.from;
+      const toKey = layoutPlan.collapsedMemberToNode.get(link.to) ?? link.to;
+      if (fromKey === toKey) continue;
+      const isHub = stableStructure.hubKeys.has(link.to) && !layoutPlan.collapsedMemberToNode.has(link.to);
+      const id = `${fromKey}>${toKey}`;
+      const existing = aggMap.get(id);
+      if (existing) existing.items.push(link);
+      else aggMap.set(id, { from: fromKey, to: toKey, items: [link], isHub });
+    }
+
+    for (const [id, agg] of aggMap) {
+      const route = layoutPlan.result.routes.get(id);
+      if (!route) continue;
+      const primary = agg.items[0];
+      const livePrimary = liveLinkMap.get(`${primary.from}>${primary.to}`) ?? primary;
+
+      // Check if a folded hub edge should be revealed right now.
+      const onPath = agg.items.some(item => pathSelection?.links.has(`${item.from}>${item.to}`));
+      const touchesHover = activeNodeKey !== null && (agg.from === activeNodeKey || agg.to === activeNodeKey);
+      if (agg.isHub && !onPath && !touchesHover) continue;
+
+      let totalRps: number | undefined;
+      let worstStatus: MapStatus = 'unknown';
+      let maxErr: number | undefined;
+      for (const item of agg.items) {
+        const live = liveLinkMap.get(`${item.from}>${item.to}`) ?? item;
+        if (live.rps !== undefined) totalRps = (totalRps ?? 0) + live.rps;
+        if (live.err_rate !== undefined && (maxErr === undefined || live.err_rate > maxErr)) {
+          maxErr = live.err_rate;
+        }
+        if (statusRank[live.status] > statusRank[worstStatus]) worstStatus = live.status;
+      }
+
+      const style = flowEdgeStyle(livePrimary);
+      const strokeWidth = edgeWidthByTraffic(totalRps, style === 'tcp');
+      const statusCls = worstStatus === 'bad' ? 'flow-edge-bad' : worstStatus === 'warn' ? 'flow-edge-warn' : '';
+      const activeCls = onPath ? 'flow-edge-active' : '';
+      const errorLabel = (worstStatus === 'bad' || worstStatus === 'warn') && maxErr !== undefined && maxErr >= 0.005
+        ? `${(maxErr * 100).toFixed(1)}%`
+        : undefined;
+      const metricLabel = agg.items.length === 1 ? linkMetricsText({ rps: totalRps, p95_ms: livePrimary.p95_ms }) : '';
+
+      byId.set(id, { ...livePrimary, rps: totalRps, err_rate: maxErr, status: worstStatus });
+      edges.push({
+        id,
+        source: agg.from,
+        target: agg.to,
+        type: 'flow',
+        zIndex: onPath ? 3 : worstStatus === 'bad' ? 2 : 1,
+        className: `flow-edge flow-edge-${style} ${statusCls} ${activeCls}`,
+        data: {
+          points: route.points,
+          style,
+          strokeWidth,
+          status: worstStatus,
+          onPath,
+          label: metricLabel || undefined,
+          errorLabel,
+          aggregateCount: agg.items.length > 1 ? agg.items.length : undefined,
+        },
+      });
+    }
+
+    return { flowEdges: edges, linkByEdgeId: byId };
+  }, [projection.visibleLinks, layoutPlan, pathSelection, focusKey, rawCompByKey, stableStructure.hubKeys, activeNodeKey]);
+
+  // Highlight stylesheet: hover (direct neighbours) or Path Mode (upstream + downstream), dimming rest to 0.25.
+  const highlightCss = useMemo(() => {
+    const scope = '.picus-flow';
+    if (hovered?.kind === 'node') {
+      const litNodes = new Set<string>([hovered.key]);
+      const litEdges = new Set<string>();
+      for (const edge of flowEdges) {
+        if (edge.source === hovered.key || edge.target === hovered.key) {
+          litEdges.add(edge.id);
+          litNodes.add(edge.source);
+          litNodes.add(edge.target);
+        }
+      }
+      // Keep the lane frame of any lit node un-dimmed.
+      for (const [gk, meta] of layoutPlan.laneGroupMeta) {
+        if (meta.members.some(m => litNodes.has(m.key)) || layoutPlan.userNodes.some(u => u.groupKey === gk && litNodes.has(u.id))) {
+          litNodes.add(gk);
+        }
+      }
+      return (
+        `${scope} .react-flow__node{--flow-dim:.25}` +
+        `${scope} .react-flow__edge{opacity:.25}` +
+        `${scope} .react-flow__node:is(${byIds(litNodes)}){--flow-dim:1}` +
+        (litEdges.size > 0 ? `${scope} .react-flow__edge:is(${byIds(litEdges)}){opacity:1}` : '')
+      );
+    }
+    if (hovered?.kind === 'edge') {
+      const edge = flowEdges.find(e => e.id === hovered.edgeId);
+      if (!edge) return '';
+      const litNodes = new Set([edge.source, edge.target]);
+      return (
+        `${scope} .react-flow__node{--flow-dim:.25}` +
+        `${scope} .react-flow__edge{opacity:.25}` +
+        `${scope} .react-flow__node:is(${byIds(litNodes)}){--flow-dim:1}` +
+        `${scope} .react-flow__edge:is(${byIds([edge.id])}){opacity:1}`
+      );
+    }
+    if (pathSelection) {
+      const litNodes = new Set<string>([
+        pathSelection.focus,
+        ...pathSelection.upstream,
+        ...pathSelection.downstream,
+      ]);
+      for (const u of layoutPlan.userNodes) {
+        if (u.entryKey === pathSelection.focus || pathSelection.upstream.has(u.entryKey)) {
+          litNodes.add(u.id);
+        }
+      }
+      for (const [gk, meta] of layoutPlan.laneGroupMeta) {
+        if (meta.members.some(m => litNodes.has(m.key))) litNodes.add(gk);
+      }
+      const litEdges = new Set<string>();
+      for (const edge of flowEdges) {
+        if (edge.data?.onPath) litEdges.add(edge.id);
+      }
+      return (
+        `${scope} .react-flow__node{--flow-dim:.25}` +
+        `${scope} .react-flow__edge{opacity:.25}` +
+        `${scope} .react-flow__node:is(${byIds(litNodes)}){--flow-dim:1}` +
+        (litEdges.size > 0 ? `${scope} .react-flow__edge:is(${byIds(litEdges)}){opacity:1}` : '')
+      );
+    }
+    return '';
+  }, [hovered, pathSelection, flowEdges, layoutPlan]);
+
+  // Actions passed through context so component nodes remain memoized.
+  const handleSelectKey = useCallback((key: string) => {
+    if (key.startsWith('collapsed:')) {
+      const sysId = key.slice('collapsed:'.length);
+      setCollapsedSystems(prev => {
+        const next = new Set(prev);
+        next.delete(sysId);
+        return next;
+      });
+      return;
+    }
+    setFocusKey(key);
+    setForkChoices(new Map());
+    const comp = rawCompByKey.get(key);
+    if (comp && comp.node_ids.length > 0) {
+      onSelectNode(comp.node_ids[0]);
+    }
+  }, [rawCompByKey, onSelectNode]);
+
+  const handleToggleCollapse = useCallback((systemId: string) => {
+    setCollapsedSystems(prev => {
+      const next = new Set(prev);
+      if (next.has(systemId)) next.delete(systemId);
+      else next.add(systemId);
+      return next;
+    });
+  }, []);
+
+  const latestRef = useRef({ handleSelectKey, handleToggleCollapse });
+  latestRef.current = { handleSelectKey, handleToggleCollapse };
+  const actions = useMemo<FlowActions>(() => ({
+    onClickComponent: key => latestRef.current.handleSelectKey(key),
+    onClickUser: entryKey => latestRef.current.handleSelectKey(entryKey),
+    onToggleCollapse: sysId => latestRef.current.handleToggleCollapse(sysId),
+  }), []);
+
+  // Center viewport on a component key (used by search).
+  const centerOnKey = useCallback((key: string) => {
+    const pos = layoutPlan.result.nodes.get(key);
+    const el = containerRef.current;
+    if (!pos || !el || !flow.viewportInitialized) return;
+    void flow.setCenter(pos.x + pos.w / 2, pos.y + pos.h / 2, {
+      zoom: Math.max(flow.getZoom(), 1),
+      ...viewMotion('slow'),
+    });
+  }, [layoutPlan.result.nodes, flow]);
+
+  // Keyboard navigation along the Path Bar (§5.4).
+  useEffect(() => {
+    if (!focusKey || crumbs.length === 0) return;
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      if (e.key === 'Escape') {
+        setFocusKey(null);
+        setForkChoices(new Map());
+        setDismissedAutoIncident(true);
+        return;
+      }
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      const idx = crumbs.findIndex(c => c.key === focusKey);
+      if (idx < 0) return;
+      const nextIdx = e.key === 'ArrowRight' ? Math.min(crumbs.length - 1, idx + 1) : Math.max(0, idx - 1);
+      if (nextIdx !== idx) {
+        e.preventDefault();
+        const nextKey = crumbs[nextIdx].key;
+        setFocusKey(nextKey);
+        const comp = rawCompByKey.get(nextKey);
+        if (comp && comp.node_ids.length > 0) onSelectNode(comp.node_ids[0]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [focusKey, crumbs, rawCompByKey, onSelectNode]);
+
+  // Search box filtering over all components (including orphans).
+  const trimmedSearch = searchQuery.trim().toLowerCase();
+  const searchMatches = useMemo(() => {
+    if (!trimmedSearch) return [];
+    return map.components
+      .filter(c =>
+        c.name.toLowerCase().includes(trimmedSearch) ||
+        c.family.toLowerCase().includes(trimmedSearch) ||
+        c.abbr.toLowerCase().includes(trimmedSearch),
+      )
+      .slice(0, 8);
+  }, [map.components, trimmedSearch]);
+
+  const pickSearchComp = (comp: MapComponent) => {
+    setSearchQuery('');
+    setSearchActiveIdx(0);
+    setSearchFocused(false);
+    if (layoutPlan.result.nodes.has(comp.key)) {
+      centerOnKey(comp.key);
+    }
+    setFocusKey(comp.key);
+    setForkChoices(new Map());
+    if (comp.node_ids.length > 0) onSelectNode(comp.node_ids[0]);
+  };
+
+  const onSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setSearchActiveIdx(i => Math.min(i + 1, Math.max(0, searchMatches.length - 1)));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setSearchActiveIdx(i => Math.max(i - 1, 0));
+    } else if (e.key === 'Enter' && searchMatches[searchActiveIdx]) {
+      pickSearchComp(searchMatches[searchActiveIdx]);
+    } else if (e.key === 'Escape') {
+      setSearchQuery('');
+    }
+  };
+
+  // Abnormal summary capsule & unknown health list for coverage popover.
+  const abnormalComps = useMemo(
+    () => map.components
+      .filter(c => c.status === 'bad' || c.status === 'warn')
+      .sort((a, b) => statusRank[b.status] - statusRank[a.status] || compare(a.name, b.name)),
+    [map.components],
+  );
+  const unknownComps = useMemo(
+    () => map.components
+      .filter(c => c.status === 'unknown')
+      .sort((a, b) => compare(a.name, b.name)),
+    [map.components],
+  );
+  const primaryBad = abnormalComps[0] ?? null;
+
+  const totalOrphans = useMemo(
+    () => [...projection.trayGroups.values()].reduce((sum, list) => sum + list.length, 0),
+    [projection.trayGroups],
+  );
+
+  // Hover tooltip positioning & data.
+  const hoverNodeComp = hovered?.kind === 'node' ? rawCompByKey.get(hovered.key) : undefined;
+  const hoverEdgeLink = hovered?.kind === 'edge' ? linkByEdgeId.get(hovered.edgeId) : undefined;
+  const where = (e: { clientX: number; clientY: number }) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    return { x: e.clientX - (rect?.left ?? 0), y: e.clientY - (rect?.top ?? 0) };
+  };
+
+  const displayOverrides = (ALL_KINDS.length - enabledKinds.size) + (!showWeak ? 1 : 0) + (showDeployDots ? 1 : 0);
+  const activeForkCrumb = useMemo(() => {
+    const atFocus = crumbs.find(c => c.key === focusKey && c.forks.length >= 2);
+    return atFocus ?? crumbs.find(c => c.forks.length >= 2) ?? null;
+  }, [crumbs, focusKey]);
+
+  const entryServiceName = activeEntry ? rawCompByKey.get(activeEntry)?.name : undefined;
+
+  return (
+    <FlowActionsContext.Provider value={actions}>
+      <div className="flex h-full min-h-[420px] w-full flex-col">
+        {/* Unified Flow Toolbar (§5.1) */}
+        <div className="flex flex-wrap items-center gap-2 border-b border-panel-2 bg-bg px-5 py-2">
+          <Select value={selectedSystem} onValueChange={setSelectedSystem}>
+            <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[220px] border-line bg-panel">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="shrink-0 text-dim">{t('map.systemLabel')}</span>
+                <span className="truncate"><SelectValue /></span>
+              </span>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t('filter.all')}</SelectItem>
+              {map.systems.map(sys => (
+                <SelectItem key={sys.id} value={sys.id}>{sys.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          {/* Component search combobox */}
+          <div className="relative w-[210px] max-sm:w-full">
+            <label className="motion-fast flex h-8 items-center gap-2 rounded-lg border border-line bg-panel px-2.5 transition-colors focus-within:border-accent-fg">
+              <Search size={13} strokeWidth={1.8} aria-hidden className="shrink-0 text-muted" />
+              <span className="sr-only">{t('map.searchPlaceholder')}</span>
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={e => { setSearchQuery(e.target.value); setSearchActiveIdx(0); }}
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => setSearchFocused(false)}
+                onKeyDown={onSearchKeyDown}
+                placeholder={t('map.searchPlaceholder')}
+                className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-fg outline-none placeholder:text-dim focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden"
+              />
+            </label>
+            {searchFocused && trimmedSearch !== '' && (
+              <div className="absolute left-0 top-9 z-40 w-[260px] overflow-hidden rounded-lg border border-line-strong bg-panel shadow-xl">
+                {searchMatches.length === 0 ? (
+                  <p className="px-3 py-2 text-xs text-muted">{t('canvas.searchNone', { query: searchQuery.trim() })}</p>
+                ) : (
+                  <ul className="m-0 list-none p-1">
+                    {searchMatches.map((comp, idx) => (
+                      <li key={comp.key}>
+                        <button
+                          type="button"
+                          onMouseEnter={() => setSearchActiveIdx(idx)}
+                          onMouseDown={e => { e.preventDefault(); pickSearchComp(comp); }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                            idx === searchActiveIdx ? 'bg-panel-2 text-fg' : 'text-muted hover:text-fg'
+                          }`}
+                        >
+                          <span className="min-w-0 flex-1 truncate font-mono">{comp.name}</span>
+                          <span className="shrink-0 text-[11px] text-dim">{comp.family || t(`kind.${comp.kind}`)}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Status summary pill */}
+          {primaryBad ? (
+            <button
+              type="button"
+              onClick={() => handleSelectKey(primaryBad.key)}
+              title={t('summaryBar.focusRoot')}
+              className={`motion-fast inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
+                primaryBad.status === 'bad'
+                  ? 'border-bad-line bg-bad-soft/75 text-bad-text hover:bg-bad-soft'
+                  : 'border-warn/40 bg-warn-soft/60 text-warn hover:bg-warn-soft'
+              }`}
+            >
+              <span aria-hidden className={`size-1.5 rounded-full ${primaryBad.status === 'bad' ? 'bg-bad' : 'bg-warn'}`} />
+              <span>{t('map.abnormalCapsule', { count: abnormalComps.length })}</span>
+              <span className="text-dim">·</span>
+              <span className="max-w-[140px] truncate font-mono">{primaryBad.name}</span>
+            </button>
+          ) : (
+            <span className="inline-flex h-8 items-center gap-1.5 px-1.5 text-xs text-muted">
+              <span aria-hidden className="size-1.5 rounded-full bg-ok opacity-75" />
+              <span>{t('summaryBar.healthy')}</span>
+            </span>
+          )}
+
+          {/* Health coverage indicator (§4.5) */}
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-xs text-muted transition-colors hover:border-line-strong hover:text-fg"
+              >
+                <Activity size={13} aria-hidden className="text-dim" />
+                <span className="tabular-nums">
+                  {t('map.coverage', { withHealth: map.coverage.with_health, total: map.coverage.total })}
+                </span>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-80 p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-fg">{t('map.coverageTitle')}</span>
+                <span className="font-mono text-[11px] tabular-nums text-dim">
+                  {map.coverage.with_health}/{map.coverage.total}
+                </span>
+              </div>
+              {unknownComps.length === 0 ? (
+                <p className="text-xs text-muted">{t('map.coverageAllKnown')}</p>
+              ) : (
+                <ul className="m-0 flex max-h-60 list-none flex-col gap-1 overflow-y-auto p-0">
+                  {unknownComps.map(comp => (
+                    <li key={comp.key}>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectKey(comp.key)}
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-panel-2"
+                      >
+                        <span className="min-w-0 flex-1 truncate font-mono text-fg">{comp.name}</span>
+                        <span className="shrink-0 text-[11px] text-dim">
+                          {comp.reason
+                            ? codeText('reason', comp.reason.code, comp.reason.params ?? undefined)
+                            : t('map.coverageUnknown')}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </PopoverContent>
+          </Popover>
+
+          {/* Display options */}
+          <div className="ml-auto flex items-center gap-2">
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button size="sm" variant="secondary">
+                  <SlidersHorizontal size={14} aria-hidden />
+                  <span>{t('filter.displayOptions')}</span>
+                  {displayOverrides > 0 && (
+                    <span className="rounded-full bg-accent-soft px-1.5 text-[11px] font-semibold tabular-nums text-accent-text">
+                      {displayOverrides}
+                    </span>
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="flex w-[240px] flex-col gap-2.5 p-3">
+                <div className="text-[11px] font-medium text-dim">{t('map.kindFilter')}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {ALL_KINDS.map(kind => {
+                    const active = enabledKinds.has(kind);
+                    return (
+                      <button
+                        key={kind}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setEnabledKinds(prev => {
+                            const next = new Set(prev);
+                            if (next.has(kind) && next.size > 1) next.delete(kind);
+                            else next.add(kind);
+                            return next;
+                          });
+                        }}
+                        className={`motion-fast rounded-md border px-2 py-0.5 text-xs transition-colors ${
+                          active
+                            ? 'border-accent bg-accent-soft text-accent-text'
+                            : 'border-line text-dim hover:border-line-strong hover:text-fg'
+                        }`}
+                      >
+                        {t(`kind.${kind}`)}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="h-px bg-line" />
+                <span className="inline-flex items-center justify-between gap-2 text-[13px]">
+                  <label htmlFor={weakSwitchId} className="cursor-pointer select-none text-fg">
+                    {t('map.showWeakLinks')}
+                  </label>
+                  <Switch id={weakSwitchId} checked={showWeak} onCheckedChange={setShowWeak} />
+                </span>
+                <span className="inline-flex items-center justify-between gap-2 text-[13px]">
+                  <label htmlFor={deploySwitchId} className="cursor-pointer select-none text-fg">
+                    {t('map.showDeployDots')}
+                  </label>
+                  <Switch id={deploySwitchId} checked={showDeployDots} onCheckedChange={setShowDeployDots} />
+                </span>
+              </PopoverContent>
+            </Popover>
+          </div>
+        </div>
+
+        {/* Flow Canvas */}
+        <div
+          ref={containerRef}
+          className={`picus-flow relative min-h-0 flex-1 overflow-hidden ${moving ? 'flow-moving' : ''}`}
+        >
+          <style>{highlightCss}</style>
+
+          {stableStructure.tcpOnlyGraph && (
+            <div className="absolute left-4 top-3 z-20 inline-flex items-center gap-2 rounded-lg border border-line-strong bg-panel/95 px-3 py-1.5 text-xs text-muted shadow-md">
+              <span>{t('map.tcpOnlyHint')}</span>
+              <Link to="/settings/edge" className="font-medium text-accent-fg hover:underline">
+                {t('map.setupTracing')}
+              </Link>
+            </div>
+          )}
+
+          {/* Path Mode Breadcrumb Bar (§5.4) */}
+          {focusKey && crumbs.length > 0 && (
+            <div
+              className={`absolute left-4 right-4 z-30 flex flex-col gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-3.5 py-2 shadow-xl backdrop-blur-sm ${
+                stableStructure.tcpOnlyGraph ? 'top-12' : 'top-3'
+              }`}
+            >
+              <div className="flex items-center gap-2 overflow-x-auto">
+                <span className="shrink-0 rounded bg-accent-soft px-1.5 py-0.5 text-[11px] font-semibold text-accent-text">
+                  {t('map.pathLabel')}
+                </span>
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-dashed border-line-strong px-2 py-0.5 text-[11px] text-muted">
+                  <UserBadge />
+                  {t('map.userNode')}
+                </span>
+                {crumbs.map((crumb, idx) => {
+                  const comp = rawCompByKey.get(crumb.key);
+                  const isCur = crumb.key === focusKey;
+                  const hopMetric = crumb.rps !== undefined
+                    ? linkMetricsText({ rps: crumb.rps, p95_ms: crumb.p95Ms })
+                    : idx > 0
+                      ? t('map.hopConnected')
+                      : '';
+                  return (
+                    <div key={crumb.key} className="flex shrink-0 items-center gap-1.5">
+                      <span aria-hidden className="text-dim">›</span>
+                      {hopMetric && (
+                        <span className="font-mono text-[10.5px] tabular-nums text-dim">{hopMetric}</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleSelectKey(crumb.key)}
+                        className={`motion-fast inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium transition-colors ${
+                          isCur
+                            ? 'border-accent bg-accent-soft text-accent-text'
+                            : 'border-line bg-panel-2/60 text-fg hover:border-line-strong'
+                        }`}
+                      >
+                        {comp?.status === 'bad' && <span aria-hidden className="size-1.5 rounded-full bg-bad" />}
+                        {comp?.status === 'warn' && <span aria-hidden className="size-1.5 rounded-full bg-warn" />}
+                        <span className="font-mono">{comp?.name ?? crumb.key}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  aria-label={t('map.exitPathMode')}
+                  title={t('map.exitPathMode')}
+                  onClick={() => {
+                    setFocusKey(null);
+                    setForkChoices(new Map());
+                    setDismissedAutoIncident(true);
+                  }}
+                  className="motion-fast ml-auto grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+                >
+                  <X size={14} aria-hidden />
+                </button>
+              </div>
+
+              {(activeForkCrumb || entryServiceName) && (
+                <div className="flex flex-wrap items-center gap-2 border-t border-panel-2 pt-1.5 text-xs">
+                  {activeForkCrumb && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-dim">
+                        {t('map.forkAfter', { name: rawCompByKey.get(activeForkCrumb.key)?.name ?? activeForkCrumb.key })}
+                      </span>
+                      {activeForkCrumb.forks.map(targetKey => {
+                        const targetComp = rawCompByKey.get(targetKey);
+                        const chosen = crumbs.some(c => c.key === targetKey);
+                        return (
+                          <button
+                            key={targetKey}
+                            type="button"
+                            onClick={() => {
+                              setForkChoices(prev => {
+                                const next = new Map(prev);
+                                next.set(activeForkCrumb.key, targetKey);
+                                return next;
+                              });
+                            }}
+                            className={`motion-fast rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                              chosen
+                                ? 'border-accent bg-accent-soft text-accent-text'
+                                : 'border-line text-muted hover:border-line-strong hover:text-fg'
+                            }`}
+                          >
+                            {targetComp?.name ?? targetKey}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {entryServiceName && (
+                    <Link
+                      to={tracesHref(entryServiceName)}
+                      className="motion-fast ml-auto inline-flex items-center gap-1 rounded-md border border-line-strong bg-panel-2/70 px-2 py-0.5 text-[11px] font-medium text-fg transition-colors hover:bg-panel-2"
+                    >
+                      <GitBranch size={12} aria-hidden />
+                      {t('map.viewPathTrace')}
+                    </Link>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          <ReactFlow<FlowCanvasNode, FlowCanvasEdge>
+            nodes={flowNodes}
+            edges={flowEdges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            colorMode="dark"
+            minZoom={0.25}
+            maxZoom={2}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            nodesFocusable={false}
+            edgesFocusable={false}
+            onlyRenderVisibleElements
+            proOptions={{ hideAttribution: true }}
+            onNodeMouseEnter={(event, node) => {
+              if (node.type === 'component') {
+                setHovered({ kind: 'node', key: node.id, ...where(event) });
+              }
+            }}
+            onNodeMouseLeave={() => setHovered(null)}
+            onEdgeMouseEnter={(event, edge) => {
+              setHovered({ kind: 'edge', edgeId: edge.id, ...where(event) });
+            }}
+            onEdgeMouseMove={(event, edge) => {
+              setHovered({ kind: 'edge', edgeId: edge.id, ...where(event) });
+            }}
+            onEdgeMouseLeave={() => setHovered(null)}
+            onMoveStart={() => setHovered(null)}
+            onPaneClick={() => {
+              setHovered(null);
+              if (focusKey) {
+                setFocusKey(null);
+                setForkChoices(new Map());
+                setDismissedAutoIncident(true);
+              }
+            }}
+            aria-label={t('canvas.label')}
+          >
+            <ZoomDetail target={containerRef} />
+            {stableStructure.connectedComps.length > 36 && (
+              <MiniMap
+                pannable
+                zoomable
+                className="max-sm:hidden"
+                style={{ width: 176, height: 112 }}
+                ariaLabel={t('canvas.minimap')}
+                nodeColor={node => {
+                  const n = node as FlowCanvasNode;
+                  if (n.type !== 'component') return 'transparent';
+                  if (n.data.component.status === 'bad') return 'var(--color-bad)';
+                  if (n.data.component.status === 'warn') return 'var(--color-warn)';
+                  return 'var(--color-line-strong)';
+                }}
+              />
+            )}
+          </ReactFlow>
+
+          {/* Hover Tooltip */}
+          {hovered && (hoverNodeComp || hoverEdgeLink) && (
+            <div
+              role="tooltip"
+              className="pointer-events-none absolute z-40 w-max max-w-[340px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-xl"
+              style={{
+                left: Math.min(hovered.x + 14, Math.max(8, (viewportSize.width || 900) - 356)),
+                top: hovered.y + 14,
+              }}
+            >
+              {hoverNodeComp ? (
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-mono text-[13px] font-semibold text-fg">{hoverNodeComp.name}</span>
+                    <span className="text-[11px] text-muted">{t(`status.${hoverNodeComp.status}`)}</span>
+                  </div>
+                  <p className="text-xs text-dim">{componentTechLine(hoverNodeComp, t)}</p>
+                  {hoverNodeComp.reason && (
+                    <p className="text-xs text-muted">
+                      {codeText('reason', hoverNodeComp.reason.code, hoverNodeComp.reason.params ?? undefined)}
+                    </p>
+                  )}
+                  {hoverNodeComp.host_ids.length > 0 && (
+                    <p className="font-mono text-[11px] text-dim">
+                      {hoverNodeComp.host_ids.map(hid => hostById.get(hid)?.name ?? `#${hid}`).join(', ')}
+                    </p>
+                  )}
+                </div>
+              ) : hoverEdgeLink ? (
+                <div className="flex flex-col gap-1">
+                  <p className="font-mono text-xs font-medium text-fg">
+                    {(rawCompByKey.get(hoverEdgeLink.from)?.name ?? hoverEdgeLink.from)}
+                    {' → '}
+                    {(rawCompByKey.get(hoverEdgeLink.to)?.name ?? hoverEdgeLink.to)}
+                  </p>
+                  <p className="text-[11px] text-muted">
+                    {t(`map.edgeEvidence.${hoverEdgeLink.evidence}`)}
+                    {hoverEdgeLink.protocol ? ` · ${hoverEdgeLink.protocol.toUpperCase()}` : ''}
+                    {hoverEdgeLink.port ? ` :${hoverEdgeLink.port}` : ''}
+                  </p>
+                  {(hoverEdgeLink.rps !== undefined || hoverEdgeLink.p95_ms !== undefined || hoverEdgeLink.err_rate !== undefined) && (
+                    <p className="font-mono text-[11px] tabular-nums text-fg">
+                      {[
+                        hoverEdgeLink.rps !== undefined ? formatCompactRps(hoverEdgeLink.rps) : null,
+                        hoverEdgeLink.p95_ms !== undefined ? `P95 ${formatCompactMs(hoverEdgeLink.p95_ms)}` : null,
+                        hoverEdgeLink.err_rate !== undefined && hoverEdgeLink.err_rate >= 0.005
+                          ? t('node.metricErr', { value: `${(hoverEdgeLink.err_rate * 100).toFixed(1)}%` })
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          )}
+
+          {/* Unconnected Orphans Tray grouped by reason (§5.4) */}
+          {totalOrphans > 0 && (
+            <div className="absolute bottom-4 left-4 z-20 max-w-[calc(100%-22rem)] max-sm:max-w-[calc(100%-2rem)]">
+              {!trayOpen ? (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-lg backdrop-blur-sm">
+                  <button
+                    type="button"
+                    aria-expanded={false}
+                    onClick={() => setTrayOpen(true)}
+                    className="motion-fast inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-medium text-fg transition-colors hover:bg-panel-2"
+                  >
+                    <EyeOff size={13} aria-hidden className="text-muted" />
+                    <span>{t('map.orphanTitle')}</span>
+                    <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[11px] font-semibold tabular-nums text-fg">
+                      {totalOrphans}
+                    </span>
+                  </button>
+                  <span aria-hidden className="h-3.5 w-px bg-line max-sm:hidden" />
+                  <div className="flex flex-wrap items-center gap-1 max-sm:hidden">
+                    {ORPHAN_REASONS.map(reason => {
+                      const items = projection.trayGroups.get(reason) ?? [];
+                      if (items.length === 0) return null;
+                      return (
+                        <button
+                          key={reason}
+                          type="button"
+                          onClick={() => setTrayOpen(true)}
+                          className="motion-fast inline-flex items-center gap-1 rounded-md border border-line bg-bg/60 px-2 py-0.5 text-[11px] text-muted transition-colors hover:border-line-strong hover:text-fg"
+                        >
+                          <span>{t(`map.orphanReason.${reason}`)}</span>
+                          <span className="font-mono tabular-nums text-dim">{items.length}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={t('flow.unobservedExpand')}
+                    onClick={() => setTrayOpen(true)}
+                    className="motion-fast grid size-6 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+                  >
+                    <ChevronUp size={14} aria-hidden />
+                  </button>
+                </div>
+              ) : (
+                <div className="topo-fade-in flex max-h-[min(400px,52vh)] w-[min(390px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl">
+                  <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+                    <div className="flex items-center gap-2">
+                      <EyeOff size={14} aria-hidden className="text-muted" />
+                      <span className="text-xs font-semibold text-fg">{t('map.orphanTitle')}</span>
+                      <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[11px] font-semibold tabular-nums text-fg">
+                        {totalOrphans}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-expanded={true}
+                      aria-label={t('flow.unobservedCollapse')}
+                      onClick={() => setTrayOpen(false)}
+                      className="motion-fast grid size-6 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+                    >
+                      <ChevronDown size={14} aria-hidden />
+                    </button>
+                  </div>
+                  <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-2.5">
+                    {ORPHAN_REASONS.map(reason => {
+                      const items = projection.trayGroups.get(reason) ?? [];
+                      if (items.length === 0) return null;
+                      return (
+                        <div key={reason}>
+                          <div className="mb-1 flex items-center justify-between gap-2 px-1">
+                            <span className="text-[11px] font-semibold text-muted">
+                              {t(`map.orphanReason.${reason}`)} ({items.length})
+                            </span>
+                            {reason === 'not_traced' && (
+                              <Link to="/settings/edge" className="text-[11px] text-accent-fg hover:underline">
+                                {t('map.orphanActionTrace')}
+                              </Link>
+                            )}
+                          </div>
+                          <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+                            {items.map(comp => (
+                              <li key={comp.key}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (comp.node_ids.length > 0) onSelectNode(comp.node_ids[0]);
+                                  }}
+                                  className="motion-fast flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-panel-2/70 hover:text-fg"
+                                >
+                                  <span className="min-w-0 flex-1 truncate font-mono">{comp.name}</span>
+                                  <span className="shrink-0 text-[11px] text-dim">{comp.family || t(`kind.${comp.kind}`)}</span>
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Legend & Zoom Buttons (§4.4, §5.4) */}
+          <div className="absolute bottom-4 right-4 z-20 flex items-center gap-2">
+            <div ref={legendRef} className="relative">
+              <button
+                type="button"
+                aria-expanded={legendOpen}
+                onClick={() => setLegendOpen(v => !v)}
+                className={`motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-xs transition-colors ${
+                  legendOpen ? 'bg-panel-2 text-fg' : 'bg-panel text-muted hover:text-fg'
+                }`}
+              >
+                <SlidersHorizontal size={13} aria-hidden />
+                <span>{t('legend.title')}</span>
+              </button>
+              {legendOpen && (
+                <div className="topo-fade-in absolute bottom-10 right-0 w-[264px] rounded-xl border border-line-strong bg-panel p-3 shadow-xl">
+                  <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs text-muted">
+                    <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-ok" />{t('legend.healthOk')}</span>
+                    <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-warn" />{t('legend.healthWarn')}</span>
+                    <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-bad" />{t('legend.healthBad')}</span>
+                    <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-unknown" />{t('map.legendUnknown')}</span>
+                  </div>
+                  <div className="mb-2 h-px bg-line" />
+                  <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs text-muted">
+                    <li className="flex items-center gap-2.5">
+                      <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge)" strokeWidth="1.6" /></svg>
+                      <span>{t('map.legendSync')}</span>
+                    </li>
+                    <li className="flex items-center gap-2.5">
+                      <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge)" strokeWidth="1.6" strokeDasharray="8 4" /></svg>
+                      <span>{t('map.legendAsync')}</span>
+                    </li>
+                    <li className="flex items-center gap-2.5">
+                      <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge-weak)" strokeWidth="1.4" strokeDasharray="2 4" /></svg>
+                      <span>{t('map.legendTcp')}</span>
+                    </li>
+                    <li className="flex items-center gap-2.5">
+                      <span className="inline-flex w-[28px] justify-center font-mono text-[10px] font-semibold text-muted">◀ 5</span>
+                      <span>{t('map.legendHub')}</span>
+                    </li>
+                  </ul>
+                </div>
+              )}
+            </div>
+
+            <div className="flex overflow-hidden rounded-lg border border-line-strong bg-panel">
+              <button
+                type="button"
+                aria-label={t('canvas.zoomOut')}
+                title={t('canvas.zoomOut')}
+                onClick={() => void flow.zoomOut(viewMotion())}
+                className="motion-fast grid h-[30px] w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
+              >
+                <Minus size={14} aria-hidden />
+              </button>
+              <button
+                type="button"
+                aria-label={t('canvas.fit')}
+                title={t('canvas.fit')}
+                onClick={() =>
+                  fitFlowViewport(
+                    flow,
+                    containerRef.current,
+                    { width: layoutPlan.result.width, height: layoutPlan.result.height },
+                    motionMs('slow'),
+                  )
+                }
+                className="motion-fast grid h-[30px] w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
+              >
+                <Maximize2 size={13} aria-hidden />
+              </button>
+              <button
+                type="button"
+                aria-label={t('canvas.zoomIn')}
+                title={t('canvas.zoomIn')}
+                onClick={() => void flow.zoomIn(viewMotion())}
+                className="motion-fast grid h-[30px] w-8 place-items-center text-fg transition-colors hover:bg-panel-2"
+              >
+                <Plus size={14} aria-hidden />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </FlowActionsContext.Provider>
+  );
+}

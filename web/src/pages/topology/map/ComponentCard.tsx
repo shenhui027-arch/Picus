@@ -1,0 +1,159 @@
+import { useTranslation } from 'react-i18next';
+import type { MapComponent } from './api';
+import { ComponentBadge } from './ComponentBadge';
+import { middleEllipsis } from './visual';
+
+export interface ComponentCardProps {
+  component: MapComponent;
+  width: number;
+  techLine: string;
+  metricText?: string;
+  reasonLabel?: string;
+  selected?: boolean;
+  onPath?: boolean;
+  isNew?: boolean;
+  hubInCount?: number;
+  hubTone?: 'ok' | 'warn' | 'bad';
+  showDeployDots?: boolean;
+  hosts?: { id: number; name: string }[];
+  onClick?: () => void;
+}
+
+/**
+ * Unified component card (§4.3, §4.5): 44px height, 10px radius, 24px type badge on the left,
+ * non-wrapping middle-ellipsized name, tabular secondary line, and right-aligned status dot.
+ */
+export function ComponentCard({
+  component,
+  width,
+  techLine,
+  metricText,
+  reasonLabel,
+  selected = false,
+  onPath = false,
+  isNew = false,
+  hubInCount = 0,
+  hubTone = 'ok',
+  showDeployDots = false,
+  hosts = [],
+  onClick,
+}: ComponentCardProps) {
+  const { t } = useTranslation('topology');
+
+  const isEntry = component.role === 'entry';
+  const maxChars = Math.max(10, Math.floor((width - (isEntry ? 114 : 78)) / 7.4));
+  const displayName = middleEllipsis(component.name, maxChars);
+
+  const statusCls =
+    component.status === 'bad'
+      ? 'flow-card-bad'
+      : component.status === 'warn'
+        ? 'flow-card-warn'
+        : '';
+  const focusCls = selected ? 'flow-card-focus' : onPath ? 'flow-card-path' : '';
+
+  const dotCls =
+    component.status === 'bad'
+      ? 'flow-dot-bad'
+      : component.status === 'warn'
+        ? 'flow-dot-warn'
+        : component.status === 'ok'
+          ? 'flow-dot-ok'
+          : 'flow-dot-unknown';
+
+  const secondary =
+    metricText ||
+    ((component.status === 'bad' || component.status === 'warn') && reasonLabel) ||
+    techLine;
+  const secondaryTone =
+    !metricText && component.status === 'bad'
+      ? 'text-bad-text font-medium'
+      : !metricText && component.status === 'warn'
+        ? 'text-warn font-medium'
+        : metricText
+          ? 'font-mono text-muted'
+          : 'text-dim';
+
+  const hostIdSet = new Set(component.host_ids);
+  const deployTotal = component.host_ids.length;
+  const hubBadgeCls =
+    hubTone === 'bad'
+      ? 'border-bad/60 bg-bad-soft text-bad-text'
+      : hubTone === 'warn'
+        ? 'border-warn/50 bg-warn-soft text-warn'
+        : 'border-line-strong bg-panel text-muted';
+
+  return (
+    <div className="flow-card-wrap">
+      {component.instances >= 3 && (
+        <span aria-hidden className="flow-card-stack translate-x-[5px] translate-y-[5px] opacity-45" />
+      )}
+      {component.instances >= 2 && (
+        <span aria-hidden className="flow-card-stack translate-x-[2.5px] translate-y-[2.5px] opacity-75" />
+      )}
+
+      {hubInCount > 0 && (
+        <span
+          title={t('map.hubFoldedTip', { count: hubInCount })}
+          className={`pointer-events-none absolute -left-2 top-1/2 z-10 inline-flex h-[18px] -translate-x-full -translate-y-1/2 items-center gap-0.5 rounded-full border px-1.5 font-mono text-[10px] font-semibold tabular-nums shadow-sm ${hubBadgeCls}`}
+        >
+          <span aria-hidden className="text-[8px]">◀</span>
+          {hubInCount}
+        </span>
+      )}
+
+      <button
+        type="button"
+        onClick={onClick}
+        title={component.name}
+        aria-pressed={selected}
+        className={`flow-card ${statusCls} ${focusCls}`}
+      >
+        <ComponentBadge component={component} />
+        <span className="flow-card-text min-w-0 flex-1">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 flex-1 truncate whitespace-nowrap text-[13px] font-semibold leading-[18px] text-fg">
+              {displayName}
+            </span>
+            {isEntry && (
+              <span className="flow-entry-pill shrink-0 rounded border border-line-strong bg-panel-2 px-1 py-px text-[10px] font-medium leading-[12px] text-muted">
+                {t('map.entryBadge')}
+              </span>
+            )}
+            {isNew && (
+              <span className="shrink-0 rounded border border-accent/50 bg-accent-soft px-1 py-px text-[10px] font-medium leading-[12px] text-accent-text">
+                {t('presence.badge.new')}
+              </span>
+            )}
+          </span>
+          <span className={`flow-card-sub block truncate whitespace-nowrap text-[11px] leading-[14px] tabular-nums ${secondaryTone}`}>
+            {secondary}
+          </span>
+        </span>
+        <span aria-hidden className={`shrink-0 ${dotCls}`} />
+      </button>
+
+      {showDeployDots && deployTotal > 0 && hosts.length > 0 && (
+        <span
+          aria-hidden
+          className="flow-host-dots pointer-events-none absolute bottom-1 right-2.5 flex items-center gap-[2px]"
+        >
+          {hosts.length <= 8 ? (
+            hosts.map(h => (
+              <span
+                key={h.id}
+                className={`size-[4px] rounded-[1px] ${
+                  hostIdSet.has(h.id) ? 'bg-fg/80' : 'bg-line-strong/55'
+                }`}
+              />
+            ))
+          ) : (
+            <span className="font-mono text-[9.5px] leading-none text-dim tabular-nums">
+              {t('map.hostCount', { count: deployTotal })}
+            </span>
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
