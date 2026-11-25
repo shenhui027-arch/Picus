@@ -1,7 +1,12 @@
 import { renderChartToSvgString } from '../../../../ui/chart/echartsCore';
-import { getExportChartTheme } from '../../../../ui/chart/exportTheme';
 import type { ChartBlockData, ResolvedBlock } from '../../types';
-import { compileChartOption, resolveLineSeriesVisuals, type LineSeriesVisual } from './buildOption';
+import {
+  compileChartOption,
+  resolveLineSeriesVisuals,
+  type ChartDegradedInfo,
+  type LineSeriesVisual,
+} from './buildOption';
+import { reportChartTheme, type ChartMode, type ReportChartTheme } from './reportChartTheme';
 
 export interface PrerenderedChart {
   svg: string;
@@ -9,6 +14,15 @@ export interface PrerenderedChart {
   height: number;
   visuals: LineSeriesVisual[];
   kind: string;
+}
+
+function escapeXml(raw: string): string {
+  return raw
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
 
 function normalizeSvgViewport(svg: string, width: number, height: number): string {
@@ -33,14 +47,65 @@ function normalizeSvgViewport(svg: string, width: number, height: number): strin
   return openTag + stripped.slice(openEnd);
 }
 
+function renderDegradedSvg(degraded: ChartDegradedInfo, width: number, rt: ReportChartTheme): { svg: string; height: number } {
+  const height = degraded.shape === 'flat' ? 56 : 48;
+  const textColor = degraded.shape === 'empty' ? rt.colors.muted : rt.colors.text;
+  const fontSize = Math.max(11, rt.fontSize.label);
+
+  let spark = '';
+  if (degraded.shape === 'flat' && degraded.points && degraded.points.length >= 2) {
+    const pts = degraded.points.filter(
+      (p): p is [number, number] => typeof p[0] === 'number' && typeof p[1] === 'number' && Number.isFinite(p[1]),
+    );
+    if (pts.length >= 2) {
+      const sparkW = 120;
+      const sparkH = 24;
+      const x0 = Math.max(12, width - sparkW - 12);
+      const y0 = Math.round((height - sparkH) / 2);
+      const minT = pts[0][0];
+      const maxT = pts[pts.length - 1][0];
+      const spanT = Math.max(1, maxT - minT);
+      const minV = degraded.minValue ?? Math.min(...pts.map(p => p[1]));
+      const maxV = degraded.maxValue ?? Math.max(...pts.map(p => p[1]));
+      const midV = (minV + maxV) / 2;
+      const band = Math.max(Math.abs(midV) * 0.08, maxV - minV, 1e-6);
+      const d = pts
+        .map(([ts, v], i) => {
+          const x = x0 + ((ts - minT) / spanT) * sparkW;
+          const y = y0 + 3 + (1 - (v - (midV - band / 2)) / band) * (sparkH - 6);
+          return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
+        })
+        .join(' ');
+      spark = `<path d="${d}" fill="none" stroke="${escapeXml(degraded.color ?? rt.colors.categorical[0])}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />`;
+    }
+  }
+
+  const dot =
+    degraded.shape === 'zero'
+      ? `<circle cx="14" cy="${Math.round(height / 2)}" r="4" fill="${escapeXml(degraded.color ?? rt.colors.categorical[0])}" />`
+      : '';
+  const textX = degraded.shape === 'zero' ? 26 : 10;
+
+  const svg = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" style="display:block;width:100%;height:auto;">`,
+    dot,
+    `<text x="${textX}" y="${Math.round(height / 2 + 4)}" fill="${escapeXml(textColor)}" font-family="${escapeXml(rt.fontFamily)}" font-size="${fontSize}">${escapeXml(degraded.headline)}</text>`,
+    spark,
+    `</svg>`,
+  ].join('');
+
+  return { svg, height };
+}
+
 /**
- * Renders a single ChartBlockData payload using ECharts SSR SVG renderer and export theme.
+ * Renders a single ChartBlockData payload using ECharts SSR SVG renderer and report chart theme.
  * Dynamically imported so initial/gallery bundles never load ECharts.
  */
 export async function renderSingleChartSvg(
   data: ChartBlockData,
   opts: {
     theme: 'light' | 'dark';
+    mode?: ChartMode;
     width: number;
     height?: number;
     timezone?: string;
@@ -48,11 +113,13 @@ export async function renderSingleChartSvg(
     resolveSliceLabel: (key?: string, fallback?: string) => string;
   },
 ): Promise<PrerenderedChart | null> {
-  const chartTheme = getExportChartTheme(opts.theme);
+  const mode: ChartMode = opts.mode ?? (opts.theme === 'dark' ? 'screen-dark' : 'print-a4');
+  const chartTheme = reportChartTheme(mode);
   const kind = data.kind ?? 'line';
   const isTimeSeries = kind === 'line' || kind === 'area';
-  const visuals = isTimeSeries ? resolveLineSeriesVisuals(data, chartTheme) : [];
+  const visuals = isTimeSeries ? resolveLineSeriesVisuals(data, chartTheme, mode) : [];
   const compiled = compileChartOption(data, chartTheme, {
+    mode,
     timezone: opts.timezone,
     compact: opts.compact,
     resolveSliceLabel: opts.resolveSliceLabel,
@@ -63,7 +130,21 @@ export async function renderSingleChartSvg(
   if (!compiled) return null;
 
   const width = Math.max(240, Math.round(opts.width));
-  const height = Math.max(140, Math.round(opts.height ?? compiled.height));
+  if (
+    compiled.degraded &&
+    (compiled.degraded.shape === 'empty' || compiled.degraded.shape === 'zero' || compiled.degraded.shape === 'flat')
+  ) {
+    const degradedSvg = renderDegradedSvg(compiled.degraded, width, chartTheme);
+    return {
+      svg: degradedSvg.svg,
+      width,
+      height: degradedSvg.height,
+      visuals: [],
+      kind,
+    };
+  }
+
+  const height = Math.max(96, Math.round(opts.height ?? compiled.height));
   const rawSvg = await renderChartToSvgString(compiled.option, width, height, compiled.needsSankey);
   return {
     svg: normalizeSvgViewport(rawSvg, width, height),
@@ -79,6 +160,7 @@ export async function prerenderSnapshotCharts(
   blocks: ResolvedBlock[],
   opts: {
     theme: 'light' | 'dark';
+    mode?: ChartMode;
     timezone?: string;
     resolveSliceLabel: (key?: string, fallback?: string) => string;
     sizeForBlock?: (block: ResolvedBlock) => { width: number; height?: number };
@@ -110,6 +192,7 @@ export async function prerenderSnapshotCharts(
     tasks.map(async task => {
       const res = await renderSingleChartSvg(task.block.data as ChartBlockData, {
         theme: opts.theme,
+        mode: opts.mode,
         width: task.width,
         height: task.height,
         compact: task.compact,

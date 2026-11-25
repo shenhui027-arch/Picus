@@ -1,14 +1,58 @@
 import { formatClock, formatDateTime, formatNumber } from '../../../../lib/format';
 import type { EChartsCoreOption } from '../../../../ui/chart/echartsCore';
-import { seriesColor, type ChartTheme } from '../../../../ui/chart/theme';
-import { cleanSeriesLabel, formatMetricValue, formatUnitLabel } from '../../format';
-import type { ChartBlockData, ChartKind } from '../../types';
+import type { ChartTheme } from '../../../../ui/chart/theme';
+import { cleanSeriesLabel, formatMetricValue, formatScaledValue, formatUnitLabel } from '../../format';
+import type { ChartBlockData, ChartKind, ChartSeries } from '../../types';
+import {
+  classifySeries,
+  pickScale,
+  reportChartTheme,
+  type ChartMode,
+  type ReportChartTheme,
+  type SeriesShape,
+  type ValueScale,
+} from './reportChartTheme';
+
+export interface ChartAnnotation {
+  at: number;
+  kind?: 'alert' | 'deploy' | 'restart' | 'recovered' | string;
+  label?: string;
+}
+
+export interface ChartSeriesExt extends ChartSeries {
+  step_ms?: number;
+  role?: 'actual' | 'previous' | 'baseline' | 'forecast' | string;
+}
+
+export interface ChartBlockDataExt extends ChartBlockData {
+  window?: [number, number];
+  annotations?: ChartAnnotation[];
+  series?: ChartSeriesExt[];
+}
+
+export interface ChartDegradedInfo {
+  shape: Exclude<SeriesShape, 'normal'>;
+  headline: string;
+  detail?: string;
+  sampleCount: number;
+  seriesName?: string;
+  unit?: string;
+  minValue?: number;
+  maxValue?: number;
+  lastValue?: number;
+  points?: [number, number | null][];
+  window?: [number, number];
+  color?: string;
+}
 
 export interface CompiledChartOption {
   option: EChartsCoreOption;
   needsSankey: boolean;
   height: number;
   summaryText: string;
+  degraded?: ChartDegradedInfo;
+  usesEndLabel?: boolean;
+  resolvedUnit?: string;
 }
 
 export interface LineSeriesVisual {
@@ -18,13 +62,28 @@ export interface LineSeriesVisual {
   unit?: string;
   color: string;
   dash: 'solid' | 'dashed' | 'dotted';
+  role?: string;
   lastValue: number | null;
   maxValue: number | null;
   maxAt: number | null;
   minValue: number | null;
   avgValue: number | null;
+  medianValue: number | null;
+  validCount: number;
   semantic?: string;
   polarity?: string;
+}
+
+export interface ChartCompileLabels {
+  threshold?: string;
+  incidentWindow?: string;
+  noData?: string;
+  eventsCount?: (count: number) => string;
+  onlySamples?: (count: number) => string;
+  allZero?: (name: string | undefined, count: number) => string;
+  stableRange?: (name: string | undefined, range: string) => string;
+  noSamplesInWindow?: (windowText: string) => string;
+  other?: string;
 }
 
 export interface CompileChartOpts {
@@ -35,36 +94,102 @@ export interface CompileChartOpts {
   externalLegend?: boolean;
   exportMode?: boolean;
   showPeakMarker?: boolean;
+  mode?: ChartMode;
+  labels?: ChartCompileLabels;
 }
 
-/** Prevents ZRender rich-text style tag injection (`{style|text}`) and strips HTML-like brackets safely. */
+/** Prevents ZRender rich-text style tag injection (`{style|text}`). */
 function safeRichText(raw: string): string {
   return raw.replace(/\{([^}|]+)\|/g, '($1|');
 }
 
-function formatTimePoint(tsMs: number, timezone: string | undefined, includeDate: boolean): string {
+/** Middle-truncates long identifiers (hostnames, mount paths) while preserving both prefix and suffix. */
+export function middleEllipsis(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  if (maxChars <= 3) return text.slice(0, maxChars);
+  const keep = maxChars - 1;
+  const head = Math.ceil(keep * 0.52);
+  const tail = Math.floor(keep * 0.48);
+  return `${text.slice(0, head)}…${text.slice(text.length - tail)}`;
+}
+
+function isReportChartTheme(theme: ChartTheme | ReportChartTheme): theme is ReportChartTheme {
+  return 'mode' in theme && 'colors' in theme && 'line' in theme;
+}
+
+function resolveReportTheme(
+  theme: ChartTheme | ReportChartTheme,
+  mode?: ChartMode,
+  exportMode = false,
+): ReportChartTheme {
+  if (isReportChartTheme(theme)) return theme;
+  const isLight = theme.bg === '#ffffff' || theme.bg.toLowerCase() === '#fff';
+  const inferredMode: ChartMode = mode ?? (exportMode ? (isLight ? 'print-a4' : 'screen-dark') : (isLight ? 'screen-light' : 'screen-dark'));
+  return reportChartTheme(inferredMode);
+}
+
+function formatTimePoint(tsMs: number, timezone: string | undefined, spanMs: number, isFirstOnAxis = false): string {
   const iso = new Date(tsMs).toISOString();
-  if (!includeDate) return formatClock(iso, timezone, false);
+  if (spanMs <= 5 * 60_000) {
+    return formatClock(iso, timezone, false);
+  }
+  if (spanMs <= 24 * 3_600_000) {
+    if (isFirstOnAxis && spanMs > 12 * 3_600_000) {
+      return formatDateTime(iso, timezone, {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      });
+    }
+    return formatDateTime(iso, timezone, {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+  }
+  if (spanMs <= 90 * 86_400_000) {
+    return formatDateTime(iso, timezone, {
+      month: '2-digit',
+      day: '2-digit',
+    });
+  }
   return formatDateTime(iso, timezone, {
+    year: 'numeric',
+    month: '2-digit',
+  });
+}
+
+function formatWindowSpan(startMs: number, endMs: number, timezone: string | undefined): string {
+  const spanMs = Math.max(0, endMs - startMs);
+  const sameDay =
+    formatDateTime(startMs, timezone, { year: 'numeric', month: '2-digit', day: '2-digit' }) ===
+    formatDateTime(endMs, timezone, { year: 'numeric', month: '2-digit', day: '2-digit' });
+  const startFmt = formatDateTime(startMs, timezone, {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
   });
+  const endFmt = formatDateTime(endMs, timezone, sameDay && spanMs < 86_400_000
+    ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+    : { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  return `${startFmt}–${endFmt}`;
 }
 
-function baseTooltip(theme: ChartTheme): Record<string, unknown> {
+function baseTooltip(rt: ReportChartTheme): Record<string, unknown> {
   return {
     renderMode: 'richText',
     confine: true,
-    backgroundColor: theme.panel2,
-    borderColor: theme.lineStrong,
+    backgroundColor: rt.colors.tooltipBg,
+    borderColor: rt.colors.axis,
     borderWidth: 1,
     padding: [8, 10],
     textStyle: {
-      color: theme.text,
-      fontFamily: theme.fontSans,
+      color: rt.colors.tooltipText,
+      fontFamily: rt.fontFamily,
       fontSize: 12,
     },
   };
@@ -77,46 +202,137 @@ function resolveThreshold(data: ChartBlockData): number | null {
   return null;
 }
 
-const valueAxisInterval = (unit?: string) => unit?.trim() === 'count' ? 1 : undefined;
+const valueAxisInterval = (unit?: string) => (unit?.trim() === 'count' ? 1 : undefined);
 
-function resolveSemanticColor(semantic: string | undefined, theme: ChartTheme): string | null {
+/** Infers the sampling step from positive median timestamp deltas across series points. */
+export function inferStepMs(points: [number, number | null][]): number {
+  const deltas: number[] = [];
+  for (let i = 1; i < points.length; i += 1) {
+    const dt = points[i][0] - points[i - 1][0];
+    if (dt > 0 && Number.isFinite(dt)) deltas.push(dt);
+  }
+  if (deltas.length === 0) return 0;
+  deltas.sort((a, b) => a - b);
+  return deltas[Math.floor(deltas.length / 2)];
+}
+
+/** Inserts explicit `null` gap markers when consecutive valid samples exceed `1.5 * stepMs` so lines break instead of bridging gaps. */
+export function insertGapNulls(points: [number, number | null][], stepMs: number): [number, number | null][] {
+  if (points.length <= 1 || stepMs <= 0) {
+    return points.map(([ts, v]) => [ts, v]);
+  }
+  const sorted = [...points].sort((a, b) => a[0] - b[0]);
+  const out: [number, number | null][] = [];
+  const gapLimit = stepMs * 1.5;
+  for (let i = 0; i < sorted.length; i += 1) {
+    const [ts, val] = sorted[i];
+    if (i > 0) {
+      const prevTs = sorted[i - 1][0];
+      const prevVal = sorted[i - 1][1];
+      if (prevVal !== null && val !== null && ts - prevTs > gapLimit) {
+        out.push([prevTs + Math.min(stepMs, Math.floor((ts - prevTs) / 2)), null]);
+      }
+    }
+    out.push([ts, val]);
+  }
+  return out;
+}
+
+/** Resolves the intended query window [start, end] in ms from chart metadata or point timestamps. */
+export function resolveQueryWindow(data: ChartBlockDataExt, pointMin: number, pointMax: number): [number, number] {
+  if (
+    Array.isArray(data.window) &&
+    data.window.length === 2 &&
+    Number.isFinite(data.window[0]) &&
+    Number.isFinite(data.window[1]) &&
+    data.window[1] > data.window[0]
+  ) {
+    return [data.window[0], data.window[1]];
+  }
+  const queriedRanges = (data.series ?? [])
+    .map(s => s.coverage?.queried)
+    .filter((q): q is [number, number] => Array.isArray(q) && q.length === 2 && q[1] > q[0]);
+  if (queriedRanges.length > 0) {
+    return [
+      Math.min(...queriedRanges.map(q => q[0])),
+      Math.max(...queriedRanges.map(q => q[1])),
+    ];
+  }
+  if (
+    data.coverage?.observed &&
+    data.coverage.observed.length === 2 &&
+    data.coverage.observed[1] > data.coverage.observed[0]
+  ) {
+    return [
+      Math.min(data.coverage.observed[0], pointMin),
+      Math.max(data.coverage.observed[1], pointMax),
+    ];
+  }
+  return [pointMin, pointMax];
+}
+
+function computeMedian(sortedAsc: number[]): number | null {
+  if (sortedAsc.length === 0) return null;
+  const mid = Math.floor(sortedAsc.length / 2);
+  if (sortedAsc.length % 2 === 1) return sortedAsc[mid];
+  return (sortedAsc[mid - 1] + sortedAsc[mid]) / 2;
+}
+
+function computeNiceAxisMin(
+  values: number[],
+  unit: string | undefined,
+  isPercentFixed: boolean,
+): number | undefined {
+  if (isPercentFixed || unit === 'ratio' || unit === '%') return 0;
+  if (values.length === 0) return 0;
+  const nonNeg = values.every(v => v >= 0);
+  if (!nonNeg) return undefined;
+  const minV = Math.min(...values);
+  const maxV = Math.max(...values);
+  if (maxV <= 0 || minV < maxV * 0.4) return 0;
+  const span = Math.max(1e-9, maxV - minV);
+  const pad = span * 0.15;
+  return Math.max(0, minV - pad);
+}
+
+function resolveBarSemanticColor(semantic: string | undefined, rt: ReportChartTheme): string | null {
   switch (semantic) {
     case 'error':
-      return theme.danger;
+      return rt.colors.bad;
     case 'warn':
-      return theme.warn;
-    case 'info':
-      return theme.series[0] ?? theme.accent;
+      return rt.colors.warn;
     default:
       return null;
   }
 }
 
-/** Computes consistent colors, line styles, axis assignments, stats, and cleaned names for line/area series. */
-export function resolveLineSeriesVisuals(data: ChartBlockData, theme: ChartTheme): LineSeriesVisual[] {
-  const series = data.series ?? [];
+/** Computes consistent colors (C1–C5 + neutral, no red/green/amber), line styles, axis assignments, stats, and cleaned names. */
+export function resolveLineSeriesVisuals(
+  data: ChartBlockData,
+  theme: ChartTheme | ReportChartTheme,
+  mode?: ChartMode,
+): LineSeriesVisual[] {
+  const rt = resolveReportTheme(theme, mode);
+  const ext = data as ChartBlockDataExt;
+  const series = ext.series ?? [];
   const unit = data.unit || series[0]?.unit;
   const axisUnits = data.axis_units;
-  const warmPalette = [theme.danger, theme.warn, theme.series[1] ?? theme.ok];
-  const coolPalette = [theme.accent, theme.series[0] ?? theme.accent, theme.series[5] ?? theme.ok];
-  const capPalette = [theme.accent, theme.series[0] ?? theme.accent, theme.series[5] ?? theme.ok];
-  const dashCycle: ('solid' | 'dashed' | 'dotted')[] = ['solid', 'dashed', 'dotted'];
   const usedNames = new Map<string, number>();
+  let catCursor = 0;
 
   return series.map((s, idx) => {
     const sUnit = s.unit || unit;
     const axis: 0 | 1 = axisUnits && s.axis === 1 ? 1 : 0;
-    const peers = series.slice(0, idx).filter(row => (axisUnits && row.axis === 1 ? 1 : 0) === axis).length;
-    const isLeftSignal = axisUnits ? axis === 0 : sUnit === '%' || sUnit === 'ratio';
-    const semanticColor = resolveSemanticColor(s.semantic, theme);
-    const color =
-      data.palette === 'signals'
-        ? (s.semantic === 'error' ? theme.danger : isLeftSignal ? warmPalette[peers % warmPalette.length] : coolPalette[peers % coolPalette.length])
-        : semanticColor ??
-          (data.palette === 'capacity'
-            ? capPalette[idx % capPalette.length]
-            : seriesColor(theme, idx));
-    const dash: 'solid' | 'dashed' | 'dotted' = data.palette === 'signals' ? dashCycle[peers % dashCycle.length] : 'solid';
+    const role = s.role;
+    const isContext = role === 'previous' || role === 'baseline';
+    const color = isContext
+      ? rt.colors.neutral
+      : rt.colors.categorical[catCursor++ % rt.colors.categorical.length];
+    const dash: 'solid' | 'dashed' | 'dotted' = isContext
+      ? 'dashed'
+      : role === 'forecast'
+        ? 'dotted'
+        : 'solid';
 
     let name = cleanSeriesLabel(s.label, s.labels, sUnit, idx);
     const count = usedNames.get(name) ?? 0;
@@ -128,13 +344,14 @@ export function resolveLineSeriesVisuals(data: ChartBlockData, theme: ChartTheme
     let maxAt: number | null = null;
     let minValue: number | null = null;
     let sum = 0;
-    let validCount = 0;
+    const validVals: number[] = [];
     for (let i = 0; i < s.points.length; i += 1) {
       const pt = s.points[i];
       const ts = pt?.[0];
       const v = pt?.[1];
       if (typeof v === 'number' && Number.isFinite(v)) {
         lastValue = v;
+        validVals.push(v);
         if (maxValue === null || v > maxValue) {
           maxValue = v;
           maxAt = typeof ts === 'number' ? ts : null;
@@ -143,10 +360,12 @@ export function resolveLineSeriesVisuals(data: ChartBlockData, theme: ChartTheme
           minValue = v;
         }
         sum += v;
-        validCount += 1;
       }
     }
+    const validCount = validVals.length;
     const avgValue = validCount > 0 ? sum / validCount : null;
+    validVals.sort((a, b) => a - b);
+    const medianValue = computeMedian(validVals);
 
     return {
       index: idx,
@@ -155,56 +374,209 @@ export function resolveLineSeriesVisuals(data: ChartBlockData, theme: ChartTheme
       unit: sUnit,
       color,
       dash,
+      role,
       lastValue,
       maxValue,
       maxAt,
       minValue,
       avgValue,
+      medianValue,
+      validCount,
       semantic: s.semantic,
       polarity: s.polarity,
     };
   });
 }
 
-function buildLineOrAreaOption(
-  data: ChartBlockData,
-  filled: boolean,
-  theme: ChartTheme,
-  opts: Pick<CompileChartOpts, 'timezone' | 'compact' | 'hiddenSeries' | 'externalLegend' | 'exportMode' | 'showPeakMarker'>,
-): CompiledChartOption | null {
-  const series = data.series ?? [];
-  const validValues: number[] = [];
-  const axis0Values: number[] = [];
-  const axis1Values: number[] = [];
-  const timestamps: number[] = [];
-  const visuals = resolveLineSeriesVisuals(data, theme);
+function resolveThresholdLabel(valueStr: string, labels?: ChartCompileLabels): string {
+  if (labels?.threshold) return labels.threshold.replace('{{value}}', valueStr).trim();
+  return `Threshold ${valueStr}`;
+}
 
-  series.forEach((s, idx) => {
-    const axis = visuals[idx]?.axis ?? 0;
+function buildClusteredEventMarkLines(
+  annotations: ChartAnnotation[],
+  spanMs: number,
+  rt: ReportChartTheme,
+  labels?: ChartCompileLabels,
+): Record<string, unknown>[] {
+  if (annotations.length === 0) return [];
+  const sorted = [...annotations].filter(a => Number.isFinite(a.at)).sort((a, b) => a.at - b.at);
+  if (sorted.length === 0) return [];
+  const clusterThreshold = Math.max(1000, spanMs * 0.02);
+  const clusters: ChartAnnotation[][] = [[sorted[0]]];
+  for (let i = 1; i < sorted.length; i += 1) {
+    const prev = clusters[clusters.length - 1];
+    if (sorted[i].at - prev[prev.length - 1].at <= clusterThreshold) {
+      prev.push(sorted[i]);
+    } else {
+      clusters.push([sorted[i]]);
+    }
+  }
+  return clusters.map(group => {
+    const anchor = group[0];
+    const text =
+      group.length > 1
+        ? (labels?.eventsCount ? labels.eventsCount(group.length) : `${group.length} events`)
+        : (anchor.label || anchor.kind || '');
+    return {
+      xAxis: anchor.at,
+      lineStyle: { color: rt.colors.muted, width: 1, type: 'solid' as const },
+      label: {
+        show: Boolean(text),
+        position: 'insideEndTop' as const,
+        formatter: () => safeRichText(text),
+        color: rt.colors.muted,
+        fontFamily: rt.fontFamily,
+        fontSize: rt.fontSize.annotation,
+      },
+    };
+  });
+}
+
+function buildLineOrAreaOption(
+  rawData: ChartBlockData,
+  filled: boolean,
+  theme: ChartTheme | ReportChartTheme,
+  opts: CompileChartOpts,
+): CompiledChartOption | null {
+  const data = rawData as ChartBlockDataExt;
+  const rt = resolveReportTheme(theme, opts.mode, opts.exportMode);
+  const isStatic = rt.mode === 'print-a4' || rt.mode === 'slide-16x9';
+  const isSlide = rt.mode === 'slide-16x9';
+  const { timezone, compact, hiddenSeries, externalLegend, showPeakMarker = true, labels } = opts;
+
+  const series = data.series ?? [];
+  const visuals = resolveLineSeriesVisuals(data, rt, rt.mode);
+  const timestamps: number[] = [];
+  const validValues: number[] = [];
+
+  series.forEach(s => {
     for (const [ts, v] of s.points) {
-      timestamps.push(ts);
-      if (v !== null && Number.isFinite(v)) {
-        validValues.push(v);
-        if (axis === 1) axis1Values.push(v);
-        else axis0Values.push(v);
-      }
+      if (Number.isFinite(ts)) timestamps.push(ts);
+      if (v !== null && Number.isFinite(v)) validValues.push(v);
     }
   });
-  if (series.length === 0 || validValues.length === 0 || timestamps.length === 0) return null;
 
-  const { timezone, compact, hiddenSeries, externalLegend, exportMode = false, showPeakMarker = true } = opts;
-  const minT = Math.min(...timestamps);
-  const maxT = Math.max(...timestamps);
-  const spanMs = Math.max(0, maxT - minT);
-  const includeDate = spanMs > 20 * 3_600_000;
+  // Handle completely empty observation window gracefully (§3.6 special data: empty)
+  if (series.length === 0 || validValues.length === 0 || timestamps.length === 0) {
+    const hasWin = Array.isArray(data.window) && data.window.length === 2;
+    const winText = hasWin ? formatWindowSpan(data.window![0], data.window![1], timezone) : '';
+    const headline = winText
+      ? (labels?.noSamplesInWindow ? labels.noSamplesInWindow(winText) : `No samples in ${winText}`)
+      : (labels?.noData ?? 'No observation data');
+    return {
+      needsSankey: false,
+      height: 48,
+      summaryText: '0 samples',
+      option: {},
+      degraded: {
+        shape: 'empty',
+        headline,
+        sampleCount: 0,
+        window: hasWin ? data.window : undefined,
+      },
+    };
+  }
+
+  const pointMinT = Math.min(...timestamps);
+  const pointMaxT = Math.max(...timestamps);
+  const [winStart, winEnd] = resolveQueryWindow(data, pointMinT, pointMaxT);
+  const spanMs = Math.max(1, winEnd - winStart);
   const unit = data.unit || series[0]?.unit;
-  const axisUnits = data.axis_units;
   const thresholdVal = resolveThreshold(data);
 
-  const hlStart = typeof data.highlight?.start === 'number' ? data.highlight.start : null;
-  const hlEnd = typeof data.highlight?.end === 'number' ? data.highlight.end : null;
-  const showLegend = !externalLegend && series.length > 1;
+  const seriesSteps = series.map(s => (s.step_ms && s.step_ms > 0 ? s.step_ms : inferStepMs(s.points)));
+  const seriesShapes = series.map((s, idx) => classifySeries(s.points, spanMs, seriesSteps[idx]));
 
+  const hasAxis0 = visuals.some(v => v.axis === 0);
+  const hasAxis1 = Boolean(data.axis_units && visuals.some(v => v.axis === 1));
+  const panelAxes: (0 | 1)[] = hasAxis0 && hasAxis1 ? [0, 1] : [hasAxis1 && !hasAxis0 ? 1 : 0];
+  const isSinglePanel = panelAxes.length === 1;
+
+  // Single-panel degraded checks: zero & flat replace the big coordinate system (§3.6)
+  if (isSinglePanel) {
+    const primaryName = series.length === 1 ? visuals[0]?.name : undefined;
+    const totalSamples = visuals.reduce((acc, v) => acc + v.validCount, 0);
+    const primaryUnit = visuals[0]?.unit || unit;
+
+    if (seriesShapes.every(sh => sh === 'zero')) {
+      const headline = labels?.allZero
+        ? labels.allZero(primaryName, totalSamples)
+        : primaryName
+          ? `${primaryName} stayed at 0 (${totalSamples} samples)`
+          : `Stayed at 0 (${totalSamples} samples)`;
+      return {
+        needsSankey: false,
+        height: 48,
+        summaryText: `${series.length} series, all zero (${totalSamples} samples)`,
+        option: {},
+        degraded: {
+          shape: 'zero',
+          headline,
+          sampleCount: totalSamples,
+          seriesName: primaryName,
+          unit: primaryUnit,
+          lastValue: 0,
+          minValue: 0,
+          maxValue: 0,
+          window: [winStart, winEnd],
+          color: visuals[0]?.color,
+        },
+      };
+    }
+
+    const thresholdCrossed =
+      thresholdVal !== null && validValues.some(v => v > thresholdVal);
+    if (!thresholdCrossed && seriesShapes.every(sh => sh === 'flat')) {
+      const minV = Math.min(...validValues);
+      const maxV = Math.max(...validValues);
+      const scale = pickScale(validValues, primaryUnit ?? '');
+      const rangeStr = `${formatScaledValue(minV, scale, false)}~${formatScaledValue(maxV, scale, true)}`;
+      const headline = labels?.stableRange
+        ? labels.stableRange(primaryName, rangeStr)
+        : primaryName
+          ? `${primaryName} steady at ${rangeStr}`
+          : `Steady at ${rangeStr}`;
+      return {
+        needsSankey: false,
+        height: 56,
+        summaryText: `${series.length} series, flat ${rangeStr}`,
+        option: {},
+        degraded: {
+          shape: 'flat',
+          headline,
+          sampleCount: totalSamples,
+          seriesName: primaryName,
+          unit: primaryUnit,
+          minValue: minV,
+          maxValue: maxV,
+          lastValue: visuals[0]?.lastValue ?? undefined,
+          points: series[0]?.points,
+          window: [winStart, winEnd],
+          color: visuals[0]?.color,
+        },
+      };
+    }
+  }
+
+  const allSparseSingle = isSinglePanel && seriesShapes.every(sh => sh === 'sparse');
+  const scaleByAxis = new Map<0 | 1, ValueScale>();
+  for (const axisId of panelAxes) {
+    const axisVals: number[] = [];
+    series.forEach((s, idx) => {
+      if ((visuals[idx]?.axis ?? 0) !== axisId) return;
+      for (const [, v] of s.points) {
+        if (v !== null && Number.isFinite(v)) axisVals.push(v);
+      }
+    });
+    if (axisId === 0 && thresholdVal !== null) axisVals.push(thresholdVal);
+    const axisUnit = data.axis_units ? data.axis_units[axisId] : (visuals.find(v => v.axis === axisId)?.unit || unit || '');
+    scaleByAxis.set(axisId, pickScale(axisVals, axisUnit ?? ''));
+  }
+
+  const primaryScale = scaleByAxis.get(panelAxes[0])!;
+  const useEndLabel = !allSparseSingle && rt.line.endLabel && series.length <= 4;
+  const showBottomLegend = !allSparseSingle && !useEndLabel && !externalLegend && series.length > 1;
   const selected: Record<string, boolean> = {};
   if (hiddenSeries && hiddenSeries.size > 0) {
     for (const v of visuals) {
@@ -212,257 +584,435 @@ function buildLineOrAreaOption(
     }
   }
 
-  // Pick at most one peak series per axis when there is a meaningful non-flat peak > 0.
+  // Peak marker eligibility: only when peak >= 1.5 * median and series is normal
   const peakSeriesIndexByAxis = new Map<0 | 1, number>();
-  if (showPeakMarker) {
-    for (const axis of [0, 1] as const) {
+  if (showPeakMarker && !allSparseSingle) {
+    for (const axisId of panelAxes) {
       let bestIdx = -1;
       let bestVal = -Infinity;
       visuals.forEach((v, idx) => {
-        if (v.axis !== axis) return;
+        if (v.axis !== axisId) return;
+        if (seriesShapes[idx] !== 'normal') return;
         if (v.maxValue === null || v.maxAt === null || v.maxValue <= 0) return;
         if (v.minValue !== null && v.maxValue <= v.minValue) return;
+        const median = v.medianValue ?? 0;
+        if (median > 0 && v.maxValue < median * 1.5) return;
         if (v.maxValue > bestVal) {
           bestVal = v.maxValue;
           bestIdx = idx;
         }
       });
-      if (bestIdx >= 0) peakSeriesIndexByAxis.set(axis, bestIdx);
+      if (bestIdx >= 0) peakSeriesIndexByAxis.set(axisId, bestIdx);
     }
   }
 
-  const gridLineColor = theme.gridLine ?? theme.panel2;
-  const axisFontSize = exportMode ? 12 : 10;
+  const hlStart = typeof data.highlight?.start === 'number' ? data.highlight.start : null;
+  const hlEnd = typeof data.highlight?.end === 'number' ? data.highlight.end : null;
+  const annotations: ChartAnnotation[] = [...(data.annotations ?? [])];
+  if (hlStart !== null && hlEnd === null) {
+    annotations.push({ at: hlStart, kind: 'alert', label: data.highlight?.text });
+  }
+  const eventMarkLines = buildClusteredEventMarkLines(annotations, spanMs, rt, labels);
 
+  const coverageAreas: [Record<string, unknown>, Record<string, unknown>][] = [];
+  if (pointMinT - winStart > spanMs * 0.15) {
+    coverageAreas.push([
+      { xAxis: winStart, name: labels?.noData ?? 'No data' },
+      { xAxis: pointMinT },
+    ]);
+  }
+  if (winEnd - pointMaxT > spanMs * 0.15) {
+    coverageAreas.push([
+      { xAxis: pointMaxT, name: labels?.noData ?? 'No data' },
+      { xAxis: winEnd },
+    ]);
+  }
+
+  const totalHeight = isSinglePanel
+    ? (compact ? 200 : 260) + (showBottomLegend ? 28 : 0)
+    : (compact ? 280 : 340) + (showBottomLegend ? 28 : 0);
+
+  const rightPad = useEndLabel ? (isSlide ? 140 : 112) : rt.grid.right;
+  const grids = isSinglePanel
+    ? [
+        {
+          top: 28,
+          right: rightPad,
+          bottom: showBottomLegend ? 54 : rt.grid.bottom,
+          left: isSlide ? 12 : rt.grid.left,
+          outerBoundsMode: 'same',
+          outerBoundsContain: 'axisLabel',
+        },
+      ]
+    : (() => {
+        const topPad = 28;
+        const bottomPad = showBottomLegend ? 54 : rt.grid.bottom;
+        const interGap = 36;
+        const availH = Math.max(120, totalHeight - topPad - bottomPad - interGap);
+        const h0 = Math.round(availH * 0.44);
+        const h1 = availH - h0;
+        const fixedLeft = isSlide ? 62 : 56;
+        return [
+          { top: topPad, height: h0, left: fixedLeft, right: rightPad },
+          { top: topPad + h0 + interGap, height: h1, left: fixedLeft, right: rightPad },
+        ];
+      })();
+
+  const xAxes = panelAxes.map((_, pIdx) => {
+    const isBottom = pIdx === panelAxes.length - 1;
+    return {
+      type: 'time' as const,
+      gridIndex: pIdx,
+      min: winStart,
+      max: winEnd,
+      boundaryGap: false,
+      splitNumber: isSlide ? 5 : 6,
+      minInterval: spanMs > 5 * 60_000 && spanMs <= 24 * 3_600_000 ? 60_000 : undefined,
+      axisLine: { show: true, lineStyle: { color: rt.colors.axis, width: isSlide ? 1.5 : 1 } },
+      axisTick: { show: isBottom, length: isSlide ? 6 : 4, lineStyle: { color: rt.colors.axis } },
+      splitLine: { show: false },
+      axisLabel: {
+        show: isBottom,
+        color: rt.colors.muted,
+        fontFamily: rt.fontFamily,
+        fontSize: rt.fontSize.tick,
+        hideOverlap: true,
+        formatter: (val: number, index?: number) =>
+          safeRichText(formatTimePoint(val, timezone, spanMs, index === 0)),
+      },
+    };
+  });
+
+  const yAxes = panelAxes.map((axisId, pIdx) => {
+    const scale = scaleByAxis.get(axisId)!;
+    const axisUnit = data.axis_units ? data.axis_units[axisId] : (visuals.find(v => v.axis === axisId)?.unit || unit);
+    const axisVals: number[] = [];
+    series.forEach((s, idx) => {
+      if ((visuals[idx]?.axis ?? 0) !== axisId) return;
+      for (const [, v] of s.points) {
+        if (v !== null && Number.isFinite(v)) axisVals.push(v);
+      }
+    });
+    if (axisId === 0 && thresholdVal !== null) axisVals.push(thresholdVal);
+    const isPercentFixed = data.scale === 'percent_fixed';
+    const allZero = axisVals.length > 0 && axisVals.every(v => v === 0);
+    const axisMin = computeNiceAxisMin(axisVals, axisUnit, isPercentFixed);
+    const axisMax = isPercentFixed
+      ? (axisUnit === 'ratio' ? 1 : 100)
+      : allZero && (axisUnit === 'ratio' || axisUnit === '%')
+        ? (axisUnit === 'ratio' ? 0.01 : 1)
+        : undefined;
+
+    return {
+      type: 'value' as const,
+      gridIndex: pIdx,
+      min: axisMin,
+      max: axisMax,
+      name: scale.unit || undefined,
+      nameLocation: 'end' as const,
+      nameGap: 10,
+      nameTextStyle: {
+        color: rt.colors.muted,
+        fontFamily: rt.fontFamily,
+        fontSize: rt.fontSize.tick,
+        align: 'left' as const,
+      },
+      splitNumber: rt.axis.tickCount,
+      minInterval: valueAxisInterval(axisUnit),
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: {
+        show: rt.axis.showSplitLines === 'y',
+        lineStyle: {
+          color: rt.colors.grid,
+          type: 'solid' as const,
+          width: rt.mode === 'print-a4' ? 0.67 : 1,
+        },
+      },
+      axisLabel: {
+        color: rt.colors.muted,
+        fontFamily: rt.fontFamily,
+        fontSize: rt.fontSize.tick,
+        formatter: (val: number) => safeRichText(formatScaledValue(val, scale, false)),
+      },
+    };
+  });
+
+  const visualMaps: Record<string, unknown>[] = [];
   const echartsSeries = series.map((s, idx) => {
     const vis = visuals[idx];
-    const sUnit = vis.unit;
-    const isPrimary = idx === 0;
-    const markLine =
-      isPrimary && thresholdVal !== null
-        ? {
-            silent: true,
-            symbol: 'none',
-            lineStyle: { color: theme.warn, type: 'dashed' as const, width: 1.2 },
-            label: {
-              formatter: () => safeRichText(formatMetricValue(thresholdVal, sUnit)),
-              color: theme.warn,
-              fontFamily: theme.fontMono,
-              fontSize: exportMode ? 11 : 10,
-              position: 'insideEndTop' as const,
-            },
-            data: [{ yAxis: thresholdVal }],
-          }
-        : undefined;
+    const panelIdx = panelAxes.indexOf(vis.axis);
+    const safePanelIdx = panelIdx >= 0 ? panelIdx : 0;
+    const scale = scaleByAxis.get(vis.axis) ?? primaryScale;
+    const shape = seriesShapes[idx];
+    const isSparse = shape === 'sparse';
+    const isFirstOnPanel = series.findIndex((_, i) => visuals[i].axis === vis.axis) === idx;
+    const isPrimaryChartSeries = idx === 0;
 
-    const markArea =
-      isPrimary && hlStart !== null && hlEnd !== null
-        ? {
-            silent: true,
-            itemStyle: { color: theme.accent, opacity: 0.12 },
-            data: [[{ xAxis: hlStart }, { xAxis: hlEnd }]],
-          }
-        : undefined;
+    // Only turn over-threshold segments red on axis 0
+    const hasOverThreshold =
+      vis.axis === 0 &&
+      thresholdVal !== null &&
+      s.points.some(([, v]) => typeof v === 'number' && v > thresholdVal);
+    if (hasOverThreshold && thresholdVal !== null && !isSparse) {
+      visualMaps.push({
+        show: false,
+        type: 'piecewise',
+        dimension: 1,
+        seriesIndex: idx,
+        pieces: [
+          { gt: thresholdVal, color: rt.colors.bad },
+          { lte: thresholdVal, color: vis.color },
+        ],
+      });
+    }
+
+    const markLineData: Record<string, unknown>[] = [];
+    if (isPrimaryChartSeries && thresholdVal !== null) {
+      const thrColor = rt.colors.warn;
+      markLineData.push({
+        yAxis: thresholdVal,
+        lineStyle: { color: thrColor, type: [4, 3], width: isSlide ? 1.5 : 1 },
+        label: {
+          show: true,
+          formatter: () => safeRichText(resolveThresholdLabel(formatScaledValue(thresholdVal, scale, true), labels)),
+          color: thrColor,
+          fontFamily: rt.fontFamily,
+          fontSize: rt.fontSize.annotation,
+          position: 'insideEndTop' as const,
+        },
+      });
+    }
+    if (isFirstOnPanel && eventMarkLines.length > 0) {
+      markLineData.push(...eventMarkLines);
+    }
+    const markLine = markLineData.length > 0 ? { silent: true, symbol: 'none', data: markLineData } : undefined;
+
+    const markAreaData: [Record<string, unknown>, Record<string, unknown>][] = [];
+    if (isFirstOnPanel && hlStart !== null && hlEnd !== null) {
+      markAreaData.push([
+        {
+          xAxis: hlStart,
+          name: labels?.incidentWindow ?? 'Incident',
+          itemStyle: { color: rt.colors.bad, opacity: isSlide ? 0.08 : 0.06, borderWidth: 0 },
+          label: {
+            show: isPrimaryChartSeries,
+            position: 'insideTop' as const,
+            color: rt.colors.bad,
+            fontFamily: rt.fontFamily,
+            fontSize: rt.fontSize.annotation,
+          },
+        },
+        { xAxis: hlEnd },
+      ]);
+    }
+    if (isFirstOnPanel && coverageAreas.length > 0) {
+      for (const [startArea, endArea] of coverageAreas) {
+        markAreaData.push([
+          {
+            ...startArea,
+            itemStyle: { color: rt.colors.neutral, opacity: 0.05, borderWidth: 0 },
+            label: {
+              show: isPrimaryChartSeries,
+              position: 'inside' as const,
+              color: rt.colors.muted,
+              fontFamily: rt.fontFamily,
+              fontSize: rt.fontSize.annotation,
+            },
+          },
+          endArea,
+        ]);
+      }
+    }
+    const markArea = markAreaData.length > 0 ? { silent: true, data: markAreaData } : undefined;
 
     const showPeak = peakSeriesIndexByAxis.get(vis.axis) === idx && vis.maxValue !== null && vis.maxAt !== null;
-    const peakRatio = showPeak && spanMs > 0 ? (vis.maxAt! - minT) / spanMs : 0.5;
+    const peakRatio = showPeak && spanMs > 0 ? (vis.maxAt! - winStart) / spanMs : 0.5;
     const peakAlign: 'left' | 'center' | 'right' =
-      peakRatio < 0.22 ? 'left' : peakRatio > 0.78 ? 'right' : 'center';
+      peakRatio < 0.18 ? 'left' : peakRatio > 0.82 ? 'right' : 'center';
     const markPoint = showPeak
       ? {
           silent: true,
           symbol: 'circle',
-          symbolSize: exportMode ? 8 : 6,
-          itemStyle: { color: vis.color, borderColor: theme.panel, borderWidth: 2 },
+          symbolSize: 6,
+          itemStyle: { color: vis.color },
           label: {
             show: true,
             position: 'top' as const,
             align: peakAlign,
-            distance: 6,
-            formatter: () => {
-              const valStr = formatMetricValue(vis.maxValue!, sUnit);
-              if (exportMode && vis.maxAt !== null) {
-                return safeRichText(`${valStr} @ ${formatTimePoint(vis.maxAt, timezone, includeDate)}`);
-              }
-              return safeRichText(valStr);
-            },
-            color: theme.text,
-            backgroundColor: theme.panel,
-            borderColor: vis.color,
-            borderWidth: 1,
-            borderRadius: 4,
-            padding: exportMode ? [3, 7] : [2, 5],
-            fontFamily: theme.fontMono,
-            fontSize: exportMode ? 11.5 : 10,
+            distance: 5,
+            formatter: () => safeRichText(formatScaledValue(vis.maxValue!, scale, true)),
+            color: vis.color,
+            fontFamily: rt.fontFamily,
+            fontSize: rt.fontSize.annotation,
             fontWeight: 600,
           },
           data: [{ coord: [vis.maxAt!, vis.maxValue!] }],
         }
       : undefined;
 
-    const showArea = filled || series.length === 1;
+    if (isSparse) {
+      const validPts = s.points
+        .filter((pt): pt is [number, number] => typeof pt[1] === 'number' && Number.isFinite(pt[1]))
+        .map(([ts, v]) => [ts, v]);
+      return {
+        name: vis.name,
+        type: 'scatter' as const,
+        xAxisIndex: safePanelIdx,
+        yAxisIndex: safePanelIdx,
+        symbol: 'circle',
+        symbolSize: isSlide ? 8 : 7,
+        itemStyle: { color: vis.color },
+        label: {
+          show: true,
+          position: 'top' as const,
+          distance: 5,
+          color: rt.colors.text,
+          fontFamily: rt.fontFamily,
+          fontSize: rt.fontSize.annotation,
+          formatter: (raw: unknown) => {
+            const entry = raw as { value?: [number, number] };
+            const val = entry.value?.[1];
+            return typeof val === 'number' ? safeRichText(formatScaledValue(val, scale, true)) : '';
+          },
+        },
+        markLine,
+        markArea,
+        data: validPts,
+      };
+    }
+
+    const gapBrokenPoints = insertGapNulls(s.points, seriesSteps[idx]);
     return {
       name: vis.name,
       type: 'line' as const,
-      yAxisIndex: vis.axis,
-      showSymbol: s.points.length <= 2,
-      symbolSize: 5,
+      xAxisIndex: safePanelIdx,
+      yAxisIndex: safePanelIdx,
+      showSymbol: vis.validCount <= 12,
+      symbol: 'circle',
+      symbolSize: isSlide ? 6 : 4,
       smooth: false,
       connectNulls: false,
       lineStyle: {
-        width: exportMode ? 2.4 : 1.8,
+        width: rt.line.width,
         color: vis.color,
-        type: data.palette === 'signals' ? vis.dash : undefined,
+        type: vis.dash,
       },
       itemStyle: { color: vis.color },
-      areaStyle: showArea
+      areaStyle: filled
+        ? { color: vis.color, opacity: rt.line.areaOpacity }
+        : undefined,
+      endLabel: useEndLabel
         ? {
-            color: {
-              type: 'linear' as const,
-              x: 0,
-              y: 0,
-              x2: 0,
-              y2: 1,
-              colorStops: [
-                { offset: 0, color: vis.color },
-                { offset: 1, color: theme.bg },
-              ],
+            show: true,
+            distance: 6,
+            color: vis.color,
+            fontFamily: rt.fontFamily,
+            fontSize: rt.fontSize.label,
+            formatter: () => {
+              const shortName = middleEllipsis(vis.name, 14);
+              if (vis.lastValue === null) return safeRichText(shortName);
+              return safeRichText(`${shortName} ${formatScaledValue(vis.lastValue, scale, true)}`);
             },
-            opacity: filled ? (exportMode ? 0.18 : 0.22) : 0.08,
           }
         : undefined,
+      labelLayout: useEndLabel ? { moveOverlap: 'shiftY' as const } : undefined,
       emphasis: { focus: 'series' as const },
       markLine,
       markArea,
       markPoint,
-      data: s.points.map(([ts, v]) => [ts, v]),
+      data: gapBrokenPoints,
     };
   });
 
-  const nonNegAxis0 = axis0Values.length === 0 || axis0Values.every(v => v >= 0);
-  const nonNegAxis1 = axis1Values.length === 0 || axis1Values.every(v => v >= 0);
-
-  const valueAxis = (axisUnit: string | undefined, color: string, right = false, minZero = true) => ({
-    type: 'value' as const,
-    position: right ? 'right' as const : 'left' as const,
-    min: minZero ? 0 : undefined,
-    name: axisUnits ? formatUnitLabel(axisUnit) || undefined : undefined,
-    nameGap: exportMode ? 14 : 10,
-    nameTextStyle: { color, fontFamily: theme.fontMono, fontSize: axisFontSize },
-    splitNumber: 4,
-    minInterval: valueAxisInterval(axisUnit),
-    axisLine: { show: false },
-    axisTick: { show: false },
-    splitLine: {
-      show: !right,
-      lineStyle: { color: gridLineColor, type: exportMode ? 'solid' as const : 'dashed' as const, width: 1 },
-    },
-    axisLabel: {
-      color,
-      fontFamily: theme.fontMono,
-      fontSize: axisFontSize,
-      formatter: (val: number) => safeRichText(formatMetricValue(val, axisUnit)),
-    },
-  });
-
-  const hasPeak = peakSeriesIndexByAxis.size > 0;
+  const sparseTotal = allSparseSingle ? visuals.reduce((acc, v) => acc + v.validCount, 0) : 0;
+  const sparseHeadline = allSparseSingle
+    ? (labels?.onlySamples ? labels.onlySamples(sparseTotal) : `Only ${sparseTotal} samples`)
+    : '';
 
   return {
     needsSankey: false,
-    height: compact ? 184 : 238,
+    height: totalHeight,
+    usesEndLabel: useEndLabel,
+    resolvedUnit: primaryScale.unit || formatUnitLabel(unit),
     summaryText: `${series.length} series, ${validValues.length} samples`,
+    degraded: allSparseSingle
+      ? {
+          shape: 'sparse',
+          headline: sparseHeadline,
+          sampleCount: sparseTotal,
+          seriesName: series.length === 1 ? visuals[0]?.name : undefined,
+          unit: primaryScale.unit || unit,
+          window: [winStart, winEnd],
+          color: visuals[0]?.color,
+        }
+      : undefined,
     option: {
-      animation: exportMode ? false : undefined,
-      color: theme.series,
-      tooltip: {
-        ...baseTooltip(theme),
-        trigger: 'axis',
-        axisPointer: {
-          type: 'cross',
-          lineStyle: { color: theme.lineStrong, width: 1, type: 'dashed' as const },
-          crossStyle: { color: theme.lineStrong, width: 1, type: 'dashed' as const },
-          label: {
-            backgroundColor: theme.panel2,
-            borderColor: theme.lineStrong,
-            borderWidth: 1,
-            color: theme.text,
-            fontFamily: theme.fontMono,
-            fontSize: 10,
+      animation: isStatic ? false : undefined,
+      color: rt.colors.categorical,
+      tooltip: isStatic
+        ? { show: false }
+        : {
+            ...baseTooltip(rt),
+            trigger: 'axis',
+            axisPointer: {
+              type: 'line',
+              lineStyle: { color: rt.colors.axis, width: 1, type: 'solid' as const },
+            },
+            formatter: (raw: unknown) => {
+              const items = (Array.isArray(raw) ? raw : [raw]) as {
+                seriesName?: string;
+                seriesIndex?: number;
+                value?: [number, number | null];
+              }[];
+              const ts = items[0]?.value?.[0];
+              const header =
+                typeof ts === 'number'
+                  ? formatDateTime(ts, timezone, {
+                      month: '2-digit',
+                      day: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: spanMs <= 5 * 60_000 ? '2-digit' : undefined,
+                      hourCycle: 'h23',
+                    })
+                  : '';
+              const sorted = [...items].sort((a, b) => {
+                const av = a.value?.[1];
+                const bv = b.value?.[1];
+                const va = typeof av === 'number' ? av : -Infinity;
+                const vb = typeof bv === 'number' ? bv : -Infinity;
+                return vb - va;
+              });
+              const lines = sorted
+                .map(item => {
+                  const v = item.value?.[1];
+                  const vis = visuals[item.seriesIndex ?? 0];
+                  const itemScale = scaleByAxis.get(vis?.axis ?? 0) ?? primaryScale;
+                  const formatted = v === null || v === undefined ? '—' : formatScaledValue(v, itemScale, true);
+                  return `${safeRichText(item.seriesName || vis?.name || '')}: ${safeRichText(formatted)}`;
+                })
+                .filter(Boolean);
+              return header ? `${safeRichText(header)}\n${lines.join('\n')}` : lines.join('\n');
+            },
           },
-        },
-        formatter: (raw: unknown) => {
-          const items = Array.isArray(raw) ? raw : [raw];
-          const first = items[0] as { value?: [number, number | null] } | undefined;
-          const ts = first?.value?.[0];
-          const header =
-            typeof ts === 'number'
-              ? formatClock(new Date(ts).toISOString(), timezone, includeDate)
-              : '';
-          const lines = items
-            .map((entry) => {
-              const item = entry as { seriesName?: string; seriesIndex?: number; value?: [number, number | null] };
-              const v = item.value?.[1];
-              const vis = visuals[item.seriesIndex ?? 0];
-              const sUnit = vis?.unit || unit;
-              const formatted = v === null || v === undefined ? '—' : formatMetricValue(v, sUnit);
-              return `${safeRichText(item.seriesName || vis?.name || '')}: ${safeRichText(formatted)}`;
-            })
-            .filter(Boolean);
-          return header ? `${safeRichText(header)}\n${lines.join('\n')}` : lines.join('\n');
-        },
-      },
-      legend: externalLegend
-        ? { show: false, selected }
-        : showLegend
-          ? {
-              top: 0,
-              left: 0,
-              type: 'scroll',
-              itemWidth: 10,
-              itemHeight: 3,
-              selected,
-              textStyle: { color: theme.muted, fontFamily: theme.fontSans, fontSize: exportMode ? 12 : 11 },
-            }
+      legend: showBottomLegend
+        ? {
+            bottom: 0,
+            left: 0,
+            type: 'scroll',
+            itemWidth: 12,
+            itemHeight: 2,
+            selected,
+            textStyle: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.label },
+          }
+        : hiddenSeries && hiddenSeries.size > 0
+          ? { show: false, selected }
           : undefined,
-      grid: {
-        top: exportMode
-          ? (axisUnits ? 48 : hasPeak ? 42 : 22)
-          : externalLegend
-            ? (axisUnits ? (hasPeak ? 38 : 28) : (hasPeak ? 28 : 14))
-            : axisUnits
-              ? 48
-              : showLegend
-                ? 36
-                : hasPeak
-                  ? 28
-                  : 14,
-        right: axisUnits ? 14 : 16,
-        bottom: exportMode ? 24 : 22,
-        left: 10,
-        outerBoundsMode: 'same',
-        outerBoundsContain: 'axisLabel',
-      },
-      xAxis: {
-        type: 'time',
-        boundaryGap: false,
-        splitNumber: exportMode ? 5 : undefined,
-        axisLine: { lineStyle: { color: theme.line } },
-        axisTick: { lineStyle: { color: theme.lineStrong } },
-        splitLine: { show: false },
-        axisLabel: {
-          color: theme.dim,
-          fontFamily: theme.fontMono,
-          fontSize: axisFontSize,
-          hideOverlap: true,
-          formatter: (val: number) => safeRichText(formatTimePoint(val, timezone, includeDate)),
-        },
-      },
-      yAxis: axisUnits
-        ? [
-            valueAxis(axisUnits[0], theme.danger, false, nonNegAxis0),
-            valueAxis(axisUnits[1], theme.accent, true, nonNegAxis1),
-          ]
-        : valueAxis(unit, theme.dim, false, nonNegAxis0),
+      visualMap: visualMaps.length === 1 ? visualMaps[0] : visualMaps.length > 1 ? visualMaps : undefined,
+      grid: isSinglePanel ? grids[0] : grids,
+      xAxis: isSinglePanel ? xAxes[0] : xAxes,
+      yAxis: isSinglePanel ? yAxes[0] : yAxes,
       series: echartsSeries,
     },
   };
@@ -471,18 +1021,24 @@ function buildLineOrAreaOption(
 function buildBarOption(
   data: ChartBlockData,
   stacked: boolean,
-  theme: ChartTheme,
-  compact?: boolean,
-  exportMode = false,
+  theme: ChartTheme | ReportChartTheme,
+  opts: CompileChartOpts,
 ): CompiledChartOption | null {
   const rows = data.categories ?? [];
   if (rows.length === 0) return null;
+
+  const rt = resolveReportTheme(theme, opts.mode, opts.exportMode);
+  const isStatic = rt.mode === 'print-a4' || rt.mode === 'slide-16x9';
+  const isSlide = rt.mode === 'slide-16x9';
+  const { compact, labels: compileLabels } = opts;
 
   const labels: string[] = [];
   const labelKeys = new Map<string, string>();
   const seriesNames: string[] = [];
   const seriesSemantic = new Map<string, string>();
   const matrix = new Map<string, Map<string, number>>();
+  const allValues: number[] = [];
+
   for (const r of rows) {
     if (!labels.includes(r.label)) labels.push(r.label);
     if (r.key) labelKeys.set(r.label, r.key);
@@ -490,145 +1046,163 @@ function buildBarOption(
     if (!seriesNames.includes(sName)) seriesNames.push(sName);
     if (r.semantic && !seriesSemantic.has(sName)) seriesSemantic.set(sName, r.semantic);
     const g = matrix.get(r.label) ?? new Map<string, number>();
-    g.set(sName, (g.get(sName) ?? 0) + r.value);
+    const nextVal = (g.get(sName) ?? 0) + r.value;
+    g.set(sName, nextVal);
     matrix.set(r.label, g);
   }
+  for (const g of matrix.values()) {
+    if (stacked) {
+      let sum = 0;
+      for (const v of g.values()) sum += v;
+      allValues.push(sum);
+    } else {
+      for (const v of g.values()) allValues.push(v);
+    }
+  }
 
-  const unit = data.unit || rows[0]?.unit;
-  const horizontal = data.orientation === 'horizontal' || labels.length > 8;
+  const unit = data.unit || rows[0]?.unit || '';
+  const scale = pickScale(allValues, unit);
+  const horizontal = data.orientation === 'horizontal' || data.palette === 'rank' || labels.length > 8;
   const highlightIds = new Set(data.highlight?.ids ?? []);
   const thresholdVal = resolveThreshold(data);
   const showLegend = seriesNames.length > 1;
   const isPercentFixed = data.scale === 'percent_fixed' && !stacked;
-  const gridLineColor = theme.gridLine ?? theme.panel2;
-  const axisFontSize = exportMode ? 12 : 10;
+  const directLabeledSingle = !stacked && seriesNames.length === 1;
 
   const catAxis = {
     type: 'category' as const,
     data: labels,
     inverse: horizontal,
-    axisLine: { lineStyle: { color: theme.line } },
+    axisLine: { lineStyle: { color: rt.colors.axis, width: isSlide ? 1.5 : 1 } },
     axisTick: { show: false },
     axisLabel: {
-      color: theme.muted,
-      fontFamily: theme.fontSans,
-      fontSize: exportMode ? 12 : 11,
-      width: horizontal ? 128 : 86,
-      overflow: 'truncate' as const,
+      color: rt.colors.text,
+      fontFamily: rt.fontFamily,
+      fontSize: rt.fontSize.label,
+      formatter: (val: string) => safeRichText(middleEllipsis(val, horizontal ? 28 : 16)),
       hideOverlap: !horizontal,
     },
   };
+
   const valAxis = {
     type: 'value' as const,
-    min: isPercentFixed ? 0 : undefined,
-    max: isPercentFixed ? 100 : undefined,
-    interval: isPercentFixed ? 25 : undefined,
-    splitNumber: 4,
+    min: 0,
+    max: isPercentFixed ? (unit === 'ratio' ? 1 : 100) : undefined,
+    interval: isPercentFixed ? (unit === 'ratio' ? 0.25 : 25) : undefined,
+    splitNumber: rt.axis.tickCount,
     minInterval: isPercentFixed ? undefined : valueAxisInterval(unit),
+    name: !directLabeledSingle && scale.unit ? scale.unit : undefined,
+    nameTextStyle: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.tick },
     axisLine: { show: false },
     axisTick: { show: false },
     splitLine: {
-      lineStyle: { color: gridLineColor, type: exportMode ? 'solid' as const : 'dashed' as const, width: 1 },
+      show: !directLabeledSingle,
+      lineStyle: { color: rt.colors.grid, type: 'solid' as const, width: rt.mode === 'print-a4' ? 0.67 : 1 },
     },
     axisLabel: {
-      color: theme.dim,
-      fontFamily: theme.fontMono,
-      fontSize: axisFontSize,
-      formatter: (val: number) => safeRichText(formatMetricValue(val, unit)),
+      show: !directLabeledSingle,
+      color: rt.colors.muted,
+      fontFamily: rt.fontFamily,
+      fontSize: rt.fontSize.tick,
+      formatter: (val: number) => safeRichText(formatScaledValue(val, scale, false)),
     },
   };
 
   const extraThresholds = data.thresholds ?? [];
   const thresholdLines: Record<string, unknown>[] = [];
   if (thresholdVal !== null) {
+    const thrColor = rt.colors.warn;
     thresholdLines.push({
       [horizontal ? 'xAxis' : 'yAxis']: thresholdVal,
-      lineStyle: { color: theme.warn, type: 'dashed' as const, width: 1.2 },
+      lineStyle: { color: thrColor, type: [4, 3], width: isSlide ? 1.5 : 1 },
       label: {
         show: true,
-        formatter: () => safeRichText(formatMetricValue(thresholdVal, unit)),
-        color: theme.warn,
-        fontFamily: theme.fontMono,
-        fontSize: exportMode ? 11 : 10,
+        formatter: () => safeRichText(resolveThresholdLabel(formatScaledValue(thresholdVal, scale, true), compileLabels)),
+        color: thrColor,
+        fontFamily: rt.fontFamily,
+        fontSize: rt.fontSize.annotation,
         position: 'insideEndTop' as const,
       },
     });
   } else if (extraThresholds.length > 0) {
     for (const thr of extraThresholds) {
-      const thrColor = thr.tone === 'bad' ? theme.danger : thr.tone === 'warn' ? theme.warn : theme.accent;
+      const thrColor = thr.tone === 'bad' ? rt.colors.bad : thr.tone === 'warn' ? rt.colors.warn : rt.colors.muted;
       thresholdLines.push({
         [horizontal ? 'xAxis' : 'yAxis']: thr.value,
-        lineStyle: { color: thrColor, type: 'dashed' as const, width: 1.2 },
+        lineStyle: { color: thrColor, type: [4, 3], width: isSlide ? 1.5 : 1 },
         label: {
           show: true,
           formatter: () => safeRichText(formatMetricValue(thr.value, thr.unit || unit)),
           color: thrColor,
-          fontFamily: theme.fontMono,
-          fontSize: exportMode ? 11 : 10,
+          fontFamily: rt.fontFamily,
+          fontSize: rt.fontSize.annotation,
           position: 'insideEndTop' as const,
         },
       });
     }
   }
 
+  const badThreshold = extraThresholds.find(t => t.tone === 'bad')?.value ?? thresholdVal;
+  const warnThreshold = extraThresholds.find(t => t.tone === 'warn')?.value;
+
   const echartsSeries = seriesNames.map((sName, idx) => {
-    const semanticColor = resolveSemanticColor(seriesSemantic.get(sName), theme);
-    const color = semanticColor ?? (data.palette === 'rank' ? theme.accent : seriesColor(theme, idx));
+    const semColor = resolveBarSemanticColor(seriesSemantic.get(sName), rt);
+    const baseColor = semColor ?? rt.colors.categorical[idx % rt.colors.categorical.length];
     return {
       name: sName,
       type: 'bar' as const,
       stack: stacked ? 'total' : undefined,
-      barMaxWidth: 26,
+      barWidth: horizontal ? (isSlide ? 22 : 16) : undefined,
+      barMaxWidth: 32,
       showBackground: isPercentFixed,
       backgroundStyle: isPercentFixed
-        ? { color: theme.panel2, borderRadius: horizontal ? [0, 4, 4, 0] : [4, 4, 0, 0] }
+        ? { color: rt.colors.grid, borderRadius: 0 }
         : undefined,
-      label: isPercentFixed
+      label: directLabeledSingle
         ? {
             show: true,
-            position: horizontal ? 'right' as const : 'top' as const,
+            position: horizontal ? ('right' as const) : ('top' as const),
             distance: 6,
-            color: theme.text,
-            fontFamily: theme.fontMono,
-            fontSize: exportMode ? 12 : 11,
+            color: rt.colors.text,
+            fontFamily: rt.fontFamily,
+            fontSize: rt.fontSize.label,
             fontWeight: 600,
             formatter: (raw: unknown) => {
               const entry = raw as { value?: number | { value?: number } };
               const num = typeof entry.value === 'number' ? entry.value : (entry.value?.value ?? 0);
-              return safeRichText(formatMetricValue(num, unit));
+              return safeRichText(formatScaledValue(num, scale, true));
             },
           }
         : undefined,
       itemStyle: {
-        color,
-        borderRadius: stacked ? 0 : horizontal ? [0, 3, 3, 0] : [3, 3, 0, 0],
+        color: baseColor,
+        borderRadius: 0,
       },
       markLine:
         idx === 0 && thresholdLines.length > 0
-          ? {
-              silent: true,
-              symbol: 'none',
-              data: thresholdLines,
-            }
+          ? { silent: true, symbol: 'none', data: thresholdLines }
           : undefined,
-      data: labels.map((label) => {
+      data: labels.map(label => {
         const v = matrix.get(label)?.get(sName) ?? 0;
         const key = labelKeys.get(label) || label;
         const isHl = highlightIds.has(key) || highlightIds.has(label);
         if (isHl) {
           return {
             value: v,
-            itemStyle: {
-              color: theme.accent,
-              borderColor: theme.text,
-              borderWidth: 1,
-            },
+            itemStyle: { color: rt.colors.text, borderRadius: 0 },
           };
         }
-        if (isPercentFixed && seriesNames.length === 1 && extraThresholds.length > 0) {
-          const itemColor = v >= 90 ? theme.danger : v >= 80 ? theme.warn : color;
-          if (itemColor !== color) {
-            return { value: v, itemStyle: { color: itemColor } };
+        if (directLabeledSingle) {
+          if (badThreshold !== null && badThreshold !== undefined && v >= badThreshold) {
+            return { value: v, itemStyle: { color: rt.colors.bad, borderRadius: 0 } };
+          }
+          if (warnThreshold !== undefined && v >= warnThreshold) {
+            return { value: v, itemStyle: { color: rt.colors.warn, borderRadius: 0 } };
+          }
+          if (isPercentFixed && extraThresholds.length > 0) {
+            const pctVal = unit === 'ratio' ? v * 100 : v;
+            if (pctVal >= 90) return { value: v, itemStyle: { color: rt.colors.bad, borderRadius: 0 } };
+            if (pctVal >= 80) return { value: v, itemStyle: { color: rt.colors.warn, borderRadius: 0 } };
           }
         }
         return v;
@@ -637,50 +1211,53 @@ function buildBarOption(
   });
 
   const dynHeight = horizontal
-    ? Math.max(compact ? 175 : 210, Math.min(380, labels.length * 30 + (showLegend ? 56 : 36)))
+    ? Math.max(compact ? 180 : 216, Math.min(380, labels.length * 30 + (showLegend ? 56 : 32)))
     : compact
-      ? 185
-      : 228;
+      ? 200
+      : 240;
 
   return {
     needsSankey: false,
     height: dynHeight,
+    resolvedUnit: scale.unit || formatUnitLabel(unit),
     summaryText: `${labels.length} categories`,
     option: {
-      animation: exportMode ? false : undefined,
-      color: theme.series,
-      tooltip: {
-        ...baseTooltip(theme),
-        trigger: 'axis',
-        axisPointer: { type: 'shadow' },
-        formatter: (raw: unknown) => {
-          const items = Array.isArray(raw) ? raw : [raw];
-          const first = items[0] as { axisValueLabel?: string } | undefined;
-          const header = first?.axisValueLabel ? safeRichText(first.axisValueLabel) : '';
-          const lines = items.map((entry) => {
-            const item = entry as { seriesName?: string; value?: number | { value?: number } };
-            const num = typeof item.value === 'number' ? item.value : item.value?.value ?? 0;
-            const prefix = showLegend && item.seriesName ? `${safeRichText(item.seriesName)}: ` : '';
-            return `${prefix}${safeRichText(formatMetricValue(num, unit))}`;
-          });
-          return header ? `${header}\n${lines.join('\n')}` : lines.join('\n');
-        },
-      },
+      animation: isStatic ? false : undefined,
+      color: rt.colors.categorical,
+      tooltip: isStatic
+        ? { show: false }
+        : {
+            ...baseTooltip(rt),
+            trigger: 'axis',
+            axisPointer: { type: 'shadow' },
+            formatter: (raw: unknown) => {
+              const items = Array.isArray(raw) ? raw : [raw];
+              const first = items[0] as { axisValueLabel?: string } | undefined;
+              const header = first?.axisValueLabel ? safeRichText(first.axisValueLabel) : '';
+              const lines = items.map(entry => {
+                const item = entry as { seriesName?: string; value?: number | { value?: number } };
+                const num = typeof item.value === 'number' ? item.value : item.value?.value ?? 0;
+                const prefix = showLegend && item.seriesName ? `${safeRichText(item.seriesName)}: ` : '';
+                return `${prefix}${safeRichText(formatScaledValue(num, scale, true))}`;
+              });
+              return header ? `${header}\n${lines.join('\n')}` : lines.join('\n');
+            },
+          },
       legend: showLegend
         ? {
-            top: 0,
+            bottom: 0,
             left: 0,
             type: 'scroll',
-            itemWidth: 10,
-            itemHeight: 10,
-            textStyle: { color: theme.muted, fontFamily: theme.fontSans, fontSize: exportMode ? 12 : 11 },
+            itemWidth: 12,
+            itemHeight: 8,
+            textStyle: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.label },
           }
         : undefined,
       grid: {
-        top: showLegend ? 32 : isPercentFixed && !horizontal ? 24 : 14,
-        right: horizontal && isPercentFixed ? (exportMode ? 64 : 54) : 16,
-        bottom: 18,
-        left: 10,
+        top: !directLabeledSingle && scale.unit ? 26 : directLabeledSingle && !horizontal ? 24 : 12,
+        right: horizontal && directLabeledSingle ? (isSlide ? 84 : 72) : rt.grid.right,
+        bottom: showLegend ? 40 : 18,
+        left: isSlide ? 12 : rt.grid.left,
         outerBoundsMode: 'same',
         outerBoundsContain: 'axisLabel',
       },
@@ -693,81 +1270,188 @@ function buildBarOption(
 
 function buildPieOption(
   data: ChartBlockData,
-  donut: boolean,
-  theme: ChartTheme,
-  resolveSliceLabel: (key?: string, fallback?: string) => string,
-  compact?: boolean,
-  exportMode = false,
+  theme: ChartTheme | ReportChartTheme,
+  opts: CompileChartOpts,
 ): CompiledChartOption | null {
-  const slices = data.slices ?? [];
-  const total = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0);
-  if (slices.length === 0 || total <= 0) return null;
+  const rawSlices = data.slices ?? [];
+  const rt = resolveReportTheme(theme, opts.mode, opts.exportMode);
+  const isStatic = rt.mode === 'print-a4' || rt.mode === 'slide-16x9';
+  const isSlide = rt.mode === 'slide-16x9';
+  const { resolveSliceLabel, compact, labels } = opts;
 
-  const semanticColor = (key: string | undefined, idx: number): string => {
+  const normalized = rawSlices
+    .map((s, idx) => ({
+      key: s.key,
+      name: resolveSliceLabel(s.key, s.label) || String(idx + 1),
+      value: Math.max(0, s.value),
+      unit: s.unit || data.unit,
+    }))
+    .filter(s => s.value > 0);
+  const total = normalized.reduce((sum, s) => sum + s.value, 0);
+  if (normalized.length === 0 || total <= 0) return null;
+
+  const sliceColor = (key: string | undefined, idx: number): string => {
     switch (key) {
       case 'pass':
-        return theme.ok;
+      case 'fixed':
+        return rt.colors.ok;
       case 'warn':
-        return theme.warn;
+        return rt.colors.warn;
       case 'fail':
-        return theme.danger;
+      case 'open':
+        return rt.colors.bad;
       case 'nodata':
-        return theme.lineStrong;
+      case 'ignored':
+        return rt.colors.neutral;
+      case 'accepted':
+        return rt.colors.categorical[0];
       default:
-        return seriesColor(theme, idx);
+        return rt.colors.categorical[idx % rt.colors.categorical.length];
     }
   };
 
-  const pieData = slices.map((s, idx) => ({
-    name: resolveSliceLabel(s.key, s.label) || String(idx + 1),
-    value: Math.max(0, s.value),
-    unit: s.unit || data.unit,
-    itemStyle: { color: semanticColor(s.key, idx) },
-  }));
+  // §3.6: <= 4 categories -> single 100% horizontal stacked proportional bar + direct labels
+  if (normalized.length >= 2 && normalized.length <= 4) {
+    return {
+      needsSankey: false,
+      height: compact ? 96 : 112,
+      summaryText: `${normalized.length} categories, total ${formatNumber(total)}`,
+      option: {
+        animation: isStatic ? false : undefined,
+        tooltip: isStatic
+          ? { show: false }
+          : {
+              ...baseTooltip(rt),
+              trigger: 'item',
+              formatter: (raw: unknown) => {
+                const item = raw as { seriesName?: string; data?: { rawVal?: number; pct?: number; unit?: string } };
+                const rawVal = item.data?.rawVal ?? 0;
+                const pct = item.data?.pct ?? 0;
+                return `${safeRichText(item.seriesName || '')}: ${safeRichText(formatMetricValue(rawVal, item.data?.unit))} (${pct}%)`;
+              },
+            },
+        legend: {
+          bottom: 4,
+          left: 0,
+          itemWidth: 10,
+          itemHeight: 10,
+          textStyle: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.label },
+          formatter: (name: string) => {
+            const match = normalized.find(s => s.name === name);
+            if (!match) return name;
+            const pct = Math.round((match.value / total) * 1000) / 10;
+            return `${name} ${formatMetricValue(match.value, match.unit)} (${pct}%)`;
+          },
+        },
+        grid: { top: 12, right: 8, bottom: 38, left: 8 },
+        xAxis: { type: 'value', min: 0, max: 100, show: false },
+        yAxis: { type: 'category', data: [''], show: false },
+        series: normalized.map((s, idx) => {
+          const pct = Math.round((s.value / total) * 1000) / 10;
+          const color = sliceColor(s.key, idx);
+          return {
+            name: s.name,
+            type: 'bar' as const,
+            stack: 'share',
+            barWidth: isSlide ? 26 : 22,
+            itemStyle: { color, borderRadius: 0 },
+            label: {
+              show: pct >= 14,
+              position: 'inside' as const,
+              color: '#ffffff',
+              fontFamily: rt.fontFamily,
+              fontSize: rt.fontSize.annotation,
+              fontWeight: 600,
+              formatter: () => `${pct}%`,
+            },
+            data: [{ value: pct, rawVal: s.value, pct, unit: s.unit }],
+          };
+        }),
+      },
+    };
+  }
+
+  // §3.6: 1 proportion -> keep single donut with centered big number
+  if (normalized.length === 1) {
+    const only = normalized[0];
+    const color = sliceColor(only.key, 0);
+    return {
+      needsSankey: false,
+      height: compact ? 168 : 196,
+      summaryText: `${only.name} ${formatMetricValue(only.value, only.unit)}`,
+      option: {
+        animation: isStatic ? false : undefined,
+        series: [
+          {
+            type: 'pie' as const,
+            radius: ['62%', '80%'],
+            center: ['50%', '50%'],
+            label: {
+              show: true,
+              position: 'center' as const,
+              formatter: () => safeRichText(`${formatMetricValue(only.value, only.unit)}\n${only.name}`),
+              color: rt.colors.text,
+              fontFamily: rt.fontFamily,
+              fontSize: rt.fontSize.title,
+              fontWeight: 600,
+            },
+            itemStyle: { color, borderRadius: 0 },
+            data: [{ name: only.name, value: only.value }],
+          },
+        ],
+      },
+    };
+  }
+
+  // > 4 categories: merge tail into "Other" and render horizontal ranking bar (§3.3 + §3.6)
+  const sorted = [...normalized].sort((a, b) => b.value - a.value);
+  const top4 = sorted.slice(0, 4);
+  const tailSum = sorted.slice(4).reduce((sum, s) => sum + s.value, 0);
+  const collapsed = tailSum > 0
+    ? [...top4, { key: 'other', name: labels?.other ?? 'Other', value: tailSum, unit: data.unit }]
+    : top4;
 
   return {
     needsSankey: false,
-    height: compact ? 190 : 228,
-    summaryText: `${slices.length} slices, total ${formatNumber(total)}`,
+    height: Math.max(compact ? 176 : 204, collapsed.length * 32 + 24),
+    summaryText: `${collapsed.length} categories, total ${formatNumber(total)}`,
     option: {
-      animation: exportMode ? false : undefined,
-      tooltip: {
-        ...baseTooltip(theme),
-        trigger: 'item',
-        formatter: (raw: unknown) => {
-          const item = raw as { name?: string; value?: number; percent?: number; data?: { unit?: string } };
-          const formatted = formatMetricValue(item.value ?? 0, item.data?.unit);
-          const pct = Math.round((item.percent ?? 0) * 10) / 10;
-          return `${safeRichText(item.name || '')}\n${safeRichText(formatted)} (${pct}%)`;
-        },
-      },
-      legend: {
-        bottom: 0,
-        left: 'center',
-        type: 'scroll',
-        itemWidth: 10,
-        itemHeight: 10,
-        textStyle: { color: theme.muted, fontFamily: theme.fontSans, fontSize: exportMode ? 12 : 11 },
+      animation: isStatic ? false : undefined,
+      tooltip: isStatic ? { show: false } : { ...baseTooltip(rt), trigger: 'axis', axisPointer: { type: 'shadow' } },
+      grid: { top: 8, right: 78, bottom: 8, left: 8, outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
+      xAxis: { type: 'value', min: 0, show: false },
+      yAxis: {
+        type: 'category',
+        inverse: true,
+        data: collapsed.map(s => s.name),
+        axisLine: { lineStyle: { color: rt.colors.axis } },
+        axisTick: { show: false },
+        axisLabel: { color: rt.colors.text, fontFamily: rt.fontFamily, fontSize: rt.fontSize.label },
       },
       series: [
         {
-          type: 'pie',
-          radius: donut ? ['52%', '74%'] : ['0%', '72%'],
-          center: ['50%', '43%'],
-          avoidLabelOverlap: true,
-          padAngle: donut ? 2 : 0,
-          itemStyle: {
-            borderRadius: donut ? 4 : 2,
-            borderColor: theme.panel,
-            borderWidth: 1.5,
+          type: 'bar' as const,
+          barWidth: isSlide ? 20 : 16,
+          itemStyle: { borderRadius: 0 },
+          label: {
+            show: true,
+            position: 'right' as const,
+            distance: 6,
+            color: rt.colors.text,
+            fontFamily: rt.fontFamily,
+            fontSize: rt.fontSize.label,
+            formatter: (raw: unknown) => {
+              const entry = raw as { dataIndex?: number };
+              const item = collapsed[entry.dataIndex ?? 0];
+              if (!item) return '';
+              const pct = Math.round((item.value / total) * 1000) / 10;
+              return safeRichText(`${formatMetricValue(item.value, item.unit)} (${pct}%)`);
+            },
           },
-          label: { show: false },
-          labelLine: { show: false },
-          emphasis: {
-            scale: true,
-            scaleSize: 4,
-          },
-          data: pieData,
+          data: collapsed.map((s, idx) => ({
+            value: s.value,
+            itemStyle: { color: s.key === 'other' ? rt.colors.neutral : sliceColor(s.key, idx) },
+          })),
         },
       ],
     },
@@ -776,13 +1460,15 @@ function buildPieOption(
 
 function buildHeatmapOption(
   data: ChartBlockData,
-  theme: ChartTheme,
-  timezone: string | undefined,
-  compact?: boolean,
-  exportMode = false,
+  theme: ChartTheme | ReportChartTheme,
+  opts: CompileChartOpts,
 ): CompiledChartOption | null {
   const pts = data.points ?? [];
   if (pts.length === 0) return null;
+
+  const rt = resolveReportTheme(theme, opts.mode, opts.exportMode);
+  const isStatic = rt.mode === 'print-a4' || rt.mode === 'slide-16x9';
+  const { timezone, compact } = opts;
 
   const xs: string[] = [];
   const ys: string[] = [];
@@ -794,9 +1480,11 @@ function buildHeatmapOption(
   }
   const xIndex = new Map(xs.map((x, idx) => [x, idx]));
   const yIndex = new Map(ys.map((y, idx) => [y, idx]));
-  const formatX = (value: string) => data.time_x && Number.isFinite(Number(value))
-    ? formatTimePoint(Number(value), timezone, Number(xs.at(-1)) - Number(xs[0]) > 20 * 3_600_000)
-    : value;
+  const spanMs = xs.length > 1 ? Math.abs(Number(xs[xs.length - 1]) - Number(xs[0])) : 0;
+  const formatX = (value: string) =>
+    data.time_x && Number.isFinite(Number(value))
+      ? formatTimePoint(Number(value), timezone, spanMs || 3_600_000)
+      : value;
 
   const vals: number[] = [];
   const matrixData: [number, number, number][] = [];
@@ -809,27 +1497,30 @@ function buildHeatmapOption(
   if (matrixData.length === 0) return null;
   const minVal = Math.min(...vals);
   const maxVal = Math.max(...vals, minVal + 1e-6);
+  const scale = pickScale(vals, data.unit ?? '');
 
   return {
     needsSankey: false,
-    height: Math.max(compact ? 185 : 220, Math.min(360, ys.length * 26 + 70)),
+    height: Math.max(compact ? 190 : 228, Math.min(360, ys.length * 26 + 70)),
     summaryText: `${xs.length} × ${ys.length} heatmap`,
     option: {
-      animation: exportMode ? false : undefined,
-      tooltip: {
-        ...baseTooltip(theme),
-        trigger: 'item',
-        formatter: (raw: unknown) => {
-          const item = raw as { value?: [number, number, number] };
-          const [xi, yi, val] = item.value ?? [0, 0, 0];
-          const formatted = formatMetricValue(val, data.unit);
-          return `${safeRichText(formatX(xs[xi] ?? ''))} · ${safeRichText(ys[yi] ?? '')}\n${safeRichText(formatted)}`;
-        },
-      },
+      animation: isStatic ? false : undefined,
+      tooltip: isStatic
+        ? { show: false }
+        : {
+            ...baseTooltip(rt),
+            trigger: 'item',
+            formatter: (raw: unknown) => {
+              const item = raw as { value?: [number, number, number] };
+              const [xi, yi, val] = item.value ?? [0, 0, 0];
+              const formatted = formatScaledValue(val, scale, true);
+              return `${safeRichText(formatX(xs[xi] ?? ''))} · ${safeRichText(ys[yi] ?? '')}\n${safeRichText(formatted)}`;
+            },
+          },
       grid: {
         top: 12,
         right: 16,
-        bottom: 42,
+        bottom: 46,
         left: 10,
         outerBoundsMode: 'same',
         outerBoundsContain: 'axisLabel',
@@ -837,18 +1528,23 @@ function buildHeatmapOption(
       xAxis: {
         type: 'category',
         data: xs,
-        axisLine: { lineStyle: { color: theme.line } },
+        axisLine: { lineStyle: { color: rt.colors.axis } },
         axisTick: { show: false },
         splitArea: { show: false },
-        axisLabel: { color: theme.dim, fontFamily: theme.fontMono, fontSize: exportMode ? 12 : 10, hideOverlap: true, formatter: formatX },
+        axisLabel: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.tick, hideOverlap: true, formatter: formatX },
       },
       yAxis: {
         type: 'category',
         data: ys,
-        axisLine: { lineStyle: { color: theme.line } },
+        axisLine: { lineStyle: { color: rt.colors.axis } },
         axisTick: { show: false },
         splitArea: { show: false },
-        axisLabel: { color: theme.muted, fontFamily: theme.fontSans, fontSize: exportMode ? 12 : 11, width: 100, overflow: 'truncate' },
+        axisLabel: {
+          color: rt.colors.text,
+          fontFamily: rt.fontFamily,
+          fontSize: rt.fontSize.label,
+          formatter: (val: string) => safeRichText(middleEllipsis(val, 18)),
+        },
       },
       visualMap: {
         min: minVal,
@@ -857,11 +1553,11 @@ function buildHeatmapOption(
         left: 'center',
         bottom: 0,
         itemWidth: 10,
-        itemHeight: 96,
-        text: [formatMetricValue(maxVal, data.unit), formatMetricValue(minVal, data.unit)],
-        textStyle: { color: theme.dim, fontFamily: theme.fontMono, fontSize: exportMode ? 11 : 10 },
+        itemHeight: 112,
+        text: [formatScaledValue(maxVal, scale, true), formatScaledValue(minVal, scale, true)],
+        textStyle: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.annotation },
         inRange: {
-          color: data.palette === 'heat' ? [theme.panel2, theme.accent] : [theme.panel2, theme.accent, theme.warn, theme.danger],
+          color: rt.colors.sequential,
         },
       },
       series: [
@@ -869,13 +1565,13 @@ function buildHeatmapOption(
           type: 'heatmap',
           data: matrixData,
           itemStyle: {
-            borderColor: theme.bg,
+            borderColor: rt.colors.background,
             borderWidth: 1.5,
-            borderRadius: 2,
+            borderRadius: 0,
           },
           emphasis: {
             itemStyle: {
-              borderColor: theme.text,
+              borderColor: rt.colors.text,
               borderWidth: 1,
             },
           },
@@ -885,79 +1581,132 @@ function buildHeatmapOption(
   };
 }
 
+/** §3.6: Replaces gauge/progress with a horizontal Bullet Bar (big number + 0–100% bar + 80/90 ticks). */
 function buildGaugeOption(
   data: ChartBlockData,
-  kind: 'gauge' | 'progress',
-  theme: ChartTheme,
-  compact?: boolean,
-  exportMode = false,
+  theme: ChartTheme | ReportChartTheme,
+  opts: CompileChartOpts,
 ): CompiledChartOption | null {
   const field = data.field;
   if (!field || field.state !== 'ok' || typeof field.value !== 'number') return null;
 
+  const rt = resolveReportTheme(theme, opts.mode, opts.exportMode);
+  const isStatic = rt.mode === 'print-a4' || rt.mode === 'slide-16x9';
+  const isSlide = rt.mode === 'slide-16x9';
   const raw = field.value;
   const unit = field.unit || data.unit;
   const pct = Math.max(0, Math.min(100, unit === 'ratio' ? raw * 100 : raw));
   const threshold = resolveThreshold(data);
   const thrPct = threshold === null ? null : unit === 'ratio' ? threshold * 100 : threshold;
 
-  let toneColor = theme.ok;
-  if (thrPct !== null) {
-    if (pct >= thrPct) toneColor = theme.danger;
-    else if (pct >= thrPct * 0.8) toneColor = theme.warn;
-  } else {
-    toneColor = data.palette === 'capacity' ? theme.ok : theme.accent;
-  }
+  const badMark = thrPct ?? 90;
+  const warnMark = thrPct !== null ? thrPct * 0.85 : 80;
+  let barColor = rt.colors.categorical[0];
+  if (pct >= badMark) barColor = rt.colors.bad;
+  else if (pct >= warnMark) barColor = rt.colors.warn;
 
   const formattedVal = formatMetricValue(raw, unit);
-  const startAngle = kind === 'progress' ? 180 : 210;
-  const endAngle = kind === 'progress' ? 0 : -30;
+  const markTicks = thrPct !== null
+    ? [
+        {
+          xAxis: thrPct,
+          lineStyle: { color: rt.colors.bad, type: [4, 3], width: isSlide ? 1.5 : 1 },
+          label: {
+            show: true,
+            position: 'end' as const,
+            formatter: () => `${Math.round(thrPct)}%`,
+            color: rt.colors.bad,
+            fontFamily: rt.fontFamily,
+            fontSize: rt.fontSize.annotation,
+          },
+        },
+      ]
+    : [
+        {
+          xAxis: 80,
+          lineStyle: { color: rt.colors.warn, type: [4, 3], width: 1 },
+          label: {
+            show: true,
+            position: 'end' as const,
+            formatter: () => '80%',
+            color: rt.colors.warn,
+            fontFamily: rt.fontFamily,
+            fontSize: rt.fontSize.annotation,
+          },
+        },
+        {
+          xAxis: 90,
+          lineStyle: { color: rt.colors.bad, type: [4, 3], width: 1 },
+          label: {
+            show: true,
+            position: 'end' as const,
+            formatter: () => '90%',
+            color: rt.colors.bad,
+            fontFamily: rt.fontFamily,
+            fontSize: rt.fontSize.annotation,
+          },
+        },
+      ];
 
   return {
     needsSankey: false,
-    height: compact ? 165 : 196,
+    height: opts.compact ? 96 : 112,
     summaryText: formattedVal,
     option: {
-      animation: exportMode ? false : undefined,
-      tooltip: {
-        ...baseTooltip(theme),
-        trigger: 'item',
-        formatter: () => safeRichText(formattedVal),
+      animation: isStatic ? false : undefined,
+      tooltip: isStatic
+        ? { show: false }
+        : {
+            ...baseTooltip(rt),
+            trigger: 'item',
+            formatter: () => safeRichText(formattedVal),
+          },
+      grid: { top: 22, right: isSlide ? 96 : 84, bottom: 26, left: 10 },
+      xAxis: {
+        type: 'value',
+        min: 0,
+        max: 100,
+        splitNumber: 4,
+        axisLine: { lineStyle: { color: rt.colors.axis } },
+        axisTick: { show: true, length: 4, lineStyle: { color: rt.colors.axis } },
+        splitLine: { show: false },
+        axisLabel: {
+          color: rt.colors.muted,
+          fontFamily: rt.fontFamily,
+          fontSize: rt.fontSize.tick,
+          formatter: (val: number) => `${val}%`,
+        },
+      },
+      yAxis: {
+        type: 'category',
+        data: [''],
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { show: false },
       },
       series: [
         {
-          type: 'gauge',
-          startAngle,
-          endAngle,
-          min: 0,
-          max: 100,
-          center: ['50%', kind === 'progress' ? '68%' : '56%'],
-          radius: kind === 'progress' ? '92%' : '86%',
-          progress: {
+          type: 'bar',
+          barWidth: isSlide ? 22 : 18,
+          showBackground: true,
+          backgroundStyle: { color: rt.colors.grid, borderRadius: 0 },
+          itemStyle: { color: barColor, borderRadius: 0 },
+          label: {
             show: true,
-            width: 12,
-            roundCap: true,
-            itemStyle: { color: toneColor },
-          },
-          axisLine: {
-            roundCap: true,
-            lineStyle: { width: 12, color: [[1, theme.panel2]] },
-          },
-          pointer: { show: false },
-          axisTick: { show: false },
-          splitLine: { show: false },
-          axisLabel: { show: false },
-          title: { show: false },
-          detail: {
-            valueAnimation: !exportMode,
-            offsetCenter: [0, kind === 'progress' ? '-12%' : '4%'],
-            fontSize: exportMode ? 24 : 22,
+            position: 'right' as const,
+            distance: 10,
+            color: barColor === rt.colors.categorical[0] ? rt.colors.text : barColor,
+            fontFamily: rt.fontFamily,
+            fontSize: isSlide ? 20 : 18,
             fontWeight: 600,
-            fontFamily: theme.fontMono,
-            color: theme.text,
             formatter: () => safeRichText(formattedVal),
           },
-          data: [{ value: pct }],
+          markLine: {
+            silent: true,
+            symbol: 'none',
+            data: markTicks,
+          },
+          data: [pct],
         },
       ],
     },
@@ -966,17 +1715,21 @@ function buildGaugeOption(
 
 function buildScatterOption(
   data: ChartBlockData,
-  theme: ChartTheme,
-  timezone: string | undefined,
-  compact?: boolean,
-  exportMode = false,
+  theme: ChartTheme | ReportChartTheme,
+  opts: CompileChartOpts,
 ): CompiledChartOption | null {
   const pts = data.points ?? [];
   if (pts.length === 0) return null;
 
-  const numericX = pts.every((p) => typeof p.x === 'number' && Number.isFinite(p.x));
-  const numericY = pts.every((p) => typeof p.y === 'number' && Number.isFinite(p.y));
-  const timeX = numericX && pts.some((p) => (p.x as number) > 1e11);
+  const rt = resolveReportTheme(theme, opts.mode, opts.exportMode);
+  const isStatic = rt.mode === 'print-a4' || rt.mode === 'slide-16x9';
+  const { timezone, compact } = opts;
+
+  const numericX = pts.every(p => typeof p.x === 'number' && Number.isFinite(p.x));
+  const numericY = pts.every(p => typeof p.y === 'number' && Number.isFinite(p.y));
+  const timeX = numericX && pts.some(p => (p.x as number) > 1e11);
+  const yNums = numericY ? pts.map(p => Number(p.y)) : [];
+  const yScale = numericY ? pickScale(yNums, data.unit ?? '') : null;
 
   const grouped = new Map<string, typeof pts>();
   for (const p of pts) {
@@ -987,92 +1740,92 @@ function buildScatterOption(
   }
   const seriesEntries = [...grouped.entries()];
   const showLegend = seriesEntries.length > 1;
-  const maxWeight = Math.max(
-    1,
-    ...pts.map((p) => (typeof p.value === 'number' && p.value > 0 ? p.value : 1)),
-  );
+  const maxWeight = Math.max(1, ...pts.map(p => (typeof p.value === 'number' && p.value > 0 ? p.value : 1)));
+  const spanMs = timeX && pts.length > 1
+    ? Math.max(...pts.map(p => Number(p.x))) - Math.min(...pts.map(p => Number(p.x)))
+    : 3_600_000;
 
   return {
     needsSankey: false,
-    height: compact ? 190 : 236,
+    height: compact ? 200 : 244,
     summaryText: `${pts.length} points across ${seriesEntries.length} series`,
     option: {
-      animation: exportMode ? false : undefined,
-      color: theme.series,
-      tooltip: {
-        ...baseTooltip(theme),
-        trigger: 'item',
-        formatter: (raw: unknown) => {
-          const item = raw as { seriesName?: string; value?: [string | number, string | number, string?] };
-          const [xv, yv, label] = item.value ?? ['', ''];
-          const xText =
-            timeX && typeof xv === 'number'
-              ? formatClock(new Date(xv).toISOString(), timezone, true)
-              : String(xv);
-          const yText = typeof yv === 'number' ? formatMetricValue(yv, data.unit) : String(yv);
-          const head = label ? `${safeRichText(label)}\n` : showLegend && item.seriesName ? `${safeRichText(item.seriesName)}\n` : '';
-          return `${head}${safeRichText(xText)}, ${safeRichText(yText)}`;
-        },
-      },
+      animation: isStatic ? false : undefined,
+      color: rt.colors.categorical,
+      tooltip: isStatic
+        ? { show: false }
+        : {
+            ...baseTooltip(rt),
+            trigger: 'item',
+            formatter: (raw: unknown) => {
+              const item = raw as { seriesName?: string; value?: [string | number, string | number, string?] };
+              const [xv, yv, label] = item.value ?? ['', ''];
+              const xText =
+                timeX && typeof xv === 'number'
+                  ? formatTimePoint(xv, timezone, spanMs)
+                  : String(xv);
+              const yText = typeof yv === 'number' && yScale ? formatScaledValue(yv, yScale, true) : String(yv);
+              const head = label ? `${safeRichText(label)}\n` : showLegend && item.seriesName ? `${safeRichText(item.seriesName)}\n` : '';
+              return `${head}${safeRichText(xText)}, ${safeRichText(yText)}`;
+            },
+          },
       legend: showLegend
         ? {
-            top: 0,
+            bottom: 0,
             left: 0,
             type: 'scroll',
             itemWidth: 10,
             itemHeight: 10,
-            textStyle: { color: theme.muted, fontFamily: theme.fontSans, fontSize: 11 },
+            textStyle: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.label },
           }
         : undefined,
       grid: {
-        top: showLegend ? 32 : 16,
-        right: 16,
-        bottom: 24,
-        left: 10,
+        top: yScale?.unit ? 26 : 14,
+        right: rt.grid.right,
+        bottom: showLegend ? 44 : rt.grid.bottom,
+        left: rt.grid.left,
         outerBoundsMode: 'same',
         outerBoundsContain: 'axisLabel',
       },
       xAxis: {
         type: numericX ? (timeX ? 'time' : 'value') : 'category',
-        axisLine: { lineStyle: { color: theme.line } },
-        axisTick: { lineStyle: { color: theme.lineStrong } },
-        splitLine: { lineStyle: { color: theme.gridLine ?? theme.panel2, type: exportMode ? 'solid' : 'dashed' } },
+        axisLine: { lineStyle: { color: rt.colors.axis } },
+        axisTick: { show: true, length: 4, lineStyle: { color: rt.colors.axis } },
+        splitLine: { show: false },
         axisLabel: {
-          color: theme.dim,
-          fontFamily: theme.fontMono,
-          fontSize: exportMode ? 12 : 10,
+          color: rt.colors.muted,
+          fontFamily: rt.fontFamily,
+          fontSize: rt.fontSize.tick,
           hideOverlap: true,
-          formatter: timeX
-            ? (val: number) => safeRichText(formatTimePoint(val, timezone, true))
-            : undefined,
+          formatter: timeX ? (val: number) => safeRichText(formatTimePoint(val, timezone, spanMs)) : undefined,
         },
       },
       yAxis: {
         type: numericY ? 'value' : 'category',
+        name: yScale?.unit || undefined,
+        nameTextStyle: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.tick },
         minInterval: numericY ? valueAxisInterval(data.unit) : undefined,
         axisLine: { show: false },
         axisTick: { show: false },
-        splitLine: { lineStyle: { color: theme.gridLine ?? theme.panel2, type: exportMode ? 'solid' : 'dashed' } },
+        splitLine: { lineStyle: { color: rt.colors.grid, type: 'solid', width: rt.mode === 'print-a4' ? 0.67 : 1 } },
         axisLabel: {
-          color: theme.dim,
-          fontFamily: theme.fontMono,
-          fontSize: exportMode ? 12 : 10,
-          formatter: numericY
-            ? (val: number) => safeRichText(formatMetricValue(val, data.unit))
-            : undefined,
+          color: rt.colors.muted,
+          fontFamily: rt.fontFamily,
+          fontSize: rt.fontSize.tick,
+          formatter: numericY && yScale ? (val: number) => safeRichText(formatScaledValue(val, yScale, false)) : undefined,
         },
       },
       series: seriesEntries.map(([name, group], idx) => ({
         name,
         type: 'scatter',
-        itemStyle: { color: seriesColor(theme, idx), opacity: 0.85 },
+        itemStyle: { color: rt.colors.categorical[idx % rt.colors.categorical.length], opacity: 0.85 },
         symbolSize: (val: unknown) => {
           const tuple = val as [unknown, unknown, unknown, number?];
           const w = tuple?.[3];
           if (typeof w !== 'number' || w <= 0) return 8;
           return 6 + Math.round((w / maxWeight) * 14);
         },
-        data: group.map((p) => [p.x, p.y, p.label ?? '', p.value ?? 0]),
+        data: group.map(p => [p.x, p.y, p.label ?? '', p.value ?? 0]),
       })),
     },
   };
@@ -1080,15 +1833,16 @@ function buildScatterOption(
 
 function buildSankeyOption(
   data: ChartBlockData,
-  theme: ChartTheme,
-  compact?: boolean,
-  exportMode = false,
+  theme: ChartTheme | ReportChartTheme,
+  opts: CompileChartOpts,
 ): CompiledChartOption | null {
   const rawLinks = data.links ?? [];
   if (rawLinks.length === 0) return null;
 
+  const rt = resolveReportTheme(theme, opts.mode, opts.exportMode);
+  const isStatic = rt.mode === 'print-a4' || rt.mode === 'slide-16x9';
+
   const nodeNames = new Set<string>(data.nodes ?? []);
-  // Deduplicate edges and prevent cycles so ECharts sankey layout remains DAG-safe.
   const agg = new Map<string, number>();
   for (const link of rawLinks) {
     if (!link.from || !link.to || link.from === link.to || link.value <= 0) continue;
@@ -1131,31 +1885,33 @@ function buildSankeyOption(
 
   const nodes = [...nodeNames].map((name, idx) => ({
     name,
-    itemStyle: { color: seriesColor(theme, idx), borderColor: theme.line },
+    itemStyle: { color: rt.colors.categorical[idx % rt.colors.categorical.length], borderColor: rt.colors.axis },
   }));
 
   return {
     needsSankey: true,
-    height: Math.max(compact ? 200 : 248, Math.min(380, nodes.length * 24 + 40)),
+    height: Math.max(opts.compact ? 200 : 248, Math.min(380, nodes.length * 24 + 40)),
     summaryText: `${nodes.length} nodes, ${links.length} flows`,
     option: {
-      animation: exportMode ? false : undefined,
-      tooltip: {
-        ...baseTooltip(theme),
-        trigger: 'item',
-        formatter: (raw: unknown) => {
-          const item = raw as {
-            dataType?: 'node' | 'edge';
-            name?: string;
-            value?: number;
-            data?: { source?: string; target?: string; value?: number };
-          };
-          if (item.dataType === 'edge' && item.data) {
-            return `${safeRichText(item.data.source || '')} -> ${safeRichText(item.data.target || '')}\n${formatNumber(item.data.value ?? 0)}`;
-          }
-          return `${safeRichText(item.name || '')}\n${formatNumber(item.value ?? 0)}`;
-        },
-      },
+      animation: isStatic ? false : undefined,
+      tooltip: isStatic
+        ? { show: false }
+        : {
+            ...baseTooltip(rt),
+            trigger: 'item',
+            formatter: (raw: unknown) => {
+              const item = raw as {
+                dataType?: 'node' | 'edge';
+                name?: string;
+                value?: number;
+                data?: { source?: string; target?: string; value?: number };
+              };
+              if (item.dataType === 'edge' && item.data) {
+                return `${safeRichText(item.data.source || '')} -> ${safeRichText(item.data.target || '')}\n${formatNumber(item.data.value ?? 0)}`;
+              }
+              return `${safeRichText(item.name || '')}\n${formatNumber(item.value ?? 0)}`;
+            },
+          },
       series: [
         {
           type: 'sankey',
@@ -1172,9 +1928,9 @@ function buildSankeyOption(
             opacity: 0.35,
           },
           label: {
-            color: theme.muted,
-            fontFamily: theme.fontSans,
-            fontSize: 11,
+            color: rt.colors.text,
+            fontFamily: rt.fontFamily,
+            fontSize: rt.fontSize.label,
           },
           data: nodes,
           links,
@@ -1185,13 +1941,15 @@ function buildSankeyOption(
 }
 
 function containsFunction(value: unknown): boolean {
-  return typeof value === 'function'
-    || (typeof value === 'object' && value !== null && Object.values(value).some(containsFunction));
+  return (
+    typeof value === 'function' ||
+    (typeof value === 'object' && value !== null && Object.values(value).some(containsFunction))
+  );
 }
 
 export function compileChartOption(
   data: ChartBlockData,
-  theme: ChartTheme,
+  theme: ChartTheme | ReportChartTheme,
   opts: CompileChartOpts,
 ): CompiledChartOption | null {
   if (containsFunction(data)) return null;
@@ -1202,22 +1960,21 @@ export function compileChartOption(
     case 'area':
       return buildLineOrAreaOption(data, true, theme, opts);
     case 'bar':
-      return buildBarOption(data, Boolean(data.stack), theme, opts.compact, opts.exportMode);
+      return buildBarOption(data, Boolean(data.stack), theme, opts);
     case 'stacked_bar':
-      return buildBarOption(data, true, theme, opts.compact, opts.exportMode);
+      return buildBarOption(data, true, theme, opts);
     case 'pie':
-      return buildPieOption(data, false, theme, opts.resolveSliceLabel, opts.compact, opts.exportMode);
     case 'donut':
-      return buildPieOption(data, true, theme, opts.resolveSliceLabel, opts.compact, opts.exportMode);
+      return buildPieOption(data, theme, opts);
     case 'heatmap':
-      return buildHeatmapOption(data, theme, opts.timezone, opts.compact, opts.exportMode);
+      return buildHeatmapOption(data, theme, opts);
     case 'gauge':
     case 'progress':
-      return buildGaugeOption(data, kind, theme, opts.compact, opts.exportMode);
+      return buildGaugeOption(data, theme, opts);
     case 'scatter':
-      return buildScatterOption(data, theme, opts.timezone, opts.compact, opts.exportMode);
+      return buildScatterOption(data, theme, opts);
     case 'sankey':
-      return buildSankeyOption(data, theme, opts.compact, opts.exportMode);
+      return buildSankeyOption(data, theme, opts);
     default:
       return null;
   }

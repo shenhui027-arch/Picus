@@ -1,69 +1,9 @@
-/* Print & presentation-slide layout stylesheet (paired with ReportPrintView.tsx & exportStyles.css). */
+/* Print & presentation-slide layout stylesheet (paired with ReportPrintView.tsx & exportStyles.css).
+   Light-theme tokens (.report-theme-light) live once in web/src/styles.css. */
 
 .report-static button {
   cursor: default;
   pointer-events: none;
-}
-
-.report-theme-light {
-  --color-bg: #ffffff;
-  --color-sidebar: #f8fafc;
-  --color-panel: #ffffff;
-  --color-panel-2: #f1f5f9;
-  --color-line: #e2e8f0;
-  --color-line-strong: #cbd5e1;
-  --color-fg: #0f172a;
-  --color-muted: #475569;
-  --color-dim: #64748b;
-  --color-accent: #4f46e5;
-  --color-accent-fg: #4f46e5;
-  --color-accent-soft: #eef2ff;
-  --color-accent-text: #4338ca;
-  --color-ok: #059669;
-  --color-ok-soft: #ecfdf5;
-  --color-ok-line: #a7f3d0;
-  --color-warn: #d97706;
-  --color-warn-soft: #fffbeb;
-  --color-bad: #dc2626;
-  --color-bad-soft: #fef2f2;
-  --color-bad-line: #fecaca;
-  --color-bad-text: #b91c1c;
-  --color-info: #2563eb;
-  --color-info-soft: #eff6ff;
-  --color-selected: #eef2ff;
-  --color-code-bg: #f8fafc;
-  --color-code-fg: #1e293b;
-  --color-mark: #fef08a;
-  --color-bar: #64748b;
-  --color-series-1: #2563eb;
-  --color-series-2: #059669;
-  --color-series-3: #d97706;
-  --color-series-4: #7c3aed;
-  --color-series-5: #dc2626;
-  --color-series-6: #0891b2;
-  --color-topo-app-bg: #ffedd5;
-  --color-topo-app-line: #ea580c;
-  --color-topo-app-fg: #7c2d12;
-  --color-topo-svc-bg: #e0e7ff;
-  --color-topo-svc-line: #4f46e5;
-  --color-topo-svc-fg: #312e81;
-  --color-topo-wl-bg: #cffafe;
-  --color-topo-wl-line: #0891b2;
-  --color-topo-wl-fg: #164e63;
-  --color-topo-mw-bg: #d1fae5;
-  --color-topo-mw-line: #059669;
-  --color-topo-mw-fg: #064e3b;
-  --color-topo-dev-bg: #f1f5f9;
-  --color-topo-dev-line: #64748b;
-  --color-topo-dev-fg: #1e293b;
-  --color-topo-net-bg: #f4f4f5;
-  --color-topo-net-line: #71717a;
-  --color-topo-net-fg: #27272a;
-  --color-topo-card: #f8fafc;
-  --color-topo-card-line: #cbd5e1;
-  --color-topo-flow: #64748b;
-  color: var(--color-fg);
-  background: var(--color-bg);
 }
 
 .report-ssr-chart svg {
@@ -154,47 +94,6 @@
     color: #0f172a !important;
   }
 
-  :root {
-    --color-bg: #ffffff;
-    --color-sidebar: #f8fafc;
-    --color-panel: #ffffff;
-    --color-panel-2: #f1f5f9;
-    --color-line: #e2e8f0;
-    --color-line-strong: #cbd5e1;
-    --color-fg: #0f172a;
-    --color-muted: #475569;
-    --color-dim: #64748b;
-    --color-accent: #4f46e5;
-    --color-accent-fg: #4f46e5;
-    --color-accent-soft: #eef2ff;
-    --color-accent-text: #4338ca;
-    --color-ok: #059669;
-    --color-ok-soft: #ecfdf5;
-    --color-ok-line: #a7f3d0;
-    --color-warn: #d97706;
-    --color-warn-soft: #fffbeb;
-    --color-bad: #dc2626;
-    --color-bad-soft: #fef2f2;
-    --color-bad-line: #fecaca;
-    --color-bad-text: #b91c1c;
-    --color-info: #2563eb;
-    --color-info-soft: #eff6ff;
-    --color-selected: #eef2ff;
-    --color-code-bg: #f8fafc;
-    --color-code-fg: #1e293b;
-    --color-mark: #fef08a;
-    --color-bar: #64748b;
-    --color-topo-card: #f8fafc;
-    --color-topo-card-line: #cbd5e1;
-    --color-topo-flow: #64748b;
-    --color-series-1: #2563eb;
-    --color-series-2: #059669;
-    --color-series-3: #d97706;
-    --color-series-4: #7c3aed;
-    --color-series-5: #dc2626;
-    --color-series-6: #0891b2;
-  }
-
   * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
@@ -271,7 +170,7 @@
   }
 
   .report-print-sheet .report-chart-grid {
-    stroke: #e2e8f0;
+    stroke: var(--chart-grid, #e8edf3);
     stroke-width: 0.75px;
     stroke-dasharray: none;
     vector-effect: non-scaling-stroke;

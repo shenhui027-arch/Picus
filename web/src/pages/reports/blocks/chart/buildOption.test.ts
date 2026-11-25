@@ -1,7 +1,9 @@
 import { expect, it, vi } from 'vitest';
 import { readChartTheme } from '../../../../ui/chart/theme';
+import { formatMetricValue, formatRelativePercent, formatScaledValue, formatSignedDelta, pickScale } from '../../format';
 import type { ChartBlockData, ChartKind } from '../../types';
-import { compileChartOption } from './buildOption';
+import { compileChartOption, insertGapNulls, type ChartBlockDataExt } from './buildOption';
+import { classifySeries, reportChartTheme } from './reportChartTheme';
 import { renderSingleChartSvg } from './ssrChart';
 
 vi.mock('../../../../i18n', () => ({ default: { language: 'en' } }));
@@ -18,7 +20,7 @@ it('compiles only supported chart kinds and ignores raw options while rejecting 
   const compiled = compileChartOption(data, theme, opts);
   expect(compiled?.option).toMatchObject({
     tooltip: { renderMode: 'richText', formatter: expect.any(Function) },
-    series: [{ type: 'bar', data: [42] }],
+    series: [{ type: 'bar', data: [42], itemStyle: { borderRadius: 0 } }],
   });
   expect(compiled?.option).not.toHaveProperty('graphic');
 
@@ -27,35 +29,76 @@ it('compiles only supported chart kinds and ignores raw options while rejecting 
   expect(compileChartOption(withCallback, theme, opts)).toBeNull();
   expect(callback).not.toHaveBeenCalled();
 
-  const withUnknownKind = { ...data, kind: 'custom' as ChartKind, series: [{ label: 'checkout', points: [[0, 42]] as [number, number][] }] };
+  const withUnknownKind = {
+    ...data,
+    kind: 'custom' as ChartKind,
+    series: [{ label: 'checkout', points: [[0, 42]] as [number, number][] }],
+  };
   expect(compileChartOption(withUnknownKind, theme, opts)).toBeNull();
 });
 
-it('uses the preset axes and colors and leaves missing observations out of the heatmap', () => {
-  const theme = readChartTheme();
+it('renders dual-unit series as stacked sub-grids with non-semantic categorical colors and single-hue heatmap', () => {
+  const rt = reportChartTheme('screen-dark');
   const opts = { timezone: 'Asia/Shanghai', resolveSliceLabel: () => '' };
-  const chart = compileChartOption({
-    kind: 'line', palette: 'signals', axis_units: ['ratio', 's'], series: [
-      { label: 'Errors', unit: 'ratio', points: [[1000, 0.01], [2000, null]] },
-      { label: 'Latency', unit: 's', axis: 1, points: [[1000, 0.23], [2000, 0.25]] },
-    ],
-  }, theme, opts);
+  const base = 1763956800000;
+  const chart = compileChartOption(
+    {
+      kind: 'line',
+      palette: 'signals',
+      axis_units: ['ratio', 's'],
+      series: [
+        {
+          label: 'Errors',
+          unit: 'ratio',
+          points: [
+            [base, 0.01],
+            [base + 60_000, 0.02],
+            [base + 120_000, 0.015],
+          ],
+        },
+        {
+          label: 'Latency',
+          unit: 's',
+          axis: 1,
+          points: [
+            [base, 0.23],
+            [base + 60_000, 0.25],
+            [base + 120_000, 0.24],
+          ],
+        },
+      ],
+    },
+    rt,
+    opts,
+  );
   expect(chart?.option).toMatchObject({
-    yAxis: [{ name: '%', position: 'left' }, { name: 's', position: 'right' }],
+    grid: [expect.any(Object), expect.any(Object)],
+    yAxis: [
+      { name: '%', gridIndex: 0 },
+      { name: 'ms', gridIndex: 1 },
+    ],
     series: [
-      { yAxisIndex: 0, data: [[1000, 0.01], [2000, null]], lineStyle: { color: theme.danger } },
-      { yAxisIndex: 1, data: [[1000, 0.23], [2000, 0.25]], lineStyle: { color: theme.accent } },
+      { type: 'line', yAxisIndex: 0, xAxisIndex: 0, lineStyle: { color: rt.colors.categorical[0] } },
+      { type: 'line', yAxisIndex: 1, xAxisIndex: 1, lineStyle: { color: rt.colors.categorical[1] } },
     ],
   });
-  const heatmap = compileChartOption({
-    kind: 'heatmap', palette: 'heat', time_x: true, points: [
-      { x: 1763956800000, y: '≤ 0.5', value: 7 },
-      { x: 1763956800000, y: '≤ +Inf', value: 10 },
-      { x: 1763956860000, y: '≤ 0.5' },
-    ],
-  }, theme, opts);
+
+  const heatmap = compileChartOption(
+    {
+      kind: 'heatmap',
+      palette: 'heat',
+      time_x: true,
+      points: [
+        { x: 1763956800000, y: '≤ 0.5', value: 7 },
+        { x: 1763956800000, y: '≤ +Inf', value: 10 },
+        { x: 1763956860000, y: '≤ 0.5' },
+      ],
+    },
+    rt,
+    opts,
+  );
   expect(heatmap?.option).toMatchObject({
-    visualMap: { inRange: { color: [theme.panel2, theme.accent] } },
+    visualMap: { inRange: { color: rt.colors.sequential } },
     series: [{ data: [[0, 0, 7], [0, 1, 10]] }],
   });
 });
@@ -63,9 +106,17 @@ it('uses the preset axes and colors and leaves missing observations out of the h
 it('uses integer intervals on the value axis of count charts', () => {
   const theme = readChartTheme();
   const opts = { resolveSliceLabel: () => '' };
-  const chart = compileChartOption({
-    kind: 'bar', categories: [{ label: '11-23', unit: 'count', value: 0 }, { label: '11-24', unit: 'count', value: 1 }],
-  }, theme, opts);
+  const chart = compileChartOption(
+    {
+      kind: 'bar',
+      categories: [
+        { label: '11-23', unit: 'count', value: 0 },
+        { label: '11-24', unit: 'count', value: 1 },
+      ],
+    },
+    theme,
+    opts,
+  );
   expect(chart?.option).toMatchObject({ yAxis: { minInterval: 1 } });
 });
 
@@ -73,20 +124,253 @@ it('keeps interior nulls in the chart and draws separate segments in static expo
   const start = 1763956800000;
   const at = (minute: number) => start + 60_000 * minute;
   const data: ChartBlockData = {
-    kind: 'line', palette: 'signals', axis_units: ['ratio', 'ms'], series: [
-      { label: 'Errors', unit: 'ratio', points: [[at(0), 0], [at(9), 0], [at(10), null], [at(20), 0], [at(30), 0]] },
-      { label: 'P99', unit: 'ms', axis: 1, points: [[at(0), 210], [at(9), 240], [at(10), null], [at(20), 320], [at(30), 420]] },
+    kind: 'line',
+    palette: 'signals',
+    axis_units: ['ratio', 'ms'],
+    series: [
+      {
+        label: 'Errors',
+        unit: 'ratio',
+        points: [
+          [at(0), 0],
+          [at(9), 0],
+          [at(10), null],
+          [at(20), 0],
+          [at(30), 0],
+        ],
+      },
+      {
+        label: 'P99',
+        unit: 'ms',
+        axis: 1,
+        points: [
+          [at(0), 210],
+          [at(9), 240],
+          [at(10), null],
+          [at(20), 320],
+          [at(30), 420],
+        ],
+      },
     ],
   };
   const opts = { resolveSliceLabel: () => '' };
-  const compiled = compileChartOption(data, readChartTheme(), opts);
+  const compiled = compileChartOption(data, reportChartTheme('screen-dark'), opts);
   expect(compiled?.option).toMatchObject({
     series: data.series!.map(s => ({ connectNulls: false, data: s.points })),
   });
 
   const rendered = await renderSingleChartSvg(data, { theme: 'light', width: 720, ...opts });
   expect(rendered?.svg).toBeDefined();
-  const segments = Array.from(rendered!.svg.matchAll(/<path\b[^>]*\bd="([^"]+)"[^>]*\bstroke-width="2\.4"/g),
-    path => path[1].match(/M/g)?.length);
+  const segments = Array.from(
+    rendered!.svg.matchAll(/<path\b[^>]*\bd="([^"]+)"[^>]*\bstroke-width="1\.67"/g),
+    path => path[1].match(/M/g)?.length,
+  );
   expect(segments).toEqual([2, 2]);
+});
+
+it('provides reportChartTheme across all modes with >=11px screen fonts and non-semantic categorical colors', () => {
+  const modes = ['screen-dark', 'screen-light', 'print-a4', 'slide-16x9'] as const;
+  const forbiddenStatusColors = new Set(['#4ade80', '#0b7a53', '#fbbf24', '#b45309', '#f87171', '#c62828', '#dc2626', '#059669', '#d97706']);
+  for (const mode of modes) {
+    const t = reportChartTheme(mode);
+    expect(t.fontSize.tick).toBeGreaterThanOrEqual(11);
+    expect(t.fontSize.label).toBeGreaterThanOrEqual(11);
+    expect(t.fontSize.annotation).toBeGreaterThanOrEqual(11);
+    expect(t.colors.categorical).toHaveLength(5);
+    for (const c of t.colors.categorical) {
+      expect(forbiddenStatusColors.has(c.toLowerCase())).toBe(false);
+    }
+  }
+  expect(reportChartTheme('slide-16x9').fontSize.tick).toBeGreaterThanOrEqual(12);
+});
+
+it('unifies axis unit and decimal precision via pickScale and never mixes units on one axis', () => {
+  const secScale = pickScale([0.9, 1.02], 's');
+  expect(secScale).toEqual({ divisor: 1, unit: 's', digits: 2 });
+  expect(formatScaledValue(0.9, secScale, false)).toBe('0.90');
+  expect(formatScaledValue(1.02, secScale, false)).toBe('1.02');
+
+  const msScale = pickScale([0.12, 0.48], 's');
+  expect(msScale).toEqual({ divisor: 0.001, unit: 'ms', digits: 0 });
+  expect(formatScaledValue(0.12, msScale, false)).toBe('120');
+
+  const countScale = pickScale([4200, 12480], 'count');
+  expect(countScale).toEqual({ divisor: 1000, unit: 'K', digits: 1 });
+  expect(formatScaledValue(12480, countScale, true)).toBe('12.5K');
+
+  const base = 1763956800000;
+  const compiled = compileChartOption(
+    {
+      kind: 'line',
+      unit: 's',
+      series: [
+        {
+          label: 'P99',
+          unit: 's',
+          points: [
+            [base, 0.9],
+            [base + 60_000, 1.02],
+            [base + 120_000, 0.95],
+          ],
+        },
+      ],
+    },
+    reportChartTheme('screen-dark'),
+    { resolveSliceLabel: () => '' },
+  );
+  const yAxis = compiled?.option.yAxis as { name?: string; axisLabel?: { formatter: (v: number) => string } };
+  expect(yAxis.name).toBe('s');
+  expect(yAxis.axisLabel?.formatter(0.9)).toBe('0.90');
+  expect(yAxis.axisLabel?.formatter(1.02)).toBe('1.02');
+});
+
+it('classifies and degrades empty, zero, flat, and sparse series without giant misleading charts', async () => {
+  const start = 1763956800000;
+  const at = (m: number) => start + m * 60_000;
+  const opts = { resolveSliceLabel: () => '' };
+  const rt = reportChartTheme('screen-dark');
+
+  expect(classifySeries([], 1_800_000, 60_000)).toBe('empty');
+  expect(classifySeries([[at(0), 0], [at(1), 0], [at(2), 0]], 1_800_000, 60_000)).toBe('zero');
+  expect(classifySeries([[at(0), 507], [at(1), 508], [at(2), 509], [at(3), 508]], 1_800_000, 60_000)).toBe('flat');
+  expect(classifySeries([[at(0), 10], [at(30), 900]], 1_800_000, 60_000)).toBe('sparse');
+
+  // 1. empty
+  const emptyData: ChartBlockDataExt = {
+    kind: 'line',
+    window: [at(0), at(30)],
+    series: [{ label: 'P99', points: [[at(0), null]] }],
+  };
+  const emptyCompiled = compileChartOption(emptyData, rt, opts);
+  expect(emptyCompiled?.degraded?.shape).toBe('empty');
+  expect(emptyCompiled?.height).toBe(48);
+
+  // 2. zero
+  const zeroData: ChartBlockData = {
+    kind: 'line',
+    unit: '%',
+    series: [{ label: 'Error rate', unit: '%', points: [[at(0), 0], [at(5), 0], [at(10), 0], [at(15), 0]] }],
+  };
+  const zeroCompiled = compileChartOption(zeroData, rt, opts);
+  expect(zeroCompiled?.degraded?.shape).toBe('zero');
+  expect(zeroCompiled?.height).toBe(48);
+  const zeroSvg = await renderSingleChartSvg(zeroData, { theme: 'light', width: 640, ...opts });
+  expect(zeroSvg?.height).toBe(48);
+
+  // 3. flat
+  const flatData: ChartBlockData = {
+    kind: 'line',
+    unit: 'ms',
+    series: [{ label: 'P99', unit: 'ms', points: [[at(0), 507], [at(5), 508], [at(10), 509], [at(15), 508]] }],
+  };
+  const flatCompiled = compileChartOption(flatData, rt, opts);
+  expect(flatCompiled?.degraded?.shape).toBe('flat');
+  expect(flatCompiled?.height).toBe(56);
+  const flatSvg = await renderSingleChartSvg(flatData, { theme: 'light', width: 640, ...opts });
+  expect(flatSvg?.height).toBe(56);
+  expect(flatSvg?.svg).toContain('<path');
+
+  // 4. sparse (2 points across 30 min -> scatter dots only, never a connecting line)
+  const sparseData: ChartBlockDataExt = {
+    kind: 'line',
+    unit: 'ms',
+    window: [at(0), at(30)],
+    series: [{ label: 'P99', unit: 'ms', step_ms: 60_000, points: [[at(0), 120], [at(30), 960]] }],
+  };
+  const sparseCompiled = compileChartOption(sparseData, rt, opts);
+  expect(sparseCompiled?.degraded?.shape).toBe('sparse');
+  expect(sparseCompiled?.option).toMatchObject({
+    series: [{ type: 'scatter', data: [[at(0), 120], [at(30), 960]] }],
+  });
+});
+
+it('breaks lines across sampling gaps, uses endLabel for <=4 series, and clusters event annotations', () => {
+  const start = 1763956800000;
+  const at = (m: number) => start + m * 60_000;
+  const broken = insertGapNulls(
+    [
+      [at(0), 10],
+      [at(1), 12],
+      [at(10), 90],
+      [at(11), 15],
+    ],
+    60_000,
+  );
+  expect(broken.some(([, v]) => v === null)).toBe(true);
+
+  const data: ChartBlockDataExt = {
+    kind: 'line',
+    unit: 'ms',
+    threshold: { ref: 't', pick: 'thr', value: 50, unit: 'ms', state: 'ok' },
+    annotations: [
+      { at: at(5), kind: 'alert', label: 'Alert fired' },
+      { at: at(5) + 5_000, kind: 'restart', label: 'Restart' },
+    ],
+    series: [
+      {
+        label: 'ruoyi',
+        step_ms: 60_000,
+        points: [
+          [at(0), 10],
+          [at(1), 12],
+          [at(2), 11],
+          [at(10), 90],
+          [at(11), 13],
+        ],
+      },
+    ],
+  };
+  const compiled = compileChartOption(data, reportChartTheme('screen-dark'), {
+    resolveSliceLabel: () => '',
+    showPeakMarker: true,
+  });
+  expect(compiled?.usesEndLabel).toBe(true);
+  const series0 = (compiled?.option.series as Record<string, unknown>[])[0];
+  expect(series0.endLabel).toMatchObject({ show: true });
+  expect(series0.connectNulls).toBe(false);
+  expect(series0.markPoint).toBeDefined();
+  expect(compiled?.option.visualMap).toBeDefined();
+  const markLineData = (series0.markLine as { data: Record<string, unknown>[] }).data;
+  expect(markLineData.some(item => typeof item.xAxis === 'number')).toBe(true);
+});
+
+it('replaces gauge with bullet bar and 2-4 slice pie/donut with 100% proportional bar', () => {
+  const rt = reportChartTheme('screen-dark');
+  const opts = { resolveSliceLabel: (k?: string, fb?: string) => fb ?? k ?? '' };
+
+  const bullet = compileChartOption(
+    { kind: 'gauge', field: { ref: 'disk', pick: 'usage', value: 86.4, unit: '%', state: 'ok' } },
+    rt,
+    opts,
+  );
+  expect(bullet?.option).toMatchObject({
+    series: [{ type: 'bar', data: [86.4], itemStyle: { color: rt.colors.warn, borderRadius: 0 } }],
+  });
+
+  const propBar = compileChartOption(
+    {
+      kind: 'donut',
+      slices: [
+        { key: 'pass', label: 'Pass', value: 39 },
+        { key: 'fail', label: 'Fail', value: 3 },
+      ],
+    },
+    rt,
+    opts,
+  );
+  expect(propBar?.option).toMatchObject({
+    series: [
+      { type: 'bar', stack: 'share', itemStyle: { color: rt.colors.ok, borderRadius: 0 } },
+      { type: 'bar', stack: 'share', itemStyle: { color: rt.colors.bad, borderRadius: 0 } },
+    ],
+  });
+});
+
+it('formats numbers according to §3.7 rules including Unicode minus and 0%', () => {
+  expect(formatMetricValue(0, 'ratio')).toBe('0%');
+  expect(formatMetricValue(0.000621, 'ratio')).toBe('0.062%');
+  expect(formatMetricValue(0.507, 's')).toBe('507 ms');
+  expect(formatMetricValue(7.41, 's')).toBe('7.41 s');
+  expect(formatSignedDelta(-0.37, 's')).toBe('\u2212370 ms');
+  expect(formatRelativePercent(-0.04)).toBe('\u22124%');
 });
