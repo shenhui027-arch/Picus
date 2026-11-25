@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
+import { formatDateTime } from '../../lib/format';
 import { timelineLine } from '../incidents/timeline';
 import { draftRejectedDetail } from '../investigate/draftProblems';
 import { formatMetricValue } from './format';
@@ -85,12 +86,20 @@ export function legacySignalLabel(
   return resolve(`pages.signals.${key}`, label, { prefix, quantile, suffix });
 }
 
+export function formatReportLabelParams(key: string, params: Record<string, unknown> | undefined, timezone: string | undefined) {
+  if ((key === 'pages.metrics.incident_peak' || key === 'pages.metrics.latest_alert_value') &&
+      typeof params?.at === 'string' && Number.isFinite(Date.parse(params.at))) {
+    return { ...params, at: formatDateTime(params.at, timezone, { dateStyle: 'short', timeStyle: 'short' }) };
+  }
+  return params;
+}
+
 /**
  * Resolves backend-issued translation keys (`pages.*`, `investigate.systemGaps.*`,
  * `incidents.detail.timeline.code.*`) and status codes according to the current UI language,
  * falling back cleanly to literal strings for legacy snapshots.
  */
-export function usePageLabels() {
+export function usePageLabels(timezone?: string) {
   const { t: tReports } = useTranslation('reports');
   const { t: tInvestigate } = useTranslation('investigate', { useSuspense: false });
   const { t: tIncidents } = useTranslation('incidents', { useSuspense: false });
@@ -99,7 +108,7 @@ export function usePageLabels() {
     (key?: string, fallback?: string, params?: Record<string, unknown>): string => {
       if (!key) return fallback ?? '';
       if (key.startsWith('pages.')) {
-        const translated = tReports(key, { ...(params ?? {}), defaultValue: '' });
+        const translated = tReports(key, { ...formatReportLabelParams(key, params, timezone), defaultValue: '' });
         return translated || fallback || key;
       }
       if (key.startsWith('investigate.systemGaps.')) {
@@ -138,7 +147,7 @@ export function usePageLabels() {
       const translated = tReports(key, { ...(params ?? {}), defaultValue: '' });
       return translated || fallback || key;
     },
-    [tReports, tInvestigate, tIncidents],
+    [tReports, tInvestigate, tIncidents, timezone],
   );
 
   const resolveTimelineEvent = useCallback(

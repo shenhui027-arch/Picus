@@ -78,6 +78,130 @@ func TestReportPagePublicationAndBackfill(t *testing.T) {
 	}
 }
 
+func TestReportPageAlertValue(t *testing.T) {
+	start := time.Date(2026, 11, 24, 3, 0, 0, 0, time.UTC)
+	early, late, end := start.Add(time.Minute), start.Add(2*time.Minute), start.Add(3*time.Minute)
+	sample := func(at time.Time, rule, metric, value, unit, threshold string) reportAlertValue {
+		return reportAlertValue{At: at, Rule: rule,
+			Annotations: map[string]string{"metric": metric, "peak": value, "unit": unit, "threshold": threshold}}
+	}
+	const (
+		metric = "request_duration"
+		rule   = "HighLatency"
+		peak   = "pages.metrics.incident_peak"
+		latest = "pages.metrics.latest_alert_value"
+	)
+	earlyMS := sample(early, rule, metric, "900", "ms", "800")
+	lateMS := sample(late, rule, metric, "400", "ms", "300")
+	type testCase struct {
+		name, label, unit string
+		alerts            []reportAlertValue
+		value, threshold  float64
+		at                time.Time
+	}
+	cases := []testCase{
+		{"earlier value is the peak", peak, "ms", []reportAlertValue{lateMS, earlyMS}, 900, 800, early},
+		{"different units", latest, "s", []reportAlertValue{sample(late, rule, metric, "0.4", "s", "0.3"), earlyMS}, 0.4, 0.3, late},
+		{"different rules", latest, "ms", []reportAlertValue{sample(late, "OtherRule", metric, "400", "ms", "300"), earlyMS}, 400, 300, late},
+		{"only one sample", latest, "ms", []reportAlertValue{lateMS}, 400, 300, late},
+		{"metric identifies samples without a rule", peak, "ms", []reportAlertValue{sample(late, "", metric, "400", "ms", "300"), earlyMS}, 900, 800, early},
+		{"invalid latest sample", latest, "ms", []reportAlertValue{sample(late, rule, metric, "NaN", "ms", "300"), earlyMS}, 900, 800, early},
+	}
+	checkSnapshot := func(t *testing.T, snapshot pages.Snapshot, tc testCase) {
+		t.Helper()
+		for _, block := range snapshot.Blocks {
+			if block.Key != "metrics" {
+				continue
+			}
+			var data struct {
+				Items []pages.ResolvedField `json:"items"`
+			}
+			wire, err := json.Marshal(block.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(wire, &data); err != nil {
+				t.Fatal(err)
+			}
+			var got, threshold pages.ResolvedField
+			for _, field := range data.Items {
+				switch field.Pick {
+				case "metric_peak":
+					got = field
+				case "metric_threshold":
+					threshold = field
+				}
+			}
+			if got.LabelKey != tc.label || got.LabelParams["at"] != tc.at.Format(time.RFC3339Nano) ||
+				got.LabelParams["metric"] != " · "+metric || got.Value != tc.value || got.Unit != tc.unit ||
+				threshold.Value != tc.threshold || threshold.Unit != tc.unit {
+				t.Fatalf("cover value = %+v, threshold = %+v", got, threshold)
+			}
+			return
+		}
+		t.Fatal("missing cover metrics")
+	}
+	t.Run("selection and rendering", func(t *testing.T) {
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				p, isWindowMaximum := selectReportPeak(tc.alerts)
+				r := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview}
+				_, snapshot, err := buildReportPage(r, nil, "请求延迟", "", "zh-CN", nil, pages.ReportPage{Peak: p}, isWindowMaximum)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkSnapshot(t, snapshot, tc)
+			})
+		}
+	})
+	t.Run("database publication", func(t *testing.T) {
+		setup(t, nil)
+		testModule.SetPages(pages.New(testPool, testModule.log, 180, 20))
+		t.Cleanup(func() { testModule.SetPages(nil) })
+		ctx := context.Background()
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var incidentID, reportID int64
+				err := testPool.QueryRow(ctx, `INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at)
+					VALUES ($1, '请求延迟', 'P2', 'firing', $2, $3) RETURNING id`,
+					tc.name, early.Add(30*time.Second), end).Scan(&incidentID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				alerts := append(slices.Clone(tc.alerts),
+					sample(start.Add(-time.Second), rule, metric, "1000", "ms", "800"),
+					sample(end.Add(time.Second), rule, metric, "2000", "ms", "800"))
+				for i, alert := range alerts {
+					_, err := testPool.Exec(ctx, `INSERT INTO incident_alerts (incident_id, fingerprint, status, labels, annotations, starts_at)
+						VALUES ($1, $2, 'firing', $3, $4, $5)`, incidentID, fmt.Sprint(i),
+						map[string]string{"alertname": alert.Rule}, alert.Annotations, alert.At)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				err = testPool.QueryRow(ctx, `INSERT INTO investigation_reports
+					(incident_id, trigger, status, root_cause, window_start, window_end, finished_at)
+					VALUES ($1, 'manual', 'awaiting_review', '请求延迟上涨', $2, $3, $4) RETURNING id`,
+					incidentID, start, end, end.Add(time.Minute)).Scan(&reportID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := testModule.BackfillPages(ctx); err != nil {
+					t.Fatal(err)
+				}
+				var raw []byte
+				err = testPool.QueryRow(ctx, `SELECT v.resolved FROM pages p JOIN page_versions v
+					ON v.page_id = p.id AND v.version = p.current_version
+					WHERE p.source_type = 'report' AND p.source_id = $1`, reportID).Scan(&raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkSnapshot(t, decode[pages.Snapshot](t, raw), tc)
+			})
+		}
+	})
+}
+
 func TestStructuredReportChecksAndHeadline(t *testing.T) {
 	steps := []agent.Step{
 		{Kind: agent.StepTool, Status: agent.StepOK, Name: candidatesTool, Ref: "E1",
@@ -128,8 +252,10 @@ func TestReportPageUsesMaskedFactsAndRetainsLegacyCopy(t *testing.T) {
 			Result: "工具结论", FullResult: `{"mode":"instant","query":"db_connections","items":[{"value":42}]}`},
 	}
 	duration, affected, threshold := int64(60), 2, 40.0
-	facts := pages.ReportPage{DurationSeconds: &duration, AffectedCount: &affected, Peak: &pages.IncidentPeak{Metric: "连接数", Value: 42, Threshold: &threshold}}
-	doc, snapshot, err := buildReportPage(r, steps, "数据库连接告警", "db", "zh-CN", []reportEvent{{At: now, Kind: "alert"}}, facts)
+	facts := pages.ReportPage{DurationSeconds: &duration, AffectedCount: &affected, Peak: &pages.IncidentPeak{
+		Metric: "连接数", Value: 42, Threshold: &threshold, At: now.Format(time.RFC3339Nano),
+	}}
+	doc, snapshot, err := buildReportPage(r, steps, "数据库连接告警", "db", "zh-CN", []reportEvent{{At: now, Kind: "alert"}}, facts, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +296,7 @@ func TestReportPageGapCountUsesOnlySavedReportGaps(t *testing.T) {
 		ID: 2, IncidentID: 5, Status: StatusInconclusive,
 		Gaps: []string{"没有内存曲线"}, SystemGaps: []Gap{{Code: "tools_missing"}},
 	}
-	doc, snapshot, err := buildReportPage(r, nil, "数据库连接告警", "db", "zh-CN", nil, pages.ReportPage{})
+	doc, snapshot, err := buildReportPage(r, nil, "数据库连接告警", "db", "zh-CN", nil, pages.ReportPage{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +329,7 @@ func TestReportPageFreezesVerdictAndZeroGaps(t *testing.T) {
 		{StatusRejected, "", "主动探测流量符合预期", "no_fault"},
 	} {
 		_, snapshot, err := buildReportPage(Report{ID: 2, IncidentID: 5, Status: tc.status, RootCause: tc.root, NoFault: tc.noFault},
-			nil, "数据库连接告警", "db", "zh-CN", nil, pages.ReportPage{})
+			nil, "数据库连接告警", "db", "zh-CN", nil, pages.ReportPage{}, false)
 		if err != nil {
 			t.Fatal(err)
 		}

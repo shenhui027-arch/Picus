@@ -6,7 +6,7 @@ import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
 import { localizeSnapshotBlocks } from './blocks/PageView';
 import exportStylesCss from './exportStyles.css?raw';
-import { cleanReportConclusion } from './labels';
+import { cleanReportConclusion, formatReportLabelParams } from './labels';
 import { coverPreviewChartSize, coverPreviewKey, paginateSlides, slideChartSize } from './paginateSlides';
 import { ReportExportDocument } from './ReportExportDocument';
 import type { ResolvedBlock, VersionExport } from './types';
@@ -168,7 +168,7 @@ export async function downloadOfflineHtml(
       const code = key.slice('investigate.systemGaps.'.length);
       return tInv(`systemGaps.${code}`, { ...(params ?? {}), defaultValue: fallback || code });
     }
-    return tReports(key, { ...(params ?? {}), defaultValue: fallback || key });
+    return tReports(key, { ...formatReportLabelParams(key, params, data.timezone), defaultValue: fallback || key });
   };
   const resolveSliceLabel = (key?: string, label?: string) => {
     if (key === 'pass' || key === 'warn' || key === 'fail' || key === 'nodata') {

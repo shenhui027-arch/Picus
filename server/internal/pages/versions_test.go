@@ -50,7 +50,7 @@ func TestLegacyInvestigationHeaderUsesVisibleVersionData(t *testing.T) {
 
 func TestInvestigationTitlePreservesTextAndRestoresMatchingLegacyTitle(t *testing.T) {
 	const title = "hadoop101 在 10 分钟内成为 MASTER，虚拟 IP 在主备切换后恢复"
-	if got := FromReport(ReportPage{Title: title}, nil).Header.Title; got != title {
+	if got := FromReport(ReportPage{Title: title}, nil, "zh-CN", false).Header.Title; got != title {
 		t.Fatalf("saved title = %q", got)
 	}
 	for _, tc := range []struct {
