@@ -25,6 +25,8 @@ const (
 	textBlockLimit     = 2
 	textBodyLimit      = 200
 	englishBodyLimit   = 120
+	reportActionLimit  = 200
+	reportFindingLimit = 300
 )
 
 type Document struct {
@@ -394,7 +396,7 @@ func blockTitleLimit(kind, language string) int {
 	return 16
 }
 
-func validateBlock(b Block, language string) error {
+func validateBlock(b Block, language string, report bool) error {
 	bad := func(at, hint string) error { return Issue{At: at, Code: "schema_invalid", Hint: hint} }
 	titleLimit := blockTitleLimit(b.Type, language)
 	if IsProtocolText(b.Title) {
@@ -479,9 +481,13 @@ func validateBlock(b Block, language string) error {
 		if !within(len(b.EvidenceRows), 1, 20) {
 			return bad("rows", "evidence requires one to 20 rows")
 		}
+		limit := 60
+		if report && b.Key == "evidence" {
+			limit = reportFindingLimit
+		}
 		for _, r := range b.EvidenceRows {
-			if !validRef(r.Ref) || !short(r.Finding, 60) {
-				return bad("rows", "invalid evidence reference or finding exceeds 60 characters")
+			if !validRef(r.Ref) || !short(r.Finding, limit) {
+				return bad("rows", fmt.Sprintf("invalid evidence reference or finding exceeds %d characters", limit))
 			}
 		}
 	case "checklist":
@@ -562,7 +568,11 @@ func validateBlock(b Block, language string) error {
 			return bad("items", "action list requires one to eight items")
 		}
 		for _, i := range b.Items {
-			if !oneOf(i.Kind, "read_only", "approval", "manual") || !present(i.Title) || !short(i.Title, 24) ||
+			limit := 24
+			if report && b.Key == "actions" && i.Kind == "manual" {
+				limit = reportActionLimit
+			}
+			if !oneOf(i.Kind, "read_only", "approval", "manual") || !present(i.Title) || !short(i.Title, limit) ||
 				(i.Kind != "read_only" && i.Command != "") || (i.Kind != "approval" && i.RequestID != 0) || i.RequestID < 0 ||
 				((i.Kind == "approval" || i.Command != "") && len(i.Refs) == 0) {
 				return bad("items", "action must be a supported recommendation with registered parameters")
@@ -644,6 +654,7 @@ func Validate(doc Document, language string) (Document, error) {
 	if !within(len(checked.Blocks), 1, 12) {
 		return Document{}, Issue{At: "blocks", Code: "schema_invalid", Hint: "page requires one to 12 blocks"}
 	}
+	report := slices.ContainsFunc(header.Refs, func(ref string) bool { return strings.HasPrefix(ref, "report:") })
 	keys, types := map[string]bool{}, map[string]int{}
 	for i := range checked.Blocks {
 		b := &checked.Blocks[i]
@@ -656,7 +667,7 @@ func Validate(doc Document, language string) (Document, error) {
 			return Document{}, Issue{At: at, Code: "schema_invalid", Hint: "invalid key, duplicate key or too many text blocks"}
 		}
 		keys[b.Key] = true
-		if err := validateBlock(*b, language); err != nil {
+		if err := validateBlock(*b, language, report); err != nil {
 			return Document{}, atIssue(at, err)
 		}
 		if b.Width == "" {

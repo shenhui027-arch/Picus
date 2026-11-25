@@ -225,11 +225,20 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 	}
 	for _, evidence := range r.Evidence {
 		if !add(evidence.Ref) {
-			if evidence.Ref == "" || evidence.Tool == "" {
+			if evidence.Ref == "" {
 				continue
 			}
-			// Historical reports keep their original citation, finding and tool after steps expire.
-			sources[evidence.Ref] = pages.Source{Ref: evidence.Ref, Kind: evidence.Tool, State: "unknown", MinRole: "viewer", SourceType: "report", SourceID: r.ID}
+			index := slices.IndexFunc(steps, func(s agent.Step) bool {
+				return s.Ref == evidence.Ref && s.Kind == agent.StepTool && (s.Status == agent.StepError || s.Status == agent.StepDenied)
+			})
+			if index >= 0 {
+				sources[evidence.Ref] = pageStep(evidence.Ref, steps[index], r.ID)
+			} else if evidence.Tool != "" {
+				// Historical reports keep their original citation, finding and tool after steps expire.
+				sources[evidence.Ref] = pages.Source{Ref: evidence.Ref, Kind: evidence.Tool, State: "unknown", MinRole: "viewer", SourceType: "report", SourceID: r.ID}
+			} else {
+				continue
+			}
 		}
 		p.Refs = append(p.Refs, evidence.Ref)
 		p.Evidence = append(p.Evidence, pages.EvidenceRow{Ref: evidence.Ref, Finding: evidence.Finding})
@@ -396,13 +405,35 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 		}
 	}
 	doc := pages.FromReport(p, sources, language, peakIsWindowMaximum)
-	var fullBody string
+	var fullBlocks []pages.Block
 	if wire, _ := json.Marshal(doc); len(wire) > pages.MaxDocumentBytes {
+		fullBlocks = doc.Blocks
+		doc.Blocks = slices.Clone(fullBlocks)
 		for i := range doc.Blocks {
 			if doc.Blocks[i].Key == "context" {
-				fullBody = doc.Blocks[i].Body
 				doc.Blocks[i].Body = cmp.Or(doc.Header.Title, "…")
 				break
+			}
+		}
+		if wire, _ := json.Marshal(doc); len(wire) > pages.MaxDocumentBytes {
+			for i := range doc.Blocks {
+				b := &doc.Blocks[i]
+				switch b.Key {
+				case "evidence":
+					b.EvidenceRows = slices.Clone(b.EvidenceRows)
+					for j := range b.EvidenceRows {
+						if len([]rune(b.EvidenceRows[j].Finding)) > 60 {
+							b.EvidenceRows[j].Finding = ""
+						}
+					}
+				case "actions":
+					b.Items = slices.Clone(b.Items)
+					for j := range b.Items {
+						if len([]rune(b.Items[j].Title)) > 24 {
+							b.Items[j].Title = textutil.ClipRunes(b.Items[j].Title, 23)
+						}
+					}
+				}
 			}
 		}
 	}
@@ -410,13 +441,9 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 	if err != nil {
 		return doc, pages.Snapshot{}, err
 	}
-	if fullBody != "" {
-		for i := range checked.Blocks {
-			if checked.Blocks[i].Key == "context" {
-				checked.Blocks[i].Body = fullBody
-				break
-			}
-		}
+	// The versioned document has a smaller budget than its resolved snapshot used for display.
+	for i, b := range fullBlocks {
+		checked.Blocks[i].Body, checked.Blocks[i].EvidenceRows, checked.Blocks[i].Items = b.Body, b.EvidenceRows, b.Items
 	}
 	snapshot, err := pages.ResolveValidated(checked, sources, pages.Draft{Impact: p.Impact, Recommendations: p.Actions})
 	if err != nil {

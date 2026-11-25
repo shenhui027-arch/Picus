@@ -1131,7 +1131,7 @@ export function PageView({
                             <span className="shrink-0 rounded bg-panel-2 px-1.5 py-px text-[11px] font-medium text-muted">
                               {toolLabel(row.tool)}
                             </span>
-                            <span className="min-w-0 flex-1 break-words text-fg/90">{formatFinding(row)}</span>
+                            <span className={cx('min-w-0 flex-1 break-words text-fg/90', !staticMode && 'line-clamp-2 print:line-clamp-none')}>{formatFinding(row)}</span>
                             <RefChips refs={row.refs?.length ? row.refs : [row.ref]} maxVisible={1} />
                           </li>
                         ))}
