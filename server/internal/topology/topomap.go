@@ -37,7 +37,7 @@ type MapView struct {
 // MapSystem is a business system: an application node, or derived (B4) from an entry service and
 // the weakly connected part of the call graph it reaches.
 type MapSystem struct {
-	ID       string   `json:"id"` // "app:<id>" or "derived:<entry component key>"
+	ID       string   `json:"id"` // "app:<id>" or "derived:<original root component key>"
 	Name     string   `json:"name"`
 	Derived  bool     `json:"derived"`
 	EntryIDs []string `json:"entry_ids"` // component keys
@@ -103,6 +103,8 @@ type MapLink struct {
 	P95Ms    *float64 `json:"p95_ms,omitempty"`
 	Status   string   `json:"status"`
 	EdgeIDs  []string `json:"edge_ids"` // the /topology/graph edges it stands for
+
+	messagingFlow bool // a current, directed messaging relation; TCP alone gives socket direction
 }
 
 // Orphan reasons.
@@ -149,8 +151,8 @@ func (m *Module) mapHandler(w http.ResponseWriter, r *http.Request, _ auth.User)
 //  1. units: buildUnits (units.go) for middleware; services keyed by namespace/env/name;
 //  2. links: calls, depends_on and talks_to between components, strongest evidence, self-links dropped;
 //     messaging targets give async links in data-flow direction;
-//  3. systems: application nodes, else derived from entry services (B4); middleware used by
-//     several systems is shared (SystemIDs empty, Role shared);
+//  3. systems: application nodes, else derived from entry services (B4); attach asynchronous
+//     consumers and namespace members, then merge service aliases into their middleware units;
 //  4. tier from the catalog family's Tier (empty: middleware); services app; exporters and
 //     collectors observability; role entry from AttrEntry, gateway for proxy families;
 //  5. depth: longest path from entries after breaking cycles deterministically;
@@ -165,13 +167,36 @@ func buildMapFor(g *graph, keep keepSet, app string) MapView {
 	components, keys := mapComponents(g, keep)
 	routes := mapTraffic(g, keep, components, keys)
 	links := mapLinks(g, components, keys, routes)
-	systems, selected := mapSystems(g, keep, components, keys, links, app)
+	systems := mapSystems(g, keep, components, keys, links)
+	if aliases := mapServiceUnits(g, components, keys); len(aliases) > 0 {
+		for _, ports := range routes {
+			for port, key := range ports {
+				ports[port] = cmp.Or(aliases[key], key)
+			}
+		}
+		links = mapLinks(g, components, keys, routes)
+		for i := range systems {
+			for j, key := range systems[i].EntryIDs {
+				systems[i].EntryIDs[j] = cmp.Or(aliases[key], key)
+			}
+			slices.Sort(systems[i].EntryIDs)
+			systems[i].EntryIDs = slices.Compact(systems[i].EntryIDs)
+		}
+	}
+	selected := func(key string) bool { return slices.Contains(components[key].SystemIDs, app) }
 	if app != "" {
-		maps.DeleteFunc(components, func(key string, _ *MapComponent) bool { return !selected[key] })
-		links = slices.DeleteFunc(links, func(link MapLink) bool { return !selected[link.From] || !selected[link.To] })
+		links = slices.DeleteFunc(links, func(link MapLink) bool { return !selected(link.From) || !selected(link.To) })
+		maps.DeleteFunc(components, func(key string, _ *MapComponent) bool { return !selected(key) })
 		systems = slices.DeleteFunc(systems, func(system MapSystem) bool { return system.ID != app })
 	}
-	mapDepth(components, links)
+	for _, c := range components {
+		slices.Sort(c.SystemIDs)
+		c.SystemIDs = slices.Compact(c.SystemIDs)
+		if c.Kind == MapKindMiddleware && len(c.SystemIDs) > 1 {
+			c.SystemIDs, c.Role = []string{}, MapRoleShared
+		}
+	}
+	mapDepth(components, links, systems)
 	view := MapView{Systems: systems, Links: links, Components: make([]MapComponent, 0, len(components))}
 	for _, key := range slices.Sorted(maps.Keys(components)) {
 		view.Components = append(view.Components, *components[key])
@@ -688,6 +713,7 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 		fromFamily, toFamily := components[from].Family, components[to].Family
 		if queues[fromFamily] || queues[toFamily] || mapEdgeVia(e, "messaging") {
 			link.Mode = MapModeAsync
+			link.messagingFlow = link.messagingFlow || (!e.Stale && e.Relation != relationTalksTo)
 		}
 		evidence := MapEvidenceDeclared
 		if e.Relation == relationTalksTo {
@@ -773,7 +799,7 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 	return out
 }
 
-func mapSystems(g *graph, keep keepSet, components map[string]*MapComponent, keys map[int64]string, links []MapLink, app string) ([]MapSystem, map[string]bool) {
+func mapSystems(g *graph, keep keepSet, components map[string]*MapComponent, keys map[int64]string, links []MapLink) []MapSystem {
 	systems := []MapSystem{}
 	downstream := map[string][]string{}
 	for _, e := range links {
@@ -856,10 +882,7 @@ func mapSystems(g *graph, keep keepSet, components map[string]*MapComponent, key
 		return roots
 	}
 	entryKeys := map[string]bool{}
-	var selected map[string]bool
-	add := func(system MapSystem, seeds []string) {
-		slices.Sort(seeds)
-		seeds = slices.Compact(seeds)
+	dependencies := func(seeds []string) map[string]bool {
 		queue := slices.Clone(seeds)
 		seen := map[string]bool{}
 		for _, key := range queue {
@@ -875,6 +898,12 @@ func mapSystems(g *graph, keep keepSet, components map[string]*MapComponent, key
 				}
 			}
 		}
+		return seen
+	}
+	add := func(system MapSystem, seeds []string) {
+		slices.Sort(seeds)
+		seeds = slices.Compact(seeds)
+		seen := dependencies(seeds)
 		system.EntryIDs = entries(seeds, seen)
 		for _, key := range system.EntryIDs {
 			entryKeys[key] = true
@@ -902,9 +931,6 @@ func mapSystems(g *graph, keep keepSet, components map[string]*MapComponent, key
 		for key := range seen {
 			c := components[key]
 			c.SystemIDs = append(c.SystemIDs, system.ID)
-		}
-		if system.ID == app {
-			selected = seen
 		}
 		systems = append(systems, system)
 	}
@@ -942,6 +968,51 @@ func mapSystems(g *graph, keep keepSet, components map[string]*MapComponent, key
 			add(MapSystem{Derived: true}, seeds)
 		}
 	}
+	producers, consumers := map[string][]string{}, map[string][]string{}
+	for _, link := range links {
+		if !link.messagingFlow {
+			continue
+		}
+		from, to := components[link.From], components[link.To]
+		switch {
+		case from.Kind == MapKindService && to.Kind == MapKindMiddleware:
+			producers[to.Key] = append(producers[to.Key], from.SystemIDs...)
+		case from.Kind == MapKindMiddleware && to.Kind == MapKindService:
+			consumers[to.Key] = append(consumers[to.Key], from.Key)
+		}
+	}
+	namespaces := map[string][]string{}
+	for _, system := range systems {
+		namespaces[system.Name] = append(namespaces[system.Name], system.ID)
+	}
+	for _, c := range components {
+		if c.Kind != MapKindService || len(c.SystemIDs) > 0 {
+			continue
+		}
+		candidates := map[string]bool{}
+		for _, broker := range consumers[c.Key] {
+			for _, system := range producers[broker] {
+				candidates[system] = true
+			}
+		}
+		for _, id := range c.NodeIDs {
+			attrs := g.nodes[id].row.Attrs
+			namespace, _ := attrs[discover.AttrNamespace].(string)
+			resourceNamespace, _ := attrs["service.namespace"].(string)
+			if name := cmp.Or(resourceNamespace, namespace); name != "" {
+				for _, system := range namespaces[name] {
+					candidates[system] = true
+				}
+			}
+		}
+		if len(candidates) == 1 {
+			for system := range candidates {
+				for key := range dependencies([]string{c.Key}) {
+					components[key].SystemIDs = append(components[key].SystemIDs, system)
+				}
+			}
+		}
+	}
 	for _, c := range components {
 		if entryKeys[c.Key] {
 			c.Role = MapRoleEntry
@@ -951,16 +1022,12 @@ func mapSystems(g *graph, keep keepSet, components map[string]*MapComponent, key
 				c.Role = MapRoleGateway
 			}
 		}
-		slices.Sort(c.SystemIDs)
-		if c.Kind == MapKindMiddleware && len(c.SystemIDs) > 1 {
-			c.SystemIDs, c.Role = []string{}, MapRoleShared
-		}
 	}
 	slices.SortFunc(systems, func(a, b MapSystem) int { return cmp.Compare(a.ID, b.ID) })
-	return systems, selected
+	return systems
 }
 
-func mapDepth(components map[string]*MapComponent, links []MapLink) {
+func mapDepth(components map[string]*MapComponent, links []MapLink, systems []MapSystem) {
 	out := map[string][]string{}
 	for _, link := range links {
 		out[link.From] = append(out[link.From], link.To)
@@ -984,8 +1051,14 @@ func mapDepth(components map[string]*MapComponent, links []MapLink) {
 		state[from] = 2
 		order = append(order, from)
 	}
+	entries := map[string]bool{}
+	for _, system := range systems {
+		for _, key := range system.EntryIDs {
+			entries[key] = true
+		}
+	}
 	for _, key := range slices.Sorted(maps.Keys(components)) {
-		if components[key].Role == MapRoleEntry && state[key] == 0 {
+		if (entries[key] || components[key].Role == MapRoleEntry) && state[key] == 0 {
 			visit(key)
 		}
 	}

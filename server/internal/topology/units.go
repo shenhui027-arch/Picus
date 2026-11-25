@@ -1,6 +1,7 @@
 package topology
 
 import (
+	"maps"
 	"net"
 	"net/netip"
 	"slices"
@@ -30,6 +31,120 @@ type unit struct {
 	Members   []int64 // instance node ids, sorted
 	Topology  string  // single | primary_replica | cluster | split
 	Instances int     // distinct instances, including attached monitoring instances
+}
+
+// mapServiceUnits keeps the unit's runtime identity and rekeys its traced service aliases.
+// Look up all aliases before changing membership so the result is independent of merge order.
+func mapServiceUnits(g *graph, components map[string]*MapComponent, keys map[int64]string) map[string]string {
+	names := map[string][]string{}
+	for _, family := range catalog.Active().Families() {
+		if family.Kind == catalog.Middleware {
+			names[family.Family] = append([]string{family.Family}, family.Aliases...)
+		}
+	}
+	var units []*MapComponent
+	for _, c := range components {
+		if c.Kind == MapKindMiddleware && len(names[c.Family]) > 0 && slices.ContainsFunc(c.NodeIDs, func(id int64) bool {
+			return g.nodes[id].row.Attrs[discover.AttrPeerUnaddressed] != true
+		}) {
+			units = append(units, c)
+		}
+	}
+	containers := map[string]map[string]bool{}
+	for id, service := range g.placements {
+		if container := g.containers[id]; container != nil && !container.stale && keys[service] != "" {
+			key := keys[service]
+			if containers[key] == nil {
+				containers[key] = map[string]bool{}
+			}
+			containers[key][container.row.Key] = true
+		}
+	}
+	placement := map[[2]string]bool{}
+	for _, e := range g.edges {
+		if e.Relation == relationRunsOn && !e.Stale && keys[e.From] != "" && keys[e.To] != "" {
+			placement[[2]string{keys[e.From], keys[e.To]}] = true
+		}
+	}
+	aliases := map[string]string{}
+	for _, service := range components {
+		if service.Kind != MapKindService {
+			continue
+		}
+		var runtime, colocated, onPath []string
+		for _, unit := range units {
+			named := slices.ContainsFunc(names[unit.Family], func(name string) bool {
+				return strings.EqualFold(strings.TrimSpace(service.Name), strings.TrimSpace(name))
+			})
+			sameHost := slices.ContainsFunc(service.HostIDs, func(id int64) bool { return slices.Contains(unit.HostIDs, id) })
+			exact, local := placement[[2]string{service.Key, unit.Key}], false
+			for _, serviceID := range service.NodeIDs {
+				src := g.nodes[serviceID].row
+				for _, memberID := range unit.NodeIDs {
+					member := g.nodes[memberID]
+					if member.stale || member.row.Attrs[discover.AttrPeerUnaddressed] == true {
+						continue
+					}
+					identity, scoped := mapServiceInstance(src, member.row, containers[service.Key], sameHost, named)
+					exact, local = exact || identity, local || scoped
+				}
+			}
+			switch {
+			case exact:
+				runtime = append(runtime, unit.Key)
+			case local:
+				colocated = append(colocated, unit.Key)
+			case named && (sameHost || len(service.HostIDs) == 0) &&
+				slices.ContainsFunc(service.SystemIDs, func(id string) bool { return slices.Contains(unit.SystemIDs, id) }):
+				onPath = append(onPath, unit.Key)
+			}
+		}
+		candidates := runtime
+		if len(candidates) == 0 {
+			candidates = colocated
+		}
+		if len(candidates) == 0 {
+			candidates = onPath
+		}
+		if len(candidates) == 1 {
+			aliases[service.Key] = candidates[0]
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(aliases)) {
+		src, unit := components[key], components[aliases[key]]
+		unit.SystemIDs = append(unit.SystemIDs, src.SystemIDs...)
+		for _, id := range src.NodeIDs {
+			keys[id] = unit.Key
+		}
+		delete(components, key)
+	}
+	return aliases
+}
+
+func mapServiceInstance(service, member *nodeRow, containers map[string]bool, sameHost, named bool) (exact, local bool) {
+	instance, _ := service.Attrs["service.instance.id"].(string)
+	other, _ := member.Attrs["service.instance.id"].(string)
+	if instance != "" && other != "" {
+		return instance == other, false
+	}
+	source, target := instanceSocket(service.Attrs, service.Key), instanceSocket(member.Attrs, member.Key)
+	if source.port > 0 && !instanceHasPort(member, source.port) ||
+		source.protocol != "" && target.protocol != "" && source.protocol != target.protocol {
+		return false, false
+	}
+	if source.containerID != "" || len(containers) > 0 {
+		return target.containerID != "" && (source.containerID == target.containerID || containers[target.containerID]), false
+	}
+	process, _ := service.Attrs[discover.AttrProcess].(string)
+	memberProcess, _ := member.Attrs[discover.AttrProcess].(string)
+	sameProcess := process != "" && strings.EqualFold(process, memberProcess)
+	address, _ := service.Attrs[discover.AttrAddress].(string)
+	memberAddress, _ := member.Attrs[discover.AttrAddress].(string)
+	if socket, err := netip.ParseAddrPort(address); err == nil && !socket.Addr().IsUnspecified() && address == memberAddress {
+		return true, false
+	}
+	hostPort := source.port > 0 && target.scope == discover.ScopeHost
+	return false, sameHost && (sameProcess || (named && (process == "" || memberProcess == "")) || hostPort)
 }
 
 // buildUnits groups the graph's middleware instances (keep limits them; nil = all) into units.
