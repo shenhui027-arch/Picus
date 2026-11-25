@@ -13,10 +13,11 @@ import {
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { copyToClipboard } from '../../lib/clipboard';
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
-import { Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
+import { Popover, PopoverContent, PopoverTrigger, Tooltip, toast } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useToolDisplayName } from './toolDisplay';
 import type { Step } from './types';
@@ -223,14 +224,16 @@ function CodePre({ children, ...props }: ComponentProps<'pre'>) {
   const timerRef = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timerRef.current), []);
 
-  const copyCode = () => {
+  const copyCode = async () => {
     const text = extractPlainText(children);
-    if (!text || !navigator.clipboard) return;
-    void navigator.clipboard.writeText(text).then(() => {
-      setCopied(true);
-      window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => setCopied(false), 1800);
-    });
+    if (!text) return;
+    if (!await copyToClipboard(text)) {
+      toast({ title: t('common:copyFailed'), tone: 'bad' });
+      return;
+    }
+    setCopied(true);
+    window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => setCopied(false), 1800);
   };
 
   return (

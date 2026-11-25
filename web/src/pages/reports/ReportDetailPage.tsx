@@ -44,6 +44,7 @@ import {
   Spinner,
   toast,
 } from '../../ui';
+import { cx } from '../../ui/cx';
 import { Ago } from '../../ui/Time';
 import { ReportLanguageBadge } from './ReportLanguageBadge';
 import { useTimezone } from '../incidents/time';
@@ -453,7 +454,13 @@ export function ReportDetailPage() {
         </div>
 
         <div className="min-w-0">
-          <h1 className="m-0 break-words text-[20px] font-semibold leading-snug tracking-tight text-fg sm:text-[22px]">
+          <h1
+            className={cx(
+              'm-0 [overflow-wrap:anywhere] text-[20px] font-semibold leading-snug tracking-tight text-fg sm:text-[22px]',
+              page?.kind === 'investigation' && 'line-clamp-2 print:line-clamp-none',
+            )}
+            title={page?.kind === 'investigation' ? pageTitle : undefined}
+          >
             {pageTitle}
           </h1>
           {page && (

@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router';
 import type { Coded } from '../../lib/coded';
-import { formatAgo, formatClock } from '../../lib/format';
+import { formatAgo, formatClock, formatNumber } from '../../lib/format';
 import { useMe } from '../../lib/session';
 import { formatTokens } from '../../lib/tokens';
 import {
@@ -965,15 +965,20 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
     </p>
   );
 
-  const runMetaTip = ran
-    ? `${absolute(finishedAt)} · ${t((report.input_tokens ?? 0) + (report.output_tokens ?? 0) > 0 ? 'runSummaryTokens' : 'runSummary', {
-        span: formatSpan(report.duration_ms),
-        count: report.tool_calls,
-        input: formatTokens(report.input_tokens ?? 0),
-        output: formatTokens(report.output_tokens ?? 0),
-        ago: formatAgo(finishedAt),
-      })}`
+  const inputTokens = report.input_tokens ?? 0;
+  const outputTokens = report.output_tokens ?? 0;
+  const hasTokenUsage = inputTokens > 0 || outputTokens > 0;
+  const runSummary = ran ? t(hasTokenUsage ? 'runSummaryTokens' : 'runSummary', {
+    span: formatSpan(report.duration_ms),
+    count: report.tool_calls,
+    input: formatTokens(inputTokens),
+    output: formatTokens(outputTokens),
+    ago: formatAgo(finishedAt),
+  }) : '';
+  const cacheHit = inputTokens > 0 && report.cache_read_tokens != null
+    ? t('runCacheHitRate', { rate: formatNumber(report.cache_read_tokens / inputTokens, { style: 'percent', maximumFractionDigits: 1 }) })
     : '';
+  const runUsage = [runSummary, cacheHit].filter(Boolean).join(' · ');
 
   return (
     <PageRenderContext.Provider value={refContext}>
@@ -986,7 +991,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}
           {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
           {ran && (
-            <Tooltip content={runMetaTip}>
+            <Tooltip content={`${absolute(finishedAt)} · ${runUsage}`}>
               <span className="text-xs text-dim">
                 <Ago at={finishedAt} timezone={timezone} className="text-dim" />
               </span>
@@ -1300,15 +1305,9 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                 <button type="button" aria-expanded={showProcess} onClick={() => setShowProcess(value => !value)} className="inline-flex items-center gap-1 text-[13px] font-medium text-accent-fg hover:underline">
                   <ChevronRight size={14} aria-hidden className={`motion-base transition-transform ${showProcess ? 'rotate-90' : ''}`} />
                   {t('viewProcess')}
-                  {ran && report.tool_calls > 0 && (
+                  {ran && (report.tool_calls > 0 || hasTokenUsage) && (
                     <span className="ml-1 font-mono text-xs font-normal text-dim">
-                      · {t((report.input_tokens ?? 0) + (report.output_tokens ?? 0) > 0 ? 'runSummaryTokens' : 'runSummary', {
-                        span: formatSpan(report.duration_ms),
-                        count: report.tool_calls,
-                        input: formatTokens(report.input_tokens ?? 0),
-                        output: formatTokens(report.output_tokens ?? 0),
-                        ago: formatAgo(finishedAt),
-                      })}
+                      · {runUsage}
                     </span>
                   )}
                 </button>

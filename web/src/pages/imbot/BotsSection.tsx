@@ -1,6 +1,7 @@
 import { Check, ChevronRight, Copy } from 'lucide-react';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { copyToClipboard } from '../../lib/clipboard';
 import { languages } from '../../i18n';
 import {
   Button, ConfirmDialog, EmptyState, IconButton, InfoTip, Input, Monogram, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner,
@@ -356,14 +357,13 @@ function Row({ label, tip, children }: { label: string; tip?: string; children: 
 function CallbackUrl({ id, url }: { id: string; url: string }) {
   const { t } = useTranslation('imbot');
   const [copied, setCopied] = useState(false);
-  const copy = () => {
-    navigator.clipboard.writeText(url).then(
-      () => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      },
-      () => toast({ title: t('copyFailed'), tone: 'bad' }),
-    );
+  const copy = async () => {
+    if (!await copyToClipboard(url)) {
+      toast({ title: t('copyFailed'), tone: 'bad' });
+      return;
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   };
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1.5">

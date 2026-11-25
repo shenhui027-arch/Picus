@@ -1,6 +1,7 @@
 import { BellOff, BookOpen, Check, ChevronLeft, ChevronRight, Copy, GitMerge, MoreHorizontal, Network } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { copyToClipboard } from '../../lib/clipboard';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject, type PageSubject } from '../../lib/assistantDock';
@@ -29,6 +30,7 @@ import {
   TabsList,
   TabsTrigger,
   Tooltip,
+  toast,
   type Tone,
 } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -87,12 +89,13 @@ function GroupKey({ value, compact = false }: { value: string; compact?: boolean
   const [copied, setCopied] = useState(false);
 
   if (compact) {
-    const copy = () => {
-      if (!navigator.clipboard) return;
-      void navigator.clipboard.writeText(value).then(() => {
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1500);
-      });
+    const copy = async () => {
+      if (!await copyToClipboard(value)) {
+        toast({ title: t('common:copyFailed'), tone: 'bad' });
+        return;
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
     };
     return (
       <Tooltip content={copied ? t('detail.labels.copied') : value}>

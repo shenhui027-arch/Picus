@@ -2,6 +2,7 @@ import type { TFunction } from 'i18next';
 import { ChevronRight, Copy, MoreHorizontal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { copyToClipboard } from '../../lib/clipboard';
 import { Link } from 'react-router';
 import i18n from '../../i18n';
 import { formatDateTime, formatNumber } from '../../lib/format';
@@ -273,7 +274,7 @@ function ExtensionHint({ extension }: { extension: VectorIndex['extension'] }) {
   const reasonText = useReasonText();
   const { reason, command = '' } = extension;
   const copy = () => {
-    navigator.clipboard.writeText(command).then(() => toast({ title: t('index.copied'), tone: 'ok' }), () => toast({ title: t('index.copyFailed'), tone: 'bad' }));
+    void copyToClipboard(command).then(ok => toast({ title: t(ok ? 'index.copied' : 'index.copyFailed'), tone: ok ? 'ok' : 'bad' }));
   };
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5">

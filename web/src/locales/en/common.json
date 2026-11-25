@@ -1,6 +1,7 @@
 {
   "loading": "Loading",
   "retry": "Retry",
+  "copyFailed": "Couldn't copy. Select the text to copy it manually.",
   "pageLoadFailed": "Couldn't load this page",
   "logout": "Sign out",
   "roles": {

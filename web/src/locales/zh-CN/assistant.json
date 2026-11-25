@@ -253,7 +253,8 @@
       "output_tokens": "输出",
       "cache_read_tokens": "缓存读",
       "cache_write_tokens": "缓存写",
-      "thinking_tokens": "思考"
+      "thinking_tokens": "思考",
+      "tool_calls": "工具请求"
     },
     "stops": {
       "end": "正常结束",

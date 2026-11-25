@@ -354,6 +354,9 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 	if report.WindowStart == nil || !report.WindowStart.Equal(time.Date(2026, 11, 13, 1, 55, 0, 0, time.UTC)) {
 		t.Fatalf("window_start = %v", report.WindowStart)
 	}
+	if report.InputTokens != 900 || report.OutputTokens != 30 || report.CacheReadTokens == nil || *report.CacheReadTokens != int64(cacheRead) {
+		t.Fatalf("report token usage = %+v", report)
+	}
 
 	status, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d/steps", report.ID), nil)
 	if status != http.StatusOK || bytes.Contains(body, []byte("SIG-stays-on-the-server")) || bytes.Contains(body, []byte("先看内存")) {
@@ -373,6 +376,7 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 	}
 	if u := steps.Items[firstModel].Usage; u == nil || u.StopReason == nil || *u.StopReason != llm.StopToolUse ||
 		u.InputTokens == nil || *u.InputTokens != 900 || u.ThinkingTokens != nil || u.CacheReadTokens == nil || *u.CacheReadTokens != cacheRead ||
+		u.OutputTokens == nil || *u.OutputTokens != 30 || u.ToolCalls == nil || *u.ToolCalls != 2 ||
 		u.ContextParts == nil || u.ContextParts.System == 0 || u.ContextParts.Tools == 0 {
 		t.Fatalf("first model step usage: %+v", u)
 	}

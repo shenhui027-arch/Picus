@@ -60,6 +60,7 @@ type StepUsage struct {
 	CacheReadTokens  *int    `json:"cache_read_tokens"`
 	CacheWriteTokens *int    `json:"cache_write_tokens"`
 	ThinkingTokens   *int    `json:"thinking_tokens"`
+	ToolCalls        *int    `json:"tool_calls"` // calls requested by the model in its accepted response
 
 	// ContextParts is what the last request of the turn was made of, as the engine measured it
 	// before sending it. InputTokens less CacheReadTokens is what the service read afresh across
@@ -92,11 +93,15 @@ func addUsage(dst *llm.Usage, u llm.Usage) {
 // mean it said nothing.
 func modelUsage(resp llm.Response, spent llm.Usage, err error) *StepUsage {
 	u := &StepUsage{CacheReadTokens: copied(spent.CacheRead), CacheWriteTokens: copied(spent.CacheWrite), ThinkingTokens: copied(spent.Thinking)}
-	if err == nil && resp.StopReason != "" {
-		u.StopReason = &resp.StopReason
-		if resp.StopReasonRaw != "" {
-			raw := resp.StopReasonRaw
-			u.StopReasonRaw = &raw
+	if err == nil {
+		n := len(resp.ToolCalls)
+		u.ToolCalls = &n
+		if resp.StopReason != "" {
+			u.StopReason = &resp.StopReason
+			if resp.StopReasonRaw != "" {
+				raw := resp.StopReasonRaw
+				u.StopReasonRaw = &raw
+			}
 		}
 	}
 	if spent.InputTokens > 0 || spent.OutputTokens > 0 {
@@ -117,12 +122,12 @@ func copied(n *int) *int {
 // usageParams are the values of the usage columns of a step: all NULL when it has no usage.
 func usageParams(u *StepUsage) []any {
 	if u == nil {
-		return []any{nil, nil, nil, nil, nil, nil, nil, nil}
+		return []any{nil, nil, nil, nil, nil, nil, nil, nil, nil}
 	}
 	var contextParts any
 	if u.ContextParts != nil {
 		raw, _ := json.Marshal(*u.ContextParts)
 		contextParts = string(raw)
 	}
-	return []any{u.StopReason, u.StopReasonRaw, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.ThinkingTokens, contextParts}
+	return []any{u.StopReason, u.StopReasonRaw, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.ThinkingTokens, contextParts, u.ToolCalls}
 }

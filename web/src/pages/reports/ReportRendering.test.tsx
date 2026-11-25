@@ -11,6 +11,7 @@ import { MessageList } from '../assistant/MessageList';
 import { ReportPanel } from '../investigate/ReportPanel';
 import type { Report } from '../investigate/api';
 import { ReportDiffPage } from './ReportDiffPage';
+import { ReportDetailPage } from './ReportDetailPage';
 import { ReportExportDocument } from './ReportExportDocument';
 import { ReportsGalleryPage } from './ReportsGalleryPage';
 import { TemplateLibrary } from './TemplateLibrary';
@@ -401,6 +402,29 @@ it('renders the filtered gallery page and links a report to both its snapshot an
   expect(html).toContain(i18n.t('ui:pagination.range', { from: 25, to: 25, total: 25 }));
 });
 
+it('keeps the full investigation title available when the heading wraps', () => {
+  const client = new QueryClient();
+  const title = 'hadoop101 在 10 分钟内成为 MASTER，虚拟 IP 在主备切换后恢复';
+  client.setQueryData<PageDetail>(['pages', 'detail', 7, 'current'], {
+    id: 7, kind: 'investigation', source_type: 'report', source_id: 19, owner_id: 1,
+    visibility: 'platform', language: 'zh-CN', title, summary: '', object: 'hadoop101', status: 'confirmed',
+    current_version: 2, version: 2, version_path: '/reports/7/v/2', published_at: timestamp,
+    updated_at: timestamp, path: '/reports/7', open_path: '/incidents/23?report=19', cover: null,
+    partial: false, can_manage_visibility: false, can_delete: false,
+    snapshot: { header: { title }, blocks: [], sources: [] },
+  });
+  const html = render(
+    <Routes><Route path="/reports/:id" element={<ReportDetailPage />} /></Routes>,
+    client,
+    '/reports/7',
+  );
+  const heading = html.match(/<h1\b[^>]*>[^<]*<\/h1>/)?.[0];
+  expect(heading).toContain('line-clamp-2');
+  expect(heading).toContain(`title="${title}"`);
+  expect(heading).toContain(`>${title}</h1>`);
+  expect(html).toContain('href="/incidents/23?report=19"');
+});
+
 const legacyReport: Report = {
   id: 19,
   incident_id: 23,
@@ -463,6 +487,13 @@ it('prefers the new headline and surfaces structured refutation with its evidenc
   expect(html).toMatch(/<button\b[^>]*>E2<\/button>/);
 });
 
+it('shows the aggregate cache hit rate when the provider reported it, including zero', () => {
+  const report = { ...legacyReport, input_tokens: 470_000, output_tokens: 1200 };
+  expect(renderInvestigation({ ...report, cache_read_tokens: 376_000 })).toContain('Cache hit rate 80%');
+  expect(renderInvestigation({ ...report, cache_read_tokens: 0 })).toContain('Cache hit rate 0%');
+  expect(renderInvestigation({ ...report, cache_read_tokens: null })).not.toContain('Cache hit rate');
+});
+
 it('copies the full long suggested command, including its line breaks', async () => {
   const title = 'Inspect checkout logs';
   const command = `grep -F 'checkout & retry' /var/log/picus/${'checkout-'.repeat(24)}worker.log |\n  tail -n 100`;
@@ -474,10 +505,9 @@ it('copies the full long suggested command, including its line breaks', async ()
 
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { clipboard: { writeText } });
-  vi.stubGlobal('window', { clearTimeout: vi.fn(), setTimeout: vi.fn() });
+  vi.stubGlobal('window', { isSecureContext: true, clearTimeout: vi.fn(), setTimeout: vi.fn() });
   try {
-    copyButton?.onClick?.({} as MouseEvent<HTMLButtonElement>);
-    await Promise.resolve();
+    await copyButton?.onClick?.({} as MouseEvent<HTMLButtonElement>);
     expect(writeText).toHaveBeenCalledExactlyOnceWith(command);
   } finally {
     vi.unstubAllGlobals();

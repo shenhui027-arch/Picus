@@ -60,6 +60,7 @@ export interface StepUsage {
   cache_read_tokens: number | null;
   cache_write_tokens: number | null;
   thinking_tokens: number | null;
+  tool_calls?: number | null;
 }
 
 export type MessageStatus = 'complete' | 'streaming' | 'stopped' | 'failed' | 'limit';

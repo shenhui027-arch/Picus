@@ -100,8 +100,9 @@ type Report struct {
 	SteerNotes []SteerNote `json:"steer_notes"`
 	// InputTokens and OutputTokens add up the model tokens of every attempt (EarlierRuns and RunID);
 	// ToolCalls and DurationMS likewise count the calls and the run time of every attempt.
-	InputTokens  int64 `json:"input_tokens"`
-	OutputTokens int64 `json:"output_tokens"`
+	InputTokens     int64  `json:"input_tokens"`
+	OutputTokens    int64  `json:"output_tokens"`
+	CacheReadTokens *int64 `json:"cache_read_tokens"`
 	// ActionResults are the approval requests the investigation filed (propose_action), newest first,
 	// with what became of them, read live; an action of the report points at one by RequestID.
 	ActionResults []actions.Result `json:"action_results,omitempty"`

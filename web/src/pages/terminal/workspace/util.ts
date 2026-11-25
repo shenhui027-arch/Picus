@@ -1,31 +1,5 @@
 import { formatNumber } from '../../../lib/format';
 
-/** Copies text; the async clipboard where the page may use it, the old selection-and-copy otherwise. */
-export async function copyText(text: string): Promise<boolean> {
-  if (!text) return false;
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Permission refused or no focus: fall through to the old way.
-  }
-  const area = document.createElement('textarea');
-  area.value = text;
-  area.setAttribute('readonly', '');
-  area.style.position = 'fixed';
-  area.style.opacity = '0';
-  const active = document.activeElement as HTMLElement | null;
-  document.body.append(area);
-  area.select();
-  let ok = false;
-  try { ok = document.execCommand('copy'); } catch { ok = false; }
-  area.remove();
-  active?.focus({ preventScroll: true });
-  return ok;
-}
-
 /** The clipboard's text, or null when the browser does not let the page read it. */
 export async function readText(): Promise<string | null> {
   try {

@@ -129,9 +129,9 @@ func (e *Engine) updateStep(ctx context.Context, s Step) error {
 		`UPDATE agent_steps SET text = $2, summary = $3, result = $4, truncated = $5, status = $6, error = $7,
 		        ref = $8, duration_ms = $9, full_result = NULLIF($10, ''), reasoning_text = $11, reasoning_state = $12,
 		        stop_reason = $13, stop_reason_raw = $14, input_tokens = $15, output_tokens = $16, cache_read_tokens = $17,
-		        cache_write_tokens = $18, thinking_tokens = $19, context_parts = $20::jsonb,
-		        retries = $21, concluded = $22, approval = $23, redacted = $24, origin = $25, observation = $26,
-		        span_start = $27, span_end = $28, targets = $29::jsonb
+		        cache_write_tokens = $18, thinking_tokens = $19, context_parts = $20::jsonb, tool_calls = $21,
+		        retries = $22, concluded = $23, approval = $24, redacted = $25, origin = $26, observation = $27,
+		        span_start = $28, span_end = $29, targets = $30::jsonb
 		  WHERE id = $1`, args...)
 	if err != nil {
 		return fmt.Errorf("update agent step: %w", err)
@@ -335,7 +335,7 @@ func ReadStep(ctx context.Context, q interface {
 }
 
 // stepUsageColumns are the usage columns of a step and its retries, in the order scanStep reads them.
-const stepUsageColumns = `stop_reason, stop_reason_raw, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens, context_parts, retries, redacted`
+const stepUsageColumns = `stop_reason, stop_reason_raw, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens, context_parts, tool_calls, retries, redacted`
 
 // scanStep reads the step columns in query order, including reasoning (NULL where it is not loaded)
 // and the flag that indicates whether any reasoning is stored.
@@ -349,7 +349,7 @@ func scanStep(row pgx.Row) (Step, error) {
 		&s.Result, &s.Truncated, &s.Concluded, &s.Approval, &s.Status, &s.Error, &s.Ref, &s.Origin, &s.Observation,
 		&spanStart, &spanEnd, &targets, &s.StartedAt, &s.DurationMS, &s.FullResult,
 		&u.StopReason, &u.StopReasonRaw, &u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens, &u.ThinkingTokens,
-		&contextParts, &s.Retries, &s.Redacted, &reasoningText, &reasoningState, &s.Thought)
+		&contextParts, &u.ToolCalls, &s.Retries, &s.Redacted, &reasoningText, &reasoningState, &s.Thought)
 	if err != nil {
 		return s, err
 	}

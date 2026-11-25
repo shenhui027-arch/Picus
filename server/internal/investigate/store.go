@@ -69,7 +69,10 @@ const reportColumns = `id, incident_id, trigger, requested_by, status, reason_co
 	created_at, started_at, finished_at, reviewed_by_name, reviewed_at, review_note, trace_resume, language, truncated_fields, reason_params, process_purged_at,
 	model_retries, retry_at, earlier_runs, steer_notes, rca_agreement, rca_top_object, no_fault,
 	(SELECT COALESCE(sum(ar.input_tokens), 0)::bigint FROM agent_runs ar WHERE ar.id = ANY(array_append(investigation_reports.earlier_runs, investigation_reports.run_id))),
-	(SELECT COALESCE(sum(ar.output_tokens), 0)::bigint FROM agent_runs ar WHERE ar.id = ANY(array_append(investigation_reports.earlier_runs, investigation_reports.run_id)))`
+	(SELECT COALESCE(sum(ar.output_tokens), 0)::bigint FROM agent_runs ar WHERE ar.id = ANY(array_append(investigation_reports.earlier_runs, investigation_reports.run_id))),
+	(SELECT CASE WHEN count(*) FILTER (WHERE ar.input_tokens > 0 AND ar.cache_read_tokens IS NULL) = 0
+	             THEN sum(ar.cache_read_tokens)::bigint END
+	 FROM agent_runs ar WHERE ar.id = ANY(array_append(investigation_reports.earlier_runs, investigation_reports.run_id)))`
 
 func scanReport(row pgx.Row) (Report, error) {
 	var r Report
@@ -77,7 +80,8 @@ func scanReport(row pgx.Row) (Report, error) {
 	err := row.Scan(&r.ID, &r.IncidentID, &r.Trigger, &r.RequestedBy, &r.Status, &r.ReasonCode, &r.Reason, &r.ModelName, &r.PromptHash, &r.RunID,
 		&r.RootCause, &r.Candidate, &r.Refutation, &r.Headline, &r.RefutationChecks, &ruledOut, &r.Object, &r.WindowStart, &r.WindowEnd, &evidence, &gaps, &systemGaps, &actions, &r.ToolCalls, &r.DurationMS,
 		&r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.ReviewedByName, &r.ReviewedAt, &r.ReviewNote, &traceResume, &r.Language, &truncated, &reasonParams, &r.ProcessPurgedAt,
-		&r.ModelRetries, &r.RetryAt, &r.EarlierRuns, &steerNotes, &r.Agreement, &r.TopObject, &r.NoFault, &r.InputTokens, &r.OutputTokens)
+		&r.ModelRetries, &r.RetryAt, &r.EarlierRuns, &steerNotes, &r.Agreement, &r.TopObject, &r.NoFault,
+		&r.InputTokens, &r.OutputTokens, &r.CacheReadTokens)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errNotFound
 	}

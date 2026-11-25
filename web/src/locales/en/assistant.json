@@ -259,7 +259,8 @@
       "output_tokens": "Output",
       "cache_read_tokens": "Cache read",
       "cache_write_tokens": "Cache write",
-      "thinking_tokens": "Thinking"
+      "thinking_tokens": "Thinking",
+      "tool_calls": "Tool requests"
     },
     "stops": {
       "end": "Finished",
