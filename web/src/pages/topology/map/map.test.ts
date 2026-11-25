@@ -1,0 +1,287 @@
+import { describe, expect, it } from 'vitest';
+import type { MapComponent, MapLink } from './api';
+import { layoutLayered, type LayeredLink, type LayeredNode, type LayeredOptions } from './layoutLayered';
+import { pathCrumbs, selectPath } from './pathMode';
+import {
+  badgeShape,
+  componentAbbr,
+  detectHubs,
+  flowEdgeStyle,
+  isMiddlewareInternalLink,
+  measureCardWidth,
+  middleEllipsis,
+} from './visual';
+
+const baseOpts: LayeredOptions = {
+  direction: 'LR',
+  rankGap: 56,
+  nodeGap: 12,
+  groupGap: 24,
+  groupPad: { top: 44, right: 16, bottom: 16, left: 16 },
+};
+
+function overlaps(boxes: Map<string, { x: number; y: number; w: number; h: number }>): string[] {
+  const entries = [...boxes.entries()];
+  const found: string[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    for (let j = i + 1; j < entries.length; j += 1) {
+      const [ka, a] = entries[i];
+      const [kb, b] = entries[j];
+      if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) {
+        found.push(`${ka}/${kb}`);
+      }
+    }
+  }
+  return found;
+}
+
+const mkLink = (
+  from: string,
+  to: string,
+  extra: Partial<MapLink> = {},
+): MapLink => ({
+  from,
+  to,
+  mode: 'sync',
+  evidence: 'trace',
+  protocol: 'http',
+  status: 'ok',
+  edge_ids: [`${from}>${to}`],
+  ...extra,
+});
+
+describe('layoutLayered', () => {
+  it('places nodes in strict rank order with zero node or group overlaps (LR and TB)', () => {
+    const nodes: LayeredNode[] = [
+      { key: 'u1', w: 88, h: 34, rank: -1, group: 'lane:0:shop' },
+      { key: 'proxy', w: 184, h: 44, rank: 0, group: 'lane:0:shop' },
+      { key: 'fe', w: 168, h: 44, rank: 1, group: 'lane:0:shop' },
+      { key: 'checkout', w: 168, h: 44, rank: 2, group: 'lane:0:shop' },
+      { key: 'cart', w: 168, h: 44, rank: 2, group: 'lane:0:shop' },
+      { key: 'kafka', w: 168, h: 44, rank: 3, group: 'lane:0:shop' },
+      { key: 'accounting', w: 168, h: 44, rank: 4, group: 'lane:0:shop' },
+      { key: 'u2', w: 88, h: 34, rank: -1, group: 'lane:1:ruoyi' },
+      { key: 'nginx', w: 168, h: 44, rank: 0, group: 'lane:1:ruoyi' },
+      { key: 'ruoyi', w: 168, h: 44, rank: 1, group: 'lane:1:ruoyi' },
+      { key: 'pg', w: 176, h: 44, rank: 5 },
+    ];
+    const links: LayeredLink[] = [
+      { from: 'u1', to: 'proxy', weight: 10 },
+      { from: 'proxy', to: 'fe', weight: 5 },
+      { from: 'fe', to: 'checkout', weight: 3 },
+      { from: 'fe', to: 'cart', weight: 4 },
+      { from: 'checkout', to: 'kafka', weight: 2 },
+      { from: 'kafka', to: 'accounting', weight: 2 },
+      { from: 'accounting', to: 'pg', weight: 1 },
+      { from: 'u2', to: 'nginx', weight: 5 },
+      { from: 'nginx', to: 'ruoyi', weight: 5 },
+      { from: 'ruoyi', to: 'pg', weight: 1 },
+    ];
+
+    const lr = layoutLayered(nodes, links, baseOpts);
+    expect(overlaps(lr.nodes)).toEqual([]);
+    expect(overlaps(lr.groups)).toEqual([]);
+    expect(lr.nodes.get('u1')!.x + 88).toBeLessThan(lr.nodes.get('proxy')!.x);
+    expect(lr.nodes.get('proxy')!.x + 184).toBeLessThan(lr.nodes.get('fe')!.x);
+    expect(lr.nodes.get('fe')!.x + 168).toBeLessThan(lr.nodes.get('checkout')!.x);
+    expect(lr.nodes.get('checkout')!.x).toBe(lr.nodes.get('cart')!.x);
+    expect(lr.nodes.get('accounting')!.x + 168).toBeLessThan(lr.nodes.get('pg')!.x);
+    expect(lr.routes.size).toBe(links.length);
+
+    const tb = layoutLayered(nodes, links, { ...baseOpts, direction: 'TB' });
+    expect(overlaps(tb.nodes)).toEqual([]);
+    expect(overlaps(tb.groups)).toEqual([]);
+    expect(tb.nodes.get('proxy')!.y + 44).toBeLessThan(tb.nodes.get('fe')!.y);
+    expect(tb.nodes.get('fe')!.y + 44).toBeLessThan(tb.nodes.get('checkout')!.y);
+    expect(tb.routes.size).toBe(links.length);
+  });
+
+  it('produces identical output for identical or reordered inputs', () => {
+    const nodes: LayeredNode[] = [
+      { key: 'a', w: 168, h: 44, rank: 0 },
+      { key: 'b', w: 168, h: 44, rank: 1 },
+      { key: 'c', w: 168, h: 44, rank: 1 },
+      { key: 'd', w: 168, h: 44, rank: 2 },
+    ];
+    const links: LayeredLink[] = [
+      { from: 'a', to: 'b', weight: 5 },
+      { from: 'a', to: 'c', weight: 2 },
+      { from: 'b', to: 'd', weight: 4 },
+      { from: 'c', to: 'd', weight: 1 },
+    ];
+
+    const first = layoutLayered(nodes, links, baseOpts);
+    const second = layoutLayered([...nodes].reverse(), [...links].reverse(), baseOpts);
+    expect([...second.nodes.entries()].sort()).toEqual([...first.nodes.entries()].sort());
+    expect([...second.routes.entries()].sort()).toEqual([...first.routes.entries()].sort());
+    expect([...second.order.entries()].sort()).toEqual([...first.order.entries()].sort());
+  });
+
+  it('preserves existing within-rank relative order when adding a node with memory', () => {
+    const nodes: LayeredNode[] = [
+      { key: 'fe', w: 168, h: 44, rank: 0, group: 'g1' },
+      { key: 'cart', w: 168, h: 44, rank: 1, group: 'g1' },
+      { key: 'checkout', w: 168, h: 44, rank: 1, group: 'g1' },
+      { key: 'payment', w: 168, h: 44, rank: 1, group: 'g1' },
+    ];
+    const links: LayeredLink[] = [
+      { from: 'fe', to: 'cart', weight: 3 },
+      { from: 'fe', to: 'checkout', weight: 8 },
+      { from: 'fe', to: 'payment', weight: 2 },
+    ];
+
+    const before = layoutLayered(nodes, links, baseOpts);
+    const beforeRank1 = before.order.get(1)!;
+    expect(beforeRank1).toHaveLength(3);
+
+    // Add a new node in rank 1 and pass previous order as memory.
+    const nextNodes: LayeredNode[] = [
+      ...nodes,
+      { key: 'shipping', w: 168, h: 44, rank: 1, group: 'g1' },
+    ];
+    const nextLinks: LayeredLink[] = [
+      ...links,
+      { from: 'fe', to: 'shipping', weight: 1 },
+      { from: 'checkout', to: 'shipping', weight: 9 },
+    ];
+
+    const after = layoutLayered(nextNodes, nextLinks, { ...baseOpts, memory: before.order });
+    const afterRank1 = after.order.get(1)!;
+    expect(afterRank1).toHaveLength(4);
+    expect(afterRank1.filter(k => k !== 'shipping')).toEqual(beforeRank1);
+    expect(overlaps(after.nodes)).toEqual([]);
+  });
+});
+
+describe('selectPath and pathCrumbs', () => {
+  const demoLinks: MapLink[] = [
+    mkLink('frontend-proxy', 'frontend', { rps: 1.2, p95_ms: 8 }),
+    mkLink('frontend', 'checkout', { rps: 0.4, p95_ms: 12 }),
+    mkLink('frontend', 'cart', { rps: 0.6, p95_ms: 6 }),
+    mkLink('frontend', 'product-catalog', { rps: 0.9, p95_ms: 5 }),
+    mkLink('checkout', 'payment', { rps: 0.3, p95_ms: 20 }),
+    mkLink('checkout', 'shipping', { rps: 0.2, p95_ms: 15 }),
+    mkLink('checkout', 'kafka', { mode: 'async', rps: 0.1, p95_ms: 85 }),
+    mkLink('kafka', 'accounting', { mode: 'async', rps: 0.1 }),
+    mkLink('accounting', 'postgresql', { evidence: 'tcp' }),
+    mkLink('cart', 'valkey', { rps: 0.6, p95_ms: 2 }),
+  ];
+
+  it('collects all upstream up to entries and all downstream down to leaves, excluding focus', () => {
+    const sel = selectPath(demoLinks, 'checkout');
+    expect(sel.focus).toBe('checkout');
+    expect(sel.upstream).toEqual(new Set(['frontend-proxy', 'frontend']));
+    expect(sel.downstream).toEqual(new Set(['payment', 'shipping', 'kafka', 'accounting', 'postgresql']));
+    expect(sel.upstream.has('checkout')).toBe(false);
+    expect(sel.downstream.has('checkout')).toBe(false);
+    expect(sel.links.has('frontend-proxy>frontend')).toBe(true);
+    expect(sel.links.has('frontend>checkout')).toBe(true);
+    expect(sel.links.has('accounting>postgresql')).toBe(true);
+    expect(sel.links.has('cart>valkey')).toBe(false);
+  });
+
+  it('handles cycles without infinite loops and excludes focus', () => {
+    const cyclic: MapLink[] = [
+      mkLink('entry', 'a'),
+      mkLink('a', 'b'),
+      mkLink('b', 'c'),
+      mkLink('c', 'a'),
+      mkLink('c', 'db'),
+    ];
+    const sel = selectPath(cyclic, 'b');
+    expect(sel.upstream).toEqual(new Set(['entry', 'a', 'c']));
+    expect(sel.downstream).toEqual(new Set(['c', 'a', 'db']));
+    expect(sel.upstream.has('b')).toBe(false);
+    expect(sel.downstream.has('b')).toBe(false);
+  });
+
+  it('builds pathCrumbs from entry through focus to leaf, picking busiest fork or chosen override', () => {
+    const crumbs = pathCrumbs(demoLinks, 'frontend-proxy', 'accounting');
+    expect(crumbs.map(c => c.key)).toEqual([
+      'frontend-proxy',
+      'frontend',
+      'checkout',
+      'kafka',
+      'accounting',
+      'postgresql',
+    ]);
+    // At frontend, forks are sorted by RPS descending: product-catalog (0.9) > cart (0.6) > checkout (0.4).
+    const feCrumb = crumbs.find(c => c.key === 'frontend')!;
+    expect(feCrumb.forks).toEqual(['product-catalog', 'cart', 'checkout']);
+
+    // Focus at checkout picks busiest downstream (payment 0.3), unless overridden via chosen.
+    const checkoutDefault = pathCrumbs(demoLinks, 'frontend-proxy', 'checkout');
+    expect(checkoutDefault.map(c => c.key)).toEqual(['frontend-proxy', 'frontend', 'checkout', 'payment']);
+
+    const chosen = new Map([['checkout', 'kafka']]);
+    const checkoutChosen = pathCrumbs(demoLinks, 'frontend-proxy', 'checkout', chosen);
+    expect(checkoutChosen.map(c => c.key)).toEqual([
+      'frontend-proxy',
+      'frontend',
+      'checkout',
+      'kafka',
+      'accounting',
+      'postgresql',
+    ]);
+  });
+});
+
+describe('visual helpers', () => {
+  it('detects hubs with inDegree >= 4 and outDegree === 0', () => {
+    const comps: Pick<MapComponent, 'key'>[] = [
+      { key: 'a' }, { key: 'b' }, { key: 'c' }, { key: 'd' }, { key: 'flagd' }, { key: 'fe' },
+    ];
+    const links: Pick<MapLink, 'from' | 'to'>[] = [
+      { from: 'a', to: 'flagd' },
+      { from: 'b', to: 'flagd' },
+      { from: 'c', to: 'flagd' },
+      { from: 'd', to: 'flagd' },
+      { from: 'a', to: 'fe' },
+    ];
+    expect(detectHubs(comps, links)).toEqual(new Set(['flagd']));
+    expect(detectHubs(comps, [...links, { from: 'flagd', to: 'fe' }])).toEqual(new Set());
+  });
+
+  it('truncates long names with middle ellipsis and snaps card widths to 8px grid', () => {
+    const truncated = middleEllipsis('recommendation', 11);
+    expect(truncated).toMatch(/^recom.*….*tion$/);
+    expect(truncated.length).toBeLessThanOrEqual(11);
+    expect(middleEllipsis('recommendation', 3)).toBe('r…n');
+    expect(middleEllipsis('recommendation', 2)).toBe('r…');
+    expect(middleEllipsis('recommendation', 1)).toBe('…');
+    expect(middleEllipsis('recommendation', 0)).toBe('');
+    expect(middleEllipsis('checkout', 12)).toBe('checkout');
+    const w = measureCardWidth('frontend-proxy', { isEntry: true });
+    expect(w).toBeGreaterThanOrEqual(168);
+    expect(w).toBeLessThanOrEqual(208);
+    expect(w % 8).toBe(0);
+  });
+
+  it('chooses badge shapes from component kind, role, and tier', () => {
+    expect(badgeShape({ kind: 'middleware', role: '', tier: 'data' })).toBe('database');
+    expect(badgeShape({ kind: 'middleware', role: '', tier: 'middleware' })).toBe('middleware');
+    expect(badgeShape({ kind: 'middleware', role: 'gateway', tier: 'middleware' })).toBe('gateway');
+    expect(badgeShape({ kind: 'middleware', role: '', tier: 'access' })).toBe('gateway');
+    expect(badgeShape({ kind: 'workload', role: '', tier: 'app' })).toBe('service');
+    expect(badgeShape({ kind: 'external', role: '', tier: 'data' })).toBe('external');
+  });
+
+  it('computes abbreviations, edge styles, and filters middleware-internal links', () => {
+    expect(componentAbbr({ abbr: 'Pg', family: 'postgresql', name: 'pg-main' })).toBe('Pg');
+    expect(componentAbbr({ abbr: '', family: 'kafka', name: 'kafka' })).toBe('Ka');
+    expect(flowEdgeStyle({ mode: 'sync', evidence: 'trace' })).toBe('sync');
+    expect(flowEdgeStyle({ mode: 'async', evidence: 'trace' })).toBe('async');
+    expect(flowEdgeStyle({ mode: 'sync', evidence: 'tcp' })).toBe('tcp');
+    expect(flowEdgeStyle({ mode: 'sync', evidence: 'manual' })).toBe('manual');
+
+    const map = new Map<string, Pick<MapComponent, 'kind' | 'role' | 'tier'>>([
+      ['kafka', { kind: 'middleware', role: '', tier: 'middleware' }],
+      ['zk', { kind: 'middleware', role: '', tier: 'data' }],
+      ['haproxy', { kind: 'middleware', role: 'gateway', tier: 'access' }],
+      ['mysql', { kind: 'middleware', role: '', tier: 'data' }],
+    ]);
+    expect(isMiddlewareInternalLink({ from: 'kafka', to: 'zk', evidence: 'tcp' }, map)).toBe(true);
+    expect(isMiddlewareInternalLink({ from: 'haproxy', to: 'mysql', evidence: 'tcp' }, map)).toBe(false);
+    expect(isMiddlewareInternalLink({ from: 'kafka', to: 'zk', evidence: 'manual' }, map)).toBe(false);
+  });
+});

@@ -17,7 +17,7 @@
   },
   "view": {
     "label": "View",
-    "flow": "Call flow",
+    "flow": "Flow",
     "infra": "Layers",
     "arch": "Architecture"
   },
@@ -904,5 +904,65 @@
     "rpsChart": "Edge throughput",
     "latencyChart": "Edge latency percentiles",
     "viewTraces": "View traces"
+  },
+  "map": {
+    "systemLabel": "System",
+    "searchPlaceholder": "Search components",
+    "entryBadge": "Entry",
+    "userNode": "Users",
+    "publicDeps": "Shared deps",
+    "sharedColumn": "Shared middleware",
+    "expandSystem": "Expand system lane",
+    "collapseSystem": "Collapse system lane",
+    "laneEntry": "Entry {{name}}",
+    "laneServices_one": "{{count}} component",
+    "laneServices_other": "{{count}} components",
+    "laneAbnormal_one": "{{count}} issue",
+    "laneAbnormal_other": "{{count}} issues",
+    "abnormalCapsule_one": "{{count}} issue",
+    "abnormalCapsule_other": "{{count}} issues",
+    "coverage": "Health {{withHealth}}/{{total}}",
+    "coverageTitle": "Components without health data",
+    "coverageAllKnown": "All components have health data.",
+    "coverageUnknown": "No health data",
+    "kindFilter": "Component types",
+    "showWeakLinks": "Show connection-only links",
+    "showDeployDots": "Show host dots",
+    "hostCount": "{{count}} hosts",
+    "hubFoldedTip": "{{count}} folded incoming links (hover or click to expand)",
+    "tcpOnlyHint": "Connection evidence only (tracing not connected)",
+    "setupTracing": "Setup tracing",
+    "pathLabel": "Path",
+    "hopConnected": "connected",
+    "exitPathMode": "Exit path mode",
+    "forkAfter": "After {{name}}:",
+    "viewPathTrace": "View traces for this path",
+    "edgeEvidence": {
+      "manual": "Manual",
+      "trace": "Trace call",
+      "declared": "Declared",
+      "tcp": "Observed connection"
+    },
+    "topology": {
+      "primary_replica": "Primary-Replica",
+      "cluster": "Cluster",
+      "split": "FE+CN"
+    },
+    "orphanTitle": "Unconnected",
+    "orphanReason": {
+      "not_traced": "Not traced",
+      "no_traffic": "No traffic",
+      "infra_only": "Infra only",
+      "unresolved_peer": "Unresolved peer"
+    },
+    "orphanActionTrace": "Setup guide",
+    "legendUnknown": "No data",
+    "legendSync": "Call",
+    "legendAsync": "Async message",
+    "legendTcp": "Observed connection",
+    "legendHub": "Folded incoming links",
+    "emptyTitle": "No component links discovered yet",
+    "emptySystemTitle": "No online components in this system",
+    "emptyHelp": "Component links appear once services send traces or hosts run Edge."
   }
 }

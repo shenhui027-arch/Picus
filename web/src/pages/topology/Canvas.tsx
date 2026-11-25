@@ -2,7 +2,7 @@ import { createContext, memo, useCallback, useContext, useEffect, useId, useLayo
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import {
-  Background, BackgroundVariant, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore,
+  Background, BackgroundVariant, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow,
   type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
@@ -800,30 +800,6 @@ function fitDrawing(
     : fitPadding.top - targetBounds.y * zoom;
   void flow.setViewport({ x, y, zoom }, { duration: options.duration });
   return true;
-}
-
-/**
- * Semantic zoom: below a readable zoom a card keeps its name at a readable size on screen (>= 12px)
- * and drops its second line, and frame headers and band names grow the same way. It writes two
- * values on the canvas element (no node re-renders), in steps, so a zoom gesture restyles the
- * canvas a few times only.
- */
-function ZoomScale({ target, mode }: { target: RefObject<HTMLDivElement | null>; mode: ViewMode }) {
-  const zoom = useStore(state => Math.round(state.transform[2] * 20) / 20);
-  useLayoutEffect(() => {
-    const element = target.current;
-    if (!element) return;
-    if (mode === 'infra') {
-      element.style.setProperty('--topo-inv', '1');
-      element.style.setProperty('--topo-pill-inv', '1');
-      element.classList.remove('topo-far');
-      return;
-    }
-    element.style.setProperty('--topo-inv', Math.min(2.05, Math.max(1, 0.94 / zoom)).toFixed(3));
-    element.style.setProperty('--topo-pill-inv', Math.min(1.18, Math.max(1, 0.94 / zoom)).toFixed(3));
-    element.classList.toggle('topo-far', zoom < 0.72);
-  }, [zoom, target, mode]);
-  return null;
 }
 
 /** Above this many traffic lines, none carries the moving dots: the canvas stays light on a big graph. */
@@ -2040,7 +2016,6 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
             />
           )}
         </ReactFlow>
-        <ZoomScale target={box} mode={mode} />
         <HoverLayer
           store={hover}
           active={selectedId === null}

@@ -25,6 +25,8 @@ import { RestartMarks } from '../restarts/RestartMark';
 import { viewGraph, viewShows, type ViewMode } from './view';
 import { useArchitecture } from './arch/api';
 import { ArchDiagram } from './arch/ArchDiagram';
+import { useTopologyMap } from './map/api';
+import { FlowView } from './map/FlowView';
 
 type PageViewMode = ViewMode | 'arch';
 
@@ -110,8 +112,68 @@ function ArchViewPane({
   );
 }
 
-/** The type chips that make sense in the call flow. */
-const flowChips = typeChips.filter(chip => chip.kinds.some(kind => viewShows('flow', kind)));
+function FlowViewPane({
+  app,
+  onSelect,
+  onClearApp,
+}: {
+  app: number | null;
+  onSelect: (id: number | null) => void;
+  onClearApp: () => void;
+}) {
+  const { t } = useTranslation('topology');
+  const mapQuery = useTopologyMap(null);
+
+  const scopedMap = useMemo(() => {
+    const raw = mapQuery.data;
+    if (!raw || !app) return raw;
+    const sysId = `app:${app}`;
+    if (!raw.systems.some(s => s.id === sysId)) return raw;
+    const systems = raw.systems.filter(s => s.id === sysId);
+    const compKeys = new Set(raw.components.filter(c => c.system_ids.includes(sysId)).map(c => c.key));
+    const links = raw.links.filter(l => compKeys.has(l.from) || compKeys.has(l.to));
+    for (const l of links) {
+      compKeys.add(l.from);
+      compKeys.add(l.to);
+    }
+    const components = raw.components.filter(c => compKeys.has(c.key));
+    const orphans = raw.orphans.filter(o => compKeys.has(o.key));
+    return { ...raw, systems, components, links, orphans };
+  }, [mapQuery.data, app]);
+
+  const hasContent = Boolean(scopedMap && (scopedMap.components.length > 0 || scopedMap.orphans.length > 0));
+
+  return (
+    <section aria-label={t('canvas.label')} className="flex min-h-[420px] min-w-0 flex-1 flex-col lg:min-h-0">
+      {scopedMap && mapQuery.isError && (
+        <div className="px-7 pt-3">
+          <WarningBanner title={t('state.refreshFailed')}>{mapQuery.error.message}</WarningBanner>
+        </div>
+      )}
+      <div className="relative min-h-[420px] flex-1 lg:min-h-0">
+        {mapQuery.isPending && <EmptyState title={t('state.loading')} />}
+        {mapQuery.isError && !scopedMap && (
+          <EmptyState tone="bad" title={t('state.failed')} action={<Button onClick={() => void mapQuery.refetch()}>{t('state.retry')}</Button>}>
+            {mapQuery.error.message}
+          </EmptyState>
+        )}
+        {scopedMap && !hasContent && (
+          <EmptyState
+            title={app ? t('map.emptySystemTitle') : t('map.emptyTitle')}
+            action={app ? <Button onClick={onClearApp}>{t('state.showAll')}</Button> : undefined}
+          >
+            {!app ? t('map.emptyHelp') : undefined}
+          </EmptyState>
+        )}
+        {scopedMap && hasContent && (
+          <div className="topo-fade-in absolute inset-0">
+            <FlowView map={scopedMap} onSelectNode={id => onSelect(id)} />
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
 
 function positiveInt(value: string | null): number | undefined {
   const number = Number(value);
@@ -215,31 +277,29 @@ export function TopologyPage() {
   const knownOffline = data?.offline.known_offline ?? 0;
   const anyGone = (data?.nodes ?? []).some(node => goneState(node.presence?.state)) || (data?.edges ?? []).some(edge => goneState(edge.presence?.state));
 
-  // Prefer call flow view automatically when traffic edges exist, unless user saved/requested infra or host-scoped view.
+  // Default view is always flow (链路), remembering only manual tab picks (no traffic/edge guessing).
   const viewParam = params.get('view');
-  const isArch = viewParam === 'arch';
-  const shown = useMemo(() => {
+  const resolvedView: PageViewMode = (() => {
+    if (viewParam === 'flow' || viewParam === 'arch' || viewParam === 'infra') return viewParam;
+    if (hostParam !== null || onlyUnmanaged) return 'infra';
+    try {
+      const saved = localStorage.getItem('picus:topo:view');
+      if (saved === 'flow' || saved === 'arch' || saved === 'infra') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'flow';
+  })();
+  const isArch = resolvedView === 'arch';
+  const isFlow = resolvedView === 'flow';
+  const mode: ViewMode = isFlow ? 'flow' : 'infra';
+  const pageMode: PageViewMode = resolvedView;
+  const visible = useMemo(() => {
     const allNodes = data?.nodes ?? [];
     const nodes = onlyUnmanaged ? allNodes.filter(node => node.discovered) : allNodes;
     const allEdges = data?.edges ?? [];
-    let storedView: string | null = null;
-    try {
-      storedView = localStorage.getItem('picus:topo:view');
-    } catch {
-      storedView = null;
-    }
-    const flow = viewGraph('flow', nodes, allEdges, monitors);
-    const hasCallTraffic = flow.edges.some(edge => edge.relation === 'calls' || edge.relation === 'depends_on' || edge.relation === 'talks_to');
-    const wantsFlow =
-      viewParam === 'flow' ||
-      (!viewParam && !hostParam && !onlyUnmanaged && storedView !== 'infra' && hasCallTraffic);
-    if (wantsFlow && (flow.nodes.length > 0 || nodes.length === 0)) {
-      return { mode: 'flow' as ViewMode, visible: flow };
-    }
-    return { mode: 'infra' as ViewMode, visible: viewGraph('infra', nodes, allEdges, monitors) };
-  }, [data, onlyUnmanaged, viewParam, hostParam, monitors]);
-  const { mode, visible } = shown;
-  const pageMode: PageViewMode = isArch ? 'arch' : mode;
+    return viewGraph('infra', nodes, allEdges, monitors);
+  }, [data, onlyUnmanaged, monitors]);
   const selectedAppName = useMemo(
     () => (app ? (data?.applications ?? []).find(item => item.id === app)?.name ?? null : null),
     [app, data?.applications],
@@ -277,11 +337,12 @@ export function TopologyPage() {
   const boxNodes = useMemo(() => visible.nodes.filter(node => boxSet.has(node.id)), [visible.nodes, boxSet]);
   const shownCount = hideOffline ? visible.nodes.filter(node => !goneState(node.presence?.state)).length : visible.nodes.length;
 
-  // The call flow stays once on screen: it is left only by picking the other view.
+  // Keep the active view mode pinned across selections and filter updates.
   const keepView = useCallback((next: URLSearchParams) => {
-    if (isArch) next.set('view', 'arch');
-    else if (mode === 'flow' && !next.has('view')) next.set('view', 'flow');
-  }, [isArch, mode]);
+    if (pageMode === 'arch') next.set('view', 'arch');
+    else if (pageMode === 'infra') next.set('view', 'infra');
+    else if (!next.has('view')) next.set('view', 'flow');
+  }, [pageMode]);
   const select = useCallback((id: number | null) => {
     if (id !== null) setSelectedEdge(null);
     setBoxIds([]);
@@ -331,7 +392,7 @@ export function TopologyPage() {
         if (kind === 'interface') next.set('interfaces', '1');
       }
       if (isArch) next.set('view', 'arch');
-      else if (kind && !viewShows('flow', kind)) next.delete('view');
+      else if (kind && !viewShows('flow', kind)) next.set('view', 'infra');
       else keepView(next);
       // Looking at one machine, a node of another one (or of none) brings back all of them.
       const scoped = positiveInt(next.get('host'));
@@ -382,14 +443,12 @@ export function TopologyPage() {
   // Across every layer: an unmanaged machine may be a host or a network device (an LLDP neighbor).
   const showUnmanaged = () => update(next => { next.delete('type'); next.set('unmanaged', 'only'); next.delete('view'); });
   const setMode = (value: PageViewMode) => {
-    if (value !== 'arch') {
-      try {
-        localStorage.setItem('picus:topo:view', value);
-      } catch {
-        // ignore storage errors
-      }
+    try {
+      localStorage.setItem('picus:topo:view', value);
+    } catch {
+      // ignore storage errors
     }
-    if (value === 'arch') {
+    if (value !== 'infra') {
       setSelectedEdge(null);
       setBoxIds([]);
     }
@@ -405,13 +464,12 @@ export function TopologyPage() {
       }
       next.set('view', 'flow');
       // What only the layered view shows goes with it.
-      for (const key of ['unmanaged', 'containers', 'interfaces', 'host', 'links']) next.delete(key);
-      if (!flowChips.some(chip => chip.key === next.get('type'))) next.delete('type');
+      for (const key of ['unmanaged', 'containers', 'interfaces', 'host', 'links', 'type', 'focus', 'depth']) next.delete(key);
       const selectedKind = data?.nodes?.find(node => node.id === selectedId)?.kind;
       if (selectedKind && !viewShows('flow', selectedKind)) next.delete('node');
     });
   };
-  const chips = mode === 'flow' ? flowChips : typeChips;
+  const chips = typeChips;
   const setFilter = (key: string, value: string | null) => update(next => {
     keepView(next);
     if (value === null) next.delete(key);
@@ -526,14 +584,14 @@ export function TopologyPage() {
           <ViewSwitch
             label={t('view.label')}
             options={[
-              { value: 'infra', label: t('view.infra') },
               { value: 'flow', label: t('view.flow') },
               { value: 'arch', label: t('view.arch') },
+              { value: 'infra', label: t('view.infra') },
             ]}
             value={pageMode}
             onChange={setMode}
           />
-          {!isArch && mode === 'infra' && hosts.length > 0 && (
+          {!isArch && !isFlow && hosts.length > 0 && (
             <Select value={hostScope ? String(hostScope) : allHosts} onValueChange={value => scopeHost(value === allHosts ? null : Number(value))}>
               <SelectTrigger aria-label={t('host.label')} className="w-auto! max-w-[240px] border-line bg-panel">
                 <span className="flex min-w-0 items-center gap-2">
@@ -551,19 +609,21 @@ export function TopologyPage() {
               </SelectContent>
             </Select>
           )}
-          <Select value={app ? String(app) : allApps} onValueChange={value => setFilter('app', value === allApps ? null : value)}>
-            <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[260px] border-line bg-panel">
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="shrink-0 text-dim">{t('filter.application')}</span>
-                <span className="truncate"><SelectValue /></span>
-              </span>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={allApps}>{t('filter.all')}</SelectItem>
-              {(data?.applications ?? []).map(item => <SelectItem key={item.id} value={String(item.id)}>{item.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          {!isArch && (
+          {!isFlow && (
+            <Select value={app ? String(app) : allApps} onValueChange={value => setFilter('app', value === allApps ? null : value)}>
+              <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[260px] border-line bg-panel">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="shrink-0 text-dim">{t('filter.application')}</span>
+                  <span className="truncate"><SelectValue /></span>
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={allApps}>{t('filter.all')}</SelectItem>
+                {(data?.applications ?? []).map(item => <SelectItem key={item.id} value={String(item.id)}>{item.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
+          {!isArch && !isFlow && (
             <>
               <button type="button" aria-pressed={type === null} onClick={() => setFilter('type', null)} className={type === null ? chipOn : chipOff}>{t('filter.all')}</button>
               {chips.map(chip => (
@@ -636,7 +696,7 @@ export function TopologyPage() {
             </>
           )}
         </div>
-        {!isArch && data && anomalyText && (() => {
+        {!isArch && !isFlow && data && anomalyText && (() => {
           const hasBad = anomaly.unhealthyNodes.some(n => n.status === 'bad');
           const tone = hasBad
             ? 'border-bad-line bg-bad-soft/60 text-bad-text'
@@ -694,6 +754,12 @@ export function TopologyPage() {
             app={app ?? null}
             appName={selectedAppName}
             selectedId={selectedId}
+            onSelect={select}
+            onClearApp={() => setFilter('app', null)}
+          />
+        ) : isFlow ? (
+          <FlowViewPane
+            app={app ?? null}
             onSelect={select}
             onClearApp={() => setFilter('app', null)}
           />

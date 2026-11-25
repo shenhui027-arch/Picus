@@ -17,7 +17,7 @@
   },
   "view": {
     "label": "檢視",
-    "flow": "呼叫鏈",
+    "flow": "鏈路",
     "infra": "分層",
     "arch": "架構"
   },
@@ -889,5 +889,62 @@
     "rpsChart": "呼叫吞吐趨勢",
     "latencyChart": "邊延遲分位趨勢",
     "viewTraces": "檢視呼叫鏈"
+  },
+  "map": {
+    "systemLabel": "系統",
+    "searchPlaceholder": "搜尋元件",
+    "entryBadge": "入口",
+    "userNode": "使用者",
+    "publicDeps": "公共依賴",
+    "sharedColumn": "共享中介軟體",
+    "expandSystem": "展開系統泳道",
+    "collapseSystem": "摺疊系統泳道",
+    "laneEntry": "入口 {{name}}",
+    "laneServices_other": "{{count}} 個元件",
+    "laneAbnormal_other": "{{count}} 異常",
+    "abnormalCapsule_other": "{{count}} 異常",
+    "coverage": "健康資料 {{withHealth}}/{{total}}",
+    "coverageTitle": "暫無健康資料的元件",
+    "coverageAllKnown": "所有元件均已有健康結論。",
+    "coverageUnknown": "無健康資料",
+    "kindFilter": "元件類型",
+    "showWeakLinks": "顯示僅連線證據",
+    "showDeployDots": "顯示部署點",
+    "hostCount": "{{count}} 台",
+    "hubFoldedTip": "收起的 {{count}} 條進線（懸停或點選展開）",
+    "tcpOnlyHint": "當前僅有連線證據（未接入追蹤）",
+    "setupTracing": "檢視接入配置",
+    "pathLabel": "路徑",
+    "hopConnected": "連線",
+    "exitPathMode": "退出路徑模式",
+    "forkAfter": "分叉 {{name}} 之後：",
+    "viewPathTrace": "檢視這條路徑的 Trace",
+    "edgeEvidence": {
+      "manual": "手工宣告",
+      "trace": "追蹤呼叫",
+      "declared": "宣告依賴",
+      "tcp": "觀測到連線"
+    },
+    "topology": {
+      "primary_replica": "主從",
+      "cluster": "叢集",
+      "split": "FE+CN"
+    },
+    "orphanTitle": "未接入",
+    "orphanReason": {
+      "not_traced": "未接追蹤",
+      "no_traffic": "無流量",
+      "infra_only": "僅基礎設施",
+      "unresolved_peer": "對端未解析"
+    },
+    "orphanActionTrace": "接入說明",
+    "legendUnknown": "無資料",
+    "legendSync": "呼叫",
+    "legendAsync": "非同步訊息",
+    "legendTcp": "觀測到連線",
+    "legendHub": "收起的進線",
+    "emptyTitle": "還沒有發現元件鏈路",
+    "emptySystemTitle": "這個系統裡沒有線上元件",
+    "emptyHelp": "服務接入呼叫鏈或主機安裝 Edge 後，元件鏈路會自動呈現。"
   }
 }
