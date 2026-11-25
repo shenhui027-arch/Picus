@@ -1,0 +1,222 @@
+import { describe, expect, it } from 'vitest';
+import { sourceLinkFor, supportingLines } from './sourceLink';
+
+const AT = '2026-11-25T10:00:00Z';
+
+describe('sourceLinkFor', () => {
+  it('maps metrics tools with explicit window to Explore metrics tab', () => {
+    const link = sourceLinkFor({
+      tool: 'query_promql',
+      args: {
+        query: 'rate(http_requests_total{status=~"5.."}[5m])',
+        start: '2026-11-25T09:00:00Z',
+        end: '2026-11-25T10:00:00Z',
+      },
+      at: AT,
+    });
+    expect(link).not.toBeNull();
+    expect(link?.labelKey).toBe('metrics');
+    const url = new URL(link!.href, 'http://localhost');
+    expect(url.pathname).toBe('/explore');
+    expect(url.searchParams.get('tab')).toBe('metrics');
+    expect(url.searchParams.get('query')).toBe('rate(http_requests_total{status=~"5.."}[5m])');
+    expect(url.searchParams.get('from')).toBe(String(Math.floor(Date.parse('2026-11-25T09:00:00Z') / 1000)));
+    expect(url.searchParams.get('to')).toBe(String(Math.ceil(Date.parse('2026-11-25T10:00:00Z') / 1000)));
+  });
+
+  it('falls back to 15 minutes before `at` when metric args carry no window', () => {
+    const link = sourceLinkFor({
+      tool: 'get_metric_series',
+      args: { expr: 'up{job="api"}' },
+      at: AT,
+    });
+    expect(link).not.toBeNull();
+    expect(link?.labelKey).toBe('metrics');
+    const url = new URL(link!.href, 'http://localhost');
+    expect(url.searchParams.get('tab')).toBe('metrics');
+    expect(url.searchParams.get('query')).toBe('up{job="api"}');
+    const to = Math.ceil(Date.parse(AT) / 1000);
+    expect(url.searchParams.get('from')).toBe(String(to - 900));
+    expect(url.searchParams.get('to')).toBe(String(to));
+  });
+
+  it('maps log tools to Explore logs tab with q and time window', () => {
+    const direct = sourceLinkFor({
+      tool: 'query_logql',
+      args: { query: '{service_name="checkout"} |= "timeout"', lookback_minutes: 30 },
+      at: AT,
+    });
+    expect(direct?.labelKey).toBe('logs');
+    const directUrl = new URL(direct!.href, 'http://localhost');
+    expect(directUrl.pathname).toBe('/explore');
+    expect(directUrl.searchParams.get('tab')).toBe('logs');
+    expect(directUrl.searchParams.get('q')).toBe('{service_name="checkout"} |= "timeout"');
+    const to = Math.ceil(Date.parse(AT) / 1000);
+    expect(directUrl.searchParams.get('from')).toBe(String(to - 1800));
+    expect(directUrl.searchParams.get('to')).toBe(String(to));
+
+    const overview = sourceLinkFor({
+      tool: 'log_overview',
+      args: { service: 'orders' },
+      at: AT,
+    });
+    expect(overview?.labelKey).toBe('logs');
+    const overviewUrl = new URL(overview!.href, 'http://localhost');
+    expect(overviewUrl.searchParams.get('q')).toBe('{service_name="orders"}');
+
+    const samples = sourceLinkFor({
+      tool: 'log_samples',
+      args: { ref: 'S0123456789abcdef:T-000001', logql: '{service_name="orders"} |= "deadlock"' },
+      at: AT,
+    });
+    expect(samples?.labelKey).toBe('logs');
+    expect(new URL(samples!.href, 'http://localhost').searchParams.get('q')).toBe('{service_name="orders"} |= "deadlock"');
+  });
+
+  it('maps trace tools to Explore traces tab', () => {
+    const single = sourceLinkFor({
+      tool: 'get_trace',
+      args: { trace_id: 'abc123def456' },
+      at: AT,
+    });
+    expect(single).toEqual({
+      href: '/explore?tab=traces&trace=abc123def456',
+      labelKey: 'traces',
+    });
+
+    const search = sourceLinkFor({
+      tool: 'query_traces',
+      args: { service: 'payment', endpoint: 'POST /charge', min_duration_ms: 500 },
+      at: AT,
+    });
+    expect(search?.labelKey).toBe('traces');
+    const url = new URL(search!.href, 'http://localhost');
+    expect(url.pathname).toBe('/explore');
+    expect(url.searchParams.get('tab')).toBe('traces');
+    expect(url.searchParams.get('service')).toBe('payment');
+    expect(url.searchParams.get('endpoint')).toBe('POST /charge');
+    expect(url.searchParams.get('min')).toBe('500');
+    expect(url.searchParams.get('from')).not.toBeNull();
+    expect(url.searchParams.get('to')).not.toBeNull();
+  });
+
+  it('maps calls with a device id to the host detail page', () => {
+    expect(
+      sourceLinkFor({
+        tool: 'query_devices',
+        args: { id: 42 },
+        at: AT,
+      }),
+    ).toEqual({
+      href: '/devices/hosts/42',
+      labelKey: 'device',
+    });
+
+    expect(
+      sourceLinkFor({
+        tool: 'propose_action',
+        args: { action: 'restart_service', device_id: 7, reason: 'stuck' },
+        at: AT,
+      }),
+    ).toEqual({
+      href: '/devices/hosts/7',
+      labelKey: 'device',
+    });
+
+    expect(
+      sourceLinkFor({
+        tool: 'run_skill_tool',
+        args: { skill: 'linux', tool: 'df', host: 'device:9' },
+        at: AT,
+      }),
+    ).toEqual({
+      href: '/devices/hosts/9',
+      labelKey: 'device',
+    });
+  });
+
+  it('maps knowledge search and document read tools to knowledge pages', () => {
+    const readByRef = sourceLinkFor({
+      tool: 'read_knowledge',
+      args: { ref: 'K12:3@a1b2c3d4e5f6.1' },
+      at: AT,
+    });
+    expect(readByRef).toEqual({
+      href: '/knowledge/documents/12?version=a1b2c3d4e5f6.1&ordinal=3',
+      labelKey: 'knowledge',
+    });
+
+    const search = sourceLinkFor({
+      tool: 'search_knowledge',
+      args: { query: 'disk full', type: 'runbook' },
+      at: AT,
+    });
+    expect(search).toEqual({
+      href: '/knowledge?tab=search&q=disk+full&type=runbook',
+      labelKey: 'knowledge',
+    });
+  });
+
+  it('returns null for unknown tools or missing arguments', () => {
+    expect(sourceLinkFor({ tool: 'unknown_tool', args: { foo: 'bar' }, at: AT })).toBeNull();
+    expect(sourceLinkFor({ tool: 'query_promql', args: {}, at: AT })).toBeNull();
+    expect(sourceLinkFor({ tool: 'query_logql', args: { query: '   ' }, at: AT })).toBeNull();
+    expect(sourceLinkFor({ tool: 'log_overview', args: {}, at: AT })).toBeNull();
+    expect(sourceLinkFor({ tool: 'log_samples', args: { ref: 'S0123456789abcdef:T-000001' }, at: AT })).toBeNull();
+    expect(sourceLinkFor({ tool: 'get_trace', args: {}, at: AT })).toBeNull();
+    expect(sourceLinkFor({ tool: 'query_traces', args: { status: 'error' }, at: AT })).toBeNull();
+    expect(sourceLinkFor({ tool: 'read_knowledge', args: {}, at: AT })).toBeNull();
+    expect(sourceLinkFor({ tool: 'search_knowledge', args: {}, at: AT })).toBeNull();
+    expect(sourceLinkFor({ tool: 'query_devices', args: { name: 'web-01' }, at: AT })).toBeNull();
+    expect(sourceLinkFor({ tool: 'query_promql', args: null, at: AT })).toBeNull();
+    expect(sourceLinkFor({ tool: 'query_promql', args: undefined, at: AT })).toBeNull();
+  });
+});
+
+describe('supportingLines', () => {
+  it('highlights lines matching 2+ digit or decimal numbers without partial digit collisions', () => {
+    const result = [
+      'line 0: worker count 5 ok',
+      'line 1: upstream returned status 502 after 1250ms',
+      'line 2: error ratio 0.85 exceeded threshold',
+      'line 3: response code 5000 unrelated',
+      'line 4: cpu usage 98.55% peak',
+      'line 5: cpu usage 98.5% average',
+    ].join('\n');
+
+    const cited = '重试 5 次后仍报 502（耗时 1250ms），错误率 0.85，均值 98.5% [E12]';
+    const hits = supportingLines(result, cited);
+
+    expect(hits.has(0)).toBe(false); // single-digit "5" and citation "[E12]" ignored
+    expect(hits.has(1)).toBe(true); // matches 502 and 1250
+    expect(hits.has(2)).toBe(true); // matches 0.85
+    expect(hits.has(3)).toBe(false); // 5000 should not match 502
+    expect(hits.has(4)).toBe(false); // 98.55 should not match 98.5
+    expect(hits.has(5)).toBe(true); // matches 98.5
+  });
+
+  it('highlights lines matching quoted tokens across double, single, backtick, and CJK quotes', () => {
+    const result = [
+      'INFO starting server on :8080',
+      'ERROR connection refused by redis-primary',
+      'WARN table `orders_shard_2` lock wait exceeded',
+      'INFO status changed to "Degraded"',
+      'ERROR 磁盘空间不足 /var/lib/pgsql',
+    ].join('\n');
+
+    const cited = '日志出现 "connection refused"、「磁盘空间不足」以及 `orders_shard_2` 状态变为 “degraded”';
+    const hits = supportingLines(result, cited);
+
+    expect(hits.has(0)).toBe(false);
+    expect(hits.has(1)).toBe(true);
+    expect(hits.has(2)).toBe(true);
+    expect(hits.has(3)).toBe(true);
+    expect(hits.has(4)).toBe(true);
+  });
+
+  it('returns an empty set when inputs are empty or nothing matches', () => {
+    expect(supportingLines('', 'error 502')).toEqual(new Set());
+    expect(supportingLines('status 502', '')).toEqual(new Set());
+    expect(supportingLines('all healthy', 'everything fine [E1]')).toEqual(new Set());
+  });
+});

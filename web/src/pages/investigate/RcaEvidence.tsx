@@ -9,9 +9,9 @@ import { cx } from '../../ui/cx';
 import type { Step } from '../assistant/types';
 import { useTimezone } from '../incidents/time';
 import { CopyButton, Expand } from '../mcp/parts';
-import { RefChips } from '../reports/blocks/RichText';
 import { extractInlineRefs } from '../reports/format';
 import type { Report } from './api';
+import { InvestigateRefChips } from './EvidenceChips';
 import { parseStep } from './LogEvidence';
 import { Truncated } from './Truncated';
 
@@ -164,7 +164,7 @@ function Evidence({ item, against }: { item: Support; against: boolean }) {
       {item.signal && <span className="shrink-0 text-dim">{t(`signal.${item.signal}`, { defaultValue: item.signal })}</span>}
       <span className="min-w-0 flex-1 break-words">
         {parsed.clean}
-        <RefChips refs={parsed.refs} className="ml-1.5" />
+        <InvestigateRefChips refs={parsed.refs} citedText={parsed.clean} className="ml-1.5" />
         {item.trace_ids && item.trace_ids.length > 0 && <span className="ml-1.5 inline-flex flex-wrap gap-x-1.5"><TraceLinks ids={item.trace_ids} /></span>}
         {item.template_ids?.map(id => <span key={id} className="ml-1.5 font-mono text-[11px] text-dim">{id}</span>)}
         {item.query && <span className="ml-1 inline-flex align-middle"><CopyButton text={item.query} label={t('copyQuery')} showText={false} /></span>}
@@ -278,7 +278,7 @@ function CandidateRow({
           )}
           <ChevronRight size={14} aria-hidden className={`motion-base shrink-0 text-dim transition-transform ${open ? 'rotate-90' : ''}`} />
         </button>
-        <RefChips refs={cleanReason.refs} />
+        <InvestigateRefChips refs={cleanReason.refs} citedText={cleanReason.clean} />
       </div>
 
       {(cleanReason.clean || change) && (

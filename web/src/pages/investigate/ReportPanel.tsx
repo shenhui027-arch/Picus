@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
-import { ChevronRight, ChevronUp, CircleCheck, CircleX, ExternalLink, Loader, LoaderCircle, Network, Sparkles, Terminal } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { CheckCircle2, ChevronRight, ChevronUp, CircleCheck, CircleX, ExternalLink, HelpCircle, Loader, LoaderCircle, Network, Sparkles, Terminal, XCircle } from 'lucide-react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router';
 import type { Coded } from '../../lib/coded';
@@ -26,13 +26,14 @@ import { ModelCalls } from '../assistant/ModelCalls';
 import { failureText, retryParams } from '../assistant/retry';
 import { useToolDisplayName } from '../assistant/toolDisplay';
 import type { Step } from '../assistant/types';
+import type { EvidenceItem } from '../evidence/EvidenceDrawer';
 import { ReportFeedback } from '../feedback/FeedbackButtons';
 import { useTimezone } from '../incidents/time';
 import { CopyButton, Expand } from '../mcp/parts';
 import { usePageBySource } from '../reports/api';
 import { ReportLanguageBadge } from '../reports/ReportLanguageBadge';
-import { ChecklistBlock, KvBlock } from '../reports/blocks/CoreBlocks';
-import { BlockFold, PageRenderContext, RefChips, type RefSourceMeta } from '../reports/blocks/RichText';
+import { KvBlock } from '../reports/blocks/CoreBlocks';
+import { BlockFold, PageRenderContext, type RefSourceMeta } from '../reports/blocks/RichText';
 import { TimelineBlock, TopologyBlock } from '../reports/blocks/VisualBlocks';
 import { extractInlineRefs } from '../reports/format';
 import type {
@@ -64,6 +65,7 @@ import {
   type ReportStatus,
 } from './api';
 import { draftRejectedDetail } from './draftProblems';
+import { InvestigateCitationChip, InvestigateEvidenceContext, InvestigateRefChips } from './EvidenceChips';
 import { formatSpan, formatWindow, useNow } from './format';
 import { LogEvidence } from './LogEvidence';
 import { pastCasesOf } from './pastCaseData';
@@ -392,36 +394,43 @@ function EvidenceRows({
               isHighlighted ? 'border-accent-fg bg-selected/60' : 'border-panel-2 bg-bg/40',
             )}
           >
-            <button
-              type="button"
-              aria-expanded={expanded}
-              onClick={() => onToggle(index)}
-              className="motion-fast flex w-full flex-wrap items-start gap-x-2 rounded text-left transition-colors hover:text-accent-fg sm:flex-nowrap"
-            >
-              <span className={cx('mt-2 size-2 shrink-0 rounded-full', evidenceDot[state])} aria-hidden />
-              <span className="w-4 shrink-0 font-mono text-xs tabular-nums text-dim">{index + 1}</span>
-              <span
-                title={toolLabel !== item.tool ? item.tool : undefined}
-                className={cx(
-                  'min-w-0 shrink self-start truncate rounded bg-panel-2 px-1.5 text-xs font-medium leading-[22px] text-code-fg sm:shrink-0',
-                  toolLabel === item.tool && 'font-mono',
-                )}
+            <div className="flex w-full items-start gap-x-2">
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => onToggle(index)}
+                className="motion-fast flex min-w-0 flex-1 flex-wrap items-start gap-x-2 rounded text-left transition-colors hover:text-accent-fg sm:flex-nowrap"
               >
-                {toolLabel}
-              </span>
-              <span className="order-last min-w-0 basis-full break-words pl-[26px] text-fg sm:order-none sm:flex-1 sm:basis-0 sm:pl-0">
-                {cleanFinding.clean || item.finding}
-                {item.origin === 'draft' && <QuietMark label={t('evidenceDraft')} hint={t('evidenceDraftHint')} />}
-                <Truncated report={report} field={`evidence[${index}].finding`} />
-              </span>
-              <span aria-hidden className="flex-1 sm:hidden" />
-              {item.ref && (
-                <span className="shrink-0 rounded border border-line bg-panel-2/70 px-1.5 font-mono text-[11px] leading-[18px] text-muted">
-                  {item.ref}
+                <span className={cx('mt-2 size-2 shrink-0 rounded-full', evidenceDot[state])} aria-hidden />
+                <span className="w-4 shrink-0 font-mono text-xs tabular-nums text-dim">{index + 1}</span>
+                <span
+                  title={toolLabel !== item.tool ? item.tool : undefined}
+                  className={cx(
+                    'min-w-0 shrink self-start truncate rounded bg-panel-2 px-1.5 text-xs font-medium leading-[22px] text-code-fg sm:shrink-0',
+                    toolLabel === item.tool && 'font-mono',
+                  )}
+                >
+                  {toolLabel}
                 </span>
-              )}
-              <ChevronRight size={14} aria-hidden className={`motion-base mt-1 shrink-0 text-dim transition-transform ${expanded ? 'rotate-90' : ''}`} />
-            </button>
+                <span className="order-last min-w-0 basis-full break-words pl-[26px] text-fg sm:order-none sm:flex-1 sm:basis-0 sm:pl-0">
+                  {cleanFinding.clean || item.finding}
+                  {item.origin === 'draft' && <QuietMark label={t('evidenceDraft')} hint={t('evidenceDraftHint')} />}
+                  <Truncated report={report} field={`evidence[${index}].finding`} />
+                </span>
+              </button>
+              <div className="flex shrink-0 items-center gap-1 pt-0.5">
+                {item.ref && <InvestigateCitationChip code={item.ref} citedText={cleanFinding.clean || item.finding} />}
+                <button
+                  type="button"
+                  aria-label={cleanFinding.clean || item.finding}
+                  aria-expanded={expanded}
+                  onClick={() => onToggle(index)}
+                  className="motion-fast inline-flex size-5 items-center justify-center rounded text-dim transition-colors hover:text-fg"
+                >
+                  <ChevronRight size={14} aria-hidden className={`motion-base transition-transform ${expanded ? 'rotate-90' : ''}`} />
+                </button>
+              </div>
+            </div>
             {item.source && (
               <Link to={item.source.link} className="motion-fast ml-[26px] self-start text-[12px] text-dim no-underline transition-colors hover:text-accent-fg">
                 {t('evidenceSource', { title: item.source.title })}{item.source.heading && ` › ${item.source.heading}`}
@@ -782,6 +791,7 @@ function shortHeadline(text: string, maxRunes = 40): string {
 function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0 }: { report: Report; history: HistoryEntry[]; auto: AutoState; incidentId: string | number; onPick: (id: number | null) => void; joinedAfter?: number }) {
   const { t } = useTranslation('investigate');
   const { t: tReports } = useTranslation('reports');
+  const { t: tEvidence } = useTranslation('evidence', { useSuspense: false });
   const reasonOf = useReason();
   const me = useMe();
   const timezone = useTimezone();
@@ -809,7 +819,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const pastCases = useMemo(() => pastCasesOf(similar.data), [similar.data]);
   const unreview = useUnreview(report.id);
   const evidenceIds = useMemo(() => [...new Set(evidence.map(item => item.step_id).filter(id => id > 0))].sort((a, b) => a - b), [evidence]);
-  const steps = useStepsById(report.id, evidenceIds, wantSteps);
+  const steps = useStepsById(report.id, evidenceIds, wantSteps || ran);
   const purged = report.process_purged_at != null;
   const pages = useStepPages(report.id, report.run_id, (showProcess || status === 'investigating') && !purged, active);
   const [reviewing, setReviewing] = useState<'confirm' | 'reject' | null>(null);
@@ -875,6 +885,76 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
       },
     };
   }, [evidence, evidenceStateMap, pageQuery.detail]);
+
+  const resolveEvidence = useCallback(
+    (ref: string, citedText?: string): EvidenceItem | null => {
+      const ev = evidence.find(item => item.ref === ref);
+      const step =
+        steps.data?.find(candidate => (ev && candidate.id === ev.step_id) || candidate.ref === ref) ??
+        pages.data?.steps.find(candidate => candidate.ref === ref);
+
+      if (!step && !ev) return null;
+
+      if (step) {
+        const inlineResult =
+          step.concluded && step.full_result
+            ? step.full_result
+            : step.result || undefined;
+        const needsFetch =
+          step.id > 0 && (!inlineResult || (step.concluded === true && !step.full_result));
+        const facts =
+          (step.redacted ?? 0) > 0
+            ? [
+                {
+                  label: tEvidence('drawer.factLabels.redacted'),
+                  value: tEvidence('drawer.redacted', { count: step.redacted }),
+                },
+              ]
+            : undefined;
+
+        return {
+          ref,
+          tool: step.name,
+          args: step.arguments,
+          at: step.started_at,
+          durationMs: step.duration_ms,
+          status: step.status,
+          summary: ev?.finding || step.summary || step.error || '',
+          result: inlineResult,
+          loadFull: needsFetch
+            ? async () => {
+                const full = await fetchReportStep(report.id, step.id);
+                if (full.concluded && full.full_result) return full.full_result;
+                return full.result || full.error || '';
+              }
+            : undefined,
+          facts,
+          citedText: citedText || ev?.finding,
+        };
+      }
+
+      const fallbackEv = ev!;
+      return {
+        ref: fallbackEv.ref,
+        tool: fallbackEv.tool,
+        args: null,
+        at: report.finished_at ?? report.created_at,
+        durationMs: 0,
+        status: 'ok',
+        summary: fallbackEv.finding,
+        loadFull:
+          fallbackEv.step_id > 0
+            ? async () => {
+                const full = await fetchReportStep(report.id, fallbackEv.step_id);
+                if (full.concluded && full.full_result) return full.full_result;
+                return full.result || full.error || '';
+              }
+            : undefined,
+        citedText: citedText || fallbackEv.finding,
+      };
+    },
+    [evidence, pages.data?.steps, report.created_at, report.finished_at, report.id, steps.data, tEvidence],
+  );
 
   const toggleEvidenceRow = (index: number) => {
     setWantSteps(true);
@@ -982,8 +1062,9 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const runUsage = [runSummary, cacheHit].filter(Boolean).join(' · ');
 
   return (
-    <PageRenderContext.Provider value={refContext}>
-      <section id="investigation" aria-label={t('title')} className={`scroll-mt-4 rounded-[10px] border ${style.box}`}>
+    <InvestigateEvidenceContext.Provider value={resolveEvidence}>
+      <PageRenderContext.Provider value={refContext}>
+        <section id="investigation" aria-label={t('title')} className={`scroll-mt-4 rounded-[10px] border ${style.box}`}>
         <header className={`flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-2.5 ${style.head}`}>
           {active ? <Loader size={17} aria-hidden className="animate-spin text-accent-fg" /> : <Sparkles size={17} aria-hidden className={style.icon} />}
           <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
@@ -1102,7 +1183,13 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                         </span>
                       )}
                       <span className="ml-auto flex flex-wrap items-center gap-2">
-                        {primaryEvidenceRefs.length > 0 && <RefChips refs={primaryEvidenceRefs} maxVisible={3} />}
+                        {primaryEvidenceRefs.length > 0 && (
+                          <InvestigateRefChips
+                            refs={primaryEvidenceRefs}
+                            citedText={conclusionHeadline || conclusionFullText}
+                            maxVisible={3}
+                          />
+                        )}
                         {timeWindow && <span className="font-mono text-[11px] text-dim">{timeWindow}</span>}
                       </span>
                     </div>
@@ -1206,22 +1293,37 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                 {checksList.length > 0 ? (
                   <div id="inv-checks" className="scroll-mt-4">
                     <Heading tone={tone}>{t('panel.refutationChecks')}</Heading>
-                    <ChecklistBlock
-                      data={{
-                        items: checksList.map(c => ({
-                          text: c.check,
-                          result: c.result === 'held' ? 'pass' : c.result === 'refuted' ? 'fail' : 'unknown',
-                          refs: c.refs,
-                        })),
-                      }}
-                    />
+                    <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+                      {checksList.map((c, idx) => {
+                        const result = c.result === 'held' ? 'pass' : c.result === 'refuted' ? 'fail' : 'unknown';
+                        const Icon = result === 'pass' ? CheckCircle2 : result === 'fail' ? XCircle : HelpCircle;
+                        const iconColor = result === 'pass' ? 'text-ok' : result === 'fail' ? 'text-bad' : 'text-warn';
+                        const label = tReports(`checklist.${result}`);
+                        return (
+                          <li key={idx} className="flex items-start gap-2 rounded-md border border-panel-2/80 bg-bg/40 px-2.5 py-1.5 text-[13px] leading-5">
+                            <Tooltip content={label}>
+                              <span tabIndex={0} className="mt-0.5 inline-flex shrink-0 rounded-full outline-offset-2">
+                                <Icon size={15} aria-label={label} className={iconColor} />
+                              </span>
+                            </Tooltip>
+                            <span className={cx('min-w-0 flex-1 break-words', result === 'unknown' ? 'text-muted' : 'text-fg')}>
+                              {c.check}
+                            </span>
+                            <InvestigateRefChips refs={c.refs} citedText={c.check} className="mt-0.5 shrink-0" />
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </div>
                 ) : report.refutation ? (
                   <div id="inv-checks" className="scroll-mt-4">
                     <BlockFold title={t('rca.refutation')} count={1}>
                       <div className="flex flex-wrap items-start gap-2 text-xs leading-5 text-muted">
                         <span className="min-w-0 flex-1 break-words">{extractInlineRefs(report.refutation).clean}</span>
-                        <RefChips refs={extractInlineRefs(report.refutation).refs} />
+                        <InvestigateRefChips
+                          refs={extractInlineRefs(report.refutation).refs}
+                          citedText={extractInlineRefs(report.refutation).clean}
+                        />
                         <Truncated report={report} field="refutation" />
                       </div>
                     </BlockFold>
@@ -1323,7 +1425,8 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           {(complete || status === 'inconclusive') && <p className={`m-0 border-t pt-2.5 text-xs leading-[18px] text-muted ${style.rule}`}>{t('candidateNotice')}</p>}
         </div>
       </section>
-    </PageRenderContext.Provider>
+      </PageRenderContext.Provider>
+    </InvestigateEvidenceContext.Provider>
   );
 }
 

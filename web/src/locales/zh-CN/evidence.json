@@ -1,0 +1,54 @@
+{
+  "source": {
+    "metrics": "在指标探索中打开",
+    "logs": "在日志探索中打开",
+    "traces": "在调用链中打开",
+    "device": "在设备详情中打开",
+    "knowledge": "在知识库中打开"
+  },
+  "status": {
+    "ok": "成功",
+    "error": "失败",
+    "denied": "被拒绝",
+    "running": "进行中"
+  },
+  "chip": {
+    "inspectAria": "查看引用 {{code}} 的证据",
+    "clickToInspect": "点击查看完整证据",
+    "moreAria": "展开其余 {{count}} 条引用",
+    "popoverTitle": "关联证据（{{count}}）",
+    "unknownRef": "证据依据 {{code}}"
+  },
+  "drawer": {
+    "howQueried": "怎么查的",
+    "query": "查询",
+    "command": "命令",
+    "arguments": "调用参数",
+    "allArguments": "完整参数",
+    "facts": "执行信息",
+    "rawResult": "完整结果",
+    "copy": "复制",
+    "copied": "已复制",
+    "findPlaceholder": "在结果中查找…",
+    "findClear": "清空查找",
+    "findPrev": "上一处",
+    "findNext": "下一处",
+    "findCount": "{{current}} / {{total}}",
+    "findNone": "无匹配",
+    "supportingLines_other": "命中 {{count}} 行支撑依据",
+    "jumpSupporting": "跳到支撑行",
+    "lineCount_other": "共 {{count}} 行",
+    "loading": "正在读取完整结果…",
+    "loadFailed": "读取完整结果失败：{{error}}",
+    "retry": "重试",
+    "emptyResult": "没有返回内容",
+    "openInConsole": "在控制台打开",
+    "redacted_other": "已遮蔽 {{count}} 处凭据",
+    "factLabels": {
+      "device": "设备",
+      "component": "组件版本",
+      "exitCode": "退出码",
+      "redacted": "凭据脱敏"
+    }
+  }
+}
