@@ -33,7 +33,28 @@
     "links_one": "{{count}} 条连接",
     "links_other": "{{count}} 条连接",
     "nodes_one": "{{count}} 个节点",
-    "nodes_other": "{{count}} 个节点"
+    "nodes_other": "{{count}} 个节点",
+    "abnormal_one": "{{count}} 异常",
+    "abnormal_other": "{{count}} 异常",
+    "edgeOnline": "Edge 在线",
+    "edgeOffline": "Edge 离线",
+    "unmanaged": "未纳管",
+    "sectionService": "服务",
+    "sectionMiddleware": "中间件",
+    "sectionWorkload": "工作负载",
+    "sectionK8s": "K8s 工作负载",
+    "moreSection": "+{{count}}",
+    "lessSection": "收起",
+    "dockTitle": "已收纳对象",
+    "dockHint": "离线、空负载主机及跨主机未归属组件收纳于此，保持主机地图清爽",
+    "dockEmptyHosts_one": "离线/空主机 ({{count}})",
+    "dockEmptyHosts_other": "离线/空主机 ({{count}})",
+    "dockShared_one": "跨主机/未归属 ({{count}})",
+    "dockShared_other": "跨主机/未归属 ({{count}})",
+    "dockStale": "已离线/过期",
+    "dockEmpty": "无活跃组件",
+    "dockExpand": "展开已收纳对象",
+    "dockCollapse": "收起已收纳对象"
   },
   "filter": {
     "application": "业务系统",
@@ -47,6 +68,7 @@
     "containers": "显示容器",
     "showOffline": "显示已断开",
     "monitors": "采集关系",
+    "crossHostLinks": "常驻显示跨机连线",
     "displayOptions": "显示选项"
   },
   "chip": {

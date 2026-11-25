@@ -6,6 +6,22 @@ export const NODE_W = 216;
 export const NODE_H = 58;
 const COL_W = NODE_W + 30;
 
+/** Host Card Map (infra view) geometry: 2-column compact component cards inside fixed-width host cards. */
+export const INFRA_NODE_W = 200;
+export const INFRA_NODE_H = 34;
+export const HOST_CARD_W = 436;
+export const HOST_CARD_HEAD = 70;
+export const HOST_SEC_HEAD = 26;
+export const HOST_SEC_MORE = 28;
+const HOST_CARD_PAD_X = 14;
+const HOST_CARD_PAD_BOTTOM = 12;
+const COMP_GAP_X = 8;
+const COMP_GAP_Y = 6;
+const HOST_SEC_GAP = 12;
+const HOST_GRID_GAP_X = 28;
+const HOST_GRID_GAP_Y = 28;
+const HOST_GRID_GAP_X_LINKED = 72;
+
 /** Call flow: the horizontal room between two columns, where the curves bend. */
 const RANK_GAP = 156;
 /** Call flow: the vertical gap between two nodes of one column, and between two edges passing through it. */
@@ -65,9 +81,26 @@ export interface ColumnHeader {
   width: number;
 }
 
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface HostSectionSpec {
+  key: string;
+  layer: Layer;
+  total: number;
+  hiddenCount: number;
+  expanded: boolean;
+}
+
 export interface HostLayoutOptions {
   emptyBoxes?: Set<string>;
   extraHeight?: Map<string, number>;
+  gridCols?: number;
+  cardSections?: Map<string, HostSectionSpec[]>;
 }
 
 /** What an edge of the call flow stands for: a call between services, a dependency on middleware, or an application's way in. */
@@ -95,6 +128,7 @@ export interface Layout {
   /** Layered view only: the machines' frames (with their layers' bands), each line's path, and how far the drawing reaches. */
   frames?: Frame[];
   paths?: Map<string, EdgePath>;
+  moreAnchors?: Map<string, Rect>;
   extent?: { left: number; right: number; bottom: number };
 }
 
@@ -119,24 +153,16 @@ const byKindName = (a: LayoutItem, b: LayoutItem) => (a.kind === b.kind ? compar
 const itemOrder = (a: LayoutItem, b: LayoutItem) => layerIndex(a) - layerIndex(b) || byKindName(a, b);
 
 /** The layered view: one frame per machine, its contents in a band per layer. */
-const HCOL = NODE_W + 18;
-const HROW = NODE_H + 16;
-const BOX_PAD = 18;
+const HCOL = INFRA_NODE_W + COMP_GAP_X;
 /** The frame's header, where the machine's name sits. */
-const BOX_HEAD = 50;
-/** Between two frames: the room bundles cross. */
-const BOX_GAP = 104;
+const BOX_HEAD = HOST_CARD_HEAD;
 /** A band's top, where its layer's name sits, and its bottom. */
-export const LANE_TOP = 34;
-const LANE_BOTTOM = 14;
-const LANE_GAP = 8;
+export const LANE_TOP = HOST_SEC_HEAD;
 /** Looking at one machine: the chips of the others, in a strip above its frame. */
 export const PEER_H = 44;
 const PEER_GAP = 72;
 /** Below a row of frames: the tracks of bundles between frames that are not neighbours. */
 const CORRIDOR = 40;
-/** Between two rows of frames, at least. */
-const FRAME_ROW_GAP = 72;
 const TRACK = 12;
 const BUNDLE_GAP = 18;
 const CORNER = 10;
@@ -146,6 +172,10 @@ export const SHARED = 'shared';
 export interface HostItem extends LayoutItem {
   /** The frame it sits in (`box-<host>`), or SHARED. */
   region: string;
+  /** Section key inside the host card (`service` | `middleware` | `workload` | `k8s`). */
+  section?: string;
+  /** Deterministic index inside the section (abnormal-first ordering). */
+  order?: number;
 }
 
 /** A line of the layered view: inside one region, or a bundle between two. */
@@ -171,16 +201,21 @@ export interface Frame {
   y: number;
   width: number;
   height: number;
-  /** Its layers' bands, top to bottom, from the frame's top. */
+  /** Its sections/bands, top to bottom, from the frame's top. */
   bands: Band[];
 }
 
-/** A layer's band in one frame, and how many nodes it holds. */
+/** A section or layer band inside one frame, and how many nodes it holds. */
 export interface Band {
   layer: Layer;
+  section?: string;
   y: number;
   height: number;
   count: number;
+  total?: number;
+  hiddenCount?: number;
+  expanded?: boolean;
+  moreY?: number;
 }
 
 export interface EdgePath {
@@ -263,46 +298,6 @@ export function orderRegions(regions: string[], weights: Map<string, Map<string,
   return order;
 }
 
-interface Arranged {
-  width: number;
-  rows: Map<Layer, number>;
-  place: Map<string, { layer: Layer; row: number; x: number }>;
-}
-
-/**
- * One region's nodes, band by band, arranged as a clean left-aligned grid sorted by component
- * type and name so deployment views read at a glance without intra-host wire clutter.
- */
-function arrangeRegion(items: HostItem[], cols: number): Arranged {
-  const lanes = new Map<Layer, HostItem[]>();
-  const byTypeThenName = (a: HostItem, b: HostItem) =>
-    compare(a.kind, b.kind) ||
-    compare(a.subtype ?? '', b.subtype ?? '') ||
-    compare(a.name, b.name) ||
-    compare(a.key, b.key);
-  for (const item of [...items].sort(byTypeThenName)) {
-    const lane = lanes.get(item.layer);
-    if (lane) lane.push(item);
-    else lanes.set(item.layer, [item]);
-  }
-  const rows = new Map<Layer, number>();
-  const place = new Map<string, { layer: Layer; row: number; x: number }>();
-  const laneCols = Math.max(1, cols);
-  let maxColsUsed = 0;
-  for (const layer of layerOrder) {
-    const lane = lanes.get(layer);
-    if (!lane || lane.length === 0) continue;
-    lane.forEach((item, index) => {
-      const col = index % laneCols;
-      const row = Math.floor(index / laneCols);
-      place.set(item.key, { layer, row, x: col * HCOL });
-      maxColsUsed = Math.max(maxColsUsed, col + 1);
-    });
-    rows.set(layer, Math.ceil(lane.length / laneCols));
-  }
-  return { width: maxColsUsed > 0 ? (maxColsUsed - 1) * HCOL + NODE_W : 0, rows, place };
-}
-
 const pt = (point: Placed) => `${round(point.x)},${round(point.y)}`;
 
 /** A triangle with its tip at `tip`, pointing along `dir` (a unit vector). */
@@ -321,6 +316,60 @@ function curve(a: Placed, da: Placed, b: Placed, db: Placed): string {
   const c1 = { x: a.x + da.x * reach, y: a.y + da.y * reach };
   const c2 = { x: b.x - db.x * reach, y: b.y - db.y * reach };
   return `M${pt(a)}C${pt(c1)} ${pt(c2)} ${pt(b)}`;
+}
+
+/** Smooth Bezier curve between two component cards (or a `+N` anchor) for hover/select direct relations. */
+export function directCurvePath(from: Rect, to: Rect, hasArrow = true): EdgePath {
+  let a: Placed;
+  let da: Placed;
+  let b: Placed;
+  let db: Placed;
+  if (to.x >= from.x + from.w - 4) {
+    a = { x: from.x + from.w, y: from.y + from.h / 2 };
+    da = { x: 1, y: 0 };
+    b = { x: to.x, y: to.y + to.h / 2 };
+    db = { x: 1, y: 0 };
+  } else if (from.x >= to.x + to.w - 4) {
+    a = { x: from.x, y: from.y + from.h / 2 };
+    da = { x: -1, y: 0 };
+    b = { x: to.x + to.w, y: to.y + to.h / 2 };
+    db = { x: -1, y: 0 };
+  } else if (to.y >= from.y + from.h) {
+    a = { x: from.x + from.w / 2, y: from.y + from.h };
+    da = { x: 0, y: 1 };
+    b = { x: to.x + to.w / 2, y: to.y };
+    db = { x: 0, y: 1 };
+  } else if (from.y >= to.y + to.h) {
+    a = { x: from.x + from.w / 2, y: from.y };
+    da = { x: 0, y: -1 };
+    b = { x: to.x + to.w / 2, y: to.y + to.h };
+    db = { x: 0, y: -1 };
+  } else {
+    a = { x: from.x + from.w, y: from.y + from.h / 2 };
+    da = { x: 1, y: 0 };
+    b = { x: to.x + to.w, y: to.y + to.h / 2 };
+    db = { x: -1, y: 0 };
+  }
+
+  const arrowLen = 6;
+  let arrow = '';
+  let endB = b;
+  if (hasArrow) {
+    const base = { x: b.x - db.x * arrowLen, y: b.y - db.y * arrowLen };
+    const side = { x: -db.y * (arrowLen / 2), y: db.x * (arrowLen / 2) };
+    arrow = `M${pt(b)}L${pt({ x: base.x + side.x, y: base.y + side.y })}L${pt({ x: base.x - side.x, y: base.y - side.y })}Z`;
+    endB = base;
+  }
+
+  const reach = Math.max(28, Math.min(120, Math.hypot(endB.x - a.x, endB.y - a.y) * 0.38));
+  const c1 = { x: a.x + da.x * reach, y: a.y + da.y * reach };
+  const c2 = { x: endB.x - db.x * reach, y: endB.y - db.y * reach };
+  const line = `M${pt(a)}C${pt(c1)} ${pt(c2)} ${pt(endB)}`;
+  const mid = {
+    x: round(0.125 * a.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * endB.x),
+    y: round(0.125 * a.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * endB.y),
+  };
+  return { line, arrow, mid };
 }
 
 /** A right-angled path through the points, its corners rounded. */
@@ -354,7 +403,7 @@ export function layoutHosts(
   boxes: string[],
   peers: string[],
   maxCols: number,
-  aspect = 1.5,
+  _aspect = 1.5,
   options?: HostLayoutOptions,
 ): Layout {
   const regionOf = new Map<string, string>();
@@ -374,109 +423,157 @@ export function layoutHosts(
   const emptyList = emptySet ? [...boxes.filter(key => emptySet.has(key))].sort(compare) : [];
   const emptyKeySet = new Set(emptyList);
 
-  const weights = new Map<string, Map<string, number>>();
-  const weigh = (a: string, b: string, weight: number) => {
-    const map = weights.get(a) ?? new Map<string, number>();
-    map.set(b, (map.get(b) ?? 0) + weight);
-    weights.set(a, map);
-  };
-  const isActiveBox = new Set(activeBoxes);
-  for (const link of links) {
-    const [a, b] = [region(link.source), region(link.target)];
-    if (a === b || !isActiveBox.has(a) || !isActiveBox.has(b)) continue;
-    weigh(a, b, link.count);
-    weigh(b, a, link.count);
-  }
-  // A machine with nothing drawn inside (only shared workloads) still stays ordered with active hosts.
-  const filled = activeBoxes.filter(key => regionItems.has(key));
-  const order = [...orderRegions(filled, weights), ...activeBoxes.filter(key => !regionItems.has(key))];
+  const order = [...activeBoxes];
   const columns = regionItems.has(SHARED) ? [...order, SHARED] : order;
-  const column = new Map(columns.map((key, index) => [key, index]));
-  for (const key of peers) column.set(key, -1);
-  emptyList.forEach((key, index) => column.set(key, columns.length + index));
 
-  // Each region arranges its layers as left-aligned, type-sorted grids for fast scanning.
-  const arranged = new Map<string, Arranged>();
-  const hasDedicatedSharedRow = regionItems.has(SHARED) && order.length >= 2;
+  interface HostShape {
+    width: number;
+    height: number;
+    bands: Band[];
+    placedLocal: { key: string; x: number; y: number }[];
+  }
+  const shapes = new Map<string, HostShape>();
+
   for (const key of columns) {
     const members = regionItems.get(key) ?? [];
-    const bandCounts = new Map<Layer, number>();
-    for (const member of members) bandCounts.set(member.layer, (bandCounts.get(member.layer) ?? 0) + 1);
-    const maxBand = Math.max(1, ...bandCounts.values());
-    const cols = key === SHARED && hasDedicatedSharedRow
-      ? Math.max(2, Math.min(5, maxCols, maxBand <= 5 ? maxBand : Math.ceil(Math.sqrt(maxBand * 1.5))))
-      : maxBand <= 3 ? maxBand : maxBand <= 6 ? 3 : maxBand <= 16 ? 4 : Math.min(5, maxCols);
-    arranged.set(key, arrangeRegion(members, cols));
-  }
+    if (key === SHARED) {
+      const byLayer = new Map<Layer, HostItem[]>();
+      for (const m of members) {
+        const list = byLayer.get(m.layer);
+        if (list) list.push(m);
+        else byLayer.set(m.layer, [m]);
+      }
+      const sharedCols = Math.max(2, Math.min(4, maxCols, Math.max(1, members.length)));
+      const bands: Band[] = [];
+      const placedLocal: { key: string; x: number; y: number }[] = [];
+      let top = BOX_HEAD;
+      let maxColsUsed = 0;
+      for (const layer of layerOrder) {
+        const list = [...(byLayer.get(layer) ?? [])].sort((a, b) =>
+          (a.order ?? 0) - (b.order ?? 0)
+          || compare(a.kind, b.kind)
+          || compare(a.subtype ?? '', b.subtype ?? '')
+          || compare(a.name, b.name)
+          || compare(a.key, b.key),
+        );
+        if (list.length === 0) continue;
+        const rowsCount = Math.ceil(list.length / sharedCols);
+        const gridH = rowsCount * INFRA_NODE_H + (rowsCount - 1) * COMP_GAP_Y;
+        const bandHeight = HOST_SEC_HEAD + gridH;
+        list.forEach((item, idx) => {
+          const col = idx % sharedCols;
+          const row = Math.floor(idx / sharedCols);
+          maxColsUsed = Math.max(maxColsUsed, col + 1);
+          placedLocal.push({
+            key: item.key,
+            x: HOST_CARD_PAD_X + col * (INFRA_NODE_W + COMP_GAP_X),
+            y: top + HOST_SEC_HEAD + row * (INFRA_NODE_H + COMP_GAP_Y),
+          });
+        });
+        bands.push({ layer, section: layer, y: top, height: bandHeight, count: list.length, total: list.length });
+        top += bandHeight + HOST_SEC_GAP;
+      }
+      const extra = options?.extraHeight?.get(key) ?? 0;
+      const contentW = maxColsUsed > 0 ? maxColsUsed * INFRA_NODE_W + (maxColsUsed - 1) * COMP_GAP_X : INFRA_NODE_W * 2 + COMP_GAP_X;
+      const width = Math.max(HOST_CARD_W, contentW + HOST_CARD_PAD_X * 2);
+      const height = (bands.length > 0 ? top - HOST_SEC_GAP + HOST_CARD_PAD_BOTTOM : BOX_HEAD + 8) + extra;
+      shapes.set(key, { width, height, bands, placedLocal });
+      continue;
+    }
 
-  // Each frame's own bands, plus optional footer room for shared-workload chips.
-  const shapes = columns.map(key => {
-    const { width, rows, place } = arranged.get(key)!;
+    const bySection = new Map<string, HostItem[]>();
+    for (const m of members) {
+      const secKey = m.section ?? m.layer;
+      const list = bySection.get(secKey);
+      if (list) list.push(m);
+      else bySection.set(secKey, [m]);
+    }
+    const secDefs: HostSectionSpec[] = options?.cardSections?.get(key)
+      ?? layerOrder
+        .filter(layer => (bySection.get(layer)?.length ?? 0) > 0)
+        .map(layer => ({ key: layer, layer, total: bySection.get(layer)!.length, hiddenCount: 0, expanded: false }));
+
     const bands: Band[] = [];
+    const placedLocal: { key: string; x: number; y: number }[] = [];
     let top = BOX_HEAD;
-    for (const layer of layerOrder) {
-      const lines = rows.get(layer) ?? 0;
-      if (!lines) continue;
-      const height = LANE_TOP + lines * NODE_H + (lines - 1) * (HROW - NODE_H) + LANE_BOTTOM;
-      const count = [...place.values()].filter(spot => spot.layer === layer).length;
-      bands.push({ layer, y: top, height, count });
-      top += height + LANE_GAP;
+    for (const sec of secDefs) {
+      const list = [...(bySection.get(sec.key) ?? [])].sort((a, b) =>
+        (a.order ?? 0) - (b.order ?? 0)
+        || compare(a.kind, b.kind)
+        || compare(a.subtype ?? '', b.subtype ?? '')
+        || compare(a.name, b.name)
+        || compare(a.key, b.key),
+      );
+      if (list.length === 0) continue;
+      const rowsCount = Math.ceil(list.length / 2);
+      const gridH = rowsCount * INFRA_NODE_H + (rowsCount - 1) * COMP_GAP_Y;
+      const hasMoreBtn = sec.hiddenCount > 0 || (sec.expanded && sec.total > 8);
+      const moreY = hasMoreBtn ? top + HOST_SEC_HEAD + gridH + 6 : undefined;
+      const bandHeight = HOST_SEC_HEAD + gridH + (hasMoreBtn ? 6 + HOST_SEC_MORE : 0);
+      list.forEach((item, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        placedLocal.push({
+          key: item.key,
+          x: HOST_CARD_PAD_X + col * (INFRA_NODE_W + COMP_GAP_X),
+          y: top + HOST_SEC_HEAD + row * (INFRA_NODE_H + COMP_GAP_Y),
+        });
+      });
+      bands.push({
+        layer: sec.layer,
+        section: sec.key,
+        y: top,
+        height: bandHeight,
+        count: list.length,
+        total: sec.total,
+        hiddenCount: sec.hiddenCount,
+        expanded: sec.expanded,
+        moreY,
+      });
+      top += bandHeight + HOST_SEC_GAP;
     }
     const extra = options?.extraHeight?.get(key) ?? 0;
-    const minW = key === SHARED ? (hasDedicatedSharedRow ? NODE_W * 2 + 40 : NODE_W) : NODE_W + 64;
-    const baseH = bands.length > 0 ? top - LANE_GAP + BOX_PAD - 4 : BOX_HEAD + 8;
-    return {
-      width: Math.max(width, minW) + 2 * BOX_PAD,
-      height: baseH + extra,
-      bands,
-    };
-  });
-
-  // Group active hosts into rows; when >= 2 active hosts exist, place SHARED in its own dedicated row directly beneath them.
-  let rowsOfFrames: number[][];
-  if (hasDedicatedSharedRow) {
-    const hostIndices = order.map((_, idx) => idx);
-    const sharedIdx = columns.indexOf(SHARED);
-    if (hostIndices.length <= 4) {
-      rowsOfFrames = [hostIndices, [sharedIdx]];
-    } else {
-      const hostShapes = hostIndices.map(i => shapes[i]);
-      const hArea = hostShapes.reduce((sum, size) => sum + (size.width + BOX_GAP) * (size.height + FRAME_ROW_GAP), 0);
-      const hTotal = hostShapes.reduce((sum, size) => sum + size.width, 0) + BOX_GAP * Math.max(0, hostShapes.length - 1);
-      const hTarget = Math.max(...hostShapes.map(size => size.width), Math.sqrt(hArea * aspect));
-      const hRows = Math.max(1, Math.min(hostShapes.length, Math.round(hTotal / hTarget)));
-      rowsOfFrames = [...splitRows(hostShapes.map(size => size.width), hRows, BOX_GAP), [sharedIdx]];
-    }
-  } else {
-    const area = shapes.reduce((sum, size) => sum + (size.width + BOX_GAP) * (size.height + FRAME_ROW_GAP), 0);
-    const total = shapes.reduce((sum, size) => sum + size.width, 0) + BOX_GAP * Math.max(0, shapes.length - 1);
-    const target = Math.max(...shapes.map(size => size.width), Math.sqrt(area * aspect));
-    const rowCount = Math.max(1, Math.min(shapes.length, Math.round(total / target)));
-    rowsOfFrames = splitRows(shapes.map(size => size.width), rowCount, BOX_GAP);
+    const height = (bands.length > 0 ? top - HOST_SEC_GAP + HOST_CARD_PAD_BOTTOM : BOX_HEAD + 8) + extra;
+    shapes.set(key, { width: HOST_CARD_W, height, bands, placedLocal });
   }
 
+  // Uniform 2- or 3-column grid for active host cards; SHARED sits in a row beneath when present.
+  const gridCols = Math.max(1, Math.min(options?.gridCols ?? 3, Math.max(1, order.length)));
+  const colGap = links.length > 0 ? HOST_GRID_GAP_X_LINKED : HOST_GRID_GAP_X;
+  const rowsOfKeys: string[][] = [];
+  for (let i = 0; i < order.length; i += gridCols) {
+    rowsOfKeys.push(order.slice(i, i + gridCols));
+  }
+  if (regionItems.has(SHARED)) rowsOfKeys.push([SHARED]);
+
   interface Row { top: number; right: number; frames: string[]; compact?: boolean }
-  const rows: Row[] = rowsOfFrames.map(list => ({ top: 0, right: 0, frames: list.map(index => columns[index]) }));
+  const rows: Row[] = rowsOfKeys.map(framesInRow => ({ top: 0, right: 0, frames: framesInRow }));
+
+  const column = new Map<string, number>();
+  for (const key of peers) column.set(key, -1);
 
   const local = new Map<string, Placed>();
   const frames: Frame[] = [];
   for (const row of rows) {
     let left = 0;
-    for (const key of row.frames) {
-      const { place } = arranged.get(key)!;
-      const shape = shapes[columns.indexOf(key)];
-      const bandOf = new Map(shape.bands.map(band => [band.layer, band]));
-      for (const [item, spot] of place) {
-        const band = bandOf.get(spot.layer)!;
-        local.set(item, { x: left + BOX_PAD + spot.x, y: band.y + LANE_TOP + spot.row * HROW });
+    const isSharedRow = row.frames.length === 1 && row.frames[0] === SHARED;
+    const alignedH = isSharedRow
+      ? shapes.get(SHARED)!.height
+      : Math.max(...row.frames.map(key => shapes.get(key)!.height));
+    row.frames.forEach((key, colIdx) => {
+      column.set(key, colIdx);
+      const shape = shapes.get(key)!;
+      for (const spot of shape.placedLocal) {
+        local.set(spot.key, { x: left + spot.x, y: spot.y });
       }
-      frames.push({ key, x: left, y: 0, width: shape.width, height: shape.height, bands: shape.bands });
-      left += shape.width + BOX_GAP;
-    }
-    row.right = Math.max(0, left - BOX_GAP);
+      frames.push({ key, x: left, y: 0, width: shape.width, height: alignedH, bands: shape.bands });
+      left += shape.width + colGap;
+    });
+    row.right = Math.max(0, left - colGap);
   }
+  emptyList.forEach((key, index) => column.set(key, columns.length + index));
 
-  // Compact footer rows for genuinely empty hosts.
+  // Compact footer rows for legacy callers passing emptyBoxes.
   if (emptyList.length > 0) {
     const emptyGap = 14;
     const maxW = Math.max(EMPTY_W * 4 + emptyGap * 3, ...rows.map(r => r.right));
@@ -583,21 +680,36 @@ export function layoutHosts(
     trackOf.set(span.link.id, track);
   }
 
-  // Position rows vertically with corridor height sized to active tracks.
+  // Position rows vertically with compact gap when no bundles exist, or corridor height when links are shown.
   let top = 0;
   rows.forEach((row, index) => {
     row.top = top;
     const tallest = row.frames.length > 0 ? Math.max(...row.frames.map(key => frameOf.get(key)!.height)) : BOX_HEAD + 10;
     const corridor = tracksIn[index].length ? CORRIDOR + tracksIn[index].length * TRACK : 0;
-    const gap = row.compact ? 18 : Math.max(FRAME_ROW_GAP, corridor + 32);
+    const gap = row.compact ? 18 : links.length > 0 ? Math.max(HOST_GRID_GAP_Y, corridor + 28) : HOST_GRID_GAP_Y;
     top += tallest + gap;
   });
   const positions = new Map<string, Placed>();
   for (const [key, at] of local) positions.set(key, { x: at.x, y: at.y + rows[rowOfKey(key)].top });
   for (const frame of frames) frame.y = rows[rowOf.get(frame.key) ?? 0].top;
+
+  const moreAnchors = new Map<string, Rect>();
+  for (const frame of frames) {
+    for (const band of frame.bands) {
+      if (band.moreY === undefined) continue;
+      const secKey = band.section ?? band.layer;
+      moreAnchors.set(`more|${frame.key}|${secKey}`, {
+        x: frame.x + HOST_CARD_PAD_X,
+        y: frame.y + band.moreY,
+        w: frame.width - 2 * HOST_CARD_PAD_X,
+        h: HOST_SEC_MORE,
+      });
+    }
+  }
+
   const middle = (key: string) => {
     const at = positions.get(key);
-    if (at) return at.y + NODE_H / 2;
+    if (at) return at.y + (isPeer.has(key) ? PEER_H : INFRA_NODE_H) / 2;
     const frame = frameOf.get(region(key));
     return (frame?.y ?? 0) + BOX_HEAD / 2;
   };
@@ -605,7 +717,7 @@ export function layoutHosts(
   // The chips of the other machines, in a strip above, each over the nodes it talks to.
   const across_ = (key: string) => {
     const at = positions.get(key);
-    if (at) return at.x + NODE_W / 2;
+    if (at) return at.x + (isPeer.has(key) ? NODE_W : INFRA_NODE_W) / 2;
     const frame = frameOf.get(region(key));
     return (frame?.x ?? 0) + 120;
   };
@@ -623,8 +735,8 @@ export function layoutHosts(
   const paths = new Map<string, EdgePath>();
   const nodeSide = (key: string, side: 'l' | 'r'): End => {
     const at = positions.get(key) ?? { x: 0, y: 0 };
-    const width = NODE_W;
-    const height = isPeer.has(key) ? PEER_H : NODE_H;
+    const width = isPeer.has(key) ? NODE_W : INFRA_NODE_W;
+    const height = isPeer.has(key) ? PEER_H : INFRA_NODE_H;
     return side === 'l' ? { point: { x: at.x, y: at.y + height / 2 }, dir: { x: 1, y: 0 } } : { point: { x: at.x + width, y: at.y + height / 2 }, dir: { x: -1, y: 0 } };
   };
   const finish = (link: HostLink, points: Placed[], leave: Placed, arrive: Placed, mid: Placed, bend: 'curve' | 'square') => {
@@ -757,7 +869,7 @@ export function layoutHosts(
     return false;
   };
   let minExtentX = 0;
-  let maxExtentX = Math.max(NODE_W, ...rows.map(row => row.right));
+  let maxExtentX = Math.max(HOST_CARD_W, ...rows.map(row => row.right));
   for (const link of below) {
     const rowIdx = corridorOf(link);
     const row = rows[rowIdx];
@@ -789,11 +901,11 @@ export function layoutHosts(
         const pos = positions.get(key) ?? { x: 0, y: 0 };
         const cx = endX(link, end);
         const goBottom = sideOf(key, link) === 'b';
-        const edgeY = goBottom ? pos.y + NODE_H : pos.y;
-        const gapY = goBottom ? pos.y + NODE_H + 10 : pos.y - 10;
+        const edgeY = goBottom ? pos.y + INFRA_NODE_H : pos.y;
+        const gapY = goBottom ? pos.y + INFRA_NODE_H + 10 : pos.y - 10;
         const rIdx = rowOfKey(key);
         const corrY = rIdx === rowIdx ? level : rows[rIdx].top - 16;
-        return { points: [{ x: pos.x + NODE_W / 2, y: edgeY }, { x: pos.x + NODE_W / 2, y: gapY }, { x: cx, y: gapY }, { x: cx, y: corrY }], laneY: corrY };
+        return { points: [{ x: pos.x + INFRA_NODE_W / 2, y: edgeY }, { x: pos.x + INFRA_NODE_W / 2, y: gapY }, { x: cx, y: gapY }, { x: cx, y: corrY }], laneY: corrY };
       };
       const a = exitY(link.source, 0);
       const b = exitY(link.target, 1);
@@ -812,9 +924,9 @@ export function layoutHosts(
       const pos = positions.get(key) ?? { x: 0, y: 0 };
       const cx = endX(link, end);
       const goBottom = sideOf(key, link) === 'b';
-      const edgeY = goBottom ? pos.y + NODE_H : pos.y;
-      const gapY = goBottom ? pos.y + NODE_H + 10 : pos.y - 10;
-      return [{ x: pos.x + NODE_W / 2, y: edgeY }, { x: pos.x + NODE_W / 2, y: gapY }, { x: cx, y: gapY }, { x: cx, y: level }];
+      const edgeY = goBottom ? pos.y + INFRA_NODE_H : pos.y;
+      const gapY = goBottom ? pos.y + INFRA_NODE_H + 10 : pos.y - 10;
+      return [{ x: pos.x + INFRA_NODE_W / 2, y: edgeY }, { x: pos.x + INFRA_NODE_W / 2, y: gapY }, { x: cx, y: gapY }, { x: cx, y: level }];
     };
     const head = leg(link.source, 0);
     const tail = leg(link.target, 1).reverse();
@@ -834,7 +946,7 @@ export function layoutHosts(
     const sameRowNonAdjacent = Math.abs(p.y - q.y) < 1 && Math.abs(p.x - q.x) > HCOL + 10;
     const sides: [Side, Side] = sameRowNonAdjacent
       ? ['b', 'b']
-      : q.y >= p.y + NODE_H ? ['b', 't'] : q.y + NODE_H <= p.y ? ['t', 'b'] : q.x > p.x ? ['r', 'l'] : ['l', 'r'];
+      : q.y >= p.y + INFRA_NODE_H ? ['b', 't'] : q.y + INFRA_NODE_H <= p.y ? ['t', 'b'] : q.x > p.x ? ['r', 'l'] : ['l', 'r'];
     sidesOf.set(link.id, sides);
     [link.source, link.target].forEach((key, index) => {
       const other = index === 0 ? q : p;
@@ -849,17 +961,17 @@ export function layoutHosts(
   for (const [slot, list] of slots) {
     const vertical = slot.endsWith('|t') || slot.endsWith('|b');
     list.sort((p, q) => p.toward - q.toward || compare(p.id, q.id));
-    const room = vertical ? NODE_W - 48 : NODE_H - 16;
+    const room = vertical ? INFRA_NODE_W - 48 : INFRA_NODE_H - 12;
     const gap = list.length < 2 ? 0 : Math.min(vertical ? 12 : PORT_GAP, room / (list.length - 1));
     list.forEach((item, index) => offsets.set(`${item.id}|${item.end}`, (index - (list.length - 1) / 2) * gap));
   }
   const into: Record<Side, Placed> = { t: { x: 0, y: 1 }, b: { x: 0, y: -1 }, l: { x: 1, y: 0 }, r: { x: -1, y: 0 } };
   const endAt = (key: string, side: Side, offset: number): Placed => {
     const at = positions.get(key)!;
-    if (side === 't') return { x: at.x + NODE_W / 2 + offset, y: at.y };
-    if (side === 'b') return { x: at.x + NODE_W / 2 + offset, y: at.y + NODE_H };
-    if (side === 'l') return { x: at.x, y: at.y + NODE_H / 2 + offset };
-    return { x: at.x + NODE_W, y: at.y + NODE_H / 2 + offset };
+    if (side === 't') return { x: at.x + INFRA_NODE_W / 2 + offset, y: at.y };
+    if (side === 'b') return { x: at.x + INFRA_NODE_W / 2 + offset, y: at.y + INFRA_NODE_H };
+    if (side === 'l') return { x: at.x, y: at.y + INFRA_NODE_H / 2 + offset };
+    return { x: at.x + INFRA_NODE_W, y: at.y + INFRA_NODE_H / 2 + offset };
   };
   for (const link of internal) {
     const sides = sidesOf.get(link.id);
@@ -871,7 +983,7 @@ export function layoutHosts(
     finish(link, [a, b], { x: -into[sides[0]].x, y: -into[sides[0]].y }, into[sides[1]], mid, 'curve');
   }
 
-  return { positions, labels: [], frames, paths, extent: { left: minExtentX, right: maxExtentX, bottom: top } };
+  return { positions, labels: [], frames, paths, moreAnchors, extent: { left: minExtentX, right: maxExtentX, bottom: top } };
 }
 
 /**
