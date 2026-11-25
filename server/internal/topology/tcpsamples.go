@@ -25,6 +25,7 @@ type TCPSampleTarget struct {
 	PeerUnverified         bool   // inferred peer: history may only support a port aggregate
 	RemotePort             int    // used when the topology knows the port but has no verified peer IP
 	Path, Reason           string
+	Gap                    string // missing proxy leg; any endpoint on this target belongs to another instance
 }
 
 // TCPRTTLookback is the pre-fault window requested for RTT trend detection.
@@ -238,12 +239,20 @@ func (v *fusionView) tcpSampleTargets(service string, scope incidents.Scope, dev
 
 	var targets, extra []TCPSampleTarget
 	var gaps []string
-	preferredProxy := ""
+	var preferredProxy TCPSampleTarget
 	for _, path := range paths {
 		if !path.backend {
-			preferredProxy = ""
+			preferredProxy = TCPSampleTarget{}
 		}
-		resolved, gap := p.targets(path, preferredProxy)
+		resolved, gap := p.targets(path, preferredProxy.Host)
+		if path.backend && preferredProxy.Host != "" && (len(resolved) == 0 || resolved[0].Host != preferredProxy.Host) {
+			missing := fmt.Sprintf("%s→%s 段缺失", cmp.Or(preferredProxy.HostName, preferredProxy.Host), g.nodes[path.to].row.Name)
+			if len(resolved) == 0 {
+				resolved = []TCPSampleTarget{{Gap: missing}}
+			} else {
+				resolved[0].Gap = missing
+			}
+		}
 		if len(resolved) == 0 {
 			if gap != "" && !slices.Contains(gaps, gap) {
 				gaps = append(gaps, gap)
@@ -252,15 +261,15 @@ func (v *fusionView) tcpSampleTargets(service string, scope incidents.Scope, dev
 		}
 		targets = append(targets, resolved[0])
 		extra = append(extra, resolved[1:]...)
-		if !path.backend && resolved[0].LocalPort != 0 {
-			preferredProxy = resolved[0].Host
+		if !path.backend && len(resolved) == 1 && resolved[0].LocalPort != 0 {
+			preferredProxy = resolved[0]
 		}
 	}
 	targets = append(targets, extra...)
 	var unique []TCPSampleTarget
 	for _, target := range targets {
 		if slices.ContainsFunc(unique, func(t TCPSampleTarget) bool {
-			return t.Host == target.Host && t.LocalPort == target.LocalPort && t.PeerIP == target.PeerIP && t.Remote == target.Remote
+			return t.Host == target.Host && t.LocalPort == target.LocalPort && t.PeerIP == target.PeerIP && t.Remote == target.Remote && t.Gap == target.Gap
 		}) {
 			continue
 		}
@@ -550,13 +559,14 @@ func (p tcpSamplePlanner) targets(path tcpSamplePath, preferredProxy string) ([]
 	fromHosts, toHosts := g.tcpHosts(path.from), g.tcpHosts(path.to)
 	evidence := p.evidence(path, toHosts)
 	isolated := g.tcpIsolated(path.from)
+	needsInstanceRTT := path.backend && preferredProxy != "" && len(fromHosts) > 1
 	var clients []tcpRankedTarget
-	addClient := func(host *gnode, endpoint netip.AddrPort, observed, inferred bool) {
+	addClient := func(host *gnode, endpoint netip.AddrPort, observed, inferred, hostBound bool) {
 		if !p.online(host) {
 			return
 		}
 		seen := p.lastSeen(host, endpoint.String())
-		if seen.IsZero() && (isolated || !observed && !path.backend && len(fromHosts) > 1) {
+		if seen.IsZero() && (isolated || !observed && !path.backend && len(fromHosts) > 1 || needsInstanceRTT && !hostBound) {
 			return
 		}
 		reason := "调用端 TCP 端点来自调用链"
@@ -577,7 +587,7 @@ func (p tcpSamplePlanner) targets(path tcpSamplePath, preferredProxy string) ([]
 	for _, e := range evidence.endpoints {
 		for _, host := range fromHosts {
 			if e.from == nil || e.from == host {
-				addClient(host, e.endpoint, e.edge, false)
+				addClient(host, e.endpoint, e.edge, false, e.from != nil)
 			}
 		}
 	}
@@ -598,7 +608,9 @@ func (p tcpSamplePlanner) targets(path tcpSamplePath, preferredProxy string) ([]
 			ports = append(ports, port)
 		}
 	}
-	if path.backend && len(clients) == 0 {
+	onPreferredProxy := func(t tcpRankedTarget) bool { return t.target.Host == preferredProxy }
+	if path.backend && (len(clients) == 0 || preferredProxy != "" && !slices.ContainsFunc(clients, onPreferredProxy)) {
+		onlyPreferred := len(clients) != 0
 		if len(ports) == 0 {
 			ports = evidence.ports
 		}
@@ -609,8 +621,12 @@ func (p tcpSamplePlanner) targets(path tcpSamplePath, preferredProxy string) ([]
 			for _, backend := range toHosts {
 				for _, ip := range p.hostIPs(backend) {
 					for _, host := range fromHosts {
-						if evidence.anySender || slices.Contains(evidence.senders, host) {
-							addClient(host, netip.AddrPortFrom(ip, uint16(port)), false, true)
+						if onlyPreferred && tcpSampleHost(host) != preferredProxy {
+							continue
+						}
+						knownSender := slices.Contains(evidence.senders, host)
+						if evidence.anySender || knownSender {
+							addClient(host, netip.AddrPortFrom(ip, uint16(port)), false, true, knownSender)
 						}
 					}
 				}
@@ -619,8 +635,8 @@ func (p tcpSamplePlanner) targets(path tcpSamplePath, preferredProxy string) ([]
 	}
 	if len(clients) > 0 {
 		slices.SortStableFunc(clients, func(a, b tcpRankedTarget) int {
-			return cmp.Or(b.seen.Compare(a.seen), preferTCPMatch(a.edgeEndpoint, b.edgeEndpoint),
-				preferTCPMatch(a.target.Host == preferredProxy, b.target.Host == preferredProxy))
+			return cmp.Or(preferTCPMatch(onPreferredProxy(a), onPreferredProxy(b)), b.seen.Compare(a.seen),
+				preferTCPMatch(a.edgeEndpoint, b.edgeEndpoint))
 		})
 		if path.backend {
 			return []TCPSampleTarget{clients[0].target}, ""

@@ -227,6 +227,96 @@ func TestOpeningServerRTTEvidenceMatchesPeer(t *testing.T) {
 	}
 }
 
+func TestOpeningProxyInstanceEgress(t *testing.T) {
+	const peer, db = "192.0.2.44", "192.0.2.11"
+	const missing = "proxy-b→MySQL 段缺失"
+	const independent = "另一代理实例，独立旁证，不与入口段串成同一路径"
+	for _, tc := range []struct {
+		name, host, hostName, gap string
+	}{
+		{"verified instance has egress", "device:2", "proxy-b", ""},
+		{"another instance has egress", "device:1", "proxy-a", missing},
+		{"no egress to sample", "", "", missing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inc := incidents.Incident{Service: "api", Title: "请求延迟", Status: incidents.StatusFiring}
+			fault := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
+			ingress := topology.TCPSampleTarget{Host: "device:2", HostName: "proxy-b", LocalPort: 3307, PeerIP: peer, Path: "api → proxy"}
+			backend := topology.TCPSampleTarget{Host: tc.host, HostName: tc.hostName, Gap: tc.gap}
+			if tc.host != "" {
+				backend.Path, backend.Remote = "proxy → MySQL", db+":3306"
+			}
+			m := &Module{}
+			m.SetTransportCheck(func(context.Context, incidents.Incident) ([]topology.TCPSampleTarget, error) {
+				return []topology.TCPSampleTarget{ingress, backend}, nil
+			}, func(_ context.Context, target topology.TCPSampleTarget, faultStart, until time.Time) ([]topology.TCPRTTSample, error) {
+				if target.Host != ingress.Host {
+					t.Errorf("unrelated egress queried for link history: %+v", target)
+				}
+				rtt := uint32(300)
+				if target.Remote != "" {
+					rtt = 300000
+				}
+				minutes := int(until.Sub(faultStart) / time.Minute)
+				return transportHistoryFixture(faultStart, 60, 300, slices.Repeat([]uint32{rtt}, minutes)), nil
+			}, func(context.Context, auth.User, json.RawMessage) (edgeproto.SkillToolResult, error) {
+				return edgeproto.SkillToolResult{Output: `{"source":"ss","status":"ok","matched":1,"rtt_ms":77}`}, nil
+			})
+			req := NewRequest(Setup{Incident: inc, TCPPrefetch: m.transportPrefetch(t.Context(), inc, "", fault)})
+			model := llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("api") })
+			req.Model = model
+			engine := agent.NewMemory(nil)
+			res, err := engine.Run(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			steps, err := engine.Steps(t.Context(), res.RunID)
+			if err != nil || len(steps) < 2 || steps[1].Name != TransportCheckName {
+				t.Fatalf("transport steps = %+v, err = %v", steps, err)
+			}
+			prompt := allText(model.Requests()[0])
+			egress := steps[1]
+			if !strings.Contains(prompt, "proxy-b，服务端，监听端口 3307，已核实对端 IP "+peer) ||
+				!strings.Contains(prompt, egress.Result) ||
+				(tc.host != "" && !strings.Contains(egress.Result, tc.hostName+"，客户端，"+db+":3306")) {
+				t.Fatalf("incorrect opening transport evidence: %s", prompt)
+			}
+			var args transportSample
+			if err := json.Unmarshal(egress.Arguments, &args); err != nil || args.Host != tc.host || args.Gap != tc.gap ||
+				(tc.host != "" && (args.RemoteIP != db || args.Port != 3306)) {
+				t.Fatalf("recorded egress args = %+v, err = %v", args, err)
+			}
+			if tc.gap == "" {
+				if strings.Contains(prompt, "proxy-a") || strings.Contains(prompt, missing) ||
+					!strings.Contains(egress.Result, "故障窗内 RTT 持续升高") {
+					t.Fatalf("incorrect verified egress evidence: %s", prompt)
+				}
+				return
+			}
+			wantGap := "传输检查缺口：" + missing
+			if !strings.Contains(egress.Result, wantGap) || !slices.Contains(settleFinal(res, steps).gaps, wantGap) {
+				t.Fatalf("missing proxy gap in opening or report: %s", egress.Result)
+			}
+			if tc.host == "" {
+				return
+			}
+			_, fields, ok := strings.Cut(egress.Result, "\n{")
+			line, _, _ := strings.Cut(fields, "\n")
+			var verdict map[string]any
+			if !ok || json.Unmarshal([]byte("{"+line), &verdict) != nil {
+				t.Fatalf("opening lacks egress decision fields: %s", egress.Result)
+			}
+			elevated, present := verdict["elevated"]
+			if !present || elevated != nil || verdict["basis"] != "other_proxy_instance" || verdict["peer_ip"] != db ||
+				verdict["gap"] != missing || verdict["corroboration_only"] != true ||
+				!strings.Contains(egress.Result, independent) || !strings.Contains(egress.Result, "当场采样 RTT 中位 77.000 ms") ||
+				strings.Contains(egress.Result, "故障窗内 RTT 持续升高") {
+				t.Fatalf("unrelated egress presented as link evidence: %s", egress.Result)
+			}
+		})
+	}
+}
+
 func TestTransportTrend(t *testing.T) {
 	fault := time.Date(2026, 11, 25, 6, 10, 0, 0, time.UTC)
 	high := slices.Repeat([]uint32{300000}, 10)
