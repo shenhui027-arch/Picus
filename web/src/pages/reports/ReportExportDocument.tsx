@@ -4,15 +4,17 @@ import { formatDateTime } from '../../lib/format';
 import { Badge, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { SeriesMetricCard, StatsBlock, isSeriesRollupItems } from './blocks/CoreBlocks';
-import { localizeSnapshotBlocks, PageBlockCard, PageView } from './blocks/PageView';
+import { localizeSnapshotBlocks, PageBlockCard } from './blocks/PageView';
 import { InterpolatedText, PageRenderContext, usePageRenderContext, type RefSourceMeta } from './blocks/RichText';
 import { SparklineBlock, TopologyBlock } from './blocks/VisualBlocks';
 import { PreviewChartSvg } from './blocks/chart/PreviewChartSvg';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import { formatMetricValue } from './format';
-import { cleanReportConclusion, useEvidenceToolLabel, usePageLabels } from './labels';
+import { cleanReportConclusion, usePageLabels } from './labels';
 import { coverPreviewKey, paginateSlides } from './paginateSlides';
-import type { ChartBlockData, EvidenceBlockData, ResolvedBlock, StatsBlockData, TopologyBlockData, VersionExport } from './types';
+import { buildReportDoc } from './reportDoc';
+import { ReportDocumentView } from './ReportDocumentView';
+import type { ChartBlockData, EvidenceBlockData, PageSnapshot, ResolvedBlock, StatsBlockData, TopologyBlockData, VersionExport } from './types';
 
 function exportStatusTone(status: string): Tone {
   switch (status) {
@@ -32,6 +34,33 @@ function exportStatusTone(status: string): Tone {
     default:
       return 'neutral';
   }
+}
+
+export function inferReportTemplateKey(snapshot: PageSnapshot): string {
+  const keys = new Set((snapshot.blocks ?? []).map(b => b.key));
+  if (keys.has('disposal') || keys.has('lessons') || keys.has('root_cause')) return 'incident-postmortem';
+  if (keys.has('candidates') || keys.has('verification') || snapshot.header.verdict !== undefined) {
+    return 'rca-investigation';
+  }
+  if (keys.has('error_groups') || (keys.has('error_rate') && keys.has('trace'))) return 'service-error-spike';
+  if (keys.has('quantiles') || keys.has('distribution')) return 'latency-degradation';
+  if (keys.has('signals')) return 'error-latency-dual-axis';
+  if (keys.has('comparison') && keys.has('p99')) return 'post-release-verify';
+  if (keys.has('comparison')) return 'before-after';
+  if (keys.has('memory') && keys.has('identity')) return 'pod-oom-restart';
+  if (keys.has('levels') && keys.has('patterns')) return 'log-surge-analysis';
+  if (keys.has('incidents') && keys.has('waterline')) return 'daily-health-brief';
+  if (keys.has('score') && keys.has('checks')) return 'scheduled-inspection';
+  if (keys.has('hosts') && keys.has('forecast')) return 'capacity-forecast';
+  if (keys.has('waterline') && keys.has('trend')) return 'capacity-waterline';
+  if (keys.has('progress') && keys.has('findings')) return 'security-posture';
+  if (keys.has('workloads') && keys.has('nodes')) return 'k8s-cluster-audit';
+  if (keys.has('instance') && keys.has('connections')) return 'middleware-health';
+  if (keys.has('expiry') && keys.has('dependencies')) return 'cert-and-dep-expiry';
+  if (keys.has('trend') && (snapshot.blocks?.length ?? 0) <= 2) return 'trend-comparison';
+  if (keys.has('ranking') && (snapshot.blocks?.length ?? 0) <= 2) return 'top-n-ranking';
+  if (keys.has('heatmap') && (snapshot.blocks?.length ?? 0) <= 2) return 'distribution-heatmap';
+  return 'general-analysis';
 }
 
 const slideSpanClass: Record<number, string> = {
@@ -155,26 +184,23 @@ export function ReportExportDocument({
   data,
   layout = 'document',
   theme = 'light',
+  templateKey,
   prerenderedCharts,
   slideScale,
 }: {
   data: VersionExport;
   layout?: 'slides' | 'document';
   theme?: 'light' | 'dark';
+  templateKey?: string;
   prerenderedCharts?: Map<string, PrerenderedChart>;
   slideScale?: number;
 }) {
-  const { t } = useTranslation('reports');
+  const { t, i18n } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
-  const toolLabel = useEvidenceToolLabel();
 
   const headerTitle =
     resolveLabel(data.snapshot.header.title_key, data.snapshot.header.title) ||
     t('detail.loadingTitle', { id: data.id });
-  const hasTitleInterp = Boolean(
-    data.snapshot.header.interpolations?.some(item => item.at === 'header.title'),
-  );
-  const hideSnapshotTitle = !hasTitleInterp;
 
   const exportedAtText = formatDateTime(data.exported_at, data.timezone, {
     year: 'numeric',
@@ -186,11 +212,13 @@ export function ReportExportDocument({
   });
 
   const sourceSummary = useMemo(() => {
-    const names = [...new Set((data.snapshot.sources ?? []).map(s => toolLabel(s.kind)).filter(Boolean))];
+    const labelOf = (kind: string) =>
+      t(`evidence.tools.${kind}`, { defaultValue: t('table.values.unknown') });
+    const names = [...new Set((data.snapshot.sources ?? []).map(s => labelOf(s.kind)).filter(Boolean))];
     if (names.length === 0) return '';
     if (names.length <= 3) return names.join(' · ');
     return `${names.slice(0, 3).join(' · ')} +${names.length - 3}`;
-  }, [data.snapshot.sources, toolLabel]);
+  }, [data.snapshot.sources, t]);
 
   const localizedBlocks = useMemo(
     () => localizeSnapshotBlocks(data.snapshot.blocks ?? [], data.snapshot.warnings, resolveLabel, t),
@@ -218,10 +246,10 @@ export function ReportExportDocument({
       sources,
       timezone: data.timezone,
       staticMode: true,
-      exportTheme: theme,
+      exportTheme: layout === 'document' ? ('light' as const) : theme,
       prerenderedCharts,
     };
-  }, [data.snapshot.sources, data.timezone, localizedBlocks, prerenderedCharts, theme]);
+  }, [data.snapshot.sources, data.timezone, layout, localizedBlocks, prerenderedCharts, theme]);
 
   const slides = useMemo(() => {
     if (layout !== 'slides') return [];
@@ -236,6 +264,28 @@ export function ReportExportDocument({
         block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type }),
     });
   }, [data.id, data.snapshot, headerTitle, layout, localizedBlocks, resolveLabel, t]);
+
+  const reportDoc = useMemo(() => {
+    if (layout !== 'document') return null;
+    const resolvedTpl = templateKey || inferReportTemplateKey(data.snapshot);
+    const existingReportNo = (data.snapshot.header as { report_no?: string }).report_no;
+    const prefix = resolvedTpl === 'incident-postmortem' || resolvedTpl === 'rca-investigation' ? 'INC' : 'RPT';
+    const enrichedSnapshot: PageSnapshot = {
+      ...data.snapshot,
+      timezone: data.timezone || data.snapshot.timezone,
+      header: {
+        ...data.snapshot.header,
+        ...(existingReportNo ? {} : data.id > 0 ? { report_no: `${prefix}-${data.id}` } : {}),
+        status: data.status,
+        object: data.object,
+        version: data.version,
+        generated_at: data.exported_at,
+      } as PageSnapshot['header'],
+    };
+    const lang = data.language || i18n.resolvedLanguage || i18n.language || 'zh-CN';
+    const tz = data.timezone || data.snapshot.timezone || 'UTC';
+    return buildReportDoc(enrichedSnapshot, resolvedTpl, lang, tz);
+  }, [data, i18n.language, i18n.resolvedLanguage, layout, templateKey]);
 
   const themeClass = theme === 'dark' ? 'report-theme-dark' : 'report-theme-light';
   const footerLeftParts = ['Picus', data.object || headerTitle, `v${data.version}`, `${exportedAtText} (${data.timezone})`];
@@ -265,7 +315,9 @@ export function ReportExportDocument({
                       </span>
                       {slide.kind === 'cover' && data.status && (
                         <Badge tone={exportStatusTone(data.status)}>
-                          {t(`table.values.${data.status}`, { defaultValue: data.status })}
+                          {t(`table.values.${data.status}`, {
+                            defaultValue: t(`doc.statuses.${data.status}`, { defaultValue: t('table.values.unknown') }),
+                          })}
                         </Badge>
                       )}
                       {data.object && (
@@ -489,57 +541,8 @@ export function ReportExportDocument({
   }
 
   return (
-    <article className={cx('report-static report-doc-sheet flex flex-col gap-5', themeClass)}>
-      <header className="flex flex-col gap-2.5 border-b border-line pb-4">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-mono text-[11px] font-bold tracking-wider text-accent-fg">
-            PICUS
-          </span>
-          {data.status && (
-            <Badge tone={exportStatusTone(data.status)}>
-              {t(`table.values.${data.status}`, { defaultValue: data.status })}
-            </Badge>
-          )}
-          {data.object && (
-            <span className="rounded border border-line bg-panel-2 px-2 py-0.5 font-mono text-[11px] text-muted">
-              {data.object}
-            </span>
-          )}
-        </div>
-
-        <h1 className="m-0 break-words text-[22px] font-semibold leading-snug tracking-tight text-fg">
-          {headerTitle}
-        </h1>
-
-        <dl className="m-0 flex flex-wrap items-center gap-x-5 gap-y-1 font-mono text-xs text-muted">
-          <div className="inline-flex items-center gap-1.5">
-            <dt className="text-dim">{t('export.versionLabel')}</dt>
-            <dd className="m-0 font-semibold text-fg">{`v${data.version}`}</dd>
-          </div>
-          <div className="inline-flex items-center gap-1.5">
-            <dt className="text-dim">{t('export.exportedAtLabel')}</dt>
-            <dd className="m-0 tabular-nums text-fg">{exportedAtText}</dd>
-          </div>
-          <div className="inline-flex items-center gap-1.5">
-            <dt className="text-dim">{t('export.timezoneLabel')}</dt>
-            <dd className="m-0 text-fg">{data.timezone}</dd>
-          </div>
-        </dl>
-      </header>
-
-      <PageView
-        snapshot={data.snapshot}
-        showHeader
-        hideTitle={hideSnapshotTitle}
-        staticMode
-        exportTheme={theme}
-        prerenderedCharts={prerenderedCharts}
-      />
-
-      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 font-mono text-[11px] text-dim">
-        <span>{footerLeft}</span>
-        {sourceSummary && <span>{`${t('export.sourcePrefix')}: ${sourceSummary}`}</span>}
-      </footer>
-    </article>
+    <PageRenderContext.Provider value={renderContextValue}>
+      {reportDoc && <ReportDocumentView doc={reportDoc} />}
+    </PageRenderContext.Provider>
   );
 }

@@ -195,9 +195,9 @@ async function buildChartCardSvg(
         return `
           <line x1="${padX}" y1="${y - 4}" x2="${padX + 16}" y2="${y - 4}" stroke="${escapeXml(vis.color)}" stroke-width="2.5" ${dash} />
           <text x="${padX + 24}" y="${y}" fill="#334155" font-size="12" font-weight="500" font-family="${fontSans}">${escapeXml(nameText)}</text>
-          <text x="${W - padX - 220}" y="${y}" text-anchor="end" fill="#0f172a" font-size="12" font-weight="600" font-family="${fontMono}">${escapeXml(lastStr)}</text>
-          <text x="${W - padX - 110}" y="${y}" text-anchor="end" fill="#475569" font-size="12" font-family="${fontMono}">${escapeXml(peakStr)}</text>
-          <text x="${W - padX}" y="${y}" text-anchor="end" fill="#475569" font-size="12" font-family="${fontMono}">${escapeXml(avgStr)}</text>
+          <text x="${W - padX - 220}" y="${y}" text-anchor="end" fill="#0f172a" font-size="12" font-weight="600" font-family="${fontSans}">${escapeXml(lastStr)}</text>
+          <text x="${W - padX - 110}" y="${y}" text-anchor="end" fill="#475569" font-size="12" font-family="${fontSans}">${escapeXml(peakStr)}</text>
+          <text x="${W - padX}" y="${y}" text-anchor="end" fill="#475569" font-size="12" font-family="${fontSans}">${escapeXml(avgStr)}</text>
         `;
       }).join('')
     : '';
@@ -205,7 +205,7 @@ async function buildChartCardSvg(
   const legendBlock =
     isTimeSeries && rendered.visuals.length > 0
       ? `
-        <line x1="${padX}" y1="${legendTop - 2}" x2="${W - padX}" y2="${legendTop - 2}" stroke="#e2e8f0" stroke-width="1" />
+        <line x1="${padX}" y1="${legendTop - 2}" x2="${W - padX}" y2="${legendTop - 2}" stroke="#e8edf3" stroke-width="1" />
         <text x="${padX}" y="${legendTop + 12}" fill="#64748b" font-size="10.5" font-weight="600" font-family="${fontSans}">${escapeXml(legendLabels.series)}</text>
         <text x="${W - padX - 220}" y="${legendTop + 12}" text-anchor="end" fill="#64748b" font-size="10.5" font-weight="600" font-family="${fontSans}">${escapeXml(legendLabels.last)}</text>
         <text x="${W - padX - 110}" y="${legendTop + 12}" text-anchor="end" fill="#64748b" font-size="10.5" font-weight="600" font-family="${fontSans}">${escapeXml(legendLabels.peak)}</text>
@@ -218,7 +218,7 @@ async function buildChartCardSvg(
 
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`,
-    `<rect width="${W}" height="${H}" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />`,
+    `<rect width="${W}" height="${H}" rx="12" fill="#ffffff" stroke="#e8edf3" stroke-width="1" />`,
     `<rect x="0" y="0" width="${W}" height="4" rx="2" fill="#4f46e5" />`,
     `<text x="${padX}" y="30" fill="#4f46e5" font-size="11" font-weight="700" letter-spacing="0.8" font-family="${fontMono}">PICUS</text>`,
     tagText
@@ -228,12 +228,12 @@ async function buildChartCardSvg(
     subtitle
       ? `<text x="${padX}" y="72" fill="#475569" font-size="12.5" font-family="${fontSans}">${escapeXml(truncateText(subtitle, 96))}</text>`
       : '',
-    `<line x1="${padX}" y1="${headerH + 4}" x2="${W - padX}" y2="${headerH + 4}" stroke="#e2e8f0" stroke-width="1" />`,
+    `<line x1="${padX}" y1="${headerH + 4}" x2="${W - padX}" y2="${headerH + 4}" stroke="#e8edf3" stroke-width="1" />`,
     `<svg x="${padX}" y="${chartTop}" width="${chartW}" height="${chartH}" viewBox="0 0 ${chartW} ${chartH}">${innerChartSvg}</svg>`,
     legendBlock,
-    `<line x1="${padX}" y1="${H - footerH}" x2="${W - padX}" y2="${H - footerH}" stroke="#e2e8f0" stroke-width="1" />`,
-    `<text x="${padX}" y="${H - 14}" fill="#64748b" font-size="11" font-family="${fontMono}">${escapeXml(footer.left)}</text>`,
-    `<text x="${W - padX}" y="${H - 14}" text-anchor="end" fill="#64748b" font-size="11" font-family="${fontMono}">${escapeXml(footer.right)}</text>`,
+    `<line x1="${padX}" y1="${H - footerH}" x2="${W - padX}" y2="${H - footerH}" stroke="#e8edf3" stroke-width="1" />`,
+    `<text x="${padX}" y="${H - 14}" fill="#64748b" font-size="11" font-family="${fontSans}">${escapeXml(footer.left)}</text>`,
+    `<text x="${W - padX}" y="${H - 14}" text-anchor="end" fill="#64748b" font-size="11" font-family="${fontSans}">${escapeXml(footer.right)}</text>`,
     `</svg>`,
   ].join('\n');
 

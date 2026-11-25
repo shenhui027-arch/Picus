@@ -147,12 +147,13 @@ export function usePageLabels() {
       label?: string;
       label_key?: string;
       label_params?: Record<string, unknown>;
-    }): string => {
+    }, fallback?: string): string => {
       if (event.label_key) {
-        return resolveLabel(event.label_key, event.label, event.label_params);
+        const label = resolveLabel(event.label_key, event.label, event.label_params);
+        if (fallback === undefined || (label && label !== event.label_key)) return label;
       }
-      if (event.label) return event.label;
-      return tReports(`timeline.kinds.${event.kind}`, { defaultValue: event.kind });
+      if (event.label && event.label !== event.label_key) return event.label;
+      return tReports(`timeline.kinds.${event.kind}`, { defaultValue: fallback ?? event.kind });
     },
     [resolveLabel, tReports],
   );
