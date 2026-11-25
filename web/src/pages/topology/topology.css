@@ -637,6 +637,8 @@
 .picus-topo .react-flow__edge.topo-direct-curve .react-flow__edge-path {
   stroke-width: 1.6px;
   opacity: 0.92;
+  /* A halo in the canvas colour keeps the curve readable where it crosses a card. */
+  filter: drop-shadow(0 0 1.5px var(--color-bg)) drop-shadow(0 0 1.5px var(--color-bg));
   animation: topo-fade-in var(--motion-fast) var(--ease-smooth);
 }
 
@@ -948,4 +950,10 @@
   font-size: 10px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+/* Direct curves (layered view): dashes run from caller to callee, so the direction reads at a glance. */
+@keyframes topo-direct-flow { from { stroke-dashoffset: 12; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .picus-topo .react-flow__edge.topo-direct-curve .react-flow__edge-path { animation: none !important; }
 }

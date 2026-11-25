@@ -100,6 +100,8 @@ export interface HostLayoutOptions {
   emptyBoxes?: Set<string>;
   extraHeight?: Map<string, number>;
   gridCols?: number;
+  /** The canvas size; when set (and gridCols is not), the column count that lets the cards be drawn largest is chosen. */
+  viewport?: { width: number; height: number };
   cardSections?: Map<string, HostSectionSpec[]>;
 }
 
@@ -351,7 +353,7 @@ export function directCurvePath(from: Rect, to: Rect, hasArrow = true): EdgePath
     db = { x: -1, y: 0 };
   }
 
-  const arrowLen = 6;
+  const arrowLen = 10;
   let arrow = '';
   let endB = b;
   if (hasArrow) {
@@ -537,9 +539,28 @@ export function layoutHosts(
     shapes.set(key, { width: HOST_CARD_W, height, bands, placedLocal });
   }
 
-  // Uniform 2- or 3-column grid for active host cards; SHARED sits in a row beneath when present.
-  const gridCols = Math.max(1, Math.min(options?.gridCols ?? 3, Math.max(1, order.length)));
+  // Every active host card takes the size of the largest one (the host with the most components),
+  // so the grid stays even; the view fit then scales that grid to the canvas.
+  const uniformW = Math.max(0, ...order.map(key => shapes.get(key)!.width));
+  const uniformH = Math.max(0, ...order.map(key => shapes.get(key)!.height));
   const colGap = links.length > 0 ? HOST_GRID_GAP_X_LINKED : HOST_GRID_GAP_X;
+  // Columns: the count whose grid scales largest into the canvas (SHARED sits in a row beneath).
+  let gridCols = Math.max(1, Math.min(options?.gridCols ?? 3, Math.max(1, order.length)));
+  const viewport = options?.viewport;
+  if (options?.gridCols === undefined && viewport && viewport.width > 0 && viewport.height > 0 && order.length > 0) {
+    const sharedH = regionItems.has(SHARED) ? shapes.get(SHARED)!.height + HOST_GRID_GAP_Y : 0;
+    let best = 0;
+    for (let c = 1; c <= order.length; c++) {
+      const r = Math.ceil(order.length / c);
+      const w = c * uniformW + (c - 1) * colGap;
+      const h = r * uniformH + (r - 1) * HOST_GRID_GAP_Y + sharedH;
+      const scale = Math.min(viewport.width / w, viewport.height / h);
+      if (scale > best + 1e-6) {
+        best = scale;
+        gridCols = c;
+      }
+    }
+  }
   const rowsOfKeys: string[][] = [];
   for (let i = 0; i < order.length; i += gridCols) {
     rowsOfKeys.push(order.slice(i, i + gridCols));
@@ -557,17 +578,16 @@ export function layoutHosts(
   for (const row of rows) {
     let left = 0;
     const isSharedRow = row.frames.length === 1 && row.frames[0] === SHARED;
-    const alignedH = isSharedRow
-      ? shapes.get(SHARED)!.height
-      : Math.max(...row.frames.map(key => shapes.get(key)!.height));
     row.frames.forEach((key, colIdx) => {
       column.set(key, colIdx);
       const shape = shapes.get(key)!;
+      const width = isSharedRow ? shape.width : uniformW;
+      const height = isSharedRow ? shape.height : uniformH;
       for (const spot of shape.placedLocal) {
         local.set(spot.key, { x: left + spot.x, y: spot.y });
       }
-      frames.push({ key, x: left, y: 0, width: shape.width, height: alignedH, bands: shape.bands });
-      left += shape.width + colGap;
+      frames.push({ key, x: left, y: 0, width, height, bands: shape.bands });
+      left += width + colGap;
     });
     row.right = Math.max(0, left - colGap);
   }

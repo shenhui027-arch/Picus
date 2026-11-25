@@ -1,4 +1,4 @@
-import { Maximize2, Minimize2, RotateCcw, Unplug, X } from 'lucide-react';
+import { ArrowDown, Check, Maximize2, Minimize2, RotateCcw, Unplug, X } from 'lucide-react';
 import { useEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -8,6 +8,7 @@ import { clockText, useNow } from '../clock';
 import { BarButton, RecordingMark, useEndText, windowOverReasons } from './bits';
 import type { Box } from './layout';
 import { idleWarnMs, type TerminalPane } from './pane';
+import { isMac } from './shortcuts';
 
 function IdleChip({ pane }: { pane: TerminalPane }) {
   const { t } = useTranslation('terminalWorkspace');
@@ -37,6 +38,7 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
   onToggleMaximize: () => void;
 }) {
   const { t } = useTranslation('terminalWorkspace');
+  const { t: tTerm } = useTranslation('terminal', { keyPrefix: 'workspace' });
   const container = useRef<HTMLDivElement>(null);
   const state = useSyncExternalStore(pane.subscribe, pane.getState);
   const endText = useEndText();
@@ -94,6 +96,37 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
         </div>
 
         {state.phase === 'live' && <IdleChip pane={pane} />}
+
+        {state.scrolledUp && !ending && (
+          <button
+            type="button"
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => pane.scrollToBottom()}
+            className="ui-reveal motion-fast absolute bottom-3 right-4 z-20 inline-flex h-7 items-center gap-1 rounded-full border border-line-strong bg-panel/90 px-2.5 text-xs font-medium text-fg shadow-lg shadow-black/50 backdrop-blur-sm transition-colors hover:bg-panel-2"
+          >
+            <ArrowDown size={13} aria-hidden />{tTerm('scrollToBottom')}
+          </button>
+        )}
+
+        {state.copied && (
+          <span role="status" className="ui-reveal pointer-events-none absolute bottom-3 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-ok-line bg-ok-soft px-2.5 py-0.5 text-xs font-medium text-ok shadow-lg shadow-black/40">
+            <Check size={12} aria-hidden />{tTerm('copied')}
+          </span>
+        )}
+
+        {state.linkHover && typeof window !== 'undefined' && (
+          <div
+            role="tooltip"
+            style={{
+              left: Math.min(Math.max(8, state.linkHover.x + 12), Math.max(8, window.innerWidth - 280)),
+              top: state.linkHover.y > 48 ? state.linkHover.y - 38 : state.linkHover.y + 18,
+            }}
+            className="ui-pop pointer-events-none fixed z-50 flex max-w-[264px] items-center gap-1.5 rounded-md border border-line-strong bg-panel-2 px-2 py-1 text-xs text-fg shadow-lg shadow-black/50"
+          >
+            <span className="shrink-0 font-medium text-accent-fg">{tTerm(isMac ? 'link.hintMac' : 'link.hint')}</span>
+            <span className="min-w-0 truncate font-mono text-[11px] text-dim">{state.linkHover.uri}</span>
+          </div>
+        )}
 
         {ending && (
           <div className="absolute inset-0 grid place-items-center p-4">

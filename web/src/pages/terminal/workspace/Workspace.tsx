@@ -1,8 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { ClipboardPaste, Columns2, Copy, Eraser, FolderTree, Maximize2, Minimize2, Plus, Rows2, Search, ShieldAlert } from 'lucide-react';
 import { useEffect, useId, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Switch, toast } from '../../../ui';
+import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Switch, toast } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { windowOverReasons } from './bits';
 import { maxShells, useEndWindow, windowKey, type TerminalWindow, type WindowDetail } from './api';
@@ -10,6 +10,7 @@ import { conflictHandler, FilesPanel } from './FilesPanel';
 import { FindBar } from './FindBar';
 import { paneIds, setRatio } from './layout';
 import { TerminalPane, type PaneHooks } from './pane';
+import { hasTrailingLineBreak, matchDangerousPatterns, pasteLineCount, sanitizeNoExecute, stripTrailingLineBreaks } from './paste';
 import { defaults, fontSizes, useTerminalSettings } from './settings';
 import { SettingsPanel } from './SettingsPanel';
 import { commandOf, type Command } from './shortcuts';
@@ -37,29 +38,74 @@ type FilesPhase = 'closed' | 'mounted' | 'opening' | 'open' | 'closing';
 const isRunning = (pane: TerminalPane | undefined) => !!pane && pane.getState().phase !== 'ended';
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function PasteDialog({ ask, onDone, onNeverAsk }: { ask: { text: string } | null; onDone: (ok: boolean) => void; onNeverAsk: () => void }) {
+function PasteDialog({ ask, onDone, onNeverAsk }: { ask: { text: string } | null; onDone: (text: string | null) => void; onNeverAsk: () => void }) {
   const { t } = useTranslation('terminalWorkspace');
+  const { t: tTerm } = useTranslation('terminal', { keyPrefix: 'workspace.paste' });
   const id = useId();
   const [never, setNever] = useState(false);
-  // Each question starts unticked: a tick left from a cancelled one must not turn the question off.
-  const done = (ok: boolean) => {
-    if (ok && never) onNeverAsk();
+  const [draft, setDraft] = useState('');
+
+  useEffect(() => {
+    if (!ask) return;
+    setDraft(ask.text);
     setNever(false);
-    onDone(ok);
+  }, [ask]);
+
+  // Each question starts unticked: a tick left from a cancelled one must not turn the question off.
+  const done = (value: string | null) => {
+    if (value !== null && never) onNeverAsk();
+    setNever(false);
+    onDone(value);
   };
-  const lines = ask ? ask.text.replace(/\r?\n$/, '').split(/\r?\n/) : [];
-  const preview = lines.slice(0, 8).map(line => (line.length > 160 ? `${line.slice(0, 160)}…` : line)).join('\n');
+
+  const dangers = matchDangerousPatterns(draft);
+  const trailingBreak = hasTrailingLineBreak(draft);
+  const insertOnlyText = sanitizeNoExecute(draft);
+  const lineCount = pasteLineCount(draft);
+
   return (
-    <Dialog open={!!ask} onOpenChange={open => { if (!open) done(false); }}>
-      <DialogContent size="lg" title={t('paste.title', { count: lines.length })}>
-        <pre className="m-0 max-h-48 overflow-auto rounded-lg border border-line bg-code-bg px-3 py-2 font-mono text-xs leading-5 text-code-fg">{preview}{lines.length > 8 && <span className="text-dim">{`\n${t('paste.more', { count: lines.length - 8 })}`}</span>}</pre>
+    <Dialog open={!!ask} onOpenChange={open => { if (!open) done(null); }}>
+      <DialogContent size="lg" title={t('paste.title', { count: lineCount })}>
+        {dangers.length > 0 && (
+          <div role="alert" className="ui-reveal flex items-start gap-2 rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-xs leading-5 text-bad-text">
+            <ShieldAlert size={15} aria-hidden className="mt-0.5 shrink-0" />
+            <div className="min-w-0">
+              <p className="m-0 font-semibold">{tTerm('dangerTitle')}</p>
+              <p className="m-0 text-bad-text/90">{tTerm('dangerMatches', { patterns: dangers.join(' · ') })}</p>
+            </div>
+          </div>
+        )}
+        <textarea
+          aria-label={tTerm('editorLabel')}
+          value={draft}
+          onChange={event => setDraft(event.target.value)}
+          rows={Math.min(10, Math.max(3, lineCount + 1))}
+          spellCheck={false}
+          autoComplete="off"
+          data-quiet-focus
+          className={cx(
+            'max-h-60 w-full resize-y rounded-lg border bg-code-bg px-3 py-2 font-mono text-xs leading-5 text-code-fg outline-none',
+            dangers.length > 0 ? 'border-bad-line focus-visible:border-bad' : 'border-line-strong focus-visible:border-accent-fg',
+          )}
+        />
+        {trailingBreak && <p className="m-0 text-xs text-warn">{tTerm('trailingHint')}</p>}
         <div className="flex items-center gap-2">
           <Switch id={id} checked={never} onCheckedChange={setNever} />
           <label htmlFor={id} className="text-[13px] text-muted">{t('paste.never')}</label>
         </div>
         <DialogFooter>
-          <Button onClick={() => done(false)}>{t('paste.cancel')}</Button>
-          <Button variant="primary" data-autofocus onClick={() => done(true)}>{t('paste.confirm')}</Button>
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <Button size="sm" variant="secondary" disabled={!trailingBreak} onClick={() => setDraft(stripTrailingLineBreaks(draft))}>
+              {tTerm('stripTrailing')}
+            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button data-autofocus={dangers.length > 0 || undefined} onClick={() => done(null)}>{t('paste.cancel')}</Button>
+              <Button variant="secondary" disabled={!insertOnlyText} onClick={() => done(insertOnlyText)}>{tTerm('insertOnly')}</Button>
+              <Button variant={dangers.length > 0 ? 'danger' : 'primary'} data-autofocus={dangers.length === 0 || undefined} disabled={!draft} onClick={() => done(draft)}>
+                {t('paste.confirm')}
+              </Button>
+            </div>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -69,6 +115,7 @@ function PasteDialog({ ask, onDone, onNeverAsk }: { ask: { text: string } | null
 /** The workspace of one usable window: tabs of split panes, each pane one shell, and the files panel. */
 export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fetchedAt: number }) {
   const { t } = useTranslation('terminalWorkspace');
+  const { t: tTerm } = useTranslation('terminal', { keyPrefix: 'workspace' });
   const client = useQueryClient();
   const { settings, update, reset } = useTerminalSettings();
   const endWindow = useEndWindow(win.id);
@@ -83,15 +130,20 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   const [finding, setFinding] = useState(false);
   // Counts the find commands: each one (not a change of pane) puts the keyboard in the find field.
   const [findAsked, askFind] = useReducer((count: number) => count + 1, 0);
+  const [findSeed, setFindSeed] = useState<{ text: string; key: number } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [closeAsk, setCloseAsk] = useState<CloseAsk | null>(null);
   const [endAsk, setEndAsk] = useState(false);
-  const [pasteAsk, setPasteAsk] = useState<{ text: string; resolve: (ok: boolean) => void } | null>(null);
+  const [pasteAsk, setPasteAsk] = useState<{ text: string; resolve: (text: string | null) => void } | null>(null);
+  const [paneMenu, setPaneMenu] = useState<{ tabId: string; paneId: string; x: number; y: number; selection: string } | null>(null);
+  const [zoomSize, setZoomSize] = useState<number | null>(null);
   const [filesPhase, setFilesPhase] = useState<FilesPhase>('closed');
   const [filesWidth, setFilesWidth] = useState(settings.filesWidth);
   const registry = useRef(new Map<string, TerminalPane>());
   const focusRequest = useRef<string | null>(null);
   const disposeTimer = useRef(0);
+  const zoomTimer = useRef(0);
+  const skipFocusAfterMenu = useRef(false);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -105,12 +157,24 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   const scheme = schemeById(settings.scheme);
 
   // Everything a pane calls back into is read through this ref, so the panes never hold a stale closure.
-  const live = useRef({ run: (_command: Command) => {}, onReady: (_window: TerminalWindow | undefined) => {}, onFocus: (_pane: TerminalPane) => {}, confirmPaste: (_text: string) => Promise.resolve(true), onEnded: (_reason: string, _detail: string, _pane: TerminalPane) => {}, closeExited: (_pane: TerminalPane) => {}, mayReconnect: (_reason: string): boolean => false });
+  const live = useRef({
+    run: (_command: Command) => {},
+    onReady: (_window: TerminalWindow | undefined) => {},
+    onFocus: (_pane: TerminalPane) => {},
+    onContextMenu: (_pane: TerminalPane, _x: number, _y: number) => {},
+    onZoom: (_delta: number) => {},
+    confirmPaste: (_text: string): Promise<string | null> => Promise.resolve(null),
+    onEnded: (_reason: string, _detail: string, _pane: TerminalPane) => {},
+    closeExited: (_pane: TerminalPane) => {},
+    mayReconnect: (_reason: string): boolean => false,
+  });
   const hooks = useMemo<PaneHooks>(() => ({
     windowId: win.id,
     onCommand: command => live.current.run(command),
     onReady: window => live.current.onReady(window),
     onFocus: pane => live.current.onFocus(pane),
+    onContextMenu: (item, x, y) => live.current.onContextMenu(item, x, y),
+    onZoom: delta => live.current.onZoom(delta),
     confirmPaste: text => live.current.confirmPaste(text),
     separator: () => t('pane.separator'),
     onEnded: (reason, detail, ended) => live.current.onEnded(reason, detail, ended),
@@ -143,6 +207,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     window.clearTimeout(disposeTimer.current);
     const panes = registry.current;
     return () => {
+      window.clearTimeout(zoomTimer.current);
       disposeTimer.current = window.setTimeout(() => {
         panes.forEach(item => item.dispose());
         panes.clear();
@@ -254,14 +319,21 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     requestFocus(tab.focused);
   }
 
+  function splitPane(tabId: string, paneId: string, dir: 'row' | 'column') {
+    if (!canOpen) return;
+    const target = state.tabs.find(item => item.id === tabId);
+    if (!target) return;
+    const { tab, pane: added } = splitTab(target, dir, paneId);
+    setState(current => ({ ...current, tabs: current.tabs.map(item => (item.id === tab.id ? tab : item)) }));
+    requestFocus(added);
+  }
+
   function splitActive(dir: 'row' | 'column') {
     if (!canOpen || !activeTab) {
       if (!activeTab && canOpen) openTab();
       return;
     }
-    const { tab, pane: added } = splitTab(activeTab, dir);
-    setState(current => ({ ...current, tabs: current.tabs.map(item => (item.id === tab.id ? tab : item)) }));
-    requestFocus(added);
+    splitPane(activeTab.id, activeTab.focused, dir);
   }
 
   function dropPanes(ids: string[]) {
@@ -365,6 +437,18 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   }, [filesPhase]);
   useEffect(() => { if (over && filesPhase !== 'closed') setFilesPhase(reducedMotion() ? 'closed' : 'closing'); }, [over, filesPhase]);
 
+  function showZoom(size: number) {
+    setZoomSize(size);
+    window.clearTimeout(zoomTimer.current);
+    zoomTimer.current = window.setTimeout(() => setZoomSize(null), 1200);
+  }
+
+  function stepFontSize(delta: number) {
+    const next = Math.min(fontSizes.max, Math.max(fontSizes.min, settingsRef.current.fontSize + delta));
+    update({ fontSize: next });
+    showZoom(next);
+  }
+
   // ---- Commands (buttons, shortcuts in a terminal, shortcuts elsewhere)
 
   function run(command: Command) {
@@ -387,9 +471,9 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
       case 'maximize': if (activeTab) toggleMaximize(activeTab.id, activeTab.focused); break;
       case 'search': if (activeTab) { setFinding(true); askFind(); } break;
       case 'files': toggleFiles(); break;
-      case 'fontUp': update(current => ({ fontSize: Math.min(fontSizes.max, current.fontSize + 1) })); break;
-      case 'fontDown': update(current => ({ fontSize: Math.max(fontSizes.min, current.fontSize - 1) })); break;
-      case 'fontReset': update({ fontSize: defaults.fontSize }); break;
+      case 'fontUp': stepFontSize(1); break;
+      case 'fontDown': stepFontSize(-1); break;
+      case 'fontReset': update({ fontSize: defaults.fontSize }); showZoom(defaults.fontSize); break;
       default: {
         const index = Number(command.slice(3)) - 1;
         const tab = command === 'tab9' ? state.tabs[state.tabs.length - 1] : state.tabs[index];
@@ -424,6 +508,15 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
         setState(current => ({ active: tab.id, tabs: current.tabs.map(entry => (entry.id === tab.id ? { ...entry, focused: item.id } : entry)) }));
       }
     },
+    onContextMenu: (item, x, y) => {
+      const tab = state.tabs.find(entry => paneIds(entry.layout).includes(item.id));
+      if (!tab) return;
+      if (tab.focused !== item.id || tab.id !== state.active) {
+        setState(current => ({ active: tab.id, tabs: current.tabs.map(entry => (entry.id === tab.id ? { ...entry, focused: item.id } : entry)) }));
+      }
+      setPaneMenu({ tabId: tab.id, paneId: item.id, x, y, selection: item.getSelection() });
+    },
+    onZoom: delta => stepFontSize(delta),
     confirmPaste: text => new Promise(resolve => setPasteAsk({ text, resolve })),
   };
 
@@ -438,6 +531,9 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   const filesShown = filesPhase === 'opening' || filesPhase === 'open';
   const surface = { '--term-bg': scheme.theme.background, '--term-fg': scheme.theme.foreground, '--files-w': `min(${filesWidth}px, 70%)` } as CSSProperties;
   const focusedPane = activeTab ? registry.current.get(activeTab.focused) : undefined;
+  const menuPane = paneMenu ? registry.current.get(paneMenu.paneId) : undefined;
+  const menuTab = paneMenu ? state.tabs.find(tab => tab.id === paneMenu.tabId) : undefined;
+  const menuTabMultiple = menuTab ? paneIds(menuTab.layout).length > 1 : false;
 
   const closeTitle = closeAsk?.kind === 'pane' ? t('close.paneTitle') : closeAsk?.kind === 'tab' ? t('close.tabTitle') : t('close.othersTitle');
 
@@ -502,7 +598,12 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
               <Button variant="primary" disabled={!canOpen} onClick={openTab}><Plus size={14} aria-hidden />{t('cmd.newTab')}</Button>
             </div>
           )}
-          {finding && focusedPane && <FindBar pane={focusedPane} focusKey={findAsked} onClose={() => { setFinding(false); focusActive(); }} />}
+          {finding && focusedPane && <FindBar pane={focusedPane} focusKey={findAsked} seed={findSeed} onClose={() => { setFinding(false); focusActive(); }} />}
+          {zoomSize !== null && (
+            <div role="status" className="ui-pop pointer-events-none absolute left-1/2 top-4 z-30 -translate-x-1/2 rounded-full border border-line-strong bg-panel/90 px-3 py-1 font-mono text-xs font-medium tabular-nums text-fg shadow-lg shadow-black/50 backdrop-blur-sm">
+              {zoomSize}px
+            </div>
+          )}
         </div>
 
         {filesAllowed && filesPhase !== 'closed' && (
@@ -585,12 +686,76 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
       <PasteDialog
         ask={pasteAsk}
         onNeverAsk={() => update({ confirmMultiline: false })}
-        onDone={ok => {
-          pasteAsk?.resolve(ok);
+        onDone={text => {
+          pasteAsk?.resolve(text);
           setPasteAsk(null);
           focusAfterDialog();
         }}
       />
+
+      <DropdownMenu open={!!paneMenu} onOpenChange={open => { if (!open) setPaneMenu(null); }}>
+        <DropdownMenuTrigger asChild>
+          <span aria-hidden style={{ position: 'fixed', left: paneMenu?.x ?? 0, top: paneMenu?.y ?? 0, width: 0, height: 0 }} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          className="w-52"
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            if (skipFocusAfterMenu.current) {
+              skipFocusAfterMenu.current = false;
+              return;
+            }
+            focusActive();
+          }}
+        >
+          {paneMenu && (
+            <>
+              <DropdownMenuItem disabled={!paneMenu.selection} onSelect={() => { void menuPane?.copySelection(); }}>
+                <Copy size={14} aria-hidden className="text-muted" />{tTerm('menu.copy')}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={menuPane?.getState().phase !== 'live'} onSelect={() => { void menuPane?.pasteFromClipboard(); }}>
+                <ClipboardPaste size={14} aria-hidden className="text-muted" />{tTerm('menu.paste')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!paneMenu.selection}
+                onSelect={() => {
+                  skipFocusAfterMenu.current = true;
+                  setFindSeed(prev => ({ text: paneMenu.selection, key: (prev?.key ?? 0) + 1 }));
+                  setFinding(true);
+                  askFind();
+                }}
+              >
+                <Search size={14} aria-hidden className="text-muted" />{tTerm('menu.findSelection')}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => menuPane?.clear()}>
+                <Eraser size={14} aria-hidden className="text-muted" />{tTerm('menu.clear')}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={!canOpen} onSelect={() => splitPane(paneMenu.tabId, paneMenu.paneId, 'row')}>
+                <Columns2 size={14} aria-hidden className="text-muted" />{tTerm('menu.splitRight')}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!canOpen} onSelect={() => splitPane(paneMenu.tabId, paneMenu.paneId, 'column')}>
+                <Rows2 size={14} aria-hidden className="text-muted" />{tTerm('menu.splitDown')}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!menuTabMultiple} onSelect={() => toggleMaximize(paneMenu.tabId, paneMenu.paneId)}>
+                {menuTab?.maximized === paneMenu.paneId
+                  ? <Minimize2 size={14} aria-hidden className="text-muted" />
+                  : <Maximize2 size={14} aria-hidden className="text-muted" />}
+                {tTerm(menuTab?.maximized === paneMenu.paneId ? 'menu.restore' : 'menu.maximize')}
+              </DropdownMenuItem>
+              {filesAllowed && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem disabled={over} onSelect={toggleFiles}>
+                    <FolderTree size={14} aria-hidden className="text-muted" />{tTerm(filesShown ? 'menu.closeFiles' : 'menu.openFiles')}
+                  </DropdownMenuItem>
+                </>
+              )}
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
