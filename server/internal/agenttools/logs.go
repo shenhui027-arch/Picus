@@ -50,6 +50,7 @@ type logqlOut struct {
 	Limit         int               `json:"limit"`
 	Returned      int               `json:"returned"`
 	HasMore       bool              `json:"has_more"`
+	Verdict       string            `json:"verdict,omitempty"`
 	LevelCounts   map[string]int    `json:"level_counts,omitempty"`
 	LevelCountsOf string            `json:"level_counts_of"`
 	CommonLabels  map[string]string `json:"common_labels,omitempty"`
@@ -305,6 +306,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 			if suspect > 0 {
 				found = fmt.Sprintf("匹配的全部 %d 行里 warn 及以上或像报错的只有 %d 行，未超过阈值 %d 行", len(resp.Items), suspect, t.verdicts.LogWarnLines)
 			}
+			out.Verdict = "no_anomaly"
 			return finish(concluded(out, summary, normalConclusion("query_logql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Loki"), found)))
 		}
 	}

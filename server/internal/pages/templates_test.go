@@ -30,9 +30,9 @@ func TestDraftPublishesSummaryAndModelTakeaway(t *testing.T) {
 		!slices.ContainsFunc(snapshot.Blocks, func(b ResolvedBlock) bool { return b.Takeaway == draft.Takeaways["ranking"] }) {
 		t.Fatalf("draft report metadata was not published: %+v", snapshot)
 	}
-	for _, length := range []int{80, 81} {
+	for _, length := range []int{160, 161} {
 		_, issues := DecodeDraft(json.RawMessage(`{"points":["` + strings.Repeat("字", length) + `"]}`))
-		if (len(issues) == 0) != (length == 80) {
+		if (len(issues) == 0) != (length == 160) {
 			t.Fatalf("%d-character point: %v", length, issues)
 		}
 	}
