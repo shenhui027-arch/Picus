@@ -200,7 +200,7 @@ sudo sh install.sh install --bundle picus-0.1.0-images-amd64.tar.gz
 
 When the install finishes, open `http://<server address>:5280` and sign in as `admin`. If `security.initial_admin_password` in `application.yaml` is left empty, the initial password is the product default `123456`, so **change it right after signing in**. Then generate a one-time token under "Settings → Edge agents" and run the install command shown on that page on each managed machine; configure a model under "Settings → Models" to enable investigations and chat.
 
-On Kubernetes, deploy the Edge as a DaemonSet; the offline image is `picus-edge-0.1.0-oci.tar` and the steps are in [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md). Ports, data directory, backup and restore, upgrade, uninstall, TLS and Edge install options are in [docs/部署.md](docs/部署.md) (Simplified Chinese).
+On Kubernetes, you can deploy the Edge as a DaemonSet using the offline image `picus-edge-0.1.0-oci.tar`. See [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md) for the steps. [Install only one Edge per node](docs/部署.md#同一节点只装一种-edge), either the host service or the DaemonSet Pod. Ports, data directory, backup and restore, upgrade, uninstall, TLS and Edge install options are in [docs/部署.md](docs/部署.md) (Simplified Chinese).
 
 Start the development stack from source:
 

@@ -200,7 +200,7 @@ sudo sh install.sh install --bundle picus-0.1.0-images-amd64.tar.gz
 
 裝好後，瀏覽器開啟 `http://<伺服器位址>:5280`，以 `admin` 登入。`application.yaml` 裡的 `security.initial_admin_password` 留空時，初始密碼是產品預設值 `123456`，**請登入後立刻修改**。接著在「設定 → Edge 代理」產生一次性權杖，在被管機器上執行頁面給出的安裝命令；在「設定 → 模型」設定大模型，調查與對話才會啟用。
 
-Kubernetes 節點用 DaemonSet 部署 Edge，離線映像為 `picus-edge-0.1.0-oci.tar`，步驟見 [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md)。連接埠、資料目錄、備份與還原、升級、解除安裝、TLS、Edge 安裝參數見 [docs/部署.md](docs/部署.md)（簡體中文）。
+Kubernetes 節點可用 DaemonSet 部署 Edge，離線映像為 `picus-edge-0.1.0-oci.tar`，步驟見 [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md)。[同一節點只裝一種 Edge](docs/部署.md#同一节点只装一种-edge)，主機版和 DaemonSet 版二選一。連接埠、資料目錄、備份與還原、升級、解除安裝、TLS、Edge 安裝參數見 [docs/部署.md](docs/部署.md)（簡體中文）。
 
 從原始碼起開發堆疊：
 

@@ -42,7 +42,7 @@ docker load -i "$archive"
 
 ## 不要与主机版 Edge 混装
 
-同一个节点上已经用安装脚本装过 Edge 时，不要再装 DaemonSet：会出现两台设备、重复上报。DaemonSet 的设备凭据放在节点的 `/var/lib/picus-edge-k8s`，与主机版 Edge 的 `/var/lib/picus-edge` 相互独立，互不覆盖。
+同一节点只装一种 Edge。如何选择部署方式、把已装主机版的节点排除出 DaemonSet，以及如何移除重复设备，见[同一节点只装一种 Edge](部署.md#同一节点只装一种-edge)。DaemonSet 的设备凭据放在节点的 `/var/lib/picus-edge-k8s`，主机版的放在 `/var/lib/picus-edge`。
 
 ## 安装
 
