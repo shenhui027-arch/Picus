@@ -49,6 +49,7 @@ func TestBuiltinTraitsMatchTheFormerTables(t *testing.T) {
 		{"envoy", true, true},
 		{"traefik", true, true},
 		{"pgbouncer", true, false},
+		{"mysqlrouter", true, false},
 		{"apache", false, true},
 		{"mysql", false, false},
 		{"redis", false, false},

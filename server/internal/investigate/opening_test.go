@@ -18,7 +18,10 @@ import (
 )
 
 func TestOpeningTransportPrefetch(t *testing.T) {
-	target := topology.TCPSampleTarget{Host: "app-host", Remote: "192.0.2.10:3307", Path: "api → proxy"}
+	target := topology.TCPSampleTarget{
+		Host: "app-host", HostName: "caller", Remote: "192.0.2.10:3307", Path: "api → proxy",
+		Reason: "调用端 Edge 观测到出向 TCP 端点",
+	}
 	backend := topology.TCPSampleTarget{Host: "proxy-host", Remote: "192.0.2.11:3306", Path: "proxy → db"}
 	for _, tc := range []struct {
 		name, title, query, status string
@@ -28,10 +31,10 @@ func TestOpeningTransportPrefetch(t *testing.T) {
 	}{
 		{"latency metric and proxy", "服务请求异常", "histogram_quantile(0.99, traces_spanmetrics_latency_bucket) > 2", incidents.StatusFiring,
 			[]topology.TCPSampleTarget{target, target, backend, {Host: "app-host", LocalPort: 6380, Path: "api → cache"}, {Host: "app-host", Remote: "192.0.2.13:443"}}, 1, 3,
-			[]string{"[E1]", "api → proxy", "历史不足", "[E2]", "proxy → db", "故障窗内 RTT 持续升高", "基线中位 0.300 ms", "同机其他连接 RTT 中位 2.000 ms（旁证）", "[E3]", "没有匹配"}},
+			[]string{"[E1]", "api → proxy（caller，客户端，192.0.2.10:3307，调用端 Edge 观测到出向 TCP 端点）", "历史不足", "[E2]", "proxy → db", "故障窗内 RTT 持续升高", "基线中位 0.300 ms", "同机其他连接 RTT 中位 2.000 ms（旁证）", "[E3]", "没有匹配"}},
 		{"latency title and acknowledged", "响应时间升高", "", incidents.StatusAcknowledged, []topology.TCPSampleTarget{target}, 1, 1, []string{"api → proxy", "历史不足", "当场采样 RTT 中位 77.000 ms", "连接最小 RTT 的中位数 75.000 ms"}},
 		{"unrelated rule", "请求错误率升高", "traces_spanmetrics_calls_total > 10", incidents.StatusFiring, []topology.TCPSampleTarget{target}, 0, 0, []string{"缺口", "未识别为延迟类"}},
-		{"no downstream", "P99 升高", "", incidents.StatusFiring, nil, 1, 0, []string{"缺口", "没有可取样的出向下游"}},
+		{"no downstream", "P99 升高", "", incidents.StatusFiring, nil, 1, 0, []string{"缺口", "没有下游依赖"}},
 		{"resolved", "请求延迟升高", "", incidents.StatusResolved, []topology.TCPSampleTarget{target}, 0, 0, []string{"缺口", "事件已恢复"}},
 		{"edge offline", "请求延迟升高", "", incidents.StatusFiring,
 			[]topology.TCPSampleTarget{{Host: "offline", Remote: "192.0.2.33:3306", Path: "api → db"}}, 1, 1, []string{"缺口", "Edge 不在线"}},
@@ -52,6 +55,9 @@ func TestOpeningTransportPrefetch(t *testing.T) {
 			m := &Module{}
 			m.SetTransportCheck(func(context.Context, incidents.Incident) ([]topology.TCPSampleTarget, error) {
 				lookups++
+				if tc.targets == nil {
+					return nil, topology.TCPSampleGap("拓扑中没有下游依赖")
+				}
 				return tc.targets, nil
 			}, func(_ context.Context, target topology.TCPSampleTarget, faultStart, until time.Time) ([]topology.TCPRTTSample, error) {
 				if !faultStart.Equal(before) || !until.After(faultStart) {
@@ -135,21 +141,26 @@ func TestOpeningServerRTTEvidenceMatchesPeer(t *testing.T) {
 	const peer = "192.0.2.44"
 	for _, tc := range []struct {
 		name, peer, basis string
+		unverified        bool
 		faultRTT          uint32
 		elevated          any
 		want              []string
 	}{
-		{"connection composition changes", peer, "link_history", 75000, false,
+		{"connection composition changes", peer, "link_history", false, 75000, false,
 			[]string{"已核实对端 IP " + peer, "未见 RTT 持续升高", "基线中位 75.000 ms", "故障期峰值 75.000 ms"}},
-		{"verified peer gets slower", peer, "link_history", 105000, true,
+		{"verified peer gets slower", peer, "link_history", false, 105000, true,
 			[]string{"已核实对端 IP " + peer, "故障窗内 RTT 持续升高", "基线中位 75.000 ms", "升高段峰值 105.000 ms"}},
-		{"unknown peer", "", "port_aggregate", 75000, nil,
+		{"unknown peer", "", "port_aggregate", false, 75000, nil,
 			[]string{"端口聚合", "仅作旁证", "故障前 4.000 ms，故障期 75.000 ms"}},
+		{"peer inferred from the caller host", peer, "port_aggregate", true, 75000, nil,
+			[]string{"候选对端 IP " + peer, "端口聚合", "仅作旁证", "故障前 4.000 ms，故障期 75.000 ms"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inc := incidents.Incident{Service: "api", Title: "请求延迟", Status: incidents.StatusFiring}
 			fault := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
-			target := topology.TCPSampleTarget{Host: "device:1", LocalPort: 3306, PeerIP: tc.peer, Path: "proxy → db"}
+			target := topology.TCPSampleTarget{
+				Host: "device:1", LocalPort: 3306, PeerIP: tc.peer, PeerUnverified: tc.unverified, Path: "proxy → db",
+			}
 			var queried topology.TCPSampleTarget
 			var scriptArgs transportSample
 			m := &Module{}
@@ -158,7 +169,7 @@ func TestOpeningServerRTTEvidenceMatchesPeer(t *testing.T) {
 			}, func(_ context.Context, got topology.TCPSampleTarget, faultStart, until time.Time) ([]topology.TCPRTTSample, error) {
 				queried = got
 				minutes := int(until.Sub(faultStart) / time.Minute)
-				if got.PeerIP == peer {
+				if got.PeerIP == peer && !got.PeerUnverified {
 					return transportHistoryFixture(faultStart, 60, 75000, slices.Repeat([]uint32{tc.faultRTT}, minutes)), nil
 				}
 				// Four clients at 2/4/6/75 ms give a port median of 4 ms. Only the 75 ms client remains.
@@ -180,6 +191,7 @@ func TestOpeningServerRTTEvidenceMatchesPeer(t *testing.T) {
 				t.Fatal(err)
 			}
 			if queried.Host != target.Host || queried.LocalPort != target.LocalPort || queried.PeerIP != tc.peer || queried.Remote != "" ||
+				queried.PeerUnverified != tc.unverified ||
 				scriptArgs.Direction != "server" || scriptArgs.Port != 3306 || scriptArgs.RemoteIP != tc.peer {
 				t.Fatalf("history target = %+v, script arguments = %+v", queried, scriptArgs)
 			}
@@ -193,7 +205,8 @@ func TestOpeningServerRTTEvidenceMatchesPeer(t *testing.T) {
 					t.Errorf("conclusion lacks %q: %s", want, conclusion)
 				}
 			}
-			if tc.peer == "" && (strings.Contains(conclusion, "同链路") || strings.Contains(conclusion, "升高")) {
+			corroborationOnly := tc.peer == "" || tc.unverified
+			if corroborationOnly && (strings.Contains(conclusion, "同链路") || strings.Contains(conclusion, "升高")) {
 				t.Errorf("port aggregation presented as a trend: %s", conclusion)
 			}
 			line, _, _ := strings.Cut(fields, "\n")
@@ -203,11 +216,11 @@ func TestOpeningServerRTTEvidenceMatchesPeer(t *testing.T) {
 			}
 			elevated, present := verdict["elevated"]
 			var wantPeer any
-			if tc.peer != "" {
+			if !corroborationOnly {
 				wantPeer = tc.peer
 			}
 			if !present || elevated != tc.elevated || verdict["basis"] != tc.basis ||
-				verdict["peer_ip"] != wantPeer || verdict["corroboration_only"] != (tc.peer == "") {
+				verdict["peer_ip"] != wantPeer || verdict["corroboration_only"] != corroborationOnly {
 				t.Errorf("opening decision fields = %v", verdict)
 			}
 		})

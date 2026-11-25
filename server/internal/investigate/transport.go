@@ -83,12 +83,15 @@ func isLatencyAlert(inc incidents.Incident, query string) bool {
 }
 
 type transportSample struct {
-	Host      string `json:"host,omitempty"`
-	Path      string `json:"path,omitempty"`
-	Port      int    `json:"port,omitempty"`
-	Direction string `json:"direction,omitempty"`
-	RemoteIP  string `json:"remote_ip,omitempty"`
-	Gap       string `json:"gap,omitempty"`
+	Host           string `json:"host,omitempty"`
+	HostName       string `json:"host_name,omitempty"`
+	Path           string `json:"path,omitempty"`
+	Port           int    `json:"port,omitempty"`
+	Direction      string `json:"direction,omitempty"`
+	RemoteIP       string `json:"remote_ip,omitempty"`
+	PeerUnverified bool   `json:"peer_unverified,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+	Gap            string `json:"gap,omitempty"`
 }
 
 func (m *Module) transportPrefetch(ctx context.Context, inc incidents.Incident, query string, faultStart time.Time) []agent.Prefetch {
@@ -122,10 +125,14 @@ func (m *Module) transportPrefetch(ctx context.Context, inc incidents.Incident, 
 	defer cancel()
 	targets, err := m.tcpTargets(ctx, inc)
 	if err != nil {
+		var lookupGap topology.TCPSampleGap
+		if errors.As(err, &lookupGap) {
+			return gap(lookupGap.Error())
+		}
 		if m.log != nil {
 			m.log.Debug("plan transport check", "incident", inc.ID, "error", err)
 		}
-		return gap("拓扑未能提供可取样的下游 TCP 端点")
+		return gap("读取拓扑或采样主机状态失败")
 	}
 	var out []agent.Prefetch
 	seen := map[transportSample]bool{}
@@ -141,7 +148,8 @@ func (m *Module) transportPrefetch(ctx context.Context, inc incidents.Incident, 
 			continue
 		}
 		seen[sample] = true
-		sample.Path = target.Path
+		sample.Path, sample.HostName, sample.Reason = target.Path, target.HostName, target.Reason
+		sample.PeerUnverified = target.PeerUnverified
 		out = append(out, prefetch(sample))
 		if len(out) == 3 {
 			break
@@ -161,7 +169,7 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 	if sample.Gap != "" {
 		return transportGap("", sample.Gap)
 	}
-	endpoint := fmt.Sprintf("本机端口 %d", sample.Port)
+	direction, endpoint := "服务端", fmt.Sprintf("监听端口 %d", sample.Port)
 	target := topology.TCPSampleTarget{Host: sample.Host}
 	var verdict struct {
 		Basis             string `json:"basis"`
@@ -170,6 +178,7 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 		Elevated          *bool  `json:"elevated"`
 	}
 	if sample.Direction == "client" {
+		direction = "客户端"
 		endpoint = fmt.Sprintf("远端端口 %d，未限定对端 IP", sample.Port)
 		if ip, err := netip.ParseAddr(sample.RemoteIP); err == nil {
 			endpoint = netip.AddrPortFrom(ip, uint16(sample.Port)).String()
@@ -178,15 +187,26 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 	} else {
 		target.LocalPort = sample.Port
 		target.PeerIP = sample.RemoteIP
-		if target.PeerIP == "" {
-			endpoint += "，对端 IP 未核实，端口聚合，仅作旁证"
+		target.PeerUnverified = sample.PeerUnverified
+		if target.PeerIP == "" || target.PeerUnverified {
+			if target.PeerIP != "" {
+				endpoint += "，候选对端 IP " + target.PeerIP
+			}
+			endpoint += "，对端 IP 未核实，历史按端口聚合，仅作旁证"
 			verdict.Basis, verdict.CorroborationOnly = "port_aggregate", true
 		} else {
 			endpoint += "，已核实对端 IP " + target.PeerIP
 			verdict.Basis, verdict.PeerIP = "no_link_baseline", target.PeerIP
 		}
 	}
-	path := fmt.Sprintf("%s（%s，%s）", sample.Path, sample.Host, endpoint)
+	host := sample.HostName
+	if host == "" {
+		host = sample.Host
+	}
+	if sample.Reason != "" {
+		endpoint += "，" + sample.Reason
+	}
+	path := fmt.Sprintf("%s（%s，%s，%s）", sample.Path, host, direction, endpoint)
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	if m.incidents != nil && inc.ID != 0 {
