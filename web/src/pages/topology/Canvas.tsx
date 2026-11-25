@@ -1,5 +1,4 @@
-import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
-import { useQueries } from '@tanstack/react-query';
+import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import {
@@ -7,20 +6,22 @@ import {
   type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
-import { ChevronDown, ChevronRight, ChevronUp, CircleHelp, EyeOff, Focus, Globe, Pin, Search, Server, SlidersHorizontal, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, CircleHelp, EyeOff, Focus, Globe, Layers, Pin, Search, Server, SlidersHorizontal, X } from 'lucide-react';
 import { InfoTip, Tooltip } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { NodeMarks, RestartMark } from '../restarts/RestartMark';
 import './topology.css';
-import { api } from '../../lib/api';
-import type { Impact, Layer, NodeDetail, NodeStatus, PresenceState, TopoEdge, TopoNode } from './api';
+import type { Impact, Layer, NodeStatus, PresenceState, TopoEdge, TopoNode } from './api';
 import type { AnomalySummary } from './anomaly';
 import { formatAge, listText, reasonText, siteTime, subtitleOf, typeName } from './format';
-import { buildHostView, type BundleMember, type HostBox } from './hosts';
+import { buildHostView, type BundleMember, type HostBox, type HostSection, type HostSectionKey } from './hosts';
 import { useCatalog } from './catalog';
 import { iconOf, layerAccent } from './icons';
 import { goneState, layerOrder, severity } from './labels';
-import { columnsFor, LANE_TOP, layoutFlow, layoutHosts, NODE_H, NODE_W, PEER_H, routePath, SHARED, type Band, type HostLink, type Layout, type Placed } from './layout';
+import {
+  columnsFor, directCurvePath, HOST_CARD_HEAD, INFRA_NODE_H, INFRA_NODE_W, layoutFlow, layoutHosts,
+  NODE_H, NODE_W, PEER_H, routePath, SHARED, type Band, type HostLink, type HostSectionSpec, type Layout, type Placed, type Rect,
+} from './layout';
 import { motionMs, usePresence, viewMotion } from './motion';
 import { manualLook, quietTraffic, routeMid, routePointAt } from './marks';
 import { buildView, partitionFlowGraph, type AppGroupInfo, type DrawnEdge, type ViewMode } from './view';
@@ -39,11 +40,17 @@ import type { SelectedEdgeTarget } from './EdgePanel';
 interface CanvasActions {
   onSelect: (id: number) => void;
   onToggleLayer: (layer: Layer) => void;
+  onToggleSection: (sectionId: string) => void;
   /** Look at one machine (null: at all of them). */
   onScopeHost: (id: number | null) => void;
 }
 
-const CanvasContext = createContext<CanvasActions>({ onSelect: () => undefined, onToggleLayer: () => undefined, onScopeHost: () => undefined });
+const CanvasContext = createContext<CanvasActions>({
+  onSelect: () => undefined,
+  onToggleLayer: () => undefined,
+  onToggleSection: () => undefined,
+  onScopeHost: () => undefined,
+});
 
 /** `enter` and `exit` are set only while a relayout animates. */
 type Motion = {
@@ -54,11 +61,26 @@ type Motion = {
  * `now` is the server clock the node's relative times are measured against. Inside its machine's
  * frame a node is drawn by `label` (its name without the machine) and its port goes to the second line.
  */
-type TopoNodeData = Motion & { node: TopoNode; now: string; label?: string; port?: string; apm?: NodeApmMetric | null };
-type GroupData = Motion & { layer: Layer; count: number; abnormal: number; status: NodeStatus };
+type TopoNodeData = Motion & { node: TopoNode; now: string; label?: string; port?: string; apm?: NodeApmMetric | null; compact?: boolean };
+type GroupData = Motion & { layer: Layer; count: number; abnormal: number; status: NodeStatus; compact?: boolean };
 type LabelData = { layer: Layer; collapsed: boolean };
-/** A machine's frame, or (no `host`) the region of what runs on no single machine; `bands` are its layers. */
-type BoxData = { host?: TopoNode; address?: string; status: NodeStatus; count: number; focused: boolean; duplicate?: boolean; alone?: boolean; empty?: boolean; sharedNodes: TopoNode[]; bands: Band[]; collapsed: string };
+/** A machine's frame, or (no `host`) the region of what runs on no single machine; `bands` are its layers/sections. */
+type BoxData = {
+  boxKey: string;
+  host?: TopoNode;
+  status: NodeStatus;
+  count: number;
+  focused: boolean;
+  duplicate?: boolean;
+  alone?: boolean;
+  empty?: boolean;
+  sharedNodes: TopoNode[];
+  sections: HostSection[];
+  abnormalCount: number;
+  foldedHosts: TopoNode[];
+  bands: Band[];
+  collapsed: string;
+};
 type PeerData = { host: TopoNode; status: NodeStatus; links: number; duplicate?: boolean };
 type AppGroupData = { app: TopoNode; memberCount: number; unhealthyCount: number; status: NodeStatus };
 type ColHeadData = { role: 'entry' | 'service' | 'store' };
@@ -112,10 +134,10 @@ function edgeLook(states: (string | undefined)[]): string {
   return quietLook(states);
 }
 
-/** A bundle between two machines looks like the most pressing of its relations: one waiting for traffic shows. */
+/** A bundle between two machines looks like the liveliest of its relations; pending-only bundles render subdued. */
 function bundleLook(states: (string | undefined)[]): string {
-  if (states.some(state => state === 'pending')) return ' topo-pend';
   if (states.some(state => state === 'online')) return '';
+  if (states.some(state => state === 'pending')) return ' topo-pend';
   return quietLook(states);
 }
 
@@ -205,6 +227,41 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
       : primary.tone === 'mono'
         ? 'font-mono text-[11px] tabular-nums text-muted'
         : 'text-[11px] text-dim';
+  if (data.compact) {
+    const compactMetric = !gone && (node.status === 'bad' || node.status === 'warn')
+      ? (apm?.errorRate != null && apm.errorRate >= 0.01
+          ? `${(apm.errorRate * 100).toFixed(1)}%`
+          : apm?.p99Ms != null && apm.p99Ms >= 500
+            ? formatCompactMs(apm.p99Ms)
+            : '')
+      : (!gone && apm?.rps != null ? formatCompactRps(apm.rps) : '');
+    const compactTone = !gone && node.status === 'bad'
+      ? 'text-bad font-medium'
+      : !gone && node.status === 'warn'
+        ? 'text-warn font-medium'
+        : 'text-dim';
+    return (
+      <>
+        <Handles />
+        <Underlay data={data} />
+        <button
+          type="button"
+          title={[node.name, subtitle, apmFullLine, presence].filter(Boolean).join('\n')}
+          onClick={() => onSelect(node.id)}
+          className={`topo-node topo-card topo-comp relative box-border flex h-full w-full cursor-pointer items-center gap-1.5 rounded-[8px] border pl-2.5 pr-2 text-left outline-2 outline-offset-2 ${gone ? 'topo-gone' : layerAccent[node.layer]} ${presenceClass[state] ?? ''} ${gone ? '' : `${ringClass[node.status] ?? ''} ${rest}`} ${boxed ? 'outline-accent-fg' : 'outline-transparent'} ${motionClass(data)}`}
+        >
+          <span aria-hidden className="topo-bar" />
+          <span aria-hidden className="topo-icon topo-comp-icon"><Icon size={13} strokeWidth={1.9} /></span>
+          <span className="topo-name min-w-0 flex-1 truncate whitespace-nowrap font-medium text-fg">{data.label ?? node.name}</span>
+          {compactMetric && (
+            <span className={`shrink-0 font-mono text-[10.5px] tabular-nums ${compactTone}`}>{compactMetric}</span>
+          )}
+          {!gone && <StatusDot status={node.status} />}
+        </button>
+        <NodeRestartMark id={node.id} motion={data} rest={`${presenceClass[state]?.split(' ')[0] ?? ''} ${gone ? '' : rest}`} />
+      </>
+    );
+  }
   return (
     <>
       <Handles />
@@ -250,6 +307,25 @@ const GroupNodeView = memo(function GroupNodeView({ data }: NodeProps<Node<Group
   const { t } = useTranslation('topology');
   const { onToggleLayer } = useContext(CanvasContext);
   const layer = t(`layer.${data.layer}`);
+  if (data.compact) {
+    return (
+      <>
+        <Handles />
+        <Underlay data={data} />
+        <button
+          type="button"
+          title={t('group.expand', { layer })}
+          onClick={() => onToggleLayer(data.layer)}
+          className={`pointer-events-auto topo-node topo-card topo-comp relative box-border flex h-full w-full cursor-pointer items-center gap-1.5 rounded-[8px] border pl-2.5 pr-2 text-left outline-transparent ${layerAccent[data.layer]} ${ringClass[data.status] ?? ''} ${motionClass(data)}`}
+        >
+          <span aria-hidden className="topo-bar" />
+          <span className="topo-name min-w-0 flex-1 truncate whitespace-nowrap font-medium text-fg">{t('group.summary', { layer, count: data.count })}</span>
+          {data.abnormal > 0 && <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-warn">{data.abnormal}</span>}
+          <StatusDot status={data.status} />
+        </button>
+      </>
+    );
+  }
   return (
     <>
       <Handles />
@@ -292,153 +368,204 @@ const LayerLabel = memo(function LayerLabel({ data }: NodeProps<Node<LabelData, 
   );
 });
 
+function HostMetricMini({ label, value, dash }: { label: string; value?: number; dash: string }) {
+  const hasValue = typeof value === 'number' && Number.isFinite(value);
+  const pct = hasValue ? Math.max(0, Math.min(100, Math.round(value))) : 0;
+  const barClass = pct >= 90 ? 'bg-bad' : pct >= 75 ? 'bg-warn' : 'bg-dim';
+  const valueClass = !hasValue ? 'text-dim' : pct >= 90 ? 'text-bad font-medium' : pct >= 75 ? 'text-warn font-medium' : 'text-muted';
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      <span className="shrink-0 text-[10.5px] font-medium tracking-wide text-dim">{label}</span>
+      <span className="h-1 min-w-[26px] flex-1 overflow-hidden rounded-full bg-panel-2">
+        {hasValue && <span className={`block h-full rounded-full ${barClass}`} style={{ width: `${pct}%` }} />}
+      </span>
+      <span className={`shrink-0 font-mono text-[10.5px] tabular-nums ${valueClass}`}>
+        {hasValue ? `${pct}%` : dash}
+      </span>
+    </div>
+  );
+}
+
 /**
- * A machine's frame: a dashed outline around what runs on it, its layers' bands inside, its name,
- * address and size in the header. The header selects the machine; the button beside it opens this
- * machine alone (or, alone already, all of them again). A band's name collapses or expands its layer.
+ * Host Card Map card: left health accent bar, host name + primary IP + Edge status dot + optional
+ * abnormal pill, CPU/MEM/DISK mini-bars, and grouped component sections with `+N` toggles.
  */
 const BoxView = memo(function BoxView({ data }: NodeProps<Node<BoxData, 'box'>>) {
   const { t } = useTranslation('topology');
-  const { onSelect, onScopeHost, onToggleLayer } = useContext(CanvasContext);
+  const { onSelect, onScopeHost, onToggleLayer, onToggleSection } = useContext(CanvasContext);
   const { host } = data;
-  const bands = data.bands.map(band => {
-    const name = t(`layer.${band.layer}`);
-    const folded = data.collapsed.split(',').includes(band.layer);
-    return (
-      <div key={band.layer} className={`topo-lane ${layerAccent[band.layer]}`} style={{ top: band.y, height: band.height }}>
-        <button
-          type="button"
-          aria-expanded={!folded}
-          title={t(folded ? 'group.expand' : 'group.collapse', { layer: name })}
-          onClick={() => onToggleLayer(band.layer)}
-          className="topo-lane-label motion-fast pointer-events-auto"
-          style={{ height: LANE_TOP - 6 }}
-        >
-          <span aria-hidden className="topo-lane-dot" />{name}<span className="tabular-nums opacity-60">{band.count}</span>
-        </button>
-      </div>
-    );
-  });
-  // Region for objects not bound to a single host: clearly framed with a short explanation.
+  const sectionLabelOf = (key: HostSectionKey | Layer) => (
+    key === 'service' ? t('host.sectionService')
+      : key === 'middleware' ? t('host.sectionMiddleware')
+        : key === 'k8s' ? t('host.sectionK8s')
+          : key === 'workload' ? t('host.sectionWorkload')
+            : t(`layer.${key}`)
+  );
+
+  // Fallback SHARED frame (when no active host cards exist or in single-host scope).
   if (!host) {
     return (
-      <div className="topo-frame topo-frame-shared h-full w-full">
-        {bands}
+      <div className="topo-host-card topo-frame-shared relative h-full w-full">
         {!data.alone && (
-          <span className="topo-head-row text-dim">
-            <Globe aria-hidden className="topo-head-icon text-muted" />
-            <span className="topo-head-text font-medium text-fg">{t('host.shared')}</span>
-            {data.count > 0 && <span className="topo-head-meta tabular-nums text-dim">{t('host.nodes', { count: data.count })}</span>}
-            <span className="topo-head-meta truncate text-dim">{t('host.sharedHint')}</span>
-            <span className="pointer-events-auto inline-flex items-center">
+          <div className="flex h-[38px] items-center gap-2 px-3.5">
+            <Globe aria-hidden className="size-4 shrink-0 text-muted" />
+            <span className="truncate text-[13.5px] font-semibold text-fg">{t('host.shared')}</span>
+            {data.count > 0 && <span className="shrink-0 font-mono text-xs tabular-nums text-dim">{data.count}</span>}
+            <span className="min-w-0 truncate text-xs text-dim">{t('host.sharedHint')}</span>
+            <span className="pointer-events-auto ml-auto inline-flex items-center">
               <InfoTip side="bottom">{t('host.sharedHelp')}</InfoTip>
             </span>
-          </span>
+          </div>
         )}
+        {data.bands.map(band => {
+          const name = t(`layer.${band.layer}`);
+          const folded = data.collapsed.split(',').includes(band.layer);
+          return (
+            <div key={band.layer} className={`topo-host-section ${layerAccent[band.layer]}`} style={{ top: band.y, height: band.height }}>
+              <button
+                type="button"
+                aria-expanded={!folded}
+                title={t(folded ? 'group.expand' : 'group.collapse', { layer: name })}
+                onClick={() => onToggleLayer(band.layer)}
+                className="motion-fast pointer-events-auto inline-flex h-6 items-center gap-1.5 rounded px-1 text-xs font-medium text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+              >
+                <span aria-hidden className="size-1.5 rounded-full bg-[var(--topo-accent)]" />
+                <span>{name}</span>
+                <span className="font-mono text-[11px] tabular-nums text-dim">{band.count}</span>
+              </button>
+            </div>
+          );
+        })}
       </div>
     );
   }
+
   const gone = goneState(host.presence?.state);
   const label = data.focused ? t('host.all') : t('host.only');
-  const frameTone = data.status === 'bad' ? 'topo-frame-bad' : data.status === 'warn' ? 'topo-frame-warn' : '';
+  const primaryIp = host.host?.primary_ip;
+  const edgeKnown = host.host !== undefined;
+  const edgeOnline = host.host?.online === true;
+  const edgeTitle = edgeOnline ? t('host.edgeOnline') : edgeKnown && host.host?.edge_runtime ? t('host.edgeOffline') : t('host.unmanaged');
+  const cardTone = data.status === 'bad' ? 'topo-host-card-bad' : data.status === 'warn' ? 'topo-host-card-warn' : '';
+  const healthBarClass = data.status === 'bad'
+    ? 'bg-bad'
+    : data.status === 'warn'
+      ? 'bg-warn'
+      : host.host?.health === 'unknown'
+        ? 'bg-dim'
+        : 'bg-ok/75';
+  const sectionByKey = new Map(data.sections.map(s => [s.key, s]));
 
-  if (data.empty) {
-    return (
-      <div className={`topo-frame topo-frame-empty flex h-full w-full items-center gap-1.5 px-2.5 ${gone ? 'topo-frame-gone' : ''} ${frameTone}`}>
-        <Handles />
+  return (
+    <div className={`topo-host-card relative h-full w-full overflow-hidden ${gone ? 'topo-frame-gone' : ''} ${cardTone}`}>
+      <Handles />
+      <span aria-hidden className={`topo-host-bar ${healthBarClass}`} />
+
+      {/* Header Row 1: Host name, primary IP, Edge dot, abnormal pill (only when > 0), scope button */}
+      <div className="flex h-[38px] items-center gap-1.5 pl-4 pr-2.5 pt-1.5">
         <button
           type="button"
           onClick={() => onSelect(host.id)}
-          title={[host.name, data.address, t('host.emptyHost'), subtitleOf(host)].filter(Boolean).join('\n')}
-          className="topo-node topo-head motion-fast pointer-events-auto flex min-w-0 flex-1 items-center rounded-md text-left transition-colors hover:bg-panel-2"
+          title={[host.name, primaryIp, edgeTitle, subtitleOf(host)].filter(Boolean).join('\n')}
+          className="topo-node motion-fast pointer-events-auto flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-panel-2/70"
         >
-          <Server aria-hidden className="topo-head-icon text-dim" />
-          <span className="topo-head-text truncate font-medium text-muted">{host.name}</span>
-          {data.address && data.address !== host.name && (
-            <span className="topo-head-meta truncate font-mono tabular-nums text-dim">{data.address}</span>
+          <span className="min-w-0 truncate text-[13.5px] font-semibold leading-5 text-fg">{host.name}</span>
+          {primaryIp && primaryIp !== host.name && (
+            <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-muted">{primaryIp}</span>
           )}
-          {!gone && <StatusDot status={data.status} />}
+          {data.duplicate && !primaryIp && (
+            <span className="shrink-0 font-mono text-[11px] text-dim">#{host.id}</span>
+          )}
+          <span
+            title={edgeTitle}
+            aria-label={edgeTitle}
+            className={`size-2 shrink-0 rounded-full ${edgeOnline ? 'bg-ok' : 'bg-dim/70'}`}
+          />
         </button>
+        {data.abnormalCount > 0 && (
+          <span className={`shrink-0 inline-flex items-center rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums ${
+            data.status === 'bad' ? 'bg-bad-soft text-bad-text' : 'bg-warn-soft text-warn'
+          }`}>
+            {t('host.abnormal', { count: data.abnormalCount })}
+          </span>
+        )}
         <Tooltip content={label} side="top">
           <button
             type="button"
             aria-label={label}
             onClick={() => onScopeHost(data.focused ? null : host.id)}
-            className="topo-focus motion-fast pointer-events-auto grid shrink-0 place-items-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg"
+            className="motion-fast pointer-events-auto grid size-7 shrink-0 place-items-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg"
           >
-            <Focus aria-hidden className="topo-head-icon" />
+            {data.focused ? <X aria-hidden className="size-3.5" /> : <Focus aria-hidden className="size-3.5" />}
           </button>
         </Tooltip>
       </div>
-    );
-  }
 
-  const maxSharedChips = 8;
-  const shownShared = data.sharedNodes.slice(0, maxSharedChips);
-  const overflowShared = data.sharedNodes.length - shownShared.length;
-  const totalCount = data.count + data.sharedNodes.length;
+      {/* Header Row 2: CPU / MEM / DISK mini bars */}
+      <div className="flex h-[28px] items-center gap-3 pl-4 pr-3.5 pb-1">
+        <HostMetricMini label={t('summary.cpu')} value={host.host?.metrics?.cpu_percent} dash={t('list.dash')} />
+        <HostMetricMini label={t('summary.memory')} value={host.host?.metrics?.memory_percent} dash={t('list.dash')} />
+        <HostMetricMini label={t('summary.disk')} value={host.host?.metrics?.disk_percent} dash={t('list.dash')} />
+      </div>
 
-  return (
-    <div className={`topo-frame h-full w-full ${gone ? 'topo-frame-gone' : ''} ${frameTone}`}>
-      <Handles />
-      {bands}
-      <span className="topo-head-row">
-        <button
-          type="button"
-          onClick={() => onSelect(host.id)}
-          title={[host.name, data.address, subtitleOf(host)].filter(Boolean).join('\n')}
-          className="topo-node topo-head motion-fast pointer-events-auto flex min-w-0 items-center rounded-md text-left transition-colors hover:bg-panel-2"
-        >
-          <Server aria-hidden className="topo-head-icon text-muted" />
-          <span className="topo-head-text truncate font-semibold text-fg">{host.name}</span>
-          {data.address && data.address !== host.name && (
-            <span className="topo-head-meta truncate font-mono tabular-nums text-muted">{data.address}</span>
-          )}
-          {data.duplicate && !data.address && <span className="topo-head-meta truncate font-mono text-dim">#{host.id}</span>}
-          {data.duplicate && (
-            <span className={`topo-head-meta rounded px-1 font-medium ${data.status === 'bad' ? 'text-bad' : data.status === 'warn' ? 'text-warn' : 'text-dim'}`}>
-              {t(`status.${data.status}`)}
-            </span>
-          )}
-          {totalCount > 0 && <span className="topo-head-meta truncate tabular-nums text-dim">{t('host.nodes', { count: totalCount })}</span>}
-          {!gone && <StatusDot status={data.status} />}
-        </button>
-        <span className="flex-1" />
-        <Tooltip content={label} side="top">
-          <button
-            type="button"
-            aria-label={label}
-            onClick={() => onScopeHost(data.focused ? null : host.id)}
-            className="topo-focus motion-fast pointer-events-auto grid shrink-0 place-items-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg"
-          >
-            {data.focused ? <X aria-hidden className="topo-head-icon" /> : <Focus aria-hidden className="topo-head-icon" />}
-          </button>
-        </Tooltip>
-      </span>
-      {shownShared.length > 0 && (
-        <div className="topo-shared-strip pointer-events-auto">
-          <div className="mb-1 text-[10.5px] font-medium text-dim">{t('host.sharedStrip')}</div>
-          <div className="flex flex-wrap gap-1.5">
-            {shownShared.map(sn => (
+      {/* Component sections */}
+      {data.bands.map(band => {
+        const secKey = (band.section ?? band.layer) as HostSectionKey;
+        const secLabel = sectionLabelOf(secKey);
+        const folded = data.collapsed.split(',').includes(band.layer);
+        const secInfo = sectionByKey.get(secKey);
+        const sourceHosts = secInfo?.sourceHosts ?? [];
+        return (
+          <div key={`${secKey}-${band.y}`} className={`topo-host-section ${layerAccent[band.layer]}`} style={{ top: band.y, height: band.height }}>
+            <div className="flex h-[24px] items-center justify-between gap-2">
               <button
-                key={sn.id}
                 type="button"
-                title={[sn.name, subtitleOf(sn)].filter(Boolean).join('\n')}
-                onClick={() => onSelect(sn.id)}
-                className="topo-shared-chip"
+                aria-expanded={!folded}
+                title={t(folded ? 'group.expand' : 'group.collapse', { layer: secLabel })}
+                onClick={() => onToggleLayer(band.layer)}
+                className="motion-fast pointer-events-auto inline-flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-[11.5px] font-medium text-muted transition-colors hover:bg-panel-2/70 hover:text-fg"
               >
-                {(sn.status === 'bad' || sn.status === 'warn') && <StatusDot status={sn.status} />}
-                <span className="truncate font-mono">{sn.name}</span>
+                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[var(--topo-accent)]" />
+                <span className="truncate">{secLabel}</span>
+                <span className="font-mono text-[11px] tabular-nums text-dim">{band.total ?? band.count}</span>
               </button>
-            ))}
-            {overflowShared > 0 && (
-              <span className="inline-flex h-[22px] items-center px-1.5 text-[10.5px] tabular-nums text-dim">
-                {t('host.moreShared', { count: overflowShared })}
-              </span>
-            )}
+              {sourceHosts.length > 0 && (
+                <div className="pointer-events-auto flex min-w-0 items-center gap-1">
+                  {sourceHosts.map(sh => (
+                    <button
+                      key={sh.id}
+                      type="button"
+                      onClick={() => onSelect(sh.id)}
+                      title={sh.name}
+                      className="motion-fast max-w-[140px] truncate rounded border border-line bg-panel-2/60 px-1.5 py-px font-mono text-[10.5px] text-muted transition-colors hover:border-line-strong hover:text-fg"
+                    >
+                      {sh.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })}
+
+      {/* +N expand / collapse toggles */}
+      {data.bands.map(band => {
+        if (band.moreY === undefined) return null;
+        const secKey = band.section ?? band.layer;
+        const sectionId = `${data.boxKey}|${secKey}`;
+        return (
+          <button
+            key={`more-${secKey}`}
+            type="button"
+            onClick={() => onToggleSection(sectionId)}
+            style={{ top: band.moreY }}
+            className="topo-host-more motion-fast pointer-events-auto"
+          >
+            {band.expanded ? t('host.lessSection') : t('host.moreSection', { count: band.hiddenCount ?? 0 })}
+          </button>
+        );
+      })}
     </div>
   );
 });
@@ -629,8 +756,8 @@ const nodeZ = 5;
  * connected graph instead, starting from the top so content stays clear of the search bar.
  */
 const minFitZoomFlow = 0.35;
-const minFitZoomInfra = 0.35;
-const fitPadding = { top: 56, bottom: 64, left: 36, right: 36 };
+const minFitZoomInfra = 0.55;
+const fitPadding = { top: 56, bottom: 64, left: 28, right: 28 };
 
 /** Fits the drawing once React Flow and the node bounds are ready. */
 function fitDrawing(
@@ -681,15 +808,21 @@ function fitDrawing(
  * values on the canvas element (no node re-renders), in steps, so a zoom gesture restyles the
  * canvas a few times only.
  */
-function ZoomScale({ target }: { target: RefObject<HTMLDivElement | null> }) {
+function ZoomScale({ target, mode }: { target: RefObject<HTMLDivElement | null>; mode: ViewMode }) {
   const zoom = useStore(state => Math.round(state.transform[2] * 20) / 20);
   useLayoutEffect(() => {
     const element = target.current;
     if (!element) return;
+    if (mode === 'infra') {
+      element.style.setProperty('--topo-inv', '1');
+      element.style.setProperty('--topo-pill-inv', '1');
+      element.classList.remove('topo-far');
+      return;
+    }
     element.style.setProperty('--topo-inv', Math.min(2.05, Math.max(1, 0.94 / zoom)).toFixed(3));
     element.style.setProperty('--topo-pill-inv', Math.min(1.18, Math.max(1, 0.94 / zoom)).toFixed(3));
     element.classList.toggle('topo-far', zoom < 0.72);
-  }, [zoom, target]);
+  }, [zoom, target, mode]);
   return null;
 }
 
@@ -735,7 +868,20 @@ function nodeLook(node: TopoNode, now: string): string {
   // The last sighting shows only once it stops moving (for an online node it changes with every refresh), as an age that grows.
   const seen = p && p.state !== 'online' && p.last_seen_at ? formatAge(p.last_seen_at, now) : '';
   const presence = p ? [p.state, p.reason ?? '', p.new ? 1 : 0, (p.sources ?? []).join(' '), seen].join(',') : '';
-  return [node.name, node.kind, node.layer, node.subtype, node.namespace ?? '', node.status, node.stale, node.discovered, JSON.stringify(node.reason), JSON.stringify(node.hints ?? null), presence].join('\u0001');
+  const hostSig = node.host
+    ? [
+        node.host.primary_ip ?? '',
+        node.host.edge_runtime ?? '',
+        node.host.online ? 1 : 0,
+        node.host.health,
+        node.host.stale ? 1 : 0,
+        node.host.metrics?.cpu_percent ?? '',
+        node.host.metrics?.memory_percent ?? '',
+        node.host.metrics?.disk_percent ?? '',
+      ].join(',')
+    : '';
+  const countsSig = node.counts ? `${node.counts.online},${node.counts.offline},${node.counts.abnormal}` : '';
+  return [node.name, node.kind, node.layer, node.subtype, node.namespace ?? '', node.status, node.stale, node.discovered, node.same_machine_as ?? '', hostSig, countsSig, JSON.stringify(node.reason), JSON.stringify(node.hints ?? null), presence].join('\u0001');
 }
 
 /**
@@ -797,25 +943,6 @@ const byIds = (ids: Iterable<string>) => [...ids].map(id => `[data-id="${CSS.esc
 /** How wide the detail panel is where it floats over the canvas (TopologyPage). */
 const panelWidth = 340;
 
-/** The hosts' addresses, from their details (the graph does not carry them); read once in a while, not polled. */
-function useHostAddresses(ids: number[]): Map<number, string> {
-  const results = useQueries({
-    queries: ids.slice(0, 40).map(id => ({
-      queryKey: ['topology', 'host-address', id],
-      queryFn: () => api<NodeDetail>(`/topology/nodes/${id}`),
-      staleTime: 5 * 60_000,
-      retry: false,
-    })),
-  });
-  const key = results.map(result => (typeof result.data?.node.attrs?.address === 'string' ? result.data.node.attrs.address : '')).join('|');
-  return useMemo(() => {
-    const map = new Map<number, string>();
-    key.split('|').forEach((address, index) => { if (address && ids[index] !== undefined) map.set(ids[index], address); });
-    return map;
-    // `key` stands for the results.
-  }, [key, ids.join(',')]);
-}
-
 const instanceName = /^(.*)@([^@:]+)(?::(\d+))?$/;
 
 /**
@@ -824,8 +951,19 @@ const instanceName = /^(.*)@([^@:]+)(?::(\d+))?$/;
  * keeps its `@site-a`); two that would read the same keep their port: `kafka :9092`, `kafka :9093`.
  * Outside the frames, names stay whole.
  */
-function frameLabels(nodes: TopoNode[], boxes: HostBox[], regionOfKey: Map<string, string>, addresses: Map<number, string>) {
-  const machine = new Map(boxes.map(item => [item.key, [item.host.name.toLowerCase(), addresses.get(item.host.id)?.toLowerCase() ?? '']]));
+function frameLabels(nodes: TopoNode[], boxes: HostBox[], regionOfKey: Map<string, string>) {
+  const machine = new Map<string, string[]>(
+    boxes.map(item => {
+      const names = [item.host.name.toLowerCase()];
+      if (item.host.host?.primary_ip) names.push(item.host.host.primary_ip.toLowerCase());
+      for (const ip of item.host.host?.ips ?? []) names.push(ip.toLowerCase());
+      for (const fh of item.foldedHosts) {
+        names.push(fh.name.toLowerCase());
+        if (fh.host?.primary_ip) names.push(fh.host.primary_ip.toLowerCase());
+      }
+      return [item.key, names];
+    }),
+  );
   const found = new Map<number, { label: string; port?: string; region: string; name: string }>();
   for (const node of nodes) {
     const region = regionOfKey.get(String(node.id)) ?? '';
@@ -879,6 +1017,8 @@ interface CanvasProps {
   fitKey: string;
   /** Hide what is no longer seen. It keeps its place: the rest of the layout does not move. */
   hideOffline: boolean;
+  /** Persistent cross-host aggregate links in Host Card Map (default off). */
+  showCrossLinks?: boolean;
   /** The layered view: the one machine looked at, or null for all of them. */
   hostScope: number | null;
   onScopeHost: (id: number | null) => void;
@@ -914,27 +1054,57 @@ function hoverStore() {
 }
 type HoverStore = ReturnType<typeof hoverStore>;
 
-function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, anomalyHighlight = null, now, onSelect, boxSelected, onBoxSelect, collapsed, onToggleLayer, locate, onLocate, fitKey: filterKey, hideOffline, hostScope, onScopeHost, selectedEdgeId = null, onSelectEdge }: CanvasProps) {
+function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, anomalyHighlight = null, now, onSelect, boxSelected, onBoxSelect, collapsed, onToggleLayer, locate, onLocate, fitKey: filterKey, hideOffline, showCrossLinks = false, hostScope, onScopeHost, selectedEdgeId = null, onSelectEdge }: CanvasProps) {
   const { t } = useTranslation('topology');
   const flow = useReactFlow<FlowNode, Edge>();
   const box = useRef<HTMLDivElement>(null);
   const [cols, setCols] = useState(() => columnsFor(0));
+  const [gridCols, setGridCols] = useState(3);
   // The canvas's proportions, in steps, so that the layered view's frames wrap to fit it without a relayout on every pixel.
   const [aspect, setAspect] = useState(1.5);
   useEffect(() => {
     const element = box.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => {
+    const measure = () => {
       setCols(columnsFor(element.clientWidth));
+      setGridCols(element.clientWidth >= 1080 ? 3 : 2);
       if (element.clientHeight > 0) setAspect(Math.max(1, Math.min(3, Math.round((element.clientWidth / element.clientHeight) * 2) / 2)));
-    });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
 
+  const [expandedSections, setExpandedSections] = useState<Set<string>>(() => new Set());
+  const toggleSection = useCallback((sectionId: string) => {
+    setExpandedSections(prev => {
+      const next = new Set(prev);
+      if (next.has(sectionId)) next.delete(sectionId);
+      else next.add(sectionId);
+      return next;
+    });
+  }, []);
+
+  const [hoveredNodeId, setHoveredNodeId] = useState<number | null>(null);
+  useEffect(() => { setHoveredNodeId(null); }, [mode]);
+
   // The layout depends on which nodes and edges exist and where they belong, nothing else.
-  const nodeShape = useMemo(() => nodes.map(node => `${node.id}\u0001${node.layer}\u0001${node.kind}\u0001${node.name}`).join('\u0002'), [nodes]);
-  const edgeShape = useMemo(() => edges.map(edge => `${edge.id}\u0001${edge.from}\u0001${edge.to}\u0001${edge.relation}`).join('\u0002'), [edges]);
+  const nodeShape = useMemo(() => {
+    if (mode === 'infra') {
+      return nodes.map(node => {
+        const abn = !goneState(node.presence?.state) && (node.status === 'bad' || node.status === 'warn') ? node.status : 'ok';
+        return `${node.id}\u0001${node.layer}\u0001${node.kind}\u0001${node.name}\u0001${node.presence?.state ?? ''}\u0001${abn}\u0001${node.same_machine_as ?? ''}\u0001${node.host?.stale ? 1 : 0}`;
+      }).join('\u0002');
+    }
+    return nodes.map(node => `${node.id}\u0001${node.layer}\u0001${node.kind}\u0001${node.name}`).join('\u0002');
+  }, [nodes, mode]);
+  const edgeShape = useMemo(() => {
+    if (mode === 'infra') {
+      return edges.map(edge => `${edge.id}\u0001${edge.from}\u0001${edge.to}\u0001${edge.relation}\u0001${edge.presence?.state ?? ''}`).join('\u0002');
+    }
+    return edges.map(edge => `${edge.id}\u0001${edge.from}\u0001${edge.to}\u0001${edge.relation}`).join('\u0002');
+  }, [edges, mode]);
   const shapeNodes = useStableBy(nodes, nodeShape);
   const shapeEdges = useStableBy(edges, edgeShape);
 
@@ -957,7 +1127,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
     if (mode === 'flow') {
       const partitioned = partitionFlowGraph(shapeNodes, shapeEdges);
       const built = buildView(partitioned.mainNodes, partitioned.mainEdges, collapsed);
-      const preliminaryLabels = frameLabels(partitioned.mainNodes, [], new Map(), new Map());
+      const preliminaryLabels = frameLabels(partitioned.mainNodes, [], new Map());
       const weightedItems = built.items.map(item => {
         const nid = Number(item.key);
         const clean = Number.isInteger(nid) ? preliminaryLabels.get(nid)?.label ?? item.name : item.name;
@@ -973,17 +1143,30 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
         regionOfKey: new Map<string, string>(),
         sharedCount: 0,
         expandedEdgeIds: new Set<string>(),
+        dockHosts: [] as TopoNode[],
+        dockShared: [] as TopoNode[],
+        directRelations: [] as ReturnType<typeof buildHostView>['directRelations'],
+        hiddenSectionOfNode: new Map<number, string>(),
+        sectionKeyOfNode: new Map<number, string>(),
         unobservedIds: partitioned.unobservedNodes.map(node => node.id),
       };
     }
-    const built = buildHostView(shapeNodes, shapeEdges, collapsed, hostScope, infraExpandId);
-    const emptyBoxes = hostScope === null ? new Set(built.boxes.filter(b => b.empty).map(b => b.key)) : undefined;
-    const extraHeight = new Map<string, number>();
+    const built = buildHostView(shapeNodes, shapeEdges, collapsed, hostScope, {
+      hideOffline,
+      showCrossLinks,
+      expandedNodeId: infraExpandId,
+      expandedSections,
+      qpsByKey,
+    });
+    const cardSections = new Map<string, HostSectionSpec[]>();
     for (const b of built.boxes) {
-      if ((emptyBoxes && emptyBoxes.has(b.key)) || b.sharedNodes.length === 0) continue;
-      const shown = Math.min(8, b.sharedNodes.length);
-      const chips = shown + (b.sharedNodes.length > 8 ? 1 : 0);
-      extraHeight.set(b.key, 34 + Math.ceil(chips / 2) * 27);
+      cardSections.set(b.key, b.sections.map(s => ({
+        key: s.key,
+        layer: s.layer,
+        total: s.total,
+        hiddenCount: s.hidden.length,
+        expanded: s.expanded,
+      })));
     }
     const layout = layoutHosts(
       built.items,
@@ -992,7 +1175,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
       built.peers.map(item => item.key),
       cols,
       aspect,
-      { emptyBoxes, extraHeight },
+      { gridCols, cardSections },
     );
     return {
       ...built,
@@ -1001,7 +1184,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
       sharedCount: built.items.filter(item => item.region === SHARED).length,
       unobservedIds: [] as number[],
     };
-  }, [mode, shapeNodes, shapeEdges, collapsed, cols, hostScope, aspect, qpsByKey, infraExpandId]);
+  }, [mode, shapeNodes, shapeEdges, collapsed, cols, gridCols, hostScope, aspect, qpsByKey, infraExpandId, hideOffline, showCrossLinks, expandedSections]);
   const { keyById, foldKey, drawn, layout, members, regionOfKey } = view;
   const unobservedNodes = useMemo(
     () => view.unobservedIds
@@ -1009,7 +1192,22 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
       .filter((node): node is TopoNode => node !== undefined && (!hideOffline || !goneState(node.presence?.state))),
     [view.unobservedIds, byId, hideOffline],
   );
-  const addresses = useHostAddresses(view.boxes.map(item => item.host.id));
+
+  // Auto-expand the `+N` section if a searched or selected component is folded inside it.
+  useEffect(() => {
+    if (mode !== 'infra') return;
+    const targets = [selectedId, locate?.id].filter((id): id is number => id != null);
+    const toExpand = targets
+      .filter(id => view.hiddenSectionOfNode.has(id))
+      .map(id => view.sectionKeyOfNode.get(id))
+      .filter((secId): secId is string => Boolean(secId) && !expandedSections.has(secId!));
+    if (toExpand.length === 0) return;
+    setExpandedSections(prev => {
+      const next = new Set(prev);
+      for (const secId of toExpand) next.add(secId);
+      return next;
+    });
+  }, [mode, selectedId, locate, view.hiddenSectionOfNode, view.sectionKeyOfNode, expandedSections]);
 
   // A collapsed layer's count and worst status follow every refresh, like a frame's; the health of what is gone is of when it was last seen, so it does not count.
   const groups = useMemo(() => {
@@ -1017,7 +1215,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
     for (const node of nodes) {
       const key = keyById.get(node.id);
       if (!key?.startsWith('group-')) continue;
-      const group = result.get(key) ?? { layer: node.layer, count: 0, abnormal: 0, status: 'ok' as NodeStatus };
+      const group = result.get(key) ?? { layer: node.layer, count: 0, abnormal: 0, status: 'ok' as NodeStatus, compact: mode === 'infra' };
       group.count += 1;
       result.set(key, group);
       if (goneState(node.presence?.state)) continue;
@@ -1025,7 +1223,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
       if (severity[node.status] > severity[group.status]) group.status = node.status;
     }
     return result;
-  }, [nodes, keyById]);
+  }, [nodes, keyById, mode]);
   const regionHealth = useMemo(() => {
     const result = new Map<string, NodeStatus>();
     for (const node of nodes) {
@@ -1108,18 +1306,25 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
       const item = boxes.get(frame.key);
       const host = item ? byId.get(item.host.id) ?? item.host : undefined;
       const inside = regionHealth.get(frame.key) ?? 'ok';
-      const status = host && !goneState(host.presence?.state) && severity[host.status] > severity[inside] ? host.status : inside;
+      const hostOwn = host?.host?.health;
+      const ownStatus: NodeStatus = (hostOwn === 'ok' || hostOwn === 'warn' || hostOwn === 'bad' || hostOwn === 'unknown')
+        ? hostOwn
+        : (host && !goneState(host.presence?.state) ? host.status : 'ok');
+      const status = host && severity[ownStatus] > severity[inside] ? ownStatus : inside;
       const count = item ? item.count : view.sharedCount;
       const focused = hostScope !== null && host?.id === hostScope;
-      const address = host ? addresses.get(host.id) : undefined;
       const duplicate = host ? (hostNameCounts.get(host.name.toLowerCase()) ?? 0) > 1 : false;
       const folded = [...collapsed].join(',');
       const sharedNodes = (item?.sharedNodes ?? []).map(sn => byId.get(sn.id) ?? sn);
       const sharedSig = sharedNodes.map(sn => `${sn.id}:${sn.status}`).join(',');
+      const sections = item?.sections ?? [];
+      const abnormalCount = item?.abnormalCount ?? 0;
+      const foldedHosts = item?.foldedHosts ?? [];
       const empty = Boolean(item?.empty && hostScope === null);
-      keep(`${host ? nodeLook(host, now) : ''}|${status}|${count}|${focused}|${duplicate}|${address ?? ''}|${folded}|${empty}|${sharedSig}|${frame.bands.map(band => `${band.layer}:${band.y}:${band.height}:${band.count}`).join(' ')}`, {
+      const bandSig = frame.bands.map(band => `${band.section ?? band.layer}:${band.y}:${band.height}:${band.count}:${band.hiddenCount ?? 0}:${band.expanded ? 1 : 0}:${band.moreY ?? ''}`).join(' ');
+      keep(`${host ? nodeLook(host, now) : ''}|${status}|${count}|${abnormalCount}|${focused}|${duplicate}|${folded}|${empty}|${sharedSig}|${foldedHosts.map(h => h.id).join(',')}|${bandSig}`, {
         id: frame.key, type: 'box', position: { x: frame.x, y: frame.y },
-        data: { host, address, status: host ? status : 'ok', count, focused, duplicate, alone: view.boxes.length === 0, empty, sharedNodes, bands: frame.bands, collapsed: folded },
+        data: { boxKey: frame.key, host, status: host ? status : 'ok', count, focused, duplicate, alone: view.boxes.length === 0, empty, sharedNodes, sections, abnormalCount, foldedHosts, bands: frame.bands, collapsed: folded },
         selectable: false, focusable: false, width: frame.width, height: frame.height, zIndex: -1,
       });
     }
@@ -1142,24 +1347,26 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
         selectable: false, focusable: false, width: 110, height: 18,
       });
     }
+    const compW = mode === 'infra' ? INFRA_NODE_W : NODE_W;
+    const compH = mode === 'infra' ? INFRA_NODE_H : NODE_H;
     for (const [key, group] of groups) {
       const position = layout.positions.get(key);
-      if (position) keep(`${group.count}|${group.abnormal}|${group.status}`, { id: key, type: 'group', position, data: group, selectable: false, focusable: false, width: NODE_W, height: NODE_H, zIndex: nodeZ });
+      if (position) keep(`${group.count}|${group.abnormal}|${group.status}|${group.compact ? 1 : 0}`, { id: key, type: 'group', position, data: group, selectable: false, focusable: false, width: compW, height: compH, zIndex: nodeZ });
     }
-    const labels = frameLabels(nodes, view.boxes, regionOfKey, addresses);
+    const labels = frameLabels(nodes, view.boxes, regionOfKey);
     for (const node of nodes) {
       const key = String(node.id);
       const position = layout.positions.get(key);
       if (!position) continue;
       const { label, port } = labels.get(node.id) ?? {};
       const apm = apmOverlay.resolveNode(node);
-      const cardW = mode === 'flow' ? adaptiveCardWidth(label ?? node.name) : NODE_W;
+      const cardW = mode === 'flow' ? adaptiveCardWidth(label ?? node.name) : INFRA_NODE_W;
       const apmSig = apm ? `${apm.rps ?? ''},${apm.errorRate ?? ''},${apm.p99Ms ?? ''}` : '';
-      keep(`${nodeLook(node, now)}|${label ?? ''}|${port ?? ''}|${cardW}|${apmSig}`, { id: key, type: 'topo', position, data: { node, now, label, port, apm }, selected: boxSelected.has(node.id), focusable: false, width: cardW, height: NODE_H, zIndex: nodeZ });
+      keep(`${nodeLook(node, now)}|${label ?? ''}|${port ?? ''}|${cardW}|${compH}|${apmSig}|${mode}`, { id: key, type: 'topo', position, data: { node, now, label, port, apm, compact: mode === 'infra' }, selected: boxSelected.has(node.id), focusable: false, width: cardW, height: compH, zIndex: nodeZ });
     }
     nodeCache.current = next;
     return result;
-  }, [layout, groups, nodes, now, collapsed, boxSelected, view, byId, regionHealth, hostScope, drawn, members, regionOfKey, addresses, apmOverlay, mode]);
+  }, [layout, groups, nodes, now, collapsed, boxSelected, view, byId, regionHealth, hostScope, drawn, members, regionOfKey, apmOverlay, mode]);
 
   // Relayout animation. The plan is made before the browser paints the new layout, so the first
   // frame already shows the starting places and the edges are already out of sight.
@@ -1328,6 +1535,129 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
     return result;
   }, [drawn, layout, presenceById, relationById, edgeById, view.links, view.expandedEdgeIds, apmOverlay, byId, selectedEdgeId, mode]);
 
+  const activeDirectNodeId = mode !== 'infra'
+    ? null
+    : hoveredNodeId !== null
+      ? hoveredNodeId
+      : selectedId !== null && byId.get(selectedId)?.kind !== 'host'
+        ? selectedId
+        : null;
+
+  const directOverlay = useMemo(() => {
+    if (mode !== 'infra' || activeDirectNodeId === null) {
+      return { edges: [] as Edge[], drawn: [] as DrawnEdge[], edgeIds: new Set<string>(), faultEdgeIds: new Set<string>(), warnEdgeIds: new Set<string>(), litNodeKeys: new Set<string>() };
+    }
+    const rectOfComponent = (id: number): { rect: Rect; key: string } | null => {
+      const k = keyById.get(id);
+      if (k) {
+        const pos = layout.positions.get(k);
+        if (pos) return { rect: { x: pos.x, y: pos.y, w: INFRA_NODE_W, h: INFRA_NODE_H }, key: k };
+      }
+      const moreKey = view.hiddenSectionOfNode.get(id);
+      if (moreKey) {
+        const anchor = layout.moreAnchors?.get(moreKey);
+        if (anchor) {
+          const boxK = regionOfKey.get(String(id)) ?? moreKey.split('|')[1];
+          return { rect: anchor, key: boxK };
+        }
+      }
+      return null;
+    };
+    const matching = view.directRelations
+      .filter(rel => rel.fromId === activeDirectNodeId || rel.toId === activeDirectNodeId)
+      .sort((a, b) => {
+        const peerA = byId.get(a.fromId === activeDirectNodeId ? a.toId : a.fromId);
+        const peerB = byId.get(b.fromId === activeDirectNodeId ? b.toId : b.fromId);
+        const sevDiff = (peerB ? severity[peerB.status] : 0) - (peerA ? severity[peerA.status] : 0);
+        if (sevDiff !== 0) return sevDiff;
+        const flowDiff = (b.family === 'flow' ? 1 : 0) - (a.family === 'flow' ? 1 : 0);
+        if (flowDiff !== 0) return flowDiff;
+        return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+      })
+      .slice(0, 24);
+
+    const edgesOut: Edge[] = [];
+    const drawnOut: DrawnEdge[] = [];
+    const edgeIds = new Set<string>();
+    const faultEdgeIds = new Set<string>();
+    const warnEdgeIds = new Set<string>();
+    const litNodeKeys = new Set<string>();
+    const selfKey = keyById.get(activeDirectNodeId);
+    if (selfKey) {
+      litNodeKeys.add(selfKey);
+      const selfReg = regionOfKey.get(selfKey);
+      if (selfReg) litNodeKeys.add(selfReg);
+    }
+
+    for (const rel of matching) {
+      const src = rectOfComponent(rel.fromId);
+      const tgt = rectOfComponent(rel.toId);
+      if (!src || !tgt) continue;
+      if (src.rect.x === tgt.rect.x && src.rect.y === tgt.rect.y && src.rect.w === tgt.rect.w && src.rect.h === tgt.rect.h) continue;
+      const drawnEdge: DrawnEdge = {
+        id: `direct|${rel.id}`,
+        source: src.key,
+        target: tgt.key,
+        family: rel.family,
+        kind: rel.kind,
+        ids: rel.edgeIds,
+      };
+      const states = rel.edgeIds.map(id => presenceById.get(id));
+      const stands = rel.edgeIds.map(id => edgeById.get(id));
+      const manual = manualLook(stands);
+      const metric = apmOverlay.resolveDrawnEdge(drawnEdge, edgeById, byId);
+      const health = edgeHealthLevel(metric);
+      const fromNode = byId.get(rel.fromId);
+      const toNode = byId.get(rel.toId);
+      const endpointBad = fromNode?.status === 'bad' || toNode?.status === 'bad';
+      const endpointWarn = fromNode?.status === 'warn' || toNode?.status === 'warn';
+      const effectiveHealth = health === 'bad' || endpointBad ? 'bad' : (health === 'warn' || endpointWarn ? 'warn' : 'ok');
+      const healthClass = effectiveHealth === 'bad' ? ' topo-edge-bad' : effectiveHealth === 'warn' ? ' topo-edge-warn' : '';
+      const marks = `${manual === 'only' ? ' topo-manual' : ''}${manual ? ' topo-pinned' : ''}`;
+      const isFlow = rel.family === 'flow' || rel.family === 'member';
+      const look = edgeLook(states);
+      const path = directCurvePath(src.rect, tgt.rect, isFlow);
+      const className = `topo-edge topo-direct-curve topo-${rel.family}${look}${marks}${healthClass}${selectedEdgeId === drawnEdge.id ? ' topo-edge-selected' : ''} topo-tipped`;
+      const data: RouteData = {
+        ...path,
+        metric,
+        pillQuiet: effectiveHealth === 'ok',
+        selected: selectedEdgeId === drawnEdge.id,
+        width: metric && isFlow ? edgeWidthByRps(metric.rps, 1.5) : 1.5,
+        hit: true,
+      };
+      edgesOut.push({
+        id: drawnEdge.id,
+        source: src.key,
+        target: tgt.key,
+        type: 'route',
+        zIndex: 4,
+        className,
+        data,
+      });
+      drawnOut.push(drawnEdge);
+      edgeIds.add(drawnEdge.id);
+      if (effectiveHealth === 'bad') faultEdgeIds.add(drawnEdge.id);
+      else if (effectiveHealth === 'warn') warnEdgeIds.add(drawnEdge.id);
+      litNodeKeys.add(src.key);
+      litNodeKeys.add(tgt.key);
+      const srcReg = regionOfKey.get(String(rel.fromId)) ?? regionOfKey.get(src.key);
+      const tgtReg = regionOfKey.get(String(rel.toId)) ?? regionOfKey.get(tgt.key);
+      if (srcReg) litNodeKeys.add(srcReg);
+      if (tgtReg) litNodeKeys.add(tgtReg);
+    }
+    return { edges: edgesOut, drawn: drawnOut, edgeIds, faultEdgeIds, warnEdgeIds, litNodeKeys };
+  }, [mode, activeDirectNodeId, view.directRelations, view.hiddenSectionOfNode, layout, keyById, regionOfKey, byId, presenceById, edgeById, apmOverlay, selectedEdgeId]);
+
+  const renderedEdges = useMemo(
+    () => (mode === 'infra' && directOverlay.edges.length > 0 ? [...flowEdges, ...directOverlay.edges] : flowEdges),
+    [mode, flowEdges, directOverlay.edges],
+  );
+  const renderedDrawn = useMemo(
+    () => (mode === 'infra' && directOverlay.drawn.length > 0 ? [...drawn, ...directOverlay.drawn] : drawn),
+    [mode, drawn, directOverlay.drawn],
+  );
+
   // While the impact of a newly selected node is loading, the previous highlight stays, so the
   // canvas fades once from one highlight to the next instead of lighting up everything in between.
   // An impact that could not be read leaves no highlight: the old one belongs to another node.
@@ -1340,8 +1670,8 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
   }, [selectedId, impact, impactPending, edges]);
 
   /**
-   * Selection impact (when a node is selected) or active anomaly chain highlight (by default during
-   * active incidents) as one small stylesheet so no React nodes re-render.
+   * Selection impact, infra hover/select direct curves, or active anomaly chain highlight as one
+   * small stylesheet so no React nodes re-render.
    */
   const highlightCss = useMemo(() => {
     const scope = '.picus-topo';
@@ -1352,6 +1682,21 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
       `${scope} .react-flow__edge.topo-edge.topo-edge:is(${byIds(ids)}) .topo-count rect{stroke:${stroke}}` +
       `${scope} .react-flow__edge.topo-edge.topo-edge:is(${byIds(ids)}) .topo-dots{display:none}` +
       `${scope} .react-flow__edges svg:has(> :is(${byIds(ids)})){z-index:${z}!important}`);
+
+    if (mode === 'infra' && activeDirectNodeId !== null) {
+      const selected = selectedId !== null ? keyById.get(selectedId) : undefined;
+      let css = selected
+        ? `${scope} .react-flow__node[data-id="${CSS.escape(selected)}"] .topo-node{box-shadow:0 0 0 2px var(--topo-ring,var(--color-accent)),0 0 0 4px var(--color-accent)}`
+        : '';
+      if (directOverlay.edgeIds.size === 0) return css;
+      const normalIds = new Set([...directOverlay.edgeIds].filter(id => !directOverlay.faultEdgeIds.has(id) && !directOverlay.warnEdgeIds.has(id)));
+      css += `${scope} .react-flow__node{--topo-dim:.35}${scope} .react-flow__edge{opacity:.15}`;
+      css += `${scope} .react-flow__node:is(${byIds(directOverlay.litNodeKeys)}){--topo-dim:1}`;
+      css += pathRule(normalIds, 'var(--color-accent-fg)', 1.7, 2)
+        + pathRule(directOverlay.warnEdgeIds, 'var(--color-warn)', 2, 2)
+        + pathRule(directOverlay.faultEdgeIds, 'var(--color-bad)', 2.5, 3);
+      return css;
+    }
 
     if (selectedId !== null) {
       const selected = keyById.get(selectedId);
@@ -1425,14 +1770,14 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
     }
 
     return '';
-  }, [selectedId, highlight, anomalyHighlight, keyById, regionOfKey, drawn, view.expandedEdgeIds]);
+  }, [mode, activeDirectNodeId, directOverlay, selectedId, highlight, anomalyHighlight, keyById, regionOfKey, drawn, view.expandedEdgeIds]);
 
-  // The nodes hidden while what is gone is hidden.
-  const hiddenIds = useMemo(() => new Set(hideOffline ? nodes.filter(node => goneState(node.presence?.state)).map(node => node.id) : []), [hideOffline, nodes]);
+  // The nodes hidden while what is gone is hidden (only needed in flow mode; infra filters up front).
+  const hiddenIds = useMemo(() => new Set(hideOffline && mode === 'flow' ? nodes.filter(node => goneState(node.presence?.state)).map(node => node.id) : []), [hideOffline, mode, nodes]);
   // What is no longer seen, hidden in place: a stylesheet fades it out and lets clicks through, and
   // the layout, made from every node, does not move.
   const hiddenCss = useMemo(() => {
-    if (!hideOffline) return '';
+    if (!hideOffline || mode === 'infra') return '';
     // A node folded into a group (or a chip, or a frame of its own) is not hidden: that stands for more.
     const nodeKeys = new Set([...hiddenIds].flatMap(id => (keyById.get(id) === String(id) ? [String(id)] : [])));
     // A line goes with what it joins: gone itself, or ending at a hidden node.
@@ -1445,14 +1790,15 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
     // As specific as the highlight's edge rules, so a lit edge fades out too.
     if (edgeKeys.length) css += `${scope} .react-flow__edge.topo-edge.topo-edge:is(${byIds(edgeKeys)}){${hide}}`;
     return css;
-  }, [hideOffline, hiddenIds, drawn, keyById, presenceById]);
+  }, [hideOffline, mode, hiddenIds, drawn, keyById, presenceById]);
 
   // The page's callbacks change identity with the URL; the nodes get fixed ones that forward to the latest.
-  const latest = useRef({ onSelect, onToggleLayer, onScopeHost });
-  latest.current = { onSelect, onToggleLayer, onScopeHost };
+  const latest = useRef({ onSelect, onToggleLayer, onToggleSection: toggleSection, onScopeHost });
+  latest.current = { onSelect, onToggleLayer, onToggleSection: toggleSection, onScopeHost };
   const actions = useMemo<CanvasActions>(() => ({
     onSelect: id => latest.current.onSelect(id),
     onToggleLayer: layer => latest.current.onToggleLayer(layer),
+    onToggleSection: sectionId => latest.current.onToggleSection(sectionId),
     onScopeHost: id => latest.current.onScopeHost(id),
   }), []);
 
@@ -1475,7 +1821,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
 
   // Fit the view when the filters change, when the canvas width changes the row length (and on the
   // first graph), never on a refresh.
-  const fitKey = `${filterKey}|${cols}|${aspect}`;
+  const fitKey = `${filterKey}|${mode === 'infra' ? gridCols : cols}|${aspect}`;
   const hasNodes = nodes.length > 0;
   const fitOptsRef = useRef({ minZoom: minFitZoomInfra, primaryIds: undefined as string[] | undefined });
   fitOptsRef.current = {
@@ -1516,11 +1862,17 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
   const placeOf = (key: string): { x: number; y: number; w: number; h: number } | undefined => {
     const position = layout.positions.get(key);
     const chip = key.startsWith('peer-');
-    if (position) return { ...position, w: NODE_W, h: chip ? PEER_H : NODE_H };
+    if (position) {
+      return {
+        ...position,
+        w: mode === 'infra' && !chip ? INFRA_NODE_W : NODE_W,
+        h: chip ? PEER_H : mode === 'infra' ? INFRA_NODE_H : NODE_H,
+      };
+    }
     const appFrame = layout.appFrames?.find(item => item.key === key);
     if (appFrame) return { x: appFrame.x, y: appFrame.y, w: Math.min(appFrame.width, 320), h: 40 };
     const frame = layout.frames?.find(item => item.key === key);
-    return frame && { x: frame.x, y: frame.y, w: Math.min(frame.width, 320), h: 44 };
+    return frame && { x: frame.x, y: frame.y, w: mode === 'infra' ? frame.width : Math.min(frame.width, 320), h: mode === 'infra' ? HOST_CARD_HEAD : 44 };
   };
   const centerOn = (key: string, zoom: number) => {
     const element = box.current;
@@ -1576,28 +1928,28 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
   // The legend shows semantic edge categories present on screen.
   const looks = useMemo(() => {
     const found = new Set<string>();
-    for (const edge of flowEdges) {
+    for (const edge of renderedEdges) {
       const name = edge.className ?? '';
       if (name.includes('topo-manual')) found.add('manual');
       else if (name.includes('topo-edge-bad')) found.add('fault');
-      else if (name.includes('topo-edge-warn') || name.includes('topo-pend')) found.add('warn');
+      else if (name.includes('topo-edge-warn')) found.add('warn');
       else if (name.includes('topo-bundle')) found.add('bundle');
-      else if (/topo-(dorm|off|unk|deploy|watch|link)/.test(name)) found.add('inactive');
+      else if (/topo-(pend|dorm|off|unk|deploy|watch|link)/.test(name)) found.add('inactive');
       else found.add('flow');
     }
-    if (highlight?.fault.size || anomalyHighlight?.faultEdgeIds.size) found.add('fault');
-    if ((highlight && highlight.onPath.size > highlight.fault.size) || (anomalyHighlight && anomalyHighlight.affectedEdgeIds.size > anomalyHighlight.faultEdgeIds.size)) found.add('warn');
+    if (highlight?.fault.size || anomalyHighlight?.faultEdgeIds.size || directOverlay.faultEdgeIds.size) found.add('fault');
+    if ((highlight && highlight.onPath.size > highlight.fault.size) || (anomalyHighlight && anomalyHighlight.affectedEdgeIds.size > anomalyHighlight.faultEdgeIds.size) || directOverlay.warnEdgeIds.size) found.add('warn');
     return found;
-  }, [flowEdges, highlight, anomalyHighlight]);
+  }, [renderedEdges, highlight, anomalyHighlight, directOverlay]);
   const laidOutCount = mode === 'flow' ? nodes.length - view.unobservedIds.length : nodes.length;
-  const minimap = laidOutCount > 36;
+  const minimap = mode === 'infra' ? view.boxes.length > 6 : laidOutCount > 36;
   return (
     <CanvasContext.Provider value={actions}>
-      <div ref={box} className={`picus-topo relative h-full min-h-[420px] w-full overflow-hidden ${relayout ? 'topo-moving' : ''}`}>
+      <div ref={box} className={`picus-topo relative h-full min-h-[420px] w-full overflow-hidden ${mode === 'infra' ? 'topo-mode-infra' : ''} ${relayout ? 'topo-moving' : ''}`}>
         <style>{highlightCss + hiddenCss}</style>
         <ReactFlow<FlowNode, Edge>
           nodes={flowNodes}
-          edges={flowEdges}
+          edges={renderedEdges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           colorMode="dark"
@@ -1613,14 +1965,23 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
           onSelectionStart={() => { boxing.current = true; }}
           onSelectionEnd={() => { boxing.current = false; }}
           onNodesChange={onNodesChange}
-          onNodeMouseEnter={(event, node) => { if (hoverable(node)) hover.set({ node: node.id, ...where(event) }); }}
-          onNodeMouseLeave={() => hover.set(null)}
+          onNodeMouseEnter={(event, node) => {
+            if (hoverable(node)) hover.set({ node: node.id, ...where(event) });
+            if (mode === 'infra' && node.type === 'topo') {
+              const nid = Number(node.id);
+              if (Number.isInteger(nid)) setHoveredNodeId(nid);
+            }
+          }}
+          onNodeMouseLeave={() => {
+            hover.set(null);
+            if (mode === 'infra') setHoveredNodeId(null);
+          }}
           onEdgeMouseEnter={(event, edge) => hover.set({ edge: edge.id, ...where(event) })}
           onEdgeMouseMove={(event, edge) => hover.set({ edge: edge.id, ...where(event) })}
           onEdgeMouseLeave={() => hover.set(null)}
           onEdgeClick={(_event, edge) => {
             if (!onSelectEdge) return;
-            const match = drawn.find(item => item.id === edge.id);
+            const match = renderedDrawn.find(item => item.id === edge.id);
             if (!match) return;
             const hostName = (key: string) =>
               (key === SHARED ? t('host.shared') : undefined) ??
@@ -1636,10 +1997,14 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
               edgeIds: match.ids,
             });
           }}
-          onMoveStart={() => hover.set(null)}
+          onMoveStart={() => {
+            hover.set(null);
+            if (mode === 'infra') setHoveredNodeId(null);
+          }}
           onlyRenderVisibleElements
           defaultEdgeOptions={{ interactionWidth: 0, selectable: false }}
           onPaneClick={() => {
+            setHoveredNodeId(null);
             onSelect(null);
             onSelectEdge?.(null);
           }}
@@ -1664,11 +2029,12 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
             />
           )}
         </ReactFlow>
-        <ZoomScale target={box} />
+        <ZoomScale target={box} mode={mode} />
         <HoverLayer
           store={hover}
           active={selectedId === null}
-          drawn={drawn}
+          suppressDim={mode === 'infra' && activeDirectNodeId !== null}
+          drawn={renderedDrawn}
           links={view.links}
           members={members}
           byId={byId}
@@ -1686,9 +2052,12 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
             </button>
           </Tooltip>
         </div>
-        {/* Bottom left: compact dock for middleware/nodes with no observed calls in call-flow mode. */}
+        {/* Bottom left: compact dock for unobserved nodes (flow) or stale/empty hosts & shared objects (infra). */}
         {mode === 'flow' && unobservedNodes.length > 0 && (
           <UnobservedDock nodes={unobservedNodes} selectedId={selectedId} onSelect={onSelect} />
+        )}
+        {mode === 'infra' && hostScope === null && (view.dockHosts.length > 0 || view.dockShared.length > 0) && (
+          <InfraDock dockHosts={view.dockHosts} dockShared={view.dockShared} selectedId={selectedId} onSelect={onSelect} />
         )}
         {/* Bottom right, under the minimap: the left edge belongs to the bands' names. */}
         <div className="absolute bottom-4 right-4 z-20 flex items-center gap-2">
@@ -1704,6 +2073,8 @@ interface HoverProps {
   store: HoverStore;
   /** Lighting up neighbours only while nothing is selected: a selection shows its own impact. */
   active: boolean;
+  /** In Host Card Map, direct component curves handle dimming directly. */
+  suppressDim?: boolean;
   drawn: DrawnEdge[];
   links: HostLink[];
   members: Map<string, BundleMember[]>;
@@ -1745,7 +2116,7 @@ type HoverTip =
     };
 
 /** What the pointer rests on, lit with what it touches, and full node/edge/bundle details beside the pointer. */
-function HoverLayer({ store, active, drawn, links, members, byId, edgeById, now, hosts, apmOverlay, container }: HoverProps) {
+function HoverLayer({ store, active, suppressDim = false, drawn, links, members, byId, edgeById, now, hosts, apmOverlay, container }: HoverProps) {
   const { t } = useTranslation('topology');
   const timezone = useTimezone();
   const hover = useSyncExternalStore(store.subscribe, store.get, store.get);
@@ -1780,7 +2151,7 @@ function HoverLayer({ store, active, drawn, links, members, byId, edgeById, now,
   const point = hover ? `${hover.node ?? ''}\u0001${hover.edge ?? ''}` : '';
 
   const css = useMemo(() => {
-    if (!point || !active) return '';
+    if (!point || !active || suppressDim) return '';
     const [node, edgeId] = point.split('\u0001');
     const scope = '.picus-topo';
     let nodes = new Set<string>();
@@ -2325,6 +2696,175 @@ function UnobservedDock({ nodes, selectedId, onSelect }: { nodes: TopoNode[]; se
                 );
               })}
             </ul>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Host Card Map: compact bottom-left dock for stale/empty hosts and multi-host or unassigned
+ * components, keeping them out of the host card grid while remaining searchable and selectable.
+ */
+function InfraDock({
+  dockHosts,
+  dockShared,
+  selectedId,
+  onSelect,
+}: {
+  dockHosts: TopoNode[];
+  dockShared: TopoNode[];
+  selectedId: number | null;
+  onSelect: (id: number | null) => void;
+}) {
+  const { t } = useTranslation('topology');
+  useCatalog();
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (selectedId === null) return;
+    if (dockHosts.some(h => h.id === selectedId) || dockShared.some(n => n.id === selectedId)) {
+      setOpen(true);
+    }
+  }, [selectedId, dockHosts, dockShared]);
+
+  const sharedAbnormal = dockShared.filter(n => !goneState(n.presence?.state) && (n.status === 'bad' || n.status === 'warn'));
+  const sharedWorst: NodeStatus = sharedAbnormal.some(n => n.status === 'bad') ? 'bad' : sharedAbnormal.length > 0 ? 'warn' : 'ok';
+
+  return (
+    <div className="absolute bottom-4 left-4 z-20 max-w-[calc(100%-22rem)] max-sm:max-w-[calc(100%-2rem)]">
+      {!open ? (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-lg backdrop-blur-sm">
+          <button
+            type="button"
+            aria-expanded={false}
+            onClick={() => setOpen(true)}
+            className="motion-fast inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-medium text-fg transition-colors hover:bg-panel-2"
+          >
+            <Layers size={13} strokeWidth={1.9} aria-hidden className="shrink-0 text-muted" />
+            <span>{t('host.dockTitle')}</span>
+          </button>
+          {dockHosts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className="motion-fast inline-flex items-center gap-1 rounded-md border border-line bg-bg/60 px-2 py-0.5 text-[11px] text-muted transition-colors hover:border-line-strong hover:text-fg"
+            >
+              <Server size={11} aria-hidden className="shrink-0" />
+              <span>{t('host.dockEmptyHosts', { count: dockHosts.length })}</span>
+            </button>
+          )}
+          {dockShared.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className="motion-fast inline-flex items-center gap-1 rounded-md border border-line bg-bg/60 px-2 py-0.5 text-[11px] text-muted transition-colors hover:border-line-strong hover:text-fg"
+            >
+              <Globe size={11} aria-hidden className="shrink-0" />
+              <span>{t('host.dockShared', { count: dockShared.length })}</span>
+              {sharedAbnormal.length > 0 && <StatusDot status={sharedWorst} />}
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label={t('host.dockExpand')}
+            title={t('host.dockExpand')}
+            onClick={() => setOpen(true)}
+            className="motion-fast ml-0.5 grid size-6 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+          >
+            <ChevronUp size={14} aria-hidden />
+          </button>
+        </div>
+      ) : (
+        <div className="topo-fade-in flex max-h-[min(420px,54vh)] w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl">
+          <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <Layers size={14} strokeWidth={1.9} aria-hidden className="shrink-0 text-muted" />
+              <span className="truncate text-xs font-semibold text-fg">{t('host.dockTitle')}</span>
+              <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[11px] font-semibold tabular-nums text-fg">
+                {dockHosts.length + dockShared.length}
+              </span>
+            </div>
+            <button
+              type="button"
+              aria-expanded={true}
+              aria-label={t('host.dockCollapse')}
+              title={t('host.dockCollapse')}
+              onClick={() => setOpen(false)}
+              className="motion-fast grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+            >
+              <ChevronDown size={14} aria-hidden />
+            </button>
+          </div>
+          <p className="m-0 border-b border-panel-2 bg-bg/40 px-3 py-1.5 text-[11px] leading-4 text-dim">
+            {t('host.dockHint')}
+          </p>
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2">
+            {dockHosts.length > 0 && (
+              <div>
+                <div className="mb-1 px-1 text-[11px] font-medium text-dim">
+                  {t('host.dockEmptyHosts', { count: dockHosts.length })}
+                </div>
+                <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+                  {dockHosts.map(host => {
+                    const selected = host.id === selectedId;
+                    const ip = host.host?.primary_ip;
+                    return (
+                      <li key={host.id}>
+                        <button
+                          type="button"
+                          onClick={() => onSelect(host.id)}
+                          className={`motion-fast flex w-full items-center gap-2 rounded-md px-2 py-1 text-left transition-colors ${
+                            selected
+                              ? 'bg-selected text-fg ring-1 ring-accent/50'
+                              : 'text-muted hover:bg-panel-2/60 hover:text-fg'
+                          }`}
+                        >
+                          <Server size={12} aria-hidden className="shrink-0 text-dim" />
+                          <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{host.name}</span>
+                          {ip && <span className="shrink-0 font-mono text-[11px] tabular-nums text-dim">{ip}</span>}
+                          <span className="shrink-0 rounded bg-panel-2 px-1.5 py-px text-[10px] text-dim">
+                            {host.host?.stale ? t('host.dockStale') : t('host.dockEmpty')}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+            {dockShared.length > 0 && (
+              <div>
+                <div className="mb-1 px-1 text-[11px] font-medium text-dim">
+                  {t('host.dockShared', { count: dockShared.length })}
+                </div>
+                <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+                  {dockShared.map(node => {
+                    const gone = goneState(node.presence?.state);
+                    const selected = node.id === selectedId;
+                    return (
+                      <li key={node.id}>
+                        <button
+                          type="button"
+                          onClick={() => onSelect(node.id)}
+                          className={`motion-fast flex w-full items-center gap-2 rounded-md px-2 py-1 text-left transition-colors ${
+                            selected
+                              ? 'bg-selected text-fg ring-1 ring-accent/50'
+                              : 'text-muted hover:bg-panel-2/60 hover:text-fg'
+                          } ${gone ? 'opacity-65' : ''}`}
+                        >
+                          <span aria-hidden className={`size-1.5 shrink-0 rounded-full bg-[var(--topo-accent)] ${layerAccent[node.layer]}`} />
+                          <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{node.name}</span>
+                          <span className="shrink-0 text-[11px] text-dim">{typeName(node.kind, node.subtype)}</span>
+                          {!gone && <StatusDot status={node.status} />}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -34,7 +34,28 @@
     "links_one": "{{count}} connection",
     "links_other": "{{count}} connections",
     "nodes_one": "{{count}} node",
-    "nodes_other": "{{count}} nodes"
+    "nodes_other": "{{count}} nodes",
+    "abnormal_one": "{{count}} issue",
+    "abnormal_other": "{{count}} issues",
+    "edgeOnline": "Edge online",
+    "edgeOffline": "Edge offline",
+    "unmanaged": "Unmanaged",
+    "sectionService": "Services",
+    "sectionMiddleware": "Middleware",
+    "sectionWorkload": "Workloads",
+    "sectionK8s": "K8s workloads",
+    "moreSection": "+{{count}}",
+    "lessSection": "Show less",
+    "dockTitle": "Docked items",
+    "dockHint": "Stale or empty hosts and multi-host components are docked here to keep the host map clean.",
+    "dockEmptyHosts_one": "Idle/stale hosts ({{count}})",
+    "dockEmptyHosts_other": "Idle/stale hosts ({{count}})",
+    "dockShared_one": "Multi-host/unassigned ({{count}})",
+    "dockShared_other": "Multi-host/unassigned ({{count}})",
+    "dockStale": "Stale",
+    "dockEmpty": "No active items",
+    "dockExpand": "Expand docked items",
+    "dockCollapse": "Collapse docked items"
   },
   "filter": {
     "application": "Application",
@@ -48,6 +69,7 @@
     "containers": "Containers",
     "showOffline": "Show disconnected",
     "monitors": "Collection",
+    "crossHostLinks": "Show cross-host links",
     "displayOptions": "Display"
   },
   "chip": {

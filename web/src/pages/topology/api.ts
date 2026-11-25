@@ -45,6 +45,29 @@ export interface EdgeSource {
   stale: boolean;
 }
 
+export interface HostMetrics {
+  cpu_percent?: number;
+  memory_percent?: number;
+  disk_percent?: number;
+}
+
+export interface HostViewInfo {
+  primary_ip?: string;
+  ips: string[];
+  edge_runtime?: 'host' | 'k8s';
+  online: boolean;
+  last_seen?: string;
+  metrics?: HostMetrics;
+  health: 'ok' | 'warn' | 'bad' | 'unknown';
+  stale: boolean;
+}
+
+export interface HostCounts {
+  online: number;
+  offline: number;
+  abnormal: number;
+}
+
 export interface TopoNode {
   id: number;
   kind: NodeKind;
@@ -67,6 +90,12 @@ export interface TopoNode {
   /** Null for manual nodes. */
   last_seen_at: string | null;
   presence: Presence;
+  /** Host card metadata returned on `kind === 'host'` nodes. */
+  host?: HostViewInfo;
+  /** Physical host node ID when this node represents the same machine (e.g. k3s node). */
+  same_machine_as?: number;
+  /** Component counts returned on `kind === 'host'` nodes. */
+  counts?: HostCounts;
 }
 
 export interface TopoEdge {
