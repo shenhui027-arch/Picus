@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"picus/internal/agent"
+	"picus/internal/agenttools"
+	"picus/internal/auth"
 	"picus/internal/llm/llmtest"
 	"picus/internal/pages"
 )
@@ -356,6 +358,73 @@ func TestPageStepEvidenceState(t *testing.T) {
 			tc.step.Name = "test_tool"
 			if got := pageStep("E1", tc.step, 1).State; got != tc.want {
 				t.Fatalf("state = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReportPageLogEvidenceState(t *testing.T) {
+	const stream = `{service_name="checkout"}`
+	const keepInfo = ` | detected_level="info"`
+	const dropError = ` != "ERROR"`
+	const info = `{"time":1,"line":"INFO checkout started","level":"info"}`
+	const failure = `{"time":1,"line":"ERROR checkout failed","level":"error"}`
+	quiet := strings.Repeat(info+",", 5) + info
+	for _, tc := range []struct {
+		name, filter, logs string
+		limit              int
+		want               string
+	}{
+		{"filter for INFO", keepInfo, info, 50, "unknown"},
+		{"filter out ERROR", dropError, info, 50, "unknown"},
+		{"filter for INFO with enough rows", keepInfo, quiet, 50, "unknown"},
+		{"filter out ERROR with enough rows", dropError, quiet, 50, "unknown"},
+		{"few rows", "", info, 50, "unknown"},
+		{"more matching rows", "", quiet + "," + failure, 6, "unknown"},
+		{"complete and judged normal", "", quiet, 50, "normal"},
+		{"matched ERROR", ` |= "ERROR"`, failure, 50, "abnormal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := http.NewServeMux()
+			api.HandleFunc("GET /api/v1/telemetry/logs/query", func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprintf(w, `{"source":"Loki","items":[%s]}`, tc.logs)
+			})
+			tools := agenttools.Builtin(api, nil, nil)
+			i := slices.IndexFunc(tools, func(tool agent.Tool) bool { return tool.Name == "query_logql" })
+			if i < 0 {
+				t.Fatal("query_logql is not registered")
+			}
+			tool := tools[i]
+			args := fmt.Appendf(nil, `{"query":%q,"limit":%d}`, stream+tc.filter, tc.limit)
+			result, err := tool.Run(t.Context(), auth.User{Role: "viewer"}, args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			step := agent.Step{Ref: "E1", Kind: agent.StepTool, Name: tool.Name, Status: agent.StepOK,
+				Observation: result.Observation, Summary: result.Summary, Result: result.Content}
+			if result.Conclusion != "" {
+				step.Concluded, step.Result, step.FullResult = true, result.Conclusion, result.Content
+			}
+			var payload struct {
+				Lines []struct{ Line string }
+			}
+			if err := json.Unmarshal([]byte(result.Content), &payload); err != nil || len(payload.Lines) == 0 {
+				t.Fatalf("missing log rows: %s (%v)", result.Content, err)
+			}
+			finding := payload.Lines[0].Line
+			r := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview, RootCause: "日志核验",
+				Evidence: []Evidence{{Ref: step.Ref, Tool: tool.Name, Finding: finding}}}
+			_, snapshot, err := buildReportPage(r, []agent.Step{step}, "日志核验", "checkout", "zh-CN", nil, pages.ReportPage{}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			i = slices.IndexFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "evidence" })
+			if i < 0 {
+				t.Fatal("snapshot is missing evidence")
+			}
+			rows := snapshot.Blocks[i].Data.(map[string]any)["rows"].([]map[string]any)
+			if len(rows) != 1 || rows[0]["ref"] != step.Ref || rows[0]["finding"] != finding || rows[0]["state"] != tc.want {
+				t.Fatalf("evidence rows = %+v, want %s with finding %q and state %q", rows, step.Ref, finding, tc.want)
 			}
 		})
 	}

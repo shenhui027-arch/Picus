@@ -35,7 +35,11 @@ type Draft struct {
 
 const GeneralAnalysisKey = "general-analysis"
 const MinimalDraftExample = `{"template_key":"general-analysis","refs":["E1"]}`
-const draftPointLimit = 80
+const (
+	draftPointLimit  = 160
+	draftImpactLimit = 80
+	draftOwnerLimit  = 80
+)
 
 var draftDiagnostic = regexp.MustCompile(`(?i)\b(?:number_unverified|number_conflict|interpolation_invalid|template_data_missing|template_fallback|text_truncated|measurement could not be matched to unique evidence|written measurement conflicts with its source|kept up to \d+ characters|has no compatible data; used general-analysis)\b`)
 var adjacentEvidenceRefs = regexp.MustCompile(`(?:\[(?:m[1-9][0-9]*:)?E[1-9][0-9]*\]){2,}`)
@@ -86,12 +90,12 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 	if t, ok := Template(d.TemplateKey); !(ok && t.AssistantEligible) && !IsPersonalTemplate(d.TemplateKey) {
 		return d, []Issue{{At: "template_key", Code: "template_not_found", Hint: "choose a conversation template in the tool description or use general-analysis"}}
 	}
-	if !validDraftText(d.Impact, draftPointLimit) || len(d.Recommendations) > 8 || len(d.Takeaways) > 12 {
-		return d, []Issue{{At: "impact", Code: "schema_invalid", Hint: "use at most 80 characters for impact, 8 recommendations and 12 takeaways"}}
+	if !validDraftText(d.Impact, draftImpactLimit) || len(d.Recommendations) > 8 || len(d.Takeaways) > 12 {
+		return d, []Issue{{At: "impact", Code: "schema_invalid", Hint: fmt.Sprintf("use at most %d characters for impact, 8 recommendations and 12 takeaways", draftImpactLimit)}}
 	}
 	for i, rec := range d.Recommendations {
 		_, dueError := time.Parse(time.DateOnly, rec.Due)
-		if !present(rec.Text) || !validDraftText(rec.Text, headerSummaryLimit) || !validDraftText(rec.Owner, draftPointLimit) ||
+		if !present(rec.Text) || !validDraftText(rec.Text, headerSummaryLimit) || !validDraftText(rec.Owner, draftOwnerLimit) ||
 			!oneOf(rec.Kind, "", "immediate", "follow_up", "prevent") || rec.Due != "" && dueError != nil {
 			return d, []Issue{{At: fmt.Sprintf("recommendations[%d]", i), Code: "schema_invalid", Hint: "supply one line of text, an optional kind and owner, and a YYYY-MM-DD due date"}}
 		}
@@ -103,7 +107,7 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 	}
 	for i, point := range d.Points {
 		if !short(point, draftPointLimit) {
-			return d, []Issue{{At: fmt.Sprintf("points[%d]", i), Code: "schema_invalid", Hint: "use at most 80 characters"}}
+			return d, []Issue{{At: fmt.Sprintf("points[%d]", i), Code: "schema_invalid", Hint: fmt.Sprintf("use at most %d characters", draftPointLimit)}}
 		}
 	}
 	if len(d.Refs)+len(input.Bindings) > 24 {
@@ -743,12 +747,12 @@ func DraftSchema() json.RawMessage {
 		"properties": schema{
 			"template_key": str, "title": str, "conclusion": str,
 			"points": schema{"type": "array", "maxItems": headerPointsLimit, "items": schema{"type": "string", "maxLength": draftPointLimit}},
-			"impact": schema{"type": "string", "maxLength": draftPointLimit},
+			"impact": schema{"type": "string", "maxLength": draftImpactLimit},
 			"recommendations": schema{"type": "array", "maxItems": 8, "items": schema{
 				"type": "object", "additionalProperties": false, "required": []string{"text"},
 				"properties": schema{"text": schema{"type": "string", "maxLength": headerSummaryLimit},
 					"kind":  schema{"type": "string", "enum": []string{"immediate", "follow_up", "prevent"}},
-					"owner": schema{"type": "string", "maxLength": draftPointLimit}, "due": schema{"type": "string", "format": "date"}},
+					"owner": schema{"type": "string", "maxLength": draftOwnerLimit}, "due": schema{"type": "string", "format": "date"}},
 			}},
 			"takeaways": schema{"type": "object", "maxProperties": 12, "additionalProperties": schema{"type": "string", "maxLength": headerSummaryLimit}},
 			"tone":      schema{"type": "string", "enum": []string{"ok", "warn", "bad", "info"}},

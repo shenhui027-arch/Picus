@@ -162,13 +162,8 @@ func evidenceResultState(result map[string]any) string {
 		return "abnormal"
 	}
 	if level, ok := result["level"].(string); ok {
-		if n, counted := result["count"].(float64); !counted || n > 0 {
-			switch evidenceCountState(level) {
-			case "abnormal":
-				return "abnormal"
-			case "normal":
-				normal = true
-			}
+		if n, counted := result["count"].(float64); (!counted || n > 0) && evidenceCountState(level) == "abnormal" {
+			return "abnormal"
 		}
 	}
 	if sampling, ok := result["sampling"].(map[string]any); ok {
@@ -224,6 +219,7 @@ func evidenceResultState(result map[string]any) string {
 			normal = normal || n == 0 && observed
 		}
 	}
+	// Only status counts classify health. Log levels can show an anomaly in the rows seen.
 	for _, key := range []string{"status_counts", "level_counts"} {
 		counts, _ := result[key].(map[string]any)
 		for code, value := range counts {
@@ -234,9 +230,9 @@ func evidenceResultState(result map[string]any) string {
 			case "abnormal":
 				return "abnormal"
 			case "normal":
-				normal = true
+				normal = normal || key == "status_counts"
 			default:
-				unknown = true
+				unknown = unknown || key == "status_counts"
 			}
 		}
 	}
@@ -264,7 +260,7 @@ func evidenceCountState(code string) string {
 	switch strings.ToLower(strings.TrimSpace(code)) {
 	case "abnormal", "anomalous", "down", "degraded", "warn", "warning", "error", "fatal", "critical", "panic":
 		return "abnormal"
-	case "ok", "normal", "info", "debug", "trace":
+	case "ok", "normal":
 		return "normal"
 	default:
 		return "unknown"
