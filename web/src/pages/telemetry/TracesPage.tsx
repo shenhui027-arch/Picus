@@ -413,7 +413,7 @@ export function TracesPage() {
                 ))}
               </div>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="ui-scroll min-h-0 flex-1 overflow-y-auto">
               {search.isPending ? (
                 <div className="p-3"><Skeleton height={220} /></div>
               ) : search.isError ? (

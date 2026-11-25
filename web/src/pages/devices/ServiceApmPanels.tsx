@@ -298,7 +298,9 @@ export function ServiceLatencyGrid({
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
       <Panel title={t('service.apm.charts.requests')}>
         {throughputSeries.length === 0 ? (
-          <Missing>{t('service.apm.noChartData')}</Missing>
+          <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
+            <Missing>{t('service.apm.noChartData')}</Missing>
+          </div>
         ) : (
           <TimeSeriesChart title={t('service.apm.charts.requests')} series={throughputSeries} unit="rps" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
         )}
@@ -306,7 +308,9 @@ export function ServiceLatencyGrid({
 
       <Panel title={t('service.apm.charts.percentiles')}>
         {percentileSeries.length === 0 ? (
-          <Missing>{t('service.apm.noChartData')}</Missing>
+          <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
+            <Missing>{t('service.apm.noChartData')}</Missing>
+          </div>
         ) : (
           <TimeSeriesChart title={t('service.apm.charts.percentiles')} series={percentileSeries} unit="ms" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
         )}
@@ -314,7 +318,9 @@ export function ServiceLatencyGrid({
 
       <Panel title={t('telemetry:apm.charts.heatmap')}>
         {heatmap.length === 0 ? (
-          <Missing>{t('service.apm.noChartData')}</Missing>
+          <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
+            <Missing>{t('service.apm.noChartData')}</Missing>
+          </div>
         ) : (
           <LatencyHeatmap
             buckets={heatmap}
@@ -338,7 +344,9 @@ export function ServiceLatencyGrid({
 
       <Panel title={t('service.apm.charts.errorAndApdex')}>
         {qualitySeries.length === 0 ? (
-          <Missing>{t('service.apm.noChartData')}</Missing>
+          <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
+            <Missing>{t('service.apm.noChartData')}</Missing>
+          </div>
         ) : (
           <TimeSeriesChart
             title={t('service.apm.charts.errorAndApdex')}
@@ -387,7 +395,7 @@ export function TopEndpointsPair({
 
   const renderList = (rows: ApmRedRow[], kind: 'slow' | 'err', isLoading: boolean) => {
     if (isLoading && rows.length === 0) return <Rows count={3} height="h-7" />;
-    if (rows.length === 0) return <Missing>{t('service.apm.noEndpoints')}</Missing>;
+    if (rows.length === 0) return <Missing className="flex-1 items-center">{t('service.apm.noEndpoints')}</Missing>;
     const maxVal = Math.max(
       ...rows.map(r => (kind === 'slow' ? r.p95_ms ?? r.p99_ms ?? 0 : r.error_rate ?? 0)),
       kind === 'slow' ? 1 : 0.001,
@@ -432,12 +440,16 @@ export function TopEndpointsPair({
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <HomePanel
         title={t('service.apm.topSlow')}
+        scrollHeight="sm"
+        scrollAt="lg"
         action={<button type="button" onClick={onViewAll} className="text-xs text-accent-fg hover:underline">{t('service.apm.viewAll')}</button>}
       >
         {renderList(slowQuery.data?.items ?? [], 'slow', slowQuery.isPending)}
       </HomePanel>
       <HomePanel
         title={t('service.apm.topError')}
+        scrollHeight="sm"
+        scrollAt="lg"
         action={<button type="button" onClick={onViewAll} className="text-xs text-accent-fg hover:underline">{t('service.apm.viewAll')}</button>}
       >
         {renderList(errQuery.data?.items ?? [], 'err', errQuery.isPending)}
@@ -764,9 +776,9 @@ export function ServiceDependenciesTab({ service, range }: { service: Service; r
   }, [upstreamEdges.data]);
 
   const renderGroup = (title: string, relations: AssetRelation[], metricsMap: Map<string, ApmRedRow>) => (
-    <HomePanel title={title} count={relations.length}>
+    <HomePanel title={title} count={relations.length} scrollHeight="md" scrollAt="lg">
       {relations.length === 0 ? (
-        <Missing>{t('service.noDependencies')}</Missing>
+        <Missing className="flex-1 items-center">{t('service.noDependencies')}</Missing>
       ) : (
         <ul className="divide-y divide-panel-2">
           {relations.map(rel => {

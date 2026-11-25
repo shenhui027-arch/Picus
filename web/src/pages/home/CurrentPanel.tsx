@@ -3,7 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDateTime, formatDuration } from '../../lib/format';
-import { Ago, Badge, Count, Swap, Tooltip, useArrivals, type Tone } from '../../ui';
+import { Ago, Badge, Count, Swap, Tooltip, useArrivals, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useIncidentGroups, type Incident } from '../incidents/api';
 import { assigneeName, incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
@@ -247,15 +247,21 @@ function ResolvedIncidentRow({ incident, timezone }: { incident: Incident; timez
 }
 
 /** Merged overview of ongoing incidents and unmerged active alerts under a consistent read snapshot. */
-export function CurrentPanel({ query, className }: { query: UseQueryResult<HomeIncidents>; className?: string }) {
+export function CurrentPanel({ query, scrollHeight, scrollAt, className }: {
+  query: UseQueryResult<HomeIncidents>;
+  scrollHeight?: PanelHeight;
+  scrollAt?: PanelHeightBreak;
+  className?: string;
+}) {
   const { t } = useTranslation(['home', 'incidents']);
   const timezone = useTimezone();
   const { data } = query;
   const ok = data?.state === 'ok';
+  const visibleCap = scrollHeight ? 15 : maxVisible;
   const allIncidents = ok ? (data.items ?? []) : undefined;
   const allUnmerged = ok ? (data.unmerged_alerts ?? []) : undefined;
-  const incidents = allIncidents?.slice(0, maxVisible);
-  const remainingSlots = Math.max(0, maxVisible - (incidents?.length ?? 0));
+  const incidents = allIncidents?.slice(0, visibleCap);
+  const remainingSlots = Math.max(0, visibleCap - (incidents?.length ?? 0));
   const unmerged = allUnmerged?.slice(0, remainingSlots);
   const alertTotal = ok ? (data.active_alert_total ?? data.firing_alerts ?? 0) : undefined;
   const totalIncidents = ok ? Math.max(data.total, allIncidents?.length ?? 0) : 0;
@@ -272,7 +278,7 @@ export function CurrentPanel({ query, className }: { query: UseQueryResult<HomeI
   const emptyUnmerged = !unmerged || (unmerged.length === 0 && alertDep.rows.length === 0);
   const activeCount = (allIncidents?.length ?? 0) + (allUnmerged?.length ?? 0);
   const showResolved = ok && activeCount <= 3;
-  const resolvedCap = activeCount === 0 ? 4 : Math.min(3, maxVisible - activeCount);
+  const resolvedCap = activeCount === 0 ? 4 : Math.min(3, Math.max(0, maxVisible - activeCount));
   const resolvedGroups = useIncidentGroups({ status: 'resolved,closed', severity: '', page: 1 }, showResolved);
   const recentResolved = showResolved
     ? (resolvedGroups.data?.items ?? [])
@@ -281,10 +287,26 @@ export function CurrentPanel({ query, className }: { query: UseQueryResult<HomeI
         .slice(0, resolvedCap)
     : [];
 
+  const overflowFooter = hiddenTotal > 0 ? (
+    <PanelFooter>
+      <span className="tabular-nums text-dim">{t('moreCount', { count: hiddenTotal })}</span>
+      <Link
+        to={hiddenIncidents === 0 && hiddenUnmerged > 0 ? '/incidents?view=alerts' : '/incidents'}
+        className={cx(panelLink, 'inline-flex items-center gap-0.5 text-xs whitespace-nowrap')}
+      >
+        <span>{t('viewAll')}</span>
+        <ChevronRight size={13} aria-hidden />
+      </Link>
+    </PanelFooter>
+  ) : undefined;
+
   return (
     <HomePanel
       title={t('current.title')}
       count={ok ? data.total : undefined}
+      scrollHeight={scrollHeight}
+      scrollAt={scrollAt}
+      footer={scrollHeight ? overflowFooter : undefined}
       warning={
         ok && (data.stale || query.isError)
           ? t('stale')
@@ -370,7 +392,7 @@ export function CurrentPanel({ query, className }: { query: UseQueryResult<HomeI
           )}
 
           {recentResolved.length > 0 && (
-            <div className="border-t border-panel-2">
+            <div className="mt-auto border-t border-panel-2">
               <div className="flex items-center justify-between gap-2 bg-bg/35 px-4 py-1.5 text-xs text-dim">
                 <span className="font-medium">{t('current.recentResolved')}</span>
                 <Link to="/incidents?status=resolved" className="text-accent-fg hover:text-accent-text">
@@ -385,18 +407,7 @@ export function CurrentPanel({ query, className }: { query: UseQueryResult<HomeI
             </div>
           )}
 
-          {hiddenTotal > 0 && (
-            <PanelFooter>
-              <span className="tabular-nums text-dim">{t('moreCount', { count: hiddenTotal })}</span>
-              <Link
-                to={hiddenIncidents === 0 && hiddenUnmerged > 0 ? '/incidents?view=alerts' : '/incidents'}
-                className={cx(panelLink, 'inline-flex items-center gap-0.5 text-xs whitespace-nowrap')}
-              >
-                <span>{t('viewAll')}</span>
-                <ChevronRight size={13} aria-hidden />
-              </Link>
-            </PanelFooter>
-          )}
+          {!scrollHeight && overflowFooter}
         </div>
       )}
     </HomePanel>

@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import i18n from '../../i18n';
 import { dayKey, formatDateTime } from '../../lib/format';
-import { Tooltip, useArrivals, type Tone } from '../../ui';
+import { Tooltip, useArrivals, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { canVisitPath } from '../../app/nav';
 import { settingsSections } from '../../app/settings';
@@ -214,8 +214,10 @@ function Row({ change, here, timezone, arrived, gone, onGone }: { change: Change
 }
 
 /** The change feed: the site's on the home page, one machine's on its page (`here` is that page, `hint` what the feed covers). */
-export function ChangesPanel({ query, className, hint, here, limit = folded }: {
+export function ChangesPanel({ query, scrollHeight, scrollAt, className, hint, here, limit = folded }: {
   query: UseQueryResult<HomeChanges>;
+  scrollHeight?: PanelHeight;
+  scrollAt?: PanelHeightBreak;
   className?: string;
   hint?: string;
   here?: string;
@@ -225,18 +227,20 @@ export function ChangesPanel({ query, className, hint, here, limit = folded }: {
   const timezone = useTimezone();
   const [open, setOpen] = useState(false);
   const { data } = query;
-  const items = data ? (data.items ?? []).slice(0, open ? undefined : limit) : undefined;
+  const items = data ? (data.items ?? []).slice(0, scrollHeight || open ? undefined : limit) : undefined;
   const key = (change: Change) => `${change.kind}:${change.id}:${change.action}:${change.at}`;
   const arrived = useArrivals(items?.map(key));
   const { rows, done } = useDepartures(items, key);
   const failed = (data?.sources ?? []).filter(source => source.state === 'error').map(source => t(`changes.sources.${source.name}`));
-  const hidden = Math.max(0, (data?.items?.length ?? 0) - limit);
+  const hidden = scrollHeight ? 0 : Math.max(0, (data?.items?.length ?? 0) - limit);
   return (
     <HomePanel
       title={t('changes.title')}
       hint={hint}
+      scrollHeight={scrollHeight}
+      scrollAt={scrollAt}
       warning={failed.length > 0 ? t('changes.sourcesFailed', { sources: failed.join(t('todo.listSeparator')) }) : data && query.isError ? t('stale') : undefined}
-      action={hidden > 0 && open ? (
+      action={!scrollHeight && hidden > 0 && open ? (
         <button type="button" onClick={() => setOpen(false)} className={cx(panelLink, 'text-xs')}>
           {t('changes.less')}
         </button>

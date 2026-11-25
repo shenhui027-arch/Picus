@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { dayKey } from '../../lib/format';
-import { Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, toast } from '../../ui';
+import { Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, ScrollFade, toast } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useConversations, useDeleteConversation, useRenameConversation } from './api';
 import type { Conversation } from './types';
@@ -282,8 +282,10 @@ export function ConversationPane({ currentId, onNew, onBeforeDelete, onDeletedCu
           />
         </label>
       </div>
-      <nav aria-label={t('drawer.recent')} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-3 [scrollbar-color:var(--color-line-strong)_transparent] [scrollbar-width:thin]">
-        {list}
+      <nav aria-label={t('drawer.recent')} className="flex min-h-0 flex-1 flex-col">
+        <ScrollFade surface="sidebar" contentClassName="px-2 pb-3">
+          {list}
+        </ScrollFade>
       </nav>
       <ConfirmDialog
         open={target !== null}

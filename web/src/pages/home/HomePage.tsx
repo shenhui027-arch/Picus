@@ -157,6 +157,8 @@ export function HomePage() {
         >
           <CurrentPanel
             query={incidents}
+            scrollHeight="lg"
+            scrollAt="cq-md"
             className={viewer ? '@[680px]:col-span-7' : '@[1100px]:col-span-5'}
           />
           {!viewer && (
@@ -164,12 +166,15 @@ export function HomePage() {
               id="home-todo"
               query={todo}
               activeFollowup={activeFollowup}
+              scrollHeight="lg"
+              scrollAt="cq-md"
               className="@[1100px]:col-span-4"
             />
           )}
           <ChangesPanel
             query={changes}
-            limit={5}
+            scrollHeight="lg"
+            scrollAt={!viewer ? 'cq-lg' : 'cq-md'}
             className={!viewer ? '@[680px]:col-span-2 @[1100px]:col-span-3' : '@[680px]:col-span-5'}
           />
         </div>
