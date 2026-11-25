@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -25,10 +26,19 @@ func (w purgeWorker) Work(ctx context.Context, _ *jobs.Job[purgeArgs]) error { r
 func (m *Module) purge(ctx context.Context) error {
 	for {
 		n, err := m.purgeBatch(ctx)
-		if err != nil || n < purgeLimit {
+		if err != nil {
 			return err
 		}
+		if n < purgeLimit {
+			break
+		}
 	}
+	if m.changes != nil {
+		if err := m.changes.Purge(ctx, time.Now()); err != nil {
+			return fmt.Errorf("purge change records: %w", err)
+		}
+	}
+	return nil
 }
 
 func (m *Module) purgeBatch(ctx context.Context) (int, error) {

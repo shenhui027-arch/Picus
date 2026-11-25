@@ -32,13 +32,16 @@ import (
 const DefaultPath = "/etc/picus/application.yaml"
 
 type Config struct {
-	Server        Server        `yaml:"server"`
-	Database      Database      `yaml:"database"`
-	Security      Security      `yaml:"security"`
-	Datasources   Datasources   `yaml:"datasources"`
-	APM           APM           `yaml:"apm"`
-	Topology      Topology      `yaml:"topology"`
-	Terminal      Terminal      `yaml:"terminal"`
+	Server      Server      `yaml:"server"`
+	Database    Database    `yaml:"database"`
+	Security    Security    `yaml:"security"`
+	Datasources Datasources `yaml:"datasources"`
+	APM         APM         `yaml:"apm"`
+	Topology    Topology    `yaml:"topology"`
+	Terminal    Terminal    `yaml:"terminal"`
+	Changes     struct {
+		RetentionDays int `yaml:"retention_days"`
+	} `yaml:"changes"`
 	Investigation Investigation `yaml:"investigation"`
 	Pages         Pages         `yaml:"pages"`
 	Notifications Notifications `yaml:"notifications"`
@@ -477,7 +480,7 @@ func (c Config) Component(name string) Component {
 
 // Defaults is the configuration of an empty file.
 func Defaults() Config {
-	return Config{
+	cfg := Config{
 		APM:      APM{ApdexThreshold: DefaultApdexThreshold, Profiles: Profiles{ServiceLabel: "service_name"}},
 		Server:   Server{Timezone: "Asia/Shanghai", ReportLanguage: "zh-CN"},
 		Database: Database{Host: "postgres", Port: 5432, Name: "picus", User: "picus", SSLMode: "disable"},
@@ -513,6 +516,8 @@ func Defaults() Config {
 
 		Listen: ":8080", DataDir: "/data", EdgeDir: "/usr/local/share/picus/edge",
 	}
+	cfg.Changes.RetentionDays = 90
+	return cfg
 }
 
 // Load reads and checks the file at path.
@@ -780,6 +785,7 @@ func (c *Config) finish() error {
 	}
 	for key, value := range map[string]int{"terminal.recording_max_mb": c.Terminal.RecordingMaxMB,
 		"terminal.recording_retention_days":    c.Terminal.RecordingRetentionDays,
+		"changes.retention_days":               c.Changes.RetentionDays,
 		"investigation.process_retention_days": c.Investigation.ProcessRetentionDays} {
 		if value < 1 {
 			bad("%s 应为正整数：%d", key, value)

@@ -13,6 +13,7 @@ import (
 
 	"picus/internal/actions"
 	"picus/internal/auth"
+	"picus/internal/changes"
 	"picus/internal/httpapi"
 )
 
@@ -70,6 +71,7 @@ func (m *Module) request(w http.ResponseWriter, r *http.Request, user auth.User)
 		Root     bool   `json:"root"`
 		Upload   bool   `json:"upload"`
 		Download bool   `json:"download"`
+		ChangeID *int64 `json:"change_id"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
@@ -101,9 +103,29 @@ func (m *Module) request(w http.ResponseWriter, r *http.Request, user auth.User)
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.transfer_not_enabled", "这台机器未开放这个方向的文件传输")
 		return
 	}
+	var changeID int64
+	if body.ChangeID != nil {
+		changeID = *body.ChangeID
+		if changeID <= 0 || m.changes == nil {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "change.invalid_id", "变更编号无效")
+			return
+		}
+		err := m.changes.CanLink(r.Context(), changeID)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			httpapi.WriteErrorCode(w, http.StatusNotFound, "change.not_found", "变更不存在")
+			return
+		case errors.Is(err, changes.ErrClosed):
+			httpapi.WriteErrorCode(w, http.StatusConflict, "change.closed", "变更已关闭")
+			return
+		case err != nil:
+			httpapi.Fail(m.log, w, r, err)
+			return
+		}
+	}
 	req, err := m.acts.RequestTerminal(r.Context(), user, actions.TerminalProposal{
 		DeviceID: dev.ID, DeviceName: dev.Name, Minutes: body.Minutes, Reason: body.Reason, Root: body.Root,
-		LoginUser: scope.User, Shell: scope.Shell, Privileged: scope.Privileged, Upload: body.Upload, Download: body.Download})
+		LoginUser: scope.User, Shell: scope.Shell, Privileged: scope.Privileged, Upload: body.Upload, Download: body.Download}, changeID)
 	if err != nil {
 		m.writeActionsError(w, r, err)
 		return
