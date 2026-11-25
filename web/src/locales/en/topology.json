@@ -953,7 +953,8 @@
       "not_traced": "Not traced",
       "no_traffic": "No traffic",
       "infra_only": "Infra only",
-      "unresolved_peer": "Unresolved peer"
+      "unresolved_peer": "Unresolved peer",
+      "client_only": "Outbound-only process"
     },
     "orphanActionTrace": "Setup guide",
     "legendUnknown": "No data",

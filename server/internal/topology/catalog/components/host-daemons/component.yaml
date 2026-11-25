@@ -5,7 +5,7 @@ icon: generic
 tier: middleware
 abbr: Da
 match:
-  process: ["dockerd", "containerd", "docker-proxy", "podman", "conmon", "crio", "kubelet", "kube-proxy", "kubelite", "sshd", "crond", "cron", "rsyslogd", "chronyd", "dbus-daemon", "networkmanager", "firewalld", "polkitd", "snapd", "auditd", "multipathd", "tuned", "picus-edge", "containerd-shim*", "systemd*", "rke2*", "k3s*"]
+  process: ["dockerd", "containerd", "podman", "conmon", "crio", "kubelet", "kube-proxy", "kubelite", "sshd", "crond", "cron", "rsyslogd", "chronyd", "dbus-daemon", "networkmanager", "firewalld", "polkitd", "snapd", "auditd", "multipathd", "tuned", "picus-edge", "coredns", "containerd-shim*", "systemd*", "rke2*", "k3s*"]
 samples:
   - {process: "dockerd", expect_role: "infra_daemon"}
   - {process: "containerd-shim", expect_role: "infra_daemon"}

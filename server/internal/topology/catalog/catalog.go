@@ -28,6 +28,8 @@ const (
 	TraitProxy = "proxy"
 	// TraitServiceEntry marks middleware that can represent the application process itself inside its container.
 	TraitServiceEntry = "service_entry"
+	// TraitPublishedPort marks the runtime process that forwards a published container port.
+	TraitPublishedPort = "published_port"
 )
 
 type Family struct {

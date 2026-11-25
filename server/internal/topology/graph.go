@@ -99,6 +99,9 @@ type graph struct {
 	joins        map[int64]traceJoin
 	addressJoins map[int64]traceJoin  // address joins before their targets are folded into services
 	joinedRows   map[int64][]*nodeRow // by instance, with each list sorted by id
+	aliases      []aliasRow
+	containers   map[int64]*gnode
+	placements   map[int64]int64 // container or host -> uniquely placed service
 }
 
 // build assembles the graph. Unless containers is set, a container folds into its host and its
@@ -119,7 +122,8 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold, co
 		joins[id] = join
 	}
 	g := &graph{now: snap.now, nodes: map[int64]*gnode{}, adj: map[int64][]*gedge{}, folded: map[int64]int64{},
-		joins: joins, addressJoins: addressJoins, joinedRows: map[int64][]*nodeRow{}}
+		joins: joins, addressJoins: addressJoins, joinedRows: map[int64][]*nodeRow{},
+		aliases: snap.aliases, containers: map[int64]*gnode{}, placements: placed}
 	isStale := func(source string, at time.Time) bool {
 		return source != string(discover.SourceManual) && at.Before(snap.now.Add(-staleAfter(source)))
 	}
@@ -148,6 +152,9 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold, co
 			}
 		}
 		g.nodes[row.ID] = n
+		if n.kind() == string(discover.KindContainer) {
+			g.containers[row.ID] = n
+		}
 		g.order = append(g.order, row.ID)
 	}
 	sort.Slice(g.order, func(i, j int) bool { return g.order[i] < g.order[j] })

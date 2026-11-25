@@ -935,7 +935,8 @@
       "not_traced": "未接追踪",
       "no_traffic": "无流量",
       "infra_only": "仅基础设施",
-      "unresolved_peer": "对端未解析"
+      "unresolved_peer": "对端未解析",
+      "client_only": "仅出向连接的进程"
     },
     "orphanActionTrace": "接入说明",
     "legendUnknown": "无数据",

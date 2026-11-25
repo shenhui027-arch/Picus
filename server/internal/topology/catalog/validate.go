@@ -70,7 +70,7 @@ func validateFamily(f Family, at location, partial bool) error {
 	for i, t := range f.Traits {
 		traitAt := at.child(fmt.Sprintf("traits[%d]", i))
 		switch t {
-		case TraitProxy, TraitServiceEntry:
+		case TraitProxy, TraitServiceEntry, TraitPublishedPort:
 		default:
 			return traitAt.errorf("不是有效的组件特性：%q", t)
 		}
