@@ -26,6 +26,10 @@ type Draft struct {
 	Tone           string
 	Bindings       map[string]TemplateBinding
 	Refs           []string
+	// Optional summary parts the publishing tool may write (报告体系重设计 §8.2).
+	Impact          string
+	Recommendations []Recommendation
+	Takeaways       map[string]string // block key -> takeaway
 }
 
 const GeneralAnalysisKey = "general-analysis"

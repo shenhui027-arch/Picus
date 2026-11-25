@@ -22,6 +22,16 @@ type ReportPage struct {
 	Checks                                                             []Item
 	Evidence                                                           []EvidenceRow
 	Gaps                                                               []Item
+	// Incident framing (报告体系重设计 §8.2): the page title is Headline, the KPIs are the incident's.
+	Impact          string
+	Actions         []Recommendation // the report's proposed actions, as the actions block and header recommendations
+	DurationSeconds *int64
+	Peak            *IncidentPeak
+	AffectedCount   *int
+	Period          *Period
+	ConfirmedBy     string
+	ConfirmedAt     string
+	Process         *ProcessFacts // evidence, gaps, checks and run time: moved out of the KPIs into the process block
 }
 
 // InvestigationVerdict classifies saved conclusions independently of their wording or review state.

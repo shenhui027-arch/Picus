@@ -11,9 +11,12 @@ import (
 // Source is supplied by the publisher after checking access to the masked result. The snapshot
 // keeps the fields needed to check a different reader, with the result removed.
 type Source struct {
-	Ref        string          `json:"ref"`
-	Kind       string          `json:"kind"`
-	MinRole    string          `json:"min_role"`
+	Ref     string `json:"ref"`
+	Kind    string `json:"kind"`
+	MinRole string `json:"min_role"`
+	// Meta is what the appendix shows about where the data came from (报告体系重设计 §8.2). It
+	// passes the same masking and role filter as the block that cites the source.
+	Meta       *SourceMeta     `json:"meta,omitempty"`
 	SourceType string          `json:"source_type,omitempty"`
 	SourceID   int64           `json:"source_id,omitempty"`
 	OwnerID    *int64          `json:"owner_id,omitempty"`
@@ -49,6 +52,16 @@ type ResolvedHeader struct {
 	Refs           []string        `json:"refs,omitempty"`
 	Badges         []ResolvedField `json:"badges,omitempty"`
 	Interpolations []Interpolation `json:"interpolations,omitempty"`
+
+	// Executive summary and cover fields (报告体系重设计 §4, §8.2); all optional so old snapshots render.
+	Impact          string           `json:"impact,omitempty"`
+	Recommendations []Recommendation `json:"recommendations,omitempty"`
+	Period          *Period          `json:"period,omitempty"`
+	ReportNo        string           `json:"report_no,omitempty"`
+	GeneratedBy     string           `json:"generated_by,omitempty"`
+	ConfirmedBy     string           `json:"confirmed_by,omitempty"`
+	ConfirmedAt     string           `json:"confirmed_at,omitempty"` // RFC 3339
+	Classification  string           `json:"classification,omitempty"`
 }
 
 type ResolvedBlock struct {
@@ -65,6 +78,10 @@ type ResolvedBlock struct {
 	State          string            `json:"state"`
 	Truncated      bool              `json:"truncated,omitempty"`
 	Interpolations []Interpolation   `json:"interpolations,omitempty"`
+	// Takeaway is the block's assertive caption ("P99 rose to 7.8 s after 15:22"); the model may
+	// write it, otherwise the platform derives one by rule. Subject builds the sub-caption.
+	Takeaway string        `json:"takeaway,omitempty"`
+	Subject  *BlockSubject `json:"subject,omitempty"`
 }
 
 type ResolvedField struct {
