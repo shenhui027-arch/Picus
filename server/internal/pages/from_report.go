@@ -172,7 +172,7 @@ func FromReport(r ReportPage, sources map[string]Source, lang string, peakIsWind
 	if len(r.Evidence) > 0 {
 		rows := slices.Clone(r.Evidence[:min(len(r.Evidence), 20)])
 		for i := range rows {
-			rows[i].Finding = copy(rows[i].Finding, 60, []string{rows[i].Ref})
+			rows[i].Finding = copy(rows[i].Finding, reportFindingLimit, []string{rows[i].Ref})
 		}
 		blocks = append(blocks, Block{Type: "evidence", Key: "evidence", TitleKey: "pages.stats.evidence", Fold: true, EvidenceRows: rows})
 	}
@@ -197,7 +197,7 @@ func FromReport(r ReportPage, sources map[string]Source, lang string, peakIsWind
 	if len(r.Actions) > 0 {
 		var items []Item
 		for _, rec := range r.Actions[:min(8, len(r.Actions))] {
-			if title := copy(literalReportTitle(rec.Text), 24, refs); title != "" {
+			if title := copy(literalReportTitle(rec.Text), reportActionLimit, refs); title != "" {
 				items = append(items, Item{Kind: "manual", Title: title, Refs: []string{r.ReportRef}})
 			}
 		}

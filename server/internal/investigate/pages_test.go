@@ -323,6 +323,92 @@ func TestReportPageGapCountUsesOnlySavedReportGaps(t *testing.T) {
 	t.Fatalf("want two persisted report gaps: %+v", snapshot.Blocks)
 }
 
+func TestPageStepEvidenceState(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		step agent.Step
+		want string
+	}{
+		{"structured verdict from full result", agent.Step{Concluded: true, Result: "localized conclusion", FullResult: `{"verdict":"no_anomaly"}`}, "normal"},
+		{"candidate observations", agent.Step{Result: `{"verdict":"candidates","candidates":[{"id":"C1"}]}`}, "abnormal"},
+		{"nested health status", agent.Step{Result: `{"services":[{"status":"degraded"},{"status":"ok"}]}`}, "abnormal"},
+		{"service status counts", agent.Step{Result: `{"status_counts":{"ok":2,"down":0}}`}, "normal"},
+		{"anomaly flag", agent.Step{Result: `{"items":[{"abnormal":true}]}`}, "abnormal"},
+		{"trace failures", agent.Step{Result: `{"returned":2,"traces_with_error":1}`}, "abnormal"},
+		{"sampled slow traces", agent.Step{Result: `{"sampling":{"failed":0,"slow":2,"normal":4}}`}, "abnormal"},
+		{"log levels", agent.Step{Result: `{"total":3,"levels":[{"level":"info","count":2},{"level":"error","count":1}]}`}, "abnormal"},
+		{"observed trace without failures", agent.Step{Result: `{"span_count":4,"error_spans":0}`}, "normal"},
+		{"no sampled traces", agent.Step{Result: `{"returned":0,"traces":[],"traces_with_error":0}`}, "empty"},
+		{"unavailable observation", agent.Step{Observation: agent.ObservationNoData}, "empty"},
+		{"lookup missing", agent.Step{Observation: agent.ObservationNotFound}, "empty"},
+		{"empty result collection", agent.Step{Result: `{"items":[]}`}, "empty"},
+		{"call failed", agent.Step{Status: agent.StepError, Observation: agent.ObservationNoData}, "error"},
+		{"payload failed", agent.Step{Result: `{"status":"failed","items":[]}`}, "error"},
+		{"partial scan with no finding", agent.Step{Observation: agent.ObservationPartialScan, Result: `{"returned":0}`}, "unknown"},
+		{"partial scan with a finding", agent.Step{Observation: agent.ObservationPartialScan, Result: `{"error_spans":1}`}, "abnormal"},
+		{"unknown restart coverage", agent.Step{Result: `{"items":[],"total":0,"coverage":{"state":"unknown"}}`}, "unknown"},
+		{"ambiguous scope", agent.Step{Observation: agent.ObservationAmbiguousScope, Result: `{"status":"normal"}`}, "unknown"},
+		{"insufficient baseline", agent.Step{Result: `{"verdict":"insufficient_baseline","candidates":[{"id":"C1"}]}`}, "unknown"},
+		{"successful metric query without verdict", agent.Step{Status: agent.StepOK, Result: `{"status":"ok","items":[{"value":42}]}`}, "unknown"},
+		{"prose alone", agent.Step{Concluded: true, Result: "）无异常：", Summary: "没有数据"}, "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.step.Name = "test_tool"
+			if got := pageStep("E1", tc.step, 1).State; got != tc.want {
+				t.Fatalf("state = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReportPagePreservesEvidenceStatesAndLongTextWithinDocumentBudget(t *testing.T) {
+	finding := strings.Repeat("观测到异常。", 50)
+	action := strings.Repeat("核对配置。", 40)
+	r := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview, RootCause: "上游请求失败"}
+	var steps []agent.Step
+	for i := 1; i <= 20; i++ {
+		ref := fmt.Sprintf("E%d", i)
+		r.Evidence = append(r.Evidence, Evidence{Ref: ref, Tool: "query_traces", Finding: finding})
+		steps = append(steps, agent.Step{Ref: ref, Kind: agent.StepTool, Name: "query_traces", Status: agent.StepOK, Result: `{"returned":2,"traces_with_error":1}`})
+	}
+	steps[1].Status = agent.StepError
+	steps = steps[:19] // The historical citation has no retained step.
+	for range 8 {
+		r.Actions = append(r.Actions, Action{Title: action, Kind: "readonly"})
+	}
+	doc, snapshot, err := buildReportPage(r, steps, "上游请求失败", "", "zh-CN", nil, pages.ReportPage{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(doc)
+	if err != nil || len(wire) > pages.MaxDocumentBytes {
+		t.Fatalf("encoded document: %d bytes, %v", len(wire), err)
+	}
+	for _, b := range snapshot.Blocks {
+		switch b.Key {
+		case "evidence":
+			rows := b.Data.(map[string]any)["rows"].([]map[string]any)
+			if len(rows) != 20 || rows[0]["state"] != "abnormal" || rows[1]["state"] != "error" || rows[19]["state"] != "unknown" {
+				t.Fatalf("unexpected evidence rows: %+v", rows)
+			}
+			for _, row := range rows {
+				if row["finding"] != finding {
+					t.Fatalf("finding was shortened: %q", row["finding"])
+				}
+			}
+		case "actions":
+			items := b.Data.(map[string]any)["items"].([]map[string]any)
+			if len(items) != 8 || items[0]["title"] != action {
+				t.Fatalf("recommendation was shortened: %+v", items)
+			}
+		}
+	}
+	if !slices.ContainsFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "evidence" }) ||
+		!slices.ContainsFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "actions" }) {
+		t.Fatal("snapshot is missing evidence or actions")
+	}
+}
+
 func TestReportPageFreezesVerdictAndZeroGaps(t *testing.T) {
 	for _, tc := range []struct{ status, root, noFault, verdict string }{
 		{StatusAwaitingReview, "连接池已满", "", "root_cause"},

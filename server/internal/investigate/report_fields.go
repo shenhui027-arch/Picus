@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 
 	"picus/internal/agent"
-	"picus/internal/agenttools"
 	"picus/internal/pages"
 )
 
@@ -105,22 +104,169 @@ func pageStep(ref string, step agent.Step, reportID int64) pages.Source {
 	if value := step.ResultContent(); json.Valid([]byte(value)) {
 		raw = json.RawMessage(value)
 	}
-	state := "unknown"
-	switch {
-	case step.Observation == agent.ObservationNoData || agenttools.NoData(step.Summary):
-		state = "empty"
-	case step.Observation == agent.ObservationNotFound:
-		state = "empty"
-	case step.Observation != "":
-	case step.Concluded && !step.Truncated && strings.Contains(step.Result, "）无异常："):
-		state = "normal"
-	case step.Name == candidatesTool:
-		if ids, _, verdict := readCandidates(string(raw)); verdict == "candidates" && len(ids) > 0 {
-			state = "abnormal"
-		}
-	}
 	return pages.Source{Ref: ref, Kind: step.Name, MinRole: "viewer", SourceType: "report",
-		SourceID: reportID, Summary: step.Summary, State: state, Result: raw, Meta: pages.StepSourceMeta(step),
+		SourceID: reportID, Summary: step.Summary, State: pageStepState(step, raw), Result: raw, Meta: pages.StepSourceMeta(step),
 		Observed:  step.Observation == agent.ObservationNotFound,
 		Truncated: step.Truncated && step.FullResult == ""}
+}
+
+func pageStepState(step agent.Step, raw json.RawMessage) string {
+	if step.Status == agent.StepError || step.Status == agent.StepDenied || step.Error != "" {
+		return "error"
+	}
+	switch step.Observation {
+	case agent.ObservationNoData, agent.ObservationNotFound:
+		return "empty"
+	case "", agent.ObservationPartialScan:
+	default:
+		return "unknown"
+	}
+	var result map[string]any
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return "unknown"
+	}
+	state := evidenceResultState(result)
+	if step.Observation == agent.ObservationPartialScan && (state == "normal" || state == "empty") {
+		return "unknown"
+	}
+	return state
+}
+
+// evidenceResultState looks at verdicts and observations in the payload, independently of
+// the tool that returned it. Counts of ordinary rows describe presence, not health.
+func evidenceResultState(result map[string]any) string {
+	if message, _ := result["error"].(string); strings.TrimSpace(message) != "" || result["success"] == false {
+		return "error"
+	}
+	var normal, empty, unknown bool
+	for _, key := range []string{"verdict", "health", "liveness", "state", "status"} {
+		code, _ := result[key].(string)
+		switch strings.ToLower(strings.TrimSpace(code)) {
+		case "error", "failed", "denied":
+			return "error"
+		case "abnormal", "anomalous", "degraded", "unhealthy", "down", "offline", "firing", "warn", "warning", "critical":
+			return "abnormal"
+		case "candidates":
+			if rows, ok := result["candidates"].([]any); ok && len(rows) > 0 {
+				return "abnormal"
+			}
+		case "normal", "no_anomaly", "healthy", "online", "alive":
+			normal = true
+		case "empty", "no_data", "not_found":
+			empty = true
+		case "unknown", "ambiguous_scope", "insufficient", "insufficient_baseline", "missing", "partial", "partial_scan":
+			unknown = true
+		}
+	}
+	if rows, _ := result["anomalies"].([]any); len(rows) > 0 {
+		return "abnormal"
+	}
+	if level, ok := result["level"].(string); ok {
+		if n, counted := result["count"].(float64); !counted || n > 0 {
+			switch evidenceCountState(level) {
+			case "abnormal":
+				return "abnormal"
+			case "normal":
+				normal = true
+			}
+		}
+	}
+	if sampling, ok := result["sampling"].(map[string]any); ok {
+		failed, _ := sampling["failed"].(float64)
+		slow, _ := sampling["slow"].(float64)
+		if failed > 0 || slow > 0 {
+			return "abnormal"
+		}
+		if n, _ := sampling["normal"].(float64); n > 0 {
+			normal = true
+		}
+	}
+	for _, key := range []string{"abnormal", "has_anomaly", "has_error"} {
+		if found, ok := result[key].(bool); ok {
+			if found {
+				return "abnormal"
+			}
+			normal = true
+		}
+	}
+	observed, noRows := false, false
+	for _, key := range []string{"total", "returned", "span_count", "series_total"} {
+		if n, ok := result[key].(float64); ok {
+			observed = observed || n > 0
+			noRows = noRows || n == 0
+		}
+	}
+	for _, key := range []string{"items", "services", "resources", "edges", "metrics", "traces", "series", "lines", "levels"} {
+		rows, ok := result[key].([]any)
+		if !ok {
+			continue
+		}
+		observed = observed || len(rows) > 0
+		if key != "edges" && key != "metrics" {
+			noRows = noRows || len(rows) == 0
+		}
+		allNormal := len(rows) > 0
+		for _, row := range rows {
+			sample, _ := row.(map[string]any)
+			state := evidenceResultState(sample)
+			if state == "abnormal" || state == "error" {
+				return "abnormal"
+			}
+			allNormal = allNormal && state == "normal"
+		}
+		normal = normal || allNormal
+	}
+	for _, key := range []string{"abnormal_count", "anomaly_count", "error_count", "error_spans", "traces_with_error"} {
+		if n, ok := result[key].(float64); ok {
+			if n > 0 {
+				return "abnormal"
+			}
+			normal = normal || n == 0 && observed
+		}
+	}
+	for _, key := range []string{"status_counts", "level_counts"} {
+		counts, _ := result[key].(map[string]any)
+		for code, value := range counts {
+			if n, ok := value.(float64); !ok || n <= 0 {
+				continue
+			}
+			switch evidenceCountState(code) {
+			case "abnormal":
+				return "abnormal"
+			case "normal":
+				normal = true
+			default:
+				unknown = true
+			}
+		}
+	}
+	coverage, _ := result["coverage"].(map[string]any)
+	coverageState, _ := coverage["state"].(string)
+	incomplete, _ := result["incomplete"].([]any)
+	missing, _ := result["missing"].([]any)
+	if unknown || coverageState != "" && coverageState != "observed" || len(incomplete) > 0 || len(missing) > 0 ||
+		result["partial"] == true || result["has_more"] == true || result["search_limit_reached"] == true {
+		return "unknown"
+	}
+	if rows, _ := result["normal"].([]any); len(rows) > 0 {
+		normal = true
+	}
+	if empty || result["has_data"] == false || result["configured"] == false || !normal && !observed && noRows {
+		return "empty"
+	}
+	if normal {
+		return "normal"
+	}
+	return "unknown"
+}
+
+func evidenceCountState(code string) string {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "abnormal", "anomalous", "down", "degraded", "warn", "warning", "error", "fatal", "critical", "panic":
+		return "abnormal"
+	case "ok", "normal", "info", "debug", "trace":
+		return "normal"
+	default:
+		return "unknown"
+	}
 }

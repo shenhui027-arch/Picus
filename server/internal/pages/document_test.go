@@ -159,6 +159,33 @@ func TestBlockValidationAndResolution(t *testing.T) {
 	}
 }
 
+func TestFromReportLongActionsAndFindings(t *testing.T) {
+	action := strings.Repeat("核", 200)
+	finding := strings.Repeat("证", 300)
+	r := ReportPage{
+		Title: "调查报告", ReportRef: "report:1", Refs: []string{"E1"},
+		Actions:  []Recommendation{{Text: action + "对"}},
+		Evidence: []EvidenceRow{{Ref: "E1", Finding: finding + "据"}},
+	}
+	doc := FromReport(r, map[string]Source{"E1": testSource("query_traces", `{}`), "report:1": testSource("report", `{}`)}, "zh-CN", false)
+	checked, err := Validate(doc, "zh-CN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range checked.Blocks {
+		switch b.Key {
+		case "actions":
+			if got := b.Items[0].Title; got != strings.Repeat("核", 199)+"…" {
+				t.Fatalf("action title = %q", got)
+			}
+		case "evidence":
+			if got := b.EvidenceRows[0].Finding; got != strings.Repeat("证", 299)+"…" {
+				t.Fatalf("finding = %q", got)
+			}
+		}
+	}
+}
+
 func TestRefACLAndRegisteredSelectors(t *testing.T) {
 	source := testSource("inspection_run", `{"pass":3,"warn":1,"secret":989}`)
 	source.MinRole = "admin"

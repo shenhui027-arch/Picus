@@ -602,7 +602,7 @@ export function ActionListBlock({
             <li key={idx} className="flex flex-col gap-1.5 rounded-lg border border-panel-2 bg-bg/40 px-3 py-2">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={badgeTone}>{t(`actions.kind.${kind}`)}</Badge>
-                <span className="min-w-0 flex-1 break-words text-[13px] font-medium text-fg">
+                <span className={cx('min-w-0 flex-1 break-words text-[13px] font-medium text-fg', !staticMode && 'line-clamp-2 print:line-clamp-none')}>
                   <InterpolatedText text={item.title} interpolations={interpolations} at={`items[${idx}].title`} />
                 </span>
                 <RefChips refs={item.refs} />
@@ -820,7 +820,7 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
             ×{mergedCount}
           </span>
         )}
-        <span className="min-w-0 flex-1 break-words leading-5 text-fg">
+        <span className={cx('min-w-0 flex-1 break-words leading-5 text-fg', !staticMode && 'line-clamp-2 print:line-clamp-none')}>
           {formatFinding(row)}
         </span>
         <RefChips refs={refs} className="shrink-0" />
