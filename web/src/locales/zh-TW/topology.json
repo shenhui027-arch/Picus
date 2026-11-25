@@ -18,7 +18,42 @@
   "view": {
     "label": "檢視",
     "flow": "呼叫鏈",
-    "infra": "分層"
+    "infra": "分層",
+    "arch": "架構"
+  },
+  "arch": {
+    "tiers": {
+      "entry": "入口",
+      "access": "接入層",
+      "app": "應用服務",
+      "middleware": "中介軟體",
+      "data": "資料",
+      "observability": "可觀測",
+      "infra": "基礎設施"
+    },
+    "showStatus": "顯示狀態",
+    "exportIncludeLinks": "匯出時包含元件連線",
+    "tierCalls": "{{count}} 條呼叫",
+    "export": "匯出",
+    "exportSvg": "匯出 SVG",
+    "exportPng": "匯出 PNG (2x)",
+    "exportDrawio": "匯出 draw.io",
+    "exportFilePrefix": "架構圖",
+    "exportGlobal": "全域性",
+    "exportTitle": "系統架構圖 — {{scope}}",
+    "exportSuccess": "已匯出 {{format}}",
+    "exportFailed": "匯出失敗，請重試",
+    "hostsMore": "{{hosts}} 等 {{count}} 台",
+    "counts": "{{components}} 個元件 · {{links}} 條連線",
+    "badCount": "{{count}} 故障",
+    "warnCount": "{{count}} 告警",
+    "diagramLabel": "系統架構圖",
+    "loading": "正在生成架構圖",
+    "failed": "架構圖讀取失敗",
+    "refreshFailed": "架構圖重新整理失敗，顯示的是上一次結果",
+    "emptyTitle": "當前沒有可展示的架構元件",
+    "emptyAppHint": "所選應用下暫無線上元件，可切換到全域性架構檢視。",
+    "showGlobal": "檢視全域性架構"
   },
   "host": {
     "label": "主機",

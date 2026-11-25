@@ -25,6 +25,7 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
 /** Appearance and behaviour of the terminals, applied to every pane as it changes. */
 export function SettingsPanel({ settings, update, reset }: { settings: TerminalSettings; update: (change: Partial<TerminalSettings>) => void; reset: () => void }) {
   const { t } = useTranslation('terminalWorkspace');
+  const { t: tTerm } = useTranslation('terminal', { keyPrefix: 'workspace' });
   const fontId = useId();
   const scrollId = useId();
   const size = (delta: number) => update({ fontSize: Math.min(fontSizes.max, Math.max(fontSizes.min, settings.fontSize + delta)) });
@@ -92,7 +93,7 @@ export function SettingsPanel({ settings, update, reset }: { settings: TerminalS
       <Toggle label={t('settings.cursorBlink')} checked={settings.cursorBlink} onChange={cursorBlink => update({ cursorBlink })} />
       <div className="my-1 h-px bg-line" />
       <Toggle label={t('settings.copyOnSelect')} checked={settings.copyOnSelect} onChange={copyOnSelect => update({ copyOnSelect })} />
-      <Toggle label={t('settings.rightClickPaste')} checked={settings.rightClickPaste} onChange={rightClickPaste => update({ rightClickPaste })} />
+      <Toggle label={tTerm('settings.rightClickDirect')} checked={settings.rightClickDirect} onChange={rightClickDirect => update({ rightClickDirect })} />
       <Toggle label={t('settings.confirmMultiline')} checked={settings.confirmMultiline} onChange={confirmMultiline => update({ confirmMultiline })} />
       <Row label={t('settings.scrollback')} htmlFor={scrollId}>
         <Select value={String(settings.scrollback)} onValueChange={value => update({ scrollback: Number(value) })}>

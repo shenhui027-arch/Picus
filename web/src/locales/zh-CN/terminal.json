@@ -208,14 +208,33 @@
     "again": "重新播放",
     "position": "播放位置",
     "speed": "倍速",
+    "search": "查找输出",
+    "skipIdle": "跳过空闲",
+    "skipIdleHint": "将超过 2 秒的空闲片段压缩为 0.5 秒",
+    "realDuration": "原始 {{time}}",
     "side": {
       "title": "同一时间窗",
+      "commands": "命令时间线",
+      "window": "同一时间窗",
       "show": "显示时间窗",
       "hide": "收起时间窗",
       "loading": "正在载入",
       "terminal": "终端 {{n}}",
       "current": "终端 {{n}}（当前）",
       "live": "进行中"
+    },
+    "timeline": {
+      "empty": "该会话未采集到命令事件",
+      "loading": "正在载入命令时间线",
+      "failed": "命令时间线没有加载出来",
+      "exitCode": "退出码 {{code}}",
+      "gap": {
+        "hook_unavailable": "未启用命令采集钩子",
+        "capture_limit": "达到单会话事件采集上限",
+        "disconnected": "会话中断，最后一条命令未完整结束",
+        "write_failed": "部分采集事件写入失败",
+        "flush_timeout": "会话结束时部分事件未及时落盘"
+      }
     },
     "meta": {
       "requester": "申请人",
@@ -225,6 +244,48 @@
       "length": "时长",
       "endedBy": "结束"
     }
+  },
+  "find": {
+    "label": "查找",
+    "placeholder": "查找",
+    "none": "无结果",
+    "case": "区分大小写",
+    "regex": "正则表达式",
+    "previous": "上一个",
+    "next": "下一个",
+    "close": "关闭查找"
+  },
+  "workspace": {
+    "paste": {
+      "dangerTitle": "检测到高危命令模式",
+      "dangerMatches": "命中：{{patterns}}，请核对后再粘贴。",
+      "trailingHint": "包含末尾换行，直接粘贴会立即执行",
+      "stripTrailing": "去掉末尾换行",
+      "insertOnly": "仅填入不执行",
+      "editorLabel": "粘贴内容"
+    },
+    "menu": {
+      "copy": "复制",
+      "paste": "粘贴",
+      "findSelection": "查找选中文字",
+      "clear": "清屏",
+      "splitRight": "向右分屏",
+      "splitDown": "向下分屏",
+      "maximize": "最大化",
+      "restore": "还原",
+      "openFiles": "打开文件面板",
+      "closeFiles": "收起文件面板",
+      "pasteUnavailable": "浏览器不允许读取剪贴板，请使用快捷键粘贴"
+    },
+    "settings": {
+      "rightClickDirect": "右键直接复制/粘贴"
+    },
+    "link": {
+      "hint": "Ctrl + 点击打开",
+      "hintMac": "⌘ + 点击打开"
+    },
+    "copied": "已复制",
+    "scrollToBottom": "回到底部"
   },
   "who": {
     "loginAs": "以 {{user}} 登录",

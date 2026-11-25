@@ -10,7 +10,7 @@ export interface TerminalSettings {
   cursorStyle: 'block' | 'bar' | 'underline';
   cursorBlink: boolean;
   copyOnSelect: boolean;
-  rightClickPaste: boolean;
+  rightClickDirect: boolean;
   confirmMultiline: boolean;
   scrollback: number;
   /** Width of the files panel in pixels. */
@@ -24,7 +24,7 @@ export const defaults: TerminalSettings = {
   cursorStyle: 'block',
   cursorBlink: true,
   copyOnSelect: true,
-  rightClickPaste: true,
+  rightClickDirect: false,
   confirmMultiline: true,
   scrollback: 10_000,
   filesWidth: 340,
@@ -49,7 +49,7 @@ function sanitize(raw: unknown): TerminalSettings {
     cursorStyle: pick('cursorStyle', v => v === 'block' || v === 'bar' || v === 'underline'),
     cursorBlink: pick('cursorBlink', bool),
     copyOnSelect: pick('copyOnSelect', bool),
-    rightClickPaste: pick('rightClickPaste', bool),
+    rightClickDirect: pick('rightClickDirect', bool),
     confirmMultiline: pick('confirmMultiline', bool),
     scrollback: pick('scrollback', v => scrollbackOptions.includes(v as number)),
     filesWidth: pick('filesWidth', v => typeof v === 'number' && v >= 240 && v <= 900),

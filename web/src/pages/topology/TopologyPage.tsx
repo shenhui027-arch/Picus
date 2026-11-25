@@ -23,6 +23,10 @@ import { EdgePanel, type SelectedEdgeTarget } from './EdgePanel';
 import { OfflinePanel } from './OfflinePanel';
 import { RestartMarks } from '../restarts/RestartMark';
 import { viewGraph, viewShows, type ViewMode } from './view';
+import { useArchitecture } from './arch/api';
+import { ArchDiagram } from './arch/ArchDiagram';
+
+type PageViewMode = ViewMode | 'arch';
 
 const chipBase = 'motion-fast inline-flex h-8 items-center whitespace-nowrap rounded-full border px-3 text-[13px] font-medium transition-colors';
 const chipOn = `${chipBase} border-accent bg-accent-soft text-accent-text`;
@@ -31,7 +35,7 @@ const allApps = 'all';
 const allHosts = 'all';
 const noNodes: TopoNode[] = [];
 
-function ViewSwitch({ value, onChange, label, options }: { value: ViewMode; onChange: (value: ViewMode) => void; label: string; options: { value: ViewMode; label: string }[] }) {
+function ViewSwitch({ value, onChange, label, options }: { value: PageViewMode; onChange: (value: PageViewMode) => void; label: string; options: { value: PageViewMode; label: string }[] }) {
   return (
     <div role="radiogroup" aria-label={label} className="mr-1 inline-flex h-8 items-center gap-0.5 rounded-lg border border-line bg-panel p-0.5">
       {options.map(option => (
@@ -49,6 +53,60 @@ function ViewSwitch({ value, onChange, label, options }: { value: ViewMode; onCh
         </button>
       ))}
     </div>
+  );
+}
+
+function ArchViewPane({
+  app,
+  appName,
+  selectedId,
+  onSelect,
+  onClearApp,
+}: {
+  app: number | null;
+  appName: string | null;
+  selectedId: number | null;
+  onSelect: (id: number | null) => void;
+  onClearApp: () => void;
+}) {
+  const { t } = useTranslation('topology');
+  const arch = useArchitecture(app);
+  const hasTiers = Boolean(arch.data && arch.data.tiers.length > 0);
+
+  return (
+    <section aria-label={t('arch.diagramLabel')} className="flex min-h-[420px] min-w-0 flex-1 flex-col lg:min-h-0">
+      {arch.data && arch.isError && (
+        <div className="px-7 pt-3">
+          <WarningBanner title={t('arch.refreshFailed')}>{arch.error.message}</WarningBanner>
+        </div>
+      )}
+      <div className="relative flex-1 min-h-[420px] lg:min-h-0">
+        {arch.isPending && <EmptyState title={t('arch.loading')} />}
+        {arch.isError && !arch.data && (
+          <EmptyState tone="bad" title={t('arch.failed')} action={<Button onClick={() => void arch.refetch()}>{t('state.retry')}</Button>}>
+            {arch.error.message}
+          </EmptyState>
+        )}
+        {arch.data && !hasTiers && (
+          <EmptyState
+            title={t('arch.emptyTitle')}
+            action={app ? <Button onClick={onClearApp}>{t('arch.showGlobal')}</Button> : undefined}
+          >
+            {app ? t('arch.emptyAppHint') : undefined}
+          </EmptyState>
+        )}
+        {arch.data && hasTiers && (
+          <div className="topo-fade-in absolute inset-0">
+            <ArchDiagram
+              view={arch.data}
+              appName={arch.data.app?.name ?? appName}
+              selectedId={selectedId}
+              onSelect={id => onSelect(id)}
+            />
+          </div>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -159,6 +217,7 @@ export function TopologyPage() {
 
   // Prefer call flow view automatically when traffic edges exist, unless user saved/requested infra or host-scoped view.
   const viewParam = params.get('view');
+  const isArch = viewParam === 'arch';
   const shown = useMemo(() => {
     const allNodes = data?.nodes ?? [];
     const nodes = onlyUnmanaged ? allNodes.filter(node => node.discovered) : allNodes;
@@ -180,6 +239,11 @@ export function TopologyPage() {
     return { mode: 'infra' as ViewMode, visible: viewGraph('infra', nodes, allEdges, monitors) };
   }, [data, onlyUnmanaged, viewParam, hostParam, monitors]);
   const { mode, visible } = shown;
+  const pageMode: PageViewMode = isArch ? 'arch' : mode;
+  const selectedAppName = useMemo(
+    () => (app ? (data?.applications ?? []).find(item => item.id === app)?.name ?? null : null),
+    [app, data?.applications],
+  );
   const anomaly = useMemo(
     () => computeAnomalySummary(
       data?.nodes?.filter(node => !onlyUnmanaged || node.discovered) ?? [],
@@ -215,8 +279,9 @@ export function TopologyPage() {
 
   // The call flow stays once on screen: it is left only by picking the other view.
   const keepView = useCallback((next: URLSearchParams) => {
-    if (mode === 'flow' && !next.has('view')) next.set('view', 'flow');
-  }, [mode]);
+    if (isArch) next.set('view', 'arch');
+    else if (mode === 'flow' && !next.has('view')) next.set('view', 'flow');
+  }, [isArch, mode]);
   const select = useCallback((id: number | null) => {
     if (id !== null) setSelectedEdge(null);
     setBoxIds([]);
@@ -265,7 +330,8 @@ export function TopologyPage() {
         if (kind === 'container') next.set('containers', '1');
         if (kind === 'interface') next.set('interfaces', '1');
       }
-      if (kind && !viewShows('flow', kind)) next.delete('view');
+      if (isArch) next.set('view', 'arch');
+      else if (kind && !viewShows('flow', kind)) next.delete('view');
       else keepView(next);
       // Looking at one machine, a node of another one (or of none) brings back all of them.
       const scoped = positiveInt(next.get('host'));
@@ -315,13 +381,24 @@ export function TopologyPage() {
   const [creating, setCreating] = useState(false);
   // Across every layer: an unmanaged machine may be a host or a network device (an LLDP neighbor).
   const showUnmanaged = () => update(next => { next.delete('type'); next.set('unmanaged', 'only'); next.delete('view'); });
-  const setMode = (value: ViewMode) => {
-    try {
-      localStorage.setItem('picus:topo:view', value);
-    } catch {
-      // ignore storage errors
+  const setMode = (value: PageViewMode) => {
+    if (value !== 'arch') {
+      try {
+        localStorage.setItem('picus:topo:view', value);
+      } catch {
+        // ignore storage errors
+      }
+    }
+    if (value === 'arch') {
+      setSelectedEdge(null);
+      setBoxIds([]);
     }
     update(next => {
+      if (value === 'arch') {
+        next.set('view', 'arch');
+        for (const key of ['unmanaged', 'containers', 'interfaces', 'host', 'links', 'type', 'focus', 'depth', 'monitors']) next.delete(key);
+        return;
+      }
       if (value === 'infra') {
         next.set('view', 'infra');
         return;
@@ -448,11 +525,15 @@ export function TopologyPage() {
         <div className="flex flex-wrap items-center gap-2">
           <ViewSwitch
             label={t('view.label')}
-            options={[{ value: 'infra', label: t('view.infra') }, { value: 'flow', label: t('view.flow') }]}
-            value={mode}
+            options={[
+              { value: 'infra', label: t('view.infra') },
+              { value: 'flow', label: t('view.flow') },
+              { value: 'arch', label: t('view.arch') },
+            ]}
+            value={pageMode}
             onChange={setMode}
           />
-          {mode === 'infra' && hosts.length > 0 && (
+          {!isArch && mode === 'infra' && hosts.length > 0 && (
             <Select value={hostScope ? String(hostScope) : allHosts} onValueChange={value => scopeHost(value === allHosts ? null : Number(value))}>
               <SelectTrigger aria-label={t('host.label')} className="w-auto! max-w-[240px] border-line bg-panel">
                 <span className="flex min-w-0 items-center gap-2">
@@ -482,76 +563,80 @@ export function TopologyPage() {
               {(data?.applications ?? []).map(item => <SelectItem key={item.id} value={String(item.id)}>{item.name}</SelectItem>)}
             </SelectContent>
           </Select>
-          <button type="button" aria-pressed={type === null} onClick={() => setFilter('type', null)} className={type === null ? chipOn : chipOff}>{t('filter.all')}</button>
-          {chips.map(chip => (
-            <button key={chip.key} type="button" aria-pressed={type === chip.key} onClick={() => setFilter('type', chip.key)} className={type === chip.key ? chipOn : chipOff}>{t(`chip.${chip.key}`)}</button>
-          ))}
-          {onlyUnmanaged && (
-            <button type="button" aria-pressed="true" onClick={() => setFilter('unmanaged', null)} className={chipOn} title={t('filter.clearUnmanaged')}>{t('filter.onlyUnmanaged')} ×</button>
+          {!isArch && (
+            <>
+              <button type="button" aria-pressed={type === null} onClick={() => setFilter('type', null)} className={type === null ? chipOn : chipOff}>{t('filter.all')}</button>
+              {chips.map(chip => (
+                <button key={chip.key} type="button" aria-pressed={type === chip.key} onClick={() => setFilter('type', chip.key)} className={type === chip.key ? chipOn : chipOff}>{t(`chip.${chip.key}`)}</button>
+              ))}
+              {onlyUnmanaged && (
+                <button type="button" aria-pressed="true" onClick={() => setFilter('unmanaged', null)} className={chipOn} title={t('filter.clearUnmanaged')}>{t('filter.onlyUnmanaged')} ×</button>
+              )}
+              {focusId !== null && (
+                <button
+                  type="button"
+                  aria-pressed="true"
+                  onClick={() => setFocusHops(null)}
+                  className={chipOn}
+                  title={t('focus.clear')}
+                >
+                  {t('focus.badge', {
+                    name: data?.nodes?.find(n => n.id === focusId)?.name ?? `#${focusId}`,
+                    depth: focusDepth,
+                  })} ×
+                </button>
+              )}
+              {data && <span className="text-xs text-dim">{t('filter.counts', { nodes: shownCount, edges: visible.edges.length, total: data.total_nodes })}</span>}
+              {data && shownCount > 0 && !anomalyText && (
+                <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+                  <span aria-hidden className="size-1.5 rounded-full bg-ok" />
+                  {t('summaryBar.healthy')}
+                </span>
+              )}
+              <div className="ml-auto flex items-center gap-2">
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button size="sm" variant="secondary">
+                      <SlidersHorizontal size={14} aria-hidden />
+                      {t('filter.displayOptions')}
+                      {displayOptionChanges > 0 && (
+                        <span className="rounded-full bg-accent-soft px-1.5 text-[11px] font-semibold tabular-nums text-accent-text">
+                          {displayOptionChanges}
+                        </span>
+                      )}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="flex w-[236px] flex-col gap-2 p-3">
+                    {incident !== undefined && (
+                      <FilterSwitch
+                        label={t('filter.incidentOnly')}
+                        checked={incidentScope}
+                        onChange={checked => setFilter('scope', checked ? null : 'all')}
+                        title={data?.incident ? t('filter.incidentTitle', { id: data.incident.id, title: incidentTitle(data.incident, t) }) : undefined}
+                      />
+                    )}
+                    {anyGone && (
+                      <FilterSwitch
+                        label={t('filter.showOffline')}
+                        checked={!hideOffline}
+                        onChange={checked => setHideOffline(!checked)}
+                      />
+                    )}
+                    {mode === 'infra' && (
+                      <>
+                        <FilterSwitch label={t('filter.crossHostLinks')} checked={showCrossLinks} onChange={checked => setFilter('links', checked ? '1' : null)} />
+                        <FilterSwitch label={t('filter.containers')} checked={containers} onChange={checked => setFilter('containers', checked ? '1' : null)} />
+                        <FilterSwitch label={t('filter.interfaces')} checked={interfaces} onChange={checked => setFilter('interfaces', checked ? '1' : null)} />
+                      </>
+                    )}
+                    <FilterSwitch label={t('filter.monitors')} checked={monitors} onChange={checked => setFilter('monitors', checked ? '1' : null)} />
+                  </PopoverContent>
+                </Popover>
+              </div>
+            </>
           )}
-          {focusId !== null && (
-            <button
-              type="button"
-              aria-pressed="true"
-              onClick={() => setFocusHops(null)}
-              className={chipOn}
-              title={t('focus.clear')}
-            >
-              {t('focus.badge', {
-                name: data?.nodes?.find(n => n.id === focusId)?.name ?? `#${focusId}`,
-                depth: focusDepth,
-              })} ×
-            </button>
-          )}
-          {data && <span className="text-xs text-dim">{t('filter.counts', { nodes: shownCount, edges: visible.edges.length, total: data.total_nodes })}</span>}
-          {data && shownCount > 0 && !anomalyText && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-muted">
-              <span aria-hidden className="size-1.5 rounded-full bg-ok" />
-              {t('summaryBar.healthy')}
-            </span>
-          )}
-          <div className="ml-auto flex items-center gap-2">
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button size="sm" variant="secondary">
-                  <SlidersHorizontal size={14} aria-hidden />
-                  {t('filter.displayOptions')}
-                  {displayOptionChanges > 0 && (
-                    <span className="rounded-full bg-accent-soft px-1.5 text-[11px] font-semibold tabular-nums text-accent-text">
-                      {displayOptionChanges}
-                    </span>
-                  )}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="flex w-[236px] flex-col gap-2 p-3">
-                {incident !== undefined && (
-                  <FilterSwitch
-                    label={t('filter.incidentOnly')}
-                    checked={incidentScope}
-                    onChange={checked => setFilter('scope', checked ? null : 'all')}
-                    title={data?.incident ? t('filter.incidentTitle', { id: data.incident.id, title: incidentTitle(data.incident, t) }) : undefined}
-                  />
-                )}
-                {anyGone && (
-                  <FilterSwitch
-                    label={t('filter.showOffline')}
-                    checked={!hideOffline}
-                    onChange={checked => setHideOffline(!checked)}
-                  />
-                )}
-                {mode === 'infra' && (
-                  <>
-                    <FilterSwitch label={t('filter.crossHostLinks')} checked={showCrossLinks} onChange={checked => setFilter('links', checked ? '1' : null)} />
-                    <FilterSwitch label={t('filter.containers')} checked={containers} onChange={checked => setFilter('containers', checked ? '1' : null)} />
-                    <FilterSwitch label={t('filter.interfaces')} checked={interfaces} onChange={checked => setFilter('interfaces', checked ? '1' : null)} />
-                  </>
-                )}
-                <FilterSwitch label={t('filter.monitors')} checked={monitors} onChange={checked => setFilter('monitors', checked ? '1' : null)} />
-              </PopoverContent>
-            </Popover>
-          </div>
         </div>
-        {data && anomalyText && (() => {
+        {!isArch && data && anomalyText && (() => {
           const hasBad = anomaly.unhealthyNodes.some(n => n.status === 'bad');
           const tone = hasBad
             ? 'border-bad-line bg-bad-soft/60 text-bad-text'
@@ -604,6 +689,15 @@ export function TopologyPage() {
       </header>
 
       <div className="relative flex flex-1 flex-col lg:min-h-0 lg:flex-row">
+        {isArch ? (
+          <ArchViewPane
+            app={app ?? null}
+            appName={selectedAppName}
+            selectedId={selectedId}
+            onSelect={select}
+            onClearApp={() => setFilter('app', null)}
+          />
+        ) : (
         <section aria-label={t('canvas.label')} className={`flex min-w-0 flex-1 flex-col ${hasCanvas ? 'min-h-[420px] lg:min-h-0' : ''}`}>
           {data && (graph.isError || warnings.length > 0 || incidentUnmatched) && (
             <div className="flex flex-col gap-2 px-7 pt-3">
@@ -679,6 +773,7 @@ export function TopologyPage() {
             )}
           </div>
         </section>
+        )}
         {selectedEdge ? (
           <EdgePanel
             target={selectedEdge}
@@ -696,7 +791,7 @@ export function TopologyPage() {
             candidates={data?.nodes ?? noNodes}
             onSelect={select}
             onLocate={locateNode}
-            onScopeHost={mode === 'infra' ? scopeHost : undefined}
+            onScopeHost={!isArch && mode === 'infra' ? scopeHost : undefined}
             scopedHost={hostScope}
             focusHops={focusId !== null && (selectedId === null || selectedId === focusId) ? focusDepth : null}
             onFocusHops={setFocusHops}

@@ -4,11 +4,23 @@ import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../../lib/format';
 import { cx } from '../../../ui/cx';
 import { BarButton } from './bits';
-import type { TerminalPane } from './pane';
+
+export interface SearchTarget {
+  find(term: string, options: { caseSensitive: boolean; regex: boolean }, backwards?: boolean): boolean;
+  onSearchResults(listener: (result: { resultIndex: number; resultCount: number }) => void): { dispose(): void };
+  clearSearch(): void;
+}
 
 /** Find in the focused pane's scrollback. Enter / Shift+Enter step through hits, Esc closes. */
-export function FindBar({ pane, focusKey, onClose }: { pane: TerminalPane | undefined; focusKey: number; onClose: () => void }) {
-  const { t } = useTranslation('terminalWorkspace');
+export function FindBar({ pane, focusKey, seed, ns = 'terminalWorkspace', className, onClose }: {
+  pane: SearchTarget | undefined;
+  focusKey: number;
+  seed?: { text: string; key: number } | null;
+  ns?: 'terminalWorkspace' | 'terminal';
+  className?: string;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation(ns);
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
@@ -21,6 +33,15 @@ export function FindBar({ pane, focusKey, onClose }: { pane: TerminalPane | unde
     input.current?.focus();
     input.current?.select();
   }, [focusKey]);
+
+  useEffect(() => {
+    if (!seed) return;
+    setQuery(seed.text);
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.select();
+    });
+  }, [seed]);
 
   useEffect(() => {
     if (!pane) return;
@@ -57,7 +78,7 @@ export function FindBar({ pane, focusKey, onClose }: { pane: TerminalPane | unde
   return (
     <div
       role="search"
-      className="ui-reveal absolute right-3 top-8 z-30 flex h-9 items-center gap-0.5 rounded-lg border border-line-strong bg-panel pl-2 pr-1 shadow-xl shadow-black/50"
+      className={cx('ui-reveal absolute right-3 top-8 z-30 flex h-9 items-center gap-0.5 rounded-lg border border-line-strong bg-panel pl-2 pr-1 shadow-xl shadow-black/50', className)}
       onKeyDown={event => {
         if (event.key === 'Escape') { event.preventDefault(); onClose(); }
       }}

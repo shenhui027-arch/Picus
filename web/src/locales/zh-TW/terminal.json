@@ -208,14 +208,33 @@
     "again": "重新播放",
     "position": "播放位置",
     "speed": "倍速",
+    "search": "查詢輸出",
+    "skipIdle": "跳過空閒",
+    "skipIdleHint": "將超過 2 秒的空閒片段壓縮為 0.5 秒",
+    "realDuration": "原始 {{time}}",
     "side": {
       "title": "同一時間窗",
+      "commands": "命令時間線",
+      "window": "同一時間窗",
       "show": "顯示時間窗",
       "hide": "收起時間窗",
       "loading": "正在載入",
       "terminal": "終端 {{n}}",
       "current": "終端 {{n}}（當前）",
       "live": "進行中"
+    },
+    "timeline": {
+      "empty": "該會話未採集到命令事件",
+      "loading": "正在載入命令時間線",
+      "failed": "命令時間線沒有載入出來",
+      "exitCode": "退出碼 {{code}}",
+      "gap": {
+        "hook_unavailable": "未啟用命令採集鉤子",
+        "capture_limit": "達到單會話事件採集上限",
+        "disconnected": "會話中斷，最後一條命令未完整結束",
+        "write_failed": "部分採集事件寫入失敗",
+        "flush_timeout": "會話結束時部分事件未及時落盤"
+      }
     },
     "meta": {
       "requester": "申請人",
@@ -225,6 +244,48 @@
       "length": "時長",
       "endedBy": "結束"
     }
+  },
+  "find": {
+    "label": "查詢",
+    "placeholder": "查詢",
+    "none": "無結果",
+    "case": "區分大小寫",
+    "regex": "正規表示式",
+    "previous": "上一個",
+    "next": "下一個",
+    "close": "關閉查詢"
+  },
+  "workspace": {
+    "paste": {
+      "dangerTitle": "檢測到高危命令模式",
+      "dangerMatches": "命中：{{patterns}}，請核對後再貼上。",
+      "trailingHint": "包含末尾換行，直接貼上會立即執行",
+      "stripTrailing": "去掉末尾換行",
+      "insertOnly": "僅填入不執行",
+      "editorLabel": "貼上內容"
+    },
+    "menu": {
+      "copy": "複製",
+      "paste": "貼上",
+      "findSelection": "查詢選中文字",
+      "clear": "清屏",
+      "splitRight": "向右分屏",
+      "splitDown": "向下分屏",
+      "maximize": "最大化",
+      "restore": "還原",
+      "openFiles": "開啟檔案面板",
+      "closeFiles": "收起檔案面板",
+      "pasteUnavailable": "瀏覽器不允許讀取剪貼簿，請使用快捷鍵貼上"
+    },
+    "settings": {
+      "rightClickDirect": "右鍵直接複製/貼上"
+    },
+    "link": {
+      "hint": "Ctrl + 點選開啟",
+      "hintMac": "⌘ + 點選開啟"
+    },
+    "copied": "已複製",
+    "scrollToBottom": "回到底部"
   },
   "who": {
     "loginAs": "以 {{user}} 登入",

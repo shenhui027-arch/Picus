@@ -1,80 +1,107 @@
-import { Terminal, type ITheme } from '@xterm/xterm';
+import { SearchAddon, type ISearchOptions } from '@xterm/addon-search';
+import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import type { SearchTarget } from './workspace/FindBar';
+import type { TerminalSettings } from './workspace/settings';
+import { fontStacks, schemeById } from './workspace/themes';
 
-/** The value of a design token (a CSS variable on the root), read when asked so it follows whatever theme is on. */
 function token(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
-/** The terminal's colors, taken from the console's tokens rather than written here. */
-function terminalTheme(): ITheme {
-  return {
-    background: token('--color-code-bg'),
-    foreground: token('--color-code-fg'),
-    cursor: token('--color-accent-fg'),
-    cursorAccent: token('--color-code-bg'),
-    selectionBackground: token('--color-mark'),
-    black: token('--color-panel-2'),
-    red: token('--color-bad'),
-    green: token('--color-ok'),
-    yellow: token('--color-warn'),
-    blue: token('--color-info'),
-    magenta: token('--color-accent-fg'),
-    cyan: token('--color-series-6'),
-    white: token('--color-code-fg'),
-    brightBlack: token('--color-dim'),
-    brightRed: token('--color-bad-text'),
-    brightGreen: token('--color-ok'),
-    brightYellow: token('--color-warn'),
-    brightBlue: token('--color-info'),
-    brightMagenta: token('--color-accent-text'),
-    brightCyan: token('--color-series-6'),
-    brightWhite: token('--color-fg'),
-  };
+export function replayFontFamily(settings: Pick<TerminalSettings, 'font'>): string {
+  return fontStacks.find(font => font.id === settings.font)?.stack || token('--font-mono') || 'monospace';
 }
 
-/** Calls back when the page's theme may have changed: the system scheme, or an attribute or class on the root. */
-function watchTheme(onChange: () => void): () => void {
-  const media = window.matchMedia('(prefers-color-scheme: dark)');
-  const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
-  media.addEventListener('change', onChange);
-  return () => {
-    observer.disconnect();
-    media.removeEventListener('change', onChange);
-  };
-}
-
-/** Mounts a read-only terminal for a replay in the returned container; the replay sets its size itself. */
-export function useXterm() {
+/** Mounts a read-only terminal for a replay in the returned container, synchronized with workspace appearance settings. */
+export function useXterm({ settings, fontSize }: { settings: TerminalSettings; fontSize: number }) {
   const container = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
+  const searchAddon = useRef<SearchAddon | null>(null);
+  const schemeIdRef = useRef(settings.scheme);
+  schemeIdRef.current = settings.scheme;
+  const initialRef = useRef({ settings, fontSize });
+  initialRef.current = { settings, fontSize };
 
   useEffect(() => {
     const element = container.current;
     if (!element) return;
+    const { settings: initial, fontSize: initialFontSize } = initialRef.current;
+    const search = new SearchAddon({ highlightLimit: 2000 });
     const created = new Terminal({
-      fontFamily: token('--font-mono'),
-      fontSize: 13,
-      lineHeight: 1.25,
+      allowProposedApi: true,
+      fontFamily: replayFontFamily(initial),
+      fontSize: initialFontSize,
+      lineHeight: 1.2,
       cursorBlink: false,
       cursorInactiveStyle: 'none',
       disableStdin: true,
-      scrollback: 10_000,
-      allowProposedApi: false,
-      theme: terminalTheme(),
+      scrollback: initial.scrollback,
+      drawBoldTextInBrightColors: true,
+      theme: schemeById(initial.scheme).theme,
     });
+    created.loadAddon(search);
     created.open(element);
     term.current = created;
-    const unwatch = watchTheme(() => { created.options.theme = terminalTheme(); });
+    searchAddon.current = search;
 
     return () => {
-      unwatch();
+      searchAddon.current = null;
       created.dispose();
       term.current = null;
     };
   }, []);
 
-  return { container, term };
+  useEffect(() => {
+    const created = term.current;
+    if (!created) return;
+    created.options.fontSize = fontSize;
+    created.options.fontFamily = replayFontFamily(settings);
+    created.options.theme = schemeById(settings.scheme).theme;
+    created.options.scrollback = settings.scrollback;
+  }, [settings, fontSize]);
+
+  const find = useCallback((query: string, options: { caseSensitive: boolean; regex: boolean }, backwards = false): boolean => {
+    const search = searchAddon.current;
+    const created = term.current;
+    if (!search || !created) return false;
+    if (!query) {
+      search.clearDecorations();
+      return false;
+    }
+    const scheme = schemeById(schemeIdRef.current);
+    const searchOptions: ISearchOptions = {
+      ...options,
+      incremental: !backwards,
+      decorations: {
+        matchBackground: scheme.match,
+        matchOverviewRuler: scheme.match,
+        activeMatchBackground: scheme.activeMatch,
+        activeMatchColorOverviewRuler: scheme.activeMatch,
+      },
+    };
+    try {
+      return backwards ? search.findPrevious(query, searchOptions) : search.findNext(query, searchOptions);
+    } catch {
+      search.clearDecorations();
+      created.clearSelection();
+      return false;
+    }
+  }, []);
+
+  const clearSearch = useCallback(() => {
+    searchAddon.current?.clearDecorations();
+    term.current?.clearSelection();
+  }, []);
+
+  const onSearchResults = useCallback((listener: (result: { resultIndex: number; resultCount: number }) => void) => {
+    const search = searchAddon.current;
+    if (!search) return { dispose: () => {} };
+    return search.onDidChangeResults(listener);
+  }, []);
+
+  const searchTarget = useMemo<SearchTarget>(() => ({ find, clearSearch, onSearchResults }), [find, clearSearch, onSearchResults]);
+
+  return { container, term, searchTarget };
 }

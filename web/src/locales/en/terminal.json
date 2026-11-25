@@ -211,14 +211,33 @@
     "again": "Play again",
     "position": "Playback position",
     "speed": "Speed",
+    "search": "Find in output",
+    "skipIdle": "Skip idle",
+    "skipIdleHint": "Compress idle gaps over 2s to 0.5s",
+    "realDuration": "Original {{time}}",
     "side": {
       "title": "Same window",
+      "commands": "Commands",
+      "window": "Same window",
       "show": "Show window",
       "hide": "Hide window",
       "loading": "Loading",
       "terminal": "Terminal {{n}}",
       "current": "Terminal {{n}} (this one)",
       "live": "Live"
+    },
+    "timeline": {
+      "empty": "No command events captured for this session",
+      "loading": "Loading command timeline",
+      "failed": "Command timeline did not load",
+      "exitCode": "Exit {{code}}",
+      "gap": {
+        "hook_unavailable": "Command capture hook unavailable",
+        "capture_limit": "Per-session capture limit reached",
+        "disconnected": "Session disconnected before last command finished",
+        "write_failed": "Some captured events failed to save",
+        "flush_timeout": "Some captured events timed out flushing"
+      }
     },
     "meta": {
       "requester": "Requested by",
@@ -228,6 +247,48 @@
       "length": "Duration",
       "endedBy": "Ended"
     }
+  },
+  "find": {
+    "label": "Find",
+    "placeholder": "Find",
+    "none": "No results",
+    "case": "Match case",
+    "regex": "Regular expression",
+    "previous": "Previous match",
+    "next": "Next match",
+    "close": "Close find"
+  },
+  "workspace": {
+    "paste": {
+      "dangerTitle": "High-risk command pattern detected",
+      "dangerMatches": "Matched: {{patterns}}. Review carefully before pasting.",
+      "trailingHint": "Ends with a newline; pasting directly will run it immediately",
+      "stripTrailing": "Strip trailing newline",
+      "insertOnly": "Insert without running",
+      "editorLabel": "Text to paste"
+    },
+    "menu": {
+      "copy": "Copy",
+      "paste": "Paste",
+      "findSelection": "Find selected text",
+      "clear": "Clear",
+      "splitRight": "Split right",
+      "splitDown": "Split down",
+      "maximize": "Maximize",
+      "restore": "Restore",
+      "openFiles": "Open files panel",
+      "closeFiles": "Close files panel",
+      "pasteUnavailable": "Clipboard read is unavailable; paste with the keyboard shortcut"
+    },
+    "settings": {
+      "rightClickDirect": "Right-click copies / pastes directly"
+    },
+    "link": {
+      "hint": "Ctrl + Click to open",
+      "hintMac": "⌘ + Click to open"
+    },
+    "copied": "Copied",
+    "scrollToBottom": "Scroll to bottom"
   },
   "who": {
     "loginAs": "Logs in as {{user}}",
