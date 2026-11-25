@@ -25,6 +25,7 @@ func TCPInfo(api http.Handler) agent.Tool {
 		brief("怀疑传输延迟时，读取 Edge 上既有 TCP 连接的 RTT 和重传。"),
 		"在 Edge 的当前网络命名空间读取已建立的 TCP 连接。调用端可按 remote 匹配；服务端可按 local_port 匹配监听端口下的已建立连接，样本含双方地址。两个条件同时指定时取交集。只读快照，不发探测包。"+
 			"每次最多列出 20 条样本，matched 是读到 TCP_INFO 的匹配连接数。other_destination_rtt 汇总同机同地址族、不同远端 IP 的连接 RTT，只有范围和样本数，不能代替同一端点的历史基线。"+
+			"未命中远端时可能返回 same_remote_port_candidates（最多 5 条同对端端口连接）与 rtt_outlier（同地址族的 RTT 异常线索）。按相对连接最小 RTT 的增量、再按当前 RTT 排序。用两端地址与已确认的服务或代理映射核对候选；候选不能直接归因。调用端不可见时，请在代理或服务端用实际监听 local_port 取样。"+
 			"RTT 单位为微秒，total_retrans 是单连接累计值。observed_at 是本次采样时间，不是故障历史。"+
 			"没有数据、scan_limited 或实际端点位于另一网络命名空间时，都不能据此判定路径正常。每轮调查最多调用 3 次。",
 		`{
@@ -76,7 +77,11 @@ func TCPInfo(api http.Handler) agent.Tool {
 					scope += " 到 " + out.Remote
 				}
 			}
-			res, err := result(out, fmt.Sprintf("TCP_INFO：%s %s 读到 %d 条连接的样本", a.Host, scope, out.Matched))
+			summary := fmt.Sprintf("TCP_INFO：%s %s 读到 %d 条连接的样本", a.Host, scope, out.Matched)
+			if out.Matched == 0 && (out.RTTOutlier != nil || len(out.SameRemotePort) > 0) {
+				summary += "，另有待按端口和运行形态核对的候选"
+			}
+			res, err := result(out, summary)
 			if out.Matched == 0 {
 				res.Observation = agent.ObservationNoData
 			}

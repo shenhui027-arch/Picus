@@ -280,7 +280,7 @@ func TestSameRuleOnOtherObjectsDoesNotReopen(t *testing.T) {
 	}
 
 	// The same rule on the same object firing again reopens it, with the title and severity of now.
-	again := firing("ErrorRate", "fp1", t0.Add(2*time.Hour), "service", "checkout", "severity", "critical")
+	again := firing("ErrorRate", "fp1", t0.Add(5*time.Minute), "service", "checkout", "severity", "critical")
 	again.Annotations["summary"] = "错误率很高"
 	e.mustSend(again)
 	inc := e.incidentOf("ErrorRate", "checkout")
@@ -1157,7 +1157,7 @@ func TestConcurrentShowsTheEpisodeOfTheWindow(t *testing.T) {
 	a := firing("ErrorRate", "fp1", t0, "service", "checkout")
 	e.mustSend(a)
 	e.mustSend(resolved(a))
-	later := t0.Add(2 * time.Hour)
+	later := t0.Add(5 * time.Minute)
 	e.mustSend(firing("ErrorRate", "fp1", later, "service", "checkout"))
 	inc := e.incidentOf("ErrorRate", "checkout")
 	c, err := e.service.Concurrent(context.Background(), inc.ID, later.Add(-30*time.Minute), later.Add(10*time.Minute), 30)
@@ -1334,28 +1334,29 @@ func TestDelayedCallerJoinsOngoingDependencyBeyondWindow(t *testing.T) {
 	}
 }
 
-// An incident alone in its group that fires again long after it recovered is a new fault: it starts a
-// group of its own instead of going back into the earlier fault's (drill F-07: the proxy's latency came
-// back 35 minutes after F-06 and was filed under F-06's group). Firing again soon after is the same fault.
-func TestReopenedAloneAfterTheWindowStartsANewGroup(t *testing.T) {
+// A quick recurrence reopens the incident; an expired one gets a new incident and fault group.
+func TestReopenWindowUsesEpisodeEndAndKeepsHistory(t *testing.T) {
 	e := newEnv(t, testToken)
 	slow := firing("HighLatency", "fp1", t0, "service", "web-proxy")
 	e.mustSend(slow)
-	first := e.group(e.incidentOf("HighLatency", "web-proxy").ID).ID
+	original := e.only()
+	first := original.GroupID
 	e.mustSend(resolved(slow))
 	again := slow
 	again.StartsAt = t0.Add(5 * time.Minute)
 	e.mustSend(again)
-	if g := e.group(e.incidentOf("HighLatency", "web-proxy").ID); g.ID != first {
-		t.Fatalf("firing again 4 minutes after recovering moved it to group %d from %d", g.ID, first)
+	if inc := e.only(); inc.ID != original.ID || inc.GroupID != first || inc.Status != StatusFiring {
+		t.Fatalf("quick recurrence did not reopen the existing incident: %+v", inc)
 	}
-	e.mustSend(resolved(again))
 	later := slow
 	later.StartsAt = t0.Add(40 * time.Minute)
-	e.mustSend(later)
-	g := e.group(e.incidentOf("HighLatency", "web-proxy").ID)
-	if g.ID == first || g.StartedAt.Before(t0.Add(30*time.Minute)) {
-		t.Fatalf("firing again 34 minutes after recovering: group %d started %s, the earlier one %d", g.ID, g.StartedAt, first)
+	// A sender can deliver the old recovery and the new firing in one body.
+	e.mustSend(resolved(again), later)
+	e.mustSend(again, resolved(again), later)
+	items := e.all()
+	if len(items) != 2 || items[0].Status != StatusFiring || items[0].GroupID == first || items[0].AlertCount != 1 ||
+		items[1].ID != original.ID || items[1].Status != StatusResolved || items[1].GroupID != first || items[1].AlertCount != 2 {
+		t.Fatalf("expired recurrence or redelivery changed history: %+v", items)
 	}
 }
 
@@ -1395,16 +1396,14 @@ func TestHostAloneDoesNotTieAnEndedFaultOfAnotherService(t *testing.T) {
 	}
 }
 
-// An objectless aggregate incident from an earlier round, put into that round's group by an
-// investigation and recorded without a service, joins the fault of its service when it reopens with
-// an alert that now names the service.
-func TestReopenedAggregateJoinsTheCurrentFault(t *testing.T) {
+// A new incident of an expired aggregate still joins the current fault when it names the service.
+func TestExpiredAggregateJoinsTheCurrentFault(t *testing.T) {
 	e := newEnv(t, testToken)
 	ctx := context.Background()
 	byAlert := func(name string) Incident {
 		t.Helper()
 		var id int64
-		if err := e.pool.QueryRow(ctx, `SELECT incident_id FROM incident_alerts WHERE labels->>'alertname' = $1`, name).Scan(&id); err != nil {
+		if err := e.pool.QueryRow(ctx, `SELECT incident_id FROM incident_alerts WHERE labels->>'alertname' = $1 ORDER BY starts_at DESC LIMIT 1`, name).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		for _, inc := range e.all() {
@@ -1434,8 +1433,8 @@ func TestReopenedAggregateJoinsTheCurrentFault(t *testing.T) {
 	e.mustSend(firing("NodeDown", "fp3", later, "host", "node-1", "job", "quorum"))
 	e.mustSend(firing("QuorumDegraded", "fp2", later.Add(time.Minute), "job", "quorum"))
 	down, again := e.incidentOf("NodeDown", "node-1"), byAlert("QuorumDegraded")
-	if again.ID != agg.ID || again.GroupID != down.GroupID {
-		t.Fatalf("reopened %d in group %d, fault group %d", again.ID, again.GroupID, down.GroupID)
+	if again.ID == agg.ID || again.GroupID != down.GroupID {
+		t.Fatalf("new incident %d in group %d, old %d, fault group %d", again.ID, again.GroupID, agg.ID, down.GroupID)
 	}
 }
 

@@ -1,17 +1,26 @@
 package edge
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"time"
 
 	"picus/internal/edgeproto"
 )
 
 const maxTCPInfoRows = 20
+const maxTCPInfoCandidates = 5
+
+// Prefer the largest measured increase over the connection's own minimum;
+// when no increase is available, keep the largest current RTT as a clue.
+func compareTCPInfoCandidates(a, b edgeproto.TCPInfoCandidate) int {
+	return cmp.Or(cmp.Compare(b.RTTAboveMinUS, a.RTTAboveMinUS), cmp.Compare(b.RTTUS, a.RTTUS))
+}
 
 type tcpInfoSource func(context.Context, netip.Addr, func(local, peer netip.AddrPort, info edgeproto.TCPInfoSample)) (limited bool, err error)
 
@@ -61,7 +70,25 @@ func tcpInfoMethod(slots chan struct{}, source tcpInfoSource) Method {
 				return
 			}
 			addr := peer.Addr()
-			if addr == remote.Addr() || addr.Is4() != remote.Addr().Is4() || addr.IsLoopback() != remote.Addr().IsLoopback() || info.RTTUS == 0 {
+			if addr.Is4() != remote.Addr().Is4() || info.RTTUS == 0 {
+				return
+			}
+			if out.Matched == 0 {
+				info.Local, info.Remote = local.String(), peer.String()
+				candidate := edgeproto.TCPInfoCandidate{TCPInfoSample: info}
+				if info.MinRTTUS > 0 && info.RTTUS > info.MinRTTUS {
+					candidate.RTTAboveMinUS = info.RTTUS - info.MinRTTUS
+				}
+				if peer.Port() == remote.Port() {
+					out.SameRemotePort = append(out.SameRemotePort, candidate)
+					slices.SortStableFunc(out.SameRemotePort, compareTCPInfoCandidates)
+					out.SameRemotePort = out.SameRemotePort[:min(len(out.SameRemotePort), maxTCPInfoCandidates)]
+				}
+				if out.RTTOutlier == nil || compareTCPInfoCandidates(candidate, *out.RTTOutlier) < 0 {
+					out.RTTOutlier = &candidate
+				}
+			}
+			if addr == remote.Addr() || addr.IsLoopback() != remote.Addr().IsLoopback() {
 				return
 			}
 			baseline := &out.OtherRTT
@@ -76,6 +103,9 @@ func tcpInfoMethod(slots chan struct{}, source tcpInfoSource) Method {
 			return nil, fmt.Errorf("读取本机 TCP_INFO 失败：%w", err)
 		}
 		out.ScanLimited = limited
+		if out.Matched > 0 {
+			out.SameRemotePort, out.RTTOutlier = nil, nil
+		}
 		return out, nil
 	}
 }

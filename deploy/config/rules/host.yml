@@ -77,11 +77,11 @@ groups:
       - alert: HostDiskSpaceCritical
         expr: |
           label_replace(
-            100 * (1 - sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name!="", service_name="", state="free"})
-                / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name!="", service_name="", state=~"used|free|reserved"})),
+            100 * (1 - sum by (host_name, mountpoint, device) (system_filesystem_usage_bytes{host_name!="", service_name="", state="free",type!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs|proc|sysfs|cgroup2?",mountpoint!~"/(proc|sys|dev)(/.*)?"})
+                / (sum by (host_name, mountpoint, device) (system_filesystem_usage_bytes{host_name!="", service_name="", state=~"used|free|reserved"}) > 0)),
             "instance", "$1", "host_name", "(.*)") >= 95
           or 100 * (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|devtmpfs|autofs|proc|sysfs|cgroup2?",mountpoint!~"/(proc|sys|dev)(/.*)?"}
-                    / node_filesystem_size_bytes) >= 95
+                    / (node_filesystem_size_bytes > 0)) >= 95
         for: 2m
         labels:
           severity: critical

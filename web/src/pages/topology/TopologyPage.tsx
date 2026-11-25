@@ -181,13 +181,13 @@ export function TopologyPage() {
   const { mode, visible } = shown;
   const anomaly = useMemo(
     () => computeAnomalySummary(
-      visible.nodes,
-      visible.edges,
+      data?.nodes?.filter(node => !onlyUnmanaged || node.discovered) ?? [],
+      data?.edges ?? [],
       activeAlerts?.active_alerts ?? [],
       data?.incident?.matched ?? null,
       activeAlerts?.active_alert_total,
     ),
-    [visible.nodes, visible.edges, activeAlerts, data?.incident?.matched],
+    [data, onlyUnmanaged, activeAlerts],
   );
   const anomalyText = anomalySummaryText(anomaly, t);
   const [anomalyPref, setAnomalyPref] = useState<{ sig: string; mode: 'on' | 'off' } | null>(null);
