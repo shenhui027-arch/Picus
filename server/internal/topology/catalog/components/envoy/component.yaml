@@ -2,6 +2,8 @@ family: envoy
 display: "Envoy"
 kind: middleware
 icon: proxy
+tier: access
+abbr: En
 traits: [proxy, service_entry]
 match:
   process: ["envoy"]

@@ -2,10 +2,15 @@ family: zookeeper
 display: "ZooKeeper"
 kind: middleware
 icon: coordination
+tier: middleware
+abbr: Zk
+cluster: [peer_port]
 match:
   process_with_suffix: ["zookeeper"]
   main_class: ["org.apache.zookeeper.server.quorum.quorumpeermain", "org.apache.zookeeper.server.zookeeperservermain"]
 ports:
   - {port: 2181, use: client}
+  - {port: 2888, use: peer}
+  - {port: 3888, use: peer}
 samples:
   - {process: "zookeeper", ports: [2181], expect: "zookeeper"}

@@ -2,6 +2,8 @@ family: rocketmq
 display: "RocketMQ"
 kind: middleware
 icon: queue
+tier: middleware
+abbr: Rk
 match:
   process: ["rocketmq"]
   image: ["rocketmq"]

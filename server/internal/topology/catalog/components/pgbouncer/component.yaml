@@ -2,6 +2,8 @@ family: pgbouncer
 display: "PgBouncer"
 kind: middleware
 icon: generic
+tier: access
+abbr: Pb
 traits: [proxy]
 match:
   process: ["pgbouncer"]

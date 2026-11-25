@@ -2,6 +2,8 @@ family: hbase
 display: "HBase"
 kind: middleware
 icon: generic
+tier: data
+abbr: Hb
 match:
   process: ["hbase"]
   image: ["hbase"]

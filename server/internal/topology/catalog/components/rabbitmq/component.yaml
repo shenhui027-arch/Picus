@@ -2,6 +2,8 @@ family: rabbitmq
 display: "RabbitMQ"
 kind: middleware
 icon: queue
+tier: middleware
+abbr: Rq
 match:
   process_with_suffix: ["rabbitmq-server"]
   weak_process: ["beam.smp"]

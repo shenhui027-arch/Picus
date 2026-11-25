@@ -2,6 +2,9 @@ family: starrocks
 display: "StarRocks"
 kind: middleware
 icon: database
+tier: data
+abbr: Sr
+cluster: [peer_port, split]
 match:
   process: ["starrocks"]
   image: ["starrocks", "starrocks/allin1", "starrocks/allin1-*"]
@@ -16,8 +19,8 @@ roles:
     ports:
       - {port: 8030, use: http}
       - {port: 9030, use: query}
-      - {port: 9020, use: rpc}
-      - {port: 9010, use: edit_log}
+      - {port: 9020, use: peer}
+      - {port: 9010, use: peer}
   - role: "BE"
     match:
       process: ["starrocks_be"]
@@ -25,7 +28,7 @@ roles:
     ports:
       - {port: 8040, use: http}
       - {port: 9060, use: rpc}
-      - {port: 9050, use: heartbeat}
+      - {port: 9050, use: peer}
       - {port: 8060, use: brpc}
   - role: "CN"
     match:
@@ -34,7 +37,7 @@ roles:
     ports:
       - {port: 8040, use: http}
       - {port: 9060, use: rpc}
-      - {port: 9050, use: heartbeat}
+      - {port: 9050, use: peer}
       - {port: 8060, use: brpc}
       - {port: 9070, use: starlet}
     required_port: 9070

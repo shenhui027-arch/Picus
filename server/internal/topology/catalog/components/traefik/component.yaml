@@ -2,6 +2,8 @@ family: traefik
 display: "Traefik"
 kind: middleware
 icon: proxy
+tier: access
+abbr: Tr
 traits: [proxy, service_entry]
 match:
   process: ["traefik"]

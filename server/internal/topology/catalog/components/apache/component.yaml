@@ -2,6 +2,8 @@ family: apache
 display: "Apache HTTP Server"
 kind: middleware
 icon: proxy
+tier: access
+abbr: Ap
 traits: [service_entry]
 match:
   process: ["httpd", "apache2"]

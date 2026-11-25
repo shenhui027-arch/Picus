@@ -2,6 +2,8 @@ family: nacos
 display: "Nacos"
 kind: middleware
 icon: generic
+tier: middleware
+abbr: Nc
 match:
   main_class: ["nacos-server.jar"]
 ports:

@@ -2,6 +2,8 @@ family: clickhouse
 display: "ClickHouse"
 kind: middleware
 icon: database
+tier: data
+abbr: Ch
 match:
   process_with_suffix: ["clickhouse"]
   image: ["clickhouse"]

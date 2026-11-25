@@ -2,6 +2,8 @@ family: influxdb
 display: "InfluxDB"
 kind: middleware
 icon: generic
+tier: data
+abbr: If
 match:
   process: ["influxd"]
 ports:

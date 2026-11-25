@@ -83,6 +83,7 @@ type nodeView struct {
 	Kind       string       `json:"kind"`
 	Name       string       `json:"name"`
 	Subtype    string       `json:"subtype"`
+	Role       string       `json:"role"`
 	Namespace  string       `json:"namespace,omitempty"` // the Kubernetes namespace of a workload
 	Layer      string       `json:"layer"`
 	Status     string       `json:"status"`
@@ -104,7 +105,7 @@ func presentNode(n *gnode) nodeView {
 	subtype, _ := n.row.Attrs[discover.AttrSubtype].(string)
 	namespace, _ := n.row.Attrs[discover.AttrKubeNamespace].(string)
 	return nodeView{
-		ID: n.row.ID, Kind: n.kind(), Name: n.row.Name, Subtype: subtype, Namespace: namespace, Layer: layers[n.kind()],
+		ID: n.row.ID, Kind: n.kind(), Name: n.row.Name, Subtype: subtype, Role: mapNodeRole(n), Namespace: namespace, Layer: layers[n.kind()],
 		Status: n.status, Reason: n.reason, Hints: n.hints, Stale: n.stale, Manual: n.row.Manual, Discovered: n.discovered,
 		Sources: n.sources, LastSeenAt: n.lastSeen, Presence: n.presence,
 	}
