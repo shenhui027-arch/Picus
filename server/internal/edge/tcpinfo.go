@@ -42,10 +42,11 @@ func topologyTCPRTT(ctx context.Context, socks []sock, source tcpInfoSource) map
 			return
 		}
 		key := peer.String()
-		byLink[key] = append(byLink[key], info.RTTUS)
-		if key := listening[local.Port()]; key != "" {
-			byLink[key] = append(byLink[key], info.RTTUS)
+		if portKey := listening[local.Port()]; portKey != "" {
+			key = edgeproto.TCPServerRTTKey(local.Port(), peer.Addr())
+			byLink[portKey] = append(byLink[portKey], info.RTTUS)
 		}
+		byLink[key] = append(byLink[key], info.RTTUS)
 	})
 	if err != nil || limited {
 		return nil

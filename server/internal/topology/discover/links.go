@@ -76,6 +76,10 @@ func FromConnections(hosts []HostLinks) Observation {
 		scope    string
 		networks []string
 	}
+	type acceptedSocket struct {
+		local netip.AddrPort
+		peer  netip.Addr
+	}
 	tables := make([]struct {
 		host         Node
 		containers   map[string]Node
@@ -86,6 +90,7 @@ func FromConnections(hosts []HostLinks) Observation {
 		scoped       map[string]map[netip.AddrPort][]Node
 		containerIPs map[netip.Addr][]containerAddr
 		pod          map[string]bool
+		accepted     map[acceptedSocket]bool
 	}, len(hosts))
 	byIP := map[netip.Addr]int{} // -1 denotes an address shared by at least two hosts
 	podIPs := map[netip.Addr]struct {
@@ -104,6 +109,17 @@ func FromConnections(hosts []HostLinks) Observation {
 		table.scoped = map[string]map[netip.AddrPort][]Node{}
 		table.containerIPs = map[netip.Addr][]containerAddr{}
 		table.pod = map[string]bool{}
+		table.accepted = map[acceptedSocket]bool{}
+		for _, c := range h.Seen.Connections {
+			if !c.Inbound || c.LocalPort == 0 || c.NetScope != edgeproto.NetScopeHost {
+				continue
+			}
+			local, localOK := parseIP(c.LocalAddr)
+			peer, peerOK := parseIP(c.RemoteAddr)
+			if localOK && peerOK {
+				table.accepted[acceptedSocket{netip.AddrPortFrom(local, c.LocalPort), peer}] = true
+			}
+		}
 
 		for _, iface := range h.Host.Interfaces {
 			if virtualIface(iface.Name) {
@@ -355,28 +371,37 @@ func FromConnections(hosts []HostLinks) Observation {
 				relation = Monitors
 			}
 			port := int(c.RemotePort)
-			endpoint := netip.AddrPortFrom(remote, c.RemotePort).String()
-			if e := b.edges[edgeID{from.Ref, to.Ref, relation}]; e != nil {
+			endpoint := netip.AddrPortFrom(remote, c.RemotePort)
+			e := b.edges[edgeID{from.Ref, to.Ref, relation}]
+			if e != nil {
 				e.Detail["count"] = e.Detail["count"].(int) + c.Count
 				ports := e.Detail["ports"].([]int)
 				if !slices.Contains(ports, port) {
 					e.Detail["ports"] = append(ports, port)
 				}
 				remotes := e.Detail[EdgeTCPRemotes].([]string)
-				if !slices.Contains(remotes, endpoint) {
-					e.Detail[EdgeTCPRemotes] = append(remotes, endpoint)
+				if !slices.Contains(remotes, endpoint.String()) {
+					e.Detail[EdgeTCPRemotes] = append(remotes, endpoint.String())
 				}
-				continue
+			} else {
+				b.node(local.host)
+				b.node(tables[peer].host)
+				b.node(from)
+				b.node(to)
+				e = b.edge(from.Ref, to.Ref, relation, map[string]any{
+					"via": "tcp", "port": port, "ports": []int{port}, "process": c.Process, "count": c.Count,
+					EdgeTCPRemotes: []string{endpoint.String()},
+				})
+				e.Traffic = true
 			}
-			b.node(local.host)
-			b.node(tables[peer].host)
-			b.node(from)
-			b.node(to)
-			e := b.edge(from.Ref, to.Ref, relation, map[string]any{
-				"via": "tcp", "port": port, "ports": []int{port}, "process": c.Process, "count": c.Count,
-				EdgeTCPRemotes: []string{endpoint},
-			})
-			e.Traffic = true
+			// The source socket alone cannot tell us the IP the listener sees after NAT.
+			if ip, ok := parseIP(c.LocalAddr); scope == edgeproto.NetScopeHost && ok && tables[peer].accepted[acceptedSocket{endpoint, ip}] {
+				key := netip.AddrPortFrom(ip, c.RemotePort).String()
+				peers, _ := e.Detail[EdgeTCPServerPeers].([]string)
+				if !slices.Contains(peers, key) {
+					e.Detail[EdgeTCPServerPeers] = append(peers, key)
+				}
+			}
 		}
 	}
 	if ambiguous > 0 {

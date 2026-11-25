@@ -30,6 +30,10 @@ const EdgeAPMSelectors = "apm_selectors"
 // EdgeTCPRemotes holds the remote sockets observed on an outgoing TCP edge.
 const EdgeTCPRemotes = "tcp_remotes"
 
+// EdgeTCPServerPeers holds peer IPs confirmed at both ends of a host listener.
+// Each is encoded as peer-IP:listener-port.
+const EdgeTCPServerPeers = "tcp_server_peers"
+
 // Kinds lists every kind, in the order the console's layers show them.
 var Kinds = []Kind{KindApplication, KindService, KindWorkload, KindMiddleware, KindExternal, KindCluster, KindHost, KindContainer, KindProcess, KindNetworkDevice, KindInterface}
 

@@ -131,6 +131,89 @@ func transportHistoryFixture(fault time.Time, baselineMinutes int, baselineRTT u
 	return history
 }
 
+func TestOpeningServerRTTEvidenceMatchesPeer(t *testing.T) {
+	const peer = "192.0.2.44"
+	for _, tc := range []struct {
+		name, peer, basis string
+		faultRTT          uint32
+		elevated          any
+		want              []string
+	}{
+		{"connection composition changes", peer, "link_history", 75000, false,
+			[]string{"已核实对端 IP " + peer, "未见 RTT 持续升高", "基线中位 75.000 ms", "故障期峰值 75.000 ms"}},
+		{"verified peer gets slower", peer, "link_history", 105000, true,
+			[]string{"已核实对端 IP " + peer, "故障窗内 RTT 持续升高", "基线中位 75.000 ms", "升高段峰值 105.000 ms"}},
+		{"unknown peer", "", "port_aggregate", 75000, nil,
+			[]string{"端口聚合", "仅作旁证", "故障前 4.000 ms，故障期 75.000 ms"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inc := incidents.Incident{Service: "api", Title: "请求延迟", Status: incidents.StatusFiring}
+			fault := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
+			target := topology.TCPSampleTarget{Host: "device:1", LocalPort: 3306, PeerIP: tc.peer, Path: "proxy → db"}
+			var queried topology.TCPSampleTarget
+			var scriptArgs transportSample
+			m := &Module{}
+			m.SetTransportCheck(func(context.Context, incidents.Incident) ([]topology.TCPSampleTarget, error) {
+				return []topology.TCPSampleTarget{target}, nil
+			}, func(_ context.Context, got topology.TCPSampleTarget, faultStart, until time.Time) ([]topology.TCPRTTSample, error) {
+				queried = got
+				minutes := int(until.Sub(faultStart) / time.Minute)
+				if got.PeerIP == peer {
+					return transportHistoryFixture(faultStart, 60, 75000, slices.Repeat([]uint32{tc.faultRTT}, minutes)), nil
+				}
+				// Four clients at 2/4/6/75 ms give a port median of 4 ms. Only the 75 ms client remains.
+				return transportHistoryFixture(faultStart, 60, 4000, slices.Repeat([]uint32{75000}, minutes)), nil
+			}, func(_ context.Context, _ auth.User, raw json.RawMessage) (edgeproto.SkillToolResult, error) {
+				var call struct{ Args transportSample }
+				if err := json.Unmarshal(raw, &call); err != nil {
+					return edgeproto.SkillToolResult{}, err
+				}
+				scriptArgs = call.Args
+				rtt := float64(tc.faultRTT) / 1000
+				output, _ := json.Marshal(map[string]any{"source": "ss", "status": "ok", "matched": 1, "rtt_ms": rtt, "min_rtt_ms": 75})
+				return edgeproto.SkillToolResult{Output: string(output)}, nil
+			})
+			req := NewRequest(Setup{Incident: inc, TCPPrefetch: m.transportPrefetch(t.Context(), inc, "", fault)})
+			model := llmtest.NewFunc(func(_ int, _ llm.Request) llmtest.Step { return gapsOnly("api") })
+			req.Model = model
+			if _, err := agent.NewMemory(nil).Run(t.Context(), req); err != nil {
+				t.Fatal(err)
+			}
+			if queried.Host != target.Host || queried.LocalPort != target.LocalPort || queried.PeerIP != tc.peer || queried.Remote != "" ||
+				scriptArgs.Direction != "server" || scriptArgs.Port != 3306 || scriptArgs.RemoteIP != tc.peer {
+				t.Fatalf("history target = %+v, script arguments = %+v", queried, scriptArgs)
+			}
+			_, message, ok := strings.Cut(allText(model.Requests()[0]), "工具 transport_check 的结论")
+			conclusion, fields, hasFields := strings.Cut(message, "\n{")
+			if !ok || !hasFields {
+				t.Fatalf("opening lacks a transport conclusion with decision fields: %s", message)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(conclusion, want) {
+					t.Errorf("conclusion lacks %q: %s", want, conclusion)
+				}
+			}
+			if tc.peer == "" && (strings.Contains(conclusion, "同链路") || strings.Contains(conclusion, "升高")) {
+				t.Errorf("port aggregation presented as a trend: %s", conclusion)
+			}
+			line, _, _ := strings.Cut(fields, "\n")
+			var verdict map[string]any
+			if err := json.Unmarshal([]byte("{"+line), &verdict); err != nil {
+				t.Fatal(err)
+			}
+			elevated, present := verdict["elevated"]
+			var wantPeer any
+			if tc.peer != "" {
+				wantPeer = tc.peer
+			}
+			if !present || elevated != tc.elevated || verdict["basis"] != tc.basis ||
+				verdict["peer_ip"] != wantPeer || verdict["corroboration_only"] != (tc.peer == "") {
+				t.Errorf("opening decision fields = %v", verdict)
+			}
+		})
+	}
+}
+
 func TestTransportTrend(t *testing.T) {
 	fault := time.Date(2026, 11, 25, 6, 10, 0, 0, time.UTC)
 	high := slices.Repeat([]uint32{300000}, 10)

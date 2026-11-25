@@ -1,6 +1,15 @@
 package edgeproto
 
-import "time"
+import (
+	"net/netip"
+	"strconv"
+	"time"
+)
+
+// TCPServerRTTKey identifies connections accepted on port from one peer IP.
+func TCPServerRTTKey(port uint16, peer netip.Addr) string {
+	return strconv.Itoa(int(port)) + "@" + peer.Unmap().String()
+}
 
 const (
 	MethodTCPInfo      = "tcp.info"

@@ -21,8 +21,8 @@ func TestTCPSampleHistoryUsesDeviceEndpointAndObservedWindow(t *testing.T) {
 		{1, from.Add(time.Minute), map[string]uint32{peer: 200}},
 		{1, fault.Add(-5 * time.Minute), map[string]uint32{peer: 300, "3306": 700}},
 		{1, fault.Add(-5*time.Minute + time.Second), map[string]uint32{peer: 100000}},
-		{1, fault.Add(-time.Minute), map[string]uint32{peer: 400, "192.0.2.45:3306": 500}},
-		{1, fault, map[string]uint32{peer: 50}},
+		{1, fault.Add(-time.Minute), map[string]uint32{peer: 400, "192.0.2.45:3306": 500, "3306@192.0.2.44": 75000, "3306@192.0.2.45": 6000}},
+		{1, fault, map[string]uint32{peer: 50, "3306@192.0.2.44": 105000}},
 		{1, fault.Add(time.Minute), map[string]uint32{peer: 60}},
 		{1, until.Add(time.Second), map[string]uint32{peer: 70}},
 		{2, fault.Add(-time.Minute), map[string]uint32{peer: 900}},
@@ -44,6 +44,10 @@ func TestTCPSampleHistoryUsesDeviceEndpointAndObservedWindow(t *testing.T) {
 		}},
 		{TCPSampleTarget{Host: "device:1", Remote: "192.0.2.45:3306"}, []TCPRTTSample{{ObservedAt: fault.Add(-time.Minute), RTTUS: 500}}},
 		{TCPSampleTarget{Host: "device:1", LocalPort: 3306}, []TCPRTTSample{{ObservedAt: fault.Add(-5 * time.Minute), RTTUS: 700}}},
+		{TCPSampleTarget{Host: "device:1", LocalPort: 3306, PeerIP: "::ffff:192.0.2.44"}, []TCPRTTSample{
+			{ObservedAt: fault.Add(-time.Minute), RTTUS: 75000}, {ObservedAt: fault, RTTUS: 105000},
+		}},
+		{TCPSampleTarget{Host: "device:1", LocalPort: 3306, PeerIP: "192.0.2.99"}, nil},
 		{TCPSampleTarget{Host: "device:2", Remote: peer}, []TCPRTTSample{{ObservedAt: fault.Add(-time.Minute), RTTUS: 900}}},
 		{TCPSampleTarget{Host: "device:1", RemotePort: 3306}, nil},
 	} {
