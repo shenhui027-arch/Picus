@@ -1,8 +1,11 @@
 import enInvestigate from '../../locales/en/investigate.json';
 import enReports from '../../locales/en/reports.json';
+import enToolsets from '../../locales/en/toolsets.json';
 import zhInvestigate from '../../locales/zh-CN/investigate.json';
 import zhReports from '../../locales/zh-CN/reports.json';
+import zhToolsets from '../../locales/zh-CN/toolsets.json';
 import zhTwReports from '../../locales/zh-TW/reports.json';
+import zhTwToolsets from '../../locales/zh-TW/toolsets.json';
 import { cleanReportConclusion, formatReportLabelParams } from './labels';
 import type {
   ActionListBlockData,
@@ -56,7 +59,12 @@ export interface ReportSummary {
   conclusion: string; // one sentence, ≤ 60 chars (zh)
   points: ReportPoint[]; // 2–3, each "assertion + number + (figure/table/evidence ref)"
   impact: string; // "scope · degree · duration"; unknown parts written as "—（…）"
-  recommendations: { text: string; risk: 'read_only' | 'approval' | 'ticket'; owner?: string; due?: string }[];
+  recommendations: {
+    text: string;
+    risk: 'read_only' | 'approval' | 'ticket' | 'immediate' | 'follow_up' | 'prevent' | 'manual';
+    owner?: string;
+    due?: string;
+  }[];
   kpis: ReportKpi[]; // 3–4, each with a comparison
 }
 
@@ -107,6 +115,16 @@ export interface ReportMeta {
   footer: string;
   figures: { number: number; caption: string }[];
   tables: { number: number; caption: string }[];
+}
+
+export interface DocTimelineRow {
+  at: number;
+  iso: string;
+  kind: string;
+  time: string;
+  label: string;
+  count: number;
+  ref?: string;
 }
 
 /** Section mapping of one template: which block goes to which numbered section, and the section's title pattern. */
@@ -221,6 +239,7 @@ export const TEMPLATE_SECTIONS: Record<string, SectionSpec[]> = {
 
 /** Export callers add these fields to the snapshot header. */
 type ResolvedHeaderExt = ResolvedHeader & {
+  headline?: string;
   status?: string;
   object?: string;
   version?: number;
@@ -260,6 +279,7 @@ function createTranslator(language: string, timezone: string) {
   const locale = language.trim();
   const isEn = /^en\b/i.test(locale);
   const reportsDict = isEn ? enReports : /^zh-TW\b/i.test(locale) ? zhTwReports : zhReports;
+  const toolsetsDict = isEn ? enToolsets : /^zh-TW\b/i.test(locale) ? zhTwToolsets : zhToolsets;
   const invDict = isEn ? enInvestigate : zhInvestigate;
 
   const lookupCounted = (dict: unknown, key: string, params?: Record<string, unknown>): string | undefined => {
@@ -301,8 +321,27 @@ function createTranslator(language: string, timezone: string) {
     return safeFallback;
   };
 
-  const toolLabel = (tool: string): string =>
-    tr(`evidence.tools.${tool}`, undefined, tr('table.values.unknown'));
+  const toolLabel = (tool: string): string => {
+    const key = (tool ?? '').trim();
+    if (!key) return tr('table.values.unknown');
+    return (
+      getNested(reportsDict, `evidence.tools.${key}`) ??
+      getNested(toolsetsDict, `tools.${key}.name`) ??
+      tr('table.values.unknown')
+    );
+  };
+
+  const evidenceStateLabel = (raw: string | undefined, hasFinding: boolean): string => {
+    const lower = (raw ?? '').trim().toLowerCase();
+    if (!lower || lower === 'unknown') {
+      return hasFinding ? tr('evidence.state.unclassified') : tr('evidence.state.unknown');
+    }
+    return (
+      getNested(reportsDict, `evidence.state.${lower}`) ??
+      getNested(reportsDict, `table.values.${lower}`) ??
+      tr('evidence.state.unknown')
+    );
+  };
 
   const statusLabel = (raw?: string): string => {
     if (!raw) return tr('doc.statuses.published');
@@ -321,7 +360,7 @@ function createTranslator(language: string, timezone: string) {
     return getNested(reportsDict, `doc.classifications.${lower}`) ?? tr('table.values.unknown');
   };
 
-  return { isEn, tr, resolveLabel, toolLabel, statusLabel, classificationLabel };
+  return { isEn, tr, resolveLabel, toolLabel, evidenceStateLabel, statusLabel, classificationLabel };
 }
 
 function formatNum(value: number, isEn: boolean, opts?: Intl.NumberFormatOptions): string {
@@ -473,6 +512,51 @@ function formatPeriodPair(startRaw: string | undefined, endRaw: string | undefin
   return single ? { start: single, end: `(${tz})` } : undefined;
 }
 
+/**
+ * Formats document timeline timestamps (HH:mm when all events share one day, MM-DD HH:mm when
+ * spanning multiple days) and merges consecutive identical entries occurring in the same minute.
+ */
+export function prepareDocTimelineEvents(
+  events: { at: number; kind: string; label: string; ref?: string }[],
+  timezone: string,
+): { sameDay: boolean; date?: string; rows: DocTimelineRow[] } {
+  const tz = safeTimezone(timezone);
+  const parsed = events.map(ev => ({
+    ev,
+    parts: dateParts(ev.at, tz),
+  }));
+  const distinctDates = new Set<string>();
+  for (const item of parsed) {
+    if (item.parts) distinctDates.add(item.parts.date);
+  }
+  const sameDay = distinctDates.size <= 1;
+  const date = distinctDates.size === 1 ? [...distinctDates][0] : undefined;
+
+  const rows: DocTimelineRow[] = [];
+  let prevMinuteKey: string | undefined;
+  for (const { ev, parts } of parsed) {
+    const label = ev.label.trim();
+    const minuteKey = parts ? `${parts.date} ${parts.time}` : String(ev.at);
+    const displayTime = parts ? (sameDay ? parts.time : `${parts.date.slice(5)} ${parts.time}`) : '—';
+    const prev = rows[rows.length - 1];
+    if (prev && prevMinuteKey === minuteKey && prev.label === label) {
+      prev.count += 1;
+      continue;
+    }
+    prevMinuteKey = minuteKey;
+    rows.push({
+      at: ev.at,
+      iso: Number.isFinite(ev.at) ? new Date(ev.at).toISOString() : '',
+      kind: ev.kind,
+      time: displayTime,
+      label,
+      count: 1,
+      ...(ev.ref ? { ref: ev.ref } : {}),
+    });
+  }
+  return { sameDay, date, rows };
+}
+
 /* ---------- Pure block localization ---------- */
 
 const legacyPanelKeys: Record<string, string> = {
@@ -600,10 +684,22 @@ function stripTrailingPunct(text: string): string {
 function compressTitle(raw: string, maxChars: number): string {
   const clean = raw.replace(/\s+/g, ' ').trim();
   if (clean.length <= maxChars) return clean;
-  const splitIdx = clean.search(/[：:；;，,。]/);
-  if (splitIdx >= 8 && splitIdx <= maxChars) {
-    return clean.slice(0, splitIdx).trim();
+  const limit = Math.min(clean.length - 1, maxChars);
+  const isDigit = (ch: string) => ch >= '0' && ch <= '9';
+  let bestSentence = -1;
+  let bestClause = -1;
+  for (let i = 8; i <= limit; i += 1) {
+    const ch = clean[i];
+    if (ch === '。' || ch === '；' || ch === ';') {
+      bestSentence = i;
+    } else if (ch === '，' || ch === '：') {
+      bestClause = i;
+    } else if ((ch === ',' || ch === ':') && !(isDigit(clean[i - 1] ?? '') && isDigit(clean[i + 1] ?? ''))) {
+      bestClause = i;
+    }
   }
+  if (bestSentence >= 8) return clean.slice(0, bestSentence).trim();
+  if (bestClause >= 8) return clean.slice(0, bestClause).trim();
   return `${clean.slice(0, maxChars - 1).trim()}…`;
 }
 
@@ -857,6 +953,30 @@ function buildKpis(
   return kpis.slice(0, 4);
 }
 
+type RecommendationRisk = ReportSummary['recommendations'][number]['risk'];
+
+function mapRecommendationRisk(rawKind?: string): RecommendationRisk {
+  switch ((rawKind ?? '').trim().toLowerCase()) {
+    case 'read_only':
+    case 'readonly':
+      return 'read_only';
+    case 'approval':
+      return 'approval';
+    case 'ticket':
+      return 'ticket';
+    case 'immediate':
+      return 'immediate';
+    case 'follow_up':
+      return 'follow_up';
+    case 'prevent':
+      return 'prevent';
+    case 'manual':
+      return 'manual';
+    default:
+      return 'follow_up';
+  }
+}
+
 function buildRecommendations(
   snapshot: PageSnapshotExt,
   allBlocks: ResolvedBlock[],
@@ -864,11 +984,9 @@ function buildRecommendations(
   const recs: ReportSummary['recommendations'] = [];
   for (const r of snapshot.header.recommendations ?? []) {
     if (!r.text?.trim()) continue;
-    const risk: 'read_only' | 'approval' | 'ticket' =
-      r.kind === 'read_only' ? 'read_only' : r.kind === 'approval' ? 'approval' : 'ticket';
     recs.push({
       text: r.text.trim(),
-      risk,
+      risk: mapRecommendationRisk(r.kind),
       ...(r.owner ? { owner: r.owner } : {}),
       ...(r.due ? { due: r.due } : {}),
     });
@@ -879,9 +997,7 @@ function buildRecommendations(
     const items = (b.data as ActionListBlockData).items ?? [];
     for (const item of items) {
       if (!item.title?.trim()) continue;
-      const risk: 'read_only' | 'approval' | 'ticket' =
-        item.kind === 'read_only' ? 'read_only' : item.kind === 'approval' ? 'approval' : 'ticket';
-      recs.push({ text: item.title.trim(), risk });
+      recs.push({ text: item.title.trim(), risk: mapRecommendationRisk(item.kind) });
       if (recs.length >= 3) return recs;
     }
   }
@@ -1132,14 +1248,55 @@ export function buildReportDoc(
 
   // 4. Cover fields.
   const kind = t.tr(`doc.kinds.${resolvedKey}`, undefined, t.tr(`templates.titles.${resolvedKey}`, undefined, t.tr('doc.kinds.default')));
-  let coverTitle = cleanReportConclusion(
-    t.resolveLabel(snap.header.title_key, snap.header.title),
-    snap.warnings,
-  ).trim();
-  if (!coverTitle || KNOWN_TEMPLATE_KEYS.has(coverTitle)) {
-    coverTitle = kind;
-  }
-  coverTitle = compressTitle(coverTitle, t.isEn ? 72 : 30);
+  const rawStatus = snap.header.status || (snap.header.verdict === 'inconclusive' ? 'inconclusive' : undefined);
+  const status = t.statusLabel(rawStatus);
+  const lowerStatus = (rawStatus ?? '').toLowerCase();
+  const isInconclusive = lowerStatus === 'inconclusive' || snap.header.verdict === 'inconclusive';
+
+  const firstCallout = localizedBlocks.find(b => b.type === 'callout');
+  const calloutPts = ((firstCallout?.data as CalloutBlockData | undefined)?.points ?? []);
+  const rawCalloutTitle = firstCallout?.title?.trim() ?? '';
+  const meaningfulCalloutTitle =
+    rawCalloutTitle &&
+    rawCalloutTitle !== t.tr('blocks.defaultTitle.callout') &&
+    rawCalloutTitle !== t.tr('pages.conclusion.title')
+      ? rawCalloutTitle
+      : '';
+  const calloutConclusion =
+    isInconclusive && meaningfulCalloutTitle === t.tr('pages.conclusion.insufficient_evidence')
+      ? t.tr('doc.cover.inconclusiveTitle')
+      : meaningfulCalloutTitle;
+
+  const genericTitleKeys = new Set(['pages.report.title', 'pages.inspection.title']);
+  const genericTitleTexts = new Set([
+    kind,
+    t.tr('pages.report.title'),
+    t.tr('pages.inspection.title'),
+    t.tr('kinds.investigation'),
+    t.tr('kinds.inspection'),
+    t.tr('kinds.brief'),
+    t.tr('kinds.conversation'),
+    t.tr(`templates.titles.${resolvedKey}`),
+    t.tr('doc.kinds.default'),
+  ]);
+  const rawHeaderTitle =
+    !snap.header.title?.trim() && snap.header.title_key && genericTitleKeys.has(snap.header.title_key)
+      ? ''
+      : cleanReportConclusion(t.resolveLabel(snap.header.title_key, snap.header.title), snap.warnings).trim();
+  const meaningfulHeaderTitle =
+    rawHeaderTitle && !KNOWN_TEMPLATE_KEYS.has(rawHeaderTitle) && !genericTitleTexts.has(rawHeaderTitle)
+      ? rawHeaderTitle
+      : '';
+  const rawHeadline = cleanReportConclusion(snap.header.headline ?? '', snap.warnings).trim();
+
+  const coverTitleSource =
+    meaningfulHeaderTitle ||
+    rawHeadline ||
+    rawSummary ||
+    calloutPts[0] ||
+    calloutConclusion ||
+    kind;
+  const coverTitle = compressTitle(coverTitleSource, t.isEn ? 72 : 30);
 
   const impactKv = bodyBlocks.find(b => b.key === 'impact' && b.type === 'kv');
   const kvObject = ((impactKv?.data as KvBlockData | undefined)?.pairs ?? []).find(
@@ -1195,15 +1352,12 @@ export function buildReportDoc(
 
   const reportNo = deriveReportNo(snap, resolvedKey, generatedIso, tz);
   const version = `v${snap.header.version ?? 1}`;
-  const rawStatus = snap.header.status || (snap.header.verdict === 'inconclusive' ? 'inconclusive' : undefined);
-  const status = t.statusLabel(rawStatus);
   const confirmedBy = snap.header.confirmed_by?.trim() || undefined;
   const confirmedStamp = formatAbsDateTime(snap.header.confirmed_at, tz);
   const confirmedAt = confirmedStamp ? `${confirmedStamp} (${tz})` : undefined;
   const generatedBy = snap.header.generated_by?.trim() || t.tr('doc.cover.generatedByDefault');
   const classification = t.classificationLabel(snap.header.classification);
 
-  const lowerStatus = (rawStatus ?? '').toLowerCase();
   const isAiUnconfirmed =
     lowerStatus === 'awaiting_review' ||
     lowerStatus === 'inconclusive' ||
@@ -1227,12 +1381,11 @@ export function buildReportDoc(
   };
 
   // 5. Executive Summary.
-  const firstCallout = localizedBlocks.find(b => b.type === 'callout');
-  const calloutPts = ((firstCallout?.data as CalloutBlockData | undefined)?.points ?? []);
   const conclusionText =
     rawSummary ||
+    rawHeadline ||
     calloutPts[0] ||
-    (firstCallout?.title && firstCallout.title !== t.tr('blocks.defaultTitle.callout') ? firstCallout.title : '') ||
+    calloutConclusion ||
     coverTitle;
 
   const points: ReportPoint[] = [];
@@ -1284,15 +1437,23 @@ export function buildReportDoc(
     const rows = ((evBlock.data ?? {}) as EvidenceBlockData).rows ?? [];
     for (const row of rows) {
       const count = row.count ?? row.refs?.length ?? 1;
-      if (row.state === 'normal') {
+      const normState = (row.state ?? '').trim().toLowerCase();
+      if (normState === 'normal') {
         normalCount += count;
         continue;
       }
-      if (row.state === 'empty') {
+      if (normState === 'empty' || normState === 'no_data' || normState === 'nodata') {
         emptyCount += count;
         continue;
       }
-      const stateLabel = t.tr(`evidence.state.${row.state}`, undefined, t.tr('evidence.state.unknown'));
+      const hasFinding = Boolean(
+        row.finding_key ||
+          row.finding?.trim() ||
+          row.observation ||
+          row.observed_counts ||
+          row.summary?.trim(),
+      );
+      const stateLabel = t.evidenceStateLabel(row.state, hasFinding);
       appendixBItems.push({
         id: row.ref || `B-${appendixBItems.length + 1}`,
         title: `${t.toolLabel(row.tool)} · ${stateLabel}`,

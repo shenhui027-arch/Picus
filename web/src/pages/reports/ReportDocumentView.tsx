@@ -18,11 +18,11 @@ import {
   LogExcerptBlock,
   RankingBlock,
   SparklineBlock,
-  TimelineBlock,
   TopologyBlock,
 } from './blocks/VisualBlocks';
 import { formatMetricValue } from './format';
-import type { ReportDoc, ReportFigure, ReportSection, ReportTable } from './reportDoc';
+import { usePageLabels } from './labels';
+import { prepareDocTimelineEvents, type ReportDoc, type ReportFigure, type ReportSection, type ReportTable } from './reportDoc';
 import type {
   ActionListBlockData,
   CalloutBlockData,
@@ -51,7 +51,7 @@ function escapeCssString(raw: string): string {
 }
 
 function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
-  const shortTitle = escapeCssString(doc.cover.title);
+  const shortTitle = escapeCssString(doc.meta.header.split(' · ')[0] || doc.cover.title);
   const headerRight = escapeCssString(`${doc.cover.classification} · ${doc.cover.status}`);
   const footerLeft = escapeCssString(`Picus · ${doc.cover.reportNo} · ${doc.cover.version}`);
   const footerMid = escapeCssString(doc.meta.footer.split(' · ').slice(3).join(' · '));
@@ -110,6 +110,12 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
     padding-top: 4pt;
     vertical-align: top;
   }
+}
+
+@page :first {
+  margin: 20mm 18mm 20mm 18mm;
+  @top-left { content: none; border: none; }
+  @top-right { content: none; border: none; }
 }
 
 @page cover {
@@ -234,6 +240,80 @@ function DocumentTable({ tbl }: { tbl: ReportTable }) {
   );
 }
 
+function timelineDotTone(kind: string): string {
+  switch (kind) {
+    case 'first_alert':
+    case 'alert':
+    case 'alert_fired':
+    case 'alert_fired_created':
+      return 'is-bad';
+    case 'onset':
+    case 'root_cause':
+    case 'restart':
+      return 'is-warn';
+    case 'recovery':
+    case 'resolved':
+    case 'alert_recovered':
+      return 'is-ok';
+    case 'investigation_started':
+    case 'investigation_finished':
+      return 'is-accent';
+    default:
+      return 'is-info';
+  }
+}
+
+function DocumentTimeline({ data }: { data: TimelineBlockData }) {
+  const { t } = useTranslation('reports');
+  const { resolveTimelineEvent } = usePageLabels();
+  const { timezone } = usePageRenderContext();
+  const events = data.events ?? [];
+  if (events.length === 0) {
+    return <p className="report-doc-muted">{t('blocks.missingData')}</p>;
+  }
+
+  const fallback = t('table.values.unknown');
+  const resolved = events.map(ev => ({
+    at: ev.at,
+    kind: ev.kind,
+    label: resolveTimelineEvent(ev, fallback),
+    ref: ev.ref,
+  }));
+  const { sameDay, date, rows } = prepareDocTimelineEvents(resolved, timezone || 'UTC');
+
+  return (
+    <div className="report-doc-timeline-wrap">
+      {sameDay && date && (
+        <div className="report-doc-timeline-date report-doc-tabular">{date}</div>
+      )}
+      <ol className="report-doc-timeline">
+        {rows.map((row, idx) => (
+          <li key={`${row.at}-${idx}`} className="report-doc-timeline-item">
+            <span aria-hidden className={cx('report-doc-timeline-dot', timelineDotTone(row.kind))} />
+            <time
+              dateTime={row.iso}
+              className={cx('report-doc-timeline-time', !sameDay && 'is-cross-day')}
+            >
+              {row.time}
+            </time>
+            <span className="report-doc-timeline-label">
+              <span>{row.label}</span>
+              {row.count > 1 && (
+                <span className="report-doc-timeline-count">
+                  {t('doc.timeline.repeatCount', { count: row.count })}
+                </span>
+              )}
+            </span>
+          </li>
+        ))}
+      </ol>
+      {(data.omitted ?? 0) > 0 && (
+        <p className="report-doc-muted">{t('timeline.omitted', { count: data.omitted })}</p>
+      )}
+    </div>
+  );
+}
+
 function DocumentBlock({ block }: { block: ResolvedBlock }) {
   const data = block.data ?? {};
   return (
@@ -241,7 +321,7 @@ function DocumentBlock({ block }: { block: ResolvedBlock }) {
       {block.title && block.type !== 'callout' && (
         <h3 className="report-doc-block-title">{block.title}</h3>
       )}
-      {block.type === 'timeline' && <TimelineBlock data={data as TimelineBlockData} />}
+      {block.type === 'timeline' && <DocumentTimeline data={data as TimelineBlockData} />}
       {block.type === 'kv' && <KvBlock data={data as KvBlockData} interpolations={block.interpolations} />}
       {block.type === 'checklist' && <ChecklistBlock data={data as ChecklistBlockData} interpolations={block.interpolations} />}
       {block.type === 'text' && <TextBlock data={data as TextBlockData} refs={block.refs} interpolations={block.interpolations} />}
@@ -359,7 +439,7 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
 
         {/* Fixed-position running header/footer fallback for engines without CSS page margin boxes */}
         <header className="report-doc-running-header" aria-hidden="true">
-          <span>{doc.cover.title}</span>
+          <span>{doc.meta.header.split(' · ')[0] || doc.cover.title}</span>
           <span>{`${doc.cover.classification} · ${doc.cover.status}`}</span>
         </header>
         <footer className="report-doc-running-footer">{doc.meta.footer}</footer>
@@ -528,49 +608,56 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
                 </h2>
 
                 {app.letter === 'A' ? (
-                  <table className="report-doc-appendix-table">
-                    <thead>
-                      <tr>
-                        <th>{t('doc.appendix.colId')}</th>
-                        <th>{t('doc.appendix.colSource')}</th>
-                        <th>{t('doc.appendix.colWindow')}</th>
-                        <th>{t('doc.appendix.colQuery')}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {app.items.map(item => (
-                        <tr key={item.id}>
-                          <td className="report-doc-tabular">{item.id}</td>
-                          <td>
-                            <div className="report-doc-app-item-title">{item.title}</div>
-                            <div className="report-doc-app-item-sub">{item.body}</div>
-                          </td>
-                          <td className="report-doc-tabular">{item.window || '—'}</td>
-                          <td>
-                            {item.query ? (
-                              <code className="report-doc-query">{item.query}</code>
-                            ) : (
-                              <span className="report-doc-muted">{t('doc.appendix.noQuery')}</span>
-                            )}
-                          </td>
+                  <>
+                    {app.items.some(item => !item.query) && (
+                      <p className="report-doc-appendix-note">{t('doc.appendix.noQueryNote')}</p>
+                    )}
+                    <table className="report-doc-appendix-table">
+                      <thead>
+                        <tr>
+                          <th className="report-doc-id-col">{t('doc.appendix.colId')}</th>
+                          <th>{t('doc.appendix.colSource')}</th>
+                          <th className="report-doc-window-col">{t('doc.appendix.colWindow')}</th>
+                          <th>{t('doc.appendix.colQuery')}</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {app.items.map(item => (
+                          <tr key={item.id}>
+                            <td className="report-doc-id-col report-doc-tabular">{item.id}</td>
+                            <td>
+                              <div className="report-doc-app-item-title">{item.title}</div>
+                              <div className="report-doc-app-item-sub">{item.body}</div>
+                            </td>
+                            <td className="report-doc-window-col report-doc-tabular">{item.window || '—'}</td>
+                            <td>
+                              {item.query ? (
+                                <code className="report-doc-query">{item.query}</code>
+                              ) : (
+                                <span className="report-doc-muted">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </>
                 ) : (
                   <table className="report-doc-appendix-table">
                     <thead>
                       <tr>
-                        <th>{t('doc.appendix.colId')}</th>
-                        <th>{app.letter === 'B' ? t('doc.appendix.colStatus') : t('doc.appendix.colSource')}</th>
+                        <th className="report-doc-id-col">{t('doc.appendix.colId')}</th>
+                        <th className="report-doc-status-col">
+                          {app.letter === 'B' ? t('doc.appendix.colStatus') : t('doc.appendix.colSource')}
+                        </th>
                         <th>{app.letter === 'B' ? t('doc.appendix.colFinding') : t('doc.appendix.colDetail')}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {app.items.map(item => (
                         <tr key={item.id}>
-                          <td className="report-doc-tabular">{item.id}</td>
-                          <td>{item.title}</td>
+                          <td className="report-doc-id-col report-doc-tabular">{item.id}</td>
+                          <td className="report-doc-status-col">{item.title}</td>
                           <td>{item.body}</td>
                         </tr>
                       ))}

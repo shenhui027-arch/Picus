@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { formatExportFileName } from './exportHtml';
-import { buildReportDoc, TEMPLATE_SECTIONS } from './reportDoc';
+import { buildReportDoc, prepareDocTimelineEvents, TEMPLATE_SECTIONS } from './reportDoc';
 import type { PageSnapshot } from './types';
 
 vi.mock('../../i18n', async () => ({
@@ -463,5 +463,242 @@ describe('reportDoc', () => {
     expect(doc.sections.map(s => s.number)).toEqual(['1', '2']);
     expect(doc.sections[0].tables).toHaveLength(1);
     expect(doc.sections[0].tables[0].number).toBe(1);
+  });
+
+  it('derives cover title from headline/summary/conclusion instead of generic pages.report.title and preserves timestamp colons', () => {
+    const baseBlocks: PageSnapshot['blocks'] = [
+      {
+        type: 'callout',
+        key: 'conclusion',
+        width: 'two-thirds',
+        state: 'ok',
+        title_key: 'pages.conclusion.insufficient_evidence',
+        data: { tone: 'warn', points: [] },
+      },
+    ];
+
+    // 1) header.headline wins when header.title is empty + generic title_key
+    const withHeadline = buildReportDoc(
+      {
+        timezone: 'Asia/Shanghai',
+        header: {
+          title: '',
+          title_key: 'pages.report.title',
+          ...({ headline: 'ruoyi 在 21:48–21:56 延迟升高，基线不足未能确定根因' } as Record<string, unknown>),
+          verdict: 'inconclusive',
+        },
+        sources: [],
+        blocks: baseBlocks,
+      },
+      'rca-investigation',
+      'zh-CN',
+      'Asia/Shanghai',
+    );
+    expect(withHeadline.cover.kind).toBe('根因调查报告');
+    expect(withHeadline.cover.title).not.toBe('调查报告');
+    expect(withHeadline.cover.title).toContain('21:48–21:56');
+    expect(withHeadline.cover.title).toBe('ruoyi 在 21:48–21:56 延迟升高');
+
+    // 2) header.summary wins over inconclusive callout when headline is absent
+    const withSummary = buildReportDoc(
+      {
+        timezone: 'Asia/Shanghai',
+        header: {
+          title: '',
+          title_key: 'pages.report.title',
+          summary: 'ruoyi 在 19:43–19:56 出现延迟升高，但缺少 node 指标。',
+          verdict: 'inconclusive',
+        },
+        sources: [],
+        blocks: baseBlocks,
+      },
+      'rca-investigation',
+      'zh-CN',
+      'Asia/Shanghai',
+    );
+    expect(withSummary.cover.title).toBe('ruoyi 在 19:43–19:56 出现延迟升高');
+
+    // 3) inconclusive callout expands to cover conclusion when title/headline/summary are empty
+    const inconclusiveOnly = buildReportDoc(
+      {
+        timezone: 'Asia/Shanghai',
+        header: {
+          title: '',
+          title_key: 'pages.report.title',
+          verdict: 'inconclusive',
+        },
+        sources: [],
+        blocks: baseBlocks,
+      },
+      'rca-investigation',
+      'zh-CN',
+      'Asia/Shanghai',
+    );
+    expect(inconclusiveOnly.cover.title).toBe('未能确定根因：证据不足');
+
+    const inconclusiveEn = buildReportDoc(
+      {
+        timezone: 'UTC',
+        header: {
+          title: '',
+          title_key: 'pages.report.title',
+          verdict: 'inconclusive',
+        },
+        sources: [],
+        blocks: baseBlocks,
+      },
+      'rca-investigation',
+      'en',
+      'UTC',
+    );
+    expect(inconclusiveEn.cover.title).toBe('Inconclusive: insufficient evidence');
+
+    // 4) falls back to report kind when no conclusion exists anywhere
+    const noConclusion = buildReportDoc(
+      {
+        timezone: 'Asia/Shanghai',
+        header: { title: '', title_key: 'pages.report.title' },
+        sources: [],
+        blocks: [],
+      },
+      'rca-investigation',
+      'zh-CN',
+      'Asia/Shanghai',
+    );
+    expect(noConclusion.cover.title).toBe('根因调查报告');
+  });
+
+  it('formats same-day vs cross-day timeline timestamps and merges consecutive identical minute+label entries', () => {
+    const t1943 = Date.parse('2026-11-23T11:43:10.000Z'); // 19:43 Asia/Shanghai
+    const t1954 = Date.parse('2026-11-23T11:54:05.000Z'); // 19:54
+    const t1954b = Date.parse('2026-11-23T11:54:40.000Z'); // 19:54 same minute
+    const t1955 = Date.parse('2026-11-23T11:55:10.000Z'); // 19:55 different minute
+
+    const sameDayRes = prepareDocTimelineEvents(
+      [
+        { at: t1943, kind: 'onset', label: '异常最早变化' },
+        { at: t1954, kind: 'window_end', label: '窗口续采' },
+        { at: t1954b, kind: 'window_end', label: '窗口续采' },
+        { at: t1954b, kind: 'window_end', label: '窗口续采' },
+        { at: t1955, kind: 'window_end', label: '窗口续采' },
+        { at: t1955, kind: 'investigation_finished', label: '结束调查' },
+        { at: t1955, kind: 'window_end', label: '窗口续采' },
+      ],
+      'Asia/Shanghai',
+    );
+
+    expect(sameDayRes.sameDay).toBe(true);
+    expect(sameDayRes.date).toBe('2026-11-23');
+    expect(sameDayRes.rows.map(r => ({ time: r.time, label: r.label, count: r.count }))).toEqual([
+      { time: '19:43', label: '异常最早变化', count: 1 },
+      { time: '19:54', label: '窗口续采', count: 3 },
+      { time: '19:55', label: '窗口续采', count: 1 },
+      { time: '19:55', label: '结束调查', count: 1 },
+      { time: '19:55', label: '窗口续采', count: 1 },
+    ]);
+
+    const crossDayRes = prepareDocTimelineEvents(
+      [
+        { at: Date.parse('2026-11-23T15:55:00.000Z'), kind: 'onset', label: 'Start' }, // 23:55
+        { at: Date.parse('2026-11-23T16:05:00.000Z'), kind: 'recovery', label: 'End' }, // 11-24 00:05
+      ],
+      'Asia/Shanghai',
+    );
+    expect(crossDayRes.sameDay).toBe(false);
+    expect(crossDayRes.date).toBeUndefined();
+    expect(crossDayRes.rows.map(r => r.time)).toEqual(['11-23 23:55', '11-24 00:05']);
+  });
+
+  it('resolves Appendix A/B tool names and evidence states and maps recommendation risk kinds accurately', () => {
+    const snap: PageSnapshot = {
+      timezone: 'Asia/Shanghai',
+      header: {
+        title: 'ruoyi 延迟排查未得出结论',
+        ...({
+          recommendations: [
+            { text: '立即检查连接池', kind: 'immediate' },
+            { text: '补充 node 监控', kind: 'follow_up' },
+            { text: '增加长稳基线', kind: 'prevent' },
+          ],
+        } as Record<string, unknown>),
+      },
+      sources: [
+        { ref: 'E1', kind: 'get_trace', min_role: 'viewer' },
+        { ref: 'E2', kind: 'log_overview', min_role: 'viewer' },
+        { ref: 'E3', kind: 'service_anomalies', min_role: 'viewer' },
+        { ref: 'E4', kind: 'trace_error_summary', min_role: 'viewer' },
+      ],
+      blocks: [
+        {
+          type: 'evidence',
+          key: 'evidence',
+          width: 'full',
+          state: 'ok',
+          data: {
+            rows: [
+              { ref: 'E1', tool: 'get_trace', finding: '慢调用链', state: 'unknown' },
+              { ref: 'E2', tool: 'log_overview', finding: '11 个模板有变化', state: 'OK' },
+              { ref: 'E3', tool: 'service_anomalies', finding: '已观测起点', state: 'observed' },
+              { ref: 'E4', tool: 'trace_error_summary', finding: '调用链报错', state: 'abnormal' },
+              { ref: 'E5', tool: 'query_promql', finding: '部分扫描', state: 'partial_scan' },
+              { ref: 'E6', tool: 'query_logql', finding: '多作用域', state: 'ambiguous_scope' },
+              { ref: 'E7', tool: 'query_devices', finding: '无记录', state: 'not_found' },
+              { ref: 'E8', tool: 'get_service_overview', finding: '服务降级', state: 'degraded' },
+              { ref: 'E9', tool: 'query_incidents', finding: '告警中', state: 'warn' },
+              { ref: 'E10', tool: 'get_rca_candidates', finding: '缺失', state: 'missing' },
+              { ref: 'E11', tool: 'query_promql', finding: '执行出错', state: 'error' },
+              { ref: 'E12', tool: 'query_promql', finding: '', state: 'unknown' },
+              { ref: 'E13', tool: 'query_promql', finding: '正常', state: 'normal' },
+              { ref: 'E14', tool: 'query_promql', finding: '空', state: 'empty' },
+              { ref: 'E15', tool: 'query_promql', finding: '新状态', state: 'future_unmapped_state' },
+            ],
+          },
+        },
+        {
+          type: 'action_list',
+          key: 'actions',
+          width: 'full',
+          state: 'ok',
+          data: {
+            items: [
+              { kind: 'readonly', title: '只读核查' },
+              { kind: 'approval', title: '审批清理' },
+              { kind: 'ticket', title: '提工单' },
+            ],
+          },
+        },
+      ],
+    };
+
+    const zhDoc = buildReportDoc(snap, 'rca-investigation', 'zh-CN', 'Asia/Shanghai');
+    expect(zhDoc.summary.recommendations.map(r => r.risk)).toEqual(['immediate', 'follow_up', 'prevent']);
+
+    const appA = zhDoc.appendices.find(a => a.letter === 'A')!;
+    expect(appA.items.map(i => i.body)).toEqual(['调用链详情', '日志变化概览', '指标异常起点', '调用链错误汇总']);
+
+    const appB = zhDoc.appendices.find(a => a.letter === 'B')!;
+    expect(appB.items.map(i => i.title)).toEqual([
+      '调用链详情 · 未判定',
+      '日志变化概览 · 已观测',
+      '指标异常起点 · 已观测',
+      '调用链错误汇总 · 异常',
+      '指标查询 · 部分覆盖',
+      '日志查询 · 作用域待定',
+      '设备查询 · 未找到对象',
+      '服务健康概览 · 降级',
+      '事件查询 · 告警',
+      '根因候选 · 缺失',
+      '指标查询 · 执行失败',
+      '指标查询 · 未知',
+      '指标查询 · 未知',
+      '正常',
+      '无结果',
+    ]);
+
+    const enDoc = buildReportDoc(snap, 'rca-investigation', 'en', 'UTC');
+    const enAppB = enDoc.appendices.find(a => a.letter === 'B')!;
+    expect(enAppB.items[0].title).toBe('Trace detail · Unclassified');
+    expect(enAppB.items[4].title).toBe('Metric query · Partial scan');
+    expect(enAppB.items[11].title).toBe('Metric query · Unknown');
   });
 });

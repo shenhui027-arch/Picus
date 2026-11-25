@@ -450,9 +450,21 @@
   "evidence": {
     "state": {
       "ok": "已观测",
+      "observed": "已观测",
       "abnormal": "异常",
       "normal": "正常",
       "empty": "无结果",
+      "no_data": "无结果",
+      "nodata": "无结果",
+      "not_found": "未找到对象",
+      "warn": "告警",
+      "warning": "告警",
+      "degraded": "降级",
+      "partial": "部分覆盖",
+      "partial_scan": "部分覆盖",
+      "ambiguous_scope": "作用域待定",
+      "missing": "缺失",
+      "unclassified": "未判定",
       "unknown": "未知",
       "error": "执行失败"
     },
@@ -471,12 +483,35 @@
       "query_promql": "指标查询",
       "query_traces": "链路检索",
       "search_traces": "链路检索",
+      "get_trace": "调用链详情",
+      "trace_error_summary": "调用链错误汇总",
       "query_logql": "日志查询",
       "log_stats": "日志统计",
+      "log_overview": "日志变化概览",
       "log_samples": "日志样本",
+      "service_anomalies": "指标异常起点",
+      "get_metric_capabilities": "指标口径",
+      "query_devices": "设备查询",
+      "query_incidents": "事件查询",
+      "similar_incidents": "相似历史事件",
+      "search_knowledge": "知识库检索",
+      "read_knowledge": "知识库文档",
       "get_topology": "依赖拓扑",
+      "topology": "依赖拓扑",
+      "query_kube": "Kubernetes 查询",
       "get_restarts": "重启记录",
-      "get_rca_candidates": "根因候选"
+      "get_host_security": "主机安全",
+      "get_rca_candidates": "根因候选",
+      "propose_action": "处置建议",
+      "get_action_status": "处置状态",
+      "run_skill_tool": "技能工具",
+      "concurrent_alerts": "同期告警",
+      "read_only_action": "只读排查命令",
+      "approval": "审批单",
+      "alert": "告警记录",
+      "change": "变更记录",
+      "tcp_info": "TCP 探测",
+      "disk_usage": "磁盘占用"
     },
     "counts": {
       "series": "{{value}} 条指标序列",
@@ -872,7 +907,8 @@
       "status": "状态",
       "classificationDefault": "内部",
       "generatedByDefault": "Picus",
-      "aiUnconfirmed": "AI 生成，待人工确认"
+      "aiUnconfirmed": "AI 生成，待人工确认",
+      "inconclusiveTitle": "未能确定根因：证据不足"
     },
     "summary": {
       "title": "执行摘要",
@@ -884,7 +920,11 @@
       "risk": {
         "read_only": "只读",
         "approval": "需审批",
-        "ticket": "需工单"
+        "ticket": "需工单",
+        "immediate": "优先处置",
+        "follow_up": "后续核查",
+        "prevent": "长期改进",
+        "manual": "人工核查"
       }
     },
     "kpi": {
@@ -916,6 +956,9 @@
       "prefix": "表 {{number}}",
       "continued": "表 {{number}}（续）",
       "defaultCaption": "明细数据表"
+    },
+    "timeline": {
+      "repeatCount": "×{{count}}"
     },
     "sections": {
       "phenomenon": "异常现象与时间线",
@@ -975,6 +1018,7 @@
       "samplesLabel": "样本 {{count}}",
       "fetchedLabel": "取数 {{time}}",
       "noQuery": "平台聚合口径（无独立查询语句）",
+      "noQueryNote": "未列查询语句的条目为平台聚合口径。",
       "normalFolded": "正常证据 {{count}} 项（已合并）",
       "emptyFolded": "空结果 {{count}} 项（已合并）",
       "unconfirmedTitle": "人工确认状态",

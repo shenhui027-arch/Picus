@@ -450,9 +450,21 @@
   "evidence": {
     "state": {
       "ok": "已觀測",
+      "observed": "已觀測",
       "abnormal": "異常",
       "normal": "正常",
       "empty": "無結果",
+      "no_data": "無結果",
+      "nodata": "無結果",
+      "not_found": "未找到物件",
+      "warn": "告警",
+      "warning": "告警",
+      "degraded": "降級",
+      "partial": "部分覆蓋",
+      "partial_scan": "部分覆蓋",
+      "ambiguous_scope": "作用域待定",
+      "missing": "缺失",
+      "unclassified": "未判定",
       "unknown": "未知",
       "error": "執行失敗"
     },
@@ -471,12 +483,35 @@
       "query_promql": "指標查詢",
       "query_traces": "鏈路檢索",
       "search_traces": "鏈路檢索",
+      "get_trace": "呼叫鏈詳情",
+      "trace_error_summary": "呼叫鏈錯誤彙總",
       "query_logql": "日誌查詢",
       "log_stats": "日誌統計",
+      "log_overview": "日誌變化概覽",
       "log_samples": "日誌樣本",
+      "service_anomalies": "指標異常起點",
+      "get_metric_capabilities": "指標口徑",
+      "query_devices": "裝置查詢",
+      "query_incidents": "事件查詢",
+      "similar_incidents": "相似歷史事件",
+      "search_knowledge": "知識庫檢索",
+      "read_knowledge": "知識庫文件",
       "get_topology": "依賴拓撲",
+      "topology": "依賴拓撲",
+      "query_kube": "Kubernetes 查詢",
       "get_restarts": "重啟記錄",
-      "get_rca_candidates": "根因候選"
+      "get_host_security": "主機安全",
+      "get_rca_candidates": "根因候選",
+      "propose_action": "處置建議",
+      "get_action_status": "處置狀態",
+      "run_skill_tool": "技能工具",
+      "concurrent_alerts": "同期告警",
+      "read_only_action": "只讀排查命令",
+      "approval": "審批單",
+      "alert": "告警記錄",
+      "change": "變更記錄",
+      "tcp_info": "TCP 探測",
+      "disk_usage": "磁碟佔用"
     },
     "counts": {
       "series": "{{value}} 條指標序列",
@@ -872,7 +907,8 @@
       "status": "狀態",
       "classificationDefault": "內部",
       "generatedByDefault": "Picus",
-      "aiUnconfirmed": "AI 生成，待人工確認"
+      "aiUnconfirmed": "AI 生成，待人工確認",
+      "inconclusiveTitle": "未能確定根因：證據不足"
     },
     "summary": {
       "title": "執行摘要",
@@ -884,7 +920,11 @@
       "risk": {
         "read_only": "只讀",
         "approval": "需審批",
-        "ticket": "需工單"
+        "ticket": "需工單",
+        "immediate": "優先處置",
+        "follow_up": "後續核查",
+        "prevent": "長期改進",
+        "manual": "人工核查"
       }
     },
     "kpi": {
@@ -916,6 +956,9 @@
       "prefix": "表 {{number}}",
       "continued": "表 {{number}}（續）",
       "defaultCaption": "明細資料表"
+    },
+    "timeline": {
+      "repeatCount": "×{{count}}"
     },
     "sections": {
       "phenomenon": "異常現象與時間線",
@@ -975,6 +1018,7 @@
       "samplesLabel": "樣本 {{count}}",
       "fetchedLabel": "取數 {{time}}",
       "noQuery": "平台聚合口徑（無獨立查詢語句）",
+      "noQueryNote": "未列查詢語句的條目為平台聚合口徑。",
       "normalFolded": "正常證據 {{count}} 項（已合併）",
       "emptyFolded": "空結果 {{count}} 項（已合併）",
       "unconfirmedTitle": "人工確認狀態",

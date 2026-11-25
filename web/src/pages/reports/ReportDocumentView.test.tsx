@@ -279,4 +279,182 @@ describe('ReportDocumentView', () => {
     expect(html).not.toMatch(/[\u4e00-\u9fff]/);
     expect(html).not.toContain('<button');
   });
+
+  it('renders inconclusive cover conclusion instead of generic title and maps follow_up risk tag', () => {
+    const snap: PageSnapshot = {
+      timezone: 'Asia/Shanghai',
+      header: {
+        title: '',
+        title_key: 'pages.report.title',
+        verdict: 'inconclusive',
+        ...({
+          status: 'inconclusive',
+          object: 'ruoyi',
+          recommendations: [{ text: '采集 TCP RTT 基线', kind: 'follow_up' }],
+        } as Record<string, unknown>),
+      },
+      sources: [],
+      blocks: [
+        {
+          type: 'callout',
+          key: 'conclusion',
+          width: 'two-thirds',
+          state: 'ok',
+          title_key: 'pages.conclusion.insufficient_evidence',
+          data: { tone: 'warn', points: [] },
+        },
+      ],
+    };
+
+    const html = renderDocHtml(snap, 'rca-investigation', 'zh-CN', 'Asia/Shanghai');
+    expect(html).toContain('<div class="report-doc-kind">根因调查报告</div>');
+    expect(html).toContain('<h1 class="report-doc-title">未能确定根因：证据不足</h1>');
+    expect(html).not.toContain('<h1 class="report-doc-title">调查报告</h1>');
+    expect(html).toContain('>后续核查<');
+    expect(html).not.toContain('>需工单<');
+    expect(html).toContain('@page :first');
+  });
+
+  it('renders compact document timeline with same-day HH:mm, merged consecutive repeats, and cross-day MM-DD HH:mm', () => {
+    const sameDaySnap: PageSnapshot = {
+      timezone: 'Asia/Shanghai',
+      header: { title: 'ruoyi 延迟排查' },
+      sources: [],
+      blocks: [
+        {
+          type: 'timeline',
+          key: 'timeline',
+          title: '时间线',
+          width: 'one-third',
+          state: 'ok',
+          data: {
+            events: [
+              { at: Date.parse('2026-11-23T11:43:00Z'), kind: 'onset', label: '异常最早变化' },
+              { at: Date.parse('2026-11-23T11:54:00Z'), kind: 'window_end', label: '窗口续采' },
+              { at: Date.parse('2026-11-23T11:54:20Z'), kind: 'window_end', label: '窗口续采' },
+              { at: Date.parse('2026-11-23T11:54:40Z'), kind: 'window_end', label: '窗口续采' },
+            ],
+          },
+        },
+      ],
+    };
+    const sameHtml = renderDocHtml(sameDaySnap, 'rca-investigation', 'zh-CN', 'Asia/Shanghai');
+    expect(sameHtml).toContain('report-doc-timeline-date');
+    expect(sameHtml).toContain('2026-11-23');
+    expect(sameHtml).toContain('>19:43<');
+    expect(sameHtml).toContain('>19:54<');
+    expect(sameHtml).toContain('report-doc-timeline-count');
+    expect(sameHtml).toContain('×3');
+    expect(sameHtml).not.toContain('report-doc-timeline-time is-cross-day');
+
+    const crossDaySnap: PageSnapshot = {
+      timezone: 'Asia/Shanghai',
+      header: { title: '跨天事件' },
+      sources: [],
+      blocks: [
+        {
+          type: 'timeline',
+          key: 'timeline',
+          title: '时间线',
+          width: 'one-third',
+          state: 'ok',
+          data: {
+            events: [
+              { at: Date.parse('2026-11-23T15:55:00Z'), kind: 'onset', label: '开始' },
+              { at: Date.parse('2026-11-23T16:05:00Z'), kind: 'recovery', label: '恢复' },
+            ],
+          },
+        },
+      ],
+    };
+    const crossHtml = renderDocHtml(crossDaySnap, 'rca-investigation', 'zh-CN', 'Asia/Shanghai');
+    expect(crossHtml).toContain('report-doc-timeline-time is-cross-day');
+    expect(crossHtml).toContain('>11-23 23:55<');
+    expect(crossHtml).toContain('>11-24 00:05<');
+  });
+
+  it('renders Appendix A aggregate note once instead of repeating row copy, applies nowrap ID col, and resolves Appendix B states', () => {
+    const snapWithAggregate: PageSnapshot = {
+      timezone: 'Asia/Shanghai',
+      header: { title: 'ruoyi 排查' },
+      sources: [
+        { ref: 'E1', kind: 'get_trace', min_role: 'viewer' },
+        {
+          ref: 'E2',
+          kind: 'query_traces',
+          min_role: 'viewer',
+          meta: { query: '{ resource.service.name = "ruoyi" }' },
+        },
+      ],
+      blocks: [
+        {
+          type: 'evidence',
+          key: 'evidence',
+          width: 'full',
+          state: 'ok',
+          data: {
+            rows: [
+              { ref: 'E1', tool: 'get_trace', finding: '耗时 3941 ms', state: 'unknown' },
+              { ref: 'E2', tool: 'query_traces', finding: '出现报错', state: 'abnormal' },
+              { ref: 'E3', tool: 'query_promql', finding: '', state: 'unmapped_state_xyz' },
+            ],
+          },
+        },
+      ],
+    };
+
+    const zhHtml = renderDocHtml(snapWithAggregate, 'rca-investigation', 'zh-CN', 'Asia/Shanghai');
+    expect(zhHtml).toContain('report-doc-appendix-note');
+    expect(zhHtml).toContain('未列查询语句的条目为平台聚合口径。');
+    expect(zhHtml).not.toContain('平台聚合口径（无独立查询语句）');
+    expect(zhHtml).toContain('report-doc-id-col');
+    expect(zhHtml).toContain('调用链详情 · 未判定');
+    expect(zhHtml).toContain('链路检索 · 异常');
+    expect(zhHtml).toContain('指标查询 · 未知');
+
+    const enSnapWithAggregate: PageSnapshot = {
+      timezone: 'UTC',
+      header: { title: 'ruoyi trace check' },
+      sources: [
+        { ref: 'E1', kind: 'get_trace', min_role: 'viewer' },
+        {
+          ref: 'E2',
+          kind: 'query_traces',
+          min_role: 'viewer',
+          meta: { query: '{ resource.service.name = "ruoyi" }' },
+        },
+      ],
+      blocks: [
+        {
+          type: 'evidence',
+          key: 'evidence',
+          width: 'full',
+          state: 'ok',
+          data: {
+            rows: [
+              { ref: 'E1', tool: 'get_trace', finding: 'Duration 3941 ms', state: 'unknown' },
+              { ref: 'E2', tool: 'query_traces', finding: 'Error span observed', state: 'abnormal' },
+              { ref: 'E3', tool: 'query_promql', finding: '', state: 'unmapped_state_xyz' },
+            ],
+          },
+        },
+      ],
+    };
+
+    const enHtml = renderDocHtml(enSnapWithAggregate, 'rca-investigation', 'en', 'UTC');
+    expect(enHtml).toContain('Entries without a query use platform-aggregated definitions.');
+    expect(enHtml).toContain('Trace detail · Unclassified');
+    expect(enHtml).toContain('Metric query · Unknown');
+    expect(enHtml).not.toMatch(/[\u4e00-\u9fff]/);
+
+    // When every source has a query, omit the aggregate note
+    const allQueriesSnap: PageSnapshot = {
+      timezone: 'UTC',
+      header: { title: 'All queries present' },
+      sources: [{ ref: 'E1', kind: 'query_promql', min_role: 'viewer', meta: { query: 'up' } }],
+      blocks: [],
+    };
+    const noNoteHtml = renderDocHtml(allQueriesSnap, 'general-analysis', 'en', 'UTC');
+    expect(noNoteHtml).not.toContain('report-doc-appendix-note');
+  });
 });
