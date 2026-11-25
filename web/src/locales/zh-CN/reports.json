@@ -690,6 +690,8 @@
     "metrics": {
       "latest": "最新值",
       "peak": "峰值",
+      "incident_peak": "故障窗峰值 · {{at}}{{metric}}",
+      "latest_alert_value": "最近告警上报值 · {{at}}{{metric}}",
       "average": "平均值",
       "change": "较首点变化",
       "current": "当前值",

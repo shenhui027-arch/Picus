@@ -198,8 +198,8 @@ export function StatsBlock({
   onItemClick?: (item: ResolvedField) => void;
 }) {
   const { t } = useTranslation('reports');
-  const { resolveLabel } = usePageLabels();
-  const { staticMode } = usePageRenderContext();
+  const { staticMode, timezone, exportMeta } = usePageRenderContext();
+  const { resolveLabel } = usePageLabels(exportMeta?.timezone ?? timezone);
   const items = data.items ?? [];
   if (items.length === 0) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;

@@ -54,6 +54,43 @@ function render(node: ReactNode, client = new QueryClient(), path = '/') {
 
 const timestamp = '2026-11-24T00:00:00Z';
 
+it('renders short local times in both alert value labels on screen and in exported HTML', () => {
+  const at = '2026-11-25T10:22:33.123Z';
+  const timezone = 'America/Los_Angeles';
+  const shortTime = new Intl.DateTimeFormat('en', { timeZone: timezone, dateStyle: 'short', timeStyle: 'short' }).format(new Date(at));
+  const labels = [
+    ['incident_peak', 'Incident window peak'],
+    ['latest_alert_value', 'Latest alert-reported value'],
+  ];
+  const data: VersionExport = {
+    id: 7, version: 2, exported_at: timestamp, timezone, language: 'en', status: 'done',
+    snapshot: {
+      header: { title: 'Checkout report' },
+      timezone,
+      blocks: [{
+        key: 'metrics', type: 'stats', width: 'full', state: 'ok',
+        data: {
+          items: labels.map(([key]) => ({
+            ref: 'report:7', pick: 'metric_peak', value: 900, unit: 'ms', state: 'ok',
+            label_key: `pages.metrics.${key}`, label_params: { at, metric: ' · Checkout latency' },
+          })),
+        },
+      }],
+      sources: [],
+    },
+  };
+  const outputs = [
+    render(<PageView snapshot={data.snapshot} />),
+    buildOfflineHtml('Checkout report', data.version, data.language, render(<ReportExportDocument data={data} />), ''),
+  ];
+  for (const html of outputs) {
+    for (const [, label] of labels) {
+      expect(html).toContain(`${label} · ${shortTime} · Checkout latency`);
+      expect(html).not.toContain(`${label} · ${at}`);
+    }
+  }
+});
+
 it('keeps the sample coverage summary in the chart controls and the conclusion in the report header', () => {
   const start = Date.parse('2026-11-24T12:13:00Z');
   const end = Date.parse('2026-11-24T13:44:00Z');

@@ -19,6 +19,7 @@ import (
 	"picus/internal/incidents"
 	"picus/internal/pages"
 	"picus/internal/redact"
+	"picus/internal/textutil"
 )
 
 func (m *Module) SetPages(service *pages.Service) { m.pages = service }
@@ -81,37 +82,30 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, ste
 		p.Period = &pages.Period{Start: start.UTC().Format(time.RFC3339Nano), End: end.UTC().Format(time.RFC3339Nano)}
 	}
 	var affected int
-	var annotations map[string]string
-	err = tx.QueryRow(ctx, `SELECT
-		(SELECT count(DISTINCT NULLIF(i.service, '')) FROM incidents i
+	err = tx.QueryRow(ctx, `SELECT count(DISTINCT NULLIF(i.service, '')) FROM incidents i
 			WHERE (i.id = $1 OR i.id IN (
 				SELECT peer.incident_id FROM fault_group_members own JOIN fault_group_members peer USING (group_id)
-				WHERE own.incident_id = $1)) AND i.started_at <= COALESCE($2, now())),
-		COALESCE(a.annotations, '{}'::jsonb)
-		FROM (SELECT 1) seed LEFT JOIN LATERAL (
-			SELECT annotations, starts_at FROM incident_alerts
-			WHERE incident_id = $1 AND starts_at >= $3 AND starts_at <= COALESCE($2, now())
-				AND annotations ? 'peak'
-			ORDER BY starts_at DESC, fingerprint LIMIT 1
-		) a ON true`, r.IncidentID, r.FinishedAt, start).Scan(&affected, &annotations)
+				WHERE own.incident_id = $1)) AND i.started_at <= COALESCE($2, now())`, r.IncidentID, r.FinishedAt).Scan(&affected)
 	if err != nil {
 		return fmt.Errorf("load incident facts for report %d: %w", r.ID, err)
 	}
 	if affected > 0 {
 		p.AffectedCount = &affected
 	}
-	if peak, err := strconv.ParseFloat(annotations["peak"], 64); err == nil && !math.IsNaN(peak) && !math.IsInf(peak, 0) {
-		metric, _ := redact.String(annotations["metric"])
-		p.Peak = &pages.IncidentPeak{Metric: pages.SafeText(metric), Value: peak}
-		if unit := annotations["unit"]; len(unit) <= 24 {
-			unit, _ = redact.String(unit)
-			p.Peak.Unit = pages.SafeText(unit)
-		}
-		if threshold, err := strconv.ParseFloat(annotations["threshold"], 64); err == nil && !math.IsNaN(threshold) && !math.IsInf(threshold, 0) {
-			p.Peak.Threshold = &threshold
-		}
+	rows, err := tx.Query(ctx, `SELECT starts_at AS at, COALESCE(labels->>'alertname', '') AS rule, annotations
+		FROM incident_alerts WHERE incident_id = $1 AND starts_at >= $2 AND starts_at <= COALESCE($3, now())
+			AND annotations ? 'peak'
+		ORDER BY starts_at DESC, fingerprint`, r.IncidentID, cmp.Or(r.WindowStart, &start), cmp.Or(r.WindowEnd, r.FinishedAt))
+	if err != nil {
+		return fmt.Errorf("load alert values for report %d: %w", r.ID, err)
 	}
-	doc, snapshot, err := buildReportPage(r, steps, inc.Title, object, language, events, p)
+	alertValues, err := pgx.CollectRows(rows, pgx.RowToStructByName[reportAlertValue])
+	if err != nil {
+		return fmt.Errorf("read alert values for report %d: %w", r.ID, err)
+	}
+	peak, peakIsWindowMaximum := selectReportPeak(alertValues)
+	p.Peak = peak
+	doc, snapshot, err := buildReportPage(r, steps, inc.Title, object, language, events, p, peakIsWindowMaximum)
 	if err != nil {
 		return fmt.Errorf("resolve page for report %d: %w", r.ID, err)
 	}
@@ -122,7 +116,64 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, ste
 	})
 }
 
-func buildReportPage(r Report, steps []agent.Step, title, object, language string, incidentEvents []reportEvent, p pages.ReportPage) (pages.Document, pages.Snapshot, error) {
+type reportAlertValue struct {
+	At          time.Time
+	Rule        string
+	Annotations map[string]string
+}
+
+// selectReportPeak reads samples ordered newest first. Every usable sample must share a unit
+// and a rule or metric identity before the maximum can describe the window.
+func selectReportPeak(alerts []reportAlertValue) (*pages.IncidentPeak, bool) {
+	var latest, maximum reportAlertValue
+	var latestValue, maxValue float64
+	var rule, metric, unit string
+	count := 0
+	comparable, allHaveRule, allHaveMetric := true, true, true
+	for _, alert := range alerts {
+		value, err := strconv.ParseFloat(alert.Annotations["peak"], 64)
+		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || alert.At.IsZero() {
+			continue
+		}
+		name, sampleUnit := alert.Annotations["metric"], alert.Annotations["unit"]
+		if count == 0 {
+			latest, latestValue, unit = alert, value, sampleUnit
+		}
+		if count == 0 || value > maxValue {
+			maximum, maxValue = alert, value
+		}
+		if unit == "" || sampleUnit != unit ||
+			(rule != "" && alert.Rule != "" && alert.Rule != rule) ||
+			(metric != "" && name != "" && name != metric) {
+			comparable = false
+		}
+		rule, metric = cmp.Or(rule, alert.Rule), cmp.Or(metric, name)
+		allHaveRule = allHaveRule && alert.Rule != ""
+		allHaveMetric = allHaveMetric && name != ""
+		count++
+	}
+	if count == 0 {
+		return nil, false
+	}
+	isWindowMaximum := count > 1 && comparable && (allHaveRule || allHaveMetric)
+	selected, value := latest, latestValue
+	if isWindowMaximum {
+		selected, value = maximum, maxValue
+	}
+	annotations := selected.Annotations
+	name, _ := redact.String(annotations["metric"])
+	peak := &pages.IncidentPeak{Metric: pages.SafeText(name), Value: value, At: selected.At.UTC().Format(time.RFC3339Nano)}
+	if unit := annotations["unit"]; len(unit) <= 24 {
+		unit, _ = redact.String(unit)
+		peak.Unit = pages.SafeText(unit)
+	}
+	if threshold, err := strconv.ParseFloat(annotations["threshold"], 64); err == nil && !math.IsNaN(threshold) && !math.IsInf(threshold, 0) {
+		peak.Threshold = &threshold
+	}
+	return peak, isWindowMaximum
+}
+
+func buildReportPage(r Report, steps []agent.Step, title, object, language string, incidentEvents []reportEvent, p pages.ReportPage, peakIsWindowMaximum bool) (pages.Document, pages.Snapshot, error) {
 	reportRef := fmt.Sprintf("report:%d", r.ID)
 	incidentRef := fmt.Sprintf("incident:%d", r.IncidentID)
 	p.Title, p.Headline, p.Conclusion = title, r.Headline, cmp.Or(r.RootCause, r.NoFault)
@@ -344,7 +395,7 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 			p.Impact = "故障组涉及 " + value + " 个服务。"
 		}
 	}
-	doc := pages.FromReport(p, sources, language)
+	doc := pages.FromReport(p, sources, language, peakIsWindowMaximum)
 	var fullBody string
 	if wire, _ := json.Marshal(doc); len(wire) > pages.MaxDocumentBytes {
 		for i := range doc.Blocks {
@@ -368,11 +419,41 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 		}
 	}
 	snapshot, err := pages.ResolveValidated(checked, sources, pages.Draft{Impact: p.Impact, Recommendations: p.Actions})
+	if err != nil {
+		return doc, pages.Snapshot{}, err
+	}
+	if p.Peak != nil {
+		for _, block := range snapshot.Blocks {
+			if block.Key != "metrics" {
+				continue
+			}
+			// The document's stats items carry label keys; the frozen fields carry their parameters.
+			data, ok := block.Data.(map[string]any)
+			if !ok {
+				continue
+			}
+			items, ok := data["items"].([]pages.ResolvedField)
+			if !ok {
+				continue
+			}
+			for i := range items {
+				if items[i].Pick == "metric_peak" {
+					metric := ""
+					if p.Peak.Metric != "" {
+						metric = " · " + textutil.ClipRunes(p.Peak.Metric, 31)
+					}
+					items[i].LabelParams = map[string]string{"at": p.Peak.At, "metric": metric}
+					break
+				}
+			}
+			break
+		}
+	}
 	snapshot.Header.Period = p.Period
 	snapshot.Header.ConfirmedBy, snapshot.Header.ConfirmedAt = p.ConfirmedBy, p.ConfirmedAt
 	snapshot.Header.Verdict = pages.InvestigationVerdict(r.Status, r.RootCause != "", r.NoFault != "")
 	snapshot.Header.GapCount = &gapCount
-	return doc, snapshot, err
+	return doc, snapshot, nil
 }
 
 func reportIncidentEvents(ctx context.Context, tx pgx.Tx, r Report, inc incidents.Incident) ([]reportEvent, error) {

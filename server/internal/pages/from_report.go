@@ -62,11 +62,7 @@ func literalReportTitle(title string) string {
 
 // FromReport uses the stable block keys of rca-investigation. Missing source material is recorded
 // in gaps; it cannot silently become a positive finding.
-func FromReport(r ReportPage, sources map[string]Source, language ...string) Document {
-	lang := "zh-CN"
-	if len(language) > 0 {
-		lang = language[0]
-	}
+func FromReport(r ReportPage, sources map[string]Source, lang string, peakIsWindowMaximum bool) Document {
 	refs := append([]string{r.ReportRef, r.IncidentRef}, r.Refs...)
 	refs = slices.DeleteFunc(refs, func(ref string) bool { return ref == "" })
 	slices.Sort(refs)
@@ -116,20 +112,20 @@ func FromReport(r ReportPage, sources map[string]Source, language ...string) Doc
 	} else if summary != "" {
 		callout.Points = []string{summary}
 	}
-	peakLabel, peakUnit := "", ""
+	peak := Item{LabelKey: "pages.metrics.observed", Ref: r.ReportRef, Pick: "metric_peak"}
 	if r.Peak != nil {
-		peakLabel, peakUnit = truncate(r.Peak.Metric, 32), r.Peak.Unit
-	}
-	peak := Item{Label: peakLabel, Ref: r.ReportRef, Pick: "metric_peak", Unit: peakUnit}
-	if peak.Label == "" {
-		peak.Label = reportText(lang, "告警指标峰值", "告警指標峰值", "Alert metric peak")
+		peak.Unit = r.Peak.Unit
+		peak.LabelKey = "pages.metrics.latest_alert_value"
+		if peakIsWindowMaximum {
+			peak.LabelKey = "pages.metrics.incident_peak"
+		}
 	}
 	blocks := []Block{callout, {
 		Type: "stats", Key: "metrics", Width: "one-third", Cover: true,
 		Items: []Item{
 			{Label: reportText(lang, "事件时长", "事件時長", "Incident duration"), Ref: r.ReportRef, Pick: "incident_duration_seconds", Unit: "s"},
 			peak,
-			{Label: reportText(lang, "告警阈值", "告警門檻", "Alert threshold"), Ref: r.ReportRef, Pick: "metric_threshold", Unit: peakUnit},
+			{Label: reportText(lang, "告警阈值", "告警門檻", "Alert threshold"), Ref: r.ReportRef, Pick: "metric_threshold", Unit: peak.Unit},
 			{Label: reportText(lang, "受影响服务", "受影響服務", "Affected services"), Ref: r.ReportRef, Pick: "affected_service_count"},
 		},
 	}}

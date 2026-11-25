@@ -703,6 +703,8 @@
     "metrics": {
       "latest": "Latest",
       "peak": "Peak",
+      "incident_peak": "Incident window peak · {{at}}{{metric}}",
+      "latest_alert_value": "Latest alert-reported value · {{at}}{{metric}}",
       "average": "Average",
       "change": "Change from first point",
       "current": "Current",
