@@ -2,6 +2,8 @@ family: yarn
 display: "YARN"
 kind: middleware
 icon: workflow
+tier: middleware
+abbr: Ya
 match:
   process: ["yarn"]
   image: ["yarn"]

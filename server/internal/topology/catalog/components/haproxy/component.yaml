@@ -2,6 +2,8 @@ family: haproxy
 display: "HAProxy"
 kind: middleware
 icon: proxy
+tier: access
+abbr: Ha
 traits: [proxy, service_entry]
 match:
   process: ["haproxy"]

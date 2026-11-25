@@ -6,14 +6,19 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"picus/internal/redact"
 )
 
 // Source is supplied by the publisher after checking access to the masked result. The snapshot
 // keeps the fields needed to check a different reader, with the result removed.
 type Source struct {
-	Ref        string          `json:"ref"`
-	Kind       string          `json:"kind"`
-	MinRole    string          `json:"min_role"`
+	Ref     string `json:"ref"`
+	Kind    string `json:"kind"`
+	MinRole string `json:"min_role"`
+	// Meta is what the appendix shows about where the data came from (报告体系重设计 §8.2). It
+	// passes the same masking and role filter as the block that cites the source.
+	Meta       *SourceMeta     `json:"meta,omitempty"`
 	SourceType string          `json:"source_type,omitempty"`
 	SourceID   int64           `json:"source_id,omitempty"`
 	OwnerID    *int64          `json:"owner_id,omitempty"`
@@ -49,6 +54,16 @@ type ResolvedHeader struct {
 	Refs           []string        `json:"refs,omitempty"`
 	Badges         []ResolvedField `json:"badges,omitempty"`
 	Interpolations []Interpolation `json:"interpolations,omitempty"`
+
+	// Executive summary and cover fields (报告体系重设计 §4, §8.2); all optional so old snapshots render.
+	Impact          string           `json:"impact,omitempty"`
+	Recommendations []Recommendation `json:"recommendations,omitempty"`
+	Period          *Period          `json:"period,omitempty"`
+	ReportNo        string           `json:"report_no,omitempty"`
+	GeneratedBy     string           `json:"generated_by,omitempty"`
+	ConfirmedBy     string           `json:"confirmed_by,omitempty"`
+	ConfirmedAt     string           `json:"confirmed_at,omitempty"` // RFC 3339
+	Classification  string           `json:"classification,omitempty"`
 }
 
 type ResolvedBlock struct {
@@ -65,6 +80,10 @@ type ResolvedBlock struct {
 	State          string            `json:"state"`
 	Truncated      bool              `json:"truncated,omitempty"`
 	Interpolations []Interpolation   `json:"interpolations,omitempty"`
+	// Takeaway is the block's assertive caption ("P99 rose to 7.8 s after 15:22"); the model may
+	// write it, otherwise the platform derives one by rule. Subject builds the sub-caption.
+	Takeaway string        `json:"takeaway,omitempty"`
+	Subject  *BlockSubject `json:"subject,omitempty"`
 }
 
 type ResolvedField struct {
@@ -176,8 +195,12 @@ func Resolve(doc Document, language string, sources map[string]Source) (Snapshot
 }
 
 // ResolveValidated materializes a document already normalized by Validate.
-func ResolveValidated(checked Document, sources map[string]Source) (Snapshot, error) {
+func ResolveValidated(checked Document, sources map[string]Source, drafts ...Draft) (Snapshot, error) {
 	r := newResolver(sources)
+	var draft Draft
+	if len(drafts) > 0 {
+		draft = drafts[0]
+	}
 	out := Snapshot{Blocks: make([]ResolvedBlock, 0, len(checked.Blocks)), Sources: []Source{}}
 	allRefs := map[string]bool{}
 	keys := make(map[string]bool, len(checked.Blocks))
@@ -198,10 +221,21 @@ func ResolveValidated(checked Document, sources map[string]Source) (Snapshot, er
 		if err != nil {
 			return Snapshot{}, atIssue(at, err)
 		}
+		reportChartMetadata(block, &b, checked.language)
+		r.chartCaption(block, &b, checked.language)
+		if takeaway := draft.Takeaways[block.Key]; takeaway != "" {
+			masked, _ := redact.String(separateEvidenceRefs(takeaway))
+			text, values, warnings, err := r.interpolate(masked, b.Refs)
+			if err != nil {
+				return Snapshot{}, atIssue("takeaways."+block.Key, err)
+			}
+			b.Takeaway = text
+			b.Interpolations = append(b.Interpolations, locatedValues("takeaway", values)...)
+			issues = append(issues, warnings...)
+		}
 		for _, ref := range b.Refs {
 			allRefs[ref] = true
 		}
-		reportChartMetadata(block, &b, checked.language)
 		if block.ChartStats {
 			if b.State == "ok" && len(metrics) > 0 && remainingCards > 0 {
 				group := chartMetricBlocks(b, metrics[:min(len(metrics), remainingCards)])
@@ -254,6 +288,15 @@ func ResolveValidated(checked Document, sources map[string]Source) (Snapshot, er
 		out     *string
 	}
 	fields := []headerText{{"title", header.Title, &out.Header.Title}, {"summary", header.Summary, &out.Header.Summary}}
+	out.Header.Recommendations = slices.Clone(draft.Recommendations)
+	impact, _ := redact.String(separateEvidenceRefs(draft.Impact))
+	fields = append(fields, headerText{"impact", impact, &out.Header.Impact})
+	for i := range out.Header.Recommendations {
+		rec := &out.Header.Recommendations[i]
+		rec.Text, _ = redact.String(separateEvidenceRefs(rec.Text))
+		rec.Owner, _ = redact.String(rec.Owner)
+		fields = append(fields, headerText{fmt.Sprintf("recommendations[%d].text", i), rec.Text, &rec.Text})
+	}
 	for i, point := range header.Points {
 		fields = append(fields, headerText{fmt.Sprintf("points[%d]", i), point, &out.Header.Points[i]})
 	}
@@ -274,11 +317,27 @@ func ResolveValidated(checked Document, sources map[string]Source) (Snapshot, er
 		refs = append(refs, ref)
 	}
 	slices.Sort(refs)
+	var start, end float64
+	var hasPeriod bool
 	for _, ref := range refs {
 		s, _ := r.source(ref) // successful block resolution already checked this ref
+		meta := r.sourceMeta(s)
 		out.Sources = append(out.Sources, Source{
 			Ref: s.Ref, Kind: s.Kind, MinRole: s.MinRole, SourceType: s.SourceType, SourceID: s.SourceID, OwnerID: s.OwnerID,
+			Meta: meta,
 		})
+		a, aOK := timestamp(meta.WindowStart)
+		z, zOK := timestamp(meta.WindowEnd)
+		if aOK && zOK && a <= z {
+			if hasPeriod {
+				start, end = min(start, a), max(end, z)
+			} else {
+				start, end, hasPeriod = a, z, true
+			}
+		}
+	}
+	if hasPeriod {
+		out.Header.Period = &Period{Start: chartTime(start), End: chartTime(end)}
 	}
 	wire, err := json.Marshal(out)
 	if err != nil {

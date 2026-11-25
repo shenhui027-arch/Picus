@@ -2,6 +2,8 @@ family: dolphinscheduler
 display: "DolphinScheduler"
 kind: middleware
 icon: workflow
+tier: middleware
+abbr: Ds
 match:
   process: ["dolphinscheduler"]
   image: ["dolphinscheduler"]

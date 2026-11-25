@@ -57,6 +57,57 @@ func TestFoldInterfacesAndUndirectedConnects(t *testing.T) {
 	}
 }
 
+func TestFoldContainerCallEndpoints(t *testing.T) {
+	const host, container, kafka, postgres, accounting, other = 1, 109, 136, 140, 200, 201
+	for _, tc := range []struct {
+		name, via string
+		otherAge  time.Duration
+		show      bool
+		want      int64
+	}{
+		{name: "one service", want: accounting},
+		{name: "two services", via: "declared", want: host},
+		{name: "stale second placement", via: "trace", otherAge: time.Hour, want: accounting},
+		{name: "listener is not placement", via: "listen", want: accounting},
+		{name: "visible container", show: true, want: container},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			f.node(host, "host", "hadoop101", 0)
+			f.node(container, "container", "accounting", host)
+			f.node(kafka, "middleware", "kafka", host)
+			f.node(postgres, "middleware", "postgresql", host)
+			f.node(accounting, "service", "accounting", 0)
+			f.node(other, "service", "other", 0)
+			f.edge(1, accounting, container, relationRunsOn, map[string]any{"via": "container_name"}, 0)
+			f.edge(2, accounting, container, relationRunsOn, map[string]any{"via": "otel"}, 0)
+			f.edge(3, container, kafka, relationTalksTo, map[string]any{"via": "tcp", "from_port": "accounting"}, 0)
+			f.edge(4, kafka, container, relationCalls, nil, 0)
+			f.edge(5, container, postgres, relationDependsOn, nil, 0)
+			if tc.via != "" {
+				f.edge(6, other, container, relationRunsOn, map[string]any{"via": tc.via}, tc.otherAge)
+			}
+			g := build(f.snap, staleAfter, true, tc.show)
+			placement := int64(host)
+			if tc.show {
+				placement = container
+			}
+			got := map[string][2]int64{}
+			for _, e := range g.edges {
+				got[e.ID] = [2]int64{e.From, e.To}
+			}
+			for id, endpoints := range map[string][2]int64{
+				"e1": {accounting, placement}, "e3": {tc.want, kafka},
+				"e4": {kafka, tc.want}, "e5": {tc.want, postgres},
+			} {
+				if got[id] != endpoints {
+					t.Errorf("%s endpoints = %v, want %v", id, got[id], endpoints)
+				}
+			}
+		})
+	}
+}
+
 func TestStaleness(t *testing.T) {
 	f := newFixture()
 	f.node(1, "service", "a", 0)

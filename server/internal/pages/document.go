@@ -528,6 +528,9 @@ func validateBlock(b Block, language string) error {
 		if language == "en" {
 			ok = len(strings.Fields(b.Body)) <= englishBodyLimit
 		}
+		if b.Key == "context" && b.Fold && slices.ContainsFunc(b.Refs, func(ref string) bool { return strings.HasPrefix(ref, "report:") }) {
+			ok = true // saved investigation prose is bounded by MaxDocumentBytes
+		}
 		if !present(b.Body) || !ok || !safeMarkdown(b.Body) {
 			return bad("body", "use nonempty Markdown up to 200 characters (120 words in English), with only console links")
 		}

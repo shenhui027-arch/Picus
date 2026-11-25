@@ -2,6 +2,8 @@ family: nginx
 display: "Nginx"
 kind: middleware
 icon: proxy
+tier: access
+abbr: Ng
 traits: [proxy, service_entry]
 match:
   process: ["nginx"]

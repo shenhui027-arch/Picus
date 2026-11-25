@@ -2,6 +2,8 @@ family: mongodb
 display: "MongoDB"
 kind: middleware
 icon: document-db
+tier: data
+abbr: Mg
 match:
   process: ["mongodb"]
   image: ["mongodb"]

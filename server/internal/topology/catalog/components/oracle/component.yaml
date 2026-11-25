@@ -2,6 +2,8 @@ family: oracle
 display: "Oracle"
 kind: middleware
 icon: generic
+tier: data
+abbr: Or
 match:
   process: ["tnslsnr"]
 ports:

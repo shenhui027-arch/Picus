@@ -45,6 +45,14 @@ type Family struct {
 	Metrics        []Metric   `yaml:"metrics"`
 	Skills         []string   `yaml:"skills"`
 	Relations      []Relation `yaml:"relations"`
+	// Tier is the responsibility tier of the family in the component map: access, app, middleware,
+	// data or observability (docs/设计/拓扑三视图重设计.md §1.4 B9). Empty falls back to middleware.
+	Tier string `yaml:"tier"`
+	// Abbr is the two-letter badge drawn on the family's components (Kf, My, Pg).
+	Abbr string `yaml:"abbr"`
+	// Cluster declares unit evidence (replication, membership, peer_port, monitors:<family>),
+	// or the split shape for a joined unit with distinct roles. VIP evidence is reserved for B12.
+	Cluster []string `yaml:"cluster"`
 }
 
 type Match struct {
@@ -327,6 +335,15 @@ func mergeFamily(f, add Family, at location) (Family, error) {
 	if add.Icon != "" {
 		f.Icon = add.Icon
 	}
+	if add.Tier != "" {
+		f.Tier = add.Tier
+	}
+	if add.Abbr != "" {
+		f.Abbr = add.Abbr
+	}
+	if len(add.Cluster) > 0 {
+		f.Cluster = add.Cluster
+	}
 	f.Traits = filecatalog.AppendUnique(f.Traits, add.Traits, func(t string) string { return t })
 	f.Aliases = filecatalog.AppendUnique(f.Aliases, add.Aliases, strings.ToLower)
 	f.Match = mergeMatch(f.Match, add.Match)
@@ -373,6 +390,7 @@ func cloneMatch(m Match) Match {
 
 func cloneFamily(f Family) Family {
 	f.Match = cloneMatch(f.Match)
+	f.Cluster = slices.Clone(f.Cluster)
 	f.Ports = slices.Clone(f.Ports)
 	f.Traits = slices.Clone(f.Traits)
 	f.Aliases = slices.Clone(f.Aliases)

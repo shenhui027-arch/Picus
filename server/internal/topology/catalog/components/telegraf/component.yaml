@@ -2,5 +2,7 @@ family: telegraf
 display: "Telegraf"
 kind: collector
 icon: monitoring
+tier: observability
+abbr: Te
 samples:
   - {process: "telegraf", expect_role: "collector"}

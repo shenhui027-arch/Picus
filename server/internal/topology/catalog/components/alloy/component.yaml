@@ -2,5 +2,7 @@ family: alloy
 display: "Grafana Alloy"
 kind: collector
 icon: monitoring
+tier: observability
+abbr: Al
 samples:
   - {process: "alloy", expect_role: "collector"}

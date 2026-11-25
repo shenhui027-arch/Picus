@@ -2,6 +2,8 @@ family: opensearch
 display: "OpenSearch"
 kind: middleware
 icon: search
+tier: data
+abbr: Os
 match:
   process_with_suffix: ["opensearch"]
   main_class: ["org.opensearch.bootstrap.opensearch"]

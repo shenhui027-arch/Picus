@@ -2,6 +2,8 @@ family: tidb
 display: "TiDB"
 kind: middleware
 icon: generic
+tier: data
+abbr: Ti
 match:
   process: ["tidb-server"]
 ports:

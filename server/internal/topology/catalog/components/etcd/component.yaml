@@ -2,9 +2,13 @@ family: etcd
 display: "etcd"
 kind: middleware
 icon: coordination
+tier: middleware
+abbr: Et
+cluster: [peer_port]
 match:
   process: ["etcd"]
 ports:
   - {port: 2379, use: client}
+  - {port: 2380, use: peer}
 samples:
   - {process: "etcd", ports: [2379], expect: "etcd"}

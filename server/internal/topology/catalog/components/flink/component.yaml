@@ -2,6 +2,8 @@ family: flink
 display: "Flink"
 kind: middleware
 icon: workflow
+tier: middleware
+abbr: Fl
 match:
   process: ["flink"]
   image: ["flink"]

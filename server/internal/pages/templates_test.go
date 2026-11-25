@@ -7,6 +7,37 @@ import (
 	"testing"
 )
 
+func TestDraftPublishesSummaryAndModelTakeaway(t *testing.T) {
+	draft, issues := DecodeDraft(json.RawMessage(`{"template_key":"top-n-ranking","refs":["E1"],"impact":"Top service reached {{E1:value}}","recommendations":[{"text":"Inspect the busiest service","kind":"follow_up","due":"2026-11-30"}],"takeaways":{"ranking":"One service led the ranking."}}`))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	source := testSource("query_promql", `{"mode":"instant","items":[{"value":25,"labels":{"service":"api"}}]}`)
+	sources := map[string]Source{"E1": source}
+	_, doc, _, _, issues := ExpandDraft(draft, sources, false)
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	checked, err := Validate(doc, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := ResolveValidated(checked, sources, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Header.Impact != "Top service reached 25" || len(snapshot.Header.Recommendations) != 1 ||
+		!slices.ContainsFunc(snapshot.Blocks, func(b ResolvedBlock) bool { return b.Takeaway == draft.Takeaways["ranking"] }) {
+		t.Fatalf("draft report metadata was not published: %+v", snapshot)
+	}
+	for _, length := range []int{80, 81} {
+		_, issues := DecodeDraft(json.RawMessage(`{"points":["` + strings.Repeat("字", length) + `"]}`))
+		if (len(issues) == 0) != (length == 80) {
+			t.Fatalf("%d-character point: %v", length, issues)
+		}
+	}
+}
+
 func TestPresetLayouts(t *testing.T) {
 	want := map[string][]string{
 		"general-analysis":        {"callout", "stats", "chart/line", "evidence"},

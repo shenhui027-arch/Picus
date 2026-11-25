@@ -139,12 +139,13 @@ func filterSnapshot(s Snapshot, allowed []string) (Snapshot, bool, bool) {
 		}
 	}
 	for _, src := range s.Sources {
-		if used[src.Ref] {
+		if used[src.Ref] && slices.Contains(allowed, src.Ref) {
 			out.Sources = append(out.Sources, src)
 		}
 	}
 	if partial {
 		out.Warnings = nil
+		out.Header.Period = nil
 	}
 	return out, headerAllowed, partial
 }

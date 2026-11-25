@@ -2,6 +2,8 @@ family: mysqlrouter
 display: "MySQL Router"
 kind: middleware
 icon: proxy
+tier: access
+abbr: Mr
 traits: [proxy]
 match:
   process: ["mysqlrouter"]

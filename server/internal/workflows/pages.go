@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -44,6 +45,11 @@ func (m *Module) pageSources(run Run, def Definition, node string, steps []RunSt
 				sources[ref] = pages.Source{Ref: ref, Kind: kind, MinRole: tool.MinRole,
 					SourceType: "workflow", SourceID: run.WorkflowID, Summary: output.Summary, Result: output.Data,
 					Truncated: step.OutputTruncated}
+				if step.FinishedAt != nil {
+					source := sources[ref]
+					source.Meta = &pages.SourceMeta{FetchedAt: step.FinishedAt.UTC().Format(time.RFC3339Nano)}
+					sources[ref] = source
+				}
 				break
 			}
 		}

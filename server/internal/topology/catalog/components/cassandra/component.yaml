@@ -2,9 +2,14 @@ family: cassandra
 display: "Cassandra"
 kind: middleware
 icon: generic
+tier: data
+abbr: Cs
+cluster: [peer_port]
 match:
   main_class: ["org.apache.cassandra.service.cassandradaemon"]
 ports:
   - {port: 9042, use: client}
+  - {port: 7000, use: peer}
+  - {port: 7001, use: peer}
 samples:
   - {main_class: "org.apache.cassandra.service.cassandradaemon", ports: [9042], expect: "cassandra"}

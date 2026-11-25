@@ -101,13 +101,13 @@ type graph struct {
 	joinedRows   map[int64][]*nodeRow // by instance, with each list sorted by id
 }
 
-// build assembles the graph. Unless containers is set, a container disappears into its host: a
-// graph of every container of every host shows nothing else. With fold, interfaces disappear into their owners: an edge ending at
-// an interface ends at the owner instead and carries the port name, and the interface's
+// build assembles the graph. Unless containers is set, a container folds into its host and its
+// call and TCP edges follow a uniquely placed service, if any. With fold, interfaces disappear into
+// their owners: an edge ending at an interface ends at the owner and carries the port name, and the interface's
 // belongs_to edge goes away. A trace-only middleware peer goes into the Edge-found instance it
 // matches uniquely, and a container entry process can go into its service (see tracejoin.go).
 func build(snap snapshot, staleAfter func(source string) time.Duration, fold, containers bool) *graph {
-	joins := containerJoins(snap, staleAfter)
+	joins, placed := containerJoins(snap, staleAfter)
 	addressJoins := map[int64]traceJoin{}
 	for id, join := range traceJoins(snap, staleAfter) {
 		if join.address {
@@ -156,6 +156,7 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold, co
 		sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 	}
 
+	foldedServices := map[int64]int64{}
 	if fold || !containers {
 		// An interface folds into its owner (a device or a host), a container into its host; neither is nested.
 		for _, id := range g.order {
@@ -163,6 +164,9 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold, co
 			gone := (fold && n.kind() == string(discover.KindInterface)) || (!containers && n.kind() == string(discover.KindContainer))
 			if gone && n.row.OwnerID != 0 {
 				g.folded[id] = n.row.OwnerID
+				if n.kind() == string(discover.KindContainer) && placed[id] != 0 {
+					foldedServices[id] = placed[id]
+				}
 			}
 		}
 		for id := range g.folded {
@@ -176,9 +180,13 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold, co
 		}
 		g.order = kept
 	}
-	target := func(id int64) int64 {
+	target := func(id int64, relation string) int64 {
 		if join, ok := joins[id]; ok {
 			id = join.into
+		}
+		if service := foldedServices[id]; service != 0 &&
+			(relation == relationCalls || relation == relationDependsOn || relation == relationTalksTo) {
+			return service
 		}
 		if t, ok := g.folded[id]; ok {
 			return t
@@ -205,7 +213,7 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold, co
 	}
 	for i := range snap.edges {
 		row := &snap.edges[i]
-		from, to := target(row.From), target(row.To)
+		from, to := target(row.From, row.Relation), target(row.To, row.Relation)
 		if from == to {
 			continue
 		}

@@ -2,6 +2,8 @@ family: pulsar
 display: "Apache Pulsar"
 kind: middleware
 icon: queue
+tier: middleware
+abbr: Pu
 match:
   process_with_suffix: ["pulsar"]
   image: ["pulsar"]

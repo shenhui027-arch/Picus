@@ -2,5 +2,7 @@ family: grafana-agent
 display: "Grafana Agent"
 kind: collector
 icon: monitoring
+tier: observability
+abbr: Ga
 samples:
   - {process: "grafana-agent", expect_role: "collector"}

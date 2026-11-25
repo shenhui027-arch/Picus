@@ -12,6 +12,60 @@ func testSource(kind, result string) Source {
 	return Source{Kind: kind, MinRole: "viewer", SourceType: "report", SourceID: 1, Result: json.RawMessage(result)}
 }
 
+func TestSnapshotSourceAppendixUsesBlockAccessAndRedactsQueries(t *testing.T) {
+	source := testSource("query_promql", `{"query":"up{password=secret-for-test}","mode":"range","window":{"start":"2026-11-26T01:00:00Z","end":"2026-11-26T02:00:00Z"},"step_seconds":60,
+		"series":[{"label":"up","role":"baseline","points":2,"samples":[[1795654800000,1],[1795658400000,2]]}]}`)
+	source.Meta = &SourceMeta{FetchedAt: "2026-11-26T02:01:00Z"}
+	source.MinRole = "admin"
+	sources := map[string]Source{
+		"E1":         source,
+		"incident:1": testSource("incident", `{"events":[{"at":"2026-11-26T01:20:00Z","kind":"alert"}]}`),
+		"E2":         testSource("get_restarts", `{"items":[{"down_at":"2026-11-26T01:45:00Z","name":"app"}]}`),
+	}
+	doc := Document{Header: Header{Title: "Report"}, Blocks: []Block{
+		{Key: "signals", Type: "chart", Kind: "line", Ref: "E1", Pick: "series"},
+		{Key: "intro", Type: "text", Body: "Overview"},
+	}}
+	snapshot, err := Resolve(doc, "en", sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := snapshot.Sources[0].Meta
+	if meta == nil || !strings.Contains(meta.Query, "[REDACTED]") || strings.Contains(meta.Query, "secret-for-test") ||
+		meta.Datasource != "prometheus" || meta.StepSeconds != 60 || meta.Samples != 2 || meta.FetchedAt == "" || meta.WindowStart == "" {
+		t.Fatalf("incorrect public source metadata: %+v", meta)
+	}
+	block := snapshot.Blocks[0]
+	chart := record(block.Data)
+	series := chart["series"].([]map[string]any)[0]
+	if !strings.Contains(block.Takeaway, "highest plotted") || block.Subject == nil ||
+		chart["window"] != (ChartWindow{Start: "2026-11-26T01:00:00Z", End: "2026-11-26T02:00:00Z"}) ||
+		series["step_ms"] != int64(60000) || series["role"] != SeriesBaseline {
+		t.Fatalf("incorrect chart metadata: %+v", block)
+	}
+	annotations := chart["annotations"].([]ChartAnnotation)
+	if len(annotations) != 2 || annotations[0].Kind != "alert" || annotations[1].Kind != "restart" {
+		t.Fatalf("incorrect event annotations: %+v", annotations)
+	}
+	view, headerAllowed, partial := filterSnapshot(snapshot, []string{"incident:1", "E2"})
+	if !headerAllowed || !partial || len(view.Sources) != 0 || len(view.Blocks) != 1 || view.Header.Period != nil {
+		t.Fatalf("restricted chart data remained visible: %+v", view)
+	}
+}
+
+func TestLegacySnapshotRendersWithoutReportMetadata(t *testing.T) {
+	wire := []byte(`{"header":{"title":"Old report"},"blocks":[{"type":"text","key":"copy","width":"full","refs":["E1"],"data":{"body":"Original text"},"state":"ok"}],"sources":[{"ref":"E1","kind":"report","min_role":"viewer"}]}`)
+	var snapshot Snapshot
+	if err := json.Unmarshal(wire, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	view, allowed, partial := filterSnapshot(snapshot, []string{"E1"})
+	if !allowed || partial || view.Header.Title != "Old report" || str(record(view.Blocks[0].Data)["body"]) != "Original text" ||
+		view.Blocks[0].Takeaway != "" || view.Sources[0].Meta != nil {
+		t.Fatalf("legacy snapshot changed: %+v", view)
+	}
+}
+
 func TestTextBlockRejectsToolOutput(t *testing.T) {
 	for _, body := range []string{
 		`<｜DSML｜ invoke name="publish_page">`, `结果 ‹｜DSML｜tool_calls›`, `&lt;|DSML|invoke name="publish_page"&gt;`,

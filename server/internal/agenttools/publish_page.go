@@ -37,6 +37,7 @@ func PublishPage(publish func(context.Context, auth.User, pages.Draft, []agent.S
 			"已确认有 spanmetrics 时，用 traces_spanmetrics_calls_total 聚合入口请求速率 T，错误速率 E 只多加 status_code=\"STATUS_CODE_ERROR\"。将 T、E 换成实际表达式，用 ((E or (0 * T)) / T) and (T > 0) 算错误率。用同一服务和入口范围的 traces_spanmetrics_latency_bucket 算 P99。" +
 			"用户未选定模板时用 error-latency-dual-axis，提交两路引用。零错误率也要提交；无流量或缺数据的时段留空。按各路样本首尾写实际覆盖，缺一路或只覆盖部分时段须在标题和结论写清。" +
 			"报告使用用户提问的语言。title 写结论式标题（最多 80 字），conclusion 写一句核心结论（最多 240 字），points 可列最多三条要点。" +
+			"points 每条最多 80 字。可用 impact 写影响，recommendations 写建议（text、可选 kind/owner/due），takeaways 按块键写一句有依据的图题。" +
 			"测量值示例：{{E5:series.last}}、{{m42:E5:value}}。多序列用实际标签选唯一一条，例如 {{E5:series.last:service=\"checkout\"}}。将对应引用号列入 refs 或 bindings。tone 可选 ok、warn、bad 或 info。缺数据的块省略，无依据时用文字。例 " + pages.MinimalDraftExample + "\n模板（键 用途 [槽位]）\n" + pages.DraftTemplateCatalog(),
 		Schema: pages.DraftSchema(),
 		RunWithSteps: func(ctx context.Context, user auth.User, args json.RawMessage, steps []agent.Step) (agent.ToolResult, error) {
