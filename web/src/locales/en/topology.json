@@ -933,6 +933,7 @@
     "tcpOnlyHint": "Connection evidence only (tracing not connected)",
     "setupTracing": "Setup tracing",
     "pathLabel": "Path",
+    "entryPathMissing": "Entry path missing",
     "hopConnected": "connected",
     "exitPathMode": "Exit path mode",
     "forkAfter": "After {{name}}:",

@@ -91,16 +91,11 @@ export interface PathCrumb {
 /** The path bar from an entry through focus to one leaf, choosing the busiest branch at each fork unless chosen. */
 export function pathCrumbs(links: MapLink[], entry: string, focus: string, chosen?: Map<string, string>): PathCrumb[] {
   const outgoing = new Map<string, MapLink[]>();
-  const incoming = new Map<string, MapLink[]>();
   for (const link of links) {
     if (link.from === link.to) continue;
     const outList = outgoing.get(link.from);
     if (outList) outList.push(link);
     else outgoing.set(link.from, [link]);
-
-    const inList = incoming.get(link.to);
-    if (inList) inList.push(link);
-    else incoming.set(link.to, [link]);
   }
 
   const sortedOutgoing = new Map<string, MapLink[]>();
@@ -108,43 +103,37 @@ export function pathCrumbs(links: MapLink[], entry: string, focus: string, chose
     sortedOutgoing.set(key, sortByTraffic(list));
   }
 
-  // Reverse reachability to `focus` so upstream walking from `entry` always reaches `focus`.
-  const canReachFocus = new Set<string>([focus]);
-  const revQueue = [focus];
-  for (let i = 0; i < revQueue.length; i += 1) {
-    const cur = revQueue[i];
-    for (const link of incoming.get(cur) ?? []) {
-      if (!canReachFocus.has(link.from)) {
-        canReachFocus.add(link.from);
-        revQueue.push(link.from);
-      }
+  function* branchesFrom(key: string) {
+    const links = sortedOutgoing.get(key) ?? [];
+    const pickedTarget = chosen?.get(key);
+    const picked = links.find(link => link.to === pickedTarget);
+    if (picked) yield picked;
+    for (const link of links) {
+      if (link !== picked) yield link;
     }
   }
 
   const steps: { key: string; via?: MapLink }[] = [];
-  const visited = new Set<string>();
-
-  if (entry && entry !== focus && canReachFocus.has(entry)) {
-    let cur = entry;
-    steps.push({ key: cur });
-    visited.add(cur);
-    while (cur !== focus) {
-      const candidates = (sortedOutgoing.get(cur) ?? []).filter(l => !visited.has(l.to) && canReachFocus.has(l.to));
-      if (candidates.length === 0) break;
-      const pickedTarget = chosen?.get(cur);
-      const next = (pickedTarget && candidates.find(l => l.to === pickedTarget)) || candidates[0];
+  if (entry && entry !== focus) {
+    // Try branches in priority order, backtracking from dead ends and cycles.
+    const tried = new Set([entry]);
+    const pending = [branchesFrom(entry)];
+    steps.push({ key: entry });
+    while (pending.length > 0 && steps[steps.length - 1].key !== focus) {
+      const { value: next, done } = pending[pending.length - 1].next();
+      if (done) {
+        pending.pop();
+        steps.pop();
+        continue;
+      }
+      if (tried.has(next.to)) continue;
+      tried.add(next.to);
       steps.push({ key: next.to, via: next });
-      visited.add(next.to);
-      cur = next.to;
+      pending.push(branchesFrom(next.to));
     }
-    if (steps[steps.length - 1]?.key !== focus) {
-      steps.push({ key: focus });
-      visited.add(focus);
-    }
-  } else {
-    steps.push({ key: focus });
-    visited.add(focus);
   }
+  if (steps.length === 0) steps.push({ key: focus });
+  const visited = new Set(steps.map(step => step.key));
 
   // Walk downstream from focus to a leaf along the chosen or busiest branch.
   let cur = focus;

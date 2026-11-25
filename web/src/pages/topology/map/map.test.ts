@@ -195,6 +195,20 @@ describe('selectPath and pathCrumbs', () => {
     expect(sel.downstream.has('b')).toBe(false);
   });
 
+  it('skips a busier cyclic detour that cannot reach focus without revisiting a node', () => {
+    const links = [
+      mkLink('entry', 'api', { rps: 100 }),
+      mkLink('api', 'worker', { rps: 80 }),
+      mkLink('worker', 'api', { rps: 70 }),
+      mkLink('api', 'db', { rps: 10 }),
+    ];
+    expect(pathCrumbs(links, 'entry', 'db').map(({ key, rps }) => [key, rps])).toEqual([
+      ['entry', undefined],
+      ['api', 100],
+      ['db', 10],
+    ]);
+  });
+
   it('builds pathCrumbs from entry through focus to leaf, picking busiest fork or chosen override', () => {
     const crumbs = pathCrumbs(demoLinks, 'frontend-proxy', 'accounting');
     expect(crumbs.map(c => c.key)).toEqual([
