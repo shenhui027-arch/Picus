@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestChartDSLWhitelist(t *testing.T) {
@@ -123,6 +124,94 @@ func TestReportChartCoverageStaysWithChart(t *testing.T) {
 	if shown["coverage"] != wantSummary || str(record(shown["highlight"])["text"]) != annotation ||
 		!slices.Equal(page.Snapshot.Header.Points, []string{conclusion}) || len(stored.Header.Points) != 2 {
 		t.Fatalf("legacy coverage projection: %+v, %+v", shown, page.Snapshot.Header)
+	}
+}
+
+func TestReportChartKeepsPromQLGaps(t *testing.T) {
+	const start = int64(1763956800000)
+	at := func(minute int) int64 { return start + int64(minute)*60000 }
+	for _, mode := range []string{"data_gaps", "explicit_null", "sampled_full"} {
+		t.Run(mode, func(t *testing.T) {
+			var rows []map[string]any
+			for _, signal := range []struct {
+				label, unit string
+				value       float64
+			}{
+				{"P99", "ms", 230}, {"error rate", "ratio", 0},
+			} {
+				var samples [][2]any
+				count := 31
+				for i := range 31 {
+					var value any = signal.value
+					if i >= 10 && i < 20 && mode != "sampled_full" {
+						if mode == "data_gaps" {
+							count--
+							continue
+						}
+						value = nil
+					}
+					if mode == "sampled_full" && i%3 != 0 {
+						continue
+					}
+					samples = append(samples, [2]any{at(i), value})
+				}
+				row := map[string]any{"label": signal.label, "unit": signal.unit, "points": count, "samples": samples}
+				if mode == "data_gaps" {
+					row["data_gaps"] = []map[string]any{{
+						"start": time.UnixMilli(at(10)).UTC().Format(time.RFC3339),
+						"end":   time.UnixMilli(at(19)).UTC().Format(time.RFC3339),
+					}}
+				}
+				rows = append(rows, row)
+			}
+			raw, err := json.Marshal(map[string]any{"mode": "range", "step_seconds": 60, "series": rows,
+				"window": map[string]int64{"start": at(0), "end": at(30)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc := Document{Header: Header{Title: "Signals"}, Blocks: []Block{
+				{Type: "chart", Kind: "line", Ref: "E1", Pick: "series", Limit: 4},
+			}}
+			snapshot, err := Resolve(doc, "en", map[string]Source{"E1": testSource("query_promql", string(raw))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire, err := json.Marshal(snapshot.Blocks[0].Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var chart struct {
+				Series []struct {
+					Points   [][2]*float64     `json:"points"`
+					Coverage chartTimeCoverage `json:"coverage"`
+				} `json:"series"`
+			}
+			if err := json.Unmarshal(wire, &chart); err != nil || len(chart.Series) != 2 {
+				t.Fatalf("chart = %s: %v", wire, err)
+			}
+			wantGap := mode != "sampled_full"
+			for i, line := range chart.Series {
+				if line.Coverage.Partial != wantGap || len(line.Points) > 4 || len(line.Points) < 2 {
+					t.Fatalf("coverage or sample limit: %s", wire)
+				}
+				var gaps int
+				for _, p := range line.Points {
+					if p[1] == nil {
+						gaps++
+						if *p[0] < float64(at(10)) || *p[0] > float64(at(19)) {
+							t.Fatalf("break outside the gap: %s", wire)
+						}
+					} else if want := []float64{230, 0}[i]; *p[1] != want {
+						t.Fatalf("lost observation %g: %s", want, wire)
+					}
+				}
+				first, last := line.Points[0], line.Points[len(line.Points)-1]
+				if (gaps > 0) != wantGap || first[1] == nil || last[1] == nil ||
+					*first[0] != float64(at(0)) || *last[0] != float64(at(30)) {
+					t.Fatalf("incorrect break or endpoints: %s", wire)
+				}
+			}
+		})
 	}
 }
 

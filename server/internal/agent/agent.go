@@ -331,6 +331,8 @@ type Result struct {
 	// Reasoning is the thinking of the coordinator turn that Text comes from, as the service returned
 	// it (nil when there was none, or Text is what a failed turn streamed): what goes back with the reply.
 	Reasoning *llm.Reasoning
+
+	cacheReadComplete bool
 }
 
 // ContextParts is the size in bytes of each part of a model request. The parts do not overlap: they

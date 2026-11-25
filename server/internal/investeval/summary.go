@@ -611,7 +611,7 @@ func Compare(a, b Outcome) string {
 	if a.Library != "" && b.Library != "" && a.Library != b.Library {
 		return "两次运行的案例库设置不同，请分别查看各自的汇总。\n"
 	}
-	out.WriteString("| 指标 | 基线 | 本次 |\n|---|---|---|\n")
+	out.WriteString("| 全轮观察指标 | 基线 | 本次 |\n|---|---|---|\n")
 	fmt.Fprintf(&out, "| 综合得分率 | %.1f%% | %.1f%% |\n", sa.ScoreRate*100, sb.ScoreRate*100)
 	fmt.Fprintf(&out, "| 根因命中率 | %s | %s |\n", pct(sa.HitRate), pct(sb.HitRate))
 	if sa.GapQs > 0 || sb.GapQs > 0 {
@@ -645,9 +645,10 @@ func Compare(a, b Outcome) string {
 	}
 	beforeHashes, afterHashes := questionHashes(a.Results), questionHashes(b.Results)
 	beforeConclusions, afterConclusions := questionValues(a.Results, describe), questionValues(b.Results, describe)
+	beforeTrials, afterTrials := questionTrials(a.Results), questionTrials(b.Results)
 	var rows strings.Builder
 	var better, worse, changed []string
-	var matched int
+	var matched, shared int
 	var beforeRate, afterRate float64
 	for _, name := range slices.Sorted(maps.Keys(sb.ByQuestion)) {
 		old, ok := sa.ByQuestion[name]
@@ -655,8 +656,15 @@ func Compare(a, b Outcome) string {
 			continue
 		}
 		fresh := sb.ByQuestion[name]
-		delta := "—"
-		if old.Trials > 0 && fresh.Trials > 0 {
+		shared++
+		oldTrials, freshTrials := beforeTrials[name], afterTrials[name]
+		var delta string
+		switch {
+		case oldTrials.planned <= 0 || freshTrials.planned <= 0:
+			delta = "覆盖未知"
+		case old.Trials != oldTrials.planned || fresh.Trials != freshTrials.planned:
+			delta = "试次未完整"
+		default:
 			matched++
 			beforeRate += old.Rate
 			afterRate += fresh.Rate
@@ -676,14 +684,17 @@ func Compare(a, b Outcome) string {
 		if afterHash != beforeHash {
 			afterHash = "**" + afterHash + "**"
 		}
-		fmt.Fprintf(&rows, "| %s | %s | %s | %s | %s | %s |\n", cell(name), old.rateText(), fresh.rateText(), delta, beforeHash, afterHash)
+		fmt.Fprintf(&rows, "| %s | %s | %s | %s | %s | %s | %s | %s |\n", cell(name), old.rateText(), fresh.rateText(), delta,
+			beforeHash, afterHash, oldTrials.text(old.Trials), freshTrials.text(fresh.Trials))
 	}
-	fmt.Fprintf(&out, "\n通过率按同名计分题对比，下降超过 %g 个百分点标红。\n\n", threshold)
+	fmt.Fprintf(&out, "\n两侧试次完整的同名题参与通过率对比，下降超过 %g 个百分点标红。\n\n", threshold)
+	total := len(sa.ByQuestion) + len(sb.ByQuestion) - shared
+	fmt.Fprintf(&out, "可比题覆盖率 %.1f%%（%d/%d 题，分母为两侧题目去重总数，其中 %d 道同名题）。\n\n", 100*ratio(float64(matched), total), matched, total, shared)
 	if matched > 0 {
 		before, after := ratio(beforeRate, matched), ratio(afterRate, matched)
 		fmt.Fprintf(&out, "同名题平均通过率（%d 题）为 %.1f%% → %.1f%%（%s）。\n\n", matched, before*100, after*100, passDelta(before, after, threshold))
 	}
-	out.WriteString("| 题目 | 基线通过率 | 本次通过率 | 变化 | 基线提示词与工具哈希 | 本次提示词与工具哈希 |\n|---|---|---|---|---|---|\n")
+	out.WriteString("| 题目 | 基线通过率 | 本次通过率 | 变化 | 基线提示词与工具哈希 | 本次提示词与工具哈希 | 基线计分 / 计划 | 本次计分 / 计划 |\n|---|---|---|---|---|---|---|---|\n")
 	out.WriteString(rows.String())
 	for _, group := range []struct {
 		title string
@@ -698,6 +709,40 @@ func Compare(a, b Outcome) string {
 		}
 	}
 	return out.String()
+}
+
+type trialCoverage struct {
+	planned, cancelled, errors, unscored int
+}
+
+func questionTrials(results []Result) map[string]trialCoverage {
+	out := make(map[string]trialCoverage)
+	for _, r := range results {
+		stats, seen := out[r.Name]
+		if !seen {
+			stats.planned = r.PlannedTrials
+		} else if stats.planned != r.PlannedTrials {
+			stats.planned = 0
+		}
+		switch {
+		case r.Cancelled:
+			stats.cancelled++
+		case r.Error != "":
+			stats.errors++
+		case !r.Score.Scored:
+			stats.unscored++
+		}
+		out[r.Name] = stats
+	}
+	return out
+}
+
+func (s trialCoverage) text(scored int) string {
+	planned := "未知"
+	if s.planned > 0 {
+		planned = fmt.Sprint(s.planned)
+	}
+	return fmt.Sprintf("%d/%s（取消 %d、出题错误 %d、不可评分 %d）", scored, planned, s.cancelled, s.errors, s.unscored)
 }
 
 func passDelta(before, after, threshold float64) string {

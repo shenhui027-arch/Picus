@@ -65,7 +65,7 @@ func (e *Engine) finishRun(ctx context.Context, res Result, ended time.Time) err
 	}
 	ctx, cancel := detached(ctx)
 	defer cancel()
-	parts, err := json.Marshal(res.ContextParts)
+	parts, err := json.Marshal(storedUsageContext{res.ContextParts, res.cacheReadComplete})
 	if err != nil {
 		return fmt.Errorf("finish agent run: %w", err)
 	}
@@ -154,10 +154,14 @@ func (e *Engine) MarkInterrupted(ctx context.Context) error {
 	}
 	if _, err := e.pool.Exec(ctx,
 		`UPDATE agent_runs SET status = 'failed', stop_reason = $1, error = $2,
-		        (tool_calls, input_tokens, output_tokens, cache_read_tokens, ended_at) = (
+		        (tool_calls, input_tokens, output_tokens, cache_read_tokens, ended_at, context_parts) = (
 		            SELECT count(*) FILTER (WHERE kind = 'tool'), COALESCE(sum(input_tokens), 0),
 		                   COALESCE(sum(output_tokens), 0), sum(cache_read_tokens),
-		                   COALESCE(max(started_at + duration_ms * interval '1 millisecond'), agent_runs.started_at)
+	                   COALESCE(max(started_at + duration_ms * interval '1 millisecond'), agent_runs.started_at),
+	                   agent_runs.context_parts || jsonb_build_object('cache_read_complete',
+	                       COALESCE(bool_and(cache_read_tokens IS NOT NULL AND
+	                           (context_parts->'cache_read_complete') IS NOT DISTINCT FROM 'true'::jsonb)
+	                           FILTER (WHERE input_tokens > 0), false))
 		              FROM agent_steps WHERE run_id = agent_runs.id)
 		  WHERE status = 'running'`,
 		StopInterrupted, reason); err != nil {

@@ -474,6 +474,28 @@ func TestPromQLRangePreservesDataGapsInTheDigest(t *testing.T) {
 	check(content(t, res))
 }
 
+func TestPromQLRangeBreaksSamplesWhenGapSummaryIsClipped(t *testing.T) {
+	start := testNow.Add(-15 * time.Minute)
+	var points []string
+	for i := 0; i <= 60; i += 2 {
+		points = append(points, fmt.Sprintf("[%d,%d]", start.Add(time.Duration(i)*15*time.Second).UnixMilli(), i))
+	}
+	body := `{"items":[{"points":[` + strings.Join(points, ",") + `]}],"step":15}`
+	_, out := mustRun(t, newFake(map[string]reply{promRange: ok(body)}),
+		"query_promql", `{"query":"disk_used_percent","lookback_minutes":15}`)
+	series := asMap(t, asList(t, out["series"])[0])
+	samples := asList(t, series["samples"])
+	if series["omitted_data_gaps"] != float64(20) || len(samples) < 3 || len(samples) > maxSamplesShown {
+		t.Fatalf("series does not keep samples within the budget: %v", series)
+	}
+	for i, raw := range samples {
+		got := asList(t, raw)[1]
+		if (got == nil) != (i%2 == 1) {
+			t.Fatalf("each pair of sampled observations must be separated: %v", samples)
+		}
+	}
+}
+
 // Spans whose clock disagrees with their parent's are shown with how far off they are and said so,
 // and offsets keep their milliseconds however large (drill F-02: every offset read 86621700, a day's
 // worth rounded to six digits, so no span could be told from the next).
