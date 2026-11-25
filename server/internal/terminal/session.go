@@ -698,25 +698,83 @@ func (s *session) finish(ctx context.Context, e ended) {
 	deny(s.conn, e.reason, e.detail)
 }
 
-// changeCapture runs database writes off the terminal output path. Feed emits at most
-// MaxEventsPerSession+1 events and Close at most one more, so enqueuing cannot block.
 func (s *session) changeCapture(ctx context.Context, nonce string) func([]byte) {
+	changeID := *s.win.changeID
+	return s.captureChanges(ctx, nonce, endTimeout, func(ctx context.Context, events []changes.Event) error {
+		return s.m.changes.Append(ctx, changeID, s.win.ID, s.id, s.win.DeviceID, events)
+	})
+}
+
+// captureChanges runs database writes off the terminal output path. Feed emits at most
+// MaxEventsPerSession+1 events and Close at most one more, so enqueuing cannot block.
+func (s *session) captureChanges(ctx context.Context, nonce string, flushTimeout time.Duration, write func(context.Context, []changes.Event) error) func([]byte) {
 	parser := changes.NewParser(nonce)
 	pending := make(chan []changes.Event, changes.MaxEventsPerSession+2)
 	done := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	changeID := *s.win.changeID
+	retry := func(ctx context.Context, events []changes.Event) error {
+		var err error
+		for attempt := range 3 {
+			if attempt > 0 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(time.Duration(attempt) * 20 * time.Millisecond):
+				}
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			writeCtx, stop := context.WithTimeout(ctx, endTimeout)
+			err = write(writeCtx, events)
+			stop()
+			if err == nil {
+				return nil
+			}
+		}
+		return err
+	}
+	// A final gap write may outlive the session handler after the flush deadline.
+	s.m.wg.Add(1)
 	go func() {
+		defer s.m.wg.Done()
 		defer close(done)
+		var gaps []changes.Event
 		for events := range pending {
 			for n := len(pending); n > 0; n-- {
 				events = append(events, (<-pending)...)
 			}
-			writeCtx, stop := context.WithTimeout(ctx, endTimeout)
-			err := s.m.changes.Append(writeCtx, changeID, s.win.ID, s.id, s.win.DeviceID, events)
-			stop()
-			if err != nil {
-				s.m.log.Error("store terminal change events", "session", s.id, "change", changeID, "error", err)
+			batch := events
+			if len(gaps) > 0 {
+				batch = append(gaps, events...)
+			}
+			err := retry(ctx, batch)
+			if err == nil {
+				gaps = nil
+				continue
+			}
+			reason := changes.GapWriteFailed
+			if ctx.Err() != nil {
+				// The in-flight write may have committed. Use a separate marker for the
+				// queued tail so a conflict on the in-flight seq cannot hide that loss.
+				reason = changes.GapFlushTimeout
+			}
+			first, last := events[0], events[len(events)-1]
+			end := last.StartedAt
+			if last.EndedAt != nil {
+				end = *last.EndedAt
+			}
+			gaps = append(gaps, changes.Event{Seq: first.Seq, Kind: changes.KindGap, Gap: reason, StartedAt: first.StartedAt, EndedAt: &end})
+			s.m.log.Error("terminal change capture gap", "session", s.id, "change", changeID, "gap", reason,
+				"first_seq", first.Seq, "last_seq", last.Seq, "started_at", first.StartedAt, "ended_at", end, "error", err)
+		}
+		if len(gaps) > 0 {
+			finalCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
+			defer stop()
+			if err := retry(finalCtx, gaps); err != nil {
+				// If the database is still unavailable, only the logs can record the loss.
+				s.m.log.Error("store final terminal change gaps", "session", s.id, "change", changeID, "error", err)
 			}
 		}
 	}()
@@ -732,7 +790,7 @@ func (s *session) changeCapture(ctx context.Context, nonce string) func([]byte) 
 			pending <- events
 		}
 		close(pending)
-		timer := time.NewTimer(endTimeout)
+		timer := time.NewTimer(flushTimeout)
 		defer timer.Stop()
 		select {
 		case <-done:

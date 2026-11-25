@@ -42,6 +42,8 @@ const (
 	GapHookUnavailable = "hook_unavailable" // the shell has no integration (POSIX sh, old Edge)
 	GapCaptureLimit    = "capture_limit"    // the per-session event limit was reached
 	GapDisconnected    = "disconnected"     // the session ended without the last command's end
+	GapWriteFailed     = "write_failed"     // a batch could not be written after retries
+	GapFlushTimeout    = "flush_timeout"    // the session ended before all writes finished
 )
 
 // Limits. Text is clipped after masking.
@@ -280,7 +282,7 @@ func (m *Module) CanLink(ctx context.Context, id int64) error {
 
 // Append stores events reported for one session of a linked window. Events past
 // MaxEventsPerSession are dropped and a single GapCaptureLimit gap is stored instead.
-// Called by the terminal module from the session's output path; must not block it for long.
+// Called by the terminal module's asynchronous capture writer.
 func (m *Module) Append(ctx context.Context, changeID, windowID, sessionID, deviceID int64, events []Event) error {
 	if len(events) == 0 {
 		return nil
@@ -295,7 +297,10 @@ func (m *Module) Append(ctx context.Context, changeID, windowID, sessionID, devi
 				continue
 			}
 			overflowed = true
-			e = Event{Seq: MaxEventsPerSession + 1, Kind: KindGap, Gap: GapCaptureLimit, StartedAt: e.StartedAt}
+			// A storage gap can replace the overflow marker at the same sequence.
+			if e.Seq != MaxEventsPerSession+1 || (e.Gap != GapWriteFailed && e.Gap != GapFlushTimeout) {
+				e = Event{Seq: MaxEventsPerSession + 1, Kind: KindGap, Gap: GapCaptureLimit, StartedAt: e.StartedAt}
+			}
 		}
 		bounded = append(bounded, e)
 	}

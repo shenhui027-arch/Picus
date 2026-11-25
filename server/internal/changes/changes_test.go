@@ -130,6 +130,18 @@ func TestChangeLifecycle(t *testing.T) {
 		detail.Events[len(detail.Events)-1].Gap != GapCaptureLimit {
 		t.Fatal("incorrect windows, timeline order, or capture limit")
 	}
+	for i, reason := range []string{GapWriteFailed, GapFlushTimeout} {
+		sessionID := int64(i + 3)
+		marker := Event{Seq: MaxEventsPerSession + 1, Kind: KindGap, Gap: reason, StartedAt: now, EndedAt: &now}
+		if err := m.Append(ctx, id, 101, sessionID, 3, []Event{marker}); err != nil {
+			t.Fatal(err)
+		}
+		var stored string
+		err := pool.QueryRow(ctx, `SELECT gap FROM change_events WHERE session_id = $1 AND seq = $2`, sessionID, marker.Seq).Scan(&stored)
+		if err != nil || stored != reason {
+			t.Fatalf("storage gap at the capture limit = %q, want %q: %v", stored, reason, err)
+		}
+	}
 
 	const label = `{"outcome":"partial","note":"restarted one node"}`
 	call(m.closeHTTP, other, "POST", detailPath+"/close", label, id, http.StatusForbidden, nil)

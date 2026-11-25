@@ -15,7 +15,7 @@
 - `window_count` 是关联窗口数，`host_count` 是这些窗口的去重设备数。另有 `command_count`、`failed_count`（退出码非零的命令数）和 `gap_count`。
 - `windows[]` 包含 `window_id`、`device_id`、`device_name`、`requester`、`starts_at` 和 `sessions`（会话 ID 数组）。
 - `events[]` 按 `started_at`、`session_id`、`seq` 升序。每项有 `id`、`window_id`、`session_id`、`device_id`、`device_name`、`seq`、`kind` 和 `started_at`。`command` 事件可带 `command`、`cwd`（结束时目录）、`ended_at` 和 `exit_code`。文本经过遮蔽和截断。退出码 0 代表成功。
-- `gap` 事件的原因见 `gap` 字段。`hook_unavailable` 表示未收到有效钩子序列，`capture_limit` 表示达到会话采集上限，`disconnected` 表示会话结束前未收到命令结束序列。最后一种可能保留已遮蔽的命令，缺少结束时间和退出码。
+- `gap` 事件的原因见 `gap` 字段。`hook_unavailable` 表示未收到有效钩子序列，`capture_limit` 表示达到会话采集上限，`disconnected` 表示会话结束前未收到命令结束序列，可能保留已遮蔽的命令，缺少结束时间和退出码。`write_failed` 表示一批采集事件在重试后仍未写入，`flush_timeout` 表示会话收尾等待超时，仍有采集事件未写入。这两种缺口的 `seq` 是丢失范围的起始序号，`started_at` 和 `ended_at` 标记丢失的时间范围。
 
 ## 关联终端申请
 
