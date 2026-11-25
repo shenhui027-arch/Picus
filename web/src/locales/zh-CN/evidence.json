@@ -43,6 +43,8 @@
     "retry": "重试",
     "emptyResult": "没有返回内容",
     "openInConsole": "在控制台打开",
+    "approximateQuery": "近似查询",
+    "droppedConditions": "未完整带入的条件：{{conditions}}",
     "redacted_other": "已遮蔽 {{count}} 处凭据",
     "factLabels": {
       "device": "设备",

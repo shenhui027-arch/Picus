@@ -45,6 +45,8 @@
     "retry": "Retry",
     "emptyResult": "Nothing was returned",
     "openInConsole": "Open in console",
+    "approximateQuery": "Approximate query",
+    "droppedConditions": "Conditions not fully applied: {{conditions}}",
     "redacted_one": "1 credential masked",
     "redacted_other": "{{count}} credentials masked",
     "factLabels": {

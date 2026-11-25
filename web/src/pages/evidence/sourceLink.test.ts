@@ -40,6 +40,18 @@ describe('sourceLinkFor', () => {
     expect(url.searchParams.get('to')).toBe(String(to));
   });
 
+  it.each([
+    ['query_promql', { query: 'up' }, 60],
+    ['query_logql', { query: '{service_name="api"}' }, 60],
+    ['log_stats', { service: 'api' }, 60],
+    ['log_overview', { services: ['api'] }, 30],
+  ] as const)('%s uses its backend default window of %i minutes', (tool, args, minutes) => {
+    const link = sourceLinkFor({ tool, args, at: AT });
+    const { searchParams } = new URL(link!.href, 'http://localhost');
+    expect(Number(searchParams.get('to'))).toBe(Date.parse(AT) / 1000);
+    expect(Number(searchParams.get('from'))).toBe(Date.parse(AT) / 1000 - minutes * 60);
+  });
+
   it('maps log tools to Explore logs tab with q and time window', () => {
     const direct = sourceLinkFor({
       tool: 'query_logql',
@@ -70,7 +82,10 @@ describe('sourceLinkFor', () => {
       at: AT,
     });
     expect(samples?.labelKey).toBe('logs');
-    expect(new URL(samples!.href, 'http://localhost').searchParams.get('q')).toBe('{service_name="orders"} |= "deadlock"');
+    const { searchParams } = new URL(samples!.href, 'http://localhost');
+    expect(searchParams.get('q')).toBe('{service_name="orders"} |= "deadlock"');
+    expect(searchParams.has('from')).toBe(false);
+    expect(samples?.dropped).toEqual(['ref', 'window']);
   });
 
   it('maps trace tools to Explore traces tab', () => {
@@ -82,6 +97,8 @@ describe('sourceLinkFor', () => {
     expect(single).toEqual({
       href: '/explore?tab=traces&trace=abc123def456',
       labelKey: 'traces',
+      approximate: false,
+      dropped: [],
     });
 
     const search = sourceLinkFor({
@@ -100,6 +117,36 @@ describe('sourceLinkFor', () => {
     expect(url.searchParams.get('to')).not.toBeNull();
   });
 
+  it('reports filters the trace search page cannot reproduce', () => {
+    const link = sourceLinkFor({
+      tool: 'query_traces',
+      args: {
+        root_name: 'GET /checkout',
+        duration_scope: 'trace',
+        min_duration_ms: 200,
+        tags: ['span.http.status_code:int=500'],
+      },
+      at: AT,
+    });
+    expect(link).toMatchObject({ approximate: true, dropped: ['root_name', 'duration_scope', 'min_duration_ms'] });
+    const { searchParams } = new URL(link!.href, 'http://localhost');
+    expect(searchParams.get('tag')).toBe('span.http.status_code:int=500');
+    expect(searchParams.has('min')).toBe(false);
+  });
+
+  it('retains a status-only search and anchors the default window to an explicit end', () => {
+    const link = sourceLinkFor({
+      tool: 'query_traces',
+      args: { status: 'error', end: '2026-11-25T09:00:00.500Z' },
+      at: AT,
+    });
+    const { searchParams } = new URL(link!.href, 'http://localhost');
+    expect(searchParams.get('status')).toBe('error');
+    expect(Number(searchParams.get('from'))).toBe(Date.parse('2026-11-25T08:00:00Z') / 1000);
+    expect(Number(searchParams.get('to'))).toBe(Date.parse('2026-11-25T09:00:00Z') / 1000);
+    expect(link).toMatchObject({ approximate: false, dropped: [] });
+  });
+
   it('maps calls with a device id to the host detail page', () => {
     expect(
       sourceLinkFor({
@@ -110,6 +157,8 @@ describe('sourceLinkFor', () => {
     ).toEqual({
       href: '/devices/hosts/42',
       labelKey: 'device',
+      approximate: false,
+      dropped: [],
     });
 
     expect(
@@ -121,6 +170,8 @@ describe('sourceLinkFor', () => {
     ).toEqual({
       href: '/devices/hosts/7',
       labelKey: 'device',
+      approximate: false,
+      dropped: [],
     });
 
     expect(
@@ -132,6 +183,8 @@ describe('sourceLinkFor', () => {
     ).toEqual({
       href: '/devices/hosts/9',
       labelKey: 'device',
+      approximate: false,
+      dropped: [],
     });
   });
 
@@ -144,6 +197,8 @@ describe('sourceLinkFor', () => {
     expect(readByRef).toEqual({
       href: '/knowledge/documents/12?version=a1b2c3d4e5f6.1&ordinal=3',
       labelKey: 'knowledge',
+      approximate: false,
+      dropped: [],
     });
 
     const search = sourceLinkFor({
@@ -154,6 +209,8 @@ describe('sourceLinkFor', () => {
     expect(search).toEqual({
       href: '/knowledge?tab=search&q=disk+full&type=runbook',
       labelKey: 'knowledge',
+      approximate: false,
+      dropped: [],
     });
   });
 
@@ -164,7 +221,6 @@ describe('sourceLinkFor', () => {
     expect(sourceLinkFor({ tool: 'log_overview', args: {}, at: AT })).toBeNull();
     expect(sourceLinkFor({ tool: 'log_samples', args: { ref: 'S0123456789abcdef:T-000001' }, at: AT })).toBeNull();
     expect(sourceLinkFor({ tool: 'get_trace', args: {}, at: AT })).toBeNull();
-    expect(sourceLinkFor({ tool: 'query_traces', args: { status: 'error' }, at: AT })).toBeNull();
     expect(sourceLinkFor({ tool: 'read_knowledge', args: {}, at: AT })).toBeNull();
     expect(sourceLinkFor({ tool: 'search_knowledge', args: {}, at: AT })).toBeNull();
     expect(sourceLinkFor({ tool: 'query_devices', args: { name: 'web-01' }, at: AT })).toBeNull();

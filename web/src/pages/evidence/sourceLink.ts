@@ -1,13 +1,12 @@
 /**
- * Where a cited observation can be checked again in the console: the explore pages take the same
- * query and window as URL parameters (pages/telemetry/links.ts). Pure; no network.
+ * Recreates a cited query in Explore using the URL parameters the console supports. Pure; no network.
  */
 
 /** One tool call as the evidence UI sees it: the step's name and arguments, and when it ran. */
 export interface CitedCall {
   tool: string;
   args: unknown;
-  /** When the call ran (RFC 3339); the window falls back to 15 minutes before it when args carry none. */
+  /** When the call ran (RFC 3339); anchors relative windows without an explicit end. */
   at: string;
 }
 
@@ -16,6 +15,9 @@ export interface SourceLink {
   href: string;
   /** i18n key under evidence.source.*: metrics, logs, traces, device, knowledge. */
   labelKey: 'metrics' | 'logs' | 'traces' | 'device' | 'knowledge';
+  approximate: boolean;
+  /** Parameters or conditions that the console could not fully reproduce. */
+  dropped: string[];
 }
 
 type ArgsRecord = Record<string, unknown>;
@@ -103,45 +105,90 @@ function parseTimestampMs(value: unknown): number | null {
   return null;
 }
 
-function resolveWindow(args: ArgsRecord, at: string): { from: number; to: number } | null {
+function resolveWindow(args: ArgsRecord, at: string, defaultMinutes: number | null): { from: number; to: number } | null {
   const startMs = parseTimestampMs(args.start ?? args.from);
-  const endMs = parseTimestampMs(args.end ?? args.to);
-  if (startMs !== null && endMs !== null) {
+  const endMs = parseTimestampMs(args.end ?? args.to) ?? parseTimestampMs(at);
+  if (endMs === null) return null;
+  const to = Math.floor(endMs / 1000);
+  if (startMs !== null) {
     const from = Math.floor(startMs / 1000);
-    const to = Math.ceil(endMs / 1000);
-    if (from < to) return { from, to };
-    if (from === to) return { from: from - 1, to };
+    return from <= to ? { from: Math.min(from, to - 1), to } : null;
   }
-
-  const atMs = parseTimestampMs(at);
   const lookbackMinutes = readNumber(args, 'lookback_minutes');
-  if (lookbackMinutes !== null && lookbackMinutes > 0) {
-    const anchorMs = endMs ?? atMs;
-    if (anchorMs !== null) {
-      const to = Math.ceil(anchorMs / 1000);
-      const from = to - Math.max(60, Math.round(lookbackMinutes * 60));
-      return { from, to };
-    }
-  }
-
-  if (startMs !== null && atMs !== null) {
-    const from = Math.floor(startMs / 1000);
-    const to = Math.ceil(atMs / 1000);
-    if (from < to) return { from, to };
-  }
-
-  if (atMs !== null) {
-    const to = Math.ceil(atMs / 1000);
-    return { from: to - 900, to };
-  }
-
-  return null;
+  const minutes = lookbackMinutes !== null && lookbackMinutes > 0 ? lookbackMinutes : defaultMinutes;
+  return minutes === null ? null : { from: to - Math.max(60, Math.round(minutes * 60)), to };
 }
 
 function appendWindow(params: URLSearchParams, window: { from: number; to: number } | null): void {
   if (!window) return;
   params.set('from', String(window.from));
   params.set('to', String(window.to));
+}
+
+function makeSourceLink(href: string, labelKey: SourceLink['labelKey'], dropped: string[] = []): SourceLink {
+  return { href, labelKey, approximate: dropped.length > 0, dropped };
+}
+
+function traceSearchLink(args: ArgsRecord, at: string): SourceLink {
+  const params = new URLSearchParams({ tab: 'traces' });
+  const service = readString(args, 'service');
+  if (service) params.set('service', service);
+  for (const key of ['endpoint', 'status'] as const) {
+    const value = args[key];
+    if (typeof value === 'string' && value) params.set(key, value);
+  }
+
+  const dropped = new Set<string>();
+  if (typeof args.root_name === 'string' && args.root_name) dropped.add('root_name');
+  if (args.environment) {
+    // The built-in Tempo config uses deployment.environment. Explore tags can only match one
+    // attribute at a time, so this excludes spans carrying only deployment.environment.name.
+    dropped.add('environment');
+  }
+
+  const tags = new Set<string>();
+  for (const [key, attribute] of [
+    ['environment', 'deployment.environment'],
+    ['namespace', 'service.namespace'],
+    ['instance', 'service.instance.id'],
+  ] as const) {
+    const value = args[key];
+    if (typeof value !== 'string' || !value) continue;
+    if (value !== value.trimEnd()) dropped.add(key);
+    else tags.add(`resource.${attribute}=${value}`);
+  }
+  if (Array.isArray(args.tags)) {
+    for (const tag of args.tags) {
+      if (typeof tag !== 'string' || tag !== tag.trim()) {
+        dropped.add('tags');
+      } else if (tags.size >= 10 && !tags.has(tag)) {
+        dropped.add('tags');
+      } else {
+        tags.add(tag);
+      }
+    }
+  }
+  for (const tag of tags) params.append('tag', tag);
+
+  const min = readNumber(args, 'min_duration_ms');
+  const max = readNumber(args, 'max_duration_ms');
+  if ((min !== null && min > 0) || (max !== null && max >= 0)) {
+    if (args.duration_scope === 'trace') {
+      // Explore omits duration_scope=trace from the API request, which defaults to span.
+      dropped.add('duration_scope');
+      if (min !== null && min > 0) dropped.add('min_duration_ms');
+      if (max !== null && max >= 0) dropped.add('max_duration_ms');
+    } else {
+      params.set('scope', 'span');
+      if (min !== null && min > 0) params.set('min', String(min));
+      if (max !== null && max >= 0) params.set('max', String(max));
+    }
+  }
+
+  const window = resolveWindow(args, at, 60);
+  if (!window) dropped.add('window');
+  appendWindow(params, window);
+  return makeSourceLink(`/explore?${params}`, 'traces', [...dropped]);
 }
 
 function escapeRegex(value: string): string {
@@ -221,8 +268,17 @@ export function sourceLinkFor(call: CitedCall): SourceLink | null {
       const expr = readString(args, 'query', 'expr');
       if (!expr) return null;
       const params = new URLSearchParams({ tab: 'metrics', query: expr });
-      appendWindow(params, resolveWindow(args, call.at));
-      return { href: `/explore?${params.toString()}`, labelKey: 'metrics' };
+      const dropped: string[] = [];
+      const instant = args.instant === true;
+      const anchor = parseTimestampMs(args.end ?? args.to) ?? parseTimestampMs(call.at);
+      const to = anchor === null ? null : Math.floor(anchor / 1000);
+      // get_metric_series is a legacy alias without a current backend tool.
+      const window = instant && to !== null ? { from: to - 1, to }
+        : resolveWindow(args, call.at, call.tool === 'query_promql' ? 60 : 15);
+      if (instant) dropped.push('instant');
+      if (!window) dropped.push('window');
+      appendWindow(params, window);
+      return makeSourceLink(`/explore?${params}`, 'metrics', dropped);
     }
 
     case 'query_logql':
@@ -232,38 +288,37 @@ export function sourceLinkFor(call: CitedCall): SourceLink | null {
       const query = deriveLogQuery(args);
       if (!query) return null;
       const params = new URLSearchParams({ tab: 'logs', q: query });
-      appendWindow(params, resolveWindow(args, call.at));
-      return { href: `/explore?${params.toString()}`, labelKey: 'logs' };
+      const dropped: string[] = [];
+      // Samples use the referenced template's window and have no call-relative default.
+      const defaultMinutes = call.tool === 'log_samples' ? null : call.tool === 'log_overview' ? 30 : 60;
+      const window = resolveWindow(args, call.at, defaultMinutes);
+      if (call.tool === 'log_overview') {
+        // The backend expands a single service's dependencies and discovers the Loki environment label.
+        for (const key of ['service', 'environment', 'baseline_start', 'baseline_end']) {
+          if (readString(args, key)) dropped.push(key);
+        }
+      }
+      if (call.tool === 'log_samples' && readString(args, 'ref')) dropped.push('ref');
+      if (!window) dropped.push('window');
+      appendWindow(params, window);
+      return makeSourceLink(`/explore?${params}`, 'logs', dropped);
     }
 
     case 'get_trace': {
       const traceId = readString(args, 'trace_id', 'trace', 'id');
       if (!traceId) return null;
       const params = new URLSearchParams({ tab: 'traces', trace: traceId });
-      return { href: `/explore?${params.toString()}`, labelKey: 'traces' };
+      return makeSourceLink(`/explore?${params}`, 'traces');
     }
 
-    case 'query_traces': {
-      const service = readString(args, 'service');
-      if (!service) return null;
-      const params = new URLSearchParams({ tab: 'traces', service });
-      const endpoint = readString(args, 'endpoint');
-      if (endpoint) params.set('endpoint', endpoint);
-      const status = readString(args, 'status');
-      if (status) params.set('status', status);
-      const min = readNumber(args, 'min_duration_ms');
-      if (min !== null && min > 0) params.set('min', String(min));
-      const max = readNumber(args, 'max_duration_ms');
-      if (max !== null && max > 0) params.set('max', String(max));
-      appendWindow(params, resolveWindow(args, call.at));
-      return { href: `/explore?${params.toString()}`, labelKey: 'traces' };
-    }
+    case 'query_traces':
+      return traceSearchLink(args, call.at);
 
     case 'query_apm': {
       const traceId = readString(args, 'trace_id');
       if (!traceId) return null;
       const params = new URLSearchParams({ tab: 'traces', trace: traceId });
-      return { href: `/explore?${params.toString()}`, labelKey: 'traces' };
+      return makeSourceLink(`/explore?${params}`, 'traces');
     }
 
     case 'read_knowledge':
@@ -278,10 +333,7 @@ export function sourceLinkFor(call: CitedCall): SourceLink | null {
           if (match[3]) params.set('version', match[3]);
           if (match[2]) params.set('ordinal', match[2]);
           const suffix = params.toString();
-          return {
-            href: `/knowledge/documents/${match[1]}${suffix ? `?${suffix}` : ''}`,
-            labelKey: 'knowledge',
-          };
+          return makeSourceLink(`/knowledge/documents/${match[1]}${suffix ? `?${suffix}` : ''}`, 'knowledge');
         }
       }
       const docId = readPositiveInt(args.document_id ?? args.doc_id ?? args.id);
@@ -294,10 +346,7 @@ export function sourceLinkFor(call: CitedCall): SourceLink | null {
         const ordinal = readPositiveInt(args.ordinal);
         if (ordinal !== null) params.set('ordinal', String(ordinal));
         const suffix = params.toString();
-        return {
-          href: `/knowledge/documents/${docId}${suffix ? `?${suffix}` : ''}`,
-          labelKey: 'knowledge',
-        };
+        return makeSourceLink(`/knowledge/documents/${docId}${suffix ? `?${suffix}` : ''}`, 'knowledge');
       }
       return null;
     }
@@ -305,7 +354,7 @@ export function sourceLinkFor(call: CitedCall): SourceLink | null {
     case 'search_knowledge': {
       const docId = readPositiveInt(args.document_id ?? args.doc_id);
       if (docId !== null) {
-        return { href: `/knowledge/documents/${docId}`, labelKey: 'knowledge' };
+        return makeSourceLink(`/knowledge/documents/${docId}`, 'knowledge');
       }
       const query = readString(args, 'query', 'q');
       if (!query) return null;
@@ -314,7 +363,7 @@ export function sourceLinkFor(call: CitedCall): SourceLink | null {
         const val = readString(args, key);
         if (val) params.set(key, val);
       }
-      return { href: `/knowledge?${params.toString()}`, labelKey: 'knowledge' };
+      return makeSourceLink(`/knowledge?${params}`, 'knowledge');
     }
 
     default:
@@ -323,7 +372,7 @@ export function sourceLinkFor(call: CitedCall): SourceLink | null {
 
   const deviceId = extractDeviceId(call.tool, args);
   if (deviceId !== null) {
-    return { href: `/devices/hosts/${deviceId}`, labelKey: 'device' };
+    return makeSourceLink(`/devices/hosts/${deviceId}`, 'device');
   }
 
   return null;
