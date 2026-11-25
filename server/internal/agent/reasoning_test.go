@@ -70,7 +70,7 @@ func TestStorableReasoning(t *testing.T) {
 }
 
 func TestAddUsagePreservesUnknown(t *testing.T) {
-	var spent llm.Usage
+	var spent usageTotal
 	addUsage(&spent, llm.Usage{InputTokens: 10})
 	if spent.InputTokens != 10 || spent.OutputTokens != 0 || spent.CacheRead != nil || spent.CacheWrite != nil || spent.Thinking != nil {
 		t.Fatalf("usage without optional counts: %+v", spent)

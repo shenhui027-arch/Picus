@@ -1,24 +1,42 @@
 #!/usr/bin/env bash
 # Builds the platform release and its recommended Edge release under ${PICUS_EDGE_DIST:-dist}/.
 # --bundle saves platform images and the Edge OCI index as separate offline files.
-# Usage: tools/release.sh <version> [--bundle]   # e.g. 0.1.0 or 0.1.0-rc.1
+# Usage: tools/release.sh <version> [--bundle] [--allow-dirty]
 set -euo pipefail
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
 
-usage() { echo "用法：tools/release.sh <版本号，如 0.1.0 或 0.1.0-rc.1> [--bundle]" >&2; exit 2; }
+usage() { echo "用法：tools/release.sh <版本号，如 0.1.0 或 0.1.0-rc.1> [--bundle] [--allow-dirty]" >&2; exit 2; }
 V=${1:-}
 [ -n "$V" ] || usage
 shift
 BUNDLE=""
+ALLOW_DIRTY=""
 for arg in "$@"; do
-  case $arg in --bundle) BUNDLE=1 ;; *) echo "未知参数：$arg" >&2; usage ;; esac
+  case $arg in
+    --bundle) BUNDLE=1 ;;
+    --allow-dirty) ALLOW_DIRTY=1 ;;
+    *) echo "未知参数：$arg" >&2; usage ;;
+  esac
 done
 # A fixed version only: install.sh pins exactly this tag and upgrade compares it.
 if ! [[ $V =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
   echo "版本号 $V 无效。请使用 0.1.0 或 0.1.0-rc.1 这样的 SemVer 版本号。Docker 标签不支持 +build 元数据。" >&2
   exit 2
 fi
+
+BUILD_COMMIT=$(git rev-parse HEAD)
+if [ -n "$ALLOW_DIRTY" ]; then
+  # About shows the first 12 characters, so keep the local-build marker at the front.
+  BUILD_COMMIT="dirty-$BUILD_COMMIT"
+else
+  changes=$(git status --porcelain=v1 --untracked-files=all)
+  if [ -n "$changes" ]; then
+    printf '正式发布需要干净的工作树。本地试构建请使用 --allow-dirty。\n%s\n' "$changes" >&2
+    exit 1
+  fi
+fi
+echo "构建源码：$BUILD_COMMIT"
 
 host_arch=$(docker info --format '{{.Architecture}}')
 case $host_arch in
@@ -29,13 +47,15 @@ esac
 
 RECORD=${PICUS_EDGE_RECORD:-deploy/edge/release.json}
 DIST=${PICUS_EDGE_DIST:-dist}
+case $RECORD in /* | [A-Za-z]:*) ;; *) RECORD="$ROOT/$RECORD" ;; esac
+case $DIST in /* | [A-Za-z]:*) ;; *) DIST="$ROOT/$DIST" ;; esac
 command -v jq > /dev/null || { echo "发布需要 jq 读取和写入 $RECORD。" >&2; exit 1; }
 mkdir -p "$ROOT/dist" "$DIST"
 LOCK=$ROOT/dist/.release.lock
 mkdir "$LOCK" || { echo "无法取得发布锁 $LOCK。" >&2; exit 1; }
 WORK=""
 image_box=""
-trap '[ -z "$image_box" ] || docker rm -v "$image_box" > /dev/null 2>&1 || true; [ -z "$WORK" ] || rm -rf "$WORK"; rmdir "$LOCK"' EXIT
+trap 'cd "$ROOT"; [ -z "$image_box" ] || docker rm -v "$image_box" > /dev/null 2>&1 || true; [ -z "$WORK" ] || rm -rf "$WORK"; rmdir "$LOCK"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 WORK=$(mktemp -d "$DIST/.picus-release.XXXXXX")
@@ -46,7 +66,16 @@ else
   WORK=$(cd "$WORK" && pwd -P)
 fi
 
-# Scan and compile the same copy of the working tree, including uncommitted source edits.
+# Use the pinned commit for all formal build inputs, including files copied into the package.
+RECORD_INPUT=$RECORD
+if [ -z "$ALLOW_DIRTY" ]; then
+  mkdir "$WORK/source"
+  git archive --format=tar "$BUILD_COMMIT" | tar -xf - -C "$WORK/source"
+  cd "$WORK/source"
+  if [ -z "${PICUS_EDGE_RECORD:-}" ]; then RECORD_INPUT=deploy/edge/release.json; fi
+fi
+
+# Scan and compile the same copy of the Edge inputs.
 EDGE_CONTEXT=$WORK/edge-context
 EDGE_DOCKERFILE=$EDGE_CONTEXT/Dockerfile
 mkdir -p "$EDGE_CONTEXT"
@@ -59,12 +88,12 @@ edge_base_images
 INPUTS=$(edge_inputs)
 EV=$V
 # The record ties the published Edge inputs and digests to the platform version.
-PREVIOUS_VERSION=$(jq -er '.version | strings' "$RECORD")
+PREVIOUS_VERSION=$(jq -er '.version | strings' "$RECORD_INPUT")
 NEW_EDGE=""
 if [ "$PREVIOUS_VERSION" != "$V" ]; then
   NEW_EDGE=1
 else
-  PREVIOUS_INPUTS=$(jq -r '.inputs' "$RECORD")
+  PREVIOUS_INPUTS=$(jq -r '.inputs' "$RECORD_INPUT")
   if [ "$INPUTS" != "$PREVIOUS_INPUTS" ]; then
     echo "Edge $EV 已使用另一份构建输入发布，不能用同一版本号重建，请换版本号。" >&2
     exit 1
@@ -117,7 +146,7 @@ file_digest() {
 amd64=$(file_digest "$EDGE_BINARIES/picus-edge-linux-amd64")
 arm64=$(file_digest "$EDGE_BINARIES/picus-edge-linux-arm64")
 binaries=$(jq -cn --arg amd64 "$amd64" --arg arm64 "$arm64" '{"linux-amd64": $amd64, "linux-arm64": $arm64}')
-if [ -z "$NEW_EDGE" ] && ! jq -e --argjson actual "$binaries" '.binaries == $actual' "$RECORD" > /dev/null; then
+if [ -z "$NEW_EDGE" ] && ! jq -e --argjson actual "$binaries" '.binaries == $actual' "$RECORD_INPUT" > /dev/null; then
   echo "Edge $EV 的二进制校验和与发布记录不符。" >&2
   exit 1
 fi
@@ -185,7 +214,7 @@ arm64=$(file_digest "$EDGE_SOURCE/$EDGE_NAME-linux-arm64.tar.gz")
 archives=$(jq -cn --arg oci "$oci" --arg amd64 "$amd64" --arg arm64 "$arm64" \
   '{"oci": $oci, "linux-amd64": $amd64, "linux-arm64": $arm64}')
 if [ -z "$NEW_EDGE" ]; then
-  if ! jq -e --argjson actual "$archives" '.archives == $actual' "$RECORD" > /dev/null; then
+  if ! jq -e --argjson actual "$archives" '.archives == $actual' "$RECORD_INPUT" > /dev/null; then
     echo "Edge $EV 的镜像归档校验和与发布记录不符。" >&2
     exit 1
   fi
@@ -211,7 +240,6 @@ fi
 export DOCKER_BUILDKIT=1
 pull_base_images "$EDGE_DOCKERFILE"
 printf '%s\n' "$EV" > "$EDGE_BINARIES/EDGE_VERSION"
-BUILD_COMMIT=$(git rev-parse HEAD)
 BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 build_args=(--build-arg VERSION="$V" --build-arg BUILD_COMMIT="$BUILD_COMMIT" --build-arg BUILD_TIME="$BUILD_TIME"
   --build-context "edge-binaries=$EDGE_FILES")
@@ -238,6 +266,7 @@ cp -R deploy/catalog.d "$OUT/catalog.d"
 # stack's settings are not part of an installation.
 rm -rf "$OUT/config/rules/tests" "$OUT/config/rules/pack/src" "$OUT/config/dev"
 echo "$V" > "$OUT/VERSION"
+printf '%s\n' "$BUILD_COMMIT" > "$OUT/BUILD_COMMIT"
 cp "$EDGE_BINARIES/EDGE_VERSION" "$OUT/EDGE_VERSION"
 cp -R "$EDGE_SOURCE" "$OUT/edge"
 docker save "picus/picus:$V" | gzip > "$OUT/images/picus-$V.tar.gz"
@@ -264,8 +293,10 @@ if [ -n "$BUNDLE" ]; then
   echo "离线镜像包：$DIST/$bundle、$DIST/$EDGE_NAME-oci.tar"
 fi
 if [ -n "$NEW_EDGE" ]; then
-  mv -f "$WORK/release.json" "$RECORD"
-  echo "已写入 Edge $EV 的发布记录，请提交 $RECORD"
+  if [ -z "$ALLOW_DIRTY" ] || [ -n "${PICUS_EDGE_RECORD:-}" ]; then
+    mv -f "$WORK/release.json" "$RECORD"
+    echo "已写入 Edge $EV 的发布记录：$RECORD"
+  fi
 fi
 
 docker image rm -f "picus/picus:$V" >/dev/null 2>&1 || true

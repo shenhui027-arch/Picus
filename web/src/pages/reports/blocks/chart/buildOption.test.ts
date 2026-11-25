@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import { readChartTheme } from '../../../../ui/chart/theme';
-import type { ChartKind } from '../../types';
+import type { ChartBlockData, ChartKind } from '../../types';
 import { compileChartOption } from './buildOption';
+import { renderSingleChartSvg } from './ssrChart';
 
 vi.mock('../../../../i18n', () => ({ default: { language: 'en' } }));
 
@@ -66,4 +67,26 @@ it('uses integer intervals on the value axis of count charts', () => {
     kind: 'bar', categories: [{ label: '11-23', unit: 'count', value: 0 }, { label: '11-24', unit: 'count', value: 1 }],
   }, theme, opts);
   expect(chart?.option).toMatchObject({ yAxis: { minInterval: 1 } });
+});
+
+it('keeps interior nulls in the chart and draws separate segments in static export', async () => {
+  const start = 1763956800000;
+  const at = (minute: number) => start + 60_000 * minute;
+  const data: ChartBlockData = {
+    kind: 'line', palette: 'signals', axis_units: ['ratio', 'ms'], series: [
+      { label: 'Errors', unit: 'ratio', points: [[at(0), 0], [at(9), 0], [at(10), null], [at(20), 0], [at(30), 0]] },
+      { label: 'P99', unit: 'ms', axis: 1, points: [[at(0), 210], [at(9), 240], [at(10), null], [at(20), 320], [at(30), 420]] },
+    ],
+  };
+  const opts = { resolveSliceLabel: () => '' };
+  const compiled = compileChartOption(data, readChartTheme(), opts);
+  expect(compiled?.option).toMatchObject({
+    series: data.series!.map(s => ({ connectNulls: false, data: s.points })),
+  });
+
+  const rendered = await renderSingleChartSvg(data, { theme: 'light', width: 720, ...opts });
+  expect(rendered?.svg).toBeDefined();
+  const segments = Array.from(rendered!.svg.matchAll(/<path\b[^>]*\bd="([^"]+)"[^>]*\bstroke-width="2\.4"/g),
+    path => path[1].match(/M/g)?.length);
+  expect(segments).toEqual([2, 2]);
 });

@@ -447,6 +447,13 @@ func (t *toolset) describeSeries(labels map[string]string, points [][2]*float64,
 	gap := func(prev, next sample) bool {
 		return next.index > prev.index+1 || (step > 0 && next.ms-prev.ms > 1.5*stepMS)
 	}
+	gapTime := func(prev, next sample) string {
+		ms := prev.ms + stepMS
+		if missingMS := points[prev.index+1][0]; next.index > prev.index+1 && missingMS != nil {
+			ms = *missingMS
+		}
+		return t.formatMillis(ms)
+	}
 	states := map[float64]bool{}
 	for _, s := range valid {
 		states[s.value] = true
@@ -469,19 +476,31 @@ func (t *toolset) describeSeries(labels map[string]string, points [][2]*float64,
 		prev, next := valid[i-1], valid[i]
 		described.Changes = append(described.Changes, [2]any{t.formatMillis(prev.ms), prev.value})
 		if gap(prev, next) {
-			gapMS := prev.ms + stepMS
-			if missingMS := points[prev.index+1][0]; next.index > prev.index+1 && missingMS != nil {
-				gapMS = *missingMS
-			}
-			described.Changes = append(described.Changes, [2]any{t.formatMillis(gapMS), nil})
+			described.Changes = append(described.Changes, [2]any{gapTime(prev, next), nil})
 		}
 		described.Changes = append(described.Changes, [2]any{t.formatMillis(next.ms), next.value})
 	}
 	first, last := valid[0].value, valid[len(valid)-1].value
 	described.First, described.Last = number(first), number(last)
 	described.Min, described.Max, described.Avg = number(lo), number(hi), number(sum/float64(len(valid)))
-	for _, i := range sampleIndexes(len(valid), maxSamplesShown) {
+	sampleLimit := maxSamplesShown
+	if view.OmittedDataGaps > 0 {
+		// Beyond the gap summary limit, retain a break for each affected interval between
+		// sampled values, within the existing sample budget.
+		sampleLimit = (maxSamplesShown + 1) / 2
+	}
+	previous := -1
+	for _, i := range sampleIndexes(len(valid), sampleLimit) {
+		if view.OmittedDataGaps > 0 && previous >= 0 {
+			for j := previous + 1; j <= i; j++ {
+				if gap(valid[j-1], valid[j]) {
+					described.Samples = append(described.Samples, [2]any{gapTime(valid[j-1], valid[j]), nil})
+					break
+				}
+			}
+		}
 		described.Samples = append(described.Samples, [2]any{t.formatMillis(valid[i].ms), number(valid[i].value)})
+		previous = i
 	}
 	described.lastValue = &last
 	return described

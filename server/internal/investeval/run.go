@@ -57,14 +57,15 @@ type Options struct {
 
 // Result is how one question went.
 type Result struct {
-	Name       string    `json:"name"`
-	Source     string    `json:"source"`
-	Kind       string    `json:"kind"`
-	Truth      Truth     `json:"truth"`
-	Model      string    `json:"model"`
-	Attempt    int       `json:"attempt,omitempty"`
-	PromptHash string    `json:"prompt_hash,omitempty"`
-	Started    time.Time `json:"started"`
+	Name          string    `json:"name"`
+	Source        string    `json:"source"`
+	Kind          string    `json:"kind"`
+	Truth         Truth     `json:"truth"`
+	Model         string    `json:"model"`
+	Attempt       int       `json:"attempt,omitempty"`
+	PlannedTrials int       `json:"planned_trials,omitempty"`
+	PromptHash    string    `json:"prompt_hash,omitempty"`
+	Started       time.Time `json:"started"`
 	// Sim says how a simulated question is generated again (Rescore); nil for a recording.
 	Sim *SimSpec `json:"sim,omitempty"`
 	// History is set when the question was asked with the history of WithHistory (eval run --history).
@@ -146,6 +147,7 @@ func Run(ctx context.Context, scenarios []Scenario, o Options, done func(Result)
 			for i := range work {
 				r := RunOne(ctx, scenarios[i/repeat], o)
 				r.Attempt = i%repeat + 1
+				r.PlannedTrials = repeat
 				results[i] = r
 				if done != nil {
 					mu.Lock()
@@ -172,7 +174,8 @@ dispatch:
 	wg.Wait()
 	for i := sent; i < len(results); i++ { // never started
 		s := scenarios[i/repeat]
-		results[i] = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName, Attempt: i%repeat + 1, Incomplete: s.Incomplete, Cancelled: true}
+		results[i] = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName,
+			Attempt: i%repeat + 1, PlannedTrials: repeat, Incomplete: s.Incomplete, Cancelled: true}
 	}
 	return results
 }
@@ -217,7 +220,8 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 	if !s.useLibrary {
 		s.Library = nil
 	}
-	r = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName, Started: time.Now(), Sim: s.Sim, Incomplete: s.Incomplete}
+	r = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName,
+		PlannedTrials: 1, Started: time.Now(), Sim: s.Sim, Incomplete: s.Incomplete}
 	r.History = len(s.History) > 0
 	log := o.Log
 	if log == nil {

@@ -49,9 +49,9 @@ must_fail() { if "$@"; then echo "expected a failure: $*"; exit 1; fi; }
 
 say "build two release packages (the second has one more migration) and the offline bundle"
 # Without path conversion the Windows docker client cannot open the image file release.sh loads.
-env -u MSYS_NO_PATHCONV tools/release.sh "$VERSION" --bundle
+env -u MSYS_NO_PATHCONV tools/release.sh "$VERSION" --bundle --allow-dirty
 printf -- '-- +goose Up\nCREATE TABLE verify_install_next (id INT);\n\n-- +goose Down\nDROP TABLE verify_install_next;\n' > "$MIGRATION"
-env -u MSYS_NO_PATHCONV tools/release.sh "$NEXT"
+env -u MSYS_NO_PATHCONV tools/release.sh "$NEXT" --allow-dirty
 rm -f "$MIGRATION"
 ARCH=$(docker info --format '{{.Architecture}}' | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 PKG=/dist/picus-$VERSION-linux-$ARCH
