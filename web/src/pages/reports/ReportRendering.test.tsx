@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import i18n from '../../i18n';
-import { TooltipProvider } from '../../ui';
+import { Button, TooltipProvider } from '../../ui';
 import { readChartTheme } from '../../ui/chart/theme';
 import { MessageList } from '../assistant/MessageList';
 import { ReportPanel } from '../investigate/ReportPanel';
@@ -33,6 +33,11 @@ vi.mock('../../ui/Time', async importOriginal => ({
   ...await importOriginal<typeof import('../../ui/Time')>(),
   Ago: ({ at }: { at: string }) => <time dateTime={at} />,
 }));
+
+vi.mock('../../ui', async importOriginal => {
+  const ui = await importOriginal<typeof import('../../ui')>();
+  return { ...ui, Button: vi.fn(ui.Button) };
+});
 
 function render(node: ReactNode, client = new QueryClient(), path = '/') {
   return renderToStaticMarkup(
@@ -456,4 +461,25 @@ it('prefers the new headline and surfaces structured refutation with its evidenc
   expect(html).toContain('Checked for upstream failures');
   expect(html).toContain(`aria-label="${i18n.t('reports:checklist.pass')}"`);
   expect(html).toMatch(/<button\b[^>]*>E2<\/button>/);
+});
+
+it('copies the full long suggested command, including its line breaks', async () => {
+  const title = 'Inspect checkout logs';
+  const command = `grep -F 'checkout & retry' /var/log/picus/${'checkout-'.repeat(24)}worker.log |\n  tail -n 100`;
+  const label = i18n.t('investigate:actions.copyCommand', { title });
+  vi.mocked(Button).mockClear();
+  renderInvestigation({ ...legacyReport, actions: [{ kind: 'readonly', title, command }] });
+  const copyButton = vi.mocked(Button).mock.calls.find(([props]) => props['aria-label'] === label)?.[0];
+  expect(copyButton?.onClick).toBeTypeOf('function');
+
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  vi.stubGlobal('window', { clearTimeout: vi.fn(), setTimeout: vi.fn() });
+  try {
+    copyButton?.onClick?.({} as MouseEvent<HTMLButtonElement>);
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(command);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

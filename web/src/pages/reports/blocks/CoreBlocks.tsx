@@ -188,10 +188,14 @@ export function StatsBlock({
   data,
   compact = false,
   variant = 'panel',
+  canClickItem,
+  onItemClick,
 }: {
   data: StatsBlockData;
   compact?: boolean;
   variant?: 'panel' | 'strip';
+  canClickItem?: (item: ResolvedField) => boolean;
+  onItemClick?: (item: ResolvedField) => void;
 }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
@@ -219,12 +223,13 @@ export function StatsBlock({
           const { text, missing } = fieldDisplay(item, '—');
           const split = splitMetricValue(item.value, item.unit, '—');
           const isDelta = item.pick === 'series.delta' && !missing && typeof item.value === 'number';
-          const isWarnGap = item.pick === 'gaps' && !missing && typeof item.value === 'number' && item.value > 0;
+          const isWarnGap = (item.pick === 'gaps' || item.pick === 'gap_count') && !missing && typeof item.value === 'number' && item.value > 0;
           const label = resolveLabel(item.label_key, item.label, item.label_params) || item.pick;
           const tip = item.ref ? `${item.ref}${item.pick ? ` · ${item.pick}` : ''}` : '';
+          const clickable = Boolean(!staticMode && onItemClick && canClickItem?.(item));
           const valueNode = (
             <div
-              tabIndex={!staticMode && tip ? 0 : undefined}
+              tabIndex={!staticMode && !clickable && tip ? 0 : undefined}
               title={!staticMode && !missing ? text : undefined}
               className={cx('flex min-w-0 items-baseline outline-offset-2', split.unit === '%' ? 'gap-0' : 'gap-1')}
             >
@@ -263,19 +268,18 @@ export function StatsBlock({
               )}
             </div>
           );
-          return (
-            <div
-              key={`${item.label_key ?? item.label ?? item.pick}-${idx}`}
-              className={cx(
-                'flex min-w-0 flex-col justify-between gap-1.5',
-                isWarnGap
-                  ? 'rounded-[10px] border border-warn/40 bg-warn-soft/20 px-4 py-3'
-                  : isStrip
-                    ? 'rounded-[10px] border border-line bg-panel px-4 py-3'
-                    : cx('rounded-lg border border-panel-2 bg-bg/50', compact ? 'px-3 py-2' : 'px-3.5 py-2.5'),
-              )}
-            >
-              <div className="flex items-center justify-between gap-1.5">
+          const cellClass = cx(
+            'flex min-w-0 flex-col justify-between gap-1.5 text-left',
+            isWarnGap
+              ? 'rounded-[10px] border border-warn/40 bg-warn-soft/20 px-4 py-3'
+              : isStrip
+                ? 'rounded-[10px] border border-line bg-panel px-4 py-3'
+                : cx('rounded-lg border border-panel-2 bg-bg/50', compact ? 'px-3 py-2' : 'px-3.5 py-2.5'),
+            clickable && cx('motion-fast cursor-pointer transition-colors', isWarnGap ? 'hover:border-warn/70 hover:bg-warn-soft/35' : 'hover:border-line-strong hover:bg-panel-2/50'),
+          );
+          const inner = (
+            <>
+              <div className="flex w-full items-center justify-between gap-1.5">
                 <span className="truncate text-[11.5px] font-medium text-muted" title={label}>{label}</span>
                 {missing && (
                   staticMode ? (
@@ -294,6 +298,26 @@ export function StatsBlock({
                   {valueNode}
                 </Tooltip>
               )}
+            </>
+          );
+          if (clickable && onItemClick) {
+            return (
+              <button
+                key={`${item.label_key ?? item.label ?? item.pick}-${idx}`}
+                type="button"
+                onClick={() => onItemClick(item)}
+                className={cellClass}
+              >
+                {inner}
+              </button>
+            );
+          }
+          return (
+            <div
+              key={`${item.label_key ?? item.label ?? item.pick}-${idx}`}
+              className={cellClass}
+            >
+              {inner}
             </div>
           );
         })}

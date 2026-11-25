@@ -83,7 +83,15 @@
     "model": "模型暂时不可用，{{time}} 自动重新开始（第 {{attempt}} 次重试，最多 {{max}} 次）。",
     "interrupted": "服务停止时调查中断，已重新排队（第 {{attempt}} 次重试，最多 {{max}} 次）。"
   },
-  "investigatingNote": "正在取证…",
+  "investigatingNote": "调查进行中…",
+  "progress": {
+    "runningStep": "正在执行：{{name}}",
+    "noCalls": "暂无工具调用记录。",
+    "completedSteps": "{{count}} 步已结束",
+    "loadedCompletedSteps": "已加载的步骤中 {{count}} 步已结束",
+    "failedSteps": "{{count}} 步失败",
+    "showAllProcess": "查看完整过程"
+  },
   "steer": {
     "label": "补充线索",
     "placeholder": "补充线索或纠正方向，会在当前这批查询结束后交给调查",
@@ -119,7 +127,8 @@
       "approval": "写操作 · 需审批",
       "ticket": "变更 · 走工单"
     },
-    "manual": "仅建议 · 需人工执行",
+    "manual": "仅建议，需人确认执行",
+    "copyCommand": "复制命令：{{title}}",
     "filed": "已建审批单",
     "noticeFiled": "仅为建议。提交成审批单的，要有人批准后才执行；审批和执行结果显示在它下面。",
     "result": {

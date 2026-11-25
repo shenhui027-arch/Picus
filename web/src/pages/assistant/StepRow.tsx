@@ -5,22 +5,11 @@ import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
 import { stepFailureReason } from './activity';
 import { MarkdownBlocks } from './MarkdownBlocks';
+import { useToolDisplayName } from './toolDisplay';
 import type { Step } from './types';
 
 /** Fetches one step in full: only called for a step opened without its result. */
 export type LoadStep = (id: number) => Promise<Step>;
-
-export function useToolDisplayName() {
-  const { t: tToolsets } = useTranslation('toolsets', { useSuspense: false });
-  const { t: tReports } = useTranslation('reports', { useSuspense: false });
-  return (name: string, delegate = false): string => {
-    if (delegate) return name;
-    const fromToolsets = tToolsets(`tools.${name}.name`, { defaultValue: '' });
-    if (fromToolsets) return fromToolsets;
-    const fromReports = tReports(`evidence.tools.${name}`, { defaultValue: '' });
-    return fromReports || name;
-  };
-}
 
 const finalIcon: Record<string, ReactNode> = {
   ok: <CircleCheck size={14} className="text-ok" aria-hidden />,

@@ -1,4 +1,4 @@
-import { BarChart3, ChevronRight, Copy, Download, FileCode, Image, Lock, Table as TableIcon } from 'lucide-react';
+import { AlertTriangle, BarChart3, CheckCircle2, ChevronRight, Copy, Download, FileCode, HelpCircle, Image, Lock, Table as TableIcon, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -17,7 +17,7 @@ import { readChartTheme } from '../../../ui/chart/theme';
 import { cx } from '../../../ui/cx';
 import { Expand } from '../../mcp/parts';
 import { formatMetricValue } from '../format';
-import { cleanReportConclusion, formatVerificationNotice, legacySignalLabel, usePageLabels } from '../labels';
+import { cleanReportConclusion, formatVerificationNotice, legacySignalLabel, useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
 import type { PanelExportFormat } from '../exportPanel';
 import type { PrerenderedChart } from './chart/ssrChart';
 import {
@@ -37,7 +37,7 @@ import {
 } from './CoreBlocks';
 import { resolveLineSeriesVisuals } from './chart/buildOption';
 import { ChartCoverageHint } from './chart/ChartCoverageHint';
-import { InterpolatedText, PageRenderContext, RefChips, usePageRenderContext, type RefSourceMeta } from './RichText';
+import { InterpolatedText, PageRenderContext, RefChips, SafeMarkdown, usePageRenderContext, type RefSourceMeta } from './RichText';
 import {
   ChartBlock,
   LogExcerptBlock,
@@ -55,6 +55,7 @@ import type {
   ChecklistBlockData,
   ComparisonBlockData,
   EvidenceBlockData,
+  Interpolation,
   KvBlockData,
   LogExcerptBlockData,
   PageSnapshot,
@@ -325,6 +326,7 @@ export function PageBlockCard({
   staticMode = false,
   spanCols,
   stretch = false,
+  openRequest = 0,
 }: {
   block: ResolvedBlock;
   compact?: boolean;
@@ -332,13 +334,16 @@ export function PageBlockCard({
   staticMode?: boolean;
   spanCols?: number | null;
   stretch?: boolean;
+  openRequest?: number;
 }) {
   const { t } = useTranslation('reports');
   const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca', useSuspense: false });
-  const [open, setOpen] = useState(!block.fold);
+  const [foldState, setFoldState] = useState({ request: 0, open: !block.fold });
+  const open = openRequest !== foldState.request || foldState.open;
   const [chartMode, setChartMode] = useState<'chart' | 'table'>('chart');
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const bodyId = useId();
+
   const countLabel = blockCountLabel(block);
   const colClass =
     spanCols === null
@@ -348,7 +353,7 @@ export function PageBlockCard({
   // Callout without fold renders directly as its own styled banner without double card chrome.
   if (block.type === 'callout' && (!block.fold || staticMode)) {
     return (
-      <div className={cx('report-block-card flex flex-col', colClass)} data-block-type={block.type}>
+      <div className={cx('report-block-card flex flex-col', colClass)} data-block-type={block.type} data-block-key={block.key}>
         <BlockBody block={block} compact={compact} preview={preview} staticMode={staticMode} />
       </div>
     );
@@ -361,6 +366,7 @@ export function PageBlockCard({
       <section
         aria-label={heading}
         data-block-type={block.type}
+        data-block-key={block.key}
         className={cx('flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 rounded-[10px] border border-line bg-panel px-4 py-2.5', colClass)}
       >
         <h2 className="m-0 text-[13px] font-semibold text-fg">
@@ -379,6 +385,7 @@ export function PageBlockCard({
       <section
         aria-label={heading}
         data-block-type={block.type}
+        data-block-key={block.key}
         className={cx('flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-[10px] border border-line bg-panel px-4 py-2.5', colClass)}
       >
         <div className="flex min-w-0 items-center gap-2.5">
@@ -400,6 +407,7 @@ export function PageBlockCard({
     <section
       aria-label={heading}
       data-block-type={block.type}
+      data-block-key={block.key}
       className={cx(
         'report-block-card flex min-w-0 flex-col rounded-[10px] border border-line bg-panel',
         stretch && 'h-full',
@@ -412,7 +420,7 @@ export function PageBlockCard({
             type="button"
             aria-expanded={open}
             aria-controls={bodyId}
-            onClick={() => setOpen(prev => !prev)}
+            onClick={() => setFoldState({ request: openRequest, open: !open })}
             className="motion-fast flex w-full items-center gap-2 px-4 py-2.5 text-left transition-colors hover:bg-panel-2/40"
           >
             <ChevronRight size={14} aria-hidden className={cx('motion-base shrink-0 text-dim transition-transform', open && 'rotate-90')} />
@@ -699,34 +707,68 @@ export function PageView({
 }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
+  const toolLabel = useEvidenceToolLabel();
+  const formatFinding = useEvidenceFinding();
   const topStripRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const highlightTimerRef = useRef<number | undefined>(undefined);
   const [internalHighlightedRef, setInternalHighlightedRef] = useState<string | null>(null);
+  const [openRequests, setOpenRequests] = useState<ReadonlyMap<string, number>>(() => new Map());
   const { header, warnings } = snapshot;
   const blocks = useMemo(
     () => localizeSnapshotBlocks(snapshot.blocks ?? [], warnings, resolveLabel, t),
     [resolveLabel, snapshot.blocks, t, warnings],
   );
-  const hasEvidenceBlock = useMemo(() => blocks.some(b => b.type === 'evidence'), [blocks]);
+  const evidenceBlockKeys = useMemo(
+    () => blocks.filter(b => b.type === 'evidence').map(b => b.key),
+    [blocks],
+  );
+  const hasEvidenceBlock = evidenceBlockKeys.length > 0;
 
   useEffect(() => () => window.clearTimeout(highlightTimerRef.current), []);
+
+  const openBlocks = useCallback((keys: readonly string[]) => {
+    setOpenRequests(prev => {
+      const next = new Map(prev);
+      for (const key of keys) next.set(key, (prev.get(key) ?? 0) + 1);
+      return next;
+    });
+  }, []);
+
+  const focusBlock = useCallback((blockKey: string) => {
+    openBlocks([blockKey]);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const container = rootRef.current;
+        if (!container) return;
+        const target = Array.from(container.querySelectorAll<HTMLElement>('[data-block-key]')).find(
+          el => el.dataset.blockKey === blockKey,
+        );
+        if (!target) return;
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+      });
+    });
+  }, [openBlocks]);
 
   const defaultInspectRef = useCallback((ref: string) => {
     setInternalHighlightedRef(ref);
     window.clearTimeout(highlightTimerRef.current);
     highlightTimerRef.current = window.setTimeout(() => setInternalHighlightedRef(null), 2600);
+    openBlocks(evidenceBlockKeys);
     requestAnimationFrame(() => {
-      const container = rootRef.current;
-      if (!container) return;
-      const target = Array.from(container.querySelectorAll<HTMLElement>('[data-evidence-refs]')).find(
-        el => el.dataset.evidenceRefs?.split(' ').includes(ref),
-      );
-      if (!target) return;
-      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+      requestAnimationFrame(() => {
+        const container = rootRef.current;
+        if (!container) return;
+        const target = Array.from(container.querySelectorAll<HTMLElement>('[data-evidence-refs]')).find(
+          el => el.dataset.evidenceRefs?.split(' ').includes(ref),
+        );
+        if (!target) return;
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+      });
     });
-  }, []);
+  }, [evidenceBlockKeys, openBlocks]);
 
   const effectiveOnInspectRef = onInspectRef ?? (!preview && !staticMode && hasEvidenceBlock ? defaultInspectRef : undefined);
 
@@ -774,33 +816,109 @@ export function PageView({
     [rawPoints, warnings],
   );
 
-  // Deduplicate a single-point callout that repeats header.summary verbatim, folding its tone & refs up.
-  const { conclusionTone, conclusionRefs, bodyBlocks } = useMemo(() => {
+  // Deduplicate a single-point/title-only callout that repeats header.summary verbatim,
+  // fold its refs up, and promote incremental narrative/evidence details into the header.
+  const {
+    conclusionTone,
+    conclusionRefs,
+    promotedDetail,
+    affectedObject,
+    headerGapCount,
+    keyEvidenceRows,
+    keyCheckItems,
+    bodyBlocks,
+    presentBlockKeys,
+  } = useMemo(() => {
     const summaryTrimmed = headerSummary.trim();
-    let tone = header.tone && summaryStripeTone[header.tone] ? header.tone : 'info';
+    const verdictTone =
+      header.verdict === 'root_cause'
+        ? 'ok'
+        : header.verdict === 'no_fault'
+          ? 'info'
+          : header.verdict === 'inconclusive'
+            ? 'warn'
+            : undefined;
+    let tone =
+      header.tone && summaryStripeTone[header.tone]
+        ? header.tone
+        : verdictTone ?? 'info';
     let extraRefs: string[] = [];
-    const filtered: ResolvedBlock[] = [];
     let merged = false;
+    let detail: { body: string; interpolations?: Interpolation[] } | null = null;
+    const filtered: ResolvedBlock[] = [];
 
     for (const block of blocks ?? []) {
       if (!merged && summaryTrimmed && block.type === 'callout' && !block.fold) {
         const data = (block.data ?? {}) as CalloutBlockData;
         const pts = data.points ?? [];
-        if (pts.length <= 1 && (pts[0] ?? '').trim() === summaryTrimmed) {
-          if (!header.tone && data.tone && summaryStripeTone[data.tone]) {
+        const isGenericCalloutTitle =
+          !block.title ||
+          block.title.trim() === summaryTrimmed ||
+          block.title_key === 'pages.conclusion.title' ||
+          block.title_key === 'pages.conclusion.insufficient_evidence';
+        const repeatsSummary =
+          (pts.length === 0 && (block.title ?? '').trim() === summaryTrimmed) ||
+          (pts.length === 1 && (pts[0] ?? '').trim() === summaryTrimmed && isGenericCalloutTitle);
+        if (repeatsSummary) {
+          if (!header.tone && !verdictTone && data.tone && summaryStripeTone[data.tone]) {
             tone = data.tone;
           }
-          extraRefs = block.refs ?? [];
+          extraRefs = [...extraRefs, ...(block.refs ?? [])];
           merged = true;
+          continue;
+        }
+      }
+      if (!preview && !detail && block.key === 'context' && block.type === 'text') {
+        const textData = (block.data ?? {}) as TextBlockData;
+        const textBody = textData.body ?? '';
+        if (textBody.trim() && textBody.trim() !== summaryTrimmed) {
+          detail = { body: textBody, interpolations: block.interpolations };
+          extraRefs = [...extraRefs, ...(block.refs ?? [])];
           continue;
         }
       }
       filtered.push(block);
     }
 
+    const impactBlock = filtered.find(b => b.key === 'impact' && b.type === 'kv');
+    const impactPairs = ((impactBlock?.data as KvBlockData | undefined)?.pairs ?? []);
+    const objectPair = impactPairs.find(pair => pair.field?.pick === 'object');
+    const objFromImpact = typeof objectPair?.field?.value === 'string' ? objectPair.field.value.trim() : '';
+    const objectName = objFromImpact || exportMeta?.object || '';
+
+    let gapCount: number | undefined = typeof header.gap_count === 'number' ? header.gap_count : undefined;
+    if (gapCount === undefined) {
+      const metricsBlock = filtered.find(b => b.type === 'stats' && !b.fold);
+      const gapItem = ((metricsBlock?.data as StatsBlockData | undefined)?.items ?? []).find(
+        item => item.pick === 'gap_count' || item.pick === 'gaps',
+      );
+      if (gapItem && gapItem.state !== 'missing' && typeof gapItem.value === 'number') {
+        gapCount = gapItem.value;
+      }
+    }
+
+    const evBlock = filtered.find(b => b.type === 'evidence');
+    const evRows = ((evBlock?.data as EvidenceBlockData | undefined)?.rows ?? [])
+      .filter(row => row.state === 'abnormal')
+      .slice(0, 2);
+
+    const checkBlock = filtered.find(b => b.key === 'verification' && b.type === 'checklist');
+    const checks = ((checkBlock?.data as ChecklistBlockData | undefined)?.items ?? []).slice(0, 2);
+
+    const keys = new Set(filtered.map(b => b.key));
     const mergedRefs = [...new Set([...(header.refs ?? []), ...extraRefs])];
-    return { conclusionTone: tone, conclusionRefs: mergedRefs, bodyBlocks: filtered };
-  }, [blocks, header.refs, header.tone, headerSummary]);
+    return {
+      conclusionTone: tone,
+      conclusionRefs: mergedRefs,
+      promotedDetail: detail,
+      affectedObject: objectName,
+      headerGapCount: gapCount,
+      keyEvidenceRows: !detail && headerPoints.length === 0 && header.verdict ? evRows : [],
+      keyCheckItems: !detail && headerPoints.length === 0 && header.verdict && evRows.length === 0 ? checks : [],
+      bodyBlocks: filtered,
+      presentBlockKeys: keys,
+    };
+  }, [blocks, exportMeta?.object, header.gap_count, header.refs, header.tone, header.verdict, headerPoints.length, headerSummary, preview]);
 
   // Extract leading stats blocks into a unified top KPI strip when they stand as the KPI row.
   const { topStats, restBlocks, seriesColorMap } = useMemo(() => {
@@ -841,9 +959,27 @@ export function PageView({
     headerTitle ||
       headerSummary ||
       headerPoints.length > 0 ||
+      promotedDetail ||
+      keyEvidenceRows.length > 0 ||
+      keyCheckItems.length > 0 ||
+      header.verdict ||
       (header.badges?.length ?? 0) > 0 ||
       (!hideTitle && conclusionRefs.length > 0),
   );
+
+  const verdictBadgeTone =
+    header.verdict === 'root_cause'
+      ? 'ok'
+      : header.verdict === 'no_fault'
+        ? 'info'
+        : 'warn';
+
+  const targetKeysByPick: Record<string, string> = {
+    evidence_count: 'evidence',
+    gap_count: 'gaps',
+    gaps: 'gaps',
+    check_count: 'verification',
+  };
 
   const statusDot =
     status === 'confirmed' || status === 'done'
@@ -892,12 +1028,32 @@ export function PageView({
             <header
               className={cx(
                 'flex flex-col gap-2 rounded-[10px] border border-line bg-panel px-4 py-3',
-                (headerSummary || headerPoints.length > 0 || header.tone) &&
+                (headerSummary || headerPoints.length > 0 || header.tone || header.verdict) &&
                   cx('border-l-[3px]', summaryStripeTone[conclusionTone] ?? summaryStripeTone.info),
               )}
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
+                  {header.verdict && (
+                    <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs">
+                      <Badge tone={verdictBadgeTone}>{t(`verdict.${header.verdict}`)}</Badge>
+                      {affectedObject && (
+                        <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[11.5px] font-medium text-fg">
+                          {affectedObject}
+                        </span>
+                      )}
+                      {!staticMode && (headerGapCount ?? 0) > 0 && presentBlockKeys.has('gaps') && (
+                        <button
+                          type="button"
+                          onClick={() => focusBlock('gaps')}
+                          className="motion-fast inline-flex cursor-pointer items-center gap-1 rounded-full border border-warn/40 bg-warn-soft/35 px-2 py-0.5 text-[11px] font-medium text-warn transition-colors hover:border-warn/70 hover:bg-warn-soft/55"
+                        >
+                          <AlertTriangle size={11} aria-hidden />
+                          <span>{t('detail.gapBadge', { count: headerGapCount })}</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {headerTitle && (
                     <h2 className="m-0 break-words text-base font-semibold leading-6 text-fg">
                       <InterpolatedText
@@ -908,7 +1064,13 @@ export function PageView({
                     </h2>
                   )}
                   {headerSummary && (
-                    <p className={cx('m-0 break-words text-[13px] leading-5 text-fg/90', headerTitle && 'mt-1')}>
+                    <p
+                      className={cx(
+                        'm-0 break-words',
+                        header.verdict ? 'text-[15px] font-semibold leading-6 text-fg' : 'text-[13px] leading-5 text-fg/90',
+                        headerTitle && 'mt-1',
+                      )}
+                    >
                       <InterpolatedText
                         text={headerSummary}
                         interpolations={header.summary_key || rawSummary !== headerSummary ? undefined : header.interpolations}
@@ -949,8 +1111,55 @@ export function PageView({
                       })}
                     </ul>
                   )}
+                  {promotedDetail && (
+                    <div className="mt-2 border-t border-panel-2/80 pt-2">
+                      <SafeMarkdown
+                        body={promotedDetail.body}
+                        interpolations={promotedDetail.interpolations}
+                        at="body"
+                        collapsible
+                      />
+                    </div>
+                  )}
+                  {keyEvidenceRows.length > 0 && (
+                    <div className="mt-2 flex flex-col gap-1.5 border-t border-panel-2/80 pt-2">
+                      <span className="text-[11px] font-medium text-dim">{t('detail.keyEvidence')}</span>
+                      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[12.5px] leading-5 text-muted">
+                        {keyEvidenceRows.map((row, idx) => (
+                          <li key={`${row.ref}-${idx}`} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-bad" />
+                            <span className="shrink-0 rounded bg-panel-2 px-1.5 py-px text-[11px] font-medium text-muted">
+                              {toolLabel(row.tool)}
+                            </span>
+                            <span className="min-w-0 flex-1 break-words text-fg/90">{formatFinding(row)}</span>
+                            <RefChips refs={row.refs?.length ? row.refs : [row.ref]} maxVisible={1} />
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {keyCheckItems.length > 0 && (
+                    <div className="mt-2 flex flex-col gap-1.5 border-t border-panel-2/80 pt-2">
+                      <span className="text-[11px] font-medium text-dim">{t('detail.keyChecks')}</span>
+                      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[12.5px] leading-5 text-muted">
+                        {keyCheckItems.map((item, idx) => {
+                          const Icon = item.result === 'pass' ? CheckCircle2 : item.result === 'fail' ? XCircle : HelpCircle;
+                          const iconColor = item.result === 'pass' ? 'text-ok' : item.result === 'fail' ? 'text-bad' : 'text-warn';
+                          return (
+                            <li key={idx} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <Icon size={13} aria-hidden className={cx('shrink-0', iconColor)} />
+                              <span className="min-w-0 flex-1 break-words text-fg/90">
+                                {item.label_key ? resolveLabel(item.label_key, item.text, item.label_params) : item.text}
+                              </span>
+                              <RefChips refs={item.refs} maxVisible={1} />
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
                 </div>
-                {(!hideTitle || headerTitle || headerSummary || headerPoints.length > 0) && (
+                {(!hideTitle || headerTitle || headerSummary || headerPoints.length > 0 || promotedDetail || header.verdict) && (
                   <RefChips refs={conclusionRefs} />
                 )}
               </div>
@@ -1001,7 +1210,27 @@ export function PageView({
                     </div>
                   )}
                   <div ref={topStripRef}>
-                    <StatsBlock data={data} variant="strip" compact={preview} />
+                    <StatsBlock
+                      data={data}
+                      variant="strip"
+                      compact={preview}
+                      canClickItem={
+                        !preview && !staticMode
+                          ? item => {
+                              const key = targetKeysByPick[item.pick];
+                              return Boolean(key && presentBlockKeys.has(key));
+                            }
+                          : undefined
+                      }
+                      onItemClick={
+                        !preview && !staticMode
+                          ? item => {
+                              const key = targetKeysByPick[item.pick];
+                              if (key) focusBlock(key);
+                            }
+                          : undefined
+                      }
+                    />
                   </div>
                 </>
               );
@@ -1065,6 +1294,7 @@ export function PageView({
                 staticMode={staticMode}
                 spanCols={span}
                 stretch={stretch}
+                openRequest={openRequests.get(block.key)}
               />
             ))}
           </div>

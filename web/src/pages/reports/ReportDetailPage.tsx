@@ -462,7 +462,7 @@ export function ReportDetailPage() {
               <Badge tone="neutral">
                 {t(`kinds.${page.kind}`, { defaultValue: page.kind })}
               </Badge>
-              <ReportLanguageBadge language={page.language} />
+              <ReportLanguageBadge language={page.language} variant="detail" />
               <span data-export-hide="" className="inline-flex items-center gap-1 text-dim print:hidden">
                 {page.visibility === 'platform' ? (
                   <Globe size={12} aria-hidden />

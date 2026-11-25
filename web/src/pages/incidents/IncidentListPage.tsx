@@ -132,6 +132,8 @@ export function IncidentListPage() {
     else next.add(id);
     return next;
   });
+  const loadedMemberCount = groups.data?.items.reduce((sum, group) => sum + (group.member_count || group.members.length), 0) ?? 0;
+  const allGroupsLoaded = Boolean(groups.data && groups.data.total > 0 && groups.data.total <= groups.data.items.length);
   const filtered = status !== 'all' || severity !== '';
   const statusCell = (id: number, value: IncidentStatus) => {
     const invStatus = invStatusById.get(id);
@@ -139,9 +141,11 @@ export function IncidentListPage() {
       <span className="inline-flex flex-wrap items-center gap-1.5">
         <IncidentStatusPill status={value} />
         {invStatus && (
-          <span className="ui-swap inline-flex">
-            <Badge tone={invBadgeTone[invStatus] ?? 'neutral'}>{tInv(`status.${invStatus}`)}</Badge>
-          </span>
+          <Tooltip content={t('list.investigationStatusTip', { status: tInv(`status.${invStatus}`) })}>
+            <span tabIndex={0} className="ui-swap inline-flex rounded outline-offset-2">
+              <Badge tone={invBadgeTone[invStatus] ?? 'neutral'}>{tInv(`status.${invStatus}`)}</Badge>
+            </span>
+          </Tooltip>
         )}
         {postmortems.data?.has(id) && <span className="ui-swap inline-flex"><PostmortemBadge named status={postmortems.data.get(id)!} /></span>}
       </span>
@@ -322,7 +326,7 @@ export function IncidentListPage() {
             {settingViews.includes(view) ? null : isAlerts ? (
               <div className="flex flex-wrap gap-2">{severityFilter}</div>
             ) : (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <FilterBox label={t('filters.status')}>
                   <Select value={status} onValueChange={value => update({ status: value, page: '' })}>
                     <SelectTrigger aria-label={t('filters.status')} className={filterTrigger}><SelectValue /></SelectTrigger>
@@ -332,6 +336,14 @@ export function IncidentListPage() {
                   </Select>
                 </FilterBox>
                 {severityFilter}
+                {groups.data && (
+                  <span className="ml-auto text-xs tabular-nums text-dim">
+                    {t('list.groupCount', { count: groups.data.total })}
+                    {allGroupsLoaded && loadedMemberCount > groups.data.total && (
+                      <> · {t('list.memberTotal', { count: loadedMemberCount })}</>
+                    )}
+                  </span>
+                )}
               </div>
             )}
           </>

@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { ChevronRight, ChevronUp, ExternalLink, Loader, Network, Sparkles } from 'lucide-react';
+import { ChevronRight, ChevronUp, CircleCheck, CircleX, ExternalLink, Loader, LoaderCircle, Network, Sparkles, Terminal } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router';
@@ -24,6 +24,7 @@ import {
 import { cx } from '../../ui/cx';
 import { ModelCalls } from '../assistant/ModelCalls';
 import { failureText, retryParams } from '../assistant/retry';
+import { useToolDisplayName } from '../assistant/toolDisplay';
 import type { Step } from '../assistant/types';
 import { ReportFeedback } from '../feedback/FeedbackButtons';
 import { useTimezone } from '../incidents/time';
@@ -108,13 +109,109 @@ function admittedNote(report: Report, t: TFunction<'investigate'>): string {
   return '';
 }
 
-function Investigating({ retry }: { retry: Report['retry'] }) {
+function InvestigatingProgress({
+  retry,
+  pages,
+  showProcess,
+  onToggleProcess,
+}: {
+  retry: Report['retry'];
+  pages: ReturnType<typeof useStepPages>;
+  showProcess: boolean;
+  onToggleProcess: () => void;
+}) {
   const { t } = useTranslation('investigate');
   const { t: tAssistant } = useTranslation('assistant');
+  const toolDisplay = useToolDisplayName();
+
+  const allSteps = pages.data?.steps ?? [];
+  const calls = allSteps.filter(step => step.kind === 'tool' || step.kind === 'delegate');
+  const runningCalls = calls.filter(step => step.status === 'running');
+  const completedCount = calls.filter(step => step.status !== 'running').length;
+  const failedCount = calls.filter(step => step.status === 'error' || step.status === 'denied').length;
+  const latestRunning = runningCalls[runningCalls.length - 1] ?? null;
+  const recentCalls = calls.slice(-3);
+
+  const primaryLabel = retry
+    ? tAssistant('notices.model_retry', retryParams(retry))
+    : latestRunning
+      ? `${t('progress.runningStep', { name: toolDisplay(latestRunning.name, latestRunning.kind === 'delegate') })}${runningCalls.length > 1 ? ` (+${runningCalls.length - 1})` : ''}`
+      : t('investigatingNote');
+
   return (
-    <p key={retry ? `retry-${retry.attempt}` : 'working'} role="status" className="ui-reveal m-0 text-[13px] text-muted">
-      {retry ? tAssistant('notices.model_retry', retryParams(retry)) : t('investigatingNote')}
-    </p>
+    <div
+      key={retry ? `retry-${retry.attempt}` : 'working'}
+      role="status"
+      className={cx(
+        'ui-reveal rounded-lg border px-3.5 py-2.5',
+        retry ? 'border-warn/35 bg-warn-soft/20' : 'border-line bg-bg/45',
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px]">
+        <LoaderCircle size={14} aria-hidden className={cx('shrink-0 animate-spin', retry ? 'text-warn' : 'text-accent-fg')} />
+        <span className={cx('min-w-0 flex-1 truncate font-medium', retry ? 'text-warn' : 'text-fg')}>
+          {primaryLabel}
+        </span>
+        {calls.length > 0 && (
+          <span className="flex shrink-0 items-center gap-2 text-xs tabular-nums">
+            <span className="text-muted">
+              {t(pages.hasEarlier ? 'progress.loadedCompletedSteps' : 'progress.completedSteps', { count: completedCount })}
+            </span>
+            {failedCount > 0 && (
+              <span className="inline-flex items-center gap-1 text-bad-text">
+                <span aria-hidden className="size-1.5 rounded-full bg-bad" />
+                {t('progress.failedSteps', { count: failedCount })}
+              </span>
+            )}
+          </span>
+        )}
+      </div>
+
+      {!retry && pages.error && !pages.data ? (
+        <p className="m-0 mt-2 pl-[22px] text-xs text-bad-text">{t('stepsFailed', { message: pages.error.message })}</p>
+      ) : !retry && calls.length === 0 && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pl-[22px]">
+          <span className="text-xs text-dim">{t(pages.isPending ? 'stepsLoading' : 'progress.noCalls')}</span>
+          <span aria-hidden className="ui-skeleton h-1.5 w-28 rounded-full" />
+        </div>
+      )}
+
+      {!showProcess && recentCalls.length > 0 && (
+        <div className="mt-2 flex flex-col gap-1 border-t border-panel-2/80 pt-2 pl-[22px] text-xs">
+          {recentCalls.map(call => {
+            const callFailed = call.status === 'error' || call.status === 'denied';
+            const callSummary = callFailed ? call.error || call.summary : call.summary;
+            return (
+              <div key={call.id} className="flex min-w-0 items-center gap-1.5">
+                {call.status === 'running' ? (
+                  <LoaderCircle size={11} aria-hidden className="shrink-0 animate-spin text-accent-fg" />
+                ) : callFailed ? (
+                  <CircleX size={11} aria-hidden className="shrink-0 text-bad" />
+                ) : (
+                  <CircleCheck size={11} aria-hidden className="shrink-0 text-ok" />
+                )}
+                <span title={call.name} className="shrink-0 font-medium text-muted">
+                  {toolDisplay(call.name, call.kind === 'delegate')}
+                </span>
+                {callSummary && <span className="min-w-0 flex-1 truncate text-dim">{callSummary}</span>}
+                {call.status !== 'running' && call.duration_ms >= 100 && (
+                  <span className="shrink-0 font-mono tabular-nums text-dim">{formatSpan(call.duration_ms)}</span>
+                )}
+              </div>
+            );
+          })}
+          {calls.length > 3 && (
+            <button
+              type="button"
+              onClick={onToggleProcess}
+              className="mt-0.5 self-start text-[11.5px] font-medium text-accent-fg hover:underline"
+            >
+              {t('progress.showAllProcess')}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -468,8 +565,15 @@ function GapsFold({ report, gaps, open = false }: { report: Report; gaps: string
   const system = report.system_gaps ?? [];
   const total = gaps.length + system.length;
   if (total === 0) return null;
+  const preview = gaps[0] ?? (system[0] ? systemGapText(system[0], t) : '');
   return (
-    <BlockFold title={t('panel.gapsFold', { count: total })} count={total} tone="warn" defaultOpen={open}>
+    <BlockFold
+      title={t('panel.gapsFold', { count: total })}
+      count={total}
+      badge={preview ? <span className="hidden max-w-[340px] truncate text-xs font-normal text-warn/85 md:inline">{preview}</span> : undefined}
+      tone="warn"
+      defaultOpen={open}
+    >
       <div className="text-[13px] leading-5 text-warn">
         <Truncated report={report} field="gaps" />
         <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
@@ -530,21 +634,33 @@ function Actions({ report, tone }: { report: Report; tone: FrameTone }) {
         {actions.map((action, index) => {
           const result = action.request_id === undefined ? undefined : results.find(item => item.id === action.request_id);
           return (
-            <li key={index} className="flex flex-col gap-1 rounded-lg border border-panel-2 bg-bg/40 px-3 py-2">
-              <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-                <Badge tone={actionTone[action.kind] ?? 'neutral'}>{t(`kind.${action.kind}`, { defaultValue: action.kind })}</Badge>
-                <span>{action.title}<Truncated report={report} field={`actions[${index}].title`} /></span>
-                {action.command && (
-                  <span className="inline-flex max-w-full items-center gap-1 rounded bg-code-bg px-2 py-0.5 font-mono text-xs text-code-fg">
-                    <code className="min-w-0 break-all">{action.command}</code>
-                    <CopyButton text={action.command} label={action.title} showText={false} />
+            <li key={index} className="flex flex-col gap-2 rounded-lg border border-panel-2 bg-bg/40 px-3 py-2.5">
+              <div className="flex flex-wrap items-start justify-between gap-x-2.5 gap-y-1.5">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                  <Badge tone={actionTone[action.kind] ?? 'neutral'}>{t(`kind.${action.kind}`, { defaultValue: action.kind })}</Badge>
+                  <span className="min-w-0 flex-1 break-words font-medium leading-5 text-fg">
+                    {action.title}
+                    <Truncated report={report} field={`actions[${index}].title`} />
                   </span>
-                )}
-                <Truncated report={report} field={`actions[${index}].command`} />
-                {!action.request_id
-                  ? <span className="rounded border border-dashed border-line px-1.5 text-xs leading-5 text-dim">{t('manual')}</span>
-                  : !result && <Link to={`/approvals?scope=all&id=${action.request_id}`} className="text-xs text-accent-fg hover:underline">{t('filed')} <span className="font-mono">#{action.request_id}</span></Link>}
-              </span>
+                </div>
+                <div className="shrink-0">
+                  {!action.request_id
+                    ? <span className="inline-flex rounded border border-dashed border-line px-1.5 py-px text-[11.5px] leading-5 text-dim">{t('manual')}</span>
+                    : !result && <Link to={`/approvals?scope=all&id=${action.request_id}`} className="text-xs text-accent-fg hover:underline">{t('filed')} <span className="font-mono">#{action.request_id}</span></Link>}
+                </div>
+              </div>
+              {action.command && (
+                <div className="flex items-start gap-2 rounded-md border border-line bg-code-bg px-2.5 py-2">
+                  <Terminal size={13} aria-hidden className="mt-0.5 shrink-0 text-dim" />
+                  <div className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:thin]">
+                    <code className="block whitespace-pre-wrap font-mono text-xs leading-[18px] text-code-fg">{action.command}</code>
+                  </div>
+                  <span className="shrink-0">
+                    <CopyButton text={action.command} label={t('copyCommand', { title: action.title })} showText />
+                  </span>
+                </div>
+              )}
+              <Truncated report={report} field={`actions[${index}].command`} />
               {result && <ActionOutcome result={result} />}
             </li>
           );
@@ -694,7 +810,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
   const evidenceIds = useMemo(() => [...new Set(evidence.map(item => item.step_id).filter(id => id > 0))].sort((a, b) => a - b), [evidence]);
   const steps = useStepsById(report.id, evidenceIds, wantSteps);
   const purged = report.process_purged_at != null;
-  const pages = useStepPages(report.id, report.run_id, showProcess && !purged, active);
+  const pages = useStepPages(report.id, report.run_id, (showProcess || status === 'investigating') && !purged, active);
   const [reviewing, setReviewing] = useState<'confirm' | 'reject' | null>(null);
   const confirm = useReview(report.id, 'confirm');
   const reject = useReview(report.id, 'reject');
@@ -866,7 +982,7 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           {active ? <Loader size={17} aria-hidden className="animate-spin text-accent-fg" /> : <Sparkles size={17} aria-hidden className={style.icon} />}
           <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
           {status !== 'skipped' && <Badge tone={statusTone[status]}>{t(retrying ? 'status.retrying' : `status.${status}`)}</Badge>}
-          <ReportLanguageBadge language={pageQuery.detail?.language ?? pageQuery.summary?.language} />
+          <ReportLanguageBadge language={pageQuery.detail?.language ?? pageQuery.summary?.language} variant="detail" />
           {(report.model_retries ?? 0) > 0 && status !== 'queued' && <span className="text-xs text-muted">{t('attempt', { n: (report.model_retries ?? 0) + 1 })}</span>}
           {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
           {ran && (
@@ -937,7 +1053,14 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
           {joinedAfter > 0 && !active && (
             <p className="m-0 text-[13px] leading-5 text-muted">{t('group.joinedAfter', { count: joinedAfter })}</p>
           )}
-          {status === 'investigating' && <Investigating retry={report.retry} />}
+          {status === 'investigating' && (
+            <InvestigatingProgress
+              retry={report.retry}
+              pages={pages}
+              showProcess={showProcess}
+              onToggleProcess={() => setShowProcess(true)}
+            />
+          )}
           {(status === 'investigating' || retrying) && canOperate && <SteerBox reportId={report.id} />}
 
           {ran ? (
@@ -1010,37 +1133,39 @@ function ReportView({ report, history, auto, incidentId, onPick, joinedAfter = 0
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-panel-2 bg-bg/45 px-3 py-2 text-xs">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-panel-2 bg-bg/45 px-3.5 py-2 text-xs">
                   <button
                     type="button"
                     disabled={evidence.length === 0}
                     onClick={() => scrollToSection('inv-evidence')}
                     title={evidence.length > 0 ? t('panel.jumpToEvidence') : undefined}
-                    className="motion-fast inline-flex items-center gap-1.5 rounded text-muted transition-colors hover:text-fg disabled:cursor-default disabled:hover:text-muted"
+                    className="motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-panel-2/70 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted"
                   >
                     <span className="text-dim">{t('panel.statEvidence')}</span>
                     <span className="font-mono font-semibold tabular-nums text-fg">{evidence.length}</span>
                   </button>
+                  <span aria-hidden className="text-line-strong">·</span>
                   <button
                     type="button"
                     disabled={gapCount === 0}
                     onClick={() => scrollToSection('inv-gaps', true)}
                     title={gapCount > 0 ? t('panel.jumpToGaps') : undefined}
                     className={cx(
-                      'motion-fast inline-flex items-center gap-1.5 rounded transition-colors disabled:cursor-default',
-                      gapCount > 0 ? 'text-warn hover:brightness-110' : 'text-dim',
+                      'motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors disabled:cursor-default disabled:hover:bg-transparent',
+                      gapCount > 0 ? 'text-warn hover:bg-warn-soft/35 hover:brightness-110' : 'text-dim',
                     )}
                   >
                     {gapCount > 0 && <span aria-hidden className="size-1.5 rounded-full bg-warn" />}
                     <span>{t('panel.statGaps')}</span>
                     <span className="font-mono font-semibold tabular-nums">{gapCount}</span>
                   </button>
+                  <span aria-hidden className="text-line-strong">·</span>
                   <button
                     type="button"
                     disabled={checkCountValue === 0}
                     onClick={() => scrollToSection('inv-checks')}
                     title={checkCountValue > 0 ? t('panel.jumpToChecks') : undefined}
-                    className="motion-fast inline-flex items-center gap-1.5 rounded text-muted transition-colors hover:text-fg disabled:cursor-default disabled:hover:text-muted"
+                    className="motion-fast -mx-1.5 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-panel-2/70 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted"
                   >
                     <span className="text-dim">{t('panel.statChecks')}</span>
                     <span className="font-mono font-semibold tabular-nums text-fg">{checkCountValue}</span>

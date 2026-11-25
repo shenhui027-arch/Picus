@@ -2,11 +2,13 @@ import { useTranslation } from 'react-i18next';
 import { FailedCount, Fold, seconds, Spin, ThoughtBlock, useFoldOpen, useOpenPref, type LoadThinking } from '../assistant/ActivityBlock';
 import { callsDuration, failedStep, groupTurns, type Thought, type Turn } from '../assistant/activity';
 import { Steps, type LoadStep } from '../assistant/StepRow';
+import { useToolDisplayName } from '../assistant/toolDisplay';
 import type { Step } from '../assistant/types';
 
 /** The calls of one turn, folded once the turn is over; the one still running stays open. */
 function TurnCalls({ turn, nested, running, loadStep }: { turn: Turn; nested: Step[]; running: boolean; loadStep?: LoadStep }) {
   const { t } = useTranslation('assistant');
+  const toolDisplay = useToolDisplayName();
   const [pref] = useOpenPref();
   const [open, toggle] = useFoldOpen(`turn:${turn.calls[0].id}`, running || pref);
   const failed = turn.calls.filter(failedStep).length;
@@ -15,7 +17,7 @@ function TurnCalls({ turn, nested, running, loadStep }: { turn: Turn; nested: St
   const head = (
     <>
       {current && <Spin />}
-      {current && <span className="min-w-0 truncate text-muted">{t(current.kind === 'delegate' ? 'activity.delegating' : 'activity.calling', { name: current.name })}</span>}
+      {current && <span className="min-w-0 truncate text-muted">{t(current.kind === 'delegate' ? 'activity.delegating' : 'activity.calling', { name: toolDisplay(current.name, current.kind === 'delegate') })}</span>}
       <span className="shrink-0 tabular-nums">{current && '· '}{t('activity.calls', { count: turn.calls.length })}</span>
       <FailedCount count={failed} />
       {duration !== null && <span className="shrink-0 tabular-nums">· {seconds(duration)}</span>}
