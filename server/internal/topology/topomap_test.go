@@ -270,12 +270,90 @@ func TestMapSystems(t *testing.T) {
 	}
 }
 
+func TestMapServiceMergesIntoUniqueMiddlewareUnit(t *testing.T) {
+	f := newFixture()
+	service := mapFixtureNode(f, 1, MapKindService, "haproxy", "", 0)
+	f.node(2, MapKindService, "storefront", 0)
+	mapFixtureNode(f, 3, MapKindMiddleware, "proxy-a", "haproxy", 0)
+	other := mapFixtureNode(f, 4, MapKindMiddleware, "proxy-b", "haproxy", 0)
+	mapFixtureEdge(f, 1, 1, 2, relationCalls, "traces", nil)
+	f.edge(2, 2, 3, relationTalksTo, nil, 0)
+
+	const system = "derived:service://haproxy"
+	assertMerged := func(view MapView, key string) {
+		t.Helper()
+		if slices.ContainsFunc(view.Components, func(c MapComponent) bool { return c.Key == "service://haproxy" }) {
+			t.Fatalf("duplicate service: %+v", view.Components)
+		}
+		unit := mapComponent(t, view, key)
+		if unit.Family != "haproxy" || unit.Tier != MapTierAccess || unit.Role != MapRoleGateway ||
+			unit.Instances != 1 || !slices.Equal(unit.SystemIDs, []string{system}) {
+			t.Fatalf("merged unit: %+v", unit)
+		}
+		if len(view.Systems) != 1 || view.Systems[0].ID != system || !slices.Equal(view.Systems[0].EntryIDs, []string{key}) ||
+			!slices.ContainsFunc(view.Links, func(link MapLink) bool {
+				return link.From == key && link.To == "service://storefront" && slices.Equal(link.EdgeIDs, []string{"e1"})
+			}) {
+			t.Fatalf("merged entry and links: %+v", view)
+		}
+		if c := mapComponent(t, view, "service://storefront"); c.Depth != 1 {
+			t.Fatalf("depth from merged entry: %+v", c)
+		}
+	}
+	assertMerged(buildMap(build(f.snap, staleAfter, true, false), nil), "unit:3")
+
+	f.edge(3, 2, 4, relationTalksTo, nil, 0)
+	ambiguous := buildMap(build(f.snap, staleAfter, true, false), nil)
+	mapComponent(t, ambiguous, "service://haproxy")
+
+	service["service.instance.id"], other["service.instance.id"] = "proxy-b-instance", "proxy-b-instance"
+	assertMerged(buildMapFor(build(f.snap, staleAfter, true, false), nil, system), "unit:4")
+}
+
+func TestMapSystemsIncludeUniqueAsyncConsumerAndNamespace(t *testing.T) {
+	f := newFixture()
+	f.node(1, "application", "Orders", 0)
+	f.node(2, MapKindService, "producer", 0)
+	mapFixtureNode(f, 3, MapKindMiddleware, "broker", "kafka", 0)
+	f.node(4, MapKindService, "consumer", 0)
+	f.node(5, MapKindService, "batch", 0)
+	f.snap.nodes[4].Attrs["service.namespace"] = "Orders"
+	f.node(6, MapKindService, "tcp-client", 0)
+	mapFixtureNode(f, 7, MapKindMiddleware, "database", "postgresql", 0)
+	f.edge(1, 2, 1, relationBelongsTo, nil, 0)
+	mapFixtureEdge(f, 2, 2, 3, relationDependsOn, "traces", map[string]any{"via": "messaging"})
+	mapFixtureEdge(f, 3, 3, 4, relationCalls, "manual", map[string]any{"via": "messaging"})
+	f.edge(4, 6, 3, relationTalksTo, nil, 0)
+	f.edge(5, 4, 7, relationTalksTo, nil, 0)
+
+	view := buildMap(build(f.snap, staleAfter, true, false), nil)
+	for _, key := range []string{"service://consumer", "service://batch", "unit:7"} {
+		if c := mapComponent(t, view, key); !slices.Equal(c.SystemIDs, []string{"app:1"}) {
+			t.Errorf("%s system IDs = %v", key, c.SystemIDs)
+		}
+	}
+	if c := mapComponent(t, view, "service://tcp-client"); len(c.SystemIDs) != 0 {
+		t.Fatalf("TCP client inferred to be a consumer: %+v", c)
+	}
+	filtered := buildMapFor(build(f.snap, staleAfter, true, false), nil, "app:1")
+	mapComponent(t, filtered, "service://consumer")
+
+	f.node(8, "application", "Shipping", 0)
+	f.node(9, MapKindService, "other-producer", 0)
+	f.edge(6, 9, 8, relationBelongsTo, nil, 0)
+	mapFixtureEdge(f, 7, 9, 3, relationDependsOn, "traces", map[string]any{"via": "messaging"})
+	view = buildMap(build(f.snap, staleAfter, true, false), nil)
+	if c := mapComponent(t, view, "service://consumer"); len(c.SystemIDs) != 0 {
+		t.Fatalf("consumer with two candidate systems: %+v", c)
+	}
+}
+
 func TestMapDepthWithCycle(t *testing.T) {
 	links := []MapLink{{From: "a", To: "c"}, {From: "a", To: "b"}, {From: "b", To: "c"},
 		{From: "c", To: "b"}, {From: "c", To: "d"}}
 	for range 2 {
 		components := map[string]*MapComponent{"a": {Role: MapRoleEntry}, "b": {}, "c": {}, "d": {}, "orphan": {}}
-		mapDepth(components, links)
+		mapDepth(components, links, nil)
 		for key, depth := range map[string]int{"a": 0, "b": 1, "c": 2, "d": 3, "orphan": 0} {
 			if got := components[key].Depth; got != depth {
 				t.Errorf("depth of %s = %d, want %d", key, got, depth)
