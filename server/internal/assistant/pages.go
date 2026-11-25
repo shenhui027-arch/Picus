@@ -164,7 +164,7 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	if err != nil {
 		return publicationError(out, err)
 	}
-	snapshot, err := pages.ResolveValidated(doc, sources)
+	snapshot, err := pages.ResolveValidated(doc, sources, d)
 	if err != nil {
 		return publicationError(out, err)
 	}

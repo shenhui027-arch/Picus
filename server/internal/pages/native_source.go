@@ -33,8 +33,8 @@ func ReadNativeSource(ctx context.Context, q interface {
 			'started_at', i.started_at, 'finished_at', COALESCE(i.closed_at, i.resolved_at),
 			'status', i.status, 'severity', i.severity, 'alert_count', i.alert_count,
 			'object', COALESCE(NULLIF(i.object,''), i.service), 'service', i.service,
-			'events', COALESCE((SELECT jsonb_agg(jsonb_build_object('at', t.at, 'kind', t.kind, 'label', left(t.text, 160)) ORDER BY t.id)
-				FROM (SELECT id, at, kind, text FROM incident_timeline WHERE incident_id = i.id ORDER BY id DESC LIMIT 120) t), '[]'::jsonb))
+			'events', COALESCE((SELECT jsonb_agg(jsonb_build_object('at', t.at, 'kind', COALESCE(NULLIF(t.code, ''), t.kind), 'label', left(t.text, 160)) ORDER BY t.id)
+				FROM (SELECT id, at, kind, code, text FROM incident_timeline WHERE incident_id = i.id ORDER BY id DESC LIMIT 120) t), '[]'::jsonb))
 			FROM incidents i WHERE i.id = $1`
 	case "report":
 		query = `SELECT COALESCE(NULLIF(r.headline,''), i.title), jsonb_build_object(

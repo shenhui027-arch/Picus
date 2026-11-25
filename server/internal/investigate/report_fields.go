@@ -120,7 +120,7 @@ func pageStep(ref string, step agent.Step, reportID int64) pages.Source {
 		}
 	}
 	return pages.Source{Ref: ref, Kind: step.Name, MinRole: "viewer", SourceType: "report",
-		SourceID: reportID, Summary: step.Summary, State: state, Result: raw,
+		SourceID: reportID, Summary: step.Summary, State: state, Result: raw, Meta: pages.StepSourceMeta(step),
 		Observed:  step.Observation == agent.ObservationNotFound,
 		Truncated: step.Truncated && step.FullResult == ""}
 }

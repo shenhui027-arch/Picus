@@ -22,6 +22,16 @@ type ReportPage struct {
 	Checks                                                             []Item
 	Evidence                                                           []EvidenceRow
 	Gaps                                                               []Item
+	// Incident framing (报告体系重设计 §8.2): the page title is Headline, the KPIs are the incident's.
+	Impact          string
+	Actions         []Recommendation // the report's proposed actions, as the actions block and header recommendations
+	DurationSeconds *int64
+	Peak            *IncidentPeak
+	AffectedCount   *int
+	Period          *Period
+	ConfirmedBy     string
+	ConfirmedAt     string
+	Process         *ProcessFacts // evidence, gaps, checks and run time: moved out of the KPIs into the process block
 }
 
 // InvestigationVerdict classifies saved conclusions independently of their wording or review state.
@@ -52,7 +62,11 @@ func literalReportTitle(title string) string {
 
 // FromReport uses the stable block keys of rca-investigation. Missing source material is recorded
 // in gaps; it cannot silently become a positive finding.
-func FromReport(r ReportPage, sources map[string]Source) Document {
+func FromReport(r ReportPage, sources map[string]Source, language ...string) Document {
+	lang := "zh-CN"
+	if len(language) > 0 {
+		lang = language[0]
+	}
 	refs := append([]string{r.ReportRef, r.IncidentRef}, r.Refs...)
 	refs = slices.DeleteFunc(refs, func(ref string) bool { return ref == "" })
 	slices.Sort(refs)
@@ -60,8 +74,12 @@ func FromReport(r ReportPage, sources map[string]Source) Document {
 	dropped := false
 	copy := func(s string, limit int, refs []string) string {
 		s = strings.TrimSpace(SafeText(s))
-		if len([]rune(s)) > limit {
+		if limit > 0 && !short(s, limit) {
 			s = textutil.ClipRunes(s, limit-1)
+		}
+		if IsProtocolText(s) || !safeMarkdown(s) {
+			dropped = true
+			return ""
 		}
 		if _, _, _, err := Interpolate(s, refs, sources); err != nil {
 			dropped = true
@@ -69,12 +87,18 @@ func FromReport(r ReportPage, sources map[string]Source) Document {
 		}
 		return s
 	}
-	title := copy(literalReportTitle(r.Title), headerTitleLimit, refs)
+	summary := copy(r.Headline, headerTitleLimit, refs)
+	title := summary
+	if title == "" {
+		title = copy(literalReportTitle(r.Conclusion), headerTitleLimit, refs)
+	}
+	if title == "" && r.ReportRef == "" {
+		title = copy(literalReportTitle(r.Title), headerTitleLimit, refs)
+	}
 	header := Header{Title: title, Refs: refs}
 	if title == "" {
 		header.TitleKey = "pages.report.title"
 	}
-	summary := copy(r.Headline, 40, refs)
 	if summary == "" {
 		summary = copy(r.Conclusion, 40, refs)
 	}
@@ -92,13 +116,21 @@ func FromReport(r ReportPage, sources map[string]Source) Document {
 	} else if summary != "" {
 		callout.Points = []string{summary}
 	}
+	peakLabel, peakUnit := "", ""
+	if r.Peak != nil {
+		peakLabel, peakUnit = truncate(r.Peak.Metric, 32), r.Peak.Unit
+	}
+	peak := Item{Label: peakLabel, Ref: r.ReportRef, Pick: "metric_peak", Unit: peakUnit}
+	if peak.Label == "" {
+		peak.Label = reportText(lang, "告警指标峰值", "告警指標峰值", "Alert metric peak")
+	}
 	blocks := []Block{callout, {
 		Type: "stats", Key: "metrics", Width: "one-third", Cover: true,
 		Items: []Item{
-			{LabelKey: "pages.stats.evidence", Ref: r.ReportRef, Pick: "evidence_count"},
-			{LabelKey: "pages.stats.gaps", Ref: r.ReportRef, Pick: "gap_count"},
-			{LabelKey: "pages.stats.checks", Ref: r.ReportRef, Pick: "check_count"},
-			{LabelKey: "pages.stats.duration", Ref: r.ReportRef, Pick: "duration_ms"},
+			{Label: reportText(lang, "事件时长", "事件時長", "Incident duration"), Ref: r.ReportRef, Pick: "incident_duration_seconds", Unit: "s"},
+			peak,
+			{Label: reportText(lang, "告警阈值", "告警門檻", "Alert threshold"), Ref: r.ReportRef, Pick: "metric_threshold", Unit: peakUnit},
+			{Label: reportText(lang, "受影响服务", "受影響服務", "Affected services"), Ref: r.ReportRef, Pick: "affected_service_count"},
 		},
 	}}
 	if r.CandidatesRef != "" {
@@ -148,7 +180,7 @@ func FromReport(r ReportPage, sources map[string]Source) Document {
 		}
 		blocks = append(blocks, Block{Type: "evidence", Key: "evidence", TitleKey: "pages.stats.evidence", Fold: true, EvidenceRows: rows})
 	}
-	body := copy(strings.TrimSpace(r.Conclusion+"\n"+r.LegacyRefutation), 196, refs)
+	body := copy(strings.TrimSpace(r.Conclusion+"\n"+r.LegacyRefutation), 0, refs)
 	if body != "" && body != summary {
 		blocks = append(blocks, Block{Type: "text", Key: "context", TitleKey: "pages.report.conclusion_details", Body: body, Fold: true, Refs: refs})
 	}
@@ -165,6 +197,25 @@ func FromReport(r ReportPage, sources map[string]Source) Document {
 	}
 	if len(gaps) > 0 {
 		blocks = append(blocks, Block{Type: "checklist", Key: "gaps", TitleKey: "pages.stats.gaps", Fold: true, Items: gaps})
+	}
+	if len(r.Actions) > 0 {
+		var items []Item
+		for _, rec := range r.Actions[:min(8, len(r.Actions))] {
+			if title := copy(literalReportTitle(rec.Text), 24, refs); title != "" {
+				items = append(items, Item{Kind: "manual", Title: title, Refs: []string{r.ReportRef}})
+			}
+		}
+		if len(items) > 0 {
+			blocks = append(blocks, Block{Type: "action_list", Key: "actions", Items: items})
+		}
+	}
+	if r.Process != nil {
+		blocks = append(blocks, Block{Type: "stats", Key: "process", Title: reportText(lang, "调查过程", "調查過程", "Investigation process"), Fold: true, Items: []Item{
+			{LabelKey: "pages.stats.evidence", Ref: r.ReportRef, Pick: "evidence_count"},
+			{LabelKey: "pages.stats.gaps", Ref: r.ReportRef, Pick: "gap_count"},
+			{LabelKey: "pages.stats.checks", Ref: r.ReportRef, Pick: "check_count"},
+			{LabelKey: "pages.stats.duration", Ref: r.ReportRef, Pick: "duration_ms"},
+		}})
 	}
 	return Document{Header: header, Blocks: blocks}
 }
