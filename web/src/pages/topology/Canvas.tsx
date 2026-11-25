@@ -1692,9 +1692,13 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
       const normalIds = new Set([...directOverlay.edgeIds].filter(id => !directOverlay.faultEdgeIds.has(id) && !directOverlay.warnEdgeIds.has(id)));
       css += `${scope} .react-flow__node{--topo-dim:.35}${scope} .react-flow__edge{opacity:.15}`;
       css += `${scope} .react-flow__node:is(${byIds(directOverlay.litNodeKeys)}){--topo-dim:1}`;
-      css += pathRule(normalIds, 'var(--color-accent-fg)', 1.7, 2)
-        + pathRule(directOverlay.warnEdgeIds, 'var(--color-warn)', 2, 2)
-        + pathRule(directOverlay.faultEdgeIds, 'var(--color-bad)', 2.5, 3);
+      // The cards fill the hosts, so direct curves lie above them (nodeZ + 1); they take no
+      // pointer events, so moving across a curve keeps the hover on the card below.
+      const over = nodeZ + 1;
+      css += pathRule(normalIds, 'var(--color-accent-fg)', 1.7, over)
+        + pathRule(directOverlay.warnEdgeIds, 'var(--color-warn)', 2, over)
+        + pathRule(directOverlay.faultEdgeIds, 'var(--color-bad)', 2.5, over)
+        + `${scope} .react-flow__edge.topo-direct-curve{pointer-events:none}`;
       return css;
     }
 

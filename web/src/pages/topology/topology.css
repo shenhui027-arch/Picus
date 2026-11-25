@@ -637,6 +637,8 @@
 .picus-topo .react-flow__edge.topo-direct-curve .react-flow__edge-path {
   stroke-width: 1.6px;
   opacity: 0.92;
+  /* A halo in the canvas colour keeps the curve readable where it crosses a card. */
+  filter: drop-shadow(0 0 1.5px var(--color-bg)) drop-shadow(0 0 1.5px var(--color-bg));
   animation: topo-fade-in var(--motion-fast) var(--ease-smooth);
 }
 
