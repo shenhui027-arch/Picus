@@ -85,7 +85,9 @@ func graphNodes(g *graph, aliases []aliasRow, deviceList map[int64]devices.Devic
 	for i, h := range hosts {
 		best := i
 		for _, key := range h.identities {
-			if j, ok := representatives[key]; ok && j < best {
+			// A shared address is no evidence against two different known machine IDs: isolated
+			// networks reuse private addresses, and folding would hide a separate host.
+			if j, ok := representatives[key]; ok && j < best && !machineIDsDiffer(h.identities, hosts[j].identities) {
 				best = j
 			}
 		}
@@ -98,6 +100,20 @@ func graphNodes(g *graph, aliases []aliasRow, deviceList map[int64]devices.Devic
 		}
 	}
 	return nodes
+}
+
+// machineIDsDiffer reports whether both identity lists carry a machine ID and they differ.
+func machineIDsDiffer(a, b []string) bool {
+	id := func(keys []string) string {
+		for _, key := range keys {
+			if strings.HasPrefix(key, "machine_id:") {
+				return key
+			}
+		}
+		return ""
+	}
+	x, y := id(a), id(b)
+	return x != "" && y != "" && x != y
 }
 
 func presentHost(n *gnode, aliases []aliasRow, d devices.Device, managed bool) (hostView, []string) {
