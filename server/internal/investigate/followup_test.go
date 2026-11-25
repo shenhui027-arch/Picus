@@ -63,6 +63,46 @@ func TestLightFollowupSharesThreeEvidenceReads(t *testing.T) {
 	}
 }
 
+func TestLightFollowupRecordsNewAlertWhenBudgetRunsOut(t *testing.T) {
+	started := time.Date(2026, 11, 25, 6, 9, 0, 0, time.UTC)
+	primary := incidents.Incident{ID: 66, Title: "HostDiskSpaceCritical", StartedAt: started.Add(-8 * time.Minute)}
+	joined := incidents.Incident{ID: 67, Title: "HostDiskSpaceLow", StartedAt: started}
+	group := &incidents.Group{PrimaryID: primary.ID, Members: []incidents.GroupMember{{Incident: primary}, {Incident: joined}}}
+	base := &followupBase{Previous: Report{ID: 7, RootCause: "小容量卷写满"}, Covered: []int64{primary.ID}, Joined: joined.ID}
+
+	// The first response overshoots the cap. The agent must still get a closing turn.
+	query := call("query_promql", nil)
+	query.Response.Usage.InputTokens = 31000
+	model := llmtest.NewScripted(query, query)
+	req := NewRequest(Setup{Incident: primary, Tools: fakeTools, Location: time.UTC, Followup: base})
+	req.Model = model
+	engine := agent.NewMemory(nil)
+	res, err := engine.Run(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := model.Requests()
+	if len(requests) != 2 || !strings.Contains(requests[1].Messages[len(requests[1].Messages)-1].Text, "结案轮") ||
+		res.StopReason != agent.StopBudget {
+		t.Fatalf("got %d turns, stopped as %q", len(requests), res.StopReason)
+	}
+	steps, err := engine.Steps(t.Context(), res.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, res, _, _ := settleRun(res, steps, nil)
+	base.supplement(&out, res, group, time.UTC)
+	if out.status != StatusInconclusive || out.rootCause != "" || out.headline == "" || len(out.gaps) != 1 ||
+		len(out.evidence) != 1 || out.evidence[0].Tool != "query_promql" {
+		t.Fatalf("supplement: %+v", out)
+	}
+	for _, text := range []string{"HostDiskSpaceLow", started.Format(time.RFC3339), "已有证据不足以确认", "报告 #7", "同因"} {
+		if !strings.Contains(out.gaps[0], text) {
+			t.Errorf("supplement %q missing %q", out.gaps[0], text)
+		}
+	}
+}
+
 // A member that joins after a report with evidence is followed up from that report: the follow-up is
 // told its findings and does not look the group over again.
 func TestLateJoinerFollowUpStartsFromTheReport(t *testing.T) {

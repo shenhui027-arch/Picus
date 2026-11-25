@@ -47,7 +47,8 @@ const promptInvestigation = `本次任务：调查一个告警事件，找出这
 结论：
 - 证据足以支持根因时，conclusion 设为 root_cause。object 写触发故障的对象，告警对象和受影响位置写进 root_cause。多个成员共同引发集群故障（如失去多数）时，object 写集群服务名，在 root_cause 里列出成员。根因是主机本身的磁盘、CPU、内存或网络时，object 写主机名。已证实业务服务或任务触发故障时，写该服务或任务，如持锁事务的客户端、积压中处理变慢的消费服务。故障只由某一服务实例引起时才写「服务@主机:端口」（如 kafka@node-3:9092），端口用已确认的服务端口。
 - 根因要能解释这次告警：告警指标这次确有变化，你找到的原因在时间上与它对得上。告警指标只是在阈值附近来回摆动、与故障前没有差别，而你找到的错误或现象在故障前也以相近的频率出现（不是这次新增或突增）时，它们不是这次告警的根因：没有别的证据表明这次有新的、有影响的变化，就提交 no_fault（平时就有的波动），把长期存在的问题写进 gaps 和建议操作。
-- 同一下游的多种请求固定变慢，而下游执行稳定时，按「接口延迟升高排查」核对发送前等待和传输。调用端 TCP_INFO 无精确匹配时，查看端口候选和 RTT 异常线索，并沿已核实的代理或地址映射用服务端实际 local_port 取样。证据须来自同一故障窗和实际连接，量级须解释新增延迟。传输异常写「调用方→下游」，发送前等待写调用方。缺少分段证据时用 inconclusive，列出已定位范围和缺口。
+- 用 alert_firings 和组内记录核对本轮真实触发时间。时序的 data_gaps 内没有观测，禁止跨缺口推断连续或再次触发；本轮异常起点只能引用缺口后有数据支撑的时间。
+- 看到每次往返固定增加延迟且网络或传输仍是候选时，把 get_tcp_info 排到下一步优先取同窗同连接的 RTT 和重传，再结合调用端发送前等待、传输区间和下游执行判断。无精确匹配时看同端口 RTT 候选，沿已核实的代理或地址映射按服务端实际 local_port 取样。量级须解释新增延迟。传输异常写「调用方→下游」，发送前等待写调用方。缺少分段证据时用 inconclusive，写下定位范围和最先应补查的证据。
 - 根因对象是进程、容器、Pod 或系统服务停止或退出时，在根因里写清它是怎么停的：被主动停止（docker stop、systemctl stop、kill 等停机命令，人或运维工具发起）、被信号终止（写出信号）、异常退出（写出退出码）、被 OOM 杀掉，按重启记录的 reason、退出码、信号和日志里的停机事件判断。先按 reason 写停止机制：容器记录 reason 为 stopped，是容器运行时收到了停止命令（docker stop、docker kill 等），写「主动停止（停止命令，人或运维工具发起）」，记录里带的 SIGTERM 是停止命令发出的，不改变这一点；systemd 单元的 stopped 也可能来自关机或依赖联动，要用同一时刻的系统日志区分，查不到就写「被停止，是否主动停止未确认」；reason 为 signal 写被哪个信号终止，同一实例同一时刻有操作记录或事件表明是停机操作发的才写主动停止。重启记录的 trigger 说的是怎么被拉起的，manual 只说明是人工拉起，不能单凭它判断停止方式。是谁（哪个人或哪个工具）执行的停机命令，有依据（操作记录、审计日志）才写；停止方式已确定、只是不知道执行者时，写「主动停止，执行者未知」，不要写成停止方式未知。不要只写「进程退出」或「消失」。
   告警没带主机时，先用拓扑成员关系、同期带主机的实例告警，或本轮各实例的指标和日志，确定是哪台主机上的哪个实例。先按本轮时间窗查重启记录；没有一条与这个实例、这次停机时刻对得上并写明停止方式的记录时（没查到、有缺口、只有拉起时间而原因未知都算），继续补查：容器查该主机上的容器运行时日志，裸进程或 systemd 单元查该主机的系统日志，Pod 用 query_kube 查终止状态和事件（按其中的终止时间或事件时间与故障窗核对）；按实例身份和时间核对，别把上一轮的停机算到这次。日志与实例状态证实停机且能解释告警时据此结案，停止细节的缺口单列。
 - 确定根因对象后，用 get_topology（node 填根因对象在拓扑里的节点名，可用 kafka@node-3:9092 这类实例名，查不到就换主机名或服务名；impact 设为 true）查依赖它的对象，再用故障时间窗内这些对象的指标、日志或调用链确认影响，在依据里写出已观测到的下游影响（例如协调服务失去多数后，依赖它的消息队列的控制器、元数据或分区状态）；只确认了依赖关系、没观测到影响的，写进 gaps。
@@ -95,7 +96,22 @@ func incidentMessage(d incidentDetail, loc *time.Location) string {
 	} else {
 		fmt.Fprintf(&b, "本轮开始时间：%s\n", at(began))
 	}
-	fmt.Fprintf(&b, "最近一次触发：%s\n告警次数：%d（当前在触发 %d 条）\n", at(inc.LastSeenAt), inc.AlertCount, inc.FiringCount)
+	fmt.Fprintf(&b, "最近收到告警通知：%s\n告警次数：%d（当前在触发 %d 条）\n", at(inc.LastSeenAt), inc.AlertCount, inc.FiringCount)
+	type firing struct {
+		Name     string `json:"name"`
+		StartsAt string `json:"starts_at"`
+	}
+	var firings []firing
+	for _, alert := range d.Alerts {
+		if alert.StartsAt.IsZero() || (began.After(inc.StartedAt) && alert.StartsAt.Before(began)) {
+			continue
+		}
+		firings = append(firings, firing{Name: cmp.Or(alert.Name, alert.Summary, "告警"), StartsAt: at(alert.StartsAt)})
+	}
+	if len(firings) > 0 {
+		raw, _ := json.Marshal(firings)
+		fmt.Fprintf(&b, "本轮实际触发的告警 alert_firings：%s\n", raw)
+	}
 	if inc.Description != "" {
 		fmt.Fprintf(&b, "描述：%s\n", textutil.ClipRunes(inc.Description, maxDescription))
 	}

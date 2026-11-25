@@ -286,11 +286,13 @@ func TestReopenedIncidentIsInvestigatedAgain(t *testing.T) {
 		return gapsOnly("api")
 	}))
 	service := unique("checkout")
-	start := time.Now().Add(-time.Hour)
+	start := time.Now().Add(-5 * time.Minute)
 	a := alert(t, "ErrorRate", start, false, "service", service, "severity", "critical")
 	first := settled(t, a)
 	alert(t, "ErrorRate", start, true, "service", service, "severity", "critical")
-	alert(t, "ErrorRate", time.Now().Add(-time.Minute), false, "service", service, "severity", "critical")
+	if got := alert(t, "ErrorRate", start.Add(2*time.Minute), false, "service", service, "severity", "critical"); got != a {
+		t.Fatalf("alert within the fusion window opened incident %d, want reopening of %d", got, a)
+	}
 	waitUntil(t, "a second report", func() bool { return len(groupReportsOf(t, a)) == 2 })
 	if again := settled(t, a); again.ID == first.ID || again.Trigger != "auto" {
 		t.Fatalf("again: %+v", again)
@@ -315,13 +317,15 @@ func TestReopenedMemberIsInvestigatedWhenThePrimaryHasNotReopened(t *testing.T) 
 		return gapsOnly("node")
 	}))
 	host := unique("node")
-	start := time.Now().Add(-time.Hour)
+	start := time.Now().Add(-5 * time.Minute)
 	primary := alert(t, "HostDown", start, false, "host", host, "severity", "critical")
 	member := alert(t, "HighLoad", start.Add(time.Second), false, "host", host, "severity", "error")
 	settled(t, primary)
 	alert(t, "HostDown", start, true, "host", host, "severity", "critical")
 	alert(t, "HighLoad", start.Add(time.Second), true, "host", host, "severity", "error")
-	alert(t, "HighLoad", time.Now(), false, "host", host, "severity", "error")
+	if got := alert(t, "HighLoad", start.Add(2*time.Minute), false, "host", host, "severity", "error"); got != member {
+		t.Fatalf("alert within the fusion window opened incident %d, want reopening of %d", got, member)
+	}
 	waitUntil(t, "a second report settled", func() bool {
 		reports := groupReportsOf(t, primary, member)
 		return len(reports) == 2 && !slices.ContainsFunc(reports, groupReport.active)

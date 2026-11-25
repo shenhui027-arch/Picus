@@ -47,7 +47,8 @@ func (e *testEnv) passStabilityWindow() {
 }
 
 // One alert is one card: a retrigger inside the stability window counts on the same cycle, the
-// cycle settles once the window passes quietly, and a trigger after that opens a new cycle.
+// cycle settles once the window passes quietly. A later firing starts a new cycle on the
+// reopened incident within the fusion window, or on a new incident beyond it.
 func TestAlertCycleCountsRetriggersAndSettlesAfterTheWindow(t *testing.T) {
 	e := newEnv(t, testToken)
 	first := firing("Disk", "fp1", t0, "severity", "warning", "instance", "node-1")
@@ -77,13 +78,31 @@ func TestAlertCycleCountsRetriggersAndSettlesAfterTheWindow(t *testing.T) {
 		t.Fatalf("settled changes: %+v", settled)
 	}
 
-	e.mustSend(firing("Disk", "fp1", t0.Add(30*time.Minute), "severity", "warning", "instance", "node-1"))
-	got := e.cycles(inc.ID)
-	if len(got) != 2 || got[0].Status != "resolved" || got[1].Status != "firing" || got[1].TriggerCount != 1 {
-		t.Fatalf("cycles after a trigger past the window: %+v", got)
+	within := firing("Disk", "fp1", t0.Add(8*time.Minute), "severity", "warning", "instance", "node-1")
+	e.mustSend(within)
+	if reopened := e.only(); reopened.ID != inc.ID || reopened.Status != StatusFiring {
+		t.Fatalf("reopened incident: %+v", reopened)
 	}
-	if opened := e.changes.of(ChangeCycleOpened); len(opened) != 2 || opened[1].Cycle.ID != got[1].ID {
+	opened := e.changes.of(ChangeCycleOpened)
+	if got := e.cycles(inc.ID); len(opened) != 2 || len(got) != 2 || got[0].Status != "resolved" ||
+		got[1].Status != "firing" || got[1].TriggerCount != 1 || got[1].ID != opened[1].Cycle.ID {
+		t.Fatalf("cycles after reopening: %+v, opening changes: %+v", got, opened)
+	}
+
+	e.mustSend(resolved(within))
+	e.passStabilityWindow()
+	e.mustSend(firing("Disk", "fp1", t0.Add(30*time.Minute), "severity", "warning", "instance", "node-1"))
+	if got := e.cycles(inc.ID); len(got) != 2 || got[0].Status != "resolved" || got[0].TriggerCount != 2 ||
+		got[1].Status != "resolved" || got[1].TriggerCount != 1 {
+		t.Fatalf("old cycles after a trigger past the fusion window: %+v", got)
+	}
+	opened = e.changes.of(ChangeCycleOpened)
+	if len(opened) != 3 || opened[2].Incident.ID == inc.ID {
 		t.Fatalf("cycle opened changes: %+v", opened)
+	}
+	if got := e.cycles(opened[2].Incident.ID); len(got) != 1 || got[0].ID != opened[2].Cycle.ID ||
+		got[0].Status != "firing" || got[0].TriggerCount != 1 {
+		t.Fatalf("new incident cycles: %+v", got)
 	}
 }
 
