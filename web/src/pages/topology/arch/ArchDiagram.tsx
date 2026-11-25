@@ -60,6 +60,7 @@ export function ArchDiagram({ view, appName, selectedId = null, onSelect }: Arch
   const [exportComponentLinks, setExportComponentLinks] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [clickedKey, setClickedKey] = useState<string | null>(null);
   const [transform, setTransform] = useState<{ x: number; y: number; zoom: number }>({ x: 0, y: 0, zoom: 1 });
   const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
 
@@ -103,26 +104,28 @@ export function ArchDiagram({ view, appName, selectedId = null, onSelect }: Arch
     const compByKey = new Map<string, ArchComponent>();
     const tierByBoxKey = new Map<string, ArchTierKey>();
     const groupTitleByBoxKey = new Map<string, string>();
-    const allComps: ArchComponent[] = [];
     for (const tier of view.tiers) {
       tierByBoxKey.set(`tier:${tier.key}`, tier.key);
       for (const group of tier.groups) {
         groupTitleByBoxKey.set(`group:${group.key}`, group.title);
         for (const comp of group.components) {
-          if (!compByKey.has(comp.key)) {
-            compByKey.set(comp.key, comp);
-            allComps.push(comp);
-          }
+          compByKey.set(comp.key, comp);
         }
       }
     }
-    return { compByKey, tierByBoxKey, groupTitleByBoxKey, allComps };
+    return { compByKey, tierByBoxKey, groupTitleByBoxKey };
   }, [view]);
 
   const selectedKey = useMemo(() => {
     if (selectedId === null) return null;
-    return lookups.allComps.find(c => c.node_ids.includes(selectedId))?.key ?? null;
-  }, [selectedId, lookups.allComps]);
+    if (clickedKey && lookups.compByKey.get(clickedKey)?.node_ids.includes(selectedId)) return clickedKey;
+    // A node selected outside the diagram may occur on several cards.
+    let key: string | null = null;
+    for (const comp of lookups.compByKey.values()) {
+      if (comp.node_ids.includes(selectedId) && (key === null || comp.key < key)) key = comp.key;
+    }
+    return key;
+  }, [selectedId, clickedKey, lookups.compByKey]);
 
   const focusedKey = hoveredKey ?? selectedKey;
 
@@ -174,17 +177,17 @@ export function ArchDiagram({ view, appName, selectedId = null, onSelect }: Arch
   const counts = useMemo(() => {
     let bad = 0;
     let warn = 0;
-    for (const c of lookups.allComps) {
+    for (const c of lookups.compByKey.values()) {
       if (c.status === 'bad') bad += 1;
       else if (c.status === 'warn') warn += 1;
     }
     return {
-      components: lookups.allComps.length,
+      components: lookups.compByKey.size,
       links: basePlan.layout.totalLinks,
       bad,
       warn,
     };
-  }, [lookups.allComps, basePlan.layout.totalLinks]);
+  }, [lookups.compByKey, basePlan.layout.totalLinks]);
 
   const tierLabels = useMemo<Record<ArchTierKey, string>>(
     () => ({
@@ -345,7 +348,7 @@ export function ArchDiagram({ view, appName, selectedId = null, onSelect }: Arch
     );
   };
 
-  const renderComponentBox = (box: ArchBox, idx: number) => {
+  const renderComponentBox = (box: ArchBox) => {
     const comp = lookups.compByKey.get(box.key);
     if (!comp) return null;
     const Icon = comp.icon
@@ -358,7 +361,7 @@ export function ArchDiagram({ view, appName, selectedId = null, onSelect }: Arch
     const textX = iconX + 28 + 10;
     const titleY = hasHosts ? box.y + 23 : box.y + Math.round(box.h / 2) + 4.5;
 
-    const isSelected = selectedId !== null && comp.node_ids.includes(selectedId);
+    const isSelected = selectedKey === comp.key;
     const isHovered = hoveredKey === comp.key;
     const isConnected = connectedKeys ? connectedKeys.has(comp.key) : true;
     const statusCls =
@@ -382,6 +385,10 @@ export function ArchDiagram({ view, appName, selectedId = null, onSelect }: Arch
     const countX = box.x + box.w - 10 - countW;
     const countY = titleY - 12;
     const canSelect = comp.node_ids.length > 0 && Boolean(onSelect);
+    const selectCard = () => {
+      setClickedKey(comp.key);
+      onSelect?.(comp.node_ids[0]);
+    };
     const fullTooltip = [
       comp.name,
       comp.instances > 1 ? `×${comp.instances}` : '',
@@ -392,7 +399,7 @@ export function ArchDiagram({ view, appName, selectedId = null, onSelect }: Arch
 
     return (
       <g
-        key={`${box.key}:${idx}`}
+        key={box.key}
         data-arch-card=""
         role={canSelect ? 'button' : undefined}
         tabIndex={canSelect ? 0 : undefined}
@@ -400,13 +407,11 @@ export function ArchDiagram({ view, appName, selectedId = null, onSelect }: Arch
         className={stateCls}
         onMouseEnter={() => setHoveredKey(comp.key)}
         onMouseLeave={() => setHoveredKey(prev => (prev === comp.key ? null : prev))}
-        onClick={() => {
-          if (canSelect) onSelect?.(comp.node_ids[0]);
-        }}
+        onClick={canSelect ? selectCard : undefined}
         onKeyDown={e => {
           if (canSelect && (e.key === 'Enter' || e.key === ' ')) {
             e.preventDefault();
-            onSelect?.(comp.node_ids[0]);
+            selectCard();
           }
         }}
       >
@@ -561,7 +566,7 @@ export function ArchDiagram({ view, appName, selectedId = null, onSelect }: Arch
 
             {layout.boxes
               .filter(b => b.kind === 'component')
-              .map((box, idx) => renderComponentBox(box, idx))}
+              .map(renderComponentBox)}
 
             {layout.routes.length > 0 && (
               <g pointerEvents="none">
