@@ -1183,6 +1183,7 @@
   stroke: var(--color-topo-edge);
   stroke-linecap: round;
   stroke-linejoin: round;
+  opacity: 0.78;
   transition:
     stroke var(--motion-fast) var(--ease-smooth),
     stroke-width var(--motion-fast) var(--ease-smooth),
@@ -1191,11 +1192,21 @@
 
 .picus-flow .flow-edge-async .flow-edge-path {
   stroke-dasharray: 8 4;
+  opacity: 0.45;
+}
+
+.picus-flow .flow-edge-async .flow-edge-arrow {
+  opacity: 0.5;
 }
 
 .picus-flow .flow-edge-tcp .flow-edge-path {
   stroke: var(--color-topo-edge-weak);
   stroke-dasharray: 2 4;
+  opacity: 0.32;
+}
+
+.picus-flow .flow-edge-tcp .flow-edge-arrow-hollow {
+  opacity: 0.42;
 }
 
 .picus-flow .flow-edge-manual .flow-edge-path {
@@ -1204,27 +1215,38 @@
 
 .picus-flow .flow-edge-arrow {
   fill: var(--color-topo-edge);
-  transition: fill var(--motion-fast) var(--ease-smooth);
+  opacity: 0.85;
+  transition:
+    fill var(--motion-fast) var(--ease-smooth),
+    opacity var(--motion-fast) var(--ease-smooth);
 }
 
 .picus-flow .flow-edge-arrow-hollow {
   fill: var(--color-bg);
   stroke: var(--color-topo-edge-weak);
   stroke-width: 1.25px;
-  transition: stroke var(--motion-fast) var(--ease-smooth);
+  transition:
+    stroke var(--motion-fast) var(--ease-smooth),
+    opacity var(--motion-fast) var(--ease-smooth);
 }
 
-.picus-flow .flow-edge-warn .flow-edge-path { stroke: var(--color-warn); }
-.picus-flow .flow-edge-warn .flow-edge-arrow { fill: var(--color-warn); }
-.picus-flow .flow-edge-warn .flow-edge-arrow-hollow { stroke: var(--color-warn); }
+.picus-flow .react-flow__edge:hover .flow-edge-path,
+.picus-flow .react-flow__edge:hover .flow-edge-arrow,
+.picus-flow .react-flow__edge:hover .flow-edge-arrow-hollow {
+  opacity: 1;
+}
 
-.picus-flow .flow-edge-bad .flow-edge-path { stroke: var(--color-bad); }
-.picus-flow .flow-edge-bad .flow-edge-arrow { fill: var(--color-bad); }
-.picus-flow .flow-edge-bad .flow-edge-arrow-hollow { stroke: var(--color-bad); }
+.picus-flow .flow-edge-warn .flow-edge-path { stroke: var(--color-warn); opacity: 1; }
+.picus-flow .flow-edge-warn .flow-edge-arrow { fill: var(--color-warn); opacity: 1; }
+.picus-flow .flow-edge-warn .flow-edge-arrow-hollow { stroke: var(--color-warn); opacity: 1; }
 
-.picus-flow .flow-edge-active .flow-edge-path { stroke: var(--color-accent-fg); }
-.picus-flow .flow-edge-active .flow-edge-arrow { fill: var(--color-accent-fg); }
-.picus-flow .flow-edge-active .flow-edge-arrow-hollow { stroke: var(--color-accent-fg); }
+.picus-flow .flow-edge-bad .flow-edge-path { stroke: var(--color-bad); opacity: 1; }
+.picus-flow .flow-edge-bad .flow-edge-arrow { fill: var(--color-bad); opacity: 1; }
+.picus-flow .flow-edge-bad .flow-edge-arrow-hollow { stroke: var(--color-bad); opacity: 1; }
+
+.picus-flow .flow-edge-active .flow-edge-path { stroke: var(--color-accent-fg); opacity: 1; }
+.picus-flow .flow-edge-active .flow-edge-arrow { fill: var(--color-accent-fg); opacity: 1; }
+.picus-flow .flow-edge-active .flow-edge-arrow-hollow { stroke: var(--color-accent-fg); opacity: 1; }
 
 .picus-flow .flow-edge-bad.flow-edge-active .flow-edge-path { stroke: var(--color-bad); }
 .picus-flow .flow-edge-bad.flow-edge-active .flow-edge-arrow { fill: var(--color-bad); }

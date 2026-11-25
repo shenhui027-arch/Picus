@@ -1,15 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import type { MapComponent, MapLink } from './api';
 import { layoutLayered, type LayeredLink, type LayeredNode, type LayeredOptions } from './layoutLayered';
-import { pathCrumbs, selectPath } from './pathMode';
+import { pathCrumbs, pickDefaultIncidentFocus, pickPrimaryEntry, selectPath } from './pathMode';
 import {
   badgeShape,
+  buildFlowEdgeGeometry,
+  CARD_CHROME_W,
+  CARD_MAX_W,
+  CARD_MIN_W,
   componentAbbr,
   detectHubs,
+  ENTRY_PILL_W,
   flowEdgeStyle,
   isMiddlewareInternalLink,
   measureCardWidth,
+  measureTextWidth,
   middleEllipsis,
+  middleEllipsisToWidth,
 } from './visual';
 
 const baseOpts: LayeredOptions = {
@@ -266,9 +273,166 @@ describe('visual helpers', () => {
     expect(middleEllipsis('recommendation', 0)).toBe('');
     expect(middleEllipsis('checkout', 12)).toBe('checkout');
     const w = measureCardWidth('frontend-proxy', { isEntry: true });
-    expect(w).toBeGreaterThanOrEqual(168);
-    expect(w).toBeLessThanOrEqual(208);
+    expect(w).toBeGreaterThanOrEqual(CARD_MIN_W);
+    expect(w).toBeLessThanOrEqual(CARD_MAX_W);
     expect(w % 8).toBe(0);
+  });
+
+  it('sizes cards adaptively up to 224px without truncating medium names, and middle-ellipsizes overflow', () => {
+    const shortW = measureCardWidth('api');
+    for (const item of [
+      { name: 'fraud-detection', isEntry: true },
+      { name: 'load-generator', isEntry: true },
+      { name: 'Valkey · hadoop101', isEntry: false },
+    ]) {
+      const w = measureCardWidth(item.name, { isEntry: item.isEntry });
+      expect(w).toBeGreaterThan(shortW);
+      expect(w).toBeLessThanOrEqual(CARD_MAX_W);
+      const budget = w - CARD_CHROME_W - (item.isEntry ? ENTRY_PILL_W : 0);
+      expect(middleEllipsisToWidth(item.name, budget, 13, 600)).toBe(item.name);
+    }
+
+    const longName = 'PostgreSQL · hadoop101 · postgresql';
+    const longW = measureCardWidth(longName, { isEntry: false });
+    expect(longW).toBe(224);
+    const budget = longW - CARD_CHROME_W;
+    expect(measureTextWidth(longName, 13, 600)).toBeGreaterThan(budget);
+    const truncated = middleEllipsisToWidth(longName, budget, 13, 600);
+    const parts = truncated.split('…');
+    expect(parts).toHaveLength(2);
+    const [prefix, suffix] = parts;
+    expect(prefix).not.toBe('');
+    expect(suffix).not.toBe('');
+    expect(longName.startsWith(prefix)).toBe(true);
+    expect(longName.endsWith(suffix)).toBe(true);
+    expect(measureTextWidth(truncated, 13, 600)).toBeLessThanOrEqual(budget);
+  });
+
+  it('routes LR fan-out, fan-in, and long cross-column edges along trunks and perimeter corridors without crossing cards', () => {
+    const nodes: LayeredNode[] = [
+      { key: 'u', w: 72, h: 32, rank: -1, group: 'lane:0:shop' },
+      { key: 'accounting', w: 152, h: 44, rank: 0, group: 'lane:0:shop' },
+      { key: 'fraud', w: 216, h: 44, rank: 0, group: 'lane:0:shop' },
+      { key: 'fe-proxy', w: 192, h: 44, rank: 1, group: 'lane:0:shop' },
+      { key: 'fe', w: 144, h: 44, rank: 2, group: 'lane:0:shop' },
+      { key: 'rec', w: 176, h: 44, rank: 3, group: 'lane:0:shop' },
+      { key: 'checkout', w: 144, h: 44, rank: 3, group: 'lane:0:shop' },
+      { key: 'ad', w: 136, h: 44, rank: 3, group: 'lane:0:shop' },
+      { key: 'catalog', w: 176, h: 44, rank: 4, group: 'lane:0:shop' },
+      { key: 'shipping', w: 144, h: 44, rank: 4, group: 'lane:0:shop' },
+      { key: 'payment', w: 144, h: 44, rank: 4, group: 'lane:0:shop' },
+      { key: 'cart', w: 136, h: 44, rank: 4, group: 'lane:0:shop' },
+      { key: 'quote', w: 136, h: 44, rank: 5, group: 'lane:0:shop' },
+      { key: 'pg', w: 224, h: 44, rank: 6, group: 'lane:0:shop' },
+      { key: 'kafka', w: 136, h: 44, rank: 6, group: 'lane:0:shop' },
+      { key: 'valkey', w: 200, h: 44, rank: 6, group: 'lane:0:shop' },
+    ];
+    const links: LayeredLink[] = [
+      { from: 'u', to: 'fe-proxy', weight: 5 },
+      { from: 'fe-proxy', to: 'fe', weight: 5 },
+      { from: 'fe', to: 'rec', weight: 2 },
+      { from: 'fe', to: 'checkout', weight: 3 },
+      { from: 'fe', to: 'ad', weight: 2 },
+      { from: 'checkout', to: 'shipping', weight: 2 },
+      { from: 'checkout', to: 'payment', weight: 2 },
+      { from: 'checkout', to: 'cart', weight: 2 },
+      { from: 'checkout', to: 'kafka', weight: 2 },
+      { from: 'shipping', to: 'quote', weight: 2 },
+      { from: 'cart', to: 'valkey', weight: 2 },
+      { from: 'catalog', to: 'pg', weight: 2 },
+      { from: 'accounting', to: 'pg', weight: 1 },
+      { from: 'accounting', to: 'kafka', weight: 1 },
+      { from: 'fraud', to: 'kafka', weight: 1 },
+    ];
+
+    const res = layoutLayered(nodes, links, {
+      direction: 'LR',
+      rankGap: 44,
+      nodeGap: 10,
+      groupGap: 16,
+      groupPad: { top: 38, right: 12, bottom: 12, left: 12 },
+    });
+
+    const segmentHitsBox = (
+      a: { x: number; y: number },
+      b: { x: number; y: number },
+      box: { x: number; y: number; w: number; h: number },
+    ) => {
+      const minX = Math.min(a.x, b.x);
+      const maxX = Math.max(a.x, b.x);
+      const minY = Math.min(a.y, b.y);
+      const maxY = Math.max(a.y, b.y);
+      return maxX > box.x + 0.5 && minX < box.x + box.w - 0.5 && maxY > box.y + 0.5 && minY < box.y + box.h - 0.5;
+    };
+
+    for (const [id, route] of res.routes) {
+      const [fromKey, toKey] = id.split('>');
+      for (let i = 0; i < route.points.length - 1; i += 1) {
+        const a = route.points[i];
+        const b = route.points[i + 1];
+        for (const [nodeKey, box] of res.nodes) {
+          if (nodeKey === fromKey && i === 0) continue;
+          if (nodeKey === toKey && i === route.points.length - 2) continue;
+          expect(segmentHitsBox(a, b, box), `route ${id} seg ${i} hit ${nodeKey}`).toBe(false);
+        }
+      }
+    }
+
+    // Fan-out from checkout shares a vertical exit trunk; fan-in to kafka shares an entry trunk or corridor.
+    const shipPts = res.routes.get('checkout>shipping')!.points;
+    const payPts = res.routes.get('checkout>payment')!.points;
+    expect(shipPts[1].x).toBe(payPts[1].x);
+
+    const cardBoxes = [...res.nodes.values()];
+    const minCardY = Math.min(...cardBoxes.map(b => b.y));
+    const maxCardBottom = Math.max(...cardBoxes.map(b => b.y + b.h));
+    const laneBox = res.groups.get('lane:0:shop')!;
+    for (const longId of ['accounting>pg', 'accounting>kafka', 'fraud>kafka']) {
+      const pts = res.routes.get(longId)!.points;
+      expect(pts.length).toBeGreaterThanOrEqual(4);
+      const corridorY = pts[2].y;
+      expect(corridorY < minCardY || corridorY > maxCardBottom).toBe(true);
+      expect(corridorY).toBeGreaterThanOrEqual(laneBox.y);
+      expect(corridorY).toBeLessThanOrEqual(laneBox.y + laneBox.h);
+    }
+
+    const geom = buildFlowEdgeGeometry(res.routes.get('accounting>pg')!.points);
+    expect(geom.line).toContain('Q');
+    expect(geom.mid.y).toBe(res.routes.get('accounting>pg')!.points[2].y);
+  });
+
+  it('picks unhealthy component for incident focus and busiest entry for breadcrumb start', () => {
+    const comps: Pick<MapComponent, 'key' | 'name' | 'status'>[] = [
+      { key: 'service://fraud-detection', name: 'fraud-detection', status: 'ok' },
+      { key: 'service://load-generator', name: 'load-generator', status: 'ok' },
+      { key: 'service://flagd', name: 'flagd', status: 'warn' },
+    ];
+    expect(
+      pickDefaultIncidentFocus(
+        comps,
+        [{ service: 'fraud-detection', labels: { service_name: 'fraud-detection' } }],
+        true,
+      ),
+    ).toBe('service://flagd');
+    expect(pickDefaultIncidentFocus(comps, [], false)).toBeNull();
+
+    const links: MapLink[] = [
+      mkLink('service://load-generator', 'service://frontend-proxy', { rps: 0.3 }),
+      mkLink('service://frontend-proxy', 'service://frontend', { rps: 0.2 }),
+      mkLink('service://frontend', 'service://flagd', { rps: 0.1 }),
+      mkLink('service://fraud-detection', 'unit:kafka', { evidence: 'tcp' }),
+      mkLink('service://fraud-detection', 'service://flagd', { evidence: 'tcp' }),
+    ];
+    const scope = new Set([
+      'service://load-generator',
+      'service://frontend-proxy',
+      'service://frontend',
+      'service://fraud-detection',
+      'service://flagd',
+    ]);
+    expect(
+      pickPrimaryEntry(links, ['service://fraud-detection', 'service://load-generator'], scope),
+    ).toBe('service://load-generator');
   });
 
   it('chooses badge shapes from component kind, role, and tier', () => {

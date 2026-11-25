@@ -1,7 +1,12 @@
 import { useTranslation } from 'react-i18next';
 import type { MapComponent } from './api';
 import { ComponentBadge } from './ComponentBadge';
-import { middleEllipsis } from './visual';
+import {
+  CARD_CHROME_W,
+  ENTRY_PILL_W,
+  middleEllipsisToWidth,
+  NEW_PILL_W,
+} from './visual';
 
 export interface ComponentCardProps {
   component: MapComponent;
@@ -41,8 +46,11 @@ export function ComponentCard({
   const { t } = useTranslation('topology');
 
   const isEntry = component.role === 'entry';
-  const maxChars = Math.max(10, Math.floor((width - (isEntry ? 114 : 78)) / 7.4));
-  const displayName = middleEllipsis(component.name, maxChars);
+  const textBudget = Math.max(
+    40,
+    width - CARD_CHROME_W - (isEntry ? ENTRY_PILL_W : 0) - (isNew ? NEW_PILL_W : 0),
+  );
+  const displayName = middleEllipsisToWidth(component.name, textBudget, 13, 600);
 
   const statusCls =
     component.status === 'bad'
@@ -95,7 +103,7 @@ export function ComponentCard({
       {hubInCount > 0 && (
         <span
           title={t('map.hubFoldedTip', { count: hubInCount })}
-          className={`pointer-events-none absolute -left-2 top-1/2 z-10 inline-flex h-[18px] -translate-x-full -translate-y-1/2 items-center gap-0.5 rounded-full border px-1.5 font-mono text-[10px] font-semibold tabular-nums shadow-sm ${hubBadgeCls}`}
+          className={`pointer-events-none absolute -left-1.5 top-1/2 z-10 inline-flex h-[18px] -translate-x-full -translate-y-1/2 items-center gap-0.5 rounded-full border px-1.5 font-mono text-[10px] font-semibold tabular-nums shadow-sm ${hubBadgeCls}`}
         >
           <span aria-hidden className="text-[8px]">◀</span>
           {hubInCount}

@@ -65,7 +65,7 @@ import { UserBadge } from './ComponentBadge';
 import { ComponentCard } from './ComponentCard';
 import { FlowEdge, type FlowEdgeData } from './FlowEdge';
 import { layoutLayered, type LayeredLink, type LayeredNode } from './layoutLayered';
-import { pathCrumbs, selectPath } from './pathMode';
+import { pathCrumbs, pickDefaultIncidentFocus, pickPrimaryEntry, selectPath } from './pathMode';
 import {
   CARD_HEIGHT,
   detectHubs,
@@ -125,7 +125,7 @@ type UserNodeData = {
 type LaneNodeData = {
   system: MapSystem;
   entryName: string;
-  serviceCount: number;
+  componentCount: number;
   abnormalCount: number;
   worstStatus: MapStatus;
   collapsed: boolean;
@@ -204,7 +204,7 @@ const FlowUserNode = memo(function FlowUserNode({ data }: NodeProps<Node<UserNod
 const FlowLaneNode = memo(function FlowLaneNode({ data }: NodeProps<Node<LaneNodeData, 'lane'>>) {
   const { t } = useTranslation('topology');
   const { onToggleCollapse } = useContext(FlowActionsContext);
-  const { system, entryName, serviceCount, abnormalCount, worstStatus, collapsed, rpsText } = data;
+  const { system, entryName, componentCount, abnormalCount, worstStatus, collapsed, rpsText } = data;
   const toneCls = worstStatus === 'bad' ? 'flow-lane-bad' : worstStatus === 'warn' ? 'flow-lane-warn' : '';
 
   return (
@@ -231,7 +231,7 @@ const FlowLaneNode = memo(function FlowLaneNode({ data }: NodeProps<Node<LaneNod
           </span>
         )}
         <span className="shrink-0 text-[11px] text-dim tabular-nums">
-          {t('map.laneServices', { count: serviceCount })}
+          {t('map.laneServices', { count: componentCount })}
         </span>
         {rpsText && (
           <span className="shrink-0 font-mono text-[11px] text-muted tabular-nums">{rpsText}</span>
@@ -287,8 +287,8 @@ function ZoomDetail({ target }: { target: RefObject<HTMLDivElement | null> }) {
   useLayoutEffect(() => {
     const el = target.current;
     if (!el) return;
-    el.classList.toggle('flow-zoom-mid', zoom >= 0.5 && zoom < 0.85);
-    el.classList.toggle('flow-zoom-far', zoom < 0.5);
+    el.classList.toggle('flow-zoom-mid', zoom >= 0.38 && zoom < 0.6);
+    el.classList.toggle('flow-zoom-far', zoom < 0.38);
   }, [zoom, target]);
   return null;
 }
@@ -302,31 +302,412 @@ function useStableBy<T>(value: T, key: string): T {
 const byIds = (ids: Iterable<string>) => [...ids].map(id => `[data-id="${CSS.escape(id)}"]`).join(',');
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-const MIN_FIT_ZOOM = 0.85;
-const MAX_FIT_ZOOM = 1.0;
+export interface FlowBounds {
+  minX: number;
+  minY: number;
+  width: number;
+  height: number;
+}
+
+export const MIN_FIT_ZOOM = 0.25;
+export const MAX_FIT_ZOOM = 1.0;
+
+/** Computes the fit viewport so the entire graph bounds sit inside container minus overlays. Pure. */
+export function computeFitViewport(
+  container: { width: number; height: number },
+  bounds: FlowBounds,
+  padding: { x: number; top: number; bottom: number },
+  zoomLimits: { min: number; max: number } = { min: MIN_FIT_ZOOM, max: MAX_FIT_ZOOM },
+): { x: number; y: number; zoom: number } | null {
+  if (container.width <= 0 || container.height <= 0 || bounds.width <= 0 || bounds.height <= 0) {
+    return null;
+  }
+  const availW = Math.max(120, container.width - padding.x * 2);
+  const availH = Math.max(120, container.height - padding.top - padding.bottom);
+  const rawZoom = Math.min(availW / bounds.width, availH / bounds.height);
+  const zoom = Math.min(zoomLimits.max, Math.max(zoomLimits.min, rawZoom));
+  const scaledW = bounds.width * zoom;
+  const scaledH = bounds.height * zoom;
+  const x = (scaledW <= availW ? padding.x + (availW - scaledW) / 2 : padding.x) - bounds.minX * zoom;
+  const y =
+    (scaledH <= availH ? padding.top + Math.min(36, (availH - scaledH) / 3) : padding.top) -
+    bounds.minY * zoom;
+  return { x, y, zoom };
+}
 
 function fitFlowViewport(
   flow: ReturnType<typeof useReactFlow<FlowCanvasNode, FlowCanvasEdge>>,
   container: HTMLElement | null,
-  bounds: { width: number; height: number },
+  bounds: FlowBounds,
+  padding: { x: number; top: number; bottom: number },
   duration: number,
 ): boolean {
   if (!container || !flow.viewportInitialized) return false;
-  const cw = container.clientWidth;
-  const ch = container.clientHeight;
-  if (cw <= 0 || ch <= 0 || bounds.width <= 0 || bounds.height <= 0) return false;
-
-  const padX = 28;
-  const padTop = 56;
-  const padBottom = 64;
-  const availW = Math.max(240, cw - padX * 2);
-  const availH = Math.max(200, ch - padTop - padBottom);
-  const rawZoom = Math.min(availW / bounds.width, availH / bounds.height);
-  const zoom = Math.min(MAX_FIT_ZOOM, Math.max(MIN_FIT_ZOOM, rawZoom));
-  const x = bounds.width * zoom <= availW ? padX + (availW - bounds.width * zoom) / 2 : padX;
-  const y = bounds.height * zoom <= availH ? padTop + Math.min(36, (availH - bounds.height * zoom) / 3) : padTop;
-  void flow.setViewport({ x, y, zoom }, { duration });
+  const vp = computeFitViewport(
+    { width: container.clientWidth, height: container.clientHeight },
+    bounds,
+    padding,
+  );
+  if (!vp) return false;
+  void flow.setViewport(vp, { duration });
   return true;
+}
+
+export interface FlowProjection {
+  systems: MapSystem[];
+  sysEntrySet: Set<string>;
+  primaryEntryBySys: Map<string, string>;
+  entryTrafficBySys: Map<string, number>;
+  connectedComps: MapComponent[];
+  visibleLinks: MapLink[];
+  sharedKeys: Set<string>;
+  laneMembers: Map<string, MapComponent[]>;
+  hubKeys: Set<string>;
+  outDegree: Map<string, number>;
+  trayGroups: Map<OrphanReason, MapComponent[]>;
+  tcpOnlyGraph: boolean;
+}
+
+/** Projects raw MapView data into visible swimlane members, shared middlewares, hubs, and orphans. Pure. */
+export function projectFlowMap(
+  map: MapView,
+  options: {
+    selectedSystem: string;
+    enabledKinds: ReadonlySet<ComponentKind>;
+    showWeak: boolean;
+  },
+): FlowProjection {
+  const { selectedSystem, enabledKinds, showWeak } = options;
+  const compByKey = new Map(map.components.map(c => [c.key, c]));
+  const systems = selectedSystem === 'all'
+    ? map.systems
+    : map.systems.filter(s => s.id === selectedSystem);
+
+  const activeSystemIds = new Set(systems.map(s => s.id));
+  const sysEntrySet = new Set(systems.flatMap(s => s.entry_ids));
+
+  const kindFiltered = map.components.filter(c => enabledKinds.has(c.kind));
+  const kindKeys = new Set(kindFiltered.map(c => c.key));
+
+  // When scoped to one system, include its members + any shared component linked directly to them.
+  const rawVisibleLinks = map.links.filter(l => {
+    if (!kindKeys.has(l.from) || !kindKeys.has(l.to)) return false;
+    if (isMiddlewareInternalLink(l, compByKey)) return false;
+    if (!showWeak && l.evidence === 'tcp') return false;
+    return true;
+  });
+
+  const inScopeKeys = new Set<string>();
+  if (selectedSystem === 'all') {
+    for (const c of kindFiltered) inScopeKeys.add(c.key);
+  } else {
+    for (const c of kindFiltered) {
+      if (c.system_ids.some(sid => activeSystemIds.has(sid))) inScopeKeys.add(c.key);
+    }
+    for (const l of rawVisibleLinks) {
+      if (inScopeKeys.has(l.from) && compByKey.get(l.to)?.role === 'shared') inScopeKeys.add(l.to);
+      if (inScopeKeys.has(l.to) && compByKey.get(l.from)?.role === 'shared') inScopeKeys.add(l.from);
+    }
+  }
+
+  const visibleLinks = rawVisibleLinks.filter(l => inScopeKeys.has(l.from) && inScopeKeys.has(l.to));
+  const connectedKeys = new Set<string>();
+  const outDegree = new Map<string, number>();
+  for (const l of visibleLinks) {
+    connectedKeys.add(l.from);
+    connectedKeys.add(l.to);
+    outDegree.set(l.from, (outDegree.get(l.from) ?? 0) + 1);
+  }
+
+  const orphanReasonByKey = new Map<string, OrphanReason>(map.orphans.map(o => [o.key, o.reason]));
+  const trayGroups = new Map<OrphanReason, MapComponent[]>();
+  for (const r of ORPHAN_REASONS) trayGroups.set(r, []);
+
+  const connectedComps: MapComponent[] = [];
+  for (const comp of kindFiltered) {
+    if (!inScopeKeys.has(comp.key)) continue;
+    if (!connectedKeys.has(comp.key) || orphanReasonByKey.has(comp.key)) {
+      const reason = orphanReasonByKey.get(comp.key) ?? 'no_traffic';
+      const group = trayGroups.get(reason) ?? trayGroups.get('no_traffic')!;
+      group.push(comp);
+    } else {
+      connectedComps.push(comp);
+    }
+  }
+  for (const list of trayGroups.values()) {
+    list.sort((a, b) => statusRank[b.status] - statusRank[a.status] || compare(a.name, b.name));
+  }
+
+  // Shared middleware column (when showing multiple systems and component serves >=2 systems or has role==='shared').
+  const multiSystem = selectedSystem === 'all' && systems.length > 1;
+  const sharedKeys = new Set<string>();
+  if (multiSystem) {
+    for (const comp of connectedComps) {
+      if (comp.kind === 'middleware' && (comp.role === 'shared' || comp.system_ids.length === 0 || comp.system_ids.length > 1)) {
+        sharedKeys.add(comp.key);
+      }
+    }
+  }
+
+  // Systems ordered by entry outgoing traffic descending, then member count, then ID.
+  const entryTrafficBySys = new Map<string, number>();
+  for (const sys of systems) {
+    let rps = 0;
+    const entries = new Set(sys.entry_ids);
+    for (const l of visibleLinks) {
+      if (entries.has(l.from) && l.rps !== undefined) rps += l.rps;
+    }
+    entryTrafficBySys.set(sys.id, rps);
+  }
+
+  const orderedSystems = [...systems].sort((a, b) => {
+    const ra = entryTrafficBySys.get(a.id) ?? 0;
+    const rb = entryTrafficBySys.get(b.id) ?? 0;
+    if (ra !== rb) return rb - ra;
+    const ca = connectedComps.filter(c => c.system_ids.includes(a.id)).length;
+    const cb = connectedComps.filter(c => c.system_ids.includes(b.id)).length;
+    if (ca !== cb) return cb - ca;
+    return compare(a.id, b.id);
+  });
+
+  // Assign each non-shared connected component to its primary swimlane system.
+  const laneMembers = new Map<string, MapComponent[]>();
+  for (const sys of orderedSystems) laneMembers.set(sys.id, []);
+  const fallbackSysId = orderedSystems[0]?.id;
+  for (const comp of connectedComps) {
+    if (sharedKeys.has(comp.key)) continue;
+    const ownerId = comp.system_ids.find(sid => laneMembers.has(sid)) ?? fallbackSysId;
+    if (ownerId) laneMembers.get(ownerId)!.push(comp);
+  }
+
+  const primaryEntryBySys = new Map<string, string>();
+  for (const sys of orderedSystems) {
+    const sysMemberKeys = new Set<string>([
+      ...connectedComps.filter(c => c.system_ids.includes(sys.id)).map(c => c.key),
+      ...(laneMembers.get(sys.id) ?? []).map(c => c.key),
+    ]);
+    const candidates = sys.entry_ids.filter(eid => sysMemberKeys.has(eid));
+    const preferred =
+      sys.derived && sys.id.startsWith('derived:')
+        ? new Set([sys.id.slice('derived:'.length)])
+        : undefined;
+    const primary = pickPrimaryEntry(visibleLinks, candidates, sysMemberKeys, preferred);
+    if (primary) primaryEntryBySys.set(sys.id, primary);
+  }
+
+  // Hubs: components with >=4 incoming links and 0 outgoing links (not in shared column).
+  const hubCandidates = connectedComps.filter(c => !sharedKeys.has(c.key));
+  const hubKeys = detectHubs(hubCandidates, visibleLinks);
+
+  return {
+    systems: orderedSystems,
+    sysEntrySet,
+    primaryEntryBySys,
+    entryTrafficBySys,
+    connectedComps,
+    visibleLinks,
+    sharedKeys,
+    laneMembers,
+    hubKeys,
+    outDegree,
+    trayGroups,
+    tcpOnlyGraph: visibleLinks.length > 0 && visibleLinks.every(l => l.evidence === 'tcp'),
+  };
+}
+
+/** Computes stable layered geometry and tight graph bounds from a FlowProjection. Pure. */
+export function buildFlowLayout(
+  structure: FlowProjection,
+  options: {
+    collapsedSystems: ReadonlySet<string>;
+    orderMemory?: Map<number, string[]>;
+  },
+) {
+  const { collapsedSystems, orderMemory } = options;
+  const layeredNodes: LayeredNode[] = [];
+  const layeredLinks: LayeredLink[] = [];
+  const userNodes: { id: string; entryKey: string; groupKey: string }[] = [];
+  const collapsedNodes: { id: string; sys: MapSystem; groupKey: string }[] = [];
+  const laneGroupMeta = new Map<string, { sys: MapSystem; members: MapComponent[]; hubKeys: string[] }>();
+
+  const collapsedMemberToNode = new Map<string, string>();
+  const activeLanes = structure.systems.filter(s => (structure.laneMembers.get(s.id)?.length ?? 0) > 0);
+  let globalMaxRank = 0;
+
+  activeLanes.forEach((sys, laneIdx) => {
+    const groupKey = `lane:${String(laneIdx).padStart(4, '0')}:${sys.id}`;
+    const members = structure.laneMembers.get(sys.id) ?? [];
+    if (collapsedSystems.has(sys.id)) {
+      const colId = `collapsed:${sys.id}`;
+      collapsedNodes.push({ id: colId, sys, groupKey });
+      layeredNodes.push({ key: colId, w: 232, h: 48, rank: 0, group: groupKey });
+      for (const m of members) collapsedMemberToNode.set(m.key, colId);
+      laneGroupMeta.set(groupKey, { sys, members, hubKeys: [] });
+      return;
+    }
+
+    const memberSet = new Set(members.map(m => m.key));
+    const nonHubs = members.filter(m => !structure.hubKeys.has(m.key));
+    const laneHubComps = members.filter(m => structure.hubKeys.has(m.key));
+    const laneHubs = laneHubComps.map(m => m.key);
+    const minDepth = nonHubs.length > 0 ? Math.min(...nonHubs.map(m => m.depth)) : 0;
+
+    const rawRanks = new Map<string, number>();
+    let maxServiceRank = 0;
+    for (const m of nonHubs) {
+      const d = Math.max(0, m.depth - minDepth);
+      rawRanks.set(m.key, d);
+      const isLeafStore =
+        m.role !== 'gateway' &&
+        m.tier !== 'access' &&
+        (m.tier === 'data' || m.kind === 'middleware') &&
+        (structure.outDegree.get(m.key) ?? 0) === 0;
+      if (!isLeafStore) maxServiceRank = Math.max(maxServiceRank, d);
+    }
+
+    let laneMaxRank = 0;
+    for (const m of nonHubs) {
+      const isLeafStore =
+        m.role !== 'gateway' &&
+        m.tier !== 'access' &&
+        (m.tier === 'data' || m.kind === 'middleware') &&
+        (structure.outDegree.get(m.key) ?? 0) === 0;
+      const r = isLeafStore ? Math.max(rawRanks.get(m.key) ?? 0, maxServiceRank + 1) : (rawRanks.get(m.key) ?? 0);
+      laneMaxRank = Math.max(laneMaxRank, r);
+      globalMaxRank = Math.max(globalMaxRank, r);
+      const w = measureCardWidth(m.name, { isEntry: m.role === 'entry' });
+      layeredNodes.push({ key: m.key, w, h: CARD_HEIGHT, rank: r, group: groupKey });
+    }
+
+    const hubRank = laneMaxRank + 1;
+    if (laneHubComps.length > 0) {
+      globalMaxRank = Math.max(globalMaxRank, hubRank);
+      for (const m of laneHubComps) {
+        const w = measureCardWidth(m.name, { isEntry: false });
+        layeredNodes.push({ key: m.key, w, h: CARD_HEIGHT, rank: hubRank, group: groupKey });
+      }
+    }
+
+    // Entry user capsules at rank = -1.
+    const entries = sys.entry_ids.filter(eid => memberSet.has(eid));
+    const fallbackEntries = entries.length > 0
+      ? entries
+      : nonHubs.filter(m => m.role === 'entry' || (rawRanks.get(m.key) ?? 0) === 0).slice(0, 1).map(m => m.key);
+
+    for (const eid of fallbackEntries) {
+      const uid = `user:${sys.id}:${eid}`;
+      userNodes.push({ id: uid, entryKey: eid, groupKey });
+      layeredNodes.push({ key: uid, w: USER_W, h: USER_H, rank: -1, group: groupKey });
+      layeredLinks.push({ from: uid, to: eid, weight: 10 });
+    }
+
+    laneGroupMeta.set(groupKey, { sys, members, hubKeys: laneHubs });
+  });
+
+  // Shared middleware column on the far right.
+  const sharedRank = globalMaxRank + 1;
+  const sharedList = structure.connectedComps.filter(c => structure.sharedKeys.has(c.key));
+  for (const comp of sharedList) {
+    const w = measureCardWidth(comp.name, { isEntry: false });
+    layeredNodes.push({ key: comp.key, w, h: CARD_HEIGHT, rank: sharedRank });
+  }
+
+  // Add layout links (mapping collapsed lanes to their collapsed summary node).
+  const foldedHubLinks = new Map<string, MapLink[]>();
+  for (const link of structure.visibleLinks) {
+    const fromKey = collapsedMemberToNode.get(link.from) ?? link.from;
+    const toKey = collapsedMemberToNode.get(link.to) ?? link.to;
+    if (fromKey === toKey) continue;
+    if (structure.hubKeys.has(link.to) && !collapsedMemberToNode.has(link.to)) {
+      const list = foldedHubLinks.get(link.to) ?? [];
+      list.push(link);
+      foldedHubLinks.set(link.to, list);
+      layeredLinks.push({ from: fromKey, to: toKey, weight: 0.1 });
+    } else {
+      layeredLinks.push({
+        from: fromKey,
+        to: toKey,
+        weight: Math.max(1, (link.rps ?? 1) + (link.evidence === 'tcp' ? 0.5 : 2)),
+      });
+    }
+  }
+
+  const result = layoutLayered(layeredNodes, layeredLinks, {
+    direction: 'LR',
+    rankGap: RANK_GAP,
+    nodeGap: NODE_GAP,
+    groupGap: GROUP_GAP,
+    groupPad: GROUP_PAD,
+    memory: orderMemory,
+  });
+
+  // Compute hub divider bounds per lane and shared column frame bounds.
+  const hubDividers: { id: string; x: number; y: number; h: number }[] = [];
+  for (const [groupKey, meta] of laneGroupMeta) {
+    if (meta.hubKeys.length === 0) continue;
+    const laneBox = result.groups.get(groupKey);
+    if (!laneBox) continue;
+    const placedHubXs = meta.hubKeys.map(k => result.nodes.get(k)?.x).filter((v): v is number => v !== undefined);
+    if (placedHubXs.length === 0) continue;
+    const minHubX = Math.min(...placedHubXs);
+    hubDividers.push({
+      id: `hubdiv:${meta.sys.id}`,
+      x: minHubX - Math.max(40, RANK_GAP - 4),
+      y: laneBox.y + 34,
+      h: Math.max(40, laneBox.h - 44),
+    });
+  }
+
+  let sharedFrame: { x: number; y: number; w: number; h: number } | null = null;
+  if (sharedList.length > 0) {
+    const boxes = sharedList.map(c => result.nodes.get(c.key)).filter((b): b is NonNullable<typeof b> => Boolean(b));
+    if (boxes.length > 0) {
+      const minX = Math.min(...boxes.map(b => b.x)) - 14;
+      const minY = Math.min(...boxes.map(b => b.y)) - 36;
+      const maxX = Math.max(...boxes.map(b => b.x + b.w)) + 14;
+      const maxY = Math.max(...boxes.map(b => b.y + b.h)) + 14;
+      sharedFrame = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+    }
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const includeRect = (r: { x: number; y: number; w: number; h: number }) => {
+    minX = Math.min(minX, r.x);
+    minY = Math.min(minY, r.y);
+    maxX = Math.max(maxX, r.x + r.w);
+    maxY = Math.max(maxY, r.y + r.h);
+  };
+  for (const b of result.nodes.values()) includeRect(b);
+  for (const g of result.groups.values()) includeRect(g);
+  if (sharedFrame) includeRect(sharedFrame);
+  for (const route of result.routes.values()) {
+    for (const p of route.points) {
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x);
+      maxY = Math.max(maxY, p.y);
+    }
+  }
+  const bounds: FlowBounds =
+    Number.isFinite(minX) && Number.isFinite(minY)
+      ? { minX, minY, width: Math.max(0, maxX - minX), height: Math.max(0, maxY - minY) }
+      : { minX: 0, minY: 0, width: result.width, height: result.height };
+
+  return {
+    result,
+    bounds,
+    userNodes,
+    collapsedNodes,
+    collapsedMemberToNode,
+    laneGroupMeta,
+    foldedHubLinks,
+    hubDividers,
+    sharedFrame,
+    sharedCount: sharedList.length,
+  };
 }
 
 function linkMetricsText(link: Pick<MapLink, 'rps' | 'p95_ms'>): string {
@@ -392,6 +773,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchActiveIdx, setSearchActiveIdx] = useState(0);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
+  const [flowReady, setFlowReady] = useState(false);
   const [moving, setMoving] = useState(false);
 
   const legendRef = useRef<HTMLDivElement>(null);
@@ -435,126 +817,10 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
   const hostById = useMemo(() => new Map(map.hosts.map(h => [h.id, h])), [map.hosts]);
 
   // 1. Project map data into visible components, links, hubs, shared middleware, and orphans.
-  const projection = useMemo(() => {
-    const systems = selectedSystem === 'all'
-      ? map.systems
-      : map.systems.filter(s => s.id === selectedSystem);
-
-    const activeSystemIds = new Set(systems.map(s => s.id));
-    const sysEntrySet = new Set(systems.flatMap(s => s.entry_ids));
-
-    const kindFiltered = map.components.filter(c => enabledKinds.has(c.kind));
-    const kindKeys = new Set(kindFiltered.map(c => c.key));
-
-    // When scoped to one system, include its members + any shared component linked directly to them.
-    const rawVisibleLinks = map.links.filter(l => {
-      if (!kindKeys.has(l.from) || !kindKeys.has(l.to)) return false;
-      if (isMiddlewareInternalLink(l, rawCompByKey)) return false;
-      if (!showWeak && l.evidence === 'tcp') return false;
-      return true;
-    });
-
-    const inScopeKeys = new Set<string>();
-    if (selectedSystem === 'all') {
-      for (const c of kindFiltered) inScopeKeys.add(c.key);
-    } else {
-      for (const c of kindFiltered) {
-        if (c.system_ids.some(sid => activeSystemIds.has(sid))) inScopeKeys.add(c.key);
-      }
-      for (const l of rawVisibleLinks) {
-        if (inScopeKeys.has(l.from) && rawCompByKey.get(l.to)?.role === 'shared') inScopeKeys.add(l.to);
-        if (inScopeKeys.has(l.to) && rawCompByKey.get(l.from)?.role === 'shared') inScopeKeys.add(l.from);
-      }
-    }
-
-    const visibleLinks = rawVisibleLinks.filter(l => inScopeKeys.has(l.from) && inScopeKeys.has(l.to));
-    const connectedKeys = new Set<string>();
-    const outDegree = new Map<string, number>();
-    for (const l of visibleLinks) {
-      connectedKeys.add(l.from);
-      connectedKeys.add(l.to);
-      outDegree.set(l.from, (outDegree.get(l.from) ?? 0) + 1);
-    }
-
-    const orphanReasonByKey = new Map<string, OrphanReason>(map.orphans.map(o => [o.key, o.reason]));
-    const trayGroups = new Map<OrphanReason, MapComponent[]>();
-    for (const r of ORPHAN_REASONS) trayGroups.set(r, []);
-
-    const connectedComps: MapComponent[] = [];
-    for (const comp of kindFiltered) {
-      if (!inScopeKeys.has(comp.key)) continue;
-      if (!connectedKeys.has(comp.key) || orphanReasonByKey.has(comp.key)) {
-        const reason = orphanReasonByKey.get(comp.key) ?? 'no_traffic';
-        const group = trayGroups.get(reason) ?? trayGroups.get('no_traffic')!;
-        group.push(comp);
-      } else {
-        connectedComps.push(comp);
-      }
-    }
-    for (const list of trayGroups.values()) {
-      list.sort((a, b) => statusRank[b.status] - statusRank[a.status] || compare(a.name, b.name));
-    }
-
-    // Shared middleware column (when showing multiple systems and component serves >=2 systems or has role==='shared').
-    const multiSystem = selectedSystem === 'all' && systems.length > 1;
-    const sharedKeys = new Set<string>();
-    if (multiSystem) {
-      for (const comp of connectedComps) {
-        if (comp.kind === 'middleware' && (comp.role === 'shared' || comp.system_ids.length === 0 || comp.system_ids.length > 1)) {
-          sharedKeys.add(comp.key);
-        }
-      }
-    }
-
-    // Systems ordered by entry outgoing traffic descending, then member count, then ID.
-    const entryTrafficBySys = new Map<string, number>();
-    for (const sys of systems) {
-      let rps = 0;
-      const entries = sys.entry_ids.length > 0 ? sys.entry_ids : [];
-      for (const l of visibleLinks) {
-        if (entries.includes(l.from) && l.rps !== undefined) rps += l.rps;
-      }
-      entryTrafficBySys.set(sys.id, rps);
-    }
-
-    const orderedSystems = [...systems].sort((a, b) => {
-      const ra = entryTrafficBySys.get(a.id) ?? 0;
-      const rb = entryTrafficBySys.get(b.id) ?? 0;
-      if (ra !== rb) return rb - ra;
-      const ca = connectedComps.filter(c => c.system_ids.includes(a.id)).length;
-      const cb = connectedComps.filter(c => c.system_ids.includes(b.id)).length;
-      if (ca !== cb) return cb - ca;
-      return compare(a.id, b.id);
-    });
-
-    // Assign each non-shared connected component to its primary swimlane system.
-    const laneMembers = new Map<string, MapComponent[]>();
-    for (const sys of orderedSystems) laneMembers.set(sys.id, []);
-    const fallbackSysId = orderedSystems[0]?.id;
-    for (const comp of connectedComps) {
-      if (sharedKeys.has(comp.key)) continue;
-      const ownerId = comp.system_ids.find(sid => laneMembers.has(sid)) ?? fallbackSysId;
-      if (ownerId) laneMembers.get(ownerId)!.push(comp);
-    }
-
-    // Hubs: components with >=4 incoming links and 0 outgoing links (not in shared column).
-    const hubCandidates = connectedComps.filter(c => !sharedKeys.has(c.key));
-    const hubKeys = detectHubs(hubCandidates, visibleLinks);
-
-    return {
-      systems: orderedSystems,
-      sysEntrySet,
-      entryTrafficBySys,
-      connectedComps,
-      visibleLinks,
-      sharedKeys,
-      laneMembers,
-      hubKeys,
-      outDegree,
-      trayGroups,
-      tcpOnlyGraph: visibleLinks.length > 0 && visibleLinks.every(l => l.evidence === 'tcp'),
-    };
-  }, [map, selectedSystem, enabledKinds, showWeak, rawCompByKey]);
+  const projection = useMemo(
+    () => projectFlowMap(map, { selectedSystem, enabledKinds, showWeak }),
+    [map, selectedSystem, enabledKinds, showWeak],
+  );
 
   // Structural signature (§5.2): changes ONLY when nodes/links/collapsed/filters change, NOT on 30s status/metric polls.
   const structSig = useMemo(() => {
@@ -592,161 +858,13 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
 
   // 2. Compute stable layered geometry from `stableStructure`.
   const layoutPlan = useMemo(() => {
-    const layeredNodes: LayeredNode[] = [];
-    const layeredLinks: LayeredLink[] = [];
-    const userNodes: { id: string; entryKey: string; groupKey: string }[] = [];
-    const collapsedNodes: { id: string; sys: MapSystem; groupKey: string }[] = [];
-    const laneGroupMeta = new Map<string, { sys: MapSystem; members: MapComponent[]; hubKeys: string[] }>();
-
-    const collapsedMemberToNode = new Map<string, string>();
-    const activeLanes = stableStructure.systems.filter(s => (stableStructure.laneMembers.get(s.id)?.length ?? 0) > 0);
-    let globalMaxRank = 0;
-
-    activeLanes.forEach((sys, laneIdx) => {
-      const groupKey = `lane:${String(laneIdx).padStart(4, '0')}:${sys.id}`;
-      const members = stableStructure.laneMembers.get(sys.id) ?? [];
-      if (collapsedSystems.has(sys.id)) {
-        const colId = `collapsed:${sys.id}`;
-        collapsedNodes.push({ id: colId, sys, groupKey });
-        layeredNodes.push({ key: colId, w: 232, h: 48, rank: 0, group: groupKey });
-        for (const m of members) collapsedMemberToNode.set(m.key, colId);
-        laneGroupMeta.set(groupKey, { sys, members, hubKeys: [] });
-        return;
-      }
-
-      const memberSet = new Set(members.map(m => m.key));
-      const nonHubs = members.filter(m => !stableStructure.hubKeys.has(m.key));
-      const laneHubs = members.filter(m => stableStructure.hubKeys.has(m.key)).map(m => m.key);
-      const minDepth = nonHubs.length > 0 ? Math.min(...nonHubs.map(m => m.depth)) : 0;
-
-      const rawRanks = new Map<string, number>();
-      let maxServiceRank = 0;
-      for (const m of nonHubs) {
-        const d = Math.max(0, m.depth - minDepth);
-        rawRanks.set(m.key, d);
-        const isLeafStore =
-          (m.tier === 'data' || m.kind === 'middleware') &&
-          (stableStructure.outDegree.get(m.key) ?? 0) === 0;
-        if (!isLeafStore) maxServiceRank = Math.max(maxServiceRank, d);
-      }
-
-      let laneMaxRank = 0;
-      for (const m of nonHubs) {
-        const isLeafStore =
-          (m.tier === 'data' || m.kind === 'middleware') &&
-          (stableStructure.outDegree.get(m.key) ?? 0) === 0;
-        const r = isLeafStore ? Math.max(rawRanks.get(m.key) ?? 0, maxServiceRank + 1) : (rawRanks.get(m.key) ?? 0);
-        laneMaxRank = Math.max(laneMaxRank, r);
-        globalMaxRank = Math.max(globalMaxRank, r);
-        const w = measureCardWidth(m.name, { isEntry: m.role === 'entry' });
-        layeredNodes.push({ key: m.key, w, h: CARD_HEIGHT, rank: r, group: groupKey });
-      }
-
-      const hubRank = laneMaxRank + 1;
-      if (laneHubs.length > 0) {
-        globalMaxRank = Math.max(globalMaxRank, hubRank);
-        for (const hk of laneHubs) {
-          const m = rawCompByKey.get(hk)!;
-          const w = measureCardWidth(m.name, { isEntry: false });
-          layeredNodes.push({ key: hk, w, h: CARD_HEIGHT, rank: hubRank, group: groupKey });
-        }
-      }
-
-      // Entry user capsules at rank = -1.
-      const entries = sys.entry_ids.filter(eid => memberSet.has(eid));
-      const fallbackEntries = entries.length > 0
-        ? entries
-        : nonHubs.filter(m => m.role === 'entry' || (rawRanks.get(m.key) ?? 0) === 0).slice(0, 1).map(m => m.key);
-
-      for (const eid of fallbackEntries) {
-        const uid = `user:${sys.id}:${eid}`;
-        userNodes.push({ id: uid, entryKey: eid, groupKey });
-        layeredNodes.push({ key: uid, w: USER_W, h: USER_H, rank: -1, group: groupKey });
-        layeredLinks.push({ from: uid, to: eid, weight: 10 });
-      }
-
-      laneGroupMeta.set(groupKey, { sys, members, hubKeys: laneHubs });
+    const plan = buildFlowLayout(stableStructure, {
+      collapsedSystems,
+      orderMemory: orderMemoryRef.current.get(scopeKey),
     });
-
-    // Shared middleware column on the far right.
-    const sharedRank = globalMaxRank + 1;
-    const sharedList = stableStructure.connectedComps.filter(c => stableStructure.sharedKeys.has(c.key));
-    for (const comp of sharedList) {
-      const w = measureCardWidth(comp.name, { isEntry: false });
-      layeredNodes.push({ key: comp.key, w, h: CARD_HEIGHT, rank: sharedRank });
-    }
-
-    // Add layout links (mapping collapsed lanes to their collapsed summary node).
-    const foldedHubLinks = new Map<string, MapLink[]>();
-    for (const link of stableStructure.visibleLinks) {
-      const fromKey = collapsedMemberToNode.get(link.from) ?? link.from;
-      const toKey = collapsedMemberToNode.get(link.to) ?? link.to;
-      if (fromKey === toKey) continue;
-      if (stableStructure.hubKeys.has(link.to) && !collapsedMemberToNode.has(link.to)) {
-        const list = foldedHubLinks.get(link.to) ?? [];
-        list.push(link);
-        foldedHubLinks.set(link.to, list);
-        layeredLinks.push({ from: fromKey, to: toKey, weight: 0.1 });
-      } else {
-        layeredLinks.push({
-          from: fromKey,
-          to: toKey,
-          weight: Math.max(1, (link.rps ?? 1) + (link.evidence === 'tcp' ? 0.5 : 2)),
-        });
-      }
-    }
-
-    const result = layoutLayered(layeredNodes, layeredLinks, {
-      direction: 'LR',
-      rankGap: RANK_GAP,
-      nodeGap: NODE_GAP,
-      groupGap: GROUP_GAP,
-      groupPad: GROUP_PAD,
-      memory: orderMemoryRef.current.get(scopeKey),
-    });
-    orderMemoryRef.current.set(scopeKey, result.order);
-
-    // Compute hub divider bounds per lane and shared column frame bounds.
-    const hubDividers: { id: string; x: number; y: number; h: number }[] = [];
-    for (const [groupKey, meta] of laneGroupMeta) {
-      if (meta.hubKeys.length === 0) continue;
-      const laneBox = result.groups.get(groupKey);
-      if (!laneBox) continue;
-      const hubXs = meta.hubKeys.map(k => result.nodes.get(k)?.x).filter((v): v is number => v !== undefined);
-      if (hubXs.length === 0) continue;
-      const minHubX = Math.min(...hubXs);
-      hubDividers.push({
-        id: `hubdiv:${meta.sys.id}`,
-        x: minHubX - Math.round(RANK_GAP / 2),
-        y: laneBox.y + 34,
-        h: Math.max(40, laneBox.h - 44),
-      });
-    }
-
-    let sharedFrame: { x: number; y: number; w: number; h: number } | null = null;
-    if (sharedList.length > 0) {
-      const boxes = sharedList.map(c => result.nodes.get(c.key)).filter((b): b is NonNullable<typeof b> => Boolean(b));
-      if (boxes.length > 0) {
-        const minX = Math.min(...boxes.map(b => b.x)) - 14;
-        const minY = Math.min(...boxes.map(b => b.y)) - 36;
-        const maxX = Math.max(...boxes.map(b => b.x + b.w)) + 14;
-        const maxY = Math.max(...boxes.map(b => b.y + b.h)) + 14;
-        sharedFrame = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
-      }
-    }
-
-    return {
-      result,
-      userNodes,
-      collapsedNodes,
-      collapsedMemberToNode,
-      laneGroupMeta,
-      foldedHubLinks,
-      hubDividers,
-      sharedFrame,
-      sharedCount: sharedList.length,
-    };
-  }, [stableStructure, collapsedSystems, scopeKey, rawCompByKey]);
+    orderMemoryRef.current.set(scopeKey, plan.result.order);
+    return plan;
+  }, [stableStructure, collapsedSystems, scopeKey]);
 
   // Trigger smooth relayout transition when geometry changes after first mount.
   const prevLayoutRef = useRef(layoutPlan.result);
@@ -760,65 +878,20 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
     return () => window.clearTimeout(timer);
   }, [layoutPlan.result]);
 
-  // Auto-collapse lowest-traffic systems on initial scope load if layout is wider than 0.85 fit zoom.
-  const autoFittedScopeRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (viewportSize.width <= 0 || viewportSize.height <= 0 || layoutPlan.result.width <= 0) return;
-    const fitScope = `${selectedSystem}|${map.systems.map(s => s.id).join(',')}`;
-    if (autoFittedScopeRef.current === fitScope) return;
-
-    const availW = Math.max(240, viewportSize.width - 56);
-    const expandedSystems = stableStructure.systems.filter(
-      s => !collapsedSystems.has(s.id) && (stableStructure.laneMembers.get(s.id)?.length ?? 0) > 0,
-    );
-    if (layoutPlan.result.width * MIN_FIT_ZOOM > availW && expandedSystems.length > 1) {
-      // Collapse the lowest-traffic system and wait for re-measurement before locking fit.
-      const lowest = expandedSystems[expandedSystems.length - 1];
-      setCollapsedSystems(prev => {
-        if (prev.has(lowest.id)) return prev;
-        const next = new Set(prev);
-        next.add(lowest.id);
-        return next;
-      });
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      if (
-        fitFlowViewport(
-          flow,
-          containerRef.current,
-          { width: layoutPlan.result.width, height: layoutPlan.result.height },
-          0,
-        )
-      ) {
-        autoFittedScopeRef.current = fitScope;
-      }
-    }, 20);
-    return () => window.clearTimeout(timer);
-  }, [viewportSize, layoutPlan.result, selectedSystem, map.systems, stableStructure, collapsedSystems, flow]);
-
   // Active incident auto-entry into Path Mode (§5.4).
   const homeIncidents = useHomeIncidents();
   useEffect(() => {
     if (focusKey !== null || dismissedAutoIncident) return;
     const activeAlerts = homeIncidents.data?.active_alerts ?? [];
-    const firing = activeAlerts.filter(a => a.status === 'firing' || a.status === 'acknowledged');
-    if (firing.length === 0) {
-      // Also auto-enter if there is an unhealthy component while active incidents exist.
-      return;
-    }
-    const tokens = new Set<string>();
-    for (const a of firing) {
-      for (const raw of [a.service, a.object, a.labels?.service, a.labels?.service_name]) {
-        if (raw) tokens.add(raw.trim().toLowerCase());
-      }
-    }
-    const matched = projection.connectedComps.find(c => tokens.has(c.name.toLowerCase()));
-    const fallbackBad = projection.connectedComps.find(c => c.status === 'bad');
-    const target = matched ?? fallbackBad;
-    if (target) {
-      setFocusKey(target.key);
+    const activeItems = homeIncidents.data?.items ?? [];
+    const firing = [
+      ...activeAlerts.filter(a => a.status === 'firing' || a.status === 'acknowledged'),
+      ...activeItems.filter(a => a.status === 'firing' || a.status === 'acknowledged'),
+    ];
+    const hasActiveIncident = firing.length > 0 || (homeIncidents.data?.firing_alerts ?? 0) > 0;
+    const targetKey = pickDefaultIncidentFocus(projection.connectedComps, firing, hasActiveIncident);
+    if (targetKey) {
+      setFocusKey(targetKey);
     }
   }, [homeIncidents.data, projection.connectedComps, focusKey, dismissedAutoIncident]);
 
@@ -840,24 +913,83 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
     if (!focusKey || !pathSelection) return null;
     const focusComp = rawCompByKey.get(focusKey);
     if (focusComp?.role === 'entry') return focusKey;
+    const scope = new Set<string>([
+      focusKey,
+      ...pathSelection.upstream,
+      ...pathSelection.downstream,
+    ]);
+    const preferred = new Set(
+      projection.systems
+        .map(s => projection.primaryEntryBySys.get(s.id))
+        .filter((v): v is string => Boolean(v)),
+    );
     const upstreamEntries = [...pathSelection.upstream].filter(k => {
       const c = rawCompByKey.get(k);
       return c?.role === 'entry' || projection.sysEntrySet.has(k);
     });
     if (upstreamEntries.length > 0) {
-      upstreamEntries.sort(compare);
-      return upstreamEntries[0];
+      return pickPrimaryEntry(projection.visibleLinks, upstreamEntries, scope, preferred) ?? upstreamEntries[0];
     }
     // Fall back to any upstream root with 0 incoming links.
     const hasIncoming = new Set(projection.visibleLinks.map(l => l.to));
-    const roots = [...pathSelection.upstream].filter(k => !hasIncoming.has(k)).sort(compare);
-    return roots[0] ?? focusKey;
-  }, [focusKey, pathSelection, rawCompByKey, projection.sysEntrySet, projection.visibleLinks]);
+    const roots = [...pathSelection.upstream].filter(k => !hasIncoming.has(k));
+    return pickPrimaryEntry(projection.visibleLinks, roots, scope, preferred) ?? focusKey;
+  }, [focusKey, pathSelection, rawCompByKey, projection]);
 
   const crumbs = useMemo(() => {
     if (!focusKey || !activeEntry) return [];
     return pathCrumbs(projection.visibleLinks, activeEntry, focusKey, forkChoices);
   }, [focusKey, activeEntry, projection.visibleLinks, forkChoices]);
+
+  const totalOrphans = useMemo(
+    () => [...projection.trayGroups.values()].reduce((sum, list) => sum + list.length, 0),
+    [projection.trayGroups],
+  );
+  const hasPathBar = Boolean(focusKey && crumbs.length > 0);
+  const fitPadding = useMemo(
+    () => ({
+      x: 20,
+      top: hasPathBar ? 96 : 28,
+      bottom: totalOrphans > 0 ? 60 : 28,
+    }),
+    [hasPathBar, totalOrphans],
+  );
+
+  // Fit entire graph on initial mount and system-scope changes without auto-collapsing lanes.
+  const fitScope = `${selectedSystem}|${map.systems.map(s => s.id).join(',')}`;
+  const autoFittedScopeRef = useRef<string | null>(null);
+  const userInteractedRef = useRef(false);
+  const prevHasPathBarRef = useRef(false);
+
+  useEffect(() => {
+    userInteractedRef.current = false;
+  }, [fitScope]);
+
+  useEffect(() => {
+    if (!flowReady || viewportSize.width <= 0 || viewportSize.height <= 0 || layoutPlan.bounds.width <= 0) {
+      return;
+    }
+    const alreadyFittedScope = autoFittedScopeRef.current === fitScope;
+    const pathBarChangedBeforeInteract =
+      alreadyFittedScope && !userInteractedRef.current && prevHasPathBarRef.current !== hasPathBar;
+    if (alreadyFittedScope && !pathBarChangedBeforeInteract) return;
+
+    const timer = window.setTimeout(() => {
+      if (
+        fitFlowViewport(
+          flow,
+          containerRef.current,
+          layoutPlan.bounds,
+          fitPadding,
+          pathBarChangedBeforeInteract ? motionMs('base') : 0,
+        )
+      ) {
+        autoFittedScopeRef.current = fitScope;
+        prevHasPathBarRef.current = hasPathBar;
+      }
+    }, 20);
+    return () => window.clearTimeout(timer);
+  }, [flowReady, viewportSize, layoutPlan.bounds, fitScope, fitPadding, hasPathBar, flow]);
 
   const hasPathEntry = useMemo(() => {
     if (activeEntry === null || crumbs[0]?.key !== activeEntry) return false;
@@ -883,7 +1015,8 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
         if (live.status === 'bad' || live.status === 'warn') abnormalCount += 1;
         if (statusRank[live.status] > statusRank[worstStatus]) worstStatus = live.status;
       }
-      const entryNames = meta.sys.entry_ids.map(k => rawCompByKey.get(k)?.name).filter(Boolean);
+      const primaryEntryKey = projection.primaryEntryBySys.get(meta.sys.id) ?? meta.sys.entry_ids[0];
+      const entryName = primaryEntryKey ? (rawCompByKey.get(primaryEntryKey)?.name ?? '') : '';
       const rps = projection.entryTrafficBySys.get(meta.sys.id) ?? 0;
       out.push({
         id: groupKey,
@@ -896,8 +1029,8 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
         focusable: false,
         data: {
           system: meta.sys,
-          entryName: entryNames[0] ?? '',
-          serviceCount: meta.members.filter(m => m.kind === 'service' || m.kind === 'workload').length || meta.members.length,
+          entryName,
+          componentCount: meta.members.length,
           abnormalCount,
           worstStatus,
           collapsed: collapsedSystems.has(meta.sys.id),
@@ -1075,6 +1208,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
     layoutPlan,
     rawCompByKey,
     projection.entryTrafficBySys,
+    projection.primaryEntryBySys,
     projection.visibleLinks,
     collapsedSystems,
     t,
@@ -1168,7 +1302,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
         source: agg.from,
         target: agg.to,
         type: 'flow',
-        zIndex: onPath ? 3 : worstStatus === 'bad' ? 2 : 1,
+        zIndex: onPath ? 3 : worstStatus === 'bad' || worstStatus === 'warn' ? 2 : style === 'sync' || style === 'manual' ? 1 : 0,
         className: `flow-edge flow-edge-${style} ${statusCls} ${activeCls}`,
         data: {
           points: route.points,
@@ -1380,11 +1514,6 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
   );
   const primaryBad = abnormalComps[0] ?? null;
 
-  const totalOrphans = useMemo(
-    () => [...projection.trayGroups.values()].reduce((sum, list) => sum + list.length, 0),
-    [projection.trayGroups],
-  );
-
   // Hover tooltip positioning & data.
   const hoverNodeComp = hovered?.kind === 'node' ? rawCompByKey.get(hovered.key) : undefined;
   const hoverEdgeLink = hovered?.kind === 'edge' ? linkByEdgeId.get(hovered.edgeId) : undefined;
@@ -1403,7 +1532,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
 
   return (
     <FlowActionsContext.Provider value={actions}>
-      <div className="flex h-full min-h-[420px] w-full flex-col">
+      <div className="flex h-full min-h-[420px] w-full min-w-0 flex-col overflow-hidden">
         {/* Unified Flow Toolbar (§5.1) */}
         <div className="flex flex-wrap items-center gap-2 border-b border-panel-2 bg-bg px-5 py-2">
           <Select value={selectedSystem} onValueChange={setSelectedSystem}>
@@ -1748,7 +1877,11 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
               setHovered({ kind: 'edge', edgeId: edge.id, ...where(event) });
             }}
             onEdgeMouseLeave={() => setHovered(null)}
-            onMoveStart={() => setHovered(null)}
+            onInit={() => setFlowReady(true)}
+            onMoveStart={event => {
+              if (event) userInteractedRef.current = true;
+              setHovered(null);
+            }}
             onPaneClick={() => {
               setHovered(null);
               if (focusKey) {
@@ -1991,7 +2124,10 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                 type="button"
                 aria-label={t('canvas.zoomOut')}
                 title={t('canvas.zoomOut')}
-                onClick={() => void flow.zoomOut(viewMotion())}
+                onClick={() => {
+                  userInteractedRef.current = true;
+                  void flow.zoomOut(viewMotion());
+                }}
                 className="motion-fast grid h-[30px] w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
               >
                 <Minus size={14} aria-hidden />
@@ -2004,7 +2140,8 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                   fitFlowViewport(
                     flow,
                     containerRef.current,
-                    { width: layoutPlan.result.width, height: layoutPlan.result.height },
+                    layoutPlan.bounds,
+                    fitPadding,
                     motionMs('slow'),
                   )
                 }
@@ -2016,7 +2153,10 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                 type="button"
                 aria-label={t('canvas.zoomIn')}
                 title={t('canvas.zoomIn')}
-                onClick={() => void flow.zoomIn(viewMotion())}
+                onClick={() => {
+                  userInteractedRef.current = true;
+                  void flow.zoomIn(viewMotion());
+                }}
                 className="motion-fast grid h-[30px] w-8 place-items-center text-fg transition-colors hover:bg-panel-2"
               >
                 <Plus size={14} aria-hidden />
