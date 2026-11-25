@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"picus/internal/topology/catalog"
 )
 
 // Service is a traced service as the telemetry module knows it.
@@ -98,6 +100,7 @@ func virtualSide(c Call, byName map[string][]Service) string {
 // Services: one match is that service, several make the call ambiguous and it is skipped.
 func FromServiceGraph(g ServiceGraph) Observation {
 	b := newBuilder(SourceTraces, "")
+	components := catalog.Active()
 
 	byName := map[string][]Service{}
 	byKey := make(map[string]Service, len(g.Services))
@@ -256,7 +259,11 @@ func FromServiceGraph(g ServiceGraph) Observation {
 			}
 			key := joinKey(from.Environment, c.Server)
 			to := "ext:" + key
-			b.node(Node{Ref: to, Kind: KindExternal, Key: key, Name: c.Server})
+			var attrs map[string]any
+			if family := components.ComponentFamily(strings.ToLower(c.Server)); family != "" {
+				attrs = map[string]any{AttrSubtype: family, AttrPeerUnaddressed: true}
+			}
+			b.node(Node{Ref: to, Kind: KindExternal, Key: key, Name: c.Server, Attrs: attrs})
 			add(service(from), to, DependsOn, "trace")
 		}
 		// Any other connection type is one this code does not know the meaning of; leave it out

@@ -194,6 +194,51 @@ func TestTraceJoinsContainerPeer(t *testing.T) {
 	}
 }
 
+func TestTraceJoinsVirtualKafkaPeer(t *testing.T) {
+	const checkout, peer, broker = 115, 59206, 136
+	for _, tc := range []struct {
+		name              string
+		legacy, duplicate bool
+		want              int64
+	}{
+		{name: "unique", want: broker},
+		{name: "legacy trace row", legacy: true, want: broker},
+		{name: "two matching brokers", duplicate: true, want: peer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			f.node(1, "host", "hadoop101", 0)
+			f.node(105, "container", "checkout", 1)
+			f.attr(105, discover.AttrNetworks, []any{map[string]any{"name": "otel"}})
+			f.node(checkout, "service", "checkout", 0)
+			addBroker := func(container, instance int64, key string) {
+				f.node(container, "container", key, 1)
+				f.snap.nodes[len(f.snap.nodes)-1].Key = key
+				f.attr(container, discover.AttrNetworks, []any{map[string]any{"name": "otel", "aliases": []any{"kafka"}}})
+				f.node(instance, "middleware", "kafka@"+key+":9092", 1)
+				f.attr(instance, discover.AttrSubtype, "kafka")
+				f.attr(instance, discover.AttrContainerID, key)
+			}
+			addBroker(134, broker, "broker-1")
+			if tc.duplicate {
+				addBroker(137, 138, "broker-2")
+			}
+			f.node(peer, "external", "kafka", 0)
+			f.snap.nodes[len(f.snap.nodes)-1].Sources[0].Source = "traces"
+			if !tc.legacy {
+				f.attr(peer, discover.AttrSubtype, "kafka")
+				f.attr(peer, discover.AttrPeerUnaddressed, true)
+			}
+			f.edge(1, checkout, 105, relationRunsOn, map[string]any{"via": "otel"}, 0)
+			f.edge(2, checkout, peer, relationDependsOn, map[string]any{"via": "trace"}, 0)
+			g := build(f.snap, staleAfter, true, false)
+			if e := g.edges[1]; e.From != checkout || e.To != tc.want || (g.nodes[peer] != nil) != (tc.want == peer) {
+				t.Fatalf("dependency = %+v, nodes = %v, want target %d", e, g.order, tc.want)
+			}
+		})
+	}
+}
+
 func TestStaleTracePeersFollowVIP(t *testing.T) {
 	f := joinFixture()
 	f.snap.aliases[1].Value = "192.168.10.100"

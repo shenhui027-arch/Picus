@@ -141,6 +141,26 @@ describe('partitionFlowGraph', () => {
     expect(mainEdges.every(e => mainNodes.some(n => n.id === e.from) && mainNodes.some(n => n.id === e.to))).toBe(true);
   });
 
+  it('observes TCP edges from services and catalog proxies and leaves other middleware TCP edges out', () => {
+    const { nodes, edges } = sampleGraph();
+    const id = (name: string) => nodes.find(node => node.name === name)!.id;
+    const proxy = nodes.find(node => node.name === 'nginx@edge-01:80')!;
+    const talk = (edgeId: string, from: number, to: number) => ({
+      ...edges[0], id: edgeId, from, to, relation: 'talks_to' as const, manual: false,
+    });
+    const sentinel = id('redis-sentinel-1');
+    const replica = id('redis-replica-1');
+    const zooKeeper = id('zookeeper-1');
+    const { mainEdges, unobservedNodes } = partitionFlowGraph(nodes, [
+      talk('service-tcp', id('order-service'), sentinel),
+      talk('proxy-tcp', proxy.id, replica),
+      talk('middleware-tcp', sentinel, replica),
+      talk('unobserved-tcp', sentinel, zooKeeper),
+    ], subtype => subtype === proxy.subtype ? 'proxy' : undefined);
+    expect(mainEdges.map(edge => edge.id)).toEqual(['service-tcp', 'proxy-tcp']);
+    expect(unobservedNodes.map(node => node.id)).toContain(zooKeeper);
+  });
+
   it('excludes middleware-only TCP/dependency clusters when service call chains exist, and falls back when no edges exist', () => {
     const graph = sampleGraph();
     const shown = viewGraph('flow', graph.nodes, graph.edges);
