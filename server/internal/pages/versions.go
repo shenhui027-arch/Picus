@@ -266,14 +266,15 @@ func (s *Service) diff(w http.ResponseWriter, r *http.Request, user auth.User) {
 }
 
 type versionExport struct {
-	ID         int64     `json:"id"`
-	Version    int       `json:"version"`
-	ExportedAt time.Time `json:"exported_at"`
-	Timezone   string    `json:"timezone"`
-	Language   string    `json:"language"`
-	Status     string    `json:"status"`
-	Object     string    `json:"object,omitempty"`
-	Snapshot   Snapshot  `json:"snapshot"`
+	ID          int64     `json:"id"`
+	Version     int       `json:"version"`
+	PublishedAt time.Time `json:"published_at"`
+	ExportedAt  time.Time `json:"exported_at"`
+	Timezone    string    `json:"timezone"`
+	Language    string    `json:"language"`
+	Status      string    `json:"status"`
+	Object      string    `json:"object,omitempty"`
+	Snapshot    Snapshot  `json:"snapshot"`
 }
 
 func (s *Service) exportVersion(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -308,6 +309,8 @@ func makeVersionExport(page pageDetail, now time.Time, siteZone string) versionE
 		}
 		b.Data = map[string]any{"items": static}
 	}
-	return versionExport{ID: page.ID, Version: page.Version, ExportedAt: now, Timezone: snapshot.Timezone,
-		Language: page.Language, Status: page.Status, Object: page.Object, Snapshot: snapshot}
+	return versionExport{
+		ID: page.ID, Version: page.Version, PublishedAt: page.PublishedAt, ExportedAt: now,
+		Timezone: snapshot.Timezone, Language: page.Language, Status: page.Status, Object: page.Object, Snapshot: snapshot,
+	}
 }

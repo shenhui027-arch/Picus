@@ -422,7 +422,7 @@ describe('reportDoc', () => {
     expect(serialized).not.toContain('error-latency-dual-axis');
     expect(serialized).not.toContain('rca-investigation');
     expect(serialized).not.toContain('ago');
-    expect(doc.cover.generatedAt).toContain('UTC');
+    expect(doc.cover.timestamp.value).toContain('UTC');
     expect(doc.cover.status).toBe('Confirmed');
     expect(doc.meta.figures[0].number).toBe(1);
     expect(doc.meta.tables[0].number).toBe(1);

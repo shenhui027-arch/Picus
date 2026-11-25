@@ -9,9 +9,9 @@ import exportStylesCss from './exportStyles.css?raw';
 import { cleanReportConclusion, formatReportLabelParams } from './labels';
 import { coverPreviewChartSize, coverPreviewKey, paginateSlides, slideChartSize } from './paginateSlides';
 import printCss from './print.css?raw';
-import { buildReportDoc, type ReportDoc } from './reportDoc';
-import { inferReportTemplateKey, ReportExportDocument } from './ReportExportDocument';
-import type { PageSnapshot, ResolvedBlock, VersionExport } from './types';
+import { buildVersionExportDoc, type ReportDoc } from './reportDoc';
+import { ReportExportDocument } from './ReportExportDocument';
+import type { ResolvedBlock, VersionExport } from './types';
 
 function escapeHtml(raw: string): string {
   return raw
@@ -38,7 +38,7 @@ export function formatExportFileName(doc: ReportDoc, ext = 'html'): string {
   const datePattern = /(\d{4})-(\d{2})-(\d{2})/;
   const dateMatch = doc.cover.period?.end.match(datePattern)
     ?? doc.cover.period?.start.match(datePattern)
-    ?? doc.cover.generatedAt.match(datePattern);
+    ?? doc.cover.timestamp.value.match(datePattern);
   const dateStr = dateMatch ? `${dateMatch[1]}${dateMatch[2]}${dateMatch[3]}` : '';
   const ver = sanitizePart(doc.cover.version, 12);
   const parts = [kind, rawObj, dateStr, ver].filter(Boolean);
@@ -250,27 +250,7 @@ export async function downloadOfflineHtml(
     extraCharts,
   });
 
-  const resolvedTpl = inferReportTemplateKey(data.snapshot);
-  const existingReportNo = (data.snapshot.header as { report_no?: string }).report_no;
-  const prefix = resolvedTpl === 'incident-postmortem' || resolvedTpl === 'rca-investigation' ? 'INC' : 'RPT';
-  const enrichedSnapshot: PageSnapshot = {
-    ...data.snapshot,
-    timezone: data.timezone || data.snapshot.timezone,
-    header: {
-      ...data.snapshot.header,
-      ...(existingReportNo ? {} : data.id > 0 ? { report_no: `${prefix}-${data.id}` } : {}),
-      status: data.status,
-      object: data.object,
-      version: data.version,
-      generated_at: data.exported_at,
-    } as PageSnapshot['header'],
-  };
-  const doc = buildReportDoc(
-    enrichedSnapshot,
-    resolvedTpl,
-    lang,
-    data.timezone || data.snapshot.timezone || 'UTC',
-  );
+  const doc = buildVersionExportDoc(data, lang);
 
   const host = document.createElement('div');
   const root = createRoot(host);

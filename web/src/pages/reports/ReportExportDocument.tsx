@@ -12,9 +12,9 @@ import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import { formatMetricValue } from './format';
 import { cleanReportConclusion, usePageLabels } from './labels';
 import { coverPreviewKey, paginateSlides } from './paginateSlides';
-import { buildReportDoc } from './reportDoc';
+import { buildVersionExportDoc } from './reportDoc';
 import { ReportDocumentView } from './ReportDocumentView';
-import type { ChartBlockData, EvidenceBlockData, PageSnapshot, ResolvedBlock, StatsBlockData, TopologyBlockData, VersionExport } from './types';
+import type { ChartBlockData, EvidenceBlockData, ResolvedBlock, StatsBlockData, TopologyBlockData, VersionExport } from './types';
 
 function exportStatusTone(status: string): Tone {
   switch (status) {
@@ -34,33 +34,6 @@ function exportStatusTone(status: string): Tone {
     default:
       return 'neutral';
   }
-}
-
-export function inferReportTemplateKey(snapshot: PageSnapshot): string {
-  const keys = new Set((snapshot.blocks ?? []).map(b => b.key));
-  if (keys.has('disposal') || keys.has('lessons') || keys.has('root_cause')) return 'incident-postmortem';
-  if (keys.has('candidates') || keys.has('verification') || snapshot.header.verdict !== undefined) {
-    return 'rca-investigation';
-  }
-  if (keys.has('error_groups') || (keys.has('error_rate') && keys.has('trace'))) return 'service-error-spike';
-  if (keys.has('quantiles') || keys.has('distribution')) return 'latency-degradation';
-  if (keys.has('signals')) return 'error-latency-dual-axis';
-  if (keys.has('comparison') && keys.has('p99')) return 'post-release-verify';
-  if (keys.has('comparison')) return 'before-after';
-  if (keys.has('memory') && keys.has('identity')) return 'pod-oom-restart';
-  if (keys.has('levels') && keys.has('patterns')) return 'log-surge-analysis';
-  if (keys.has('incidents') && keys.has('waterline')) return 'daily-health-brief';
-  if (keys.has('score') && keys.has('checks')) return 'scheduled-inspection';
-  if (keys.has('hosts') && keys.has('forecast')) return 'capacity-forecast';
-  if (keys.has('waterline') && keys.has('trend')) return 'capacity-waterline';
-  if (keys.has('progress') && keys.has('findings')) return 'security-posture';
-  if (keys.has('workloads') && keys.has('nodes')) return 'k8s-cluster-audit';
-  if (keys.has('instance') && keys.has('connections')) return 'middleware-health';
-  if (keys.has('expiry') && keys.has('dependencies')) return 'cert-and-dep-expiry';
-  if (keys.has('trend') && (snapshot.blocks?.length ?? 0) <= 2) return 'trend-comparison';
-  if (keys.has('ranking') && (snapshot.blocks?.length ?? 0) <= 2) return 'top-n-ranking';
-  if (keys.has('heatmap') && (snapshot.blocks?.length ?? 0) <= 2) return 'distribution-heatmap';
-  return 'general-analysis';
 }
 
 const slideSpanClass: Record<number, string> = {
@@ -202,15 +175,6 @@ export function ReportExportDocument({
     resolveLabel(data.snapshot.header.title_key, data.snapshot.header.title) ||
     t('detail.loadingTitle', { id: data.id });
 
-  const exportedAtText = formatDateTime(data.exported_at, data.timezone, {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  });
-
   const sourceSummary = useMemo(() => {
     const labelOf = (kind: string) =>
       t(`evidence.tools.${kind}`, { defaultValue: t('table.values.unknown') });
@@ -267,31 +231,24 @@ export function ReportExportDocument({
 
   const reportDoc = useMemo(() => {
     if (layout !== 'document') return null;
-    const resolvedTpl = templateKey || inferReportTemplateKey(data.snapshot);
-    const existingReportNo = (data.snapshot.header as { report_no?: string }).report_no;
-    const prefix = resolvedTpl === 'incident-postmortem' || resolvedTpl === 'rca-investigation' ? 'INC' : 'RPT';
-    const enrichedSnapshot: PageSnapshot = {
-      ...data.snapshot,
-      timezone: data.timezone || data.snapshot.timezone,
-      header: {
-        ...data.snapshot.header,
-        ...(existingReportNo ? {} : data.id > 0 ? { report_no: `${prefix}-${data.id}` } : {}),
-        status: data.status,
-        object: data.object,
-        version: data.version,
-        generated_at: data.exported_at,
-      } as PageSnapshot['header'],
-    };
     const lang = data.language || i18n.resolvedLanguage || i18n.language || 'zh-CN';
-    const tz = data.timezone || data.snapshot.timezone || 'UTC';
-    return buildReportDoc(enrichedSnapshot, resolvedTpl, lang, tz);
+    return buildVersionExportDoc(data, lang, templateKey);
   }, [data, i18n.language, i18n.resolvedLanguage, layout, templateKey]);
 
   const themeClass = theme === 'dark' ? 'report-theme-dark' : 'report-theme-light';
-  const footerLeftParts = ['Picus', data.object || headerTitle, `v${data.version}`, `${exportedAtText} (${data.timezone})`];
-  const footerLeft = footerLeftParts.filter(Boolean).join(' · ');
 
   if (layout === 'slides') {
+    const exportedAt = formatDateTime(data.exported_at, data.timezone, {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    const exportedAtText = `${t('export.exportedAtLabel')} ${exportedAt}`;
+    const footerLeftParts = ['Picus', data.object || headerTitle, `v${data.version}`, `${exportedAtText} (${data.timezone})`];
+    const footerLeft = footerLeftParts.filter(Boolean).join(' · ');
     const scale = slideScale ?? 1;
     return (
       <PageRenderContext.Provider value={renderContextValue}>
