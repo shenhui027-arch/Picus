@@ -858,6 +858,13 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
     return pathCrumbs(projection.visibleLinks, activeEntry, focusKey, forkChoices);
   }, [focusKey, activeEntry, projection.visibleLinks, forkChoices]);
 
+  const hasPathEntry = useMemo(() => {
+    if (activeEntry === null || crumbs[0]?.key !== activeEntry) return false;
+    if (rawCompByKey.get(activeEntry)?.role === 'entry' || projection.sysEntrySet.has(activeEntry)) return true;
+    // An inferred root can be the start of a partial path if filtering hid its incoming link.
+    return crumbs.length > 1 && !map.links.some(l => l.to === activeEntry && l.from !== activeEntry);
+  }, [activeEntry, crumbs, rawCompByKey, projection.sysEntrySet, map.links]);
+
   // Determine which hub incoming edges should dynamically reveal on hover or Path Mode.
   const activeNodeKey = hovered?.kind === 'node' ? hovered.key : null;
 
@@ -1613,10 +1620,14 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                 <span className="shrink-0 rounded bg-accent-soft px-1.5 py-0.5 text-[11px] font-semibold text-accent-text">
                   {t('map.pathLabel')}
                 </span>
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-dashed border-line-strong px-2 py-0.5 text-[11px] text-muted">
-                  <UserBadge />
-                  {t('map.userNode')}
-                </span>
+                {hasPathEntry ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-dashed border-line-strong px-2 py-0.5 text-[11px] text-muted">
+                    <UserBadge />
+                    {t('map.userNode')}
+                  </span>
+                ) : (
+                  <span className="shrink-0 text-[11px] text-muted">{t('map.entryPathMissing')}</span>
+                )}
                 {crumbs.map((crumb, idx) => {
                   const comp = rawCompByKey.get(crumb.key);
                   const isCur = crumb.key === focusKey;
@@ -1627,7 +1638,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                       : '';
                   return (
                     <div key={crumb.key} className="flex shrink-0 items-center gap-1.5">
-                      <span aria-hidden className="text-dim">›</span>
+                      {(idx > 0 || hasPathEntry) && <span aria-hidden className="text-dim">›</span>}
                       {hopMetric && (
                         <span className="font-mono text-[10.5px] tabular-nums text-dim">{hopMetric}</span>
                       )}

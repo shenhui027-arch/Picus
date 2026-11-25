@@ -915,6 +915,7 @@
     "tcpOnlyHint": "當前僅有連線證據（未接入追蹤）",
     "setupTracing": "檢視接入配置",
     "pathLabel": "路徑",
+    "entryPathMissing": "缺少入口路徑",
     "hopConnected": "連線",
     "exitPathMode": "退出路徑模式",
     "forkAfter": "分叉 {{name}} 之後：",
