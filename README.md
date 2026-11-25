@@ -8,7 +8,7 @@
 
 **告警一响，AI 沿着拓扑取证，把「根因、证据、还缺什么」摆到你面前。结论人工确认，操作人工审批。**
 
-[![version](https://img.shields.io/badge/version-v0.1.0-2EA44F?style=flat)](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.0)
+[![version](https://img.shields.io/badge/version-v0.1.1-2EA44F?style=flat)](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.1)
 [![server](https://img.shields.io/badge/server-Go%201.24-00ADD8?style=flat&logo=go&logoColor=white)](server/go.mod)
 [![web](https://img.shields.io/badge/web-React%2019%20%C2%B7%20TypeScript-2F74C0?style=flat&logo=react&logoColor=white)](web/package.json)
 [![database](https://img.shields.io/badge/database-PostgreSQL-4169E1?style=flat&logo=postgresql&logoColor=white)](docs/蓝图.md)
@@ -26,7 +26,7 @@ Picus（啄木鸟）是自托管、纯内网可用的智能运维平台。它接
 ![事件详情：根因报告、根因候选、推翻尝试与带引用号的证据，右上角标明用时、工具调用次数与 token](docs/images/incident.png)
 
 > [!NOTE]
-> Picus v0.1.0 已发布，这是首个正式版，平台与 Edge 同为 0.1.0。变更见[更新日志](CHANGELOG.md)，安装包见 [Releases](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.0)。界面提供简体中文、繁體中文与 English 三种语言。
+> Picus v0.1.1 已发布，平台与 Edge 同为 0.1.1：报告成了可导出、可贴 PPT 的页面，拓扑有了调用流与分层两个视图，延迟类故障能取到传输层证据，真实模型回放通过率从 68.6% 升到 84.3%。变更见[更新日志](CHANGELOG.md)，安装包见 [Releases](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.1)。界面提供简体中文、繁體中文与 English 三种语言。
 
 ## 从告警到处置
 
@@ -43,7 +43,7 @@ Picus 把一次故障处理拆成四段，每一段都有据可查。
 | 一个故障同时炸出十几条告警，各发各的 | 人工看群里的刷屏，靠经验猜哪条是起因 | 告警按拓扑与依赖**融合成故障组**，标出主事件，一组只调查一次 |
 | 拓扑图靠人画、靠 CMDB，永远落后一步 | 手工维护，或只看单一来源的调用链 | 调用链、Edge、SNMP / LLDP / ARP、Kubernetes **多源自动发现**，每条连线记录来源与最后发现时间 |
 | AI 给了个结论，却没人敢信 | 一段不带出处的自然语言 | 依据逐条带引用号；**推翻尝试**、盲区、缺口都写在报告里；知识库只当参考，要拿这次的指标、日志、调用链核对 |
-| 想让 AI 查 MySQL、Redis、Kafka，主机上没装客户端 | 让运维手动装 CLI，或给模型一个能乱写的 shell | **Edge 内置原生协议客户端**，28 个组件目录、371 项只读操作，按版本自动选写法，边界由框架强制 |
+| 想让 AI 查 MySQL、Redis、Kafka，主机上没装客户端 | 让运维手动装 CLI，或给模型一个能乱写的 shell | **Edge 内置原生协议客户端**，33 个组件目录、510 项只读操作，按版本自动选写法，边界由框架强制 |
 | 排障要进服务器敲命令，事后没人说得清敲了什么 | 共享堡垒机账号，录屏靠另一套系统 | 终端按**审批时间窗**开出，全程录制可回放；等同 root 的账号有明确提醒 |
 | 内网环境装不了、升级不了 | 依赖公网镜像与云服务 | 平台与 Edge 都能**纯内网离线安装**，K8s 版 Edge 镜像随发布包提供 |
 
@@ -51,12 +51,14 @@ Picus 把一次故障处理拆成四段，每一段都有据可查。
 
 ### 拓扑：自动识别，断开即显示
 
-![拓扑：按主机分层的服务与中间件，连线上的数字是承载的调用或连接数，虚线表示已断开](docs/images/topology.png)
+![拓扑调用流视图：沿调用方向从左到右排布，连线上的数字是承载的调用数，红色高亮是影响链路，虚线表示已断开](docs/images/topology.png)
+
+![拓扑分层视图：按主机分组的服务、中间件与工作负载，应用分组框内的组件按层摆放](docs/images/topology-layers.png)
 
 - **四类来源，自动融合**：调用链服务图、Edge 上报（进程、监听端口、连接、LLDP、ARP、容器）、SNMP、Kubernetes。同一个中间件被调用链和 Edge 同时看到，会合并成一个节点。
 - **断开即显示**：超过来源新鲜度窗口没再被看到的连线立刻变成灰色虚线并标「下线」；来源本身看不了（Edge 离线、查询失败）时标「无法确认」，而不是误报断开。
 - **影响面**：从任意节点查看上下游，节点面板直达指标、日志与调用链；承载流量的连线会显示「最后一次流量」。
-- **两种视图**：调用链视图沿调用方向从左到右排布；部署视图按层分带，展示运行于、属于与网络连接。
+- **两种视图，同一份数据**：调用流视图沿调用方向从左到右排布，看谁调用谁；分层视图按主机与层分带，看服务、中间件、工作负载跑在哪。应用有分组框，健康分正常、异常、无法确认三档，没有调用关系的孤立组件折叠起来；两个视图的影响链路来自同一份计算，切换视图不会得出两种结论。
 - **厂商档案**：SNMP / LLDP 识别的设备按内置厂商档案归类，现场可用 `catalog.d/snmp-profiles/` 补充。
 
 ### AI 调查：告警融合 + RCA 算法 + 多专家取证
@@ -69,6 +71,22 @@ Picus 把一次故障处理拆成四段，每一段都有据可查。
 - **不确定就说不确定**：基线不足、证据冲突或算法候选没命中时，报告写「根因不在算法候选中」或「无法确定」，并给出缺口，人工决定下一步。
 - **结论人工确认**：报告标「待确认」，点「确认根因」「不是这个原因」或「重新分析」；确认后的报告还能存为知识库案例。
 - **可回归**：`picus eval` 用内置的 12 道仿真题与导出的真实调查回放，改了提示词或换了模型之后可以回归调查质量。
+- **延迟类故障取传输层证据**：延迟类告警进来，系统自动运行「接口延迟升高排查」技能自带的只读脚本，在调用端、接收端或代理段取 TCP RTT；Edge 每分钟记录各链路的 RTT，调查拿故障前同一链路的逐分钟历史，按「持续偏离」判定，而不是看一眼就下结论；跨对端、端口聚合的数据只当旁证。调用端在容器里看不到时，改在接收端取样；主备代理取同一实例。验收中 F-07（MySQL 网络延迟 300ms）根因判对。
+- **取证交给脚本，不靠提示词叮嘱**：模型容易漏做的诊断动作，改成技能脚本加「按条件自动运行」；Edge 内置的技能脚本按 SHA-256 白名单默认放行，只运行哈希一致的内置只读脚本，自定义脚本仍要显式开启 `--allow-skill-scripts`。
+- **质量有数**：真实模型 17 题回放，通过率 68.6% → 84.3%，根因命中率 72% → 87%。时序证据会标出数据缺口，并禁止跨缺口推断；故障组新进告警的补记保留基线报告的证据来源。
+
+### 页面产物：报告就是页面，导出即可贴 PPT
+
+![报告看板：标题即结论，下面是依据、缺口、核验数，以及排序、时间线与属性面板](docs/images/report.png)
+
+| | |
+|---|---|
+| ![报告画廊：调查报告、简报、对话生成的看板集中在一处，每张卡片是页面缩略图](docs/images/reports.png) | ![16:9 导出视图：一页一个结论，浅色主题，可下载离线 HTML 或另存为 PDF](docs/images/report-slides.png) |
+
+- **痛点**：调查结论散在聊天记录和长文里，写周报要重新整理，贴进 PPT 还得手工截图。
+- **做法**：调查报告、简报和对话里生成的看板，都做成由积木块拼成的结构化页面；标题就是结论，依据带真实查询结果。页面进画廊，可对比版本差异、订阅、存成个人模板。
+- **导出**：单个面板可导出 2x PNG 或 SVG；整份可导出 16:9 多页 HTML 或 PDF，浅色主题，直接贴进 PPT。
+- **差异**：页面由工作流的「生成页面」步骤与简报预设按计划产出，不用人手排版；内容来自查询结果，不是模型自由发挥的文字。
 
 ### 有迹可循：每个说法都能追到出处
 
@@ -98,13 +116,13 @@ Picus 把一次故障处理拆成四段，每一段都有据可查。
 
 ### Edge 原生只读技能工具：不装客户端，按版本自适应
 
-![技能：39 个内置技能，每张卡片列出它会用到的工具与启用状态](docs/images/skills.png)
+![技能：43 个内置技能，每张卡片列出它会用到的工具与启用状态](docs/images/skills.png)
 
 - **不用在主机上装 mysql、redis-cli、kafka 命令行**：Edge 进程内置 Redis、MySQL 协议、PostgreSQL、Kafka、ZooKeeper 与 HTTP 的原生客户端。组件跑在容器里、主机很精简，也能连。
 - **按版本区间维护**：操作是「组件 → 操作 → 变体」，变体带版本区间与特征（如 MySQL / MariaDB / Galera、Redis / Valkey、Kafka KRaft / ZooKeeper）；Edge 取一次版本后选变体，结果头写明组件、版本与所选变体。
 - **模型可以自己写查询，但边界由框架守**：每个组件有诊断查询入口；SQL 只放行 SELECT、列出的 SHOW 与不带 ANALYZE 的 EXPLAIN；HTTP 只放行登记的只读路径；不读业务数据，口令与令牌被遮蔽；连续失败 3 次后直接「写进缺口」，不死循环。
 - **只连登记过的地址**：地址比对在 DNS 解析之前进行，平台下发的工具只能说组件和连接名，给不了地址。
-- **39 个内置技能**，按 Agent Skills 规范以目录加载，可上传自建技能包。
+- **43 个内置技能**，按 Agent Skills 规范以目录加载，可上传自建技能包。
 
 ### 主机安全与巡检：只检测、不处置
 
@@ -135,7 +153,7 @@ Picus 把一次故障处理拆成四段，每一段都有据可查。
 | **Kubernetes** | **远程终端** |
 | ![Kubernetes 概览：节点就绪、Pod、工作负载健康与近期警告事件](docs/images/kube.png) | ![远程终端：审批时间窗与 root 标记](docs/images/terminal.png) |
 | **技能** | **主机安全** |
-| ![39 个内置技能](docs/images/skills.png) | ![主机安全隐患列表](docs/images/security.png) |
+| ![43 个内置技能](docs/images/skills.png) | ![主机安全隐患列表](docs/images/security.png) |
 | **调用链** | **登录页** |
 | ![调用链：按服务、状态、耗时筛选，下方展示跨度瀑布](docs/images/traces.png) | ![登录页](docs/images/login.png) |
 | **知识库** | **文档检索** |
@@ -144,12 +162,18 @@ Picus 把一次故障处理拆成四段，每一段都有据可查。
 | ![审批中心：待审、已完成与已过期的动作和终端申请](docs/images/approvals.png) | ![工作流：手动触发、并行取数、AI 汇总，节点显示执行状态](docs/images/workflow-run.png) |
 | **终端会话** | **录屏回放** |
 | ![终端会话：申请、审批、登录用户与终端在线状态](docs/images/terminal-session.png) | ![录屏回放：按时间轴重放会话](docs/images/terminal-replay.png) |
+| **报告画廊** | **报告看板** |
+| ![报告画廊：调查报告、简报与对话看板的缩略图](docs/images/reports.png) | ![报告看板：结论、依据、缺口、排序与时间线](docs/images/report.png) |
+| **16:9 导出视图** | **服务 APM** |
+| ![16:9 导出视图：一页一个结论，可下载离线 HTML 或另存为 PDF](docs/images/report-slides.png) | ![服务 APM：请求、错误率、P95 延迟、Apdex、延迟热力图与端点排行](docs/images/apm.png) |
+| **观测总览** | **拓扑分层视图** |
+| ![观测总览：拓扑、服务健康与数据源的概况](docs/images/overview.png) | ![拓扑分层视图：按主机与层分带的服务、中间件与工作负载](docs/images/topology-layers.png) |
 
-每个主要页面的说明见[界面导览](docs/界面导览.md)。截图取自一套真实的验收环境，主机名与 IP 已做替换；界面目前只有深色主题。
+每个主要页面的说明见[界面导览](docs/界面导览.md)。截图取自一套真实的验收环境，主机名与 IP 已做替换；控制台界面目前只有深色主题，报告导出为浅色主题。
 
 ## 支持的组件与版本
 
-Edge 原生只读技能工具覆盖 **28 个组件目录、371 项只读操作**（含 MariaDB、Percona、Valkey、OpenSearch 等衍生版本）。下表的版本是在容器中**逐个变体实跑通过**的版本，没有实测的组件和版本不在表中。完整清单与每个组件的操作数见[支持的组件与版本](docs/支持的组件.md)。
+Edge 原生只读技能工具覆盖 **33 个组件目录、510 项只读操作**（含 MariaDB、Percona、Valkey、OpenSearch 等衍生版本）。下表的版本是在容器中**逐个变体实跑通过**的版本，没有实测的组件和版本不在表中；v0.1.1 新增的 SQL Server、Oracle、MongoDB、etcd、RocketMQ 尚未列入下表。完整清单与每个组件的操作数见[支持的组件与版本](docs/支持的组件.md)。
 
 | 类别 | 组件 | 实测版本 |
 |---|---|---|
@@ -179,28 +203,28 @@ Edge 原生只读技能工具覆盖 **28 个组件目录、371 项只读操作**
 | | OpenTelemetry Collector | 0.96、0.158 |
 | 运行时 | Docker | 20.10、27.5 |
 
-Doris、SQL Server、Oracle、MongoDB、etcd、RocketMQ 目前**没有**原生只读操作，见[路线图](#路线图)。
+Doris 目前**没有**原生只读操作；SQL Server、Oracle、MongoDB、etcd、RocketMQ 为 v0.1.1 新增，实测版本待补，见[路线图](#路线图)。
 
 ## 快速开始
 
 前置条件：Linux（x86_64 或 aarch64）、Docker Engine 20.10+ 与 compose 插件 2.24+；内存 4 GB（不装自带可观测栈时 2 GB），数据盘可用 20 GB。被管机器不需要开任何入站端口，只需能连到控制台地址。
 
-从 [Releases](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.0) 下载 `picus-0.1.0-linux-amd64.tar.gz`，用附件里的 `.sha256` 核对，然后：
+从 [Releases](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.1) 下载 `picus-0.1.1-linux-amd64.tar.gz`，用附件里的 `.sha256` 核对，然后：
 
 ```bash
-tar xzf picus-0.1.0-linux-amd64.tar.gz && cd picus-0.1.0-linux-amd64
+tar xzf picus-0.1.1-linux-amd64.tar.gz && cd picus-0.1.1-linux-amd64
 sudo sh install.sh install
 ```
 
-**纯内网离线**：把 `picus-0.1.0-linux-amd64.tar.gz`、`picus-0.1.0-images-amd64.tar.gz` 及它们的 `.sha256` 拷进内网，执行：
+**纯内网离线**：把 `picus-0.1.1-linux-amd64.tar.gz`、`picus-0.1.1-images-amd64.tar.gz` 及它们的 `.sha256` 拷进内网，执行：
 
 ```bash
-sudo sh install.sh install --bundle picus-0.1.0-images-amd64.tar.gz
+sudo sh install.sh install --bundle picus-0.1.1-images-amd64.tar.gz
 ```
 
 装好后，浏览器打开 `http://<服务器地址>:5280`，用 `admin` 登录。`application.yaml` 里的 `security.initial_admin_password` 留空时，初始密码是产品默认值 `123456`，**请登录后立刻修改**。接着在「设置 → Edge 代理」生成一次性令牌，在被管机器上执行页面给出的安装命令；在「设置 → 模型」配置大模型，调查与对话才会启用。
 
-Kubernetes 节点可用 DaemonSet 部署 Edge，离线镜像为 `picus-edge-0.1.0-oci.tar`，步骤见 [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md)。[同一节点只装一种 Edge](docs/部署.md#同一节点只装一种-edge)，主机版和 DaemonSet 版二选一。端口、数据目录、备份与恢复、升级、卸载、TLS、Edge 安装参数见 [docs/部署.md](docs/部署.md)。
+Kubernetes 节点可用 DaemonSet 部署 Edge，离线镜像为 `picus-edge-0.1.1-oci.tar`，步骤见 [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md)。[同一节点只装一种 Edge](docs/部署.md#同一节点只装一种-edge)，主机版和 DaemonSet 版二选一。端口、数据目录、备份与恢复、升级、卸载、TLS、Edge 安装参数见 [docs/部署.md](docs/部署.md)。
 
 从源码起开发栈：
 
@@ -262,16 +286,19 @@ flowchart LR
 
 ## 已知限制
 
-以下是 v0.1.0 发布时已知的限制：
+以下是 v0.1.1 发布时已知的限制（含 v0.1.0 遗留项）：
 
+- 链路 RTT 的「持续升高」判定依赖故障前至少 30 分钟的同链路历史；短连接链路历史稀疏时判为基线不足，此时依靠现场取样与模型推理。
+- 一次调查的输入 token 仍在 50 万上下（缓存命中率约 94%），工具定义与系统提示偏大，v0.1.2 改为按需加载。
+- Edge 看不到容器网络命名空间内的连接（已有接收端取样退路）。
+- 同一节点请只装一种 Edge（主机版或 K8s 版），v0.1.2 合并。
 - 磁盘写满时，`HostDiskSpaceCritical` 触发偏晚（验收中 10 分钟内只触发了 `HostDiskSpaceLow`）；调查的根因缺少文件级明细。
 - 同一台主机上并发的技能工具调用会被拒绝，模型会自行重试。
 - P4 级别事件（例如 Pod 持续重启）默认不触发自动调查。
 - 主机检查产生的事件标题目前只有中文。
-- `get_tcp_info` 暂不支持按本机端口匹配，网络路径类故障拿不到传输层证据时，调查会如实写「无法确定」。
 - Kubernetes 里 Deployment 的 Pod 重建后，拓扑中出现新节点，旧节点显示下线，前后的历史不连在一起。
 - 没有实测的组件与版本不提供原生只读操作，超出已核实范围时退回诊断查询；Doris 因测试宿主不满足条件暂未覆盖。
-- 界面目前只有深色主题。
+- 控制台界面目前只有深色主题（报告导出为浅色主题）。
 - 文档目前只有简体中文，界面与本页提供三语。
 - 平台不做值班排班、不打包被管主机的指标采集套件，详见 [docs/蓝图.md](docs/蓝图.md) 第 8 节。
 
@@ -293,9 +320,10 @@ flowchart LR
 
 ## 路线图
 
-v0.1.1 的方向（只列方向，不承诺日期）：
+v0.1.2 的主题：把运维经验沉淀成可执行的技能，把调查做得更省、更准（只列方向，不承诺日期；详见 [docs/设计/v0.1.2规划.md](docs/设计/v0.1.2规划.md)）：
 
-- **拓扑锚定的知识关联**：把知识挂到实测拓扑上，按图取回；先评测，首位命中提升且 token 不增加才进入产品，设计见 [docs/设计/拓扑锚定的知识关联.md](docs/设计/拓扑锚定的知识关联.md)。
-- **Edge 原生客户端第三批**：SQL Server、Oracle、MongoDB、etcd、RocketMQ，待容器实测后纳入。
-- **调查覆盖面**：P4 事件持续未恢复时纳入自动调查；`get_tcp_info` 支持按本机端口匹配，补上网络路径的传输层证据。
-- **体验**：主机检查事件标题三语化；同主机并发技能工具调用改为排队；磁盘写满场景的告警时效与文件级明细。
+- **变更沉淀成技能（主打）**：终端里的多主机变更被记录、去噪，由 AI 提炼成带可重入脚本的技能；在另一组主机上按步骤审批执行，前提不满足就拒绝，失败即停。
+- **调查降本**：常驻工具按调用率收紧、描述压缩、旧工具结果只留结论与引用号；目标是通过率不低于 84.3%，单次调查平均输入降到 25 万 token 以下。
+- **Edge 按机器合并**：同一台机器的主机版与 K8s 版归为一个设备并自动分工。
+- **异常检测规则包**：用持续偏离与历史同期对比替代静态阈值，规则推给 Alertmanager。
+- **容器内连接与 RTT 历史**：补上容器网络命名空间里的连接，RTT 历史保留延长到 7 天。

@@ -2,7 +2,7 @@
 
 [README](../README.en.md)
 
-The main pages of the Picus console. The screenshots come from a real acceptance environment (three hosts, a k3s cluster, dozens of services and middleware); host names and IPs are replaced, and the UI currently has a dark theme only. Per-page operations and permissions are in the [user manual](使用手册.md), which is currently in Simplified Chinese. Report text and chat answers in these screenshots are model output in Chinese.
+The main pages of the Picus console. The screenshots come from a real acceptance environment (three hosts, a k3s cluster, dozens of services and middleware); host names and IPs are replaced, and the console UI currently has a dark theme only, and report exports use a light theme. Per-page operations and permissions are in the [user manual](使用手册.md), which is currently in Simplified Chinese. Report text and chat answers in these screenshots are model output in Chinese.
 
 ## Sign in
 
@@ -16,11 +16,23 @@ Sign in as `admin`. If the initial password is left empty it is the product defa
 
 Four blocks: incidents in progress, active alerts, asset health (hosts, Kubernetes, network devices, services), and what is waiting for you plus recent changes. Each block loads on its own; categories that are not connected show "Not connected".
 
+## Observe overview
+
+![Observe overview](images/en/overview.png)
+
+The overview behind the Observe entry: the number of topology nodes, how Services and Explore (Prometheus, Loki, Tempo) are connected, a service health list, a topology thumbnail and recent observability changes. The Assets and Automation entries have overview pages of the same kind.
+
 ## Topology
 
 ![Topology](images/en/topology.png)
 
-Traces, Edge, SNMP / LLDP / ARP and Kubernetes are fused automatically. The number on a link is the calls or connections it carries; dashed links are disconnected. Filter by host, business system or category, and toggle "Show disconnected".
+Traces, Edge, SNMP / LLDP / ARP and Kubernetes are fused automatically. The number on a link is the calls or connections it carries; dashed links are disconnected. Filter by host, business system or category, and toggle "Show disconnected". The switch at the top moves between the call-flow view (left to right along call direction) and the layer view (banded by host and layer); applications get grouping frames, health has three levels, isolated components fold away, and both views share one impact path.
+
+## Topology layer view
+
+![Topology layer view](images/en/topology-layers.png)
+
+The same topology banded by host and layer: one group per host, holding its services, middleware and workloads; links across hosts show their connection counts. It answers "where does this service run, and next to what".
 
 ## Alerts and incidents
 
@@ -40,6 +52,24 @@ The result of an AI investigation: root cause, root-cause candidates, refutation
 
 Every piece of evidence has a reference number (E5, E6...) and names the tool it came from; expand it to see the raw result. When the baseline is insufficient or nothing stands out, the report says so.
 
+## Report gallery
+
+![Report gallery](images/en/reports.png)
+
+Investigation reports, briefs and boards generated in chat are collected in the gallery, each card a page thumbnail. Filter by type (investigations, inspections, briefs, conversations, template library) and time, search by title, object or summary; subscribe, share, save as a personal template, and restore deleted pages.
+
+## Report board
+
+![Report board](images/en/report.png)
+
+An investigation report is a page: the title is the conclusion, followed by evidence, gaps, checks and duration, then ranking and candidates, a timeline and an attribute overview. Every panel shows its reference numbers at the top right and exports on its own as a 2x PNG or SVG; the top bar switches versions and shows version diffs, and the Export menu offers 16:9 and A4 PDF and light or dark offline HTML.
+
+## 16:9 export view
+
+![16:9 export view](images/en/report-slides.png)
+
+Choose the 16:9 slide layout in Export to get a multi-page layout with one conclusion per page in a light theme. Download offline HTML or save as PDF from the print dialog, then paste it into a deck.
+
 ## AI assistant
 
 ![AI assistant](images/en/assistant.png)
@@ -57,6 +87,12 @@ CPU, memory, disk and network trends, container metrics, related incidents, rest
 ![Service monitoring](images/en/services.png)
 
 Request rate, error rate, P99 latency and trends. Components without traces are judged alive from Prometheus `up` plus the ports and processes the Edge reports, and the basis is listed.
+
+## Service APM
+
+![Service APM](images/en/apm.png)
+
+Open a service to see requests, error rate, P95 latency and Apdex, then throughput and error composition, latency percentiles, a latency distribution heatmap and an error-rate trend; below are rankings of the slowest and most error-prone endpoints, with Endpoints, Instances and Dependencies tabs, and slow calls jump straight to traces.
 
 ## Traces
 
@@ -128,6 +164,6 @@ Nodes on the canvas can be manual, event or scheduled triggers, queries, AI step
 
 ![Skills](images/en/skills.png)
 
-39 built-in skills plus your own. Each card shows the tools it uses, whether it is enabled and how often it was used; skill packages that follow the Agent Skills specification can be uploaded.
+43 built-in skills plus your own. Each card shows the tools it uses, whether it is enabled and how often it was used; skill packages that follow the Agent Skills specification can be uploaded.
 
 Inspections, alert rules, MCP and settings are described in the [user manual](使用手册.md).
