@@ -28,13 +28,31 @@ type ActiveList struct {
 
 const ongoingIncident = `i.status IN ('firing', 'acknowledged')`
 
+const activeIncidentRows = ` FROM incidents i WHERE ` + ongoingIncident
+
+const activeGroupMembers = ` FROM fault_group_members m JOIN incidents i ON i.id = m.incident_id
+	WHERE ` + ongoingIncident
+
+// Each group that matches the default incident list has one representative on the homepage:
+// its most severe active member, or the newest one at that severity.
+const activeGroupRows = ` FROM incidents i JOIN (
+	SELECT DISTINCT ON (m.group_id) i.id` + activeGroupMembers + `
+	ORDER BY m.group_id, i.severity, i.started_at DESC, i.id DESC
+) representative ON representative.id = i.id`
+
 func (s *Service) Active(ctx context.Context, limit int) (ActiveList, error) {
-	return activeIncidents(ctx, s.pool, limit, incidentColumns)
+	return activeIncidents(ctx, s.pool, limit, incidentColumns, activeIncidentRows)
 }
 
-func activeIncidents(ctx context.Context, q db, limit int, columns string) (ActiveList, error) {
+func (s *Service) ActiveGroupCount(ctx context.Context) (int, error) {
+	var total int
+	err := s.pool.QueryRow(ctx, `SELECT count(DISTINCT m.group_id)`+activeGroupMembers).Scan(&total)
+	return total, err
+}
+
+func activeIncidents(ctx context.Context, q db, limit int, columns, from string) (ActiveList, error) {
 	list := ActiveList{Items: []Incident{}, BySeverity: map[string]int{}}
-	rows, err := q.Query(ctx, `SELECT i.severity, count(*) FROM incidents i WHERE `+ongoingIncident+` GROUP BY i.severity`)
+	rows, err := q.Query(ctx, `SELECT i.severity, count(*)`+from+` GROUP BY i.severity`)
 	if err != nil {
 		return list, fmt.Errorf("count active incidents: %w", err)
 	}
@@ -52,7 +70,7 @@ func activeIncidents(ctx context.Context, q db, limit int, columns string) (Acti
 	if err := rows.Err(); err != nil || limit == 0 {
 		return list, err
 	}
-	rows, err = q.Query(ctx, `SELECT `+columns+` FROM incidents i WHERE `+ongoingIncident+`
+	rows, err = q.Query(ctx, `SELECT `+columns+from+`
 		ORDER BY i.severity, i.started_at DESC, i.id DESC LIMIT $1`, limit)
 	if err != nil {
 		return list, fmt.Errorf("list active incidents: %w", err)
@@ -68,7 +86,7 @@ func activeIncidents(ctx context.Context, q db, limit int, columns string) (Acti
 	return list, rows.Err()
 }
 
-// Overview 是首页同一快照下的进行中事件和触发中告警周期。
+// Overview 是首页同一快照下的进行中故障组（每组一个活跃事件）和触发中告警周期。
 type Overview struct {
 	ActiveList
 	Alerts, Unmerged []Incident
@@ -82,7 +100,7 @@ func (s *Service) Overview(ctx context.Context, incidentLimit, alertLimit int) (
 	var out Overview
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
-		out.ActiveList, err = activeIncidents(ctx, tx, incidentLimit, columns)
+		out.ActiveList, err = activeIncidents(ctx, tx, incidentLimit, columns, activeGroupRows)
 		if err != nil {
 			return err
 		}
@@ -90,7 +108,8 @@ func (s *Service) Overview(ctx context.Context, incidentLimit, alertLimit int) (
 		if err != nil {
 			return err
 		}
-		out.Unmerged, _, err = activeAlerts(ctx, tx, nil, alertLimit, 0, firingCycle+` AND NOT (`+ongoingIncident+`)`)
+		out.Unmerged, _, err = activeAlerts(ctx, tx, nil, alertLimit, 0, firingCycle+` AND NOT (`+ongoingIncident+`
+			AND EXISTS (SELECT 1 FROM fault_group_members m WHERE m.incident_id = i.id))`)
 		for i := range out.Alerts {
 			out.Alerts[i].FiringCount = 1
 		}
