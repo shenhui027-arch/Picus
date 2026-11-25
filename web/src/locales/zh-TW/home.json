@@ -44,6 +44,8 @@
     "unmerged_one": "含 {{count}} 條未歸併告警",
     "unmerged_other": "含 {{count}} 條未歸併告警",
     "approvals": "{{count}} 個待審批",
+    "todoIncidents": "{{count}} 條事件待處理",
+    "todoInspections": "{{count}} 條巡檢異常待看",
     "pendingReviews_one": "當前列表有 {{count}} 條結論待確認",
     "pendingReviews_other": "當前列表有 {{count}} 條結論待確認",
     "requests": "{{count}} 條我的申請已變更",

@@ -160,6 +160,11 @@
       "duration": "Duration",
       "assignee": "Assignee"
     },
+    "groupCount_one": "{{count}} fault group",
+    "groupCount_other": "{{count}} fault groups",
+    "memberTotal_one": "{{count}} incident total",
+    "memberTotal_other": "{{count}} incidents total",
+    "investigationStatusTip": "AI investigation status: {{status}}",
     "alerts_one": "{{count}} alert",
     "alerts_other": "{{count}} alerts"
   },

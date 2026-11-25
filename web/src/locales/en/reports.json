@@ -204,7 +204,11 @@
     "warningsTitle": "Verification notices ({{count}})",
     "warningsChip": "Verification notices · {{count}}",
     "moreActions": "More actions",
-    "openIncident": "Open incident"
+    "openIncident": "Open incident",
+    "gapBadge_one": "{{count}} gap to verify",
+    "gapBadge_other": "{{count}} gaps to verify",
+    "keyEvidence": "Key abnormal evidence",
+    "keyChecks": "Refutation checks"
   },
   "diff": {
     "title": "Version diff",
@@ -805,11 +809,17 @@
       "group_checks_other": "Executed {{count}} routine checks"
     }
   },
+  "verdict": {
+    "root_cause": "Root cause identified",
+    "no_fault": "No fault found",
+    "inconclusive": "Inconclusive"
+  },
   "language": {
     "names": {
       "zh": "Chinese",
       "en": "English"
     },
-    "mismatchTip": "This report was generated in {{lang}} (set by server report_language or the creator's UI language)"
+    "detailBadge": "{{code}} · {{lang}} content",
+    "mismatchTip": "Report body is in {{lang}} while your UI is {{uiLang}} (determined by server report_language or generator language)"
   }
 }

@@ -116,7 +116,15 @@ export function paginateSlides(
     .map(pt => ({ raw: pt, clean: meta.cleanText(pt) }))
     .filter(item => item.clean.length > 0);
 
-  let tone = header.tone && ['ok', 'warn', 'bad', 'info'].includes(header.tone) ? header.tone : 'info';
+  const verdictTone =
+    header.verdict === 'root_cause'
+      ? 'ok'
+      : header.verdict === 'no_fault'
+        ? 'info'
+        : header.verdict === 'inconclusive'
+          ? 'warn'
+          : undefined;
+  let tone = header.tone && ['ok', 'warn', 'bad', 'info'].includes(header.tone) ? header.tone : verdictTone ?? 'info';
   const summaryTrimmed = headerSummary.trim();
   let mergedCallout = false;
   const bodyBlocks: ResolvedBlock[] = [];
@@ -125,8 +133,11 @@ export function paginateSlides(
     if (!mergedCallout && summaryTrimmed && block.type === 'callout') {
       const data = (block.data ?? {}) as CalloutBlockData;
       const pts = data.points ?? [];
-      if (pts.length <= 1 && (pts[0] ?? '').trim() === summaryTrimmed) {
-        if (!header.tone && data.tone && ['ok', 'warn', 'bad', 'info'].includes(data.tone)) {
+      const repeatsSummary =
+        (pts.length === 0 && (block.title ?? '').trim() === summaryTrimmed) ||
+        (pts.length === 1 && (pts[0] ?? '').trim() === summaryTrimmed);
+      if (repeatsSummary) {
+        if (!header.tone && !verdictTone && data.tone && ['ok', 'warn', 'bad', 'info'].includes(data.tone)) {
           tone = data.tone;
         }
         mergedCallout = true;

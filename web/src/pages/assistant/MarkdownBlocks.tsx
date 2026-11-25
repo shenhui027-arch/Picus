@@ -18,6 +18,7 @@ import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
+import { useToolDisplayName } from './toolDisplay';
 import type { Step } from './types';
 import { splitUnconfirmedSection } from './unconfirmed';
 
@@ -106,10 +107,12 @@ function rehypeCitationChips() {
 function CitationChip({ refCode }: { refCode: string }) {
   const { byRef } = useContext(AssistantStepsContext);
   const { t } = useTranslation('assistant');
+  const toolDisplay = useToolDisplayName();
   const bare = refCode.includes(':') ? refCode.split(':')[1] : refCode;
   const step = byRef.get(refCode) ?? byRef.get(bare);
+  const stepLabel = step ? toolDisplay(step.name, step.kind === 'delegate') : '';
   const tip = step
-    ? `${step.name}${step.summary ? ` · ${step.summary}` : ''}`
+    ? `${stepLabel}${step.summary ? ` · ${step.summary}` : ''}`
     : t('citations.sourceRef', { ref: refCode });
 
   return (
@@ -127,6 +130,7 @@ function CitationChip({ refCode }: { refCode: string }) {
 function CitationChipsGroup({ refsCsv }: { refsCsv: string }) {
   const { byRef } = useContext(AssistantStepsContext);
   const { t } = useTranslation('assistant');
+  const toolDisplay = useToolDisplayName();
   const refs = refsCsv.split(',').filter(Boolean);
   if (refs.length === 0) return null;
   const visible = refs.slice(0, 2);
@@ -152,11 +156,12 @@ function CitationChipsGroup({ refsCsv }: { refsCsv: string }) {
               {refs.map(ref => {
                 const bare = ref.includes(':') ? ref.split(':')[1] : ref;
                 const step = byRef.get(ref) ?? byRef.get(bare);
+                const stepLabel = step ? toolDisplay(step.name, step.kind === 'delegate') : '';
                 return (
                   <li key={ref} className="flex items-start gap-2 rounded bg-panel-2/60 px-2 py-1">
                     <span className="shrink-0 font-mono text-[11px] font-semibold text-accent-fg">{ref}</span>
                     <span className="min-w-0 flex-1 break-words text-muted">
-                      {step ? `${step.name}${step.summary ? ` · ${step.summary}` : ''}` : t('citations.sourceRef', { ref })}
+                      {step ? `${stepLabel}${step.summary ? ` · ${step.summary}` : ''}` : t('citations.sourceRef', { ref })}
                     </span>
                   </li>
                 );

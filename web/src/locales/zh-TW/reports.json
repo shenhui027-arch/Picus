@@ -202,7 +202,10 @@
     "warningsTitle": "核對提示（{{count}}）",
     "warningsChip": "核對提示 · {{count}}",
     "moreActions": "更多操作",
-    "openIncident": "前往原事件"
+    "openIncident": "前往原事件",
+    "gapBadge": "待核對缺口 · {{count}}",
+    "keyEvidence": "關鍵異常證據",
+    "keyChecks": "反證核對"
   },
   "diff": {
     "title": "版本差異",
@@ -795,11 +798,17 @@
       "group_checks": "執行了 {{count}} 項常規檢查"
     }
   },
+  "verdict": {
+    "root_cause": "已定位根因",
+    "no_fault": "系統未見異常",
+    "inconclusive": "結論待確認"
+  },
   "language": {
     "names": {
       "zh": "中文",
       "en": "英文"
     },
-    "mismatchTip": "此報告正文以{{lang}}生成（由服務端 report_language 或生成時介面語言決定）"
+    "detailBadge": "{{code}} · {{lang}}正文",
+    "mismatchTip": "報告正文為{{lang}}（當前介面為{{uiLang}}，由服務端 report_language 或生成時介面語言決定）"
   }
 }

@@ -83,7 +83,15 @@
     "model": "模型暫時不可用，{{time}} 自動重新開始（第 {{attempt}} 次重試，最多 {{max}} 次）。",
     "interrupted": "服務停止時調查中斷，已重新排隊（第 {{attempt}} 次重試，最多 {{max}} 次）。"
   },
-  "investigatingNote": "正在取證…",
+  "investigatingNote": "調查進行中…",
+  "progress": {
+    "runningStep": "正在執行：{{name}}",
+    "noCalls": "暫無工具呼叫記錄。",
+    "completedSteps": "{{count}} 步已結束",
+    "loadedCompletedSteps": "已載入的步驟中 {{count}} 步已結束",
+    "failedSteps": "{{count}} 步失敗",
+    "showAllProcess": "檢視完整過程"
+  },
   "steer": {
     "label": "補充線索",
     "placeholder": "補充線索或糾正方向，會在當前這批查詢結束後交給調查",
@@ -119,7 +127,8 @@
       "approval": "寫操作 · 需審批",
       "ticket": "變更 · 走工單"
     },
-    "manual": "僅建議 · 需人工執行",
+    "manual": "僅建議，需人確認執行",
+    "copyCommand": "複製命令：{{title}}",
     "filed": "已建審批單",
     "noticeFiled": "僅為建議。提交成審批單的，要有人批准後才執行；審批和執行結果顯示在它下面。",
     "result": {

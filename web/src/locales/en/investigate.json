@@ -85,7 +85,18 @@
     "model": "The model was briefly unavailable; starting again at {{time}} (retry {{attempt}} of {{max}}).",
     "interrupted": "The server stopped during the investigation; it is queued again (retry {{attempt}} of {{max}})."
   },
-  "investigatingNote": "Gathering evidence…",
+  "investigatingNote": "Investigation in progress…",
+  "progress": {
+    "runningStep": "Running: {{name}}",
+    "noCalls": "No tool calls recorded yet.",
+    "completedSteps_one": "{{count}} step finished",
+    "completedSteps_other": "{{count}} steps finished",
+    "loadedCompletedSteps_one": "{{count}} loaded step finished",
+    "loadedCompletedSteps_other": "{{count}} loaded steps finished",
+    "failedSteps_one": "{{count}} failed",
+    "failedSteps_other": "{{count}} failed",
+    "showAllProcess": "Show full process"
+  },
   "steer": {
     "label": "Add a clue",
     "placeholder": "Add a clue or correct the course; it is handed over once the current queries finish",
@@ -121,7 +132,8 @@
       "approval": "Write · needs approval",
       "ticket": "Change · via ticket"
     },
-    "manual": "Suggestion only · to be done by hand",
+    "manual": "Suggestion only · confirm & run manually",
+    "copyCommand": "Copy command: {{title}}",
     "filed": "Filed for approval",
     "noticeFiled": "Suggestions only. A request filed for approval runs only after someone approves it; what became of it is shown under it.",
     "result": {

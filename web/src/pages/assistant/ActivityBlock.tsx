@@ -10,7 +10,8 @@ import {
 } from './activity';
 import { fetchThinking, type StepThinking } from './api';
 import { AssistantStepsContext, buildStepsLookup, MarkdownBlocks } from './MarkdownBlocks';
-import { Steps, useToolDisplayName, type LoadStep } from './StepRow';
+import { Steps, type LoadStep } from './StepRow';
+import { useToolDisplayName } from './toolDisplay';
 import type { Message, Step } from './types';
 
 /** "12s", with a tenth below ten seconds. */

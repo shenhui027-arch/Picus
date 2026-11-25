@@ -160,6 +160,9 @@
       "duration": "持續",
       "assignee": "負責人"
     },
+    "groupCount": "共 {{count}} 組故障",
+    "memberTotal": "含 {{count}} 條關聯事件",
+    "investigationStatusTip": "AI 調查狀態：{{status}}",
     "alerts_one": "告警 {{count}} 條",
     "alerts_other": "告警 {{count}} 條"
   },

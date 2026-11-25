@@ -129,10 +129,14 @@ export function Tiles({ incidents, assets, todo, components, viewer, onTodo, onC
     const sources = todo.data?.sources ?? [];
     const failed = sources.some(source => source.state === 'error');
     const approvals = sources.find(source => source.name === 'approvals')?.total ?? 0;
+    const todoIncidents = sources.find(source => source.name === 'incidents')?.total ?? 0;
+    const hasP1Todo = todo.data?.items?.some(item => (item.kind === 'unclaimed' || item.kind === 'mine') && item.severity === 'P1');
+    const todoInspections = sources.find(source => source.name === 'inspections')?.total ?? 0;
     const requestsTotal = sources.find(source => source.name === 'requests')?.total ?? 0;
-    const actionableTotal = sources
-      .filter(source => source.name !== 'requests')
-      .reduce((sum, source) => sum + source.total, 0);
+    const actionableTotal =
+      sources
+        .filter(source => source.name !== 'requests')
+        .reduce((sum, source) => sum + source.total, 0);
     const todoValue = todo.data ? (todo.data.actionable_total ?? actionableTotal) : todo.isError ? null : undefined;
     last = (
       <Tile
@@ -144,11 +148,15 @@ export function Tiles({ incidents, assets, todo, components, viewer, onTodo, onC
             ? { text: t('notes.partial'), tone: 'warn' }
             : approvals > 0
               ? { text: t('notes.approvals', { count: approvals }) }
-              : pendingReviews > 0
-                ? { text: t('notes.pendingReviews', { count: pendingReviews }) }
-                : requestsTotal > 0
-                  ? { text: t('notes.requests', { count: requestsTotal }) }
-                  : null
+              : todoIncidents > 0
+                ? { text: t('notes.todoIncidents', { count: todoIncidents }), tone: hasP1Todo ? 'bad' : 'quiet' }
+                : todoInspections > 0
+                  ? { text: t('notes.todoInspections', { count: todoInspections }), tone: 'warn' }
+                  : pendingReviews > 0
+                    ? { text: t('notes.pendingReviews', { count: pendingReviews }) }
+                    : requestsTotal > 0
+                      ? { text: t('notes.requests', { count: requestsTotal }) }
+                      : null
         }
       />
     );

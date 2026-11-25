@@ -20,8 +20,8 @@ const findingTone: Record<FindingStatus, Tone> = {
   awaiting_review: 'accent',
   confirmed: 'ok',
   rejected: 'neutral',
-  inconclusive: 'neutral',
-  failed: 'neutral',
+  inconclusive: 'warn',
+  failed: 'bad',
   skipped: 'neutral',
 };
 const findingText: Partial<Record<FindingStatus, string>> = {
@@ -29,6 +29,8 @@ const findingText: Partial<Record<FindingStatus, string>> = {
   investigating: 'text-info',
   awaiting_review: 'text-accent-text',
   confirmed: 'text-ok',
+  inconclusive: 'text-warn',
+  failed: 'text-bad-text',
 };
 
 /** An investigation that was never started says nothing worth a line. */
