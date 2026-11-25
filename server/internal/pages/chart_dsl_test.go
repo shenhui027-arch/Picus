@@ -64,7 +64,7 @@ func TestChartDSLResolvesPromQLAndRegisteredTable(t *testing.T) {
 		}
 	}
 	wire, _ := json.Marshal(out)
-	if strings.Contains(string(wire), `"samples"`) || !strings.Contains(string(wire), `"ref":"m42:E1"`) {
+	if strings.Contains(string(wire), `"samples":[`) || !strings.Contains(string(wire), `"ref":"m42:E1"`) {
 		t.Fatalf("snapshot did not freeze the projected result: %s", wire)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -34,6 +35,7 @@ type Draft struct {
 
 const GeneralAnalysisKey = "general-analysis"
 const MinimalDraftExample = `{"template_key":"general-analysis","refs":["E1"]}`
+const draftPointLimit = 80
 
 var draftDiagnostic = regexp.MustCompile(`(?i)\b(?:number_unverified|number_conflict|interpolation_invalid|template_data_missing|template_fallback|text_truncated|measurement could not be matched to unique evidence|written measurement conflicts with its source|kept up to \d+ characters|has no compatible data; used general-analysis)\b`)
 var adjacentEvidenceRefs = regexp.MustCompile(`(?:\[(?:m[1-9][0-9]*:)?E[1-9][0-9]*\]){2,}`)
@@ -46,14 +48,17 @@ func separateEvidenceRefs(text string) string {
 
 func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 	var input struct {
-		PageID      json.RawMessage   `json:"page_id"`
-		TemplateKey string            `json:"template_key"`
-		Title       string            `json:"title"`
-		Conclusion  string            `json:"conclusion"`
-		Points      []string          `json:"points"`
-		Tone        string            `json:"tone"`
-		Bindings    map[string]string `json:"bindings"`
-		Refs        []string          `json:"refs"`
+		PageID          json.RawMessage   `json:"page_id"`
+		TemplateKey     string            `json:"template_key"`
+		Title           string            `json:"title"`
+		Conclusion      string            `json:"conclusion"`
+		Points          []string          `json:"points"`
+		Tone            string            `json:"tone"`
+		Bindings        map[string]string `json:"bindings"`
+		Refs            []string          `json:"refs"`
+		Impact          string            `json:"impact"`
+		Recommendations []Recommendation  `json:"recommendations"`
+		Takeaways       map[string]string `json:"takeaways"`
 	}
 	if len(raw) > MaxDocumentBytes {
 		return Draft{}, []Issue{{At: "$", Code: "schema_invalid", Hint: "submit at most 16 KiB"}}
@@ -63,9 +68,10 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 	}
 	err := strictJSON(raw, &input)
 	d := Draft{TemplateKey: cmp.Or(strings.TrimSpace(input.TemplateKey), GeneralAnalysisKey),
-		Title: input.Title, Conclusion: input.Conclusion, Points: input.Points, Tone: input.Tone, Refs: input.Refs}
+		Title: input.Title, Conclusion: input.Conclusion, Points: input.Points, Tone: input.Tone, Refs: input.Refs,
+		Impact: input.Impact, Recommendations: input.Recommendations, Takeaways: input.Takeaways}
 	if err != nil {
-		at, hint := "$", "use page_id, template_key, bindings (slot to reference string), refs, title, conclusion, points or tone"
+		at, hint := "$", "use page_id, template_key, bindings, refs, title, conclusion, points, tone, impact, recommendations or takeaways"
 		if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
 			at = strings.Trim(name, `"`)
 			hint = "remove this field; the template defines all blocks and chart settings"
@@ -79,6 +85,26 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 	}
 	if t, ok := Template(d.TemplateKey); !(ok && t.AssistantEligible) && !IsPersonalTemplate(d.TemplateKey) {
 		return d, []Issue{{At: "template_key", Code: "template_not_found", Hint: "choose a conversation template in the tool description or use general-analysis"}}
+	}
+	if !validDraftText(d.Impact, draftPointLimit) || len(d.Recommendations) > 8 || len(d.Takeaways) > 12 {
+		return d, []Issue{{At: "impact", Code: "schema_invalid", Hint: "use at most 80 characters for impact, 8 recommendations and 12 takeaways"}}
+	}
+	for i, rec := range d.Recommendations {
+		_, dueError := time.Parse(time.DateOnly, rec.Due)
+		if !present(rec.Text) || !validDraftText(rec.Text, headerSummaryLimit) || !validDraftText(rec.Owner, draftPointLimit) ||
+			!oneOf(rec.Kind, "", "immediate", "follow_up", "prevent") || rec.Due != "" && dueError != nil {
+			return d, []Issue{{At: fmt.Sprintf("recommendations[%d]", i), Code: "schema_invalid", Hint: "supply one line of text, an optional kind and owner, and a YYYY-MM-DD due date"}}
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(d.Takeaways)) {
+		if text := d.Takeaways[key]; !keyPattern.MatchString(key) || !present(text) || !validDraftText(text, headerSummaryLimit) {
+			return d, []Issue{{At: "takeaways", Code: "schema_invalid", Hint: "map a block key to one line of prose up to 240 characters"}}
+		}
+	}
+	for i, point := range d.Points {
+		if !short(point, draftPointLimit) {
+			return d, []Issue{{At: fmt.Sprintf("points[%d]", i), Code: "schema_invalid", Hint: "use at most 80 characters"}}
+		}
 	}
 	if len(d.Refs)+len(input.Bindings) > 24 {
 		return d, []Issue{{At: "refs", Code: "schema_invalid", Hint: "submit at most 24 references across refs and bindings"}}
@@ -97,6 +123,11 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 		d.Bindings[slot] = TemplateBinding{Ref: ref}
 	}
 	return d, nil
+}
+
+func validDraftText(text string, limit int) bool {
+	return short(text, limit) && !strings.ContainsAny(text, "\r\n") && !IsProtocolText(text) &&
+		safeMarkdown(separateEvidenceRefs(text)) && !draftDiagnostic.MatchString(text)
 }
 
 func draftHeader(d Draft, t PageTemplate) (Header, []Issue, []Issue) {
@@ -322,6 +353,9 @@ func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Documen
 	var dropped []string
 	if t.ObservationLayout {
 		doc.Blocks, dropped = artifactBlocks(t, d, bindings, r, &doc.Header)
+		if d.Impact != "" || len(d.Recommendations) > 0 {
+			doc.Header.Refs = draftRefs(d)
+		}
 		return doc, bindings, dropped, warnings, nil
 	}
 	layout, issues := t.bind(bindings, r.sources, false, true)
@@ -358,7 +392,7 @@ func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Documen
 		doc.Blocks = append(doc.Blocks, Block{Key: "chart-evidence", Type: "evidence", TitleKey: "blocks.defaultTitle.evidence", Width: "full", EvidenceRows: evidence})
 	}
 	// The optional header conclusion is checked against the observations used on the page.
-	if header.Title != "" || header.Summary != "" || len(header.Points) > 0 {
+	if header.Title != "" || header.Summary != "" || len(header.Points) > 0 || d.Impact != "" || len(d.Recommendations) > 0 {
 		doc.Header.Refs = draftRefs(d)
 	}
 	return doc, bindings, dropped, warnings, nil
@@ -708,11 +742,19 @@ func DraftSchema() json.RawMessage {
 		"type": "object", "additionalProperties": false,
 		"properties": schema{
 			"template_key": str, "title": str, "conclusion": str,
-			"points":   schema{"type": "array", "maxItems": headerPointsLimit, "items": schema{"type": "string", "maxLength": headerSummaryLimit}},
-			"tone":     schema{"type": "string", "enum": []string{"ok", "warn", "bad", "info"}},
-			"page_id":  schema{"type": "integer", "minimum": 1, "description": "Existing page ID to revise in this conversation. Omit for a new page."},
-			"refs":     schema{"type": "array", "maxItems": 24, "items": str},
-			"bindings": schema{"type": "object", "maxProperties": 24, "additionalProperties": str},
+			"points": schema{"type": "array", "maxItems": headerPointsLimit, "items": schema{"type": "string", "maxLength": draftPointLimit}},
+			"impact": schema{"type": "string", "maxLength": draftPointLimit},
+			"recommendations": schema{"type": "array", "maxItems": 8, "items": schema{
+				"type": "object", "additionalProperties": false, "required": []string{"text"},
+				"properties": schema{"text": schema{"type": "string", "maxLength": headerSummaryLimit},
+					"kind":  schema{"type": "string", "enum": []string{"immediate", "follow_up", "prevent"}},
+					"owner": schema{"type": "string", "maxLength": draftPointLimit}, "due": schema{"type": "string", "format": "date"}},
+			}},
+			"takeaways": schema{"type": "object", "maxProperties": 12, "additionalProperties": schema{"type": "string", "maxLength": headerSummaryLimit}},
+			"tone":      schema{"type": "string", "enum": []string{"ok", "warn", "bad", "info"}},
+			"page_id":   schema{"type": "integer", "minimum": 1, "description": "Existing page ID to revise in this conversation. Omit for a new page."},
+			"refs":      schema{"type": "array", "maxItems": 24, "items": str},
+			"bindings":  schema{"type": "object", "maxProperties": 24, "additionalProperties": str},
 		},
 	})
 	return raw

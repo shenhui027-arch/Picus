@@ -43,9 +43,13 @@ func TestReportPagePublicationAndBackfill(t *testing.T) {
 		t.Fatalf("confirm: %d %s", status, raw)
 	}
 	var frozen bool
-	err = testPool.QueryRow(ctx, `SELECT initial.resolved::jsonb = reviewed.resolved::jsonb
+	err = testPool.QueryRow(ctx, `SELECT initial.resolved::jsonb =
+		(reviewed.resolved::jsonb #- '{header,confirmed_by}' #- '{header,confirmed_at}')
+		AND reviewed.resolved->'header'->>'confirmed_by' <> ''
+		AND (reviewed.resolved->'header'->>'confirmed_at')::timestamptz = r.reviewed_at
 		FROM pages p JOIN page_versions initial ON initial.page_id = p.id AND initial.version = 1
 		JOIN page_versions reviewed ON reviewed.page_id = p.id AND reviewed.version = p.current_version
+		JOIN investigation_reports r ON r.id = p.source_id
 		WHERE p.id = $1 AND reviewed.version = 2 AND reviewed.status = 'confirmed'`, pageID).Scan(&frozen)
 	if err != nil || !frozen {
 		t.Fatalf("review did not preserve the frozen observations: %t, %v", frozen, err)
@@ -113,7 +117,8 @@ func TestReportPageUsesMaskedFactsAndRetainsLegacyCopy(t *testing.T) {
 	now := time.Date(2026, 11, 24, 3, 0, 0, 0, time.UTC)
 	r := Report{
 		ID: 2, IncidentID: 5, Status: StatusAwaitingReview, Candidate: "C1", Agreement: AgreementTop,
-		Headline: "连接数达 {{E2:value}}", RootCause: "连接池已满", Refutation: "历史核验原文",
+		Headline: "连接数达 {{E2:value}}", RootCause: strings.Repeat("连接池已满。", 40), Refutation: "历史核验原文",
+		Actions:    []Action{{Kind: "readonly", Title: "核对连接池配置"}},
 		FinishedAt: &now, Evidence: []Evidence{{Ref: "E2", Tool: "query_promql", Finding: "连接数已读取"}},
 	}
 	steps := []agent.Step{
@@ -122,15 +127,18 @@ func TestReportPageUsesMaskedFactsAndRetainsLegacyCopy(t *testing.T) {
 		{Kind: agent.StepTool, Status: agent.StepOK, Name: "query_promql", Ref: "E2", Concluded: true,
 			Result: "工具结论", FullResult: `{"mode":"instant","query":"db_connections","items":[{"value":42}]}`},
 	}
-	doc, snapshot, err := buildReportPage(r, steps, "数据库连接告警", "db", "zh-CN", []reportEvent{{At: now, Kind: "alert"}})
+	duration, affected, threshold := int64(60), 2, 40.0
+	facts := pages.ReportPage{DurationSeconds: &duration, AffectedCount: &affected, Peak: &pages.IncidentPeak{Metric: "连接数", Value: 42, Threshold: &threshold}}
+	doc, snapshot, err := buildReportPage(r, steps, "数据库连接告警", "db", "zh-CN", []reportEvent{{At: now, Kind: "alert"}}, facts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.Header.Summary != "连接数达 42" || len(snapshot.Header.Interpolations) != 1 {
+	if snapshot.Header.Title != "连接数达 42" || snapshot.Header.Summary != "连接数达 42" ||
+		len(snapshot.Header.Recommendations) != 1 || snapshot.Header.Impact != "故障组涉及 2 个服务。" {
 		t.Fatalf("headline was not frozen: %+v", snapshot.Header)
 	}
 	if !slices.ContainsFunc(doc.Blocks, func(b pages.Block) bool {
-		return b.Key == "context" && b.Fold && strings.Contains(b.Body, r.Refutation)
+		return b.Key == "context" && b.Fold && b.Body == r.RootCause+"\n"+r.Refutation
 	}) {
 		t.Fatalf("missing legacy refutation: %+v", doc.Blocks)
 	}
@@ -139,6 +147,22 @@ func TestReportPageUsesMaskedFactsAndRetainsLegacyCopy(t *testing.T) {
 	}) {
 		t.Fatalf("missing resolved RCA candidates: %+v", snapshot.Blocks)
 	}
+	got := make(map[string]float64)
+	haveActions := false
+	for _, block := range snapshot.Blocks {
+		switch block.Key {
+		case "actions":
+			haveActions = block.State == "ok"
+		case "metrics":
+			for _, field := range block.Data.(map[string]any)["items"].([]pages.ResolvedField) {
+				got[field.Pick], _ = field.Value.(float64)
+			}
+		}
+	}
+	if !haveActions || len(got) != 4 || got["incident_duration_seconds"] != 60 || got["metric_peak"] != 42 ||
+		got["metric_threshold"] != 40 || got["affected_service_count"] != 2 {
+		t.Fatalf("missing incident facts or actions: %+v", snapshot.Blocks)
+	}
 }
 
 func TestReportPageGapCountUsesOnlySavedReportGaps(t *testing.T) {
@@ -146,7 +170,7 @@ func TestReportPageGapCountUsesOnlySavedReportGaps(t *testing.T) {
 		ID: 2, IncidentID: 5, Status: StatusInconclusive,
 		Gaps: []string{"没有内存曲线"}, SystemGaps: []Gap{{Code: "tools_missing"}},
 	}
-	doc, snapshot, err := buildReportPage(r, nil, "数据库连接告警", "db", "zh-CN", nil)
+	doc, snapshot, err := buildReportPage(r, nil, "数据库连接告警", "db", "zh-CN", nil, pages.ReportPage{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +185,7 @@ func TestReportPageGapCountUsesOnlySavedReportGaps(t *testing.T) {
 		t.Fatal("the page should still flag the missing topology")
 	}
 	for _, block := range snapshot.Blocks {
-		if block.Key != "metrics" {
+		if block.Key != "process" {
 			continue
 		}
 		for _, field := range block.Data.(map[string]any)["items"].([]pages.ResolvedField) {
@@ -179,7 +203,7 @@ func TestReportPageFreezesVerdictAndZeroGaps(t *testing.T) {
 		{StatusRejected, "", "主动探测流量符合预期", "no_fault"},
 	} {
 		_, snapshot, err := buildReportPage(Report{ID: 2, IncidentID: 5, Status: tc.status, RootCause: tc.root, NoFault: tc.noFault},
-			nil, "数据库连接告警", "db", "zh-CN", nil)
+			nil, "数据库连接告警", "db", "zh-CN", nil, pages.ReportPage{})
 		if err != nil {
 			t.Fatal(err)
 		}

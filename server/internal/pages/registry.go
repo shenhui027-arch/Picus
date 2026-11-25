@@ -50,7 +50,7 @@ var scalarPicks = map[string][]string{
 	"get_trace":          {"duration_ms", "span_count", "service_count", "error_spans", "trace_id"},
 	"get_rca_candidates": {"candidate_count", "baseline_minutes", "alert_at", "verdict"},
 	"get_restarts":       {"total", "count"},
-	"report":             {"evidence_count", "gap_count", "check_count", "duration_ms", "agreement", "object", "started_at", "finished_at", "status", "headline"},
+	"report":             {"evidence_count", "gap_count", "check_count", "duration_ms", "agreement", "object", "started_at", "finished_at", "status", "headline", "incident_duration_seconds", "metric_peak", "metric_threshold", "affected_service_count"},
 	"incident":           {"id", "severity", "status", "started_at", "finished_at", "object", "alert_count"},
 	"inspection_run":     {"pass", "warn", "fail", "nodata", "devices", "covered_devices", "started_at", "finished_at", "status", "coverage"},
 	"health":             {"pass", "total", "unknown", "duration_ms"},
