@@ -45,6 +45,14 @@ type Family struct {
 	Metrics        []Metric   `yaml:"metrics"`
 	Skills         []string   `yaml:"skills"`
 	Relations      []Relation `yaml:"relations"`
+	// Tier is the responsibility tier of the family in the component map: access, app, middleware,
+	// data or observability (docs/设计/拓扑三视图重设计.md §1.4 B9). Empty falls back to middleware.
+	Tier string `yaml:"tier"`
+	// Abbr is the two-letter badge drawn on the family's components (Kf, My, Pg).
+	Abbr string `yaml:"abbr"`
+	// Cluster says which hard evidence joins instances of this family into one logical unit (B3):
+	// replication, membership, peer_port or vip. Empty: every instance is its own unit.
+	Cluster []string `yaml:"cluster"`
 }
 
 type Match struct {
