@@ -173,7 +173,7 @@ it('compares and links two different brief pages even when both are at version o
 });
 
 it('exports a fixed-version report with inline styles and SVG, with script-like text escaped', () => {
-  const title = 'Checkout </title><script>alert(1)</script>';
+  const title = 'Checkout </title></style><script>alert(1)</script>';
   const data: VersionExport = {
     id: 7, version: 2, exported_at: timestamp, timezone: 'Asia/Taipei', language: 'en', status: 'done',
     snapshot: {
@@ -188,7 +188,7 @@ it('exports a fixed-version report with inline styles and SVG, with script-like 
   const css = '.report-static { display: flex; }';
   const html = buildOfflineHtml(title, data.version, data.language, render(<ReportExportDocument data={data} />), css);
 
-  expect(html).toContain('<title>Checkout &lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt; · v2</title>');
+  expect(html).toContain('<title>Checkout &lt;/title&gt;&lt;/style&gt;&lt;script&gt;alert(1)&lt;/script&gt; · v2</title>');
   expect(html).toContain('Asia/Taipei');
   expect(html).toMatch(/<svg\b[^>]*><circle\b/);
   expect(html).toContain('Checkout API');
@@ -290,8 +290,8 @@ it('counts evidence items on each 16:9 appendix slide and keeps the snapshot tot
   expect(data.snapshot).toEqual(original);
 
   const continuous = render(<ReportExportDocument data={data} />);
-  expect(continuous).toContain(title('Normal', 9));
-  expect(continuous).toContain(title('Empty', 14));
+  expect(continuous).toContain(i18n.t('reports:doc.appendix.normalFolded', { count: 9 }));
+  expect(continuous).toContain(i18n.t('reports:doc.appendix.emptyFolded', { count: 14 }));
 });
 
 it('renders the dual-axis template as a labeled two-color SVG example', () => {

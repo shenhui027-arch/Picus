@@ -8,8 +8,10 @@ import { localizeSnapshotBlocks } from './blocks/PageView';
 import exportStylesCss from './exportStyles.css?raw';
 import { cleanReportConclusion, formatReportLabelParams } from './labels';
 import { coverPreviewChartSize, coverPreviewKey, paginateSlides, slideChartSize } from './paginateSlides';
-import { ReportExportDocument } from './ReportExportDocument';
-import type { ResolvedBlock, VersionExport } from './types';
+import printCss from './print.css?raw';
+import { buildReportDoc, type ReportDoc } from './reportDoc';
+import { inferReportTemplateKey, ReportExportDocument } from './ReportExportDocument';
+import type { PageSnapshot, ResolvedBlock, VersionExport } from './types';
 
 function escapeHtml(raw: string): string {
   return raw
@@ -20,14 +22,27 @@ function escapeHtml(raw: string): string {
     .replaceAll("'", '&#39;');
 }
 
-function safeFileName(title: string, id: number, version: number): string {
-  const cleaned = title
+function sanitizePart(raw: string, maxLen: number): string {
+  return raw
     .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-')
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '')
-    .slice(0, 64);
-  return `${cleaned || `report-${id}`}-v${version}.html`;
+    .slice(0, maxLen);
+}
+
+/** Formats export filename as `报告类型-对象-日期` (with version suffix). */
+export function formatExportFileName(doc: ReportDoc, ext = 'html'): string {
+  const kind = sanitizePart(doc.cover.kind, 32) || 'report';
+  const rawObj = doc.cover.object && doc.cover.object !== '—' ? sanitizePart(doc.cover.object, 32) : '';
+  const datePattern = /(\d{4})-(\d{2})-(\d{2})/;
+  const dateMatch = doc.cover.period?.end.match(datePattern)
+    ?? doc.cover.period?.start.match(datePattern)
+    ?? doc.cover.generatedAt.match(datePattern);
+  const dateStr = dateMatch ? `${dateMatch[1]}${dateMatch[2]}${dateMatch[3]}` : '';
+  const ver = sanitizePart(doc.cover.version, 12);
+  const parts = [kind, rawObj, dateStr, ver].filter(Boolean);
+  return `${parts.join('-')}.${ext}`;
 }
 
 const SKIP_SELECTOR_PREFIXES = ['.sc-', '.auth-', '.sidebar', '.chat-', '.term-', '.assistant-dock', '.xy-flow', '.xterm', '.ui-skeleton', '.ui-pop', '.ui-drawer', '.ui-toast'];
@@ -39,7 +54,7 @@ function selectorUsesClass(selectorText: string, usedClasses: Set<string>): bool
   const matches = selectorText.match(/\.([a-zA-Z_\\][a-zA-Z0-9_\\:/[\]-]*)/g);
   if (!matches || matches.length === 0) {
     // Keep element-level selectors (table, th, td, h1, etc.) unless tied to skipped shells.
-    return /^(?:html|body|\*|:root|article|header|footer|section|table|thead|tbody|tr|th|td|ul|ol|li|dl|dt|dd|code|pre|svg|mark)\b/i.test(
+    return /^(?:html|body|\*|:root|article|header|footer|section|nav|figure|figcaption|table|thead|tbody|tr|th|td|ul|ol|li|dl|dt|dd|code|pre|svg|mark)\b/i.test(
       selectorText.trim(),
     );
   }
@@ -54,7 +69,6 @@ function collectUsedExportCss(host: HTMLElement): string {
   usedClasses.add('report-export-page');
   usedClasses.add('report-print-sheet');
   usedClasses.add('report-theme-light');
-  usedClasses.add('report-theme-dark');
   for (const el of Array.from(host.querySelectorAll('*'))) {
     el.classList.forEach(cls => usedClasses.add(cls));
   }
@@ -126,12 +140,12 @@ export function buildOfflineHtml(
   language: string,
   sanitizedBodyHtml: string,
   stylesheetCss: string,
-  theme: 'light' | 'dark' = 'light',
+  _theme?: 'light' | 'dark',
 ): string {
-  const css = `${stylesheetCss}\n${exportStylesCss}`.replace(/<\/style/gi, '<\\/style');
+  const css = `${stylesheetCss}\n${printCss}\n${exportStylesCss}`.replace(/<\/style/gi, '<\\/style');
   return [
     '<!doctype html>',
-    `<html lang="${escapeHtml(language)}" data-theme="${theme}">`,
+    `<html lang="${escapeHtml(language)}" data-theme="light">`,
     '<head>',
     '<meta charset="utf-8" />',
     '<meta name="viewport" content="width=device-width, initial-scale=1" />',
@@ -139,8 +153,8 @@ export function buildOfflineHtml(
     `<title>${escapeHtml(title)} · v${version}</title>`,
     `<style>${css}</style>`,
     '</head>',
-    `<body class="report-theme-${theme}">`,
-    `<main class="report-export-page report-print-sheet report-theme-${theme}">${sanitizedBodyHtml}</main>`,
+    '<body class="report-theme-light">',
+    `<main class="report-export-page report-print-sheet report-theme-light">${sanitizedBodyHtml}</main>`,
     '</body>',
     '</html>',
   ].join('\n');
@@ -148,7 +162,7 @@ export function buildOfflineHtml(
 
 /**
  * Renders the permission-filtered fixed snapshot into a completely script-free,
- * self-contained HTML file (light presentation theme by default, ECharts SSR SVG charts embedded)
+ * self-contained light HTML file (same A4 ReportDocumentView, ECharts SSR SVG charts embedded)
  * and triggers browser download.
  */
 export async function downloadOfflineHtml(
@@ -156,12 +170,12 @@ export async function downloadOfflineHtml(
   queryClient: QueryClient,
   opts?: { theme?: 'light' | 'dark'; layout?: 'document' | 'slides' },
 ): Promise<void> {
-  await i18n.loadNamespaces(['reports', 'investigate', 'incidents', 'toolsets', 'common']);
+  await i18n.loadNamespaces(['reports', 'investigate', 'incidents', 'toolsets', 'topology', 'common']);
 
-  const theme = opts?.theme ?? 'light';
   const layout = opts?.layout ?? 'document';
-  const tReports = i18n.getFixedT(i18n.resolvedLanguage ?? data.language ?? 'zh-CN', 'reports');
-  const tInv = i18n.getFixedT(i18n.resolvedLanguage ?? data.language ?? 'zh-CN', 'investigate');
+  const lang = data.language || i18n.resolvedLanguage || 'zh-CN';
+  const tReports = i18n.getFixedT(lang, 'reports');
+  const tInv = i18n.getFixedT(lang, 'investigate');
   const resolveLabel = (key?: string, fallback?: string, params?: Record<string, unknown>) => {
     if (!key) return fallback ?? '';
     if (key.startsWith('investigate.systemGaps.')) {
@@ -223,12 +237,40 @@ export async function downloadOfflineHtml(
   }
   const { prerenderSnapshotCharts } = await import('./blocks/chart/ssrChart');
   const prerenderedCharts = await prerenderSnapshotCharts(localized, {
-    theme,
+    theme: 'light',
+    mode: layout === 'slides' ? 'slide-16x9' : 'print-a4',
     timezone: data.timezone,
     resolveSliceLabel,
-    sizeForBlock: block => chartSizes.get(block.key) ?? { width: layout === 'slides' ? 1120 : 880 },
+    sizeForBlock: block =>
+      layout === 'slides'
+        ? chartSizes.get(block.key) ?? { width: 1120, height: 360 }
+        : block.width === 'half'
+          ? { width: 320, height: 196 }
+          : { width: 660, height: 250 },
     extraCharts,
   });
+
+  const resolvedTpl = inferReportTemplateKey(data.snapshot);
+  const existingReportNo = (data.snapshot.header as { report_no?: string }).report_no;
+  const prefix = resolvedTpl === 'incident-postmortem' || resolvedTpl === 'rca-investigation' ? 'INC' : 'RPT';
+  const enrichedSnapshot: PageSnapshot = {
+    ...data.snapshot,
+    timezone: data.timezone || data.snapshot.timezone,
+    header: {
+      ...data.snapshot.header,
+      ...(existingReportNo ? {} : data.id > 0 ? { report_no: `${prefix}-${data.id}` } : {}),
+      status: data.status,
+      object: data.object,
+      version: data.version,
+      generated_at: data.exported_at,
+    } as PageSnapshot['header'],
+  };
+  const doc = buildReportDoc(
+    enrichedSnapshot,
+    resolvedTpl,
+    lang,
+    data.timezone || data.snapshot.timezone || 'UTC',
+  );
 
   const host = document.createElement('div');
   const root = createRoot(host);
@@ -241,7 +283,7 @@ export async function downloadOfflineHtml(
               <ReportExportDocument
                 data={data}
                 layout={layout}
-                theme={theme}
+                theme="light"
                 prerenderedCharts={prerenderedCharts}
               />
             </TooltipProvider>
@@ -250,8 +292,7 @@ export async function downloadOfflineHtml(
       );
     });
     sanitizeExportHost(host);
-    const renderedTitle = host.querySelector('h1')?.textContent?.trim();
-    const rawTitle = renderedTitle || data.snapshot.header.title || `#${data.id}`;
+    const rawTitle = doc.cover.title || host.querySelector('h1')?.textContent?.trim() || `#${data.id}`;
     const bodyText = host.textContent ?? '';
     const hasCjk = /[\u4e00-\u9fff]/.test(bodyText);
     const docLang = data.language || (hasCjk ? 'zh-CN' : i18n.resolvedLanguage || 'en');
@@ -261,14 +302,13 @@ export async function downloadOfflineHtml(
       docLang,
       host.innerHTML,
       collectUsedExportCss(host),
-      theme,
     );
 
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = safeFileName(rawTitle, data.id, data.version);
+    link.download = formatExportFileName(doc, 'html');
     document.body.appendChild(link);
     link.click();
     link.remove();

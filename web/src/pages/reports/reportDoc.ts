@@ -1,0 +1,1383 @@
+import enInvestigate from '../../locales/en/investigate.json';
+import enReports from '../../locales/en/reports.json';
+import zhInvestigate from '../../locales/zh-CN/investigate.json';
+import zhReports from '../../locales/zh-CN/reports.json';
+import { cleanReportConclusion } from './labels';
+import type {
+  ActionListBlockData,
+  CalloutBlockData,
+  ChartBlockData,
+  ChecklistBlockData,
+  EvidenceBlockData,
+  EvidenceRowData,
+  KvBlockData,
+  PageSnapshot,
+  RankingBlockData,
+  ResolvedBlock,
+  ResolvedField,
+  ResolvedHeader,
+  SnapshotSource,
+  StatsBlockData,
+  TopologyBlockData,
+} from './types';
+
+/**
+ * The report document model (docs/设计/报告体系重设计.md §4.1): a pure projection of a page
+ * snapshot into the cover, executive summary, numbered sections and appendices
+ * shared by the A4 document and offline HTML.
+ */
+
+export interface ReportDoc {
+  cover: ReportCover;
+  summary: ReportSummary;
+  sections: ReportSection[];
+  appendices: ReportAppendix[];
+  meta: ReportMeta;
+}
+
+export interface ReportCover {
+  kind: string; // report type label, e.g. 事件报告 / 健康日报
+  title: string; // the conclusion, compressed (≤ 30 chars)
+  object: string; // what the report is about
+  period?: { start: string; end: string };
+  reportNo: string;
+  version: string;
+  generatedAt: string; // with timezone
+  generatedBy: string;
+  confirmedBy?: string;
+  confirmedAt?: string;
+  status: string; // translated, never a raw enum
+  classification: string;
+}
+
+export interface ReportSummary {
+  conclusion: string; // one sentence, ≤ 60 chars (zh)
+  points: ReportPoint[]; // 2–3, each "assertion + number + (figure/table/evidence ref)"
+  impact: string; // "scope · degree · duration"; unknown parts written as "—（…）"
+  recommendations: { text: string; risk: 'read_only' | 'approval' | 'ticket'; owner?: string; due?: string }[];
+  kpis: ReportKpi[]; // 3–4, each with a comparison
+}
+
+export interface ReportPoint {
+  text: string;
+  ref?: string; // "图 2" / "表 1" / "E5"
+}
+
+export interface ReportKpi {
+  label: string;
+  value: string; // formatted with unit
+  compare: string; // "阈值 2 s" / "较上期 −3" — required
+  tone: 'ok' | 'warn' | 'bad' | 'neutral';
+}
+
+export interface ReportSection {
+  number: string; // "1", "1.1"
+  title: string; // an assertion, not a noun
+  lead: string[]; // ≤ 3 sentences
+  figures: ReportFigure[];
+  tables: ReportTable[];
+  blocks: ResolvedBlock[]; // other blocks rendered as is (text, lists, evidence rows)
+}
+
+export interface ReportFigure {
+  number: number; // 图 N, numbered across the document
+  caption: string; // assertive takeaway
+  subcaption?: string; // object · metric · window
+  source: string; // "来源：Prometheus · 查询见附录 A-3"
+  block: ResolvedBlock; // the chart block to render
+}
+
+export interface ReportTable {
+  number: number; // 表 N
+  caption: string;
+  source?: string;
+  block: ResolvedBlock;
+}
+
+export interface ReportAppendix {
+  letter: 'A' | 'B' | 'C' | 'D';
+  title: string; // A 数据来源与口径 · B 证据清单 · C 局限与未确认项 · D 调查过程/修订记录
+  items: { id: string; title: string; body: string; query?: string; window?: string }[]; // id: "A-1"
+}
+
+export interface ReportMeta {
+  header: string;
+  footer: string;
+  figures: { number: number; caption: string }[];
+  tables: { number: number; caption: string }[];
+}
+
+/** Section mapping of one template: which block goes to which numbered section, and the section's title pattern. */
+export interface SectionSpec {
+  number: string;
+  titleKey: string; // i18n key of the fallback (noun) title; an assertive title from takeaways wins
+  blockKeys: string[];
+}
+
+/** Section mappings per template key (§4.1, §5). Front-end constants until PR-E moves them into templates. */
+export const TEMPLATE_SECTIONS: Record<string, SectionSpec[]> = {
+  'incident-postmortem': [
+    { number: '1', titleKey: 'doc.sections.impact', blockKeys: ['impact', 'affected', 'metrics_chart'] },
+    { number: '2', titleKey: 'doc.sections.timeline', blockKeys: ['timeline'] },
+    { number: '3', titleKey: 'doc.sections.rootCause', blockKeys: ['root_cause', 'topology', 'context'] },
+    { number: '4', titleKey: 'doc.sections.ruledOut', blockKeys: ['candidates', 'verification'] },
+    { number: '5', titleKey: 'doc.sections.actions', blockKeys: ['disposal', 'actions', 'lessons'] },
+  ],
+  'rca-investigation': [
+    { number: '1', titleKey: 'doc.sections.phenomenon', blockKeys: ['timeline', 'impact'] },
+    { number: '2', titleKey: 'doc.sections.rootCause', blockKeys: ['topology', 'context'] },
+    { number: '3', titleKey: 'doc.sections.ruledOut', blockKeys: ['candidates', 'verification'] },
+    { number: '4', titleKey: 'doc.sections.actions', blockKeys: ['actions'] },
+  ],
+  'service-health': [
+    { number: '1', titleKey: 'doc.sections.errorSignals', blockKeys: ['signals', 'error_rate'] },
+    { number: '2', titleKey: 'doc.sections.errorDistribution', blockKeys: ['error_groups'] },
+    { number: '3', titleKey: 'doc.sections.latencyHotspots', blockKeys: ['hotspots', 'topology', 'trace'] },
+    { number: '4', titleKey: 'doc.sections.latencyDistribution', blockKeys: ['distribution'] },
+    { number: '5', titleKey: 'doc.sections.logEvidence', blockKeys: ['logs'] },
+  ],
+  'service-error-spike': [
+    { number: '1', titleKey: 'doc.sections.errorSignals', blockKeys: ['error_rate'] },
+    { number: '2', titleKey: 'doc.sections.errorDistribution', blockKeys: ['error_groups'] },
+    { number: '3', titleKey: 'doc.sections.traceAndTopology', blockKeys: ['topology', 'trace'] },
+    { number: '4', titleKey: 'doc.sections.logEvidence', blockKeys: ['logs'] },
+  ],
+  'latency-degradation': [
+    { number: '1', titleKey: 'doc.sections.latencyDistribution', blockKeys: ['distribution'] },
+    { number: '2', titleKey: 'doc.sections.latencyHotspots', blockKeys: ['hotspots', 'trace'] },
+    { number: '3', titleKey: 'doc.sections.actions', blockKeys: ['actions'] },
+  ],
+  'error-latency-dual-axis': [
+    { number: '1', titleKey: 'doc.sections.errorSignals', blockKeys: ['signals'] },
+  ],
+  'pod-oom-restart': [
+    { number: '1', titleKey: 'doc.sections.memoryTrend', blockKeys: ['memory', 'timeline'] },
+    { number: '2', titleKey: 'doc.sections.workloadIdentity', blockKeys: ['identity'] },
+    { number: '3', titleKey: 'doc.sections.actions', blockKeys: ['actions'] },
+  ],
+  'log-surge-analysis': [
+    { number: '1', titleKey: 'doc.sections.logSurgeTrend', blockKeys: ['levels', 'changes'] },
+    { number: '2', titleKey: 'doc.sections.logPatterns', blockKeys: ['patterns'] },
+    { number: '3', titleKey: 'doc.sections.logEvidence', blockKeys: ['samples'] },
+  ],
+  'post-release-verify': [
+    { number: '1', titleKey: 'doc.sections.beforeAfter', blockKeys: ['comparison'] },
+    { number: '2', titleKey: 'doc.sections.seriesEvidence', blockKeys: ['error_rate', 'p99'] },
+    { number: '3', titleKey: 'doc.sections.logEvidence', blockKeys: ['errors'] },
+    { number: '4', titleKey: 'doc.sections.verification', blockKeys: ['probes'] },
+  ],
+  'before-after': [
+    { number: '1', titleKey: 'doc.sections.beforeAfter', blockKeys: ['comparison'] },
+  ],
+  'daily-health-brief': [
+    { number: '1', titleKey: 'doc.sections.incidentTrend', blockKeys: ['incidents'] },
+    { number: '2', titleKey: 'doc.sections.resourceWaterline', blockKeys: ['waterline'] },
+    { number: '3', titleKey: 'doc.sections.serviceHealth', blockKeys: ['services'] },
+  ],
+  'scheduled-inspection': [
+    { number: '1', titleKey: 'doc.sections.inspectionChanges', blockKeys: ['changes'] },
+    { number: '2', titleKey: 'doc.sections.inspectionSummary', blockKeys: ['score', 'distribution'] },
+    { number: '3', titleKey: 'doc.sections.inspectionChecks', blockKeys: ['checks'] },
+  ],
+  'k8s-cluster-audit': [
+    { number: '1', titleKey: 'doc.sections.clusterNodes', blockKeys: ['nodes'] },
+    { number: '2', titleKey: 'doc.sections.clusterWorkloads', blockKeys: ['workloads', 'events'] },
+    { number: '3', titleKey: 'doc.sections.clusterSystem', blockKeys: ['system'] },
+  ],
+  'capacity-forecast': [
+    { number: '1', titleKey: 'doc.sections.capacityRisks', blockKeys: ['top', 'forecast'] },
+    { number: '2', titleKey: 'doc.sections.capacityTrends', blockKeys: ['hosts', 'services'] },
+  ],
+  'capacity-waterline': [
+    { number: '1', titleKey: 'doc.sections.resourceWaterline', blockKeys: ['waterline', 'trend'] },
+  ],
+  'middleware-health': [
+    { number: '1', titleKey: 'doc.sections.middlewareOverview', blockKeys: ['instance', 'connections', 'series'] },
+    { number: '2', titleKey: 'doc.sections.middlewareDetails', blockKeys: ['details'] },
+  ],
+  'security-posture': [
+    { number: '1', titleKey: 'doc.sections.securityProgress', blockKeys: ['progress'] },
+    { number: '2', titleKey: 'doc.sections.securityFindings', blockKeys: ['findings'] },
+  ],
+  'cert-and-dep-expiry': [
+    { number: '1', titleKey: 'doc.sections.certExpiry', blockKeys: ['expiry', 'dependencies'] },
+    { number: '2', titleKey: 'doc.sections.actions', blockKeys: ['actions'] },
+  ],
+  'general-analysis': [
+    { number: '1', titleKey: 'doc.sections.keyFindings', blockKeys: ['main'] },
+  ],
+  'trend-comparison': [
+    { number: '1', titleKey: 'doc.sections.keyFindings', blockKeys: ['trend'] },
+  ],
+  'top-n-ranking': [
+    { number: '1', titleKey: 'doc.sections.keyFindings', blockKeys: ['ranking'] },
+  ],
+  'distribution-heatmap': [
+    { number: '1', titleKey: 'doc.sections.latencyDistribution', blockKeys: ['heatmap'] },
+  ],
+};
+
+/** Export callers add these fields to the snapshot header. */
+type ResolvedHeaderExt = ResolvedHeader & {
+  status?: string;
+  object?: string;
+  version?: number;
+  generated_at?: string;
+};
+
+type PageSnapshotExt = PageSnapshot & {
+  header: ResolvedHeaderExt;
+};
+
+type ChartBlockDataExt = ChartBlockData & {
+  window?: [number, number];
+};
+
+/* ---------- Pure i18n & formatting helpers ---------- */
+
+const MINUS = '\u2212';
+const KNOWN_TEMPLATE_KEYS = new Set(Object.keys(TEMPLATE_SECTIONS));
+
+function getNested(obj: unknown, path: string): string | undefined {
+  let cur: unknown = obj;
+  for (const part of path.split('.')) {
+    if (!cur || typeof cur !== 'object') return undefined;
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return typeof cur === 'string' ? cur : undefined;
+}
+
+function interpolateTemplate(tpl: string, params?: Record<string, unknown>): string {
+  if (!params) return tpl;
+  return tpl.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, key: string) => {
+    const val = params[key];
+    return val === undefined || val === null ? '' : String(val);
+  });
+}
+
+function createTranslator(language: string) {
+  const isEn = /^en\b/i.test(language.trim());
+  const reportsDict = isEn ? enReports : zhReports;
+  const invDict = isEn ? enInvestigate : zhInvestigate;
+
+  const lookupCounted = (dict: unknown, key: string, params?: Record<string, unknown>): string | undefined => {
+    const count = typeof params?.count === 'number' ? params.count : undefined;
+    if (count !== undefined) {
+      const form = isEn && count === 1 ? `${key}_one` : `${key}_other`;
+      const hit = getNested(dict, form);
+      if (hit !== undefined) return hit;
+    }
+    return getNested(dict, key);
+  };
+
+  const tr = (key: string, params?: Record<string, unknown>, fallback?: string): string => {
+    const tpl = lookupCounted(reportsDict, key, params);
+    if (tpl !== undefined) return interpolateTemplate(tpl, params);
+    if (fallback !== undefined) return interpolateTemplate(fallback, params);
+    return key;
+  };
+
+  const resolveLabel = (key?: string, fallback?: string, params?: Record<string, unknown>): string => {
+    if (!key) return fallback ?? '';
+    const safeFallback = fallback && fallback !== key && !KNOWN_TEMPLATE_KEYS.has(fallback.trim()) ? fallback : '';
+    if (key.startsWith('investigate.systemGaps.')) {
+      const code = key.slice('investigate.systemGaps.'.length);
+      const p = params ?? {};
+      const clues = Array.isArray(p.clues) ? p.clues.join('; ') : p.clues;
+      const hit = lookupCounted(invDict, `systemGaps.${code}`, p);
+      if (hit !== undefined) return interpolateTemplate(hit, { ...p, clues });
+      return safeFallback;
+    }
+    if (key.startsWith('investigate.')) {
+      const sub = key.slice('investigate.'.length);
+      const hit = lookupCounted(invDict, sub, params);
+      if (hit !== undefined) return interpolateTemplate(hit, params);
+    }
+    const hit = lookupCounted(reportsDict, key, params);
+    if (hit !== undefined) return interpolateTemplate(hit, params);
+    return safeFallback;
+  };
+
+  const toolLabel = (tool: string): string =>
+    tr(`evidence.tools.${tool}`, undefined, tr('table.values.unknown'));
+
+  const statusLabel = (raw?: string): string => {
+    if (!raw) return tr('doc.statuses.published');
+    const lower = raw.trim().toLowerCase();
+    return (
+      getNested(reportsDict, `table.values.${lower}`) ??
+      getNested(reportsDict, `doc.statuses.${lower}`) ??
+      getNested(reportsDict, `verdict.${lower}`) ??
+      tr('table.values.unknown')
+    );
+  };
+
+  const classificationLabel = (raw?: string): string => {
+    if (!raw) return tr('doc.cover.classificationDefault');
+    const lower = raw.trim().toLowerCase();
+    return getNested(reportsDict, `doc.classifications.${lower}`) ?? tr('table.values.unknown');
+  };
+
+  return { isEn, tr, resolveLabel, toolLabel, statusLabel, classificationLabel };
+}
+
+function formatNum(value: number, isEn: boolean, opts?: Intl.NumberFormatOptions): string {
+  const abs = Math.abs(value);
+  const formatted = new Intl.NumberFormat(isEn ? 'en-US' : 'zh-CN', {
+    useGrouping: abs >= 10_000,
+    ...opts,
+  }).format(abs);
+  return value < 0 ? `${MINUS}${formatted}` : formatted;
+}
+
+function formatDurationSec(seconds: number, isEn: boolean): string {
+  const abs = Math.abs(seconds);
+  const sign = seconds < 0 ? MINUS : '';
+  if (abs === 0) return '0 s';
+  if (abs < 1) {
+    const ms = abs * 1000;
+    const digits = ms < 10 ? 1 : 0;
+    return `${sign}${formatNum(ms, isEn, { maximumFractionDigits: digits })} ms`;
+  }
+  if (abs < 60) {
+    const digits = abs < 10 ? 2 : 1;
+    return `${sign}${formatNum(abs, isEn, { maximumFractionDigits: digits })} s`;
+  }
+  const rounded = Math.round(abs);
+  const mins = Math.floor(rounded / 60);
+  const secs = rounded % 60;
+  if (mins < 60) {
+    if (isEn) return secs > 0 ? `${sign}${mins} min ${secs} s` : `${sign}${mins} min`;
+    return secs > 0 ? `${sign}${mins} 分 ${secs} 秒` : `${sign}${mins} 分钟`;
+  }
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (isEn) return remMins > 0 ? `${sign}${hours} h ${remMins} min` : `${sign}${hours} h`;
+  return remMins > 0 ? `${sign}${hours} 小时 ${remMins} 分` : `${sign}${hours} 小时`;
+}
+
+function formatDocMetric(value: unknown, unit: string | undefined, isEn: boolean, empty = '—'): string {
+  if (value === null || value === undefined || value === '') return empty;
+  if (typeof value === 'string') return value;
+  if (typeof value === 'boolean') return isEn ? (value ? 'Yes' : 'No') : value ? '是' : '否';
+  if (typeof value !== 'number' || Number.isNaN(value)) return empty;
+
+  const u = (unit ?? '').trim();
+  if (u === 'ms') return formatDurationSec(value / 1000, isEn);
+  if (u === 's') return formatDurationSec(value, isEn);
+  if (u === 'min') {
+    const abs = Math.abs(value);
+    if (abs >= 60) return formatDurationSec(value * 60, isEn);
+    const num = formatNum(value, isEn, { maximumFractionDigits: 1 });
+    return isEn ? `${num} min` : `${num} 分钟`;
+  }
+  if (u === 'bytes' || u === 'B' || u === 'bytes/s' || u === 'B/s') {
+    const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+    let idx = 0;
+    let v = Math.abs(value);
+    while (v >= 1024 && idx < units.length - 1) {
+      v /= 1024;
+      idx += 1;
+    }
+    const signed = value < 0 ? -v : v;
+    const num = formatNum(signed, isEn, { maximumFractionDigits: idx === 0 ? 0 : 1 });
+    const suffix = u.endsWith('/s') ? `${units[idx]}/s` : units[idx];
+    return `${num} ${suffix}`;
+  }
+  if (u === 'ratio' || u === '%') {
+    const pct = u === 'ratio' ? value * 100 : value;
+    if (Math.abs(pct) < 1e-12) return '0%';
+    const abs = Math.abs(pct);
+    const opts: Intl.NumberFormatOptions =
+      abs >= 10
+        ? { maximumFractionDigits: 1 }
+        : abs >= 1
+          ? { maximumFractionDigits: 2 }
+          : { maximumSignificantDigits: 2 };
+    return `${formatNum(pct, isEn, opts)}%`;
+  }
+  if (u === 'pp') {
+    const abs = Math.abs(value);
+    const num = formatNum(value, isEn, { maximumFractionDigits: abs > 0 && abs < 10 ? 2 : 1 });
+    return isEn ? `${num} pp` : `${num} 个百分点`;
+  }
+  if (u === 'count') {
+    return formatNum(value, isEn, { maximumFractionDigits: 0 });
+  }
+  const abs = Math.abs(value);
+  const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
+  const num = formatNum(value, isEn, { maximumFractionDigits: digits });
+  return u ? `${num} ${u}` : num;
+}
+
+function safeTimezone(tz: string | undefined): string {
+  const candidate = (tz || '').trim() || 'UTC';
+  try {
+    new Intl.DateTimeFormat('en-CA', { timeZone: candidate });
+    return candidate;
+  } catch {
+    return 'UTC';
+  }
+}
+
+function dateParts(input: string | number | Date, tz: string): { date: string; time: string; compactDate: string } | null {
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(d);
+  const map: Record<string, string> = {};
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = p.value;
+  }
+  const y = map.year ?? '1970';
+  const m = map.month ?? '01';
+  const day = map.day ?? '01';
+  const hh = map.hour === '24' ? '00' : (map.hour ?? '00');
+  const mm = map.minute ?? '00';
+  return {
+    date: `${y}-${m}-${day}`,
+    time: `${hh}:${mm}`,
+    compactDate: `${y}${m}${day}`,
+  };
+}
+
+export function formatAbsDateTime(input: string | number | Date | undefined, tz = 'UTC'): string {
+  if (input === undefined || input === '') return '';
+  const p = dateParts(input, tz);
+  return p ? `${p.date} ${p.time}` : '';
+}
+
+function formatPeriodPair(startRaw: string | undefined, endRaw: string | undefined, tz: string): { start: string; end: string } | undefined {
+  if (!startRaw && !endRaw) return undefined;
+  if (startRaw && endRaw) {
+    const s = dateParts(startRaw, tz);
+    const e = dateParts(endRaw, tz);
+    if (!s || !e) return undefined;
+    const sameDay = s.date === e.date;
+    return {
+      start: `${s.date} ${s.time}`,
+      end: `${sameDay ? e.time : `${e.date} ${e.time}`} (${tz})`,
+    };
+  }
+  const single = formatAbsDateTime(startRaw ?? endRaw, tz);
+  return single ? { start: single, end: `(${tz})` } : undefined;
+}
+
+/* ---------- Pure block localization ---------- */
+
+const legacyPanelKeys: Record<string, string> = {
+  'main:指标趋势': 'pages.panels.metricTrend',
+  'signals:错误率与延迟': 'templates.titles.error-latency-dual-axis',
+  'trend:趋势对比': 'templates.titles.trend-comparison',
+  'ranking:TopN 排行': 'templates.titles.top-n-ranking',
+  'heatmap:分布热力图': 'templates.titles.distribution-heatmap',
+  'waterline:当前水位': 'pages.panels.waterline',
+  'trend:容量趋势': 'pages.panels.capacityTrend',
+  'comparison:变更前后': 'templates.titles.before-after',
+  'evidence:前后依据': 'pages.panels.comparisonEvidence',
+  'evidence:依据': 'blocks.defaultTitle.evidence',
+  'chart-evidence:依据': 'blocks.defaultTitle.evidence',
+  'conclusion:结论': 'blocks.defaultTitle.callout',
+  'metrics:关键指标': 'blocks.defaultTitle.stats',
+  'incidents:近 7 日事件': 'pages.panels.recentIncidents',
+  'waterline:主机磁盘水位 Top 10': 'pages.panels.hostDiskTop',
+  'services:服务健康': 'pages.panels.serviceHealth',
+  'hosts:主机磁盘水位趋势': 'pages.panels.hostDiskTrend',
+  'services:服务内存水位趋势': 'pages.panels.serviceMemoryTrend',
+  'top:当前水位 Top 10': 'pages.panels.currentWaterlineTop',
+  'forecast:14 日后预计水位 Top 10': 'pages.panels.forecastWaterlineTop',
+  'progress:高危发现处置进度': 'pages.panels.remediationProgress',
+  'findings:严重和高危发现': 'pages.panels.highRiskFindings',
+};
+
+const legacySlotLabelKeys: Record<string, string> = {
+  活跃告警: 'pages.slots.alerts',
+  未解决事件: 'pages.slots.active_incidents',
+  待审批: 'pages.slots.approvals',
+  未处理严重发现: 'pages.slots.critical',
+  未处理高危发现: 'pages.slots.high',
+  本周已修复高危发现: 'pages.slots.fixed',
+  本周已扫描主机: 'pages.slots.scanned',
+};
+
+function localizeBlocksPure(
+  blocks: ResolvedBlock[],
+  snapshot: PageSnapshotExt,
+  t: ReturnType<typeof createTranslator>,
+): ResolvedBlock[] {
+  return blocks.map(({ title_key, title_params, ...block }) => {
+    const legacyKey = legacyPanelKeys[`${block.key}:${block.title}`];
+    const fallback = t.tr(`blocks.defaultTitle.${block.type}`, undefined, t.tr('doc.sections.additionalContext'));
+    const resolvedTitle = t.resolveLabel(title_key ?? legacyKey, block.title, title_params);
+    const title = resolvedTitle && !KNOWN_TEMPLATE_KEYS.has(resolvedTitle.trim()) ? resolvedTitle : fallback;
+
+    let data = block.data;
+    if (block.type === 'callout' && data) {
+      const callout = data as CalloutBlockData;
+      const pts = callout.points?.map(pt => cleanReportConclusion(pt, snapshot.warnings)).filter(Boolean);
+      data = { ...callout, points: pts };
+    } else if (block.type === 'stats' && data) {
+      const stats = data as StatsBlockData;
+      if (stats.items) {
+        data = {
+          ...stats,
+          items: stats.items.map(item => {
+            const mappedKey =
+              item.label_key ??
+              (item.label ? legacySlotLabelKeys[item.label] : undefined);
+            const label = mappedKey ? t.resolveLabel(mappedKey, item.label, item.label_params) : item.label;
+            return { ...item, label_key: mappedKey, label };
+          }),
+        };
+      }
+    } else if ((block.type === 'chart' || block.type === 'sparkline') && data) {
+      const chart = data as ChartBlockData;
+      if (chart.series?.some(s => s.label_key)) {
+        data = {
+          ...chart,
+          series: chart.series.map(s => ({
+            ...s,
+            label: s.label_key ? t.resolveLabel(s.label_key, s.label, s.label_params) : s.label,
+          })),
+        };
+      }
+    }
+
+    return {
+      ...block,
+      fold: false,
+      title: cleanReportConclusion(title, snapshot.warnings),
+      takeaway: block.takeaway ? cleanReportConclusion(block.takeaway, snapshot.warnings) : undefined,
+      data,
+    };
+  });
+}
+
+/* ---------- Template inference & helper utilities ---------- */
+
+function inferTemplateKey(snapshot: PageSnapshotExt, explicitKey: string): string {
+  if (explicitKey && TEMPLATE_SECTIONS[explicitKey]) return explicitKey;
+  const keys = new Set(snapshot.blocks.map(b => b.key));
+  if (keys.has('disposal') || keys.has('lessons') || keys.has('root_cause')) return 'incident-postmortem';
+  if (keys.has('candidates') || keys.has('verification') || snapshot.header.verdict !== undefined) {
+    return 'rca-investigation';
+  }
+  if (keys.has('error_groups') || (keys.has('error_rate') && keys.has('trace'))) return 'service-error-spike';
+  if (keys.has('quantiles') || keys.has('distribution')) return 'latency-degradation';
+  if (keys.has('signals')) return 'error-latency-dual-axis';
+  if (keys.has('comparison') && keys.has('p99')) return 'post-release-verify';
+  if (keys.has('comparison')) return 'before-after';
+  if (keys.has('memory') && keys.has('identity')) return 'pod-oom-restart';
+  if (keys.has('levels') && keys.has('patterns')) return 'log-surge-analysis';
+  if (keys.has('incidents') && keys.has('waterline')) return 'daily-health-brief';
+  if (keys.has('score') && keys.has('checks')) return 'scheduled-inspection';
+  if (keys.has('hosts') && keys.has('forecast')) return 'capacity-forecast';
+  if (keys.has('waterline') && keys.has('trend')) return 'capacity-waterline';
+  if (keys.has('progress') && keys.has('findings')) return 'security-posture';
+  if (keys.has('workloads') && keys.has('nodes')) return 'k8s-cluster-audit';
+  if (keys.has('instance') && keys.has('connections')) return 'middleware-health';
+  if (keys.has('expiry') && keys.has('dependencies')) return 'cert-and-dep-expiry';
+  if (keys.has('trend') && snapshot.blocks.length <= 2) return 'trend-comparison';
+  if (keys.has('ranking') && snapshot.blocks.length <= 2) return 'top-n-ranking';
+  if (keys.has('heatmap') && snapshot.blocks.length <= 2) return 'distribution-heatmap';
+  return 'general-analysis';
+}
+
+function stripTrailingPunct(text: string): string {
+  return text.replace(/[。.;；!！]+$/g, '').trim();
+}
+
+function compressTitle(raw: string, maxChars: number): string {
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxChars) return clean;
+  const splitIdx = clean.search(/[：:；;，,。]/);
+  if (splitIdx >= 8 && splitIdx <= maxChars) {
+    return clean.slice(0, splitIdx).trim();
+  }
+  return `${clean.slice(0, maxChars - 1).trim()}…`;
+}
+
+function isFigureBlock(block: ResolvedBlock): boolean {
+  return block.type === 'chart' || block.type === 'sparkline' || block.type === 'topology';
+}
+
+function isTableBlock(block: ResolvedBlock): boolean {
+  if (block.type === 'table' || block.type === 'comparison') return true;
+  if (block.type === 'ranking') {
+    const items = ((block.data ?? {}) as RankingBlockData).items ?? [];
+    return items.length > 0;
+  }
+  return false;
+}
+
+function deriveFigureCaption(
+  block: ResolvedBlock,
+  t: ReturnType<typeof createTranslator>,
+  tz: string,
+): string {
+  if (block.takeaway) return stripTrailingPunct(block.takeaway);
+
+  if (block.type === 'topology') {
+    const topo = (block.data ?? {}) as TopologyBlockData;
+    const count = topo.nodes?.length ?? 0;
+    if (count > 0) return t.tr('doc.figure.topologyCaption', { count });
+  }
+
+  if (block.type === 'chart' || block.type === 'sparkline') {
+    const chart = (block.data ?? {}) as ChartBlockData;
+    if (chart.field && typeof chart.field.value === 'number') {
+      return t.tr('doc.figure.gaugeCaption', {
+        value: formatDocMetric(chart.field.value, chart.field.unit || chart.unit, t.isEn),
+      });
+    }
+    if (chart.categories && chart.categories.length > 0) {
+      let best = chart.categories[0];
+      for (const c of chart.categories) {
+        if (c.value > best.value) best = c;
+      }
+      return t.tr('doc.figure.topCategoryCaption', {
+        name: best.label,
+        value: formatDocMetric(best.value, best.unit || chart.unit, t.isEn),
+      });
+    }
+    if (chart.series && chart.series.length > 0) {
+      const s0 = chart.series[0];
+      const valid = s0.points.filter(
+        (pt): pt is [number, number] => typeof pt[0] === 'number' && typeof pt[1] === 'number' && Number.isFinite(pt[1]),
+      );
+      const name = s0.label || block.subject?.metric || block.title || t.tr('doc.figure.defaultCaption');
+      const unit = s0.unit || chart.unit;
+      if (valid.length > 0) {
+        let minPt = valid[0];
+        let maxPt = valid[0];
+        for (const pt of valid) {
+          if (pt[1] < minPt[1]) minPt = pt;
+          if (pt[1] > maxPt[1]) maxPt = pt;
+        }
+        if (valid.every(([, v]) => v === 0)) {
+          return t.tr('doc.figure.zeroCaption', { name });
+        }
+        const denom = Math.max(Math.abs(maxPt[1]), Math.abs(minPt[1]));
+        if (denom > 0 && (maxPt[1] - minPt[1]) / denom < 0.05) {
+          const range = `${formatDocMetric(minPt[1], unit, t.isEn)}–${formatDocMetric(maxPt[1], unit, t.isEn)}`;
+          return t.tr('doc.figure.flatCaption', { name, range });
+        }
+        const valText = formatDocMetric(maxPt[1], unit, t.isEn);
+        const timeText = formatAbsDateTime(maxPt[0], tz);
+        return timeText
+          ? t.tr('doc.figure.peakAtCaption', { name, value: valText, time: timeText })
+          : t.tr('doc.figure.peakCaption', { name, value: valText });
+      }
+    }
+  }
+
+  return block.title || t.tr('doc.figure.defaultCaption');
+}
+
+function buildFigureSubcaption(block: ResolvedBlock, tz: string): string | undefined {
+  const parts: string[] = [];
+  if (block.subject) {
+    if (block.subject.metric) parts.push(block.subject.metric);
+    if (block.subject.object) parts.push(block.subject.object);
+    const [start, end] = block.subject.window?.split(' – ') ?? [];
+    const window = formatPeriodPair(start, end, tz);
+    if (window) parts.push(`${window.start}–${window.end}`);
+  } else if (block.type === 'chart' || block.type === 'sparkline') {
+    const chart = (block.data ?? {}) as ChartBlockDataExt;
+    if (chart.unit) parts.push(chart.unit);
+    if (chart.window) {
+      const p = formatPeriodPair(new Date(chart.window[0]).toISOString(), new Date(chart.window[1]).toISOString(), tz);
+      if (p) parts.push(`${p.start}–${p.end}`);
+    }
+  }
+  return parts.length > 0 ? parts.join(' · ') : undefined;
+}
+
+function datasourceDisplayName(src: SnapshotSource, t: ReturnType<typeof createTranslator>): string {
+  const ds = src.meta?.datasource?.toLowerCase();
+  if (ds === 'prometheus') return t.tr('doc.appendix.datasources.prometheus');
+  if (ds === 'loki') return t.tr('doc.appendix.datasources.loki');
+  if (ds === 'tempo') return t.tr('doc.appendix.datasources.tempo');
+  if (ds === 'edge') return t.tr('doc.appendix.datasources.edge');
+  if (ds === 'platform') return t.tr('doc.appendix.datasources.platform');
+  if (src.meta?.datasource) return src.meta.datasource;
+  if (src.kind === 'query_promql') return t.tr('doc.appendix.datasources.prometheus');
+  if (src.kind.includes('log')) return t.tr('doc.appendix.datasources.loki');
+  if (src.kind.includes('trace')) return t.tr('doc.appendix.datasources.tempo');
+  if (src.kind === 'get_restarts') return t.tr('doc.appendix.datasources.edge');
+  return t.toolLabel(src.kind);
+}
+
+function buildSourceLine(
+  refs: string[] | undefined,
+  sourceMap: Map<string, { id: string; src: SnapshotSource }>,
+  t: ReturnType<typeof createTranslator>,
+  tz: string,
+): string {
+  const seenDs: string[] = [];
+  const appendixIds: string[] = [];
+  let stepSec: number | undefined;
+  for (const ref of refs ?? []) {
+    const entry = sourceMap.get(ref);
+    if (!entry) continue;
+    const ds = datasourceDisplayName(entry.src, t);
+    if (ds && !seenDs.includes(ds)) seenDs.push(ds);
+    if (!appendixIds.includes(entry.id)) appendixIds.push(entry.id);
+    if (!stepSec && entry.src.meta?.step_seconds) stepSec = entry.src.meta.step_seconds;
+  }
+  const sourceLabel = seenDs.length > 0 ? seenDs.join(' · ') : t.tr('doc.appendix.datasources.platform');
+  const parts: string[] = [t.tr('doc.figure.sourcePrefix', { source: sourceLabel })];
+  if (stepSec && stepSec > 0) {
+    parts.push(t.tr('doc.figure.stepNote', { step: formatDurationSec(stepSec, t.isEn) }));
+  }
+  parts.push(t.tr('doc.figure.timezoneNote', { tz }));
+  if (appendixIds.length > 0) {
+    parts.push(t.tr('doc.figure.appendixRef', { id: appendixIds.join(', ') }));
+  }
+  return parts.join(' · ');
+}
+
+function extractEvidenceRefText(text: string): { clean: string; ref?: string } {
+  const m = /\[((?:E\d+|m\d+:E\d+))\]/.exec(text);
+  const clean = text.replace(/\s*\[(?:E\d+|m\d+:E\d+)\]/g, '').trim();
+  return { clean, ref: m?.[1] };
+}
+
+function deriveReportNo(snapshot: PageSnapshotExt, resolvedKey: string, generatedIso: string | undefined, tz: string): string {
+  if (snapshot.header.report_no) return snapshot.header.report_no;
+  const prefix =
+    resolvedKey === 'incident-postmortem' || resolvedKey === 'rca-investigation'
+      ? 'INC'
+      : resolvedKey === 'daily-health-brief'
+        ? 'DLY'
+        : resolvedKey === 'scheduled-inspection'
+          ? 'INS'
+          : resolvedKey === 'capacity-forecast' || resolvedKey === 'capacity-waterline'
+            ? 'CAP'
+            : resolvedKey === 'security-posture'
+              ? 'SEC'
+              : 'RPT';
+  for (const src of snapshot.sources) {
+    if (src.source_id && src.source_id > 0) {
+      return `${prefix}-${src.source_id}`;
+    }
+  }
+  if (generatedIso) {
+    const p = dateParts(generatedIso, tz);
+    if (p) return `${prefix}-${p.compactDate}`;
+  }
+  return `${prefix}-0001`;
+}
+
+function kpiToneFromField(item: ResolvedField): ReportKpi['tone'] {
+  if (item.state === 'missing' || item.value === null || item.value === undefined) return 'neutral';
+  if (item.pick === 'gap_count' || item.pick === 'gaps') {
+    return typeof item.value === 'number' && item.value > 0 ? 'warn' : 'ok';
+  }
+  if (item.pick === 'series.delta' && typeof item.value === 'number') {
+    if (item.value === 0) return 'neutral';
+    if (item.polarity === 'lower_better') return item.value > 0 ? 'bad' : 'ok';
+    if (item.polarity === 'higher_better') return item.value > 0 ? 'ok' : 'bad';
+  }
+  return 'neutral';
+}
+
+function buildKpis(
+  kpiBlocks: ResolvedBlock[],
+  t: ReturnType<typeof createTranslator>,
+): ReportKpi[] {
+  const kpis: ReportKpi[] = [];
+  for (const block of kpiBlocks) {
+    const items = ((block.data ?? {}) as StatsBlockData).items ?? [];
+    if (items.length === 0) continue;
+
+    // Single-series rollup stats block -> collapse into one KPI with peak & avg comparison.
+    const last = items.find(i => i.pick === 'series.last');
+    const rollup = items.some(i => i.pick === 'series.max' || i.pick === 'series.avg' || i.pick === 'series.delta');
+    if (last && rollup) {
+      const peak = items.find(i => i.pick === 'series.max');
+      const avg = items.find(i => i.pick === 'series.avg');
+      const delta = items.find(i => i.pick === 'series.delta');
+      const label = last.label || block.title || t.tr('blocks.defaultTitle.stats');
+      const missing = last.state === 'missing' || last.value === null || last.value === undefined;
+      const value = missing ? '—' : formatDocMetric(last.value, last.unit, t.isEn);
+      let compare = t.tr('doc.kpi.compareNone');
+      if (missing) {
+        compare = t.tr('doc.kpi.compareMissing');
+      } else if (peak && avg && typeof peak.value === 'number' && typeof avg.value === 'number') {
+        compare = t.tr('doc.kpi.comparePeakAvg', {
+          peak: formatDocMetric(peak.value, peak.unit || last.unit, t.isEn),
+          avg: formatDocMetric(avg.value, avg.unit || last.unit, t.isEn),
+        });
+      } else if (delta && typeof delta.value === 'number') {
+        const sign = delta.value > 0 ? '+' : delta.value < 0 ? '' : '';
+        compare = t.tr('doc.kpi.compareChange', {
+          value: `${sign}${formatDocMetric(delta.value, delta.unit || last.unit, t.isEn)}`,
+        });
+      }
+      kpis.push({ label, value, compare, tone: kpiToneFromField(delta ?? last) });
+      continue;
+    }
+
+    const thresholdItem = items.find(i => i.pick === 'metric_threshold');
+    for (const item of items) {
+      if (kpis.length >= 4) break;
+      if (item.pick === 'metric_threshold' && items.some(i => i.pick === 'metric_peak')) continue;
+      const missing = item.state === 'missing' || item.value === null || item.value === undefined;
+      const label = item.label || block.title || t.tr('blocks.defaultTitle.stats');
+      const value = missing ? '—' : formatDocMetric(item.value, item.unit, t.isEn);
+      let compare = t.tr('doc.kpi.compareNone');
+      let tone = kpiToneFromField(item);
+      if (missing) {
+        compare = t.tr('doc.kpi.compareMissing');
+      } else if (item.pick === 'metric_peak' && thresholdItem && typeof thresholdItem.value === 'number') {
+        compare = t.tr('doc.kpi.compareThreshold', {
+          value: formatDocMetric(thresholdItem.value, thresholdItem.unit || item.unit, t.isEn),
+        });
+        if (typeof item.value === 'number') {
+          tone = item.value > thresholdItem.value ? 'bad' : 'ok';
+        }
+      } else if (item.pick === 'incident_duration_seconds') {
+        compare = t.tr('doc.kpi.comparePeriod');
+      }
+      kpis.push({ label, value, compare, tone });
+    }
+    if (kpis.length >= 4) break;
+  }
+  return kpis.slice(0, 4);
+}
+
+function buildRecommendations(
+  snapshot: PageSnapshotExt,
+  allBlocks: ResolvedBlock[],
+): ReportSummary['recommendations'] {
+  const recs: ReportSummary['recommendations'] = [];
+  for (const r of snapshot.header.recommendations ?? []) {
+    if (!r.text?.trim()) continue;
+    const risk: 'read_only' | 'approval' | 'ticket' =
+      r.kind === 'read_only' ? 'read_only' : r.kind === 'approval' ? 'approval' : 'ticket';
+    recs.push({
+      text: r.text.trim(),
+      risk,
+      ...(r.owner ? { owner: r.owner } : {}),
+      ...(r.due ? { due: r.due } : {}),
+    });
+    if (recs.length >= 3) return recs;
+  }
+  for (const b of allBlocks) {
+    if (b.type !== 'action_list' || !b.data) continue;
+    const items = (b.data as ActionListBlockData).items ?? [];
+    for (const item of items) {
+      if (!item.title?.trim()) continue;
+      const risk: 'read_only' | 'approval' | 'ticket' =
+        item.kind === 'read_only' ? 'read_only' : item.kind === 'approval' ? 'approval' : 'ticket';
+      recs.push({ text: item.title.trim(), risk });
+      if (recs.length >= 3) return recs;
+    }
+  }
+  return recs;
+}
+
+function formatEvidenceFindingPure(
+  row: EvidenceRowData,
+  t: ReturnType<typeof createTranslator>,
+): string {
+  if (row.finding_key) {
+    const finding = t.resolveLabel(row.finding_key, row.finding, row.finding_params);
+    if (finding) return finding;
+  } else if (row.finding) {
+    return row.finding;
+  }
+  if (row.observation) {
+    const { label_key, label, label_params, value, unit, pick } = row.observation;
+    return t.tr(pick === 'series.last' ? 'evidence.latest' : 'evidence.observation', {
+      label: t.resolveLabel(label_key, label, label_params),
+      value: formatDocMetric(value, unit, t.isEn),
+    });
+  }
+  if (row.observed_counts) {
+    const parts: string[] = [];
+    for (const key of ['series', 'logLines', 'errorLines', 'traces', 'errorTraces', 'restarts']) {
+      const val = row.observed_counts[key];
+      if (val !== undefined) {
+        parts.push(t.tr(`evidence.counts.${key}`, { count: val, value: formatDocMetric(val, 'count', t.isEn) }));
+      }
+    }
+    if (parts.length > 0) return parts.join(' · ');
+  }
+  return row.summary || t.tr(row.state === 'empty' ? 'blocks.missingData' : 'evidence.noFinding');
+}
+
+/* ---------- Main pure builder ---------- */
+
+/** Builds the document from a snapshot. Pure; language picks labels; timezone formats times. */
+export function buildReportDoc(snapshot: PageSnapshot, templateKey: string, language: string, timezone: string): ReportDoc {
+  const snap = snapshot as PageSnapshotExt;
+  const tz = safeTimezone(timezone || snap.timezone);
+  const t = createTranslator(language);
+  const resolvedKey = inferTemplateKey(snap, templateKey);
+
+  const localizedBlocks = localizeBlocksPure(snap.blocks ?? [], snap, t);
+
+  // 1. Appendix A: 1:1 with snapshot.sources (built first so figures/tables can cite A-N).
+  const sourceRefToEntry = new Map<string, { id: string; src: SnapshotSource }>();
+  const appendixAItems: ReportAppendix['items'] = (snap.sources ?? []).map((src, idx) => {
+    const id = `A-${idx + 1}`;
+    sourceRefToEntry.set(src.ref, { id, src });
+    const ds = datasourceDisplayName(src, t);
+    const meta = src.meta;
+    const title = meta?.title && meta.title !== src.kind ? `${ds} · ${meta.title}` : `${ds} · ${t.toolLabel(src.kind)}`;
+    const period = formatPeriodPair(meta?.window_start, meta?.window_end, tz);
+    const windowStr = period ? `${period.start}–${period.end}` : undefined;
+    const bodyParts: string[] = [t.toolLabel(src.kind)];
+    if (meta?.step_seconds && meta.step_seconds > 0) {
+      bodyParts.push(t.tr('doc.appendix.stepLabel', { step: formatDurationSec(meta.step_seconds, t.isEn) }));
+    }
+    if (meta?.samples !== undefined && meta.samples > 0) {
+      bodyParts.push(t.tr('doc.appendix.samplesLabel', { count: meta.samples }));
+    }
+    if (meta?.fetched_at) {
+      const fetched = formatAbsDateTime(meta.fetched_at, tz);
+      if (fetched) bodyParts.push(t.tr('doc.appendix.fetchedLabel', { time: `${fetched} (${tz})` }));
+    }
+    return {
+      id,
+      title,
+      body: bodyParts.join(' · '),
+      query: meta?.query || undefined,
+      window: windowStr,
+    };
+  });
+
+  // 2. Partition blocks into summary KPIs, appendices (B/C/D), and body candidates.
+  const rawSummary = cleanReportConclusion(
+    t.resolveLabel(snap.header.summary_key, snap.header.summary),
+    snap.warnings,
+  ).trim();
+  const kpiBlocks: ResolvedBlock[] = [];
+  const evidenceBlocks: ResolvedBlock[] = [];
+  const gapBlocks: ResolvedBlock[] = [];
+  const processBlocks: ResolvedBlock[] = [];
+  const bodyBlocks: ResolvedBlock[] = [];
+
+  let skippedPrimaryCallout = false;
+  let acceptLeadingStats = true;
+  for (const block of localizedBlocks) {
+    if (block.type === 'evidence') {
+      evidenceBlocks.push(block);
+      acceptLeadingStats = false;
+      continue;
+    }
+    if (block.key === 'gaps') {
+      gapBlocks.push(block);
+      acceptLeadingStats = false;
+      continue;
+    }
+    if (block.key === 'process') {
+      processBlocks.push(block);
+      acceptLeadingStats = false;
+      continue;
+    }
+    if (
+      !skippedPrimaryCallout &&
+      block.type === 'callout' &&
+      (block.key === 'conclusion' || block.key === 'urgency' || rawSummary.length > 0)
+    ) {
+      skippedPrimaryCallout = true;
+      continue;
+    }
+    const isPrimaryStatsKey =
+      block.type === 'stats' &&
+      (block.key === 'metrics' ||
+        block.key === 'counts' ||
+        block.key === 'quantiles' ||
+        block.key === 'severity' ||
+        /-metrics-\d+$/.test(block.key));
+    if (block.type === 'stats' && (acceptLeadingStats || isPrimaryStatsKey)) {
+      kpiBlocks.push(block);
+      continue;
+    }
+    acceptLeadingStats = false;
+    bodyBlocks.push(block);
+  }
+
+  // 3. Build numbered sections with continuous Figure N and Table N numbering.
+  const specs = TEMPLATE_SECTIONS[resolvedKey] ?? TEMPLATE_SECTIONS['general-analysis'];
+  const blockByKey = new Map<string, ResolvedBlock>();
+  for (const b of bodyBlocks) {
+    blockByKey.set(b.key, b);
+  }
+
+  const usedKeys = new Set<string>();
+  const sectionGroups: { spec: SectionSpec; blocks: ResolvedBlock[] }[] = [];
+  for (const spec of specs) {
+    const matched: ResolvedBlock[] = [];
+    for (const k of spec.blockKeys) {
+      const b = blockByKey.get(k);
+      if (b && !usedKeys.has(b.key)) {
+        usedKeys.add(b.key);
+        matched.push(b);
+      }
+    }
+    if (matched.length > 0) {
+      sectionGroups.push({ spec, blocks: matched });
+    }
+  }
+
+  const leftover = bodyBlocks.filter(b => !usedKeys.has(b.key));
+  if (leftover.length > 0) {
+    sectionGroups.push({
+      spec: {
+        number: String(sectionGroups.length + 1),
+        titleKey: sectionGroups.length === 0 ? 'doc.sections.keyFindings' : 'doc.sections.additionalContext',
+        blockKeys: leftover.map(b => b.key),
+      },
+      blocks: leftover,
+    });
+  }
+
+  let figSeq = 0;
+  let tblSeq = 0;
+  const metaFigures: ReportMeta['figures'] = [];
+  const metaTables: ReportMeta['tables'] = [];
+
+  const sections: ReportSection[] = sectionGroups.map((group, idx) => {
+    const number = String(idx + 1);
+    const figures: ReportFigure[] = [];
+    const tables: ReportTable[] = [];
+    const otherBlocks: ResolvedBlock[] = [];
+    const lead: string[] = [];
+
+    for (const block of group.blocks) {
+      if (isFigureBlock(block)) {
+        figSeq += 1;
+        const caption = deriveFigureCaption(block, t, tz);
+        const subcaption = buildFigureSubcaption(block, tz);
+        const source = buildSourceLine(block.refs, sourceRefToEntry, t, tz);
+        figures.push({ number: figSeq, caption, subcaption, source, block });
+        metaFigures.push({ number: figSeq, caption });
+      } else if (isTableBlock(block)) {
+        tblSeq += 1;
+        const caption = block.takeaway
+          ? stripTrailingPunct(block.takeaway)
+          : block.title || t.tr('doc.table.defaultCaption');
+        const source = (block.refs?.length ?? 0) > 0 ? buildSourceLine(block.refs, sourceRefToEntry, t, tz) : undefined;
+        tables.push({ number: tblSeq, caption, source, block });
+        metaTables.push({ number: tblSeq, caption });
+      } else {
+        otherBlocks.push(block);
+      }
+    }
+
+    const takeawayTitle = group.blocks.find(b => b.takeaway)?.takeaway;
+    const title = takeawayTitle
+      ? stripTrailingPunct(takeawayTitle)
+      : t.tr(group.spec.titleKey);
+
+    if (figures.length > 0 && figures[0].subcaption) {
+      // Keep lead concise (<= 3 sentences) when section contains narrative or multi-block context.
+      if (group.blocks.some(b => b.type === 'timeline') && figures.length > 0) {
+        lead.push(figures[0].caption);
+      }
+    }
+
+    return {
+      number,
+      title,
+      lead: lead.slice(0, 3),
+      figures,
+      tables,
+      blocks: otherBlocks,
+    };
+  });
+
+  // 4. Cover fields.
+  const kind = t.tr(`doc.kinds.${resolvedKey}`, undefined, t.tr(`templates.titles.${resolvedKey}`, undefined, t.tr('doc.kinds.default')));
+  let coverTitle = cleanReportConclusion(
+    t.resolveLabel(snap.header.title_key, snap.header.title),
+    snap.warnings,
+  ).trim();
+  if (!coverTitle || KNOWN_TEMPLATE_KEYS.has(coverTitle)) {
+    coverTitle = kind;
+  }
+  coverTitle = compressTitle(coverTitle, t.isEn ? 72 : 30);
+
+  const impactKv = bodyBlocks.find(b => b.key === 'impact' && b.type === 'kv');
+  const kvObject = ((impactKv?.data as KvBlockData | undefined)?.pairs ?? []).find(
+    p => p.field?.pick === 'object',
+  )?.field?.value;
+  const subjectObject = localizedBlocks.find(b => b.subject?.object)?.subject?.object;
+  const coverObject =
+    snap.header.object?.trim() ||
+    (typeof kvObject === 'string' && kvObject.trim()) ||
+    subjectObject ||
+    '—';
+
+  // Period: explicit header.period -> min/max source windows -> chart windows.
+  let periodStart = snap.header.period?.start;
+  let periodEnd = snap.header.period?.end;
+  if (!periodStart || !periodEnd) {
+    let minMs = Infinity;
+    let maxMs = -Infinity;
+    for (const src of snap.sources ?? []) {
+      const a = src.meta?.window_start ? Date.parse(src.meta.window_start) : NaN;
+      const b = src.meta?.window_end ? Date.parse(src.meta.window_end) : NaN;
+      if (Number.isFinite(a)) minMs = Math.min(minMs, a);
+      if (Number.isFinite(b)) maxMs = Math.max(maxMs, b);
+    }
+    if (!Number.isFinite(minMs) || !Number.isFinite(maxMs)) {
+      for (const b of localizedBlocks) {
+        if ((b.type === 'chart' || b.type === 'sparkline') && b.data) {
+          const cd = b.data as ChartBlockDataExt;
+          if (cd.window) {
+            minMs = Math.min(minMs, cd.window[0]);
+            maxMs = Math.max(maxMs, cd.window[1]);
+          } else if (cd.coverage?.observed) {
+            minMs = Math.min(minMs, cd.coverage.observed[0]);
+            maxMs = Math.max(maxMs, cd.coverage.observed[1]);
+          }
+        }
+      }
+    }
+    if (Number.isFinite(minMs) && Number.isFinite(maxMs) && minMs <= maxMs) {
+      periodStart = new Date(minMs).toISOString();
+      periodEnd = new Date(maxMs).toISOString();
+    }
+  }
+  const period = formatPeriodPair(periodStart, periodEnd, tz);
+
+  let latestFetchedIso = snap.header.generated_at;
+  if (!latestFetchedIso) {
+    let bestMs = -Infinity;
+    for (const src of snap.sources ?? []) {
+      if (src.meta?.fetched_at) {
+        const ms = Date.parse(src.meta.fetched_at);
+        if (Number.isFinite(ms) && ms > bestMs) {
+          bestMs = ms;
+          latestFetchedIso = src.meta.fetched_at;
+        }
+      }
+    }
+  }
+  if (!latestFetchedIso) latestFetchedIso = periodEnd || snap.header.confirmed_at;
+  const generatedStamp = formatAbsDateTime(latestFetchedIso, tz);
+  const generatedAt = generatedStamp ? `${generatedStamp} (${tz})` : `— (${tz})`;
+
+  const reportNo = deriveReportNo(snap, resolvedKey, latestFetchedIso, tz);
+  const version = `v${snap.header.version ?? 1}`;
+  const rawStatus = snap.header.status || (snap.header.verdict === 'inconclusive' ? 'inconclusive' : undefined);
+  const status = t.statusLabel(rawStatus);
+  const confirmedBy = snap.header.confirmed_by?.trim() || undefined;
+  const confirmedStamp = formatAbsDateTime(snap.header.confirmed_at, tz);
+  const confirmedAt = confirmedStamp ? `${confirmedStamp} (${tz})` : undefined;
+  const generatedBy = snap.header.generated_by?.trim() || t.tr('doc.cover.generatedByDefault');
+  const classification = t.classificationLabel(snap.header.classification);
+
+  const lowerStatus = (rawStatus ?? '').toLowerCase();
+  const isAiUnconfirmed =
+    lowerStatus === 'awaiting_review' ||
+    lowerStatus === 'inconclusive' ||
+    (!['confirmed', 'done', 'resolved', 'passed'].includes(lowerStatus) &&
+      !confirmedBy &&
+      (snap.header.verdict !== undefined || resolvedKey === 'rca-investigation'));
+
+  const cover: ReportCover = {
+    kind,
+    title: coverTitle,
+    object: coverObject,
+    ...(period ? { period } : {}),
+    reportNo,
+    version,
+    generatedAt,
+    generatedBy,
+    ...(confirmedBy ? { confirmedBy } : {}),
+    ...(confirmedAt ? { confirmedAt } : {}),
+    status,
+    classification,
+  };
+
+  // 5. Executive Summary.
+  const firstCallout = localizedBlocks.find(b => b.type === 'callout');
+  const calloutPts = ((firstCallout?.data as CalloutBlockData | undefined)?.points ?? []);
+  const conclusionText =
+    rawSummary ||
+    calloutPts[0] ||
+    (firstCallout?.title && firstCallout.title !== t.tr('blocks.defaultTitle.callout') ? firstCallout.title : '') ||
+    coverTitle;
+
+  const points: ReportPoint[] = [];
+  for (const rawPt of snap.header.points ?? []) {
+    const cleaned = cleanReportConclusion(rawPt, snap.warnings);
+    const { clean, ref } = extractEvidenceRefText(cleaned);
+    if (clean) points.push(ref ? { text: clean, ref } : { text: clean });
+    if (points.length >= 3) break;
+  }
+  if (points.length === 0) {
+    for (const fig of metaFigures) {
+      if (points.length >= 3) break;
+      const figRef = t.tr('doc.figure.prefix', { number: fig.number });
+      points.push({ text: fig.caption, ref: figRef });
+    }
+  }
+
+  const kpis = buildKpis(kpiBlocks, t);
+  let impact = snap.header.impact?.trim() || '';
+  if (!impact) {
+    const parts: string[] = [];
+    if (coverObject && coverObject !== '—') parts.push(coverObject);
+    for (const kpi of kpis.slice(0, 2)) {
+      if (kpi.value !== '—') parts.push(`${kpi.label} ${kpi.value}`);
+    }
+    impact = parts.length > 0 ? parts.join(' · ') : t.tr('doc.summary.impactUnknown');
+  }
+
+  const recommendations = buildRecommendations(snap, localizedBlocks);
+
+  const summary: ReportSummary = {
+    conclusion: conclusionText,
+    points,
+    impact,
+    recommendations,
+    kpis,
+  };
+
+  // 6. Appendices B, C, D.
+  const appendices: ReportAppendix[] = [];
+  if (appendixAItems.length > 0) {
+    appendices.push({ letter: 'A', title: t.tr('doc.appendix.A'), items: appendixAItems });
+  }
+
+  const appendixBItems: ReportAppendix['items'] = [];
+  let normalCount = 0;
+  let emptyCount = 0;
+  for (const evBlock of evidenceBlocks) {
+    const rows = ((evBlock.data ?? {}) as EvidenceBlockData).rows ?? [];
+    for (const row of rows) {
+      const count = row.count ?? row.refs?.length ?? 1;
+      if (row.state === 'normal') {
+        normalCount += count;
+        continue;
+      }
+      if (row.state === 'empty') {
+        emptyCount += count;
+        continue;
+      }
+      const stateLabel = t.tr(`evidence.state.${row.state}`, undefined, t.tr('evidence.state.unknown'));
+      appendixBItems.push({
+        id: row.ref || `B-${appendixBItems.length + 1}`,
+        title: `${t.toolLabel(row.tool)} · ${stateLabel}`,
+        body: formatEvidenceFindingPure(row, t),
+      });
+    }
+  }
+  if (normalCount > 0) {
+    appendixBItems.push({
+      id: `B-${appendixBItems.length + 1}`,
+      title: t.tr('evidence.state.normal'),
+      body: t.tr('doc.appendix.normalFolded', { count: normalCount }),
+    });
+  }
+  if (emptyCount > 0) {
+    appendixBItems.push({
+      id: `B-${appendixBItems.length + 1}`,
+      title: t.tr('evidence.state.empty'),
+      body: t.tr('doc.appendix.emptyFolded', { count: emptyCount }),
+    });
+  }
+  if (appendixBItems.length > 0) {
+    appendices.push({ letter: 'B', title: t.tr('doc.appendix.B'), items: appendixBItems });
+  }
+
+  const appendixCItems: ReportAppendix['items'] = [];
+  if (isAiUnconfirmed) {
+    appendixCItems.push({
+      id: `C-${appendixCItems.length + 1}`,
+      title: t.tr('doc.appendix.unconfirmedTitle'),
+      body: t.tr('doc.appendix.unconfirmedNote'),
+    });
+  }
+  for (const gapBlock of gapBlocks) {
+    const items = ((gapBlock.data ?? {}) as ChecklistBlockData).items ?? [];
+    for (const item of items) {
+      const text = item.label_key
+        ? t.resolveLabel(item.label_key, item.text, item.label_params)
+        : item.text || '';
+      if (!text.trim()) continue;
+      appendixCItems.push({
+        id: `C-${appendixCItems.length + 1}`,
+        title: t.tr('doc.appendix.gapTitle'),
+        body: text.trim(),
+      });
+    }
+  }
+  const seenWarnings = new Set<string>();
+  for (const w of snap.warnings ?? []) {
+    if (!w.code || seenWarnings.has(w.code)) continue;
+    seenWarnings.add(w.code);
+    const msg = t.tr(`warnings.${w.code}`, undefined, t.tr('warnings.generic'));
+    appendixCItems.push({
+      id: `C-${appendixCItems.length + 1}`,
+      title: t.tr('doc.appendix.warningTitle'),
+      body: msg,
+    });
+  }
+  for (const b of localizedBlocks) {
+    if (b.truncated) {
+      appendixCItems.push({
+        id: `C-${appendixCItems.length + 1}`,
+        title: t.tr('doc.appendix.truncatedTitle'),
+        body: t.tr('doc.appendix.truncatedNote', { title: b.title || t.tr(`blocks.defaultTitle.${b.type}`) }),
+      });
+    }
+  }
+  if (appendixCItems.length > 0) {
+    appendices.push({ letter: 'C', title: t.tr('doc.appendix.C'), items: appendixCItems });
+  }
+
+  const appendixDItems: ReportAppendix['items'] = [];
+  for (const proc of processBlocks) {
+    const items = ((proc.data ?? {}) as StatsBlockData).items ?? [];
+    for (const item of items) {
+      const label = t.resolveLabel(item.label_key, item.label, item.label_params) || proc.title || t.tr('doc.appendix.D');
+      const unit = item.pick === 'duration_ms' ? 'ms' : item.unit || 'count';
+      const val =
+        item.state === 'missing' || item.value === null || item.value === undefined
+          ? '—'
+          : formatDocMetric(item.value, unit, t.isEn);
+      appendixDItems.push({
+        id: `D-${appendixDItems.length + 1}`,
+        title: label,
+        body: val,
+      });
+    }
+  }
+  if (appendixDItems.length > 0) {
+    appendices.push({ letter: 'D', title: t.tr('doc.appendix.D'), items: appendixDItems });
+  }
+
+  // 7. Running header / footer metadata.
+  const shortHeaderTitle = compressTitle(coverTitle, t.isEn ? 48 : 22);
+  const footerParts = [
+    'Picus',
+    reportNo,
+    version,
+    t.tr('doc.meta.generatedFooter', { time: generatedAt }),
+    ...(isAiUnconfirmed ? [t.tr('doc.cover.aiUnconfirmed')] : []),
+  ];
+
+  const meta: ReportMeta = {
+    header: `${shortHeaderTitle} · ${classification} · ${status}`,
+    footer: footerParts.join(' · '),
+    figures: metaFigures,
+    tables: metaTables,
+  };
+
+  return { cover, summary, sections, appendices, meta };
+}

@@ -6,17 +6,17 @@ import {
   ChevronDown,
   Download,
   ExternalLink,
+  FileCode,
+  FileText,
   GitCompare,
   Globe,
   History,
   Lock,
-  Moon,
   MoreHorizontal,
   Presentation,
   Printer,
   RotateCcw,
   Share2,
-  Sun,
   Trash2,
 } from 'lucide-react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -178,12 +178,12 @@ export function ReportDetailPage() {
     });
   };
 
-  const handleDownloadHtml = async (theme: 'light' | 'dark' = 'light') => {
+  const handleDownloadHtml = async () => {
     if (!page || exportingHtml) return;
     setExportingHtml(true);
     try {
       const exported = await fetchVersionExport(page.id, page.version);
-      await downloadOfflineHtml(exported, queryClient, { theme });
+      await downloadOfflineHtml(exported, queryClient);
       toast({ title: t('export.htmlDownloaded'), tone: 'ok' });
     } catch (err) {
       toast({ title: describeError(err, t('export.exportFailed')), tone: 'bad' });
@@ -341,20 +341,20 @@ export function ReportDetailPage() {
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-72">
                   <DropdownMenuItem asChild className="items-start gap-2.5 py-2">
-                    <Link to={`/reports/${page.id}/v/${page.version}?print=1&layout=slides`}>
-                      <Presentation size={15} aria-hidden className="mt-0.5 shrink-0 text-accent-fg" />
+                    <Link to={`/reports/${page.id}/v/${page.version}?print=1&layout=document`}>
+                      <Printer size={15} aria-hidden className="mt-0.5 shrink-0 text-accent-fg" />
                       <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                        <span className="font-medium">{t('export.pdfSlides')}</span>
-                        <span className="text-[11px] text-dim">{t('export.pdfSlidesHint')}</span>
+                        <span className="font-medium">{t('export.pdfDoc')}</span>
+                        <span className="text-[11px] text-dim">{t('export.pdfDocHint')}</span>
                       </div>
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild className="items-start gap-2.5 py-2">
-                    <Link to={`/reports/${page.id}/v/${page.version}?print=1&layout=document`}>
-                      <Printer size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
+                    <Link to={`/reports/${page.id}/v/${page.version}?print=1&layout=slides`}>
+                      <Presentation size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
                       <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                        <span>{t('export.pdfDoc')}</span>
-                        <span className="text-[11px] text-dim">{t('export.pdfDocHint')}</span>
+                        <span>{t('export.pdfSlides')}</span>
+                        <span className="text-[11px] text-dim">{t('export.pdfSlidesHint')}</span>
                       </div>
                     </Link>
                   </DropdownMenuItem>
@@ -362,23 +362,19 @@ export function ReportDetailPage() {
                   <DropdownMenuItem
                     className="items-start gap-2.5 py-2"
                     disabled={exportingHtml}
-                    onSelect={() => void handleDownloadHtml('light')}
+                    onSelect={() => void handleDownloadHtml()}
                   >
-                    <Sun size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
+                    <FileCode size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
                     <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                      <span>{t('export.htmlLight')}</span>
+                      <span>{t('export.html')}</span>
                       <span className="text-[11px] text-dim">{t('export.htmlLightHint')}</span>
                     </div>
                   </DropdownMenuItem>
-                  <DropdownMenuItem
-                    className="items-start gap-2.5 py-2"
-                    disabled={exportingHtml}
-                    onSelect={() => void handleDownloadHtml('dark')}
-                  >
-                    <Moon size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
+                  <DropdownMenuItem className="items-start gap-2.5 py-2" disabled>
+                    <FileText size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
                     <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                      <span>{t('export.htmlDark')}</span>
-                      <span className="text-[11px] text-dim">{t('export.htmlDarkHint')}</span>
+                      <span>{t('export.word')}</span>
+                      <span className="text-[11px] text-dim">{t('export.wordHint')}</span>
                     </div>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />

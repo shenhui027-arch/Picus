@@ -11,6 +11,7 @@ import { CopyButton, Expand } from '../../mcp/parts';
 import { TraceWaterfall } from '../../telemetry/TraceWaterfall';
 import { cleanSeriesLabel, extractInlineRefs, formatMetricValue, formatUnitLabel } from '../format';
 import { usePageLabels } from '../labels';
+import { formatAbsDateTime } from '../reportDoc';
 import { PreviewChartSvg } from './chart/PreviewChartSvg';
 import type { LineSeriesVisual } from './chart/buildOption';
 import type { PrerenderedChart } from './chart/ssrChart';
@@ -98,7 +99,7 @@ function RcaCandidateRow({
         {item.object ?? tInv('unknown')}
       </span>
       {item.kind && (
-        <Badge tone="neutral">{tInv(`kind.${item.kind}`, { defaultValue: item.kind })}</Badge>
+        <Badge tone="neutral">{tInv(`kind.${item.kind}`, { defaultValue: staticMode ? tInv('unknown') : item.kind })}</Badge>
       )}
       <div className="flex min-w-[100px] flex-1 items-center gap-2">
         <div className="h-2 min-w-[72px] max-w-[180px] flex-1 overflow-hidden rounded-full bg-panel-2">
@@ -241,6 +242,7 @@ function RcaCandidateRow({
 export function RankingBlock({ data }: { data: RankingBlockData }) {
   const { t } = useTranslation('reports');
   const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca' });
+  const { staticMode } = usePageRenderContext();
 
   if (isRcaRanking(data)) {
     const items = (data.items ?? []) as RcaCandidateItem[];
@@ -296,7 +298,11 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className="w-4 shrink-0 font-mono text-dim">{idx + 1}</span>
-                {item.level && <Badge tone={item.level === 'error' ? 'bad' : 'warn'}>{item.level}</Badge>}
+                {item.level && (
+                  <Badge tone={item.level === 'error' ? 'bad' : 'warn'}>
+                    {staticMode ? t(`table.values.${item.level.toLowerCase()}`, { defaultValue: t('table.values.unknown') }) : item.level}
+                  </Badge>
+                )}
                 <span className="truncate font-mono text-fg" title={item.label}>{item.label}</span>
               </span>
               <span className="shrink-0 font-mono font-semibold tabular-nums text-fg">
@@ -355,6 +361,7 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   const verticalCap = 8;
   const canFoldVertical = !staticMode && !useHorizontal && events.length > verticalCap;
   const visibleVertical = canFoldVertical && !showAll ? events.slice(0, verticalCap) : events;
+  const eventFallback = staticMode ? t('table.values.unknown') : undefined;
 
   return (
     <div className="@container flex flex-col gap-2">
@@ -364,9 +371,8 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
             <div aria-hidden className="absolute left-4 right-4 top-[13px] h-px bg-line-strong" />
             {events.map((event, idx) => {
               const iso = new Date(event.at).toISOString();
-              const shortClock = formatClock(iso, timezone);
               const fullClock = formatClock(iso, timezone, true);
-              const label = resolveTimelineEvent(event);
+              const label = resolveTimelineEvent(event, eventFallback);
               const dot = (
                 <span
                   tabIndex={staticMode ? undefined : 0}
@@ -381,7 +387,7 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
                     </Tooltip>
                   )}
                   <time dateTime={iso} className="mt-1.5 font-mono text-[11px] tabular-nums text-fg">
-                    {shortClock}
+                    {staticMode ? formatAbsDateTime(event.at, timezone) : formatClock(iso, timezone)}
                   </time>
                   <span className="mt-0.5 line-clamp-2 max-w-[120px] break-words text-[11px] leading-4 text-muted" title={label}>
                     {label}
@@ -396,10 +402,10 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
       <ol className={cx('m-0 flex list-none flex-col gap-1.5 p-0', useHorizontal && showVert)}>
         {visibleVertical.map((event, idx) => {
           const iso = new Date(event.at).toISOString();
-          const label = resolveTimelineEvent(event);
+          const label = resolveTimelineEvent(event, eventFallback);
           const timeEl = (
             <time dateTime={iso} className="w-16 shrink-0 font-mono tabular-nums text-dim">
-              {formatTime(iso, timezone)}
+              {staticMode ? formatAbsDateTime(event.at, timezone) : formatTime(iso, timezone)}
             </time>
           );
           return (
@@ -454,6 +460,7 @@ function clipText(s: string, max: number): string {
 /** Pure SVG 1–2 hop mini topology graph reusing the console's layer tokens. */
 export function TopologyBlock({ data }: { data: TopologyBlockData }) {
   const { t } = useTranslation('reports');
+  const { t: tTopology } = useTranslation('topology', { useSuspense: false });
   const { staticMode } = usePageRenderContext();
   const nodes = data.nodes ?? [];
   const edges = data.edges ?? [];
@@ -523,6 +530,9 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
           })}
           {[...pos.entries()].map(([id, box]) => {
             const { node } = box;
+            const kindLabel = staticMode && node.kind
+              ? tTopology(`kind.${node.kind}`, { defaultValue: t('table.values.unknown') })
+              : node.kind;
             const layerStyle = topoLayerColors[(node.kind ?? 'service').toLowerCase()] ?? topoLayerColors.service;
             const bad = node.status === 'bad' || node.status === 'down';
             const warn = node.status === 'warn' || node.status === 'degraded';
@@ -537,7 +547,7 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
             const isCenter = id === data.center;
             return (
               <g key={id}>
-                <title>{`${node.name}${node.kind ? ` (${node.kind})` : ''}`}</title>
+                <title>{`${node.name}${kindLabel ? ` (${kindLabel})` : ''}`}</title>
                 <rect
                   x={box.x}
                   y={box.y}
@@ -686,7 +696,7 @@ export function LogExcerptBlock({
   truncated?: boolean;
 }) {
   const { t } = useTranslation('reports');
-  const { timezone: pageTz } = usePageRenderContext();
+  const { timezone: pageTz, staticMode } = usePageRenderContext();
   const siteTz = useTimezone();
   const timezone = pageTz || siteTz;
   const lines = data.lines ?? [];
@@ -706,10 +716,14 @@ export function LogExcerptBlock({
             >
               {entry.at !== undefined && (
                 <span className="shrink-0 tabular-nums text-dim">
-                  {formatClock(new Date(entry.at).toISOString(), timezone)}
+                  {staticMode ? formatAbsDateTime(entry.at, timezone) : formatClock(entry.at, timezone)}
                 </span>
               )}
-              {entry.level && <Badge tone={levelTone[level] ?? 'neutral'}>{entry.level}</Badge>}
+              {entry.level && (
+                <Badge tone={levelTone[level] ?? 'neutral'}>
+                  {staticMode ? t(`table.values.${level}`, { defaultValue: t('table.values.unknown') }) : entry.level}
+                </Badge>
+              )}
               {(entry.service || entry.host) && (
                 <span className="shrink-0 text-muted">{entry.service || entry.host}</span>
               )}

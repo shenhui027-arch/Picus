@@ -70,6 +70,16 @@ export interface SnapshotSource {
   ref: string;
   kind: string;
   min_role: string;
+  meta?: {
+    title?: string;
+    datasource?: string;
+    query?: string;
+    window_start?: string;
+    window_end?: string;
+    step_seconds?: number;
+    samples?: number;
+    fetched_at?: string;
+  };
   source_type?: string;
   source_id?: number;
   owner_id?: number | null;
@@ -93,6 +103,14 @@ export interface ResolvedHeader {
   refs?: string[];
   badges?: ResolvedField[];
   interpolations?: Interpolation[];
+  impact?: string;
+  recommendations?: { text: string; kind?: string; owner?: string; due?: string }[];
+  period?: { start: string; end: string };
+  report_no?: string;
+  generated_by?: string;
+  confirmed_by?: string;
+  confirmed_at?: string;
+  classification?: string;
 }
 
 export interface ResolvedBlock {
@@ -109,6 +127,8 @@ export interface ResolvedBlock {
   state: string;
   truncated?: boolean;
   interpolations?: Interpolation[];
+  takeaway?: string;
+  subject?: { object?: string; metric?: string; window?: string };
 }
 
 export interface PageSnapshot {

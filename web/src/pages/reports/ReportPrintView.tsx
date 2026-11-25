@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, FileCode, Printer } from 'lucide-react';
+import { ArrowLeft, FileCode, FileText, Printer } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -126,13 +126,20 @@ export function ReportPrintView({
       resolveLabel,
       t,
     );
+    const chartMode = layout === 'slides' ? 'slide-16x9' : 'print-a4';
     void import('./blocks/chart/ssrChart')
       .then(({ prerenderSnapshotCharts }) =>
         prerenderSnapshotCharts(localized, {
           theme: 'light',
+          mode: chartMode,
           timezone: exportData.timezone,
           resolveSliceLabel,
-          sizeForBlock: block => slideChartPlan.sizes.get(block.key) ?? { width: 880 },
+          sizeForBlock: block =>
+            layout === 'slides'
+              ? slideChartPlan.sizes.get(block.key) ?? { width: 1120, height: 360 }
+              : block.width === 'half'
+                ? { width: 320, height: 196 }
+                : { width: 660, height: 250 },
           extraCharts: slideChartPlan.extraCharts,
         }),
       )
@@ -148,13 +155,13 @@ export function ReportPrintView({
     return () => {
       cancelled = true;
     };
-  }, [slideChartPlan, exportData, resolveLabel, resolveSliceLabel, t]);
+  }, [slideChartPlan, exportData, layout, resolveLabel, resolveSliceLabel, t]);
 
   const handleDownloadHtml = async () => {
     if (!exportQuery.data || downloadingHtml) return;
     setDownloadingHtml(true);
     try {
-      await downloadOfflineHtml(exportQuery.data, queryClient, { theme: 'light', layout });
+      await downloadOfflineHtml(exportQuery.data, queryClient, { theme: 'light', layout: 'document' });
       toast({ title: t('export.htmlDownloaded'), tone: 'ok' });
     } catch (err) {
       toast({ title: describeError(err, t('export.exportFailed')), tone: 'bad' });
@@ -167,14 +174,9 @@ export function ReportPrintView({
     exportQuery.error instanceof ApiError && exportQuery.error.code === 'pages.version_unavailable';
   const is404 = exportQuery.error instanceof ApiError && exportQuery.error.status === 404;
 
-  const pageCss =
-    layout === 'slides'
-      ? '@page { size: 1280px 720px; margin: 0; }'
-      : '@page { size: A4 portrait; margin: 14mm 12mm; }';
-
   return (
     <div className="report-print-overlay fixed inset-0 z-40 overflow-y-auto bg-bg print:static print:inset-auto print:z-auto print:overflow-visible print:bg-white">
-      <style>{pageCss}</style>
+      {layout === 'slides' && <style>{'@page { size: 1280px 720px; margin: 0; }'}</style>}
 
       <div className="sticky top-0 z-10 border-b border-line bg-panel/95 px-4 py-2.5 backdrop-blur md:px-7 print:hidden">
         <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-2">
@@ -199,19 +201,29 @@ export function ReportPrintView({
                 if (next) setLayout(next);
               }}
               options={[
-                { value: 'slides', label: t('export.layoutSlides') },
                 { value: 'document', label: t('export.layoutDocument') },
+                { value: 'slides', label: t('export.layoutSlides') },
               ]}
             />
             <span className="hidden text-xs text-dim xl:inline">{t('export.printHint')}</span>
             <Button
               size="sm"
               variant="secondary"
+              disabled
+              title={t('export.wordHint')}
+            >
+              <FileText size={13} aria-hidden />
+              <span>{t('export.word')}</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
               disabled={!exportQuery.data || downloadingHtml}
+              title={t('export.htmlLightHint')}
               onClick={() => void handleDownloadHtml()}
             >
               {downloadingHtml ? <Spinner size={12} /> : <FileCode size={13} aria-hidden />}
-              <span>{t('export.htmlLight')}</span>
+              <span>{t('export.html')}</span>
             </Button>
             <Button
               size="sm"
@@ -233,7 +245,7 @@ export function ReportPrintView({
             'report-print-sheet mx-auto print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none',
             layout === 'slides'
               ? 'max-w-[1280px]'
-              : 'report-theme-light max-w-[960px] rounded-[12px] border border-line bg-white p-5 shadow-2xl shadow-black/30 sm:p-8',
+              : 'report-theme-light max-w-[210mm] rounded-[4px] border border-line bg-white px-7 py-8 shadow-2xl shadow-black/25 sm:px-12 sm:py-10',
           )}
         >
           {exportQuery.isPending ? (

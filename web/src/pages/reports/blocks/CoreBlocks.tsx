@@ -31,6 +31,7 @@ import { cx } from '../../../ui/cx';
 import { CopyButton } from '../../mcp/parts';
 import { computeColumnPercentDigits, evidenceRowCount, formatMetricValue, formatRelativePercent, formatSignedDelta, splitMetricValue } from '../format';
 import { useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
+import { formatAbsDateTime } from '../reportDoc';
 import { BlockFold, InterpolatedText, RefChips, SafeMarkdown, usePageRenderContext } from './RichText';
 import type {
   ActionListBlockData,
@@ -929,6 +930,8 @@ export function TableBlock({
   truncated?: boolean;
 }) {
   const { t } = useTranslation('reports');
+  const { t: tInvestigate } = useTranslation('investigate', { useSuspense: false });
+  const { staticMode, timezone } = usePageRenderContext();
   const columns = data.columns ?? [];
   const rows = data.rows ?? [];
   if (columns.length === 0 || rows.length === 0) {
@@ -951,6 +954,9 @@ export function TableBlock({
     if (value === null || value === undefined || value === '') {
       return <span className="text-dim">—</span>;
     }
+    if (staticMode && colKey === 'at' && (typeof value === 'number' || typeof value === 'string')) {
+      return formatAbsDateTime(value, timezone) || '—';
+    }
     if (typeof value === 'number') {
       if (colKey === 'error_rate') {
         return formatMetricValue(value, value > 1 ? '%' : 'ratio', '—', {
@@ -966,11 +972,26 @@ export function TableBlock({
       return <Badge tone={value ? 'ok' : 'neutral'}>{value ? t('table.yes') : t('table.no')}</Badge>;
     }
     const text = String(value);
+    if (staticMode && colKey === 'kind') {
+      const kind = text.toLowerCase();
+      return t(`kinds.${kind}`, {
+        defaultValue: tInvestigate(`rca.kind.${kind}`, { defaultValue: t('table.values.unknown') }),
+      });
+    }
+    if (staticMode && colKey === 'template') {
+      return t(`templates.titles.${text}`, { defaultValue: text });
+    }
+    if (staticMode && colKey === 'level') {
+      return t(`table.values.${text.toLowerCase()}`, { defaultValue: t('table.values.unknown') });
+    }
     if (colKey === 'status' || colKey === 'previous_status' || colKey === 'change' || colKey === 'severity') {
       const lower = text.toLowerCase();
+      const fallback = staticMode
+        ? t(`doc.statuses.${lower}`, { defaultValue: t(`evidence.state.${lower}`, { defaultValue: t('table.values.unknown') }) })
+        : text;
       return (
         <Badge tone={statusBadgeTone[lower] ?? 'neutral'}>
-          {t(`table.values.${lower}`, { defaultValue: text })}
+          {t(`table.values.${lower}`, { defaultValue: fallback })}
         </Badge>
       );
     }
