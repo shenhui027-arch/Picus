@@ -1,0 +1,9 @@
+family: mysqlrouter
+display: "MySQL Router"
+kind: middleware
+icon: proxy
+traits: [proxy]
+match:
+  process: ["mysqlrouter"]
+samples:
+  - {process: "mysqlrouter", expect: "mysqlrouter"}

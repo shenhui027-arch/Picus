@@ -31,6 +31,10 @@ func TestTCPSampleHistoryUsesDeviceEndpointAndObservedWindow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	activity, err := e.mod.store.recentTCPActivity(ctx, []int64{1}, fault.Add(-time.Minute))
+	if err != nil || len(activity) != 1 || !activity[1]["3306@192.0.2.44"].Equal(fault) {
+		t.Fatalf("recent activity = %v, error = %v", activity, err)
+	}
 	for _, tc := range []struct {
 		target TCPSampleTarget
 		want   []TCPRTTSample
@@ -44,6 +48,8 @@ func TestTCPSampleHistoryUsesDeviceEndpointAndObservedWindow(t *testing.T) {
 		}},
 		{TCPSampleTarget{Host: "device:1", Remote: "192.0.2.45:3306"}, []TCPRTTSample{{ObservedAt: fault.Add(-time.Minute), RTTUS: 500}}},
 		{TCPSampleTarget{Host: "device:1", LocalPort: 3306}, []TCPRTTSample{{ObservedAt: fault.Add(-5 * time.Minute), RTTUS: 700}}},
+		{TCPSampleTarget{Host: "device:1", LocalPort: 3306, PeerIP: "192.0.2.44", PeerUnverified: true},
+			[]TCPRTTSample{{ObservedAt: fault.Add(-5 * time.Minute), RTTUS: 700}}},
 		{TCPSampleTarget{Host: "device:1", LocalPort: 3306, PeerIP: "::ffff:192.0.2.44"}, []TCPRTTSample{
 			{ObservedAt: fault.Add(-time.Minute), RTTUS: 75000}, {ObservedAt: fault, RTTUS: 105000},
 		}},

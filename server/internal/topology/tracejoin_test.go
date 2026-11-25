@@ -28,12 +28,11 @@ func TestTCPSampleTargetsThroughObservedProxy(t *testing.T) {
 	}, 0)
 	f.edge(27, 13, 2, relationTalksTo, map[string]any{discover.EdgeTCPRemotes: []any{"192.0.2.13:50000"}}, 0)
 	view := newFusionView(build(f.snap, staleAfter, true, true), f.snap.aliases)
-	targets, err := view.tcpSampleTargets("ruoyi", incidents.Scope{})
+	targets, err := view.tcpSampleTargets("ruoyi", incidents.Scope{}, nil, nil)
 	want := []TCPSampleTarget{
-		{Host: "app-host", Remote: "10.0.0.100:6380", Path: "ruoyi → haproxy@h1:3307"},
-		{Host: "h1", Remote: "192.0.2.12:6379", Path: "haproxy@h1:3307 → db"},
-		{Host: "db-host", LocalPort: 6379, PeerIP: "192.0.2.11", Path: "haproxy@h1:3307 → db"},
-		{Host: "app-host", Remote: "10.0.0.1:6379", Path: "ruoyi → valkey@h1:6379"},
+		{Host: "app-host", HostName: "app-host", Remote: "10.0.0.100:6380", Path: "ruoyi → haproxy@h1:3307", Reason: "调用端 TCP 端点来自调用链"},
+		{Host: "h1", HostName: "h1", Remote: "192.0.2.12:6379", Path: "haproxy@h1:3307 → db", Reason: "代理出向 TCP 边记录了后端端点"},
+		{Host: "app-host", HostName: "app-host", Remote: "10.0.0.1:6379", Path: "ruoyi → valkey@h1:6379", Reason: "调用端 TCP 端点来自调用链"},
 	}
 	if err != nil || !slices.Equal(targets, want) {
 		t.Fatalf("targets = %+v, error %v; want %+v", targets, err, want)
