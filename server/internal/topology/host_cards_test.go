@@ -125,3 +125,29 @@ func TestGraphHostCounts(t *testing.T) {
 		t.Errorf("host counts changed when filtering components: %+v", filtered)
 	}
 }
+
+// Two machines with different known machine IDs that both report the same private address
+// (isolated networks reuse them) stay separate; the same address with no conflicting ID still folds.
+func TestGraphHostSummariesKeepDifferentMachineIDs(t *testing.T) {
+	f := newFixture()
+	for id, name := range []string{"site-a", "site-b", "site-a-k3s"} {
+		f.node(int64(id+1), "host", name, 0)
+	}
+	f.snap.nodes[0].Attrs = map[string]any{discover.AttrDeviceID: float64(10), discover.AttrIPs: []any{"10.1.0.5", "192.168.100.1"}, "machine_id": "machine-a"}
+	f.snap.nodes[1].Attrs = map[string]any{discover.AttrDeviceID: float64(20), discover.AttrIPs: []any{"10.2.0.5", "192.168.100.1"}, "machine_id": "machine-b"}
+	f.snap.nodes[2].Attrs = map[string]any{discover.AttrDeviceID: float64(30), discover.AttrIPs: []any{"10.1.0.5"}}
+	devs := map[int64]devices.Device{
+		10: {Status: "online", Health: "ok", EdgeRuntime: "host"},
+		20: {Status: "online", Health: "ok", EdgeRuntime: "host"},
+		30: {Status: "online", Health: "ok", EdgeRuntime: "k8s"},
+	}
+	g := build(f.snap, staleAfter, true, false)
+	g.judge(statusData{devices: devs})
+	g.present(f.snap, newSourceHealth(f.snap, staleAfter, devs))
+	nodes := graphNodes(g, f.snap.aliases, devs, nil)
+	for i, want := range []int64{0, 0, 1} {
+		if nodes[i].SameMachineAs != want {
+			t.Errorf("node %d same_machine_as = %d, want %d", nodes[i].ID, nodes[i].SameMachineAs, want)
+		}
+	}
+}
