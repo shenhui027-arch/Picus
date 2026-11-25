@@ -118,24 +118,25 @@ func inheritableCapsClear() (bool, error) {
 // startShell starts cfg's login shell on a new pty, after checking the thread's capabilities and
 // no_new_privs.
 func startShell(cfg TerminalConfig, cols, rows int) (shellProcess, error) {
+	p, _, err := startShellCapture(cfg, cols, rows, "")
+	return p, err
+}
+
+func startShellCapture(cfg TerminalConfig, cols, rows int, nonce string) (shellProcess, string, error) {
 	// The check, the pty and the fork happen on the same thread.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	clear, err := inheritableCapsClear()
 	if err != nil {
-		return nil, fmt.Errorf("read capabilities: %w", err)
+		return nil, "", fmt.Errorf("read capabilities: %w", err)
 	}
 	if !clear {
-		return nil, errors.New("the Edge still holds ambient or inheritable capabilities; ClearInheritableCaps has not run")
+		return nil, "", errors.New("the Edge still holds ambient or inheritable capabilities; ClearInheritableCaps has not run")
 	}
 	if nnp, err := unix.PrctlRetInt(unix.PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0); err != nil || nnp != 1 {
-		return nil, errors.New("the Edge has not set no_new_privs; SetNoNewPrivs has not run")
+		return nil, "", errors.New("the Edge has not set no_new_privs; SetNoNewPrivs has not run")
 	}
-	p, err := spawnShell(cfg, cols, rows)
-	if err != nil {
-		return nil, err
-	}
-	return p, nil
+	return spawnShell(cfg, cols, rows, nonce)
 }
 
 // probePty opens and closes a pty pair with the same owner as spawnShell on its own OS thread.
@@ -276,7 +277,7 @@ func isUTF8Locale(lang string) bool {
 		strings.Contains(l, ".utf-8@") || strings.Contains(l, ".utf8@")
 }
 
-func spawnShell(cfg TerminalConfig, cols, rows int) (*ptyShell, error) {
+func spawnShell(cfg TerminalConfig, cols, rows int, nonce string) (shellProcess, string, error) {
 	owner := -1
 	switchUser := uint32(os.Geteuid()) != cfg.uid
 	if switchUser && cfg.uid != 0 {
@@ -284,14 +285,21 @@ func spawnShell(cfg TerminalConfig, cols, rows int) (*ptyShell, error) {
 	}
 	master, tty, err := openPty(owner)
 	if err != nil {
-		return nil, fmt.Errorf("open pty: %w", err)
+		return nil, "", fmt.Errorf("open pty: %w", err)
 	}
 	defer tty.Close() // the shell has its own copies
 	if err := setWinsize(master, cols, rows); err != nil {
 		master.Close()
-		return nil, fmt.Errorf("set window size: %w", err)
+		return nil, "", fmt.Errorf("set window size: %w", err)
 	}
 	cmd := loginShellCmd(cfg.User, cfg.home, cfg.Shell, tty)
+	var capture string
+	if nonce != "" {
+		if hook := useShellHook(cmd, nonce); hook != nil {
+			defer hook.Close()
+			capture = "bash"
+		}
+	}
 	// If the Edge dies, closing the pty master hangs the shell up; Pdeathsig covers a shell that
 	// is not reading its terminal then.
 	cmd.SysProcAttr.Pdeathsig = syscall.SIGHUP
@@ -300,11 +308,11 @@ func spawnShell(cfg TerminalConfig, cols, rows int) (*ptyShell, error) {
 	}
 	if err := cmd.Start(); err != nil {
 		master.Close()
-		return nil, err
+		return nil, "", err
 	}
 	p := &ptyShell{cmd: cmd, master: master, exited: make(chan struct{})}
 	go p.watch()
-	return p, nil
+	return p, capture, nil
 }
 
 func loginShellCmd(user, home, shell string, tty *os.File) *exec.Cmd {

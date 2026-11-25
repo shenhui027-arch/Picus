@@ -32,6 +32,7 @@ import (
 
 	"picus/internal/actions"
 	"picus/internal/auth"
+	"picus/internal/changes"
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
 	"picus/internal/jobs"
@@ -82,12 +83,13 @@ var (
 
 // Module serves /api/v1/terminal and runs the sessions and transfers.
 type Module struct {
-	pool  *pgxpool.Pool
-	acts  *actions.Module
-	devs  Devices
-	users Users
-	opts  Options
-	log   *slog.Logger
+	pool    *pgxpool.Pool
+	acts    *actions.Module
+	changes *changes.Module
+	devs    Devices
+	users   Users
+	opts    Options
+	log     *slog.Logger
 
 	stop chan struct{} // closed by Stop
 	wg   sync.WaitGroup
@@ -128,7 +130,7 @@ type liveTransfer struct {
 	id     int64
 }
 
-func New(pool *pgxpool.Pool, queue *jobs.Queue, acts *actions.Module, devs Devices, users Users, opts Options, log *slog.Logger) *Module {
+func New(pool *pgxpool.Pool, queue *jobs.Queue, acts *actions.Module, devs Devices, users Users, opts Options, log *slog.Logger, capture ...*changes.Module) *Module {
 	if opts.IdleTimeout <= 0 {
 		opts.IdleTimeout = defaultIdleTimeout
 	}
@@ -140,6 +142,9 @@ func New(pool *pgxpool.Pool, queue *jobs.Queue, acts *actions.Module, devs Devic
 	}
 	m := &Module{pool: pool, acts: acts, devs: devs, users: users, opts: opts, log: log,
 		stop: make(chan struct{}), windows: map[int64]*liveWindow{}, sessions: map[int64]*liveSession{}}
+	if len(capture) != 0 {
+		m.changes = capture[0]
+	}
 	acts.OnTerminalApproved(m.windowApproved)
 	jobs.AddWorker[purgeArgs](queue, purgeWorker{m: m})
 	queue.AddPeriodic(purgeInterval, purgeArgs{})

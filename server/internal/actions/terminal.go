@@ -65,7 +65,7 @@ type TerminalProposal struct {
 
 // RequestTerminal files a pending request for a terminal window on behalf of user, its requester.
 // A refusal is an *Error.
-func (m *Module) RequestTerminal(ctx context.Context, user auth.User, p TerminalProposal) (Request, error) {
+func (m *Module) RequestTerminal(ctx context.Context, user auth.User, p TerminalProposal, changeIDs ...int64) (Request, error) {
 	reason := strings.TrimSpace(p.Reason)
 	if reason == "" {
 		return Request{}, refuse(http.StatusBadRequest, "reason_required", "请写明执行原因")
@@ -81,6 +81,9 @@ func (m *Module) RequestTerminal(ctx context.Context, user auth.User, p Terminal
 		return Request{}, errMinutes(TerminalMinuteChoices)
 	}
 	params := map[string]string{"minutes": strconv.Itoa(minutes), "user": p.LoginUser, "shell": p.Shell}
+	if len(changeIDs) != 0 && changeIDs[0] > 0 {
+		params["change_id"] = strconv.FormatInt(changeIDs[0], 10)
+	}
 	for name, set := range map[string]bool{"privileged": p.Privileged, "root": p.Root, "upload": p.Upload, "download": p.Download} {
 		if set {
 			params[name] = "true"

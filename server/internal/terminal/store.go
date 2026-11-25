@@ -16,6 +16,7 @@ import (
 // Window is a terminal window as the console shows it: one approved terminal request, id being the
 // request's id.
 type Window struct {
+	changeID        *int64
 	ID              int64  `json:"id"`
 	DeviceID        int64  `json:"device_id"`
 	DeviceName      string `json:"device_name"`
@@ -139,14 +140,14 @@ const windowColumns = `w.request_id, w.device_id, w.device_name, w.username, w.u
 	(SELECT count(*) FROM terminal_sessions s WHERE s.request_id = w.request_id AND s.status IN ('opening', 'active')),
 	(SELECT count(*) FROM terminal_transfers t WHERE t.request_id = w.request_id),
 	(SELECT coalesce(sum(t.bytes), 0) FROM terminal_transfers t WHERE t.request_id = w.request_id),
-	(SELECT count(*) FROM terminal_transfers t WHERE t.request_id = w.request_id AND ` + transferCounts + `)`
+	(SELECT count(*) FROM terminal_transfers t WHERE t.request_id = w.request_id AND ` + transferCounts + `), w.change_id`
 
 func scanWindow(row pgx.Row) (Window, error) {
 	var w Window
 	var active bool
 	err := row.Scan(&w.ID, &w.DeviceID, &w.DeviceName, &w.Username, &w.UserID, &w.UserDisplayName, &w.ApprovedBy, &w.ApprovedByID,
 		&w.Reason, &w.LoginUser, &w.Shell, &w.Privileged, &w.Root, &w.Upload, &w.Download, &w.Recorded, &w.MaxTransfers, &w.StartsAt, &w.ExpiresAt, &w.EndedAt,
-		&w.EndReason, &w.EndedBy, &active, &w.SessionCount, &w.ActiveSessions, &w.TransferCount, &w.TransferredBytes, &w.TransfersUsed)
+		&w.EndReason, &w.EndedBy, &active, &w.SessionCount, &w.ActiveSessions, &w.TransferCount, &w.TransferredBytes, &w.TransfersUsed, &w.changeID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return w, errNoWindow
 	}
@@ -212,12 +213,12 @@ type newWindow struct {
 	startsAt, expiresAt                           time.Time
 }
 
-func insertWindow(ctx context.Context, db querier, n newWindow) error {
+func insertWindow(ctx context.Context, db querier, n newWindow, changeID *int64) error {
 	_, err := db.Exec(ctx, `INSERT INTO terminal_windows (request_id, device_id, device_name, username, user_id, user_display_name,
-		approved_by, approved_by_id, reason, login_user, shell, privileged, root, allow_upload, allow_download, recorded, starts_at, expires_at, max_transfers)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+		approved_by, approved_by_id, reason, login_user, shell, privileged, root, allow_upload, allow_download, recorded, starts_at, expires_at, max_transfers, change_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
 		n.requestID, n.deviceID, n.deviceName, n.username, n.userID, n.displayName, n.approvedBy, n.approvedByID, n.reason,
-		n.loginUser, n.shell, n.privileged, n.root, n.upload, n.download, n.recorded, n.startsAt, n.expiresAt, n.maxTransfers)
+		n.loginUser, n.shell, n.privileged, n.root, n.upload, n.download, n.recorded, n.startsAt, n.expiresAt, n.maxTransfers, changeID)
 	if err != nil {
 		return fmt.Errorf("insert terminal window: %w", err)
 	}

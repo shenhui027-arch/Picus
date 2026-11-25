@@ -486,7 +486,7 @@ func (m *terminals) open(env edgeproto.Envelope) {
 	m.sessions[env.ID] = s
 	m.wg.Add(1)
 	m.mu.Unlock()
-	go s.run()
+	go s.run(req.CaptureNonce)
 }
 
 // wait returns once every session has been torn down; the tunnel's context must have ended.
@@ -557,7 +557,7 @@ func (s *termSession) send(typ string, payload any) bool {
 	return s.m.t.write(s.m.ctx, typ, s.id, payload) == nil
 }
 
-func (s *termSession) run() {
+func (s *termSession) run(nonce string) {
 	m := s.m
 	defer func() {
 		m.mu.Lock()
@@ -571,6 +571,7 @@ func (s *termSession) run() {
 	s.mu.Unlock()
 	user, shell := m.cfg.User, m.cfg.Shell
 	var proc shellProcess
+	var capture string
 	var err error
 	var rootExpired <-chan time.Time
 	if s.root != nil {
@@ -593,7 +594,11 @@ func (s *termSession) run() {
 		}
 		m.outcomes.ok(edgeproto.CapTerminalRoot)
 	} else {
-		proc, err = m.spawn(m.cfg, cols, rows)
+		if nonce != "" && filepath.Base(shell) == "bash" {
+			proc, capture, err = startShellCapture(m.cfg, cols, rows, nonce)
+		} else {
+			proc, err = m.spawn(m.cfg, cols, rows)
+		}
 		if err != nil {
 			m.outcomes.fail(edgeproto.CapTerminal, edgeproto.StateUnavailable, edgeproto.ReasonPermissionDenied, err.Error())
 			m.log.Warn("starting the terminal shell failed", "stream", s.id, "user", user, "error", err)
@@ -625,7 +630,7 @@ func (s *termSession) run() {
 		m.log.Info("terminal session started", "stream", s.id, "window", s.win.id, "user", user, "shell", shell)
 	}
 	if reason == "" {
-		s.send(edgeproto.TypeTermOpened, edgeproto.TermOpened{User: user, Shell: shell, Root: s.root != nil})
+		s.send(edgeproto.TypeTermOpened, edgeproto.TermOpened{User: user, Shell: shell, Root: s.root != nil, Capture: capture})
 
 		pumped := make(chan struct{})
 		go func() { defer close(pumped); s.pump(proc) }()

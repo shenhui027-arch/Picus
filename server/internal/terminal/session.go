@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 
 	"picus/internal/actions"
 	"picus/internal/auth"
+	"picus/internal/changes"
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
 )
@@ -71,10 +73,11 @@ type session struct {
 	shell      string
 	cols, rows int
 
-	lw     *liveWindow
-	ls     *liveSession
-	rec    *recorder // nil when the window is not recorded
-	stream devices.TerminalStream
+	lw      *liveWindow
+	ls      *liveSession
+	rec     *recorder // nil when the window is not recorded
+	stream  devices.TerminalStream
+	capture func([]byte) // nil input closes the capture and drains pending writes
 }
 
 type inMsg struct {
@@ -280,6 +283,9 @@ func (s *session) open(ctx context.Context) bool {
 		RemainingSeconds: max(int(math.Ceil(time.Until(s.win.ExpiresAt).Seconds())), 1),
 		User:             s.win.LoginUser, Shell: s.win.Shell,
 	}
+	if s.win.changeID != nil && m.changes != nil {
+		req.CaptureNonce = rand.Text()
+	}
 	if s.win.Root {
 		req.Root = &edgeproto.RootGrant{
 			Window:    req.Window,
@@ -320,6 +326,13 @@ func (s *session) open(ctx context.Context) bool {
 		return false
 	}
 	s.stream = stream
+	if req.CaptureNonce != "" {
+		nonce := ""
+		if started.Capture == "bash" {
+			nonce = req.CaptureNonce
+		}
+		s.capture = s.changeCapture(ctx, nonce)
+	}
 	if s.win.Root && !started.Root {
 		stream.Close()
 		s.finish(ctx, ended{reason: reasonEdgeRefused, detail: edgeproto.TermReasonRootUnavailable})
@@ -610,6 +623,9 @@ func (s *session) fromStream(ctx context.Context, msg outMsg) (ended, bool) {
 	if !s.rec.output(msg.data) {
 		return ended{reason: reasonRecordingLimit}, true
 	}
+	if s.capture != nil {
+		s.capture(msg.data)
+	}
 	if err := s.send(websocket.MessageBinary, msg.data); err != nil {
 		return ended{reason: reasonClientClosed}, true
 	}
@@ -672,11 +688,58 @@ func (s *session) finish(ctx context.Context, e ended) {
 		// The row stays active until the next start marks it interrupted.
 		s.m.log.Error("store end of terminal session", "session", s.id, "reason", e.reason, "error", err)
 	}
+	if s.capture != nil {
+		s.capture(nil)
+	}
 	s.m.sessionGone(s.lw, s.id)
 	if err == nil && e.reason == reasonExit {
 		s.m.endWindowWhenEmpty(ctx, s.win.ID, s.user.Username)
 	}
 	deny(s.conn, e.reason, e.detail)
+}
+
+// changeCapture runs database writes off the terminal output path. Feed emits at most
+// MaxEventsPerSession+1 events and Close at most one more, so enqueuing cannot block.
+func (s *session) changeCapture(ctx context.Context, nonce string) func([]byte) {
+	parser := changes.NewParser(nonce)
+	pending := make(chan []changes.Event, changes.MaxEventsPerSession+2)
+	done := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	changeID := *s.win.changeID
+	go func() {
+		defer close(done)
+		for events := range pending {
+			for n := len(pending); n > 0; n-- {
+				events = append(events, (<-pending)...)
+			}
+			writeCtx, stop := context.WithTimeout(ctx, endTimeout)
+			err := s.m.changes.Append(writeCtx, changeID, s.win.ID, s.id, s.win.DeviceID, events)
+			stop()
+			if err != nil {
+				s.m.log.Error("store terminal change events", "session", s.id, "change", changeID, "error", err)
+			}
+		}
+	}()
+	return func(data []byte) {
+		now := time.Now()
+		if data != nil {
+			if events := parser.Feed(data, now); len(events) != 0 {
+				pending <- events
+			}
+			return
+		}
+		if events := parser.Close(now); len(events) != 0 {
+			pending <- events
+		}
+		close(pending)
+		timer := time.NewTimer(endTimeout)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+		}
+		cancel()
+	}
 }
 
 // finishIn ends a session inside tx: its row and the audit row. When someone else already ended
