@@ -129,11 +129,30 @@ func traceJoins(snap snapshot, staleAfter func(source string) time.Duration) map
 	joins := map[int64]traceJoin{}
 	for i := range snap.nodes {
 		n := &snap.nodes[i]
-		unaddressed, traced := n.Attrs[discover.AttrPeerUnaddressed].(bool)
-		if n.Kind != string(discover.KindMiddleware) || n.OwnerID != 0 || !traced {
+		if n.OwnerID != 0 {
 			continue
 		}
+		unaddressed, traced := n.Attrs[discover.AttrPeerUnaddressed].(bool)
 		subtype, _ := n.Attrs[discover.AttrSubtype].(string)
+		switch discover.Kind(n.Kind) {
+		case discover.KindMiddleware:
+			if !traced {
+				continue
+			}
+		case discover.KindExternal:
+			// Older trace observations stored the external name without peer attributes.
+			if !traced && slices.ContainsFunc(n.Sources, func(s sourceSeen) bool {
+				return s.Source == string(discover.SourceTraces)
+			}) {
+				subtype = components.ComponentFamily(strings.ToLower(n.Name))
+				unaddressed = subtype != ""
+			}
+			if !unaddressed {
+				continue
+			}
+		default:
+			continue
+		}
 		family := discover.SubtypeFamily(subtype)
 		endpoints := peerEndpoints(n.Attrs)
 		if unaddressed {
@@ -260,7 +279,8 @@ func reportsPeerIP(host *nodeRow, peers []netip.Addr) bool {
 
 // containerJoins merges an entry process into the service placed on its container when that
 // placement is current and names exactly one service. Stateful middleware keeps its own identity.
-func containerJoins(snap snapshot, staleAfter func(source string) time.Duration) map[int64]traceJoin {
+// The second result maps placement targets to their sole service, with zero for ambiguous targets.
+func containerJoins(snap snapshot, staleAfter func(source string) time.Duration) (map[int64]traceJoin, map[int64]int64) {
 	components := catalog.Active()
 	type containerKey struct {
 		host int64
@@ -276,7 +296,7 @@ func containerJoins(snap snapshot, staleAfter func(source string) time.Duration)
 			services[n.ID] = true
 		}
 	}
-	placed := map[int64][]int64{}
+	placed := map[int64]int64{}
 	for _, e := range snap.edges {
 		if e.Relation != relationRunsOn || !services[e.From] ||
 			e.Source != string(discover.SourceManual) && e.LastSeen.Before(snap.now.Add(-staleAfter(e.Source))) {
@@ -284,8 +304,10 @@ func containerJoins(snap snapshot, staleAfter func(source string) time.Duration)
 		}
 		switch e.Detail["via"] {
 		case "otel", "declared", "trace", "container_name":
-			if !slices.Contains(placed[e.To], e.From) {
-				placed[e.To] = append(placed[e.To], e.From)
+			if service, seen := placed[e.To]; !seen {
+				placed[e.To] = e.From
+			} else if service != e.From {
+				placed[e.To] = 0
 			}
 		}
 	}
@@ -302,11 +324,11 @@ func containerJoins(snap snapshot, staleAfter func(source string) time.Duration)
 		if container == "" || !components.HasTrait(subtype, catalog.TraitServiceEntry) {
 			continue
 		}
-		if matches := placed[containers[containerKey{n.OwnerID, container}]]; len(matches) == 1 {
-			joins[n.ID] = traceJoin{into: matches[0], service: true}
+		if service := placed[containers[containerKey{n.OwnerID, container}]]; service != 0 {
+			joins[n.ID] = traceJoin{into: service, service: true}
 		}
 	}
-	return joins
+	return joins, placed
 }
 
 // containerPeerName accepts a whole single-label name. A cluster DNS label is scoped by its
