@@ -85,7 +85,7 @@ type ComponentKind = MapComponent['kind'];
 type OrphanReason = MapOrphan['reason'];
 
 const ALL_KINDS: ComponentKind[] = ['service', 'middleware', 'external', 'workload'];
-const ORPHAN_REASONS: OrphanReason[] = ['not_traced', 'no_traffic', 'infra_only', 'unresolved_peer'];
+const ORPHAN_REASONS: OrphanReason[] = ['not_traced', 'no_traffic', 'unresolved_peer', 'client_only', 'infra_only'];
 
 const statusRank: Record<MapStatus, number> = { unknown: 0, ok: 1, warn: 2, bad: 3 };
 
@@ -485,7 +485,8 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
       if (!inScopeKeys.has(comp.key)) continue;
       if (!connectedKeys.has(comp.key) || orphanReasonByKey.has(comp.key)) {
         const reason = orphanReasonByKey.get(comp.key) ?? 'no_traffic';
-        trayGroups.get(reason)!.push(comp);
+        const group = trayGroups.get(reason) ?? trayGroups.get('no_traffic')!;
+        group.push(comp);
       } else {
         connectedComps.push(comp);
       }

@@ -46,7 +46,7 @@ export interface MapLink {
 
 export interface MapOrphan {
   key: string;
-  reason: 'no_traffic' | 'not_traced' | 'infra_only' | 'unresolved_peer';
+  reason: 'no_traffic' | 'not_traced' | 'infra_only' | 'unresolved_peer' | 'client_only';
 }
 
 export interface MapView {
