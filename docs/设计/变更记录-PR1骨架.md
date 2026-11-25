@@ -32,7 +32,7 @@
 | `server/internal/edgeproto/terminal.go` | 已加 `TermOpen.CaptureNonce`、`TermOpened.Capture`，不要再加 |
 | `server/internal/edge/` | 新增 `shellhook.go`（`//go:embed` 一个 `shellhook.bash`）与 `shellhook.bash`；在现有起 shell 的地方：`CaptureNonce` 非空且 shell 是 bash 时，用 `--rcfile` 装钩子（钩子先 source 用户原有的 `~/.bashrc`，再追加 `PROMPT_COMMAND` 与 `DEBUG` trap），`TermOpened.Capture="bash"`；否则照常启动、`Capture` 为空 |
 | `server/internal/terminal/` | 申请体加 `change_id`（调 `CanLink`）；`terminal_windows.change_id` 读写；窗口关联变更时为每个会话生成随机 nonce 放进 `TermOpen.CaptureNonce`，在已有的输出处理处喂给 `changes.Parser`，批量调用 `Append`；会话结束时调 `Parser.Close`；清理任务里调 `changes.Purge` |
-| `server/internal/config/config.go` 与 `deploy/config/application.yaml` | 增加 `changes.retention_days`（默认 90） |
+| `server/internal/config/config.go` | 增加 `changes.retention_days`，默认值 90 写在现有默认值处；`deploy/config/dev/application.yaml` 有同类示例时照例补一行 |
 | `server/cmd/picus/main.go` | 构造 `changes.New`、注册路由、注入到终端模块 |
 | `docs/设计/变更记录-API.md` | 写清四个接口、终端申请的 `change_id`、字段含义，给前端用 |
 
