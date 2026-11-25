@@ -217,10 +217,10 @@ export function KnowledgeListPage() {
               {items.map(doc => (
                 <article
                   key={doc.id}
-                  className="motion-fast flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-line-strong hover:bg-panel-2/40"
+                  className="motion-fast flex min-h-[176px] min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-line-strong hover:bg-panel-2/40"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
+                    <div className="min-h-[56px] min-w-0 flex-1">
                       <Link
                         to={`/knowledge/documents/${doc.id}`}
                         title={doc.title}
@@ -233,20 +233,18 @@ export function KnowledgeListPage() {
                     <TypeBadge type={doc.type} />
                   </div>
 
-                  {(doc.service || doc.environment || doc.incident_id != null) && (
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                      {doc.service && <span className="max-w-full truncate rounded bg-panel-2 px-1.5 py-0.5 text-muted">{doc.service}</span>}
-                      {doc.environment && <span className="max-w-full truncate rounded bg-panel-2 px-1.5 py-0.5 text-muted">{doc.environment}</span>}
-                      {doc.incident_id != null && (
-                        <Link
-                          to={doc.report_id ? `/incidents/${doc.incident_id}` : `/incidents/${doc.incident_id}?tab=postmortem`}
-                          className="text-dim hover:text-accent-fg"
-                        >
-                          {doc.report_id ? t('list.report', { id: doc.report_id }) : t('list.incident', { id: doc.incident_id })}
-                        </Link>
-                      )}
-                    </div>
-                  )}
+                  <div className="flex min-h-[22px] flex-wrap items-center gap-1.5 text-xs text-muted">
+                    {doc.service && <span className="max-w-full truncate rounded bg-panel-2 px-1.5 py-0.5 text-muted">{doc.service}</span>}
+                    {doc.environment && <span className="max-w-full truncate rounded bg-panel-2 px-1.5 py-0.5 text-muted">{doc.environment}</span>}
+                    {doc.incident_id != null && (
+                      <Link
+                        to={doc.report_id ? `/incidents/${doc.incident_id}` : `/incidents/${doc.incident_id}?tab=postmortem`}
+                        className="text-dim hover:text-accent-fg"
+                      >
+                        {doc.report_id ? t('list.report', { id: doc.report_id }) : t('list.incident', { id: doc.incident_id })}
+                      </Link>
+                    )}
+                  </div>
 
                   <div className="mt-auto flex items-center justify-between gap-2 border-t border-panel-2 pt-2.5 text-xs">
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">

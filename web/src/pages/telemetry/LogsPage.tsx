@@ -156,7 +156,7 @@ function FacetsAside({ query, range, runSeq, onPick }: { query: string; range: T
   });
 
   return (
-    <aside aria-label={t('logs.facets.label')} className="flex max-h-[30vh] shrink-0 flex-col gap-3.5 overflow-y-auto border-b border-panel-2 px-4 py-4 text-[13px] md:max-h-none md:w-56 md:border-b-0 md:border-r md:pl-7 md:pr-4">
+    <aside aria-label={t('logs.facets.label')} className="ui-scroll flex max-h-[30vh] shrink-0 flex-col gap-3.5 overflow-y-auto border-b border-panel-2 px-4 py-4 text-[13px] md:max-h-none md:w-56 md:border-b-0 md:border-r md:pl-7 md:pr-4">
       {facets.isError ? (
         <div role="alert" className="flex flex-col items-start gap-1.5 text-xs leading-5 text-bad">
           <p>{t('logs.facets.failed')}: {errorMessage(facets.error)}</p>

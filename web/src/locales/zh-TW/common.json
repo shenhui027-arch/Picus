@@ -238,7 +238,18 @@
       "toolsCount_one": "{{count}} 個工具",
       "toolsCount_other": "{{count}} 個工具",
       "usedCount_one": "用過 {{count}} 次",
-      "usedCount_other": "用過 {{count}} 次"
+      "usedCount_other": "用過 {{count}} 次",
+      "hostsSummaryAllOk": "全部 {{total}} 台主機線上",
+      "hostsSummaryPartial": "線上 {{online}}/{{total}} 台 · 異常 {{abnormal}} 台",
+      "avgUsage": "均值 CPU {{cpu}} · 記憶體 {{mem}} · 磁碟 {{disk}}",
+      "listTruncated": "顯示前 {{shown}} 項，共 {{total}} 項",
+      "findingsSummary": "共 {{total}} 條待處理發現",
+      "findingsHighRisk": "含嚴重/高危 {{count}} 條",
+      "middlewareSummary": "正常 {{up}} · 異常 {{down}} · 未知 {{unknown}}",
+      "changesSummary": "近 7 天共 {{count}} 條資產變更",
+      "approvalsSummary": "共 {{total}} 項待您審批",
+      "timelineSummary": "最近共 {{count}} 條執行與操作記錄",
+      "servicesSummary": "正常 {{ok}} · 異常 {{abnormal}} · 其餘 {{other}}"
     }
   },
   "coming": "這個頁面還沒有實現",

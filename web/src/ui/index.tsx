@@ -1,5 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Badge, type Tone } from './Badge';
+import { cx } from './cx';
+import { panelHeightClass, ScrollFade, type PanelHeight, type PanelHeightBreak } from './ScrollFade';
 
 /**
  * The shared interface parts. Pages build from these so the console reads as one product;
@@ -23,6 +25,7 @@ export { Monogram } from './Monogram';
 export { useArrivals, useLeaving } from './motion';
 export { Pagination } from './Pagination';
 export { Popover, PopoverContent, PopoverTrigger } from './Popover';
+export { panelHeightClass, ScrollFade, type PanelHeight, type PanelHeightBreak } from './ScrollFade';
 export { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from './Select';
 export { Spinner } from './Spinner';
 export { Switch } from './Switch';
@@ -96,17 +99,41 @@ export function PinnedPage({ header, children, scroll = 'page', fill = false, fo
   );
 }
 
-/** A bordered surface, optionally with a title row. Panels do not nest. */
-export function Panel({ title, actions, children, className = '' }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
+/** A bordered surface, optionally with a title row and fixed-height inner scroll. Panels do not nest. */
+export function Panel({
+  title,
+  actions,
+  footer,
+  scrollHeight,
+  scrollAt = 'always',
+  children,
+  className = '',
+}: {
+  title?: ReactNode;
+  actions?: ReactNode;
+  footer?: ReactNode;
+  scrollHeight?: PanelHeight;
+  scrollAt?: PanelHeightBreak;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <section className={`rounded-[10px] border border-line bg-panel ${className}`}>
+    <section
+      className={cx(
+        'rounded-[10px] border border-line bg-panel',
+        scrollHeight && 'flex flex-col overflow-hidden',
+        scrollHeight && panelHeightClass(scrollHeight, scrollAt),
+        className,
+      )}
+    >
       {title && (
-        <div className="flex items-center gap-3 border-b border-panel-2 px-4 py-3">
+        <div className={cx('flex items-center gap-3 border-b border-panel-2 px-4 py-3', scrollHeight && 'shrink-0')}>
           <h2 className="min-w-0 flex-1 text-sm font-semibold">{title}</h2>
           {actions}
         </div>
       )}
-      {children}
+      {scrollHeight ? <ScrollFade>{children}</ScrollFade> : children}
+      {footer && <div className="shrink-0">{footer}</div>}
     </section>
   );
 }

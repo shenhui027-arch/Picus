@@ -6,7 +6,7 @@ import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { Plus, ScanSearch, X } from 'lucide-react';
-import { Ago, AskAssistant, Badge, Button, ConfirmDialog, EmptyState, InfoTip, toast } from '../../ui';
+import { Ago, AskAssistant, Badge, Button, ConfirmDialog, EmptyState, InfoTip, ScrollFade, toast } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { logsHref, metricsHref, serverCallsQuery, serviceCallsQuery, serviceLogQuery, tracesHref, withSelector } from '../telemetry/links';
 import { coverageQuery, deviceSelector, panelsQuery } from '../telemetry/metricsApi';
@@ -527,29 +527,31 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
     <aside
       aria-label={t('panel.label')}
       aria-hidden={!open}
-      className={`topo-panel w-full shrink-0 border-t border-panel-2 bg-sidebar lg:absolute lg:inset-y-0 lg:right-0 lg:z-30 lg:w-[340px] lg:overflow-y-auto lg:border-l lg:border-t-0 ${open ? 'topo-panel-open' : 'max-lg:hidden'}`}
+      className={`topo-panel w-full shrink-0 border-t border-panel-2 bg-sidebar lg:absolute lg:inset-y-0 lg:right-0 lg:z-30 lg:flex lg:w-[340px] lg:flex-col lg:overflow-hidden lg:border-l lg:border-t-0 ${open ? 'topo-panel-open' : 'max-lg:hidden'}`}
     >
       {(shownId !== null || shownBox.length > 0) && (
         <button type="button" aria-label={t('panel.deselect')} onClick={close} className="motion-fast absolute right-3 top-3 z-10 grid size-7 place-items-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg">
           <X size={15} aria-hidden />
         </button>
       )}
-      <div key={mode} className="topo-fade-in flex min-h-full flex-col gap-3.5 px-5 py-4">
-        {shownId === null && shownBox.length > 0 && <Selection nodes={shownBox} onSelect={onSelect} onClear={onClearBox} />}
-        {shownId !== null && detail.isPending && <EmptyState title={t('panel.loading')} />}
-        {shownId !== null && detail.isError && !detail.data && (detail.error instanceof ApiError && detail.error.status === 404 ? (
-          <EmptyState title={t('panel.gone')} action={<Button onClick={() => onSelect(null)}>{t('panel.deselect')}</Button>} />
-        ) : (
-          <EmptyState
-            tone="bad"
-            title={t('panel.failed')}
-            action={<span className="flex gap-2"><Button onClick={() => void detail.refetch()}>{t('state.retry')}</Button><Button variant="ghost" onClick={() => onSelect(null)}>{t('panel.deselect')}</Button></span>}
-          >
-            {detail.error.message}
-          </EmptyState>
-        ))}
-        {shownId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} candidates={candidates} onSelect={onSelect} onLocate={onLocate} onScopeHost={onScopeHost} scopedHost={scopedHost} focusHops={focusHops} onFocusHops={onFocusHops} />}
-      </div>
+      <ScrollFade surface="sidebar">
+        <div key={mode} className="topo-fade-in flex min-h-full flex-col gap-3.5 px-5 py-4">
+          {shownId === null && shownBox.length > 0 && <Selection nodes={shownBox} onSelect={onSelect} onClear={onClearBox} />}
+          {shownId !== null && detail.isPending && <EmptyState title={t('panel.loading')} />}
+          {shownId !== null && detail.isError && !detail.data && (detail.error instanceof ApiError && detail.error.status === 404 ? (
+            <EmptyState title={t('panel.gone')} action={<Button onClick={() => onSelect(null)}>{t('panel.deselect')}</Button>} />
+          ) : (
+            <EmptyState
+              tone="bad"
+              title={t('panel.failed')}
+              action={<span className="flex gap-2"><Button onClick={() => void detail.refetch()}>{t('state.retry')}</Button><Button variant="ghost" onClick={() => onSelect(null)}>{t('panel.deselect')}</Button></span>}
+            >
+              {detail.error.message}
+            </EmptyState>
+          ))}
+          {shownId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} candidates={candidates} onSelect={onSelect} onLocate={onLocate} onScopeHost={onScopeHost} scopedHost={scopedHost} focusHops={focusHops} onFocusHops={onFocusHops} />}
+        </div>
+      </ScrollFade>
     </aside>
   );
 }

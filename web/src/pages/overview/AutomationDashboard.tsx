@@ -6,12 +6,12 @@ import { Link } from 'react-router';
 import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration } from '../../lib/format';
-import { Ago, Badge, Spinner, Tooltip, type Tone } from '../../ui';
+import { Ago, Badge, Spinner, Tooltip, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { type ActionRequest } from '../actions/api';
 import { isMcp, riskOf, RiskBadge, useActionName, useRequester } from '../actions/parts';
 import type { Change } from '../home/api';
-import { Dot, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
+import { CardSummary, Dot, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
 import { useTimezone } from '../incidents/time';
 import { active as inspectionActive, type Task as InspectionTask } from '../inspections/api';
 import { CountBar } from '../inspections/parts';
@@ -20,7 +20,7 @@ import type { RunStatus, Workflow } from '../workflows/api';
 import { RunStatusBadge } from '../workflows/parts';
 
 const soonMs = 15 * 60_000;
-const maxTimelineItems = 10;
+const maxTimelineItems = 20;
 const maxSkillsShown = 8;
 const maxCategoryChips = 7;
 
@@ -41,11 +41,15 @@ function PendingApprovalsPanel({
   items,
   total,
   loading,
+  scrollHeight,
+  scrollAt,
   className,
 }: {
   items: ActionRequest[];
   total: number;
   loading: boolean;
+  scrollHeight?: PanelHeight;
+  scrollAt?: PanelHeightBreak;
   className?: string;
 }) {
   const { t } = useTranslation('common');
@@ -54,7 +58,7 @@ function PendingApprovalsPanel({
 
   if (loading) {
     return (
-      <HomePanel title={t('overview.dashboard.pendingApprovalsTitle')} className={className}>
+      <HomePanel title={t('overview.dashboard.pendingApprovalsTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
         <SkeletonRows rows={3} />
       </HomePanel>
     );
@@ -62,10 +66,13 @@ function PendingApprovalsPanel({
   if (items.length === 0) return null;
 
   const now = Date.now();
+  const shown = items.slice(0, 20);
   return (
     <HomePanel
       title={t('overview.dashboard.pendingApprovalsTitle')}
       count={total}
+      scrollHeight={scrollHeight}
+      scrollAt={scrollAt}
       className={className}
       action={
         <Link to="/approvals" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
@@ -75,7 +82,7 @@ function PendingApprovalsPanel({
       }
     >
       <ul>
-        {items.slice(0, 6).map(item => {
+        {shown.map(item => {
           const target = isMcp(item) ? [item.mcp?.server, item.mcp?.tool].filter(Boolean).join(' / ') : item.device_name;
           const remainingMs = new Date(item.expires_at).getTime() - now;
           return (
@@ -103,6 +110,15 @@ function PendingApprovalsPanel({
           );
         })}
       </ul>
+      {total > shown.length ? (
+        <CardSummary>
+          <span className="tabular-nums">{t('overview.dashboard.listTruncated', { shown: shown.length, total })}</span>
+        </CardSummary>
+      ) : shown.length <= 5 ? (
+        <CardSummary>
+          <span className="tabular-nums">{t('overview.dashboard.approvalsSummary', { total })}</span>
+        </CardSummary>
+      ) : null}
     </HomePanel>
   );
 }
@@ -121,10 +137,14 @@ interface TimelineEntry {
 function AutomationTimelinePanel({
   entries,
   loading,
+  scrollHeight,
+  scrollAt,
   className,
 }: {
   entries: TimelineEntry[];
   loading: boolean;
+  scrollHeight?: PanelHeight;
+  scrollAt?: PanelHeightBreak;
   className?: string;
 }) {
   const { t } = useTranslation('common');
@@ -132,7 +152,7 @@ function AutomationTimelinePanel({
 
   if (loading && entries.length === 0) {
     return (
-      <HomePanel title={t('overview.dashboard.timelineTitle')} className={className}>
+      <HomePanel title={t('overview.dashboard.timelineTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
         <SkeletonRows rows={3} />
       </HomePanel>
     );
@@ -140,7 +160,7 @@ function AutomationTimelinePanel({
   if (entries.length === 0) return null;
 
   return (
-    <HomePanel title={t('overview.dashboard.timelineTitle')} count={entries.length} className={className}>
+    <HomePanel title={t('overview.dashboard.timelineTitle')} count={entries.length} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
       <ul className="py-1.5">
         {entries.map(entry => {
           const content = (
@@ -178,6 +198,11 @@ function AutomationTimelinePanel({
           );
         })}
       </ul>
+      {entries.length <= 5 && (
+        <CardSummary>
+          <span className="tabular-nums">{t('overview.dashboard.timelineSummary', { count: entries.length })}</span>
+        </CardSummary>
+      )}
     </HomePanel>
   );
 }
@@ -278,7 +303,7 @@ function SkillsShowcasePanel() {
                 key={skill.name}
                 to={`/skills/${encodeURIComponent(skill.name)}`}
                 data-quiet-focus
-                className="group motion-fast flex min-w-0 flex-col justify-between gap-2 rounded-lg border border-line bg-bg/45 p-3 transition-colors hover:border-line-strong hover:bg-panel-2/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                className="group motion-fast flex min-h-[116px] min-w-0 flex-col justify-between gap-2 rounded-lg border border-line bg-bg/45 p-3 transition-colors hover:border-line-strong hover:bg-panel-2/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
                 <div className="flex flex-col gap-1">
                   <div className="flex items-start justify-between gap-2">
@@ -293,7 +318,7 @@ function SkillsShowcasePanel() {
                       </span>
                     )}
                   </div>
-                  {description && <p className="line-clamp-2 text-xs leading-4 text-muted">{description}</p>}
+                  {description && <p className="line-clamp-2 min-h-8 text-xs leading-4 text-muted">{description}</p>}
                 </div>
 
                 <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums text-dim">
@@ -456,16 +481,23 @@ export function AutomationDashboard({
   return (
     <div className="flex flex-col gap-4">
       {(showApprovals || showTimeline) && (
-        <div className={cx('grid grid-cols-1 gap-4', showApprovals && showTimeline && 'xl:grid-cols-2 xl:items-start')}>
+        <div className={cx('grid grid-cols-1 gap-4', showApprovals && showTimeline && 'xl:grid-cols-2')}>
           {showApprovals && (
             <PendingApprovalsPanel
               items={approvalItems}
               total={approvalsQuery.data?.todo_count ?? approvalsQuery.data?.total ?? approvalItems.length}
               loading={approvalsLoading}
+              scrollHeight="md"
+              scrollAt={showApprovals && showTimeline ? 'xl' : 'max'}
             />
           )}
           {showTimeline && (
-            <AutomationTimelinePanel entries={timelineEntries} loading={timelineLoading} />
+            <AutomationTimelinePanel
+              entries={timelineEntries}
+              loading={timelineLoading}
+              scrollHeight="md"
+              scrollAt={showApprovals && showTimeline ? 'xl' : 'max'}
+            />
           )}
         </div>
       )}

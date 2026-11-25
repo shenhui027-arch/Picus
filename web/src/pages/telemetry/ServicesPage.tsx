@@ -450,7 +450,7 @@ function ServicesPage() {
                 return (
                   <article
                     key={JSON.stringify([service.environment, service.namespace, service.name])}
-                    className="group motion-fast flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-line-strong hover:bg-panel-2/40"
+                    className="group motion-fast flex min-h-[216px] min-w-0 flex-col justify-between gap-3 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-line-strong hover:bg-panel-2/40"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
@@ -505,7 +505,7 @@ function ServicesPage() {
                       </span>
                     </div>
 
-                    <div className="border-t border-panel-2 pt-2 text-xs text-muted">
+                    <div className="mt-auto border-t border-panel-2 pt-2 text-xs text-muted">
                       <Dependencies service={service} />
                     </div>
                   </article>

@@ -121,7 +121,7 @@ function WorkflowCard({
       }}
       tabIndex={0}
       data-quiet-focus
-      className={`group motion-fast flex min-w-0 cursor-pointer flex-col justify-between gap-3 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-line-strong hover:bg-panel-2/40 focus-visible:bg-panel-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${rowProps.className ?? ''}`}
+      className={`group motion-fast flex min-h-[188px] min-w-0 cursor-pointer flex-col justify-between gap-3 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-line-strong hover:bg-panel-2/40 focus-visible:bg-panel-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${rowProps.className ?? ''}`}
     >
       <div className="flex items-start justify-between gap-2.5">
         <div className="min-w-0 flex-1">
@@ -131,7 +131,7 @@ function WorkflowCard({
             </h2>
             <span className="mt-0.5 shrink-0"><Badge>v{workflow.version}</Badge></span>
           </div>
-          <p className="mt-1 line-clamp-2 [overflow-wrap:anywhere] text-xs leading-[18px] text-dim">
+          <p className="mt-1 line-clamp-2 min-h-[36px] [overflow-wrap:anywhere] text-xs leading-[18px] text-dim">
             {workflow.description || t('list.steps', { count: workflow.step_count })}
           </p>
         </div>

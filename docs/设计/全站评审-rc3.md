@@ -222,3 +222,53 @@
 | `settings-audit.jpg`（审计日志） | `incident:ir:group:26->24` 这类复合 target 仍套用 `/incidents/:id` 路由生成死链 | `formatAuditTarget` 仅对纯数字 ID 资源生成站内直达链接，复合 ID 保留友好前缀与原始串 Tooltip | **Gitea Audit Log** |
 | `assistant-chat.jpg`（智能助手） | 报告结果卡标题未加 `min-w-0`，超长标题可能挤压右侧 `v1` 版本徽标 | 标题链接加 `min-w-0 truncate`，版本 `Badge` 外层加 `shrink-0` 防止压缩 | **Open WebUI** |
 | `home.jpg` / `incidents.jpg` / `kube.jpg` / `approvals.jpg` / `inspections.jpg` / `mcp.jpg` / `workflows.jpg` / `explore-traces.jpg` / `explore-logs.jpg` / 其余设置子页 | 整体布局、状态对比、空状态及三语对齐均达可用标准，无新增前端阻断项（`home.jpg` 未知服务数与 `incidents.jpg` 英文重启详情受后端 B-P1-1/B-P1-2 控制，不在前端越界处理） | 保持现状不冗余重构 | — |
+
+---
+
+## 五、卡片等高与内部滚动
+
+### 1. 问题背景
+
+基于用户反馈（`rc8-shots/user-assets-overview.png`，资产与安全总览页）及 `rc8-shots/` 全站截图排查，发现多处「多卡并排」页面因列表数据量差异造成一长一短：例如「资产与安全」总览页左列「待处理安全发现」展示约 6 条双行列表，而右列「主机状态」只有 3 台主机时卡片偏矮，右侧下方露出大片空白；同类问题也出现在首页三栏工作台、观测总览、自动化总览、Kubernetes 集群概览、服务详情、数据源指标能力网格以及知识库/模板库/工作流卡片网格。
+
+### 2. 共享组件与样式模式
+
+1. **细滚动条 `.ui-scroll`**（`web/src/styles.css`）：基于 `styles.css` 设计 token（`--color-line-strong`、`--color-dim`）定义 `5px` / `thin` 细滚动条，默认半透明，悬停或聚焦时加深；不设置 `overscroll-contain`，滚到卡片底部后滚轮可自然衔接整页滚动。
+2. **共享溢出容器 `ScrollFade`**（`web/src/ui/ScrollFade.tsx`）：封装 `.ui-scroll` 滚动区与 `ResizeObserver + onScroll` 动态底部渐隐遮罩（4px 容差判定下方仍有内容时显示，触底后平滑淡出），支持 `panel` / `sidebar` / `bg` 三种表面渐变底色。
+3. **共享容器变体 `Panel` / `HomePanel`**（`web/src/ui/index.tsx`、`web/src/pages/home/parts.tsx`）：新增向后兼容的可选属性 `scrollHeight?: PanelHeight`（`xs` / `sm` / `md` / `lg`）、`scrollAt?: PanelHeightBreak`（含响应式断点与容器查询断点 `cq-md` / `cq-lg` / `max`）及固定贴底 `footer` 槽位。
+4. **稀疏态/截断态底部摘要 `CardSummary`**（`web/src/pages/home/parts.tsx`）：放在 `ScrollFade` 内通过 `mt-auto` 贴底，用于数据条数较少或达到展示上限时提供真实聚合摘要（严禁捏造假数据）。
+
+### 3. 固定高度取值依据
+
+四档高度全部对齐 8px 空间栅格，并刻意保留「半行露头」与底部渐隐，提示用户下方还有可滚动内容：
+
+| 档位 | 高度 | 适用场景与行高推算 |
+|---|---|---|
+| `xs` | `240px` | 紧凑型多行元数据/标签网格卡（如设置·数据源指标能力卡：40px 标题 + 26px 底部计数 + 约 3–4 行指标标签）。 |
+| `sm` | `288px` | 约 5 行紧凑列表或 Top 5 接口榜（46px 页头 + 5×42px 行高 + 留白 ≈ 288px，如 K8s 上排工作负载健康/异常卡、服务详情 Top 5 慢/错接口、观测动态）。 |
+| `md` | `360px` | 标准总览内容卡，等价约 7 行单行列表或 5.5 行双行列表（46px 页头 + 7×42px ≈ 340px，取 360px 使第 6/7 行自然半露并触发底部渐隐，如资产与安全总览、自动化总览、K8s 下排重启 Pod/警告事件、服务上下游依赖）。 |
+| `lg` | `416px` | 首页与观测主工作台三栏/双栏高密度卡片（46px 页头 + 多组列表/迷你拓扑图 + 固定 `footer`，如首页当前问题/待我处理/最近变更、观测总览服务健康/拓扑概览）。 |
+
+对于单独跨满整行（或窄屏单列退化）的场景，采用 `scrollAt="max"`（仅设置 `max-h-[…]`，不强制固定高度），避免单卡因行少而产生无意义空框；对于独立卡片网格（知识库、报告模板、工作流、少服务态卡片），采用统一 `min-h` 与固定槽位（标题 `line-clamp`、标签槽 `min-h-[22px]`）保证同行卡片基线整齐。
+
+### 4. 全站排查与改动范围
+
+| 页面 / 模块 | 涉及文件 | 改造方式 | 稀疏态 / 溢出处理 |
+|---|---|---|---|
+| **资产与安全总览** | `web/src/pages/overview/AssetsDashboard.tsx` | 去掉 `xl:items-start`，双列并排卡片统一 `scrollHeight="md" scrollAt="xl"`（360px）；单卡跨行用 `scrollAt="max"`；上限提高至主机 30 / 安全发现 20 / 中间件 30 / 变更 20 | 主机少于等于 5 条显示在线数与均值 CPU/内存/磁盘；安全发现/中间件/变更显示真实计数与高危/状态分布；超上限提示前 N 项 |
+| **观测总览** | `web/src/pages/overview/ObserveDashboard.tsx` | 上排「服务健康 + 拓扑概览」等高 `scrollHeight="lg" scrollAt="xl"`（416px），底部「关联进行中事件/近期变更」全宽 `scrollHeight="sm" scrollAt="max"`；单列/缺卡组合自动配对等高 | 服务列表上限提至 30；少于等于 5 条显示健康分布；拓扑 SVG 居中、图例贴底 |
+| **自动化总览** | `web/src/pages/overview/AutomationDashboard.tsx` | 「待审批操作 + 运行与巡检时间线」双列等高 `scrollHeight="md" scrollAt="xl"`（360px），上限均提至 20；技能卡 `min-h-[116px]` + 描述 `min-h-8` | 审批/时间线稀疏态底部展示真实总量摘要 |
+| **首页三栏工作台** | `HomePage.tsx`、`CurrentPanel.tsx`、`TodoPanel.tsx`、`ChangesPanel.tsx` | `CurrentPanel`、`TodoPanel` 用 `scrollHeight="lg" scrollAt="cq-md"`；`ChangesPanel` 用 `scrollHeight="lg" scrollAt="cq-lg"`（三栏桌面端 416px 等高，中屏两列时不强撑） | `CurrentPanel` 近期已恢复与 `TodoPanel` 个人申请 FYI 贴底锚定；溢出「查看全部」固定进 `footer`；`ChangesPanel` 在详情页侧栏仍保留原 `limit` 折叠行为 |
+| **Kubernetes 集群概览** | `web/src/pages/kube/OverviewTab.tsx` | 复用共享 `HomePanel`（删除本地重复 `Panel`）；上排 2 卡 `scrollHeight="sm" scrollAt="xl"`，下排 2 卡去掉 `items-start` 改为 `scrollHeight="md" scrollAt="xl"` | 截断提示放入固定 `footer`；空状态 `Quiet` 垂直居中 |
+| **服务详情 & 服务监控** | `ServiceApmPanels.tsx`、`ServicesPage.tsx` | Top 5 慢/错接口 `scrollHeight="sm" scrollAt="lg"`；上下游依赖 `scrollHeight="md" scrollAt="lg"`；空图表区保持 `chartHeight + 48` 最小高度；少服务卡片 `min-h-[216px]` | 空态 `Missing` 垂直居中；大于等于 6 个服务的长表格维持按页滚动 |
+| **设置 · 数据源（指标能力）** | `web/src/pages/settings/CapabilitiesPanel.tsx` | `ObjectCard` 使用 `panelHeightClass('xs', 'sm')`（240px）+ `ScrollFade(surface="bg")` | 标题栏固定顶部，「另有 N 项没有」统计固定贴底 |
+| **知识中心 / 报告模板 / 工作流 / 指标探索** | `KnowledgeListPage.tsx`、`TemplateLibrary.tsx`、`ListPage.tsx`、`MetricsPage.tsx` | 知识卡 `min-h-[176px]` 与固定标签槽；模板卡标题 `line-clamp-1` 与底部徽标槽 `min-h-[22px]`；工作流卡 `min-h-[188px]`；空指标卡补齐最小高度 | 仅对齐网格高度与空态占位，不改变列表/分页滚动方式 |
+| **侧栏抽屉细滚动条** | `NodePanel.tsx`、`ConversationPane.tsx`、`TracesPage.tsx`、`LogsPage.tsx` | 拓扑详情侧栏与 AI 会话列表接入 `ScrollFade(surface="sidebar")`；调用链列表与日志筛选栏应用 `.ui-scroll` | — |
+
+**明确保持按页滚动 / 不强塞固定高度的页面**：事件列表（`IncidentListPage`）、设备与中间件列表（`DevicesPage`、`MiddlewareList`）、服务监控长表（`ServicesPage` ≥ 6 项）、主机安全（`SecurityPage`）、远程终端（`SessionsPage`）、日志表格主体（`LogsPage`）、报告画廊（`ReportsGalleryPage`，自身已使用 16:9 统一封面比例）、报告详情异构块与打印视图（`PageView` 仅同类并排图表等高）、主机/中间件/事件详情左右主从结构（`HostPage`、`MiddlewareDetail`、`IncidentDetailPage`）。
+
+### 5. 参考开源项目（只借思路，代码完全自研）
+
+- **Grafana**（Dashboard Grid & Panel）：面板按统一网格行高对齐、内容超出时面板内部独立纵向滚动，固定页头/页脚不随正文滚走。
+- **Backstage**（Entity Overview Card Grid）：总览页成组卡片等高对齐、卡片内限制预览高度、页头固定保留「View all / 全部…」全量列表入口。
+- **Linear / Raycast**（细滚动条与溢出渐隐）：低对比度细滚动条配合仅在可继续向下滚动时显现的底部渐隐提示，兼顾暗色界面整洁度与可发现性。

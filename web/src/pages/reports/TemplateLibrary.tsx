@@ -69,7 +69,8 @@ function TemplateCard({
             <button
               type="button"
               onClick={onSelect}
-              className="text-left text-[14px] font-semibold leading-5 text-fg transition-colors hover:text-accent-fg"
+              title={title}
+              className="line-clamp-1 text-left text-[14px] font-semibold leading-5 text-fg transition-colors hover:text-accent-fg"
             >
               {title}
             </button>
@@ -84,7 +85,7 @@ function TemplateCard({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-panel-2 pt-2.5">
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex min-h-[22px] flex-wrap items-center gap-1">
             {(tpl.entrypoints ?? []).slice(0, 2).map(ep => (
               <Badge key={ep} tone="neutral">
                 {t(`templates.entrypoints.${ep}`, { defaultValue: ep })}

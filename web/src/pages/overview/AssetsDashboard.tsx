@@ -6,13 +6,13 @@ import { canVisitPath } from '../../app/nav';
 import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { useMe } from '../../lib/session';
-import { Ago, Tooltip, type Tone } from '../../ui';
+import { Ago, Tooltip, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { endpointText, type Device, type Liveness, type MiddlewareInstance } from '../devices/api';
 import { LivenessBadge } from '../devices/blocks';
 import { currentMetrics, DeviceStatus } from '../devices/status';
 import type { Change } from '../home/api';
-import { Dot, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
+import { CardSummary, Dot, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
 import { useTimezone } from '../incidents/time';
 import { type Finding, type Level } from '../security/api';
 import { LevelBadge, useRuleText } from '../security/parts';
@@ -73,13 +73,23 @@ function MetricReadout({ label, value }: { label: string; value: number | null |
   );
 }
 
+function averagePercent(values: (number | null | undefined)[]): string {
+  const valid = values.filter((v): v is number => v !== null && v !== undefined && Number.isFinite(v));
+  if (valid.length === 0) return '—';
+  return `${Math.round(valid.reduce((sum, v) => sum + v, 0) / valid.length)}%`;
+}
+
 function HostsOverviewPanel({
   items,
   loading,
+  scrollHeight,
+  scrollAt,
   className,
 }: {
   items: Device[];
   loading: boolean;
+  scrollHeight?: PanelHeight;
+  scrollAt?: PanelHeightBreak;
   className?: string;
 }) {
   const { t } = useTranslation('common');
@@ -87,7 +97,7 @@ function HostsOverviewPanel({
 
   if (loading) {
     return (
-      <HomePanel title={t('overview.dashboard.hostsTitle')} className={className}>
+      <HomePanel title={t('overview.dashboard.hostsTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
         <SkeletonRows rows={3} />
       </HomePanel>
     );
@@ -95,17 +105,25 @@ function HostsOverviewPanel({
   if (items.length === 0) return null;
 
   const abnormal = items.filter(device => device.health !== 'ok').length;
+  const online = items.length - abnormal;
   const sorted = [...items]
     .sort((a, b) => {
       const rank = hostHealthRank[a.health] - hostHealthRank[b.health];
       return rank !== 0 ? rank : a.name.localeCompare(b.name);
     })
-    .slice(0, 8);
+    .slice(0, 30);
+
+  const hostMetrics = items.map(device => currentMetrics(device));
+  const avgCpu = averagePercent(hostMetrics.map(m => m?.cpu_percent));
+  const avgMem = averagePercent(hostMetrics.map(m => m?.memory_percent));
+  const avgDisk = averagePercent(hostMetrics.map(m => m?.disk_percent));
 
   return (
     <HomePanel
       title={t('overview.dashboard.hostsTitle')}
       count={items.length}
+      scrollHeight={scrollHeight}
+      scrollAt={scrollAt}
       className={className}
       action={
         <span className="flex items-center gap-3">
@@ -158,6 +176,23 @@ function HostsOverviewPanel({
           );
         })}
       </ul>
+      {items.length > sorted.length ? (
+        <CardSummary>
+          <span className="tabular-nums">{t('overview.dashboard.listTruncated', { shown: sorted.length, total: items.length })}</span>
+        </CardSummary>
+      ) : sorted.length <= 5 ? (
+        <CardSummary>
+          <span className="inline-flex items-center gap-1.5">
+            <Dot tone={abnormal > 0 ? 'warn' : 'ok'} />
+            <span>
+              {abnormal === 0
+                ? t('overview.dashboard.hostsSummaryAllOk', { total: items.length })
+                : t('overview.dashboard.hostsSummaryPartial', { online, total: items.length, abnormal })}
+            </span>
+          </span>
+          <span className="tabular-nums">{t('overview.dashboard.avgUsage', { cpu: avgCpu, mem: avgMem, disk: avgDisk })}</span>
+        </CardSummary>
+      ) : null}
     </HomePanel>
   );
 }
@@ -166,11 +201,15 @@ function SecurityFindingsPanel({
   items,
   total,
   loading,
+  scrollHeight,
+  scrollAt,
   className,
 }: {
   items: Finding[];
   total: number;
   loading: boolean;
+  scrollHeight?: PanelHeight;
+  scrollAt?: PanelHeightBreak;
   className?: string;
 }) {
   const { t } = useTranslation('common');
@@ -179,7 +218,7 @@ function SecurityFindingsPanel({
 
   if (loading) {
     return (
-      <HomePanel title={t('overview.dashboard.securityFindingsTitle')} className={className}>
+      <HomePanel title={t('overview.dashboard.securityFindingsTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
         <SkeletonRows rows={3} />
       </HomePanel>
     );
@@ -187,11 +226,14 @@ function SecurityFindingsPanel({
   if (items.length === 0) return null;
 
   const sorted = [...items].sort((a, b) => levelRank[a.level] - levelRank[b.level]);
+  const highRisk = sorted.filter(f => f.level === 'critical' || f.level === 'high').length;
 
   return (
     <HomePanel
       title={t('overview.dashboard.securityFindingsTitle')}
       count={total}
+      scrollHeight={scrollHeight}
+      scrollAt={scrollAt}
       className={className}
       action={
         <Link to="/security" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
@@ -236,6 +278,18 @@ function SecurityFindingsPanel({
           );
         })}
       </ul>
+      {total > sorted.length ? (
+        <CardSummary>
+          <span className="tabular-nums">{t('overview.dashboard.listTruncated', { shown: sorted.length, total })}</span>
+        </CardSummary>
+      ) : sorted.length <= 4 ? (
+        <CardSummary>
+          <span className="tabular-nums">{t('overview.dashboard.findingsSummary', { total })}</span>
+          {highRisk > 0 && (
+            <span className="tabular-nums text-warn">{t('overview.dashboard.findingsHighRisk', { count: highRisk })}</span>
+          )}
+        </CardSummary>
+      ) : null}
     </HomePanel>
   );
 }
@@ -244,18 +298,22 @@ function MiddlewareOverviewPanel({
   items,
   total,
   loading,
+  scrollHeight,
+  scrollAt,
   className,
 }: {
   items: MiddlewareInstance[];
   total: number;
   loading: boolean;
+  scrollHeight?: PanelHeight;
+  scrollAt?: PanelHeightBreak;
   className?: string;
 }) {
   const { t } = useTranslation(['common', 'topology']);
 
   if (loading) {
     return (
-      <HomePanel title={t('common:overview.dashboard.middlewareTitle')} className={className}>
+      <HomePanel title={t('common:overview.dashboard.middlewareTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
         <SkeletonRows rows={3} />
       </HomePanel>
     );
@@ -269,12 +327,18 @@ function MiddlewareOverviewPanel({
       if (a.stale !== b.stale) return a.stale ? -1 : 1;
       return a.name.localeCompare(b.name);
     })
-    .slice(0, 6);
+    .slice(0, 30);
+
+  const up = sorted.filter(item => item.liveness === 'up').length;
+  const down = sorted.filter(item => item.liveness === 'down').length;
+  const unknown = sorted.length - up - down;
 
   return (
     <HomePanel
       title={t('common:overview.dashboard.middlewareTitle')}
       count={total}
+      scrollHeight={scrollHeight}
+      scrollAt={scrollAt}
       className={className}
       action={
         <Link to="/devices/middleware" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
@@ -317,6 +381,15 @@ function MiddlewareOverviewPanel({
           );
         })}
       </ul>
+      {total > sorted.length ? (
+        <CardSummary>
+          <span className="tabular-nums">{t('common:overview.dashboard.listTruncated', { shown: sorted.length, total })}</span>
+        </CardSummary>
+      ) : sorted.length <= 5 ? (
+        <CardSummary>
+          <span className="tabular-nums">{t('common:overview.dashboard.middlewareSummary', { up, down, unknown })}</span>
+        </CardSummary>
+      ) : null}
     </HomePanel>
   );
 }
@@ -333,7 +406,17 @@ function changeTarget(change: Change, role?: string): string | null {
   return null;
 }
 
-function AssetChangesPanel({ changes, className }: { changes: Change[]; className?: string }) {
+function AssetChangesPanel({
+  changes,
+  scrollHeight,
+  scrollAt,
+  className,
+}: {
+  changes: Change[];
+  scrollHeight?: PanelHeight;
+  scrollAt?: PanelHeightBreak;
+  className?: string;
+}) {
   const { t } = useTranslation(['common', 'home']);
   const timezone = useTimezone();
   const auditActionName = useAuditActionName();
@@ -342,7 +425,7 @@ function AssetChangesPanel({ changes, className }: { changes: Change[]; classNam
   if (changes.length === 0) return null;
 
   return (
-    <HomePanel title={t('common:overview.dashboard.recentAssetChanges')} className={className}>
+    <HomePanel title={t('common:overview.dashboard.recentAssetChanges')} scrollHeight={scrollHeight} scrollAt={scrollAt} className={className}>
       <ul className="py-1.5">
         {changes.map(change => {
           const to = changeTarget(change, role);
@@ -380,6 +463,11 @@ function AssetChangesPanel({ changes, className }: { changes: Change[]; classNam
           );
         })}
       </ul>
+      {changes.length <= 5 && (
+        <CardSummary>
+          <span className="tabular-nums">{t('common:overview.dashboard.changesSummary', { count: changes.length })}</span>
+        </CardSummary>
+      )}
     </HomePanel>
   );
 }
@@ -410,15 +498,15 @@ export function AssetsDashboard({
     placeholderData: keepPreviousData,
   });
   const findingsQuery = useQuery({
-    queryKey: ['host-security', 'findings', 'status=open&limit=6'],
-    queryFn: () => api<{ total: number; items: Finding[] }>('/host-security/findings?status=open&limit=6'),
+    queryKey: ['host-security', 'findings', 'status=open&limit=20'],
+    queryFn: () => api<{ total: number; items: Finding[] }>('/host-security/findings?status=open&limit=20'),
     enabled: hasSecurity,
     placeholderData: keepPreviousData,
   });
 
   const assetChanges = (changes ?? [])
     .filter(change => assetChangePrefixes.some(prefix => change.action.startsWith(prefix)))
-    .slice(0, 6);
+    .slice(0, 20);
 
   const hostItems = devicesQuery.data?.items ?? [];
   const hostsLoading = hasHosts && devicesQuery.isPending && !devicesQuery.data;
@@ -439,14 +527,17 @@ export function AssetsDashboard({
 
   const spanLast = panelCount === 3;
   const lastPanelKey = showChanges ? 'changes' : showMiddleware ? 'middleware' : showHosts ? 'hosts' : 'security';
+  const isFullRow = (key: string) => panelCount === 1 || (spanLast && lastPanelKey === key);
 
   return (
-    <div className={cx('grid grid-cols-1 gap-4', panelCount > 1 && 'xl:grid-cols-2 xl:items-start')}>
+    <div className={cx('grid grid-cols-1 gap-4', panelCount > 1 && 'xl:grid-cols-2')}>
       {showSecurity && (
         <SecurityFindingsPanel
           items={findingItems}
           total={findingsQuery.data?.total ?? findingItems.length}
           loading={findingsLoading}
+          scrollHeight="md"
+          scrollAt={isFullRow('security') ? 'max' : 'xl'}
           className={spanLast && lastPanelKey === 'security' ? 'xl:col-span-2' : undefined}
         />
       )}
@@ -454,6 +545,8 @@ export function AssetsDashboard({
         <HostsOverviewPanel
           items={hostItems}
           loading={hostsLoading}
+          scrollHeight="md"
+          scrollAt={isFullRow('hosts') ? 'max' : 'xl'}
           className={spanLast && lastPanelKey === 'hosts' ? 'xl:col-span-2' : undefined}
         />
       )}
@@ -462,12 +555,16 @@ export function AssetsDashboard({
           items={middlewareItems}
           total={middlewareQuery.data?.total ?? middlewareItems.length}
           loading={middlewareLoading}
+          scrollHeight="md"
+          scrollAt={isFullRow('middleware') ? 'max' : 'xl'}
           className={spanLast && lastPanelKey === 'middleware' ? 'xl:col-span-2' : undefined}
         />
       )}
       {showChanges && (
         <AssetChangesPanel
           changes={assetChanges}
+          scrollHeight="md"
+          scrollAt={isFullRow('changes') ? 'max' : 'xl'}
           className={spanLast && lastPanelKey === 'changes' ? 'xl:col-span-2' : undefined}
         />
       )}

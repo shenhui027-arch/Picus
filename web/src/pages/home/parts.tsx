@@ -1,7 +1,7 @@
 import { CircleCheck, TriangleAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Count, InfoTip, Tooltip, type Tone } from '../../ui';
+import { Button, Count, InfoTip, panelHeightClass, ScrollFade, Tooltip, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 
 /**
@@ -25,7 +25,7 @@ export function Dot({ tone, className }: { tone: Tone; className?: string }) {
 }
 
 /** One block of the page: a title row with an optional count, a quiet warning and a link, then the content. */
-export function HomePanel({ title, hint, count, warning, action, className, children, id }: {
+export function HomePanel({ title, hint, count, warning, action, footer, scrollHeight, scrollAt = 'always', className, children, id }: {
   title: string;
   /** What the block covers, behind an info mark beside the title. */
   hint?: string;
@@ -33,13 +33,25 @@ export function HomePanel({ title, hint, count, warning, action, className, chil
   /** Something in this block could not be read; the rest is shown as usual. */
   warning?: string;
   action?: ReactNode;
+  footer?: ReactNode;
+  scrollHeight?: PanelHeight;
+  scrollAt?: PanelHeightBreak;
   className?: string;
   id?: string;
   children: ReactNode;
 }) {
   return (
-    <section id={id} aria-label={title} className={cx('@container flex min-w-0 scroll-mt-4 flex-col rounded-[10px] border border-line bg-panel', className)}>
-      <div className="flex min-h-[46px] flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-panel-2 px-4 py-2">
+    <section
+      id={id}
+      aria-label={title}
+      className={cx(
+        '@container flex min-w-0 scroll-mt-4 flex-col rounded-[10px] border border-line bg-panel',
+        scrollHeight && 'overflow-hidden',
+        scrollHeight && panelHeightClass(scrollHeight, scrollAt),
+        className,
+      )}
+    >
+      <div className={cx('flex min-h-[46px] flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-panel-2 px-4 py-2', scrollHeight && 'shrink-0')}>
         <h2 className="text-sm font-semibold">{title}</h2>
         {hint && <InfoTip>{hint}</InfoTip>}
         {count !== undefined && count > 0 && <Count value={count} className="text-xs text-dim" />}
@@ -52,7 +64,8 @@ export function HomePanel({ title, hint, count, warning, action, className, chil
         )}
         {action && <div className="ml-auto flex items-center">{action}</div>}
       </div>
-      {children}
+      {scrollHeight ? <ScrollFade>{children}</ScrollFade> : children}
+      {footer && <div className="shrink-0">{footer}</div>}
     </section>
   );
 }
@@ -61,6 +74,15 @@ export function HomePanel({ title, hint, count, warning, action, className, chil
 export function PanelFooter({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div className={cx('mt-auto flex items-center justify-between gap-2 border-t border-panel-2 px-4 py-2 text-xs', className)}>
+      {children}
+    </div>
+  );
+}
+
+/** Compact summary strip anchored to the bottom of a fixed-height card when data is sparse or capped. */
+export function CardSummary({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={cx('mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-panel-2/70 bg-bg/25 px-4 py-2 text-xs text-dim', className)}>
       {children}
     </div>
   );

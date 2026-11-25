@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatAgo, formatDuration, formatNumber } from '../../lib/format';
-import { useArrivals } from '../../ui';
+import { useArrivals, type PanelHeight, type PanelHeightBreak } from '../../ui';
 import { cx } from '../../ui/cx';
 import { RiskBadge, useActionName } from '../actions/parts';
 import { incidentTitle, SeverityBadge } from '../incidents/parts';
@@ -95,9 +95,11 @@ function Lines({ item }: { item: TodoItem }) {
   );
 }
 
-export function TodoPanel({ query, activeFollowup, className, id }: {
+export function TodoPanel({ query, activeFollowup, scrollHeight, scrollAt, className, id }: {
   query: UseQueryResult<HomeTodo>;
   activeFollowup?: { awaitingReview: number; unassigned: number };
+  scrollHeight?: PanelHeight;
+  scrollAt?: PanelHeightBreak;
   className?: string;
   id?: string;
 }) {
@@ -109,7 +111,9 @@ export function TodoPanel({ query, activeFollowup, className, id }: {
     ? actionableOrder.flatMap(name => (data.items ?? []).filter(item => sourceOf[item.kind] === name))
     : undefined;
   const requestItems = data ? (data.items ?? []).filter(item => sourceOf[item.kind] === 'requests') : [];
-  const visibleItems = orderedItems ? (open ? orderedItems : orderedItems.slice(0, maxVisible)) : undefined;
+  const visibleItems = orderedItems
+    ? (scrollHeight || open ? orderedItems : orderedItems.slice(0, maxVisible))
+    : undefined;
   const arrived = useArrivals(visibleItems?.map(key));
   const { rows, done } = useDepartures(visibleItems, key);
   const sources = data?.sources ?? [];
@@ -131,9 +135,9 @@ export function TodoPanel({ query, activeFollowup, className, id }: {
         return sourceTotal > sourceShown;
       })
     : [];
-  const canExpand = (orderedItems?.length ?? 0) > maxVisible;
+  const canExpand = !scrollHeight && (orderedItems?.length ?? 0) > maxVisible;
   const singleOverflowSource = overflowSources.length === 1 ? overflowSources[0] : null;
-  const showExpandFooter = !singleOverflowSource && (open || (canExpand && hiddenCount > 0));
+  const showExpandFooter = !scrollHeight && !singleOverflowSource && (open || (canExpand && hiddenCount > 0));
 
   const groups = actionableOrder
     .map(name => ({ name, rows: rows.filter(row => sourceOf[row.item.kind] === name), total: actionableSources.find(source => source.name === name)?.total ?? 0 }))
@@ -144,13 +148,40 @@ export function TodoPanel({ query, activeFollowup, className, id }: {
   );
   const visibleRequests = requestItems.slice(0, 3);
 
+  const overflowFooter = singleOverflowSource && hiddenCount > 0 ? (
+    <PanelFooter>
+      <span className="tabular-nums text-dim">{t('moreCount', { count: hiddenCount })}</span>
+      <Link
+        to={sourceList[singleOverflowSource]}
+        className={cx(panelLink, 'inline-flex items-center gap-0.5 text-xs whitespace-nowrap')}
+      >
+        <span>{t('viewAll')}</span>
+        <ChevronRight size={13} aria-hidden />
+      </Link>
+    </PanelFooter>
+  ) : showExpandFooter ? (
+    <PanelFooter className={open ? 'justify-end' : undefined}>
+      {!open && <span className="tabular-nums text-dim">{t('moreCount', { count: hiddenCount })}</span>}
+      <button
+        type="button"
+        onClick={() => setOpen(value => !value)}
+        className={cx(panelLink, 'text-xs whitespace-nowrap')}
+      >
+        {open ? t('changes.less') : t('viewAll')}
+      </button>
+    </PanelFooter>
+  ) : undefined;
+
   return (
     <HomePanel
       id={id}
       title={t('todo.title')}
       count={data ? total : undefined}
+      scrollHeight={scrollHeight}
+      scrollAt={scrollAt}
+      footer={scrollHeight && singleOverflowSource && hiddenCount > 0 ? overflowFooter : undefined}
       warning={failed.length > 0 ? t('todo.sourcesFailed', { sources: failed.join(t('todo.listSeparator')) }) : data && query.isError ? t('stale') : undefined}
-      action={open ? (
+      action={!scrollHeight && open ? (
         <button type="button" onClick={() => setOpen(false)} className={cx(panelLink, 'text-xs')}>
           {t('changes.less')}
         </button>
@@ -206,41 +237,19 @@ export function TodoPanel({ query, activeFollowup, className, id }: {
                         ))}
                       </ul>
                       {/* The source's total counts what each kind lists only in part (unclaimed and mine share one). */}
-                      {group.total > listed && !singleOverflowSource && (open || !canExpand) && (
+                      {group.total > listed && !singleOverflowSource && (scrollHeight || open || !canExpand) && (
                         <Link to={sourceList[group.name]} className={cx(panelLink, 'mx-4 mt-0.5 block w-fit text-xs')}>{t('todo.more', { count: group.total - listed })}</Link>
                       )}
                     </section>
                   );
                 })}
               </div>
-              {singleOverflowSource && hiddenCount > 0 ? (
-                <PanelFooter>
-                  <span className="tabular-nums text-dim">{t('moreCount', { count: hiddenCount })}</span>
-                  <Link
-                    to={sourceList[singleOverflowSource]}
-                    className={cx(panelLink, 'inline-flex items-center gap-0.5 text-xs whitespace-nowrap')}
-                  >
-                    <span>{t('viewAll')}</span>
-                    <ChevronRight size={13} aria-hidden />
-                  </Link>
-                </PanelFooter>
-              ) : showExpandFooter ? (
-                <PanelFooter className={open ? 'justify-end' : undefined}>
-                  {!open && <span className="tabular-nums text-dim">{t('moreCount', { count: hiddenCount })}</span>}
-                  <button
-                    type="button"
-                    onClick={() => setOpen(value => !value)}
-                    className={cx(panelLink, 'text-xs whitespace-nowrap')}
-                  >
-                    {open ? t('changes.less') : t('viewAll')}
-                  </button>
-                </PanelFooter>
-              ) : null}
+              {!scrollHeight && overflowFooter}
             </div>
           )}
 
           {visibleRequests.length > 0 && (
-            <section aria-label={t('todo.fyiHeading')} className="border-t border-panel-2 bg-bg/25 py-1.5">
+            <section aria-label={t('todo.fyiHeading')} className="mt-auto border-t border-panel-2 bg-bg/25 py-1.5">
               <div className="flex items-center justify-between gap-2 px-4 pb-0.5 pt-1 text-xs text-dim">
                 <span className="font-medium">{t('todo.fyiHeading')}</span>
                 <span className="tabular-nums">{formatNumber(requestsTotal)}</span>

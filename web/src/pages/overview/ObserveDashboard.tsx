@@ -6,10 +6,10 @@ import { Link, useNavigate } from 'react-router';
 import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration, formatNumber } from '../../lib/format';
-import { Ago, StatusPill, Tooltip, type Tone } from '../../ui';
+import { Ago, StatusPill, Tooltip, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useHomeIncidents, type ActiveIncident, type Change } from '../home/api';
-import { Dot, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
+import { CardSummary, Dot, HomePanel, panelLink, SkeletonRows, useAuditActionName } from '../home/parts';
 import { incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
 import { useTimezone } from '../incidents/time';
 import { defaultRangeSeconds, formatDuration as formatLatency, formatPercent, useTimeRange } from '../telemetry/common';
@@ -48,7 +48,7 @@ const sparkColors: Partial<Record<ServiceStatus, string>> = {
   idle: 'stroke-line-strong',
 };
 
-const maxServicesShown = 8;
+const maxServicesShown = 30;
 const maxNodesPerLayer = 4;
 const emptyGraphQuery: GraphQuery = {};
 const observeChangePrefixes = ['topology.', 'datasource.', 'alertrule.'];
@@ -89,17 +89,21 @@ function ServicesHealthPanel({
   total,
   loading,
   pageByIdentity,
+  scrollHeight,
+  scrollAt,
 }: {
   items: ServiceSummary[];
   total: number;
   loading: boolean;
   pageByIdentity: Map<string, number>;
+  scrollHeight?: PanelHeight;
+  scrollAt?: PanelHeightBreak;
 }) {
   const { t } = useTranslation(['common', 'telemetry']);
 
   if (loading) {
     return (
-      <HomePanel title={t('common:overview.dashboard.servicesTitle')}>
+      <HomePanel title={t('common:overview.dashboard.servicesTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt}>
         <SkeletonRows rows={4} />
       </HomePanel>
     );
@@ -117,6 +121,9 @@ function ServicesHealthPanel({
     .slice(0, maxServicesShown);
 
   const abnormalCount = items.filter(item => item.status === 'down' || item.status === 'degraded').length;
+  const okCount = sorted.filter(item => item.status === 'ok').length;
+  const shownAbnormal = sorted.filter(item => item.status === 'down' || item.status === 'degraded').length;
+  const otherCount = Math.max(0, sorted.length - okCount - shownAbnormal);
   const formatRps = (rps: number) =>
     t('telemetry:services.rate', {
       value: rps < 0.1 ? formatNumber(rps, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : formatNumber(rps, { maximumFractionDigits: 1 }),
@@ -126,6 +133,8 @@ function ServicesHealthPanel({
     <HomePanel
       title={t('common:overview.dashboard.servicesTitle')}
       count={total}
+      scrollHeight={scrollHeight}
+      scrollAt={scrollAt}
       action={
         <span className="flex items-center gap-3">
           {abnormalCount > 0 && (
@@ -196,6 +205,15 @@ function ServicesHealthPanel({
           );
         })}
       </ul>
+      {total > sorted.length ? (
+        <CardSummary>
+          <span className="tabular-nums">{t('common:overview.dashboard.listTruncated', { shown: sorted.length, total })}</span>
+        </CardSummary>
+      ) : sorted.length <= 5 ? (
+        <CardSummary>
+          <span className="tabular-nums">{t('common:overview.dashboard.servicesSummary', { ok: okCount, abnormal: shownAbnormal, other: otherCount })}</span>
+        </CardSummary>
+      ) : null}
     </HomePanel>
   );
 }
@@ -339,13 +357,23 @@ function buildTopologyLayout(rawNodes: TopoNode[], rawEdges: TopoEdge[]): Topolo
   return { svgWidth, svgHeight, rowHeight, layerRows, drawnEdges, totalNodes: visibleNodes.length, totalEdges: visibleEdges.length };
 }
 
-function MiniTopologyPanel({ layout, loading }: { layout: TopologyLayout | null; loading: boolean }) {
+function MiniTopologyPanel({
+  layout,
+  loading,
+  scrollHeight,
+  scrollAt,
+}: {
+  layout: TopologyLayout | null;
+  loading: boolean;
+  scrollHeight?: PanelHeight;
+  scrollAt?: PanelHeightBreak;
+}) {
   const { t } = useTranslation(['common', 'topology']);
   const navigate = useNavigate();
 
   if (loading) {
     return (
-      <HomePanel title={t('common:overview.dashboard.topologyTitle')}>
+      <HomePanel title={t('common:overview.dashboard.topologyTitle')} scrollHeight={scrollHeight} scrollAt={scrollAt}>
         <SkeletonRows rows={3} />
       </HomePanel>
     );
@@ -355,6 +383,8 @@ function MiniTopologyPanel({ layout, loading }: { layout: TopologyLayout | null;
   return (
     <HomePanel
       title={t('common:overview.dashboard.topologyTitle')}
+      scrollHeight={scrollHeight}
+      scrollAt={scrollAt}
       action={
         <span className="flex items-center gap-3">
           <span className="hidden text-xs tabular-nums text-dim sm:inline">
@@ -370,12 +400,12 @@ function MiniTopologyPanel({ layout, loading }: { layout: TopologyLayout | null;
         </span>
       }
     >
-      <div className="px-3 pb-2.5 pt-2">
+      <div className="flex flex-1 flex-col justify-between px-3 pb-2.5 pt-2">
         <svg
           role="img"
           aria-label={t('common:overview.dashboard.topologyTitle')}
           viewBox={`0 0 ${layout.svgWidth} ${layout.svgHeight}`}
-          className="block h-auto w-full select-none"
+          className="my-auto block h-auto w-full select-none"
         >
           {layout.layerRows.map((row, idx) => {
             const colors = layerCssVar[row.layer];
@@ -504,9 +534,13 @@ function MiniTopologyPanel({ layout, loading }: { layout: TopologyLayout | null;
 function ObserveActivityPanel({
   activeIncidents,
   observeChanges,
+  scrollHeight,
+  scrollAt,
 }: {
   activeIncidents: ActiveIncident[];
   observeChanges: Change[];
+  scrollHeight?: PanelHeight;
+  scrollAt?: PanelHeightBreak;
 }) {
   const { t } = useTranslation(['common', 'home']);
   const { t: ti } = useTranslation('incidents');
@@ -519,6 +553,8 @@ function ObserveActivityPanel({
     <HomePanel
       title={activeIncidents.length > 0 ? t('common:overview.dashboard.activeIncidents') : t('common:overview.dashboard.recentObserveChanges')}
       count={activeIncidents.length > 0 ? activeIncidents.length : undefined}
+      scrollHeight={scrollHeight}
+      scrollAt={scrollAt}
       action={
         activeIncidents.length > 0 && (
           <Link to="/incidents" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
@@ -644,27 +680,87 @@ export function ObserveDashboard({
     .filter(change => observeChangePrefixes.some(prefix => change.action.startsWith(prefix)))
     .slice(0, 4);
   const showActivity = activeIncidents.length > 0 || observeChanges.length > 0;
-  const showRight = showTopology || showActivity;
 
-  if (!showServices && !showRight) return null;
+  if (!showServices && !showTopology && !showActivity) return null;
 
-  return (
-    <div className={cx('grid grid-cols-1 gap-4', showServices && showRight && 'xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] xl:items-start')}>
-      {showServices && (
-        <div className="min-w-0">
+  if (showServices && showTopology) {
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+          <div className="min-w-0">
+            <ServicesHealthPanel
+              items={serviceItems}
+              total={servicesQuery.data?.total ?? serviceItems.length}
+              loading={servicesLoading}
+              pageByIdentity={pageByIdentity}
+              scrollHeight="lg"
+              scrollAt="xl"
+            />
+          </div>
+          <div className="min-w-0">
+            <MiniTopologyPanel layout={topoLayout} loading={topoLoading} scrollHeight="lg" scrollAt="xl" />
+          </div>
+        </div>
+        {showActivity && (
+          <ObserveActivityPanel
+            activeIncidents={activeIncidents}
+            observeChanges={observeChanges}
+            scrollHeight="sm"
+            scrollAt="max"
+          />
+        )}
+      </div>
+    );
+  }
+
+  if ((showServices || showTopology) && showActivity) {
+    return (
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        {showServices && (
           <ServicesHealthPanel
             items={serviceItems}
             total={servicesQuery.data?.total ?? serviceItems.length}
             loading={servicesLoading}
             pageByIdentity={pageByIdentity}
+            scrollHeight="md"
+            scrollAt="xl"
           />
-        </div>
+        )}
+        {showTopology && (
+          <MiniTopologyPanel layout={topoLayout} loading={topoLoading} scrollHeight="md" scrollAt="xl" />
+        )}
+        <ObserveActivityPanel
+          activeIncidents={activeIncidents}
+          observeChanges={observeChanges}
+          scrollHeight="md"
+          scrollAt="xl"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-w-0">
+      {showServices && (
+        <ServicesHealthPanel
+          items={serviceItems}
+          total={servicesQuery.data?.total ?? serviceItems.length}
+          loading={servicesLoading}
+          pageByIdentity={pageByIdentity}
+          scrollHeight="lg"
+          scrollAt="max"
+        />
       )}
-      {showRight && (
-        <div className="flex min-w-0 flex-col gap-4">
-          {showTopology && <MiniTopologyPanel layout={topoLayout} loading={topoLoading} />}
-          {showActivity && <ObserveActivityPanel activeIncidents={activeIncidents} observeChanges={observeChanges} />}
-        </div>
+      {showTopology && (
+        <MiniTopologyPanel layout={topoLayout} loading={topoLoading} scrollHeight="lg" scrollAt="max" />
+      )}
+      {showActivity && (
+        <ObserveActivityPanel
+          activeIncidents={activeIncidents}
+          observeChanges={observeChanges}
+          scrollHeight="sm"
+          scrollAt="max"
+        />
       )}
     </div>
   );

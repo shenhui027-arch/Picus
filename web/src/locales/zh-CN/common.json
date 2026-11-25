@@ -238,7 +238,18 @@
       "toolsCount_one": "{{count}} 个工具",
       "toolsCount_other": "{{count}} 个工具",
       "usedCount_one": "用过 {{count}} 次",
-      "usedCount_other": "用过 {{count}} 次"
+      "usedCount_other": "用过 {{count}} 次",
+      "hostsSummaryAllOk": "全部 {{total}} 台主机在线",
+      "hostsSummaryPartial": "在线 {{online}}/{{total}} 台 · 异常 {{abnormal}} 台",
+      "avgUsage": "均值 CPU {{cpu}} · 内存 {{mem}} · 磁盘 {{disk}}",
+      "listTruncated": "显示前 {{shown}} 项，共 {{total}} 项",
+      "findingsSummary": "共 {{total}} 条待处理发现",
+      "findingsHighRisk": "含严重/高危 {{count}} 条",
+      "middlewareSummary": "正常 {{up}} · 异常 {{down}} · 未知 {{unknown}}",
+      "changesSummary": "近 7 天共 {{count}} 条资产变更",
+      "approvalsSummary": "共 {{total}} 项待您审批",
+      "timelineSummary": "最近共 {{count}} 条运行与操作记录",
+      "servicesSummary": "正常 {{ok}} · 异常 {{abnormal}} · 其余 {{other}}"
     }
   },
   "coming": "这个页面还没有实现",

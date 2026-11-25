@@ -42,17 +42,25 @@ function MetricPanelCard({ panel, sel, range, refreshSeq, onClose }: { panel: Me
 
   let body;
   if (result.isError) {
-    body = <EmptyState tone="bad" title={errorMessage(result.error)} action={<Button size="sm" onClick={() => void result.refetch()}>{t('common.retry')}</Button>} />;
+    body = (
+      <div className="flex flex-1 items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
+        <EmptyState compact tone="bad" title={errorMessage(result.error)} action={<Button size="sm" onClick={() => void result.refetch()}>{t('common.retry')}</Button>} />
+      </div>
+    );
   } else if (!result.data) {
     body = <div className="px-4 pb-4 pt-3"><Skeleton height={chartHeight} /></div>;
   } else if (!hasPoints) {
-    body = <EmptyState title={t('metrics.noData')} />;
+    body = (
+      <div className="flex flex-1 items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
+        <EmptyState compact title={t('metrics.noData')} />
+      </div>
+    );
   } else {
     body = <TimeSeriesChart title={title} series={series} unit={panel.unit} range={range} height={chartHeight} syncKey="metrics-grid" />;
   }
 
   return (
-    <section className={`min-w-0 rounded-[10px] border border-line bg-panel ${onClose ? 'ui-reveal col-span-full' : ''}`}>
+    <section className={`flex min-w-0 flex-col rounded-[10px] border border-line bg-panel ${onClose ? 'ui-reveal col-span-full' : ''}`}>
       <div className="flex items-center gap-2 border-b border-panel-2 py-2 pl-3.5 pr-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">

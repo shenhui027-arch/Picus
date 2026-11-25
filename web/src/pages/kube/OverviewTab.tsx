@@ -3,9 +3,10 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { Swap } from '../../ui';
+import { Swap, type PanelHeight, type PanelHeightBreak } from '../../ui';
 import { cx } from '../../ui/cx';
 import { formatBytes } from '../devices/format';
+import { HomePanel } from '../home/parts';
 import { useOverview, workloadKinds, type Cluster, type Overview, type Reason, type WorkloadKind } from './api';
 import { Age, Dot, PodStatus, Ratio, Restarts, StaleNote, ViewError, WorkloadStatus, useReasonText } from './parts';
 import { subjectOf, useDrawer } from './url';
@@ -27,12 +28,12 @@ export function OverviewTab({ cluster }: { cluster: Cluster }) {
       {overview.isError && <StaleNote error={overview.error} className="rounded-lg border border-bad-line px-3 py-2" />}
       <Stats data={overview.data} />
       <div className="grid gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <WorkloadHealth cluster={cluster.id} data={overview.data} />
-        <UnhealthyWorkloads data={overview.data} />
+        <WorkloadHealth cluster={cluster.id} data={overview.data} scrollHeight="sm" scrollAt="xl" />
+        <UnhealthyWorkloads data={overview.data} scrollHeight="sm" scrollAt="xl" />
       </div>
-      <div className="grid items-start gap-4 xl:grid-cols-2">
-        <RestartingPods data={overview.data} />
-        <Warnings cluster={cluster.id} data={overview.data} />
+      <div className="grid gap-4 xl:grid-cols-2">
+        <RestartingPods data={overview.data} scrollHeight="md" scrollAt="xl" />
+        <Warnings cluster={cluster.id} data={overview.data} scrollHeight="md" scrollAt="xl" />
       </div>
     </div>
   );
@@ -115,26 +116,17 @@ function Stats({ data }: { data: Overview }) {
   );
 }
 
-function Panel({ title, count, action, partial, children }: { title: string; count?: number | null; action?: ReactNode; partial?: boolean; children: ReactNode }) {
-  const { t } = useTranslation('kube');
-  return (
-    <section className="flex min-w-0 flex-col rounded-[10px] border border-line bg-panel">
-      <div className="flex items-center gap-2 border-b border-panel-2 px-4 py-2.5">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        {count !== undefined && count !== null && <span className="text-xs tabular-nums text-dim">{formatNumber(count)}</span>}
-        {action && <div className="ml-auto">{action}</div>}
-      </div>
-      {children}
-      {partial && <div className="border-t border-panel-2 px-4 py-2"><Missing text={t('overview.partialList')} /></div>}
-    </section>
-  );
-}
-
-function WorkloadHealth({ cluster, data }: { cluster: number; data: Overview }) {
+function WorkloadHealth({ cluster, data, scrollHeight, scrollAt }: { cluster: number; data: Overview; scrollHeight?: PanelHeight; scrollAt?: PanelHeightBreak }) {
   const { t } = useTranslation('kube');
   const missing = useMissing(data);
+  const partial = cutOf(data, ...Object.values(kindResource));
   return (
-    <Panel title={t('overview.workloadHealth')} partial={cutOf(data, ...Object.values(kindResource))}>
+    <HomePanel
+      title={t('overview.workloadHealth')}
+      scrollHeight={scrollHeight}
+      scrollAt={scrollAt}
+      footer={partial ? <div className="border-t border-panel-2 px-4 py-2"><Missing text={t('overview.partialList')} /></div> : undefined}
+    >
       <ul className="flex flex-col py-1">
         {workloadKinds.map(kind => {
           const tally = data.workloads?.[kind];
@@ -164,7 +156,7 @@ function WorkloadHealth({ cluster, data }: { cluster: number; data: Overview }) 
           );
         })}
       </ul>
-    </Panel>
+    </HomePanel>
   );
 }
 
@@ -183,17 +175,23 @@ function RowButton({ onClick, children }: { onClick: () => void; children: React
 }
 
 function Quiet({ children }: { children: ReactNode }) {
-  return <p className="flex items-center gap-2 px-4 py-6 text-[13px] text-muted"><Dot tone="ok" />{children}</p>;
+  return <p className="flex flex-1 items-center gap-2 px-4 py-6 text-[13px] text-muted"><Dot tone="ok" />{children}</p>;
 }
 
-function UnhealthyWorkloads({ data }: { data: Overview }) {
+function UnhealthyWorkloads({ data, scrollHeight, scrollAt }: { data: Overview; scrollHeight?: PanelHeight; scrollAt?: PanelHeightBreak }) {
   const { t } = useTranslation('kube');
   const missing = useMissing(data);
   const drawer = useDrawer();
   const list = data.unhealthy;
   const partial = cutOf(data, ...Object.values(kindResource));
   return (
-    <Panel title={t('overview.unhealthy')} count={list?.length} partial={partial}>
+    <HomePanel
+      title={t('overview.unhealthy')}
+      count={list?.length}
+      scrollHeight={scrollHeight}
+      scrollAt={scrollAt}
+      footer={partial ? <div className="border-t border-panel-2 px-4 py-2"><Missing text={t('overview.partialList')} /></div> : undefined}
+    >
       {list === null ? <div className="px-4 py-4"><Missing text={missing(...Object.values(kindResource))} /></div>
         : list.length === 0 ? !partial && <Quiet>{t('overview.noUnhealthy')}</Quiet>
         : (
@@ -208,18 +206,24 @@ function UnhealthyWorkloads({ data }: { data: Overview }) {
             ))}
           </Rows>
         )}
-    </Panel>
+    </HomePanel>
   );
 }
 
-function RestartingPods({ data }: { data: Overview }) {
+function RestartingPods({ data, scrollHeight, scrollAt }: { data: Overview; scrollHeight?: PanelHeight; scrollAt?: PanelHeightBreak }) {
   const { t } = useTranslation('kube');
   const missing = useMissing(data);
   const drawer = useDrawer();
   const list = data.restarting;
   const partial = cutOf(data, 'pods');
   return (
-    <Panel title={t('overview.restarting')} count={list?.length} partial={partial}>
+    <HomePanel
+      title={t('overview.restarting')}
+      count={list?.length}
+      scrollHeight={scrollHeight}
+      scrollAt={scrollAt}
+      footer={partial ? <div className="border-t border-panel-2 px-4 py-2"><Missing text={t('overview.partialList')} /></div> : undefined}
+    >
       {list === null ? <div className="px-4 py-4"><Missing text={missing('pods')} /></div>
         : list.length === 0 ? !partial && <Quiet>{t('overview.noRestarting')}</Quiet>
         : (
@@ -234,21 +238,23 @@ function RestartingPods({ data }: { data: Overview }) {
             ))}
           </Rows>
         )}
-    </Panel>
+    </HomePanel>
   );
 }
 
-function Warnings({ cluster, data }: { cluster: number; data: Overview }) {
+function Warnings({ cluster, data, scrollHeight, scrollAt }: { cluster: number; data: Overview; scrollHeight?: PanelHeight; scrollAt?: PanelHeightBreak }) {
   const { t } = useTranslation('kube');
   const missing = useMissing(data);
   const drawer = useDrawer();
   const list = data.warnings;
   const partial = cutOf(data, 'events');
   return (
-    <Panel
-      partial={partial}
+    <HomePanel
       title={t('overview.warnings')}
-      count={data.warning_count}
+      count={data.warning_count ?? undefined}
+      scrollHeight={scrollHeight}
+      scrollAt={scrollAt}
+      footer={partial ? <div className="border-t border-panel-2 px-4 py-2"><Missing text={t('overview.partialList')} /></div> : undefined}
       action={<Link to={`/kube/${cluster}/events?type=Warning`} className="motion-fast text-xs text-accent-fg transition-colors hover:text-accent-text">{t('overview.allEvents')}</Link>}
     >
       {list === null ? <div className="px-4 py-4"><Missing text={missing('events')} /></div>
@@ -277,7 +283,7 @@ function Warnings({ cluster, data }: { cluster: number; data: Overview }) {
             })}
           </Rows>
         )}
-    </Panel>
+    </HomePanel>
   );
 }
 

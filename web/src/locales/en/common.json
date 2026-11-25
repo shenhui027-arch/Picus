@@ -238,7 +238,18 @@
       "toolsCount_one": "{{count}} tool",
       "toolsCount_other": "{{count}} tools",
       "usedCount_one": "Used {{count}} time",
-      "usedCount_other": "Used {{count}} times"
+      "usedCount_other": "Used {{count}} times",
+      "hostsSummaryAllOk": "All {{total}} hosts online",
+      "hostsSummaryPartial": "{{online}}/{{total}} online · {{abnormal}} abnormal",
+      "avgUsage": "Avg CPU {{cpu}} · Mem {{mem}} · Disk {{disk}}",
+      "listTruncated": "Showing top {{shown}} of {{total}}",
+      "findingsSummary": "{{total}} open findings total",
+      "findingsHighRisk": "{{count}} critical/high",
+      "middlewareSummary": "{{up}} up · {{down}} down · {{unknown}} unknown",
+      "changesSummary": "{{count}} asset changes in last 7 days",
+      "approvalsSummary": "{{total}} awaiting your approval",
+      "timelineSummary": "{{count}} recent runs and actions",
+      "servicesSummary": "{{ok}} healthy · {{abnormal}} abnormal · {{other}} other"
     }
   },
   "coming": "This page isn't built yet",
