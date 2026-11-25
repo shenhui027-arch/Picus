@@ -33,7 +33,28 @@
     "links_one": "{{count}} 條連線",
     "links_other": "{{count}} 條連線",
     "nodes_one": "{{count}} 個節點",
-    "nodes_other": "{{count}} 個節點"
+    "nodes_other": "{{count}} 個節點",
+    "abnormal_one": "{{count}} 異常",
+    "abnormal_other": "{{count}} 異常",
+    "edgeOnline": "Edge 線上",
+    "edgeOffline": "Edge 離線",
+    "unmanaged": "未納管",
+    "sectionService": "服務",
+    "sectionMiddleware": "中介軟體",
+    "sectionWorkload": "工作負載",
+    "sectionK8s": "K8s 工作負載",
+    "moreSection": "+{{count}}",
+    "lessSection": "收起",
+    "dockTitle": "已收納物件",
+    "dockHint": "離線、空負載主機及跨主機未歸屬元件收納於此，保持主機地圖清爽",
+    "dockEmptyHosts_one": "離線/空主機 ({{count}})",
+    "dockEmptyHosts_other": "離線/空主機 ({{count}})",
+    "dockShared_one": "跨主機/未歸屬 ({{count}})",
+    "dockShared_other": "跨主機/未歸屬 ({{count}})",
+    "dockStale": "已離線/過期",
+    "dockEmpty": "無活躍元件",
+    "dockExpand": "展開已收納物件",
+    "dockCollapse": "收起已收納物件"
   },
   "filter": {
     "application": "業務系統",
@@ -47,6 +68,7 @@
     "containers": "顯示容器",
     "showOffline": "顯示已斷開",
     "monitors": "採集關係",
+    "crossHostLinks": "常駐顯示跨機連線",
     "displayOptions": "顯示選項"
   },
   "chip": {

@@ -4,9 +4,8 @@ import zhCN from '../../locales/zh-CN/topology.json';
 import type { ActiveAlert } from '../incidents/api';
 import type { TopoNode } from './api';
 import { anomalySummaryText, computeAnomalySummary } from './anomaly';
-import { buildHostView, homes } from './hosts';
-import { layerOrder } from './labels';
-import { layoutFlow, layoutHosts, NODE_H, NODE_W, orderRegions, placeRow, routePath, splitRows, type FlowLink, type Layout, type LayoutItem, type Placed } from './layout';
+import { buildHostView, homes, MAX_SECTION_ITEMS } from './hosts';
+import { directCurvePath, HOST_CARD_W, INFRA_NODE_H, INFRA_NODE_W, layoutFlow, layoutHosts, NODE_H, NODE_W, orderRegions, PEER_H, placeRow, routePath, splitRows, type FlowLink, type HostSectionSpec, type Layout, type LayoutItem, type Placed } from './layout';
 import { sampleGraph } from './testdata';
 import { buildView, partitionFlowGraph, viewGraph } from './view';
 
@@ -32,14 +31,13 @@ function sampleFlow(cols = 10, shuffle = false) {
   return { graph, view, layout, place, byName };
 }
 
-function overlaps(positions: Map<string, Placed>): string[] {
-  const list = [...positions];
+function overlaps(positions: Map<string, Placed>, sizeOf = (_key: string) => ({ w: NODE_W, h: NODE_H })): string[] {
+  const list = [...positions].map(([key, position]) => ({ key, ...position, ...sizeOf(key) }));
   const found: string[] = [];
   for (let i = 0; i < list.length; i += 1) {
     for (let j = i + 1; j < list.length; j += 1) {
-      const [a, p] = list[i];
-      const [b, q] = list[j];
-      if (Math.abs(p.x - q.x) < NODE_W && Math.abs(p.y - q.y) < NODE_H) found.push(`${a}/${b}`);
+      const [p, q] = [list[i], list[j]];
+      if (p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h) found.push(`${p.key}/${q.key}`);
     }
   }
   return found;
@@ -231,14 +229,17 @@ describe('views', () => {
 });
 
 /** The sample estate's layered view (optionally of one machine), keyed by node name. */
-function sampleHosts(scope: string | null = null, shuffle = false) {
+function sampleHosts(scope: string | null = null, shuffle = false, showCrossLinks = false) {
   const graph = sampleGraph();
   const shown = viewGraph('infra', graph.nodes, graph.edges);
   const nodes = shuffle ? [...shown.nodes].reverse() : shown.nodes;
   const edges = shuffle ? [...shown.edges].reverse() : shown.edges;
   const byName = new Map(graph.nodes.map(node => [node.name, node.id]));
-  const view = buildHostView(nodes, edges, new Set(), scope === null ? null : byName.get(scope) ?? null);
-  const layout = layoutHosts(view.items, view.links, view.boxes.map(box => box.key), view.peers.map(box => box.key), 10);
+  const view = buildHostView(nodes, edges, new Set(), scope === null ? null : byName.get(scope) ?? null, { showCrossLinks });
+  const cardSections = new Map<string, HostSectionSpec[]>(
+    view.boxes.map(b => [b.key, b.sections.map(s => ({ key: s.key, layer: s.layer, total: s.total, hiddenCount: s.hidden.length, expanded: s.expanded }))]),
+  );
+  const layout = layoutHosts(view.items, view.links, view.boxes.map(box => box.key), view.peers.map(box => box.key), 10, 1.5, { gridCols: 3, cardSections });
   return { graph, view, layout, byName };
 }
 
@@ -269,108 +270,137 @@ describe('homes', () => {
 });
 
 describe('layoutHosts', () => {
-  it('draws every machine as a frame holding its nodes, and the rest beside them, without overlaps', () => {
+  it('draws every active host in an equal-width grid holding its components without overlaps', () => {
     const { view, layout } = sampleHosts();
-    expect(overlaps(layout.positions)).toEqual([]);
+    const list = [...layout.positions];
+    for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length; j += 1) {
+        const [, p] = list[i];
+        const [, q] = list[j];
+        expect(Math.abs(p.x - q.x) < INFRA_NODE_W && Math.abs(p.y - q.y) < INFRA_NODE_H).toBe(false);
+      }
+    }
     const frames = new Map((layout.frames ?? []).map(frame => [frame.key, frame]));
+    for (const box of view.boxes) {
+      expect(frames.get(box.key)?.width).toBe(HOST_CARD_W);
+    }
     for (const item of view.items) {
       const frame = frames.get(item.region)!;
       const at = at_(layout, item.key);
       expect(at.x).toBeGreaterThanOrEqual(frame.x);
-      expect(at.x + NODE_W).toBeLessThanOrEqual(frame.x + frame.width);
+      expect(at.x + INFRA_NODE_W).toBeLessThanOrEqual(frame.x + frame.width);
       expect(at.y).toBeGreaterThanOrEqual(frame.y);
-      expect(at.y + NODE_H).toBeLessThanOrEqual(frame.y + frame.height);
+      expect(at.y + INFRA_NODE_H).toBeLessThanOrEqual(frame.y + frame.height);
     }
-    // Frames do not overlap either.
-    const list = layout.frames ?? [];
-    for (let i = 0; i < list.length; i += 1) {
-      for (let j = i + 1; j < list.length; j += 1) {
-        const [a, b] = [list[i], list[j]];
+    // Frames do not overlap and frames in the same row align top and height.
+    const frameList = layout.frames ?? [];
+    for (let i = 0; i < frameList.length; i += 1) {
+      for (let j = i + 1; j < frameList.length; j += 1) {
+        const [a, b] = [frameList[i], frameList[j]];
         expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+        if (a.y === b.y) expect(a.height).toBe(b.height);
       }
     }
+    // Unassigned / multi-host nodes move into the bottom dock instead of a big SHARED canvas frame.
+    expect(view.dockShared.length).toBeGreaterThan(0);
+    expect(frameList.some(f => f.key === 'shared')).toBe(false);
   });
 
-  it('gives every frame its own bands, in layer order, each holding its layer’s nodes and no more room', () => {
-    const { view, layout } = sampleHosts();
-    const layerOf = new Map(view.items.map(item => [item.key, item.layer]));
-    for (const frame of layout.frames ?? []) {
-      const order = frame.bands.map(band => layerOrder.indexOf(band.layer));
-      expect([...order].sort((a, b) => a - b)).toEqual(order);
-      for (const band of frame.bands) {
-        const inside = view.items.filter(item => item.region === frame.key && layerOf.get(item.key) === band.layer);
-        expect(band.count).toBe(inside.length);
-        const bottoms = inside.map(item => at_(layout, item.key).y + NODE_H - frame.y);
-        for (const item of inside) expect(at_(layout, item.key).y - frame.y).toBeGreaterThanOrEqual(band.y);
-        // The band ends just below its last row.
-        expect(band.y + band.height - Math.max(...bottoms)).toBeLessThan(24);
-      }
+  it('filters offline components upfront and moves stale or empty hosts into dockHosts', () => {
+    const graph = sampleGraph();
+    const hostA = graph.nodes.find(n => n.name === 'host-a')!;
+    const hostAWorkloads = graph.edges.filter(e => e.relation === 'runs_on' && e.to === hostA.id).map(e => e.from);
+    for (const n of graph.nodes) {
+      if (hostAWorkloads.includes(n.id)) n.presence = { ...n.presence, state: 'disconnected' };
     }
-  });
+    const hostB = graph.nodes.find(n => n.name === 'host-b')!;
+    hostB.host = { ips: ['10.0.0.2'], primary_ip: '10.0.0.2', online: false, health: 'unknown', stale: true };
 
-  it('hides intra-host call lines by default in a tidy grid and reveals them when selecting a service or host', () => {
-    const { graph, view, layout } = sampleHosts();
-    // Default layered view omits intra-region edges so host frames show a clean type-sorted grid.
-    const sameRegionDrawn = view.drawn.filter(edge => view.regionOfKey.get(edge.source) === view.regionOfKey.get(edge.target));
-    expect(sameRegionDrawn).toHaveLength(0);
-
-    // Selecting a service reveals its intra-region edges without rearranging the cards in each frame.
-    const order = graph.nodes.find(n => n.name === 'order-service')!;
     const shown = viewGraph('infra', graph.nodes, graph.edges);
-    const expanded = buildHostView(shown.nodes, shown.edges, new Set(), null, order.id);
-    const expandedIntra = expanded.drawn.filter(edge => expanded.expandedEdgeIds.has(edge.id) && expanded.regionOfKey.get(edge.source) === expanded.regionOfKey.get(edge.target));
-    expect(expandedIntra.length).toBeGreaterThan(0);
-    const expandedLayout = layoutHosts(expanded.items, expanded.links, expanded.boxes.map(box => box.key), expanded.peers.map(box => box.key), 10);
-    for (const { key, region } of view.items) {
-      const before = at(layout, key);
-      const after = at(expandedLayout, key);
-      const beforeFrame = layout.frames!.find(frame => frame.key === region)!;
-      const afterFrame = expandedLayout.frames!.find(frame => frame.key === region)!;
-      expect({ x: after.x - afterFrame.x, y: after.y - afterFrame.y })
-        .toEqual({ x: before.x - beforeFrame.x, y: before.y - beforeFrame.y });
+    const view = buildHostView(shown.nodes, shown.edges, new Set(), null, { hideOffline: true });
+
+    // Offline components are completely excluded from host items and boxes.
+    for (const id of hostAWorkloads) {
+      expect(view.items.some(item => item.key === String(id))).toBe(false);
     }
+    expect(view.boxes.some(b => b.host.id === hostA.id)).toBe(false);
+    expect(view.boxes.some(b => b.host.id === hostB.id)).toBe(false);
+    expect(view.dockHosts.map(h => h.id)).toEqual(expect.arrayContaining([hostA.id, hostB.id]));
   });
 
-  it('merges the lines between two frames into one bundle that keeps every relation', () => {
-    const { view } = sampleHosts();
-    const bundles = view.drawn.filter(edge => edge.family === 'bundle');
+  it('folds same_machine_as child hosts into parent host k8s section with source host', () => {
+    const graph = sampleGraph();
+    const hostB = graph.nodes.find(n => n.name === 'host-b')!;
+    const k3sHost: TopoNode = {
+      ...hostB,
+      id: 960,
+      name: 'host-b-k3s',
+      same_machine_as: hostB.id,
+      host: { ips: ['10.0.0.2'], primary_ip: '10.0.0.2', edge_runtime: 'k8s', online: true, health: 'ok', stale: false },
+    };
+    const wl = graph.nodes.find(n => n.name === 'order-deploy')!;
+    graph.nodes.push(k3sHost);
+    graph.edges.push({ ...graph.edges[0], id: 'k3s-run', from: wl.id, to: k3sHost.id, relation: 'runs_on' });
+
+    const shown = viewGraph('infra', graph.nodes, graph.edges);
+    const view = buildHostView(shown.nodes, shown.edges, new Set(), null);
+
+    expect(view.boxes.some(b => b.host.id === k3sHost.id)).toBe(false);
+    expect(view.dockHosts.some(h => h.id === k3sHost.id)).toBe(false);
+    const boxB = view.boxes.find(b => b.host.id === hostB.id)!;
+    const k8sSec = boxB.sections.find(s => s.key === 'k8s');
+    expect(k8sSec).toBeDefined();
+    expect(k8sSec!.shown.some(n => n.id === wl.id)).toBe(true);
+    expect(k8sSec!.sourceHosts?.map(h => h.name)).toEqual(['host-b-k3s']);
+  });
+
+  it('sorts abnormal components first, caps each section at 8 items, and expands on demand', () => {
+    const graph = sampleGraph();
+    const hostA = graph.nodes.find(n => n.name === 'host-a')!;
+    for (let i = 0; i < 12; i += 1) {
+      const id = 1100 + i;
+      const status = i === 10 ? 'bad' : i === 11 ? 'warn' : 'ok';
+      const node: TopoNode = { ...graph.nodes[1], id, kind: 'service', layer: 'service', name: `z-svc-${String(i).padStart(2, '0')}`, status };
+      graph.nodes.push(node);
+      graph.edges.push({ ...graph.edges[0], id: `extra-run-${i}`, from: id, to: hostA.id, relation: 'runs_on' });
+    }
+
+    const shown = viewGraph('infra', graph.nodes, graph.edges);
+    const collapsedView = buildHostView(shown.nodes, shown.edges, new Set(), null);
+    const boxA = collapsedView.boxes.find(b => b.host.id === hostA.id)!;
+    const svcSec = boxA.sections.find(s => s.key === 'service')!;
+    expect(svcSec.shown).toHaveLength(MAX_SECTION_ITEMS);
+    expect(svcSec.hidden.length).toBe(svcSec.total - MAX_SECTION_ITEMS);
+    // Bad and warn services appear at the very top of the section despite alphabetical name `z-svc-*`.
+    expect(svcSec.shown[0].status).toBe('bad');
+    expect(svcSec.shown[1].status).toBe('warn');
+
+    const expandedView = buildHostView(shown.nodes, shown.edges, new Set(), null, {
+      expandedSections: new Set([`${boxA.key}|service`]),
+    });
+    const expandedSec = expandedView.boxes.find(b => b.host.id === hostA.id)!.sections.find(s => s.key === 'service')!;
+    expect(expandedSec.shown).toHaveLength(svcSec.total);
+    expect(expandedSec.hidden).toHaveLength(0);
+  });
+
+  it('hides cross-host bundles by default, shows them when showCrossLinks is enabled, and builds direct component curves', () => {
+    const defaultHost = sampleHosts(null, false, false);
+    expect(defaultHost.view.drawn).toHaveLength(0);
+    expect(defaultHost.view.directRelations.length).toBeGreaterThan(0);
+
+    const linkedHost = sampleHosts(null, false, true);
+    const bundles = linkedHost.view.drawn.filter(edge => edge.family === 'bundle');
     expect(bundles.length).toBeGreaterThan(0);
     expect(new Set(bundles.map(edge => edge.id)).size).toBe(bundles.length);
-    for (const edge of bundles) expect(view.members.get(edge.id)?.length).toBeGreaterThan(0);
-    const between = view.drawn.filter(edge => edge.source.startsWith('box-') && edge.target.startsWith('box-'));
-    expect(between.every(edge => edge.family === 'bundle')).toBe(true);
+    for (const edge of bundles) expect(linkedHost.view.members.get(edge.id)?.length).toBeGreaterThan(0);
+
+    const curve = directCurvePath({ x: 0, y: 0, w: INFRA_NODE_W, h: INFRA_NODE_H }, { x: 460, y: 80, w: INFRA_NODE_W, h: INFRA_NODE_H }, true);
+    expect(curve.line).toMatch(/^M/);
+    expect(curve.arrow).toMatch(/^M/);
   });
 
-  it('bundles calls in both directions between two hosts by default and expands intra-host calls on selection', () => {
-    const graph = sampleGraph();
-    const [hostA, hostB, ingress, gateway, order] = ['host-a', 'host-b', 'ingress-proxy', 'web-gateway', 'order-service']
-      .map(name => graph.nodes.find(node => node.name === name)!);
-    const edge = graph.edges[0];
-    const edges = [
-      { ...edge, id: 'deploy-ingress', relation: 'runs_on' as const, from: ingress.id, to: hostA.id },
-      { ...edge, id: 'deploy-gateway', relation: 'runs_on' as const, from: gateway.id, to: hostB.id },
-      { ...edge, id: 'deploy-order', relation: 'runs_on' as const, from: order.id, to: hostB.id },
-      { ...edge, id: 'outbound', relation: 'calls' as const, from: ingress.id, to: gateway.id },
-      { ...edge, id: 'inbound', relation: 'calls' as const, from: order.id, to: ingress.id },
-      { ...edge, id: 'local', relation: 'calls' as const, from: gateway.id, to: order.id },
-    ];
-    const view = buildHostView([hostA, hostB, ingress, gateway, order], edges, new Set(), null);
-
-    expect(view.drawn).toHaveLength(1);
-    const bundle = view.drawn[0];
-    expect(bundle.family).toBe('bundle');
-    expect([bundle.source, bundle.target].sort()).toEqual([`box-${hostA.id}`, `box-${hostB.id}`].sort());
-    expect(view.links.find(link => link.id === bundle.id)).toMatchObject({ count: 2, forward: true, backward: true });
-    expect(view.members.get(bundle.id)?.flatMap(member => member.ids).sort()).toEqual(['inbound', 'outbound']);
-
-    const selectedView = buildHostView([hostA, hostB, ingress, gateway, order], edges, new Set(), null, gateway.id);
-    const localEdge = selectedView.drawn.find(line => line.family === 'flow' && line.ids.includes('local'));
-    expect(localEdge).toMatchObject({ source: String(gateway.id), target: String(order.id), ids: ['local'] });
-    expect(selectedView.expandedEdgeIds.has(localEdge!.id)).toBe(true);
-  });
-
-  it('gives every line a path', () => {
-    const { view, layout } = sampleHosts();
+  it('gives every line a path when cross-host links are enabled', () => {
+    const { view, layout } = sampleHosts(null, false, true);
     for (const edge of view.drawn) expect(layout.paths?.get(edge.id)?.line).toMatch(/^M/);
   });
 
@@ -388,44 +418,10 @@ describe('layoutHosts', () => {
     for (const peer of view.peers) expect(layout.positions.has(peer.key)).toBe(true);
     // Every bundle touches the machine looked at.
     for (const edge of view.drawn.filter(item => item.family === 'bundle')) expect([edge.source, edge.target].some(key => key === `box-${byName.get('host-b')}` || !key.startsWith('peer-'))).toBe(true);
-    expect(overlaps(layout.positions)).toEqual([]);
-  });
-
-  it('folds multi-host deployment lines into per-host shared chips and expands on selection', () => {
-    const graph = sampleGraph();
-    const cart = graph.nodes.find(n => n.name === 'cart-service')!;
-    const hostA = graph.nodes.find(n => n.name === 'host-a')!;
-    const hostB = graph.nodes.find(n => n.name === 'host-b')!;
-    const idleHost: TopoNode = { ...hostA, id: 950, name: 'idle-host-z' };
-    graph.nodes.push(idleHost);
-    // Keep the selection below the expansion cap while putting the service on multiple hosts.
-    graph.edges.push({ ...graph.edges[0], id: 'multi-1', from: cart.id, to: hostA.id, relation: 'runs_on' });
-    graph.edges.push({ ...graph.edges[0], id: 'multi-2', from: cart.id, to: hostB.id, relation: 'runs_on' });
-
-    const shown = viewGraph('infra', graph.nodes, graph.edges);
-    const defaultView = buildHostView(shown.nodes, shown.edges, new Set(), null, null);
-    const boxA = defaultView.boxes.find(b => b.host.id === hostA.id)!;
-    const boxIdle = defaultView.boxes.find(b => b.host.id === idleHost.id)!;
-    expect(boxA.sharedNodes.some(n => n.id === cart.id)).toBe(true);
-    expect(boxIdle.empty).toBe(true);
-    expect(defaultView.expandedEdgeIds.size).toBe(0);
-    expect(defaultView.drawn.flatMap(edge => edge.ids)).not.toContain('multi-1');
-
-    const expandedView = buildHostView(shown.nodes, shown.edges, new Set(), null, cart.id);
-    const expandedIds = expandedView.drawn.filter(edge => expandedView.expandedEdgeIds.has(edge.id)).flatMap(edge => edge.ids);
-    expect(expandedIds).toEqual(expect.arrayContaining(['multi-1', 'multi-2']));
-
-    const layout = layoutHosts(
-      defaultView.items,
-      defaultView.links,
-      defaultView.boxes.map(b => b.key),
-      defaultView.peers.map(b => b.key),
-      10,
-      1.5,
-      { emptyBoxes: new Set(defaultView.boxes.filter(b => b.empty).map(b => b.key)) },
-    );
-    const idleFrame = layout.frames!.find(f => f.key === boxIdle.key)!;
-    expect(idleFrame.height).toBeLessThanOrEqual(48);
+    const peers = new Set(view.peers.map(peer => peer.key));
+    expect(overlaps(layout.positions, key => peers.has(key)
+      ? { w: NODE_W, h: PEER_H }
+      : { w: INFRA_NODE_W, h: INFRA_NODE_H })).toEqual([]);
   });
 });
 

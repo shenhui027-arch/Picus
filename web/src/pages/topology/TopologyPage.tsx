@@ -97,6 +97,7 @@ export function TopologyPage() {
   const interfaces = params.get('interfaces') === '1';
   const containers = params.get('containers') === '1';
   const monitors = params.get('monitors') === '1';
+  const showCrossLinks = params.get('links') === '1';
   const incident = positiveInt(params.get('incident'));
   const incidentScope = incident !== undefined && params.get('scope') !== 'all';
   const selectedId = positiveInt(params.get('node')) ?? null;
@@ -205,9 +206,9 @@ export function TopologyPage() {
     }
     return new Set([...counts.entries()].filter(([, n]) => n > 1).map(([lower]) => lower));
   }, [hosts]);
-  const displayOptionChanges = (containers ? 1 : 0) + (interfaces ? 1 : 0) + (monitors ? 1 : 0) + (!hideOffline ? 1 : 0) + (incident !== undefined && !incidentScope ? 1 : 0);
+  const displayOptionChanges = (containers ? 1 : 0) + (interfaces ? 1 : 0) + (monitors ? 1 : 0) + (mode === 'infra' && showCrossLinks ? 1 : 0) + (!hideOffline ? 1 : 0) + (incident !== undefined && !incidentScope ? 1 : 0);
   const hostScope = mode === 'infra' && hosts.some(host => host.id === hostParam) ? hostParam : null;
-  const fitKey = JSON.stringify([mode, query, onlyUnmanaged, collapsedParam, monitors, hostScope]);
+  const fitKey = JSON.stringify([mode, query, onlyUnmanaged, collapsedParam, monitors, hostScope, mode === 'infra' ? hideOffline : null]);
   const boxSet = useMemo(() => new Set(boxIds), [boxIds]);
   const boxNodes = useMemo(() => visible.nodes.filter(node => boxSet.has(node.id)), [visible.nodes, boxSet]);
   const shownCount = hideOffline ? visible.nodes.filter(node => !goneState(node.presence?.state)).length : visible.nodes.length;
@@ -327,7 +328,7 @@ export function TopologyPage() {
       }
       next.set('view', 'flow');
       // What only the layered view shows goes with it.
-      for (const key of ['unmanaged', 'containers', 'interfaces', 'host']) next.delete(key);
+      for (const key of ['unmanaged', 'containers', 'interfaces', 'host', 'links']) next.delete(key);
       if (!flowChips.some(chip => chip.key === next.get('type'))) next.delete('type');
       const selectedKind = data?.nodes?.find(node => node.id === selectedId)?.kind;
       if (selectedKind && !viewShows('flow', selectedKind)) next.delete('node');
@@ -354,7 +355,7 @@ export function TopologyPage() {
   }, [update, keepView, selectedId, focusId]);
   // Showing everything also lets go of an empty call flow picked by hand.
   const clearFilters = () => update(next => {
-    for (const key of ['app', 'type', 'unmanaged', 'interfaces', 'containers', 'monitors', 'host', 'focus', 'depth']) next.delete(key);
+    for (const key of ['app', 'type', 'unmanaged', 'interfaces', 'containers', 'monitors', 'links', 'host', 'focus', 'depth']) next.delete(key);
     if (next.get('view') === 'flow') next.delete('view');
     if (incident !== undefined) next.set('scope', 'all');
   });
@@ -540,6 +541,7 @@ export function TopologyPage() {
                 )}
                 {mode === 'infra' && (
                   <>
+                    <FilterSwitch label={t('filter.crossHostLinks')} checked={showCrossLinks} onChange={checked => setFilter('links', checked ? '1' : null)} />
                     <FilterSwitch label={t('filter.containers')} checked={containers} onChange={checked => setFilter('containers', checked ? '1' : null)} />
                     <FilterSwitch label={t('filter.interfaces')} checked={interfaces} onChange={checked => setFilter('interfaces', checked ? '1' : null)} />
                   </>
@@ -666,6 +668,7 @@ export function TopologyPage() {
                     onLocate={locateNode}
                     fitKey={fitKey}
                     hideOffline={hideOffline}
+                    showCrossLinks={showCrossLinks}
                     hostScope={hostScope}
                     onScopeHost={scopeHost}
                     selectedEdgeId={selectedEdge?.drawnId ?? null}
