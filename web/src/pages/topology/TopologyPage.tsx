@@ -23,9 +23,8 @@ import { EdgePanel, type SelectedEdgeTarget } from './EdgePanel';
 import { OfflinePanel } from './OfflinePanel';
 import { RestartMarks } from '../restarts/RestartMark';
 import { viewGraph, viewShows, type ViewMode } from './view';
-import { useArchitecture } from './arch/api';
-import { ArchDiagram } from './arch/ArchDiagram';
-import { useTopologyMap } from './map/api';
+import { useTopologyMap, type MapView } from './map/api';
+import { ArchView } from './map/ArchView';
 import { FlowView } from './map/FlowView';
 
 type PageViewMode = ViewMode | 'arch';
@@ -58,38 +57,51 @@ function ViewSwitch({ value, onChange, label, options }: { value: PageViewMode; 
   );
 }
 
+function scopeMapByApp(raw: MapView | undefined, app: number | null): MapView | undefined {
+  if (!raw || !app) return raw;
+  const sysId = `app:${app}`;
+  if (!raw.systems.some(s => s.id === sysId)) return raw;
+  const systems = raw.systems.filter(s => s.id === sysId);
+  const compKeys = new Set(raw.components.filter(c => c.system_ids.includes(sysId)).map(c => c.key));
+  const links = raw.links.filter(l => compKeys.has(l.from) || compKeys.has(l.to));
+  for (const l of links) {
+    compKeys.add(l.from);
+    compKeys.add(l.to);
+  }
+  const components = raw.components.filter(c => compKeys.has(c.key));
+  const orphans = raw.orphans.filter(o => compKeys.has(o.key));
+  return { ...raw, systems, components, links, orphans };
+}
+
 function ArchViewPane({
   app,
-  appName,
-  selectedId,
   onSelect,
   onClearApp,
 }: {
   app: number | null;
-  appName: string | null;
-  selectedId: number | null;
   onSelect: (id: number | null) => void;
   onClearApp: () => void;
 }) {
   const { t } = useTranslation('topology');
-  const arch = useArchitecture(app);
-  const hasTiers = Boolean(arch.data && arch.data.tiers.length > 0);
+  const mapQuery = useTopologyMap(null);
+  const scopedMap = useMemo(() => scopeMapByApp(mapQuery.data, app), [mapQuery.data, app]);
+  const hasContent = Boolean(scopedMap && (scopedMap.components.length > 0 || scopedMap.hosts.length > 0));
 
   return (
     <section aria-label={t('arch.diagramLabel')} className="flex min-h-[420px] min-w-0 flex-1 flex-col lg:min-h-0">
-      {arch.data && arch.isError && (
+      {scopedMap && mapQuery.isError && (
         <div className="px-7 pt-3">
-          <WarningBanner title={t('arch.refreshFailed')}>{arch.error.message}</WarningBanner>
+          <WarningBanner title={t('arch.refreshFailed')}>{mapQuery.error.message}</WarningBanner>
         </div>
       )}
       <div className="relative flex-1 min-h-[420px] lg:min-h-0">
-        {arch.isPending && <EmptyState title={t('arch.loading')} />}
-        {arch.isError && !arch.data && (
-          <EmptyState tone="bad" title={t('arch.failed')} action={<Button onClick={() => void arch.refetch()}>{t('state.retry')}</Button>}>
-            {arch.error.message}
+        {mapQuery.isPending && <EmptyState title={t('arch.loading')} />}
+        {mapQuery.isError && !scopedMap && (
+          <EmptyState tone="bad" title={t('arch.failed')} action={<Button onClick={() => void mapQuery.refetch()}>{t('state.retry')}</Button>}>
+            {mapQuery.error.message}
           </EmptyState>
         )}
-        {arch.data && !hasTiers && (
+        {scopedMap && !hasContent && (
           <EmptyState
             title={t('arch.emptyTitle')}
             action={app ? <Button onClick={onClearApp}>{t('arch.showGlobal')}</Button> : undefined}
@@ -97,14 +109,9 @@ function ArchViewPane({
             {app ? t('arch.emptyAppHint') : undefined}
           </EmptyState>
         )}
-        {arch.data && hasTiers && (
+        {scopedMap && hasContent && (
           <div className="topo-fade-in absolute inset-0">
-            <ArchDiagram
-              view={arch.data}
-              appName={arch.data.app?.name ?? appName}
-              selectedId={selectedId}
-              onSelect={id => onSelect(id)}
-            />
+            <ArchView map={scopedMap} onSelectNode={id => onSelect(id)} />
           </div>
         )}
       </div>
@@ -123,23 +130,7 @@ function FlowViewPane({
 }) {
   const { t } = useTranslation('topology');
   const mapQuery = useTopologyMap(null);
-
-  const scopedMap = useMemo(() => {
-    const raw = mapQuery.data;
-    if (!raw || !app) return raw;
-    const sysId = `app:${app}`;
-    if (!raw.systems.some(s => s.id === sysId)) return raw;
-    const systems = raw.systems.filter(s => s.id === sysId);
-    const compKeys = new Set(raw.components.filter(c => c.system_ids.includes(sysId)).map(c => c.key));
-    const links = raw.links.filter(l => compKeys.has(l.from) || compKeys.has(l.to));
-    for (const l of links) {
-      compKeys.add(l.from);
-      compKeys.add(l.to);
-    }
-    const components = raw.components.filter(c => compKeys.has(c.key));
-    const orphans = raw.orphans.filter(o => compKeys.has(o.key));
-    return { ...raw, systems, components, links, orphans };
-  }, [mapQuery.data, app]);
+  const scopedMap = useMemo(() => scopeMapByApp(mapQuery.data, app), [mapQuery.data, app]);
 
   const hasContent = Boolean(scopedMap && (scopedMap.components.length > 0 || scopedMap.orphans.length > 0));
 
@@ -300,10 +291,6 @@ export function TopologyPage() {
     const allEdges = data?.edges ?? [];
     return viewGraph('infra', nodes, allEdges, monitors);
   }, [data, onlyUnmanaged, monitors]);
-  const selectedAppName = useMemo(
-    () => (app ? (data?.applications ?? []).find(item => item.id === app)?.name ?? null : null),
-    [app, data?.applications],
-  );
   const anomaly = useMemo(
     () => computeAnomalySummary(
       data?.nodes?.filter(node => !onlyUnmanaged || node.discovered) ?? [],
@@ -609,7 +596,7 @@ export function TopologyPage() {
               </SelectContent>
             </Select>
           )}
-          {!isFlow && (
+          {!isArch && !isFlow && (
             <Select value={app ? String(app) : allApps} onValueChange={value => setFilter('app', value === allApps ? null : value)}>
               <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[260px] border-line bg-panel">
                 <span className="flex min-w-0 items-center gap-2">
@@ -752,8 +739,6 @@ export function TopologyPage() {
         {isArch ? (
           <ArchViewPane
             app={app ?? null}
-            appName={selectedAppName}
-            selectedId={selectedId}
             onSelect={select}
             onClearApp={() => setFilter('app', null)}
           />
