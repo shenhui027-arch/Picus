@@ -1,3 +1,4 @@
+import { evidenceRowCount } from './format';
 import type {
   CalloutBlockData,
   EvidenceBlockData,
@@ -274,6 +275,13 @@ export function paginateSlides(
     if (rows.length === 0) continue;
     const chunks = chunkArray(rows, 8);
     chunks.forEach((slice, idx) => {
+      const stateCounts = new Map<string, number>();
+      let total = 0;
+      for (const row of slice) {
+        const count = evidenceRowCount(row);
+        stateCounts.set(row.state, (stateCounts.get(row.state) ?? 0) + count);
+        total += count;
+      }
       slides.push({
         id: `slide-appendix-${evBlock.key}-${idx + 1}`,
         kind: 'appendix',
@@ -284,7 +292,7 @@ export function paginateSlides(
           {
             ...evBlock,
             key: `${evBlock.key}__a${idx + 1}`,
-            data: { ...evData, rows: slice },
+            data: { ...evData, rows: slice, counts: Object.fromEntries(stateCounts), total },
           },
         ],
         spans: [12],

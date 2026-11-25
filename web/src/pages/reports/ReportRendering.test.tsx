@@ -210,6 +210,53 @@ it('keeps all rows of a legacy long table on complete, numbered 16:9 slides', ()
   }
 });
 
+it('counts evidence items on each 16:9 appendix slide and keeps the snapshot totals in the continuous view', () => {
+  const evidenceRows = (state: string, count: number) =>
+    Array.from({ length: count }, (_, index) => ({ ref: `${state}-${index + 1}`, state, tool: 'query_promql' }));
+  const data: VersionExport = {
+    id: 7, version: 2, exported_at: timestamp, timezone: 'Asia/Taipei', language: 'en', status: 'done',
+    snapshot: {
+      header: { title: 'Checkout health' },
+      sources: [],
+      blocks: [
+        {
+          key: 'normal', type: 'evidence', width: 'full', state: 'ok',
+          data: { rows: evidenceRows('normal', 9), counts: { normal: 9 }, total: 9 },
+        },
+        {
+          key: 'empty', type: 'evidence', width: 'full', state: 'ok',
+          data: {
+            rows: [
+              ...evidenceRows('empty', 7),
+              { ref: 'E8', state: 'empty', tool: 'query_promql', count: 4, refs: ['E8', 'E9'] },
+              { ref: 'E12', state: 'empty', tool: 'query_promql', refs: ['E12', 'E13', 'E14'] },
+            ],
+            counts: { empty: 14 },
+            total: 14,
+          },
+        },
+      ],
+    },
+  };
+  const original = structuredClone(data.snapshot);
+  const html = buildOfflineHtml('Checkout health', data.version, data.language, render(<ReportExportDocument data={data} layout="slides" />), '');
+  const pages = html.split(/<section\b[^>]*data-slide-kind="appendix"[^>]*>/).slice(1);
+  const title = (state: 'Normal' | 'Empty', count: number) => i18n.t(`reports:evidence.folded${state}`, { count });
+
+  expect(pages).toHaveLength(4);
+  expect(pages[0]).toContain(title('Normal', 8));
+  expect(pages[1]).toContain(title('Normal', 1));
+  expect(pages[2]).toContain(title('Empty', 11));
+  expect(pages[3]).toContain(title('Empty', 3));
+  expect(html).not.toContain(title('Normal', 9));
+  expect(html).not.toContain(title('Empty', 14));
+  expect(data.snapshot).toEqual(original);
+
+  const continuous = render(<ReportExportDocument data={data} />);
+  expect(continuous).toContain(title('Normal', 9));
+  expect(continuous).toContain(title('Empty', 14));
+});
+
 it('renders the dual-axis template as a labeled two-color SVG example', () => {
   const client = new QueryClient();
   client.setQueryData(['pages', 'templates', 'all'], { items: [{
@@ -494,13 +541,29 @@ it('shows the aggregate cache hit rate when the provider reported it, including 
   expect(renderInvestigation({ ...report, cache_read_tokens: null })).not.toContain('Cache hit rate');
 });
 
-it('copies the full long suggested command, including its line breaks', async () => {
-  const title = 'Inspect checkout logs';
-  const command = `grep -F 'checkout & retry' /var/log/picus/${'checkout-'.repeat(24)}worker.log |\n  tail -n 100`;
-  const label = i18n.t('investigate:actions.copyCommand', { title });
+it.each([false, true])('only disables copying for a truncated command (complete command title truncated: %s)', async titleTruncated => {
+  const clippedTitle = 'Shortened example';
+  const completeTitle = 'Complete example';
+  const prefix = '第一行\n  第二行';
+  const command = `  Example & example\n    ${'第二行 '.repeat(24)}\nLast line  `;
   vi.mocked(Button).mockClear();
-  renderInvestigation({ ...legacyReport, actions: [{ kind: 'readonly', title, command }] });
-  const copyButton = vi.mocked(Button).mock.calls.find(([props]) => props['aria-label'] === label)?.[0];
+  const html = renderInvestigation({
+    ...legacyReport,
+    actions: [
+      { kind: 'readonly', title: clippedTitle, command: prefix },
+      { kind: 'readonly', title: completeTitle, command },
+    ],
+    truncated_fields: titleTruncated ? ['actions[0].command', 'actions[1].title'] : ['actions[0].command'],
+  });
+  const buttonFor = (title: string) => vi.mocked(Button).mock.calls.find(([props]) =>
+    props['aria-label'] === i18n.t('investigate:actions.copyCommand', { title }),
+  )?.[0];
+  const copyButton = buttonFor(completeTitle);
+
+  expect(html).toContain(prefix);
+  expect(html.split(i18n.t('investigate:actions.commandTruncated'))).toHaveLength(2);
+  expect(buttonFor(clippedTitle)?.disabled).toBe(true);
+  expect(copyButton?.disabled).toBe(false);
   expect(copyButton?.onClick).toBeTypeOf('function');
 
   const writeText = vi.fn().mockResolvedValue(undefined);

@@ -29,7 +29,7 @@ import {
 } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { CopyButton } from '../../mcp/parts';
-import { computeColumnPercentDigits, formatMetricValue, formatRelativePercent, formatSignedDelta, splitMetricValue } from '../format';
+import { computeColumnPercentDigits, evidenceRowCount, formatMetricValue, formatRelativePercent, formatSignedDelta, splitMetricValue } from '../format';
 import { useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
 import { BlockFold, InterpolatedText, RefChips, SafeMarkdown, usePageRenderContext } from './RichText';
 import type {
@@ -855,7 +855,7 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
   const normal = rows.filter(r => r.state === 'normal');
   const empty = rows.filter(r => r.state === 'empty');
   const countRows = (items: EvidenceRowData[]) =>
-    items.reduce((acc, row) => acc + (row.count ?? row.refs?.length ?? 1), 0);
+    items.reduce((acc, row) => acc + evidenceRowCount(row), 0);
   const normalCount = data.counts?.normal ?? countRows(normal);
   const emptyCount = data.counts?.empty ?? countRows(empty);
   const hasHighlighted = (items: EvidenceRowData[]) =>

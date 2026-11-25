@@ -238,6 +238,7 @@ export function ListPage() {
   });
 
   const [enabling, setEnabling] = useState<{ id: number; open: boolean } | null>(null);
+  const confirmEnable = (id: number) => setEnabling({ id, open: true });
   const confirmDelete = () => {
     const target = deleting;
     if (!target) return;
@@ -283,7 +284,7 @@ export function ListPage() {
           {canOperate && (
             <section className="space-y-3">
               <BriefPresetHeader />
-              <PresetBriefCards />
+              <PresetBriefCards onEnableExisting={confirmEnable} />
             </section>
           )}
           {canOperate && <TemplateCards />}
@@ -301,7 +302,7 @@ export function ListPage() {
                 rowProps={leaving.rowProps(workflow.id)}
                 onOpen={() => navigate(`/workflows/${workflow.id}`)}
                 onDelete={() => setDeleting(workflow)}
-                onEnable={() => setEnabling({ id: workflow.id, open: true })}
+                onEnable={() => confirmEnable(workflow.id)}
               />
             ))}
           </div>
@@ -309,7 +310,7 @@ export function ListPage() {
           {canOperate && (
             <section className="space-y-3 border-t border-panel-2 pt-4">
               <BriefPresetHeader open={presetsOpen} onToggle={() => setPresetsOpen(v => !v)} />
-              {presetsOpen && <PresetBriefCards existingWorkflows={items} />}
+              {presetsOpen && <PresetBriefCards existingWorkflows={items} onEnableExisting={confirmEnable} />}
             </section>
           )}
         </div>

@@ -135,6 +135,7 @@
     },
     "manual": "Suggestion only · confirm & run manually",
     "copyCommand": "Copy command: {{title}}",
+    "commandTruncated": "This command was truncated. Copying is disabled.",
     "filed": "Filed for approval",
     "noticeFiled": "Suggestions only. A request filed for approval runs only after someone approves it; what became of it is shown under it.",
     "result": {

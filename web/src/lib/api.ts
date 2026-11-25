@@ -51,6 +51,11 @@ function translate(code: string | undefined, details: Record<string, unknown>): 
 
 /** Calls the JSON API under /api/v1 with the session cookie and returns the decoded body. */
 export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+  return (await apiWithStatus<T>(path, init)).data;
+}
+
+/** Like api, for callers that distinguish successful response statuses. */
+export async function apiWithStatus<T>(path: string, init?: { method?: string; body?: unknown }): Promise<{ data: T; status: number }> {
   let response: Response;
   let text: string;
   try {
@@ -60,7 +65,7 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
       headers: init?.body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: init?.body === undefined ? undefined : JSON.stringify(init.body),
     });
-    if (response.status === 204) return undefined as T;
+    if (response.status === 204) return { data: undefined as T, status: response.status };
     text = await response.text();
   } catch {
     throw new ApiError(0, '', 'network.unreachable');
@@ -70,9 +75,8 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
     try { payload = text ? JSON.parse(text) : null; } catch { payload = null; }
     throw apiError(response.status, payload);
   }
-  if (!text) return undefined as T;
   try {
-    return JSON.parse(text) as T;
+    return { data: text ? JSON.parse(text) as T : undefined as T, status: response.status };
   } catch {
     throw new ApiError(response.status, '', 'request.failed');
   }
