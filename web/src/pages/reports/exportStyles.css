@@ -1,68 +1,4 @@
-/* Standalone presentation & offline export stylesheet (light default + dark option). */
-
-.report-theme-light,
-html[data-theme='light'] {
-  --color-bg: #ffffff;
-  --color-sidebar: #f8fafc;
-  --color-panel: #ffffff;
-  --color-panel-2: #f1f5f9;
-  --color-line: #e2e8f0;
-  --color-line-strong: #cbd5e1;
-  --color-fg: #0f172a;
-  --color-muted: #475569;
-  --color-dim: #64748b;
-  --color-accent: #4f46e5;
-  --color-accent-fg: #4f46e5;
-  --color-accent-soft: #eef2ff;
-  --color-accent-text: #4338ca;
-  --color-ok: #059669;
-  --color-ok-soft: #ecfdf5;
-  --color-ok-line: #a7f3d0;
-  --color-warn: #d97706;
-  --color-warn-soft: #fffbeb;
-  --color-bad: #dc2626;
-  --color-bad-soft: #fef2f2;
-  --color-bad-line: #fecaca;
-  --color-bad-text: #b91c1c;
-  --color-info: #2563eb;
-  --color-info-soft: #eff6ff;
-  --color-selected: #eef2ff;
-  --color-code-bg: #f8fafc;
-  --color-code-fg: #1e293b;
-  --color-mark: #fef08a;
-  --color-bar: #64748b;
-  --color-series-1: #2563eb;
-  --color-series-2: #059669;
-  --color-series-3: #d97706;
-  --color-series-4: #7c3aed;
-  --color-series-5: #dc2626;
-  --color-series-6: #0891b2;
-  --color-topo-app-bg: #ffedd5;
-  --color-topo-app-line: #ea580c;
-  --color-topo-app-fg: #7c2d12;
-  --color-topo-svc-bg: #e0e7ff;
-  --color-topo-svc-line: #4f46e5;
-  --color-topo-svc-fg: #312e81;
-  --color-topo-wl-bg: #cffafe;
-  --color-topo-wl-line: #0891b2;
-  --color-topo-wl-fg: #164e63;
-  --color-topo-mw-bg: #d1fae5;
-  --color-topo-mw-line: #059669;
-  --color-topo-mw-fg: #064e3b;
-  --color-topo-dev-bg: #f1f5f9;
-  --color-topo-dev-line: #64748b;
-  --color-topo-dev-fg: #1e293b;
-  --color-topo-net-bg: #f4f4f5;
-  --color-topo-net-line: #71717a;
-  --color-topo-net-fg: #27272a;
-  --color-topo-card: #f8fafc;
-  --color-topo-card-line: #cbd5e1;
-  --color-topo-flow: #64748b;
-  --font-sans: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
-  --font-mono: 'Cascadia Mono', 'SF Mono', Consolas, 'Liberation Mono', Menlo, ui-monospace, monospace;
-  color: var(--color-fg);
-  background: var(--color-bg);
-}
+/* Standalone presentation & offline export stylesheet (light tokens inherited from styles.css + dark option). */
 
 .report-theme-dark,
 html[data-theme='dark'] {
@@ -95,12 +31,24 @@ html[data-theme='dark'] {
   --color-code-fg: #d4d4dc;
   --color-mark: #3b2f73;
   --color-bar: #3f3f4d;
-  --color-series-1: #60a5fa;
-  --color-series-2: #4ade80;
-  --color-series-3: #fbbf24;
-  --color-series-4: #a78bfa;
-  --color-series-5: #f87171;
-  --color-series-6: #2dd4bf;
+  --color-series-1: #6ea8fe;
+  --color-series-2: #3cc5cf;
+  --color-series-3: #a994ff;
+  --color-series-4: #e77fc3;
+  --color-series-5: #9aa7c2;
+  --color-series-6: #6b7280;
+  --chart-cat-1: #6ea8fe;
+  --chart-cat-2: #3cc5cf;
+  --chart-cat-3: #a994ff;
+  --chart-cat-4: #e77fc3;
+  --chart-cat-5: #9aa7c2;
+  --chart-neutral: #6b7280;
+  --chart-grid: #22222b;
+  --chart-seq-1: #162033;
+  --chart-seq-2: #1e3a66;
+  --chart-seq-3: #2d5ea8;
+  --chart-seq-4: #6a9cf0;
+  --chart-seq-5: #dce9ff;
   --color-topo-app-bg: #7c2d12;
   --color-topo-app-line: #f97316;
   --color-topo-app-fg: #ffedd5;

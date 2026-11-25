@@ -1,6 +1,15 @@
 import { formatNumber } from '../../lib/format';
 import { formatSpan } from '../investigate/format';
+import { pickScale, type ValueScale } from './blocks/chart/reportChartTheme';
 import type { EvidenceRowData, Interpolation } from './types';
+
+export { pickScale, type ValueScale };
+
+const MINUS = '\u2212';
+
+function withMinus(text: string): string {
+  return text.startsWith('-') ? `${MINUS}${text.slice(1)}` : text;
+}
 
 export function evidenceRowCount(row: EvidenceRowData): number {
   return row.count ?? row.refs?.length ?? 1;
@@ -141,7 +150,7 @@ export function parseSafeInlineMarkdown(line: string): InlineToken[] {
 
 export function formatBytes(bytes: number): string {
   const abs = Math.abs(bytes);
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
   let idx = 0;
   let value = abs;
   while (value >= 1024 && idx < units.length - 1) {
@@ -149,7 +158,33 @@ export function formatBytes(bytes: number): string {
     idx += 1;
   }
   const signed = bytes < 0 ? -value : value;
-  return `${formatNumber(signed, { maximumFractionDigits: idx === 0 ? 0 : 1 })} ${units[idx]}`;
+  const formatted = formatNumber(signed, {
+    maximumFractionDigits: idx === 0 ? 0 : 1,
+    useGrouping: Math.abs(signed) >= 10_000,
+  });
+  return `${withMinus(formatted)} ${units[idx]}`;
+}
+
+/** Formats a number using a pre-computed axis/column scale so every tick/cell shares unit and precision (§3.7). */
+export function formatScaledValue(value: number, scale: ValueScale, withUnit = false): string {
+  if (!Number.isFinite(value)) return '—';
+  const rawScaled = value / scale.divisor;
+  const scaled = Math.abs(rawScaled) < 1e-12 ? 0 : rawScaled;
+  const num =
+    scaled === 0
+      ? '0'
+      : withMinus(
+          formatNumber(scaled, {
+            minimumFractionDigits: scale.digits,
+            maximumFractionDigits: scale.digits,
+            useGrouping: Math.abs(scaled) >= 10_000,
+          }),
+        );
+  if (!withUnit || !scale.unit) return num;
+  if (scale.unit === '%' || scale.unit === 'K' || scale.unit === 'M' || scale.unit === 'G' || /[\u4e00-\u9fff]/.test(scale.unit)) {
+    return `${num}${scale.unit}`;
+  }
+  return `${num} ${scale.unit}`;
 }
 
 export function formatUnitLabel(unit?: string): string {
@@ -176,7 +211,22 @@ export function computeColumnPercentDigits(values: number[], isRatio: boolean): 
   return digits;
 }
 
-/** Formats a resolved scalar metric with its unit for display in stats, kv, comparison, and tables. */
+function formatPercentCore(pct: number, fixedDigits?: number): string {
+  if (Math.abs(pct) < 1e-12) return '0%';
+  if (fixedDigits !== undefined) {
+    return `${withMinus(formatNumber(pct, { minimumFractionDigits: fixedDigits, maximumFractionDigits: fixedDigits }))}%`;
+  }
+  const abs = Math.abs(pct);
+  if (abs >= 10) {
+    return `${withMinus(formatNumber(pct, { maximumFractionDigits: 1 }))}%`;
+  }
+  if (abs >= 1) {
+    return `${withMinus(formatNumber(pct, { maximumFractionDigits: 2 }))}%`;
+  }
+  return `${withMinus(formatNumber(pct, { maximumSignificantDigits: 2 }))}%`;
+}
+
+/** Formats a resolved scalar metric with its unit for display in stats, kv, comparison, and tables (§3.7). */
 export function formatMetricValue(
   value: unknown,
   unit?: string,
@@ -190,39 +240,42 @@ export function formatMetricValue(
 
   const u = (unit ?? '').trim();
   if (u === 'ms') {
-    if (Math.abs(value) < 1000) return `${formatNumber(value, { maximumFractionDigits: value < 10 ? 1 : 0 })} ms`;
+    const abs = Math.abs(value);
+    if (abs < 1000) {
+      const digits = abs > 0 && abs < 10 ? 1 : 0;
+      return `${withMinus(formatNumber(value, { maximumFractionDigits: digits, useGrouping: abs >= 10_000 }))} ms`;
+    }
+    if (abs < 60_000) {
+      const sec = value / 1000;
+      return `${withMinus(formatNumber(sec, { maximumFractionDigits: Math.abs(sec) < 10 ? 2 : 1 }))} s`;
+    }
     return formatSpan(value);
   }
   if (u === 's') {
-    if (value !== 0 && Math.abs(value) < 1) {
+    const abs = Math.abs(value);
+    if (value !== 0 && abs < 1) {
       const ms = value * 1000;
-      return `${formatNumber(ms, { maximumFractionDigits: Math.abs(ms) < 10 ? 1 : 0 })} ms`;
+      return `${withMinus(formatNumber(ms, { maximumFractionDigits: Math.abs(ms) < 10 ? 1 : 0 }))} ms`;
     }
-    if (Math.abs(value) < 60) return `${formatNumber(value, { maximumFractionDigits: Math.abs(value) < 10 ? 2 : 1 })} s`;
+    if (abs < 60) {
+      return `${withMinus(formatNumber(value, { maximumFractionDigits: abs < 10 ? 2 : 1 }))} s`;
+    }
     return formatSpan(value * 1000);
   }
   if (u === 'min') {
-    return `${formatNumber(value, { maximumFractionDigits: 1 })} min`;
+    return `${withMinus(formatNumber(value, { maximumFractionDigits: 1, useGrouping: Math.abs(value) >= 10_000 }))} min`;
   }
   if (u === 'bytes' || u === 'B') {
     return formatBytes(value);
   }
+  if (u === 'bytes/s' || u === 'B/s') {
+    return `${formatBytes(value)}/s`;
+  }
   if (u === 'ratio') {
-    const pct = value * 100;
-    const digits = opts?.fixedFractionDigits ?? (Math.abs(pct) > 0 && Math.abs(pct) < 10 ? 2 : 1);
-    const numOpts =
-      opts?.fixedFractionDigits !== undefined
-        ? { minimumFractionDigits: digits, maximumFractionDigits: digits }
-        : { maximumFractionDigits: digits };
-    return `${formatNumber(pct, numOpts)}%`;
+    return formatPercentCore(value * 100, opts?.fixedFractionDigits);
   }
   if (u === '%') {
-    const digits = opts?.fixedFractionDigits ?? (Math.abs(value) > 0 && Math.abs(value) < 10 ? 2 : 1);
-    const numOpts =
-      opts?.fixedFractionDigits !== undefined
-        ? { minimumFractionDigits: digits, maximumFractionDigits: digits }
-        : { maximumFractionDigits: digits };
-    return `${formatNumber(value, numOpts)}%`;
+    return formatPercentCore(value, opts?.fixedFractionDigits);
   }
   if (u === 'pp') {
     const digits = opts?.fixedFractionDigits ?? (Math.abs(value) > 0 && Math.abs(value) < 10 ? 2 : 1);
@@ -230,12 +283,14 @@ export function formatMetricValue(
       opts?.fixedFractionDigits !== undefined
         ? { minimumFractionDigits: digits, maximumFractionDigits: digits }
         : { maximumFractionDigits: digits };
-    return `${formatNumber(value, numOpts)} pp`;
+    return `${withMinus(formatNumber(value, numOpts))} pp`;
   }
   if (u === 'count') {
-    return formatNumber(value, { maximumFractionDigits: 0 });
+    return withMinus(formatNumber(value, { maximumFractionDigits: 0, useGrouping: Math.abs(value) >= 10_000 }));
   }
-  const num = formatNumber(value, { maximumFractionDigits: Math.abs(value) >= 100 ? 1 : 2 });
+  const abs = Math.abs(value);
+  const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
+  const num = withMinus(formatNumber(value, { maximumFractionDigits: digits, useGrouping: abs >= 10_000 }));
   return u ? `${num} ${u}` : num;
 }
 
@@ -294,12 +349,13 @@ export function cleanSeriesLabel(
 
 export function formatSignedDelta(delta: number, unit?: string): string {
   if (delta === 0) return formatMetricValue(0, unit);
-  const sign = delta > 0 ? '+' : '-';
+  const sign = delta > 0 ? '+' : MINUS;
   return `${sign}${formatMetricValue(Math.abs(delta), unit)}`;
 }
 
 export function formatRelativePercent(change: number): string {
   const pct = change * 100;
-  const sign = pct > 0 ? '+' : '';
-  return `${sign}${formatNumber(pct, { maximumFractionDigits: 1 })}%`;
+  if (Math.abs(pct) < 1e-12) return '0%';
+  const sign = pct > 0 ? '+' : MINUS;
+  return `${sign}${formatNumber(Math.abs(pct), { maximumFractionDigits: 1 })}%`;
 }

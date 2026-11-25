@@ -4,16 +4,73 @@ import { useTranslation } from 'react-i18next';
 import { IconButton } from '../../../../ui';
 import { cx } from '../../../../ui/cx';
 import { EChart } from '../../../../ui/chart/EChart';
-import { readChartTheme } from '../../../../ui/chart/theme';
 import { useTimezone } from '../../../incidents/time';
 import { formatMetricValue, formatUnitLabel } from '../../format';
 import { usePageLabels } from '../../labels';
 import type { ChartBlockData } from '../../types';
 import { usePageRenderContext } from '../RichText';
-import { compileChartOption, resolveLineSeriesVisuals } from './buildOption';
+import {
+  compileChartOption,
+  resolveLineSeriesVisuals,
+  type ChartCompileLabels,
+  type ChartDegradedInfo,
+} from './buildOption';
 import { ChartDataTable } from './ChartDataTable';
+import { reportChartTheme, type ChartMode } from './reportChartTheme';
 
-/** Lazy-loaded full-size ECharts chart renderer with Grafana-style interactive legend and table toggle. */
+function FlatMiniSparkline({
+  degraded,
+  fallbackColor,
+}: {
+  degraded: ChartDegradedInfo;
+  fallbackColor: string;
+}) {
+  const pts = (degraded.points ?? []).filter(
+    (p): p is [number, number] => typeof p[0] === 'number' && typeof p[1] === 'number' && Number.isFinite(p[1]),
+  );
+  if (pts.length < 2) return null;
+  const w = 120;
+  const h = 24;
+  const padX = 2;
+  const padY = 4;
+  const minT = pts[0][0];
+  const maxT = pts[pts.length - 1][0];
+  const spanT = Math.max(1, maxT - minT);
+  const minV = degraded.minValue ?? Math.min(...pts.map(p => p[1]));
+  const maxV = degraded.maxValue ?? Math.max(...pts.map(p => p[1]));
+  const midV = (minV + maxV) / 2;
+  const band = Math.max(Math.abs(midV) * 0.08, maxV - minV, 1e-6);
+  const lo = midV - band / 2;
+  const hi = midV + band / 2;
+  const d = pts
+    .map(([ts, v], i) => {
+      const x = padX + ((ts - minT) / spanT) * (w - padX * 2);
+      const y = padY + (1 - (v - lo) / (hi - lo)) * (h - padY * 2);
+      return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
+    })
+    .join(' ');
+
+  return (
+    <svg
+      width={w}
+      height={h}
+      viewBox={`0 0 ${w} ${h}`}
+      className="shrink-0 overflow-visible"
+      aria-hidden="true"
+    >
+      <path
+        d={d}
+        fill="none"
+        stroke={degraded.color ?? fallbackColor}
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** Lazy-loaded full-size ECharts chart renderer with end labels / interactive legend and table toggle. */
 export default function ChartBlock({
   data,
   compact,
@@ -41,25 +98,50 @@ export default function ChartBlock({
     if (onViewModeChange) {
       onViewModeChange(showTable ? 'chart' : 'table');
     } else {
-      setLocalTable((v) => !v);
+      setLocalTable(v => !v);
     }
   };
 
   const kind = data.kind ?? 'line';
   const isTimeSeries = kind === 'line' || kind === 'area';
 
-  const { compiled, lineVisuals } = useMemo(() => {
-    const theme = readChartTheme(hostRef.current);
-    const visuals = isTimeSeries ? resolveLineSeriesVisuals(data, theme) : [];
-    const option = compileChartOption(data, theme, {
+  const compileLabels = useMemo<ChartCompileLabels>(
+    () => ({
+      threshold: t('chart.threshold', { value: '{{value}}' }),
+      incidentWindow: t('chart.incidentWindow'),
+      noData: t('chart.noData'),
+      eventsCount: count => t('chart.eventsCount', { count }),
+      onlySamples: count => t('chart.onlySamples', { count }),
+      allZero: (name, count) =>
+        name ? t('chart.allZero', { name, count }) : t('chart.allZeroUnnamed', { count }),
+      stableRange: (name, range) =>
+        name ? t('chart.stableRange', { name, range }) : t('chart.stableRangeUnnamed', { range }),
+      noSamplesInWindow: win => t('chart.noSamplesInWindow', { window: win }),
+      other: t('chart.other'),
+    }),
+    [t],
+  );
+
+  const { compiled, lineVisuals, theme } = useMemo(() => {
+    const doc = hostRef.current?.ownerDocument ?? (typeof document !== 'undefined' ? document : undefined);
+    const isLight = Boolean(
+      hostRef.current?.closest('.report-theme-light') ||
+        doc?.documentElement.getAttribute('data-theme') === 'light',
+    );
+    const mode: ChartMode = isLight ? 'screen-light' : 'screen-dark';
+    const rt = reportChartTheme(mode, doc);
+    const visuals = isTimeSeries ? resolveLineSeriesVisuals(data, rt, mode) : [];
+    const option = compileChartOption(data, rt, {
+      mode,
       timezone,
       compact,
       resolveSliceLabel,
       hiddenSeries,
       externalLegend: isTimeSeries,
+      labels: compileLabels,
     });
-    return { compiled: option, lineVisuals: visuals };
-  }, [compact, data, hiddenSeries, isTimeSeries, resolveSliceLabel, timezone]);
+    return { compiled: option, lineVisuals: visuals, theme: rt };
+  }, [compact, compileLabels, data, hiddenSeries, isTimeSeries, resolveSliceLabel, timezone]);
 
   if (!compiled) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
@@ -72,7 +154,7 @@ export default function ChartBlock({
   });
 
   const toggleSeries = (name: string) => {
-    setHiddenSeries((prev) => {
+    setHiddenSeries(prev => {
       const next = new Set(prev);
       if (next.has(name)) next.delete(name);
       else next.add(name);
@@ -81,6 +163,9 @@ export default function ChartBlock({
   };
 
   const showHighlightBar = Boolean(data.highlight?.text) || !hideToolbar;
+  const degraded = compiled.degraded;
+  const showInteractiveLegend =
+    isTimeSeries && lineVisuals.length > 0 && !compiled.usesEndLabel && !degraded;
 
   return (
     <div ref={hostRef} className="flex flex-col gap-2">
@@ -103,6 +188,24 @@ export default function ChartBlock({
 
       {showTable ? (
         <ChartDataTable data={data} timezone={timezone} />
+      ) : degraded?.shape === 'empty' ? (
+        <div className="flex min-h-[48px] items-center text-xs text-dim">
+          <span>{degraded.headline}</span>
+        </div>
+      ) : degraded?.shape === 'zero' ? (
+        <div className="flex min-h-[48px] items-center gap-2 text-[13px] tabular-nums text-muted">
+          <span
+            aria-hidden
+            className="size-2 shrink-0 rounded-full"
+            style={{ backgroundColor: degraded.color ?? theme.colors.categorical[0] }}
+          />
+          <span>{degraded.headline}</span>
+        </div>
+      ) : degraded?.shape === 'flat' ? (
+        <div className="flex min-h-[48px] flex-wrap items-center gap-3">
+          <span className="text-[13px] font-medium tabular-nums text-fg">{degraded.headline}</span>
+          <FlatMiniSparkline degraded={degraded} fallbackColor={theme.colors.categorical[0]} />
+        </div>
       ) : (
         <>
           <EChart
@@ -111,9 +214,12 @@ export default function ChartBlock({
             height={compiled.height}
             ariaLabel={ariaLabel}
           />
-          {isTimeSeries && lineVisuals.length > 0 && (
+          {degraded?.shape === 'sparse' && (
+            <p className="m-0 text-xs text-dim">{degraded.headline}</p>
+          )}
+          {showInteractiveLegend && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-panel-2/70 pt-2.5 text-xs">
-              {lineVisuals.map((vis) => {
+              {lineVisuals.map(vis => {
                 const isHidden = hiddenSeries.has(vis.name);
                 const unitTag = data.axis_units ? formatUnitLabel(vis.unit) : '';
                 return (
@@ -139,12 +245,12 @@ export default function ChartBlock({
                       {vis.name}
                     </span>
                     {vis.lastValue !== null && (
-                      <span className="shrink-0 font-mono font-semibold tabular-nums text-fg">
+                      <span className="shrink-0 font-semibold tabular-nums text-fg">
                         {formatMetricValue(vis.lastValue, vis.unit)}
                       </span>
                     )}
                     {unitTag && vis.lastValue === null && (
-                      <span className="shrink-0 font-mono text-[10.5px] text-dim">{unitTag}</span>
+                      <span className="shrink-0 text-[11px] text-dim">{unitTag}</span>
                     )}
                   </button>
                 );
