@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"picus/internal/agent"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
 )
@@ -139,6 +140,62 @@ func TestRemainingBudgetCountsModelRetriesAfterRecovery(t *testing.T) {
 	}
 	if got := testModule.remainingBudget(ctx, report.ID); got != 10000-300 {
 		t.Fatalf("remaining budget after recovery = %d, want 9700", got)
+	}
+}
+
+func TestReportCacheReadCoverageAcrossAttemptsAndRecovery(t *testing.T) {
+	zero, fifty := 0, 50
+	for _, tc := range []struct {
+		name                string
+		first, second, want *int
+	}{
+		{"missing", nil, &fifty, nil},
+		{"complete", &zero, &fifty, &fifty},
+		{"zero", &zero, &zero, &zero},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setup(t, nil)
+			ctx := context.Background()
+			report := settled(t, fire(t, "critical"))
+			run := func(cache *int) int64 {
+				t.Helper()
+				step := llmtest.Text("done")
+				step.Response.Usage = llm.Usage{InputTokens: 100, CacheRead: cache}
+				res, err := testRunner.Run(ctx, agent.Request{Kind: agent.KindChat, Model: llmtest.NewScripted(step),
+					History: []llm.Message{{Role: llm.RoleUser, Text: "check usage"}}})
+				if err != nil || res.Status != agent.StatusCompleted {
+					t.Fatalf("run = %+v: %v", res, err)
+				}
+				return res.RunID
+			}
+			first, second := run(tc.first), run(tc.second)
+			if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET run_id = $2,
+				earlier_runs = ARRAY[$3]::bigint[] WHERE id = $1`, report.ID, second, first); err != nil {
+				t.Fatal(err)
+			}
+			check := func(want *int) {
+				t.Helper()
+				got, err := getReport(ctx, testPool, report.ID)
+				if err != nil || got.InputTokens != 200 || (got.CacheReadTokens == nil) != (want == nil) ||
+					(want != nil && *got.CacheReadTokens != int64(*want)) {
+					t.Fatalf("report input=%d cache read=%v, want %v: %v", got.InputTokens, got.CacheReadTokens, want, err)
+				}
+			}
+			check(tc.want)
+			if _, err := testPool.Exec(ctx, `UPDATE agent_runs SET status = 'running', input_tokens = 0,
+				cache_read_tokens = NULL, context_parts = '{}', ended_at = NULL WHERE id = $1`, first); err != nil {
+				t.Fatal(err)
+			}
+			if err := testRunner.MarkInterrupted(ctx); err != nil {
+				t.Fatal(err)
+			}
+			check(tc.want)
+			if _, err := testPool.Exec(ctx, `UPDATE agent_runs SET context_parts = context_parts - 'cache_read_complete'
+				WHERE id = $1`, second); err != nil {
+				t.Fatal(err)
+			}
+			check(nil)
+		})
 	}
 }
 

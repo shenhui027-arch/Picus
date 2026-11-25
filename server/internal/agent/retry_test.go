@@ -179,6 +179,49 @@ func TestModelStepRecordsUsageAcrossRetries(t *testing.T) {
 	}
 }
 
+func TestCacheReadCoverageAcrossRetriesAndTurns(t *testing.T) {
+	for _, mode := range []string{"retry", "turns"} {
+		for _, tc := range []struct {
+			name          string
+			first, second *int
+			want          int
+		}{
+			{"missing", nil, intPtr(50), 50},
+			{"complete", intPtr(0), intPtr(50), 50},
+			{"zero", intPtr(0), intPtr(0), 0},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				e := NewMemory(nil)
+				noWait(e)
+				cache := func(read *int) llm.Usage { return llm.Usage{InputTokens: 100, CacheRead: read} }
+				first := func(req llm.Request) (llm.Response, error) {
+					if mode == "retry" {
+						return llm.Response{StopReason: llm.StopEnd, Usage: cache(tc.first)}, nil
+					}
+					resp, err := use("", call("probe", "{}"))(req)
+					resp.Usage = cache(tc.first)
+					return resp, err
+				}
+				second := func(llm.Request) (llm.Response, error) {
+					return llm.Response{Text: "done", StopReason: llm.StopEnd, Usage: cache(tc.second)}, nil
+				}
+				res := mustRun(t, e, context.Background(), Request{Model: script(first, second),
+					Tools: []Tool{tool("probe", "viewer", nil, "ok")}})
+				if res.Status != StatusCompleted || res.Usage.InputTokens != 200 || res.Usage.CacheRead == nil ||
+					*res.Usage.CacheRead != tc.want || res.cacheReadComplete != (tc.first != nil) {
+					t.Fatalf("usage %+v; cache read complete=%t", res.Usage, res.cacheReadComplete)
+				}
+				got := steps(t, e, res.RunID)
+				firstUsage := got[0].Usage
+				if firstUsage == nil || firstUsage.cacheReadComplete != (tc.first != nil) ||
+					(mode == "retry" && (got[0].Retries != 1 || firstUsage.InputTokens == nil || *firstUsage.InputTokens != 200)) {
+					t.Fatalf("first model step: %+v", got[0])
+				}
+			})
+		}
+	}
+}
+
 func TestMarkInterruptedRecoversUsageAcrossRetries(t *testing.T) {
 	e := newEngine(t)
 	noWait(e)

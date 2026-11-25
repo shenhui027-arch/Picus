@@ -791,7 +791,12 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 			points = samplesOf(list(row["points"]))
 		}
 		capPoints := min(120, cmp.Or(b.Limit, 120))
-		sampled := sampleExtrema(points, capPoints)
+		var sampled []sample
+		if s.Kind == "query_promql" {
+			points, sampled = promSeriesSamples(points, list(row["data_gaps"]), capPoints)
+		} else {
+			sampled = sampleExtrema(points, capPoints)
+		}
 		// A range result samples across the window and keeps both endpoints.
 		if window[0] == 0 {
 			clipped = clipped || len(sampled) < len(points) || count(row["points"]) > float64(len(points))
@@ -856,6 +861,52 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 		return nil, false, Issue{Code: "pick_invalid", Hint: "series selector does not match any labels"}
 	}
 	return series, clipped, nil
+}
+
+// PromQL reports missing evaluation steps separately from its display samples.
+func promSeriesSamples(points []sample, gaps []any, limit int) (observed, sampled []sample) {
+	if len(points) == 0 {
+		return points, points
+	}
+	first, last := points[0].at, points[len(points)-1].at
+	for _, gap := range gaps {
+		if at, ok := timestamp(record(gap)["start"]); ok && first < at && at < last {
+			points = append(points, sample{at: at})
+		}
+	}
+	if len(gaps) > 0 {
+		slices.SortStableFunc(points, func(a, b sample) int { return cmp.Compare(a.at, b.at) })
+		points = slices.CompactFunc(points, func(a, b sample) bool {
+			return a.at == b.at && a.value == nil && b.value == nil
+		})
+	}
+	if len(points) <= limit {
+		return points, points
+	}
+	var values, breaks []sample
+	for _, p := range points {
+		if p.value == nil {
+			breaks = append(breaks, p)
+		} else {
+			values = append(values, p)
+		}
+	}
+	if len(breaks) == 0 || len(values) < 2 {
+		return points, sampleExtrema(points, limit)
+	}
+	// Leave room for a break between any two retained observations separated by missing data.
+	values = sampleExtrema(values, limit-min(len(breaks), limit/2))
+	sampled = append(sampled, values[0])
+	for _, p := range values[1:] {
+		for len(breaks) > 0 && breaks[0].at <= sampled[len(sampled)-1].at {
+			breaks = breaks[1:]
+		}
+		if len(breaks) > 0 && breaks[0].at < p.at {
+			sampled = append(sampled, breaks[0])
+		}
+		sampled = append(sampled, p)
+	}
+	return points, sampled
 }
 
 func extendSeriesDomain(points [][2]any, window [2]float64) [][2]any {

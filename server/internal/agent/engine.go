@@ -152,18 +152,19 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 
 	ended := e.now()
 	res := Result{
-		RunID:       id,
-		Status:      out.status,
-		StopReason:  out.stop,
-		Text:        out.text,
-		Final:       out.final,
-		Error:       out.err,
-		ErrorReason: out.errReason,
-		Steps:       r.turns,
-		ToolCalls:   r.toolCalls,
-		Duration:    ended.Sub(started),
-		Usage:       r.usage,
-		Reasoning:   r.reasoning,
+		RunID:             id,
+		Status:            out.status,
+		StopReason:        out.stop,
+		Text:              out.text,
+		Final:             out.final,
+		Error:             out.err,
+		ErrorReason:       out.errReason,
+		Steps:             r.turns,
+		ToolCalls:         r.toolCalls,
+		Duration:          ended.Sub(started),
+		Usage:             r.usage.Usage,
+		Reasoning:         r.reasoning,
+		cacheReadComplete: r.usage.cacheReadComplete(),
 	}
 	if r.contextTokens > 0 {
 		res.ContextTokens, res.ContextParts = r.contextTokens, r.contextParts
@@ -191,7 +192,7 @@ type run struct {
 	refs      int
 	turns     int // model turns of the whole run, the specialists' included
 	toolCalls int // calls of the coordinator and the specialists, refused ones and delegation included
-	usage     llm.Usage
+	usage     usageTotal
 	notified  map[string]bool
 
 	contextTokens int // of the last turn of the coordinator
@@ -564,7 +565,7 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 	started := time.Now()
 	var (
 		resp            llm.Response
-		spent           llm.Usage
+		spent           usageTotal
 		partial         strings.Builder
 		retries         int
 		unanswered      int // retries sent because the model came back with nothing
@@ -625,7 +626,8 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 	}
 	step := &r.steps[idx]
 	step.DurationMS = time.Since(started).Milliseconds()
-	step.Usage, step.Reasoning = modelUsage(resp, spent, err), StorableReasoning(resp.Reasoning)
+	step.Usage, step.Reasoning = modelUsage(resp, spent.Usage, err), StorableReasoning(resp.Reasoning)
+	step.Usage.cacheReadComplete = spent.cacheReadComplete()
 	step.Usage.ContextParts = &parts
 	step.Retries = retries
 	if err != nil {

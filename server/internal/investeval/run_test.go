@@ -120,7 +120,7 @@ func TestRepeatedQuestionAndRegression(t *testing.T) {
 		t.Fatalf("results = %d, want 3", len(results))
 	}
 	for i, r := range results {
-		if r.Attempt != i+1 || len(r.PromptHash) != 64 || r.PromptHash != results[0].PromptHash {
+		if r.Attempt != i+1 || r.PlannedTrials != 3 || len(r.PromptHash) != 64 || r.PromptHash != results[0].PromptHash {
 			t.Fatalf("attempt %d: %+v", i+1, r)
 		}
 	}
@@ -129,6 +129,7 @@ func TestRepeatedQuestionAndRegression(t *testing.T) {
 		t.Fatalf("pass stats: %+v, verdicts %s/%s/%s", p, results[0].Score.Verdict, results[1].Score.Verdict, results[2].Score.Verdict)
 	}
 	before := results[0]
+	before.PlannedTrials = 1
 	before.PromptHash = "older-template"
 	current := Outcome{Model: "scripted", Results: results}
 	if md := Markdown(current); !strings.Contains(md, "| replay | 66.7%（2/3） | 0.2222 | "+results[0].PromptHash+" |") {
@@ -142,6 +143,57 @@ func TestRepeatedQuestionAndRegression(t *testing.T) {
 	current.RegressionThresholdPP = &threshold
 	if md := Compare(baseline, current); strings.Contains(md, "🟥") {
 		t.Fatalf("drop below threshold was marked: %s", md)
+	}
+}
+
+func TestCompareRequiresCompletePlannedTrials(t *testing.T) {
+	var base, current Outcome
+	for _, c := range []struct {
+		name   string
+		others [2]Result
+	}{
+		{"cancelled", [2]Result{{Cancelled: true}, {Cancelled: true}}},
+		{"errors", [2]Result{{Error: "bad case"}, {Error: "bad case"}}},
+		{"unscored", [2]Result{}},
+		{"legacy", [2]Result{{Score: Score{Scored: true, Points: 1}}}},
+		{"complete", [2]Result{{Score: Score{Scored: true, Points: 1}}, {Score: Score{Scored: true, Points: 1}}}},
+	} {
+		for i := range 3 {
+			passed := Score{Scored: true, Points: 1}
+			old := Result{Name: c.name, Attempt: i + 1, PlannedTrials: 3, Score: Score{Scored: true}}
+			fresh := Result{Score: passed}
+			if i == 0 {
+				old.Score = passed
+			} else {
+				fresh = c.others[i-1]
+			}
+			fresh.Name, fresh.Attempt, fresh.PlannedTrials = old.Name, old.Attempt, old.PlannedTrials
+			if c.name == "legacy" {
+				old.PlannedTrials = 0
+			}
+			base.Results = append(base.Results, old)
+			current.Results = append(current.Results, fresh)
+		}
+	}
+	current.Results = append(current.Results, Result{Name: "new-only", PlannedTrials: 1, Score: Score{Scored: true}})
+	md := Compare(base, current)
+	for _, want := range []string{
+		"| cancelled | 33.3%（1/3） | 100.0%（1/1） | 试次未完整 |",
+		"| errors | 33.3%（1/3） | 100.0%（1/1） | 试次未完整 |",
+		"| unscored | 33.3%（1/3） | 100.0%（1/1） | 试次未完整 |",
+		"| legacy | 33.3%（1/3） | 100.0%（2/2） | 覆盖未知 |",
+		"| complete | 33.3%（1/3） | 100.0%（3/3） | +66.7 pp |",
+		"1/3（取消 2、出题错误 0、不可评分 0）",
+		"1/3（取消 0、出题错误 2、不可评分 0）",
+		"1/3（取消 0、出题错误 0、不可评分 2）",
+		"3/未知（取消 0、出题错误 0、不可评分 0）",
+		"可比题覆盖率 16.7%（1/6 题",
+		"同名题平均通过率（1 题）为 33.3% → 100.0%（+66.7 pp）",
+		"**变好（1）**",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("missing %q in %s", want, md)
+		}
 	}
 }
 

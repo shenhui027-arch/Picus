@@ -70,8 +70,9 @@ const reportColumns = `id, incident_id, trigger, requested_by, status, reason_co
 	model_retries, retry_at, earlier_runs, steer_notes, rca_agreement, rca_top_object, no_fault,
 	(SELECT COALESCE(sum(ar.input_tokens), 0)::bigint FROM agent_runs ar WHERE ar.id = ANY(array_append(investigation_reports.earlier_runs, investigation_reports.run_id))),
 	(SELECT COALESCE(sum(ar.output_tokens), 0)::bigint FROM agent_runs ar WHERE ar.id = ANY(array_append(investigation_reports.earlier_runs, investigation_reports.run_id))),
-	(SELECT CASE WHEN count(*) FILTER (WHERE ar.input_tokens > 0 AND ar.cache_read_tokens IS NULL) = 0
-	             THEN sum(ar.cache_read_tokens)::bigint END
+	(SELECT CASE WHEN count(*) FILTER (WHERE ar.input_tokens > 0 AND (ar.cache_read_tokens IS NULL OR
+	                 (ar.context_parts->'cache_read_complete') IS DISTINCT FROM 'true'::jsonb)) = 0
+	             THEN (sum(ar.cache_read_tokens) FILTER (WHERE ar.input_tokens > 0))::bigint END
 	 FROM agent_runs ar WHERE ar.id = ANY(array_append(investigation_reports.earlier_runs, investigation_reports.run_id)))`
 
 func scanReport(row pgx.Row) (Report, error) {

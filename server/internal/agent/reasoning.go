@@ -63,16 +63,26 @@ type StepUsage struct {
 	ToolCalls        *int    `json:"tool_calls"` // calls requested by the model in its accepted response
 
 	// ContextParts is what the last request of the turn was made of, as the engine measured it
-	// before sending it. InputTokens less CacheReadTokens is what the service read afresh across
-	// the turn's attempts.
+	// before sending it. CacheReadTokens can be a subtotal if some attempts did not report it.
 	ContextParts *ContextParts `json:"context_parts"`
+
+	cacheReadComplete bool
 }
 
-// addUsage adds the usage of one response to dst. An optional count stays nil until a response
-// reports it.
-func addUsage(dst *llm.Usage, u llm.Usage) {
+type usageTotal struct {
+	llm.Usage
+	cacheReadIncomplete bool
+}
+
+func (u usageTotal) cacheReadComplete() bool {
+	return u.InputTokens > 0 && u.CacheRead != nil && !u.cacheReadIncomplete
+}
+
+// addUsage preserves reported subtotals and tracks whether the cache subtotal covers all inputs.
+func addUsage(dst *usageTotal, u llm.Usage) {
 	dst.InputTokens += u.InputTokens
 	dst.OutputTokens += u.OutputTokens
+	dst.cacheReadIncomplete = dst.cacheReadIncomplete || (u.InputTokens > 0 && u.CacheRead == nil)
 	add := func(total, n *int) *int {
 		if n == nil {
 			return total
@@ -119,6 +129,13 @@ func copied(n *int) *int {
 	return &v
 }
 
+// The persisted context JSON carries the coverage proof next to the usage counts. Older rows
+// have no proof. ContextParts consumers still read just the request breakdown.
+type storedUsageContext struct {
+	ContextParts
+	CacheReadComplete bool `json:"cache_read_complete,omitempty"`
+}
+
 // usageParams are the values of the usage columns of a step: all NULL when it has no usage.
 func usageParams(u *StepUsage) []any {
 	if u == nil {
@@ -126,7 +143,7 @@ func usageParams(u *StepUsage) []any {
 	}
 	var contextParts any
 	if u.ContextParts != nil {
-		raw, _ := json.Marshal(*u.ContextParts)
+		raw, _ := json.Marshal(storedUsageContext{*u.ContextParts, u.cacheReadComplete})
 		contextParts = string(raw)
 	}
 	return []any{u.StopReason, u.StopReasonRaw, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.ThinkingTokens, contextParts, u.ToolCalls}

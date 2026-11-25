@@ -142,7 +142,7 @@ func TestRescore(t *testing.T) {
 	truth := Truth{Expect: ExpectRootCause, Objects: []string{"mysql-orders"}, Partial: []string{"order-api"}, From: "confirmed"}
 	wide := pending("order-api→mysql-orders", "")
 	old := Outcome{Model: "m", Results: []Result{
-		{Name: "a", Source: SourceRecorded, Truth: truth, Report: &wide,
+		{Name: "a", Source: SourceRecorded, Truth: truth, Report: &wide, PlannedTrials: 1,
 			Score: Score{Verdict: VerdictHit, Points: 1, Scored: true, Conclusion: "root_cause", Object: wide.Object, EvidenceValid: true,
 				EvidenceSupports: true, AlgoVerdict: "candidates", AlgoTop: "mysql-orders", Agreement: AgreeSame}},
 		{Name: "b", Source: SourceRecorded, Truth: truth, Cancelled: true},
