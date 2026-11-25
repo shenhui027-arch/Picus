@@ -50,25 +50,29 @@ export function viewShows(mode: ViewMode, kind: NodeKind): boolean {
  * Splits a call-flow graph into the connected call topology (`mainNodes` / `mainEdges`) and
  * components with no observed service calls (`unobservedNodes`).
  *
- * Observed call traffic means `calls`, manual call/dependency edges, or `depends_on` originating
- * from a service/application/process. If no such traffic exists yet (e.g. a TCP-only view or
- * middleware-only filter), any `calls`/`depends_on`/`talks_to` edge keeps its endpoints in the
- * main graph. Isolated middleware and unlinked nodes stay out of the main layout so they do not
- * inflate the canvas bounds.
+ * Calls, service dependencies, manual edges, and TCP connections from services or proxies keep
+ * their endpoints in the main graph. Other automatic TCP edges are left to the deployment view.
+ * If there are no observed edges, dependencies within a middleware-only filter can still be shown.
  */
 export function partitionFlowGraph(
   nodes: TopoNode[],
   edges: TopoEdge[],
+  familyIcon?: (subtype: string) => string | undefined,
 ): { mainNodes: TopoNode[]; mainEdges: TopoEdge[]; unobservedNodes: TopoNode[] } {
   const byId = new Map(nodes.map(node => [node.id, node]));
   const isServiceOrigin = (kind: NodeKind | undefined) =>
     kind === 'service' || kind === 'application' || kind === 'process';
+  const flowEdges = edges.filter(edge => {
+    if (edge.relation !== 'talks_to' || edge.manual) return true;
+    const from = byId.get(edge.from);
+    return from !== undefined && (from.kind === 'service' || familyIcon?.(from.subtype) === 'proxy');
+  });
   const isObservedCallEdge = (edge: TopoEdge) =>
     edge.relation === 'calls' ||
-    (edge.relation === 'talks_to' && edge.manual) ||
+    edge.relation === 'talks_to' ||
     (edge.relation === 'depends_on' && (edge.manual || isServiceOrigin(byId.get(edge.from)?.kind)));
 
-  const observed = edges.filter(e => byId.has(e.from) && byId.has(e.to) && isObservedCallEdge(e));
+  const observed = flowEdges.filter(e => byId.has(e.from) && byId.has(e.to) && isObservedCallEdge(e));
   const activeIds = new Set<number>();
 
   if (observed.length > 0) {
@@ -77,9 +81,9 @@ export function partitionFlowGraph(
       activeIds.add(edge.to);
     }
   } else {
-    for (const edge of edges) {
+    for (const edge of flowEdges) {
       if (!byId.has(edge.from) || !byId.has(edge.to)) continue;
-      if (edge.relation === 'calls' || edge.relation === 'depends_on' || edge.relation === 'talks_to') {
+      if (edge.relation === 'depends_on') {
         activeIds.add(edge.from);
         activeIds.add(edge.to);
       }
@@ -93,12 +97,12 @@ export function partitionFlowGraph(
   }
 
   if (activeIds.size === 0) {
-    return { mainNodes: nodes, mainEdges: edges, unobservedNodes: [] };
+    return { mainNodes: nodes, mainEdges: flowEdges, unobservedNodes: [] };
   }
 
   return {
     mainNodes: nodes.filter(node => activeIds.has(node.id)),
-    mainEdges: edges.filter(edge => activeIds.has(edge.from) && activeIds.has(edge.to)),
+    mainEdges: flowEdges.filter(edge => activeIds.has(edge.from) && activeIds.has(edge.to)),
     unobservedNodes: nodes.filter(node => !activeIds.has(node.id)),
   };
 }

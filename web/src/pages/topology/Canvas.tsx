@@ -1056,6 +1056,7 @@ type HoverStore = ReturnType<typeof hoverStore>;
 
 function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, anomalyHighlight = null, now, onSelect, boxSelected, onBoxSelect, collapsed, onToggleLayer, locate, onLocate, fitKey: filterKey, hideOffline, showCrossLinks = false, hostScope, onScopeHost, selectedEdgeId = null, onSelectEdge }: CanvasProps) {
   const { t } = useTranslation('topology');
+  const { data: componentCatalog } = useCatalog();
   const flow = useReactFlow<FlowNode, Edge>();
   const box = useRef<HTMLDivElement>(null);
   const [cols, setCols] = useState(() => columnsFor(0));
@@ -1100,13 +1101,13 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
         return `${node.id}\u0001${node.layer}\u0001${node.kind}\u0001${node.name}\u0001${node.presence?.state ?? ''}\u0001${abn}\u0001${node.same_machine_as ?? ''}\u0001${node.host?.stale ? 1 : 0}`;
       }).join('\u0002');
     }
-    return nodes.map(node => `${node.id}\u0001${node.layer}\u0001${node.kind}\u0001${node.name}`).join('\u0002');
+    return nodes.map(node => `${node.id}\u0001${node.layer}\u0001${node.kind}\u0001${node.name}\u0001${node.subtype}`).join('\u0002');
   }, [nodes, mode]);
   const edgeShape = useMemo(() => {
     if (mode === 'infra') {
       return edges.map(edge => `${edge.id}\u0001${edge.from}\u0001${edge.to}\u0001${edge.relation}\u0001${edge.presence?.state ?? ''}`).join('\u0002');
     }
-    return edges.map(edge => `${edge.id}\u0001${edge.from}\u0001${edge.to}\u0001${edge.relation}`).join('\u0002');
+    return edges.map(edge => `${edge.id}\u0001${edge.from}\u0001${edge.to}\u0001${edge.relation}\u0001${edge.manual ? 1 : 0}`).join('\u0002');
   }, [edges, mode]);
   const shapeNodes = useStableBy(nodes, nodeShape);
   const shapeEdges = useStableBy(edges, edgeShape);
@@ -1128,7 +1129,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
   // Collapsed layers become one group each (one per frame, in the layered view); everything below works on canvas keys.
   const view = useMemo(() => {
     if (mode === 'flow') {
-      const partitioned = partitionFlowGraph(shapeNodes, shapeEdges);
+      const partitioned = partitionFlowGraph(shapeNodes, shapeEdges, subtype => componentCatalog?.get(subtype)?.family.icon);
       const built = buildView(partitioned.mainNodes, partitioned.mainEdges, collapsed);
       const preliminaryLabels = frameLabels(partitioned.mainNodes, [], new Map());
       const weightedItems = built.items.map(item => {
@@ -1187,7 +1188,7 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
       sharedCount: built.items.filter(item => item.region === SHARED).length,
       unobservedIds: [] as number[],
     };
-  }, [mode, shapeNodes, shapeEdges, collapsed, cols, canvasSize, hostScope, aspect, qpsByKey, infraExpandId, hideOffline, showCrossLinks, expandedSections]);
+  }, [mode, shapeNodes, shapeEdges, collapsed, cols, canvasSize, hostScope, aspect, qpsByKey, infraExpandId, hideOffline, showCrossLinks, expandedSections, componentCatalog]);
   const { keyById, foldKey, drawn, layout, members, regionOfKey } = view;
   const unobservedNodes = useMemo(
     () => view.unobservedIds
@@ -1424,7 +1425,8 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
   const flowEdges = useMemo<Edge[]>(() => {
     const next = new Map<string, Edge>();
     const linkById = new Map(view.links.map(link => [link.id, link]));
-    const traffic = (edge: DrawnEdge) => edge.family === 'flow' || edge.family === 'member' || (edge.family === 'bundle' && edge.kind === 'call');
+    const tcpOnly = (edge: DrawnEdge) => mode === 'flow' && edge.ids.every(id => relationById.get(id) === 'talks_to');
+    const traffic = (edge: DrawnEdge) => !tcpOnly(edge) && (edge.family === 'flow' || edge.family === 'member' || (edge.family === 'bundle' && edge.kind === 'call'));
     const live = drawn.filter(traffic).length <= maxLiveEdges;
 
     // Pre-compute fan-out stagger ratios for flow edges from the same source so edge pills do not stack.
@@ -1499,7 +1501,8 @@ function CanvasInner({ mode, nodes, edges, selectedId, impact, impactPending, an
       } else {
         const look = edgeLook(states);
         const isFlow = traffic(edge);
-        className = `topo-edge topo-${edge.family}${look}${marks}${healthClass}${selectedClass}${expandedClass} topo-tipped`;
+        const weak = tcpOnly(edge) && manual !== 'only' ? ' topo-watch' : '';
+        className = `topo-edge topo-${edge.family}${weak}${look}${marks}${healthClass}${selectedClass}${expandedClass} topo-tipped`;
         const route = layout.routes?.get(edge.id);
         const ratio = staggerRatio.get(edge.id);
         const mid = layout.paths?.get(edge.id)?.mid ?? (route ? (ratio !== undefined ? routePointAt(route, ratio) : routeMid(route)) : undefined);
