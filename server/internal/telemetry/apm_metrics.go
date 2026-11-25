@@ -29,6 +29,11 @@ const (
 	apmServerKind  = `span_kind=~"SPAN_KIND_SERVER|SERVER|server"`
 )
 
+// IsAPMLatencyMetric identifies the latency histograms used by the service and edge catalog.
+func IsAPMLatencyMetric(name string) bool {
+	return name == apmLatency || name == apmEdgeLatency
+}
+
 type apmSelector struct {
 	match []string
 	group string

@@ -43,8 +43,8 @@ type incidentListDigest struct {
 func (t *toolset) queryIncidents() agent.Tool {
 	out := tool("query_incidents",
 		brief("要了解有哪些事件或某个事件的经过时用：返回事件列表，或单个事件的详情与时间线。"),
-		"查询事件（由告警归并而成）。不给 id 时列出事件（最近的在前）：级别、状态、服务、认领人、开始与最近触发时间、告警次数，可按状态和级别筛选，并给出符合条件的总数；"+
-			"给 id 时返回这个事件的详情（描述、标签、归并键）和时间线（告警触发与恢复、人工操作、系统动作；新的在前，最多保留最近 40 条并写明省略了多少条更早的）。"+
+		"查询事件（由告警归并而成）。不给 id 时列出事件（最近的在前）：级别、状态、服务、认领人、开始与最近触发时间，可按状态和级别筛选，并给出符合条件的总数；"+
+			"给 id 时返回事件详情、本轮告警的新触发次数和本轮时间线（新的在前，最多保留最近 40 条并写明省略了多少条更早的）。"+
 			"何时用：了解现在有哪些进行中的事件、某个事件从什么时候开始、有没有相关的历史事件。"+
 			"注意：事件列表不支持关键字搜索，只能按状态和级别筛选；按服务找事件时，请在返回的 service 字段里自行比对。",
 		incidentsSchema, t.runIncidents)
@@ -108,7 +108,6 @@ func (t *toolset) runIncidents(ctx context.Context, user auth.User, raw json.Raw
 		StartedAt   string `json:"started_at"`
 		LastSeenAt  string `json:"last_seen_at"`
 		ResolvedAt  string `json:"resolved_at,omitempty"`
-		AlertCount  int    `json:"alert_count"`
 		FiringCount int    `json:"firing_count"`
 	}
 	out := struct {
@@ -123,7 +122,7 @@ func (t *toolset) runIncidents(ctx context.Context, user auth.User, raw json.Raw
 			ID: inc.ID, Title: inc.Title, Severity: inc.Severity, Status: inc.Status, Service: inc.Service,
 			Assignee: cmp.Or(inc.AssigneeName, inc.Assignee), StartedAt: t.formatTime(inc.StartedAt),
 			LastSeenAt: t.formatTime(inc.LastSeenAt), ResolvedAt: t.formatTimePtr(inc.ResolvedAt),
-			AlertCount: inc.AlertCount, FiringCount: inc.FiringCount,
+			FiringCount: inc.FiringCount,
 		})
 	}
 	if len(resp.Items) == 0 {
@@ -167,6 +166,7 @@ func (t *toolset) incidentDetail(ctx context.Context, user auth.User, id int64) 
 	}
 	inc := resp.Incident
 	notes := incidents.NotesOf(resp.Alerts, inc.Description)
+	timeline := incidents.CurrentEpisodeTimeline(resp.Timeline)
 	type entry struct {
 		At    string `json:"at"`
 		Kind  string `json:"kind"`
@@ -174,38 +174,37 @@ func (t *toolset) incidentDetail(ctx context.Context, user auth.User, id int64) 
 		Text  string `json:"text"`
 	}
 	out := struct {
-		ID              int64                 `json:"id"`
-		Title           string                `json:"title"`
-		Description     string                `json:"description,omitempty"`
-		AlertNotes      []incidents.AlertNote `json:"alert_notes,omitempty"` // what the alerts add to the description
-		Runbooks        []string              `json:"runbooks,omitempty"`
-		Severity        string                `json:"severity"`
-		Status          string                `json:"status"`
-		Service         string                `json:"service,omitempty"`
-		Assignee        string                `json:"assignee,omitempty"`
-		GroupKey        string                `json:"group_key"`
-		Labels          map[string]string     `json:"labels"`
-		AlertCount      int                   `json:"alert_count"`
-		FiringCount     int                   `json:"firing_count"`
-		StartedAt       string                `json:"started_at"`
-		LastSeenAt      string                `json:"last_seen_at"`
-		ResolvedAt      string                `json:"resolved_at,omitempty"`
-		ClosedAt        string                `json:"closed_at,omitempty"`
-		TimelineTotal   int                   `json:"timeline_total"`
-		TimelineOmitted int                   `json:"timeline_omitted_earliest,omitempty"`
-		Timeline        []entry               `json:"timeline"`
+		ID                int64                 `json:"id"`
+		Title             string                `json:"title"`
+		Description       string                `json:"description,omitempty"`
+		AlertNotes        []incidents.AlertNote `json:"alert_notes,omitempty"` // what the alerts add to the description
+		Runbooks          []string              `json:"runbooks,omitempty"`
+		Severity          string                `json:"severity"`
+		Status            string                `json:"status"`
+		Service           string                `json:"service,omitempty"`
+		Assignee          string                `json:"assignee,omitempty"`
+		GroupKey          string                `json:"group_key"`
+		Labels            map[string]string     `json:"labels"`
+		EpisodeAlertCount int                   `json:"episode_alert_firings"`
+		FiringCount       int                   `json:"firing_count"`
+		StartedAt         string                `json:"started_at"`
+		LastSeenAt        string                `json:"last_seen_at"`
+		ResolvedAt        string                `json:"resolved_at,omitempty"`
+		ClosedAt          string                `json:"closed_at,omitempty"`
+		TimelineTotal     int                   `json:"timeline_total"`
+		TimelineOmitted   int                   `json:"timeline_omitted_earliest,omitempty"`
+		Timeline          []entry               `json:"timeline"`
 	}{
 		ID: inc.ID, Title: inc.Title, Description: clip(inc.Description, maxDescriptionRunes), Severity: inc.Severity, Status: inc.Status,
 		AlertNotes: notes.Descriptions, Runbooks: notes.Runbooks,
 		Service: inc.Service, Assignee: cmp.Or(inc.AssigneeName, inc.Assignee), GroupKey: inc.GroupKey, Labels: inc.Labels,
-		AlertCount: inc.AlertCount, FiringCount: inc.FiringCount, StartedAt: t.formatTime(inc.StartedAt),
+		EpisodeAlertCount: incidents.EpisodeAlertCount(inc.AlertCount, resp.Timeline), FiringCount: inc.FiringCount, StartedAt: t.formatTime(inc.StartedAt),
 		LastSeenAt: t.formatTime(inc.LastSeenAt), ResolvedAt: t.formatTimePtr(inc.ResolvedAt), ClosedAt: t.formatTimePtr(inc.ClosedAt),
-		TimelineTotal: len(resp.Timeline), Timeline: []entry{},
+		TimelineTotal: len(timeline), Timeline: []entry{},
 	}
 	if out.Labels == nil {
 		out.Labels = map[string]string{}
 	}
-	timeline := resp.Timeline
 	if len(timeline) > maxTimelineShown {
 		// The route lists the newest first, so the head is what is latest.
 		out.TimelineOmitted = len(timeline) - maxTimelineShown
@@ -214,6 +213,6 @@ func (t *toolset) incidentDetail(ctx context.Context, user auth.User, id int64) 
 	for _, e := range timeline {
 		out.Timeline = append(out.Timeline, entry{t.formatTime(e.At), e.Kind, e.Actor, clip(singleLine(e.Line()), maxTimelineRunes)})
 	}
-	summary := fmt.Sprintf("事件 #%d「%s」，%s，%s，时间线 %d 条", inc.ID, inc.Title, inc.Severity, inc.Status, len(resp.Timeline))
+	summary := fmt.Sprintf("事件 #%d「%s」，%s，%s，本轮时间线 %d 条", inc.ID, inc.Title, inc.Severity, inc.Status, out.TimelineTotal)
 	return result(out, summary)
 }

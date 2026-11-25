@@ -1,13 +1,168 @@
 package investigate
 
 import (
+	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	"picus/internal/agent"
+	"picus/internal/auth"
+	"picus/internal/edgeproto"
 	"picus/internal/incidents"
+	"picus/internal/llm"
+	"picus/internal/llm/llmtest"
+	"picus/internal/topology"
 )
+
+func TestOpeningTransportPrefetch(t *testing.T) {
+	target := topology.TCPSampleTarget{Host: "app-host", Remote: "192.0.2.10:3307", Path: "api → proxy"}
+	backend := topology.TCPSampleTarget{Host: "proxy-host", Remote: "192.0.2.11:3306", Path: "proxy → db"}
+	for _, tc := range []struct {
+		name, title, query, status string
+		targets                    []topology.TCPSampleTarget
+		lookup, calls              int
+		want                       []string
+	}{
+		{"latency metric and proxy", "服务请求异常", "histogram_quantile(0.99, traces_spanmetrics_latency_bucket) > 2", incidents.StatusFiring,
+			[]topology.TCPSampleTarget{target, target, backend, {Host: "app-host", LocalPort: 6380, Path: "api → cache"}, {Host: "app-host", Remote: "192.0.2.13:443"}}, 1, 3,
+			[]string{"[E1]", "api → proxy", "[E2]", "proxy → db", "同机其他连接的差值为 299.7 ms（同机基线 0.3 ms）", "传输层延迟升高", "[E3]", "没有匹配"}},
+		{"latency title and acknowledged", "响应时间升高", "", incidents.StatusAcknowledged, []topology.TCPSampleTarget{target}, 1, 1, []string{"api → proxy", "最小 RTT 高约 2 ms", "同机对照不足 3 条", "未见传输层 RTT 增量"}},
+		{"unrelated rule", "请求错误率升高", "traces_spanmetrics_calls_total > 10", incidents.StatusFiring, []topology.TCPSampleTarget{target}, 0, 0, []string{"缺口", "未识别为延迟类"}},
+		{"no downstream", "P99 升高", "", incidents.StatusFiring, nil, 1, 0, []string{"缺口", "没有可取样的出向下游"}},
+		{"resolved", "请求延迟升高", "", incidents.StatusResolved, []topology.TCPSampleTarget{target}, 0, 0, []string{"缺口", "事件已恢复"}},
+		{"edge offline", "请求延迟升高", "", incidents.StatusFiring,
+			[]topology.TCPSampleTarget{{Host: "offline", Remote: "192.0.2.33:3306", Path: "api → db"}}, 1, 1, []string{"缺口", "Edge 不在线"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inc := incidents.Incident{Service: "api", Rule: "SiteDefinedRule", Title: tc.title, Status: tc.status}
+			var lookups int
+			type arguments struct {
+				Skill, Tool, Host string
+				Args              struct {
+					Port      int
+					Direction string
+					RemoteIP  string `json:"remote_ip"`
+				}
+			}
+			var calls []arguments
+			m := &Module{}
+			m.SetTransportCheck(func(context.Context, incidents.Incident) ([]topology.TCPSampleTarget, error) {
+				lookups++
+				return tc.targets, nil
+			}, func(_ context.Context, _ auth.User, raw json.RawMessage) (edgeproto.SkillToolResult, error) {
+				var call arguments
+				if err := json.Unmarshal(raw, &call); err != nil {
+					return edgeproto.SkillToolResult{}, err
+				}
+				calls = append(calls, call)
+				if call.Host == "offline" {
+					return edgeproto.SkillToolResult{}, &agent.UserError{Message: "Edge 不在线"}
+				}
+				output := `{"source":"ss","status":"ok","matched":4,"threshold_ms":20,"rtt_minus_min_ms":2,"host_baseline_rtt_ms":null,"rtt_minus_host_ms":null,"elevated":false,"basis":"min_rtt"}`
+				switch call.Args.Port {
+				case 3306:
+					output = `{"source":"ss","status":"ok","matched":4,"threshold_ms":20,"rtt_minus_min_ms":0,"host_baseline_rtt_ms":0.3,"rtt_minus_host_ms":299.7,"elevated":true,"basis":"host"}`
+				case 6380:
+					output = `{"source":"ss","status":"no_connections","matched":0}`
+				}
+				return edgeproto.SkillToolResult{Output: output}, nil
+			})
+
+			req := NewRequest(Setup{Incident: inc, TCPPrefetch: m.transportPrefetch(t.Context(), inc, tc.query)})
+			model := llmtest.NewFunc(func(_ int, _ llm.Request) llmtest.Step { return gapsOnly("api") })
+			req.Model = model
+			engine := agent.NewMemory(nil)
+			if _, err := engine.Run(t.Context(), req); err != nil {
+				t.Fatal(err)
+			}
+			first := model.Requests()[0]
+			for _, tool := range first.Tools {
+				if tool.Name == TransportCheckName {
+					t.Fatal("the transport prefetch leaked into the model's tools")
+				}
+			}
+			if lookups != tc.lookup || len(calls) != tc.calls {
+				t.Fatalf("topology lookups = %d, script calls = %+v", lookups, calls)
+			}
+			for _, call := range calls {
+				if call.Skill != "service-latency" || call.Tool != TransportCheckName {
+					t.Fatalf("unexpected script: %+v", call)
+				}
+			}
+			if tc.calls == 3 && (calls[0].Host != "app-host" || calls[0].Args.Port != 3307 || calls[0].Args.Direction != "client" ||
+				calls[1].Host != "proxy-host" || calls[1].Args.Port != 3306 || calls[1].Args.RemoteIP != "192.0.2.11" ||
+				calls[2].Args.Direction != "server" || calls[2].Args.Port != 6380) {
+				t.Fatalf("wrong transport legs: %+v", calls)
+			}
+			prompt := allText(first)
+			for _, want := range tc.want {
+				if !strings.Contains(prompt, want) {
+					t.Fatalf("first message lacks %q: %s", want, prompt)
+				}
+			}
+		})
+	}
+}
+
+func TestTransportConclusionUsesBothComparisons(t *testing.T) {
+	out := transportConclusion("a → b", edgeproto.SkillToolResult{
+		Output: `{"source":"ss","status":"ok","matched":1,"threshold_ms":20,"rtt_minus_min_ms":299,"host_baseline_rtt_ms":0.3,"rtt_minus_host_ms":299.7,"elevated":true,"basis":"both"}`,
+	})
+	if out.Observation != "" || !strings.Contains(out.Conclusion, "最小 RTT 高约 299 ms") ||
+		!strings.Contains(out.Conclusion, "同机其他连接的差值为 299.7 ms") {
+		t.Fatalf("transportConclusion = %+v", out)
+	}
+}
+
+func TestTransportResultWithoutObservation(t *testing.T) {
+	for _, tc := range []struct {
+		reply edgeproto.SkillToolResult
+		want  string
+	}{
+		{edgeproto.SkillToolResult{Output: `not JSON`}, "JSON"},
+		{edgeproto.SkillToolResult{Output: `{"source":"proc","status":"rtt_unavailable","matched":4}`}, "最多匹配 4 条"},
+		{edgeproto.SkillToolResult{Output: `{"source":"ss","status":"min_rtt_unavailable","matched":1}`}, "最小 RTT"},
+		{edgeproto.SkillToolResult{TimedOut: true}, "超时"},
+	} {
+		out := transportConclusion("a → b", tc.reply)
+		if out.Observation != agent.ObservationNoData || !strings.Contains(out.Conclusion, tc.want) {
+			t.Errorf("transportConclusion(%+v) = %+v, want gap containing %q", tc.reply, out, tc.want)
+		}
+	}
+}
+
+func TestOpeningCountsThisEpisodesNewFirings(t *testing.T) {
+	start := time.Date(2026, 11, 25, 6, 10, 0, 0, time.UTC)
+	inc := incidents.Incident{ID: 8, StartedAt: start, AlertCount: 4, FiringCount: 1}
+	next := start.Add(time.Hour)
+	history := []incidents.TimelineEntry{
+		{Kind: "system", Code: incidents.TimelineReopened, At: next},
+		{Kind: "alert", Code: incidents.TimelineAlertFired, At: next, Text: "本轮异常"},
+		{Kind: "alert", Code: incidents.TimelineAlertRecovered, At: start.Add(time.Minute)},
+		{Kind: "alert", Code: incidents.TimelineAlertFired, At: start, Text: "此前异常"},
+	}
+	for _, tc := range []struct {
+		name   string
+		detail incidentDetail
+	}{
+		{"same incident reopened", incidentDetail{Incident: inc, Timeline: history}},
+		{"new incident beyond the fusion window", incidentDetail{Incident: incidents.Incident{ID: 9, StartedAt: next, AlertCount: 1, FiringCount: 1}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := tc.detail
+			flap := incidents.Flapping{Flapping: true, Count: 4, TypicalSeconds: 60}
+			related := alertViewOf(incidents.ConcurrentItem{Incident: d.Incident, EpisodeStart: next, Episodes: 4, Flapping: flap}, time.UTC)
+			member := memberLine(&incidents.Group{}, incidents.GroupMember{Incident: d.Incident, Flapping: flap}, time.UTC)
+			prompt := incidentMessage(d, time.UTC)
+			if !strings.Contains(prompt, "本轮告警新触发次数：1") || strings.Contains(prompt, "此前异常") ||
+				strings.Contains(related.Flapping, "触发 4 次") || strings.Contains(member, "触发 4 次") {
+				t.Fatalf("current episode or history leaked: %s\n%+v\n%s", prompt, related, member)
+			}
+		})
+	}
+}
 
 func TestOpeningOverviewIsAnchoredToTheIncident(t *testing.T) {
 	loc := time.FixedZone("CST", 8*3600)

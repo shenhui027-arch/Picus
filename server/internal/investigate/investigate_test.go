@@ -405,14 +405,6 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 		!strings.Contains(first.System, "submit_report") {
 		t.Fatalf("first request: %q / %q", first.System, first.Messages[0].Text)
 	}
-	for _, want := range []string{
-		"每次往返固定增加延迟", "get_tcp_info 排到下一步优先", "发送前等待", "传输区间", "下游执行",
-		"同窗同连接", "量级须解释新增延迟", "调用方→下游", "缺少分段证据时用 inconclusive",
-	} {
-		if !strings.Contains(first.System, want) {
-			t.Fatalf("first request lacks fixed-delay evidence guidance: %q", want)
-		}
-	}
 }
 
 func TestReportCitesFindingsFromSpecialistCutByClosing(t *testing.T) {

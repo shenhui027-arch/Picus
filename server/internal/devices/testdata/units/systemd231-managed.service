@@ -18,8 +18,9 @@ ReadWriteDirectories=/var/lib/picus-edge "/etc/prometheus/rules.d/picus" "/etc/a
 ProtectHome=read-only
 PrivateTmp=yes
 PrivateDevices=yes
-CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
-AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+# Skill script tools: CAP_SETUID and CAP_SETGID start scripts as nobody, CAP_KILL ends the process group at timeout.
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL
+AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL
 # AF_NETLINK is how the network interfaces are listed.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 

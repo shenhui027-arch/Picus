@@ -27,6 +27,9 @@ const (
 // EdgeAPMSelectors holds the raw series identities before a trace edge is folded.
 const EdgeAPMSelectors = "apm_selectors"
 
+// EdgeTCPRemotes holds the remote sockets observed on an outgoing TCP edge.
+const EdgeTCPRemotes = "tcp_remotes"
+
 // Kinds lists every kind, in the order the console's layers show them.
 var Kinds = []Kind{KindApplication, KindService, KindWorkload, KindMiddleware, KindExternal, KindCluster, KindHost, KindContainer, KindProcess, KindNetworkDevice, KindInterface}
 

@@ -44,19 +44,21 @@ printf 'EXEC_ARGS=%s\nCAPS=%s\nNOTE=%s\nCAPS_COMMENT=%s\n' "$EXEC_ARGS" "$CAPS" 
 	return vars
 }
 
-// The skill-tools planner only adds the script capabilities when the terminal won't add them.
+const skillScriptCaps = "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL"
+const skillScriptComment = "# Skill script tools: CAP_SETUID and CAP_SETGID start scripts as nobody, CAP_KILL ends the process group at timeout."
+
+// Builtin scripts can run by default, with the same isolation as explicitly enabled custom scripts.
 func TestInstallSkillToolsByDefault(t *testing.T) {
-	const base, withScripts = "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH", "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL"
-	const scriptComment = "# Skill script tools: CAP_SETUID and CAP_SETGID start scripts as nobody, CAP_KILL ends the process group at timeout."
+	const base = "CAP_SYS_PTRACE CAP_DAC_READ_SEARCH"
 	for _, tt := range []struct {
 		name, noTools, scripts, terminal string
 		args, caps, comment, note        string
 	}{
-		{"default", "", "", "", "", base, "", "脚本类工具未开启"},
+		{"default", "", "", "", "", skillScriptCaps, skillScriptComment, "内置脚本默认放行，自定义脚本未授权"},
 		{"turned off", "1", "", "", " --no-skill-tools", base, "", "已关闭"},
-		{"scripts allowed", "", "1", "", " --allow-skill-scripts", withScripts, scriptComment, "脚本类工具已授权"},
-		{"default beside the terminal", "", "", "1", "", base, "", "脚本类工具未开启"},
-		{"scripts beside the terminal", "", "1", "1", " --allow-skill-scripts", base, "", "脚本类工具已授权"},
+		{"scripts allowed", "", "1", "", " --allow-skill-scripts", skillScriptCaps, skillScriptComment, "自定义脚本已授权"},
+		{"default beside the terminal", "", "", "1", "", base, "", "内置脚本默认放行，自定义脚本未授权"},
+		{"scripts beside the terminal", "", "1", "1", " --allow-skill-scripts", base, "", "自定义脚本已授权"},
 	} {
 		got := planSkillTools(t, tt.noTools, tt.scripts, tt.terminal)
 		if got["EXEC_ARGS"] != tt.args || got["CAPS"] != tt.caps || got["CAPS_COMMENT"] != tt.comment || !strings.Contains(got["NOTE"], tt.note) {

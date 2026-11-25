@@ -284,7 +284,7 @@ func reportIncidentEvents(ctx context.Context, tx pgx.Tx, r Report, inc incident
 	if err != nil {
 		return nil, err
 	}
-	episode := thisEpisode(timeline)
+	episode := incidents.CurrentEpisodeTimeline(timeline)
 	events := []reportEvent{{At: anchor(inc, episode), Kind: "alert"}}
 	codes := incidents.TimelineCodes()
 	for _, t := range episode {

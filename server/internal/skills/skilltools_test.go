@@ -179,6 +179,29 @@ func (f *fakeHosts) Call(_ context.Context, id int64, method string, params any)
 	return json.Marshal(f.result)
 }
 
+func TestScriptGrantByEdgeScope(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		builtin bool
+		scope   *edgeproto.SkillToolScope
+		want    bool
+	}{
+		{"pinned builtin", true, &edgeproto.SkillToolScope{Enabled: true, BuiltinScriptHashes: map[string][]string{"skill": {"hash"}}}, true},
+		{"unknown hash", true, &edgeproto.SkillToolScope{Enabled: true, BuiltinScriptHashes: map[string][]string{"skill": {"old"}}}, false},
+		{"copied user script", false, &edgeproto.SkillToolScope{Enabled: true, BuiltinScriptHashes: map[string][]string{"skill": {"hash"}}}, false},
+		{"old Edge", true, &edgeproto.SkillToolScope{Enabled: true}, false},
+		{"no scope", true, nil, false},
+		{"custom grant", false, &edgeproto.SkillToolScope{Enabled: true, Scripts: true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := declaredTool{builtin: tc.builtin, hash: "hash"}
+			if got := tool.scriptGranted(tc.scope, "skill"); got != tc.want {
+				t.Errorf("granted = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 // A call reaches the Edge only for a loaded skill, an enabled tool, valid arguments and a host that
 // can take it; every refusal says why, and what ran is kept.
 func TestRunSkillTool(t *testing.T) {
