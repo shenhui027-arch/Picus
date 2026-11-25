@@ -18,9 +18,9 @@ export function createTab(): Tab {
   return { id: newId('t'), title: null, number: ++opened, layout: { kind: 'pane', id: pane }, focused: pane, maximized: null };
 }
 
-export function splitTab(tab: Tab, dir: 'row' | 'column'): { tab: Tab; pane: string } {
+export function splitTab(tab: Tab, dir: 'row' | 'column', target = tab.focused): { tab: Tab; pane: string } {
   const pane = newId('p');
-  return { tab: { ...tab, layout: split(tab.layout, tab.focused, pane, dir), focused: pane, maximized: null }, pane };
+  return { tab: { ...tab, layout: split(tab.layout, target, pane, dir), focused: pane, maximized: null }, pane };
 }
 
 /** The tab without the pane, or null when it was the last one. */

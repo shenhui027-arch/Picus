@@ -35,6 +35,7 @@ export interface TerminalSession {
   recording_purged_at: string | null;
   can_replay: boolean;
   can_terminate: boolean;
+  change_id?: number | null;
 }
 
 /** One file moved through a window. Only the facts about it: never its content. */
@@ -238,6 +239,58 @@ export function useRecording(id: number) {
     retry: false,
     staleTime: Infinity,
     gcTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export interface ChangeEvent {
+  id: number;
+  window_id: number;
+  session_id: number;
+  device_id: number;
+  device_name: string;
+  seq: number;
+  kind: 'command' | 'gap' | string;
+  started_at: string;
+  ended_at?: string | null;
+  cwd?: string;
+  command?: string;
+  exit_code?: number | null;
+  gap?: string;
+}
+
+export interface ChangeDetail {
+  id: number;
+  title: string;
+  component: string;
+  from_version: string;
+  to_version: string;
+  status: string;
+  events: ChangeEvent[];
+}
+
+/** Resolves any linked change_id from the window's underlying approval request when not already provided. */
+export function useSessionChangeId(windowId: number, explicitChangeId = 0): number {
+  const query = useQuery({
+    queryKey: ['actions', 'approval', windowId],
+    queryFn: () => api<ActionRequest>(`/approvals/${windowId}`),
+    enabled: explicitChangeId <= 0 && windowId > 0,
+    retry: false,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  });
+  if (explicitChangeId > 0) return explicitChangeId;
+  const parsed = Number(query.data?.params?.change_id ?? 0);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
+}
+
+export function useChangeDetail(changeId: number) {
+  return useQuery({
+    queryKey: ['changes', 'detail', changeId],
+    queryFn: () => api<ChangeDetail>(`/changes/${changeId}`),
+    enabled: changeId > 0,
+    retry: false,
+    staleTime: 60_000,
     refetchOnWindowFocus: false,
   });
 }

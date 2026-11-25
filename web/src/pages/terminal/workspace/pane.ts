@@ -5,6 +5,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { connectUrl, parseFrame, type TerminalWindow } from './api';
+import { shouldConfirmPaste } from './paste';
 import type { TerminalSettings } from './settings';
 import { commandOf, type Command } from './shortcuts';
 import { fontStacks, schemeById } from './themes';
@@ -25,6 +26,12 @@ interface PaneState {
   lastKey: number;
   /** Output arrived while the pane's tab was in the background. */
   activity: boolean;
+  /** Viewport is scrolled above the bottom of the normal buffer. */
+  scrolledUp: boolean;
+  /** Brief confirmation after copying a selection. */
+  copied: boolean;
+  /** Hovered link coordinates and URI while hovering a terminal link. */
+  linkHover: { uri: string; x: number; y: number } | null;
 }
 
 /** What a pane asks of the workspace around it. */
@@ -33,8 +40,10 @@ export interface PaneHooks {
   onCommand(command: Command, pane: TerminalPane): void;
   onReady(window: TerminalWindow | undefined): void;
   onFocus(pane: TerminalPane): void;
-  /** Resolves to whether a multi-line paste should go ahead. */
-  confirmPaste(text: string): Promise<boolean>;
+  onContextMenu(pane: TerminalPane, x: number, y: number): void;
+  onZoom(delta: number): void;
+  /** Resolves to the edited text to paste, or null to cancel. */
+  confirmPaste(text: string): Promise<string | null>;
   /** The line written into the scrollback when a new shell starts in a pane that had one. */
   separator(): string;
   /** A shell ended, or an attempt was refused, for this reason. */
@@ -70,12 +79,15 @@ export class TerminalPane {
   private socket: WebSocket | null = null;
   private opened = false;
   private disposed = false;
-  private state: PaneState = { phase: 'connecting', ending: null, sessionId: null, idleTimeout: 0, lastKey: Date.now(), activity: false };
+  private state: PaneState = { phase: 'connecting', ending: null, sessionId: null, idleTimeout: 0, lastKey: Date.now(), activity: false, scrolledUp: false, copied: false, linkHover: null };
   private readonly listeners = new Set<() => void>();
   private readonly cleanups: (() => void)[] = [];
   private observer: ResizeObserver | null = null;
-  private timers = { connect: 0, fit: 0, resize: 0, copy: 0 };
+  private timers = { connect: 0, fit: 0, resize: 0, copy: 0, copied: 0 };
   private settings: TerminalSettings;
+  private pointerSelecting = false;
+  private selectionDirty = false;
+  private selectionBeforeDown = '';
   /** The pane's tab is not the one on screen: output marks it. */
   background = false;
   /** How many shells of this pane came up; the second and later get a separator line first. */
@@ -101,10 +113,17 @@ export class TerminalPane {
     });
     this.term.loadAddon(this.fitAddon);
     this.term.loadAddon(this.searchAddon);
-    this.term.loadAddon(new WebLinksAddon((event, uri) => {
-      event.preventDefault();
-      window.open(uri, '_blank', 'noopener,noreferrer');
-    }));
+    this.term.loadAddon(new WebLinksAddon(
+      (event, uri) => {
+        if (!(event.ctrlKey || event.metaKey)) return;
+        event.preventDefault();
+        window.open(uri, '_blank', 'noopener,noreferrer');
+      },
+      {
+        hover: (event, uri) => this.set({ linkHover: { uri, x: event.clientX, y: event.clientY } }),
+        leave: () => { if (this.state.linkHover) this.set({ linkHover: null }); },
+      },
+    ));
     this.term.attachCustomKeyEventHandler(event => this.keys(event));
     const subscriptions = [
       this.term.onData(data => {
@@ -120,14 +139,14 @@ export class TerminalPane {
         this.timers.resize = window.setTimeout(() => this.send(JSON.stringify({ type: 'resize', cols: this.term.cols, rows: this.term.rows })), 120);
       }),
       this.term.onSelectionChange(() => {
-        if (!this.settings.copyOnSelect) return;
-        window.clearTimeout(this.timers.copy);
-        this.timers.copy = window.setTimeout(() => { if (this.term.hasSelection()) void copyToClipboard(this.term.getSelection()); }, 120);
+        if (this.pointerSelecting && this.term.hasSelection()) this.selectionDirty = true;
       }),
+      this.term.onScroll(() => this.syncScroll()),
+      this.term.onWriteParsed(() => this.syncScroll()),
     ];
     this.cleanups.push(() => subscriptions.forEach(subscription => subscription.dispose()));
 
-    // Paste goes through here first, so a multi-line paste can be held for confirmation.
+    // Paste goes through here first, so any paste containing line breaks can be held for confirmation.
     const onPaste = (event: ClipboardEvent) => {
       const text = event.clipboardData?.getData('text/plain') ?? '';
       if (this.state.phase !== 'live' || !this.needsConfirm(text)) return;
@@ -135,8 +154,41 @@ export class TerminalPane {
       event.stopImmediatePropagation();
       void this.paste(text);
     };
+    const onMouseDown = (event: MouseEvent) => {
+      if (event.button !== 0) return;
+      this.pointerSelecting = true;
+      this.selectionDirty = false;
+      this.selectionBeforeDown = this.term.getSelection();
+    };
+    const onMouseUp = () => {
+      if (!this.pointerSelecting) return;
+      this.pointerSelecting = false;
+      if (!this.settings.copyOnSelect) return;
+      window.clearTimeout(this.timers.copy);
+      // Let xterm finish updating the selection on mouseup before reading it.
+      this.timers.copy = window.setTimeout(() => {
+        if (this.disposed || !this.term.hasSelection()) return;
+        if (!this.selectionDirty && this.term.getSelection() === this.selectionBeforeDown) return;
+        this.selectionDirty = false;
+        void this.copySelection(false);
+      }, 0);
+    };
+    const onMouseLeave = () => {
+      if (this.state.linkHover) this.set({ linkHover: null });
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const delta = event.deltaY < 0 ? 1 : event.deltaY > 0 ? -1 : 0;
+      if (delta !== 0) this.hooks.onZoom(delta);
+    };
     const onContextMenu = (event: MouseEvent) => {
-      if (!this.settings.rightClickPaste) return;
+      if (!this.settings.rightClickDirect) {
+        event.preventDefault();
+        this.hooks.onContextMenu(this, event.clientX, event.clientY);
+        return;
+      }
       if (this.term.hasSelection()) {
         event.preventDefault();
         void this.copySelection(true);
@@ -148,9 +200,17 @@ export class TerminalPane {
       void readText().then(text => { if (text) void this.paste(text); });
     };
     this.host.addEventListener('paste', onPaste, true);
+    this.host.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mouseup', onMouseUp);
+    this.host.addEventListener('mouseleave', onMouseLeave);
+    this.host.addEventListener('wheel', onWheel, { passive: false, capture: true });
     this.host.addEventListener('contextmenu', onContextMenu);
     this.cleanups.push(() => {
       this.host.removeEventListener('paste', onPaste, true);
+      this.host.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mouseup', onMouseUp);
+      this.host.removeEventListener('mouseleave', onMouseLeave);
+      this.host.removeEventListener('wheel', onWheel, { capture: true });
       this.host.removeEventListener('contextmenu', onContextMenu);
     });
   }
@@ -216,6 +276,7 @@ export class TerminalPane {
   fitNow() {
     if (this.disposed || !this.opened || this.host.clientWidth === 0 || this.host.clientHeight === 0) return;
     try { this.fitAddon.fit(); } catch { /* not measurable yet */ }
+    this.syncScroll();
   }
 
   private connect() {
@@ -261,7 +322,7 @@ export class TerminalPane {
   private finish(reason: string, detail: string) {
     if (this.disposed || this.state.phase === 'ended') return;
     this.term.options.cursorBlink = false;
-    this.set({ phase: 'ended', ending: { reason, detail } });
+    this.set({ phase: 'ended', ending: { reason, detail }, linkHover: null });
     this.hooks.onEnded(reason, detail, this);
   }
 
@@ -295,19 +356,65 @@ export class TerminalPane {
   }
 
   private needsConfirm(text: string) {
-    return this.settings.confirmMultiline && /\r?\n/.test(text.replace(/\r?\n$/, ''));
+    return shouldConfirmPaste(text, this.settings.confirmMultiline);
   }
 
   async paste(text: string) {
     if (this.state.phase !== 'live') return;
-    if (this.needsConfirm(text) && !(await this.hooks.confirmPaste(text))) {
-      this.focus();
-      return;
+    let toPaste = text;
+    if (this.needsConfirm(text)) {
+      const confirmed = await this.hooks.confirmPaste(text);
+      if (confirmed === null) {
+        this.focus();
+        return;
+      }
+      toPaste = confirmed;
     }
     // The shell may have ended while the question was open.
     if (this.disposed || this.state.phase !== 'live') return;
-    this.term.paste(text);
+    if (toPaste) this.term.paste(toPaste);
     this.focus();
+  }
+
+  async pasteFromClipboard() {
+    const text = await readText();
+    if (text === null) {
+      toast({ title: i18n.t('terminal:workspace.menu.pasteUnavailable'), tone: 'info' });
+      this.focus();
+      return;
+    }
+    if (text) await this.paste(text);
+    else this.focus();
+  }
+
+  getSelection(): string {
+    return this.term.getSelection();
+  }
+
+  clear() {
+    this.term.clear();
+    this.syncScroll();
+    this.focus();
+  }
+
+  scrollToBottom() {
+    this.term.scrollToBottom();
+    this.syncScroll();
+    this.focus();
+  }
+
+  private syncScroll() {
+    const buf = this.term.buffer.active;
+    const scrolledUp = buf.type === 'normal' && buf.baseY - buf.viewportY > 0;
+    if (scrolledUp !== this.state.scrolledUp) this.set({ scrolledUp });
+  }
+
+  private flashCopied() {
+    window.clearTimeout(this.timers.copied);
+    this.set({ copied: true });
+    this.timers.copied = window.setTimeout(() => {
+      if (!this.disposed) this.set({ copied: false });
+    }, 1200);
   }
 
   private keys(event: KeyboardEvent): boolean {
@@ -342,11 +449,12 @@ export class TerminalPane {
     return true;
   }
 
-  private async copySelection(clear = false) {
+  async copySelection(clear = false) {
     if (!await copyToClipboard(this.term.getSelection())) {
       toast({ title: i18n.t('common:copyFailed'), tone: 'bad' });
-    } else if (clear) {
-      this.term.clearSelection();
+    } else {
+      if (clear) this.term.clearSelection();
+      this.flashCopied();
     }
   }
 
