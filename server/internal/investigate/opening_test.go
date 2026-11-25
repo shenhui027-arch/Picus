@@ -3,6 +3,7 @@ package investigate
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,8 +28,8 @@ func TestOpeningTransportPrefetch(t *testing.T) {
 	}{
 		{"latency metric and proxy", "服务请求异常", "histogram_quantile(0.99, traces_spanmetrics_latency_bucket) > 2", incidents.StatusFiring,
 			[]topology.TCPSampleTarget{target, target, backend, {Host: "app-host", LocalPort: 6380, Path: "api → cache"}, {Host: "app-host", Remote: "192.0.2.13:443"}}, 1, 3,
-			[]string{"[E1]", "api → proxy", "[E2]", "proxy → db", "故障前同链路中位数 0.3 ms，差值 299.7 ms", "目标 RTT 增量达到阈值", "[E3]", "没有匹配"}},
-		{"latency title and acknowledged", "响应时间升高", "", incidents.StatusAcknowledged, []topology.TCPSampleTarget{target}, 1, 1, []string{"api → proxy", "最小 RTT 高约 2 ms", "同机对照不足 3 条", "未见传输层 RTT 增量"}},
+			[]string{"[E1]", "api → proxy", "历史不足", "[E2]", "proxy → db", "故障窗内 RTT 持续升高", "基线中位 0.300 ms", "同机其他连接 RTT 中位 2.000 ms（旁证）", "[E3]", "没有匹配"}},
+		{"latency title and acknowledged", "响应时间升高", "", incidents.StatusAcknowledged, []topology.TCPSampleTarget{target}, 1, 1, []string{"api → proxy", "历史不足", "当场采样 RTT 中位 77.000 ms", "连接最小 RTT 的中位数 75.000 ms"}},
 		{"unrelated rule", "请求错误率升高", "traces_spanmetrics_calls_total > 10", incidents.StatusFiring, []topology.TCPSampleTarget{target}, 0, 0, []string{"缺口", "未识别为延迟类"}},
 		{"no downstream", "P99 升高", "", incidents.StatusFiring, nil, 1, 0, []string{"缺口", "没有可取样的出向下游"}},
 		{"resolved", "请求延迟升高", "", incidents.StatusResolved, []topology.TCPSampleTarget{target}, 0, 0, []string{"缺口", "事件已恢复"}},
@@ -37,7 +38,7 @@ func TestOpeningTransportPrefetch(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inc := incidents.Incident{Service: "api", Rule: "SiteDefinedRule", Title: tc.title, Status: tc.status}
-			before := time.Date(2026, 11, 25, 6, 10, 0, 0, time.UTC)
+			before := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
 			var lookups int
 			type arguments struct {
 				Skill, Tool, Host string
@@ -52,14 +53,14 @@ func TestOpeningTransportPrefetch(t *testing.T) {
 			m.SetTransportCheck(func(context.Context, incidents.Incident) ([]topology.TCPSampleTarget, error) {
 				lookups++
 				return tc.targets, nil
-			}, func(_ context.Context, target topology.TCPSampleTarget, cutoff time.Time) (uint32, error) {
-				if !cutoff.Equal(before) {
-					t.Fatalf("baseline cutoff = %v, want %v", cutoff, before)
+			}, func(_ context.Context, target topology.TCPSampleTarget, faultStart, until time.Time) ([]topology.TCPRTTSample, error) {
+				if !faultStart.Equal(before) || !until.After(faultStart) {
+					t.Fatalf("history window = %v–%v, want fault start %v", faultStart, until, before)
 				}
 				if target.Host == backend.Host && target.Remote == backend.Remote {
-					return 300, nil
+					return transportHistoryFixture(before, 60, 300, slices.Repeat([]uint32{300000}, 10)), nil
 				}
-				return 0, nil
+				return nil, nil
 			}, func(_ context.Context, _ auth.User, raw json.RawMessage) (edgeproto.SkillToolResult, error) {
 				var call arguments
 				if err := json.Unmarshal(raw, &call); err != nil {
@@ -69,10 +70,10 @@ func TestOpeningTransportPrefetch(t *testing.T) {
 				if call.Host == "offline" {
 					return edgeproto.SkillToolResult{}, &agent.UserError{Message: "Edge 不在线"}
 				}
-				output := `{"source":"ss","status":"ok","matched":4,"threshold_ms":20,"rtt_ms":77,"rtt_minus_min_ms":2,"host_baseline_rtt_ms":null,"rtt_minus_host_ms":null,"elevated":false,"basis":"min_rtt"}`
+				output := `{"source":"ss","status":"ok","matched":4,"rtt_ms":77,"min_rtt_ms":75,"host_baseline_rtt_ms":null}`
 				switch call.Args.Port {
 				case 3306:
-					output = `{"source":"ss","status":"no_link_baseline","matched":4,"threshold_ms":20,"rtt_ms":300,"rtt_minus_min_ms":0,"host_baseline_rtt_ms":2,"rtt_minus_host_ms":298,"elevated":null,"basis":null}`
+					output = `{"source":"ss","status":"ok","matched":4,"rtt_ms":300,"min_rtt_ms":300,"host_baseline_rtt_ms":2,"rtt_minus_host_ms":298}`
 				case 6380:
 					output = `{"source":"ss","status":"no_connections","matched":0}`
 				}
@@ -115,27 +116,125 @@ func TestOpeningTransportPrefetch(t *testing.T) {
 	}
 }
 
-func TestTransportConclusionUsesLinkEvidence(t *testing.T) {
-	const fixed = `{"source":"ss","status":"no_link_baseline","matched":1,"threshold_ms":20,"rtt_ms":75,"rtt_minus_min_ms":0,"host_baseline_rtt_ms":2,"rtt_minus_host_ms":73,"elevated":null,"basis":null}`
-	gap := transportConclusion("a → b", edgeproto.SkillToolResult{Output: fixed}, 0)
-	if gap.Observation != agent.ObservationNoData || !strings.Contains(gap.Conclusion, "缺少目标链路基线，跨对端差值仅作旁证（目标 RTT 75 ms，同机其他连接中位 2 ms）") ||
-		strings.Contains(gap.Conclusion, "升高") || strings.Contains(gap.Conclusion, "正常") {
-		t.Fatalf("fixed target RTT became a verdict: %+v", gap)
+func transportHistoryFixture(fault time.Time, baselineMinutes int, baselineRTT uint32, faultRTT []uint32) []topology.TCPRTTSample {
+	var history []topology.TCPRTTSample
+	for i := -baselineMinutes; i < 0; i++ {
+		at := fault.Add(time.Duration(i) * time.Minute)
+		history = append(history, topology.TCPRTTSample{Bucket: at, ObservedAt: at, RTTUS: baselineRTT})
 	}
+	for i, rtt := range faultRTT {
+		if rtt > 0 {
+			at := fault.Add(time.Duration(i) * time.Minute)
+			history = append(history, topology.TCPRTTSample{Bucket: at, ObservedAt: at, RTTUS: rtt})
+		}
+	}
+	return history
+}
 
-	out := transportConclusion("a → b", edgeproto.SkillToolResult{
-		Output: `{"source":"ss","status":"no_link_baseline","matched":1,"threshold_ms":20,"rtt_ms":300,"rtt_minus_min_ms":0,"host_baseline_rtt_ms":2,"rtt_minus_host_ms":298,"elevated":null,"basis":null}`,
-	}, 300)
-	var data struct {
-		Status   string  `json:"status"`
-		Basis    string  `json:"basis"`
-		Delta    float64 `json:"rtt_minus_link_history_ms"`
-		Elevated *bool   `json:"elevated"`
+func TestTransportTrend(t *testing.T) {
+	fault := time.Date(2026, 11, 25, 6, 10, 0, 0, time.UTC)
+	high := slices.Repeat([]uint32{300000}, 10)
+	for _, tc := range []struct {
+		name, observation string
+		baseline          int
+		baselineRTT       uint32
+		faultRTT          []uint32
+		want              []string
+	}{
+		{"sustained rise", "", 60, 300, high, []string{"故障窗内 RTT 持续升高", "基线中位 0.300 ms", "峰值 300.000 ms", "偏离共 10 分钟", "稳健偏离分数", "采样完整"}},
+		{"stable high", "", 60, 75000, []uint32{75000, 75000, 75000}, []string{"未见 RTT 持续升高", "基线中位 75.000 ms", "故障期峰值 75.000 ms", "稳健偏离分数 0.00"}},
+		{"single-minute spike", "", 60, 300, []uint32{300, 300000, 300, 300, 300}, []string{"未见 RTT 持续升高", "故障期峰值 300.000 ms", "稳健偏离分数 262.06"}},
+		{"short baseline", agent.ObservationNoData, 10, 300, high, []string{"基线不足", "至少 30 分钟"}},
+		{"missing history", agent.ObservationNoData, 0, 0, nil, []string{"历史不足"}},
+		{"no fault samples", agent.ObservationNoData, 60, 300, []uint32{0, 0}, []string{"故障窗内没有 RTT 样本", "历史采样缺失"}},
+		{"missing in fault", agent.ObservationNoData, 60, 300, []uint32{300, 300, 0, 300, 300}, []string{"数据缺失", "历史采样缺失"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			history := transportHistoryFixture(fault, tc.baseline, tc.baselineRTT, tc.faultRTT)
+			now := fault.Add(time.Duration(len(tc.faultRTT)) * time.Minute)
+			out := transportTrend("a → b", history, fault, now)
+			if out.Observation != tc.observation {
+				t.Fatalf("observation = %q, want %q: %s", out.Observation, tc.observation, out.Conclusion)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(out.Conclusion, want) {
+					t.Errorf("conclusion lacks %q: %s", want, out.Conclusion)
+				}
+			}
+		})
 	}
-	if err := json.Unmarshal([]byte(out.Content), &data); err != nil || out.Observation != "" ||
-		data.Status != "ok" || data.Basis != "link_history" || data.Delta != 299.7 || data.Elevated == nil || !*data.Elevated ||
-		!strings.Contains(out.Conclusion, "故障前同链路中位数 0.3 ms，差值 299.7 ms") || !strings.Contains(out.Conclusion, "仅作旁证") {
-		t.Fatalf("transportConclusion = %+v", out)
+}
+
+func TestTransportTrendReportsRecurringRiseInFaultWindow(t *testing.T) {
+	fault := time.Date(2026, 11, 25, 6, 10, 0, 0, time.UTC)
+	now := fault.Add(10 * time.Minute)
+	for _, rtt := range []uint32{300, 300000} {
+		history := transportHistoryFixture(fault, 60, 300, slices.Repeat([]uint32{rtt}, 10))
+		for i := range history {
+			lead := fault.Sub(history[i].Bucket)
+			if lead >= 28*time.Minute && lead <= 32*time.Minute ||
+				lead >= 14*time.Minute && lead <= 18*time.Minute {
+				history[i].RTTUS = 300000
+			}
+		}
+		out := transportTrend("a → b", history, fault, now)
+		want := "故障窗内未见 RTT 持续升高"
+		if rtt == 300000 {
+			want = "此前已出现 2 次同类升高"
+		}
+		if !strings.Contains(out.Conclusion, want) {
+			t.Fatalf("fault RTT %d: want %q in %q", rtt, want, out.Conclusion)
+		}
+	}
+}
+
+func TestTransportTrendUsesReceiveTimeInFaultStartMinute(t *testing.T) {
+	bucket := time.Date(2026, 11, 25, 6, 10, 0, 0, time.UTC)
+	fault := bucket.Add(30 * time.Second)
+	now := bucket.Add(10 * time.Minute)
+	history := transportHistoryFixture(bucket, 60, 300, slices.Repeat([]uint32{300000}, 10))
+	for _, tc := range []struct {
+		offset time.Duration
+		want   string
+	}{
+		{-time.Second, "故障窗内未见新发的 RTT 持续升高"},
+		{time.Second, "故障窗内 RTT 持续升高"},
+	} {
+		history[60].ObservedAt = fault.Add(tc.offset)
+		out := transportTrend("a → b", history[1:], fault, now)
+		if out.Observation != "" || !strings.Contains(out.Conclusion, tc.want) {
+			t.Errorf("receive offset %v: want %q in %+v", tc.offset, tc.want, out)
+		}
+	}
+}
+
+func TestTransportLiveSampleIsOnlyCorroboration(t *testing.T) {
+	fault := time.Now().UTC().Truncate(time.Minute).Add(-5 * time.Minute)
+	const output = `{"source":"ss","status":"ok","matched":1,"rtt_ms":75,"min_rtt_ms":1,"host_baseline_rtt_ms":2,"rtt_minus_host_ms":73,"elevated":true}`
+	for _, withHistory := range []bool{true, false} {
+		m := &Module{
+			tcpHistory: func(_ context.Context, _ topology.TCPSampleTarget, _, now time.Time) ([]topology.TCPRTTSample, error) {
+				if !withHistory {
+					return nil, nil
+				}
+				faultRTT := slices.Repeat([]uint32{75000}, int(now.Sub(fault)/time.Minute))
+				return transportHistoryFixture(fault, 60, 75000, faultRTT), nil
+			},
+			transportScript: func(context.Context, auth.User, json.RawMessage) (edgeproto.SkillToolResult, error) {
+				return edgeproto.SkillToolResult{Output: output}, nil
+			},
+		}
+		sample := transportSample{Host: "device:1", Path: "a → b", Port: 3306, Direction: "client", RemoteIP: "192.0.2.10"}
+		out := m.runTransportCheck(t.Context(), auth.User{}, incidents.Incident{}, sample, fault)
+		want := "未见 RTT 持续升高"
+		if !withHistory {
+			want = "历史不足"
+		}
+		if out.Content != output || !strings.Contains(out.Summary, want) ||
+			!strings.HasPrefix(out.Conclusion, out.Summary+"。\n当场采样 RTT 中位 75.000 ms") ||
+			!strings.Contains(out.Conclusion, "同机其他连接 RTT 中位 2.000 ms（旁证）") {
+			t.Fatalf("with history %v: %+v", withHistory, out)
+		}
 	}
 }
 
@@ -147,11 +246,11 @@ func TestTransportBaselinePrecedesReopenedEpisodeAndRuleHold(t *testing.T) {
 		Timeline: []incidents.TimelineEntry{{Kind: "system", Code: incidents.TimelineReopened, At: reopened.Add(time.Minute)}},
 		Group:    &incidents.Group{Members: []incidents.GroupMember{{Incident: inc, EpisodeStartedAt: &reopened}}},
 	}
-	if got := transportBaselineBefore(detail, 2*time.Minute); !got.Equal(reopened.Add(-2 * time.Minute)) {
+	if got := transportFaultStart(detail, 2*time.Minute); !got.Equal(reopened.Add(-2 * time.Minute)) {
 		t.Fatalf("cutoff = %v", got)
 	}
 	detail.Group = nil
-	if got := transportBaselineBefore(detail, 0); !got.IsZero() {
+	if got := transportFaultStart(detail, 0); !got.IsZero() {
 		t.Fatalf("webhook receive time used as the fault start: %v", got)
 	}
 }
@@ -163,12 +262,12 @@ func TestTransportResultWithoutObservation(t *testing.T) {
 	}{
 		{edgeproto.SkillToolResult{Output: `not JSON`}, "JSON"},
 		{edgeproto.SkillToolResult{Output: `{"source":"proc","status":"rtt_unavailable","matched":4}`}, "最多匹配 4 条"},
-		{edgeproto.SkillToolResult{Output: `{"source":"ss","status":"ok","matched":1,"threshold_ms":20,"rtt_ms":75,"rtt_minus_host_ms":73,"elevated":true,"basis":"host"}`}, "缺少可用于判定的字段"},
+		{edgeproto.SkillToolResult{Output: `{"source":"ss","status":"ok","matched":1,"rtt_minus_host_ms":73}`}, "缺少 RTT 观测字段"},
 		{edgeproto.SkillToolResult{TimedOut: true}, "超时"},
 	} {
-		out := transportConclusion("a → b", tc.reply, 0)
-		if out.Observation != agent.ObservationNoData || !strings.Contains(out.Conclusion, tc.want) {
-			t.Errorf("transportConclusion(%+v) = %+v, want gap containing %q", tc.reply, out, tc.want)
+		out := transportScriptObservation(tc.reply)
+		if !strings.HasPrefix(out, "当场取样缺口") || !strings.Contains(out, tc.want) {
+			t.Errorf("transportScriptObservation(%+v) = %q, want gap containing %q", tc.reply, out, tc.want)
 		}
 	}
 }

@@ -25,8 +25,15 @@ type TCPSampleTarget struct {
 	Path         string
 }
 
-const tcpBaselineWindow = 30 * time.Minute
+// TCPRTTLookback is the pre-fault window requested for RTT trend detection.
+const TCPRTTLookback = time.Hour
 const tcpRTTRetention = 2 * time.Hour
+
+// TCPRTTSample is the recorded RTT median for one device and endpoint in a minute.
+type TCPRTTSample struct {
+	Bucket, ObservedAt time.Time
+	RTTUS              uint32
+}
 
 func (s *store) recordTCPRTT(ctx context.Context, deviceID int64, at time.Time, rtts map[string]uint32) error {
 	if len(rtts) == 0 || len(rtts) > edgeproto.MaxTCPRTTLinks {
@@ -44,13 +51,12 @@ func (s *store) recordTCPRTT(ctx context.Context, deviceID int64, at time.Time, 
 	return err
 }
 
-// TCPSampleBaseline returns the median of per-round RTTs, in microseconds, from
-// the half-open window before the fault. Zero means there was no comparable sample.
-func (m *Module) TCPSampleBaseline(ctx context.Context, target TCPSampleTarget, before time.Time) (uint32, error) {
+// TCPSampleHistory reads the same endpoint from an hour before the fault through until.
+func (m *Module) TCPSampleHistory(ctx context.Context, target TCPSampleTarget, faultStart, until time.Time) ([]TCPRTTSample, error) {
 	deviceID, ok := deviceIDOf(target.Host)
-	now := time.Now().UTC()
-	if !ok || before.IsZero() || before.After(now) || !before.After(now.Add(-tcpRTTRetention)) {
-		return 0, nil
+	retained := until.Add(-tcpRTTRetention)
+	if !ok || !faultStart.Before(until) || !faultStart.After(retained) {
+		return nil, nil
 	}
 	var key string
 	if target.LocalPort > 0 && target.LocalPort <= 65535 {
@@ -58,19 +64,30 @@ func (m *Module) TCPSampleBaseline(ctx context.Context, target TCPSampleTarget, 
 	} else if peer, err := netip.ParseAddrPort(target.Remote); err == nil && peer.Port() > 0 {
 		key = netip.AddrPortFrom(peer.Addr().Unmap(), peer.Port()).String()
 	} else {
-		return 0, nil
+		return nil, nil
 	}
-	from := before.Add(-tcpBaselineWindow)
-	if retained := now.Add(-tcpRTTRetention); from.Before(retained) {
+	from := faultStart.Add(-TCPRTTLookback)
+	if from.Before(retained) {
 		from = retained
 	}
-	var rtt uint32
-	err := m.store.pool.QueryRow(ctx, `SELECT COALESCE(percentile_disc(0.5) WITHIN GROUP
-		(ORDER BY (rtt_us ->> $2::text)::bigint), 0)
+	rows, err := m.store.pool.Query(ctx, `SELECT bucket, observed_at, (rtt_us ->> $2::text)::bigint
 		FROM topology_tcp_rtt
-		WHERE device_id = $1 AND bucket BETWEEN $3 AND $4 AND observed_at >= $5 AND observed_at < $6
-		    AND rtt_us ? $2::text`, deviceID, key, from.Truncate(time.Minute), before.Truncate(time.Minute), from, before).Scan(&rtt)
-	return rtt, err
+		WHERE device_id = $1 AND bucket BETWEEN $3 AND $4 AND observed_at >= $5 AND observed_at <= $6
+		    AND rtt_us ? $2::text
+		ORDER BY bucket`, deviceID, key, from.Truncate(time.Minute), until.Truncate(time.Minute), from, until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var history []TCPRTTSample
+	for rows.Next() {
+		var sample TCPRTTSample
+		if err := rows.Scan(&sample.Bucket, &sample.ObservedAt, &sample.RTTUS); err != nil {
+			return nil, err
+		}
+		history = append(history, sample)
+	}
+	return history, rows.Err()
 }
 
 // TCPSampleTargets uses the stored topology and scope of the alerting service.

@@ -68,7 +68,7 @@ type Module struct {
 	limits          agent.Limits
 	rules           AlertRules // see SetAlertRules
 	tcpTargets      tcpTargetLookup
-	tcpBaseline     tcpBaselineLookup
+	tcpHistory      tcpHistoryLookup
 	transportScript transportScript
 	loc             *time.Location
 	language        string // of automatic investigations, and of manual ones that named none
@@ -772,7 +772,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	rule := m.alertRule(ctx, cmp.Or(detail.Incident.Rule, detail.Incident.Labels["alertname"]))
 	var tcpPrefetch []agent.Prefetch
 	if base == nil && m.tcpTargets != nil {
-		tcpPrefetch = m.transportPrefetch(ctx, detail.Incident, rule.Query, transportBaselineBefore(detail, time.Duration(rule.Duration*float64(time.Second))))
+		tcpPrefetch = m.transportPrefetch(ctx, detail.Incident, rule.Query, transportFaultStart(detail, time.Duration(rule.Duration*float64(time.Second))))
 	}
 	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Alerts: detail.Alerts, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: notes, ProposeActions: proposing,
 		Language: language, Started: started, RuleWait: time.Duration(rule.Duration * float64(time.Second)), TCPPrefetch: tcpPrefetch, Location: m.loc, Limits: limits, SiteNotes: m.notesSection(ctx), Concurrent: run, Followup: base})
