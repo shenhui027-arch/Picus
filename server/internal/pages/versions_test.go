@@ -48,6 +48,29 @@ func TestLegacyInvestigationHeaderUsesVisibleVersionData(t *testing.T) {
 	}
 }
 
+func TestInvestigationTitlePreservesTextAndRestoresMatchingLegacyTitle(t *testing.T) {
+	const title = "hadoop101 在 10 分钟内成为 MASTER，虚拟 IP 在主备切换后恢复"
+	if got := FromReport(ReportPage{Title: title}, nil).Header.Title; got != title {
+		t.Fatalf("saved title = %q", got)
+	}
+	for _, tc := range []struct {
+		saved   string
+		visible bool
+		want    string
+	}{
+		{"hadoop101 在 10 分钟内成为 MASTER，虚…", true, title},
+		{"另一份调查…", true, "另一份调查…"},
+		{"", false, ""},
+	} {
+		var page pageDetail
+		page.Title, page.Snapshot.Header.Title, page.headerVisible = tc.saved, tc.saved, tc.visible
+		page.projectInvestigationTitle(title)
+		if page.Title != tc.want || page.Snapshot.Header.Title != tc.want {
+			t.Errorf("projected %q to %q, want %q", tc.saved, page.Title, tc.want)
+		}
+	}
+}
+
 func TestVersionDiffAlignsVisibleBlocksAndComparesOriginalValues(t *testing.T) {
 	metric := func(display, original float64, unit string) ResolvedBlock {
 		return ResolvedBlock{Type: "stats", State: "ok", Data: map[string]any{

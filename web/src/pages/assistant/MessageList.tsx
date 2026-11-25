@@ -1,9 +1,10 @@
 import { Check, ChevronRight, CircleAlert, CircleStop, Copy, FileText, RotateCcw, TriangleAlert } from 'lucide-react';
 import { Fragment, memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { copyToClipboard } from '../../lib/clipboard';
 import { formatRecent } from '../../lib/format';
 import { useTimezone } from '../incidents/time';
-import { Button } from '../../ui';
+import { Button, toast } from '../../ui';
 import { Expand } from '../mcp/parts';
 import { useConversationFeedback } from '../feedback/api';
 import { ReplyFeedback } from '../feedback/FeedbackButtons';
@@ -152,13 +153,15 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
   const isEmptyFinished = !live && message.status === 'complete' && !hasContent;
   const reuse = isEmptyFinished && previousUserPrompt && onReusePrompt ? () => onReusePrompt(previousUserPrompt) : undefined;
 
-  const copyReply = () => {
-    if (!message.content.trim() || !navigator.clipboard) return;
-    void navigator.clipboard.writeText(message.content).then(() => {
-      setCopied(true);
-      window.clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
-    });
+  const copyReply = async () => {
+    if (!message.content.trim()) return;
+    if (!await copyToClipboard(message.content)) {
+      toast({ title: t('common:copyFailed'), tone: 'bad' });
+      return;
+    }
+    setCopied(true);
+    window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
   };
 
   return (

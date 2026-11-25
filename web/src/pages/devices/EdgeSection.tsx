@@ -1,6 +1,7 @@
 import { ChevronRight } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { copyToClipboard } from '../../lib/clipboard';
 import { Link } from 'react-router';
 import { useMe, useSystemInfo } from '../../lib/session';
 import { Badge, Button, EmptyState, InfoTip, Input, Panel, Switch, Tabs, TabsContent, TabsList, TabsTrigger, toast, WarningBanner } from '../../ui';
@@ -223,13 +224,9 @@ function UpgradeCommand() {
   const insecure = window.location.protocol === 'http:';
   const command = `curl ${curlFlags} ${origin}/api/v1/devices/edge/install.sh | sudo sh -s -- --server ${origin} --upgrade${insecure ? ' --insecure' : ''}`;
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopyFailed(false);
-      toast({ title: t('edge.copied'), tone: 'ok' });
-    } catch {
-      setCopyFailed(true);
-    }
+    const ok = await copyToClipboard(command);
+    setCopyFailed(!ok);
+    if (ok) toast({ title: t('edge.copied'), tone: 'ok' });
   };
   return (
     <div className="flex flex-col gap-3 px-4 py-3.5">
@@ -273,13 +270,9 @@ export function EdgeSection() {
     (grants.containers && !!socketProblem(grants.socket));
 
   const copyCommand = async () => {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopyFailed(false);
-      toast({ title: t('edge.copied'), tone: 'ok' });
-    } catch {
-      setCopyFailed(true);
-    }
+    const ok = await copyToClipboard(command);
+    setCopyFailed(!ok);
+    if (ok) toast({ title: t('edge.copied'), tone: 'ok' });
   };
   const generate = () => {
     setCopyFailed(false);

@@ -15,6 +15,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/textutil"
 )
 
 const pageSize = 24
@@ -285,6 +286,7 @@ type pageQuerier interface {
 func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.User) (pageDetail, error) {
 	var p pageDetail
 	var incidentID *int64
+	var incidentTitle *string
 	var reportGapCount *int
 	var rootCause, noFault bool
 	var resolved, cover []byte
@@ -293,13 +295,14 @@ func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.
 		v.version, v.resolved, v.template_key, v.template_version, v.created_at, v.status, v.object, v.language, v.cover,
 		p.workflow_id, p.publish_step, CASE WHEN $5::integer = 0 THEN `+reportGapCountSQL+` END,
 		COALESCE(r.root_cause <> '', false), COALESCE(r.no_fault <> '', false),
+		CASE WHEN p.kind = 'investigation' AND v.version = p.current_version THEN i.title END,
 		`+allowedSourceRefs("v.resolved::jsonb->'sources'")+`
 		FROM pages p `+sourceJoins+` JOIN page_versions v ON v.page_id = p.id
 		AND v.version = COALESCE(NULLIF($5::integer, 0), p.current_version)
 		WHERE p.id = $4 AND p.deleted_at IS NULL AND v.min_role = ANY($1::text[]) AND `+pageScope,
 		rolesOf(u), u.ID, u.Can("admin"), id, version), &p.pageSummary, &incidentID,
 		&p.Version, &resolved, &p.TemplateKey, &p.TemplateVersion, &p.PublishedAt, &p.Status, &p.Object, &p.Language, &cover,
-		&p.workflowID, &p.publishStep, &reportGapCount, &rootCause, &noFault, &allowed)
+		&p.workflowID, &p.publishStep, &reportGapCount, &rootCause, &noFault, &incidentTitle, &allowed)
 	if err != nil {
 		return p, err
 	}
@@ -310,6 +313,9 @@ func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.
 	p.filterVersion(snapshot, allowed)
 	if p.Kind == "investigation" {
 		p.projectInvestigationHeader("report:"+strconv.FormatInt(p.SourceID, 10), reportGapCount, rootCause, noFault)
+		if incidentTitle != nil {
+			p.projectInvestigationTitle(*incidentTitle)
+		}
 	}
 	if len(p.Snapshot.Blocks) == 0 {
 		return p, errNotFound
@@ -352,6 +358,18 @@ func (p *pageDetail) filterVersion(snapshot Snapshot, allowed []string) {
 	p.TitleKey, p.SummaryKey = header.TitleKey, header.SummaryKey
 	if !p.headerVisible {
 		p.Object = ""
+	}
+}
+
+// Use the current incident title only when it still matches the saved, clipped title.
+func (p *pageDetail) projectInvestigationTitle(incidentTitle string) {
+	if !p.headerVisible || !strings.HasSuffix(p.Title, "…") {
+		return
+	}
+	title := strings.TrimSpace(SafeText(literalReportTitle(incidentTitle)))
+	if p.Title == textutil.ClipRunes(title, 29) || p.Title == textutil.ClipRunes(title, headerTitleLimit-1) {
+		p.Title = title
+		p.Snapshot.Header.Title = title
 	}
 }
 

@@ -98,6 +98,7 @@ export interface Report {
   /** Model tokens of every attempt. */
   input_tokens?: number;
   output_tokens?: number;
+  cache_read_tokens?: number | null;
   created_at: string;
   started_at: string | null;
   finished_at: string | null;

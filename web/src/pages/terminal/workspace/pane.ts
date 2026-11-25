@@ -8,7 +8,10 @@ import { connectUrl, parseFrame, type TerminalWindow } from './api';
 import type { TerminalSettings } from './settings';
 import { commandOf, type Command } from './shortcuts';
 import { fontStacks, schemeById } from './themes';
-import { copyText, readText } from './util';
+import i18n from '../../../i18n';
+import { copyToClipboard } from '../../../lib/clipboard';
+import { toast } from '../../../ui';
+import { readText } from './util';
 
 type PanePhase = 'connecting' | 'live' | 'ended';
 
@@ -119,7 +122,7 @@ export class TerminalPane {
       this.term.onSelectionChange(() => {
         if (!this.settings.copyOnSelect) return;
         window.clearTimeout(this.timers.copy);
-        this.timers.copy = window.setTimeout(() => { if (this.term.hasSelection()) void copyText(this.term.getSelection()); }, 120);
+        this.timers.copy = window.setTimeout(() => { if (this.term.hasSelection()) void copyToClipboard(this.term.getSelection()); }, 120);
       }),
     ];
     this.cleanups.push(() => subscriptions.forEach(subscription => subscription.dispose()));
@@ -136,8 +139,7 @@ export class TerminalPane {
       if (!this.settings.rightClickPaste) return;
       if (this.term.hasSelection()) {
         event.preventDefault();
-        void copyText(this.term.getSelection());
-        this.term.clearSelection();
+        void this.copySelection(true);
         return;
       }
       // Without clipboard access the browser's own menu (which can paste) is the better answer.
@@ -331,13 +333,21 @@ export class TerminalPane {
     if (mod && key === 'c' && (event.shiftKey || this.term.hasSelection())) {
       if (event.type === 'keydown' && this.term.hasSelection()) {
         event.preventDefault();
-        void copyText(this.term.getSelection());
+        void this.copySelection();
       }
       return false;
     }
     // Pasting is left to the browser's paste event, which arrives above.
     if ((mod && key === 'v') || (event.shiftKey && key === 'insert')) return false;
     return true;
+  }
+
+  private async copySelection(clear = false) {
+    if (!await copyToClipboard(this.term.getSelection())) {
+      toast({ title: i18n.t('common:copyFailed'), tone: 'bad' });
+    } else if (clear) {
+      this.term.clearSelection();
+    }
   }
 
   private fontFamily() {

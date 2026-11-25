@@ -7,7 +7,7 @@ import type { Step, StepUsage } from './types';
 /** The stop reasons this console words; any other is shown as the server named it. */
 const knownStops = new Set(['end', 'tool_use', 'max_tokens', 'content_filter']);
 
-const columns = ['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'thinking_tokens'] as const satisfies readonly (keyof StepUsage)[];
+const usageColumns = ['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'thinking_tokens', 'tool_calls'] as const satisfies readonly (keyof StepUsage)[];
 
 /** A header cell: it stays at the top while a long list of calls scrolls under it. */
 const head = 'sticky top-0 bg-panel px-2 pt-2 pb-0.5 font-medium shadow-[inset_0_-1px_0_var(--color-line)]';
@@ -33,6 +33,7 @@ export function ModelCalls({ steps, separated = false }: { steps: Step[]; separa
   const [open, setOpen] = useState(false);
   const calls = steps.filter(step => step.kind === 'model' && step.status !== 'running' && step.usage);
   if (calls.length === 0) return null;
+  const columns = usageColumns.filter(column => column !== 'tool_calls' || calls.some(call => call.usage?.tool_calls != null));
   const stop = (reason: string | null) => (reason === null ? null : knownStops.has(reason) ? t(`calls.stops.${reason}`) : reason);
   return (
     <>
@@ -79,7 +80,7 @@ export function ModelCalls({ steps, separated = false }: { steps: Step[]; separa
                       {usage.stop_reason_raw && <span className="ml-1.5 font-mono text-[10px] text-dim">{usage.stop_reason_raw}</span>}
                     </td>
                     {columns.map(column => (
-                      <Count key={column} value={usage[column]} />
+                      <Count key={column} value={usage[column] ?? null} />
                     ))}
                   </tr>
                 );

@@ -253,7 +253,8 @@
       "output_tokens": "輸出",
       "cache_read_tokens": "快取讀",
       "cache_write_tokens": "快取寫",
-      "thinking_tokens": "思考"
+      "thinking_tokens": "思考",
+      "tool_calls": "工具請求"
     },
     "stops": {
       "end": "正常結束",

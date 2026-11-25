@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { copyToClipboard } from '../../lib/clipboard';
 import { download } from '../../lib/api';
 import { useMe, useSystemInfo } from '../../lib/session';
 import { Button, InfoTip, Input, Spinner, toast, WarningBanner } from '../../ui';
@@ -44,13 +45,9 @@ export function KubernetesInstall({
   const countOk = nodes.trim() !== '' && Number.isInteger(count) && count >= 1 && count <= 1000;
 
   const copy = async (text: string, done: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopyFailed(false);
-      toast({ title: done, tone: 'ok' });
-    } catch {
-      setCopyFailed(true);
-    }
+    const ok = await copyToClipboard(text);
+    setCopyFailed(!ok);
+    if (ok) toast({ title: done, tone: 'ok' });
   };
   const generate = async () => {
     setCopyFailed(false);

@@ -1,3 +1,4 @@
+import { copyToClipboard } from '../../lib/clipboard';
 import { formatClock, formatDateTime } from '../../lib/format';
 import { formatMetricValue, formatUnitLabel } from './format';
 import { renderSingleChartSvg } from './blocks/chart/ssrChart';
@@ -101,14 +102,7 @@ async function deliverBlob(
   filename: string,
   toClipboard: boolean,
 ): Promise<'copied' | 'downloaded'> {
-  if (toClipboard && typeof navigator !== 'undefined' && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
-    try {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      return 'copied';
-    } catch {
-      // Fall through to file download when clipboard permission is unavailable.
-    }
-  }
+  if (toClipboard && await copyToClipboard(blob)) return 'copied';
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

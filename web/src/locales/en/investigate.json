@@ -17,6 +17,7 @@
   "runSummary_other": "Took {{span}} · {{count}} tool calls · {{ago}}",
   "runSummaryTokens_one": "Took {{span}} · {{count}} tool call · {{input}} in / {{output}} out tokens · {{ago}}",
   "runSummaryTokens_other": "Took {{span}} · {{count}} tool calls · {{input}} in / {{output}} out tokens · {{ago}}",
+  "runCacheHitRate": "Cache hit rate {{rate}}",
   "waited": "Waiting {{span}}",
   "investigated": "Investigating for {{span}}",
   "modelName": "Model {{name}}",

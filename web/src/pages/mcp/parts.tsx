@@ -1,6 +1,7 @@
 import { Check, Copy, Search } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { copyToClipboard } from '../../lib/clipboard';
 import { formatNumber } from '../../lib/format';
 import { Badge, Button, IconButton, Input, Tooltip } from '../../ui';
 import type { McpServer } from './api';
@@ -23,26 +24,21 @@ export function Expand({ open, id, children }: { open: boolean; id?: string; chi
   );
 }
 
-/** Copies text to the clipboard; where that is blocked (plain http, no permission) it says so instead of pretending. */
+/** Copies text and shows the result. */
 export function CopyButton({ text, label, variant = 'secondary', showText = true }: { text: string; label: string; variant?: 'secondary' | 'primary'; showText?: boolean }) {
   const { t } = useTranslation('mcp', { keyPrefix: 'copy' });
   const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle');
   const timer = useRef<number>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setState('done');
-    } catch {
-      setState('failed');
-    }
+    setState(await copyToClipboard(text) ? 'done' : 'failed');
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setState('idle'), 2000);
   }
   const icon = state === 'done' ? <Check size={14} aria-hidden className="text-ok" /> : <Copy size={14} aria-hidden />;
-  if (!showText) return <IconButton label={state === 'failed' ? t('failed') : label} onClick={() => void copy()}>{icon}</IconButton>;
+  if (!showText) return <IconButton label={state === 'failed' ? t('failed') : label} onClick={copy}>{icon}</IconButton>;
   return (
-    <Button size="sm" variant={variant} aria-label={label} onClick={() => void copy()}>
+    <Button size="sm" variant={variant} aria-label={label} onClick={copy}>
       {icon}
       <span>{state === 'done' ? t('done') : state === 'failed' ? t('failed') : t('action')}</span>
     </Button>

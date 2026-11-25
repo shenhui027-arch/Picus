@@ -1,6 +1,7 @@
 import { Copy, Eye, EyeOff, Wand2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { copyToClipboard } from '../../lib/clipboard';
 import { ApiError } from '../../lib/api';
 import {
   Button, Dialog, DialogContent, DialogFooter, Field, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, toast, Tooltip,
@@ -145,9 +146,8 @@ function RoleField({ value, onChange, error, locked }: { value: Role; onChange: 
 function PasswordField({ label, value, onChange, error, autoFocus }: { label: string; value: string; onChange: (value: string) => void; error?: string; autoFocus?: boolean }) {
   const { t } = useTranslation('users');
   const [shown, setShown] = useState(false);
-  const copy = () => navigator.clipboard.writeText(value).then(
-    () => toast({ title: t('password.copied'), tone: 'info' }),
-    () => toast({ title: t('password.copyFailed'), tone: 'bad' }),
+  const copy = () => copyToClipboard(value).then(
+    ok => toast({ title: t(ok ? 'password.copied' : 'password.copyFailed'), tone: ok ? 'info' : 'bad' }),
   );
   return (
     <Field label={label} error={error}>

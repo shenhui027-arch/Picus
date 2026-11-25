@@ -1,6 +1,7 @@
 import { ArrowUpRight, Check, ChevronRight, Copy, Minus, RotateCcw, Search } from 'lucide-react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { copyToClipboard } from '../../lib/clipboard';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import {
@@ -87,12 +88,7 @@ function RuleDetailPane({ rule, text, canEdit }: { rule: RuleItem; text: RuleTex
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const copyId = async () => {
-    try {
-      await navigator.clipboard.writeText(rule.id);
-      setCopyState('done');
-    } catch {
-      setCopyState('failed');
-    }
+    setCopyState(await copyToClipboard(rule.id) ? 'done' : 'failed');
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setCopyState('idle'), 2000);
   };

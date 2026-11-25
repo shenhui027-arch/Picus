@@ -90,15 +90,17 @@ func TestAddUsagePreservesUnknown(t *testing.T) {
 func TestModelUsageTellsUnknownFromZero(t *testing.T) {
 	u := modelUsage(llm.Response{StopReason: llm.StopEnd}, llm.Usage{}, nil)
 	if u.StopReason == nil || *u.StopReason != llm.StopEnd || u.StopReasonRaw != nil || u.InputTokens != nil || u.OutputTokens != nil ||
-		u.CacheReadTokens != nil || u.CacheWriteTokens != nil || u.ThinkingTokens != nil {
+		u.CacheReadTokens != nil || u.CacheWriteTokens != nil || u.ThinkingTokens != nil || u.ToolCalls == nil || *u.ToolCalls != 0 {
 		t.Fatalf("usage the service did not report: %+v", u)
 	}
-	u = modelUsage(llm.Response{StopReason: llm.StopToolUse}, llm.Usage{InputTokens: 100, CacheRead: intPtr(0)}, nil)
-	if *u.InputTokens != 100 || u.OutputTokens == nil || *u.OutputTokens != 0 || u.CacheReadTokens == nil || *u.CacheReadTokens != 0 || u.CacheWriteTokens != nil {
+	u = modelUsage(llm.Response{StopReason: llm.StopToolUse, ToolCalls: []llm.ToolCall{call("one", "{}"), call("two", "{}")}},
+		llm.Usage{InputTokens: 100, CacheRead: intPtr(0)}, nil)
+	if *u.InputTokens != 100 || u.OutputTokens == nil || *u.OutputTokens != 0 || u.CacheReadTokens == nil || *u.CacheReadTokens != 0 ||
+		u.CacheWriteTokens != nil || u.ToolCalls == nil || *u.ToolCalls != 2 {
 		t.Fatalf("reported usage: %+v", u)
 	}
 	if u := modelUsage(llm.Response{StopReason: llm.StopEnd, StopReasonRaw: "end_turn"}, llm.Usage{InputTokens: 30}, errors.New("down")); u.StopReason != nil || u.StopReasonRaw != nil ||
-		u.InputTokens == nil || *u.InputTokens != 30 {
+		u.InputTokens == nil || *u.InputTokens != 30 || u.ToolCalls != nil {
 		t.Fatalf("a failed call: %+v", u)
 	}
 }

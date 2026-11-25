@@ -46,6 +46,10 @@ func highlightIDs(ids []string) json.RawMessage {
 	return raw
 }
 
+func literalReportTitle(title string) string {
+	return strings.NewReplacer("{{", "｛｛", "}}", "｝｝").Replace(title)
+}
+
 // FromReport uses the stable block keys of rca-investigation. Missing source material is recorded
 // in gaps; it cannot silently become a positive finding.
 func FromReport(r ReportPage, sources map[string]Source) Document {
@@ -65,7 +69,7 @@ func FromReport(r ReportPage, sources map[string]Source) Document {
 		}
 		return s
 	}
-	title := copy(strings.NewReplacer("{{", "｛｛", "}}", "｝｝").Replace(r.Title), 30, refs)
+	title := copy(literalReportTitle(r.Title), headerTitleLimit, refs)
 	header := Header{Title: title, Refs: refs}
 	if title == "" {
 		header.TitleKey = "pages.report.title"

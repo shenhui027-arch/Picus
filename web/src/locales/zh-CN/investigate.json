@@ -15,6 +15,7 @@
   "evidenceGapCount": "依据 {{evidence}} 项 · 缺口 {{gaps}} 项",
   "runSummary_other": "用时 {{span}} · {{count}} 次工具调用 · {{ago}}",
   "runSummaryTokens_other": "用时 {{span}} · {{count}} 次工具调用 · 输入 {{input}} / 输出 {{output}} tokens · {{ago}}",
+  "runCacheHitRate": "缓存命中率 {{rate}}",
   "waited": "已等待 {{span}}",
   "investigated": "已调查 {{span}}",
   "modelName": "模型 {{name}}",

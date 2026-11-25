@@ -8,7 +8,8 @@ import type { Transfer } from './api';
 import { BarButton } from './bits';
 import { displayPath } from './rawpath';
 import type { TransferItem, TransferQueue } from './transfers';
-import { copyText, formatBytes } from './util';
+import { copyToClipboard } from '../../../lib/clipboard';
+import { formatBytes } from './util';
 
 function Item({ item, queue, sha }: { item: TransferItem; queue: TransferQueue; sha: string | undefined }) {
   const { t } = useTranslation('terminalWorkspace');
@@ -51,7 +52,7 @@ function Item({ item, queue, sha }: { item: TransferItem; queue: TransferQueue; 
           <BarButton
             label={t('transfers.copySha')}
             className="size-5"
-            onClick={() => void copyText(sha).then(ok => toast({ title: t(ok ? 'transfers.copied' : 'transfers.copyFailed'), tone: ok ? 'ok' : 'bad' }))}
+            onClick={() => void copyToClipboard(sha).then(ok => toast({ title: t(ok ? 'transfers.copied' : 'transfers.copyFailed'), tone: ok ? 'ok' : 'bad' }))}
           >
             <Copy size={11} aria-hidden />
           </BarButton>
