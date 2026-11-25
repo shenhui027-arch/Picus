@@ -453,9 +453,21 @@
   "evidence": {
     "state": {
       "ok": "Observed",
+      "observed": "Observed",
       "abnormal": "Abnormal",
       "normal": "Normal",
       "empty": "Empty",
+      "no_data": "Empty",
+      "nodata": "Empty",
+      "not_found": "Not found",
+      "warn": "Warn",
+      "warning": "Warning",
+      "degraded": "Degraded",
+      "partial": "Partial",
+      "partial_scan": "Partial scan",
+      "ambiguous_scope": "Ambiguous scope",
+      "missing": "Missing",
+      "unclassified": "Unclassified",
       "unknown": "Unknown",
       "error": "Error"
     },
@@ -474,12 +486,35 @@
       "query_promql": "Metric query",
       "query_traces": "Trace query",
       "search_traces": "Trace search",
+      "get_trace": "Trace detail",
+      "trace_error_summary": "Trace error summary",
       "query_logql": "Log query",
       "log_stats": "Log stats",
+      "log_overview": "Log changes",
       "log_samples": "Log samples",
+      "service_anomalies": "Metric anomalies",
+      "get_metric_capabilities": "Metric catalog",
+      "query_devices": "Device query",
+      "query_incidents": "Incident query",
+      "similar_incidents": "Similar incidents",
+      "search_knowledge": "Knowledge search",
+      "read_knowledge": "Knowledge doc",
       "get_topology": "Topology",
+      "topology": "Topology",
+      "query_kube": "Kubernetes query",
       "get_restarts": "Restart events",
-      "get_rca_candidates": "RCA candidates"
+      "get_host_security": "Host security",
+      "get_rca_candidates": "RCA candidates",
+      "propose_action": "Action proposal",
+      "get_action_status": "Action status",
+      "run_skill_tool": "Skill tool",
+      "concurrent_alerts": "Concurrent alerts",
+      "read_only_action": "Read-only command",
+      "approval": "Approval",
+      "alert": "Alert record",
+      "change": "Change record",
+      "tcp_info": "TCP probe",
+      "disk_usage": "Disk usage"
     },
     "counts": {
       "series_one": "{{value}} metric series",
@@ -887,7 +922,8 @@
       "status": "Status",
       "classificationDefault": "Internal",
       "generatedByDefault": "Picus",
-      "aiUnconfirmed": "AI-generated, awaiting human review"
+      "aiUnconfirmed": "AI-generated, awaiting human review",
+      "inconclusiveTitle": "Inconclusive: insufficient evidence"
     },
     "summary": {
       "title": "Executive summary",
@@ -899,7 +935,11 @@
       "risk": {
         "read_only": "Read-only",
         "approval": "Needs approval",
-        "ticket": "Ticket"
+        "ticket": "Ticket",
+        "immediate": "Immediate",
+        "follow_up": "Follow-up",
+        "prevent": "Preventive",
+        "manual": "Manual"
       }
     },
     "kpi": {
@@ -931,6 +971,9 @@
       "prefix": "Table {{number}}",
       "continued": "Table {{number}} (cont.)",
       "defaultCaption": "Detailed breakdown"
+    },
+    "timeline": {
+      "repeatCount": "×{{count}}"
     },
     "sections": {
       "phenomenon": "Symptoms & Timeline",
@@ -990,6 +1033,7 @@
       "samplesLabel": "{{count}} samples",
       "fetchedLabel": "Fetched {{time}}",
       "noQuery": "Platform aggregate (no standalone query)",
+      "noQueryNote": "Entries without a query use platform-aggregated definitions.",
       "normalFolded": "{{count}} normal evidence items (merged)",
       "emptyFolded": "{{count}} empty tool results (merged)",
       "unconfirmedTitle": "Review status",
