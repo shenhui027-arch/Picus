@@ -2,6 +2,8 @@ family: minio
 display: "MinIO"
 kind: middleware
 icon: storage
+tier: data
+abbr: Mi
 match:
   process: ["minio"]
 ports:

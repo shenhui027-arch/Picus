@@ -2,6 +2,8 @@ family: sqlserver
 display: "SQL Server"
 kind: middleware
 icon: generic
+tier: data
+abbr: Ss
 match:
   process: ["sqlservr"]
 ports:

@@ -2,6 +2,9 @@ family: doris
 display: "Apache Doris"
 kind: middleware
 icon: database
+tier: data
+abbr: Do
+cluster: [peer_port, split]
 match:
   process: ["doris"]
   image: ["doris"]
@@ -16,8 +19,8 @@ roles:
     ports:
       - {port: 8030, use: http}
       - {port: 9030, use: query}
-      - {port: 9020, use: rpc}
-      - {port: 9010, use: edit_log}
+      - {port: 9020, use: peer}
+      - {port: 9010, use: peer}
       - {port: 8070, use: http}
   - role: "BE"
     match:
@@ -26,7 +29,7 @@ roles:
     ports:
       - {port: 8040, use: http}
       - {port: 9060, use: rpc}
-      - {port: 9050, use: heartbeat}
+      - {port: 9050, use: peer}
       - {port: 8060, use: brpc}
   - role: "Broker"
     match:

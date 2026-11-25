@@ -2,6 +2,8 @@ family: hdfs
 display: "HDFS"
 kind: middleware
 icon: storage
+tier: data
+abbr: Hd
 match:
   process: ["hdfs"]
   image: ["hdfs"]

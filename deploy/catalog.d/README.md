@@ -23,6 +23,17 @@ Picus 把会随生态增长的产品知识做成内置目录，打包在程序�
 
 每个子目录里的示例文件内容都是注释，不会生效；照着改、去掉注释即可。
 
+`components/` 可用 `tier` 指定组件图层级（`access`、`app`、`middleware`、`data`、`observability`），用 `abbr` 指定两字母缩写。省略 `tier` 的中间件族归中间件层。
+`cluster` 声明单元归并的证据和形态。没有匹配证据的实例各自成单元。
+
+- `replication` 按同族实例间的复制关系归并。
+- `membership` 按同族实例共同所属的集群节点归并。
+- `peer_port` 按连到同族实例目录中标为 `use: peer` 的端口的连接归并。
+- `monitors:<family>` 按 `monitors` 关系归入目标族的单元。例如 `"monitors:redis"` 让哨兵归入其监控的 Redis 单元，沿用该单元的族名。关联多个目标单元或形成监控环时，各单元保持独立。
+- `split` 将已归并且包含至少两种目录角色的单元标为 `split`。复制证据优先，满足复制关系的单元标为 `primary_replica`。
+
+`tier`、`abbr` 和 `cluster` 与 `icon` 一样由现场非空值覆盖，其中 `cluster` 整组替换。
+
 ## 规则
 
 目录里请勿保存凭据。版本库会脱敏 YAML 副本，并将脱敏规则样例的输入和期望值替换成 `[REDACTED]`。

@@ -2,6 +2,8 @@ family: activemq
 display: "ActiveMQ"
 kind: middleware
 icon: generic
+tier: middleware
+abbr: Aq
 match:
   main_class: ["activemq.jar"]
 ports:

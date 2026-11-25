@@ -2,6 +2,8 @@ family: elasticsearch
 display: "Elasticsearch"
 kind: middleware
 icon: search
+tier: data
+abbr: Es
 match:
   process_with_suffix: ["elasticsearch"]
   main_class: ["org.elasticsearch.bootstrap.elasticsearch"]

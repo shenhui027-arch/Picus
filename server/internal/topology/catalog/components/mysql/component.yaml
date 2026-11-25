@@ -2,6 +2,9 @@ family: mysql
 display: "MySQL"
 kind: middleware
 icon: database
+tier: data
+abbr: My
+cluster: [replication]
 match:
   process: ["mysqld"]
 ports:

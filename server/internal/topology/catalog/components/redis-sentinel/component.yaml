@@ -2,6 +2,9 @@ family: redis-sentinel
 display: "Redis Sentinel"
 kind: middleware
 icon: sentinel
+tier: middleware
+abbr: Rs
+cluster: [replication, "monitors:redis"]
 match:
   process_with_suffix: ["redis-sentinel"]
 ports:

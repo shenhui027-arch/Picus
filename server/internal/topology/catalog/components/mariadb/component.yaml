@@ -2,6 +2,9 @@ family: mariadb
 display: "MariaDB"
 kind: middleware
 icon: database
+tier: data
+abbr: Ma
+cluster: [replication]
 match:
   process: ["mariadbd"]
 ports:

@@ -81,6 +81,32 @@ func requireFamily(t *testing.T, families []Family, name string) Family {
 	return Family{}
 }
 
+func TestMapFamilyFieldsMerge(t *testing.T) {
+	base, err := Builtin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := Merge(base, []filecatalog.Item[Family]{
+		{File: "site.yaml", Value: Family{Family: "mysql", Tier: "middleware", Abbr: "Db", Cluster: []string{"membership"}}},
+		{File: "site.yaml", Index: 1, Value: Family{Family: "mysql", Display: "Site MySQL"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	family := requireFamily(t, merged.Families(), "mysql")
+	if family.Tier != "middleware" || family.Abbr != "Db" || !slices.Equal(family.Cluster, []string{"membership"}) {
+		t.Fatalf("merged fields: tier=%q abbr=%q cluster=%v", family.Tier, family.Abbr, family.Cluster)
+	}
+	family.Cluster[0] = "modified"
+	if got := requireFamily(t, merged.Families(), "mysql").Cluster; !slices.Equal(got, []string{"membership"}) {
+		t.Fatalf("catalog's cluster rules changed through returned slice: %v", got)
+	}
+	builtin := requireFamily(t, base.Families(), "mysql")
+	if builtin.Tier != "data" || builtin.Abbr != "My" || !slices.Equal(builtin.Cluster, []string{"replication"}) {
+		t.Fatalf("built-in fields were changed: tier=%q abbr=%q cluster=%v", builtin.Tier, builtin.Abbr, builtin.Cluster)
+	}
+}
+
 func componentLabel(families []Family, subtype string) string {
 	label := subtype
 	for _, f := range families {

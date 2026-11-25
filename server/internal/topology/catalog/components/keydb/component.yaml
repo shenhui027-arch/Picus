@@ -2,6 +2,9 @@ family: keydb
 display: "KeyDB"
 kind: middleware
 icon: generic
+tier: middleware
+abbr: Kd
+cluster: [replication]
 protocol_family: redis
 match:
   process_with_suffix: ["keydb-server"]

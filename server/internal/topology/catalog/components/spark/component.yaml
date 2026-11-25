@@ -2,6 +2,8 @@ family: spark
 display: "Spark"
 kind: middleware
 icon: workflow
+tier: middleware
+abbr: Sp
 match:
   process: ["spark"]
   image: ["spark"]
