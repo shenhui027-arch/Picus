@@ -48,14 +48,29 @@ type Onset struct {
 	Score    float64
 	Baseline float64 // median before the onset, in the metric's own unit
 	Peak     float64 // the same-direction extreme of the detected episode, in the metric's own unit
-	Quality  Quality
-	Why      string  // one short Chinese sentence for Insufficient / Missing or a recurring baseline pattern
-	Episodes []Onset // all episode verdicts; entries never contain nested Episodes
+	// ReferenceBaseline is the initial median used to detect episodes. The summary carries it
+	// even if the selected episode has its own earlier baseline.
+	ReferenceBaseline float64
+	referenceSpread   float64
+	AbnormalDuration  time.Duration // observed time beyond the detection threshold in this episode
+	Quality           Quality
+	Why               string  // one short Chinese sentence for Insufficient / Missing or a recurring baseline pattern
+	Episodes          []Onset // all episode verdicts; entries never contain nested Episodes
 
 	Earlier    []time.Time   // starts of comparable earlier episodes, in ascending order
 	Known      []Window      // judgeable sampling intervals across the series; only the summary carries them
 	Step       time.Duration // preserve sampling when comparing episode histories
 	RateWindow time.Duration // preserve smoothing lag when comparing episode histories
+}
+
+// ReferenceUpScore reports a sample's upward robust deviation against the detection
+// baseline, even when that sample did not belong to a detected episode.
+func (o Onset) ReferenceUpScore(kind MetricKind, sample float64) float64 {
+	if o.referenceSpread == 0 {
+		return math.NaN()
+	}
+	delta := onsetValue(kind, sample) - onsetValue(kind, o.ReferenceBaseline)
+	return math.Max(0, delta/o.referenceSpread)
 }
 
 // Quality says how far the baseline can be trusted.
@@ -316,6 +331,11 @@ func onsetDetectEpisodes(kind MetricKind, s Series, values, failures, counts []f
 	}
 	for _, episode := range append(episodes, onsetMergeEpisodes(values, accepted)...) {
 		verdict := onsetResult(kind, s, values, counts, episode, result.Quality, opt)
+		for _, value := range values[episode.first:episode.end] {
+			if onsetFinite(value) && float64(episode.direction)*(value-center) > threshold {
+				verdict.AbnormalDuration += s.Step
+			}
+		}
 		if earlier := onsetRecurring(values, s, all, episode, center, opt); len(earlier) > 0 {
 			verdict.Earlier = earlier
 			verdict.Quality.Recurring, verdict.Quality.Contaminated = true, true
@@ -615,19 +635,27 @@ func onsetSelect(s Series, result Onset, opt OnsetOptions) Onset {
 	}
 	selected.Episodes = result.Episodes
 	selected.Known = result.Known
+	selected.ReferenceBaseline = result.ReferenceBaseline
+	selected.referenceSpread = result.referenceSpread
 	return selected
 }
 
 func onsetPrepare(kind MetricKind, raw []float64) []float64 {
-	values := append([]float64(nil), raw...)
-	for i, value := range values {
-		if !onsetFinite(value) || value < 0 {
-			values[i] = math.NaN()
-		} else if kind == MetricLatency || kind == MetricTraffic {
-			values[i] = math.Log1p(value)
-		}
+	values := make([]float64, len(raw))
+	for i, value := range raw {
+		values[i] = onsetValue(kind, value)
 	}
 	return values
+}
+
+func onsetValue(kind MetricKind, value float64) float64 {
+	if !onsetFinite(value) || value < 0 {
+		return math.NaN()
+	}
+	if kind == MetricLatency || kind == MetricTraffic {
+		return math.Log1p(value)
+	}
+	return value
 }
 
 func onsetRaw(kind MetricKind, value float64) float64 {
@@ -669,6 +697,8 @@ func onsetInitial(kind MetricKind, s Series, values []float64, opt OnsetOptions)
 		return result, baseEnd, center, scale
 	}
 	result.Baseline = onsetRaw(kind, center)
+	result.ReferenceBaseline = result.Baseline
+	result.referenceSpread = onsetScoreSpread(kind, center, clean)
 	result.Peak = result.Baseline
 	// Earlier excursions belong to the baseline quality, not this fault's onset search.
 	for i := 0; i < searchStart; i++ {
@@ -759,6 +789,10 @@ func onsetQuantile(values []float64, q float64) float64 {
 	return sorted[lo] + (sorted[lo+1]-sorted[lo])*(index-float64(lo))
 }
 
+func onsetScoreSpread(kind MetricKind, center float64, clean []float64) float64 {
+	return math.Max(onsetQuantile(clean, 0.75)-onsetQuantile(clean, 0.25), onsetFloor(kind, center))
+}
+
 func onsetCountAt(s Series, at time.Time) float64 {
 	if len(s.Values) == 0 {
 		return 0
@@ -828,7 +862,7 @@ func onsetResult(kind MetricKind, s Series, values, weights []float64, episode o
 			break
 		}
 	}
-	spread := math.Max(onsetQuantile(clean, 0.75)-onsetQuantile(clean, 0.25), onsetFloor(kind, center))
+	spread := onsetScoreSpread(kind, center, clean)
 	peak := values[episode.peak]
 	result.Score, result.Peak = math.Max(0, float64(direction)*(peak-center))/spread, onsetRaw(kind, peak)
 	shape, recovered := onsetShape(values, s.Step, first, episode.end, episode.peak, episode.intermittent, opt)

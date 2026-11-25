@@ -25,22 +25,22 @@ func TestTransportCheckScript(t *testing.T) {
 		"0 0 192.0.2.1:41003 192.0.2.23:6379\n cubic rtt:3/0.1\n",
 	}
 	for _, tc := range []struct {
-		name, rtt, minInfo, status, basis string
-		controls                          int
-		minDelta                          float64
-		elevated                          bool
+		name, rtt, minRTT string
+		controls          int
 	}{
-		{"fixed high RTT", "75", " minrtt:75", "no_link_baseline", "", 3, 0, false},
-		{"same connection increase", "105", " minrtt:75", "ok", "min_rtt", 2, 30, true},
-		{"same connection below threshold", "77", " minrtt:75", "ok", "min_rtt", 3, 2, false},
-		{"new connection without history", "300", " minrtt:299.7", "no_link_baseline", "", 3, 0.3, false},
-		{"kernel has no min RTT", "300", "", "no_link_baseline", "", 3, 0, false},
+		{"fixed high RTT", "75", "75", 3},
+		{"connection minimum", "300", "299.7", 2},
+		{"kernel has no min RTT", "300", "", 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
+			minInfo := ""
+			if tc.minRTT != "" {
+				minInfo = " minrtt:" + tc.minRTT
+			}
 			// Other peers on port 3306 and the server side of 3306 are excluded from controls.
 			output := "Recv-Q Send-Q Local Address:Port Peer Address:Port\n" +
-				"0 0 192.0.2.1:42001 [::ffff:192.0.2.10]:3306\n cubic rtt:" + tc.rtt + "/0.1" + tc.minInfo + "\n" +
+				"0 0 192.0.2.1:42001 [::ffff:192.0.2.10]:3306\n cubic rtt:" + tc.rtt + "/0.1" + minInfo + "\n" +
 				"0 0 192.0.2.1:42002 192.0.2.11:3306\n cubic rtt:450/0.1 minrtt:450\n" +
 				"0 0 192.0.2.1:3306 192.0.2.12:42003\n cubic rtt:450/0.1 minrtt:450\n" +
 				strings.Join(controls[:tc.controls], "")
@@ -63,26 +63,23 @@ func TestTransportCheckScript(t *testing.T) {
 				Status       string   `json:"status"`
 				Matched      int      `json:"matched"`
 				RTT          float64  `json:"rtt_ms"`
-				MinDelta     *float64 `json:"rtt_minus_min_ms"`
+				MinRTT       *float64 `json:"min_rtt_ms"`
 				HostBaseline *float64 `json:"host_baseline_rtt_ms"`
 				HostDelta    *float64 `json:"rtt_minus_host_ms"`
-				Elevated     *bool    `json:"elevated"`
-				Basis        string   `json:"basis"`
 			}
 			if err := json.Unmarshal(data, &got); err != nil {
 				t.Fatalf("invalid JSON: %v\n%s", err, data)
 			}
 			rtt, _ := strconv.ParseFloat(tc.rtt, 64)
-			if got.Status != tc.status || got.Matched != 1 || got.RTT != rtt || got.Basis != tc.basis ||
-				(tc.status == "no_link_baseline" && got.Elevated != nil) ||
-				(tc.status == "ok" && (got.Elevated == nil || *got.Elevated != tc.elevated)) {
-				t.Fatalf("unexpected verdict: %s", data)
+			if got.Status != "ok" || got.Matched != 1 || got.RTT != rtt {
+				t.Fatalf("unexpected observation: %s", data)
 			}
 			if tc.controls == 3 && (got.HostBaseline == nil || *got.HostBaseline != 2 || got.HostDelta == nil || *got.HostDelta != rtt-2) {
 				t.Fatalf("wrong host comparison: %s", data)
 			}
-			if tc.minInfo != "" && (got.MinDelta == nil || *got.MinDelta != tc.minDelta) {
-				t.Fatalf("wrong same-connection increase: %s", data)
+			minRTT, _ := strconv.ParseFloat(tc.minRTT, 64)
+			if tc.minRTT == "" && got.MinRTT != nil || tc.minRTT != "" && (got.MinRTT == nil || *got.MinRTT != minRTT) {
+				t.Fatalf("wrong connection minimum: %s", data)
 			}
 			if tc.controls < 3 && (got.HostBaseline != nil || got.HostDelta != nil) {
 				t.Fatalf("insufficient host comparisons must stay unavailable: %s", data)

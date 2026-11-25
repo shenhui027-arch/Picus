@@ -5,24 +5,27 @@ import (
 	"time"
 )
 
-func TestTCPSampleBaselineUsesDeviceEndpointAndPreFaultWindow(t *testing.T) {
+func TestTCPSampleHistoryUsesDeviceEndpointAndObservedWindow(t *testing.T) {
 	e := setup(t)
 	ctx := t.Context()
-	before := time.Now().UTC().Truncate(time.Minute).Add(-time.Minute)
+	fault := time.Date(2026, 11, 25, 6, 10, 30, 0, time.UTC)
+	from := fault.Add(-TCPRTTLookback)
+	until := fault.Add(2 * time.Minute)
 	const peer = "192.0.2.44:3306"
 	for _, row := range []struct {
 		device int64
 		at     time.Time
 		rtt    map[string]uint32
 	}{
-		{1, before.Add(-tcpBaselineWindow - time.Minute), map[string]uint32{peer: 100}},
-		{1, before.Add(-10 * time.Minute), map[string]uint32{peer: 200}},
-		{1, before.Add(-5 * time.Minute), map[string]uint32{peer: 300, "3306": 700}},
-		{1, before.Add(-5*time.Minute + time.Second), map[string]uint32{peer: 100000}},
-		{1, before.Add(-time.Minute), map[string]uint32{peer: 400, "192.0.2.45:3306": 500}},
-		{1, before, map[string]uint32{peer: 50}},
-		{1, before.Add(time.Minute), map[string]uint32{peer: 60}},
-		{2, before.Add(-time.Minute), map[string]uint32{peer: 900}},
+		{1, from.Add(-time.Second), map[string]uint32{peer: 100}},
+		{1, from.Add(time.Minute), map[string]uint32{peer: 200}},
+		{1, fault.Add(-5 * time.Minute), map[string]uint32{peer: 300, "3306": 700}},
+		{1, fault.Add(-5*time.Minute + time.Second), map[string]uint32{peer: 100000}},
+		{1, fault.Add(-time.Minute), map[string]uint32{peer: 400, "192.0.2.45:3306": 500}},
+		{1, fault, map[string]uint32{peer: 50}},
+		{1, fault.Add(time.Minute), map[string]uint32{peer: 60}},
+		{1, until.Add(time.Second), map[string]uint32{peer: 70}},
+		{2, fault.Add(-time.Minute), map[string]uint32{peer: 900}},
 	} {
 		if err := e.mod.store.recordTCPRTT(ctx, row.device, row.at, row.rtt); err != nil {
 			t.Fatal(err)
@@ -30,17 +33,29 @@ func TestTCPSampleBaselineUsesDeviceEndpointAndPreFaultWindow(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		target TCPSampleTarget
-		want   uint32
+		want   []TCPRTTSample
 	}{
-		{TCPSampleTarget{Host: "device:1", Remote: "[::ffff:192.0.2.44]:3306"}, 300},
-		{TCPSampleTarget{Host: "device:1", Remote: "192.0.2.45:3306"}, 500},
-		{TCPSampleTarget{Host: "device:1", LocalPort: 3306}, 700},
-		{TCPSampleTarget{Host: "device:2", Remote: peer}, 900},
-		{TCPSampleTarget{Host: "device:1", RemotePort: 3306}, 0},
+		{TCPSampleTarget{Host: "device:1", Remote: "[::ffff:192.0.2.44]:3306"}, []TCPRTTSample{
+			{ObservedAt: from.Add(time.Minute), RTTUS: 200},
+			{ObservedAt: fault.Add(-5 * time.Minute), RTTUS: 300},
+			{ObservedAt: fault.Add(-time.Minute), RTTUS: 400},
+			{ObservedAt: fault, RTTUS: 50},
+			{ObservedAt: fault.Add(time.Minute), RTTUS: 60},
+		}},
+		{TCPSampleTarget{Host: "device:1", Remote: "192.0.2.45:3306"}, []TCPRTTSample{{ObservedAt: fault.Add(-time.Minute), RTTUS: 500}}},
+		{TCPSampleTarget{Host: "device:1", LocalPort: 3306}, []TCPRTTSample{{ObservedAt: fault.Add(-5 * time.Minute), RTTUS: 700}}},
+		{TCPSampleTarget{Host: "device:2", Remote: peer}, []TCPRTTSample{{ObservedAt: fault.Add(-time.Minute), RTTUS: 900}}},
+		{TCPSampleTarget{Host: "device:1", RemotePort: 3306}, nil},
 	} {
-		got, err := e.mod.TCPSampleBaseline(ctx, tc.target, before)
-		if err != nil || got != tc.want {
-			t.Errorf("baseline for %+v = %d, %v, want %d", tc.target, got, err, tc.want)
+		got, err := e.mod.TCPSampleHistory(ctx, tc.target, fault, until)
+		if err != nil || len(got) != len(tc.want) {
+			t.Fatalf("history for %+v = %+v, %v, want %+v", tc.target, got, err, tc.want)
+		}
+		for i, want := range tc.want {
+			if !got[i].Bucket.Equal(want.ObservedAt.Truncate(time.Minute)) ||
+				!got[i].ObservedAt.Equal(want.ObservedAt) || got[i].RTTUS != want.RTTUS {
+				t.Errorf("sample %d for %+v = %+v, want %+v", i, tc.target, got[i], want)
+			}
 		}
 	}
 }

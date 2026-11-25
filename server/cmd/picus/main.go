@@ -322,7 +322,7 @@ func run(log *slog.Logger, path string) error {
 	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, queue, log)
 	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
 	investigateModule.SetAlertRules(telemetryModule)
-	investigateModule.SetTransportCheck(topologyModule.TCPSampleTargets, topologyModule.TCPSampleBaseline, skillsModule.RunBuiltinScript)
+	investigateModule.SetTransportCheck(topologyModule.TCPSampleTargets, topologyModule.TCPSampleHistory, skillsModule.RunBuiltinScript)
 	investigateModule.SetPages(pagesModule)
 	pagesModule.RegisterMaintenance(ctx, queue, investigateModule.BackfillPages, inspectionsModule.BackfillPages)
 	investigateModule.SetLanguage(cfg.Server.ReportLanguage)

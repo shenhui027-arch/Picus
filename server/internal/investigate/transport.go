@@ -8,7 +8,6 @@ import (
 	"math"
 	"net/netip"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,20 +17,21 @@ import (
 	"picus/internal/auth"
 	"picus/internal/edgeproto"
 	"picus/internal/incidents"
+	"picus/internal/rca"
 	"picus/internal/telemetry"
 	"picus/internal/topology"
 )
 
 type tcpTargetLookup func(context.Context, incidents.Incident) ([]topology.TCPSampleTarget, error)
-type tcpBaselineLookup func(context.Context, topology.TCPSampleTarget, time.Time) (uint32, error)
+type tcpHistoryLookup func(context.Context, topology.TCPSampleTarget, time.Time, time.Time) ([]topology.TCPRTTSample, error)
 type transportScript func(context.Context, auth.User, json.RawMessage) (edgeproto.SkillToolResult, error)
 
 // SetTransportCheck supplies topology and the shipped skill script runner before investigations start.
-func (m *Module) SetTransportCheck(lookup tcpTargetLookup, baseline tcpBaselineLookup, script transportScript) {
-	m.tcpTargets, m.tcpBaseline, m.transportScript = lookup, baseline, script
+func (m *Module) SetTransportCheck(lookup tcpTargetLookup, history tcpHistoryLookup, script transportScript) {
+	m.tcpTargets, m.tcpHistory, m.transportScript = lookup, history, script
 }
 
-func transportBaselineBefore(detail incidentDetail, ruleWait time.Duration) time.Time {
+func transportFaultStart(detail incidentDetail, ruleWait time.Duration) time.Time {
 	inc := detail.Incident
 	// The stored episode uses the alert's time, even if the webhook announcing
 	// the reopening was delayed. The rule's hold time is already part of the fault.
@@ -90,14 +90,14 @@ type transportSample struct {
 	Gap       string `json:"gap,omitempty"`
 }
 
-func (m *Module) transportPrefetch(ctx context.Context, inc incidents.Incident, query string, before time.Time) []agent.Prefetch {
+func (m *Module) transportPrefetch(ctx context.Context, inc incidents.Incident, query string, faultStart time.Time) []agent.Prefetch {
 	tool := &agent.Tool{Name: TransportCheckName, MinRole: "viewer", ReadOnly: true, Schema: json.RawMessage(`{"type":"object"}`)}
 	tool.Run = func(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 		var sample transportSample
 		if err := json.Unmarshal(raw, &sample); err != nil {
 			return agent.ToolResult{}, err
 		}
-		return m.runTransportCheck(ctx, user, inc, sample, before), nil
+		return m.runTransportCheck(ctx, user, inc, sample, faultStart), nil
 	}
 	prefetch := func(sample transportSample) agent.Prefetch {
 		raw, _ := json.Marshal(sample)
@@ -113,8 +113,8 @@ func (m *Module) transportPrefetch(ctx context.Context, inc incidents.Incident, 
 	if inc.Service == "" || inc.ObjectKind == incidents.ObjectHost {
 		return gap("告警没有可定位下游的服务")
 	}
-	if m.tcpTargets == nil || m.transportScript == nil {
-		return gap("拓扑或传输检查脚本不可用")
+	if m.tcpTargets == nil {
+		return gap("拓扑不可用")
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -155,7 +155,7 @@ func transportFiring(inc incidents.Incident) bool {
 	return inc.ResolvedAt == nil && (inc.Status == incidents.StatusFiring || inc.Status == incidents.StatusAcknowledged)
 }
 
-func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc incidents.Incident, sample transportSample, before time.Time) agent.ToolResult {
+func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc incidents.Incident, sample transportSample, faultStart time.Time) agent.ToolResult {
 	if sample.Gap != "" {
 		return transportGap("", sample.Gap)
 	}
@@ -183,45 +183,51 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 			return transportGap(path, "取样前事件已恢复或关闭")
 		}
 	}
-	args := map[string]any{"port": sample.Port, "direction": sample.Direction}
-	if sample.RemoteIP != "" {
-		args["remote_ip"] = sample.RemoteIP
-	}
-	raw, _ := json.Marshal(map[string]any{"skill": "service-latency", "tool": TransportCheckName, "host": sample.Host, "args": args})
-	started := time.Now()
-	reply, err := m.transportScript(ctx, user, raw)
-	if err != nil {
-		if ctx.Err() != nil {
-			return transportGap(path, "等待 Edge 传输检查超时或已取消")
-		}
-		var userErr *agent.UserError
-		if errors.As(err, &userErr) {
-			return transportGap(path, userErr.Message)
-		}
-		return transportGap(path, "Edge 传输检查不可用")
-	}
-	sampledUntil := time.Now()
-	var baseline uint32
-	if m.tcpBaseline != nil && !before.IsZero() && (target.Remote != "" || target.LocalPort != 0) &&
-		reply.ExitCode == 0 && !reply.TimedOut && !reply.Truncated && reply.Unavailable == "" {
+	now := time.Now().UTC()
+	var result agent.ToolResult
+	switch {
+	case faultStart.IsZero() || !faultStart.Before(now):
+		result = transportGap(path, "数据缺失：无法确定本轮故障起点")
+	case target.Remote == "" && target.LocalPort == 0:
+		result = transportGap(path, "历史不足：拓扑缺少可匹配历史的目标端点")
+	case m.tcpHistory == nil:
+		result = transportGap(path, "数据缺失：目标 RTT 历史查询不可用")
+	default:
 		queryCtx, cancel := context.WithTimeout(ctx, time.Second)
-		var err error
-		baseline, err = m.tcpBaseline(queryCtx, target, before)
+		history, err := m.tcpHistory(queryCtx, target, faultStart, now)
 		cancel()
 		if err != nil {
-			baseline = 0
 			if m.log != nil {
-				m.log.Warn("read transport RTT baseline", "device", sample.Host, "error", err)
+				m.log.Warn("read transport RTT history", "device", sample.Host, "error", err)
+			}
+			result = transportGap(path, "数据缺失：无法读取目标 RTT 历史")
+		} else {
+			result = transportTrend(path, history, faultStart, now)
+		}
+	}
+	reply := edgeproto.SkillToolResult{Unavailable: "Edge 传输检查不可用"}
+	if m.transportScript != nil {
+		args := map[string]any{"port": sample.Port, "direction": sample.Direction}
+		if sample.RemoteIP != "" {
+			args["remote_ip"] = sample.RemoteIP
+		}
+		raw, _ := json.Marshal(map[string]any{"skill": "service-latency", "tool": TransportCheckName, "host": sample.Host, "args": args})
+		var err error
+		reply, err = m.transportScript(ctx, user, raw)
+		if err != nil {
+			var userErr *agent.UserError
+			switch {
+			case ctx.Err() != nil:
+				reply.TimedOut = true
+			case errors.As(err, &userErr):
+				reply.Unavailable = userErr.Message
+			default:
+				reply.Unavailable = "Edge 传输检查不可用"
 			}
 		}
 	}
-	result := transportConclusion(path, reply, baseline)
-	if result.Observation == "" {
-		result.Span = &agent.Span{Start: started, End: sampledUntil}
-		if sample.RemoteIP == "" {
-			result.Observation = agent.ObservationPartialScan
-		}
-	}
+	result.Content = reply.Output
+	result.Conclusion += "。\n" + transportScriptObservation(reply) + "。"
 	return result
 }
 
@@ -233,11 +239,100 @@ func transportGap(path, reason string) agent.ToolResult {
 	return agent.ToolResult{Summary: line, Conclusion: line, Observation: agent.ObservationNoData}
 }
 
-func transportConclusion(path string, reply edgeproto.SkillToolResult, baselineUS uint32) agent.ToolResult {
-	gap := func(reason string) agent.ToolResult {
-		result := transportGap(path, reason)
-		result.Content = reply.Output
-		return result
+func transportTrend(path string, history []topology.TCPRTTSample, faultStart, now time.Time) agent.ToolResult {
+	if len(history) == 0 {
+		return transportGap(path, "历史不足：缺少覆盖本轮故障的目标端点逐分钟 RTT 历史")
+	}
+	const step = time.Minute
+	start := faultStart.Add(-topology.TCPRTTLookback).Truncate(step)
+	end := now.Truncate(step)
+	faultBucket := faultStart.Truncate(step)
+	// A minute in progress is expected only once a sample has arrived.
+	if history[len(history)-1].Bucket.Equal(end) {
+		end = end.Add(step)
+	}
+	series := rca.Series{Start: start, Step: step, Values: make([]float64, end.Sub(start)/step)}
+	for i := range series.Values {
+		series.Values[i] = math.NaN()
+	}
+	for _, point := range history {
+		i := int(point.Bucket.Sub(start) / step)
+		series.Values[i] = float64(point.RTTUS) / 1e6 // MetricLatency uses seconds.
+		// For the bucket straddling the fault start, use the sample's receive time.
+		if point.Bucket.Equal(faultBucket) && point.ObservedAt.Before(faultStart) {
+			faultBucket = faultBucket.Add(step)
+		}
+	}
+	opt := rca.DefaultOnsetOptions()
+	opt.FaultStart, opt.FaultEnd = faultStart, now
+	opt.MinBaseline = max(opt.MinBaseline, rca.MinBaselineHistory)
+	onset := rca.DetectOnset(rca.MetricLatency, series, opt)
+	quality := "逐分钟采样完整"
+	if onset.Quality.MissingRatio > 0 {
+		quality = fmt.Sprintf("历史采样缺失 %.1f%%", onset.Quality.MissingRatio*100)
+	}
+	if onset.Status == rca.StatusInsufficient {
+		return transportGap(path, fmt.Sprintf("基线不足：需要至少 %.0f 分钟有效基线，%s", opt.MinBaseline.Minutes(), quality))
+	}
+
+	var latest rca.Onset
+	var earlierRise bool
+	for _, episode := range onset.Episodes {
+		if episode.Direction != "up" {
+			continue
+		}
+		if episode.End.Before(faultBucket) {
+			earlierRise = earlierRise || episode.RecoveredAt.IsZero() || episode.RecoveredAt.After(faultBucket)
+			continue
+		}
+		if episode.End.Before(end) && episode.DetectedAt.After(latest.DetectedAt) {
+			latest = episode
+		}
+	}
+	observed := func(line string) agent.ToolResult {
+		line = path + "：" + line
+		return agent.ToolResult{Summary: line, Conclusion: line, Span: &agent.Span{Start: faultStart, End: now}}
+	}
+	if !latest.DetectedAt.IsZero() {
+		if latest.Quality.Recurring {
+			quality += fmt.Sprintf("，此前已出现 %d 次同类升高", len(latest.Earlier))
+		}
+		duration := "偏离共"
+		if latest.Shape == rca.ShapeIntermittent {
+			duration = "间歇偏离累计"
+		}
+		return observed(fmt.Sprintf("故障窗内 RTT 持续升高，基线中位 %.3f ms，升高段峰值 %.3f ms，%s %.0f 分钟，稳健偏离分数 %.2f，%s",
+			latest.Baseline*1000, latest.Peak*1000, duration, latest.AbnormalDuration.Minutes(), latest.Score, quality))
+	}
+
+	var peak float64
+	for _, value := range series.Values[int(faultBucket.Sub(start)/step):] {
+		if !math.IsNaN(value) {
+			peak = max(peak, value)
+		}
+	}
+	if peak == 0 {
+		return transportGap(path, fmt.Sprintf("数据缺失：故障窗内没有 RTT 样本，基线中位 %.3f ms，%s",
+			onset.ReferenceBaseline*1000, quality))
+	}
+	verdict := "故障窗内未见 RTT 持续升高"
+	if earlierRise {
+		verdict = "故障窗内未见新发的 RTT 持续升高"
+		quality += "，有升高段在本轮故障前已开始"
+	}
+	for _, known := range onset.Known {
+		if !known.Start.After(faultBucket) && !known.End.Before(end) {
+			return observed(fmt.Sprintf("%s，基线中位 %.3f ms，故障期峰值 %.3f ms，新发升高检出 0 分钟，峰值上行稳健偏离分数 %.2f，%s",
+				verdict, onset.ReferenceBaseline*1000, peak*1000, onset.ReferenceUpScore(rca.MetricLatency, peak), quality))
+		}
+	}
+	return transportGap(path, fmt.Sprintf("数据缺失：故障窗内连续 RTT 样本不足以覆盖判定，基线中位 %.3f ms，已采样峰值 %.3f ms，%s",
+		onset.ReferenceBaseline*1000, peak*1000, quality))
+}
+
+func transportScriptObservation(reply edgeproto.SkillToolResult) string {
+	gap := func(reason string) string {
+		return "当场取样缺口：" + reason
 	}
 	switch {
 	case reply.TimedOut:
@@ -248,19 +343,12 @@ func transportConclusion(path string, reply edgeproto.SkillToolResult, baselineU
 		return gap("脚本执行失败或输出未收全")
 	}
 	var data struct {
-		Samples      json.RawMessage `json:"samples"`
-		Source       string          `json:"source"`
-		Status       string          `json:"status"`
-		Matched      int             `json:"matched"`
-		Threshold    int             `json:"threshold_ms"`
-		RTT          *float64        `json:"rtt_ms"`
-		MinDelta     *float64        `json:"rtt_minus_min_ms"`
-		HostBaseline *float64        `json:"host_baseline_rtt_ms"`
-		HostDelta    *float64        `json:"rtt_minus_host_ms"`
-		LinkBaseline float64         `json:"link_history_rtt_ms,omitempty"`
-		LinkDelta    *float64        `json:"rtt_minus_link_history_ms,omitempty"`
-		Elevated     *bool           `json:"elevated"`
-		Basis        string          `json:"basis"`
+		Source       string   `json:"source"`
+		Status       string   `json:"status"`
+		Matched      int      `json:"matched"`
+		RTT          *float64 `json:"rtt_ms"`
+		MinRTT       *float64 `json:"min_rtt_ms"`
+		HostBaseline *float64 `json:"host_baseline_rtt_ms"`
 	}
 	if err := json.Unmarshal([]byte(reply.Output), &data); err != nil {
 		return gap("脚本未返回可读的 JSON")
@@ -280,53 +368,18 @@ func transportConclusion(path string, reply edgeproto.SkillToolResult, baselineU
 		return gap("无法读取套接字数据，请核对 Edge 取样权限及系统支持")
 	case "invalid_remote_ip":
 		return gap("远端 IP 无法用于取样")
-	case "ok", "no_link_baseline":
-		if data.Source != "ss" || data.Matched <= 0 || data.Threshold <= 0 || data.RTT == nil || *data.RTT <= 0 {
+	case "ok":
+		if data.Source != "ss" || data.Matched <= 0 || data.RTT == nil || *data.RTT <= 0 {
 			break
 		}
-		if data.Status == "ok" && (data.Basis != "min_rtt" || data.MinDelta == nil || *data.MinDelta <= 0 ||
-			data.Elevated == nil || *data.Elevated != (*data.MinDelta >= float64(data.Threshold))) {
-			break
+		line := fmt.Sprintf("当场采样 RTT 中位 %.3f ms", *data.RTT)
+		if data.MinRTT != nil {
+			line += fmt.Sprintf("，连接最小 RTT 的中位数 %.3f ms", *data.MinRTT)
 		}
-		if data.Status == "no_link_baseline" && (data.Basis != "" || data.Elevated != nil) {
-			break
+		if data.HostBaseline != nil {
+			line += fmt.Sprintf("，同机其他连接 RTT 中位 %.3f ms（旁证）", *data.HostBaseline)
 		}
-		ms := func(n float64) string { return strconv.FormatFloat(n, 'f', -1, 64) }
-		hasHostComparison := data.HostBaseline != nil && data.HostDelta != nil
-		if baselineUS > 0 && (data.Elevated == nil || !*data.Elevated) {
-			baseline := float64(baselineUS) / 1000
-			delta := math.Round((*data.RTT-baseline)*1000) / 1000
-			elevated := delta >= float64(data.Threshold)
-			data.Status, data.Basis, data.Elevated = "ok", "link_history", &elevated
-			data.LinkBaseline, data.LinkDelta = baseline, &delta
-			encoded, _ := json.Marshal(data)
-			reply.Output = string(encoded)
-		}
-		if data.Status == "no_link_baseline" {
-			if hasHostComparison {
-				pairedRTT := math.Round((*data.HostBaseline+*data.HostDelta)*1000) / 1000
-				return gap(fmt.Sprintf("缺少目标链路基线，跨对端差值仅作旁证（目标 RTT %s ms，同机其他连接中位 %s ms）",
-					ms(pairedRTT), ms(*data.HostBaseline)))
-			}
-			return gap(fmt.Sprintf("缺少目标链路基线（目标 RTT %s ms，同机对照不足 3 条）", ms(*data.RTT)))
-		}
-		var comparison string
-		if data.Basis == "link_history" {
-			comparison = fmt.Sprintf("目标 RTT 中位数 %s ms，故障前同链路中位数 %s ms，差值 %s ms",
-				ms(*data.RTT), ms(data.LinkBaseline), ms(*data.LinkDelta))
-		} else {
-			comparison = fmt.Sprintf("RTT 较同一连接的最小 RTT 高约 %s ms（增量中位数）", ms(*data.MinDelta))
-		}
-		host := "有目标 RTT 的样本中同机对照不足 3 条"
-		if hasHostComparison {
-			host = fmt.Sprintf("同机其他连接的差值为 %s ms（同机其他连接中位 %s ms），仅作旁证", ms(*data.HostDelta), ms(*data.HostBaseline))
-		}
-		verdict := fmt.Sprintf("采样未见传输层 RTT 增量达到 %d ms 阈值", data.Threshold)
-		if *data.Elevated {
-			verdict = "采样观察到目标 RTT 增量达到阈值"
-		}
-		line := fmt.Sprintf("%s：%s，%s。%s。", path, comparison, verdict, host)
-		return agent.ToolResult{Content: reply.Output, Summary: line, Conclusion: line}
+		return line
 	}
-	return gap("脚本结果缺少可用于判定的字段")
+	return gap("脚本结果缺少 RTT 观测字段")
 }
