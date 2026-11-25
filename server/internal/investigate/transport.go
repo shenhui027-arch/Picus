@@ -137,14 +137,20 @@ func (m *Module) transportPrefetch(ctx context.Context, inc incidents.Incident, 
 	var out []agent.Prefetch
 	seen := map[transportSample]bool{}
 	for _, target := range targets {
-		sample := transportSample{Host: target.Host, Port: target.RemotePort, Direction: "client"}
-		if target.LocalPort != 0 {
-			sample.Port, sample.Direction = target.LocalPort, "server"
-			sample.RemoteIP = target.PeerIP
-		} else if endpoint, err := netip.ParseAddrPort(target.Remote); err == nil {
-			sample.Port, sample.RemoteIP = int(endpoint.Port()), endpoint.Addr().Unmap().String()
+		sample := transportSample{Host: target.Host, Gap: target.Gap}
+		if sample.Host != "" || sample.Gap == "" {
+			sample.Port, sample.Direction = target.RemotePort, "client"
+			if target.LocalPort != 0 {
+				sample.Port, sample.Direction = target.LocalPort, "server"
+				sample.RemoteIP = target.PeerIP
+			} else if endpoint, err := netip.ParseAddrPort(target.Remote); err == nil {
+				sample.Port, sample.RemoteIP = int(endpoint.Port()), endpoint.Addr().Unmap().String()
+			}
+			if sample.Host == "" || sample.Port <= 0 || sample.Port > 65535 {
+				continue
+			}
 		}
-		if sample.Host == "" || sample.Port <= 0 || sample.Port > 65535 || seen[sample] {
+		if seen[sample] {
 			continue
 		}
 		seen[sample] = true
@@ -166,7 +172,7 @@ func transportFiring(inc incidents.Incident) bool {
 }
 
 func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc incidents.Incident, sample transportSample, faultStart time.Time) agent.ToolResult {
-	if sample.Gap != "" {
+	if sample.Gap != "" && sample.Host == "" {
 		return transportGap("", sample.Gap)
 	}
 	direction, endpoint := "服务端", fmt.Sprintf("监听端口 %d", sample.Port)
@@ -176,6 +182,7 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 		PeerIP            string `json:"peer_ip,omitempty"`
 		CorroborationOnly bool   `json:"corroboration_only"`
 		Elevated          *bool  `json:"elevated"`
+		Gap               string `json:"gap,omitempty"`
 	}
 	if sample.Direction == "client" {
 		direction = "客户端"
@@ -221,6 +228,10 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 	now := time.Now().UTC()
 	var result agent.ToolResult
 	switch {
+	case sample.Gap != "":
+		verdict.Basis, verdict.PeerIP = "other_proxy_instance", sample.RemoteIP
+		verdict.CorroborationOnly, verdict.Gap = true, sample.Gap
+		result = transportGap("", sample.Gap)
 	case faultStart.IsZero() || !faultStart.Before(now):
 		result = transportGap(path, "数据缺失：无法确定本轮故障起点")
 	case target.Remote == "" && target.LocalPort == 0:
@@ -268,8 +279,11 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 		}
 	}
 	result.Content = reply.Output
+	if sample.Gap != "" {
+		result.Conclusion += "。\n" + path + "：另一代理实例，独立旁证，不与入口段串成同一路径"
+	}
 	result.Conclusion += "。\n" + transportScriptObservation(reply) + "。"
-	if sample.Direction == "server" {
+	if sample.Direction == "server" || sample.Gap != "" {
 		// Conclusion is the only part of this result included in the model's opening context.
 		fields, _ := json.Marshal(verdict)
 		result.Conclusion += "\n" + string(fields)

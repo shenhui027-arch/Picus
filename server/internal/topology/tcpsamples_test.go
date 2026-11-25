@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"picus/internal/devices"
 	"picus/internal/incidents"
@@ -47,19 +48,28 @@ func TestTCPSampleTargetsF07(t *testing.T) {
 		3: {Status: "online"},
 	}
 	view := newFusionView(build(f.snap, staleAfter, true, true), nil)
+	const missing = "hadoop102→mysql@mysql:3306 段缺失"
 	for _, tc := range []struct {
-		name       string
-		activity   tcpRTTActivity
-		host       string
-		unverified bool
+		name            string
+		activity        tcpRTTActivity
+		ingress, egress string
+		unverified      bool
+		gap             string
 	}{
 		{"port activity with unconfirmed SNAT peer", tcpRTTActivity{
 			1: {"3307": testNow, "192.168.10.102:3306": testNow},
-		}, "device:1", true},
-		{"accepted peer takes priority over port activity", tcpRTTActivity{
-			1: {"3307": testNow},
-			2: {"3307@192.168.10.102": testNow, "192.168.10.102:3306": testNow},
-		}, "device:2", false},
+		}, "device:1", "device:1", true, ""},
+		{"verified proxy takes priority over newer RTT on another instance", tcpRTTActivity{
+			1: {"3307": testNow, "192.168.10.102:3306": testNow},
+			2: {"3307@192.168.10.102": testNow, "192.168.10.102:3306": testNow.Add(-time.Minute)},
+		}, "device:2", "device:2", false, ""},
+		{"only another proxy has egress evidence", tcpRTTActivity{
+			1: {"192.168.10.102:3306": testNow},
+			2: {"3307@192.168.10.102": testNow},
+		}, "device:2", "device:1", false, missing},
+		{"no proxy has egress evidence", tcpRTTActivity{
+			2: {"3307@192.168.10.102": testNow},
+		}, "device:2", "", false, missing},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			targets, err := view.tcpSampleTargets("ruoyi", incidents.Scope{}, devs, func(ids []int64) (tcpRTTActivity, error) {
@@ -73,12 +83,12 @@ func TestTCPSampleTargetsF07(t *testing.T) {
 				t.Fatalf("targets = %+v, error = %v", targets, err)
 			}
 			server, backend := targets[0], targets[1]
-			if server.Host != tc.host || server.LocalPort != 3307 || server.PeerIP != "192.168.10.102" ||
+			if server.Host != tc.ingress || server.LocalPort != 3307 || server.PeerIP != "192.168.10.102" ||
 				server.PeerUnverified != tc.unverified || !strings.Contains(server.Reason, "改在服务端取样") {
 				t.Errorf("server target = %+v", server)
 			}
-			if backend.Host != tc.host || backend.LocalPort != 0 || backend.Remote != "192.168.10.102:3306" ||
-				!strings.Contains(backend.Reason, "代理出向 TCP 边") {
+			if backend.Host != tc.egress || backend.LocalPort != 0 || backend.Gap != tc.gap ||
+				tc.egress != "" && (backend.Remote != "192.168.10.102:3306" || !strings.Contains(backend.Reason, "代理出向 TCP 边")) {
 				t.Errorf("backend target = %+v", backend)
 			}
 		})
