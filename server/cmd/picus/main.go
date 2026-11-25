@@ -29,6 +29,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/catalog"
 	"picus/internal/catalogedit"
+	"picus/internal/changes"
 	"picus/internal/config"
 	"picus/internal/datasources"
 	"picus/internal/devices"
@@ -231,9 +232,10 @@ func run(log *slog.Logger, path string) error {
 	inspectionsModule.SetPages(pagesModule)
 	inspectionsModule.SetPageLanguage(cfg.Server.ReportLanguage)
 	// The terminal is deliberately not in readAPI, the toolbox, MCP or workflows: only a person at the console opens one.
+	changesModule := changes.New(pool, changes.Options{RetentionDays: cfg.Changes.RetentionDays})
 	terminalModule := terminal.New(pool, queue, actionsModule, devicesModule, authService, terminal.Options{
 		IdleTimeout: cfg.Terminal.IdleTimeout, RecordingMaxBytes: int64(cfg.Terminal.RecordingMaxMB) << 20,
-		RecordingRetention: time.Duration(cfg.Terminal.RecordingRetentionDays) * 24 * time.Hour}, log)
+		RecordingRetention: time.Duration(cfg.Terminal.RecordingRetentionDays) * 24 * time.Hour}, log, changesModule)
 
 	// The agent reads through the modules' own GET routes, in process, so its tools share their
 	// validation, limits and error messages. get_topology calls the topology module
@@ -433,6 +435,7 @@ func run(log *slog.Logger, path string) error {
 		kubeModule,
 		imbotModule,
 		terminalModule,
+		changesModule,
 		postmortemModule,
 		homeModule,
 		assets.New(topologyModule, incidentService, homeModule, log),

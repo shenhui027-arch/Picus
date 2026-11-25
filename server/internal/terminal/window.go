@@ -52,13 +52,31 @@ func (m *Module) windowApproved(ctx context.Context, tx pgx.Tx, req actions.Requ
 		n := int64(*terms.MaxTransfers)
 		maxTransfers = &n
 	}
+	var changeID *int64
+	if raw := req.Params["change_id"]; raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return fmt.Errorf("read change id for terminal request %d: %w", req.ID, err)
+		}
+		// CloseRecord takes an exclusive row lock. The window must be linked while the
+		// record is still open, even when the request waited for approval.
+		var linked int64
+		err = tx.QueryRow(ctx, `SELECT id FROM change_records WHERE id = $1 AND status = 'open' FOR SHARE`, id).Scan(&linked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return &actions.Error{Status: http.StatusConflict, Code: "change_unavailable", Message: "关联的变更记录已关闭或不存在"}
+		}
+		if err != nil {
+			return err
+		}
+		changeID = &linked
+	}
 	return insertWindow(ctx, tx, newWindow{
 		requestID: req.ID, deviceID: req.DeviceID, userID: *req.RequestedByID, deviceName: req.DeviceName,
 		username: req.RequestedBy, displayName: req.RequestedByName, approvedBy: req.DecidedBy, approvedByID: req.DecidedByID,
 		reason: req.Reason, loginUser: req.Params["user"], shell: req.Params["shell"], privileged: req.Params["privileged"] == "true",
 		root: terms.Root, upload: terms.Upload, download: terms.Download, recorded: terms.Record,
 		maxTransfers: maxTransfers, startsAt: *req.DecidedAt, expiresAt: *req.ExecuteBy,
-	})
+	}, changeID)
 }
 
 // scopeProblem compares a window with what its device allows now: "" when it still holds,

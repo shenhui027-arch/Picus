@@ -12,6 +12,11 @@ func startShell(cfg TerminalConfig, cols, rows int) (shellProcess, error) {
 	return nil, errors.New("terminals are only supported on Linux")
 }
 
+func startShellCapture(cfg TerminalConfig, cols, rows int, _ string) (shellProcess, string, error) {
+	p, err := startShell(cfg, cols, rows)
+	return p, "", err
+}
+
 func probePty(cfg TerminalConfig) error { return nil }
 
 func shellLang(string) string { return "" }

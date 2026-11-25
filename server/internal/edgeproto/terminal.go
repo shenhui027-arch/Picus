@@ -158,6 +158,10 @@ type TermOpen struct {
 	Shell string `json:"shell"`
 	// Root, when set, asks for a root shell instead of User's; nil is an ordinary session.
 	Root *RootGrant `json:"root,omitempty"`
+	// CaptureNonce, when set, asks the Edge to start the shell with the change-record shell
+	// integration (internal/changes/osc.go), printing sequences tagged with this nonce. An Edge
+	// that cannot (not bash, older Edge) starts the shell as usual and says so in TermOpened.
+	CaptureNonce string `json:"capture_nonce,omitempty"`
 }
 
 // TermOpened says who the shell runs as. Root is set only for a root shell (User is "root" then).
@@ -165,6 +169,8 @@ type TermOpened struct {
 	User  string `json:"user"`
 	Shell string `json:"shell"`
 	Root  bool   `json:"root,omitempty"`
+	// Capture is "bash" when the shell integration was installed, empty otherwise.
+	Capture string `json:"capture,omitempty"`
 }
 
 // TermData carries raw terminal bytes (base64 in JSON), at most TermMaxChunk of them.

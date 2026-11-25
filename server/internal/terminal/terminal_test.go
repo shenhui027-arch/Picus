@@ -28,6 +28,7 @@ import (
 
 	"picus/internal/actions"
 	"picus/internal/auth"
+	"picus/internal/changes"
 	"picus/internal/config"
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
@@ -385,6 +386,9 @@ func (f *fakeDevices) OpenTerminal(ctx context.Context, deviceID int64, open edg
 	if open.Root != nil && f.rootShells {
 		return s, edgeproto.TermOpened{User: "root", Shell: "/bin/bash", Root: true}, nil
 	}
+	if open.CaptureNonce != "" {
+		return s, edgeproto.TermOpened{User: "ops", Shell: "/bin/bash", Capture: "bash"}, nil
+	}
 	return s, edgeproto.TermOpened{User: "ops", Shell: "/bin/bash"}, nil
 }
 
@@ -511,8 +515,9 @@ func newEnv(t *testing.T, opts Options) *env {
 	queue := jobs.New(testPool, log)
 	acts := actions.New(testPool, queue, devs, noIncidents{}, log)
 	authService := auth.NewService(testPool)
-	m := New(testPool, queue, acts, devs, authService, opts, log)
-	srv := httptest.NewServer(httpapi.New(authService, config.Config{}, "test", fstest.MapFS{}, log, testPool.Ping, acts, m))
+	changeModule := changes.New(testPool, changes.Options{})
+	m := New(testPool, queue, acts, devs, authService, opts, log, changeModule)
+	srv := httptest.NewServer(httpapi.New(authService, config.Config{}, "test", fstest.MapFS{}, log, testPool.Ping, acts, m, changeModule))
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
