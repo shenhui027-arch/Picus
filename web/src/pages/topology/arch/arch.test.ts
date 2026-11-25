@@ -63,13 +63,13 @@ function sampleArchView(): ArchView {
             title: 'shop',
             app_id: 1,
             components: [
-              comp('service:web-gateway', 'web-gateway', 'service', '', { node_ids: [11] }),
-              comp('service:order-service', 'order-service', 'service', '', {
+              comp('service:1:web-gateway', 'web-gateway', 'service', '', { node_ids: [11] }),
+              comp('service:1:order-service', 'order-service', 'service', '', {
                 status: 'warn',
                 node_ids: [12],
                 hosts: ['app-01', 'app-02', 'app-03'],
               }),
-              comp('service:auth-service', 'auth-service', 'service', '', { node_ids: [13] }),
+              comp('service:1:auth-service', 'auth-service', 'service', '', { node_ids: [13] }),
             ],
           },
           {
@@ -77,8 +77,8 @@ function sampleArchView(): ArchView {
             title: 'payment',
             app_id: 2,
             components: [
-              comp('service:pay-api', 'pay-api', 'service', '', { node_ids: [21] }),
-              comp('service:auth-service', 'auth-service', 'service', '', { node_ids: [13] }),
+              comp('service:2:pay-api', 'pay-api', 'service', '', { node_ids: [21] }),
+              comp('service:2:auth-service', 'auth-service', 'service', '', { node_ids: [13] }),
             ],
           },
         ],
@@ -149,15 +149,15 @@ function sampleArchView(): ArchView {
     ],
     links: [
       { from: 'app:shop', to: 'family:nginx', edges: 1, rps: 125.4, status: 'ok' },
-      { from: 'family:nginx', to: 'service:web-gateway', edges: 2, rps: 120, status: 'ok' },
-      { from: 'service:web-gateway', to: 'service:order-service', edges: 2, rps: 42.3, status: 'warn' },
-      { from: 'service:web-gateway', to: 'service:auth-service', edges: 1, status: 'ok' },
-      { from: 'service:order-service', to: 'family:redis', edges: 3, rps: 210, status: 'ok' },
-      { from: 'service:order-service', to: 'family:kafka', edges: 1, rps: 12, status: 'ok' },
-      { from: 'service:order-service', to: 'family:mysql', edges: 2, rps: 18.6, status: 'bad' },
+      { from: 'family:nginx', to: 'service:1:web-gateway', edges: 2, rps: 120, status: 'ok' },
+      { from: 'service:1:web-gateway', to: 'service:1:order-service', edges: 2, rps: 42.3, status: 'warn' },
+      { from: 'service:1:web-gateway', to: 'service:1:auth-service', edges: 1, status: 'ok' },
+      { from: 'service:1:order-service', to: 'family:redis', edges: 3, rps: 210, status: 'ok' },
+      { from: 'service:1:order-service', to: 'family:kafka', edges: 1, rps: 12, status: 'ok' },
+      { from: 'service:1:order-service', to: 'family:mysql', edges: 2, rps: 18.6, status: 'bad' },
       // Self-link & missing-endpoint links should be safely dropped.
-      { from: 'service:order-service', to: 'service:order-service', edges: 1, status: 'ok' },
-      { from: 'service:order-service', to: 'family:ghost', edges: 1, status: 'ok' },
+      { from: 'service:1:order-service', to: 'service:1:order-service', edges: 1, status: 'ok' },
+      { from: 'service:1:order-service', to: 'family:ghost', edges: 1, status: 'ok' },
     ],
   };
 }
@@ -218,7 +218,10 @@ describe('layoutArchitecture', () => {
     }
 
     // No two component boxes overlap (even when auth-service appears in two app groups).
-    expect(comps.filter(c => c.key === 'service:auth-service')).toHaveLength(2);
+    expect(comps.filter(c => c.key.endsWith(':auth-service')).map(c => c.key)).toEqual([
+      'service:1:auth-service',
+      'service:2:auth-service',
+    ]);
     for (let i = 0; i < comps.length; i += 1) {
       for (let j = i + 1; j < comps.length; j += 1) {
         expect(boxesOverlap(comps[i], comps[j])).toBe(false);
@@ -282,7 +285,7 @@ describe('layoutArchitecture', () => {
   it('routes only direct upstream and downstream links on focus without moving boxes', () => {
     const view = sampleArchView();
     const overview = layoutArchitecture(view, 1180);
-    const focused = layoutArchitecture(view, 1180, { focusKey: 'service:order-service' });
+    const focused = layoutArchitecture(view, 1180, { focusKey: 'service:1:order-service' });
 
     expect(focused.width).toBe(overview.width);
     expect(focused.height).toBe(overview.height);
@@ -292,15 +295,15 @@ describe('layoutArchitecture', () => {
     // Direct neighbors of order-service: web-gateway -> order-service, plus -> redis, kafka, mysql (4 routes).
     expect(focused.routes).toHaveLength(4);
     expect(focused.routes.map(r => `${r.link.from}>${r.link.to}`)).toEqual([
-      'service:web-gateway>service:order-service',
-      'service:order-service>family:redis',
-      'service:order-service>family:kafka',
-      'service:order-service>family:mysql',
+      'service:1:web-gateway>service:1:order-service',
+      'service:1:order-service>family:redis',
+      'service:1:order-service>family:kafka',
+      'service:1:order-service>family:mysql',
     ]);
     for (const route of focused.routes) {
       expect(route.path).toMatch(/^M/);
       expect(route.arrow).toMatch(/^M.*Z$/);
-      expect(route.link.from === 'service:order-service' || route.link.to === 'service:order-service').toBe(true);
+      expect(route.link.from === 'service:1:order-service' || route.link.to === 'service:1:order-service').toBe(true);
     }
 
     // Same-tier link (web-gateway -> order-service) exits from bottom and loops through the corridor below app tier.
@@ -314,10 +317,10 @@ describe('layoutArchitecture', () => {
     const view = sampleArchView();
     // Add multiple overlapping multi-tier skip links & extra same-tier links across rows.
     view.links.push(
-      { from: 'app:pay', to: 'service:pay-api', edges: 1, rps: 15, status: 'ok' },
+      { from: 'app:pay', to: 'service:2:pay-api', edges: 1, rps: 15, status: 'ok' },
       { from: 'app:shop', to: 'family:mysql', edges: 1, status: 'warn' },
-      { from: 'service:pay-api', to: 'family:prometheus', edges: 1, status: 'ok' },
-      { from: 'service:web-gateway', to: 'service:pay-api', edges: 1, status: 'ok' },
+      { from: 'service:2:pay-api', to: 'family:prometheus', edges: 1, status: 'ok' },
+      { from: 'service:1:order-service', to: 'service:1:auth-service', edges: 1, status: 'ok' },
     );
 
     const overview = layoutArchitecture(view, 1180);
@@ -338,7 +341,7 @@ describe('layoutArchitecture', () => {
       }
     }
 
-    const focused = layoutArchitecture(view, 1180, { focusKey: 'service:web-gateway' });
+    const focused = layoutArchitecture(view, 1180, { focusKey: 'service:1:web-gateway' });
     const full = layoutArchitecture(view, 1180, { includeComponentLinks: true });
 
     expect(focused.width).toBe(1180);
@@ -471,6 +474,65 @@ describe('exportDrawio', () => {
     expect(vertexMatches).toHaveLength(fullLayout.boxes.length);
     expect(edgeMatches).toHaveLength(fullLayout.routes.length);
     expect(allCellMatches).toHaveLength(2 + fullLayout.boxes.length + fullLayout.routes.length);
+  });
+
+  it('routes and exports the App A api card in either group order', () => {
+    const appA = {
+      key: 'app:1',
+      title: 'App A',
+      app_id: 1,
+      components: [comp('service:1:api', 'api', 'service', '', { hosts: [], node_ids: [11] })],
+    };
+    const appB = {
+      key: 'app:2',
+      title: 'App B',
+      app_id: 2,
+      components: [comp('service:2:api', 'api', 'service', '', { hosts: [], node_ids: [21] })],
+    };
+    const link = { from: 'service:1:api', to: 'family:mysql', edges: 1, status: 'ok' } as const;
+    const options = { title: '', showStatus: true };
+
+    for (const groups of [[appA, appB], [appB, appA]]) {
+      const view: ArchView = {
+        tiers: [
+          { key: 'app', groups },
+          {
+            key: 'data',
+            groups: [{
+              key: 'data',
+              title: '',
+              components: [comp('family:mysql', 'MySQL', 'middleware', 'database', { hosts: [] })],
+            }],
+          },
+        ],
+        links: [link],
+      };
+      const full = layoutArchitecture(view, 1180, { includeComponentLinks: true });
+      expect(full.routes).toHaveLength(1);
+      const [route] = full.routes;
+      const sourceBox = full.boxes.find(b => b.key === link.from)!;
+      const targetBox = full.boxes.find(b => b.key === link.to)!;
+      const appBBox = full.boxes.find(b => b.key === appB.components[0].key)!;
+      expect(sourceBox.x < appBBox.x).toBe(groups[0] === appA);
+      expect(parseSvgCoords(route.path)[0]).toEqual({ x: sourceBox.x + sourceBox.w / 2, y: sourceBox.y + sourceBox.h });
+      expect(parseSvgCoords(route.arrow)[0]).toEqual({ x: targetBox.x + targetBox.w / 2, y: targetBox.y });
+      expect(layoutArchitecture(view, 1180, { focusKey: appA.components[0].key }).routes.map(r => r.link)).toEqual([link]);
+      expect(layoutArchitecture(view, 1180, { focusKey: appB.components[0].key }).routes).toHaveLength(0);
+      expect(exportSvg(view, full, options)).toContain(`<path d="${route.path}"`);
+
+      const xml = exportDrawio(view, full, options);
+      const cells = [...xml.matchAll(/<mxCell id="([^"]+)"[^>]*>/g)];
+      const edges = cells.filter(([cell]) => cell.includes(' edge="1"'));
+      expect(edges).toHaveLength(1);
+      const sourceId = edges[0][0].match(/\bsource="([^"]+)"/)?.[1];
+      const targetId = edges[0][0].match(/\btarget="([^"]+)"/)?.[1];
+      const appAId = cells.find(([cell]) => cell.includes(' value="App A"'))?.[1];
+      const source = cells.find(([, id]) => id === sourceId)?.[0];
+      const target = cells.find(([, id]) => id === targetId)?.[0];
+      expect(source).toContain(' value="api"');
+      expect(source).toContain(` parent="${appAId}"`);
+      expect(target).toContain(' value="MySQL"');
+    }
   });
 
   it('drops warn/bad colors in draw.io cells when showStatus is false', () => {

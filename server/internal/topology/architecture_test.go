@@ -76,7 +76,7 @@ func TestArchitectureTiersAndComponents(t *testing.T) {
 	if !slices.Equal(redis.Hosts, wantHosts) {
 		t.Errorf("Redis hosts = %v, want %v", redis.Hosts, wantHosts)
 	}
-	if got := components["service:catalog"].Hosts; !slices.Equal(got, []string{"host-09", "host-10"}) {
+	if got := components["service:0:catalog"].Hosts; !slices.Equal(got, []string{"host-09", "host-10"}) {
 		t.Errorf("catalog hosts = %v, want both placements", got)
 	}
 }
@@ -109,9 +109,9 @@ func TestArchitectureApplicationGroups(t *testing.T) {
 		key   string
 		nodes []int64
 	}{
-		{0, "service:ungrouped", []int64{5}},
-		{2, "service:shared", []int64{3}},
-		{1, "service:shared", []int64{3, 4}},
+		{0, "service:0:ungrouped", []int64{5}},
+		{2, "service:2:shared", []int64{3}},
+		{1, "service:1:shared", []int64{3, 4}},
 	} {
 		grp := groups[i]
 		if grp.AppID != want.appID || len(grp.Components) != 1 {
@@ -126,6 +126,73 @@ func TestArchitectureApplicationGroups(t *testing.T) {
 	filtered := buildArchitecture(g, g.application(2))
 	if len(filtered.Tiers) != 2 || len(filtered.Tiers[1].Groups) != 1 || filtered.Tiers[1].Groups[0].AppID != 2 {
 		t.Fatalf("filtered tiers = %+v, want only the ops application", filtered.Tiers)
+	}
+}
+
+func TestArchitectureLinksForSameNamedServicesInDifferentApps(t *testing.T) {
+	f := newFixture()
+	f.node(1, "application", "App A", 0)
+	f.node(2, "application", "App B", 0)
+	f.node(3, "service", "api", 0)
+	f.node(4, "service", "api", 0)
+	f.node(5, "middleware", "mysql:3306", 0)
+	f.snap.nodes[4].Attrs[discover.AttrSubtype] = "mysql"
+	f.edge(1, 3, 1, relationBelongsTo, nil, 0)
+	f.edge(2, 4, 2, relationBelongsTo, nil, 0)
+	f.edge(3, 3, 5, relationCalls, nil, 0)
+	g := build(f.snap, staleAfter, true, false)
+	for _, n := range g.nodes {
+		n.presence.State, n.status = presenceOnline, statusOK
+	}
+
+	view := buildArchitecture(g, nil)
+	groups := view.Tiers[1].Groups
+	if len(groups) != 2 || len(groups[0].Components) != 1 || len(groups[1].Components) != 1 {
+		t.Fatalf("app groups = %+v, want one api card per app", groups)
+	}
+	for i, key := range []string{"service:1:api", "service:2:api"} {
+		c := groups[i].Components[0]
+		if c.Key != key || !slices.Equal(c.NodeIDs, []int64{int64(i + 3)}) {
+			t.Errorf("app group %d card = %+v, want %s for node %d", i, c, key, i+3)
+		}
+	}
+	want := []ArchLink{{From: "service:1:api", To: "family:mysql", Edges: 1, Status: statusOK}}
+	if !slices.Equal(view.Links, want) {
+		t.Errorf("links = %+v, want %+v", view.Links, want)
+	}
+}
+
+func TestArchitectureLinksForServiceSharedByApps(t *testing.T) {
+	f := newFixture()
+	f.node(1, "application", "App A", 0)
+	f.node(2, "application", "App B", 0)
+	f.node(3, "service", "shared", 0)
+	f.node(4, "middleware", "mysql:3306", 0)
+	f.snap.nodes[3].Attrs[discover.AttrSubtype] = "mysql"
+	f.node(5, "service", "worker", 0)
+	f.node(6, "service", "ungrouped", 0)
+	f.edge(1, 3, 1, relationBelongsTo, nil, 0)
+	f.edge(2, 3, 2, relationBelongsTo, nil, 0)
+	f.edge(3, 5, 1, relationBelongsTo, nil, 0)
+	f.edge(4, 3, 4, relationCalls, nil, 0)
+	f.edge(5, 4, 3, relationDependsOn, nil, 0)
+	f.edge(6, 5, 3, relationCalls, nil, 0)
+	f.edge(7, 6, 3, relationCalls, nil, 0)
+	g := build(f.snap, staleAfter, true, false)
+	for _, n := range g.nodes {
+		n.presence.State, n.status = presenceOnline, statusOK
+	}
+
+	view := buildArchitecture(g, nil)
+	want := []ArchLink{
+		{From: "family:mysql", To: "service:1:shared", Edges: 1, Status: statusOK},
+		{From: "family:mysql", To: "service:2:shared", Edges: 1, Status: statusOK},
+		{From: "service:1:shared", To: "family:mysql", Edges: 1, Status: statusOK},
+		{From: "service:1:worker", To: "service:1:shared", Edges: 1, Status: statusOK},
+		{From: "service:2:shared", To: "family:mysql", Edges: 1, Status: statusOK},
+	}
+	if !slices.Equal(view.Links, want) {
+		t.Errorf("links = %+v, want %+v", view.Links, want)
 	}
 }
 
@@ -179,16 +246,16 @@ func TestArchitectureLinksAndVisibility(t *testing.T) {
 		t.Fatalf("links = %+v, want 4 component pairs", view.Links)
 	}
 	dep, reverse, inferred, calls := view.Links[0], view.Links[1], view.Links[2], view.Links[3]
-	if dep.From != "service:api" || dep.To != "middleware:7" || dep.Edges != 1 || dep.RPS != nil || dep.Status != statusOK {
+	if dep.From != "service:0:api" || dep.To != "middleware:7" || dep.Edges != 1 || dep.RPS != nil || dep.Status != statusOK {
 		t.Errorf("unmeasured dependency = %+v", dep)
 	}
-	if reverse.From != "service:api" || reverse.To != "service:web" || reverse.Edges != 1 || reverse.RPS == nil || *reverse.RPS != 0 {
+	if reverse.From != "service:0:api" || reverse.To != "service:0:web" || reverse.Edges != 1 || reverse.RPS == nil || *reverse.RPS != 0 {
 		t.Errorf("reverse link with measured zero = %+v", reverse)
 	}
-	if inferred.From != "service:web" || inferred.To != "middleware:7" || inferred.Edges != 1 || inferred.RPS != nil {
+	if inferred.From != "service:0:web" || inferred.To != "middleware:7" || inferred.Edges != 1 || inferred.RPS != nil {
 		t.Errorf("inferred call without a measured rate = %+v", inferred)
 	}
-	if calls.From != "service:web" || calls.To != "service:api" || calls.Edges != 2 ||
+	if calls.From != "service:0:web" || calls.To != "service:0:api" || calls.Edges != 2 ||
 		calls.RPS == nil || *calls.RPS != 210 || calls.Status != statusBad {
 		t.Errorf("summed link = %+v, want 2 edges, 210 RPS and bad status", calls)
 	}

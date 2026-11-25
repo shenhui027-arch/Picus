@@ -479,9 +479,7 @@ export function layoutArchitecture(view: ArchView, width: number, options: ArchL
   view.tiers.forEach((tier, tIdx) => {
     for (const grp of tier.groups) {
       for (const comp of grp.components) {
-        if (!tierIdxByCompKey.has(comp.key)) {
-          tierIdxByCompKey.set(comp.key, tIdx);
-        }
+        tierIdxByCompKey.set(comp.key, tIdx);
       }
     }
   });
@@ -554,8 +552,7 @@ export function layoutArchitecture(view: ArchView, width: number, options: ArchL
   const totalW = Math.max(baseCanvasW, PAD_X * 2 + unifiedTierW);
 
   // Shift every draft by PAD_X horizontally.
-  const compRefsByKey = new Map<string, PlacedCompRef[]>();
-  const allCompRefs: PlacedCompRef[] = [];
+  const compRefByKey = new Map<string, PlacedCompRef>();
 
   for (const draft of drafts) {
     for (const grp of draft.groups) {
@@ -563,38 +560,14 @@ export function layoutArchitecture(view: ArchView, width: number, options: ArchL
     }
     for (const compDraft of draft.comps) {
       compDraft.box.x += PAD_X;
-      const ref: PlacedCompRef = {
+      compRefByKey.set(compDraft.comp.key, {
         comp: compDraft.comp,
         box: compDraft.box,
         tierIdx: draft.tierIdx,
         rowIdx: compDraft.rowIdx,
-      };
-      allCompRefs.push(ref);
-      const list = compRefsByKey.get(compDraft.comp.key);
-      if (list) list.push(ref);
-      else compRefsByKey.set(compDraft.comp.key, [ref]);
+      });
     }
   }
-
-  // Pick closest endpoint occurrence when a service appears in multiple application groups.
-  const pickEndpointPair = (link: ArchLink): { from: PlacedCompRef; to: PlacedCompRef } | null => {
-    const froms = compRefsByKey.get(link.from);
-    const tos = compRefsByKey.get(link.to);
-    if (!froms || !tos || froms.length === 0 || tos.length === 0) return null;
-    let best: { from: PlacedCompRef; to: PlacedCompRef; dist: number } | null = null;
-    for (const f of froms) {
-      for (const t of tos) {
-        if (f === t) continue;
-        const fx = f.box.x + f.box.w / 2;
-        const tx = t.box.x + t.box.w / 2;
-        const dist = Math.abs(fx - tx) + Math.abs(f.tierIdx - t.tierIdx) * 10;
-        if (!best || dist < best.dist) {
-          best = { from: f, to: t, dist };
-        }
-      }
-    }
-    return best ? { from: best.from, to: best.to } : null;
-  };
 
   // Select active component links (none in default overview; direct neighbors on focus; all on export).
   const focusKey = options.focusKey ?? null;
@@ -605,16 +578,19 @@ export function layoutArchitecture(view: ArchView, width: number, options: ArchL
       ? validLinks.filter(l => l.from === focusKey || l.to === focusKey)
       : [];
 
-  const hitsAtX = (x: number, minT: number, maxT: number): number =>
-    allCompRefs.filter(
-      c => c.tierIdx > minT && c.tierIdx < maxT && x >= c.box.x - 4 && x <= c.box.x + c.box.w + 4,
-    ).length;
+  const hitsAtX = (x: number, minT: number, maxT: number): number => {
+    let hits = 0;
+    for (const c of compRefByKey.values()) {
+      if (c.tierIdx > minT && c.tierIdx < maxT && x >= c.box.x - 4 && x <= c.box.x + c.box.w + 4) hits += 1;
+    }
+    return hits;
+  };
 
   const plans: RoutedLinkPlan[] = [];
   for (const link of activeLinks) {
-    const pair = pickEndpointPair(link);
-    if (!pair) continue;
-    const { from, to } = pair;
+    const from = compRefByKey.get(link.from);
+    const to = compRefByKey.get(link.to);
+    if (!from || !to) continue;
 
     if (to.tierIdx === from.tierIdx + 1) {
       plans.push({ link, from, to, category: 'adjacentDown', corridorIdx: from.tierIdx, corridorTrack: 0 });

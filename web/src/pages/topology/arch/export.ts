@@ -421,7 +421,7 @@ export function exportDrawio(
   // Assign deterministic draw.io mxCell IDs starting from 2 (0 and 1 are root cells).
   let nextId = 2;
   const cellIdByBox = new Map<ArchBox, string>();
-  const cellIdByCompKey = new Map<string, string[]>();
+  const cellIdByCompKey = new Map<string, string>();
 
   // Parent lookup: groups sit inside their tier; components sit inside their group (if framed) or tier.
   const boxParentTier = new Map<ArchBox, ArchBox>();
@@ -486,9 +486,7 @@ export function exportDrawio(
 
     // Component vertex
     const comp = compByKey.get(box.key);
-    const list = cellIdByCompKey.get(box.key) ?? [];
-    list.push(id);
-    cellIdByCompKey.set(box.key, list);
+    cellIdByCompKey.set(box.key, id);
 
     const parentBox = boxParentGroup.get(box) ?? boxParentTier.get(box);
     const parentId = (parentBox && cellIdByBox.get(parentBox)) ?? '1';
@@ -529,9 +527,10 @@ export function exportDrawio(
   // Edges: component edges when included, otherwise aggregated tier-to-tier summary edges.
   if (layout.routes.length > 0) {
     for (const route of layout.routes) {
+      const sourceId = cellIdByCompKey.get(route.link.from);
+      const targetId = cellIdByCompKey.get(route.link.to);
+      if (!sourceId || !targetId) continue;
       const id = String(nextId++);
-      const sourceId = cellIdByCompKey.get(route.link.from)?.[0] ?? '';
-      const targetId = cellIdByCompKey.get(route.link.to)?.[0] ?? '';
       const status = options.showStatus ? route.link.status : 'ok';
       const strokeColor =
         status === 'bad' ? LIGHT.badStroke : status === 'warn' ? LIGHT.warnStroke : LIGHT.link;

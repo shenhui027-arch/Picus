@@ -65,7 +65,7 @@ type ArchGroup struct {
 // ArchComponent is one box: every instance of one component kind (a catalog family such as redis,
 // or one named service). Status is the worst of its instances (ok, warn, bad, unknown).
 type ArchComponent struct {
-	Key       string   `json:"key"`    // stable: "family:<family>" for middleware, "service:<name>" for services
+	Key       string   `json:"key"`    // stable: "family:<family>" for catalog families, "service:<appID>:<name>" in TierApp
 	Name      string   `json:"name"`   // display name: catalog display or service name
 	Kind      string   `json:"kind"`   // node kind of its instances
 	Family    string   `json:"family"` // catalog family; empty for services
@@ -140,7 +140,7 @@ func (m *Module) architectureHandler(w http.ResponseWriter, r *http.Request, _ a
 //   - TierApp groups by application membership (g.application); a service in several applications
 //     appears in each of them;
 //   - links come from call/depends_on edges between kept nodes (not runs_on, belongs_to, monitors),
-//     summed per component pair, self-links dropped;
+//     summed per card pair, self-links dropped. Two TierApp cards must be in the same group;
 //   - order: tiers by TierOrder, groups by title, components by status (bad, warn first) then name.
 func buildArchitecture(g *graph, keep keepSet) ArchView {
 	view := ArchView{Tiers: []ArchTier{}, Links: []ArchLink{}}
@@ -199,8 +199,16 @@ func buildArchitecture(g *graph, keep keepSet) ArchView {
 		view       ArchGroup
 		components map[string]*ArchComponent
 	}
+	type card struct {
+		key   string
+		appID int64
+	}
+	type nodeCards struct {
+		inAppTier bool
+		cards     []card
+	}
 	byTier := map[string]map[int64]*group{}
-	keyByNode := map[int64]string{}
+	cardsByNode := map[int64]nodeCards{}
 	for _, id := range nodeIDs {
 		n := g.nodes[id]
 		kind, name := n.kind(), n.row.Name
@@ -209,16 +217,13 @@ func buildArchitecture(g *graph, keep keepSet) ArchView {
 		tier := TierOf(kind, family.Icon, family.Traits)
 		component := ArchComponent{Key: kind + ":" + strconv.FormatInt(id, 10), Name: name, Kind: kind, Hosts: []string{}}
 		switch tier {
-		case TierApp:
-			component.Key = kind + ":" + name
-		case TierEntry, TierInfra:
+		case TierApp, TierEntry, TierInfra:
 		default:
 			if family.Family != "" {
 				component.Key, component.Name = "family:"+family.Family, family.Display
 				component.Family, component.Icon = family.Family, family.Icon
 			}
 		}
-		keyByNode[id] = component.Key
 		status := n.status
 		switch status {
 		case statusOffline:
@@ -241,7 +246,12 @@ func buildArchitecture(g *graph, keep keepSet) ArchView {
 			byTier[tier] = groups
 		}
 		hosts := hostsOf(id)
+		refs := nodeCards{inAppTier: tier == TierApp, cards: make([]card, 0, len(appIDs))}
 		for _, appID := range appIDs {
+			if refs.inAppTier {
+				component.Key = "service:" + strconv.FormatInt(appID, 10) + ":" + name
+			}
+			refs.cards = append(refs.cards, card{key: component.Key, appID: appID})
 			grp := groups[appID]
 			if grp == nil {
 				grp = &group{view: ArchGroup{Key: tier}, components: map[string]*ArchComponent{}}
@@ -264,6 +274,7 @@ func buildArchitecture(g *graph, keep keepSet) ArchView {
 				c.Status = status
 			}
 		}
+		cardsByNode[id] = refs
 	}
 
 	for _, tier := range TierOrder {
@@ -296,17 +307,10 @@ func buildArchitecture(g *graph, keep keepSet) ArchView {
 		if e.Relation != relationCalls && e.Relation != relationDependsOn {
 			continue
 		}
-		from, to := keyByNode[e.From], keyByNode[e.To]
-		if from == "" || to == "" || from == to {
+		from, to := cardsByNode[e.From], cardsByNode[e.To]
+		if len(from.cards) == 0 || len(to.cards) == 0 {
 			continue
 		}
-		pair := componentPair{from, to}
-		link := links[pair]
-		if link == nil {
-			link = &ArchLink{From: from, To: to, Status: statusOK}
-			links[pair] = link
-		}
-		link.Edges++
 		var total, failed float64
 		var measured bool
 		for _, source := range e.Sources {
@@ -323,20 +327,34 @@ func buildArchitecture(g *graph, keep keepSet) ArchView {
 				total, failed, measured = total+rate, failed+failure, true
 			}
 		}
-		if measured {
-			if link.RPS == nil {
-				link.RPS = new(float64)
-			}
-			*link.RPS += total
-		}
 		status := statusOK
 		if e.presence.State == presenceDisconnected || e.presence.State == presenceKnownOffline {
 			status = statusBad
 		} else if total > 0 {
 			status = tone(failed/total, failedWarn, failedBad)
 		}
-		if severity[status] > severity[link.Status] {
-			link.Status = status
+		for _, source := range from.cards {
+			for _, target := range to.cards {
+				if source.key == target.key || (from.inAppTier && to.inAppTier && source.appID != target.appID) {
+					continue
+				}
+				pair := componentPair{source.key, target.key}
+				link := links[pair]
+				if link == nil {
+					link = &ArchLink{From: source.key, To: target.key, Status: statusOK}
+					links[pair] = link
+				}
+				link.Edges++
+				if measured {
+					if link.RPS == nil {
+						link.RPS = new(float64)
+					}
+					*link.RPS += total
+				}
+				if severity[status] > severity[link.Status] {
+					link.Status = status
+				}
+			}
 		}
 	}
 	for _, link := range links {
