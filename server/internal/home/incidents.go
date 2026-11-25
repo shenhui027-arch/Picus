@@ -32,9 +32,9 @@ type ActiveIncident struct {
 type incidentsResponse struct {
 	State        string           `json:"state"` // StateOK or StateError; with StateError the rest is empty
 	Total        int              `json:"total"`
-	BySeverity   map[string]int   `json:"by_severity"`   // "P1".."P4", only the levels that occur
+	BySeverity   map[string]int   `json:"by_severity"`   // active fault groups by their most severe active member
 	FiringAlerts int              `json:"firing_alerts"` // 与 active_alert_total 同口径，供现有首页读取。
-	Items        []ActiveIncident `json:"items"`         // most severe first, then the newest; at most maxIncidents
+	Items        []ActiveIncident `json:"items"`         // one active member per group; most severe first, at most maxIncidents
 
 	ActiveAlerts     []incidents.Incident `json:"active_alerts"`
 	ActiveAlertTotal int                  `json:"active_alert_total"`

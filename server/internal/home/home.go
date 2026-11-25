@@ -58,8 +58,7 @@ type (
 		Source(name string) config.Component
 	}
 	Incidents interface {
-		// Active is every firing or acknowledged incident, most severe first, at most limit items.
-		Active(ctx context.Context, limit int) (incidents.ActiveList, error)
+		ActiveGroupCount(ctx context.Context) (int, error)
 		Overview(ctx context.Context, incidentLimit, alertLimit int) (incidents.Overview, error)
 		Search(ctx context.Context, q incidents.Query, limit int) (items []incidents.Incident, total int, err error)
 	}

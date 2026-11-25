@@ -77,8 +77,8 @@ func (m *Module) countNavPage(ctx context.Context, key string, user auth.User) (
 	var err error
 	switch key {
 	case "incidents":
-		active, err := m.deps.Incidents.Active(ctx, 0)
-		item.Counts = map[string]int{"total": active.Total}
+		total, err := m.deps.Incidents.ActiveGroupCount(ctx)
+		item.Counts = map[string]int{"total": total}
 		return item, err
 	case "reports":
 		_, total, err = m.deps.Investigations.SearchReports(ctx, "", 0)
