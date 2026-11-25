@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +18,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/incidents"
 	"picus/internal/pages"
+	"picus/internal/redact"
 )
 
 func (m *Module) SetPages(service *pages.Service) { m.pages = service }
@@ -63,7 +67,51 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, ste
 	if createdBy == nil && actor == r.RequestedBy {
 		createdBy = ownerID
 	}
-	doc, snapshot, err := buildReportPage(r, steps, inc.Title, object, language, events)
+	p := pages.ReportPage{}
+	start := events[0].At
+	var end time.Time
+	for _, event := range events {
+		if event.Kind == "recovery" && !event.At.Before(start) && event.At.After(end) {
+			end = event.At
+		}
+	}
+	if !end.IsZero() {
+		seconds := int64(end.Sub(start).Seconds())
+		p.DurationSeconds = &seconds
+		p.Period = &pages.Period{Start: start.UTC().Format(time.RFC3339Nano), End: end.UTC().Format(time.RFC3339Nano)}
+	}
+	var affected int
+	var annotations map[string]string
+	err = tx.QueryRow(ctx, `SELECT
+		(SELECT count(DISTINCT NULLIF(i.service, '')) FROM incidents i
+			WHERE (i.id = $1 OR i.id IN (
+				SELECT peer.incident_id FROM fault_group_members own JOIN fault_group_members peer USING (group_id)
+				WHERE own.incident_id = $1)) AND i.started_at <= COALESCE($2, now())),
+		COALESCE(a.annotations, '{}'::jsonb)
+		FROM (SELECT 1) seed LEFT JOIN LATERAL (
+			SELECT annotations, starts_at FROM incident_alerts
+			WHERE incident_id = $1 AND starts_at >= $3 AND starts_at <= COALESCE($2, now())
+				AND annotations ? 'peak'
+			ORDER BY starts_at DESC, fingerprint LIMIT 1
+		) a ON true`, r.IncidentID, r.FinishedAt, start).Scan(&affected, &annotations)
+	if err != nil {
+		return fmt.Errorf("load incident facts for report %d: %w", r.ID, err)
+	}
+	if affected > 0 {
+		p.AffectedCount = &affected
+	}
+	if peak, err := strconv.ParseFloat(annotations["peak"], 64); err == nil && !math.IsNaN(peak) && !math.IsInf(peak, 0) {
+		metric, _ := redact.String(annotations["metric"])
+		p.Peak = &pages.IncidentPeak{Metric: pages.SafeText(metric), Value: peak}
+		if unit := annotations["unit"]; len(unit) <= 24 {
+			unit, _ = redact.String(unit)
+			p.Peak.Unit = pages.SafeText(unit)
+		}
+		if threshold, err := strconv.ParseFloat(annotations["threshold"], 64); err == nil && !math.IsNaN(threshold) && !math.IsInf(threshold, 0) {
+			p.Peak.Threshold = &threshold
+		}
+	}
+	doc, snapshot, err := buildReportPage(r, steps, inc.Title, object, language, events, p)
 	if err != nil {
 		return fmt.Errorf("resolve page for report %d: %w", r.ID, err)
 	}
@@ -74,13 +122,26 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, ste
 	})
 }
 
-func buildReportPage(r Report, steps []agent.Step, title, object, language string, incidentEvents []reportEvent) (pages.Document, pages.Snapshot, error) {
+func buildReportPage(r Report, steps []agent.Step, title, object, language string, incidentEvents []reportEvent, p pages.ReportPage) (pages.Document, pages.Snapshot, error) {
 	reportRef := fmt.Sprintf("report:%d", r.ID)
 	incidentRef := fmt.Sprintf("incident:%d", r.IncidentID)
-	p := pages.ReportPage{
-		Title: title, Headline: r.Headline, Conclusion: cmp.Or(r.RootCause, r.NoFault),
-		Status: r.Status, LegacyRefutation: r.Refutation, ReportRef: reportRef, IncidentRef: incidentRef,
-		HasObject: object != "", HasAgreement: r.Agreement != "",
+	p.Title, p.Headline, p.Conclusion = title, r.Headline, cmp.Or(r.RootCause, r.NoFault)
+	p.Status, p.LegacyRefutation, p.ReportRef, p.IncidentRef = r.Status, r.Refutation, reportRef, incidentRef
+	p.HasObject, p.HasAgreement = object != "", r.Agreement != ""
+	if p.Period == nil && r.WindowStart != nil && r.WindowEnd != nil {
+		p.Period = &pages.Period{Start: r.WindowStart.UTC().Format(time.RFC3339Nano), End: r.WindowEnd.UTC().Format(time.RFC3339Nano)}
+	}
+	if r.Status == StatusConfirmed && r.ReviewedAt != nil {
+		p.ConfirmedBy, p.ConfirmedAt = r.ReviewedByName, r.ReviewedAt.UTC().Format(time.RFC3339Nano)
+	}
+	for _, action := range r.Actions {
+		kind := "follow_up"
+		if action.Kind == "approval" {
+			kind = "immediate"
+		}
+		if text := strings.TrimSpace(pages.SafeText(action.Title)); text != "" {
+			p.Actions = append(p.Actions, pages.Recommendation{Text: text, Kind: kind})
+		}
 	}
 	for _, gap := range r.Gaps {
 		p.Gaps = append(p.Gaps, pages.Item{Text: gap})
@@ -251,11 +312,17 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 		}
 	}
 	gapCount := len(r.Gaps) + len(r.SystemGaps)
+	p.Process = &pages.ProcessFacts{Evidence: len(r.Evidence), Gaps: gapCount, Checks: len(r.RefutationChecks), RunTimeSeconds: int(r.DurationMS / 1000)}
+	var peak, threshold any
+	if p.Peak != nil {
+		peak, threshold = p.Peak.Value, p.Peak.Threshold
+	}
 	reportData, err := json.Marshal(map[string]any{
-		"evidence_count": len(r.Evidence), "gap_count": gapCount, "check_count": len(r.RefutationChecks),
+		"evidence_count": p.Process.Evidence, "gap_count": p.Process.Gaps, "check_count": p.Process.Checks,
 		"duration_ms": r.DurationMS, "agreement": r.Agreement, "object": object,
 		"status": r.Status, "started_at": r.StartedAt, "finished_at": r.FinishedAt, "events": reportEvents,
-		"system_gap_params": gapParams,
+		"system_gap_params":         gapParams,
+		"incident_duration_seconds": p.DurationSeconds, "metric_peak": peak, "metric_threshold": threshold, "affected_service_count": p.AffectedCount,
 	})
 	if err != nil {
 		return pages.Document{}, pages.Snapshot{}, err
@@ -266,8 +333,43 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 	}
 	sources[reportRef] = pages.Source{Ref: reportRef, Kind: "report", SourceType: "report", SourceID: r.ID, MinRole: "viewer", Result: reportData}
 	sources[incidentRef] = pages.Source{Ref: incidentRef, Kind: "incident", SourceType: "incident", SourceID: r.IncidentID, MinRole: "viewer", Result: incidentData}
-	doc := pages.FromReport(p, sources)
-	snapshot, err := pages.Resolve(doc, language, sources)
+	if p.Impact == "" && p.AffectedCount != nil {
+		value := "{{" + reportRef + ":affected_service_count}}"
+		switch language {
+		case "en":
+			p.Impact = "The fault group included " + value + " affected services."
+		case "zh-TW":
+			p.Impact = "故障組涉及 " + value + " 個服務。"
+		default:
+			p.Impact = "故障组涉及 " + value + " 个服务。"
+		}
+	}
+	doc := pages.FromReport(p, sources, language)
+	var fullBody string
+	if wire, _ := json.Marshal(doc); len(wire) > pages.MaxDocumentBytes {
+		for i := range doc.Blocks {
+			if doc.Blocks[i].Key == "context" {
+				fullBody = doc.Blocks[i].Body
+				doc.Blocks[i].Body = cmp.Or(doc.Header.Title, "…")
+				break
+			}
+		}
+	}
+	checked, err := pages.Validate(doc, language)
+	if err != nil {
+		return doc, pages.Snapshot{}, err
+	}
+	if fullBody != "" {
+		for i := range checked.Blocks {
+			if checked.Blocks[i].Key == "context" {
+				checked.Blocks[i].Body = fullBody
+				break
+			}
+		}
+	}
+	snapshot, err := pages.ResolveValidated(checked, sources, pages.Draft{Impact: p.Impact, Recommendations: p.Actions})
+	snapshot.Header.Period = p.Period
+	snapshot.Header.ConfirmedBy, snapshot.Header.ConfirmedAt = p.ConfirmedBy, p.ConfirmedAt
 	snapshot.Header.Verdict = pages.InvestigationVerdict(r.Status, r.RootCause != "", r.NoFault != "")
 	snapshot.Header.GapCount = &gapCount
 	return doc, snapshot, err
@@ -345,7 +447,7 @@ func (m *Module) reviewPage(ctx context.Context, tx pgx.Tx, r Report, user auth.
 		return err
 	}
 	key := r.Status + ":" + changedAt.UTC().Format(time.RFC3339Nano)
-	found, err := m.pages.RepublishStatus(ctx, tx, "report", r.ID, r.Status, key, user.Username, &user.ID)
+	found, err := m.pages.RepublishStatus(ctx, tx, "report", r.ID, r.Status, key, user.Username, &user.ID, r.ReviewedByName, r.ReviewedAt)
 	if err != nil || found {
 		return err
 	}

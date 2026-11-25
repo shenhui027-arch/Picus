@@ -162,7 +162,7 @@ func (s *Service) Publish(ctx context.Context, tx pgx.Tx, in Publication) error 
 // RepublishStatus copies the frozen evidence for a review transition, even if steps are gone.
 // Its caller holds the source row lock, just as when publishing the initial investigation.
 func (s *Service) RepublishStatus(ctx context.Context, tx pgx.Tx, sourceType string, sourceID int64,
-	status, publishKey, actor string, createdBy *int64) (bool, error) {
+	status, publishKey, actor string, createdBy *int64, confirmedBy string, confirmedAt *time.Time) (bool, error) {
 	in := Publication{SourceType: sourceType, SourceID: sourceID, Status: status,
 		PublishKey: publishKey, Actor: actor, CreatedBy: createdBy}
 	var doc, resolved []byte
@@ -182,13 +182,30 @@ func (s *Service) RepublishStatus(ctx context.Context, tx pgx.Tx, sourceType str
 	if err := json.Unmarshal(resolved, &in.Snapshot); err != nil {
 		return false, err
 	}
-	// A version's status is metadata. The current review does not change the frozen observations.
+	in.Snapshot.Header.ConfirmedBy, in.Snapshot.Header.ConfirmedAt = "", ""
+	if status == "confirmed" && confirmedAt != nil {
+		in.Snapshot.Header.ConfirmedBy = confirmedBy
+		in.Snapshot.Header.ConfirmedAt = confirmedAt.UTC().Format(time.RFC3339Nano)
+	}
 	return true, s.Publish(ctx, tx, in)
 }
 
 func (s *Service) saveVersion(ctx context.Context, tx pgx.Tx, id int64, version int, in Publication) error {
 	if in.Snapshot.Timezone == "" {
 		in.Snapshot.Timezone = s.timezone
+	}
+	if in.Snapshot.Header.ReportNo == "" {
+		prefix := "RPT"
+		if in.Kind == "investigation" {
+			prefix = "INC"
+		}
+		in.Snapshot.Header.ReportNo = prefix + "-" + strconv.FormatInt(id, 10)
+	}
+	if in.Snapshot.Header.GeneratedBy == "" {
+		in.Snapshot.Header.GeneratedBy = "Picus"
+	}
+	if in.Snapshot.Header.Classification == "" {
+		in.Snapshot.Header.Classification = "internal"
 	}
 	doc, err := json.Marshal(in.Document)
 	if err != nil {

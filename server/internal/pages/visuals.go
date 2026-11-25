@@ -827,6 +827,14 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 			}
 		}
 		resolved := map[string]any{"label": label.text, "labels": labels, "original_unit": unit, "unit": cmp.Or(b.Unit, unit)}
+		role := str(row["role"])
+		if !oneOf(role, SeriesActual, SeriesPrevious, SeriesBaseline, SeriesForecast) {
+			role = SeriesActual
+		}
+		resolved["role"] = role
+		if step := cmp.Or(count(row["step_ms"]), count(data["step_seconds"])*1000, count(record(data["timeline"])["step_seconds"])*1000); step > 0 {
+			resolved["step_ms"] = int64(step)
+		}
 		if window[0] != 0 {
 			coverage := promSeriesCoverage(window, count(data["step_seconds"])*1000, row, points)
 			resolved["coverage"] = coverage

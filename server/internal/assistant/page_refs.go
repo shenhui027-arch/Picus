@@ -150,6 +150,7 @@ func (p *pageRefs) lookup(ctx context.Context, ref string) (pages.Source, error)
 	source.Kind, source.MinRole = base.Name, role
 	source.SourceType, source.SourceID, source.OwnerID = "conversation", p.conversation, &p.user.ID
 	source.Summary = base.Summary
+	source.Meta = pages.StepSourceMeta(base)
 	if json.Valid([]byte(content)) && strings.HasPrefix(strings.TrimSpace(content), "{") {
 		source.Result = json.RawMessage(content)
 	} else {
