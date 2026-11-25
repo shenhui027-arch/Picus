@@ -401,8 +401,8 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
                 <dd className="report-doc-tabular">{`${doc.cover.reportNo} · ${doc.cover.version}`}</dd>
               </div>
               <div className="report-doc-meta-item">
-                <dt>{t('doc.cover.generatedAt')}</dt>
-                <dd className="report-doc-tabular">{doc.cover.generatedAt}</dd>
+                <dt>{t(doc.cover.timestamp.kind === 'published' ? 'doc.cover.publishedAt' : 'doc.cover.generatedAt')}</dt>
+                <dd className="report-doc-tabular">{doc.cover.timestamp.value}</dd>
               </div>
               <div className="report-doc-meta-item">
                 <dt>{t('doc.cover.generatedBy')}</dt>

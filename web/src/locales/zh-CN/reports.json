@@ -866,6 +866,7 @@
       "reportNo": "编号",
       "version": "版本",
       "generatedAt": "生成时间",
+      "publishedAt": "发布时间",
       "generatedBy": "生成",
       "confirmedBy": "确认",
       "status": "状态",
@@ -993,6 +994,7 @@
     },
     "meta": {
       "generatedFooter": "生成于 {{time}}",
+      "publishedFooter": "发布于 {{time}}",
       "pageOf": "第 {{page}} / {{pages}} 页"
     },
     "statuses": {

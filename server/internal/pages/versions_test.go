@@ -163,3 +163,23 @@ func TestVersionDiffAndExportExcludeRestrictedBlocks(t *testing.T) {
 		t.Fatalf("missing visible export data: %s", wire)
 	}
 }
+
+func TestVersionExportUsesFrozenPublicationTime(t *testing.T) {
+	publishedAt := time.Date(2026, 11, 24, 2, 0, 0, 0, time.UTC)
+	exportedAt := publishedAt.Add(24 * time.Hour)
+	page := pageDetail{PublishedAt: publishedAt}
+	wire, err := json.Marshal(makeVersionExport(page, exportedAt, "Asia/Taipei"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var times struct {
+		PublishedAt time.Time `json:"published_at"`
+		ExportedAt  time.Time `json:"exported_at"`
+	}
+	if err := json.Unmarshal(wire, &times); err != nil {
+		t.Fatal(err)
+	}
+	if !times.PublishedAt.Equal(publishedAt) || !times.ExportedAt.Equal(exportedAt) {
+		t.Fatalf("got published_at %v and exported_at %v, want %v and %v", times.PublishedAt, times.ExportedAt, publishedAt, exportedAt)
+	}
+}

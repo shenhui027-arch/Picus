@@ -866,6 +866,7 @@
       "reportNo": "編號",
       "version": "版本",
       "generatedAt": "生成時間",
+      "publishedAt": "釋出時間",
       "generatedBy": "生成",
       "confirmedBy": "確認",
       "status": "狀態",
@@ -993,6 +994,7 @@
     },
     "meta": {
       "generatedFooter": "生成於 {{time}}",
+      "publishedFooter": "釋出於 {{time}}",
       "pageOf": "第 {{page}} / {{pages}} 頁"
     },
     "statuses": {

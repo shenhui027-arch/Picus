@@ -881,6 +881,7 @@
       "reportNo": "Report ID",
       "version": "Version",
       "generatedAt": "Generated",
+      "publishedAt": "Published",
       "generatedBy": "Author",
       "confirmedBy": "Confirmed",
       "status": "Status",
@@ -1008,6 +1009,7 @@
     },
     "meta": {
       "generatedFooter": "Generated {{time}}",
+      "publishedFooter": "Published {{time}}",
       "pageOf": "Page {{page}} / {{pages}}"
     },
     "statuses": {

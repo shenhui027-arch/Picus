@@ -937,7 +937,7 @@
       "no_traffic": "無流量",
       "infra_only": "僅基礎設施",
       "unresolved_peer": "對端未解析",
-      "client_only": "僅有對外連線的程序"
+      "client_only": "僅出向連線的程序"
     },
     "orphanActionTrace": "接入說明",
     "legendUnknown": "無資料",

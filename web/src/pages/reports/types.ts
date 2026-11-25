@@ -107,6 +107,7 @@ export interface ResolvedHeader {
   recommendations?: { text: string; kind?: string; owner?: string; due?: string }[];
   period?: { start: string; end: string };
   report_no?: string;
+  generated_at?: string;
   generated_by?: string;
   confirmed_by?: string;
   confirmed_at?: string;
@@ -648,6 +649,7 @@ export interface PageSubscription {
 export interface VersionExport {
   id: number;
   version: number;
+  published_at?: string;
   exported_at: string;
   timezone: string;
   language: string;

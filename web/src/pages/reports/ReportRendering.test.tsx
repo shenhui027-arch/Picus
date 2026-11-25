@@ -17,7 +17,8 @@ import { TemplateLibrary } from './TemplateLibrary';
 import { PageView } from './blocks/PageView';
 import { reportChartTheme } from './blocks/chart/reportChartTheme';
 import { prerenderSnapshotCharts } from './blocks/chart/ssrChart';
-import { buildOfflineHtml } from './exportHtml';
+import { buildOfflineHtml, formatExportFileName } from './exportHtml';
+import { buildVersionExportDoc } from './reportDoc';
 import type { ChartBlockData, GalleryResult, PageDetail, PageSummary, PageTemplate, PersonalTemplate, ResolvedBlock, VersionDiff, VersionExport } from './types';
 
 vi.mock('../../i18n', async () => {
@@ -53,6 +54,90 @@ function render(node: ReactNode, client = new QueryClient(), path = '/') {
 }
 
 const timestamp = '2026-11-24T00:00:00Z';
+
+const exportClocks = ['2026-11-25T02:00:00Z', '2026-11-26T02:00:00Z'];
+const frozenVersion: VersionExport = {
+  id: 7, version: 2, published_at: '2026-11-24T18:00:00Z', exported_at: exportClocks[0],
+  timezone: 'Asia/Taipei', language: 'en', status: 'done',
+  snapshot: {
+    header: { title: 'Checkout report', generated_at: '2026-11-24T02:00:00Z' },
+    blocks: [],
+    sources: [],
+  },
+};
+const reportPeriod = { start: '2026-11-23T00:00:00Z', end: '2026-11-23T03:00:00Z' };
+
+it.each(exportClocks)('keeps the frozen generation time on the A4 and HTML cover and footer when exported at %s', exported_at => {
+  const data: VersionExport = {
+    ...frozenVersion,
+    exported_at,
+    snapshot: {
+      ...frozenVersion.snapshot,
+      header: { ...frozenVersion.snapshot.header, period: reportPeriod },
+    },
+  };
+  const a4 = render(<ReportExportDocument data={data} />);
+  const offlineHtml = buildOfflineHtml(data.snapshot.header.title, data.version, data.language, a4, '');
+  const generatedAt = '2026-11-24 10:00 (Asia/Taipei)';
+
+  for (const html of [a4, offlineHtml]) {
+    expect(html).toContain(`<dt>Generated</dt><dd class="report-doc-tabular">${generatedAt}</dd>`);
+    expect(html).toContain(`<footer class="report-doc-running-footer">Picus · RPT-7 · v2 · Generated ${generatedAt}</footer>`);
+    expect(html).toContain(`content: "Generated ${generatedAt}";`);
+  }
+});
+
+it('labels the frozen publication time on the A4 and HTML cover and footer when the generation time is missing', () => {
+  const data: VersionExport = {
+    ...frozenVersion,
+    snapshot: {
+      ...frozenVersion.snapshot,
+      header: { title: frozenVersion.snapshot.header.title, period: reportPeriod },
+    },
+  };
+  const a4 = render(<ReportExportDocument data={data} />);
+  const offlineHtml = buildOfflineHtml(data.snapshot.header.title, data.version, data.language, a4, '');
+  const publishedAt = '2026-11-25 02:00 (Asia/Taipei)';
+
+  for (const html of [a4, offlineHtml]) {
+    expect(html).toContain(`<dt>Published</dt><dd class="report-doc-tabular">${publishedAt}</dd>`);
+    expect(html).toContain(`Picus · RPT-7 · v2 · Published ${publishedAt}</footer>`);
+    expect(html).toContain(`content: "Published ${publishedAt}";`);
+    expect(html).not.toContain('<dt>Generated</dt>');
+  }
+  expect(buildVersionExportDoc(data, 'zh-TW').meta.footer).toContain(`釋出於 ${publishedAt}`);
+});
+
+it.each([
+  [frozenVersion.snapshot.header.generated_at, '20261124'],
+  [undefined, '20261125'],
+])('keeps the offline filename date fixed with generation time %s and no report period or source window', (generated_at, date) => {
+  const filenames = exportClocks.map(exported_at => {
+    const snapshot = {
+      ...frozenVersion.snapshot,
+      header: { ...frozenVersion.snapshot.header, generated_at },
+    };
+    const doc = buildVersionExportDoc({ ...frozenVersion, exported_at, snapshot }, frozenVersion.language);
+    return formatExportFileName(doc);
+  });
+
+  expect(filenames).toEqual([`Analysis-Brief-${date}-v2.html`, `Analysis-Brief-${date}-v2.html`]);
+});
+
+it('shows an unknown generation time when a frozen version only has a report period', () => {
+  const data: VersionExport = {
+    ...frozenVersion,
+    published_at: undefined,
+    snapshot: {
+      ...frozenVersion.snapshot,
+      header: { title: frozenVersion.snapshot.header.title, period: reportPeriod },
+    },
+  };
+
+  const html = render(<ReportExportDocument data={data} />);
+  expect(html).toContain('<dt>Generated</dt><dd class="report-doc-tabular">Unknown (Asia/Taipei)</dd>');
+  expect(html).toContain('Generated Unknown (Asia/Taipei)</footer>');
+});
 
 it('renders short local times in both alert value labels on screen and in exported HTML', () => {
   const at = '2026-11-25T10:22:33.123Z';
@@ -238,10 +323,12 @@ it('keeps all rows of a legacy long table on complete, numbered 16:9 slides', ()
 
   expect(pages).toHaveLength(4);
   expect(html).toContain('width:960px;height:540px');
+  expect(pages[0]).toContain('v2 · Exported at 11/24/2026, 08:00<');
   expect(pages[0]).not.toContain('<table');
   expect(pages.map(page => [...page.matchAll(/>(checkout-\d{2})<\//g)].map(([, service]) => service)))
     .toEqual([[], services.slice(0, 8), services.slice(8, 16), services.slice(16)]);
   for (const [index, page] of pages.entries()) {
+    expect(page).toContain('v2 · Exported at 11/24/2026, 08:00 (Asia/Taipei)');
     expect(page).toContain(`>${index + 1} / ${pages.length}<`);
     if (index > 0) expect(page).toContain('>Service<');
   }

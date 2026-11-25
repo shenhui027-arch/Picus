@@ -2,7 +2,8 @@ import enInvestigate from '../../locales/en/investigate.json';
 import enReports from '../../locales/en/reports.json';
 import zhInvestigate from '../../locales/zh-CN/investigate.json';
 import zhReports from '../../locales/zh-CN/reports.json';
-import { cleanReportConclusion } from './labels';
+import zhTwReports from '../../locales/zh-TW/reports.json';
+import { cleanReportConclusion, formatReportLabelParams } from './labels';
 import type {
   ActionListBlockData,
   CalloutBlockData,
@@ -19,6 +20,7 @@ import type {
   SnapshotSource,
   StatsBlockData,
   TopologyBlockData,
+  VersionExport,
 } from './types';
 
 /**
@@ -42,7 +44,7 @@ export interface ReportCover {
   period?: { start: string; end: string };
   reportNo: string;
   version: string;
-  generatedAt: string; // with timezone
+  timestamp: { kind: 'generated' | 'published'; value: string }; // with timezone
   generatedBy: string;
   confirmedBy?: string;
   confirmedAt?: string;
@@ -222,7 +224,6 @@ type ResolvedHeaderExt = ResolvedHeader & {
   status?: string;
   object?: string;
   version?: number;
-  generated_at?: string;
 };
 
 type PageSnapshotExt = PageSnapshot & {
@@ -255,9 +256,10 @@ function interpolateTemplate(tpl: string, params?: Record<string, unknown>): str
   });
 }
 
-function createTranslator(language: string) {
-  const isEn = /^en\b/i.test(language.trim());
-  const reportsDict = isEn ? enReports : zhReports;
+function createTranslator(language: string, timezone: string) {
+  const locale = language.trim();
+  const isEn = /^en\b/i.test(locale);
+  const reportsDict = isEn ? enReports : /^zh-TW\b/i.test(locale) ? zhTwReports : zhReports;
   const invDict = isEn ? enInvestigate : zhInvestigate;
 
   const lookupCounted = (dict: unknown, key: string, params?: Record<string, unknown>): string | undefined => {
@@ -293,8 +295,9 @@ function createTranslator(language: string) {
       const hit = lookupCounted(invDict, sub, params);
       if (hit !== undefined) return interpolateTemplate(hit, params);
     }
-    const hit = lookupCounted(reportsDict, key, params);
-    if (hit !== undefined) return interpolateTemplate(hit, params);
+    const formattedParams = formatReportLabelParams(key, params, timezone);
+    const hit = lookupCounted(reportsDict, key, formattedParams);
+    if (hit !== undefined) return interpolateTemplate(hit, formattedParams);
     return safeFallback;
   };
 
@@ -917,11 +920,40 @@ function formatEvidenceFindingPure(
 
 /* ---------- Main pure builder ---------- */
 
+export function buildVersionExportDoc(data: VersionExport, language: string, templateKey?: string): ReportDoc {
+  const { snapshot, id, status, object, version } = data;
+  const resolvedKey = templateKey || inferTemplateKey(snapshot, '');
+  const prefix = resolvedKey === 'incident-postmortem' || resolvedKey === 'rca-investigation' ? 'INC' : 'RPT';
+  const enrichedSnapshot: PageSnapshotExt = {
+    ...snapshot,
+    header: {
+      ...snapshot.header,
+      report_no: snapshot.header.report_no || (id > 0 ? `${prefix}-${id}` : undefined),
+      status,
+      object,
+      version,
+    },
+  };
+  return buildReportDoc(
+    enrichedSnapshot,
+    resolvedKey,
+    language,
+    data.timezone || snapshot.timezone || 'UTC',
+    data.published_at,
+  );
+}
+
 /** Builds the document from a snapshot. Pure; language picks labels; timezone formats times. */
-export function buildReportDoc(snapshot: PageSnapshot, templateKey: string, language: string, timezone: string): ReportDoc {
+export function buildReportDoc(
+  snapshot: PageSnapshot,
+  templateKey: string,
+  language: string,
+  timezone: string,
+  publishedAt?: string,
+): ReportDoc {
   const snap = snapshot as PageSnapshotExt;
   const tz = safeTimezone(timezone || snap.timezone);
-  const t = createTranslator(language);
+  const t = createTranslator(language, tz);
   const resolvedKey = inferTemplateKey(snap, templateKey);
 
   const localizedBlocks = localizeBlocksPure(snap.blocks ?? [], snap, t);
@@ -1153,24 +1185,15 @@ export function buildReportDoc(snapshot: PageSnapshot, templateKey: string, lang
   }
   const period = formatPeriodPair(periodStart, periodEnd, tz);
 
-  let latestFetchedIso = snap.header.generated_at;
-  if (!latestFetchedIso) {
-    let bestMs = -Infinity;
-    for (const src of snap.sources ?? []) {
-      if (src.meta?.fetched_at) {
-        const ms = Date.parse(src.meta.fetched_at);
-        if (Number.isFinite(ms) && ms > bestMs) {
-          bestMs = ms;
-          latestFetchedIso = src.meta.fetched_at;
-        }
-      }
-    }
-  }
-  if (!latestFetchedIso) latestFetchedIso = periodEnd || snap.header.confirmed_at;
-  const generatedStamp = formatAbsDateTime(latestFetchedIso, tz);
-  const generatedAt = generatedStamp ? `${generatedStamp} (${tz})` : `— (${tz})`;
+  const generatedIso = snap.header.generated_at;
+  const generatedStamp = formatAbsDateTime(generatedIso, tz);
+  const publishedStamp = generatedStamp ? '' : formatAbsDateTime(publishedAt, tz);
+  const timestamp: ReportCover['timestamp'] = {
+    kind: publishedStamp ? 'published' : 'generated',
+    value: `${generatedStamp || publishedStamp || t.tr('table.values.unknown')} (${tz})`,
+  };
 
-  const reportNo = deriveReportNo(snap, resolvedKey, latestFetchedIso, tz);
+  const reportNo = deriveReportNo(snap, resolvedKey, generatedIso, tz);
   const version = `v${snap.header.version ?? 1}`;
   const rawStatus = snap.header.status || (snap.header.verdict === 'inconclusive' ? 'inconclusive' : undefined);
   const status = t.statusLabel(rawStatus);
@@ -1195,7 +1218,7 @@ export function buildReportDoc(snapshot: PageSnapshot, templateKey: string, lang
     ...(period ? { period } : {}),
     reportNo,
     version,
-    generatedAt,
+    timestamp,
     generatedBy,
     ...(confirmedBy ? { confirmedBy } : {}),
     ...(confirmedAt ? { confirmedAt } : {}),
@@ -1364,11 +1387,12 @@ export function buildReportDoc(snapshot: PageSnapshot, templateKey: string, lang
 
   // 7. Running header / footer metadata.
   const shortHeaderTitle = compressTitle(coverTitle, t.isEn ? 48 : 22);
+  const footerTimeKey = timestamp.kind === 'published' ? 'doc.meta.publishedFooter' : 'doc.meta.generatedFooter';
   const footerParts = [
     'Picus',
     reportNo,
     version,
-    t.tr('doc.meta.generatedFooter', { time: generatedAt }),
+    t.tr(footerTimeKey, { time: timestamp.value }),
     ...(isAiUnconfirmed ? [t.tr('doc.cover.aiUnconfirmed')] : []),
   ];
 
