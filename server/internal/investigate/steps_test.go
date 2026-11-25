@@ -5,11 +5,46 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"picus/internal/agent"
+	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
 )
+
+func TestStepsAreReadableWhileInvestigating(t *testing.T) {
+	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
+	model := llmtest.NewFunc(func(turn int, _ llm.Request) llmtest.Step {
+		if turn == 0 {
+			return call("query_promql", nil)
+		}
+		<-release
+		return submit(conclusionRootCause, "api 内存耗尽", "E1")
+	})
+	setup(t, model)
+	incidentID := fire(t, "critical")
+	waitUntil(t, "model reading tool result", func() bool { return model.Calls() >= 2 })
+	report := latest(t, incidentID).Report
+	if report == nil || report.Status != StatusInvestigating || report.RunID == nil {
+		t.Fatalf("running report = %+v", report)
+	}
+	status, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d/steps?limit=2", report.ID), nil)
+	page := decode[agent.StepPage](t, body)
+	if status != http.StatusOK || len(page.Items) != 2 || page.Total < 2 {
+		t.Fatalf("steps: %d %s", status, body)
+	}
+	tool, running := page.Items[0], page.Items[1]
+	if tool.Name != "query_promql" || tool.Status != agent.StepOK || running.Kind != agent.StepModel || running.Status != agent.StepRunning {
+		t.Fatalf("steps: %s", body)
+	}
+	finish()
+	if report := settled(t, incidentID); report.Status != StatusAwaitingReview {
+		t.Fatalf("finished report = %+v", report)
+	}
+}
 
 // The steps of an investigation come a page at a time, the newest first, with the count of all of
 // them; the steps evidence points at, and the newest call of a tool, are read on their own, so no

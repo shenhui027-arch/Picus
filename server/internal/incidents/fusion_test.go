@@ -1110,6 +1110,16 @@ func TestGroupListFoldsMembers(t *testing.T) {
 	if g := body.Items[0]; g.MemberCount != 2 || g.Severity != "P1" || g.Status != StatusFiring || g.EndedAt != nil || len(g.Members) != 2 {
 		t.Fatalf("first group: %+v", g)
 	}
+	ctx := context.Background()
+	overview, err := e.service.Overview(ctx, 8, 10)
+	if err != nil || overview.Total != body.Total || len(overview.Items) != body.Total || overview.AlertTotal != 3 ||
+		overview.BySeverity["P1"] != 1 || overview.BySeverity["P3"] != 1 ||
+		overview.Items[0].GroupID != body.Items[0].ID || overview.Items[1].GroupID != body.Items[1].ID {
+		t.Fatalf("overview = %+v, active groups = %+v, err = %v", overview, body, err)
+	}
+	if total, err := e.service.ActiveGroupCount(ctx); err != nil || total != body.Total {
+		t.Fatalf("active group count = %d, want %d, err = %v", total, body.Total, err)
+	}
 	rec = e.do("GET", "/api/v1/incidents/groups?severity=P3", "", viewer)
 	if json.Unmarshal(rec.Body.Bytes(), &body) != nil || body.Total != 1 || body.Items[0].Members[0].Rule != "Other" {
 		t.Fatalf("by severity: %s", rec.Body)

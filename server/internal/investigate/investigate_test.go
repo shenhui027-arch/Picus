@@ -340,7 +340,8 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 	// The first turn thinks with a signed state, which the steps keep and never show.
 	thinkingTurn := llmtest.Tools(llmtest.Call("", "query_promql", nil), llmtest.Call("", "query_logql", nil))
 	thinkingTurn.Response.Reasoning = &llm.Reasoning{Text: "先看内存", State: json.RawMessage(`[{"type":"thinking","signature":"SIG-stays-on-the-server"}]`)}
-	thinkingTurn.Response.Usage = llm.Usage{InputTokens: 900, OutputTokens: 30}
+	cacheRead := 640
+	thinkingTurn.Response.Usage = llm.Usage{InputTokens: 900, OutputTokens: 30, CacheRead: &cacheRead}
 	model := llmtest.NewScripted(thinkingTurn, submit(conclusionRootCause, "api 内存耗尽被 OOMKilled", "E1", "E2", "E2"))
 	setup(t, model)
 	incidentID := fire(t, "critical")
@@ -367,7 +368,12 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 		byID[s.ID] = s
 	}
 	firstModel := slices.IndexFunc(steps.Items, func(s agent.Step) bool { return s.Kind == agent.StepModel })
-	if u := steps.Items[max(firstModel, 0)].Usage; firstModel < 0 || u == nil || *u.StopReason != llm.StopToolUse || *u.InputTokens != 900 || u.ThinkingTokens != nil {
+	if firstModel < 0 {
+		t.Fatal("no model step")
+	}
+	if u := steps.Items[firstModel].Usage; u == nil || u.StopReason == nil || *u.StopReason != llm.StopToolUse ||
+		u.InputTokens == nil || *u.InputTokens != 900 || u.ThinkingTokens != nil || u.CacheReadTokens == nil || *u.CacheReadTokens != cacheRead ||
+		u.ContextParts == nil || u.ContextParts.System == 0 || u.ContextParts.Tools == 0 {
 		t.Fatalf("first model step usage: %+v", u)
 	}
 	// Its thinking is read on request, the signed state still kept back.
@@ -395,7 +401,10 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 		!strings.Contains(first.System, "submit_report") {
 		t.Fatalf("first request: %q / %q", first.System, first.Messages[0].Text)
 	}
-	for _, want := range []string{"下游已测执行之外", "调用端发送前等待", "引用传输证据", "结论用 inconclusive", "调用方→下游"} {
+	for _, want := range []string{
+		"多种请求固定变慢", "下游执行稳定", "调用端发送前等待", "传输区间",
+		"同一故障窗和实际端点", "量级须解释新增延迟", "调用方→下游", "缺少分段证据时用 inconclusive",
+	} {
 		if !strings.Contains(first.System, want) {
 			t.Fatalf("first request lacks fixed-delay evidence guidance: %q", want)
 		}
