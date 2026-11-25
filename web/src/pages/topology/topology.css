@@ -720,3 +720,232 @@
       box-shadow var(--motion-slow) var(--ease-smooth);
   }
 }
+
+/* Architecture view (web/src/pages/topology/arch) */
+.arch-canvas {
+  background: var(--color-bg);
+}
+
+.arch-stage {
+  cursor: grab;
+  background-image: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--color-panel-2) 65%, transparent) 1px, transparent 0);
+  background-size: 24px 24px;
+}
+
+.arch-stage:active {
+  cursor: grabbing;
+}
+
+.arch-tier-entry { --arch-accent: var(--color-topo-app-line); }
+.arch-tier-access { --arch-accent: var(--color-info); }
+.arch-tier-app { --arch-accent: var(--color-topo-svc-line); }
+.arch-tier-middleware { --arch-accent: var(--color-topo-mw-line); }
+.arch-tier-data { --arch-accent: var(--color-topo-wl-line); }
+.arch-tier-observability { --arch-accent: var(--color-accent-fg); }
+.arch-tier-infra { --arch-accent: var(--color-topo-dev-line); }
+
+.arch-tier-bg {
+  fill: color-mix(in srgb, var(--arch-accent, var(--color-dim)) 5%, var(--color-panel));
+  stroke: color-mix(in srgb, var(--arch-accent, var(--color-dim)) 20%, var(--color-line));
+  stroke-width: 1;
+}
+
+.arch-tier-bar {
+  fill: var(--arch-accent, var(--color-dim));
+  opacity: 0.78;
+}
+
+.arch-tier-label {
+  fill: var(--color-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.arch-tier-divider {
+  stroke: color-mix(in srgb, var(--arch-accent, var(--color-dim)) 18%, var(--color-line));
+  stroke-width: 1;
+}
+
+.arch-group-bg {
+  fill: color-mix(in srgb, var(--color-panel-2) 45%, transparent);
+  stroke: var(--color-line-strong);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.arch-group-title {
+  fill: var(--color-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.arch-card {
+  cursor: pointer;
+  transition: opacity var(--motion-fast) var(--ease-smooth);
+}
+
+.arch-card-bg {
+  fill: var(--color-topo-card);
+  stroke: var(--color-topo-card-line);
+  stroke-width: 1;
+  transition: stroke var(--motion-fast) var(--ease-smooth), fill var(--motion-fast) var(--ease-smooth);
+}
+
+.arch-card:hover .arch-card-bg,
+.arch-card-active .arch-card-bg {
+  stroke: var(--color-line-strong);
+}
+
+.arch-card-selected .arch-card-bg {
+  stroke: var(--color-accent-fg);
+  stroke-width: 2;
+}
+
+.arch-card-warn .arch-card-bg {
+  fill: color-mix(in srgb, var(--color-warn-soft) 55%, var(--color-topo-card));
+  stroke: var(--color-warn);
+  stroke-width: 1.5;
+}
+
+.arch-card-bad .arch-card-bg {
+  fill: color-mix(in srgb, var(--color-bad-soft) 72%, var(--color-topo-card));
+  stroke: var(--color-bad);
+  stroke-width: 1.8;
+}
+
+.arch-card-dim {
+  opacity: 0.24;
+}
+
+.arch-icon-bg {
+  fill: color-mix(in srgb, var(--color-accent) 14%, var(--color-panel-2));
+}
+
+.arch-icon-fg {
+  color: var(--color-accent-fg);
+}
+
+.arch-card-warn .arch-icon-fg {
+  color: var(--color-warn);
+}
+
+.arch-card-bad .arch-icon-fg {
+  color: var(--color-bad);
+}
+
+.arch-name {
+  fill: var(--color-fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.arch-count-bg {
+  fill: var(--color-panel-2);
+}
+
+.arch-count-fg {
+  fill: var(--color-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.arch-hosts {
+  fill: var(--color-dim);
+  font-size: 11px;
+}
+
+.arch-link {
+  transition: opacity var(--motion-fast) var(--ease-smooth);
+}
+
+.arch-link-path {
+  fill: none;
+  stroke: var(--color-topo-flow);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.78;
+  transition: stroke var(--motion-fast) var(--ease-smooth), stroke-width var(--motion-fast) var(--ease-smooth), opacity var(--motion-fast) var(--ease-smooth);
+}
+
+.arch-link-arrow {
+  fill: var(--color-topo-flow);
+  opacity: 0.85;
+  transition: fill var(--motion-fast) var(--ease-smooth), opacity var(--motion-fast) var(--ease-smooth);
+}
+
+.arch-link-warn .arch-link-path {
+  stroke: var(--color-warn);
+  opacity: 0.92;
+}
+
+.arch-link-warn .arch-link-arrow {
+  fill: var(--color-warn);
+}
+
+.arch-link-bad .arch-link-path {
+  stroke: var(--color-bad);
+  stroke-width: 2;
+  opacity: 0.96;
+}
+
+.arch-link-bad .arch-link-arrow {
+  fill: var(--color-bad);
+}
+
+.arch-link-active .arch-link-path {
+  stroke: var(--color-accent-fg);
+  stroke-width: 2.2;
+  opacity: 1;
+}
+
+.arch-link-active .arch-link-arrow {
+  fill: var(--color-accent-fg);
+  opacity: 1;
+}
+
+.arch-link-bad.arch-link-active .arch-link-path {
+  stroke: var(--color-bad);
+}
+
+.arch-link-bad.arch-link-active .arch-link-arrow {
+  fill: var(--color-bad);
+}
+
+.arch-link-warn.arch-link-active .arch-link-path {
+  stroke: var(--color-warn);
+}
+
+.arch-link-warn.arch-link-active .arch-link-arrow {
+  fill: var(--color-warn);
+}
+
+.arch-link-dim {
+  opacity: 0.14;
+}
+
+.arch-pill-bg {
+  fill: var(--color-panel);
+  stroke: var(--color-line-strong);
+  stroke-width: 1;
+}
+
+.arch-link-warn .arch-pill-bg {
+  stroke: var(--color-warn);
+}
+
+.arch-link-bad .arch-pill-bg {
+  stroke: var(--color-bad);
+}
+
+.arch-link-active .arch-pill-bg {
+  stroke: var(--color-accent-fg);
+}
+
+.arch-pill-text {
+  fill: var(--color-fg);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}

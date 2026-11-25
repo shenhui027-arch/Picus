@@ -18,7 +18,43 @@
   "view": {
     "label": "View",
     "flow": "Call flow",
-    "infra": "Layers"
+    "infra": "Layers",
+    "arch": "Architecture"
+  },
+  "arch": {
+    "tiers": {
+      "entry": "Entry",
+      "access": "Access",
+      "app": "Applications",
+      "middleware": "Middleware",
+      "data": "Data",
+      "observability": "Observability",
+      "infra": "Infrastructure"
+    },
+    "showStatus": "Show status",
+    "exportIncludeLinks": "Include component links on export",
+    "tierCalls_one": "{{count}} call",
+    "tierCalls_other": "{{count}} calls",
+    "export": "Export",
+    "exportSvg": "Export SVG",
+    "exportPng": "Export PNG (2x)",
+    "exportDrawio": "Export draw.io",
+    "exportFilePrefix": "架构图",
+    "exportGlobal": "Global",
+    "exportTitle": "Architecture — {{scope}}",
+    "exportSuccess": "Exported {{format}}",
+    "exportFailed": "Export failed",
+    "hostsMore": "{{hosts}} +{{count}} hosts",
+    "counts": "{{components}} components · {{links}} links",
+    "badCount": "{{count}} down",
+    "warnCount": "{{count}} degraded",
+    "diagramLabel": "Architecture diagram",
+    "loading": "Loading architecture view",
+    "failed": "Couldn't load architecture view",
+    "refreshFailed": "Refresh failed. Showing the last architecture loaded.",
+    "emptyTitle": "No components to display",
+    "emptyAppHint": "No online components belong to this application. Switch to global view to see all.",
+    "showGlobal": "Show global view"
   },
   "host": {
     "label": "Host",
