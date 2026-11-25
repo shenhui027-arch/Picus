@@ -91,7 +91,9 @@ const sectionGroupKey = (section: HostSectionKey | Layer, region: string) => `gr
 
 export type HostSectionKey = 'service' | 'middleware' | 'workload' | 'k8s';
 
-export const MAX_SECTION_ITEMS = 8;
+// Cards share the largest host's size and the grid fills the canvas, so a section folds only when it
+// is long; a fold that would hide a single component shows it instead of a "+1" that takes as much room.
+export const MAX_SECTION_ITEMS = 24;
 
 const sectionOrder: HostSectionKey[] = ['service', 'middleware', 'workload', 'k8s'];
 
@@ -417,8 +419,9 @@ export function buildHostView(
       const layer = sectionLayer[secKey];
       const sectionId = `${key}|${secKey}`;
       const expanded = Boolean(expandedSections?.has(sectionId));
-      const shown = !expanded && sorted.length > MAX_SECTION_ITEMS ? sorted.slice(0, MAX_SECTION_ITEMS) : sorted;
-      const hidden = !expanded && sorted.length > MAX_SECTION_ITEMS ? sorted.slice(MAX_SECTION_ITEMS) : [];
+      const fold = !expanded && sorted.length > MAX_SECTION_ITEMS + 1;
+      const shown = fold ? sorted.slice(0, MAX_SECTION_ITEMS) : sorted;
+      const hidden = fold ? sorted.slice(MAX_SECTION_ITEMS) : [];
       const sourceHosts = secKey === 'k8s'
         ? [...(k8sSourcesByHost.get(host.id)?.values() ?? [])].sort((a, b) => compareText(a.name, b.name) || a.id - b.id)
         : undefined;
