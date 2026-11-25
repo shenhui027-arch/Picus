@@ -149,6 +149,10 @@ func (m *Module) round(ctx context.Context, regular, snmp, force bool) {
 	}
 	wg.Wait()
 	if regular {
+		if _, err := m.store.pool.Exec(ctx, `DELETE FROM topology_tcp_rtt WHERE bucket < $1`,
+			time.Now().UTC().Add(-tcpRTTRetention).Truncate(time.Minute)); err != nil && ctx.Err() == nil {
+			m.log.Warn("prune topology TCP RTT", "error", err)
+		}
 		nodes, edges, err := m.store.prune(ctx, pruneAfter, m.edgeRetention, m.edgeIdleAfter)
 		if err != nil {
 			m.log.Error("prune topology", "error", err)
@@ -622,6 +626,9 @@ func (m *Module) runEdges(ctx context.Context) {
 				var seen edgeproto.HostObservation
 				if err := m.callEdge(ctx, d.ID, edgeproto.MethodTopologyObserve, nil, m.observeTimeout, &seen); err != nil {
 					return outcome{}, err
+				}
+				if err := m.store.recordTCPRTT(ctx, d.ID, time.Now().UTC(), seen.TCPRTTUS); err != nil && ctx.Err() == nil {
+					m.log.Warn("record topology TCP RTT", "device", d.ID, "error", err)
 				}
 				capHost(&seen)
 				host := managedHost(d)

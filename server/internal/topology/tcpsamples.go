@@ -9,7 +9,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"picus/internal/edgeproto"
 	"picus/internal/incidents"
 	"picus/internal/topology/catalog"
 	"picus/internal/topology/discover"
@@ -21,6 +23,54 @@ type TCPSampleTarget struct {
 	LocalPort    int
 	RemotePort   int // used when the topology knows the port but has no verified peer IP
 	Path         string
+}
+
+const tcpBaselineWindow = 30 * time.Minute
+const tcpRTTRetention = 2 * time.Hour
+
+func (s *store) recordTCPRTT(ctx context.Context, deviceID int64, at time.Time, rtts map[string]uint32) error {
+	if len(rtts) == 0 || len(rtts) > edgeproto.MaxTCPRTTLinks {
+		return nil
+	}
+	for key, rtt := range rtts {
+		if len(key) > 53 || rtt == 0 {
+			return nil
+		}
+	}
+	// The server's receive time keeps Edge clock skew out of the pre-fault window.
+	_, err := s.pool.Exec(ctx, `INSERT INTO topology_tcp_rtt (device_id, bucket, observed_at, rtt_us)
+		SELECT id, $2::timestamptz, $3::timestamptz, $4::jsonb FROM devices WHERE id = $1 FOR KEY SHARE
+		ON CONFLICT (device_id, bucket) DO NOTHING`, deviceID, at.Truncate(time.Minute), at, rtts)
+	return err
+}
+
+// TCPSampleBaseline returns the median of per-round RTTs, in microseconds, from
+// the half-open window before the fault. Zero means there was no comparable sample.
+func (m *Module) TCPSampleBaseline(ctx context.Context, target TCPSampleTarget, before time.Time) (uint32, error) {
+	deviceID, ok := deviceIDOf(target.Host)
+	now := time.Now().UTC()
+	if !ok || before.IsZero() || before.After(now) || !before.After(now.Add(-tcpRTTRetention)) {
+		return 0, nil
+	}
+	var key string
+	if target.LocalPort > 0 && target.LocalPort <= 65535 {
+		key = strconv.Itoa(target.LocalPort)
+	} else if peer, err := netip.ParseAddrPort(target.Remote); err == nil && peer.Port() > 0 {
+		key = netip.AddrPortFrom(peer.Addr().Unmap(), peer.Port()).String()
+	} else {
+		return 0, nil
+	}
+	from := before.Add(-tcpBaselineWindow)
+	if retained := now.Add(-tcpRTTRetention); from.Before(retained) {
+		from = retained
+	}
+	var rtt uint32
+	err := m.store.pool.QueryRow(ctx, `SELECT COALESCE(percentile_disc(0.5) WITHIN GROUP
+		(ORDER BY (rtt_us ->> $2::text)::bigint), 0)
+		FROM topology_tcp_rtt
+		WHERE device_id = $1 AND bucket BETWEEN $3 AND $4 AND observed_at >= $5 AND observed_at < $6
+		    AND rtt_us ? $2::text`, deviceID, key, from.Truncate(time.Minute), before.Truncate(time.Minute), from, before).Scan(&rtt)
+	return rtt, err
 }
 
 // TCPSampleTargets uses the stored topology and scope of the alerting service.

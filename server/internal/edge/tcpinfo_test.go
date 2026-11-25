@@ -3,11 +3,30 @@ package edge
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/netip"
 	"testing"
 
 	"picus/internal/edgeproto"
 )
+
+func TestTopologyTCPRTTUsesPeerAndListeningPort(t *testing.T) {
+	socks := []sock{{proto: "tcp", status: "LISTEN", lport: 3306}, {proto: "udp", status: "LISTEN", lport: 5353}}
+	peer := netip.MustParseAddrPort("192.0.2.44:8443")
+	got := topologyTCPRTT(t.Context(), socks, func(_ context.Context, addr netip.Addr, record func(netip.AddrPort, netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
+		if addr.IsValid() {
+			t.Fatal("topology must collect across address families")
+		}
+		record(netip.MustParseAddrPort("192.0.2.80:3306"), peer, edgeproto.TCPInfoSample{RTTUS: 200})
+		record(netip.MustParseAddrPort("192.0.2.80:3306"), peer, edgeproto.TCPInfoSample{RTTUS: 300})
+		record(netip.MustParseAddrPort("192.0.2.80:5353"), peer, edgeproto.TCPInfoSample{RTTUS: 400})
+		record(netip.MustParseAddrPort("192.0.2.80:3306"), peer, edgeproto.TCPInfoSample{})
+		return false, nil
+	})
+	if want := map[string]uint32{"192.0.2.44:8443": 300, "3306": 200}; !maps.Equal(got, want) {
+		t.Fatalf("topology RTTs = %v, want %v", got, want)
+	}
+}
 
 func TestTCPInfoSnapshot(t *testing.T) {
 	remote := netip.MustParseAddrPort("192.0.2.44:8443")

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strconv"
 	"time"
 
 	"picus/internal/edgeproto"
@@ -23,6 +24,47 @@ func compareTCPInfoCandidates(a, b edgeproto.TCPInfoCandidate) int {
 }
 
 type tcpInfoSource func(context.Context, netip.Addr, func(local, peer netip.AddrPort, info edgeproto.TCPInfoSample)) (limited bool, err error)
+
+// Use the same network namespace as the process-runtime transport skill. Container
+// namespace sockets are discovered separately and must not feed its baseline.
+func topologyTCPRTT(ctx context.Context, socks []sock, source tcpInfoSource) map[string]uint32 {
+	listening := map[uint16]string{}
+	for _, s := range socks {
+		if s.proto == "tcp" && s.status == "LISTEN" && s.lport != 0 {
+			listening[s.lport] = strconv.Itoa(int(s.lport))
+		}
+	}
+	byLink := map[string][]uint32{}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	limited, err := source(ctx, netip.Addr{}, func(local, peer netip.AddrPort, info edgeproto.TCPInfoSample) {
+		if info.RTTUS == 0 || peer.Port() == 0 || peer.Addr().IsUnspecified() {
+			return
+		}
+		key := peer.String()
+		byLink[key] = append(byLink[key], info.RTTUS)
+		if key := listening[local.Port()]; key != "" {
+			byLink[key] = append(byLink[key], info.RTTUS)
+		}
+	})
+	if err != nil || limited {
+		return nil
+	}
+	keys := make([]string, 0, len(byLink))
+	for key := range byLink {
+		keys = append(keys, key)
+	}
+	slices.SortFunc(keys, func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(byLink[b]), len(byLink[a])), cmp.Compare(a, b))
+	})
+	rtts := make(map[string]uint32, min(len(keys), edgeproto.MaxTCPRTTLinks))
+	for _, key := range keys[:min(len(keys), edgeproto.MaxTCPRTTLinks)] {
+		values := byLink[key]
+		slices.Sort(values)
+		rtts[key] = values[(len(values)-1)/2]
+	}
+	return rtts
+}
 
 func tcpInfoMethod(slots chan struct{}, source tcpInfoSource) Method {
 	return func(ctx context.Context, raw json.RawMessage) (any, error) {

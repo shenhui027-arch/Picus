@@ -3,5 +3,5 @@
 package edge
 
 var builtinSkillScripts = [...]builtinSkillScript{
-	{skill: "service-latency", scriptSHA256: "803e59731d70c875587660bc44162394dcc03b26aecdba986f5d95805eefa802", toolHash: "425fb379909d9f0bc4c1fb103771936453e8b22851562222c5f6a9949246363b"},
+	{skill: "service-latency", scriptSHA256: "1abafd3bea4ce3ace99d0cd6f9ef5c4d99ddb16f21c1b5e1238e6a242b01dc84", toolHash: "6024af634a82d9c926d1743b3ec628b428191e4c640a1fb39ebea95f60cc9229"},
 }

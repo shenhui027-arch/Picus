@@ -47,6 +47,7 @@ const NetScopeHost = ""
 const (
 	MaxListeners       = 1000
 	MaxConnections     = 2000
+	MaxTCPRTTLinks     = 512
 	MaxARPEntries      = 4000
 	MaxContainers      = 500 // running ones are kept first
 	MaxContainerPorts  = 16  // per container
@@ -99,6 +100,9 @@ type HostObservation struct {
 	// Missing was not read at all; one in Incomplete is there but may lack entries. "services" is
 	// the OpenTelemetry identities of Listener, Connection and Container.
 	Incomplete map[string]string `json:"incomplete,omitempty"`
+	// TCPRTTUS holds median RTTs in the Edge's network namespace. Keys are peer IP:port
+	// or, for sockets accepted on a local TCP listener, the decimal listening port.
+	TCPRTTUS map[string]uint32 `json:"tcp_rtt_us,omitempty"`
 }
 
 // ServiceIdentity is the OpenTelemetry identity a process gives itself through its environment:
