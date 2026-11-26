@@ -1,0 +1,176 @@
+{
+  "id": 124,
+  "incident_id": 84,
+  "trigger": "manual",
+  "requested_by": "admin",
+  "status": "inconclusive",
+  "reason_code": "model_inconclusive",
+  "reason": "模型判断证据不足以确定根因",
+  "model_name": "deepseek-flash",
+  "run_id": 94,
+  "root_cause": "",
+  "object": "portal",
+  "window_start": "2026-11-25T13:48:00+00:00",
+  "window_end": "2026-11-25T14:07:50+00:00",
+  "evidence": [
+    {
+      "ref": "E15",
+      "tool": "query_promql",
+      "finding": "portal 服务 P99 在 2026-11-25T21:55:03+08:00 达到峰值 6.28326 秒，故障前基线约 0.002–0.103 秒，22:07 后回落到 1.22 秒、22:12 回到 0.031 秒，延迟升高是真实的且有明确起止。",
+      "step_id": 3123
+    },
+    {
+      "ref": "E17",
+      "tool": "query_promql",
+      "finding": "按接口看延迟自 21:48:45–21:49 起同步升高：GET /system/user/{userId} P99 4.03 秒、DELETE /system/user/{userIds} 4.08 秒、GET /system/user/list 2.00 秒、GET /system/notice/list 2.01 秒、POST /login 1.02 秒，说明是整体性变慢而非单一接口。",
+      "step_id": 3126
+    },
+    {
+      "ref": "E26",
+      "tool": "query_logql",
+      "finding": "故障窗内 portal 仅有 2 条应用级慢 SQL：21:58:28 与 21:58:56 各一次，均为 sys_notice 全表排序查询 1205/1206 毫秒；窗口内没有其他 Exception、超时或 WARN 日志。",
+      "step_id": 3143
+    },
+    {
+      "ref": "E27",
+      "tool": "read_result",
+      "finding": "日志模板对比显示新增「用户不存在/密码错误」5 次（首次 21:48:19）、「密码输入错误5次，帐户锁定10分钟」5 次（首次 21:57:57）、admin 登录成功 2 次，来源均为 10.0.0.20，与延迟起点 21:48 时间吻合。",
+      "step_id": 3144
+    },
+    {
+      "ref": "E22",
+      "tool": "query_promql",
+      "finding": "MySQL(node-b:9104) 的 threads_connected 自 21:48:15 起由 3 升至 4、21:49 至 5、21:59 至 6，22:18 回落到 3；threads_running 全程稳定在 3–4，slow_queries 计数在 21:20–22:20 一直为 2 没有增长，数据库侧未见饱和。",
+      "step_id": 3134
+    },
+    {
+      "ref": "E23",
+      "tool": "query_promql",
+      "finding": "2026-11-25T21:20–22:20 三台主机 CPU 使用率：10.0.0.10 约 17%–28%、10.0.0.20 约 13%–26%、10.0.0.30 约 10%–25%，均无突增。",
+      "step_id": 3135
+    },
+    {
+      "ref": "E25",
+      "tool": "query_promql",
+      "finding": "node-b(10.0.0.20) 磁盘 io_time 利用率全程约 0.002–0.0055（约 0.3%），磁盘 I/O 不是瓶颈。",
+      "step_id": 3141
+    },
+    {
+      "ref": "E21",
+      "tool": "get_topology",
+      "finding": "拓扑显示 portal 运行在 node-b 上，依赖 lb@lb:3307，再由其访问 mysql/redis；web 调用 portal，即 web 处于调用上游。",
+      "step_id": 3132
+    },
+    {
+      "ref": "E3",
+      "tool": "get_rca_candidates",
+      "finding": "根因候选判定为 insufficient_baseline（基线只有 0 分钟，至少需要 30 分钟），唯一候选 C1 为 portal 本身，且调用链信号未知、无可用 trace，候选只能算线索。",
+      "step_id": 3106
+    },
+    {
+      "ref": "E5",
+      "tool": "concurrent_alerts",
+      "finding": "同组事件 #83 ServiceHighLatency@web 与 #84 同时于 21:54:22 触发、22:07:22/22:07:37 恢复，时间窗一致，组外无其他告警。",
+      "step_id": 3108
+    }
+  ],
+  "gaps": [
+    "portal 未接入可用调用链：get_service_overview 显示 portal 只有日志、组件存活状态 unknown，故障窗内无法用 span 定位慢在哪一跳 [E7]，rca 结果同样标记调用链信号未知 [E3]。",
+    "根因候选缺少基线（0 分钟，要求 30 分钟），无法判断这些错误和日志是本次新增还是长期存在 [E3]。",
+    "未取得 JVM/GC、应用线程池、数据库连接池占用与等待等应用内部指标，无法解释 6.28 秒的 P99 长尾（应用级慢 SQL 只有 1.2 秒）[E26]。",
+    "未核对 lb@lb:3307 的队列、响应时间和 MySQL 后端状态，只有依赖关系，没有本次故障窗的队列/耗时证据 [E21]。",
+    "web 侧没有独立的延迟指标证据（同组 #83 的 P99 数据未取到），只能按时间窗与调用方向推断为同一现象 [E5][E21]。",
+    "由于本轮预算限制，未再补充安全审计与慢查询明细（sys_notice 表数据量、索引情况、扫描来源 IP 10.0.0.20 的具体行为）。",
+    "传输检查缺口：事件已恢复、关闭或未处于触发状态"
+  ],
+  "actions": [
+    {
+      "kind": "readonly",
+      "title": "取 portal 在该时段的完整慢查询与应用日志，核对 sys_notice 表数据量与索引",
+      "command": "在 portal 日志检索 ~\"slow sql\"；在 MySQL 执行 EXPLAIN / SHOW INDEX FROM sys_notice，并 SELECT COUNT(*) FROM sys_notice"
+    },
+    {
+      "kind": "readonly",
+      "title": "补查 lb@lb:3307 在 2026-11-25T21:40–22:10+08:00 的队列、响应时间与后端状态",
+      "command": "lb_backend_queue_current / lb_backend_response_time_average_seconds / lb_backend_up"
+    },
+    {
+      "kind": "readonly",
+      "title": "核实 10.0.0.20 在 21:48–21:58 对 ry/admin 账号的连续登录失败与账号锁定来源（疑似暴力尝试）",
+      "command": ""
+    },
+    {
+      "kind": "ticket",
+      "title": "为 portal 的 sys_notice 查询补索引或改为分页（当前 order by notice_id desc LIMIT 2000 全量排序耗时约 1.2 秒）",
+      "command": ""
+    },
+    {
+      "kind": "ticket",
+      "title": "为 portal 接入调用链并补齐 JVM/连接池监控，便于下次定位延迟长尾",
+      "command": ""
+    }
+  ],
+  "tool_calls": 28,
+  "duration_ms": 72182,
+  "created_at": "2026-11-26T08:10:27.065957+00:00",
+  "started_at": "2026-11-26T08:10:27.2371+00:00",
+  "finished_at": "2026-11-26T08:11:39.571949+00:00",
+  "reviewed_by_name": "",
+  "reviewed_at": null,
+  "review_note": "",
+  "candidate": "",
+  "refutation": "先按候选 C1（portal 自身：DB 连接数上升 + 慢 SQL + 账号锁定日志）核对：MySQL 侧线程数与慢查询计数未出现饱和，主机 CPU、磁盘也平稳，现有证据只能解释约 1.2 秒的库访问耗时，无法解释 6.28 秒的 P99 长尾，且调用链与指标基线缺失，未能证实该候选即为根因。",
+  "ruled_out": [
+    {
+      "reason": "C1 基于 db_connections 小幅上升与两条 slow sql 日志，但 MySQL 线程运行数稳定在 3–4、慢查询计数全程未增加 [E22]，主机 CPU 14%–26%、磁盘 io_time 约 0.3% 均无异常 [E23][E25]，这些证据只能解释约 1.2 秒的库访问耗时，不足以解释 6.28 秒的 P99 峰值，候选基线也只有 0 分钟 [E3]，不能据此定根因。",
+      "candidate": "C1"
+    }
+  ],
+  "trace_resume": [],
+  "language": "zh-CN",
+  "truncated_fields": [],
+  "reason_params": {
+    "seen": [
+      83,
+      84
+    ],
+    "investigation_primary": 84
+  },
+  "process_purged_at": null,
+  "model_retries": 0,
+  "retry_at": null,
+  "group_id": 0,
+  "earlier_runs": [],
+  "steer_notes": [],
+  "rca_agreement": "",
+  "rca_top_object": "",
+  "no_fault": "",
+  "system_gaps": [],
+  "headline": "portal P99 峰值 6.28 秒，根因未确定",
+  "refutation_checks": [
+    {
+      "refs": [
+        "E15",
+        "E17"
+      ],
+      "check": "portal P99 是否真的升高",
+      "result": "held"
+    },
+    {
+      "refs": [
+        "E22"
+      ],
+      "check": "MySQL 是否饱和：线程数、慢查询计数",
+      "result": "refuted"
+    },
+    {
+      "refs": [
+        "E23",
+        "E25"
+      ],
+      "check": "node-b/101/103 主机 CPU、磁盘是否过载",
+      "result": "refuted"
+    }
+  ],
+  "prompt_hash": "81ac39d1d76f59149b87758d08b4afb3d9769f3972e5f7b0eb8f812dbc06ef75"
+}
