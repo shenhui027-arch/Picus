@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -13,6 +15,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/inspections"
 	"picus/internal/pages"
 )
 
@@ -99,6 +102,59 @@ func (m *Module) runPage(ctx context.Context, run Run, node string, cfg PageConf
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		if err := lockRunning(ctx, tx, run.ID, false); err != nil {
 			return err
+		}
+		// Rule-written summary for periodic templates (报告体系重设计 PR-H); no model is called.
+		if pages.RuleSummaryTemplate(t.Key) && snapshot.Header.Summary == "" && len(snapshot.Header.Points) == 0 {
+			withSummary := snapshot
+			var previous *pages.Snapshot
+			if t.Key == "monthly-ops-review" {
+				// The resolver counts the returned rows. Restore the total reported before the SQL cap.
+				withSummary.Blocks = slices.Clone(snapshot.Blocks)
+				for i := range withSummary.Blocks {
+					block := &withSummary.Blocks[i]
+					if block.Type != "table" || (block.Key != "major" && block.Key != "actions") {
+						continue
+					}
+					data, _ := block.Data.(map[string]any)
+					shown, ok := data["total"].(int)
+					var table struct {
+						Total int `json:"total"`
+					}
+					source := sources[bindings[block.Key].Ref]
+					if ok && json.Unmarshal(source.Result, &table) == nil && table.Total > shown {
+						data = maps.Clone(data)
+						data["total"] = table.Total
+						block.Data, block.Truncated = data, true
+					}
+				}
+			} else if err := pgx.BeginFunc(ctx, tx, func(readTx pgx.Tx) error {
+				// An optional read must not abort the publishing transaction.
+				var err error
+				previous, err = pages.PreviousBriefSnapshot(ctx, readTx, run.WorkflowID, workflowStepRef+node, run.ID)
+				return err
+			}); err != nil {
+				previous = nil
+			}
+			pages.ApplyRuleSummary(&withSummary, pages.BuildRuleSummary(t.Key, withSummary, previous,
+				pages.SummaryOptions{Language: language, Thresholds: inspections.SummaryThresholds()}))
+			// Include the cover fields that saveVersion fills after this check. Use the
+			// longest possible report number since a new page has no ID yet.
+			stored := withSummary
+			if stored.Timezone == "" {
+				stored.Timezone = m.deps.Timezone
+			}
+			if stored.Header.ReportNo == "" {
+				stored.Header.ReportNo = "RPT-9223372036854775807"
+			}
+			if stored.Header.GeneratedBy == "" {
+				stored.Header.GeneratedBy = "Picus"
+			}
+			if stored.Header.Classification == "" {
+				stored.Header.Classification = "internal"
+			}
+			if wire, err := json.Marshal(stored); err == nil && len(wire) <= pages.MaxSnapshotBytes {
+				snapshot = withSummary
+			}
 		}
 		receipt, err := m.deps.Pages.PublishWithReceipt(ctx, tx, pages.Publication{
 			Kind: "brief", SourceType: "workflow_run", SourceID: run.ID, WorkflowID: run.WorkflowID,

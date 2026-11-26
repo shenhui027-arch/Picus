@@ -78,6 +78,25 @@ func (m *Module) publishRunPage(ctx context.Context, tx pgx.Tx, runID int64) err
 	if err != nil {
 		return fmt.Errorf("resolve inspection page %d: %w", runID, err)
 	}
+	// Rule-written summary (报告体系重设计 §5.8, PR-H); no model is called.
+	var previous *pages.Snapshot
+	if err := pgx.BeginFunc(ctx, tx, func(readTx pgx.Tx) error {
+		var previousID int64
+		if err := readTx.QueryRow(ctx, `SELECT COALESCE((
+			SELECT earlier.id FROM inspection_runs earlier JOIN inspection_runs selected ON selected.task_id = earlier.task_id
+			WHERE selected.id = $1 AND earlier.status = 'done' AND earlier.id < selected.id
+			ORDER BY earlier.id DESC LIMIT 1
+		), 0)`, runID).Scan(&previousID); err != nil {
+			return err
+		}
+		var err error
+		previous, err = pages.PreviousSourceSnapshot(ctx, readTx, "inspection_run", previousID)
+		return err
+	}); err != nil {
+		previous = nil
+	}
+	pages.ApplyRuleSummary(&snapshot, pages.BuildRuleSummary("scheduled-inspection", snapshot, previous,
+		pages.SummaryOptions{Language: language, Thresholds: SummaryThresholds()}))
 	actor := requestedBy
 	if actor == "" {
 		actor = "system"
@@ -87,6 +106,18 @@ func (m *Module) publishRunPage(ctx context.Context, tx pgx.Tx, runID int64) err
 		Status: "done", Language: language, Object: name, TemplateKey: "scheduled-inspection", MinRole: "viewer",
 		PublishKey: "finished", Actor: actor, Document: doc, Snapshot: snapshot,
 	})
+}
+
+// SummaryThresholds exposes the fixed percent thresholds of the inspection catalog to the
+// rule-written report summaries, so a report and an inspection never disagree on a threshold.
+func SummaryThresholds() map[string]pages.SummaryThreshold {
+	out := map[string]pages.SummaryThreshold{}
+	for _, c := range Checks {
+		if c.Unit == "percent" && c.dir == higherWorse && c.Warn != nil && c.Fail != nil {
+			out[c.ID] = pages.SummaryThreshold{Warn: *c.Warn, Fail: *c.Fail, Unit: "%"}
+		}
+	}
+	return out
 }
 
 func buildRunPage(id int64, task, language string, counts Counts, planned, covered int, rows []inspectionPageRow) (pages.Document, pages.Snapshot, error) {

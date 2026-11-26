@@ -371,7 +371,7 @@
   },
   "issue": {
     "bad_trigger": "The trigger is incomplete",
-    "bad_interval": "The interval must be 5 to 10080 minutes",
+    "bad_interval": "The interval must be 5 to 43200 minutes",
     "bad_input_name": "Input names use letters, digits and underscores only, at most 10",
     "no_steps": "Add at least one step",
     "too_many_steps": "Too many steps; at most 40",

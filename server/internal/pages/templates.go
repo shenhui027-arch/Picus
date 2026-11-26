@@ -627,6 +627,39 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		Cover: []string{"severity", "progress", "findings"},
 	},
 	{
+		// 运行月报（报告体系重设计 §5.13, PR-H）: rolling 30 days against the 30 days before. The data
+		// come from the brief_month* read tools (workflows/brief_queries.go). Every slot but the
+		// incident count and the trend is optional so an environment with one incident still renders.
+		Key: "monthly-ops-review", Version: 1, Title: "运行月报", Category: TemplateCategoryPeriodic,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.monthlyTrend", BlockKeys: []string{"metrics", "trend"}},
+			{Number: "2", TitleKey: "doc.sections.monthlyHotspots", BlockKeys: []string{"services", "rules"}},
+			{Number: "3", TitleKey: "doc.sections.majorIncidents", BlockKeys: []string{"major"}},
+			{Number: "4", TitleKey: "doc.sections.improvementTracking", BlockKeys: []string{"actions"}},
+		},
+		Entrypoints: []string{"scheduled_workflow"},
+		Slots: []TemplateSlot{
+			{Key: "incidents", LabelKey: "pages.briefSlots.monthIncidents", Required: true, Sources: []SlotSource{{"brief_month", "incidents"}}},
+			{Key: "detect", LabelKey: "pages.briefSlots.monthDetect", Sources: []SlotSource{{"brief_month", "detect_minutes"}}},
+			{Key: "recover", LabelKey: "pages.briefSlots.monthRecover", Sources: []SlotSource{{"brief_month", "recover_minutes"}}},
+			{Key: "adoption", LabelKey: "pages.briefSlots.monthAdoption", Sources: []SlotSource{{"brief_month", "adoption_pct"}}},
+			{Key: "trend", LabelKey: "pages.briefSlots.monthTrend", Required: true, Sources: []SlotSource{{"brief_month", "categories"}}},
+			{Key: "services", LabelKey: "pages.briefSlots.monthServices", Sources: []SlotSource{{"brief_month_services", "categories"}}},
+			{Key: "rules", LabelKey: "pages.briefSlots.monthRules", Sources: []SlotSource{{"brief_month_rules", "categories"}}},
+			{Key: "major", LabelKey: "pages.briefSlots.monthMajor", Sources: []SlotSource{{"brief_month", "rows"}}},
+			{Key: "actions", LabelKey: "pages.briefSlots.monthActions", Sources: []SlotSource{{"brief_month_actions", "rows"}}},
+		},
+		Blocks: []TemplateBlock{
+			{Key: "metrics", Type: "stats", Width: "full", Slots: []string{"incidents"}, OptionalSlots: []string{"detect", "recover", "adoption"}},
+			{Key: "trend", Type: "chart", Kind: "stacked_bar", Width: "full", TitleKey: "pages.panels.monthlyIncidentTrend", Unit: "count", Slots: []string{"trend"}},
+			{Key: "services", Type: "chart", Kind: "bar", Width: "half", TitleKey: "pages.panels.incidentsByService", Unit: "count", Orientation: "horizontal", Slots: []string{"services"}},
+			{Key: "rules", Type: "chart", Kind: "bar", Width: "half", TitleKey: "pages.panels.repeatedAlertRules", Unit: "count", Orientation: "horizontal", Slots: []string{"rules"}},
+			{Key: "major", Type: "table", Width: "full", TitleKey: "pages.panels.majorIncidents", Columns: []string{"title", "severity", "service", "duration_minutes", "root_cause", "postmortem"}, Slots: []string{"major"}},
+			{Key: "actions", Type: "table", Width: "full", TitleKey: "pages.panels.postmortemActions", Columns: []string{"text", "owner", "status", "incident"}, Slots: []string{"actions"}},
+		},
+		Cover: []string{"metrics", "trend", "services"},
+	},
+	{
 		Key: "cert-and-dep-expiry", Version: 1, Title: "证书到期与外部依赖巡检", Category: TemplateCategoryPeriodic, Hidden: true,
 		Sections: []TemplateSection{
 			{Number: "1", TitleKey: "doc.sections.certExpiry", BlockKeys: []string{"urgency", "counts", "expiry"}},

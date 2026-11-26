@@ -167,21 +167,24 @@ const serviceMemory = `100 * sum by (service_name, service_namespace, deployment
 	/ sum by (service_name, service_namespace, deployment_environment) (system_memory_usage_bytes{service_name!="",state=~"used|free|buffered|cached"})`
 
 func briefTemplates(lang string) []Template {
-	names := [3]string{"每日健康简报", "容量周报", "安全周报"}
-	descriptions := [3]string{"告警、事件、服务健康、主机磁盘和待审批", "主机与服务水位趋势、Top 10 和 14 日预测", "严重和高危主机发现与本周处置进度"}
+	names := [4]string{"每日健康简报", "容量周报", "安全周报", "运行月报"}
+	descriptions := [4]string{"告警、事件、服务健康、主机磁盘和待审批", "主机与服务水位趋势、Top 10 和 14 日预测", "严重和高危主机发现与本周处置进度", "近 30 天事件数、发现与恢复用时、问题分布和改进措施"}
 	labels := map[string]string{"activity": "告警、事件与审批", "services": "服务健康", "waterline": "主机磁盘水位",
-		"hosts": "主机磁盘趋势", "service_memory": "服务内存趋势", "peak": "最高水位趋势", "top": "当前水位 Top 10", "forecast": "14 日水位预测", "security": "高危发现与处置"}
+		"hosts": "主机磁盘趋势", "service_memory": "服务内存趋势", "peak": "最高水位趋势", "top": "当前水位 Top 10", "forecast": "14 日水位预测", "security": "高危发现与处置",
+		"month": "事件与用时", "month_services": "按服务的事件", "month_rules": "告警规则排行", "month_actions": "改进措施"}
 	switch lang {
 	case "en":
-		names = [3]string{"Daily health brief", "Weekly capacity report", "Weekly security report"}
-		descriptions = [3]string{"Alerts, incidents, service health, host disks and pending approvals", "Host and service utilization, top 10 and a 14-day forecast", "Critical and high host findings and this week's remediation"}
+		names = [4]string{"Daily health brief", "Weekly capacity report", "Weekly security report", "Monthly operations review"}
+		descriptions = [4]string{"Alerts, incidents, service health, host disks and pending approvals", "Host and service utilization, top 10 and a 14-day forecast", "Critical and high host findings and this week's remediation", "Incidents, detection and recovery times, hotspots and follow-up actions over 30 days"}
 		labels = map[string]string{"activity": "Alerts, incidents and approvals", "services": "Service health", "waterline": "Host disk utilization",
-			"hosts": "Host disk trend", "service_memory": "Service memory trend", "peak": "Peak utilization trend", "top": "Current top 10", "forecast": "14-day forecast", "security": "High-risk findings and remediation"}
+			"hosts": "Host disk trend", "service_memory": "Service memory trend", "peak": "Peak utilization trend", "top": "Current top 10", "forecast": "14-day forecast", "security": "High-risk findings and remediation",
+			"month": "Incidents and times", "month_services": "Incidents by service", "month_rules": "Alert rule ranking", "month_actions": "Follow-up actions"}
 	case "zh-TW":
-		names = [3]string{"每日健康簡報", "容量週報", "安全週報"}
-		descriptions = [3]string{"告警、事件、服務健康、主機磁碟和待審批", "主機與服務水位趨勢、Top 10 和 14 日預測", "嚴重和高危主機發現與本週處置進度"}
+		names = [4]string{"每日健康簡報", "容量週報", "安全週報", "運行月報"}
+		descriptions = [4]string{"告警、事件、服務健康、主機磁碟和待審批", "主機與服務水位趨勢、Top 10 和 14 日預測", "嚴重和高危主機發現與本週處置進度", "近 30 天事件數、發現與恢復用時、問題分布和改進措施"}
 		labels = map[string]string{"activity": "告警、事件與審批", "services": "服務健康", "waterline": "主機磁碟水位",
-			"hosts": "主機磁碟趨勢", "service_memory": "服務記憶體趨勢", "peak": "最高水位趨勢", "top": "目前水位 Top 10", "forecast": "14 日水位預測", "security": "高危發現與處置"}
+			"hosts": "主機磁碟趨勢", "service_memory": "服務記憶體趨勢", "peak": "最高水位趨勢", "top": "目前水位 Top 10", "forecast": "14 日水位預測", "security": "高危發現與處置",
+			"month": "事件與用時", "month_services": "依服務的事件", "month_rules": "告警規則排行", "month_actions": "改進措施"}
 	}
 	query := func(id, tool string, args map[string]any) Step {
 		return Step{ID: id, Name: labels[id], Type: StepQuery, Config: exampleConfig(QueryConfig{Tool: tool, Args: args})}
@@ -214,7 +217,7 @@ func briefTemplates(lang string) []Template {
 	// Require at least two half-day observations, as predict_linear does, and keep the
 	// projection visibly separate from measured utilization. Values above 100% show risk.
 	forecast := "clamp_min(predict_linear((" + combined + ")[7d:12h], 14 * 86400), 0)"
-	return []Template{
+	presets := []Template{
 		build(0, 1440, "daily-health-brief", []Step{
 			query("activity", briefActivity, map[string]any{}), query("services", "get_service_overview", map[string]any{}),
 			query("waterline", briefHostDisk, map[string]any{}),
@@ -232,7 +235,23 @@ func briefTemplates(lang string) []Template {
 			map[string]pages.TemplateBinding{"critical": bind("security", "critical"), "high": bind("security", "high"),
 				"fixed": bind("security", "fixed"), "scanned": bind("security", "scanned"), "progress": bind("security", "categories"), "findings": bind("security", "rows")}),
 	}
+	if monthlyPresetReady {
+		// 运行月报 (PR-H): every 30 days, covering the 30 days before the run (see brief_queries.go).
+		presets = append(presets, build(3, monthlyInterval, "monthly-ops-review", []Step{
+			query("month", briefMonth, map[string]any{}), query("month_services", briefMonthServices, map[string]any{}),
+			query("month_rules", briefMonthRules, map[string]any{}), query("month_actions", briefMonthActions, map[string]any{}),
+		}, map[string]pages.TemplateBinding{"incidents": bind("month", "incidents"), "detect": bind("month", "detect_minutes"),
+			"recover": bind("month", "recover_minutes"), "adoption": bind("month", "adoption_pct"), "trend": bind("month", "categories"),
+			"services": bind("month_services", "categories"), "rules": bind("month_rules", "categories"),
+			"major": bind("month", "rows"), "actions": bind("month_actions", "rows")}))
+	}
+	return presets
 }
+
+// monthlyInterval is the schedule of the monthly preset: 30 days, the workflow maximum.
+const monthlyInterval = 30 * 1440
+
+const monthlyPresetReady = true
 
 func exampleConfig(value any) json.RawMessage {
 	raw, _ := json.Marshal(value)

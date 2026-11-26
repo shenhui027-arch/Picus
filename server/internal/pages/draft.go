@@ -714,6 +714,10 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 					baseline := bindings["baseline"]
 					item.Compare = map[string]Field{"baseline": {Ref: baseline.Ref, Pick: baseline.Pick}}
 				}
+				if source.Kind == "brief_month" {
+					item.Unit = unitOf(source, pick, pick)
+					item.Compare = map[string]Field{"previous": {Ref: binding.Ref, Pick: "previous_" + pick}}
+				}
 				b.Items = append(b.Items, item)
 			}
 		}

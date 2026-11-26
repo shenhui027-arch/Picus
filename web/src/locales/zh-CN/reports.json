@@ -169,7 +169,8 @@
       "top-n-ranking": "取第一组有效分类或即时向量，按真实数值降序取前十项。分类数据缺失时转通用分析。",
       "distribution-heatmap": "接受平台坐标点或一组按 le 分桶的 PromQL 时序。桶按上界排列，保留累计值和空洞。数据不足时转通用分析。",
       "capacity-waterline": "仪表只接收可确认的比例或百分比。面积图取第一组时序并保留原单位，两块独立降级。",
-      "before-after": "按观测时间配对互不重叠的同对象、同指标、同单位结果。缺任一侧或口径不同时只保留可引用依据。"
+      "before-after": "按观测时间配对互不重叠的同对象、同指标、同单位结果。缺任一侧或口径不同时只保留可引用依据。",
+      "monthly-ops-review": "每 30 天运行一次，统计运行前 30 天并与再之前的 30 天对比。没有样本的用时与采纳率显示为无数据，不按 0 计。"
     },
     "entrypoints": {
       "investigation": "根因调查",
@@ -208,7 +209,8 @@
       "capacity-forecast": "容量周报与水位预测",
       "middleware-health": "数据库或中间件专项体检",
       "security-posture": "主机安全态势与合规周报",
-      "cert-and-dep-expiry": "证书到期与外部依赖巡检"
+      "cert-and-dep-expiry": "证书到期与外部依赖巡检",
+      "monthly-ops-review": "运行月报"
     },
     "summaries": {
       "general-analysis": "一页汇总结论、指标、趋势和依据",
@@ -231,7 +233,8 @@
       "capacity-forecast": "容量与水位预测：主机磁盘/服务内存趋势与当前、未来 14 天预测榜",
       "middleware-health": "中间件健康度：连接池与活跃实例状态概览",
       "security-posture": "主机安全态势：高/中/低危分布、处置进度与高危检查清单",
-      "cert-and-dep-expiry": "证书与依赖到期盘点：临期清单与建议操作"
+      "cert-and-dep-expiry": "证书与依赖到期盘点：临期清单与建议操作",
+      "monthly-ops-review": "近 30 天的事件数、发现与恢复用时、问题分布和改进措施，与之前 30 天对比"
     }
   },
   "detail": {
@@ -617,7 +620,9 @@
       "degraded": "降级",
       "affected": "受影响",
       "accepted": "已接受",
-      "ignored": "已忽略"
+      "ignored": "已忽略",
+      "draft": "草稿",
+      "done": "已完成"
     },
     "checks": {
       "disk": "磁盘容量",
@@ -665,7 +670,13 @@
       "namespace": "命名空间",
       "environment": "环境",
       "error_rate": "错误率",
-      "p99_seconds": "P99 延迟"
+      "p99_seconds": "P99 延迟",
+      "duration_minutes": "时长(分钟)",
+      "root_cause": "根因",
+      "postmortem": "复盘",
+      "text": "措施",
+      "owner": "负责人",
+      "incident": "所属事件"
     }
   },
   "ranking": {
@@ -783,7 +794,12 @@
       "forecastWaterlineTop": "14 日预测排行",
       "forecastWaterlineTop14d": "14 日后预计水位 Top 10",
       "remediationProgress": "基线处置进度",
-      "highRiskFindings": "高危基线检查项"
+      "highRiskFindings": "高危基线检查项",
+      "monthlyIncidentTrend": "每日事件数（按级别）",
+      "incidentsByService": "按服务的事件数",
+      "repeatedAlertRules": "重复触发最多的告警规则",
+      "majorIncidents": "P1/P2 事件",
+      "postmortemActions": "来自复盘的改进措施"
     },
     "metrics": {
       "latest": "最新值",
@@ -817,7 +833,16 @@
       "approvals": "待审批",
       "incidents": "近 7 日事件",
       "services": "服务健康",
-      "waterline": "主机磁盘水位"
+      "waterline": "主机磁盘水位",
+      "monthIncidents": "事件数",
+      "monthDetect": "平均发现用时",
+      "monthRecover": "平均恢复用时",
+      "monthAdoption": "AI 定位采纳率",
+      "monthTrend": "每日事件数",
+      "monthServices": "按服务的事件数",
+      "monthRules": "重复触发的告警规则",
+      "monthMajor": "P1/P2 事件",
+      "monthActions": "复盘改进措施"
     },
     "slots": {
       "conclusion": "调查指标",
@@ -1066,7 +1091,11 @@
       "securityHosts": "按主机分布",
       "incidentToday": "今日事件",
       "inspectionRecovered": "已恢复的巡检项",
-      "additionalContext": "补充说明"
+      "additionalContext": "补充说明",
+      "monthlyTrend": "事件趋势",
+      "monthlyHotspots": "问题集中在哪",
+      "majorIncidents": "重大事件",
+      "improvementTracking": "改进措施跟踪"
     },
     "appendix": {
       "prefix": "附录 {{letter}}",

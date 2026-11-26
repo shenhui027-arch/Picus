@@ -40,12 +40,175 @@ func BriefReadTools(pool *pgxpool.Pool, zone string) []agent.Tool {
 	if zone == "" {
 		zone = "UTC"
 	}
-	return []agent.Tool{
+	tools := []agent.Tool{
 		read(briefActivity, "告警、事件和待审批汇总", activitySQL, zone),
 		read(briefSecurity, "主机安全高危发现与处置进度", securitySQL),
 		read(briefHostDisk, "在线 Edge 主机磁盘使用率前 10 名", hostDiskSQL, edgeproto.OfflineAfter.Seconds()),
+		read(briefMonth, "近 30 天事件数、发现与恢复用时、AI 定位采纳率与重大事件", monthSQL, zone),
+		read(briefMonthServices, "近 30 天按服务的事件数", monthServicesSQL, zone),
+		read(briefMonthRules, "近 30 天重复触发最多的告警规则", monthRulesSQL, zone),
+		read(briefMonthActions, "复盘改进措施跟踪", monthActionsSQL, zone),
 	}
+	return tools
 }
+
+// 运行月报（报告体系重设计 §5.13, PR-H）的取数器。
+//
+// 口径：周期是「滚动 30 天」：period_end = 站点时区今天 00:00，period_start = period_end − 30 天，
+// 上期 = [period_start − 30 天, period_start)。工作流间隔最多 30 天（definition.go maxInterval），
+// 每 30 天跑一次正好首尾相接、不重不漏；自然月做不到这一点，所以不按自然月。
+// 每个结果都带 'window': {'start','end'}（RFC 3339），pages 用它得出报告周期（report_meta.go rangeWindow）。
+// 事件按 incident_episodes 计（与 activitySQL 的「近 7 日事件」同口径，重开算新的一起）。
+// 没有样本的均值返回 JSON null，不返回 0——0 分钟和「没有数据」不是一回事。
+const (
+	briefMonth         = "brief_month"
+	briefMonthServices = "brief_month_services"
+	briefMonthRules    = "brief_month_rules"
+	briefMonthActions  = "brief_month_actions"
+)
+
+// All four queries use local calendar days, including across daylight saving changes.
+const monthWindowSQL = `
+WITH local_day AS (
+	SELECT (now() AT TIME ZONE $1)::date AS end_day
+), period AS (
+	SELECT end_day, end_day - 30 AS start_day,
+		end_day::timestamp AT TIME ZONE $1 AS period_end,
+		(end_day - 30)::timestamp AT TIME ZONE $1 AS period_start,
+		(end_day - 60)::timestamp AT TIME ZONE $1 AS previous_start
+	FROM local_day
+)`
+
+// monthSQL returns both periods' KPIs, the current daily trend, and the current P1/P2 table.
+// Recovery and detection averages are null without samples. Detection uses the first eligible
+// investigation of each episode; adoption measures only investigations with a human verdict.
+const monthSQL = monthWindowSQL + `, episodes AS (
+	SELECT e.incident_id, e.started_at, e.ended_at, e.started_at >= p.period_start AS current_period
+	FROM incident_episodes e CROSS JOIN period p
+	WHERE e.started_at >= p.previous_start AND e.started_at < p.period_end
+), episode_metrics AS (
+	SELECT
+		count(*) FILTER (WHERE e.current_period) AS incidents,
+		count(*) FILTER (WHERE NOT e.current_period) AS previous_incidents,
+		round(avg(extract(epoch FROM e.ended_at - e.started_at) / 60)
+			FILTER (WHERE e.current_period), 1) AS recover_minutes,
+		round(avg(extract(epoch FROM e.ended_at - e.started_at) / 60)
+			FILTER (WHERE NOT e.current_period), 1) AS previous_recover_minutes,
+		round(avg(extract(epoch FROM e.started_at - r.window_start) / 60)
+			FILTER (WHERE e.current_period AND r.window_start BETWEEN e.started_at - interval '24 hours' AND e.started_at), 1) AS detect_minutes,
+		round(avg(extract(epoch FROM e.started_at - r.window_start) / 60)
+			FILTER (WHERE NOT e.current_period AND r.window_start BETWEEN e.started_at - interval '24 hours' AND e.started_at), 1) AS previous_detect_minutes
+	FROM episodes e
+	LEFT JOIN LATERAL (
+		SELECT r.window_start FROM investigation_reports r
+		WHERE r.incident_id = e.incident_id AND r.started_at >= e.started_at
+		  AND r.finished_at IS NOT NULL AND r.status IN ('awaiting_review', 'confirmed') AND r.window_start IS NOT NULL
+		ORDER BY r.started_at, r.id LIMIT 1
+	) r ON true
+), reviews AS (
+	SELECT r.status, r.finished_at >= p.period_start AS current_period
+	FROM investigation_reports r CROSS JOIN period p
+	WHERE r.finished_at >= p.previous_start AND r.finished_at < p.period_end
+	  AND r.status IN ('confirmed', 'rejected')
+), adoption AS (
+	SELECT
+		round(100.0 * count(*) FILTER (WHERE current_period AND status = 'confirmed') /
+			NULLIF(count(*) FILTER (WHERE current_period), 0), 1) AS adoption_pct,
+		round(100.0 * count(*) FILTER (WHERE NOT current_period AND status = 'confirmed') /
+			NULLIF(count(*) FILTER (WHERE NOT current_period), 0), 1) AS previous_adoption_pct
+	FROM reviews
+), days AS (
+	SELECT p.start_day + n AS day FROM period p CROSS JOIN generate_series(0, 29) AS days(n)
+), daily_counts AS (
+	SELECT (e.started_at AT TIME ZONE $1)::date AS day, i.severity, count(*) AS value
+	FROM episodes e JOIN incidents i ON i.id = e.incident_id
+	WHERE e.current_period
+	GROUP BY 1, 2
+), buckets AS (
+	SELECT d.day, s.severity, COALESCE(c.value, 0) AS value
+	FROM days d CROSS JOIN (VALUES ('P1'), ('P2'), ('P3'), ('P4')) AS s(severity)
+	LEFT JOIN daily_counts c ON c.day = d.day AND c.severity = s.severity
+), major_durations AS (
+	SELECT e.incident_id, round(sum(extract(epoch FROM COALESCE(e.ended_at, p.period_end) - e.started_at)) / 60) AS duration_minutes
+	FROM episodes e JOIN incidents i ON i.id = e.incident_id CROSS JOIN period p
+	WHERE e.current_period AND i.severity IN ('P1', 'P2')
+	GROUP BY e.incident_id
+), major_rows AS (
+	SELECT m.id, m.started_at, left(m.title, 160) AS title, m.severity,
+		COALESCE(NULLIF(m.object, ''), m.service) AS service, m.duration_minutes,
+		left(r.summary, 160) AS root_cause, pm.status AS postmortem, m.status
+	FROM (
+		SELECT i.id, i.started_at, i.title, i.severity, i.object, i.service, d.duration_minutes, i.status
+		FROM major_durations d JOIN incidents i ON i.id = d.incident_id
+		ORDER BY i.severity, i.started_at, i.id LIMIT 20
+	) m
+	LEFT JOIN LATERAL (
+		SELECT COALESCE(NULLIF(r.headline, ''), r.root_cause) AS summary
+		FROM investigation_reports r
+		WHERE r.incident_id = m.id AND r.finished_at IS NOT NULL
+		ORDER BY r.finished_at DESC, r.id DESC LIMIT 1
+	) r ON true
+	LEFT JOIN postmortems pm ON pm.incident_id = m.id
+)
+SELECT (to_jsonb(episode_metrics) || to_jsonb(adoption) || jsonb_build_object(
+	'window', jsonb_build_object('start', p.period_start, 'end', p.period_end),
+	'categories', (SELECT jsonb_agg(jsonb_build_object(
+		'label', to_char(day, 'MM-DD'), 'series', severity, 'value', value, 'unit', 'count') ORDER BY day, severity) FROM buckets),
+	'rows', (SELECT COALESCE(jsonb_agg(to_jsonb(r) - 'id' - 'started_at' ORDER BY severity, started_at, id), '[]'::jsonb) FROM major_rows r),
+	'total', (SELECT count(*) FROM major_durations)
+))::text
+FROM period p CROSS JOIN episode_metrics CROSS JOIN adoption`
+
+// monthServicesSQL ranks service or incident object labels by the number of episode starts.
+const monthServicesSQL = monthWindowSQL + `, counts AS (
+	SELECT COALESCE(NULLIF(i.object, ''), NULLIF(i.service, '')) AS label, count(*) AS value
+	FROM incident_episodes e JOIN incidents i ON i.id = e.incident_id CROSS JOIN period p
+	WHERE e.started_at >= p.period_start AND e.started_at < p.period_end
+	  AND (i.object <> '' OR i.service <> '')
+	GROUP BY 1
+	ORDER BY value DESC, label LIMIT 10
+)
+SELECT jsonb_build_object(
+	'window', jsonb_build_object('start', p.period_start, 'end', p.period_end),
+	'categories', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+		'label', label, 'value', value, 'unit', 'count') ORDER BY value DESC, label), '[]'::jsonb) FROM counts)
+)::text FROM period p`
+
+// monthRulesSQL ranks rules by the number of triggers in cycles opened in the period.
+const monthRulesSQL = monthWindowSQL + `, counts AS (
+	SELECT i.rule AS label, sum(c.trigger_count) AS value
+	FROM incident_alert_cycles c JOIN incidents i ON i.id = c.incident_id CROSS JOIN period p
+	WHERE c.opened_at >= p.period_start AND c.opened_at < p.period_end AND i.rule <> ''
+	GROUP BY i.rule
+	ORDER BY value DESC, label LIMIT 10
+)
+SELECT jsonb_build_object(
+	'window', jsonb_build_object('start', p.period_start, 'end', p.period_end),
+	'categories', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+		'label', label, 'value', value, 'unit', 'count') ORDER BY value DESC, label), '[]'::jsonb) FROM counts)
+)::text FROM period p`
+
+// monthActionsSQL includes every action of an incident with an episode this period, and
+// unfinished actions from older postmortems. Open items precede completed ones.
+const monthActionsSQL = monthWindowSQL + `, actions AS (
+	SELECT pm.id, pm.updated_at, a.position, left(a.item->>'text', 200) AS text,
+		COALESCE(a.item->>'owner', '') AS owner, a.item->>'status' AS status, left(i.title, 80) AS incident
+	FROM postmortems pm JOIN incidents i ON i.id = pm.incident_id CROSS JOIN period p
+	CROSS JOIN LATERAL jsonb_array_elements(pm.action_items) WITH ORDINALITY AS a(item, position)
+	WHERE (pm.created_at < p.period_start AND a.item->>'status' = 'open')
+	   OR EXISTS (
+		SELECT FROM incident_episodes e
+		WHERE e.incident_id = i.id AND e.started_at >= p.period_start AND e.started_at < p.period_end
+	)
+), action_rows AS (
+	SELECT * FROM actions ORDER BY (status <> 'open'), updated_at DESC, id DESC, position LIMIT 20
+)
+SELECT jsonb_build_object(
+	'window', jsonb_build_object('start', p.period_start, 'end', p.period_end),
+	'rows', (SELECT COALESCE(jsonb_agg(to_jsonb(a) - 'id' - 'updated_at' - 'position'
+		ORDER BY (status <> 'open'), updated_at DESC, id DESC, position), '[]'::jsonb) FROM action_rows a),
+	'total', (SELECT count(*) FROM actions)
+)::text FROM period p`
 
 // The heartbeat reports the fullest mount of each device and retains the last snapshot after it goes offline.
 const hostDiskSQL = `

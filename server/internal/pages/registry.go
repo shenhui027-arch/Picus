@@ -30,6 +30,7 @@ var blockPicks = map[string]map[string][]string{
 		"inspection_run": {"rows"}, "query_promql": {"vector.topk"}, "log_overview": {"patterns"},
 		"log_stats": {"services", "levels"}, "platform": {"rows"}, "security": {"rows"},
 		"get_service_overview": {"rows"}, "brief_security": {"rows"},
+		"brief_month": {"rows"}, "brief_month_actions": {"rows"}, // 运行月报: P1/P2 incidents, postmortem action items
 	},
 	"waterfall":   {"get_trace": {"spans"}, "incident": {"ranges"}, "report": {"ranges"}, "platform": {"ranges"}},
 	"log_excerpt": {"query_logql": {"lines"}, "log_samples": {"lines"}},
@@ -38,6 +39,8 @@ var blockPicks = map[string]map[string][]string{
 		"log_stats": {"series", "categories", "levels", "services"}, "log_overview": {"patterns"},
 		"platform": {"series", "categories", "slices", "points", "links", "value", "rows"}, "security": {"categories", "slices", "rows"},
 		"brief_activity": {"categories"}, "brief_security": {"categories"}, "brief_host_disk": {"categories"},
+		// 运行月报 (PR-H): daily incident buckets stacked by severity, and the two rankings.
+		"brief_month": {"categories"}, "brief_month_services": {"categories"}, "brief_month_rules": {"categories"},
 	},
 }
 
@@ -57,7 +60,11 @@ var scalarPicks = map[string][]string{
 	"security":           {"pass", "total", "unknown", "critical", "high", "medium", "low", "scanned"},
 	"brief_activity":     {"alerts", "active_incidents", "approvals"},
 	"brief_security":     {"critical", "high", "fixed", "scanned"},
-	"platform":           {"value", "count", "scope", "window", "identity", "coverage", "minutes", "restart_count", "p50", "p95", "p99", "cpu", "qps", "error_rate", "days_remaining", "critical", "high", "medium", "low"},
+	// 运行月报 (PR-H). previous_* is the same measure over the 30 days before; it feeds the KPI
+	// "previous" comparison, never a card of its own.
+	"brief_month": {"incidents", "previous_incidents", "detect_minutes", "previous_detect_minutes",
+		"recover_minutes", "previous_recover_minutes", "adoption_pct", "previous_adoption_pct"},
+	"platform": {"value", "count", "scope", "window", "identity", "coverage", "minutes", "restart_count", "p50", "p95", "p99", "cpu", "qps", "error_rate", "days_remaining", "critical", "high", "medium", "low"},
 }
 
 // Registered reports whether a pick is accepted for this particular block and source.
@@ -166,6 +173,7 @@ func unitOf(s Source, metric, pick string) string {
 	case strings.HasSuffix(pick, "_minutes") || pick == "minutes":
 		return "min"
 	case pick == "count" || strings.HasSuffix(pick, "_count") || strings.HasPrefix(pick, "levels."),
+		s.Kind == "brief_month" && oneOf(pick, "incidents", "previous_incidents"),
 		s.Kind == "inspection_run" && oneOf(pick, "pass", "fail", "warn", "nodata", "devices", "covered_devices", "coverage"),
 		oneOf(s.Kind, "log_stats", "log_samples", "query_logql", "get_restarts") && oneOf(pick, "total", "returned"),
 		s.Kind == "security" && oneOf(pick, "pass", "total", "unknown", "critical", "high", "medium", "low", "scanned"):
@@ -316,6 +324,14 @@ func (r *resolver) field(block string, f Field) (ResolvedField, error) {
 	case float64:
 		if block == "stats" {
 			out.Polarity = metricPolarity(metric, signal)
+			if s.Kind == "brief_month" {
+				switch f.Pick {
+				case "incidents", "detect_minutes", "recover_minutes":
+					out.Polarity = "lower_better"
+				case "adoption_pct":
+					out.Polarity = "higher_better"
+				}
+			}
 		}
 		out.OriginalValue = n
 		if out.Unit != out.OriginalUnit && out.OriginalUnit != "" {
@@ -523,6 +539,8 @@ func rankValues(s Source, pick string, data map[string]any, selectors []map[stri
 var tableColumns = map[string][]string{
 	"get_service_overview": {"name", "namespace", "environment", "status", "error_rate", "p99_seconds"},
 	"brief_security":       {"host", "rule", "severity", "status", "title"},
+	"brief_month":          {"title", "severity", "service", "duration_minutes", "root_cause", "postmortem", "status"},
+	"brief_month_actions":  {"text", "owner", "status", "incident"},
 	"inspection_run":       {"device_name", "device_id", "check_id", "status", "previous_status", "change", "unit", "value"},
 	"query_promql":         {"label", "value", "unit"},
 	"log_overview":         {"id", "template", "service", "level", "count", "baseline_count", "change", "rate_ratio"},
