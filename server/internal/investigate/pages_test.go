@@ -13,8 +13,10 @@ import (
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/auth"
+	"picus/internal/config"
 	"picus/internal/llm/llmtest"
 	"picus/internal/pages"
+	"picus/internal/topology"
 )
 
 func TestReportPagePublicationAndBackfill(t *testing.T) {
@@ -148,9 +150,9 @@ func TestReportPageAlertValue(t *testing.T) {
 	t.Run("selection and rendering", func(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				p, isWindowMaximum := selectReportPeak(tc.alerts)
+				p, threshold, isWindowMaximum := selectReportPeak(tc.alerts, reportPageRule{})
 				r := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview}
-				_, snapshot, err := buildReportPage(r, nil, "请求延迟", "", "zh-CN", nil, pages.ReportPage{Peak: p}, isWindowMaximum)
+				_, snapshot, err := buildReportPage(r, nil, "请求延迟", "", "zh-CN", nil, pages.ReportPage{Peak: p, Threshold: threshold}, isWindowMaximum, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -256,10 +258,13 @@ func TestReportPageUsesMaskedFactsAndRetainsLegacyCopy(t *testing.T) {
 			Result: "工具结论", FullResult: `{"mode":"instant","query":"db_connections","items":[{"value":42}]}`},
 	}
 	duration, affected, threshold := int64(60), 2, 40.0
-	facts := pages.ReportPage{DurationSeconds: &duration, AffectedCount: &affected, Peak: &pages.IncidentPeak{
-		Metric: "连接数", Value: 42, Threshold: &threshold, At: now.Format(time.RFC3339Nano),
-	}}
-	doc, snapshot, err := buildReportPage(r, steps, "数据库连接告警", "db", "zh-CN", []reportEvent{{At: now, Kind: "alert"}}, facts, true)
+	facts := pages.ReportPage{
+		DurationSeconds: &duration,
+		AffectedCount:   &affected,
+		Peak:            &pages.IncidentPeak{Metric: "连接数", Value: 42, At: now.Format(time.RFC3339Nano)},
+		Threshold:       &pages.IncidentThreshold{Metric: "连接数", Value: threshold},
+	}
+	doc, snapshot, err := buildReportPage(r, steps, "数据库连接告警", "db", "zh-CN", []reportEvent{{At: now, Kind: "alert"}}, facts, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +305,7 @@ func TestReportPageGapCountUsesOnlySavedReportGaps(t *testing.T) {
 		ID: 2, IncidentID: 5, Status: StatusInconclusive,
 		Gaps: []string{"没有内存曲线"}, SystemGaps: []Gap{{Code: "tools_missing"}},
 	}
-	doc, snapshot, err := buildReportPage(r, nil, "数据库连接告警", "db", "zh-CN", nil, pages.ReportPage{}, false)
+	doc, snapshot, err := buildReportPage(r, nil, "数据库连接告警", "db", "zh-CN", nil, pages.ReportPage{}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +421,7 @@ func TestReportPageLogEvidenceState(t *testing.T) {
 			finding := payload.Lines[0].Line
 			r := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview, RootCause: "日志核验",
 				Evidence: []Evidence{{Ref: step.Ref, Tool: tool.Name, Finding: finding}}}
-			_, snapshot, err := buildReportPage(r, []agent.Step{step}, "日志核验", "checkout", "zh-CN", nil, pages.ReportPage{}, false)
+			_, snapshot, err := buildReportPage(r, []agent.Step{step}, "日志核验", "checkout", "zh-CN", nil, pages.ReportPage{}, false, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -447,7 +452,7 @@ func TestReportPagePreservesEvidenceStatesAndLongTextWithinDocumentBudget(t *tes
 	for range 8 {
 		r.Actions = append(r.Actions, Action{Title: action, Kind: "readonly"})
 	}
-	doc, snapshot, err := buildReportPage(r, steps, "上游请求失败", "", "zh-CN", nil, pages.ReportPage{}, false)
+	doc, snapshot, err := buildReportPage(r, steps, "上游请求失败", "", "zh-CN", nil, pages.ReportPage{}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +491,7 @@ func TestReportPageFreezesVerdictAndZeroGaps(t *testing.T) {
 		{StatusRejected, "", "主动探测流量符合预期", "no_fault"},
 	} {
 		_, snapshot, err := buildReportPage(Report{ID: 2, IncidentID: 5, Status: tc.status, RootCause: tc.root, NoFault: tc.noFault},
-			nil, "数据库连接告警", "db", "zh-CN", nil, pages.ReportPage{}, false)
+			nil, "数据库连接告警", "db", "zh-CN", nil, pages.ReportPage{}, false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -508,7 +513,10 @@ func TestReportPageUsesWalkedTopologyWhenCentreIsNotTheObject(t *testing.T) {
 	step := agent.Step{Ref: "E1", Kind: agent.StepTool, Name: "get_topology", Status: agent.StepOK, Result: graph}
 	r := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview, RootCause: "消息队列实例重启",
 		Evidence: []Evidence{{Ref: "E1", Tool: "get_topology", Finding: "checkout 依赖该实例"}}}
-	doc, snapshot, err := buildReportPage(r, []agent.Step{step}, "消息队列不可用", "node-1", "zh-CN", nil, pages.ReportPage{}, false)
+	doc, snapshot, err := buildReportPage(r, []agent.Step{step}, "消息队列不可用", "node-1", "zh-CN", nil, pages.ReportPage{}, false, func() json.RawMessage {
+		t.Fatal("a usable tool result must take precedence over the platform lookup")
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,4 +528,197 @@ func TestReportPageUsesWalkedTopologyWhenCentreIsNotTheObject(t *testing.T) {
 	if i < 0 || snapshot.Blocks[i].State != "ok" {
 		t.Fatalf("resolved topology = %+v", snapshot.Blocks)
 	}
+}
+
+func TestReportPagePublishesStoredTopologyAndIncidentFacts(t *testing.T) {
+	setup(t, nil)
+	ctx := t.Context()
+	graph := topology.New(testPool, nil, nil, nil, nil, nil, config.Config{}, testModule.log)
+	testModule.SetPages(pages.New(testPool, testModule.log, 180, 20))
+	testModule.SetPageVisualSources(graph.ReportSubgraph, nil)
+	t.Cleanup(func() {
+		graph.Stop(context.Background())
+		testModule.SetPageVisualSources(nil, nil)
+		testModule.SetPages(nil)
+	})
+	_, err := testPool.Exec(ctx, `INSERT INTO topology_nodes (kind, key, name, manual) VALUES
+		('host', 'report-host', 'report-host', true), ('host', 'report-isolated', 'report-isolated', true),
+		('service', 'report-db', 'report-db', true)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = testPool.Exec(ctx, `INSERT INTO topology_aliases (node_id, type, value)
+		SELECT id, 'ip', '192.0.2.10' FROM topology_nodes WHERE key = 'report-host'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = testPool.Exec(ctx, `INSERT INTO topology_edges (from_id, to_id, relation, source)
+		SELECT s.id, h.id, 'runs_on', 'manual' FROM topology_nodes s, topology_nodes h
+		WHERE s.key = 'report-db' AND h.key = 'report-host'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 11, 26, 1, 0, 0, 0, time.UTC)
+	finished := start.Add(time.Minute)
+	for _, tc := range []struct {
+		name, object string
+		found        bool
+	}{
+		{"host alias with neighbour", "192.0.2.10", true},
+		{"single node", "report-isolated", false},
+		{"unknown object", "report-missing", false},
+		{"no object", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var incidentID, reportID int64
+			labels := map[string]string{"job": "node-exporter"}
+			if tc.found {
+				labels["alertname"] = "HostHighCpuUsage"
+				labels["service_name"] = "report-db"
+			}
+			err := testPool.QueryRow(ctx, `INSERT INTO incidents
+				(group_key, title, severity, status, service, labels, object, object_kind, started_at, last_seen_at)
+				VALUES ($1, '主机告警', 'P2', 'firing', 'node-exporter', $2, $3, 'host', $4, $4) RETURNING id`,
+				tc.name, labels, tc.object, start).Scan(&incidentID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.found {
+				_, err = testPool.Exec(ctx, `INSERT INTO incident_episodes (incident_id, group_key, started_at, ended_at, ended_by)
+					VALUES ($1, $2, $3, $4, 'alert')`, incidentID, tc.name, start, start.Add(30*time.Second))
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = testPool.Exec(ctx, `INSERT INTO incident_alerts (incident_id, fingerprint, status, annotations, starts_at)
+					VALUES ($1, 'report-threshold', 'firing', '{"threshold":"0","unit":"s"}', $2)`, incidentID, start)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, root_cause, object, finished_at)
+				VALUES ($1, 'manual', 'awaiting_review', '数据库进程退出', 'report-db', $2) RETURNING id`,
+				incidentID, finished).Scan(&reportID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := testModule.BackfillPages(ctx); err != nil {
+				t.Fatal(err)
+			}
+			var raw []byte
+			err = testPool.QueryRow(ctx, `SELECT v.resolved FROM pages p JOIN page_versions v
+				ON v.page_id = p.id AND v.version = p.current_version WHERE p.source_type = 'report' AND p.source_id = $1`,
+				reportID).Scan(&raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot := decode[pages.Snapshot](t, raw)
+			found := slices.IndexFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "topology" })
+			if (found >= 0) != tc.found {
+				t.Fatalf("unexpected topology for %q: %+v", tc.object, snapshot.Blocks)
+			}
+			i := slices.IndexFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "metrics" })
+			if !tc.found {
+				if i >= 0 {
+					t.Fatalf("empty metrics card or scrape job counted as service: %+v", snapshot.Blocks[i])
+				}
+				return
+			}
+			block := snapshot.Blocks[found]
+			ref := fmt.Sprintf("topology:incident-%d", incidentID)
+			if block.State != "ok" || !slices.Equal(block.Refs, []string{ref}) || !slices.ContainsFunc(snapshot.Sources, func(s pages.Source) bool {
+				return s.Ref == ref && s.Kind == "topology" && s.MinRole == "viewer" && s.SourceType == "incident" &&
+					s.SourceID == incidentID && s.Meta != nil && s.Meta.Datasource == "platform"
+			}) {
+				t.Fatalf("platform graph was not frozen with its source: %+v", snapshot)
+			}
+			nodes := block.Data.(map[string]any)["nodes"].([]any)
+			if len(nodes) != 2 {
+				t.Fatalf("topology nodes = %v", nodes)
+			}
+			for _, raw := range nodes {
+				if node := raw.(map[string]any); node["highlight"] != true {
+					t.Fatalf("fault or root cause node was not highlighted: %v", node)
+				}
+			}
+			if i < 0 {
+				t.Fatal("missing incident facts")
+			}
+			items := snapshot.Blocks[i].Data.(map[string]any)["items"].([]any)
+			if len(items) != 3 {
+				t.Fatalf("metrics = %v", items)
+			}
+			want := map[string]float64{"incident_duration_seconds": 30, "metric_threshold": 0, "affected_service_count": 1}
+			for _, raw := range items {
+				item := raw.(map[string]any)
+				value, ok := want[item["pick"].(string)]
+				if !ok || item["value"] != value || item["state"] != "ok" {
+					t.Fatalf("unexpected metric %v", item)
+				}
+			}
+		})
+	}
+}
+
+func TestReportPageChartThresholdUsesSelectedAlertScope(t *testing.T) {
+	start := time.Date(2026, 11, 26, 1, 0, 0, 0, time.UTC)
+	sample := func(at time.Time, instance, value string) reportAlertValue {
+		return reportAlertValue{
+			At: at, Rule: "HighLoad",
+			Labels:      map[string]string{"instance": instance, "job": "node", "alertname": "HighLoad", "severity": "warning"},
+			Annotations: map[string]string{"metric": "node_load1", "peak": value, "threshold": "4", "unit": "count"},
+		}
+	}
+	rule := reportPageRule{name: "HighLoad", expr: "node_load1 > 4"}
+	peak, threshold, maximum := selectReportPeak([]reportAlertValue{
+		sample(start.Add(time.Minute), "node-2", "5"), sample(start, "node-1", "7"),
+	}, rule)
+	report := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview}
+	var steps []agent.Step
+	for i, instance := range []string{"node-1", "node-2"} {
+		ref := fmt.Sprintf("E%d", i+1)
+		query := fmt.Sprintf(`node_load1{job="node",instance=%q}`, instance)
+		steps = append(steps, agent.Step{Ref: ref, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK,
+			Result: fmt.Sprintf(`{"query":%q,"mode":"range","series":[{"labels":{"instance":%q},"samples":[[1000,2],[2000,7]]}]}`, query, instance)})
+		report.Evidence = append(report.Evidence, Evidence{Ref: ref, Tool: "query_promql"})
+	}
+	_, snapshot, err := buildReportPage(report, steps, "High load", "node-1", "en", nil,
+		pages.ReportPage{Peak: peak, Threshold: threshold}, maximum, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	charts := 0
+	for _, block := range snapshot.Blocks {
+		if block.Type == "chart" {
+			charts++
+			_, hasLine := block.Data.(map[string]any)["threshold"]
+			if block.State != "ok" || hasLine != (block.Key == "metric-1") {
+				t.Fatalf("unexpected chart for selected alert: %+v", block)
+			}
+		}
+	}
+	if charts != 2 {
+		t.Fatalf("published %d charts, want both alert and comparison curves", charts)
+	}
+}
+
+func TestReportPageUsesCitedSeriesPeak(t *testing.T) {
+	step := agent.Step{Ref: "E1", Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK,
+		Result: `{"query":"node_memory_MemAvailable_bytes","mode":"range","series":[{"points":40,"max":100,"samples":[[1,70],[40,80]]}]}`}
+	report := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview,
+		Evidence: []Evidence{{Ref: "E1", Tool: "query_promql", Finding: "已查询内存"}}}
+	_, snapshot, err := buildReportPage(report, []agent.Step{step}, "内存告警", "", "en", nil, pages.ReportPage{}, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, block := range snapshot.Blocks {
+		if block.Key == "metrics" {
+			items := block.Data.(map[string]any)["items"].([]pages.ResolvedField)
+			if !slices.Contains(block.Refs, "E1") || len(items) != 1 || items[0].Pick != "metric_peak" ||
+				items[0].Value != float64(100) || items[0].Unit != "bytes" || !strings.HasPrefix(items[0].Label, "Observed peak") {
+				t.Fatalf("series peak was not published with its source: %+v", block)
+			}
+			return
+		}
+	}
+	t.Fatal("missing observed peak")
 }

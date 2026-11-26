@@ -152,6 +152,7 @@ type Block struct {
 	Highlight    json.RawMessage     `json:"highlight,omitempty"`
 	Marks        []Mark              `json:"marks,omitempty"`
 	Sort         *Sort               `json:"sort,omitempty"`
+	exploreURL   string              // trusted report publication metadata, not part of the document DSL
 }
 
 type blockAlias Block
@@ -446,7 +447,7 @@ func validateBlock(b Block, language string, report bool) error {
 	}
 	switch b.Type {
 	case "stats":
-		if !within(len(b.Items), 2, 4) {
+		if !within(len(b.Items), 2, 4) && !(report && b.Key == "metrics" && len(b.Items) == 1) {
 			return bad("items", "stats requires two to four items")
 		}
 		for _, i := range b.Items {
@@ -670,6 +671,7 @@ func Validate(doc Document, language string) (Document, error) {
 	keys, types := map[string]bool{}, map[string]int{}
 	for i := range checked.Blocks {
 		b := &checked.Blocks[i]
+		b.exploreURL = doc.Blocks[i].exploreURL
 		at := fmt.Sprintf("blocks[%d]", i)
 		types[b.Type]++
 		if b.Key == "" {

@@ -3,9 +3,13 @@ package pages
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
+
+	"picus/internal/config"
 )
 
 func testSource(kind, result string) Source {
@@ -191,12 +195,11 @@ func TestFromReportChartsCitedRangeQueries(t *testing.T) {
 		return `{"query":"` + query + `","mode":"range","window":{"start":"2026-11-26T01:00:00Z","end":"2026-11-26T02:00:00Z"},"step_seconds":60,
 			"series":[{"labels":{"instance":"node-1"},"points":3,"samples":[[1795654800000,1],[1795656600000,4],[1795658400000,2]]}]}`
 	}
-	threshold := 3.0
 	r := ReportPage{
 		Title: "调查报告", Headline: "node-1 负载升高", ReportRef: "report:1",
-		Refs:   []string{"E1", "E2", "E3", "E4", "E5"},
-		Period: &Period{Start: "2026-11-26T01:20:00Z", End: "2026-11-26T01:40:00Z"},
-		Peak:   &IncidentPeak{Metric: "node_load1", Value: 4, Threshold: &threshold},
+		Refs:      []string{"E1", "E2", "E3", "E4", "E5"},
+		Period:    &Period{Start: "2026-11-26T01:20:00Z", End: "2026-11-26T01:40:00Z"},
+		Threshold: &IncidentThreshold{Metric: "node_load1", Value: 3, RuleExpr: "node_load1 > 3", Scope: map[string]string{"instance": "node-1"}},
 		Evidence: []EvidenceRow{
 			{Ref: "E1", Finding: "负载升高"}, {Ref: "E2", Finding: "同一查询"}, {Ref: "E3", Finding: "即时值"},
 			{Ref: "E4", Finding: "日志"}, {Ref: "E5", Finding: "内存"},
@@ -231,8 +234,188 @@ func TestFromReportChartsCitedRangeQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, b := range snapshot.Blocks {
-		if b.Type == "chart" && b.State != "ok" {
-			t.Fatalf("chart %s state = %s", b.Key, b.State)
+		if b.Type == "chart" && (b.State != "ok" || b.Data.(map[string]any)["explore_url"] != nil) {
+			t.Fatalf("unexpected chart without Grafana: %+v", b)
+		}
+	}
+	r.GrafanaURL = "https://grafana.example.com/grafana/"
+	r.GrafanaSource = &config.ExploreRef{UID: "prod", Type: "prometheus", OrgID: 3}
+	snapshot, err = Resolve(FromReport(r, sources, "zh-CN", false), "zh-CN", sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range snapshot.Blocks {
+		if b.Type != "chart" {
+			continue
+		}
+		want := map[string]string{"metric-1": `node_load1{instance="node-1"}`, "metric-2": "node_memory_MemAvailable_bytes"}[b.Key]
+		u, err := url.Parse(str(b.Data.(map[string]any)["explore_url"]))
+		if err != nil || u.Path != "/grafana/explore" {
+			t.Fatalf("chart %s Explore URL = %v, %v", b.Key, u, err)
+		}
+		panes := u.Query().Get("panes")
+		if !strings.Contains(panes, "1795654800000") || !strings.Contains(panes, "1795658400000") ||
+			!strings.Contains(panes, strings.ReplaceAll(want, `"`, `\"`)) {
+			t.Fatalf("chart %s Explore pane = %s", b.Key, panes)
+		}
+	}
+}
+
+func TestFromReportChartThresholdRequiresEquivalentAlertQuery(t *testing.T) {
+	const loadRule = `node_load1 > 4`
+	const histogramRule = `histogram_quantile(0.99, sum by (le, instance) (rate(http_request_duration_seconds_bucket[5m]))) > 4`
+	const p99 = `histogram_quantile(0.99, sum by (instance, le) (rate(http_request_duration_seconds_bucket{instance="node-1"}[5m])))`
+	for _, tc := range []struct {
+		name, rule, query string
+		line              bool
+	}{
+		{"scoped rule signal", loadRule, `node_load1{instance="node-1"}`, true},
+		{"scoped from rule regex", `node_load1{instance=~"node-.*"} > 4`, `node_load1{instance="node-1"}`, true},
+		{"exact rule expression", `node_load1{instance="node-1"} > 4`, `(node_load1{instance="node-1"}>4.0)`, true},
+		{"same metric on a comparison host", loadRule, `node_load1{instance="node-2"}`, false},
+		{"query leaves scope open", loadRule, `node_load1{instance=~"node-.*"}`, false},
+		{"rule unavailable", "", `node_load1{instance="node-1"}`, false},
+		{"threshold differs from rule", `node_load1 > 5`, `node_load1{instance="node-1"}`, false},
+		{"same histogram transform", histogramRule, p99, true},
+		{"same buckets but different quantile", histogramRule, strings.Replace(p99, "0.99", "0.95", 1), false},
+		{"different rate window", histogramRule, strings.Replace(p99, "[5m]", "[1m]", 1), false},
+		{"different aggregation", histogramRule, strings.Replace(p99, "sum by", "avg by", 1), false},
+		{"rule aggregates across hosts", strings.Replace(histogramRule, "le, instance", "le", 1), strings.Replace(p99, "instance, le", "le", 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page := ReportPage{
+				ReportRef: "report:1",
+				Evidence:  []EvidenceRow{{Ref: "E1"}},
+				Threshold: &IncidentThreshold{Value: 4, RuleExpr: tc.rule, Scope: map[string]string{"instance": "node-1"}},
+			}
+			sources := map[string]Source{
+				"report:1": testSource("report", `{"metric_threshold":4}`),
+				"E1": testSource("query_promql", fmt.Sprintf(
+					`{"query":%q,"mode":"range","series":[{"samples":[[1000,3],[2000,5]]}]}`, tc.query)),
+			}
+			doc := FromReport(page, sources, "en", false)
+			snapshot, err := Resolve(doc, "en", sources)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire, err := json.Marshal(snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var published Snapshot
+			if err := json.Unmarshal(wire, &published); err != nil {
+				t.Fatal(err)
+			}
+			for _, b := range published.Blocks {
+				if b.Type == "chart" {
+					data := record(b.Data)
+					threshold, hasLine := data["threshold"]
+					if b.State != "ok" || len(list(data["series"])) == 0 ||
+						hasLine != tc.line || hasLine && record(threshold)["value"] != float64(4) {
+						t.Fatalf("unexpected published chart: %+v", b)
+					}
+					return
+				}
+			}
+			t.Fatal("the evidence curve was dropped")
+		})
+	}
+}
+
+func TestGrafanaExploreURL(t *testing.T) {
+	ref := config.ExploreRef{UID: "prod+metrics", Type: "victoriametrics-metrics-datasource", OrgID: 7}
+	query := `sum(rate(http_requests_total{path="/a?foo=甲&bar=+",status=~"5.."}[5m]))`
+	window := [2]float64{1795654800123, 1795658400456}
+	got := grafanaExploreURL("https://grafana.example.com/team/?old=value#discard", &ref, query, window)
+	u, err := url.Parse(got)
+	if err != nil || u.Path != "/team/explore" || u.Fragment != "" || strings.Contains(got, "foo=") {
+		t.Fatalf("Explore URL = %q (%v)", got, err)
+	}
+	params := u.Query()
+	if params.Get("schemaVersion") != "1" || params.Get("orgId") != "7" || len(params) != 3 {
+		t.Fatalf("Explore parameters = %v", params)
+	}
+	var panes map[string]struct {
+		Datasource string
+		Queries    []struct {
+			RefID, Expr, QueryType string
+			Datasource             struct{ UID, Type string }
+			Range                  bool
+		}
+		Range struct{ From, To string }
+	}
+	if err := json.Unmarshal([]byte(params.Get("panes")), &panes); err != nil {
+		t.Fatal(err)
+	}
+	pane := panes["picus"]
+	if pane.Datasource != ref.UID || len(pane.Queries) != 1 || pane.Range.From != "1795654800123" || pane.Range.To != "1795658400456" {
+		t.Fatalf("Explore pane = %+v", pane)
+	}
+	target := pane.Queries[0]
+	if target.RefID != "A" || target.Expr != query || target.Datasource.UID != ref.UID || target.Datasource.Type != ref.Type ||
+		target.QueryType != "range" || !target.Range {
+		t.Fatalf("Explore query = %+v", target)
+	}
+	for _, base := range []string{"", "javascript:alert(1)", "https://token@grafana.example.com"} {
+		if got := grafanaExploreURL(base, &ref, query, window); got != "" {
+			t.Fatalf("invalid Grafana address %q returned %q", base, got)
+		}
+	}
+	if grafanaExploreURL("https://grafana.example.com", nil, query, window) != "" ||
+		grafanaExploreURL("https://grafana.example.com", &ref, query, [2]float64{window[1], window[0]}) != "" {
+		t.Fatal("missing source or reversed window produced a link")
+	}
+}
+
+func TestReportChartOmitsExploreWhenQueryIsMasked(t *testing.T) {
+	r := ReportPage{
+		ReportRef: "report:1", GrafanaURL: "https://grafana.example.com",
+		GrafanaSource: &config.ExploreRef{UID: "prod", Type: "prometheus", OrgID: 1},
+		Evidence:      []EvidenceRow{{Ref: "E1"}},
+	}
+	sources := map[string]Source{
+		"report:1": testSource("report", `{}`),
+		"E1": testSource("query_promql", `{"mode":"range","query":"up{password=\"[REDACTED]\"}",
+			"window":{"start":1,"end":2},"series":[{"samples":[[1,0],[2,1]]}]}`),
+	}
+	snapshot, err := Resolve(FromReport(r, sources, "en", false), "en", sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(snapshot.Blocks, func(b ResolvedBlock) bool { return b.Type == "chart" })
+	if i < 0 || snapshot.Blocks[i].Data.(map[string]any)["explore_url"] != nil {
+		t.Fatalf("masked query chart = %+v", snapshot.Blocks)
+	}
+}
+
+func TestFromReportOmitsUnavailableMetrics(t *testing.T) {
+	for _, tc := range []struct {
+		raw   string
+		picks []string
+	}{
+		{`{"metric_peak":null,"incident_duration_seconds":null}`, nil},
+		{`{"incident_duration_seconds":0,"metric_threshold":null}`, []string{"incident_duration_seconds"}},
+		{`{"metric_peak":0,"metric_threshold":20,"affected_service_count":null}`, []string{"metric_peak", "metric_threshold"}},
+	} {
+		r := ReportPage{ReportRef: "report:1"}
+		sources := map[string]Source{"report:1": testSource("report", tc.raw)}
+		snapshot, err := Resolve(FromReport(r, sources, "en", false), "en", sources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var picks []string
+		for _, b := range snapshot.Blocks {
+			if b.Key == "metrics" {
+				for _, field := range b.Data.(map[string]any)["items"].([]ResolvedField) {
+					if _, ok := numberValue(field.Value); !ok || field.State != "ok" {
+						t.Fatalf("unavailable metric was rendered: %+v", field)
+					}
+					picks = append(picks, field.Pick)
+				}
+			}
+		}
+		if !slices.Equal(picks, tc.picks) {
+			t.Fatalf("metrics from %s = %v, want %v", tc.raw, picks, tc.picks)
 		}
 	}
 }

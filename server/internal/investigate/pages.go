@@ -1,6 +1,7 @@
 package investigate
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -13,9 +14,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/common/model"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/datasources"
 	"picus/internal/incidents"
 	"picus/internal/pages"
 	"picus/internal/redact"
@@ -23,6 +26,11 @@ import (
 )
 
 func (m *Module) SetPages(service *pages.Service) { m.pages = service }
+
+// SetPageVisualSources connects the report publisher to stored topology and live source settings.
+func (m *Module) SetPageVisualSources(topology func(context.Context, pgx.Tx, incidents.Incident) (json.RawMessage, error), sources *datasources.Service) {
+	m.pageTopology, m.pageSources = topology, sources
+}
 
 type reportEvent struct {
 	At          time.Time      `json:"at"`
@@ -40,13 +48,26 @@ func reportPageStatus(status string) bool {
 	return false
 }
 
-func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, steps []agent.Step, key, actor string, createdBy *int64) error {
+// reportPageRule is the effective rule read when the investigation started.
+type reportPageRule struct {
+	name, expr string
+	labels     model.LabelSet
+}
+
+func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, steps []agent.Step, key, actor string, createdBy *int64, rule reportPageRule) error {
 	if m.pages == nil || !reportPageStatus(r.Status) {
 		return nil
 	}
-	var inc incidents.Incident
-	err := tx.QueryRow(ctx, `SELECT title, service, object, started_at FROM incidents WHERE id = $1`, r.IncidentID).
-		Scan(&inc.Title, &inc.Service, &inc.Object, &inc.StartedAt)
+	inc := incidents.Incident{ID: r.IncidentID}
+	var episodeStart, alertRecovery *time.Time
+	err := tx.QueryRow(ctx, `SELECT i.title, i.service, i.object, i.object_kind, i.labels, i.group_key,
+		i.started_at, i.resolved_at, e.started_at, CASE WHEN e.ended_by = 'alert' THEN e.ended_at END
+		FROM incidents i LEFT JOIN LATERAL (
+			SELECT started_at, ended_at, ended_by FROM incident_episodes
+			WHERE incident_id = i.id AND started_at <= COALESCE($2::timestamptz, now()) ORDER BY id DESC LIMIT 1
+		) e ON true WHERE i.id = $1`, r.IncidentID, r.FinishedAt).
+		Scan(&inc.Title, &inc.Service, &inc.Object, &inc.ObjectKind, &inc.Labels, &inc.GroupKey,
+			&inc.StartedAt, &inc.ResolvedAt, &episodeStart, &alertRecovery)
 	if err != nil {
 		return fmt.Errorf("load page incident for report %d: %w", r.ID, err)
 	}
@@ -69,12 +90,33 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, ste
 		createdBy = ownerID
 	}
 	p := pages.ReportPage{}
+	if m.pageSources != nil {
+		for _, source := range m.pageSources.Components() {
+			switch source.Name {
+			case "Grafana":
+				p.GrafanaURL = source.PublicURL
+			case "Prometheus":
+				p.GrafanaSource = source.Explore
+			}
+		}
+	}
 	start := events[0].At
+	if episodeStart != nil {
+		start = *episodeStart
+		events[0].At = start
+	}
 	var end time.Time
 	for _, event := range events {
 		if event.Kind == "recovery" && !event.At.Before(start) && event.At.After(end) {
 			end = event.At
 		}
+	}
+	switch {
+	case alertRecovery != nil && !alertRecovery.Before(start) && (r.FinishedAt == nil || !alertRecovery.After(*r.FinishedAt)):
+		end = *alertRecovery
+	case end.IsZero() && episodeStart == nil && inc.ResolvedAt != nil && !inc.ResolvedAt.Before(start) &&
+		(r.FinishedAt == nil || !inc.ResolvedAt.After(*r.FinishedAt)):
+		end = *inc.ResolvedAt
 	}
 	if !end.IsZero() {
 		seconds := int64(end.Sub(start).Seconds())
@@ -82,7 +124,8 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, ste
 		p.Period = &pages.Period{Start: start.UTC().Format(time.RFC3339Nano), End: end.UTC().Format(time.RFC3339Nano)}
 	}
 	var affected int
-	err = tx.QueryRow(ctx, `SELECT count(DISTINCT NULLIF(i.service, '')) FROM incidents i
+	err = tx.QueryRow(ctx, `SELECT count(DISTINCT COALESCE(NULLIF(i.labels->>'service', ''), NULLIF(i.labels->>'service_name', ''),
+			NULLIF(NULLIF(i.service, i.labels->>'job'), ''))) FROM incidents i
 			WHERE (i.id = $1 OR i.id IN (
 				SELECT peer.incident_id FROM fault_group_members own JOIN fault_group_members peer USING (group_id)
 				WHERE own.incident_id = $1)) AND i.started_at <= COALESCE($2, now())`, r.IncidentID, r.FinishedAt).Scan(&affected)
@@ -92,9 +135,9 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, ste
 	if affected > 0 {
 		p.AffectedCount = &affected
 	}
-	rows, err := tx.Query(ctx, `SELECT starts_at AS at, COALESCE(labels->>'alertname', '') AS rule, annotations
+	rows, err := tx.Query(ctx, `SELECT starts_at AS at, COALESCE(labels->>'alertname', '') AS rule, labels, annotations
 		FROM incident_alerts WHERE incident_id = $1 AND starts_at >= $2 AND starts_at <= COALESCE($3, now())
-			AND annotations ? 'peak'
+			AND annotations ?| ARRAY['peak', 'threshold']
 		ORDER BY starts_at DESC, fingerprint`, r.IncidentID, cmp.Or(r.WindowStart, &start), cmp.Or(r.WindowEnd, r.FinishedAt))
 	if err != nil {
 		return fmt.Errorf("load alert values for report %d: %w", r.ID, err)
@@ -103,9 +146,26 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, ste
 	if err != nil {
 		return fmt.Errorf("read alert values for report %d: %w", r.ID, err)
 	}
-	peak, peakIsWindowMaximum := selectReportPeak(alertValues)
-	p.Peak = peak
-	doc, snapshot, err := buildReportPage(r, steps, inc.Title, object, language, events, p, peakIsWindowMaximum)
+	peak, threshold, peakIsWindowMaximum := selectReportPeak(alertValues, rule)
+	p.Peak, p.Threshold = peak, threshold
+	loadTopology := func() json.RawMessage {
+		if m.pageTopology == nil {
+			return nil
+		}
+		var raw json.RawMessage
+		// Isolate an optional graph read from the transaction that publishes the report.
+		if err := pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
+			var err error
+			raw, err = m.pageTopology(ctx, tx, inc)
+			return err
+		}); err != nil {
+			m.log.Warn("read incident topology for report", "report", r.ID, "error", err)
+			return nil
+		}
+		masked, _ := redact.String(string(raw))
+		return json.RawMessage(masked)
+	}
+	doc, snapshot, err := buildReportPage(r, steps, inc.Title, object, language, events, p, peakIsWindowMaximum, loadTopology)
 	if err != nil {
 		return fmt.Errorf("resolve page for report %d: %w", r.ID, err)
 	}
@@ -119,12 +179,13 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, ste
 type reportAlertValue struct {
 	At          time.Time
 	Rule        string
+	Labels      map[string]string
 	Annotations map[string]string
 }
 
 // selectReportPeak reads samples ordered newest first. Every usable sample must share a unit
 // and a rule or metric identity before the maximum can describe the window.
-func selectReportPeak(alerts []reportAlertValue) (*pages.IncidentPeak, bool) {
+func selectReportPeak(alerts []reportAlertValue, ruleExpr reportPageRule) (*pages.IncidentPeak, *pages.IncidentThreshold, bool) {
 	var latest, maximum reportAlertValue
 	var latestValue, maxValue float64
 	var rule, metric, unit string
@@ -153,27 +214,63 @@ func selectReportPeak(alerts []reportAlertValue) (*pages.IncidentPeak, bool) {
 		count++
 	}
 	if count == 0 {
-		return nil, false
+		for _, alert := range alerts {
+			if threshold := reportAlertThreshold(alert, ruleExpr); threshold != nil {
+				return nil, threshold, false
+			}
+		}
+		return nil, nil, false
 	}
 	isWindowMaximum := count > 1 && comparable && (allHaveRule || allHaveMetric)
 	selected, value := latest, latestValue
 	if isWindowMaximum {
 		selected, value = maximum, maxValue
 	}
-	annotations := selected.Annotations
-	name, _ := redact.String(annotations["metric"])
-	peak := &pages.IncidentPeak{Metric: pages.SafeText(name), Value: value, At: selected.At.UTC().Format(time.RFC3339Nano)}
-	if unit := annotations["unit"]; len(unit) <= 24 {
-		unit, _ = redact.String(unit)
-		peak.Unit = pages.SafeText(unit)
-	}
-	if threshold, err := strconv.ParseFloat(annotations["threshold"], 64); err == nil && !math.IsNaN(threshold) && !math.IsInf(threshold, 0) {
-		peak.Threshold = &threshold
-	}
-	return peak, isWindowMaximum
+	name, unit := reportAlertMetric(selected.Annotations)
+	peak := &pages.IncidentPeak{Metric: name, Unit: unit, Value: value, At: selected.At.UTC().Format(time.RFC3339Nano)}
+	return peak, reportAlertThreshold(selected, ruleExpr), isWindowMaximum
 }
 
-func buildReportPage(r Report, steps []agent.Step, title, object, language string, incidentEvents []reportEvent, p pages.ReportPage, peakIsWindowMaximum bool) (pages.Document, pages.Snapshot, error) {
+func reportAlertMetric(annotations map[string]string) (string, string) {
+	name, _ := redact.String(annotations["metric"])
+	unit, _ := redact.String(annotations["unit"])
+	unit = pages.SafeText(unit)
+	if len(unit) > 24 {
+		unit = ""
+	}
+	return pages.SafeText(name), unit
+}
+
+func reportAlertThreshold(alert reportAlertValue, rule reportPageRule) *pages.IncidentThreshold {
+	value, err := strconv.ParseFloat(alert.Annotations["threshold"], 64)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+		return nil
+	}
+	name, unit := reportAlertMetric(alert.Annotations)
+	threshold := &pages.IncidentThreshold{Metric: name, Unit: unit, Value: value}
+	if rule.name != "" && rule.expr != "" && alert.Rule == rule.name {
+		scope := make(map[string]string)
+		hasObject := false
+		for key, val := range alert.Labels {
+			if val == "" || key == "alertname" || key == "severity" || key == "__name__" {
+				continue
+			}
+			object := incidents.IsObjectLabel(key)
+			// Rule-added routing labels are not selectors on the measured series.
+			if !object && !incidents.IsScopeLabel(key) && string(rule.labels[model.LabelName(key)]) == val {
+				continue
+			}
+			scope[key] = val
+			hasObject = hasObject || object
+		}
+		if hasObject {
+			threshold.RuleExpr, threshold.Scope = rule.expr, scope
+		}
+	}
+	return threshold
+}
+
+func buildReportPage(r Report, steps []agent.Step, title, object, language string, incidentEvents []reportEvent, p pages.ReportPage, peakIsWindowMaximum bool, loadTopology func() json.RawMessage) (pages.Document, pages.Snapshot, error) {
 	reportRef := fmt.Sprintf("report:%d", r.ID)
 	incidentRef := fmt.Sprintf("incident:%d", r.IncidentID)
 	p.Title, p.Headline, p.Conclusion = title, r.Headline, cmp.Or(r.RootCause, r.NoFault)
@@ -281,9 +378,14 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 	var affected struct {
 		Affected []string `json:"affected"`
 	}
+	topologyObjects := []string{r.Object, r.TopObject}
 	if p.CandidatesRef != "" {
 		_ = json.Unmarshal(sources[p.CandidatesRef].Result, &affected)
-		candidates, _, _ := readCandidates(string(sources[p.CandidatesRef].Result))
+		candidates, objects, _ := readCandidates(string(sources[p.CandidatesRef].Result))
+		topologyObjects = append(topologyObjects, objects[r.Candidate])
+		for _, id := range candidates {
+			topologyObjects = append(topologyObjects, objects[id])
+		}
 		if r.Status != StatusInconclusive && r.RootCause != "" && slices.Contains(candidates, r.Candidate) {
 			p.Verdicts = append(p.Verdicts, pages.Verdict{ID: r.Candidate, Status: "adopted"})
 		}
@@ -321,30 +423,21 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 			}
 		}
 	}
-	// The incident topology is the graph the investigation walked. A walk centred on the report's
-	// object is preferred; otherwise the latest walk that returned a graph is used with its own
-	// centre, since the model is told to walk from the root-cause node, which is often an instance
-	// or a dependency rather than the alerting object itself.
-	type topologyGraph struct {
-		Node struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"node"`
-		Nodes []json.RawMessage `json:"nodes"`
-	}
-	var graph topologyGraph
-	for pass := 0; pass < 2 && p.TopologyRef == "" && object != ""; pass++ {
+	// Prefer an actual walk centred on the report object, then the latest usable walk.
+	// Only reports without either kind of walk need a platform lookup.
+	var graph reportTopologyGraph
+	for pass := 0; pass < 2 && p.TopologyRef == ""; pass++ {
 		for i := len(steps) - 1; i >= 0; i-- {
 			step := steps[i]
 			if step.Name != "get_topology" || !add(step.Ref) {
 				continue
 			}
-			var walked topologyGraph
-			if json.Unmarshal(sources[step.Ref].Result, &walked) != nil || len(walked.Nodes) == 0 {
+			source := sources[step.Ref]
+			if source.Truncated {
 				continue
 			}
-			centre := cmp.Or(walked.Node.ID, walked.Node.Name)
-			onObject := walked.Node.Name == object || walked.Node.ID == object
+			walked, centre := readReportTopology(source.Result)
+			onObject := sameObject(walked.Node.Name, object) || centre == object
 			if centre == "" || pass == 0 && !onObject {
 				continue
 			}
@@ -352,17 +445,24 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 			break
 		}
 	}
-	for _, raw := range graph.Nodes {
-		var node struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
+	if p.TopologyRef == "" && loadTopology != nil {
+		raw := loadTopology()
+		if stored, centre := readReportTopology(raw); centre != "" {
+			ref := fmt.Sprintf("topology:incident-%d", r.IncidentID)
+			sources[ref] = pages.Source{Ref: ref, Kind: "topology", MinRole: "viewer",
+				SourceType: "incident", SourceID: r.IncidentID, Result: raw}
+			p.TopologyRef, p.TopologyCenter, graph = ref, centre, stored
 		}
-		if json.Unmarshal(raw, &node) == nil && node.ID != "" && len(node.ID) <= 120 &&
-			(node.Name == object || node.ID == object || node.ID == graph.Node.ID || node.Name == graph.Node.Name ||
-				slices.Contains(affected.Affected, node.Name)) {
-			p.TopologyHighlight = append(p.TopologyHighlight, node.ID)
-			if len(p.TopologyHighlight) == 8 {
-				break
+	}
+	if p.TopologyRef != "" {
+		p.TopologyHighlight = []string{p.TopologyCenter}
+		for _, name := range append(append(topologyObjects, object), affected.Affected...) {
+			for _, node := range graph.Nodes {
+				id := node.id()
+				if len(p.TopologyHighlight) < 8 && id != "" && len(id) <= 120 &&
+					(sameObject(node.Name, name) || id == name) && !slices.Contains(p.TopologyHighlight, id) {
+					p.TopologyHighlight = append(p.TopologyHighlight, id)
+				}
 			}
 		}
 	}
@@ -388,9 +488,15 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 	}
 	gapCount := len(r.Gaps) + len(r.SystemGaps)
 	p.Process = &pages.ProcessFacts{Evidence: len(r.Evidence), Gaps: gapCount, Checks: len(r.RefutationChecks), RunTimeSeconds: int(r.DurationMS / 1000)}
+	if p.Peak == nil {
+		p.Peak = pages.ReportSeriesPeak(p.Evidence, sources)
+	}
 	var peak, threshold any
 	if p.Peak != nil {
-		peak, threshold = p.Peak.Value, p.Peak.Threshold
+		peak = p.Peak.Value
+	}
+	if p.Threshold != nil {
+		threshold = p.Threshold.Value
 	}
 	reportData, err := json.Marshal(map[string]any{
 		"evidence_count": p.Process.Evidence, "gap_count": p.Process.Gaps, "check_count": p.Process.Checks,
@@ -465,9 +571,16 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 		return doc, pages.Snapshot{}, err
 	}
 	if p.Peak != nil {
-		for _, block := range snapshot.Blocks {
+		for i := range snapshot.Blocks {
+			block := &snapshot.Blocks[i]
 			if block.Key != "metrics" {
 				continue
+			}
+			if p.Peak.SeriesRef != "" {
+				// The cited series is already resolved as evidence. Carry its access dependency
+				// on the frozen block alongside the report source that supplies the scalar.
+				block.Refs = append(block.Refs, p.Peak.SeriesRef)
+				break
 			}
 			// The document's stats items carry label keys; the frozen fields carry their parameters.
 			data, ok := block.Data.(map[string]any)
@@ -496,6 +609,47 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 	snapshot.Header.Verdict = pages.InvestigationVerdict(r.Status, r.RootCause != "", r.NoFault != "")
 	snapshot.Header.GapCount = &gapCount
 	return doc, snapshot, nil
+}
+
+type reportTopologyNode struct {
+	ID   any    `json:"id"`
+	Name string `json:"name"`
+}
+
+func (n reportTopologyNode) id() string {
+	switch id := n.ID.(type) {
+	case json.Number:
+		return string(id)
+	case string:
+		return id
+	}
+	return ""
+}
+
+type reportTopologyGraph struct {
+	Node         reportTopologyNode   `json:"node"`
+	Nodes        []reportTopologyNode `json:"nodes"`
+	Edges        []json.RawMessage    `json:"edges"`
+	PendingEdges []json.RawMessage    `json:"pending_edges"`
+}
+
+func readReportTopology(raw json.RawMessage) (reportTopologyGraph, string) {
+	var graph reportTopologyGraph
+	if !json.Valid(raw) {
+		return graph, ""
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&graph) != nil || len(graph.Nodes) < 2 || len(graph.Edges)+len(graph.PendingEdges) == 0 {
+		return reportTopologyGraph{}, ""
+	}
+	centre := graph.Node.id()
+	for _, node := range graph.Nodes {
+		if id := node.id(); id != "" && len(id) <= 120 && (id == centre || centre == "" && sameObject(node.Name, graph.Node.Name)) {
+			return graph, id
+		}
+	}
+	return reportTopologyGraph{}, ""
 }
 
 func reportIncidentEvents(ctx context.Context, tx pgx.Tx, r Report, inc incidents.Incident) ([]reportEvent, error) {
@@ -574,7 +728,7 @@ func (m *Module) reviewPage(ctx context.Context, tx pgx.Tx, r Report, user auth.
 	if err != nil || found {
 		return err
 	}
-	return m.publishReportPage(ctx, tx, r, steps, key, user.Username, &user.ID)
+	return m.publishReportPage(ctx, tx, r, steps, key, user.Username, &user.ID, reportPageRule{})
 }
 
 // completePageSteps asks the existing agent reader for the original, masked result of the few
@@ -684,7 +838,7 @@ func (m *Module) BackfillPages(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			return m.publishReportPage(ctx, tx, report, steps, "finished", "system", nil)
+			return m.publishReportPage(ctx, tx, report, steps, "finished", "system", nil, reportPageRule{})
 		}); err != nil {
 			failures = errors.Join(failures, fmt.Errorf("backfill historical report %d: %w", id, err))
 		}

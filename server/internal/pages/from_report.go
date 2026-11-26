@@ -1,11 +1,19 @@
 package pages
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/prometheus/prometheus/model/labels"
+	"github.com/prometheus/prometheus/promql/parser"
+
+	"picus/internal/config"
+	"picus/internal/redact"
 	"picus/internal/textutil"
 )
 
@@ -28,7 +36,10 @@ type ReportPage struct {
 	Actions         []Recommendation // the report's proposed actions, as the actions block and header recommendations
 	DurationSeconds *int64
 	Peak            *IncidentPeak
+	Threshold       *IncidentThreshold
 	AffectedCount   *int
+	GrafanaURL      string
+	GrafanaSource   *config.ExploreRef
 	Period          *Period
 	ConfirmedBy     string
 	ConfirmedAt     string
@@ -65,9 +76,81 @@ func literalReportTitle(title string) string {
 // the one or two that explain it, few enough to stay on the first screen.
 const reportChartLimit = 3
 
+func reportPromRange(s Source) map[string]any {
+	if s.Kind != "query_promql" || s.State == "error" || s.Truncated || s.Forbidden || s.Expired {
+		return nil
+	}
+	var data map[string]any
+	if json.Unmarshal(s.Result, &data) != nil || data["mode"] != "range" || str(data["query"]) == "" {
+		return nil
+	}
+	return data
+}
+
+// ReportSeriesPeak uses the saved maximum of the first cited, unambiguous range series.
+// The tool may downsample its points, so only use the samples alone when they are complete.
+func ReportSeriesPeak(evidence []EvidenceRow, sources map[string]Source) *IncidentPeak {
+	for _, row := range evidence {
+		s := sources[row.Ref]
+		data := reportPromRange(s)
+		series := list(data["series"])
+		if len(series) != 1 || count(data["omitted_series"]) > 0 || count(data["series_total"]) > 1 || len(list(data["warnings"])) > 0 {
+			continue
+		}
+		line := record(series[0])
+		identity := promChartIdentity(str(data["query"]))
+		metric := cmp.Or(identity.name, labelsOf(line)["__name__"])
+		if metric == "" {
+			continue
+		}
+		value, ok := numberValue(line["max"])
+		if !ok {
+			points := samplesOf(list(line["samples"]))
+			if total, known := numberValue(line["points"]); !known || total != float64(len(points)) {
+				continue
+			}
+			for _, point := range points {
+				if point.value != nil && (!ok || *point.value > value) {
+					value, ok = *point.value, true
+				}
+			}
+		}
+		if ok {
+			unit := cmp.Or(str(line["unit"]), str(data["unit"]), identity.unit, unitOf(s, identity.metric, "series"))
+			if !short(unit, 24) {
+				unit = ""
+			}
+			return &IncidentPeak{Metric: metric, Value: value, Unit: unit, SeriesRef: row.Ref}
+		}
+	}
+	return nil
+}
+
+func grafanaExploreURL(base string, source *config.ExploreRef, query string, window [2]float64) string {
+	if source == nil || source.UID == "" || source.Type == "" || source.OrgID <= 0 || window[0] >= window[1] || query == "" {
+		return ""
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+		return ""
+	}
+	panes, _ := json.Marshal(map[string]any{"picus": map[string]any{
+		"datasource": source.UID,
+		"queries": []map[string]any{{
+			"refId": "A", "datasource": map[string]string{"uid": source.UID, "type": source.Type},
+			"expr": query, "queryType": "range", "range": true,
+		}},
+		"range": map[string]string{"from": strconv.FormatInt(int64(window[0]), 10), "to": strconv.FormatInt(int64(window[1]), 10)},
+	}})
+	u = u.JoinPath("explore")
+	u.RawQuery = url.Values{"schemaVersion": {"1"}, "orgId": {strconv.FormatInt(source.OrgID, 10)}, "panes": {string(panes)}}.Encode()
+	u.Fragment = ""
+	return u.String()
+}
+
 // reportMetricCharts turns the range queries the report cites into time-series charts, in the
 // order the report cites them. Each chart reads the stored query result, marks the incident
-// period, and draws the alert threshold when the query is the alerting metric. A query whose
+// period, and draws the alert threshold when the query matches the alerting signal. A query whose
 // result cannot be plotted (instant, truncated, fewer than two samples) stays evidence only.
 func reportMetricCharts(r ReportPage, sources map[string]Source, lang string) []Block {
 	var highlight json.RawMessage
@@ -81,26 +164,16 @@ func reportMetricCharts(r ReportPage, sources map[string]Source, lang string) []
 	var charts []Block
 	seen := map[string]bool{}
 	for _, row := range r.Evidence {
-		s, ok := sources[row.Ref]
-		if !ok || s.Kind != "query_promql" || s.Truncated || s.Forbidden || s.Expired {
+		source := sources[row.Ref]
+		data := reportPromRange(source)
+		query := str(data["query"])
+		if data == nil || seen[query] {
 			continue
 		}
-		var result struct {
-			Mode   string `json:"mode"`
-			Query  string `json:"query"`
-			Series []struct {
-				Samples [][]any `json:"samples"`
-			} `json:"series"`
-		}
-		if json.Unmarshal(s.Result, &result) != nil || result.Mode != "range" || seen[result.Query] {
-			continue
-		}
-		plottable := slices.ContainsFunc(result.Series, func(line struct {
-			Samples [][]any `json:"samples"`
-		}) bool {
+		plottable := slices.ContainsFunc(list(data["series"]), func(line any) bool {
 			observed := 0
-			for _, point := range line.Samples {
-				if len(point) == 2 && point[1] != nil {
+			for _, point := range samplesOf(list(record(line)["samples"])) {
+				if point.value != nil {
 					observed++
 				}
 			}
@@ -109,18 +182,29 @@ func reportMetricCharts(r ReportPage, sources map[string]Source, lang string) []
 		if !plottable {
 			continue
 		}
-		seen[result.Query] = true
+		seen[query] = true
 		chart := Block{
 			Type: "chart", Kind: "line", Key: fmt.Sprintf("metric-%d", len(charts)+1),
 			Ref: row.Ref, Pick: "series", Highlight: highlight,
 		}
-		identity := promChartIdentity(result.Query)
+		if masked, _ := redact.String(query); masked == query && !strings.Contains(query, redact.Placeholder) {
+			window := rangeWindow(data)
+			if window == [2]float64{} && source.Meta != nil {
+				from, fromOK := timestamp(source.Meta.WindowStart)
+				to, toOK := timestamp(source.Meta.WindowEnd)
+				if fromOK && toOK {
+					window = [2]float64{from, to}
+				}
+			}
+			chart.exploreURL = grafanaExploreURL(r.GrafanaURL, r.GrafanaSource, query, window)
+		}
+		identity := promChartIdentity(query)
 		chart.Title = reportChartTitle(identity, lang)
 		if chart.Title == "" {
 			chart.TitleKey = "pages.panels.metricTrend"
 		}
-		if r.Peak != nil && r.Peak.Threshold != nil && r.Peak.Metric != "" && identity.metric == r.Peak.Metric {
-			chart.ThresholdRef = &Field{Ref: r.ReportRef, Pick: "metric_threshold", Unit: r.Peak.Unit}
+		if t := r.Threshold; t != nil && t.matchesChart(query, identity.metric, list(data["series"])) {
+			chart.ThresholdRef = &Field{Ref: r.ReportRef, Pick: "metric_threshold", Unit: t.Unit}
 		}
 		charts = append(charts, chart)
 		if len(charts) == reportChartLimit {
@@ -136,6 +220,113 @@ func reportMetricCharts(r ReportPage, sources map[string]Source, lang string) []
 		charts[0].Cover = true
 	}
 	return charts
+}
+
+func (t IncidentThreshold) matchesChart(query, metric string, series []any) bool {
+	if t.RuleExpr == "" || len(t.Scope) == 0 || t.Metric != "" && t.Metric != metric {
+		return false
+	}
+	rule, err := parser.ParseExpr(t.RuleExpr)
+	if err != nil {
+		return false
+	}
+	comparison, ok := unwrapPromQL(rule).(*parser.BinaryExpr)
+	if !ok || !comparison.Op.IsComparisonOperator() || comparison.ReturnBool {
+		return false
+	}
+	// A filtering comparison against a number preserves the original vector's values.
+	signal := comparison.LHS
+	if promNumber(comparison.LHS, t.Value) {
+		signal = comparison.RHS
+	} else if !promNumber(comparison.RHS, t.Value) {
+		return false
+	}
+	if signal.Type() != parser.ValueTypeVector {
+		return false
+	}
+	chart, err := parser.ParseExpr(query)
+	if err != nil {
+		return false
+	}
+	for _, line := range series {
+		actual := labelsOf(record(line))
+		for key, value := range t.Scope {
+			if got, exists := actual[key]; exists && got != value {
+				return false
+			}
+		}
+	}
+	// Compare the full parsed expression, or its measured vector with the final alert
+	// comparison removed. The chart must pin the alert's labels in either case.
+	if !scopeReportSignal(chart, t.Scope, false) || !scopeReportSignal(signal, t.Scope, true) {
+		return false
+	}
+	return samePromExpression(chart, signal) || samePromExpression(chart, rule)
+}
+
+// scopeReportSignal checks the chart's exact selectors or specializes the rule to the alert's
+// group. Adding a selector is safe only through operators that evaluate that group independently.
+func scopeReportSignal(expr parser.Expr, scope map[string]string, specialize bool) bool {
+	valid, found := true, false
+	parser.Inspect(expr, func(node parser.Node, path []parser.Node) error {
+		switch n := node.(type) {
+		case *parser.AggregateExpr:
+			slices.Sort(n.Grouping)
+		case *parser.VectorSelector:
+			found = true
+			for key, value := range scope {
+				pinned := false
+				for _, matcher := range n.LabelMatchers {
+					if matcher.Name != key {
+						continue
+					}
+					if !matcher.Matches(value) {
+						valid = false
+						return nil
+					}
+					pinned = pinned || matcher.Type == labels.MatchEqual
+				}
+				if !pinned && (!specialize || !preservesAlertGroup(path, key)) {
+					valid = false
+					return nil
+				}
+				// Once the label is pinned, compatible matchers on it are redundant.
+				n.LabelMatchers = slices.DeleteFunc(n.LabelMatchers, func(m *labels.Matcher) bool { return m.Name == key })
+				n.LabelMatchers = append(n.LabelMatchers, &labels.Matcher{Type: labels.MatchEqual, Name: key, Value: value})
+			}
+		}
+		return nil
+	})
+	return valid && found
+}
+
+func preservesAlertGroup(path []parser.Node, key string) bool {
+	for _, node := range path {
+		switch n := node.(type) {
+		case *parser.AggregateExpr:
+			if n.Op == parser.COUNT_VALUES || slices.Contains(n.Grouping, key) == n.Without {
+				return false
+			}
+		case *parser.BinaryExpr:
+			if n.LHS.Type() == parser.ValueTypeVector && n.RHS.Type() == parser.ValueTypeVector {
+				m := n.VectorMatching
+				if m == nil || slices.Contains(m.MatchingLabels, key) != m.On {
+					return false
+				}
+			}
+		case *parser.Call:
+			switch n.Func.Name {
+			case "rate", "irate", "increase":
+			case "histogram_quantile":
+				if key == "le" {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // reportChartTitle names a chart by what the query measures and for whom: "frontend · P99 延迟",
@@ -222,23 +413,42 @@ func FromReport(r ReportPage, sources map[string]Source, lang string, peakIsWind
 	peak := Item{LabelKey: "pages.metrics.observed", Ref: r.ReportRef, Pick: "metric_peak"}
 	if r.Peak != nil {
 		peak.Unit = r.Peak.Unit
-		if r.Peak.Threshold != nil {
-			peak.Compare = map[string]Field{"threshold": {Ref: r.ReportRef, Pick: "metric_threshold", Unit: peak.Unit}}
-		}
-		peak.LabelKey = "pages.metrics.latest_alert_value"
-		if peakIsWindowMaximum {
+		switch {
+		case r.Peak.SeriesRef != "":
+			peak.LabelKey = ""
+			peak.Label = truncate(reportText(lang, "观测峰值", "觀測峰值", "Observed peak")+" · "+r.Peak.Metric, 32)
+		case peakIsWindowMaximum:
 			peak.LabelKey = "pages.metrics.incident_peak"
+		default:
+			peak.LabelKey = "pages.metrics.latest_alert_value"
 		}
 	}
-	blocks := []Block{callout, {
-		Type: "stats", Key: "metrics", Width: "one-third", Cover: true,
-		Items: []Item{
-			{Label: reportText(lang, "事件时长", "事件時長", "Incident duration"), Ref: r.ReportRef, Pick: "incident_duration_seconds", Unit: "s"},
-			peak,
-			{Label: reportText(lang, "告警阈值", "告警門檻", "Alert threshold"), Ref: r.ReportRef, Pick: "metric_threshold", Unit: peak.Unit},
-			{Label: reportText(lang, "受影响服务", "受影響服務", "Affected services"), Ref: r.ReportRef, Pick: "affected_service_count"},
-		},
-	}}
+	threshold := Item{Label: reportText(lang, "告警阈值", "告警門檻", "Alert threshold"), Ref: r.ReportRef, Pick: "metric_threshold"}
+	if r.Threshold != nil {
+		threshold.Unit = r.Threshold.Unit
+		if r.Peak != nil && r.Peak.SeriesRef == "" {
+			peak.Compare = map[string]Field{"threshold": {Ref: threshold.Ref, Pick: threshold.Pick, Unit: threshold.Unit}}
+		}
+	}
+	items := []Item{
+		{Label: reportText(lang, "事件时长", "事件時長", "Incident duration"), Ref: r.ReportRef, Pick: "incident_duration_seconds", Unit: "s"},
+		peak,
+		threshold,
+		{Label: reportText(lang, "受影响服务", "受影響服務", "Affected services"), Ref: r.ReportRef, Pick: "affected_service_count"},
+	}
+	var reportData map[string]any
+	_ = json.Unmarshal(sources[r.ReportRef].Result, &reportData)
+	items = slices.DeleteFunc(items, func(item Item) bool {
+		_, ok := numberValue(reportData[item.Pick])
+		return !ok
+	})
+	if len(items) == 0 {
+		callout.Width = "full"
+	}
+	blocks := []Block{callout}
+	if len(items) > 0 {
+		blocks = append(blocks, Block{Type: "stats", Key: "metrics", Width: "one-third", Cover: true, Items: items})
+	}
 	blocks = append(blocks, reportMetricCharts(r, sources, lang)...)
 	if r.TopologyRef != "" && r.TopologyCenter != "" {
 		blocks = append(blocks, Block{Type: "topology", Key: "topology", Width: "two-thirds",

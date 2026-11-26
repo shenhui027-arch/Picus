@@ -739,6 +739,9 @@ func (r *resolver) chart(b Block, s Source, data map[string]any, metrics *[]char
 		}
 		out["highlight"] = resolved
 	}
+	if state == "ok" && b.exploreURL != "" {
+		out["explore_url"] = b.exploreURL
+	}
 	return out, clipped, state, nil
 }
 
