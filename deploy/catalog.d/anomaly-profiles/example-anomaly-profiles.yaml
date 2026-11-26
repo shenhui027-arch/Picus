@@ -1,0 +1,19 @@
+# 异常检测参数的现场补充示例。内容全是注释，不会生效；照着改、去掉注释即可。
+#
+# 每类指标（category：latency、error_rate、saturation、backlog）一份，按 category 合并、只改写出的项。
+# 同类的异常告警规则与调查里的检测器共用这份参数：detect.for 同时是检测器的持续时长，
+# detect.absolute_min 同时是检测器的绝对下限；onset 段只影响检测器。
+#   baseline.window / quantile     日基线：quantile_over_time(quantile, 值[window] offset exclude_recent)
+#   baseline.exclude_recent        基线不含最近这段，正在发生的异常不会抬高自己的基线（不小于 detect.for）
+#   baseline.min_coverage          基线窗口里有数据的比例低于它不告警（刚上线、极稀疏的序列）
+#   seasonal.weekly / window       与上周同时段比（offset 1w），两者都超才告警
+#   detect.ratio                   当前值要超过 基线 × ratio
+#   detect.new_normal_after        偏离持续超过它视为发版后的新常态，不再告警（0 关闭）
+#   exclude_metrics                本类拒绝的指标名通配（只追加）：0/1 状态、有物理上限的量
+#
+# 例：业务没有周期性，延迟只和昨天比；错误率的下限放宽到 5%。
+#
+# - category: latency
+#   seasonal: {weekly: false}
+# - category: error_rate
+#   detect: {absolute_min: 0.05}

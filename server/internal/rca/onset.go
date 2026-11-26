@@ -94,6 +94,15 @@ type OnsetOptions struct {
 	MinRequests float64       // requests in the judged stretch below which an error rate is Insufficient
 	MinBaseline time.Duration // baseline shorter than this is Insufficient
 	Smoothing   time.Duration // latency rate window whose repeated observations share one burst of evidence
+	// MinValue is the absolute floor an upward deviation must also exceed, in the metric's own unit
+	// (seconds, ratio...): the anomaly rule pack's detect.absolute_min (anomaly.OnsetOptions), so the
+	// detector and the alert agree on what is too small to matter. Zero means none.
+	// TODO(codex): 在 onsetSustained、onsetRuns（进而 onsetIntermittent）判定"超出阈值"的地方追加条件：
+	//   方向为 up 且 MinValue > 0 时，该点的原始值必须 > MinValue 才算异常点（values 已经过 onsetPrepare，
+	//   原始值用 onsetRaw(kind, values[i])；错误率的 values 就是比例本身）；down 方向不受影响。
+	//   onsetSustained / onsetRuns 目前不带 kind 或 opt 的就补参数，调用处一并改。onsetOptions 不填默认值（0 保持 0），
+	//   现有调用方行为不变。补单测：同一序列 MinValue=0 判 anomalous，MinValue 高于峰值判 normal。
+	MinValue float64
 }
 
 const (

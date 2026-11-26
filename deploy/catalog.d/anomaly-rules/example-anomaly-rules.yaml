@@ -1,0 +1,22 @@
+# 异常检测规则的现场补充示例。内容全是注释，不会生效；照着改、去掉注释即可。
+#
+# 按 name 合并。内置规则可改 enabled、severity、title、summary、description、weekly、volume.min 和 detect 的单项；
+# 信号（signal）、类别、运行形态固定，要换写法请新建一条并停用内置的。
+# 新规则按运行形态写（service、host、container、pod、process、component），不要写某个具体服务：
+#   signal.expr 按 signal.by 聚合成每个对象一个瞬时值；volume 是同标签的流量守卫，低于 min 不判。
+# 0/1 状态、磁盘这类有物理上限的量不适合，校验会拒绝；磁盘写满继续用 predict_linear 的静态规则。
+#
+# 例：停用容器限流的异常规则；新增裸进程的 CPU 饱和度。
+#
+# - name: container_cpu_throttling
+#   enabled: false
+# - name: process_cpu_saturation
+#   category: saturation
+#   form: process
+#   title: 进程 CPU 占用
+#   source: {kind: dialect, name: process_exporter}
+#   signal:
+#     expr: sum by (groupname) (rate(namedprocess_namegroup_cpu_seconds_total[5m]))
+#     by: [groupname]
+#     unit: number
+#   detect: {absolute_min: 0.5}

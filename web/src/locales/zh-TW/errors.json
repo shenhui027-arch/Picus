@@ -226,7 +226,8 @@
     "ruler_rejected": "規則沒有儲存：Ruler 拒絕了請求（{{detail}}）",
     "ruler_restore_failed": "規則沒有儲存，也沒能恢復 Ruler 中的上一份規則組（{{detail}}）；Ruler 裡的規則可能與已儲存的不一致",
     "ruler_unreachable": "規則沒有儲存：連不上 Ruler（$t(errors:connection.{{reason}})）",
-    "ruler_url_invalid": "規則沒有儲存：Ruler 配置介面地址不合法"
+    "ruler_url_invalid": "規則沒有儲存：Ruler 配置介面地址不合法",
+    "anomaly_invalid": "異常檢測規則無法生成：{{detail}}"
   },
   "knowledge": {
     "repo_name_invalid": "名稱不能為空，不能含控制字元，也不能太長",

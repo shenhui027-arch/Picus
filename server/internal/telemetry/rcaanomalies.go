@@ -1079,6 +1079,11 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 	if q := byID["scopes"]; q != nil && q.queried && q.err == nil {
 		body.Ambiguous = rcaScopeConflicts(rcaMetricScopes(*q, inScope))
 	}
+	// TODO(codex): 检测参数改读异常检测目录（与告警规则同一份）：options 按指标种类取
+	//   anomaly.OnsetOptions(kind)，再设 FaultStart/FaultEnd；下面 metric/errorMetric/饱和度各处原本共用的
+	//   options 改为各自按 kind 取（错误率用 rca.MetricErrorRate，延迟 rca.MetricLatency，饱和度 rca.MetricSaturation）。
+	//   1374 行的 lookback 用 anomaly.OnsetOptions(rca.MetricLatency).Backtrack。内置参数与 rca 常量一致，
+	//   rca_test / rcascope_test 的现有断言应不变。
 	options := rca.DefaultOnsetOptions()
 	options.FaultStart = fault.start
 	options.FaultEnd = fault.end

@@ -28,7 +28,7 @@ func (s *Service) Register(r *httpapi.Router) {
 // Rule is one alert rule as the console lists it.
 type Rule struct {
 	Key              string                  `json:"key"`
-	Source           string                  `json:"source"` // "builtin", "custom" or "external"
+	Source           string                  `json:"source"` // "builtin", "custom", "anomaly" or "external"
 	CatalogSource    string                  `json:"catalog_source,omitempty"`
 	CatalogLayers    []string                `json:"catalog_layers"`
 	Version          int                     `json:"version"`
@@ -51,6 +51,34 @@ type Rule struct {
 	Incidents        []incidents.IncidentRef `json:"incidents"`
 	UpdatedAt        *time.Time              `json:"updated_at"`
 	UpdatedBy        *string                 `json:"updated_by"`
+	// Anomaly holds the parameters of a rule of the anomaly pack (source "anomaly"), read-only in the
+	// console; nil for every other source.
+	Anomaly *AnomalyInfo `json:"anomaly,omitempty"`
+}
+
+// AnomalyInfo is what the console shows of an anomaly rule. It is toggled through the catalog API
+// (PUT /api/v1/catalog/anomaly-rules/entries/{rule} with {name, enabled}), not through this list.
+type AnomalyInfo struct {
+	Rule           string   `json:"rule"`     // anomaly-rules key
+	Category       string   `json:"category"` // latency, error_rate, saturation, backlog
+	Form           string   `json:"form"`
+	Family         string   `json:"family,omitempty"`
+	Title          string   `json:"title"`
+	Signal         string   `json:"signal"` // Signal.Expr
+	By             []string `json:"by"`
+	Unit           string   `json:"unit"`
+	BaselineWindow string   `json:"baseline_window"` // Prometheus duration, e.g. 1d
+	Quantile       float64  `json:"quantile"`
+	ExcludeRecent  string   `json:"exclude_recent"`
+	MinCoverage    float64  `json:"min_coverage"`
+	Weekly         bool     `json:"weekly"`
+	WeeklyWindow   string   `json:"weekly_window,omitempty"`
+	Ratio          float64  `json:"ratio"`
+	AbsoluteMin    float64  `json:"absolute_min"`
+	VolumeMin      *float64 `json:"volume_min"` // nil without a volume guard
+	NewNormalAfter string   `json:"new_normal_after,omitempty"`
+	// Records are the recording rules the alert reads (anomaly.RecordName), for "在指标中查看".
+	Records map[string]string `json:"records"`
 }
 
 type loadError struct {
@@ -112,6 +140,12 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	if value != nil {
 		rules = value.rules
 	}
+	// TODO(codex): 列出异常规则：对 anomaly.Active().Rules 每条（含停用的）生成一个 Rule：Key "anomaly:"+规则名，
+	//   Source "anomaly"，Name anomaly.AlertName，Expr/For/Labels/Annotations 取 anomaly.Generate 里该条告警，
+	//   Group anomaly.GroupName，Enabled，State/Health/LastEvaluation/FiringCount 从 groups 里同组同名告警读
+	//   （停用为 "disabled"），Incidents 用 firing[告警名]，Anomaly 填 AnomalyInfo（Records 填 Part* → 记录名）。
+	//   版本信息用 catalogedit.LatestVersions(ctx, s.pool, anomaly.RulesDir)。merge() 里来自 anomaly.GroupName
+	//   组的告警不能再当成 builtin/external 重复列出。CatalogSource/CatalogLayers 按 anomaly-rules 的层填。
 	items := merge(groups, rules, versions, d.Mode, firing)
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"items": items, "total": len(items), "editable": editable, "readonly_reason": reason,

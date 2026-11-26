@@ -28,6 +28,7 @@ import (
 	"github.com/prometheus/prometheus/promql/parser"
 	"gopkg.in/yaml.v3"
 
+	"picus/internal/anomaly"
 	"picus/internal/catalog"
 	"picus/internal/config"
 	"picus/internal/httpapi"
@@ -74,6 +75,8 @@ func New(pool *pgxpool.Pool, rules Rules, incidentService Incidents, cfg config.
 	source := cfg.Component
 	s.source.Store(&source)
 	activeService.Store(s)
+	// A change of the anomaly catalogs (anomaly-profiles, anomaly-rules) is delivered the same way.
+	anomaly.UsePublisher(s.publish)
 	return s
 }
 
@@ -222,6 +225,7 @@ func (s *Service) probeMimir(ctx context.Context, source config.Component, base 
 }
 
 func customGroup(g v1.RuleGroup, mode string) bool {
+	// TODO(codex): 异常规则组 anomaly.GroupName 也是 Picus 写的：非 bundled 模式改为 isPicusGroup(g.Name)。
 	if mode == "bundled" {
 		return filepath.Base(g.File) == fileName
 	}
@@ -237,6 +241,13 @@ func (s *Service) publish(ctx context.Context) error {
 		return refuse(http.StatusBadGateway, "ruler_probe_failed", "无法确认外接 Prometheus 是否为 Mimir，规则没有保存；请稍后重试，或在 application.yaml 的 alerting.rules.ruler_url 显式填写 Ruler 地址", nil)
 	}
 	value := activeRules.Load()
+	// TODO(codex): 异常规则包与自定义规则一起下发：
+	//   - value 为 nil 时不能直接 return：异常规则仍要下发（value 为 nil 当作没有自定义规则）。
+	//   - anomalyGroup() 取当前异常组；checkNames 同时检查异常告警名不与内置（非 Picus 组）规则重名。
+	//   - bundled：写入 renderFile(自定义组, 异常组)；confirmLoaded 的期望条数 = 自定义启用数 + 异常告警数。
+	//   - ruler：publishRuler 之后再对异常组做同样的"读旧 → POST/DELETE → 回读比对 → 失败回滚"
+	//     （把 publishRuler 按组名参数化，rulerRequest 的 groupName 也改成参数）；任一组失败要把两组都恢复。
+	//   - file：仍然 return nil（Edge 经 ManagedContent 取两组文件）。
 	if value == nil {
 		return nil
 	}
@@ -442,6 +453,7 @@ func (r *driftResult) addDifference(difference string) {
 	r.State = "drifted"
 }
 
+// TODO(codex): Ruler 模式也要读回 anomaly.GroupName 组并比对（同 fileDrift 的异常组比对），两组结果合并。
 func (s *Service) drift(ctx context.Context, d delivery) driftResult {
 	unlock := catalog.Lock(Dir)
 	value := activeRules.Load()
@@ -488,6 +500,9 @@ func (s *Service) fileDrift(ctx context.Context, value *ruleCatalog, groups []v1
 		}
 	}
 
+	// TODO(codex): 异常组单独比对：对 group.Name == anomaly.GroupName 的组，与 anomalyGroup() 生成的期望比
+	//   （记录规则按 Record 名比 expr，告警规则同 compareRules）；当前 compareRules 把 Record 一律算"多出"，
+	//   不能直接混进 picus-custom 的比对。差异文字加前缀"异常规则 "。
 	want := expectedRuleGroup(value)
 	var actual []rulefmt.Rule
 	missingKeepFiringFor := make(map[int]bool)
@@ -718,6 +733,7 @@ func (s *Service) reload(ctx context.Context) error {
 	return reloadFailed(detail)
 }
 
+// TODO(codex): want 包含异常组的告警条数；只按文件名计数已经覆盖两组（同一文件）。
 func (s *Service) confirmLoaded(ctx context.Context, want int) error {
 	groups, err := s.rules.AlertRules(ctx)
 	if err != nil {

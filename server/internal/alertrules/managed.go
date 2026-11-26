@@ -7,6 +7,7 @@ import (
 )
 
 // fileContent is the rule file the file delivery offers: the enabled custom rules, or an empty file.
+// TODO(codex): 改为 renderFile(自定义组, anomalyGroup()) 现算，含异常规则组（见 anomaly.go）。
 func fileContent() ([]byte, error) {
 	unlock := catalog.Lock(Dir)
 	value := activeRules.Load()

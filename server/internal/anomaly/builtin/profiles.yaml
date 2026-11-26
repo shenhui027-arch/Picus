@@ -1,0 +1,59 @@
+# 异常检测参数：每类指标一份，同类的异常规则与调查里的检测器（rca.DetectOnset）共用。
+# 现场在 catalog.d/anomaly-profiles/ 按 category 覆盖单项；规则可在 anomaly-rules/ 里再覆盖 detect 的单项。
+#
+# 判定（见 server/internal/anomaly/doc.go）：
+#   当前值 > max(日基线, 上周同时段基线) × ratio，且 > absolute_min，且基线窗口覆盖率 ≥ min_coverage，
+#   持续 for；偏离持续超过 new_normal_after 视为发版后的新常态，不再告警。
+# 日基线 = quantile_over_time(quantile, 值[window] offset exclude_recent)。
+# onset 段只给调查检测器用；for、absolute_min 两者共用。内置 onset 值与 rca 的常量一致，
+# 前三类的 for 也等于 rca 的 Sustain（2m），调查的既有行为不变；backlog 不对应独立的检测器种类，可另设。
+- category: latency
+  onset_kind: latency
+  severity: warning
+  baseline: {window: 1d, quantile: 0.95, exclude_recent: 30m, min_coverage: 0.5}
+  # 延迟随业务量有明显的日内与周内起伏，和上周同时段比可去掉例行高峰。
+  seasonal: {weekly: true, window: 1h}
+  detect: {for: 2m, ratio: 1.5, absolute_min: 0.2, new_normal_after: 6h}
+  onset: {threshold: 3.5, backtrack: 15m, min_baseline: 5m, min_requests: 30}
+  exclude_metrics: [up, '*_up', '*_info', '*_timestamp_seconds', '*_last_seen']
+
+- category: error_rate
+  onset_kind: error_rate
+  severity: critical
+  baseline: {window: 1d, quantile: 0.95, exclude_recent: 30m, min_coverage: 0.5}
+  # 错误率通常没有周期，平时接近 0，ratio 再大也靠 absolute_min 兜住。
+  seasonal: {weekly: false, window: 0s}
+  detect: {for: 2m, ratio: 3, absolute_min: 0.02, new_normal_after: 6h}
+  onset: {threshold: 3.5, backtrack: 15m, min_baseline: 5m, min_requests: 30}
+  exclude_metrics: [up, '*_up', '*_info', '*_timestamp_seconds', '*_last_seen']
+
+- category: saturation
+  onset_kind: saturation
+  severity: warning
+  baseline: {window: 1d, quantile: 0.95, exclude_recent: 30m, min_coverage: 0.5}
+  seasonal: {weekly: true, window: 1h}
+  # 单位因指标而异（每核负载、限流比例），absolute_min 由每条规则自己写。
+  # for 与调查检测器的 Sustain 共用，保持 rca 的 2m；更容易抖动的信号在规则里把 for 调长。
+  detect: {for: 2m, ratio: 1.5, new_normal_after: 6h}
+  onset: {threshold: 3.5, backtrack: 15m, min_baseline: 5m, min_requests: 30}
+  # 有物理上限、要算多久写满的量（磁盘、卷、inode）继续用 predict_linear 的静态规则（deploy/config/rules/host.yml）。
+  exclude_metrics:
+    - up
+    - '*_up'
+    - '*_info'
+    - '*_timestamp_seconds'
+    - '*_last_seen'
+    - 'node_filesystem_*'
+    - 'kubelet_volume_stats_*'
+    - 'system_filesystem_*'
+    - '*_disk_free*'
+
+- category: backlog
+  # 积压是原始计数的仪表盘量，按 saturation 判断。
+  onset_kind: saturation
+  severity: warning
+  baseline: {window: 1d, quantile: 0.95, exclude_recent: 30m, min_coverage: 0.5}
+  seasonal: {weekly: true, window: 1h}
+  detect: {for: 5m, ratio: 2, new_normal_after: 6h}
+  onset: {threshold: 3.5, backtrack: 15m, min_baseline: 5m, min_requests: 30}
+  exclude_metrics: [up, '*_up', '*_info', '*_timestamp_seconds', '*_last_seen']
