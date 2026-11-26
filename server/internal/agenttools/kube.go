@@ -72,7 +72,7 @@ type kubeListDigest struct {
 }
 
 func (t *toolset) queryKube() agent.Tool {
-	out := tool("query_kube",
+	out := tool("query_kube", "K8s", []string{"Kubernetes", "集群", "容器", "Pod", "kubectl"},
 		brief("要查 Kubernetes 集群、节点、工作负载、Pod 的状态或 Pod 日志时用：返回只读的对象列表、详情和事件。"),
 		"只读排查 Kubernetes 的 Pod 重启、CrashLoopBackOff、OOMKilled、启动或拉镜像失败、节点异常和副本不足。找异常 Pod 用 list pods health=unhealthy，状态、重启次数、上次终止原因和退出码看 list pods 或 get pod。"+
 			"overview 的 truncated 列出的资源已达读取上限，数量是下限，健康汇总和异常列表不完整。列表看 total 和 returned，未列全就加 namespace、q 等过滤。truncated=true 表示结果被截断。"+

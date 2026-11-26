@@ -118,6 +118,8 @@ func skillTools(c catalog, states map[string]state, run func(context.Context, au
 	}
 	tool := agent.Tool{
 		Name:        loadSkillTool,
+		Category:    "技能",
+		Tags:        []string{"排查手册", "技能正文", "skill", "runbook"},
 		Description: loadSkillDescription,
 		Brief:       "按名称加载系统提示里列出的技能，返回它的步骤正文。",
 		Resident:    []string{agent.RoleAssistant, agent.RoleInvestigation},

@@ -56,6 +56,11 @@ type Tool struct {
 	// model when to use it and what it returns, enough to tell it from its neighbours and load it
 	// by name. No parameters or usage details; those are in Description.
 	Brief string
+	// Category groups the tool for search_tools and the loadable list: what it reads (metrics,
+	// logs, traces, topology, database, kubernetes, code, knowledge) or an MCP server's name.
+	Category string
+	// Tags are extra search words (synonyms, English and Chinese names) for search_tools.
+	Tags []string
 	// Resident lists the roles (RoleAssistant, RoleInvestigation) whose runs get the tool in full
 	// on every turn. A run playing either role without being listed here sees only the Brief and
 	// loads the tool with load_tools when it needs it; a run playing no role gets every tool in full.

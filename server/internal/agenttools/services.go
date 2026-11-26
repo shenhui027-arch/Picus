@@ -23,7 +23,7 @@ const serviceOverviewSchema = `{
 }`
 
 func (t *toolset) getServiceOverview() agent.Tool {
-	return tool("get_service_overview",
+	return tool("get_service_overview", "应用性能", []string{"服务健康", "故障总览", "service health", "RED"},
 		brief("要看各服务现在是否健康时用：返回健康状态、请求量、错误率、P99 和下游依赖的状态。", agent.RoleAssistant, agent.RoleInvestigation),
 		"调查起步时查服务当前健康和异常下游。services 是有调用链的服务，含状态和原因、rps（次/秒）、error_rate（0–1）、p99_seconds（秒）、实例数和下游状态。"+
 			"状态 ok 正常，degraded 降级，down 故障，idle 无近期请求，unknown 指标停更或缺失。无请求时错误率和延迟为 null。warnings 说明指标缺失。"+

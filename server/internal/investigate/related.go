@@ -650,6 +650,8 @@ func checkRelated(args json.RawMessage, steps []agent.Step, run *concurrentRun) 
 func (m *Module) concurrentAlertsTool(inc incidents.Incident, began time.Time, run *concurrentRun, base *followupBase) agent.Tool {
 	return agent.Tool{
 		Name:        concurrentTool,
+		Category:    "事件",
+		Tags:        []string{"同期告警", "关联事件", "concurrent alerts", "correlation"},
 		Brief:       "列出这次故障前后的同期告警和事件：故障组内与组外、拓扑关系、关联原因、是否反复自愈。",
 		Description: "列出故障窗口内的同期告警，明细分组内（in_group）和组外（outside），按开始时间排序。其余组外告警按类列在 outside_categories。传 category（如 C2）查看最近结果中该类的明细，沿用原窗口；before_minutes / after_minutes 可放宽窗口。",
 		Schema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{

@@ -35,7 +35,7 @@ const restartsSchema = `{
 }`
 
 func (t *toolset) getRestarts() agent.Tool {
-	return tool("get_restarts",
+	return tool("get_restarts", "主机", []string{"进程重启", "崩溃", "restart", "systemd", "OOM"},
 		brief("要确认服务、容器、Pod 或进程在某段时间里是否挂过、被自动拉起过时用：返回重启记录（挂掉时间、拉起时间、原因）；不说明现在是否在运行。"),
 		"查告警前后 systemd 服务、容器、Pod 容器或无守护的监听进程的停止和拉起，即使几秒内恢复。当前状态查指标、存活检查或服务状态。"+
 			"down_at 是停止时间，up_at 是拉起时间（可能缺失），downtime_seconds 是中断秒数。reason 含 exit-code（非零退出）、signal（信号终止）、core-dump、oom-kill、watchdog、timeout、start-limit-hit（放弃拉起）、success（正常退出）、stopped（被停止），结合退出码和信号判断。"+

@@ -51,7 +51,9 @@ func ActionStatus(reader ActionReader, origin actions.Origin, incidentID int64) 
 		shows, cut = "退出码（不含输出）。", ""
 	}
 	return agent.Tool{
-		Name: "get_action_status",
+		Name:     "get_action_status",
+		Category: "处置",
+		Tags:     []string{"审批状态", "执行结果", "approval", "remediation"},
 		Description: "查询" + where + "里提出的处置动作（审批单）现在怎样了：是否批准、是否执行、成功或失败、失败原因（设备离线、超时、退出码非零等）、" + shows +
 			"何时用：动作执行完、收到结果通知后，或用户问处置有没有生效时；查到执行成功后，还要再查相关指标或日志核实问题是否真的解决；结果未知时不能当作成功或失败，要先查证。参数：action_id 查一张；不填列出最近几张。" + cut,
 		Brief:    "查询本对话或本次调查提出的处置动作的审批与执行结果。",

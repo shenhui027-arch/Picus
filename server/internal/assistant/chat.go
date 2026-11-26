@@ -809,7 +809,7 @@ func toolNote(steps []agent.Step) string {
 			}
 			continue
 		}
-		if (s.Kind != agent.StepTool && s.Kind != agent.StepDelegate) || s.Status != agent.StepOK || s.Name == agent.LoadToolsName || len(notes) >= maxToolNotes {
+		if (s.Kind != agent.StepTool && s.Kind != agent.StepDelegate) || s.Status != agent.StepOK || s.Name == agent.LoadToolsName || s.Name == agent.SearchToolsName || len(notes) >= maxToolNotes {
 			continue
 		}
 		note := s.Name

@@ -47,7 +47,7 @@ const similarSchema = `{
 }`
 
 func (t *toolset) similarIncidents() agent.Tool {
-	tool := knowledgeTool(SimilarIncidentsName,
+	tool := knowledgeTool(SimilarIncidentsName, "事件", []string{"历史故障", "相似案例", "incident history", "similarity"},
 		brief("调查开始时找与这次事件相似的历史：人确认过的根因、被人否定过的结论和复盘案例。", agent.RoleInvestigation),
 		"按告警名、服务、标签和事件标题，在知识库的历史案例里找与这次事件最相近的几条：人确认过的调查结论（confirmed）、被人否定过的调查结论及更正（rejected）、事件复盘（postmortem）。"+
 			"每条给出类型、标题、所属事件、匹配上的特征和内容。历史案例只是参考线索，可以作为假设来源，但根因的依据不能只有它们，必须用本次的指标、日志、调用链核对。"+

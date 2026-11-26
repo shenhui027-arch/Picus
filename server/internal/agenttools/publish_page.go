@@ -29,7 +29,9 @@ const maxPublishRejections = 3
 func PublishPage(publish func(context.Context, auth.User, pages.Draft, []agent.Step) (pages.Receipt, []pages.Issue, error)) agent.Tool {
 	return agent.Tool{
 		Name: PublishPageName, Source: "builtin", MinRole: "viewer",
-		Brief: "用已有依据发布报告，或为本会话已发布的报告追加版本。",
+		Category: "报告",
+		Tags:     []string{"报告发布", "页面版本", "report", "publish"},
+		Brief:    "用已有依据发布报告，或为本会话已发布的报告追加版本。",
 		Description: "用已有依据发布固定模板。用户要求修改、刷新或按新时间范围重新发布已有报告时，先取得更新后的依据，再提交本会话原发布回执中的 page_id，追加同一页的新版本。" +
 			"新问题或用户要求另建报告时省略 page_id。只可修订本会话发布且你有权编辑的页面；目标不明确时先向用户确认。" +
 			"bindings 填槽位到引用号的映射，或给 refs 自动配位。用户选定模板时提交该 template_key，否则省略时用通用分析。" +

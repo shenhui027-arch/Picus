@@ -124,10 +124,8 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 		if _, ok := r.tools[p.Name]; !ok {
 			continue
 		}
-		if coordinator.waiting(p.Name) {
-			// Its result opens the run, so the model has it in full to call again.
-			coordinator.loaded[p.Name] = true
-		}
+		// Its result opens the run, so the model has it in full to call again.
+		coordinator.loadTool(p.Name)
 		reply, _, stop := r.callTool(coordinator, llm.ToolCall{ID: fmt.Sprintf("prefetch_%d", i+1), Name: p.Name, Arguments: p.Arguments})
 		if p.Tool != nil {
 			delete(r.tools, p.Name)
@@ -229,6 +227,7 @@ type loop struct {
 	tools       []string        // names from run.tools this agent may call
 	declared    map[string]bool // of tools, those given by declaration only until loaded; nil when all are in full
 	loaded      map[string]bool // of declared, those loaded so far
+	searchIndex *toolIndex      // initial loadable tools, coordinator only
 	specialists []specialist    // on offer through delegate_task; coordinator only
 	final       *FinalTool      // coordinator only
 
@@ -346,6 +345,9 @@ func (r *run) specs(l *loop) []llm.ToolSpec {
 	if len(l.declared) > 0 {
 		specs = append(specs, loadToolsSpec())
 	}
+	if l.hasLoadable() {
+		specs = append(specs, searchToolsSpec())
+	}
 	if len(l.specialists) > 0 {
 		description, schema := delegateSpec(l.specialists)
 		specs = append(specs, llm.ToolSpec{Name: delegateToolName, Description: description, Schema: schema})
@@ -357,8 +359,8 @@ func (r *run) specs(l *loop) []llm.ToolSpec {
 }
 
 // loop runs one agent until it stops calling tools, its final tool passes its check, or the run has
-// to end. The system prompt stays the same for every turn of the loop; the tools only grow, by what
-// the model loads.
+// to end. The system prompt stays the same for every turn of the loop; loading exposes additional
+// tools, and search_tools is offered while there are tools left to load.
 func (r *run) loop(l *loop) outcome {
 	lastText := ""
 	for {
@@ -511,6 +513,11 @@ func (r *run) loop(l *loop) outcome {
 				var refused bool
 				if reply, stop, refused = r.refuseClosing(l, call); !refused {
 					reply, stop = r.loadTools(l, call)
+				}
+			case l.searchIndex != nil && call.Name == SearchToolsName:
+				var refused bool
+				if reply, stop, refused = r.refuseClosing(l, call); !refused {
+					reply, stop = r.searchTools(l, call)
 				}
 			default:
 				reply, done, stop = r.callTool(l, call)
@@ -789,7 +796,7 @@ func (r *run) prepare(l *loop, call llm.ToolCall) (p *pending, reply llm.Message
 	tool, inRun := r.tools[call.Name]
 	if !inRun || !l.allows(call.Name) || call.Name == readResultToolName {
 		hint := ""
-		if len(l.declared) > 0 {
+		if l.hasLoadable() {
 			hint = msgLoadableHint
 		}
 		reply.Text, reply.IsError = fmt.Sprintf(msgNoSuchTool, call.Name, strings.Join(r.available(l), "、"), hint), true
@@ -841,7 +848,7 @@ func (r *run) concurrent(l *loop, calls []llm.ToolCall) bool {
 		switch {
 		case l.final != nil && call.Name == l.final.Name,
 			len(l.specialists) > 0 && call.Name == delegateToolName,
-			call.Name == LoadToolsName, call.Name == readResultToolName:
+			call.Name == LoadToolsName, call.Name == SearchToolsName, call.Name == readResultToolName:
 			return false
 		}
 		if tool, ok := r.tools[call.Name]; ok && (!tool.ReadOnly || tool.RunWithSteps != nil) {

@@ -27,7 +27,7 @@ const hostSecuritySchema = `{
 }`
 
 func (t *toolset) getHostSecurity() agent.Tool {
-	return tool("get_host_security",
+	return tool("get_host_security", "主机", []string{"安全状态", "主机审计", "security"},
 		brief("调查主机的安全、故障、异常或恶意程序隐患时用，可查看证据和修复建议。"),
 		"查询主机安全规则的扫描结果，隐患按 critical、high、medium、low 从重到轻排列。"+
 			"change 为 found 表示检测到了异常，new 表示基线没有这一项，changed 表示指纹与基线不同。"+

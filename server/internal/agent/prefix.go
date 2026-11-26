@@ -13,45 +13,46 @@ import (
 // of the model, the selected resident tools and the data seen during the investigation.
 func DefinitionHash(req Request, instructions string) string {
 	type definition struct {
-		Description, Brief string
-		Schema             any
+		Description, Brief, Category string
+		Tags                         []string
+		Schema                       any
 	}
 	tools := map[string]definition{}
-	add := func(name, description, brief string, schema json.RawMessage) {
+	add := func(name, description, brief, category string, tags []string, schema json.RawMessage) {
 		var value any
 		dec := json.NewDecoder(strings.NewReader(string(schema)))
 		dec.UseNumber()
 		if err := dec.Decode(&value); err != nil {
 			value = string(schema)
 		}
-		tools[name] = definition{description, brief, value}
+		tools[name] = definition{description, brief, category, tags, value}
 	}
 	var allowed []Tool
 	for _, tool := range req.Tools {
 		if req.User.Can(tool.MinRole) {
 			allowed = append(allowed, tool)
-			add(tool.Name, tool.Description, tool.brief(), tool.Schema)
+			add(tool.Name, tool.Description, tool.brief(), tool.Category, tool.Tags, tool.Schema)
 		}
 	}
 	if len(allowed) > 0 {
-		for _, spec := range []llm.ToolSpec{readResultSpec(), loadToolsSpec()} {
-			add(spec.Name, spec.Description, "", spec.Schema)
+		for _, spec := range []llm.ToolSpec{readResultSpec(), loadToolsSpec(), searchToolsSpec()} {
+			add(spec.Name, spec.Description, "", "", nil, spec.Schema)
 		}
 	}
 	offered, _ := offeredSpecialists(allowed)
 	if len(offered) > 0 {
 		description, schema := delegateSpec(offered)
-		add(delegateToolName, description, "", schema)
+		add(delegateToolName, description, "", "", nil, schema)
 	}
 	if req.Final != nil {
-		add(req.Final.Name, req.Final.Description, "", req.Final.Schema)
+		add(req.Final.Name, req.Final.Description, "", "", nil, req.Final.Schema)
 	}
 	content, _ := json.Marshal(struct {
 		Templates   []string
 		Specialists []specialist
 		Tools       map[string]definition
 	}{[]string{promptRules, promptCoordinator, promptDelegation, promptFinal, promptSpecialistTail,
-		promptLoadable, promptNowTemplate, prefetchIntro, msgClosing, msgClosingRefused, instructions}, offered, tools})
+		promptLoadable, promptLoadableCategories, promptNowTemplate, prefetchIntro, msgClosing, msgClosingRefused, instructions}, offered, tools})
 	return fmt.Sprintf("%x", sha256.Sum256(content))
 }
 

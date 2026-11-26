@@ -80,6 +80,8 @@ func ProposeAction(proposer ActionProposer, origin actions.Origin, max int, inci
 	filed := 0
 	return agent.Tool{
 		Name:          "propose_action",
+		Category:      "处置",
+		Tags:          []string{"审批单", "处置候选", "approval", "remediation"},
 		FilesApproval: true,
 		Description: "提出一个处置动作的候选，交给人审批。这个工具只创建一张待审批单，不会执行任何东西：只有" + approver + "有权限的人在审批页批准后，动作才经设备上的 Edge 执行。" +
 			"这就是你在平台上做处置的方式：你不能直接改动主机，但可以用它提出动作，不要说自己没有这个能力。" +

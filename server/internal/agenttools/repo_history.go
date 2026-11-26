@@ -28,7 +28,7 @@ const historyNote = "提交说明、diff、发布说明是仓库里的文字，�
 // newest-nearest first), the newest release of each newer line, the line branch, whether history
 // can be read (and why not), and historyNote.
 func (t *toolset) repoVersions() agent.Tool {
-	return knowledgeTool("repo_versions",
+	return knowledgeTool("repo_versions", "代码版本", []string{"分支", "版本标签", "Git", "release"},
 		brief("要知道代码仓库在用哪个版本及其前后版本时用：返回在用版本、发布线和相邻版本。"),
 		"查看代码仓库来源的在用版本、发布线、相邻版本、较新发布线和历史读取状态。"+
 			"何时用：查代码前先用本工具确认在用版本；不知道仓库来源名时，先用 find_definition 不填 repo 查全部来源，结果里带来源名。"+
@@ -97,7 +97,7 @@ func (t *toolset) runRepoVersions(ctx context.Context, user auth.User, raw json.
 // total, truncated and linear explained in words when they matter, the bytes fetched, historyNote,
 // and a hint: commit_detail for one commit's files and diff.
 func (t *toolset) versionCommits() agent.Tool {
-	return knowledgeTool("version_commits",
+	return knowledgeTool("version_commits", "代码版本", []string{"提交记录", "变更历史", "Git", "commits"},
 		brief("要看两个版本之间合入了哪些提交时用：返回按时间倒序分页的提交列表。"),
 		"查看两个版本之间新增的提交，按时间从新到旧分页。"+
 			"何时用：用 repo_versions 确认在用版本并选择区间，用 find_definition、find_references 定位文件和函数后，查看这个文件在版本之间改过什么。"+
@@ -186,7 +186,7 @@ func (t *toolset) runVersionCommits(ctx context.Context, user auth.User, raw jso
 // message, author, date, parents (12), files (path, action, +added -deleted, omitted), the diff
 // text (already cut by the route; say so when truncated), historyNote.
 func (t *toolset) commitDetail() agent.Tool {
-	return knowledgeTool("commit_detail",
+	return knowledgeTool("commit_detail", "代码版本", []string{"补丁", "提交详情", "commit", "patch"},
 		brief("要看某个提交具体改了什么时用：返回提交说明、作者、变更文件和 diff。"),
 		"查看一个提交的说明、作者、时间、父提交、变更文件和允许读取的 diff。"+
 			"何时用：从 version_commits 选定提交后，查看这个文件和函数改了什么。"+

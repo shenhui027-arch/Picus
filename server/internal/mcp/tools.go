@@ -138,6 +138,8 @@ func (m *Module) external(ctx context.Context) (read []agent.Tool, write []write
 			Name:        agentToolName(slugOf(server, serverID), name, taken),
 			Description: fmt.Sprintf("来自外部 MCP 服务「%s」。%s", server, description),
 			Brief:       agent.BriefOf(description),
+			Category:    server,
+			Tags:        []string{name},
 			Schema:      objectSchema(schema),
 			MinRole:     "viewer",
 			Source:      "mcp:" + server,

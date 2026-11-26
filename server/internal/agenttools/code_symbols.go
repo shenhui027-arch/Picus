@@ -55,7 +55,7 @@ func digestSymbolQuery(tool, found string) func(*symbolQueryDigest) (any, string
 }
 
 func (t *toolset) findDefinition() agent.Tool {
-	out := knowledgeTool("find_definition",
+	out := knowledgeTool("find_definition", "代码版本", []string{"符号定义", "跳转定义", "symbol", "definition"},
 		brief("已知函数或类型名时，查代码图谱中的定义位置和声明。"),
 		"按名字查代码图谱中的声明，返回仓库、完整提交号、路径、行号、符号和声明行。"+
 			"日志或堆栈给出名字时，用 name 定位定义，有同名声明时按 repo 和 path 缩小范围，再用 read_code 看上下文。"+
@@ -70,7 +70,7 @@ func (t *toolset) runDefinition(ctx context.Context, user auth.User, raw json.Ra
 }
 
 func (t *toolset) findReferences() agent.Tool {
-	out := knowledgeTool("find_references",
+	out := knowledgeTool("find_references", "代码版本", []string{"符号引用", "使用位置", "symbol", "references"},
 		brief("按名字查图谱，定位符号名出现在哪些代码行。"),
 		"按名字查代码图谱，返回每次出现的仓库、完整提交号、路径、行号、所在符号和行文本。"+
 			"查配置项或符号名的使用位置时，填 name，有目标范围时可按 repo 和 path 筛选。"+
