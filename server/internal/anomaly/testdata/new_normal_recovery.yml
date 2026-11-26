@@ -1,0 +1,33 @@
+rule_files: [rules.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: resumes after 6h10m with enough daily coverage
+    input_series:
+      - series: 'test_latency_seconds{service="checkout"}'
+        # Normal from 0 through 16h59m, absent from 17h through 23h09m.
+        values: '0.1+0x1019 stale _x369 1+0x5'
+      - series: 'test_requests_per_second{service="checkout"}'
+        values: '1+0x1019 stale _x369 1+0x5'
+
+    promql_expr_test:
+      - expr: count_over_time(picus_anomaly:service_entry_latency_p99:breach[6h])
+        eval_time: 23h10m
+        exp_samples:
+          - labels: '{service="checkout"}'
+            value: 1
+      - expr: count(ALERTS{alertname="AnomalyServiceEntryLatencyP99",service="checkout",alertstate="pending"})
+        eval_time: 23h10m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: count(ALERTS{alertname="AnomalyServiceEntryLatencyP99",service="checkout",alertstate="pending"})
+        eval_time: 23h11m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: count(ALERTS{alertname="AnomalyServiceEntryLatencyP99",service="checkout",alertstate="firing"})
+        eval_time: 23h12m
+        exp_samples:
+          - labels: '{}'
+            value: 1

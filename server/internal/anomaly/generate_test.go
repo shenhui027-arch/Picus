@@ -137,8 +137,8 @@ func TestGenerateWeeklyOffset(t *testing.T) {
 	}
 }
 
-// new_normal_after adds the breach record and the "unless min_over_time(breach[..]) == 1" cut-off;
-// zero leaves both out.
+// The new-normal cut-off requires only breaches and a sample at every evaluation, including both
+// endpoints. Zero leaves out the cut-off and its recording rule.
 func TestGenerateNewNormalCutoff(t *testing.T) {
 	r := builtinRule(t, "host_load_per_core")
 	breach, ok := parseRule(t, record(t, r, PartBreach)).(*parser.BinaryExpr)
@@ -149,18 +149,32 @@ func TestGenerateNewNormalCutoff(t *testing.T) {
 	if !ok || alert.Op != parser.LUNLESS {
 		t.Fatalf("alert expression = %v", alert)
 	}
-	comparison, ok := alert.RHS.(*parser.BinaryExpr)
-	if !ok || comparison.Op != parser.EQLC {
+	cutoff, ok := alert.RHS.(*parser.ParenExpr)
+	if !ok {
 		t.Fatalf("cutoff = %v", alert.RHS)
 	}
-	call, called := comparison.LHS.(*parser.Call)
-	limit, literal := comparison.RHS.(*parser.NumberLiteral)
-	if !called || call.Func.Name != "min_over_time" || !literal || limit.Val != 1 {
-		t.Fatalf("cutoff = %v", comparison)
+	guards, ok := cutoff.Expr.(*parser.BinaryExpr)
+	if !ok || guards.Op != parser.LAND {
+		t.Fatalf("cutoff = %v", cutoff)
 	}
-	matrix := call.Args[0].(*parser.MatrixSelector)
-	if time.Duration(r.Profile.Detect.NewNormalAfter) != matrix.Range || matrix.VectorSelector.(*parser.VectorSelector).Name != RecordName(r.Rule.Name, PartBreach) {
-		t.Fatalf("cutoff range = %v", matrix)
+	for _, want := range []struct {
+		expr  parser.Expr
+		fn    string
+		value float64
+	}{{guards.LHS, "min_over_time", 1}, {guards.RHS, "count_over_time", 361}} {
+		comparison, ok := want.expr.(*parser.BinaryExpr)
+		if !ok || comparison.Op != parser.EQLC {
+			t.Fatalf("cutoff guard = %v", want.expr)
+		}
+		call, called := comparison.LHS.(*parser.Call)
+		limit, literal := comparison.RHS.(*parser.NumberLiteral)
+		if !called || call.Func.Name != want.fn || !literal || limit.Val != want.value {
+			t.Fatalf("cutoff guard = %v", comparison)
+		}
+		matrix := call.Args[0].(*parser.MatrixSelector)
+		if matrix.Range != 6*time.Hour+time.Millisecond || matrix.VectorSelector.(*parser.VectorSelector).Name != RecordName(r.Rule.Name, PartBreach) {
+			t.Fatalf("cutoff range = %v", matrix)
+		}
 	}
 	r.Profile.Detect.NewNormalAfter = 0
 	for _, rule := range recordingRules(r) {
