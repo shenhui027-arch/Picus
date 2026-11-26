@@ -15,6 +15,7 @@ import {
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { dayKey, formatDateTime } from '../../../lib/format';
 import {
   Badge,
   buttonClass,
@@ -29,10 +30,19 @@ import {
 } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { CopyButton } from '../../mcp/parts';
-import { computeColumnPercentDigits, evidenceRowCount, formatMetricValue, formatRelativePercent, formatSignedDelta, splitMetricValue } from '../format';
+import {
+  computeColumnPercentDigits,
+  evidenceRowCount,
+  formatMetricValue,
+  formatRelativePercent,
+  formatScaledValue,
+  formatSignedDelta,
+  pickScale,
+  splitMetricValue,
+} from '../format';
 import { useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
 import { formatAbsDateTime } from '../reportDoc';
-import { BlockFold, InterpolatedText, RefChips, SafeMarkdown, usePageRenderContext } from './RichText';
+import { BlockFold, InterpolatedText, RefChips, SafeMarkdown, usePageRenderContext, type RefSourceMeta } from './RichText';
 import type {
   ActionListBlockData,
   CalloutBlockData,
@@ -43,6 +53,7 @@ import type {
   Interpolation,
   KvBlockData,
   ResolvedBlock,
+  ResolvedComparison,
   ResolvedField,
   ScorecardBlockData,
   StatsBlockData,
@@ -72,61 +83,166 @@ function deltaToneClass(value: number, polarity?: string): string {
   return 'text-info';
 }
 
-function DeltaReadout({
-  value,
-  unit,
-  polarity,
-  compact = false,
-}: {
-  value: number;
-  unit?: string;
-  polarity?: string;
-  compact?: boolean;
-}) {
-  const Arrow = value === 0 ? Minus : value > 0 ? ArrowUpRight : ArrowDownRight;
-  const tone = deltaToneClass(value, polarity);
+function compareToneClass(tone?: string): string {
+  if (tone === 'bad') return 'text-bad';
+  if (tone === 'ok') return 'text-ok';
+  return 'text-muted';
+}
+
+function formatCompareLine(
+  item: ResolvedField,
+  compare: ResolvedComparison,
+  resolveLabel: (key?: string, fallback?: string, params?: Record<string, unknown>) => string,
+  t: (key: string, params?: Record<string, unknown>) => string,
+): { text: string; toneClass: string } {
+  const targetName = resolveLabel(compare.label_key, compare.kind) || compare.kind;
+  const targetVal = formatMetricValue(compare.value, compare.unit || item.unit);
+  if (compare.delta === 0 || compare.direction === 'flat') {
+    return {
+      text: `${targetName} ${targetVal} · ${t('kpiCompare.flat')}`,
+      toneClass: 'text-muted',
+    };
+  }
+  const deltaUnit = compare.delta_unit || compare.unit || item.unit;
+  let deltaText = formatSignedDelta(compare.delta, deltaUnit);
+  if (deltaUnit === 'pp') {
+    const ppUnit = t('kpiCompare.ppUnit');
+    if (ppUnit && ppUnit !== 'kpiCompare.ppUnit') {
+      deltaText = deltaText.replace(/ pp$/, ppUnit === 'pp' ? ' pp' : ` ${ppUnit}`);
+    }
+  }
+  let suffix = '';
+  if (
+    compare.kind === 'threshold' &&
+    compare.value > 0 &&
+    typeof item.value === 'number' &&
+    Number.isFinite(item.value) &&
+    item.value > compare.value &&
+    item.value / compare.value >= 1.5
+  ) {
+    suffix = ` (${t('kpiCompare.exceedMultiple', { ratio: (item.value / compare.value).toFixed(1) })})`;
+  }
+  return {
+    text: `${targetName} ${targetVal} · ${deltaText}${suffix}`,
+    toneClass: compareToneClass(compare.tone),
+  };
+}
+
+function formatCompactWindow(startRaw?: string, endRaw?: string, timezone?: string): string {
+  if (!startRaw || !endRaw) return '';
+  const startMs = Date.parse(startRaw);
+  const endMs = Date.parse(endRaw);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return '';
+  const sameDay = dayKey(startMs, timezone) === dayKey(endMs, timezone);
+  const timeOpts: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+  const dateOpts: Intl.DateTimeFormatOptions = { month: '2-digit', day: '2-digit', ...timeOpts };
+  const startStr = formatDateTime(startMs, timezone, sameDay ? timeOpts : dateOpts);
+  const endStr = formatDateTime(endMs, timezone, sameDay ? timeOpts : dateOpts);
+  return `${startStr}–${endStr}`;
+}
+
+function formatKpiScopeLine(
+  item: ResolvedField,
+  sources: Map<string, RefSourceMeta>,
+  period: { start: string; end: string } | undefined,
+  subject: ResolvedBlock['subject'] | undefined,
+  timezone: string | undefined,
+  t: (key: string) => string,
+): string {
+  const meta = item.ref ? sources.get(item.ref)?.meta : undefined;
+  const metaWin = formatCompactWindow(meta?.window_start, meta?.window_end, timezone);
+  if (metaWin) {
+    return meta?.step_seconds ? `${metaWin} · ${meta.step_seconds}s` : metaWin;
+  }
+  const periodWin = formatCompactWindow(period?.start, period?.end, timezone);
+  if (periodWin) return periodWin;
+  if (subject?.window) return subject.window;
+  if (subject?.object) return subject.object;
+  return t('doc.kpi.compareNone');
+}
+
+function KpiSparkline({ points, color }: { points: [number, number | null][]; color: string }) {
+  const valid = points.filter(
+    (p): p is [number, number] => typeof p[0] === 'number' && typeof p[1] === 'number' && Number.isFinite(p[1]),
+  );
+  if (valid.length < 2) return null;
+  const minT = valid[0][0];
+  const maxT = valid[valid.length - 1][0];
+  const spanT = Math.max(1, maxT - minT);
+  const vals = valid.map(p => p[1]);
+  const minV = Math.min(...vals);
+  const maxV = Math.max(...vals);
+  const spanV = Math.max(1e-9, maxV - minV);
+  const w = 140;
+  const h = 24;
+  const padY = 3;
+  const d = valid
+    .map(([ts, v], i) => {
+      const x = ((ts - minT) / spanT) * w;
+      const y = padY + (1 - (v - minV) / spanV) * (h - padY * 2);
+      return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
+    })
+    .join(' ');
   return (
-    <span
-      className={cx(
-        'inline-flex items-center gap-0.5 font-mono font-semibold tabular-nums',
-        compact ? 'text-[11.5px]' : 'text-xs',
-        tone,
-      )}
-    >
-      <Arrow size={compact ? 12 : 13} aria-hidden />
-      <span>{formatSignedDelta(value, unit)}</span>
-    </span>
+    <svg viewBox={`0 0 ${w} ${h}`} className="h-6 w-full overflow-visible" aria-hidden="true" preserveAspectRatio="none">
+      <path d={d} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
 
-/** Hero KPI card merging a single series' latest value, change delta, and peak/avg rollups. */
+/** Hero KPI card following the 4-row anatomy (label, value+unit, compare/rollup, mini-trend or window). */
 export function SeriesMetricCard({
   title,
   items,
   refs,
   accentColor,
+  sparklinePoints,
+  subject,
   compact = false,
 }: {
   title: string;
   items: ResolvedField[];
   refs?: string[];
   accentColor?: string;
+  sparklinePoints?: [number, number | null][];
+  subject?: ResolvedBlock['subject'];
   compact?: boolean;
 }) {
   const { t } = useTranslation('reports');
-  const { resolveLabel } = usePageLabels();
-  const last = items.find(i => i.pick === 'series.last') ?? items[0];
-  const delta = items.find(i => i.pick === 'series.delta');
-  const secondary = items.filter(i => i !== last && i !== delta);
+  const { sources, period, timezone, exportMeta } = usePageRenderContext();
+  const { resolveLabel } = usePageLabels(exportMeta?.timezone ?? timezone);
+  const last = items.find(i => i.pick === 'series.last') ?? items.find(i => i.pick !== 'series.delta') ?? items[0];
+  const secondary = items.filter(i => i !== last && i.pick !== 'series.delta');
   const lastMissing = !last || last.state === 'missing' || last.value === null || last.value === undefined;
   const split = splitMetricValue(last?.value, last?.unit, '—');
-  const deltaVal = delta && delta.state !== 'missing' && typeof delta.value === 'number' ? delta.value : null;
+
+  const compareInfo = !lastMissing && last?.compare
+    ? formatCompareLine(last, last.compare, resolveLabel, t)
+    : null;
+
+  const secondaryParts = secondary
+    .map(item => {
+      const lbl = resolveLabel(item.label_key, item.label, item.label_params) || item.pick;
+      const val = fieldDisplay(item, '—');
+      return val.missing ? null : `${lbl} ${val.text}`;
+    })
+    .filter((v): v is string => Boolean(v));
+
+  const valueColorClass = lastMissing
+    ? 'text-dim'
+    : last?.compare?.tone === 'bad'
+      ? 'text-bad'
+      : last?.compare?.tone === 'ok'
+        ? 'text-ok'
+        : 'text-fg';
+
+  const scopeLine = last ? formatKpiScopeLine(last, sources, period, subject, exportMeta?.timezone ?? timezone, t) : t('doc.kpi.compareNone');
 
   return (
     <article
       className={cx(
-        'flex h-full min-w-0 flex-col justify-between gap-2.5 rounded-[10px] border border-line bg-panel',
-        compact ? 'px-3.5 py-3' : 'px-4 py-3.5',
+        'flex h-full min-w-0 flex-col justify-between gap-2 rounded-lg border border-line bg-panel',
+        compact ? 'p-3' : 'p-3.5 @[480px]/dash:p-4',
       )}
     >
       <div className="flex items-center justify-between gap-2">
@@ -134,195 +250,292 @@ export function SeriesMetricCard({
           {accentColor && (
             <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: accentColor }} />
           )}
-          <span className="truncate text-xs font-medium text-muted" title={title}>
+          <span className="truncate text-[13px] font-medium leading-5 text-muted" title={title}>
             {title}
           </span>
         </span>
         <RefChips refs={refs} maxVisible={1} className="shrink-0" />
       </div>
 
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <div className={cx('flex min-w-0 items-baseline', split.unit === '%' ? 'gap-0' : 'gap-1')}>
-          <span
-            className={cx(
-              'truncate font-mono font-semibold tracking-tight tabular-nums leading-none',
-              compact ? 'text-[21px]' : 'text-[24px]',
-              lastMissing ? 'text-dim' : 'text-fg',
-            )}
-          >
-            {split.num}
-          </span>
-          {!lastMissing && split.unit && (
-            <span className="shrink-0 font-mono text-xs font-medium text-muted">{split.unit}</span>
+      <div className={cx('flex min-w-0 items-baseline', split.unit === '%' ? 'gap-0' : 'gap-1')}>
+        <span
+          className={cx(
+            'truncate font-semibold tracking-tight tabular-nums lining-nums',
+            compact ? 'text-[22px] leading-7' : 'text-[22px] leading-7 @[480px]/dash:text-[28px] @[480px]/dash:leading-8',
+            valueColorClass,
           )}
-        </div>
-
-        {deltaVal !== null && (
-          <span className="inline-flex items-center gap-1 rounded-md border border-panel-2 bg-bg/60 px-1.5 py-0.5">
-            <DeltaReadout value={deltaVal} unit={delta?.unit} polarity={delta?.polarity ?? last?.polarity} compact />
-          </span>
+        >
+          {split.num}
+        </span>
+        {!lastMissing && split.unit && (
+          <span className="shrink-0 text-[14px] font-medium leading-5 text-muted">{split.unit}</span>
         )}
       </div>
 
-      {secondary.length > 0 && (
-        <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-panel-2/70 pt-2 text-[11.5px]">
-          {secondary.map((item, idx) => {
-            const label = resolveLabel(item.label_key, item.label, item.label_params) || item.pick;
-            const val = fieldDisplay(item, t('blocks.missingShort'));
-            return (
-              <span key={`${item.pick}-${idx}`} className="inline-flex items-baseline gap-1.5">
-                <span className="text-dim">{label}</span>
-                <span className={cx('font-mono font-medium tabular-nums', val.missing ? 'text-dim' : 'text-muted')}>
-                  {val.text}
-                </span>
-              </span>
-            );
-          })}
-        </div>
+      {lastMissing ? (
+        <p className="m-0 truncate text-[12px] leading-4 text-dim">{t('doc.kpi.compareMissing')}</p>
+      ) : compareInfo ? (
+        <p className={cx('m-0 truncate text-[12px] font-medium leading-4 tabular-nums lining-nums', compareInfo.toneClass)}>
+          {compareInfo.text}
+        </p>
+      ) : secondaryParts.length > 0 ? (
+        <p className="m-0 truncate text-[12px] leading-4 text-muted tabular-nums lining-nums">
+          {secondaryParts.join(' · ')}
+        </p>
+      ) : (
+        <p className="m-0 truncate text-[12px] leading-4 text-dim">{t('doc.kpi.compareNone')}</p>
       )}
+
+      <div className="mt-auto pt-0.5">
+        {sparklinePoints && sparklinePoints.length >= 2 ? (
+          <KpiSparkline points={sparklinePoints} color={accentColor || 'var(--chart-cat-1)'} />
+        ) : (
+          <p className="m-0 truncate text-[12px] leading-4 text-dim tabular-nums lining-nums">{scopeLine}</p>
+        )}
+      </div>
     </article>
   );
 }
 
-/** 1–4 KPI stat cells with prominent monospace numbers, separated units, and missing-data indicators. */
+/** 1–4 KPI stat cards with 4-row anatomy (label, value+unit, compare, scope); items without compare degrade to key-value rows (§3.4). */
 export function StatsBlock({
   data,
+  subject,
   compact = false,
   variant = 'panel',
   canClickItem,
   onItemClick,
 }: {
   data: StatsBlockData;
+  subject?: ResolvedBlock['subject'];
   compact?: boolean;
   variant?: 'panel' | 'strip';
   canClickItem?: (item: ResolvedField) => boolean;
   onItemClick?: (item: ResolvedField) => void;
 }) {
   const { t } = useTranslation('reports');
-  const { staticMode, timezone, exportMeta } = usePageRenderContext();
-  const { resolveLabel } = usePageLabels(exportMeta?.timezone ?? timezone);
-  const items = data.items ?? [];
+  const { staticMode, timezone, exportMeta, sources, period } = usePageRenderContext();
+  const effectiveTz = exportMeta?.timezone ?? timezone;
+  const { resolveLabel } = usePageLabels(effectiveTz);
+  const rawItems = data.items ?? [];
+  const items = rawItems.some(i => i.pick !== 'series.delta')
+    ? rawItems.filter(i => i.pick !== 'series.delta')
+    : rawItems;
+
   if (items.length === 0) {
-    return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
+    return <p className="m-0 text-[13px] leading-5 text-dim">{t('blocks.missingData')}</p>;
   }
 
-  const colsClass =
-    items.length === 1
-      ? 'grid-cols-1'
-      : items.length === 2
-        ? 'grid-cols-2'
-        : items.length === 3
-          ? 'grid-cols-2 @[420px]:grid-cols-3'
-          : 'grid-cols-2 @[520px]:grid-cols-4';
+  const hasAnyCompare = items.some(item => Boolean(item.compare));
+  const kpiItems: ResolvedField[] = [];
+  const kvItems: ResolvedField[] = [];
+  for (const item of items) {
+    const missing = item.state === 'missing' || item.value === null || item.value === undefined;
+    if (item.compare || (hasAnyCompare && missing)) {
+      kpiItems.push(item);
+    } else {
+      kvItems.push(item);
+    }
+  }
 
   const isStrip = variant === 'strip';
 
-  return (
-    <div className="@container">
-      <div className={cx('grid gap-2.5', colsClass)}>
-        {items.map((item, idx) => {
+  const colsClass =
+    kpiItems.length === 1
+      ? 'grid-cols-1'
+      : kpiItems.length === 2
+        ? 'grid-cols-2'
+        : kpiItems.length === 3
+          ? 'grid-cols-2 @[520px]:grid-cols-3 [&>*:last-child:nth-child(odd)]:col-span-2 @[520px]:[&>*:last-child:nth-child(odd)]:col-span-1'
+          : 'grid-cols-2 @[640px]:grid-cols-4';
+
+  const renderKvFallback = (entries: ResolvedField[]) => {
+    const kvGridClass =
+      entries.length <= 2
+        ? 'grid-cols-1 gap-x-6 gap-y-2 @[420px]:grid-cols-2'
+        : entries.length === 3
+          ? 'grid-cols-1 gap-x-6 gap-y-2 @[420px]:grid-cols-2 @[640px]:grid-cols-3'
+          : 'grid-cols-1 gap-x-6 gap-y-2 @[420px]:grid-cols-2 @[720px]:grid-cols-4';
+
+    const dlBody = (
+      <dl
+        className={cx(
+          'm-0 grid',
+          isStrip ? kvGridClass : 'grid-cols-1 divide-y divide-line',
+        )}
+      >
+        {entries.map((item, idx) => {
           const { text, missing } = fieldDisplay(item, '—');
-          const split = splitMetricValue(item.value, item.unit, '—');
-          const isDelta = item.pick === 'series.delta' && !missing && typeof item.value === 'number';
-          const isWarnGap = (item.pick === 'gaps' || item.pick === 'gap_count') && !missing && typeof item.value === 'number' && item.value > 0;
           const label = resolveLabel(item.label_key, item.label, item.label_params) || item.pick;
-          const tip = item.ref ? `${item.ref}${item.pick ? ` · ${item.pick}` : ''}` : '';
+          const isWarnGap = (item.pick === 'gaps' || item.pick === 'gap_count') && !missing && typeof item.value === 'number' && item.value > 0;
           const clickable = Boolean(!staticMode && onItemClick && canClickItem?.(item));
-          const valueNode = (
-            <div
-              tabIndex={!staticMode && !clickable && tip ? 0 : undefined}
-              title={!staticMode && !missing ? text : undefined}
-              className={cx('flex min-w-0 items-baseline outline-offset-2', split.unit === '%' ? 'gap-0' : 'gap-1')}
-            >
-              {isDelta ? (
-                <span
-                  className={cx(
-                    'inline-flex items-center gap-1 font-mono font-semibold tabular-nums tracking-tight leading-none',
-                    isStrip ? 'text-[22px]' : compact ? 'text-base' : 'text-lg',
-                    deltaToneClass(item.value as number, item.polarity),
-                  )}
-                >
-                  {(item.value as number) === 0 ? (
-                    <Minus size={16} aria-hidden />
-                  ) : (item.value as number) > 0 ? (
-                    <ArrowUpRight size={16} aria-hidden />
-                  ) : (
-                    <ArrowDownRight size={16} aria-hidden />
-                  )}
-                  <span>{formatSignedDelta(item.value as number, item.unit)}</span>
-                </span>
-              ) : (
-                <>
-                  <span
-                    className={cx(
-                      'truncate font-mono font-semibold tabular-nums tracking-tight leading-none',
-                      isStrip ? 'text-[22px]' : compact ? 'text-base' : 'text-xl',
-                      isWarnGap ? 'text-warn' : missing ? 'text-dim' : 'text-fg',
-                    )}
-                  >
-                    {split.num}
-                  </span>
-                  {!missing && split.unit && (
-                    <span className="shrink-0 font-mono text-xs font-medium text-muted">{split.unit}</span>
-                  )}
-                </>
-              )}
-            </div>
+          const valClass = cx(
+            'text-[14px] font-semibold leading-5 tabular-nums lining-nums',
+            isWarnGap ? 'text-warn' : missing ? 'text-dim' : 'text-fg',
           );
-          const cellClass = cx(
-            'flex min-w-0 flex-col justify-between gap-1.5 text-left',
-            isWarnGap
-              ? 'rounded-[10px] border border-warn/40 bg-warn-soft/20 px-4 py-3'
-              : isStrip
-                ? 'rounded-[10px] border border-line bg-panel px-4 py-3'
-                : cx('rounded-lg border border-panel-2 bg-bg/50', compact ? 'px-3 py-2' : 'px-3.5 py-2.5'),
-            clickable && cx('motion-fast cursor-pointer transition-colors', isWarnGap ? 'hover:border-warn/70 hover:bg-warn-soft/35' : 'hover:border-line-strong hover:bg-panel-2/50'),
-          );
-          const inner = (
-            <>
-              <div className="flex w-full items-center justify-between gap-1.5">
-                <span className="truncate text-[11.5px] font-medium text-muted" title={label}>{label}</span>
-                {missing && (
-                  staticMode ? (
-                    <span className="shrink-0 text-[10px] text-dim">{t('blocks.missingShort')}</span>
-                  ) : (
-                    <Tooltip content={t('blocks.missingData')}>
-                      <span tabIndex={0} className="shrink-0 text-[10px] text-dim">{t('blocks.missingShort')}</span>
-                    </Tooltip>
-                  )
-                )}
-              </div>
-              {staticMode ? (
-                valueNode
-              ) : (
-                <Tooltip content={tip || undefined} disabled={!tip}>
-                  {valueNode}
-                </Tooltip>
-              )}
-            </>
-          );
-          if (clickable && onItemClick) {
-            return (
-              <button
-                key={`${item.label_key ?? item.label ?? item.pick}-${idx}`}
-                type="button"
-                onClick={() => onItemClick(item)}
-                className={cellClass}
-              >
-                {inner}
-              </button>
-            );
-          }
           return (
             <div
               key={`${item.label_key ?? item.label ?? item.pick}-${idx}`}
-              className={cellClass}
+              className={cx(
+                'flex min-w-0 items-baseline justify-between gap-3',
+                isStrip
+                  ? 'border-b border-line pb-1.5 last:border-b-0 last:pb-0 @[420px]:border-b-0 @[420px]:pb-0'
+                  : 'py-2 first:pt-0 last:pb-0',
+              )}
             >
-              {inner}
+              <dt className="min-w-0 truncate text-[13px] leading-5 text-muted" title={label}>
+                {label}
+              </dt>
+              <dd className="m-0 shrink-0">
+                {clickable && onItemClick ? (
+                  <button
+                    type="button"
+                    onClick={() => onItemClick(item)}
+                    className={cx(valClass, 'cursor-pointer hover:text-accent-fg hover:underline')}
+                  >
+                    {text}
+                  </button>
+                ) : (
+                  <span className={valClass}>{text}</span>
+                )}
+              </dd>
             </div>
           );
         })}
-      </div>
+      </dl>
+    );
+
+    if (isStrip) {
+      return (
+        <div className="rounded-lg border border-line bg-panel px-4 py-3">
+          {dlBody}
+        </div>
+      );
+    }
+    return kpiItems.length > 0 ? (
+      <div className="mt-3 border-t border-line pt-2.5">{dlBody}</div>
+    ) : (
+      dlBody
+    );
+  };
+
+  return (
+    <div className="@container flex flex-col gap-3">
+      {kpiItems.length > 0 && (
+        <div className={cx('grid gap-3', colsClass)}>
+          {kpiItems.map((item, idx) => {
+            const { text, missing } = fieldDisplay(item, '—');
+            const split = splitMetricValue(item.value, item.unit, '—');
+            const isWarnGap = (item.pick === 'gaps' || item.pick === 'gap_count') && !missing && typeof item.value === 'number' && item.value > 0;
+            const label = resolveLabel(item.label_key, item.label, item.label_params) || item.pick;
+            const tip = item.ref ? `${item.ref}${item.pick ? ` · ${item.pick}` : ''}` : '';
+            const clickable = Boolean(!staticMode && onItemClick && canClickItem?.(item));
+            const compareInfo = !missing && item.compare ? formatCompareLine(item, item.compare, resolveLabel, t) : null;
+            const scopeLine = formatKpiScopeLine(item, sources, period, subject, effectiveTz, t);
+
+            const valueColorClass = missing
+              ? 'text-dim'
+              : isWarnGap
+                ? 'text-warn'
+                : item.compare?.tone === 'bad'
+                  ? 'text-bad'
+                  : item.compare?.tone === 'ok'
+                    ? 'text-ok'
+                    : 'text-fg';
+
+            const valueNode = (
+              <div
+                tabIndex={!staticMode && !clickable && tip ? 0 : undefined}
+                title={!staticMode && !missing ? text : undefined}
+                className={cx('flex min-w-0 items-baseline outline-offset-2', split.unit === '%' ? 'gap-0' : 'gap-1')}
+              >
+                <span
+                  className={cx(
+                    'truncate font-semibold tracking-tight tabular-nums lining-nums',
+                    compact ? 'text-[22px] leading-7' : 'text-[22px] leading-7 @[480px]:text-[28px] @[480px]:leading-8',
+                    valueColorClass,
+                  )}
+                >
+                  {split.num}
+                </span>
+                {!missing && split.unit && (
+                  <span className="shrink-0 text-[14px] font-medium leading-5 text-muted">{split.unit}</span>
+                )}
+              </div>
+            );
+
+            const cellClass = cx(
+              'flex min-w-0 flex-col justify-between gap-1.5 text-left',
+              isStrip
+                ? cx('rounded-lg border border-line bg-panel', compact ? 'p-3' : 'p-3 @[480px]:p-4')
+                : 'border-t border-line py-2 first:border-t-0 @[520px]:border-t-0 @[520px]:py-1',
+              clickable && 'motion-fast cursor-pointer transition-colors hover:border-line-strong hover:bg-panel-2/40',
+            );
+
+            const inner = (
+              <>
+                <div className="flex w-full items-center justify-between gap-1.5">
+                  <span className="truncate text-[13px] font-medium leading-5 text-muted" title={label}>{label}</span>
+                  {missing && (
+                    staticMode ? (
+                      <span className="shrink-0 text-[11px] text-dim">{t('blocks.missingShort')}</span>
+                    ) : (
+                      <Tooltip content={t('blocks.missingData')}>
+                        <span tabIndex={0} className="shrink-0 text-[11px] text-dim">{t('blocks.missingShort')}</span>
+                      </Tooltip>
+                    )
+                  )}
+                </div>
+
+                {staticMode ? (
+                  valueNode
+                ) : (
+                  <Tooltip content={tip || undefined} disabled={!tip}>
+                    {valueNode}
+                  </Tooltip>
+                )}
+
+                {missing ? (
+                  <p className="m-0 truncate text-[12px] leading-4 text-dim">{t('doc.kpi.compareMissing')}</p>
+                ) : compareInfo ? (
+                  <p className={cx('m-0 truncate text-[12px] font-medium leading-4 tabular-nums lining-nums', compareInfo.toneClass)}>
+                    {compareInfo.text}
+                  </p>
+                ) : (
+                  <p className="m-0 truncate text-[12px] leading-4 text-dim">{t('doc.kpi.compareNone')}</p>
+                )}
+
+                <p className="m-0 truncate text-[12px] leading-4 text-dim tabular-nums lining-nums" title={scopeLine}>
+                  {scopeLine}
+                </p>
+              </>
+            );
+
+            if (clickable && onItemClick) {
+              return (
+                <button
+                  key={`${item.label_key ?? item.label ?? item.pick}-${idx}`}
+                  type="button"
+                  onClick={() => onItemClick(item)}
+                  className={cellClass}
+                >
+                  {inner}
+                </button>
+              );
+            }
+            return (
+              <div
+                key={`${item.label_key ?? item.label ?? item.pick}-${idx}`}
+                className={cellClass}
+              >
+                {inner}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {kvItems.length > 0 && renderKvFallback(kvItems)}
     </div>
   );
 }
@@ -383,7 +596,7 @@ const agreementTone: Record<string, Tone> = {
   no_candidates: 'neutral',
 };
 
-/** Compact key-value pairs with bold monospace registered fields. */
+/** Compact key-value pairs with tabular registered fields. */
 export function KvBlock({
   data,
   interpolations,
@@ -413,28 +626,28 @@ export function KvBlock({
             <div
               key={`${pair.label_key ?? pair.key ?? idx}-${idx}`}
               className={cx(
-                'flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-panel-2/70 pb-1.5',
+                'flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line pb-1.5',
                 !twoCol && 'last:border-b-0 last:pb-0',
               )}
             >
-              <dt className="shrink-0 text-xs text-dim">{pairLabel}</dt>
-              <dd className="m-0 min-w-0 max-w-full text-right text-[13px] text-fg">
+              <dt className="shrink-0 text-[13px] leading-5 text-dim">{pairLabel}</dt>
+              <dd className="m-0 min-w-0 max-w-full text-right text-[13px] leading-5 text-fg">
                 {field ? (
                   isMissing ? (
                     <span className="text-dim">—</span>
                   ) : isAgreement ? (
                     <Badge tone={agreementTone[rawStr]}>{t(`agreement.${rawStr}`, { defaultValue: rawStr })}</Badge>
                   ) : typeof field.value === 'number' ? (
-                    <span className="font-mono font-semibold tabular-nums">
+                    <span className="font-semibold tabular-nums lining-nums">
                       {formatMetricValue(field.value, field.unit)}
                     </span>
                   ) : (
-                    <span className="block truncate font-mono text-xs text-code-fg" title={String(field.value)}>
+                    <span className="block truncate font-mono text-[12px] text-code-fg" title={String(field.value)}>
                       {String(field.value)}
                     </span>
                   )
                 ) : pair.text ? (
-                  <span className="block truncate font-mono text-xs text-code-fg" title={pair.text}>
+                  <span className="block truncate font-mono text-[12px] text-code-fg" title={pair.text}>
                     <InterpolatedText text={pair.text} interpolations={interpolations} at={`pairs[${idx}].text`} />
                   </span>
                 ) : (
@@ -449,7 +662,7 @@ export function KvBlock({
   );
 }
 
-/** Verification / check list with pass / fail / unknown icons and citation chips. */
+/** Verification / check list with pass / fail / unknown icons and superscript citations. */
 export function ChecklistBlock({
   data,
   interpolations,
@@ -464,7 +677,7 @@ export function ChecklistBlock({
   if (items.length === 0) return null;
 
   return (
-    <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+    <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
       {items.map((item, idx) => {
         const result = item.result === 'pass' || item.result === 'fail' ? item.result : 'unknown';
         const Icon = result === 'pass' ? CheckCircle2 : result === 'fail' ? XCircle : HelpCircle;
@@ -472,7 +685,7 @@ export function ChecklistBlock({
         const label = t(`checklist.${result}`);
 
         return (
-          <li key={idx} className="flex items-start gap-2 rounded-md border border-panel-2/80 bg-bg/40 px-2.5 py-1.5 text-[13px] leading-5">
+          <li key={idx} className="flex items-start gap-2.5 py-2 text-[13px] leading-5 first:pt-0 last:pb-0">
             {staticMode ? (
               <span className="mt-0.5 inline-flex shrink-0 rounded-full">
                 <Icon size={15} aria-label={label} className={iconColor} />
@@ -490,8 +703,8 @@ export function ChecklistBlock({
               ) : (
                 <InterpolatedText text={item.text ?? ''} interpolations={interpolations} at={`items[${idx}].text`} />
               )}
+              <RefChips refs={item.refs} />
             </span>
-            <RefChips refs={item.refs} className="mt-0.5 shrink-0" />
           </li>
         );
       })}
@@ -519,7 +732,7 @@ export function TextBlock({
   );
 }
 
-/** Before / after or baseline comparison cards with delta, relative change, and direction coloring. */
+/** Before / after or baseline comparison rows with delta, relative change, and direction coloring. */
 export function ComparisonBlock({ data }: { data: ComparisonBlockData }) {
   const { t } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
@@ -527,7 +740,7 @@ export function ComparisonBlock({ data }: { data: ComparisonBlockData }) {
   if (items.length === 0) return null;
 
   return (
-    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
       {items.map((item, idx) => {
         const missing = item.state === 'missing' || item.delta === undefined;
         const toneColor =
@@ -544,13 +757,15 @@ export function ComparisonBlock({ data }: { data: ComparisonBlockData }) {
               : ArrowDownRight;
 
         return (
-          <div key={`${item.label}-${idx}`} className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-panel-2 bg-bg/50 px-3 py-2.5">
+          <div key={`${item.label}-${idx}`} className="flex min-w-0 flex-col gap-1 border-t border-line pt-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-xs font-medium text-muted">{resolveLabel(item.label_key ?? (item.label === '观测值' ? 'pages.metrics.observed' : undefined), item.label)}</span>
+              <span className="truncate text-[13px] font-medium leading-5 text-muted">
+                {resolveLabel(item.label_key ?? (item.label === '观测值' ? 'pages.metrics.observed' : undefined), item.label)}
+              </span>
               {missing ? (
-                <Badge tone="neutral">{t('blocks.unknown')}</Badge>
+                <span className="text-[12px] text-dim">{t('blocks.unknown')}</span>
               ) : (
-                <span className={cx('inline-flex items-center gap-0.5 font-mono text-xs font-semibold tabular-nums', toneColor)}>
+                <span className={cx('inline-flex items-center gap-0.5 text-[12px] font-semibold tabular-nums lining-nums', toneColor)}>
                   <Arrow size={13} aria-hidden />
                   {item.change !== undefined
                     ? formatRelativePercent(item.change)
@@ -558,7 +773,7 @@ export function ComparisonBlock({ data }: { data: ComparisonBlockData }) {
                 </span>
               )}
             </div>
-            <div className="flex flex-wrap items-baseline gap-1.5 font-mono text-[13px] tabular-nums">
+            <div className="flex flex-wrap items-baseline gap-1.5 text-[14px] leading-5 tabular-nums lining-nums">
               <span className="text-muted">
                 {fieldDisplay(item.before, '—').text}
               </span>
@@ -568,8 +783,8 @@ export function ComparisonBlock({ data }: { data: ComparisonBlockData }) {
               </span>
             </div>
             {!missing && item.change !== undefined && (
-              <span className="font-mono text-[11px] tabular-nums text-dim">
-                {t('blocks.delta', { value: formatSignedDelta(item.delta!, item.after.unit || item.before.unit) })}
+              <span className="text-[12px] leading-4 tabular-nums lining-nums text-dim">
+                {`${t('blocks.delta')} ${formatSignedDelta(item.delta!, item.after.unit || item.before.unit)}`}
               </span>
             )}
           </div>
@@ -594,18 +809,18 @@ export function ActionListBlock({
 
   return (
     <div className="flex flex-col gap-2">
-      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+      <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
         {items.map((item, idx) => {
           const kind = item.kind === 'read_only' || item.kind === 'approval' ? item.kind : 'manual';
           const badgeTone: Tone = kind === 'read_only' ? 'ok' : kind === 'approval' ? 'warn' : 'neutral';
           return (
-            <li key={idx} className="flex flex-col gap-1.5 rounded-lg border border-panel-2 bg-bg/40 px-3 py-2">
+            <li key={idx} className="flex flex-col gap-2 py-2.5 first:pt-0 last:pb-0">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={badgeTone}>{t(`actions.kind.${kind}`)}</Badge>
-                <span className={cx('min-w-0 flex-1 break-words text-[13px] font-medium text-fg', !staticMode && 'line-clamp-2 print:line-clamp-none')}>
+                <span className={cx('min-w-0 flex-1 break-words text-[13px] font-medium leading-5 text-fg', !staticMode && 'line-clamp-2 print:line-clamp-none')}>
                   <InterpolatedText text={item.title} interpolations={interpolations} at={`items[${idx}].title`} />
+                  <RefChips refs={item.refs} />
                 </span>
-                <RefChips refs={item.refs} />
                 {!staticMode && kind === 'approval' && (item.path || item.request_id) && (
                   <Link
                     to={item.path ?? `/approvals?scope=all&id=${item.request_id}`}
@@ -618,9 +833,9 @@ export function ActionListBlock({
                 )}
               </div>
               {item.command && (
-                <div className="flex items-center gap-2 rounded-md border border-line bg-code-bg px-2.5 py-1.5">
+                <div className="flex items-center gap-2 rounded-md bg-code-bg px-3 py-2">
                   <Terminal size={12} aria-hidden className="shrink-0 text-dim" />
-                  <code className="min-w-0 flex-1 overflow-x-auto whitespace-pre font-mono text-xs text-code-fg">
+                  <code className="min-w-0 flex-1 overflow-x-auto whitespace-pre font-mono text-[12px] text-code-fg">
                     {item.command}
                   </code>
                   {!staticMode && (
@@ -634,7 +849,7 @@ export function ActionListBlock({
           );
         })}
       </ul>
-      <p className="m-0 text-[11px] text-dim">{t('actions.advisoryNotice')}</p>
+      <p className="m-0 text-[11px] leading-4 text-dim">{t('actions.advisoryNotice')}</p>
     </div>
   );
 }
@@ -696,16 +911,16 @@ export function ScorecardBlock({ data }: { data: ScorecardBlockData }) {
             )}
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <span className={cx('font-mono text-xl font-bold tabular-nums leading-none', textColor)}>
+            <span className={cx('text-[28px] font-semibold tabular-nums lining-nums leading-8', textColor)}>
               {score === null ? '—' : Math.round(score)}
             </span>
-            <span className="mt-0.5 text-[10px] text-dim">
+            <span className="mt-0.5 text-[11px] leading-4 text-dim">
               {score === null ? t('scorecard.insufficient') : t('scorecard.outOf100')}
             </span>
           </div>
         </div>
 
-        <div className="flex flex-col gap-1 text-xs">
+        <div className="flex flex-col gap-1 text-[12px] leading-4">
           {cov && (
             <>
               <span className="text-muted">
@@ -737,14 +952,14 @@ export function ScorecardBlock({ data }: { data: ScorecardBlockData }) {
       </div>
 
       {dims.length > 0 && (
-        <div className="grid min-w-0 flex-1 grid-cols-2 gap-2 border-t border-panel-2 pt-2.5 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0">
+        <div className="grid min-w-0 flex-1 grid-cols-2 gap-x-4 gap-y-2 border-t border-line pt-2.5 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0">
           {dims.map(dim => {
             const dimScore = typeof dim.score === 'number' ? Math.round(dim.score) : null;
             return (
-              <div key={dim.key} className="flex flex-col gap-1 rounded-md bg-bg/40 px-2.5 py-1.5">
-                <div className="flex items-center justify-between gap-1 text-xs">
+              <div key={dim.key} className="flex flex-col gap-1 py-1">
+                <div className="flex items-center justify-between gap-1 text-[12px] leading-4">
                   <span className="truncate text-muted">{t(`scorecard.dimensions.${dim.key}`, { defaultValue: dim.key })}</span>
-                  <span className="font-mono font-semibold tabular-nums text-fg">
+                  <span className="font-semibold tabular-nums lining-nums text-fg">
                     {dimScore === null ? '—' : `${dimScore}%`}
                   </span>
                 </div>
@@ -796,8 +1011,8 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
     <li
       data-evidence-refs={refs.join(' ')}
       className={cx(
-        'px-3 py-2 text-[12.5px] transition-colors hover:bg-panel-2/25',
-        isHighlighted && 'bg-selected/70 shadow-[inset_2px_0_0_var(--color-accent-fg)]',
+        'py-2 text-[13px] leading-5 transition-colors first:pt-0 last:pb-0 hover:bg-panel-2/25',
+        isHighlighted && 'bg-selected/70 pl-2 shadow-[inset_2px_0_0_var(--color-accent-fg)]',
       )}
     >
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -816,28 +1031,28 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
           {toolLabel(row.tool)}
         </span>
         {mergedCount > 1 && (
-          <span className="shrink-0 rounded bg-panel-2/70 px-1.5 py-px font-mono text-[10.5px] tabular-nums text-dim">
+          <span className="shrink-0 text-[11px] tabular-nums lining-nums text-dim">
             ×{mergedCount}
           </span>
         )}
         <span className={cx('min-w-0 flex-1 break-words leading-5 text-fg', !staticMode && 'line-clamp-2 print:line-clamp-none')}>
           {formatFinding(row)}
         </span>
-        <RefChips refs={refs} className="shrink-0" />
+        <RefChips refs={refs} variant="label" className="shrink-0" />
         {!staticMode && hasDetail && (
           <button
             type="button"
             aria-expanded={open}
             data-export-hide=""
             onClick={() => setOpen(prev => !prev)}
-            className="shrink-0 text-xs text-accent-fg hover:underline print:hidden"
+            className="shrink-0 text-[12px] text-accent-fg hover:underline print:hidden"
           >
             {open ? t('blocks.collapse') : t('blocks.detail')}
           </button>
         )}
       </div>
       {(showStaticSummary || open) && row.summary && (
-        <pre className="m-0 mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-code-bg px-2.5 py-1.5 font-mono text-[11.5px] leading-4 text-code-fg print:max-h-none">
+        <pre className="m-0 mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-code-bg px-2.5 py-2 font-mono text-[12px] leading-4 text-code-fg print:max-h-none">
           {row.summary}
         </pre>
       )}
@@ -845,7 +1060,7 @@ function EvidenceRowItem({ row }: { row: EvidenceRowData }) {
   );
 }
 
-/** Evidence list: dense Ongrid-style structured rows with abnormal findings upfront and normal/empty folded. */
+/** Evidence list: dense structured rows separated by hairlines, with normal/empty items folded. */
 export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
   const { t } = useTranslation('reports');
   const { highlightedRef } = usePageRenderContext();
@@ -865,15 +1080,15 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
   return (
     <div className="flex flex-col gap-2">
       {primary.length > 0 && (
-        <ul className="m-0 flex list-none flex-col divide-y divide-panel-2/70 rounded-lg border border-panel-2/80 bg-bg/35 p-0">
+        <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
           {primary.map((row, idx) => (
             <EvidenceRowItem key={`${row.ref}-${idx}`} row={row} />
           ))}
         </ul>
       )}
       {normal.length > 0 && (
-        <BlockFold title={t('evidence.foldedNormal', { count: normalCount })} count={normalCount} tone="ok" defaultOpen={hasHighlighted(normal)}>
-          <ul className="m-0 flex list-none flex-col divide-y divide-panel-2/70 rounded-lg border border-panel-2/80 bg-bg/35 p-0">
+        <BlockFold title={t('evidence.foldedNormal', { count: normalCount })} count={normalCount} tone="ok" borderless defaultOpen={hasHighlighted(normal)}>
+          <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
             {normal.map((row, idx) => (
               <EvidenceRowItem key={`${row.ref}-${idx}`} row={row} />
             ))}
@@ -881,8 +1096,8 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
         </BlockFold>
       )}
       {empty.length > 0 && (
-        <BlockFold title={t('evidence.foldedEmpty', { count: emptyCount })} count={emptyCount} defaultOpen={hasHighlighted(empty)}>
-          <ul className="m-0 flex list-none flex-col divide-y divide-panel-2/70 rounded-lg border border-panel-2/80 bg-bg/35 p-0">
+        <BlockFold title={t('evidence.foldedEmpty', { count: emptyCount })} count={emptyCount} borderless defaultOpen={hasHighlighted(empty)}>
+          <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
             {empty.map((row, idx) => (
               <EvidenceRowItem key={`${row.ref}-${idx}`} row={row} />
             ))}
@@ -893,35 +1108,37 @@ export function EvidenceBlock({ data }: { data: EvidenceBlockData }) {
   );
 }
 
-const statusBadgeTone: Record<string, Tone> = {
-  pass: 'ok',
-  ok: 'ok',
-  healthy: 'ok',
-  fixed: 'ok',
-  recovered: 'ok',
-  better: 'info',
-  accepted: 'info',
-  warn: 'warn',
-  warning: 'warn',
-  degraded: 'warn',
-  affected: 'warn',
-  fail: 'bad',
-  bad: 'bad',
-  open: 'bad',
-  down: 'bad',
-  unhealthy: 'bad',
-  critical: 'bad',
-  new: 'bad',
-  worse: 'bad',
-  high: 'bad',
-  medium: 'warn',
-  low: 'info',
-  nodata: 'neutral',
-  ignored: 'neutral',
-  unknown: 'neutral',
+const statusDotTone: Record<string, string> = {
+  pass: 'bg-ok',
+  ok: 'bg-ok',
+  healthy: 'bg-ok',
+  fixed: 'bg-ok',
+  recovered: 'bg-ok',
+  better: 'bg-info',
+  accepted: 'bg-info',
+  warn: 'bg-warn',
+  warning: 'bg-warn',
+  degraded: 'bg-warn',
+  affected: 'bg-warn',
+  fail: 'bg-bad',
+  bad: 'bg-bad',
+  open: 'bg-bad',
+  down: 'bg-bad',
+  unhealthy: 'bg-bad',
+  critical: 'bg-bad',
+  new: 'bg-bad',
+  worse: 'bg-bad',
+  high: 'bg-bad',
+  medium: 'bg-warn',
+  low: 'bg-info',
+  nodata: 'bg-dim',
+  ignored: 'bg-dim',
+  unknown: 'bg-dim',
 };
 
-/** Compact table with tabular right-aligned numbers and localized known columns/badges. */
+const SCREEN_TABLE_ROW_CAP = 10;
+
+/** Compact §3.5 table: borderless outer wrap, strong header/footer rule, unified column unit, dot+text status, 10-row screen cap. */
 export function TableBlock({
   data,
   truncated,
@@ -932,11 +1149,15 @@ export function TableBlock({
   const { t } = useTranslation('reports');
   const { t: tInvestigate } = useTranslation('investigate', { useSuspense: false });
   const { staticMode, timezone } = usePageRenderContext();
+  const [expanded, setExpanded] = useState(false);
   const columns = data.columns ?? [];
   const rows = data.rows ?? [];
   if (columns.length === 0 || rows.length === 0) {
-    return <p className="m-0 text-xs text-dim">{t('blocks.emptyTable')}</p>;
+    return <p className="m-0 text-[13px] leading-5 text-dim">{t('blocks.emptyTable')}</p>;
   }
+
+  const canCap = !staticMode && rows.length > SCREEN_TABLE_ROW_CAP;
+  const visibleRows = canCap && !expanded ? rows.slice(0, SCREEN_TABLE_ROW_CAP) : rows;
 
   const numericCols = new Set(
     columns
@@ -950,6 +1171,22 @@ export function TableBlock({
   const errorRateIsRatio = errorRateValues.every(v => Math.abs(v) <= 1);
   const errorRateDigits = computeColumnPercentDigits(errorRateValues, errorRateIsRatio);
 
+  const p99Values = rows
+    .map(row => row.p99_seconds)
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  const p99Scale = p99Values.length > 0 ? pickScale(p99Values, 's') : null;
+
+  const columnTitle = (col: { key: string; label?: string }) => {
+    const base = col.label || t(`table.columns.${col.key}`, { defaultValue: col.key });
+    if (col.key === 'error_rate' && errorRateValues.length > 0) {
+      return `${base} (%)`;
+    }
+    if (col.key === 'p99_seconds' && p99Scale?.unit) {
+      return `${base} (${p99Scale.unit})`;
+    }
+    return base;
+  };
+
   const renderCell = (colKey: string, value: unknown) => {
     if (value === null || value === undefined || value === '') {
       return <span className="text-dim">—</span>;
@@ -961,15 +1198,20 @@ export function TableBlock({
       if (colKey === 'error_rate') {
         return formatMetricValue(value, value > 1 ? '%' : 'ratio', '—', {
           fixedFractionDigits: errorRateDigits,
-        });
+        }).replace(/%$/, '');
       }
-      if (colKey === 'p99_seconds') {
-        return formatMetricValue(value, 's');
+      if (colKey === 'p99_seconds' && p99Scale) {
+        return formatScaledValue(value, p99Scale, false);
       }
       return formatMetricValue(value);
     }
     if (typeof value === 'boolean') {
-      return <Badge tone={value ? 'ok' : 'neutral'}>{value ? t('table.yes') : t('table.no')}</Badge>;
+      return (
+        <span className="inline-flex items-center gap-1.5 text-fg">
+          <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', value ? 'bg-ok' : 'bg-dim')} />
+          <span>{value ? t('table.yes') : t('table.no')}</span>
+        </span>
+      );
     }
     const text = String(value);
     if (staticMode && colKey === 'kind') {
@@ -989,10 +1231,12 @@ export function TableBlock({
       const fallback = staticMode
         ? t(`doc.statuses.${lower}`, { defaultValue: t(`evidence.state.${lower}`, { defaultValue: t('table.values.unknown') }) })
         : text;
+      const dotTone = statusDotTone[lower] ?? 'bg-dim';
       return (
-        <Badge tone={statusBadgeTone[lower] ?? 'neutral'}>
-          {t(`table.values.${lower}`, { defaultValue: fallback })}
-        </Badge>
+        <span className="inline-flex items-center gap-1.5 text-fg">
+          <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', dotTone)} />
+          <span>{t(`table.values.${lower}`, { defaultValue: fallback })}</span>
+        </span>
       );
     }
     if (colKey === 'check_id') {
@@ -1003,25 +1247,28 @@ export function TableBlock({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="overflow-x-auto rounded-lg border border-panel-2 print:overflow-visible">
-        <Table className="text-xs">
-          <THead className="bg-panel-2/40">
+      <div className="w-full max-w-full overflow-x-auto print:overflow-visible">
+        <Table className="text-[13px] leading-5">
+          <THead className="border-b border-line-strong bg-transparent text-[13px] font-semibold text-muted">
             <Tr>
               {columns.map(col => (
-                <Th key={col.key} className={numericCols.has(col.key) ? 'text-right' : 'text-left'}>
-                  {col.label || t(`table.columns.${col.key}`, { defaultValue: col.key })}
+                <Th
+                  key={col.key}
+                  className={cx('px-3 py-2 font-semibold', numericCols.has(col.key) ? 'text-right' : 'text-left')}
+                >
+                  {columnTitle(col)}
                 </Th>
               ))}
             </Tr>
           </THead>
-          <TBody>
-            {rows.map((row, rowIdx) => (
-              <Tr key={rowIdx}>
+          <TBody className="border-b border-line-strong">
+            {visibleRows.map((row, rowIdx) => (
+              <Tr key={rowIdx} className="border-t border-line first:border-t-0">
                 {columns.map(col => {
                   const val = row[col.key];
                   const isNumeric = numericCols.has(col.key);
-                  const isMono =
-                    isNumeric ||
+                  const isTime = col.key === 'at';
+                  const isMonoId =
                     col.key === 'device_name' ||
                     col.key === 'host' ||
                     col.key === 'service' ||
@@ -1039,12 +1286,14 @@ export function TableBlock({
                     <Td
                       key={col.key}
                       className={cx(
-                        'py-2',
+                        'h-9 px-3 py-2',
                         isNumeric
-                          ? cx('text-right font-mono tabular-nums', emphasizeMetric ? metricHighlightClass : 'text-fg')
-                          : isMono
-                            ? 'font-mono text-code-fg'
-                            : 'text-muted',
+                          ? cx('text-right tabular-nums lining-nums', emphasizeMetric ? metricHighlightClass : 'text-fg')
+                          : isTime
+                            ? 'text-left tabular-nums lining-nums text-muted'
+                            : isMonoId
+                              ? 'font-mono text-[12px] text-code-fg'
+                              : 'text-muted',
                       )}
                     >
                       {renderCell(col.key, val)}
@@ -1056,8 +1305,21 @@ export function TableBlock({
           </TBody>
         </Table>
       </div>
+      {canCap && (
+        <div className="flex items-center justify-between pt-1 print:hidden" data-export-hide="">
+          <button
+            type="button"
+            onClick={() => setExpanded(prev => !prev)}
+            className="text-[12px] font-medium text-accent-fg hover:underline"
+          >
+            {expanded
+              ? t('blocks.collapseRows', { shown: SCREEN_TABLE_ROW_CAP })
+              : t('blocks.showAllRows', { total: rows.length })}
+          </button>
+        </div>
+      )}
       {(truncated || (typeof data.total === 'number' && data.total > rows.length)) && (
-        <p className="m-0 text-[11px] text-dim">
+        <p className="m-0 text-[12px] leading-4 text-dim">
           {t('blocks.showingRows', { shown: rows.length, total: data.total ?? rows.length })}
         </p>
       )}

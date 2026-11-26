@@ -90,12 +90,13 @@
   },
   "templates": {
     "searchLabel": "Search templates",
-    "searchPlaceholder": "Filter by name, key, or skill",
+    "searchPlaceholder": "Filter by name, purpose, or skill",
     "allEntrypoints": "All entrypoints",
     "previewMode": "Preview mode",
     "modeExample": "Sample data",
     "modeEmpty": "Missing state",
     "exampleBadge": "Sample",
+    "chartCardBadge": "Chart card",
     "blocksUnit": "blocks",
     "skillsUnit": "skills",
     "skillsCount_one": "{{count}} skill",
@@ -115,6 +116,53 @@
     "openInspections": "Go to inspections",
     "useInAssistant": "Generate in Assistant",
     "anyReadSource": "Any authorized read result",
+    "categories": {
+      "incident": "Incident",
+      "analysis": "Analysis",
+      "periodic": "Periodic",
+      "chart": "Charts"
+    },
+    "categoryHints": {
+      "incident": "Root-cause investigations and postmortems",
+      "analysis": "On-demand diagnostics and release verification",
+      "periodic": "Daily briefs, weekly forecasts, and inspections",
+      "chart": "Single-chart cards for quick assistant answers"
+    },
+    "samples": {
+      "metrics": {
+        "incidentDuration": "Duration",
+        "p99Peak": "P99 peak",
+        "alertThreshold": "Threshold",
+        "affectedServices": "Affected services",
+        "requestRate": "Request rate",
+        "errorRate": "Error rate",
+        "p50Latency": "P50 latency",
+        "p95Latency": "P95 latency",
+        "p99Latency": "P99 latency",
+        "memoryUsage": "Memory usage",
+        "restarts": "Restarts",
+        "oomKills": "OOM kills",
+        "errorLogRate": "Error log rate",
+        "errorShare": "Error share",
+        "newPatterns": "New patterns",
+        "totalChecks": "Total checks",
+        "warnCount": "Warnings",
+        "healthScore": "Health score",
+        "currentWaterline": "Current utilization",
+        "cpuUsage": "CPU usage"
+      },
+      "items": {
+        "checkPrimary": "Primary datastore reachable",
+        "checkLag": "Replication lag < 50 ms",
+        "checkBudget": "Error budget margin",
+        "actionInspect": "Inspect connection pool and active sessions",
+        "findingRootLogin": "Privileged remote login enabled in service config",
+        "findingPrivEsc": "Unrestricted privilege elevation rule present",
+        "findingWritable": "World-writable service unit directory",
+        "logTimeout": "Timeout connecting to datastore-01:5432",
+        "logRetry": "Retry backoff 200 ms attempt=2"
+      }
+    },
     "notes": {
       "general-analysis": "Uses the first drawable time series and shows two to four verified metrics if available. The evidence table lists available observations. With no evidence, the assistant answers in text.",
       "trend-comparison": "Uses the first time series with up to three series in the same unit. One series is enough. With no time series, it uses General analysis.",
@@ -396,6 +444,10 @@
     "delta": "Delta",
     "emptyTable": "No rows to display",
     "showingRows": "Showing first {{shown}} of {{total}} rows",
+    "showAllRows": "Show all {{total}} rows",
+    "collapseRows": "Show first {{shown}} rows",
+    "moreMenu": "More",
+    "sourcesMenuTitle": "Sources ({{count}})",
     "truncated": "Truncated",
     "truncatedHint": "Exceeded block display limit; inspect the source object for full output.",
     "defaultTitle": {
@@ -896,7 +948,6 @@
       "service-error-spike": "Service Error-Rate Spike",
       "latency-degradation": "Latency Degradation Analysis",
       "error-latency-dual-axis": "Service Health Analysis",
-      "service-health": "Service Health Analysis",
       "pod-oom-restart": "Pod OOM & Restart Review",
       "log-surge-analysis": "Log Surge Analysis",
       "post-release-verify": "Post-Release Verification",
@@ -1103,7 +1154,10 @@
     "threshold": "Threshold",
     "baseline": "Baseline",
     "previous": "Previous Period",
-    "target": "Target"
+    "target": "Target",
+    "flat": "Flat",
+    "exceedMultiple": "{{ratio}}× limit",
+    "ppUnit": "pp"
   },
   "deck": {
     "agendaTitle": "Agenda",

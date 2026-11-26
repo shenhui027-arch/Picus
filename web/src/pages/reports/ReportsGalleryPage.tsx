@@ -131,35 +131,23 @@ function GalleryCard({
         />
       </Link>
 
-      <div className="flex flex-1 flex-col justify-between gap-2.5 p-3.5">
-        <div className="min-w-0">
-          <div className="flex items-start justify-between gap-2">
-            <Link
-              to={detailPath}
-              title={title}
-              className="line-clamp-1 min-w-0 flex-1 text-[14px] font-semibold leading-5 text-fg transition-colors hover:text-accent-fg motion-reduce:transition-none"
-            >
-              {title}
-            </Link>
-            <Tooltip content={visLabel}>
-              <span className="mt-0.5 shrink-0 text-dim" aria-label={visLabel}>
-                {item.visibility === 'platform' ? (
-                  <Globe size={13} aria-hidden />
-                ) : (
-                  <Lock size={13} aria-hidden />
-                )}
-              </span>
-            </Tooltip>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between gap-2 border-t border-panel-2 pt-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11.5px] text-dim">
+      <div className="flex flex-1 flex-col justify-end border-t border-line bg-panel px-3.5 py-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-dim">
             <Badge tone="neutral">{t(`kinds.${item.kind}`, { defaultValue: item.kind })}</Badge>
-            <span className="rounded bg-panel-2/80 px-1.5 py-px font-mono text-[10.5px] text-muted">
+            <span className="rounded bg-panel-2 px-1.5 py-0.5 text-[11px] tabular-nums lining-nums text-muted">
               {`v${item.current_version}`}
             </span>
             <ReportLanguageBadge language={item.language} />
+            <Tooltip content={visLabel}>
+              <span className="inline-flex shrink-0 items-center text-dim" aria-label={visLabel}>
+                {item.visibility === 'platform' ? (
+                  <Globe size={12} aria-hidden />
+                ) : (
+                  <Lock size={12} aria-hidden />
+                )}
+              </span>
+            </Tooltip>
             <span aria-hidden>·</span>
             <Ago at={item.updated_at} timezone={timezone} />
           </div>
@@ -207,13 +195,10 @@ function GallerySkeleton() {
           key={idx}
           className="animate-pulse overflow-hidden rounded-[12px] border border-line bg-panel motion-reduce:animate-none"
         >
-          <div className="aspect-[16/9] bg-panel-2/60" />
-          <div className="space-y-2.5 p-3.5">
-            <div className="h-4 w-3/4 rounded bg-panel-2" />
-            <div className="flex items-center justify-between border-t border-panel-2 pt-2">
-              <div className="h-4 w-28 rounded bg-panel-2/80" />
-              <div className="h-6 w-14 rounded bg-panel-2/60" />
-            </div>
+          <div className="h-[196px] bg-panel-2/60" />
+          <div className="flex items-center justify-between border-t border-line px-3.5 py-2.5">
+            <div className="h-4 w-32 rounded bg-panel-2/80" />
+            <div className="h-6 w-14 rounded bg-panel-2/60" />
           </div>
         </div>
       ))}
@@ -337,9 +322,10 @@ export function ReportsGalleryPage() {
   };
 
   const counts = gallery.data?.counts;
+  const visiblePresetCount = (templates.data?.items ?? []).filter(tpl => !tpl.hidden).length;
   const templateCount =
     templates.data || personalTemplates.data
-      ? (templates.data?.items.length ?? 0) + (personalTemplates.data?.items.length ?? 0)
+      ? visiblePresetCount + (personalTemplates.data?.items.length ?? 0)
       : undefined;
   const hasFilters = Boolean(urlQuery || mineOnly || timeWindow !== 'all');
   const isAdmin = me.data?.role === 'admin';
@@ -408,7 +394,7 @@ export function ReportsGalleryPage() {
                   {tab.value === 'templates' && <Layers size={13} aria-hidden />}
                   <span>{tab.label}</span>
                   {typeof tab.count === 'number' && (
-                    <span className="rounded-full bg-panel-2 px-1.5 py-px font-mono text-[10px] tabular-nums text-muted">
+                    <span className="rounded-full bg-panel-2 px-1.5 py-px text-[11px] tabular-nums lining-nums text-muted">
                       {tab.count}
                     </span>
                   )}

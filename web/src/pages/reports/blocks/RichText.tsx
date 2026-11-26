@@ -7,7 +7,7 @@ import { cx } from '../../../ui/cx';
 import { Expand } from '../../mcp/parts';
 import { formatMetricValue, parseSafeInlineMarkdown, sliceByUtf8Bytes } from '../format';
 import { useEvidenceFinding, useEvidenceToolLabel } from '../labels';
-import type { EvidenceRowData, Interpolation, PanelExportMeta } from '../types';
+import type { EvidenceRowData, Interpolation, PanelExportMeta, SnapshotSource } from '../types';
 import type { PrerenderedChart } from './chart/ssrChart';
 
 export interface RefSourceMeta {
@@ -15,10 +15,13 @@ export interface RefSourceMeta {
   finding?: string;
   state?: string;
   evidence?: EvidenceRowData;
+  meta?: SnapshotSource['meta'];
 }
 
 export interface PageRenderContextValue {
   sources: Map<string, RefSourceMeta>;
+  refIndexMap?: Map<string, number>;
+  period?: { start: string; end: string };
   timezone?: string;
   onInspectRef?: (ref: string) => void;
   highlightedRef?: string | null;
@@ -36,7 +39,7 @@ export function usePageRenderContext(): PageRenderContextValue {
   return useContext(PageRenderContext);
 }
 
-/** Renders text with backend-resolved numeric interpolations highlighted in bold monospace. */
+/** Renders text with backend-resolved numeric interpolations highlighted with tabular numerals. */
 export function InterpolatedText({
   text,
   interpolations,
@@ -63,7 +66,7 @@ export function InterpolatedText({
           <span
             tabIndex={staticMode ? undefined : 0}
             aria-label={t('blocks.interpolatedValue', { value: segment.text })}
-            className="mx-0.5 inline-block rounded border border-line/70 bg-panel-2/90 px-1 py-px font-mono text-[0.92em] font-semibold tabular-nums text-fg outline-offset-2"
+            className="mx-0.5 inline-block rounded bg-panel-2/85 px-1 py-px font-semibold tabular-nums lining-nums text-fg outline-offset-2"
           >
             {segment.text}
           </span>
@@ -81,14 +84,30 @@ export function InterpolatedText({
   );
 }
 
+function citationIndexNumber(
+  refId: string,
+  refIndexMap: Map<string, number> | undefined,
+  fallbackIndex: number,
+): string {
+  const mapped = refIndexMap?.get(refId);
+  if (mapped !== undefined) return String(mapped);
+  const match = /^(?:m\d+:)?E(\d+)$/.exec(refId);
+  if (match) return match[1];
+  return String(fallbackIndex + 1);
+}
+
 function RefBadge({
   refId,
+  indexLabel,
   meta,
   onInspect,
+  variant = 'sup',
 }: {
   refId: string;
+  indexLabel: string;
   meta?: RefSourceMeta;
   onInspect?: (ref: string) => void;
+  variant?: 'sup' | 'label';
 }) {
   const { t } = useTranslation('reports');
   const formatFinding = useEvidenceFinding();
@@ -97,47 +116,53 @@ function RefBadge({
   const tooltip = (
     <span className="flex flex-col gap-0.5">
       <span className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-fg">
-        <span>{refId}</span>
+        <span>{`[${indexLabel}] ${refId}`}</span>
         {meta?.kind && <span className="font-sans font-normal text-muted">· {toolLabel(meta.kind)}</span>}
       </span>
       {detail && <span className="line-clamp-3 text-[11px] leading-4 text-muted">{detail}</span>}
-      {onInspect && <span className="text-[10px] text-accent-fg">{t('blocks.clickToInspectRef')}</span>}
+      {onInspect && <span className="text-[11px] text-accent-fg">{t('blocks.clickToInspectRef')}</span>}
     </span>
   );
 
-  const chipClass =
-    'motion-fast inline-flex h-[18px] items-center rounded border border-line bg-panel-2/80 px-1.5 font-mono text-[10.5px] leading-none text-muted transition-colors hover:border-line-strong hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-fg';
+  const badgeClass =
+    variant === 'label'
+      ? 'motion-fast inline-flex items-center rounded-xs px-0.5 text-[11px] font-medium leading-none tabular-nums lining-nums text-dim transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-fg'
+      : 'motion-fast inline-flex items-baseline rounded-xs px-0.5 text-[11px] font-medium leading-none tabular-nums lining-nums text-accent-fg transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-fg';
+
+  const display = variant === 'label' ? `[${indexLabel}]` : indexLabel;
 
   if (onInspect) {
     return (
       <Tooltip content={tooltip}>
-        <button type="button" onClick={() => onInspect(refId)} className={cx(chipClass, 'cursor-pointer hover:text-accent-fg')}>
-          {refId}
+        <button type="button" onClick={() => onInspect(refId)} className={cx(badgeClass, 'cursor-pointer')}>
+          {display}
         </button>
       </Tooltip>
     );
   }
   return (
     <Tooltip content={tooltip}>
-      <span tabIndex={0} className={chipClass}>
-        {refId}
+      <span tabIndex={0} className={badgeClass}>
+        {display}
       </span>
     </Tooltip>
   );
 }
 
-/** Shows up to 2 compact citation chips and folds the rest into a keyboard-accessible `+N` popover. */
+/** Shows up to 2 compact superscript citation indices and folds the rest into a `+N` popover. */
 export function RefChips({
   refs,
   maxVisible = 2,
+  variant = 'sup',
   className = '',
 }: {
   refs?: string[] | null;
   maxVisible?: number;
+  variant?: 'sup' | 'label';
   className?: string;
 }) {
   const { t } = useTranslation('reports');
-  const { sources, onInspectRef, staticMode } = usePageRenderContext();
+  const { sources, refIndexMap, onInspectRef, staticMode } = usePageRenderContext();
   const formatFinding = useEvidenceFinding();
   const toolLabel = useEvidenceToolLabel();
   if (!refs || refs.length === 0 || staticMode) return null;
@@ -146,11 +171,27 @@ export function RefChips({
 
   const shown = unique.slice(0, maxVisible);
   const rest = unique.slice(maxVisible);
+  const Wrapper = variant === 'label' ? 'span' : 'sup';
 
   return (
-    <span data-export-hide="" className={cx('inline-flex flex-wrap items-center gap-1 align-middle print:hidden', className)}>
-      {shown.map(ref => (
-        <RefBadge key={ref} refId={ref} meta={sources.get(ref)} onInspect={onInspectRef} />
+    <Wrapper
+      data-export-hide=""
+      className={cx(
+        variant === 'label'
+          ? 'inline-flex flex-wrap items-center gap-1 align-middle print:hidden'
+          : 'ml-0.5 inline-flex flex-wrap items-baseline gap-1 align-super font-normal leading-none print:hidden',
+        className,
+      )}
+    >
+      {shown.map((ref, idx) => (
+        <RefBadge
+          key={ref}
+          refId={ref}
+          indexLabel={citationIndexNumber(ref, refIndexMap, idx)}
+          meta={sources.get(ref)}
+          onInspect={onInspectRef}
+          variant={variant}
+        />
       ))}
       {rest.length > 0 && (
         <Popover>
@@ -158,39 +199,43 @@ export function RefChips({
             <button
               type="button"
               aria-label={t('blocks.moreRefs', { count: rest.length })}
-              className="motion-fast inline-flex h-[18px] cursor-pointer items-center rounded border border-line bg-panel-2/60 px-1.5 font-mono text-[10.5px] leading-none text-dim transition-colors hover:border-line-strong hover:text-fg"
+              className="motion-fast inline-flex cursor-pointer items-baseline rounded-xs px-0.5 text-[11px] font-medium leading-none tabular-nums text-dim transition-colors hover:text-fg"
             >
               +{rest.length}
             </button>
           </PopoverTrigger>
-          <PopoverContent className="w-72 p-2">
+          <PopoverContent className="w-72 p-2.5">
             <p className="mb-1.5 text-[11px] font-medium text-dim">{t('blocks.allRefs', { count: unique.length })}</p>
-            <ul className="m-0 flex max-h-56 list-none flex-col gap-1.5 overflow-y-auto p-0">
-              {unique.map(ref => {
+            <ul className="m-0 flex max-h-56 list-none flex-col divide-y divide-line overflow-y-auto p-0">
+              {unique.map((ref, idx) => {
                 const meta = sources.get(ref);
+                const indexLabel = citationIndexNumber(ref, refIndexMap, idx);
                 const content = (
                   <>
                     <span className="flex items-center gap-1.5">
-                      <span className="rounded bg-panel-2 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-fg">{ref}</span>
+                      <span className="text-[11px] font-semibold tabular-nums text-accent-fg">{`[${indexLabel}]`}</span>
+                      <span className="font-mono text-[11px] text-fg">{ref}</span>
                       {meta?.kind && <span className="text-[11px] text-dim">{toolLabel(meta.kind)}</span>}
                     </span>
                     {(meta?.evidence || meta?.finding) && (
-                      <span className="line-clamp-2 text-xs leading-4 text-muted">{meta.evidence ? formatFinding(meta.evidence) : meta.finding}</span>
+                      <span className="line-clamp-2 text-[12px] leading-4 text-muted">
+                        {meta.evidence ? formatFinding(meta.evidence) : meta.finding}
+                      </span>
                     )}
                   </>
                 );
                 return (
-                  <li key={ref} className="rounded-md border border-panel-2 bg-bg/50 px-2 py-1.5">
+                  <li key={ref} className="py-1.5 first:pt-0 last:pb-0">
                     {onInspectRef ? (
                       <button
                         type="button"
                         onClick={() => onInspectRef(ref)}
-                        className="flex w-full flex-col items-start gap-1 text-left hover:text-accent-fg"
+                        className="flex w-full flex-col items-start gap-0.5 text-left hover:text-accent-fg"
                       >
                         {content}
                       </button>
                     ) : (
-                      <div className="flex flex-col items-start gap-1">{content}</div>
+                      <div className="flex flex-col items-start gap-0.5">{content}</div>
                     )}
                   </li>
                 );
@@ -199,7 +244,7 @@ export function RefChips({
           </PopoverContent>
         </Popover>
       )}
-    </span>
+    </Wrapper>
   );
 }
 
@@ -309,6 +354,7 @@ export function BlockFold({
   badge,
   defaultOpen = false,
   tone = 'neutral',
+  borderless = false,
   children,
 }: {
   title: ReactNode;
@@ -316,6 +362,7 @@ export function BlockFold({
   badge?: ReactNode;
   defaultOpen?: boolean;
   tone?: 'neutral' | 'warn' | 'ok';
+  borderless?: boolean;
   children: ReactNode;
 }) {
   const { staticMode } = usePageRenderContext();
@@ -325,34 +372,43 @@ export function BlockFold({
     if (defaultOpen) setOpen(true);
   }, [defaultOpen]);
   const titleColor = tone === 'warn' ? 'text-warn' : tone === 'ok' ? 'text-ok' : 'text-muted';
+  const wrapClass = borderless ? 'border-t border-line pt-2' : 'rounded-lg border border-panel-2 bg-bg/40';
+  const headStaticClass = borderless
+    ? 'flex w-full items-center gap-2 py-1.5 text-left text-[13px]'
+    : 'flex w-full items-center gap-2 px-3 py-2 text-left text-[13px]';
+  const headBtnClass = borderless
+    ? 'motion-fast flex w-full items-center gap-2 rounded py-1.5 text-left text-[13px] transition-colors hover:bg-panel-2/40'
+    : 'motion-fast flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] transition-colors hover:bg-panel-2/50';
+  const bodyClass = borderless ? 'pt-2' : 'border-t border-panel-2 px-3 py-2.5';
+
   if (staticMode) {
     return (
-      <div className="rounded-lg border border-panel-2 bg-bg/40">
-        <div className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px]">
+      <div className={wrapClass}>
+        <div className={headStaticClass}>
           <span className={cx('min-w-0 flex-1 truncate font-medium', titleColor)}>{title}</span>
           {badge}
-          {count !== undefined && <span className="shrink-0 font-mono text-xs tabular-nums text-dim">{count}</span>}
+          {count !== undefined && <span className="shrink-0 text-[12px] tabular-nums lining-nums text-dim">{count}</span>}
         </div>
-        <div className="border-t border-panel-2 px-3 py-2.5">{children}</div>
+        <div className={bodyClass}>{children}</div>
       </div>
     );
   }
   return (
-    <div className="rounded-lg border border-panel-2 bg-bg/40">
+    <div className={wrapClass}>
       <button
         type="button"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen(prev => !prev)}
-        className="motion-fast flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] transition-colors hover:bg-panel-2/50"
+        className={headBtnClass}
       >
         <ChevronRight size={14} aria-hidden className={cx('motion-base shrink-0 text-dim transition-transform', open && 'rotate-90')} />
         <span className={cx('min-w-0 flex-1 truncate font-medium', titleColor)}>{title}</span>
         {badge}
-        {count !== undefined && <span className="shrink-0 font-mono text-xs tabular-nums text-dim">{count}</span>}
+        {count !== undefined && <span className="shrink-0 text-[12px] tabular-nums lining-nums text-dim">{count}</span>}
       </button>
       <Expand open={open} id={panelId}>
-        <div className="border-t border-panel-2 px-3 py-2.5">{children}</div>
+        <div className={bodyClass}>{children}</div>
       </Expand>
     </div>
   );

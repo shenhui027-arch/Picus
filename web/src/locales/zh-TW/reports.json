@@ -89,12 +89,13 @@
   },
   "templates": {
     "searchLabel": "搜尋模板",
-    "searchPlaceholder": "按模板名、ID 或技能過濾",
+    "searchPlaceholder": "按模板名、用途或技能過濾",
     "allEntrypoints": "全部入口",
     "previewMode": "預覽資料模式",
     "modeExample": "示例資料",
     "modeEmpty": "缺數空態",
     "exampleBadge": "示例",
+    "chartCardBadge": "圖表卡",
     "blocksUnit": "塊",
     "skillsUnit": "技能",
     "skillsCount": "{{count}} 個技能",
@@ -113,6 +114,53 @@
     "openInspections": "前往巡檢",
     "useInAssistant": "去對話中生成",
     "anyReadSource": "任意已授權的只讀結果",
+    "categories": {
+      "incident": "事件",
+      "analysis": "分析",
+      "periodic": "定期",
+      "chart": "圖表"
+    },
+    "categoryHints": {
+      "incident": "故障調查與事件復盤",
+      "analysis": "按需診斷與變更核驗",
+      "periodic": "日報、週報與基線巡檢",
+      "chart": "單圖卡片，適合對話即用與貼圖"
+    },
+    "samples": {
+      "metrics": {
+        "incidentDuration": "事件時長",
+        "p99Peak": "P99 峰值",
+        "alertThreshold": "告警閾值",
+        "affectedServices": "受影響服務",
+        "requestRate": "請求速率",
+        "errorRate": "錯誤率",
+        "p50Latency": "P50 延遲",
+        "p95Latency": "P95 延遲",
+        "p99Latency": "P99 延遲",
+        "memoryUsage": "記憶體使用率",
+        "restarts": "重啟次數",
+        "oomKills": "OOM 次數",
+        "errorLogRate": "錯誤日誌速率",
+        "errorShare": "異常日誌佔比",
+        "newPatterns": "新增異常模式",
+        "totalChecks": "檢查總數",
+        "warnCount": "告警項數",
+        "healthScore": "健康評分",
+        "currentWaterline": "當前水位",
+        "cpuUsage": "CPU 使用率"
+      },
+      "items": {
+        "checkPrimary": "主庫連線可用性正常",
+        "checkLag": "主從複製延遲低於 50 ms",
+        "checkBudget": "錯誤預算餘量檢查",
+        "actionInspect": "檢查連線池佔用與活躍會話",
+        "findingRootLogin": "服務組態允許高權限遠端登入",
+        "findingPrivEsc": "存在未受限的提權規則",
+        "findingWritable": "服務單元目錄存在全域可寫權限",
+        "logTimeout": "連線後端節點逾時（5432）",
+        "logRetry": "退避重試 200 ms（第 2 次）"
+      }
+    },
     "notes": {
       "general-analysis": "按引用順序取首組可繪時序。至少有兩個可核驗數值才顯示指標卡，最多四項。依據表收錄可用結果，無依據時直接用文字回答。",
       "trend-comparison": "取第一組時序，按來源標籤繪製最多三條同單位序列。單序列仍可繪製，無時序時轉通用分析。",
@@ -393,6 +441,10 @@
     "delta": "變化量",
     "emptyTable": "暫無表格資料",
     "showingRows": "僅展示前 {{shown}} 條（共 {{total}} 條）",
+    "showAllRows": "展開全部 {{total}} 行",
+    "collapseRows": "收起至前 {{shown}} 行",
+    "moreMenu": "更多",
+    "sourcesMenuTitle": "資料來源（{{count}}）",
     "truncated": "已截斷",
     "truncatedHint": "內容超出單塊展示上限，完整資料請看原物件",
     "defaultTitle": {
@@ -1087,7 +1139,10 @@
     "threshold": "閾值",
     "baseline": "基線",
     "previous": "上一週期",
-    "target": "目標值"
+    "target": "目標值",
+    "flat": "持平",
+    "exceedMultiple": "超出 {{ratio}} 倍",
+    "ppUnit": "個百分點"
   },
   "deck": {
     "agendaTitle": "議程",

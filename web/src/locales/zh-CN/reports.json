@@ -89,12 +89,13 @@
   },
   "templates": {
     "searchLabel": "搜索模板",
-    "searchPlaceholder": "按模板名、ID 或技能过滤",
+    "searchPlaceholder": "按模板名、用途或技能过滤",
     "allEntrypoints": "全部入口",
     "previewMode": "预览数据模式",
     "modeExample": "示例数据",
     "modeEmpty": "缺数空态",
     "exampleBadge": "示例",
+    "chartCardBadge": "图表卡",
     "blocksUnit": "块",
     "skillsUnit": "技能",
     "skillsCount": "{{count}} 个技能",
@@ -113,6 +114,53 @@
     "openInspections": "前往巡检",
     "useInAssistant": "去对话中生成",
     "anyReadSource": "任意已授权的只读结果",
+    "categories": {
+      "incident": "事件",
+      "analysis": "分析",
+      "periodic": "定期",
+      "chart": "图表"
+    },
+    "categoryHints": {
+      "incident": "故障调查与事件复盘",
+      "analysis": "按需诊断与变更核验",
+      "periodic": "日报、周报与基线巡检",
+      "chart": "单图卡片，适合对话即用与贴图"
+    },
+    "samples": {
+      "metrics": {
+        "incidentDuration": "事件时长",
+        "p99Peak": "P99 峰值",
+        "alertThreshold": "告警阈值",
+        "affectedServices": "受影响服务",
+        "requestRate": "请求速率",
+        "errorRate": "错误率",
+        "p50Latency": "P50 延迟",
+        "p95Latency": "P95 延迟",
+        "p99Latency": "P99 延迟",
+        "memoryUsage": "内存使用率",
+        "restarts": "重启次数",
+        "oomKills": "OOM 次数",
+        "errorLogRate": "错误日志速率",
+        "errorShare": "异常日志占比",
+        "newPatterns": "新增异常模式",
+        "totalChecks": "检查总数",
+        "warnCount": "告警项数",
+        "healthScore": "健康评分",
+        "currentWaterline": "当前水位",
+        "cpuUsage": "CPU 使用率"
+      },
+      "items": {
+        "checkPrimary": "主库连接可用性正常",
+        "checkLag": "主从复制延迟低于 50 ms",
+        "checkBudget": "错误预算余量检查",
+        "actionInspect": "检查连接池占用与活跃会话",
+        "findingRootLogin": "服务配置允许高权限远程登录",
+        "findingPrivEsc": "存在未受限的提权规则",
+        "findingWritable": "服务单元目录存在全局可写权限",
+        "logTimeout": "连接后端节点超时（5432）",
+        "logRetry": "退避重试 200 ms（第 2 次）"
+      }
+    },
     "notes": {
       "general-analysis": "按引用顺序取首组可绘时序。至少有两个可核验数值才显示指标卡，最多四项。依据表收录可用结果，无依据时直接用文字回答。",
       "trend-comparison": "取第一组时序，按来源标签绘制最多三条同单位序列。单序列仍可绘制，无时序时转通用分析。",
@@ -393,6 +441,10 @@
     "delta": "变化量",
     "emptyTable": "暂无表格数据",
     "showingRows": "仅展示前 {{shown}} 条（共 {{total}} 条）",
+    "showAllRows": "展开全部 {{total}} 行",
+    "collapseRows": "收起至前 {{shown}} 行",
+    "moreMenu": "更多",
+    "sourcesMenuTitle": "数据来源（{{count}}）",
     "truncated": "已截断",
     "truncatedHint": "内容超出单块展示上限，完整数据请看原对象",
     "defaultTitle": {
@@ -881,7 +933,6 @@
       "service-error-spike": "服务错误率突增诊断",
       "latency-degradation": "接口延迟劣化分析",
       "error-latency-dual-axis": "服务健康分析",
-      "service-health": "服务健康分析",
       "pod-oom-restart": "容器重启与 OOM 分析",
       "log-surge-analysis": "日志突增分析",
       "post-release-verify": "变更验证报告",
@@ -1088,7 +1139,10 @@
     "threshold": "阈值",
     "baseline": "基线",
     "previous": "上一周期",
-    "target": "目标值"
+    "target": "目标值",
+    "flat": "持平",
+    "exceedMultiple": "超出 {{ratio}} 倍",
+    "ppUnit": "个百分点"
   },
   "deck": {
     "agendaTitle": "议程",
