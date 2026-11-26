@@ -566,6 +566,12 @@ func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 		key = "templates"
 	}
 	raw := list(data[key])
+	total := len(raw)
+	if s.Kind == "brief_month_actions" {
+		if n, ok := numberValue(data["total"]); ok && n > float64(total) && float64(int(n)) == n {
+			total = int(n)
+		}
+	}
 	sourceClipped := false
 	if s.Kind == "query_promql" {
 		items, clipped, err := rankValues(s, b.Pick, data, nil)
@@ -576,6 +582,7 @@ func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 		for _, item := range items {
 			raw = append(raw, item)
 		}
+		total = len(raw)
 	}
 	items := make([]map[string]any, 0, len(raw))
 	for _, row := range raw {
@@ -612,7 +619,7 @@ func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 		})
 	}
 	length := min(len(items), cmp.Or(b.Limit, 20))
-	return map[string]any{"columns": b.Columns, "rows": items[:length], "total": len(items)}, sourceClipped || length < len(items), resultState(length), nil
+	return map[string]any{"columns": b.Columns, "rows": items[:length], "total": total}, sourceClipped || length < total, resultState(length), nil
 }
 
 func boolInt(ok bool) int {

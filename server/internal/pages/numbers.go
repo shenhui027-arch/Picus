@@ -62,6 +62,18 @@ func convertUnit(n float64, source, target string) (float64, bool) {
 	return 0, false
 }
 
+func formatMeasurement(n float64, unit string) string {
+	number := strconv.FormatFloat(n, 'f', -1, 64)
+	switch unit {
+	case "", "count", "ratio":
+		return number
+	case "%":
+		return number + unit
+	default:
+		return number + " " + unit
+	}
+}
+
 var (
 	interpolationToken = regexp.MustCompile(`\{\{([^{}]+)\}\}`)
 	numberToken        = regexp.MustCompile(`[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?`)
@@ -115,17 +127,13 @@ func (r *resolver) interpolate(text string, refs []string) (string, []Interpolat
 			}
 			display = converted
 		}
-		formatted := strconv.FormatFloat(display, 'f', -1, 64)
-		if unit != "" && unit != "count" && unit != "ratio" && requestedUnit == "" {
-			if unit == "%" {
-				formatted += unit
-			} else {
-				formatted += " " + unit
-			}
+		if requestedUnit != "" {
+			unit = ""
 		}
+		formatted := formatMeasurement(display, unit)
 		start := out.Len()
 		out.WriteString(formatted)
-		values = append(values, Interpolation{Ref: f.Ref, Pick: f.Pick, Value: n, Unit: unit, Format: "decimal", Text: formatted, Start: start, End: out.Len()})
+		values = append(values, Interpolation{Ref: f.Ref, Pick: f.Pick, Value: n, Unit: field.OriginalUnit, Format: "decimal", Text: formatted, Start: start, End: out.Len()})
 		last = span[1]
 	}
 	suffix := text[last:]
