@@ -32,8 +32,8 @@ type Device struct {
 	EdgeRuntimes []string `json:"edge_runtimes"`
 	// Agents are the device's Edges with their state and what each is routed (agents.go).
 	Agents []Agent `json:"agents"`
-	// MachineConflict means another device reports the same machine ID but is a different machine,
-	// typically cloned from one image; neither is merged until one regenerates /etc/machine-id.
+	// MachineConflict flags a shared machine ID that requires administrator review.
+	// The devices may be clones or separately registered Edges of one machine.
 	MachineConflict bool   `json:"machine_conflict"`
 	EdgeVersion     string `json:"edge_version"`
 	// EdgeLink is the host layer Edge's link.

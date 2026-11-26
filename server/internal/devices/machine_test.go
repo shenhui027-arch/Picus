@@ -7,24 +7,33 @@ import (
 )
 
 func TestDecideMergeHostAndDaemonSetOfOneMachine(t *testing.T) {
-	host := machineIdentity{Runtime: "host", MachineID: "one", BootID: "boot", Hostname: "Node", Online: true}
-	k8s := machineIdentity{Runtime: "k8s", MachineID: "one", BootID: "boot", Hostname: "node", Online: true}
-	if got := decideMerge(host, []machineIdentity{k8s}); got != mergeSame {
+	host := agentRow{Runtime: "host", MachineID: "one", BootID: "boot", Hostname: "Node", Online: true}
+	k8s := agentRow{Runtime: "k8s", MachineID: "one", BootID: "boot", Hostname: "node", Online: true}
+	if got := decideMerge(identityOf(host), activeIdentities([]agentRow{k8s})); got != mergeSame {
 		t.Errorf("shared boot: %v", got)
 	}
 	k8s.BootID = ""
-	if got := decideMerge(host, []machineIdentity{k8s}); got != mergeSame {
-		t.Errorf("case-insensitive hostname with missing boot: %v", got)
+	for _, pair := range [][2]agentRow{{host, k8s}, {k8s, host}} {
+		for _, online := range []bool{false, true} {
+			pair[1].Online = online
+			if got := decideMerge(identityOf(pair[0]), activeIdentities(pair[1:])); got != mergeSame {
+				t.Errorf("case-insensitive hostname, one missing boot, peer online %t: %v", online, got)
+			}
+		}
 	}
 	k8s.Hostname = "other"
-	if got := decideMerge(host, []machineIdentity{k8s}); got != mergeConflict {
+	if got := decideMerge(identityOf(host), activeIdentities([]agentRow{k8s})); got != mergeConflict {
 		t.Errorf("different hostnames with missing boot: %v", got)
+	}
+	host.BootID, k8s.Hostname = "", host.Hostname
+	if got := decideMerge(identityOf(host), activeIdentities([]agentRow{k8s})); got != mergeNone {
+		t.Errorf("both boot IDs missing: %v", got)
 	}
 }
 
 func TestDecideMergeWithoutMachineIDKeepsApart(t *testing.T) {
-	a := machineIdentity{Runtime: "host", MachineID: "one", Hostname: "node", BootID: "boot", Online: true}
-	b := machineIdentity{Runtime: "k8s", Hostname: a.Hostname, BootID: a.BootID, Online: true}
+	a := machineIdentity{Runtime: "host", MachineID: "one", Hostname: "node", BootID: "boot"}
+	b := machineIdentity{Runtime: "k8s", Hostname: a.Hostname, BootID: a.BootID}
 	for _, c := range [][2]machineIdentity{{a, b}, {b, a}} {
 		if got := decideMerge(c[0], c[1:]); got != mergeNone {
 			t.Errorf("missing machine ID: %v", got)
@@ -33,16 +42,20 @@ func TestDecideMergeWithoutMachineIDKeepsApart(t *testing.T) {
 }
 
 func TestDecideMergeClonedImageIsConflict(t *testing.T) {
-	host := machineIdentity{Runtime: "host", MachineID: "one", BootID: "boot", Online: true}
-	for _, c := range []struct {
-		boot   string
-		online bool
-		want   mergeDecision
-	}{{"other", true, mergeConflict}, {"boot", true, mergeSame}, {"other", false, mergeConflict}} {
-		peer := host
-		peer.BootID, peer.Online = c.boot, c.online
-		if got := decideMerge(host, []machineIdentity{peer}); got != c.want {
-			t.Errorf("boot %q online %t: got %v, want %v", c.boot, c.online, got, c.want)
+	for _, pair := range [][2]string{{"host", "host"}, {"host", "k8s"}, {"k8s", "host"}} {
+		incoming := machineIdentity{Runtime: pair[0], MachineID: "one", BootID: "boot", Hostname: "node"}
+		peer := agentRow{Runtime: pair[1], MachineID: "one", Hostname: "node"}
+		for _, c := range []struct {
+			boot string
+			want mergeDecision
+		}{{"other", mergeConflict}, {"boot", mergeSame}} {
+			for _, online := range []bool{false, true} {
+				peer.BootID, peer.Online = c.boot, online
+				if got := decideMerge(incoming, activeIdentities([]agentRow{peer})); got != c.want {
+					t.Errorf("%s / %s, boot %q online %t: got %v, want %v",
+						pair[0], pair[1], c.boot, online, got, c.want)
+				}
+			}
 		}
 	}
 }

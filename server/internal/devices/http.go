@@ -82,6 +82,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.HandleInternal("GET /api/v1/devices/disk-usage", "viewer", m.diskUsage)
 	r.Handle("GET /api/v1/devices/{id}", "viewer", m.get)
 	r.Handle("DELETE /api/v1/devices/{id}", "admin", m.remove)
+	r.Handle("POST /api/v1/devices/{id}/merge/{source}", "admin", m.confirmDeviceMerge)
 	r.Handle("DELETE /api/v1/devices/{id}/agents/{agent}", "admin", m.removeAgent)
 	r.Handle("POST /api/v1/devices/{id}/agents/{agent}/split", "admin", m.splitAgent)
 	r.Handle("POST /api/v1/devices/{id}/agents/{agent}/approve", "admin", m.approveAgent)
@@ -161,6 +162,28 @@ func (m *Module) get(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	item := m.presentWithAgents(row, agents[id])
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"device": item, "now": row.now, "recommended_edge": m.hub.recommendedEdge})
+}
+
+func (m *Module) confirmDeviceMerge(w http.ResponseWriter, r *http.Request, user auth.User) {
+	into, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	from, ok := httpapi.PathID(w, r, "source", "devices.not_found", "源设备无效")
+	if !ok {
+		return
+	}
+	err := m.store.confirmDeviceMerge(r.Context(), user.Username, from, into)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "devices.not_found", "设备不存在，可能已被移除")
+	case errors.Is(err, errMachineMergeChanged):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "devices.machine_merge_conflict", "设备身份不匹配，无法确认合并")
+	case err != nil:
+		httpapi.Fail(m.log, w, r, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func (m *Module) remove(w http.ResponseWriter, r *http.Request, user auth.User) {

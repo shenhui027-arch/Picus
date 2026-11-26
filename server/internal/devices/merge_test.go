@@ -116,6 +116,61 @@ func TestEnrollClonedMachinesAreFlagged(t *testing.T) {
 	})
 }
 
+func TestEnrollOfflineCloneOfOtherRuntimeStaysSeparate(t *testing.T) {
+	e := setup(t, t.TempDir())
+	host := e.enrollAs("node", "host", machineA, bootA)
+	mustExec(t, e.pool, "UPDATE edge_agents SET last_seen_at = now() - interval '1 hour' WHERE device_id = $1", host.ID)
+	pod := e.enrollAs("node", "k8s", machineA, bootB)
+	if host.ID == pod.ID || !e.getDevice(host.ID).MachineConflict || !e.getDevice(pod.ID).MachineConflict {
+		t.Fatalf("offline clone was not kept separate and flagged: %+v", e.listDevices())
+	}
+}
+
+func TestLegacyEdgeIdentityKeepsBothDevicesAndHistory(t *testing.T) {
+	for _, c := range []struct{ name, hostBoot string }{
+		{"different-boot", bootA},
+		{"unknown-boot", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := setup(t, t.TempDir())
+			host := e.enrollAs("node", "host", machineA, c.hostBoot)
+			mustExec(t, e.pool, "UPDATE edge_agents SET last_seen_at = now() - interval '1 hour' WHERE device_id = $1", host.ID)
+			pod := e.enrollAs("node", "k8s", "", "")
+			agentIDs := []int64{e.getDevice(host.ID).Agents[0].ID, e.getDevice(pod.ID).Agents[0].ID}
+			requests := make([]int64, 2)
+			for i, id := range []int64{host.ID, pod.ID} {
+				if err := e.pool.QueryRow(t.Context(), `INSERT INTO action_requests
+					(action, steps, risk, device_id, reason, source, requested_by, status, expires_at)
+					VALUES ('terminal', '[]', 'low', $1, '', 'manual', 'operator', 'pending', now())
+					RETURNING id`, id).Scan(&requests[i]); err != nil {
+					t.Fatal(err)
+				}
+				request := requests[i]
+				t.Cleanup(func() { mustExec(t, e.pool, "DELETE FROM action_requests WHERE id = $1", request) })
+			}
+			conn := e.bringOnline(pod, "1.0")
+			reportMachine(t, conn, "k8s", machineA, bootB)
+			send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{CPUPercent: pct(21)}})
+			eventually(t, "legacy Edge facts and subsequent heartbeat stored", func() bool {
+				return e.count("SELECT count(*) FROM edge_agents WHERE id = $1 AND boot_id = $2 AND metrics IS NOT NULL",
+					agentIDs[1], bootB) == 1
+			})
+			for i, id := range []int64{host.ID, pod.ID} {
+				d := e.getDevice(id)
+				if !d.MachineConflict || len(d.Agents) != 1 || d.Agents[0].ID != agentIDs[i] {
+					t.Errorf("device %d did not retain its Edge and warning: %+v", id, d)
+				}
+				if n := e.count("SELECT count(*) FROM action_requests WHERE id = $1 AND device_id = $2", requests[i], id); n != 1 {
+					t.Errorf("request %d no longer belongs to device %d", requests[i], id)
+				}
+			}
+			if n := e.count("SELECT count(*) FROM audit_log WHERE action = 'device.merge'"); n != 0 {
+				t.Errorf("automatic merge audit entries = %d", n)
+			}
+		})
+	}
+}
+
 func replyToCall(t *testing.T, conn *websocket.Conn, method string, value any) {
 	t.Helper()
 	frame := readEnvelope(t, conn)
@@ -234,10 +289,12 @@ func TestRemovingHostEdgeHandsBackToDaemonSet(t *testing.T) {
 	}
 }
 
-func TestFactsWithNewMachineIDMergesExistingDevices(t *testing.T) {
+func TestConfirmDeviceMergeAfterBothEdgesReportNewBoot(t *testing.T) {
 	e := setup(t, t.TempDir())
+	host := e.enrollAs("node", "host", machineA, bootA)
+	_ = e.bringOnline(host, "1.0").CloseNow()
+	mustExec(t, e.pool, "UPDATE edge_agents SET last_seen_at = now() - interval '1 hour' WHERE device_id = $1", host.ID)
 	k8s := e.enrollAs("node", "k8s", "", "")
-	host := e.enrollAs("node", "host", "", "")
 	hooks := make(chan [2]int64, 4)
 	e.mod.OnMerge(func(_ context.Context, _ pgx.Tx, _ string, from, into int64) error {
 		hooks <- [2]int64{from, into}
@@ -255,15 +312,39 @@ func TestFactsWithNewMachineIDMergesExistingDevices(t *testing.T) {
 	t.Cleanup(func() { mustExec(t, e.pool, "DELETE FROM terminal_windows WHERE request_id = $1", request) })
 
 	podConn := e.bringOnline(k8s, "1.0")
-	hostConn := e.bringOnline(host, "1.1")
-	reportMachine(t, podConn, "k8s", machineA, bootA)
-	eventually(t, "legacy pod identity stored", func() bool { return e.getDevice(k8s.ID).Facts.MachineID == machineA[:8] })
-	reportMachine(t, hostConn, "host", machineA, bootA)
-	eventually(t, "one merged device", func() bool {
-		list := e.listDevices()
-		return len(list) == 1 && list[0].ID == host.ID
+	reportMachine(t, podConn, "k8s", machineA, bootB)
+	eventually(t, "both devices flag the temporary boot mismatch", func() bool {
+		return e.getDevice(host.ID).MachineConflict && e.getDevice(k8s.ID).MachineConflict
 	})
-	expectBothEdges(t, e.getDevice(host.ID))
+	path := "/api/v1/devices/" + itoa(host.ID) + "/merge/" + itoa(k8s.ID)
+	if status, body := e.do(http.MethodPost, path, e.adminCookie, nil); status != http.StatusConflict {
+		t.Fatalf("confirmation with different boot IDs: %d %s", status, body)
+	}
+	hostConn := e.bringOnline(host, "1.1")
+	reportMachine(t, hostConn, "host", machineA, bootB)
+	send(t, hostConn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{CPUPercent: pct(21)}})
+	eventually(t, "restarted host facts and subsequent heartbeat stored", func() bool {
+		return e.count("SELECT count(*) FROM edge_agents WHERE runtime = 'host' AND boot_id = $1 AND metrics IS NOT NULL",
+			bootB) == 1
+	})
+	if len(e.listDevices()) != 2 || !e.getDevice(host.ID).MachineConflict || !e.getDevice(k8s.ID).MachineConflict ||
+		e.count("SELECT count(*) FROM action_requests WHERE id = $1 AND device_id = $2", request, k8s.ID) != 1 {
+		t.Fatal("matching boot IDs must wait for confirmation with history intact")
+	}
+	if status, body := e.do(http.MethodPost, path, e.viewerCookie, nil); status != http.StatusForbidden {
+		t.Fatalf("viewer confirmation: %d %s", status, body)
+	}
+	if status, body := e.do(http.MethodPost, path, e.adminCookie, nil); status != http.StatusNoContent {
+		t.Fatalf("admin confirmation: %d %s", status, body)
+	}
+	list := e.listDevices()
+	if len(list) != 1 || list[0].ID != host.ID || list[0].MachineConflict {
+		t.Fatalf("devices after admin confirmation: %+v", list)
+	}
+	expectBothEdges(t, list[0])
+	if n := e.count("SELECT count(*) FROM audit_log WHERE action = 'device.merge' AND actor = $1", adminName); n != 1 {
+		t.Errorf("admin merge audit entries = %d", n)
+	}
 	for _, table := range []string{"action_requests", "terminal_windows"} {
 		if n := e.count("SELECT count(*) FROM "+table+" WHERE device_id = $1", host.ID); n != 1 {
 			t.Errorf("%s references to survivor = %d, want 1", table, n)
@@ -301,6 +382,10 @@ func TestSplitAgentStopsMerging(t *testing.T) {
 	}
 	expectAllCapabilities(t, e.getDevice(d.ID))
 	expectAllCapabilities(t, e.getDevice(out.DeviceID))
+	mergePath := "/api/v1/devices/" + itoa(d.ID) + "/merge/" + itoa(out.DeviceID)
+	if status, body := e.do(http.MethodPost, mergePath, e.adminCookie, nil); status != http.StatusConflict {
+		t.Fatalf("merge after explicit split: %d %s", status, body)
+	}
 	reportMachine(t, podConn, "k8s", machineA, bootB)
 	// The same connection handles this frame after the facts report.
 	send(t, podConn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{CPUPercent: pct(21)}})
