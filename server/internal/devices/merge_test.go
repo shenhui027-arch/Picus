@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -123,6 +124,71 @@ func TestEnrollOfflineCloneOfOtherRuntimeStaysSeparate(t *testing.T) {
 	pod := e.enrollAs("node", "k8s", machineA, bootB)
 	if host.ID == pod.ID || !e.getDevice(host.ID).MachineConflict || !e.getDevice(pod.ID).MachineConflict {
 		t.Fatalf("offline clone was not kept separate and flagged: %+v", e.listDevices())
+	}
+}
+
+func TestDeviceMachineConflictPeers(t *testing.T) {
+	e := setup(t, t.TempDir())
+	host := e.enrollAs("host-node", "host", machineA, bootA)
+	e.enrollAs("host-node", "k8s", machineA, bootA)
+	current := e.getDevice(host.ID)
+	expectBothEdges(t, current)
+	agent := current.Agents[1]
+	status, body := e.do(http.MethodPost, deviceAgentPath(host.ID, agent.ID)+"/split", e.adminCookie, nil)
+	var split struct {
+		ID int64 `json:"device_id"`
+	}
+	if status != http.StatusCreated || json.Unmarshal(body, &split) != nil || split.ID == 0 {
+		t.Fatalf("split: %d %s", status, body)
+	}
+
+	pod := e.enrollAs("cluster-node", "k8s", machineA, bootB)
+	e.bringOnline(pod, "1.0")
+	samePrefix := machineA[:31] + "1"
+	other := e.enrollAs("unrelated", "host", samePrefix, bootA)
+	want := map[int64][]devices.MachineConflictPeer{
+		host.ID:  {{ID: pod.ID, Name: "cluster-node", Status: "online", EdgeRuntimes: []string{"k8s"}}},
+		pod.ID:   {{ID: host.ID, Name: "host-node", Status: "offline", EdgeRuntimes: []string{"host"}}},
+		split.ID: {},
+		other.ID: {},
+	}
+	type deviceResponse struct {
+		ID    int64           `json:"id"`
+		Peers json.RawMessage `json:"machine_conflict_with"`
+	}
+	check := func(d deviceResponse) {
+		t.Helper()
+		var peers []devices.MachineConflictPeer
+		decoder := json.NewDecoder(strings.NewReader(string(d.Peers)))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&peers); err != nil {
+			t.Fatalf("device %d machine_conflict_with: %v (%s)", d.ID, err, d.Peers)
+		}
+		if expected, ok := want[d.ID]; !ok || !reflect.DeepEqual(peers, expected) {
+			t.Errorf("device %d machine_conflict_with = %+v, want %+v", d.ID, peers, expected)
+		}
+	}
+	get := func(path string) []byte {
+		t.Helper()
+		status, body := e.do(http.MethodGet, path, e.viewerCookie, nil)
+		raw := string(body)
+		if status != http.StatusOK || strings.Contains(raw, `"boot_id"`) ||
+			strings.Contains(raw, machineA) || strings.Contains(raw, samePrefix) {
+			t.Fatalf("%s: %d %s", path, status, body)
+		}
+		return body
+	}
+	var list struct{ Items []deviceResponse }
+	if err := json.Unmarshal(get("/api/v1/devices"), &list); err != nil || len(list.Items) != len(want) {
+		t.Fatalf("device list: %+v (%v)", list, err)
+	}
+	for _, item := range list.Items {
+		check(item)
+		var detail struct{ Device deviceResponse }
+		if err := json.Unmarshal(get("/api/v1/devices/"+itoa(item.ID)), &detail); err != nil || detail.Device.ID != item.ID {
+			t.Fatalf("device %d detail: %+v (%v)", item.ID, detail, err)
+		}
+		check(detail.Device)
 	}
 }
 
@@ -327,10 +393,16 @@ func TestConfirmDeviceMergeAfterBothEdgesReportNewBoot(t *testing.T) {
 		return e.count("SELECT count(*) FROM edge_agents WHERE runtime = 'host' AND boot_id = $1 AND metrics IS NOT NULL",
 			bootB) == 1
 	})
-	if len(e.listDevices()) != 2 || !e.getDevice(host.ID).MachineConflict || !e.getDevice(k8s.ID).MachineConflict ||
+	hostDevice := e.getDevice(host.ID)
+	if len(e.listDevices()) != 2 || !hostDevice.MachineConflict || !e.getDevice(k8s.ID).MachineConflict ||
 		e.count("SELECT count(*) FROM action_requests WHERE id = $1 AND device_id = $2", request, k8s.ID) != 1 {
 		t.Fatal("matching boot IDs must wait for confirmation with history intact")
 	}
+	peers := hostDevice.MachineConflictWith
+	if len(peers) != 1 || peers[0].ID != k8s.ID {
+		t.Fatalf("merge candidates after matching boot IDs: %+v", peers)
+	}
+	path = "/api/v1/devices/" + itoa(hostDevice.ID) + "/merge/" + itoa(peers[0].ID)
 	if status, body := e.do(http.MethodPost, path, e.viewerCookie, nil); status != http.StatusForbidden {
 		t.Fatalf("viewer confirmation: %d %s", status, body)
 	}
@@ -338,7 +410,7 @@ func TestConfirmDeviceMergeAfterBothEdgesReportNewBoot(t *testing.T) {
 		t.Fatalf("admin confirmation: %d %s", status, body)
 	}
 	list := e.listDevices()
-	if len(list) != 1 || list[0].ID != host.ID || list[0].MachineConflict {
+	if len(list) != 1 || list[0].ID != host.ID || list[0].MachineConflict || len(list[0].MachineConflictWith) != 0 {
 		t.Fatalf("devices after admin confirmation: %+v", list)
 	}
 	expectBothEdges(t, list[0])

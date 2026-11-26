@@ -50,7 +50,11 @@
     "removed": "已移除这个 Edge",
     "splitDone": "已拆成独立设备",
     "approved": "已确认这个 Edge",
-    "rejected": "已拒绝这个 Edge"
+    "rejected": "已拒绝这个 Edge",
+    "mergeConfirm": "确认是同一台并合并",
+    "mergeTitle": "合并为同一台设备",
+    "mergeDescription": "确认 {{name}} 与本设备是同一台机器后再合并。合并会把它的 Edge 与历史并入本设备，之后可以再拆分。",
+    "merged": "已合并"
   },
   "containers": {
     "title": "容器",

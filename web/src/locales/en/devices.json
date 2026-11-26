@@ -50,7 +50,11 @@
     "removed": "Edge removed",
     "splitDone": "Split into its own device",
     "approved": "Edge approved",
-    "rejected": "Edge rejected"
+    "rejected": "Edge rejected",
+    "mergeConfirm": "Confirm and merge",
+    "mergeTitle": "Merge into one device",
+    "mergeDescription": "Merge only after confirming {{name}} is the same machine as this device. Its Edge and history move here; you can split it again later.",
+    "merged": "Merged"
   },
   "containers": {
     "title": "Containers",

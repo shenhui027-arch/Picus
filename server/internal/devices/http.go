@@ -136,7 +136,7 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	items := make([]Device, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, m.presentWithAgents(row, agents[row.ID]))
+		items = append(items, m.presentWithAgents(row, agents, rows))
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "now": now, "recommended_edge": m.hub.recommendedEdge})
 }
@@ -146,7 +146,7 @@ func (m *Module) get(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	if !ok {
 		return
 	}
-	row, err := m.store.get(r.Context(), id)
+	device, err := m.store.get(r.Context(), id)
 	if errors.Is(err, ErrNotFound) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "devices.not_found", "设备不存在，可能已被移除")
 		return
@@ -155,13 +155,21 @@ func (m *Module) get(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	agents, err := m.store.agentsOf(r.Context(), id)
+	var peers []row
+	if device.MachineConflict {
+		peers, err = m.store.machinePeerRows(r.Context(), id)
+		if err != nil {
+			httpapi.Fail(m.log, w, r, err)
+			return
+		}
+	}
+	agents, err := m.store.agentsOf(r.Context(), append(deviceIDs(peers), id)...)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	item := m.presentWithAgents(row, agents[id])
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"device": item, "now": row.now, "recommended_edge": m.hub.recommendedEdge})
+	item := m.presentWithAgents(device, agents, peers)
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"device": item, "now": device.now, "recommended_edge": m.hub.recommendedEdge})
 }
 
 func (m *Module) confirmDeviceMerge(w http.ResponseWriter, r *http.Request, user auth.User) {

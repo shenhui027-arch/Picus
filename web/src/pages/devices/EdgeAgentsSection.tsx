@@ -1,7 +1,7 @@
 import { MoreHorizontal, TriangleAlert } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { formatAgo } from '../../lib/format';
 import {
   Badge,
@@ -21,11 +21,13 @@ import {
 import {
   agentStatus,
   useApproveAgent,
+  useConfirmMerge,
   useRejectAgent,
   useRemoveAgent,
   useSplitAgent,
   type Agent,
   type AgentStatus,
+  type ConflictDevice,
   type Device,
 } from './api';
 import {
@@ -105,6 +107,60 @@ export function MachineConflictBanner({ compact = false }: { compact?: boolean }
         <p className="font-semibold text-warn">{t('edgeAgents.machineConflict')}</p>
         <p className="mt-0.5 text-fg">{t('edgeAgents.machineConflictHint')}</p>
       </div>
+    </div>
+  );
+}
+
+/** Lists the devices sharing this machine ID; an administrator can confirm one and merge it in. */
+export function MachineConflictReview({ device, isAdmin }: { device: Device; isAdmin: boolean }) {
+  const { t } = useTranslation('devices');
+  const merge = useConfirmMerge();
+  const [target, setTarget] = useState<ConflictDevice | null>(null);
+  const others = device.machine_conflict_with ?? [];
+  return (
+    <div className="space-y-2">
+      <MachineConflictBanner compact />
+      {others.length > 0 && (
+        <ul className="space-y-1.5">
+          {others.map(other => (
+            <li key={other.id} className="flex items-center justify-between gap-3 rounded-md border border-line px-3 py-2 text-xs">
+              <Link to={`/devices/hosts/${other.id}`} className="min-w-0 truncate font-medium text-accent-fg hover:underline">
+                {other.name} · {t(`edgeAgents.status.${other.status}`)}
+              </Link>
+              {isAdmin && (
+                <Button size="sm" variant="secondary" onClick={() => setTarget(other)}>
+                  {t('edgeAgents.mergeConfirm')}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <ConfirmDialog
+        open={target !== null}
+        onOpenChange={open => {
+          if (!open && !merge.isPending) setTarget(null);
+        }}
+        title={t('edgeAgents.mergeTitle')}
+        confirm={t('edgeAgents.mergeConfirm')}
+        pending={merge.isPending}
+        tone="primary"
+        error={merge.error ? String((merge.error as Error).message) : undefined}
+        onConfirm={() => {
+          if (!target) return;
+          merge.mutate(
+            { deviceId: device.id, sourceId: target.id },
+            {
+              onSuccess: () => {
+                toast({ title: t('edgeAgents.merged'), tone: 'ok' });
+                setTarget(null);
+              },
+            },
+          );
+        }}
+      >
+        {t('edgeAgents.mergeDescription', { name: target?.name ?? '' })}
+      </ConfirmDialog>
     </div>
   );
 }
