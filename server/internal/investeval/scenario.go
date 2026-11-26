@@ -67,6 +67,8 @@ type Scenario struct {
 	SiteNotes string    `json:"site_notes,omitempty"`
 	// Incomplete 是回放无法还原的输入，每条一句话。
 	Incomplete []string `json:"incomplete,omitempty"`
+	// PendingRecording explains which missing observation blocks this question from being run.
+	PendingRecording string `json:"pending_recording,omitempty"`
 	// History is what the knowledge base of a simulated question holds of earlier incidents (WithHistory).
 	History    []HistoryCase              `json:"history,omitempty"`
 	Group      []incidents.Incident       `json:"group_members,omitempty"`
@@ -255,6 +257,9 @@ func loadScenario(fsys fs.FS, dir, name string) (Scenario, error) {
 		}
 	case SourceRecorded, SourceDrill:
 		f, err := fsys.Open(path.Join(dir, callsFile))
+		if s.PendingRecording != "" && errors.Is(err, fs.ErrNotExist) {
+			return s, nil
+		}
 		if err != nil {
 			return s, err
 		}

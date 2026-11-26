@@ -1,7 +1,6 @@
 ---
 type: Runbook
 owner: 搜索组
-updated: 2026-09-18
 service: elasticsearch
 environment: 生产
 verified: 2026-11-03

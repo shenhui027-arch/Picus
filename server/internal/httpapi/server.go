@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"picus/internal/auth"
@@ -260,6 +261,16 @@ func (s *Server) serveConsole(w http.ResponseWriter, r *http.Request) {
 	}
 	if name == "index.html" {
 		w.Header().Set("Cache-Control", "no-cache")
+		if lang := s.cfg.Server.DefaultLanguage; (lang == "en" || lang == "zh-TW") && !strings.HasSuffix(r.URL.Path, "/index.html") {
+			data, err := fs.ReadFile(s.console, name)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			index := strings.Replace(string(data), `<html lang="zh-CN">`, `<html lang="`+lang+`">`, 1)
+			http.ServeContent(w, r, name, time.Time{}, strings.NewReader(index))
+			return
+		}
 	} else if strings.HasPrefix(name, "assets/") {
 		// Vite puts a content hash in every asset name, so they can be cached for good.
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")

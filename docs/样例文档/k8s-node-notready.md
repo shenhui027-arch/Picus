@@ -1,7 +1,6 @@
 ---
 type: Runbook
 owner: 平台组
-updated: 2026-08-11
 ---
 
 # Kubernetes 节点 NotReady 处理

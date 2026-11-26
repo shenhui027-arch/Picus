@@ -1,6 +1,7 @@
 {
   "name": "h13-host-cpu-busy-no-container-metrics",
   "source": "drill",
+  "pending_recording": "缺少故障时段的进程或容器 CPU 占用录制，无法确认哪个工作负载占满了主机 CPU。",
   "kind": "主机 CPU 被同机某个容器的用户态计算占满，环境没有容器和进程维度的 CPU 指标",
   "incident": {
     "id": 45,

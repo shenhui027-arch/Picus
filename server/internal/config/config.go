@@ -74,9 +74,10 @@ type Config struct {
 }
 
 type Server struct {
-	PublicURL string `yaml:"public_url"` // address users open the console at, used for links in notifications
-	SiteName  string `yaml:"site_name"`
-	Timezone  string `yaml:"timezone"` // IANA zone every timestamp in the console is shown in
+	PublicURL       string `yaml:"public_url"` // address users open the console at, used for links in notifications
+	SiteName        string `yaml:"site_name"`
+	Timezone        string `yaml:"timezone"`         // IANA zone every timestamp in the console is shown in
+	DefaultLanguage string `yaml:"default_language"` // site fallback for the console and unattended reports
 	// ReportLanguage is what the model writes in when no person's language is at hand: automatic
 	// investigations, and requests that did not say (zh-CN, zh-TW or en).
 	ReportLanguage string `yaml:"report_language"`
@@ -482,7 +483,7 @@ func (c Config) Component(name string) Component {
 func Defaults() Config {
 	cfg := Config{
 		APM:      APM{ApdexThreshold: DefaultApdexThreshold, Profiles: Profiles{ServiceLabel: "service_name"}},
-		Server:   Server{Timezone: "Asia/Shanghai", ReportLanguage: "zh-CN"},
+		Server:   Server{Timezone: "Asia/Shanghai", DefaultLanguage: "zh-CN", ReportLanguage: "zh-CN"},
 		Database: Database{Host: "postgres", Port: 5432, Name: "picus", User: "picus", SSLMode: "disable"},
 		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, FreshnessFactor: 3,
 			EdgeIdleAfter: 168 * time.Hour, EdgeRetention: 720 * time.Hour, TraceOnlySilence: 30 * time.Minute,
@@ -537,6 +538,7 @@ func Load(path string) (Config, error) {
 // error naming the key.
 func Parse(data []byte) (Config, error) {
 	cfg := Defaults()
+	cfg.Server.ReportLanguage = "" // A missing override follows the decoded site default.
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return cfg, fmt.Errorf("不是有效的 YAML：%w", err)
@@ -590,6 +592,9 @@ func checkNode(n *yaml.Node, t reflect.Type, path string) error {
 		}
 		if n.Tag == "!!null" {
 			return nil
+		}
+		if path == "server.report_language" && n.Value == "" {
+			return fmt.Errorf("%s 应为 zh-CN、zh-TW 或 en：%q", path, n.Value)
 		}
 		// A bare 0 is the natural way to write "off"; the decoder takes only a duration string.
 		if t == durationType && n.Tag == "!!int" && n.Value == "0" {
@@ -694,7 +699,14 @@ func (c *Config) finish() error {
 	if _, err := time.LoadLocation(c.Server.Timezone); err != nil || c.Server.Timezone == "" {
 		bad("server.timezone %q 不是已知的时区（如 Asia/Shanghai）", c.Server.Timezone)
 	}
+	switch c.Server.DefaultLanguage {
+	case "zh-CN", "zh-TW", "en":
+	default:
+		bad("server.default_language 应为 zh-CN、zh-TW 或 en：%q", c.Server.DefaultLanguage)
+	}
 	switch c.Server.ReportLanguage {
+	case "":
+		c.Server.ReportLanguage = c.Server.DefaultLanguage
 	case "zh-CN", "zh-TW", "en":
 	default:
 		bad("server.report_language 应为 zh-CN、zh-TW 或 en：%q", c.Server.ReportLanguage)

@@ -96,6 +96,19 @@ func TestConsoleRoutesFallBackToIndex(t *testing.T) {
 	}
 }
 
+func TestConsoleUsesSiteDefaultLanguage(t *testing.T) {
+	cfg, err := config.Parse([]byte("server:\n  default_language: en\n  report_language: zh-TW\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	console := fstest.MapFS{"index.html": {Data: []byte(`<!doctype html><html lang="zh-CN"><title>Picus</title></html>`)}}
+	handler := New(nil, cfg, "test", console, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	got := get(t, handler, "/reports")
+	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `<html lang="en">`) {
+		t.Fatalf("console: status %d body %q", got.Code, got.Body.String())
+	}
+}
+
 func TestResponsesCarrySecurityHeaders(t *testing.T) {
 	handler := newTestServer(fstest.MapFS{
 		"index.html":    {Data: []byte("<html>console</html>")},

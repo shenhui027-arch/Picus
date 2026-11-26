@@ -77,6 +77,8 @@ type Result struct {
 	// Error is set when the question could not be asked at all (the scenario could not be built);
 	// a run that failed on the model is a report with status failed instead.
 	Error string `json:"error,omitempty"`
+	// SkipReason is set for a question awaiting recording. No tools or models are called.
+	SkipReason string `json:"skip_reason,omitempty"`
 	// Cancelled is set when the evaluation was stopped before the question was done; it is left
 	// out of the rates and the distributions.
 	Cancelled bool                `json:"cancelled,omitempty"`
@@ -175,7 +177,8 @@ dispatch:
 	for i := sent; i < len(results); i++ { // never started
 		s := scenarios[i/repeat]
 		results[i] = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName,
-			Attempt: i%repeat + 1, PlannedTrials: repeat, Incomplete: s.Incomplete, Cancelled: true}
+			Attempt: i%repeat + 1, PlannedTrials: repeat, Incomplete: s.Incomplete,
+			SkipReason: s.PendingRecording, Cancelled: s.PendingRecording == ""}
 	}
 	return results
 }
@@ -221,8 +224,11 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 		s.Library = nil
 	}
 	r = Result{Name: s.Name, Source: s.Source, Kind: s.Kind, Truth: s.Truth, Model: o.ModelName,
-		PlannedTrials: 1, Started: time.Now(), Sim: s.Sim, Incomplete: s.Incomplete}
+		PlannedTrials: 1, Started: time.Now(), Sim: s.Sim, Incomplete: s.Incomplete, SkipReason: s.PendingRecording}
 	r.History = len(s.History) > 0
+	if r.SkipReason != "" {
+		return r
+	}
 	log := o.Log
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))

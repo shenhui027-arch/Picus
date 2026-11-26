@@ -1,7 +1,6 @@
 ---
 type: Runbook
 owner: 网关组
-updated: 2026-08-11
 service: api-gateway
 environment: 测试
 verified: 2026-08-11

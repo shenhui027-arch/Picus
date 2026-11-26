@@ -1,7 +1,6 @@
 ---
 type: Runbook
 owner: 平台组
-updated: 2026-09-03
 ---
 
 # Linux 磁盘写满的排查与清理

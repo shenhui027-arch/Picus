@@ -1,7 +1,6 @@
 ---
 type: Runbook
 owner: 数据库组
-updated: 2026-10-20
 ---
 
 # MySQL 连接数打满的排查与处置

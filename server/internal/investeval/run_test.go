@@ -3,6 +3,7 @@ package investeval
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -101,6 +102,31 @@ func TestCancelled(t *testing.T) {
 	}
 	if r := RunOne(ctx, recorded(), Options{Model: investigator(), ModelName: "scripted"}); !r.Cancelled {
 		t.Fatalf("a run under a cancelled context: %+v", r)
+	}
+}
+
+func TestMissingReplayCanBeMarkedPendingRecording(t *testing.T) {
+	dir := t.TempDir()
+	const reason = "缺少故障窗口的观测"
+	scenario := Scenario{Name: "pending", Source: SourceDrill, PendingRecording: reason}
+	if err := writeJSON(filepath.Join(dir, scenarioFile), scenario); err != nil {
+		t.Fatal(err)
+	}
+	scenarios, err := LoadAll(dir)
+	if err != nil || len(scenarios) != 1 {
+		t.Fatalf("load pending scenario: %v, %v", scenarios, err)
+	}
+	// A skipped question can be scheduled alongside a runnable one without adding a trial to its score.
+	scenarios = append(scenarios, recorded())
+	results := Run(t.Context(), scenarios, Options{Model: investigator(), Repeat: 1}, nil)
+	if results[0].SkipReason != reason || results[0].Report != nil || len(results[0].Calls) != 0 || results[0].Error != "" {
+		t.Fatalf("pending result: %+v", results[0])
+	}
+	if summary := Summarize(results); summary.Skipped != 1 || summary.Pass.Trials != 1 || summary.ByQuestion[scenario.Name].Trials != 0 {
+		t.Fatalf("summary: %+v", summary)
+	}
+	if cmp := Compare(Outcome{Results: []Result{{Name: "pending", PlannedTrials: 1, Score: Score{Scored: true}}}}, Outcome{Results: results}); !strings.Contains(cmp, "待录制（已跳过）") {
+		t.Fatalf("comparison:\n%s", cmp)
 	}
 }
 

@@ -1,7 +1,6 @@
 ---
 type: SOP
 owner: 运维部
-updated: 2026-10-30
 ---
 
 # 发布冻结期规定

@@ -11,7 +11,8 @@ export const languages = [
 
 export type Language = (typeof languages)[number]['code'];
 
-const fallback: Language = 'zh-CN';
+const siteLanguage = typeof document === 'undefined' ? undefined : document.documentElement.lang;
+const fallback: Language = languages.find(language => language.code === siteLanguage)?.code ?? 'zh-CN';
 
 /** Loads one namespace of one language on demand; Vite splits every locale file into its own chunk. */
 const backend: BackendModule = {

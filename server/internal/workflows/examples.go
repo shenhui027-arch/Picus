@@ -167,6 +167,8 @@ const serviceMemory = `100 * sum by (service_name, service_namespace, deployment
 	/ sum by (service_name, service_namespace, deployment_environment) (system_memory_usage_bytes{service_name!="",state=~"used|free|buffered|cached"})`
 
 func briefTemplates(lang string) []Template {
+	// Give the workflow its own name while keeping the report step and template titles.
+	dailyName := "每日基础设施健康简报"
 	names := [4]string{"每日健康简报", "容量周报", "安全周报", "运行月报"}
 	descriptions := [4]string{"告警、事件、服务健康、主机磁盘和待审批", "主机与服务水位趋势、Top 10 和 14 日预测", "严重和高危主机发现与本周处置进度", "近 30 天事件数、发现与恢复用时、问题分布和改进措施"}
 	labels := map[string]string{"activity": "告警、事件与审批", "services": "服务健康", "waterline": "主机磁盘水位",
@@ -174,12 +176,14 @@ func briefTemplates(lang string) []Template {
 		"month": "事件与用时", "month_services": "按服务的事件", "month_rules": "告警规则排行", "month_actions": "改进措施"}
 	switch lang {
 	case "en":
+		dailyName = "Daily infrastructure health brief"
 		names = [4]string{"Daily health brief", "Weekly capacity report", "Weekly security report", "Monthly operations review"}
 		descriptions = [4]string{"Alerts, incidents, service health, host disks and pending approvals", "Host and service utilization, top 10 and a 14-day forecast", "Critical and high host findings and this week's remediation", "Incidents, detection and recovery times, hotspots and follow-up actions over 30 days"}
 		labels = map[string]string{"activity": "Alerts, incidents and approvals", "services": "Service health", "waterline": "Host disk utilization",
 			"hosts": "Host disk trend", "service_memory": "Service memory trend", "peak": "Peak utilization trend", "top": "Current top 10", "forecast": "14-day forecast", "security": "High-risk findings and remediation",
 			"month": "Incidents and times", "month_services": "Incidents by service", "month_rules": "Alert rule ranking", "month_actions": "Follow-up actions"}
 	case "zh-TW":
+		dailyName = "每日基礎設施健康簡報"
 		names = [4]string{"每日健康簡報", "容量週報", "安全週報", "運行月報"}
 		descriptions = [4]string{"告警、事件、服務健康、主機磁碟和待審批", "主機與服務水位趨勢、Top 10 和 14 日預測", "嚴重和高危主機發現與本週處置進度", "近 30 天事件數、發現與恢復用時、問題分布和改進措施"}
 		labels = map[string]string{"activity": "告警、事件與審批", "services": "服務健康", "waterline": "主機磁碟水位",
@@ -235,6 +239,7 @@ func briefTemplates(lang string) []Template {
 			map[string]pages.TemplateBinding{"critical": bind("security", "critical"), "high": bind("security", "high"),
 				"fixed": bind("security", "fixed"), "scanned": bind("security", "scanned"), "progress": bind("security", "categories"), "findings": bind("security", "rows")}),
 	}
+	presets[0].Name = dailyName
 	if monthlyPresetReady {
 		// 运行月报 (PR-H): every 30 days, covering the 30 days before the run (see brief_queries.go).
 		presets = append(presets, build(3, monthlyInterval, "monthly-ops-review", []Step{

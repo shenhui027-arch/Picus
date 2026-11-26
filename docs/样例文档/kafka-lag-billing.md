@@ -1,7 +1,6 @@
 ---
 type: Runbook
 owner: 账务组
-updated: 2026-09-25
 service: billing
 environment: 生产
 ---

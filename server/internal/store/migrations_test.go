@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
@@ -158,6 +159,66 @@ func TestPageArtifactsUpgrade(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT refutation FROM investigation_reports WHERE id = $1`, reportID).
 		Scan(&previous); err != nil || previous != "legacy check" {
 		t.Fatalf("legacy refutation missing after rollback: %q: %v", previous, err)
+	}
+}
+
+func TestDailyHealthWorkflowNameUpgrade(t *testing.T) {
+	const beforePresetKeys = 20261125100000
+	const renameVersion = 20261126132000
+	ctx := t.Context()
+	provider, db := migrationProvider(t)
+	if _, err := provider.UpTo(ctx, beforePresetKeys); err != nil {
+		t.Fatal(err)
+	}
+	testCases := []struct {
+		name, want      string
+		enabled, preset bool
+		id, runID       int64
+	}{
+		{name: "每日健康简报", want: "每日健康简报"},
+		{name: "每日健康简报", preset: true},
+		{name: "每日健康简报", want: "每日基础设施健康简报", enabled: true, preset: true},
+		{name: "自定义日报", want: "自定义日报", preset: true},
+	}
+	for i := range testCases {
+		tc := &testCases[i]
+		if err := db.QueryRowContext(ctx, `INSERT INTO workflows (name, trigger_type, enabled) VALUES ($1, 'schedule', $2) RETURNING id`,
+			tc.name, tc.enabled).Scan(&tc.id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `INSERT INTO workflow_versions (workflow_id, version, definition) VALUES ($1, 1,
+			'{"trigger":{"type":"schedule"},"steps":[{"type":"page","config":{"template_key":"daily-health-brief"}}]}')`, tc.id); err != nil {
+			t.Fatal(err)
+		}
+		if tc.preset {
+			if _, err := db.ExecContext(ctx, `INSERT INTO audit_log (actor, action, target, at)
+				SELECT 'admin', 'workflow.enable', 'workflow:' || id, created_at FROM workflows WHERE id = $1`, tc.id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := db.QueryRowContext(ctx, `INSERT INTO workflow_runs (workflow_id, version, trigger_kind, status)
+			VALUES ($1, 1, 'schedule', 'succeeded') RETURNING id`, tc.id).Scan(&tc.runID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := provider.UpTo(ctx, renameVersion); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range testCases {
+		var name, key, status string
+		var enabled bool
+		var version int
+		err := db.QueryRowContext(ctx, `SELECT w.name, COALESCE(w.preset_key, ''), w.enabled, v.version, r.status
+			FROM workflows w JOIN workflow_versions v ON v.workflow_id = w.id AND v.version = w.version
+			JOIN workflow_runs r ON r.workflow_id = w.id AND r.version = v.version WHERE w.id = $1 AND r.id = $2`, tc.id, tc.runID).
+			Scan(&name, &key, &enabled, &version, &status)
+		want := tc.want
+		if want == "" {
+			want = fmt.Sprintf("每日健康简报（预设副本 #%d）", tc.id)
+		}
+		if err != nil || name != want || (key == "daily-health-brief") != tc.preset || enabled != tc.enabled || version != 1 || status != "succeeded" {
+			t.Errorf("workflow %d and run %d: %q, %q, enabled=%v, v%d, %q, err=%v; want %q", tc.id, tc.runID, name, key, enabled, version, status, err, want)
+		}
 	}
 }
 

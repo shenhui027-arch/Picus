@@ -1,6 +1,7 @@
 package investeval
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,6 +26,25 @@ func TestDrillSkillRoutesOffline(t *testing.T) {
 			tools, notes, route, problems := investigate.CollectTools(t.Context(), agent.Toolbox{source}, drill.Incident)
 			if len(problems) != 0 {
 				t.Fatal(problems)
+			}
+			if drill.Name == "h10-doris-compaction-backlog" {
+				if route.Family != "doris" || route.Reason != "rule_pack" || !slices.Contains(route.Skills, "doris-troubleshooting") {
+					t.Fatalf("Doris import alert routes to %+v", route)
+				}
+				if !slices.Contains(drill.Truth.Objects, "clickstream-loader") || slices.Contains(drill.Truth.Objects, drill.Incident.Service) {
+					t.Fatalf("Doris drill should score the upstream importer as the root: %+v", drill.Truth)
+				}
+				for _, evidence := range []struct{ tool, query, content string }{
+					{"query_logql", "clickstream-loader", "config reloaded: batch_rows=200 flush_interval_ms=500"},
+					{"query_promql", "doris_fe_txn_counter", "doris_fe_txn_counter"},
+					{"query_promql", "doris_be_compaction_deltas_total", "doris_be_compaction_deltas_total"},
+				} {
+					if !slices.ContainsFunc(drill.Calls, func(c Call) bool {
+						return !c.Failed && c.Tool == evidence.tool && strings.Contains(string(c.Args), evidence.query) && strings.Contains(c.Content, evidence.content)
+					}) {
+						t.Errorf("missing recorded %s evidence for %s", evidence.tool, evidence.query)
+					}
+				}
 			}
 			req := investigate.NewRequest(investigate.Setup{Incident: drill.Incident, Notes: notes, Tools: tools, SkillRoute: &route})
 			if len(req.Prefetch) != len(route.Skills) {
