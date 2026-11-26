@@ -43,6 +43,13 @@ export interface ArchOptions {
   showProtocols: boolean;
 }
 
+/** One member chip inside a folded system box or overflow summary. */
+export interface ArchChipItem {
+  key: string;
+  label: string;
+  status: MapStatus;
+}
+
 /** One block on the canvas: a unit card, a folded system box, or the users start. */
 export interface ArchBlock {
   key: string; // component key, `system:${id}`, or `users:${systemId}`
@@ -54,7 +61,9 @@ export interface ArchBlock {
   topology?: string; // single / primary_replica / cluster / split
   status: MapStatus;
   /** Folded system: member chips in display order (entries and abnormal first), and the overflow count. */
-  chips?: { key: string; label: string; status: MapStatus }[];
+  chips?: ArchChipItem[];
+  /** Folded system or overflow block: hidden members omitted from visible chips/cards, in priority order. */
+  hiddenChips?: ArchChipItem[];
   more?: number;
   /** Expanded system: member keys drawn as their own unit cards inside the box. */
   members?: string[];
@@ -325,6 +334,7 @@ export function buildArchModel(map: MapView, options: ArchOptions): ArchModel {
           kind: 'unit',
           label: `+${hiddenMembers.length}`,
           status: worstStatus(hiddenMembers.map(m => m.status)),
+          hiddenChips: hiddenMembers.map(m => ({ key: m.key, label: m.name, status: m.status })),
           more: hiddenMembers.length,
           hostIds: [...new Set(hiddenMembers.flatMap(m => m.host_ids))],
         });
@@ -345,7 +355,8 @@ export function buildArchModel(map: MapView, options: ArchOptions): ArchModel {
         chipsSource = orderedMembers.length <= cap + 1 ? orderedMembers : orderedMembers.slice(0, cap);
       }
 
-      const moreCount = orderedMembers.length - chipsSource.length;
+      const hiddenSource = orderedMembers.slice(chipsSource.length);
+      const moreCount = hiddenSource.length;
       blocks.push({
         key: sysBlockKey,
         row: 'app',
@@ -354,6 +365,7 @@ export function buildArchModel(map: MapView, options: ArchOptions): ArchModel {
         instances: orderedMembers.length,
         status: sysStatus,
         chips: chipsSource.map(m => ({ key: m.key, label: m.name, status: m.status })),
+        hiddenChips: hiddenSource.length > 0 ? hiddenSource.map(m => ({ key: m.key, label: m.name, status: m.status })) : undefined,
         more: moreCount > 0 ? moreCount : undefined,
         hostIds: sysHostIds,
       });
@@ -426,6 +438,7 @@ export function buildArchModel(map: MapView, options: ArchOptions): ArchModel {
         kind: 'unit',
         label: `+${overflow.length}`,
         instances: overflow.reduce((s, c) => s + c.instances, 0),
+        hiddenChips: overflow.map(c => ({ key: c.key, label: c.name, status: c.status })),
         more: overflow.length,
         status: worstStatus(overflow.map(c => c.status)),
         hostIds: [...new Set(overflow.flatMap(c => c.host_ids))].sort((a, b) => a - b),
@@ -763,6 +776,7 @@ function fitArchRows(
         kind: 'unit',
         label: '',
         status: worstStatus(hidden.map(b => b.status)),
+        hiddenChips: hidden.map(b => ({ key: b.key, label: b.label, status: b.status })),
         more: hidden.reduce((n, b) => n + (b.kind === 'system' ? (b.instances ?? 1) : (b.more ?? 1)), 0),
         hostIds: [...new Set(hidden.flatMap(b => b.hostIds))],
       };
@@ -1182,6 +1196,10 @@ export function layoutArch(source: ArchModel): ArchLayout {
     });
   }
 
+  const SKIP_CLEARANCE_LEFT = 14;
+  const SKIP_CLEARANCE_RIGHT = 16; // covers multi-instance stacked borders (+5px) and breathing room
+  const SKIP_CHANNEL_STEP = 10;
+
   // Compute merged obstacle intervals per active row (top-level boxes).
   const rowObstacles = new Map<number, { min: number; max: number }[]>();
   for (let r = 0; r < lines.length; r += 1) {
@@ -1189,7 +1207,7 @@ export function layoutArch(source: ArchModel): ArchLayout {
       .map(k => {
         const x = finalTopX.get(k)!;
         const w = topSizes.get(k)!.w;
-        return { min: x - 10, max: x + w + 10 };
+        return { min: x - SKIP_CLEARANCE_LEFT, max: x + w + SKIP_CLEARANCE_RIGHT };
       })
       .sort((a, b) => a.min - b.min);
     const merged: { min: number; max: number }[] = [];
@@ -1201,8 +1219,18 @@ export function layoutArch(source: ArchModel): ArchLayout {
     rowObstacles.set(r, merged);
   }
 
-  const contentRight = contentLeft + contentW;
-  const pickSkipChannelX = (minR: number, maxR: number, wantX: number, usedChannels: number[]): number => {
+  interface UsedSkipChannel {
+    x: number;
+    minR: number;
+    maxR: number;
+  }
+
+  const pickSkipChannelX = (
+    minR: number,
+    maxR: number,
+    wantX: number,
+    usedChannels: UsedSkipChannel[],
+  ): number => {
     const combined: { min: number; max: number }[] = [];
     for (let r = minR + 1; r < maxR; r += 1) {
       combined.push(...(rowObstacles.get(r) ?? []));
@@ -1214,38 +1242,72 @@ export function layoutArch(source: ArchModel): ArchLayout {
       if (last && iv.min <= last.max) last.max = Math.max(last.max, iv.max);
       else merged.push({ ...iv });
     }
-    // Collect open X spans inside [contentLeft - 14, contentRight + 14], plus right side channel.
-    const freeIntervals: { min: number; max: number }[] = [];
-    let cur = contentLeft - 14;
+
+    const leftEdge = contentLeft - 10;
+    const boundedFree: { min: number; max: number }[] = [];
+    let cur = leftEdge;
     for (const obs of merged) {
-      if (obs.min > cur + 8) freeIntervals.push({ min: cur, max: obs.min });
+      if (obs.min >= cur + 6) boundedFree.push({ min: cur, max: obs.min });
       cur = Math.max(cur, obs.max);
     }
-    freeIntervals.push({ min: cur, max: contentRight + 120 });
+    const rightStart = Math.max(cur, contentLeft);
 
-    const candidates: number[] = [];
-    for (const iv of freeIntervals) {
-      const lo = iv.min + 6;
-      const hi = iv.max - 6;
-      if (hi < lo) {
-        candidates.push(round((iv.min + iv.max) / 2));
-      } else {
-        const clamped = Math.max(lo, Math.min(hi, wantX));
-        candidates.push(round(clamped));
-        if (lo + 12 <= hi) candidates.push(round(lo), round(hi));
+    const isFree = (cand: number) =>
+      !usedChannels.some(
+        u => u.minR < maxR && minR < u.maxR && Math.abs(u.x - cand) < SKIP_CHANNEL_STEP,
+      );
+
+    let best: number | null = null;
+    let bestDist = Infinity;
+
+    for (const iv of boundedFree) {
+      const anchor = round(Math.max(iv.min, Math.min(iv.max, wantX)));
+      const maxSteps = Math.ceil(Math.max(anchor - iv.min, iv.max - anchor) / SKIP_CHANNEL_STEP);
+      let found: number | null = null;
+      for (let step = 0; step <= maxSteps; step += 1) {
+        const cands =
+          step === 0
+            ? [anchor]
+            : [round(anchor + step * SKIP_CHANNEL_STEP), round(anchor - step * SKIP_CHANNEL_STEP)];
+        for (const cand of cands) {
+          if (cand >= iv.min && cand <= iv.max && isFree(cand)) {
+            found = cand;
+            break;
+          }
+        }
+        if (found !== null) break;
       }
-    }
-    candidates.sort((a, b) => Math.abs(a - wantX) - Math.abs(b - wantX));
-    for (const base of candidates) {
-      for (const offset of [0, 10, -10, 20, -20, 30, -30]) {
-        const cand = round(base + offset);
-        const insideFree = freeIntervals.some(iv => cand >= iv.min + 2 && cand <= iv.max - 2);
-        if (insideFree && !usedChannels.some(u => Math.abs(u - cand) < 8)) {
-          return cand;
+      if (found === null) {
+        for (const edgeCand of [round(iv.min), round(iv.max), round((iv.min + iv.max) / 2)]) {
+          if (edgeCand >= iv.min && edgeCand <= iv.max && isFree(edgeCand)) {
+            found = edgeCand;
+            break;
+          }
+        }
+      }
+      if (found !== null) {
+        const dist = Math.abs(found - wantX);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = found;
         }
       }
     }
-    return round(candidates[0]);
+
+    const rightAnchor = round(Math.max(rightStart, wantX));
+    for (let step = 0; ; step += 1) {
+      const cands =
+        step === 0
+          ? [rightAnchor]
+          : [round(rightAnchor + step * SKIP_CHANNEL_STEP), round(rightAnchor - step * SKIP_CHANNEL_STEP)];
+      for (const cand of cands) {
+        if (cand >= rightStart && isFree(cand)) {
+          const dist = Math.abs(cand - wantX);
+          if (dist < bestDist) return cand;
+          return best ?? cand;
+        }
+      }
+    }
   };
 
   interface LinkRoutePlan {
@@ -1279,16 +1341,32 @@ export function layoutArch(source: ArchModel): ArchLayout {
   };
 
   const outCountBySourceDir = new Map<string, number>();
+  const skipGroups = new Map<string, { fx: number; txSum: number; count: number }>();
   for (const l of model.links) {
     const rf = rowIndexOfBlock(l.from);
     const rt = rowIndexOfBlock(l.to);
     const dir = rt > rf ? 'down' : rt < rf ? 'up' : 'same';
     const key = `${l.from}|${dir}`;
     outCountBySourceDir.set(key, (outCountBySourceDir.get(key) ?? 0) + 1);
+    if (Math.abs(rt - rf) > 1) {
+      const fBox = approxX.get(l.from) ?? topBoxApprox(l.from);
+      const tBox = approxX.get(l.to) ?? topBoxApprox(l.to);
+      const fx = round(fBox.x + fBox.w / 2);
+      const tx = round(tBox.x + tBox.w / 2);
+      const sgKey = `${l.from}|${rf}|${rt}`;
+      const prev = skipGroups.get(sgKey);
+      if (prev) {
+        prev.txSum += tx;
+        prev.count += 1;
+      } else {
+        skipGroups.set(sgKey, { fx, txSum: tx, count: 1 });
+      }
+    }
   }
 
   const routePlans: LinkRoutePlan[] = [];
-  const usedSkipChannels: number[] = [];
+  const usedSkipChannels: UsedSkipChannel[] = [];
+  const sharedSkipChannel = new Map<string, number>();
 
   for (const l of model.links) {
     const rFrom = rowIndexOfBlock(l.from);
@@ -1334,15 +1412,20 @@ export function layoutArch(source: ArchModel): ArchLayout {
       const down = rTo > rFrom;
       const exitCorridor = down ? rFrom : rFrom - 1;
       const enterCorridor = down ? rTo - 1 : rTo;
-      const channelX = pickSkipChannelX(
-        Math.min(rFrom, rTo),
-        Math.max(rFrom, rTo),
-        round((fx + tx) / 2),
-        usedSkipChannels,
-      );
-      usedSkipChannels.push(channelX);
-      const exitBundle = `skipExit:${l.from}>${l.to}`;
-      const enterBundle = `skipEnter:${l.from}>${l.to}`;
+      const minR = Math.min(rFrom, rTo);
+      const maxR = Math.max(rFrom, rTo);
+      const sgKey = `${l.from}|${rFrom}|${rTo}`;
+      const sg = skipGroups.get(sgKey);
+      const isSharedSkip = Boolean(sg && sg.count > 1);
+      let channelX = isSharedSkip ? sharedSkipChannel.get(sgKey) : undefined;
+      if (channelX === undefined) {
+        const wantX = isSharedSkip && sg ? round((sg.fx + sg.txSum / sg.count) / 2) : round((fx + tx) / 2);
+        channelX = pickSkipChannelX(minR, maxR, wantX, usedSkipChannels);
+        usedSkipChannels.push({ x: channelX, minR, maxR });
+        if (isSharedSkip) sharedSkipChannel.set(sgKey, channelX);
+      }
+      const exitBundle = isSharedSkip ? `skipSrc:${sgKey}` : `skipExit:${l.from}>${l.to}`;
+      const enterBundle = isSharedSkip ? `skipEnterSrc:${sgKey}` : `skipEnter:${l.from}>${l.to}`;
       addCorridorSpan(exitCorridor, exitBundle, fx, channelX);
       addCorridorSpan(enterCorridor, enterBundle, channelX, tx);
       routePlans.push({
@@ -1373,7 +1456,7 @@ export function layoutArch(source: ArchModel): ArchLayout {
   // Compute total band width (covers all top-level blocks + any right skip channels).
   const maxBlockRight = Math.max(
     contentLeft + contentW,
-    ...usedSkipChannels.map(x => x + 16),
+    ...usedSkipChannels.map(ch => ch.x + 16),
   );
   const finalContentW = Math.max(contentW, Math.ceil(maxBlockRight - contentLeft));
   const bandX = ARCH_OUTER_PAD;
@@ -1459,8 +1542,12 @@ export function layoutArch(source: ArchModel): ArchLayout {
     return round(usableTop + (tr / (total - 1)) * (usableBot - usableTop));
   };
 
-  // Detect if an expanded system member sits above another row inside the same expanded system box.
-  const exitAroundLowerMembers = (memberKey: string, exitX: number, boxBottomY: number): Point[] | null => {
+  // Detect if an expanded system member must route around sibling rows inside the same expanded system box.
+  const siblingDetour = (
+    memberKey: string,
+    x: number,
+    obstacleSide: 'above' | 'below',
+  ): { gapY: number; sideX: number } | null => {
     const sysKey = expandedParentOf.get(memberKey);
     if (!sysKey) return null;
     const spec = expandedSpecs.get(sysKey);
@@ -1468,31 +1555,32 @@ export function layoutArch(source: ArchModel): ArchLayout {
     const mBox = placedNodes.get(memberKey);
     if (!spec || !sysBox || !mBox || spec.rows.length <= 1) return null;
     const rowIdx = spec.rows.findIndex(r => r.includes(memberKey));
-    if (rowIdx < 0 || rowIdx === spec.rows.length - 1) return null;
-    // Check if going straight down at exitX hits any card in lower rows inside sysBox.
-    const lowerBoxes: { x: number; y: number; w: number; h: number }[] = [];
-    for (let r = rowIdx + 1; r < spec.rows.length; r += 1) {
+    if (rowIdx < 0) return null;
+    const startRow = obstacleSide === 'below' ? rowIdx + 1 : 0;
+    const endRow = obstacleSide === 'below' ? spec.rows.length : rowIdx;
+    if (startRow >= endRow) return null;
+
+    const blockingBoxes: { x: number; y: number; w: number; h: number }[] = [];
+    for (let r = startRow; r < endRow; r += 1) {
       for (const mk of spec.rows[r]) {
         const b = placedNodes.get(mk);
-        if (b) lowerBoxes.push(b);
+        if (b) blockingBoxes.push(b);
       }
     }
-    const hits = lowerBoxes.some(lb => exitX >= lb.x - 6 && exitX <= lb.x + lb.w + 6);
+    const hits = blockingBoxes.some(b => x >= b.x - 4 && x <= b.x + b.w + 4);
     if (!hits) return null;
-    const midGapY = round(mBox.y + mBox.h + 7);
+    const gapY = obstacleSide === 'below' ? round(mBox.y + mBox.h + 7) : round(mBox.y - 7);
     const sideX =
-      exitX <= sysBox.x + sysBox.w / 2
+      x <= sysBox.x + sysBox.w / 2
         ? round(sysBox.x + 6)
         : round(sysBox.x + sysBox.w - 6);
-    return [
-      { x: exitX, y: midGapY },
-      { x: sideX, y: midGapY },
-      { x: sideX, y: round(boxBottomY + 2) },
-    ];
+    return { gapY, sideX };
   };
 
-  const rawPointsById = new Map<string, Point[]>();
-  const portAdjustQueue = new Map<
+  // Compute final port X coordinates (spreading multi-line endpoints) BEFORE building orthogonal segments.
+  const startPortX = new Map<string, number>();
+  const endPortX = new Map<string, number>();
+  const portBuckets = new Map<
     string,
     { id: string; end: 'start' | 'end'; towardX: number; box: { x: number; w: number } }[]
   >();
@@ -1506,8 +1594,68 @@ export function layoutArch(source: ArchModel): ArchLayout {
     const down = plan.rTo >= plan.rFrom;
     const sx = round(fromBox.x + fromBox.w / 2);
     const ex = round(toBox.x + toBox.w / 2);
+    startPortX.set(id, sx);
+    endPortX.set(id, ex);
+
+    if (plan.kind === 'same') {
+      const sameOrder = rowOrders[plan.rFrom] ?? [];
+      const fi = sameOrder.indexOf(endpointTopKey(plan.link.from));
+      const ti = sameOrder.indexOf(endpointTopKey(plan.link.to));
+      const noBetween = fi >= 0 && ti >= 0 && Math.abs(fi - ti) === 1 && Math.abs(fromBox.y - toBox.y) < 4;
+      if (noBetween) continue;
+    }
+
     const sy = plan.kind === 'same' ? round(fromBox.y + fromBox.h) : down ? round(fromBox.y + fromBox.h) : round(fromBox.y);
     const ey = plan.kind === 'same' ? round(toBox.y + toBox.h) : down ? round(toBox.y) : round(toBox.y + toBox.h);
+    const isSharedTrunk = plan.exitBundle.startsWith('src:') || plan.exitBundle.startsWith('skipSrc:');
+
+    if (!isSharedTrunk) {
+      const sBucket = `${plan.link.from}|${sy}|s`;
+      const towardX = plan.kind === 'skip' ? (plan.channelX ?? ex) : ex;
+      portBuckets.set(sBucket, [
+        ...(portBuckets.get(sBucket) ?? []),
+        { id, end: 'start', towardX, box: fromBox },
+      ]);
+    }
+    const eBucket = `${plan.link.to}|${ey}|e`;
+    const towardX = plan.kind === 'skip' ? (plan.channelX ?? sx) : sx;
+    portBuckets.set(eBucket, [
+      ...(portBuckets.get(eBucket) ?? []),
+      { id, end: 'end', towardX, box: toBox },
+    ]);
+  }
+
+  for (const list of portBuckets.values()) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => a.towardX - b.towardX || compare(a.id, b.id));
+    const box = list[0].box;
+    const gap = Math.min(10, Math.max(3, (box.w - 24) / (list.length - 1)));
+    const center = box.x + box.w / 2;
+    list.forEach((item, idx) => {
+      const nx = round(center + (idx - (list.length - 1) / 2) * gap);
+      if (item.end === 'start') startPortX.set(item.id, nx);
+      else endPortX.set(item.id, nx);
+    });
+  }
+
+  const rawPointsById = new Map<string, Point[]>();
+
+  for (const plan of routePlans) {
+    const id = `${plan.link.from}>${plan.link.to}`;
+    const fromBox = placedNodes.get(plan.link.from);
+    const toBox = placedNodes.get(plan.link.to);
+    if (!fromBox || !toBox) continue;
+
+    const down = plan.rTo >= plan.rFrom;
+    const sx = startPortX.get(id) ?? round(fromBox.x + fromBox.w / 2);
+    const ex = endPortX.get(id) ?? round(toBox.x + toBox.w / 2);
+    const sy = plan.kind === 'same' ? round(fromBox.y + fromBox.h) : down ? round(fromBox.y + fromBox.h) : round(fromBox.y);
+    const ey = plan.kind === 'same' ? round(toBox.y + toBox.h) : down ? round(toBox.y) : round(toBox.y + toBox.h);
+
+    const exitSide: 'above' | 'below' = plan.kind === 'same' ? 'below' : down ? 'below' : 'above';
+    const enterSide: 'above' | 'below' = plan.kind === 'same' ? 'below' : down ? 'above' : 'below';
+    const exitDetour = siblingDetour(plan.link.from, sx, exitSide);
+    const enterDetour = siblingDetour(plan.link.to, ex, enterSide);
 
     let pts: Point[];
     if (plan.kind === 'same') {
@@ -1523,96 +1671,41 @@ export function layoutArch(source: ArchModel): ArchLayout {
         ];
       } else {
         const laneY = laneYInCorridor(plan.exitCorridor, plan.exitBundle);
-        pts = [{ x: sx, y: sy }, { x: sx, y: laneY }, { x: ex, y: laneY }, { x: ex, y: ey }];
+        const startPts: Point[] = exitDetour
+          ? [{ x: sx, y: sy }, { x: sx, y: exitDetour.gapY }, { x: exitDetour.sideX, y: exitDetour.gapY }, { x: exitDetour.sideX, y: laneY }]
+          : [{ x: sx, y: sy }, { x: sx, y: laneY }];
+        const endPts: Point[] = enterDetour
+          ? [{ x: enterDetour.sideX, y: laneY }, { x: enterDetour.sideX, y: enterDetour.gapY }, { x: ex, y: enterDetour.gapY }, { x: ex, y: ey }]
+          : [{ x: ex, y: laneY }, { x: ex, y: ey }];
+        pts = [...startPts, ...endPts];
       }
     } else if (plan.kind === 'adj') {
-      const sysKey = expandedParentOf.get(plan.link.from);
-      const sysBox = sysKey ? placedGroups.get(sysKey) : undefined;
-      const detour = down && sysBox ? exitAroundLowerMembers(plan.link.from, sx, sysBox.y + sysBox.h) : null;
-      if (Math.abs(sx - ex) < 1 && !detour && !plan.exitBundle.startsWith('src:')) {
+      if (Math.abs(sx - ex) < 1 && !exitDetour && !enterDetour && !plan.exitBundle.startsWith('src:')) {
         pts = [{ x: sx, y: sy }, { x: ex, y: ey }];
       } else {
         const laneY = laneYInCorridor(plan.exitCorridor, plan.exitBundle);
-        if (detour) {
-          const lastDetour = detour[detour.length - 1];
-          pts = [{ x: sx, y: sy }, ...detour, { x: lastDetour.x, y: laneY }, { x: ex, y: laneY }, { x: ex, y: ey }];
-        } else {
-          pts = [{ x: sx, y: sy }, { x: sx, y: laneY }, { x: ex, y: laneY }, { x: ex, y: ey }];
-        }
+        const startPts: Point[] = exitDetour
+          ? [{ x: sx, y: sy }, { x: sx, y: exitDetour.gapY }, { x: exitDetour.sideX, y: exitDetour.gapY }, { x: exitDetour.sideX, y: laneY }]
+          : [{ x: sx, y: sy }, { x: sx, y: laneY }];
+        const endPts: Point[] = enterDetour
+          ? [{ x: enterDetour.sideX, y: laneY }, { x: enterDetour.sideX, y: enterDetour.gapY }, { x: ex, y: enterDetour.gapY }, { x: ex, y: ey }]
+          : [{ x: ex, y: laneY }, { x: ex, y: ey }];
+        pts = [...startPts, ...endPts];
       }
     } else {
       const exitY = laneYInCorridor(plan.exitCorridor, plan.exitBundle);
       const enterY = laneYInCorridor(plan.enterCorridor, plan.enterBundle);
       const cx = plan.channelX ?? round((sx + ex) / 2);
-      const sysKey = expandedParentOf.get(plan.link.from);
-      const sysBox = sysKey ? placedGroups.get(sysKey) : undefined;
-      const detour = down && sysBox ? exitAroundLowerMembers(plan.link.from, sx, sysBox.y + sysBox.h) : null;
-      if (detour) {
-        const lastDetour = detour[detour.length - 1];
-        pts = [
-          { x: sx, y: sy },
-          ...detour,
-          { x: lastDetour.x, y: exitY },
-          { x: cx, y: exitY },
-          { x: cx, y: enterY },
-          { x: ex, y: enterY },
-          { x: ex, y: ey },
-        ];
-      } else {
-        pts = [
-          { x: sx, y: sy },
-          { x: sx, y: exitY },
-          { x: cx, y: exitY },
-          { x: cx, y: enterY },
-          { x: ex, y: enterY },
-          { x: ex, y: ey },
-        ];
-      }
+      const startPts: Point[] = exitDetour
+        ? [{ x: sx, y: sy }, { x: sx, y: exitDetour.gapY }, { x: exitDetour.sideX, y: exitDetour.gapY }, { x: exitDetour.sideX, y: exitY }]
+        : [{ x: sx, y: sy }, { x: sx, y: exitY }];
+      const endPts: Point[] = enterDetour
+        ? [{ x: enterDetour.sideX, y: enterY }, { x: enterDetour.sideX, y: enterDetour.gapY }, { x: ex, y: enterDetour.gapY }, { x: ex, y: ey }]
+        : [{ x: ex, y: enterY }, { x: ex, y: ey }];
+      pts = [...startPts, { x: cx, y: exitY }, { x: cx, y: enterY }, ...endPts];
     }
 
     rawPointsById.set(id, pts);
-
-    // Spread entry ports (and non-shared-trunk exit ports) when multiple lines hit the same side.
-    if (pts.length >= 2 && Math.abs(pts[0].x - pts[1].x) < 0.5 && !plan.exitBundle.startsWith('src:')) {
-      const sBucket = `${plan.link.from}|${pts[0].y}|s`;
-      portAdjustQueue.set(sBucket, [
-        ...(portAdjustQueue.get(sBucket) ?? []),
-        { id, end: 'start', towardX: pts[1].x === pts[0].x && pts[2] ? pts[2].x : pts[1].x, box: fromBox },
-      ]);
-    }
-    const lastIdx = pts.length - 1;
-    if (pts.length >= 2 && Math.abs(pts[lastIdx].x - pts[lastIdx - 1].x) < 0.5) {
-      const eBucket = `${plan.link.to}|${pts[lastIdx].y}|e`;
-      portAdjustQueue.set(eBucket, [
-        ...(portAdjustQueue.get(eBucket) ?? []),
-        {
-          id,
-          end: 'end',
-          towardX: pts[lastIdx - 1].x === pts[lastIdx].x && pts[lastIdx - 2] ? pts[lastIdx - 2].x : pts[lastIdx - 1].x,
-          box: toBox,
-        },
-      ]);
-    }
-  }
-
-  for (const list of portAdjustQueue.values()) {
-    if (list.length < 2) continue;
-    list.sort((a, b) => a.towardX - b.towardX || compare(a.id, b.id));
-    const box = list[0].box;
-    const gap = Math.min(10, Math.max(3, (box.w - 24) / (list.length - 1)));
-    const center = box.x + box.w / 2;
-    list.forEach((item, idx) => {
-      const nx = round(center + (idx - (list.length - 1) / 2) * gap);
-      const pts = rawPointsById.get(item.id)!;
-      if (item.end === 'start') {
-        if (pts.length > 2 && Math.abs(pts[1].x - pts[0].x) < 0.5) pts[1].x = nx;
-        pts[0].x = nx;
-      } else {
-        const last = pts.length - 1;
-        if (pts.length > 2 && Math.abs(pts[last - 1].x - pts[last].x) < 0.5) pts[last - 1].x = nx;
-        pts[last].x = nx;
-      }
-    });
   }
 
   // Simplify points and collect vertical segments for jump arcs.

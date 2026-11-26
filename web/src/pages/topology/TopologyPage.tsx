@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { ScanSearch } from 'lucide-react';
@@ -42,6 +42,34 @@ function ViewSwitch({ value, onChange, label, options }: { value: PageViewMode; 
         </button>
       ))}
     </div>
+  );
+}
+
+/** Unified header pill for pending topology items requiring attention (disconnected or unmanaged). */
+export function PendingPill({
+  tone = 'warn',
+  onClick,
+  children,
+}: {
+  tone?: 'warn' | 'muted';
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  const toneCls =
+    tone === 'warn'
+      ? 'border-warn/35 bg-warn-soft/40 text-warn hover:border-warn/60 hover:bg-warn-soft/70'
+      : 'border-line-strong text-muted hover:bg-panel-2 hover:text-fg';
+  const dotCls = tone === 'warn' ? 'bg-warn' : 'bg-dim';
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`topo-pop motion-fast inline-flex h-[30px] items-center gap-2 whitespace-nowrap rounded-full border px-3 text-[13px] transition-colors ${toneCls}`}
+      data-shown="true"
+    >
+      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${dotCls}`} />
+      <span>{children}</span>
+    </button>
   );
 }
 
@@ -376,33 +404,24 @@ export function TopologyPage() {
           <DiscoveryOverview isAdmin={isAdmin} />
         </PopoverContent>
       </Popover>
-      {data.discovery.unmanaged > 0 && (
-        <> · <button type="button" onClick={() => setMode('deploy')} className="text-accent-fg hover:text-accent-text hover:underline">{t('page.unmanaged', { count: data.discovery.unmanaged })}</button></>
-      )}
     </span>
   );
 
   const offlineEntry = data && (waiting > 0 ? (
-    <button
-      type="button"
-      onClick={() => setOfflineOpen(true)}
-      className="topo-pop motion-fast inline-flex h-[30px] items-center gap-2 rounded-full border border-warn/35 bg-warn-soft/40 px-3 text-[13px] text-warn transition-colors hover:border-warn/60 hover:bg-warn-soft/70"
-      data-shown="true"
-    >
-      <span aria-hidden className="size-1.5 rounded-full bg-warn" />
+    <PendingPill tone="warn" onClick={() => setOfflineOpen(true)}>
       {t('offline.entry', { count: waiting })}
-    </button>
-  ) : knownOffline > 0 && (
-    <button
-      type="button"
-      onClick={() => setOfflineOpen(true)}
-      className="topo-pop motion-fast inline-flex h-[30px] items-center gap-2 rounded-full border border-line-strong px-3 text-[13px] text-muted transition-colors hover:bg-panel-2 hover:text-fg"
-      data-shown="true"
-    >
-      <span aria-hidden className="size-1.5 rounded-full bg-dim" />
+    </PendingPill>
+  ) : knownOffline > 0 ? (
+    <PendingPill tone="muted" onClick={() => setOfflineOpen(true)}>
       {t('offline.entryKnown', { count: knownOffline })}
-    </button>
-  ));
+    </PendingPill>
+  ) : null);
+
+  const unmanagedEntry = data && data.discovery.unmanaged > 0 ? (
+    <PendingPill tone="warn" onClick={() => setMode('deploy')}>
+      {t('page.unmanaged', { count: data.discovery.unmanaged })}
+    </PendingPill>
+  ) : null;
 
   return (
     <div className="flex min-h-full flex-col lg:h-full lg:min-h-[640px]">
@@ -411,7 +430,12 @@ export function TopologyPage() {
           title={t('page.title')}
           actions={
             <>
-              {offlineEntry}
+              {(offlineEntry || unmanagedEntry) && (
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  {offlineEntry}
+                  {unmanagedEntry}
+                </span>
+              )}
               {(discoveryLine || canOperate) && (
                 <span className="inline-flex flex-wrap items-center gap-2.5">
                   {discoveryLine}

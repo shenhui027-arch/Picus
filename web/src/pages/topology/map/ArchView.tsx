@@ -30,6 +30,7 @@ import {
   buildArchModel,
   layoutArch,
   type ArchBlock,
+  type ArchChipItem,
   type ArchLayout,
   type ArchRow,
 } from './archModel';
@@ -42,9 +43,11 @@ import {
   archPalette,
   archRowTierTone,
   bandSummaryLabel,
+  foldedOverflowMembers,
   layoutBandItems,
   layoutFoldedChips,
   type ArchThemePalette,
+  type PlacedChipRect,
 } from './archTheme';
 import { computeFitViewport } from './FlowView';
 import { estimateTextWidth, middleEllipsisToWidth, statusDotShape, summarizeMapHealth } from './visual';
@@ -54,6 +57,23 @@ const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 2.0;
 const ARROW_LEN = 7;
 const FIT_PADDING = { x: 24, top: 20, bottom: 24 };
+
+export const OVERFLOW_PREVIEW_LIMIT = 12;
+
+export function sliceOverflowPreview(
+  members: ArchChipItem[],
+  limit = OVERFLOW_PREVIEW_LIMIT,
+): { visible: ArchChipItem[]; remaining: number } {
+  const visible = members.slice(0, limit);
+  return { visible, remaining: Math.max(0, members.length - visible.length) };
+}
+
+function statusDotClass(status: MapStatus): string {
+  if (status === 'bad') return 'flow-dot-bad';
+  if (status === 'warn') return 'flow-dot-warn';
+  if (status === 'ok') return 'flow-dot-ok';
+  return 'flow-dot-unknown';
+}
 
 export function fitArchViewport(
   viewport: { width: number; height: number },
@@ -267,7 +287,10 @@ export function ArchSvg({
   showStatus,
   showProtocols,
   highlight,
+  focusedKey,
+  overflowTooltipId,
   onHover,
+  onFocusKey,
   onSelect,
 }: {
   arch: ArchLayout;
@@ -275,14 +298,17 @@ export function ArchSvg({
   showStatus: boolean;
   showProtocols: boolean;
   highlight?: Set<string>; // block keys kept at full opacity; others drop to 0.25
+  focusedKey?: string | null;
+  overflowTooltipId?: string;
   onHover?: (key: string | null) => void;
+  onFocusKey?: (key: string | null) => void;
   onSelect?: (key: string) => void;
 }) {
   const labels = useContext(ArchLabelsContext);
   const pal = archPalette(theme);
   const w = Math.max(arch.width, 1);
   const h = Math.max(arch.height, 1);
-  const interactive = Boolean(onHover || onSelect);
+  const interactive = Boolean(onHover || onSelect || onFocusKey);
 
   const hasExplicitLinkKeys = useMemo(() => {
     if (!highlight) return false;
@@ -295,6 +321,7 @@ export function ArchSvg({
   const isBlockLit = (block: ArchBlock): boolean => {
     if (!highlight) return true;
     if (highlight.has(block.key)) return true;
+    if (highlight.has(`${block.key}:more`)) return true;
     if (block.chips?.some(c => highlight.has(c.key))) return true;
     return false;
   };
@@ -506,7 +533,7 @@ export function ArchSvg({
         const sysId = sys.key.startsWith('system:') ? sys.key.slice('system:'.length) : sys.key;
         const lit = isBlockLit(sys);
         const chips = layoutFoldedChips(sys, box);
-        const anyChipLit = Boolean(highlight && sys.chips?.some(c => highlight.has(c.key)));
+        const anyChipLit = Boolean(highlight && chips.some(c => highlight.has(c.key)));
         const border =
           highlight?.has(sys.key)
             ? pal.accent
@@ -549,8 +576,10 @@ export function ArchSvg({
 
             {chips.map(chip => {
               const chipLit = !highlight || !anyChipLit || highlight.has(chip.key);
+              const isMoreInteractive = interactive && Boolean(chip.isMore);
+              const isMoreFocused = Boolean(chip.isMore && focusedKey === chip.key);
               const chipBorder =
-                highlight?.has(chip.key)
+                highlight?.has(chip.key) || isMoreFocused
                   ? pal.accent
                   : showStatus && chip.status === 'bad'
                     ? pal.bad
@@ -568,10 +597,14 @@ export function ArchSvg({
               return (
                 <g
                   key={chip.key}
+                  role={isMoreInteractive ? 'button' : undefined}
+                  tabIndex={isMoreInteractive ? 0 : undefined}
+                  aria-label={isMoreInteractive ? `${sys.label} ${chip.label}` : undefined}
+                  aria-describedby={isMoreInteractive && (isMoreFocused || highlight?.has(chip.key)) ? overflowTooltipId : undefined}
                   opacity={chipLit ? 1 : 0.28}
-                  style={interactive && !chip.isMore ? { cursor: 'pointer' } : undefined}
+                  style={interactive ? { cursor: 'pointer' } : undefined}
                   onMouseEnter={
-                    onHover && !chip.isMore
+                    onHover
                       ? e => {
                           e.stopPropagation();
                           onHover(chip.key);
@@ -579,10 +612,23 @@ export function ArchSvg({
                       : undefined
                   }
                   onMouseLeave={
-                    onHover && !chip.isMore
+                    onHover
                       ? e => {
                           e.stopPropagation();
                           onHover(sys.key);
+                        }
+                      : undefined
+                  }
+                  onFocus={isMoreInteractive && onFocusKey ? () => onFocusKey(chip.key) : undefined}
+                  onBlur={isMoreInteractive && onFocusKey ? () => onFocusKey(null) : undefined}
+                  onKeyDown={
+                    isMoreInteractive
+                      ? e => {
+                          if (e.key === 'Escape') {
+                            onFocusKey?.(null);
+                            onHover?.(null);
+                            e.currentTarget.blur();
+                          }
                         }
                       : undefined
                   }
@@ -603,7 +649,7 @@ export function ArchSvg({
                     rx={6}
                     fill={chipFill}
                     stroke={chipBorder}
-                    strokeWidth={highlight?.has(chip.key) ? 1.4 : 1}
+                    strokeWidth={highlight?.has(chip.key) || isMoreFocused ? 1.4 : 1}
                   />
                   <text
                     x={chip.x + (hasDot ? 8 : chip.w / 2)}
@@ -797,6 +843,8 @@ export function ArchSvg({
         }
 
         const isOverflow = Boolean(block.more && block.more > 0);
+        const isOverflowInteractive = interactive && isOverflow && Boolean(block.hiddenChips?.length);
+        const isOverflowFocused = isOverflowInteractive && focusedKey === block.key;
         const cardFill =
           showStatus && block.status === 'bad'
             ? pal.badSoft
@@ -804,14 +852,17 @@ export function ArchSvg({
               ? pal.warnSoft
               : pal.card;
         const cardStroke =
-          selectedRing
+          selectedRing || isOverflowFocused
             ? pal.accent
             : showStatus && block.status === 'bad'
               ? pal.bad
               : showStatus && block.status === 'warn'
                 ? pal.warn
                 : pal.cardLine;
-        const strokeW = selectedRing || (showStatus && (block.status === 'bad' || block.status === 'warn')) ? 1.5 : 1;
+        const strokeW =
+          selectedRing || isOverflowFocused || (showStatus && (block.status === 'bad' || block.status === 'warn'))
+            ? 1.5
+            : 1;
 
         const textBudget = Math.max(40, box.w - 64);
         const primaryText = isOverflow
@@ -836,11 +887,28 @@ export function ArchSvg({
         return (
           <g
             key={block.key}
+            role={isOverflowInteractive ? 'button' : undefined}
+            tabIndex={isOverflowInteractive ? 0 : undefined}
+            aria-label={isOverflowInteractive ? primaryText : undefined}
+            aria-describedby={isOverflowInteractive && (isOverflowFocused || selectedRing) ? overflowTooltipId : undefined}
             opacity={lit ? 1 : 0.25}
             style={interactive ? { cursor: 'pointer', transition: 'opacity var(--motion-fast) var(--ease-smooth)' } : undefined}
             onMouseEnter={onHover ? () => onHover(block.key) : undefined}
             onMouseLeave={onHover ? () => onHover(null) : undefined}
-            onClick={onSelect ? () => onSelect(block.key) : undefined}
+            onFocus={isOverflowInteractive && onFocusKey ? () => onFocusKey(block.key) : undefined}
+            onBlur={isOverflowInteractive && onFocusKey ? () => onFocusKey(null) : undefined}
+            onKeyDown={
+              isOverflowInteractive
+                ? e => {
+                    if (e.key === 'Escape') {
+                      onFocusKey?.(null);
+                      onHover?.(null);
+                      e.currentTarget.blur();
+                    }
+                  }
+                : undefined
+            }
+            onClick={onSelect && !isOverflow ? () => onSelect(block.key) : undefined}
           >
             {/* Multi-instance stacked borders (§4.3) */}
             {(block.instances ?? 1) >= 3 && (
@@ -931,12 +999,14 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
   const legendRef = useRef<HTMLDivElement>(null);
   const statusSwitchId = useId();
   const protoSwitchId = useId();
+  const overflowTooltipId = useId();
 
   const [selectedSystem, setSelectedSystem] = useState<string>('all');
   const [showStatus, setShowStatus] = useState(true);
   const [showProtocols, setShowProtocols] = useState(false);
   const [expandedOverrides, setExpandedOverrides] = useState<Map<string, boolean>>(() => new Map());
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [pointerPos, setPointerPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [exportOpen, setExportOpen] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
@@ -1068,20 +1138,80 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
     }
   }, [scopeSig, arch, viewport, fitToViewport]);
 
-  // Compute opacity highlight set on hover (never triggers layout).
+  // Compute opacity highlight set on hover or keyboard focus (never triggers layout).
   const blockByKey = useMemo(() => new Map(arch.model.blocks.map(b => [b.key, b])), [arch.model.blocks]);
   const linkById = useMemo(
     () => new Map(arch.model.links.map(l => [`${l.from}>${l.to}`, l])),
     [arch.model.links],
   );
 
+  const overflowByKey = useMemo(() => {
+    const entryMap = new Map<
+      string,
+      {
+        title: string;
+        sysKey: string | null;
+        members: ArchChipItem[];
+        rect: Pick<PlacedChipRect, 'x' | 'y' | 'w' | 'h'>;
+      }
+    >();
+    for (const block of arch.model.blocks) {
+      if (block.kind === 'system' && (!block.members || block.members.length === 0)) {
+        const box = arch.layout.nodes.get(block.key);
+        if (!box) continue;
+        const chips = layoutFoldedChips(block, box);
+        const moreChip = chips.find(c => c.isMore);
+        if (!moreChip) continue;
+        const members = foldedOverflowMembers(block, chips);
+        if (members.length === 0) continue;
+        entryMap.set(moreChip.key, {
+          title: block.label,
+          sysKey: block.key,
+          members,
+          rect: moreChip,
+        });
+      } else if (block.more && block.more > 0 && block.hiddenChips?.length) {
+        const box = arch.layout.nodes.get(block.key);
+        if (!box) continue;
+        entryMap.set(block.key, {
+          title: block.label || labels.moreUnits(block.more),
+          sysKey: null,
+          members: block.hiddenChips,
+          rect: box,
+        });
+      }
+    }
+    return entryMap;
+  }, [arch, labels]);
+
+  const activeKey = hoveredKey ?? focusedKey;
+
   const highlight = useMemo<Set<string> | undefined>(() => {
-    if (!hoveredKey) return undefined;
+    if (!activeKey) return undefined;
     const set = new Set<string>();
 
-    if (hoveredKey.startsWith('host:')) {
-      const ids = new Set(hostByKey.get(hoveredKey)?.hostIds);
-      set.add(hoveredKey);
+    const overflowEntry = overflowByKey.get(activeKey);
+    if (overflowEntry) {
+      set.add(activeKey);
+      if (overflowEntry.sysKey) set.add(overflowEntry.sysKey);
+      const hiddenKeySet = new Set(overflowEntry.members.map(m => m.key));
+      for (const l of arch.model.links) {
+        if (
+          l.via.some(v => hiddenKeySet.has(v.from) || hiddenKeySet.has(v.to))
+          || l.from === activeKey
+          || l.to === activeKey
+        ) {
+          set.add(`link:${l.from}>${l.to}`);
+          set.add(l.from);
+          set.add(l.to);
+        }
+      }
+      return set;
+    }
+
+    if (activeKey.startsWith('host:')) {
+      const ids = new Set(hostByKey.get(activeKey)?.hostIds);
+      set.add(activeKey);
       for (const b of arch.model.blocks) {
         if (b.hostIds.some(id => ids.has(id))) set.add(b.key);
         for (const chip of b.chips ?? []) {
@@ -1098,24 +1228,24 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
       return set;
     }
 
-    if (hoveredKey.startsWith('link:')) {
-      const id = hoveredKey.slice('link:'.length);
+    if (activeKey.startsWith('link:')) {
+      const id = activeKey.slice('link:'.length);
       const l = linkById.get(id);
       if (l) {
-        set.add(hoveredKey);
+        set.add(activeKey);
         set.add(l.from);
         set.add(l.to);
       }
       return set;
     }
 
-    // Check if hoveredKey is a chip inside a folded system box.
-    const ownerSys = arch.model.blocks.find(b => b.chips?.some(c => c.key === hoveredKey));
+    // Check if activeKey is a chip inside a folded system box.
+    const ownerSys = arch.model.blocks.find(b => b.chips?.some(c => c.key === activeKey));
     if (ownerSys) {
-      set.add(hoveredKey);
+      set.add(activeKey);
       set.add(ownerSys.key);
       for (const l of arch.model.links) {
-        if (l.via.some(v => v.from === hoveredKey || v.to === hoveredKey)) {
+        if (l.via.some(v => v.from === activeKey || v.to === activeKey)) {
           set.add(`link:${l.from}>${l.to}`);
           set.add(l.from);
           set.add(l.to);
@@ -1125,16 +1255,16 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
     }
 
     // Standard block (unit, system, users, or observability item).
-    set.add(hoveredKey);
+    set.add(activeKey);
     for (const l of arch.model.links) {
-      if (l.from === hoveredKey || l.to === hoveredKey) {
+      if (l.from === activeKey || l.to === activeKey) {
         set.add(`link:${l.from}>${l.to}`);
         set.add(l.from);
         set.add(l.to);
       }
     }
     return set;
-  }, [hoveredKey, arch.model, compByKey, hostByKey, linkById]);
+  }, [activeKey, arch.model, compByKey, hostByKey, linkById, overflowByKey]);
 
   const handleSelectKey = useCallback(
     (key: string) => {
@@ -1255,11 +1385,20 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
       ? `${compByKey.get(healthSummary.primaryLink.from)?.name ?? healthSummary.primaryLink.from} → ${compByKey.get(healthSummary.primaryLink.to)?.name ?? healthSummary.primaryLink.to}`
       : null);
 
-  // Hover tooltip summary.
+  // Hover / keyboard-focus tooltip summary.
   const tooltipInfo = useMemo(() => {
-    if (!hoveredKey) return null;
-    if (hoveredKey.startsWith('link:')) {
-      const link = linkById.get(hoveredKey.slice('link:'.length));
+    if (!activeKey) return null;
+    const overflowEntry = overflowByKey.get(activeKey);
+    if (overflowEntry) {
+      return {
+        kind: 'overflow' as const,
+        title: overflowEntry.title,
+        members: overflowEntry.members,
+        rect: overflowEntry.rect,
+      };
+    }
+    if (activeKey.startsWith('link:')) {
+      const link = linkById.get(activeKey.slice('link:'.length));
       if (!link) return null;
       const fromName = blockByKey.get(link.from)?.label || labels.usersLabel;
       const toName = blockByKey.get(link.to)?.label || link.to;
@@ -1269,23 +1408,23 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
       }));
       return { kind: 'link' as const, link, fromName, toName, viaLines };
     }
-    if (hoveredKey.startsWith('host:')) {
-      const host = hostByKey.get(hoveredKey);
+    if (activeKey.startsWith('host:')) {
+      const host = hostByKey.get(activeKey);
       return host ? { kind: 'host' as const, name: host.label, count: host.count ?? 0 } : null;
     }
-    const comp = compByKey.get(hoveredKey);
+    const comp = compByKey.get(activeKey);
     if (comp) {
       const relatedLinks = arch.model.links.filter(l =>
-        l.via.some(v => v.from === hoveredKey || v.to === hoveredKey),
+        l.via.some(v => v.from === activeKey || v.to === activeKey),
       );
       return { kind: 'comp' as const, comp, relatedLinks };
     }
-    const blk = blockByKey.get(hoveredKey);
+    const blk = blockByKey.get(activeKey);
     if (blk && blk.kind === 'system') {
       return { kind: 'system' as const, block: blk };
     }
     return null;
-  }, [hoveredKey, linkById, blockByKey, compByKey, hostByKey, arch.model.links, labels.usersLabel]);
+  }, [activeKey, overflowByKey, linkById, blockByKey, compByKey, hostByKey, arch.model.links, labels.usersLabel]);
 
   const currentScopeLabel =
     selectedSystem === 'all'
@@ -1440,80 +1579,133 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
               showStatus={showStatus}
               showProtocols={showProtocols}
               highlight={highlight}
+              focusedKey={focusedKey}
+              overflowTooltipId={overflowTooltipId}
               onHover={setHoveredKey}
+              onFocusKey={setFocusedKey}
               onSelect={handleSelectKey}
             />
           </div>
 
-          {/* Hover Tooltip */}
-          {tooltipInfo && (
-            <div
-              role="tooltip"
-              className="pointer-events-none absolute z-40 w-max max-w-[320px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-xl"
-              style={{
-                left: Math.min(pointerPos.x + 14, Math.max(8, (viewport.w || 900) - 336)),
-                top: pointerPos.y + 14,
-              }}
-            >
-              {tooltipInfo.kind === 'link' ? (
-                <div className="flex flex-col gap-1">
-                  <p className="font-mono text-xs font-semibold text-fg">
-                    {tooltipInfo.fromName} → {tooltipInfo.toName}
-                  </p>
-                  <p className="text-[11px] text-muted">
-                    {t(`map.edgeEvidence.${tooltipInfo.link.evidence}`)}
-                    {tooltipInfo.link.protocol ? ` · ${tooltipInfo.link.protocol}` : ''}
-                  </p>
-                  {tooltipInfo.viaLines.length > 0 && (
-                    <ul className="m-0 flex list-none flex-col gap-0.5 border-t border-line pt-1 p-0 font-mono text-[11px] text-dim">
-                      {tooltipInfo.viaLines.map((v, i) => (
-                        <li key={i}>{v.from} → {v.to}</li>
+          {/* Hover / Focus Tooltip */}
+          {tooltipInfo && (() => {
+            const overflowPreview = tooltipInfo.kind === 'overflow'
+              ? sliceOverflowPreview(tooltipInfo.members)
+              : null;
+            const tooltipStyle: { left: number; top?: number; bottom?: number } = (() => {
+              if (tooltipInfo.kind !== 'overflow') {
+                return {
+                  left: Math.min(pointerPos.x + 14, Math.max(8, (viewport.w || 900) - 336)),
+                  top: pointerPos.y + 14,
+                };
+              }
+              const r = tooltipInfo.rect;
+              const chipCenterX = transform.x + (r.x + r.w / 2) * transform.zoom;
+              const chipTopY = transform.y + r.y * transform.zoom;
+              const chipBottomY = transform.y + (r.y + r.h) * transform.zoom;
+              const left = Math.max(8, Math.min(Math.round(chipCenterX - 120), Math.max(8, (viewport.w || 900) - 272)));
+              if (viewport.h > 0 && chipBottomY + 260 > viewport.h && chipTopY > 180) {
+                return { left, bottom: Math.max(8, Math.round(viewport.h - chipTopY + 8)) };
+              }
+              return { left, top: Math.max(8, Math.round(chipBottomY + 8)) };
+            })();
+
+            return (
+              <div
+                id={tooltipInfo.kind === 'overflow' ? overflowTooltipId : undefined}
+                role="tooltip"
+                className="pointer-events-none absolute z-40 w-max max-w-[320px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-xl"
+                style={tooltipStyle}
+              >
+                {tooltipInfo.kind === 'overflow' && overflowPreview ? (
+                  <div className="flex min-w-[200px] max-w-[260px] flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="truncate text-xs font-semibold text-fg">{tooltipInfo.title}</span>
+                      <span className="shrink-0 text-[11px] tabular-nums text-dim">
+                        {t('arch.foldedMembers', { count: tooltipInfo.members.length })}
+                      </span>
+                    </div>
+                    <ul className="m-0 flex list-none flex-col gap-1 border-t border-line pt-1.5 p-0">
+                      {overflowPreview.visible.map(member => (
+                        <li key={member.key} className="flex items-center gap-2">
+                          <span
+                            aria-hidden
+                            data-status-shape={statusDotShape(member.status)}
+                            className={`shrink-0 ${statusDotClass(member.status)}`}
+                          />
+                          <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg">
+                            {member.label}
+                          </span>
+                          <span className="sr-only">{t(`status.${member.status}`)}</span>
+                        </li>
                       ))}
-                      {tooltipInfo.link.via.length > tooltipInfo.viaLines.length && (
-                        <li>+{tooltipInfo.link.via.length - tooltipInfo.viaLines.length}</li>
-                      )}
                     </ul>
-                  )}
-                </div>
-              ) : tooltipInfo.kind === 'host' ? (
-                <div className="flex flex-col gap-0.5">
-                  <p className="font-mono text-xs font-semibold text-fg">{tooltipInfo.name}</p>
-                  <p className="text-[11px] text-muted">
-                    {t('arch.hostComponents', { count: tooltipInfo.count })}
-                  </p>
-                </div>
-              ) : tooltipInfo.kind === 'system' ? (
-                <div className="flex flex-col gap-0.5">
-                  <p className="text-xs font-semibold text-fg">
-                    {tooltipInfo.block.label} · {tooltipInfo.block.instances ?? 0}
-                  </p>
-                  <p className="text-[11px] text-dim">{t('arch.expandHint')}</p>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="font-mono text-xs font-semibold text-fg">{tooltipInfo.comp.name}</span>
-                    <span className="text-[11px] text-muted">{t(`status.${tooltipInfo.comp.status}`)}</span>
+                    {overflowPreview.remaining > 0 && (
+                      <p className="m-0 border-t border-line pt-1 text-[11px] tabular-nums text-muted">
+                        {t('arch.moreOverflow', { count: overflowPreview.remaining })}
+                      </p>
+                    )}
                   </div>
-                  {tooltipInfo.comp.reason && (
+                ) : tooltipInfo.kind === 'link' ? (
+                  <div className="flex flex-col gap-1">
+                    <p className="font-mono text-xs font-semibold text-fg">
+                      {tooltipInfo.fromName} → {tooltipInfo.toName}
+                    </p>
                     <p className="text-[11px] text-muted">
-                      {codeText('reason', tooltipInfo.comp.reason.code, tooltipInfo.comp.reason.params ?? undefined)}
+                      {t(`map.edgeEvidence.${tooltipInfo.link.evidence}`)}
+                      {tooltipInfo.link.protocol ? ` · ${tooltipInfo.link.protocol}` : ''}
                     </p>
-                  )}
-                  {tooltipInfo.relatedLinks.length > 0 && (
-                    <p className="text-[11px] text-dim">
-                      {t('arch.hoverChipRelations', {
-                        targets: tooltipInfo.relatedLinks
-                          .map(l => blockByKey.get(l.to)?.label ?? l.to)
-                          .slice(0, 5)
-                          .join(', '),
-                      })}
+                    {tooltipInfo.viaLines.length > 0 && (
+                      <ul className="m-0 flex list-none flex-col gap-0.5 border-t border-line pt-1 p-0 font-mono text-[11px] text-dim">
+                        {tooltipInfo.viaLines.map((v, i) => (
+                          <li key={i}>{v.from} → {v.to}</li>
+                        ))}
+                        {tooltipInfo.link.via.length > tooltipInfo.viaLines.length && (
+                          <li>+{tooltipInfo.link.via.length - tooltipInfo.viaLines.length}</li>
+                        )}
+                      </ul>
+                    )}
+                  </div>
+                ) : tooltipInfo.kind === 'host' ? (
+                  <div className="flex flex-col gap-0.5">
+                    <p className="font-mono text-xs font-semibold text-fg">{tooltipInfo.name}</p>
+                    <p className="text-[11px] text-muted">
+                      {t('arch.hostComponents', { count: tooltipInfo.count })}
                     </p>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+                  </div>
+                ) : tooltipInfo.kind === 'system' ? (
+                  <div className="flex flex-col gap-0.5">
+                    <p className="text-xs font-semibold text-fg">
+                      {tooltipInfo.block.label} · {tooltipInfo.block.instances ?? 0}
+                    </p>
+                    <p className="text-[11px] text-dim">{t('arch.expandHint')}</p>
+                  </div>
+                ) : tooltipInfo.kind === 'comp' ? (
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-mono text-xs font-semibold text-fg">{tooltipInfo.comp.name}</span>
+                      <span className="text-[11px] text-muted">{t(`status.${tooltipInfo.comp.status}`)}</span>
+                    </div>
+                    {tooltipInfo.comp.reason && (
+                      <p className="text-[11px] text-muted">
+                        {codeText('reason', tooltipInfo.comp.reason.code, tooltipInfo.comp.reason.params ?? undefined)}
+                      </p>
+                    )}
+                    {tooltipInfo.relatedLinks.length > 0 && (
+                      <p className="text-[11px] text-dim">
+                        {t('arch.hoverChipRelations', {
+                          targets: tooltipInfo.relatedLinks
+                            .map(l => blockByKey.get(l.to)?.label ?? l.to)
+                            .slice(0, 5)
+                            .join(', '),
+                        })}
+                      </p>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })()}
 
           {/* Legend & Zoom Controls */}
           <div className="absolute bottom-4 right-4 z-20 flex items-center gap-2">
