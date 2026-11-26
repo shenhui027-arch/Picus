@@ -23,6 +23,7 @@ import (
 	"picus/internal/investigate"
 	"picus/internal/knowledge"
 	"picus/internal/llm"
+	"picus/internal/pages"
 	"picus/internal/textutil"
 	"picus/internal/workflows"
 )
@@ -80,6 +81,8 @@ type Module struct {
 	draftSlots chan struct{}
 	mu         sync.Mutex
 	drafting   map[int64]struct{}
+	pages      *pages.Service // nil: no report pages are published
+	language   string         // the site's report language, for pages
 }
 
 func New(pool *pgxpool.Pool, deps Deps, log *slog.Logger) *Module {
@@ -167,6 +170,13 @@ func (m *Module) view(ctx context.Context, user auth.User, incidentID int64) (Vi
 		return View{}, err
 	}
 	v.Impact = m.impact(inc)
+	if v.Postmortem != nil {
+		d := durations(v.Postmortem.Timeline, v.Impact.StartedAt, inZone(inc.ResolvedAt, m.deps.Location))
+		v.Durations = &d
+		if v.Page, err = m.pageRef(ctx, v.Postmortem.ID); err != nil {
+			return View{}, err
+		}
+	}
 	if report, ok, err := m.deps.Investigations.Conclusion(ctx, incidentID); err != nil {
 		return View{}, err
 	} else if ok {
@@ -275,7 +285,7 @@ func (m *Module) create(ctx context.Context, user auth.User, incidentID int64) (
 		if text == "" {
 			continue
 		}
-		item := TimelineItem{At: e.At, Text: text}
+		item := TimelineItem{At: e.At, Text: text, Phase: autoPhase(e), Source: e.Kind}
 		if e.Kind == "human" {
 			item.Actor = e.Actor
 		}
@@ -352,6 +362,9 @@ func tooLong(s string, n int) bool { return utf8.RuneCountInString(s) > n }
 
 // check is the one place an Editable is validated.
 func check(e *Editable) error {
+	if err := checkReportFields(e); err != nil {
+		return err
+	}
 	if tooLong(e.Summary, maxSummaryRunes) || tooLong(e.RootCause, maxLongRunes) || tooLong(e.Lessons, maxLongRunes) {
 		return invalid("摘要最多 2000 字，根因和经验最多 4000 字")
 	}
@@ -431,7 +444,10 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, e Editable)
 		if p, err = update(ctx, tx, id, e, actor(user)); err != nil {
 			return err
 		}
-		return auth.AuditDetailIn(ctx, tx, user.Username, "postmortem.update", target(p), map[string]any{"confirmed": p.Status == StatusConfirmed})
+		if err := auth.AuditDetailIn(ctx, tx, user.Username, "postmortem.update", target(p), map[string]any{"confirmed": p.Status == StatusConfirmed}); err != nil {
+			return err
+		}
+		return m.publishPage(ctx, tx, p, user)
 	})
 	return m.finish(p, err)
 }
@@ -462,7 +478,10 @@ func (m *Module) confirm(ctx context.Context, user auth.User, id, version int64)
 		if p, err = confirm(ctx, tx, id, actor(user)); err != nil {
 			return err
 		}
-		return auth.AuditDetailIn(ctx, tx, user.Username, "postmortem.confirm", target(p), map[string]any{"ai_fields": current.AIFields})
+		if err := auth.AuditDetailIn(ctx, tx, user.Username, "postmortem.confirm", target(p), map[string]any{"ai_fields": current.AIFields}); err != nil {
+			return err
+		}
+		return m.publishPage(ctx, tx, p, user)
 	})
 	return m.finish(p, err)
 }

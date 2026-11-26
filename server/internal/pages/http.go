@@ -83,7 +83,10 @@ func (p *pageSummary) canManage(u auth.User) bool {
 func (p *pageSummary) link(u auth.User, incidentID *int64) {
 	p.Path = "/reports/" + strconv.FormatInt(p.ID, 10)
 	p.OpenPath = p.Path
-	if incidentID != nil {
+	switch {
+	case incidentID != nil && p.Kind == "postmortem":
+		p.OpenPath = "/incidents/" + strconv.FormatInt(*incidentID, 10) + "?tab=postmortem"
+	case incidentID != nil:
 		p.OpenPath = "/incidents/" + strconv.FormatInt(*incidentID, 10) + "?report=" + strconv.FormatInt(p.SourceID, 10)
 	}
 	p.CanManageVisibility = p.canManage(u)
@@ -104,12 +107,12 @@ func readFilter(r *http.Request) (galleryFilter, bool) {
 	switch f.tab {
 	case "":
 		f.tab = "all"
-	case "all", "investigation", "inspection", "brief", "conversation":
+	case "all", "investigation", "inspection", "brief", "conversation", "postmortem":
 	default:
 		return f, false
 	}
 	switch f.source {
-	case "", "report", "inspection_run", "workflow_run", "conversation":
+	case "", "report", "inspection_run", "workflow_run", "conversation", "postmortem":
 	default:
 		return f, false
 	}
@@ -147,7 +150,8 @@ const summaryColumns = `p.id, p.kind, p.source_type, p.source_id, p.owner_id, p.
 	p.title, p.summary, p.object, p.status, p.current_version, p.updated_at, i.id`
 
 const sourceJoins = ` LEFT JOIN investigation_reports r ON r.id = p.report_id
-	LEFT JOIN incidents i ON i.id = r.incident_id `
+	LEFT JOIN postmortems pm ON pm.id = p.postmortem_id
+	LEFT JOIN incidents i ON i.id = COALESCE(r.incident_id, pm.incident_id) `
 
 const pageScope = `p.min_role = ANY($1::text[]) AND (p.visibility = 'platform' OR p.owner_id = $2 OR $3) AND ` + livePageSource
 
@@ -184,7 +188,7 @@ func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 	}
 	defer rows.Close()
 	out := galleryResult{Items: []pageSummary{}, Page: f.page, PageSize: pageSize,
-		Counts: map[string]int{"all": 0, "investigation": 0, "inspection": 0, "brief": 0, "conversation": 0}}
+		Counts: map[string]int{"all": 0, "investigation": 0, "inspection": 0, "brief": 0, "conversation": 0, "postmortem": 0}}
 	for rows.Next() {
 		var p pageSummary
 		var incidentID *int64

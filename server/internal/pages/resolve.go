@@ -64,6 +64,12 @@ type ResolvedHeader struct {
 	ConfirmedBy     string           `json:"confirmed_by,omitempty"`
 	ConfirmedAt     string           `json:"confirmed_at,omitempty"` // RFC 3339
 	Classification  string           `json:"classification,omitempty"`
+	// Review is the human review of a page Picus drafts and people confirm (§1.7 第 4 条, §7.1):
+	// ReviewDraft or ReviewConfirmed; empty for pages without one. The cover shows it beside the
+	// status; while draft, FooterKey words the mark every printed page's footer carries.
+	Review    string        `json:"review,omitempty"`
+	FooterKey string        `json:"footer_key,omitempty"`
+	Related   []RelatedPage `json:"related,omitempty"` // the other report of the same incident
 }
 
 type ResolvedBlock struct {

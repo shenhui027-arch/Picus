@@ -17,18 +17,75 @@ const (
 	fieldLessons   = "lessons"
 )
 
+// Timeline phases (报告体系重设计 §5.1 阶段条、§7.2): where an entry sits in the incident's life.
+// "" is context that belongs to no phase. Only a person may mark PhaseOnset: the platform has no
+// reliable fault onset (#495: an investigation's window_start is the window it looked at).
+const (
+	PhaseOnset    = "onset"    // 异常：最早的异常变化
+	PhaseDetect   = "detect"   // 发现：告警触发、事件打开或重新打开
+	PhaseDiagnose = "diagnose" // 定位：认领、接手、调查开始与得出结论
+	PhaseMitigate = "mitigate" // 处置：审批动作、工作流执行
+	PhaseRecover  = "recover"  // 恢复：告警全部恢复、人工标记恢复
+	PhaseReview   = "review"   // 复盘：复盘确认
+)
+
+// Phases lists the phases in the order the phase bar draws them.
+var Phases = []string{PhaseOnset, PhaseDetect, PhaseDiagnose, PhaseMitigate, PhaseRecover, PhaseReview}
+
 type TimelineItem struct {
 	At        time.Time `json:"at"`
 	Text      string    `json:"text"`
 	Actor     string    `json:"actor,omitempty"`
 	Truncated bool      `json:"truncated,omitempty"`
 	Omitted   int       `json:"omitted,omitempty"`
+	// Phase is one of Phases or ""; entries saved before phases existed read as "".
+	Phase string `json:"phase,omitempty"`
+	// Source is where the entry came from: the incident timeline's kind (alert, system, human, ai);
+	// "" for a line a person added in the postmortem.
+	Source string `json:"source,omitempty"`
 }
+
+// Action item types (§5.1 表 3、§7.2): what an improvement does about the next incident.
+const (
+	ActionPrevent  = "prevent"  // 预防：消除根因或触发条件
+	ActionMitigate = "mitigate" // 缓解：缩小影响、加快恢复
+	ActionDetect   = "detect"   // 检测：更早、更准地发现
+	ActionProcess  = "process"  // 流程：值守、变更、演练等流程改进
+)
+
+// ActionTypes lists the item types in display order.
+var ActionTypes = []string{ActionPrevent, ActionMitigate, ActionDetect, ActionProcess}
 
 type ActionItem struct {
 	Text   string `json:"text"`
 	Owner  string `json:"owner"`
 	Status string `json:"status"` // "open" or "done"
+	// Type is one of ActionTypes, or "" for items written before types existed.
+	Type string `json:"type,omitempty"`
+	// Due is the deadline as a calendar date (YYYY-MM-DD) in the site zone; "" when none was set.
+	Due string `json:"due,omitempty"`
+}
+
+// Durations are the incident's own timings for the postmortem's KPI row (§5.1). Each one is nil
+// unless both of its time points are reliable; nothing is estimated.
+type Durations struct {
+	// OnsetAt is the earliest entry a person marked PhaseOnset, when it is not after DetectedAt.
+	OnsetAt *time.Time `json:"onset_at"`
+	// DetectedAt is when the incident opened: its first alert.
+	DetectedAt time.Time `json:"detected_at"`
+	// RecoveredAt is when the incident resolved; nil while it never did.
+	RecoveredAt *time.Time `json:"recovered_at"`
+	// DurationSeconds runs from DurationFrom (onset, else detected) to RecoveredAt.
+	DurationSeconds *int64 `json:"duration_seconds"`
+	DurationFrom    string `json:"duration_from"`   // "onset" | "detected"; "" without a duration
+	DetectSeconds   *int64 `json:"detect_seconds"`  // onset → detected
+	RecoverSeconds  *int64 `json:"recover_seconds"` // detected → recovered
+}
+
+// PageRef points at the published incident-postmortem page.
+type PageRef struct {
+	PageID  int64 `json:"page_id"`
+	Version int   `json:"version"`
 }
 
 type Postmortem struct {
@@ -67,6 +124,8 @@ type View struct {
 	Postmortem    *Postmortem    `json:"postmortem"`
 	Eligible      bool           `json:"eligible"`
 	Impact        Impact         `json:"impact"`
+	Durations     *Durations     `json:"durations"` // nil without a postmortem
+	Page          *PageRef       `json:"page"`      // the published postmortem report; nil before its first publication
 	Investigation *Investigation `json:"investigation"`
 	Disposal      Disposal       `json:"disposal"`
 	Case          *CaseRef       `json:"case"`

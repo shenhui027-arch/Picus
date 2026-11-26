@@ -59,12 +59,14 @@ const permittedSource = `s.min_role = ANY($1::text[])
 		WHEN 'workflow_run' THEN EXISTS (SELECT FROM workflow_runs WHERE id = s.source_id)
 		WHEN 'workflow' THEN EXISTS (SELECT FROM workflows WHERE id = s.source_id)
 		WHEN 'approval' THEN EXISTS (SELECT FROM action_requests WHERE id = s.source_id)
+		WHEN 'postmortem' THEN EXISTS (SELECT FROM postmortems WHERE id = s.source_id)
 		ELSE false
 	END`
 
 const livePageSource = `CASE p.source_type
 	WHEN 'report' THEN i.id IS NOT NULL
 	WHEN 'inspection_run' THEN p.inspection_run_id IS NOT NULL
+	WHEN 'postmortem' THEN p.postmortem_id IS NOT NULL
 	WHEN 'conversation' THEN EXISTS (SELECT FROM assistant_conversations WHERE id = p.source_id)
 	WHEN 'workflow_run' THEN EXISTS (SELECT FROM workflow_runs WHERE id = p.source_id)
 		OR EXISTS (SELECT FROM jsonb_to_recordset(COALESCE(p.access->'sources', '[]'::jsonb)) AS src(source_type text, source_id bigint)

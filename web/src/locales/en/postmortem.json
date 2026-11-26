@@ -37,7 +37,8 @@
     "rootCause": "Root cause",
     "disposal": "Response",
     "actionItems": "Follow-ups",
-    "lessons": "Lessons learned"
+    "lessons": "Lessons learned",
+    "phase": "Phase"
   },
   "impact": {
     "services": "Affected services",
@@ -55,7 +56,9 @@
     "newText": "Add an entry",
     "add": "Add",
     "omitted": "({{count}} entries left out)",
-    "truncated": "(cut short)"
+    "truncated": "(cut short)",
+    "phase": "Phase of this entry",
+    "onsetHint": "The earliest entry marked Onset is taken as the fault onset for time to detect"
   },
   "items": {
     "empty": "No follow-ups",
@@ -64,7 +67,18 @@
     "markDone": "Mark as done",
     "reopen": "Mark as not done",
     "remove": "Remove this follow-up",
-    "add": "Add follow-up"
+    "add": "Add follow-up",
+    "type": "Type",
+    "due": "Due",
+    "noType": "Unclassified",
+    "noDue": "No due date",
+    "overdue": "Overdue",
+    "types": {
+      "prevent": "Prevent",
+      "mitigate": "Mitigate",
+      "detect": "Detect",
+      "process": "Process"
+    }
   },
   "disposal": {
     "empty": "No approval requests or workflow runs for this incident",
@@ -110,5 +124,32 @@
     "text": "Your changes will not be kept after you leave.",
     "confirm": "Discard"
   },
-  "noFaultConclusion": "No fault: {{reason}}"
+  "noFaultConclusion": "No fault: {{reason}}",
+  "phases": {
+    "onset": "Onset",
+    "detect": "Detected",
+    "diagnose": "Diagnosed",
+    "mitigate": "Mitigated",
+    "recover": "Recovered",
+    "review": "Reviewed",
+    "none": "No phase"
+  },
+  "durations": {
+    "duration": "Duration",
+    "detect": "Time to detect",
+    "recover": "Time to recover",
+    "fromOnset": "from onset",
+    "fromDetected": "from first alert",
+    "unavailable": "No reliable time point"
+  },
+  "page": {
+    "open": "Open postmortem report",
+    "unpublished": "Saving creates the postmortem report",
+    "version": "Version {{version}}"
+  },
+  "invalid": {
+    "phase": "Invalid timeline phase",
+    "type": "Invalid follow-up type",
+    "due": "The due date must be a valid date"
+  }
 }

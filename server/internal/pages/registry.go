@@ -22,6 +22,7 @@ var blockPicks = map[string]map[string][]string{
 		"report": {"events"}, "incident": {"events"}, "inspection_run": {"events"},
 		"get_rca_candidates": {"events"}, "get_restarts": {"events"}, "platform": {"events"},
 		"change": {"events"}, "alert": {"events"},
+		"postmortem": {"events"}, // 事件复盘: events carry a phase
 	},
 	"sparkline": {"query_promql": {"series"}, "platform": {"series"}},
 	"topology":  {"get_topology": {"topology"}, "topology": {"topology"}},
@@ -31,6 +32,7 @@ var blockPicks = map[string]map[string][]string{
 		"log_stats": {"services", "levels"}, "platform": {"rows"}, "security": {"rows"},
 		"get_service_overview": {"rows"}, "brief_security": {"rows"},
 		"brief_month": {"rows"}, "brief_month_actions": {"rows"}, // 运行月报: P1/P2 incidents, postmortem action items
+		"postmortem_actions": {"rows"}, "postmortem_disposal": {"rows"}, // 事件复盘: improvements, disposal records
 	},
 	"waterfall":   {"get_trace": {"spans"}, "incident": {"ranges"}, "report": {"ranges"}, "platform": {"ranges"}},
 	"log_excerpt": {"query_logql": {"lines"}, "log_samples": {"lines"}},
@@ -64,6 +66,9 @@ var scalarPicks = map[string][]string{
 	// "previous" comparison, never a card of its own.
 	"brief_month": {"incidents", "previous_incidents", "detect_minutes", "previous_detect_minutes",
 		"recover_minutes", "previous_recover_minutes", "adoption_pct", "previous_adoption_pct"},
+	// 事件复盘 (PR-F). A timing is null unless both of its time points are reliable.
+	"postmortem": {"status", "object", "severity", "services", "service_count", "duration_seconds", "detect_seconds",
+		"recover_seconds", "metric_peak", "metric_threshold", "action_count", "open_action_count", "started_at", "finished_at"},
 	"platform": {"value", "count", "scope", "window", "identity", "coverage", "minutes", "restart_count", "p50", "p95", "p99", "cpu", "qps", "error_rate", "days_remaining", "critical", "high", "medium", "low"},
 }
 
@@ -541,6 +546,8 @@ var tableColumns = map[string][]string{
 	"brief_security":       {"host", "rule", "severity", "status", "title"},
 	"brief_month":          {"title", "severity", "service", "duration_minutes", "root_cause", "postmortem", "status"},
 	"brief_month_actions":  {"text", "owner", "status", "incident"},
+	"postmortem_actions":   {"text", "type", "owner", "due", "status"},
+	"postmortem_disposal":  {"at", "kind", "title", "object", "status", "finished_at"},
 	"inspection_run":       {"device_name", "device_id", "check_id", "status", "previous_status", "change", "unit", "value"},
 	"query_promql":         {"label", "value", "unit"},
 	"log_overview":         {"id", "template", "service", "level", "count", "baseline_count", "change", "rate_ratio"},

@@ -91,6 +91,7 @@ func TestPresetLayouts(t *testing.T) {
 		"top-n-ranking":        {"chart/bar"},
 		"distribution-heatmap": {"chart/heatmap"},
 		"rca-investigation":    {"callout", "stats", "ranking", "timeline", "topology", "kv", "checklist", "evidence", "text", "checklist", "action_list", "stats"},
+		"incident-postmortem":  {"callout", "stats", "chart/line", "kv", "timeline", "text", "topology", "evidence", "ranking", "checklist", "table", "table", "text", "checklist", "stats"},
 		"service-health":       {"stats", "stats", "chart/line", "chart/line", "chart/line", "chart/bar", "topology", "waterfall", "ranking", "chart/heatmap", "log_excerpt", "action_list"},
 		"pod-oom-restart":      {"callout", "stats", "sparkline", "timeline", "kv", "action_list"},
 		"log-surge-analysis":   {"stats", "chart/stacked_bar", "ranking", "log_excerpt", "timeline"},
