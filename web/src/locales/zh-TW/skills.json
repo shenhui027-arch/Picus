@@ -36,7 +36,10 @@
   },
   "source": {
     "builtin": "內建",
-    "user": "自建"
+    "user": "自建",
+    "fromChange": "來自變更",
+    "fromChangeHint": "從變更記錄提煉，經管理員稽核釋出",
+    "viewRevision": "檢視稽核記錄"
   },
   "categories": {
     "Kubernetes": "Kubernetes",

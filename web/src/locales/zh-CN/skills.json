@@ -36,7 +36,10 @@
   },
   "source": {
     "builtin": "内置",
-    "user": "自建"
+    "user": "自建",
+    "fromChange": "来自变更",
+    "fromChangeHint": "从变更记录提炼，经管理员审核发布",
+    "viewRevision": "查看审核记录"
   },
   "categories": {
     "Kubernetes": "Kubernetes",

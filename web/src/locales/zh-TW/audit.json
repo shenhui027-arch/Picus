@@ -233,7 +233,13 @@
     "managed_delivery_supersede": "受管路徑下發被新版本取代",
     "managed_target_create": "新增受管路徑目標",
     "managed_target_delete": "刪除受管路徑目標",
-    "managed_target_update": "修改受管路徑目標"
+    "managed_target_update": "修改受管路徑目標",
+    "change_skill_extract": "從變更提煉技能草稿",
+    "change_skill_update": "修改技能草稿",
+    "change_skill_publish": "釋出變更技能",
+    "change_skill_archive": "歸檔變更技能",
+    "change_skill_view": "檢視變更技能",
+    "skills_install_from_change": "安裝來自變更的技能"
   },
   "errors": {
     "invalid_time": "時間範圍不合法"

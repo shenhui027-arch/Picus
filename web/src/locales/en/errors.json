@@ -311,5 +311,23 @@
     "version_unavailable": "The requested version has been pruned or is unavailable",
     "forbidden": "You do not have permission to view or modify this report",
     "not_found": "This report does not exist or can no longer be restored"
+  },
+  "change_skill": {
+    "invalid_id": "Invalid skill ID",
+    "invalid_status": "Status must be draft, published or archived",
+    "invalid_body": "Invalid request body",
+    "invalid_text": "Text cannot contain NUL characters",
+    "not_found": "Skill draft not found",
+    "change_not_found": "Change not found",
+    "change_open": "The change is still open; close it before distilling",
+    "no_component": "The catalog has no distillation rules for this component",
+    "no_model": "No default chat model is configured",
+    "proposal_failed": "The model did not return a usable skill plan; try again later",
+    "edit_forbidden": "Only the author can edit a draft",
+    "self_publish": "Authors cannot publish their own drafts; ask another admin to review",
+    "archive_forbidden": "Only an admin or the draft's author can archive",
+    "not_draft": "The skill is published or archived and cannot change",
+    "digest_changed": "The draft changed after you opened it; check it again before publishing",
+    "name_taken": "A skill with this name exists and is not from a change"
   }
 }

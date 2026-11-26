@@ -95,13 +95,16 @@ type Skill struct {
 	SkillTools         []SkillTool `json:"skill_tools"`
 	Source             string      `json:"source"`
 	OverridesBuiltin   bool        `json:"overrides_builtin"` // a user skill with the name of a built-in one
-	Enabled            bool        `json:"enabled"`
-	Uses               int64       `json:"uses"`
-	LastUsedAt         *time.Time  `json:"last_used_at"`
-	UpdatedAt          time.Time   `json:"updated_at"` // when SKILL.md was last written
-	Files              []string    `json:"files"`
-	Instructions       string      `json:"instructions,omitempty"`
-	Findings           []Finding   `json:"findings,omitempty"`
+	// ChangeRevision is the change skill revision a published change installed this skill from
+	// ("来自变更"); 0 for every other skill.
+	ChangeRevision int64      `json:"change_revision,omitempty"`
+	Enabled        bool       `json:"enabled"`
+	Uses           int64      `json:"uses"`
+	LastUsedAt     *time.Time `json:"last_used_at"`
+	UpdatedAt      time.Time  `json:"updated_at"` // when SKILL.md was last written
+	Files          []string   `json:"files"`
+	Instructions   string     `json:"instructions,omitempty"`
+	Findings       []Finding  `json:"findings,omitempty"`
 }
 
 // SkillTool is a tool declaration and its effective state as the API shows them.

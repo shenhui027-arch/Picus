@@ -1,0 +1,24 @@
+# 变更提炼规则的现场补充示例。内容全是注释，不会生效；照着改、去掉注释即可。
+#
+# 每项按 name 合并：common 是通用去噪规则，其余是组件类型（nginx、redis、kafka 等）。
+# 和内置项同名时：commands、units、packages、config_roots、install_roots 追加；
+# versions、checks 按 id，actions 按 name，plans 按 kind 合并，同键整条替换。
+#
+#   commands      命令归类：programs 程序名，class 为 browse/cwd/observe/write/identity/edit，
+#                 subcommands 按子命令归类，write_args 是让命令变成写操作的选项
+#   versions      版本检查，只能用固定探测器：package（包管理器查询）、binary（固定绝对路径和参数）、
+#                 skill_op（技能操作目录里的只读操作）、release_dir（登记安装目录里的发行文件）
+#   checks        前后断言可用的只读检查，种类同上，另有 unit_active
+#   actions       写操作到白名单动作的映射；action 不在动作目录里时，映射到它的步骤判为不可执行
+#   plans         处置计划：角色、顺序、观察时长、前后检查、回滚顺序
+#
+# 例：现场的 NGINX 用自编译的 /opt/nginx/sbin/nginx，服务单元叫 openresty.service。
+#
+# - name: nginx
+#   units: [openresty.service]
+#   versions:
+#     - id: nginx.binary
+#       kind: binary
+#       path: /opt/nginx/sbin/nginx
+#       args: ["-v"]
+#       pattern: 'nginx/(\d+\.\d+\.\d+)'

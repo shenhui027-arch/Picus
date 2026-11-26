@@ -1,0 +1,86 @@
+# Kafka 的变更提炼知识。Kafka 常见目录部署：版本从登记的安装目录里的发行文件读，
+# 目录名只能提出候选。kafka-configs --alter、分区重分配等集群级写操作没有白名单动作，交人处置。
+name: kafka
+title: Kafka
+units: [kafka.service, "kafka-*", "confluent-kafka*"]
+packages: [kafka, confluent-kafka, confluent-server]
+config_roots:
+  - {key: config_root, paths: [/etc/kafka/, /opt/kafka/config/]}
+# 目录部署时安装目录的键，主机本地登记具体路径。
+install_roots: [kafka_home]
+commands:
+  - programs: [kafka-topics.sh, kafka-topics, kafka-consumer-groups.sh, kafka-consumer-groups, kafka-broker-api-versions.sh, kafka-broker-api-versions, kafka-log-dirs.sh, kafka-log-dirs, kafka-metadata-quorum.sh, kafka-metadata-quorum, kafka-features.sh, kafka-features]
+    class: observe
+    # 这些选项让同一个工具变成写操作。
+    write_args: [--create, --delete, --alter, --reset-offsets, --execute, --upgrade, --downgrade, --disable]
+    evidence: {"*": health}
+  - programs: [kafka-configs.sh, kafka-configs, kafka-reassign-partitions.sh, kafka-reassign-partitions, kafka-leader-election.sh, kafka-leader-election, kafka-storage.sh, kafka-storage]
+    class: observe
+    write_args: [--alter, --add-config, --delete-config, --execute, --format, --election-type]
+  - {programs: [kafka-server-start.sh, kafka-server-stop.sh, kafka-server-start, kafka-server-stop], class: write}
+  - {programs: [kafka-console-consumer.sh, kafka-console-producer.sh, kafka-console-consumer, kafka-console-producer], class: identity}
+versions:
+  - id: kafka.package
+    kind: package
+    package_param: package
+  - id: kafka.release
+    kind: release_dir
+    root_param: kafka_home
+    # 安装目录内受信任的发行文件，版本取自文件名。
+    glob: libs/kafka-clients-*.jar
+    pattern: 'kafka-clients-(\d+\.\d+\.\d+)\.jar$'
+  - id: kafka.features
+    kind: skill_op
+    op: kafka.finalized_features
+checks:
+  - {id: kafka.unit_active, kind: unit_active, unit_param: unit}
+  - {id: kafka.brokers, kind: skill_op, op: kafka.broker_list}
+  - {id: kafka.under_replicated, kind: skill_op, op: kafka.under_replicated_partitions, expect_empty: true}
+  - {id: kafka.offline, kind: skill_op, op: kafka.offline_partitions, expect_empty: true}
+actions:
+  - name: restart
+    title: 重启服务
+    match: {programs: [systemctl, service], subcommands: [restart, try-restart, reload-or-restart]}
+    action: service.restart
+    params: {unit: {param: unit}}
+    prechecks: [kafka.under_replicated, kafka.offline]
+    verify: [kafka.unit_active, kafka.brokers, kafka.under_replicated]
+    rollback: {manual: 重启没有可撤销的状态；ISR 长时间不恢复时停止后续节点，人工处置。}
+  - name: switch-package
+    title: 切换发行包版本
+    match: {programs: [yum, dnf, apt, apt-get, rpm, dpkg], subcommands: [install, update, upgrade, downgrade, localinstall, -U, -Uvh, -i, -ivh, --install, --upgrade]}
+    action: package.switch_version
+    params: {package: {param: package}, from_version: {param: from_version}, to_version: {param: to_version}}
+    prechecks: [kafka.package, kafka.under_replicated, kafka.offline]
+    verify: [kafka.package, kafka.unit_active, kafka.brokers, kafka.under_replicated]
+    rollback: {action: package.switch_version, swap_versions: true}
+  - name: backup-config
+    title: 备份配置
+    match: {programs: [cp, rsync, tar], config_root: config_root}
+    action: config.backup
+    params: {root: {param: config_root}}
+    rollback: {manual: 备份本身不改动配置，无需回滚。}
+  - name: apply-config
+    title: 修改登记的配置
+    match: {classes: [edit, write], config_root: config_root}
+    action: config.apply
+    params: {root: {param: config_root}}
+    verify: [kafka.unit_active]
+    rollback: {action: config.restore}
+plans:
+  - kind: upgrade
+    # 滚动升级：一次一台，前一台 ISR 恢复后才动下一台；特性版本（metadata.version）提升交人处置。
+    roles: [{name: canary, min_nodes: 1}, {name: follower, min_nodes: 0}]
+    order: canary_first
+    observe_seconds: 600
+    prechecks: [kafka.release, kafka.package, kafka.under_replicated, kafka.offline]
+    verify: [kafka.release, kafka.package, kafka.unit_active, kafka.brokers, kafka.under_replicated, kafka.offline]
+    rollback_order: [config.restore, package.switch_version, service.restart]
+    manual: 特性版本提升不可逆，不放进可执行步骤；目录部署的版本切换暂无白名单动作，留作人工步骤。
+  - kind: config_change
+    roles: [{name: canary, min_nodes: 1}, {name: follower, min_nodes: 0}]
+    order: canary_first
+    observe_seconds: 300
+    prechecks: [kafka.under_replicated, kafka.offline]
+    verify: [kafka.unit_active, kafka.under_replicated]
+    rollback_order: [config.restore, service.restart]
