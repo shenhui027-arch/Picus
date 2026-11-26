@@ -310,41 +310,88 @@ func TestMapServiceMergesIntoUniqueMiddlewareUnit(t *testing.T) {
 	assertMerged(buildMapFor(build(f.snap, staleAfter, true, false), nil, system), "unit:4")
 }
 
-func TestMapSystemsIncludeUniqueAsyncConsumerAndNamespace(t *testing.T) {
-	f := newFixture()
-	f.node(1, "application", "Orders", 0)
-	f.node(2, MapKindService, "producer", 0)
-	mapFixtureNode(f, 3, MapKindMiddleware, "broker", "kafka", 0)
-	f.node(4, MapKindService, "consumer", 0)
-	f.node(5, MapKindService, "batch", 0)
-	f.snap.nodes[4].Attrs["service.namespace"] = "Orders"
-	f.node(6, MapKindService, "tcp-client", 0)
-	mapFixtureNode(f, 7, MapKindMiddleware, "database", "postgresql", 0)
-	f.edge(1, 2, 1, relationBelongsTo, nil, 0)
-	mapFixtureEdge(f, 2, 2, 3, relationDependsOn, "traces", map[string]any{"via": "messaging"})
-	mapFixtureEdge(f, 3, 3, 4, relationCalls, "manual", map[string]any{"via": "messaging"})
-	f.edge(4, 6, 3, relationTalksTo, nil, 0)
-	f.edge(5, 4, 7, relationTalksTo, nil, 0)
+func TestMapSystemsGroupAsyncConsumersByDestinationOrNamespace(t *testing.T) {
+	const app, orders, billing = "app:1", "orders.created", "billing.retry"
+	const producer, broker, worker, database = "service://orders-api", "unit:3", "service://billing-worker", "unit:6"
+	for _, tc := range []struct {
+		name, produced, consumed, otherProduced string
+		namespace, staleConsumer, wantMember    bool
+	}{
+		{name: "different destinations", produced: orders, consumed: billing},
+		{name: "unknown consumer destination", produced: orders},
+		{name: "unknown producer destination", consumed: orders},
+		{name: "same destination", produced: orders, consumed: orders, wantMember: true},
+		{name: "explicit namespace", produced: orders, consumed: billing, namespace: true, wantMember: true},
+		{name: "stale destination with current broker link", produced: orders, consumed: orders, staleConsumer: true},
+		{name: "two systems on the same destination", produced: orders, consumed: orders, otherProduced: orders},
+		{name: "two systems on different destinations", produced: orders, consumed: orders, otherProduced: "shipping.ready", wantMember: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			messagingDetail := func(destination string) map[string]any {
+				detail := map[string]any{"via": "messaging"}
+				if destination != "" {
+					detail["messaging.destination.name"] = destination
+				}
+				return detail
+			}
+			f := newFixture()
+			f.node(1, "application", "Orders", 0)
+			f.node(2, MapKindService, "orders-api", 0)
+			mapFixtureNode(f, 3, MapKindMiddleware, "broker", "kafka", 0)
+			attrs := mapFixtureNode(f, 4, MapKindService, "billing-worker", "", 0)
+			if tc.namespace {
+				attrs["service.namespace"] = "Orders"
+			}
+			f.node(5, MapKindService, "tcp-client", 0)
+			mapFixtureNode(f, 6, MapKindMiddleware, "billing-db", "postgresql", 0)
+			f.edge(1, 2, 1, relationBelongsTo, nil, 0)
+			mapFixtureEdge(f, 2, 2, 3, relationDependsOn, "traces", messagingDetail(tc.produced))
+			mapFixtureEdge(f, 3, 3, 4, relationCalls, "traces", messagingDetail(tc.consumed))
+			if tc.staleConsumer {
+				f.snap.edges[len(f.snap.edges)-1].LastSeen = f.snap.now.Add(-2 * staleAfter("traces"))
+				mapFixtureEdge(f, 6, 3, 4, relationCalls, "manual", messagingDetail(""))
+			}
+			f.edge(4, 3, 5, relationTalksTo, map[string]any{"messaging.destination.name": orders}, 0)
+			f.edge(5, 4, 6, relationTalksTo, nil, 0)
+			if tc.otherProduced != "" {
+				f.node(7, "application", "Shipping", 0)
+				f.node(8, MapKindService, "shipping-api", 0)
+				f.edge(7, 8, 7, relationBelongsTo, nil, 0)
+				mapFixtureEdge(f, 8, 8, 3, relationDependsOn, "traces", messagingDetail(tc.otherProduced))
+			}
 
-	view := buildMap(build(f.snap, staleAfter, true, false), nil)
-	for _, key := range []string{"service://consumer", "service://batch", "unit:7"} {
-		if c := mapComponent(t, view, key); !slices.Equal(c.SystemIDs, []string{"app:1"}) {
-			t.Errorf("%s system IDs = %v", key, c.SystemIDs)
-		}
-	}
-	if c := mapComponent(t, view, "service://tcp-client"); len(c.SystemIDs) != 0 {
-		t.Fatalf("TCP client inferred to be a consumer: %+v", c)
-	}
-	filtered := buildMapFor(build(f.snap, staleAfter, true, false), nil, "app:1")
-	mapComponent(t, filtered, "service://consumer")
-
-	f.node(8, "application", "Shipping", 0)
-	f.node(9, MapKindService, "other-producer", 0)
-	f.edge(6, 9, 8, relationBelongsTo, nil, 0)
-	mapFixtureEdge(f, 7, 9, 3, relationDependsOn, "traces", map[string]any{"via": "messaging"})
-	view = buildMap(build(f.snap, staleAfter, true, false), nil)
-	if c := mapComponent(t, view, "service://consumer"); len(c.SystemIDs) != 0 {
-		t.Fatalf("consumer with two candidate systems: %+v", c)
+			g := build(f.snap, staleAfter, true, false)
+			view := buildMap(g, nil)
+			filtered := buildMapFor(g, nil, app)
+			var wantIDs []string
+			if tc.wantMember {
+				wantIDs = []string{app}
+			}
+			for _, key := range []string{worker, database} {
+				ids := mapComponent(t, view, key).SystemIDs
+				if !slices.Equal(ids, wantIDs) {
+					t.Errorf("%s system_ids = %v, want %v", key, ids, wantIDs)
+				}
+				present := slices.ContainsFunc(filtered.Components, func(c MapComponent) bool { return c.Key == key })
+				if present != tc.wantMember || present != slices.Contains(ids, app) {
+					t.Errorf("%s in Orders view = %t, want %t, system_ids = %v", key, present, tc.wantMember, ids)
+				}
+			}
+			if c := mapComponent(t, view, "service://tcp-client"); len(c.SystemIDs) != 0 {
+				t.Errorf("TCP client inferred to be a consumer: %+v", c)
+			}
+			hasAsyncLink := func(v MapView, from, to string) bool {
+				return slices.ContainsFunc(v.Links, func(l MapLink) bool {
+					return l.From == from && l.To == to && l.Mode == MapModeAsync && l.Protocol == "kafka"
+				})
+			}
+			if !hasAsyncLink(view, producer, broker) || !hasAsyncLink(view, broker, worker) {
+				t.Errorf("observed Kafka links missing from the full map: %+v", view.Links)
+			}
+			if !hasAsyncLink(filtered, producer, broker) || hasAsyncLink(filtered, broker, worker) != tc.wantMember {
+				t.Errorf("wrong Kafka links in the Orders view: %+v", filtered.Links)
+			}
+		})
 	}
 }
 
