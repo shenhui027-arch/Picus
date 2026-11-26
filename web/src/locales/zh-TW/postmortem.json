@@ -143,7 +143,7 @@
     "unavailable": "缺少可靠的時間點"
   },
   "page": {
-    "open": "查看復盤報告",
+    "open": "檢視復盤報告",
     "unpublished": "儲存後生成復盤報告",
     "version": "第 {{version}} 版"
   },
