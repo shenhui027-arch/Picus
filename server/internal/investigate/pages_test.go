@@ -814,7 +814,7 @@ func TestReportTopologyUsesFaultWindowAndStaysFrozenOnRepublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := fmt.Sprintf("/api/v1/investigations/%d/republish", reportID)
-	assertRepublish(t, path, false)
+	assertRepublish(t, path, false, 0)
 	if !bytes.Equal(loadVersion(1), original) {
 		t.Fatal("republish changed the original frozen snapshot")
 	}
@@ -934,12 +934,13 @@ func TestReportPageFetchesAndFreezesCitedPrometheusSamples(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": "matrix", "result": matrix}})
 	}))
 	t.Cleanup(prom.Close)
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
 	cfg := config.Config{Components: []config.Component{{Name: "Prometheus", URL: prom.URL}}}
 	sources := datasources.New(nil, nil, cfg, log)
 	metrics := telemetry.New(cfg, log)
 	metrics.UseSources(sources)
-	m := Module{api: httpapi.ReadOnly(metrics), pageSources: sources}
+	m := Module{api: httpapi.ReadOnly(metrics), pageSources: sources, log: log}
 	report := Report{ID: 124, IncidentID: 1, Status: StatusAwaitingReview, Headline: "Checkout latency rose"}
 	var steps []agent.Step
 	for i, q := range []string{`up{password="[REDACTED]"}`, "broken_metric", "broken_metric", "empty_metric", queryP99, "over_limit"} {
@@ -950,7 +951,7 @@ func TestReportPageFetchesAndFreezesCitedPrometheusSamples(t *testing.T) {
 		}
 		source := ""
 		if q == queryP99 {
-			source = sources.Source("Prometheus").Label
+			source = "retired-prometheus:9090"
 		}
 		span := &agent.Span{Start: start, End: end}
 		if q == "broken_metric" {
@@ -961,9 +962,15 @@ func TestReportPageFetchesAndFreezesCitedPrometheusSamples(t *testing.T) {
 		report.Evidence = append(report.Evidence, Evidence{Ref: ref, Tool: "query_promql"})
 	}
 	slices.Reverse(steps)
-	charts := m.reportChartSources(context.Background(), report, steps, nil)
-	if len(calls) != 3 || len(charts) != 1 || charts["prom:E5"].MinRole != "viewer" {
-		t.Fatalf("Prometheus calls = %d, chart sources = %v", len(calls), charts)
+	charts, failed := m.reportChartSources(context.Background(), report, steps, nil)
+	if len(calls) != 3 || failed != 1 || len(charts) != 1 || charts["prom:E5"].MinRole != "viewer" ||
+		charts["prom:E5"].Meta.Datasource != sources.Source("Prometheus").Label {
+		t.Fatalf("Prometheus calls = %d, failed = %d, chart sources = %v", len(calls), failed, charts)
+	}
+	if got := logs.String(); strings.Count(got, "requery report chart") != 1 ||
+		!strings.Contains(got, `level=WARN msg="requery report chart" report=124 ref=E2 datasource=`+sources.Source("Prometheus").Label) ||
+		!strings.Contains(got, "offline") {
+		t.Fatalf("missing report chart warning: %s", got)
 	}
 	for _, query := range []string{"broken_metric", "empty_metric", queryP99} {
 		params := <-calls
@@ -1049,9 +1056,9 @@ func TestReportPageQueriesFaultWindowBeforeBaseline(t *testing.T) {
 			for _, ref := range tc.refs {
 				r.Evidence = append(r.Evidence, Evidence{Ref: ref, Tool: "query_promql"})
 			}
-			sources := m.reportChartSources(context.Background(), r, steps, nil)
-			if !slices.Equal(calls, tc.wantCalls) || len(sources) != tc.wantCharts {
-				t.Fatalf("requests = %v, wanted %v, usable sources = %d", calls, tc.wantCalls, len(sources))
+			sources, failed := m.reportChartSources(context.Background(), r, steps, nil)
+			if !slices.Equal(calls, tc.wantCalls) || len(sources) != tc.wantCharts || failed != 0 {
+				t.Fatalf("requests = %v, wanted %v, usable sources = %d, failed = %d", calls, tc.wantCalls, len(sources), failed)
 			}
 			_, snapshot, err := buildReportPage(r, steps, "High load", "", "zh-CN", nil, pages.ReportPage{}, false, nil, sources)
 			if err != nil {
@@ -1096,6 +1103,34 @@ func TestRepublishReportPreservesReview(t *testing.T) {
 	testModule.SetPages(pages.New(testPool, testModule.log, 180, 20))
 	t.Cleanup(func() { testModule.SetPages(nil) })
 	ctx := context.Background()
+	queries := make(chan string, 4)
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/api/v1/query_range" || req.ParseForm() != nil {
+			t.Errorf("unexpected Prometheus request: %s", req.URL)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		queries <- req.Form.Get("query")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[[1795654800,"5"],[1795654860,"7"]]}]}}`)
+	}))
+	t.Cleanup(prom.Close)
+	if _, err := testPool.Exec(ctx, `INSERT INTO datasources (kind, url) VALUES ('prometheus', $1)`, prom.URL); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := testPool.Exec(ctx, `DELETE FROM datasources WHERE kind = 'prometheus'`); err != nil {
+			t.Error(err)
+		}
+	})
+	cfg := config.Config{} // The only Prometheus address is the saved row.
+	sources := datasources.New(testPool, nil, cfg, testModule.log)
+	if err := sources.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	metrics := telemetry.New(cfg, testModule.log)
+	metrics.UseSources(sources)
+	label := sources.Source("Prometheus").Label
 	var incidentID, reportID, runID int64
 	if err := testPool.QueryRow(ctx, `INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at)
 		VALUES ('report-republish', 'High load', 'P2', 'firing', now() - interval '1 hour', now()) RETURNING id`).Scan(&incidentID); err != nil {
@@ -1104,35 +1139,47 @@ func TestRepublishReportPreservesReview(t *testing.T) {
 	if err := testPool.QueryRow(ctx, `INSERT INTO agent_runs (kind, status) VALUES ('investigation', 'completed') RETURNING id`).Scan(&runID); err != nil {
 		t.Fatal(err)
 	}
-	const result = `{"query":"node_load1","mode":"range","window":{"start":"2026-11-26T01:00:00Z","end":"2026-11-26T01:01:00Z"},"step_seconds":60,"series":[{"points":2,"max":7}]}`
-	if _, err := testPool.Exec(ctx, `INSERT INTO agent_steps (run_id, seq, kind, name, result, status, ref, started_at)
-		VALUES ($1, 1, 'tool', 'query_promql', $2, 'ok', 'E1', now())`, runID, result); err != nil {
-		t.Fatal(err)
+	for i, source := range []string{label, "retired-prometheus:9090"} {
+		result := fmt.Sprintf(`{"query":"node_load%d","source":%q,"mode":"range","window":{"start":"2026-11-26T01:00:00Z","end":"2026-11-26T01:01:00Z"},"step_seconds":60,"series":[{"points":2,"max":7}]}`, i+1, source)
+		if _, err := testPool.Exec(ctx, `INSERT INTO agent_steps (run_id, seq, kind, name, result, status, ref, started_at)
+			VALUES ($1, $2, 'tool', 'query_promql', $3, 'ok', $4, now())`, runID, i+1, result, fmt.Sprintf("E%d", i+1)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, run_id, trigger, status, root_cause, evidence, finished_at, reviewed_at, reviewed_by_name, review_note)
-		VALUES ($1, $2, 'manual', 'confirmed', 'load spike', '[{"ref":"E1","tool":"query_promql","finding":"load rose"}]',
+		VALUES ($1, $2, 'manual', 'confirmed', 'load spike', '[{"ref":"E1","tool":"query_promql","finding":"load rose"},{"ref":"E2","tool":"query_promql","finding":"load rose"}]',
 			now() - interval '10 minutes', now(), 'Original reviewer', 'review note') RETURNING id`, incidentID, runID).Scan(&reportID); err != nil {
 		t.Fatal(err)
 	}
 	if err := testModule.BackfillPages(ctx); err != nil {
 		t.Fatal(err)
 	}
-	oldAPI := testModule.api
-	t.Cleanup(func() { testModule.api = oldAPI })
-	testModule.api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/telemetry/metrics/query_range" || r.URL.Query().Get("query") != "node_load1" {
-			t.Errorf("unexpected republish read: %s", r.URL)
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = io.WriteString(w, `{"items":[{"points":[[1795654800000,5],[1795654860000,7]]}]}`)
+	oldAPI, oldSources := testModule.api, testModule.pageSources
+	t.Cleanup(func() {
+		testModule.api, testModule.pageSources = oldAPI, oldSources
 	})
+	testModule.api, testModule.pageSources = httpapi.ReadOnly(metrics), sources
 	path := fmt.Sprintf("/api/v1/investigations/%d/republish", reportID)
 	if status, raw := api(t, "operator", http.MethodPost, path, nil); status != http.StatusForbidden {
 		t.Fatalf("operator republish: %d %s", status, raw)
 	}
-	assertRepublish(t, path, true)
-	assertRepublish(t, path, false)
+	assertRepublish(t, path, true, 0)
+	assertRepublish(t, path, false, 0)
+	if len(queries) != 2 {
+		t.Fatalf("Prometheus requests = %d, want one per archived query", len(queries))
+	}
+	if first, second := <-queries, <-queries; first != "node_load1" || second != "node_load2" {
+		t.Fatalf("unexpected Prometheus queries: %q, %q", first, second)
+	}
+	pub, err := pages.CurrentReportPublication(ctx, testPool, reportID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"prom:E1", "prom:E2"} {
+		if meta := pub.ReportChartSources()[ref].Meta; meta == nil || meta.Datasource != label {
+			t.Fatalf("chart %s source = %+v, want %s", ref, meta, label)
+		}
+	}
 	var preserved bool
 	if err := testPool.QueryRow(ctx, `SELECT p.current_version = 2 AND p.status = 'confirmed' AND old.status = 'confirmed' AND v.status = 'confirmed'
 		AND r.status = 'confirmed' AND r.reviewed_by_name = 'Original reviewer' AND r.review_note = 'review note'
@@ -1270,7 +1317,11 @@ func TestRepublishReportAddsChartsWithoutReplacingFrozenEvidence(t *testing.T) {
 	for _, mode = range []string{"timeout", "empty", "success"} {
 		t.Run(mode, func(t *testing.T) {
 			calls = nil
-			assertRepublish(t, path, mode == "success")
+			wantFailed := 0
+			if mode == "timeout" {
+				wantFailed = 1
+			}
+			assertRepublish(t, path, mode == "success", wantFailed)
 			if !slices.Equal(calls, []string{fmt.Sprint(baseline.Unix())}) {
 				t.Fatalf("republish calls = %v, wanted only the missing baseline", calls)
 			}
@@ -1298,17 +1349,25 @@ func TestRepublishReportAddsChartsWithoutReplacingFrozenEvidence(t *testing.T) {
 	}
 }
 
-func assertRepublish(t *testing.T, path string, published bool) {
+func assertRepublish(t *testing.T, path string, published bool, failed int) {
 	t.Helper()
 	status, raw := api(t, "admin", http.MethodPost, path, nil)
 	if status != http.StatusOK {
 		t.Fatalf("republish: %d %s", status, raw)
 	}
 	response := decode[struct {
-		Published *bool  `json:"published"`
-		Reason    string `json:"reason"`
+		Published     *bool  `json:"published"`
+		Reason        string `json:"reason"`
+		FailedQueries int    `json:"failed_queries"`
 	}](t, raw)
-	if response.Published == nil || *response.Published != published || !published && response.Reason != "no_new_charts" {
-		t.Fatalf("republish response = %s, want published=%t", raw, published)
+	var reason string
+	switch {
+	case !published && failed > 0:
+		reason = "requery_failed"
+	case !published:
+		reason = "no_new_charts"
+	}
+	if response.Published == nil || *response.Published != published || response.Reason != reason || response.FailedQueries != failed {
+		t.Fatalf("republish response = %s, want published=%t reason=%q failed_queries=%d", raw, published, reason, failed)
 	}
 }

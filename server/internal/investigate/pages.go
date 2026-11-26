@@ -210,20 +210,21 @@ func reportChartPeriod(r Report) *pages.Period {
 }
 
 // reportChartSources reads the same telemetry endpoint as query_promql, before taking publication locks.
-func (m *Module) reportChartSources(ctx context.Context, report Report, steps []agent.Step, frozen map[string]pages.Source) map[string]pages.Source {
+func (m *Module) reportChartSources(ctx context.Context, report Report, steps []agent.Step, frozen map[string]pages.Source) (map[string]pages.Source, int) {
 	if m.api == nil || len(frozen) >= pages.ReportChartLimit {
-		return nil
+		return nil, 0
 	}
-	const defaultSource = "Prometheus"
+	// The registry has one Prometheus slot. A matching archived label resolves to that
+	// slot, and a stale label also falls back to it. Telemetry resolves the slot's address.
 	var sourceLabel string
 	if m.pageSources != nil {
-		sourceLabel = m.pageSources.Source(defaultSource).Label
+		sourceLabel = m.pageSources.Source("Prometheus").Label
 	}
 	byRef, _ := citable(steps)
 	type candidate struct {
-		ref, minRole, source string
-		query                pages.ReportChartQuery
-		overlaps             bool
+		ref, minRole string
+		query        pages.ReportChartQuery
+		overlaps     bool
 	}
 	var candidates []candidate
 	queued := make(map[pages.ReportChartQuery]bool)
@@ -243,16 +244,15 @@ func (m *Module) reportChartSources(ctx context.Context, report Report, steps []
 		}
 		source := pageStep(e.Ref, step, report.ID)
 		var data struct {
-			Source, Mode, Query string
-			Window              *struct{ Start, End string }
-			StepSeconds         int `json:"step_seconds"`
+			Mode, Query string
+			Window      *struct{ Start, End string }
+			StepSeconds int `json:"step_seconds"`
 		}
 		if source.State == "error" || source.Truncated || json.Unmarshal(source.Result, &data) != nil || data.Mode != "range" {
 			continue
 		}
 		query := strings.TrimSpace(data.Query)
-		if query == "" || strings.Contains(query, redact.Placeholder) ||
-			(data.Source != "" && data.Source != sourceLabel && !strings.EqualFold(data.Source, defaultSource)) {
+		if query == "" || strings.Contains(query, redact.Placeholder) {
 			continue
 		}
 		if masked, _ := redact.String(query); masked != query {
@@ -262,14 +262,14 @@ func (m *Module) reportChartSources(ctx context.Context, report Report, steps []
 		if data.Window != nil && data.Window.Start != "" && data.Window.End != "" {
 			start, end = data.Window.Start, data.Window.End
 		}
-		key := (pages.SourceMeta{Datasource: cmp.Or(sourceLabel, data.Source), Query: query,
+		key := (pages.SourceMeta{Datasource: sourceLabel, Query: query,
 			WindowStart: start, WindowEnd: end, StepSeconds: data.StepSeconds}).ReportChartQuery()
 		if key.Start.IsZero() || key.End.IsZero() || !key.Start.Before(key.End) || key.StepSeconds <= 0 || queued[key] {
 			continue
 		}
 		queued[key] = true
 		overlaps := report.WindowStart != nil && report.WindowEnd != nil && key.Overlaps(*report.WindowStart, *report.WindowEnd)
-		candidates = append(candidates, candidate{ref, source.MinRole, data.Source, key, overlaps})
+		candidates = append(candidates, candidate{ref, source.MinRole, key, overlaps})
 	}
 	slices.SortStableFunc(candidates, func(a, b candidate) int {
 		if a.overlaps == b.overlaps {
@@ -281,6 +281,7 @@ func (m *Module) reportChartSources(ctx context.Context, report Report, steps []
 		return 1
 	})
 	charts := make(map[string]pages.Source)
+	failed := 0
 	// Keep the network budget independent of how many queries yield a chart.
 	for _, c := range candidates[:min(len(candidates), pages.ReportChartLimit)] {
 		if len(charts)+len(frozen) == pages.ReportChartLimit || ctx.Err() != nil {
@@ -306,13 +307,26 @@ func (m *Module) reportChartSources(ctx context.Context, report Report, steps []
 		}
 		var result struct {
 			Source string
+			Error  string
 			Items  []struct {
 				Labels map[string]string `json:"labels"`
 				Points [][2]*float64     `json:"points"`
 			}
 		}
-		if callErr != nil || rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil ||
-			(c.source != "" && !strings.EqualFold(c.source, defaultSource) && result.Source != c.source) {
+		err := json.Unmarshal(rec.Body.Bytes(), &result)
+		switch {
+		case callErr != nil:
+			err = callErr
+		case rec.Code != http.StatusOK:
+			err = fmt.Errorf("telemetry HTTP %d: %s", rec.Code, cmp.Or(result.Error, http.StatusText(rec.Code)))
+		case err == nil && result.Items == nil:
+			err = errors.New("telemetry response is missing items")
+		}
+		if err != nil {
+			failed++
+			detail, _ := redact.String(err.Error())
+			m.log.Warn("requery report chart", "report", report.ID, "ref", strings.TrimPrefix(c.ref, "prom:"),
+				"datasource", cmp.Or(result.Source, key.Datasource), "error", detail)
 			continue
 		}
 		var series []line
@@ -359,7 +373,7 @@ func (m *Module) reportChartSources(ctx context.Context, report Report, steps []
 				Query: key.Query, WindowStart: start, WindowEnd: end, StepSeconds: key.StepSeconds,
 				FetchedAt: time.Now().UTC().Format(time.RFC3339Nano)}}
 	}
-	return charts
+	return charts, failed
 }
 
 type reportAlertValue struct {
@@ -900,7 +914,8 @@ func (m *Module) storedPageInputs(ctx context.Context, r Report) (reportPageInpu
 	if err != nil {
 		return reportPageInputs{}, err
 	}
-	return reportPageInputs{steps: steps, charts: m.reportChartSources(ctx, r, steps, nil)}, nil
+	charts, _ := m.reportChartSources(ctx, r, steps, nil)
+	return reportPageInputs{steps: steps, charts: charts}, nil
 }
 
 func (m *Module) storedPageSteps(ctx context.Context, r Report) ([]agent.Step, error) {
@@ -922,6 +937,7 @@ func (m *Module) republish(w http.ResponseWriter, req *http.Request, user auth.U
 	}
 	ctx := req.Context()
 	published := false
+	var failedQueries int
 	err := func() error {
 		if m.pages == nil {
 			return errNotFound
@@ -944,7 +960,8 @@ func (m *Module) republish(w http.ResponseWriter, req *http.Request, user auth.U
 		if err != nil {
 			return err
 		}
-		charts := m.reportChartSources(ctx, report, steps, frozen)
+		var charts map[string]pages.Source
+		charts, failedQueries = m.reportChartSources(ctx, report, steps, frozen)
 		if len(charts) == 0 {
 			return nil
 		}
@@ -978,10 +995,19 @@ func (m *Module) republish(w http.ResponseWriter, req *http.Request, user auth.U
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "investigate.report_not_found", "已发布的报告不存在")
 	case err != nil:
 		httpapi.Fail(m.log, w, req, err)
-	case !published:
-		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"published": false, "reason": "no_new_charts"})
 	default:
-		httpapi.WriteJSON(w, http.StatusOK, map[string]bool{"published": true})
+		response := struct {
+			Published     bool   `json:"published"`
+			Reason        string `json:"reason,omitempty"`
+			FailedQueries int    `json:"failed_queries,omitempty"`
+		}{Published: published, FailedQueries: failedQueries}
+		switch {
+		case !published && failedQueries > 0:
+			response.Reason = "requery_failed"
+		case !published:
+			response.Reason = "no_new_charts"
+		}
+		httpapi.WriteJSON(w, http.StatusOK, response)
 	}
 }
 
