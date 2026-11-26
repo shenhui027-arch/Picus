@@ -210,7 +210,7 @@
       "middleware-health": "資料庫或中介軟體專項體檢",
       "security-posture": "主機安全態勢與合規週報",
       "cert-and-dep-expiry": "證書到期與外部依賴巡檢",
-      "monthly-ops-review": "運行月報"
+      "monthly-ops-review": "執行月報"
     },
     "summaries": {
       "general-analysis": "一頁彙總結論、指標、趨勢和依據",
@@ -234,7 +234,7 @@
       "middleware-health": "中介軟體健康度：連線池與活躍實例狀態概覽",
       "security-posture": "主機安全態勢：高/中/低危分佈、處置進度與高危檢查清單",
       "cert-and-dep-expiry": "證書與依賴到期盤點：臨期清單與建議操作",
-      "monthly-ops-review": "近 30 天的事件數、發現與恢復用時、問題分布和改進措施，與之前 30 天對比"
+      "monthly-ops-review": "近 30 天的事件數、發現與恢復用時、問題分佈和改進措施，與之前 30 天對比"
     }
   },
   "detail": {
@@ -795,8 +795,8 @@
       "forecastWaterlineTop14d": "14 日後預計水位 Top 10",
       "remediationProgress": "基線處置進度",
       "highRiskFindings": "高危基線檢查項",
-      "monthlyIncidentTrend": "每日事件數（依級別）",
-      "incidentsByService": "依服務的事件數",
+      "monthlyIncidentTrend": "每日事件數（按級別）",
+      "incidentsByService": "按服務的事件數",
       "repeatedAlertRules": "重複觸發最多的告警規則",
       "majorIncidents": "P1/P2 事件",
       "postmortemActions": "來自復盤的改進措施"
@@ -839,7 +839,7 @@
       "monthRecover": "平均恢復用時",
       "monthAdoption": "AI 定位採納率",
       "monthTrend": "每日事件數",
-      "monthServices": "依服務的事件數",
+      "monthServices": "按服務的事件數",
       "monthRules": "重複觸發的告警規則",
       "monthMajor": "P1/P2 事件",
       "monthActions": "復盤改進措施"
@@ -1095,7 +1095,7 @@
       "monthlyTrend": "事件趨勢",
       "monthlyHotspots": "問題集中在哪",
       "majorIncidents": "重大事件",
-      "improvementTracking": "改進措施追蹤"
+      "improvementTracking": "改進措施跟蹤"
     },
     "appendix": {
       "prefix": "附錄 {{letter}}",
