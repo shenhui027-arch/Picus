@@ -1,0 +1,46 @@
+rule_files: [rules.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: only six full hours of uninterrupted breach are suppressed
+    input_series:
+      # All services begin breaching at 17h. The gap and dip are at 20h.
+      - series: 'test_latency_seconds{service="continuous"}'
+        values: '0.1+0x1019 1+0x361'
+      - series: 'test_latency_seconds{service="gap"}'
+        values: '0.1+0x1019 1+0x179 stale 1+0x180'
+      - series: 'test_latency_seconds{service="dip"}'
+        values: '0.1+0x1019 1+0x179 0.1 1+0x180'
+      - series: 'test_requests_per_second{service="continuous"}'
+        values: '1+0x1381'
+      - series: 'test_requests_per_second{service="gap"}'
+        values: '1+0x1381'
+      - series: 'test_requests_per_second{service="dip"}'
+        values: '1+0x1381'
+      - series: 'test_fixed_upper{service="continuous"}'
+        values: '0.15+0x1381'
+      - series: 'test_fixed_upper{service="gap"}'
+        values: '0.15+0x1381'
+      - series: 'test_fixed_upper{service="dip"}'
+        values: '0.15+0x1381'
+
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="AnomalyServiceEntryLatencyP99",service="continuous",alertstate="firing"})
+        eval_time: 22h59m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: count by (service) (ALERTS{alertname="AnomalyServiceEntryLatencyP99"})
+        eval_time: 23h
+        exp_samples:
+          - labels: '{service="dip"}'
+            value: 1
+          - labels: '{service="gap"}'
+            value: 1
+      - expr: count by (service) (ALERTS{alertname="AnomalyServiceEntryLatencyP99",alertstate="firing"})
+        eval_time: 23h
+        exp_samples:
+          - labels: '{service="dip"}'
+            value: 1
+          - labels: '{service="gap"}'
+            value: 1

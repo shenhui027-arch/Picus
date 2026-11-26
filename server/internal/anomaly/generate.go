@@ -138,7 +138,12 @@ func alertingRule(r Resolved) rulefmt.Rule {
 		expr += " and " + RecordName(name, PartVolume) + " >= " + number(r.Rule.Volume.Min)
 	}
 	if p.Detect.NewNormalAfter > 0 {
-		expr += fmt.Sprintf(" unless min_over_time(%s[%s]) == 1", RecordName(name, PartBreach), p.Detect.NewNormalAfter)
+		after := time.Duration(p.Detect.NewNormalAfter)
+		steps := (after + EvalInterval - 1) / EvalInterval
+		// Include both endpoint evaluations: PromQL range selectors exclude the left edge.
+		window := model.Duration(steps*EvalInterval + time.Millisecond)
+		breach := fmt.Sprintf("%s[%s]", RecordName(name, PartBreach), window)
+		expr += fmt.Sprintf(" unless (min_over_time(%s) == 1 and count_over_time(%s) == %d)", breach, breach, steps+1)
 	}
 	summary, description := r.Rule.Summary, r.Rule.Description
 	if summary == "" {
