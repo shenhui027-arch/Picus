@@ -134,6 +134,14 @@ type Options struct {
 type Module struct {
 	pool *pgxpool.Pool
 	opts Options
+	// alsoPurge run after Purge, in the same job (the change skill drafts).
+	alsoPurge []func(context.Context, time.Time) error
+}
+
+// AlsoPurge adds a cleanup Purge runs after its own, so the change skill drafts share the existing
+// terminal purge job instead of a scheduler of their own. Call before the job starts.
+func (m *Module) AlsoPurge(f func(context.Context, time.Time) error) {
+	m.alsoPurge = append(m.alsoPurge, f)
 }
 
 // New returns the module with defaults for zero Options.
@@ -318,5 +326,25 @@ func (m *Module) Append(ctx context.Context, changeID, windowID, sessionID, devi
 func (m *Module) Purge(ctx context.Context, now time.Time) error {
 	_, err := m.pool.Exec(ctx, `DELETE FROM change_records WHERE status = 'closed' AND closed_at < $1`,
 		now.UTC().AddDate(0, 0, -m.opts.RetentionDays))
+	for _, f := range m.alsoPurge {
+		err = errors.Join(err, f(ctx, now))
+	}
 	return err
+}
+
+// Snapshot is a change as extraction reads it: the detail plus when each linked session started,
+// so evidence can point at a moment of the replay.
+type Snapshot struct {
+	Detail
+	SessionStarts map[int64]time.Time
+}
+
+// Snapshot reads a record, its windows and events like Get, without auditing a view: extraction
+// audits its own action. Called by the change skill module.
+func (m *Module) Snapshot(ctx context.Context, id int64) (Snapshot, error) {
+	// TODO(codex): in one REPEATABLE READ transaction run the three queries of Get (share them with
+	// Get through a helper taking pgx.Tx instead of copying), then
+	// SELECT id, started_at FROM terminal_sessions WHERE request_id IN (windows) into SessionStarts.
+	// pgx.ErrNoRows when the record does not exist. No audit row.
+	return Snapshot{}, nil
 }

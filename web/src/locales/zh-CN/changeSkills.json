@@ -1,0 +1,166 @@
+{
+  "title": "变更技能",
+  "status": {
+    "draft": "草稿",
+    "published": "已发布",
+    "archived": "已归档"
+  },
+  "list": {
+    "empty": "还没有从变更提炼的技能",
+    "all": "全部",
+    "columns": {
+      "name": "技能",
+      "component": "组件",
+      "source": "来源变更",
+      "author": "作者",
+      "reviewer": "审核人",
+      "updated": "更新于",
+      "status": "状态"
+    },
+    "executable": "可执行",
+    "notExecutable": "仅参考",
+    "expires": "{{date}} 到期清理",
+    "errors_one": "{{count}} 个问题",
+    "errors_other": "{{count}} 个问题",
+    "warnings_one": "{{count}} 条提示",
+    "warnings_other": "{{count}} 条提示"
+  },
+  "extract": {
+    "action": "提炼成技能",
+    "running": "正在提炼",
+    "component": "组件",
+    "kind": "变更类型",
+    "auto": "自动判断",
+    "kinds": {
+      "upgrade": "升级",
+      "config_change": "改配置"
+    },
+    "needsClosed": "收尾后才能提炼",
+    "drafts_one": "{{count}} 份草稿",
+    "drafts_other": "{{count}} 份草稿"
+  },
+  "detail": {
+    "tabs": {
+      "evidence": "证据对照",
+      "plan": "步骤计划",
+      "files": "技能包",
+      "findings": "校验"
+    },
+    "revision": "第 {{revision}} 版",
+    "digest": "内容摘要",
+    "model": "提炼模型",
+    "sourceChange": "来源变更 #{{id}}",
+    "sourcePurged": "来源变更已清理",
+    "sourceOutcome": "变更结果",
+    "openQuestions": "待确认",
+    "copyDigest": "复制摘要"
+  },
+  "evidence": {
+    "step": "候选步骤",
+    "record": "命令记录",
+    "replay": "回放",
+    "replayAt": "回放 {{time}}",
+    "noReplayAccess": "没有该会话的回放权限",
+    "steps": "主路径",
+    "folded": "已折叠",
+    "side": "旁证",
+    "gaps": "采集缺口",
+    "repeats_one": "另有 {{count}} 次相同观察",
+    "repeats_other": "另有 {{count}} 次相同观察",
+    "needsReview": "需人工确认",
+    "retriedBy": "第 {{index}} 步重试成功",
+    "suggestedAction": "建议动作",
+    "unused": "未被计划引用",
+    "kind": {
+      "check": "检查",
+      "write": "写操作",
+      "manual": "人工"
+    },
+    "reason": {
+      "evidence": "版本或状态证据",
+      "precheck": "写入前的检查",
+      "postcheck": "写入后的验证",
+      "failure-cause": "失败后的排查",
+      "retried": "失败后重试成功",
+      "rollback": "回滚",
+      "compound": "复合命令",
+      "masked": "含遮蔽内容",
+      "identity": "身份切换或嵌套会话",
+      "edit": "交互编辑",
+      "unknown": "无法判定",
+      "no-exit-code": "没有退出码",
+      "unmapped": "没有对应的白名单动作"
+    },
+    "fold": {
+      "browse": "浏览",
+      "cwd": "切换目录",
+      "observe": "无关查看",
+      "repeat": "重复观察"
+    },
+    "sideReason": {
+      "failed-attempt": "失败的尝试",
+      "temp-file": "临时文件",
+      "exploration": "探索"
+    }
+  },
+  "plan": {
+    "phase": {
+      "precheck": "前提检查",
+      "version_check": "版本检查",
+      "change": "变更",
+      "verify": "验证"
+    },
+    "roles": "角色",
+    "minNodes_one": "至少 {{count}} 台",
+    "minNodes_other": "至少 {{count}} 台",
+    "params": "参数",
+    "versionPairs": "版本对",
+    "rollback": "回滚计划",
+    "action": "白名单动作",
+    "manual": "人工处置",
+    "probes": "探测",
+    "dependsOn": "依赖",
+    "evidence": "依据",
+    "risks": "风险",
+    "unregistered": "动作未登记",
+    "notExecutable": "不可执行",
+    "paramKind": {
+      "unit": "服务单元",
+      "package": "发行包",
+      "version": "版本",
+      "path_key": "主机登记路径",
+      "int": "整数",
+      "enum": "枚举"
+    }
+  },
+  "rule": {
+    "schema": "计划格式不正确",
+    "action-unregistered": "动作不在白名单里",
+    "action-not-mapped": "动作不适用于该组件",
+    "param-unknown": "参数未声明",
+    "param-out-of-range": "参数超出允许范围",
+    "script": "不允许脚本或命令",
+    "probe-unknown": "探测未登记",
+    "evidence-missing": "缺少证据",
+    "evidence-unknown": "证据不在本次变更里",
+    "rollback-missing": "缺少回滚方式",
+    "role-unknown": "角色未声明",
+    "version-pair": "版本对与变更不符",
+    "manual-step": "需要人工处置",
+    "source-not-success": "变更未标为成功",
+    "gap": "采集有缺口"
+  },
+  "review": {
+    "publish": "审核并发布",
+    "publishConfirm": "发布后内容按摘要定版，不能再修改。确认已逐项核对白名单动作、参数、副作用、证据和回滚方案？",
+    "selfPublish": "作者不能发布自己的草稿",
+    "adminOnly": "只有管理员可以发布",
+    "notExecutableHint": "仍有问题，发布后只作参考，不能执行",
+    "edit": "编辑计划",
+    "save": "保存",
+    "archive": "归档",
+    "archiveNote": "归档说明",
+    "archived": "已归档",
+    "published": "已发布到技能库"
+  }
+}

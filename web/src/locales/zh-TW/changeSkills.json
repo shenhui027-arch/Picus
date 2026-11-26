@@ -1,0 +1,166 @@
+{
+  "title": "變更技能",
+  "status": {
+    "draft": "草稿",
+    "published": "已釋出",
+    "archived": "已歸檔"
+  },
+  "list": {
+    "empty": "還沒有從變更提煉的技能",
+    "all": "全部",
+    "columns": {
+      "name": "技能",
+      "component": "元件",
+      "source": "來源變更",
+      "author": "作者",
+      "reviewer": "稽核人",
+      "updated": "更新於",
+      "status": "狀態"
+    },
+    "executable": "可執行",
+    "notExecutable": "僅參考",
+    "expires": "{{date}} 到期清理",
+    "errors_one": "{{count}} 個問題",
+    "errors_other": "{{count}} 個問題",
+    "warnings_one": "{{count}} 條提示",
+    "warnings_other": "{{count}} 條提示"
+  },
+  "extract": {
+    "action": "提煉成技能",
+    "running": "正在提煉",
+    "component": "元件",
+    "kind": "變更類型",
+    "auto": "自動判斷",
+    "kinds": {
+      "upgrade": "升級",
+      "config_change": "改配置"
+    },
+    "needsClosed": "收尾後才能提煉",
+    "drafts_one": "{{count}} 份草稿",
+    "drafts_other": "{{count}} 份草稿"
+  },
+  "detail": {
+    "tabs": {
+      "evidence": "證據對照",
+      "plan": "步驟計劃",
+      "files": "技能包",
+      "findings": "校驗"
+    },
+    "revision": "第 {{revision}} 版",
+    "digest": "內容摘要",
+    "model": "提煉模型",
+    "sourceChange": "來源變更 #{{id}}",
+    "sourcePurged": "來源變更已清理",
+    "sourceOutcome": "變更結果",
+    "openQuestions": "待確認",
+    "copyDigest": "複製摘要"
+  },
+  "evidence": {
+    "step": "候選步驟",
+    "record": "命令記錄",
+    "replay": "回放",
+    "replayAt": "回放 {{time}}",
+    "noReplayAccess": "沒有該會話的回放權限",
+    "steps": "主路徑",
+    "folded": "已摺疊",
+    "side": "旁證",
+    "gaps": "採集缺口",
+    "repeats_one": "另有 {{count}} 次相同觀察",
+    "repeats_other": "另有 {{count}} 次相同觀察",
+    "needsReview": "需人工確認",
+    "retriedBy": "第 {{index}} 步重試成功",
+    "suggestedAction": "建議動作",
+    "unused": "未被計劃引用",
+    "kind": {
+      "check": "檢查",
+      "write": "寫操作",
+      "manual": "人工"
+    },
+    "reason": {
+      "evidence": "版本或狀態證據",
+      "precheck": "寫入前的檢查",
+      "postcheck": "寫入後的驗證",
+      "failure-cause": "失敗後的排查",
+      "retried": "失敗後重試成功",
+      "rollback": "回滾",
+      "compound": "複合命令",
+      "masked": "含遮蔽內容",
+      "identity": "身份切換或巢狀會話",
+      "edit": "互動編輯",
+      "unknown": "無法判定",
+      "no-exit-code": "沒有退出碼",
+      "unmapped": "沒有對應的白名單動作"
+    },
+    "fold": {
+      "browse": "瀏覽",
+      "cwd": "切換目錄",
+      "observe": "無關檢視",
+      "repeat": "重複觀察"
+    },
+    "sideReason": {
+      "failed-attempt": "失敗的嘗試",
+      "temp-file": "臨時檔案",
+      "exploration": "探索"
+    }
+  },
+  "plan": {
+    "phase": {
+      "precheck": "前提檢查",
+      "version_check": "版本檢查",
+      "change": "變更",
+      "verify": "驗證"
+    },
+    "roles": "角色",
+    "minNodes_one": "至少 {{count}} 台",
+    "minNodes_other": "至少 {{count}} 台",
+    "params": "引數",
+    "versionPairs": "版本對",
+    "rollback": "回滾計劃",
+    "action": "白名單動作",
+    "manual": "人工處置",
+    "probes": "探測",
+    "dependsOn": "依賴",
+    "evidence": "依據",
+    "risks": "風險",
+    "unregistered": "動作未登記",
+    "notExecutable": "不可執行",
+    "paramKind": {
+      "unit": "服務單元",
+      "package": "發行包",
+      "version": "版本",
+      "path_key": "主機登記路徑",
+      "int": "整數",
+      "enum": "列舉"
+    }
+  },
+  "rule": {
+    "schema": "計劃格式不正確",
+    "action-unregistered": "動作不在白名單裡",
+    "action-not-mapped": "動作不適用於該元件",
+    "param-unknown": "引數未宣告",
+    "param-out-of-range": "引數超出允許範圍",
+    "script": "不允許指令碼或命令",
+    "probe-unknown": "探測未登記",
+    "evidence-missing": "缺少證據",
+    "evidence-unknown": "證據不在本次變更裡",
+    "rollback-missing": "缺少回滾方式",
+    "role-unknown": "角色未宣告",
+    "version-pair": "版本對與變更不符",
+    "manual-step": "需要人工處置",
+    "source-not-success": "變更未標為成功",
+    "gap": "採集有缺口"
+  },
+  "review": {
+    "publish": "稽核併發布",
+    "publishConfirm": "釋出後內容按摘要定版，不能再修改。確認已逐項核對白名單動作、引數、副作用、證據和回滾方案？",
+    "selfPublish": "作者不能釋出自己的草稿",
+    "adminOnly": "只有管理員可以釋出",
+    "notExecutableHint": "仍有問題，釋出後只作參考，不能執行",
+    "edit": "編輯計劃",
+    "save": "儲存",
+    "archive": "歸檔",
+    "archiveNote": "歸檔說明",
+    "archived": "已歸檔",
+    "published": "已釋出到技能庫"
+  }
+}

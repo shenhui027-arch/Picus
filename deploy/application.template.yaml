@@ -105,6 +105,12 @@ terminal:
   # 会话结束后录制保留多少天。
   recording_retention_days: 90
 
+changes:
+  # 变更记录收尾后，记录和命令明细保留多少天。
+  retention_days: 90
+  # 从变更提炼的技能草稿，最近一次修改后保留多少天；已发布和已归档的不清理。
+  draft_retention_days: 30
+
 notifications:
   # 告警恢复后保持稳定多久才标记为已修复。窗口内再次触发会继续累计本轮次数，必须大于 0。
   resolve_stability_window: 10m
