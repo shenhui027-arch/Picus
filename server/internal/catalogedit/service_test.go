@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,49 +19,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
 	"picus/internal/catalog"
 	"picus/internal/httpapi"
-	"picus/internal/store"
+	"picus/internal/testdb"
 )
 
-func catalogTestDB(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
-	ctx := context.Background()
-	parsed, err := url.Parse(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	admin, err := pgxpool.New(ctx, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(admin.Close)
-	name := fmt.Sprintf("picus_test_catalogedit_%d", os.Getpid())
-	quoted := pgx.Identifier{name}.Sanitize()
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+quoted); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := admin.Exec(ctx, "DROP DATABASE "+quoted+" WITH (FORCE)"); err != nil {
-			t.Error(err)
-		}
-	})
-	parsed.Path = "/" + name
-	pool, err := store.Open(ctx, parsed.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
-}
+var testDatabase = testdb.NewTemplate("catalogedit")
+
+func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
+
+func catalogTestDB(t *testing.T) *pgxpool.Pool { return testDatabase.Pool(t) }
 
 type threshold struct {
 	ID    string `yaml:"id"`

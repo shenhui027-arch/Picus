@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -23,36 +22,14 @@ import (
 	"picus/internal/edgeproto"
 	"picus/internal/jobs"
 	"picus/internal/secrets"
-	"picus/internal/store"
+	"picus/internal/testdb"
 )
 
-func testDB(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close()
-	const name = "picus_test_managed"
-	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
-		if _, err := admin.Exec(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	parsed, _ := url.Parse(base)
-	parsed.Path = "/" + name
-	pool, err := store.Open(ctx, parsed.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
-}
+var testDatabase = testdb.NewTemplate("managed")
+
+func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
+
+func testDB(t *testing.T) *pgxpool.Pool { return testDatabase.Pool(t) }
 
 type fakeDevices struct {
 	list   []devices.Device

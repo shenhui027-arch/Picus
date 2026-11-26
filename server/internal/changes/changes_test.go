@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -17,40 +16,16 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/auth"
-	"picus/internal/store"
+	"picus/internal/testdb"
 )
 
+var testDatabase = testdb.NewTemplate("changes")
+
+func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
+
 func TestChangeLifecycle(t *testing.T) {
-	dsn := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
 	ctx := context.Background()
-	link, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	adminConn, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer adminConn.Close(ctx)
-	name := "picus_test_changes_" + strconv.FormatInt(time.Now().UnixNano(), 10)
-	quoted := pgx.Identifier{name}.Sanitize()
-	if _, err := adminConn.Exec(ctx, "CREATE DATABASE "+quoted); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if _, err := adminConn.Exec(ctx, "DROP DATABASE "+quoted+" WITH (FORCE)"); err != nil {
-			t.Error(err)
-		}
-	}()
-	link.Path = "/" + name
-	pool, err := store.Open(ctx, link.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := testDatabase.Pool(t)
 	m := New(pool, Options{})
 	owner := auth.User{Username: "owner", DisplayName: "Owner", Role: "operator"}
 	other := auth.User{Username: "other", Role: "operator"}

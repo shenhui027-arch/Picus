@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -32,7 +31,7 @@ import (
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/secrets"
-	"picus/internal/store"
+	"picus/internal/testdb"
 )
 
 const stdioEnv = "PICUS_MCP_TEST_STDIO"
@@ -95,34 +94,18 @@ func exposedTools() []agent.Tool {
 }
 
 func run(m *testing.M) int {
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
+	db := testdb.New("mcp")
+	defer db.Close()
+	testPool = db.Open()
+	if testPool == nil {
 		return m.Run() // the database tests skip themselves
 	}
 	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, base)
+	box, err := secrets.New("test-master-key-test-master-key-00")
 	if err != nil {
 		panic(err)
 	}
-	defer admin.Close()
-	const name = "picus_test_mcp"
-	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
-		if _, err := admin.Exec(ctx, statement); err != nil {
-			panic(err)
-		}
-	}
-	parsed, err := url.Parse(base)
-	if err != nil {
-		panic(err)
-	}
-	parsed.Path = "/" + name
-	if testPool, err = store.Open(ctx, parsed.String()); err != nil {
-		panic(err)
-	}
-	defer testPool.Close()
-	if testBox, err = secrets.New("test-master-key-test-master-key-00"); err != nil {
-		panic(err)
-	}
+	testBox = box
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	authService := auth.NewService(testPool)
 	build := func(allowStdio bool) env {
