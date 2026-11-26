@@ -301,8 +301,8 @@
     "htmlLightHint": "單檔案淺色文件，無指令碼離線可讀",
     "htmlDark": "下載離線 HTML（暗色控制台版）",
     "htmlDarkHint": "無指令碼單檔案，保留暗色工作台主題",
-    "word": "Word",
-    "wordHint": "即將支援（.docx 匯出）",
+    "word": "Word 文件",
+    "wordHint": "可編輯 .docx 文件，含目錄、圖表與頁碼",
     "panelTip": "提示：每個面板右上角下載按鈕可單獨複製 2x 高畫質圖直接貼上進 PPT。",
     "panelMenu": "匯出該面板",
     "panelCopy": "複製圖片（直接貼 PPT）",
@@ -324,6 +324,7 @@
     "partOfTotal": "第 {{part}} / {{total}} 頁",
     "sourcePrefix": "來源",
     "htmlDownloaded": "離線 HTML 報告已開始下載",
+    "wordDownloaded": "Word 報告已開始下載",
     "exportFailed": "匯出報告失敗",
     "printTitle": "PDF 列印預覽",
     "printAction": "列印 / 另存為 PDF",
@@ -958,7 +959,9 @@
     "table": {
       "prefix": "表 {{number}}",
       "continued": "表 {{number}}（續）",
-      "defaultCaption": "明細資料表"
+      "defaultCaption": "明細資料表",
+      "before": "變更前",
+      "after": "變更後"
     },
     "timeline": {
       "repeatCount": "×{{count}}"
@@ -1052,7 +1055,8 @@
     "meta": {
       "generatedFooter": "生成於 {{time}}",
       "publishedFooter": "釋出於 {{time}}",
-      "pageOf": "第 {{page}} / {{pages}} 頁"
+      "pageOf": "第 {{page}} / {{pages}} 頁",
+      "pageOfTotal": "第 {{page}} 頁 / 共 {{pages}} 頁"
     },
     "statuses": {
       "draft": "草稿",
