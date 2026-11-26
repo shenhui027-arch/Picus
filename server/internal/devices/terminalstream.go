@@ -11,9 +11,9 @@ import (
 
 // openTerminal registers a stream on the device's tunnel, sends term.open and waits for the Edge to
 // answer term.opened (or term.close), for edgeproto.TermOpenTimeout at most.
-func (h *hub) openTerminal(ctx context.Context, deviceID int64, open edgeproto.TermOpen) (TerminalStream, edgeproto.TermOpened, error) {
+func (h *hub) openTerminal(ctx context.Context, agentID int64, open edgeproto.TermOpen) (TerminalStream, edgeproto.TermOpened, error) {
 	h.mu.Lock()
-	sess := h.sessions[deviceID]
+	sess := h.sessions[agentID]
 	h.mu.Unlock()
 	if sess == nil {
 		return nil, edgeproto.TermOpened{}, ErrNotConnected

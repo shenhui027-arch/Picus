@@ -6,6 +6,37 @@
     "k8s": "Kubernetes Edge",
     "unknown": "Edge 运行形态未知"
   },
+  "edgeAgents": {
+    "title": "Edge",
+    "oneDevice": "一台设备 · {{runtimes}}",
+    "join": " + ",
+    "runtime": {
+      "host": "主机版",
+      "k8s": "K8s 版",
+      "unknown": "未知形态"
+    },
+    "layer": {
+      "host": "主机层",
+      "cluster": "集群层"
+    },
+    "capability": {
+      "host": "主机采集",
+      "terminal": "终端",
+      "action": "动作",
+      "skill": "技能工具",
+      "containers": "容器",
+      "kube": "K8s 对象"
+    },
+    "standby": "待命",
+    "fallback": "主机版离线，只读采集暂由 K8s 版接替",
+    "machineConflict": "另一台设备报了相同的机器标识，可能是同一镜像克隆的机器，两台分开显示",
+    "machineConflictHint": "在其中一台重新生成 /etc/machine-id 后自动解除",
+    "split": "拆成独立设备",
+    "splitConfirm": "把这个 Edge 拆成一台独立设备？之后不再自动合并。",
+    "remove": "移除这个 Edge",
+    "removeConfirm": "移除后它的凭据作废，分工交给同一台设备的其他 Edge。",
+    "lastAgent": "这是设备唯一的 Edge，请直接移除设备"
+  },
   "containers": {
     "title": "容器",
     "loading": "正在读取容器",

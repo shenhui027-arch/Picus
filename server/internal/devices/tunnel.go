@@ -71,11 +71,11 @@ type hub struct {
 }
 
 type session struct {
-	deviceID int64
-	conn     *websocket.Conn
-	writeMu  sync.Mutex
-	ready    chan struct{} // closed when hello_ack is written or the session is replaced
-	done     <-chan struct{}
+	agentID int64
+	conn    *websocket.Conn
+	writeMu sync.Mutex
+	ready   chan struct{} // closed when hello_ack is written or the session is replaced
+	done    <-chan struct{}
 
 	helloSeen bool // only accessed by the read loop
 
@@ -108,27 +108,27 @@ func (h *hub) stop(ctx context.Context) {
 
 // serve runs one tunnel until the Edge goes away or falls silent. A newer tunnel from the same
 // device replaces an older one.
-func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
+func (h *hub) serve(ctx context.Context, agentID int64, conn *websocket.Conn) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(h.ctx, cancel)() // the hub stopping ends this tunnel
 	conn.SetReadLimit(1 << 20)
 	sess := &session{
-		deviceID: deviceID, conn: conn, ready: make(chan struct{}), done: ctx.Done(),
+		agentID: agentID, conn: conn, ready: make(chan struct{}), done: ctx.Done(),
 		pending: map[string]chan edgeproto.Response{},
 	}
 	h.mu.Lock()
-	previous := h.sessions[deviceID]
+	previous := h.sessions[agentID]
 	// Wait for an in-flight write without blocking other devices on h.mu.
 	for previous != nil && !h.stopped {
 		h.mu.Unlock()
 		previous.writeMu.Lock()
 		h.mu.Lock()
-		if h.sessions[deviceID] == previous && !h.stopped {
+		if h.sessions[agentID] == previous && !h.stopped {
 			break
 		}
 		previous.writeMu.Unlock()
-		previous = h.sessions[deviceID]
+		previous = h.sessions[agentID]
 	}
 	if h.stopped {
 		h.mu.Unlock()
@@ -147,7 +147,7 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 		previous.mu.Unlock()
 		previous.writeMu.Unlock()
 	}
-	h.sessions[deviceID] = sess
+	h.sessions[agentID] = sess
 	h.mu.Unlock()
 	if previous != nil {
 		// Close waits up to 5s for the peer's close frame, which must not hold up the new tunnel.
@@ -157,11 +157,11 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 		// End the session before removing it, so a replacement cannot miss its writer.
 		sess.failPending()
 		h.mu.Lock()
-		if h.sessions[deviceID] == sess {
-			delete(h.sessions, deviceID)
+		if h.sessions[agentID] == sess {
+			delete(h.sessions, agentID)
 			if !h.stopped {
 				h.serving.Add(1)
-				go h.offlineAfterGrace(deviceID)
+				go h.offlineAfterGrace(agentID)
 			}
 		}
 		h.mu.Unlock()
@@ -172,10 +172,10 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 	// The device may have been removed between the credential check and the registration above;
 	// that removal could not close a session that was not registered yet. Look once more.
 	dbCtx, cancelDB := context.WithTimeout(ctx, tunnelDBTimeout)
-	found, err := h.store.exists(dbCtx, deviceID)
+	found, err := h.store.agentExists(dbCtx, agentID)
 	cancelDB()
 	if err != nil {
-		h.log.Error("check device exists", "device", deviceID, "error", err)
+		h.log.Error("check device exists", "agent", agentID, "error", err)
 	} else if !found {
 		conn.Close(websocket.StatusPolicyViolation, "device removed")
 		return
@@ -187,7 +187,7 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 		cancel()
 		if err != nil {
 			if status := websocket.CloseStatus(err); status != websocket.StatusNormalClosure && status != websocket.StatusGoingAway {
-				h.log.Info("edge tunnel closed", "device", deviceID, "reason", err)
+				h.log.Info("edge tunnel closed", "agent", agentID, "reason", err)
 			}
 			return
 		}
@@ -200,16 +200,16 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 		}
 		switch outcomeOf(err) {
 		case closeBadFrame:
-			h.log.Warn("edge message rejected", "device", deviceID, "error", err)
+			h.log.Warn("edge message rejected", "agent", agentID, "error", err)
 			conn.Close(websocket.StatusUnsupportedData, "bad message")
 			return
 		case closeRemoved:
-			h.log.Info("edge tunnel closed, device was removed", "device", deviceID)
+			h.log.Info("edge tunnel closed, device was removed", "agent", agentID)
 			conn.Close(websocket.StatusPolicyViolation, "device removed")
 			return
 		default:
 			// The Edge did nothing wrong; the next frame tries again.
-			h.log.Error("save edge message", "device", deviceID, "error", err)
+			h.log.Error("save edge message", "agent", agentID, "error", err)
 		}
 	}
 }
@@ -217,7 +217,7 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 // offlineAfterGrace records the device as offline once its tunnel has stayed down for the grace
 // period, so a dropped connection that comes straight back leaves no trace. A platform stopping is
 // not an Edge going offline: then nothing is written.
-func (h *hub) offlineAfterGrace(deviceID int64) {
+func (h *hub) offlineAfterGrace(agentID int64) {
 	defer h.serving.Done()
 	timer := time.NewTimer(h.offlineGrace)
 	defer timer.Stop()
@@ -227,16 +227,39 @@ func (h *hub) offlineAfterGrace(deviceID int64) {
 	case <-timer.C:
 	}
 	h.mu.Lock()
-	back := h.sessions[deviceID] != nil
+	back := h.sessions[agentID] != nil
 	h.mu.Unlock()
 	if back {
 		return
 	}
 	ctx, cancel := context.WithTimeout(h.ctx, tunnelDBTimeout)
 	defer cancel()
+	// TODO(codex): online / offline 是设备级事件：设备的任一 Edge 还连着就不记 offline。
+	// 用 h.store.deviceOfAgent(ctx, agentID) 取设备，再看该设备其余 agent 是否有 h.sessions 里的会话
+	// （h.liveAgents），都没有才 markOffline(deviceID)。agent 已被删除（ErrNotFound）时什么都不写。
+	deviceID, err := h.store.deviceOfAgent(ctx, agentID)
+	if err != nil {
+		if !errors.Is(err, ErrNotFound) {
+			h.log.Error("record edge offline", "agent", agentID, "error", err)
+		}
+		return
+	}
 	if err := h.store.markOffline(ctx, deviceID, h.offlineGrace); err != nil {
 		h.log.Error("record edge offline", "device", deviceID, "error", err)
 	}
+}
+
+// liveAgents returns which of the given agents have an open tunnel right now.
+func (h *hub) liveAgents(agentIDs []int64) map[int64]bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	live := make(map[int64]bool, len(agentIDs))
+	for _, id := range agentIDs {
+		if h.sessions[id] != nil {
+			live[id] = true
+		}
+	}
+	return live
 }
 
 // Give Edges time to reconnect before closing history left online by the previous process.
@@ -257,6 +280,7 @@ func (h *hub) sweepOffline() {
 		return
 	}
 	for _, id := range ids {
+		// TODO(codex): id 是设备；改成「该设备任一 agent 有会话就跳过」（store.agentsOf + h.liveAgents）。
 		h.mu.Lock()
 		back := h.sessions[id] != nil
 		h.mu.Unlock()
@@ -339,7 +363,7 @@ func (h *hub) handle(tunnelCtx context.Context, sess *session, data []byte) erro
 		}
 		server := edgeproto.ProtocolRange{Min: edgeproto.ProtocolMin, Max: edgeproto.ProtocolMax}
 		version, status := edgeproto.Negotiate(protocol, server)
-		saveErr := h.store.saveHello(ctx, sess.deviceID, hello)
+		saveErr := h.store.saveAgentHello(ctx, sess.agentID, hello)
 		if errors.Is(saveErr, ErrNotFound) {
 			return saveErr
 		}
@@ -369,20 +393,28 @@ func (h *hub) handle(tunnelCtx context.Context, sess *session, data []byte) erro
 		if facts.Hostname == "" {
 			return fmt.Errorf("%w: facts without a hostname", errBadFrame)
 		}
-		return h.store.saveFacts(ctx, sess.deviceID, facts)
+		identityChanged, err := h.store.saveAgentFacts(ctx, sess.agentID, facts)
+		if err != nil || !identityChanged {
+			return err
+		}
+		// The machine ID or boot ID is new: this Edge may belong to another device now.
+		if err := h.store.reconcileAgent(ctx, sess.agentID); err != nil {
+			h.log.Error("reconcile edge machine", "agent", sess.agentID, "error", err)
+		}
+		return nil
 	case edgeproto.TypeHeartbeat:
 		var heartbeat edgeproto.Heartbeat
 		if err := json.Unmarshal(envelope.Payload, &heartbeat); err != nil {
 			return fmt.Errorf("%w: decode heartbeat: %w", errBadFrame, err)
 		}
-		return h.store.saveMetrics(ctx, sess.deviceID, heartbeat.Metrics)
+		return h.store.saveAgentMetrics(ctx, sess.agentID, heartbeat.Metrics)
 	case edgeproto.TypeResponse:
 		var response edgeproto.Response
 		if err := json.Unmarshal(envelope.Payload, &response); err != nil {
 			return fmt.Errorf("%w: decode response: %w", errBadFrame, err)
 		}
 		sess.deliver(envelope.ID, response)
-		return h.store.touch(ctx, sess.deviceID)
+		return h.store.touchAgent(ctx, sess.agentID)
 	case edgeproto.TypeError:
 		var reply edgeproto.Error
 		if err := json.Unmarshal(envelope.Payload, &reply); err != nil {
@@ -406,8 +438,8 @@ func (h *hub) handle(tunnelCtx context.Context, sess *session, data []byte) erro
 				return nil
 			}
 		}
-		h.log.Info("edge reported a frame error", "device", sess.deviceID, "ref", reply.Ref, "code", reply.Code)
-		return h.store.touch(ctx, sess.deviceID)
+		h.log.Info("edge reported a frame error", "agent", sess.agentID, "ref", reply.Ref, "code", reply.Code)
+		return h.store.touchAgent(ctx, sess.agentID)
 	case edgeproto.TypeTermOpened, edgeproto.TypeTermData, edgeproto.TypeTermClose:
 		// No database write: terminal output can be many frames a second, and the heartbeat
 		// already keeps the device marked alive.
@@ -419,16 +451,16 @@ func (h *hub) handle(tunnelCtx context.Context, sess *session, data []byte) erro
 		return nil
 	default:
 		// An Edge newer than this server may send types it does not know yet; they still prove it is alive.
-		return h.store.touch(ctx, sess.deviceID)
+		return h.store.touchAgent(ctx, sess.agentID)
 	}
 }
 
 // call waits for hello, checks the method's feature, sends the request and waits for its answer.
 // A closed tunnel after sending means ErrDisconnected. An unimplemented answer means
 // ErrEdgeOutdated; other refusals are returned as *EdgeError.
-func (h *hub) call(ctx context.Context, deviceID int64, method string, params any) (json.RawMessage, error) {
+func (h *hub) call(ctx context.Context, agentID int64, method string, params any) (json.RawMessage, error) {
 	h.mu.Lock()
-	sess := h.sessions[deviceID]
+	sess := h.sessions[agentID]
 	h.mu.Unlock()
 	if sess == nil {
 		return nil, ErrNotConnected
@@ -486,10 +518,10 @@ func (h *hub) call(ctx context.Context, deviceID int64, method string, params an
 	}
 }
 
-func (h *hub) link(deviceID int64) (Link, bool) {
+func (h *hub) link(agentID int64) (Link, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	sess := h.sessions[deviceID]
+	sess := h.sessions[agentID]
 	if sess == nil {
 		return Link{}, false
 	}
@@ -503,10 +535,10 @@ func (h *hub) link(deviceID int64) (Link, bool) {
 	return link, true
 }
 
-// disconnect closes the device's tunnel, if any; used when the device is removed.
-func (h *hub) disconnect(deviceID int64) {
+// disconnect closes the agent's tunnel, if any; used when the agent or its device is removed.
+func (h *hub) disconnect(agentID int64) {
 	h.mu.Lock()
-	sess := h.sessions[deviceID]
+	sess := h.sessions[agentID]
 	h.mu.Unlock()
 	if sess != nil {
 		// Do not make the caller (the DELETE handler) wait for the peer's close frame.

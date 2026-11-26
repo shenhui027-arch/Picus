@@ -12,14 +12,16 @@ import (
 )
 
 type hostView struct {
-	PrimaryIP   string       `json:"primary_ip,omitempty"`
-	IPs         []string     `json:"ips"`
-	EdgeRuntime string       `json:"edge_runtime,omitempty"`
-	Online      bool         `json:"online"`
-	LastSeen    *time.Time   `json:"last_seen,omitempty"`
-	Metrics     *hostMetrics `json:"metrics,omitempty"`
-	Health      string       `json:"health"`
-	Stale       bool         `json:"stale"`
+	PrimaryIP   string   `json:"primary_ip,omitempty"`
+	IPs         []string `json:"ips"`
+	EdgeRuntime string   `json:"edge_runtime,omitempty"`
+	// EdgeRuntimes are all the Edges of the machine ("host", "k8s"); two for a merged device.
+	EdgeRuntimes []string     `json:"edge_runtimes,omitempty"`
+	Online       bool         `json:"online"`
+	LastSeen     *time.Time   `json:"last_seen,omitempty"`
+	Metrics      *hostMetrics `json:"metrics,omitempty"`
+	Health       string       `json:"health"`
+	Stale        bool         `json:"stale"`
 }
 
 type hostMetrics struct {
@@ -121,6 +123,7 @@ func presentHost(n *gnode, aliases []aliasRow, d devices.Device, managed bool) (
 	if managed {
 		h.LastSeen = d.LastSeenAt
 	}
+	h.EdgeRuntimes = d.EdgeRuntimes
 	switch d.EdgeRuntime {
 	case edgeproto.EdgeRuntimeHost, edgeproto.EdgeRuntimeK8s:
 		h.EdgeRuntime = d.EdgeRuntime

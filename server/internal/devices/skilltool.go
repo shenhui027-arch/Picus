@@ -67,6 +67,11 @@ func (m *Module) FindToolHost(ctx context.Context, name string, target ToolHostT
 }
 
 func (m *Module) asToolHost(r row) ToolHost {
+	// TODO(codex): 设备按机器合并后一台机器只剩一个 row，按名字不再因为两种 Edge 而歧义。这里改为：
+	// connected 看设备「技能属主」（pickAgent(..., MethodSkillToolRun, routeHint{})）是否有会话；
+	// EdgeRuntime 显示 strings.Join(edgeRuntimes(agents), "+")（如 "host+k8s"），让候选列表看得出是一台合并设备；
+	// SkillTools 用合并后的 r.Facts.SkillTools（mergeFacts 已并上两个 Edge 的连接）。
+	// selectToolHost 的 PreferHost 分支保留：只对没有机器标识、仍未合并的旧设备起作用。
 	_, connected := m.Link(r.ID)
 	return ToolHost{ID: r.ID, Name: r.Name, EdgeRuntime: reportedRuntime(r.Facts), LastSeenAt: r.LastSeenAt,
 		Online: r.Online && connected, SkillTools: r.Facts.SkillTools}

@@ -21,6 +21,22 @@ func (m *Module) ForgetDevice(ctx context.Context, tx pgx.Tx, actor string, devi
 	return nil
 }
 
+// MergeDevice runs in the devices merge transaction when device from turns out to be the same
+// machine as device into (devices.Module.OnMerge): from's host node goes away and into's Edge
+// observes the machine again in its next round.
+func (m *Module) MergeDevice(ctx context.Context, tx pgx.Tx, actor string, from, into int64) error {
+	// TODO(codex): 先 forgetDevice(from)。hostKept 为 true（from 的主机节点下有手工节点或手工连线）时，
+	// 把该节点改挂到 into 的主机节点：into 已有主机节点则把 from 节点的 owner 子节点与手工边改指 into 节点后
+	// 删 from 节点；into 还没有主机节点则直接把 from 节点的 key 改为 discover.DeviceKey(into)、
+	// attrs.device_id 改为 into。全程已在 applyLock 下（forgetDevice 取了锁）。
+	removed, hostKept, err := forgetDevice(ctx, tx, actor, from)
+	if err != nil {
+		return err
+	}
+	m.log.Info("merge device topology", "from", from, "into", into, "removed", removed, "host_kept", hostKept)
+	return nil
+}
+
 func forgetDevice(ctx context.Context, tx pgx.Tx, actor string, deviceID int64) (removed int, hostKept bool, err error) {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(applyLock)); err != nil {
 		return 0, false, fmt.Errorf("lock topology: %w", err)
