@@ -170,16 +170,24 @@ func (m *Module) view(ctx context.Context, user auth.User, incidentID int64) (Vi
 		return View{}, err
 	}
 	v.Impact = m.impact(inc)
+	report, err := m.conclusion(ctx, incidentID)
+	if err != nil {
+		return View{}, err
+	}
 	if v.Postmortem != nil {
-		d := durations(v.Postmortem.Timeline, v.Impact.StartedAt, inZone(inc.ResolvedAt, m.deps.Location))
+		episodes, err := readEpisodes(ctx, m.pool, incidentID)
+		if err != nil {
+			return View{}, err
+		}
+		var selected int
+		selected, report = reviewEpisode(episodes, v.Postmortem.EpisodeID, report)
+		d := episodeDurations(v.Postmortem.Timeline, inc, episodes, selected, m.deps.Location)
 		v.Durations = &d
 		if v.Page, err = m.pageRef(ctx, v.Postmortem.ID); err != nil {
 			return View{}, err
 		}
 	}
-	if report, ok, err := m.deps.Investigations.Conclusion(ctx, incidentID); err != nil {
-		return View{}, err
-	} else if ok {
+	if report != nil {
 		v.Investigation = &Investigation{ReportID: report.ID, Status: report.Status, RootCause: report.RootCause, NoFault: report.NoFault, Object: report.Object, ModelName: report.ModelName}
 	}
 	if v.Disposal, err = m.disposal(ctx, incidentID); err != nil {
@@ -195,6 +203,14 @@ func (m *Module) view(ctx context.Context, user auth.User, incidentID int64) (Vi
 		return View{}, err
 	}
 	return v, nil
+}
+
+func (m *Module) conclusion(ctx context.Context, incidentID int64) (*investigate.Report, error) {
+	report, ok, err := m.deps.Investigations.Conclusion(ctx, incidentID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &report, nil
 }
 
 func (m *Module) impact(inc incidents.Incident) Impact {
@@ -301,11 +317,22 @@ func (m *Module) create(ctx context.Context, user auth.User, incidentID int64) (
 		timeline = append(append(timeline[:head], omitted), timeline[len(timeline)-tail:]...)
 	}
 	services := m.affectedServices(ctx, user, inc)
+	report, err := m.conclusion(ctx, incidentID)
+	if err != nil {
+		return Postmortem{}, err
+	}
 
 	var p Postmortem
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		var err error
-		if p, err = insert(ctx, tx, incidentID, services, timeline, actor(user)); err != nil {
+		episodes, err := readEpisodes(ctx, tx, incidentID)
+		if err != nil {
+			return err
+		}
+		var episodeID *int64
+		if selected, _ := reviewEpisode(episodes, nil, report); selected >= 0 {
+			episodeID = &episodes[selected].ID
+		}
+		if p, err = insert(ctx, tx, incidentID, episodeID, services, timeline, actor(user)); err != nil {
 			return err
 		}
 		return auth.AuditIn(ctx, tx, user.Username, "postmortem.create", target(p))
@@ -447,7 +474,7 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, e Editable)
 		if err := auth.AuditDetailIn(ctx, tx, user.Username, "postmortem.update", target(p), map[string]any{"confirmed": p.Status == StatusConfirmed}); err != nil {
 			return err
 		}
-		return m.publishPage(ctx, tx, p, user)
+		return m.publishPage(ctx, tx, &p, user)
 	})
 	return m.finish(p, err)
 }
@@ -481,7 +508,7 @@ func (m *Module) confirm(ctx context.Context, user auth.User, id, version int64)
 		if err := auth.AuditDetailIn(ctx, tx, user.Username, "postmortem.confirm", target(p), map[string]any{"ai_fields": current.AIFields}); err != nil {
 			return err
 		}
-		return m.publishPage(ctx, tx, p, user)
+		return m.publishPage(ctx, tx, &p, user)
 	})
 	return m.finish(p, err)
 }

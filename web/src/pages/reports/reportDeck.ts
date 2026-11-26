@@ -199,7 +199,7 @@ function deriveFigureNotes(
     if (consumedBlockKeys.has(b.key) || (b.state === 'missing' && !b.data)) continue;
     if (b.type === 'kv') {
       const pairs = ((b.data ?? {}) as KvBlockData).pairs ?? [];
-      if (pairs.length > 0 && pairs.length <= 4) {
+      if (pairs.length > 0 && pairs.length <= 4 && !pairs.some(pair => pair.field?.pick === 'episode_count')) {
         for (const pair of pairs) {
           if (notes.length >= 3) break;
           const label = (pair.label_key ? t.tr(pair.label_key, undefined, pair.key) : pair.key) || '';

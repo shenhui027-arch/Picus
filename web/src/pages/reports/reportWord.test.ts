@@ -359,8 +359,17 @@ describe('reportWord', () => {
             items: [
               { label_key: 'pages.postmortem.duration', ref: 'postmortem:18', pick: 'duration_seconds', value: 600, unit: 's', state: 'ok' },
               { label_key: 'pages.postmortem.detect', ref: 'postmortem:18', pick: 'detect_seconds', value: null, unit: 's', state: 'missing' },
+              { label_key: 'pages.postmortem.episodeRecover', ref: 'postmortem:18', pick: 'recover_seconds', value: 300, unit: 's', state: 'ok' },
             ],
           },
+        },
+        {
+          type: 'kv', key: 'impact', width: 'one-third', state: 'ok',
+          data: { pairs: [
+            { label_key: 'pages.postmortem.episodeNumber', field: { ref: 'postmortem:18', pick: 'episode_number', value: 2, state: 'ok' } },
+            { label_key: 'pages.postmortem.episodeCount', field: { ref: 'postmortem:18', pick: 'episode_count', value: 2, state: 'ok' } },
+            { label_key: 'pages.postmortem.incidentSpan', field: { ref: 'postmortem:18', pick: 'incident_span_seconds', value: 2700, unit: 's', state: 'ok' } },
+          ] },
         },
         {
           type: 'timeline',
@@ -423,6 +432,11 @@ describe('reportWord', () => {
 
     expect(documentXml).toContain('草稿');
     expect(documentXml).toContain('缺少可靠的时间点');
+    expect(documentXml).toContain('本轮恢复用时');
+    expect(documentXml).toContain('>5 分钟</w:t>');
+    expect(documentXml).toContain('发生轮数');
+    expect(documentXml).toContain('首次告警至最终恢复');
+    expect(documentXml).toContain('>45 分钟</w:t>');
     expect(documentXml).toContain('缺失');
     expect(documentXml).toContain('补充记录');
     expect(documentXml).toContain('审批动作');

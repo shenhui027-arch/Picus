@@ -46,6 +46,9 @@ export interface ActionItem {
 }
 
 export interface Durations {
+  episode_number: number;
+  episode_count: number;
+  incident_span_seconds: number | null;
   onset_at: string | null;
   detected_at: string;
   recovered_at: string | null;
@@ -63,6 +66,7 @@ export interface PageRef {
 export interface Postmortem {
   id: number;
   incident_id: number;
+  episode_id: number | null;
   status: PostmortemStatus;
   /** Bumped on every write; a save or step sends the one it read, and a stale one is refused. */
   version: number;

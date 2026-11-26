@@ -39,6 +39,7 @@ type pageInput struct {
 	Incident   incidents.Incident
 	Report     *investigate.Report // the conclusion the postmortem drew on; nil without one
 	Disposal   Disposal
+	Timing     Durations
 	// Investigation is the investigation page's current frozen snapshot and its page id; nil/0
 	// when the report has no page (yet).
 	Investigation       *pages.Snapshot
@@ -47,23 +48,7 @@ type pageInput struct {
 
 // publishPage publishes the postmortem's page inside the caller's transaction. It is a no-op
 // while pages are off (m.pages == nil).
-//
-// TODO(codex):
-//  1. Return nil when m.pages == nil.
-//  2. Gather a pageInput: m.incident(ctx, p.IncidentID); m.deps.Investigations.Conclusion
-//     (ok=false → Report nil); m.disposal(ctx, p.IncidentID); when a report exists,
-//     m.pages.CurrentSnapshot(ctx, tx, "report", report.ID) for Investigation/InvestigationPageID.
-//  3. language := m.language, falling back to "zh-CN" unless agent.KnownLanguage(language).
-//  4. doc, snapshot, err := buildPage(in, language).
-//  5. m.pages.Publish(ctx, tx, pages.Publication{
-//     Kind: "postmortem", SourceType: "postmortem", SourceID: p.ID, Status: p.Status,
-//     Language: language, Object: cmp.Or(inc.Object, inc.Service), TemplateKey: pages.PostmortemTemplateKey,
-//     MinRole: "viewer", CreatedBy: &user.ID, PublishKey: pagePublishKey(p), Actor: user.Username,
-//     Document: doc, Snapshot: snapshot}).
-//     OwnerID stays nil: the page belongs to the platform like the postmortem itself.
-//  6. A projection error must fail the save (the transaction rolls back) — the page and the
-//     postmortem never disagree. Wrap errors with the postmortem id.
-func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p Postmortem, user auth.User) error {
+func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p *Postmortem, user auth.User) error {
 	if m.pages == nil {
 		return nil
 	}
@@ -71,14 +56,24 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p Postmortem, user 
 	if err != nil {
 		return fmt.Errorf("postmortem %d: read page incident: %w", p.ID, err)
 	}
-	in := pageInput{Postmortem: p, Incident: inc}
-	report, ok, err := m.deps.Investigations.Conclusion(ctx, p.IncidentID)
+	report, err := m.conclusion(ctx, p.IncidentID)
 	if err != nil {
 		return fmt.Errorf("postmortem %d: read investigation conclusion: %w", p.ID, err)
 	}
-	if ok {
-		in.Report = &report
+	episodes, err := readEpisodes(ctx, tx, p.IncidentID)
+	if err != nil {
+		return fmt.Errorf("postmortem %d: %w", p.ID, err)
 	}
+	selected, report := reviewEpisode(episodes, p.EpisodeID, report)
+	// Older drafts acquire the same binding when they first publish with episode timings.
+	if p.EpisodeID == nil && selected >= 0 {
+		p.EpisodeID = &episodes[selected].ID
+		if _, err := tx.Exec(ctx, `UPDATE postmortems SET episode_id = $2 WHERE id = $1`, p.ID, p.EpisodeID); err != nil {
+			return fmt.Errorf("postmortem %d: bind episode: %w", p.ID, err)
+		}
+	}
+	in := pageInput{Postmortem: *p, Incident: inc, Report: report,
+		Timing: episodeDurations(p.Timeline, inc, episodes, selected, m.deps.Location)}
 	in.Disposal, err = m.disposal(ctx, p.IncidentID)
 	if err != nil {
 		return fmt.Errorf("postmortem %d: read disposal: %w", p.ID, err)
@@ -103,7 +98,7 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p Postmortem, user 
 	err = m.pages.Publish(ctx, tx, pages.Publication{
 		Kind: "postmortem", SourceType: "postmortem", SourceID: p.ID, Status: p.Status,
 		Language: language, Object: cmp.Or(inc.Object, inc.Service), TemplateKey: pages.PostmortemTemplateKey,
-		MinRole: "viewer", CreatedBy: &user.ID, PublishKey: pagePublishKey(p), Actor: user.Username,
+		MinRole: "viewer", CreatedBy: &user.ID, PublishKey: pagePublishKey(*p), Actor: user.Username,
 		Document: doc, Snapshot: snapshot,
 	})
 	if err != nil {
@@ -202,28 +197,6 @@ func buildPage(in pageInput, language string) (pages.Document, pages.Snapshot, e
 
 // pageFacts turns the gathered records into the page's facts, times in RFC 3339 UTC (the
 // snapshot shows them in the site zone).
-//
-// TODO(codex):
-//   - Ids, Status, Summary, RootCause, Lessons, Services as saved; IncidentTitle, Severity,
-//     Object = cmp.Or(inc.Object, inc.Service); Headline from Report when present.
-//   - Durations: durations(p.Timeline, inc.StartedAt, inc.ResolvedAt) → DurationSeconds,
-//     DurationFrom, DetectSeconds, RecoverSeconds; Period {start: OnsetAt or DetectedAt, end:
-//     RecoveredAt} only when RecoveredAt is set.
-//   - Timeline (PostmortemEvent): every postmortem item except omitted rows (Omitted != 0
-//     becomes no event), with Phase and Source as saved and Text = item.Text — never item.Actor
-//     (§7.3 对事不对人). Then the moments the platform knows, each once and only when its time
-//     is set: the report's StartedAt (Phase diagnose, Source "investigation", text key-like
-//     wording in the page language is NOT available here, so use Text "" and let the front end
-//     word Source+Phase), the report's FinishedAt (diagnose, "investigation"), each disposal
-//     action's CreatedAt (mitigate, "approval", Text = action title) and FinishedAt, each
-//     workflow run's CreatedAt (mitigate, "workflow", Text = workflow name), and ConfirmedAt
-//     when confirmed (review, "postmortem"). Sort by time, stable.
-//   - Actions: as saved (Text, Type, Owner, Due, Status).
-//   - Disposal: approvals then workflow runs, as PostmortemDisposal{Kind "approval"|"workflow",
-//     Title, Object = device name or "", Status, At, FinishedAt} — no requester or decider names.
-//   - Peak: pages.InvestigationPeak(*in.Investigation) when Investigation != nil.
-//   - ConfirmedBy/ConfirmedAt only when Status is confirmed.
-//   - Investigation, InvestigationPageID passed through.
 func pageFacts(in pageInput) pages.PostmortemPage {
 	p, inc := in.Postmortem, in.Incident
 	facts := pages.PostmortemPage{
@@ -238,7 +211,8 @@ func pageFacts(in pageInput) pages.PostmortemPage {
 		}
 		return at.UTC().Format(time.RFC3339Nano)
 	}
-	d := durations(p.Timeline, inc.StartedAt, inc.ResolvedAt)
+	d := in.Timing
+	facts.EpisodeNumber, facts.EpisodeCount, facts.IncidentSpanSeconds = d.EpisodeNumber, d.EpisodeCount, d.IncidentSpanSeconds
 	facts.DurationSeconds, facts.DurationFrom = d.DurationSeconds, d.DurationFrom
 	facts.DetectSeconds, facts.RecoverSeconds = d.DetectSeconds, d.RecoverSeconds
 	if d.DurationSeconds != nil {
@@ -249,8 +223,20 @@ func pageFacts(in pageInput) pages.PostmortemPage {
 		event pages.PostmortemEvent
 	}
 	var timeline []timedEvent
+	// Keep the full history as context. The phase bar uses the same anchors as the KPI row.
+	phaseTimes := map[string]*time.Time{PhaseOnset: d.OnsetAt, PhaseDetect: &d.DetectedAt, PhaseRecover: d.RecoveredAt}
 	addEvent := func(at *time.Time, phase, source, text string) {
 		if at != nil && !at.IsZero() {
+			if anchor, ok := phaseTimes[phase]; ok {
+				if anchor == nil || !at.Equal(*anchor) {
+					phase = ""
+				} else {
+					phaseTimes[phase] = nil // this anchor is already represented by an event
+				}
+			} else if (phase == PhaseDiagnose || phase == PhaseMitigate) &&
+				(at.Before(d.DetectedAt) || d.RecoveredAt != nil && at.After(*d.RecoveredAt)) {
+				phase = ""
+			}
 			timeline = append(timeline, timedEvent{at: *at, event: pages.PostmortemEvent{At: format(at), Phase: phase, Source: source, Text: text}})
 		}
 	}
@@ -259,6 +245,8 @@ func pageFacts(in pageInput) pages.PostmortemPage {
 			addEvent(&item.At, item.Phase, item.Source, item.Text)
 		}
 	}
+	addEvent(phaseTimes[PhaseDetect], PhaseDetect, "alert", "")
+	addEvent(phaseTimes[PhaseRecover], PhaseRecover, "system", "")
 	if r := in.Report; r != nil {
 		facts.ReportID, facts.Headline = r.ID, r.Headline
 		addEvent(r.StartedAt, PhaseDiagnose, "investigation", "")

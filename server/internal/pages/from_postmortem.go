@@ -84,6 +84,8 @@ type PostmortemPage struct {
 	DurationSeconds                    *int64
 	DurationFrom                       string // onset | detected
 	DetectSeconds, RecoverSeconds      *int64
+	EpisodeNumber, EpisodeCount        int
+	IncidentSpanSeconds                *int64
 	Peak                               *PostmortemPeak
 	ConfirmedBy, ConfirmedAt           string // RFC 3339 UTC; only when confirmed
 	// Investigation is the current version of the investigation page, frozen; nil without one.
@@ -182,6 +184,7 @@ func PostmortemSources(p PostmortemPage) (map[string]Source, error) {
 			"status": p.Status, "object": p.Object, "severity": p.Severity,
 			"services": strings.Join(p.Services, "、"), "service_count": len(p.Services),
 			"duration_seconds": p.DurationSeconds, "detect_seconds": p.DetectSeconds, "recover_seconds": p.RecoverSeconds,
+			"episode_number": p.EpisodeNumber, "episode_count": p.EpisodeCount, "incident_span_seconds": p.IncidentSpanSeconds,
 			"metric_peak": peak, "metric_threshold": threshold, "action_count": len(actions), "open_action_count": open,
 			"started_at": start, "finished_at": end, "events": events,
 		}},
@@ -368,7 +371,7 @@ func FromPostmortem(p PostmortemPage, sources map[string]Source, lang string) Do
 		}
 		blocks = append(blocks, block)
 	}
-	if p.DurationSeconds != nil || p.DetectSeconds != nil || p.RecoverSeconds != nil || p.Peak != nil {
+	if p.EpisodeCount > 0 || p.DurationSeconds != nil || p.DetectSeconds != nil || p.RecoverSeconds != nil || p.Peak != nil {
 		label := "pages.postmortem.duration"
 		if p.DurationFrom == "detected" {
 			label = "pages.postmortem.durationFromDetect"
@@ -381,9 +384,13 @@ func FromPostmortem(p PostmortemPage, sources map[string]Source, lang string) Do
 			}
 			items = append(items, peak)
 		}
+		detectLabel, recoverLabel := "pages.postmortem.detect", "pages.postmortem.recover"
+		if p.EpisodeCount > 0 {
+			detectLabel, recoverLabel = "pages.postmortem.episodeDetect", "pages.postmortem.episodeRecover"
+		}
 		items = append(items,
-			Item{LabelKey: "pages.postmortem.detect", Ref: main, Pick: "detect_seconds", Unit: "s"},
-			Item{LabelKey: "pages.postmortem.recover", Ref: main, Pick: "recover_seconds", Unit: "s"},
+			Item{LabelKey: detectLabel, Ref: main, Pick: "detect_seconds", Unit: "s"},
+			Item{LabelKey: recoverLabel, Ref: main, Pick: "recover_seconds", Unit: "s"},
 		)
 		blocks = append(blocks, Block{Type: "stats", Key: "metrics", Width: "one-third", Cover: true, Items: items})
 	}
@@ -397,6 +404,15 @@ func FromPostmortem(p PostmortemPage, sources map[string]Source, lang string) Do
 	if len(p.Services) > 0 {
 		pairs = append(pairs, Pair{LabelKey: "pages.postmortem.services", Ref: main, Pick: "services"},
 			Pair{LabelKey: "pages.postmortem.serviceCount", Ref: main, Pick: "service_count"})
+	}
+	if p.EpisodeCount > 0 {
+		if p.EpisodeNumber > 0 {
+			pairs = append(pairs, Pair{LabelKey: "pages.postmortem.episodeNumber", Ref: main, Pick: "episode_number"})
+		}
+		pairs = append(pairs,
+			Pair{LabelKey: "pages.postmortem.episodeCount", Ref: main, Pick: "episode_count"},
+			Pair{LabelKey: "pages.postmortem.incidentSpan", Ref: main, Pick: "incident_span_seconds"},
+		)
 	}
 	if len(pairs) > 0 {
 		blocks = append(blocks, Block{Type: "kv", Key: "impact", Width: "one-third", Pairs: pairs})
