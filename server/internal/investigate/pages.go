@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/common/model"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -47,7 +48,13 @@ func reportPageStatus(status string) bool {
 	return false
 }
 
-func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, steps []agent.Step, key, actor string, createdBy *int64) error {
+// reportPageRule is the effective rule read when the investigation started.
+type reportPageRule struct {
+	name, expr string
+	labels     model.LabelSet
+}
+
+func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, steps []agent.Step, key, actor string, createdBy *int64, rule reportPageRule) error {
 	if m.pages == nil || !reportPageStatus(r.Status) {
 		return nil
 	}
@@ -128,7 +135,7 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, ste
 	if affected > 0 {
 		p.AffectedCount = &affected
 	}
-	rows, err := tx.Query(ctx, `SELECT starts_at AS at, COALESCE(labels->>'alertname', '') AS rule, annotations
+	rows, err := tx.Query(ctx, `SELECT starts_at AS at, COALESCE(labels->>'alertname', '') AS rule, labels, annotations
 		FROM incident_alerts WHERE incident_id = $1 AND starts_at >= $2 AND starts_at <= COALESCE($3, now())
 			AND annotations ?| ARRAY['peak', 'threshold']
 		ORDER BY starts_at DESC, fingerprint`, r.IncidentID, cmp.Or(r.WindowStart, &start), cmp.Or(r.WindowEnd, r.FinishedAt))
@@ -139,7 +146,7 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, ste
 	if err != nil {
 		return fmt.Errorf("read alert values for report %d: %w", r.ID, err)
 	}
-	peak, threshold, peakIsWindowMaximum := selectReportPeak(alertValues)
+	peak, threshold, peakIsWindowMaximum := selectReportPeak(alertValues, rule)
 	p.Peak, p.Threshold = peak, threshold
 	loadTopology := func() json.RawMessage {
 		if m.pageTopology == nil {
@@ -172,12 +179,13 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, ste
 type reportAlertValue struct {
 	At          time.Time
 	Rule        string
+	Labels      map[string]string
 	Annotations map[string]string
 }
 
 // selectReportPeak reads samples ordered newest first. Every usable sample must share a unit
 // and a rule or metric identity before the maximum can describe the window.
-func selectReportPeak(alerts []reportAlertValue) (*pages.IncidentPeak, *pages.IncidentThreshold, bool) {
+func selectReportPeak(alerts []reportAlertValue, ruleExpr reportPageRule) (*pages.IncidentPeak, *pages.IncidentThreshold, bool) {
 	var latest, maximum reportAlertValue
 	var latestValue, maxValue float64
 	var rule, metric, unit string
@@ -207,7 +215,7 @@ func selectReportPeak(alerts []reportAlertValue) (*pages.IncidentPeak, *pages.In
 	}
 	if count == 0 {
 		for _, alert := range alerts {
-			if threshold := reportAlertThreshold(alert.Annotations); threshold != nil {
+			if threshold := reportAlertThreshold(alert, ruleExpr); threshold != nil {
 				return nil, threshold, false
 			}
 		}
@@ -220,7 +228,7 @@ func selectReportPeak(alerts []reportAlertValue) (*pages.IncidentPeak, *pages.In
 	}
 	name, unit := reportAlertMetric(selected.Annotations)
 	peak := &pages.IncidentPeak{Metric: name, Unit: unit, Value: value, At: selected.At.UTC().Format(time.RFC3339Nano)}
-	return peak, reportAlertThreshold(selected.Annotations), isWindowMaximum
+	return peak, reportAlertThreshold(selected, ruleExpr), isWindowMaximum
 }
 
 func reportAlertMetric(annotations map[string]string) (string, string) {
@@ -233,13 +241,33 @@ func reportAlertMetric(annotations map[string]string) (string, string) {
 	return pages.SafeText(name), unit
 }
 
-func reportAlertThreshold(annotations map[string]string) *pages.IncidentThreshold {
-	value, err := strconv.ParseFloat(annotations["threshold"], 64)
+func reportAlertThreshold(alert reportAlertValue, rule reportPageRule) *pages.IncidentThreshold {
+	value, err := strconv.ParseFloat(alert.Annotations["threshold"], 64)
 	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
 		return nil
 	}
-	name, unit := reportAlertMetric(annotations)
-	return &pages.IncidentThreshold{Metric: name, Unit: unit, Value: value}
+	name, unit := reportAlertMetric(alert.Annotations)
+	threshold := &pages.IncidentThreshold{Metric: name, Unit: unit, Value: value}
+	if rule.name != "" && rule.expr != "" && alert.Rule == rule.name {
+		scope := make(map[string]string)
+		hasObject := false
+		for key, val := range alert.Labels {
+			if val == "" || key == "alertname" || key == "severity" || key == "__name__" {
+				continue
+			}
+			object := incidents.IsObjectLabel(key)
+			// Rule-added routing labels are not selectors on the measured series.
+			if !object && !incidents.IsScopeLabel(key) && string(rule.labels[model.LabelName(key)]) == val {
+				continue
+			}
+			scope[key] = val
+			hasObject = hasObject || object
+		}
+		if hasObject {
+			threshold.RuleExpr, threshold.Scope = rule.expr, scope
+		}
+	}
+	return threshold
 }
 
 func buildReportPage(r Report, steps []agent.Step, title, object, language string, incidentEvents []reportEvent, p pages.ReportPage, peakIsWindowMaximum bool, loadTopology func() json.RawMessage) (pages.Document, pages.Snapshot, error) {
@@ -700,7 +728,7 @@ func (m *Module) reviewPage(ctx context.Context, tx pgx.Tx, r Report, user auth.
 	if err != nil || found {
 		return err
 	}
-	return m.publishReportPage(ctx, tx, r, steps, key, user.Username, &user.ID)
+	return m.publishReportPage(ctx, tx, r, steps, key, user.Username, &user.ID, reportPageRule{})
 }
 
 // completePageSteps asks the existing agent reader for the original, masked result of the few
@@ -810,7 +838,7 @@ func (m *Module) BackfillPages(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			return m.publishReportPage(ctx, tx, report, steps, "finished", "system", nil)
+			return m.publishReportPage(ctx, tx, report, steps, "finished", "system", nil, reportPageRule{})
 		}); err != nil {
 			failures = errors.Join(failures, fmt.Errorf("backfill historical report %d: %w", id, err))
 		}

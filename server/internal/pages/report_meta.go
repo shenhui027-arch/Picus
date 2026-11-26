@@ -77,6 +77,8 @@ type IncidentPeak struct {
 type IncidentThreshold struct {
 	Metric, Unit string
 	Value        float64
+	RuleExpr     string
+	Scope        map[string]string
 }
 
 // ProcessFacts are the investigation's own numbers, shown in the process block, not as KPIs.

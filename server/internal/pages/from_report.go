@@ -9,6 +9,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/prometheus/prometheus/model/labels"
+	"github.com/prometheus/prometheus/promql/parser"
+
 	"picus/internal/config"
 	"picus/internal/redact"
 	"picus/internal/textutil"
@@ -147,7 +150,7 @@ func grafanaExploreURL(base string, source *config.ExploreRef, query string, win
 
 // reportMetricCharts turns the range queries the report cites into time-series charts, in the
 // order the report cites them. Each chart reads the stored query result, marks the incident
-// period, and draws the alert threshold when the query is the alerting metric. A query whose
+// period, and draws the alert threshold when the query matches the alerting signal. A query whose
 // result cannot be plotted (instant, truncated, fewer than two samples) stays evidence only.
 func reportMetricCharts(r ReportPage, sources map[string]Source, lang string) []Block {
 	var highlight json.RawMessage
@@ -200,7 +203,7 @@ func reportMetricCharts(r ReportPage, sources map[string]Source, lang string) []
 		if chart.Title == "" {
 			chart.TitleKey = "pages.panels.metricTrend"
 		}
-		if t := r.Threshold; t != nil && t.Metric != "" && identity.metric == t.Metric {
+		if t := r.Threshold; t != nil && t.matchesChart(query, identity.metric, list(data["series"])) {
 			chart.ThresholdRef = &Field{Ref: r.ReportRef, Pick: "metric_threshold", Unit: t.Unit}
 		}
 		charts = append(charts, chart)
@@ -217,6 +220,113 @@ func reportMetricCharts(r ReportPage, sources map[string]Source, lang string) []
 		charts[0].Cover = true
 	}
 	return charts
+}
+
+func (t IncidentThreshold) matchesChart(query, metric string, series []any) bool {
+	if t.RuleExpr == "" || len(t.Scope) == 0 || t.Metric != "" && t.Metric != metric {
+		return false
+	}
+	rule, err := parser.ParseExpr(t.RuleExpr)
+	if err != nil {
+		return false
+	}
+	comparison, ok := unwrapPromQL(rule).(*parser.BinaryExpr)
+	if !ok || !comparison.Op.IsComparisonOperator() || comparison.ReturnBool {
+		return false
+	}
+	// A filtering comparison against a number preserves the original vector's values.
+	signal := comparison.LHS
+	if promNumber(comparison.LHS, t.Value) {
+		signal = comparison.RHS
+	} else if !promNumber(comparison.RHS, t.Value) {
+		return false
+	}
+	if signal.Type() != parser.ValueTypeVector {
+		return false
+	}
+	chart, err := parser.ParseExpr(query)
+	if err != nil {
+		return false
+	}
+	for _, line := range series {
+		actual := labelsOf(record(line))
+		for key, value := range t.Scope {
+			if got, exists := actual[key]; exists && got != value {
+				return false
+			}
+		}
+	}
+	// Compare the full parsed expression, or its measured vector with the final alert
+	// comparison removed. The chart must pin the alert's labels in either case.
+	if !scopeReportSignal(chart, t.Scope, false) || !scopeReportSignal(signal, t.Scope, true) {
+		return false
+	}
+	return samePromExpression(chart, signal) || samePromExpression(chart, rule)
+}
+
+// scopeReportSignal checks the chart's exact selectors or specializes the rule to the alert's
+// group. Adding a selector is safe only through operators that evaluate that group independently.
+func scopeReportSignal(expr parser.Expr, scope map[string]string, specialize bool) bool {
+	valid, found := true, false
+	parser.Inspect(expr, func(node parser.Node, path []parser.Node) error {
+		switch n := node.(type) {
+		case *parser.AggregateExpr:
+			slices.Sort(n.Grouping)
+		case *parser.VectorSelector:
+			found = true
+			for key, value := range scope {
+				pinned := false
+				for _, matcher := range n.LabelMatchers {
+					if matcher.Name != key {
+						continue
+					}
+					if !matcher.Matches(value) {
+						valid = false
+						return nil
+					}
+					pinned = pinned || matcher.Type == labels.MatchEqual
+				}
+				if !pinned && (!specialize || !preservesAlertGroup(path, key)) {
+					valid = false
+					return nil
+				}
+				// Once the label is pinned, compatible matchers on it are redundant.
+				n.LabelMatchers = slices.DeleteFunc(n.LabelMatchers, func(m *labels.Matcher) bool { return m.Name == key })
+				n.LabelMatchers = append(n.LabelMatchers, &labels.Matcher{Type: labels.MatchEqual, Name: key, Value: value})
+			}
+		}
+		return nil
+	})
+	return valid && found
+}
+
+func preservesAlertGroup(path []parser.Node, key string) bool {
+	for _, node := range path {
+		switch n := node.(type) {
+		case *parser.AggregateExpr:
+			if n.Op == parser.COUNT_VALUES || slices.Contains(n.Grouping, key) == n.Without {
+				return false
+			}
+		case *parser.BinaryExpr:
+			if n.LHS.Type() == parser.ValueTypeVector && n.RHS.Type() == parser.ValueTypeVector {
+				m := n.VectorMatching
+				if m == nil || slices.Contains(m.MatchingLabels, key) != m.On {
+					return false
+				}
+			}
+		case *parser.Call:
+			switch n.Func.Name {
+			case "rate", "irate", "increase":
+			case "histogram_quantile":
+				if key == "le" {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // reportChartTitle names a chart by what the query measures and for whom: "frontend · P99 延迟",

@@ -220,24 +220,28 @@ type AlertRules interface {
 // before the queue starts; without it the opening window uses the default lead alone.
 func (m *Module) SetAlertRules(rules AlertRules) { m.rules = rules }
 
-// alertRule reads the effective Prometheus rule once for the opening window and signal.
-func (m *Module) alertRule(ctx context.Context, rule string) v1.AlertingRule {
+// alertRule reads the rule for the opening window and reports whether its name uniquely identifies it.
+func (m *Module) alertRule(ctx context.Context, rule string) (v1.AlertingRule, bool) {
 	if rule == "" || m.rules == nil {
-		return v1.AlertingRule{}
+		return v1.AlertingRule{}, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	groups, err := m.rules.AlertRules(ctx)
 	if err != nil {
 		m.log.Debug("read alert rules for investigation", "rule", rule, "error", err)
-		return v1.AlertingRule{}
+		return v1.AlertingRule{}, false
 	}
+	var first v1.AlertingRule
 	for _, group := range groups {
 		for _, raw := range group.Rules {
 			if r, ok := raw.(v1.AlertingRule); ok && r.Name == rule {
-				return r
+				if first.Name != "" {
+					return first, false
+				}
+				first = r
 			}
 		}
 	}
-	return v1.AlertingRule{}
+	return first, first.Name != ""
 }

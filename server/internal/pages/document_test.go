@@ -3,6 +3,7 @@ package pages
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -198,7 +199,7 @@ func TestFromReportChartsCitedRangeQueries(t *testing.T) {
 		Title: "调查报告", Headline: "node-1 负载升高", ReportRef: "report:1",
 		Refs:      []string{"E1", "E2", "E3", "E4", "E5"},
 		Period:    &Period{Start: "2026-11-26T01:20:00Z", End: "2026-11-26T01:40:00Z"},
-		Threshold: &IncidentThreshold{Metric: "node_load1", Value: 3},
+		Threshold: &IncidentThreshold{Metric: "node_load1", Value: 3, RuleExpr: "node_load1 > 3", Scope: map[string]string{"instance": "node-1"}},
 		Evidence: []EvidenceRow{
 			{Ref: "E1", Finding: "负载升高"}, {Ref: "E2", Finding: "同一查询"}, {Ref: "E3", Finding: "即时值"},
 			{Ref: "E4", Finding: "日志"}, {Ref: "E5", Finding: "内存"},
@@ -257,6 +258,67 @@ func TestFromReportChartsCitedRangeQueries(t *testing.T) {
 			!strings.Contains(panes, strings.ReplaceAll(want, `"`, `\"`)) {
 			t.Fatalf("chart %s Explore pane = %s", b.Key, panes)
 		}
+	}
+}
+
+func TestFromReportChartThresholdRequiresEquivalentAlertQuery(t *testing.T) {
+	const loadRule = `node_load1 > 4`
+	const histogramRule = `histogram_quantile(0.99, sum by (le, instance) (rate(http_request_duration_seconds_bucket[5m]))) > 4`
+	const p99 = `histogram_quantile(0.99, sum by (instance, le) (rate(http_request_duration_seconds_bucket{instance="node-1"}[5m])))`
+	for _, tc := range []struct {
+		name, rule, query string
+		line              bool
+	}{
+		{"scoped rule signal", loadRule, `node_load1{instance="node-1"}`, true},
+		{"scoped from rule regex", `node_load1{instance=~"node-.*"} > 4`, `node_load1{instance="node-1"}`, true},
+		{"exact rule expression", `node_load1{instance="node-1"} > 4`, `(node_load1{instance="node-1"}>4.0)`, true},
+		{"same metric on a comparison host", loadRule, `node_load1{instance="node-2"}`, false},
+		{"query leaves scope open", loadRule, `node_load1{instance=~"node-.*"}`, false},
+		{"rule unavailable", "", `node_load1{instance="node-1"}`, false},
+		{"threshold differs from rule", `node_load1 > 5`, `node_load1{instance="node-1"}`, false},
+		{"same histogram transform", histogramRule, p99, true},
+		{"same buckets but different quantile", histogramRule, strings.Replace(p99, "0.99", "0.95", 1), false},
+		{"different rate window", histogramRule, strings.Replace(p99, "[5m]", "[1m]", 1), false},
+		{"different aggregation", histogramRule, strings.Replace(p99, "sum by", "avg by", 1), false},
+		{"rule aggregates across hosts", strings.Replace(histogramRule, "le, instance", "le", 1), strings.Replace(p99, "instance, le", "le", 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page := ReportPage{
+				ReportRef: "report:1",
+				Evidence:  []EvidenceRow{{Ref: "E1"}},
+				Threshold: &IncidentThreshold{Value: 4, RuleExpr: tc.rule, Scope: map[string]string{"instance": "node-1"}},
+			}
+			sources := map[string]Source{
+				"report:1": testSource("report", `{"metric_threshold":4}`),
+				"E1": testSource("query_promql", fmt.Sprintf(
+					`{"query":%q,"mode":"range","series":[{"samples":[[1000,3],[2000,5]]}]}`, tc.query)),
+			}
+			doc := FromReport(page, sources, "en", false)
+			snapshot, err := Resolve(doc, "en", sources)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire, err := json.Marshal(snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var published Snapshot
+			if err := json.Unmarshal(wire, &published); err != nil {
+				t.Fatal(err)
+			}
+			for _, b := range published.Blocks {
+				if b.Type == "chart" {
+					data := record(b.Data)
+					threshold, hasLine := data["threshold"]
+					if b.State != "ok" || len(list(data["series"])) == 0 ||
+						hasLine != tc.line || hasLine && record(threshold)["value"] != float64(4) {
+						t.Fatalf("unexpected published chart: %+v", b)
+					}
+					return
+				}
+			}
+			t.Fatal("the evidence curve was dropped")
+		})
 	}
 }
 

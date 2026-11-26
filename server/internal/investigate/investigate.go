@@ -573,6 +573,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	var session *steerSession
 	var late []SteerNote
 	var pageSteps []agent.Step
+	var pageRule reportPageRule
 	defer func() {
 		if f.runID == nil {
 			f.durationMS = time.Since(started).Milliseconds()
@@ -643,7 +644,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 					if report.RequestedBy != "" {
 						actor = report.RequestedBy
 					}
-					if err := m.publishReportPage(saveCtx, tx, report, pageSteps, "finished", actor, nil); err != nil {
+					if err := m.publishReportPage(saveCtx, tx, report, pageSteps, "finished", actor, nil, pageRule); err != nil {
 						return err
 					}
 				}
@@ -772,7 +773,10 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			}
 		}
 	}
-	rule := m.alertRule(ctx, cmp.Or(detail.Incident.Rule, detail.Incident.Labels["alertname"]))
+	rule, uniqueRule := m.alertRule(ctx, cmp.Or(detail.Incident.Rule, detail.Incident.Labels["alertname"]))
+	if uniqueRule {
+		pageRule = reportPageRule{name: rule.Name, expr: rule.Query, labels: rule.Labels}
+	}
 	var tcpPrefetch []agent.Prefetch
 	if base == nil && m.tcpTargets != nil {
 		tcpPrefetch = m.transportPrefetch(ctx, detail.Incident, rule.Query, transportFaultStart(detail, time.Duration(rule.Duration*float64(time.Second))))

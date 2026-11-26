@@ -150,7 +150,7 @@ func TestReportPageAlertValue(t *testing.T) {
 	t.Run("selection and rendering", func(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				p, threshold, isWindowMaximum := selectReportPeak(tc.alerts)
+				p, threshold, isWindowMaximum := selectReportPeak(tc.alerts, reportPageRule{})
 				r := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview}
 				_, snapshot, err := buildReportPage(r, nil, "请求延迟", "", "zh-CN", nil, pages.ReportPage{Peak: p, Threshold: threshold}, isWindowMaximum, nil)
 				if err != nil {
@@ -656,6 +656,48 @@ func TestReportPagePublishesStoredTopologyAndIncidentFacts(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReportPageChartThresholdUsesSelectedAlertScope(t *testing.T) {
+	start := time.Date(2026, 11, 26, 1, 0, 0, 0, time.UTC)
+	sample := func(at time.Time, instance, value string) reportAlertValue {
+		return reportAlertValue{
+			At: at, Rule: "HighLoad",
+			Labels:      map[string]string{"instance": instance, "job": "node", "alertname": "HighLoad", "severity": "warning"},
+			Annotations: map[string]string{"metric": "node_load1", "peak": value, "threshold": "4", "unit": "count"},
+		}
+	}
+	rule := reportPageRule{name: "HighLoad", expr: "node_load1 > 4"}
+	peak, threshold, maximum := selectReportPeak([]reportAlertValue{
+		sample(start.Add(time.Minute), "node-2", "5"), sample(start, "node-1", "7"),
+	}, rule)
+	report := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview}
+	var steps []agent.Step
+	for i, instance := range []string{"node-1", "node-2"} {
+		ref := fmt.Sprintf("E%d", i+1)
+		query := fmt.Sprintf(`node_load1{job="node",instance=%q}`, instance)
+		steps = append(steps, agent.Step{Ref: ref, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK,
+			Result: fmt.Sprintf(`{"query":%q,"mode":"range","series":[{"labels":{"instance":%q},"samples":[[1000,2],[2000,7]]}]}`, query, instance)})
+		report.Evidence = append(report.Evidence, Evidence{Ref: ref, Tool: "query_promql"})
+	}
+	_, snapshot, err := buildReportPage(report, steps, "High load", "node-1", "en", nil,
+		pages.ReportPage{Peak: peak, Threshold: threshold}, maximum, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	charts := 0
+	for _, block := range snapshot.Blocks {
+		if block.Type == "chart" {
+			charts++
+			_, hasLine := block.Data.(map[string]any)["threshold"]
+			if block.State != "ok" || hasLine != (block.Key == "metric-1") {
+				t.Fatalf("unexpected chart for selected alert: %+v", block)
+			}
+		}
+	}
+	if charts != 2 {
+		t.Fatalf("published %d charts, want both alert and comparison curves", charts)
 	}
 }
 
