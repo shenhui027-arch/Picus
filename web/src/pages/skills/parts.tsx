@@ -14,6 +14,18 @@ export function SourceTag({ source }: { source: Skill['source'] }) {
   return <Badge tone={source === 'builtin' ? 'neutral' : 'accent'}>{t(source)}</Badge>;
 }
 
+export function FromChangeBadge({ revision }: { revision?: number }) {
+  const { t } = useTranslation('skills', { keyPrefix: 'source' });
+  if (!revision || revision <= 0) return null;
+  return (
+    <Tooltip content={t('fromChangeHint')}>
+      <span tabIndex={0} className="relative z-10 inline-flex rounded">
+        <Badge tone="info">{t('fromChange')}</Badge>
+      </span>
+    </Tooltip>
+  );
+}
+
 /** Translates known built-in category names; custom categories show as written. */
 export function useCategoryLabel(): (category: string) => string {
   const { t } = useTranslation('skills');

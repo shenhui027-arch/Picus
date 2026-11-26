@@ -47,6 +47,8 @@ export const pages: Record<string, ComponentType> = {
   '/inspections': lazy(() => import('../pages/inspections/InspectionsPage').then(module => ({ default: module.InspectionsPage }))),
   '/approvals': lazy(() => import('../pages/actions/ApprovalsPage').then(module => ({ default: module.ApprovalsPage }))),
   '/skills/*': lazy(() => import('../pages/skills/SkillsPage').then(module => ({ default: module.SkillsPage }))),
+  '/change-skills/*': lazy(() => import('../pages/changeSkills/ChangeSkillsPage').then(module => ({ default: module.ChangeSkillsPage }))),
+  '/changes/*': lazy(() => import('../pages/changeSkills/ChangesRoutes').then(module => ({ default: module.ChangesRoutes }))),
   '/mcp': lazy(() => import('../pages/mcp/McpPage').then(module => ({ default: module.McpPage }))),
 
   '/knowledge/*': lazy(() => import('../pages/knowledge/KnowledgePage').then(module => ({ default: module.KnowledgePage }))),
