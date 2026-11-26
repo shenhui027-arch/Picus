@@ -572,7 +572,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	var f finished
 	var session *steerSession
 	var late []SteerNote
-	var pageSteps []agent.Step
+	var pageInputs reportPageInputs
 	var pageRule reportPageRule
 	defer func() {
 		if f.runID == nil {
@@ -644,7 +644,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 					if report.RequestedBy != "" {
 						actor = report.RequestedBy
 					}
-					if err := m.publishReportPage(saveCtx, tx, report, pageSteps, "finished", actor, nil, pageRule); err != nil {
+					if err := m.publishReportPage(saveCtx, tx, report, pageInputs, "finished", actor, nil, pageRule); err != nil {
 						return err
 					}
 				}
@@ -819,8 +819,9 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		base.supplement(&f.outcome, res, detail.Group, m.loc)
 		if m.pages != nil && reportPageStatus(f.status) {
 			pageCtx, done := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-			pageSteps = m.completePageSteps(pageCtx, steps, f.outcome)
+			pageInputs.steps = m.completePageSteps(pageCtx, steps, f.outcome)
 			done()
+			pageInputs.charts = m.reportChartSources(context.WithoutCancel(ctx), f.evidence, pageInputs.steps, reportID)
 		}
 		finalForSeen := res.Final
 		if suggestOnly {

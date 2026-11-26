@@ -763,7 +763,9 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 	raw := list(data["series"])
 	var window [2]float64
 	var identity chartIdentity
-	if s.Kind == "query_promql" {
+	frozenProm := reportPromSource(s)
+	prom := s.Kind == "query_promql" || frozenProm
+	if prom {
 		identity = promChartIdentity(str(data["query"]))
 		window = rangeWindow(data)
 	}
@@ -810,12 +812,16 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 		}
 		// PromQL uses samples for the detailed stored result and points as its sample count.
 		points := samplesOf(list(row["samples"]))
-		if s.Kind != "query_promql" {
+		if !prom {
 			points = samplesOf(list(row["points"]))
 		}
-		capPoints := min(120, cmp.Or(b.Limit, 120))
+		maxPoints := 120
+		if frozenProm {
+			maxPoints = 241 // the telemetry default is at most 240 intervals plus the first point
+		}
+		capPoints := min(maxPoints, cmp.Or(b.Limit, maxPoints))
 		var sampled []sample
-		if s.Kind == "query_promql" {
+		if prom {
 			points, sampled = promSeriesSamples(points, list(row["data_gaps"]), capPoints)
 		} else {
 			sampled = sampleExtrema(points, capPoints)
@@ -823,6 +829,8 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 		// A range result samples across the window and keeps both endpoints.
 		if window[0] == 0 {
 			clipped = clipped || len(sampled) < len(points) || count(row["points"]) > float64(len(points))
+		} else if frozenProm {
+			clipped = clipped || len(sampled) < len(points)
 		}
 		if !slices.ContainsFunc(sampled, func(p sample) bool { return p.value != nil }) {
 			continue

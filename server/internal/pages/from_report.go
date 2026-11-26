@@ -21,6 +21,7 @@ import (
 // It is assembled by the investigation service, with no model-authored page structure.
 type ReportPage struct {
 	Title, Headline, Conclusion, Status, LegacyRefutation              string
+	Object, AlertName                                                  string
 	ReportRef, IncidentRef, CandidatesRef, TopologyRef, TopologyCenter string
 	Refs                                                               []string
 	TimelineRefs                                                       []string
@@ -72,9 +73,13 @@ func literalReportTitle(title string) string {
 	return strings.NewReplacer("{{", "｛｛", "}}", "｝｝").Replace(title)
 }
 
-// reportChartLimit is how many metric charts a report shows: enough for the signal that fired and
+// ReportChartLimit is how many metric charts a report shows: enough for the signal that fired and
 // the one or two that explain it, few enough to stay on the first screen.
-const reportChartLimit = 3
+const ReportChartLimit = 3
+
+func reportPromSource(s Source) bool {
+	return s.Kind == "platform" && strings.HasPrefix(s.Ref, "prom:")
+}
 
 func reportPromRange(s Source) map[string]any {
 	if s.Kind != "query_promql" || s.State == "error" || s.Truncated || s.Forbidden || s.Expired {
@@ -149,7 +154,7 @@ func grafanaExploreURL(base string, source *config.ExploreRef, query string, win
 }
 
 // reportMetricCharts turns the range queries the report cites into time-series charts, in the
-// order the report cites them. Each chart reads the stored query result, marks the incident
+// order the report cites them. Each chart reads the publication-time samples, marks the incident
 // period, and draws the alert threshold when the query matches the alerting signal. A query whose
 // result cannot be plotted (instant, truncated, fewer than two samples) stays evidence only.
 func reportMetricCharts(r ReportPage, sources map[string]Source, lang string) []Block {
@@ -167,25 +172,19 @@ func reportMetricCharts(r ReportPage, sources map[string]Source, lang string) []
 		source := sources[row.Ref]
 		data := reportPromRange(source)
 		query := str(data["query"])
-		if data == nil || seen[query] {
+		ref := "prom:" + row.Ref
+		frozen := sources[ref]
+		if data == nil || seen[query] || frozen.Kind != "platform" {
 			continue
 		}
-		plottable := slices.ContainsFunc(list(data["series"]), func(line any) bool {
-			observed := 0
-			for _, point := range samplesOf(list(record(line)["samples"])) {
-				if point.value != nil {
-					observed++
-				}
-			}
-			return observed >= 2
-		})
-		if !plottable {
+		var fetched map[string]any
+		if json.Unmarshal(frozen.Result, &fetched) != nil || len(list(fetched["series"])) == 0 {
 			continue
 		}
 		seen[query] = true
 		chart := Block{
 			Type: "chart", Kind: "line", Key: fmt.Sprintf("metric-%d", len(charts)+1),
-			Ref: row.Ref, Pick: "series", Highlight: highlight,
+			Ref: ref, Pick: "series", Highlight: highlight,
 		}
 		if masked, _ := redact.String(query); masked == query && !strings.Contains(query, redact.Placeholder) {
 			window := rangeWindow(data)
@@ -203,11 +202,11 @@ func reportMetricCharts(r ReportPage, sources map[string]Source, lang string) []
 		if chart.Title == "" {
 			chart.TitleKey = "pages.panels.metricTrend"
 		}
-		if t := r.Threshold; t != nil && t.matchesChart(query, identity.metric, list(data["series"])) {
+		if t := r.Threshold; t != nil && t.matchesChart(query, identity.metric, list(fetched["series"])) {
 			chart.ThresholdRef = &Field{Ref: r.ReportRef, Pick: "metric_threshold", Unit: t.Unit}
 		}
 		charts = append(charts, chart)
-		if len(charts) == reportChartLimit {
+		if len(charts) == ReportChartLimit {
 			break
 		}
 	}
@@ -385,6 +384,19 @@ func FromReport(r ReportPage, sources map[string]Source, lang string, peakIsWind
 	title := summary
 	if title == "" {
 		title = copy(literalReportTitle(r.Conclusion), headerTitleLimit, refs)
+	}
+	if title == "" && r.Status == "inconclusive" {
+		suffix := reportText(lang, "未得出结论", "未得出結論", "No conclusion reached")
+		name := strings.TrimSpace(cmp.Or(r.AlertName, r.Title))
+		object := strings.TrimSpace(r.Object)
+		if name != object && !strings.HasPrefix(name, object+" ") && object != "" {
+			name = strings.TrimSpace(object + " " + name)
+		}
+		if name = copy(literalReportTitle(name), headerTitleLimit-len([]rune(suffix))-3, refs); name != "" {
+			title = name + " · " + suffix
+		} else {
+			title = suffix
+		}
 	}
 	if title == "" && r.ReportRef == "" {
 		title = copy(literalReportTitle(r.Title), headerTitleLimit, refs)

@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -14,8 +18,11 @@ import (
 	"picus/internal/agenttools"
 	"picus/internal/auth"
 	"picus/internal/config"
+	"picus/internal/datasources"
+	"picus/internal/httpapi"
 	"picus/internal/llm/llmtest"
 	"picus/internal/pages"
+	"picus/internal/telemetry"
 	"picus/internal/topology"
 )
 
@@ -152,7 +159,7 @@ func TestReportPageAlertValue(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				p, threshold, isWindowMaximum := selectReportPeak(tc.alerts, reportPageRule{})
 				r := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview}
-				_, snapshot, err := buildReportPage(r, nil, "请求延迟", "", "zh-CN", nil, pages.ReportPage{Peak: p, Threshold: threshold}, isWindowMaximum, nil)
+				_, snapshot, err := buildReportPage(r, nil, "请求延迟", "", "zh-CN", nil, pages.ReportPage{Peak: p, Threshold: threshold}, isWindowMaximum, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -264,7 +271,7 @@ func TestReportPageUsesMaskedFactsAndRetainsLegacyCopy(t *testing.T) {
 		Peak:            &pages.IncidentPeak{Metric: "连接数", Value: 42, At: now.Format(time.RFC3339Nano)},
 		Threshold:       &pages.IncidentThreshold{Metric: "连接数", Value: threshold},
 	}
-	doc, snapshot, err := buildReportPage(r, steps, "数据库连接告警", "db", "zh-CN", []reportEvent{{At: now, Kind: "alert"}}, facts, true, nil)
+	doc, snapshot, err := buildReportPage(r, steps, "数据库连接告警", "db", "zh-CN", []reportEvent{{At: now, Kind: "alert"}}, facts, true, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +312,7 @@ func TestReportPageGapCountUsesOnlySavedReportGaps(t *testing.T) {
 		ID: 2, IncidentID: 5, Status: StatusInconclusive,
 		Gaps: []string{"没有内存曲线"}, SystemGaps: []Gap{{Code: "tools_missing"}},
 	}
-	doc, snapshot, err := buildReportPage(r, nil, "数据库连接告警", "db", "zh-CN", nil, pages.ReportPage{}, false, nil)
+	doc, snapshot, err := buildReportPage(r, nil, "数据库连接告警", "db", "zh-CN", nil, pages.ReportPage{}, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +428,7 @@ func TestReportPageLogEvidenceState(t *testing.T) {
 			finding := payload.Lines[0].Line
 			r := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview, RootCause: "日志核验",
 				Evidence: []Evidence{{Ref: step.Ref, Tool: tool.Name, Finding: finding}}}
-			_, snapshot, err := buildReportPage(r, []agent.Step{step}, "日志核验", "checkout", "zh-CN", nil, pages.ReportPage{}, false, nil)
+			_, snapshot, err := buildReportPage(r, []agent.Step{step}, "日志核验", "checkout", "zh-CN", nil, pages.ReportPage{}, false, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -452,7 +459,7 @@ func TestReportPagePreservesEvidenceStatesAndLongTextWithinDocumentBudget(t *tes
 	for range 8 {
 		r.Actions = append(r.Actions, Action{Title: action, Kind: "readonly"})
 	}
-	doc, snapshot, err := buildReportPage(r, steps, "上游请求失败", "", "zh-CN", nil, pages.ReportPage{}, false, nil)
+	doc, snapshot, err := buildReportPage(r, steps, "上游请求失败", "", "zh-CN", nil, pages.ReportPage{}, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -491,7 +498,7 @@ func TestReportPageFreezesVerdictAndZeroGaps(t *testing.T) {
 		{StatusRejected, "", "主动探测流量符合预期", "no_fault"},
 	} {
 		_, snapshot, err := buildReportPage(Report{ID: 2, IncidentID: 5, Status: tc.status, RootCause: tc.root, NoFault: tc.noFault},
-			nil, "数据库连接告警", "db", "zh-CN", nil, pages.ReportPage{}, false, nil)
+			nil, "数据库连接告警", "db", "zh-CN", nil, pages.ReportPage{}, false, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -516,7 +523,7 @@ func TestReportPageUsesWalkedTopologyWhenCentreIsNotTheObject(t *testing.T) {
 	doc, snapshot, err := buildReportPage(r, []agent.Step{step}, "消息队列不可用", "node-1", "zh-CN", nil, pages.ReportPage{}, false, func() json.RawMessage {
 		t.Fatal("a usable tool result must take precedence over the platform lookup")
 		return nil
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -674,15 +681,18 @@ func TestReportPageChartThresholdUsesSelectedAlertScope(t *testing.T) {
 	}, rule)
 	report := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview}
 	var steps []agent.Step
+	sources := make(map[string]pages.Source)
 	for i, instance := range []string{"node-1", "node-2"} {
 		ref := fmt.Sprintf("E%d", i+1)
 		query := fmt.Sprintf(`node_load1{job="node",instance=%q}`, instance)
 		steps = append(steps, agent.Step{Ref: ref, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK,
-			Result: fmt.Sprintf(`{"query":%q,"mode":"range","series":[{"labels":{"instance":%q},"samples":[[1000,2],[2000,7]]}]}`, query, instance)})
+			Result: fmt.Sprintf(`{"query":%q,"mode":"range"}`, query)})
+		sources["prom:"+ref] = pages.Source{Kind: "platform", MinRole: "viewer",
+			Result: json.RawMessage(fmt.Sprintf(`{"series":[{"labels":{"instance":%q},"samples":[[1000,2],[2000,7]]}]}`, instance))}
 		report.Evidence = append(report.Evidence, Evidence{Ref: ref, Tool: "query_promql"})
 	}
 	_, snapshot, err := buildReportPage(report, steps, "High load", "node-1", "en", nil,
-		pages.ReportPage{Peak: peak, Threshold: threshold}, maximum, nil)
+		pages.ReportPage{Peak: peak, Threshold: threshold}, maximum, nil, sources)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -706,7 +716,7 @@ func TestReportPageUsesCitedSeriesPeak(t *testing.T) {
 		Result: `{"query":"node_memory_MemAvailable_bytes","mode":"range","series":[{"points":40,"max":100,"samples":[[1,70],[40,80]]}]}`}
 	report := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview,
 		Evidence: []Evidence{{Ref: "E1", Tool: "query_promql", Finding: "已查询内存"}}}
-	_, snapshot, err := buildReportPage(report, []agent.Step{step}, "内存告警", "", "en", nil, pages.ReportPage{}, false, nil)
+	_, snapshot, err := buildReportPage(report, []agent.Step{step}, "内存告警", "", "en", nil, pages.ReportPage{}, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -721,4 +731,175 @@ func TestReportPageUsesCitedSeriesPeak(t *testing.T) {
 		}
 	}
 	t.Fatal("missing observed peak")
+}
+
+func TestReportPageFetchesAndFreezesCitedPrometheusSamples(t *testing.T) {
+	start := time.Date(2026, 11, 26, 1, 0, 0, 0, time.UTC)
+	end := start.Add(203 * 15 * time.Second)
+	window := fmt.Sprintf(`,"window":{"start":%q,"end":%q}`, start.Format(time.RFC3339), end.Format(time.RFC3339))
+	calls := make(chan url.Values, 8)
+	queryP99 := `histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))`
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/api/v1/query_range" || req.ParseForm() != nil {
+			t.Errorf("unexpected Prometheus request: %s", req.URL)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		calls <- req.Form
+		w.Header().Set("Content-Type", "application/json")
+		if req.Form.Get("query") == "broken_metric" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"status":"error","errorType":"unavailable","error":"offline"}`)
+			return
+		}
+		var matrix []any
+		if req.Form.Get("query") == queryP99 {
+			points := make([][2]any, 204)
+			for i := range points {
+				points[i] = [2]any{start.Unix() + int64(i)*15, fmt.Sprint(i)}
+			}
+			matrix = append(matrix, map[string]any{"metric": map[string]string{"service": "checkout"}, "values": points})
+		} else {
+			matrix = []any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": "matrix", "result": matrix}})
+	}))
+	t.Cleanup(prom.Close)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := config.Config{Components: []config.Component{{Name: "Prometheus", URL: prom.URL}}}
+	sources := datasources.New(nil, nil, cfg, log)
+	metrics := telemetry.New(cfg, log)
+	metrics.UseSources(sources)
+	m := Module{api: httpapi.ReadOnly(metrics), pageSources: sources}
+	report := Report{ID: 124, IncidentID: 1, Status: StatusAwaitingReview, Headline: "Checkout latency rose"}
+	var steps []agent.Step
+	for i, q := range []string{`up{password="[REDACTED]"}`, "broken_metric", "broken_metric", "empty_metric", queryP99, "over_limit"} {
+		ref := fmt.Sprintf("E%d", i+1)
+		fields := window
+		if q == "empty_metric" || q == queryP99 {
+			fields = ""
+		}
+		source := ""
+		if q == queryP99 {
+			source = sources.Source("Prometheus").Label
+		}
+		span := &agent.Span{Start: start, End: end}
+		if q == "broken_metric" {
+			span = &agent.Span{Start: start.Add(-time.Hour), End: end}
+		}
+		steps = append(steps, agent.Step{Ref: ref, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Span: span,
+			Result: fmt.Sprintf(`{"query":%q,"source":%q,"mode":"range","step_seconds":15,"series":[{"points":204,"first":0,"last":203,"max":203}]%s}`, q, source, fields)})
+		report.Evidence = append(report.Evidence, Evidence{Ref: ref, Tool: "query_promql"})
+	}
+	slices.Reverse(steps)
+	charts := m.reportChartSources(context.Background(), report.Evidence, steps, report.ID)
+	if len(calls) != 3 || len(charts) != 1 || charts["prom:E5"].MinRole != "viewer" {
+		t.Fatalf("Prometheus calls = %d, chart sources = %v", len(calls), charts)
+	}
+	for _, query := range []string{"broken_metric", "empty_metric", queryP99} {
+		params := <-calls
+		if params.Get("query") != query || params.Get("start") != fmt.Sprint(start.Unix()) ||
+			params.Get("end") != fmt.Sprint(end.Unix()) || params.Get("step") != "15" {
+			t.Fatalf("unexpected replay parameters for %s: %v", query, params)
+		}
+	}
+	_, snapshot, err := buildReportPage(report, steps, "High latency", "checkout", "en", nil, pages.ReportPage{}, false, nil, charts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frozen := decode[pages.Snapshot](t, wire)
+	var plotted []pages.ResolvedBlock
+	for _, b := range frozen.Blocks {
+		if b.Type == "chart" {
+			plotted = append(plotted, b)
+		}
+	}
+	if len(plotted) != 1 || plotted[0].State != "ok" || !slices.Contains(plotted[0].Refs, "prom:E5") {
+		t.Fatalf("unexpected frozen charts: %+v", plotted)
+	}
+	line := plotted[0].Data.(map[string]any)["series"].([]any)[0].(map[string]any)
+	points := line["points"].([]any)
+	if len(points) != 204 || points[203].([]any)[1] != float64(203) {
+		t.Fatalf("frozen points = %d, want 204 with last value 203", len(points))
+	}
+}
+
+func TestReportPageUsesLocalizedInconclusiveTitle(t *testing.T) {
+	for _, tc := range []struct{ lang, title, alert, headline, want string }{
+		{"zh-CN", "请求超时", "", "", "checkout 请求超时 · 未得出结论"},
+		{"zh-TW", "", "ServiceHighLatency", "", "checkout ServiceHighLatency · 未得出結論"},
+		{"en", "checkout timed out", "", "", "checkout timed out · No conclusion reached"},
+		{"en", "Timeout", "", "Saved headline", "Saved headline"},
+	} {
+		t.Run(tc.lang+tc.headline, func(t *testing.T) {
+			report := Report{ID: 125, IncidentID: 1, Status: StatusInconclusive, ReasonCode: "token_budget", Headline: tc.headline}
+			_, snapshot, err := buildReportPage(report, nil, tc.title, "checkout", tc.lang, nil, pages.ReportPage{AlertName: tc.alert}, false, nil, nil)
+			if err != nil || snapshot.Header.Title != tc.want {
+				t.Fatalf("title = %q, error = %v, want %q", snapshot.Header.Title, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRepublishReportPreservesReview(t *testing.T) {
+	setup(t, nil)
+	testModule.SetPages(pages.New(testPool, testModule.log, 180, 20))
+	t.Cleanup(func() { testModule.SetPages(nil) })
+	ctx := context.Background()
+	var incidentID, reportID, runID int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at)
+		VALUES ('report-republish', 'High load', 'P2', 'firing', now() - interval '1 hour', now()) RETURNING id`).Scan(&incidentID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO agent_runs (kind, status) VALUES ('investigation', 'completed') RETURNING id`).Scan(&runID); err != nil {
+		t.Fatal(err)
+	}
+	const result = `{"query":"node_load1","mode":"range","window":{"start":"2026-11-26T01:00:00Z","end":"2026-11-26T01:01:00Z"},"step_seconds":60,"series":[{"points":2,"max":7}]}`
+	if _, err := testPool.Exec(ctx, `INSERT INTO agent_steps (run_id, seq, kind, name, result, status, ref, started_at)
+		VALUES ($1, 1, 'tool', 'query_promql', $2, 'ok', 'E1', now())`, runID, result); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, run_id, trigger, status, root_cause, evidence, finished_at, reviewed_at, reviewed_by_name, review_note)
+		VALUES ($1, $2, 'manual', 'confirmed', 'load spike', '[{"ref":"E1","tool":"query_promql","finding":"load rose"}]',
+			now() - interval '10 minutes', now(), 'Original reviewer', 'review note') RETURNING id`, incidentID, runID).Scan(&reportID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testModule.BackfillPages(ctx); err != nil {
+		t.Fatal(err)
+	}
+	oldAPI := testModule.api
+	t.Cleanup(func() { testModule.api = oldAPI })
+	testModule.api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/telemetry/metrics/query_range" || r.URL.Query().Get("query") != "node_load1" {
+			t.Errorf("unexpected republish read: %s", r.URL)
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"items":[{"points":[[1795654800000,5],[1795654860000,7]]}]}`)
+	})
+	path := fmt.Sprintf("/api/v1/investigations/%d/republish", reportID)
+	if status, raw := api(t, "operator", http.MethodPost, path, nil); status != http.StatusForbidden {
+		t.Fatalf("operator republish: %d %s", status, raw)
+	}
+	if status, raw := api(t, "admin", http.MethodPost, path, nil); status != http.StatusNoContent {
+		t.Fatalf("admin republish: %d %s", status, raw)
+	}
+	var preserved bool
+	if err := testPool.QueryRow(ctx, `SELECT p.current_version = 2 AND p.status = 'confirmed' AND old.status = 'confirmed' AND v.status = 'confirmed'
+		AND r.status = 'confirmed' AND r.reviewed_by_name = 'Original reviewer' AND r.review_note = 'review note'
+		AND v.resolved->'header'->>'confirmed_by' = r.reviewed_by_name
+		AND (v.resolved->'header'->>'confirmed_at')::timestamptz = r.reviewed_at
+		AND old.resolved::jsonb->'header' = v.resolved::jsonb->'header'
+		AND NOT jsonb_path_exists(old.resolved::jsonb, '$.blocks[*] ? (@.type == "chart")')
+		AND jsonb_path_exists(v.resolved::jsonb, '$.blocks[*] ? (@.type == "chart").data.series[*].points[*]')
+		FROM investigation_reports r JOIN pages p ON p.source_type = 'report' AND p.source_id = r.id
+		JOIN page_versions old ON old.page_id = p.id AND old.version = 1
+		JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
+		WHERE r.id = $1`, reportID).Scan(&preserved); err != nil || !preserved {
+		t.Fatalf("republish did not preserve review or create a new version: %v, %v", preserved, err)
+	}
 }

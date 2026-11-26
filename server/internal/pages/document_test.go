@@ -212,6 +212,8 @@ func TestFromReportChartsCitedRangeQueries(t *testing.T) {
 		"E4":       testSource("query_logql", `{}`),
 		"E5":       testSource("query_promql", rangeResult(`node_memory_MemAvailable_bytes`)),
 		"report:1": testSource("report", `{"metric_threshold":3}`),
+		"prom:E1":  testSource("platform", rangeResult(`node_load1{instance=\"node-1\"}`)),
+		"prom:E5":  testSource("platform", rangeResult(`node_memory_MemAvailable_bytes`)),
 	}
 	doc := FromReport(r, sources, "zh-CN", false)
 	var charts []Block
@@ -220,7 +222,7 @@ func TestFromReportChartsCitedRangeQueries(t *testing.T) {
 			charts = append(charts, b)
 		}
 	}
-	if len(charts) != 2 || charts[0].Ref != "E1" || charts[1].Ref != "E5" {
+	if len(charts) != 2 || charts[0].Ref != "prom:E1" || charts[1].Ref != "prom:E5" {
 		t.Fatalf("charts = %+v", charts)
 	}
 	if charts[0].Title != "node-1 · node_load1" || charts[0].ThresholdRef == nil || charts[1].ThresholdRef != nil {
@@ -290,8 +292,8 @@ func TestFromReportChartThresholdRequiresEquivalentAlertQuery(t *testing.T) {
 			}
 			sources := map[string]Source{
 				"report:1": testSource("report", `{"metric_threshold":4}`),
-				"E1": testSource("query_promql", fmt.Sprintf(
-					`{"query":%q,"mode":"range","series":[{"samples":[[1000,3],[2000,5]]}]}`, tc.query)),
+				"E1":       testSource("query_promql", fmt.Sprintf(`{"query":%q,"mode":"range"}`, tc.query)),
+				"prom:E1":  testSource("platform", `{"series":[{"samples":[[1000,3],[2000,5]]}]}`),
 			}
 			doc := FromReport(page, sources, "en", false)
 			snapshot, err := Resolve(doc, "en", sources)
@@ -367,7 +369,7 @@ func TestGrafanaExploreURL(t *testing.T) {
 	}
 }
 
-func TestReportChartOmitsExploreWhenQueryIsMasked(t *testing.T) {
+func TestReportChartRequiresPlatformSamples(t *testing.T) {
 	r := ReportPage{
 		ReportRef: "report:1", GrafanaURL: "https://grafana.example.com",
 		GrafanaSource: &config.ExploreRef{UID: "prod", Type: "prometheus", OrgID: 1},
@@ -383,8 +385,8 @@ func TestReportChartOmitsExploreWhenQueryIsMasked(t *testing.T) {
 		t.Fatal(err)
 	}
 	i := slices.IndexFunc(snapshot.Blocks, func(b ResolvedBlock) bool { return b.Type == "chart" })
-	if i < 0 || snapshot.Blocks[i].Data.(map[string]any)["explore_url"] != nil {
-		t.Fatalf("masked query chart = %+v", snapshot.Blocks)
+	if i >= 0 {
+		t.Fatalf("unexpected chart using archived tool samples: %+v", snapshot.Blocks[i])
 	}
 }
 
