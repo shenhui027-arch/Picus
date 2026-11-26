@@ -7,19 +7,15 @@ import (
 	"syscall"
 )
 
-// limitWorker caps the worker's memory. RLIMIT_DATA bounds the private writable memory the
-// process maps, which is where the Go heap and goroutine stacks live, so an allocation past it
-// fails and the runtime exits with "out of memory" instead of the host's OOM killer picking a
-// process. RLIMIT_AS does not fit Go: the runtime reserves a large range of address space up
-// front, and with a 1 GiB RLIMIT_AS the first 64 MiB allocation already fails. The soft limit
-// makes the garbage collector work hard before the hard one; a deep recursion hits the smaller
-// stack limit first.
+// limitWorker caps allocations with RLIMIT_DATA, which covers mmap (including the Go heap)
+// on Linux 4.7 and later. The parent's RSS monitor also covers older kernels. Leave room for
+// memory outside the Go runtime's soft limit, and cap the stack separately for deep recursion.
 func limitWorker() {
 	limit := &syscall.Rlimit{Cur: workerMemoryLimit, Max: workerMemoryLimit}
 	if err := syscall.Setrlimit(syscall.RLIMIT_DATA, limit); err != nil {
 		fmt.Fprintln(os.Stderr, "parse worker: set memory limit:", err)
 	}
-	debug.SetMemoryLimit(workerMemoryLimit / 2)
+	debug.SetMemoryLimit(workerMemoryLimit * 7 / 8)
 	debug.SetMaxStack(256 << 20)
 }
 
