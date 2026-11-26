@@ -273,9 +273,7 @@ function TemplateThumbnail({ entry }: { entry: ResolvedTemplateEntry }) {
         title={entry.title}
         summary={entry.summary}
         object={entry.template.key}
-        path={`${entry.template.blocks.length} ${t('templates.blocksUnit')}`}
         templateLabel={entry.title}
-        status="done"
         example={!entry.isPersonal && entry.template.example}
       />
     </div>

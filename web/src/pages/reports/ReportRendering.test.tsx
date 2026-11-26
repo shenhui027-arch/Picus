@@ -15,7 +15,6 @@ import { ReportExportDocument } from './ReportExportDocument';
 import { ReportsGalleryPage } from './ReportsGalleryPage';
 import { TemplateLibrary } from './TemplateLibrary';
 import { PageView } from './blocks/PageView';
-import { reportChartTheme } from './blocks/chart/reportChartTheme';
 import { prerenderSnapshotCharts } from './blocks/chart/ssrChart';
 import { buildOfflineHtml, formatExportFileName } from './exportHtml';
 import { buildVersionExportDoc } from './reportDoc';
@@ -410,41 +409,28 @@ it('renders the dual-axis template as a labeled two-color SVG example', () => {
     cover: ['signals'], example: true,
   }] });
   const html = render(<TemplateLibrary />, client);
-  const [errorColor, latencyColor] = reportChartTheme('screen-dark').colors.categorical;
   expect(html).toContain('Error rate and latency');
   expect(html).toContain(i18n.t('reports:templates.exampleBadge'));
 
-  const chart = [...html.matchAll(/<svg\b[^>]*>[\s\S]*?<\/svg>/g)]
-    .find(([markup]) => markup.includes('report-chart-grid'));
-  const svg = chart?.[0] ?? '';
-  const afterSvg = html.slice((chart?.index ?? html.length) + svg.length);
-  const legendMarkup = afterSvg.match(/^<div\b[^>]*>[\s\S]*?<\/div>/)?.[0] ?? '';
-  const legend = [...legendMarkup.matchAll(
-    /<span\b[^>]*style="background-color:([^"]+)"[^>]*><\/span><span\b[^>]*>(order-api \((?:%|ms)\))<\/span>/g,
+  // The cover draws both series as bare lines, each in its own colour and each inside the canvas.
+  const svg = html.match(/<svg\b[^>]*viewBox="0 0 280 (\d+)"[^>]*>[\s\S]*?<\/svg>/);
+  const height = Number(svg?.[1]);
+  const series = [...(svg?.[0] ?? '').matchAll(/<path\b[^>]*\bd="([^"]+)"[^>]*fill="none"[^>]*stroke="([^"]+)"/g)];
+  expect(series.map(([, , color]) => color)).toEqual(['var(--chart-cat-1)', 'var(--chart-cat-2)']);
+  for (const [, path] of series) {
+    const ys = [...path.matchAll(/[ML]\d+(?:\.\d+)? (\d+(?:\.\d+)?)/g)].map(([, y]) => Number(y));
+    expect(ys.length).toBeGreaterThan(1);
+    expect(Math.min(...ys)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(height);
+  }
+
+  const legend = [...html.matchAll(
+    /<span\b[^>]*style="background:(var\(--chart-cat-\d\))"[^>]*><\/span><span\b[^>]*>(order-api \((?:%|ms)\))<\/span>/g,
   )];
   expect(legend.map(([, color, label]) => [label, color])).toEqual([
-    ['order-api (%)', errorColor],
-    ['order-api (ms)', latencyColor],
+    ['order-api (%)', 'var(--chart-cat-1)'],
+    ['order-api (ms)', 'var(--chart-cat-2)'],
   ]);
-
-  const series = [...svg.matchAll(/<path\b[^>]*\bd="([^"]+)"[^>]*stroke="([^"]+)"[^>]*stroke-width="2"/g)];
-  expect(series.map(([, , color]) => color)).toEqual([errorColor, latencyColor]);
-  expect(errorColor).not.toBe(latencyColor);
-
-  const gridY = [...svg.matchAll(/<line\b[^>]*class="report-chart-grid"[^>]*y1="([^"]+)"/g)]
-    .map(([, y]) => Number(y));
-  expect(gridY).toHaveLength(6);
-  const [errorTop, , errorBottom, latencyTop, , latencyBottom] = gridY;
-  expect(errorBottom).toBeLessThan(latencyTop);
-  const [errorY, latencyY] = series.map(([, path]) =>
-    [...path.matchAll(/[ML]\d+(?:\.\d+)? (\d+(?:\.\d+)?)/g)].map(([, y]) => Number(y)),
-  );
-  expect(errorY.length).toBeGreaterThan(1);
-  expect(latencyY.length).toBeGreaterThan(1);
-  expect(Math.min(...errorY)).toBeGreaterThanOrEqual(errorTop);
-  expect(Math.max(...errorY)).toBeLessThanOrEqual(errorBottom);
-  expect(Math.min(...latencyY)).toBeGreaterThanOrEqual(latencyTop);
-  expect(Math.max(...latencyY)).toBeLessThanOrEqual(latencyBottom);
 });
 
 it('shows a saved personal template with its base template title and locked slot count', () => {

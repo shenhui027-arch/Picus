@@ -13,7 +13,6 @@ import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useMe } from '../../lib/session';
 import {
-  Badge,
   Button,
   buttonClass,
   ConfirmDialog,
@@ -50,7 +49,7 @@ import {
   useRestorePage,
   type DeletedPageMemo,
 } from './api';
-import { CoverPreview } from './blocks/Thumbnails';
+import { cardActionsClass, CoverPreview, reportCardClass } from './blocks/Thumbnails';
 import { cleanReportConclusion, usePageLabels } from './labels';
 import { RestoreDeletedPopover, ShareDialog } from './ShareDialog';
 import { ReportLanguageBadge } from './ReportLanguageBadge';
@@ -96,19 +95,12 @@ function GalleryCard({
     item.visibility === 'platform'
       ? t('share.visibility.platform')
       : t('share.visibility.private');
-  const deleteLabel = item.can_delete
-    ? t('gallery.delete')
-    : item.kind === 'investigation' || item.kind === 'inspection'
-      ? t('gallery.deleteManagedBySource')
-      : t('gallery.deleteForbidden');
+  const statusLabel = item.status ? t(`table.values.${item.status}`, { defaultValue: '' }) : '';
+  const statusTone =
+    item.status === 'awaiting_review' ? 'bg-warn' : item.status === 'confirmed' ? 'bg-ok' : 'bg-dim';
 
   return (
-    <article
-      className={cx(
-        'group flex flex-col overflow-hidden rounded-[12px] border border-line bg-panel',
-        'transition-[border-color,box-shadow] motion-fast hover:border-line-strong hover:shadow-[0_10px_28px_-14px_rgba(0,0,0,0.7)] motion-reduce:transition-none',
-      )}
-    >
+    <article className={reportCardClass}>
       <CoverPreview
         cover={item.cover}
         title={title}
@@ -117,66 +109,60 @@ function GalleryCard({
         summary={summary}
         summaryKey={item.summary_key}
         object={item.object}
-        path={item.path}
         templateLabel={
           resolveLabel(item.template_title_key, item.template_title) ||
           (item.template_key ? t(`templates.titles.${item.template_key}`, { defaultValue: '' }) : '')
         }
         partial={item.partial}
-        status={item.status}
         kind={item.kind}
       />
 
-      <div className="flex flex-1 flex-col justify-end border-t border-line bg-panel px-3.5 py-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-dim">
-            <Badge tone="neutral">{t(`kinds.${item.kind}`, { defaultValue: item.kind })}</Badge>
-            <span className="rounded bg-panel-2 px-1.5 py-0.5 text-[11px] tabular-nums lining-nums text-muted">
-              {`v${item.current_version}`}
-            </span>
-            <ReportLanguageBadge language={item.language} />
-            <Tooltip content={visLabel}>
-              <span className="inline-flex shrink-0 items-center text-dim" aria-label={visLabel}>
-                {item.visibility === 'platform' ? (
-                  <Globe size={12} aria-hidden />
-                ) : (
-                  <Lock size={12} aria-hidden />
-                )}
-              </span>
-            </Tooltip>
-            <span aria-hidden>·</span>
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 pl-4 pr-2.5 text-[12px] leading-[16px] text-dim">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {statusLabel && (
+            <>
+              <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', statusTone)} />
+              <span className="truncate text-muted">{statusLabel}</span>
+              <span aria-hidden>·</span>
+            </>
+          )}
+          {item.current_version > 1 && (
+            <>
+              <span className="shrink-0 tabular-nums lining-nums">{`v${item.current_version}`}</span>
+              <span aria-hidden>·</span>
+            </>
+          )}
+          <span className="shrink-0 whitespace-nowrap">
             <Ago at={item.updated_at} timezone={timezone} />
-          </div>
+          </span>
+          <Tooltip content={visLabel}>
+            <span className="inline-flex shrink-0 items-center" aria-label={visLabel}>
+              {item.visibility === 'platform' ? <Globe size={12} aria-hidden /> : <Lock size={12} aria-hidden />}
+            </span>
+          </Tooltip>
+          <ReportLanguageBadge language={item.language} />
+        </div>
 
-          <div className="flex shrink-0 items-center gap-0.5">
-            {hasOrigin && (
-              <Tooltip content={t('gallery.openOrigin')}>
-                <Link
-                  to={item.open_path}
-                  aria-label={t('gallery.openOrigin')}
-                  className="inline-flex size-7 items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-panel-2 hover:text-fg"
-                >
-                  <ExternalLink size={14} aria-hidden />
-                </Link>
-              </Tooltip>
-            )}
-            <IconButton
-              label={t('gallery.share')}
-              onClick={() => onShare(item)}
-            >
-              <Share2 size={14} aria-hidden />
-            </IconButton>
-            <IconButton
-              label={deleteLabel}
-              tone="danger"
-              disabled={!item.can_delete}
-              onClick={() => {
-                if (item.can_delete) onDelete(item);
-              }}
-            >
+        <div className={cardActionsClass}>
+          {hasOrigin && (
+            <Tooltip content={t('gallery.openOrigin')}>
+              <Link
+                to={item.open_path}
+                aria-label={t('gallery.openOrigin')}
+                className="inline-flex size-7 items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+              >
+                <ExternalLink size={14} aria-hidden />
+              </Link>
+            </Tooltip>
+          )}
+          <IconButton label={t('gallery.share')} onClick={() => onShare(item)}>
+            <Share2 size={14} aria-hidden />
+          </IconButton>
+          {item.can_delete && (
+            <IconButton label={t('gallery.delete')} tone="danger" onClick={() => onDelete(item)}>
               <Trash2 size={14} aria-hidden />
             </IconButton>
-          </div>
+          )}
         </div>
       </div>
     </article>
@@ -191,10 +177,14 @@ function GallerySkeleton() {
           key={idx}
           className="animate-pulse overflow-hidden rounded-[12px] border border-line bg-panel motion-reduce:animate-none"
         >
-          <div className="h-[196px] bg-panel-2/60" />
-          <div className="flex items-center justify-between border-t border-line px-3.5 py-2.5">
-            <div className="h-4 w-32 rounded bg-panel-2/80" />
-            <div className="h-6 w-14 rounded bg-panel-2/60" />
+          <div className="flex h-[200px] flex-col gap-2.5 p-4">
+            <div className="h-3 w-24 rounded bg-panel-2" />
+            <div className="h-4 w-4/5 rounded bg-panel-2" />
+            <div className="h-4 w-3/5 rounded bg-panel-2" />
+            <div className="mt-auto h-12 rounded bg-panel-2/60" />
+          </div>
+          <div className="flex h-10 items-center px-4">
+            <div className="h-3 w-28 rounded bg-panel-2/80" />
           </div>
         </div>
       ))}

@@ -99,10 +99,8 @@ export function PageArtifactCard({ receipt }: { receipt: PageReceipt }) {
             summary={snapshot?.header?.summary || page.summary}
             summaryKey={snapshot?.header?.summary_key || page.summary_key}
             object={page.object}
-            path={receipt.path}
             templateLabel={templateLabel}
             partial={page.partial}
-            status={page.status}
             kind={page.kind}
           />
         ) : (
@@ -123,21 +121,9 @@ export function PageArtifactCard({ receipt }: { receipt: PageReceipt }) {
 
       <div className="flex flex-col gap-2 px-3.5 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <Link
-                to={receipt.path}
-                className="min-w-0 truncate text-[13.5px] font-semibold leading-5 text-fg hover:text-accent-fg hover:underline"
-              >
-                {title}
-              </Link>
-              <span className="shrink-0"><Badge tone="neutral">v{receipt.version}</Badge></span>
-            </div>
-            {templateLabel && (
-              <p className="m-0 mt-0.5 truncate text-[11px] text-dim">
-                {templateLabel}
-              </p>
-            )}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span className="shrink-0"><Badge tone="neutral">v{receipt.version}</Badge></span>
+            {templateLabel && <span className="min-w-0 truncate text-[11px] text-dim">{templateLabel}</span>}
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
