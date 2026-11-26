@@ -4,6 +4,7 @@ kind: middleware
 icon: database
 tier: data
 abbr: Pg
+aliases: [postgres]
 cluster: [replication]
 match:
   process: ["postgres", "postmaster"]

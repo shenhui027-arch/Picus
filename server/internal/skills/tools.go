@@ -21,14 +21,13 @@ import (
 const (
 	LoadToolName   = "load_skill"
 	maxListed      = 40 // skills named in the system prompt
-	catalogFull    = 12 // individual entries in an investigation, including the matched family's entries
 	maxSuggestions = 8  // names offered when a skill is not found
 )
 
 type catalogOrderKey struct{}
 
-// WithCatalogOrder lets an investigation put a family first using the same enabled skills the
-// source uses to build its catalog. The returned names get full descriptions in the given order.
+// WithCatalogOrder lets an investigation put related skills first using the same enabled skills
+// the source uses to build its catalog.
 func WithCatalogOrder(ctx context.Context, order func(map[string]Meta) []string) context.Context {
 	return context.WithValue(ctx, catalogOrderKey{}, order)
 }
@@ -134,42 +133,33 @@ func skillTools(ctx context.Context, c catalog, states map[string]state, run fun
 }
 
 func catalogNote(ctx context.Context, c catalog, names []string) string {
+	if order, ok := ctx.Value(catalogOrderKey{}).(func(map[string]Meta) []string); ok {
+		available := make(map[string]Meta, len(names))
+		for _, name := range names {
+			available[name] = c.skills[name].Meta
+		}
+		ordered := make([]string, 0, len(names))
+		listed := make(map[string]bool)
+		for _, name := range order(available) {
+			if _, ok := available[name]; ok && !listed[name] {
+				ordered = append(ordered, name)
+				listed[name] = true
+			}
+		}
+		for _, name := range names {
+			if !listed[name] {
+				ordered = append(ordered, name)
+			}
+		}
+		names = ordered
+	}
 	var note strings.Builder
 	note.WriteString(agent.SkillCatalogHeading)
-	order, routed := ctx.Value(catalogOrderKey{}).(func(map[string]Meta) []string)
-	if !routed {
-		for i, name := range names {
-			if i == maxListed {
-				fmt.Fprintf(&note, "\n（还有 %d 个技能没有列出，可以按名称用 load_skill 加载）", len(names)-maxListed)
-				break
-			}
-			fmt.Fprintf(&note, "\n- %s：%s", name, oneLine(c.skills[name].Meta.Description))
-		}
-		return note.String()
+	for _, name := range names[:min(len(names), maxListed)] {
+		fmt.Fprintf(&note, "\n- %s：%s", name, oneLine(c.skills[name].Meta.Description))
 	}
-	available := make(map[string]Meta, len(names))
-	for _, name := range names {
-		available[name] = c.skills[name].Meta
-	}
-	listed := make(map[string]bool)
-	for _, name := range order(available) {
-		if meta, ok := available[name]; ok && !listed[name] {
-			fmt.Fprintf(&note, "\n- %s：%s", name, oneLine(meta.Description))
-			listed[name] = true
-		}
-	}
-	var other []string
-	for _, name := range names {
-		if !listed[name] {
-			other = append(other, name)
-		}
-	}
-	individual := min(len(other), max(0, catalogFull-len(listed)))
-	for _, name := range other[:individual] {
-		fmt.Fprintf(&note, "\n- %s", name)
-	}
-	if overflow := other[individual:]; len(overflow) > 0 {
-		fmt.Fprintf(&note, "\n另有 %d 个：%s", len(overflow), strings.Join(overflow, "、"))
+	if overflow := len(names) - maxListed; overflow > 0 {
+		fmt.Fprintf(&note, "\n（还有 %d 个技能没有列出，可以按名称用 load_skill 加载）", overflow)
 	}
 	return note.String()
 }

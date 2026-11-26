@@ -15,10 +15,14 @@ func TestRouteSkills(t *testing.T) {
 		{Family: "alpha", Aliases: []string{"alpha-exporter"}, Alerts: []string{"AlphaDown", "SharedDown"},
 			Skills: []string{"general", "disabled", "missing", "specific", "fallback", "also-specific"}},
 		{Family: "beta", Aliases: []string{"beta-exporter"}, Alerts: []string{"SharedDown"}, Skills: []string{"beta-check"}},
+		{Family: "gamma"},
 	}
 	available := map[string]skills.Meta{
 		"general": {}, "specific": {Metadata: map[string]string{"picus-alerts": "Unrelated, Alpha*, [invalid"}},
 		"fallback": {}, "also-specific": {Metadata: map[string]string{"picus-alerts": "AlphaDow?"}}, "beta-check": {},
+		"alert-a": {Metadata: map[string]string{"picus-alerts": "AlphaDown, Generic*, SharedDown"}},
+		"alert-b": {Metadata: map[string]string{"picus-alerts": "GenericSlow, SharedDown"}},
+		"alert-c": {Metadata: map[string]string{"picus-alerts": "GenericSlow, SharedDown"}},
 	}
 	for _, test := range []struct {
 		name string
@@ -33,7 +37,13 @@ func TestRouteSkills(t *testing.T) {
 			SkillRoute{"alpha", []string{"general", "specific"}, "alias"}},
 		{"service family name", incidents.Incident{Service: " Beta "}, SkillRoute{"beta", []string{"beta-check"}, "alias"}},
 		{"conflicting aliases", incidents.Incident{Service: "alpha", Labels: map[string]string{"job": "beta-exporter"}}, SkillRoute{}},
-		{"conflicting rule packs", incidents.Incident{Rule: "SharedDown", Service: "beta"}, SkillRoute{}},
+		{"direct without a family", incidents.Incident{Labels: map[string]string{"alertname": "GenericSlow"}},
+			SkillRoute{"", []string{"alert-a", "alert-b"}, "skill_alerts"}},
+		{"direct with conflicting aliases", incidents.Incident{Rule: "GenericSlow", Service: "alpha", Labels: map[string]string{"job": "beta-exporter"}},
+			SkillRoute{"", []string{"alert-a", "alert-b"}, "skill_alerts"}},
+		{"direct with conflicting rule packs", incidents.Incident{Rule: "SharedDown", Service: "beta"},
+			SkillRoute{"", []string{"alert-a", "alert-b"}, "skill_alerts"}},
+		{"matched family without skills", incidents.Incident{Rule: "GenericSlow", Service: "gamma"}, SkillRoute{Family: "gamma", Reason: "alias"}},
 		{"only a substring matches", incidents.Incident{Service: "alpha-api"}, SkillRoute{}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -42,6 +52,15 @@ func TestRouteSkills(t *testing.T) {
 				t.Fatalf("route = %+v, want %+v", got, test.want)
 			}
 		})
+	}
+}
+
+func TestRouteSkillsPostgresAlias(t *testing.T) {
+	inc := incidents.Incident{Labels: map[string]string{"job": "postgres"}}
+	available := map[string]skills.Meta{"postgres-troubleshooting": {}}
+	got := routeSkills(inc, catalog.Active().Families(), available)
+	if got.Family != "postgresql" || got.Reason != "alias" || !slices.Equal(got.Skills, []string{"postgres-troubleshooting"}) {
+		t.Fatalf("postgres did not route through the PostgreSQL family alias: %+v", got)
 	}
 }
 

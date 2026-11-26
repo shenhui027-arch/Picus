@@ -15,9 +15,9 @@ import (
 
 // Skill routing (docs/设计/技能路由与工具搜索.md §1): the skills an investigation loads before its
 // first turn are picked from the alert by catalog rules alone, never by the model. The alert is
-// matched to a component family (its rule pack, then its name and aliases on the alert's labels);
-// the family's skills.yaml gives the candidates, and a skill whose metadata picus-alerts matches
-// the alert name goes first. Nothing here names a family, an alert or a skill.
+// matched to a component family (its rule pack, then its name and aliases on the alert's labels).
+// If a single family is matched, its skills.yaml gives the candidates and matching picus-alerts
+// metadata moves skills first. Otherwise matching metadata gives the candidates directly.
 
 // routeLimit bounds the skills loaded before the first turn.
 const routeLimit = 2
@@ -26,7 +26,7 @@ const routeLimit = 2
 type SkillRoute struct {
 	Family string   // matched component family, "" when none or ambiguous
 	Skills []string // at most routeLimit, enabled and present, in load order
-	Reason string   // how the family was matched, for the run record ("rule_pack", "alias", "")
+	Reason string   // match source for the run record ("rule_pack", "alias", "skill_alerts", "")
 }
 
 // routeSkills picks the skills for inc. families are the active catalog families; available are
@@ -53,7 +53,17 @@ func routeSkills(inc incidents.Incident, families []catalog.Family, available ma
 		matches, reason = aliasMatches, "alias"
 	}
 	if len(matches) != 1 {
-		return SkillRoute{}
+		var selected []string
+		for skill, meta := range available {
+			if matchesSkillAlert(meta, name) {
+				selected = append(selected, skill)
+			}
+		}
+		if len(selected) == 0 {
+			return SkillRoute{}
+		}
+		slices.Sort(selected)
+		return SkillRoute{Skills: selected[:min(len(selected), routeLimit)], Reason: "skill_alerts"}
 	}
 	family := matches[0]
 	var preferred, rest []string
@@ -62,16 +72,7 @@ func routeSkills(inc incidents.Incident, families []catalog.Family, available ma
 		if !ok {
 			continue
 		}
-		matched := false
-		if name != "" {
-			for pattern := range strings.SplitSeq(meta.Metadata["picus-alerts"], ",") {
-				if ok, _ := path.Match(strings.TrimSpace(pattern), name); ok {
-					matched = true
-					break
-				}
-			}
-		}
-		if matched {
+		if matchesSkillAlert(meta, name) {
 			preferred = append(preferred, skill)
 		} else {
 			rest = append(rest, skill)
@@ -79,6 +80,18 @@ func routeSkills(inc incidents.Incident, families []catalog.Family, available ma
 	}
 	selected := append(preferred, rest...)
 	return SkillRoute{Family: family.Family, Skills: selected[:min(len(selected), routeLimit)], Reason: reason}
+}
+
+func matchesSkillAlert(meta skills.Meta, name string) bool {
+	if name == "" {
+		return false
+	}
+	for pattern := range strings.SplitSeq(meta.Metadata["picus-alerts"], ",") {
+		if matched, _ := path.Match(strings.TrimSpace(pattern), name); matched {
+			return true
+		}
+	}
+	return false
 }
 
 // CollectTools uses the same enabled-skill snapshot for routing and the skill catalog in the prompt.
@@ -91,10 +104,10 @@ func CollectTools(ctx context.Context, toolbox agent.Toolbox, inc incidents.Inci
 		route = routeSkills(inc, families, available)
 		for _, family := range families {
 			if family.Family == route.Family {
-				return family.Skills
+				return slices.Concat(route.Skills, family.Skills)
 			}
 		}
-		return nil
+		return route.Skills
 	})
 	tools, notes, problems := toolbox.Collect(ctx)
 	if !hasCatalog || !slices.ContainsFunc(tools, func(tool agent.Tool) bool { return tool.Name == skills.LoadToolName }) {

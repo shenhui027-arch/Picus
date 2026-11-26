@@ -2,6 +2,7 @@
 name: service-error-rate
 description: "服务请求错误率上升、接口报错或 5xx 增多时，按部署和 span_name 比较 STATUS_CODE_ERROR、错误每秒与 RPS，找到起点及受影响接口。用新错误模板和 trace 核对最先报错的下游。主要异常是 P99 或平均耗时升高时，选 service-latency。"
 metadata:
+  picus-alerts: "ServiceHighErrorRate, ServiceErrorRateHigh, *ApiErrorRateHigh, *HighRequestErrorRate, *RequestErrorRateHigh, *High5xxRate, *5xxRateHigh"
   category: "服务"
   description.en: "For rising request error rates or 5xx, compare STATUS_CODE_ERROR, errors per second and RPS by deployment and span_name. Use log templates and traces to find affected routes and the first failing dependency. Use service-latency for higher P99 or mean latency."
   description.zh-TW: "服務請求錯誤率上升、端點出錯或 5xx 增加時，依部署和 span_name 比較 STATUS_CODE_ERROR、每秒錯誤數與 RPS，找出起點及受影響的端點。用新的錯誤範本與 trace 核對最先出錯的下游。主要異常是 P99 或平均耗時上升時，用 service-latency。"

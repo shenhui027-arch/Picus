@@ -2,6 +2,7 @@
 name: log-surge
 description: "日志行数、ERROR 或 WARN 模板突然增长，或日志存储膨胀时，比较等长的异常和基线窗口，按服务、级别和模板定位突增起点，抽样原文并对照请求量和错误率，区分重复打印、重试与请求失败。请求错误率告警选 service-error-rate，Loki 写入或索引故障选 loki-troubleshooting。"
 metadata:
+  picus-alerts: "*LogRateHigh, *LogVolumeHigh, *LogRateBreach"
   category: "日志"
   description.en: "For a surge in log lines or ERROR/WARN templates, compare equal windows by service, level and template. Sample lines and check traffic and errors for repeated logs or retries. Use service-error-rate for request failures and loki-troubleshooting for ingestion."
   description.zh-TW: "日誌行數、ERROR 或 WARN 範本突然增加，或日誌儲存量膨脹時，比較等長的異常和基準時段，依服務、層級和範本定位開始時間，抽樣原文並對照請求量和錯誤率，區分重複記錄、重試與請求失敗。請求錯誤率告警用 service-error-rate，Loki 寫入或索引故障用 loki-troubleshooting。"
