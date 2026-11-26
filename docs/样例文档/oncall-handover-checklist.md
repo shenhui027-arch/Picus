@@ -1,7 +1,6 @@
 ---
 type: SOP
 owner: 运维部
-updated: 2026-09-14
 ---
 
 # 值班交接清单

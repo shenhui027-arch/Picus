@@ -5,8 +5,8 @@
   "incident": {
     "id": 241,
     "group_key": "obj:[\"DorisLoadFailing\",\"env=site-1\",\"service=doris-dw\"]",
-    "title": "Doris doris-dw 导入失败数升高",
-    "description": "",
+    "title": "Doris doris-dw 导入事务失败率升高",
+    "description": "Doris FE 的导入事务失败率升高。告警按最近 5 分钟的失败事务数和失败率触发。",
     "severity": "P2",
     "status": "firing",
     "service": "doris-dw",
@@ -35,7 +35,7 @@
       "at": "2026-11-19T07:41:00Z",
       "kind": "alert",
       "actor": "",
-      "text": "DorisLoadFailing 触发：Doris doris-dw 导入失败数升高"
+      "text": "DorisLoadFailing 触发：Doris doris-dw 导入事务失败率升高"
     }
   ],
   "now": "2026-11-19T07:43:30Z",

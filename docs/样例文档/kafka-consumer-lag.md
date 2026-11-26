@@ -1,7 +1,6 @@
 ---
 type: Runbook
 owner: 平台组
-updated: 2026-05-27
 ---
 
 # Kafka 消费积压排查

@@ -1,7 +1,6 @@
 ---
 type: Runbook
 owner: 数据库组
-updated: 2026-07-15
 ---
 
 # Redis 内存告警处理

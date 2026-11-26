@@ -1,7 +1,6 @@
 ---
 type: Runbook
 owner: 搜索组
-updated: 2026-07-30
 service: elasticsearch
 environment: 预发
 ---

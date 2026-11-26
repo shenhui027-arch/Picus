@@ -185,6 +185,16 @@ func TestWorkflowAIPageSchema(t *testing.T) {
 	}
 }
 
+func TestDailyBriefPresetHasDistinctWorkflowName(t *testing.T) {
+	for lang, legacyName := range map[string]string{"zh-CN": "每日健康简报", "zh-TW": "每日健康簡報", "en": "Daily health brief"} {
+		preset := briefTemplates(lang)[0]
+		page := preset.Definition.Steps[len(preset.Definition.Steps)-1]
+		if preset.Key != "daily-health-brief" || preset.Name == legacyName || page.Name != legacyName {
+			t.Errorf("%s: preset %q (%s), page step %q", lang, preset.Name, preset.Key, page.Name)
+		}
+	}
+}
+
 func TestBriefPresetEnableIsIdempotentAcrossLocales(t *testing.T) {
 	ctx := context.Background()
 	alerts := 0

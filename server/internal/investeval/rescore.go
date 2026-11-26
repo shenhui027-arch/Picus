@@ -11,7 +11,7 @@ func Rescore(o Outcome) Outcome {
 	out.Results = make([]Result, len(o.Results))
 	for i, r := range o.Results {
 		out.Results[i] = r
-		if r.Cancelled || r.Error != "" || r.Report == nil {
+		if r.SkipReason != "" || r.Cancelled || r.Error != "" || r.Report == nil {
 			continue
 		}
 		if t, ok := simTruth(r); ok {

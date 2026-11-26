@@ -103,6 +103,36 @@ func TestWorkerRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSampleDocumentsUseImportTime(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "docs", "样例文档")
+	files, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	importedAt := time.Date(2027, 1, 12, 15, 30, 0, 0, time.UTC)
+	m := Module{parser: testParser(t, "parse", discardLog()), now: func() time.Time { return importedAt }, loc: time.UTC}
+	var tested int
+	for _, file := range files {
+		if file.IsDir() || filepath.Ext(file.Name()) != ".md" {
+			continue
+		}
+		tested++
+		t.Run(file.Name(), func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join(root, file.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc, err := m.prepare(t.Context(), file.Name(), data, importDefaults{}, "admin")
+			if err != nil || !doc.updatedAt.Equal(importedAt) {
+				t.Fatalf("updated_at = %v, error = %v; want %v", doc.updatedAt, err, importedAt)
+			}
+		})
+	}
+	if tested == 0 {
+		t.Fatal("no Markdown sample documents")
+	}
+}
+
 func TestWorkerFailuresAreReportedCleanly(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))

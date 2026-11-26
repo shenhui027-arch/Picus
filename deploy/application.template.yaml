@@ -10,8 +10,10 @@ server:
   site_name: ""
   # 控制台里所有时间都按这个时区显示。
   timezone: Asia/Shanghai
-  # 自动调查的报告、以及没说明语言的请求，模型用这种语言写：zh-CN、zh-TW 或 en。
-  report_language: zh-CN
+  # 站点默认语言，可用 zh-CN、zh-TW 或 en。控制台优先使用个人选择和支持的浏览器语言。
+  default_language: zh-CN
+  # 自动调查、定时报告及未指定语言的请求默认用站点语言。取消注释可单独指定 zh-CN、zh-TW 或 en。
+  # report_language: en
   # 经 https 访问控制台时改成 true；用 http 访问时保持 false，否则登录后浏览器不会回传会话 cookie。
   cookie_secure: false
 

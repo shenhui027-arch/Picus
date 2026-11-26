@@ -63,9 +63,10 @@ type Summary struct {
 	Pass        PassStats            `json:"pass"`
 	ByQuestion  map[string]PassStats `json:"by_question"`
 	Questions   int                  `json:"questions"`
-	Errors      int                  `json:"errors"`    // could not be asked at all
-	Cancelled   int                  `json:"cancelled"` // stopped before done: left out of everything below
-	Failed      int                  `json:"failed"`    // the run failed (model unreachable, time out without a report)
+	Errors      int                  `json:"errors"`            // could not be asked at all
+	Skipped     int                  `json:"skipped,omitempty"` // awaiting recording
+	Cancelled   int                  `json:"cancelled"`         // stopped before done: left out of everything below
+	Failed      int                  `json:"failed"`            // the run failed (model unreachable, time out without a report)
 	ScoredQs    int                  `json:"scored_qs"`
 	RootCauseQs int                  `json:"root_cause_qs"` // questions with a root cause to find, scored
 	Hits        int                  `json:"hits"`
@@ -179,6 +180,10 @@ func Summarize(results []Result) Summary {
 		s.Questions++
 		p := s.ByQuestion[r.Name]
 		s.ByQuestion[r.Name] = p
+		if r.SkipReason != "" {
+			s.Skipped++
+			continue
+		}
 		if r.Cancelled {
 			s.Cancelled++
 			continue
@@ -524,6 +529,9 @@ func Markdown(o Outcome) string {
 		fmt.Fprintf(&b, "| 重复被驳回的结论 / 未判定 | %d / %d |\n", s.RejectedRep, s.Unscored)
 	}
 	fmt.Fprintf(&b, "| 运行失败 / 无法出题 | %d / %d |\n", s.Failed, s.Errors)
+	if s.Skipped > 0 {
+		fmt.Fprintf(&b, "| 待录制（跳过，不计分） | %d |\n", s.Skipped)
+	}
 	if s.Cancelled > 0 {
 		fmt.Fprintf(&b, "| 已取消（不计入以上各项） | %d |\n", s.Cancelled)
 	}
@@ -556,6 +564,10 @@ func Markdown(o Outcome) string {
 	judgmentText := map[string]string{"ok": "吻合", "wrong": "错误", "unknown": "未知", "": "不可评"}
 	for _, r := range o.Results {
 		attempt := max(r.Attempt, 1)
+		if r.SkipReason != "" {
+			fmt.Fprintf(&b, "| %s | %s | — | — | 待录制（已跳过） | — | 不可评 | 不可评 | 不可评 | — | — | — | %s | %d |\n", r.Name, cell(r.Kind), cell(r.SkipReason), attempt)
+			continue
+		}
 		prefix := ""
 		if len(r.Incomplete) > 0 {
 			prefix = "录制不完整：" + strings.Join(r.Incomplete, "；") + "；"
@@ -660,6 +672,8 @@ func Compare(a, b Outcome) string {
 		oldTrials, freshTrials := beforeTrials[name], afterTrials[name]
 		var delta string
 		switch {
+		case oldTrials.skipped > 0 || freshTrials.skipped > 0:
+			delta = "待录制（已跳过）"
 		case oldTrials.planned <= 0 || freshTrials.planned <= 0:
 			delta = "覆盖未知"
 		case old.Trials != oldTrials.planned || fresh.Trials != freshTrials.planned:
@@ -712,7 +726,7 @@ func Compare(a, b Outcome) string {
 }
 
 type trialCoverage struct {
-	planned, cancelled, errors, unscored int
+	planned, skipped, cancelled, errors, unscored int
 }
 
 func questionTrials(results []Result) map[string]trialCoverage {
@@ -725,6 +739,8 @@ func questionTrials(results []Result) map[string]trialCoverage {
 			stats.planned = 0
 		}
 		switch {
+		case r.SkipReason != "":
+			stats.skipped++
 		case r.Cancelled:
 			stats.cancelled++
 		case r.Error != "":
@@ -741,6 +757,9 @@ func (s trialCoverage) text(scored int) string {
 	planned := "未知"
 	if s.planned > 0 {
 		planned = fmt.Sprint(s.planned)
+	}
+	if s.skipped > 0 {
+		return fmt.Sprintf("%d/%s（待录制，跳过 %d）", scored, planned, s.skipped)
 	}
 	return fmt.Sprintf("%d/%s（取消 %d、出题错误 %d、不可评分 %d）", scored, planned, s.cancelled, s.errors, s.unscored)
 }

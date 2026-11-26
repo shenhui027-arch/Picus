@@ -1,7 +1,6 @@
 ---
 type: Runbook
 owner: 数据库组
-updated: 2026-09-03
 ---
 
 # HikariCP 连接池耗尽处置

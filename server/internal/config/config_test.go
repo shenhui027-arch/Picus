@@ -27,6 +27,26 @@ func TestEmptyFileGivesDefaults(t *testing.T) {
 	}
 }
 
+func TestReportLanguageFollowsSiteDefault(t *testing.T) {
+	for _, tc := range []struct{ site, override, want string }{
+		{"en", "", "en"},
+		{"zh-TW", "", "zh-TW"},
+		{"en", "zh-CN", "zh-CN"},
+		{"zh-CN", "en", "en"},
+	} {
+		t.Run(tc.site+"/"+tc.override, func(t *testing.T) {
+			data := "server:\n  default_language: " + tc.site + "\n"
+			if tc.override != "" {
+				data += "  report_language: " + tc.override + "\n"
+			}
+			cfg, err := Parse([]byte(data))
+			if err != nil || cfg.Server.DefaultLanguage != tc.site || cfg.Server.ReportLanguage != tc.want {
+				t.Fatalf("server = %+v, error = %v; want site %s, report %s", cfg.Server, err, tc.site, tc.want)
+			}
+		})
+	}
+}
+
 func TestSetKeysOverrideDefaultsAndOthersStay(t *testing.T) {
 	cfg, err := Parse([]byte(`
 server:
@@ -87,7 +107,9 @@ func TestBadValuesNameTheirPath(t *testing.T) {
 		{"terminal:\n  idle_timeout: soon\n", "terminal.idle_timeout 应为时长"},
 		{"features:\n  mcp_allow_stdio: yes please\n", "features.mcp_allow_stdio 应为 true 或 false"},
 		{"server:\n  timezone: Mars/Base\n", "server.timezone"},
+		{"server:\n  default_language: fr\n", "server.default_language"},
 		{"server:\n  report_language: fr\n", "server.report_language"},
+		{"server:\n  report_language: \"\"\n", "server.report_language"},
 		{"deploy:\n  ports:\n    grafana: \"[::1]:3000\"\n", "deploy.ports.grafana"},
 		{"deploy:\n  data_dir: relative/dir\n", "deploy.data_dir"},
 		{"deploy:\n  project: Picus\n", "deploy.project"},

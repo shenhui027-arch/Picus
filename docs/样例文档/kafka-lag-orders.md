@@ -1,7 +1,6 @@
 ---
 type: Runbook
 owner: 交易组
-updated: 2026-10-08
 service: orders
 environment: 生产
 verified: 2026-10-08
