@@ -1,14 +1,20 @@
 package pages
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"picus/internal/redact"
+	"picus/internal/textutil"
 )
 
 // The incident-postmortem page (报告体系重设计 §5.1 事件复盘报告、§7 两份报告一条生命线).
@@ -117,7 +123,131 @@ func PostmortemRefs(postmortemID int64) (main, actions, disposal string) {
 // Every key above must stay registered in registry.go (scalarPicks["postmortem"], tableColumns,
 // blockPicks); add nothing that is not.
 func PostmortemSources(p PostmortemPage) (map[string]Source, error) {
-	return map[string]Source{}, nil
+	var peak, threshold any
+	if p.Peak != nil {
+		peak, threshold = p.Peak.Value, p.Peak.Threshold
+	}
+	var start, end any
+	if p.Period != nil {
+		start, end = p.Period.Start, p.Period.End
+	}
+	events := make([]map[string]any, 0, min(len(p.Timeline), 60))
+	for _, event := range postmortemTimeline(p.Timeline) {
+		kind := event.Phase
+		switch event.Phase {
+		case "detect":
+			kind = "alert"
+		case "recover":
+			kind = "recovery"
+		case "":
+			kind = "note"
+		}
+		events = append(events, map[string]any{"at": event.At, "kind": kind, "phase": event.Phase, "label": event.Text})
+	}
+	actions := slices.Clone(p.Actions)
+	open := 0
+	for _, action := range actions {
+		if action.Status == "open" {
+			open++
+		}
+	}
+	slices.SortStableFunc(actions, func(a, b PostmortemAction) int {
+		return cmp.Compare(boolInt(b.Status == "open"), boolInt(a.Status == "open"))
+	})
+	actionRows := make([]map[string]any, 0, min(len(actions), 50))
+	for _, a := range actions[:min(len(actions), 50)] {
+		actionRows = append(actionRows, map[string]any{"text": a.Text, "type": a.Type, "owner": a.Owner, "due": a.Due, "status": a.Status})
+	}
+	disposal := slices.Clone(p.Disposal)
+	slices.SortStableFunc(disposal, func(a, b PostmortemDisposal) int {
+		at, aOK := timestamp(a.At)
+		bt, bOK := timestamp(b.At)
+		if aOK != bOK {
+			return cmp.Compare(boolInt(bOK), boolInt(aOK))
+		}
+		return cmp.Compare(at, bt)
+	})
+	disposalRows := make([]map[string]any, 0, min(len(disposal), 50))
+	for _, d := range disposal[:min(len(disposal), 50)] {
+		disposalRows = append(disposalRows, map[string]any{
+			"at": d.At, "kind": d.Kind, "title": d.Title, "object": d.Object, "status": d.Status, "finished_at": d.FinishedAt,
+		})
+	}
+	main, actionsRef, disposalRef := PostmortemRefs(p.PostmortemID)
+	results := []struct {
+		ref, kind string
+		data      map[string]any
+	}{
+		{main, "postmortem", map[string]any{
+			"status": p.Status, "object": p.Object, "severity": p.Severity,
+			"services": strings.Join(p.Services, "、"), "service_count": len(p.Services),
+			"duration_seconds": p.DurationSeconds, "detect_seconds": p.DetectSeconds, "recover_seconds": p.RecoverSeconds,
+			"metric_peak": peak, "metric_threshold": threshold, "action_count": len(actions), "open_action_count": open,
+			"started_at": start, "finished_at": end, "events": events,
+		}},
+		{actionsRef, "postmortem_actions", map[string]any{"rows": actionRows, "total": len(actions)}},
+		{disposalRef, "postmortem_disposal", map[string]any{"rows": disposalRows, "total": len(disposal)}},
+	}
+	sources := make(map[string]Source, len(results))
+	for _, result := range results {
+		raw, err := json.Marshal(result.data)
+		if err != nil {
+			return nil, fmt.Errorf("marshal %s: %w", result.ref, err)
+		}
+		masked, _ := redact.String(string(raw))
+		sources[result.ref] = Source{
+			Ref: result.ref, Kind: result.kind, SourceType: "postmortem", SourceID: p.PostmortemID,
+			MinRole: "viewer", State: "ok", Result: json.RawMessage(masked),
+		}
+	}
+	return sources, nil
+}
+
+func postmortemTimeline(timeline []PostmortemEvent) []PostmortemEvent {
+	type datedEvent struct {
+		PostmortemEvent
+		at float64
+	}
+	ordered := make([]datedEvent, 0, len(timeline))
+	for _, event := range timeline {
+		if at, ok := timestamp(event.At); ok {
+			ordered = append(ordered, datedEvent{PostmortemEvent: event, at: at})
+		}
+	}
+	slices.SortStableFunc(ordered, func(a, b datedEvent) int { return cmp.Compare(a.at, b.at) })
+	const limit = 60
+	if len(ordered) > limit {
+		var phaseTimes []float64
+		for _, e := range ordered {
+			if e.Phase != "" {
+				phaseTimes = append(phaseTimes, e.at)
+			}
+		}
+		if len(phaseTimes) > 0 {
+			priority := func(e datedEvent) float64 {
+				if e.Phase != "" {
+					return -1
+				}
+				i, _ := slices.BinarySearch(phaseTimes, e.at)
+				distance := math.Inf(1)
+				if i > 0 {
+					distance = e.at - phaseTimes[i-1]
+				}
+				if i < len(phaseTimes) {
+					distance = min(distance, phaseTimes[i]-e.at)
+				}
+				return distance
+			}
+			slices.SortStableFunc(ordered, func(a, b datedEvent) int { return cmp.Compare(priority(a), priority(b)) })
+		}
+		ordered = ordered[:limit]
+		slices.SortStableFunc(ordered, func(a, b datedEvent) int { return cmp.Compare(a.at, b.at) })
+	}
+	out := make([]PostmortemEvent, 0, len(ordered))
+	for _, event := range ordered {
+		out = append(out, event.PostmortemEvent)
+	}
+	return out
 }
 
 // FromPostmortem lays out the postmortem's own blocks with the stable keys of the
@@ -163,7 +293,153 @@ func PostmortemSources(p PostmortemPage) (map[string]Source, error) {
 // MaxDocumentBytes the way investigate.buildReportPage does (keep the full bodies for the snapshot,
 // shorten them only in the versioned document).
 func FromPostmortem(p PostmortemPage, sources map[string]Source, lang string) Document {
-	return Document{}
+	main, actions, disposal := PostmortemRefs(p.PostmortemID)
+	refs := []string{main, actions, disposal}
+	slices.Sort(refs)
+	mainRef := []string{main}
+	copyText := func(text string, limit int, refs []string) string {
+		if IsProtocolText(text) {
+			return ""
+		}
+		masked, _ := redact.String(text)
+		text = strings.TrimSpace(SafeText(masked))
+		if limit > 0 && !short(text, limit) {
+			text = textutil.ClipRunes(text, limit-1)
+		}
+		if IsProtocolText(text) || !safeMarkdown(text) {
+			return ""
+		}
+		if _, _, _, err := Interpolate(text, refs, sources); err != nil {
+			return ""
+		}
+		return text
+	}
+	summary := copyText(p.Summary, headerSummaryLimit, refs)
+	rootCause := copyText(p.RootCause, 0, mainRef)
+	title := summary
+	if !short(title, headerTitleLimit) {
+		title = postmortemFirstSentence(p.Summary)
+		if !short(title, headerTitleLimit) {
+			title = ""
+		}
+	}
+	title = copyText(title, headerTitleLimit, refs)
+	if title == "" {
+		title = copyText(p.Headline, headerTitleLimit, refs)
+	}
+	if title == "" {
+		incidentTitle := copyText(literalReportTitle(p.IncidentTitle), headerTitleLimit, refs)
+		if summary == "" && rootCause == "" {
+			uncertain := reportText(lang, "未能确定根因", "未能確定根因", "Root cause undetermined")
+			if incidentTitle != "" {
+				uncertain += reportText(lang, "：", "：", ": ") + incidentTitle
+			}
+			title = copyText(uncertain, headerTitleLimit, refs)
+		} else {
+			title = incidentTitle
+		}
+	}
+	header := Header{Title: title, Summary: summary, Refs: refs}
+	if title == "" {
+		header.TitleKey = "pages.postmortem.summary"
+	}
+	if peak := p.Peak; peak != nil && peak.Threshold != nil {
+		value := formatSummaryNumber(peak.Value, peak.Unit, lang)
+		threshold := formatSummaryNumber(*peak.Threshold, peak.Unit, lang)
+		point := fmt.Sprintf(reportText(lang, "峰值 %s，阈值 %s", "峰值 %s，門檻 %s", "Peak %s, threshold %s"), value, threshold)
+		if present(peak.Metric) {
+			point = peak.Metric + " " + point
+		}
+		if point = copyText(strings.Join(strings.Fields(point), " "), headerSummaryLimit, refs); point != "" {
+			header.Points = append(header.Points, point)
+		}
+	}
+	if cause := copyText(postmortemFirstSentence(rootCause), 80, refs); cause != "" {
+		header.Points = append(header.Points, cause)
+	}
+
+	var blocks []Block
+	if text := copyText(p.Summary, headerSummaryLimit, mainRef); text != "" {
+		block := Block{Type: "callout", Key: "summary", Width: "two-thirds", Tone: "info", Refs: mainRef}
+		if short(text, 30) {
+			block.Title = text
+		} else {
+			block.TitleKey, block.Points = "pages.postmortem.summary", []string{text}
+		}
+		blocks = append(blocks, block)
+	}
+	if p.DurationSeconds != nil || p.DetectSeconds != nil || p.RecoverSeconds != nil || p.Peak != nil {
+		label := "pages.postmortem.duration"
+		if p.DurationFrom == "detected" {
+			label = "pages.postmortem.durationFromDetect"
+		}
+		items := []Item{{LabelKey: label, Ref: main, Pick: "duration_seconds", Unit: "s"}}
+		if p.Peak != nil {
+			peak := Item{LabelKey: "pages.postmortem.peak", Ref: main, Pick: "metric_peak", Unit: p.Peak.Unit}
+			if p.Peak.Threshold != nil {
+				peak.Compare = map[string]Field{"threshold": {Ref: main, Pick: "metric_threshold", Unit: p.Peak.Unit}}
+			}
+			items = append(items, peak)
+		}
+		items = append(items,
+			Item{LabelKey: "pages.postmortem.detect", Ref: main, Pick: "detect_seconds", Unit: "s"},
+			Item{LabelKey: "pages.postmortem.recover", Ref: main, Pick: "recover_seconds", Unit: "s"},
+		)
+		blocks = append(blocks, Block{Type: "stats", Key: "metrics", Width: "one-third", Cover: true, Items: items})
+	}
+	var pairs []Pair
+	if present(p.Object) {
+		pairs = append(pairs, Pair{LabelKey: "pages.postmortem.object", Ref: main, Pick: "object"})
+	}
+	if present(p.Severity) {
+		pairs = append(pairs, Pair{LabelKey: "pages.postmortem.severity", Ref: main, Pick: "severity"})
+	}
+	if len(p.Services) > 0 {
+		pairs = append(pairs, Pair{LabelKey: "pages.postmortem.services", Ref: main, Pick: "services"},
+			Pair{LabelKey: "pages.postmortem.serviceCount", Ref: main, Pick: "service_count"})
+	}
+	if len(pairs) > 0 {
+		blocks = append(blocks, Block{Type: "kv", Key: "impact", Width: "one-third", Pairs: pairs})
+	}
+	if len(p.Timeline) > 0 {
+		blocks = append(blocks, Block{Type: "timeline", Key: "timeline", Width: "full", Cover: true, Sources: mainRef})
+	}
+	if rootCause != "" {
+		blocks = append(blocks, Block{Type: "text", Key: "root_cause", TitleKey: "pages.postmortem.rootCause", Width: "two-thirds", Body: rootCause, Refs: mainRef})
+	}
+	if len(p.Disposal) > 0 {
+		blocks = append(blocks, Block{Type: "table", Key: "disposal", TitleKey: "pages.postmortem.disposal", Width: "full", Ref: disposal, Pick: "rows",
+			Columns: []Column{{Key: "at"}, {Key: "kind"}, {Key: "title"}, {Key: "object"}, {Key: "status"}, {Key: "finished_at"}}})
+	}
+	if len(p.Actions) > 0 {
+		blocks = append(blocks, Block{Type: "table", Key: "action_items", TitleKey: "pages.postmortem.actionItems", Width: "full", Cover: true, Ref: actions, Pick: "rows",
+			Columns: []Column{{Key: "text"}, {Key: "type"}, {Key: "owner"}, {Key: "due"}, {Key: "status"}}})
+	}
+	if lessons := copyText(p.Lessons, 0, mainRef); lessons != "" {
+		blocks = append(blocks, Block{Type: "text", Key: "lessons", TitleKey: "pages.postmortem.lessons", Width: "full", Body: lessons, Refs: mainRef})
+	}
+	return Document{Header: header, Blocks: blocks}
+}
+
+func postmortemFirstSentence(text string) string {
+	// A period inside a decimal is part of the sentence.
+	text = strings.TrimSpace(text)
+	for i, r := range text {
+		switch r {
+		case '.':
+			if i > 0 && i+1 < len(text) && text[i-1] >= '0' && text[i-1] <= '9' && text[i+1] >= '0' && text[i+1] <= '9' {
+				continue
+			}
+			return text[:i+1]
+		case '。', '！', '？':
+			return text[:i+len(string(r))]
+		case '!', '?':
+			return text[:i+1]
+		case '\r', '\n':
+			return strings.TrimSpace(text[:i])
+		}
+	}
+	return text
 }
 
 // postmortemProse lets a postmortem's own prose (root cause, lessons) exceed the 200-character
@@ -201,7 +477,97 @@ var investigationBlockKeys = struct{ Impact, RootCause, RuledOut, Appendix []str
 //     "verification" block was copied, ApplyPostmortemHeader writes the 排除 point; this function
 //     only returns how many verdicts were excluded and checks passed, for that.
 func MergeInvestigation(s *Snapshot, inv *Snapshot) (excluded, checksPassed int) {
-	return 0, 0
+	if inv == nil {
+		return 0, 0
+	}
+	available := make(map[string]Source, len(inv.Sources))
+	for _, source := range inv.Sources {
+		available[source.Ref] = source
+	}
+	keys := investigationBlockKeys
+	sections := [][]string{keys.Impact, keys.RootCause, keys.RuledOut, keys.Appendix}
+	copied := make(map[string]ResolvedBlock)
+	for _, block := range inv.Blocks {
+		if block.State == "hidden" || !slices.ContainsFunc(sections, func(section []string) bool { return slices.Contains(section, block.Key) }) ||
+			slices.ContainsFunc(block.Refs, func(ref string) bool { _, ok := available[ref]; return !ok }) {
+			continue
+		}
+		block.Cover = false
+		copied[block.Key] = block
+	}
+	// The same removal order applies first to the block count, then to the storage budget.
+	drop := []string{"metric-3", "metric-2", "process", "gaps", "evidence", "metric-1", "topology", "candidates", "verification"}
+	for _, key := range drop {
+		if len(s.Blocks)+len(copied) <= pageBlockLimit {
+			break
+		}
+		delete(copied, key)
+	}
+	index := func(key string) int {
+		return slices.IndexFunc(s.Blocks, func(block ResolvedBlock) bool { return block.Key == key })
+	}
+	impact := index("metrics")
+	if impact < 0 {
+		impact = index("summary")
+	}
+	root := index("root_cause") + 1
+	if root == 0 {
+		root = slices.IndexFunc(s.Blocks, func(block ResolvedBlock) bool {
+			return oneOf(block.Key, "disposal", "action_items", "lessons")
+		})
+		if root < 0 {
+			root = len(s.Blocks)
+		}
+	}
+	positions := []int{impact + 1, root, root, len(s.Blocks)}
+	for len(copied) > 0 {
+		merged := *s
+		merged.Blocks = slices.Clone(s.Blocks)
+		merged.Sources = slices.Clone(s.Sources)
+		seen := make(map[string]bool, len(s.Sources))
+		for _, source := range s.Sources {
+			seen[source.Ref] = true
+		}
+		// Work backwards so each insertion index still refers to the original blocks.
+		for i := len(sections) - 1; i >= 0; i-- {
+			var blocks []ResolvedBlock
+			for _, key := range sections[i] {
+				block, ok := copied[key]
+				if !ok {
+					continue
+				}
+				blocks = append(blocks, block)
+				for _, ref := range block.Refs {
+					if !seen[ref] {
+						merged.Sources = append(merged.Sources, available[ref])
+						seen[ref] = true
+					}
+				}
+			}
+			merged.Blocks = slices.Insert(merged.Blocks, positions[i], blocks...)
+		}
+		if wire, err := json.Marshal(merged); err == nil && len(wire) <= MaxSnapshotBytes {
+			*s = merged
+			break
+		}
+		for _, key := range drop {
+			if _, ok := copied[key]; ok {
+				delete(copied, key)
+				break
+			}
+		}
+	}
+	for _, item := range list(record(copied["candidates"].Data)["items"]) {
+		if str(record(item)["status"]) == "excluded" {
+			excluded++
+		}
+	}
+	for _, item := range list(record(copied["verification"].Data)["items"]) {
+		if str(record(item)["result"]) == "pass" {
+			checksPassed++
+		}
+	}
+	return excluded, checksPassed
 }
 
 // InvestigationPeak reads the alerting metric's peak and threshold from the investigation page's
@@ -213,6 +579,38 @@ func MergeInvestigation(s *Snapshot, inv *Snapshot) (excluded, checksPassed int)
 // numeric; Metric from the peak item's label_params.metric or label (trim the " · " prefix);
 // Unit from the peak item. Never parse text for numbers.
 func InvestigationPeak(inv Snapshot) *PostmortemPeak {
+	for _, block := range inv.Blocks {
+		if block.Key != "metrics" || block.Type != "stats" || block.State == "hidden" {
+			continue
+		}
+		var peak *PostmortemPeak
+		var threshold *float64
+		for _, raw := range list(record(block.Data)["items"]) {
+			item := record(raw)
+			value, ok := numberValue(item["value"])
+			if !ok {
+				continue
+			}
+			switch str(item["pick"]) {
+			case "metric_peak":
+				metric := str(record(item["label_params"])["metric"])
+				if metric == "" {
+					metric = str(item["label"])
+					if _, name, ok := strings.Cut(metric, " · "); ok {
+						metric = name
+					}
+				}
+				metric = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(metric), "·"))
+				peak = &PostmortemPeak{Metric: metric, Value: value, Unit: str(item["unit"])}
+			case "metric_threshold":
+				threshold = &value
+			}
+		}
+		if peak != nil {
+			peak.Threshold = threshold
+		}
+		return peak
+	}
 	return nil
 }
 
@@ -236,6 +634,58 @@ func InvestigationPeak(inv Snapshot) *PostmortemPeak {
 //   - Related = [{Kind "investigation", PageID p.InvestigationPageID}] when that id is > 0.
 //   - Leave ReportNo empty: saveVersion numbers postmortem pages "PM-<page id>".
 func ApplyPostmortemHeader(s *Snapshot, p PostmortemPage, lang string, excluded, checksPassed int) {
+	h := &s.Header
+	h.Review, h.FooterKey = ReviewDraft, PostmortemFooterKey
+	h.ConfirmedBy, h.ConfirmedAt = "", ""
+	if p.Status == ReviewConfirmed {
+		h.Review, h.FooterKey = ReviewConfirmed, ""
+		h.ConfirmedBy, _ = redact.String(p.ConfirmedBy)
+		h.ConfirmedAt = p.ConfirmedAt
+	}
+	h.Period = p.Period
+	var impact []string
+	if n := len(p.Services); n > 0 {
+		english := "%d services"
+		if n == 1 {
+			english = "%d service"
+		}
+		impact = append(impact, fmt.Sprintf(reportText(lang, "%d 个服务", "%d 個服務", english), n))
+	}
+	if p.DurationSeconds != nil {
+		duration := reportText(lang, "<1 分钟", "<1 分鐘", "<1 min")
+		if *p.DurationSeconds >= 60 {
+			duration = fmt.Sprintf(reportText(lang, "%d 分钟", "%d 分鐘", "%d min"), *p.DurationSeconds/60)
+		}
+		impact = append(impact, duration)
+	}
+	h.Impact = strings.Join(impact, " · ")
+	h.Recommendations = nil
+	for _, action := range p.Actions {
+		if action.Status != "open" {
+			continue
+		}
+		kind := "follow_up"
+		switch action.Type {
+		case "prevent":
+			kind = "prevent"
+		case "mitigate":
+			kind = "immediate"
+		}
+		text, _ := redact.String(action.Text)
+		owner, _ := redact.String(action.Owner)
+		h.Recommendations = append(h.Recommendations, Recommendation{Text: text, Kind: kind, Owner: owner, Due: action.Due})
+		if len(h.Recommendations) == 3 {
+			break
+		}
+	}
+	if (excluded > 0 || checksPassed > 0) && len(h.Points) < headerPointsLimit {
+		point := reportText(lang, "已排除 %d 个候选，%d 项核验通过", "已排除 %d 個候選，%d 項核驗通過", "%d candidates ruled out, %d checks passed")
+		h.Points = append(h.Points, fmt.Sprintf(point, excluded, checksPassed))
+	}
+	h.Related = nil
+	if p.InvestigationPageID > 0 {
+		h.Related = []RelatedPage{{Kind: "investigation", PageID: p.InvestigationPageID}}
+	}
 }
 
 // CurrentSnapshot reads the current frozen snapshot of the page of a source, and the page's id.

@@ -52,7 +52,6 @@ func pageFixture(status string) pageInput {
 }
 
 func TestPageFacts(t *testing.T) {
-	t.Skip("TODO(codex)")
 	for _, c := range []struct {
 		name   string
 		status string
@@ -126,7 +125,6 @@ func TestPageFacts(t *testing.T) {
 }
 
 func TestBuildPage(t *testing.T) {
-	t.Skip("TODO(codex)")
 	for _, c := range []struct {
 		status, review, footer string
 		confirmed              bool

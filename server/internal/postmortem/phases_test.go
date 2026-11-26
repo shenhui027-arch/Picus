@@ -9,7 +9,6 @@ import (
 )
 
 func TestAutoPhase(t *testing.T) {
-	t.Skip("TODO(codex)")
 	for _, c := range []struct {
 		name string
 		in   incidents.TimelineEntry
@@ -36,7 +35,6 @@ func TestAutoPhase(t *testing.T) {
 }
 
 func TestCheckReportFields(t *testing.T) {
-	t.Skip("TODO(codex)")
 	at := time.Date(2026, 11, 26, 21, 48, 0, 0, time.UTC)
 	for _, c := range []struct {
 		name    string
@@ -85,7 +83,6 @@ func TestCheckReportFields(t *testing.T) {
 }
 
 func TestDurations(t *testing.T) {
-	t.Skip("TODO(codex)")
 	at := func(hhmm string) time.Time {
 		v, err := time.Parse("2006-01-02 15:04", "2026-11-26 "+hhmm)
 		if err != nil {

@@ -39,7 +39,6 @@ func postmortemFixture() PostmortemPage {
 }
 
 func TestPostmortemSources(t *testing.T) {
-	t.Skip("TODO(codex)")
 	p := postmortemFixture()
 	sources, err := PostmortemSources(p)
 	if err != nil {
@@ -104,7 +103,6 @@ func TestPostmortemSources(t *testing.T) {
 }
 
 func TestFromPostmortemLayout(t *testing.T) {
-	t.Skip("TODO(codex)")
 	keys := func(doc Document) []string {
 		var out []string
 		for _, b := range doc.Blocks {
@@ -164,7 +162,6 @@ func TestFromPostmortemLayout(t *testing.T) {
 }
 
 func TestMergeInvestigation(t *testing.T) {
-	t.Skip("TODO(codex)")
 	block := func(key string, refs ...string) ResolvedBlock {
 		return ResolvedBlock{Key: key, Type: "text", State: "ok", Refs: refs, Cover: true}
 	}
@@ -249,7 +246,6 @@ func TestMergeInvestigation(t *testing.T) {
 }
 
 func TestInvestigationPeak(t *testing.T) {
-	t.Skip("TODO(codex)")
 	stats := func(items ...map[string]any) Snapshot {
 		raw := []any{}
 		for _, item := range items {
@@ -283,7 +279,6 @@ func TestInvestigationPeak(t *testing.T) {
 func ptrFloat(v float64) *float64 { return &v }
 
 func TestApplyPostmortemHeader(t *testing.T) {
-	t.Skip("TODO(codex)")
 	for _, c := range []struct {
 		name     string
 		change   func(p *PostmortemPage)
