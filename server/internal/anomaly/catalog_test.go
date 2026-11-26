@@ -1,8 +1,10 @@
 package anomaly
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"picus/internal/catalog"
@@ -63,16 +65,71 @@ func TestSiteOverride(t *testing.T) {
 
 // Validation refuses what the approach does not suit and malformed parameters.
 func TestValidation(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// TODO(codex): 表驱动，每例写一个现场文件后 resolve(root) 必须报错，且错误信息含对应字段路径：
-	//   - 新规则 signal.expr = 'up == bool 0'（UnsuitableBinary）；
-	//   - 新 saturation 规则 signal.expr 选 node_filesystem_avail_bytes / node_filesystem_size_bytes，unit ratio（UnsuitableBounded）；
-	//   - 新规则选中现场追加的 exclude_metrics 模式（UnsuitableExcluded）；
-	//   - signal.by 为空；signal.expr 是 range vector；volume.min = 0；saturation 规则缺 absolute_min；
-	//   - profile: quantile = 1、ratio = 1、exclude_recent < for、for 不是 1m 的整数倍；
-	//   - 名称非法（大写、以数字开头）、两条规则 AlertName 相同。
-	//   以及一组合法的新规则（form: process，process-exporter 指标）能通过。
-	_ = Unsuitable
+	rule := func(name, category, expr, by, extra string) string {
+		return fmt.Sprintf("name: %s\ncategory: %s\nform: process\ntitle: 进程异常\nsignal: {expr: %q, by: %s, unit: ratio}\n%s",
+			name, category, expr, by, extra)
+	}
+	for _, tc := range []struct{ name, profile, rule, field, reason string }{
+		{name: "bool", rule: rule("site_metric", "latency", "up == bool 0", "[instance]", ""), field: "signal.expr", reason: "静态规则"},
+		{name: "nested bool", rule: rule("site_metric", "latency", "sum(up == bool 0)", "[instance]", ""), field: "signal.expr", reason: "静态规则"},
+		{name: "outer comparison", rule: rule("site_metric", "latency", "((process_metric > 0))", "[instance]", ""), field: "signal.expr", reason: "静态规则"},
+		{name: "bounded", rule: rule("site_metric", "saturation", "node_filesystem_avail_bytes / node_filesystem_size_bytes", "[instance]", "detect: {absolute_min: 0.5}\n"), field: "signal.expr", reason: "predict_linear"},
+		{name: "excluded", profile: "{category: latency, exclude_metrics: [site_metric_*]}",
+			rule: rule("site_metric", "latency", `{__name__="site_metric_flag"}`, "[instance]", ""), field: "signal.expr", reason: "site_metric_*"},
+		{name: "no labels", rule: rule("site_metric", "latency", "process_metric", "[]", ""), field: "signal.by"},
+		{name: "reserved label", rule: rule("site_metric", "latency", "process_metric", "[picus_custom]", ""), field: "signal.by"},
+		{name: "range", rule: rule("site_metric", "latency", "process_metric[5m]", "[instance]", ""), field: "signal.expr"},
+		{name: "volume", rule: rule("site_metric", "latency", "process_metric", "[instance]", "volume: {expr: process_count, min: 0}\n"), field: "volume.min"},
+		{name: "floor", rule: rule("site_metric", "saturation", "process_metric", "[instance]", ""), field: "detect.absolute_min"},
+		{name: "quantile", profile: "{category: latency, baseline: {quantile: 1}}", field: "baseline.quantile"},
+		{name: "ratio", profile: "{category: latency, detect: {ratio: 1}}", field: "detect.ratio"},
+		{name: "exclude recent", profile: "{category: latency, baseline: {exclude_recent: 1m}}", field: "baseline.exclude_recent"},
+		{name: "for", profile: "{category: latency, detect: {for: 90s}}", field: "detect.for"},
+		{name: "rule for", rule: rule("site_metric", "latency", "process_metric", "[instance]", "detect: {for: 90s}\n"), field: "detect.for"},
+		{name: "uppercase", rule: rule("SiteMetric", "latency", "process_metric", "[instance]", ""), field: "name"},
+		{name: "leading digit", rule: rule("1site", "latency", "process_metric", "[instance]", ""), field: "name"},
+		{name: "duplicate alert", rule: rule("host__load_per_core", "latency", "process_metric", "[instance]", ""), field: "name", reason: "AnomalyHostLoadPerCore"},
+		{name: "valid process rule", rule: rule("process_cpu_ratio", "saturation",
+			"sum by (instance) (rate(namedprocess_namegroup_cpu_seconds_total[5m]))", "[instance]",
+			"detect: {absolute_min: 0.5}\nsource: {kind: dialect, name: process_exporter}\n")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if tc.profile != "" {
+				writeSite(t, root, ProfilesDir, "site.yaml", tc.profile+"\n")
+			}
+			if tc.rule != "" {
+				writeSite(t, root, RulesDir, "site.yaml", tc.rule)
+			}
+			pack, _, _, err := resolve(root)
+			if tc.field == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, r := range pack.Rules {
+					if r.Rule.Name == "process_cpu_ratio" && r.Rule.Form == FormProcess {
+						return
+					}
+				}
+				t.Fatal("valid process rule not resolved")
+			}
+			if err == nil || !strings.Contains(err.Error(), "."+tc.field+" ") || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("error = %v, want field %s and %q", err, tc.field, tc.reason)
+			}
+		})
+	}
+	for _, tc := range []struct{ expr, code string }{
+		{"node_filesystem_avail_bytes / node_filesystem_size_bytes", UnsuitableBounded},
+		{`{__name__="node_state_info"}`, UnsuitableExcluded},
+		{"node_filesystem_avail_bytes + (up == bool 0)", UnsuitableBinary},
+		{"process_metric / (process_count > 0)", ""},
+	} {
+		r := builtinRule(t, "container_cpu_throttling")
+		r.Rule.Signal.Expr = tc.expr
+		if code, reason := Unsuitable(r); code != tc.code || (reason == "") != (tc.code == "") {
+			t.Errorf("Unsuitable(%q) = %s, %q, want %q", tc.expr, code, reason, tc.code)
+		}
+	}
 }
 
 // The deploy/catalog.d example files are comments only and pass the catalog check.

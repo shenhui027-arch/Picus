@@ -1,10 +1,15 @@
 package anomaly
 
 import (
+	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/prometheus/common/model"
 	"github.com/prometheus/prometheus/model/rulefmt"
+	"gopkg.in/yaml.v3"
 )
 
 // GroupName is the rule group the pack is delivered as, beside alertrules' picus-custom: in the same
@@ -66,64 +71,120 @@ func RecordName(rule, part string) string { return recordNamePrefix + rule + ":"
 // dependency order, then its alerting rule. A nil or empty pack gives a group with no rules, which
 // the caller leaves out of the file (or deletes from the Ruler).
 func Generate(pack *Pack) (rulefmt.RuleGroup, error) {
-	group := rulefmt.RuleGroup{Name: GroupName}
-	// TODO(codex): 实现生成。group.Interval = model.Duration(EvalInterval)。按 pack.Rules 的顺序（已按名排序），
-	// 跳过 Enabled=false 的规则，对每条规则依次追加 recordingRules(r) 和 alertingRule(r)。
-	// 生成后用 rulefmt.Parse 回读整份 RuleGroups 校验（与 alertrules.renderRules 同样做法），出错返回
-	// fmt.Errorf("异常规则 %s：%w", name, err)。不要在这里 import alertrules。
+	group := rulefmt.RuleGroup{Name: GroupName, Interval: model.Duration(EvalInterval)}
+	if pack != nil {
+		for _, r := range pack.Rules {
+			if r.Enabled {
+				group.Rules = append(group.Rules, recordingRules(r)...)
+				group.Rules = append(group.Rules, alertingRule(r))
+			}
+		}
+	}
+	content, err := yaml.Marshal(rulefmt.RuleGroups{Groups: []rulefmt.RuleGroup{group}})
+	if err == nil {
+		_, errs := rulefmt.Parse(content, false)
+		err = errors.Join(errs...)
+	}
+	if err != nil {
+		return rulefmt.RuleGroup{}, fmt.Errorf("异常规则 %s：%w", group.Name, err)
+	}
 	return group, nil
 }
 
 // recordingRules are one rule's recording rules, each reading only the ones before it.
 func recordingRules(r Resolved) []rulefmt.Rule {
-	// TODO(codex): 按下列顺序生成（v = RecordName(name, PartValue)，以此类推；q、窗口取自 r.Profile）：
-	//   1. value:    Record v, Expr = r.Rule.Signal.Expr（原样，去首尾空白）。
-	//   2. volume:   仅 r.Rule.Volume != nil，Expr = Volume.Expr。
-	//   3. baseline: quantile_over_time(<q>, <v>[<baseline.window>] offset <baseline.exclude_recent>)
-	//   4. baseline_1w（仅 seasonal.weekly）：
-	//                quantile_over_time(<q>, <v>[<seasonal.window>] offset <1w - seasonal.window/2>)
-	//                offset 用 model.Duration 的 String()（例如 1w-30m 写成 6d23h30m）。
-	//   5. upper:    非周期：<baseline> * <ratio>
-	//                周期：((<baseline> > <baseline_1w>) or <baseline_1w> or <baseline>) * <ratio>
-	//                —— 取两者较大，上周无数据（新上线的对象）时退回日基线，不会因为缺上周数据而不告警。
-	//   6. coverage: count_over_time(<v>[<baseline.window>]) * <EvalInterval 秒> / <baseline.window 秒>
-	//   7. breach:   仅 new_normal_after > 0，<v> > bool <upper>
-	// 数字一律用 strconv.FormatFloat(x, 'g', -1, 64)；时长用 model.Duration(x).String()。
-	// 记录规则不带 labels（保持对象标签原样，便于 alert 里按同标签集匹配）。
-	return nil
+	name, p := r.Rule.Name, r.Profile
+	value, baseline := RecordName(name, PartValue), RecordName(name, PartBaseline)
+	upper := RecordName(name, PartUpper)
+	rules := []rulefmt.Rule{{Record: value, Expr: strings.TrimSpace(r.Rule.Signal.Expr)}}
+	if volume := r.Rule.Volume; volume != nil {
+		rules = append(rules, rulefmt.Rule{Record: RecordName(name, PartVolume), Expr: strings.TrimSpace(volume.Expr)})
+	}
+	q := strconv.FormatFloat(p.Baseline.Quantile, 'g', -1, 64)
+	quantile := func(window, offset model.Duration) string {
+		return fmt.Sprintf("quantile_over_time(%s, %s[%s] offset %s)", q, value, window, offset)
+	}
+	rules = append(rules, rulefmt.Rule{Record: baseline, Expr: quantile(p.Baseline.Window, p.Baseline.ExcludeRecent)})
+	maxBaseline := baseline
+	if p.Seasonal.Weekly {
+		weekly := RecordName(name, PartBaselineW)
+		offset := model.Duration(7*24*time.Hour) - p.Seasonal.Window/2
+		rules = append(rules, rulefmt.Rule{Record: weekly, Expr: quantile(p.Seasonal.Window, offset)})
+		maxBaseline = fmt.Sprintf("((%s > %s) or %s or %s)", baseline, weekly, weekly, baseline)
+	}
+	ratio := strconv.FormatFloat(p.Detect.Ratio, 'g', -1, 64)
+	stepSeconds := strconv.FormatFloat(EvalInterval.Seconds(), 'g', -1, 64)
+	windowSeconds := strconv.FormatFloat(time.Duration(p.Baseline.Window).Seconds(), 'g', -1, 64)
+	rules = append(rules,
+		rulefmt.Rule{Record: upper, Expr: maxBaseline + " * " + ratio},
+		rulefmt.Rule{Record: RecordName(name, PartCoverage), Expr: fmt.Sprintf(
+			"count_over_time(%s[%s]) * %s / %s", value, p.Baseline.Window, stepSeconds, windowSeconds)},
+	)
+	if p.Detect.NewNormalAfter > 0 {
+		rules = append(rules, rulefmt.Rule{Record: RecordName(name, PartBreach), Expr: value + " > bool " + upper})
+	}
+	return rules
 }
 
 // alertingRule is one rule's alert.
 func alertingRule(r Resolved) rulefmt.Rule {
-	// TODO(codex): Alert = AlertName(name)，For = r.Profile.Detect.For，Expr 为下列各项用 and 连接：
-	//     <value> > <upper>
-	//     and <value> > <absolute_min>
-	//     and <coverage> >= <baseline.min_coverage>
-	//     and <volume> >= <volume.min>                       （仅有 volume 守卫时）
-	//     unless min_over_time(<breach>[<new_normal_after>]) == 1   （仅 new_normal_after > 0）
-	//   $value 因此是当前值（左操作数）。Labels = AlertLabels(r)。
-	//   Annotations：summary/description 用规则里写的；为空时用默认模板：
-	//     summary:     '{{ $labels.<by[0]> }} <title>偏离基线'
-	//     description: '<title>当前为 {{ $value | printf "%.3g" }}，已持续 <for> 高于基线上界（日基线 q<quantile>
-	//                   × <ratio>[，并高于上周同时段]）且超过下限 <absolute_min>。'
-	//   另加 annotationBaseline = RecordName(name, PartUpper)，annotationValueUnit = Signal.Unit。
-	return rulefmt.Rule{Alert: AlertName(r.Rule.Name)}
+	name, p := r.Rule.Name, r.Profile
+	value, upper := RecordName(name, PartValue), RecordName(name, PartUpper)
+	number := func(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
+	floor := number(*p.Detect.AbsoluteMin)
+	expr := value + " > " + upper + " and " + value + " > " + floor +
+		" and " + RecordName(name, PartCoverage) + " >= " + number(p.Baseline.MinCoverage)
+	if r.Rule.Volume != nil {
+		expr += " and " + RecordName(name, PartVolume) + " >= " + number(r.Rule.Volume.Min)
+	}
+	if p.Detect.NewNormalAfter > 0 {
+		expr += fmt.Sprintf(" unless min_over_time(%s[%s]) == 1", RecordName(name, PartBreach), p.Detect.NewNormalAfter)
+	}
+	summary, description := r.Rule.Summary, r.Rule.Description
+	if summary == "" {
+		summary = fmt.Sprintf("{{ $labels.%s }} %s偏离基线", r.Rule.Signal.By[0], r.Rule.Title)
+	}
+	if description == "" {
+		weekly := ""
+		if p.Seasonal.Weekly {
+			weekly = "，并高于上周同时段"
+		}
+		description = fmt.Sprintf(`%s当前为 {{ $value | printf "%%.3g" }}，已持续 %s 高于基线上界（日基线 q%s × %s%s）且超过下限 %s。`,
+			r.Rule.Title, p.Detect.For, number(p.Baseline.Quantile), number(p.Detect.Ratio), weekly, floor)
+	}
+	return rulefmt.Rule{
+		Alert: AlertName(name), For: p.Detect.For, Expr: expr, Labels: AlertLabels(r),
+		Annotations: map[string]string{
+			"summary": summary, "description": description,
+			annotationBaseline: upper, annotationValueUnit: r.Rule.Signal.Unit,
+		},
+	}
 }
 
 // AlertLabels are the static labels of a rule's alert (the object labels come from the series).
 func AlertLabels(r Resolved) map[string]string {
-	// TODO(codex): 返回 severity=r.Severity、LabelRulePack=RulePackAnomaly、LabelAnomaly=name、
-	//   LabelCategory=category、LabelMethod=MethodWeekly（seasonal.weekly）或 MethodBaseline；
-	//   r.Rule.Family 非空时加 LabelComponent=family。Picus 事件归类与技能路由只认这些键，改名要同步
-	//   investigate/skillroute.go（不在本任务范围）。
-	return map[string]string{}
+	labels := map[string]string{
+		"severity": r.Severity, LabelRulePack: RulePackAnomaly, LabelAnomaly: r.Rule.Name,
+		LabelCategory: string(r.Rule.Category), LabelMethod: MethodBaseline,
+	}
+	if r.Profile.Seasonal.Weekly {
+		labels[LabelMethod] = MethodWeekly
+	}
+	if r.Rule.Family != "" {
+		labels[LabelComponent] = r.Rule.Family
+	}
+	return labels
 }
 
 // LocalAlertLabels are the labels a detection Picus runs itself attaches when it raises the same kind
 // of anomaly through incidents.NewIncident{Alert: true}, so Alertmanager routes and silences it like
 // the Prometheus-evaluated one. object holds the object labels (the rule's "by").
 func LocalAlertLabels(r Resolved, object map[string]string) (alertName string, labels map[string]string) {
-	// TODO(codex): alertName = AlertName(name)；labels = AlertLabels(r) 再并入 object 中 signal.by 列出的键
-	//   （其他键丢弃，空值丢弃）。不得覆盖 AlertLabels 已有的键。
-	return AlertName(r.Rule.Name), map[string]string{}
+	labels = AlertLabels(r)
+	for _, name := range r.Rule.Signal.By {
+		if _, static := labels[name]; !static && object[name] != "" {
+			labels[name] = object[name]
+		}
+	}
+	return AlertName(r.Rule.Name), labels
 }

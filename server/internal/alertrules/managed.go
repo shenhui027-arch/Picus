@@ -6,16 +6,16 @@ import (
 	"picus/internal/catalog"
 )
 
-// fileContent is the rule file the file delivery offers: the enabled custom rules, or an empty file.
-// TODO(codex): 改为 renderFile(自定义组, anomalyGroup()) 现算，含异常规则组（见 anomaly.go）。
+// fileContent is the rule file the file delivery offers, with both managed groups.
 func fileContent() ([]byte, error) {
 	unlock := catalog.Lock(Dir)
 	value := activeRules.Load()
 	unlock()
-	if value != nil {
-		return value.content, nil
+	group, _, err := anomalyGroup()
+	if err != nil {
+		return nil, err
 	}
-	return render(nil)
+	return renderFile(expectedRuleGroup(value), group)
 }
 
 // ManagedReady says whether the rule file can be written to an external Prometheus through an Edge:

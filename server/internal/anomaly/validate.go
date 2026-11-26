@@ -1,17 +1,29 @@
 package anomaly
 
 import (
+	"fmt"
+	"math"
+	"path"
 	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
 
+	"github.com/prometheus/common/model"
+	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
+
+	"picus/internal/rca"
 )
 
 var ruleName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+var alertName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Reason codes of an unsuitable signal (Unsuitable). The console words them (alertrules locale
 // anomaly.unsuitable.<code>); validation messages say the same in Chinese.
 const (
-	UnsuitableBinary   = "binary"   // 0/1 state: a comparison with bool, or an excluded state metric
+	UnsuitableBinary   = "binary"   // 0/1 state or a top-level threshold comparison
 	UnsuitableBounded  = "bounded"  // a quantity with a physical limit: use predict_linear instead
 	UnsuitableExcluded = "excluded" // selects a metric the category's exclude_metrics refuses
 )
@@ -19,56 +31,209 @@ const (
 // validateProfile checks one merged profile. Errors are catalog.FieldError with the path inside
 // the entry (fieldErr), so resolve can place them in the file the value came from.
 func validateProfile(p Profile) error {
-	// TODO(codex): 校验一份类别参数，任一项不合格返回 fieldErr(<字段路径>, <中文说明>)：
-	//   - category 必须是 Categories 之一；onset_kind 必须是 rca.MetricLatency/MetricErrorRate/MetricSaturation
-	//     之一（backlog 用 saturation）；latency→latency、error_rate→error_rate 必须对应，不能乱配。
-	//   - severity 必须是 critical/error/warning/info（与 alertrules.severities 一致；不要 import alertrules，
-	//     在本包里列同样四个值）。
-	//   - baseline.window ≥ 1h 且 ≤ 7d；0 < baseline.quantile < 1；baseline.exclude_recent ≥ detect.for
-	//     且 < baseline.window；0 < baseline.min_coverage ≤ 1。
-	//   - seasonal.weekly 为 true 时 seasonal.window 在 [10m, 6h]；为 false 时 window 可为 0。
-	//   - detect.for 在 [1m, 1h] 且是 EvalInterval 的整数倍；detect.ratio > 1；absolute_min 若给出必须 > 0；
-	//     new_normal_after 为 0 或 ≥ 4×detect.for 且 < baseline.window。
-	//   - onset.threshold > 0；onset.backtrack、onset.min_baseline > 0；onset.min_requests ≥ 0。
-	//   - exclude_metrics 每项是合法的 path.Match 模式（path.Match(pattern, "") 不返回 ErrBadPattern）。
+	var kind rca.MetricKind
+	switch p.Category {
+	case CategoryLatency:
+		kind = rca.MetricLatency
+	case CategoryErrorRate:
+		kind = rca.MetricErrorRate
+	case CategorySaturation, CategoryBacklog:
+		kind = rca.MetricSaturation
+	default:
+		return fieldErr("category", "类别只能是 latency、error_rate、saturation 或 backlog")
+	}
+	if p.OnsetKind != kind {
+		return fieldErr("onset_kind", "类别 %s 的检测器种类必须为 %s", p.Category, kind)
+	}
+	if !slices.Contains([]string{"critical", "error", "warning", "info"}, p.Severity) {
+		return fieldErr("severity", "级别只能是 critical、error、warning 或 info")
+	}
+	b, s, d, o := p.Baseline, p.Seasonal, p.Detect, p.Onset
+	switch {
+	case time.Duration(b.Window) < time.Hour || time.Duration(b.Window) > 7*24*time.Hour:
+		return fieldErr("baseline.window", "基线窗口必须在 1h 到 7d 之间")
+	case !(b.Quantile > 0 && b.Quantile < 1):
+		return fieldErr("baseline.quantile", "基线分位数必须大于 0 且小于 1")
+	case !(b.MinCoverage > 0 && b.MinCoverage <= 1):
+		return fieldErr("baseline.min_coverage", "最小覆盖率必须大于 0 且不超过 1")
+	case (s.Weekly || s.Window != 0) && (time.Duration(s.Window) < 10*time.Minute || time.Duration(s.Window) > 6*time.Hour):
+		return fieldErr("seasonal.window", "上周同期窗口必须在 10m 到 6h 之间，停用同期比较时可填 0s")
+	case time.Duration(d.For) < time.Minute || time.Duration(d.For) > time.Hour || time.Duration(d.For)%EvalInterval != 0:
+		return fieldErr("detect.for", "持续时间必须在 1m 到 1h 之间，并且是 %s 的整数倍", model.Duration(EvalInterval))
+	case b.ExcludeRecent < d.For || b.ExcludeRecent >= b.Window:
+		return fieldErr("baseline.exclude_recent", "近期排除时间必须不短于告警持续时间，且短于基线窗口")
+	case !(d.Ratio > 1) || math.IsInf(d.Ratio, 0):
+		return fieldErr("detect.ratio", "基线倍数必须大于 1 且为有限值")
+	case d.AbsoluteMin != nil && (!(*d.AbsoluteMin > 0) || math.IsInf(*d.AbsoluteMin, 0)):
+		return fieldErr("detect.absolute_min", "绝对下限必须大于 0 且为有限值")
+	case d.NewNormalAfter != 0 && (d.NewNormalAfter < 4*d.For || d.NewNormalAfter >= b.Window):
+		return fieldErr("detect.new_normal_after", "新常态时长必须为 0，或至少为告警持续时间的四倍且短于基线窗口")
+	case !(o.Threshold > 0) || math.IsInf(o.Threshold, 0):
+		return fieldErr("onset.threshold", "偏离阈值必须大于 0 且为有限值")
+	case o.Backtrack <= 0:
+		return fieldErr("onset.backtrack", "回溯时长必须大于 0")
+	case o.MinBaseline <= 0:
+		return fieldErr("onset.min_baseline", "最短基线时长必须大于 0")
+	case !(o.MinRequests >= 0) || math.IsInf(o.MinRequests, 0):
+		return fieldErr("onset.min_requests", "最小请求量必须为非负的有限值")
+	}
+	for _, pattern := range p.ExcludeMetrics {
+		if _, err := path.Match(pattern, ""); err != nil {
+			return fieldErr("exclude_metrics", "排除模式 %q 无效：%v", pattern, err)
+		}
+	}
 	return nil
 }
 
 // validateRule checks one resolved rule: its own fields, its PromQL, and that its signal suits the
 // approach at all (Unsuitable).
 func validateRule(r Resolved) error {
-	// TODO(codex): 校验一条已合并类别参数的规则（r.Profile 已含规则自己的覆盖），返回 fieldErr：
-	//   - name 匹配 ruleName 且 ≤ 64 字节；AlertName(name) 也必须合法（alertrules.alertName 同款正则）。
-	//   - category 在 Pack.Profiles 里有对应类别（resolveRule 已保证，这里只防御）；form 是 Form* 之一；
-	//     form=component 时 family 必填，否则 family 必须为空；title 非空且 ≤ 64 个字符。
-	//   - source 若给出：kind ∈ {dialect, spanmetrics, component}；dialect/component 时 name 必填；
-	//     sourceCheck 已注册时调用它（kind=dialect 由 telemetry 核对口径存在）。
-	//   - signal.expr 用 parser.ParseExpr 能解析，且结果类型是 instant vector（parser.ValueTypeVector）；
-	//     signal.by 非空、每项是合法标签名、不重复，且不能含 __name__、severity、alertname、picus_* 前缀；
-	//     signal.unit 非空。
-	//   - volume 若给出：expr 同样可解析为 instant vector，min > 0。
-	//   - 合并后的 detect.absolute_min 必须存在且 > 0（类别里没有就必须在规则里写）。
-	//   - severity（r.Severity）合法；summary ≤ 1 KiB、description ≤ 4 KiB（与 alertrules 上限一致）。
-	//   - 不适合的指标：code, reason := Unsuitable(r)；code 非空则返回 fieldErr("signal.expr", reason)。
-	_ = parser.ParseExpr
+	rule := r.Rule
+	if len(rule.Name) > 64 || !ruleName.MatchString(rule.Name) || !alertName.MatchString(AlertName(rule.Name)) {
+		return fieldErr("name", "规则名必须以小写字母开头，只能含小写字母、数字和下划线，最长 64 字节")
+	}
+	if rule.Category != r.Profile.Category {
+		return fieldErr("category", "没有类别 %q 的异常检测参数", rule.Category)
+	}
+	if !slices.Contains([]Form{FormService, FormHost, FormContainer, FormPod, FormProcess, FormComponent}, rule.Form) {
+		return fieldErr("form", "运行形态只能是 service、host、container、pod、process 或 component")
+	}
+	if rule.Form == FormComponent && strings.TrimSpace(rule.Family) == "" {
+		return fieldErr("family", "组件规则必须填写组件族")
+	}
+	if rule.Form != FormComponent && rule.Family != "" {
+		return fieldErr("family", "只有组件规则可以填写组件族")
+	}
+	if strings.TrimSpace(rule.Title) == "" || utf8.RuneCountInString(rule.Title) > 64 {
+		return fieldErr("title", "标题不能为空，最长 64 个字符")
+	}
+	if source := rule.Source; source != nil {
+		switch source.Kind {
+		case "dialect", "component":
+			if strings.TrimSpace(source.Name) == "" {
+				return fieldErr("source.name", "指标口径或组件来源必须填写名称")
+			}
+		case "spanmetrics":
+		default:
+			return fieldErr("source.kind", "来源类型只能是 dialect、spanmetrics 或 component")
+		}
+		if check := sourceCheck.Load(); check != nil {
+			if err := (*check)(*source); err != nil {
+				return fieldErr("source.name", "%v", err)
+			}
+		}
+	}
+	checkVector := func(field, expr string) error {
+		parsed, err := parser.ParseExpr(expr)
+		if err != nil {
+			return fieldErr(field, "PromQL 表达式有误：%v", err)
+		}
+		if parsed.Type() != parser.ValueTypeVector {
+			return fieldErr(field, "PromQL 表达式必须返回瞬时向量")
+		}
+		return nil
+	}
+	if err := checkVector("signal.expr", rule.Signal.Expr); err != nil {
+		return err
+	}
+	if len(rule.Signal.By) == 0 {
+		return fieldErr("signal.by", "必须填写至少一个对象标签")
+	}
+	seen := make(map[string]bool, len(rule.Signal.By))
+	for _, name := range rule.Signal.By {
+		if !model.LabelName(name).IsValidLegacy() || name == model.MetricNameLabel || name == "severity" ||
+			name == "alertname" || strings.HasPrefix(name, "picus_") {
+			return fieldErr("signal.by", "对象标签 %q 不可用", name)
+		}
+		if seen[name] {
+			return fieldErr("signal.by", "对象标签 %q 重复", name)
+		}
+		seen[name] = true
+	}
+	if strings.TrimSpace(rule.Signal.Unit) == "" {
+		return fieldErr("signal.unit", "必须填写信号单位")
+	}
+	if volume := rule.Volume; volume != nil {
+		if err := checkVector("volume.expr", volume.Expr); err != nil {
+			return err
+		}
+		if !(volume.Min > 0) || math.IsInf(volume.Min, 0) {
+			return fieldErr("volume.min", "最小流量必须大于 0 且为有限值")
+		}
+	}
+	if r.Profile.Detect.AbsoluteMin == nil {
+		return fieldErr("detect.absolute_min", "规则必须设置绝对下限")
+	}
+	p := r.Profile
+	p.Severity = r.Severity
+	if err := validateProfile(p); err != nil {
+		return err
+	}
+	if len(rule.Summary) > 1<<10 {
+		return fieldErr("summary", "摘要不能超过 1024 字节")
+	}
+	if len(rule.Description) > 4<<10 {
+		return fieldErr("description", "描述不能超过 4096 字节")
+	}
+	if code, reason := Unsuitable(r); code != "" {
+		return fieldErr("signal.expr", "%s", reason)
+	}
 	return nil
 }
 
 // Unsuitable says why a signal does not suit baseline detection, or "" when it does. reason is one
 // Chinese sentence naming the metric.
 func Unsuitable(r Resolved) (code, reason string) {
-	// TODO(codex): 用 promql 解析结果判断（parser.ParseExpr + parser.Inspect 遍历，不做字符串匹配）：
-	//   1. UnsuitableBinary：表达式树里任何 BinaryExpr 带 ReturnBool（"> bool"），或顶层就是比较运算
-	//      （==、!=、>、<、>=、<= 不带 bool 会过滤序列，结果仍是原值，但顶层比较说明作者在写阈值，也拒绝）；
-	//      reason 例："0/1 状态类指标不适合基线检测，请用静态规则"。
-	//   2. UnsuitableExcluded：任一 VectorSelector 的指标名（vs.Name，或 __name__ 等值匹配器）匹配
-	//      r.Profile.ExcludeMetrics 任一模式（path.Match）；reason 写出指标名和命中的模式。
-	//   3. UnsuitableBounded：category=saturation 且 signal.unit 是 percent/ratio，且选中的指标名匹配
-	//      容量类模式（同样来自 ExcludeMetrics，内置 profiles.yaml 已列 node_filesystem_* 等；这一条只是给出
-	//      不同的 code 与"改用 predict_linear"的提示：命中 ExcludeMetrics 且指标名含 filesystem/volume/disk
-	//      时返回 bounded，否则 excluded）。
-	//   极稀疏序列与发版后的新常态无法静态判断，由 Generate 生成的覆盖率条件与 new_normal_after 在运行时处理。
-	return "", ""
+	expr, err := parser.ParseExpr(r.Rule.Signal.Expr)
+	if err != nil {
+		return "", ""
+	}
+	for {
+		paren, ok := expr.(*parser.ParenExpr)
+		if !ok {
+			break
+		}
+		expr = paren.Expr
+	}
+	parser.Inspect(expr, func(node parser.Node, parents []parser.Node) error {
+		switch n := node.(type) {
+		case *parser.BinaryExpr:
+			if n.ReturnBool || (len(parents) == 0 && n.Op.IsComparisonOperator()) {
+				code, reason = UnsuitableBinary, "0/1 状态或阈值比较不适合基线检测，请用静态规则"
+			}
+		case *parser.VectorSelector:
+			if code != "" {
+				break
+			}
+			name := n.Name
+			if name == "" {
+				for _, matcher := range n.LabelMatchers {
+					if matcher.Name == model.MetricNameLabel && matcher.Type == labels.MatchEqual {
+						name = matcher.Value
+						break
+					}
+				}
+			}
+			if name == "" {
+				break
+			}
+			for _, pattern := range r.Profile.ExcludeMetrics {
+				if match, _ := path.Match(pattern, name); !match {
+					continue
+				}
+				unit := r.Rule.Signal.Unit
+				if r.Rule.Category == CategorySaturation && (unit == "percent" || unit == "ratio") &&
+					(strings.Contains(name, "filesystem") || strings.Contains(name, "volume") || strings.Contains(name, "disk")) {
+					code, reason = UnsuitableBounded, fmt.Sprintf("指标 %s 命中容量排除模式 %q，请改用 predict_linear", name, pattern)
+				} else {
+					code, reason = UnsuitableExcluded, fmt.Sprintf("指标 %s 命中基线检测的排除模式 %q", name, pattern)
+				}
+				break
+			}
+		}
+		return nil
+	})
+	return code, reason
 }
 
 // resolveRule applies the rule's overrides to a copy of its category's profile.
@@ -77,11 +242,27 @@ func resolveRule(r Rule, profiles map[Category]Profile) (Resolved, error) {
 	if !ok {
 		return Resolved{}, fieldErr("category", "没有类别 %q 的异常检测参数", r.Category)
 	}
-	// TODO(codex): 按字段合并覆盖（不要整块替换）：
-	//   - r.Detect 非 nil 时：For、Ratio、NewNormalAfter 非零才覆盖；AbsoluteMin 非 nil 就覆盖。
-	//   - r.Weekly 非 nil 时覆盖 p.Seasonal.Weekly。
-	//   - Severity：r.Severity 非空用它，否则用 p.Severity。
-	//   - Enabled：r.Enabled 为 nil 视为 true。
-	//   注意 p.ExcludeMetrics 是切片，复制时用 slices.Clone，别让两个规则共享底层数组。
-	return Resolved{Rule: r, Profile: p, Enabled: r.Enabled == nil || *r.Enabled, Severity: p.Severity}, nil
+	p.ExcludeMetrics = slices.Clone(p.ExcludeMetrics)
+	if d := r.Detect; d != nil {
+		if d.For != 0 {
+			p.Detect.For = d.For
+		}
+		if d.Ratio != 0 {
+			p.Detect.Ratio = d.Ratio
+		}
+		if d.AbsoluteMin != nil {
+			p.Detect.AbsoluteMin = d.AbsoluteMin
+		}
+		if d.NewNormalAfter != 0 {
+			p.Detect.NewNormalAfter = d.NewNormalAfter
+		}
+	}
+	if r.Weekly != nil {
+		p.Seasonal.Weekly = *r.Weekly
+	}
+	severity := p.Severity
+	if r.Severity != "" {
+		severity = r.Severity
+	}
+	return Resolved{Rule: r, Profile: p, Enabled: r.Enabled == nil || *r.Enabled, Severity: severity}, nil
 }

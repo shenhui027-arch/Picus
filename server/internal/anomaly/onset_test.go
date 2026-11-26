@@ -4,12 +4,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/prometheus/promql/parser"
+
+	"picus/internal/catalog"
 	"picus/internal/rca"
 )
 
 // The built-in profiles keep the detector's tuned constants for the kinds the investigation uses.
 func TestOnsetOptionsMatchRCADefaults(t *testing.T) {
-	t.Skip("TODO(codex)")
 	defaults := rca.DefaultOnsetOptions()
 	for _, kind := range []rca.MetricKind{rca.MetricLatency, rca.MetricErrorRate, rca.MetricSaturation} {
 		got := OnsetOptions(kind)
@@ -26,7 +28,6 @@ func TestOnsetOptionsMatchRCADefaults(t *testing.T) {
 // The alert rule and DetectOnset read one set of parameters: for ↔ Sustain, absolute_min ↔ MinValue,
 // volume.min × for ↔ MinRequests.
 func TestRuleAndOnsetShareParameters(t *testing.T) {
-	t.Skip("TODO(codex)")
 	for _, r := range Active().Rules {
 		kind, opt, ok := RuleOnsetOptions(r.Rule.Name)
 		if !ok || kind != r.Profile.OnsetKind {
@@ -39,15 +40,43 @@ func TestRuleAndOnsetShareParameters(t *testing.T) {
 		if r.Profile.Detect.AbsoluteMin == nil || opt.MinValue != *r.Profile.Detect.AbsoluteMin {
 			t.Errorf("%s: MinValue %v", r.Rule.Name, opt.MinValue)
 		}
-		// TODO(codex): 从 alert.Expr 解析出与 absolute_min 比较的常数，断言等于 opt.MinValue；
-		//   有 volume 的规则断言 opt.MinRequests == Volume.Min × For 秒数。
-		//   再写一个现场覆盖（rule detect.for: 4m）后 RuleOnsetOptions 与生成的 For 同时变成 4m。
+		if value, ok := comparisonConstant(t, alert, RecordName(r.Rule.Name, PartValue), parser.GTR); !ok || value != opt.MinValue {
+			t.Errorf("%s: floor %v (found %t), MinValue %v", r.Rule.Name, value, ok, opt.MinValue)
+		}
+		if volume := r.Rule.Volume; volume != nil && opt.MinRequests != volume.Min*opt.Sustain.Seconds() {
+			t.Errorf("%s: MinRequests %v", r.Rule.Name, opt.MinRequests)
+		}
+	}
+	root := t.TempDir()
+	writeSite(t, root, RulesDir, "site.yaml", "name: service_entry_latency_p99\ndetect: {for: 4m}\n")
+	activateForTest(t, root)
+	const name = "service_entry_latency_p99"
+	kind, opt, ok := RuleOnsetOptions(name)
+	r, found := RuleForAlert(AlertName(name))
+	if !ok || !found || kind != rca.MetricLatency || opt.Sustain != 4*time.Minute || time.Duration(alertingRule(r).For) != opt.Sustain {
+		t.Fatalf("overridden detector or alert options: %q %+v %t %+v %t", kind, opt, ok, r, found)
 	}
 }
 
 // A changed profile reaches OnsetOptions once the catalog is activated.
 func TestOnsetOptionsFollowActivation(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// TODO(codex): 在临时目录写 anomaly-profiles 覆盖 latency 的 onset.threshold: 5，调用 catalog.Activate(root)
-	//   后 OnsetOptions(rca.MetricLatency).Threshold == 5；t.Cleanup 里 catalog.Activate(t.TempDir()) 恢复内置。
+	root := t.TempDir()
+	writeSite(t, root, ProfilesDir, "site.yaml", "category: latency\nonset: {threshold: 5}\n")
+	activateForTest(t, root)
+	if got := OnsetOptions(rca.MetricLatency).Threshold; got != 5 {
+		t.Fatalf("threshold = %v, want 5", got)
+	}
+}
+
+func activateForTest(t *testing.T, root string) {
+	t.Helper()
+	empty := t.TempDir()
+	t.Cleanup(func() {
+		if err := catalog.Activate(empty); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := catalog.Activate(root); err != nil {
+		t.Fatal(err)
+	}
 }

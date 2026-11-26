@@ -184,7 +184,7 @@ func TestListedCustomRulesUseCatalogValues(t *testing.T) {
 	}
 	at, actor := time.Now(), "ops"
 	versions := map[string]catalogedit.VersionInfo{"Slow": {Version: 7, UpdatedAt: &at, UpdatedBy: &actor}}
-	got := byName(merge(groups, rules, versions, "not_configured", nil))
+	got := byName(merge(groups, rules, nil, versions, "not_configured", nil))
 	slow := got["Slow"]
 	if slow.Expr != rules[0].Expr || slow.For != "5m" || slow.Annotations["summary"] != "慢" || slow.Labels["team"] != "ops" ||
 		slow.Version != 7 || slow.UpdatedAt != &at || slow.UpdatedBy != &actor || slow.State != "firing" ||
@@ -197,7 +197,7 @@ func TestListedCustomRulesUseCatalogValues(t *testing.T) {
 		len(got["HostDown"].CatalogLayers) != 0 || got["HostDown"].CatalogSource != "" {
 		t.Fatalf("not configured: %+v", got)
 	}
-	got = byName(merge(groups[:1], rules, versions, "file", nil))
+	got = byName(merge(groups[:1], rules, nil, versions, "file", nil))
 	if got["HostDown"].Source != "external" || got["Slow"].State != "unknown" || got["Slow"].Source != "custom" {
 		t.Fatalf("external source: %+v", got)
 	}
@@ -240,7 +240,11 @@ func TestCatalogWritePublishesAndRevertsOnFailure(t *testing.T) {
 				for _, group := range parsed.Groups {
 					var rules []map[string]any
 					for _, rule := range group.Rules {
-						rules = append(rules, map[string]any{"type": "alerting", "name": rule.Alert, "query": rule.Expr})
+						kind, name := "alerting", rule.Alert
+						if rule.Record != "" {
+							kind, name = "recording", rule.Record
+						}
+						rules = append(rules, map[string]any{"type": kind, "name": name, "query": rule.Expr})
 					}
 					groups = append(groups, map[string]any{"name": group.Name, "file": "/etc/prometheus/rules-custom/" + fileName, "rules": rules})
 				}

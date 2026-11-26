@@ -1,7 +1,6 @@
 package alertrules
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -11,8 +10,8 @@ import (
 	"github.com/prometheus/common/model"
 	"github.com/prometheus/prometheus/model/rulefmt"
 	"github.com/prometheus/prometheus/promql/parser"
-	"gopkg.in/yaml.v3"
 
+	"picus/internal/anomaly"
 	"picus/internal/catalog"
 	"picus/internal/textutil"
 )
@@ -92,6 +91,9 @@ func validate(in Input) (ruleSpec, *catalog.PublishError) {
 	case len(out.Expr) > maxExprBytes:
 		return out, refuse(http.StatusBadRequest, "expr_too_long", fmt.Sprintf("表达式不能超过 %d 字节", maxExprBytes), map[string]any{"max": maxExprBytes})
 	}
+	if _, exists := anomaly.RuleForAlert(out.Name); exists {
+		return out, refuse(http.StatusConflict, "name_conflict", "已有一条同名的异常检测规则，请换一个名称", nil)
+	}
 	if _, err := parser.ParseExpr(out.Expr); err != nil {
 		detail := textutil.ClipRunes(err.Error(), 300)
 		return out, refuse(http.StatusBadRequest, "expr_invalid", "表达式有误："+detail, map[string]any{"detail": detail})
@@ -148,7 +150,6 @@ func render(rules []ruleSpec) ([]byte, error) {
 }
 
 func renderRules(rules []ruleSpec) ([]byte, rulefmt.RuleGroup, error) {
-	groups := rulefmt.RuleGroups{Groups: []rulefmt.RuleGroup{}}
 	group := rulefmt.RuleGroup{Name: groupName}
 	if len(rules) > 0 {
 		sorted := append([]ruleSpec(nil), rules...)
@@ -175,15 +176,7 @@ func renderRules(rules []ruleSpec) ([]byte, rulefmt.RuleGroup, error) {
 			}
 			group.Rules = append(group.Rules, rulefmt.Rule{Alert: r.Name, Expr: r.Expr, For: forDuration, Labels: labels, Annotations: annotations})
 		}
-		groups.Groups = append(groups.Groups, group)
 	}
-	content, err := yaml.Marshal(groups)
-	if err != nil {
-		return nil, group, fmt.Errorf("render rule file: %w", err)
-	}
-	if _, errs := rulefmt.Parse(content, false); len(errs) > 0 {
-		detail := textutil.ClipRunes(errors.Join(errs...).Error(), 300)
-		return nil, group, refuse(http.StatusBadRequest, "rule_invalid", "规则无法被 Prometheus 加载："+detail, map[string]any{"detail": detail})
-	}
-	return content, group, nil
+	content, err := renderFile(group, rulefmt.RuleGroup{})
+	return content, group, err
 }

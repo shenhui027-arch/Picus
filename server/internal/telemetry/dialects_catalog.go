@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"picus/internal/anomaly"
 	"picus/internal/catalog"
 )
 
@@ -84,6 +85,12 @@ func init() {
 		panic(err)
 	}
 	activate()
+	anomaly.UseSourceCheck(func(source anomaly.Source) error {
+		if source.Kind == "dialect" && activeDialects.Load().byName[source.Name] == nil {
+			return fmt.Errorf("未加载指标口径 %q", source.Name)
+		}
+		return nil
+	})
 	key := catalog.KeyField("dialect")
 	catalog.Register(catalog.Domain{
 		Name: "指标口径", Dir: dialectSiteDir, Build: buildDialects, Key: key, Apply: catalog.Hot, Try: tryDialect,

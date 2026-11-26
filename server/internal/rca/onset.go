@@ -97,11 +97,6 @@ type OnsetOptions struct {
 	// MinValue is the absolute floor an upward deviation must also exceed, in the metric's own unit
 	// (seconds, ratio...): the anomaly rule pack's detect.absolute_min (anomaly.OnsetOptions), so the
 	// detector and the alert agree on what is too small to matter. Zero means none.
-	// TODO(codex): 在 onsetSustained、onsetRuns（进而 onsetIntermittent）判定"超出阈值"的地方追加条件：
-	//   方向为 up 且 MinValue > 0 时，该点的原始值必须 > MinValue 才算异常点（values 已经过 onsetPrepare，
-	//   原始值用 onsetRaw(kind, values[i])；错误率的 values 就是比例本身）；down 方向不受影响。
-	//   onsetSustained / onsetRuns 目前不带 kind 或 opt 的就补参数，调用处一并改。onsetOptions 不填默认值（0 保持 0），
-	//   现有调用方行为不变。补单测：同一序列 MinValue=0 判 anomalous，MinValue 高于峰值判 normal。
 	MinValue float64
 }
 
@@ -296,7 +291,7 @@ type onsetRun struct{ first, end, direction int }
 func onsetDetectEpisodes(kind MetricKind, s Series, values, failures, counts []float64, baseEnd int, center, scale, baseUpper float64, result Onset, opt OnsetOptions) Onset {
 	result.Known = onsetKnown(s, values, counts, opt)
 	threshold := opt.Threshold * scale
-	runs := onsetRuns(kind, values, center, threshold)
+	runs := onsetRuns(kind, values, center, threshold, opt)
 	var episodes []onsetEpisode
 	for _, direction := range []int{1, -1} {
 		if direction < 0 && (kind == MetricErrorRate || kind == MetricSaturation) {
@@ -308,7 +303,7 @@ func onsetDetectEpisodes(kind MetricKind, s Series, values, failures, counts []f
 				continue
 			}
 			end, peak := onsetExcursion(values, s.Step, i, direction, center, threshold, opt)
-			detected := onsetSustained(values, failures, counts, s.Step, i, end, direction, center, threshold, baseUpper, opt)
+			detected := onsetSustained(kind, values, failures, counts, s.Step, i, end, direction, center, threshold, baseUpper, opt)
 			if detected >= 0 {
 				episodes = append(episodes, onsetEpisode{first: i, detected: detected, end: end, peak: peak, direction: direction})
 			}
@@ -357,11 +352,12 @@ func onsetDetectEpisodes(kind MetricKind, s Series, values, failures, counts []f
 }
 
 // The same duration, request floor and interval estimate must qualify both an incident and its historical counterparts.
-func onsetSustained(values, failures, counts []float64, step time.Duration, first, end, direction int, center, threshold, baseUpper float64, opt OnsetOptions) int {
+func onsetSustained(kind MetricKind, values, failures, counts []float64, step time.Duration, first, end, direction int, center, threshold, baseUpper float64, opt OnsetOptions) int {
 	run := -1
 	var failed, total float64
 	for i := first; i < end; i++ {
-		if !onsetFinite(values[i]) || float64(direction)*(values[i]-center) <= threshold {
+		if !onsetFinite(values[i]) || float64(direction)*(values[i]-center) <= threshold ||
+			(direction > 0 && opt.MinValue > 0 && onsetRaw(kind, values[i]) <= opt.MinValue) {
 			run, failed, total = -1, 0, 0
 			continue
 		}
@@ -388,11 +384,11 @@ func onsetSustained(values, failures, counts []float64, step time.Duration, firs
 }
 
 // Short bursts remain separate observations even when recovery hysteresis keeps the incident open.
-func onsetRuns(kind MetricKind, values []float64, center, threshold float64) []onsetRun {
+func onsetRuns(kind MetricKind, values []float64, center, threshold float64, opt OnsetOptions) []onsetRun {
 	var runs []onsetRun
 	for i, value := range values {
 		direction := 0
-		if onsetFinite(value) && value-center > threshold {
+		if onsetFinite(value) && value-center > threshold && (opt.MinValue <= 0 || onsetRaw(kind, value) > opt.MinValue) {
 			direction = 1
 		} else if onsetFinite(value) && center-value > threshold && kind != MetricErrorRate && kind != MetricSaturation {
 			direction = -1

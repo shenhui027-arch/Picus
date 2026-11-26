@@ -180,6 +180,7 @@ func resolve(root string) (*Pack, []Profile, []Rule, error) {
 			issues.Add(r.at(err))
 			continue
 		}
+		resolved.CatalogLayers = r.layers
 		pack.Rules = append(pack.Rules, resolved)
 	}
 	if err := issues.Err(); err != nil {
@@ -191,9 +192,10 @@ func resolve(root string) (*Pack, []Profile, []Rule, error) {
 
 // entry is a merged entry and where its last change came from, for error messages.
 type entry[T any] struct {
-	value T
-	file  string                        // built-in file when no site item changed it
-	item  *catalog.Item[map[string]any] // the last site item that changed it
+	value  T
+	file   string                        // built-in file when no site item changed it
+	item   *catalog.Item[map[string]any] // the last site item that changed it
+	layers []string
 }
 
 func (e entry[T]) at(err error) error {
@@ -231,11 +233,12 @@ func mergeEntries[T any](root, dir, builtinFile, keyField string, rules []catalo
 		fields map[string]any
 		file   string
 		item   *catalog.Item[map[string]any]
+		layers []string
 	}
 	var base []raw
 	for _, f := range builtin {
 		for _, fields := range f.Value {
-			base = append(base, raw{fields: fields, file: f.Name})
+			base = append(base, raw{fields: fields, file: f.Name, layers: []string{"builtin"}})
 		}
 	}
 	var site []catalog.Item[map[string]any]
@@ -246,7 +249,7 @@ func mergeEntries[T any](root, dir, builtinFile, keyField string, rules []catalo
 	}
 	additions := make([]raw, 0, len(site))
 	for i := range site {
-		additions = append(additions, raw{fields: site[i].Value, item: &site[i]})
+		additions = append(additions, raw{fields: site[i].Value, item: &site[i], layers: []string{site[i].Layer}})
 	}
 	key := func(r raw) string { s, _ := r.fields[keyField].(string); return s }
 	merged, err := catalog.Merge(base, additions, key, func(current, addition raw, exists bool, _ int) (raw, error) {
@@ -263,7 +266,11 @@ func mergeEntries[T any](root, dir, builtinFile, keyField string, rules []catalo
 			}
 			return raw{}, addition.item.Error("", "%v", err)
 		}
-		return raw{fields: fields, file: current.file, item: addition.item}, nil
+		layers := current.layers
+		if layers[len(layers)-1] != addition.item.Layer {
+			layers = append(layers, addition.item.Layer)
+		}
+		return raw{fields: fields, file: current.file, item: addition.item, layers: layers}, nil
 	})
 	if err != nil {
 		return nil, err
@@ -271,7 +278,7 @@ func mergeEntries[T any](root, dir, builtinFile, keyField string, rules []catalo
 	out := make([]entry[T], 0, len(merged))
 	var issues catalog.Errors
 	for _, r := range merged {
-		e := entry[T]{file: r.file, item: r.item}
+		e := entry[T]{file: r.file, item: r.item, layers: r.layers}
 		value, err := decodeStrict[T](r.fields)
 		if err != nil {
 			issues.Add(e.at(fieldErr("", "%v", err)))

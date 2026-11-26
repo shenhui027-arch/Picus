@@ -1,6 +1,8 @@
 package anomaly
 
 import (
+	"time"
+
 	"picus/internal/rca"
 )
 
@@ -22,31 +24,61 @@ import (
 // kind (Profile.OnsetKind). A kind no profile maps to (traffic) gets rca.DefaultOnsetOptions().
 // Several profiles may map to one kind (saturation and backlog): the first in Categories order wins.
 func OnsetOptions(kind rca.MetricKind) rca.OnsetOptions {
-	// TODO(codex): 读 Active()；按 Categories 顺序找第一个 Profile.OnsetKind == kind 的类别，返回
-	//   profileOnset(p, nil)。找不到或 Active() 为 nil 时返回 rca.DefaultOnsetOptions()。
+	if pack := Active(); pack != nil {
+		for _, category := range Categories {
+			if profile, ok := pack.Profiles[category]; ok && profile.OnsetKind == kind {
+				return profileOnset(profile, nil)
+			}
+		}
+	}
 	return rca.DefaultOnsetOptions()
 }
 
 // RuleOnsetOptions are the detector options for one anomaly rule, with its own overrides applied,
 // for an investigation judging exactly that rule's signal (an incident raised by its alert).
 func RuleOnsetOptions(rule string) (rca.MetricKind, rca.OnsetOptions, bool) {
-	// TODO(codex): 在 Active().Rules 里按名找；找到返回 (r.Profile.OnsetKind, profileOnset(r.Profile, r.Rule.Volume), true)，
-	//   否则 ("", rca.DefaultOnsetOptions(), false)。
+	if pack := Active(); pack != nil {
+		for _, r := range pack.Rules {
+			if r.Rule.Name == rule {
+				return r.Profile.OnsetKind, profileOnset(r.Profile, r.Rule.Volume), true
+			}
+		}
+	}
 	return "", rca.DefaultOnsetOptions(), false
 }
 
 // RuleForAlert finds the rule an alert of this name belongs to (the inverse of AlertName).
 func RuleForAlert(alertName string) (Resolved, bool) {
-	// TODO(codex): 遍历 Active().Rules，AlertName(r.Rule.Name) == alertName 即返回。
+	if pack := Active(); pack != nil {
+		for _, r := range pack.Rules {
+			if AlertName(r.Rule.Name) == alertName {
+				return r, true
+			}
+		}
+	}
 	return Resolved{}, false
 }
 
-// profileOnset maps resolved parameters to detector options (table above). Zero values are left
-// zero so rca's own defaults apply (rca.onsetOptions fills them).
+// profileOnset maps resolved parameters to detector options (table above).
 func profileOnset(p Profile, volume *Volume) rca.OnsetOptions {
-	// TODO(codex): 从 rca.DefaultOnsetOptions() 起，按本文件顶部的对照表赋值：
-	//   Sustain = time.Duration(p.Detect.For)；MinValue = *p.Detect.AbsoluteMin（nil 则 0）；
-	//   Threshold/Backtrack/MinBaseline 取 p.Onset（为零不覆盖）；
-	//   MinRequests：volume != nil 时 = volume.Min × p.Detect.For 的秒数，否则 p.Onset.MinRequests（为零不覆盖）。
-	return rca.DefaultOnsetOptions()
+	opt := rca.DefaultOnsetOptions()
+	opt.Sustain = time.Duration(p.Detect.For)
+	if p.Detect.AbsoluteMin != nil {
+		opt.MinValue = *p.Detect.AbsoluteMin
+	}
+	if p.Onset.Threshold != 0 {
+		opt.Threshold = p.Onset.Threshold
+	}
+	if p.Onset.Backtrack != 0 {
+		opt.Backtrack = time.Duration(p.Onset.Backtrack)
+	}
+	if p.Onset.MinBaseline != 0 {
+		opt.MinBaseline = time.Duration(p.Onset.MinBaseline)
+	}
+	if volume != nil {
+		opt.MinRequests = volume.Min * opt.Sustain.Seconds()
+	} else if p.Onset.MinRequests != 0 {
+		opt.MinRequests = p.Onset.MinRequests
+	}
+	return opt
 }

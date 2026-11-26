@@ -140,10 +140,11 @@ type Volume struct {
 
 // Resolved is a rule with its profile applied: every parameter it is judged by.
 type Resolved struct {
-	Rule     Rule
-	Profile  Profile // with the rule's overrides already applied to Detect and Seasonal
-	Enabled  bool
-	Severity string
+	Rule          Rule
+	Profile       Profile // with the rule's overrides already applied to Detect and Seasonal
+	Enabled       bool
+	Severity      string
+	CatalogLayers []string // builtin, file and ui in merge order
 }
 
 // Pack is the active, validated catalog.
