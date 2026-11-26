@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -17,8 +16,12 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/auth"
-	"picus/internal/store"
+	"picus/internal/testdb"
 )
+
+var testDatabase = testdb.NewTemplate("pages")
+
+func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
 
 func TestFilterSnapshotHidesDerivedData(t *testing.T) {
 	s := Snapshot{
@@ -43,32 +46,8 @@ func TestFilterSnapshotHidesDerivedData(t *testing.T) {
 }
 
 func TestGalleryLifecycle(t *testing.T) {
-	dsn := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
 	ctx := context.Background()
-	location, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close(ctx)
-	const database = "picus_test_pages"
-	for _, query := range []string{"DROP DATABASE IF EXISTS " + database + " WITH (FORCE)", "CREATE DATABASE " + database} {
-		if _, err := conn.Exec(ctx, query); err != nil {
-			t.Fatal(err)
-		}
-	}
-	location.Path = "/" + database
-	pool, err := store.Open(ctx, location.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := testDatabase.Pool(t)
 	s := New(pool, slog.New(slog.NewTextHandler(io.Discard, nil)), 180, 1)
 
 	admin := auth.User{Username: "admin", Role: "admin"}

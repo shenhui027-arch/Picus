@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,43 +17,16 @@ import (
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
-	"picus/internal/store"
+	"picus/internal/testdb"
 )
 
 var testPool *pgxpool.Pool
 
 func TestMain(m *testing.M) {
-	os.Exit(run(m))
-}
-
-// run gives this package its own database so packages can test in parallel.
-func run(m *testing.M) int {
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
-		return m.Run() // the database tests skip themselves
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, base)
-	if err != nil {
-		panic(err)
-	}
-	defer admin.Close()
-	const name = "picus_test_accounts"
-	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
-		if _, err := admin.Exec(ctx, statement); err != nil {
-			panic(err)
-		}
-	}
-	parsed, err := url.Parse(base)
-	if err != nil {
-		panic(err)
-	}
-	parsed.Path = "/" + name
-	if testPool, err = store.Open(ctx, parsed.String()); err != nil {
-		panic(err)
-	}
-	defer testPool.Close()
-	return m.Run()
+	db := testdb.New("accounts")
+	defer db.Close()
+	testPool = db.Open()
+	m.Run()
 }
 
 type client struct {

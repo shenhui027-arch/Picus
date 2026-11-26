@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -28,9 +26,6 @@ import (
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
 	"picus/internal/secrets"
-	"picus/internal/store"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // oneModel serves one scripted client as the default chat model.
@@ -71,29 +66,8 @@ func lastCursor(req llm.Request) string {
 // trace goes on. The card's wording is the server's, whatever the model put on the buttons. The same
 // cursor replayed in another conversation, where nothing was answered, is refused.
 func TestTraceGoesOnAfterThePersonAnswers(t *testing.T) {
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
 	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close()
-	const name = "picus_test_trace_e2e"
-	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
-		if _, err := admin.Exec(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	parsed, _ := url.Parse(base)
-	parsed.Path = "/" + name
-	pool, err := store.Open(ctx, parsed.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := testDatabase.Pool(t)
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg := config.Config{Server: config.Server{Timezone: "Asia/Shanghai"}, DataDir: t.TempDir(), Knowledge: config.Knowledge{TraceIntervals: 1}}

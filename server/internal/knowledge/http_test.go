@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -28,8 +27,10 @@ import (
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
-	database "picus/internal/store"
+	"picus/internal/testdb"
 )
+
+var testDatabase = testdb.New("knowledge")
 
 // testEnv is the real router over a real database, with a signed-in session per role.
 type testEnv struct {
@@ -42,16 +43,8 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
-	databaseURL := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
 	ctx := context.Background()
-	pool, err := database.Open(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testDatabase.Pool(t)
 	if _, err := pool.Exec(ctx, `TRUNCATE knowledge_chunks, knowledge_documents, sessions, audit_log, users RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}

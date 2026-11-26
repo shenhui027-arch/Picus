@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -29,7 +28,7 @@ import (
 	"picus/internal/catalogedit"
 	"picus/internal/config"
 	"picus/internal/secrets"
-	"picus/internal/store"
+	"picus/internal/testdb"
 )
 
 // A receiver named like Picus's own is renamed, not refused; a root route without group_by keeps
@@ -223,33 +222,11 @@ func TestManagedRejectsHiddenSecrets(t *testing.T) {
 	}
 }
 
-func testDB(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close()
-	const name = "picus_test_amconfig"
-	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
-		if _, err := admin.Exec(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	parsed, _ := url.Parse(base)
-	parsed.Path = "/" + name
-	pool, err := store.Open(ctx, parsed.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
-}
+var testDatabase = testdb.NewTemplate("amconfig")
+
+func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
+
+func testDB(t *testing.T) *pgxpool.Pool { return testDatabase.Pool(t) }
 
 // The bundled Alertmanager gets the generated file and is reloaded; a failed reload puts the
 // previous file back; a file someone wrote by hand is not taken over before it is imported.

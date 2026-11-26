@@ -80,7 +80,7 @@ func TestTerminalChangeLinkAndCapture(t *testing.T) {
 	if nonce == "" {
 		t.Fatal("linked window did not get a nonce")
 	}
-	wire := fmt.Sprintf("]6973;%s;C;%sa]6973;%s;D;1;%sa",
+	wire := fmt.Sprintf("\x1b]6973;%s;C;%s\a\x1b]6973;%s;D;1;%s\a",
 		nonce, base64.StdEncoding.EncodeToString([]byte("false")), nonce, base64.StdEncoding.EncodeToString([]byte("/tmp")))
 	e.devs.stream(t).feed(wire)
 	if typ, data := readFrame(t, conn); typ != websocket.MessageBinary || string(data) != wire {

@@ -24,7 +24,7 @@ const (
 func TestMain(m *testing.M) {
 	switch os.Getenv(testWorkerEnv) {
 	case "":
-		os.Exit(m.Run())
+		os.Exit(testDatabase.Run(m))
 	case "parse":
 		os.Exit(RunParseWorker(os.Stdin, os.Stdout))
 	case "slow":

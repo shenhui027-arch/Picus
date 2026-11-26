@@ -32,7 +32,6 @@ import (
 	"picus/internal/edgeproto"
 	"picus/internal/httpapi"
 	"picus/internal/jobs"
-	"picus/internal/store"
 )
 
 const (
@@ -54,16 +53,8 @@ type env struct {
 // test when PICUS_TEST_DATABASE_URL is not set.
 func setup(t *testing.T, edgeDir string) *env {
 	t.Helper()
-	url := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
 	ctx := context.Background()
-	pool, err := store.Open(ctx, url)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(pool.Close)
+	pool := devices.DatabaseForTest(t)
 	mustExec(t, pool, `DELETE FROM devices`)
 	mustExec(t, pool, `DELETE FROM edge_enrollment_tokens`)
 	mustExec(t, pool, `DELETE FROM edge_credentials`)
