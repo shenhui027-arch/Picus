@@ -129,24 +129,6 @@ html[data-theme='light'] {
   --chart-seq-3: #789ff0;
   --chart-seq-4: #2a59c4;
   --chart-seq-5: #173b8f;
-  --color-topo-app-bg: #ffedd5;
-  --color-topo-app-line: #ea580c;
-  --color-topo-app-fg: #7c2d12;
-  --color-topo-svc-bg: #e0e7ff;
-  --color-topo-svc-line: #4f46e5;
-  --color-topo-svc-fg: #312e81;
-  --color-topo-wl-bg: #cffafe;
-  --color-topo-wl-line: #0891b2;
-  --color-topo-wl-fg: #164e63;
-  --color-topo-mw-bg: #d1fae5;
-  --color-topo-mw-line: #059669;
-  --color-topo-mw-fg: #064e3b;
-  --color-topo-dev-bg: #f1f5f9;
-  --color-topo-dev-line: #64748b;
-  --color-topo-dev-fg: #1e293b;
-  --color-topo-net-bg: #f4f4f5;
-  --color-topo-net-line: #71717a;
-  --color-topo-net-fg: #27272a;
   --color-topo-frame: #f4f6fa;
   --color-topo-frame-line: #d9e0ea;
   --color-topo-card: #ffffff;
@@ -182,25 +164,6 @@ html[data-theme='light'] {
 
 /* Topology tokens used by the canvas, overview, reports, and SVG export. */
 @theme static {
-  /* Layer colors for overview, reports, and the existing topology views. */
-  --color-topo-app-bg: #7c2d12;
-  --color-topo-app-line: #f97316;
-  --color-topo-app-fg: #ffedd5;
-  --color-topo-svc-bg: #312e81;
-  --color-topo-svc-line: #818cf8;
-  --color-topo-svc-fg: #e0e7ff;
-  --color-topo-wl-bg: #164e63;
-  --color-topo-wl-line: #22d3ee;
-  --color-topo-wl-fg: #cffafe;
-  --color-topo-mw-bg: #064e3b;
-  --color-topo-mw-line: #34d399;
-  --color-topo-mw-fg: #d1fae5;
-  --color-topo-dev-bg: #1e293b;
-  --color-topo-dev-line: #64748b;
-  --color-topo-dev-fg: #e2e8f0;
-  --color-topo-net-bg: #27272a;
-  --color-topo-net-line: #71717a;
-  --color-topo-net-fg: #e4e4e7;
   /* Canvas surfaces: card, frame, band, secondary text, and neutral borders. */
   --color-topo-card: #20202b;
   --color-topo-card-line: #3a3a49;
@@ -238,19 +201,6 @@ html[data-theme='light'] {
   --color-topo-tier-neutral-soft: #373844;
   --color-topo-tier-neutral-wash: #141519;
   --color-topo-tier-neutral-line: #5d626d;
-  /* Light-theme export tokens matching the screen tokens 1:1. */
-  --color-export-bg: #ffffff;
-  --color-export-card: #f8fafc;
-  --color-export-card-line: #cbd5e1;
-  --color-export-frame: #f1f5f9;
-  --color-export-band: #f8fafc;
-  --color-export-fg: #0f172a;
-  --color-export-muted: #475569;
-  --color-export-dim: #64748b;
-  --color-export-line: #e2e8f0;
-  --color-export-line-strong: #cbd5e1;
-  --color-export-edge: #64748b;
-  --color-export-edge-weak: #94a3b8;
 }
 
 /* Workflow steps (web/src/pages/workflows): one color per node type, for the dot on a node card, the

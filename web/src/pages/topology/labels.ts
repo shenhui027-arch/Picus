@@ -1,5 +1,6 @@
 import type { Tone } from '../../ui';
 import type { Layer, NodeKind, NodeStatus } from './api';
+import { layerTierTone, type TierTone } from './map/visual';
 
 /** The eight kinds, in the order the new-node form lists them. */
 export const kinds: NodeKind[] = ['application', 'service', 'middleware', 'external', 'host', 'container', 'network_device', 'interface'];
@@ -24,14 +25,23 @@ export const kindLayer: Record<NodeKind, Layer> = {
   cluster: 'middleware', host: 'device', network_device: 'network', interface: 'network', process: 'service',
 };
 
-/** The type chip of a node, coloured by its layer. */
+// Literal class names so Tailwind can see them.
+const tierChipClass: Record<TierTone, string> = {
+  access: 'bg-topo-tier-access-soft text-topo-tier-access-fg',
+  app: 'bg-topo-tier-app-soft text-topo-tier-app-fg',
+  mw: 'bg-topo-tier-mw-soft text-topo-tier-mw-fg',
+  data: 'bg-topo-tier-data-soft text-topo-tier-data-fg',
+  neutral: 'bg-topo-tier-neutral-soft text-topo-tier-neutral-fg',
+};
+
+/** The type chip of a node, coloured by its tier tone. */
 export const layerChip: Record<Layer, string> = {
-  application: 'bg-topo-app-bg text-topo-app-fg',
-  service: 'bg-topo-svc-bg text-topo-svc-fg',
-  workload: 'bg-topo-wl-bg text-topo-wl-fg',
-  middleware: 'bg-topo-mw-bg text-topo-mw-fg',
-  device: 'bg-topo-dev-bg text-topo-dev-fg',
-  network: 'bg-topo-net-bg text-topo-net-fg',
+  application: tierChipClass[layerTierTone('application')],
+  service: tierChipClass[layerTierTone('service')],
+  workload: tierChipClass[layerTierTone('workload')],
+  middleware: tierChipClass[layerTierTone('middleware')],
+  device: tierChipClass[layerTierTone('device')],
+  network: tierChipClass[layerTierTone('network')],
 };
 
 export const statusTone: Record<NodeStatus, Tone> = { ok: 'ok', warn: 'warn', bad: 'bad', offline: 'neutral', idle: 'neutral', unknown: 'neutral' };

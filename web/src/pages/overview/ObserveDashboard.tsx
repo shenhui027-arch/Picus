@@ -16,6 +16,7 @@ import { defaultRangeSeconds, formatDuration as formatLatency, formatPercent, us
 import { fetchServices, type ServiceStatus, type ServiceSummary } from '../telemetry/servicesApi';
 import { type GraphQuery, type Layer, type NodeStatus, type TopoEdge, type TopoNode } from '../topology/api';
 import { goneState, layerOrder, severity as topoSeverity } from '../topology/labels';
+import { layerTierTone, tierTokens } from '../topology/map/visual';
 
 const serviceStatusRank: Record<ServiceStatus, number> = {
   down: 0,
@@ -227,15 +228,6 @@ const layerChipKey: Record<Layer, string> = {
   network: 'net',
 };
 
-const layerCssVar: Record<Layer, { bg: string; line: string; fg: string }> = {
-  application: { bg: 'var(--color-topo-app-bg)', line: 'var(--color-topo-app-line)', fg: 'var(--color-topo-app-fg)' },
-  service: { bg: 'var(--color-topo-svc-bg)', line: 'var(--color-topo-svc-line)', fg: 'var(--color-topo-svc-fg)' },
-  workload: { bg: 'var(--color-topo-wl-bg)', line: 'var(--color-topo-wl-line)', fg: 'var(--color-topo-wl-fg)' },
-  middleware: { bg: 'var(--color-topo-mw-bg)', line: 'var(--color-topo-mw-line)', fg: 'var(--color-topo-mw-fg)' },
-  device: { bg: 'var(--color-topo-dev-bg)', line: 'var(--color-topo-dev-line)', fg: 'var(--color-topo-dev-fg)' },
-  network: { bg: 'var(--color-topo-net-bg)', line: 'var(--color-topo-net-line)', fg: 'var(--color-topo-net-fg)' },
-};
-
 function nodeStatusColor(status: NodeStatus): string {
   if (status === 'bad') return 'var(--color-bad)';
   if (status === 'warn') return 'var(--color-warn)';
@@ -408,7 +400,7 @@ function MiniTopologyPanel({
           className="my-auto block h-auto w-full select-none"
         >
           {layout.layerRows.map((row, idx) => {
-            const colors = layerCssVar[row.layer];
+            const colors = tierTokens(layerTierTone(row.layer));
             return (
               <g key={row.layer}>
                 {idx > 0 && (
@@ -425,7 +417,7 @@ function MiniTopologyPanel({
                 <text
                   x={13}
                   y={row.y + layout.rowHeight / 2 + 4}
-                  fill="var(--color-muted)"
+                  fill={colors.fg}
                   fontSize="11"
                   fontWeight="500"
                 >
@@ -517,14 +509,21 @@ function MiniTopologyPanel({
         </svg>
 
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-panel-2 px-1 pt-2 text-[11px] text-dim">
-          {layout.layerRows.map(row => (
-            <span key={row.layer} className="inline-flex items-center gap-1.5">
-              <span className="size-1.5 rounded-full" style={{ background: layerCssVar[row.layer].line }} />
-              <span className="text-muted">{t(`topology:chip.${layerChipKey[row.layer]}`)}</span>
-              <span className="tabular-nums">{row.total}</span>
-              {row.abnormal > 0 && <span className="font-semibold tabular-nums text-bad-text">({row.abnormal})</span>}
-            </span>
-          ))}
+          {layout.layerRows.map(row => {
+            const colors = tierTokens(layerTierTone(row.layer));
+            return (
+              <span key={row.layer} className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden
+                  className="size-2 shrink-0 rounded-[2.5px] border-[1.5px]"
+                  style={{ borderColor: colors.fg, backgroundColor: colors.soft }}
+                />
+                <span className="text-muted">{t(`topology:chip.${layerChipKey[row.layer]}`)}</span>
+                <span className="tabular-nums">{row.total}</span>
+                {row.abnormal > 0 && <span className="font-semibold tabular-nums text-bad-text">({row.abnormal})</span>}
+              </span>
+            );
+          })}
         </div>
       </div>
     </HomePanel>

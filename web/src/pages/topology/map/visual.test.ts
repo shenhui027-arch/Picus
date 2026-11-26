@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MapComponent, MapLink } from './api';
-import { edgeWidthByTraffic, statusDotShape, summarizeMapHealth, tierTokens, tierTone } from './visual';
+import { edgeWidthByTraffic, layerTierTone, statusDotShape, summarizeMapHealth, tierTokens, tierTone } from './visual';
 
 describe('statusDotShape', () => {
   it('maps each health status to a distinct geometric shape', () => {
@@ -39,6 +39,26 @@ describe('tierTone and tierTokens', () => {
       wash: 'var(--color-topo-tier-neutral-wash)',
       line: 'var(--color-topo-tier-neutral-line)',
     });
+  });
+
+  it('maps legacy layer and kind names via tierTone', () => {
+    expect(layerTierTone('access')).toBe('access');
+    expect(layerTierTone('gateway')).toBe('access');
+    expect(layerTierTone('application')).toBe('app');
+    expect(layerTierTone('service')).toBe('app');
+    expect(layerTierTone('process')).toBe('app');
+    expect(layerTierTone('workload')).toBe('app');
+    expect(layerTierTone('middleware')).toBe('mw');
+    expect(layerTierTone('cluster')).toBe('mw');
+    expect(layerTierTone('data')).toBe('data');
+    expect(layerTierTone('datastore')).toBe('data');
+    expect(layerTierTone('database')).toBe('data');
+    expect(layerTierTone('device')).toBe('neutral');
+    expect(layerTierTone('host')).toBe('neutral');
+    expect(layerTierTone('network')).toBe('neutral');
+    expect(layerTierTone('external')).toBe('neutral');
+    expect(layerTierTone('observability')).toBe('neutral');
+    expect(layerTierTone(undefined)).toBe('neutral');
   });
 });
 
