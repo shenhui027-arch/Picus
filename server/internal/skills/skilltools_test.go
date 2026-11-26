@@ -13,6 +13,8 @@ import (
 	"picus/internal/auth"
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
+	"picus/internal/llm"
+	"picus/internal/llm/llmtest"
 	"picus/internal/skilltool"
 )
 
@@ -157,6 +159,88 @@ type fakeHosts struct {
 	calls        []edgeproto.SkillToolRunParams
 	target       devices.ToolHostTarget
 	calledDevice int64
+}
+
+func TestPrefetchSharesLoadedSkillState(t *testing.T) {
+	const name = "sample-check"
+	c := catalog{skills: map[string]entry{name: {Package: Package{Meta: Meta{Name: name}, Body: "sample instructions"}}}}
+	m := &Module{}
+	tools, _ := skillTools(t.Context(), c, nil, func(ctx context.Context, _ auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+		return loadSkill(ctx, c, nil, nil, raw, false, true, nil, m.rememberLoaded)
+	})
+	// Stand in for the database-backed runner to check the state it receives from the engine.
+	tools = append(tools, runSkillToolDefinition(nil, func(ctx context.Context, _ auth.User, _ json.RawMessage) (agent.ToolResult, error) {
+		id, _ := agent.RunID(ctx)
+		m.runMu.Lock()
+		defer m.runMu.Unlock()
+		if use := m.loaded[id]; use == nil || !use.skills[name] {
+			return agent.ToolResult{}, &agent.UserError{Message: "skill was not loaded for this run"}
+		}
+		return agent.ToolResult{Content: "loaded skill is available"}, nil
+	}))
+	model := llmtest.NewScripted(
+		llmtest.Tools(llmtest.Call("", "run_skill_tool", map[string]string{"skill": name, "tool": "check", "host": "node-1"})),
+		llmtest.Text("done"),
+	)
+	engine := agent.NewMemory(nil)
+	res, err := engine.Run(t.Context(), agent.Request{
+		Kind: agent.KindInvestigation, User: auth.User{Username: "viewer", Role: "viewer"}, Model: model, Tools: tools,
+		History:  []llm.Message{{Role: llm.RoleUser, Text: "check the sample"}},
+		Prefetch: []agent.Prefetch{{Name: LoadToolName, Arguments: json.RawMessage(`{"name":"sample-check"}`)}},
+	})
+	if err != nil || res.Status != agent.StatusCompleted {
+		t.Fatalf("run = %+v, error = %v", res, err)
+	}
+	if first := model.Requests()[0].Messages[0].Text; !strings.Contains(first, "sample instructions") {
+		t.Fatalf("first message lacked skill instructions: %q", first)
+	}
+	steps, err := engine.Steps(t.Context(), res.RunID)
+	if err != nil || !slices.ContainsFunc(steps, func(step agent.Step) bool {
+		return step.Name == "run_skill_tool" && step.Status == agent.StepOK && strings.Contains(step.Result, "loaded skill is available")
+	}) {
+		t.Fatalf("tool could not read the prefetched state: %+v, %v", steps, err)
+	}
+}
+
+func TestPrefetchAllowsRunSkillTool(t *testing.T) {
+	setup(t)
+	put(t, testBuiltin, "redis-check/SKILL.md", skillMD("redis-check"))
+	put(t, testBuiltin, "redis-check/tools.yaml", commandToolYAML)
+	reload(t)
+	hosts := &fakeHosts{
+		host: devices.ToolHost{ID: 7, Name: "node-1", Online: true, EdgeRuntime: "host",
+			SkillTools: &edgeproto.SkillToolScope{Enabled: true}},
+		result: edgeproto.SkillToolResult{Output: "role:slave\nmaster_link_status:down\n", Program: "redis-cli"},
+	}
+	testModule.hosts, testModule.toolsEnabled, testModule.maxToolCalls = hosts, true, 10
+	t.Cleanup(func() { testModule.hosts, testModule.toolsEnabled = nil, false })
+	tools, _, err := testModule.Tools(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := llmtest.NewScripted(
+		llmtest.Tools(llmtest.Call("", "run_skill_tool", `{"skill":"redis-check","tool":"info","host":"node-1","args":{"section":"replication"}}`)),
+		llmtest.Text("done"),
+	)
+	engine := agent.NewMemory(nil)
+	res, err := engine.Run(t.Context(), agent.Request{
+		Kind: agent.KindInvestigation, User: auth.User{Username: "viewer", Role: "viewer"}, Model: model, Tools: tools,
+		History:  []llm.Message{{Role: llm.RoleUser, Text: "check replication"}},
+		Prefetch: []agent.Prefetch{{Name: LoadToolName, Arguments: json.RawMessage(`{"name":"redis-check"}`)}},
+	})
+	if err != nil || res.Status != agent.StatusCompleted || len(hosts.calls) != 1 {
+		t.Fatalf("run = %+v, error = %v, Edge calls = %d", res, err, len(hosts.calls))
+	}
+	first := model.Requests()[0].Messages[0].Text
+	if !strings.Contains(first, "自带工具") || !strings.Contains(first, "- info：") {
+		t.Fatalf("first message lacked skill instructions: %q", first)
+	}
+	steps, err := engine.Steps(t.Context(), res.RunID)
+	if err != nil || !slices.ContainsFunc(steps, func(step agent.Step) bool {
+		return step.Name == "run_skill_tool" && step.Status == agent.StepOK && strings.Contains(step.Result, "master_link_status:down")
+	}) {
+		t.Fatalf("tool result absent: %+v, %v", steps, err)
+	}
 }
 
 func (f *fakeHosts) FindToolHost(_ context.Context, name string, target devices.ToolHostTarget) (devices.ToolHost, error) {

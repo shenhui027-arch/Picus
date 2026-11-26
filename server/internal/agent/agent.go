@@ -271,6 +271,10 @@ type Request struct {
 	Limits Limits
 	// Prefetch is carried out in order before the first model turn. Empty leaves the run as it was.
 	Prefetch []Prefetch
+	// RoutedSkills is the list of skill names shared with specialists. SkillRouteNote records
+	// the selection in the run's steps before prefetch starts.
+	RoutedSkills   []string
+	SkillRouteNote string
 	// Reasoning is the thinking effort asked of the model on every turn (llm.Request.Reasoning).
 	Reasoning string
 	// ContextWindow is the context size of the model in tokens; 0 when not known. Older tool results
@@ -371,6 +375,9 @@ const (
 	StepTool     = "tool"     // one tool call
 	StepDelegate = "delegate" // a sub-task handed to a specialist; its own steps have ParentStepID set
 )
+
+// SkillRouteStepSummary identifies the opening system note that records skill routing.
+const SkillRouteStepSummary = "技能路由"
 
 // Step.Approval values.
 const (

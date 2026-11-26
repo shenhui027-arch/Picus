@@ -2,6 +2,7 @@
 name: db-connections
 description: "连接数触顶或应用池取连接超时时，按占用、上限、排队和拒绝定位应用池、PgBouncer、ProxySQL 或数据库限制，核对占用来源。查 Too many connections、max_connections、remaining connection slots are reserved、too many clients already、max number of clients reached。MySQL 实例的 InnoDB 资源异常选 mysql-troubleshooting。"
 metadata:
+  picus-alerts: "MysqlConnectionsHigh, PostgresConnectionsHigh, RedisRejectingConnections, *ConnectionPoolExhausted"
   category: "数据库"
   description.en: "Locate the connection limit and holders across app pools, PgBouncer, ProxySQL, and databases on pool exhaustion, Too many connections, reserved slots, or maxclients errors. Use mysql-troubleshooting for MySQL instance resource pressure."
   description.zh-TW: "連線數達上限或應用程式連線池取得連線逾時時，依占用、上限、排隊和拒絕定位限制在應用程式連線池、PgBouncer、ProxySQL 或資料庫，核對占用來源。查 Too many connections、max_connections、remaining connection slots are reserved、too many clients already、max number of clients reached。MySQL 執行個體的 InnoDB 資源異常用 mysql-troubleshooting。"

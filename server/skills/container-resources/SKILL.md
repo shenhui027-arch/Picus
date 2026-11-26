@@ -2,6 +2,7 @@
 name: container-resources
 description: "容器或 Pod 出现 OOMKilled、退出码 137、CPU 限流，或内存逼近 cgroup 上限时，定位容器和异常时间，对照 container_oom_events_total、working set 与 CFS throttling 指标，核对限额、可写层和文件描述符。整机压力选 host-load-memory，判断挂载点多久写满选 disk-growth。"
 metadata:
+  picus-alerts: "ContainerCpuThrottled, ContainerMemoryNearLimit, ContainerOomKilled, PodLastTerminatedOomKilled, CPUThrottlingHigh, KubeContainerOOMKilled"
   category: "容器"
   description.en: "Check container or Pod OOMKilled, exit 137, CPU throttling, or cgroup memory pressure against OOM events, working set, CFS and limits. Check writable layers and file descriptors. Use host-load-memory for host pressure and disk-growth for filesystem forecasts."
   description.zh-TW: "容器或 Pod 出現 OOMKilled、結束代碼 137、CPU 限流，或記憶體逼近 cgroup 上限時，定位容器和異常時間，對照 container_oom_events_total、working set 與 CFS throttling 指標，核對限額、可寫層及檔案描述符。整台主機的壓力用 host-load-memory，預估掛載點何時寫滿用 disk-growth。"

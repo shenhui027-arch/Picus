@@ -46,6 +46,7 @@ type Family struct {
 	Samples        []Sample   `yaml:"samples"`
 	Metrics        []Metric   `yaml:"metrics"`
 	Skills         []string   `yaml:"skills"`
+	Alerts         []string   `yaml:"-"` // alert names declared in the built-in rules.yml
 	Relations      []Relation `yaml:"relations"`
 	// Tier is the responsibility tier of the family in the component map: access, app, middleware,
 	// data or observability (docs/设计/拓扑三视图重设计.md §1.4 B9). Empty falls back to middleware.
@@ -101,7 +102,7 @@ type naming struct {
 	CollectorWordSuffix    string   `yaml:"collector_word_suffix"`
 }
 
-//go:embed components/*/component.yaml components/*/metrics.yaml components/*/skills.yaml components/*/relations.yaml naming.yaml
+//go:embed components/*/component.yaml components/*/metrics.yaml components/*/skills.yaml components/*/relations.yaml components/*/rules.yml naming.yaml
 var builtins embed.FS
 
 // SiteDir is the sub-directory of the site catalog root (catalog.d) holding the site's component additions.
@@ -410,6 +411,7 @@ func cloneFamily(f Family) Family {
 		f.Metrics[i] = cloneMetric(f.Metrics[i])
 	}
 	f.Skills = slices.Clone(f.Skills)
+	f.Alerts = slices.Clone(f.Alerts)
 	f.Relations = slices.Clone(f.Relations)
 	return f
 }

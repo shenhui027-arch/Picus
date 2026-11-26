@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/incidents"
 	"picus/internal/llm"
+	"picus/internal/skills"
 )
 
 // Setup is what an investigation run is built from, apart from the model and the hooks of the
@@ -29,7 +32,8 @@ type Setup struct {
 	Concurrent     *concurrentRun
 	Tools          []agent.Tool
 	Notes          string // what the tool sources add to the instructions (agent.Toolbox.Collect)
-	ProposeActions bool   // whether the static instructions for proposing actions are included
+	SkillRoute     *SkillRoute
+	ProposeActions bool // whether the static instructions for proposing actions are included
 	// SiteNotes is the section of the site notes (sitenotes.Section); "" when there are none.
 	SiteNotes string
 	Language  string // of the report: zh-CN, zh-TW or en
@@ -98,6 +102,16 @@ func NewRequest(b Setup) agent.Request {
 		// All the few permitted tools fit in the initial prompt, without a load_tools turn.
 		req.Role, req.Resident = "", nil
 		req.NoDelegation = true
+	} else if route := b.SkillRoute; route != nil {
+		if slices.ContainsFunc(b.Tools, func(tool agent.Tool) bool { return tool.Name == skills.LoadToolName }) {
+			req.RoutedSkills = slices.Clone(route.Skills)
+			for _, skill := range req.RoutedSkills {
+				args, _ := json.Marshal(map[string]string{"name": skill})
+				req.Prefetch = append(req.Prefetch, agent.Prefetch{Name: skills.LoadToolName, Arguments: args})
+			}
+		}
+		req.SkillRouteNote = fmt.Sprintf("组件族 %s · 技能 %s · 匹配依据 %s",
+			cmp.Or(route.Family, "无"), cmp.Or(strings.Join(req.RoutedSkills, "、"), "无"), cmp.Or(route.Reason, "未匹配或有歧义"))
 	}
 	req.PromptHash = agent.DefinitionHash(req, joinNonEmpty(instructions, proposing, fusion, language))
 	return req

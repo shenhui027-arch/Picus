@@ -2,6 +2,7 @@
 name: service-latency
 description: "接口 P99 或平均延迟升高，尤其是每次调用固定多耗一段时间时，按接口、部署和实例比较延迟，核对父子 span、连接池等待、RTT 和重传，区分发送前等待、网络传输和下游执行。请求失败比例升高选 service-error-rate，异常集中在 MySQL 慢 SQL 或锁等待时选 mysql-slow-query。"
 metadata:
+  picus-alerts: "ServiceHighLatency, ServiceLatencyHigh, *HighRequestLatency, *RequestLatencyHigh, Dependency*HighLatency, Dependency*LatencyHigh"
   category: "服务"
   description.en: "For higher P99 or a fixed delay on each call, compare endpoints and instances. Use spans, pool waits, RTT and retransmits to separate pre-send, transport and execution. Use service-error-rate for more failures or mysql-slow-query for slow SQL or lock waits."
   description.zh-TW: "端點 P99 或平均延遲上升，尤其是每次呼叫固定多出一段時間時，依端點、部署及執行個體比較延遲，核對父子 span、連線池等待、RTT 和重傳，區分傳送前等待、網路傳輸和下游執行。請求失敗比率上升用 service-error-rate，異常集中在 MySQL 慢速 SQL 或鎖定等待時用 mysql-slow-query。"

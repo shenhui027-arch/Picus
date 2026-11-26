@@ -21,6 +21,7 @@ import (
 	"picus/internal/agenttools"
 	"picus/internal/auth"
 	"picus/internal/investigate"
+	"picus/internal/skills"
 )
 
 // engineTools are carried out by the engine itself, so a recording never holds them and a replay
@@ -235,7 +236,7 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 		if c.Approval != "" {
 			files[c.Tool] = true
 		}
-		if c.Prefetch {
+		if c.Prefetch && c.Tool != skills.LoadToolName {
 			prefetch[c.Tool] = c
 		}
 	}
