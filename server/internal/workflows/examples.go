@@ -170,18 +170,18 @@ func briefTemplates(lang string) []Template {
 	names := [3]string{"每日健康简报", "容量周报", "安全周报"}
 	descriptions := [3]string{"告警、事件、服务健康、主机磁盘和待审批", "主机与服务水位趋势、Top 10 和 14 日预测", "严重和高危主机发现与本周处置进度"}
 	labels := map[string]string{"activity": "告警、事件与审批", "services": "服务健康", "waterline": "主机磁盘水位",
-		"hosts": "主机磁盘趋势", "service_memory": "服务内存趋势", "top": "当前水位 Top 10", "forecast": "14 日水位预测", "security": "高危发现与处置"}
+		"hosts": "主机磁盘趋势", "service_memory": "服务内存趋势", "peak": "最高水位趋势", "top": "当前水位 Top 10", "forecast": "14 日水位预测", "security": "高危发现与处置"}
 	switch lang {
 	case "en":
 		names = [3]string{"Daily health brief", "Weekly capacity report", "Weekly security report"}
 		descriptions = [3]string{"Alerts, incidents, service health, host disks and pending approvals", "Host and service utilization, top 10 and a 14-day forecast", "Critical and high host findings and this week's remediation"}
 		labels = map[string]string{"activity": "Alerts, incidents and approvals", "services": "Service health", "waterline": "Host disk utilization",
-			"hosts": "Host disk trend", "service_memory": "Service memory trend", "top": "Current top 10", "forecast": "14-day forecast", "security": "High-risk findings and remediation"}
+			"hosts": "Host disk trend", "service_memory": "Service memory trend", "peak": "Peak utilization trend", "top": "Current top 10", "forecast": "14-day forecast", "security": "High-risk findings and remediation"}
 	case "zh-TW":
 		names = [3]string{"每日健康簡報", "容量週報", "安全週報"}
 		descriptions = [3]string{"告警、事件、服務健康、主機磁碟和待審批", "主機與服務水位趨勢、Top 10 和 14 日預測", "嚴重和高危主機發現與本週處置進度"}
 		labels = map[string]string{"activity": "告警、事件與審批", "services": "服務健康", "waterline": "主機磁碟水位",
-			"hosts": "主機磁碟趨勢", "service_memory": "服務記憶體趨勢", "top": "目前水位 Top 10", "forecast": "14 日水位預測", "security": "高危發現與處置"}
+			"hosts": "主機磁碟趨勢", "service_memory": "服務記憶體趨勢", "peak": "最高水位趨勢", "top": "目前水位 Top 10", "forecast": "14 日水位預測", "security": "高危發現與處置"}
 	}
 	query := func(id, tool string, args map[string]any) Step {
 		return Step{ID: id, Name: labels[id], Type: StepQuery, Config: exampleConfig(QueryConfig{Tool: tool, Args: args})}
@@ -223,8 +223,11 @@ func briefTemplates(lang string) []Template {
 		build(1, 10080, "capacity-forecast", []Step{
 			prom("hosts", "topk(4, ("+hostDisk+"))", false), prom("service_memory", "topk(4, ("+serviceMemory+"))", false),
 			prom("top", "topk(10, ("+combined+"))", true), prom("forecast", "topk(10, "+forecast+")", true),
+			// A gauge needs one series. Reuse its history for the capacity trend.
+			prom("peak", "max("+combined+")", false),
 		}, map[string]pages.TemplateBinding{"hosts": bind("hosts", "series"), "services": bind("service_memory", "series"),
-			"top": bind("top", "vector.topk"), "forecast": bind("forecast", "vector.topk")}),
+			"top": bind("top", "vector.topk"), "forecast": bind("forecast", "vector.topk"),
+			"waterline": bind("peak", "series.last"), "trend": bind("peak", "series")}),
 		build(2, 10080, "security-posture", []Step{query("security", briefSecurity, map[string]any{})},
 			map[string]pages.TemplateBinding{"critical": bind("security", "critical"), "high": bind("security", "high"),
 				"fixed": bind("security", "fixed"), "scanned": bind("security", "scanned"), "progress": bind("security", "categories"), "findings": bind("security", "rows")}),
