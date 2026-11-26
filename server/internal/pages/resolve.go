@@ -322,7 +322,7 @@ func ResolveValidated(checked Document, sources map[string]Source, drafts ...Dra
 	for i := range out.Blocks {
 		b := &out.Blocks[i]
 		if b.Takeaway == "" {
-			b.Takeaway = RuleTakeaway(*b, checked.language)
+			b.Takeaway = ruleTakeaway(*b, checked.language, checked.reportLocation)
 		}
 	}
 	header := checked.Header

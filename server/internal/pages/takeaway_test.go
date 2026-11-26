@@ -26,8 +26,8 @@ func TestRuleTakeaway(t *testing.T) {
 				"highlight": map[string]any{"start": peak + 60000, "end": peak + 120000},
 			},
 			want: [3][]string{
-				{"P99", "15:22 UTC", "7.8 s", "窗前", "高于阈值 2 s"},
-				{"P99", "15:22 UTC", "7.8 s", "窗前", "高於門檻 2 s"},
+				{"P99", "15:22 UTC", "7.8 s", "标记时段之前", "高于阈值 2 s"},
+				{"P99", "15:22 UTC", "7.8 s", "標記時段之前", "高於門檻 2 s"},
 				{"P99", "15:22 UTC", "7.8 s", "before the marked window", "above the 2 s threshold"},
 			},
 		},
@@ -120,6 +120,51 @@ func TestRuleTakeaway(t *testing.T) {
 				if got := RuleTakeaway(ResolvedBlock{Type: tt.kind, State: "ok"}, lang); got != "" {
 					t.Errorf("expected no takeaway without observations, got %q", got)
 				}
+			})
+		}
+	}
+}
+
+func TestReportChartTakeawayLocationAndObject(t *testing.T) {
+	start := time.Date(2026, 11, 25, 17, 20, 0, 0, time.UTC)
+	period := &Period{Start: start.Add(time.Minute).Format(time.RFC3339), End: start.Add(2 * time.Minute).Format(time.RFC3339)}
+	for _, tc := range []struct {
+		name, labels, wantObject string
+		subject                  string
+		peak                     time.Time
+		relation                 [3]string
+	}{
+		{"host", `{"instance":"10.0.0.20:9104","host":"node-b","job":"mysql"}`, "node-b", "", start,
+			[3]string{"故障窗之前", "故障窗之前", "before the fault window"}},
+		{"component", `{"instance":"10.0.0.20:9104"}`, "mysql-primary", "mysql-primary", start.Add(time.Minute),
+			[3]string{"在故障窗内", "在故障窗內", "within the fault window"}},
+		{"instance", `{"instance":"[2001:db8::1]:9104"}`, "2001:db8::1", "", start.Add(3 * time.Minute),
+			[3]string{"故障窗之后", "故障窗之後", "after the fault window"}},
+	} {
+		for i, lang := range [...]string{"zh-CN", "zh-TW", "en"} {
+			t.Run(tc.name+"/"+lang, func(t *testing.T) {
+				r := ReportPage{Title: "Incident", ReportRef: "report:1", Period: period,
+					Location: time.FixedZone("site", 8*60*60), Evidence: []EvidenceRow{{Ref: "E1"}}}
+				series := testSource("platform", `{"query":"mysql_global_status_threads_connected","series":[{"labels":`+tc.labels+
+					`,"samples":[["`+tc.peak.Format(time.RFC3339)+`",2]]}]}`)
+				series.Object = tc.subject
+				sources := map[string]Source{"report:1": testSource("report", "{}"), "E1": testSource("query_promql", "{}"), "prom:E1": series}
+				snapshot, err := Resolve(FromReport(r, sources, lang, false), lang, sources)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, block := range snapshot.Blocks {
+					if block.Type != "chart" {
+						continue
+					}
+					wantTime := tc.peak.In(r.Location).Format("01-02 15:04")
+					if got := block.Takeaway; !strings.HasPrefix(got, tc.wantObject+" ") ||
+						!strings.Contains(got, wantTime) || !strings.Contains(got, tc.relation[i]) || strings.Contains(got, "9104") {
+						t.Fatalf("takeaway = %q, want object %q, time %q and %q", got, tc.wantObject, wantTime, tc.relation[i])
+					}
+					return
+				}
+				t.Fatal("chart missing from resolved report")
 			})
 		}
 	}

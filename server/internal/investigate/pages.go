@@ -60,8 +60,9 @@ type reportPageRule struct {
 }
 
 type reportPageInputs struct {
-	steps  []agent.Step
-	charts map[string]pages.Source
+	steps   []agent.Step
+	charts  map[string]pages.Source
+	visuals pages.ReportPage
 }
 
 func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, inputs reportPageInputs, key, actor string, createdBy *int64, rule reportPageRule) error {
@@ -99,7 +100,8 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, inp
 	if createdBy == nil && actor == r.RequestedBy {
 		createdBy = ownerID
 	}
-	p := m.reportPageVisuals(r)
+	p := inputs.visuals
+	p.ChartPeriod, p.Location = reportChartPeriod(r), m.loc
 	p.AlertName = inc.Labels["alertname"]
 	start := events[0].At
 	if episodeStart != nil {
@@ -193,11 +195,10 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, inp
 	})
 }
 
-func (m *Module) reportPageVisuals(r Report) pages.ReportPage {
-	p := pages.ReportPage{ChartPeriod: reportChartPeriod(r)}
-	if m.pageSources != nil {
-		p.GrafanaURL = m.pageSources.Source("Grafana").PublicURL
-		p.GrafanaSource = m.pageSources.Source("Prometheus").Explore
+func (m *Module) reportPageVisuals(ctx context.Context, r Report, charts map[string]pages.Source) pages.ReportPage {
+	p := pages.ReportPage{ChartPeriod: reportChartPeriod(r), Location: m.loc}
+	if m.pageSources != nil && len(charts) > 0 {
+		p.GrafanaURL, p.GrafanaSource = m.pageSources.PrometheusExplore(ctx)
 	}
 	return p
 }
@@ -915,7 +916,7 @@ func (m *Module) storedPageInputs(ctx context.Context, r Report) (reportPageInpu
 		return reportPageInputs{}, err
 	}
 	charts, _ := m.reportChartSources(ctx, r, steps, nil)
-	return reportPageInputs{steps: steps, charts: charts}, nil
+	return reportPageInputs{steps: steps, charts: charts, visuals: m.reportPageVisuals(ctx, r, charts)}, nil
 }
 
 func (m *Module) storedPageSteps(ctx context.Context, r Report) ([]agent.Step, error) {
@@ -965,6 +966,7 @@ func (m *Module) republish(w http.ResponseWriter, req *http.Request, user auth.U
 		if len(charts) == 0 {
 			return nil
 		}
+		visuals := m.reportPageVisuals(ctx, report, charts)
 		return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 			report, err := scanReport(tx.QueryRow(ctx, selectReport+` FOR UPDATE`, id))
 			if err != nil {
@@ -977,7 +979,8 @@ func (m *Module) republish(w http.ResponseWriter, req *http.Request, user auth.U
 			if err != nil {
 				return err
 			}
-			p := m.reportPageVisuals(report)
+			p := visuals
+			p.ChartPeriod, p.Object = reportChartPeriod(report), report.Object
 			for _, e := range report.Evidence {
 				p.Evidence = append(p.Evidence, pages.EvidenceRow{Ref: e.Ref})
 			}

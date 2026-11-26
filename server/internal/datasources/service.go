@@ -70,6 +70,9 @@ type Service struct {
 	reloadMu sync.Mutex
 	current  atomic.Pointer[[]config.Component] // configuration-file defaults overridden by saved rows
 	onChange []func()
+
+	exploreMu sync.Mutex
+	explore   prometheusExploreCache
 }
 
 func New(pool *pgxpool.Pool, box *secrets.Box, cfg config.Config, log *slog.Logger) *Service {
@@ -87,7 +90,11 @@ func (s *Service) OnChange(f func()) { s.onChange = append(s.onChange, f) }
 
 // Source returns the current setting of the named source; it reads memory only.
 func (s *Service) Source(name string) config.Component {
-	for _, c := range *s.current.Load() {
+	return sourceNamed(*s.current.Load(), name)
+}
+
+func sourceNamed(components []config.Component, name string) config.Component {
+	for _, c := range components {
 		if c.Name == name {
 			return c
 		}

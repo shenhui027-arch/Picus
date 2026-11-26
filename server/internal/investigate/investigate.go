@@ -823,6 +823,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			done()
 			report := Report{ID: reportID, Evidence: f.evidence, WindowStart: f.windowStart, WindowEnd: f.windowEnd}
 			pageInputs.charts, _ = m.reportChartSources(context.WithoutCancel(ctx), report, pageInputs.steps, nil)
+			pageInputs.visuals = m.reportPageVisuals(context.WithoutCancel(ctx), report, pageInputs.charts)
 		}
 		finalForSeen := res.Final
 		if suggestOnly {

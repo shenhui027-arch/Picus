@@ -197,9 +197,10 @@ func TestFromReportChartsCitedRangeQueries(t *testing.T) {
 	}
 	r := ReportPage{
 		Title: "调查报告", Headline: "node-1 负载升高", ReportRef: "report:1",
-		Refs:      []string{"E1", "E2", "E3", "E4", "E5"},
-		Period:    &Period{Start: "2026-11-26T01:20:00Z", End: "2026-11-26T01:40:00Z"},
-		Threshold: &IncidentThreshold{Metric: "node_load1", Value: 3, RuleExpr: "node_load1 > 3", Scope: map[string]string{"instance": "node-1"}},
+		GrafanaURL: "https://grafana.example.com/grafana/",
+		Refs:       []string{"E1", "E2", "E3", "E4", "E5"},
+		Period:     &Period{Start: "2026-11-26T01:20:00Z", End: "2026-11-26T01:40:00Z"},
+		Threshold:  &IncidentThreshold{Metric: "node_load1", Value: 3, RuleExpr: "node_load1 > 3", Scope: map[string]string{"instance": "node-1"}},
 		Evidence: []EvidenceRow{
 			{Ref: "E1", Finding: "负载升高"}, {Ref: "E2", Finding: "同一查询"}, {Ref: "E3", Finding: "即时值"},
 			{Ref: "E4", Finding: "日志"}, {Ref: "E5", Finding: "内存"},
@@ -225,7 +226,7 @@ func TestFromReportChartsCitedRangeQueries(t *testing.T) {
 	if len(charts) != 2 || charts[0].Ref != "prom:E1" || charts[1].Ref != "prom:E5" {
 		t.Fatalf("charts = %+v", charts)
 	}
-	if charts[0].Title != "node-1 · node_load1" || charts[0].ThresholdRef == nil || charts[1].ThresholdRef != nil {
+	if charts[0].Title != "node-1 系统负载" || charts[1].Title != "node-1 内存" || charts[0].ThresholdRef == nil || charts[1].ThresholdRef != nil {
 		t.Fatalf("chart titles and thresholds = %+v", charts)
 	}
 	if charts[0].Width != "half" || len(charts[0].Highlight) == 0 {
@@ -237,10 +238,9 @@ func TestFromReportChartsCitedRangeQueries(t *testing.T) {
 	}
 	for _, b := range snapshot.Blocks {
 		if b.Type == "chart" && (b.State != "ok" || b.Data.(map[string]any)["explore_url"] != nil) {
-			t.Fatalf("unexpected chart without Grafana: %+v", b)
+			t.Fatalf("unexpected chart without a matched Grafana data source: %+v", b)
 		}
 	}
-	r.GrafanaURL = "https://grafana.example.com/grafana/"
 	r.GrafanaSource = &config.ExploreRef{UID: "prod", Type: "prometheus", OrgID: 3}
 	snapshot, err = Resolve(FromReport(r, sources, "zh-CN", false), "zh-CN", sources)
 	if err != nil {
@@ -259,6 +259,39 @@ func TestFromReportChartsCitedRangeQueries(t *testing.T) {
 		if !strings.Contains(panes, "1795654800000") || !strings.Contains(panes, "1795658400000") ||
 			!strings.Contains(panes, strings.ReplaceAll(want, `"`, `\"`)) {
 			t.Fatalf("chart %s Explore pane = %s", b.Key, panes)
+		}
+	}
+}
+
+func TestReportChartTitle(t *testing.T) {
+	tests := []struct {
+		query, object string
+		want          [3]string
+	}{
+		{`topk(8, histogram_quantile(0.99, sum by (le, span_name) (rate(traces_spanmetrics_latency_bucket{service="portal"}[5m]))))`, "",
+			[3]string{"portal 各接口 P99 延迟", "portal 各端點 P99 延遲", "portal per-endpoint P99 latency"}},
+		{`histogram_quantile(0.95, sum by (le) (rate(traces_spanmetrics_latency_bucket{service="portal"}[5m])))`, "",
+			[3]string{"portal P95 延迟", "portal P95 延遲", "portal P95 latency"}},
+		{`histogram_quantile(0.99, sum by (http_route) (rate(traces_spanmetrics_latency{service="portal"}[5m])))`, "",
+			[3]string{"portal 各接口 P99 延迟", "portal 各端點 P99 延遲", "portal per-endpoint P99 latency"}},
+		{`{__name__=~"mysql_global_status_(threads_running|threads_connected|slow_queries)"}`, "",
+			[3]string{"MySQL 连接与慢查询", "MySQL 連線與慢查詢", "MySQL connections & slow queries"}},
+		{`rate(mysql_global_status_slow_queries{job="mysql"}[5m])`, "",
+			[3]string{"MySQL 慢查询", "MySQL 慢查詢", "MySQL slow queries"}},
+		{`sum(rate(custom_widget_refresh_total[5m]))`, "worker",
+			[3]string{"worker custom 指标", "worker custom 指標", "worker custom metrics"}},
+		{`node_load1{instance="10.0.0.20:9104"}`, "",
+			[3]string{"10.0.0.20 系统负载", "10.0.0.20 系統負載", "10.0.0.20 System load"}},
+		{`http_requests_total{service="a-very-long-service-label-that-does-not-fit"}`, "",
+			[3]string{"HTTP 请求", "HTTP 請求", "HTTP requests"}},
+	}
+	for _, tt := range tests {
+		identity := promChartIdentity(tt.query)
+		for i, lang := range [...]string{"zh-CN", "zh-TW", "en"} {
+			got := reportChartTitle(identity, chartObject(identity.scope, ""), tt.object, "", lang)
+			if got != tt.want[i] {
+				t.Errorf("%s %s: title = %q, want %q", lang, tt.query, got, tt.want[i])
+			}
 		}
 	}
 }

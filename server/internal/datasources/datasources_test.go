@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -23,6 +24,61 @@ import (
 )
 
 var testPool *pgxpool.Pool
+
+func TestPrometheusExploreMatchesAndCaches(t *testing.T) {
+	for _, tc := range []struct {
+		name, auth, publicURL, entries string
+		want                           *config.ExploreRef
+	}{
+		{"authenticated", "Bearer test-token", "https://grafana.example.com/external",
+			`[{"type":"loki","url":"http://prom:9090/metrics","uid":"logs","orgId":1},
+			  {"type":"prometheus","url":"http://PROM:9090/metrics/","uid":"prod","orgId":3}]`,
+			&config.ExploreRef{UID: "prod", Type: "prometheus", OrgID: 3}},
+		{"public only", "", "",
+			`[{"type":"victoriametrics-metrics-datasource","url":"http://prom:9090/metrics","uid":"vm","orgId":7}]`,
+			&config.ExploreRef{UID: "vm", Type: "victoriametrics-metrics-datasource", OrgID: 7}},
+		{"different endpoint", "", "https://grafana.example.com",
+			`[{"type":"prometheus","url":"http://prom:9090/other","uid":"other","orgId":1}]`, nil},
+		{"ambiguous", "", "https://grafana.example.com",
+			`[{"type":"prometheus","url":"http://prom:9090/metrics","uid":"prod","orgId":1},
+			  {"type":"prometheus","url":"http://prom:9090/metrics","uid":"other","orgId":1}]`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.Method != http.MethodGet || r.URL.Path != "/api/datasources" || r.Header.Get("Authorization") != tc.auth {
+					t.Errorf("unexpected Grafana request: %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				_, _ = io.WriteString(w, tc.entries)
+			}))
+			t.Cleanup(api.Close)
+			grafana := config.Component{Name: "Grafana", URL: api.URL, PublicURL: tc.publicURL, AuthHeader: tc.auth}
+			if grafana.PublicURL == "" {
+				grafana.URL, grafana.PublicURL = "", api.URL
+			}
+			prom := config.Component{Name: "Prometheus", URL: "http://prom:9090/metrics"}
+			cfg := config.Config{Components: []config.Component{prom, grafana}}
+			s := New(nil, nil, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			for range 2 {
+				publicURL, ref := s.PrometheusExplore(context.Background())
+				if publicURL != grafana.PublicURL || (ref == nil) != (tc.want == nil) || ref != nil && *ref != *tc.want {
+					t.Fatalf("Explore = %q, %+v, want %q, %+v", publicURL, ref, grafana.PublicURL, tc.want)
+				}
+			}
+			if calls.Load() != 1 || s.Source("Prometheus").URL != prom.URL || s.Source("Prometheus").Explore != nil {
+				t.Fatalf("discovery was not cached separately from the query settings: calls=%d", calls.Load())
+			}
+			current := s.build(map[string]saved{"prometheus": {URL: "http://different:9090"}})
+			s.current.Store(&current)
+			if _, ref := s.PrometheusExplore(context.Background()); ref != nil || calls.Load() != 2 {
+				t.Fatalf("settings change did not invalidate the cached match: ref=%+v, calls=%d", ref, calls.Load())
+			}
+		})
+	}
+}
 
 func TestMain(m *testing.M) {
 	os.Exit(run(m))

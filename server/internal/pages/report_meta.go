@@ -229,8 +229,9 @@ func (r *resolver) chartContext(block Block, b *ResolvedBlock) {
 	source, _ := r.source(block.Ref)
 	raw, _ := r.object(source)
 	meta := r.sourceMeta(source)
-	object, _ := redact.String(cmp.Or(source.Object, str(raw["object"]), str(raw["service"])))
-	metric, _ := redact.String(cmp.Or(source.Metric, str(raw["metric"]), promChartIdentity(str(raw["query"])).metric))
+	identity := promChartIdentity(cmp.Or(str(raw["query"]), meta.Query))
+	object, _ := redact.String(cmp.Or(source.Object, str(raw["object"]), str(raw["service"]), chartObject(identity.scope, "")))
+	metric, _ := redact.String(cmp.Or(source.Metric, str(raw["metric"]), identity.metric))
 	subject := BlockSubject{Object: object, Metric: metric}
 	if meta.WindowStart != "" && meta.WindowEnd != "" {
 		subject.Window = meta.WindowStart + " – " + meta.WindowEnd

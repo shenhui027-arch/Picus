@@ -12,6 +12,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,6 +121,12 @@ func TestRepublishReport124RequeriesDigestedPrometheusEvidence(t *testing.T) {
 	}
 
 	pointCounts := map[string]int{"E15": 204, "E17": 85, "E22": 241}
+	chartTitles := map[string]string{"E15": "portal P99 延迟", "E17": "portal 各接口 P99 延迟", "E22": "node-b MySQL 连接与慢查询"}
+	metricLabels := map[string]string{
+		"E15": `{}`,
+		"E17": `{"span_name":"GET /system/notice"}`,
+		"E22": `{"__name__":"mysql_global_status_slow_queries","host":"node-b","instance":"10.0.0.20:9104","job":"mysql"}`,
+	}
 	calls := make(chan string, 2*pages.ReportChartLimit)
 	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/api/v1/query_range" && req.ParseForm() == nil {
@@ -133,7 +140,7 @@ func TestRepublishReport124RequeriesDigestedPrometheusEvidence(t *testing.T) {
 				for i := range values {
 					values[i] = [2]any{q.Window.Start.Unix() + int64(i*q.Step), fmt.Sprint(i)}
 				}
-				fmt.Fprint(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":`)
+				fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":%s,"values":`, metricLabels[ref])
 				_ = json.NewEncoder(w).Encode(values)
 				fmt.Fprint(w, `}]}}`)
 				return
@@ -143,13 +150,24 @@ func TestRepublishReport124RequeriesDigestedPrometheusEvidence(t *testing.T) {
 		http.Error(w, "unexpected request", http.StatusBadRequest)
 	}))
 	t.Cleanup(prom.Close)
+	const publicGrafana = "https://grafana.example.com/browser"
+	grafana := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/api/datasources" {
+			t.Errorf("unexpected Grafana request to %s", req.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		fmt.Fprintf(w, `[{"type":"prometheus","uid":"lab-prom","orgId":3,"url":%q}]`, prom.URL)
+	}))
+	t.Cleanup(grafana.Close)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	cfg := config.Config{Components: []config.Component{{Name: "Prometheus", URL: prom.URL}}}
+	cfg := config.Config{Components: []config.Component{{Name: "Prometheus", URL: prom.URL},
+		{Name: "Grafana", URL: grafana.URL, PublicURL: publicGrafana}}}
 	registry := datasources.New(nil, nil, cfg, log)
 	metrics := telemetry.New(cfg, log)
 	metrics.UseSources(registry)
-	m := Module{runner: runner, api: httpapi.ReadOnly(metrics), pageSources: registry, log: log}
-	p := m.reportPageVisuals(report)
+	m := Module{runner: runner, api: httpapi.ReadOnly(metrics), pageSources: registry, log: log, loc: time.FixedZone("site", 8*60*60)}
+	p := m.reportPageVisuals(ctx, report, nil)
 	doc, snapshot, err := buildReportPage(report, compact, "Report 124", report.Object, "zh-CN", nil, p, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -157,9 +175,6 @@ func TestRepublishReport124RequeriesDigestedPrometheusEvidence(t *testing.T) {
 	initial := pages.Publication{SourceID: report.ID, Language: "zh-CN", Document: doc, Snapshot: snapshot}
 	if got := initial.ReportChartSources(); len(got) != 0 {
 		t.Fatalf("expected a chartless publication, got %d frozen charts", len(got))
-	}
-	for _, e := range report.Evidence {
-		p.Evidence = append(p.Evidence, pages.EvidenceRow{Ref: e.Ref})
 	}
 	steps, err := m.storedPageSteps(ctx, report)
 	if err != nil {
@@ -180,6 +195,10 @@ func TestRepublishReport124RequeriesDigestedPrometheusEvidence(t *testing.T) {
 	checkCalls(wantRefs)
 	if len(charts) != len(wantRefs) || failed != 0 {
 		t.Fatalf("got %d chart sources and %d failed queries, want %d sources and no failures", len(charts), failed, len(wantRefs))
+	}
+	p = m.reportPageVisuals(ctx, report, charts)
+	for _, e := range report.Evidence {
+		p.Evidence = append(p.Evidence, pages.EvidenceRow{Ref: e.Ref})
 	}
 	for _, seedFrozenChart := range []bool{false, true} {
 		previous := initial
@@ -215,6 +234,24 @@ func TestRepublishReport124RequeriesDigestedPrometheusEvidence(t *testing.T) {
 			idx := slices.IndexFunc(current.Snapshot.Blocks, isChart)
 			if idx < 0 || current.Snapshot.Blocks[idx].State != "ok" {
 				t.Fatalf("missing rendered chart for %s", ref)
+			}
+			chart := current.Snapshot.Blocks[idx]
+			link, _ := chart.Data.(map[string]any)["explore_url"].(string)
+			explore, err := url.Parse(link)
+			if err != nil || !strings.HasPrefix(link, publicGrafana+"/explore?") || explore.Query().Get("orgId") != "3" ||
+				!strings.Contains(explore.Query().Get("panes"), "lab-prom") {
+				t.Errorf("%s Explore link = %q", ref, link)
+			}
+			if want := chartTitles[ref]; chart.Title != want {
+				t.Errorf("%s chart title = %q, want %q", ref, chart.Title, want)
+			}
+			if ref == "E22" {
+				query := queries[ref]
+				last := query.Window.Start.Add(time.Duration((pointCounts[ref]-1)*query.Step) * time.Second)
+				wantTime := last.In(m.loc).Format("01-02 15:04")
+				if !strings.HasPrefix(chart.Takeaway, "node-b ") || !strings.Contains(chart.Takeaway, wantTime) {
+					t.Errorf("%s takeaway = %q, want node-b and %s", ref, chart.Takeaway, wantTime)
+				}
 			}
 			if oldIdx := slices.IndexFunc(previous.Snapshot.Blocks, isChart); oldIdx >= 0 {
 				if !reflect.DeepEqual(source, previous.ReportChartSources()[key]) ||
