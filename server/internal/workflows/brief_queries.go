@@ -79,14 +79,30 @@ WITH local_day AS (
 	FROM local_day
 )`
 
-// monthSQL returns both periods' KPIs, the current daily trend, and the current P1/P2 table.
-// Recovery and detection averages are null without samples. Detection uses the first eligible
-// investigation of each episode; adoption measures only investigations with a human verdict.
-const monthSQL = monthWindowSQL + `, episodes AS (
-	SELECT e.incident_id, e.started_at, e.ended_at, e.started_at >= p.period_start AS current_period
+// Look up the successor in the full episode history so a reopen outside the reporting period
+// still bounds the association. The report belongs to the episode whose interval contains its start.
+const monthEpisodeReportsSQL = monthWindowSQL + `, episodes AS (
+	SELECT e.id, e.incident_id, e.started_at, e.ended_at, e.started_at >= p.period_start AS current_period
 	FROM incident_episodes e CROSS JOIN period p
 	WHERE e.started_at >= p.previous_start AND e.started_at < p.period_end
-), episode_metrics AS (
+), episode_reports AS (
+	SELECT e.id AS episode_id, e.current_period, r.id, r.incident_id, r.finished_at, r.headline, r.root_cause
+	FROM episodes e
+	LEFT JOIN LATERAL (
+		SELECT n.started_at FROM incident_episodes n
+		WHERE n.incident_id = e.incident_id AND (n.started_at, n.id) > (e.started_at, e.id)
+		ORDER BY n.started_at, n.id LIMIT 1
+	) next_episode ON true
+	JOIN investigation_reports r ON r.incident_id = e.incident_id
+		AND r.started_at >= e.started_at
+		AND (next_episode.started_at IS NULL OR r.started_at < next_episode.started_at)
+	WHERE r.finished_at IS NOT NULL
+)`
+
+// monthSQL returns both periods' KPIs, the current daily trend, and the current P1/P2 table.
+// Reports store an investigation window but no verified fault onset, so detection is unavailable
+// in both periods. Adoption measures only investigations with a human verdict.
+const monthSQL = monthEpisodeReportsSQL + `, episode_metrics AS (
 	SELECT
 		count(*) FILTER (WHERE e.current_period) AS incidents,
 		count(*) FILTER (WHERE NOT e.current_period) AS previous_incidents,
@@ -94,17 +110,9 @@ const monthSQL = monthWindowSQL + `, episodes AS (
 			FILTER (WHERE e.current_period), 1) AS recover_minutes,
 		round(avg(extract(epoch FROM e.ended_at - e.started_at) / 60)
 			FILTER (WHERE NOT e.current_period), 1) AS previous_recover_minutes,
-		round(avg(extract(epoch FROM e.started_at - r.window_start) / 60)
-			FILTER (WHERE e.current_period AND r.window_start BETWEEN e.started_at - interval '24 hours' AND e.started_at), 1) AS detect_minutes,
-		round(avg(extract(epoch FROM e.started_at - r.window_start) / 60)
-			FILTER (WHERE NOT e.current_period AND r.window_start BETWEEN e.started_at - interval '24 hours' AND e.started_at), 1) AS previous_detect_minutes
+		NULL::numeric AS detect_minutes,
+		NULL::numeric AS previous_detect_minutes
 	FROM episodes e
-	LEFT JOIN LATERAL (
-		SELECT r.window_start FROM investigation_reports r
-		WHERE r.incident_id = e.incident_id AND r.started_at >= e.started_at
-		  AND r.finished_at IS NOT NULL AND r.status IN ('awaiting_review', 'confirmed') AND r.window_start IS NOT NULL
-		ORDER BY r.started_at, r.id LIMIT 1
-	) r ON true
 ), reviews AS (
 	SELECT r.status, r.finished_at >= p.period_start AS current_period
 	FROM investigation_reports r CROSS JOIN period p
@@ -144,8 +152,8 @@ const monthSQL = monthWindowSQL + `, episodes AS (
 	) m
 	LEFT JOIN LATERAL (
 		SELECT COALESCE(NULLIF(r.headline, ''), r.root_cause) AS summary
-		FROM investigation_reports r
-		WHERE r.incident_id = m.id AND r.finished_at IS NOT NULL
+		FROM episode_reports r
+		WHERE r.incident_id = m.id AND r.current_period
 		ORDER BY r.finished_at DESC, r.id DESC LIMIT 1
 	) r ON true
 	LEFT JOIN postmortems pm ON pm.incident_id = m.id
