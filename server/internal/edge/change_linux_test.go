@@ -17,7 +17,12 @@ import (
 
 func linuxChangeFixture(t *testing.T) (actioncatalog.Scope, string, string) {
 	t.Helper()
-	root, backup := t.TempDir(), t.TempDir()
+	root := t.TempDir()
+	// Match the private directory created by the installer, independent of the test umask.
+	backup := filepath.Join(t.TempDir(), "backups")
+	if err := os.Mkdir(backup, 0700); err != nil {
+		t.Fatal(err)
+	}
 	target := filepath.Join(root, "fixture.properties")
 	if err := os.WriteFile(target, []byte("limit=1\n"), 0640); err != nil {
 		t.Fatal(err)
@@ -26,6 +31,31 @@ func linuxChangeFixture(t *testing.T) (actioncatalog.Scope, string, string) {
 		Actions: true, BackupDir: backup, BackupMaxMB: 8,
 		ConfigFiles: []actioncatalog.ConfigGrant{{Path: target, Format: actioncatalog.FormatProperties, Fields: []string{"limit"}}},
 	}, root, target
+}
+
+func TestBackupDirectoryPermissions(t *testing.T) {
+	scope, root, _ := linuxChangeFixture(t)
+	ctx := t.Context()
+	req := changeHelperRequest{Op: "config.backup", OpID: changeTestOp(15), Args: map[string]string{"root": root}}
+	if err := os.Chmod(scope.BackupDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if res := executeChangeHelper(ctx, scope, req); !res.Denied || res.Reason != "backup_unavailable" {
+		t.Fatalf("helper accepted a non-private backup directory: %+v", res)
+	}
+	if err := os.Chmod(scope.BackupDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() != 0 {
+		x := &ChangeExecutor{Executor: &Executor{Scope: scope}}
+		if _, err := callChangeHelper(ctx, x, req, nil); err == nil || err.Error() != "helper_unavailable" {
+			t.Fatalf("unprivileged Edge used an in-process backup: %v", err)
+		}
+	}
+	entries, err := os.ReadDir(scope.BackupDir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("refused backup left directory entries: %v, %v", entries, err)
+	}
 }
 
 func linuxSavePoint(t *testing.T, scope actioncatalog.Scope, root, days string) edgeproto.BackupReceipt {

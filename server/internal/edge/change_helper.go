@@ -147,7 +147,8 @@ func callChangeHelper(ctx context.Context, x *ChangeExecutor, req changeHelperRe
 // CheckChangeHelper asks the helper which grants it holds, for the capability report: "" when it
 // answers and its grants cover the Edge's (packages, config files, backup dir), else what is wrong.
 func CheckChangeHelper(ctx context.Context, socket string, scope actioncatalog.Scope) string {
-	if !hasChangeGrants(scope) || socket == "" && len(scope.Packages) == 0 && len(scope.ConfigFiles) == 0 {
+	// Service changes use systemctl or the separate restart helper.
+	if !scope.Actions || len(scope.Packages) == 0 && len(scope.ConfigFiles) == 0 {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, HelperRequestWait)

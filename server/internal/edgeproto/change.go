@@ -36,8 +36,8 @@ const (
 )
 
 // CapChange is the capability of the change actions: granted when --allow-actions is on and at
-// least one change grant (packages, config files or units) is set; degraded when the change
-// helper is not reachable (Detail says which socket).
+// least one change grant (packages, config files or units) is set; degraded if a grant's
+// required service manager or helper is unavailable.
 const CapChange = "change"
 
 // OpIDPattern is the shape of an operation id: "op-" and 32 lowercase hex characters, made by the

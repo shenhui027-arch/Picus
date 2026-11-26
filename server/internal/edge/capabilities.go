@@ -77,8 +77,15 @@ func (a *Agent) capabilities(info ContainerInfo, scopes ...*edgeproto.SkillToolS
 		action.State, action.Reason, action.Detail = edgeproto.StateDegraded, edgeproto.ReasonMissingDependency, "找不到 systemctl，服务重启和等待就绪不可用，其他已授权动作可用"
 	}
 	change := capability(edgeproto.CapChange, hasChangeGrants(a.Scope))
-	if change.Granted && a.ChangeHelperCheckFailure != "" {
-		change.State, change.Reason, change.Detail = edgeproto.StateDegraded, edgeproto.ReasonMissingDependency, a.ChangeHelperCheckFailure
+	if change.Granted {
+		switch {
+		case a.ChangeHelperCheckFailure != "":
+			change.State, change.Reason, change.Detail = edgeproto.StateDegraded, edgeproto.ReasonMissingDependency, a.ChangeHelperCheckFailure
+		case len(a.Scope.Units) > 0 && (!h.Init.Systemd || h.Program("systemctl") == ""):
+			change.State, change.Reason, change.Detail = edgeproto.StateDegraded, edgeproto.ReasonMissingDependency, "没有可用的 systemd 或 systemctl，服务变更不可用"
+		case len(a.Scope.Units) > 0 && a.RestartHelperCheckFailure != "":
+			change.State, change.Reason, change.Detail = edgeproto.StateDegraded, edgeproto.ReasonPermissionDenied, a.RestartHelperCheckFailure
+		}
 	}
 
 	inspect := capability(edgeproto.CapInspect, true)
