@@ -13,6 +13,10 @@ import (
 
 // RuleTakeaway describes observations in a freshly resolved block.
 func RuleTakeaway(block ResolvedBlock, lang string) string {
+	return ruleTakeaway(block, lang, nil)
+}
+
+func ruleTakeaway(block ResolvedBlock, lang string, reportLocation *time.Location) string {
 	if block.State != "ok" {
 		return ""
 	}
@@ -22,7 +26,7 @@ func RuleTakeaway(block ResolvedBlock, lang string) string {
 	var title string
 	switch block.Type {
 	case "chart", "sparkline":
-		title = chartTakeaway(l, block, data)
+		title = chartTakeaway(l, block, data, reportLocation)
 	case "ranking":
 		if _, candidate := data["verdict"]; candidate {
 			title = candidateTakeaway(l, items)
@@ -33,7 +37,7 @@ func RuleTakeaway(block ResolvedBlock, lang string) string {
 		// An omitted event could change the start or the end of the interval.
 		if !block.Truncated {
 			events, _ := data["events"].([]event)
-			title = timelineTakeaway(l, events)
+			title = timelineTakeaway(l, events, reportLocation)
 		}
 	case "topology":
 		title = topologyTakeaway(l, data)
@@ -85,7 +89,7 @@ func namedTakeaway(l summaryLanguage, label string, endings ...string) string {
 	return ""
 }
 
-func chartTakeaway(l summaryLanguage, block ResolvedBlock, data map[string]any) string {
+func chartTakeaway(l summaryLanguage, block ResolvedBlock, data map[string]any, reportLocation *time.Location) string {
 	series, _ := data["series"].([]map[string]any)
 	i := slices.IndexFunc(series, func(line map[string]any) bool {
 		return line["axis"] != 1 && oneOf(str(line["role"]), "", SeriesActual)
@@ -96,7 +100,7 @@ func chartTakeaway(l summaryLanguage, block ResolvedBlock, data map[string]any) 
 		})
 	}
 	if i >= 0 {
-		return seriesTakeaway(l, block, data, series[i])
+		return seriesTakeaway(l, block, data, series[i], reportLocation)
 	}
 	rows, _ := data["categories"].([]map[string]any)
 	if data["palette"] == "rank" {
@@ -125,7 +129,7 @@ func chartTakeaway(l summaryLanguage, block ResolvedBlock, data map[string]any) 
 	return ""
 }
 
-func seriesTakeaway(l summaryLanguage, block ResolvedBlock, data, line map[string]any) string {
+func seriesTakeaway(l summaryLanguage, block ResolvedBlock, data, line map[string]any, reportLocation *time.Location) string {
 	points, _ := line["points"].([][2]any)
 	var at, peak float64
 	found := false
@@ -146,14 +150,27 @@ func seriesTakeaway(l summaryLanguage, block ResolvedBlock, data, line map[strin
 		return ""
 	}
 	label := str(line["label"])
+	var object string
+	if reportLocation != nil {
+		labels, _ := line["labels"].(map[string]string)
+		var subject string
+		if block.Subject != nil {
+			subject = block.Subject.Object
+		}
+		object = chartObject(labels, subject)
+	}
 	if oneOf(str(line["label_key"]), "pages.signals.latency", "pages.signals.quantileLatency", "pages.signals.errorRate") {
 		if metric := legacyMetricSignal(label, unit, string(l)); metric != "" {
-			params, _ := line["label_params"].(map[string]string)
-			label = params["prefix"] + metric + params["suffix"]
+			if object != "" {
+				object += " " + metric
+			} else {
+				params, _ := line["label_params"].(map[string]string)
+				label = params["prefix"] + metric + params["suffix"]
+			}
 		}
 	}
-	label = cmp.Or(label, block.Title, reportText(string(l), "指标", "指標", "The series"))
-	when := time.UnixMilli(int64(at)).UTC().Format("01-02 15:04 UTC")
+	label = cmp.Or(object, label, block.Title, reportText(string(l), "指标", "指標", "The series"))
+	when := takeawayTime(at, reportLocation)
 	switch str(line["role"]) {
 	case SeriesPrevious:
 		label += reportText(string(l), "（上期）", "（上期）", " (previous period)")
@@ -165,13 +182,17 @@ func seriesTakeaway(l summaryLanguage, block ResolvedBlock, data, line map[strin
 	start, startOK := timestamp(highlight["start"])
 	end, endOK := timestamp(highlight["end"])
 	if startOK && endOK && start <= end {
+		window := reportText(string(l), "标记时段", "標記時段", "marked window")
+		if reportLocation != nil {
+			window = reportText(string(l), "故障窗", "故障窗", "fault window")
+		}
 		switch {
 		case at < start:
-			relation = reportText(string(l), "，窗前", "，窗前", " before the marked window")
+			relation = l.format("，%s之前", "，%s之前", " before the %s", window)
 		case at > end:
-			relation = reportText(string(l), "，窗后", "，窗後", " after the marked window")
+			relation = l.format("，%s之后", "，%s之後", " after the %s", window)
 		default:
-			relation = reportText(string(l), "，窗内", "，窗內", " within the marked window")
+			relation = l.format("，在%s内", "，在%s內", " within the %s", window)
 		}
 	}
 	limit := ""
@@ -193,7 +214,15 @@ func seriesTakeaway(l summaryLanguage, block ResolvedBlock, data, line map[strin
 		return l.format(" 图中峰值 %[2]s（%[1]s%[3]s）%[4]s", " 圖中峰值 %[2]s（%[1]s%[3]s）%[4]s",
 			" reached its highest plotted value of %[2]s at %[1]s%[3]s%[4]s", when, formatMeasurement(value, display), relation, limit)
 	}
-	return namedTakeaway(l, label, ending(relation, limit), ending("", limit), ending(relation, ""), ending("", ""))
+	return namedTakeaway(l, label, ending(relation, limit), ending(relation, ""), ending("", limit), ending("", ""))
+}
+
+func takeawayTime(at float64, reportLocation *time.Location) string {
+	when := time.UnixMilli(int64(at))
+	if reportLocation == nil {
+		return when.UTC().Format("01-02 15:04 UTC")
+	}
+	return when.In(reportLocation).Format("01-02 15:04")
 }
 
 // Ranking rows have already been sorted by the resolver. A top-N result has no global denominator.
@@ -230,7 +259,7 @@ func rankingTakeaway(l summaryLanguage, rows []map[string]any) string {
 	return namedTakeaway(l, label, base+l.format("（次名 %s）", "（次名 %s）", " (second place: %s)", formatMeasurement(next, unit)), base)
 }
 
-func timelineTakeaway(l summaryLanguage, events []event) string {
+func timelineTakeaway(l summaryLanguage, events []event, reportLocation *time.Location) string {
 	var start, onset, alert, recovery *event
 	for i := range events {
 		e := &events[i]
@@ -257,7 +286,7 @@ func timelineTakeaway(l summaryLanguage, events []event) string {
 	}
 	if recovery != nil {
 		duration := takeawayDuration(l, recovery.At-start.At)
-		when := time.UnixMilli(int64(recovery.At)).UTC().Format("01-02 15:04 UTC")
+		when := takeawayTime(recovery.At, reportLocation)
 		if start == onset {
 			return l.format("从异常到恢复用时 %s（%s 恢复）", "從異常到恢復用時 %s（%s 恢復）", "Recovery took %s from onset, ending at %s", duration, when)
 		}

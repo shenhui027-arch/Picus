@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"picus/internal/textutil"
@@ -36,6 +37,8 @@ type Document struct {
 	Blocks []Block `json:"blocks"`
 	// Language is used for resolved notices and is supplied at validation time.
 	language string
+	// A report supplies the site's location and uses the incident period as its chart highlight.
+	reportLocation *time.Location
 }
 
 type Header struct {
@@ -697,6 +700,7 @@ func Validate(doc Document, language string) (Document, error) {
 		}
 	}
 	checked.language = language
+	checked.reportLocation = doc.reportLocation
 	return checked, nil
 }
 

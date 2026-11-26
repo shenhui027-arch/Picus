@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -506,12 +507,35 @@ func reportValueUnits(rows []map[string]any, unit string) string {
 }
 
 type chartIdentity struct {
-	name     string
-	metric   string
-	labelKey string
-	quantile string
-	unit     string
-	scope    map[string]string
+	name       string
+	metric     string
+	labelKey   string
+	quantile   string
+	unit       string
+	scope      map[string]string
+	metrics    []*labels.Matcher
+	byEndpoint bool
+}
+
+var chartObjectLabels = []string{"service_name", "service", "component", "hostname", "host", "pod", "job"}
+
+func chartObject(labels map[string]string, fallback string) string {
+	for _, key := range chartObjectLabels {
+		if name := strings.TrimSpace(labels[key]); name != "" && !IsProtocolText(name) {
+			return chartObjectName(name)
+		}
+	}
+	return chartObjectName(cmp.Or(fallback, labels["instance"]))
+}
+
+func chartObjectName(name string) string {
+	name = strings.TrimSpace(name)
+	if host, port, err := net.SplitHostPort(name); err == nil {
+		if _, err := strconv.ParseUint(port, 10, 16); err == nil {
+			return host
+		}
+	}
+	return name
 }
 
 func promChartIdentity(query string) chartIdentity {
@@ -531,7 +555,10 @@ func promChartIdentity(query string) chartIdentity {
 				names[selector.Name] = true
 			}
 			for _, m := range selector.LabelMatchers {
-				if m.Type == labels.MatchEqual && m.Value != "" && oneOf(m.Name, "service_name", "service", "pod", "instance", "host") {
+				if m.Name == labels.MetricName {
+					out.metrics = append(out.metrics, m)
+				}
+				if m.Type == labels.MatchEqual && m.Value != "" && (slices.Contains(chartObjectLabels, m.Name) || m.Name == "instance") {
 					matchCount[m.Name]++
 					if prev, found := out.scope[m.Name]; !found || prev == m.Value {
 						out.scope[m.Name] = m.Value
@@ -555,11 +582,22 @@ func promChartIdentity(query string) chartIdentity {
 		}
 	}
 	root := unwrapPromQL(expr)
+	if agg, ok := root.(*parser.AggregateExpr); ok && (agg.Op == parser.TOPK || agg.Op == parser.BOTTOMK) {
+		root = unwrapPromQL(agg.Expr)
+	}
 	if unit := errorRatioUnit(root); unit != "" {
 		out.name, out.labelKey, out.unit = "Error rate", "errorRate", unit
 	} else if call, ok := root.(*parser.Call); ok && call.Func.Name == "histogram_quantile" {
 		if latencyMetric(out.metric, out.unit) {
 			out.name, out.labelKey, out.unit = "Latency", "latency", cmp.Or(out.unit, "s")
+			parser.Inspect(call.Args[1], func(node parser.Node, _ []parser.Node) error {
+				if agg, ok := node.(*parser.AggregateExpr); ok && !agg.Without {
+					out.byEndpoint = out.byEndpoint || slices.ContainsFunc(agg.Grouping, func(key string) bool {
+						return oneOf(key, "span_name", "http_route", "route", "http_target", "operation")
+					})
+				}
+				return nil
+			})
 			if q, ok := unwrapPromQL(call.Args[0]).(*parser.NumberLiteral); ok && q.Val >= 0 && q.Val <= 1 {
 				out.quantile = "P" + strconv.FormatFloat(q.Val*100, 'f', -1, 64)
 				out.name, out.labelKey = out.quantile+" Latency", "quantileLatency"
@@ -582,7 +620,7 @@ func promChartIdentity(query string) chartIdentity {
 }
 
 func latencyMetric(metric, unit string) bool {
-	return metric == "traces_spanmetrics_latency_bucket" || unitScales[unit].dimension == "time" &&
+	return strings.TrimSuffix(metric, "_bucket") == "traces_spanmetrics_latency" || unitScales[unit].dimension == "time" &&
 		(strings.Contains(metric, "latency") || strings.Contains(metric, "duration") || strings.Contains(metric, "request_time") || strings.Contains(metric, "response_time"))
 }
 

@@ -18,6 +18,7 @@ import (
 	"picus/internal/config"
 	"picus/internal/redact"
 	"picus/internal/textutil"
+	"picus/internal/topology/catalog"
 )
 
 // ReportPage supplies saved report fields and the references that were available at publication.
@@ -44,6 +45,7 @@ type ReportPage struct {
 	AffectedCount   *int
 	GrafanaURL      string
 	GrafanaSource   *config.ExploreRef
+	Location        *time.Location
 	Period          *Period
 	ChartPeriod     *Period
 	ConfirmedBy     string
@@ -158,8 +160,10 @@ func grafanaExploreURL(base string, source *config.ExploreRef, query string, win
 }
 
 type reportMetricChart struct {
-	block Block
-	query ReportChartQuery
+	block  Block
+	query  ReportChartQuery
+	scope  string
+	object string
 }
 
 // reportMetricCharts uses publication-time samples and the verified alert threshold.
@@ -218,14 +222,13 @@ func reportMetricCharts(r ReportPage, sources, frozen map[string]Source, lang st
 				[2]float64{float64(key.Start.UnixMilli()), float64(key.End.UnixMilli())})
 		}
 		identity := promChartIdentity(query)
-		chart.Title = reportChartTitle(identity, lang)
-		if chart.Title == "" {
-			chart.TitleKey = "pages.panels.metricTrend"
-		}
-		if t := r.Threshold; t != nil && t.matchesChart(query, identity.metric, list(fetched["series"])) {
+		series := list(fetched["series"])
+		scope := reportChartScope(identity, series)
+		chart.Title = reportChartTitle(identity, scope, r.Object, "", lang)
+		if t := r.Threshold; t != nil && t.matchesChart(query, identity.metric, series) {
 			chart.ThresholdRef = &Field{Ref: r.ReportRef, Pick: "metric_threshold", Unit: t.Unit}
 		}
-		charts = append(charts, reportMetricChart{chart, key})
+		charts = append(charts, reportMetricChart{block: chart, query: key, scope: scope, object: r.Object})
 	}
 	sortReportMetricCharts(charts, cmp.Or(r.ChartPeriod, r.Period))
 	return charts[:min(len(charts), ReportChartLimit-len(frozen))]
@@ -273,11 +276,8 @@ func layoutReportMetricCharts(charts []reportMetricChart, period *Period, lang s
 			if fault {
 				suffix = reportText(lang, "故障窗", "故障窗", "Fault window")
 			}
-			title := reportChartTitle(promChartIdentity(q.Query), lang)
-			if title == "" {
-				title = reportText(lang, "指标趋势", "指標趨勢", "Metric trend")
-			}
-			b.Title = truncate(title, chartTitleLimit-len([]rune(suffix))-3) + " · " + suffix
+			identity := promChartIdentity(q.Query)
+			b.Title = reportChartTitle(identity, cmp.Or(chart.scope, chartObject(identity.scope, "")), chart.object, " · "+suffix, lang)
 			b.TitleKey = ""
 		}
 		blocks = append(blocks, b)
@@ -316,7 +316,7 @@ func (in *Publication) AddReportCharts(r ReportPage, sources map[string]Source) 
 			if s.Meta != nil {
 				q = s.Meta.ReportChartQuery()
 			}
-			current = append(current, reportMetricChart{b, q})
+			current = append(current, reportMetricChart{block: b, query: q, object: r.Object})
 			oldKeys[b.Key] = true
 			if i := slices.IndexFunc(in.Snapshot.Blocks, func(r ResolvedBlock) bool { return r.Key == b.Key }); i >= 0 {
 				resolved[b.Ref] = in.Snapshot.Blocks[i]
@@ -344,7 +344,8 @@ func (in *Publication) AddReportCharts(r ReportPage, sources map[string]Source) 
 		if len(in.Document.Blocks) >= pageBlockLimit || len(in.Snapshot.Blocks) >= pageBlockLimit {
 			break
 		}
-		part, err := Resolve(Document{Header: Header{TitleKey: "pages.report.title"}, Blocks: []Block{addition.block}}, in.Language, available)
+		part, err := Resolve(Document{Header: Header{TitleKey: "pages.report.title"}, Blocks: []Block{addition.block},
+			reportLocation: cmp.Or(r.Location, time.UTC)}, in.Language, available)
 		var issue Issue
 		if errors.As(err, &issue) && issue.Code == "snapshot_too_large" {
 			continue
@@ -534,10 +535,23 @@ func preservesAlertGroup(path []parser.Node, key string) bool {
 	return true
 }
 
-// reportChartTitle names a chart by what the query measures and for whom: "frontend · P99 延迟",
-// or the metric's own name when the query is not a recognised signal.
-func reportChartTitle(identity chartIdentity, lang string) string {
-	name := identity.metric
+// reportChartScope prefers a common display name if the resulting series agree on it.
+func reportChartScope(identity chartIdentity, series []any) string {
+	scope := chartObject(identity.scope, "")
+	if len(series) > 0 {
+		name := chartObject(labelsOf(record(series[0])), scope)
+		if name != "" && !slices.ContainsFunc(series[1:], func(line any) bool {
+			return chartObject(labelsOf(record(line)), scope) != name
+		}) {
+			return name
+		}
+	}
+	return scope
+}
+
+// reportChartTitle keeps the metric family intact when the object and the title exceed the limit.
+func reportChartTitle(identity chartIdentity, scope, object, suffix, lang string) string {
+	var name string
 	switch identity.labelKey {
 	case "errorRate":
 		name = reportText(lang, "错误率", "錯誤率", "Error rate")
@@ -545,22 +559,37 @@ func reportChartTitle(identity chartIdentity, lang string) string {
 		name = reportText(lang, "延迟", "延遲", "Latency")
 	case "quantileLatency":
 		name = identity.quantile + " " + reportText(lang, "延迟", "延遲", "latency")
-	}
-	if name == "" {
-		return ""
-	}
-	usable := func(title string) bool {
-		return title == strings.TrimSpace(SafeText(title)) && short(title, chartTitleLimit) && !IsProtocolText(title) && safeMarkdown(title)
-	}
-	for _, label := range []string{"service_name", "service", "pod", "instance", "host"} {
-		if scope := identity.scope[label]; scope != "" && usable(scope+" · "+name) {
-			return scope + " · " + name
+		if identity.byEndpoint {
+			name = reportText(lang, "各接口 "+name, "各端點 "+name, "per-endpoint "+name)
 		}
 	}
-	if !usable(name) {
-		return ""
+	if name == "" {
+		name = catalog.ReportMetricTitle(identity.metrics, lang)
 	}
-	return name
+	if name == "" {
+		name = reportText(lang, "监控指标", "監控指標", "Monitoring metrics")
+		if family, _, found := strings.Cut(identity.metric, "_"); found && family != "" && len(family) <= 12 {
+			name = family + reportText(lang, " 指标", " 指標", " metrics")
+		}
+		scope = cmp.Or(scope, chartObjectName(object))
+	}
+	limit := 24
+	if lang == "en" {
+		limit = chartTitleLimit
+	}
+	if !short(name+suffix, limit) {
+		// A long English family name still fits on its own.
+		return name
+	}
+	scope, _ = redact.String(literalReportTitle(strings.Join(strings.Fields(scope), " ")))
+	usable := func(title string) bool {
+		return title == strings.TrimSpace(SafeText(title)) && short(title, limit) && !IsProtocolText(title) && safeMarkdown(title)
+	}
+	if scope != "" && !strings.HasPrefix(strings.ToLower(name+" "), strings.ToLower(scope+" ")) &&
+		usable(scope+" "+name+suffix) {
+		return scope + " " + name + suffix
+	}
+	return name + suffix
 }
 
 // FromReport uses the stable block keys of rca-investigation. Missing source material is recorded
@@ -758,5 +787,5 @@ func FromReport(r ReportPage, sources map[string]Source, lang string, peakIsWind
 			{LabelKey: "pages.stats.duration", Ref: r.ReportRef, Pick: "duration_ms"},
 		}})
 	}
-	return Document{Header: header, Blocks: blocks}
+	return Document{Header: header, Blocks: blocks, reportLocation: cmp.Or(r.Location, time.UTC)}
 }
