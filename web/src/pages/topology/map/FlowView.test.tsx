@@ -5,10 +5,24 @@ import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../ui';
 import type { MapComponent, MapLink, MapOrphan, MapView } from './api';
-import { buildFlowLayout, computeFitViewport, FlowView, projectFlowMap } from './FlowView';
+import { buildArchModel, layoutArch } from './archModel';
+import { ArchSvg } from './ArchView';
+import { ComponentCard } from './ComponentCard';
+import { FlowEdge, type FlowEdgeData } from './FlowEdge';
+import {
+  buildFlowLayout,
+  computeFitViewport,
+  FlowView,
+  MIN_FIT_ZOOM,
+  pickAutoCollapsedSystems,
+  projectFlowMap,
+  zoomDetailTier,
+} from './FlowView';
+import { layoutLayered, LONG_SPAN_MIN_COLS } from './layoutLayered';
 
-const { captureFlowNodes } = vi.hoisted(() => ({
+const { captureFlowNodes, captureFlowEdges } = vi.hoisted(() => ({
   captureFlowNodes: vi.fn<(nodes: NonNullable<ReactFlowProps['nodes']>) => void>(),
+  captureFlowEdges: vi.fn<(edges: NonNullable<ReactFlowProps['edges']>) => void>(),
 }));
 
 vi.mock('../../../i18n', async () => {
@@ -25,6 +39,7 @@ vi.mock('@xyflow/react', async importOriginal => {
     ...actual,
     ReactFlow: (props: ReactFlowProps) => {
       captureFlowNodes(props.nodes ?? []);
+      captureFlowEdges(props.edges ?? []);
       return <actual.ReactFlow {...props} />;
     },
   };
@@ -58,18 +73,109 @@ it('renders every orphan reason the server can send without crashing', () => {
   expect(render).not.toThrow();
 });
 
-it('fits wide multi-swimlane graphs completely inside the viewport with lower min zoom', () => {
+it('clamps fit zoom to >= 0.85 so 13px names stay >= 11px, keeps entry side visible, and aligns offscreen faults', () => {
   const bounds = { minX: 12, minY: 8, width: 1640, height: 520 };
   const container = { width: 1208, height: 720 };
   const padding = { x: 20, top: 28, bottom: 60 };
+
+  expect(MIN_FIT_ZOOM).toBe(0.85);
   const vp = computeFitViewport(container, bounds, padding)!;
   expect(vp).not.toBeNull();
-  expect(vp.zoom).toBeGreaterThanOrEqual(0.25);
-  expect(vp.zoom).toBeLessThan(0.85);
-  expect(vp.x + bounds.minX * vp.zoom).toBeGreaterThanOrEqual(padding.x - 0.5);
-  expect(vp.x + (bounds.minX + bounds.width) * vp.zoom).toBeLessThanOrEqual(container.width - padding.x + 0.5);
-  expect(vp.y + bounds.minY * vp.zoom).toBeGreaterThanOrEqual(padding.top - 0.5);
-  expect(vp.y + (bounds.minY + bounds.height) * vp.zoom).toBeLessThanOrEqual(container.height - padding.bottom + 0.5);
+  expect(vp.zoom).toBe(0.85);
+  expect(13 * vp.zoom).toBeGreaterThanOrEqual(11);
+  // Entry side (leftmost edge) sits cleanly inside the left padding.
+  expect(vp.x + bounds.minX * vp.zoom).toBeCloseTo(padding.x, 1);
+
+  // A fault near the entry stays anchored on the entry side.
+  const nearFocus = { minX: 140, minY: 80, width: 180, height: 44 };
+  const vpNear = computeFitViewport(container, bounds, padding, undefined, nearFocus)!;
+  expect(vpNear.x).toBe(vp.x);
+
+  // An offscreen fault on the right shifts viewport to center the fault without overscrolling past graph right edge.
+  const farFocus = { minX: 1420, minY: 80, width: 180, height: 44 };
+  const vpFar = computeFitViewport(container, bounds, padding, undefined, farFocus)!;
+  expect(vpFar.x).toBeLessThan(vp.x);
+  const faultScreenCenter = (farFocus.minX + farFocus.width / 2) * vpFar.zoom + vpFar.x;
+  expect(faultScreenCenter).toBeGreaterThan(padding.x);
+  expect(faultScreenCenter).toBeLessThanOrEqual(container.width - padding.x);
+});
+
+it('maps zoom levels to full (>=0.85), mid (0.5..0.85), and far (<0.5) detail tiers', () => {
+  expect(zoomDetailTier(1)).toBe('full');
+  expect(zoomDetailTier(0.85)).toBe('full');
+  expect(zoomDetailTier(0.8)).toBe('mid');
+  expect(zoomDetailTier(0.5)).toBe('mid');
+  expect(zoomDetailTier(0.45)).toBe('far');
+});
+
+it('auto-collapses lowest-traffic secondary systems when width overflows, skipping abnormal lanes', () => {
+  const mk = (key: string, sysId: string, depth: number, status: MapComponent['status'] = 'ok'): MapComponent => ({
+    ...comp(key),
+    system_ids: [sysId],
+    depth,
+    status,
+  });
+  const mkLink = (from: string, to: string, rps?: number): MapLink => ({
+    from,
+    to,
+    mode: 'sync',
+    evidence: 'trace',
+    protocol: 'http',
+    rps,
+    status: 'ok',
+    edge_ids: [`${from}>${to}`],
+  });
+  const map: MapView = {
+    systems: [
+      { id: 'sys-hi', name: 'Primary', derived: false, entry_ids: ['hi-0'] },
+      { id: 'sys-lo', name: 'Secondary', derived: false, entry_ids: ['lo-0'] },
+    ],
+    components: [
+      mk('hi-0', 'sys-hi', 0),
+      mk('hi-1', 'sys-hi', 1),
+      mk('hi-2', 'sys-hi', 2),
+      mk('lo-0', 'sys-lo', 0),
+      mk('lo-1', 'sys-lo', 1),
+      mk('lo-2', 'sys-lo', 2),
+      mk('lo-3', 'sys-lo', 3),
+      mk('lo-4', 'sys-lo', 4),
+      mk('lo-5', 'sys-lo', 5),
+    ],
+    links: [
+      mkLink('hi-0', 'hi-1', 10),
+      mkLink('hi-1', 'hi-2', 10),
+      mkLink('lo-0', 'lo-1', 1),
+      mkLink('lo-1', 'lo-2', 1),
+      mkLink('lo-2', 'lo-3', 1),
+      mkLink('lo-3', 'lo-4', 1),
+      mkLink('lo-4', 'lo-5', 1),
+    ],
+    orphans: [],
+    coverage: { with_health: 9, total: 9 },
+    hosts: [],
+  };
+  const proj = projectFlowMap(map, {
+    selectedSystem: 'all',
+    enabledKinds: new Set<MapComponent['kind']>(['service', 'middleware', 'external', 'workload']),
+    showWeak: true,
+  });
+  const collapsed = pickAutoCollapsedSystems(proj, { width: 900, height: 720 }, { x: 20, top: 28, bottom: 28 });
+  expect(collapsed.has('sys-lo')).toBe(true);
+  expect(collapsed.has('sys-hi')).toBe(false);
+
+  // Abnormal secondary lane stays expanded so the fault remains visible.
+  const abnormalMap: MapView = {
+    ...map,
+    components: map.components.map(c => (c.key === 'lo-4' ? { ...c, status: 'bad' } : c)),
+  };
+  const abnormalProj = projectFlowMap(abnormalMap, {
+    selectedSystem: 'all',
+    enabledKinds: new Set<MapComponent['kind']>(['service', 'middleware', 'external', 'workload']),
+    showWeak: true,
+  });
+  expect(
+    pickAutoCollapsedSystems(abnormalProj, { width: 900, height: 720 }, { x: 20, top: 28, bottom: 28 }).size,
+  ).toBe(0);
 });
 
 it('projects and lays out all components in secondary systems (including gateway->DB TCP chains) with matching counts', () => {
@@ -234,7 +340,7 @@ it('projects and lays out all components in secondary systems (including gateway
   }
 });
 
-it('never shows healthy summary when links are abnormal and avoids overclaiming on healthy/unknown maps', () => {
+it('never shows healthy summary when links are abnormal and reports coverage on partial/zero health maps', () => {
   const mkUnknown = (key: string): MapComponent => ({
     ...comp(key),
     status: 'unknown',
@@ -262,7 +368,7 @@ it('never shows healthy summary when links are abnormal and avoids overclaiming 
   expect(badLinkHtml).not.toContain('summaryBar.healthy');
   expect(badLinkHtml).not.toContain('map.summaryNoIssues');
 
-  const noIssueHtml = renderHtml({
+  const zeroCoverageHtml = renderHtml({
     systems: [{ id: 'sys-1', name: 'sys-1', derived: false, entry_ids: ['entry'] }],
     components: [mkUnknown('entry'), mkUnknown('downstream')],
     links: [{ from: 'entry', to: 'downstream', mode: 'sync', evidence: 'trace', protocol: 'http', status: 'ok', edge_ids: ['e1'] }],
@@ -270,6 +376,194 @@ it('never shows healthy summary when links are abnormal and avoids overclaiming 
     coverage: { with_health: 0, total: 2 },
     hosts: [],
   });
-  expect(noIssueHtml).toContain('map.summaryNoIssues');
-  expect(noIssueHtml).not.toContain('summaryBar.healthy');
+  expect(zeroCoverageHtml).toContain('map.summaryNoHealthData');
+  expect(zeroCoverageHtml).not.toContain('summaryBar.healthy');
+
+  const partialCoverageHtml = renderHtml({
+    systems: [{ id: 'sys-1', name: 'sys-1', derived: false, entry_ids: ['entry'] }],
+    components: [comp('entry'), mkUnknown('downstream')],
+    links: [{ from: 'entry', to: 'downstream', mode: 'sync', evidence: 'trace', protocol: 'http', status: 'ok', edge_ids: ['e1'] }],
+    orphans: [],
+    coverage: { with_health: 6, total: 47 },
+    hosts: [],
+  });
+  expect(partialCoverageHtml).toContain('map.summaryPartialCoverage');
+  expect(partialCoverageHtml).not.toContain('summaryBar.healthy');
+
+  const fullCoverageHtml = renderHtml({
+    systems: [{ id: 'sys-1', name: 'sys-1', derived: false, entry_ids: ['entry'] }],
+    components: [comp('entry'), comp('downstream')],
+    links: [{ from: 'entry', to: 'downstream', mode: 'sync', evidence: 'trace', protocol: 'http', status: 'ok', edge_ids: ['e1'] }],
+    orphans: [],
+    coverage: { with_health: 2, total: 2 },
+    hosts: [],
+  });
+  expect(fullCoverageHtml).toContain('map.summaryNoIssues');
+});
+
+it('folds long-span (>=4 cols) collapsible async/tcp links into staggered stubs while keeping full routes for hover', () => {
+  const nodes = [0, 1, 2, 3, 4, 5].map(r => ({ key: `n${r}`, w: 150, h: 44, rank: r, group: 'lane:0' }));
+  const res = layoutLayered(
+    nodes,
+    [
+      { from: 'n0', to: 'n1', weight: 2 },
+      { from: 'n1', to: 'n2', weight: 2 },
+      { from: 'n2', to: 'n3', weight: 2 },
+      { from: 'n3', to: 'n4', weight: 2 },
+      { from: 'n4', to: 'n5', weight: 2 },
+      { from: 'n0', to: 'n4', weight: 1, collapsible: true },
+      { from: 'n0', to: 'n5', weight: 1, collapsible: true },
+      { from: 'n0', to: 'n3', weight: 1, collapsible: true }, // 3 cols < LONG_SPAN_MIN_COLS (4) -> not stubbed
+      { from: 'n1', to: 'n5', weight: 1, collapsible: false }, // non-collapsible -> not stubbed
+    ],
+    { direction: 'LR', rankGap: 44, nodeGap: 10, groupGap: 16, groupPad: { top: 38, right: 12, bottom: 12, left: 12 } },
+  );
+
+  expect(LONG_SPAN_MIN_COLS).toBe(4);
+  expect(res.stubs.has('n0>n4')).toBe(true);
+  expect(res.stubs.has('n0>n5')).toBe(true);
+  expect(res.stubs.has('n0>n3')).toBe(false);
+  expect(res.stubs.has('n1>n5')).toBe(false);
+  expect(res.routes.has('n0>n4')).toBe(true);
+  expect(res.routes.has('n0>n5')).toBe(true);
+
+  const s4 = res.stubs.get('n0>n4')!;
+  const s5 = res.stubs.get('n0>n5')!;
+  expect(s4.slotCount).toBe(2);
+  expect(s4.points[0].y).not.toBe(s5.points[0].y);
+
+  // Verify FlowView emits stub data for long-span async edges and FlowEdge renders stub markup.
+  const longMap: MapView = {
+    systems: [{ id: 's1', name: 'System', derived: false, entry_ids: ['n0'] }],
+    components: [0, 1, 2, 3, 4].map(d => ({ ...comp(`n${d}`), depth: d, system_ids: ['s1'] })),
+    links: [
+      { from: 'n0', to: 'n1', mode: 'sync', evidence: 'trace', protocol: 'http', status: 'ok', edge_ids: ['e01'] },
+      { from: 'n1', to: 'n2', mode: 'sync', evidence: 'trace', protocol: 'http', status: 'ok', edge_ids: ['e12'] },
+      { from: 'n2', to: 'n3', mode: 'sync', evidence: 'trace', protocol: 'http', status: 'ok', edge_ids: ['e23'] },
+      { from: 'n3', to: 'n4', mode: 'sync', evidence: 'trace', protocol: 'http', status: 'ok', edge_ids: ['e34'] },
+      { from: 'n0', to: 'n4', mode: 'async', evidence: 'trace', protocol: 'kafka', status: 'ok', edge_ids: ['e04'] },
+    ],
+    orphans: [],
+    coverage: { with_health: 5, total: 5 },
+    hosts: [],
+  };
+  captureFlowEdges.mockClear();
+  renderToStaticMarkup(
+    <MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <TooltipProvider>
+          <FlowView map={longMap} onSelectNode={() => {}} />
+        </TooltipProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+  const edges = captureFlowEdges.mock.lastCall?.[0] ?? [];
+  const longEdge = edges.find(e => e.id === 'n0>n4');
+  expect((longEdge?.data as FlowEdgeData | undefined)?.stub?.targetLabel).toBe('n4');
+
+  const edgeHtml = renderToStaticMarkup(
+    <svg>
+      <FlowEdge
+        {...({
+          id: 'n0>n4',
+          source: 'n0',
+          target: 'n4',
+          data: longEdge?.data,
+        } as unknown as Parameters<typeof FlowEdge>[0])}
+      />
+    </svg>,
+  );
+  expect(edgeHtml).toContain('data-edge-stub="true"');
+  expect(edgeHtml).toContain('var(--font-sans)');
+});
+
+it('keeps component node positions identical across three data refresh rounds (status, RPS, system order)', () => {
+  const mkSys = (id: string, entry: string) => ({ id, name: id, derived: false, entry_ids: [entry] });
+  const c = (key: string, sysId: string, depth: number, status: MapComponent['status'] = 'ok'): MapComponent => ({
+    ...comp(key),
+    system_ids: [sysId],
+    depth,
+    status,
+  });
+  const makeMap = (rpsA: number, rpsB: number, reverseSystems: boolean, statusA: MapComponent['status']): MapView => ({
+    systems: reverseSystems ? [mkSys('sys-b', 'b0'), mkSys('sys-a', 'a0')] : [mkSys('sys-a', 'a0'), mkSys('sys-b', 'b0')],
+    components: [c('a0', 'sys-a', 0, statusA), c('a1', 'sys-a', 1), c('b0', 'sys-b', 0), c('b1', 'sys-b', 1)],
+    links: [
+      { from: 'a0', to: 'a1', mode: 'sync', evidence: 'trace', protocol: 'http', rps: rpsA, status: 'ok', edge_ids: ['ea'] },
+      { from: 'b0', to: 'b1', mode: 'sync', evidence: 'trace', protocol: 'http', rps: rpsB, status: 'ok', edge_ids: ['eb'] },
+    ],
+    orphans: [],
+    coverage: { with_health: 4, total: 4 },
+    hosts: [],
+  });
+
+  const qc = new QueryClient();
+  const renderRound = (map: MapView) => {
+    captureFlowNodes.mockClear();
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <QueryClientProvider client={qc}>
+          <TooltipProvider>
+            <FlowView map={map} onSelectNode={() => {}} />
+          </TooltipProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    return new Map(
+      (captureFlowNodes.mock.lastCall?.[0] ?? [])
+        .filter(n => n.type === 'component')
+        .map(n => [n.id, n.position]),
+    );
+  };
+
+  const r1 = renderRound(makeMap(20, 5, false, 'ok'));
+  const r2 = renderRound(makeMap(2, 50, true, 'warn'));
+  const r3 = renderRound(makeMap(15, 15, false, 'ok'));
+
+  expect(r2).toEqual(r1);
+  expect(r3).toEqual(r1);
+});
+
+it('uses >= 11px badge text in ComponentCard and sans-serif font on ArchSvg member chips', () => {
+  const cardHtml = renderToStaticMarkup(
+    <ComponentCard
+      component={{ ...comp('entry'), role: 'entry', host_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9] }}
+      width={180}
+      techLine="service"
+      isNew
+      hubInCount={5}
+      showDeployDots
+      hosts={[1, 2, 3, 4, 5, 6, 7, 8, 9].map(id => ({ id, name: `h${id}` }))}
+    />,
+  );
+  expect(cardHtml).toContain('text-[11px]');
+  expect(cardHtml).not.toContain('text-[10px]');
+  expect(cardHtml).not.toContain('text-[9.5px]');
+
+  const model = buildArchModel(
+    {
+      systems: [{ id: 's1', name: 'Sys', derived: false, entry_ids: ['a'] }],
+      components: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map(k => ({
+        ...comp(k),
+        system_ids: ['s1'],
+        depth: k === 'a' ? 0 : 1,
+      })),
+      links: ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map(k => ({
+        from: 'a',
+        to: k,
+        mode: 'sync' as const,
+        evidence: 'trace' as const,
+        protocol: 'http',
+        status: 'ok' as const,
+        edge_ids: [`a>${k}`],
+      })),
+      orphans: [],
+      coverage: { with_health: 9, total: 9 },
+      hosts: [],
+    },
+    { system: 'all', expanded: new Set(), showStatus: true, showProtocols: false },
+  );
+  const arch = layoutArch(model);
+  const svgHtml = renderToStaticMarkup(<ArchSvg arch={arch} theme="screen" showStatus showProtocols={false} />);
+  expect(svgHtml).toMatch(/<text[^>]*font-family="var\(--font-sans\)"[^>]*>b<\/text>/);
 });

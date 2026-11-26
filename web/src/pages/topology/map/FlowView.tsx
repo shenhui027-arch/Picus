@@ -283,15 +283,26 @@ const edgeTypes = {
   flow: FlowEdge,
 };
 
+export const ZOOM_DETAIL_MID = 0.85;
+export const ZOOM_DETAIL_FAR = 0.5;
+
+/** Maps current canvas zoom to the three semantic card detail tiers (§4.2). Pure. */
+export function zoomDetailTier(zoom: number): 'full' | 'mid' | 'far' {
+  if (zoom < ZOOM_DETAIL_FAR) return 'far';
+  if (zoom < ZOOM_DETAIL_MID) return 'mid';
+  return 'full';
+}
+
 /** Three-tier zoom detail classes on the container (no inverse font scaling). */
 function ZoomDetail({ target }: { target: RefObject<HTMLDivElement | null> }) {
   const zoom = useStore(state => Math.round(state.transform[2] * 20) / 20);
+  const tier = zoomDetailTier(zoom);
   useLayoutEffect(() => {
     const el = target.current;
     if (!el) return;
-    el.classList.toggle('flow-zoom-mid', zoom >= 0.38 && zoom < 0.6);
-    el.classList.toggle('flow-zoom-far', zoom < 0.38);
-  }, [zoom, target]);
+    el.classList.toggle('flow-zoom-mid', tier === 'mid');
+    el.classList.toggle('flow-zoom-far', tier === 'far');
+  }, [tier, target]);
   return null;
 }
 
@@ -311,15 +322,41 @@ export interface FlowBounds {
   height: number;
 }
 
-export const MIN_FIT_ZOOM = 0.25;
+export const MIN_FIT_ZOOM = 0.85;
 export const MAX_FIT_ZOOM = 1.0;
 
-/** Computes the fit viewport so the entire graph bounds sit inside container minus overlays. Pure. */
+/** Computes tight bounding box for a set of placed node keys. Pure. */
+export function computeTargetBounds(
+  keys: Iterable<string>,
+  nodes: Map<string, { x: number; y: number; w: number; h: number }>,
+): FlowBounds | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const k of keys) {
+    const b = nodes.get(k);
+    if (!b) continue;
+    minX = Math.min(minX, b.x);
+    minY = Math.min(minY, b.y);
+    maxX = Math.max(maxX, b.x + b.w);
+    maxY = Math.max(maxY, b.y + b.h);
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return null;
+  return { minX, minY, width: Math.max(0, maxX - minX), height: Math.max(0, maxY - minY) };
+}
+
+/**
+ * Computes the fit viewport inside `container` minus overlays (§4.2):
+ * clamps zoom to [min, max] (default [0.85, 1]), anchors entry side when overflowing horizontally,
+ * and centers `focusBounds` when an active fault/path lies outside the entry-aligned view. Pure.
+ */
 export function computeFitViewport(
   container: { width: number; height: number },
   bounds: FlowBounds,
   padding: { x: number; top: number; bottom: number },
   zoomLimits: { min: number; max: number } = { min: MIN_FIT_ZOOM, max: MAX_FIT_ZOOM },
+  focusBounds?: FlowBounds | null,
 ): { x: number; y: number; zoom: number } | null {
   if (container.width <= 0 || container.height <= 0 || bounds.width <= 0 || bounds.height <= 0) {
     return null;
@@ -330,10 +367,36 @@ export function computeFitViewport(
   const zoom = Math.min(zoomLimits.max, Math.max(zoomLimits.min, rawZoom));
   const scaledW = bounds.width * zoom;
   const scaledH = bounds.height * zoom;
-  const x = (scaledW <= availW ? padding.x + (availW - scaledW) / 2 : padding.x) - bounds.minX * zoom;
-  const y =
-    (scaledH <= availH ? padding.top + Math.min(36, (availH - scaledH) / 3) : padding.top) -
-    bounds.minY * zoom;
+
+  const entryX = padding.x - bounds.minX * zoom;
+  const minPanX = container.width - padding.x - (bounds.minX + bounds.width) * zoom;
+  let x = scaledW <= availW ? padding.x + (availW - scaledW) / 2 - bounds.minX * zoom : entryX;
+
+  const topY = padding.top - bounds.minY * zoom;
+  const minPanY = container.height - padding.bottom - (bounds.minY + bounds.height) * zoom;
+  let y = scaledH <= availH ? padding.top + Math.min(36, (availH - scaledH) / 3) - bounds.minY * zoom : topY;
+
+  if (focusBounds && focusBounds.width > 0 && focusBounds.height > 0) {
+    if (scaledW > availW) {
+      const fLeft = focusBounds.minX * zoom + x;
+      const fRight = (focusBounds.minX + focusBounds.width) * zoom + x;
+      if (fLeft < padding.x || fRight > container.width - padding.x) {
+        const focusCenterX = (focusBounds.minX + focusBounds.width / 2) * zoom;
+        const centeredX = container.width / 2 - focusCenterX;
+        x = Math.min(entryX, Math.max(minPanX, centeredX));
+      }
+    }
+    if (scaledH > availH) {
+      const fTop = focusBounds.minY * zoom + y;
+      const fBottom = (focusBounds.minY + focusBounds.height) * zoom + y;
+      if (fTop < padding.top || fBottom > container.height - padding.bottom) {
+        const focusCenterY = (focusBounds.minY + focusBounds.height / 2) * zoom;
+        const centeredY = padding.top + availH / 2 - focusCenterY;
+        y = Math.min(topY, Math.max(minPanY, centeredY));
+      }
+    }
+  }
+
   return { x, y, zoom };
 }
 
@@ -343,12 +406,15 @@ function fitFlowViewport(
   bounds: FlowBounds,
   padding: { x: number; top: number; bottom: number },
   duration: number,
+  focusBounds?: FlowBounds | null,
 ): boolean {
   if (!container || !flow.viewportInitialized) return false;
   const vp = computeFitViewport(
     { width: container.clientWidth, height: container.clientHeight },
     bounds,
     padding,
+    undefined,
+    focusBounds,
   );
   if (!vp) return false;
   void flow.setViewport(vp, { duration });
@@ -462,10 +528,8 @@ export function projectFlowMap(
     entryTrafficBySys.set(sys.id, rps);
   }
 
+  // Lane order must not follow live traffic: RPS changes every refresh and would reshuffle lanes.
   const orderedSystems = [...systems].sort((a, b) => {
-    const ra = entryTrafficBySys.get(a.id) ?? 0;
-    const rb = entryTrafficBySys.get(b.id) ?? 0;
-    if (ra !== rb) return rb - ra;
     const ca = connectedComps.filter(c => c.system_ids.includes(a.id)).length;
     const cb = connectedComps.filter(c => c.system_ids.includes(b.id)).length;
     if (ca !== cb) return cb - ca;
@@ -626,10 +690,17 @@ export function buildFlowLayout(
       foldedHubLinks.set(link.to, list);
       layeredLinks.push({ from: fromKey, to: toKey, weight: 0.1 });
     } else {
+      const isCollapsedEnd =
+        collapsedMemberToNode.has(link.from) || collapsedMemberToNode.has(link.to);
+      const collapsible =
+        !isCollapsedEnd &&
+        link.evidence !== 'manual' &&
+        (link.mode === 'async' || link.evidence === 'tcp');
       layeredLinks.push({
         from: fromKey,
         to: toKey,
         weight: Math.max(1, (link.rps ?? 1) + (link.evidence === 'tcp' ? 0.5 : 2)),
+        collapsible,
       });
     }
   }
@@ -693,6 +764,10 @@ export function buildFlowLayout(
       maxY = Math.max(maxY, p.y);
     }
   }
+  for (const stub of result.stubs.values()) {
+    maxX = Math.max(maxX, stub.labelAnchor.x + 84);
+    maxY = Math.max(maxY, stub.labelAnchor.y + 8);
+  }
   const bounds: FlowBounds =
     Number.isFinite(minX) && Number.isFinite(minY)
       ? { minX, minY, width: Math.max(0, maxX - minX), height: Math.max(0, maxY - minY) }
@@ -710,6 +785,50 @@ export function buildFlowLayout(
     sharedFrame,
     sharedCount: sharedList.length,
   };
+}
+
+/**
+ * Picks lowest-traffic secondary systems to auto-collapse on initial mount when the full graph
+ * cannot fit horizontally at `minZoom` (§4.2, §5.4). Skips the primary system and any lane
+ * containing abnormal components or the current focus key; keeps only folds that shrink width. Pure.
+ */
+export function pickAutoCollapsedSystems(
+  structure: FlowProjection,
+  container: { width: number; height: number },
+  padding: { x: number; top: number; bottom: number },
+  focusKey: string | null = null,
+  minZoom: number = MIN_FIT_ZOOM,
+): Set<string> {
+  const activeLanes = structure.systems.filter(s => (structure.laneMembers.get(s.id)?.length ?? 0) > 0);
+  if (activeLanes.length <= 1 || container.width <= 0) return new Set();
+
+  const availW = Math.max(120, container.width - padding.x * 2);
+  let bestW = buildFlowLayout(structure, { collapsedSystems: new Set() }).bounds.width;
+  if (bestW * minZoom <= availW) return new Set();
+
+  // Secondary lanes ordered from lowest traffic to highest (primary lane stays expanded).
+  // Lanes themselves are ordered stably; only the collapse choice looks at traffic.
+  const traffic = (id: string) => structure.entryTrafficBySys.get(id) ?? 0;
+  const byTraffic = [...activeLanes].sort((x, y) => traffic(y.id) - traffic(x.id) || compare(x.id, y.id));
+  const candidates = byTraffic.slice(1).reverse();
+  let bestSet = new Set<string>();
+  const working = new Set<string>();
+
+  for (const sys of candidates) {
+    const members = structure.laneMembers.get(sys.id) ?? [];
+    const hasAbnormal = members.some(m => m.status === 'bad' || m.status === 'warn');
+    const hasFocus = Boolean(focusKey && members.some(m => m.key === focusKey));
+    if (hasAbnormal || hasFocus) continue;
+
+    working.add(sys.id);
+    const nextW = buildFlowLayout(structure, { collapsedSystems: working }).bounds.width;
+    if (nextW < bestW) {
+      bestW = nextW;
+      bestSet = new Set(working);
+      if (bestW * minZoom <= availW) break;
+    }
+  }
+  return bestSet;
 }
 
 function linkMetricsText(link: Pick<MapLink, 'rps' | 'p95_ms'>): string {
@@ -835,7 +954,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
       .sort(compare)
       .join('|');
     const colSig = [...collapsedSystems].sort(compare).join(',');
-    const sysSig = projection.systems.map(s => s.id).join(',');
+    const sysSig = [...projection.systems].map(s => s.id).sort(compare).join(',');
     return `${sysSig}##${compSig}##${linkSig}##${colSig}`;
   }, [projection, collapsedSystems]);
 
@@ -943,6 +1062,26 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
     return pathCrumbs(projection.visibleLinks, activeEntry, focusKey, forkChoices);
   }, [focusKey, activeEntry, projection.visibleLinks, forkChoices]);
 
+  // Abnormal summary (including link statuses) & unknown health list for coverage popover.
+  const healthSummary = useMemo(
+    () => summarizeMapHealth(map.components, map.links, map.coverage),
+    [map.components, map.links, map.coverage],
+  );
+  const unknownComps = useMemo(
+    () => map.components
+      .filter(c => c.status === 'unknown')
+      .sort((a, b) => compare(a.name, b.name)),
+    [map.components],
+  );
+  const summaryFocusKey = healthSummary.primaryCompKey
+    ?? (healthSummary.primaryLink
+      ? (rawCompByKey.has(healthSummary.primaryLink.to) ? healthSummary.primaryLink.to : healthSummary.primaryLink.from)
+      : null);
+  const summaryFocusName = healthSummary.primaryCompName
+    ?? (healthSummary.primaryLink
+      ? `${rawCompByKey.get(healthSummary.primaryLink.from)?.name ?? healthSummary.primaryLink.from} → ${rawCompByKey.get(healthSummary.primaryLink.to)?.name ?? healthSummary.primaryLink.to}`
+      : null);
+
   const totalOrphans = useMemo(
     () => [...projection.trayGroups.values()].reduce((sum, list) => sum + list.length, 0),
     [projection.trayGroups],
@@ -957,15 +1096,44 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
     [hasPathBar, totalOrphans],
   );
 
-  // Fit entire graph on initial mount and system-scope changes without auto-collapsing lanes.
-  const fitScope = `${selectedSystem}|${map.systems.map(s => s.id).join(',')}`;
+  const fitScope = `${selectedSystem}|${[...map.systems].map(s => s.id).sort(compare).join(',')}`;
   const autoFittedScopeRef = useRef<string | null>(null);
+  const autoCollapsedScopeRef = useRef<string | null>(null);
+  const manualCollapseScopeRef = useRef<string | null>(null);
   const userInteractedRef = useRef(false);
   const prevHasPathBarRef = useRef(false);
 
   useEffect(() => {
     userInteractedRef.current = false;
   }, [fitScope]);
+
+  // Auto-collapse lowest-traffic secondary systems when width exceeds MIN_FIT_ZOOM capacity (§4.2).
+  useEffect(() => {
+    if (viewportSize.width <= 0 || selectedSystem !== 'all') return;
+    if (autoCollapsedScopeRef.current === fitScope) return;
+    autoCollapsedScopeRef.current = fitScope;
+    if (manualCollapseScopeRef.current === fitScope) return;
+    const autoSet = pickAutoCollapsedSystems(stableStructure, viewportSize, fitPadding, focusKey);
+    if (autoSet.size > 0) {
+      setCollapsedSystems(autoSet);
+    }
+  }, [viewportSize, selectedSystem, fitScope, stableStructure, fitPadding, focusKey]);
+
+  const initialFocusBounds = useMemo(() => {
+    if (pathSelection) {
+      const pathKeys = [pathSelection.focus, ...pathSelection.upstream, ...pathSelection.downstream];
+      const fullPathBounds = computeTargetBounds(pathKeys, layoutPlan.result.nodes);
+      const availW = Math.max(120, (viewportSize.width || 1200) - fitPadding.x * 2);
+      if (fullPathBounds && fullPathBounds.width * MIN_FIT_ZOOM <= availW) {
+        return fullPathBounds;
+      }
+      return computeTargetBounds([pathSelection.focus], layoutPlan.result.nodes) ?? fullPathBounds;
+    }
+    if ((healthSummary.tone === 'bad' || healthSummary.tone === 'warn') && summaryFocusKey) {
+      return computeTargetBounds([summaryFocusKey], layoutPlan.result.nodes);
+    }
+    return null;
+  }, [pathSelection, layoutPlan.result.nodes, viewportSize.width, fitPadding.x, healthSummary.tone, summaryFocusKey]);
 
   useEffect(() => {
     if (!flowReady || viewportSize.width <= 0 || viewportSize.height <= 0 || layoutPlan.bounds.width <= 0) {
@@ -984,6 +1152,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
           layoutPlan.bounds,
           fitPadding,
           pathBarChangedBeforeInteract ? motionMs('base') : 0,
+          initialFocusBounds,
         )
       ) {
         autoFittedScopeRef.current = fitScope;
@@ -991,7 +1160,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
       }
     }, 20);
     return () => window.clearTimeout(timer);
-  }, [flowReady, viewportSize, layoutPlan.bounds, fitScope, fitPadding, hasPathBar, flow]);
+  }, [flowReady, viewportSize, layoutPlan.bounds, fitScope, fitPadding, hasPathBar, initialFocusBounds, flow]);
 
   const hasPathEntry = useMemo(() => {
     if (activeEntry === null || crumbs[0]?.key !== activeEntry) return false;
@@ -1299,6 +1468,15 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
         ? `${(maxErr * 100).toFixed(1)}%`
         : undefined;
       const metricLabel = agg.items.length === 1 ? linkMetricsText({ rps: totalRps, p95_ms: livePrimary.p95_ms }) : '';
+      const stubGeom = layoutPlan.result.stubs.get(id);
+      const revealFull = !stubGeom || onPath || touchesHover || focusKey === agg.from || focusKey === agg.to;
+      const stubData = !revealFull && stubGeom
+        ? {
+            points: stubGeom.points,
+            labelAnchor: stubGeom.labelAnchor,
+            targetLabel: rawCompByKey.get(agg.to)?.name ?? agg.to,
+          }
+        : undefined;
 
       byId.set(id, { ...livePrimary, rps: totalRps, err_rate: maxErr, status: worstStatus });
       edges.push({
@@ -1306,7 +1484,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
         source: agg.from,
         target: agg.to,
         type: 'flow',
-        zIndex: onPath ? 3 : worstStatus === 'bad' || worstStatus === 'warn' ? 2 : style === 'sync' || style === 'manual' ? 1 : 0,
+        zIndex: onPath ? 3 : worstStatus === 'bad' || worstStatus === 'warn' || stubData ? 2 : style === 'sync' || style === 'manual' ? 1 : 0,
         className: `flow-edge flow-edge-${style} ${toneCls} ${statusCls} ${activeCls}`,
         data: {
           points: route.points,
@@ -1318,6 +1496,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
           label: metricLabel || undefined,
           errorLabel,
           aggregateCount: agg.items.length > 1 ? agg.items.length : undefined,
+          stub: stubData,
         },
       });
     }
@@ -1394,6 +1573,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
   const handleSelectKey = useCallback((key: string) => {
     if (key.startsWith('collapsed:')) {
       const sysId = key.slice('collapsed:'.length);
+      manualCollapseScopeRef.current = fitScope;
       setCollapsedSystems(prev => {
         const next = new Set(prev);
         next.delete(sysId);
@@ -1407,16 +1587,17 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
     if (comp && comp.node_ids.length > 0) {
       onSelectNode(comp.node_ids[0]);
     }
-  }, [rawCompByKey, onSelectNode]);
+  }, [rawCompByKey, onSelectNode, fitScope]);
 
   const handleToggleCollapse = useCallback((systemId: string) => {
+    manualCollapseScopeRef.current = fitScope;
     setCollapsedSystems(prev => {
       const next = new Set(prev);
       if (next.has(systemId)) next.delete(systemId);
       else next.add(systemId);
       return next;
     });
-  }, []);
+  }, [fitScope]);
 
   const latestRef = useRef({ handleSelectKey, handleToggleCollapse });
   latestRef.current = { handleSelectKey, handleToggleCollapse };
@@ -1504,26 +1685,6 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
     }
   };
 
-  // Abnormal summary (including link statuses) & unknown health list for coverage popover.
-  const healthSummary = useMemo(
-    () => summarizeMapHealth(map.components, map.links, map.coverage),
-    [map.components, map.links, map.coverage],
-  );
-  const unknownComps = useMemo(
-    () => map.components
-      .filter(c => c.status === 'unknown')
-      .sort((a, b) => compare(a.name, b.name)),
-    [map.components],
-  );
-  const summaryFocusKey = healthSummary.primaryCompKey
-    ?? (healthSummary.primaryLink
-      ? (rawCompByKey.has(healthSummary.primaryLink.to) ? healthSummary.primaryLink.to : healthSummary.primaryLink.from)
-      : null);
-  const summaryFocusName = healthSummary.primaryCompName
-    ?? (healthSummary.primaryLink
-      ? `${rawCompByKey.get(healthSummary.primaryLink.from)?.name ?? healthSummary.primaryLink.from} → ${rawCompByKey.get(healthSummary.primaryLink.to)?.name ?? healthSummary.primaryLink.to}`
-      : null);
-
   // Hover tooltip positioning & data.
   const hoverNodeComp = hovered?.kind === 'node' ? rawCompByKey.get(hovered.key) : undefined;
   const hoverEdgeLink = hovered?.kind === 'edge' ? linkByEdgeId.get(hovered.edgeId) : undefined;
@@ -1592,7 +1753,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                             idx === searchActiveIdx ? 'bg-panel-2 text-fg' : 'text-muted hover:text-fg'
                           }`}
                         >
-                          <span className="min-w-0 flex-1 truncate font-mono">{comp.name}</span>
+                          <span className="min-w-0 flex-1 truncate">{comp.name}</span>
                           <span className="shrink-0 text-[11px] text-dim">{comp.family || t(`kind.${comp.kind}`)}</span>
                         </button>
                       </li>
@@ -1622,12 +1783,27 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                   : t('map.abnormalLinkCapsule', { count: healthSummary.abnormalLinkCount })}
               </span>
               <span className="text-dim">·</span>
-              <span className="max-w-[160px] truncate font-mono">{summaryFocusName}</span>
+              <span className="max-w-[160px] truncate">{summaryFocusName}</span>
             </button>
           ) : (
             <span className="inline-flex h-8 items-center gap-1.5 px-1.5 text-xs text-muted">
-              <span aria-hidden className={healthSummary.tone === 'ok' ? 'flow-dot-ok' : 'flow-dot-unknown'} />
-              <span>{t('map.summaryNoIssues')}</span>
+              <span
+                aria-hidden
+                className={
+                  map.coverage.total > 0 && map.coverage.with_health === 0
+                    ? 'flow-dot-unknown'
+                    : healthSummary.tone === 'ok'
+                      ? 'flow-dot-ok'
+                      : 'flow-dot-unknown'
+                }
+              />
+              <span>
+                {map.coverage.total > 0 && map.coverage.with_health === 0
+                  ? t('map.summaryNoHealthData')
+                  : map.coverage.total > 0 && map.coverage.with_health < map.coverage.total
+                    ? t('map.summaryPartialCoverage', { withHealth: map.coverage.with_health, total: map.coverage.total })
+                    : t('map.summaryNoIssues')}
+              </span>
             </span>
           )}
 
@@ -1662,7 +1838,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                         onClick={() => handleSelectKey(comp.key)}
                         className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-panel-2"
                       >
-                        <span className="min-w-0 flex-1 truncate font-mono text-fg">{comp.name}</span>
+                        <span className="min-w-0 flex-1 truncate text-fg">{comp.name}</span>
                         <span className="shrink-0 text-[11px] text-dim">
                           {comp.reason
                             ? codeText('reason', comp.reason.code, comp.reason.params ?? undefined)
@@ -1784,7 +1960,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                     <div key={crumb.key} className="flex shrink-0 items-center gap-1.5">
                       {(idx > 0 || hasPathEntry) && <span aria-hidden className="text-dim">›</span>}
                       {hopMetric && (
-                        <span className="font-mono text-[10.5px] tabular-nums text-dim">{hopMetric}</span>
+                        <span className="font-mono text-[11px] tabular-nums text-dim">{hopMetric}</span>
                       )}
                       <button
                         type="button"
@@ -1797,7 +1973,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                       >
                         {comp?.status === 'bad' && <span aria-hidden className="size-1.5 rounded-full bg-bad" />}
                         {comp?.status === 'warn' && <span aria-hidden className="size-1.5 rounded-full bg-warn" />}
-                        <span className="font-mono">{comp?.name ?? crumb.key}</span>
+                        <span>{comp?.name ?? crumb.key}</span>
                       </button>
                     </div>
                   );
@@ -1838,7 +2014,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                                 return next;
                               });
                             }}
-                            className={`motion-fast rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                            className={`motion-fast rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
                               chosen
                                 ? 'border-accent bg-accent-soft text-accent-text'
                                 : 'border-line text-muted hover:border-line-strong hover:text-fg'
@@ -1938,7 +2114,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
               {hoverNodeComp ? (
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="font-mono text-[13px] font-semibold text-fg">{hoverNodeComp.name}</span>
+                    <span className="text-[13px] font-semibold text-fg">{hoverNodeComp.name}</span>
                     <span className="text-[11px] text-muted">{t(`status.${hoverNodeComp.status}`)}</span>
                   </div>
                   <p className="text-xs text-dim">{componentTechLine(hoverNodeComp, t)}</p>
@@ -1955,7 +2131,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                 </div>
               ) : hoverEdgeLink ? (
                 <div className="flex flex-col gap-1">
-                  <p className="font-mono text-xs font-medium text-fg">
+                  <p className="text-xs font-medium text-fg">
                     {(rawCompByKey.get(hoverEdgeLink.from)?.name ?? hoverEdgeLink.from)}
                     {' → '}
                     {(rawCompByKey.get(hoverEdgeLink.to)?.name ?? hoverEdgeLink.to)}
@@ -2073,7 +2249,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                                   }}
                                   className="motion-fast flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-panel-2/70 hover:text-fg"
                                 >
-                                  <span className="min-w-0 flex-1 truncate font-mono">{comp.name}</span>
+                                  <span className="min-w-0 flex-1 truncate">{comp.name}</span>
                                   <span className="shrink-0 text-[11px] text-dim">{comp.family || t(`kind.${comp.kind}`)}</span>
                                 </button>
                               </li>
@@ -2125,7 +2301,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                       <span>{t('map.legendTcp')}</span>
                     </li>
                     <li className="flex items-center gap-2.5">
-                      <span className="inline-flex w-[28px] justify-center font-mono text-[10px] font-semibold text-muted">◀ 5</span>
+                      <span className="inline-flex w-[28px] justify-center font-mono text-[11px] font-semibold text-muted">◀ 5</span>
                       <span>{t('map.legendHub')}</span>
                     </li>
                   </ul>
@@ -2178,6 +2354,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                     layoutPlan.bounds,
                     fitPadding,
                     motionMs('slow'),
+                    focusKey ? initialFocusBounds : null,
                   )
                 }
                 className="motion-fast grid h-[30px] w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"

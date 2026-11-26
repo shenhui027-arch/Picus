@@ -1658,7 +1658,7 @@ export function layoutArch(source: ArchModel): ArchLayout {
   return {
     model,
     sourceModel: model === source ? undefined : source,
-    layout: { width, height, nodes: placedNodes, groups: placedGroups, routes, order },
+    layout: { width, height, nodes: placedNodes, groups: placedGroups, routes, stubs: new Map(), order },
     width,
     height,
   };

@@ -104,7 +104,7 @@ export function ComponentCard({
       {hubInCount > 0 && (
         <span
           title={t('map.hubFoldedTip', { count: hubInCount })}
-          className={`pointer-events-none absolute -left-1.5 top-1/2 z-10 inline-flex h-[18px] -translate-x-full -translate-y-1/2 items-center gap-0.5 rounded-full border px-1.5 font-mono text-[10px] font-semibold tabular-nums shadow-sm ${hubBadgeCls}`}
+          className={`pointer-events-none absolute -left-1.5 top-1/2 z-10 inline-flex h-[18px] -translate-x-full -translate-y-1/2 items-center gap-0.5 rounded-full border px-1.5 font-mono text-[11px] font-semibold tabular-nums shadow-sm ${hubBadgeCls}`}
         >
           <span aria-hidden className="text-[8px]">◀</span>
           {hubInCount}
@@ -125,12 +125,12 @@ export function ComponentCard({
               {displayName}
             </span>
             {isEntry && (
-              <span className="flow-entry-pill shrink-0 rounded border border-line-strong bg-panel-2 px-1 py-px text-[10px] font-medium leading-[12px] text-muted">
+              <span className="flow-entry-pill shrink-0 rounded border border-line-strong bg-panel-2 px-1 py-px text-[11px] font-medium leading-[13px] text-muted">
                 {t('map.entryBadge')}
               </span>
             )}
             {isNew && (
-              <span className="shrink-0 rounded border border-accent/50 bg-accent-soft px-1 py-px text-[10px] font-medium leading-[12px] text-accent-text">
+              <span className="shrink-0 rounded border border-accent/50 bg-accent-soft px-1 py-px text-[11px] font-medium leading-[13px] text-accent-text">
                 {t('presence.badge.new')}
               </span>
             )}
@@ -157,7 +157,7 @@ export function ComponentCard({
               />
             ))
           ) : (
-            <span className="font-mono text-[9.5px] leading-none text-topo-sub tabular-nums">
+            <span className="font-mono text-[11px] leading-none text-topo-sub tabular-nums">
               {t('map.hostCount', { count: deployTotal })}
             </span>
           )}

@@ -916,6 +916,8 @@
     "abnormalCapsule_other": "{{count}} 異常",
     "abnormalLinkCapsule_other": "{{count}} 條連線異常",
     "summaryNoIssues": "未見異常",
+    "summaryPartialCoverage": "已監測 {{withHealth}}/{{total}} 未見異常",
+    "summaryNoHealthData": "未見異常（暫無健康資料）",
     "coverage": "健康資料 {{withHealth}}/{{total}}",
     "coverageTitle": "暫無健康資料的元件",
     "coverageAllKnown": "所有元件均已有健康結論。",
