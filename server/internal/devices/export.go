@@ -18,7 +18,7 @@ func (m *Module) Devices(ctx context.Context) ([]Device, error) {
 	}
 	out := make([]Device, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, m.presentWithAgents(r, agents[r.ID]))
+		out = append(out, m.presentWithAgents(r, agents, rows))
 	}
 	return out, nil
 }

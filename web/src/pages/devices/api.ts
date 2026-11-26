@@ -122,11 +122,20 @@ export function agentStatus(agent: Pick<Agent, 'status' | 'pending_replacement'>
   return agent.pending_replacement ? 'pending_approval' : agent.status;
 }
 
+export interface ConflictDevice {
+  id: number;
+  name: string;
+  status: 'online' | 'offline';
+  edge_runtimes: string[];
+}
+
 export interface Device {
   edge_runtime?: EdgeRuntime;
   edge_runtimes: string[];
   agents: Agent[];
   machine_conflict: boolean;
+  /** Other devices reporting the same machine ID that an administrator should review. */
+  machine_conflict_with?: ConflictDevice[];
   id: number;
   name: string;
   status: 'online' | 'offline';
@@ -182,6 +191,16 @@ export function useRemoveAgent() {
   return useMutation({
     mutationFn: ({ deviceId, agentId }: { deviceId: number; agentId: number }) =>
       api<void>(`/devices/${deviceId}/agents/${agentId}`, { method: 'DELETE' }),
+    onSuccess: () => client.invalidateQueries({ queryKey: devicesKey }),
+  });
+}
+
+/** Merges another device into this one after an administrator confirms they are one machine. */
+export function useConfirmMerge() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ deviceId, sourceId }: { deviceId: number; sourceId: number }) =>
+      api<void>(`/devices/${deviceId}/merge/${sourceId}`, { method: 'POST', body: {} }),
     onSuccess: () => client.invalidateQueries({ queryKey: devicesKey }),
   });
 }

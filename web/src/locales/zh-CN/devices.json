@@ -29,8 +29,8 @@
     },
     "standby": "待命",
     "fallback": "主机版离线，只读采集暂由 K8s 版接替",
-    "machineConflict": "另一台设备报了相同的机器标识，可能是同一镜像克隆的机器，两台分开显示",
-    "machineConflictHint": "在其中一台重新生成 /etc/machine-id 后自动解除",
+    "machineConflict": "多台设备报告了相同的机器标识，等待管理员核实",
+    "machineConflictHint": "确认属于同一台机器后再合并。如果是克隆机，请为它们分配不同的 /etc/machine-id。",
     "split": "拆成独立设备",
     "splitConfirm": "把这个 Edge 拆成一台独立设备？之后不再自动合并。",
     "remove": "移除这个 Edge",
@@ -50,7 +50,11 @@
     "removed": "已移除这个 Edge",
     "splitDone": "已拆成独立设备",
     "approved": "已确认这个 Edge",
-    "rejected": "已拒绝这个 Edge"
+    "rejected": "已拒绝这个 Edge",
+    "mergeConfirm": "确认是同一台并合并",
+    "mergeTitle": "合并为同一台设备",
+    "mergeDescription": "确认 {{name}} 与本设备是同一台机器后再合并。合并会把它的 Edge 与历史并入本设备，之后可以再拆分。",
+    "merged": "已合并"
   },
   "containers": {
     "title": "容器",

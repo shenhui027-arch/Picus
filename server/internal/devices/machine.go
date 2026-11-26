@@ -16,12 +16,11 @@ import (
 // # Folding Edges into machines
 //
 // An Edge's machine is known by MachineID (/etc/machine-id) and checked by BootID (the kernel's
-// boot_id, the same inside the DaemonSet's container). Three moments fold or keep apart:
+// boot_id, the same inside the DaemonSet's container):
 //
 //   - enrollment (placeAgent): a new Edge whose machine is already a device joins it;
-//   - a facts report that changes an agent's identity (reconcileAgent), for example an Edge upgraded
-//     to a version that reports MachineID: two devices that turn out to be one machine are merged,
-//     the older data folded into the survivor (mergeDevices);
+//   - a facts report that changes an agent's identity (reconcileAgent) flags other devices for review;
+//   - an administrator confirming a merge (confirmDeviceMerge) folds one device's data into the other;
 //   - an administrator splitting an agent off (splitAgent), after which it is never merged again.
 //
 // Without a MachineID nothing is merged: the Edge stays its own device, as before.
@@ -32,7 +31,7 @@ type mergeDecision int
 const (
 	mergeNone     mergeDecision = iota // different machines, or not enough to tell
 	mergeSame                          // the same machine: the agent belongs to the device
-	mergeConflict                      // same machine ID but provably not the same machine (cloned image)
+	mergeConflict                      // same machine ID with conflicting identity evidence
 )
 
 // machineIdentity is what decideMerge looks at for one agent.
@@ -43,14 +42,13 @@ type machineIdentity struct {
 	MachineID    string // normalized; "" unknown
 	BootID       string // "" unknown
 	Hostname     string
-	Online       bool
 	MergeBlocked bool
 }
 
 // identityOf extracts what decideMerge needs from a stored agent.
 func identityOf(a agentRow) machineIdentity {
 	return machineIdentity{AgentID: a.ID, DeviceID: a.DeviceID, Runtime: a.Runtime, MachineID: a.MachineID,
-		BootID: a.BootID, Hostname: a.Hostname, Online: a.Online, MergeBlocked: a.MergeBlocked}
+		BootID: a.BootID, Hostname: a.Hostname, MergeBlocked: a.MergeBlocked}
 }
 
 // decideMerge says whether the incoming agent is on the same machine as the device whose agents are
@@ -70,7 +68,7 @@ func decideMerge(incoming machineIdentity, device []machineIdentity) mergeDecisi
 		peers = append(peers, peer)
 	}
 	for _, peer := range peers {
-		if peer.Online && incoming.BootID != "" && peer.BootID != "" && incoming.BootID != peer.BootID {
+		if incoming.BootID != "" && peer.BootID != "" && incoming.BootID != peer.BootID {
 			return mergeConflict
 		}
 	}
@@ -97,7 +95,8 @@ func decideMerge(incoming machineIdentity, device []machineIdentity) mergeDecisi
 		}
 	}
 	for _, peer := range peers {
-		if opposite(peer) && (incoming.BootID == "" || peer.BootID == "" || !peer.Online) {
+		oneBootUnknown := (incoming.BootID == "") != (peer.BootID == "")
+		if opposite(peer) && oneBootUnknown {
 			if incoming.Hostname != "" && strings.EqualFold(incoming.Hostname, peer.Hostname) {
 				return mergeSame
 			}
@@ -200,8 +199,8 @@ func (s *store) placeAgent(ctx context.Context, tx pgx.Tx, facts edgeproto.HostF
 	return deviceID, false, pending, nil
 }
 
-// reconcileAgent re-places an enrolled agent after its machine identity changed: it may now be
-// the same machine as another device (merge), or stop being (conflict). It takes its own transaction.
+// reconcileAgent flags devices for review after an enrolled agent's identity changed.
+// Once two devices exist, joining them would move history and requires administrator confirmation.
 func (s *store) reconcileAgent(ctx context.Context, agentID int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var deviceID int64
@@ -237,41 +236,75 @@ func (s *store) reconcileAgent(ctx context.Context, agentID int64) error {
 			return nil
 		}
 		incoming := identityOf(current[index])
-		self := activeIdentities(current)
-		var conflicts []int64
-		var matches []int64
+		review := []int64{deviceID}
 		for _, id := range ids {
 			if id == deviceID {
 				continue
 			}
-			switch decideMerge(incoming, activeIdentities(byDevice[id])) {
-			case mergeConflict:
-				conflicts = append(conflicts, id)
-			case mergeSame:
-				matches = append(matches, id)
+			if decideMerge(incoming, activeIdentities(byDevice[id])) != mergeNone {
+				review = append(review, id)
 			}
 		}
-		for _, id := range matches {
-			peers := activeIdentities(byDevice[id])
-			into, from := chooseSurvivor(self, peers)
-			if err := s.mergeDevices(ctx, tx, "system", from, into); err != nil {
-				return err
-			}
-			deviceID = into
-			self = append(self, peers...)
-			for i := range self {
-				self[i].DeviceID = into
-			}
+		_, err = tx.Exec(ctx, "UPDATE devices SET machine_conflict = $2 WHERE id = ANY($1)", review, len(review) > 1)
+		return err
+	})
+}
+
+var errMachineMergeChanged = errors.New("the devices no longer match for merge")
+
+// confirmDeviceMerge rechecks the two devices under the machine and device locks before moving history.
+func (s *store) confirmDeviceMerge(ctx context.Context, actor string, from, into int64) error {
+	if from == into {
+		return errMachineMergeChanged
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var machineID string
+		err := tx.QueryRow(ctx, "SELECT machine_id FROM devices WHERE id = $1", into).Scan(&machineID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
 		}
-		if _, err := tx.Exec(ctx, "UPDATE devices SET machine_conflict = $2 WHERE id = $1", deviceID, len(conflicts) != 0); err != nil {
+		if err != nil {
 			return err
 		}
-		if len(conflicts) != 0 {
-			if _, err := tx.Exec(ctx, "UPDATE devices SET machine_conflict = true WHERE id = ANY($1)", conflicts); err != nil {
-				return err
+		if machineID == "" {
+			return errMachineMergeChanged
+		}
+		if err := lockMachine(ctx, tx, machineID); err != nil {
+			return err
+		}
+		byDevice, ids, err := machineAgents(ctx, tx, machineID, into)
+		if err != nil {
+			return err
+		}
+		source, target := activeIdentities(byDevice[from]), activeIdentities(byDevice[into])
+		if len(source) == 0 || len(target) == 0 {
+			return errMachineMergeChanged
+		}
+		for _, pair := range [][2][]machineIdentity{{source, target}, {target, source}} {
+			for _, incoming := range pair[0] {
+				if incoming.MachineID != machineID || decideMerge(incoming, pair[1]) != mergeSame {
+					return errMachineMergeChanged
+				}
 			}
 		}
-		return s.refreshDevice(ctx, tx, deviceID)
+		if err := s.mergeDevices(ctx, tx, actor, from, into); err != nil {
+			return err
+		}
+		review := []int64{into}
+		merged := append(target, source...)
+		for _, id := range ids {
+			if id == from || id == into {
+				continue
+			}
+			peers := activeIdentities(byDevice[id])
+			if slices.ContainsFunc(merged, func(incoming machineIdentity) bool {
+				return decideMerge(incoming, peers) != mergeNone
+			}) {
+				review = append(review, id)
+			}
+		}
+		_, err = tx.Exec(ctx, "UPDATE devices SET machine_conflict = $2 WHERE id = ANY($1)", review, len(review) > 1)
+		return err
 	})
 }
 

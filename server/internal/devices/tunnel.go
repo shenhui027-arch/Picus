@@ -416,7 +416,7 @@ func (h *hub) handle(tunnelCtx context.Context, sess *session, data []byte) erro
 		if err != nil || !identityChanged {
 			return err
 		}
-		// The machine ID or boot ID is new: this Edge may belong to another device now.
+		// The machine ID or boot ID is new: compare this Edge with other devices.
 		if err := h.store.reconcileAgent(ctx, sess.agentID); err != nil {
 			h.log.Error("reconcile edge machine", "agent", sess.agentID, "error", err)
 		}

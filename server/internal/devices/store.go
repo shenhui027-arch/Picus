@@ -245,21 +245,9 @@ func (s *store) agentByCredential(ctx context.Context, credential string) (agent
 
 // list returns every device and the database time the answer is relative to.
 func (s *store) list(ctx context.Context) ([]row, time.Time, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+rowColumns+` FROM devices ORDER BY name, id`, edgeproto.OfflineAfter.Seconds())
+	out, err := s.listRows(ctx, "")
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("list devices: %w", err)
-	}
-	defer rows.Close()
-	var out []row
-	for rows.Next() {
-		r, err := scanRow(rows)
-		if err != nil {
-			return nil, time.Time{}, err
-		}
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, time.Time{}, err
 	}
 	if len(out) > 0 {
 		return out, out[0].now, nil
@@ -269,6 +257,32 @@ func (s *store) list(ctx context.Context) ([]row, time.Time, error) {
 		return nil, time.Time{}, fmt.Errorf("read database time: %w", err)
 	}
 	return out, now, nil
+}
+
+func (s *store) listRows(ctx context.Context, where string, args ...any) ([]row, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+rowColumns+` FROM devices `+where+` ORDER BY name, id`,
+		append([]any{edgeproto.OfflineAfter.Seconds()}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []row
+	for rows.Next() {
+		r, err := scanRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// machinePeerRows narrows the detail view to devices sharing an agent's machine ID.
+func (s *store) machinePeerRows(ctx context.Context, deviceID int64) ([]row, error) {
+	return s.listRows(ctx, `WHERE id IN (
+		SELECT peer.device_id FROM edge_agents own JOIN edge_agents peer USING (machine_id)
+		WHERE own.device_id = $2 AND own.machine_id <> '' AND peer.device_id <> $2
+	)`, deviceID)
 }
 
 func (s *store) get(ctx context.Context, id int64) (row, error) {

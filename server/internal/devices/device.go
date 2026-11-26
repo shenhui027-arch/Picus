@@ -32,10 +32,11 @@ type Device struct {
 	EdgeRuntimes []string `json:"edge_runtimes"`
 	// Agents are the device's Edges with their state and what each is routed (agents.go).
 	Agents []Agent `json:"agents"`
-	// MachineConflict means another device reports the same machine ID but is a different machine,
-	// typically cloned from one image; neither is merged until one regenerates /etc/machine-id.
-	MachineConflict bool   `json:"machine_conflict"`
-	EdgeVersion     string `json:"edge_version"`
+	// MachineConflict flags a shared machine ID that requires administrator review.
+	// The devices may be clones or separately registered Edges of one machine.
+	MachineConflict     bool                  `json:"machine_conflict"`
+	MachineConflictWith []MachineConflictPeer `json:"machine_conflict_with"`
+	EdgeVersion         string                `json:"edge_version"`
 	// EdgeLink is the host layer Edge's link.
 	EdgeLink   *Link               `json:"edge_link,omitempty"`
 	EnrolledAt time.Time           `json:"enrolled_at"`
@@ -45,6 +46,14 @@ type Device struct {
 	Metrics *edgeproto.Metrics `json:"metrics"`
 }
 
+// MachineConflictPeer identifies another device whose shared machine identity needs review.
+type MachineConflictPeer struct {
+	ID           int64    `json:"id"`
+	Name         string   `json:"name"`
+	Status       string   `json:"status"`
+	EdgeRuntimes []string `json:"edge_runtimes"`
+}
+
 // present builds the console view of a row. Whether the device is online was decided by the database.
 func present(r row) Device {
 	r.Facts.MachineID = machineIDPrefix(r.Facts.MachineID)
@@ -52,10 +61,10 @@ func present(r row) Device {
 	d := Device{
 		ID: r.ID, Name: r.Name, EdgeRuntime: reportedRuntime(r.Facts), EdgeVersion: r.EdgeVersion, EnrolledAt: r.EnrolledAt, LastSeenAt: r.LastSeenAt,
 		Facts: r.Facts, Metrics: r.Metrics, PrimaryIP: primaryIP(r.Facts.Interfaces), Warnings: []string{}, WarningCodes: []string{},
-		Status: "offline", Health: "offline",
+		Status: r.status(), Health: "offline",
 	}
 	if r.Online {
-		d.Status, d.Health = "online", "ok"
+		d.Health = "ok"
 		if m := r.Metrics; m != nil {
 			for _, check := range []struct {
 				label, code string
@@ -75,12 +84,21 @@ func present(r row) Device {
 	return d
 }
 
-// presentWithAgents is present plus the device's Edges.
-func (m *Module) presentWithAgents(r row, agents []agentRow) Device {
+func (r row) status() string {
+	if r.Online {
+		return "online"
+	}
+	return "offline"
+}
+
+// presentWithAgents adds the device's Edges and peers requiring machine identity review.
+func (m *Module) presentWithAgents(r row, byDevice map[int64][]agentRow, peers []row) Device {
+	agents := byDevice[r.ID]
 	d := present(r)
 	d.Agents = m.presentAgents(agents)
 	d.EdgeRuntimes = edgeRuntimes(agents)
 	d.MachineConflict = r.MachineConflict
+	d.MachineConflictWith = machineConflictPeers(r, peers, byDevice)
 	for _, a := range d.Agents {
 		if slices.Contains(a.Capabilities, CapabilityHost) {
 			d.EdgeLink = a.EdgeLink
@@ -88,6 +106,30 @@ func (m *Module) presentWithAgents(r row, agents []agentRow) Device {
 		}
 	}
 	return d
+}
+
+func machineConflictPeers(r row, peers []row, byDevice map[int64][]agentRow) []MachineConflictPeer {
+	out := []MachineConflictPeer{}
+	if !r.MachineConflict {
+		return out
+	}
+	identities := activeIdentities(byDevice[r.ID])
+	for _, peer := range peers {
+		if peer.ID == r.ID {
+			continue
+		}
+		agents := byDevice[peer.ID]
+		other := activeIdentities(agents)
+		needsReview := slices.ContainsFunc(identities, func(a machineIdentity) bool {
+			return decideMerge(a, other) != mergeNone
+		}) || slices.ContainsFunc(other, func(a machineIdentity) bool {
+			return decideMerge(a, identities) != mergeNone
+		})
+		if needsReview {
+			out = append(out, MachineConflictPeer{ID: peer.ID, Name: peer.Name, Status: peer.status(), EdgeRuntimes: edgeRuntimes(agents)})
+		}
+	}
+	return out
 }
 
 func machineIDPrefix(id string) string { return id[:min(8, len(id))] }
