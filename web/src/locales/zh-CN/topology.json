@@ -18,7 +18,8 @@
   "view": {
     "label": "视图",
     "flow": "链路",
-    "infra": "分层",
+    "infra": "部署",
+    "deploy": "部署",
     "arch": "架构"
   },
   "arch": {
@@ -960,5 +961,24 @@
     "emptyTitle": "还没有发现组件链路",
     "emptySystemTitle": "这个系统里没有在线组件",
     "emptyHelp": "服务接入调用链或主机安装 Edge 后，组件链路会自动呈现。"
+  },
+  "deploy": {
+    "label": "主机部署视图",
+    "searchPlaceholder": "搜索主机或组件",
+    "rolePrimary": "主",
+    "roleReplica": "从",
+    "showOfflineHosts": "显示离线主机",
+    "onlyAbnormal": "仅看异常主机",
+    "showHoverLinks": "悬停显示同单元连线",
+    "trayOffline": "离线主机",
+    "trayEmpty": "空主机",
+    "trayUnassigned": "未归属组件",
+    "showOnGrid": "在网格中显示",
+    "unitMemberTip": "集群成员 {{index}}/{{total}}",
+    "legendHostHealth": "左缘色条：主机健康状态",
+    "emptyGrid": "当前条件下没有可展示的主机",
+    "emptyGridHint": "可调整系统、类型筛选或展开底部已收纳对象。",
+    "emptyTitle": "还没有发现主机部署数据",
+    "emptyHelp": "主机安装 Edge 或服务接入调用链后，主机部署视图会自动呈现。"
   }
 }
