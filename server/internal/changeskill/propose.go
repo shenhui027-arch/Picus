@@ -3,9 +3,16 @@ package changeskill
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
 
 	"picus/internal/changes"
 	"picus/internal/llm"
+	"picus/internal/redact"
 )
 
 // ProposeTool is the only tool the model is offered: it hands in the plan. The model has no tool
@@ -171,30 +178,181 @@ type ProposeBounds struct {
 // (kept checks first, then the oldest) and counted in Gaps as "truncated:<n>"; the marshalled
 // input is kept under maxProposeInputBytes the same way.
 func BuildProposeInput(src changes.Snapshot, kind string, evidence DenoiseResult, entry Entry) ProposeInput {
-	// TODO(codex): fill every field: Component entry.Name, versions, Outcome and Note from src.Record.
-	// Actions: one per entry.Actions, Registered from lookupAction,
-	// Params from the registered action's Params (or the mapping's Params keys when unregistered).
-	// Probes: entry.Versions (Version true) then entry.Checks. Bounds from the entry. Note is
-	// passed through redact.String again and clipped to 2000 runes.
-	return ProposeInput{}
+	in := ProposeInput{
+		Component: entry.Name, Kind: kind, Outcome: src.Outcome, Plans: entry.Plans,
+		Hosts: []ProposeHost{}, Steps: []ProposeStep{}, Gaps: []string{},
+		Actions: []ProposeAction{}, Probes: []ProposeProbe{},
+		Bounds: ProposeBounds{Units: entry.Units, Packages: entry.Packages, InstallRoots: entry.InstallRoots},
+	}
+	aliases := map[int64]string{}
+	deviceNames := map[string]string{}
+	host := func(id int64) string {
+		if aliases[id] == "" {
+			aliases[id] = "host-" + strconv.Itoa(len(in.Hosts)+1)
+			in.Hosts = append(in.Hosts, ProposeHost{Alias: aliases[id], DeviceID: id})
+		}
+		return aliases[id]
+	}
+	for _, e := range src.Events {
+		alias := host(e.DeviceID)
+		if e.DeviceName != "" {
+			deviceNames[e.DeviceName] = alias
+		}
+	}
+	for _, w := range src.Windows {
+		alias := host(w.DeviceID)
+		if w.DeviceName != "" {
+			deviceNames[w.DeviceName] = alias
+		}
+	}
+	names := slices.Sorted(maps.Keys(deviceNames))
+	slices.SortStableFunc(names, func(a, b string) int { return len(b) - len(a) })
+	pairs := make([]string, 0, 2*len(names))
+	for _, name := range names {
+		pairs = append(pairs, name, deviceNames[name])
+	}
+	replacer := strings.NewReplacer(pairs...)
+	mask := func(s string, limit int) string {
+		s, _ = redact.String(replacer.Replace(s))
+		runes := []rune(s)
+		return string(runes[:min(limit, len(runes))])
+	}
+	in.Note = mask(src.Note, 2000)
+	in.FromVersion, in.ToVersion = mask(src.FromVersion, 64), mask(src.ToVersion, 64)
+	for _, a := range entry.Actions {
+		action, ok := lookupAction(a.Action)
+		params := []string{}
+		if ok {
+			for _, p := range action.Params {
+				params = append(params, p.Name)
+			}
+		} else {
+			params = slices.Sorted(maps.Keys(a.Params))
+		}
+		in.Actions = append(in.Actions, ProposeAction{ID: a.Action, Title: a.Title, Params: params, Registered: ok, Mapping: a.Name})
+	}
+	for _, p := range entry.Versions {
+		in.Probes = append(in.Probes, ProposeProbe{ID: p.ID, Kind: p.Kind, Version: true})
+	}
+	for _, p := range entry.Checks {
+		in.Probes = append(in.Probes, ProposeProbe{ID: p.ID, Kind: p.Kind})
+	}
+	for _, root := range entry.ConfigRoots {
+		in.Bounds.ConfigRoots = append(in.Bounds.ConfigRoots, root.Key)
+	}
+	for _, s := range evidence.Side {
+		if s.Reason == SideFailedAttempt {
+			in.FailedAttempts++
+		}
+	}
+	gapCounts := map[string]int{}
+	for _, gap := range evidence.Gaps {
+		gapCounts[gap.Gap]++
+	}
+	for _, gap := range slices.Sorted(maps.Keys(gapCounts)) {
+		text := mask(gap, 160)
+		if n := gapCounts[gap]; n > 1 {
+			text += ":" + strconv.Itoa(n)
+		}
+		in.Gaps = append(in.Gaps, text)
+	}
+
+	priority := make([]int, len(evidence.Steps))
+	for i := range priority {
+		priority[i] = i
+	}
+	slices.SortStableFunc(priority, func(a, b int) int {
+		if evidence.Steps[a].Kind == evidence.Steps[b].Kind {
+			return 0
+		}
+		if evidence.Steps[a].Kind == CandidateCheck {
+			return -1
+		}
+		if evidence.Steps[b].Kind == CandidateCheck {
+			return 1
+		}
+		return 0
+	})
+	keep := min(len(priority), maxProposeSteps)
+	selected := slices.Clone(priority[:keep])
+	slices.Sort(selected)
+	for _, idx := range selected {
+		s := evidence.Steps[idx]
+		var seconds int64
+		if len(src.Events) != 0 {
+			seconds = max(0, int64(s.Ref.StartedAt.Sub(src.Events[0].StartedAt)/time.Second))
+		}
+		in.Steps = append(in.Steps, ProposeStep{EventID: s.Ref.EventID, Host: host(s.Ref.DeviceID), Kind: s.Kind, Class: s.Class,
+			Evidence: s.Evidence, Mapping: s.Mapping, Action: s.Action, Cwd: mask(s.Cwd, changes.MaxCwdRunes),
+			Command: mask(s.Command, changes.MaxCommandRunes), ExitCode: s.ExitCode, Reasons: s.Reasons, AtSeconds: seconds})
+	}
+	gaps := in.Gaps
+	for {
+		in.Gaps = gaps
+		if n := len(priority) - keep; n > 0 {
+			in.Gaps = append(in.Gaps, "truncated:"+strconv.Itoa(n))
+		}
+		data, _ := json.Marshal(in)
+		if len(data) <= maxProposeInputBytes || keep == 0 {
+			return in
+		}
+		keep--
+		pos, _ := slices.BinarySearch(selected, priority[keep])
+		selected = slices.Delete(selected, pos, pos+1)
+		in.Steps = slices.Delete(in.Steps, pos, pos+1)
+	}
 }
 
-// Propose asks the model for a plan. One request: System proposeSystem, one user message with
-// the JSON of in, Tools [{ProposeTool, planSchema}], MaxTokens maxProposeOutput, Reasoning "".
-// The answer is the tool call's arguments; when the model answers in text instead, the first JSON
-// object in the text is tried. The arguments go through DecodePlan; a plan that does not decode
-// at all is ErrProposal (wrapped with the stop reason), decode findings are returned with it.
-// The caller validates the plan (ValidatePlan); Propose never does.
+// Propose asks the model once and reads its plan without running any tools.
 func Propose(ctx context.Context, client llm.Client, in ProposeInput) (Plan, []Finding, llm.Usage, error) {
-	// TODO(codex): implement as documented above. Use proposeRequest to build the request so the
-	// test can assert the system prompt, the single tool and that no other tool is offered.
-	return Plan{}, nil, llm.Usage{}, nil
+	req, err := proposeRequest(in)
+	if err != nil {
+		return Plan{}, nil, llm.Usage{}, err
+	}
+	reply, err := client.Chat(ctx, req, nil)
+	if err != nil {
+		return Plan{}, nil, reply.Usage, fmt.Errorf("%w: %w", ErrProposal, err)
+	}
+	var data json.RawMessage
+	switch {
+	case len(reply.ToolCalls) == 1 && reply.ToolCalls[0].Name == ProposeTool:
+		data = reply.ToolCalls[0].Arguments
+	case len(reply.ToolCalls) == 0:
+		for start := strings.IndexByte(reply.Text, '{'); start >= 0; {
+			text := reply.Text[start:]
+			if json.NewDecoder(strings.NewReader(text)).Decode(&data) == nil {
+				break
+			}
+			next := strings.IndexByte(text[1:], '{')
+			if next < 0 {
+				break
+			}
+			start += next + 1
+		}
+	}
+	if len(data) == 0 || jsonHasNUL(data) {
+		return Plan{}, nil, reply.Usage, fmt.Errorf("%w (stop: %s)", ErrProposal, reply.StopReason)
+	}
+	plan, findings := DecodePlan(data)
+	if slices.ContainsFunc(findings, func(f Finding) bool { return f.Field == "$" }) {
+		return Plan{}, findings, reply.Usage, fmt.Errorf("%w (stop: %s)", ErrProposal, reply.StopReason)
+	}
+	return plan, findings, reply.Usage, nil
 }
 
-// proposeRequest builds the request Propose sends.
 func proposeRequest(in ProposeInput) (llm.Request, error) {
-	// TODO(codex): json.Marshal(in) as the user message text.
-	return llm.Request{}, nil
+	data, err := json.Marshal(in)
+	if err != nil {
+		return llm.Request{}, fmt.Errorf("%w: %w", ErrProposal, err)
+	}
+	if len(data) > maxProposeInputBytes {
+		return llm.Request{}, fmt.Errorf("%w: 提炼输入超过 128 KiB", ErrProposal)
+	}
+	return llm.Request{
+		System: proposeSystem, Messages: []llm.Message{{Role: llm.RoleUser, Text: string(data)}},
+		Tools:     []llm.ToolSpec{{Name: ProposeTool, Description: "提交审阅用的技能计划", Schema: PlanSchema()}},
+		MaxTokens: maxProposeOutput,
+	}, nil
 }
 
 // PlanSchema returns the tool schema (for tests and the API documentation).

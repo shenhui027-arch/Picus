@@ -18,7 +18,6 @@ func provenance() Provenance {
 }
 
 func TestDigest(t *testing.T) {
-	t.Skip("TODO(codex)")
 	a := map[string][]byte{"SKILL.md": []byte("a"), "change.yaml": []byte("b")}
 	b := map[string][]byte{"change.yaml": []byte("b"), "SKILL.md": []byte("a")}
 	if Digest(a) != Digest(b) || !regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(Digest(a)) {
@@ -39,7 +38,6 @@ func TestDigest(t *testing.T) {
 }
 
 func TestRender(t *testing.T) {
-	t.Skip("TODO(codex)")
 	plan := ValidatePlan(validateInput(t, restartPlan())).Plan
 	files, err := Render(plan, provenance())
 	if err != nil {
@@ -83,7 +81,6 @@ func TestRender(t *testing.T) {
 
 // Any change of the plan changes the digest; the digest is what the reviewer approves.
 func TestRenderDigestFollowsPlan(t *testing.T) {
-	t.Skip("TODO(codex)")
 	base := ValidatePlan(validateInput(t, restartPlan())).Plan
 	files, _ := Render(base, provenance())
 	for name, edit := range map[string]func(*Plan){
@@ -108,7 +105,6 @@ func TestRenderDigestFollowsPlan(t *testing.T) {
 }
 
 func TestRenderRefusesBadName(t *testing.T) {
-	t.Skip("TODO(codex)")
 	plan := restartPlan()
 	plan.Name = "../etc"
 	if _, err := Render(plan, provenance()); err == nil {

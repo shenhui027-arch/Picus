@@ -13,7 +13,6 @@ import (
 
 // The handlers map each refusal to its documented code (Register).
 func TestHTTPErrorCodes(t *testing.T) {
-	t.Skip("TODO(codex)")
 	f := newFixture(t)
 	m := f.module(fakeModels{restartPlan()}, Options{})
 	draft, err := m.Extract(f.ctx, f.author, f.changeID, ExtractRequest{})

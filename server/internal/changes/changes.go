@@ -210,36 +210,46 @@ func (m *Module) List(ctx context.Context, status string, limit int) ([]Record, 
 func (m *Module) Get(ctx context.Context, id int64, actor string) (Detail, error) {
 	var result Detail
 	err := pgx.BeginTxFunc(ctx, m.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, recordQuery+`WHERE c.id = $1`, id)
+		var err error
+		result, err = readDetail(ctx, tx, id)
 		if err != nil {
-			return err
-		}
-		if result.Record, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Record]); err != nil {
-			return err
-		}
-		rows, err = tx.Query(ctx, `SELECT w.request_id, w.device_id, w.device_name,
-			coalesce(nullif(w.user_display_name, ''), w.username), w.starts_at,
-			ARRAY(SELECT s.id FROM terminal_sessions s WHERE s.request_id = w.request_id ORDER BY s.id)
-			FROM terminal_windows w WHERE w.change_id = $1 ORDER BY w.starts_at, w.request_id`, id)
-		if err != nil {
-			return err
-		}
-		if result.Windows, err = pgx.CollectRows(rows, pgx.RowToStructByPos[WindowRef]); err != nil {
-			return err
-		}
-		rows, err = tx.Query(ctx, `SELECT e.id, e.window_id, e.session_id, e.device_id, coalesce(w.device_name, ''),
-			e.seq, e.kind, e.started_at, e.ended_at, e.cwd, e.command, e.exit_code, e.gap
-			FROM change_events e LEFT JOIN terminal_windows w ON w.request_id = e.window_id
-			WHERE e.change_id = $1 ORDER BY e.started_at, e.session_id, e.seq`, id)
-		if err != nil {
-			return err
-		}
-		if result.Events, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Event]); err != nil {
 			return err
 		}
 		return auth.AuditDetailIn(ctx, tx, actor, "change.view", "change:"+strconv.FormatInt(id, 10), map[string]any{"change_id": id})
 	})
 	return result, err
+}
+
+func readDetail(ctx context.Context, tx pgx.Tx, id int64) (Detail, error) {
+	var result Detail
+	rows, err := tx.Query(ctx, recordQuery+`WHERE c.id = $1`, id)
+	if err != nil {
+		return Detail{}, err
+	}
+	if result.Record, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Record]); err != nil {
+		return Detail{}, err
+	}
+	rows, err = tx.Query(ctx, `SELECT w.request_id, w.device_id, w.device_name,
+		coalesce(nullif(w.user_display_name, ''), w.username), w.starts_at,
+		ARRAY(SELECT s.id FROM terminal_sessions s WHERE s.request_id = w.request_id ORDER BY s.id)
+		FROM terminal_windows w WHERE w.change_id = $1 ORDER BY w.starts_at, w.request_id`, id)
+	if err != nil {
+		return Detail{}, err
+	}
+	if result.Windows, err = pgx.CollectRows(rows, pgx.RowToStructByPos[WindowRef]); err != nil {
+		return Detail{}, err
+	}
+	rows, err = tx.Query(ctx, `SELECT e.id, e.window_id, e.session_id, e.device_id, coalesce(w.device_name, ''),
+		e.seq, e.kind, e.started_at, e.ended_at, e.cwd, e.command, e.exit_code, e.gap
+		FROM change_events e LEFT JOIN terminal_windows w ON w.request_id = e.window_id
+		WHERE e.change_id = $1 ORDER BY e.started_at, e.session_id, e.seq`, id)
+	if err != nil {
+		return Detail{}, err
+	}
+	if result.Events, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Event]); err != nil {
+		return Detail{}, err
+	}
+	return result, nil
 }
 
 // CloseRecord closes an open record with an outcome. Only its creator or an admin may close it.
@@ -342,9 +352,27 @@ type Snapshot struct {
 // Snapshot reads a record, its windows and events like Get, without auditing a view: extraction
 // audits its own action. Called by the change skill module.
 func (m *Module) Snapshot(ctx context.Context, id int64) (Snapshot, error) {
-	// TODO(codex): in one REPEATABLE READ transaction run the three queries of Get (share them with
-	// Get through a helper taking pgx.Tx instead of copying), then
-	// SELECT id, started_at FROM terminal_sessions WHERE request_id IN (windows) into SessionStarts.
-	// pgx.ErrNoRows when the record does not exist. No audit row.
-	return Snapshot{}, nil
+	var result Snapshot
+	err := pgx.BeginTxFunc(ctx, m.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		detail, err := readDetail(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT s.id, s.started_at
+			FROM terminal_sessions s JOIN terminal_windows w ON w.request_id = s.request_id
+			WHERE w.change_id = $1`, id)
+		if err != nil {
+			return err
+		}
+		starts := map[int64]time.Time{}
+		var session int64
+		var started time.Time
+		_, err = pgx.ForEachRow(rows, []any{&session, &started}, func() error {
+			starts[session] = started
+			return nil
+		})
+		result = Snapshot{Detail: detail, SessionStarts: starts}
+		return err
+	})
+	return result, err
 }

@@ -2,9 +2,19 @@ package changeskill
 
 import (
 	"embed"
+	"errors"
+	"fmt"
+	"maps"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 
 	"picus/internal/catalog"
+	"picus/internal/skillops"
+	"picus/internal/skilltool"
 )
 
 // The denoising rules and the per-component knowledge (version probes, action mappings, handling
@@ -194,75 +204,283 @@ func (r *Rules) Component(name string) (Entry, bool) {
 
 var active atomic.Pointer[Rules]
 
+var builtin = sync.OnceValue(func() *Rules {
+	rules, _, err := loadBuiltin()
+	if err != nil {
+		panic(err)
+	}
+	return rules
+})
+var entryKey = catalog.KeyField("name")
+
+const builtinPattern = "catalog/*.yaml"
+
+var (
+	actionIDPattern = regexp.MustCompile(`^[a-z]+(\.[a-z_]+)+$`)
+	roleNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+)
+
+func shellMeta(s string) bool { return strings.ContainsAny(s, ";|&$<>`\r\n\x00") }
+
 // Current is the active catalog: the built-in one until the site's is activated.
 func Current() *Rules {
-	// TODO(codex): return active.Load(); when nil (before init finished, or in a test that never
-	// activated a site catalog) load the built-in once with loadBuiltin and panic on error, like
-	// skillops.Ops does.
-	return &Rules{Components: map[string]Entry{}}
+	if rules := active.Load(); rules != nil {
+		return rules
+	}
+	return builtin()
 }
 
-// loadBuiltin parses catalog/*.yaml (each file one Entry) and checks it with checkRules.
 func loadBuiltin() (*Rules, []Entry, error) {
-	// TODO(codex): read builtinFiles with catalog.BuiltinDocs(builtinFiles, "catalog/*.yaml",
-	// catalog.KeyField("name")), decode each doc strictly (yaml.Decoder.KnownFields(true)) into
-	// Entry, merge with mergeEntries(nil, entries), check with checkRules. Return the merged
-	// Rules and the entries in file order (for Effective).
-	return nil, nil, nil
+	files, err := catalog.Load[Entry](builtinFiles, builtinPattern)
+	if err != nil {
+		return nil, nil, err
+	}
+	entries := make([]Entry, 0, len(files))
+	for _, file := range files {
+		entries = append(entries, file.Value)
+	}
+	rules, err := mergeEntries(entries, nil)
+	if err == nil {
+		err = checkRules(rules)
+	}
+	return rules, entries, err
 }
 
-// resolveSite merges the site files under root/SiteDir over the built-in entries.
 func resolveSite(root string) (*Rules, []Entry, error) {
-	// TODO(codex): like incidents.resolveFusionSite: load the built-in entries, read the site files
-	// with catalog.LoadSite for this domain (layers: top-level files sorted by name, then ui/),
-	// decode strictly, mergeEntries(builtin, site), checkRules. Errors carry file and field path
-	// (catalog.FieldError).
-	return nil, nil, nil
+	_, base, err := loadBuiltin()
+	if err != nil {
+		return nil, nil, err
+	}
+	site, err := catalog.LoadSite[Entry](root, SiteDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	rules, err := mergeEntries(base, catalog.Values(site))
+	if err == nil {
+		err = checkRules(rules)
+	}
+	if err != nil {
+		var field catalog.FieldError
+		if errors.As(err, &field) {
+			for i := len(site) - 1; i >= 0; i-- {
+				if site[i].Value.Name == field.File {
+					return nil, nil, site[i].Error(strings.TrimPrefix(field.Path, "$."), "%s", field.Message)
+				}
+			}
+		}
+		return nil, nil, err
+	}
+	entries := []Entry{rules.Common}
+	for _, name := range slices.Sorted(maps.Keys(rules.Components)) {
+		entries = append(entries, rules.Components[name])
+	}
+	return rules, entries, nil
 }
 
-// mergeEntries applies later entries over earlier ones of the same name: lists are appended
-// (Commands, Units, Packages, ConfigRoots by Key, Versions/Checks by ID, Actions by Name, Plans by
-// Kind: an entry with an existing key replaces that element), set scalars replace.
 func mergeEntries(base, site []Entry) (*Rules, error) {
-	// TODO(codex): build Rules{Common: the CommonEntry, Components: the rest by Name}. A site
-	// entry named CommonEntry may only add Wrappers, TempPaths and Commands (error otherwise).
-	return nil, nil
+	for _, e := range site {
+		if e.Name == CommonEntry && (e.Title != "" || len(e.Units)+len(e.Packages)+len(e.ConfigRoots)+
+			len(e.InstallRoots)+len(e.Versions)+len(e.Checks)+len(e.Actions)+len(e.Plans) != 0) {
+			return nil, catalog.FieldError{File: e.Name, Path: "$.name", Message: "common 只允许配置 wrappers、temp_paths、commands"}
+		}
+	}
+	rules := &Rules{Components: map[string]Entry{}}
+	for _, e := range slices.Concat(base, site) {
+		if e.Name == "" {
+			return nil, catalog.FieldError{Path: "$.name", Message: "目录条目名称不能为空"}
+		}
+		dst := rules.Components[e.Name]
+		if e.Name == CommonEntry {
+			dst = rules.Common
+		}
+		dst.Name = e.Name
+		if e.Title != "" {
+			dst.Title = e.Title
+		}
+		dst.Commands = append(dst.Commands, e.Commands...)
+		dst.Wrappers = append(dst.Wrappers, e.Wrappers...)
+		dst.TempPaths = append(dst.TempPaths, e.TempPaths...)
+		dst.Units = append(dst.Units, e.Units...)
+		dst.Packages = append(dst.Packages, e.Packages...)
+		dst.InstallRoots = catalog.AppendUnique(dst.InstallRoots, e.InstallRoots, func(s string) string { return s })
+		dst.ConfigRoots = mergeBy(dst.ConfigRoots, e.ConfigRoots, func(r ConfigRoot) string { return r.Key })
+		dst.Versions = mergeBy(dst.Versions, e.Versions, func(p Probe) string { return p.ID })
+		dst.Checks = mergeBy(dst.Checks, e.Checks, func(p Probe) string { return p.ID })
+		dst.Actions = mergeBy(dst.Actions, e.Actions, func(a ActionMapping) string { return a.Name })
+		dst.Plans = mergeBy(dst.Plans, e.Plans, func(p HandlingPlan) string { return p.Kind })
+		if e.Name == CommonEntry {
+			rules.Common = dst
+		} else {
+			rules.Components[e.Name] = dst
+		}
+	}
+	return rules, nil
 }
 
-// checkRules validates the merged catalog. Errors name the entry and the field.
-//   - every class in Commands is one of the Class* constants; programs are non-empty base names
-//     without "/" or spaces;
-//   - probe ids are unique within an entry and prefixed "<name>."; Kind is a Probe* constant and
-//     has its fields (binary: absolute clean Path, no shell metacharacters in Args; skill_op: Op
-//     exists in skillops.Ops(name) and OpParams are its parameters; release_dir: RootParam in
-//     InstallRoots, Glob relative without ".."; Pattern compiles with exactly one group);
-//   - each ActionMapping: Action matches ^[a-z]+(\.[a-z_]+)+$ (registered or not), Params refer to
-//     the parameter names a plan can have (unit, package, from_version, to_version, a ConfigRoots
-//     key, an InstallRoots key), Prechecks/Verify are probe ids of the entry, Rollback has exactly
-//     one of Action or Manual;
-//   - each HandlingPlan: Kind upgrade|config_change, at least one role with min_nodes >= 1, role
-//     names ^[a-z][a-z0-9-]{0,31}$, probe ids exist, ObserveSeconds 0..3600.
+func mergeBy[T any](base, additions []T, key func(T) string) []T {
+	merged, _ := catalog.Merge(base, additions, key, func(_ T, next T, _ bool, _ int) (T, error) {
+		return next, nil
+	})
+	return merged
+}
+
 func checkRules(r *Rules) error {
-	// TODO(codex): implement the checks above.
+	entries := []Entry{r.Common}
+	for _, name := range slices.Sorted(maps.Keys(r.Components)) {
+		entries = append(entries, r.Components[name])
+	}
+	classes := []string{ClassBrowse, ClassCwd, ClassObserve, ClassWrite, ClassIdentity, ClassEdit, ClassUnknown}
+	for _, e := range entries {
+		fail := func(field, message string) error {
+			return catalog.FieldError{File: e.Name, Path: "$." + field, Message: message}
+		}
+		for i, c := range e.Commands {
+			field := fmt.Sprintf("commands[%d]", i)
+			if c.Class != "" && !slices.Contains(classes, c.Class) {
+				return fail(field+".class", "命令分类无效")
+			}
+			for class := range c.Subcommands {
+				if !slices.Contains(classes, class) {
+					return fail(field+".subcommands."+class, "命令分类无效")
+				}
+			}
+			if len(c.Programs) == 0 || slices.ContainsFunc(c.Programs, func(p string) bool {
+				return p == "" || strings.ContainsAny(p, "/\\ \t\r\n")
+			}) {
+				return fail(field+".programs", "须填写程序名")
+			}
+		}
+		probes := map[string]bool{}
+		for _, list := range []struct {
+			field string
+			items []Probe
+		}{{"versions", e.Versions}, {"checks", e.Checks}} {
+			for i, p := range list.items {
+				field := fmt.Sprintf("%s[%d]", list.field, i)
+				if probes[p.ID] || !strings.HasPrefix(p.ID, e.Name+".") || p.ID == e.Name+"." {
+					return fail(field+".id", "探测 ID 重复或不属于该组件")
+				}
+				probes[p.ID] = true
+				badField, message := checkProbe(e, p)
+				if badField != "" {
+					return fail(field+"."+badField, message)
+				}
+			}
+		}
+		unknownProbe := func(id string) bool { return !probes[id] }
+		for i, a := range e.Actions {
+			field := fmt.Sprintf("actions[%d]", i)
+			if !actionIDPattern.MatchString(a.Action) {
+				return fail(field+".action", "动作 ID 无效")
+			}
+			for name, arg := range a.Params {
+				if !slices.Contains(e.InstallRoots, arg.Param) &&
+					!slices.Contains([]string{"unit", "package", "from_version", "to_version"}, arg.Param) &&
+					!slices.ContainsFunc(e.ConfigRoots, func(root ConfigRoot) bool { return root.Key == arg.Param }) {
+					return fail(field+".params."+name, "引用的计划参数未登记")
+				}
+			}
+			if (a.Rollback.Action == "") == (a.Rollback.Manual == "") ||
+				a.Rollback.Action != "" && !actionIDPattern.MatchString(a.Rollback.Action) {
+				return fail(field+".rollback", "回滚须指定一个动作或人工说明")
+			}
+			if slices.ContainsFunc(slices.Concat(a.Prechecks, a.Verify), unknownProbe) {
+				return fail(field, "前置或验证探测未登记")
+			}
+		}
+		for i, p := range e.Plans {
+			field := fmt.Sprintf("plans[%d]", i)
+			if p.Kind != "upgrade" && p.Kind != "config_change" {
+				return fail(field+".kind", "处置计划类型无效")
+			}
+			if !slices.ContainsFunc(p.Roles, func(r PlanRole) bool { return r.MinNodes >= 1 }) ||
+				slices.ContainsFunc(p.Roles, func(r PlanRole) bool { return r.MinNodes < 0 || !roleNamePattern.MatchString(r.Name) }) {
+				return fail(field+".roles", "角色名称或最少节点数无效")
+			}
+			if p.ObserveSeconds < 0 || p.ObserveSeconds > 3600 {
+				return fail(field+".observe_seconds", "观察时间须在 0 到 3600 秒之间")
+			}
+			if slices.ContainsFunc(slices.Concat(p.Prechecks, p.Verify), unknownProbe) {
+				return fail(field, "前置或验证探测未登记")
+			}
+		}
+	}
 	return nil
 }
 
-func init() {
-	// TODO(codex): load the built-in catalog (panic on error, it ships with the product), store it
-	// in active, and register the domain like internal/incidents/fusioncatalog.go:
-	//
-	//	catalog.Register(catalog.Domain{Name: "变更提炼", Dir: SiteDir, Build: build, Key: key,
-	//		Apply: catalog.Hot, WriteRole: "admin", Builtin: ..., Effective: ..., Fields: [...]})
-	//
-	// Fields: name fixed; commands/units/packages/config_roots/install_roots append; versions,
-	// checks, actions, plans merge by id/name/kind. Add deploy/catalog.d/change-skill/ with an
-	// example file whose content is all comments (cmd/picus TestEveryEditableDomainShipsItsSiteDirectory)
-	// and a row in deploy/catalog.d/README.md.
-	_ = catalog.Hot
+func checkProbe(e Entry, p Probe) (string, string) {
+	if p.Pattern != "" || p.Kind == ProbeReleaseDir {
+		re, err := regexp.Compile(p.Pattern)
+		if err != nil || re.NumSubexp() != 1 {
+			return "pattern", "版本表达式须有一个捕获组"
+		}
+	}
+	switch p.Kind {
+	case ProbeBinary:
+		if !path.IsAbs(p.Path) || path.Clean(p.Path) != p.Path || shellMeta(p.Path) {
+			return "path", "程序须使用规范的绝对路径"
+		}
+		if slices.ContainsFunc(p.Args, shellMeta) {
+			return "args", "探测参数不能包含 shell 元字符"
+		}
+	case ProbePackage:
+		if p.PackageParam == "" {
+			return "package_param", "缺少发行包参数"
+		}
+	case ProbeUnitActive:
+		if p.UnitParam == "" {
+			return "unit_param", "缺少服务单元参数"
+		}
+	case ProbeReleaseDir:
+		if !slices.Contains(e.InstallRoots, p.RootParam) {
+			return "root_param", "安装根键未登记"
+		}
+		if p.Glob == "" || path.IsAbs(p.Glob) || slices.Contains(strings.Split(p.Glob, "/"), "..") {
+			return "glob", "须填写安装根内的相对模式"
+		}
+	case ProbeSkillOp:
+		ops := skillops.Ops(e.Name)
+		idx := slices.IndexFunc(ops, func(op skillops.Op) bool { return op.ID == p.Op })
+		if idx < 0 {
+			return "op", "只读技能操作未登记"
+		}
+		for name := range p.OpParams {
+			if !slices.ContainsFunc(ops[idx].Params, func(param skilltool.Param) bool { return param.Name == name }) {
+				return "op_params." + name, "技能操作无此参数"
+			}
+		}
+	default:
+		return "kind", "探测类型无效"
+	}
+	return "", ""
 }
 
-// build is catalog.Domain.Build: resolve the site and return the activation.
+func init() {
+	active.Store(Current())
+	catalog.Register(catalog.Domain{
+		Name: "变更提炼", Dir: SiteDir, Build: build, Key: entryKey, Apply: catalog.Hot, WriteRole: "admin",
+		Builtin: func() ([]catalog.Doc, error) { return catalog.BuiltinDocs(builtinFiles, builtinPattern, entryKey) },
+		Effective: func(root string) ([]catalog.Doc, error) {
+			_, entries, err := resolveSite(root)
+			if err != nil {
+				return nil, err
+			}
+			return catalog.ValueDocs(entries, func(e Entry) string { return e.Name })
+		},
+		Fields: []catalog.FieldRule{
+			{Path: "name", Merge: "fixed"}, {Path: "commands", Merge: "append"},
+			{Path: "units", Merge: "append"}, {Path: "packages", Merge: "append"},
+			{Path: "config_roots", Merge: "append", Note: "同键替换"},
+			{Path: "install_roots", Merge: "append"},
+			{Path: "versions", Merge: "patch", Note: "按 ID 合并"},
+			{Path: "checks", Merge: "patch", Note: "按 ID 合并"},
+			{Path: "actions", Merge: "patch", Note: "按名称合并"},
+			{Path: "plans", Merge: "patch", Note: "按类型合并"},
+		},
+	})
+}
+
 func build(root string) (func(), error) {
-	// TODO(codex): rules, _, err := resolveSite(root); return func() { active.Store(rules) }, err.
-	return func() {}, nil
+	rules, _, err := resolveSite(root)
+	return func() { active.Store(rules) }, err
 }

@@ -54,7 +54,6 @@ func rulesOf(findings []Finding, level string) []string {
 }
 
 func TestValidatePlanExecutable(t *testing.T) {
-	t.Skip("TODO(codex)")
 	got := ValidatePlan(validateInput(t, restartPlan()))
 	if !got.Executable || len(rulesOf(got.Findings, LevelError)) != 0 {
 		t.Fatalf("executable = %v, findings = %+v", got.Executable, got.Findings)
@@ -68,7 +67,6 @@ func TestValidatePlanExecutable(t *testing.T) {
 
 // Each case breaks the restart plan one way; the plan must not be executable, with that rule.
 func TestValidatePlanRefuses(t *testing.T) {
-	t.Skip("TODO(codex)")
 	for _, tc := range []struct {
 		name  string
 		edit  func(*ValidateInput)
@@ -140,7 +138,6 @@ func TestValidatePlanRefuses(t *testing.T) {
 
 // Input can never mark itself executable.
 func TestValidatePlanIgnoresExecutableInput(t *testing.T) {
-	t.Skip("TODO(codex)")
 	in := validateInput(t, restartPlan())
 	in.Plan.Steps[2].Action = "package.switch_version"
 	in.Plan.Steps[2].Executable = true
@@ -152,7 +149,6 @@ func TestValidatePlanIgnoresExecutableInput(t *testing.T) {
 // Once the action catalog registers a mapped action (PR 3), the same plan becomes executable
 // without any change here.
 func TestValidatePlanFollowsActionCatalog(t *testing.T) {
-	t.Skip("TODO(codex)")
 	future := actioncatalog.Action{ID: "package.switch_version", Risk: actioncatalog.RiskHigh, Timeout: time.Minute,
 		Params: []actioncatalog.Param{{Name: "package", Kind: "package", Required: true}}}
 	saved, savedSteps := lookupAction, stepsFor
@@ -181,7 +177,6 @@ func TestValidatePlanFollowsActionCatalog(t *testing.T) {
 
 // A plan has no field that could carry a script; a decoded one that tries is refused by name.
 func TestDecodePlanRejectsScriptChannels(t *testing.T) {
-	t.Skip("TODO(codex)")
 	for body, rule := range map[string]string{
 		`{"name":"x","steps":[{"id":"s1","phase":"change","script":"#!/bin/sh\nrm -rf /"}]}`:      RuleScript,
 		`{"name":"x","steps":[{"id":"s1","phase":"change","exec":["bash","-c","id"]}]}`:           RuleScript,

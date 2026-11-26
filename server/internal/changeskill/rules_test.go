@@ -11,7 +11,6 @@ import (
 
 // The first batch covers nginx, redis and kafka: version checks, action mappings and plans.
 func TestBuiltinCatalog(t *testing.T) {
-	t.Skip("TODO(codex)")
 	rules, entries, err := loadBuiltin()
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +63,6 @@ func TestBuiltinCatalog(t *testing.T) {
 
 // checkRules refuses the mistakes a site file could make.
 func TestCheckRulesRefuses(t *testing.T) {
-	t.Skip("TODO(codex)")
 	for name, edit := range map[string]func(*Entry){
 		"unknown class": func(e *Entry) {
 			e.Commands = append(e.Commands, CommandRule{Programs: []string{"x"}, Class: "harmless"})
@@ -111,7 +109,6 @@ func TestCheckRulesRefuses(t *testing.T) {
 
 // A site entry appends to the built-in lists and replaces elements by key.
 func TestMergeEntries(t *testing.T) {
-	t.Skip("TODO(codex)")
 	_, base, err := loadBuiltin()
 	if err != nil {
 		t.Fatal(err)

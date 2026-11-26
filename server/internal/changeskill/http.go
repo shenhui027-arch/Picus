@@ -1,7 +1,19 @@
 package changeskill
 
 import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
 	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
@@ -46,33 +58,207 @@ func (m *Module) Register(r *httpapi.Router) {
 // package. PUT reads the body as raw JSON {"plan": ...} and passes the plan bytes through
 // DecodePlan, so unknown fields become findings instead of a 400.
 
+func changeSkillID(w http.ResponseWriter, text string) (int64, bool) {
+	id, err := strconv.ParseInt(text, 10, 64)
+	if err != nil || id <= 0 {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "change_skill.invalid_id", "编号无效")
+		return 0, false
+	}
+	return id, true
+}
+
+func jsonHasNUL(data []byte) bool {
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode(&value) == nil && hasNUL(value)
+}
+
+func hasNUL(value any) bool {
+	switch value := value.(type) {
+	case string:
+		return strings.ContainsRune(value, 0)
+	case []any:
+		return slices.ContainsFunc(value, hasNUL)
+	case map[string]any:
+		for k, v := range value {
+			if strings.ContainsRune(k, 0) || hasNUL(v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func invalidText(w http.ResponseWriter) {
+	httpapi.WriteErrorCode(w, http.StatusBadRequest, "change_skill.invalid_text", "文本不能包含空字符")
+}
+
+func invalidBody(w http.ResponseWriter, message string) {
+	httpapi.WriteErrorCode(w, http.StatusBadRequest, "change_skill.invalid_body", message)
+}
+
+func replyDraft(w http.ResponseWriter, r *http.Request, draft Draft, err error, status int) {
+	if err == nil {
+		httpapi.WriteJSON(w, status, draft)
+		return
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		if status == http.StatusCreated {
+			httpapi.WriteErrorCode(w, http.StatusNotFound, "change_skill.change_not_found", "变更不存在")
+		} else {
+			httpapi.WriteErrorCode(w, http.StatusNotFound, "change_skill.not_found", "技能修订不存在")
+		}
+		return
+	}
+	for _, item := range []struct {
+		err        error
+		status     int
+		code, text string
+	}{
+		{ErrChangeOpen, 409, "change_open", "变更尚未收尾"},
+		{ErrNoComponent, 409, "no_component", "组件未登记提炼规则"},
+		{ErrNoModel, 409, "no_model", "未配置默认对话模型"},
+		{ErrProposal, 502, "proposal_failed", "模型提炼失败或提案无法读取"},
+		{ErrNotEditor, 403, "edit_forbidden", "只有作者可以编辑草稿"},
+		{ErrSelfPublish, 403, "self_publish", "须由作者以外的管理员发布"},
+		{ErrNotArchiver, 403, "archive_forbidden", "只有管理员或草稿作者可以归档"},
+		{ErrNotDraft, 409, "not_draft", "修订已发布或归档"},
+		{ErrDigestChanged, 409, "digest_changed", "草稿内容已变更，请重新审阅"},
+		{ErrNameTaken, 409, "name_taken", "已有同名技能"},
+	} {
+		if errors.Is(err, item.err) {
+			httpapi.WriteErrorCode(w, item.status, "change_skill."+item.code, item.text)
+			return
+		}
+	}
+	httpapi.Fail(slog.Default(), w, r, err)
+}
+
 func (m *Module) extractHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
-	// TODO(codex): implement as documented above; 201 with the Draft.
-	httpapi.WriteErrorCode(w, http.StatusNotImplemented, "change_skill.not_implemented", "尚未实现")
+	id, ok := changeSkillID(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	var in ExtractRequest
+	if !httpapi.ReadJSON(w, r, &in) {
+		return
+	}
+	if strings.ContainsRune(in.Component+in.Kind, 0) {
+		invalidText(w)
+		return
+	}
+	if in.Kind != "" && in.Kind != "upgrade" && in.Kind != "config_change" {
+		invalidBody(w, "处置计划类型须为 upgrade 或 config_change")
+		return
+	}
+	draft, err := m.Extract(r.Context(), user, id, in)
+	replyDraft(w, r, draft, err, http.StatusCreated)
 }
 
 func (m *Module) listHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	// TODO(codex): status "", draft, published, archived (else invalid_status); change_id optional
-	// positive integer (else invalid_id). 200 {"items": [...]} (an empty array, never null).
-	httpapi.WriteErrorCode(w, http.StatusNotImplemented, "change_skill.not_implemented", "尚未实现")
+	query := r.URL.Query()
+	status := query.Get("status")
+	switch status {
+	case "", StatusDraft, StatusPublished, StatusArchived:
+	default:
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "change_skill.invalid_status", "状态须为 draft、published 或 archived")
+		return
+	}
+	var changeID int64
+	if query.Has("change_id") {
+		var ok bool
+		changeID, ok = changeSkillID(w, query.Get("change_id"))
+		if !ok {
+			return
+		}
+	}
+	items, err := m.List(r.Context(), status, changeID)
+	if err != nil {
+		httpapi.Fail(slog.Default(), w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string][]Summary{"items": items})
 }
 
 func (m *Module) getHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
-	// TODO(codex): implement as documented above.
-	httpapi.WriteErrorCode(w, http.StatusNotImplemented, "change_skill.not_implemented", "尚未实现")
+	id, ok := changeSkillID(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	draft, err := m.Get(r.Context(), user, id)
+	replyDraft(w, r, draft, err, http.StatusOK)
 }
 
 func (m *Module) updateHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
-	// TODO(codex): implement as documented above (body at most 256 KiB).
-	httpapi.WriteErrorCode(w, http.StatusNotImplemented, "change_skill.not_implemented", "尚未实现")
+	id, ok := changeSkillID(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
+	if err != nil || !json.Valid(data) {
+		invalidBody(w, "请求体须为 256 KiB 以内的 JSON")
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(data))
+	var in struct {
+		Plan json.RawMessage `json:"plan"`
+	}
+	if !httpapi.ReadJSON(w, r, &in) {
+		return
+	}
+	if len(in.Plan) == 0 || bytes.Equal(in.Plan, []byte("null")) {
+		invalidBody(w, "请提供技能计划")
+		return
+	}
+	if jsonHasNUL(in.Plan) {
+		invalidText(w)
+		return
+	}
+	plan, findings := DecodePlan(in.Plan)
+	draft, err := m.Update(r.Context(), user, id, plan, findings)
+	replyDraft(w, r, draft, err, http.StatusOK)
 }
 
 func (m *Module) publishHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
-	// TODO(codex): digest required ("sha256:" + 64 hex, else invalid_body).
-	httpapi.WriteErrorCode(w, http.StatusNotImplemented, "change_skill.not_implemented", "尚未实现")
+	id, ok := changeSkillID(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	var in PublishRequest
+	if !httpapi.ReadJSON(w, r, &in) {
+		return
+	}
+	if strings.ContainsRune(in.Digest, 0) {
+		invalidText(w)
+		return
+	}
+	digest, ok := strings.CutPrefix(in.Digest, "sha256:")
+	if _, err := hex.DecodeString(digest); !ok || len(digest) != 64 || err != nil {
+		invalidBody(w, "内容摘要须为 sha256: 加 64 位十六进制数")
+		return
+	}
+	draft, err := m.Publish(r.Context(), user, id, in)
+	replyDraft(w, r, draft, err, http.StatusOK)
 }
 
 func (m *Module) archiveHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
-	// TODO(codex): note optional, at most 2000 runes.
-	httpapi.WriteErrorCode(w, http.StatusNotImplemented, "change_skill.not_implemented", "尚未实现")
+	id, ok := changeSkillID(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	var in ArchiveRequest
+	if !httpapi.ReadJSON(w, r, &in) {
+		return
+	}
+	if strings.ContainsRune(in.Note, 0) {
+		invalidText(w)
+		return
+	}
+	if utf8.RuneCountInString(in.Note) > 2000 {
+		invalidBody(w, "归档说明最多 2000 个字符")
+		return
+	}
+	draft, err := m.Archive(r.Context(), user, id, in)
+	replyDraft(w, r, draft, err, http.StatusOK)
 }

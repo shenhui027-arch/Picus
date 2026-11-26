@@ -1,9 +1,13 @@
 package changeskill
 
 import (
+	"path"
+	"slices"
+	"strings"
 	"time"
 
 	"picus/internal/changes"
+	"picus/internal/redact"
 )
 
 // Candidate kinds.
@@ -147,15 +151,317 @@ type Classification struct {
 //
 // Never panics on any input; an empty line is ClassBrowse.
 func Classify(line string, rules *Rules, component string) Classification {
-	// TODO(codex): implement as documented above.
-	return Classification{}
+	return classify(line, rules, component, "")
 }
 
-// MatchAction returns the first ActionMapping of the component entry that takes a classified
-// write (programs, subcommands, args, classes, config root paths), or false.
+func classify(line string, rules *Rules, component, cwd string) Classification {
+	segments, redirects, compound, output, opaque := commandWords(line)
+	result := Classification{Class: ClassBrowse, Compound: compound, Masked: strings.Contains(line, redact.Placeholder)}
+	entry := rules.Components[component]
+	for i, words := range segments {
+		words = unwrap(words, rules.Common.Wrappers)
+		if len(words) == 0 {
+			continue
+		}
+		p := path.Base(words[0])
+		args := words[1:]
+		class, sub, evidence := classifyProgram(p, args, entry.Commands, rules.Common.Commands)
+		if i == 0 {
+			result.Program, result.Subcommand, result.Args, result.Evidence = p, sub, args, evidence
+		} else if result.Evidence == "" {
+			result.Evidence = evidence
+		}
+		switch {
+		case class != ClassBrowse && class != ClassObserve:
+			if result.Class == ClassBrowse || result.Class == ClassObserve || class == ClassUnknown {
+				result.Class = class
+			}
+		case class == ClassObserve && result.Class == ClassBrowse:
+			result.Class = class
+		}
+		for j, arg := range args {
+			// Bare file operands are meaningful for file writes and editors. A sed expression
+			// can look like a relative path, so use the input operand in that form.
+			fileOperand := class == ClassEdit || slices.Contains([]string{"cp", "mv", "rm", "ln", "mkdir", "rmdir", "touch", "tee", "rsync", "truncate"}, p) ||
+				p == "sed" && j == len(args)-1 && j > 0
+			if path.IsAbs(arg) || fileOperand && !strings.HasPrefix(arg, "-") {
+				result.Paths = addPath(result.Paths, cwd, arg)
+			}
+		}
+	}
+	for _, target := range redirects {
+		result.Paths = addPath(result.Paths, cwd, target)
+	}
+	switch {
+	case opaque:
+		result.Class = ClassUnknown
+	case output && result.Class != ClassIdentity && result.Class != ClassEdit:
+		result.Class = ClassWrite
+	case compound && result.Class == ClassCwd:
+		result.Class = ClassUnknown
+	}
+	if result.Class != ClassObserve {
+		result.Evidence = ""
+	}
+	return result
+}
+
+// commandWords reads shell words without expanding them. Substitutions and malformed input
+// are opaque evidence rather than inputs to an action mapping.
+func commandWords(line string) (segments [][]string, redirects []string, compound, output, opaque bool) {
+	var words []string
+	var word strings.Builder
+	var quote byte
+	var started, redirect bool
+	flush := func() {
+		if !started {
+			return
+		}
+		if redirect {
+			redirects = append(redirects, word.String())
+			redirect = false
+		} else {
+			words = append(words, word.String())
+		}
+		word.Reset()
+		started = false
+	}
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if c == '\\' && quote != '\'' {
+			if i+1 == len(line) {
+				opaque = true
+				break
+			}
+			next := line[i+1]
+			if quote == 0 || strings.ContainsRune("$`\"\\\n", rune(next)) {
+				i++
+				if next != '\n' {
+					word.WriteByte(next)
+					started = true
+				}
+				continue
+			}
+		}
+		if quote != '\'' && (c == '`' || c == '$' && i+1 < len(line) && line[i+1] == '(') {
+			compound, opaque = true, true
+		}
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			} else {
+				word.WriteByte(c)
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote, started = c, true
+		case ' ', '\t', '\r':
+			flush()
+		case '|', '&', ';', '\n':
+			flush()
+			compound, opaque = true, opaque || redirect || len(words) == 0
+			if len(words) > 0 {
+				segments = append(segments, words)
+			}
+			words, redirect = nil, false
+			if i+1 < len(line) && c != '\n' && line[i+1] == c {
+				i++
+			}
+		case '<', '>':
+			if started && word.Len() == 1 && word.String()[0] >= '0' && word.String()[0] <= '9' {
+				word.Reset()
+				started = false
+			}
+			flush()
+			compound, output, opaque, redirect = true, output || c == '>', opaque || redirect, true
+			if i+1 < len(line) && c == line[i+1] {
+				opaque = opaque || c == '<'
+				i++
+			}
+		default:
+			word.WriteByte(c)
+			started = true
+		}
+	}
+	flush()
+	if len(words) > 0 {
+		segments = append(segments, words)
+	}
+	return segments, redirects, compound, output, opaque || quote != 0 || redirect
+}
+
+var wrapperOptionValues = map[string][]string{
+	"sudo":    {"-u", "-g", "-h", "-p", "-C", "-r", "-t", "-D", "--user", "--group", "--host", "--prompt", "--chdir"},
+	"env":     {"-u", "--unset", "-C", "--chdir"},
+	"time":    {"-f", "--format", "-o", "--output"},
+	"nice":    {"-n", "--adjustment"},
+	"ionice":  {"-c", "--class", "-n", "--classdata"},
+	"stdbuf":  {"-i", "-o", "-e", "--input", "--output", "--error"},
+	"timeout": {"-k", "--kill-after", "-s", "--signal"},
+}
+
+func unwrap(words, wrappers []string) []string {
+	for len(words) > 0 {
+		p := path.Base(words[0])
+		if p != "env" && !slices.Contains(wrappers, p) {
+			return words
+		}
+		i := 1
+		for ; i < len(words); i++ {
+			w := words[i]
+			if p == "sudo" && (w == "-i" || w == "-s" || w == "--login" || w == "--shell") {
+				return words
+			}
+			if w == "--" {
+				i++
+				break
+			}
+			if strings.HasPrefix(w, "-") {
+				if slices.Contains(wrapperOptionValues[p], w) {
+					i++
+				}
+				continue
+			}
+			if p == "env" || p == "sudo" {
+				if _, _, assignment := strings.Cut(w, "="); assignment {
+					continue
+				}
+			}
+			if p == "timeout" {
+				i++
+			}
+			break
+		}
+		if i >= len(words) {
+			return words
+		}
+		words = words[i:]
+	}
+	return words
+}
+
+func classifyProgram(program string, args []string, component, common []CommandRule) (class, sub, evidence string) {
+	if program == "sudo" {
+		return ClassIdentity, "", ""
+	}
+	for _, rules := range [][]CommandRule{component, common} {
+		for _, rule := range rules {
+			if !slices.Contains(rule.Programs, program) {
+				continue
+			}
+			equal := func(a, b string) bool { return a == b || rule.CaseInsensitive && strings.EqualFold(a, b) }
+			var operands []string
+			for i := 0; i < len(args); i++ {
+				word := args[i]
+				option, _, attached := strings.Cut(word, "=")
+				if slices.Contains(rule.WriteArgs, option) || program == "sed" && strings.HasPrefix(option, "-i") {
+					return ClassWrite, "", ""
+				}
+				if slices.Contains(rule.OptionsWithValue, option) {
+					if !attached {
+						i++
+					}
+					continue
+				}
+				if strings.HasPrefix(word, "-") {
+					matched := false
+					for _, words := range rule.Subcommands {
+						matched = matched || slices.ContainsFunc(words, func(s string) bool { return equal(s, word) })
+					}
+					if !matched {
+						continue
+					}
+				}
+				operands = append(operands, word)
+			}
+			class = rule.Class
+			if class == "" {
+				class = ClassUnknown
+			}
+			if len(operands) == 0 && rule.InteractiveWithoutArgs {
+				return ClassIdentity, "", ""
+			}
+			for count := 2; count > 0 && rule.SubcommandAt >= 0; count-- {
+				if rule.SubcommandAt > len(operands)-count {
+					continue
+				}
+				candidate := strings.Join(operands[rule.SubcommandAt:rule.SubcommandAt+count], " ")
+				for _, kind := range []string{ClassWrite, ClassIdentity, ClassEdit, ClassUnknown, ClassObserve, ClassCwd, ClassBrowse} {
+					if slices.ContainsFunc(rule.Subcommands[kind], func(s string) bool { return equal(s, candidate) }) {
+						class, sub = kind, candidate
+						break
+					}
+				}
+				if sub != "" {
+					break
+				}
+			}
+			if class == ClassObserve {
+				evidence = rule.Evidence["*"]
+				for key, value := range rule.Evidence {
+					if equal(key, sub) {
+						evidence = value
+						break
+					}
+				}
+			}
+			return class, sub, evidence
+		}
+	}
+	return ClassUnknown, "", ""
+}
+
+func addPath(paths []string, cwd, operand string) []string {
+	if operand == "" || strings.Contains(operand, "://") {
+		return paths
+	}
+	if path.IsAbs(operand) {
+		return append(paths, path.Clean(operand))
+	}
+	if path.IsAbs(cwd) {
+		return append(paths, path.Join(cwd, operand))
+	}
+	return paths
+}
+
+func pathsUnder(paths, roots []string) bool {
+	return len(paths) != 0 && !slices.ContainsFunc(paths, func(p string) bool {
+		return !slices.ContainsFunc(roots, func(root string) bool {
+			root = path.Clean(root)
+			return path.IsAbs(p) && path.IsAbs(root) && (p == root || strings.HasPrefix(p, strings.TrimSuffix(root, "/")+"/"))
+		})
+	})
+}
+
+// MatchAction returns the first mapping whose selectors match.
 func MatchAction(c Classification, entry Entry) (ActionMapping, bool) {
-	// TODO(codex): CommandMatch semantics (rules.go). ConfigRoot: every path in c.Paths is under
-	// one of the root's Paths (path.Clean, prefix by whole segments), and there is at least one.
+	for _, mapping := range entry.Actions {
+		m := mapping.Match
+		if len(m.Programs) > 0 && !slices.Contains(m.Programs, c.Program) ||
+			len(m.Classes) > 0 && !slices.Contains(m.Classes, c.Class) ||
+			len(m.Subcommands) > 0 && !slices.Contains(m.Subcommands, c.Subcommand) {
+			continue
+		}
+		args := c.Args
+		sub := strings.Fields(c.Subcommand)
+		for i := 0; len(sub) > 0 && i+len(sub) <= len(args); i++ {
+			if slices.Equal(args[i:i+len(sub)], sub) {
+				args = args[i+len(sub):]
+				break
+			}
+		}
+		if slices.ContainsFunc(m.Args, func(arg string) bool { return !slices.Contains(args, arg) }) {
+			continue
+		}
+		if m.ConfigRoot != "" && !slices.ContainsFunc(entry.ConfigRoots, func(root ConfigRoot) bool {
+			return root.Key == m.ConfigRoot && pathsUnder(c.Paths, root.Paths)
+		}) {
+			continue
+		}
+		return mapping, true
+	}
 	return ActionMapping{}, false
 }
 
@@ -193,12 +499,193 @@ func MatchAction(c Classification, entry Entry) (ActionMapping, bool) {
 // (0 when the session start is unknown, never negative). Steps get Index 1..n in order. Every
 // input event appears exactly once in the result (TestDenoiseCoversEveryEvent).
 func Denoise(in DenoiseInput, rules *Rules) DenoiseResult {
-	// TODO(codex): implement as documented above.
-	return DenoiseResult{}
+	type item struct {
+		step            CandidateStep
+		fold, side, gap string
+		repeat, retry   int // index of the originating observation or successful write, plus one
+	}
+	type host struct {
+		cwd            string
+		write, observe int // indexes plus one
+		failed         []int
+	}
+	entry := rules.Components[in.Component]
+	temps := slices.Concat(rules.Common.TempPaths, entry.TempPaths)
+	hosts := map[int64]*host{}
+	items := make([]item, len(in.Events))
+	for i, e := range in.Events {
+		x := &items[i]
+		s := &x.step
+		s.Ref, s.Command, s.ExitCode = ref(e, in.SessionStarts), e.Command, e.ExitCode
+		if e.Kind == changes.KindGap {
+			x.gap = e.Gap
+			continue
+		}
+		h := hosts[e.DeviceID]
+		if h == nil {
+			h = &host{}
+			hosts[e.DeviceID] = h
+		}
+		s.Cwd = e.Cwd
+		if s.Cwd == "" {
+			s.Cwd = h.cwd
+		} else {
+			h.cwd = s.Cwd
+		}
+		c := classify(e.Command, rules, in.Component, s.Cwd)
+		s.Class, s.Program, s.Subcommand, s.Evidence = c.Class, c.Program, c.Subcommand, c.Evidence
+		switch {
+		case c.Class == ClassBrowse && !c.Masked:
+			x.fold = FoldBrowse
+		case c.Class == ClassCwd && !c.Masked:
+			x.fold = FoldCwd
+			if len(c.Args) == 1 && c.Args[0] != "-" && (e.ExitCode == nil || *e.ExitCode == 0) {
+				if target := addPath(nil, s.Cwd, c.Args[0]); len(target) > 0 {
+					h.cwd = target[0]
+				}
+			}
+		case c.Class == ClassWrite && !c.Masked && pathsUnder(c.Paths, temps):
+			x.side = SideTempFile
+		case c.Masked || c.Class == ClassIdentity || c.Class == ClassEdit || c.Class == ClassUnknown || c.Compound && c.Class != ClassObserve:
+			s.Kind, s.NeedsReview = CandidateManual, true
+			for _, reason := range []struct {
+				match bool
+				name  string
+			}{
+				{c.Compound && c.Class != ClassObserve, ReasonCompound}, {c.Masked, ReasonMasked},
+				{c.Class == ClassIdentity, ReasonIdentity}, {c.Class == ClassEdit, ReasonEdit}, {c.Class == ClassUnknown, ReasonUnknown},
+			} {
+				if reason.match {
+					s.Reasons = append(s.Reasons, reason.name)
+				}
+			}
+			if c.Class == ClassEdit && !c.Masked && !c.Compound {
+				m, _ := MatchAction(c, entry)
+				s.Mapping, s.Action = m.Name, m.Action
+			}
+			h.observe = 0
+		case c.Class == ClassWrite:
+			s.Kind = CandidateWrite
+			if m, ok := MatchAction(c, entry); ok {
+				s.Mapping, s.Action = m.Name, m.Action
+			} else {
+				s.Reasons, s.NeedsReview = append(s.Reasons, ReasonUnmapped), true
+			}
+			if e.ExitCode == nil {
+				s.Reasons, s.NeedsReview = append(s.Reasons, ReasonNoExitCode), true
+			}
+			if h.write > 0 {
+				last := items[h.write-1].step
+				if last.Program != s.Program || last.Subcommand != s.Subcommand || last.Mapping != s.Mapping {
+					h.failed = nil
+				}
+			}
+			switch {
+			case e.ExitCode == nil:
+				h.failed = nil
+			case *e.ExitCode != 0:
+				h.failed = append(h.failed, i)
+			default:
+				if len(h.failed) != 0 {
+					s.Reasons = append(s.Reasons, ReasonRetried)
+				}
+				for _, prev := range h.failed {
+					items[prev].side, items[prev].retry = SideFailedAttempt, i+1
+				}
+				h.failed = nil
+			}
+			h.write = i + 1
+		case c.Class == ClassObserve:
+			if h.observe > h.write {
+				prior := items[h.observe-1].step
+				if prior.Cwd == s.Cwd && prior.Command == s.Command {
+					x.repeat = h.observe
+				}
+			}
+			if x.repeat == 0 {
+				h.observe = i + 1
+			}
+		}
+	}
+
+	clear(hosts)
+	for i := range items {
+		x := &items[i]
+		s := &x.step
+		h := hosts[s.Ref.DeviceID]
+		if h == nil {
+			h = &host{}
+			hosts[s.Ref.DeviceID] = h
+		}
+		if s.Kind == CandidateWrite && x.side == "" {
+			if h.observe > 0 {
+				prev := &items[h.observe-1].step
+				if !slices.Contains(prev.Reasons, ReasonPostcheck) {
+					prev.Reasons = append(prev.Reasons, ReasonPrecheck)
+				}
+			}
+			h.observe, h.write = 0, i+1
+		} else if s.Class == ClassObserve && s.Kind == "" && x.repeat == 0 {
+			if s.Evidence != "" {
+				s.Reasons = append(s.Reasons, ReasonEvidence)
+			}
+			if h.write > h.observe {
+				s.Reasons = append(s.Reasons, ReasonPostcheck)
+				if code := items[h.write-1].step.ExitCode; code != nil && *code != 0 {
+					s.Reasons = append(s.Reasons, ReasonFailureCause)
+				}
+			}
+			h.observe = i + 1
+		}
+	}
+
+	out := DenoiseResult{Steps: []CandidateStep{}, Folded: []FoldedEvent{}, Side: []SideEvidence{}, Gaps: []GapEvidence{}}
+	for i := range items {
+		x := &items[i]
+		s := &x.step
+		switch {
+		case in.Events[i].Kind == changes.KindGap:
+			out.Gaps = append(out.Gaps, GapEvidence{Ref: s.Ref, Gap: x.gap})
+		case x.side != "":
+			out.Side = append(out.Side, SideEvidence{Ref: s.Ref, Command: s.Command, ExitCode: s.ExitCode, Reason: x.side})
+		case x.repeat > 0:
+			if n := items[x.repeat-1].step.Index; n > 0 {
+				out.Steps[n-1].Repeats = append(out.Steps[n-1].Repeats, s.Ref)
+			} else {
+				out.Folded = append(out.Folded, FoldedEvent{Ref: s.Ref, Command: s.Command, Reason: FoldRepeat})
+			}
+		case s.Kind != "" || s.Class == ClassObserve && len(s.Reasons) > 0:
+			if s.Kind == "" {
+				s.Kind = CandidateCheck
+			}
+			s.Index = len(out.Steps) + 1
+			out.Steps = append(out.Steps, *s)
+		case s.Class == ClassObserve && s.ExitCode != nil && *s.ExitCode != 0:
+			out.Side = append(out.Side, SideEvidence{Ref: s.Ref, Command: s.Command, ExitCode: s.ExitCode, Reason: SideExploration})
+		default:
+			if x.fold == "" {
+				x.fold = FoldObserve
+			}
+			out.Folded = append(out.Folded, FoldedEvent{Ref: s.Ref, Command: s.Command, Reason: x.fold})
+		}
+	}
+	side := 0
+	for _, x := range items {
+		if side < len(out.Side) && out.Side[side].Ref.EventID == x.step.Ref.EventID {
+			if x.retry > 0 {
+				out.Side[side].RetriedBy = items[x.retry-1].step.Index
+			}
+			side++
+		}
+	}
+	return out
 }
 
-// ref builds the EvidenceRef of an event.
 func ref(e changes.Event, starts map[int64]time.Time) EvidenceRef {
-	// TODO(codex): OffsetMs = e.StartedAt.Sub(start).Milliseconds(), clamped at 0.
-	return EvidenceRef{}
+	var offset int64
+	if start, ok := starts[e.SessionID]; ok {
+		offset = max(0, e.StartedAt.Sub(start).Milliseconds())
+	}
+	return EvidenceRef{EventID: e.ID, WindowID: e.WindowID, SessionID: e.SessionID, DeviceID: e.DeviceID,
+		Seq: e.Seq, StartedAt: e.StartedAt, OffsetMs: offset}
 }

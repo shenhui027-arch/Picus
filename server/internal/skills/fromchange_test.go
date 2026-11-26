@@ -12,7 +12,6 @@ import (
 )
 
 func TestMetaChangeRevision(t *testing.T) {
-	t.Skip("TODO(codex)")
 	for value, want := range map[string]int64{"": 0, "42": 42, "0": 0, "-3": 0, "x": 0, "4.2": 0, " 42": 0} {
 		meta := Meta{Metadata: map[string]string{metaChangeRevision: value}}
 		if value == "" {
@@ -34,7 +33,6 @@ func changePackage(name, revision string) map[string][]byte {
 }
 
 func TestCheckPackage(t *testing.T) {
-	t.Skip("TODO(codex)")
 	if findings := (&Module{}).CheckPackage("svc-restart", changePackage("svc-restart", "1")); hasErrors(findings) {
 		t.Errorf("valid package: %+v", findings)
 	}
@@ -47,7 +45,6 @@ func TestCheckPackage(t *testing.T) {
 }
 
 func TestInstallFromChange(t *testing.T) {
-	t.Skip("TODO(codex)")
 	setup(t)
 	ctx := context.Background()
 	admin := auth.User{Username: "admin", Role: "admin"}

@@ -10,7 +10,6 @@ import (
 )
 
 func TestClassify(t *testing.T) {
-	t.Skip("TODO(codex)")
 	rules := Current()
 	for _, tc := range []struct {
 		component, line string
@@ -65,7 +64,6 @@ func TestClassify(t *testing.T) {
 }
 
 func TestClassifyNeverPanics(t *testing.T) {
-	t.Skip("TODO(codex)")
 	rules := Current()
 	for _, line := range []string{`'`, `"`, `\`, `$(`, "`", "a | | b", ";;;", "sudo", "sudo -u", "redis-cli -h", "\x00", "a\nb"} {
 		_ = Classify(line, rules, "nginx")
@@ -73,7 +71,6 @@ func TestClassifyNeverPanics(t *testing.T) {
 }
 
 func TestMatchAction(t *testing.T) {
-	t.Skip("TODO(codex)")
 	rules := Current()
 	nginx, ok := rules.Component("nginx")
 	if !ok {
@@ -141,7 +138,6 @@ func timeline() (DenoiseInput, map[int64]string) {
 }
 
 func TestDenoise(t *testing.T) {
-	t.Skip("TODO(codex)")
 	in, _ := timeline()
 	got := Denoise(in, Current())
 	type expect struct {
@@ -197,7 +193,6 @@ func TestDenoise(t *testing.T) {
 
 // Every event lands exactly once: the review page shows each record once with what became of it.
 func TestDenoiseCoversEveryEvent(t *testing.T) {
-	t.Skip("TODO(codex)")
 	in, want := timeline()
 	got := Denoise(in, Current())
 	seen := map[int64]string{}
@@ -234,7 +229,6 @@ func TestDenoiseCoversEveryEvent(t *testing.T) {
 
 // A failed write never retried is the change's failure point: it stays on the main path.
 func TestDenoiseKeepsUnretriedFailure(t *testing.T) {
-	t.Skip("TODO(codex)")
 	failed := 1
 	t0 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 	in := DenoiseInput{Component: "nginx", SessionStarts: map[int64]time.Time{1: t0}, Events: []changes.Event{

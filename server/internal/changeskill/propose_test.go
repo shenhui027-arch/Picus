@@ -33,7 +33,6 @@ func snapshot() changes.Snapshot {
 
 // The model sees the denoised steps, aliases instead of device names, and the entry's actions.
 func TestBuildProposeInput(t *testing.T) {
-	t.Skip("TODO(codex)")
 	src := snapshot()
 	entry, _ := Current().Component("nginx")
 	evidence := Denoise(DenoiseInput{Events: src.Events, SessionStarts: src.SessionStarts, Component: "nginx"}, Current())
@@ -73,7 +72,6 @@ func TestBuildProposeInput(t *testing.T) {
 }
 
 func TestPropose(t *testing.T) {
-	t.Skip("TODO(codex)")
 	plan, err := json.Marshal(restartPlan())
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +97,6 @@ func TestPropose(t *testing.T) {
 
 // A model that answers in text instead of calling the tool still works when the text holds the plan.
 func TestProposeTextFallback(t *testing.T) {
-	t.Skip("TODO(codex)")
 	plan, _ := json.Marshal(restartPlan())
 	client := llmtest.NewScripted(llmtest.Text("计划如下：\n```json\n", string(plan), "\n```"))
 	got, _, _, err := Propose(context.Background(), client, ProposeInput{Component: "nginx"})
@@ -109,7 +106,6 @@ func TestProposeTextFallback(t *testing.T) {
 }
 
 func TestProposeRefusals(t *testing.T) {
-	t.Skip("TODO(codex)")
 	// Not a plan at all.
 	_, _, _, err := Propose(context.Background(), llmtest.NewScripted(llmtest.Text("我无法完成")), ProposeInput{})
 	if !errors.Is(err, ErrProposal) {

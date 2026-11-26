@@ -118,8 +118,8 @@ func newFixture(t *testing.T) *fixture {
 	f.changeID = rec.ID
 	if _, err := pool.Exec(ctx, `INSERT INTO terminal_windows
 		(request_id, device_id, device_name, username, user_id, starts_at, expires_at, change_id)
-		VALUES (1, 11, 'edge-one', $1, $2, $3, $3 + interval '1 hour', $4),
-			(2, 12, 'edge-two', $1, $2, $3, $3 + interval '1 hour', $4)`, f.author.Username, f.author.ID, t0, rec.ID); err != nil {
+		VALUES (1, 11, 'edge-one', $1, $2, $3, $3::timestamptz + interval '1 hour', $4),
+			(2, 12, 'edge-two', $1, $2, $3, $3::timestamptz + interval '1 hour', $4)`, f.author.Username, f.author.ID, t0, rec.ID); err != nil {
 		t.Fatal(err)
 	}
 	for id, window := range map[int64]int64{101: 1, 201: 2, 202: 2} {
@@ -176,7 +176,6 @@ func (f *fixture) module(models Models, opts Options) *Module {
 }
 
 func TestExtract(t *testing.T) {
-	t.Skip("TODO(codex)")
 	f := newFixture(t)
 	m := f.module(fakeModels{restartPlan()}, Options{})
 	draft, err := m.Extract(f.ctx, f.author, f.changeID, ExtractRequest{})
@@ -211,7 +210,6 @@ func TestExtract(t *testing.T) {
 
 // Only an admin other than the author publishes; publishing freezes the content by its digest.
 func TestPublishByAnotherAdmin(t *testing.T) {
-	t.Skip("TODO(codex)")
 	f := newFixture(t)
 	m := f.module(fakeModels{restartPlan()}, Options{})
 	draft, err := m.Extract(f.ctx, f.author, f.changeID, ExtractRequest{})
@@ -285,7 +283,6 @@ func TestPublishByAnotherAdmin(t *testing.T) {
 
 // Publishing a newer revision of the same skill archives the older; a name not from a change is refused.
 func TestPublishSupersedesAndNameTaken(t *testing.T) {
-	t.Skip("TODO(codex)")
 	f := newFixture(t)
 	m := f.module(fakeModels{restartPlan()}, Options{})
 	first, _ := m.Extract(f.ctx, f.author, f.changeID, ExtractRequest{})
@@ -310,7 +307,6 @@ func TestPublishSupersedesAndNameTaken(t *testing.T) {
 }
 
 func TestArchive(t *testing.T) {
-	t.Skip("TODO(codex)")
 	f := newFixture(t)
 	m := f.module(fakeModels{restartPlan()}, Options{})
 	draft, _ := m.Extract(f.ctx, f.author, f.changeID, ExtractRequest{})
@@ -332,7 +328,6 @@ func TestArchive(t *testing.T) {
 // Drafts are deleted after the retention (default 30 days, application.yaml changes.draft_retention_days);
 // published and archived revisions stay.
 func TestPurgeDrafts(t *testing.T) {
-	t.Skip("TODO(codex)")
 	f := newFixture(t)
 	for _, tc := range []struct {
 		days int // Options.DraftRetentionDays; 0 = default
