@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -41,7 +42,7 @@ func briefTestTools(t *testing.T, alerts *int) []agent.Tool {
 			if q.Instant {
 				return agent.ToolResult{Content: fmt.Sprintf(`{"mode":"instant","query":%q,"items":[{"labels":{"instance":"edge-1","__name__":"picus_waterline_pct"},"value":70}]}`, q.Query)}, nil
 			}
-			return agent.ToolResult{Content: fmt.Sprintf(`{"mode":"range","query":%q,"series":[{"labels":{"instance":"edge-1","__name__":"picus_waterline_pct"},"samples":[[1763956800000,60],[1763956860000,70]]}]}`, q.Query)}, nil
+			return agent.ToolResult{Content: fmt.Sprintf(`{"mode":"range","query":%q,"series":[{"labels":{"instance":"edge-1","__name__":"picus_waterline_pct"},"last":70,"samples":[[1763956800000,60],[1763956860000,70]]}]}`, q.Query)}, nil
 		}},
 		{Name: briefSecurity, MinRole: "viewer", ReadOnly: true, Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
 			return agent.ToolResult{Content: `{"critical":1,"high":1,"fixed":2,"scanned":4,"categories":[{"label":"open","value":2},{"label":"fixed","value":2}],"rows":[{"host":"edge-1","severity":"critical","status":"open","title":"Configuration finding"}]}`}, nil
@@ -98,6 +99,26 @@ func TestBriefPresetsResolveFromTheirQuerySteps(t *testing.T) {
 			}
 			if len(snapshot.Blocks) < 3 {
 				t.Fatalf("incomplete brief: %+v", snapshot.Blocks)
+			}
+			if preset.Key == "capacity-forecast" {
+				if tpl.Version != 2 {
+					t.Fatalf("capacity template version = %d, want 2", tpl.Version)
+				}
+				for _, want := range []struct{ key, kind string }{{"waterline", "gauge"}, {"trend", "area"}} {
+					if !slices.ContainsFunc(doc.Blocks, func(b pages.Block) bool { return b.Key == want.key && b.Kind == want.kind }) {
+						t.Errorf("missing %s chart %q", want.kind, want.key)
+					}
+				}
+				ref := cfg.Bindings["waterline"].Ref
+				observed := sources[ref]
+				empty := observed
+				empty.Result = json.RawMessage(`{"mode":"range","series_total":0,"series":[]}`)
+				sources[ref] = empty
+				_, _, dropped, issues := pages.ExpandWorkflowTemplate(tpl, cfg.Bindings, sources)
+				sources[ref] = observed
+				if len(issues) != 0 || !slices.Equal(dropped, []string{"waterline", "trend"}) {
+					t.Fatalf("empty peak query: issues=%v dropped=%v", issues, dropped)
+				}
 			}
 			slot := tpl.Slots[0].Key
 			binding := cfg.Bindings[slot]

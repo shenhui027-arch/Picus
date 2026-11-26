@@ -291,11 +291,15 @@ func ExpandWorkflowTemplate(t PageTemplate, bindings map[string]TemplateBinding,
 				if binding.Pick != "" {
 					explicit = &binding.Pick
 				}
-				if pick, ok := draftPick(t, slot, source, r, explicit); ok {
-					binding.Pick = pick
-				} else {
+				pick, ok := draftPick(t, slot, source, r, explicit)
+				if !ok {
+					// A nonempty pick means the source matched, but its observations did not.
+					if !slot.Required && pick != "" && missingWorkflowObservation(r, source, pick) {
+						continue
+					}
 					return Document{}, nil, nil, []Issue{{At: "bindings." + name, Code: "template_slot_mismatch", Hint: slotSources(slot)}}
 				}
+				binding.Pick = pick
 			}
 		}
 		resolved[name] = binding
@@ -331,6 +335,19 @@ func ExpandWorkflowTemplate(t PageTemplate, bindings map[string]TemplateBinding,
 		return Document{}, nil, dropped, []Issue{{At: "bindings", Code: "template_data_missing", Hint: "provide observations for at least one template panel"}}
 	}
 	return doc, resolved, dropped, nil
+}
+
+func missingWorkflowObservation(r *resolver, source Source, pick string) bool {
+	if Registered("stats", source.Kind, pick) {
+		field, err := r.field("stats", Field{Ref: source.Ref, Pick: pick})
+		return err == nil && field.State == "missing"
+	}
+	if pick == "histogram" {
+		data, err := r.object(source)
+		series, ok := data["series"].([]any)
+		return err == nil && (data["series"] == nil || ok && len(series) == 0)
+	}
+	return source.State == "empty"
 }
 
 func draftRefs(d Draft) []string {

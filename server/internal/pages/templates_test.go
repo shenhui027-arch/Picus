@@ -8,6 +8,51 @@ import (
 	"testing"
 )
 
+func TestWorkflowTemplateTreatsEmptyOptionalObservationAsMissing(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload, pick string
+		required            bool
+		wantIssue           string
+	}{
+		{"optional empty", `{"mode":"range","series":[]}`, "histogram", false, ""},
+		{"required empty", `{"mode":"range","series":[]}`, "histogram", true, "template_slot_mismatch"},
+		{"incompatible pick", `{"mode":"range","series":[]}`, "series", false, "template_slot_mismatch"},
+		{"incompatible data", `{"mode":"range","series":[{"samples":[[1000,1]]}]}`, "histogram", false, "template_slot_mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tpl := PageTemplate{
+				Key: "synthetic-report",
+				Slots: []TemplateSlot{
+					required("trend", "Trend", prom("series")),
+					{Key: "distribution", Required: tc.required, Sources: []SlotSource{prom("histogram")}},
+				},
+				Blocks: []TemplateBlock{
+					{Key: "trend", Type: "chart", Kind: "line", Slots: []string{"trend"}},
+					{Key: "distribution", Type: "chart", Kind: "heatmap", Slots: []string{"distribution"}},
+				},
+			}
+			sources := map[string]Source{
+				"E1": testSource("query_promql", `{"mode":"range","series":[{"samples":[[1000,2],[2000,3]]}]}`),
+				"E2": testSource("query_promql", tc.payload),
+			}
+			bindings := map[string]TemplateBinding{
+				"trend": {Ref: "E1", Pick: "series"}, "distribution": {Ref: "E2", Pick: tc.pick},
+			}
+			doc, resolved, dropped, issues := ExpandWorkflowTemplate(tpl, bindings, sources)
+			if tc.wantIssue != "" {
+				if len(issues) != 1 || issues[0].At != "bindings.distribution" || issues[0].Code != tc.wantIssue {
+					t.Fatalf("issues = %v, want %s on distribution", issues, tc.wantIssue)
+				}
+				return
+			}
+			if _, bound := resolved["distribution"]; bound || len(issues) != 0 || !slices.Equal(dropped, []string{"distribution"}) ||
+				len(doc.Blocks) != 1 || doc.Blocks[0].Key != "trend" {
+				t.Fatalf("blocks=%v bindings=%v dropped=%v issues=%v", doc.Blocks, resolved, dropped, issues)
+			}
+		})
+	}
+}
+
 func TestDraftPublishesSummaryAndModelTakeaway(t *testing.T) {
 	draft, issues := DecodeDraft(json.RawMessage(`{"template_key":"top-n-ranking","refs":["E1"],"impact":"Top service reached {{E1:value}}","recommendations":[{"text":"Inspect the busiest service","kind":"follow_up","due":"2026-11-30"}],"takeaways":{"ranking":"One service led the ranking."}}`))
 	if len(issues) > 0 {
