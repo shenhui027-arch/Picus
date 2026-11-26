@@ -1,0 +1,353 @@
+import type { TFunction } from 'i18next';
+import { describe, expect, it } from 'vitest';
+import { buildTemplateSnapshot, sampleDataForBlock } from './templatePreview';
+import type { ChartBlockData, PageTemplate, TemplateBlock } from './types';
+
+const tMock = ((key: string, opts?: { defaultValue?: string }) =>
+  opts?.defaultValue ?? key) as unknown as TFunction<'reports'>;
+
+function blk(
+  key: string,
+  type: TemplateBlock['type'],
+  kind?: TemplateBlock['kind'],
+): TemplateBlock {
+  return { key, type, kind, width: 'full', slots: [] };
+}
+
+const VISIBLE_TEMPLATES: PageTemplate[] = [
+  {
+    key: 'rca-investigation',
+    version: 1,
+    title: '故障根因调查',
+    category: 'incident',
+    entrypoints: ['investigation'],
+    skills: [],
+    slots: [],
+    cover: ['metrics', 'candidates', 'timeline'],
+    example: true,
+    blocks: [
+      blk('conclusion', 'callout'),
+      blk('metrics', 'stats'),
+      blk('candidates', 'ranking'),
+      blk('timeline', 'timeline'),
+      blk('topology', 'topology'),
+      blk('impact', 'kv'),
+      blk('verification', 'checklist'),
+      blk('evidence', 'evidence'),
+      blk('context', 'text'),
+      blk('gaps', 'checklist'),
+      blk('actions', 'action_list'),
+      blk('process', 'stats'),
+    ],
+  },
+  {
+    key: 'service-health',
+    version: 1,
+    title: '服务健康分析',
+    category: 'analysis',
+    entrypoints: ['assistant'],
+    skills: [],
+    slots: [],
+    cover: ['signals', 'error_rate', 'qps'],
+    example: true,
+    blocks: [
+      blk('metrics', 'stats'),
+      blk('quantiles', 'stats'),
+      blk('qps', 'chart', 'line'),
+      blk('signals', 'chart', 'line'),
+      blk('error_rate', 'chart', 'line'),
+      blk('error_groups', 'chart', 'bar'),
+      blk('topology', 'topology'),
+      blk('trace', 'waterfall'),
+      blk('hotspots', 'ranking'),
+      blk('distribution', 'chart', 'heatmap'),
+      blk('logs', 'log_excerpt'),
+      blk('actions', 'action_list'),
+    ],
+  },
+  {
+    key: 'pod-oom-restart',
+    version: 1,
+    title: '容器 OOM 与异常重启复盘',
+    category: 'analysis',
+    entrypoints: ['assistant'],
+    skills: [],
+    slots: [],
+    cover: ['metrics', 'memory', 'timeline'],
+    example: true,
+    blocks: [
+      blk('conclusion', 'callout'),
+      blk('metrics', 'stats'),
+      blk('memory', 'sparkline'),
+      blk('timeline', 'timeline'),
+      blk('identity', 'kv'),
+      blk('actions', 'action_list'),
+    ],
+  },
+  {
+    key: 'log-surge-analysis',
+    version: 1,
+    title: '日志异常突增分析',
+    category: 'analysis',
+    entrypoints: ['assistant'],
+    skills: [],
+    slots: [],
+    cover: ['metrics', 'levels', 'patterns'],
+    example: true,
+    blocks: [
+      blk('metrics', 'stats'),
+      blk('levels', 'chart', 'stacked_bar'),
+      blk('patterns', 'ranking'),
+      blk('samples', 'log_excerpt'),
+      blk('changes', 'timeline'),
+    ],
+  },
+  {
+    key: 'post-release-verify',
+    version: 1,
+    title: '发布或变更后健康验证',
+    category: 'analysis',
+    entrypoints: ['assistant'],
+    skills: [],
+    slots: [],
+    cover: ['conclusion', 'comparison', 'error_rate'],
+    example: true,
+    blocks: [
+      blk('conclusion', 'callout'),
+      blk('comparison', 'comparison'),
+      blk('error_rate', 'sparkline'),
+      blk('p99', 'sparkline'),
+      blk('errors', 'log_excerpt'),
+      blk('probes', 'checklist'),
+      blk('evidence', 'evidence'),
+    ],
+  },
+  {
+    key: 'general-analysis',
+    version: 1,
+    title: '通用分析',
+    category: 'analysis',
+    entrypoints: ['assistant'],
+    skills: [],
+    slots: [],
+    cover: ['main', 'metrics', 'conclusion'],
+    example: true,
+    blocks: [
+      blk('conclusion', 'callout'),
+      blk('metrics', 'stats'),
+      blk('main', 'chart', 'line'),
+      blk('evidence', 'evidence'),
+    ],
+  },
+  {
+    key: 'daily-health-brief',
+    version: 2,
+    title: '每日健康简报',
+    category: 'periodic',
+    entrypoints: ['scheduled_workflow'],
+    skills: [],
+    slots: [],
+    cover: ['metrics', 'waterline', 'incidents'],
+    example: true,
+    blocks: [
+      blk('metrics', 'stats'),
+      blk('incidents', 'chart', 'bar'),
+      blk('waterline', 'chart', 'bar'),
+      blk('services', 'table'),
+    ],
+  },
+  {
+    key: 'scheduled-inspection',
+    version: 1,
+    title: '定时巡检结果',
+    category: 'periodic',
+    entrypoints: ['inspection'],
+    skills: [],
+    slots: [],
+    cover: ['counts', 'distribution', 'changes'],
+    example: true,
+    blocks: [
+      blk('score', 'scorecard'),
+      blk('counts', 'stats'),
+      blk('distribution', 'chart', 'donut'),
+      blk('changes', 'table'),
+      blk('checks', 'checklist'),
+    ],
+  },
+  {
+    key: 'capacity-forecast',
+    version: 2,
+    title: '容量周报与水位预测',
+    category: 'periodic',
+    entrypoints: ['scheduled_workflow'],
+    skills: [],
+    slots: [],
+    cover: ['hosts', 'services', 'top'],
+    example: true,
+    blocks: [
+      blk('hosts', 'chart', 'line'),
+      blk('services', 'chart', 'line'),
+      blk('top', 'chart', 'bar'),
+      blk('forecast', 'chart', 'bar'),
+      blk('waterline', 'chart', 'gauge'),
+      blk('trend', 'chart', 'area'),
+    ],
+  },
+  {
+    key: 'security-posture',
+    version: 2,
+    title: '主机安全态势与合规周报',
+    category: 'periodic',
+    entrypoints: ['security_scan'],
+    skills: [],
+    slots: [],
+    cover: ['severity', 'progress', 'findings'],
+    example: true,
+    blocks: [
+      blk('severity', 'stats'),
+      blk('progress', 'chart', 'donut'),
+      blk('findings', 'table'),
+    ],
+  },
+  {
+    key: 'monthly-ops-review',
+    version: 1,
+    title: '运行月报',
+    category: 'periodic',
+    entrypoints: ['scheduled_workflow'],
+    skills: [],
+    slots: [],
+    cover: ['metrics', 'trend', 'services'],
+    example: true,
+    blocks: [
+      blk('metrics', 'stats'),
+      blk('trend', 'chart', 'stacked_bar'),
+      blk('services', 'chart', 'bar'),
+      blk('rules', 'chart', 'bar'),
+      blk('major', 'table'),
+      blk('actions', 'table'),
+    ],
+  },
+  {
+    key: 'trend-comparison',
+    version: 1,
+    title: '趋势对比',
+    category: 'chart',
+    entrypoints: ['assistant'],
+    skills: [],
+    slots: [],
+    cover: ['trend'],
+    example: true,
+    blocks: [blk('trend', 'chart', 'line')],
+  },
+  {
+    key: 'top-n-ranking',
+    version: 1,
+    title: 'TopN 排行',
+    category: 'chart',
+    entrypoints: ['assistant'],
+    skills: [],
+    slots: [],
+    cover: ['ranking'],
+    example: true,
+    blocks: [blk('ranking', 'chart', 'bar')],
+  },
+  {
+    key: 'distribution-heatmap',
+    version: 1,
+    title: '分布热力图',
+    category: 'chart',
+    entrypoints: ['assistant'],
+    skills: [],
+    slots: [],
+    cover: ['heatmap'],
+    example: true,
+    blocks: [blk('heatmap', 'chart', 'heatmap')],
+  },
+];
+
+describe('templatePreview', () => {
+  it('populates non-null sample data for every block of every visible template without duplicate previews', () => {
+    const serializedCharts = new Set<string>();
+
+    for (const tpl of VISIBLE_TEMPLATES) {
+      const snap = buildTemplateSnapshot(tpl, true, tMock);
+      expect(snap.blocks).toHaveLength(tpl.blocks.length);
+
+      for (const block of snap.blocks) {
+        expect(block.data).not.toBeNull();
+        expect(block.data).toBeDefined();
+      }
+
+      const primaryChart = snap.blocks.find(b => b.type === 'chart' || b.type === 'sparkline');
+      if (primaryChart) {
+        const key = JSON.stringify(primaryChart.data);
+        expect(serializedCharts.has(key)).toBe(false);
+        serializedCharts.add(key);
+      }
+
+      const serialized = JSON.stringify(snap);
+      expect(serialized).not.toContain('api-01');
+      expect(serialized).not.toContain('datastore-01');
+      expect(serialized).not.toContain('order-service');
+    }
+  });
+
+  it('gives each template a curve shape matching its domain story', () => {
+    // 1. Capacity forecast: steady monotonic rise crossing 85% threshold.
+    const capHosts = sampleDataForBlock(
+      'capacity-forecast',
+      blk('hosts', 'chart', 'line'),
+      tMock,
+    ) as ChartBlockData;
+    const capVals = capHosts.series![0].points.map(([, v]) => v as number);
+    for (let i = 1; i < capVals.length; i += 1) {
+      expect(capVals[i]).toBeGreaterThan(capVals[i - 1]);
+    }
+    expect(capVals[0]).toBeLessThan(85);
+    expect(capVals[capVals.length - 1]).toBeGreaterThan(85);
+
+    // 2. Pod OOM: sawtooth climb to threshold then sharp drop after restart.
+    const oomMem = sampleDataForBlock(
+      'pod-oom-restart',
+      blk('memory', 'sparkline'),
+      tMock,
+    ) as ChartBlockData;
+    const oomVals = oomMem.series![0].points.map(([, v]) => v as number);
+    expect(Math.max(...oomVals)).toBeGreaterThan(950);
+    expect(oomVals.some((v, idx) => idx > 0 && oomVals[idx - 1] - v > 500)).toBe(true);
+
+    // 3. Log surge: sharp >10x spike in ERROR logs vs calm baseline.
+    const logLevels = sampleDataForBlock(
+      'log-surge-analysis',
+      blk('levels', 'chart', 'stacked_bar'),
+      tMock,
+    ) as ChartBlockData;
+    const errVals = (logLevels.categories ?? [])
+      .filter(c => c.series === 'ERROR')
+      .map(c => c.value);
+    expect(Math.max(...errVals)).toBeGreaterThan(Math.min(...errVals) * 10);
+
+    // 4. Post-release verify: step-down drop in error rate and latency.
+    const releaseErr = sampleDataForBlock(
+      'post-release-verify',
+      blk('error_rate', 'sparkline'),
+      tMock,
+    ) as ChartBlockData;
+    const relVals = releaseErr.series![0].points.map(([, v]) => v as number);
+    expect(relVals[0]).toBeGreaterThan(0.02);
+    expect(relVals[relVals.length - 1]).toBeLessThan(0.005);
+
+    // 5. Top-N ranking: descending throughput bars in MiB/s (not % ratios).
+    const topN = sampleDataForBlock(
+      'top-n-ranking',
+      blk('ranking', 'chart', 'bar'),
+      tMock,
+    ) as ChartBlockData;
+    expect(topN.unit).toBe('MiB/s');
+    const topVals = (topN.categories ?? []).map(c => c.value);
+    for (let i = 1; i < topVals.length; i += 1) {
+      expect(topVals[i]).toBeLessThan(topVals[i - 1]);
+    }
+  });
+});

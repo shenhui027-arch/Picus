@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import { formatMetricValue, formatRelativePercent, formatSignedDelta } from './format';
 import type {
+  BlockChange,
   ChartBlockData,
   ComparisonBlockData,
   HeaderDiff,
@@ -13,7 +14,12 @@ import type {
   StatsBlockData,
   TableBlockData,
   ValueRankingItem,
+  VersionDiff,
 } from './types';
+
+export type MetricPolarity = 'lower_better' | 'higher_better' | 'neutral';
+export type MetricDeltaKind = 'added' | 'removed' | 'changed';
+export type MetricDeltaTone = 'ok' | 'bad' | 'warn' | 'info' | 'neutral';
 
 export interface MetricDelta {
   key: string;
@@ -23,6 +29,8 @@ export interface MetricDelta {
   deltaText?: string;
   percentText?: string;
   direction: 'up' | 'down' | 'flat' | 'changed';
+  kind: MetricDeltaKind;
+  tone: MetricDeltaTone;
 }
 
 interface UnitScale {
@@ -65,8 +73,26 @@ const unitScales: Record<string, UnitScale> = {
   TiB: { dimension: 'bytes', factor: 1024 ** 4 },
   QPS: { dimension: 'rate', factor: 1 },
   qps: { dimension: 'rate', factor: 1 },
+  rps: { dimension: 'rate', factor: 1 },
+  '/s': { dimension: 'rate', factor: 1 },
   'req/s': { dimension: 'rate', factor: 1 },
+  'B/s': { dimension: 'byterate', factor: 1 },
+  'bytes/s': { dimension: 'byterate', factor: 1 },
+  'KiB/s': { dimension: 'byterate', factor: 1024 },
+  'MiB/s': { dimension: 'byterate', factor: 1024 ** 2 },
+  'GiB/s': { dimension: 'byterate', factor: 1024 ** 3 },
 };
+
+function normalizePolarity(raw?: string): MetricPolarity {
+  if (raw === 'lower_better' || raw === 'higher_better') return raw;
+  return 'neutral';
+}
+
+function deltaToneForDirection(delta: number, polarity: MetricPolarity): MetricDeltaTone {
+  if (polarity === 'lower_better') return delta < 0 ? 'ok' : 'bad';
+  if (polarity === 'higher_better') return delta > 0 ? 'ok' : 'bad';
+  return delta > 0 ? 'warn' : 'info';
+}
 
 function convertToTargetUnit(
   value: number,
@@ -101,16 +127,31 @@ function compareNumericValues(
   beforeUnit: string | undefined,
   afterVal: number | null,
   afterUnit: string | undefined,
+  polarity: MetricPolarity = 'neutral',
 ): Omit<MetricDelta, 'key' | 'label'> | null {
   if (beforeVal === null && afterVal === null) return null;
   const beforeText = beforeVal === null ? '—' : formatMetricValue(beforeVal, beforeUnit);
   const afterText = afterVal === null ? '—' : formatMetricValue(afterVal, afterUnit);
 
-  if (beforeVal === null || afterVal === null) {
+  if (beforeVal === null) {
     return {
       beforeText,
       afterText,
-      direction: 'changed',
+      deltaText: `+${afterText}`,
+      direction: 'up',
+      kind: 'added',
+      tone: 'ok',
+    };
+  }
+
+  if (afterVal === null) {
+    return {
+      beforeText,
+      afterText,
+      deltaText: `\u2212${beforeText}`,
+      direction: 'down',
+      kind: 'removed',
+      tone: 'bad',
     };
   }
 
@@ -121,6 +162,8 @@ function compareNumericValues(
       beforeText,
       afterText,
       direction: 'changed',
+      kind: 'changed',
+      tone: 'warn',
     };
   }
 
@@ -148,6 +191,8 @@ function compareNumericValues(
     deltaText,
     percentText,
     direction: delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat',
+    kind: 'changed',
+    tone: deltaToneForDirection(delta, polarity),
   };
 }
 
@@ -156,10 +201,12 @@ function compareFields(
   label: string,
   before: ResolvedField | undefined,
   after: ResolvedField | undefined,
+  fallbackPolarity: MetricPolarity = 'neutral',
 ): MetricDelta | null {
   const b = numericFromField(before);
   const a = numericFromField(after);
-  const diff = compareNumericValues(b.value, b.unit, a.value, a.unit);
+  const polarity = normalizePolarity(after?.polarity ?? before?.polarity ?? fallbackPolarity);
+  const diff = compareNumericValues(b.value, b.unit, a.value, a.unit, polarity);
   if (!diff) return null;
   return { key, label, ...diff };
 }
@@ -265,6 +312,7 @@ export function extractBlockMetricDeltas(
       'count',
       typeof aData.score === 'number' ? aData.score : null,
       'count',
+      'higher_better',
     );
     if (totalDiff) {
       deltas.push({ key: 'score', label: t('blocks.defaultTitle.scorecard'), ...totalDiff });
@@ -279,6 +327,7 @@ export function extractBlockMetricDeltas(
         '%',
         typeof a?.score === 'number' ? a.score : null,
         '%',
+        'higher_better',
       );
       if (diff) {
         deltas.push({
@@ -299,7 +348,7 @@ export function extractBlockMetricDeltas(
       const b = bMap.get(key);
       const a = aMap.get(key);
       const label = resolveLabel(a?.label_key ?? b?.label_key, a?.label ?? b?.label) || key;
-      const d = compareFields(key, label, b?.after, a?.after);
+      const d = compareFields(key, label, b?.after, a?.after, normalizePolarity(a?.direction ?? b?.direction));
       if (d) deltas.push(d);
     }
   } else if (before.type === 'kv' && after.type === 'kv') {
@@ -400,6 +449,7 @@ export function extractBlockMetricDeltas(
           b?.original_unit || b?.unit || bData.unit,
           a ? latestSeriesPoint(a.points) : null,
           a?.original_unit || a?.unit || aData.unit,
+          normalizePolarity(a?.polarity ?? b?.polarity),
         );
         if (diff) deltas.push({ key: `series-${key}`, label: a?.label || b?.label || key, ...diff });
       }
@@ -428,7 +478,9 @@ export function extractBlockMetricDeltas(
           const bv = br && typeof br[col.key] === 'number' ? (br[col.key] as number) : null;
           const av = ar && typeof ar[col.key] === 'number' ? (ar[col.key] as number) : null;
           const unit = col.key === 'error_rate' ? ((av ?? bv ?? 0) > 1 ? '%' : 'ratio') : col.key === 'p99_seconds' ? 's' : undefined;
-          const diff = compareNumericValues(bv, unit, av, unit);
+          const polarity: MetricPolarity =
+            col.key === 'error_rate' || col.key === 'p99_seconds' ? 'lower_better' : 'neutral';
+          const diff = compareNumericValues(bv, unit, av, unit, polarity);
           if (diff) {
             const colTitle = col.label || t(`table.columns.${col.key}`, { defaultValue: col.key });
             deltas.push({
@@ -446,4 +498,22 @@ export function extractBlockMetricDeltas(
     return extractInterpolationDeltas(before, after, t).slice(0, 12);
   }
   return deltas.slice(0, 12);
+}
+
+export function isMovedOnlyChange(change: BlockChange): boolean {
+  return change.changes.length === 1 && change.changes[0] === 'moved';
+}
+
+export function isEmptyDiff(diff: VersionDiff | undefined): boolean {
+  return Boolean(diff && !diff.header && diff.blocks.length === 0);
+}
+
+/** Returns blocks from the target snapshot that have no entry in diffBlocks, preserving order. */
+export function collectUnchangedBlocks(
+  diffBlocks: BlockChange[],
+  targetBlocks: ResolvedBlock[] | undefined,
+): ResolvedBlock[] {
+  if (!targetBlocks || targetBlocks.length === 0) return [];
+  const changedKeys = new Set(diffBlocks.map(b => b.key));
+  return targetBlocks.filter(b => !changedKeys.has(b.key));
 }
