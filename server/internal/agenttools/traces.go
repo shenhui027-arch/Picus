@@ -46,7 +46,7 @@ const tracesSchema = `{
 }`
 
 func (t *toolset) queryTraces() agent.Tool {
-	return tool("query_traces",
+	return tool("query_traces", "调用链", []string{"链路检索", "分布式追踪", "Tempo", "TraceQL", "span"},
 		brief("按服务、端点、实例、状态、耗时区间及标签搜索调用链，返回 trace_id 列表。"),
 		"在 Tempo 中搜索调用链，默认查询最近 60 分钟，新的在前。每条给出 trace_id、根服务与操作、开始时间、耗时、span 数、出错 span 数和涉及的服务。"+
 			"可按服务及端点、根 span、实例、命中 span 的状态和持续时间、整条调用链持续时间、资源或 span 标签筛选。拿到 trace_id 后用 get_trace 看详情，或用 query_apm 比较同端点的两条链路。"+
@@ -222,7 +222,7 @@ const traceSchema = `{
 }`
 
 func (t *toolset) getTrace() agent.Tool {
-	return tool("get_trace",
+	return tool("get_trace", "调用链", []string{"单条链路", "耗时分解", "trace ID", "span"},
 		brief("已有 trace_id、要看这次请求错在哪一跳或慢在哪时用：返回这条调用链的 span 明细。", agent.RoleInvestigation),
 		"取一条调用链的 span，按开始时间排序。每个 span 给出服务、操作、相对调用链开始的偏移、耗时、状态、span_id 与 parent_id（可还原父子关系）；出错的 span 另带状态信息和少量属性。"+
 			"span 超过 60 个时，先保留出错的，再保留时间异常的，最后按耗时从长到短补足，并写明省略了多少个（父子链可能因此断开）。"+

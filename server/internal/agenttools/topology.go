@@ -45,7 +45,7 @@ type topologyDigest struct {
 }
 
 func (t *toolset) getTopology() agent.Tool {
-	out := tool("get_topology",
+	out := tool("get_topology", "拓扑", []string{"依赖图", "影响范围", "dependency", "service map"},
 		brief("从指定节点按方向、关系、类型和跳数查拓扑，由近到远列出有限结果；省略节点可看概览。"),
 		"从节点按方向和跳数遍历，可筛选关系与节点类型；不给 node 只返回数量、入口服务和异常节点等概览。"+
 			"结果由近到远排列且有上限，省略的节点按类型计数，可用已列节点的 id 作为 node 继续展开。"+

@@ -152,7 +152,7 @@ func digestLogQL(v *logqlOut) (any, string) {
 }
 
 func (t *toolset) queryLogQL() agent.Tool {
-	out := tool("query_logql",
+	out := tool("query_logql", "日志", []string{"日志检索", "logging", "Loki", "LogQL"},
 		brief("要按关键字、trace_id 或具体条件精确查日志原文时用：执行 LogQL，返回最新的匹配行。"),
 		"按关键字、trace_id 等条件精查日志原文。看故障前后模板变化用 log_overview，再用 log_samples 取模板原文。行数分布用 log_stats。"+
 			"匹配行按时间从新到旧，含时间、级别、服务、trace_id（如有）和正文。超过 500 字符的正文会截断，lines_clipped 记截断行数。共用标签在 common_labels。"+

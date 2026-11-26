@@ -67,7 +67,7 @@ func codeRef(repo, commit, path string, start, end int) string {
 // Description: when — a stack frame, search_code hit or definition names a file and line: read
 // around it (a frame's line minus about 30), follow next_line only while it still matters.
 func (t *toolset) readCode() agent.Tool {
-	return knowledgeTool("read_code",
+	return knowledgeTool("read_code", "代码版本", []string{"源文件", "源码", "source", "Git"},
 		brief("已知仓库、文件和位置时，读取指定版本的带行号源码。"),
 		"从 Git 服务实时读取指定版本的文件。日志堆栈、search_code 或 find_definition 已给出文件和行号时，先读命中处前后的代码，例如从堆栈行向上约 30 行开始读。"+
 			"repo 填仓库来源名，path 填仓库相对文件路径；rev 可填标签、分支或完整提交号，省略时使用在用版本。line 默认 1，lines 默认 200、上限 500。"+
@@ -242,7 +242,7 @@ type codeSearchDigest struct {
 // or code.filepath attribute. No semantic search: natural-language questions find nothing; search
 // for words the code itself contains.
 func (t *toolset) searchCode() agent.Tool {
-	out := knowledgeTool("search_code",
+	out := knowledgeTool("search_code", "代码版本", []string{"全文检索", "grep", "source", "Git"},
 		brief("按代码原文或正则搜索，定位指定版本里的报错文字或函数名。"),
 		"在指定仓库版本里按文本搜索。用日志报错中不变的文字（去掉编号、数值和时间），或用堆栈、span 的 code.function、code.filepath 提供的函数名和文件名定位。已知路径时用 path 缩小到对应目录或文件。"+
 			"query 填代码里实际出现的文字，支持 RE2 正则和区分大小写。自然语言问题请先提取关键词。repo 填仓库来源名，rev 默认在用版本，lang 可限定语言，limit 默认 30、上限 100。"+
@@ -389,7 +389,7 @@ func (t *toolset) runSearchCode(ctx context.Context, user auth.User, raw json.Ra
 // without patch, marked). For "what changed in this file or module between the version that worked
 // and the one that fails"; for when one change came in, trace_versions.
 func (t *toolset) compareVersions() agent.Tool {
-	return knowledgeTool("compare_versions",
+	return knowledgeTool("compare_versions", "代码版本", []string{"差异", "版本对比", "diff", "Git"},
 		brief("已知正常版本和出错版本时，查看文件或模块在这两个版本之间的改动。"),
 		"比较两个版本的完整提交，返回变更文件、增删行数和可读取的 diff。已定位到可疑文件或模块时，用 path 缩小范围，查看正常版本到出错版本改了什么。"+
 			"repo 为仓库来源名，from 为起始版本，to 省略时使用在用版本。版本可以是标签、分支或完整提交号。结果超出单次预算时会标明截断，未显示的改动可缩小路径再查。要找某项改动最早在哪个版本出现，用 trace_versions。",
@@ -511,7 +511,7 @@ func (t *toolset) runCompareVersions(ctx context.Context, user auth.User, raw js
 // The description says resolution is static and partial: interfaces, dynamic dispatch and function
 // values come as candidates, never as facts.
 func (t *toolset) codeCalls() agent.Tool {
-	return knowledgeTool("code_calls",
+	return knowledgeTool("code_calls", "代码版本", []string{"调用关系", "调用者", "callee", "caller"},
 		brief("沿调用关系排查时，查看指定符号的调用方或被调方。"),
 		"查指定版本的代码图谱。callers 看谁调用这个符号，callees 看这个符号调用了谁；先查一层，需要时再用 depth=2。"+
 			"repo、name、direction 必填。name 只填符号名，同名时用 path 和 line 选定声明；rev 省略时查在用版本的图谱。"+
@@ -649,7 +649,7 @@ func (t *toolset) runCodeCalls(ctx context.Context, user auth.User, raw json.Raw
 // (imports|imported_by, default imports), rev. Result: the imports with what each resolves to
 // (paths or "未解析到仓库内路径"), or the files importing path; truncated.
 func (t *toolset) codeImports() agent.Tool {
-	return knowledgeTool("code_imports",
+	return knowledgeTool("code_imports", "代码版本", []string{"依赖", "导入", "imports", "dependency"},
 		brief("排查文件依赖或影响范围时，查看它导入什么，或哪些文件导入它。"),
 		"查指定版本的代码图谱。imports 看一个文件的导入声明及解析出的路径，imported_by 看哪些文件导入给定路径。"+
 			"repo 和 path 必填，direction 默认 imports，rev 省略时查在用版本的图谱。导入解析不到目标时显示“未解析到仓库内路径”。要查函数之间的调用关系，用 code_calls。",

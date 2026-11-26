@@ -27,7 +27,7 @@ import (
 // leaves them to the engine; submit_report is the end of the run, not a call to replay. load_skill
 // is not one of them: a recorded call of it is replayed, and run.go lets the built-in skills answer
 // the others.
-var engineTools = []string{agent.LoadToolsName, "read_result", "delegate_task", investigate.SubmitName}
+var engineTools = []string{agent.LoadToolsName, agent.SearchToolsName, "read_result", "delegate_task", investigate.SubmitName}
 
 // MsgUnrecorded leads the error a replayed call gets when the recording has no such call.
 const MsgUnrecorded = "未录制"

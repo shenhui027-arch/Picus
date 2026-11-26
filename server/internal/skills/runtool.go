@@ -118,6 +118,8 @@ const runSkillToolSchema = `{
 func runSkillToolDefinition(resident []string, run func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)) agent.Tool {
 	return agent.Tool{
 		Name:        "run_skill_tool",
+		Category:    "技能",
+		Tags:        []string{"组件诊断", "只读查询", "skill", "diagnostics"},
 		Source:      "skill",
 		MinRole:     "viewer",
 		ReadOnly:    true,

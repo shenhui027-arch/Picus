@@ -142,7 +142,7 @@ func (t *toolset) logWindow(a timeArgs, def, maxMinutes int) (window, error) {
 }
 
 func (t *toolset) logStats() agent.Tool {
-	return tool("log_stats",
+	return tool("log_stats", "日志", []string{"日志聚合", "频次", "Loki", "statistics"},
 		brief("要看日志量按级别、服务和时间怎么分布时用：返回精确的行数统计，不含日志原文。"),
 		"日志行数的真实分布，不取原文：时间窗内按级别、按服务（每个服务再分级别）的行数，以及按级别的时间走势（12 个时间桶）。何时用：先看哪个服务、哪个级别的日志在什么时候变多，再决定看谁的概览。参数：service、services、selector 三选一。数字由 Loki 直接统计，是精确的。", logStatsSchema, t.runLogStats)
 }
@@ -485,7 +485,7 @@ func (t *toolset) overviewBaseline(ctx context.Context, user auth.User, fault wi
 }
 
 func (t *toolset) logOverview() agent.Tool {
-	out := tool("log_overview",
+	out := tool("log_overview", "日志", []string{"日志模板", "聚类", "错误趋势", "Loki"},
 		brief("要知道服务及其上下游在故障前后日志变了什么时用：返回归并后的模板、前后行数和变化类型。", agent.RoleInvestigation),
 		"先对比故障窗和基线的日志模板，再读原文。service、services、selector 三选一，上游只包含直接调用者。"+
 			"模板变量用 <*>，含两窗行数、级别、服务、首次出现时间和样例。new 新出现，surge 突增，gone 消失，steady 无明显变化。unseen 基线未读全，是否新增未知。unread 故障窗未读全，是否消失未知，count=0 也未确认。"+
@@ -1419,7 +1419,7 @@ func (c *templateCache) get(key templateKey, now time.Time) (cachedTemplate, boo
 }
 
 func (t *toolset) logSamples() agent.Tool {
-	return tool("log_samples",
+	return tool("log_samples", "日志", []string{"日志样本", "原始日志", "LogQL", "sample"},
 		brief("按日志概览或根因候选给出的样本引用读取模板原文和 trace_id。", agent.RoleInvestigation),
 		"按来源查询读取日志原文，每行带时间、级别、服务、主机和 trace_id（有的话；所有行同一主机时主机放在 common_labels），并给出 LogQL 和时间窗。"+
 			"ref 填 log_overview 返回的 sample_ref 或 get_rca_candidates 返回的 sample_refs 中的一项。order 默认 first（最早几行），latest 是最新几行，peak 在每段的高峰中按匹配模板的样本数选段。"+

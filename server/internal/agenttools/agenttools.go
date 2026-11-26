@@ -105,9 +105,10 @@ func brief(text string, resident ...string) declaration {
 }
 
 // tool fills in what every built-in tool shares.
-func tool(name string, decl declaration, description, schema string, run func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)) agent.Tool {
+func tool(name, category string, tags []string, decl declaration, description, schema string, run func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)) agent.Tool {
 	return agent.Tool{
 		Name: name, Brief: decl.brief, Resident: decl.resident,
+		Category: category, Tags: tags,
 		Description: description, Schema: json.RawMessage(schema),
 		MinRole: "viewer", Source: "builtin", Run: run,
 		ReadOnly: true, // every built-in tool only reads, through GET routes
@@ -120,8 +121,8 @@ func userError(format string, args ...any) error {
 
 // knowledgeTool is tool for the tools that read the knowledge base (documents, code repositories,
 // their symbols and history): switched off together where a person turns the knowledge base off.
-func knowledgeTool(name string, decl declaration, description, schema string, run func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)) agent.Tool {
-	t := tool(name, decl, description, schema, run)
+func knowledgeTool(name, category string, tags []string, decl declaration, description, schema string, run func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)) agent.Tool {
+	t := tool(name, category, tags, decl, description, schema, run)
 	t.Capability = agent.CapabilityKnowledge
 	return t
 }

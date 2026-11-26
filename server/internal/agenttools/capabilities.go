@@ -15,7 +15,7 @@ import (
 
 // Activate the metric dialect catalog before constructing this tool's description (see cmd/picus/startup_order_test.go).
 func (t *toolset) getMetricCapabilities() agent.Tool {
-	return tool("get_metric_capabilities",
+	return tool("get_metric_capabilities", "指标", []string{"Prometheus", "VictoriaMetrics", "指标发现", "metrics"},
 		brief("写 PromQL 前查看指标口径、标签名和设备选择器，确认主机、容器、Pod、进程有哪些指标。"),
 		"查看当前指标数据源的探测结果。主机看 "+strings.Join(telemetry.DialectDisplays(telemetry.ObjectHost), " 和 ")+
 			"，容器看 "+strings.Join(telemetry.DialectDisplays(telemetry.ObjectContainer), " 和 ")+" 或 kubelet，"+

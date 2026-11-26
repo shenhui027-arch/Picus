@@ -135,6 +135,8 @@ func (m *Module) workflowFileTool(e entry) agent.Tool {
 	attachment := "本步骤技能「" + e.Meta.Name + "」的附带文件"
 	return agent.Tool{
 		Name:        readSkillFileTool,
+		Category:    "技能",
+		Tags:        []string{"技能附件", "skill", "attachment"},
 		Brief:       "只读查看" + attachment + "。",
 		Description: "只读查看" + attachment + "，返回文件内容。",
 		Schema:      json.RawMessage(readSkillFileSchema),

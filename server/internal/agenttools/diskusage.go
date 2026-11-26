@@ -19,7 +19,7 @@ import (
 func DiskUsage(api http.Handler) agent.Tool {
 	var calls atomic.Uint32
 	t := &toolset{api: api}
-	return tool("get_disk_usage",
+	return tool("get_disk_usage", "主机", []string{"磁盘占用", "挂载点", "disk", "du"},
 		brief("读取告警挂载点中占用最大的目录和文件。"),
 		"在指定 Linux Edge 可见的本地挂载点读取文件元数据，按实际分配空间返回最多 10 个目录和 10 个文件。"+
 			"只扫描该挂载点，跳过其它挂载、符号链接和特殊文件，最多 8 层、5 万项，每轮调查最多调用 3 次。"+

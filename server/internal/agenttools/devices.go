@@ -26,7 +26,7 @@ type deviceListDigest struct {
 }
 
 func (t *toolset) queryDevices() agent.Tool {
-	out := tool("query_devices",
+	out := tool("query_devices", "主机", []string{"设备清单", "服务器", "hosts", "inventory"},
 		brief("要查主机是否在线、资源是否吃紧或软硬件信息时用：返回设备列表或单台设备的详情。"),
 		"查询接入平台的设备（装了 Edge 的主机）及其事实。不带参数时列出全部设备的紧凑信息：Edge 运行形态、状态（online 在线、offline 离线）、健康（ok、warn、offline）、需要关注的项、主要 IP、系统、"+
 			"最近一次上报的 CPU / 内存 / 磁盘使用率（百分比）和最后上报时间；给 id 或唯一的 name 时返回这台设备的详细事实：系统与内核、CPU 型号与核数、内存大小、启动时间、磁盘与网卡。"+

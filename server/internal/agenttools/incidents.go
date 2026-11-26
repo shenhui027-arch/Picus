@@ -41,7 +41,7 @@ type incidentListDigest struct {
 }
 
 func (t *toolset) queryIncidents() agent.Tool {
-	out := tool("query_incidents",
+	out := tool("query_incidents", "事件", []string{"事故", "告警", "incidents", "alerts"},
 		brief("要了解有哪些事件或某个事件的经过时用：返回事件列表，或单个事件的详情与时间线。"),
 		"查询事件（由告警归并而成）。不给 id 时列出事件（最近的在前）：级别、状态、服务、认领人、开始与最近触发时间，可按状态和级别筛选，并给出符合条件的总数；"+
 			"给 id 时返回事件详情、本轮告警的新触发次数和本轮时间线（新的在前，最多保留最近 40 条并写明省略了多少条更早的）。"+

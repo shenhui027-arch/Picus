@@ -75,7 +75,7 @@ type apmArgs struct {
 }
 
 func (t *toolset) queryAPM() agent.Tool {
-	return tool("query_apm",
+	return tool("query_apm", "应用性能", []string{"APM", "慢端点", "延迟分布", "profiling", "数据库调用"},
 		brief("下钻 APM 证据：慢端点榜、实例、调用边、延迟分布与 Apdex、链路对比、关联日志、采样线索、基线与剖析。"),
 		"选择 view：capabilities 看可用指标和剖析源，endpoints 看慢端点，instances 比较实例，edges 看上下游边的调用量、错误率与延迟，"+
 			"latency 看 P50/P95/P99、Apdex 和各延迟桶计数（整个窗口汇总），coverage 看 Tempo 搜索覆盖、端点下游和 OBI/Beyla 来源线索。"+

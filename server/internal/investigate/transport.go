@@ -95,7 +95,10 @@ type transportSample struct {
 }
 
 func (m *Module) transportPrefetch(ctx context.Context, inc incidents.Incident, query string, faultStart time.Time) []agent.Prefetch {
-	tool := &agent.Tool{Name: TransportCheckName, MinRole: "viewer", ReadOnly: true, Schema: json.RawMessage(`{"type":"object"}`)}
+	tool := &agent.Tool{
+		Name: TransportCheckName, Category: "网络", Tags: []string{"传输诊断", "网络延迟", "transport", "TCP"},
+		MinRole: "viewer", ReadOnly: true, Schema: json.RawMessage(`{"type":"object"}`),
+	}
 	tool.Run = func(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 		var sample transportSample
 		if err := json.Unmarshal(raw, &sample); err != nil {
