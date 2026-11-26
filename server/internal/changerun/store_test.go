@@ -155,7 +155,7 @@ func (e *changeTestEdge) Call(_ context.Context, id int64, method string, params
 			receipt.Before = configState()
 			e.digests[id] = beforeDigest
 			receipt.After = configState()
-		case "service.reload":
+		case "service.reload", "service.restart":
 			receipt.Before = &edgeproto.ChangeState{UnitActive: "active"}
 			receipt.After = &edgeproto.ChangeState{UnitActive: "active"}
 		}
@@ -185,7 +185,7 @@ type changeRunEnv struct {
 	request                    StartRequest
 }
 
-func newChangeRunEnv(t *testing.T, includeConfig bool) *changeRunEnv {
+func newChangeRunEnv(t *testing.T, includeConfig bool, editPlan ...func(*changeskill.Plan)) *changeRunEnv {
 	t.Helper()
 	if testPool == nil {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")
@@ -246,6 +246,9 @@ func newChangeRunEnv(t *testing.T, includeConfig bool) *changeRunEnv {
 			plan.Rollback = append(plan.Rollback, changeskill.RollbackStep{ForStep: reload, Action: "config.restore"})
 		}
 		add(changeskill.PhaseVerify, "", nil, "nginx.unit_active")
+	}
+	for _, edit := range editPlan {
+		edit(&plan)
 	}
 	e.request = StartRequest{Digest: "skill-digest", FromVersion: beforeVersion, ToVersion: afterVersion,
 		Environment: "test", Bindings: map[string][]int64{"canary": {canaryID}, "follower": {followerID}}}
@@ -551,6 +554,77 @@ func TestFollowerWaitsForObserveWindow(t *testing.T) {
 	e.advance(run.ID)
 	e.advance(run.ID)
 	e.writeStep(run.ID, followerID, s.Action, StepAwaitingApproval)
+}
+
+func TestPublishedServiceRestartApprovesAndDispatchesPerHost(t *testing.T) {
+	const action = "service.restart"
+	e := newChangeRunEnv(t, false, func(plan *changeskill.Plan) {
+		// Use the PR 2 shape: a catalog restart, a version probe and a manual rollback.
+		plan.Kind = "config_change"
+		plan.Rollback = nil
+		for i := range plan.Steps {
+			step := &plan.Steps[i]
+			switch step.Phase {
+			case changeskill.PhaseVersionCheck:
+				step.Probes = []string{"nginx.binary"}
+			case changeskill.PhaseChange:
+				step.Action, step.Params = action, map[string]string{"unit": "{{unit}}"}
+				plan.Rollback = append(plan.Rollback, changeskill.RollbackStep{ForStep: step.ID, Manual: "核对服务状态"})
+			}
+		}
+	})
+	run := e.start()
+	if run.Status != RunReady {
+		t.Fatalf("restart precheck: %+v", run.Precheck)
+	}
+	e.resume(run.ID)
+	e.advance(run.ID)
+	e.advance(run.ID)
+	var previousOp string
+	var previousRequest int64
+	for i, host := range []int64{canaryID, followerID} {
+		step := e.writeStep(run.ID, host, action, StepAwaitingApproval)
+		if step.RequestID == nil || *step.RequestID == previousRequest || step.Approval != ApprovalPerStep {
+			t.Fatalf("per-host approval: %+v", step)
+		}
+		req, err := e.approvals.Request(t.Context(), *step.RequestID)
+		e.check(err)
+		if req.Action != action || req.DeviceID != host || req.Source != actions.SourceChangeRun ||
+			req.Change == nil || !slices.Equal(req.Change.Classes, []string{actioncatalog.ClassRestart}) {
+			t.Fatalf("restart approval request: %+v", req)
+		}
+		e.dispatch(step.ID)
+		if len(e.edge.sent) != i {
+			t.Fatal("restart dispatched before approval")
+		}
+		e.approve(req.ID)
+		e.dispatch(step.ID)
+		e.dispatch(step.ID)
+		if len(e.edge.sent) != i+1 || e.edge.targets[i] != host {
+			t.Fatalf("restart dispatch targets: %v", e.edge.targets)
+		}
+		sent := e.edge.sent[i]
+		settled := e.writeStep(run.ID, host, action, StepSucceeded)
+		if sent.OpID == "" || sent.OpID == previousOp || sent.OpID != settled.OpID ||
+			sent.Action != action || sent.Expect.Unit != testUnit {
+			t.Fatalf("restart transport: %+v", sent)
+		}
+		previousOp, previousRequest = sent.OpID, req.ID
+		if host == canaryID {
+			e.advance(run.ID)
+			e.advance(run.ID)
+			if e.requestCount(run.ID, followerID) != 0 {
+				t.Fatal("follower approval filed before observation")
+			}
+			e.now = e.now.Add(time.Duration(run.Plan.ObserveSeconds+1) * time.Second)
+			e.advance(run.ID)
+			e.advance(run.ID)
+			e.advance(run.ID)
+		}
+	}
+	if got := e.drive(run.ID); got.Status != RunSucceeded {
+		t.Fatalf("restart run did not succeed: %s (%s)", got.Status, got.Reason)
+	}
 }
 
 func TestResolveUnknown(t *testing.T) {

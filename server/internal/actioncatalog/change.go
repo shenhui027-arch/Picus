@@ -75,7 +75,7 @@ const (
 // BackupIDPattern is the shape of an Edge backup receipt id.
 var BackupIDPattern = regexp.MustCompile(`^bk-[0-9a-f]{32}$`)
 
-// ErrNotChangeAction means ChangeSteps was asked for an action that is not ChangeOnly.
+// ErrNotChangeAction means ChangeSteps was asked for an action that does not support change runs.
 var ErrNotChangeAction = errors.New("not a change action")
 
 // Reasons Scope.Check gives for the change actions, besides ReasonActionsDisabled and ReasonUnitNotAllowed.
@@ -173,7 +173,10 @@ var changeActions = []Action{
 
 func init() { catalog = append(catalog, changeActions...) }
 
-// ChangeSteps is Steps for a ChangeOnly action with every Runtime parameter required as well. The
+// SupportsChange reports whether the action can run through the change feature.
+func (a Action) SupportsChange() bool { return a.ChangeOnly || a.changeShared }
+
+// ChangeSteps is Steps for a change-capable action with every Runtime parameter required as well. The
 // change run calls it when a step becomes ready (with the runtime values bound) and the Edge calls
 // it on every change.run. Not a change action -> ErrNotChangeAction.
 func ChangeSteps(id string, params map[string]string) ([]Step, error) {
@@ -181,7 +184,7 @@ func ChangeSteps(id string, params map[string]string) ([]Step, error) {
 	if !ok {
 		return nil, ErrUnknownAction
 	}
-	if !a.ChangeOnly {
+	if !a.SupportsChange() {
 		return nil, ErrNotChangeAction
 	}
 	for _, p := range a.Params {

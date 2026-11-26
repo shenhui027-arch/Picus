@@ -33,7 +33,7 @@ import (
 //
 // Order of ChangeExecutor.Run, every refusal before the ledger entry writes nothing:
 //  1. decode; OpID matches OpIDPattern else op_invalid
-//  2. Scope.Actions else actions_disabled; Lookup + ChangeOnly else unknown_action / change_only
+//  2. Scope.Actions else actions_disabled; catalog and handler must both support change runs
 //  3. actioncatalog.ChangeSteps(Action, Params) (invalid_params:<name>), compare with p.Steps
 //     (catalog_mismatch), Scope.Check (its reason)
 //  4. ledger.Begin(OpID, fingerprint): a known OpID with the same fingerprint returns its receipt
@@ -92,13 +92,14 @@ type changeHandler struct {
 //	config.apply           -> config.restore of the apply's backup_id, expect = the digest after the apply
 //	config.restore         -> none (a failed restore stops for a person)
 //	config.backup          -> none (writes only the restore point)
-//	service.reload         -> none (config.restore then service.reload again)
+//	service.reload/restart -> none (restore the configuration first if planned)
 var changeHandlers = map[string]changeHandler{
 	"package.switch_version": {precheck: precheckPackage, check: checkPackage, run: runPackage, after: afterPackage, undo: "package.switch_version"},
 	"config.backup":          {precheck: precheckConfig, check: checkConfigBackup, run: runConfigBackup, after: afterConfig},
 	"config.apply":           {precheck: precheckConfig, check: checkConfigApply, run: runConfigApply, after: afterConfig, undo: "config.restore"},
 	"config.restore":         {precheck: precheckConfig, check: checkConfigRestore, run: runConfigRestore, after: afterConfig},
-	"service.reload":         {precheck: precheckReload, check: checkReload, run: runReload, after: afterReload},
+	"service.reload":         serviceChangeHandler("service.reload"),
+	"service.restart":        serviceChangeHandler("service.restart"),
 }
 
 // Precheck answers change.precheck: read-only, every item answered (never an error for one item).
@@ -124,7 +125,7 @@ func (x *ChangeExecutor) Precheck(ctx context.Context, raw json.RawMessage) (any
 		switch {
 		case ctx.Err() != nil:
 			f.Reason = "timeout"
-		case !ok || !action.ChangeOnly || !handled:
+		case !ok || !action.SupportsChange() || !handled:
 			f.Reason = "unknown_action"
 		default:
 			_, err := actioncatalog.Steps(item.Action, item.Params)
@@ -159,7 +160,7 @@ func (x *ChangeExecutor) Run(ctx context.Context, raw json.RawMessage) (any, err
 	}
 	action, ok := actioncatalog.Lookup(p.Action)
 	h, handled := changeHandlers[p.Action]
-	if !ok || !action.ChangeOnly || !handled {
+	if !ok || !action.SupportsChange() || !handled {
 		return nil, errors.New("unknown_action")
 	}
 	steps, err := actioncatalog.ChangeSteps(p.Action, p.Params)

@@ -1220,7 +1220,7 @@ func readChangeApproval(ctx context.Context, tx pgx.Tx, id int64) (actions.Reque
 
 func groupableStep(step StepRecord) bool {
 	action, ok := actioncatalog.Lookup(step.Action)
-	return ok && action.ChangeOnly && !action.PerHostAlways() && step.Approval == ApprovalGroupable && step.Direction == DirectionForward
+	return ok && action.SupportsChange() && !action.PerHostAlways() && step.Approval == ApprovalGroupable && step.Direction == DirectionForward
 }
 
 func approvalForRun(run Run, req actions.Request) bool {
@@ -1365,7 +1365,7 @@ func satisfiesWrite(run Run, step StepRecord, receipt *edgeproto.ChangeReceipt) 
 			}
 		}
 		return false
-	case "service.reload":
+	case "service.reload", "service.restart":
 		return receipt.After != nil && receipt.After.UnitActive == "active"
 	}
 	return true

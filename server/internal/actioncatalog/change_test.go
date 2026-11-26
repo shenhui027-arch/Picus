@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -56,11 +57,28 @@ func TestChangeStepsRequiresRuntimeParams(t *testing.T) {
 	check("config.apply", apply, "baseline")
 	apply["baseline"] = strings.Repeat("a", 64)
 	check("config.apply", apply, "backup_id")
-	if _, err := ChangeSteps("service.restart", map[string]string{"unit": "worker"}); !errors.Is(err, ErrNotChangeAction) {
-		t.Fatalf("ordinary action: %v", err)
+	for _, id := range []string{"files.cleanup", "diag.collect"} {
+		if _, err := ChangeSteps(id, nil); !errors.Is(err, ErrNotChangeAction) {
+			t.Errorf("ordinary-only action %s: %v", id, err)
+		}
 	}
 	if _, err := ChangeSteps("missing.action", nil); !errors.Is(err, ErrUnknownAction) {
 		t.Fatalf("missing action: %v", err)
+	}
+}
+
+func TestServiceRestartSharesCatalogSteps(t *testing.T) {
+	a, ok := Lookup("service.restart")
+	if !ok || a.ChangeOnly || !a.SupportsChange() || !a.PerHostAlways() {
+		t.Fatalf("restart action: %+v", a)
+	}
+	params := map[string]string{"unit": "worker"}
+	want, err := Steps(a.ID, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ChangeSteps(a.ID, params); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("change steps = %v, %v, want %v", got, err, want)
 	}
 }
 

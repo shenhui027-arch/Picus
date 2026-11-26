@@ -345,7 +345,7 @@ func (m *Module) Resume(ctx context.Context, user auth.User, id int64) (Run, err
 // passed: same frozen plan, new attempt number, new op id, new approval. Only for steps whose
 // action is re-entrant against the precheck: package.switch_version (installed is from or to
 // version; at to -> AlreadyAt), config.backup, config.apply when the file's digest is the
-// baseline again, service.reload. A run that has a step failed after writing does not count toward
+// baseline again, service.reload and service.restart. A run that has a step failed after writing does not count toward
 // group approval any more (it was already reset when it failed).
 func (m *Module) Retry(ctx context.Context, user auth.User, runID, stepID int64) (Run, error) {
 	return m.mutateRun(ctx, user, runID, func(tx pgx.Tx, run Run) error {
@@ -359,7 +359,7 @@ func (m *Module) Retry(ctx context.Context, user auth.User, runID, stepID int64)
 			return ErrState
 		}
 		switch step.Action {
-		case "package.switch_version", "config.backup", "config.apply", "service.reload":
+		case "package.switch_version", "config.backup", "config.apply", "service.reload", "service.restart":
 		default:
 			return ErrState
 		}

@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -120,7 +121,7 @@ func TestChangeRunRefusals(t *testing.T) {
 	}{
 		{"actions_disabled", func(p *edgeproto.ChangeRunParams, s *actioncatalog.Scope) { s.Actions = false }},
 		{"op_invalid", func(p *edgeproto.ChangeRunParams, s *actioncatalog.Scope) { p.OpID = "../bad" }},
-		{"unknown_action", func(p *edgeproto.ChangeRunParams, s *actioncatalog.Scope) { p.Action = "service.restart" }},
+		{"unknown_action", func(p *edgeproto.ChangeRunParams, s *actioncatalog.Scope) { p.Action = "diag.collect" }},
 		{"invalid_params:artifact", func(p *edgeproto.ChangeRunParams, s *actioncatalog.Scope) { delete(p.Params, "artifact") }},
 		{"invalid_params:extra", func(p *edgeproto.ChangeRunParams, s *actioncatalog.Scope) { p.Params["extra"] = "--option" }},
 		{"catalog_mismatch", func(p *edgeproto.ChangeRunParams, s *actioncatalog.Scope) { p.Steps = nil }},
@@ -153,6 +154,88 @@ func TestChangeRunRefusals(t *testing.T) {
 	}
 	if calls.Load() != 0 {
 		t.Fatalf("helper calls=%d", calls.Load())
+	}
+}
+
+func TestServiceRestartChangeReplayAndOrdinaryEntry(t *testing.T) {
+	const unit = "fixture.service"
+	dir, err := os.MkdirTemp("", "px-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "r")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checks, restarts atomic.Int32
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			line, err := bufio.NewReader(conn).ReadString('\n')
+			if err == nil {
+				switch line {
+				case "check " + unit + "\n":
+					checks.Add(1)
+					fmt.Fprintln(conn, "ok")
+				case "restart " + unit + "\n":
+					restarts.Add(1)
+					fmt.Fprintln(conn, "exit 0")
+				default:
+					fmt.Fprintln(conn, "denied")
+				}
+				if unix, ok := conn.(*net.UnixConn); ok {
+					_ = unix.CloseWrite()
+				}
+			}
+			conn.Close()
+		}
+	}()
+	t.Cleanup(func() { listener.Close(); <-done })
+	executor := &Executor{
+		Scope: actioncatalog.Scope{Actions: true, Units: []string{unit}}, RestartHelper: socket,
+		unitState: func(_ context.Context, name string) (string, error) {
+			if name != unit {
+				return "", fmt.Errorf("unexpected unit: %s", name)
+			}
+			return "active", nil
+		},
+	}
+	x := &ChangeExecutor{Executor: executor, Ledger: &ChangeLedger{Dir: t.TempDir()}}
+	p := changeTestParams(t, "service.restart", map[string]string{"unit": unit})
+	p.Expect.Unit = unit
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	precheck, err := x.Precheck(ctx, changeTestRaw(edgeproto.ChangePrecheckParams{
+		Actions: []edgeproto.ChangeActionCheck{{Key: "restart", Action: p.Action, Params: p.Params}},
+	}))
+	pre, ok := precheck.(edgeproto.ChangePrecheckResult)
+	if err != nil || !ok || len(pre.Actions) != 1 || !pre.Actions[0].OK || checks.Load() != 1 || restarts.Load() != 0 {
+		t.Fatalf("restart precheck: %+v, %v", precheck, err)
+	}
+	got, err := x.Run(ctx, changeTestRaw(p))
+	first, ok := got.(edgeproto.ChangeReceipt)
+	if err != nil || !ok || first.Status != edgeproto.ChangeSucceeded || first.OpID != p.OpID ||
+		first.After == nil || first.After.UnitActive != "active" || restarts.Load() != 1 {
+		t.Fatalf("restart receipt: %+v, %v, restarts=%d", got, err, restarts.Load())
+	}
+	got, err = x.Run(ctx, changeTestRaw(p))
+	first.Replayed = true
+	if err != nil || !reflect.DeepEqual(got, first) || restarts.Load() != 1 {
+		t.Fatalf("replayed restart receipt: %+v, %v, restarts=%d", got, err, restarts.Load())
+	}
+	ordinary := edgeproto.ActionRunParams{Action: p.Action, Params: p.Params, Steps: p.Steps}
+	got, err = executor.RunAction(ctx, changeTestRaw(ordinary))
+	result, ok := got.(edgeproto.ActionResult)
+	if err != nil || !ok || result.ExitCode != 0 || restarts.Load() != 2 {
+		t.Fatalf("ordinary restart: %+v, %v, restarts=%d", got, err, restarts.Load())
 	}
 }
 

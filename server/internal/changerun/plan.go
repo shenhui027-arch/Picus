@@ -340,7 +340,7 @@ func resolvePlanStep(step changeskill.PlanStep, entry changeskill.Entry, values,
 		Action: step.Action, Params: resolveStepParams(step.Params, values, kinds, roots), Approval: ApprovalNone}
 	if step.Action != "" {
 		action, ok := actioncatalog.Lookup(step.Action)
-		if !ok || !action.ChangeOnly {
+		if !ok || !action.SupportsChange() {
 			return PlannedStep{}, ErrNotExecutable
 		}
 		validation := maps.Clone(result.Params)
@@ -446,10 +446,10 @@ func digestJSON(v any) string {
 //	                        config.backup (same root, same device, this run) receipt's ID; Expect.Config
 //	config.restore:         backup_id, expect: given by PlanRollback (the forward step's backup and the
 //	                        digest after the apply); Expect.Config binds every file in that point
-//	service.reload:         Expect.Unit
+//	service.reload/restart: Expect.Unit
 func BindRuntime(step PlannedStep, precheck HostPrecheck, earlier []StepRecord) (params map[string]string, expect edgeproto.ChangeExpect, reason string) {
 	params = maps.Clone(step.Params)
-	if step.Action == "service.reload" {
+	if step.Action == "service.reload" || step.Action == "service.restart" {
 		expect.Unit, _ = actioncatalog.NormalizeUnit(params["unit"])
 		return params, expect, ""
 	}

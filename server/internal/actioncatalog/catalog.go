@@ -93,6 +93,8 @@ type Action struct {
 	// and expectations). It is not in List, cannot be proposed through package actions, and the
 	// Edge's action.run refuses it.
 	ChangeOnly bool `json:"-"`
+	// changeShared opts a standalone action into the approved change-run path.
+	changeShared bool
 
 	// build turns validated parameter values (by name, unit names already completed) into steps.
 	build func(values map[string]string) []Step
@@ -110,7 +112,7 @@ func (a Action) MarshalJSON() ([]byte, error) {
 
 var catalog = []Action{
 	{
-		ID: "service.restart", Risk: RiskMedium, Timeout: actionTimeout, Classes: []string{ClassRestart},
+		ID: "service.restart", Risk: RiskMedium, Timeout: actionTimeout, Classes: []string{ClassRestart}, changeShared: true,
 		Params: []Param{{Name: "unit", Kind: KindUnit, Required: true}},
 		build: func(v map[string]string) []Step {
 			return []Step{

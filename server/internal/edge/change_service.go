@@ -9,12 +9,23 @@ import (
 	"picus/internal/edgeproto"
 )
 
-// service.reload: "systemctl reload -- <unit>" then wait for the unit to be active, exactly like
-// service.restart, through the same paths: the polkit rule for the unit allowlist, or the restart
-// helper on old systemd (restarthelper.go gains the verb "reload", same allowlist). It needs no
-// change helper. The unit allowlist is --action-units, shared with restart.
+// Both service changes reuse their catalog steps and the same unit authorization as action.run.
+func serviceChangeHandler(id string) changeHandler {
+	return changeHandler{
+		precheck: precheckService,
+		check:    checkService,
+		after:    afterService,
+		run: func(ctx context.Context, x *ChangeExecutor, params map[string]string, _ string, _ int, out io.Writer) (edgeproto.ActionResult, *edgeproto.BackupReceipt, *edgeproto.PackageReceipt) {
+			a, _ := actioncatalog.Lookup(id)
+			steps, _ := actioncatalog.ChangeSteps(id, params)
+			result := x.runSteps(ctx, steps, a.Timeout)
+			_, _ = io.WriteString(out, result.Output)
+			return result, nil, nil
+		},
+	}
+}
 
-func precheckReload(ctx context.Context, x *ChangeExecutor, params map[string]string) edgeproto.ChangeActionFinding {
+func precheckService(ctx context.Context, x *ChangeExecutor, params map[string]string) edgeproto.ChangeActionFinding {
 	unit, _ := actioncatalog.NormalizeUnit(params["unit"])
 	f := edgeproto.ChangeActionFinding{UnitActive: x.changeUnitState(ctx, unit)}
 	if f.UnitActive == "" {
@@ -29,9 +40,9 @@ func precheckReload(ctx context.Context, x *ChangeExecutor, params map[string]st
 	return f
 }
 
-func checkReload(ctx context.Context, x *ChangeExecutor, params map[string]string, expect edgeproto.ChangeExpect) (edgeproto.ChangeState, string) {
+func checkService(ctx context.Context, x *ChangeExecutor, params map[string]string, expect edgeproto.ChangeExpect) (edgeproto.ChangeState, string) {
 	unit, _ := actioncatalog.NormalizeUnit(params["unit"])
-	before := afterReload(ctx, x, params)
+	before := afterService(ctx, x, params)
 	approvedUnit, valid := actioncatalog.NormalizeUnit(expect.Unit)
 	if expect.Unit != "" && (!valid || approvedUnit != unit) || before.UnitActive == "" {
 		return before, "precondition:" + edgeproto.ChangePreconditionUnit
@@ -42,15 +53,7 @@ func checkReload(ctx context.Context, x *ChangeExecutor, params map[string]strin
 	return before, ""
 }
 
-func runReload(ctx context.Context, x *ChangeExecutor, params map[string]string, opID string, _ int, out io.Writer) (edgeproto.ActionResult, *edgeproto.BackupReceipt, *edgeproto.PackageReceipt) {
-	a, _ := actioncatalog.Lookup("service.reload")
-	steps, _ := actioncatalog.ChangeSteps(a.ID, params)
-	result := x.runSteps(ctx, steps, a.Timeout)
-	_, _ = io.WriteString(out, result.Output)
-	return result, nil, nil
-}
-
-func afterReload(ctx context.Context, x *ChangeExecutor, params map[string]string) edgeproto.ChangeState {
+func afterService(ctx context.Context, x *ChangeExecutor, params map[string]string) edgeproto.ChangeState {
 	unit, _ := actioncatalog.NormalizeUnit(params["unit"])
 	return edgeproto.ChangeState{At: x.clock(), UnitActive: x.changeUnitState(ctx, unit)}
 }

@@ -134,6 +134,27 @@ func TestReleaseProbeUsesGrantedInstallDirectory(t *testing.T) {
 	}
 }
 
+func TestBuildPlanKeepsServiceRestartPerStep(t *testing.T) {
+	in := buildInput()
+	in.Published.Plan.Steps[5].Action = "service.restart"
+	plan, err := BuildPlan(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := plan.Steps[6]
+	if step.Action != "service.restart" || step.Approval != ApprovalPerStep ||
+		!slices.Equal(step.Classes, []string{actioncatalog.ClassRestart}) {
+		t.Fatalf("restart approval: %+v", step)
+	}
+	params, expect, reason := BindRuntime(step, HostPrecheck{}, nil)
+	if reason != "" || !maps.Equal(params, step.Params) || expect.Unit != "example-app.service" {
+		t.Fatalf("restart binding = %v, %+v, %q", params, expect, reason)
+	}
+	if groupableStep(StepRecord{Action: step.Action, Approval: ApprovalGroupable, Direction: DirectionForward}) {
+		t.Fatal("restart accepted for group approval")
+	}
+}
+
 func TestBuildPlanRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
