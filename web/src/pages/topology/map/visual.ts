@@ -1,4 +1,4 @@
-import type { MapComponent, MapLink } from './api';
+import type { MapComponent, MapLink, MapStatus } from './api';
 
 export const CARD_HEIGHT = 44;
 export const CARD_MIN_W = 136;
@@ -121,6 +121,45 @@ export function badgeShape(comp: Pick<MapComponent, 'kind' | 'tier' | 'role'>): 
   return comp.tier === 'data' ? 'database' : 'middleware';
 }
 
+export type StatusDotShape = 'circle' | 'triangle' | 'square' | 'ring';
+
+/** Redundant shape encoding for health status indicators (§4.5). */
+export function statusDotShape(status: MapStatus): StatusDotShape {
+  if (status === 'ok') return 'circle';
+  if (status === 'warn') return 'triangle';
+  if (status === 'bad') return 'square';
+  return 'ring';
+}
+
+export type TierTone = 'access' | 'app' | 'mw' | 'data' | 'neutral';
+
+export interface TierTokens {
+  fg: string;
+  soft: string;
+  wash: string;
+  line: string;
+}
+
+/** Maps a component's tier, kind, and role to its low-chroma tier identification tone (§4.1). */
+export function tierTone(comp: Pick<MapComponent, 'kind' | 'tier' | 'role'>): TierTone {
+  if (comp.kind === 'external' || comp.tier === 'observability') return 'neutral';
+  if (comp.tier === 'access' || comp.role === 'gateway') return 'access';
+  if (comp.tier === 'app') return 'app';
+  if (comp.tier === 'middleware') return 'mw';
+  if (comp.tier === 'data') return 'data';
+  return 'neutral';
+}
+
+/** Returns CSS variable references for a tier tone. */
+export function tierTokens(tone: TierTone): TierTokens {
+  return {
+    fg: `var(--color-topo-tier-${tone}-fg)`,
+    soft: `var(--color-topo-tier-${tone}-soft)`,
+    wash: `var(--color-topo-tier-${tone}-wash)`,
+    line: `var(--color-topo-tier-${tone}-line)`,
+  };
+}
+
 export type FlowEdgeStyle = 'manual' | 'async' | 'tcp' | 'sync';
 
 /** Maps MapLink mode & evidence to the four visual line styles (§4.4). */
@@ -131,11 +170,66 @@ export function flowEdgeStyle(link: Pick<MapLink, 'mode' | 'evidence'>): FlowEdg
   return 'sync';
 }
 
-/** Logarithmic three-bucket stroke thickness for the flow view (1.25 / 2 / 3 px). */
-export function edgeWidthByTraffic(rps: number | undefined, isTcp: boolean): number {
-  if (isTcp || rps === undefined || !Number.isFinite(rps) || rps < 1) return 1.25;
-  if (rps < 20) return 2;
-  return 3;
+export type FlowEdgeTone = 'weak' | 'normal' | 'strong';
+
+/** Logarithmic three-bucket stroke thickness paired with luminance tone (1.25 / 2 / 3 px). */
+export function edgeWidthByTraffic(
+  rps: number | undefined,
+  isTcp: boolean,
+): { width: number; tone: FlowEdgeTone } {
+  if (isTcp) return { width: 1.25, tone: 'weak' };
+  if (rps !== undefined && Number.isFinite(rps) && rps >= 20) return { width: 3, tone: 'strong' };
+  if (rps !== undefined && Number.isFinite(rps) && rps >= 1) return { width: 2, tone: 'normal' };
+  return { width: 1.25, tone: 'normal' };
+}
+
+const HEALTH_RANK: Record<MapStatus, number> = { unknown: 0, ok: 1, warn: 2, bad: 3 };
+
+export interface MapHealthSummary {
+  tone: MapStatus;
+  abnormalCompCount: number;
+  abnormalLinkCount: number;
+  primaryCompKey: string | null;
+  primaryCompName: string | null;
+  primaryLink: MapLink | null;
+}
+
+/** Summarizes overall topology health across both components and links so red/amber links never read as healthy. */
+export function summarizeMapHealth(
+  components: Pick<MapComponent, 'key' | 'name' | 'status'>[],
+  links: MapLink[],
+  coverage: { with_health: number; total: number },
+): MapHealthSummary {
+  const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const abnormalComps = components
+    .filter(c => c.status === 'bad' || c.status === 'warn')
+    .sort((a, b) => HEALTH_RANK[b.status] - HEALTH_RANK[a.status] || cmp(a.name, b.name));
+  const abnormalLinks = links
+    .filter(l => l.status === 'bad' || l.status === 'warn')
+    .sort((a, b) => HEALTH_RANK[b.status] - HEALTH_RANK[a.status] || cmp(a.from, b.from) || cmp(a.to, b.to));
+
+  if (abnormalComps.length > 0 || abnormalLinks.length > 0) {
+    const hasBad =
+      abnormalComps.some(c => c.status === 'bad') ||
+      abnormalLinks.some(l => l.status === 'bad');
+    return {
+      tone: hasBad ? 'bad' : 'warn',
+      abnormalCompCount: abnormalComps.length,
+      abnormalLinkCount: abnormalLinks.length,
+      primaryCompKey: abnormalComps[0]?.key ?? null,
+      primaryCompName: abnormalComps[0]?.name ?? null,
+      primaryLink: abnormalLinks[0] ?? null,
+    };
+  }
+
+  return {
+    tone: coverage.with_health > 0 ? 'ok' : 'unknown',
+    abnormalCompCount: 0,
+    abnormalLinkCount: 0,
+    primaryCompKey: null,
+    primaryCompName: null,
+    primaryLink: null,
+  };
 }
 
 /**

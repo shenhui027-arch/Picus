@@ -6,6 +6,7 @@ import {
   ENTRY_PILL_W,
   middleEllipsisToWidth,
   NEW_PILL_W,
+  statusDotShape,
 } from './visual';
 
 export interface ComponentCardProps {
@@ -80,7 +81,7 @@ export function ComponentCard({
         ? 'text-warn font-medium'
         : metricText
           ? 'font-mono text-muted'
-          : 'text-dim';
+          : 'text-topo-sub';
 
   const hostIdSet = new Set(component.host_ids);
   const deployTotal = component.host_ids.length;
@@ -138,7 +139,7 @@ export function ComponentCard({
             {secondary}
           </span>
         </span>
-        <span aria-hidden className={`shrink-0 ${dotCls}`} />
+        <span aria-hidden data-status-shape={statusDotShape(component.status)} className={`shrink-0 ${dotCls}`} />
       </button>
 
       {showDeployDots && deployTotal > 0 && hosts.length > 0 && (
@@ -156,7 +157,7 @@ export function ComponentCard({
               />
             ))
           ) : (
-            <span className="font-mono text-[9.5px] leading-none text-dim tabular-nums">
+            <span className="font-mono text-[9.5px] leading-none text-topo-sub tabular-nums">
               {t('map.hostCount', { count: deployTotal })}
             </span>
           )}

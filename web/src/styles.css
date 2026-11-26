@@ -147,9 +147,35 @@ html[data-theme='light'] {
   --color-topo-net-bg: #f4f4f5;
   --color-topo-net-line: #71717a;
   --color-topo-net-fg: #27272a;
-  --color-topo-card: #f8fafc;
-  --color-topo-card-line: #cbd5e1;
+  --color-topo-frame: #f4f6fa;
+  --color-topo-frame-line: #d9e0ea;
+  --color-topo-card: #ffffff;
+  --color-topo-card-line: #b6c2d2;
+  --color-topo-sub: #5b6b82;
   --color-topo-flow: #64748b;
+  --color-topo-edge: #64748b;
+  --color-topo-edge-weak: #8493a8;
+  --color-topo-edge-strong: #334155;
+  --color-topo-tier-access-fg: #0c7599;
+  --color-topo-tier-access-soft: #e7f1f5;
+  --color-topo-tier-access-wash: #f3f8fa;
+  --color-topo-tier-access-line: #86bacc;
+  --color-topo-tier-app-fg: #2460b7;
+  --color-topo-tier-app-soft: #e9eff8;
+  --color-topo-tier-app-wash: #f4f7fb;
+  --color-topo-tier-app-line: #92b0db;
+  --color-topo-tier-mw-fg: #854299;
+  --color-topo-tier-mw-soft: #f3ecf5;
+  --color-topo-tier-mw-wash: #f9f6fa;
+  --color-topo-tier-mw-line: #c2a1cc;
+  --color-topo-tier-data-fg: #a13170;
+  --color-topo-tier-data-soft: #f6eaf1;
+  --color-topo-tier-data-wash: #faf5f8;
+  --color-topo-tier-data-line: #d098b8;
+  --color-topo-tier-neutral-fg: #5a6475;
+  --color-topo-tier-neutral-soft: #eff0f1;
+  --color-topo-tier-neutral-wash: #f7f7f8;
+  --color-topo-tier-neutral-line: #adb2ba;
   color: var(--color-fg);
   background: var(--color-bg);
 }
@@ -175,19 +201,43 @@ html[data-theme='light'] {
   --color-topo-net-bg: #27272a;
   --color-topo-net-line: #71717a;
   --color-topo-net-fg: #e4e4e7;
-  /* Canvas surfaces: card, frame, band, and neutral borders. */
-  --color-topo-card: #191921;
-  --color-topo-card-line: #2e2e3a;
-  --color-topo-frame: #111117;
+  /* Canvas surfaces: card, frame, band, secondary text, and neutral borders. */
+  --color-topo-card: #20202b;
+  --color-topo-card-line: #3a3a49;
+  --color-topo-frame: #14141c;
+  --color-topo-frame-line: #2c2c38;
+  --color-topo-sub: #8f8f9d;
   --color-topo-box-line: #545469;
   --color-topo-box-hover: #6e6e86;
   --color-topo-band: #15151c;
   --color-topo-flow: #5d7898;
-  /* Neutral edges: strong calls, weak TCP-only evidence, deployment, and network links. */
-  --color-topo-edge: #6b7689;
-  --color-topo-edge-weak: #4a5262;
+  /* Neutral edges: three luminance tiers without opacity stacking, plus deployment/network links. */
+  --color-topo-edge: #7b869b;
+  --color-topo-edge-weak: #5c6577;
+  --color-topo-edge-strong: #a7b1c3;
   --color-topo-deploy: #3d3d4c;
   --color-topo-link: #6a6a7a;
+  /* Low-chroma cool tier identification tokens (badges <=24px, band wash/3px bar/12px label). */
+  --color-topo-tier-access-fg: #6dcfdf;
+  --color-topo-tier-access-soft: #2c3c48;
+  --color-topo-tier-access-wash: #10161a;
+  --color-topo-tier-access-line: #3c6d77;
+  --color-topo-tier-app-fg: #89bafa;
+  --color-topo-tier-app-soft: #31394c;
+  --color-topo-tier-app-wash: #12151c;
+  --color-topo-tier-app-line: #4a6284;
+  --color-topo-tier-mw-fg: #d4a7e2;
+  --color-topo-tier-mw-soft: #3d3648;
+  --color-topo-tier-mw-wash: #16141b;
+  --color-topo-tier-mw-line: #705979;
+  --color-topo-tier-data-fg: #ec9ac4;
+  --color-topo-tier-data-soft: #413443;
+  --color-topo-tier-data-wash: #171319;
+  --color-topo-tier-data-line: #7c526a;
+  --color-topo-tier-neutral-fg: #aeb8ca;
+  --color-topo-tier-neutral-soft: #373844;
+  --color-topo-tier-neutral-wash: #141519;
+  --color-topo-tier-neutral-line: #5d626d;
   /* Light-theme export tokens matching the screen tokens 1:1. */
   --color-export-bg: #ffffff;
   --color-export-card: #f8fafc;

@@ -77,6 +77,9 @@ import {
   measureCardWidth,
   NODE_GAP,
   RANK_GAP,
+  summarizeMapHealth,
+  tierTokens,
+  tierTone,
   USER_H,
   USER_W,
 } from './visual';
@@ -226,11 +229,11 @@ const FlowLaneNode = memo(function FlowLaneNode({ data }: NodeProps<Node<LaneNod
           <span className="truncate text-[12px] font-semibold text-fg">{system.name}</span>
         </button>
         {entryName && !collapsed && (
-          <span className="truncate text-[11px] text-dim">
+          <span className="truncate text-[11px] text-topo-sub">
             {t('map.laneEntry', { name: entryName })}
           </span>
         )}
-        <span className="shrink-0 text-[11px] text-dim tabular-nums">
+        <span className="shrink-0 text-[11px] text-topo-sub tabular-nums">
           {t('map.laneServices', { count: componentCount })}
         </span>
         {rpsText && (
@@ -1244,6 +1247,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
         data: {
           points: route.points,
           style: 'sync',
+          tone: 'normal',
           strokeWidth: 1.5,
           status,
           onPath,
@@ -1288,7 +1292,8 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
       }
 
       const style = flowEdgeStyle(livePrimary);
-      const strokeWidth = edgeWidthByTraffic(totalRps, style === 'tcp');
+      const { width: strokeWidth, tone: edgeTone } = edgeWidthByTraffic(totalRps, style === 'tcp');
+      const toneCls = edgeTone === 'strong' ? 'flow-edge-strong' : edgeTone === 'weak' ? 'flow-edge-weak' : '';
       const statusCls = worstStatus === 'bad' ? 'flow-edge-bad' : worstStatus === 'warn' ? 'flow-edge-warn' : '';
       const activeCls = onPath ? 'flow-edge-active' : '';
       const errorLabel = (worstStatus === 'bad' || worstStatus === 'warn') && maxErr !== undefined && maxErr >= 0.005
@@ -1303,10 +1308,11 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
         target: agg.to,
         type: 'flow',
         zIndex: onPath ? 3 : worstStatus === 'bad' || worstStatus === 'warn' ? 2 : style === 'sync' || style === 'manual' ? 1 : 0,
-        className: `flow-edge flow-edge-${style} ${statusCls} ${activeCls}`,
+        className: `flow-edge flow-edge-${style} ${toneCls} ${statusCls} ${activeCls}`,
         data: {
           points: route.points,
           style,
+          tone: edgeTone,
           strokeWidth,
           status: worstStatus,
           onPath,
@@ -1499,12 +1505,10 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
     }
   };
 
-  // Abnormal summary capsule & unknown health list for coverage popover.
-  const abnormalComps = useMemo(
-    () => map.components
-      .filter(c => c.status === 'bad' || c.status === 'warn')
-      .sort((a, b) => statusRank[b.status] - statusRank[a.status] || compare(a.name, b.name)),
-    [map.components],
+  // Abnormal summary (including link statuses) & unknown health list for coverage popover.
+  const healthSummary = useMemo(
+    () => summarizeMapHealth(map.components, map.links, map.coverage),
+    [map.components, map.links, map.coverage],
   );
   const unknownComps = useMemo(
     () => map.components
@@ -1512,7 +1516,14 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
       .sort((a, b) => compare(a.name, b.name)),
     [map.components],
   );
-  const primaryBad = abnormalComps[0] ?? null;
+  const summaryFocusKey = healthSummary.primaryCompKey
+    ?? (healthSummary.primaryLink
+      ? (rawCompByKey.has(healthSummary.primaryLink.to) ? healthSummary.primaryLink.to : healthSummary.primaryLink.from)
+      : null);
+  const summaryFocusName = healthSummary.primaryCompName
+    ?? (healthSummary.primaryLink
+      ? `${rawCompByKey.get(healthSummary.primaryLink.from)?.name ?? healthSummary.primaryLink.from} → ${rawCompByKey.get(healthSummary.primaryLink.to)?.name ?? healthSummary.primaryLink.to}`
+      : null);
 
   // Hover tooltip positioning & data.
   const hoverNodeComp = hovered?.kind === 'node' ? rawCompByKey.get(hovered.key) : undefined;
@@ -1594,26 +1605,30 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
           </div>
 
           {/* Status summary pill */}
-          {primaryBad ? (
+          {summaryFocusKey && summaryFocusName ? (
             <button
               type="button"
-              onClick={() => handleSelectKey(primaryBad.key)}
+              onClick={() => handleSelectKey(summaryFocusKey)}
               title={t('summaryBar.focusRoot')}
               className={`motion-fast inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
-                primaryBad.status === 'bad'
+                healthSummary.tone === 'bad'
                   ? 'border-bad-line bg-bad-soft/75 text-bad-text hover:bg-bad-soft'
                   : 'border-warn/40 bg-warn-soft/60 text-warn hover:bg-warn-soft'
               }`}
             >
-              <span aria-hidden className={`size-1.5 rounded-full ${primaryBad.status === 'bad' ? 'bg-bad' : 'bg-warn'}`} />
-              <span>{t('map.abnormalCapsule', { count: abnormalComps.length })}</span>
+              <span aria-hidden className={healthSummary.tone === 'bad' ? 'flow-dot-bad' : 'flow-dot-warn'} />
+              <span>
+                {healthSummary.abnormalCompCount > 0
+                  ? t('map.abnormalCapsule', { count: healthSummary.abnormalCompCount })
+                  : t('map.abnormalLinkCapsule', { count: healthSummary.abnormalLinkCount })}
+              </span>
               <span className="text-dim">·</span>
-              <span className="max-w-[140px] truncate font-mono">{primaryBad.name}</span>
+              <span className="max-w-[160px] truncate font-mono">{summaryFocusName}</span>
             </button>
           ) : (
             <span className="inline-flex h-8 items-center gap-1.5 px-1.5 text-xs text-muted">
-              <span aria-hidden className="size-1.5 rounded-full bg-ok opacity-75" />
-              <span>{t('summaryBar.healthy')}</span>
+              <span aria-hidden className={healthSummary.tone === 'ok' ? 'flow-dot-ok' : 'flow-dot-unknown'} />
+              <span>{t('map.summaryNoIssues')}</span>
             </span>
           )}
 
@@ -1905,7 +1920,7 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                   if (n.type !== 'component') return 'transparent';
                   if (n.data.component.status === 'bad') return 'var(--color-bad)';
                   if (n.data.component.status === 'warn') return 'var(--color-warn)';
-                  return 'var(--color-line-strong)';
+                  return tierTokens(tierTone(n.data.component)).line;
                 }}
               />
             )}
@@ -2115,6 +2130,27 @@ function FlowViewInner({ map, onSelectNode }: { map: MapView; onSelectNode: (nod
                       <span>{t('map.legendHub')}</span>
                     </li>
                   </ul>
+                  <div className="my-2 h-px bg-line" />
+                  <div className="grid grid-cols-2 gap-1.5 text-xs text-muted">
+                    {([
+                      ['access', 'access'],
+                      ['app', 'app'],
+                      ['mw', 'middleware'],
+                      ['data', 'data'],
+                    ] as const).map(([tone, rowKey]) => (
+                      <span key={tone} className="inline-flex items-center gap-1.5">
+                        <span
+                          aria-hidden
+                          className="size-2.5 shrink-0 rounded-[3px] border-[1.5px]"
+                          style={{
+                            borderColor: `var(--color-topo-tier-${tone}-fg)`,
+                            backgroundColor: `var(--color-topo-tier-${tone}-soft)`,
+                          }}
+                        />
+                        <span>{t(`arch.tiers.${rowKey}`)}</span>
+                      </span>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
