@@ -186,6 +186,57 @@ func TestFromReportLongActionsAndFindings(t *testing.T) {
 	}
 }
 
+func TestFromReportChartsCitedRangeQueries(t *testing.T) {
+	rangeResult := func(query string) string {
+		return `{"query":"` + query + `","mode":"range","window":{"start":"2026-11-26T01:00:00Z","end":"2026-11-26T02:00:00Z"},"step_seconds":60,
+			"series":[{"labels":{"instance":"node-1"},"points":3,"samples":[[1795654800000,1],[1795656600000,4],[1795658400000,2]]}]}`
+	}
+	threshold := 3.0
+	r := ReportPage{
+		Title: "调查报告", Headline: "node-1 负载升高", ReportRef: "report:1",
+		Refs:   []string{"E1", "E2", "E3", "E4", "E5"},
+		Period: &Period{Start: "2026-11-26T01:20:00Z", End: "2026-11-26T01:40:00Z"},
+		Peak:   &IncidentPeak{Metric: "node_load1", Value: 4, Threshold: &threshold},
+		Evidence: []EvidenceRow{
+			{Ref: "E1", Finding: "负载升高"}, {Ref: "E2", Finding: "同一查询"}, {Ref: "E3", Finding: "即时值"},
+			{Ref: "E4", Finding: "日志"}, {Ref: "E5", Finding: "内存"},
+		},
+	}
+	sources := map[string]Source{
+		"E1":       testSource("query_promql", rangeResult(`node_load1{instance=\"node-1\"}`)),
+		"E2":       testSource("query_promql", rangeResult(`node_load1{instance=\"node-1\"}`)),
+		"E3":       testSource("query_promql", `{"query":"up","mode":"instant","series":[{"value":1}]}`),
+		"E4":       testSource("query_logql", `{}`),
+		"E5":       testSource("query_promql", rangeResult(`node_memory_MemAvailable_bytes`)),
+		"report:1": testSource("report", `{"metric_threshold":3}`),
+	}
+	doc := FromReport(r, sources, "zh-CN", false)
+	var charts []Block
+	for _, b := range doc.Blocks {
+		if b.Type == "chart" {
+			charts = append(charts, b)
+		}
+	}
+	if len(charts) != 2 || charts[0].Ref != "E1" || charts[1].Ref != "E5" {
+		t.Fatalf("charts = %+v", charts)
+	}
+	if charts[0].Title != "node-1 · node_load1" || charts[0].ThresholdRef == nil || charts[1].ThresholdRef != nil {
+		t.Fatalf("chart titles and thresholds = %+v", charts)
+	}
+	if charts[0].Width != "half" || len(charts[0].Highlight) == 0 {
+		t.Fatalf("chart layout = %+v", charts[0])
+	}
+	snapshot, err := Resolve(doc, "zh-CN", sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range snapshot.Blocks {
+		if b.Type == "chart" && b.State != "ok" {
+			t.Fatalf("chart %s state = %s", b.Key, b.State)
+		}
+	}
+}
+
 func TestRefACLAndRegisteredSelectors(t *testing.T) {
 	source := testSource("inspection_run", `{"pass":3,"warn":1,"secret":989}`)
 	source.MinRole = "admin"

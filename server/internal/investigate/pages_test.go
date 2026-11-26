@@ -500,3 +500,24 @@ func TestReportPageFreezesVerdictAndZeroGaps(t *testing.T) {
 		}
 	}
 }
+
+func TestReportPageUsesWalkedTopologyWhenCentreIsNotTheObject(t *testing.T) {
+	graph := `{"node":{"id":"7","name":"kafka@node-1:9092"},
+		"nodes":[{"id":"7","name":"kafka@node-1:9092","kind":"middleware"},{"id":"9","name":"checkout","kind":"service"}],
+		"edges":[{"from_id":"9","to_id":"7","relation":"calls"}]}`
+	step := agent.Step{Ref: "E1", Kind: agent.StepTool, Name: "get_topology", Status: agent.StepOK, Result: graph}
+	r := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview, RootCause: "消息队列实例重启",
+		Evidence: []Evidence{{Ref: "E1", Tool: "get_topology", Finding: "checkout 依赖该实例"}}}
+	doc, snapshot, err := buildReportPage(r, []agent.Step{step}, "消息队列不可用", "node-1", "zh-CN", nil, pages.ReportPage{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(doc.Blocks, func(b pages.Block) bool { return b.Type == "topology" })
+	if i < 0 || doc.Blocks[i].Center != "7" || !strings.Contains(string(doc.Blocks[i].Highlight), `"7"`) {
+		t.Fatalf("topology block = %+v", doc.Blocks)
+	}
+	i = slices.IndexFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "topology" })
+	if i < 0 || snapshot.Blocks[i].State != "ok" {
+		t.Fatalf("resolved topology = %+v", snapshot.Blocks)
+	}
+}

@@ -17,7 +17,8 @@ import (
 
 const (
 	MaxDocumentBytes   = 16 * 1024
-	pageBlockLimit     = 12
+	pageBlockLimit     = 15
+	chartTitleLimit    = 48
 	MaxSnapshotBytes   = 256 * 1024
 	headerTitleLimit   = 80
 	headerSummaryLimit = 240
@@ -392,6 +393,10 @@ func blockTitleLimit(kind, language string) int {
 	if kind == "callout" {
 		return 30
 	}
+	// A chart is named by what it plots, and metric names run longer than prose titles.
+	if kind == "chart" {
+		return chartTitleLimit
+	}
 	if language == "en" {
 		return 32
 	}
@@ -659,7 +664,7 @@ func Validate(doc Document, language string) (Document, error) {
 		return Document{}, Issue{At: "header.badges", Code: "schema_invalid", Hint: "use at most four badges"}
 	}
 	if !within(len(checked.Blocks), 1, pageBlockLimit) {
-		return Document{}, Issue{At: "blocks", Code: "schema_invalid", Hint: "page requires one to 12 blocks"}
+		return Document{}, Issue{At: "blocks", Code: "schema_invalid", Hint: fmt.Sprintf("page requires one to %d blocks", pageBlockLimit)}
 	}
 	report := slices.ContainsFunc(header.Refs, func(ref string) bool { return strings.HasPrefix(ref, "report:") })
 	keys, types := map[string]bool{}, map[string]int{}

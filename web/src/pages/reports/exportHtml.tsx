@@ -224,6 +224,7 @@ export async function downloadOfflineHtml(
     theme: 'light',
     mode: layout === 'slides' ? 'slide-16x9' : 'print-a4',
     timezone: data.timezone,
+    language: lang,
     resolveSliceLabel,
     sizeForBlock: block =>
       layout === 'slides'

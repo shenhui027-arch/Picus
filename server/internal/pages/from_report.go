@@ -2,6 +2,7 @@ package pages
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -58,6 +59,112 @@ func highlightIDs(ids []string) json.RawMessage {
 
 func literalReportTitle(title string) string {
 	return strings.NewReplacer("{{", "｛｛", "}}", "｝｝").Replace(title)
+}
+
+// reportChartLimit is how many metric charts a report shows: enough for the signal that fired and
+// the one or two that explain it, few enough to stay on the first screen.
+const reportChartLimit = 3
+
+// reportMetricCharts turns the range queries the report cites into time-series charts, in the
+// order the report cites them. Each chart reads the stored query result, marks the incident
+// period, and draws the alert threshold when the query is the alerting metric. A query whose
+// result cannot be plotted (instant, truncated, fewer than two samples) stays evidence only.
+func reportMetricCharts(r ReportPage, sources map[string]Source, lang string) []Block {
+	var highlight json.RawMessage
+	if r.Period != nil {
+		start, startOK := timestamp(r.Period.Start)
+		end, endOK := timestamp(r.Period.End)
+		if startOK && endOK && start <= end {
+			highlight, _ = json.Marshal(map[string]string{"start": r.Period.Start, "end": r.Period.End})
+		}
+	}
+	var charts []Block
+	seen := map[string]bool{}
+	for _, row := range r.Evidence {
+		s, ok := sources[row.Ref]
+		if !ok || s.Kind != "query_promql" || s.Truncated || s.Forbidden || s.Expired {
+			continue
+		}
+		var result struct {
+			Mode   string `json:"mode"`
+			Query  string `json:"query"`
+			Series []struct {
+				Samples [][]any `json:"samples"`
+			} `json:"series"`
+		}
+		if json.Unmarshal(s.Result, &result) != nil || result.Mode != "range" || seen[result.Query] {
+			continue
+		}
+		plottable := slices.ContainsFunc(result.Series, func(line struct {
+			Samples [][]any `json:"samples"`
+		}) bool {
+			observed := 0
+			for _, point := range line.Samples {
+				if len(point) == 2 && point[1] != nil {
+					observed++
+				}
+			}
+			return observed >= 2
+		})
+		if !plottable {
+			continue
+		}
+		seen[result.Query] = true
+		chart := Block{
+			Type: "chart", Kind: "line", Key: fmt.Sprintf("metric-%d", len(charts)+1),
+			Ref: row.Ref, Pick: "series", Highlight: highlight,
+		}
+		identity := promChartIdentity(result.Query)
+		chart.Title = reportChartTitle(identity, lang)
+		if chart.Title == "" {
+			chart.TitleKey = "pages.panels.metricTrend"
+		}
+		if r.Peak != nil && r.Peak.Threshold != nil && r.Peak.Metric != "" && identity.metric == r.Peak.Metric {
+			chart.ThresholdRef = &Field{Ref: r.ReportRef, Pick: "metric_threshold", Unit: r.Peak.Unit}
+		}
+		charts = append(charts, chart)
+		if len(charts) == reportChartLimit {
+			break
+		}
+	}
+	width := [...]string{"full", "full", "half", "one-third"}[len(charts)]
+	for i := range charts {
+		charts[i].Width = width
+	}
+	if len(charts) > 0 {
+		// The first chart is the report's face in the gallery.
+		charts[0].Cover = true
+	}
+	return charts
+}
+
+// reportChartTitle names a chart by what the query measures and for whom: "frontend · P99 延迟",
+// or the metric's own name when the query is not a recognised signal.
+func reportChartTitle(identity chartIdentity, lang string) string {
+	name := identity.metric
+	switch identity.labelKey {
+	case "errorRate":
+		name = reportText(lang, "错误率", "錯誤率", "Error rate")
+	case "latency":
+		name = reportText(lang, "延迟", "延遲", "Latency")
+	case "quantileLatency":
+		name = identity.quantile + " " + reportText(lang, "延迟", "延遲", "latency")
+	}
+	if name == "" {
+		return ""
+	}
+	usable := func(title string) bool {
+		return title == strings.TrimSpace(SafeText(title)) && short(title, chartTitleLimit) && !IsProtocolText(title) && safeMarkdown(title)
+	}
+	for _, label := range []string{"service_name", "service", "pod", "instance", "host"} {
+		if scope := identity.scope[label]; scope != "" && usable(scope+" · "+name) {
+			return scope + " · " + name
+		}
+	}
+	if !usable(name) {
+		return ""
+	}
+	return name
 }
 
 // FromReport uses the stable block keys of rca-investigation. Missing source material is recorded
@@ -132,6 +239,12 @@ func FromReport(r ReportPage, sources map[string]Source, lang string, peakIsWind
 			{Label: reportText(lang, "受影响服务", "受影響服務", "Affected services"), Ref: r.ReportRef, Pick: "affected_service_count"},
 		},
 	}}
+	blocks = append(blocks, reportMetricCharts(r, sources, lang)...)
+	if r.TopologyRef != "" && r.TopologyCenter != "" {
+		blocks = append(blocks, Block{Type: "topology", Key: "topology", Width: "two-thirds",
+			Title: reportText(lang, "事故拓扑", "事故拓撲", "Incident topology"),
+			Ref:   r.TopologyRef, Center: r.TopologyCenter, Depth: 2, Highlight: highlightIDs(r.TopologyHighlight)})
+	}
 	if r.CandidatesRef != "" {
 		verdicts := slices.Clone(r.Verdicts)
 		for i := range verdicts {
@@ -149,10 +262,6 @@ func FromReport(r ReportPage, sources map[string]Source, lang string, peakIsWind
 	}
 	timeline = append(timeline, r.TimelineRefs...)
 	blocks = append(blocks, Block{Type: "timeline", Key: "timeline", Width: "one-third", Cover: true, Sources: timeline})
-	if r.TopologyRef != "" && r.TopologyCenter != "" {
-		blocks = append(blocks, Block{Type: "topology", Key: "topology", Width: "two-thirds",
-			Ref: r.TopologyRef, Center: r.TopologyCenter, Depth: 2, Highlight: highlightIDs(r.TopologyHighlight)})
-	}
 	var pairs []Pair
 	if r.HasObject {
 		pairs = append(pairs, Pair{LabelKey: "pages.impact.object", Ref: r.ReportRef, Pick: "object"})

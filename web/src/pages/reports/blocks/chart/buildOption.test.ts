@@ -374,3 +374,32 @@ it('formats numbers according to §3.7 rules including Unicode minus and 0%', ()
   expect(formatSignedDelta(-0.37, 's')).toBe('\u2212370 ms');
   expect(formatRelativePercent(-0.04)).toBe('\u22124%');
 });
+
+it('colours the part of a line above its threshold with closed intervals and writes annotations in the report language', async () => {
+  const t0 = Date.parse('2026-11-25T19:20:00Z');
+  const data: ChartBlockData = {
+    kind: 'line',
+    unit: 's',
+    threshold: { ref: 't', pick: 'thr', value: 0.5, unit: 's', state: 'ok' },
+    highlight: { start: t0 + 20 * 60_000, end: t0 + 30 * 60_000 },
+    series: [{
+      label: 'api',
+      unit: 's',
+      points: Array.from({ length: 40 }, (_, i) => [t0 + i * 60_000, i > 20 && i < 30 ? 0.9 : 0.1 + (i % 3) * 0.01] as [number, number]),
+    }],
+  };
+  const opts = { resolveSliceLabel: (key?: string, fallback?: string) => fallback ?? key ?? '' };
+  const compiled = compileChartOption(data, reportChartTheme('screen-dark'), opts);
+  const visualMap = (compiled?.option as { visualMap?: { pieces: Record<string, number>[] } }).visualMap;
+  // ECharts builds the gradient from finite piece edges; an open-ended pair makes it throw.
+  expect(visualMap?.pieces).toHaveLength(2);
+  for (const piece of visualMap?.pieces ?? []) {
+    expect(Number.isFinite(piece.gt ?? piece.gte)).toBe(true);
+    expect(Number.isFinite(piece.lte)).toBe(true);
+  }
+
+  const rendered = await renderSingleChartSvg(data, { ...opts, theme: 'light', width: 660, height: 250, language: 'zh-CN' });
+  expect(rendered?.svg).toContain('故障时窗');
+  expect(rendered?.svg).not.toContain('Incident');
+  expect(rendered?.svg).not.toContain('Threshold');
+});

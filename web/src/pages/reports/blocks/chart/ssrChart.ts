@@ -1,10 +1,12 @@
 import { renderChartToSvgString } from '../../../../ui/chart/echartsCore';
+import { createReportTranslator } from '../../reportDoc';
 import type { ChartBlockData, ResolvedBlock } from '../../types';
 import {
   compileChartOption,
   resolveLineSeriesVisuals,
   type ChartDegradedInfo,
   type LineSeriesVisual,
+  type ChartCompileLabels,
 } from './buildOption';
 import { reportChartTheme, type ChartMode, type ReportChartTheme } from './reportChartTheme';
 
@@ -97,6 +99,23 @@ function renderDegradedSvg(degraded: ChartDegradedInfo, width: number, rt: Repor
   return { svg, height };
 }
 
+/** Annotation texts drawn inside a static chart, in the report's own language. */
+function staticChartLabels(language: string): ChartCompileLabels {
+  const { tr } = createReportTranslator(language);
+  return {
+    threshold: tr('chart.threshold', { value: '{{value}}' }),
+    incidentWindow: tr('chart.incidentWindow'),
+    noData: tr('chart.noData'),
+    eventsCount: count => tr('chart.eventsCount', { count }),
+    onlySamples: count => tr('chart.onlySamples', { count }),
+    allZero: (name, count) => (name ? tr('chart.allZero', { name, count }) : tr('chart.allZeroUnnamed', { count })),
+    stableRange: (name, range) =>
+      name ? tr('chart.stableRange', { name, range }) : tr('chart.stableRangeUnnamed', { range }),
+    noSamplesInWindow: win => tr('chart.noSamplesInWindow', { window: win }),
+    other: tr('chart.other'),
+  };
+}
+
 /**
  * Renders a single ChartBlockData payload using ECharts SSR SVG renderer and report chart theme.
  * Dynamically imported so initial/gallery bundles never load ECharts.
@@ -110,6 +129,8 @@ export async function renderSingleChartSvg(
     height?: number;
     timezone?: string;
     compact?: boolean;
+    /** The report's language; annotations inside the chart are written in it. */
+    language?: string;
     resolveSliceLabel: (key?: string, fallback?: string) => string;
   },
 ): Promise<PrerenderedChart | null> {
@@ -126,6 +147,7 @@ export async function renderSingleChartSvg(
     externalLegend: isTimeSeries,
     exportMode: true,
     showPeakMarker: true,
+    labels: opts.language ? staticChartLabels(opts.language) : undefined,
   });
   if (!compiled) return null;
 
@@ -162,6 +184,7 @@ export async function prerenderSnapshotCharts(
     theme: 'light' | 'dark';
     mode?: ChartMode;
     timezone?: string;
+    language?: string;
     resolveSliceLabel: (key?: string, fallback?: string) => string;
     sizeForBlock?: (block: ResolvedBlock) => { width: number; height?: number };
     extraCharts?: { key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean }[];
@@ -197,6 +220,7 @@ export async function prerenderSnapshotCharts(
         height: task.height,
         compact: task.compact,
         timezone: opts.timezone,
+        language: opts.language,
         resolveSliceLabel: opts.resolveSliceLabel,
       });
       return { key: task.key, res };
