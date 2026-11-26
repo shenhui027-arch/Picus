@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"picus/internal/actions"
+	"picus/internal/agent"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
 )
@@ -115,9 +116,11 @@ func TestCluesAndRunOutliveARetry(t *testing.T) {
 		two.Text != "也看看 ledger 的慢查询" || two.Who == "" || two.Who == one.Who || two.At.Before(one.At) {
 		t.Fatalf("clues taken by the run: %+v %+v", one, two)
 	}
-	var steerSteps int
-	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM agent_steps WHERE run_id = $1 AND kind = 'steer'`, queued.EarlierRuns[0]).Scan(&steerSteps); err != nil || steerSteps != 1 {
-		t.Fatalf("the run took the two clues in %d steps: %v", steerSteps, err)
+	// The opening skill route is also recorded as a steer step, under the system name.
+	var userSteerSteps int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM agent_steps WHERE run_id = $1 AND kind = $2 AND name <> $3`,
+		queued.EarlierRuns[0], agent.StepSteer, agent.SteerSystemName).Scan(&userSteerSteps); err != nil || userSteerSteps != 1 {
+		t.Fatalf("the run took the two clues in %d user steps: %v", userSteerSteps, err)
 	}
 	// Too late for the run: kept as it came, the author apart, a "：" in the words left alone.
 	if late := queued.SteerNotes[2]; late.Text != "迟到的线索：看一下 DNS" || late.Who != one.Who || late.At.Before(two.At) {
@@ -144,7 +147,7 @@ func TestCluesAndRunOutliveARetry(t *testing.T) {
 	}
 	done := settled(t, incidentID)
 	opening := first.Messages[0].Text
-	for _, want := range []string{"ledger 的连接池", "看一下 DNS", "payment 也看看", "用户为这份调查补充过下面的线索",
+	for _, want := range []string{"ledger 的连接池", "ledger 的慢查询", "看一下 DNS", "payment 也看看", "用户为这份调查补充过下面的线索",
 		queued.SteerNotes[0].At.In(testModule.loc).Format(time.RFC3339) + " " + queued.SteerNotes[0].Who + "：先看"} {
 		if !strings.Contains(opening, want) {
 			t.Fatalf("the next attempt did not start with %q: %s", want, opening)
