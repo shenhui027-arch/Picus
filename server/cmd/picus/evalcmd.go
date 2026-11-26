@@ -176,6 +176,9 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			scenarios = slices.DeleteFunc(scenarios, func(s investeval.Scenario) bool { return s.Library == nil })
 		}
 		for i := range scenarios {
+			if scenarios[i].PendingRecording != "" {
+				continue
+			}
 			scenarios[i], err = investeval.WithLibrary(scenarios[i], seed)
 			if err != nil {
 				fmt.Fprintln(stderr, err)
@@ -196,27 +199,29 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintf(stderr, "读配置文件 %s 失败，结论化阈值和工具并发用默认值：%v\n", *path, err)
 	}
-	if *skillsDir == "" {
-		if info, err := os.Stat("skills"); err == nil && info.IsDir() {
-			*skillsDir = "skills"
-		} else {
-			*skillsDir = config.Defaults().Skills.BuiltinDir
+	if slices.ContainsFunc(scenarios, func(s investeval.Scenario) bool { return s.PendingRecording == "" }) {
+		if *skillsDir == "" {
+			if info, err := os.Stat("skills"); err == nil && info.IsDir() {
+				*skillsDir = "skills"
+			} else {
+				*skillsDir = config.Defaults().Skills.BuiltinDir
+			}
 		}
-	}
-	if o.Skills, err = skills.Static(skills.Dir{Path: *skillsDir, Source: skills.SourceBuiltin}); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	if o.Model, o.ContextWindow, err = evalModel(*modelName, *provider, *baseURL, *keyEnv, log); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	if *judgeName != "" {
-		if o.Judge, _, err = evalModel(*judgeName, "", "", "", log); err != nil {
-			fmt.Fprintln(stderr, "评审模型：", err)
+		if o.Skills, err = skills.Static(skills.Dir{Path: *skillsDir, Source: skills.SourceBuiltin}); err != nil {
+			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		o.JudgeName = *judgeName
+		if o.Model, o.ContextWindow, err = evalModel(*modelName, *provider, *baseURL, *keyEnv, log); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if *judgeName != "" {
+			if o.Judge, _, err = evalModel(*judgeName, "", "", "", log); err != nil {
+				fmt.Fprintln(stderr, "评审模型：", err)
+				return 1
+			}
+			o.JudgeName = *judgeName
+		}
 	}
 	if *out == "" {
 		*out = filepath.Join("eval-results", time.Now().Format("20060102-150405")+"-"+strings.ReplaceAll(*modelName, "/", "_"))
@@ -249,6 +254,9 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	results := investeval.Run(ctx, scenarios, o, func(r investeval.Result) {
 		line := r.Score.Verdict
 		switch {
+		case r.SkipReason != "":
+			fmt.Fprintf(stdout, "  %s 第 %d 次 待录制（已跳过）：%s\n", r.Name, r.Attempt, r.SkipReason)
+			return
 		case r.Cancelled:
 			line = "已取消"
 		case r.Error != "":
@@ -278,6 +286,10 @@ func evalRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	s := investeval.Summarize(outcome.Results)
+	if s.Skipped > 0 && s.Skipped == s.Questions {
+		fmt.Fprintf(stdout, "所选试次均待录制，结果在 %s\n", *out)
+		return 0
+	}
 	if s.Pass.Trials > 0 {
 		fmt.Fprintf(stdout, "通过率 %.1f%%，方差 %.4f，", s.Pass.Rate*100, s.Pass.Variance)
 	}
