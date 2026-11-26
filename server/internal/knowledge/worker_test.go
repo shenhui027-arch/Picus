@@ -40,6 +40,8 @@ func TestMain(m *testing.M) {
 		code := RunParseWorker(os.Stdin, os.Stdout)
 		_ = os.Remove(marker)
 		os.Exit(code)
+	case "wait":
+		time.Sleep(time.Minute)
 	case "hog":
 		// Under the worker's limits, allocates and touches far more than they allow.
 		limitWorker()
@@ -155,7 +157,7 @@ func TestWorkerRejectsOversizedInput(t *testing.T) {
 
 func TestWorkerMemoryIsLimited(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("the memory limit is set with setrlimit, on Linux only")
+		t.Skip("real worker memory limits are Linux-only")
 	}
 	var logs bytes.Buffer
 	p := testParser(t, "hog", slog.New(slog.NewTextHandler(&logs, nil)))
@@ -164,4 +166,27 @@ func TestWorkerMemoryIsLimited(t *testing.T) {
 		t.Fatalf("got %q; log %s", msg, logs.String())
 	}
 	t.Logf("worker log: %s", strings.TrimSpace(logs.String()))
+}
+
+func TestWorkerRSSLimitKillsWorker(t *testing.T) {
+	var logs bytes.Buffer
+	p := testParser(t, "wait", slog.New(slog.NewTextHandler(&logs, nil)))
+	p.timeout = 5 * time.Second
+	samples := 0
+	p.readRSS = func(int) (int64, error) {
+		samples++
+		switch samples {
+		case 1:
+			return workerMemoryLimit, nil
+		case 2:
+			return 0, os.ErrNotExist
+		default:
+			return workerMemoryLimit + 1, nil
+		}
+	}
+	_, err := p.parse(t.Context(), "a.md", "markdown", []byte("# a"))
+	const want = "解析时内存超过上限（1 GiB），文件可能过大或结构异常"
+	if msg := userMessage(t, err); msg != want || samples != 3 {
+		t.Fatalf("got %q after %d RSS samples; log %s", msg, samples, logs.String())
+	}
 }

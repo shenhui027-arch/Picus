@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,7 +32,8 @@ const ParseWorkerCommand = "parse-doc"
 
 const (
 	parseTimeout       = 30 * time.Second
-	workerMemoryLimit  = 1 << 30  // heap and stacks of a worker, on Linux
+	workerMemoryLimit  = 1 << 30 // worker memory in bytes, on Linux
+	workerRSSInterval  = 10 * time.Millisecond
 	maxWorkerOutput    = 64 << 20 // bytes of JSON read from a worker
 	maxWorkerDiagnosis = 1 << 10  // bytes of a worker's stderr kept for the log
 )
@@ -215,6 +218,7 @@ type parser struct {
 	timeout     time.Duration
 	repoTimeout time.Duration // for parsing a repository file's code facts
 	log         *slog.Logger
+	readRSS     func(pid int) (int64, error) // overrides the platform default in tests
 }
 
 func newParser(log *slog.Logger) *parser {
@@ -252,8 +256,12 @@ func (p *parser) runWorker(ctx context.Context, filePath, format string, data []
 	stderr := &cappedBuffer{limit: maxWorkerDiagnosis}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.WaitDelay = time.Second // do not wait on pipes once the worker is gone
+	readRSS := p.readRSS
+	if readRSS == nil && runtime.GOOS == "linux" {
+		readRSS = readWorkerRSS
+	}
 	started := time.Now()
-	runErr := cmd.Run()
+	memoryExceeded, runErr := runWorkerCommand(cmd, readRSS)
 
 	logFailure := func(reason string) {
 		attrs := []any{"path", filePath, "format", format, "reason", reason, "elapsed", time.Since(started).Round(time.Millisecond),
@@ -266,17 +274,17 @@ func (p *parser) runWorker(ctx context.Context, filePath, format string, data []
 	switch {
 	case ctx.Err() != nil:
 		return workerResponse{}, ctx.Err()
-	case stdout.exceeded:
+	case stdout.exceeded && !memoryExceeded:
 		logFailure("output over limit")
 		return workerResponse{}, userErrorf("解析结果超过 %d MiB，文件内容过多，请拆分后再导入", maxWorkerOutput>>20)
-	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
+	case errors.Is(runCtx.Err(), context.DeadlineExceeded) && !memoryExceeded:
 		logFailure("timeout")
 		return workerResponse{}, userErrorf("解析超过 %d 秒，文件可能过大或结构异常", int(timeout.Seconds()))
 	case runErr != nil && cmd.ProcessState == nil:
 		p.log.Error("start parse worker", "command", p.command[0], "error", runErr)
 		return workerResponse{}, userErrorf("服务器无法启动文件解析进程，请联系管理员")
-	case runErr != nil:
-		if diagnosis := stderr.String(); strings.Contains(diagnosis, "out of memory") || strings.Contains(diagnosis, "cannot allocate memory") {
+	case memoryExceeded || runErr != nil:
+		if diagnosis := stderr.String(); memoryExceeded || strings.Contains(diagnosis, "out of memory") || strings.Contains(diagnosis, "cannot allocate memory") {
 			logFailure("memory limit")
 			return workerResponse{}, userErrorf("解析时内存超过上限（%d GiB），文件可能过大或结构异常", workerMemoryLimit>>30)
 		}
@@ -296,6 +304,45 @@ func (p *parser) runWorker(ctx context.Context, filePath, format string, data []
 		return workerResponse{}, userErrorf("文件解析失败，请确认文件没有损坏")
 	}
 	return resp, nil
+}
+
+// runWorkerCommand monitors RSS while waiting for the worker and its pipes to finish.
+func runWorkerCommand(cmd *exec.Cmd, readRSS func(int) (int64, error)) (bool, error) {
+	if readRSS == nil {
+		return false, cmd.Run()
+	}
+	if err := cmd.Start(); err != nil {
+		return false, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	ticker := time.NewTicker(workerRSSInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case err := <-done:
+			return false, err
+		case <-ticker.C:
+			// A worker can exit while we sample it. Only a successful kill counts as an RSS failure.
+			rss, err := readRSS(cmd.Process.Pid)
+			if err == nil && rss > workerMemoryLimit && cmd.Process.Kill() == nil {
+				return true, <-done
+			}
+		}
+	}
+}
+
+func readWorkerRSS(pid int) (int64, error) {
+	statm, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/statm")
+	if err != nil {
+		return 0, err
+	}
+	fields := strings.Fields(string(statm))
+	if len(fields) < 2 {
+		return 0, errors.New("missing resident pages in statm")
+	}
+	pages, err := strconv.ParseInt(fields[1], 10, 64)
+	return pages * int64(os.Getpagesize()), err
 }
 
 func (p *parser) parseFacts(ctx context.Context, filePath, text string) (codeFacts, error) {
