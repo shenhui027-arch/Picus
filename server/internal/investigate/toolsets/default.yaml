@@ -14,6 +14,8 @@ on_demand:
   - version_commits
   - commit_detail
   - trace_versions
+  # 知识库原文：v0.1.2 基线 51 次调查从未调用（search_knowledge 37/51 已给出摘要）
+  - read_knowledge
   # 各现场自己接入的 MCP 服务的全部工具
   - mcp:*
 samples:

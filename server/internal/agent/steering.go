@@ -129,6 +129,9 @@ func (r *run) steer(l *loop) *outcome {
 	if len(framed) == 0 {
 		return nil
 	}
+	if len(people) > 0 {
+		l.lastCall, l.callStreak = "", 0
+	}
 	// The time goes along, as with every message of the user: a note may say "since five minutes ago".
 	l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: strings.Join(framed, "\n\n") + "\n\n" + promptNow(r.e.now()), MidTurn: true})
 	for _, step := range steps {

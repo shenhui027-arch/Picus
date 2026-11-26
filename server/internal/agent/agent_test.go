@@ -844,47 +844,113 @@ func TestUnknownToolListsTheToolsThereAre(t *testing.T) {
 	}
 }
 
-// The same call, with the same arguments in canonical form, made again and again is carried out
-// every time; its third, fifth and eighth time within the run get a reminder that it changes
-// nothing, also when other calls come in between: a cycle of two calls is caught.
 func TestRepeatedCallsAreRemindedNotRefused(t *testing.T) {
-	e := newEngine(t)
-	c := &counter{}
-	var calls []llm.ToolCall
-	for i := range 16 {
-		args := `{"query":"up","lookback_minutes":30}`
-		switch {
-		case i%2 == 1:
-			args = `{"query":"down"}`
-		case i%4 == 2:
-			args = `{ "lookback_minutes": 30, "query": "up" }`
-		}
-		calls = append(calls, call("query_promql", args))
+	for _, tc := range []struct {
+		name        string
+		concurrency int
+	}{{"sequential", 1}, {"parallel", 4}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := NewMemory(nil)
+			e.SetToolConcurrency(tc.concurrency)
+			c := &counter{}
+			metrics, logs := tool("query_promql", "viewer", c, "1"), tool("query_logql", "viewer", c, "ok")
+			metrics.ReadOnly, logs.ReadOnly = true, true
+			const args = `{"query":"up","lookback_minutes":30}`
+			up := call(metrics.Name, args)
+			reordered := call(metrics.Name, `{ "lookback_minutes": 30, "query": "up" }`)
+			otherTool := call(logs.Name, args)
+			otherArgs := call(metrics.Name, `{"query":"down","lookback_minutes":30}`)
+			model := script(
+				use("", up, otherTool, up, reordered),
+				use("", otherArgs, up, reordered, up, up),
+				use("", reordered, up, up, reordered, up),
+				say("指标一直是 1 [E1]。"),
+			)
+			res := mustRun(t, e, t.Context(), Request{Model: model, Tools: []Tool{metrics, logs}})
+			if res.Status != StatusCompleted || c.n() != 14 {
+				t.Fatalf("result %+v, %d calls carried out", res, c.n())
+			}
+			replies := toolMessages(model.request(t, 3))
+			if len(replies) != 14 {
+				t.Fatalf("%d replies", len(replies))
+			}
+			reminded := map[int]int{7: 3, 9: 5, 12: 8}
+			i := 0
+			for _, s := range steps(t, e, res.RunID) {
+				if s.Kind != StepTool {
+					continue
+				}
+				want := s.Result
+				if n := reminded[i]; n != 0 {
+					want += "\n\n" + fmt.Sprintf(msgRepeated, n)
+				}
+				if strings.Contains(s.Result, "平台提醒") || replies[i].Text != want || replies[i].IsError {
+					t.Fatalf("call %d: reply %q, want %q, stored %q", i+1, replies[i].Text, want, s.Result)
+				}
+				i++
+			}
+			if i != len(replies) {
+				t.Fatalf("%d tool steps for %d replies", i, len(replies))
+			}
+		})
 	}
-	model := script(use("", calls[:5]...), use("", calls[5:11]...), use("", calls[11:]...), say("指标一直是 1 [E1]。"))
-	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{tool("query_promql", "viewer", c, "1")}})
-	if res.Status != StatusCompleted || c.n() != 16 {
+}
+
+func TestRepeatedCallsExcludePrefetchAndResetOnUserSteering(t *testing.T) {
+	e := NewMemory(nil)
+	steering := &Steering{}
+	c := &counter{}
+	query := call("query_promql", `{"query":"up"}`)
+	model := script(
+		func(req llm.Request) (llm.Response, error) {
+			steering.Add("重点看最近五分钟")
+			return use("", query, query)(req)
+		},
+		func(req llm.Request) (llm.Response, error) {
+			steering.AddSystem("收到关联告警")
+			return use("", query, query)(req)
+		},
+		use("", query),
+		say("已查看指标。"),
+	)
+	prefetch := Prefetch{Name: query.Name, Arguments: query.Arguments}
+	res := mustRun(t, e, t.Context(), Request{Model: model, Tools: []Tool{tool(query.Name, "viewer", c, "1")},
+		Prefetch: []Prefetch{prefetch, prefetch}, Steering: steering})
+	if res.Status != StatusCompleted || c.n() != 7 {
 		t.Fatalf("result %+v, %d calls carried out", res, c.n())
 	}
 	replies := toolMessages(model.request(t, 3))
-	if len(replies) != 16 {
+	if len(replies) != 5 {
 		t.Fatalf("%d replies", len(replies))
 	}
-	// Each of the two calls comes for the nth time at index 2n-2 (up) and 2n-1 (down).
 	for i, reply := range replies {
-		n := i/2 + 1
-		reminded := strings.Contains(reply.Text, "（提醒：这次运行里你已经第")
-		want := n == 3 || n == 5 || n == 8
-		if reminded != want || reply.IsError {
-			t.Fatalf("call %d: reminded %v, want %v: %q", i+1, reminded, want, reply.Text)
-		}
-		if want && !strings.Contains(reply.Text, fmt.Sprintf("第 %d 次", n)) {
+		if got := strings.Contains(reply.Text, "平台提醒"); got != (i == 4) {
 			t.Fatalf("call %d: %q", i+1, reply.Text)
 		}
 	}
-	for _, s := range steps(t, e, res.RunID) {
-		if strings.Contains(s.Result, "提醒") {
-			t.Fatalf("the reminder went into step %s", s.Ref)
+}
+
+func TestRepeatedCallsAreIndependentOfSpecialist(t *testing.T) {
+	e := NewMemory(nil)
+	query := call("query_devices", `{"name":"sw-1"}`)
+	model := script(
+		use("", call(delegateToolName, `{"specialist":"network","task":"查看 sw-1"}`)),
+		use("", query, query),
+		say("已查看交换机。"),
+		use("", query, query, query),
+		say("已确认交换机状态。"),
+	)
+	res := mustRun(t, e, t.Context(), Request{Model: model, Tools: fourTools(map[string]*counter{})})
+	if res.Status != StatusCompleted {
+		t.Fatalf("result %+v", res)
+	}
+	replies := toolMessages(model.request(t, 4))
+	if len(replies) != 4 {
+		t.Fatalf("%d coordinator replies", len(replies))
+	}
+	for i, reply := range replies[1:] {
+		if got := strings.Contains(reply.Text, "平台提醒"); got != (i == 2) {
+			t.Fatalf("coordinator call %d: %q", i+1, reply.Text)
 		}
 	}
 }
