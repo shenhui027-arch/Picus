@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/prometheus/prometheus/model/rulefmt"
 	"gopkg.in/yaml.v3"
 
 	filecatalog "picus/internal/catalog"
@@ -77,20 +78,29 @@ func loadPacks(fsys fs.FS) ([]filecatalog.File[Family], error) {
 		}
 		byDir[dir] = &file.Value
 	}
-	issues.Add(loadPackPart(fsys, byDir, "metrics", func(f *Family, doc struct {
+	issues.Add(loadPackPart(fsys, byDir, "metrics.yaml", func(f *Family, doc struct {
 		Metrics []Metric `yaml:"metrics"`
 	}) {
 		f.Metrics = doc.Metrics
 	}))
-	issues.Add(loadPackPart(fsys, byDir, "skills", func(f *Family, doc struct {
+	issues.Add(loadPackPart(fsys, byDir, "skills.yaml", func(f *Family, doc struct {
 		Skills []string `yaml:"skills"`
 	}) {
 		f.Skills = doc.Skills
 	}))
-	issues.Add(loadPackPart(fsys, byDir, "relations", func(f *Family, doc struct {
+	issues.Add(loadPackPart(fsys, byDir, "relations.yaml", func(f *Family, doc struct {
 		Relations []Relation `yaml:"relations"`
 	}) {
 		f.Relations = doc.Relations
+	}))
+	issues.Add(loadPackPart(fsys, byDir, "rules.yml", func(f *Family, doc rulefmt.RuleGroups) {
+		for _, group := range doc.Groups {
+			for _, rule := range group.Rules {
+				if rule.Alert != "" {
+					f.Alerts = append(f.Alerts, rule.Alert)
+				}
+			}
+		}
 	}))
 	if err := issues.Err(); err != nil {
 		return nil, err
@@ -108,8 +118,8 @@ func loadPacks(fsys fs.FS) ([]filecatalog.File[Family], error) {
 	return files, nil
 }
 
-func loadPackPart[T any](fsys fs.FS, byDir map[string]*Family, field string, attach func(*Family, T)) error {
-	files, err := filecatalog.Load[T](fsys, "components/*/"+field+".yaml")
+func loadPackPart[T any](fsys fs.FS, byDir map[string]*Family, fileName string, attach func(*Family, T)) error {
+	files, err := filecatalog.Load[T](fsys, "components/*/"+fileName)
 	if err != nil {
 		return err
 	}

@@ -695,7 +695,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	}
 	f.modelName = model.Name
 
-	tools, notes, problems := m.toolbox.Collect(ctx)
+	tools, notes, skillRoute, problems := CollectTools(ctx, m.toolbox, detail.Incident)
 	settings, err := loadSettings(ctx, m.pool)
 	if err != nil {
 		m.log.Error("read investigation settings", "report", reportID, "error", err)
@@ -774,13 +774,13 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	if base == nil && m.tcpTargets != nil {
 		tcpPrefetch = m.transportPrefetch(ctx, detail.Incident, rule.Query, transportFaultStart(detail, time.Duration(rule.Duration*float64(time.Second))))
 	}
-	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Alerts: detail.Alerts, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: notes, ProposeActions: proposing,
+	req := NewRequest(Setup{Incident: detail.Incident, Timeline: detail.Timeline, Alerts: detail.Alerts, Context: groupText, DelegateBrief: delegateBrief(detail), Tools: tools, Notes: notes, SkillRoute: &skillRoute, ProposeActions: proposing,
 		Language: language, Started: started, RuleWait: time.Duration(rule.Duration * float64(time.Second)), TCPPrefetch: tcpPrefetch, Location: m.loc, Limits: limits, SiteNotes: m.notesSection(ctx), Concurrent: run, Followup: base})
 	f.promptHash = req.PromptHash
 	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, session.steering
 	req.OnEvent = func(e agent.Event) {
 		m.follow(reportID, e, false)
-		// The run is linked to its report at its first tool call, so its steps can be followed
+		// The run is linked to its report at its first step, so its steps can be followed
 		// while it goes and kept as evidence if the server stops mid-run.
 		if recorded || e.Step == nil {
 			return

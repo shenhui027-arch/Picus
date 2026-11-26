@@ -1538,6 +1538,30 @@ func TestDelegatedTaskCarriesTheBrief(t *testing.T) {
 	}
 }
 
+func TestDelegationSharesRoutedSkillNames(t *testing.T) {
+	model := script(
+		use("", call(delegateToolName, `{"specialist":"network","task":"check the link"}`)),
+		say("link is up"),
+		say("finished"),
+	)
+	tools := append(fourTools(map[string]*counter{}), tool(skillToolName, "viewer", nil, "skill body"))
+	e := NewMemory(nil)
+	res := mustRun(t, e, t.Context(), Request{
+		Kind: KindInvestigation, Model: model, Tools: tools,
+		Instructions: SkillCatalogHeading + "\n- another-skill：another description",
+		RoutedSkills: []string{"link-check"}, SkillRouteNote: "组件族 link · 技能 link-check · 匹配依据 rule_pack",
+	})
+	if got := model.request(t, 1).System; !strings.Contains(got, "本次路由技能：link-check。需要时按名 load_skill。") ||
+		strings.Contains(got, "another-skill") {
+		t.Fatalf("specialist system prompt = %q", got)
+	}
+	recorded := steps(t, e, res.RunID)
+	if len(recorded) == 0 || recorded[0].Kind != StepSteer || recorded[0].Name != SteerSystemName ||
+		!strings.Contains(recorded[0].Text, "组件族 link · 技能 link-check · 匹配依据 rule_pack") {
+		t.Fatalf("opening route step absent: %+v", recorded)
+	}
+}
+
 // A run the server stopped under keeps what its recorded steps add up to, and ends when its last
 // step did, not when the server came back.
 func TestMarkInterruptedSumsTheRecordedSteps(t *testing.T) {

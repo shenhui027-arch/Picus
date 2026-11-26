@@ -19,10 +19,19 @@ import (
 )
 
 const (
-	loadSkillTool  = "load_skill"
+	LoadToolName   = "load_skill"
 	maxListed      = 40 // skills named in the system prompt
+	catalogFull    = 12 // individual entries in an investigation, including the matched family's entries
 	maxSuggestions = 8  // names offered when a skill is not found
 )
+
+type catalogOrderKey struct{}
+
+// WithCatalogOrder lets an investigation put a family first using the same enabled skills the
+// source uses to build its catalog. The returned names get full descriptions in the given order.
+func WithCatalogOrder(ctx context.Context, order func(map[string]Meta) []string) context.Context {
+	return context.WithValue(ctx, catalogOrderKey{}, order)
+}
 
 const loadSkillSchema = `{
   "type": "object",
@@ -54,8 +63,8 @@ func Static(dirs ...Dir) (agent.Source, error) {
 	return c, nil
 }
 
-func (c catalog) Tools(context.Context) ([]agent.Tool, string, error) {
-	tools, note := skillTools(c, nil, func(ctx context.Context, _ auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+func (c catalog) Tools(ctx context.Context) ([]agent.Tool, string, error) {
+	tools, note := skillTools(ctx, c, nil, func(ctx context.Context, _ auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 		return loadSkill(ctx, c, nil, nil, raw, true, true, nil, nil)
 	})
 	// Without devices nothing can run: the definition is there so that a replayed recording of a
@@ -75,7 +84,7 @@ func (m *Module) Tools(ctx context.Context) ([]agent.Tool, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("list enabled skills: %w", err)
 	}
-	tools, note := skillTools(c, states, m.runLoadSkill)
+	tools, note := skillTools(ctx, c, states, m.runLoadSkill)
 	if len(tools) == 0 || !m.toolsEnabled || m.hosts == nil {
 		return tools, note, nil
 	}
@@ -102,22 +111,13 @@ func (m *Module) Tools(ctx context.Context) ([]agent.Tool, string, error) {
 	return tools, note, nil
 }
 
-func skillTools(c catalog, states map[string]state, run func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)) ([]agent.Tool, string) {
+func skillTools(ctx context.Context, c catalog, states map[string]state, run func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)) ([]agent.Tool, string) {
 	names := enabledNames(c, states)
 	if len(names) == 0 {
 		return nil, ""
 	}
-	var note strings.Builder
-	note.WriteString(agent.SkillCatalogHeading)
-	for i, name := range names {
-		if i == maxListed {
-			fmt.Fprintf(&note, "\n（还有 %d 个技能没有列出，可以按名称用 load_skill 加载）", len(names)-maxListed)
-			break
-		}
-		fmt.Fprintf(&note, "\n- %s：%s", name, oneLine(c.skills[name].Meta.Description))
-	}
 	tool := agent.Tool{
-		Name:        loadSkillTool,
+		Name:        LoadToolName,
 		Category:    "技能",
 		Tags:        []string{"排查手册", "技能正文", "skill", "runbook"},
 		Description: loadSkillDescription,
@@ -130,7 +130,48 @@ func skillTools(c catalog, states map[string]state, run func(context.Context, au
 		TurnState:   agent.TurnStateSets,
 		Run:         run,
 	}
-	return []agent.Tool{tool}, note.String()
+	return []agent.Tool{tool}, catalogNote(ctx, c, names)
+}
+
+func catalogNote(ctx context.Context, c catalog, names []string) string {
+	var note strings.Builder
+	note.WriteString(agent.SkillCatalogHeading)
+	order, routed := ctx.Value(catalogOrderKey{}).(func(map[string]Meta) []string)
+	if !routed {
+		for i, name := range names {
+			if i == maxListed {
+				fmt.Fprintf(&note, "\n（还有 %d 个技能没有列出，可以按名称用 load_skill 加载）", len(names)-maxListed)
+				break
+			}
+			fmt.Fprintf(&note, "\n- %s：%s", name, oneLine(c.skills[name].Meta.Description))
+		}
+		return note.String()
+	}
+	available := make(map[string]Meta, len(names))
+	for _, name := range names {
+		available[name] = c.skills[name].Meta
+	}
+	listed := make(map[string]bool)
+	for _, name := range order(available) {
+		if meta, ok := available[name]; ok && !listed[name] {
+			fmt.Fprintf(&note, "\n- %s：%s", name, oneLine(meta.Description))
+			listed[name] = true
+		}
+	}
+	var other []string
+	for _, name := range names {
+		if !listed[name] {
+			other = append(other, name)
+		}
+	}
+	individual := min(len(other), max(0, catalogFull-len(listed)))
+	for _, name := range other[:individual] {
+		fmt.Fprintf(&note, "\n- %s", name)
+	}
+	if overflow := other[individual:]; len(overflow) > 0 {
+		fmt.Fprintf(&note, "\n另有 %d 个：%s", len(overflow), strings.Join(overflow, "、"))
+	}
+	return note.String()
 }
 
 func enabledNames(c catalog, states map[string]state) []string {

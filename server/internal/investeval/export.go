@@ -13,6 +13,7 @@ import (
 	"picus/internal/incidents"
 	"picus/internal/investigate"
 	redaction "picus/internal/redact"
+	"picus/internal/skills"
 )
 
 // Redactor masks what must not leave the site in an exported question: passwords, keys, tokens.
@@ -178,9 +179,13 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 		s.Truth = Truth{Expect: ExpectUnknown, From: "unreviewed"}
 	}
 
-	prefetched, steering := 0, 0
+	steering := 0
+	beforeModel := true
 	for _, step := range rec.Steps {
-		if step.Kind == agent.StepSteer {
+		if step.Kind == agent.StepModel {
+			beforeModel = false
+		}
+		if step.Kind == agent.StepSteer && step.Summary != agent.SkillRouteStepSummary {
 			steering++
 		}
 		if step.Kind != agent.StepTool || slices.Contains(engineTools, step.Name) || step.Status == agent.StepDenied || step.Status == agent.StepRunning {
@@ -198,9 +203,8 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 			c.Targets = append(c.Targets, agent.Target{Labels: labels})
 		}
 		// The calls the system made itself come first, before any model step.
-		if step.ParentStepID == nil && (step.Name == investigate.TransportCheckName || slices.Contains(prefetchTools, step.Name)) && step.Seq == prefetched+1 {
+		if beforeModel && step.ParentStepID == nil && (step.Name == investigate.TransportCheckName || slices.Contains(prefetchTools, step.Name)) {
 			c.Prefetch = true
-			prefetched++
 		}
 		body := stripHeader(step.Result)
 		switch {
@@ -285,7 +289,7 @@ func firstNonEmpty(values ...string) string {
 }
 
 // prefetchTools are the tools an investigation calls itself before the model's first turn.
-var prefetchTools = []string{"log_overview", "get_rca_candidates", agenttools.SimilarIncidentsName, "concurrent_alerts"}
+var prefetchTools = []string{"log_overview", "get_rca_candidates", agenttools.SimilarIncidentsName, "concurrent_alerts", skills.LoadToolName}
 
 // personFields name people in a recorded result (assignees, reviewers, the actors of a timeline):
 // their string values are emptied on export.

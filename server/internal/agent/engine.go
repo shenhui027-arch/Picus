@@ -113,7 +113,14 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 
 	var texts []string
 	var stopped *outcome
+	if req.SkillRouteNote != "" {
+		stopped = r.record(coordinator, Step{Kind: StepSteer, Name: SteerSystemName, Status: StepOK,
+			Summary: SkillRouteStepSummary, Text: SkillRouteStepSummary + "：" + req.SkillRouteNote})
+	}
 	for i, p := range req.Prefetch {
+		if stopped != nil {
+			break
+		}
 		if p.Tool != nil {
 			if _, exists := r.tools[p.Name]; exists || !req.User.Can(p.Tool.MinRole) {
 				continue
@@ -1339,14 +1346,13 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 	started := time.Now()
 	parent := r.steps[idx].ID
 	tools := r.specialistTools[sp.Key]
-	hasSkills := slices.Contains(tools, skillToolName)
-	var skillCatalog string
+	var skillNote string
+	if len(r.req.RoutedSkills) > 0 && slices.Contains(tools, skillToolName) {
+		skillNote = "本次路由技能：" + strings.Join(r.req.RoutedSkills, "、") + "。需要时按名 load_skill。"
+	}
 	language := AnswerLanguage(DefaultLanguage)
 	answerLines := slices.Collect(maps.Values(answerLanguages))
 	for section := range strings.SplitSeq(r.req.Instructions, "\n\n") {
-		if hasSkills && strings.HasPrefix(section, SkillCatalogHeading) {
-			skillCatalog = section
-		}
 		if slices.Contains(answerLines, section) {
 			language = section
 		}
@@ -1354,7 +1360,7 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 	sub := &loop{
 		parent:   &parent,
 		label:    sp.Name,
-		system:   joinPrompt(promptRules, sp.Prompt, promptSpecialistTail, skillCatalog, language),
+		system:   joinPrompt(promptRules, sp.Prompt, promptSpecialistTail, skillNote, language),
 		messages: []llm.Message{{Role: llm.RoleUser, Text: joinPrompt(in.Task, r.req.DelegateBrief, promptNow(r.e.now()))}},
 		tools:    tools,
 	}

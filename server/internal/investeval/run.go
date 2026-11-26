@@ -282,13 +282,16 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 
 	var skillTools []agent.Tool
 	var skillNotes string
+	var skillRoute *investigate.SkillRoute
 	if o.Skills != nil {
-		var err error
-		skillTools, skillNotes, err = o.Skills.Tools(ctx)
-		if err != nil {
-			r.Error = err.Error()
+		var route investigate.SkillRoute
+		var problems []error
+		skillTools, skillNotes, route, problems = investigate.CollectTools(ctx, agent.Toolbox{o.Skills}, s.Incident)
+		if len(problems) > 0 {
+			r.Error = problems[0].Error()
 			return r
 		}
+		skillRoute = &route
 	}
 
 	engine := agent.NewMemory(log)
@@ -318,7 +321,7 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 		}
 	}
 	req := investigate.NewRequest(investigate.Setup{Incident: s.Incident, Timeline: s.Timeline, Alerts: s.Alerts, TCPPrefetch: tcpPrefetch,
-		Tools: withSkills(env.tools, skillTools), Notes: skillNotes, Language: language,
+		Tools: withSkills(env.tools, skillTools), Notes: skillNotes, SkillRoute: skillRoute, Language: language,
 		Started: now(), Location: loc, Limits: limits, SiteNotes: sitenotes.Section(o.SiteNotes), Concurrent: env.concurrent})
 	req.Model, req.ModelName, req.ContextWindow, req.Reasoning = model, o.ModelName, o.ContextWindow, o.Effort
 	r.PromptHash = req.PromptHash
