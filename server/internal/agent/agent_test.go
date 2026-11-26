@@ -955,6 +955,129 @@ func TestRepeatedCallsAreIndependentOfSpecialist(t *testing.T) {
 	}
 }
 
+func TestRepeatedQueryCycles(t *testing.T) {
+	const name = "query_promql"
+	a := call(name, `{"query":"up","lookback_minutes":30}`)
+	b := call(name, `{"query":"down","lookback_minutes":30}`)
+	reordered := call(name, `{ "lookback_minutes": 30, "query": "up" }`)
+	shifted := call(name, `{"query":"up","lookback_minutes":20}`)
+	shorter := call(name, `{"query":"up","lookback_minutes":10}`)
+	pastA := call(name, `{"query":"up","start":"2020-01-01T00:00:00Z","end":"2020-01-01T01:00:00Z"}`)
+	pastB := call(name, `{"query":"down","start":"2020-01-01T00:00:00Z","end":"2020-01-01T01:00:00Z"}`)
+	var alternating [][]llm.ToolCall
+	for range 9 {
+		alternating = append(alternating, []llm.ToolCall{a}, []llm.ToolCall{b})
+	}
+	for _, tc := range []struct {
+		name      string
+		rounds    [][]llm.ToolCall
+		want      map[int]int // after this round, show this many cycles
+		changing  bool
+		past      bool
+		prefetch  bool
+		userAfter int
+	}{
+		{name: "alternating", rounds: alternating, want: map[int]int{6: 3, 10: 5, 16: 8}},
+		{name: "parallel batch ignores order and duplicates", rounds: [][]llm.ToolCall{{a, b}, {b, reordered}, {a, b, a}}, want: map[int]int{3: 3}},
+		{name: "historical batch reuse", rounds: [][]llm.ToolCall{{pastA, pastB}, {pastB, pastA}, {pastA, pastB}}, want: map[int]int{3: 3}, past: true},
+		{name: "changing window breaks the cycle", rounds: [][]llm.ToolCall{{a}, {b}, {shifted}, {b}, {shorter}, {b}}},
+		{name: "alternating content behind the same digest", rounds: alternating[:12], changing: true},
+		{name: "user steering resets the cycle", rounds: alternating[:10], want: map[int]int{10: 3}, userAfter: 4},
+		{name: "prefetch is not a model turn", rounds: [][]llm.ToolCall{{a, b}, {b, a}}, prefetch: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := NewMemory(nil)
+			steering := &Steering{}
+			c := &counter{}
+			query := tool(name, "viewer", c, "样本内容")
+			query.ReadOnly = true
+			if tc.changing {
+				var samples atomic.Int64
+				query.Run = func(_ context.Context, _ auth.User, args json.RawMessage) (ToolResult, error) {
+					if strings.Contains(string(args), `"query":"up"`) {
+						return ToolResult{Content: fmt.Sprintf("样本 %d", samples.Add(1)%2)}, nil
+					}
+					return ToolResult{Content: "固定样本"}, nil
+				}
+				query.Digest = func(string) (string, string, bool) { return "相同摘要", "", true }
+			}
+			var turns []turn
+			var callCount int
+			for i, calls := range tc.rounds {
+				next := use("", calls...)
+				if i+1 == tc.userAfter {
+					turns = append(turns, func(req llm.Request) (llm.Response, error) {
+						steering.Add("请重新确认刚才的查询")
+						return next(req)
+					})
+				} else {
+					turns = append(turns, next)
+				}
+				callCount += len(calls)
+			}
+			model := script(append(turns, say("已检查查询结果。"))...)
+			req := Request{Model: model, Tools: []Tool{query}, Steering: steering}
+			if tc.prefetch {
+				req.Prefetch = []Prefetch{{Name: name, Arguments: a.Arguments}, {Name: name, Arguments: b.Arguments}}
+				callCount += len(req.Prefetch)
+			}
+			res := mustRun(t, e, t.Context(), req)
+			if res.Status != StatusCompleted || res.ToolCalls != callCount {
+				t.Fatalf("result %+v, want %d calls", res, callCount)
+			}
+			if tc.past && c.n() != 2 {
+				t.Fatalf("historical queries ran %d times, want two original calls", c.n())
+			}
+			checkCycleReminders(t, model, 0, len(tc.rounds), tc.want)
+			for _, step := range steps(t, e, res.RunID) {
+				if step.Kind == StepTool && (step.Status != StepOK || strings.Contains(step.Result+step.FullResult, "同一组查询已重复")) {
+					t.Fatalf("tool step %+v", step)
+				}
+			}
+		})
+	}
+}
+
+func TestRepeatedQueryCyclesAreIndependentOfSpecialist(t *testing.T) {
+	a := call("query_devices", `{"name":"sw-1"}`)
+	b := call("query_devices", `{"name":"sw-2"}`)
+	model := script(
+		use("", a, b), use("", a, b),
+		use("", call(delegateToolName, `{"specialist":"network","task":"检查两台交换机"}`)),
+		use("", a, b), use("", b, a), use("", a, b), say("已检查交换机。"),
+		use("", a, b), use("", b, a), use("", a, b), say("已复核交换机。"),
+	)
+	res := mustRun(t, NewMemory(nil), t.Context(), Request{Model: model, Tools: fourTools(map[string]*counter{})})
+	if res.Status != StatusCompleted {
+		t.Fatalf("result %+v", res)
+	}
+	checkCycleReminders(t, model, 0, 2, nil)
+	checkCycleReminders(t, model, 3, 3, map[int]int{3: 3})
+	checkCycleReminders(t, model, 7, 3, map[int]int{3: 3})
+}
+
+func checkCycleReminders(t *testing.T, model *fakeModel, first, rounds int, milestones map[int]int) {
+	t.Helper()
+	var want []string
+	for round := 1; round <= rounds; round++ {
+		if n := milestones[round]; n > 0 {
+			want = append(want, fmt.Sprintf(msgRepeatedTurn, n))
+		}
+		var got []string
+		for _, message := range model.request(t, first+round).Messages {
+			if strings.Contains(message.Text, "同一组查询已重复") {
+				if message.Role != llm.RoleUser || !message.MidTurn {
+					t.Fatalf("reminder outside the platform context: %+v", message)
+				}
+				got = append(got, message.Text)
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("after query round %d: got reminders %q, want %q", round, got, want)
+		}
+	}
+}
+
 func TestToolErrorsAndPanics(t *testing.T) {
 	e := newEngine(t)
 	failing := func(name string, run func() (ToolResult, error)) Tool {

@@ -287,6 +287,7 @@ func (r *run) readResult(l *loop, call llm.ToolCall) (reply llm.Message, done *r
 		step.Status, step.Error = StepError, fmt.Sprintf("%s 的结果已经完整给出，没有更多内容可取。", in.Ref)
 	default:
 		content, summary := page(full, in.Ref, in.Offset, in.Contains, readResultBytes, r.limits.MaxResultBytes)
+		l.turnResults = append(l.turnResults, queryFingerprint(call.Name, args, content, ""))
 		step.Status, step.Summary = StepOK, summary
 		reply.Text = fmt.Sprintf(msgToolResult, step.Ref, call.Name, step.Ref, content)
 	}

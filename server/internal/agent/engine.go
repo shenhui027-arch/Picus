@@ -200,9 +200,10 @@ type run struct {
 	callerCtx context.Context // cancelled when the caller gives up
 	ctx       context.Context // callerCtx with the deadline of the run
 
-	tools           map[string]Tool     // fixed at the start, already filtered by role
-	specialistTools map[string][]string // specialist key -> tool names
-	full            map[string]string   // results whose heads were given to the model, keyed by ref
+	tools           map[string]Tool        // fixed at the start, already filtered by role
+	specialistTools map[string][]string    // specialist key -> tool names
+	full            map[string]string      // results whose heads were given to the model, keyed by ref
+	queryHashes     map[string]queryResult // original read-only results, keyed by ref for reuse
 
 	steps     []Step
 	refs      int
@@ -240,6 +241,9 @@ type loop struct {
 
 	lastCall   string // the last tool and arguments in the form sameCall gives
 	callStreak int    // consecutive occurrences of lastCall in this loop
+
+	turnResults []queryResult // successful calls and their results in the current turn
+	recentTurns []queryTurn   // completed tool turns in this loop
 
 	blankCuts    int  // turns in a row cut off at the output limit with neither text nor a call
 	textOnly     bool // a checked tool asked to finish the reply in text
@@ -316,12 +320,13 @@ func (l *loop) repeated(call llm.ToolCall) string {
 		l.lastCall, l.callStreak = key, 0
 	}
 	l.callStreak++
-	switch l.callStreak {
-	case 3, 5, 8:
+	if repeatMilestone(l.callStreak) {
 		return fmt.Sprintf(msgRepeated, l.callStreak)
 	}
 	return ""
 }
+
+func repeatMilestone(n int) bool { return n == 3 || n == 5 || n == 8 }
 
 // outcome is how a loop ended.
 type outcome struct {
@@ -367,6 +372,7 @@ func (r *run) specs(l *loop) []llm.ToolSpec {
 // tools, and search_tools is offered while there are tools left to load.
 func (r *run) loop(l *loop) outcome {
 	lastText := ""
+	turnCalls := 0
 	for {
 		if out, stopped := r.interrupted(l); stopped {
 			out.text = lastText
@@ -385,6 +391,19 @@ func (r *run) loop(l *loop) outcome {
 			}
 			return out
 		}
+		if turnCalls > 0 {
+			if reminder := l.repeatedTurn(turnCalls); reminder != "" {
+				// A separate platform message keeps the reminder out of tool evidence, including read_result.
+				last := &l.messages[len(l.messages)-1]
+				if last.Role == llm.RoleUser && last.MidTurn {
+					last.Text += "\n\n" + reminder
+				} else {
+					l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: reminder, MidTurn: true})
+				}
+			}
+		}
+		l.turnResults = l.turnResults[:0]
+		turnCalls = 0
 		specs := r.specs(l)
 		if l.textOnly {
 			specs = nil
@@ -455,6 +474,7 @@ func (r *run) loop(l *loop) outcome {
 			continue
 		}
 
+		turnCalls = len(calls)
 		echoed := slices.Clone(calls)
 		for i := range echoed {
 			if tool, ok := r.tools[echoed[i].Name]; ok && tool.RunWithSteps != nil && !json.Valid(echoed[i].Arguments) {
@@ -1110,6 +1130,15 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 	done = &result{ref: step.Ref, summary: step.Summary}
 	if step.Status != StepOK {
 		done.summary = "调用失败：" + step.Error
+	} else {
+		fingerprint := queryFingerprint(call.Name, p.args, res.Content, res.Conclusion)
+		l.turnResults = append(l.turnResults, fingerprint)
+		if p.tool.ReadOnly {
+			if r.queryHashes == nil {
+				r.queryHashes = make(map[string]queryResult)
+			}
+			r.queryHashes[step.Ref] = fingerprint
+		}
 	}
 	if err := r.end(p.idx, true); err != nil && stop == nil {
 		out := r.storeFailed(err)
