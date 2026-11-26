@@ -94,7 +94,12 @@ function PresetBriefCard({
   );
 
   const minutes = tpl.definition.trigger.interval_minutes ?? 1440;
-  const freqLabel = minutes >= 10080 ? t('templates.weekly') : t('templates.daily');
+  const freqLabel =
+    minutes >= 43200
+      ? t('templates.monthly')
+      : minutes >= 10080
+        ? t('templates.weekly')
+        : t('templates.daily');
   const stopped = existingWorkflow?.enabled === false;
 
   const enableButton = (

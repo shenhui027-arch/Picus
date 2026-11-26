@@ -389,17 +389,98 @@ it('colours the part of a line above its threshold with closed intervals and wri
     }],
   };
   const opts = { resolveSliceLabel: (key?: string, fallback?: string) => fallback ?? key ?? '' };
-  const compiled = compileChartOption(data, reportChartTheme('screen-dark'), opts);
-  const visualMap = (compiled?.option as { visualMap?: { pieces: Record<string, number>[] } }).visualMap;
+  const rtDark = reportChartTheme('screen-dark');
+  const rtLight = reportChartTheme('screen-light');
+  const compiled = compileChartOption(data, rtDark, opts);
+  const visualMap = (compiled?.option as { visualMap?: { pieces: Record<string, unknown>[] } }).visualMap;
   // ECharts builds the gradient from finite piece edges; an open-ended pair makes it throw.
   expect(visualMap?.pieces).toHaveLength(2);
   for (const piece of visualMap?.pieces ?? []) {
-    expect(Number.isFinite(piece.gt ?? piece.gte)).toBe(true);
-    expect(Number.isFinite(piece.lte)).toBe(true);
+    expect(Number.isFinite((piece.gt ?? piece.gte) as number)).toBe(true);
+    expect(Number.isFinite(piece.lte as number)).toBe(true);
   }
+  expect(visualMap?.pieces).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ lte: 0.5, color: rtDark.colors.categorical[0] }),
+      expect.objectContaining({ gt: 0.5, color: rtDark.colors.bad }),
+    ]),
+  );
+  // Series must not override visualMap with an explicit lineStyle/itemStyle color.
+  const series0 = (compiled?.option.series as Record<string, unknown>[])[0];
+  expect(series0.lineStyle).not.toHaveProperty('color');
+  expect(series0.itemStyle).toBeUndefined();
 
   const rendered = await renderSingleChartSvg(data, { ...opts, theme: 'light', width: 660, height: 250, language: 'zh-CN' });
   expect(rendered?.svg).toContain('故障时窗');
   expect(rendered?.svg).not.toContain('Incident');
   expect(rendered?.svg).not.toContain('Threshold');
+  expect(rendered?.svg).toContain('<linearGradient');
+  expect(rendered?.svg).toContain(rtLight.colors.bad);
+  expect(rendered?.svg).toContain(rtLight.colors.categorical[0]);
+});
+
+it('keeps below-threshold lines in series color, handles all-over-threshold without throwing, and keeps 30d stacked bars vertical', async () => {
+  const t0 = Date.parse('2026-11-25T19:20:00Z');
+  const opts = { resolveSliceLabel: (key?: string, fallback?: string) => fallback ?? key ?? '' };
+  const rtDark = reportChartTheme('screen-dark');
+  const rtLight = reportChartTheme('screen-light');
+
+  const belowData: ChartBlockData = {
+    kind: 'line',
+    unit: 's',
+    threshold: { ref: 't', pick: 'thr', value: 1.0, unit: 's', state: 'ok' },
+    series: [{
+      label: 'api',
+      unit: 's',
+      points: Array.from({ length: 10 }, (_, i) => [t0 + i * 60_000, 0.2 + (i % 3) * 0.05] as [number, number]),
+    }],
+  };
+  const belowCompiled = compileChartOption(belowData, rtDark, opts);
+  expect((belowCompiled?.option as { visualMap?: unknown }).visualMap).toBeUndefined();
+  expect((belowCompiled?.option.series as { lineStyle?: { color?: string } }[])[0].lineStyle?.color).toBe(
+    rtDark.colors.categorical[0],
+  );
+  const belowSvg = await renderSingleChartSvg(belowData, { ...opts, theme: 'light', width: 660, height: 250 });
+  expect(belowSvg?.svg).not.toContain(rtLight.colors.bad);
+
+  // Every point exceeding threshold still yields strictly finite closed intervals and never throws.
+  const allOverData: ChartBlockData = {
+    kind: 'line',
+    unit: 'ms',
+    threshold: { ref: 't', pick: 'thr', value: 100, unit: 'ms', state: 'ok' },
+    series: [{
+      label: 'api',
+      unit: 'ms',
+      points: Array.from({ length: 10 }, (_, i) => [t0 + i * 60_000, 150 + i * 10] as [number, number]),
+    }],
+  };
+  const allOverCompiled = compileChartOption(allOverData, rtDark, opts);
+  const vm = (allOverCompiled?.option as { visualMap?: { pieces: Record<string, unknown>[] } }).visualMap;
+  expect(vm?.pieces).toHaveLength(2);
+  for (const piece of vm?.pieces ?? []) {
+    expect(Number.isFinite((piece.gt ?? piece.gte) as number)).toBe(true);
+    expect(Number.isFinite(piece.lte as number)).toBe(true);
+  }
+  const allOverSvg = await renderSingleChartSvg(allOverData, { ...opts, theme: 'light', width: 660, height: 250 });
+  expect(allOverSvg?.svg).toContain(rtLight.colors.bad);
+
+  // 30 daily buckets in stacked_bar stay vertical unless horizontal orientation is requested.
+  const stacked30d = compileChartOption(
+    {
+      kind: 'stacked_bar',
+      unit: 'count',
+      categories: Array.from({ length: 30 }, (_, i) => ({
+        label: `11-${String(i + 1).padStart(2, '0')}`,
+        series: 'P2',
+        value: i % 3,
+        unit: 'count',
+      })),
+    },
+    rtDark,
+    opts,
+  );
+  expect(stacked30d?.option).toMatchObject({
+    xAxis: { type: 'category' },
+    yAxis: { type: 'value' },
+  });
 });

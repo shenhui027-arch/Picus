@@ -54,6 +54,7 @@ function makeCompare(
   unit: string | undefined,
   tone: ResolvedComparison['tone'],
   direction?: ResolvedComparison['direction'],
+  deltaUnit?: string,
 ): ResolvedComparison {
   return {
     kind,
@@ -62,10 +63,71 @@ function makeCompare(
     value,
     unit,
     delta,
-    delta_unit: unit,
+    delta_unit: deltaUnit ?? unit,
     direction: direction ?? (delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'),
     tone,
   };
+}
+
+const MONTHLY_TREND_COUNTS: readonly [number, number, number, number][] = [
+  [0, 0, 0, 1],
+  [0, 0, 1, 1],
+  [0, 0, 0, 1],
+  [0, 0, 1, 0],
+  [0, 1, 1, 1],
+  [0, 0, 0, 2],
+  [0, 0, 0, 0],
+  [0, 0, 1, 1],
+  [0, 0, 0, 1],
+  [0, 0, 1, 1],
+  [0, 0, 0, 0],
+  [1, 0, 1, 1],
+  [0, 0, 1, 1],
+  [0, 0, 0, 1],
+  [0, 0, 1, 0],
+  [0, 0, 0, 1],
+  [0, 0, 1, 1],
+  [0, 0, 0, 1],
+  [0, 1, 1, 1],
+  [0, 0, 1, 1],
+  [0, 0, 0, 1],
+  [0, 0, 1, 0],
+  [0, 0, 0, 1],
+  [0, 0, 1, 1],
+  [0, 0, 0, 0],
+  [0, 0, 1, 1],
+  [0, 0, 0, 1],
+  [0, 0, 1, 1],
+  [0, 0, 1, 0],
+  [0, 0, 0, 0],
+];
+
+function buildMonthlyTrendCategories() {
+  const severities: { name: string; semantic?: 'error' | 'warn' }[] = [
+    { name: 'P1', semantic: 'error' },
+    { name: 'P2', semantic: 'warn' },
+    { name: 'P3' },
+    { name: 'P4' },
+  ];
+  const categories: { label: string; series: string; value: number; unit: string; semantic?: 'error' | 'warn' }[] = [];
+  for (let dayIdx = 0; dayIdx < MONTHLY_TREND_COUNTS.length; dayIdx += 1) {
+    const dt = new Date(Date.UTC(2026, 9, 27 + dayIdx));
+    const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(dt.getUTCDate()).padStart(2, '0');
+    const label = `${mm}-${dd}`;
+    const counts = MONTHLY_TREND_COUNTS[dayIdx];
+    for (let sIdx = 0; sIdx < severities.length; sIdx += 1) {
+      const sev = severities[sIdx];
+      categories.push({
+        label,
+        series: sev.name,
+        value: counts[sIdx],
+        unit: 'count',
+        ...(sev.semantic ? { semantic: sev.semantic } : {}),
+      });
+    }
+  }
+  return categories;
 }
 
 export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunction<'reports'>): unknown {
@@ -283,6 +345,126 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
           { label: 'db-01 /data', value: 0.86, unit: 'ratio' },
           { label: 'api-node-01 /', value: 0.72, unit: 'ratio' },
           { label: 'cache-01 /var', value: 0.58, unit: 'ratio' },
+        ],
+      };
+    case 'monthly-ops-review:metrics':
+      return {
+        items: [
+          makeField(tr('pages.briefSlots.monthIncidents', 'Incidents'), 42, 'count', {
+            polarity: 'lower_better',
+            compare: makeCompare('previous', 48, -6, 'count', 'ok', 'down'),
+          }),
+          makeField(tr('pages.briefSlots.monthDetect', 'Mean time to detect'), 6.4, 'min', {
+            polarity: 'lower_better',
+            compare: makeCompare('previous', 8.2, -1.8, 'min', 'ok', 'down'),
+          }),
+          makeField(tr('pages.briefSlots.monthRecover', 'Mean time to recover'), 28.5, 'min', {
+            polarity: 'lower_better',
+            compare: makeCompare('previous', 34, -5.5, 'min', 'ok', 'down'),
+          }),
+          makeField(tr('pages.briefSlots.monthAdoption', 'AI diagnosis adoption'), 82, '%', {
+            polarity: 'higher_better',
+            compare: makeCompare('previous', 74, 8, '%', 'ok', 'up', 'pp'),
+          }),
+        ],
+      };
+    case 'monthly-ops-review:trend':
+      return {
+        kind: 'stacked_bar',
+        orientation: 'vertical',
+        unit: 'count',
+        categories: buildMonthlyTrendCategories(),
+      };
+    case 'monthly-ops-review:services':
+      return {
+        kind: 'bar',
+        orientation: 'horizontal',
+        unit: 'count',
+        categories: [
+          { label: '订单服务', value: 11, unit: 'count' },
+          { label: '支付服务', value: 9, unit: 'count' },
+          { label: '网关服务', value: 7, unit: 'count' },
+          { label: '用户服务', value: 6, unit: 'count' },
+          { label: '通知服务', value: 4, unit: 'count' },
+        ],
+      };
+    case 'monthly-ops-review:rules':
+      return {
+        kind: 'bar',
+        orientation: 'horizontal',
+        unit: 'count',
+        categories: [
+          { label: '接口 P99 延迟过高', value: 12, unit: 'count' },
+          { label: '服务 5xx 错误率突增', value: 9, unit: 'count' },
+          { label: '主机磁盘使用率超限', value: 7, unit: 'count' },
+          { label: '容器内存逼近限额', value: 5, unit: 'count' },
+          { label: '主库连接数过高', value: 4, unit: 'count' },
+        ],
+      };
+    case 'monthly-ops-review:major':
+      return {
+        columns: [
+          { key: 'title' },
+          { key: 'severity' },
+          { key: 'service' },
+          { key: 'duration_minutes' },
+          { key: 'root_cause' },
+          { key: 'postmortem' },
+        ],
+        rows: [
+          {
+            title: '订单创建接口 P99 延迟突增',
+            severity: 'P1',
+            service: '订单服务',
+            duration_minutes: 42,
+            root_cause: '下游连接池耗尽导致请求排队',
+            postmortem: 'confirmed',
+          },
+          {
+            title: '支付回调 5xx 错误率超阈值',
+            severity: 'P2',
+            service: '支付服务',
+            duration_minutes: 28,
+            root_cause: '变更后超时配置过短触发重试风暴',
+            postmortem: 'confirmed',
+          },
+          {
+            title: '网关上游健康检查间歇超时',
+            severity: 'P2',
+            service: '网关服务',
+            duration_minutes: 19,
+            root_cause: '单节点满载未及时摘流',
+            postmortem: 'draft',
+          },
+        ],
+      };
+    case 'monthly-ops-review:actions':
+      return {
+        columns: [
+          { key: 'text' },
+          { key: 'owner' },
+          { key: 'status' },
+          { key: 'incident' },
+        ],
+        rows: [
+          {
+            text: '为下游访问链路补充连接池上限告警与熔断降级',
+            owner: '值班研发',
+            status: 'done',
+            incident: '订单创建接口 P99 延迟突增',
+          },
+          {
+            text: '发布前自动校验上游与下游超时层级配置',
+            owner: '平台运维',
+            status: 'open',
+            incident: '支付回调 5xx 错误率超阈值',
+          },
+          {
+            text: '在网关层增加慢节点自动摘除与半开探测',
+            owner: '基础设施组',
+            status: 'open',
+            incident: '网关上游健康检查间歇超时',
+          },
         ],
       };
     case 'scheduled-inspection:summary':

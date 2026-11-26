@@ -202,6 +202,20 @@ function resolveThreshold(data: ChartBlockData): number | null {
   return null;
 }
 
+/** Validates an optional Grafana Explore link on chart data before rendering it as an anchor. */
+export function safeExploreUrl(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
 const valueAxisInterval = (unit?: string) => (unit?.trim() === 'count' ? 1 : undefined);
 
 /** Infers the sampling step from positive median timestamp deltas across series points. */
@@ -753,18 +767,23 @@ function buildLineOrAreaOption(
     const hasOverThreshold =
       vis.axis === 0 &&
       thresholdVal !== null &&
-      s.points.some(([, v]) => typeof v === 'number' && v > thresholdVal);
-    if (hasOverThreshold && thresholdVal !== null && !isSparse) {
+      s.points.some(([, v]) => typeof v === 'number' && Number.isFinite(v) && v > thresholdVal);
+    const useThresholdVisualMap = hasOverThreshold && thresholdVal !== null && !isSparse;
+    if (useThresholdVisualMap && thresholdVal !== null) {
+      const hiRaw = Math.max(vis.maxValue ?? thresholdVal, thresholdVal);
+      const loRaw = Math.min(vis.minValue ?? thresholdVal, thresholdVal);
+      const spanPad = Math.max(1e-6, (hiRaw - loRaw) * 0.05, Math.abs(thresholdVal) * 0.05);
       visualMaps.push({
         show: false,
         type: 'piecewise',
         dimension: 1,
         seriesIndex: idx,
-        // Both pieces are closed intervals: ECharts builds the line gradient from finite piece
-        // edges and throws when every piece is open-ended.
+        outOfRange: { color: vis.color },
+        // Both pieces are closed finite intervals: ECharts builds the line gradient from finite
+        // piece edges and throws when every piece is open-ended (#496).
         pieces: [
-          { gt: thresholdVal, lte: Math.max(vis.maxValue ?? thresholdVal, thresholdVal) + 1, color: rt.colors.bad },
-          { gte: Math.min(vis.minValue ?? thresholdVal, thresholdVal) - 1, lte: thresholdVal, color: vis.color },
+          { gte: loRaw - spanPad, lte: thresholdVal, color: vis.color },
+          { gt: thresholdVal, lte: hiRaw + spanPad, color: rt.colors.bad },
         ],
       });
     }
@@ -829,6 +848,9 @@ function buildLineOrAreaOption(
     const markArea = markAreaData.length > 0 ? { silent: true, data: markAreaData } : undefined;
 
     const showPeak = peakSeriesIndexByAxis.get(vis.axis) === idx && vis.maxValue !== null && vis.maxAt !== null;
+    const peakOverThreshold =
+      showPeak && vis.axis === 0 && thresholdVal !== null && vis.maxValue !== null && vis.maxValue > thresholdVal;
+    const peakColor = peakOverThreshold ? rt.colors.bad : vis.color;
     const peakRatio = showPeak && spanMs > 0 ? (vis.maxAt! - winStart) / spanMs : 0.5;
     const peakAlign: 'left' | 'center' | 'right' =
       peakRatio < 0.18 ? 'left' : peakRatio > 0.82 ? 'right' : 'center';
@@ -837,14 +859,14 @@ function buildLineOrAreaOption(
           silent: true,
           symbol: 'circle',
           symbolSize: 6,
-          itemStyle: { color: vis.color },
+          itemStyle: { color: peakColor },
           label: {
             show: true,
             position: 'top' as const,
             align: peakAlign,
             distance: 5,
             formatter: () => safeRichText(formatScaledValue(vis.maxValue!, scale, true)),
-            color: vis.color,
+            color: peakColor,
             fontFamily: rt.fontFamily,
             fontSize: rt.fontSize.annotation,
             fontWeight: 600,
@@ -856,7 +878,11 @@ function buildLineOrAreaOption(
     if (isSparse) {
       const validPts = s.points
         .filter((pt): pt is [number, number] => typeof pt[1] === 'number' && Number.isFinite(pt[1]))
-        .map(([ts, v]) => [ts, v]);
+        .map(([ts, v]) =>
+          vis.axis === 0 && thresholdVal !== null && v > thresholdVal
+            ? { value: [ts, v], itemStyle: { color: rt.colors.bad } }
+            : [ts, v],
+        );
       return {
         name: vis.name,
         type: 'scatter' as const,
@@ -895,14 +921,20 @@ function buildLineOrAreaOption(
       symbolSize: isSlide ? 6 : 4,
       smooth: false,
       connectNulls: false,
-      lineStyle: {
-        width: rt.line.width,
-        color: vis.color,
-        type: vis.dash,
-      },
-      itemStyle: { color: vis.color },
+      // Omit explicit lineStyle/itemStyle/areaStyle colors when visualMap is active so ECharts
+      // applies the piecewise threshold gradient instead of overriding it with the series color.
+      lineStyle: useThresholdVisualMap
+        ? { width: rt.line.width, type: vis.dash }
+        : {
+            width: rt.line.width,
+            color: vis.color,
+            type: vis.dash,
+          },
+      itemStyle: useThresholdVisualMap ? undefined : { color: vis.color },
       areaStyle: filled
-        ? { color: vis.color, opacity: rt.line.areaOpacity }
+        ? useThresholdVisualMap
+          ? { opacity: rt.line.areaOpacity }
+          : { color: vis.color, opacity: rt.line.areaOpacity }
         : undefined,
       endLabel: useEndLabel
         ? {
@@ -951,7 +983,7 @@ function buildLineOrAreaOption(
       : undefined,
     option: {
       animation: isStatic ? false : undefined,
-      color: rt.colors.categorical,
+      color: visuals.length > 0 ? visuals.map(v => v.color) : rt.colors.categorical,
       tooltip: isStatic
         ? { show: false }
         : {
@@ -1064,7 +1096,9 @@ function buildBarOption(
 
   const unit = data.unit || rows[0]?.unit || '';
   const scale = pickScale(allValues, unit);
-  const horizontal = data.orientation === 'horizontal' || data.palette === 'rank' || labels.length > 8;
+  const horizontal =
+    data.orientation === 'horizontal' ||
+    (data.orientation !== 'vertical' && !stacked && (data.palette === 'rank' || labels.length > 8));
   const highlightIds = new Set(data.highlight?.ids ?? []);
   const thresholdVal = resolveThreshold(data);
   const showLegend = seriesNames.length > 1;

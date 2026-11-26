@@ -195,6 +195,12 @@ export const TEMPLATE_SECTIONS: Record<string, SectionSpec[]> = {
     { number: '2', titleKey: 'doc.sections.resourceWaterline', blockKeys: ['waterline'] },
     { number: '3', titleKey: 'doc.sections.serviceHealth', blockKeys: ['services'] },
   ],
+  'monthly-ops-review': [
+    { number: '1', titleKey: 'doc.sections.monthlyTrend', blockKeys: ['trend'] },
+    { number: '2', titleKey: 'doc.sections.monthlyHotspots', blockKeys: ['services', 'rules'] },
+    { number: '3', titleKey: 'doc.sections.majorIncidents', blockKeys: ['major'] },
+    { number: '4', titleKey: 'doc.sections.improvementTracking', blockKeys: ['actions'] },
+  ],
   'scheduled-inspection': [
     { number: '1', titleKey: 'doc.sections.inspectionChanges', blockKeys: ['changes'] },
     { number: '2', titleKey: 'doc.sections.inspectionSummary', blockKeys: ['score', 'distribution'] },
@@ -673,6 +679,7 @@ function inferTemplateKey(snapshot: PageSnapshotExt, explicitKey: string): strin
   if (keys.has('memory') && keys.has('identity')) return 'pod-oom-restart';
   if (keys.has('levels') && keys.has('patterns')) return 'log-surge-analysis';
   if (keys.has('incidents') && keys.has('waterline')) return 'daily-health-brief';
+  if (keys.has('trend') && (keys.has('rules') || keys.has('major'))) return 'monthly-ops-review';
   if (keys.has('score') && keys.has('checks')) return 'scheduled-inspection';
   if (keys.has('hosts') && keys.has('forecast')) return 'capacity-forecast';
   if (keys.has('waterline') && keys.has('trend')) return 'capacity-waterline';
@@ -865,7 +872,9 @@ function deriveReportNo(snapshot: PageSnapshotExt, resolvedKey: string, generate
       ? 'INC'
       : resolvedKey === 'daily-health-brief'
         ? 'DLY'
-        : resolvedKey === 'scheduled-inspection'
+        : resolvedKey === 'monthly-ops-review'
+          ? 'MTH'
+          : resolvedKey === 'scheduled-inspection'
           ? 'INS'
           : resolvedKey === 'capacity-forecast' || resolvedKey === 'capacity-waterline'
             ? 'CAP'
