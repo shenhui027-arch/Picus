@@ -913,7 +913,8 @@ function buildKpis(
       const peak = items.find(i => i.pick === 'series.max');
       const avg = items.find(i => i.pick === 'series.avg');
       const delta = items.find(i => i.pick === 'series.delta');
-      const label = last.label || block.title || t.tr('blocks.defaultTitle.stats');
+      // The series is the subject; "latest" is only which point of it the number is.
+      const label = block.title || last.label || t.tr('blocks.defaultTitle.stats');
       const missing = last.state === 'missing' || last.value === null || last.value === undefined;
       const value = missing ? '—' : formatDocMetric(last.value, last.unit, t.isEn);
       let compare = t.tr('doc.kpi.compareNone');

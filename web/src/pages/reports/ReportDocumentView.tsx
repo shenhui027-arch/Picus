@@ -648,7 +648,7 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
                       <tr>
                         <th className="report-doc-id-col">{t('doc.appendix.colId')}</th>
                         <th className="report-doc-status-col">
-                          {app.letter === 'B' ? t('doc.appendix.colStatus') : t('doc.appendix.colSource')}
+                          {app.letter === 'B' ? t('doc.appendix.colStatus') : t('doc.appendix.colItem')}
                         </th>
                         <th>{app.letter === 'B' ? t('doc.appendix.colFinding') : t('doc.appendix.colDetail')}</th>
                       </tr>
