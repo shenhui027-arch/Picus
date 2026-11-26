@@ -70,6 +70,40 @@ function makeCompare(
 
 export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunction<'reports'>): unknown {
   const tr = (key: string, fallback: string) => (t ? t(key, { defaultValue: fallback }) : fallback);
+  if (blk.type === 'chart' && (tplKey === 'error-latency-dual-axis' || blk.key === 'signals')) {
+    return {
+      kind: 'line',
+      palette: 'signals',
+      axis_units: ['ratio', 'ms'],
+      series: [
+        {
+          label: 'order-api (%)',
+          unit: 'ratio',
+          axis: 0,
+          semantic: 'error',
+          points: [
+            [tsAt(0), 0.004],
+            [tsAt(5), 0.008],
+            [tsAt(10), 0.048],
+            [tsAt(15), 0.032],
+            [tsAt(20), 0.012],
+          ],
+        },
+        {
+          label: 'order-api (ms)',
+          unit: 'ms',
+          axis: 1,
+          points: [
+            [tsAt(0), 120],
+            [tsAt(5), 185],
+            [tsAt(10), 640],
+            [tsAt(15), 420],
+            [tsAt(20), 210],
+          ],
+        },
+      ],
+    };
+  }
   const canonicalKey = canonicalTemplateKey(tplKey);
   const k = `${canonicalKey}:${blk.key}`;
 
@@ -728,7 +762,6 @@ export function buildTemplateSnapshot(
     header: {
       title,
       summary,
-      status: showExample ? 'done' : 'missing',
     },
     blocks,
     sources: [],

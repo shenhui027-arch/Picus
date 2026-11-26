@@ -87,15 +87,6 @@ const colSpanClass: Record<number, string> = {
   4: '@[720px]/dash:col-span-4',
 };
 
-const isMissingChart = (block: ResolvedBlock) => block.type === 'chart' && block.state === 'missing';
-
-function isCompactEmptyRanking(block: ResolvedBlock): boolean {
-  if (block.type !== 'ranking' || block.fold || block.state === 'missing' || !block.data) return false;
-  const data = (block.data ?? {}) as RankingBlockData;
-  if (data.verdict === 'no_anomaly') return true;
-  return (data.items?.length ?? 0) === 0 && !(data.ambiguous_scope?.length) && data.verdict !== 'insufficient_baseline';
-}
-
 function getEmptyBlockNotice(
   block: ResolvedBlock,
   t: (key: string) => string,
@@ -180,13 +171,16 @@ function fitRowSpans(row: ResolvedBlock[]): number[] {
 }
 
 /** Packs blocks into 12-column rows and expands sparse rows so panels align without trailing gaps. */
-function packDashboardBlocks(blocks: ResolvedBlock[]): { block: ResolvedBlock; span: number; stretch: boolean }[] {
+function packDashboardBlocks(
+  blocks: ResolvedBlock[],
+  emptyBlockKeys?: ReadonlySet<string>,
+): { block: ResolvedBlock; span: number; stretch: boolean }[] {
   const rows: ResolvedBlock[][] = [];
   let current: ResolvedBlock[] = [];
   let sum = 0;
 
   for (const block of blocks) {
-    const cols = isMissingChart(block) || isCompactEmptyRanking(block) ? 12 : widthCols[block.width] ?? 12;
+    const cols = emptyBlockKeys?.has(block.key) ? 12 : widthCols[block.width] ?? 12;
     if (current.length > 0 && sum + cols > 12) {
       rows.push(current);
       current = [block];
@@ -207,7 +201,8 @@ function packDashboardBlocks(blocks: ResolvedBlock[]): { block: ResolvedBlock; s
   for (const row of rows) {
     const spans = fitRowSpans(row);
     const stretch =
-      row.length >= 2 && row.every(b => b.type === 'chart' || b.type === 'sparkline');
+      row.length >= 2 &&
+      row.every(b => !emptyBlockKeys?.has(b.key) && (b.type === 'chart' || b.type === 'sparkline'));
     row.forEach((block, idx) => {
       packed.push({ block, span: spans[idx] ?? 12, stretch });
     });
@@ -480,29 +475,21 @@ export function PageBlockCard({
 
   const heading = block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
   const titleInterpolations = block.title_key ? undefined : block.interpolations;
-  if (isMissingChart(block)) {
+  const emptyNotice = !block.fold ? getEmptyBlockNotice(block, t, tInv) : null;
+  if (emptyNotice) {
     return (
-      <p className={cx('m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 px-0.5 text-[13px] leading-5 text-muted', colClass)}>
+      <section
+        aria-label={heading}
+        data-block-type={block.type}
+        data-block-key={block.key}
+        className={cx('flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 px-0.5 text-[13px] leading-5 text-muted', colClass)}
+      >
         <span className="font-medium text-fg/85">
           <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
         </span>
-        <span>{t('blocks.missingData')}</span>
-      </p>
-    );
-  }
-  if (isCompactEmptyRanking(block)) {
-    const rankData = (block.data ?? {}) as RankingBlockData;
-    const message = rankData.verdict === 'no_anomaly'
-      ? tInv('noAnomaly')
-      : rankData.verdict === undefined ? t('blocks.missingData') : tInv('noCandidates');
-    return (
-      <p className={cx('m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 px-0.5 text-[13px] leading-5 text-muted', colClass)}>
-        <span className="font-medium text-fg/85">
-          <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
-        </span>
-        <span>{message}</span>
+        <span>{emptyNotice}</span>
         <RefChips refs={block.refs} />
-      </p>
+      </section>
     );
   }
   const folded = Boolean(block.fold) && !staticMode;
@@ -801,7 +788,7 @@ export function PageView({
   onInspectRef?: (ref: string) => void;
   className?: string;
 }) {
-  const { t, i18n } = useTranslation('reports');
+  const { t } = useTranslation('reports');
   const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca', useSuspense: false });
   const { resolveLabel } = usePageLabels();
   const toolLabel = useEvidenceToolLabel();
@@ -1084,22 +1071,17 @@ export function PageView({
     return { topStats: extracted, restBlocks: remainder, seriesColorMap: colorMap, seriesPointsMap: pointsMap };
   }, [bodyBlocks]);
 
-  const { nonEmptyBlocks, emptyNotices } = useMemo(() => {
-    const keep: ResolvedBlock[] = [];
-    const notices: { block: ResolvedBlock; heading: string; message: string }[] = [];
+  const emptyBlockKeys = useMemo(() => {
+    const keys = new Set<string>();
     for (const block of restBlocks) {
-      const notice = !block.fold ? getEmptyBlockNotice(block, t, tInv) : null;
-      if (notice) {
-        const heading = block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
-        notices.push({ block, heading, message: notice });
-      } else {
-        keep.push(block);
+      if (!block.fold && getEmptyBlockNotice(block, t, tInv)) {
+        keys.add(block.key);
       }
     }
-    return { nonEmptyBlocks: keep, emptyNotices: notices };
+    return keys;
   }, [restBlocks, t, tInv]);
 
-  const packedBlocks = useMemo(() => packDashboardBlocks(nonEmptyBlocks), [nonEmptyBlocks]);
+  const packedBlocks = useMemo(() => packDashboardBlocks(restBlocks, emptyBlockKeys), [restBlocks, emptyBlockKeys]);
   const hasHeaderContent = Boolean(
     headerTitle ||
       headerSummary ||
@@ -1134,8 +1116,6 @@ export function PageView({
         : status === 'rejected'
           ? 'bg-dim'
           : 'bg-accent-fg';
-
-  const colon = (i18n.resolvedLanguage ?? i18n.language ?? '').startsWith('zh') ? '：' : ': ';
 
   return (
     <PageRenderContext.Provider value={contextValue}>
@@ -1457,18 +1437,6 @@ export function PageView({
                 stretch={stretch}
                 openRequest={openRequests.get(block.key)}
               />
-            ))}
-          </div>
-        )}
-
-        {emptyNotices.length > 0 && (
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-0.5 text-[13px] leading-5 text-muted">
-            {emptyNotices.map(({ block, heading, message }) => (
-              <span key={block.key} className="inline-flex items-baseline">
-                <span className="font-medium text-fg/85">{`${heading}${colon}`}</span>
-                <span>{message}</span>
-                <RefChips refs={block.refs} />
-              </span>
             ))}
           </div>
         )}

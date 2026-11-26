@@ -154,10 +154,10 @@
         "checkLag": "主從複製延遲低於 50 ms",
         "checkBudget": "錯誤預算餘量檢查",
         "actionInspect": "檢查連線池佔用與活躍會話",
-        "findingRootLogin": "服務組態允許高權限遠端登入",
+        "findingRootLogin": "服務配置允許高權限遠端登入",
         "findingPrivEsc": "存在未受限的提權規則",
-        "findingWritable": "服務單元目錄存在全域可寫權限",
-        "logTimeout": "連線後端節點逾時（5432）",
+        "findingWritable": "服務單元目錄存在全域性可寫權限",
+        "logTimeout": "連線後端節點超時（5432）",
         "logRetry": "退避重試 200 ms（第 2 次）"
       }
     },

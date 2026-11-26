@@ -12,6 +12,7 @@ import {
   Terminal,
   XCircle,
 } from 'lucide-react';
+import type { TFunction } from 'i18next';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -76,13 +77,6 @@ export function isSeriesRollupItems(items?: ResolvedField[]): boolean {
   return hasLast && hasRollup;
 }
 
-function deltaToneClass(value: number, polarity?: string): string {
-  if (value === 0) return 'text-muted';
-  if (polarity === 'lower_better') return value > 0 ? 'text-bad' : 'text-ok';
-  if (polarity === 'higher_better') return value > 0 ? 'text-ok' : 'text-bad';
-  return 'text-info';
-}
-
 function compareToneClass(tone?: string): string {
   if (tone === 'bad') return 'text-bad';
   if (tone === 'ok') return 'text-ok';
@@ -93,7 +87,7 @@ function formatCompareLine(
   item: ResolvedField,
   compare: ResolvedComparison,
   resolveLabel: (key?: string, fallback?: string, params?: Record<string, unknown>) => string,
-  t: (key: string, params?: Record<string, unknown>) => string,
+  t: TFunction<'reports'>,
 ): { text: string; toneClass: string } {
   const targetName = resolveLabel(compare.label_key, compare.kind) || compare.kind;
   const targetVal = formatMetricValue(compare.value, compare.unit || item.unit);
@@ -147,7 +141,7 @@ function formatKpiScopeLine(
   period: { start: string; end: string } | undefined,
   subject: ResolvedBlock['subject'] | undefined,
   timezone: string | undefined,
-  t: (key: string) => string,
+  t: TFunction<'reports'>,
 ): string {
   const meta = item.ref ? sources.get(item.ref)?.meta : undefined;
   const metaWin = formatCompactWindow(meta?.window_start, meta?.window_end, timezone);
@@ -220,13 +214,19 @@ export function SeriesMetricCard({
     ? formatCompareLine(last, last.compare, resolveLabel, t)
     : null;
 
-  const secondaryParts = secondary
-    .map(item => {
+  const secondaryEntries = secondary
+    .map((item, idx) => {
       const lbl = resolveLabel(item.label_key, item.label, item.label_params) || item.pick;
       const val = fieldDisplay(item, '—');
-      return val.missing ? null : `${lbl} ${val.text}`;
+      return val.missing
+        ? null
+        : {
+            key: `${item.label_key ?? item.label ?? item.pick}-${idx}`,
+            label: lbl,
+            value: val.text,
+          };
     })
-    .filter((v): v is string => Boolean(v));
+    .filter((v): v is { key: string; label: string; value: string } => Boolean(v));
 
   const valueColorClass = lastMissing
     ? 'text-dim'
@@ -278,10 +278,15 @@ export function SeriesMetricCard({
         <p className={cx('m-0 truncate text-[12px] font-medium leading-4 tabular-nums lining-nums', compareInfo.toneClass)}>
           {compareInfo.text}
         </p>
-      ) : secondaryParts.length > 0 ? (
-        <p className="m-0 truncate text-[12px] leading-4 text-muted tabular-nums lining-nums">
-          {secondaryParts.join(' · ')}
-        </p>
+      ) : secondaryEntries.length > 0 ? (
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[12px] leading-4 tabular-nums lining-nums">
+          {secondaryEntries.map(entry => (
+            <span key={entry.key} className="inline-flex items-baseline gap-1">
+              <span className="text-dim">{entry.label}</span>
+              <span className="font-medium text-muted">{entry.value}</span>
+            </span>
+          ))}
+        </div>
       ) : (
         <p className="m-0 truncate text-[12px] leading-4 text-dim">{t('doc.kpi.compareNone')}</p>
       )}

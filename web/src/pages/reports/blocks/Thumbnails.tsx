@@ -1,9 +1,11 @@
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import { formatMetricValue, splitMetricValue } from '../format';
 import { usePageLabels } from '../labels';
 import type {
   CalloutBlockData,
   ChartBlockData,
+  ChartKind,
   ChecklistBlockData,
   ComparisonBlockData,
   CoverBlock,
@@ -14,7 +16,6 @@ import type {
   RcaCandidateItem,
   ResolvedBlock,
   ScorecardBlockData,
-  SparklineBlockData,
   StatsBlockData,
   TableBlockData,
   TextBlockData,
@@ -153,6 +154,30 @@ function isValueRankingItem(item: RcaCandidateItem | ValueRankingItem): item is 
   return 'value' in item && typeof item.value === 'number';
 }
 
+function resolveChartKind(block: ResolvedBlock | CoverBlock, raw: ChartBlockData): ChartKind {
+  const candidate = raw.kind ?? ('kind' in block ? block.kind : undefined);
+  switch (candidate) {
+    case 'line':
+    case 'area':
+    case 'bar':
+    case 'stacked_bar':
+    case 'pie':
+    case 'donut':
+    case 'heatmap':
+    case 'gauge':
+    case 'progress':
+    case 'scatter':
+    case 'sankey':
+      return candidate;
+  }
+  if ((raw.categories?.length ?? 0) > 0) return 'bar';
+  if ((raw.slices?.length ?? 0) > 0) return 'donut';
+  if (raw.field) return 'gauge';
+  if ((raw.links?.length ?? 0) > 0) return 'sankey';
+  if ((raw.points?.length ?? 0) > 0) return 'heatmap';
+  return 'line';
+}
+
 function CoverMiniVisual({ block }: { block: ResolvedBlock | CoverBlock }) {
   const { t } = useTranslation('reports');
   const { resolveLabel, resolveTimelineEvent } = usePageLabels();
@@ -160,19 +185,24 @@ function CoverMiniVisual({ block }: { block: ResolvedBlock | CoverBlock }) {
   if (!data) return null;
 
   if (block.type === 'chart') {
+    const rawChart = data as ChartBlockData;
+    const chartData: ChartBlockData = {
+      ...rawChart,
+      kind: resolveChartKind(block, rawChart),
+    };
     return (
       <div className="max-h-[104px] overflow-hidden">
-        <PreviewChartSvg data={data as ChartBlockData} compact />
+        <PreviewChartSvg data={chartData} compact />
       </div>
     );
   }
 
   if (block.type === 'sparkline') {
-    const sp = data as SparklineBlockData;
+    const sp = data as ChartBlockData;
     const chartData: ChartBlockData = {
+      ...sp,
       kind: 'line',
       series: sp.series ?? [],
-      unit: sp.unit,
     };
     return (
       <div className="max-h-[104px] overflow-hidden">
@@ -418,10 +448,10 @@ export function CoverPreview({
   cover,
   title,
   titleKey,
+  titleTo,
   summary,
   summaryKey,
   object,
-  path,
   templateLabel,
   partial,
   kind,
@@ -431,6 +461,7 @@ export function CoverPreview({
   cover?: CoverBlock[] | null;
   title?: string;
   titleKey?: string;
+  titleTo?: string;
   summary?: string;
   summaryKey?: string;
   object?: string;
@@ -460,7 +491,9 @@ export function CoverPreview({
   const resolvedSummary = cleanCoverSummary(rawSummary);
 
   const { conclusion, primaryVisual } = pickCoverBlocks(snapshot, cover);
-  const headlineNote = conclusion || resolvedSummary;
+  const note = conclusion || resolvedSummary;
+  // Investigation reports often repeat the headline as the summary; show it once.
+  const headlineNote = note && note.trim() !== resolvedTitle.trim() ? note : '';
 
   const eyebrowParts = [
     kind ? t(`kinds.${kind}`, { defaultValue: '' }) : '',
@@ -468,7 +501,6 @@ export function CoverPreview({
     object && object !== resolvedTitle ? object : '',
   ].filter((part, idx, arr) => Boolean(part) && arr.indexOf(part) === idx);
 
-  const showPath = path && path !== object && !eyebrowParts.includes(path);
 
   return (
     <div className="relative flex min-h-[196px] w-full flex-col justify-between gap-3 bg-panel-2 p-3.5 text-left">
@@ -477,7 +509,6 @@ export function CoverPreview({
           <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] leading-[15px]">
             <div className="flex min-w-0 items-center gap-1.5 truncate text-dim">
               {eyebrowParts.length > 0 && <span className="truncate">{eyebrowParts.join(' · ')}</span>}
-              {showPath && <span className="truncate text-dim">{path}</span>}
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               {example && (
@@ -495,7 +526,16 @@ export function CoverPreview({
         )}
 
         <h3 className="m-0 line-clamp-2 text-[14px] font-semibold leading-[20px] text-fg">
-          {resolvedTitle}
+          {titleTo ? (
+            <Link
+              to={titleTo}
+              className="text-inherit no-underline transition-colors hover:text-accent-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 after:absolute after:inset-0"
+            >
+              {resolvedTitle}
+            </Link>
+          ) : (
+            resolvedTitle
+          )}
         </h3>
 
         {headlineNote && (

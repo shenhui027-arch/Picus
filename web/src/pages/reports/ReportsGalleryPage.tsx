@@ -109,27 +109,23 @@ function GalleryCard({
         'transition-[border-color,box-shadow] motion-fast hover:border-line-strong hover:shadow-[0_10px_28px_-14px_rgba(0,0,0,0.7)] motion-reduce:transition-none',
       )}
     >
-      <Link
-        to={detailPath}
-        className="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
-      >
-        <CoverPreview
-          cover={item.cover}
-          title={title}
-          titleKey={item.title_key}
-          summary={summary}
-          summaryKey={item.summary_key}
-          object={item.object}
-          path={item.path}
-          templateLabel={
-            resolveLabel(item.template_title_key, item.template_title) ||
-            (item.template_key ? t(`templates.titles.${item.template_key}`, { defaultValue: '' }) : '')
-          }
-          partial={item.partial}
-          status={item.status}
-          kind={item.kind}
-        />
-      </Link>
+      <CoverPreview
+        cover={item.cover}
+        title={title}
+        titleKey={item.title_key}
+        titleTo={detailPath}
+        summary={summary}
+        summaryKey={item.summary_key}
+        object={item.object}
+        path={item.path}
+        templateLabel={
+          resolveLabel(item.template_title_key, item.template_title) ||
+          (item.template_key ? t(`templates.titles.${item.template_key}`, { defaultValue: '' }) : '')
+        }
+        partial={item.partial}
+        status={item.status}
+        kind={item.kind}
+      />
 
       <div className="flex flex-1 flex-col justify-end border-t border-line bg-panel px-3.5 py-2.5">
         <div className="flex items-center justify-between gap-2">

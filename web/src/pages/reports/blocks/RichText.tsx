@@ -134,7 +134,7 @@ function RefBadge({
   if (onInspect) {
     return (
       <Tooltip content={tooltip}>
-        <button type="button" onClick={() => onInspect(refId)} className={cx(badgeClass, 'cursor-pointer')}>
+        <button type="button" aria-label={refId} onClick={() => onInspect(refId)} className={cx(badgeClass, 'cursor-pointer')}>
           {display}
         </button>
       </Tooltip>
@@ -142,7 +142,7 @@ function RefBadge({
   }
   return (
     <Tooltip content={tooltip}>
-      <span tabIndex={0} className={badgeClass}>
+      <span tabIndex={0} aria-label={refId} className={badgeClass}>
         {display}
       </span>
     </Tooltip>
