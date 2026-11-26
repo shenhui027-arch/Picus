@@ -10,10 +10,10 @@ import { describeError, useVersionExport } from './api';
 import { localizeSnapshotBlocks } from './blocks/PageView';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import { downloadOfflineHtml } from './exportHtml';
-import { cleanReportConclusion, usePageLabels } from './labels';
-import { coverPreviewChartSize, coverPreviewKey, paginateSlides, slideChartSize } from './paginateSlides';
+import { usePageLabels } from './labels';
+import { buildDeck } from './reportDeck';
+import { buildVersionExportDoc } from './reportDoc';
 import { ReportExportDocument } from './ReportExportDocument';
-import type { ResolvedBlock } from './types';
 
 function PrintSkeleton() {
   return (
@@ -40,7 +40,7 @@ export function ReportPrintView({
   backTo: string;
   initialLayout?: 'slides' | 'document';
 }) {
-  const { t } = useTranslation('reports');
+  const { t, i18n } = useTranslation('reports');
   const { resolveLabel, resolveSliceLabel } = usePageLabels();
   const queryClient = useQueryClient();
   const exportQuery = useVersionExport(pageId, version);
@@ -69,49 +69,28 @@ export function ReportPrintView({
   }, [layout]);
 
   const exportData = exportQuery.data;
-  const slideChartPlan = useMemo(() => {
+  const deckChartSizes = useMemo(() => {
     const sizes = new Map<string, { width: number; height?: number }>();
-    const extraCharts: { key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean }[] = [];
-    if (!exportData || layout !== 'slides') return { sizes, extraCharts };
-    const localized = localizeSnapshotBlocks(
-      exportData.snapshot.blocks ?? [],
-      exportData.snapshot.warnings,
-      resolveLabel,
-      t,
-    );
-    const title =
-      resolveLabel(exportData.snapshot.header.title_key, exportData.snapshot.header.title) ||
-      t('detail.loadingTitle', { id: exportData.id });
-    const slides = paginateSlides(exportData.snapshot, localized, {
-      title,
-      titleFallback: t('detail.loadingTitle', { id: exportData.id }),
-      appendixTitle: t('export.appendixTitle'),
-      partLabel: (part, total) => t('export.partOfTotal', { part, total }),
-      cleanText: raw => cleanReportConclusion(raw, exportData.snapshot.warnings),
-      resolveLabel,
-      defaultBlockTitle: block =>
-        block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type }),
-    });
-    const coverPreview = slides[0]?.cover?.previewBlock;
-    if (coverPreview?.type === 'chart') {
-      const size = coverPreviewChartSize(slides[0].blocks.length > 0);
-      extraCharts.push({
-        key: coverPreviewKey(coverPreview.key),
-        block: coverPreview,
-        width: size.width,
-        height: size.height,
-        compact: true,
-      });
-    }
-    for (const slide of slides) {
-      slide.blocks.forEach((block, idx) => {
-        if (block.type === 'chart') {
-          sizes.set(block.key, slideChartSize(slide, idx));
+    if (!exportData || layout !== 'slides') return sizes;
+    const lang = exportData.language || i18n.resolvedLanguage || i18n.language || 'zh-CN';
+    const doc = buildVersionExportDoc(exportData, lang);
+    const deck = buildDeck(doc, lang);
+    for (const page of deck.pages) {
+      if (page.kind !== 'figure') continue;
+      const isPair = page.figures.length >= 2;
+      const size = isPair
+        ? { width: 556, height: 310 }
+        : page.notes.length > 0
+          ? { width: 760, height: 360 }
+          : { width: 1120, height: 380 };
+      for (const fig of page.figures) {
+        if (fig.block.type === 'chart') {
+          sizes.set(fig.block.key, size);
         }
-      });
+      }
     }
-    return { sizes, extraCharts };
-  }, [exportData, layout, resolveLabel, t]);
+    return sizes;
+  }, [exportData, i18n.language, i18n.resolvedLanguage, layout]);
 
   useEffect(() => {
     if (!exportData) {
@@ -136,11 +115,10 @@ export function ReportPrintView({
           resolveSliceLabel,
           sizeForBlock: block =>
             layout === 'slides'
-              ? slideChartPlan.sizes.get(block.key) ?? { width: 1120, height: 360 }
+              ? deckChartSizes.get(block.key) ?? { width: 1120, height: 380 }
               : block.width === 'half'
                 ? { width: 320, height: 196 }
                 : { width: 660, height: 250 },
-          extraCharts: slideChartPlan.extraCharts,
         }),
       )
       .then(map => {
@@ -155,7 +133,7 @@ export function ReportPrintView({
     return () => {
       cancelled = true;
     };
-  }, [slideChartPlan, exportData, layout, resolveLabel, resolveSliceLabel, t]);
+  }, [deckChartSizes, exportData, layout, resolveLabel, resolveSliceLabel, t]);
 
   const handleDownloadHtml = async () => {
     if (!exportQuery.data || downloadingHtml) return;
@@ -176,7 +154,6 @@ export function ReportPrintView({
 
   return (
     <div className="report-print-overlay fixed inset-0 z-40 overflow-y-auto bg-bg print:static print:inset-auto print:z-auto print:overflow-visible print:bg-white">
-      {layout === 'slides' && <style>{'@page { size: 1280px 720px; margin: 0; }'}</style>}
 
       <div className="sticky top-0 z-10 border-b border-line bg-panel/95 px-4 py-2.5 backdrop-blur md:px-7 print:hidden">
         <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-2">

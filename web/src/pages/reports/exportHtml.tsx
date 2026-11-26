@@ -6,12 +6,12 @@ import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
 import { localizeSnapshotBlocks } from './blocks/PageView';
 import exportStylesCss from './exportStyles.css?raw';
-import { cleanReportConclusion, formatReportLabelParams } from './labels';
-import { coverPreviewChartSize, coverPreviewKey, paginateSlides, slideChartSize } from './paginateSlides';
+import { formatReportLabelParams } from './labels';
 import printCss from './print.css?raw';
+import { buildDeck } from './reportDeck';
 import { buildVersionExportDoc, type ReportDoc } from './reportDoc';
 import { ReportExportDocument } from './ReportExportDocument';
-import type { ResolvedBlock, VersionExport } from './types';
+import type { VersionExport } from './types';
 
 function escapeHtml(raw: string): string {
   return raw
@@ -200,39 +200,23 @@ export async function downloadOfflineHtml(
     resolveLabel,
     tReports,
   );
+  const doc = buildVersionExportDoc(data, lang);
   const chartSizes = new Map<string, { width: number; height?: number }>();
-  const extraCharts: { key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean }[] = [];
   if (layout === 'slides') {
-    const title =
-      resolveLabel(data.snapshot.header.title_key, data.snapshot.header.title) ||
-      tReports('detail.loadingTitle', { id: data.id });
-    const slides = paginateSlides(data.snapshot, localized, {
-      title,
-      titleFallback: tReports('detail.loadingTitle', { id: data.id }),
-      appendixTitle: tReports('export.appendixTitle'),
-      partLabel: (part, total) => tReports('export.partOfTotal', { part, total }),
-      cleanText: raw => cleanReportConclusion(raw, data.snapshot.warnings),
-      resolveLabel,
-      defaultBlockTitle: block =>
-        block.title || tReports(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type }),
-    });
-    const coverPreview = slides[0]?.cover?.previewBlock;
-    if (coverPreview?.type === 'chart') {
-      const size = coverPreviewChartSize(slides[0].blocks.length > 0);
-      extraCharts.push({
-        key: coverPreviewKey(coverPreview.key),
-        block: coverPreview,
-        width: size.width,
-        height: size.height,
-        compact: true,
-      });
-    }
-    for (const slide of slides) {
-      slide.blocks.forEach((block, idx) => {
-        if (block.type === 'chart') {
-          chartSizes.set(block.key, slideChartSize(slide, idx));
+    const deck = buildDeck(doc, lang);
+    for (const page of deck.pages) {
+      if (page.kind !== 'figure') continue;
+      const isPair = page.figures.length >= 2;
+      const size = isPair
+        ? { width: 556, height: 310 }
+        : page.notes.length > 0
+          ? { width: 760, height: 360 }
+          : { width: 1120, height: 380 };
+      for (const fig of page.figures) {
+        if (fig.block.type === 'chart') {
+          chartSizes.set(fig.block.key, size);
         }
-      });
+      }
     }
   }
   const { prerenderSnapshotCharts } = await import('./blocks/chart/ssrChart');
@@ -243,14 +227,11 @@ export async function downloadOfflineHtml(
     resolveSliceLabel,
     sizeForBlock: block =>
       layout === 'slides'
-        ? chartSizes.get(block.key) ?? { width: 1120, height: 360 }
+        ? chartSizes.get(block.key) ?? { width: 1120, height: 380 }
         : block.width === 'half'
           ? { width: 320, height: 196 }
           : { width: 660, height: 250 },
-    extraCharts,
   });
-
-  const doc = buildVersionExportDoc(data, lang);
 
   const host = document.createElement('div');
   const root = createRoot(host);

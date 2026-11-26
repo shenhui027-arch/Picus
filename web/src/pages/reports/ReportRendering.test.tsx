@@ -305,44 +305,60 @@ it('embeds the rendered chart in script-free offline HTML with the light present
   expect(html).not.toMatch(/<script\b/i);
 });
 
-it('keeps all rows of a legacy long table on complete, numbered 16:9 slides', () => {
+it('keeps the first eight legacy table rows on one 16:9 slide and puts the full table in the appendix', () => {
   const services = Array.from({ length: 17 }, (_, index) => `checkout-${String(index + 1).padStart(2, '0')}`);
+  const regions = services.map(service => service.replace('checkout', 'zone'));
   const data: VersionExport = {
     id: 7, version: 2, exported_at: timestamp, timezone: 'Asia/Taipei', language: 'en', status: 'done',
     snapshot: {
       header: { title: 'Checkout health' },
       blocks: [{
         key: 'services', type: 'table', width: 'full', state: 'ok',
-        data: { columns: [{ key: 'service', label: 'Service' }], rows: services.map(service => ({ service })) },
+        data: {
+          columns: [{ key: 'service', label: 'Service' }, { key: 'region', label: 'Region' }],
+          rows: services.map((service, index) => ({ service, region: regions[index] })),
+        },
       }],
       sources: [],
     },
   };
   const html = render(<ReportExportDocument data={data} layout="slides" slideScale={0.75} />);
-  const pages = html.split(/<section\b[^>]*data-slide-kind="(?:cover|table)"[^>]*>/).slice(1);
+  const pages = [...html.matchAll(/<section\b[^>]*data-slide-kind="([^"]+)"[^>]*data-slide-number="(\d+)"[^>]*>([\s\S]*?)<\/section>/g)];
 
-  expect(pages).toHaveLength(4);
-  expect(html).toContain('width:960px;height:540px');
-  expect(pages[0]).toContain('v2 · Exported at 11/24/2026, 08:00<');
-  expect(pages[0]).not.toContain('<table');
-  expect(pages.map(page => [...page.matchAll(/>(checkout-\d{2})<\//g)].map(([, service]) => service)))
-    .toEqual([[], services.slice(0, 8), services.slice(8, 16), services.slice(16)]);
-  for (const [index, page] of pages.entries()) {
-    expect(page).toContain('v2 · Exported at 11/24/2026, 08:00 (Asia/Taipei)');
-    expect(page).toContain(`>${index + 1} / ${pages.length}<`);
-    if (index > 0) expect(page).toContain('>Service<');
+  expect(pages.map(([, kind]) => kind)).toEqual(['cover', 'summary', 'table', 'appendix', 'appendix', 'appendix']);
+  expect(html).toContain('1280px 720px');
+  expect(html).toContain('--deck-scale:0.75');
+  expect(pages[0][3]).not.toContain('<table');
+  const table = pages[2][3];
+  expect(table).toContain('Showing 8 of 17 rows · Full list in Appendix B');
+  expect(pages.map(([, , , page]) => [...page.matchAll(/>(checkout-\d{2})<\//g)].map(([, service]) => service)))
+    .toEqual([[], [], services.slice(0, 8), services.slice(0, 8), services.slice(8, 16), services.slice(16)]);
+  const appendices = pages.slice(3).map(([, , , page]) => page);
+  for (const appendix of appendices) {
+    expect(appendix).toContain('>Appendix B<');
+  }
+  expect(appendices.flatMap(page => [...page.matchAll(/>Region: (zone-\d{2})<\//g)].map(([, region]) => region)))
+    .toEqual(regions);
+  for (const [index, [, , pageNumber, page]] of pages.entries()) {
+    expect(pageNumber).toBe(String(index + 1));
+    if (index > 0) expect(page).toContain(`>RPT-7 · ${pageNumber} / ${pages.length}<`);
   }
 });
 
-it('counts evidence items on each 16:9 appendix slide and keeps the snapshot totals in the continuous view', () => {
+it('paginates 16:9 evidence appendix entries and keeps full folded counts in both layouts', () => {
   const evidenceRows = (state: string, count: number) =>
     Array.from({ length: count }, (_, index) => ({ ref: `${state}-${index + 1}`, state, tool: 'query_promql' }));
+  const findings = evidenceRows('abnormal', 9).map(row => ({ ...row, finding: `Observed ${row.ref}` }));
   const data: VersionExport = {
     id: 7, version: 2, exported_at: timestamp, timezone: 'Asia/Taipei', language: 'en', status: 'done',
     snapshot: {
       header: { title: 'Checkout health' },
       sources: [],
       blocks: [
+        {
+          key: 'findings', type: 'evidence', width: 'full', state: 'ok',
+          data: { rows: findings, counts: { abnormal: 9 }, total: 9 },
+        },
         {
           key: 'normal', type: 'evidence', width: 'full', state: 'ok',
           data: { rows: evidenceRows('normal', 9), counts: { normal: 9 }, total: 9 },
@@ -364,21 +380,26 @@ it('counts evidence items on each 16:9 appendix slide and keeps the snapshot tot
   };
   const original = structuredClone(data.snapshot);
   const html = buildOfflineHtml('Checkout health', data.version, data.language, render(<ReportExportDocument data={data} layout="slides" />), '');
-  const pages = html.split(/<section\b[^>]*data-slide-kind="appendix"[^>]*>/).slice(1);
-  const title = (state: 'Normal' | 'Empty', count: number) => i18n.t(`reports:evidence.folded${state}`, { count });
+  const pages = [...html.matchAll(/<section\b[^>]*data-slide-kind="appendix"[^>]*>([\s\S]*?)<\/section>/g)]
+    .map(([, page]) => page);
+  const itemIds = pages.map(page => [...page.matchAll(/<td class="report-deck-id-col">([^<]+)<\/td>/g)].map(([, id]) => id));
+  const normalTotal = i18n.t('reports:doc.appendix.normalFolded', { count: 9 });
+  const emptyTotal = i18n.t('reports:doc.appendix.emptyFolded', { count: 14 });
 
-  expect(pages).toHaveLength(4);
-  expect(pages[0]).toContain(title('Normal', 8));
-  expect(pages[1]).toContain(title('Normal', 1));
-  expect(pages[2]).toContain(title('Empty', 11));
-  expect(pages[3]).toContain(title('Empty', 3));
-  expect(html).not.toContain(title('Normal', 9));
-  expect(html).not.toContain(title('Empty', 14));
-  expect(data.snapshot).toEqual(original);
+  expect(itemIds.map(ids => ids.length)).toEqual([8, 3]);
+  expect(itemIds[0]).toEqual(findings.slice(0, 8).map(row => row.ref));
+  expect(itemIds[1][0]).toBe(findings[8].ref);
+  expect(pages[0]).toContain('>1 / 2<');
+  expect(pages[1]).toContain('>2 / 2<');
+  expect(pages[0]).not.toContain(normalTotal);
+  expect(pages[0]).not.toContain(emptyTotal);
+  expect(pages[1]).toContain(normalTotal);
+  expect(pages[1]).toContain(emptyTotal);
 
   const continuous = render(<ReportExportDocument data={data} />);
-  expect(continuous).toContain(i18n.t('reports:doc.appendix.normalFolded', { count: 9 }));
-  expect(continuous).toContain(i18n.t('reports:doc.appendix.emptyFolded', { count: 14 }));
+  expect(continuous).toContain(normalTotal);
+  expect(continuous).toContain(emptyTotal);
+  expect(data.snapshot).toEqual(original);
 });
 
 it('renders the dual-axis template as a labeled two-color SVG example', () => {
