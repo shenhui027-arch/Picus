@@ -2,11 +2,12 @@ import { memo } from 'react';
 import type { Edge, EdgeProps } from '@xyflow/react';
 import { Pin } from 'lucide-react';
 import type { MapStatus } from './api';
-import { buildFlowEdgeGeometry, estimateTextWidth, type FlowEdgeStyle } from './visual';
+import { buildFlowEdgeGeometry, estimateTextWidth, type FlowEdgeStyle, type FlowEdgeTone } from './visual';
 
 export type FlowEdgeData = {
   points: { x: number; y: number }[];
   style: FlowEdgeStyle;
+  tone?: FlowEdgeTone;
   strokeWidth: number;
   status: MapStatus;
   onPath?: boolean;
@@ -46,7 +47,7 @@ export const FlowEdge = memo(function FlowEdge({ data }: EdgeProps<Edge<FlowEdge
         ? 'var(--color-warn)'
         : data.onPath
           ? 'var(--color-accent-fg)'
-          : 'var(--color-line-strong)';
+          : 'var(--color-topo-card-line)';
 
   return (
     <g>

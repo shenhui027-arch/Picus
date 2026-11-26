@@ -5,7 +5,7 @@ import type { MapComponent, MapLink, MapSystem, MapView } from './api';
 import { archExportPages, archToDrawio, archToSvg, type ArchExportOptions } from './archExport';
 import { buildArchModel, layoutArch, rowOf } from './archModel';
 import { ArchSvg, fitArchViewport } from './ArchView';
-import { ARCH_CARD_FONT_SIZE } from './archTheme';
+import { ARCH_CARD_FONT_SIZE, archPalette } from './archTheme';
 
 vi.mock('../../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
 
@@ -716,5 +716,89 @@ describe('ArchSvg, archToSvg, and archToDrawio', () => {
     const cleanXml = archToDrawio(arch, baseExportOptions({ format: 'drawio', showStatus: false }));
     expect(cleanXml).not.toContain('#c62828');
     expect(cleanXml).not.toContain('#b45309');
+  });
+
+  it('exports light and dark SVG and draw.io with tier identification colors, status shapes, and zero external refs', () => {
+    const map: MapView = {
+      systems: [{ id: 'app:sys-1', name: 'sys-1', derived: false, entry_ids: ['svc:ok'] }],
+      components: [
+        comp('gw:access', 'gw-access', {
+          kind: 'middleware',
+          tier: 'access',
+          role: 'gateway',
+          abbr: 'Gw',
+          status: 'ok',
+        }),
+        comp('svc:ok', 'svc-ok', {
+          system_ids: ['app:sys-1'],
+          role: 'entry',
+          status: 'ok',
+        }),
+        comp('svc:warn', 'svc-warn', {
+          system_ids: ['app:sys-1'],
+          status: 'warn',
+        }),
+        comp('mq:bad', 'mq-bad', {
+          kind: 'middleware',
+          tier: 'middleware',
+          abbr: 'Mq',
+          status: 'bad',
+        }),
+        comp('db:unk', 'db-unk', {
+          kind: 'middleware',
+          tier: 'data',
+          abbr: 'Db',
+          status: 'unknown',
+        }),
+        comp('obs:agent', 'obs-agent', {
+          kind: 'workload',
+          tier: 'observability',
+          status: 'unknown',
+        }),
+      ],
+      links: [
+        link('gw:access', 'svc:ok'),
+        link('svc:ok', 'mq:bad', { mode: 'async', status: 'bad' }),
+        link('svc:warn', 'db:unk', { evidence: 'tcp', status: 'warn' }),
+      ],
+      orphans: [],
+      coverage: { with_health: 4, total: 6 },
+      hosts: [{ id: 1, name: 'node-1' }],
+    };
+
+    const arch = layoutArch(
+      buildArchModel(map, { system: 'all', showStatus: true, showProtocols: true }),
+    );
+
+    for (const theme of ['light', 'dark'] as const) {
+      const pal = archPalette(theme);
+      const svg = archToSvg(arch, baseExportOptions({ theme, ratio: 'content' }));
+
+      // Tier colors (wash, line, fg, soft) are present for exported SVG.
+      expect(svg).toContain(pal.tiers.access.wash);
+      expect(svg).toContain(pal.tiers.access.line);
+      expect(svg).toContain(pal.tiers.app.fg);
+      expect(svg).toContain(pal.tiers.mw.soft);
+      expect(svg).toContain(pal.tiers.data.wash);
+      expect(svg).toContain(pal.tiers.neutral.wash);
+
+      // All four status shapes are encoded in SVG without external references or CSS vars.
+      expect(svg).toContain('data-status-shape="circle"');
+      expect(svg).toContain('data-status-shape="triangle"');
+      expect(svg).toContain('data-status-shape="square"');
+      expect(svg).toContain('data-status-shape="ring"');
+      expect(svg).toContain('<polygon');
+      expect(svg).not.toContain('var(--');
+      expect(svg.replaceAll('http://www.w3.org/2000/svg', '')).not.toMatch(/https?:\/\//i);
+
+      // draw.io uses tier wash/line on band containers and encodes status shapes natively.
+      const xml = archToDrawio(arch, baseExportOptions({ format: 'drawio', theme }));
+      expect(xml).toContain(`fillColor=${pal.tiers.access.wash};strokeColor=${pal.tiers.access.line};fontColor=${pal.tiers.access.fg}`);
+      expect(xml).toContain(`fillColor=${pal.tiers.mw.wash};strokeColor=${pal.tiers.mw.line};fontColor=${pal.tiers.mw.fg}`);
+      expect(xml).toContain(`fillColor=${pal.tiers.data.wash};strokeColor=${pal.tiers.data.line};fontColor=${pal.tiers.data.fg}`);
+      expect(xml).toContain('triangle;direction=north;');
+      expect(xml).toContain(`fillColor=${pal.bad};`);
+      expect(xml).toContain(`strokeColor=${pal.sub};`);
+    }
   });
 });

@@ -233,3 +233,43 @@ it('projects and lays out all components in secondary systems (including gateway
     expect(laneHeader?.data.componentCount).toBe(cardCount);
   }
 });
+
+it('never shows healthy summary when links are abnormal and avoids overclaiming on healthy/unknown maps', () => {
+  const mkUnknown = (key: string): MapComponent => ({
+    ...comp(key),
+    status: 'unknown',
+  });
+  const renderHtml = (map: MapView) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <TooltipProvider>
+            <FlowView map={map} onSelectNode={() => {}} />
+          </TooltipProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+  const badLinkHtml = renderHtml({
+    systems: [{ id: 'sys-1', name: 'sys-1', derived: false, entry_ids: ['entry'] }],
+    components: [mkUnknown('entry'), mkUnknown('downstream')],
+    links: [{ from: 'entry', to: 'downstream', mode: 'sync', evidence: 'trace', protocol: 'http', status: 'bad', edge_ids: ['e1'] }],
+    orphans: [],
+    coverage: { with_health: 0, total: 2 },
+    hosts: [],
+  });
+  expect(badLinkHtml).toContain('map.abnormalLinkCapsule');
+  expect(badLinkHtml).not.toContain('summaryBar.healthy');
+  expect(badLinkHtml).not.toContain('map.summaryNoIssues');
+
+  const noIssueHtml = renderHtml({
+    systems: [{ id: 'sys-1', name: 'sys-1', derived: false, entry_ids: ['entry'] }],
+    components: [mkUnknown('entry'), mkUnknown('downstream')],
+    links: [{ from: 'entry', to: 'downstream', mode: 'sync', evidence: 'trace', protocol: 'http', status: 'ok', edge_ids: ['e1'] }],
+    orphans: [],
+    coverage: { with_health: 0, total: 2 },
+    hosts: [],
+  });
+  expect(noIssueHtml).toContain('map.summaryNoIssues');
+  expect(noIssueHtml).not.toContain('summaryBar.healthy');
+});

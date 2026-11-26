@@ -1,5 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { MapStatus } from './api';
 import { layoutArch, type ArchBlock, type ArchLayout, type ArchModel, type ArchRow } from './archModel';
 import {
   ARCH_FONT_SANS,
@@ -7,13 +8,15 @@ import {
   ARCH_SYS_HEAD_H,
   ArchLabelsContext,
   archPalette,
+  archRowTierTone,
+  type ArchThemePalette,
   bandSummaryLabel,
   layoutBandItems,
   layoutFoldedChips,
   pickExportLabels,
 } from './archTheme';
 import { ArchSvg } from './ArchView';
-import { estimateTextWidth } from './visual';
+import { estimateTextWidth, statusDotShape } from './visual';
 
 /** Export panel choices (§5.5 导出). */
 export interface ArchExportOptions {
@@ -81,7 +84,7 @@ export function archToSvg(arch: ArchLayout, options: ArchExportOptions): string 
   const diagramW = Math.max(arch.width, 1);
   const diagramH = Math.max(arch.height, 1);
   const headerH = 54;
-  const footerH = 44;
+  const footerH = 62;
   const minW = Math.max(diagramW, 760);
   const minH = headerH + diagramH + footerH;
 
@@ -107,18 +110,17 @@ export function archToSvg(arch: ArchLayout, options: ArchExportOptions): string 
   const titleW = estimateTextWidth(titleText, 16);
 
   const footerY = outerH - footerH;
-  const hasOrphans = arch.model.orphanCount > 0;
-  const footerCenterY = footerY + (hasOrphans ? 13 : Math.round(footerH / 2));
-  const sourceY = hasOrphans ? footerY + 32 : footerCenterY;
+  const row1Y = footerY + 18;
+  const row2Y = footerY + 44;
 
-  // Build inline vector legend items for footer.
+  // Build inline vector legend items for footer (row 1: edges, instances, status shapes; row 2: tier colors + meta).
   const legendItems: string[] = [];
   let lx = 24;
   const addLineLegend = (label: string, stroke: string, dash?: string, hollow?: boolean) => {
     legendItems.push(
-      `<line x1="${lx}" y1="${footerCenterY}" x2="${lx + 20}" y2="${footerCenterY}" stroke="${stroke}" stroke-width="${hollow ? 1.25 : 1.5}"${dash ? ` stroke-dasharray="${dash}"` : ''} stroke-linecap="round"/>`,
-      `<path d="M${lx + 24},${footerCenterY}L${lx + 19},${footerCenterY - 3}L${lx + 19},${footerCenterY + 3}Z" fill="${hollow ? pal.bg : stroke}"${hollow ? ` stroke="${stroke}" stroke-width="1.2"` : ''}/>`,
-      `<text x="${lx + 29}" y="${footerCenterY}" dominant-baseline="central" font-size="11" fill="${pal.muted}">${escapeXml(label)}</text>`,
+      `<line x1="${lx}" y1="${row1Y}" x2="${lx + 20}" y2="${row1Y}" stroke="${stroke}" stroke-width="${hollow ? 1.25 : 1.5}"${dash ? ` stroke-dasharray="${dash}"` : ''} stroke-linecap="round"/>`,
+      `<path d="M${lx + 24},${row1Y}L${lx + 19},${row1Y - 3}L${lx + 19},${row1Y + 3}Z" fill="${hollow ? pal.bg : stroke}"${hollow ? ` stroke="${stroke}" stroke-width="1.2"` : ''}/>`,
+      `<text x="${lx + 29}" y="${row1Y}" dominant-baseline="central" font-size="11" fill="${pal.muted}">${escapeXml(label)}</text>`,
     );
     lx += 34 + estimateTextWidth(label, 11) + 12;
   };
@@ -127,24 +129,56 @@ export function archToSvg(arch: ArchLayout, options: ArchExportOptions): string 
   addLineLegend(labels.legendAsync, pal.edge, '8 4');
   addLineLegend(labels.legendTcp, pal.edgeWeak, '2 4', true);
   legendItems.push(
-    `<text x="${lx}" y="${footerCenterY}" dominant-baseline="central" font-size="11" font-weight="600" font-family="${escapeXml(pal.fontMono)}" fill="${pal.muted}">×N</text>`,
-    `<text x="${lx + 20}" y="${footerCenterY}" dominant-baseline="central" font-size="11" fill="${pal.muted}">${escapeXml(labels.legendInstances.replace(/^×N\s*/, ''))}</text>`,
+    `<text x="${lx}" y="${row1Y}" dominant-baseline="central" font-size="11" font-weight="600" font-family="${escapeXml(pal.fontMono)}" fill="${pal.muted}">×N</text>`,
+    `<text x="${lx + 20}" y="${row1Y}" dominant-baseline="central" font-size="11" fill="${pal.muted}">${escapeXml(labels.legendInstances.replace(/^×N\s*/, ''))}</text>`,
   );
   lx += 24 + estimateTextWidth(labels.legendInstances, 11) + 10;
 
   if (options.showStatus) {
-    const statusDots: { color: string; label: string; opacity?: number }[] = [
-      { color: pal.ok, label: labels.legendOk, opacity: 0.65 },
-      { color: pal.warn, label: labels.legendWarn },
-      { color: pal.bad, label: labels.legendBad },
+    const statusLegends: { status: MapStatus; label: string }[] = [
+      { status: 'ok', label: labels.legendOk },
+      { status: 'warn', label: labels.legendWarn },
+      { status: 'bad', label: labels.legendBad },
+      { status: 'unknown', label: labels.legendUnknown },
     ];
-    for (const s of statusDots) {
+    for (const s of statusLegends) {
+      const shape = statusDotShape(s.status);
+      const cx = lx + 5;
+      if (shape === 'circle') {
+        legendItems.push(
+          `<circle cx="${cx}" cy="${row1Y}" r="5.5" fill="${pal.ok}" opacity="0.16"/>`,
+          `<circle cx="${cx}" cy="${row1Y}" r="3.5" fill="${pal.ok}"/>`,
+        );
+      } else if (shape === 'triangle') {
+        legendItems.push(
+          `<polygon points="${cx},${row1Y - 4.5} ${cx + 4.5},${row1Y + 4} ${cx - 4.5},${row1Y + 4}" fill="${pal.warn}"/>`,
+        );
+      } else if (shape === 'square') {
+        legendItems.push(
+          `<rect x="${cx - 6}" y="${row1Y - 6}" width="12" height="12" rx="3" fill="${pal.bad}" opacity="0.22"/>`,
+          `<rect x="${cx - 4}" y="${row1Y - 4}" width="8" height="8" rx="2" fill="${pal.bad}"/>`,
+        );
+      } else {
+        legendItems.push(
+          `<circle cx="${cx}" cy="${row1Y}" r="3.5" fill="none" stroke="${pal.sub}" stroke-width="1.5"/>`,
+        );
+      }
       legendItems.push(
-        `<circle cx="${lx + 4}" cy="${footerCenterY}" r="3.5" fill="${s.color}"${s.opacity ? ` opacity="${s.opacity}"` : ''}/>`,
-        `<text x="${lx + 12}" y="${footerCenterY}" dominant-baseline="central" font-size="11" fill="${pal.muted}">${escapeXml(s.label)}</text>`,
+        `<text x="${lx + 14}" y="${row1Y}" dominant-baseline="central" font-size="11" fill="${pal.muted}">${escapeXml(s.label)}</text>`,
       );
-      lx += 16 + estimateTextWidth(s.label, 11) + 10;
+      lx += 18 + estimateTextWidth(s.label, 11) + 10;
     }
+  }
+
+  let tx = 24;
+  for (const row of ['access', 'app', 'middleware', 'data'] as const) {
+    const tier = pal.tiers[archRowTierTone(row)];
+    const label = labels.rows[row];
+    legendItems.push(
+      `<rect x="${tx}" y="${row2Y - 5}" width="10" height="10" rx="2.5" fill="${tier.soft}" stroke="${tier.fg}" stroke-width="1.4"/>`,
+      `<text x="${tx + 15}" y="${row2Y}" dominant-baseline="central" font-size="11" fill="${pal.muted}">${escapeXml(label)}</text>`,
+    );
+    tx += 20 + estimateTextWidth(label, 11) + 12;
   }
 
   const metaRight = exportSourceLine(arch, options, labels.orphanCount);
@@ -162,7 +196,7 @@ export function archToSvg(arch: ArchLayout, options: ArchExportOptions): string 
     `<line x1="24" y1="${footerY}" x2="${outerW - 24}" y2="${footerY}" stroke="${pal.bandLine}" stroke-width="1"/>`,
     ...legendItems,
     metaRight
-      ? `<text x="${outerW - 24}" y="${sourceY}" text-anchor="end" dominant-baseline="central" font-size="11" fill="${pal.dim}">${escapeXml(metaRight)}</text>`
+      ? `<text x="${outerW - 24}" y="${row2Y}" text-anchor="end" dominant-baseline="central" font-size="11" fill="${pal.dim}">${escapeXml(metaRight)}</text>`
       : '',
     `</svg>`,
   ].join('');
@@ -216,6 +250,36 @@ export async function archToPng(arch: ArchLayout, options: ArchExportOptions): P
   }
 }
 
+function drawioStatusCell(
+  id: string,
+  parentId: string,
+  status: MapStatus,
+  cx: number,
+  cy: number,
+  pal: ArchThemePalette,
+): string {
+  const shape = statusDotShape(status);
+  let w = 7;
+  let h = 7;
+  let style = '';
+  if (shape === 'circle') {
+    style = `ellipse;html=0;fillColor=${pal.ok};strokeColor=none;editable=0;movable=0;resizable=0;connectable=0;`;
+  } else if (shape === 'triangle') {
+    w = 9;
+    h = 8;
+    style = `triangle;direction=north;html=0;fillColor=${pal.warn};strokeColor=none;editable=0;movable=0;resizable=0;connectable=0;`;
+  } else if (shape === 'square') {
+    w = 8;
+    h = 8;
+    style = `rounded=1;arcSize=25;html=0;fillColor=${pal.bad};strokeColor=none;editable=0;movable=0;resizable=0;connectable=0;`;
+  } else {
+    style = `ellipse;html=0;fillColor=none;strokeColor=${pal.sub};strokeWidth=1.5;editable=0;movable=0;resizable=0;connectable=0;`;
+  }
+  const x = Math.round((cx - w / 2) * 10) / 10;
+  const y = Math.round((cy - h / 2) * 10) / 10;
+  return `<mxCell id="${id}" value="" style="${style}" vertex="1" parent="${parentId}"><mxGeometry x="${x}" y="${y}" width="${w}" height="${h}" as="geometry" /></mxCell>`;
+}
+
 /** Builds a single `<diagram>` element for draw.io, also reusable for multi-page export. */
 export function buildDrawioDiagramXml(
   arch: ArchLayout,
@@ -241,19 +305,19 @@ export function buildDrawioDiagramXml(
     ...arch.model.bands.map(b => b.row),
   ];
 
-  // 1. Tier & bottom band swimlane containers (native draw.io containers).
-  activeRows.forEach((row, idx) => {
+  // 1. Tier & bottom band swimlane containers (native draw.io containers with tier wash & line).
+  for (const row of activeRows) {
     const box = arch.layout.groups.get(`band:${row}`);
-    if (!box) return;
+    if (!box) continue;
     bandBoxMap.set(row, box);
     const id = String(nextId++);
     bandCellId.set(row, id);
-    const fill = idx % 2 === 0 ? pal.bandEven : pal.bandOdd;
-    const style = `swimlane;horizontal=0;startSize=${ARCH_LABEL_COL_W};rounded=1;arcSize=8;fillColor=${fill};strokeColor=${pal.bandLine};fontColor=${pal.dim};fontStyle=1;fontSize=12;`;
+    const tier = pal.tiers[archRowTierTone(row)];
+    const style = `swimlane;horizontal=0;startSize=${ARCH_LABEL_COL_W};rounded=1;arcSize=8;fillColor=${tier.wash};strokeColor=${tier.line};fontColor=${tier.fg};fontStyle=1;fontSize=12;`;
     cells.push(
       `<mxCell id="${id}" value="${escapeXml(labels.rows[row])}" style="${style}" vertex="1" parent="1"><mxGeometry x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" as="geometry" /></mxCell>`,
     );
-  });
+  }
 
   // 2. System boxes (both folded and expanded are native containers inside band:app).
   const systemBoxes = new Map<string, { x: number; y: number; w: number; h: number }>();
@@ -283,6 +347,9 @@ export function buildDrawioDiagramXml(
     cells.push(
       `<mxCell id="${id}" value="${escapeXml(title)}" style="${style}" vertex="1" parent="${parentId}"><mxGeometry x="${relX}" y="${relY}" width="${box.w}" height="${box.h}" as="geometry" /></mxCell>`,
     );
+    if (options.showStatus) {
+      cells.push(drawioStatusCell(String(nextId++), id, block.status, box.w - 14, ARCH_SYS_HEAD_H / 2 + 1, pal));
+    }
 
     if (!isExpanded) {
       const chips = layoutFoldedChips(block, box);
@@ -369,6 +436,9 @@ export function buildDrawioDiagramXml(
     cells.push(
       `<mxCell id="${id}" value="${escapeXml(value)}" style="${style}" vertex="1" parent="${parentId}"><mxGeometry x="${relX}" y="${relY}" width="${box.w}" height="${box.h}" as="geometry" /></mxCell>`,
     );
+    if (options.showStatus && !(block.more && block.more > 0)) {
+      cells.push(drawioStatusCell(String(nextId++), id, block.status, box.w - 13, box.h / 2, pal));
+    }
   }
 
   // 4. Bottom band items (observability and infrastructure).

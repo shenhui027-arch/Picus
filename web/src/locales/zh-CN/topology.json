@@ -913,6 +913,8 @@
     "laneServices_other": "{{count}} 个组件",
     "laneAbnormal_other": "{{count}} 异常",
     "abnormalCapsule_other": "{{count}} 异常",
+    "abnormalLinkCapsule_other": "{{count}} 条连线异常",
+    "summaryNoIssues": "未见异常",
     "coverage": "健康数据 {{withHealth}}/{{total}}",
     "coverageTitle": "暂无健康数据的组件",
     "coverageAllKnown": "所有组件均已有健康结论。",

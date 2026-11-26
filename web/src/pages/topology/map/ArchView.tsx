@@ -40,13 +40,14 @@ import {
   ARCH_SYS_HEAD_H,
   ArchLabelsContext,
   archPalette,
+  archRowTierTone,
   bandSummaryLabel,
   layoutBandItems,
   layoutFoldedChips,
   type ArchThemePalette,
 } from './archTheme';
 import { computeFitViewport } from './FlowView';
-import { estimateTextWidth, middleEllipsisToWidth } from './visual';
+import { estimateTextWidth, middleEllipsisToWidth, statusDotShape, summarizeMapHealth } from './visual';
 
 const LINKED_ROWS: readonly ArchRow[] = ['users', 'access', 'app', 'middleware', 'data'];
 const MIN_ZOOM = 0.35;
@@ -124,12 +125,13 @@ function renderUnitBadge(
       </g>
     );
   }
+  const tier = pal.tiers[archRowTierTone(block.row)];
   if (block.row === 'users') {
     return (
       <g transform={`translate(${x},${y})`}>
-        <circle cx={12} cy={12} r={8.5} fill="none" stroke={pal.muted} strokeWidth={1.4} strokeDasharray="2.5 2" />
-        <ellipse cx={12} cy={12} rx={4} ry={8.2} fill="none" stroke={pal.muted} strokeWidth={1.2} opacity={0.7} />
-        <line x1={4} y1={12} x2={20} y2={12} stroke={pal.muted} strokeWidth={1.2} opacity={0.7} />
+        <circle cx={12} cy={12} r={9} fill={tier.soft} stroke={tier.fg} strokeWidth={1.4} strokeDasharray="2.5 2" />
+        <ellipse cx={12} cy={12} rx={4} ry={8.4} fill="none" stroke={tier.fg} strokeWidth={1.2} opacity={0.7} />
+        <line x1={3.5} y1={12} x2={20.5} y2={12} stroke={tier.fg} strokeWidth={1.2} opacity={0.7} />
       </g>
     );
   }
@@ -137,13 +139,13 @@ function renderUnitBadge(
     if (block.abbr) {
       return (
         <g transform={`translate(${x},${y})`}>
-          <rect x={3.5} y={3.5} width={17} height={17} rx={5} fill="none" stroke={pal.muted} strokeWidth={1.5} />
+          <rect x={1.5} y={1.5} width={21} height={21} rx={7} fill={tier.soft} stroke={tier.fg} strokeWidth={1.5} />
           <text
             x={12}
             y={12.5}
             textAnchor="middle"
             dominantBaseline="central"
-            fill={pal.muted}
+            fill={tier.fg}
             fontSize={9.5}
             fontWeight={600}
             fontFamily={pal.fontMono}
@@ -155,11 +157,12 @@ function renderUnitBadge(
     }
     return (
       <g transform={`translate(${x},${y})`}>
+        <rect x={1.5} y={1.5} width={21} height={21} rx={7} fill={tier.soft} stroke={tier.fg} strokeWidth={1.5} />
         <path
-          d="M4 12h6l4-5h5M10 12l4 5h5M16.5 4.5 19.5 7l-3 2.5M16.5 14.5 19.5 17l-3 2.5"
+          d="M5.5 12h4.2l2.8-3.5h4.5M9.7 12l2.8 3.5h4.5M15.3 6.5 17.5 8.5l-2.2 2M15.3 13.5 17.5 15.5l-2.2 2"
           fill="none"
-          stroke={pal.muted}
-          strokeWidth={1.5}
+          stroke={tier.fg}
+          strokeWidth={1.4}
           strokeLinecap="round"
           strokeLinejoin="round"
         />
@@ -171,31 +174,31 @@ function renderUnitBadge(
       <g transform={`translate(${x},${y})`}>
         <polygon
           points="12,2.5 20.2,7.25 20.2,16.75 12,21.5 3.8,16.75 3.8,7.25"
-          fill="none"
-          stroke={pal.muted}
+          fill={tier.soft}
+          stroke={tier.fg}
           strokeWidth={1.5}
           strokeLinejoin="round"
         />
-        <circle cx={12} cy={12} r={2.2} fill={pal.muted} opacity={0.65} />
+        <circle cx={12} cy={12} r={2.2} fill={tier.fg} opacity={0.75} />
       </g>
     );
   }
   if (block.row === 'data') {
     return (
       <g transform={`translate(${x},${y})`}>
-        <ellipse cx={12} cy={5.8} rx={7.5} ry={2.6} fill="none" stroke={pal.muted} strokeWidth={1.4} />
         <path
-          d="M4.5 5.8v12.4c0 1.44 3.36 2.6 7.5 2.6s7.5-1.16 7.5-2.6V5.8"
-          fill="none"
-          stroke={pal.muted}
+          d="M4.5 5.8v12.4c0 1.44 3.36 2.6 7.5 2.6s7.5-1.16 7.5-2.6V5.8Z"
+          fill={tier.soft}
+          stroke={tier.fg}
           strokeWidth={1.4}
         />
+        <ellipse cx={12} cy={5.8} rx={7.5} ry={2.6} fill={tier.soft} stroke={tier.fg} strokeWidth={1.4} />
         <text
           x={12}
           y={14}
           textAnchor="middle"
           dominantBaseline="central"
-          fill={pal.muted}
+          fill={tier.fg}
           fontSize={9}
           fontWeight={600}
           fontFamily={pal.fontMono}
@@ -207,13 +210,13 @@ function renderUnitBadge(
   }
   return (
     <g transform={`translate(${x},${y})`}>
-      <rect x={3} y={3} width={18} height={18} rx={5} fill="none" stroke={pal.muted} strokeWidth={1.5} />
+      <rect x={1.5} y={1.5} width={21} height={21} rx={7} fill={tier.soft} stroke={tier.fg} strokeWidth={1.5} />
       <text
         x={12}
         y={12.5}
         textAnchor="middle"
         dominantBaseline="central"
-        fill={pal.muted}
+        fill={tier.fg}
         fontSize={9.5}
         fontWeight={600}
         fontFamily={pal.fontMono}
@@ -225,21 +228,33 @@ function renderUnitBadge(
 }
 
 function renderStatusDot(status: MapStatus, cx: number, cy: number, pal: ArchThemePalette) {
-  if (status === 'bad') {
+  const shape = statusDotShape(status);
+  if (shape === 'square') {
     return (
-      <g>
-        <circle cx={cx} cy={cy} r={6.5} fill={pal.bad} opacity={0.22} />
-        <circle cx={cx} cy={cy} r={4} fill={pal.bad} />
+      <g data-status-shape="square">
+        <rect x={cx - 6.5} y={cy - 6.5} width={13} height={13} rx={3.5} fill={pal.bad} opacity={0.22} />
+        <rect x={cx - 4} y={cy - 4} width={8} height={8} rx={2} fill={pal.bad} />
       </g>
     );
   }
-  if (status === 'warn') {
-    return <circle cx={cx} cy={cy} r={4} fill={pal.warn} />;
+  if (shape === 'triangle') {
+    return (
+      <polygon
+        data-status-shape="triangle"
+        points={`${cx},${cy - 4.5} ${cx + 5},${cy + 4} ${cx - 5},${cy + 4}`}
+        fill={pal.warn}
+      />
+    );
   }
-  if (status === 'ok') {
-    return <circle cx={cx} cy={cy} r={3} fill={pal.ok} opacity={0.6} />;
+  if (shape === 'circle') {
+    return (
+      <g data-status-shape="circle">
+        <circle cx={cx} cy={cy} r={6} fill={pal.ok} opacity={0.16} />
+        <circle cx={cx} cy={cy} r={3.5} fill={pal.ok} />
+      </g>
+    );
   }
-  return <circle cx={cx} cy={cy} r={3} fill="none" stroke={pal.dim} strokeWidth={1.5} />;
+  return <circle data-status-shape="ring" cx={cx} cy={cy} r={3.5} fill="none" stroke={pal.sub} strokeWidth={1.5} />;
 }
 
 /**
@@ -311,30 +326,34 @@ export function ArchSvg({
     >
       <rect x={0} y={0} width={w} height={h} fill={pal.bg} />
 
-      {/* 1. Tier & bottom bands (alternating background, content width only) */}
-      {bandRowsOrder.map((row, idx) => {
+      {/* 1. Tier & bottom bands (low-chroma tier wash + 3px left bar + tier fg label) */}
+      {bandRowsOrder.map(row => {
         const box = arch.layout.groups.get(`band:${row}`);
         if (!box) return null;
-        const fill = idx % 2 === 0 ? pal.bandEven : pal.bandOdd;
+        const tier = pal.tiers[archRowTierTone(row)];
+        const r = Math.min(12, box.h / 2);
+        const dy = round(r - Math.sqrt(Math.max(0, r * r - (r - 3) * (r - 3))));
+        const leftBarPath = `M${box.x + 3},${box.y + dy}A${r},${r} 0 0,0 ${box.x},${box.y + r}L${box.x},${box.y + box.h - r}A${r},${r} 0 0,0 ${box.x + 3},${box.y + box.h - dy}Z`;
         return (
-          <g key={`band:${row}`}>
+          <g key={`band:${row}`} data-tier-band={archRowTierTone(row)}>
             <rect
               x={box.x}
               y={box.y}
               width={box.w}
               height={box.h}
               rx={12}
-              fill={fill}
-              stroke={pal.bandLine}
+              fill={tier.wash}
+              stroke={tier.border}
               strokeWidth={1}
             />
+            <path d={leftBarPath} fill={tier.line} />
             <text
-              x={box.x + 14}
+              x={box.x + 16}
               y={box.y + box.h / 2}
               dominantBaseline="central"
               fontSize={12}
               fontWeight={600}
-              fill={pal.dim}
+              fill={tier.fg}
             >
               {labels.rows[row]}
             </text>
@@ -343,7 +362,7 @@ export function ArchSvg({
               y1={box.y + 10}
               x2={box.x + ARCH_LABEL_COL_W}
               y2={box.y + box.h - 10}
-              stroke={pal.bandLine}
+              stroke={tier.border}
               strokeWidth={1}
             />
           </g>
@@ -423,7 +442,7 @@ export function ArchSvg({
                       dominantBaseline="central"
                       fontSize={11}
                       fontFamily={pal.fontMono}
-                      fill={pal.dim}
+                      fill={pal.sub}
                     >
                       {count}
                     </text>
@@ -600,20 +619,27 @@ export function ArchSvg({
                         : showStatus && chip.status === 'warn'
                           ? pal.warn
                           : chip.isMore
-                            ? pal.dim
+                            ? pal.sub
                             : pal.fg
                     }
                   >
                     {middleEllipsisToWidth(chip.label, chip.w - (hasDot ? 26 : 12), 11, 500)}
                   </text>
-                  {hasDot && (
-                    <circle
-                      cx={chip.x + chip.w - 8}
-                      cy={chip.y + chip.h / 2}
-                      r={2.8}
-                      fill={chip.status === 'bad' ? pal.bad : pal.warn}
+                  {hasDot && (chip.status === 'bad' ? (
+                    <rect
+                      x={chip.x + chip.w - 11}
+                      y={chip.y + chip.h / 2 - 3}
+                      width={6}
+                      height={6}
+                      rx={1.5}
+                      fill={pal.bad}
                     />
-                  )}
+                  ) : (
+                    <polygon
+                      points={`${chip.x + chip.w - 8},${chip.y + chip.h / 2 - 3.5} ${chip.x + chip.w - 4.2},${chip.y + chip.h / 2 + 3} ${chip.x + chip.w - 11.8},${chip.y + chip.h / 2 + 3}`}
+                      fill={pal.warn}
+                    />
+                  ))}
                 </g>
               );
             })}
@@ -657,7 +683,7 @@ export function ArchSvg({
         return (
           <g
             key={id}
-            opacity={lit ? (isTcp && !highlight ? 0.55 : 0.92) : 0.25}
+            opacity={lit ? 1 : 0.25}
             style={interactive ? { cursor: 'pointer', transition: 'opacity var(--motion-fast) var(--ease-smooth)' } : undefined}
             onMouseEnter={onHover ? () => onHover(linkKey) : undefined}
             onMouseLeave={onHover ? () => onHover(null) : undefined}
@@ -853,6 +879,16 @@ export function ArchSvg({
               stroke={cardStroke}
               strokeWidth={strokeW}
             />
+            {(!showStatus || (block.status !== 'bad' && block.status !== 'warn')) && (
+              <line
+                x1={box.x + 10}
+                y1={box.y + 1}
+                x2={box.x + box.w - 10}
+                y2={box.y + 1}
+                stroke={pal.cardHighlight}
+                strokeWidth={1}
+              />
+            )}
             {renderUnitBadge(block, badgeX, badgeY, pal)}
             <text
               x={textX}
@@ -872,7 +908,7 @@ export function ArchSvg({
                 fontSize={11}
                 fontWeight={400}
                 fontFamily={pal.fontMono}
-                fill={pal.dim}
+                fill={pal.sub}
               >
                 {secondaryText}
               </text>
@@ -1196,19 +1232,28 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
     }
   };
 
-  // Abnormal summary & unknown health list (unified toolbar with FlowView).
-  const abnormalComps = useMemo(
+  // Abnormal summary (including link statuses) & unknown health list (unified toolbar with FlowView).
+  const healthSummary = useMemo(
     () =>
-      map.components
-        .filter(c => !orphanKeys.has(c.key) && (c.status === 'bad' || c.status === 'warn'))
-        .sort((a, b) => (b.status === 'bad' ? 2 : 1) - (a.status === 'bad' ? 2 : 1) || compare(a.name, b.name)),
-    [map.components, orphanKeys],
+      summarizeMapHealth(
+        map.components.filter(c => !orphanKeys.has(c.key)),
+        map.links.filter(l => !orphanKeys.has(l.from) && !orphanKeys.has(l.to)),
+        map.coverage,
+      ),
+    [map.components, map.links, map.coverage, orphanKeys],
   );
   const unknownComps = useMemo(
     () => map.components.filter(c => c.status === 'unknown').sort((a, b) => compare(a.name, b.name)),
     [map.components],
   );
-  const primaryBad = abnormalComps[0] ?? null;
+  const summaryFocusKey = healthSummary.primaryCompKey
+    ?? (healthSummary.primaryLink
+      ? (compByKey.has(healthSummary.primaryLink.to) ? healthSummary.primaryLink.to : healthSummary.primaryLink.from)
+      : null);
+  const summaryFocusName = healthSummary.primaryCompName
+    ?? (healthSummary.primaryLink
+      ? `${compByKey.get(healthSummary.primaryLink.from)?.name ?? healthSummary.primaryLink.from} → ${compByKey.get(healthSummary.primaryLink.to)?.name ?? healthSummary.primaryLink.to}`
+      : null);
 
   // Hover tooltip summary.
   const tooltipInfo = useMemo(() => {
@@ -1267,25 +1312,29 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
             </SelectContent>
           </Select>
 
-          {showStatus && primaryBad ? (
+          {showStatus && summaryFocusKey && summaryFocusName ? (
             <button
               type="button"
-              onClick={() => handleSelectKey(primaryBad.key)}
+              onClick={() => handleSelectKey(summaryFocusKey)}
               className={`motion-fast inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
-                primaryBad.status === 'bad'
+                healthSummary.tone === 'bad'
                   ? 'border-bad-line bg-bad-soft/75 text-bad-text hover:bg-bad-soft'
                   : 'border-warn/40 bg-warn-soft/60 text-warn hover:bg-warn-soft'
               }`}
             >
-              <span aria-hidden className={`size-1.5 rounded-full ${primaryBad.status === 'bad' ? 'bg-bad' : 'bg-warn'}`} />
-              <span>{t('map.abnormalCapsule', { count: abnormalComps.length })}</span>
+              <span aria-hidden className={healthSummary.tone === 'bad' ? 'flow-dot-bad' : 'flow-dot-warn'} />
+              <span>
+                {healthSummary.abnormalCompCount > 0
+                  ? t('map.abnormalCapsule', { count: healthSummary.abnormalCompCount })
+                  : t('map.abnormalLinkCapsule', { count: healthSummary.abnormalLinkCount })}
+              </span>
               <span className="text-dim">·</span>
-              <span className="max-w-[140px] truncate font-mono">{primaryBad.name}</span>
+              <span className="max-w-[160px] truncate font-mono">{summaryFocusName}</span>
             </button>
           ) : showStatus ? (
             <span className="inline-flex h-8 items-center gap-1.5 px-1.5 text-xs text-muted">
-              <span aria-hidden className="size-1.5 rounded-full bg-ok opacity-75" />
-              <span>{t('summaryBar.healthy')}</span>
+              <span aria-hidden className={healthSummary.tone === 'ok' ? 'flow-dot-ok' : 'flow-dot-unknown'} />
+              <span>{t('map.summaryNoIssues')}</span>
             </span>
           ) : null}
 
@@ -1507,6 +1556,27 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
                       <span>{t('arch.legendInstances')}</span>
                     </li>
                   </ul>
+                  <div className="my-2 h-px bg-line" />
+                  <div className="grid grid-cols-2 gap-1.5 text-xs text-muted">
+                    {([
+                      ['access', 'access'],
+                      ['app', 'app'],
+                      ['mw', 'middleware'],
+                      ['data', 'data'],
+                    ] as const).map(([tone, rowKey]) => (
+                      <span key={tone} className="inline-flex items-center gap-1.5">
+                        <span
+                          aria-hidden
+                          className="size-2.5 shrink-0 rounded-[3px] border-[1.5px]"
+                          style={{
+                            borderColor: `var(--color-topo-tier-${tone}-fg)`,
+                            backgroundColor: `var(--color-topo-tier-${tone}-soft)`,
+                          }}
+                        />
+                        <span>{t(`arch.tiers.${rowKey}`)}</span>
+                      </span>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
