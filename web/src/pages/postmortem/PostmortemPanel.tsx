@@ -1,4 +1,4 @@
-import { BookOpen, Sparkles } from 'lucide-react';
+import { BookOpen, FileText, Sparkles } from 'lucide-react';
 import { useRef, useState, type ReactElement } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -45,10 +45,34 @@ function toEditable(form: Form | Editable): Editable {
   return {
     summary: form.summary,
     services: form.services,
-    timeline: [...form.timeline].sort(byTime).map(({ at, text, actor, truncated, omitted }) => ({ at, text, actor, truncated, omitted })),
+    timeline: [...form.timeline]
+      .sort(byTime)
+      .map(({ at, text, actor, phase, source, truncated, omitted }) => ({
+        at,
+        text,
+        actor,
+        ...(phase ? { phase } : {}),
+        ...(source ? { source } : {}),
+        truncated,
+        omitted,
+      })),
     root_cause: form.root_cause,
     lessons: form.lessons,
-    action_items: form.action_items.filter(item => item.text.trim() || item.owner.trim()).map(({ text, owner, status }) => ({ text: text.trim(), owner: owner.trim(), status })),
+    action_items: form.action_items
+      .filter(
+        item =>
+          item.text.trim() ||
+          item.owner.trim() ||
+          Boolean(item.type) ||
+          Boolean(item.due?.trim()),
+      )
+      .map(({ text, type, owner, due, status }) => ({
+        text: text.trim(),
+        ...(type ? { type } : {}),
+        owner: owner.trim(),
+        ...(due?.trim() ? { due: due.trim() } : {}),
+        status,
+      })),
     ai_fields: [...form.ai_fields].sort(),
   };
 }
@@ -149,7 +173,11 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
   const aiOn = (field: AiField) => !confirmed && form.ai_fields.includes(field);
   const hasText = aiFieldNames.some(field => form[field].trim() !== '');
   const blankLine = form.timeline.some(item => !item.omitted && !item.text.trim());
-  const blankItem = form.action_items.some(item => !item.text.trim() && item.owner.trim() !== '');
+  const blankItem = form.action_items.some(
+    item =>
+      !item.text.trim() &&
+      (item.owner.trim() !== '' || Boolean(item.type) || Boolean(item.due?.trim())),
+  );
   const rootCauseMissing = !form.root_cause.trim();
   const saveReason = blankLine ? t('reason.blankLine') : blankItem ? t('reason.blankItem') : confirmed && rootCauseMissing ? t('reason.rootCause') : null;
   const confirmReason = reopened ? t('reason.reopened') : rootCauseMissing ? t('reason.rootCause') : saveReason;
@@ -192,6 +220,16 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
             </Link>
             {view.case.stale && <Badge tone="warn">{t('case.stale')}</Badge>}
           </span>
+        )}
+        {view.page ? (
+          <span className="ui-reveal inline-flex items-center gap-1.5 text-[13px]">
+            <Link to={`/reports/${view.page.page_id}`} className="motion-fast inline-flex items-center gap-1.5 font-medium text-accent-fg transition-colors hover:underline">
+              <FileText size={14} aria-hidden />{t('page.open')}
+            </Link>
+            <span className="text-xs tabular-nums text-dim">{t('page.version', { version: view.page.version })}</span>
+          </span>
+        ) : (
+          <span className="text-xs text-dim">{t('page.unpublished')}</span>
         )}
         {canEdit && (
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -259,7 +297,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
             ))}
             <Section title={t('fields.actionItems')}>
               <ActionItemsEditor
-                items={form.action_items} editable={canEdit} fresh={fresh} newKey={newKey}
+                items={form.action_items} editable={canEdit} timezone={timezone} fresh={fresh} newKey={newKey}
                 onChange={update => setForm(current => ({ ...current, action_items: update(current.action_items) }))}
               />
             </Section>
@@ -280,7 +318,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
               ) : (
                 <p className="m-0 text-[13px] text-dim">{t('impact.noServices')}</p>
               )}
-              <ImpactFacts impact={view.impact} timezone={timezone} />
+              <ImpactFacts impact={view.impact} durations={view.durations} timezone={timezone} />
             </div>
           </Panel>
           <Panel title={t('fields.disposal')}>

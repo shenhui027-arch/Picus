@@ -16,6 +16,8 @@ import { layerTierTone, tierTokens } from '../../topology/map/visual';
 import { PreviewChartSvg } from './chart/PreviewChartSvg';
 import type { LineSeriesVisual } from './chart/buildOption';
 import type { PrerenderedChart } from './chart/ssrChart';
+import { PhaseTimeline } from './PhaseTimeline';
+import { hasPhaseTimeline } from './phaseModel';
 import { RefChips, usePageRenderContext } from './RichText';
 import type {
   ChartBlockData,
@@ -354,6 +356,9 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   const events = data.events ?? [];
   if (events.length === 0) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
+  }
+  if (hasPhaseTimeline(events)) {
+    return <PhaseTimeline data={data} variant="dashboard" />;
   }
 
   const useHorizontal = events.length <= 6;

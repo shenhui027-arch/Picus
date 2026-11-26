@@ -4,11 +4,33 @@ import { api } from '../../lib/api';
 export type PostmortemStatus = 'draft' | 'confirmed';
 export type AiField = 'summary' | 'root_cause' | 'lessons';
 
+export const TIMELINE_PHASES = [
+  'onset',
+  'detect',
+  'diagnose',
+  'mitigate',
+  'recover',
+  'review',
+] as const;
+export type TimelinePhase = (typeof TIMELINE_PHASES)[number];
+
+export const ACTION_ITEM_TYPES = [
+  'prevent',
+  'mitigate',
+  'detect',
+  'process',
+] as const;
+export type ActionItemType = (typeof ACTION_ITEM_TYPES)[number];
+
 export interface TimelineItem {
   at: string;
   text: string;
   /** Who wrote the line, kept apart from its text. */
   actor?: string;
+  /** Which incident stage this event belongs to. */
+  phase?: TimelinePhase | '';
+  /** Origin of this entry (alert, system, human, ai, etc.). */
+  source?: string;
   /** The text was cut to fit. */
   truncated?: boolean;
   /** A placeholder for this many lines left out of a long history; it has no text. */
@@ -17,8 +39,25 @@ export interface TimelineItem {
 
 export interface ActionItem {
   text: string;
+  type?: ActionItemType | '';
   owner: string;
+  due?: string;
   status: 'open' | 'done';
+}
+
+export interface Durations {
+  onset_at: string | null;
+  detected_at: string;
+  recovered_at: string | null;
+  duration_seconds: number | null;
+  duration_from: 'onset' | 'detected' | '';
+  detect_seconds: number | null;
+  recover_seconds: number | null;
+}
+
+export interface PageRef {
+  page_id: number;
+  version: number;
 }
 
 export interface Postmortem {
@@ -75,6 +114,8 @@ export interface PostmortemView {
   /** The incident is resolved or closed, so a postmortem may be started. False with a postmortem present: the incident was reopened. */
   eligible: boolean;
   impact: { started_at: string; ended_at: string | null; duration_seconds: number | null };
+  durations: Durations | null;
+  page: PageRef | null;
   /** no_fault is set instead of root_cause when the investigation found the alert reflects no fault. */
   investigation: { report_id: number; status: string; root_cause: string; no_fault?: string; object: string; model_name: string } | null;
   disposal: { actions: DisposalAction[] | null; workflow_runs: DisposalRun[] | null };

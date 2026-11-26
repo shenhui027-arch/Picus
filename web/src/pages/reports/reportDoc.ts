@@ -7,6 +7,7 @@ import zhToolsets from '../../locales/zh-CN/toolsets.json';
 import zhTwReports from '../../locales/zh-TW/reports.json';
 import zhTwToolsets from '../../locales/zh-TW/toolsets.json';
 import { cleanReportConclusion, formatReportLabelParams } from './labels';
+import { POSTMORTEM_TIMING_PICKS } from './blocks/postmortemTables';
 import type {
   ActionListBlockData,
   CalloutBlockData,
@@ -51,6 +52,8 @@ export interface ReportCover {
   generatedBy: string;
   confirmedBy?: string;
   confirmedAt?: string;
+  review?: 'draft' | 'confirmed';
+  reviewLabel?: string;
   status: string; // translated, never a raw enum
   classification: string;
 }
@@ -114,6 +117,7 @@ export interface ReportMeta {
   header: string;
   footer: string;
   aiUnconfirmed: boolean;
+  footerNotice?: string;
   figures: { number: number; caption: string }[];
   tables: { number: number; caption: string }[];
 }
@@ -138,11 +142,13 @@ export interface SectionSpec {
 /** Section mappings per template key (§4.1, §5). Front-end constants until PR-E moves them into templates. */
 export const TEMPLATE_SECTIONS: Record<string, SectionSpec[]> = {
   'incident-postmortem': [
-    { number: '1', titleKey: 'doc.sections.impact', blockKeys: ['impact', 'affected', 'metrics_chart'] },
+    { number: '1', titleKey: 'doc.sections.impact', blockKeys: ['summary', 'metrics', 'metric-1', 'metric-2', 'metric-3', 'impact'] },
     { number: '2', titleKey: 'doc.sections.timeline', blockKeys: ['timeline'] },
-    { number: '3', titleKey: 'doc.sections.rootCause', blockKeys: ['root_cause', 'topology', 'context'] },
+    { number: '3', titleKey: 'doc.sections.rootCause', blockKeys: ['root_cause', 'topology', 'evidence'] },
     { number: '4', titleKey: 'doc.sections.ruledOut', blockKeys: ['candidates', 'verification'] },
-    { number: '5', titleKey: 'doc.sections.actions', blockKeys: ['disposal', 'actions', 'lessons'] },
+    { number: '5', titleKey: 'doc.sections.disposal', blockKeys: ['disposal'] },
+    { number: '6', titleKey: 'doc.sections.improvements', blockKeys: ['action_items'] },
+    { number: '7', titleKey: 'doc.sections.lessons', blockKeys: ['lessons'] },
   ],
   'rca-investigation': [
     { number: '1', titleKey: 'doc.sections.phenomenon', blockKeys: ['metric-1', 'metric-2', 'metric-3', 'timeline', 'impact'] },
@@ -667,7 +673,15 @@ function localizeBlocksPure(
 function inferTemplateKey(snapshot: PageSnapshotExt, explicitKey: string): string {
   if (explicitKey && TEMPLATE_SECTIONS[explicitKey]) return explicitKey;
   const keys = new Set(snapshot.blocks.map(b => b.key));
-  if (keys.has('disposal') || keys.has('lessons') || keys.has('root_cause')) return 'incident-postmortem';
+  if (
+    keys.has('disposal') ||
+    keys.has('action_items') ||
+    keys.has('lessons') ||
+    keys.has('root_cause') ||
+    snapshot.header.review !== undefined
+  ) {
+    return 'incident-postmortem';
+  }
   if (keys.has('candidates') || keys.has('verification') || snapshot.header.verdict !== undefined) {
     return 'rca-investigation';
   }
@@ -868,8 +882,10 @@ function extractEvidenceRefText(text: string): { clean: string; ref?: string } {
 function deriveReportNo(snapshot: PageSnapshotExt, resolvedKey: string, generatedIso: string | undefined, tz: string): string {
   if (snapshot.header.report_no) return snapshot.header.report_no;
   const prefix =
-    resolvedKey === 'incident-postmortem' || resolvedKey === 'rca-investigation'
-      ? 'INC'
+    resolvedKey === 'incident-postmortem'
+      ? 'PM'
+      : resolvedKey === 'rca-investigation'
+        ? 'INC'
       : resolvedKey === 'daily-health-brief'
         ? 'DLY'
         : resolvedKey === 'monthly-ops-review'
@@ -954,7 +970,27 @@ function buildKpis(
       let compare = t.tr('doc.kpi.compareNone');
       let tone = kpiToneFromField(item);
       if (missing) {
-        compare = t.tr('doc.kpi.compareMissing');
+        compare = POSTMORTEM_TIMING_PICKS.has(item.pick)
+          ? t.tr('pages.postmortem.noReliableTime')
+          : t.tr('doc.kpi.compareMissing');
+      } else if (item.compare) {
+        if (item.compare.kind === 'threshold') {
+          compare = t.tr('doc.kpi.compareThreshold', {
+            value: formatDocMetric(item.compare.value, item.compare.unit || item.unit, t.isEn),
+          });
+        } else {
+          const cmpLabel = t.tr(
+            item.compare.label_key || `kpiCompare.${item.compare.kind}`,
+            undefined,
+            item.compare.kind,
+          );
+          compare = `${cmpLabel} ${formatDocMetric(item.compare.value, item.compare.unit || item.unit, t.isEn)}`;
+        }
+        if (item.compare.tone === 'bad' || item.compare.tone === 'ok' || item.compare.tone === 'warn') {
+          tone = item.compare.tone;
+        } else if (item.compare.kind === 'threshold' && typeof item.value === 'number') {
+          tone = item.value > item.compare.value ? 'bad' : 'ok';
+        }
       } else if (item.pick === 'metric_peak' && thresholdItem && typeof thresholdItem.value === 'number') {
         compare = t.tr('doc.kpi.compareThreshold', {
           value: formatDocMetric(thresholdItem.value, thresholdItem.unit || item.unit, t.isEn),
@@ -962,6 +998,15 @@ function buildKpis(
         if (typeof item.value === 'number') {
           tone = item.value > thresholdItem.value ? 'bad' : 'ok';
         }
+      } else if (item.pick === 'detect_seconds') {
+        compare = t.tr('pages.postmortem.detectHint');
+      } else if (item.pick === 'recover_seconds') {
+        compare = t.tr('pages.postmortem.recoverHint');
+      } else if (item.pick === 'duration_seconds') {
+        compare =
+          item.label_key === 'pages.postmortem.durationFromDetect'
+            ? t.tr('pages.postmortem.durationFrom.detected')
+            : t.tr('pages.postmortem.durationFrom.onset');
       } else if (item.pick === 'incident_duration_seconds') {
         compare = t.tr('doc.kpi.comparePeriod');
       }
@@ -1058,7 +1103,8 @@ function formatEvidenceFindingPure(
 export function buildVersionExportDoc(data: VersionExport, language: string, templateKey?: string): ReportDoc {
   const { snapshot, id, status, object, version } = data;
   const resolvedKey = templateKey || inferTemplateKey(snapshot, '');
-  const prefix = resolvedKey === 'incident-postmortem' || resolvedKey === 'rca-investigation' ? 'INC' : 'RPT';
+  const prefix =
+    resolvedKey === 'incident-postmortem' ? 'PM' : resolvedKey === 'rca-investigation' ? 'INC' : 'RPT';
   const enrichedSnapshot: PageSnapshotExt = {
     ...snapshot,
     header: {
@@ -1155,7 +1201,7 @@ export function buildReportDoc(
     if (
       !skippedPrimaryCallout &&
       block.type === 'callout' &&
-      (block.key === 'conclusion' || block.key === 'urgency' || rawSummary.length > 0)
+      (block.key === 'conclusion' || block.key === 'summary' || block.key === 'urgency' || rawSummary.length > 0)
     ) {
       skippedPrimaryCallout = true;
       continue;
@@ -1286,12 +1332,14 @@ export function buildReportDoc(
       ? t.tr('doc.cover.inconclusiveTitle')
       : meaningfulCalloutTitle;
 
-  const genericTitleKeys = new Set(['pages.report.title', 'pages.inspection.title']);
+  const genericTitleKeys = new Set(['pages.report.title', 'pages.inspection.title', 'pages.postmortem.summary']);
   const genericTitleTexts = new Set([
     kind,
     t.tr('pages.report.title'),
     t.tr('pages.inspection.title'),
+    t.tr('pages.postmortem.summary'),
     t.tr('kinds.investigation'),
+    t.tr('kinds.postmortem'),
     t.tr('kinds.inspection'),
     t.tr('kinds.brief'),
     t.tr('kinds.conversation'),
@@ -1377,12 +1425,29 @@ export function buildReportDoc(
   const generatedBy = snap.header.generated_by?.trim() || t.tr('doc.cover.generatedByDefault');
   const classification = t.classificationLabel(snap.header.classification);
 
+  const review: 'draft' | 'confirmed' | undefined =
+    snap.header.review === 'draft' || snap.header.review === 'confirmed'
+      ? snap.header.review
+      : undefined;
+  const reviewLabel = review ? t.tr(`doc.cover.review.${review}`) : undefined;
+  const effectiveStatus = reviewLabel ?? status;
+
   const isAiUnconfirmed =
-    lowerStatus === 'awaiting_review' ||
-    lowerStatus === 'inconclusive' ||
-    (!['confirmed', 'done', 'resolved', 'passed'].includes(lowerStatus) &&
-      !confirmedBy &&
-      (snap.header.verdict !== undefined || resolvedKey === 'rca-investigation'));
+    review === 'draft'
+      ? true
+      : review === 'confirmed'
+        ? false
+        : lowerStatus === 'awaiting_review' ||
+          lowerStatus === 'inconclusive' ||
+          (!['confirmed', 'done', 'resolved', 'passed'].includes(lowerStatus) &&
+            !confirmedBy &&
+            (snap.header.verdict !== undefined || resolvedKey === 'rca-investigation'));
+
+  const footerNotice = snap.header.footer_key
+    ? t.tr(snap.header.footer_key, undefined, t.tr('doc.cover.aiUnconfirmed'))
+    : isAiUnconfirmed
+      ? t.tr('doc.cover.aiUnconfirmed')
+      : undefined;
 
   const cover: ReportCover = {
     kind,
@@ -1395,7 +1460,8 @@ export function buildReportDoc(
     generatedBy,
     ...(confirmedBy ? { confirmedBy } : {}),
     ...(confirmedAt ? { confirmedAt } : {}),
-    status,
+    ...(review ? { review, reviewLabel } : {}),
+    status: effectiveStatus,
     classification,
   };
 
@@ -1503,7 +1569,7 @@ export function buildReportDoc(
     appendixCItems.push({
       id: `C-${appendixCItems.length + 1}`,
       title: t.tr('doc.appendix.unconfirmedTitle'),
-      body: t.tr('doc.appendix.unconfirmedNote'),
+      body: review === 'draft' && footerNotice ? footerNotice : t.tr('doc.appendix.unconfirmedNote'),
     });
   }
   for (const gapBlock of gapBlocks) {
@@ -1573,13 +1639,14 @@ export function buildReportDoc(
     reportNo,
     version,
     t.tr(footerTimeKey, { time: timestamp.value }),
-    ...(isAiUnconfirmed ? [t.tr('doc.cover.aiUnconfirmed')] : []),
+    ...(footerNotice ? [footerNotice] : []),
   ];
 
   const meta: ReportMeta = {
-    header: `${shortHeaderTitle} · ${classification} · ${status}`,
+    header: `${shortHeaderTitle} · ${classification} · ${effectiveStatus}`,
     footer: footerParts.join(' · '),
     aiUnconfirmed: isAiUnconfirmed,
+    ...(footerNotice ? { footerNotice } : {}),
     figures: metaFigures,
     tables: metaTables,
   };

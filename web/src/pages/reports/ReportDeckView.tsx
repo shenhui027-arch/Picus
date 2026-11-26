@@ -14,6 +14,8 @@ import {
 } from './blocks/CoreBlocks';
 import { PageRenderContext, usePageRenderContext } from './blocks/RichText';
 import { ChartBlock, RankingBlock, SparklineBlock, TopologyBlock, LogExcerptBlock } from './blocks/VisualBlocks';
+import { PhaseTimeline } from './blocks/PhaseTimeline';
+import { hasPhaseTimeline } from './blocks/phaseModel';
 import { formatMetricValue } from './format';
 import { usePageLabels } from './labels';
 import { DECK_HEIGHT, DECK_WIDTH, type Deck, type DeckPage } from './reportDeck';
@@ -55,20 +57,23 @@ const kpiToneClass: Record<'ok' | 'warn' | 'bad' | 'neutral', string> = {
 function DeckFooter({
   reportNo,
   unconfirmed,
+  notice,
   pageNumber,
   totalPages,
 }: {
   reportNo: string;
   unconfirmed: boolean;
+  notice?: string;
   pageNumber: number;
   totalPages: number;
 }) {
   const { t } = useTranslation('reports');
+  const tagText = notice || (unconfirmed ? t('doc.cover.aiUnconfirmed') : '');
   return (
     <footer className="report-deck-footer">
       <div className="report-deck-footer-left">
-        {unconfirmed && (
-          <span className="report-deck-ai-tag">{t('doc.cover.aiUnconfirmed')}</span>
+        {tagText && (
+          <span className="report-deck-ai-tag">{tagText}</span>
         )}
       </div>
       <div className="report-deck-footer-right">
@@ -160,6 +165,9 @@ function DeckTimelineTable({ data }: { data: TimelineBlockData }) {
   if (events.length === 0) {
     return <p className="report-deck-muted">{t('blocks.missingData')}</p>;
   }
+  if (hasPhaseTimeline(events)) {
+    return <PhaseTimeline data={data} variant="deck" maxRows={8} />;
+  }
   const fallback = t('table.values.unknown');
   const resolved = events.map(ev => ({
     at: ev.at,
@@ -241,7 +249,7 @@ function DeckBlockBody({ block }: { block: ResolvedBlock }) {
   const data = block.data ?? {};
 
   if (block.type === 'table') {
-    return <TableBlock data={data as TableBlockData} />;
+    return <TableBlock data={data as TableBlockData} blockKey={block.key} />;
   }
   if (block.type === 'comparison') {
     return <ComparisonBlock data={data as ComparisonBlockData} />;
@@ -415,8 +423,10 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                     {cover.object && cover.object !== '—' && (
                       <div className="report-deck-cover-object">{cover.object}</div>
                     )}
-                    {deck.footer.unconfirmed && (
-                      <div className="report-deck-ai-banner">{t('doc.cover.aiUnconfirmed')}</div>
+                    {(deck.footer.unconfirmed || deck.footer.notice) && (
+                      <div className="report-deck-ai-banner">
+                        {deck.footer.notice || t('doc.cover.aiUnconfirmed')}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -437,16 +447,43 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                     <dd>{cover.timestamp.value}</dd>
                   </div>
                   <div className="report-deck-cover-meta-item">
-                    <dt>{t(cover.confirmedBy ? 'doc.cover.confirmedBy' : 'doc.cover.generatedBy')}</dt>
-                    <dd>
-                      {cover.confirmedBy
-                        ? cover.confirmedAt
-                          ? `${cover.confirmedBy} · ${cover.confirmedAt}`
-                          : cover.confirmedBy
-                        : cover.generatedBy}
-                    </dd>
+                    {cover.review === 'draft' ? (
+                      <>
+                        <dt>{t('doc.cover.status')}</dt>
+                        <dd>{cover.reviewLabel || t('doc.cover.review.draft')}</dd>
+                      </>
+                    ) : cover.review === 'confirmed' ? (
+                      <>
+                        <dt>{t('doc.cover.confirmedBy')}</dt>
+                        <dd>
+                          {[cover.reviewLabel || t('doc.cover.review.confirmed'), cover.confirmedBy, cover.confirmedAt]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </dd>
+                      </>
+                    ) : (
+                      <>
+                        <dt>{t(cover.confirmedBy ? 'doc.cover.confirmedBy' : 'doc.cover.generatedBy')}</dt>
+                        <dd>
+                          {cover.confirmedBy
+                            ? cover.confirmedAt
+                              ? `${cover.confirmedBy} · ${cover.confirmedAt}`
+                              : cover.confirmedBy
+                            : cover.generatedBy}
+                        </dd>
+                      </>
+                    )}
                   </div>
                 </dl>
+                {(cover.review === 'draft' || Boolean(deck.footer.notice)) && (
+                  <DeckFooter
+                    reportNo={deck.footer.reportNo}
+                    unconfirmed={deck.footer.unconfirmed}
+                    notice={deck.footer.notice}
+                    pageNumber={pageNumber}
+                    totalPages={totalPages}
+                  />
+                )}
               </section>
             );
           }
@@ -532,6 +569,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                 <DeckFooter
                   reportNo={deck.footer.reportNo}
                   unconfirmed={deck.footer.unconfirmed}
+                  notice={deck.footer.notice}
                   pageNumber={pageNumber}
                   totalPages={totalPages}
                 />
@@ -570,6 +608,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                 <DeckFooter
                   reportNo={deck.footer.reportNo}
                   unconfirmed={deck.footer.unconfirmed}
+                  notice={deck.footer.notice}
                   pageNumber={pageNumber}
                   totalPages={totalPages}
                 />
@@ -645,6 +684,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                 <DeckFooter
                   reportNo={deck.footer.reportNo}
                   unconfirmed={deck.footer.unconfirmed}
+                  notice={deck.footer.notice}
                   pageNumber={pageNumber}
                   totalPages={totalPages}
                 />
@@ -721,6 +761,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                 <DeckFooter
                   reportNo={deck.footer.reportNo}
                   unconfirmed={deck.footer.unconfirmed}
+                  notice={deck.footer.notice}
                   pageNumber={pageNumber}
                   totalPages={totalPages}
                 />
@@ -778,6 +819,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
               <DeckFooter
                 reportNo={deck.footer.reportNo}
                 unconfirmed={deck.footer.unconfirmed}
+                notice={deck.footer.notice}
                 pageNumber={pageNumber}
                 totalPages={totalPages}
               />

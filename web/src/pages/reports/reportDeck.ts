@@ -18,7 +18,9 @@ import type {
   WaterfallBlockData,
 } from './types';
 import type { ReportAppendix, ReportCover, ReportDoc, ReportFigure, ReportKpi, ReportPoint, ReportTable } from './reportDoc';
-import { createReportTranslator } from './reportDoc';
+import { createReportTranslator, formatAbsDateTime } from './reportDoc';
+import { hasPhaseTimeline, resolveEventSourceKey, resolvePhaseEventLabel } from './blocks/phaseModel';
+import { isActionItemOverdue, isPostmortemActionItemsTable, isPostmortemDisposalTable } from './blocks/postmortemTables';
 
 /**
  * The 16:9 deck (docs/设计/报告体系重设计.md §6.3): pages cut from the ReportDoc, section by
@@ -67,8 +69,8 @@ export type DeckPage =
 
 export interface Deck {
   pages: DeckPage[];
-  /** Footer: report number, "AI 生成，待人工确认" when unconfirmed; page numbers are positional. */
-  footer: { reportNo: string; unconfirmed: boolean };
+  /** Footer: report number, unconfirmed notice when draft/unconfirmed; page numbers are positional. */
+  footer: { reportNo: string; unconfirmed: boolean; notice?: string };
 }
 
 const MINUS = '\u2212';
@@ -314,8 +316,21 @@ interface SlicedBlockResult {
   allRowSummaries: { title: string; body: string }[];
 }
 
-function formatCellSummary(val: unknown, colKey: string, t: ReturnType<typeof createReportTranslator>): string {
+function formatCellSummary(
+  val: unknown,
+  colKey: string,
+  row: Record<string, unknown>,
+  t: ReturnType<typeof createReportTranslator>,
+  tz: string,
+  opts: { isActionItems?: boolean; isDisposal?: boolean } = {},
+): string {
+  if (opts.isActionItems && colKey === 'type' && (val === null || val === undefined || val === '')) {
+    return t.tr('pages.postmortem.noActionType');
+  }
   if (val === null || val === undefined || val === '') return '—';
+  if ((colKey === 'at' || (opts.isDisposal && colKey === 'finished_at')) && (typeof val === 'number' || typeof val === 'string')) {
+    return formatAbsDateTime(val, tz) || '—';
+  }
   if (typeof val === 'number') {
     if (colKey === 'error_rate') return formatDeckMetric(val, val > 1 ? '%' : 'ratio', t.isEn);
     if (colKey === 'p99_seconds') return formatDeckMetric(val, 's', t.isEn);
@@ -323,8 +338,19 @@ function formatCellSummary(val: unknown, colKey: string, t: ReturnType<typeof cr
   }
   if (typeof val === 'boolean') return t.tr(val ? 'table.yes' : 'table.no');
   const raw = String(val);
+  const lower = raw.toLowerCase();
+  if (opts.isActionItems && colKey === 'type') {
+    return t.lookup(`pages.postmortem.actionTypes.${lower}`) ?? raw;
+  }
+  if (opts.isActionItems && colKey === 'due') {
+    return isActionItemOverdue(raw, row.status, tz)
+      ? `${raw} (${t.tr('pages.postmortem.overdue')})`
+      : raw;
+  }
+  if (opts.isDisposal && colKey === 'kind') {
+    return t.lookup(`pages.postmortem.disposalKinds.${lower}`) ?? raw;
+  }
   if (colKey === 'status' || colKey === 'previous_status' || colKey === 'change' || colKey === 'severity') {
-    const lower = raw.toLowerCase();
     const mapped =
       t.lookup(`table.values.${lower}`) ??
       t.lookup(`doc.statuses.${lower}`) ??
@@ -338,6 +364,7 @@ function sliceBlockForDeck(
   block: ResolvedBlock,
   maxRows: number,
   t: ReturnType<typeof createReportTranslator>,
+  tz: string,
 ): SlicedBlockResult {
   const data = block.data ?? {};
 
@@ -345,14 +372,19 @@ function sliceBlockForDeck(
     const tbl = data as TableBlockData;
     const cols = tbl.columns ?? [];
     const rows = tbl.rows ?? [];
+    const isActionItems = isPostmortemActionItemsTable(block.key, cols);
+    const isDisposal = isPostmortemDisposalTable(block.key, cols);
     const shownRows = Math.min(rows.length, maxRows);
     const totalRows = Math.max(rows.length, typeof tbl.total === 'number' ? tbl.total : 0);
     const allRowSummaries = rows.map((row, idx) => {
       const firstKey = cols[0]?.key;
-      const title = firstKey ? formatCellSummary(row[firstKey], firstKey, t) : `#${idx + 1}`;
+      const title = firstKey
+        ? formatCellSummary(row[firstKey], firstKey, row, t, tz, { isActionItems, isDisposal })
+        : `#${idx + 1}`;
       const bodyParts = cols.slice(1).map(col => {
-        const label = col.label || t.tr(`table.columns.${col.key}`, undefined, col.key);
-        return `${label}: ${formatCellSummary(row[col.key], col.key, t)}`;
+        const pmLabel = isActionItems || isDisposal ? t.lookup(`pages.postmortem.columns.${col.key}`) : undefined;
+        const label = pmLabel || col.label || t.tr(`table.columns.${col.key}`, undefined, col.key);
+        return `${label}: ${formatCellSummary(row[col.key], col.key, row, t, tz, { isActionItems, isDisposal })}`;
       });
       return { title, body: bodyParts.join(' · ') || title };
     });
@@ -421,17 +453,32 @@ function sliceBlockForDeck(
   if (block.type === 'timeline') {
     const tl = data as TimelineBlockData;
     const events = tl.events ?? [];
+    const phased = hasPhaseTimeline(events);
     const shownRows = Math.min(events.length, maxRows);
     const totalRows = Math.max(events.length + (tl.omitted ?? 0), typeof tl.total === 'number' ? tl.total : 0);
-    const allRowSummaries = events.map(ev => ({
-      title: t.tr(`timeline.kinds.${ev.kind}`, undefined, ev.kind),
-      body: (ev.label_key ? t.tr(ev.label_key, ev.label_params, ev.label) : ev.label) || ev.kind,
-    }));
+    const allRowSummaries = events.map(ev => {
+      const rawLabel = ev.label_key ? t.tr(ev.label_key, ev.label_params, ev.label) : ev.label;
+      if (phased) {
+        const timeStr = formatAbsDateTime(ev.at, tz) || '—';
+        const src = t.tr(resolveEventSourceKey(ev.source));
+        return {
+          title: `${timeStr} · ${src}`,
+          body: resolvePhaseEventLabel(ev, rawLabel, key => t.tr(key)),
+        };
+      }
+      return {
+        title: t.tr(`timeline.kinds.${ev.kind}`, undefined, ev.kind),
+        body: rawLabel || ev.kind,
+      };
+    });
     return {
       block: {
         ...block,
         truncated: false,
-        data: { ...tl, events: events.slice(0, maxRows), omitted: undefined, total: undefined },
+        // Keep all phased events so PhaseTimeline calculates accurate 6-phase spans while capping table rows.
+        data: phased
+          ? { ...tl, total: undefined }
+          : { ...tl, events: events.slice(0, maxRows), omitted: undefined, total: undefined },
       },
       shownRows,
       totalRows,
@@ -595,12 +642,13 @@ function appendixLines(items: ReportAppendix['items']): number {
 }
 
 /** Cuts the document into pages. Pure. */
-export function buildDeck(doc: ReportDoc, language: string): Deck {
+export function buildDeck(doc: ReportDoc, language: string, timezone = 'UTC'): Deck {
   const t = createReportTranslator(language);
 
-  const footer = {
+  const footer: Deck['footer'] = {
     reportNo: doc.cover.reportNo,
     unconfirmed: doc.meta.aiUnconfirmed,
+    ...(doc.meta.footerNotice ? { notice: doc.meta.footerNotice } : {}),
   };
 
   // 1. Cover: title + metadata only (no KPIs, no conclusion card).
@@ -617,13 +665,14 @@ export function buildDeck(doc: ReportDoc, language: string): Deck {
     return metaParts.length > 0 ? `${base} · ${metaParts.join(' · ')}` : base;
   });
 
+  const noReliableTime = t.tr('pages.postmortem.noReliableTime');
   const summaryPage: DeckPage = {
     kind: 'summary',
     conclusion: doc.summary.conclusion,
     points: doc.summary.points.slice(0, 3),
     impact: doc.summary.impact,
     recommendations,
-    kpis: doc.summary.kpis.filter(kpi => kpi.value !== '—').slice(0, 4),
+    kpis: doc.summary.kpis.filter(kpi => kpi.value !== '—' || kpi.compare === noReliableTime).slice(0, 4),
   };
 
   // Determine overflow appendix letter for tables with > 8 rows.
@@ -693,7 +742,7 @@ export function buildDeck(doc: ReportDoc, language: string): Deck {
 
     // b) Tables: <= 8 rows on slide; full list goes to appendix (never split across multiple table slides).
     for (const tbl of section.tables) {
-      const sliced = sliceBlockForDeck(tbl.block, DECK_TABLE_ROWS, t);
+      const sliced = sliceBlockForDeck(tbl.block, DECK_TABLE_ROWS, t, timezone);
       if (sliced.shownRows === 0) continue;
 
       let appendixRef: string | undefined;
@@ -734,7 +783,7 @@ export function buildDeck(doc: ReportDoc, language: string): Deck {
       b => !consumedBlockKeys.has(b.key) && !(b.state === 'missing' && !b.data),
     );
     for (const block of remainingBlocks) {
-      const sliced = sliceBlockForDeck(block, DECK_TABLE_ROWS, t);
+      const sliced = sliceBlockForDeck(block, DECK_TABLE_ROWS, t, timezone);
       if (sliced.shownRows === 0) continue;
 
       let appendixRef: string | undefined;

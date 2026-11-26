@@ -20,6 +20,8 @@ import {
   SparklineBlock,
   TopologyBlock,
 } from './blocks/VisualBlocks';
+import { PhaseTimeline } from './blocks/PhaseTimeline';
+import { hasPhaseTimeline } from './blocks/phaseModel';
 import { formatMetricValue } from './format';
 import { usePageLabels } from './labels';
 import { prepareDocTimelineEvents, type ReportDoc, type ReportFigure, type ReportSection, type ReportTable } from './reportDoc';
@@ -226,7 +228,7 @@ function DocumentTable({ tbl }: { tbl: ReportTable }) {
       </div>
       <div className="report-doc-table-body">
         {block.type === 'table' && (
-          <TableBlock data={(block.data ?? {}) as TableBlockData} truncated={block.truncated} />
+          <TableBlock data={(block.data ?? {}) as TableBlockData} blockKey={block.key} truncated={block.truncated} />
         )}
         {block.type === 'comparison' && (
           <ComparisonBlock data={(block.data ?? {}) as ComparisonBlockData} />
@@ -270,6 +272,9 @@ function DocumentTimeline({ data }: { data: TimelineBlockData }) {
   const events = data.events ?? [];
   if (events.length === 0) {
     return <p className="report-doc-muted">{t('blocks.missingData')}</p>;
+  }
+  if (hasPhaseTimeline(events)) {
+    return <PhaseTimeline data={data} variant="document" />;
   }
 
   const fallback = t('table.values.unknown');
@@ -425,8 +430,8 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
 
   const isLongDoc =
     doc.sections.length + doc.meta.figures.length + doc.meta.tables.length > 8;
-  const aiNotice = t('doc.cover.aiUnconfirmed');
-  const showAiBanner = doc.meta.footer.includes(aiNotice);
+  const noticeText = doc.meta.footerNotice || (doc.meta.aiUnconfirmed ? t('doc.cover.aiUnconfirmed') : '');
+  const showAiBanner = Boolean(noticeText);
   const showConclusionInSummary =
     Boolean(doc.summary.conclusion) &&
     (doc.summary.conclusion.trim() !== doc.cover.title.trim() ||
@@ -460,7 +465,7 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
             <h1 className="report-doc-title">{doc.cover.title}</h1>
 
             {showAiBanner && (
-              <div className="report-doc-ai-notice">{aiNotice}</div>
+              <div className="report-doc-ai-notice">{noticeText}</div>
             )}
 
             <dl className="report-doc-meta-grid">
@@ -488,7 +493,21 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
                 <dt>{t('doc.cover.generatedBy')}</dt>
                 <dd>{doc.cover.generatedBy}</dd>
               </div>
-              {doc.cover.confirmedBy && (
+              {doc.cover.review === 'draft' ? (
+                <div className="report-doc-meta-item">
+                  <dt>{t('doc.cover.status')}</dt>
+                  <dd>{doc.cover.reviewLabel || t('doc.cover.review.draft')}</dd>
+                </div>
+              ) : doc.cover.review === 'confirmed' ? (
+                <div className="report-doc-meta-item">
+                  <dt>{t('doc.cover.confirmedBy')}</dt>
+                  <dd>
+                    {[doc.cover.reviewLabel || t('doc.cover.review.confirmed'), doc.cover.confirmedBy, doc.cover.confirmedAt]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </dd>
+                </div>
+              ) : doc.cover.confirmedBy ? (
                 <div className="report-doc-meta-item">
                   <dt>{t('doc.cover.confirmedBy')}</dt>
                   <dd>
@@ -497,7 +516,7 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
                       : doc.cover.confirmedBy}
                   </dd>
                 </div>
-              )}
+              ) : null}
             </dl>
           </header>
 

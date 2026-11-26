@@ -286,6 +286,15 @@
         "act2Owner": "Platform ops",
         "act3Text": "Enable automatic slow-node ejection and half-open probing at gateway",
         "act3Owner": "Infra team"
+      },
+      "postmortem": {
+        "evDiagnose": "Pinpointed connection pool saturation in primary ledger DB",
+        "evManual": "Verified downstream queue drained manually",
+        "disposalLimitPool": "Throttle batch reconciliation concurrency and release idle connections",
+        "disposalVerifyWorkflow": "Core path synthetic probe re-verification workflow",
+        "actionDetect": "Add threshold alerts for slow query ratio and pool wait duration",
+        "actionDone": "Document connection pool isolation standard between batch jobs and online traffic",
+        "lessonsBody": "Offline batch workloads should isolate pools from online core stores; cross-service circuit breakers must be drilled regularly off-peak."
       }
     },
     "notes": {
@@ -711,7 +720,10 @@
       "alert": "Alert record",
       "change": "Change record",
       "tcp_info": "TCP probe",
-      "disk_usage": "Disk usage"
+      "disk_usage": "Disk usage",
+      "postmortem": "Incident postmortem",
+      "postmortem_actions": "Postmortem actions",
+      "postmortem_disposal": "Postmortem response record"
     },
     "counts": {
       "series_one": "{{value}} metric series",
@@ -769,7 +781,16 @@
       "accepted": "Accepted",
       "ignored": "Ignored",
       "draft": "Draft",
-      "done": "Done"
+      "done": "Done",
+      "pending": "Pending",
+      "approved": "Approved",
+      "running": "Running",
+      "succeeded": "Succeeded",
+      "failed": "Failed",
+      "cancelled": "Cancelled",
+      "canceled": "Cancelled",
+      "expired": "Expired",
+      "completed": "Completed"
     },
     "checks": {
       "disk": "Disk usage",
@@ -1138,12 +1159,17 @@
         "process": "Process"
       },
       "noActionType": "Unclassified",
+      "overdue": "Overdue",
+      "phaseMissing": "Missing",
+      "keyNodesTitle": "Key events",
       "disposalKinds": {
         "approval": "Approved action",
         "workflow": "Workflow run"
       },
       "columns": {
         "at": "Time",
+        "event": "Event",
+        "source": "Source",
         "kind": "Kind",
         "title": "Action",
         "object": "Subject",

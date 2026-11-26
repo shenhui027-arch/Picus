@@ -41,6 +41,19 @@ import type {
   WaterfallBlockData,
 } from './types';
 
+import {
+  buildPhaseTimeline,
+  formatPhaseDuration,
+  hasPhaseTimeline,
+  isPostmortemPhase,
+  resolveEventSourceKey,
+  resolvePhaseEventLabel,
+} from './blocks/phaseModel';
+import {
+  isActionItemOverdue,
+  isPostmortemActionItemsTable,
+  isPostmortemDisposalTable,
+} from './blocks/postmortemTables';
 type DocxModule = typeof import('docx');
 type DocxParagraph = InstanceType<DocxModule['Paragraph']>;
 type DocxTable = InstanceType<DocxModule['Table']>;
@@ -367,7 +380,8 @@ function buildCoverElements(
     }),
   );
 
-  if (doc.meta.aiUnconfirmed) {
+  const coverNotice = doc.meta.footerNotice || (doc.meta.aiUnconfirmed ? tr('doc.cover.aiUnconfirmed') : '');
+  if (coverNotice) {
     out.push(
       new docx.Paragraph({
         shading: { type: docx.ShadingType.CLEAR, fill: WARN_BG },
@@ -377,7 +391,7 @@ function buildCoverElements(
         spacing: { before: 0, after: 160 },
         children: [
           new docx.TextRun({
-            text: tr('doc.cover.aiUnconfirmed'),
+            text: coverNotice,
             bold: true,
             size: 18,
             color: WARN,
@@ -409,7 +423,19 @@ function buildCoverElements(
     label: tr('doc.cover.generatedBy'),
     value: doc.cover.generatedBy,
   });
-  if (doc.cover.confirmedBy) {
+  if (doc.cover.review === 'draft') {
+    metaEntries.push({
+      label: tr('doc.cover.status'),
+      value: doc.cover.reviewLabel || tr('doc.cover.review.draft'),
+    });
+  } else if (doc.cover.review === 'confirmed') {
+    metaEntries.push({
+      label: tr('doc.cover.confirmedBy'),
+      value: [doc.cover.reviewLabel || tr('doc.cover.review.confirmed'), doc.cover.confirmedBy, doc.cover.confirmedAt]
+        .filter(Boolean)
+        .join(' · '),
+    });
+  } else if (doc.cover.confirmedBy) {
     metaEntries.push({
       label: tr('doc.cover.confirmedBy'),
       value: doc.cover.confirmedAt
@@ -719,6 +745,9 @@ function formatTableBlockForWord(
     const rows = data.rows ?? [];
     if (columns.length === 0 || rows.length === 0) return null;
 
+    const isActionItems = isPostmortemActionItemsTable(block.key, columns);
+    const isDisposal = isPostmortemDisposalTable(block.key, columns);
+
     const numericCols = new Set<number>();
     columns.forEach((col, idx) => {
       if (rows.some(row => typeof row[col.key] === 'number')) {
@@ -732,9 +761,10 @@ function formatTableBlockForWord(
     const errorRateIsRatio = errorRateValues.every(v => Math.abs(v) <= 1);
     const errorRateDigits = computeColumnPercentDigits(errorRateValues, errorRateIsRatio);
 
-    const headers = columns.map(
-      col => col.label || lookup(`table.columns.${col.key}`) || col.key,
-    );
+    const headers = columns.map(col => {
+      const pmHeader = isActionItems || isDisposal ? lookup(`pages.postmortem.columns.${col.key}`) : undefined;
+      return pmHeader || col.label || lookup(`table.columns.${col.key}`) || col.key;
+    });
 
     const formattedRows: StyledTableCellInput[][] = rows.map(row => {
       const rowStatus = typeof row.status === 'string' ? row.status.toLowerCase() : '';
@@ -751,10 +781,13 @@ function formatTableBlockForWord(
           col.key === 'mount' ||
           col.key === 'id';
 
+        if (isActionItems && col.key === 'type' && (val === null || val === undefined || val === '')) {
+          return { text: tr('pages.postmortem.noActionType'), color: INK_50 };
+        }
         if (val === null || val === undefined || val === '') {
           return { text: '—', color: INK_50 };
         }
-        if (col.key === 'at' && (typeof val === 'number' || typeof val === 'string')) {
+        if ((col.key === 'at' || (isDisposal && col.key === 'finished_at')) && (typeof val === 'number' || typeof val === 'string')) {
           return { text: formatAbsDateTime(val, tz) || '—' };
         }
         if (typeof val === 'number') {
@@ -777,6 +810,18 @@ function formatTableBlockForWord(
 
         const str = String(val);
         const lower = str.toLowerCase();
+        if (isActionItems && col.key === 'type') {
+          return { text: lookup(`pages.postmortem.actionTypes.${lower}`) ?? str };
+        }
+        if (isActionItems && col.key === 'due') {
+          const overdue = isActionItemOverdue(str, row.status, tz);
+          return overdue
+            ? { text: `${str} (${tr('pages.postmortem.overdue')})`, color: BAD, bold: true }
+            : { text: str };
+        }
+        if (isDisposal && col.key === 'kind') {
+          return { text: lookup(`pages.postmortem.disposalKinds.${lower}`) ?? str };
+        }
         if (col.key === 'kind') {
           return { text: lookup(`kinds.${lower}`) ?? lookup(`table.values.${lower}`) ?? tr('table.values.unknown') };
         }
@@ -935,6 +980,70 @@ function buildBlockElements(
     const events = tl.events ?? [];
     if (events.length === 0) {
       out.push(new docx.Paragraph({ children: [new docx.TextRun({ text: tr('blocks.missingData'), color: INK_50 })] }));
+      return out;
+    }
+    if (hasPhaseTimeline(events)) {
+      const model = buildPhaseTimeline(events, 12);
+      const phaseHeaders = model.segments.map(seg => tr(`pages.postmortem.phases.${seg.phase}`));
+      const phaseCells: StyledTableCellInput[] = model.segments.map(seg => {
+        if (!seg.present) {
+          return { text: tr('pages.postmortem.phaseMissing'), color: INK_50 };
+        }
+        if (seg.durationMs !== null) {
+          return { text: formatPhaseDuration(seg.durationMs, t.isEn), bold: true, color: INK_100 };
+        }
+        return { text: seg.firstAt !== null ? formatAbsDateTime(seg.firstAt, tz) || '—' : tr('pages.postmortem.phaseMissing'), color: INK_70 };
+      });
+      out.push(
+        buildStyledTable(docx, {
+          headers: phaseHeaders,
+          rows: [phaseCells],
+          contentWidthTwips,
+        }),
+      );
+      if (model.nodes.length > 0) {
+        const nodeRows: StyledTableCellInput[][] = model.nodes.map(ev => {
+          const rawLabel = ev.label_key ? lookup(ev.label_key) ?? ev.label : ev.label;
+          const eventText = resolvePhaseEventLabel(ev, rawLabel, key => tr(key));
+          const phaseTag = isPostmortemPhase(ev.phase) ? `[${tr(`pages.postmortem.phases.${ev.phase}`)}] ` : '';
+          const sourceText = tr(resolveEventSourceKey(ev.source));
+          return [
+            { text: formatAbsDateTime(ev.at, tz) || '—', color: INK_70 },
+            { text: `${phaseTag}${eventText}`, color: INK_100 },
+            { text: sourceText, color: INK_70 },
+          ];
+        });
+        out.push(
+          new docx.Paragraph({
+            spacing: { before: 80, after: 0 },
+            children: [],
+          }),
+          buildStyledTable(docx, {
+            headers: [
+              tr('pages.postmortem.columns.at'),
+              tr('pages.postmortem.columns.event'),
+              tr('pages.postmortem.columns.source'),
+            ],
+            rows: nodeRows,
+            colRatios: [24, 58, 18],
+            contentWidthTwips,
+          }),
+        );
+      }
+      if (model.omittedNodes > 0 || (tl.omitted ?? 0) > 0) {
+        out.push(
+          new docx.Paragraph({
+            spacing: { before: 40, after: 40 },
+            children: [
+              new docx.TextRun({
+                text: tr('timeline.omitted', { count: model.omittedNodes + (tl.omitted ?? 0) }),
+                size: 17,
+                color: INK_50,
+              }),
+            ],
+          }),
+        );
+      }
       return out;
     }
     const fallback = tr('table.values.unknown');
@@ -1529,12 +1638,13 @@ export async function buildReportDocx(doc: ReportDoc, options: WordExportOptions
 
   const shortHeaderTitle = doc.meta.header.split(' · ')[0] || doc.cover.title;
   const headerRight = `${doc.cover.classification} · ${doc.cover.status}`;
+  const footerNotice = doc.meta.footerNotice || (doc.meta.aiUnconfirmed ? tr('doc.cover.aiUnconfirmed') : '');
   const footerLeft = [
     doc.cover.classification,
     'Picus',
     doc.cover.reportNo,
     doc.cover.version,
-    ...(doc.meta.aiUnconfirmed ? [tr('doc.cover.aiUnconfirmed')] : []),
+    ...(footerNotice ? [footerNotice] : []),
   ]
     .filter(Boolean)
     .join(' · ');

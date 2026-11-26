@@ -376,4 +376,49 @@ describe('reportDeck (buildDeck)', () => {
     expect(letters.length).toBeGreaterThan(1);
     expect(appendixPages.length).toBeLessThan(letters.length);
   });
+
+  it('carries postmortem draft footer notice and keeps missing timing KPIs with noReliableTime explanation', () => {
+    const snap = makeBaseSnapshot({
+      header: {
+        ...makeBaseSnapshot().header,
+        review: 'draft',
+        footer_key: 'doc.cover.postmortemDraft',
+        ...({ status: 'draft', object: '交易网关' } as Record<string, unknown>),
+      },
+      blocks: [
+        {
+          type: 'stats',
+          key: 'metrics',
+          width: 'one-third',
+          state: 'ok',
+          data: {
+            items: [
+              { label_key: 'pages.postmortem.duration', ref: 'postmortem:5', pick: 'duration_seconds', value: 480, unit: 's', state: 'ok' },
+              { label_key: 'pages.postmortem.detect', ref: 'postmortem:5', pick: 'detect_seconds', value: null, unit: 's', state: 'missing' },
+            ],
+          },
+        },
+        {
+          type: 'text',
+          key: 'lessons',
+          title_key: 'pages.postmortem.lessons',
+          width: 'full',
+          state: 'ok',
+          data: { body: '隔离批处理任务连接池。' },
+        },
+      ],
+    });
+    const doc = buildReportDoc(snap, 'incident-postmortem', 'zh-CN', 'Asia/Shanghai');
+    const deck = buildDeck(doc, 'zh-CN', 'Asia/Shanghai');
+
+    expect(deck.footer.unconfirmed).toBe(true);
+    expect(deck.footer.notice).toBe('复盘草稿，待人工确认');
+    const summary = deck.pages.find(p => p.kind === 'summary');
+    expect(summary?.kind).toBe('summary');
+    if (summary?.kind === 'summary') {
+      expect(summary.kpis).toHaveLength(2);
+      expect(summary.kpis[1].value).toBe('—');
+      expect(summary.kpis[1].compare).toBe('缺少可靠的时间点');
+    }
+  });
 });

@@ -828,4 +828,151 @@ describe('reportDoc', () => {
     expect(zhDoc.cover.kind).toBe('运行月报');
     expect(zhDoc.cover.reportNo).toMatch(/^MTH-/);
   });
+
+  it('projects incident-postmortem into 7 numbered sections + appendices B/C/D, event-scoped KPIs, and draft/confirmed review marks', () => {
+    const t0 = Date.parse('2026-11-25T13:45:00Z');
+    const draftSnap: PageSnapshot = {
+      timezone: 'Asia/Shanghai',
+      header: {
+        title: '账务主库连接池耗尽导致交易网关延迟升高',
+        summary: '连接池耗尽拖慢下游结算。',
+        points: ['P99 峰值 3.42 s，阈值 0.5 s', '锁等待队列积压导致请求排队'],
+        review: 'draft',
+        footer_key: 'doc.cover.postmortemDraft',
+        related: [{ kind: 'investigation', page_id: 41 }],
+        period: { start: '2026-11-25T13:45:00Z', end: '2026-11-25T13:59:00Z' },
+        ...({ status: 'draft', object: '交易网关', version: 2 } as Record<string, unknown>),
+      },
+      sources: [
+        { ref: 'postmortem:9', kind: 'postmortem', min_role: 'viewer', source_id: 9 },
+        { ref: 'E1', kind: 'query_promql', min_role: 'viewer' },
+      ],
+      blocks: [
+        { type: 'callout', key: 'summary', width: 'two-thirds', state: 'ok', title: '连接池耗尽拖慢下游结算。', data: { tone: 'info', points: [] } },
+        {
+          type: 'stats',
+          key: 'metrics',
+          width: 'one-third',
+          state: 'ok',
+          data: {
+            items: [
+              { label_key: 'pages.postmortem.duration', ref: 'postmortem:9', pick: 'duration_seconds', value: 840, unit: 's', state: 'ok' },
+              {
+                label_key: 'pages.postmortem.peak',
+                ref: 'postmortem:9',
+                pick: 'metric_peak',
+                value: 3.42,
+                unit: 's',
+                state: 'ok',
+                compare: { kind: 'threshold', label_key: 'kpiCompare.threshold', ref: 'postmortem:9', value: 0.5, unit: 's', delta: 2.92, direction: 'up', tone: 'bad' },
+              },
+              { label_key: 'pages.postmortem.detect', ref: 'postmortem:9', pick: 'detect_seconds', value: null, unit: 's', state: 'missing' },
+              { label_key: 'pages.postmortem.recover', ref: 'postmortem:9', pick: 'recover_seconds', value: 600, unit: 's', state: 'ok' },
+            ],
+          },
+        },
+        {
+          type: 'chart',
+          key: 'metric-1',
+          title: 'P99 延迟',
+          width: 'half',
+          state: 'ok',
+          refs: ['E1'],
+          data: { kind: 'line', unit: 's', series: [{ label: 'P99', unit: 's', points: [[t0, 0.2], [t0 + 180_000, 3.42]] }] },
+        },
+        {
+          type: 'kv',
+          key: 'impact',
+          width: 'one-third',
+          state: 'ok',
+          data: { pairs: [{ label_key: 'pages.postmortem.object', text: '交易网关' }] },
+        },
+        {
+          type: 'timeline',
+          key: 'timeline',
+          width: 'full',
+          state: 'ok',
+          data: {
+            events: [
+              { at: t0, kind: 'onset', phase: 'onset', source: 'alert', label: '慢查占比上升' },
+              { at: t0 + 840_000, kind: 'recovery', phase: 'recover', source: '', label: '指标恢复' },
+            ],
+          },
+        },
+        { type: 'text', key: 'root_cause', title_key: 'pages.postmortem.rootCause', width: 'two-thirds', state: 'ok', data: { body: '批处理占用长连接' } },
+        { type: 'topology', key: 'topology', width: 'full', state: 'ok', data: { nodes: [{ id: 'a', name: '交易网关' }], edges: [] } },
+        { type: 'evidence', key: 'evidence', width: 'full', state: 'ok', data: { rows: [{ ref: 'E1', tool: 'query_promql', state: 'abnormal', finding: 'P99 = 3.42 s' }] } },
+        { type: 'ranking', key: 'candidates', width: 'full', state: 'ok', data: { items: [{ object: '账务主库', status: 'adopted', reason: '锁等待' }] } },
+        { type: 'checklist', key: 'verification', width: 'full', state: 'ok', data: { items: [{ text: '缓存命中正常', result: 'pass' }] } },
+        {
+          type: 'table',
+          key: 'disposal',
+          title_key: 'pages.postmortem.disposal',
+          width: 'full',
+          state: 'ok',
+          data: {
+            columns: [{ key: 'at' }, { key: 'kind' }, { key: 'title' }, { key: 'object' }, { key: 'status' }, { key: 'finished_at' }],
+            rows: [{ at: t0 + 240_000, kind: 'approval', title: '限制并发', object: '账务主库', status: 'succeeded', finished_at: t0 + 300_000 }],
+          },
+        },
+        {
+          type: 'table',
+          key: 'action_items',
+          title_key: 'pages.postmortem.actionItems',
+          width: 'full',
+          state: 'ok',
+          data: {
+            columns: [{ key: 'text' }, { key: 'type' }, { key: 'owner' }, { key: 'due' }, { key: 'status' }],
+            rows: [{ text: '隔离批处理池', type: 'prevent', owner: '值班研发', due: '2026-11-10', status: 'open' }],
+          },
+        },
+        { type: 'text', key: 'lessons', title_key: 'pages.postmortem.lessons', width: 'full', state: 'ok', data: { body: '核心库需独立连接池' } },
+        { type: 'checklist', key: 'gaps', width: 'full', state: 'ok', data: { items: [{ text: '缺少下游独立采样', result: 'unknown' }] } },
+        { type: 'stats', key: 'process', width: 'full', state: 'ok', data: { items: [{ label: '用时', ref: 'E1', pick: 'duration_ms', value: 1200, unit: 'ms', state: 'ok' }] } },
+      ],
+    };
+
+    const draftDoc = buildReportDoc(draftSnap, 'incident-postmortem', 'zh-CN', 'Asia/Shanghai');
+    expect(draftDoc.cover.reportNo).toBe('PM-9');
+    expect(draftDoc.cover.review).toBe('draft');
+    expect(draftDoc.cover.status).toBe('草稿');
+    expect(draftDoc.meta.aiUnconfirmed).toBe(true);
+    expect(draftDoc.meta.footerNotice).toBe('复盘草稿，待人工确认');
+    expect(draftDoc.meta.footer).toContain('复盘草稿，待人工确认');
+
+    expect(draftDoc.sections.map(s => s.number)).toEqual(['1', '2', '3', '4', '5', '6', '7']);
+    expect(draftDoc.sections[0].title).toBe('影响范围与程度');
+    expect(draftDoc.sections[4].title).toBe('处置与恢复');
+    expect(draftDoc.sections[5].title).toBe('改进措施');
+    expect(draftDoc.sections[6].title).toBe('经验');
+    expect(draftDoc.appendices.map(a => a.letter)).toEqual(['A', 'B', 'C', 'D']);
+
+    expect(draftDoc.summary.kpis).toHaveLength(4);
+    expect(draftDoc.summary.kpis[1].compare).toContain('阈值');
+    expect(draftDoc.summary.kpis[2].value).toBe('—');
+    expect(draftDoc.summary.kpis[2].compare).toBe('缺少可靠的时间点');
+    expect(draftDoc.summary.kpis[3].compare).toBe('告警 → 恢复');
+
+    const confirmedSnap: PageSnapshot = {
+      ...draftSnap,
+      header: {
+        ...draftSnap.header,
+        title: 'Ledger DB pool saturation raised gateway P99',
+        summary: 'Pool saturation slowed checkout.',
+        review: 'confirmed',
+        footer_key: '',
+        confirmed_by: 'alice',
+        confirmed_at: '2026-11-25T15:00:00Z',
+        ...({ status: 'confirmed', object: 'trade-gw', version: 3 } as Record<string, unknown>),
+      },
+      blocks: draftSnap.blocks.filter(b => b.type === 'stats' || b.type === 'text'),
+    };
+    const confirmedDoc = buildReportDoc(confirmedSnap, 'incident-postmortem', 'en', 'UTC');
+    expect(confirmedDoc.cover.review).toBe('confirmed');
+    expect(confirmedDoc.cover.status).toBe('Confirmed');
+    expect(confirmedDoc.cover.confirmedBy).toBe('alice');
+    expect(confirmedDoc.meta.aiUnconfirmed).toBe(false);
+    expect(confirmedDoc.meta.footerNotice).toBeUndefined();
+    expect(confirmedDoc.summary.kpis[2].compare).toBe('No reliable time point');
+  });
 });

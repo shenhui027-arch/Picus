@@ -1655,6 +1655,65 @@
   color: #475569;
 }
 
+/* Postmortem phase timeline bar + key nodes table (A4 / HTML & 16:9 deck) */
+.report-phase-timeline.is-static {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.report-phase-bar {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.report-phase-seg {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+}
+
+.report-phase-track {
+  height: 5px;
+  border-radius: 9999px;
+  width: 100%;
+}
+
+.report-phase-seg[data-missing='true'] .report-phase-track {
+  background: transparent;
+  border: 1px dashed #CBD5E1;
+}
+
+.report-phase-dur {
+  font-size: 11px;
+  line-height: 16px;
+  color: #475569;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.report-phase-seg[data-missing='true'] .report-phase-dur {
+  color: #94A3B8;
+}
+
+.report-phase-pill {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid #CBD5E1;
+  border-radius: 4px;
+  background: #F6F8FB;
+  color: #334155;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 /* ---------- Print Media Rules ---------- */
 
 @media print {
@@ -1716,7 +1775,8 @@
   .report-doc-figure,
   .report-doc-figure-pair,
   .report-doc-summary,
-  .report-doc-kpis {
+  .report-doc-kpis,
+  .report-phase-bar {
     break-inside: avoid;
     page-break-inside: avoid;
   }

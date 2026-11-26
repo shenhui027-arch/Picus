@@ -284,6 +284,15 @@
         "act2Owner": "平台运维",
         "act3Text": "在网关层增加慢节点自动摘除与半开探测",
         "act3Owner": "基础设施组"
+      },
+      "postmortem": {
+        "evDiagnose": "定位到账务主库连接池阻塞",
+        "evManual": "值班人工核对下游队列清空",
+        "disposalLimitPool": "下调批量对账并发度并释放空闲连接",
+        "disposalVerifyWorkflow": "核心链路拨测复检工作流",
+        "actionDetect": "增加慢查询占比与连接池等待时长阈值告警",
+        "actionDone": "梳理批处理作业与在线交易隔离规范",
+        "lessonsBody": "离线批处理与在线核心库应实现连接池隔离；跨服务降级开关需定期在低峰期演练。"
       }
     },
     "notes": {
@@ -708,7 +717,10 @@
       "alert": "告警记录",
       "change": "变更记录",
       "tcp_info": "TCP 探测",
-      "disk_usage": "磁盘占用"
+      "disk_usage": "磁盘占用",
+      "postmortem": "事件复盘",
+      "postmortem_actions": "复盘改进措施",
+      "postmortem_disposal": "复盘处置记录"
     },
     "counts": {
       "series": "{{value}} 条指标序列",
@@ -760,7 +772,16 @@
       "accepted": "已接受",
       "ignored": "已忽略",
       "draft": "草稿",
-      "done": "已完成"
+      "done": "已完成",
+      "pending": "待处理",
+      "approved": "已批准",
+      "running": "执行中",
+      "succeeded": "已成功",
+      "failed": "已失败",
+      "cancelled": "已取消",
+      "canceled": "已取消",
+      "expired": "已过期",
+      "completed": "已完成"
     },
     "checks": {
       "disk": "磁盘容量",
@@ -1123,12 +1144,17 @@
         "process": "流程"
       },
       "noActionType": "未分类",
+      "overdue": "已逾期",
+      "phaseMissing": "缺失",
+      "keyNodesTitle": "关键节点",
       "disposalKinds": {
         "approval": "审批动作",
         "workflow": "工作流"
       },
       "columns": {
         "at": "时间",
+        "event": "事件",
+        "source": "来源",
         "kind": "类型",
         "title": "动作",
         "object": "对象",

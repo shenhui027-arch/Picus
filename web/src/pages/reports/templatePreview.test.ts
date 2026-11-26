@@ -1,7 +1,21 @@
 import type { TFunction } from 'i18next';
 import { describe, expect, it } from 'vitest';
+import enReports from '../../locales/en/reports.json';
 import { buildTemplateSnapshot, sampleDataForBlock } from './templatePreview';
 import type { ChartBlockData, PageTemplate, TemplateBlock } from './types';
+
+function lookupEn(key: string): string | undefined {
+  const parts = key.split('.');
+  let cur: unknown = enReports;
+  for (const part of parts) {
+    if (!cur || typeof cur !== 'object' || !(part in cur)) return undefined;
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return typeof cur === 'string' ? cur : undefined;
+}
+
+const tEnMock = ((key: string, opts?: { defaultValue?: string }) =>
+  lookupEn(key) ?? opts?.defaultValue ?? key) as unknown as TFunction<'reports'>;
 
 const tMock = ((key: string, opts?: { defaultValue?: string }) =>
   opts?.defaultValue ?? key) as unknown as TFunction<'reports'>;
@@ -15,6 +29,34 @@ function blk(
 }
 
 const VISIBLE_TEMPLATES: PageTemplate[] = [
+  {
+    key: 'incident-postmortem',
+    version: 1,
+    title: '事件复盘报告',
+    category: 'incident',
+    entrypoints: ['postmortem'],
+    skills: [],
+    slots: [],
+    cover: ['metrics', 'timeline', 'action_items'],
+    example: true,
+    blocks: [
+      blk('summary', 'callout'),
+      blk('metrics', 'stats'),
+      blk('metric-1', 'chart', 'line'),
+      blk('impact', 'kv'),
+      blk('timeline', 'timeline'),
+      blk('root_cause', 'text'),
+      blk('topology', 'topology'),
+      blk('evidence', 'evidence'),
+      blk('candidates', 'ranking'),
+      blk('verification', 'checklist'),
+      blk('disposal', 'table'),
+      blk('action_items', 'table'),
+      blk('lessons', 'text'),
+      blk('gaps', 'checklist'),
+      blk('process', 'stats'),
+    ],
+  },
   {
     key: 'rca-investigation',
     version: 1,
@@ -349,5 +391,14 @@ describe('templatePreview', () => {
     for (let i = 1; i < topVals.length; i += 1) {
       expect(topVals[i]).toBeLessThan(topVals[i - 1]);
     }
+  });
+
+  it('builds incident-postmortem preview cleanly in English without Chinese characters', () => {
+    const pmTpl = VISIBLE_TEMPLATES.find(tpl => tpl.key === 'incident-postmortem')!;
+    const enSnap = buildTemplateSnapshot(pmTpl, true, tEnMock);
+    const serialized = JSON.stringify(enSnap);
+    expect(serialized).not.toMatch(/[\u4e00-\u9fff]/);
+    const tl = enSnap.blocks.find(b => b.key === 'timeline')?.data as { events?: { phase?: string }[] };
+    expect(tl.events?.some(ev => ev.phase === 'onset')).toBe(true);
   });
 });
