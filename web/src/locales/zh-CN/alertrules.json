@@ -181,7 +181,7 @@
     "badge": "异常检测",
     "params": "检测参数",
     "readonly": "参数在目录「异常检测参数」「异常检测规则」中维护，这里只读",
-    "editInCatalog": "在目录中调整",
+    "editInCatalog": "参数在现场目录中调整：",
     "toggleHint": "停用后不再下发这条规则的记录规则和告警",
     "category": {
       "latency": "延迟",

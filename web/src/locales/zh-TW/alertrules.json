@@ -181,7 +181,7 @@
     "badge": "異常檢測",
     "params": "檢測引數",
     "readonly": "引數在目錄「異常檢測引數」「異常檢測規則」中維護，這裡只讀",
-    "editInCatalog": "在目錄中調整",
+    "editInCatalog": "引數在現場目錄中調整：",
     "toggleHint": "停用後不再下發這條規則的記錄規則和告警",
     "category": {
       "latency": "延遲",
