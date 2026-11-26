@@ -1,4 +1,4 @@
-import { AlertTriangle, BarChart3, CheckCircle2, ChevronRight, Copy, Download, FileCode, HelpCircle, Image, Lock, Table as TableIcon, XCircle } from 'lucide-react';
+import { AlertTriangle, BarChart3, CheckCircle2, ChevronRight, Copy, FileCode, HelpCircle, Image, Lock, MoreHorizontal, Table as TableIcon, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -87,13 +87,74 @@ const colSpanClass: Record<number, string> = {
   4: '@[720px]/dash:col-span-4',
 };
 
-const isMissingChart = (block: ResolvedBlock) => block.type === 'chart' && block.state === 'missing';
-
-function isCompactEmptyRanking(block: ResolvedBlock): boolean {
-  if (block.type !== 'ranking' || block.fold || block.state === 'missing' || !block.data) return false;
-  const data = (block.data ?? {}) as RankingBlockData;
-  if (data.verdict === 'no_anomaly') return true;
-  return (data.items?.length ?? 0) === 0 && !(data.ambiguous_scope?.length) && data.verdict !== 'insufficient_baseline';
+function getEmptyBlockNotice(
+  block: ResolvedBlock,
+  t: (key: string) => string,
+  tInv: (key: string) => string,
+): string | null {
+  if (block.type === 'callout') {
+    if (block.state === 'missing' && !block.data && !block.title) return t('blocks.missingData');
+    return null;
+  }
+  if (block.state === 'missing' && !block.data) {
+    return t('blocks.missingData');
+  }
+  const data = block.data ?? {};
+  switch (block.type) {
+    case 'stats':
+      return ((data as StatsBlockData).items?.length ?? 0) === 0 ? t('blocks.missingData') : null;
+    case 'ranking': {
+      const rank = data as RankingBlockData;
+      const isRca = rank.verdict !== undefined || (rank.items ?? []).some(item => 'ranks' in item || 'object' in item);
+      if (isRca) {
+        if (rank.verdict === 'no_anomaly') return tInv('noAnomaly');
+        if ((rank.items?.length ?? 0) === 0 && !(rank.ambiguous_scope?.length) && rank.verdict !== 'insufficient_baseline') {
+          return rank.verdict === undefined ? t('blocks.missingData') : tInv('noCandidates');
+        }
+        return null;
+      }
+      return (rank.items?.length ?? 0) === 0 ? t('blocks.missingData') : null;
+    }
+    case 'table': {
+      const tbl = data as TableBlockData;
+      return !tbl.columns?.length || !tbl.rows?.length ? t('blocks.emptyTable') : null;
+    }
+    case 'timeline':
+      return ((data as TimelineBlockData).events?.length ?? 0) === 0 ? t('blocks.missingData') : null;
+    case 'topology':
+      return ((data as TopologyBlockData).nodes?.length ?? 0) === 0 ? t('blocks.missingData') : null;
+    case 'waterfall':
+      return ((data as WaterfallBlockData).rows?.length ?? 0) === 0 ? t('blocks.missingData') : null;
+    case 'log_excerpt':
+      return ((data as LogExcerptBlockData).lines?.length ?? 0) === 0 ? t('blocks.missingData') : null;
+    case 'checklist':
+      return ((data as ChecklistBlockData).items?.length ?? 0) === 0 ? t('blocks.missingData') : null;
+    case 'action_list':
+      return ((data as ActionListBlockData).items?.length ?? 0) === 0 ? t('blocks.missingData') : null;
+    case 'evidence':
+      return ((data as EvidenceBlockData).rows?.length ?? 0) === 0 ? t('blocks.missingData') : null;
+    case 'kv':
+      return ((data as KvBlockData).pairs?.length ?? 0) === 0 ? t('blocks.missingData') : null;
+    case 'comparison':
+      return ((data as ComparisonBlockData).items?.length ?? 0) === 0 ? t('blocks.missingData') : null;
+    case 'text':
+      return !(data as TextBlockData).body?.trim() ? t('blocks.missingData') : null;
+    case 'chart':
+    case 'sparkline': {
+      if (block.state === 'missing') return t('blocks.missingData');
+      const chart = data as ChartBlockData;
+      const hasSeries = (chart.series ?? []).some(s => s.points.some(([, v]) => v !== null && !Number.isNaN(v)));
+      const hasOther =
+        (chart.categories?.length ?? 0) > 0 ||
+        (chart.slices?.length ?? 0) > 0 ||
+        (chart.points?.length ?? 0) > 0 ||
+        (chart.links?.length ?? 0) > 0 ||
+        Boolean(chart.field);
+      return hasSeries || hasOther ? null : t('blocks.missingData');
+    }
+    default:
+      return null;
+  }
 }
 
 function fitRowSpans(row: ResolvedBlock[]): number[] {
@@ -110,13 +171,16 @@ function fitRowSpans(row: ResolvedBlock[]): number[] {
 }
 
 /** Packs blocks into 12-column rows and expands sparse rows so panels align without trailing gaps. */
-function packDashboardBlocks(blocks: ResolvedBlock[]): { block: ResolvedBlock; span: number; stretch: boolean }[] {
+function packDashboardBlocks(
+  blocks: ResolvedBlock[],
+  emptyBlockKeys?: ReadonlySet<string>,
+): { block: ResolvedBlock; span: number; stretch: boolean }[] {
   const rows: ResolvedBlock[][] = [];
   let current: ResolvedBlock[] = [];
   let sum = 0;
 
   for (const block of blocks) {
-    const cols = isMissingChart(block) || isCompactEmptyRanking(block) ? 12 : widthCols[block.width] ?? 12;
+    const cols = emptyBlockKeys?.has(block.key) ? 12 : widthCols[block.width] ?? 12;
     if (current.length > 0 && sum + cols > 12) {
       rows.push(current);
       current = [block];
@@ -137,7 +201,8 @@ function packDashboardBlocks(blocks: ResolvedBlock[]): { block: ResolvedBlock; s
   for (const row of rows) {
     const spans = fitRowSpans(row);
     const stretch =
-      row.length >= 2 && row.every(b => b.type === 'chart' || b.type === 'sparkline');
+      row.length >= 2 &&
+      row.every(b => !emptyBlockKeys?.has(b.key) && (b.type === 'chart' || b.type === 'sparkline'));
     row.forEach((block, idx) => {
       packed.push({ block, span: spans[idx] ?? 12, stretch });
     });
@@ -162,12 +227,12 @@ function BlockBody({
 }) {
   const { t } = useTranslation('reports');
   if (block.state === 'missing' && !block.data) {
-    return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
+    return <p className="m-0 text-[13px] text-dim">{t('blocks.missingData')}</p>;
   }
   const data = block.data ?? {};
   switch (block.type) {
     case 'stats':
-      return <StatsBlock data={data as StatsBlockData} compact={compact} />;
+      return <StatsBlock data={data as StatsBlockData} subject={block.subject} compact={compact} />;
     case 'callout':
       return (
         <CalloutBlock
@@ -223,19 +288,28 @@ function BlockBody({
   }
 }
 
-function PanelExportMenu({
+function PanelMoreMenu({
   block,
   getPanelEl,
   title,
+  showChartToggle,
+  chartMode,
+  onChartModeChange,
 }: {
   block: ResolvedBlock;
   getPanelEl: () => HTMLElement | null;
   title: string;
+  showChartToggle?: boolean;
+  chartMode?: 'chart' | 'table';
+  onChartModeChange?: (mode: 'chart' | 'table') => void;
 }) {
   const { t } = useTranslation('reports');
   const { resolveSliceLabel } = usePageLabels();
-  const { exportMeta, timezone } = usePageRenderContext();
+  const toolLabel = useEvidenceToolLabel();
+  const { exportMeta, timezone, sources, refIndexMap, onInspectRef } = usePageRenderContext();
   const [exporting, setExporting] = useState(false);
+
+  const validRefs = [...new Set((block.refs ?? []).filter(ref => ref && !ref.startsWith('workflow_step:')))];
 
   const runExport = async (format: PanelExportFormat) => {
     if (exporting) return;
@@ -279,11 +353,27 @@ function PanelExportMenu({
     <span className="print:hidden" data-export-hide="">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <IconButton label={t('export.panelMenu')} disabled={exporting}>
-            {exporting ? <Spinner size={12} /> : <Download size={13} aria-hidden />}
+          <IconButton label={t('blocks.moreMenu')} disabled={exporting}>
+            {exporting ? <Spinner size={12} /> : <MoreHorizontal size={14} aria-hidden />}
           </IconButton>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuContent align="end" className="w-64">
+          {showChartToggle && onChartModeChange && (
+            <>
+              <DropdownMenuItem
+                className="gap-2.5 py-2"
+                onSelect={() => onChartModeChange(chartMode === 'table' ? 'chart' : 'table')}
+              >
+                {chartMode === 'table' ? (
+                  <BarChart3 size={14} aria-hidden className="shrink-0 text-muted" />
+                ) : (
+                  <TableIcon size={14} aria-hidden className="shrink-0 text-muted" />
+                )}
+                <span>{chartMode === 'table' ? t('chart.showChart') : t('chart.showTable')}</span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           <DropdownMenuItem className="items-start gap-2.5 py-2" onSelect={() => void runExport('clipboard-png2x')}>
             <Copy size={14} aria-hidden className="mt-0.5 shrink-0 text-accent-fg" />
             <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
@@ -313,6 +403,30 @@ function PanelExportMenu({
               <span className="text-[11px] text-dim">{t('export.panelSvgHint')}</span>
             </div>
           </DropdownMenuItem>
+          {validRefs.length > 0 && (
+            <>
+              <DropdownMenuSeparator />
+              <div className="px-2 py-1 text-[11px] font-medium text-dim">
+                {t('blocks.sourcesMenuTitle', { count: validRefs.length })}
+              </div>
+              {validRefs.slice(0, 8).map((ref, idx) => {
+                const meta = sources.get(ref);
+                const indexNum = refIndexMap?.get(ref) ?? idx + 1;
+                return (
+                  <DropdownMenuItem
+                    key={ref}
+                    disabled={!onInspectRef}
+                    onSelect={() => onInspectRef?.(ref)}
+                    className="gap-2 py-1.5 text-[12px]"
+                  >
+                    <span className="shrink-0 font-semibold tabular-nums text-accent-fg">{`[${indexNum}]`}</span>
+                    <span className="shrink-0 font-mono text-[11px] text-fg">{ref}</span>
+                    {meta?.kind && <span className="min-w-0 truncate text-[11px] text-dim">{toolLabel(meta.kind)}</span>}
+                  </DropdownMenuItem>
+                );
+              })}
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </span>
@@ -361,39 +475,19 @@ export function PageBlockCard({
 
   const heading = block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
   const titleInterpolations = block.title_key ? undefined : block.interpolations;
-  if (isMissingChart(block)) {
+  const emptyNotice = !block.fold ? getEmptyBlockNotice(block, t, tInv) : null;
+  if (emptyNotice) {
     return (
       <section
         aria-label={heading}
         data-block-type={block.type}
         data-block-key={block.key}
-        className={cx('flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 rounded-[10px] border border-line bg-panel px-4 py-2.5', colClass)}
+        className={cx('flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 px-0.5 text-[13px] leading-5 text-muted', colClass)}
       >
-        <h2 className="m-0 text-[13px] font-semibold text-fg">
+        <span className="font-medium text-fg/85">
           <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
-        </h2>
-        <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>
-      </section>
-    );
-  }
-  if (isCompactEmptyRanking(block)) {
-    const rankData = (block.data ?? {}) as RankingBlockData;
-    const message = rankData.verdict === 'no_anomaly'
-      ? tInv('noAnomaly')
-      : rankData.verdict === undefined ? t('blocks.missingData') : tInv('noCandidates');
-    return (
-      <section
-        aria-label={heading}
-        data-block-type={block.type}
-        data-block-key={block.key}
-        className={cx('flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-[10px] border border-line bg-panel px-4 py-2.5', colClass)}
-      >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <h2 className="m-0 text-[13px] font-semibold text-fg">
-            <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
-          </h2>
-          <span className="text-xs text-muted">{message}</span>
-        </div>
+        </span>
+        <span>{emptyNotice}</span>
         <RefChips refs={block.refs} />
       </section>
     );
@@ -409,7 +503,7 @@ export function PageBlockCard({
       data-block-type={block.type}
       data-block-key={block.key}
       className={cx(
-        'report-block-card flex min-w-0 flex-col rounded-[10px] border border-line bg-panel',
+        'report-block-card flex min-w-0 flex-col rounded-lg border border-line bg-panel',
         stretch && 'h-full',
         colClass,
       )}
@@ -424,14 +518,14 @@ export function PageBlockCard({
             className="motion-fast flex w-full items-center gap-2 px-4 py-2.5 text-left transition-colors hover:bg-panel-2/40"
           >
             <ChevronRight size={14} aria-hidden className={cx('motion-base shrink-0 text-dim transition-transform', open && 'rotate-90')} />
-            <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-fg">
+            <span className="min-w-0 flex-1 truncate text-[14px] font-semibold leading-5 text-fg">
               <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
             </span>
-            {countLabel && <span className="font-mono text-xs tabular-nums text-dim">{countLabel}</span>}
+            {countLabel && <span className="text-[12px] tabular-nums lining-nums text-dim">{countLabel}</span>}
             {block.truncated && <Badge tone="neutral">{t('blocks.truncated')}</Badge>}
           </button>
           <Expand open={open} id={bodyId}>
-            <div className="border-t border-panel-2 px-4 py-3">
+            <div className="border-t border-line px-4 py-3">
               {coverageHint && <div className="mb-1 flex justify-end">{coverageHint}</div>}
               <BlockBody block={block} compact={compact} preview={preview} staticMode={staticMode} />
             </div>
@@ -439,12 +533,12 @@ export function PageBlockCard({
         </>
       ) : (
         <>
-          <div className="flex items-center gap-2 border-b border-panel-2 px-4 py-2.5">
-            <h2 className="m-0 min-w-0 flex-1 truncate text-[13px] font-semibold text-fg">
+          <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
+            <h2 className="m-0 min-w-0 flex-1 truncate text-[14px] font-semibold leading-5 text-fg">
               <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
             </h2>
             {coverageHint}
-            {countLabel && <span className="font-mono text-xs tabular-nums text-dim">{countLabel}</span>}
+            {countLabel && <span className="text-[12px] tabular-nums lining-nums text-dim">{countLabel}</span>}
             {block.truncated && (
               staticMode ? (
                 <Badge tone="neutral">{t('blocks.truncated')}</Badge>
@@ -454,25 +548,14 @@ export function PageBlockCard({
                 </Tooltip>
               )
             )}
-            {block.type !== 'text' && block.type !== 'checklist' && block.type !== 'evidence' && (
-              <RefChips refs={block.refs} />
-            )}
-            {showChartToggle && (
-              <span className="print:hidden" data-export-hide="">
-                <IconButton
-                  label={chartMode === 'table' ? t('chart.showChart') : t('chart.showTable')}
-                  aria-pressed={chartMode === 'table'}
-                  onClick={() => setChartMode(m => (m === 'table' ? 'chart' : 'table'))}
-                >
-                  {chartMode === 'table' ? <BarChart3 size={13} /> : <TableIcon size={13} />}
-                </IconButton>
-              </span>
-            )}
             {!preview && !staticMode && (
-              <PanelExportMenu
+              <PanelMoreMenu
                 block={block}
                 getPanelEl={() => bodyRef.current}
                 title={heading}
+                showChartToggle={showChartToggle}
+                chartMode={chartMode}
+                onChartModeChange={setChartMode}
               />
             )}
           </div>
@@ -706,6 +789,7 @@ export function PageView({
   className?: string;
 }) {
   const { t } = useTranslation('reports');
+  const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca', useSuspense: false });
   const { resolveLabel } = usePageLabels();
   const toolLabel = useEvidenceToolLabel();
   const formatFinding = useEvidenceFinding();
@@ -774,26 +858,52 @@ export function PageView({
 
   const contextValue = useMemo(() => {
     const sources = new Map<string, RefSourceMeta>();
+    const refIndexMap = new Map<string, number>();
+    let nextRefIndex = 1;
+    const registerRefIndex = (ref?: string) => {
+      if (!ref || ref.startsWith('workflow_step:') || refIndexMap.has(ref)) return;
+      refIndexMap.set(ref, nextRefIndex);
+      nextRefIndex += 1;
+    };
+
     for (const src of snapshot.sources ?? []) {
-      sources.set(src.ref, { kind: src.kind });
+      sources.set(src.ref, { kind: src.kind, meta: src.meta });
     }
     for (const block of blocks) {
       if (block.type === 'evidence') {
         const ev = (block.data ?? {}) as EvidenceBlockData;
         for (const row of ev.rows ?? []) {
+          const existing = sources.get(row.ref);
           const meta: RefSourceMeta = {
             kind: row.tool,
             evidence: row,
+            meta: existing?.meta,
           };
           sources.set(row.ref, meta);
+          registerRefIndex(row.ref);
           for (const ref of row.refs ?? []) {
             if (!sources.has(ref)) sources.set(ref, meta);
+            registerRefIndex(ref);
           }
         }
       }
     }
+    for (const src of snapshot.sources ?? []) {
+      registerRefIndex(src.ref);
+    }
+    for (const ref of header.refs ?? []) {
+      registerRefIndex(ref);
+    }
+    for (const block of blocks) {
+      for (const ref of block.refs ?? []) {
+        registerRefIndex(ref);
+      }
+    }
+
     return {
       sources,
+      refIndexMap,
+      period: header.period,
       timezone: snapshot.timezone,
       onInspectRef: effectiveOnInspectRef,
       highlightedRef: internalHighlightedRef,
@@ -802,7 +912,7 @@ export function PageView({
       prerenderedCharts,
       exportMeta,
     };
-  }, [blocks, snapshot.sources, snapshot.timezone, effectiveOnInspectRef, internalHighlightedRef, staticMode, exportTheme, prerenderedCharts, exportMeta]);
+  }, [blocks, snapshot.sources, snapshot.timezone, header.period, header.refs, effectiveOnInspectRef, internalHighlightedRef, staticMode, exportTheme, prerenderedCharts, exportMeta]);
 
   const headerTitle = hideTitle ? '' : resolveLabel(header.title_key, header.title);
   const rawSummary = resolveLabel(header.summary_key, header.summary);
@@ -921,7 +1031,7 @@ export function PageView({
   }, [blocks, exportMeta?.object, header.gap_count, header.refs, header.tone, header.verdict, headerPoints.length, headerSummary, preview]);
 
   // Extract leading stats blocks into a unified top KPI strip when they stand as the KPI row.
-  const { topStats, restBlocks, seriesColorMap } = useMemo(() => {
+  const { topStats, restBlocks, seriesColorMap, seriesPointsMap } = useMemo(() => {
     const leading: ResolvedBlock[] = [];
     for (const block of bodyBlocks) {
       if (block.type === 'stats' && !block.fold && block.state !== 'missing') {
@@ -941,20 +1051,37 @@ export function PageView({
     const remainder = useTopStrip ? bodyBlocks.slice(leading.length) : bodyBlocks;
 
     const colorMap = new Map<string, string>();
+    const pointsMap = new Map<string, [number, number | null][]>();
     const theme = readChartTheme(null);
     const firstChart = remainder.find(b => b.type === 'chart' || b.type === 'sparkline');
     if (firstChart?.data) {
-      const visuals = resolveLineSeriesVisuals(firstChart.data as ChartBlockData, theme);
+      const chartData = firstChart.data as ChartBlockData;
+      const visuals = resolveLineSeriesVisuals(chartData, theme);
       visuals.forEach((v, idx) => {
         colorMap.set(v.name, v.color);
         colorMap.set(`#${idx}`, v.color);
+        const rawSeries = chartData.series?.[idx];
+        if (rawSeries?.points) {
+          pointsMap.set(v.name, rawSeries.points);
+          pointsMap.set(`#${idx}`, rawSeries.points);
+        }
       });
     }
 
-    return { topStats: extracted, restBlocks: remainder, seriesColorMap: colorMap };
+    return { topStats: extracted, restBlocks: remainder, seriesColorMap: colorMap, seriesPointsMap: pointsMap };
   }, [bodyBlocks]);
 
-  const packedBlocks = useMemo(() => packDashboardBlocks(restBlocks), [restBlocks]);
+  const emptyBlockKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const block of restBlocks) {
+      if (!block.fold && getEmptyBlockNotice(block, t, tInv)) {
+        keys.add(block.key);
+      }
+    }
+    return keys;
+  }, [restBlocks, t, tInv]);
+
+  const packedBlocks = useMemo(() => packDashboardBlocks(restBlocks, emptyBlockKeys), [restBlocks, emptyBlockKeys]);
   const hasHeaderContent = Boolean(
     headerTitle ||
       headerSummary ||
@@ -992,9 +1119,9 @@ export function PageView({
 
   return (
     <PageRenderContext.Provider value={contextValue}>
-      <div ref={rootRef} className={cx('@container/dash flex flex-col gap-3.5', className)}>
+      <div ref={rootRef} className={cx('@container/dash flex min-w-0 flex-col gap-4 overflow-x-clip', className)}>
         {!preview && partial && (
-          <div role="status" className="flex items-center gap-2 rounded-lg border border-warn/35 bg-warn-soft/45 px-3.5 py-2 text-xs text-warn">
+          <div role="status" className="flex items-center gap-2 rounded-lg border border-warn/35 bg-warn-soft/45 px-3.5 py-2 text-[12px] text-warn">
             <Lock size={14} aria-hidden className="shrink-0" />
             <span>{t('detail.partialNotice')}</span>
           </div>
@@ -1003,7 +1130,7 @@ export function PageView({
         {preview ? (
           <header className="flex flex-col gap-1.5 border-b border-line/80 pb-3">
             {(eyebrow || meta) && (
-              <div className="flex items-center justify-between gap-2 text-[11.5px]">
+              <div className="flex items-center justify-between gap-2 text-[12px]">
                 <span className="flex min-w-0 items-center gap-1.5 font-medium text-accent-fg">
                   <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', statusDot)} />
                   <span className="truncate">{eyebrow}</span>
@@ -1012,12 +1139,12 @@ export function PageView({
               </div>
             )}
             {headerTitle && (
-              <h2 className="m-0 line-clamp-1 text-[17px] font-semibold leading-6 tracking-tight text-fg">
+              <h2 className="m-0 line-clamp-1 text-[16px] font-semibold leading-6 tracking-tight text-fg">
                 {headerTitle}
               </h2>
             )}
             {headerSummary && (
-              <p className="m-0 line-clamp-2 text-[12.5px] leading-[18px] text-muted">
+              <p className="m-0 line-clamp-2 text-[13px] leading-5 text-muted">
                 {headerSummary}
               </p>
             )}
@@ -1027,7 +1154,7 @@ export function PageView({
           hasHeaderContent && (
             <header
               className={cx(
-                'flex flex-col gap-2 rounded-[10px] border border-line bg-panel px-4 py-3',
+                'flex flex-col gap-2 rounded-lg border border-line bg-panel px-4 py-3.5',
                 (headerSummary || headerPoints.length > 0 || header.tone || header.verdict) &&
                   cx('border-l-[3px]', summaryStripeTone[conclusionTone] ?? summaryStripeTone.info),
               )}
@@ -1035,10 +1162,10 @@ export function PageView({
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   {header.verdict && (
-                    <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs">
+                    <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[12px]">
                       <Badge tone={verdictBadgeTone}>{t(`verdict.${header.verdict}`)}</Badge>
                       {affectedObject && (
-                        <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[11.5px] font-medium text-fg">
+                        <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[12px] font-medium text-fg">
                           {affectedObject}
                         </span>
                       )}
@@ -1055,19 +1182,22 @@ export function PageView({
                     </div>
                   )}
                   {headerTitle && (
-                    <h2 className="m-0 break-words text-base font-semibold leading-6 text-fg">
+                    <h2 className="m-0 break-words text-[16px] font-semibold leading-6 text-fg">
                       <InterpolatedText
                         text={headerTitle}
                         interpolations={header.title_key ? undefined : header.interpolations}
                         at="header.title"
                       />
+                      {!headerSummary && headerPoints.length === 0 && (!hideTitle || header.verdict) && (
+                        <RefChips refs={conclusionRefs} />
+                      )}
                     </h2>
                   )}
                   {headerSummary && (
                     <p
                       className={cx(
                         'm-0 break-words',
-                        header.verdict ? 'text-[15px] font-semibold leading-6 text-fg' : 'text-[13px] leading-5 text-fg/90',
+                        header.verdict ? 'text-[14px] font-semibold leading-5 text-fg' : 'text-[13px] leading-5 text-fg/90',
                         headerTitle && 'mt-1',
                       )}
                     >
@@ -1076,6 +1206,9 @@ export function PageView({
                         interpolations={header.summary_key || rawSummary !== headerSummary ? undefined : header.interpolations}
                         at="header.summary"
                       />
+                      {(!hideTitle || headerTitle || headerPoints.length > 0 || promotedDetail || header.verdict) && (
+                        <RefChips refs={conclusionRefs} />
+                      )}
                     </p>
                   )}
                   {headerPoints.length > 0 && (
@@ -1112,7 +1245,7 @@ export function PageView({
                     </ul>
                   )}
                   {promotedDetail && (
-                    <div className="mt-2 border-t border-panel-2/80 pt-2">
+                    <div className="mt-2 border-t border-line pt-2">
                       <SafeMarkdown
                         body={promotedDetail.body}
                         interpolations={promotedDetail.interpolations}
@@ -1122,26 +1255,28 @@ export function PageView({
                     </div>
                   )}
                   {keyEvidenceRows.length > 0 && (
-                    <div className="mt-2 flex flex-col gap-1.5 border-t border-panel-2/80 pt-2">
+                    <div className="mt-2 flex flex-col gap-1.5 border-t border-line pt-2">
                       <span className="text-[11px] font-medium text-dim">{t('detail.keyEvidence')}</span>
-                      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[12.5px] leading-5 text-muted">
+                      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[13px] leading-5 text-muted">
                         {keyEvidenceRows.map((row, idx) => (
                           <li key={`${row.ref}-${idx}`} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                             <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-bad" />
                             <span className="shrink-0 rounded bg-panel-2 px-1.5 py-px text-[11px] font-medium text-muted">
                               {toolLabel(row.tool)}
                             </span>
-                            <span className={cx('min-w-0 flex-1 break-words text-fg/90', !staticMode && 'line-clamp-2 print:line-clamp-none')}>{formatFinding(row)}</span>
-                            <RefChips refs={row.refs?.length ? row.refs : [row.ref]} maxVisible={1} />
+                            <span className={cx('min-w-0 flex-1 break-words text-fg/90', !staticMode && 'line-clamp-2 print:line-clamp-none')}>
+                              {formatFinding(row)}
+                              <RefChips refs={row.refs?.length ? row.refs : [row.ref]} maxVisible={1} />
+                            </span>
                           </li>
                         ))}
                       </ul>
                     </div>
                   )}
                   {keyCheckItems.length > 0 && (
-                    <div className="mt-2 flex flex-col gap-1.5 border-t border-panel-2/80 pt-2">
+                    <div className="mt-2 flex flex-col gap-1.5 border-t border-line pt-2">
                       <span className="text-[11px] font-medium text-dim">{t('detail.keyChecks')}</span>
-                      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[12.5px] leading-5 text-muted">
+                      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[13px] leading-5 text-muted">
                         {keyCheckItems.map((item, idx) => {
                           const Icon = item.result === 'pass' ? CheckCircle2 : item.result === 'fail' ? XCircle : HelpCircle;
                           const iconColor = item.result === 'pass' ? 'text-ok' : item.result === 'fail' ? 'text-bad' : 'text-warn';
@@ -1150,8 +1285,8 @@ export function PageView({
                               <Icon size={13} aria-hidden className={cx('shrink-0', iconColor)} />
                               <span className="min-w-0 flex-1 break-words text-fg/90">
                                 {item.label_key ? resolveLabel(item.label_key, item.text, item.label_params) : item.text}
+                                <RefChips refs={item.refs} maxVisible={1} />
                               </span>
-                              <RefChips refs={item.refs} maxVisible={1} />
                             </li>
                           );
                         })}
@@ -1159,20 +1294,20 @@ export function PageView({
                     </div>
                   )}
                 </div>
-                {(!hideTitle || headerTitle || headerSummary || headerPoints.length > 0 || promotedDetail || header.verdict) && (
+                {!headerTitle && !headerSummary && (headerPoints.length > 0 || promotedDetail || header.verdict) && (
                   <RefChips refs={conclusionRefs} />
                 )}
               </div>
 
               {header.badges && header.badges.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-2 text-[12px]">
                   {header.badges.slice(0, 4).map((badge, idx) => (
                     <span
                       key={`${badge.ref}-${badge.pick}-${idx}`}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-panel-2 bg-bg/60 px-2 py-0.5 text-xs"
+                      className="inline-flex items-baseline gap-1.5"
                     >
                       <span className="text-dim">{resolveLabel(badge.label_key, badge.label) || badge.pick}</span>
-                      <span className="font-mono font-semibold tabular-nums text-fg">
+                      <span className="font-semibold tabular-nums lining-nums text-fg">
                         {badge.state === 'missing' ? '—' : formatMetricValue(badge.value, badge.unit)}
                       </span>
                     </span>
@@ -1196,11 +1331,13 @@ export function PageView({
                 <>
                   {(showEyebrow || (!preview && !staticMode)) && (
                     <div className="flex items-center justify-between gap-2 px-0.5">
-                      <span className="truncate text-xs font-medium text-muted">{showEyebrow ? rawTitle : ''}</span>
-                      <div className="flex items-center gap-1.5">
+                      <span className="truncate text-[13px] font-medium text-muted">
+                        {showEyebrow ? rawTitle : ''}
                         <RefChips refs={b.refs} />
+                      </span>
+                      <div className="flex items-center gap-1.5">
                         {!preview && !staticMode && (
-                          <PanelExportMenu
+                          <PanelMoreMenu
                             block={b}
                             getPanelEl={() => topStripRef.current}
                             title={exportTitle}
@@ -1212,6 +1349,7 @@ export function PageView({
                   <div ref={topStripRef}>
                     <StatsBlock
                       data={data}
+                      subject={b.subject}
                       variant="strip"
                       compact={preview}
                       canClickItem={
@@ -1242,7 +1380,7 @@ export function PageView({
           <div className="flex flex-col gap-1.5">
             {!preview && !staticMode && (
               <div className="flex items-center justify-end px-0.5 print:hidden" data-export-hide="">
-                <PanelExportMenu
+                <PanelMoreMenu
                   block={topStats[0]}
                   getPanelEl={() => topStripRef.current}
                   title={t('blocks.defaultTitle.stats')}
@@ -1252,12 +1390,12 @@ export function PageView({
             <div
               ref={topStripRef}
               className={cx(
-                'report-kpi-grid grid grid-cols-1 items-stretch gap-3',
+                'report-kpi-grid grid items-stretch gap-3',
                 topStats.length === 2
-                  ? '@[520px]/dash:grid-cols-2'
+                  ? 'grid-cols-2'
                   : topStats.length === 3
-                    ? '@[520px]/dash:grid-cols-2 @[760px]/dash:grid-cols-3'
-                    : '@[520px]/dash:grid-cols-2 @[900px]/dash:grid-cols-4',
+                    ? 'grid-cols-2 @[640px]/dash:grid-cols-3 [&>*:last-child:nth-child(odd)]:col-span-2 @[640px]/dash:[&>*:last-child:nth-child(odd)]:col-span-1'
+                    : 'grid-cols-2 @[760px]/dash:grid-cols-4',
               )}
             >
               {topStats.map((block, idx) => {
@@ -1265,6 +1403,7 @@ export function PageView({
                 const items = data.items ?? [];
                 const title = block.title || t('blocks.defaultTitle.stats');
                 const accent = seriesColorMap.get(title) ?? seriesColorMap.get(`#${idx}`);
+                const sparkPoints = seriesPointsMap.get(title) ?? seriesPointsMap.get(`#${idx}`);
                 if (isSeriesRollupItems(items)) {
                   return (
                     <SeriesMetricCard
@@ -1273,6 +1412,8 @@ export function PageView({
                       items={items}
                       refs={block.refs}
                       accentColor={accent}
+                      sparklinePoints={sparkPoints}
+                      subject={block.subject}
                       compact={preview}
                     />
                   );
@@ -1284,7 +1425,7 @@ export function PageView({
         )}
 
         {packedBlocks.length > 0 && (
-          <div className="report-dash-grid grid grid-cols-1 items-start gap-3.5 @[720px]/dash:grid-cols-12">
+          <div className="report-dash-grid grid grid-cols-1 items-start gap-4 @[720px]/dash:grid-cols-12">
             {packedBlocks.map(({ block, span, stretch }) => (
               <PageBlockCard
                 key={block.key}

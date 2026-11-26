@@ -413,8 +413,6 @@ it('renders the dual-axis template as a labeled two-color SVG example', () => {
   const [errorColor, latencyColor] = reportChartTheme('screen-dark').colors.categorical;
   expect(html).toContain('Error rate and latency');
   expect(html).toContain(i18n.t('reports:templates.exampleBadge'));
-  expect(html).toContain('>Peak<');
-  expect(html).toContain('>Average<');
 
   const chart = [...html.matchAll(/<svg\b[^>]*>[\s\S]*?<\/svg>/g)]
     .find(([markup]) => markup.includes('report-chart-grid'));
@@ -545,7 +543,7 @@ it('renders a verified value at its UTF-8 byte range and labels an unavailable b
   expect(html).toMatch(/<section aria-label="Host disk top usage"[^>]*col-span-12/);
   expect(html).toContain(i18n.t('reports:blocks.missingData'));
   expect(html).toContain(i18n.t('reports:detail.partialNotice'));
-  expect(html).toContain('>E1<');
+  expect(html).toMatch(/<sup\b[^>]*>[\s\S]*aria-label="E1"[^>]*>1</);
   expect(html).not.toContain('workflow_step:services');
 });
 

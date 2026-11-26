@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Ago, Badge, Button, buttonClass, Drawer, EmptyState, IconButton, ToggleChips } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
-import { CopyButton, SearchBox } from '../mcp/parts';
+import { SearchBox } from '../mcp/parts';
 import { usePageTemplates, usePersonalTemplates } from './api';
 import { CoverPreview } from './blocks/Thumbnails';
 import { usePageLabels } from './labels';
@@ -14,6 +14,7 @@ import type {
   BlockWidth,
   PageTemplate,
   PersonalTemplate,
+  TemplateCategory,
 } from './types';
 
 type SourceFilter = 'all' | 'personal' | 'preset';
@@ -21,6 +22,15 @@ type SourceFilter = 'all' | 'personal' | 'preset';
 type SelectedTemplateEntry =
   | { kind: 'preset'; template: PageTemplate; sampleKey: string }
   | { kind: 'personal'; personal: PersonalTemplate; template: PageTemplate; sampleKey: string; baseTitle: string };
+
+const CATEGORY_ORDER: readonly TemplateCategory[] = ['incident', 'analysis', 'periodic', 'chart'];
+
+function resolveTemplateCategory(tpl: PageTemplate): TemplateCategory {
+  if (tpl.category && (CATEGORY_ORDER as readonly string[]).includes(tpl.category)) {
+    return tpl.category as TemplateCategory;
+  }
+  return 'analysis';
+}
 
 const widthColSpan: Record<BlockWidth, string> = {
   full: 'col-span-12',
@@ -41,6 +51,8 @@ function TemplateCard({
   const { t } = useTranslation('reports');
   const snapshot = useMemo(() => buildTemplateSnapshot(tpl, showExample, t), [tpl, showExample, t]);
   const title = t(`templates.titles.${tpl.key}`, { defaultValue: tpl.title });
+  const category = resolveTemplateCategory(tpl);
+  const categoryLabel = t(`templates.categories.${category}`, { defaultValue: '' });
 
   return (
     <article
@@ -54,45 +66,32 @@ function TemplateCard({
         <CoverPreview
           snapshot={snapshot}
           title={title}
-          object={tpl.key}
           summary={t(`templates.summaries.${tpl.key}`, { defaultValue: tpl.purpose || title })}
           path={`${tpl.blocks.length} ${t('templates.blocksUnit')}`}
-          templateLabel={title}
+          templateLabel={categoryLabel || undefined}
           status={showExample ? 'done' : undefined}
           example={showExample && tpl.example}
         />
       </button>
 
-      <div className="flex flex-1 flex-col justify-between gap-3 p-3.5">
-        <div>
-          <div className="flex items-start justify-between gap-2">
-            <button
-              type="button"
-              onClick={onSelect}
-              title={title}
-              className="line-clamp-1 text-left text-[14px] font-semibold leading-5 text-fg transition-colors hover:text-accent-fg"
-            >
-              {title}
-            </button>
-            <div className="flex shrink-0 items-center gap-1">
+      <div className="flex flex-1 flex-col justify-end border-t border-line bg-panel px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {category === 'chart' ? (
+              <Badge tone="accent">{t('templates.chartCardBadge')}</Badge>
+            ) : (
               <Badge tone="neutral">{t('personalTemplates.presetBadge')}</Badge>
-              <span className="rounded bg-panel-2 px-1.5 py-0.5 font-mono text-[10.5px] text-dim">
-                {`v${tpl.version}`}
-              </span>
-            </div>
-          </div>
-          <p className="mt-0.5 truncate font-mono text-[11px] text-dim">{tpl.key}</p>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-panel-2 pt-2.5">
-          <div className="flex min-h-[22px] flex-wrap items-center gap-1">
+            )}
+            <span className="rounded bg-panel-2 px-1.5 py-0.5 text-[11px] tabular-nums lining-nums text-dim">
+              {`v${tpl.version}`}
+            </span>
             {(tpl.entrypoints ?? []).slice(0, 2).map(ep => (
               <Badge key={ep} tone="neutral">
                 {t(`templates.entrypoints.${ep}`, { defaultValue: ep })}
               </Badge>
             ))}
             {tpl.skills && tpl.skills.length > 0 && (
-              <Badge tone="accent">{t('templates.skillsCount', { count: tpl.skills.length })}</Badge>
+              <Badge tone="neutral">{t('templates.skillsCount', { count: tpl.skills.length })}</Badge>
             )}
           </div>
           <Button size="sm" variant="ghost" onClick={onSelect}>
@@ -146,43 +145,26 @@ function PersonalTemplateCard({
         <CoverPreview
           snapshot={snapshot}
           title={personal.name}
-          object={personal.key}
           summary={baseTitle}
-          path={resolved ? `${resolved.blocks.length} ${t('templates.blocksUnit')}` : personal.key}
-          templateLabel={personal.name}
+          path={resolved ? `${resolved.blocks.length} ${t('templates.blocksUnit')}` : undefined}
+          templateLabel={t('personalTemplates.badge')}
           status={showExample ? 'done' : undefined}
           example={showExample && (resolved?.example ?? false)}
         />
       </button>
 
-      <div className="flex flex-1 flex-col justify-between gap-3 p-3.5">
-        <div>
-          <div className="flex items-start justify-between gap-2">
-            <button
-              type="button"
-              onClick={onSelect}
-              disabled={!resolved}
-              className="line-clamp-1 text-left text-[14px] font-semibold leading-5 text-fg transition-colors hover:text-accent-fg disabled:hover:text-fg"
-            >
-              {personal.name}
-            </button>
-            <div className="flex shrink-0 items-center gap-1">
-              <Badge tone="accent">{t('personalTemplates.badge')}</Badge>
-              <span className="rounded bg-panel-2 px-1.5 py-0.5 font-mono text-[10.5px] text-dim">
-                {`v${personal.template_version}`}
-              </span>
-            </div>
-          </div>
-          <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-dim">
-            <span className="truncate">{baseTitle}</span>
-            <span aria-hidden>·</span>
-            <span className="font-mono text-[11px]">{personal.key}</span>
-          </p>
+      <div className="flex flex-1 flex-col justify-between gap-2.5 border-t border-line bg-panel px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-dim">
+          <Badge tone="accent">{t('personalTemplates.badge')}</Badge>
+          <span className="rounded bg-panel-2 px-1.5 py-0.5 text-[11px] tabular-nums lining-nums text-dim">
+            {`v${personal.template_version}`}
+          </span>
+          {baseTitle && <span className="truncate">{baseTitle}</span>}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-panel-2 pt-2.5">
-          <div className="flex min-w-0 items-center gap-2 text-[11.5px] text-dim">
-            <span className="font-mono tabular-nums text-muted">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-panel-2 pt-2">
+          <div className="flex min-w-0 items-center gap-2 text-[12px] text-dim">
+            <span className="tabular-nums lining-nums text-muted">
               {t('personalTemplates.boundSlots', { count: boundCount })}
             </span>
             <span aria-hidden>·</span>
@@ -218,17 +200,18 @@ export function TemplateLibrary() {
   const [showExample, setShowExample] = useState(true);
   const [selected, setSelected] = useState<SelectedTemplateEntry | null>(null);
 
-  const items = data?.items ?? [];
+  const allItems = data?.items ?? [];
+  const items = useMemo(() => allItems.filter(tpl => !tpl.hidden), [allItems]);
   const personalItems = personals.data?.items ?? [];
 
   const resolvedPersonals = useMemo(
     () =>
       personalItems.map(personal => {
-        const resolved = resolvePersonalTemplate(personal, items);
-        const baseTitle = templateDisplayTitle(personal.template_key, items, [], t);
+        const resolved = resolvePersonalTemplate(personal, allItems);
+        const baseTitle = templateDisplayTitle(personal.template_key, allItems, [], t);
         return { personal, resolved, baseTitle };
       }),
-    [personalItems, items, t],
+    [personalItems, allItems, t],
   );
 
   const entrypointOptions = useMemo(() => {
@@ -254,25 +237,39 @@ export function TemplateLibrary() {
       if (entrypoint !== 'all' && !(tpl.entrypoints ?? []).includes(entrypoint)) return false;
       if (!needle) return true;
       const localizedTitle = t(`templates.titles.${tpl.key}`, { defaultValue: tpl.title });
+      const localizedSummary = t(`templates.summaries.${tpl.key}`, { defaultValue: tpl.purpose ?? '' });
+      const categoryLabel = t(`templates.categories.${resolveTemplateCategory(tpl)}`, { defaultValue: '' });
       return (
         localizedTitle.toLowerCase().includes(needle) ||
+        localizedSummary.toLowerCase().includes(needle) ||
+        categoryLabel.toLowerCase().includes(needle) ||
         tpl.title.toLowerCase().includes(needle) ||
-        tpl.key.toLowerCase().includes(needle) ||
+        (tpl.purpose ?? '').toLowerCase().includes(needle) ||
         (tpl.skills ?? []).some(s => s.toLowerCase().includes(needle))
       );
     });
   }, [items, entrypoint, query, t]);
 
+  const groupedPresets = useMemo(() => {
+    const buckets = new Map<TemplateCategory, PageTemplate[]>();
+    for (const cat of CATEGORY_ORDER) buckets.set(cat, []);
+    for (const tpl of filteredPresets) {
+      const cat = resolveTemplateCategory(tpl);
+      buckets.get(cat)?.push(tpl);
+    }
+    return CATEGORY_ORDER
+      .map(category => ({ category, templates: buckets.get(category) ?? [] }))
+      .filter(group => group.templates.length > 0);
+  }, [filteredPresets]);
+
   const filteredPersonals = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return resolvedPersonals.filter(({ personal, resolved, baseTitle }) => {
+    return resolvedPersonals.filter(({ personal, resolved }) => {
       if (entrypoint !== 'all' && !(resolved?.entrypoints ?? []).includes(entrypoint)) return false;
       if (!needle) return true;
       return (
         personal.name.toLowerCase().includes(needle) ||
-        personal.key.toLowerCase().includes(needle) ||
-        personal.template_key.toLowerCase().includes(needle) ||
-        baseTitle.toLowerCase().includes(needle)
+        (resolved?.skills ?? []).some(s => s.toLowerCase().includes(needle))
       );
     });
   }, [resolvedPersonals, entrypoint, query]);
@@ -294,6 +291,16 @@ export function TemplateLibrary() {
       : t(`templates.titles.${selected.template.key}`, { defaultValue: selected.template.title })
     : '';
 
+  const selectedSlotLabelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!selected) return map;
+    for (const slot of selected.template.slots ?? []) {
+      const label = resolveLabel(slot.label_key, slot.label ?? '');
+      if (label) map.set(slot.key, label);
+    }
+    return map;
+  }, [selected, resolveLabel]);
+
   if (isPending) {
     return (
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
@@ -302,10 +309,10 @@ export function TemplateLibrary() {
             key={idx}
             className="animate-pulse overflow-hidden rounded-[12px] border border-line bg-panel"
           >
-            <div className="aspect-[16/9] bg-panel-2/60" />
-            <div className="space-y-2 p-3.5">
-              <div className="h-4 w-2/3 rounded bg-panel-2" />
-              <div className="h-3 w-1/3 rounded bg-panel-2/70" />
+            <div className="h-[196px] bg-panel-2/60" />
+            <div className="flex items-center justify-between border-t border-line px-3.5 py-2.5">
+              <div className="h-4 w-28 rounded bg-panel-2" />
+              <div className="h-6 w-14 rounded bg-panel-2/70" />
             </div>
           </div>
         ))}
@@ -358,7 +365,9 @@ export function TemplateLibrary() {
                   label: (
                     <>
                       <span>{t('personalTemplates.filterAll')}</span>
-                      <span className="font-mono text-[10px] opacity-75">{items.length + personalItems.length}</span>
+                      <span className="text-[11px] tabular-nums lining-nums opacity-75">
+                        {items.length + personalItems.length}
+                      </span>
                     </>
                   ),
                 },
@@ -367,7 +376,9 @@ export function TemplateLibrary() {
                   label: (
                     <>
                       <span>{t('personalTemplates.filterPersonal')}</span>
-                      <span className="font-mono text-[10px] opacity-75">{personalItems.length}</span>
+                      <span className="text-[11px] tabular-nums lining-nums opacity-75">
+                        {personalItems.length}
+                      </span>
                     </>
                   ),
                 },
@@ -376,7 +387,9 @@ export function TemplateLibrary() {
                   label: (
                     <>
                       <span>{t('personalTemplates.filterPreset')}</span>
-                      <span className="font-mono text-[10px] opacity-75">{items.length}</span>
+                      <span className="text-[11px] tabular-nums lining-nums opacity-75">
+                        {items.length}
+                      </span>
                     </>
                   ),
                 },
@@ -387,7 +400,7 @@ export function TemplateLibrary() {
           <div
             role="group"
             aria-label={t('templates.previewMode')}
-            className="inline-flex items-center rounded-md border border-line bg-bg/70 p-0.5 text-xs"
+            className="inline-flex items-center rounded-md border border-line bg-bg/70 p-0.5 text-[12px]"
           >
             <button
               type="button"
@@ -424,7 +437,7 @@ export function TemplateLibrary() {
               label: (
                 <>
                   <span>{opt.label}</span>
-                  <span className="font-mono text-[10px] opacity-75">{opt.count}</span>
+                  <span className="text-[11px] tabular-nums lining-nums opacity-75">{opt.count}</span>
                 </>
               ),
             }))}
@@ -461,8 +474,10 @@ export function TemplateLibrary() {
             <section className="space-y-3">
               <div className="flex items-center gap-2">
                 <Bookmark size={14} aria-hidden className="text-accent-fg" />
-                <h2 className="m-0 text-sm font-semibold text-fg">{t('personalTemplates.sectionTitle')}</h2>
-                <span className="rounded-full bg-panel-2 px-1.5 py-px font-mono text-[11px] tabular-nums text-muted">
+                <h2 className="m-0 text-[14px] font-semibold leading-[20px] text-fg">
+                  {t('personalTemplates.sectionTitle')}
+                </h2>
+                <span className="rounded-full bg-panel-2 px-1.5 py-px text-[11px] tabular-nums lining-nums text-muted">
                   {filteredPersonals.length}
                 </span>
               </div>
@@ -515,28 +530,34 @@ export function TemplateLibrary() {
             </section>
           )}
 
-          {showPresetsSection && filteredPresets.length > 0 && (
-            <section className="space-y-3">
-              {(sourceFilter === 'all' && personalItems.length > 0) && (
-                <div className="flex items-center gap-2">
-                  <Layers size={14} aria-hidden className="text-dim" />
-                  <h2 className="m-0 text-sm font-semibold text-fg">{t('personalTemplates.presetSectionTitle')}</h2>
-                  <span className="rounded-full bg-panel-2 px-1.5 py-px font-mono text-[11px] tabular-nums text-muted">
-                    {filteredPresets.length}
-                  </span>
-                </div>
-              )}
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
-                {filteredPresets.map(tpl => (
-                  <TemplateCard
-                    key={tpl.key}
-                    tpl={tpl}
-                    showExample={showExample}
-                    onSelect={() => setSelected({ kind: 'preset', template: tpl, sampleKey: tpl.key })}
-                  />
-                ))}
-              </div>
-            </section>
+          {showPresetsSection && groupedPresets.length > 0 && (
+            <div className="space-y-6">
+              {groupedPresets.map(group => (
+                <section key={group.category} className="space-y-3">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <h2 className="m-0 text-[14px] font-semibold leading-[20px] text-fg">
+                      {t(`templates.categories.${group.category}`)}
+                    </h2>
+                    <span className="rounded-full bg-panel-2 px-1.5 py-px text-[11px] tabular-nums lining-nums text-muted">
+                      {group.templates.length}
+                    </span>
+                    <span className="text-[12px] leading-[18px] text-dim">
+                      {t(`templates.categoryHints.${group.category}`)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
+                    {group.templates.map(tpl => (
+                      <TemplateCard
+                        key={tpl.key}
+                        tpl={tpl}
+                        showExample={showExample}
+                        onSelect={() => setSelected({ kind: 'preset', template: tpl, sampleKey: tpl.key })}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
           )}
         </>
       )}
@@ -545,23 +566,28 @@ export function TemplateLibrary() {
         open={selected !== null}
         onClose={() => setSelected(null)}
         title={selectedTitle}
-        meta={selected ? `${selected.template.key} · v${selected.template.version}` : undefined}
+        meta={selected ? `v${selected.template.version}` : undefined}
         width="w-[min(720px,100vw)]"
       >
         {selected && (
           <div className="space-y-5">
-            <div className="overflow-hidden rounded-[12px] border border-line bg-bg/50">
+            <div className="overflow-hidden rounded-[12px] border border-line bg-panel">
               <CoverPreview
                 snapshot={selectedSnapshot}
                 title={selectedTitle}
-                object={selected.template.key}
                 summary={
                   selected.kind === 'personal'
                     ? selected.baseTitle
                     : t(`templates.summaries.${selected.sampleKey}`, { defaultValue: selected.template.purpose || selectedTitle })
                 }
                 path={`${selected.template.blocks.length} ${t('templates.blocksUnit')}`}
-                templateLabel={selectedTitle}
+                templateLabel={
+                  selected.kind === 'personal'
+                    ? t('personalTemplates.badge')
+                    : t(`templates.categories.${resolveTemplateCategory(selected.template)}`, {
+                        defaultValue: t('personalTemplates.presetBadge'),
+                      })
+                }
                 status={showExample ? 'done' : undefined}
                 example={showExample && selected.template.example}
               />
@@ -572,12 +598,16 @@ export function TemplateLibrary() {
                 <>
                   <Badge tone="accent">{t('personalTemplates.badge')}</Badge>
                   <Badge tone="neutral">{t('personalTemplates.baseTemplate', { name: selected.baseTitle })}</Badge>
-                  <span className="text-xs text-dim">
+                  <span className="text-[12px] text-dim">
                     <Ago at={selected.personal.created_at} timezone={timezone} />
                   </span>
                 </>
               ) : (
-                <Badge tone="neutral">{t('personalTemplates.presetBadge')}</Badge>
+                <Badge tone="neutral">
+                  {t(`templates.categories.${resolveTemplateCategory(selected.template)}`, {
+                    defaultValue: t('personalTemplates.presetBadge'),
+                  })}
+                </Badge>
               )}
               {(selected.template.entrypoints ?? []).map(ep => (
                 <Badge key={ep} tone="neutral">
@@ -592,82 +622,96 @@ export function TemplateLibrary() {
             </div>
 
             <section className="space-y-2">
-              <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
+              <h3 className="flex items-center gap-1.5 text-[12px] font-semibold text-muted">
                 <Layers size={13} aria-hidden />
                 {t('templates.layoutTitle', { count: selected.template.blocks.length })}
               </h3>
               <div className="grid grid-cols-12 gap-2">
-                {selected.template.blocks.map(blk => (
-                  <div
-                    key={blk.key}
-                    className={cx(
-                      'rounded-md border border-panel-2 bg-bg/70 p-2.5',
-                      widthColSpan[blk.width] ?? 'col-span-12',
-                    )}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-1">
-                      <span className="text-xs font-medium text-fg">{blk.title_key ? t(blk.title_key) : blk.title || blk.key}</span>
-                      <div className="flex items-center gap-1">
-                        <Badge tone="neutral">
-                          {blk.kind ? `${blk.type}:${blk.kind}` : blk.type}
-                        </Badge>
-                        {blk.fold && <Badge tone="warn">{t('templates.foldedBadge')}</Badge>}
+                {selected.template.blocks.map(blk => {
+                  const blkTitle = blk.title_key
+                    ? t(blk.title_key, { defaultValue: blk.title || '' })
+                    : (blk.title || t(`blocks.defaultTitle.${blk.type}`, { defaultValue: '' }));
+                  const typeLabel = blk.kind
+                    ? t(`chart.kinds.${blk.kind}`, {
+                        defaultValue: t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.type }),
+                      })
+                    : t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.type });
+                  const slotLabels = blk.slots
+                    .map(sKey => selectedSlotLabelMap.get(sKey))
+                    .filter((v): v is string => Boolean(v));
+                  return (
+                    <div
+                      key={blk.key}
+                      className={cx(
+                        'rounded-md border border-line bg-bg/70 p-2.5',
+                        widthColSpan[blk.width] ?? 'col-span-12',
+                      )}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="text-[12px] font-medium text-fg">{blkTitle}</span>
+                        <div className="flex items-center gap-1">
+                          <Badge tone="neutral">{typeLabel}</Badge>
+                          {blk.fold && <Badge tone="warn">{t('templates.foldedBadge')}</Badge>}
+                        </div>
                       </div>
+                      {slotLabels.length > 0 && (
+                        <p className="m-0 mt-1 text-[11px] text-dim">{slotLabels.join(' · ')}</p>
+                      )}
                     </div>
-                    {blk.slots.length > 0 && (
-                      <p className="mt-1 font-mono text-[10.5px] text-dim">
-                        {blk.slots.join(', ')}
-                      </p>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
 
             <section className="space-y-2">
-              <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
+              <h3 className="flex items-center gap-1.5 text-[12px] font-semibold text-muted">
                 <Blocks size={13} aria-hidden />
                 {t('templates.slotsTitle', { count: selected.template.slots.length })}
               </h3>
               {selected.template.notes && (
-                <p className="text-xs leading-5 text-muted">
+                <p className="text-[12px] leading-[18px] text-muted">
                   {t(`templates.notes.${selected.sampleKey}`, { defaultValue: selected.template.notes })}
                 </p>
               )}
-              <div className="overflow-hidden rounded-md border border-panel-2">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-panel-2 bg-bg/70 text-[11px] text-dim">
+              <div className="overflow-hidden border-y border-line-strong">
+                <table className="w-full text-left text-[12px]">
+                  <thead className="border-b border-line-strong text-[11px] text-dim">
                     <tr>
-                      <th className="px-2.5 py-1.5 font-medium">{t('templates.slotKey')}</th>
-                      <th className="px-2.5 py-1.5 font-medium">{t('templates.slotLabel')}</th>
-                      <th className="px-2.5 py-1.5 font-medium">{t('templates.slotSources')}</th>
+                      <th className="py-1.5 pr-3 font-medium">{t('templates.slotLabel')}</th>
+                      <th className="py-1.5 font-medium">{t('templates.slotSources')}</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-panel-2">
+                  <tbody className="divide-y divide-line">
                     {selected.template.slots.map(slot => {
                       const lockedBinding =
                         selected.kind === 'personal' ? selected.personal.bindings?.[slot.key] : undefined;
+                      const slotLabel = resolveLabel(slot.label_key, slot.label ?? '');
                       return (
                         <tr key={slot.key}>
-                          <td className="px-2.5 py-1.5 font-mono text-[11px] text-fg">
-                            <span>{slot.key}</span>
+                          <td className="py-1.5 pr-3 text-fg">
+                            <span>{slotLabel}</span>
                             {slot.required && (
                               <span className="ml-1 text-bad" title={t('templates.required')}>
                                 *
                               </span>
                             )}
                           </td>
-                          <td className="px-2.5 py-1.5 text-muted">{resolveLabel(slot.label_key, slot.label ?? slot.key)}</td>
-                          <td className="px-2.5 py-1.5 font-mono text-[10.5px] text-dim">
+                          <td className="py-1.5 text-[12px] text-dim">
                             {lockedBinding ? (
                               <span className="inline-flex items-center gap-1.5 text-accent-fg">
                                 <span>
-                                  {lockedBinding.pick ? `${lockedBinding.kind}:${lockedBinding.pick}` : lockedBinding.kind}
+                                  {t(`evidence.tools.${lockedBinding.kind}`, { defaultValue: lockedBinding.kind })}
                                 </span>
                                 <Badge tone="accent">{t('personalTemplates.lockedSource')}</Badge>
                               </span>
                             ) : (
-                              slot.sources.map(s => (s.kind === '*' ? t('templates.anyReadSource') : s.pick ? `${s.kind}:${s.pick}` : s.kind)).join(' · ')
+                              slot.sources
+                                .map(s =>
+                                  s.kind === '*'
+                                    ? t('templates.anyReadSource')
+                                    : t(`evidence.tools.${s.kind}`, { defaultValue: s.kind }),
+                                )
+                                .join(' · ')
                             )}
                           </td>
                         </tr>
@@ -678,37 +722,34 @@ export function TemplateLibrary() {
               </div>
             </section>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-panel-2 pt-3">
-              <CopyButton text={selected.template.key} label={t('templates.copyKey')} showText />
-              <div className="flex flex-wrap items-center gap-2">
-                {selected.kind === 'personal' && (
-                  <IconButton
-                    label={t('personalTemplates.deleteUnsupported')}
-                    tone="danger"
-                    disabled
-                  >
-                    <Trash2 size={14} aria-hidden />
-                  </IconButton>
-                )}
-                {(selected.template.entrypoints ?? []).includes('inspection') && (
-                  <Link
-                    to="/inspections"
-                    className={buttonClass({ variant: 'secondary', size: 'sm' })}
-                  >
-                    {t('templates.openInspections')}
-                    <ArrowUpRight size={13} aria-hidden />
-                  </Link>
-                )}
-                {selected.template.assistant_eligible && (
-                  <Link
-                    to={`/assistant?template=${encodeURIComponent(selected.template.key)}`}
-                    className={buttonClass({ variant: 'primary', size: 'sm' })}
-                  >
-                    {t('templates.useInAssistant')}
-                    <ArrowUpRight size={13} aria-hidden />
-                  </Link>
-                )}
-              </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
+              {selected.kind === 'personal' && (
+                <IconButton
+                  label={t('personalTemplates.deleteUnsupported')}
+                  tone="danger"
+                  disabled
+                >
+                  <Trash2 size={14} aria-hidden />
+                </IconButton>
+              )}
+              {(selected.template.entrypoints ?? []).includes('inspection') && (
+                <Link
+                  to="/inspections"
+                  className={buttonClass({ variant: 'secondary', size: 'sm' })}
+                >
+                  {t('templates.openInspections')}
+                  <ArrowUpRight size={13} aria-hidden />
+                </Link>
+              )}
+              {selected.template.assistant_eligible && (
+                <Link
+                  to={`/assistant?template=${encodeURIComponent(selected.template.key)}`}
+                  className={buttonClass({ variant: 'primary', size: 'sm' })}
+                >
+                  {t('templates.useInAssistant')}
+                  <ArrowUpRight size={13} aria-hidden />
+                </Link>
+              )}
             </div>
           </div>
         )}

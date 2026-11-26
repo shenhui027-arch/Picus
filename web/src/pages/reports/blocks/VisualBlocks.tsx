@@ -95,7 +95,7 @@ function RcaCandidateRow({
 
   const headerInner = (
     <>
-      <span className="w-4 shrink-0 font-mono text-xs tabular-nums text-dim">{index + 1}</span>
+      <span className="w-4 shrink-0 text-[12px] tabular-nums lining-nums text-dim">{index + 1}</span>
       <span className="max-w-[180px] truncate font-mono text-[13px] font-semibold text-fg">
         {item.object ?? tInv('unknown')}
       </span>
@@ -157,9 +157,9 @@ function RcaCandidateRow({
   );
 
   const detailContent = (
-    <div className="mt-2 flex flex-col gap-2 border-t border-panel-2 pt-2 pl-6 text-xs">
+    <div className="mt-2 flex flex-col gap-2 border-t border-line pt-2 pl-6 text-[12px]">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted">
-        <span className="font-mono text-[11px] text-dim">
+        <span className="text-[11px] tabular-nums lining-nums text-dim">
           {t('ranking.coverage', { count: item.coverage ?? 0, total: 5 })}
         </span>
         {rcaDims.map(dim => {
@@ -168,7 +168,7 @@ function RcaCandidateRow({
           return (
             <span key={dim} className="inline-flex items-center gap-1">
               <span className="text-dim">{tInv(`signal.${dim}`)}</span>
-              <span className={cx('font-mono tabular-nums', known ? 'font-semibold text-fg' : 'text-dim')}>
+              <span className={cx('tabular-nums lining-nums', known ? 'font-semibold text-fg' : 'text-dim')}>
                 {known ? `#${rank}` : tInv('unknown')}
               </span>
             </span>
@@ -209,7 +209,7 @@ function RcaCandidateRow({
   );
 
   return (
-    <li className="rounded-lg border border-panel-2 bg-bg/45 px-3 py-2">
+    <li className="py-2.5 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         {staticMode ? (
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5 text-left">
@@ -229,7 +229,7 @@ function RcaCandidateRow({
       </div>
 
       {reasonParts.clean && (
-        <p className="m-0 mt-1 truncate pl-6 text-xs text-muted" title={reasonParts.clean}>
+        <p className="m-0 mt-1 truncate pl-6 text-[12px] text-muted" title={reasonParts.clean}>
           {reasonParts.clean}
         </p>
       )}
@@ -249,9 +249,9 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
     const items = (data.items ?? []) as RcaCandidateItem[];
     if (data.verdict === 'no_anomaly') {
       return (
-        <div className="rounded-lg border border-panel-2 bg-bg/40 px-3 py-2.5 text-[13px] text-muted">
+        <p className="m-0 text-[13px] leading-5 text-muted">
           {tInv('noAnomaly')}
-        </div>
+        </p>
       );
     }
     const maxBar = Math.max(
@@ -261,7 +261,7 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
     return (
       <div className="flex flex-col gap-2">
         {data.verdict === 'insufficient_baseline' && (
-          <p className="m-0 rounded-md border border-warn/35 bg-warn-soft/40 px-2.5 py-1.5 text-xs text-warn">
+          <p className="m-0 border-l-2 border-warn pl-2.5 text-[12px] text-warn">
             {tInv('insufficientBaseline', {
               have: data.baseline_minutes ?? tInv('missing'),
               need: data.baseline_required_minutes ?? 30,
@@ -269,12 +269,12 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
           </p>
         )}
         {data.ambiguous_scope && data.ambiguous_scope.length > 0 && (
-          <p className="m-0 text-xs text-warn">{tInv('reason.ambiguous_scope')}</p>
+          <p className="m-0 text-[12px] text-warn">{tInv('reason.ambiguous_scope')}</p>
         )}
         {items.length === 0 ? (
-          <p className="m-0 text-xs text-dim">{tInv('noCandidates')}</p>
+          <p className="m-0 text-[13px] text-dim">{tInv('noCandidates')}</p>
         ) : (
-          <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
+          <ol className="m-0 flex list-none flex-col divide-y divide-line p-0">
             {items.map((item, idx) => (
               <RcaCandidateRow key={item.id ?? idx} index={idx} item={item} maxBar={maxBar} />
             ))}
@@ -286,27 +286,27 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
 
   const items = (data.items ?? []) as ValueRankingItem[];
   if (items.length === 0) {
-    return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
+    return <p className="m-0 text-[13px] text-dim">{t('blocks.missingData')}</p>;
   }
   const maxVal = Math.max(1e-9, ...items.map(item => Math.abs(item.value || 0)));
 
   return (
-    <ol className="m-0 flex list-none flex-col gap-2 p-0">
+    <ol className="m-0 flex list-none flex-col gap-2.5 p-0">
       {items.map((item, idx) => {
         const pct = Math.max(4, Math.min(100, Math.round((Math.abs(item.value) / maxVal) * 100)));
         return (
           <li key={`${item.label}-${idx}`} className="flex flex-col gap-1">
-            <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center justify-between gap-2 text-[13px] leading-5">
               <span className="flex min-w-0 items-center gap-1.5">
-                <span className="w-4 shrink-0 font-mono text-dim">{idx + 1}</span>
+                <span className="w-4 shrink-0 text-[12px] tabular-nums lining-nums text-dim">{idx + 1}</span>
                 {item.level && (
                   <Badge tone={item.level === 'error' ? 'bad' : 'warn'}>
                     {staticMode ? t(`table.values.${item.level.toLowerCase()}`, { defaultValue: t('table.values.unknown') }) : item.level}
                   </Badge>
                 )}
-                <span className="truncate font-mono text-fg" title={item.label}>{item.label}</span>
+                <span className="truncate font-mono text-[12px] text-fg" title={item.label}>{item.label}</span>
               </span>
-              <span className="shrink-0 font-mono font-semibold tabular-nums text-fg">
+              <span className="shrink-0 font-semibold tabular-nums lining-nums text-fg">
                 {formatMetricValue(item.value, item.unit)}
               </span>
             </div>
@@ -387,7 +387,7 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
                       {dot}
                     </Tooltip>
                   )}
-                  <time dateTime={iso} className="mt-1.5 font-mono text-[11px] tabular-nums text-fg">
+                  <time dateTime={iso} className="mt-1.5 text-[11px] tabular-nums lining-nums text-fg">
                     {staticMode ? formatAbsDateTime(event.at, timezone) : formatClock(iso, timezone)}
                   </time>
                   <span className="mt-0.5 line-clamp-2 max-w-[120px] break-words text-[11px] leading-4 text-muted" title={label}>
@@ -405,20 +405,22 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
           const iso = new Date(event.at).toISOString();
           const label = resolveTimelineEvent(event, eventFallback);
           const timeEl = (
-            <time dateTime={iso} className="w-16 shrink-0 font-mono tabular-nums text-dim">
+            <time dateTime={iso} className="w-16 shrink-0 tabular-nums lining-nums text-dim">
               {staticMode ? formatAbsDateTime(event.at, timezone) : formatTime(iso, timezone)}
             </time>
           );
           return (
-            <li key={`${event.at}-${idx}`} className="flex items-start gap-2.5 text-xs leading-5">
+            <li key={`${event.at}-${idx}`} className="flex items-start gap-2.5 text-[12px] leading-5">
               <span aria-hidden className={cx('mt-1.5 size-2 shrink-0 rounded-full ring-2', eventDotClass(event.kind))} />
               {staticMode ? timeEl : (
                 <Tooltip content={formatClock(iso, timezone, true)}>
                   {timeEl}
                 </Tooltip>
               )}
-              <span className="min-w-0 flex-1 break-words text-fg">{label}</span>
-              {event.ref && <RefChips refs={[event.ref]} maxVisible={1} />}
+              <span className="min-w-0 flex-1 break-words text-fg">
+                {label}
+                {event.ref && <RefChips refs={[event.ref]} maxVisible={1} />}
+              </span>
             </li>
           );
         })}
@@ -633,10 +635,10 @@ export function WaterfallBlock({
   return (
     <div className="flex flex-col gap-2">
       {(data.trace_id || (!staticMode && data.path)) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-          <span className="font-mono">
-            {data.trace_id && <span>{data.trace_id.slice(0, 16)}</span>}
-            {data.duration_ms !== undefined && <span className="ml-2 text-fg">{formatSpan(data.duration_ms)}</span>}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted">
+          <span className="inline-flex items-baseline gap-2">
+            {data.trace_id && <span className="font-mono">{data.trace_id.slice(0, 16)}</span>}
+            {data.duration_ms !== undefined && <span className="font-semibold tabular-nums lining-nums text-fg">{formatSpan(data.duration_ms)}</span>}
           </span>
           {!staticMode && data.path && (
             <Link to={data.path} data-export-hide="" className="inline-flex items-center gap-1 font-medium text-accent-fg hover:underline print:hidden">
@@ -647,7 +649,7 @@ export function WaterfallBlock({
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-lg border border-panel-2 bg-bg/40 p-2.5 print:overflow-visible">
+      <div className="overflow-x-auto print:overflow-visible">
         <TraceWaterfall
           spans={spans}
           startTime={baseStart}
@@ -711,7 +713,7 @@ export function LogExcerptBlock({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="overflow-x-auto rounded-lg border border-line bg-code-bg p-2 font-mono text-[11.5px] leading-5 text-code-fg">
+      <div className="overflow-x-auto rounded-lg bg-code-bg p-2.5 font-mono text-[12px] leading-5 text-code-fg">
         {lines.map((entry, idx) => {
           const level = (entry.level ?? '').toLowerCase();
           return (
@@ -867,7 +869,7 @@ function LineOrAreaChart({
           })}
         </div>
         {thresholdVal !== null && (
-          <span className="font-mono text-[11px] tabular-nums text-bad">
+          <span className="text-[11px] tabular-nums lining-nums text-bad">
             {t('chart.threshold', { value: formatMetricValue(thresholdVal, data.threshold?.unit || unit) })}
           </span>
         )}
@@ -932,7 +934,7 @@ function LineOrAreaChart({
         ))}
       </svg>
 
-      <div className="flex items-center justify-between font-mono text-[10.5px] tabular-nums text-dim">
+      <div className="flex items-center justify-between text-[11px] tabular-nums lining-nums text-dim">
         <span>{formatTime(new Date(minT).toISOString(), timezone)}</span>
         <span>
           {formatMetricValue(minV, unit)} – {formatMetricValue(maxV, unit)}
@@ -959,10 +961,10 @@ function StaticSeriesLegend({
   if (visuals.length === 0) return null;
 
   return (
-    <div className="report-static-legend overflow-x-auto border-t border-panel-2/80 pt-2">
-      <table className="w-full border-collapse text-[11.5px]">
+    <div className="report-static-legend overflow-x-auto border-t border-line pt-2">
+      <table className="w-full border-collapse text-[12px]">
         <thead>
-          <tr className="text-left text-[10.5px] font-medium text-dim">
+          <tr className="text-left text-[11px] font-medium text-dim">
             <th className="py-0.5 pr-3 font-medium">{t('chart.legend.series')}</th>
             <th className="py-0.5 px-2 text-right font-medium">{t('chart.legend.last')}</th>
             <th className="py-0.5 px-2 text-right font-medium">{t('chart.legend.peak')}</th>
@@ -973,7 +975,7 @@ function StaticSeriesLegend({
           {visuals.map(vis => {
             const unitTag = axisUnits ? formatUnitLabel(vis.unit) : '';
             return (
-              <tr key={vis.name} className="border-t border-panel-2/50">
+              <tr key={vis.name} className="border-t border-line/60">
                 <td className="py-1 pr-3">
                   <span className="inline-flex items-center gap-2">
                     <span
@@ -986,17 +988,17 @@ function StaticSeriesLegend({
                     />
                     <span className="font-medium text-muted">{vis.name}</span>
                     {unitTag && (
-                      <span className="font-mono text-[10px] text-dim">{`(${unitTag})`}</span>
+                      <span className="text-[11px] text-dim">{`(${unitTag})`}</span>
                     )}
                   </span>
                 </td>
-                <td className="py-1 px-2 text-right font-mono font-semibold tabular-nums text-fg">
+                <td className="py-1 px-2 text-right font-semibold tabular-nums lining-nums text-fg">
                   {vis.lastValue === null ? '—' : formatMetricValue(vis.lastValue, vis.unit)}
                 </td>
-                <td className="py-1 px-2 text-right font-mono tabular-nums text-muted">
+                <td className="py-1 px-2 text-right tabular-nums lining-nums text-muted">
                   {vis.maxValue === null ? '—' : formatMetricValue(vis.maxValue, vis.unit)}
                 </td>
-                <td className="py-1 pl-2 text-right font-mono tabular-nums text-muted">
+                <td className="py-1 pl-2 text-right tabular-nums lining-nums text-muted">
                   {vis.avgValue === null ? '—' : formatMetricValue(vis.avgValue, vis.unit)}
                 </td>
               </tr>

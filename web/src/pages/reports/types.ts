@@ -2,6 +2,13 @@ export type PageKind = 'investigation' | 'inspection' | 'brief' | 'conversation'
 export type PageTab = 'all' | PageKind;
 export type PageVisibility = 'private' | 'platform';
 export type BlockWidth = 'full' | 'half' | 'two-thirds' | 'one-third';
+export type TemplateCategory = 'incident' | 'analysis' | 'periodic' | 'chart';
+
+export interface TemplateSection {
+  number: string;
+  title_key: string;
+  block_keys: string[];
+}
 
 export type BlockType =
   | 'stats'
@@ -50,6 +57,18 @@ export interface Interpolation {
   end: number;
 }
 
+export interface ResolvedComparison {
+  kind: 'threshold' | 'baseline' | 'previous' | 'target' | string;
+  label_key: string;
+  ref: string;
+  value: number;
+  unit?: string;
+  delta: number;
+  delta_unit?: string;
+  direction: 'up' | 'down' | 'flat' | string;
+  tone: 'ok' | 'bad' | 'info' | string;
+}
+
 export interface ResolvedField {
   label?: string;
   label_key?: string;
@@ -62,6 +81,7 @@ export interface ResolvedField {
   unit?: string;
   original_unit?: string;
   polarity?: 'lower_better' | 'higher_better' | 'neutral' | string;
+  compare?: ResolvedComparison;
   labels?: Record<string, string>;
   state: string;
 }
@@ -222,6 +242,8 @@ export interface TemplateBlock {
   orientation?: 'horizontal' | 'vertical';
   width: BlockWidth;
   fold?: boolean;
+  columns?: string[];
+  unit?: string;
   slots: string[];
   optional_slots?: string[];
 }
@@ -239,6 +261,9 @@ export interface PageTemplate {
   cover: string[];
   example: boolean;
   assistant_eligible?: boolean;
+  category?: TemplateCategory | string;
+  sections?: TemplateSection[];
+  hidden?: boolean;
 }
 
 export interface PersonalTemplate {

@@ -475,7 +475,7 @@ export function ReportDetailPage() {
         <div className="min-w-0">
           <h1
             className={cx(
-              'm-0 [overflow-wrap:anywhere] text-[20px] font-semibold leading-snug tracking-tight text-fg sm:text-[22px]',
+              'm-0 [overflow-wrap:anywhere] text-[22px] font-semibold leading-[30px] tracking-tight text-fg',
               page?.kind === 'investigation' && 'line-clamp-2 print:line-clamp-none',
             )}
             title={page?.kind === 'investigation' ? pageTitle : undefined}
