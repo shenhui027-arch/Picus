@@ -112,10 +112,18 @@ type Plan struct {
 	Params       []PlanParam   `json:"params"`
 	VersionPairs []VersionPair `json:"version_pairs"`
 	Steps        []PlanStep    `json:"steps"`
+	// ConfigEdits holds the reviewed configuration input by config.apply step ID.
+	ConfigEdits map[string]ConfigEdit `json:"config_edits,omitempty"`
 	// Rollback lists, in execution order, how each change step is undone.
 	Rollback []RollbackStep `json:"rollback"`
 	// OpenQuestions are what the model could not settle from the evidence; shown to the reviewer.
 	OpenQuestions []string `json:"open_questions"`
+}
+
+type ConfigEdit struct {
+	File   string `json:"file"`
+	Format string `json:"format"`
+	Fields string `json:"fields"` // canonical JSON object of field names and string values
 }
 
 // PlanRole is a role hosts are bound to when the skill runs.

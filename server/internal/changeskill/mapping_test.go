@@ -65,6 +65,70 @@ func TestValidatePlanExecutable(t *testing.T) {
 	}
 }
 
+func TestValidatePlanBindsReviewedConfigEdits(t *testing.T) {
+	plan := restartPlan()
+	plan.Steps[2].Action = "config.apply"
+	plan.Steps[2].Params = map[string]string{"root": "/etc/example"}
+	plan.ConfigEdits = map[string]ConfigEdit{"s3": {
+		File: "example.conf", Format: actioncatalog.FormatNginx, Fields: ` { "worker_processes":"4", "worker_rlimit_nofile":"1024" }`,
+	}}
+	got := ValidatePlan(validateInput(t, plan))
+	if !got.Executable {
+		t.Fatalf("reviewed edit rejected: %+v", got.Findings)
+	}
+	params := got.Plan.Steps[2].Params
+	if params["file"] != "example.conf" || params["format"] != actioncatalog.FormatNginx ||
+		params["fields"] != `{"worker_processes":"4","worker_rlimit_nofile":"1024"}` ||
+		got.Plan.ConfigEdits["s3"].Fields != params["fields"] {
+		t.Fatalf("edit was not frozen in the action: %+v", params)
+	}
+	for _, tc := range []struct {
+		name string
+		edit ConfigEdit
+	}{
+		{"traversal", ConfigEdit{File: "../example.conf", Format: actioncatalog.FormatNginx, Fields: `{"worker_processes":"4"}`}},
+		{"denied field", ConfigEdit{File: "example.conf", Format: actioncatalog.FormatNginx, Fields: `{"include":"extra.conf"}`}},
+		{"unrecognized format", ConfigEdit{File: "example.conf", Format: "raw", Fields: `{"worker_processes":"4"}`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan.ConfigEdits["s3"] = tc.edit
+			bad := ValidatePlan(validateInput(t, plan))
+			if bad.Executable || !slices.Contains(rulesOf(bad.Findings, LevelError), RuleParamOutOfRange) {
+				t.Fatalf("executable edit: %+v", bad)
+			}
+		})
+	}
+	// Changing a value in an otherwise valid review changes the published content digest.
+	files, err := Render(got.Plan, Provenance{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.ConfigEdits["s3"] = ConfigEdit{File: "example.conf", Format: actioncatalog.FormatNginx, Fields: `{"worker_processes":"8","worker_rlimit_nofile":"1024"}`}
+	next := ValidatePlan(validateInput(t, plan))
+	if !next.Executable {
+		t.Fatalf("updated edit rejected: %+v", next.Findings)
+	}
+	updated, err := Render(next.Plan, Provenance{})
+	if err != nil || Digest(files) == Digest(updated) {
+		t.Fatalf("reviewed value did not change the digest: %v", err)
+	}
+}
+
+func TestValidatePlanRefusesRuntimeParameter(t *testing.T) {
+	plan := restartPlan()
+	plan.Steps[2].Action = "package.switch_version"
+	plan.Steps[2].Params = map[string]string{
+		"package": plan.Component, "from_version": "1.26.2", "to_version": "1.26.3",
+		"artifact": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}
+	got := ValidatePlan(validateInput(t, plan))
+	if got.Executable || !slices.ContainsFunc(got.Findings, func(f Finding) bool {
+		return f.Rule == RuleParamUnknown && f.Field == "params.artifact" && f.Step == "s3"
+	}) {
+		t.Fatalf("runtime parameter was accepted: %+v", got.Findings)
+	}
+}
+
 // Each case breaks the restart plan one way; the plan must not be executable, with that rule.
 func TestValidatePlanRefuses(t *testing.T) {
 	for _, tc := range []struct {

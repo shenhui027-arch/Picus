@@ -75,6 +75,81 @@ func directives(t *testing.T, unit string) map[string]string {
 	return out
 }
 
+func TestChangeHelperUsesOwnerGrants(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	script := string(installScript)
+	_, block, ok := strings.Cut(script, "# BEGIN change_helper")
+	block, _, end := strings.Cut(block, "# END change_helper")
+	if !ok || !end {
+		t.Fatal("install.sh has no change_helper block")
+	}
+	const setup = `
+set -eu
+RUN_DIR=/run
+USER_NAME=picus-edge
+BIN=/usr/local/bin/picus-edge
+ACTION_UNITS=example.service
+ACTION_PACKAGES=example
+ACTION_PACKAGE_DIR='/opt/preloaded packages'
+ACTION_CONFIG='properties:/opt/example/settings.conf=worker.count|queues.*'
+ACTION_BACKUP_DIR=/var/lib/change-points
+ACTION_BACKUP_MAX_MB=32
+CHANGE_GIVEN=1
+`
+	for _, modern := range []bool{false, true} {
+		args := "F_STRICT=\nF_AMBIENT=\n"
+		if modern {
+			args = "F_STRICT=1\nF_AMBIENT=1\n"
+		}
+		out, err := exec.Command(sh, "-c", block+setup+args+"plan_change_helper\nrender_change_socket\nrender_change_service\n").CombinedOutput()
+		if err != nil {
+			t.Fatalf("render change helper: %v\n%s", err, out)
+		}
+		unit := string(out)
+		for _, line := range []string{
+			"ListenStream=/run/picus-edge-change.sock", "SocketUser=root", "SocketGroup=picus-edge", "SocketMode=0660", "Accept=yes",
+			"User=root", "Group=root", "StandardInput=socket", "StandardOutput=socket", "NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectHome=read-only",
+			`ExecStart=/usr/local/bin/picus-edge change-helper --action-units "example.service" --action-packages "example" --action-package-dir "/opt/preloaded packages" --action-config "properties:/opt/example/settings.conf=worker.count|queues.*" --action-backup-dir "/var/lib/change-points" --action-backup-max-mb 32`,
+		} {
+			if !strings.Contains("\n"+unit, "\n"+line+"\n") {
+				t.Errorf("missing %q in %s", line, unit)
+			}
+		}
+		d := directives(t, unit)
+		mode, writable, deadline := "full", "ReadWriteDirectories", "TimeoutStartSec"
+		if modern {
+			mode, writable, deadline = "strict", "ReadWritePaths", "RuntimeMaxSec"
+		}
+		if d["ProtectSystem"] != mode || !strings.HasPrefix(d[writable], `"-/opt/example" "/var/lib/change-points" `) ||
+			!strings.Contains(d[writable], "-/var/lib/dpkg") || d[deadline] != "15min" {
+			t.Fatalf("change helper sandbox (modern %v): %v", modern, d)
+		}
+	}
+}
+
+func TestChangeGrantsRequireActions(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	for flag, value := range map[string]string{
+		"--action-packages": "example", "--action-package-dir": "/opt/packages",
+		"--action-config":     "properties:/opt/example/service.properties=worker.count",
+		"--action-backup-dir": "/var/lib/change-points", "--action-backup-max-mb": "32",
+	} {
+		cmd := exec.Command(sh, "-s", "--", "--server", "https://example.invalid", flag, value)
+		cmd.Stdin = strings.NewReader(string(installScript))
+		out, err := cmd.CombinedOutput()
+		code, ok := err.(*exec.ExitError)
+		if !ok || code.ExitCode() != 2 || !strings.Contains(string(out), "--action-* 参数需要同时指定 --allow-actions") {
+			t.Errorf("%s: %v %s", flag, err, out)
+		}
+	}
+}
+
 // The unit uses only what the host's systemd knows, so CentOS 7 (systemd 219) gets a sandbox that
 // applies, without "Unknown lvalue" warnings, and newer systemd keeps the strict one.
 func TestInstallUnitFitsSystemd(t *testing.T) {

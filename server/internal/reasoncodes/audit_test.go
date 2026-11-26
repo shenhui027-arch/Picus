@@ -24,6 +24,13 @@ var knownDynamic = map[string][]string{
 	"topology.Module.confirmHandler": {"topology.offline.remove", "topology.offline.keep"},
 	// catalogedit/service.go writes "catalog." plus the version's operation, which is one of these.
 	"catalogedit.recordEdit": {"catalog.create", "catalog.update", "catalog.delete", "catalog.restore", "catalog.rollback"},
+	// changerun uses a shared writer for run transitions and their steps.
+	"changerun.auditRun": {
+		"change_run.create", "change_run.status", "change_run.cancel", "change_run.precheck",
+		"change_run.resume", "change_run.retry", "change_run.resolve", "change_run.step",
+		"change_run.group_request", "change_run.group_approved", "change_run.group_ended",
+		"change_run.rollback_plan", "change_run.rollback_manual", "change_run.eligibility",
+	},
 }
 
 func TestAuditActionsHaveTranslations(t *testing.T) {

@@ -32,6 +32,8 @@ package changerun
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -135,6 +137,18 @@ const (
 	ReasonNothingToGroup    = "nothing_to_group"   // every write step needs its own approval
 )
 
+// ReasonCodes lists the run and step reasons displayed by the console.
+func ReasonCodes() []string {
+	return []string{
+		ReasonDeviceMissing, ReasonDeviceOffline, ReasonEdgeOutdated, ReasonActionsDisabled, ReasonNotAllowed,
+		ReasonSourceVersion, ReasonConfigBaseline, ReasonArtifact, ReasonTransactionScope, ReasonBackupSpace,
+		ReasonProbeFailed, ReasonTerminalOpen, ReasonPrecheckStale, ReasonRejected, ReasonApprovalExpired,
+		ReasonApprovalCancelled, ReasonBindingMismatch, ReasonDigestChanged, ReasonEdgeRefused, ReasonStepFailed,
+		ReasonVerifyFailed, ReasonNoAnswer, ReasonRunExpired, ReasonRollbackManual, ReasonExternalChange,
+		ReasonSelfApproval, ReasonNotEligible, ReasonNothingToGroup,
+	}
+}
+
 // Options configure the module (application.yaml changes.*).
 type Options struct {
 	// AuditRetentionDays: finished runs, steps and their audit rows are kept this long (>= 365).
@@ -222,6 +236,9 @@ var (
 )
 
 func randomOpID() string {
-	// TODO(codex): "op-" + hex of 16 bytes from crypto/rand.
-	return ""
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		panic(err)
+	}
+	return "op-" + hex.EncodeToString(id[:])
 }

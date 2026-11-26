@@ -30,7 +30,6 @@ import (
 //	                      a unit it may not restart -> "denied\n" and EOF, nothing run
 //	"check <unit>\n"   -> "ok\n" or "denied\n" (whether it would restart it; nothing run)
 //	"reload <unit>\n"  -> like restart, with systemctl reload (service.reload of a change run).
-//	                      TODO(codex): accept the verb in RunRestartHelper, send it from restartViaHelper.
 //	anything else      -> "denied\n"
 const RestartHelperCommand = "restart-helper"
 
@@ -55,7 +54,7 @@ func RunRestartHelper(in io.Reader, out io.Writer, scope actioncatalog.Scope) in
 	line, err := readLine(bufio.NewReader(in), helperRequestMax)
 	verb, raw, parsed := strings.Cut(string(line), " ")
 	unit, valid := actioncatalog.NormalizeUnit(raw)
-	if err != nil || !parsed || (verb != "restart" && verb != "check") || !valid || !scope.AllowsUnit(unit) {
+	if err != nil || !parsed || (verb != "restart" && verb != "reload" && verb != "check") || !valid || !scope.AllowsUnit(unit) {
 		if _, err := io.WriteString(out, "denied\n"); err != nil {
 			return 1
 		}
@@ -70,17 +69,17 @@ func RunRestartHelper(in io.Reader, out io.Writer, scope actioncatalog.Scope) in
 	ctx, cancel := context.WithTimeout(context.Background(), helperRestartTimeout)
 	defer cancel()
 	output := &cappedBuffer{limit: helperOutputMax}
-	code, _ := runOne(ctx, []string{"systemctl", "restart", "--", unit}, output)
+	code, _ := runOne(ctx, []string{"systemctl", verb, "--", unit}, output)
 	if _, err := fmt.Fprintf(out, "exit %d\n%s", code, output.buf); err != nil {
 		return 1
 	}
 	return 0
 }
 
-// restartViaHelper asks the helper listening at socket to restart unit and copies systemctl's
+// restartViaHelper asks the helper listening at socket to restart or reload a unit and copies systemctl's
 // output to out. It returns systemctl's exit code, or exitNotAuthorized when the helper denied it;
 // err is set (and code -1) when the helper could not be asked or its answer is malformed.
-func restartViaHelper(ctx context.Context, socket, unit string, out io.Writer) (code int, err error) {
+func restartViaHelper(ctx context.Context, socket, verb, unit string, out io.Writer) (code int, err error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return -1, err
@@ -93,7 +92,7 @@ func restartViaHelper(ctx context.Context, socket, unit string, out io.Writer) (
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	if _, err := fmt.Fprintf(conn, "restart %s\n", unit); err != nil {
+	if _, err := fmt.Fprintf(conn, "%s %s\n", verb, unit); err != nil {
 		return -1, err
 	}
 	br := bufio.NewReader(conn)

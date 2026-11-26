@@ -1,10 +1,12 @@
 package changeskill
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,6 +75,8 @@ func (m *Module) Extract(ctx context.Context, user auth.User, changeID int64, re
 	if err != nil {
 		return Draft{}, err
 	}
+	// Configuration edits are supplied by a human reviewer after extraction.
+	plan.ConfigEdits = nil
 	validated := ValidatePlan(ValidateInput{Plan: plan, Entry: entry, Evidence: evidence,
 		SourceOutcome: src.Outcome, FromVersion: src.FromVersion, ToVersion: src.ToVersion})
 	plan = validated.Plan
@@ -249,7 +253,28 @@ func (m *Module) Update(ctx context.Context, user auth.User, id int64, plan Plan
 		if err != nil {
 			return err
 		}
-		if d.AuthorID != user.ID {
+		switch {
+		case d.AuthorID == user.ID:
+			if plan.ConfigEdits != nil && !maps.Equal(plan.ConfigEdits, d.Plan.ConfigEdits) {
+				return ErrNotEditor
+			}
+			plan.ConfigEdits = d.Plan.ConfigEdits
+		case user.Can("admin") && d.Status == StatusDraft && plan.ConfigEdits != nil &&
+			slices.ContainsFunc(d.Plan.Steps, func(s PlanStep) bool { return s.Phase == PhaseChange && s.Action == "config.apply" }):
+			original, candidate := d.Plan, plan
+			original.ConfigEdits, candidate.ConfigEdits = nil, nil
+			before, err := json.Marshal(original)
+			if err != nil {
+				return err
+			}
+			after, err := json.Marshal(candidate)
+			if err != nil {
+				return err
+			}
+			if !bytes.Equal(before, after) {
+				return ErrNotEditor
+			}
+		default:
 			return ErrNotEditor
 		}
 		if d.Status != StatusDraft {

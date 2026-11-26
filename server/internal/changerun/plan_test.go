@@ -1,37 +1,374 @@
 package changerun
 
-import "testing"
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"picus/internal/actioncatalog"
+	"picus/internal/changeskill"
+	"picus/internal/devices"
+	"picus/internal/edgeproto"
+)
 
 // Unit tests without a database.
 
+func buildInput() BuildInput {
+	const root = "/etc/example"
+	min, max := 1, 4
+	entry := changeskill.Entry{Name: "nginx", ConfigRoots: []changeskill.ConfigRoot{{Key: "config_root", Paths: []string{root + "/"}}},
+		Versions: []changeskill.Probe{{ID: "version", Kind: changeskill.ProbePackage, PackageParam: "package"}},
+		Checks:   []changeskill.Probe{{ID: "unit", Kind: changeskill.ProbeUnitActive, UnitParam: "unit"}},
+		Plans:    []changeskill.HandlingPlan{{Kind: "upgrade", ObserveSeconds: 50}}}
+	p := changeskill.Plan{Kind: "upgrade", Roles: []changeskill.PlanRole{{Name: "follower", Order: 2, MinNodes: 1}, {Name: "canary", Order: 1, MinNodes: 1}},
+		VersionPairs: []changeskill.VersionPair{{From: "1.0", To: "2.0"}},
+		Params: []changeskill.PlanParam{
+			{Name: "from_version", Kind: changeskill.ParamVersion, Values: []string{"1.0", "2.0"}, Required: true},
+			{Name: "to_version", Kind: changeskill.ParamVersion, Values: []string{"1.0", "2.0"}, Required: true},
+			{Name: "package", Kind: changeskill.ParamPackage, Values: []string{"example-pkg"}, Default: "example-pkg"},
+			{Name: "unit", Kind: changeskill.ParamUnit, Values: []string{"example-app.service"}, Default: "example-app.service"},
+			{Name: "config_root", Kind: changeskill.ParamPathKey, Values: []string{"config_root"}, Default: "config_root"},
+			{Name: "count", Kind: changeskill.ParamInt, Min: &min, Max: &max, Default: "2"},
+		},
+		Steps: []changeskill.PlanStep{
+			{ID: "s1", Role: "canary", Phase: changeskill.PhaseVersionCheck, Probes: []string{"version"}, Executable: true},
+			{ID: "s2", Role: "canary", Phase: changeskill.PhaseChange, Action: "package.switch_version", Executable: true,
+				Params: map[string]string{"package": "{{package}}", "from_version": "{{from_version}}", "to_version": "{{to_version}}"}},
+			{ID: "s3", Role: "canary", Phase: changeskill.PhaseChange, Action: "config.backup", Executable: true, DependsOn: []string{"s1"},
+				Params: map[string]string{"root": "{{config_root}}"}},
+			{ID: "s4", Role: "canary", Phase: changeskill.PhaseVerify, Probes: []string{"version", "unit"}, Executable: true},
+			{ID: "s5", Role: "follower", Phase: changeskill.PhaseVersionCheck, Probes: []string{"version"}, Executable: true},
+			{ID: "s6", Role: "follower", Phase: changeskill.PhaseChange, Action: "service.reload", Executable: true,
+				Params: map[string]string{"unit": "{{unit}}"}},
+			{ID: "s7", Role: "follower", Phase: changeskill.PhaseVerify, Probes: []string{"version", "unit"}, Executable: true},
+		},
+		Rollback: []changeskill.RollbackStep{{ForStep: "s2", Action: "package.switch_version"}},
+	}
+	scope := &actioncatalog.Scope{Actions: true, Units: []string{"example-app.service"}, Packages: []string{"example-pkg"},
+		PackageDir: "/var/lib/example/packages", BackupDir: "/var/lib/example/backups", ConfigFiles: []actioncatalog.ConfigGrant{{
+			Format: actioncatalog.FormatNginx, Path: root + "/main.conf", Fields: []string{"worker_processes", "worker_connections"},
+		}}}
+	return BuildInput{Published: changeskill.Published{Executable: true, SkillName: "example", Revision: 2, Component: entry.Name, Digest: "example-digest", Plan: p},
+		Entry: entry, Request: StartRequest{FromVersion: "1.0", ToVersion: "2.0", Bindings: map[string][]int64{"canary": {10}, "follower": {20}}},
+		Devices: []devices.Device{{ID: 20, Facts: edgeproto.HostFacts{Scope: scope}}, {ID: 10, Facts: edgeproto.HostFacts{Scope: scope}}}}
+}
+
 func TestBuildPlanBindsRolesInOrder(t *testing.T) {
-	t.Skip("TODO(codex): nginx upgrade plan with canary (1 device) and follower (1 device): steps of the canary first, an observe " +
-		"step between the roles, the follower's first step depends on the canary's verify and the observe step; {{param}} " +
-		"substituted, config_root resolved from the device's config grants; approval per_step for every change action.")
+	in := buildInput()
+	p, err := BuildPlan(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ObserveSeconds != 50 || len(p.Roles) != 2 || p.Roles[0].Role != "canary" || p.Roles[1].Role != "follower" {
+		t.Fatalf("roles and observation = %+v / %d", p.Roles, p.ObserveSeconds)
+	}
+	if len(p.Steps) != 8 {
+		t.Fatalf("steps = %+v", p.Steps)
+	}
+	for i, step := range p.Steps {
+		wantID := int64(10)
+		switch {
+		case i == 4:
+			wantID = 0
+		case i > 4:
+			wantID = 20
+		}
+		if step.Seq != i+1 || step.DeviceID != wantID {
+			t.Fatalf("step %d = %+v", i, step)
+		}
+		if step.Action == "" && step.Approval != ApprovalNone || step.Action != "" && (step.Approval != ApprovalPerStep || len(step.Classes) == 0) {
+			t.Fatalf("unexpected approval for %s: %+v", step.Action, step)
+		}
+	}
+	if p.Steps[4].Phase != PhaseObserve || !slices.Equal(p.Steps[4].DependsOn, []int{4}) || !slices.Equal(p.Steps[5].DependsOn, []int{4, 5}) {
+		t.Fatalf("observation and follower gate = %+v / %+v", p.Steps[4], p.Steps[5])
+	}
+	if p.Steps[1].Params["package"] != "example-pkg" || p.Steps[1].Params["from_version"] != "1.0" ||
+		p.Steps[2].Params["root"] != "/etc/example" || !slices.Equal(p.Steps[2].DependsOn, []int{1, 2}) ||
+		p.Steps[6].Params["unit"] != "example-app.service" {
+		t.Fatalf("resolved params and dependencies: %+v", p.Steps)
+	}
+	if p.Steps[0].Probes[0].ExpectVersion != "1.0" || p.Steps[3].Probes[0].ExpectVersion != "2.0" || p.Steps[3].Probes[1].ExpectVersion != "" {
+		t.Fatalf("resolved probes = %+v and %+v", p.Steps[0].Probes, p.Steps[3].Probes)
+	}
+	if len(p.Rollback) != 1 || p.Rollback[0].ForSeq != 2 || p.Rollback[0].Params["from_version"] != "2.0" || p.Rollback[0].Params["to_version"] != "1.0" {
+		t.Fatalf("rollback = %+v", p.Rollback)
+	}
+	if p.Roles[0].Devices[0].ScopeDigest == "" || p.Roles[0].Devices[0].ConfigRoots["config_root"] != "/etc/example" {
+		t.Fatalf("bound canary = %+v", p.Roles[0].Devices[0])
+	}
+	for _, ambiguous := range []bool{false, true} {
+		changed := buildInput()
+		scope := changed.Devices[1].Facts.Scope
+		if ambiguous {
+			changed.Entry.ConfigRoots[0].Paths = append(changed.Entry.ConfigRoots[0].Paths, "/etc/other")
+			scope.ConfigFiles = append(scope.ConfigFiles, actioncatalog.ConfigGrant{Path: "/etc/other/main.conf"})
+		} else {
+			scope.ConfigFiles = nil
+		}
+		p, err := BuildPlan(changed)
+		if err != nil || p.Steps[2].Params["root"] != "config_root" {
+			t.Fatalf("unresolved root (ambiguous=%t): %+v, %v", ambiguous, p.Steps, err)
+		}
+	}
+}
+
+func TestReleaseProbeUsesGrantedInstallDirectory(t *testing.T) {
+	entry, ok := changeskill.Current().Component("kafka")
+	if !ok {
+		t.Fatal("missing built-in Kafka catalogue")
+	}
+	step, err := resolvePlanStep(changeskill.PlanStep{Phase: changeskill.PhaseVersionCheck, Probes: []string{"kafka.release"}},
+		entry, nil, nil, map[string]string{"config_root": "/opt/example/config"}, "1.0.0", "2.0.0")
+	if err != nil || len(step.Probes) != 1 {
+		t.Fatalf("release probe: %+v, %v", step.Probes, err)
+	}
+	p := step.Probes[0]
+	if p.Probe.Root != "/opt/example/libs" || p.Probe.Glob != "kafka-clients-*.jar" || p.ExpectVersion != "1.0.0" {
+		t.Fatalf("release probe is not bound to the installation: %+v", p)
+	}
 }
 
 func TestBuildPlanRefuses(t *testing.T) {
-	t.Skip("TODO(codex): not executable; version pair outside the plan; a role missing / fewer than min_nodes / a device twice / " +
-		"unknown device -> ErrBadBinding; enum value outside Values, int out of range, unknown param -> ErrBadParams (越界参数).")
+	for _, tc := range []struct {
+		name   string
+		mutate func(*BuildInput)
+		want   error
+	}{
+		{"revision", func(in *BuildInput) { in.Published.Executable = false }, ErrNotExecutable},
+		{"step", func(in *BuildInput) { in.Published.Plan.Steps[1].Executable = false }, ErrNotExecutable},
+		{"version", func(in *BuildInput) { in.Request.ToVersion = "3.0" }, ErrBadVersionPair},
+		{"missing role", func(in *BuildInput) { delete(in.Request.Bindings, "follower") }, ErrBadBinding},
+		{"extra role", func(in *BuildInput) { in.Request.Bindings["other"] = []int64{30} }, ErrBadBinding},
+		{"min nodes", func(in *BuildInput) { in.Published.Plan.Roles[0].MinNodes = 2 }, ErrBadBinding},
+		{"duplicated device", func(in *BuildInput) { in.Request.Bindings["follower"] = []int64{10} }, ErrBadBinding},
+		{"unknown device", func(in *BuildInput) { in.Request.Bindings["follower"] = []int64{30} }, ErrBadBinding},
+		{"enum", func(in *BuildInput) { in.Request.Params = map[string]string{"unit": "out-of-scope.service"} }, ErrBadParams},
+		{"integer", func(in *BuildInput) { in.Request.Params = map[string]string{"count": "5"} }, ErrBadParams},
+		{"unknown param", func(in *BuildInput) { in.Request.Params = map[string]string{"other": "2"} }, ErrBadParams},
+		{"override version", func(in *BuildInput) { in.Request.Params = map[string]string{"to_version": "1.0"} }, ErrBadParams},
+		{"runtime in plan", func(in *BuildInput) { in.Published.Plan.Steps[1].Params["artifact"] = strings.Repeat("a", 64) }, ErrBadParams},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := buildInput()
+			tc.mutate(&in)
+			if p, err := BuildPlan(in); !errors.Is(err, tc.want) || len(p.Steps) != 0 {
+				t.Fatalf("BuildPlan = %+v, %v, want %v", p, err, tc.want)
+			}
+		})
+	}
 }
 
 func TestBindRuntime(t *testing.T) {
-	t.Skip("TODO(codex): package.switch_version gets artifact from the precheck finding and Expect{Package, FromVersion}; config.apply " +
-		"gets baseline and the backup id of the earlier succeeded config.backup of the same device; no backup -> reason; a " +
-		"non-runtime param is never overwritten.")
+	artifact, baseline, backupID := strings.Repeat("a", 64), strings.Repeat("b", 64), "bk-"+strings.Repeat("c", 32)
+	file := "/etc/example/main.conf"
+	precheck := HostPrecheck{DeviceID: 1, OK: true, Result: &edgeproto.ChangePrecheckResult{Actions: []edgeproto.ChangeActionFinding{
+		{Key: "1", OK: true, Artifact: &edgeproto.PackageReceipt{SHA256: artifact}},
+		{Key: "9", OK: true, Config: map[string]string{file: baseline}},
+	}}}
+	packageStep := PlannedStep{DeviceID: 1, Seq: 1, Action: "package.switch_version",
+		Params: map[string]string{"package": "example-pkg", "from_version": "1.0", "to_version": "2.0"}}
+	params, expect, reason := BindRuntime(packageStep, precheck, nil)
+	if reason != "" || params["artifact"] != artifact || expect.Package != "example-pkg" || expect.FromVersion != "1.0" || len(packageStep.Params) != 3 {
+		t.Fatalf("package params = %v, expect = %+v, reason = %s", params, expect, reason)
+	}
+	applyStep := PlannedStep{DeviceID: 1, Seq: 9, Action: "config.apply",
+		Params: map[string]string{"root": "/etc/example", "file": "main.conf", "fields": `{"worker_processes":"2"}`}}
+	backup := StepRecord{DeviceID: 1, Seq: 4, Action: "config.backup", Status: StepSucceeded,
+		Params: map[string]string{"root": "/etc/example"}, Backup: &edgeproto.BackupReceipt{ID: backupID}}
+	wrongDevice, wrongRoot, later := backup, backup, backup
+	wrongDevice.DeviceID, wrongDevice.Seq, later.Seq = 2, 6, 10
+	wrongDevice.Backup, wrongRoot.Backup, later.Backup = &edgeproto.BackupReceipt{ID: "wrong"}, &edgeproto.BackupReceipt{ID: "wrong"}, &edgeproto.BackupReceipt{ID: "wrong"}
+	wrongRoot.Seq, wrongRoot.Params = 8, map[string]string{"root": "/etc/other"}
+	params, expect, reason = BindRuntime(applyStep, precheck, []StepRecord{later, wrongDevice, backup, wrongRoot})
+	if reason != "" || params["baseline"] != baseline || params["backup_id"] != backupID || expect.Config[file] != baseline {
+		t.Fatalf("apply params = %v, expect = %+v, reason = %s", params, expect, reason)
+	}
+	for name, value := range applyStep.Params {
+		if params[name] != value {
+			t.Fatalf("non-runtime parameter %s changed", name)
+		}
+	}
+	if len(applyStep.Params) != 3 {
+		t.Fatalf("frozen params changed: %v", applyStep.Params)
+	}
+	if _, _, reason := BindRuntime(applyStep, precheck, []StepRecord{wrongRoot, wrongDevice, later}); reason != ReasonNotAllowed {
+		t.Fatalf("missing backup reason = %q", reason)
+	}
+	backup.Status, backup.Reason = StepRefused, ReasonBackupSpace
+	if _, _, reason := BindRuntime(applyStep, precheck, []StepRecord{backup}); reason != ReasonBackupSpace {
+		t.Fatalf("backup space reason = %q", reason)
+	}
+	precheck.Result.Actions[0].Artifact = nil
+	if _, _, reason := BindRuntime(packageStep, precheck, nil); reason != ReasonPrecheckStale {
+		t.Fatalf("missing artifact reason = %q", reason)
+	}
+	secondFile := "/etc/example/secondary.conf"
+	after := strings.Repeat("d", 64)
+	apply := StepRecord{DeviceID: 1, Seq: 9, Action: "config.apply", Status: StepSucceeded, Params: maps.Clone(applyStep.Params),
+		Receipt: &edgeproto.ChangeReceipt{After: &edgeproto.ChangeState{Config: map[string]string{file: after, secondFile: baseline}},
+			Backup: &edgeproto.BackupReceipt{ID: backupID, Root: "/etc/example", Files: []edgeproto.BackupFile{{Path: file}, {Path: secondFile}}}}}
+	apply.Params["backup_id"] = backupID
+	restore := PlannedStep{DeviceID: 1, Action: "config.restore",
+		Params: map[string]string{"root": "/etc/example", "file": "main.conf", "backup_id": backupID, "expect": after}}
+	params, expect, reason = BindRuntime(restore, precheck, []StepRecord{wrongDevice, apply})
+	if reason != "" || params["backup_id"] != backupID || params["file"] != "" ||
+		!maps.Equal(expect.Config, map[string]string{file: after, secondFile: baseline}) {
+		t.Fatalf("restore params = %v, expect = %+v, reason = %s", params, expect, reason)
+	}
+	delete(apply.Receipt.After.Config, secondFile)
+	if _, _, reason = BindRuntime(restore, precheck, []StepRecord{apply}); reason != ReasonRollbackManual {
+		t.Fatalf("restore without sibling digest = %q", reason)
+	}
 }
 
 func TestScopeKey(t *testing.T) {
-	t.Skip("TODO(codex): same digest/versions/environment/form/grants/topology -> same key with other devices of the same ScopeDigest; " +
-		"any part changed -> another key; device order inside a role does not matter.")
+	const environment, form = "test", "host"
+	p := RunPlan{Digest: "one", FromVersion: "1.0", ToVersion: "2.0", Roles: []RoleBinding{
+		{Role: "canary", Order: 1, Devices: []BoundDevice{{ID: 1, ScopeDigest: "a"}, {ID: 2, ScopeDigest: "b"}}},
+		{Role: "follower", Order: 2, Devices: []BoundDevice{{ID: 3, ScopeDigest: "c"}}},
+	}}
+	clone := func() RunPlan {
+		q := p
+		q.Roles = slices.Clone(p.Roles)
+		for i := range q.Roles {
+			q.Roles[i].Devices = slices.Clone(q.Roles[i].Devices)
+		}
+		return q
+	}
+	want := ScopeKey(p, environment, form)
+	q := clone()
+	q.Roles[0].Devices[0].ID, q.Roles[0].Devices[1].ID = 4, 5
+	slices.Reverse(q.Roles[0].Devices)
+	if got := ScopeKey(q, environment, form); got != want || len(want) != 64 {
+		t.Fatalf("equivalent topology = %q, want %q", got, want)
+	}
+	for name, mutate := range map[string]func(*RunPlan){
+		"digest": func(q *RunPlan) { q.Digest = "new" }, "source": func(q *RunPlan) { q.FromVersion = "0.5" },
+		"target": func(q *RunPlan) { q.ToVersion = "3.0" }, "grant": func(q *RunPlan) { q.Roles[0].Devices[0].ScopeDigest = "d" },
+		"role": func(q *RunPlan) { q.Roles[1].Role = "other" }, "order": func(q *RunPlan) { q.Roles[1].Order = 3 },
+		"host count": func(q *RunPlan) {
+			q.Roles[0].Devices = append(q.Roles[0].Devices, BoundDevice{ID: 4, ScopeDigest: "a"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q := clone()
+			mutate(&q)
+			if ScopeKey(q, environment, form) == want {
+				t.Fatalf("changed %s did not change scope", name)
+			}
+		})
+	}
+	if ScopeKey(p, "stage", form) == want || ScopeKey(p, environment, "container") == want {
+		t.Fatal("environment or deploy form did not change scope")
+	}
+	in := buildInput()
+	plan, err := BuildPlan(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := in.Devices[1].Facts.Scope
+	steps := plan.Steps[:4]
+	before := ScopeDigest(scope, steps)
+	slices.Reverse(scope.ConfigFiles[0].Fields)
+	if ScopeDigest(scope, steps) != before {
+		t.Fatal("grant field order changed the digest")
+	}
+	scope.ConfigFiles[0].Fields = []string{"worker_processes"}
+	if ScopeDigest(scope, steps) == before {
+		t.Fatal("grant change did not change the digest")
+	}
+	params := plan.Steps[1].Params
+	if ParamsDigest(steps[1].Action, params) != ParamsDigest(steps[1].Action, maps.Clone(params)) ||
+		ParamsDigest(steps[1].Action, params) == ParamsDigest(steps[1].Action, map[string]string{}) || PlanDigest(plan) == PlanDigest(RunPlan{}) {
+		t.Fatal("plan or params digest does not bind its input")
+	}
 }
 
 func TestQualifies(t *testing.T) {
-	t.Skip("TODO(codex): a clean stepwise run counts; group mode, any failed / unknown / refused-after-write / resolved / retried / " +
-		"rolled back step, an AlreadyAt write step, or a role without its verify -> not counted with the why-not code.")
+	p, err := BuildPlan(buildInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := Run{Mode: ModeStepwise, Status: RunSucceeded, Plan: p}
+	for _, step := range p.Steps {
+		run.Steps = append(run.Steps, StepRecord{Seq: step.Seq, DeviceID: step.DeviceID, Role: step.Role,
+			Direction: DirectionForward, Attempt: 1, Phase: step.Phase, Action: step.Action, Status: StepSucceeded})
+	}
+	if ok, why := qualifies(run); !ok || why != "" {
+		t.Fatalf("clean run should qualify: %t %q", ok, why)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Run)
+		why    string
+	}{
+		{"group", func(r *Run) { r.Mode = ModeGroup }, "group_mode"},
+		{"failed", func(r *Run) { r.Steps[1].Status = StepFailed }, ReasonStepFailed},
+		{"unknown", func(r *Run) { r.Steps[1].Status = StepUnknown }, ReasonNoAnswer},
+		{"refused after dispatch", func(r *Run) { r.Steps[1].Status, r.Steps[1].DispatchedAt = StepRefused, new(time.Time) }, ReasonEdgeRefused},
+		{"resolved", func(r *Run) { r.Steps[1].ResolvedBy = "reviewer" }, "resolved"},
+		{"retried", func(r *Run) { r.Steps[1].Attempt = 2 }, "retried"},
+		{"rollback", func(r *Run) { r.Steps[1].Direction = DirectionRollback }, "rollback"},
+		{"already at", func(r *Run) { r.Steps[1].AlreadyAt = true }, "already_target"},
+		{"backup only", func(r *Run) {
+			for i := range r.Steps {
+				if r.Steps[i].Action != "" {
+					r.Steps[i].Action = actioncatalog.BuiltinConfigBackup
+				}
+			}
+		}, "host_not_verified"},
+		{"verify missing", func(r *Run) { r.Steps[3].Phase = changeskill.PhasePrecheck }, "host_not_verified"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := run
+			r.Steps = slices.Clone(run.Steps)
+			tc.mutate(&r)
+			if ok, why := qualifies(r); ok || why != tc.why {
+				t.Fatalf("qualifies = %t %q, want false %q", ok, why, tc.why)
+			}
+		})
+	}
 }
 
 func TestClassifyChange(t *testing.T) {
-	t.Skip("TODO(codex): not connected / request not sent -> refused; EdgeError -> refused with its code; timeout / dropped tunnel -> " +
-		"unknown no_answer; receipt succeeded / failed / refused -> same; receipt of another op id -> unknown.")
+	opID := "op-" + strings.Repeat("a", 32)
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status string
+	}{
+		{"disconnected before send", devices.ErrNotConnected, StepRefused},
+		{"unsent", devices.ErrRequestNotSent, StepRefused},
+		{"edge outdated", devices.ErrEdgeOutdated, StepRefused},
+		{"server outdated", devices.ErrServerOutdated, StepRefused},
+		{"edge refusal", &devices.EdgeError{Code: "backup_space", Message: "backup_space"}, StepRefused},
+		{"timeout", context.DeadlineExceeded, StepUnknown},
+		{"lost after send", devices.ErrDisconnected, StepUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, reason, detail, receipt := classifyChange(nil, tc.err)
+			if s != tc.status || receipt != nil || s == StepUnknown && reason != ReasonNoAnswer || tc.name == "edge refusal" && detail != "backup_space" {
+				t.Fatalf("classifyChange = %s %s %s %+v", s, reason, detail, receipt)
+			}
+		})
+	}
+	for _, status := range []string{edgeproto.ChangeSucceeded, edgeproto.ChangeFailed, edgeproto.ChangeRefused} {
+		raw, err := json.Marshal(edgeproto.ChangeReceipt{OpID: opID, Status: status})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _, _, receipt := classifyChangeForOp(opID, raw, nil); got != status || receipt == nil || receipt.OpID != opID {
+			t.Fatalf("receipt status %s yielded %s %+v", status, got, receipt)
+		}
+		other := "op-" + strings.Repeat("b", 32)
+		if got, reason, _, _ := classifyChangeForOp(other, raw, nil); got != StepUnknown || reason != ReasonNoAnswer {
+			t.Fatalf("wrong op yielded %s %s", got, reason)
+		}
+	}
 }

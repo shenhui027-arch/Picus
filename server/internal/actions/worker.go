@@ -178,7 +178,9 @@ func (m *Module) claim(ctx context.Context, id int64) (Request, json.RawMessage,
 				var busy bool
 				if err := tx.QueryRow(ctx,
 					// A terminal window stays approved while it is open, so it never holds the device.
-					`SELECT EXISTS (SELECT 1 FROM action_requests WHERE device_id = $1 AND status = 'running')`, req.DeviceID).Scan(&busy); err != nil {
+					`SELECT EXISTS (SELECT 1 FROM action_requests WHERE device_id = $1 AND status = 'running'
+					 UNION ALL SELECT 1 FROM change_run_steps WHERE device_id = $1 AND phase = 'change'
+					 AND status IN ('dispatched', 'unknown'))`, req.DeviceID).Scan(&busy); err != nil {
 					return fmt.Errorf("check device is free: %w", err)
 				}
 				if busy {
@@ -222,7 +224,7 @@ func recordIn(ctx context.Context, tx pgx.Tx, id int64, o outcome) (bool, error)
 // notify tells the result hook (OnResult) of a request that came to an end, reading the committed
 // outcome even when the attempt's context has ended. A terminal window is not told of.
 func (m *Module) notify(ctx context.Context, id int64) {
-	if m.onResult == nil {
+	if m.onResult == nil && m.onChangeEnded == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
@@ -232,8 +234,15 @@ func (m *Module) notify(ctx context.Context, id int64) {
 		return
 	}
 	if req.Source == SourceChangeRun {
-		// TODO(codex): tell m.onChangeEnded of rejected / expired / cancelled change requests (the
-		// run's dispatch records its own outcomes); never the conversation hook.
+		if m.onChangeEnded != nil {
+			switch req.Status {
+			case StatusRejected, StatusExpired, StatusCancelled:
+				m.onChangeEnded(ctx, req)
+			}
+		}
+		return
+	}
+	if m.onResult == nil {
 		return
 	}
 	switch req.Status {

@@ -75,7 +75,6 @@ type Request struct {
 	// under the current self-approval setting. Only set where it is looked up (markNoApprover).
 	NoApprover bool `json:"no_approver"`
 	// Change is what a change run's request shows its approver (changestep.go); nil otherwise.
-	// TODO(codex): read and write the change column (columns, scanRequest, insertRequest).
 	Change *ChangeView `json:"change,omitempty"`
 	// ReasonFull is the whole reason of an AI proposal when Reason had to be shortened to maxReason
 	// (Reason then ends in "…"); empty when it fit.
@@ -109,7 +108,7 @@ type querier interface {
 const columns = `id, action, params, steps, risk, device_id, device_name, reason, reason_full, source, incident_id,
 	requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, origin_author, origin_author_id, status, decided_by, decided_by_id, decided_by_name,
 	decided_at, decision_note, created_at, expires_at, execute_by, started_at, finished_at, exit_code, %s,
-	output_truncated, error_code, error_text, terminal_record, terminal_max_transfers, terminal_root, terminal_upload, terminal_download, external`
+	output_truncated, error_code, error_text, terminal_record, terminal_max_transfers, terminal_root, terminal_upload, terminal_download, external, change`
 
 func selectColumns(withOutput bool) string {
 	if withOutput {
@@ -124,7 +123,7 @@ func scanRequest(row pgx.Row) (Request, error) {
 		&r.IncidentID, &r.RequestedBy, &r.RequestedByName, &r.RequestedByID, &r.OriginKind, &r.OriginID, &r.OriginAuthor, &r.OriginAuthorID, &r.Status,
 		&r.DecidedBy, &r.DecidedByID, &r.DecidedByName, &r.DecidedAt, &r.DecisionNote, &r.CreatedAt, &r.ExpiresAt, &r.ExecuteBy,
 		&r.StartedAt, &r.FinishedAt, &r.ExitCode, &r.Output, &r.OutputTruncated, &r.ErrorCode, &r.ErrorText, &r.Record, &r.MaxTransfers,
-		&r.GrantedRoot, &r.GrantedUpload, &r.GrantedDownload, &r.MCP)
+		&r.GrantedRoot, &r.GrantedUpload, &r.GrantedDownload, &r.MCP, &r.Change)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errNotFound
 	}
@@ -176,6 +175,7 @@ type newRequest struct {
 
 	external          *MCPCall
 	externalArguments json.RawMessage
+	change            *ChangeView
 }
 
 func insertRequest(ctx context.Context, db querier, n newRequest) (Request, error) {
@@ -183,14 +183,14 @@ func insertRequest(ctx context.Context, db querier, n newRequest) (Request, erro
 	r, err := scanRequest(db.QueryRow(ctx,
 		`INSERT INTO action_requests (action, params, steps, risk, device_id, device_name, reason, source, incident_id,
 		     requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, origin_author, origin_author_id, status, expires_at, external, external_arguments,
-		     reason_full)
+		     reason_full, change)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'pending',
 		     LEAST(now() + make_interval(secs => $17), $21::timestamptz), $18,
-		     CASE WHEN $8 = 'workflow' THEN jsonb_build_object('workflow_step_id', $22::text) ELSE $19::jsonb END, $20)
+		     CASE WHEN $8 = 'workflow' THEN jsonb_build_object('workflow_step_id', $22::text) ELSE $19::jsonb END, $20, $23)
 		 RETURNING `+selectColumns(true),
 		n.action, n.params, n.steps, n.risk, n.deviceID, n.deviceName, n.reason, n.source, n.incidentID,
 		n.requestedBy, n.requestedByName, n.requestedByID, n.originKind, n.originID, n.originAuthor, n.originAuthorID, requestTTL.Seconds(), n.external, n.externalArguments,
-		n.reasonFull, n.deadline, n.originStepID))
+		n.reasonFull, n.deadline, n.originStepID, n.change))
 	if err != nil {
 		return r, fmt.Errorf("insert action request: %w", err)
 	}
@@ -308,7 +308,7 @@ func (f listFilter) where(scope string) string {
 		}
 		if f.selfApproval {
 			return `status = 'pending' AND expires_at > now() AND NOT (` + own +
-				` AND action = 'terminal.open' AND coalesce(params->>'root' = 'true', FALSE))`
+				` AND (source = 'change_run' OR (action = 'terminal.open' AND coalesce(params->>'root' = 'true', FALSE))))`
 		}
 		return `status = 'pending' AND expires_at > now() AND NOT ` + own
 	case "waiting":

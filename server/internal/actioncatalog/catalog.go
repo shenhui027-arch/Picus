@@ -251,7 +251,7 @@ func check(p Param, raw string) (string, string) {
 			return "", fmt.Sprintf("must be between %d and %d", p.Min, p.Max)
 		}
 		return raw, ""
-	case KindPackage, KindVersion, KindDigest, KindRelFile, KindFields, KindBackupID:
+	case KindPackage, KindVersion, KindDigest, KindRelFile, KindFields, KindBackupID, KindConfigFormat:
 		return checkChangeKind(p, raw)
 	}
 	return "", "unknown parameter kind"

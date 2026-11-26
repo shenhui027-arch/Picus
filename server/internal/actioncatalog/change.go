@@ -15,19 +15,26 @@ package actioncatalog
 // outside the file's directory (DeniedConfigField).
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"path"
 	"regexp"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Parameter kinds of the change actions.
 const (
-	KindPackage  = "package"   // a system package name (Debian/RPM syntax); Scope.Packages decides
-	KindVersion  = "version"   // a full package version, epoch and release included ("1:1.26.3-1.el9")
-	KindDigest   = "digest"    // lowercase sha256 hex, 64 characters
-	KindRelFile  = "rel_file"  // a clean relative file path under the action's root ("nginx.conf", "conf.d/a.conf")
-	KindFields   = "fields"    // canonical JSON object of field -> value (CanonicalFields), at most MaxConfigFields
-	KindBackupID = "backup_id" // an Edge backup receipt id, BackupIDPattern
+	KindPackage      = "package"       // a system package name (Debian/RPM syntax); Scope.Packages decides
+	KindVersion      = "version"       // a full package version, epoch and release included ("1:1.26.3-1.el9")
+	KindDigest       = "digest"        // lowercase sha256 hex, 64 characters
+	KindRelFile      = "rel_file"      // a clean relative file path under the action's root ("nginx.conf", "conf.d/a.conf")
+	KindFields       = "fields"        // canonical JSON object of field -> value (CanonicalFields), at most MaxConfigFields
+	KindBackupID     = "backup_id"     // an Edge backup receipt id, BackupIDPattern
+	KindConfigFormat = "config_format" // the reviewed parser for a configuration edit
 )
 
 // Approval classes (Action.Classes). A step with any of them is approved host by host and step by
@@ -127,6 +134,7 @@ var changeActions = []Action{
 		Params: []Param{
 			{Name: "root", Kind: KindPath, Required: true},
 			{Name: "file", Kind: KindRelFile, Required: true},
+			{Name: "format", Kind: KindConfigFormat},
 			{Name: "fields", Kind: KindFields, Required: true},
 			// The file's digest the run's precheck saw (configuration baseline) and the backup that
 			// covers it; both bound when the step becomes ready.
@@ -134,11 +142,15 @@ var changeActions = []Action{
 			{Name: "backup_id", Kind: KindBackupID, Runtime: true},
 		},
 		build: func(v map[string]string) []Step {
-			return []Step{{Builtin: BuiltinConfigApply, Args: map[string]string{
+			args := map[string]string{
 				"root": v["root"], "file": v["file"], "fields": v["fields"],
 				"baseline": v["baseline"], "backup_id": v["backup_id"],
 				"atomic": "true", "keep_mode": "true",
-			}}}
+			}
+			if v["format"] != "" {
+				args["format"] = v["format"]
+			}
+			return []Step{{Builtin: BuiltinConfigApply, Args: args}}
 		},
 	},
 	{
@@ -165,61 +177,167 @@ func init() { catalog = append(catalog, changeActions...) }
 // change run calls it when a step becomes ready (with the runtime values bound) and the Edge calls
 // it on every change.run. Not a change action -> ErrNotChangeAction.
 func ChangeSteps(id string, params map[string]string) ([]Step, error) {
-	// TODO(codex): Lookup(id); !ok -> ErrUnknownAction; !ChangeOnly -> ErrNotChangeAction. For
-	// every Runtime param missing or "" -> &ParamError{Param: name, Reason: "required"}. Then
-	// return Steps(id, params) (which validates every value, runtime ones included).
-	return nil, errors.New("TODO(codex): ChangeSteps")
+	a, ok := Lookup(id)
+	if !ok {
+		return nil, ErrUnknownAction
+	}
+	if !a.ChangeOnly {
+		return nil, ErrNotChangeAction
+	}
+	for _, p := range a.Params {
+		if p.Runtime && params[p.Name] == "" {
+			return nil, &ParamError{Param: p.Name, Reason: "required"}
+		}
+	}
+	return Steps(id, params)
 }
 
 // PerHostAlways reports whether a step of the action must always be approved on its own, host by
 // host: it has an approval class (root, restart, config, package).
 func (a Action) PerHostAlways() bool { return len(a.Classes) > 0 }
 
+var (
+	packagePattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9+._-]{0,99}$`)
+	versionPattern     = regexp.MustCompile(`^[0-9][0-9A-Za-z.+~:_-]{0,127}$`)
+	digestPattern      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	filePartPattern    = regexp.MustCompile(`^[A-Za-z0-9._@+-]{1,128}$`)
+	configFieldPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
+)
+
 // checkChangeKind validates one value of a change parameter kind and returns it in the form the
 // steps use, or why it is refused. Reasons never quote the value.
 func checkChangeKind(p Param, raw string) (string, string) {
-	// TODO(codex): one case per kind, each with a fixed pattern and no normalization other than
-	// stated:
-	//   KindPackage:  ^[a-z0-9][a-z0-9+._-]{0,99}$ (Debian and RPM names; never starting with "-").
-	//   KindVersion:  ^[0-9][0-9A-Za-z.+~:_-]{0,127}$ and at most one ":" (epoch); no spaces, no "/".
-	//   KindDigest:   ^[0-9a-f]{64}$ (lowercase only).
-	//   KindRelFile:  clean relative path (path.Clean(raw) == raw), not absolute, no ".." element,
-	//                 no control characters, <= 255 bytes, each element ^[A-Za-z0-9._@+-]{1,128}$.
-	//   KindFields:   JSON object, 1..MaxConfigFields entries; field names ^[A-Za-z][A-Za-z0-9_.-]{0,63}$;
-	//                 values strings of 0..MaxConfigFieldValue bytes, valid UTF-8, no control
-	//                 characters, none of ;|&$<>`'"\ and no "#" (comment) or "{" "}" (block). Return
-	//                 CanonicalFields(raw) so the steps and the approver see one spelling.
-	//   KindBackupID: BackupIDPattern.
-	// Which package, file and field the host allows is Scope.Check's, not this.
-	return "", "TODO(codex): checkChangeKind"
+	switch p.Kind {
+	case KindPackage:
+		if !packagePattern.MatchString(raw) {
+			return "", "invalid package name"
+		}
+	case KindVersion:
+		if len(raw) > MaxVersionBytes || !versionPattern.MatchString(raw) || strings.Count(raw, ":") > 1 {
+			return "", "invalid package version"
+		}
+	case KindDigest:
+		if !digestPattern.MatchString(raw) {
+			return "", "invalid sha256 digest"
+		}
+	case KindRelFile:
+		if len(raw) > 255 || path.IsAbs(raw) || path.Clean(raw) != raw {
+			return "", "must be a clean relative file path"
+		}
+		for part := range strings.SplitSeq(raw, "/") {
+			if part == "." || part == ".." || !filePartPattern.MatchString(part) {
+				return "", "must be a clean relative file path"
+			}
+		}
+	case KindFields:
+		fields, err := CanonicalFields(raw)
+		if err != nil {
+			return "", "invalid configuration fields"
+		}
+		return fields, ""
+	case KindBackupID:
+		if !BackupIDPattern.MatchString(raw) {
+			return "", "invalid backup id"
+		}
+	case KindConfigFormat:
+		if _, ok := deniedConfigNames[raw]; !ok {
+			return "", "invalid configuration format"
+		}
+	default:
+		return "", "unknown parameter kind"
+	}
+	return raw, ""
 }
 
 // CanonicalFields parses a KindFields value and returns it compact with keys sorted.
 func CanonicalFields(raw string) (string, error) {
-	// TODO(codex): json.Unmarshal into map[string]string (a non-string value is an error), then
-	// json.Marshal (encoding/json sorts map keys) with SetEscapeHTML(false).
-	return "", errors.New("TODO(codex): CanonicalFields")
+	fields, err := ParseFields(raw)
+	if err != nil {
+		return "", err
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(fields); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(buf.String(), "\n"), nil
 }
 
 // ParseFields is the field map of a canonical KindFields value.
 func ParseFields(canonical string) (map[string]string, error) {
-	// TODO(codex): json.Unmarshal into map[string]string.
-	return nil, errors.New("TODO(codex): ParseFields")
+	var values map[string]*string
+	if !utf8.ValidString(canonical) || json.Unmarshal([]byte(canonical), &values) != nil ||
+		len(values) == 0 || len(values) > MaxConfigFields {
+		return nil, errors.New("invalid configuration fields")
+	}
+	fields := make(map[string]string, len(values))
+	for name, value := range values {
+		if !configFieldPattern.MatchString(name) || value == nil || len(*value) > MaxConfigFieldValue ||
+			strings.ContainsAny(*value, ";|&$<>`'\"\\#{}") || strings.ContainsFunc(*value, unicode.IsControl) {
+			return nil, errors.New("invalid configuration field or value")
+		}
+		fields[name] = *value
+	}
+	return fields, nil
+}
+
+var deniedConfigNames = map[string][]string{
+	FormatNginx: {
+		"include", "load_module", "user", "pid", "env", "working_directory", "daemon",
+		"master_process", "error_log", "access_log", "root", "alias", "auth_basic_user_file",
+	},
+	FormatRedis: {
+		"loadmodule", "rename-command", "dir", "dbfilename", "requirepass", "masterauth",
+		"masteruser", "logfile", "pidfile", "include", "enable-debug-command",
+		"enable-module-command", "enable-protected-configs", "aclfile",
+	},
+	FormatProperties: {
+		"authorizer.class.name", "principal.builder.class", "listeners", "advertised.listeners",
+		"sasl.jaas.config", "log.dirs",
+	},
+}
+
+var deniedConfigPrefixes = map[string][]string{
+	FormatNginx:      {"lua", "perl", "js_", "ssl_", "proxy_ssl_", "grpc_ssl_", "uwsgi_ssl_"},
+	FormatRedis:      {"unixsocket", "tls-"},
+	FormatProperties: {"authorizer", "plugin"},
 }
 
 // DeniedConfigField reports whether no grant may ever list this field of a format: it loads code
 // or modules, runs commands, changes who the service runs as, or points the service at files or
 // directories outside its configuration (design §5: "拒绝通过配置加载代码、扩大权限或跳出路径范围").
 func DeniedConfigField(format, field string) bool {
-	// TODO(codex): case-insensitive, after trimming. At least:
-	//   FormatNginx:      include, load_module, user, pid, lua_* / *_by_lua*, perl*, js_import, js_path,
-	//                     env, working_directory, ssl_engine, daemon, master_process, error_log.
-	//   FormatRedis:      loadmodule, rename-command, dir, dbfilename, logfile, pidfile, unixsocket*,
-	//                     include, enable-debug-command, enable-module-command, enable-protected-configs,
-	//                     aclfile, tls-*-file, tls-*-dir.
-	//   FormatProperties: any key ending in ".class", ".classes", ".class.name", ".path", ".dir", ".dirs",
-	//                     ".file", ".location"; and authorizer.class.name, principal.builder.class,
-	//                     listeners, advertised.listeners, sasl.jaas.config, *.jaas.config, log.dirs.
-	// Unknown format -> true.
-	return true
+	field = strings.ToLower(strings.TrimSpace(field))
+	names, ok := deniedConfigNames[format]
+	if !ok {
+		return true
+	}
+	for _, name := range names {
+		if field == name {
+			return true
+		}
+	}
+	for _, prefix := range deniedConfigPrefixes[format] {
+		if strings.HasPrefix(field, prefix) {
+			return true
+		}
+	}
+	switch format {
+	case FormatNginx:
+		return strings.Contains(field, "_by_lua") || strings.HasSuffix(field, "_path") ||
+			strings.HasSuffix(field, "_file") || strings.HasSuffix(field, "_key")
+	case FormatProperties:
+		for _, token := range []string{"sasl", "ssl", "password"} {
+			if strings.Contains(field, token) {
+				return true
+			}
+		}
+		for _, suffix := range []string{".class", ".classes", ".class.name", ".path", ".dir", ".dirs", ".file", ".location", ".jaas.config"} {
+			if strings.HasSuffix(field, suffix) {
+				return true
+			}
+		}
+	}
+	return false
 }

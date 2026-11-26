@@ -19,6 +19,8 @@
 
 步骤的批准不在这里：走审批中心 `POST /api/v1/approvals/{id}/approve`，只能在控制台，发起人不能批准自己的运行，全局自批开关对技能运行无效。
 
+配置写入需要审核人在发布前通过 `PUT /api/v1/change-skills/{id}` 提交更新后的 `plan`。在 `plan.config_edits` 中，以 `config.apply` 的步骤 ID 为键填写相对文件路径 `file`、解析格式 `format` 和包含字段名、字符串值的 JSON 对象文本 `fields`。这三项进入发布内容摘要，运行时只从目标主机绑定基线摘要和备份编号。
+
 ## 字段
 
 - 运行：`id`、`revision_id`、`skill_name`、`revision`、`content_digest`、`component`、`from_version`、`to_version`、`environment`、`params`、`mode`（`stepwise`、`group`）、`status`、`reason`、`requested_by`、`expires_at`、`plan`（冻结计划：`roles[]`、`observe_seconds`、`steps[]`、`rollback[]`）、`plan_digest`、`precheck[]`（每台主机 `ok`、`reasons[]`、`result`）、`steps[]`、`group_request_id`、`eligibility`（`successes`、`threshold`、`eligible`、`last_reset`），以及当前用户的 `can_start`、`can_cancel`、`can_rollback`、`can_request_group`。

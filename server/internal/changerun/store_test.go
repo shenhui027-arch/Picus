@@ -1,19 +1,36 @@
 package changerun
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"testing/fstest"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
 
+	"picus/internal/actioncatalog"
+	"picus/internal/actions"
+	"picus/internal/auth"
+	"picus/internal/changeskill"
+	"picus/internal/config"
+	"picus/internal/devices"
+	"picus/internal/edgeproto"
+	"picus/internal/httpapi"
+	"picus/internal/jobs"
 	"picus/internal/testdb"
 )
-
-// Database tests (PICUS_TEST_DATABASE_URL). Fixture to build in TestMain's helpers: two users
-// (requester operator, approver operator) and an admin; a published nginx upgrade revision
-// (author != reviewer) inserted directly; fake devices 11 (canary) and 12 (follower) with
-// FeatureChange, Facts.Scope granting nginx package, /etc/nginx/nginx.conf fields and
-// nginx.service; a fake Edge answering change.precheck / change.run / change.op from a script; the
-// real actions module (approvals) and jobs queue run synchronously.
 
 var testPool *pgxpool.Pool
 
@@ -24,82 +41,839 @@ func TestMain(m *testing.M) {
 	m.Run()
 }
 
-// 自批被拒：the requester cannot approve a step, also with AllowSelfApproval on.
+const (
+	canaryID      = 11
+	followerID    = 12
+	beforeVersion = "1.2.3"
+	afterVersion  = "1.2.4"
+	testRoot      = "/etc/nginx"
+	testFile      = "nginx.conf"
+	testUnit      = "nginx.service"
+)
+
+var (
+	artifactDigest = strings.Repeat("a", 64)
+	beforeDigest   = strings.Repeat("b", 64)
+	afterDigest    = strings.Repeat("c", 64)
+	backupID       = "bk-" + strings.Repeat("d", 32)
+)
+
+type changeTestEdge struct {
+	hosts                        []devices.Device
+	now                          func() time.Time
+	mu                           sync.Mutex
+	versions                     map[int64]string
+	digests                      map[int64]string
+	points                       map[int64]*edgeproto.BackupReceipt
+	sent                         []edgeproto.ChangeRunParams
+	targets                      []int64
+	opCalls                      int
+	ledger, failAction, failWith string
+	failVerify                   bool
+	clockOffset                  time.Duration
+}
+
+func (e *changeTestEdge) Devices(context.Context) ([]devices.Device, error) { return e.hosts, nil }
+
+func (e *changeTestEdge) Call(_ context.Context, id int64, method string, params any) (json.RawMessage, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	configState := func() *edgeproto.ChangeState {
+		return &edgeproto.ChangeState{Config: map[string]string{testRoot + "/" + testFile: e.digests[id]}}
+	}
+	switch method {
+	case edgeproto.MethodChangePrecheck:
+		req := params.(edgeproto.ChangePrecheckParams)
+		result := edgeproto.ChangePrecheckResult{At: e.now()}
+		for _, a := range req.Actions {
+			f := edgeproto.ChangeActionFinding{Key: a.Key, OK: true}
+			switch a.Action {
+			case "package.switch_version":
+				f.InstalledVersion = e.versions[id]
+				f.AlreadyAt = f.InstalledVersion == a.Params["to_version"]
+				if f.InstalledVersion != a.Params["from_version"] && !f.AlreadyAt {
+					f.OK, f.Reason = false, "precondition:source_version"
+				}
+				if !f.AlreadyAt {
+					f.Artifact = &edgeproto.PackageReceipt{Name: a.Params["package"], SHA256: artifactDigest, Version: a.Params["to_version"], Transaction: []string{a.Params["package"]}}
+				}
+			case "config.backup", "config.apply", "config.restore":
+				f.Config = configState().Config
+				if a.Action == "config.restore" && (e.points[id] == nil || e.points[id].ID != a.Params["backup_id"]) {
+					f.OK, f.Reason = false, "backup_missing"
+				}
+			default:
+				f.UnitActive = "active"
+			}
+			result.Actions = append(result.Actions, f)
+		}
+		for _, p := range req.Probes {
+			f := edgeproto.ChangeProbeResult{Key: p.Key, OK: true}
+			switch p.Kind {
+			case changeskill.ProbePackage, changeskill.ProbeBinary:
+				if p.Pattern != "" || p.Kind == changeskill.ProbePackage {
+					f.Version = e.versions[id]
+				}
+			case changeskill.ProbeUnitActive:
+				f.OK = !e.failVerify
+			}
+			result.Probes = append(result.Probes, f)
+		}
+		return json.Marshal(result)
+	case edgeproto.MethodChangeRun:
+		req := params.(edgeproto.ChangeRunParams)
+		e.sent, e.targets = append(e.sent, req), append(e.targets, id)
+		if !e.now().Add(e.clockOffset).Before(req.NotAfter.Add(edgeproto.ChangeClockSkew)) {
+			return nil, &devices.EdgeError{Message: "approval_expired"}
+		}
+		if req.Action == e.failAction && e.failWith == "disconnect" {
+			return nil, devices.ErrDisconnected
+		}
+		receipt := edgeproto.ChangeReceipt{OpID: req.OpID, Status: edgeproto.ChangeSucceeded}
+		switch req.Action {
+		case "package.switch_version":
+			receipt.Before = &edgeproto.ChangeState{InstalledVersion: e.versions[id]}
+			if req.Action != e.failAction {
+				e.versions[id] = req.Params["to_version"]
+			}
+			receipt.After = &edgeproto.ChangeState{InstalledVersion: e.versions[id]}
+		case "config.backup":
+			point := &edgeproto.BackupReceipt{ID: backupID, Root: testRoot, CreatedAt: e.now(),
+				ExpiresAt: e.now().AddDate(0, 0, req.BackupRetentionDays),
+				Files:     []edgeproto.BackupFile{{Path: testRoot + "/" + testFile, SHA256: e.digests[id]}}}
+			e.points[id], receipt.Backup = point, point
+		case "config.apply":
+			receipt.Before = configState()
+			e.digests[id] = afterDigest
+			receipt.After = configState()
+			receipt.Backup = e.points[id]
+		case "config.restore":
+			if req.Params["backup_id"] != backupID || req.Params["expect"] != e.digests[id] ||
+				req.Expect.Config[testRoot+"/"+testFile] != e.digests[id] {
+				return nil, &devices.EdgeError{Message: "precondition:config_baseline"}
+			}
+			receipt.Before = configState()
+			e.digests[id] = beforeDigest
+			receipt.After = configState()
+		case "service.reload":
+			receipt.Before = &edgeproto.ChangeState{UnitActive: "active"}
+			receipt.After = &edgeproto.ChangeState{UnitActive: "active"}
+		}
+		if req.Action == e.failAction && e.failWith == edgeproto.ChangeFailed {
+			receipt.Status, receipt.Result.ExitCode = edgeproto.ChangeFailed, 1
+		}
+		return json.Marshal(receipt)
+	case edgeproto.MethodChangeOp:
+		e.opCalls++
+		return json.Marshal(edgeproto.ChangeReceipt{OpID: params.(edgeproto.ChangeOpParams).OpID, Status: e.ledger,
+			After: &edgeproto.ChangeState{InstalledVersion: e.versions[id]}})
+	default:
+		return nil, fmt.Errorf("unexpected method %s", method)
+	}
+}
+
+type changeRunEnv struct {
+	t                          *testing.T
+	m                          *Module
+	approvals                  *actions.Module
+	edge                       *changeTestEdge
+	handler                    http.Handler
+	requester, approver, admin auth.User
+	cookies                    map[int64]*http.Cookie
+	now                        time.Time
+	revision                   int64
+	request                    StartRequest
+}
+
+func newChangeRunEnv(t *testing.T, includeConfig bool) *changeRunEnv {
+	t.Helper()
+	if testPool == nil {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	e := &changeRunEnv{t: t, now: time.Now().Truncate(time.Microsecond), cookies: make(map[int64]*http.Cookie)}
+	e.exec(`TRUNCATE change_runs, change_run_eligibility, change_skill_revisions,
+    action_requests, jobs, audit_log, sessions, users RESTART IDENTITY CASCADE`)
+	edge := &changeTestEdge{now: func() time.Time { return e.now }, versions: make(map[int64]string),
+		digests: make(map[int64]string), points: make(map[int64]*edgeproto.BackupReceipt)}
+	for i, id := range []int64{canaryID, followerID} {
+		scope := &actioncatalog.Scope{Actions: true, Units: []string{testUnit}, Packages: []string{"nginx"},
+			PackageDir: "/var/lib/picus/packages", BackupDir: "/var/lib/picus/backups", BackupMaxMB: 20,
+			ConfigFiles: []actioncatalog.ConfigGrant{{Path: testRoot + "/" + testFile, Format: actioncatalog.FormatNginx, Fields: []string{"worker_processes"}}}}
+		edge.hosts = append(edge.hosts, devices.Device{ID: id, Status: "online", Name: []string{"canary", "follower"}[i],
+			EdgeLink: &devices.Link{Features: []string{edgeproto.FeatureChange}}, Facts: edgeproto.HostFacts{Scope: scope}})
+		edge.versions[id], edge.digests[id] = beforeVersion, beforeDigest
+	}
+	e.edge = edge
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	queue := jobs.New(testPool, log)
+	e.approvals = actions.New(testPool, queue, edge, nil, log)
+	e.m = New(testPool, queue, edge, e.approvals, log, Options{AuditRetentionDays: 10})
+	e.m.now = func() time.Time { return e.now }
+	e.handler = httpapi.New(auth.NewService(testPool), config.Config{}, "test", fstest.MapFS{}, log, testPool.Ping, e.approvals, e.m)
+	e.requester = e.createUser("requester", "operator")
+	e.approver = e.createUser("approver", "operator")
+	e.admin = e.createUser("reviewer", "admin")
+	plan := changeskill.Plan{Name: "test-upgrade", Component: "nginx", Kind: "upgrade",
+		Roles: []changeskill.PlanRole{{Name: "canary", MinNodes: 1, Order: 1}, {Name: "follower", MinNodes: 1, Order: 2}},
+		Params: []changeskill.PlanParam{
+			{Name: "unit", Kind: changeskill.ParamUnit, Values: []string{testUnit}, Default: testUnit},
+			{Name: "package", Kind: changeskill.ParamPackage, Values: []string{"nginx"}, Default: "nginx"},
+			{Name: "config_root", Kind: changeskill.ParamPathKey, Values: []string{"config_root"}, Default: "config_root"},
+		},
+		VersionPairs: []changeskill.VersionPair{{From: beforeVersion, To: afterVersion}}}
+	for _, role := range plan.Roles {
+		add := func(phase, action string, params map[string]string, probes ...string) string {
+			id := "s" + fmt.Sprint(len(plan.Steps)+1)
+			plan.Steps = append(plan.Steps, changeskill.PlanStep{ID: id, Phase: phase, Role: role.Name, Title: phase, Action: action,
+				Params: params, Probes: probes, Executable: true})
+			return id
+		}
+		add(changeskill.PhaseVersionCheck, "", nil, "nginx.package")
+		pkg := add(changeskill.PhaseChange, "package.switch_version", map[string]string{
+			"package": "{{package}}", "from_version": beforeVersion, "to_version": afterVersion})
+		plan.Rollback = append(plan.Rollback, changeskill.RollbackStep{ForStep: pkg, Action: "package.switch_version"})
+		if includeConfig {
+			add(changeskill.PhaseChange, "config.backup", map[string]string{"root": "{{config_root}}"})
+			fields := `{"worker_processes":"2"}`
+			apply := add(changeskill.PhaseChange, "config.apply", map[string]string{
+				"root": "{{config_root}}", "format": actioncatalog.FormatNginx, "file": testFile, "fields": fields})
+			if plan.ConfigEdits == nil {
+				plan.ConfigEdits = make(map[string]changeskill.ConfigEdit)
+			}
+			plan.ConfigEdits[apply] = changeskill.ConfigEdit{Format: actioncatalog.FormatNginx, File: testFile, Fields: fields}
+			plan.Rollback = append(plan.Rollback, changeskill.RollbackStep{ForStep: apply, Action: "config.restore"})
+			reload := add(changeskill.PhaseChange, "service.reload", map[string]string{"unit": "{{unit}}"})
+			plan.Rollback = append(plan.Rollback, changeskill.RollbackStep{ForStep: reload, Action: "config.restore"})
+		}
+		add(changeskill.PhaseVerify, "", nil, "nginx.unit_active")
+	}
+	e.request = StartRequest{Digest: "skill-digest", FromVersion: beforeVersion, ToVersion: afterVersion,
+		Environment: "test", Bindings: map[string][]int64{"canary": {canaryID}, "follower": {followerID}}}
+	e.check(testPool.QueryRow(t.Context(), `INSERT INTO change_skill_revisions (skill_name,revision,component,
+  source_outcome,source_closed_at,status,executable,evidence,plan,content_digest,author_id,reviewer_id,published_at)
+  VALUES ($1,1,$2,'success',now(),'published',TRUE,'[]',$3,$4,$5,$6,now()) RETURNING id`,
+		plan.Name, plan.Component, plan, e.request.Digest, e.requester.ID, e.admin.ID).Scan(&e.revision))
+	return e
+}
+
+func (e *changeRunEnv) check(err error) {
+	e.t.Helper()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+}
+func (e *changeRunEnv) exec(query string, args ...any) {
+	e.t.Helper()
+	_, err := testPool.Exec(e.t.Context(), query, args...)
+	e.check(err)
+}
+func (e *changeRunEnv) createUser(name, role string) auth.User {
+	e.t.Helper()
+	u := auth.User{Username: name, DisplayName: name, Role: role}
+	password := "test-password-" + name
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	e.check(err)
+	e.check(testPool.QueryRow(e.t.Context(), `INSERT INTO users (username,display_name,password_hash,role)
+  VALUES ($1,$1,$2,$3) RETURNING id`, name, string(hash), role).Scan(&u.ID))
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(fmt.Sprintf(`{"username":%q,"password":%q}`, name, password)))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	e.handler.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || len(w.Result().Cookies()) == 0 {
+		e.t.Fatalf("login %s: %d %s", name, w.Code, w.Body)
+	}
+	e.cookies[u.ID] = w.Result().Cookies()[0]
+	return u
+}
+func (e *changeRunEnv) get(id int64) Run {
+	e.t.Helper()
+	run, err := e.m.Get(e.t.Context(), e.requester, id)
+	e.check(err)
+	return run
+}
+func (e *changeRunEnv) start() Run {
+	e.t.Helper()
+	run, err := e.m.Start(e.t.Context(), e.requester, e.revision, e.request)
+	e.check(err)
+	e.check(e.m.precheck(e.t.Context(), run.ID, 0))
+	return e.get(run.ID)
+}
+func (e *changeRunEnv) resume(id int64) {
+	e.t.Helper()
+	_, err := e.m.Resume(e.t.Context(), e.requester, id)
+	e.check(err)
+}
+func (e *changeRunEnv) decide(user auth.User, id int64, decision string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	r := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/approvals/%d/%s", id, decision), strings.NewReader(`{"note":"reviewed"}`))
+	r.AddCookie(e.cookies[user.ID])
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	e.handler.ServeHTTP(w, r)
+	return w
+}
+func (e *changeRunEnv) approve(id int64) {
+	e.t.Helper()
+	w := e.decide(e.approver, id, "approve")
+	if w.Code != http.StatusOK {
+		e.t.Fatalf("approve %d: %d %s", id, w.Code, w.Body)
+	}
+}
+func (e *changeRunEnv) advance(id int64)  { e.t.Helper(); e.check(e.m.advanceJob(e.t.Context(), id)) }
+func (e *changeRunEnv) dispatch(id int64) { e.t.Helper(); e.check(e.m.dispatch(e.t.Context(), id)) }
+func (e *changeRunEnv) writeStep(id, device int64, action, status string) StepRecord {
+	e.t.Helper()
+	run := e.get(id)
+	for _, s := range slices.Backward(run.Steps) {
+		if s.DeviceID == device && s.Action == action && s.Status == status {
+			return s
+		}
+	}
+	e.t.Fatalf("step not found: device %d action %s status %s (%+v)", device, action, status, run.Steps)
+	return StepRecord{}
+}
+func (e *changeRunEnv) first() (Run, StepRecord) {
+	e.t.Helper()
+	run := e.start()
+	if run.Status != RunReady {
+		e.t.Fatalf("precheck: %+v", run.Precheck)
+	}
+	e.resume(run.ID)
+	e.advance(run.ID)
+	e.advance(run.ID)
+	return e.get(run.ID), e.writeStep(run.ID, canaryID, "package.switch_version", StepAwaitingApproval)
+}
+func (e *changeRunEnv) requestCount(id, device int64) int {
+	e.t.Helper()
+	var count int
+	e.check(testPool.QueryRow(e.t.Context(), `SELECT count(*) FROM action_requests
+  WHERE source='change_run' AND origin_id=$1 AND ($2::bigint=0 OR device_id=$2)`, id, device).Scan(&count))
+	return count
+}
+func (e *changeRunEnv) drive(id int64) Run {
+	e.t.Helper()
+	for range 50 {
+		run := e.get(id)
+		if run.Status != RunRunning && run.Status != RunRollingBack {
+			return run
+		}
+		beforeTick := e.now
+		for _, s := range run.Steps {
+			switch s.Status {
+			case StepAwaitingApproval:
+				e.approve(*s.RequestID)
+				e.dispatch(s.ID)
+			case StepApproved:
+				e.dispatch(s.ID)
+			case StepDispatched:
+				if s.Phase == PhaseObserve {
+					e.now = s.DispatchedAt.Add(time.Duration(run.Plan.ObserveSeconds)*time.Second + time.Second)
+				}
+			}
+		}
+		e.advance(id)
+		e.now = beforeTick
+	}
+	e.t.Fatal("run did not settle")
+	return Run{}
+}
+func (e *changeRunEnv) resetVersions() {
+	e.edge.versions[canaryID], e.edge.versions[followerID] = beforeVersion, beforeVersion
+	e.edge.digests[canaryID], e.edge.digests[followerID] = beforeDigest, beforeDigest
+}
+
 func TestSelfApprovalRefused(t *testing.T) {
-	t.Skip("TODO(codex): actions.AllowSelfApproval(true); requester approves the step request -> actions.self_approval; another operator -> approved.")
+	e := newChangeRunEnv(t, false)
+	_, s := e.first()
+	e.approvals.AllowSelfApproval(true)
+	w := e.decide(e.requester, *s.RequestID, "approve")
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "actions.self_approval") {
+		t.Fatalf("self approval: %d %s", w.Code, w.Body)
+	}
+	e.approve(*s.RequestID)
+	e.writeStep(s.RunID, canaryID, s.Action, StepApproved)
 }
 
-// 缺审批：nothing is dispatched without an approved request bound to the step.
 func TestNoDispatchWithoutApproval(t *testing.T) {
-	t.Skip("TODO(codex): dispatch job for an awaiting_approval step -> no change.run call; an approved request of another step or " +
-		"with other params (binding_mismatch) -> step refused, no call.")
+	for _, which := range []string{"other request", "other params"} {
+		t.Run(which, func(t *testing.T) {
+			e := newChangeRunEnv(t, false)
+			run, s := e.first()
+			e.dispatch(s.ID)
+			if len(e.edge.sent) != 0 {
+				t.Fatal("unapproved step sent")
+			}
+			if which == "other params" {
+				e.approve(*s.RequestID)
+				e.exec(`UPDATE action_requests SET params=jsonb_set(params,'{to_version}','"1.2.5"') WHERE id=$1`, *s.RequestID)
+			} else {
+				_, other := e.first()
+				e.approve(*other.RequestID)
+				e.exec(`UPDATE change_run_steps SET status='approved',request_id=$2 WHERE id=$1`, s.ID, *other.RequestID)
+			}
+			e.dispatch(s.ID)
+			if len(e.edge.sent) != 0 || e.get(run.ID).Reason != ReasonBindingMismatch {
+				t.Fatalf("approval binding not enforced: %+v", e.get(run.ID))
+			}
+		})
+	}
 }
 
-// 动作开关关闭 / 未授权包/配置/服务: the precheck refuses the host, both hosts stay untouched.
 func TestPrecheckRefusesScope(t *testing.T) {
-	t.Skip("TODO(codex): Facts.Scope.Actions false -> actions_disabled; package / config field / unit not granted -> not_allowed with " +
-		"the scope reason; Edge without FeatureChange -> edge_outdated. Run precheck_failed, no request filed, no change.run.")
+	for _, tc := range []struct {
+		name, reason, detail string
+		change               func(*devices.Device)
+	}{
+		{"disabled", ReasonActionsDisabled, "", func(d *devices.Device) { d.Facts.Scope.Actions = false }},
+		{"package", ReasonNotAllowed, actioncatalog.ReasonPackageNotAllowed, func(d *devices.Device) { d.Facts.Scope.Packages = nil }},
+		{"field", ReasonNotAllowed, actioncatalog.ReasonFieldNotAllowed, func(d *devices.Device) { d.Facts.Scope.ConfigFiles[0].Fields = []string{"worker_connections"} }},
+		{"service", ReasonNotAllowed, actioncatalog.ReasonUnitNotAllowed, func(d *devices.Device) { d.Facts.Scope.Units = nil }},
+		{"old edge", ReasonEdgeOutdated, "", func(d *devices.Device) { d.EdgeLink.Features = nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newChangeRunEnv(t, true)
+			tc.change(&e.edge.hosts[1])
+			run := e.start()
+			if run.Status != RunPrecheckFailed || run.Reason != tc.reason || run.Precheck[1].Reasons[0].Detail != tc.detail ||
+				e.requestCount(run.ID, 0) != 0 || len(e.edge.sent) != 0 {
+				t.Fatalf("run = %+v", run)
+			}
+		})
+	}
 }
 
-// 前提不满足两台不写：one host failing its precheck leaves both hosts without any write.
 func TestPrecheckFailureWritesNowhere(t *testing.T) {
-	t.Skip("TODO(codex): follower reports source_version mismatch; run precheck_failed; zero change.run calls to 11 and 12; zero action_requests.")
+	e := newChangeRunEnv(t, false)
+	e.edge.versions[followerID] = "1.9.0"
+	run := e.start()
+	if run.Status != RunPrecheckFailed || run.Reason != ReasonSourceVersion || len(run.Precheck) != 2 ||
+		!run.Precheck[0].OK || run.Precheck[1].OK || e.requestCount(run.ID, 0) != 0 || len(e.edge.sent) != 0 {
+		t.Fatalf("run = %+v", run)
+	}
 }
 
-// 过期：an approval that expired before dispatch is not used; a fresh precheck and a new approval are needed.
+func TestPackageAlreadyAtTargetNeedsNoArtifact(t *testing.T) {
+	e := newChangeRunEnv(t, false)
+	e.edge.versions[canaryID], e.edge.versions[followerID] = afterVersion, afterVersion
+	run := e.start()
+	e.resume(run.ID)
+	run = e.drive(run.ID)
+	step := e.writeStep(run.ID, canaryID, "package.switch_version", StepSucceeded)
+	if run.Status != RunSucceeded || !step.AlreadyAt || step.RequestID != nil || len(e.edge.sent) != 0 || run.Eligibility.Successes != 0 {
+		t.Fatalf("already-target proved a write: run %+v, step %+v", run, step)
+	}
+}
+
 func TestApprovalExpired(t *testing.T) {
-	t.Skip("TODO(codex): approve, move execute_by into the past, run dispatch -> step expired, run paused approval_expired, no call; " +
-		"Resume -> new attempt, new request; the Edge refuses NotAfter in the past too (approval_expired).")
+	e := newChangeRunEnv(t, false)
+	run, s := e.first()
+	e.approve(*s.RequestID)
+	e.exec(`UPDATE action_requests SET execute_by=now()-interval '1 minute' WHERE id=$1`, *s.RequestID)
+	e.dispatch(s.ID)
+	e.writeStep(run.ID, canaryID, s.Action, StepExpired)
+	if got := e.get(run.ID); got.Status != RunPaused || got.Reason != ReasonApprovalExpired || len(e.edge.sent) != 0 {
+		t.Fatalf("expired run = %+v", got)
+	}
+	e.resume(run.ID)
+	e.check(e.m.precheck(t.Context(), run.ID, canaryID))
+	e.advance(run.ID)
+	next := e.writeStep(run.ID, canaryID, s.Action, StepAwaitingApproval)
+	if next.Attempt != 2 || next.ID == s.ID || *next.RequestID == *s.RequestID || next.OpID == "" {
+		t.Fatalf("retry = %+v", next)
+	}
+	e.approve(*next.RequestID)
+	e.edge.clockOffset = 30 * time.Minute
+	e.dispatch(next.ID)
+	if got := e.get(run.ID); got.Status != RunPaused || got.Reason != ReasonEdgeRefused || len(e.edge.sent) != 1 {
+		t.Fatalf("Edge deadline refusal did not stop the run: %+v", got)
+	}
 }
 
-// 重放（平台侧）：a repeated dispatch job never sends twice.
 func TestDispatchJobRepeatSendsOnce(t *testing.T) {
-	t.Skip("TODO(codex): run the dispatch job twice for one step -> one change.run call; a job that finds the step dispatched asks " +
-		"change.op once and records its answer.")
+	e := newChangeRunEnv(t, false)
+	run, s := e.first()
+	e.approve(*s.RequestID)
+	e.dispatch(s.ID)
+	e.dispatch(s.ID)
+	if len(e.edge.sent) != 1 {
+		t.Fatalf("calls = %d", len(e.edge.sent))
+	}
+	settled := e.writeStep(run.ID, canaryID, s.Action, StepSucceeded)
+	e.exec(`UPDATE change_run_steps SET status='dispatched',receipt=NULL WHERE id=$1`, settled.ID)
+	e.exec(`UPDATE action_requests SET status='running' WHERE id=$1`, *settled.RequestID)
+	e.edge.ledger = edgeproto.ChangeSucceeded
+	e.dispatch(s.ID)
+	if e.edge.opCalls != 1 || len(e.edge.sent) != 1 {
+		t.Fatalf("recovery looked up %d, sent %d", e.edge.opCalls, len(e.edge.sent))
+	}
+	e.writeStep(run.ID, canaryID, s.Action, StepSucceeded)
 }
 
-// 金丝雀失败或 unknown 不派第二台。
 func TestCanaryFailureOrUnknownStopsFollower(t *testing.T) {
-	t.Skip("TODO(codex): canary package step answers failed -> run failed, follower never gets a request or a call; canary step call " +
-		"times out after sending -> step and run unknown, follower nothing, a second run on device 11 cannot dispatch either.")
+	for _, tc := range []struct{ failure, status string }{{edgeproto.ChangeFailed, RunFailed}, {"disconnect", RunUnknown}} {
+		t.Run(tc.status, func(t *testing.T) {
+			e := newChangeRunEnv(t, false)
+			run, s := e.first()
+			e.edge.failAction, e.edge.failWith = s.Action, tc.failure
+			e.approve(*s.RequestID)
+			e.dispatch(s.ID)
+			e.advance(run.ID)
+			if e.get(run.ID).Status != tc.status || e.requestCount(run.ID, followerID) != 0 || !slices.Equal(e.edge.targets, []int64{canaryID}) {
+				t.Fatalf("run = %+v targets = %v", e.get(run.ID), e.edge.targets)
+			}
+			if tc.status == RunUnknown {
+				other := e.start()
+				e.resume(other.ID)
+				e.advance(other.ID)
+				e.advance(other.ID)
+				if e.requestCount(other.ID, 0) != 0 || len(e.edge.sent) != 1 {
+					t.Fatal("unknown op did not block second run")
+				}
+			}
+		})
+	}
 }
 
-// Follower waits for the canary's verify and the observation window.
 func TestFollowerWaitsForObserveWindow(t *testing.T) {
-	t.Skip("TODO(codex): canary verified; before ObserveSeconds no follower request; after it the follower's first write step is filed.")
+	e := newChangeRunEnv(t, false)
+	run, s := e.first()
+	e.approve(*s.RequestID)
+	e.dispatch(s.ID)
+	e.advance(run.ID)
+	e.advance(run.ID)
+	e.now = e.now.Add(time.Duration(run.Plan.ObserveSeconds-1) * time.Second)
+	e.advance(run.ID)
+	if e.requestCount(run.ID, followerID) != 0 || len(e.edge.sent) != 1 {
+		t.Fatal("follower crossed observation gate")
+	}
+	e.now = e.now.Add(2 * time.Second)
+	e.advance(run.ID)
+	e.advance(run.ID)
+	e.advance(run.ID)
+	e.writeStep(run.ID, followerID, s.Action, StepAwaitingApproval)
 }
 
-// unknown handling: Resolve consults the Edge ledger first.
 func TestResolveUnknown(t *testing.T) {
-	t.Skip("TODO(codex): ledger says succeeded -> outcome succeeded only; not_run against a started entry -> ErrResolution; the " +
-		"requester may not resolve; resolve failed -> run failed, rollback possible.")
+	for _, ledger := range []string{edgeproto.ChangeSucceeded, edgeproto.ChangeFailed} {
+		t.Run(ledger, func(t *testing.T) {
+			e := newChangeRunEnv(t, false)
+			run, s := e.first()
+			e.edge.failAction, e.edge.failWith = s.Action, "disconnect"
+			e.approve(*s.RequestID)
+			e.dispatch(s.ID)
+			e.edge.ledger = ledger
+			_, err := e.m.Resolve(t.Context(), e.requester, run.ID, s.ID, Resolution{Outcome: ledger, Note: "checked"})
+			if !errors.Is(err, errSelfResolve) || e.edge.opCalls != 0 {
+				t.Fatalf("self resolve: %v, op calls %d", err, e.edge.opCalls)
+			}
+			_, err = e.m.Resolve(t.Context(), e.approver, run.ID, s.ID, Resolution{Outcome: "not_run", Note: "checked"})
+			if !errors.Is(err, ErrResolution) || e.edge.opCalls != 1 {
+				t.Fatalf("contradictory result: %v, op calls %d", err, e.edge.opCalls)
+			}
+			if ledger == edgeproto.ChangeSucceeded {
+				e.edge.versions[canaryID] = afterVersion
+				e.edge.failVerify = true
+				_, err = e.m.Resolve(t.Context(), e.approver, run.ID, s.ID, Resolution{Outcome: ledger, Note: "checked"})
+				if !errors.Is(err, ErrResolution) {
+					t.Fatalf("successful ledger without verify: %v", err)
+				}
+				e.edge.failVerify = false
+			}
+			got, err := e.m.Resolve(t.Context(), e.approver, run.ID, s.ID, Resolution{Outcome: ledger, Note: "checked"})
+			e.check(err)
+			want := RunRunning
+			if ledger == edgeproto.ChangeFailed {
+				want = RunFailed
+			}
+			if got.Status != want || e.writeStep(run.ID, canaryID, s.Action, ledger).ResolvedBy != e.approver.Username {
+				t.Fatalf("resolved: %+v", got)
+			}
+			if ledger == edgeproto.ChangeFailed && !got.CanRollback {
+				t.Fatal("rollback unavailable after resolution")
+			}
+		})
+	}
 }
 
-// 核对后只恢复指定点：the rollback restores the apply's own backup id with the after-digest as expect.
 func TestRollbackRestoresOnlyTheAppliedPoint(t *testing.T) {
-	t.Skip("TODO(codex): canary did backup (bk-A), apply, then failed at reload; PlanRollback -> config.restore {backup_id bk-A, " +
-		"expect = apply After digest} on the canary only, follower nothing; each rollback step its own request (also in group mode); " +
-		"backup expired -> run manual rollback_manual; current digest neither before nor after -> external_change.")
+	for _, tc := range []struct{ name, reason string }{{"valid", ""}, {"expired", ReasonRollbackManual}, {"external", ReasonExternalChange}, {"drift after approval", ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newChangeRunEnv(t, true)
+			run, _ := e.first()
+			e.edge.failAction, e.edge.failWith = "service.reload", edgeproto.ChangeFailed
+			run = e.drive(run.ID)
+			if run.Status != RunFailed || e.requestCount(run.ID, followerID) != 0 {
+				t.Fatalf("forward: %+v", run)
+			}
+			if tc.name == "expired" {
+				e.edge.points[canaryID].ExpiresAt = e.now.Add(-time.Hour)
+				e.exec(`UPDATE change_run_steps SET backup=jsonb_set(backup,'{expires_at}',to_jsonb($2::timestamptz))
+     WHERE run_id=$1 AND backup IS NOT NULL`, run.ID, e.now.Add(-time.Hour))
+			}
+			if tc.name == "external" {
+				e.edge.digests[canaryID] = strings.Repeat("e", 64)
+			}
+			e.exec(`UPDATE change_runs SET mode='group' WHERE id=$1`, run.ID)
+			run, err := e.m.PlanRollback(t.Context(), e.approver, run.ID, "restore previous state")
+			e.check(err)
+			if run.Status == RunRollingBack {
+				e.check(e.m.precheck(t.Context(), run.ID, canaryID))
+				e.advance(run.ID)
+				run = e.get(run.ID)
+			}
+			if tc.reason != "" {
+				if run.Status != RunManual || run.Reason != tc.reason {
+					t.Fatalf("rollback: %+v", run)
+				}
+				if slices.ContainsFunc(run.Steps, func(s StepRecord) bool { return s.Direction == DirectionRollback && s.RequestID != nil }) {
+					t.Fatal("manual rollback obtained an approval request")
+				}
+				return
+			}
+			s := e.writeStep(run.ID, canaryID, "config.restore", StepAwaitingApproval)
+			if s.Direction != DirectionRollback || s.Approval != ApprovalPerStep || s.RequestID == nil ||
+				s.Params["backup_id"] != backupID || s.Params["expect"] != afterDigest || e.requestCount(run.ID, followerID) != 0 {
+				t.Fatalf("restore step: %+v", s)
+			}
+			if tc.name == "drift after approval" {
+				e.approve(*s.RequestID)
+				e.edge.digests[canaryID] = strings.Repeat("e", 64)
+				e.dispatch(s.ID)
+				run = e.get(run.ID)
+				if run.Status != RunManual || run.Reason != ReasonExternalChange || e.edge.digests[canaryID] != strings.Repeat("e", 64) {
+					t.Fatalf("dispatched restore accepted config drift: %+v", run)
+				}
+				return
+			}
+			e.edge.failAction = ""
+			run = e.drive(run.ID)
+			if run.Status != RunRolledBack || e.edge.digests[canaryID] != beforeDigest || e.edge.versions[canaryID] != beforeVersion {
+				t.Fatalf("restore outcome: %+v", run)
+			}
+			for _, p := range run.Steps {
+				if p.Direction == DirectionRollback && p.Action != "" && (p.Approval != ApprovalPerStep || p.RequestID == nil) {
+					t.Fatalf("rollback bypassed own approval: %+v", p)
+				}
+			}
+		})
+	}
 }
 
-// 整组审批资格：3 counted successes open it; failure / unknown / rollback reset it.
 func TestGroupEligibilityCountAndReset(t *testing.T) {
-	t.Skip("TODO(codex): mixed plan (one groupable action, e.g. a test-registered catalog action without classes, and the nginx " +
-		"root/package/config/restart steps). Two successes -> RequestGroup not_eligible; third -> eligible; group approval covers " +
-		"only the groupable step, root/package/config/restart and rollback steps still get own requests; a group-mode success " +
-		"does not count; then one failed step -> 0; unknown -> 0; dispatched rollback -> 0; precheck refusal, rejection, expiry " +
-		"keep the count; another environment or digest counts from 0; the same run counted twice -> once.")
+	e := newChangeRunEnv(t, true)
+	complete := func() Run {
+		t.Helper()
+		e.resetVersions()
+		r, _ := e.first()
+		r = e.drive(r.ID)
+		if r.Status != RunSucceeded {
+			t.Fatalf("run not completed: %+v", r)
+		}
+		return r
+	}
+	count := func(run Run, want int) {
+		t.Helper()
+		if got := e.get(run.ID).Eligibility.Successes; got != want {
+			t.Fatalf("eligibility count %d, want %d", got, want)
+		}
+	}
+	done := complete()
+	count(done, 1)
+	done = complete()
+	count(done, 2)
+	e.resetVersions()
+	pending := e.start()
+	if _, err := e.m.RequestGroup(t.Context(), e.requester, pending.ID); !errors.Is(err, ErrNotEligible) {
+		t.Fatalf("two successes: %v", err)
+	}
+	done = complete()
+	count(done, 3)
+	e.check(pgx.BeginFunc(t.Context(), testPool, func(tx pgx.Tx) error {
+		_, err := CountSuccess(t.Context(), tx, done)
+		return err
+	}))
+	count(done, 3)
+	if _, err := e.m.RequestGroup(t.Context(), e.requester, pending.ID); !errors.Is(err, ErrNothingToGroup) {
+		t.Fatalf("all current actions have classes: %v", err)
+	}
+
+	// Model a future classless step to check the approval's coverage.
+	// The compiled catalog still refuses to dispatch this synthetic action.
+	synthetic := PlannedStep{Seq: len(pending.Plan.Steps) + 1, PlanStep: "classless", Role: "follower", DeviceID: followerID,
+		Device: "follower", Phase: changeskill.PhaseChange, Action: "test.classless", Approval: ApprovalGroupable}
+	pending.Plan.Steps = append(pending.Plan.Steps, synthetic)
+	e.exec(`UPDATE change_runs SET plan=$2,plan_digest=$3 WHERE id=$1`, pending.ID, pending.Plan, PlanDigest(pending.Plan))
+	e.check(pgx.BeginFunc(t.Context(), testPool, func(tx pgx.Tx) error {
+		return insertPlannedStep(t.Context(), tx, pending.ID, DirectionForward, synthetic, StepWaiting)
+	}))
+	grouped, err := e.m.RequestGroup(t.Context(), e.requester, pending.ID)
+	e.check(err)
+	e.approve(*grouped.GroupRequestID)
+	req, err := e.approvals.Request(t.Context(), *grouped.GroupRequestID)
+	e.check(err)
+	if len(req.Change.Group) != 1 || req.Change.Group[0].Action != synthetic.Action || e.get(grouped.ID).Mode != ModeGroup {
+		t.Fatalf("group coverage = %+v", req.Change)
+	}
+	e.resetVersions()
+	e.resume(grouped.ID)
+	e.advance(grouped.ID)
+	e.advance(grouped.ID)
+	for _, action := range []string{"package.switch_version", "config.backup", "config.apply", "service.reload"} {
+		s := e.writeStep(grouped.ID, canaryID, action, StepAwaitingApproval)
+		if *s.RequestID == req.ID || s.Approval != ApprovalPerStep {
+			t.Fatalf("protected action covered by group: %+v", s)
+		}
+		e.approve(*s.RequestID)
+		e.dispatch(s.ID)
+		e.advance(grouped.ID)
+	}
+	cleanGroupRun := done
+	cleanGroupRun.Mode = ModeGroup
+	if ok, _ := qualifies(cleanGroupRun); ok {
+		t.Fatal("successful group mode run counted")
+	}
+
+	for _, status := range []string{"precheck", "reject", "expire"} {
+		e.resetVersions()
+		if status == "precheck" {
+			e.edge.versions[followerID] = "1.9.0"
+			e.start()
+		} else {
+			r, s := e.first()
+			if status == "reject" {
+				w := e.decide(e.approver, *s.RequestID, "reject")
+				if w.Code != http.StatusOK {
+					t.Fatalf("reject: %d %s", w.Code, w.Body)
+				}
+			} else {
+				e.approve(*s.RequestID)
+				e.exec(`UPDATE action_requests SET execute_by=now()-interval '1 second' WHERE id=$1`, *s.RequestID)
+				e.dispatch(s.ID)
+			}
+			if e.get(r.ID).Status != RunPaused {
+				t.Fatal("rejection or expiry did not pause")
+			}
+		}
+		count(done, 3)
+	}
+	e.request.Environment = "another"
+	e.resetVersions()
+	count(e.start(), 0)
+	e.request.Environment = "test"
+	for _, failure := range []string{edgeproto.ChangeFailed, "disconnect"} {
+		e.resetVersions()
+		if e.get(done.ID).Eligibility.Successes == 0 {
+			done = complete()
+			count(done, 1)
+			e.resetVersions()
+		}
+		r, s := e.first()
+		e.edge.failAction, e.edge.failWith = s.Action, failure
+		e.approve(*s.RequestID)
+		e.dispatch(s.ID)
+		count(r, 0)
+		if failure == "disconnect" {
+			e.edge.ledger = edgeproto.ChangeFailed
+			_, err = e.m.Resolve(t.Context(), e.approver, r.ID, s.ID, Resolution{Outcome: "failed", Note: "checked"})
+			e.check(err)
+		}
+		e.edge.failAction = ""
+	}
+	done = complete()
+	count(done, 1)
+	rollback, err := e.m.PlanRollback(t.Context(), e.approver, done.ID, "revert")
+	e.check(err)
+	count(rollback, 1)
+	e.check(e.m.precheck(t.Context(), rollback.ID, canaryID))
+	e.check(e.m.precheck(t.Context(), rollback.ID, followerID))
+	e.advance(rollback.ID)
+	s := e.writeStep(rollback.ID, followerID, "config.restore", StepAwaitingApproval)
+	e.approve(*s.RequestID)
+	e.dispatch(s.ID)
+	count(rollback, 0)
 }
 
-// 审计与备份保留期。
 func TestRetention(t *testing.T) {
-	t.Skip("TODO(codex): Purge deletes runs finished before now-AuditRetentionDays with their steps, requests and audit rows, keeps " +
-		"younger and unfinished ones; Options below 365 become 365; every change.run carries BackupRetentionDays (default 7) and the " +
-		"step's backup expires_at is shown.")
+	e := newChangeRunEnv(t, true)
+	if e.m.opts.AuditRetentionDays != 365 || e.m.opts.BackupRetentionDays != 7 {
+		t.Fatalf("defaults = %+v", e.m.opts)
+	}
+	old, s := e.first()
+	e.approve(*s.RequestID)
+	e.dispatch(s.ID)
+	e.advance(old.ID)
+	backup := e.writeStep(old.ID, canaryID, "config.backup", StepAwaitingApproval)
+	e.approve(*backup.RequestID)
+	e.dispatch(backup.ID)
+	backup = e.writeStep(old.ID, canaryID, "config.backup", StepSucceeded)
+	if backup.Backup == nil || !backup.Backup.ExpiresAt.Equal(e.m.BackupExpiry(e.now)) ||
+		!slices.ContainsFunc(e.edge.sent, func(p edgeproto.ChangeRunParams) bool {
+			return p.Action == "config.backup" && p.BackupRetentionDays == 7
+		}) {
+		t.Fatalf("missing backup expiry: %+v", backup)
+	}
+	young := e.start()
+	unfinished := e.start()
+	e.exec(`UPDATE change_runs SET finished_at=$2,status='failed' WHERE id=$1`, old.ID, e.now.AddDate(0, 0, -366))
+	e.exec(`UPDATE change_runs SET finished_at=$2,status='failed' WHERE id=$1`, young.ID, e.now.AddDate(0, 0, -364))
+	e.check(e.m.Purge(t.Context(), e.now))
+	if _, err := e.m.Get(t.Context(), e.requester, old.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("old run not purged: %v", err)
+	}
+	if e.requestCount(old.ID, 0) != 0 {
+		t.Fatal("old approvals not purged")
+	}
+	var remaining int
+	e.check(testPool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM change_run_steps WHERE run_id=$1) +
+  (SELECT count(*) FROM audit_log WHERE target IN ($2,$3,$4))`, old.ID, changeRunTarget(old.ID),
+		fmt.Sprintf("action_request:%d", *s.RequestID), fmt.Sprintf("action_request:%d", *backup.RequestID)).Scan(&remaining))
+	if remaining != 0 {
+		t.Fatal("old steps or audit remained")
+	}
+	e.get(young.ID)
+	e.get(unfinished.ID)
 }
 
-// Audit chain: change_id -> revision -> run -> step/attempt -> approval -> Edge receipt.
 func TestAuditChain(t *testing.T) {
-	t.Skip("TODO(codex): after a full run every transition has an audit row in the same transaction as the state change, and the " +
-		"step rows link request_id and op_id to the receipt.")
+	e := newChangeRunEnv(t, false)
+	run, s := e.first()
+	run = e.drive(run.ID)
+	if run.Status != RunSucceeded {
+		t.Fatalf("run = %+v", run)
+	}
+	done := e.writeStep(run.ID, canaryID, s.Action, StepSucceeded)
+	if done.RequestID == nil || done.Receipt == nil || done.OpID == "" || done.Receipt.OpID != done.OpID {
+		t.Fatalf("step audit links: %+v", done)
+	}
+	expected := []string{"waiting", "awaiting_approval", "approved", "dispatched", "succeeded"}
+	rows, err := testPool.Query(t.Context(), `SELECT detail->>'status' FROM audit_log WHERE target=$1
+  AND action='change_run.step' AND (detail->>'step_id')::bigint=$2 ORDER BY id`, changeRunTarget(run.ID), done.ID)
+	e.check(err)
+	statuses, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	e.check(err)
+	if !slices.Equal(statuses, expected) {
+		t.Fatalf("audit statuses = %v", statuses)
+	}
+	var links int
+	e.check(testPool.QueryRow(t.Context(), `SELECT count(*) FROM audit_log WHERE
+  (target=$1 AND action='change_run.create' AND (detail->>'revision_id')::bigint=$2) OR
+  (target=$3 AND action IN ('action.request','action.approve','action.dispatch','action.result'))`,
+		changeRunTarget(run.ID), e.revision, fmt.Sprintf("action_request:%d", *done.RequestID)).Scan(&links))
+	if links != 5 {
+		t.Fatalf("audit links = %d", links)
+	}
+
+	e.resetVersions()
+	another := e.start()
+	e.resume(another.ID)
+	e.advance(another.ID)
+	e.exec(`ALTER TABLE audit_log ADD CONSTRAINT refuse_awaiting CHECK
+	  (action <> 'change_run.step' OR detail->>'status' <> 'awaiting_approval') NOT VALID`)
+	defer e.exec(`ALTER TABLE audit_log DROP CONSTRAINT refuse_awaiting`)
+	if err := e.m.advanceJob(t.Context(), another.ID); err == nil {
+		t.Fatal("injected audit failure did not roll back the approval")
+	}
+	if e.requestCount(another.ID, 0) != 0 || e.writeStep(another.ID, canaryID, s.Action, StepWaiting).RequestID != nil {
+		t.Fatal("approval survived the audit transaction rollback")
+	}
 }

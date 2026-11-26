@@ -76,6 +76,10 @@ func (a *Agent) capabilities(info ContainerInfo, scopes ...*edgeproto.SkillToolS
 	if action.Granted && h.Program("systemctl") == "" {
 		action.State, action.Reason, action.Detail = edgeproto.StateDegraded, edgeproto.ReasonMissingDependency, "找不到 systemctl，服务重启和等待就绪不可用，其他已授权动作可用"
 	}
+	change := capability(edgeproto.CapChange, hasChangeGrants(a.Scope))
+	if change.Granted && a.ChangeHelperCheckFailure != "" {
+		change.State, change.Reason, change.Detail = edgeproto.StateDegraded, edgeproto.ReasonMissingDependency, a.ChangeHelperCheckFailure
+	}
 
 	inspect := capability(edgeproto.CapInspect, true)
 	if !h.Init.Systemd {
@@ -173,7 +177,7 @@ func (a *Agent) capabilities(info ContainerInfo, scopes ...*edgeproto.SkillToolS
 	}
 
 	all := []edgeproto.Capability{
-		terminal, terminalRoot, upload, download, action, inspect, kube, container,
+		terminal, terminalRoot, upload, download, action, change, inspect, kube, container,
 		restartSystemd, restartContainer, restartProcess, lldp, topologyProcess, tools, scripts,
 		rules, alertmanager,
 	}

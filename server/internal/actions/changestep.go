@@ -3,6 +3,10 @@ package actions
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"reflect"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -109,20 +113,44 @@ func (m *Module) OnChangeEnded(hook func(ctx context.Context, req Request)) { m.
 // FileChangeStep files a pending request for one change step in tx (the run's transaction).
 // A refusal is an *Error.
 func (m *Module) FileChangeStep(ctx context.Context, tx pgx.Tx, p ChangeStepProposal) (Request, error) {
-	// TODO(codex): Lookup(p.Action) must be ChangeOnly; ChangeSteps(p.Action, p.Params) must equal
-	// p.Steps (refuse "invalid_params" otherwise - the run computed them, a mismatch is a bug).
-	// insertRequest with source/origin_kind SourceChangeRun, origin_id View.RunID, requested_by* of
-	// p.Requester, risk of the action, expires_at = min(now+requestTTL, p.ExpiresAt), and the change
-	// column = p.View. Audit "action.request" (detail: auditDetail + run_id, step_id, attempt,
-	// classes) in tx. No findPending reuse: every attempt has its own request.
-	return Request{}, errors.New("TODO(codex): FileChangeStep")
+	a, _ := actioncatalog.Lookup(p.Action)
+	steps, err := actioncatalog.ChangeSteps(p.Action, p.Params)
+	if err != nil || !reflect.DeepEqual(steps, p.Steps) {
+		return Request{}, refuse(http.StatusBadRequest, "invalid_params", "变更步骤与动作参数不一致")
+	}
+	return fileChangeRequest(ctx, tx, p.Requester, p.ExpiresAt, p.View, newRequest{
+		action: p.Action, params: p.Params, steps: steps, risk: a.Risk,
+		deviceID: p.DeviceID, deviceName: p.DeviceName, reason: p.Reason,
+	})
 }
 
 // FileChangeGroup files the pending group request of a run in tx.
 func (m *Module) FileChangeGroup(ctx context.Context, tx pgx.Tx, p ChangeGroupProposal) (Request, error) {
-	// TODO(codex): action ActionChangeGroup, device_id 0, device_name "", params {"run_id", "steps"
-	// (count)}, steps [] , risk "high", change column = p.View. Audit "action.request".
-	return Request{}, errors.New("TODO(codex): FileChangeGroup")
+	return fileChangeRequest(ctx, tx, p.Requester, p.ExpiresAt, p.View, newRequest{
+		action: ActionChangeGroup, risk: actioncatalog.RiskHigh, reason: p.Reason,
+		params: map[string]string{"run_id": strconv.FormatInt(p.View.RunID, 10), "steps": strconv.Itoa(len(p.View.Group))},
+		steps:  []actioncatalog.Step{},
+	})
+}
+
+func fileChangeRequest(ctx context.Context, tx pgx.Tx, user auth.User, deadline time.Time, view ChangeView, n newRequest) (Request, error) {
+	n.source, n.originKind, n.originID = SourceChangeRun, OriginChangeRun, &view.RunID
+	n.requestedBy, n.requestedByName, n.requestedByID = user.Username, user.DisplayName, &user.ID
+	n.deadline, n.change = &deadline, &view
+	req, err := insertRequest(ctx, tx, n)
+	if err != nil {
+		return Request{}, err
+	}
+	return req, auth.AuditDetailIn(ctx, tx, user.Username, "action.request", target(req.ID),
+		changeAuditDetail(req, map[string]any{"source": SourceChangeRun, "requested_by": user.Username}))
+}
+
+func changeAuditDetail(req Request, extra map[string]any) map[string]any {
+	if req.Change != nil {
+		extra["run_id"], extra["step_id"], extra["attempt"] = req.Change.RunID, req.Change.StepID, req.Change.Attempt
+		extra["classes"] = req.Change.Classes
+	}
+	return auditDetail(req, extra)
 }
 
 // ClaimChangeStep moves an approved change request to running under the device lock that
@@ -131,12 +159,58 @@ func (m *Module) FileChangeGroup(ctx context.Context, tx pgx.Tx, p ChangeGroupPr
 // passed: the request is also marked expired, audited), errDeviceBusy (another action runs on the
 // device, or a terminal window with write access is open there: ErrTerminalOpen).
 func ClaimChangeStep(ctx context.Context, tx pgx.Tx, requestID int64) (Request, error) {
-	// TODO(codex): getRequest(lock), Source must be SourceChangeRun and Action != ActionChangeGroup;
-	// the same pg_advisory_xact_lock('picus.action.device', device_id) and running check as claim();
-	// an approved terminal.open of that device with execute_by > now() -> ErrTerminalOpen;
-	// status running, started_at now(), audit "action.dispatch" with run_id/step_id.
-	return Request{}, errors.New("TODO(codex): ClaimChangeStep")
+	req, err := getRequest(ctx, tx, requestID, true)
+	if err != nil {
+		return Request{}, err
+	}
+	if req.Source != SourceChangeRun || req.Action == ActionChangeGroup {
+		return Request{}, errNotFound
+	}
+	if req.Status != StatusApproved {
+		return req, errNotPending
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('picus.action.device', $1))`, req.DeviceID); err != nil {
+		return Request{}, fmt.Errorf("lock device: %w", err)
+	}
+	var inTime, busy, terminal bool
+	err = tx.QueryRow(ctx, `SELECT coalesce(least($1::timestamptz, $2::timestamptz) > clock_timestamp(), FALSE)
+			AND $1::timestamptz IS NOT NULL,
+		EXISTS (SELECT 1 FROM action_requests WHERE device_id = $3 AND status = 'running'),
+		EXISTS (SELECT 1 FROM action_requests WHERE device_id = $3 AND action = $4
+			AND status = 'approved' AND execute_by > clock_timestamp())`,
+		req.ExecuteBy, req.ExpiresAt, req.DeviceID, ActionTerminal).Scan(&inTime, &busy, &terminal)
+	if err != nil {
+		return Request{}, err
+	}
+	detail := map[string]any{"requested_by": req.RequestedBy, "approved_by": req.DecidedBy}
+	if !inTime {
+		req, err = scanRequest(tx.QueryRow(ctx, `UPDATE action_requests SET status = 'expired', error_code = $2,
+			finished_at = now() WHERE id = $1 RETURNING `+selectColumns(true), requestID, reasonExecuteDeadline))
+		if err != nil {
+			return Request{}, err
+		}
+		detail["reason"] = reasonExecuteDeadline
+		if err := auth.AuditDetailIn(ctx, tx, actorSystem, "action.expire", target(req.ID), changeAuditDetail(req, detail)); err != nil {
+			return Request{}, err
+		}
+		return req, errExpired
+	}
+	if busy {
+		return req, errDeviceBusy
+	}
+	if terminal {
+		return req, ErrTerminalOpen
+	}
+	req, err = scanRequest(tx.QueryRow(ctx, `UPDATE action_requests SET status = 'running', started_at = now()
+		WHERE id = $1 RETURNING `+selectColumns(true), requestID))
+	if err != nil {
+		return Request{}, err
+	}
+	return req, auth.AuditDetailIn(ctx, tx, actorSystem, "action.dispatch", target(req.ID), changeAuditDetail(req, detail))
 }
+
+// IsChangeDeviceBusy identifies the shared device lock's busy result for change dispatch.
+func IsChangeDeviceBusy(err error) bool { return errors.Is(err, errDeviceBusy) }
 
 // ErrTerminalOpen: a terminal window is open on the device; a write step must wait (design §4.3).
 var ErrTerminalOpen = errors.New("a terminal window is open on the device")
@@ -155,13 +229,59 @@ type ChangeStepOutcome struct {
 // "action.result". Recording unknown and later the resolved status is allowed (unknown ->
 // succeeded/failed, audited as "action.resolve" with the resolver); nothing else is rewritten.
 func FinishChangeStep(ctx context.Context, tx pgx.Tx, requestID int64, o ChangeStepOutcome, resolver string) error {
-	// TODO(codex): reuse finish()/recordIn for running -> outcome; for unknown -> resolved, a
-	// dedicated UPDATE ... WHERE status = 'unknown' and audit "action.resolve" {resolver, status}.
-	return errors.New("TODO(codex): FinishChangeStep")
+	req, err := getRequest(ctx, tx, requestID, true)
+	if err != nil {
+		return err
+	}
+	if req.Source != SourceChangeRun || req.Action == ActionChangeGroup {
+		return errNotFound
+	}
+	switch {
+	case req.Status == StatusRunning && resolver == "":
+		if o.Status != StatusSucceeded && o.Status != StatusFailed && o.Status != StatusUnknown {
+			return errNotPending
+		}
+		written, detail, err := finish(ctx, tx, requestID, outcome{
+			status: o.Status, exitCode: o.ExitCode, output: clean(o.Output, maxOutput),
+			truncated: o.Truncated || len(o.Output) > maxOutput, errorCode: o.ErrorCode, errorText: clean(o.ErrorText, maxErrorText),
+		})
+		if err != nil || !written {
+			return err
+		}
+		return auth.AuditDetailIn(ctx, tx, actorSystem, "action.result", target(req.ID), changeAuditDetail(req, detail))
+	case req.Status == StatusUnknown && resolver != "" && (o.Status == StatusSucceeded || o.Status == StatusFailed):
+		if _, err := tx.Exec(ctx, `UPDATE action_requests SET status = $2, finished_at = now(),
+			exit_code = coalesce($3, exit_code), output = coalesce(nullif($4, ''), output),
+			output_truncated = output_truncated OR $5, error_code = $6, error_text = $7
+			WHERE id = $1 AND status = 'unknown'`, requestID, o.Status, o.ExitCode,
+			clean(o.Output, maxOutput), o.Truncated || len(o.Output) > maxOutput, o.ErrorCode, clean(o.ErrorText, maxErrorText)); err != nil {
+			return err
+		}
+		return auth.AuditDetailIn(ctx, tx, resolver, "action.resolve", target(req.ID),
+			changeAuditDetail(req, map[string]any{"resolver": resolver, "status": o.Status, "reason": o.ErrorCode}))
+	default:
+		return errNotPending
+	}
 }
 
 // EndChangeGroup ends a run's group request in tx when the run ends: approved -> succeeded, pending -> cancelled.
 func EndChangeGroup(ctx context.Context, tx pgx.Tx, requestID int64, actor, reason string) error {
-	// TODO(codex): like finishElapsedTerminals for one row, audit "action.cancel" or "action.result".
-	return errors.New("TODO(codex): EndChangeGroup")
+	r, err := scanRequest(tx.QueryRow(ctx, `UPDATE action_requests
+		SET status = CASE WHEN status = 'approved' THEN 'succeeded' ELSE 'cancelled' END,
+		    finished_at = now(), error_code = $2
+		WHERE id = $1 AND source = 'change_run' AND action = $3 AND status IN ('approved', 'pending')
+		RETURNING `+selectColumns(false), requestID, reason, ActionChangeGroup))
+	if errors.Is(err, errNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	event := "action.result"
+	if r.Status == StatusCancelled {
+		event = "action.cancel"
+	}
+	return auth.AuditDetailIn(ctx, tx, actor, event, target(r.ID), changeAuditDetail(r, map[string]any{
+		"status": r.Status, "reason": reason, "requested_by": r.RequestedBy, "approved_by": r.DecidedBy,
+	}))
 }

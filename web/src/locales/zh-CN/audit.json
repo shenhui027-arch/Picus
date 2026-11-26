@@ -244,7 +244,22 @@
     "device_split": "拆分设备",
     "device_agent_approve": "确认顶替的 Edge",
     "device_agent_reject": "拒绝顶替的 Edge",
-    "device_agent_remove": "移除设备上的 Edge"
+    "device_agent_remove": "移除设备上的 Edge",
+    "action_resolve": "人工确认动作结果",
+    "change_run_create": "发起技能运行",
+    "change_run_precheck": "技能运行前提检查",
+    "change_run_resume": "继续技能运行",
+    "change_run_cancel": "取消技能运行",
+    "change_run_retry": "重试技能运行步骤",
+    "change_run_resolve": "人工确认技能运行步骤结果",
+    "change_run_rollback_plan": "生成技能运行回滚计划",
+    "change_run_rollback_manual": "技能运行人工回滚",
+    "change_run_group_request": "申请技能运行整组审批",
+    "change_run_group_approved": "技能运行整组审批通过",
+    "change_run_group_ended": "技能运行整组审批结束",
+    "change_run_eligibility": "更新整组审批资格",
+    "change_run_status": "技能运行状态变化",
+    "change_run_step": "技能运行步骤变化"
   },
   "errors": {
     "invalid_time": "时间范围不合法"

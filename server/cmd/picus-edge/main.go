@@ -98,8 +98,16 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(exitUsage)
 		}
-		// TODO(codex): same stdin socket handling and request deadline as restart-helper above.
-		os.Exit(edge.RunChangeHelper(os.Stdin, os.Stdout, scope))
+		if err := syscall.SetNonblock(syscall.Stdin, true); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(exitFailure)
+		}
+		socket := os.NewFile(uintptr(syscall.Stdin), "socket")
+		if err := socket.SetReadDeadline(time.Now().Add(edge.HelperRequestWait)); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(exitFailure)
+		}
+		os.Exit(edge.RunChangeHelper(socket, os.Stdout, scope))
 	}
 	// The restart hook a unit's ExecStartPost= / ExecStopPost= runs (install.sh --restart-hooks):
 	// one line to standard output, nothing else.
@@ -301,8 +309,8 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return exitUsage
 	}
-	if !ok3 || *backupMax < 1 || *backupMax > 65536 {
-		fmt.Fprintln(os.Stderr, "--action-backup-max-mb 必须是 1 到 65536 之间的整数")
+	if !ok3 || *backupMax < 0 || *backupMax > 65536 {
+		fmt.Fprintln(os.Stderr, "--action-backup-max-mb 必须是 0 到 65536 之间的整数，0 使用默认值 512")
 		return exitUsage
 	}
 	if *changeHelper != "" && !filepath.IsAbs(*changeHelper) {
@@ -397,7 +405,12 @@ func run(args []string) int {
 		}
 	}
 
+	var changeHelperCheckFailure string
 	if cmd == "run" {
+		changeHelperCheckFailure = edge.CheckChangeHelper(ctx, *changeHelper, scope)
+		if changeHelperCheckFailure != "" {
+			log.Warn("变更辅助程序检查失败", "reason", changeHelperCheckFailure)
+		}
 		// Persist the startup PTY check for the installer's output.
 		if why, err := edge.RecordTerminalCheck(*stateDir, terminal); err != nil {
 			log.Warn("保存终端自检结果失败", "error", err)
@@ -461,7 +474,8 @@ func run(args []string) int {
 	}
 
 	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube, Terminal: terminal,
-		Containers: containers, RestartHelper: *actionHelper, RestartHelperCheckFailure: restartHelperCheckFailure, ChangeHelper: *changeHelper, StateDir: *stateDir,
+		Containers: containers, RestartHelper: *actionHelper, RestartHelperCheckFailure: restartHelperCheckFailure,
+		ChangeHelper: *changeHelper, ChangeHelperCheckFailure: changeHelperCheckFailure, StateDir: *stateDir,
 		SkillTools: skillTools, Managed: managed}
 	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL, "collect_containers", *collectContainers,
 		"terminal", terminal.Enabled, "terminal_user", terminal.User, "terminal_shell", terminal.Shell, "terminal_privileged", terminal.Privileged(),
