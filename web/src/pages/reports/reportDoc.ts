@@ -145,7 +145,7 @@ export const TEMPLATE_SECTIONS: Record<string, SectionSpec[]> = {
     { number: '5', titleKey: 'doc.sections.actions', blockKeys: ['disposal', 'actions', 'lessons'] },
   ],
   'rca-investigation': [
-    { number: '1', titleKey: 'doc.sections.phenomenon', blockKeys: ['timeline', 'impact'] },
+    { number: '1', titleKey: 'doc.sections.phenomenon', blockKeys: ['metric-1', 'metric-2', 'metric-3', 'timeline', 'impact'] },
     { number: '2', titleKey: 'doc.sections.rootCause', blockKeys: ['topology', 'context'] },
     { number: '3', titleKey: 'doc.sections.ruledOut', blockKeys: ['candidates', 'verification'] },
     { number: '4', titleKey: 'doc.sections.actions', blockKeys: ['actions'] },

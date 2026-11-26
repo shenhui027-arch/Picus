@@ -321,34 +321,49 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 			}
 		}
 	}
-	for i := len(steps) - 1; i >= 0; i-- {
-		step := steps[i]
-		if step.Name != "get_topology" || !add(step.Ref) || object == "" {
-			continue
-		}
-		var graph struct {
-			Node struct {
-				ID   string `json:"id"`
-				Name string `json:"name"`
-			} `json:"node"`
-			Nodes []json.RawMessage `json:"nodes"`
-		}
-		if json.Unmarshal(sources[step.Ref].Result, &graph) == nil && (graph.Node.Name == object || graph.Node.ID == object) && len(graph.Nodes) > 0 {
-			p.TopologyRef, p.TopologyCenter = step.Ref, cmp.Or(graph.Node.ID, graph.Node.Name)
-			for _, raw := range graph.Nodes {
-				var node struct {
-					ID   string `json:"id"`
-					Name string `json:"name"`
-				}
-				if json.Unmarshal(raw, &node) == nil && node.ID != "" && len(node.ID) <= 120 &&
-					(node.Name == object || node.ID == object || slices.Contains(affected.Affected, node.Name)) {
-					p.TopologyHighlight = append(p.TopologyHighlight, node.ID)
-					if len(p.TopologyHighlight) == 8 {
-						break
-					}
-				}
+	// The incident topology is the graph the investigation walked. A walk centred on the report's
+	// object is preferred; otherwise the latest walk that returned a graph is used with its own
+	// centre, since the model is told to walk from the root-cause node, which is often an instance
+	// or a dependency rather than the alerting object itself.
+	type topologyGraph struct {
+		Node struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"node"`
+		Nodes []json.RawMessage `json:"nodes"`
+	}
+	var graph topologyGraph
+	for pass := 0; pass < 2 && p.TopologyRef == "" && object != ""; pass++ {
+		for i := len(steps) - 1; i >= 0; i-- {
+			step := steps[i]
+			if step.Name != "get_topology" || !add(step.Ref) {
+				continue
 			}
+			var walked topologyGraph
+			if json.Unmarshal(sources[step.Ref].Result, &walked) != nil || len(walked.Nodes) == 0 {
+				continue
+			}
+			centre := cmp.Or(walked.Node.ID, walked.Node.Name)
+			onObject := walked.Node.Name == object || walked.Node.ID == object
+			if centre == "" || pass == 0 && !onObject {
+				continue
+			}
+			p.TopologyRef, p.TopologyCenter, graph = step.Ref, centre, walked
 			break
+		}
+	}
+	for _, raw := range graph.Nodes {
+		var node struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(raw, &node) == nil && node.ID != "" && len(node.ID) <= 120 &&
+			(node.Name == object || node.ID == object || node.ID == graph.Node.ID || node.Name == graph.Node.Name ||
+				slices.Contains(affected.Affected, node.Name)) {
+			p.TopologyHighlight = append(p.TopologyHighlight, node.ID)
+			if len(p.TopologyHighlight) == 8 {
+				break
+			}
 		}
 	}
 	gaps := make([]pages.Item, 0, 2)

@@ -113,6 +113,7 @@ export function ReportPrintView({
           theme: 'light',
           mode: chartMode,
           timezone: exportData.timezone,
+          language: exportData.language || i18n.resolvedLanguage || i18n.language,
           resolveSliceLabel,
           sizeForBlock: block =>
             layout === 'slides'
@@ -134,7 +135,7 @@ export function ReportPrintView({
     return () => {
       cancelled = true;
     };
-  }, [deckChartSizes, exportData, layout, resolveLabel, resolveSliceLabel, t]);
+  }, [deckChartSizes, exportData, i18n.language, i18n.resolvedLanguage, layout, resolveLabel, resolveSliceLabel, t]);
 
   const handleDownloadHtml = async () => {
     if (!exportQuery.data || downloadingHtml) return;

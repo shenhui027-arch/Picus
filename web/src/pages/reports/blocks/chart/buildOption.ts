@@ -760,9 +760,11 @@ function buildLineOrAreaOption(
         type: 'piecewise',
         dimension: 1,
         seriesIndex: idx,
+        // Both pieces are closed intervals: ECharts builds the line gradient from finite piece
+        // edges and throws when every piece is open-ended.
         pieces: [
-          { gt: thresholdVal, color: rt.colors.bad },
-          { lte: thresholdVal, color: vis.color },
+          { gt: thresholdVal, lte: Math.max(vis.maxValue ?? thresholdVal, thresholdVal) + 1, color: rt.colors.bad },
+          { gte: Math.min(vis.minValue ?? thresholdVal, thresholdVal) - 1, lte: thresholdVal, color: vis.color },
         ],
       });
     }

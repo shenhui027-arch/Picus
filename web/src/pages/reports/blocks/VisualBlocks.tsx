@@ -460,16 +460,37 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
   }
 
+  // Columns follow the direction of the calls: what depends on the centre sits to its left, what
+  // the centre depends on to its right, so the graph reads as the path a failure travels.
+  const column = new Map<string, number>();
+  const centerId = String(data.center ?? nodes[0].id);
+  column.set(centerId, 0);
+  for (let pass = 0; pass < nodes.length; pass += 1) {
+    let placed = false;
+    for (const edge of edges) {
+      const from = column.get(edge.from);
+      const to = column.get(edge.to);
+      if (from !== undefined && to === undefined) {
+        column.set(edge.to, from + 1);
+        placed = true;
+      } else if (to !== undefined && from === undefined) {
+        column.set(edge.from, to - 1);
+        placed = true;
+      }
+    }
+    if (!placed) break;
+  }
   const byHop = new Map<number, TopologyNodeCard[]>();
   for (const node of nodes) {
-    const hop = node.hops ?? 0;
+    const hop = column.get(String(node.id)) ?? node.hops ?? 0;
     const list = byHop.get(hop) ?? [];
     list.push(node);
     byHop.set(hop, list);
   }
   const hops = [...byHop.keys()].sort((a, b) => a - b);
   const maxRows = Math.max(1, ...hops.map(h => byHop.get(h)!.length));
-  const svgW = 420;
+  // Wide enough that a name is not clipped to a stub when the path runs four or five columns.
+  const svgW = Math.max(420, hops.length * 148);
   const rowH = 44;
   const padY = 14;
   const svgH = Math.max(120, padY * 2 + maxRows * rowH);
@@ -498,9 +519,11 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
             const from = pos.get(edge.from);
             const to = pos.get(edge.to);
             if (!from || !to) return null;
-            const x1 = from.x + from.w;
+            // Leave from the side that faces the target, whichever way the columns fell.
+            const forward = from.x <= to.x;
+            const x1 = forward ? from.x + from.w : from.x;
             const y1 = from.y + from.h / 2;
-            const x2 = to.x;
+            const x2 = forward ? to.x : to.x + to.w;
             const y2 = to.y + to.h / 2;
             const d = `M${x1} ${y1} C${(x1 + x2) / 2} ${y1}, ${(x1 + x2) / 2} ${y2}, ${x2} ${y2}`;
             const stroke =
@@ -570,7 +593,7 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
                   y={box.y + box.h / 2 + 3.5}
                   fill="var(--color-fg)"
                   fontSize="10.5"
-                  fontFamily="var(--font-mono)"
+                  fontWeight={isCenter ? 600 : 400}
                 >
                   {clipText(node.name, Math.max(6, Math.floor((box.w - 34) / 6.2)))}
                 </text>

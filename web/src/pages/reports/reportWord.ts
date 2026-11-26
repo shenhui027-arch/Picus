@@ -1822,6 +1822,7 @@ export async function downloadReportWord(
           width: logicalW,
           height: logicalH,
           timezone: data.timezone,
+          language: lang,
           resolveSliceLabel,
         });
         if (!rendered) return null;
