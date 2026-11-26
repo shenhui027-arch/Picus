@@ -1,0 +1,79 @@
+# 异常检测规则：每条是一种运行形态（service、host、container、pod、process、component）的一个信号，
+# 写法通用，不针对任何现场服务。参数取所属类别（profiles.yaml），detect、weekly 可逐项覆盖。
+# 生成的记录规则与告警规则见 server/internal/anomaly/generate.go；告警名为 Anomaly + 名称的驼峰写法。
+#
+# signal.expr 必须按 signal.by 聚合成每个对象一个瞬时值；volume 是同标签的流量守卫，低于 min 不判。
+
+# 服务入口 P99：与静态规则 ServiceHighLatency 同源（Tempo metrics-generator 的 spanmetrics），
+# 只算入口 span，调用归到被调用的服务。
+- name: service_entry_latency_p99
+  category: latency
+  form: service
+  title: 服务入口 P99 延迟
+  source: {kind: spanmetrics}
+  signal:
+    expr: histogram_quantile(0.99, sum by (service, le) (rate(traces_spanmetrics_latency_bucket{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m])))
+    by: [service]
+    unit: seconds
+  volume:
+    expr: sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))
+    min: 0.1
+
+# 服务入口错误率：与静态规则 ServiceHighErrorRate 同源。
+- name: service_entry_error_ratio
+  category: error_rate
+  form: service
+  title: 服务入口错误率
+  source: {kind: spanmetrics}
+  signal:
+    expr: |
+      sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[2m]))
+        /
+      (sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[2m])) > 0)
+    by: [service]
+    unit: ratio
+  volume:
+    expr: sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[2m]))
+    min: 0.1
+
+# 主机每核负载：没有上限，日内有起伏。
+- name: host_load_per_core
+  category: saturation
+  form: host
+  title: 主机每核负载
+  source: {kind: dialect, name: node_exporter}
+  signal:
+    expr: max by (instance) (node_load5) / count by (instance) (node_cpu_seconds_total{mode="idle"})
+    by: [instance]
+    unit: number
+  detect: {absolute_min: 1}
+
+# 容器 CPU 限流比例：被限流的调度周期占比，是时间比例而不是容量，不属于"有物理上限要算写满"的量。
+- name: container_cpu_throttling
+  category: saturation
+  form: container
+  title: 容器 CPU 限流比例
+  source: {kind: dialect, name: cadvisor}
+  signal:
+    expr: |
+      sum by (namespace, pod, container) (rate(container_cpu_cfs_throttled_periods_total{container!="", container!="POD"}[5m]))
+        /
+      (sum by (namespace, pod, container) (rate(container_cpu_cfs_periods_total{container!="", container!="POD"}[5m])) > 0)
+    by: [namespace, pod, container]
+    unit: ratio
+  weekly: false
+  # 限流随突发流量抖动，要求持续更久。
+  detect: {for: 5m, absolute_min: 0.25}
+
+# 消费组积压：kafka_exporter 的按主题汇总滞后。
+- name: kafka_consumer_lag
+  category: backlog
+  form: component
+  family: kafka
+  title: Kafka 消费组积压
+  source: {kind: component, name: kafka}
+  signal:
+    expr: max by (consumergroup, topic) (kafka_consumergroup_lag_sum)
+    by: [consumergroup, topic]
+    unit: number
+  detect: {absolute_min: 1000}

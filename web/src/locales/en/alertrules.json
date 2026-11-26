@@ -36,7 +36,8 @@
   "source": {
     "builtin": "Built-in",
     "custom": "Custom",
-    "external": "External"
+    "external": "External",
+    "anomaly": "Anomaly"
   },
   "readonly": {
     "label": "Read-only",
@@ -175,5 +176,58 @@
     "pickService": "Select a service",
     "serviceName": "Service name",
     "servicePlaceholder": "Service name, e.g. checkout"
+  },
+  "anomaly": {
+    "badge": "Anomaly",
+    "params": "Detection parameters",
+    "readonly": "Parameters are kept in the Anomaly profiles and Anomaly rules catalogs; read-only here",
+    "editInCatalog": "Adjust in catalog",
+    "toggleHint": "When disabled, this rule's recording rules and alert are no longer delivered",
+    "category": {
+      "latency": "Latency",
+      "error_rate": "Error rate",
+      "saturation": "Saturation",
+      "backlog": "Backlog"
+    },
+    "form": {
+      "service": "Service",
+      "host": "Host",
+      "container": "Container",
+      "pod": "Pod",
+      "process": "Process",
+      "component": "Component"
+    },
+    "method": {
+      "baseline": "Against the daily baseline",
+      "weekly": "Against the daily baseline and the same time last week"
+    },
+    "field": {
+      "signal": "Signal",
+      "by": "Per object",
+      "unit": "Unit",
+      "baseline": "Baseline",
+      "baselineValue": "{{quantile}} quantile over the past {{window}}, excluding the last {{exclude}}",
+      "weekly": "Same time last week",
+      "weeklyValue": "{{window}} around the same time last week",
+      "weeklyOff": "Not compared",
+      "ratio": "Ratio",
+      "ratioValue": "Above {{ratio}}× the baseline",
+      "absoluteMin": "Absolute floor",
+      "volumeMin": "Traffic floor",
+      "volumeMinValue": "{{value}} per second",
+      "volumeNone": "None",
+      "for": "Duration",
+      "coverage": "Baseline coverage",
+      "coverageValue": "At least {{percent}}% of the window has data",
+      "newNormal": "New normal",
+      "newNormalValue": "Stops alerting after deviating for {{duration}}",
+      "newNormalOff": "Off",
+      "records": "Recording rules"
+    },
+    "unsuitable": {
+      "binary": "0/1 state metrics do not suit baseline detection; use a static rule",
+      "bounded": "For metrics with a physical limit, keep using predict_linear to estimate when they fill up",
+      "excluded": "The selected metric is excluded for this category"
+    }
   }
 }

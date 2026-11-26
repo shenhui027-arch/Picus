@@ -36,7 +36,8 @@
   "source": {
     "builtin": "內建",
     "custom": "自定義",
-    "external": "外部"
+    "external": "外部",
+    "anomaly": "異常檢測"
   },
   "readonly": {
     "label": "唯讀",
@@ -175,5 +176,58 @@
     "pickService": "選擇服務",
     "serviceName": "服務名",
     "servicePlaceholder": "服務名，如 checkout"
+  },
+  "anomaly": {
+    "badge": "異常檢測",
+    "params": "檢測引數",
+    "readonly": "引數在目錄「異常檢測引數」「異常檢測規則」中維護，這裡只讀",
+    "editInCatalog": "在目錄中調整",
+    "toggleHint": "停用後不再下發這條規則的記錄規則和告警",
+    "category": {
+      "latency": "延遲",
+      "error_rate": "錯誤率",
+      "saturation": "飽和度",
+      "backlog": "積壓"
+    },
+    "form": {
+      "service": "服務",
+      "host": "主機",
+      "container": "容器",
+      "pod": "Pod",
+      "process": "程序",
+      "component": "元件"
+    },
+    "method": {
+      "baseline": "與日基線比",
+      "weekly": "與日基線和上週同時段比"
+    },
+    "field": {
+      "signal": "訊號",
+      "by": "按物件",
+      "unit": "單位",
+      "baseline": "基線",
+      "baselineValue": "過去 {{window}} 的 {{quantile}} 分位，不含最近 {{exclude}}",
+      "weekly": "上週同時段",
+      "weeklyValue": "上週同一時刻前後共 {{window}}",
+      "weeklyOff": "不比較",
+      "ratio": "倍數",
+      "ratioValue": "超過基線的 {{ratio}} 倍",
+      "absoluteMin": "絕對下限",
+      "volumeMin": "流量下限",
+      "volumeMinValue": "每秒 {{value}} 次",
+      "volumeNone": "不限",
+      "for": "持續時長",
+      "coverage": "基線覆蓋率",
+      "coverageValue": "視窗內至少 {{percent}}% 有資料",
+      "newNormal": "新常態",
+      "newNormalValue": "偏離持續 {{duration}} 後不再告警",
+      "newNormalOff": "不啟用",
+      "records": "記錄規則"
+    },
+    "unsuitable": {
+      "binary": "0/1 狀態類指標不適合基線檢測，請用靜態規則",
+      "bounded": "有物理上限的指標請繼續用 predict_linear 推算寫滿時間",
+      "excluded": "所選指標被該類別排除"
+    }
   }
 }

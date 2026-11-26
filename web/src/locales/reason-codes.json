@@ -3,6 +3,7 @@
   "errors": {
     "alertrules": [
       "annotation_too_long",
+      "anomaly_invalid",
       "expr_invalid",
       "expr_required",
       "expr_too_long",

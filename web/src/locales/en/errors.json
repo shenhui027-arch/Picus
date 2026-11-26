@@ -226,7 +226,8 @@
     "ruler_rejected": "The rule was not saved: the ruler refused the request ({{detail}})",
     "ruler_restore_failed": "The rule was not saved, and the previous rule group could not be put back in the ruler ({{detail}}); what the ruler has may differ from the saved rules",
     "ruler_unreachable": "The rule was not saved: can't reach the ruler ($t(errors:connection.{{reason}}))",
-    "ruler_url_invalid": "The rule was not saved: the ruler config API address is invalid"
+    "ruler_url_invalid": "The rule was not saved: the ruler config API address is invalid",
+    "anomaly_invalid": "The anomaly detection rules could not be generated: {{detail}}"
   },
   "knowledge": {
     "repo_name_invalid": "The name must not be empty, contain control characters, or be too long",

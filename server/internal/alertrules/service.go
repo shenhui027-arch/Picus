@@ -28,6 +28,7 @@ import (
 	"github.com/prometheus/prometheus/promql/parser"
 	"gopkg.in/yaml.v3"
 
+	"picus/internal/anomaly"
 	"picus/internal/catalog"
 	"picus/internal/config"
 	"picus/internal/httpapi"
@@ -60,8 +61,9 @@ type Service struct {
 	log          *slog.Logger
 	ruleDelivery config.AlertRuleDelivery
 
-	probeMu sync.Mutex
-	probe   *mimirProbe
+	publishMu sync.Mutex // the custom and anomaly catalogs publish to the same destination
+	probeMu   sync.Mutex
+	probe     *mimirProbe
 }
 
 func New(pool *pgxpool.Pool, rules Rules, incidentService Incidents, cfg config.Config, log *slog.Logger) *Service {
@@ -74,6 +76,8 @@ func New(pool *pgxpool.Pool, rules Rules, incidentService Incidents, cfg config.
 	source := cfg.Component
 	s.source.Store(&source)
 	activeService.Store(s)
+	// A change of the anomaly catalogs (anomaly-profiles, anomaly-rules) is delivered the same way.
+	anomaly.UsePublisher(s.publish)
 	return s
 }
 
@@ -225,10 +229,13 @@ func customGroup(g v1.RuleGroup, mode string) bool {
 	if mode == "bundled" {
 		return filepath.Base(g.File) == fileName
 	}
-	return g.Name == groupName
+	return isPicusGroup(g.Name)
 }
 
 func (s *Service) publish(ctx context.Context) error {
+	s.publishMu.Lock()
+	defer s.publishMu.Unlock()
+
 	d := s.delivery(ctx)
 	switch d.Mode {
 	case "none":
@@ -237,37 +244,45 @@ func (s *Service) publish(ctx context.Context) error {
 		return refuse(http.StatusBadGateway, "ruler_probe_failed", "无法确认外接 Prometheus 是否为 Mimir，规则没有保存；请稍后重试，或在 application.yaml 的 alerting.rules.ruler_url 显式填写 Ruler 地址", nil)
 	}
 	value := activeRules.Load()
-	if value == nil {
-		return nil
+	custom := expectedRuleGroup(value)
+	group, count, err := anomalyGroup()
+	if err != nil {
+		return err
 	}
-	if len(value.rules) != 0 {
-		if err := s.checkNames(ctx, value.rules, d.Mode); err != nil {
-			return err
-		}
+	var rules []customRule
+	if value != nil {
+		rules = value.rules
+	}
+	if err := s.checkNames(ctx, rules, group, d.Mode); err != nil {
+		return err
 	}
 
 	switch d.Mode {
 	case "ruler":
-		return s.publishRuler(ctx, d, value)
+		return s.publishRuler(ctx, d, custom, group)
 	case "file":
 		return nil
 	}
 
+	content, err := renderFile(custom, group)
+	if err != nil {
+		return err
+	}
 	path := filepath.Join(s.dir, fileName)
 	previous, err := os.ReadFile(path)
 	existed := err == nil
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return writeFailed(err)
 	}
-	if existed && bytes.Equal(previous, value.content) {
+	if existed && bytes.Equal(previous, content) {
 		return nil
 	}
-	if err := writeAtomic(path, value.content); err != nil {
+	if err := writeAtomic(path, content); err != nil {
 		return writeFailed(err)
 	}
 	err = s.reload(ctx)
 	if err == nil {
-		err = s.confirmLoaded(ctx, value.enabled)
+		err = s.confirmLoaded(ctx, len(custom.Rules)+count)
 	}
 	if err != nil {
 		return s.restore(ctx, path, previous, existed, err)
@@ -275,7 +290,10 @@ func (s *Service) publish(ctx context.Context) error {
 	return nil
 }
 
-func (s *Service) checkNames(ctx context.Context, rules []customRule, mode string) error {
+func (s *Service) checkNames(ctx context.Context, rules []customRule, anomalyRules rulefmt.RuleGroup, mode string) error {
+	if len(rules) == 0 && len(anomalyRules.Rules) == 0 {
+		return nil
+	}
 	groups, err := s.rules.AlertRules(ctx)
 	if err != nil {
 		if failure, ok := telemetry.FailureOf(err); ok {
@@ -298,65 +316,91 @@ func (s *Service) checkNames(ctx context.Context, rules []customRule, mode strin
 		if builtin[rule.Name] {
 			return refuse(http.StatusConflict, "name_conflict", "已有一条同名的内置规则；同名规则的告警会被归并到同一个事件，请换一个名称", nil)
 		}
+		if _, exists := anomaly.RuleForAlert(rule.Name); exists {
+			return refuse(http.StatusConflict, "name_conflict", "已有一条同名的异常检测规则，请换一个名称", nil)
+		}
+	}
+	for _, rule := range anomalyRules.Rules {
+		if rule.Alert != "" && builtin[rule.Alert] {
+			return refuse(http.StatusConflict, "name_conflict", fmt.Sprintf("异常告警 %s 与内置规则重名；同名规则的告警会被归并到同一个事件", rule.Alert), nil)
+		}
 	}
 	return nil
 }
 
-// publishRuler confirms the stored configuration. Rule evaluation catches up asynchronously.
-func (s *Service) publishRuler(ctx context.Context, d delivery, value *ruleCatalog) error {
-	method := http.MethodDelete
-	var content []byte
-	if value.enabled != 0 {
-		var err error
-		content, err = yaml.Marshal(value.group)
-		if err != nil {
-			return refuse(http.StatusBadGateway, "ruler_invalid_response", "无法生成 Ruler 的规则组配置", nil)
-		}
-		method = http.MethodPost
-	}
-
+// publishRuler snapshots both groups before writing either. Rule evaluation catches up asynchronously.
+func (s *Service) publishRuler(ctx context.Context, d delivery, groups ...rulefmt.RuleGroup) error {
 	source := s.prometheusSource()
-	_, previous, failure := s.rulerGroup(ctx, d, source)
-	if failure != nil {
+	previous := make([][]byte, len(groups))
+	content := make([][]byte, len(groups))
+	for i, group := range groups {
+		if len(group.Rules) > 0 {
+			data, err := yaml.Marshal(group)
+			if err != nil {
+				return refuse(http.StatusBadGateway, "ruler_invalid_response", "无法生成 Ruler 的规则组配置", nil)
+			}
+			content[i] = data
+		}
+		_, data, failure := s.rulerGroup(ctx, d, source, group.Name)
+		if failure != nil {
+			return failure
+		}
+		previous[i] = data
+	}
+	for i, group := range groups {
+		method := http.MethodPost
+		want := group
+		if content[i] == nil {
+			method = http.MethodDelete
+			want = rulefmt.RuleGroup{}
+		}
+		_, failure := s.rulerRequest(ctx, d, source, group.Name, method, content[i])
+		if failure == nil {
+			actual, data, readFailure := s.rulerGroup(ctx, d, source, group.Name)
+			failure = readFailure
+			if failure == nil {
+				result := compareGroup(want, actual)
+				if result.State == "in_sync" && (data == nil) == (content[i] == nil) {
+					continue
+				}
+				failure = refuse(http.StatusBadGateway, "ruler_not_applied", "Ruler 中的规则组与本次下发的配置不一致", map[string]any{"differences": result.Differences})
+			}
+		}
+
+		var restoreFailures []string
+		for j := i; j >= 0; j-- {
+			method := http.MethodDelete
+			if previous[j] != nil {
+				method = http.MethodPost
+			}
+			name := groups[j].Name
+			if _, err := s.rulerRequest(context.WithoutCancel(ctx), d, source, name, method, previous[j]); err != nil {
+				restoreFailures = append(restoreFailures, name+"："+err.Message)
+			}
+		}
+		if len(restoreFailures) > 0 {
+			detail := strings.Join(restoreFailures, "，")
+			return refuse(http.StatusBadGateway, "ruler_restore_failed", "Ruler 下发失败，没能恢复上一份规则组："+detail,
+				map[string]any{"cause_code": failure.Code, "cause_params": failure.Params, "detail": detail})
+		}
 		return failure
 	}
-	_, failure = s.rulerRequest(ctx, d, source, method, content)
-	if failure == nil {
-		actual, data, err := s.rulerGroup(ctx, d, source)
-		failure = err
-		if failure == nil {
-			result := compareGroup(value, actual)
-			if result.State == "in_sync" && (data == nil) == (value.enabled == 0) {
-				return nil
-			}
-			failure = refuse(http.StatusBadGateway, "ruler_not_applied", "Ruler 中的规则组与本次下发的配置不一致", map[string]any{"differences": result.Differences})
-		}
-	}
-
-	method = http.MethodDelete
-	if previous != nil {
-		method = http.MethodPost
-	}
-	if _, err := s.rulerRequest(context.WithoutCancel(ctx), d, source, method, previous); err != nil {
-		return refuse(http.StatusBadGateway, "ruler_restore_failed", "Ruler 下发失败，没能恢复上一份规则组："+err.Message,
-			map[string]any{"cause_code": failure.Code, "cause_params": failure.Params, "detail": err.Message})
-	}
-	return failure
+	return nil
 }
 
-func (s *Service) rulerGroup(ctx context.Context, d delivery, source config.Component) (rulefmt.RuleGroup, []byte, *catalog.PublishError) {
+func (s *Service) rulerGroup(ctx context.Context, d delivery, source config.Component, name string) (rulefmt.RuleGroup, []byte, *catalog.PublishError) {
 	var group rulefmt.RuleGroup
-	data, failure := s.rulerRequest(ctx, d, source, http.MethodGet, nil)
+	data, failure := s.rulerRequest(ctx, d, source, name, http.MethodGet, nil)
 	if failure != nil || data == nil {
 		return group, data, failure
 	}
-	if err := yaml.Unmarshal(data, &group); err != nil || group.Name != groupName {
+	if err := yaml.Unmarshal(data, &group); err != nil || group.Name != name {
 		return group, nil, refuse(http.StatusBadGateway, "ruler_invalid_response", "Ruler 返回的规则组内容无效", nil)
 	}
 	return group, data, nil
 }
 
-func (s *Service) rulerRequest(ctx context.Context, d delivery, source config.Component, method string, content []byte) ([]byte, *catalog.PublishError) {
+func (s *Service) rulerRequest(ctx context.Context, d delivery, source config.Component, name, method string, content []byte) ([]byte, *catalog.PublishError) {
 	namespace := d.Namespace
 	// Keep dot-only namespaces as path segments when joining the URL.
 	if namespace == "." || namespace == ".." {
@@ -364,7 +408,7 @@ func (s *Service) rulerRequest(ctx context.Context, d delivery, source config.Co
 	}
 	parts := []string{namespace}
 	if method != http.MethodPost {
-		parts = append(parts, groupName)
+		parts = append(parts, name)
 	}
 	endpoint, err := url.JoinPath(d.RulerURL, parts...)
 	if err != nil {
@@ -446,29 +490,68 @@ func (s *Service) drift(ctx context.Context, d delivery) driftResult {
 	unlock := catalog.Lock(Dir)
 	value := activeRules.Load()
 	unlock()
-	group, _, failure := s.rulerGroup(ctx, d, s.prometheusSource())
-	if failure != nil {
-		// The list is open to viewers: the ruler's own words go to the log only.
-		message := "读不到 Ruler 规则组"
-		switch failure.Code {
-		case "alertrules.ruler_unreachable":
-			message = "连不上 Ruler"
-		case "alertrules.ruler_url_invalid":
-			message = "Ruler 配置接口地址不合法"
-		case "alertrules.ruler_invalid_response":
-			message = "Ruler 返回的规则组内容无效"
-		case "alertrules.ruler_rejected":
-			message = "Ruler 拒绝了请求"
-		}
-		s.log.Warn("read Ruler rule group", "code", failure.Code, "message", failure.Message)
-		return driftResult{State: "unreadable", Differences: []string{}, Message: message, Unverified: []string{}}
+	anomalies, _, err := anomalyGroup()
+	if err != nil {
+		s.log.Warn("generate expected anomaly rules for drift", "error", err)
+		return driftResult{State: "unreadable", Differences: []string{}, Message: "无法生成预期的异常规则", Unverified: []string{}}
 	}
-	return compareGroup(value, group)
+	result := driftResult{State: "in_sync", Differences: []string{}, Unverified: []string{}}
+	source := s.prometheusSource()
+	for _, want := range []rulefmt.RuleGroup{expectedRuleGroup(value), anomalies} {
+		name := want.Name
+		actual, data, failure := s.rulerGroup(ctx, d, source, name)
+		if failure != nil {
+			// The list is open to viewers: the ruler's own words go to the log only.
+			message := "读不到 Ruler 规则组"
+			switch failure.Code {
+			case "alertrules.ruler_unreachable":
+				message = "连不上 Ruler"
+			case "alertrules.ruler_url_invalid":
+				message = "Ruler 配置接口地址不合法"
+			case "alertrules.ruler_invalid_response":
+				message = "Ruler 返回的规则组内容无效"
+			case "alertrules.ruler_rejected":
+				message = "Ruler 拒绝了请求"
+			}
+			s.log.Warn("read Ruler rule group", "group", name, "code", failure.Code, "message", failure.Message)
+			if result.Message == "" {
+				result.Message = message
+			}
+			continue
+		}
+		if len(want.Rules) == 0 {
+			want = rulefmt.RuleGroup{}
+		}
+		diff := compareGroup(want, actual)
+		if diff.State == "in_sync" && len(want.Rules) == 0 && data != nil {
+			diff.addDifference("规则组仍存在")
+		}
+		result.addGroupDifferences(name, diff)
+	}
+	if result.Message != "" {
+		result.State = "unreadable"
+	}
+	return result
+}
+
+func (r *driftResult) addGroupDifferences(name string, group driftResult) {
+	for _, text := range group.Differences {
+		if name == anomaly.GroupName {
+			text = "异常规则 " + strings.TrimPrefix(text, "规则 ")
+		}
+		r.addDifference(text)
+	}
 }
 
 func (s *Service) fileDrift(ctx context.Context, value *ruleCatalog, groups []v1.RuleGroup) driftResult {
 	result := driftResult{State: "in_sync", Differences: []string{}, Unverified: []string{"group_interval", "group_query_offset"}}
-	fieldsByFile := make(map[string]telemetry.RuleGroupFields)
+	anomalies, _, err := anomalyGroup()
+	if err != nil {
+		s.log.Warn("generate expected anomaly rules for drift", "error", err)
+		result.State, result.Message = "unreadable", "无法生成预期的异常规则"
+		return result
+	}
+	fieldsByGroup := make(map[[2]string]telemetry.RuleGroupFields)
 	if reader, ok := s.rules.(interface {
 		AlertRuleFields(context.Context) ([]telemetry.RuleGroupFields, error)
 	}); ok {
@@ -481,76 +564,85 @@ func (s *Service) fileDrift(ctx context.Context, value *ruleCatalog, groups []v1
 			s.log.Warn("read supplemental Prometheus alert rule fields", "code", code)
 		} else {
 			for _, group := range fields {
-				if group.Name == groupName {
-					fieldsByFile[group.File] = group
+				if isPicusGroup(group.Name) {
+					fieldsByGroup[[2]string{group.Name, group.File}] = group
 				}
 			}
 		}
 	}
 
-	want := expectedRuleGroup(value)
-	var actual []rulefmt.Rule
-	missingKeepFiringFor := make(map[int]bool)
-	var groupCount, limitsRead, alertCount int
-	var limitDiffers bool
-	for _, group := range groups {
-		if group.Name != groupName {
-			continue
-		}
-		groupCount++
-		fields := fieldsByFile[group.File]
-		if fields.Limit != nil {
-			limitsRead++
-			limitDiffers = limitDiffers || want.Limit != *fields.Limit
-		}
-		keepByName := make(map[string]*float64, len(fields.Rules))
-		for _, rule := range fields.Rules {
-			keepByName[rule.Name] = rule.KeepFiringFor
-		}
-		for _, raw := range group.Rules {
-			switch rule := raw.(type) {
-			case v1.AlertingRule:
-				alertCount++
-				var keepFiringFor model.Duration
-				if seconds := keepByName[rule.Name]; seconds != nil {
-					keepFiringFor = model.Duration(math.Round(*seconds * float64(time.Second)))
-				} else {
-					missingKeepFiringFor[len(actual)] = true
+	var missingLimit, missingKeep bool
+	for _, want := range []rulefmt.RuleGroup{expectedRuleGroup(value), anomalies} {
+		var actual []rulefmt.Rule
+		missingKeepFiringFor := make(map[int]bool)
+		var groupCount, limitsRead, alertCount int
+		var limitDiffers bool
+		for _, group := range groups {
+			if group.Name != want.Name {
+				continue
+			}
+			groupCount++
+			fields := fieldsByGroup[[2]string{group.Name, group.File}]
+			if fields.Limit != nil {
+				limitsRead++
+				limitDiffers = limitDiffers || want.Limit != *fields.Limit
+			}
+			keepByName := make(map[string]*float64, len(fields.Rules))
+			for _, rule := range fields.Rules {
+				keepByName[rule.Name] = rule.KeepFiringFor
+			}
+			for _, raw := range group.Rules {
+				switch rule := raw.(type) {
+				case v1.AlertingRule:
+					alertCount++
+					var keepFiringFor model.Duration
+					if seconds := keepByName[rule.Name]; seconds != nil {
+						keepFiringFor = model.Duration(math.Round(*seconds * float64(time.Second)))
+					} else {
+						missingKeepFiringFor[len(actual)] = true
+					}
+					labels := make(map[string]string, len(rule.Labels))
+					for name, label := range rule.Labels {
+						labels[string(name)] = string(label)
+					}
+					annotations := make(map[string]string, len(rule.Annotations))
+					for name, annotation := range rule.Annotations {
+						annotations[string(name)] = string(annotation)
+					}
+					actual = append(actual, rulefmt.Rule{
+						Alert: rule.Name, Expr: rule.Query, For: model.Duration(math.Round(rule.Duration * float64(time.Second))),
+						KeepFiringFor: keepFiringFor, Labels: labels, Annotations: annotations,
+					})
+				case v1.RecordingRule:
+					actual = append(actual, rulefmt.Rule{Record: rule.Name, Expr: rule.Query})
 				}
-				labels := make(map[string]string, len(rule.Labels))
-				for name, label := range rule.Labels {
-					labels[string(name)] = string(label)
-				}
-				annotations := make(map[string]string, len(rule.Annotations))
-				for name, annotation := range rule.Annotations {
-					annotations[string(name)] = string(annotation)
-				}
-				actual = append(actual, rulefmt.Rule{
-					Alert: rule.Name, Expr: rule.Query, For: model.Duration(math.Round(rule.Duration * float64(time.Second))),
-					KeepFiringFor: keepFiringFor, Labels: labels, Annotations: annotations,
-				})
-			case v1.RecordingRule:
-				actual = append(actual, rulefmt.Rule{Record: rule.Name})
 			}
 		}
+		if want.Name == anomaly.GroupName && groupCount == 0 && len(want.Rules) == 0 {
+			continue
+		}
+		var diff driftResult
+		if limitDiffers {
+			diff.addDifference("规则组的告警数量上限不同")
+		}
+		missingLimit = missingLimit || groupCount == 0 || limitsRead != groupCount
+		missingKeep = missingKeep || alertCount == 0 || len(missingKeepFiringFor) > 0
+		diff.compareRules(want.Rules, actual, missingKeepFiringFor)
+		result.addGroupDifferences(want.Name, diff)
 	}
-	if limitDiffers {
-		result.addDifference("规则组的告警数量上限不同")
-	}
-	if groupCount == 0 || limitsRead != groupCount {
+	if missingLimit {
 		result.Unverified = append(result.Unverified, "group_limit")
 	}
-	if alertCount == 0 || len(missingKeepFiringFor) > 0 {
+	if missingKeep {
 		result.Unverified = append(result.Unverified, "keep_firing_for")
 	}
 	slices.Sort(result.Unverified)
-	result.compareRules(want.Rules, actual, missingKeepFiringFor)
 	return result
 }
 
 func expectedRuleGroup(value *ruleCatalog) rulefmt.RuleGroup {
 	if value == nil {
-		return rulefmt.RuleGroup{}
+		return rulefmt.RuleGroup{Name: groupName}
 	}
 	return value.group
 }
@@ -562,9 +654,8 @@ func expectedRuleGroup(value *ruleCatalog) rulefmt.RuleGroup {
 // 与缺省等价（rulefmt 也无法区分）；query_offset 显式写 0 会覆盖全局偏移，算漂移。
 // 文件模式只能读到 interval、query_offset 的生效值，始终标记为未核验。
 // 缺省 limit 为 0（不限），组 labels 为空。缺省 keep_firing_for 为 0，条件消失即结束 firing，显式 0s 与缺省等价。
-func compareGroup(value *ruleCatalog, actual rulefmt.RuleGroup) driftResult {
+func compareGroup(want, actual rulefmt.RuleGroup) driftResult {
 	result := driftResult{State: "in_sync", Differences: []string{}, Unverified: []string{}}
-	want := expectedRuleGroup(value)
 	if want.Interval != actual.Interval {
 		result.addDifference("规则组的评估间隔不同")
 	}
@@ -585,22 +676,23 @@ func compareGroup(value *ruleCatalog, actual rulefmt.RuleGroup) driftResult {
 func (r *driftResult) compareRules(expected, actual []rulefmt.Rule, missingKeepFiringFor map[int]bool) {
 	wanted := make(map[string]rulefmt.Rule, len(expected))
 	for _, rule := range expected {
-		wanted[rule.Alert] = rule
+		wanted[rule.Alert+rule.Record] = rule
 	}
 	for index, got := range actual {
-		if got.Record != "" {
-			r.addDifference("多出规则 " + got.Record)
+		name := got.Alert + got.Record
+		want, ok := wanted[name]
+		if !ok || want.Record != got.Record {
+			r.addDifference("多出规则 " + name)
 			continue
 		}
-		want, ok := wanted[got.Alert]
-		if !ok {
-			r.addDifference("多出规则 " + got.Alert)
-			continue
-		}
-		delete(wanted, got.Alert)
-		prefix := "规则 " + got.Alert + " 的"
+		delete(wanted, name)
+		prefix := "规则 " + name + " 的"
 		if normalExpr(want.Expr) != normalExpr(got.Expr) {
 			r.addDifference(prefix + "表达式不同")
+		}
+		if got.Record != "" && missingKeepFiringFor != nil {
+			// The runtime comparison only needs the recording expression.
+			continue
 		}
 		if want.For != got.For {
 			r.addDifference(prefix + "持续时间不同")
@@ -718,6 +810,7 @@ func (s *Service) reload(ctx context.Context) error {
 	return reloadFailed(detail)
 }
 
+// confirmLoaded counts the alerting rules in both groups of the managed file.
 func (s *Service) confirmLoaded(ctx context.Context, want int) error {
 	groups, err := s.rules.AlertRules(ctx)
 	if err != nil {
@@ -782,6 +875,7 @@ func reloadUnreachable(err error) error {
 func ErrorCodes() []string {
 	return []string{
 		"annotation_too_long",
+		"anomaly_invalid",
 		"expr_invalid",
 		"expr_required",
 		"expr_too_long",

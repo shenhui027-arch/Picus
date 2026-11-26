@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 
 	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/common/model"
+	"github.com/prometheus/prometheus/model/rulefmt"
 
+	"picus/internal/anomaly"
 	"picus/internal/auth"
 	"picus/internal/catalog"
 	"picus/internal/catalogedit"
@@ -28,7 +31,7 @@ func (s *Service) Register(r *httpapi.Router) {
 // Rule is one alert rule as the console lists it.
 type Rule struct {
 	Key              string                  `json:"key"`
-	Source           string                  `json:"source"` // "builtin", "custom" or "external"
+	Source           string                  `json:"source"` // "builtin", "custom", "anomaly" or "external"
 	CatalogSource    string                  `json:"catalog_source,omitempty"`
 	CatalogLayers    []string                `json:"catalog_layers"`
 	Version          int                     `json:"version"`
@@ -51,6 +54,34 @@ type Rule struct {
 	Incidents        []incidents.IncidentRef `json:"incidents"`
 	UpdatedAt        *time.Time              `json:"updated_at"`
 	UpdatedBy        *string                 `json:"updated_by"`
+	// Anomaly holds the parameters of a rule of the anomaly pack (source "anomaly"), read-only in the
+	// console; nil for every other source.
+	Anomaly *AnomalyInfo `json:"anomaly,omitempty"`
+}
+
+// AnomalyInfo is what the console shows of an anomaly rule. It is toggled through the catalog API
+// (PUT /api/v1/catalog/anomaly-rules/entries/{rule} with {name, enabled}), not through this list.
+type AnomalyInfo struct {
+	Rule           string   `json:"rule"`     // anomaly-rules key
+	Category       string   `json:"category"` // latency, error_rate, saturation, backlog
+	Form           string   `json:"form"`
+	Family         string   `json:"family,omitempty"`
+	Title          string   `json:"title"`
+	Signal         string   `json:"signal"` // Signal.Expr
+	By             []string `json:"by"`
+	Unit           string   `json:"unit"`
+	BaselineWindow string   `json:"baseline_window"` // Prometheus duration, e.g. 1d
+	Quantile       float64  `json:"quantile"`
+	ExcludeRecent  string   `json:"exclude_recent"`
+	MinCoverage    float64  `json:"min_coverage"`
+	Weekly         bool     `json:"weekly"`
+	WeeklyWindow   string   `json:"weekly_window,omitempty"`
+	Ratio          float64  `json:"ratio"`
+	AbsoluteMin    float64  `json:"absolute_min"`
+	VolumeMin      *float64 `json:"volume_min"` // nil without a volume guard
+	NewNormalAfter string   `json:"new_normal_after,omitempty"`
+	// Records are the recording rules the alert reads (anomaly.RecordName), for "在指标中查看".
+	Records map[string]string `json:"records"`
 }
 
 type loadError struct {
@@ -112,11 +143,110 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	if value != nil {
 		rules = value.rules
 	}
-	items := merge(groups, rules, versions, d.Mode, firing)
+	unlock = catalog.Lock(anomaly.RulesDir)
+	pack := anomaly.Active()
+	anomalyVersions, err := catalogedit.LatestVersions(ctx, s.pool, anomaly.RulesDir)
+	unlock()
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	anomalyItems, err := listedAnomalies(pack, groups, anomalyVersions)
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	items := merge(groups, rules, anomalyItems, versions, d.Mode, firing)
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"items": items, "total": len(items), "editable": editable, "readonly_reason": reason,
 		"severities": severities, "load_error": failed, "delivery": info,
 	})
+}
+
+func listedAnomalies(pack *anomaly.Pack, groups []v1.RuleGroup, versions map[string]catalogedit.VersionInfo) ([]Rule, error) {
+	if pack == nil {
+		return nil, nil
+	}
+	// Render disabled rules for display without changing the catalog or the published group.
+	display := anomaly.Pack{Rules: slices.Clone(pack.Rules)}
+	for i := range display.Rules {
+		display.Rules[i].Enabled = true
+	}
+	generated, err := anomaly.Generate(&display)
+	if err != nil {
+		return nil, err
+	}
+	alerts := make(map[string]rulefmt.Rule, len(pack.Rules))
+	records := make(map[string]bool)
+	for _, rule := range generated.Rules {
+		if rule.Alert != "" {
+			alerts[rule.Alert] = rule
+		} else {
+			records[rule.Record] = true
+		}
+	}
+	type loadedAlert struct {
+		file string
+		rule v1.AlertingRule
+	}
+	loaded := make(map[string]loadedAlert)
+	for _, group := range groups {
+		if group.Name != anomaly.GroupName {
+			continue
+		}
+		for _, raw := range group.Rules {
+			if alert, ok := raw.(v1.AlertingRule); ok {
+				loaded[alert.Name] = loadedAlert{file: group.File, rule: alert}
+			}
+		}
+	}
+	items := make([]Rule, 0, len(pack.Rules))
+	for _, resolved := range pack.Rules {
+		r, p := resolved.Rule, resolved.Profile
+		name := anomaly.AlertName(r.Name)
+		alert, version := alerts[name], versions[r.Name]
+		params := &AnomalyInfo{
+			Rule: r.Name, Category: string(r.Category), Form: string(r.Form), Family: r.Family, Title: r.Title,
+			Signal: r.Signal.Expr, By: r.Signal.By, Unit: r.Signal.Unit,
+			BaselineWindow: p.Baseline.Window.String(), Quantile: p.Baseline.Quantile,
+			ExcludeRecent: p.Baseline.ExcludeRecent.String(), MinCoverage: p.Baseline.MinCoverage,
+			Weekly: p.Seasonal.Weekly, Ratio: p.Detect.Ratio, AbsoluteMin: *p.Detect.AbsoluteMin, Records: map[string]string{},
+		}
+		if p.Seasonal.Weekly {
+			params.WeeklyWindow = p.Seasonal.Window.String()
+		}
+		if r.Volume != nil {
+			params.VolumeMin = &r.Volume.Min
+		}
+		if p.Detect.NewNormalAfter > 0 {
+			params.NewNormalAfter = p.Detect.NewNormalAfter.String()
+		}
+		for _, part := range []string{anomaly.PartValue, anomaly.PartVolume, anomaly.PartBaseline, anomaly.PartBaselineW,
+			anomaly.PartUpper, anomaly.PartCoverage, anomaly.PartBreach} {
+			record := anomaly.RecordName(r.Name, part)
+			if records[record] {
+				params.Records[part] = record
+			}
+		}
+		item := Rule{
+			Key: "anomaly:" + r.Name, Source: "anomaly", Group: anomaly.GroupName, Name: name,
+			Expr: alert.Expr, For: alert.For.String(), Labels: alert.Labels, Annotations: alert.Annotations,
+			Severity: resolved.Severity, Enabled: resolved.Enabled, State: "unknown", Health: "unknown",
+			CatalogLayers: resolved.CatalogLayers, Version: version.Version, UpdatedAt: version.UpdatedAt,
+			UpdatedBy: version.UpdatedBy, Anomaly: params,
+		}
+		if n := len(item.CatalogLayers); n > 0 {
+			item.CatalogSource = item.CatalogLayers[n-1]
+		}
+		if !item.Enabled {
+			item.State = "disabled"
+		} else if live, ok := loaded[name]; ok {
+			item.File = live.file
+			fillLive(&item, live.rule)
+		}
+		items = append(items, item)
+	}
+	return items, nil
 }
 
 // externalLoadError keeps upstream response text out of the viewer-visible list.
@@ -159,14 +289,17 @@ func (s *Service) downloadFile(w http.ResponseWriter, r *http.Request, _ auth.Us
 }
 
 // merge lists Prometheus' alerting rules, then the custom rules it has not loaded.
-func merge(groups []v1.RuleGroup, rules []customRule, versions map[string]catalogedit.VersionInfo, mode string, firing map[string][]incidents.IncidentRef) []Rule {
+func merge(groups []v1.RuleGroup, rules []customRule, anomalies []Rule, versions map[string]catalogedit.VersionInfo, mode string, firing map[string][]incidents.IncidentRef) []Rule {
 	byName := make(map[string]customRule, len(rules))
 	for _, r := range rules {
 		byName[r.Name] = r
 	}
 	loaded := map[string]bool{}
-	items := []Rule{}
+	items := append([]Rule{}, anomalies...)
 	for _, g := range groups {
+		if g.Name == anomaly.GroupName {
+			continue
+		}
 		custom := customGroup(g, mode)
 		for i, raw := range g.Rules {
 			ar, ok := raw.(v1.AlertingRule)
@@ -180,7 +313,7 @@ func merge(groups []v1.RuleGroup, rules []customRule, versions map[string]catalo
 			item := Rule{
 				Key: fmt.Sprintf("%s#%s#%d", g.File, g.Name, i), Source: "builtin", CatalogLayers: []string{}, Name: ar.Name, Expr: ar.Query,
 				Severity: string(ar.Labels["severity"]), Labels: map[string]string{}, Annotations: map[string]string{},
-				Group: g.Name, File: g.File, Enabled: true, State: ar.State, Health: string(ar.Health), LastError: ar.LastError,
+				Group: g.Name, File: g.File, Enabled: true,
 			}
 			if mode == "file" || mode == "ruler" || mode == "unknown" {
 				item.Source = "external"
@@ -196,18 +329,7 @@ func merge(groups []v1.RuleGroup, rules []customRule, versions map[string]catalo
 			for name, value := range ar.Annotations {
 				item.Annotations[string(name)] = string(value)
 			}
-			for _, alert := range ar.Alerts {
-				switch alert.State {
-				case v1.AlertStateFiring:
-					item.FiringCount++
-				case v1.AlertStatePending:
-					item.PendingCount++
-				}
-			}
-			if !ar.LastEvaluation.IsZero() {
-				at := ar.LastEvaluation
-				item.LastEvaluation = &at
-			}
+			fillLive(&item, ar)
 			if custom {
 				item.Source, item.Key = "custom", "custom:"+ar.Name
 				loaded[ar.Name] = true
@@ -234,7 +356,7 @@ func merge(groups []v1.RuleGroup, rules []customRule, versions map[string]catalo
 		item := &items[i]
 		item.IncidentSeverity = incidents.SeverityOf(item.Severity)
 		item.Incidents = []incidents.IncidentRef{}
-		if item.State == "firing" && firing[item.Name] != nil {
+		if (item.State == "firing" || item.Source == "anomaly") && firing[item.Name] != nil {
 			item.Incidents = firing[item.Name]
 		}
 	}
@@ -257,6 +379,22 @@ func merge(groups []v1.RuleGroup, rules []customRule, versions map[string]catalo
 		return items[i].Key < items[j].Key
 	})
 	return items
+}
+
+func fillLive(item *Rule, rule v1.AlertingRule) {
+	item.State, item.Health, item.LastError = rule.State, string(rule.Health), rule.LastError
+	for _, alert := range rule.Alerts {
+		switch alert.State {
+		case v1.AlertStateFiring:
+			item.FiringCount++
+		case v1.AlertStatePending:
+			item.PendingCount++
+		}
+	}
+	if !rule.LastEvaluation.IsZero() {
+		at := rule.LastEvaluation
+		item.LastEvaluation = &at
+	}
 }
 
 // Prometheus rewrites expressions, so the catalog supplies the custom rule's content.
