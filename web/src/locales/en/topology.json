@@ -936,6 +936,8 @@
     "abnormalLinkCapsule_one": "{{count}} link issue",
     "abnormalLinkCapsule_other": "{{count}} link issues",
     "summaryNoIssues": "No issues observed",
+    "summaryPartialCoverage": "No issues in {{withHealth}}/{{total}} monitored",
+    "summaryNoHealthData": "No issues observed (no health data)",
     "coverage": "Health {{withHealth}}/{{total}}",
     "coverageTitle": "Components without health data",
     "coverageAllKnown": "All components have health data.",

@@ -7,6 +7,16 @@ import dagre, { type Graph, type GraphLabel } from '@dagrejs/dagre';
  * paths with rounded corners. Pure: the same input gives the same output.
  */
 
+export const LONG_SPAN_MIN_COLS = 4;
+
+export interface StubGeometry {
+  points: { x: number; y: number }[];
+  labelAnchor: { x: number; y: number };
+  colSpan: number;
+  slot: number;
+  slotCount: number;
+}
+
 export interface LayeredNode {
   key: string;
   w: number;
@@ -19,6 +29,7 @@ export interface LayeredLink {
   from: string;
   to: string;
   weight?: number; // traffic, to keep busy links short and straight
+  collapsible?: boolean; // long-span async/connection links may fold into right-side stubs
 }
 
 export interface LayeredOptions {
@@ -37,6 +48,7 @@ export interface LayeredResult {
   nodes: Map<string, { x: number; y: number; w: number; h: number }>;
   groups: Map<string, { x: number; y: number; w: number; h: number }>;
   routes: Map<string, { path: string; points: { x: number; y: number }[] }>; // key: `${from}>${to}`
+  stubs: Map<string, StubGeometry>; // key: `${from}>${to}` for long-span LR edges
   /** The within-rank order to remember for the next layout. */
   order: Map<number, string[]>;
 }
@@ -52,6 +64,11 @@ const CORRIDOR_STEP = 8;
 const CORRIDOR_MARGIN = 12;
 const CORRIDOR_EDGE_PAD = 6;
 const CARD_CLEARANCE = 12;
+const STUB_LEN = 16;
+const STUB_LABEL_GAP = 4;
+const STUB_PILL_MAX_W = 84;
+const STUB_FOOTPRINT_W = STUB_LEN + STUB_LABEL_GAP + STUB_PILL_MAX_W;
+const STUB_SLOT_STEP = 18;
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const round = (v: number) => Math.round(v * 10) / 10;
@@ -318,10 +335,11 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
   const placedNodes = new Map<string, { x: number; y: number; w: number; h: number }>();
   const placedGroups = new Map<string, { x: number; y: number; w: number; h: number }>();
   const routes = new Map<string, { path: string; points: Point[] }>();
+  const stubs = new Map<string, StubGeometry>();
   const order = new Map<number, string[]>();
 
   if (nodes.length === 0) {
-    return { width: 0, height: 0, nodes: placedNodes, groups: placedGroups, routes, order };
+    return { width: 0, height: 0, nodes: placedNodes, groups: placedGroups, routes, stubs, order };
   }
 
   // Canonicalize inputs so identical graphs always produce identical geometry.
@@ -330,14 +348,19 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
   );
   const nodeByKey = new Map(sortedNodes.map(n => [n.key, n]));
 
-  const mergedLinks = new Map<string, { from: string; to: string; weight: number }>();
+  const mergedLinks = new Map<string, { from: string; to: string; weight: number; collapsible: boolean }>();
   for (const link of links) {
     if (link.from === link.to || !nodeByKey.has(link.from) || !nodeByKey.has(link.to)) continue;
     const id = `${link.from}>${link.to}`;
     const existing = mergedLinks.get(id);
     const w = link.weight ?? 1;
-    if (existing) existing.weight += w;
-    else mergedLinks.set(id, { from: link.from, to: link.to, weight: w });
+    const col = Boolean(link.collapsible);
+    if (existing) {
+      existing.weight += w;
+      existing.collapsible = existing.collapsible && col;
+    } else {
+      mergedLinks.set(id, { from: link.from, to: link.to, weight: w, collapsible: col });
+    }
   }
   const canonicalLinks = [...mergedLinks.values()].sort(
     (a, b) => compare(a.from, b.from) || compare(a.to, b.to),
@@ -353,9 +376,35 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
       const idx = rankToIdx.get(node.rank)!;
       colW[idx] = Math.max(colW[idx], node.w);
     }
+
+    const longSpanLinks = new Map<string, { id: string; from: string; to: string; colSpan: number }>();
+    const stubSources = new Set<string>();
+    const stubMaxRightInCol = uniqueRanks.map(() => 0);
+    for (const link of canonicalLinks) {
+      if (!link.collapsible) continue;
+      const fromNode = nodeByKey.get(link.from)!;
+      const toNode = nodeByKey.get(link.to)!;
+      const rFrom = rankToIdx.get(fromNode.rank)!;
+      const rTo = rankToIdx.get(toNode.rank)!;
+      const colSpan = Math.abs(rTo - rFrom);
+      if (colSpan < LONG_SPAN_MIN_COLS) continue;
+      const id = `${link.from}>${link.to}`;
+      longSpanLinks.set(id, { id, from: link.from, to: link.to, colSpan });
+      stubSources.add(link.from);
+      stubMaxRightInCol[rFrom] = Math.max(stubMaxRightInCol[rFrom], fromNode.w + STUB_FOOTPRINT_W);
+    }
+
     const colX: number[] = [];
     for (let i = 0; i < uniqueRanks.length; i += 1) {
-      colX.push(i === 0 ? (hasGroups ? options.groupPad.left : 0) : colX[i - 1] + colW[i - 1] + options.rankGap);
+      if (i === 0) {
+        colX.push(hasGroups ? options.groupPad.left : 0);
+      } else {
+        const prevStep = Math.max(
+          colW[i - 1] + options.rankGap,
+          stubMaxRightInCol[i - 1] > 0 ? stubMaxRightInCol[i - 1] + 10 : 0,
+        );
+        colX.push(colX[i - 1] + prevStep);
+      }
     }
 
     const byGroup = new Map<string, LayeredNode[]>();
@@ -713,9 +762,14 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
 
       if (draft.minIdx <= draft.maxIdx) {
         const gx = colX[draft.minIdx] - options.groupPad.left;
+        let contentMaxX = colX[draft.maxIdx] + colW[draft.maxIdx];
+        for (const [key, local] of draft.localBoxes) {
+          if (stubSources.has(key)) {
+            contentMaxX = Math.max(contentMaxX, local.x + local.w + STUB_FOOTPRINT_W);
+          }
+        }
         const gw =
-          colX[draft.maxIdx] +
-          colW[draft.maxIdx] -
+          contentMaxX -
           colX[draft.minIdx] +
           options.groupPad.left +
           options.groupPad.right;
@@ -955,6 +1009,38 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
       }
       routes.set(pr.id, buildRoundedOrthogonalPath(pts));
     }
+
+    if (longSpanLinks.size > 0) {
+      const stubsBySource = new Map<string, { id: string; from: string; to: string; colSpan: number }[]>();
+      for (const item of longSpanLinks.values()) {
+        const list = stubsBySource.get(item.from);
+        if (list) list.push(item);
+        else stubsBySource.set(item.from, [item]);
+      }
+      for (const [fromKey, items] of stubsBySource) {
+        const fromBox = placedNodes.get(fromKey);
+        if (!fromBox) continue;
+        items.sort((a, b) => {
+          const ay = placedNodes.get(a.to)?.y ?? 0;
+          const by = placedNodes.get(b.to)?.y ?? 0;
+          return ay - by || compare(a.to, b.to);
+        });
+        const count = items.length;
+        const centerY = fromBox.y + fromBox.h / 2;
+        const sx = round(fromBox.x + fromBox.w);
+        const ex = round(sx + STUB_LEN);
+        items.forEach((item, slot) => {
+          const sy = round(centerY + (slot - (count - 1) / 2) * STUB_SLOT_STEP);
+          stubs.set(item.id, {
+            points: [{ x: sx, y: sy }, { x: ex, y: sy }],
+            labelAnchor: { x: round(ex + STUB_LABEL_GAP), y: sy },
+            colSpan: item.colSpan,
+            slot,
+            slotCount: count,
+          });
+        });
+      }
+    }
   } else {
     // Top-to-bottom layout (architecture view).
     const bucketOrder = orderBucket(sortedNodes, canonicalLinks, rankToIdx, options);
@@ -1169,6 +1255,10 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
       height = Math.max(height, p.y);
     }
   }
+  for (const stub of stubs.values()) {
+    width = Math.max(width, stub.labelAnchor.x + STUB_PILL_MAX_W);
+    height = Math.max(height, stub.labelAnchor.y + 8);
+  }
 
-  return { width, height, nodes: placedNodes, groups: placedGroups, routes, order };
+  return { width, height, nodes: placedNodes, groups: placedGroups, routes, stubs, order };
 }

@@ -612,7 +612,7 @@ export function ArchSvg({
                     dominantBaseline="central"
                     fontSize={11}
                     fontWeight={chip.isMore ? 600 : 500}
-                    fontFamily={pal.fontMono}
+                    fontFamily={chip.isMore ? pal.fontMono : pal.fontSans}
                     fill={
                       showStatus && chip.status === 'bad'
                         ? pal.badText
