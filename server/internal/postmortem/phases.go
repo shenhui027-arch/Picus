@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"picus/internal/incidents"
+	"picus/internal/investigate"
 )
 
 // autoPhase is the phase the platform gives an incident timeline entry when the postmortem is
@@ -94,54 +95,106 @@ func checkReportFields(e *Editable) error {
 	return nil
 }
 
-// durations computes the KPI timings of a postmortem (§5.1: 持续时长、发现用时、恢复用时).
-// impact is the incident's start and end as m.impact gives them; timeline is the postmortem's.
-//
-// TODO(codex), rules in order:
-//   - DetectedAt = impact.StartedAt (the incident's first alert; reliable).
-//   - RecoveredAt = impact.EndedAt only when the incident has ResolvedAt — pass it in as resolved
-//     (a closed but never resolved incident has no recovery time, so ClosedAt does not count).
-//     When resolved is nil, RecoveredAt stays nil.
-//   - OnsetAt = the earliest Timeline item with Phase == PhaseOnset and Omitted == 0 whose At is
-//     not after DetectedAt. Items after DetectedAt are a mistake and are ignored, not clamped.
-//     Phases come only from people for onset (autoPhase never sets it), so this is reliable.
-//     Never derive an onset from the investigation report's window_start (#495).
-//   - DetectSeconds = DetectedAt − OnsetAt when OnsetAt is set; else nil.
-//   - RecoverSeconds = RecoveredAt − DetectedAt when RecoveredAt is set; else nil.
-//   - DurationSeconds = RecoveredAt − (OnsetAt or DetectedAt), DurationFrom "onset" or "detected";
-//     nil and "" without RecoveredAt.
-//   - Seconds are whole seconds, rounded down; a negative difference makes that value nil.
-//   - Times keep the zone they came in (the caller passes site-zone times).
-func durations(timeline []TimelineItem, startedAt time.Time, resolved *time.Time) Durations {
-	d := Durations{DetectedAt: startedAt, RecoveredAt: resolved}
+// investigationEpisode uses an explicit episode timestamp when present. Otherwise a report
+// created during exactly one round is attributable to it. Its query window is unrelated.
+func investigationEpisode(episodes []episode, report *investigate.Report) int {
+	if report == nil {
+		return -1
+	}
+	match := -1
+	stamp, explicit := report.ReasonParams["episode_started_at"].(string)
+	startedAt, _ := time.Parse(time.RFC3339Nano, stamp)
+	for i, ep := range episodes {
+		createdInEpisode := !report.CreatedAt.Before(ep.StartedAt) &&
+			(ep.EndedAt == nil || !report.CreatedAt.After(*ep.EndedAt))
+		if explicit && ep.StartedAt.Equal(startedAt) || !explicit && createdInEpisode {
+			if match >= 0 {
+				return -1
+			}
+			match = i
+		}
+	}
+	return match
+}
+
+func reviewEpisode(episodes []episode, episodeID *int64, report *investigate.Report) (int, *investigate.Report) {
+	match := investigationEpisode(episodes, report)
+	selected := len(episodes) - 1
+	if episodeID != nil {
+		selected = slices.IndexFunc(episodes, func(ep episode) bool { return ep.ID == *episodeID })
+	} else if match >= 0 {
+		selected = match
+	}
+	if match >= 0 && match != selected {
+		report = nil
+	}
+	return selected, report
+}
+
+func episodeDurations(timeline []TimelineItem, inc incidents.Incident, episodes []episode, selected int, loc *time.Location) Durations {
+	if len(episodes) == 0 {
+		// Single-round incidents from before episode tracking retain their recorded timing.
+		d := durations(timeline, inc.StartedAt.In(loc), inZone(inc.ResolvedAt, loc), time.Time{})
+		d.EpisodeNumber, d.EpisodeCount, d.IncidentSpanSeconds = 1, 1, d.RecoverSeconds
+		return d
+	}
+	latest := episodes[len(episodes)-1]
+	var d Durations
+	if selected >= 0 {
+		ep := episodes[selected]
+		var previousEnd time.Time
+		if selected > 0 {
+			// Without a known end to the previous round, there is no reliable pre-alert window.
+			previousEnd = ep.StartedAt
+			if end := episodes[selected-1].EndedAt; end != nil {
+				previousEnd = *end
+			}
+		}
+		d = durations(timeline, ep.StartedAt.In(loc), inZone(ep.RecoveredAt, loc), previousEnd)
+		d.EpisodeNumber = selected + 1
+	}
+	d.EpisodeCount = len(episodes)
+	if latest.RecoveredAt != nil && !latest.RecoveredAt.Before(latest.StartedAt) {
+		d.IncidentSpanSeconds = elapsedSeconds(inc.StartedAt, *latest.RecoveredAt)
+	}
+	return d
+}
+
+// durations uses the earliest manually marked onset after the prior episode ended and at or
+// before this episode's alert. Only recorded recovery times can close the interval.
+func durations(timeline []TimelineItem, startedAt time.Time, resolved *time.Time, previousEnd time.Time) Durations {
+	d := Durations{DetectedAt: startedAt}
 	for _, item := range timeline {
 		if item.Phase == PhaseOnset && item.Omitted == 0 && !item.At.IsZero() && !item.At.After(startedAt) &&
+			item.At.After(previousEnd) &&
 			(d.OnsetAt == nil || item.At.Before(*d.OnsetAt)) {
 			at := item.At
 			d.OnsetAt = &at
 		}
 	}
-	seconds := func(start, end time.Time) *int64 {
-		if start.IsZero() || end.IsZero() || end.Before(start) {
-			return nil
-		}
-		value := end.Unix() - start.Unix()
-		if end.Nanosecond() < start.Nanosecond() {
-			value--
-		}
-		return &value
-	}
 	start, from := startedAt, "detected"
 	if d.OnsetAt != nil {
 		start, from = *d.OnsetAt, "onset"
-		d.DetectSeconds = seconds(start, startedAt)
+		d.DetectSeconds = elapsedSeconds(start, startedAt)
 	}
 	if resolved != nil {
-		d.RecoverSeconds = seconds(startedAt, *resolved)
-		d.DurationSeconds = seconds(start, *resolved)
-		if d.DurationSeconds != nil {
+		d.RecoverSeconds = elapsedSeconds(startedAt, *resolved)
+		if d.RecoverSeconds != nil {
+			d.RecoveredAt = resolved
+			d.DurationSeconds = elapsedSeconds(start, *resolved)
 			d.DurationFrom = from
 		}
 	}
 	return d
+}
+
+func elapsedSeconds(start, end time.Time) *int64 {
+	if start.IsZero() || end.IsZero() || end.Before(start) {
+		return nil
+	}
+	value := end.Unix() - start.Unix()
+	if end.Nanosecond() < start.Nanosecond() {
+		value--
+	}
+	return &value
 }

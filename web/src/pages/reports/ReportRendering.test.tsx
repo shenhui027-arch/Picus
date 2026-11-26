@@ -9,6 +9,7 @@ import { Button, TooltipProvider } from '../../ui';
 import { MessageList } from '../assistant/MessageList';
 import { ReportPanel } from '../investigate/ReportPanel';
 import type { Report } from '../investigate/api';
+import { ImpactFacts } from '../postmortem/parts';
 import { ReportDiffPage } from './ReportDiffPage';
 import { ReportDetailPage } from './ReportDetailPage';
 import { ReportExportDocument } from './ReportExportDocument';
@@ -65,6 +66,75 @@ const frozenVersion: VersionExport = {
   },
 };
 const reportPeriod = { start: '2026-11-23T00:00:00Z', end: '2026-11-23T03:00:00Z' };
+
+it.each([
+  { name: 'single round', number: 1, detect: null, recover: 300, span: 300 },
+  { name: 'reopened round', number: 2, detect: 180, recover: 300, span: 2700 },
+  { name: 'closed without recovery', number: 2, detect: 180, recover: null, span: null },
+])('shows consistent postmortem timings for a $name in the editor, frozen page and exports', ({ number, detect, recover, span }) => {
+  const ref = 'postmortem:7';
+  const field = (pick: string, value: number | null, unit: string) => ({
+    pick, ref, value, unit, state: value === null ? 'missing' : 'ok',
+  });
+  const data: VersionExport = {
+    ...frozenVersion,
+    snapshot: {
+      ...frozenVersion.snapshot,
+      sources: [{ ref, kind: 'postmortem', min_role: 'viewer', source_id: 7 }],
+      blocks: [
+        {
+          type: 'stats', key: 'metrics', width: 'one-third', state: 'ok', data: { items: [
+            { label_key: 'pages.postmortem.episodeDetect', ...field('detect_seconds', detect, 's') },
+            { label_key: 'pages.postmortem.episodeRecover', ...field('recover_seconds', recover, 's') },
+          ] },
+        },
+        {
+          type: 'chart', key: 'metric-1', width: 'half', state: 'ok', data: {
+            kind: 'line', series: [{ label: 'Latency', points: [[Date.parse(timestamp), 1]] }],
+          },
+        },
+        {
+          type: 'kv', key: 'impact', width: 'one-third', state: 'ok', data: { pairs: [
+            { label_key: 'pages.postmortem.episodeNumber', field: field('episode_number', number, '') },
+            { label_key: 'pages.postmortem.episodeCount', field: field('episode_count', number, 'count') },
+            { label_key: 'pages.postmortem.incidentSpan', field: field('incident_span_seconds', span, 's') },
+          ] },
+        },
+      ],
+    },
+  };
+  const editor = render(<ImpactFacts timezone="UTC" durations={{
+    episode_number: number, episode_count: number, incident_span_seconds: span,
+    onset_at: detect === null ? null : '2026-11-26T10:37:00Z',
+    detected_at: number === 1 ? '2026-11-26T10:00:00Z' : '2026-11-26T10:40:00Z',
+    recovered_at: recover === null ? null : number === 1 ? '2026-11-26T10:05:00Z' : '2026-11-26T10:45:00Z',
+    duration_seconds: recover === null ? null : recover + (detect ?? 0),
+    duration_from: recover === null ? '' : detect === null ? 'detected' : 'onset',
+    detect_seconds: detect, recover_seconds: recover,
+  }} />);
+  const document = render(<ReportExportDocument data={data} templateKey="incident-postmortem" />);
+  const slides = render(<ReportExportDocument data={data} templateKey="incident-postmortem" layout="slides" />);
+  for (const html of [editor, render(<PageView snapshot={data.snapshot} />), document, slides]) {
+    expect(html).toContain('Reviewed episode');
+    expect(html).toMatch(new RegExp(`Episode count</dt><dd[^>]*>(?:<span[^>]*>)?${number}<`));
+    expect(html).toContain('First alert to final recovery');
+    expect(html).toContain('Episode time to detect');
+    expect(html).toContain('Episode time to recover');
+    if (recover !== null) expect(html).toMatch(/>5(?: min|<\/span>)/);
+    if (detect !== null) expect(html).toMatch(/>3(?: min|<\/span>)/);
+    if (number === 2 && span !== null) expect(html).toContain('45 min');
+    if (span === null) expect(html).toMatch(/First alert to final recovery<\/dt><dd[^>]*><span[^>]*>(—|No reliable time point)/);
+    if (recover === null) expect(html).toContain('No reliable time point');
+  }
+  if (span === 2700) {
+    const traditional = render(<ReportExportDocument data={{ ...data, language: 'zh-TW' }} templateKey="incident-postmortem" />);
+    expect(traditional).toContain('本輪恢復用時');
+    expect(traditional).toContain('5 分鐘');
+    expect(traditional).toContain('發生輪數');
+    expect(traditional).toContain('首次告警至最終恢復');
+    expect(traditional).toContain('45 分鐘');
+  }
+});
 
 it.each(exportClocks)('keeps the frozen generation time on the A4 and HTML cover and footer when exported at %s', exported_at => {
   const data: VersionExport = {

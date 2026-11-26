@@ -1,6 +1,7 @@
 package postmortem
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -40,7 +41,7 @@ func pageFixture(status string) pageInput {
 	if status == StatusConfirmed {
 		p.ConfirmedByName, p.ConfirmedAt = "某位确认人", &confirmedAt
 	}
-	return pageInput{
+	in := pageInput{
 		Postmortem: p,
 		Incident:   incidents.Incident{ID: 84, Title: "order 延迟升高", Severity: "P3", Service: "order", StartedAt: at("21:54"), ResolvedAt: &resolved},
 		Report:     &investigate.Report{ID: 31, IncidentID: 84, Headline: "到数据库的往返时延多出约 300 ms", RootCause: "网络延迟", StartedAt: &invStarted, FinishedAt: &invFinished},
@@ -49,6 +50,8 @@ func pageFixture(status string) pageInput {
 			WorkflowRuns: []DisposalRun{{ID: 9, WorkflowName: "恢复检查", Status: "succeeded", TriggeredBy: "某人", CreatedAt: at("21:57")}},
 		},
 	}
+	in.Timing = episodeDurations(p.Timeline, in.Incident, nil, -1, time.UTC)
+	return in
 }
 
 func TestPageFacts(t *testing.T) {
@@ -161,5 +164,100 @@ func TestBuildPage(t *testing.T) {
 func TestPagePublishKey(t *testing.T) {
 	if got := pagePublishKey(Postmortem{Version: 4}); got != "v4" {
 		t.Errorf("key %q", got)
+	}
+}
+
+func TestEpisodeTimingInFrozenPage(t *testing.T) {
+	first := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	firstEnd, second, finalEnd := first.Add(5*time.Minute), first.Add(40*time.Minute), first.Add(45*time.Minute)
+	firstOnset, secondOnset := first.Add(-2*time.Minute), second.Add(-3*time.Minute)
+	firstRound := episode{ID: 1, StartedAt: first, EndedAt: &firstEnd, RecoveredAt: &firstEnd}
+	secondRound := episode{ID: 2, StartedAt: second, EndedAt: &finalEnd, RecoveredAt: &finalEnd}
+	closedRound := episode{ID: 2, StartedAt: second, EndedAt: &finalEnd}
+	oldReport := &investigate.Report{CreatedAt: first.Add(time.Minute)}
+	secondReport := &investigate.Report{CreatedAt: first.Add(time.Minute), ReasonParams: map[string]any{
+		"episode_started_at": second.Format(time.RFC3339Nano),
+	}}
+	for _, tc := range []struct {
+		name        string
+		episodes    []episode
+		bound       *int64
+		report      *investigate.Report
+		number      int
+		alert       time.Time
+		onset       time.Time
+		recoverAt   *time.Time
+		recoverSecs any
+		spanSecs    any
+	}{
+		{"single round", []episode{firstRound}, nil, nil, 1, first, firstOnset, &firstEnd, 300.0, 300.0},
+		{"latest round excludes resolved gap", []episode{firstRound, secondRound}, nil, nil, 2, second, secondOnset, &finalEnd, 300.0, 2700.0},
+		{"known investigation round", []episode{firstRound, secondRound}, nil, oldReport, 1, first, firstOnset, &firstEnd, 300.0, 2700.0},
+		{"explicit investigation round", []episode{firstRound, secondRound}, nil, secondReport, 2, second, secondOnset, &finalEnd, 300.0, 2700.0},
+		{"saved binding wins", []episode{firstRound, secondRound}, &firstRound.ID, secondReport, 1, first, firstOnset, &firstEnd, 300.0, 2700.0},
+		{"closed without recovery", []episode{firstRound, closedRound}, nil, nil, 2, second, secondOnset, nil, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Postmortem{ID: 7, IncidentID: 84, Status: StatusDraft, Timeline: []TimelineItem{
+				{At: firstOnset, Phase: PhaseOnset, Text: "First onset"},
+				{At: first, Phase: PhaseDetect, Text: "First alert"},
+				{At: firstEnd, Phase: PhaseRecover, Text: "First recovery"},
+				{At: secondOnset, Phase: PhaseOnset, Text: "Second onset"},
+				{At: second, Phase: PhaseDetect, Text: "Second alert"},
+				{At: finalEnd, Phase: PhaseRecover, Text: "Tagged as recovery"},
+			}}
+			inc := incidents.Incident{ID: p.IncidentID, StartedAt: first, ResolvedAt: tc.recoverAt, ClosedAt: &finalEnd}
+			selected, report := reviewEpisode(tc.episodes, tc.bound, tc.report)
+			if tc.bound != nil && report != nil {
+				t.Fatal("investigation from another round was attached to the saved binding")
+			}
+			d := episodeDurations(p.Timeline, inc, tc.episodes, selected, time.UTC)
+			detectSecs := tc.alert.Sub(tc.onset).Seconds()
+			if d.EpisodeNumber != tc.number || d.EpisodeCount != len(tc.episodes) || !d.DetectedAt.Equal(tc.alert) ||
+				d.OnsetAt == nil || !d.OnsetAt.Equal(tc.onset) || d.DetectSeconds == nil || float64(*d.DetectSeconds) != detectSecs {
+				t.Fatalf("editor timings: %+v", d)
+			}
+			_, snapshot, err := buildPage(pageInput{Postmortem: p, Incident: inc, Report: report, Timing: d}, "zh-CN")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (d.RecoveredAt == nil) != (tc.recoverAt == nil) || (snapshot.Header.Period == nil) != (tc.recoverAt == nil) {
+				t.Fatalf("recovery %v, frozen period %+v", d.RecoveredAt, snapshot.Header.Period)
+			}
+			fields := map[string]pages.ResolvedField{}
+			for _, block := range snapshot.Blocks {
+				if block.Key != "metrics" && block.Key != "impact" {
+					continue
+				}
+				var data struct {
+					Items []pages.ResolvedField
+					Pairs []struct{ Field pages.ResolvedField }
+				}
+				raw, err := json.Marshal(block.Data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(raw, &data); err != nil {
+					t.Fatal(err)
+				}
+				for _, field := range data.Items {
+					fields[field.Pick] = field
+				}
+				for _, pair := range data.Pairs {
+					fields[pair.Field.Pick] = pair.Field
+				}
+			}
+			for pick, want := range map[string]any{
+				"episode_number": float64(tc.number), "episode_count": float64(len(tc.episodes)),
+				"detect_seconds": detectSecs, "recover_seconds": tc.recoverSecs, "incident_span_seconds": tc.spanSecs,
+			} {
+				if field, ok := fields[pick]; !ok || field.Value != want || (field.State == "missing") != (want == nil) {
+					t.Errorf("%s = %+v, want %v", pick, field, want)
+				}
+			}
+			if fields["incident_span_seconds"].Unit != "s" {
+				t.Errorf("overall span unit = %q", fields["incident_span_seconds"].Unit)
+			}
+		})
 	}
 }

@@ -68,7 +68,8 @@ var scalarPicks = map[string][]string{
 		"recover_minutes", "previous_recover_minutes", "adoption_pct", "previous_adoption_pct"},
 	// 事件复盘 (PR-F). A timing is null unless both of its time points are reliable.
 	"postmortem": {"status", "object", "severity", "services", "service_count", "duration_seconds", "detect_seconds",
-		"recover_seconds", "metric_peak", "metric_threshold", "action_count", "open_action_count", "started_at", "finished_at"},
+		"recover_seconds", "episode_number", "episode_count", "incident_span_seconds", "metric_peak", "metric_threshold",
+		"action_count", "open_action_count", "started_at", "finished_at"},
 	"platform": {"value", "count", "scope", "window", "identity", "coverage", "minutes", "restart_count", "p50", "p95", "p99", "cpu", "qps", "error_rate", "days_remaining", "critical", "high", "medium", "low"},
 }
 

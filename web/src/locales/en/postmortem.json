@@ -44,8 +44,6 @@
     "services": "Affected services",
     "addService": "Add an affected service",
     "noServices": "No affected services recorded",
-    "started": "Started",
-    "ended": "Ended",
     "duration": "Duration"
   },
   "timeline": {
@@ -135,9 +133,14 @@
     "none": "No phase"
   },
   "durations": {
-    "duration": "Duration",
-    "detect": "Time to detect",
-    "recover": "Time to recover",
+    "started": "Episode alert",
+    "recovered": "Episode recovery",
+    "duration": "Episode duration",
+    "detect": "Episode time to detect",
+    "recover": "Episode time to recover",
+    "episodeNumber": "Reviewed episode",
+    "episodeCount": "Episode count",
+    "incidentSpan": "First alert to final recovery",
     "fromOnset": "from onset",
     "fromDetected": "from first alert",
     "unavailable": "No reliable time point"

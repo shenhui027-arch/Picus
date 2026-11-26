@@ -44,8 +44,6 @@
     "services": "受影响的服务",
     "addService": "添加受影响的服务",
     "noServices": "没有记录受影响的服务",
-    "started": "开始",
-    "ended": "结束",
     "duration": "持续"
   },
   "timeline": {
@@ -135,9 +133,14 @@
     "none": "未标注"
   },
   "durations": {
-    "duration": "持续时长",
-    "detect": "发现用时",
-    "recover": "恢复用时",
+    "started": "本轮告警",
+    "recovered": "本轮恢复",
+    "duration": "本轮持续时长",
+    "detect": "本轮发现用时",
+    "recover": "本轮恢复用时",
+    "episodeNumber": "复盘轮次",
+    "episodeCount": "发生轮数",
+    "incidentSpan": "首次告警至最终恢复",
     "fromOnset": "自异常开始",
     "fromDetected": "自告警触发",
     "unavailable": "缺少可靠的时间点"

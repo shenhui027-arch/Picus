@@ -66,14 +66,16 @@ type ActionItem struct {
 	Due string `json:"due,omitempty"`
 }
 
-// Durations are the incident's own timings for the postmortem's KPI row (§5.1). Each one is nil
-// unless both of its time points are reliable; nothing is estimated.
+// Durations are the selected episode's timings, with incident-wide context.
 type Durations struct {
-	// OnsetAt is the earliest entry a person marked PhaseOnset, when it is not after DetectedAt.
+	EpisodeNumber       int    `json:"episode_number"`
+	EpisodeCount        int    `json:"episode_count"`
+	IncidentSpanSeconds *int64 `json:"incident_span_seconds"`
+	// OnsetAt is the earliest person-marked onset in this episode's pre-alert window.
 	OnsetAt *time.Time `json:"onset_at"`
-	// DetectedAt is when the incident opened: its first alert.
+	// DetectedAt is when the episode opened: its first alert.
 	DetectedAt time.Time `json:"detected_at"`
-	// RecoveredAt is when the incident resolved; nil while it never did.
+	// RecoveredAt is nil without a reliable recovery for this episode.
 	RecoveredAt *time.Time `json:"recovered_at"`
 	// DurationSeconds runs from DurationFrom (onset, else detected) to RecoveredAt.
 	DurationSeconds *int64 `json:"duration_seconds"`
@@ -91,6 +93,7 @@ type PageRef struct {
 type Postmortem struct {
 	ID              int64          `json:"id"`
 	IncidentID      int64          `json:"incident_id"`
+	EpisodeID       *int64         `json:"episode_id"`
 	Status          string         `json:"status"`
 	Version         int64          `json:"version"`
 	Summary         string         `json:"summary"`

@@ -317,7 +317,8 @@ export function createReportTranslator(language: string) {
 function createTranslator(language: string, timezone: string) {
   const locale = language.trim();
   const { isEn, tr, lookup } = createReportTranslator(locale);
-  const toolsetsDict = isEn ? enToolsets : /^zh-TW\b/i.test(locale) ? zhTwToolsets : zhToolsets;
+  const isTraditional = /^zh-TW\b/i.test(locale);
+  const toolsetsDict = isEn ? enToolsets : isTraditional ? zhTwToolsets : zhToolsets;
   const invDict = isEn ? enInvestigate : zhInvestigate;
 
   const resolveLabel = (key?: string, fallback?: string, params?: Record<string, unknown>): string => {
@@ -381,7 +382,7 @@ function createTranslator(language: string, timezone: string) {
     return lookup(`doc.classifications.${lower}`) ?? tr('table.values.unknown');
   };
 
-  return { isEn, tr, resolveLabel, toolLabel, evidenceStateLabel, statusLabel, classificationLabel };
+  return { isEn, isTraditional, tr, resolveLabel, toolLabel, evidenceStateLabel, statusLabel, classificationLabel };
 }
 
 function formatNum(value: number, isEn: boolean, opts?: Intl.NumberFormatOptions): string {
@@ -393,7 +394,7 @@ function formatNum(value: number, isEn: boolean, opts?: Intl.NumberFormatOptions
   return value < 0 ? `${MINUS}${formatted}` : formatted;
 }
 
-function formatDurationSec(seconds: number, isEn: boolean): string {
+function formatDurationSec(seconds: number, isEn: boolean, isTraditional = false): string {
   const abs = Math.abs(seconds);
   const sign = seconds < 0 ? MINUS : '';
   if (abs === 0) return '0 s';
@@ -411,12 +412,13 @@ function formatDurationSec(seconds: number, isEn: boolean): string {
   const secs = rounded % 60;
   if (mins < 60) {
     if (isEn) return secs > 0 ? `${sign}${mins} min ${secs} s` : `${sign}${mins} min`;
-    return secs > 0 ? `${sign}${mins} 分 ${secs} 秒` : `${sign}${mins} 分钟`;
+    return secs > 0 ? `${sign}${mins} 分 ${secs} 秒` : `${sign}${mins} ${isTraditional ? '分鐘' : '分钟'}`;
   }
   const hours = Math.floor(mins / 60);
   const remMins = mins % 60;
   if (isEn) return remMins > 0 ? `${sign}${hours} h ${remMins} min` : `${sign}${hours} h`;
-  return remMins > 0 ? `${sign}${hours} 小时 ${remMins} 分` : `${sign}${hours} 小时`;
+  const hour = isTraditional ? '小時' : '小时';
+  return remMins > 0 ? `${sign}${hours} ${hour} ${remMins} 分` : `${sign}${hours} ${hour}`;
 }
 
 function formatDocMetric(value: unknown, unit: string | undefined, isEn: boolean, empty = '—'): string {
@@ -665,6 +667,17 @@ function localizeBlocksPure(
           }),
         };
       }
+    } else if (block.type === 'kv' && block.key === 'impact' && data) {
+      const kv = data as KvBlockData;
+      data = { ...kv, pairs: kv.pairs?.map(pair => {
+        const field = pair.field;
+        if (!field || !['episode_number', 'episode_count', 'incident_span_seconds'].includes(field.pick)) return pair;
+        const key = t.resolveLabel(pair.label_key, pair.key);
+        const localized = field.pick === 'incident_span_seconds' && typeof field.value === 'number'
+          ? { ...field, value: formatDurationSec(field.value, t.isEn, t.isTraditional) }
+          : field;
+        return { ...pair, key, label_key: undefined, field: localized };
+      }) };
     } else if ((block.type === 'chart' || block.type === 'sparkline') && data) {
       const chart = data as ChartBlockData;
       if (chart.series?.some(s => s.label_key)) {
@@ -986,7 +999,9 @@ function buildKpis(
       if (item.pick === 'metric_threshold' && items.some(i => i.pick === 'metric_peak')) continue;
       const missing = item.state === 'missing' || item.value === null || item.value === undefined;
       const label = item.label || block.title || t.tr('blocks.defaultTitle.stats');
-      const value = missing ? '—' : formatDocMetric(item.value, item.unit, t.isEn);
+      const value = missing ? '—' : POSTMORTEM_TIMING_PICKS.has(item.pick) && typeof item.value === 'number'
+        ? formatDurationSec(item.value, t.isEn, t.isTraditional)
+        : formatDocMetric(item.value, item.unit, t.isEn);
       let compare = t.tr('doc.kpi.compareNone');
       let tone = kpiToneFromField(item);
       if (missing) {

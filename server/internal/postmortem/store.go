@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -16,12 +17,12 @@ type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-const columns = `id, incident_id, status, version, summary, services, timeline, root_cause, lessons, action_items, ai_fields,
+const columns = `id, incident_id, episode_id, status, version, summary, services, timeline, root_cause, lessons, action_items, ai_fields,
 	created_by_name, created_at, updated_by_name, updated_at, confirmed_by_name, confirmed_at`
 
 func scan(row pgx.Row) (Postmortem, error) {
 	var p Postmortem
-	err := row.Scan(&p.ID, &p.IncidentID, &p.Status, &p.Version, &p.Summary, &p.Services, &p.Timeline, &p.RootCause, &p.Lessons, &p.ActionItems, &p.AIFields,
+	err := row.Scan(&p.ID, &p.IncidentID, &p.EpisodeID, &p.Status, &p.Version, &p.Summary, &p.Services, &p.Timeline, &p.RootCause, &p.Lessons, &p.ActionItems, &p.AIFields,
 		&p.CreatedByName, &p.CreatedAt, &p.UpdatedByName, &p.UpdatedAt, &p.ConfirmedByName, &p.ConfirmedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, errNotFound
@@ -57,10 +58,31 @@ func lock(ctx context.Context, tx pgx.Tx, id int64) (Postmortem, error) {
 	return scan(tx.QueryRow(ctx, `SELECT `+columns+` FROM postmortems WHERE id = $1 FOR UPDATE`, id))
 }
 
-func insert(ctx context.Context, tx pgx.Tx, incidentID int64, services []string, timeline []TimelineItem, by string) (Postmortem, error) {
+func insert(ctx context.Context, tx pgx.Tx, incidentID int64, episodeID *int64, services []string, timeline []TimelineItem, by string) (Postmortem, error) {
 	return scan(tx.QueryRow(ctx,
-		`INSERT INTO postmortems (incident_id, services, timeline, created_by_name, updated_by_name)
-		 VALUES ($1, $2, $3, $4, $4) RETURNING `+columns, incidentID, services, timeline, by))
+		`INSERT INTO postmortems (incident_id, episode_id, services, timeline, created_by_name, updated_by_name)
+		 VALUES ($1, $2, $3, $4, $5, $5) RETURNING `+columns, incidentID, episodeID, services, timeline, by))
+}
+
+type episode struct {
+	ID          int64
+	StartedAt   time.Time
+	EndedAt     *time.Time
+	RecoveredAt *time.Time
+}
+
+func readEpisodes(ctx context.Context, db querier, incidentID int64) ([]episode, error) {
+	// A manual end can also be a closure. A subsequent reopen proves the previous round resolved,
+	// and the incident's resolution flag tells the two cases apart for the latest round.
+	rows, err := db.Query(ctx, `SELECT e.id, e.started_at, e.ended_at,
+		CASE WHEN e.ended_by = 'alert' OR (e.ended_by = 'manual' AND
+			(e.id < max(e.id) OVER () OR i.resolved_at IS NOT NULL)) THEN e.ended_at END
+		FROM incident_episodes e JOIN incidents i ON i.id = e.incident_id
+		WHERE e.incident_id = $1 ORDER BY e.id`, incidentID)
+	if err != nil {
+		return nil, fmt.Errorf("read postmortem episodes: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[episode])
 }
 
 func update(ctx context.Context, tx pgx.Tx, id int64, e Editable, by string) (Postmortem, error) {

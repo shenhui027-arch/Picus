@@ -318,7 +318,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
               ) : (
                 <p className="m-0 text-[13px] text-dim">{t('impact.noServices')}</p>
               )}
-              <ImpactFacts impact={view.impact} durations={view.durations} timezone={timezone} />
+              {view.durations && <ImpactFacts durations={view.durations} timezone={timezone} />}
             </div>
           </Panel>
           <Panel title={t('fields.disposal')}>

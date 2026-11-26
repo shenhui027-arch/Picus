@@ -132,7 +132,7 @@ func TestDurations(t *testing.T) {
 			DurationSeconds: sec(1), DurationFrom: "detected", RecoverSeconds: sec(1),
 		}},
 	} {
-		got := durations(c.timeline, started, c.resolved)
+		got := durations(c.timeline, started, c.resolved, time.Time{})
 		if !equalDurations(got, c.want) {
 			t.Errorf("%s:\n got %s\nwant %s", c.name, showDurations(got), showDurations(c.want))
 		}

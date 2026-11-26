@@ -44,8 +44,6 @@
     "services": "受影響的服務",
     "addService": "新增受影響的服務",
     "noServices": "沒有記錄受影響的服務",
-    "started": "開始",
-    "ended": "結束",
     "duration": "持續"
   },
   "timeline": {
@@ -135,9 +133,14 @@
     "none": "未標註"
   },
   "durations": {
-    "duration": "持續時長",
-    "detect": "發現用時",
-    "recover": "恢復用時",
+    "started": "本輪告警",
+    "recovered": "本輪恢復",
+    "duration": "本輪持續時長",
+    "detect": "本輪發現用時",
+    "recover": "本輪恢復用時",
+    "episodeNumber": "復盤輪次",
+    "episodeCount": "發生輪數",
+    "incidentSpan": "首次告警至最終恢復",
     "fromOnset": "自異常開始",
     "fromDetected": "自告警觸發",
     "unavailable": "缺少可靠的時間點"

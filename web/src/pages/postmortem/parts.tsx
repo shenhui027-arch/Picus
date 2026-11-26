@@ -2,7 +2,7 @@ import { CheckCircle2, Circle, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { formatDateTime, formatDuration } from '../../lib/format';
+import { formatDateTime } from '../../lib/format';
 import {
   Badge,
   Button,
@@ -22,6 +22,7 @@ import { StatusBadge, useActionName } from '../actions/parts';
 import type { RequestStatus } from '../actions/api';
 import { formatTime } from '../incidents/time';
 import { isActionItemOverdue } from '../reports/blocks/postmortemTables';
+import { formatMetricValue } from '../reports/format';
 import { RunStatusBadge } from '../workflows/parts';
 import type { RunStatus } from '../workflows/api';
 import {
@@ -325,14 +326,12 @@ export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, 
   );
 }
 
-/** Start, end and event-scoped durations (total duration, time to detect, time to recover). */
+/** Timings for the reviewed round and the span of the incident as a whole. */
 export function ImpactFacts({
-  impact,
   durations,
   timezone,
 }: {
-  impact: PostmortemView['impact'];
-  durations?: PostmortemView['durations'];
+  durations: NonNullable<PostmortemView['durations']>;
   timezone: string | undefined;
 }) {
   const { t } = useTranslation('postmortem');
@@ -342,49 +341,39 @@ export function ImpactFacts({
     ) : (
       <span className="text-dim">—</span>
     );
-  const totalSeconds = durations ? durations.duration_seconds : impact.duration_seconds;
-  const detectSeconds = durations ? durations.detect_seconds : null;
-  const recoverSeconds = durations ? durations.recover_seconds : null;
+  const timing = (seconds: number | null) => seconds === null
+    ? <span className="text-dim">{t('durations.unavailable')}</span>
+    : formatMetricValue(seconds, 's');
   const durationOrigin =
-    durations?.duration_from === 'onset'
+    durations.duration_from === 'onset'
       ? t('durations.fromOnset')
-      : durations?.duration_from === 'detected'
+      : durations.duration_from === 'detected'
         ? t('durations.fromDetected')
         : '';
 
   return (
     <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-5 gap-y-1.5 text-[13px]">
-      <dt className="text-muted">{t('impact.started')}</dt>
-      <dd className="m-0 tabular-nums">{when(impact.started_at || null)}</dd>
-      <dt className="text-muted">{t('impact.ended')}</dt>
-      <dd className="m-0 tabular-nums">{when(impact.ended_at)}</dd>
+      <dt className="text-muted">{t('durations.started')}</dt>
+      <dd className="m-0 tabular-nums">{when(durations.episode_number > 0 ? durations.detected_at : null)}</dd>
+      <dt className="text-muted">{t('durations.recovered')}</dt>
+      <dd className="m-0 tabular-nums">{when(durations.recovered_at)}</dd>
       <dt className="text-muted">{t('durations.duration')}</dt>
       <dd className="m-0 tabular-nums">
-        {totalSeconds === null ? (
-          <span className="text-dim">{t('durations.unavailable')}</span>
-        ) : (
-          <span>
-            {formatDuration(totalSeconds * 1000)}
-            {durationOrigin && <span className="ml-1.5 text-xs text-dim">{durationOrigin}</span>}
-          </span>
-        )}
+        {timing(durations.duration_seconds)}
+        {durationOrigin && <span className="ml-1.5 text-xs text-dim">{durationOrigin}</span>}
       </dd>
       <dt className="text-muted">{t('durations.detect')}</dt>
-      <dd className="m-0 tabular-nums">
-        {detectSeconds === null ? (
-          <span className="text-dim">{t('durations.unavailable')}</span>
-        ) : (
-          formatDuration(detectSeconds * 1000)
-        )}
-      </dd>
+      <dd className="m-0 tabular-nums">{timing(durations.detect_seconds)}</dd>
       <dt className="text-muted">{t('durations.recover')}</dt>
-      <dd className="m-0 tabular-nums">
-        {recoverSeconds === null ? (
-          <span className="text-dim">{t('durations.unavailable')}</span>
-        ) : (
-          formatDuration(recoverSeconds * 1000)
-        )}
-      </dd>
+      <dd className="m-0 tabular-nums">{timing(durations.recover_seconds)}</dd>
+      {durations.episode_number > 0 && <>
+        <dt className="text-muted">{t('durations.episodeNumber')}</dt>
+        <dd className="m-0 tabular-nums">{durations.episode_number}</dd>
+      </>}
+      <dt className="text-muted">{t('durations.episodeCount')}</dt>
+      <dd className="m-0 tabular-nums">{durations.episode_count}</dd>
+      <dt className="text-muted">{t('durations.incidentSpan')}</dt>
+      <dd className="m-0 tabular-nums">{timing(durations.incident_span_seconds)}</dd>
     </dl>
   );
 }
