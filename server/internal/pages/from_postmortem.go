@@ -102,7 +102,7 @@ func PostmortemRefs(postmortemID int64) (main, actions, disposal string) {
 
 // PostmortemSources builds the page's own sources from saved facts, masked like native sources.
 //
-// TODO(codex): return the three sources named by PostmortemRefs, each with SourceType
+// return the three sources named by PostmortemRefs, each with SourceType
 // "postmortem", SourceID p.PostmortemID, MinRole "viewer", State "ok", and Result the JSON below
 // passed through redact.String (as ReadNativeSource does) — never unmasked text:
 //
@@ -257,7 +257,7 @@ func postmortemTimeline(timeline []PostmortemEvent) []PostmortemEvent {
 // incident-postmortem template. Blocks from the investigation are not here: MergeInvestigation
 // adds them to the resolved snapshot, because they are frozen data, not a document.
 //
-// TODO(codex): build Document{Header, Blocks} following templates_postmortem.go, in this order,
+// build Document{Header, Blocks} following templates_postmortem.go, in this order,
 // leaving out a block whose data is missing (never an empty placeholder):
 //
 //	header: Title by priority — the whole Summary when it fits headerTitleLimit, else its first
@@ -477,7 +477,7 @@ var investigationBlockKeys = struct{ Impact, RootCause, RuledOut, Appendix []str
 // MergeInvestigation splices the investigation page's frozen blocks into a resolved postmortem
 // snapshot, with the sources they cite, so access checks and the appendix still work.
 //
-// TODO(codex):
+//
 //   - nil inv: nothing.
 //   - Take inv blocks by investigationBlockKeys; insert Impact ones right after "metrics" (else
 //     after "summary"), RootCause ones right after "root_cause" (else before "disposal"), RuledOut
@@ -589,7 +589,7 @@ func MergeInvestigation(s *Snapshot, inv *Snapshot) (excluded, checksPassed int)
 // InvestigationPeak reads the alerting metric's peak and threshold from the investigation page's
 // frozen "metrics" block (items with picks metric_peak and metric_threshold).
 //
-// TODO(codex): find the block with Key "metrics" and Type "stats"; Data is decoded JSON
+// find the block with Key "metrics" and Type "stats"; Data is decoded JSON
 // (map[string]any with "items": []any of maps carrying "pick", "value", "unit", "label"). Return
 // nil unless the metric_peak item has a finite numeric value; Threshold from metric_threshold when
 // numeric; Metric from the peak item's label_params.metric or label (trim the " · " prefix);
@@ -633,7 +633,7 @@ func InvestigationPeak(inv Snapshot) *PostmortemPeak {
 // ApplyPostmortemHeader writes the cover and footer fields of a resolved postmortem snapshot
 // (§1.7 第 4 条、§7.1 状态标识、§8.2 封面元信息).
 //
-// TODO(codex):
+//
 //   - Review = ReviewDraft while p.Status is "draft", ReviewConfirmed when "confirmed".
 //   - FooterKey = PostmortemFooterKey while draft; "" when confirmed (the cover then shows
 //     "已确认 + 确认人与时间").

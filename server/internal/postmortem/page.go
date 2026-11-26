@@ -109,7 +109,7 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p *Postmortem, user
 
 // pageRef is the published page of a postmortem for the view; nil before its first publication.
 //
-// TODO(codex): nil, nil when m.pages == nil; else m.pages.PageOf(ctx, m.pool, "postmortem", id)
+// nil, nil when m.pages == nil; else m.pages.PageOf(ctx, m.pool, "postmortem", id)
 // and &PageRef{PageID, Version} when found.
 func (m *Module) pageRef(ctx context.Context, postmortemID int64) (*PageRef, error) {
 	if m.pages == nil {
@@ -124,7 +124,7 @@ func (m *Module) pageRef(ctx context.Context, postmortemID int64) (*PageRef, err
 
 // buildPage projects a postmortem and what surrounds it into the page's document and snapshot.
 //
-// TODO(codex):
+//
 //  1. facts := pageFacts(in); sources, err := pages.PostmortemSources(facts).
 //  2. doc := pages.FromPostmortem(facts, sources, language); checked, err := pages.Validate(doc, language)
 //     — keep the full text bodies for the snapshot and shorten only the versioned document when
