@@ -203,7 +203,7 @@ export async function downloadOfflineHtml(
   const doc = buildVersionExportDoc(data, lang);
   const chartSizes = new Map<string, { width: number; height?: number }>();
   if (layout === 'slides') {
-    const deck = buildDeck(doc, lang);
+    const deck = buildDeck(doc, lang, data.timezone);
     for (const page of deck.pages) {
       if (page.kind !== 'figure') continue;
       const isPair = page.figures.length >= 2;

@@ -300,4 +300,102 @@ describe('reportWord', () => {
     expect(visibleText).not.toMatch(/[\u4e00-\u9fff]/);
     expect([...entries.keys()].some(k => k.startsWith('word/media/'))).toBe(false);
   });
+
+  it('exports postmortem phase bar, key nodes, action item labels, disposal kinds, missing timing copy and draft footer on every Word page', async () => {
+    const t0 = Date.parse('2026-11-25T13:45:00Z');
+    const pmSnap: PageSnapshot = {
+      timezone: 'Asia/Shanghai',
+      header: {
+        title: '账务主库连接池阻塞复盘',
+        summary: '连接池耗尽造成交易网关 P99 升至 3.42 s。',
+        review: 'draft',
+        footer_key: 'doc.cover.postmortemDraft',
+        ...({
+          status: 'draft',
+          object: '交易网关',
+          report_no: 'PM-18',
+          generated_at: '2026-11-25T15:00:00Z',
+        } as Record<string, unknown>),
+      },
+      sources: [{ ref: 'postmortem:18', kind: 'postmortem', min_role: 'viewer', source_id: 18 }],
+      blocks: [
+        {
+          type: 'stats',
+          key: 'metrics',
+          width: 'one-third',
+          state: 'ok',
+          data: {
+            items: [
+              { label_key: 'pages.postmortem.duration', ref: 'postmortem:18', pick: 'duration_seconds', value: 600, unit: 's', state: 'ok' },
+              { label_key: 'pages.postmortem.detect', ref: 'postmortem:18', pick: 'detect_seconds', value: null, unit: 's', state: 'missing' },
+            ],
+          },
+        },
+        {
+          type: 'timeline',
+          key: 'timeline',
+          width: 'full',
+          state: 'ok',
+          data: {
+            events: [
+              { at: t0, kind: 'onset', phase: 'onset', source: 'alert', label: '慢查跃升' },
+              { at: t0 + 180_000, kind: 'alert', phase: 'detect', source: 'alert', label: '告警触发' },
+              { at: t0 + 360_000, kind: 'note', phase: 'mitigate', source: '', label: '人工切换流量' },
+              { at: t0 + 600_000, kind: 'recovery', phase: 'recover', source: 'system', label: '延迟恢复' },
+            ],
+          },
+        },
+        {
+          type: 'table',
+          key: 'disposal',
+          title_key: 'pages.postmortem.disposal',
+          width: 'full',
+          state: 'ok',
+          data: {
+            columns: [{ key: 'at' }, { key: 'kind' }, { key: 'title' }, { key: 'object' }, { key: 'status' }, { key: 'finished_at' }],
+            rows: [{ at: t0 + 300_000, kind: 'approval', title: '释放空闲连接', object: '账务主库', status: 'succeeded', finished_at: t0 + 420_000 }],
+          },
+        },
+        {
+          type: 'table',
+          key: 'action_items',
+          title_key: 'pages.postmortem.actionItems',
+          width: 'full',
+          state: 'ok',
+          data: {
+            columns: [{ key: 'text' }, { key: 'type' }, { key: 'owner' }, { key: 'due' }, { key: 'status' }],
+            rows: [{ text: '隔离离线任务连接池', type: '', owner: '平台运维', due: '2026-11-10', status: 'open' }],
+          },
+        },
+      ],
+    };
+
+    const doc = buildReportDoc(pmSnap, 'incident-postmortem', 'zh-CN', 'Asia/Shanghai');
+    const blob = await buildReportDocx(doc, {
+      language: 'zh-CN',
+      timezone: 'Asia/Shanghai',
+      renderFigure: async () => null,
+    });
+
+    const entries = await unpackDocxEntries(blob);
+    const decoder = new TextDecoder();
+    const documentXml = decoder.decode(entries.get('word/document.xml'));
+    const footerXmls = [...entries.entries()]
+      .filter(([name]) => /^word\/footer\d*\.xml$/.test(name))
+      .map(([, data]) => decoder.decode(data));
+
+    expect(footerXmls.length).toBeGreaterThanOrEqual(2);
+    for (const xml of footerXmls) {
+      expect(xml).toContain('复盘草稿，待人工确认');
+      expect(xml).toContain('PM-18');
+    }
+
+    expect(documentXml).toContain('草稿');
+    expect(documentXml).toContain('缺少可靠的时间点');
+    expect(documentXml).toContain('缺失');
+    expect(documentXml).toContain('补充记录');
+    expect(documentXml).toContain('审批动作');
+    expect(documentXml).toContain('未分类');
+    expect(documentXml).toContain('已逾期');
+  });
 });

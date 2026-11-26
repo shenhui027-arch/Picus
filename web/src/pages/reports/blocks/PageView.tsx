@@ -257,7 +257,7 @@ function BlockBody({
     case 'evidence':
       return <EvidenceBlock data={data as EvidenceBlockData} />;
     case 'table':
-      return <TableBlock data={data as TableBlockData} truncated={block.truncated} />;
+      return <TableBlock data={data as TableBlockData} blockKey={block.key} truncated={block.truncated} />;
     case 'ranking':
       return <RankingBlock data={data as RankingBlockData} />;
     case 'timeline':

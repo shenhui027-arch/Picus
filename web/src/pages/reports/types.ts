@@ -1,4 +1,4 @@
-export type PageKind = 'investigation' | 'inspection' | 'brief' | 'conversation';
+export type PageKind = 'investigation' | 'inspection' | 'brief' | 'conversation' | 'postmortem';
 export type PageTab = 'all' | PageKind;
 export type PageVisibility = 'private' | 'platform';
 export type BlockWidth = 'full' | 'half' | 'two-thirds' | 'one-third';
@@ -111,6 +111,11 @@ export interface SnapshotWarning {
   hint?: string;
 }
 
+export interface RelatedPage {
+  kind: 'investigation' | 'postmortem' | string;
+  page_id: number;
+}
+
 export interface ResolvedHeader {
   title: string;
   title_key?: string;
@@ -132,6 +137,9 @@ export interface ResolvedHeader {
   confirmed_by?: string;
   confirmed_at?: string;
   classification?: string;
+  review?: 'draft' | 'confirmed' | string;
+  footer_key?: string;
+  related?: RelatedPage[];
 }
 
 export interface ResolvedBlock {
@@ -197,6 +205,7 @@ export interface PageSummary {
   template_key?: string;
   template_title?: string;
   template_title_key?: string;
+  related?: RelatedPage[];
 }
 
 export interface GalleryResult {
@@ -452,6 +461,8 @@ export interface RankingBlockData {
 export interface TimelineEvent {
   at: number;
   kind: string;
+  phase?: 'onset' | 'detect' | 'diagnose' | 'mitigate' | 'recover' | 'review' | string;
+  source?: string;
   label?: string;
   label_key?: string;
   label_params?: Record<string, unknown>;

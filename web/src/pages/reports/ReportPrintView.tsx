@@ -75,7 +75,7 @@ export function ReportPrintView({
     if (!exportData || layout !== 'slides') return sizes;
     const lang = exportData.language || i18n.resolvedLanguage || i18n.language || 'zh-CN';
     const doc = buildVersionExportDoc(exportData, lang);
-    const deck = buildDeck(doc, lang);
+    const deck = buildDeck(doc, lang, exportData.timezone);
     for (const page of deck.pages) {
       if (page.kind !== 'figure') continue;
       const isPair = page.figures.length >= 2;

@@ -593,7 +593,7 @@ it('renders the filtered gallery page and links a report to both its snapshot an
   };
   client.setQueryData<GalleryResult>(['pages', 'gallery', { tab: 'investigation', q: 'api', mine: true, page: 2 }], {
     items: [item],
-    counts: { all: 25, investigation: 25, inspection: 0, brief: 0, conversation: 0 },
+    counts: { all: 25, investigation: 25, inspection: 0, brief: 0, conversation: 0, postmortem: 0 },
     total: 25,
     page: 2,
     page_size: 24,

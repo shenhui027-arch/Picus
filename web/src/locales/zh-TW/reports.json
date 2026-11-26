@@ -284,6 +284,15 @@
         "act2Owner": "平台維運",
         "act3Text": "在閘道器層增加慢節點自動摘除與半開探測",
         "act3Owner": "基礎設施組"
+      },
+      "postmortem": {
+        "evDiagnose": "定位到賬務主庫連線池阻塞",
+        "evManual": "值班人工核對下游佇列清空",
+        "disposalLimitPool": "下調批次對賬併發度並釋放空閒連線",
+        "disposalVerifyWorkflow": "核心鏈路撥測複檢工作流",
+        "actionDetect": "增加慢查詢佔比與連線池等待時長閾值告警",
+        "actionDone": "梳理批處理作業與線上交易隔離規範",
+        "lessonsBody": "離線批處理與線上核心庫應實現連線池隔離；跨服務降級開關需定期在低峰期演練。"
       }
     },
     "notes": {
@@ -708,7 +717,10 @@
       "alert": "告警記錄",
       "change": "變更記錄",
       "tcp_info": "TCP 探測",
-      "disk_usage": "磁碟佔用"
+      "disk_usage": "磁碟佔用",
+      "postmortem": "事件復盤",
+      "postmortem_actions": "復盤改進措施",
+      "postmortem_disposal": "復盤處置記錄"
     },
     "counts": {
       "series": "{{value}} 條指標序列",
@@ -760,7 +772,16 @@
       "accepted": "已接受",
       "ignored": "已忽略",
       "draft": "草稿",
-      "done": "已完成"
+      "done": "已完成",
+      "pending": "待處理",
+      "approved": "已批准",
+      "running": "執行中",
+      "succeeded": "已成功",
+      "failed": "已失敗",
+      "cancelled": "已取消",
+      "canceled": "已取消",
+      "expired": "已過期",
+      "completed": "已完成"
     },
     "checks": {
       "disk": "磁碟容量",
@@ -1123,12 +1144,17 @@
         "process": "流程"
       },
       "noActionType": "未分類",
+      "overdue": "已逾期",
+      "phaseMissing": "缺失",
+      "keyNodesTitle": "關鍵節點",
       "disposalKinds": {
         "approval": "審批動作",
         "workflow": "工作流"
       },
       "columns": {
         "at": "時間",
+        "event": "事件",
+        "source": "來源",
         "kind": "類型",
         "title": "動作",
         "object": "物件",

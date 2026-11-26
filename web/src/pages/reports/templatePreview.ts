@@ -174,6 +174,243 @@ export function sampleDataForBlock(tplKey: string, blk: TemplateBlock, t?: TFunc
 
   switch (k) {
     /* ---------- 1. Incident templates ---------- */
+    case 'incident-postmortem:summary':
+      return {
+        tone: 'info',
+        points: [
+          tr('templates.samples.items.rcaPoint1', '账务主库连接池耗尽，引发结算核心超时并拖慢交易网关（P99 升至 3.42 s）。'),
+        ],
+      };
+    case 'incident-postmortem:metrics':
+      return {
+        items: [
+          {
+            label: tr('pages.postmortem.duration', '持续时长'),
+            label_key: 'pages.postmortem.duration',
+            ref: 'postmortem:sample',
+            pick: 'duration_seconds',
+            value: 840,
+            unit: 's',
+            state: 'ok',
+          },
+          {
+            label: tr('pages.postmortem.peak', '峰值'),
+            label_key: 'pages.postmortem.peak',
+            ref: 'postmortem:sample',
+            pick: 'metric_peak',
+            value: 3.42,
+            unit: 's',
+            polarity: 'lower_better',
+            compare: makeCompare('threshold', 0.5, 2.92, 's', 'bad'),
+            state: 'ok',
+          },
+          {
+            label: tr('pages.postmortem.detect', '发现用时'),
+            label_key: 'pages.postmortem.detect',
+            ref: 'postmortem:sample',
+            pick: 'detect_seconds',
+            value: 240,
+            unit: 's',
+            state: 'ok',
+          },
+          {
+            label: tr('pages.postmortem.recover', '恢复用时'),
+            label_key: 'pages.postmortem.recover',
+            ref: 'postmortem:sample',
+            pick: 'recover_seconds',
+            value: 600,
+            unit: 's',
+            state: 'ok',
+          },
+        ],
+      };
+    case 'incident-postmortem:metric-1':
+    case 'incident-postmortem:metric-2':
+    case 'incident-postmortem:metric-3':
+      return {
+        kind: 'line',
+        unit: k.endsWith('2') ? 'ratio' : 'ms',
+        threshold: k.endsWith('2')
+          ? makeField(tr('kpiCompare.threshold', '阈值'), 0.01, 'ratio')
+          : makeField(tr('kpiCompare.threshold', '阈值'), 500, 'ms'),
+        series: [
+          {
+            label: tr('templates.samples.objects.tradeGw', '交易网关'),
+            unit: k.endsWith('2') ? 'ratio' : 'ms',
+            points: k.endsWith('2')
+              ? [
+                  [tsAt(0), 0.002],
+                  [tsAt(4), 0.068],
+                  [tsAt(9), 0.018],
+                  [tsAt(14), 0.003],
+                ]
+              : [
+                  [tsAt(0), 140],
+                  [tsAt(4), 3420],
+                  [tsAt(9), 620],
+                  [tsAt(14), 165],
+                ],
+          },
+        ],
+      };
+    case 'incident-postmortem:impact':
+      return {
+        pairs: [
+          { label_key: 'pages.postmortem.object', text: tr('templates.samples.objects.tradeGw', '交易网关') },
+          { label_key: 'pages.postmortem.severity', text: 'P1' },
+          {
+            label_key: 'pages.postmortem.services',
+            text: `${tr('templates.samples.objects.tradeGw', '交易网关')}、${tr('templates.samples.objects.settleCore', '结算核心')}、${tr('templates.samples.objects.ledgerDb', '账务主库')}`,
+          },
+          { label_key: 'pages.postmortem.serviceCount', field: makeField(tr('pages.postmortem.serviceCount', '受影响服务数'), 3, 'count') },
+        ],
+      };
+    case 'incident-postmortem:timeline':
+      return {
+        events: [
+          { at: tsAt(0), kind: 'onset', phase: 'onset', source: 'alert', label: tr('templates.samples.items.rcaOnset', '账务主库慢查占比跃升') },
+          { at: tsAt(4), kind: 'alert', phase: 'detect', source: 'alert', label: tr('templates.samples.items.rcaAlert', '交易网关 5xx 告警触发') },
+          { at: tsAt(6), kind: 'diagnose', phase: 'diagnose', source: 'investigation', label: tr('templates.samples.postmortem.evDiagnose', '定位到账务主库连接池阻塞') },
+          { at: tsAt(9), kind: 'mitigate', phase: 'mitigate', source: 'approval', label: tr('templates.samples.items.rcaMitigate', '限流降级生效，连接释放') },
+          { at: tsAt(12), kind: 'note', phase: 'mitigate', source: '', label: tr('templates.samples.postmortem.evManual', '值班人工核对下游队列清空') },
+          { at: tsAt(14), kind: 'recovery', phase: 'recover', source: 'system', label: tr('templates.samples.items.rcaResolved', 'P99 回落至 180 ms 以内') },
+        ],
+      };
+    case 'incident-postmortem:root_cause':
+      return {
+        body: tr('templates.samples.items.rcaContext', '故障发生前 12 分钟完成一轮批量对账任务调度，并发查询占用大量长连接，叠加定时清理未释放触发排队。'),
+      };
+    case 'incident-postmortem:topology':
+      return {
+        center: tr('templates.samples.objects.settleCore', '结算核心'),
+        nodes: [
+          { id: 'gw', name: tr('templates.samples.objects.tradeGw', '交易网关'), kind: 'service', status: 'warn' },
+          { id: 'settle', name: tr('templates.samples.objects.settleCore', '结算核心'), kind: 'service', status: 'bad', highlight: true },
+          { id: 'db', name: tr('templates.samples.objects.ledgerDb', '账务主库'), kind: 'datastore', status: 'bad' },
+          { id: 'cache', name: tr('templates.samples.objects.reconCache', '对账缓存'), kind: 'cache', status: 'ok' },
+        ],
+        edges: [
+          { from: 'gw', to: 'settle', state: 'bad' },
+          { from: 'settle', to: 'db', state: 'bad' },
+          { from: 'settle', to: 'cache', state: 'ok' },
+        ],
+      };
+    case 'incident-postmortem:evidence':
+      return {
+        rows: [
+          { ref: 'E1', tool: 'query_promql', state: 'abnormal', finding: tr('templates.samples.items.rcaEvid1', '连接池活跃数 200/200，等待 68') },
+          { ref: 'E2', tool: 'get_trace', state: 'abnormal', finding: tr('templates.samples.items.rcaEvid2', '账务写入阶段耗时 3.12 s') },
+          { ref: 'E3', tool: 'query_logql', state: 'normal', finding: tr('templates.samples.items.rcaEvid3', '缓存节点无异常错误日志') },
+        ],
+      };
+    case 'incident-postmortem:candidates':
+      return {
+        items: [
+          {
+            object: `${tr('templates.samples.objects.ledgerDb', '账务主库')} · ${tr('templates.samples.items.connPool', '连接池')}`,
+            kind: 'datastore',
+            bar: 0.91,
+            status: 'adopted',
+            reason: tr('templates.samples.items.reasonLockWait', '锁等待队列积压'),
+          },
+          {
+            object: `${tr('templates.samples.objects.reconCache', '对账缓存')} · ${tr('templates.samples.items.clusterLabel', '集群')}`,
+            kind: 'cache',
+            bar: 0.14,
+            status: 'excluded',
+            reason: tr('templates.samples.items.reasonCacheNormal', '命中率与延迟平稳'),
+          },
+        ],
+      };
+    case 'incident-postmortem:verification':
+      return {
+        items: [
+          { text: tr('templates.samples.items.verifyCpu', '主库所在宿主机 CPU 与磁盘 I/O 低于 45%'), result: 'pass' },
+          { text: tr('templates.samples.items.verifyCache', '对账缓存命中率维持 99.1%'), result: 'pass' },
+        ],
+      };
+    case 'incident-postmortem:disposal':
+      return {
+        columns: [
+          { key: 'at' },
+          { key: 'kind' },
+          { key: 'title' },
+          { key: 'object' },
+          { key: 'status' },
+          { key: 'finished_at' },
+        ],
+        rows: [
+          {
+            at: tsAt(8),
+            kind: 'approval',
+            title: tr('templates.samples.postmortem.disposalLimitPool', '下调批量对账并发度并释放空闲连接'),
+            object: tr('templates.samples.objects.ledgerDb', '账务主库'),
+            status: 'succeeded',
+            finished_at: tsAt(10),
+          },
+          {
+            at: tsAt(11),
+            kind: 'workflow',
+            title: tr('templates.samples.postmortem.disposalVerifyWorkflow', '核心链路拨测复检工作流'),
+            object: tr('templates.samples.objects.tradeGw', '交易网关'),
+            status: 'succeeded',
+            finished_at: tsAt(13),
+          },
+        ],
+      };
+    case 'incident-postmortem:action_items':
+      return {
+        columns: [
+          { key: 'text' },
+          { key: 'type' },
+          { key: 'owner' },
+          { key: 'due' },
+          { key: 'status' },
+        ],
+        rows: [
+          {
+            text: tr('templates.samples.monthly.act1Text', '为下游访问链路补充连接池上限告警与熔断降级'),
+            type: 'prevent',
+            owner: tr('templates.samples.monthly.act1Owner', '值班研发'),
+            due: '2026-11-10',
+            status: 'open',
+          },
+          {
+            text: tr('templates.samples.postmortem.actionDetect', '增加慢查询占比与连接池等待时长阈值告警'),
+            type: 'detect',
+            owner: tr('templates.samples.monthly.act2Owner', '平台运维'),
+            due: '2027-01-15',
+            status: 'open',
+          },
+          {
+            text: tr('templates.samples.postmortem.actionDone', '梳理批处理作业与在线交易隔离规范'),
+            type: '',
+            owner: tr('templates.samples.monthly.act3Owner', '基础设施组'),
+            due: '2026-11-20',
+            status: 'done',
+          },
+        ],
+      };
+    case 'incident-postmortem:lessons':
+      return {
+        body: tr('templates.samples.postmortem.lessonsBody', '离线批处理与在线核心库应物理或连接池隔离；跨服务降级开关需定期在低峰期演练。'),
+      };
+    case 'incident-postmortem:gaps':
+      return {
+        items: [
+          { text: tr('templates.samples.items.rcaGap1', '下游外部回调通道缺少独立延迟采样'), result: 'unknown' },
+        ],
+      };
+    case 'incident-postmortem:process':
+      return {
+        items: [
+          makeField(tr('pages.stats.evidence', '依据'), 16, 'count', { polarity: 'neutral' }),
+          makeField(tr('pages.stats.gaps', '缺口'), 1, 'count', { polarity: 'lower_better' }),
+          makeField(tr('pages.stats.checks', '核验'), 2, 'count', { polarity: 'higher_better' }),
+          makeField(tr('pages.stats.duration', '用时'), 98, 's', { polarity: 'lower_better' }),
+        ],
+      };
+
     case 'rca-investigation:conclusion':
       return {
         tone: 'bad',

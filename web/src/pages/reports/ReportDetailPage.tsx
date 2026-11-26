@@ -332,7 +332,7 @@ export function ReportDetailPage() {
               </div>
             )}
 
-            {page && page.kind === 'investigation' && hasOrigin && (
+            {page && (page.kind === 'investigation' || page.kind === 'postmortem') && hasOrigin && (
               <Link
                 to={page.open_path}
                 className={buttonClass({ variant: 'secondary', size: 'sm' })}
@@ -488,6 +488,24 @@ export function ReportDetailPage() {
               <Badge tone="neutral">
                 {t(`kinds.${page.kind}`, { defaultValue: page.kind })}
               </Badge>
+              {page.snapshot.header.review === 'draft' && (
+                <Badge tone="warn">{t('doc.cover.review.draft')}</Badge>
+              )}
+              {page.snapshot.header.review === 'confirmed' && (
+                <Badge tone="ok">{t('doc.cover.review.confirmed')}</Badge>
+              )}
+              {(page.snapshot.header.related ?? []).map(rel => (
+                <Link
+                  key={`${rel.kind}-${rel.page_id}`}
+                  to={`/reports/${rel.page_id}`}
+                  className="inline-flex items-center gap-1 font-medium text-accent-fg hover:underline"
+                >
+                  <ExternalLink size={12} aria-hidden />
+                  <span>
+                    {t(rel.kind === 'investigation' ? 'doc.cover.relatedInvestigation' : 'doc.cover.relatedPostmortem')}
+                  </span>
+                </Link>
+              ))}
               <ReportLanguageBadge language={page.language} variant="detail" />
               <span data-export-hide="" className="inline-flex items-center gap-1 text-dim print:hidden">
                 {page.visibility === 'platform' ? (
@@ -588,6 +606,15 @@ export function ReportDetailPage() {
                   {t('detail.backToLatest')}
                 </Link>
               </div>
+            </div>
+          )}
+
+          {page.snapshot.header.review === 'draft' && page.snapshot.header.footer_key && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn/35 bg-warn-soft/35 px-3.5 py-2 text-xs text-warn"
+            >
+              <span>{t(page.snapshot.header.footer_key, { defaultValue: t('doc.cover.aiUnconfirmed') })}</span>
             </div>
           )}
 

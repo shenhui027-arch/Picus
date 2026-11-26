@@ -62,6 +62,7 @@ type TimeWindow = 'all' | '24h' | '7d' | '30d';
 const validTabs: GalleryTab[] = [
   'all',
   'investigation',
+  'postmortem',
   'inspection',
   'brief',
   'conversation',
@@ -97,7 +98,12 @@ function GalleryCard({
       : t('share.visibility.private');
   const statusLabel = item.status ? t(`table.values.${item.status}`, { defaultValue: '' }) : '';
   const statusTone =
-    item.status === 'awaiting_review' ? 'bg-warn' : item.status === 'confirmed' ? 'bg-ok' : 'bg-dim';
+    item.status === 'awaiting_review' || item.status === 'draft'
+      ? 'bg-warn'
+      : item.status === 'confirmed'
+        ? 'bg-ok'
+        : 'bg-dim';
+  const related = item.related ?? [];
 
   return (
     <article className={reportCardClass}>
@@ -135,6 +141,15 @@ function GalleryCard({
           <span className="shrink-0 whitespace-nowrap">
             <Ago at={item.updated_at} timezone={timezone} />
           </span>
+          {related.map(rel => (
+            <Link
+              key={`${rel.kind}-${rel.page_id}`}
+              to={`/reports/${rel.page_id}`}
+              className="truncate font-medium text-accent-fg hover:underline"
+            >
+              {t(rel.kind === 'investigation' ? 'doc.cover.relatedInvestigation' : 'doc.cover.relatedPostmortem')}
+            </Link>
+          ))}
           <Tooltip content={visLabel}>
             <span className="inline-flex shrink-0 items-center" aria-label={visLabel}>
               {item.visibility === 'platform' ? <Globe size={12} aria-hidden /> : <Lock size={12} aria-hidden />}
@@ -329,6 +344,7 @@ export function ReportsGalleryPage() {
   const tabItems: { value: GalleryTab; label: string; count?: number }[] = [
     { value: 'all', label: t('tabs.all'), count: counts?.all },
     { value: 'investigation', label: t('tabs.investigation'), count: counts?.investigation },
+    { value: 'postmortem', label: t('tabs.postmortem'), count: counts?.postmortem },
     { value: 'inspection', label: t('tabs.inspection'), count: counts?.inspection },
     { value: 'brief', label: t('tabs.brief'), count: counts?.brief },
     { value: 'conversation', label: t('tabs.conversation'), count: counts?.conversation },

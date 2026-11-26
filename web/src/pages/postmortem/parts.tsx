@@ -3,14 +3,37 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDateTime, formatDuration } from '../../lib/format';
-import { Badge, Button, IconButton, Input, Textarea, useLeaving } from '../../ui';
+import {
+  Badge,
+  Button,
+  IconButton,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Textarea,
+  useLeaving,
+  type Tone,
+} from '../../ui';
 import { cx } from '../../ui/cx';
 import { StatusBadge, useActionName } from '../actions/parts';
 import type { RequestStatus } from '../actions/api';
 import { formatTime } from '../incidents/time';
+import { isActionItemOverdue } from '../reports/blocks/postmortemTables';
 import { RunStatusBadge } from '../workflows/parts';
 import type { RunStatus } from '../workflows/api';
-import type { ActionItem, PostmortemStatus, PostmortemView, TimelineItem } from './api';
+import {
+  ACTION_ITEM_TYPES,
+  TIMELINE_PHASES,
+  type ActionItem,
+  type ActionItemType,
+  type PostmortemStatus,
+  type PostmortemView,
+  type TimelineItem,
+  type TimelinePhase,
+} from './api';
 import { fromFieldValue, toFieldValue } from './zone';
 
 /** Draft or confirmed. `named` says it is the postmortem's state, for places outside the postmortem (the incident list). */
@@ -61,9 +84,20 @@ export function LongText({ value, onChange, label, maxLength, disabled }: { valu
 
 export type Keyed<T> = T & { key: number };
 
+const NONE = '__none__';
+
+const PHASE_TONE: Record<TimelinePhase, Tone> = {
+  onset: 'warn',
+  detect: 'bad',
+  diagnose: 'accent',
+  mitigate: 'info',
+  recover: 'ok',
+  review: 'neutral',
+};
+
 const byTime = (a: { at: string }, b: { at: string }) => new Date(a.at).getTime() - new Date(b.at).getTime();
 
-/** The timeline, oldest first: each line's text can be changed or the line removed, and new lines added with their time. */
+/** The timeline, oldest first: each line's text and phase can be changed or the line removed, and new lines added with their time. */
 export function TimelineEditor({ items, onChange, editable, timezone, fresh, newKey }: {
   items: Keyed<TimelineItem>[];
   /** Takes a change to apply to the latest rows, so a removal that lands after its animation does not undo other edits. */
@@ -78,6 +112,7 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
   const zone = timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const leaving = useLeaving();
   const [when, setWhen] = useState(() => toFieldValue(Date.now(), zone));
+  const [phase, setPhase] = useState<TimelinePhase | ''>('');
   const [text, setText] = useState('');
   const sorted = [...items].sort(byTime).filter(item => !leaving.isHidden(item.key));
   const at = fromFieldValue(when, zone);
@@ -85,10 +120,12 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
     if (!at || !text.trim()) return;
     const key = newKey();
     fresh.add(key);
-    onChange(current => [...current, { key, at, text: text.trim() }]);
+    onChange(current => [...current, { key, at, text: text.trim(), ...(phase ? { phase } : {}) }]);
     setText('');
+    setPhase('');
   };
-  const set = (key: number, value: string) => onChange(current => current.map(item => (item.key === key ? { ...item, text: value } : item)));
+  const patch = (key: number, change: Partial<TimelineItem>) =>
+    onChange(current => current.map(item => (item.key === key ? { ...item, ...change } : item)));
   const times = sorted.map(item => formatTime(item.at, timezone));
   const timeWidth = times.some(time => time.length > 5) ? 'w-[84px]' : 'w-11';
 
@@ -101,17 +138,34 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
           return (
             <li
               key={item.key} {...row}
-              className={cx('group flex items-start gap-3 border-t border-panel-2 py-1.5 first:border-t-0', fresh.has(item.key) && 'ui-reveal', row.className)}
+              className={cx('group flex items-start gap-2.5 border-t border-panel-2 py-1.5 first:border-t-0', fresh.has(item.key) && 'ui-reveal', row.className)}
             >
               <time dateTime={item.at} title={formatDateTime(item.at, timezone)} className={`${timeWidth} shrink-0 pt-1.5 tabular-nums text-dim`}>{times[index]}</time>
               {item.omitted ? (
                 <span className="min-w-0 flex-1 pt-1.5 text-dim">{t('timeline.omitted', { count: item.omitted })}</span>
               ) : editable ? (
                 <>
+                  <Select
+                    value={item.phase || NONE}
+                    onValueChange={val => patch(item.key, { phase: val === NONE ? '' : (val as TimelinePhase) })}
+                  >
+                    <SelectTrigger
+                      aria-label={t('timeline.phase')}
+                      className="h-7 w-[92px] shrink-0 border-transparent bg-transparent px-2 text-xs hover:border-line-strong"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>{t('phases.none')}</SelectItem>
+                      {TIMELINE_PHASES.map(p => (
+                        <SelectItem key={p} value={p}>{t(`phases.${p}`)}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                   {item.actor && <span className="shrink-0 pt-1.5 text-muted">{item.actor}</span>}
                   <Input
                     value={item.text} maxLength={500} aria-label={t('timeline.textOf', { time: times[index] })} aria-invalid={item.text.trim() ? undefined : true}
-                    onChange={event => set(item.key, event.target.value)}
+                    onChange={event => patch(item.key, { text: event.target.value })}
                     className="flex-1 border-transparent bg-transparent hover:border-line-strong"
                   />
                   <IconButton
@@ -124,6 +178,11 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
                 </>
               ) : (
                 <span className="min-w-0 flex-1 whitespace-pre-wrap break-words pt-1.5">
+                  {item.phase && (
+                    <span className="mr-1.5 inline-flex align-middle">
+                      <Badge tone={PHASE_TONE[item.phase as TimelinePhase] ?? 'neutral'}>{t(`phases.${item.phase}`)}</Badge>
+                    </span>
+                  )}
                   {item.actor && <span className="mr-1.5 text-muted">{item.actor}</span>}
                   {item.text}
                   {item.truncated && <span className="ml-1 text-dim">{t('timeline.truncated')}</span>}
@@ -139,19 +198,32 @@ export function TimelineEditor({ items, onChange, editable, timezone, fresh, new
           onSubmit={event => { event.preventDefault(); add(); }}
         >
           <Input type="datetime-local" aria-label={t('timeline.newTime')} value={when} onChange={event => setWhen(event.target.value)} aria-invalid={at ? undefined : true} className="flex-none basis-[196px] tabular-nums" />
-          <Input aria-label={t('timeline.newText')} placeholder={t('timeline.newText')} value={text} maxLength={500} onChange={event => setText(event.target.value)} className="min-w-[200px] flex-1" />
+          <Select value={phase || NONE} onValueChange={val => setPhase(val === NONE ? '' : (val as TimelinePhase))}>
+            <SelectTrigger aria-label={t('timeline.phase')} className="w-[100px] flex-none">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NONE}>{t('phases.none')}</SelectItem>
+              {TIMELINE_PHASES.map(p => (
+                <SelectItem key={p} value={p}>{t(`phases.${p}`)}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Input aria-label={t('timeline.newText')} placeholder={t('timeline.newText')} value={text} maxLength={500} onChange={event => setText(event.target.value)} className="min-w-[180px] flex-1" />
           <Button type="submit" size="sm" disabled={!at || !text.trim()}><Plus size={14} aria-hidden />{t('timeline.add')}</Button>
         </form>
       )}
+      <p className="m-0 mt-1.5 text-xs text-dim">{t('timeline.onsetHint')}</p>
     </div>
   );
 }
 
-/** Follow-up work: a line, who owns it, and whether it is done. A record only; nothing is scheduled from it. */
-export function ActionItemsEditor({ items, onChange, editable, fresh, newKey }: {
+/** Follow-up work: a line, type, who owns it, due date, and whether it is done. */
+export function ActionItemsEditor({ items, onChange, editable, timezone, fresh, newKey }: {
   items: Keyed<ActionItem>[];
   onChange: (update: (items: Keyed<ActionItem>[]) => Keyed<ActionItem>[]) => void;
   editable: boolean;
+  timezone?: string;
   fresh: Set<number>;
   newKey: () => number;
 }) {
@@ -162,7 +234,7 @@ export function ActionItemsEditor({ items, onChange, editable, fresh, newKey }: 
   const add = () => {
     const key = newKey();
     fresh.add(key);
-    onChange(current => [...current, { key, text: '', owner: '', status: 'open' }]);
+    onChange(current => [...current, { key, text: '', type: '', owner: '', due: '', status: 'open' }]);
     // The new row's text box takes the focus once it is on screen.
     requestAnimationFrame(() => document.querySelector<HTMLInputElement>(`[data-item="${key}"]`)?.focus());
   };
@@ -173,7 +245,9 @@ export function ActionItemsEditor({ items, onChange, editable, fresh, newKey }: 
       <ul className="m-0 flex list-none flex-col p-0">
         {shown.map(item => {
           const done = item.status === 'done';
+          const overdue = isActionItemOverdue(item.due, item.status, timezone);
           const row = leaving.rowProps(item.key);
+          const missingText = !item.text.trim() && Boolean(item.owner.trim() || item.type || item.due?.trim());
           const toggle = (
             <button
               type="button" aria-pressed={done} disabled={!editable} aria-label={done ? t('items.reopen') : t('items.markDone')}
@@ -184,21 +258,46 @@ export function ActionItemsEditor({ items, onChange, editable, fresh, newKey }: 
             </button>
           );
           return (
-            <li key={item.key} {...row} className={cx('group flex items-center gap-2 py-1', fresh.has(item.key) && 'ui-reveal', row.className)}>
+            <li key={item.key} {...row} className={cx('group flex flex-wrap items-center gap-2 py-1', fresh.has(item.key) && 'ui-reveal', row.className)}>
               {toggle}
               {editable ? (
                 <>
+                  <Select
+                    value={item.type || NONE}
+                    onValueChange={val => set(item.key, { type: val === NONE ? '' : (val as ActionItemType) })}
+                  >
+                    <SelectTrigger
+                      aria-label={t('items.type')}
+                      className="h-8 w-[108px] flex-none border-transparent bg-transparent px-2 text-xs hover:border-line-strong"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>{t('items.noType')}</SelectItem>
+                      {ACTION_ITEM_TYPES.map(tp => (
+                        <SelectItem key={tp} value={tp}>{t(`items.types.${tp}`)}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                   <Input
                     data-item={item.key} value={item.text} maxLength={500} aria-label={t('items.text')} placeholder={t('items.text')}
-                    aria-invalid={!item.text.trim() && item.owner.trim() ? true : undefined}
+                    aria-invalid={missingText ? true : undefined}
                     onChange={event => set(item.key, { text: event.target.value })}
-                    className={cx('flex-1 border-transparent bg-transparent hover:border-line-strong', done && 'text-muted line-through')}
+                    className={cx('min-w-[180px] flex-1 border-transparent bg-transparent hover:border-line-strong', done && 'text-muted line-through')}
                   />
                   <Input
                     value={item.owner} maxLength={100} aria-label={t('items.owner')} placeholder={t('items.owner')}
                     onChange={event => set(item.key, { owner: event.target.value })}
-                    className="flex-none basis-32 border-transparent bg-transparent hover:border-line-strong"
+                    className="w-28 flex-none border-transparent bg-transparent hover:border-line-strong"
                   />
+                  <Input
+                    type="date"
+                    value={item.due ?? ''}
+                    aria-label={t('items.due')}
+                    onChange={event => set(item.key, { due: event.target.value })}
+                    className="w-[138px] flex-none border-transparent bg-transparent tabular-nums hover:border-line-strong"
+                  />
+                  {overdue && <Badge tone="bad">{t('items.overdue')}</Badge>}
                   <IconButton
                     label={t('items.remove')} tone="danger" className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
                     onClick={() => leaving.leave(item.key, () => onChange(current => current.filter(other => other.key !== item.key)))}
@@ -208,8 +307,11 @@ export function ActionItemsEditor({ items, onChange, editable, fresh, newKey }: 
                 </>
               ) : (
                 <>
+                  <Badge tone="neutral">{item.type ? t(`items.types.${item.type}`) : t('items.noType')}</Badge>
                   <span className={cx('min-w-0 flex-1 break-words text-[13px]', done && 'text-muted line-through')}>{item.text}</span>
                   {item.owner && <span className="shrink-0 text-xs text-muted">{item.owner}</span>}
+                  {item.due && <span className="shrink-0 text-xs tabular-nums text-dim">{item.due}</span>}
+                  {overdue && <Badge tone="bad">{t('items.overdue')}</Badge>}
                 </>
               )}
             </li>
@@ -223,18 +325,66 @@ export function ActionItemsEditor({ items, onChange, editable, fresh, newKey }: 
   );
 }
 
-/** Start, end and how long: from the incident itself; what is not known shows as missing. */
-export function ImpactFacts({ impact, timezone }: { impact: PostmortemView['impact']; timezone: string | undefined }) {
+/** Start, end and event-scoped durations (total duration, time to detect, time to recover). */
+export function ImpactFacts({
+  impact,
+  durations,
+  timezone,
+}: {
+  impact: PostmortemView['impact'];
+  durations?: PostmortemView['durations'];
+  timezone: string | undefined;
+}) {
   const { t } = useTranslation('postmortem');
-  const when = (iso: string | null) => (iso ? <time dateTime={iso}>{formatDateTime(iso, timezone, { dateStyle: 'medium', timeStyle: 'short' })}</time> : <span className="text-dim">—</span>);
+  const when = (iso: string | null) =>
+    iso ? (
+      <time dateTime={iso}>{formatDateTime(iso, timezone, { dateStyle: 'medium', timeStyle: 'short' })}</time>
+    ) : (
+      <span className="text-dim">—</span>
+    );
+  const totalSeconds = durations ? durations.duration_seconds : impact.duration_seconds;
+  const detectSeconds = durations ? durations.detect_seconds : null;
+  const recoverSeconds = durations ? durations.recover_seconds : null;
+  const durationOrigin =
+    durations?.duration_from === 'onset'
+      ? t('durations.fromOnset')
+      : durations?.duration_from === 'detected'
+        ? t('durations.fromDetected')
+        : '';
+
   return (
     <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-5 gap-y-1.5 text-[13px]">
       <dt className="text-muted">{t('impact.started')}</dt>
       <dd className="m-0 tabular-nums">{when(impact.started_at || null)}</dd>
       <dt className="text-muted">{t('impact.ended')}</dt>
       <dd className="m-0 tabular-nums">{when(impact.ended_at)}</dd>
-      <dt className="text-muted">{t('impact.duration')}</dt>
-      <dd className="m-0 tabular-nums">{impact.duration_seconds === null ? <span className="text-dim">—</span> : formatDuration(impact.duration_seconds * 1000)}</dd>
+      <dt className="text-muted">{t('durations.duration')}</dt>
+      <dd className="m-0 tabular-nums">
+        {totalSeconds === null ? (
+          <span className="text-dim">{t('durations.unavailable')}</span>
+        ) : (
+          <span>
+            {formatDuration(totalSeconds * 1000)}
+            {durationOrigin && <span className="ml-1.5 text-xs text-dim">{durationOrigin}</span>}
+          </span>
+        )}
+      </dd>
+      <dt className="text-muted">{t('durations.detect')}</dt>
+      <dd className="m-0 tabular-nums">
+        {detectSeconds === null ? (
+          <span className="text-dim">{t('durations.unavailable')}</span>
+        ) : (
+          formatDuration(detectSeconds * 1000)
+        )}
+      </dd>
+      <dt className="text-muted">{t('durations.recover')}</dt>
+      <dd className="m-0 tabular-nums">
+        {recoverSeconds === null ? (
+          <span className="text-dim">{t('durations.unavailable')}</span>
+        ) : (
+          formatDuration(recoverSeconds * 1000)
+        )}
+      </dd>
     </dl>
   );
 }

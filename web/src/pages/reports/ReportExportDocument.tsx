@@ -60,8 +60,8 @@ export function ReportExportDocument({
   );
 
   const deck = useMemo(
-    () => (layout === 'slides' ? buildDeck(reportDoc, lang) : null),
-    [lang, layout, reportDoc],
+    () => (layout === 'slides' ? buildDeck(reportDoc, lang, data.timezone) : null),
+    [data.timezone, lang, layout, reportDoc],
   );
 
   if (layout === 'slides' && deck) {

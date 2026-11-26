@@ -43,6 +43,13 @@ import {
 } from '../format';
 import { useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
 import { formatAbsDateTime } from '../reportDoc';
+import {
+  isActionItemOverdue,
+  isPostmortemActionItemsTable,
+  isPostmortemDisposalTable,
+  POSTMORTEM_KPI_PICKS,
+  POSTMORTEM_TIMING_PICKS,
+} from './postmortemTables';
 import { BlockFold, InterpolatedText, RefChips, SafeMarkdown, usePageRenderContext, type RefSourceMeta } from './RichText';
 import type {
   ActionListBlockData,
@@ -336,7 +343,8 @@ export function StatsBlock({
   const kvItems: ResolvedField[] = [];
   for (const item of items) {
     const missing = item.state === 'missing' || item.value === null || item.value === undefined;
-    if (item.compare || (hasAnyCompare && missing)) {
+    const isPostmortemKpi = POSTMORTEM_KPI_PICKS.has(item.pick);
+    if (item.compare || isPostmortemKpi || (hasAnyCompare && missing)) {
       kpiItems.push(item);
     } else {
       kvItems.push(item);
@@ -477,6 +485,23 @@ export function StatsBlock({
               clickable && 'motion-fast cursor-pointer transition-colors hover:border-line-strong hover:bg-panel-2/40',
             );
 
+            const missingHint = POSTMORTEM_TIMING_PICKS.has(item.pick)
+              ? t('pages.postmortem.noReliableTime')
+              : t('doc.kpi.compareMissing');
+            const postmortemHint = !missing
+              ? item.pick === 'detect_seconds'
+                ? t('pages.postmortem.detectHint')
+                : item.pick === 'recover_seconds'
+                  ? t('pages.postmortem.recoverHint')
+                  : item.pick === 'duration_seconds'
+                    ? t(
+                        item.label_key === 'pages.postmortem.durationFromDetect'
+                          ? 'pages.postmortem.durationFrom.detected'
+                          : 'pages.postmortem.durationFrom.onset',
+                      )
+                    : null
+              : null;
+
             const inner = (
               <>
                 <div className="flex w-full items-center justify-between gap-1.5">
@@ -501,11 +526,13 @@ export function StatsBlock({
                 )}
 
                 {missing ? (
-                  <p className="m-0 truncate text-[12px] leading-4 text-dim">{t('doc.kpi.compareMissing')}</p>
+                  <p className="m-0 truncate text-[12px] leading-4 text-dim">{missingHint}</p>
                 ) : compareInfo ? (
                   <p className={cx('m-0 truncate text-[12px] font-medium leading-4 tabular-nums lining-nums', compareInfo.toneClass)}>
                     {compareInfo.text}
                   </p>
+                ) : postmortemHint ? (
+                  <p className="m-0 truncate text-[12px] leading-4 text-muted">{postmortemHint}</p>
                 ) : (
                   <p className="m-0 truncate text-[12px] leading-4 text-dim">{t('doc.kpi.compareNone')}</p>
                 )}
@@ -1119,18 +1146,29 @@ const statusDotTone: Record<string, string> = {
   healthy: 'bg-ok',
   fixed: 'bg-ok',
   recovered: 'bg-ok',
+  done: 'bg-ok',
+  succeeded: 'bg-ok',
+  approved: 'bg-ok',
+  completed: 'bg-ok',
+  confirmed: 'bg-ok',
   better: 'bg-info',
   accepted: 'bg-info',
   warn: 'bg-warn',
   warning: 'bg-warn',
   degraded: 'bg-warn',
   affected: 'bg-warn',
+  pending: 'bg-warn',
+  running: 'bg-warn',
+  draft: 'bg-warn',
+  open: 'bg-bad',
   fail: 'bg-bad',
   bad: 'bg-bad',
-  open: 'bg-bad',
   down: 'bg-bad',
   unhealthy: 'bg-bad',
   critical: 'bg-bad',
+  failed: 'bg-bad',
+  rejected: 'bg-bad',
+  expired: 'bg-bad',
   new: 'bg-bad',
   worse: 'bg-bad',
   high: 'bg-bad',
@@ -1138,6 +1176,8 @@ const statusDotTone: Record<string, string> = {
   low: 'bg-info',
   nodata: 'bg-dim',
   ignored: 'bg-dim',
+  cancelled: 'bg-dim',
+  canceled: 'bg-dim',
   unknown: 'bg-dim',
 };
 
@@ -1146,20 +1186,26 @@ const SCREEN_TABLE_ROW_CAP = 10;
 /** Compact §3.5 table: borderless outer wrap, strong header/footer rule, unified column unit, dot+text status, 10-row screen cap. */
 export function TableBlock({
   data,
+  blockKey,
   truncated,
 }: {
   data: TableBlockData;
+  blockKey?: string;
   truncated?: boolean;
 }) {
   const { t } = useTranslation('reports');
   const { t: tInvestigate } = useTranslation('investigate', { useSuspense: false });
-  const { staticMode, timezone } = usePageRenderContext();
+  const { staticMode, timezone, exportMeta } = usePageRenderContext();
+  const effectiveTz = exportMeta?.timezone ?? timezone;
   const [expanded, setExpanded] = useState(false);
   const columns = data.columns ?? [];
   const rows = data.rows ?? [];
   if (columns.length === 0 || rows.length === 0) {
     return <p className="m-0 text-[13px] leading-5 text-dim">{t('blocks.emptyTable')}</p>;
   }
+
+  const isActionItems = isPostmortemActionItemsTable(blockKey, columns);
+  const isDisposal = isPostmortemDisposalTable(blockKey, columns);
 
   const canCap = !staticMode && rows.length > SCREEN_TABLE_ROW_CAP;
   const visibleRows = canCap && !expanded ? rows.slice(0, SCREEN_TABLE_ROW_CAP) : rows;
@@ -1182,7 +1228,10 @@ export function TableBlock({
   const p99Scale = p99Values.length > 0 ? pickScale(p99Values, 's') : null;
 
   const columnTitle = (col: { key: string; label?: string }) => {
-    const base = col.label || t(`table.columns.${col.key}`, { defaultValue: col.key });
+    const pmHeader = isActionItems || isDisposal
+      ? t(`pages.postmortem.columns.${col.key}`, { defaultValue: '' })
+      : '';
+    const base = pmHeader || col.label || t(`table.columns.${col.key}`, { defaultValue: col.key });
     if (col.key === 'error_rate' && errorRateValues.length > 0) {
       return `${base} (%)`;
     }
@@ -1192,12 +1241,17 @@ export function TableBlock({
     return base;
   };
 
-  const renderCell = (colKey: string, value: unknown) => {
+  const renderCell = (colKey: string, value: unknown, row: Record<string, unknown>) => {
+    if (isActionItems && colKey === 'type' && (value === null || value === undefined || value === '')) {
+      return <span className="text-dim">{t('pages.postmortem.noActionType')}</span>;
+    }
     if (value === null || value === undefined || value === '') {
       return <span className="text-dim">—</span>;
     }
-    if (staticMode && colKey === 'at' && (typeof value === 'number' || typeof value === 'string')) {
-      return formatAbsDateTime(value, timezone) || '—';
+    if ((colKey === 'at' || (isDisposal && colKey === 'finished_at')) && (typeof value === 'number' || typeof value === 'string')) {
+      if (isDisposal || staticMode) {
+        return formatAbsDateTime(value, effectiveTz) || '—';
+      }
     }
     if (typeof value === 'number') {
       if (colKey === 'error_rate') {
@@ -1219,6 +1273,27 @@ export function TableBlock({
       );
     }
     const text = String(value);
+    if (isActionItems && colKey === 'type') {
+      return t(`pages.postmortem.actionTypes.${text.toLowerCase()}`, { defaultValue: text });
+    }
+    if (isActionItems && colKey === 'due') {
+      const overdue = isActionItemOverdue(text, row.status, effectiveTz);
+      return (
+        <span className="inline-flex flex-wrap items-center gap-1.5 tabular-nums lining-nums">
+          <span>{text}</span>
+          {overdue && (
+            staticMode ? (
+              <span className="font-semibold text-bad">{t('pages.postmortem.overdue')}</span>
+            ) : (
+              <Badge tone="bad">{t('pages.postmortem.overdue')}</Badge>
+            )
+          )}
+        </span>
+      );
+    }
+    if (isDisposal && colKey === 'kind') {
+      return t(`pages.postmortem.disposalKinds.${text.toLowerCase()}`, { defaultValue: text });
+    }
     if (staticMode && colKey === 'kind') {
       const kind = text.toLowerCase();
       return t(`kinds.${kind}`, {
@@ -1272,7 +1347,7 @@ export function TableBlock({
                 {columns.map(col => {
                   const val = row[col.key];
                   const isNumeric = numericCols.has(col.key);
-                  const isTime = col.key === 'at';
+                  const isTime = col.key === 'at' || col.key === 'finished_at' || col.key === 'due';
                   const isMonoId =
                     col.key === 'device_name' ||
                     col.key === 'host' ||
@@ -1301,7 +1376,7 @@ export function TableBlock({
                               : 'text-muted',
                       )}
                     >
-                      {renderCell(col.key, val)}
+                      {renderCell(col.key, val, row)}
                     </Td>
                   );
                 })}
