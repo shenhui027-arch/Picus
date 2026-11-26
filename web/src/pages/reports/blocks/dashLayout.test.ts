@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { BlockType, BlockWidth, ResolvedBlock } from '../types';
-import { estimateBodyHeight, packDashboardBlocks, topologyShape } from './dashLayout';
+import { dashTier, estimateBodyHeight, packDashboardBlocks, topologyShape } from './dashLayout';
 
 function block(type: BlockType, key: string, width: BlockWidth, data: unknown = {}, fold = false): ResolvedBlock {
   return { type, key, width, data, fold, state: 'ok' };
@@ -128,4 +128,75 @@ it('moves folded detail to the end and gives empty blocks a full-width line', ()
       ['waterline'],
     ),
   ).toEqual(['services:12', 'waterline:12', 'actions:12', 'evidence:12']);
+});
+
+/* ---------- Measured, responsive packing ---------- */
+
+const measuredFrom = (table: Record<string, number>) => (key: string, span: number) => table[`${key}:${span}`];
+const cells = (blocks: ResolvedBlock[], width: number, table: Record<string, number> = {}) =>
+  packDashboardBlocks(blocks, new Set(), { width, measured: measuredFrom(table) }).map(
+    p => `${p.block.key}@r${p.row}c${p.col} ${p.span}x${p.rowSpan}`,
+  );
+
+const adopted = {
+  verdict: 'ranked',
+  items: [{ id: 'c0', object: 'svc', ranks: {}, status: 'adopted', supports: ['a', 'b', 'c'] }],
+};
+const pairsOf = (count: number) => ({ pairs: Array.from({ length: count }, (_, i) => ({ key: `k${i}`, text: 'v' })) });
+
+it('stacks two short cards beside a tall one instead of leaving the short card hollow', () => {
+  const blocks = [
+    block('ranking', 'candidates', 'two-thirds', adopted),
+    block('timeline', 'timeline', 'one-third', { events: events(20) }),
+    block('kv', 'impact', 'one-third', pairsOf(2)),
+  ];
+  // Measured: the candidate card is far taller than the timeline, and the timeline plus the impact card make up for it.
+  expect(cells(blocks, 1140, { 'candidates:8': 600, 'timeline:4': 400, 'impact:4': 140 })).toEqual([
+    'candidates@r1c1 8x2',
+    'timeline@r1c9 4x1',
+    'impact@r2c9 4x1',
+  ]);
+  // Reading order in the DOM is untouched: the stack only places cards, it does not reorder them.
+  expect(
+    packDashboardBlocks(blocks, new Set(), {
+      width: 1140,
+      measured: measuredFrom({ 'candidates:8': 600, 'timeline:4': 400, 'impact:4': 140 }),
+    }).map(p => p.block.key),
+  ).toEqual(['candidates', 'timeline', 'impact']);
+});
+
+it('trusts a measured height over the estimate', () => {
+  const blocks = [
+    block('topology', 'topology', 'two-thirds', chain(2)),
+    block('ranking', 'candidates', 'two-thirds', candidates(1)),
+  ];
+  // By estimate the two are a line or two each and share a row.
+  expect(cells(blocks, 1140)).toEqual(['topology@r1c1 4x1', 'candidates@r1c5 8x1']);
+  // Once drawn, the candidate turns out to be opened and long: the pair is dropped.
+  expect(cells(blocks, 1140, { 'topology:4': 200, 'candidates:8': 640, 'candidates:6': 700 })).toEqual([
+    'topology@r1c1 12x1',
+    'candidates@r2c1 12x1',
+  ]);
+});
+
+it('works in halves between the two breakpoints and keeps thirds for a wide container', () => {
+  expect(dashTier(390)).toBe('narrow');
+  expect(dashTier(760)).toBe('medium');
+  expect(dashTier(1140)).toBe('wide');
+
+  const thirds = [
+    block('kv', 'a', 'one-third', pairsOf(3)),
+    block('kv', 'b', 'one-third', pairsOf(3)),
+    block('kv', 'c', 'one-third', pairsOf(3)),
+  ];
+  expect(cells(thirds, 1140)).toEqual(['a@r1c1 4x1', 'b@r1c5 4x1', 'c@r1c9 4x1']);
+  expect(cells(thirds, 760)).toEqual(['a@r1c1 6x1', 'b@r1c7 6x1', 'c@r2c1 12x1']);
+
+  // A two-node path and a single candidate still share a row at 760px, as halves.
+  expect(
+    cells(
+      [block('topology', 'topology', 'two-thirds', chain(2)), block('ranking', 'candidates', 'two-thirds', candidates(1))],
+      760,
+    ),
+  ).toEqual(['topology@r1c1 6x1', 'candidates@r1c7 6x1']);
 });
