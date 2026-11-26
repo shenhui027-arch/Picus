@@ -1,5 +1,6 @@
 import { AlertTriangle, BarChart3, CheckCircle2, ChevronRight, Copy, ExternalLink, FileCode, HelpCircle, Image, Lock, MoreHorizontal, Table as TableIcon, XCircle } from 'lucide-react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import {
   Badge,
@@ -39,7 +40,7 @@ import {
 } from './CoreBlocks';
 import { resolveLineSeriesVisuals, safeExploreUrl } from './chart/buildOption';
 import { ChartCoverageHint } from './chart/ChartCoverageHint';
-import { packDashboardBlocks, widthCols } from './dashLayout';
+import { dashTier, packDashboardBlocks, widthCols, type DashMetrics, type PackedBlock } from './dashLayout';
 import { InterpolatedText, PageRenderContext, RefChips, SafeMarkdown, usePageRenderContext, type RefSourceMeta } from './RichText';
 import {
   ChartBlock,
@@ -400,12 +401,187 @@ function GrafanaExploreLink({ url }: { url: string }) {
   );
 }
 
+/** Height a card needs for its own content, with whatever its row stretched it by taken back out. */
+function naturalCardHeight(card: HTMLElement): number {
+  const natural = card.querySelector<HTMLElement>(':scope > [data-dash-body] > [data-dash-natural]');
+  const body = natural?.parentElement;
+  if (!natural || !body) return card.offsetHeight;
+  const style = getComputedStyle(body);
+  const inner = body.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  return card.offsetHeight - Math.max(0, inner - natural.offsetHeight);
+}
+
+// Sub-pixel rounding and font swaps move a card by a few px; that must not shuffle rows.
+const MEASURE_NOISE_PX = 6;
+// Estimates for cards not drawn yet follow the container width in steps, not on every pixel of a drag.
+const WIDTH_STEP_PX = 24;
+// Height-driven re-layouts allowed per width step. A re-layout can change the page height, a scrollbar
+// can come or go with it and move every height again; the budget ends such a loop on a stable layout.
+const RELAYOUT_BUDGET = 6;
+const RELAYOUT_QUIET_MS = 400;
+
+/**
+ * Measures the dashboard: its container width, and the natural height of every card at the span
+ * it is drawn at. The packer works from these, so rows follow what is on screen rather than a
+ * guess, and re-pack when the container is resized or a card grows (a chart loads, a row opens).
+ */
+function useDashMetrics(
+  rootRef: RefObject<HTMLElement | null>,
+  enabled: boolean,
+  blocks: readonly ResolvedBlock[],
+): { metrics: DashMetrics | undefined; explicit: boolean; observe: () => (() => void) | undefined } {
+  const heights = useRef(new Map<string, number>());
+  const budget = useRef(RELAYOUT_BUDGET);
+  const widthRef = useRef<number | null>(null);
+  const lastRelayout = useRef(0);
+  const touched = useRef(false);
+  const [state, setState] = useState<{ width: number; version: number } | null>(null);
+
+  // Heights belong to the content they were measured on.
+  useLayoutEffect(() => {
+    heights.current = new Map();
+    budget.current = RELAYOUT_BUDGET;
+    touched.current = false;
+  }, [blocks]);
+
+  const measure = useCallback((beforePaint = false) => {
+    const root = rootRef.current;
+    if (!root) return;
+    const width = root.clientWidth;
+    if (width === 0) return;
+    // An observer reports between layout and paint: committing there keeps a half-arranged frame off screen.
+    const commit = (update: () => void) => (beforePaint ? flushSync(update) : update());
+    const tier = dashTier(width);
+    let changed = false;
+    if (tier !== 'narrow') {
+      root.querySelectorAll<HTMLElement>('[data-dash-span]').forEach(card => {
+        const id = `${tier}:${card.dataset.blockKey}:${card.dataset.dashSpan}`;
+        const height = naturalCardHeight(card);
+        const known = heights.current.get(id);
+        if (known === undefined || Math.abs(known - height) > MEASURE_NOISE_PX) {
+          heights.current.set(id, height);
+          changed = true;
+        }
+      });
+    }
+    const last = widthRef.current;
+    const moved = last === null || dashTier(last) !== tier || Math.abs(last - width) >= WIDTH_STEP_PX;
+    if (moved) {
+      widthRef.current = width;
+      budget.current = RELAYOUT_BUDGET;
+      touched.current = false;
+      commit(() => setState(prev => ({ width, version: (prev?.version ?? 0) + 1 })));
+    } else if (changed && !touched.current) {
+      // Cards that settle after load (a chart arriving) re-pack the rows; a loop would spend the
+      // budget within a few frames and stop.
+      const now = performance.now();
+      if (now - lastRelayout.current > RELAYOUT_QUIET_MS) budget.current = RELAYOUT_BUDGET;
+      if (budget.current <= 0) return;
+      lastRelayout.current = now;
+      budget.current -= 1;
+      commit(() => setState(prev => (prev ? { width: prev.width, version: prev.version + 1 } : prev)));
+    }
+  }, [rootRef]);
+
+  // Before paint, after every commit: the first layout a reader sees is already the measured one.
+  useLayoutEffect(() => {
+    if (enabled) measure();
+  });
+
+  const observe = useCallback(() => {
+    const root = rootRef.current;
+    if (!enabled || !root || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => measure(true));
+    observer.observe(root);
+    root.querySelectorAll('[data-dash-natural]').forEach(el => observer.observe(el));
+    // Once the reader works inside a card (opens a row, switches a chart to its table) the rows stay
+    // where they are: the card grows in place and its neighbours stretch, nothing moves from under the
+    // pointer. The next resize packs again from the heights as they then are.
+    const grid = root.querySelector('.report-dash-grid');
+    const touch = () => {
+      touched.current = true;
+    };
+    grid?.addEventListener('pointerdown', touch, true);
+    grid?.addEventListener('keydown', touch, true);
+    return () => {
+      observer.disconnect();
+      grid?.removeEventListener('pointerdown', touch, true);
+      grid?.removeEventListener('keydown', touch, true);
+    };
+  }, [enabled, measure, rootRef]);
+
+  const metrics = useMemo<DashMetrics | undefined>(() => {
+    if (!enabled || !state) return undefined;
+    const tier = dashTier(state.width);
+    if (tier === 'narrow') return undefined;
+    return {
+      width: state.width,
+      measured: (key, span) => heights.current.get(`${tier}:${key}:${span}`),
+    };
+    // `version` stands for the contents of the height cache.
+  }, [enabled, state]);
+
+  return { metrics, explicit: metrics !== undefined, observe };
+}
+
+/**
+ * Glides cards to their new cells when the rows are re-packed, so a resize across a breakpoint or a
+ * card that grew reads as one movement instead of a jump. Only the position is animated; widths
+ * follow the grid as usual.
+ */
+function useDashGlide(rootRef: RefObject<HTMLElement | null>, enabled: boolean, signature: string) {
+  const cells = useRef(new Map<string, { left: number; top: number }>());
+  const lastSignature = useRef(signature);
+  const settled = useRef(false);
+
+  // The first measured layout replaces the estimated one before anything is painted; nothing to glide from.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      settled.current = true;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!enabled || !root) return;
+    const repacked = lastSignature.current !== signature;
+    lastSignature.current = signature;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const next = new Map<string, { left: number; top: number }>();
+    root.querySelectorAll<HTMLElement>('.report-dash-grid > [data-block-key]').forEach(card => {
+      const key = card.dataset.blockKey ?? '';
+      const cell = { left: card.offsetLeft, top: card.offsetTop };
+      next.set(key, cell);
+      const from = cells.current.get(key);
+      if (!repacked || !settled.current || reduced || !from || typeof card.animate !== 'function') return;
+      const dx = from.left - cell.left;
+      const dy = from.top - cell.top;
+      if (Math.abs(dx) + Math.abs(dy) < 2) return;
+      card.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], {
+        duration: 200,
+        easing: 'cubic-bezier(0.2, 0, 0, 1)',
+      });
+    });
+    cells.current = next;
+  });
+}
+
+// The cell is handed over as a custom property and applied by a container query, so a card can never
+// sit in a twelve-column cell while the grid itself has already dropped to one column.
+const placedClass = '@[720px]/dash:[grid-area:var(--dash-area)]';
+
+function gridPlacement({ row, col, rowSpan, span }: PackedBlock): CSSProperties {
+  return { '--dash-area': `${row} / ${col} / span ${rowSpan} / span ${span}` } as CSSProperties;
+}
+
 export function PageBlockCard({
   block,
   compact = false,
   preview = false,
   staticMode = false,
   spanCols,
+  placement,
   stretch = false,
   openRequest = 0,
 }: {
@@ -414,6 +590,8 @@ export function PageBlockCard({
   preview?: boolean;
   staticMode?: boolean;
   spanCols?: number | null;
+  /** Explicit grid cell, set once the dashboard has been measured; before that the card flows by its span class. */
+  placement?: CSSProperties;
   stretch?: boolean;
   openRequest?: number;
 }) {
@@ -435,7 +613,7 @@ export function PageBlockCard({
   // Callout without fold renders directly as its own styled banner without double card chrome.
   if (block.type === 'callout' && (!block.fold || staticMode)) {
     return (
-      <div className={cx('report-block-card flex flex-col', colClass)} data-block-type={block.type} data-block-key={block.key}>
+      <div className={cx('report-block-card flex flex-col', colClass, placement && placedClass)} style={placement} data-block-type={block.type} data-block-key={block.key}>
         <BlockBody block={block} compact={compact} preview={preview} staticMode={staticMode} />
       </div>
     );
@@ -452,7 +630,8 @@ export function PageBlockCard({
         aria-label={heading}
         data-block-type={block.type}
         data-block-key={block.key}
-        className={cx('flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 px-0.5 text-[13px] leading-5 text-muted', colClass)}
+        className={cx('flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 px-0.5 text-[13px] leading-5 text-muted', colClass, placement && placedClass)}
+        style={placement}
       >
         <span className="font-medium text-fg/85">
           <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
@@ -473,10 +652,13 @@ export function PageBlockCard({
       aria-label={heading}
       data-block-type={block.type}
       data-block-key={block.key}
+      data-dash-span={typeof spanCols === 'number' && !folded ? spanCols : undefined}
+      style={placement}
       className={cx(
         'report-block-card flex min-w-0 flex-col rounded-lg border border-line bg-panel',
         stretch && 'h-full',
         colClass,
+        placement && placedClass,
       )}
     >
       {folded ? (
@@ -539,22 +721,26 @@ export function PageBlockCard({
           </div>
           <div
             ref={bodyRef}
+            data-dash-body=""
             className={cx(
               'flex-1',
               compact ? 'p-3' : 'p-4',
               // A small graph sits centred in a card stretched to its row instead of clinging to the top.
-              block.type === 'topology' && 'flex flex-col [&>div]:flex-1',
+              block.type === 'topology' && 'flex flex-col justify-center',
             )}
           >
-            {referenceNote}
-            <BlockBody
-              block={block}
-              compact={compact}
-              preview={preview}
-              staticMode={staticMode}
-              chartMode={chartMode}
-              onChartModeChange={setChartMode}
-            />
+            {/* Never stretched, so its height is the card's natural content height whatever row it sits in. */}
+            <div data-dash-natural="" className="min-w-0">
+              {referenceNote}
+              <BlockBody
+                block={block}
+                compact={compact}
+                preview={preview}
+                staticMode={staticMode}
+                chartMode={chartMode}
+                onChartModeChange={setChartMode}
+              />
+            </div>
           </div>
         </>
       )}
@@ -1079,7 +1265,15 @@ export function PageView({
     return keys;
   }, [restBlocks, t, tInv]);
 
-  const packedBlocks = useMemo(() => packDashboardBlocks(restBlocks, emptyBlockKeys), [restBlocks, emptyBlockKeys]);
+  const dash = useDashMetrics(rootRef, !preview && !staticMode, restBlocks);
+  const packedBlocks = useMemo(
+    () => packDashboardBlocks(restBlocks, emptyBlockKeys, dash.metrics),
+    [restBlocks, emptyBlockKeys, dash.metrics],
+  );
+  const packedSignature = packedBlocks.map(p => `${p.block.key}:${p.span}`).join(' ');
+  const observeDash = dash.observe;
+  useEffect(() => observeDash(), [observeDash, packedSignature]);
+  useDashGlide(rootRef, dash.explicit, packedSignature);
   const hasHeaderContent = Boolean(
     headerTitle ||
       headerSummary ||
@@ -1441,16 +1635,17 @@ export function PageView({
 
         {packedBlocks.length > 0 && (
           <div className="report-dash-grid grid grid-cols-1 items-start gap-4 @[720px]/dash:grid-cols-12">
-            {packedBlocks.map(({ block, span, stretch }) => (
+            {packedBlocks.map(packed => (
               <PageBlockCard
-                key={block.key}
-                block={block}
+                key={packed.block.key}
+                block={packed.block}
                 compact={preview}
                 preview={preview}
                 staticMode={staticMode}
-                spanCols={span}
-                stretch={stretch}
-                openRequest={openRequests.get(block.key)}
+                spanCols={packed.span}
+                placement={dash.explicit ? gridPlacement(packed) : undefined}
+                stretch={packed.stretch}
+                openRequest={openRequests.get(packed.block.key)}
               />
             ))}
           </div>

@@ -14,12 +14,14 @@ import type {
 } from '../types';
 
 /**
- * Content-aware dashboard layout.
+ * Content-aware, responsive dashboard layout.
  *
  * A template only says how wide each block would like to be; how much a block actually holds is
- * known once the data is resolved. Rows are therefore packed from the content: blocks whose
- * estimated heights match share a row and stretch to the same height, a block with nothing to
- * pair with takes the full width in its compact form, and folded detail is collected at the end.
+ * known once it is drawn. The page measures every card (see `useDashMetrics` in PageView) and this
+ * module packs rows from those heights: cards of matching height share a row and stretch to it, two
+ * short cards stack beside a tall one, a card with nothing to pair with takes the full width, and
+ * folded detail is collected at the end. Where nothing can be measured (static export, thumbnails,
+ * the first paint) the same packing runs on estimates.
  */
 
 export const widthCols: Record<BlockWidth, number> = {
@@ -33,6 +35,29 @@ export interface PackedBlock {
   block: ResolvedBlock;
   span: number;
   stretch: boolean;
+  /** Explicit grid placement (1-based); a stacked card sits under its neighbour beside a card spanning both rows. */
+  row: number;
+  col: number;
+  rowSpan: number;
+}
+
+/** Container width from which the 12-column grid applies; below it every card is a full-width row. */
+export const DASH_GRID_MIN_PX = 720;
+/** Container width from which thirds are offered; between the two the grid works in halves only. */
+export const DASH_WIDE_MIN_PX = 1000;
+
+export type DashTier = 'narrow' | 'medium' | 'wide';
+
+export function dashTier(width: number): DashTier {
+  if (width < DASH_GRID_MIN_PX) return 'narrow';
+  return width < DASH_WIDE_MIN_PX ? 'medium' : 'wide';
+}
+
+export interface DashMetrics {
+  /** Width of the dashboard container in px. */
+  width: number;
+  /** Natural height of a card as last drawn at a span, when that arrangement has been on screen. */
+  measured?: (key: string, span: number) => number | undefined;
 }
 
 /* ---------- Topology shape (shared with the topology block renderer) ---------- */
@@ -116,15 +141,17 @@ function timelineColumns(count: number, bodyWidth: number): number {
   return 1;
 }
 
-/* ---------- Height estimates ---------- */
+/* ---------- Heights ---------- */
 
-// Estimates only have to be right relative to each other, so one reference width is enough.
-const REFERENCE_WIDTH = 1080;
+// Stands in for the container width until the page has been measured.
+const DEFAULT_WIDTH = 1080;
 const GRID_GAP = 16;
 const CARD_PADDING_X = 32;
+/** Card header plus body padding, added to a body estimate to compare it with measured cards. */
+const CARD_CHROME = 73;
 
-function bodyWidthAt(span: number): number {
-  const col = (REFERENCE_WIDTH - 11 * GRID_GAP) / 12;
+function bodyWidthAt(span: number, width: number): number {
+  const col = (width - 11 * GRID_GAP) / 12;
   return col * span + (span - 1) * GRID_GAP - CARD_PADDING_X;
 }
 
@@ -141,8 +168,8 @@ function isRcaRanking(data: RankingBlockData): boolean {
 }
 
 /** Approximate body height in px at a column span, or null when the block's height is not modelled. */
-export function estimateBodyHeight(block: ResolvedBlock, span: number): number | null {
-  const width = bodyWidthAt(span);
+export function estimateBodyHeight(block: ResolvedBlock, span: number, containerWidth = DEFAULT_WIDTH): number | null {
+  const width = bodyWidthAt(span, containerWidth);
   const data = block.data ?? {};
   switch (block.type) {
     case 'topology': {
@@ -198,6 +225,29 @@ export function estimateBodyHeight(block: ResolvedBlock, span: number): number |
   }
 }
 
+const spanSteps = [4, 6, 8, 12];
+
+/**
+ * Card height at a span: the measured one when that span has been drawn, otherwise the estimate
+ * scaled by how far off it was at a span that has been, otherwise the bare estimate.
+ */
+function cardHeight(block: ResolvedBlock, span: number, metrics: DashMetrics): number | null {
+  const real = metrics.measured?.(block.key, span);
+  if (real !== undefined) return real;
+  const estimate = estimateBodyHeight(block, span, metrics.width);
+  if (estimate === null) return null;
+  if (metrics.measured) {
+    for (const drawn of spanSteps) {
+      const seen = metrics.measured(block.key, drawn);
+      const guess = estimateBodyHeight(block, drawn, metrics.width);
+      if (seen !== undefined && guess) {
+        return Math.max(0, seen - CARD_CHROME) * (estimate / guess) + CARD_CHROME;
+      }
+    }
+  }
+  return estimate + CARD_CHROME;
+}
+
 /* ---------- Packing ---------- */
 
 /** Blocks whose width the layout may change; the rest keep what the template asked for. */
@@ -214,15 +264,13 @@ const flexibleTypes = new Set<ResolvedBlock['type']>([
 
 const narrativeTypes = new Set<ResolvedBlock['type']>(['checklist', 'action_list']);
 
-const spanSteps = [4, 6, 8, 12];
-
 /** Narrowest span at which a block still reads well. */
-function minSpan(block: ResolvedBlock): number {
+function minSpan(block: ResolvedBlock, width: number): number {
   switch (block.type) {
     case 'topology': {
       const shape = topologyShape((block.data ?? {}) as TopologyBlockData);
       // Node names stay legible down to roughly three quarters of the natural size.
-      return spanSteps.find(span => bodyWidthAt(span) - 16 >= shape.width * 0.75) ?? 12;
+      return spanSteps.find(span => bodyWidthAt(span, width) - 16 >= shape.width * 0.75) ?? 12;
     }
     case 'ranking': {
       const rank = (block.data ?? {}) as RankingBlockData;
@@ -239,7 +287,7 @@ function minSpan(block: ResolvedBlock): number {
 }
 
 /** Extra px of cost per span step above the width a block is naturally drawn at. */
-function widthPenalty(block: ResolvedBlock, span: number): number {
+function widthPenalty(block: ResolvedBlock, span: number, width: number): number {
   let natural = 6;
   let perStep = 16;
   if (block.type === 'kv' || block.type === 'stats') {
@@ -248,34 +296,38 @@ function widthPenalty(block: ResolvedBlock, span: number): number {
     perStep = 24;
   } else if (block.type === 'topology') {
     const shape = topologyShape((block.data ?? {}) as TopologyBlockData);
-    natural = spanSteps.find(step => bodyWidthAt(step) - 16 >= shape.width) ?? 12;
+    natural = spanSteps.find(step => bodyWidthAt(step, width) - 16 >= shape.width) ?? 12;
   }
   return Math.max(0, spanSteps.indexOf(span) - spanSteps.indexOf(natural)) * perStep;
 }
 
+/** Slack a stretched card may carry before the row counts as hollow. */
+function slackAllowed(rowHeight: number): number {
+  return Math.max(56, rowHeight * 0.3);
+}
+
 /** A row is balanced when no adjustable card would be stretched far past its own content. */
-function isBalanced(row: ResolvedBlock[], spans: number[]): boolean {
-  const heights = row.map((block, idx) => estimateBodyHeight(block, spans[idx] ?? 12));
+function isBalanced(row: ResolvedBlock[], spans: number[], metrics: DashMetrics): boolean {
+  const heights = row.map((block, idx) => cardHeight(block, spans[idx] ?? 12, metrics));
   const known = heights.filter((h): h is number => h !== null);
   if (known.length < 2) return true;
   const tallest = Math.max(...known);
   return row.every((block, idx) => {
     const h = heights[idx];
     if (h === null || !flexibleTypes.has(block.type)) return true;
-    return h >= tallest * 0.6 || tallest - h <= 56;
+    return tallest - h <= slackAllowed(tallest);
   });
 }
 
-function fitRowSpans(row: ResolvedBlock[]): number[] {
-  if (row.length === 1) return [12];
-  const cols = row.map(b => widthCols[b.width] ?? 12);
+function fitRowSpans(cols: number[]): number[] {
+  if (cols.length === 1) return [12];
   const sum = cols.reduce((acc, n) => acc + n, 0);
   if (sum === 12) return cols;
-  if (row.length === 2 && sum < 12) {
+  if (cols.length === 2 && sum < 12) {
     if (cols[0] === cols[1]) return [6, 6];
     return cols[0] > cols[1] ? [8, 4] : [4, 8];
   }
-  if (row.length === 3 && sum < 12) return [4, 4, 4];
+  if (cols.length === 3 && sum < 12) return [4, 4, 4];
   return cols;
 }
 
@@ -295,29 +347,54 @@ function chartRunRows(count: number): number[][] {
 
 const PAIR_LOOKAHEAD = 2;
 const SKIP_PENALTY_PX = 40;
-const pairSplits: [number, number][] = [
+/** A plain pair wins over a stack that fits no better. */
+const STACK_PENALTY_PX = 12;
+const wideSplits: [number, number][] = [
   [6, 6],
   [8, 4],
   [4, 8],
 ];
+const halfSplits: [number, number][] = [[6, 6]];
+
+type RowPlan =
+  | { kind: 'pair'; partner: number; spans: [number, number]; cost: number }
+  /** `tall` is the side holding the single card; the other side stacks two. */
+  | { kind: 'stack'; spans: [number, number]; tall: 'left' | 'right'; cost: number };
 
 /**
- * Packs blocks into 12-column rows from their content. Order is kept except that folded blocks
- * move to the end and a pair may close over one block (or an empty one-line notice), which then
- * follows the pair.
+ * Packs blocks into 12-column rows from their content. Reading order is kept except that folded
+ * blocks move to the end and a pair may close over one block (or an empty one-line notice), which
+ * then follows the pair. With measured heights it also stacks two short cards beside a tall one.
  */
 export function packDashboardBlocks(
   blocks: ResolvedBlock[],
   emptyBlockKeys?: ReadonlySet<string>,
+  metrics: DashMetrics = { width: DEFAULT_WIDTH },
 ): PackedBlock[] {
+  const { width } = metrics;
+  const halves = dashTier(width) === 'medium';
+  const splits = halves ? halfSplits : wideSplits;
+  // Between the two breakpoints a third is too narrow to read, so template thirds become halves.
+  const templateCols = (block: ResolvedBlock) => {
+    const cols = widthCols[block.width] ?? 12;
+    return halves ? (cols <= 6 ? 6 : 12) : cols;
+  };
   const isEmpty = (block: ResolvedBlock) => Boolean(emptyBlockKeys?.has(block.key));
   const open = blocks.filter(block => !block.fold);
   const folded = blocks.filter(block => block.fold);
   const packed: PackedBlock[] = [];
   const used = new Set<number>();
+  let gridRow = 1;
   const emitRow = (row: ResolvedBlock[], spans: number[]) => {
-    row.forEach((block, idx) => packed.push({ block, span: spans[idx] ?? 12, stretch: row.length > 1 }));
+    let col = 1;
+    row.forEach((block, idx) => {
+      const span = spans[idx] ?? 12;
+      packed.push({ block, span, stretch: row.length > 1, row: gridRow, col, rowSpan: 1 });
+      col += span;
+    });
+    gridRow += 1;
   };
+  const height = (block: ResolvedBlock, span: number) => cardHeight(block, span, metrics);
 
   for (let i = 0; i < open.length; i += 1) {
     if (used.has(i)) continue;
@@ -346,7 +423,7 @@ export function packDashboardBlocks(
     let sum = 0;
     for (let k = i; k < open.length; k += 1) {
       if (used.has(k) || isEmpty(open[k])) break;
-      const cols = widthCols[open[k].width] ?? 12;
+      const cols = templateCols(open[k]);
       if (sum + cols > 12) break;
       templateRow.push(k);
       sum += cols;
@@ -354,40 +431,118 @@ export function packDashboardBlocks(
     }
     if (templateRow.length >= 2) {
       const row = templateRow.map(k => open[k]);
-      const spans = fitRowSpans(row);
-      if (isBalanced(row, spans)) {
+      const spans = fitRowSpans(row.map(templateCols));
+      // With measured cards a template pair is only one of the candidates below: a stack may fit tighter.
+      const contested =
+        Boolean(metrics.measured) && row.length === 2 && row.every(member => flexibleTypes.has(member.type));
+      if (!contested && isBalanced(row, spans, metrics)) {
         emitRow(row, spans);
         templateRow.forEach(k => used.add(k));
         continue;
       }
     }
 
-    // Otherwise look a short way ahead for a block that fills the row without leaving either card
-    // hollow. The neighbour is preferred; reaching one block further only wins on a clearly better fit.
     if (flexibleTypes.has(block.type)) {
-      let best: { partner: number; spans: [number, number]; cost: number } | null = null;
+      const plans: RowPlan[] = [];
+
+      // Look a short way ahead for a block that fills the row without leaving either card hollow.
+      // The neighbour is preferred; reaching one block further only wins on a clearly better fit.
       let skipped = 0;
       for (let k = i + 1; k < open.length && skipped < PAIR_LOOKAHEAD; k += 1) {
         if (used.has(k) || isEmpty(open[k])) continue;
         const other = open[k];
         if (!flexibleTypes.has(other.type)) break;
-        for (const spans of pairSplits) {
-          if (spans[0] < minSpan(block) || spans[1] < minSpan(other)) continue;
-          const a = estimateBodyHeight(block, spans[0]);
-          const b = estimateBodyHeight(other, spans[1]);
-          if (a === null || b === null || !isBalanced([block, other], spans)) continue;
-          const cost =
-            Math.abs(a - b) + skipped * SKIP_PENALTY_PX + widthPenalty(block, spans[0]) + widthPenalty(other, spans[1]);
-          if (!best || cost < best.cost) best = { partner: k, spans, cost };
+        for (const spans of splits) {
+          if (spans[0] < minSpan(block, width) || spans[1] < minSpan(other, width)) continue;
+          const a = height(block, spans[0]);
+          const b = height(other, spans[1]);
+          if (a === null || b === null || !isBalanced([block, other], spans, metrics)) continue;
+          plans.push({
+            kind: 'pair',
+            partner: k,
+            spans,
+            cost:
+              Math.abs(a - b) +
+              skipped * SKIP_PENALTY_PX +
+              widthPenalty(block, spans[0], width) +
+              widthPenalty(other, spans[1], width),
+          });
         }
         // Written findings are read in sequence; a pair never reaches past one.
         if (narrativeTypes.has(other.type)) break;
         skipped += 1;
       }
-      if (best) {
-        emitRow([block, open[best.partner]], best.spans);
+
+      // Two short cards stacked beside a tall one. Only the next two blocks qualify, so nothing is
+      // reordered, and only once the cards have been measured: a stack built on a guess can be worse
+      // than the gap it was meant to close.
+      const second = open[i + 1];
+      const third = open[i + 2];
+      const stackable =
+        Boolean(metrics.measured) &&
+        second !== undefined &&
+        third !== undefined &&
+        !used.has(i + 1) &&
+        !used.has(i + 2) &&
+        !isEmpty(second) &&
+        !isEmpty(third) &&
+        flexibleTypes.has(second.type) &&
+        flexibleTypes.has(third.type);
+      if (stackable) {
+        for (const spans of splits) {
+          const tries: { tall: 'left' | 'right'; single: ResolvedBlock; pair: [ResolvedBlock, ResolvedBlock] }[] = [
+            { tall: 'left', single: block, pair: [second, third] },
+            { tall: 'right', single: third, pair: [block, second] },
+          ];
+          for (const { tall, single, pair } of tries) {
+            const singleSpan = tall === 'left' ? spans[0] : spans[1];
+            const pairSpan = tall === 'left' ? spans[1] : spans[0];
+            if (singleSpan < minSpan(single, width) || pair.some(member => pairSpan < minSpan(member, width))) continue;
+            const one = height(single, singleSpan);
+            const top = height(pair[0], pairSpan);
+            const bottom = height(pair[1], pairSpan);
+            if (one === null || top === null || bottom === null) continue;
+            const stacked = top + bottom + GRID_GAP;
+            const slack = Math.abs(one - stacked);
+            if (slack > slackAllowed(Math.max(one, stacked)) / 2) continue;
+            plans.push({
+              kind: 'stack',
+              spans,
+              tall,
+              cost:
+                slack +
+                STACK_PENALTY_PX +
+                widthPenalty(single, singleSpan, width) +
+                pair.reduce((acc, member) => acc + widthPenalty(member, pairSpan, width), 0),
+            });
+          }
+        }
+      }
+
+      const plan = plans.reduce<RowPlan | null>((best, next) => (!best || next.cost < best.cost ? next : best), null);
+      if (plan?.kind === 'pair') {
+        emitRow([block, open[plan.partner]], plan.spans);
         used.add(i);
-        used.add(best.partner);
+        used.add(plan.partner);
+        continue;
+      }
+      if (plan?.kind === 'stack') {
+        const [left, right] = plan.spans;
+        const place = (member: ResolvedBlock, span: number, col: number, row: number, rowSpan: number) =>
+          packed.push({ block: member, span, stretch: true, row, col, rowSpan });
+        if (plan.tall === 'left') {
+          place(block, left, 1, gridRow, 2);
+          place(second, right, 1 + left, gridRow, 1);
+          place(third, right, 1 + left, gridRow + 1, 1);
+        } else {
+          place(block, left, 1, gridRow, 1);
+          place(second, left, 1, gridRow + 1, 1);
+          place(third, right, 1 + left, gridRow, 2);
+        }
+        gridRow += 2;
+        used.add(i);
+        used.add(i + 1);
+        used.add(i + 2);
         continue;
       }
     }
