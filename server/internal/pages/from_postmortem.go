@@ -477,7 +477,6 @@ var investigationBlockKeys = struct{ Impact, RootCause, RuledOut, Appendix []str
 // MergeInvestigation splices the investigation page's frozen blocks into a resolved postmortem
 // snapshot, with the sources they cite, so access checks and the appendix still work.
 //
-//
 //   - nil inv: nothing.
 //   - Take inv blocks by investigationBlockKeys; insert Impact ones right after "metrics" (else
 //     after "summary"), RootCause ones right after "root_cause" (else before "disposal"), RuledOut
@@ -632,7 +631,6 @@ func InvestigationPeak(inv Snapshot) *PostmortemPeak {
 
 // ApplyPostmortemHeader writes the cover and footer fields of a resolved postmortem snapshot
 // (§1.7 第 4 条、§7.1 状态标识、§8.2 封面元信息).
-//
 //
 //   - Review = ReviewDraft while p.Status is "draft", ReviewConfirmed when "confirmed".
 //   - FooterKey = PostmortemFooterKey while draft; "" when confirmed (the cover then shows

@@ -64,7 +64,6 @@ func validDue(due string) bool {
 // and is called from check before the existing rules. It returns an invalid(...) refusal with a
 // Chinese text like the others in check.
 //
-//
 //   - every Timeline item: validPhase(t.Phase), else invalid("时间线阶段只能是 onset、detect、diagnose、mitigate、recover、review 或留空");
 //     an omitted row (t.Omitted != 0) must have Phase == "" and Source == "" (same phase message).
 //   - Source is not editable by people: it is kept as sent, but must be one of "", "alert",

@@ -124,7 +124,6 @@ func (m *Module) pageRef(ctx context.Context, postmortemID int64) (*PageRef, err
 
 // buildPage projects a postmortem and what surrounds it into the page's document and snapshot.
 //
-//
 //  1. facts := pageFacts(in); sources, err := pages.PostmortemSources(facts).
 //  2. doc := pages.FromPostmortem(facts, sources, language); checked, err := pages.Validate(doc, language)
 //     — keep the full text bodies for the snapshot and shorten only the versioned document when
