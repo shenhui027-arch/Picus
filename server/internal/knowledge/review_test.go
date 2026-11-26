@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	database "picus/internal/store"
+	"picus/internal/testdb"
 )
 
 func TestImportsParseTwoAtATime(t *testing.T) {
@@ -169,17 +169,8 @@ func TestImportAndReplaceAreAudited(t *testing.T) {
 }
 
 func TestMigrationsNeedNoVectorExtension(t *testing.T) {
-	env := newTestEnv(t)
 	ctx := context.Background()
-	const name = "picus_knowledge_novector"
-	_, _ = env.pool.Exec(ctx, `DROP DATABASE IF EXISTS `+name)
-	if _, err := env.pool.Exec(ctx, `CREATE DATABASE `+name); err != nil {
-		t.Fatal(err)
-	}
-	defer env.pool.Exec(ctx, `DROP DATABASE IF EXISTS `+name+` WITH (FORCE)`)
-	u, _ := url.Parse(os.Getenv("PICUS_TEST_DATABASE_URL"))
-	u.Path = "/" + name
-	pool, err := database.Open(ctx, u.String())
+	pool, err := database.Open(ctx, testdb.Empty(t, "knowledge_novector"))
 	if err != nil {
 		t.Fatal(err)
 	}

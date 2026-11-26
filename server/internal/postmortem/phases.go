@@ -11,7 +11,7 @@ import (
 // autoPhase is the phase the platform gives an incident timeline entry when the postmortem is
 // created (报告体系重设计 §7.2). A person may change it afterwards.
 //
-// TODO(codex): map by entry code (e.Code, falling back to nothing for an entry without a code):
+// map by entry code (e.Code, falling back to nothing for an entry without a code):
 //   - incidents.TimelineAlertCreated, incidents.TimelineCreated, incidents.TimelineReopened → PhaseDetect
 //   - incidents.TimelineAcknowledged, incidents.TimelineTakenOver → PhaseDiagnose
 //   - incidents.TimelineAutoResolved, incidents.TimelineMarkedResolved → PhaseRecover
@@ -35,14 +35,14 @@ func autoPhase(e incidents.TimelineEntry) string {
 
 // validPhase reports whether a phase may be saved: one of Phases, or "".
 //
-// TODO(codex): return phase == "" || slices.Contains(Phases, phase).
+// return phase == "" || slices.Contains(Phases, phase).
 func validPhase(phase string) bool {
 	return phase == "" || slices.Contains(Phases, phase)
 }
 
 // validActionType reports whether an action item type may be saved: one of ActionTypes, or "".
 //
-// TODO(codex): return t == "" || slices.Contains(ActionTypes, t).
+// return t == "" || slices.Contains(ActionTypes, t).
 func validActionType(t string) bool {
 	return t == "" || slices.Contains(ActionTypes, t)
 }
@@ -51,7 +51,7 @@ func validActionType(t string) bool {
 // time.Parse accepts (no time of day, no zone). Past dates are allowed: a postmortem written
 // late still records the deadline that was agreed.
 //
-// TODO(codex): implement with time.Parse(time.DateOnly, due).
+// implement with time.Parse(time.DateOnly, due).
 func validDue(due string) bool {
 	if due == "" {
 		return true
@@ -64,7 +64,6 @@ func validDue(due string) bool {
 // and is called from check before the existing rules. It returns an invalid(...) refusal with a
 // Chinese text like the others in check.
 //
-// TODO(codex):
 //   - every Timeline item: validPhase(t.Phase), else invalid("时间线阶段只能是 onset、detect、diagnose、mitigate、recover、review 或留空");
 //     an omitted row (t.Omitted != 0) must have Phase == "" and Source == "" (same phase message).
 //   - Source is not editable by people: it is kept as sent, but must be one of "", "alert",

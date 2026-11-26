@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -30,8 +29,12 @@ import (
 	"picus/internal/jobs"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
-	"picus/internal/store"
+	"picus/internal/testdb"
 )
+
+var testDatabase = testdb.NewTemplate("cmd_picus")
+
+func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
 
 // oneHost is a single online device, 3, whose Edge answers every action with result.
 type oneHost struct{ result edgeproto.ActionResult }
@@ -68,29 +71,8 @@ type actionsWorld struct {
 
 func newActionsWorld(t *testing.T, result edgeproto.ActionResult) *actionsWorld {
 	t.Helper()
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
 	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close()
-	const name = "picus_test_actions_e2e"
-	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
-		if _, err := admin.Exec(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	parsed, _ := url.Parse(base)
-	parsed.Path = "/" + name
-	pool, err := store.Open(ctx, parsed.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testDatabase.Pool(t)
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	authService := auth.NewService(pool)

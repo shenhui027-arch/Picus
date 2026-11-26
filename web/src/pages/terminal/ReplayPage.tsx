@@ -228,11 +228,13 @@ function Scrubber({
 function Player({
   recording,
   commandItems,
+  initialOffsetMs = null,
   seekRef,
   onActiveCommandChange,
 }: {
   recording: Recording;
   commandItems: SessionCommandItem[];
+  initialOffsetMs?: number | null;
   seekRef: MutableRefObject<((realMs: number) => void) | null>;
   onActiveCommandChange: (id: number | null) => void;
 }) {
@@ -373,9 +375,12 @@ function Player({
     };
   }, [seekRef]);
 
-  // A new recording lands directly on the first visible output frame instead of staying black.
+  // A new recording lands directly on the requested offset or the first visible output frame instead of staying black.
   useEffect(() => {
-    const initial = firstOutputAt(recording, total);
+    const initial =
+      initialOffsetMs !== null && initialOffsetMs !== undefined
+        ? Math.min(total, Math.max(0, initialOffsetMs))
+        : firstOutputAt(recording, total);
     realTimeRef.current = 0;
     lastActiveCmdRef.current = null;
     onActiveCommandChange(null);
@@ -384,7 +389,7 @@ function Player({
     setPlaying(false);
     // rewind & seekReal read the recording and live terminal handle only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recording]);
+  }, [recording, initialOffsetMs]);
 
   // Keep scrubber position aligned when toggling idle compression.
   useEffect(() => {
@@ -803,6 +808,9 @@ export function ReplayPage() {
   const id = Number(useParams().id);
   const [searchParams] = useSearchParams();
   const explicitChangeId = Number(searchParams.get('change')) || 0;
+  const rawOffset = searchParams.get('offset_ms');
+  const parsedOffset = rawOffset !== null ? Number(rawOffset) : NaN;
+  const initialOffsetMs = rawOffset !== null && Number.isFinite(parsedOffset) && parsedOffset >= 0 ? parsedOffset : null;
   const navigate = useNavigate();
   const session = useSession(id);
   const recording = useRecording(id);
@@ -880,6 +888,7 @@ export function ReplayPage() {
               <Player
                 recording={recording.data}
                 commandItems={commandItems}
+                initialOffsetMs={initialOffsetMs}
                 seekRef={seekRef}
                 onActiveCommandChange={setActiveCommandId}
               />

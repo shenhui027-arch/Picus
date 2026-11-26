@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -14,33 +13,13 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"picus/internal/store"
+	"picus/internal/testdb"
 )
 
-const migrationTestDatabase = "picus_test_store"
-
-// migrationDatabase recreates a database for the test, or skips it when PICUS_TEST_DATABASE_URL is not set.
-func migrationDatabase(t *testing.T, name string) (string, *sql.DB) {
+// migrationDatabase creates an empty database for a migration test.
+func migrationDatabase(t *testing.T) (string, *sql.DB) {
 	t.Helper()
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
-	admin, err := sql.Open("pgx", base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close()
-	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
-		if _, err := admin.Exec(statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	parsed, err := url.Parse(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	parsed.Path = "/" + name
-	databaseURL := parsed.String()
+	databaseURL := testdb.Empty(t, "store")
 	db, err := sql.Open("pgx", databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +31,7 @@ func migrationDatabase(t *testing.T, name string) (string, *sql.DB) {
 // migrationProvider returns goose over an empty database of this package's own.
 func migrationProvider(t *testing.T) (*goose.Provider, *sql.DB) {
 	t.Helper()
-	_, db := migrationDatabase(t, migrationTestDatabase)
+	_, db := migrationDatabase(t)
 	files, err := fs.Sub(store.EmbeddedMigrationsForTest, "migrations")
 	if err != nil {
 		t.Fatal(err)
@@ -242,7 +221,7 @@ func TestOpenDatabaseLineage(t *testing.T) {
 	ctx := context.Background()
 	for _, name := range []string{"empty", "version_zero"} {
 		t.Run(name, func(t *testing.T) {
-			databaseURL, db := migrationDatabase(t, migrationTestDatabase+"_"+name)
+			databaseURL, db := migrationDatabase(t)
 			if name == "version_zero" {
 				createGooseVersionTable(t, db)
 			}
@@ -268,7 +247,7 @@ func TestOpenDatabaseLineage(t *testing.T) {
 
 func TestOpenRejectsDevelopmentBaseline(t *testing.T) {
 	ctx := context.Background()
-	databaseURL, db := migrationDatabase(t, migrationTestDatabase+"_dev_baseline")
+	databaseURL, db := migrationDatabase(t)
 	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS("testdata/dev-0001"))
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +277,7 @@ func TestOpenRejectsDevelopmentBaseline(t *testing.T) {
 }
 
 func TestOpenRejectsTimestampedDevelopmentDatabase(t *testing.T) {
-	databaseURL, db := migrationDatabase(t, migrationTestDatabase+"_dev_timestamp")
+	databaseURL, db := migrationDatabase(t)
 	createGooseVersionTable(t, db)
 	if _, err := db.Exec(`INSERT INTO public.goose_db_version (version_id, is_applied) VALUES (20261231200000, true)`); err != nil {
 		t.Fatalf("insert development migration version: %v", err)
@@ -313,7 +292,7 @@ func TestOpenRejectsTimestampedDevelopmentDatabase(t *testing.T) {
 }
 
 func TestInstallerLineage(t *testing.T) {
-	if os.Getenv("PICUS_TEST_DATABASE_URL") == "" {
+	if !testdb.Enabled() {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")
 	}
 	script, err := os.ReadFile("../../../deploy/install.sh")

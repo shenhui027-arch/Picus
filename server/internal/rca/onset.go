@@ -94,6 +94,10 @@ type OnsetOptions struct {
 	MinRequests float64       // requests in the judged stretch below which an error rate is Insufficient
 	MinBaseline time.Duration // baseline shorter than this is Insufficient
 	Smoothing   time.Duration // latency rate window whose repeated observations share one burst of evidence
+	// MinValue is the absolute floor an upward deviation must also exceed, in the metric's own unit
+	// (seconds, ratio...): the anomaly rule pack's detect.absolute_min (anomaly.OnsetOptions), so the
+	// detector and the alert agree on what is too small to matter. Zero means none.
+	MinValue float64
 }
 
 const (
@@ -287,7 +291,7 @@ type onsetRun struct{ first, end, direction int }
 func onsetDetectEpisodes(kind MetricKind, s Series, values, failures, counts []float64, baseEnd int, center, scale, baseUpper float64, result Onset, opt OnsetOptions) Onset {
 	result.Known = onsetKnown(s, values, counts, opt)
 	threshold := opt.Threshold * scale
-	runs := onsetRuns(kind, values, center, threshold)
+	runs := onsetRuns(kind, values, center, threshold, opt)
 	var episodes []onsetEpisode
 	for _, direction := range []int{1, -1} {
 		if direction < 0 && (kind == MetricErrorRate || kind == MetricSaturation) {
@@ -299,7 +303,7 @@ func onsetDetectEpisodes(kind MetricKind, s Series, values, failures, counts []f
 				continue
 			}
 			end, peak := onsetExcursion(values, s.Step, i, direction, center, threshold, opt)
-			detected := onsetSustained(values, failures, counts, s.Step, i, end, direction, center, threshold, baseUpper, opt)
+			detected := onsetSustained(kind, values, failures, counts, s.Step, i, end, direction, center, threshold, baseUpper, opt)
 			if detected >= 0 {
 				episodes = append(episodes, onsetEpisode{first: i, detected: detected, end: end, peak: peak, direction: direction})
 			}
@@ -348,11 +352,12 @@ func onsetDetectEpisodes(kind MetricKind, s Series, values, failures, counts []f
 }
 
 // The same duration, request floor and interval estimate must qualify both an incident and its historical counterparts.
-func onsetSustained(values, failures, counts []float64, step time.Duration, first, end, direction int, center, threshold, baseUpper float64, opt OnsetOptions) int {
+func onsetSustained(kind MetricKind, values, failures, counts []float64, step time.Duration, first, end, direction int, center, threshold, baseUpper float64, opt OnsetOptions) int {
 	run := -1
 	var failed, total float64
 	for i := first; i < end; i++ {
-		if !onsetFinite(values[i]) || float64(direction)*(values[i]-center) <= threshold {
+		if !onsetFinite(values[i]) || float64(direction)*(values[i]-center) <= threshold ||
+			(direction > 0 && opt.MinValue > 0 && onsetRaw(kind, values[i]) <= opt.MinValue) {
 			run, failed, total = -1, 0, 0
 			continue
 		}
@@ -379,11 +384,11 @@ func onsetSustained(values, failures, counts []float64, step time.Duration, firs
 }
 
 // Short bursts remain separate observations even when recovery hysteresis keeps the incident open.
-func onsetRuns(kind MetricKind, values []float64, center, threshold float64) []onsetRun {
+func onsetRuns(kind MetricKind, values []float64, center, threshold float64, opt OnsetOptions) []onsetRun {
 	var runs []onsetRun
 	for i, value := range values {
 		direction := 0
-		if onsetFinite(value) && value-center > threshold {
+		if onsetFinite(value) && value-center > threshold && (opt.MinValue <= 0 || onsetRaw(kind, value) > opt.MinValue) {
 			direction = 1
 		} else if onsetFinite(value) && center-value > threshold && kind != MetricErrorRate && kind != MetricSaturation {
 			direction = -1

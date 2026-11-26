@@ -7,57 +7,25 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/alertmanager"
 	"picus/internal/auth"
 	"picus/internal/config"
-	"picus/internal/store"
+	"picus/internal/testdb"
 )
 
-var (
-	poolOnce sync.Once
-	testPool *pgxpool.Pool
-	poolErr  error
-)
+var testDatabase = testdb.New("silences")
 
-func openPool(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
-	poolOnce.Do(func() {
-		ctx := context.Background()
-		conn, err := pgx.Connect(ctx, base)
-		if err != nil {
-			poolErr = err
-			return
-		}
-		defer conn.Close(ctx)
-		for _, sql := range []string{`DROP DATABASE IF EXISTS picus_test_silences WITH (FORCE)`, `CREATE DATABASE picus_test_silences`} {
-			if _, err := conn.Exec(ctx, sql); err != nil {
-				poolErr = err
-				return
-			}
-		}
-		u, _ := url.Parse(base)
-		u.Path = "/picus_test_silences"
-		testPool, poolErr = store.Open(ctx, u.String())
-	})
-	if poolErr != nil {
-		t.Fatal(poolErr)
-	}
-	return testPool
-}
+func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
+
+func openPool(t *testing.T) *pgxpool.Pool { return testDatabase.Pool(t) }
 
 // fakeAM keeps silences and alerts the way an Alertmanager member does.
 type fakeAM struct {
@@ -165,7 +133,7 @@ func TestCreateSendsConditionsAndAudits(t *testing.T) {
 		t.Fatalf("matchers %v", matchers)
 	}
 	var n int
-	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'silence.create' AND target = 'silence:new-1'`).Scan(&n); err != nil || n != 1 {
+	if err := openPool(t).QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'silence.create' AND target = 'silence:new-1'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("audit rows %d, %v", n, err)
 	}
 }

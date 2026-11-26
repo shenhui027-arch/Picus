@@ -32,6 +32,7 @@
     "inspections": "巡檢任務",
     "approvals": "審批中心",
     "skills": "技能",
+    "changeSkills": "變更技能",
     "mcp": "MCP",
     "knowledge": "知識中心",
     "settings": "設定"
@@ -191,6 +192,13 @@
         "actionHint": "瀏覽、編輯排查技能與指令碼",
         "absentHint": "暫未裝載排查技能庫",
         "emptyHint": "暫無可用排查技能"
+      },
+      "changeSkills": {
+        "unit": "份草稿",
+        "subtitle": "從變更記錄提煉並稽核入庫的技能",
+        "actionHint": "檢視提煉草稿、證據對照與稽核釋出",
+        "absentHint": "暫未啟用變更技能提煉",
+        "emptyHint": "還沒有從變更提煉的技能"
       },
       "mcp": {
         "unit": "個外部服務",

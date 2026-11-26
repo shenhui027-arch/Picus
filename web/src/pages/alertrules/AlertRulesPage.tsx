@@ -9,27 +9,27 @@ import { useMe } from '../../lib/session';
 import { useCanEditCatalog } from '../../ui/catalog';
 import {
   Badge, Button, buttonClass, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, FilterBox, IconButton, Input, PageHeader,
-  PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Table, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
+  PinnedPage, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Table, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
 } from '../../ui';
 import { fetchTraceServices } from '../telemetry/tracesApi';
 import { ApmAlertTemplatesDrawer } from '../devices/ServiceApmPanels';
 import { SkeletonRows } from '../mcp/parts';
-import { deletable, isUnsaved, rulesDir, useAlertRules, useRulesRefresh, useToggleRule, type Rule, type RuleInput, type RuleSource } from './api';
-import { DeliveryBar, EvalError, ExprTip, LevelLabel, SourceLabel, StatePill } from './parts';
+import { anomalyRulesDir, deletable, isAnomaly, isUnsaved, matchesRuleSearch, ruleMetricsHref, rulesDir, useAlertRules, useRulesRefresh, useToggleRule, type Rule, type RuleInput, type RuleSource } from './api';
+import { AnomalyCategoryBadge, AnomalyFormBadge, DeliveryBar, EvalError, ExprTip, LevelLabel, SourceLabel, StatePill } from './parts';
 import { RuleDetail } from './RuleDetail';
 import { RuleEditor, type EditorTarget } from './RuleEditor';
 
 type StateFilter = 'all' | 'firing' | 'pending' | 'inactive' | 'disabled';
 const stateFilters: StateFilter[] = ['all', 'firing', 'pending', 'inactive', 'disabled'];
-const sources: RuleSource[] = ['builtin', 'custom', 'external'];
+const sources: RuleSource[] = ['builtin', 'custom', 'anomaly', 'external'];
 /** Radix Select cannot hold an empty value, so "any" travels as this word. */
 const any = '__any__';
 const filterTrigger = 'h-auto w-auto gap-1.5 border-0 bg-transparent px-0 hover:border-0';
 
 const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
 
-function RowMenu({ rule, canWrite, onView, onEdit, onCopy, onToggle, onDelete }: {
-  rule: Rule; canWrite: boolean; onView: () => void; onEdit: () => void; onCopy: () => void; onToggle: () => void; onDelete: () => void;
+function RowMenu({ rule, canWrite, canToggleAnomaly, toggling, onView, onEdit, onCopy, onToggle, onDelete }: {
+  rule: Rule; canWrite: boolean; canToggleAnomaly: boolean; toggling: boolean; onView: () => void; onEdit: () => void; onCopy: () => void; onToggle: () => void; onDelete: () => void;
 }) {
   const { t } = useTranslation('alertrules');
   return (
@@ -40,6 +40,11 @@ function RowMenu({ rule, canWrite, onView, onEdit, onCopy, onToggle, onDelete }:
       <DropdownMenuContent onClick={stop} onKeyDown={stop}>
         <DropdownMenuItem onSelect={onView}><LineChart size={14} aria-hidden />{t('actions.viewInMetrics')}</DropdownMenuItem>
         {canWrite && rule.source === 'builtin' && <DropdownMenuItem onSelect={onCopy}><Copy size={14} aria-hidden />{t('actions.copy')}</DropdownMenuItem>}
+        {rule.source === 'anomaly' && (
+          <DropdownMenuItem disabled={!canToggleAnomaly || toggling} onSelect={onToggle}>
+            <Power size={14} aria-hidden />{rule.enabled ? t('actions.disable') : t('actions.enable')}
+          </DropdownMenuItem>
+        )}
         {canWrite && rule.source === 'custom' && !isUnsaved(rule) && (
           <>
             <DropdownMenuItem onSelect={onEdit}><Pencil size={14} aria-hidden />{t('actions.edit')}</DropdownMenuItem>
@@ -59,8 +64,8 @@ function RowMenu({ rule, canWrite, onView, onEdit, onCopy, onToggle, onDelete }:
 
 /** Alert rules section: embeddable inside /incidents?view=rules or standalone via AlertRulesPage. */
 export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) {
-  // The data-source namespace is loaded too: a load error may carry one of its codes.
-  const { t } = useTranslation(['alertrules', 'telemetry']);
+  // The data-source and catalog namespaces are loaded too: load or toggle errors may carry their codes.
+  const { t } = useTranslation(['alertrules', 'telemetry', 'catalog']);
   const navigate = useNavigate();
   const location = useLocation();
   const rules = useAlertRules();
@@ -69,6 +74,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   const remove = useCatalogRestore(rulesDir);
   const isAdmin = useMe().data?.role === 'admin';
   const canEdit = useCanEditCatalog(rulesDir);
+  const canEditAnomaly = useCanEditCatalog(anomalyRulesDir);
   const [params, setParams] = useSearchParams();
   const openKey = params.get('rule');
   const [search, setSearch] = useState('');
@@ -103,6 +109,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   const data = rules.data;
   const items = useMemo(() => data?.items ?? [], [data]);
   const canWrite = canEdit && !!data?.editable;
+  const canToggleAnomaly = isAdmin && canEditAnomaly && !!data?.editable;
   const open = items.find(rule => rule.key === openKey) ?? null;
   const kept = useKept(open);
   const keptDeleting = useKept(deleting);
@@ -114,12 +121,11 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   }, [items]);
 
   const shown = useMemo(() => {
-    const needle = search.trim().toLowerCase();
     return items.filter(rule =>
       (state === 'all' || rule.state === state) &&
       (!source || rule.source === source) &&
       (!level || rule.incident_severity === level) &&
-      (!needle || rule.name.toLowerCase().includes(needle) || rule.expr.toLowerCase().includes(needle)));
+      matchesRuleSearch(rule, search));
   }, [items, search, state, source, level]);
   const clearFilters = () => { setSearch(''); setState('all'); setSource(''); setLevel(''); };
 
@@ -130,16 +136,21 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
     setParams(next, { replace: true });
   };
   const edit = (target: EditorTarget) => {
+    if ((target.mode === 'edit' || target.mode === 'copy') && target.rule.source === 'anomaly') return;
     if (target.mode === 'edit' && isUnsaved(target.rule)) return;
     setOpen(null);
     setEditing({ target, key: Date.now(), open: true });
   };
-  const view = (rule: Rule) => void navigate(`/explore?tab=metrics&query=${encodeURIComponent(rule.expr)}`);
-  const setEnabled = (rule: Rule, enabled: boolean) => !isUnsaved(rule) && toggle.mutate({ rule, enabled }, {
-    onError: error => toast({ title: t('toggleFailed', { name: rule.name }), description: error.message, tone: 'bad' }),
-  });
+  const view = (rule: Rule) => void navigate(ruleMetricsHref(rule));
+  const setEnabled = (rule: Rule, enabled: boolean) => {
+    if (isUnsaved(rule)) return;
+    if (rule.source === 'anomaly' && (!canToggleAnomaly || !rule.anomaly?.rule)) return;
+    toggle.mutate({ rule, enabled }, {
+      onError: error => toast({ title: t('toggleFailed', { name: rule.anomaly?.title || rule.name }), description: error.message, tone: 'bad' }),
+    });
+  };
   const confirmDelete = () => {
-    if (!deleting || isUnsaved(deleting)) return;
+    if (!deleting || isUnsaved(deleting) || deleting.source === 'anomaly') return;
     const rule = deleting;
     remove.mutate({ key: rule.name, base_version: rule.version }, {
       onSettled: refresh,
@@ -269,12 +280,21 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
                       data-quiet-focus className="motion-fast transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
                     >
                       <Td className="whitespace-nowrap"><StatePill rule={rule} delivery={data?.delivery.mode} /></Td>
-                      <Td className="max-w-[260px]">
+                      <Td className="max-w-[320px]">
                         <span className="flex items-center gap-1.5">
                           <span className="truncate font-medium text-fg">{rule.name}</span>
+                          {rule.anomaly?.title && <span className="truncate text-xs text-muted" title={rule.anomaly.title}>{rule.anomaly.title}</span>}
                           {rule.last_error && <EvalError error={rule.last_error} />}
                         </span>
-                        {rule.group && <span className="block truncate text-xs text-dim">{rule.group}</span>}
+                        {rule.anomaly ? (
+                          <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <AnomalyCategoryBadge category={rule.anomaly.category} />
+                            <AnomalyFormBadge form={rule.anomaly.form} family={rule.anomaly.family} />
+                            {rule.group && <span className="truncate text-xs text-dim">{rule.group}</span>}
+                          </span>
+                        ) : (
+                          rule.group && <span className="block truncate text-xs text-dim">{rule.group}</span>
+                        )}
                       </Td>
                       <Td className="max-w-[340px]">
                         <Tooltip content={<ExprTip expr={rule.expr} />}><span tabIndex={0} className="block truncate rounded-sm font-mono text-xs text-muted">{rule.expr}</span></Tooltip>
@@ -283,10 +303,36 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
                       <Td className="whitespace-nowrap"><LevelLabel rule={rule} /></Td>
                       <Td className="whitespace-nowrap"><SourceLabel rule={rule} /></Td>
                       <Td className="whitespace-nowrap" onClick={stop}>
-                        <RowMenu
-                          rule={rule} canWrite={canWrite} onView={() => view(rule)} onEdit={() => edit({ mode: 'edit', rule })} onCopy={() => edit({ mode: 'copy', rule })}
-                          onToggle={() => setEnabled(rule, !rule.enabled)} onDelete={() => setDeleting(rule)}
-                        />
+                        <span className="inline-flex items-center gap-2">
+                          {isAnomaly(rule) && (
+                            <Tooltip content={t('anomaly.toggleHint')}>
+                              <span
+                                tabIndex={canToggleAnomaly ? undefined : 0}
+                                onClick={stop}
+                                onKeyDown={stop}
+                                className="inline-flex rounded-full [&>button:disabled]:pointer-events-none"
+                              >
+                                <Switch
+                                  checked={togglingValue(rule) ?? rule.enabled}
+                                  disabled={!canToggleAnomaly || togglingValue(rule) !== undefined}
+                                  aria-label={`${rule.enabled ? t('actions.disable') : t('actions.enable')} ${rule.anomaly.title || rule.name}`}
+                                  onCheckedChange={enabled => setEnabled(rule, enabled)}
+                                />
+                              </span>
+                            </Tooltip>
+                          )}
+                          <RowMenu
+                            rule={rule}
+                            canWrite={canWrite}
+                            canToggleAnomaly={canToggleAnomaly}
+                            toggling={togglingValue(rule) !== undefined}
+                            onView={() => view(rule)}
+                            onEdit={() => edit({ mode: 'edit', rule })}
+                            onCopy={() => edit({ mode: 'copy', rule })}
+                            onToggle={() => setEnabled(rule, !rule.enabled)}
+                            onDelete={() => setDeleting(rule)}
+                          />
+                        </span>
                       </Td>
                     </Tr>
                   );
@@ -297,7 +343,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
       </div>
 
       <RuleDetail
-        open={!!open} rule={open ?? kept} canWrite={canWrite} delivery={data?.delivery.mode} toggling={togglingValue(open ?? kept)} onClose={() => setOpen(null)}
+        open={!!open} rule={open ?? kept} canWrite={canWrite} canToggleAnomaly={canToggleAnomaly} delivery={data?.delivery.mode} toggling={togglingValue(open ?? kept)} onClose={() => setOpen(null)}
         onEdit={rule => edit({ mode: 'edit', rule })} onCopy={rule => edit({ mode: 'copy', rule })} onToggle={setEnabled} onDelete={setDeleting}
       />
       {editing && (

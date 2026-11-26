@@ -3,8 +3,32 @@ import { api } from '../../lib/api';
 import { catalogKeys, patchOver, type CatalogEntry, type Layer } from '../../lib/catalog';
 import type { IncidentTitle } from '../incidents/api';
 
-export type RuleSource = 'builtin' | 'custom' | 'external';
+export type RuleSource = 'builtin' | 'custom' | 'anomaly' | 'external';
 export type RuleState = 'inactive' | 'pending' | 'firing' | 'disabled' | 'unknown';
+export type AnomalyCategory = 'latency' | 'error_rate' | 'saturation' | 'backlog';
+export type AnomalyForm = 'service' | 'host' | 'container' | 'pod' | 'process' | 'component';
+
+export interface AnomalyInfo {
+  rule: string;
+  category: AnomalyCategory | string;
+  form: AnomalyForm | string;
+  family?: string;
+  title: string;
+  signal: string;
+  by: string[];
+  unit: string;
+  baseline_window: string;
+  quantile: number;
+  exclude_recent: string;
+  min_coverage: number;
+  weekly: boolean;
+  weekly_window?: string;
+  ratio: number;
+  absolute_min: number;
+  volume_min: number | null;
+  new_normal_after?: string;
+  records: Record<string, string>;
+}
 
 export interface Rule {
   /** Stable and unique across sources; the row identity. */
@@ -37,12 +61,18 @@ export interface Rule {
   last_evaluation: string | null;
   incidents: ({ id: number } & IncidentTitle)[];
   updated_at: string | null;
-  updated_by: string;
+  updated_by: string | null;
+  anomaly?: AnomalyInfo | null;
 }
 
 /** A custom rule Prometheus has but the catalog does not: it can only be looked at. */
 export function isUnsaved(rule: Pick<Rule, 'source' | 'catalog_source'>): boolean {
   return rule.source === 'custom' && !rule.catalog_source;
+}
+
+/** Whether a rule comes from the anomaly detection pack with its metadata intact. */
+export function isAnomaly(rule: Pick<Rule, 'source' | 'anomaly'>): rule is Pick<Rule, 'source'> & { anomaly: AnomalyInfo } {
+  return rule.source === 'anomaly' && !!rule.anomaly;
 }
 
 export interface SeverityLevel {
@@ -108,6 +138,45 @@ export function deletable(rule: Pick<Rule, 'catalog_layers'>): boolean {
 /** The catalog where custom rules live: catalog.d/alert-rules/, one entry per rule, keyed by name. */
 export const rulesDir = 'alert-rules';
 
+/** The catalog where anomaly detection rules and category profiles live. */
+export const anomalyRulesDir = 'anomaly-rules';
+export const anomalyProfilesDir = 'anomaly-profiles';
+
+/** Builds the catalog payload for toggling an anomaly rule (`{name, enabled}` over any existing UI overrides). */
+export function buildAnomalyToggleValue(ruleKey: string, enabled: boolean, uiValue?: Record<string, unknown> | null): Record<string, unknown> {
+  return { ...(uiValue ?? {}), name: ruleKey, enabled };
+}
+
+/** Destination in Explore → Metrics for a rule; anomaly rules overlay `value` and `upper` recording rules. */
+export function ruleMetricsHref(rule: Pick<Rule, 'source' | 'name' | 'expr' | 'anomaly'>): string {
+  const value = rule.anomaly?.records?.value;
+  const upper = rule.anomaly?.records?.upper;
+  if (rule.source === 'anomaly' && value && upper) {
+    const params = new URLSearchParams({ tab: 'metrics', query: value, upper });
+    if (rule.anomaly?.unit) params.set('unit', rule.anomaly.unit);
+    params.set('title', rule.anomaly?.title || rule.name);
+    return `/explore?${params.toString()}`;
+  }
+  return `/explore?tab=metrics&query=${encodeURIComponent(rule.expr)}`;
+}
+
+/** Catalog entry link for adjusting an anomaly rule's parameters. */
+export function anomalyCatalogHref(ruleKey: string): string {
+  return `/settings/catalog?dir=${encodeURIComponent(anomalyRulesDir)}&key=${encodeURIComponent(ruleKey)}`;
+}
+
+/** Case-insensitive search across rule name, expression, and anomaly title/key. */
+export function matchesRuleSearch(rule: Pick<Rule, 'name' | 'expr' | 'anomaly'>, needle: string): boolean {
+  const q = needle.trim().toLowerCase();
+  if (!q) return true;
+  return (
+    rule.name.toLowerCase().includes(q) ||
+    rule.expr.toLowerCase().includes(q) ||
+    (rule.anomaly?.title ?? '').toLowerCase().includes(q) ||
+    (rule.anomaly?.rule ?? '').toLowerCase().includes(q)
+  );
+}
+
 /** A custom rule as the catalog writes it. */
 export interface RuleValue extends Record<string, unknown> {
   name: string;
@@ -160,6 +229,7 @@ function useRefreshList() {
   return () => {
     void client.invalidateQueries({ queryKey: listKey });
     void client.invalidateQueries({ queryKey: ['catalog', rulesDir] });
+    void client.invalidateQueries({ queryKey: ['catalog', anomalyRulesDir] });
   };
 }
 
@@ -167,12 +237,24 @@ export function useRulesRefresh() {
   return useRefreshList();
 }
 
-/** Enables or disables a custom rule: the console layer gets the switch, or loses it when that is what the file says. */
+/** Enables or disables a custom or anomaly rule via its catalog entry. */
 export function useToggleRule() {
   const refresh = useRefreshList();
   const client = useQueryClient();
   return useMutation({
     mutationFn: async ({ rule, enabled }: { rule: Rule; enabled: boolean }) => {
+      if (rule.source === 'anomaly') {
+        const key = rule.anomaly?.rule;
+        if (!key) throw new Error('missing anomaly rule key');
+        const path = `/catalog/${anomalyRulesDir}/entries/${encodeURIComponent(key)}`;
+        const entry = await client.fetchQuery({
+          queryKey: catalogKeys.entry(anomalyRulesDir, key),
+          queryFn: () => api<CatalogEntry<Record<string, unknown>>>(path),
+          staleTime: 0,
+        });
+        const value = buildAnomalyToggleValue(key, enabled, entry.ui_value);
+        return api<unknown>(path, { method: 'PUT', body: { value, base_version: entry.version } });
+      }
       const path = `/catalog/${rulesDir}/entries/${encodeURIComponent(rule.name)}`;
       const entry = await client.fetchQuery({ queryKey: catalogKeys.entry(rulesDir, rule.name), queryFn: () => api<CatalogEntry<RuleValue>>(path), staleTime: 0 });
       const value = { ...(entry.effective as RuleValue), enabled };

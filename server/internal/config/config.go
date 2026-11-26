@@ -41,6 +41,8 @@ type Config struct {
 	Terminal    Terminal    `yaml:"terminal"`
 	Changes     struct {
 		RetentionDays int `yaml:"retention_days"`
+		// DraftRetentionDays: change skill drafts not updated for this long are deleted.
+		DraftRetentionDays int `yaml:"draft_retention_days"`
 	} `yaml:"changes"`
 	Investigation Investigation `yaml:"investigation"`
 	Pages         Pages         `yaml:"pages"`
@@ -518,6 +520,7 @@ func Defaults() Config {
 		Listen: ":8080", DataDir: "/data", EdgeDir: "/usr/local/share/picus/edge",
 	}
 	cfg.Changes.RetentionDays = 90
+	cfg.Changes.DraftRetentionDays = 30
 	return cfg
 }
 
@@ -798,6 +801,7 @@ func (c *Config) finish() error {
 	for key, value := range map[string]int{"terminal.recording_max_mb": c.Terminal.RecordingMaxMB,
 		"terminal.recording_retention_days":    c.Terminal.RecordingRetentionDays,
 		"changes.retention_days":               c.Changes.RetentionDays,
+		"changes.draft_retention_days":         c.Changes.DraftRetentionDays,
 		"investigation.process_retention_days": c.Investigation.ProcessRetentionDays} {
 		if value < 1 {
 			bad("%s 应为正整数：%d", key, value)

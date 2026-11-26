@@ -25,10 +25,14 @@ import (
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/secrets"
-	pgstore "picus/internal/store"
 	"picus/internal/telemetry"
+	"picus/internal/testdb"
 	"picus/internal/topology/discover"
 )
+
+var testDatabase = testdb.New("topology")
+
+func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
 
 const (
 	adminName    = "topotest-admin"
@@ -174,16 +178,8 @@ type env struct {
 // the test when PICUS_TEST_DATABASE_URL is not set.
 func setup(t *testing.T) *env {
 	t.Helper()
-	url := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
 	ctx := context.Background()
-	pool, err := pgstore.Open(ctx, url)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testDatabase.Pool(t)
 	reset := func() {
 		for _, sql := range []string{
 			`DELETE FROM topology_nodes`, `DELETE FROM topology_runs`, `DELETE FROM topology_presence`,

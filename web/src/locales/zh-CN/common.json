@@ -32,6 +32,7 @@
     "inspections": "巡检任务",
     "approvals": "审批中心",
     "skills": "技能",
+    "changeSkills": "变更技能",
     "mcp": "MCP",
     "knowledge": "知识中心",
     "settings": "设置"
@@ -191,6 +192,13 @@
         "actionHint": "浏览、编辑排查技能与脚本",
         "absentHint": "暂未装载排查技能库",
         "emptyHint": "暂无可用排查技能"
+      },
+      "changeSkills": {
+        "unit": "份草稿",
+        "subtitle": "从变更记录提炼并审核入库的技能",
+        "actionHint": "查看提炼草稿、证据对照与审核发布",
+        "absentHint": "暂未启用变更技能提炼",
+        "emptyHint": "还没有从变更提炼的技能"
       },
       "mcp": {
         "unit": "个外部服务",

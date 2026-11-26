@@ -19,9 +19,13 @@ import (
 	"picus/internal/knowledge"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
-	database "picus/internal/store"
+	"picus/internal/testdb"
 	"picus/internal/workflows"
 )
+
+var testDatabase = testdb.NewTemplate("postmortem")
+
+func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
 
 type fakes struct {
 	incident incidents.Incident
@@ -67,19 +71,8 @@ func wantRefusal(t *testing.T, err error, want refusal) {
 }
 
 func TestPostmortemLifecycle(t *testing.T) {
-	databaseURL := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
 	ctx := context.Background()
-	pool, err := database.Open(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(ctx, `TRUNCATE postmortems, audit_log RESTART IDENTITY`); err != nil {
-		t.Fatal(err)
-	}
+	pool := testDatabase.Pool(t)
 
 	started := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)
 	resolved := started.Add(25 * time.Minute)
@@ -103,7 +96,7 @@ func TestPostmortemLifecycle(t *testing.T) {
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	user := auth.User{ID: 1, Username: "ops", DisplayName: "运维", Role: "operator"}
 
-	_, err = m.create(ctx, user, 9)
+	_, err := m.create(ctx, user, 9)
 	wantRefusal(t, err, errIncidentOpen)
 
 	f.incident.Status, f.incident.ResolvedAt = incidents.StatusResolved, &resolved

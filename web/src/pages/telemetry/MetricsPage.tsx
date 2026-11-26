@@ -6,7 +6,8 @@ import { useSearchParams } from 'react-router';
 import { errorText } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { useMe } from '../../lib/session';
-import { Button, EmptyState, IconButton, InfoTip, PageHeader, Panel, PinnedPage, ToggleChips } from '../../ui';
+import { Badge, Button, EmptyState, IconButton, InfoTip, PageHeader, Panel, PinnedPage, ToggleChips } from '../../ui';
+import { buildOverlaySeries } from './anomalyOverlay';
 import { defaultRangeSeconds, errorMessage, FilterSelect, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
 import { ExploreTabs } from './ExploreTabs';
 import { hostMatcher, withSelector } from './links';
@@ -77,6 +78,89 @@ function MetricPanelCard({ panel, sel, range, refreshSeq, onClose }: { panel: Me
   );
 }
 
+/** Compares an anomaly rule's current recording rule (`value`) against its baseline upper bound (`upper`) on one chart. */
+function AnomalyOverlayCard({
+  title,
+  valueQuery,
+  upperQuery,
+  unit,
+  range,
+  refreshSeq,
+  onClose,
+}: {
+  title: string;
+  valueQuery: string;
+  upperQuery: string;
+  unit: string;
+  range: TimeRange;
+  refreshSeq: number;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation('telemetry');
+  const displayTitle = title || t('metrics.anomalyCompare');
+  const valueResult = useQuery({ ...rangeQuery(valueQuery, range, refreshSeq), placeholderData: keepPreviousData });
+  const upperResult = useQuery({ ...rangeQuery(upperQuery, range, refreshSeq), placeholderData: keepPreviousData });
+
+  const series = useMemo(
+    () => buildOverlaySeries(valueResult.data?.items ?? [], upperResult.data?.items ?? [], {
+      current: t('metrics.anomalyCurrent'),
+      upper: t('metrics.anomalyUpper'),
+    }),
+    [valueResult.data, upperResult.data, t],
+  );
+  const hasPoints = series.some(s => s.points.some(([, value]) => value !== null));
+  const partialError = (valueResult.isError && upperResult.data) ? valueResult.error : (upperResult.isError && valueResult.data) ? upperResult.error : null;
+
+  let body;
+  if (valueResult.isError && upperResult.isError && !valueResult.data && !upperResult.data) {
+    body = (
+      <div className="flex flex-1 items-center justify-center" style={{ minHeight: 268 }}>
+        <EmptyState
+          compact
+          tone="bad"
+          title={errorMessage(valueResult.error)}
+          action={<Button size="sm" onClick={() => { void valueResult.refetch(); void upperResult.refetch(); }}>{t('common.retry')}</Button>}
+        />
+      </div>
+    );
+  } else if (!valueResult.data && !upperResult.data) {
+    body = <div className="px-4 pb-4 pt-3"><Skeleton height={220} /></div>;
+  } else if (!hasPoints) {
+    body = (
+      <div className="flex flex-1 items-center justify-center" style={{ minHeight: 268 }}>
+        <EmptyState compact title={t('metrics.noData')} />
+      </div>
+    );
+  } else {
+    body = <TimeSeriesChart title={displayTitle} series={series} unit={unit} range={range} height={220} syncKey="metrics-grid" />;
+  }
+
+  return (
+    <section className="ui-reveal col-span-full flex min-w-0 flex-col rounded-[10px] border border-line bg-panel">
+      <div className="flex items-center gap-2 border-b border-panel-2 py-2 pl-3.5 pr-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="truncate text-sm font-semibold leading-5">{displayTitle}</h2>
+            {title && <Badge tone="info">{t('metrics.anomalyCompare')}</Badge>}
+          </div>
+          <p className="mt-0.5 truncate font-mono text-[11px] leading-4 text-dim" title={`${valueQuery} · ${upperQuery}`}>
+            {valueQuery} · {upperQuery}
+          </p>
+        </div>
+        <GrafanaLink compact source="prometheus" query={valueQuery} range={range} label={t('common.grafana.openPanel')} />
+        <IconButton label={t('metrics.queryClose')} onClick={onClose}><X size={15} aria-hidden /></IconButton>
+      </div>
+      {partialError && (
+        <div role="alert" className="flex items-center justify-between gap-2 border-b border-panel-2 bg-bad-soft px-3.5 py-1.5 text-xs text-bad-text">
+          <span className="truncate">{errorMessage(partialError)}</span>
+          <Button size="sm" variant="ghost" onClick={() => { void valueResult.refetch(); void upperResult.refetch(); }}>{t('common.retry')}</Button>
+        </div>
+      )}
+      {body}
+    </section>
+  );
+}
+
 function fixedRange(from: string | null, to: string | null): TimeRange | undefined {
   if (!from || !to || !/^\d+$/.test(from) || !/^\d+$/.test(to)) return undefined;
   const start = Number(from);
@@ -115,11 +199,17 @@ export function MetricsPage() {
     }, { replace: true });
   }, [setParams]);
   const adhoc = params.get('query')?.trim() ?? '';
-  const adhocPanel = useMemo<MetricPanel>(() => ({ id: 'query', title: t('metrics.queryTitle'), query: adhoc, unit: 'number', legend: '' }), [adhoc, t]);
+  const adhocUpper = params.get('upper')?.trim() ?? '';
+  const adhocUnit = params.get('unit')?.trim() || 'number';
+  const adhocTitle = params.get('title')?.trim() ?? '';
+  const adhocPanel = useMemo<MetricPanel>(() => ({ id: 'query', title: adhocTitle || t('metrics.queryTitle'), query: adhoc, unit: adhocUnit as MetricPanel['unit'], legend: '' }), [adhoc, adhocTitle, adhocUnit, t]);
   const closeAdhoc = () => {
     setParams(previous => {
       const next = new URLSearchParams(previous);
       next.delete('query');
+      next.delete('upper');
+      next.delete('unit');
+      next.delete('title');
       return next;
     }, { replace: true });
   };
@@ -258,7 +348,24 @@ export function MetricsPage() {
         </div>
       ) : (
       <div className="flex flex-col gap-3.5 px-4 pb-7 pt-5 md:px-7">
-        {adhoc && <div className="grid grid-cols-1"><MetricPanelCard key={adhoc} panel={adhocPanel} sel="" range={range} refreshSeq={refreshSeq} onClose={closeAdhoc} /></div>}
+        {adhoc && (
+          <div className="grid grid-cols-1">
+            {adhocUpper ? (
+              <AnomalyOverlayCard
+                key={`${adhoc}::${adhocUpper}`}
+                title={adhocTitle}
+                valueQuery={adhoc}
+                upperQuery={adhocUpper}
+                unit={adhocUnit}
+                range={range}
+                refreshSeq={refreshSeq}
+                onClose={closeAdhoc}
+              />
+            ) : (
+              <MetricPanelCard key={adhoc} panel={adhocPanel} sel="" range={range} refreshSeq={refreshSeq} onClose={closeAdhoc} />
+            )}
+          </div>
+        )}
         {panels.isError ? (
           <Panel>
             <SourceErrorState error={panels.error} onRetry={() => void retryProbe()} />

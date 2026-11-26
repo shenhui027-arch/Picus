@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,42 +29,17 @@ import (
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/jobs"
-	"picus/internal/store"
+	"picus/internal/testdb"
 	"picus/internal/topology"
 )
 
 var testPool *pgxpool.Pool
 
-func TestMain(m *testing.M) { os.Exit(runTests(m)) }
-
-// run gives this package its own database so packages can test in parallel.
-func runTests(m *testing.M) int {
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
-		return m.Run() // the database tests skip themselves
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, base)
-	if err != nil {
-		panic(err)
-	}
-	defer admin.Close()
-	const name = "picus_test_hostsec"
-	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
-		if _, err := admin.Exec(ctx, statement); err != nil {
-			panic(err)
-		}
-	}
-	parsed, err := url.Parse(base)
-	if err != nil {
-		panic(err)
-	}
-	parsed.Path = "/" + name
-	if testPool, err = store.Open(ctx, parsed.String()); err != nil {
-		panic(err)
-	}
-	defer testPool.Close()
-	return m.Run()
+func TestMain(m *testing.M) {
+	db := testdb.New("hostsec")
+	defer db.Close()
+	testPool = db.Open()
+	m.Run()
 }
 
 // edge stands in for one Edge: answer is what security.scan returns; err, when set, is the call's failure.

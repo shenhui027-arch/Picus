@@ -20,6 +20,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/prometheus/model/rulefmt"
+	"gopkg.in/yaml.v3"
+
+	"picus/internal/anomaly"
 	"picus/internal/auth"
 	"picus/internal/catalog"
 	"picus/internal/config"
@@ -36,12 +40,15 @@ const (
 	testNoLoadedRules  = `{"status":"success","data":{"groups":[]}}`
 )
 
-// fakeMimir answers buildinfo as Mimir and keeps one rule group per namespace in its config API.
+const testAnomalyGroupPath = testRulerPath + "/" + anomaly.GroupName
+
+// fakeMimir answers buildinfo as Mimir and stores the two Picus groups independently.
 type fakeMimir struct {
-	mu     sync.Mutex
-	group  string
-	tenant string
-	refuse bool
+	mu        sync.Mutex
+	group     string
+	anomalies string
+	tenant    string
+	refuse    bool
 }
 
 func (f *fakeMimir) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +66,17 @@ func (f *fakeMimir) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
-		f.group, f.tenant = string(body), r.Header.Get("X-Scope-OrgID")
+		var group rulefmt.RuleGroup
+		if err := yaml.Unmarshal(body, &group); err != nil || !isPicusGroup(group.Name) {
+			http.Error(w, "invalid rule group", http.StatusBadRequest)
+			return
+		}
+		if group.Name == anomaly.GroupName {
+			f.anomalies = string(body)
+		} else {
+			f.group = string(body)
+		}
+		f.tenant = r.Header.Get("X-Scope-OrgID")
 		w.WriteHeader(http.StatusAccepted)
 	case r.URL.Path == testGroupPath && r.Method == http.MethodGet:
 		if f.group == "" {
@@ -69,6 +86,15 @@ func (f *fakeMimir) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, f.group)
 	case r.URL.Path == testGroupPath && r.Method == http.MethodDelete:
 		f.group = ""
+		w.WriteHeader(http.StatusAccepted)
+	case r.URL.Path == testAnomalyGroupPath && r.Method == http.MethodGet:
+		if f.anomalies == "" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, f.anomalies)
+	case r.URL.Path == testAnomalyGroupPath && r.Method == http.MethodDelete:
+		f.anomalies = ""
 		w.WriteHeader(http.StatusAccepted)
 	default:
 		http.NotFound(w, r)
@@ -96,7 +122,11 @@ func TestRulerDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.publishRuler(ctx, d, value); err != nil {
+	pack, _, err := anomalyGroup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.publishRuler(ctx, d, value.group, pack); err != nil {
 		t.Fatal(err)
 	}
 	mimir.mu.Lock()
@@ -118,7 +148,7 @@ func TestRulerDelivery(t *testing.T) {
 	changed := &ruleCatalog{enabled: 1}
 	changed.content, changed.group, _ = renderRules([]ruleSpec{{Name: "Other", Expr: "up == 0", Severity: "critical", Enabled: true}})
 	var refused *catalog.PublishError
-	if err := s.publishRuler(ctx, d, changed); !errors.As(err, &refused) || refused.Code != "alertrules.ruler_rejected" {
+	if err := s.publishRuler(ctx, d, changed.group); !errors.As(err, &refused) || refused.Code != "alertrules.ruler_rejected" {
 		t.Fatalf("refused push: %v", err)
 	}
 	if mimir.currentGroup() != group {
@@ -133,6 +163,7 @@ func (f *fakeMimir) currentGroup() string {
 }
 
 func TestRulerDriftChecksGroupAndKeepFiringFor(t *testing.T) {
+	setTestAnomaliesDisabled(t)
 	mimir := &fakeMimir{}
 	server := httptest.NewServer(mimir)
 	defer server.Close()
@@ -398,7 +429,7 @@ func TestRulerPublishRestoresGroupWhenReadbackAddsInterval(t *testing.T) {
 	defer server.Close()
 	s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, nil)
 	d := s.delivery(t.Context())
-	failure := requireRulePublishCode(t, s.publishRuler(t.Context(), d, rulerTestCatalog(t, true)), "alertrules.ruler_not_applied")
+	failure := requireRulePublishCode(t, s.publishRuler(t.Context(), d, rulerTestCatalog(t, true).group), "alertrules.ruler_not_applied")
 	if got, ok := failure.Params["differences"].([]string); !ok || !slices.Equal(got, []string{"规则组的评估间隔不同"}) {
 		t.Fatalf("differences = %v", failure.Params["differences"])
 	}
@@ -432,7 +463,7 @@ func TestRulerRestoreFailed(t *testing.T) {
 	s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, nil)
 
 	d := s.delivery(t.Context())
-	failure := requireRulePublishCode(t, s.publishRuler(t.Context(), d, rulerTestCatalog(t, true)), "alertrules.ruler_restore_failed")
+	failure := requireRulePublishCode(t, s.publishRuler(t.Context(), d, rulerTestCatalog(t, true).group), "alertrules.ruler_restore_failed")
 	if cause := failure.Params["cause_code"]; cause != "alertrules.ruler_not_applied" {
 		t.Fatalf("cause_code = %v, want alertrules.ruler_not_applied", cause)
 	}
@@ -502,7 +533,7 @@ func TestRulerOmitsEmptyTenantHeader(t *testing.T) {
 	defer server.Close()
 	s := newExternalRuleTestService(t, config.Component{URL: server.URL + "/prometheus"}, nil)
 	d := s.delivery(t.Context())
-	if err := s.publishRuler(t.Context(), d, rulerTestCatalog(t, true)); err != nil {
+	if err := s.publishRuler(t.Context(), d, rulerTestCatalog(t, true).group); err != nil {
 		t.Fatal(err)
 	}
 	if got := calls.Load(); got != 3 {
@@ -551,6 +582,7 @@ func TestFilePublishChecksNames(t *testing.T) {
 }
 
 func TestFileDriftChecksAvailableRuntimeFields(t *testing.T) {
+	setTestAnomaliesDisabled(t)
 	const ruleFieldsUnavailable = "private upstream detail"
 	baseUnverified := []string{"group_interval", "group_query_offset"}
 	allUnverified := []string{"group_interval", "group_limit", "group_query_offset", "keep_firing_for"}
@@ -720,7 +752,7 @@ func TestViewerAlertRulesListHidesUpstreamDetails(t *testing.T) {
 					t.Fatalf("expected redacted Ruler detail in logs: %s", logged)
 				}
 				d := s.delivery(t.Context())
-				err := s.publishRuler(t.Context(), d, rulerTestCatalog(t, true))
+				err := s.publishRuler(t.Context(), d, rulerTestCatalog(t, true).group)
 				failure := requireRulePublishCode(t, err, "alertrules.ruler_rejected")
 				if !strings.Contains(failure.Message, rulerDetail) || strings.Contains(failure.Message, token) {
 					t.Fatalf("unexpected editor error = %q", failure.Message)

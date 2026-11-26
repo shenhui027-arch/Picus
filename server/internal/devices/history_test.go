@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -16,7 +15,6 @@ import (
 
 	"picus/internal/actioncatalog"
 	"picus/internal/edgeproto"
-	picusstore "picus/internal/store"
 )
 
 // An Edge's history: the first hello is "online"; a tunnel that drops and comes back within the
@@ -24,17 +22,9 @@ import (
 // report of a grant is its baseline, a later different one is a "scope" change naming that grant,
 // changes within a minute of each other share one row; what the Edge found on its own (a container runtime's name) is no grant.
 func TestEdgeHistory(t *testing.T) {
-	url := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
+	pool := DatabaseForTest(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	pool, err := picusstore.Open(ctx, url)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(pool.Close)
 	var id int64
 	if err := pool.QueryRow(ctx, `INSERT INTO devices (name, facts) VALUES ('history-test', '{}') RETURNING id`).Scan(&id); err != nil {
 		t.Fatal(err)
@@ -128,16 +118,8 @@ func TestEdgeHistory(t *testing.T) {
 // Edges left online in the history by a platform that stopped are closed once the new process
 // has given them the grace period to come back.
 func TestSweepClosesHistoryLeftOnline(t *testing.T) {
-	url := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("PICUS_TEST_DATABASE_URL is not set")
-	}
+	pool := DatabaseForTest(t)
 	ctx := context.Background()
-	pool, err := picusstore.Open(ctx, url)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(pool.Close)
 	var id int64
 	if err := pool.QueryRow(ctx, `INSERT INTO devices (name, facts, last_seen_at) VALUES ('sweep-test', '{}', now() - interval '1 hour') RETURNING id`).Scan(&id); err != nil {
 		t.Fatal(err)
