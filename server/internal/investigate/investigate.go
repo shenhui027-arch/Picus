@@ -65,7 +65,7 @@ type Module struct {
 	api             http.Handler
 	queue           *jobs.Queue
 	pages           *pages.Service
-	pageTopology    func(context.Context, pgx.Tx, incidents.Incident) (json.RawMessage, error)
+	pageTopology    func(context.Context, pgx.Tx, incidents.Incident, time.Time, time.Time) (json.RawMessage, bool, error)
 	pageSources     *datasources.Service
 	log             *slog.Logger
 	limits          agent.Limits

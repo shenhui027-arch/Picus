@@ -12,6 +12,8 @@ import (
 
 // SourceMeta is the public description of a data source, for the appendix.
 type SourceMeta struct {
+	Kind        string `json:"kind,omitempty"`
+	CapturedAt  string `json:"captured_at,omitempty"`
 	Title       string `json:"title,omitempty"`
 	Datasource  string `json:"datasource,omitempty"` // e.g. prometheus, loki, tempo, edge
 	Query       string `json:"query,omitempty"`      // masked like the body
@@ -21,6 +23,11 @@ type SourceMeta struct {
 	Samples     int    `json:"samples,omitempty"`
 	FetchedAt   string `json:"fetched_at,omitempty"`
 }
+
+const (
+	TopologyHistorical = "historical"
+	TopologyReference  = "reference"
+)
 
 // Recommendation is one suggested action in the summary.
 type Recommendation struct {

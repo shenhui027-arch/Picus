@@ -301,6 +301,37 @@ describe('reportWord', () => {
     expect([...entries.keys()].some(k => k.startsWith('word/media/'))).toBe(false);
   });
 
+  it.each([
+    ['zh-CN', '参考拓扑（发布时）', '非故障现场', '采集时间'],
+    ['zh-TW', '參考拓撲（釋出時）', '非故障現場', '採集時間'],
+    ['en', 'Reference topology (at publication)', 'does not depict the incident', 'Captured'],
+  ])('renders the reference topology title, note and capture time in Word for %s', async (language, title, note, captured) => {
+    const ref = 'topology:incident-7';
+    const snapshot: PageSnapshot = {
+      header: { title: 'Checkout report' },
+      sources: [{
+        ref, kind: 'topology', min_role: 'viewer',
+        meta: { kind: 'reference', captured_at: '2026-11-26T15:11:05.123456789Z' },
+      }],
+      blocks: [{
+        key: 'topology', type: 'topology', title: 'Incident topology', width: 'full', state: 'ok', refs: [ref],
+        data: {
+          nodes: [{ id: '1', name: 'checkout' }, { id: '2', name: 'database' }],
+          edges: [{ from: '1', to: '2', relation: 'calls' }],
+        },
+      }],
+    };
+    const doc = buildReportDoc(snapshot, 'rca-investigation', language, 'UTC');
+    const blob = await buildReportDocx(doc, { language, timezone: 'UTC', renderFigure: async () => null });
+    const entries = await unpackDocxEntries(blob);
+    const xml = new TextDecoder().decode(entries.get('word/document.xml'));
+
+    expect(xml).toContain(title);
+    expect(xml).toContain(note);
+    expect(xml).toContain(`${captured} 2026-11-26 15:11 (UTC)`);
+    expect(xml).not.toContain('Incident topology');
+  });
+
   it('exports postmortem phase bar, key nodes, action item labels, disposal kinds, missing timing copy and draft footer on every Word page', async () => {
     const t0 = Date.parse('2026-11-25T13:45:00Z');
     const pmSnap: PageSnapshot = {

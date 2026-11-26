@@ -463,9 +463,13 @@ func FromReport(r ReportPage, sources map[string]Source, lang string, peakIsWind
 	}
 	blocks = append(blocks, reportMetricCharts(r, sources, lang)...)
 	if r.TopologyRef != "" && r.TopologyCenter != "" {
-		blocks = append(blocks, Block{Type: "topology", Key: "topology", Width: "two-thirds",
+		block := Block{Type: "topology", Key: "topology", Width: "two-thirds",
 			Title: reportText(lang, "事故拓扑", "事故拓撲", "Incident topology"),
-			Ref:   r.TopologyRef, Center: r.TopologyCenter, Depth: 2, Highlight: highlightIDs(r.TopologyHighlight)})
+			Ref:   r.TopologyRef, Center: r.TopologyCenter, Depth: 2, Highlight: highlightIDs(r.TopologyHighlight)}
+		if meta := sources[r.TopologyRef].Meta; meta != nil && meta.Kind == TopologyReference {
+			block.Title, block.TitleKey = "", "topology.referenceTitle"
+		}
+		blocks = append(blocks, block)
 	}
 	if r.CandidatesRef != "" {
 		verdicts := slices.Clone(r.Verdicts)

@@ -138,6 +138,48 @@ it('shows an unknown generation time when a frozen version only has a report per
   expect(html).toContain('Generated Unknown (Asia/Taipei)</footer>');
 });
 
+it.each(['reference', 'historical', undefined] as const)('renders topology source kind %s in the dashboard, A4 and offline HTML', kind => {
+  const ref = 'topology:incident-7';
+  const data: VersionExport = {
+    ...frozenVersion,
+    snapshot: {
+      ...frozenVersion.snapshot,
+      timezone: frozenVersion.timezone,
+      sources: [{ ref, kind: 'topology', min_role: 'viewer', meta: { kind, captured_at: timestamp } }],
+      blocks: [{
+        key: 'topology', type: 'topology', title: 'Incident topology', width: 'full', state: 'ok', refs: [ref],
+        data: {
+          center: '1',
+          nodes: [{ id: '1', name: 'checkout' }, { id: '2', name: 'database' }],
+          edges: [{ from: '1', to: '2', relation: 'calls' }],
+        },
+      }],
+    },
+  };
+  const dashboard = render(<PageView snapshot={data.snapshot} />);
+  const a4 = render(<ReportExportDocument data={data} />);
+  const offline = buildOfflineHtml(data.snapshot.header.title, data.version, data.language, a4, '');
+  const referenceTitle = 'Reference topology (at publication)';
+  const referenceNote = 'This graph shows dependencies at publication time and does not depict the incident.';
+
+  if (kind === 'reference') {
+    for (const html of [dashboard, a4, offline]) {
+      expect(html).toContain(referenceTitle);
+      expect(html).toContain(referenceNote);
+      expect(html).toContain('Captured 2026-11-24 08:00 (Asia/Taipei)');
+    }
+    expect(dashboard).not.toContain('Incident topology');
+    expect(a4).not.toContain('Impact topology spans 2 nodes');
+  } else {
+    expect(dashboard).toContain('Incident topology');
+    expect(a4).toContain('Impact topology spans 2 nodes');
+    for (const html of [dashboard, a4, offline]) {
+      expect(html).not.toContain(referenceTitle);
+      expect(html).not.toContain(referenceNote);
+    }
+  }
+});
+
 it('renders short local times in both alert value labels on screen and in exported HTML', () => {
   const at = '2026-11-25T10:22:33.123Z';
   const timezone = 'America/Los_Angeles';

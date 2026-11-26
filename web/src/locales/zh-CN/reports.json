@@ -867,6 +867,9 @@
     }
   },
   "topology": {
+    "referenceTitle": "参考拓扑（发布时）",
+    "referenceNote": "此图反映发布时所见的依赖关系，非故障现场。",
+    "referenceCapturedAt": "采集时间 {{time}}",
     "aria": "服务与节点调用关系拓扑",
     "openFull": "打开完整拓扑"
   },

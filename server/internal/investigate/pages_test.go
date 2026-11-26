@@ -1,6 +1,7 @@
 package investigate
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -520,9 +521,9 @@ func TestReportPageUsesWalkedTopologyWhenCentreIsNotTheObject(t *testing.T) {
 	step := agent.Step{Ref: "E1", Kind: agent.StepTool, Name: "get_topology", Status: agent.StepOK, Result: graph}
 	r := Report{ID: 1, IncidentID: 1, Status: StatusAwaitingReview, RootCause: "消息队列实例重启",
 		Evidence: []Evidence{{Ref: "E1", Tool: "get_topology", Finding: "checkout 依赖该实例"}}}
-	doc, snapshot, err := buildReportPage(r, []agent.Step{step}, "消息队列不可用", "node-1", "zh-CN", nil, pages.ReportPage{}, false, func() json.RawMessage {
+	doc, snapshot, err := buildReportPage(r, []agent.Step{step}, "消息队列不可用", "node-1", "zh-CN", nil, pages.ReportPage{}, false, func() pages.Source {
 		t.Fatal("a usable tool result must take precedence over the platform lookup")
-		return nil
+		return pages.Source{}
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -532,8 +533,52 @@ func TestReportPageUsesWalkedTopologyWhenCentreIsNotTheObject(t *testing.T) {
 		t.Fatalf("topology block = %+v", doc.Blocks)
 	}
 	i = slices.IndexFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "topology" })
-	if i < 0 || snapshot.Blocks[i].State != "ok" {
+	if i < 0 || snapshot.Blocks[i].State != "ok" || !slices.Equal(snapshot.Blocks[i].Refs, []string{"E1"}) ||
+		snapshot.Blocks[i].Title != "事故拓扑" {
 		t.Fatalf("resolved topology = %+v", snapshot.Blocks)
+	}
+}
+
+func TestReportPagePublicationTopologyProvenance(t *testing.T) {
+	const ref = "topology:incident-5"
+	const capture = "2026-11-26T02:00:00Z"
+	graph := json.RawMessage(`{"node":{"id":1,"name":"checkout"},
+		"nodes":[{"id":1,"name":"checkout","kind":"service"},{"id":2,"name":"db","kind":"service"}],
+		"edges":[{"from_id":1,"to_id":2,"relation":"calls"}]}`)
+	for _, tc := range []struct {
+		name, kind, title, titleKey string
+	}{
+		{"historical", pages.TopologyHistorical, "Incident topology", ""},
+		{"reference", pages.TopologyReference, "", "topology.referenceTitle"},
+		{"unavailable", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := Report{ID: 1, IncidentID: 5, Status: StatusAwaitingReview, RootCause: "slow database"}
+			_, snapshot, err := buildReportPage(r, nil, "Checkout latency", "checkout", "en", nil, pages.ReportPage{}, false, func() pages.Source {
+				if tc.kind == "" {
+					return pages.Source{}
+				}
+				return pages.Source{Ref: ref, Kind: "topology", MinRole: "viewer", SourceType: "incident", SourceID: r.IncidentID,
+					Meta: &pages.SourceMeta{Kind: tc.kind, CapturedAt: capture}, Result: graph}
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Type == "topology" })
+			if tc.kind == "" {
+				raw, err := json.Marshal(snapshot)
+				if i >= 0 || err != nil || !bytes.Contains(raw, []byte("pages.gaps.topology_unavailable")) {
+					t.Fatalf("missing topology gap: %s (%v)", raw, err)
+				}
+				return
+			}
+			if i < 0 || snapshot.Blocks[i].Title != tc.title || snapshot.Blocks[i].TitleKey != tc.titleKey ||
+				!slices.ContainsFunc(snapshot.Sources, func(s pages.Source) bool {
+					return s.Ref == ref && s.Meta != nil && s.Meta.Kind == tc.kind && s.Meta.CapturedAt == capture
+				}) {
+				t.Fatalf("incorrect topology provenance: %+v", snapshot)
+			}
+		})
 	}
 }
 
@@ -565,7 +610,7 @@ func TestReportPagePublishesStoredTopologyAndIncidentFacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := time.Date(2026, 11, 26, 1, 0, 0, 0, time.UTC)
+	start := time.Now().UTC().Add(-time.Hour)
 	finished := start.Add(time.Minute)
 	for _, tc := range []struct {
 		name, object string
@@ -632,9 +677,15 @@ func TestReportPagePublishesStoredTopologyAndIncidentFacts(t *testing.T) {
 			}
 			block := snapshot.Blocks[found]
 			ref := fmt.Sprintf("topology:incident-%d", incidentID)
-			if block.State != "ok" || !slices.Equal(block.Refs, []string{ref}) || !slices.ContainsFunc(snapshot.Sources, func(s pages.Source) bool {
-				return s.Ref == ref && s.Kind == "topology" && s.MinRole == "viewer" && s.SourceType == "incident" &&
-					s.SourceID == incidentID && s.Meta != nil && s.Meta.Datasource == "platform"
+			if block.State != "ok" || block.TitleKey != "topology.referenceTitle" ||
+				!slices.Equal(block.Refs, []string{ref}) || !slices.ContainsFunc(snapshot.Sources, func(s pages.Source) bool {
+				if s.Ref != ref || s.Meta == nil {
+					return false
+				}
+				captured, err := time.Parse(time.RFC3339Nano, s.Meta.CapturedAt)
+				return s.Kind == "topology" && s.MinRole == "viewer" && s.SourceType == "incident" &&
+					s.SourceID == incidentID && s.Meta.Datasource == "platform" && s.Meta.Kind == pages.TopologyReference &&
+					err == nil && captured.After(finished)
 			}) {
 				t.Fatalf("platform graph was not frozen with its source: %+v", snapshot)
 			}
@@ -663,6 +714,117 @@ func TestReportPagePublishesStoredTopologyAndIncidentFacts(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReportTopologyUsesFaultWindowOnPublishAndRepublish(t *testing.T) {
+	setup(t, nil)
+	ctx := t.Context()
+	graph := topology.New(testPool, nil, nil, nil, nil, nil, config.Config{}, testModule.log)
+	testModule.SetPages(pages.New(testPool, testModule.log, 180, 20))
+	testModule.SetPageVisualSources(graph.ReportSubgraph, nil)
+	t.Cleanup(func() {
+		graph.Stop(context.Background())
+		testModule.SetPageVisualSources(nil, nil)
+		testModule.SetPages(nil)
+	})
+	start := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	end := start.Add(time.Minute)
+	changed := end.Add(time.Minute)
+	var checkout, oldDB, newDB int64
+	for _, node := range []struct {
+		id   *int64
+		name string
+		at   time.Time
+	}{
+		{&checkout, "report-checkout-505", start},
+		{&oldDB, "report-db-old", start},
+		{&newDB, "report-db-new", changed},
+	} {
+		if err := testPool.QueryRow(ctx, `INSERT INTO topology_nodes (kind, key, name, manual, created_at)
+			VALUES ('service', $1, $1, true, $2) RETURNING id`, node.name, node.at).Scan(node.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	object := fmt.Sprintf("edge:%d:%d:calls", checkout, oldDB)
+	if _, err := testPool.Exec(ctx, `INSERT INTO topology_presence_changes
+		(object, from_id, to_id, relation, name, from_state, to_state, at) VALUES
+		($1, $2, $3, 'calls', 'report-checkout-505 → report-db-old', '', 'online', $4),
+		($1, $2, $3, 'calls', 'report-checkout-505 → report-db-old', 'online', 'removed', $5)`,
+		object, checkout, oldDB, start, changed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `INSERT INTO topology_edges (from_id, to_id, relation, source, first_seen_at, last_seen_at)
+		VALUES ($1, $2, 'calls', 'manual', $3, $3)`, checkout, newDB, changed); err != nil {
+		t.Fatal(err)
+	}
+	var incidentID, reportID int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO incidents
+		(group_key, title, severity, status, service, started_at, last_seen_at)
+		VALUES ('report-505', 'Checkout latency', 'P2', 'firing', 'report-checkout-505', $1, $2) RETURNING id`,
+		start, end).Scan(&incidentID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports
+		(incident_id, trigger, status, root_cause, window_start, window_end, finished_at)
+		VALUES ($1, 'manual', 'awaiting_review', 'Checkout latency', $2, $3, $3) RETURNING id`,
+		incidentID, start, end).Scan(&reportID); err != nil {
+		t.Fatal(err)
+	}
+	loadVersion := func(version int) []byte {
+		t.Helper()
+		var raw []byte
+		if err := testPool.QueryRow(ctx, `SELECT v.resolved FROM pages p JOIN page_versions v ON v.page_id = p.id
+			WHERE p.source_type = 'report' AND p.source_id = $1 AND v.version = $2`, reportID, version).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	assertTopology := func(raw []byte, kind, expected, unexpected string) {
+		t.Helper()
+		snapshot := decode[pages.Snapshot](t, raw)
+		at := slices.IndexFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "topology" })
+		if at < 0 {
+			t.Fatalf("missing topology: %s", raw)
+		}
+		block := snapshot.Blocks[at].Data.(map[string]any)
+		nodes, edges := block["nodes"].([]any), block["edges"].([]any)
+		if len(nodes) != 2 || len(edges) != 1 ||
+			!slices.ContainsFunc(nodes, func(n any) bool { return n.(map[string]any)["name"] == expected }) {
+			t.Fatalf("expected only checkout and %q, excluding %q: %+v", expected, unexpected, block)
+		}
+		if !slices.ContainsFunc(snapshot.Sources, func(s pages.Source) bool {
+			return s.Kind == "topology" && s.Meta != nil && s.Meta.Kind == kind && s.Meta.CapturedAt != "" &&
+				(kind != pages.TopologyHistorical || s.Meta.WindowStart == start.Format(time.RFC3339) &&
+					s.Meta.WindowEnd == end.Format(time.RFC3339))
+		}) {
+			t.Fatalf("missing %s source: %+v", kind, snapshot.Sources)
+		}
+	}
+
+	if err := testModule.BackfillPages(ctx); err != nil {
+		t.Fatal(err)
+	}
+	original := loadVersion(1)
+	assertTopology(original, pages.TopologyHistorical, "report-db-old", "report-db-new")
+	republish := func() {
+		t.Helper()
+		path := fmt.Sprintf("/api/v1/investigations/%d/republish", reportID)
+		if status, raw := api(t, "admin", http.MethodPost, path, nil); status != http.StatusNoContent {
+			t.Fatalf("republish: %d %s", status, raw)
+		}
+	}
+	republish()
+	assertTopology(loadVersion(2), pages.TopologyHistorical, "report-db-old", "report-db-new")
+
+	// The presence journal alone no longer identifies the deleted endpoint as a graph node.
+	if _, err := testPool.Exec(ctx, `DELETE FROM topology_nodes WHERE id = $1`, oldDB); err != nil {
+		t.Fatal(err)
+	}
+	republish()
+	assertTopology(loadVersion(3), pages.TopologyReference, "report-db-new", "report-db-old")
+	if !bytes.Equal(loadVersion(1), original) {
+		t.Fatal("republish changed the original frozen snapshot")
 	}
 }
 

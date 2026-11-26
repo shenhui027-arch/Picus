@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,48 @@ import (
 	"picus/internal/telemetry"
 	"picus/internal/topology/discover"
 )
+
+func TestTopologyInWindow(t *testing.T) {
+	start := time.Date(2026, 11, 26, 1, 0, 0, 0, time.UTC)
+	end := start.Add(time.Minute)
+	before, after := start.Add(-time.Minute), end.Add(time.Minute)
+	nodes := []nodeRow{{ID: 1, CreatedAt: before}}
+	for i := int64(2); i <= 8; i++ {
+		nodes = append(nodes, nodeRow{ID: i, CreatedAt: before})
+	}
+	nodes[2].CreatedAt = after
+	edge := func(id, dest int64, source string, first, last time.Time) edgeRow {
+		return edgeRow{ID: id, From: 1, To: dest, Relation: relationCalls, Source: source, FirstSeen: first, LastSeen: last}
+	}
+	snap := snapshot{now: after, nodes: nodes, edges: []edgeRow{
+		edge(1, 2, "traces", before, start),  // direct observation at the lower bound
+		edge(2, 3, "traces", after, after),   // replacement dependency
+		edge(3, 4, "manual", before, before), // declared before the window
+		edge(4, 5, "traces", before, after),  // observations bracket a recorded outage
+		edge(5, 6, "traces", before, before), // only seen before, with no online evidence
+		edge(6, 8, "traces", before, after),  // observations bracket the window
+	}}
+	changes := []reportPresence{
+		{ID: 1, Object: edgeObject(1, 5, relationCalls), From: 1, To: 5, Relation: relationCalls, State: presenceDormant, At: before},
+		{ID: 2, Object: edgeObject(1, 7, relationCalls), From: 1, To: 7, Relation: relationCalls, State: presenceOnline, At: before, RemovedNext: true},
+		{ID: 3, Object: edgeObject(1, 9, relationCalls), From: 1, To: 9, Relation: relationCalls, State: presenceOnline, At: before, RemovedNext: true},
+	}
+	past := topologyInWindow(snap, changes, start, end)
+	var destinations []int64
+	for _, e := range past.edges {
+		destinations = append(destinations, e.To)
+		if e.LastSeen.After(end) {
+			t.Fatalf("published a future observation: %+v", e)
+		}
+	}
+	if !slices.Equal(destinations, []int64{2, 4, 8, 7}) {
+		t.Fatalf("historical destinations = %v", destinations)
+	}
+	if slices.ContainsFunc(past.nodes, func(n nodeRow) bool { return n.ID == 3 }) ||
+		len(snap.edges) != 6 || !snap.edges[5].LastSeen.Equal(after) {
+		t.Fatal("historical view kept a future node or mutated the current snapshot")
+	}
+}
 
 func TestAgentView(t *testing.T) {
 	e := setup(t)

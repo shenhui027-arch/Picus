@@ -876,6 +876,9 @@
     }
   },
   "topology": {
+    "referenceTitle": "Reference topology (at publication)",
+    "referenceNote": "This graph shows dependencies at publication time and does not depict the incident.",
+    "referenceCapturedAt": "Captured {{time}}",
     "aria": "Service and host dependency topology",
     "openFull": "Open full topology"
   },

@@ -33,7 +33,7 @@ import (
 func (m *Module) SetPages(service *pages.Service) { m.pages = service }
 
 // SetPageVisualSources connects the report publisher to stored topology and live source settings.
-func (m *Module) SetPageVisualSources(topology func(context.Context, pgx.Tx, incidents.Incident) (json.RawMessage, error), sources *datasources.Service) {
+func (m *Module) SetPageVisualSources(topology func(context.Context, pgx.Tx, incidents.Incident, time.Time, time.Time) (json.RawMessage, bool, error), sources *datasources.Service) {
 	m.pageTopology, m.pageSources = topology, sources
 }
 
@@ -158,22 +158,33 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, inp
 	}
 	peak, threshold, peakIsWindowMaximum := selectReportPeak(alertValues, rule)
 	p.Peak, p.Threshold = peak, threshold
-	loadTopology := func() json.RawMessage {
+	topologyStart, topologyEnd := *cmp.Or(r.WindowStart, &start), *cmp.Or(r.WindowEnd, &end)
+	loadTopology := func() pages.Source {
 		if m.pageTopology == nil {
-			return nil
+			return pages.Source{}
 		}
 		var raw json.RawMessage
+		var historical bool
 		// Isolate an optional graph read from the transaction that publishes the report.
 		if err := pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
 			var err error
-			raw, err = m.pageTopology(ctx, tx, inc)
+			raw, historical, err = m.pageTopology(ctx, tx, inc, topologyStart, topologyEnd)
 			return err
 		}); err != nil {
 			m.log.Warn("read incident topology for report", "report", r.ID, "error", err)
-			return nil
+			return pages.Source{}
+		}
+		meta := &pages.SourceMeta{
+			Kind: pages.TopologyReference, CapturedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		}
+		if historical {
+			meta.Kind = pages.TopologyHistorical
+			meta.WindowStart = topologyStart.UTC().Format(time.RFC3339Nano)
+			meta.WindowEnd = topologyEnd.UTC().Format(time.RFC3339Nano)
 		}
 		masked, _ := redact.String(string(raw))
-		return json.RawMessage(masked)
+		return pages.Source{Ref: fmt.Sprintf("topology:incident-%d", r.IncidentID), Kind: "topology", MinRole: "viewer",
+			SourceType: "incident", SourceID: r.IncidentID, Result: json.RawMessage(masked), Meta: meta}
 	}
 	doc, snapshot, err := buildReportPage(r, inputs.steps, inc.Title, object, language, events, p, peakIsWindowMaximum, loadTopology, inputs.charts)
 	var issue pages.Issue
@@ -405,7 +416,7 @@ func reportAlertThreshold(alert reportAlertValue, rule reportPageRule) *pages.In
 	return threshold
 }
 
-func buildReportPage(r Report, steps []agent.Step, title, object, language string, incidentEvents []reportEvent, p pages.ReportPage, peakIsWindowMaximum bool, loadTopology func() json.RawMessage, chartSources map[string]pages.Source) (pages.Document, pages.Snapshot, error) {
+func buildReportPage(r Report, steps []agent.Step, title, object, language string, incidentEvents []reportEvent, p pages.ReportPage, peakIsWindowMaximum bool, loadTopology func() pages.Source, chartSources map[string]pages.Source) (pages.Document, pages.Snapshot, error) {
 	reportRef := fmt.Sprintf("report:%d", r.ID)
 	incidentRef := fmt.Sprintf("incident:%d", r.IncidentID)
 	p.Title, p.Object, p.Headline, p.Conclusion = title, object, r.Headline, cmp.Or(r.RootCause, r.NoFault)
@@ -582,12 +593,10 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 		}
 	}
 	if p.TopologyRef == "" && loadTopology != nil {
-		raw := loadTopology()
-		if stored, centre := readReportTopology(raw); centre != "" {
-			ref := fmt.Sprintf("topology:incident-%d", r.IncidentID)
-			sources[ref] = pages.Source{Ref: ref, Kind: "topology", MinRole: "viewer",
-				SourceType: "incident", SourceID: r.IncidentID, Result: raw}
-			p.TopologyRef, p.TopologyCenter, graph = ref, centre, stored
+		source := loadTopology()
+		if stored, centre := readReportTopology(source.Result); centre != "" {
+			sources[source.Ref] = source
+			p.TopologyRef, p.TopologyCenter, graph = source.Ref, centre, stored
 		}
 	}
 	if p.TopologyRef != "" {
@@ -606,7 +615,7 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 	if p.CandidatesRef == "" {
 		gaps = append(gaps, pages.Item{LabelKey: "pages.gaps.candidates_unavailable"})
 	}
-	if p.TopologyRef == "" && object != "" {
+	if p.TopologyRef == "" {
 		gaps = append(gaps, pages.Item{LabelKey: "pages.gaps.topology_unavailable"})
 	}
 	p.Gaps = append(gaps, p.Gaps...)
