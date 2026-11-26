@@ -127,6 +127,9 @@ func (r *run) reuse(l *loop, p *pending) (reply llm.Message, stop *outcome, reus
 		step := &r.steps[p.idx]
 		step.Status = StepOK
 		step.Origin = cmp.Or(earlier.Origin, earlier.Ref)
+		if fingerprint, ok := r.queryHashes[step.Origin]; ok {
+			l.turnResults = append(l.turnResults, fingerprint)
+		}
 		step.Summary = "沿用 " + earlier.Ref
 		step.Result = fmt.Sprintf(msgReused, earlier.Ref, earlier.Ref, step.Ref)
 		full, ok := r.full[earlier.Ref]
