@@ -125,7 +125,6 @@ func dailyBrief(fetchedAt string, alerts, active, approvals any, waterline []sum
 }
 
 func TestBuildRuleSummary(t *testing.T) {
-	t.Skip("TODO(codex)")
 	disk := []summaryCategory{{"db-01 · /var/lib/pg", 86.4}, {"web-01 · /", 41.2}}
 	week := summaryDays(2, 1, 3, 2, 1, 3, 1) // summaryToday = 1, mean 13/7 = 1.9
 	oldLayout := summarySnapshot(summaryYesterday, summaryStats("summary",
@@ -251,10 +250,10 @@ func TestBuildRuleSummary(t *testing.T) {
 			current:  dailyBrief(summaryToday, 2.0, 0.0, 3.0, disk, week),
 			previous: storedSnapshot(dailyBrief(summaryYesterday, 5.0, 0.0, 1.0, disk, week)),
 			want: []SummaryLine{
-				wantHeadline("Stable summaryToday: 2 active alerts (−3 vs summaryYesterday), no open incidents; db-01 · /var/lib/pg disk at 86.4%, the only object near its threshold."),
-				wantPoint("1 new incident summaryToday (7-day average 1.9)"),
+				wantHeadline("Stable today: 2 active alerts (−3 vs yesterday), no open incidents; db-01 · /var/lib/pg disk at 86.4%, the only object near its threshold."),
+				wantPoint("1 new incident today (7-day average 1.9)"),
 				wantPoint("Watch: db-01 · /var/lib/pg disk at 86.4% (threshold 90%)"),
-				wantPoint("3 approvals pending (+2 vs summaryYesterday)"),
+				wantPoint("3 approvals pending (+2 vs yesterday)"),
 			},
 		},
 		{
@@ -363,7 +362,6 @@ func TestBuildRuleSummary(t *testing.T) {
 }
 
 func TestRuleSummaryRefs(t *testing.T) {
-	t.Skip("TODO(codex)")
 	current := dailyBrief(summaryToday, 2.0, 0.0, 3.0, []summaryCategory{{"db-01 · /var/lib/pg", 86.4}}, nil)
 	got := BuildRuleSummary("daily-health-brief", current, nil, SummaryOptions{Language: "zh-CN", Thresholds: summaryDisk})
 	if len(got) == 0 || !slices.Equal(got[0].Refs, []string{"step:activity", "step:waterline"}) {
@@ -377,7 +375,6 @@ func TestRuleSummaryRefs(t *testing.T) {
 }
 
 func TestNearestThreshold(t *testing.T) {
-	t.Skip("TODO(codex)")
 	disk := summaryDisk["disk"]
 	fact := func(object string, v float64) SummaryFact {
 		return SummaryFact{Key: "waterline", Object: object, Value: v, Unit: "%", Ref: "step:waterline"}
@@ -407,7 +404,6 @@ func TestNearestThreshold(t *testing.T) {
 }
 
 func TestApplyRuleSummary(t *testing.T) {
-	t.Skip("TODO(codex)")
 	lines := []SummaryLine{
 		{Role: SummaryRoleHeadline, Text: "本次巡检 42 项通过 42 项，无失败与警告。", Refs: []string{"inspection_run:7", "not:in-snapshot"}},
 		{Role: SummaryRolePoint, Text: "通过率 100%", Refs: []string{"inspection_run:7"}},
@@ -433,7 +429,6 @@ func TestApplyRuleSummary(t *testing.T) {
 }
 
 func TestRuleSummaryTemplates(t *testing.T) {
-	t.Skip("TODO(codex)")
 	for key, want := range map[string]bool{
 		"daily-health-brief": true, "scheduled-inspection": true, "capacity-forecast": true, "security-posture": true,
 		"monthly-ops-review": true, "capacity-waterline": true, "service-health": false, "rca-investigation": false,
@@ -447,7 +442,6 @@ func TestRuleSummaryTemplates(t *testing.T) {
 // The monthly template must render from the brief_month* tools even when the environment has
 // had a single incident: no detection sample, no investigation review, no repeated rule.
 func TestMonthlyOpsReviewResolvesWithOneIncident(t *testing.T) {
-	t.Skip("TODO(codex)")
 	var trend []string
 	for day := 0; day < 30; day++ {
 		for _, severity := range []string{"P1", "P2", "P3", "P4"} {

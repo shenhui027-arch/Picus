@@ -1,6 +1,22 @@
 package pages
 
-import "context"
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/redact"
+)
 
 // Rule-written executive summary for periodic reports (docs/设计/报告体系重设计.md §4.2, §5.7,
 // §5.8, §5.10, §5.11, §5.13, §8.1 PR-H). The platform writes these sentences from the resolved
@@ -9,7 +25,7 @@ import "context"
 
 const (
 	SummaryRoleHeadline = "headline" // goes to ResolvedHeader.Summary (one sentence, see BuildRuleSummary for limits)
-	SummaryRolePoint    = "point"    // goes to ResolvedHeader.Points (≤ headerPointsLimit, each ≤ 80 runes)
+	SummaryRolePoint    = "point"    // goes to ResolvedHeader.Points (≤ headerPointsLimit, each ≤ 80 runes in Chinese or 160 in English)
 )
 
 // SummaryLine is one platform-written sentence. Refs are the snapshot sources its numbers came
@@ -55,245 +71,871 @@ type summaryFacts map[string][]SummaryFact
 type summaryRows struct {
 	Rows  []map[string]any
 	Total int
+	Refs  []string
 }
 
 // RuleSummaryTemplate reports whether a template key has summary rules.
 func RuleSummaryTemplate(templateKey string) bool {
-	// TODO(codex): 返回 true 当且仅当 MigrateTemplateKey(templateKey) 是下列之一：
-	// "daily-health-brief"、"scheduled-inspection"、"capacity-forecast"、"security-posture"、"monthly-ops-review"。
-	return false
+	return oneOf(MigrateTemplateKey(templateKey), "daily-health-brief", "scheduled-inspection",
+		"capacity-forecast", "security-posture", "monthly-ops-review")
 }
 
-// BuildRuleSummary writes the headline and points of a periodic report. previous is the previous
-// issue of the same series (nil when there is none, or when it could not be read); its facts are
-// only used for "compared with last period" clauses. The result is empty when the template has no
-// rules or when not a single sentence has the numbers it needs.
-//
-// The order of the result is: at most one SummaryRoleHeadline line, then at most headerPointsLimit
-// SummaryRolePoint lines, in the order listed for each template below.
+// BuildRuleSummary writes the headline and points of a periodic report. Previous issues supply
+// comparisons when the same fact is present. The monthly report uses its KPIs' own comparisons.
 func BuildRuleSummary(templateKey string, current Snapshot, previous *Snapshot, opts SummaryOptions) []SummaryLine {
-	// TODO(codex): 总体流程
-	//  1. key := MigrateTemplateKey(templateKey)；!RuleSummaryTemplate(key) → 返回 nil。
-	//  2. cur := extractSummaryFacts(key, current)；prev 只有 previous != nil 时才取；
-	//     上期数值写进 cur 对应事实的 Previous（同 Key、同 Object 才算同一事实；月报的 KPI 用
-	//     ResolvedField.Compare 里 Kind=="previous" 的 Value，不读 previous 快照）。
-	//     previous 可能来自旧版本模板（块键不同），取不到的事实就当没有上期，绝不报错。
-	//  3. word := previousPeriodWord(key, current, previous, opts.Language)。
-	//  4. 按模板分派到下面五个规则函数（inspectionSummary 的 hasPrevious = previous != nil；
-	//     capacitySummary 另传上期事实，previous == nil 时传 nil）；每句的 Refs 取该句用到的事实的 Ref（去重，保持出现顺序）。
-	//  5. 措辞（§7.3）：数字一律带单位，不写「波动」「略高」「基本正常」这类无量化的形容词；
-	//     差值用 U+2212「−」和「+」，0 写「持平」；计数取整，百分比保留 1 位小数（86.4%），分钟取整；
-	//     英文版用 30 词以内的一句话，句式与中文对应，文案见各规则函数的说明。
-	//     英文按数量用单复数（1 active alert / 2 active alerts，1 new incident / 3 new incidents）。
-	//  6. 对象名来自设备与挂载点，长度不可控：中文 headline > 120 字（英文 > 240 字符）、point > 80 字（英文 > 160 字符）时
-	//     按子句从后往前丢弃，直到不超长；不截断半句。（§4.2 的 60 字是调查报告 headline 的上限，这里放宽。）
+	key := MigrateTemplateKey(templateKey)
+	if !RuleSummaryTemplate(key) {
+		return nil
+	}
+	cur, rows := extractSummaryFacts(key, current)
+	word := previousPeriodWord(key, current, previous, opts.Language)
+	if key == "monthly-ops-review" {
+		return monthlySummary(cur, rows, word, opts)
+	}
+
+	var prev summaryFacts
+	if previous != nil {
+		prev, _ = extractSummaryFacts(key, *previous)
+		for key, facts := range cur {
+			for i := range facts {
+				for _, old := range prev[key] {
+					if old.Object == facts[i].Object {
+						value := old.Value
+						facts[i].Previous = &value
+						break
+					}
+				}
+			}
+		}
+	}
+	switch key {
+	case "daily-health-brief":
+		return dailyBriefSummary(cur, word, opts)
+	case "scheduled-inspection":
+		return inspectionSummary(cur, rows, len(prev) > 0, word, opts)
+	case "capacity-forecast":
+		return capacitySummary(cur, prev, word, opts)
+	case "security-posture":
+		return securitySummary(cur, word, opts)
+	}
 	return nil
 }
 
-// ApplyRuleSummary writes the lines into the snapshot header. Authored text wins: when the
-// header already has a Summary or Points (a person or the assistant wrote them), it is left alone.
+// ApplyRuleSummary writes the lines into an unauthored header, keeping only refs present in the snapshot.
 func ApplyRuleSummary(s *Snapshot, lines []SummaryLine) {
-	// TODO(codex):
-	//  - len(lines)==0 → 什么都不改。
-	//  - s.Header.Summary != "" 或 len(s.Header.Points) > 0 → 不改（作者写的优先）。
-	//  - headline 行写入 s.Header.Summary，并清空 s.Header.SummaryKey（前端 resolveLabel 里 key 优先于文本，
-	//    巡检页现在带着通用的 pages.inspection.* key，不清空就看不到规则摘要）。
-	//  - point 行按顺序写入 s.Header.Points，最多 headerPointsLimit 条。
-	//  - 每行的 Refs 用 appendRef 并入 s.Header.Refs；只并入 s.Sources 里存在的 ref（防止引用了不在快照里的来源）。
-	//  - 文本先过 redact.String 与 SafeText，并把 "{{"/"}}" 换成全角（与 inspections.buildRunPage 的 literal 一致），
-	//    因为对象名来自设备名、服务名，不能被当成插值占位符。
-	//  - 不写 Header.Interpolations：规则摘要的数字不是模型写的，不需要逐个核对来源。
+	if len(lines) == 0 || s.Header.Summary != "" || len(s.Header.Points) > 0 {
+		return
+	}
+	literal := strings.NewReplacer("{{", "｛｛", "}}", "｝｝")
+	for _, line := range lines {
+		masked, _ := redact.String(line.Text)
+		text := literal.Replace(SafeText(masked))
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		switch line.Role {
+		case SummaryRoleHeadline:
+			if s.Header.Summary != "" {
+				continue
+			}
+			s.Header.Summary = text
+		case SummaryRolePoint:
+			if len(s.Header.Points) >= headerPointsLimit {
+				continue
+			}
+			s.Header.Points = append(s.Header.Points, text)
+		default:
+			continue
+		}
+		s.Header.SummaryKey = ""
+		for _, ref := range line.Refs {
+			if slices.ContainsFunc(s.Sources, func(source Source) bool { return source.Ref == ref }) {
+				s.Header.Refs = appendRef(s.Header.Refs, ref)
+			}
+		}
+	}
 }
 
-// PreviousBriefSnapshot returns the current version of the previous issue in a workflow brief
-// series (same workflow and publish step, published for an earlier run). It returns nil, nil when
-// there is none. The caller holds the brief series lock (Publish → lockBriefSeries), or reads
-// inside the publishing transaction.
+// PreviousBriefSnapshot returns the current version of the previous published issue in the same
+// workflow and publish step. On replay, the current issue bounds the lookup.
 func PreviousBriefSnapshot(ctx context.Context, q pageQuerier, workflowID int64, publishStep string, runID int64) (*Snapshot, error) {
-	// TODO(codex): 与 versions.go comparePreviousIssue 同口径，但以本次运行为界，重放同一运行时不能把自己当上期：
-	//   SELECT v.resolved FROM pages p
-	//     JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
-	//    WHERE p.workflow_id = $1 AND p.publish_step = $2 AND p.deleted_at IS NULL
-	//      AND NOT (p.source_type = 'workflow_run' AND p.source_id = $3)
-	//      AND p.id < COALESCE((SELECT id FROM pages WHERE source_type = 'workflow_run' AND source_id = $3
-	//                           AND workflow_id = $1 AND publish_step = $2), 9223372036854775807)
-	//    ORDER BY p.id DESC LIMIT 1
-	//  pgx.ErrNoRows → nil, nil；json.Unmarshal 到 Snapshot，失败也返回 nil, nil（坏的旧快照只是没有上期）。
-	return nil, nil
+	return scanPreviousSummarySnapshot(q.QueryRow(ctx, `SELECT v.resolved FROM pages p
+		JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
+		WHERE p.workflow_id = $1 AND p.publish_step = $2 AND p.deleted_at IS NULL
+		  AND NOT (p.source_type = 'workflow_run' AND p.source_id = $3)
+		  AND p.id < COALESCE((SELECT id FROM pages WHERE source_type = 'workflow_run' AND source_id = $3
+		                     AND workflow_id = $1 AND publish_step = $2), 9223372036854775807)
+		ORDER BY p.id DESC LIMIT 1`, workflowID, publishStep, runID))
 }
 
-// PreviousSourceSnapshot returns the current version of the page published for an earlier source
-// (for an inspection: the previous finished run of the same task). It returns nil, nil when that
-// source has no page.
+// PreviousSourceSnapshot returns the current version of the page published for an earlier source.
 func PreviousSourceSnapshot(ctx context.Context, q pageQuerier, sourceType string, sourceID int64) (*Snapshot, error) {
-	// TODO(codex): sourceID <= 0 → nil, nil。
-	//   SELECT v.resolved FROM pages p JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
-	//    WHERE p.source_type = $1 AND p.source_id = $2 AND p.deleted_at IS NULL
-	//  ErrNoRows 或反序列化失败 → nil, nil。
-	return nil, nil
+	if sourceID <= 0 {
+		return nil, nil
+	}
+	return scanPreviousSummarySnapshot(q.QueryRow(ctx, `SELECT v.resolved FROM pages p
+		JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
+		WHERE p.source_type = $1 AND p.source_id = $2 AND p.deleted_at IS NULL
+		ORDER BY p.id DESC LIMIT 1`, sourceType, sourceID))
 }
 
-// extractSummaryFacts reads the facts of one snapshot by block key and pick.
+func scanPreviousSummarySnapshot(row pgx.Row) (*Snapshot, error) {
+	var raw []byte
+	if err := row.Scan(&raw); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var snapshot *Snapshot
+	if json.Unmarshal(raw, &snapshot) != nil {
+		return nil, nil
+	}
+	return snapshot, nil
+}
+
+// extractSummaryFacts reads only the registered block keys and picks for a rule. JSON normalizes
+// fresh resolver data and data read back from storage to the same shape.
 func extractSummaryFacts(templateKey string, s Snapshot) (summaryFacts, map[string]summaryRows) {
-	// TODO(codex): 先把 s.Blocks json.Marshal 再 Unmarshal 成 []map[string]any 统一形状——内存里刚解析的
-	// 快照 Data 是 map[string]any{"items": []ResolvedField}，从库里读回的上期快照是 []any，两边要用同一套读法。
-	// 只读 State 为 "ok" 的块；stats 只读 state=="ok" 且 value 是数字的项；其余一律当没有这个事实。
-	//
-	// 各模板读哪些块（块键见 templates.go）：
-	//  daily-health-brief
-	//    metrics（stats）：按 item.pick 取 "alerts"、"active_incidents"、"approvals"，Unit "count"。
-	//    incidents（chart/bar，data.categories，近 7 日按天，最后一项是今天）：
-	//      "incidents_today" = 最后一项的 value；"incidents_avg7" = 全部项（含今天）的均值；少于 2 项时不产出 avg7。
-	//    waterline（chart/bar，data.categories）：每项一个 "waterline" 事实，Object=label，Unit "%"。
-	//  scheduled-inspection
-	//    counts（stats）：pick "pass"、"warn"、"fail"、"nodata"。
-	//    changes（table，data.rows / data.total）：放进 rows["changes"]，列 device_name/check_id/status/previous_status/change。
-	//  capacity-forecast
-	//    top、forecast（chart/bar，data.categories）：每项一个 "top"/"forecast" 事实，Object=label，Unit "%"。
-	//  security-posture
-	//    severity（stats）：pick "critical"、"high"、"fixed"、"scanned"。
-	//  monthly-ops-review
-	//    metrics（stats）：pick "incidents"、"detect_minutes"、"recover_minutes"、"adoption_pct"，
-	//      Previous 取该项 compare.kind=="previous" 的 compare.value。
-	//    services、rules（chart/bar，data.categories）：每项一个 "services"/"rules" 事实。
-	//    major、actions（table）：放进 rows["major"]、rows["actions"]，Total 取 data.total。
-	// 排名类事实按 Value 降序、同值按 Object 升序排列。
-	return summaryFacts{}, map[string]summaryRows{}
+	var statsKey string
+	var picks, charts, tables []string
+	switch templateKey {
+	case "daily-health-brief":
+		statsKey, picks = "metrics", []string{"alerts", "active_incidents", "approvals"}
+		charts = []string{"incidents", "waterline"}
+	case "scheduled-inspection":
+		statsKey, picks = "counts", []string{"pass", "warn", "fail", "nodata"}
+		tables = []string{"changes"}
+	case "capacity-forecast":
+		charts = []string{"top", "forecast"}
+	case "security-posture":
+		statsKey, picks = "severity", []string{"critical", "high", "fixed", "scanned"}
+	case "monthly-ops-review":
+		statsKey, picks = "metrics", []string{"incidents", "detect_minutes", "recover_minutes", "adoption_pct"}
+		charts, tables = []string{"services", "rules"}, []string{"major", "actions"}
+	}
+
+	facts, rows := summaryFacts{}, map[string]summaryRows{}
+	wire, err := json.Marshal(s.Blocks)
+	if err != nil {
+		return facts, rows
+	}
+	var blocks []map[string]any
+	if json.Unmarshal(wire, &blocks) != nil {
+		return facts, rows
+	}
+	for _, block := range blocks {
+		key, state, kind := str(block["key"]), str(block["state"]), str(block["type"])
+		data := record(block["data"])
+		var refs []string
+		for _, ref := range list(block["refs"]) {
+			refs = appendRef(refs, str(ref))
+		}
+		switch {
+		case kind == "stats" && key == statsKey && state == "ok":
+			for _, raw := range list(data["items"]) {
+				item := record(raw)
+				pick := str(item["pick"])
+				value, ok := numberValue(item["value"])
+				if !ok || str(item["state"]) != "ok" || !slices.Contains(picks, pick) {
+					continue
+				}
+				unit := "count"
+				switch pick {
+				case "detect_minutes", "recover_minutes":
+					unit = "min"
+				case "adoption_pct":
+					unit = "%"
+				}
+				fact := SummaryFact{Key: pick, Value: value, Unit: unit, Ref: str(item["ref"])}
+				if templateKey == "monthly-ops-review" {
+					comparison := record(item["compare"])
+					if v, ok := numberValue(comparison["value"]); ok && str(comparison["kind"]) == "previous" {
+						fact.Previous = &v
+					}
+				}
+				facts[pick] = []SummaryFact{fact}
+			}
+		case kind == "chart" && state == "ok" && slices.Contains(charts, key):
+			ref := ""
+			if len(refs) > 0 {
+				ref = refs[0]
+			}
+			categories := list(data["categories"])
+			if key == "incidents" {
+				if len(categories) == 0 {
+					continue
+				}
+				if value, ok := numberValue(record(categories[len(categories)-1])["value"]); ok {
+					facts["incidents_today"] = []SummaryFact{{Key: "incidents_today", Value: value, Unit: "count", Ref: ref}}
+				}
+				var sum float64
+				var samples int
+				for _, raw := range categories {
+					if n, ok := numberValue(record(raw)["value"]); ok {
+						sum += n
+						samples++
+					}
+				}
+				if samples >= 2 {
+					facts["incidents_avg7"] = []SummaryFact{{Key: "incidents_avg7", Value: sum / float64(samples), Unit: "count", Ref: ref}}
+				}
+				continue
+			}
+			unit := "count"
+			if oneOf(key, "waterline", "top", "forecast") {
+				unit = "%"
+			}
+			for _, raw := range categories {
+				category := record(raw)
+				label := str(category["label"])
+				value, ok := numberValue(category["value"])
+				if !ok || label == "" {
+					continue
+				}
+				if from := cmp.Or(str(category["unit"]), str(data["unit"]), unit); from != unit {
+					value, ok = convertUnit(value, from, unit)
+					if !ok {
+						continue
+					}
+				}
+				facts[key] = append(facts[key], SummaryFact{Key: key, Value: value, Unit: unit, Object: label, Ref: ref})
+			}
+			slices.SortFunc(facts[key], func(a, b SummaryFact) int {
+				if n := cmp.Compare(b.Value, a.Value); n != 0 {
+					return n
+				}
+				return strings.Compare(a.Object, b.Object)
+			})
+		case kind == "table" && slices.Contains(tables, key) && oneOf(state, "ok", "empty"):
+			// An empty table with a reported total of zero is a measured result.
+			total, ok := numberValue(data["total"])
+			if !ok || total < 0 {
+				continue
+			}
+			table := summaryRows{Total: int(total), Refs: refs}
+			for _, raw := range list(data["rows"]) {
+				if row := record(raw); row != nil {
+					table.Rows = append(table.Rows, row)
+				}
+			}
+			rows[key] = table
+		}
+	}
+	return facts, rows
 }
 
-// previousPeriodWord is the comparison word of this report: 昨日 / 上周 / 上次 / 上期.
+// previousPeriodWord returns an interval name only when both issues have a fetch time and the
+// interval matches the cadence of the report.
 func previousPeriodWord(templateKey string, current Snapshot, previous *Snapshot, language string) string {
-	// TODO(codex): 返回不带「较」字的名词，规则函数自己拼「较昨日」「上周 9」。
-	//  - scheduled-inspection：一律「上次」/「上次」/"last run"。
-	//  - monthly-ops-review：一律「上期」/「上期」/"previous period"（月报是滚动 30 天，见 workflows/brief_queries.go）。
-	//  - daily-health-brief：两份快照 Sources[*].Meta.FetchedAt 的最大值相差 20h~28h →「昨日」/「昨日」/"yesterday"，否则「上期」。
-	//  - capacity-forecast、security-posture：相差 6 天~8 天 →「上周」/「上週」/"last week"，否则「上期」。
-	//  - 任一侧拿不到 FetchedAt → 「上期」。previous == nil 时返回值不会被用到，返回「上期」即可。
-	return ""
+	if templateKey == "scheduled-inspection" {
+		return reportText(language, "上次", "上次", "last run")
+	}
+	if previous != nil && templateKey != "monthly-ops-review" {
+		latestFetch := func(s Snapshot) time.Time {
+			var latest time.Time
+			for _, source := range s.Sources {
+				if source.Meta != nil {
+					at, err := time.Parse(time.RFC3339Nano, source.Meta.FetchedAt)
+					if err == nil && at.After(latest) {
+						latest = at
+					}
+				}
+			}
+			return latest
+		}
+		now, then := latestFetch(current), latestFetch(*previous)
+		if !now.IsZero() && !then.IsZero() {
+			switch delta := now.Sub(then); {
+			case templateKey == "daily-health-brief" && delta >= 20*time.Hour && delta <= 28*time.Hour:
+				return reportText(language, "昨日", "昨日", "yesterday")
+			case oneOf(templateKey, "capacity-forecast", "security-posture") && delta >= 6*24*time.Hour && delta <= 8*24*time.Hour:
+				return reportText(language, "上周", "上週", "last week")
+			}
+		}
+	}
+	return reportText(language, "上期", "上期", "previous period")
 }
 
-// compareClause formats "（较昨日 −3）" / "（较昨日持平）" for a count-like fact, or "" when the
-// fact has no previous value.
+// compareClause formats a signed change, including percentage points for percent metrics.
 func compareClause(fact SummaryFact, word, language string) string {
-	// TODO(codex):
-	//  fact.Previous == nil → ""。
-	//  delta := fact.Value - *fact.Previous，按 fact.Unit 格式化（formatSummaryNumber）：
-	//   zh-CN：delta==0 →「（较{word}持平）」；否则「（较{word} −3）」「（较{word} +2）」，百分比差写「个百分点」：「（较{word} −1.2 个百分点）」。
-	//   zh-TW：同上，「較」「持平」「個百分點」。
-	//   en：" (flat vs {word})"、" (−3 vs {word})"、" (+1.2 pp vs {word})"。
-	return ""
+	if fact.Previous == nil {
+		return ""
+	}
+	l := summaryLanguage(language)
+	unit := fact.Unit
+	if unit == "%" {
+		unit = "pp"
+	}
+	delta := fact.Value - *fact.Previous
+	value := formatSummaryNumber(delta, unit, language)
+	if value == formatSummaryNumber(0, unit, language) {
+		return l.format("（较%s持平）", "（較%s持平）", " (flat vs %s)", word)
+	}
+	if delta > 0 {
+		value = "+" + value
+	}
+	return l.format("（较%[1]s %[2]s）", "（較%[1]s %[2]s）", " (%[2]s vs %[1]s)", word, value)
 }
 
-// formatSummaryNumber renders a value with its unit for a sentence: "2 条" is not its job (the rule
-// supplies the measure word); it returns "2", "86.4%", "8 分钟" / "8 min".
+// formatSummaryNumber renders the number and unit. Count measure words come from the rules.
 func formatSummaryNumber(v float64, unit, language string) string {
-	// TODO(codex): count → 整数；"%" → 1 位小数，去掉末尾 .0（90% 而不是 90.0%）；"min" → 取整加「分钟」/「分鐘」/" min"；
-	// 其他单位 strconv.FormatFloat(v,'f',-1,64) 加空格加单位。负号用 U+2212。
-	return ""
+	var number, suffix string
+	switch unit {
+	case "count", "min":
+		number = strconv.FormatFloat(math.Round(v), 'f', 0, 64)
+		if unit == "min" {
+			suffix = reportText(language, " 分钟", " 分鐘", " min")
+		}
+	case "%", "pp":
+		number = strings.TrimSuffix(strconv.FormatFloat(v, 'f', 1, 64), ".0")
+		suffix = "%"
+		if unit == "pp" {
+			suffix = reportText(language, " 个百分点", " 個百分點", " pp")
+		}
+	default:
+		number = strconv.FormatFloat(v, 'f', -1, 64)
+		if unit != "" {
+			suffix = " " + unit
+		}
+	}
+	if number == "-0" {
+		number = "0"
+	}
+	return strings.Replace(number, "-", "−", 1) + suffix
 }
 
-// nearestThreshold returns the object closest to (or furthest past) a higher-is-worse threshold,
-// that is the highest value, and how many objects are at or above the warn level.
+// nearestThreshold picks the highest usage, with ties broken by object name, and counts objects
+// at or above the warning level.
 func nearestThreshold(objects []SummaryFact, t SummaryThreshold) (nearest SummaryFact, atOrAboveWarn int, ok bool) {
-	// TODO(codex): objects 为空 → ok=false。nearest = Value 最大者（同值取 Object 字典序最小者）；
-	// atOrAboveWarn = Value >= t.Warn 的个数。t.Warn==0 && t.Fail==0（调用方没给阈值）→ ok=false。
-	return SummaryFact{}, 0, false
+	if len(objects) == 0 || t.Warn == 0 && t.Fail == 0 {
+		return SummaryFact{}, 0, false
+	}
+	nearest = objects[0]
+	for _, object := range objects {
+		if object.Value > nearest.Value || object.Value == nearest.Value && object.Object < nearest.Object {
+			nearest = object
+		}
+		if object.Value >= t.Warn {
+			atOrAboveWarn++
+		}
+	}
+	return nearest, atOrAboveWarn, true
 }
 
+type summaryLanguage string
+
+func (l summaryLanguage) format(zh, tw, en string, args ...any) string {
+	return fmt.Sprintf(reportText(string(l), zh, tw, en), args...)
+}
+
+func summaryPlural(n float64, singular, plural string) string {
+	if n == 1 {
+		return singular
+	}
+	return plural
+}
+
+type summaryClause struct {
+	separator string
+	text      string
+	refs      []string
+}
+
+func summaryPart(separator, text string, refs ...string) summaryClause {
+	return summaryClause{separator, text, refs}
+}
+
+// addSummaryLine keeps only whole leading clauses and their refs when the next clause would
+// exceed the language's length limit.
+func addSummaryLine(lines []SummaryLine, l summaryLanguage, role string, clauses ...summaryClause) []SummaryLine {
+	limit, end := 80, ""
+	if role == SummaryRoleHeadline {
+		limit, end = 120, reportText(string(l), "。", "。", ".")
+	} else if len(lines) >= headerPointsLimit && (len(lines) > headerPointsLimit || lines[0].Role != SummaryRoleHeadline) {
+		return lines
+	}
+	if l == "en" {
+		limit *= 2
+	}
+	line := SummaryLine{Role: role}
+	for _, clause := range clauses {
+		if clause.text == "" {
+			continue
+		}
+		next := clause.text
+		if line.Text != "" {
+			next = line.Text + clause.separator + clause.text
+		}
+		if utf8.RuneCountInString(next+end) > limit || l == "en" && len(strings.Fields(next)) > 30 {
+			break
+		}
+		line.Text = next
+		for _, ref := range clause.refs {
+			line.Refs = appendRef(line.Refs, ref)
+		}
+	}
+	if line.Text == "" {
+		return lines
+	}
+	line.Text += end
+	return append(lines, line)
+}
+
+func (facts summaryFacts) first(key string) (SummaryFact, bool) {
+	if values := facts[key]; len(values) > 0 {
+		return values[0], true
+	}
+	return SummaryFact{}, false
+}
+
+// dailyBriefSummary describes the observed alert and incident counts, with disk waterlines
+// judged against the inspection catalog. New incidents, disk risk and approvals are the points.
 func dailyBriefSummary(cur summaryFacts, word string, opts SummaryOptions) []SummaryLine {
-	// TODO(codex): 运行日报（§5.7、§4.2「日报、周报」句式）。阈值取 opts.Thresholds["disk"]（80 / 90）。
-	//
-	// headline =「{判断}：{告警子句}，{事件子句}；{水位子句}。」缺哪个子句就去掉哪个连同它前面的标点；
-	//   判断、告警、事件三者都缺时，headline 只剩水位子句（首字母不用变）；四者都缺 → 不产出 headline。
-	//   判断：active_incidents > 0 或任一 waterline >= Fail →「今日需关注」；否则「今日运行平稳」。
-	//         active_incidents 与 waterline 都缺 → 不写判断（不能凭告警数下结论）。
-	//   告警子句：「活跃告警 {alerts} 条」+ compareClause。
-	//   事件子句：active_incidents == 0 →「无未解决事件」（不加对比）；否则「未解决事件 {n} 起」+ compareClause。
-	//   水位子句（nearestThreshold）：
-	//     nearest >= Fail →「{obj} 磁盘 {v} 已超过阈值 {Fail}」；
-	//     atOrAboveWarn == 1 →「{obj} 磁盘 {v}，是唯一接近阈值的对象」；
-	//     atOrAboveWarn > 1 →「{k} 个对象磁盘超过 {Warn}，最高为 {obj} {v}」；
-	//     atOrAboveWarn == 0 →「主机磁盘均低于 {Warn}」；没有 waterline 事实 → 省略。
-	// points（按序，最多 3 条，缺数据的跳过）：
-	//   1. incidents_today 存在：「今日新增事件 {n} 起」，再有 incidents_avg7 就加「（7 日均值 {avg 1 位小数}）」。
-	//   2. nearest >= Warn：「需关注：{obj} 磁盘 {v}（阈值 {Fail}）」；nearest >= Fail 时同样写这一条。
-	//   3. approvals > 0：「待审批 {n} 单」+ compareClause；approvals == 0 → 跳过。
-	// 英文：headline "Stable today: 2 active alerts (−3 vs yesterday), no open incidents; db-01 · /var/lib/pg disk at 86.4%, the only object near its threshold."
-	//      判断 "Needs attention today"；事件 "{n} open incidents"；水位 "{obj} disk at {v} is over the {Fail} threshold" /
-	//      "{k} objects above {Warn} disk, highest {obj} at {v}" / "all host disks below {Warn}"；
-	//      points "{n} new incident(s) today (7-day average {avg})"、"Watch: {obj} disk at {v} (threshold {Fail})"、"{n} approval(s) pending"。
-	// 期望句子以 rule_summary_test.go 为准；注释与测试不一致时改注释。
-	// 繁体：用词按 reportText 习惯改为「告警」「條」「起」「審批」「閾值」「磁碟」「僅」等，句式不变（见测试期望）。
-	return nil
+	l := summaryLanguage(opts.Language)
+	comma := reportText(opts.Language, "，", "，", ", ")
+	semicolon := reportText(opts.Language, "；", "；", "; ")
+	threshold := opts.Thresholds["disk"]
+	disk, near, observedDisk := nearestThreshold(cur["waterline"], threshold)
+	over := observedDisk && disk.Value >= threshold.Fail
+	active, observedActive := cur.first("active_incidents")
+	var headline []summaryClause
+	if alerts, ok := cur.first("alerts"); ok {
+		text := l.format("活跃告警 %[1]d 条", "活躍告警 %[1]d 條", "%d %s",
+			int(math.Round(alerts.Value)), summaryPlural(alerts.Value, "active alert", "active alerts"))
+		headline = append(headline, summaryPart(comma, text+compareClause(alerts, word, opts.Language), alerts.Ref))
+	}
+	if observedActive {
+		text := reportText(opts.Language, "无未解决事件", "無未解決事件", "no open incidents")
+		if active.Value > 0 {
+			text = l.format("未解决事件 %[1]d 起", "未解決事件 %[1]d 起", "%d %s",
+				int(math.Round(active.Value)), summaryPlural(active.Value, "open incident", "open incidents"))
+			text += compareClause(active, word, opts.Language)
+		}
+		headline = append(headline, summaryPart(comma, text, active.Ref))
+	}
+	if observedDisk {
+		value := formatSummaryNumber(disk.Value, "%", opts.Language)
+		warn := formatSummaryNumber(threshold.Warn, "%", opts.Language)
+		fail := formatSummaryNumber(threshold.Fail, "%", opts.Language)
+		var text string
+		switch {
+		case over:
+			text = l.format("%s 磁盘 %s 已超过阈值 %s", "%s 磁碟 %s 已超過閾值 %s", "%s disk at %s is over the %s threshold", disk.Object, value, fail)
+		case near == 1:
+			text = l.format("%s 磁盘 %s，是唯一接近阈值的对象", "%s 磁碟 %s，是唯一接近閾值的對象",
+				"%s disk at %s, the only object near its threshold", disk.Object, value)
+		case near > 1:
+			text = l.format("%[1]d 个对象磁盘超过 %[2]s，最高为 %[3]s %[4]s", "%[1]d 個對象磁碟超過 %[2]s，最高為 %[3]s %[4]s",
+				"%[1]d objects above %[2]s disk, highest %[3]s at %[4]s", near, warn, disk.Object, value)
+		default:
+			text = l.format("主机磁盘均低于 %s", "主機磁碟均低於 %s", "all host disks below %s", warn)
+		}
+		headline = append(headline, summaryPart(semicolon, text, disk.Ref))
+	}
+	if len(headline) > 0 && (observedActive || observedDisk) {
+		judgment := reportText(opts.Language, "今日运行平稳：", "今日運行平穩：", "Stable today: ")
+		if active.Value > 0 || over {
+			judgment = reportText(opts.Language, "今日需关注：", "今日需關注：", "Needs attention today: ")
+		}
+		headline[0].text = judgment + headline[0].text
+		if observedActive {
+			headline[0].refs = appendRef(headline[0].refs, active.Ref)
+		}
+		if observedDisk {
+			headline[0].refs = appendRef(headline[0].refs, disk.Ref)
+		}
+	}
+
+	lines := addSummaryLine(nil, l, SummaryRoleHeadline, headline...)
+	if today, ok := cur.first("incidents_today"); ok {
+		text := l.format("今日新增事件 %[1]d 起", "今日新增事件 %[1]d 起", "%d %s today",
+			int(math.Round(today.Value)), summaryPlural(today.Value, "new incident", "new incidents"))
+		var average summaryClause
+		if avg, ok := cur.first("incidents_avg7"); ok {
+			average = summaryPart("", l.format("（7 日均值 %.1f）", "（7 日均值 %.1f）", " (7-day average %.1f)", avg.Value), avg.Ref)
+		}
+		lines = addSummaryLine(lines, l, SummaryRolePoint, summaryPart("", text, today.Ref), average)
+	}
+	if observedDisk && (near > 0 || over) {
+		text := l.format("需关注：%s 磁盘 %s（阈值 %s）", "需關注：%s 磁碟 %s（閾值 %s）", "Watch: %s disk at %s (threshold %s)",
+			disk.Object, formatSummaryNumber(disk.Value, "%", opts.Language), formatSummaryNumber(threshold.Fail, "%", opts.Language))
+		lines = addSummaryLine(lines, l, SummaryRolePoint, summaryPart("", text, disk.Ref))
+	}
+	if approvals, ok := cur.first("approvals"); ok && approvals.Value > 0 {
+		text := l.format("待审批 %[1]d 单", "待審批 %[1]d 單", "%d %s pending",
+			int(math.Round(approvals.Value)), summaryPlural(approvals.Value, "approval", "approvals"))
+		lines = addSummaryLine(lines, l, SummaryRolePoint, summaryPart("", text+compareClause(approvals, word, opts.Language), approvals.Ref))
+	}
+	return lines
 }
 
+// inspectionSummary uses counts for the report-wide totals and the changes table to describe
+// where checks failed and how their status changed.
 func inspectionSummary(cur summaryFacts, rows map[string]summaryRows, hasPrevious bool, word string, opts SummaryOptions) []SummaryLine {
-	// TODO(codex): 巡检报告（§5.8、§4.2「巡检、体检」句式：检查范围 + 通过情况 + 最需要处理的一项）。
-	//   total = pass+warn+fail+nodata（任一缺失 → 不产出任何句子；total == 0 → 不产出）。
-	//   issues = rows["changes"] 里 status ∈ {fail, warn} 的行（表最多 20 行，以 counts 为准计数，以行判断「集中在」）。
-	// headline：
-	//   fail+warn == 0：「本次巡检 {total} 项通过 {pass} 项，无失败与警告」+（nodata>0 时「，{nodata} 项无数据」）+「。」
-	//   否则：「本次巡检 {total} 项通过 {pass} 项；{fail} 项失败」+（warn>0「、{warn} 项警告」）+ 集中子句 + 变化子句 +「。」
-	//     集中子句：issues 全部同一 device_name 且同一 check_id →「集中在 {device} 的{检查名}检查」；
-	//               只同设备 →「集中在 {device}」；只同检查项 →「集中在{检查名}检查」；否则「分布在 {n} 台设备」。
-	//               fail==0 时把「{fail} 项失败」换成「{warn} 项警告」。
-	//     变化子句（hasPrevious 才写）：统计全部 changes 行的 change：new→新增、worse→恶化，各自为 0 就不写；
-	//               两者都为 0 →「，较{word}无新增问题」；否则「，较{word}新增 {a} 项、恶化 {b} 项」（省略为 0 的那项）。
-	//   检查名：disk 磁盘 / memory 内存 / load 负载 / service 服务状态 / cert 证书 / time 时间同步（繁体、英文对应：
-	//          磁碟、記憶體、負載、服務狀態、憑證、時間同步；disk、memory、load、service、certificate、clock）；未知 id 原样输出。
-	// points（最多 3 条）：
-	//   1. 「通过率 {pass/total*100 1 位小数}%」，hasPrevious 且上期 counts 齐全时加「（{word} {上期通过率}%）」。
-	//   2. hasPrevious 且 change==recovered 的行数 r > 0：「较{word}恢复 {r} 项」。
-	//   3. nodata > 0：「{nodata} 项无数据，结论不含这些检查」。
-	// 英文 headline 例："42 checks, 39 passed; 3 failed on node-2 disk checks, 1 new since the last run."
-	return nil
+	l := summaryLanguage(opts.Language)
+	comma := reportText(opts.Language, "，", "，", ", ")
+	semicolon := reportText(opts.Language, "；", "；", "; ")
+	pass, passOK := cur.first("pass")
+	warn, warnOK := cur.first("warn")
+	fail, failOK := cur.first("fail")
+	nodata, nodataOK := cur.first("nodata")
+	total := pass.Value + warn.Value + fail.Value + nodata.Value
+	if !passOK || !warnOK || !failOK || !nodataOK || total == 0 {
+		return nil
+	}
+
+	base := l.format("本次巡检 %.0[1]f 项通过 %.0[2]f 项", "本次巡檢 %.0[1]f 項通過 %.0[2]f 項", "%.0[1]f %[3]s, %.0[2]f passed",
+		total, pass.Value, summaryPlural(total, "check", "checks"))
+	headline := []summaryClause{summaryPart("", base, pass.Ref, warn.Ref, fail.Ref, nodata.Ref)}
+	table, hasChanges := rows["changes"]
+	var added, worse, recovered, issues int
+	devices, checks := map[string]bool{}, map[string]bool{}
+	for _, row := range table.Rows {
+		if oneOf(str(row["status"]), "fail", "warn") {
+			issues++
+			devices[str(row["device_name"])] = true
+			checks[str(row["check_id"])] = true
+		}
+		switch str(row["change"]) {
+		case "new":
+			added++
+		case "worse":
+			worse++
+		case "recovered":
+			recovered++
+		}
+	}
+
+	if fail.Value+warn.Value == 0 {
+		headline = append(headline, summaryPart(comma, reportText(opts.Language, "无失败与警告", "無失敗與警告", "no failures or warnings"), fail.Ref, warn.Ref))
+		if nodata.Value > 0 {
+			text := l.format("%.0f 项无数据", "%.0f 項無資料", "%.0f without data", nodata.Value)
+			headline = append(headline, summaryPart(comma, text, nodata.Ref))
+		}
+	} else {
+		var counts []string
+		if fail.Value > 0 {
+			counts = append(counts, l.format("%.0f 项失败", "%.0f 項失敗", "%.0f failed", fail.Value))
+		}
+		if warn.Value > 0 {
+			counts = append(counts, l.format("%.0f 项警告", "%.0f 項警告", "%.0f warned", warn.Value))
+		}
+		headline = append(headline, summaryPart(semicolon, strings.Join(counts, reportText(opts.Language, "、", "、", ", ")), fail.Ref, warn.Ref))
+		if issues > 0 && float64(issues) == fail.Value+warn.Value {
+			var device, check string
+			if len(devices) == 1 {
+				for name := range devices {
+					device = name
+				}
+			}
+			if len(checks) == 1 {
+				for id := range checks {
+					check = inspectionSummaryCheck(id, opts.Language)
+				}
+			}
+			var where string
+			switch {
+			case device != "" && check != "":
+				where = l.format("集中在 %s 的%s检查", "集中在 %s 的%s檢查", " on %s %s checks", device, check)
+			case device != "":
+				where = l.format("集中在 %s", "集中在 %s", " on %s", device)
+			case check != "":
+				where = l.format("集中在%s检查", "集中在%s檢查", " on %s checks", check)
+			case len(devices) > 1 && !devices[""]:
+				where = l.format("分布在 %d 台设备", "分布在 %d 台裝置", " across %d devices", len(devices))
+			}
+			headline = append(headline, summaryPart("", where, table.Refs...))
+		}
+		if hasPrevious && hasChanges {
+			var changes []string
+			if added > 0 {
+				changes = append(changes, l.format("新增 %d 项", "新增 %d 項", "%d new", added))
+			}
+			if worse > 0 {
+				changes = append(changes, l.format("恶化 %d 项", "惡化 %d 項", "%d worsened", worse))
+			}
+			if len(changes) == 0 && table.Total <= len(table.Rows) {
+				changes = append(changes, reportText(opts.Language, "无新增问题", "無新增問題", "no new issues"))
+			}
+			if len(changes) > 0 {
+				text := l.format("较%[1]s%[2]s", "較%[1]s%[2]s", "%[2]s since the %[1]s", word,
+					strings.Join(changes, reportText(opts.Language, "、", "、", ", ")))
+				headline = append(headline, summaryPart(comma, text, table.Refs...))
+			}
+		}
+	}
+
+	lines := addSummaryLine(nil, l, SummaryRoleHeadline, headline...)
+	rate := l.format("通过率 %s", "通過率 %s", "%s passed", formatSummaryNumber(pass.Value/total*100, "%", opts.Language))
+	var comparison summaryClause
+	if hasPrevious && pass.Previous != nil && warn.Previous != nil && fail.Previous != nil && nodata.Previous != nil {
+		oldTotal := *pass.Previous + *warn.Previous + *fail.Previous + *nodata.Previous
+		if oldTotal > 0 {
+			comparison = summaryPart("", l.format("（%[1]s %[2]s）", "（%[1]s %[2]s）", " (%[2]s %[1]s)",
+				word, formatSummaryNumber(*pass.Previous/oldTotal*100, "%", opts.Language)))
+		}
+	}
+	lines = addSummaryLine(lines, l, SummaryRolePoint, summaryPart("", rate, pass.Ref, warn.Ref, fail.Ref, nodata.Ref), comparison)
+	if hasPrevious && recovered > 0 {
+		text := l.format("较%[1]s恢复 %[2]d 项", "較%[1]s恢復 %[2]d 項", "%[2]d recovered since the %[1]s", word, recovered)
+		lines = addSummaryLine(lines, l, SummaryRolePoint, summaryPart("", text, table.Refs...))
+	}
+	if nodata.Value > 0 {
+		text := l.format("%.0f 项无数据，结论不含这些检查", "%.0f 項無資料，結論不含這些檢查", "%.0f checks without data were excluded from the conclusions", nodata.Value)
+		lines = addSummaryLine(lines, l, SummaryRolePoint, summaryPart("", text, nodata.Ref))
+	}
+	return lines
 }
 
-// prev is nil when there is no previous issue.
+func inspectionSummaryCheck(id, language string) string {
+	switch id {
+	case "disk":
+		return reportText(language, "磁盘", "磁碟", "disk")
+	case "memory":
+		return reportText(language, "内存", "記憶體", "memory")
+	case "load":
+		return reportText(language, "负载", "負載", "load")
+	case "service":
+		return reportText(language, "服务状态", "服務狀態", "service")
+	case "cert":
+		return reportText(language, "证书", "憑證", "certificate")
+	case "time":
+		return reportText(language, "时间同步", "時間同步", "clock")
+	default:
+		return id
+	}
+}
+
+type capacityRisk struct {
+	current  SummaryFact
+	forecast SummaryFact
+	days     int
+}
+
+// capacityRisks pairs the two rankings by object and computes the first integer day that
+// crosses the threshold. An unpaired object below the threshold has no forecast.
+func capacityRisks(facts summaryFacts, threshold float64) (urgent capacityRisk, crossings, paired int, refs []string) {
+	forecasts := map[string]SummaryFact{}
+	for _, forecast := range facts["forecast"] {
+		forecasts[forecast.Object] = forecast
+	}
+	for _, current := range facts["top"] {
+		risk := capacityRisk{current: current}
+		refs = appendRef(refs, current.Ref)
+		if current.Value < threshold {
+			forecast, ok := forecasts[current.Object]
+			if !ok {
+				continue
+			}
+			refs = appendRef(refs, forecast.Ref)
+			if forecast.Value <= threshold {
+				paired++
+				continue
+			}
+			risk.days = int(math.Ceil(14 * (threshold - current.Value) / (forecast.Value - current.Value)))
+			risk.forecast = forecast
+		}
+		paired++
+		// Current facts already sort by usage and then name. Equal days keep the first one.
+		if crossings == 0 || risk.days < urgent.days {
+			urgent = risk
+		}
+		crossings++
+	}
+	return urgent, crossings, paired, refs
+}
+
+// capacitySummary reports the first crossing and the 14-day outlook supported by the paired data.
 func capacitySummary(cur, prev summaryFacts, word string, opts SummaryOptions) []SummaryLine {
-	// TODO(codex): 容量周报（§5.10、§4.2「容量」句式：最紧迫对象 + 到达阈值的时间 + 其余概况）。
-	//   T = opts.Thresholds["disk"].Fail（90）；缺阈值 → 不产出。按 Object 把 top（当前）与 forecast（14 日后）配对，
-	//   只配上 top 的对象参与计算；没有任何 top 事实 → 不产出。
-	//   对每个对象：cur >= T → 已越线；fc > T 且 fc > cur → days = ceil(14 × (T − cur) / (fc − cur))（线性外推，与预测查询同口径）；
-	//   其他 → 14 天内不会越线。最紧迫 = 已越线中 cur 最大者，否则 days 最小者（同值取 cur 大者）。
-	// headline：
-	//   有已越线：「{obj} 当前 {cur}，已超过 {T}；其余 {n−1} 个对象中 {k} 个 14 天内将达到 {T}」（k==0 时写「其余 {n−1} 个对象 14 天内不会达到阈值」）。
-	//   有 days：「{obj} 预计 {days} 天后达到 {T}；其余 {n−1} 个对象 14 天内不会达到阈值」——其余对象里还有会越线的，
-	//            改成「；另有 {k} 个对象 14 天内将达到 {T}」。n−1 == 0 时去掉分号后半句。
-	//   都不会越线：「{n} 个对象 14 天内均不会达到 {T}，当前最高为 {obj} {cur}」。
-	// points：
-	//   1. 「14 日内将越线 {k} 个」（k = 已越线 + 有 days 的对象数），previous 有同口径数据时加「（{word} {k'} 个）」——
-	//      上期的 k' 用上期快照的 top/forecast 按同一算法算，不是 compareClause。
-	// 英文 headline 例："db-01 · /var/lib/pg is projected to reach 90% in 9 days; the other 2 objects stay below it for 14 days."
-	return nil
+	l := summaryLanguage(opts.Language)
+	threshold := opts.Thresholds["disk"].Fail
+	top, ok := cur.first("top")
+	if threshold == 0 || !ok {
+		return nil
+	}
+	limit := formatSummaryNumber(threshold, "%", opts.Language)
+	urgent, crossings, paired, refs := capacityRisks(cur, threshold)
+	complete := paired == len(cur["top"])
+	semicolon := reportText(opts.Language, "；", "；", "; ")
+	var headline []summaryClause
+	if crossings > 0 {
+		var text string
+		if urgent.days == 0 {
+			text = l.format("%s 当前 %s，已超过 %s", "%s 目前 %s，已超過 %s", "%s is at %s, over %s",
+				urgent.current.Object, formatSummaryNumber(urgent.current.Value, "%", opts.Language), limit)
+		} else {
+			text = l.format("%[1]s 预计 %[2]d 天后达到 %[3]s", "%[1]s 預計 %[2]d 天後達到 %[3]s",
+				"%[1]s is projected to reach %[3]s in %[2]d %[4]s",
+				urgent.current.Object, urgent.days, limit, summaryPlural(float64(urgent.days), "day", "days"))
+		}
+		headline = append(headline, summaryPart("", text, urgent.current.Ref, urgent.forecast.Ref))
+		if complete && paired > 1 {
+			switch {
+			case crossings == 1:
+				text = l.format("其余 %[1]d 个对象 14 天内不会达到阈值", "其餘 %[1]d 個對象 14 天內不會達到閾值",
+					"the other %d %s below it for 14 days", paired-1,
+					summaryPlural(float64(paired-1), "object stays", "objects stay"))
+			case urgent.days == 0:
+				text = l.format("其余 %d 个对象中 %d 个 14 天内将达到 %s", "其餘 %d 個對象中 %d 個 14 天內將達到 %s",
+					"%[2]d of the other %[1]d reach %[3]s within 14 days", paired-1, crossings-1, limit)
+			default:
+				text = l.format("另有 %d 个对象 14 天内将达到 %s", "另有 %d 個對象 14 天內將達到 %s",
+					"%d more reach %s within 14 days", crossings-1, limit)
+			}
+			headline = append(headline, summaryPart(semicolon, text, refs...))
+		}
+	} else if complete {
+		text := l.format("%[1]d 个对象 14 天内均不会达到 %[2]s", "%[1]d 個對象 14 天內均不會達到 %[2]s",
+			"%d %s below %s for 14 days", paired, summaryPlural(float64(paired), "object stays", "objects stay"), limit)
+		highest := l.format("当前最高为 %s %s", "目前最高為 %s %s", "highest now is %s at %s",
+			top.Object, formatSummaryNumber(top.Value, "%", opts.Language))
+		headline = append(headline, summaryPart("", text, refs...), summaryPart(reportText(opts.Language, "，", "，", ", "), highest, top.Ref))
+	}
+	lines := addSummaryLine(nil, l, SummaryRoleHeadline, headline...)
+	if complete {
+		text := l.format("14 日内将越线 %[1]d 个", "14 日內將越線 %[1]d 個", "%d %s at or over the threshold within 14 days", crossings,
+			summaryPlural(float64(crossings), "object", "objects"))
+		var comparison summaryClause
+		if len(prev["top"]) > 0 {
+			_, oldCrossings, oldPaired, _ := capacityRisks(prev, threshold)
+			if oldPaired == len(prev["top"]) {
+				comparison = summaryPart("", l.format("（%[1]s %[2]d 个）", "（%[1]s %[2]d 個）", " (%[2]d %[1]s)", word, oldCrossings))
+			}
+		}
+		lines = addSummaryLine(lines, l, SummaryRolePoint, summaryPart("", text, refs...), comparison)
+	}
+	return lines
 }
 
+// securitySummary reports observed critical and high findings, weekly fixes and scan coverage.
 func securitySummary(cur summaryFacts, word string, opts SummaryOptions) []SummaryLine {
-	// TODO(codex): 安全合规周报（§5.11）。security 来源在没有任何扫描记录时把 critical/high/fixed 置空——这时不产出任何句子。
-	// headline：
-	//   critical > 0：「未处理严重 {c} 项、高危 {h} 项」+ high 的 compareClause +「；本周修复 {fixed} 项。」
-	//   critical == 0：「未处理高危 {h} 项」+ compareClause +「，无严重项；本周修复 {fixed} 项。」
-	//   fixed 缺 → 去掉「；本周修复…」。
-	// points：scanned 存在 →「本周已扫描 {scanned} 台主机」。
-	// 英文 headline 例："7 open high findings (−2 vs last week), no critical; 5 fixed this week."
-	return nil
+	l := summaryLanguage(opts.Language)
+	critical, criticalOK := cur.first("critical")
+	high, highOK := cur.first("high")
+	fixed, fixedOK := cur.first("fixed")
+	if !criticalOK && !highOK && !fixedOK {
+		return nil
+	}
+
+	comma := reportText(opts.Language, "，", "，", ", ")
+	var headline []summaryClause
+	if criticalOK && critical.Value > 0 {
+		text := l.format("未处理严重 %.0[1]f 项", "未處理嚴重 %.0[1]f 項", "%.0f %s",
+			critical.Value, summaryPlural(critical.Value, "open critical finding", "open critical findings"))
+		headline = append(headline, summaryPart("", text, critical.Ref))
+	}
+	if highOK {
+		text := l.format("未处理高危 %.0[1]f 项", "未處理高危 %.0[1]f 項", "%.0f %s",
+			high.Value, summaryPlural(high.Value, "open high finding", "open high findings"))
+		if len(headline) > 0 {
+			text = l.format("高危 %.0[1]f 项", "高危 %.0[1]f 項", "%.0f %s",
+				high.Value, summaryPlural(high.Value, "high finding", "high findings"))
+		}
+		headline = append(headline, summaryPart(reportText(opts.Language, "、", "、", ", "),
+			text+compareClause(high, word, opts.Language), high.Ref))
+	}
+	if criticalOK && critical.Value == 0 {
+		text := reportText(opts.Language, "无严重项", "無嚴重項", "no critical")
+		if !highOK {
+			text = reportText(opts.Language, "无未处理严重项", "無未處理嚴重項", "No open critical findings")
+		}
+		headline = append(headline, summaryPart(comma, text, critical.Ref))
+	}
+	if fixedOK {
+		text := l.format("本周修复 %.0f 项", "本週修復 %.0f 項", "%.0f fixed this week", fixed.Value)
+		headline = append(headline, summaryPart(reportText(opts.Language, "；", "；", "; "), text, fixed.Ref))
+	}
+	lines := addSummaryLine(nil, l, SummaryRoleHeadline, headline...)
+	if scanned, ok := cur.first("scanned"); ok {
+		text := l.format("本周已扫描 %.0[1]f 台主机", "本週已掃描 %.0[1]f 台主機", "%.0f %s scanned this week",
+			scanned.Value, summaryPlural(scanned.Value, "host", "hosts"))
+		lines = addSummaryLine(lines, l, SummaryRolePoint, summaryPart("", text, scanned.Ref))
+	}
+	return lines
 }
 
+// monthlySummary uses the KPIs' own previous-period values and the observed rankings and tables.
 func monthlySummary(cur summaryFacts, rows map[string]summaryRows, word string, opts SummaryOptions) []SummaryLine {
-	// TODO(codex): 运行月报（§5.13）。月报是滚动 30 天，比较对象是之前的 30 天，word 为「上期」。
-	//   上期数值来自 KPI 的 compare.previous，不是 previous 快照；上期为 0 也要写（「上期 0 起」）。
-	// headline =「本期事件 {n} 起（上期 {p} 起），{恢复子句}；{规则子句}。」
-	//   incidents 缺 → 不产出 headline。上期缺 → 去掉括号。
-	//   恢复子句：recover_minutes 存在：n == 1 →「恢复用时 {m}」，否则「平均恢复 {m}」，上期存在加「（上期 {m'}）」；缺 → 省略。
-	//   规则子句（rules 事实，按 value 降序）：只有 1 条规则 →「告警集中在规则 {name}（{v} 次）」；
-	//            ≥ 2 条时取最小的 k ≤ 3 使前 k 条之和 ≥ 全部之和的 50% →「重复告警集中在 {k} 条规则」；
-	//            前 3 条都不到一半或没有 rules → 省略。
-	//   (detect_minutes、adoption_pct 不进 headline，只在 KPI 卡里出现。)
-	// points（最多 3 条）：
-	//   1. services 有事实：「问题最集中的服务：{obj}（{v} 起）」。
-	//   2. rows["major"] 存在：Total == 0 →「无 P1/P2 事件」；否则「P1/P2 事件 {Total} 起」。块不存在 → 跳过。
-	//   3. rows["actions"] 存在：open = status == "open" 的行数；Total > len(Rows) 且全部返回行都是 open →
-	//      「至少 {open} 项改进措施未完成」；open > 0 →「改进措施 {open} 项未完成」；open == 0 且 Total > 0 →「改进措施已全部完成」；Total == 0 → 跳过。
-	// 英文 headline 例："23 incidents this period (31 before), mean recovery 14 min (22 min before); repeated alerts concentrate on 3 rules."
-	return nil
+	l := summaryLanguage(opts.Language)
+	var lines []SummaryLine
+	if incidents, ok := cur.first("incidents"); ok {
+		head := l.format("本期事件 %.0[1]f 起", "本期事件 %.0[1]f 起", "%.0f %s this period",
+			incidents.Value, summaryPlural(incidents.Value, "incident", "incidents"))
+		if incidents.Previous != nil {
+			head += l.format("（%[1]s %.0[2]f 起）", "（%[1]s %.0[2]f 起）", " (%.0[2]f before)", word, *incidents.Previous)
+		}
+		headline := []summaryClause{summaryPart("", head, incidents.Ref)}
+		if recover, ok := cur.first("recover_minutes"); ok {
+			value := formatSummaryNumber(recover.Value, "min", opts.Language)
+			text := l.format("平均恢复 %s", "平均恢復 %s", "mean recovery %s", value)
+			if incidents.Value == 1 {
+				text = l.format("恢复用时 %s", "恢復用時 %s", "recovery took %s", value)
+			}
+			if recover.Previous != nil {
+				text += l.format("（%[1]s %[2]s）", "（%[1]s %[2]s）", " (%[2]s before)",
+					word, formatSummaryNumber(*recover.Previous, "min", opts.Language))
+			}
+			headline = append(headline, summaryPart(reportText(opts.Language, "，", "，", ", "), text, recover.Ref))
+		}
+		var rulesClause string
+		var ruleRefs []string
+		rules := cur["rules"]
+		if len(rules) == 1 {
+			rulesClause = l.format("告警集中在规则 %[1]s（%.0[2]f 次）", "告警集中在規則 %[1]s（%.0[2]f 次）", "alerts concentrate on rule %s (%.0f %s)",
+				rules[0].Object, rules[0].Value, summaryPlural(rules[0].Value, "trigger", "triggers"))
+			ruleRefs = appendRef(ruleRefs, rules[0].Ref)
+		} else if len(rules) > 1 {
+			var total, top float64
+			for _, rule := range rules {
+				total += rule.Value
+				ruleRefs = appendRef(ruleRefs, rule.Ref)
+			}
+			for i, rule := range rules[:min(3, len(rules))] {
+				top += rule.Value
+				if total > 0 && top >= total/2 {
+					rulesClause = l.format("重复告警集中在 %[1]d 条规则", "重複告警集中在 %[1]d 條規則", "repeated alerts concentrate on %d %s",
+						i+1, summaryPlural(float64(i+1), "rule", "rules"))
+					break
+				}
+			}
+		}
+		headline = append(headline, summaryPart(reportText(opts.Language, "；", "；", "; "), rulesClause, ruleRefs...))
+		lines = addSummaryLine(lines, l, SummaryRoleHeadline, headline...)
+	}
+
+	if service, ok := cur.first("services"); ok {
+		text := l.format("问题最集中的服务：%[1]s（%.0[2]f 起）", "問題最集中的服務：%[1]s（%.0[2]f 起）", "Most affected service: %s (%.0f %s)",
+			service.Object, service.Value, summaryPlural(service.Value, "incident", "incidents"))
+		lines = addSummaryLine(lines, l, SummaryRolePoint, summaryPart("", text, service.Ref))
+	}
+	if major, ok := rows["major"]; ok {
+		text := reportText(opts.Language, "无 P1/P2 事件", "無 P1/P2 事件", "No P1/P2 incidents")
+		if major.Total > 0 {
+			text = l.format("P1/P2 事件 %[1]d 起", "P1/P2 事件 %[1]d 起", "%d P1/P2 %s",
+				major.Total, summaryPlural(float64(major.Total), "incident", "incidents"))
+		}
+		lines = addSummaryLine(lines, l, SummaryRolePoint, summaryPart("", text, major.Refs...))
+	}
+	if actions, ok := rows["actions"]; ok && actions.Total > 0 && len(actions.Rows) > 0 {
+		open := 0
+		for _, row := range actions.Rows {
+			if str(row["status"]) == "open" {
+				open++
+			}
+		}
+		var text string
+		switch {
+		case open == len(actions.Rows) && actions.Total > open:
+			text = l.format("至少 %[1]d 项改进措施未完成", "至少 %[1]d 項改進措施未完成", "At least %d %s open",
+				open, summaryPlural(float64(open), "action item remains", "action items remain"))
+		case open > 0:
+			text = l.format("改进措施 %[1]d 项未完成", "改進措施 %[1]d 項未完成", "%d %s open",
+				open, summaryPlural(float64(open), "action item remains", "action items remain"))
+		default:
+			text = reportText(opts.Language, "改进措施已全部完成", "改進措施已全部完成", "All action items completed")
+		}
+		lines = addSummaryLine(lines, l, SummaryRolePoint, summaryPart("", text, actions.Refs...))
+	}
+	return lines
 }

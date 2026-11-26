@@ -173,6 +173,7 @@ func unitOf(s Source, metric, pick string) string {
 	case strings.HasSuffix(pick, "_minutes") || pick == "minutes":
 		return "min"
 	case pick == "count" || strings.HasSuffix(pick, "_count") || strings.HasPrefix(pick, "levels."),
+		s.Kind == "brief_month" && oneOf(pick, "incidents", "previous_incidents"),
 		s.Kind == "inspection_run" && oneOf(pick, "pass", "fail", "warn", "nodata", "devices", "covered_devices", "coverage"),
 		oneOf(s.Kind, "log_stats", "log_samples", "query_logql", "get_restarts") && oneOf(pick, "total", "returned"),
 		s.Kind == "security" && oneOf(pick, "pass", "total", "unknown", "critical", "high", "medium", "low", "scanned"):
@@ -323,6 +324,14 @@ func (r *resolver) field(block string, f Field) (ResolvedField, error) {
 	case float64:
 		if block == "stats" {
 			out.Polarity = metricPolarity(metric, signal)
+			if s.Kind == "brief_month" {
+				switch f.Pick {
+				case "incidents", "detect_minutes", "recover_minutes":
+					out.Polarity = "lower_better"
+				case "adoption_pct":
+					out.Polarity = "higher_better"
+				}
+			}
 		}
 		out.OriginalValue = n
 		if out.Unit != out.OriginalUnit && out.OriginalUnit != "" {

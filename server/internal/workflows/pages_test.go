@@ -20,6 +20,17 @@ import (
 
 func briefTestTools(t *testing.T, alerts *int) []agent.Tool {
 	t.Helper()
+	const window = `"window":{"start":"2026-10-26T16:00:00Z","end":"2026-11-25T16:00:00Z"}`
+	var trend []string
+	for day := 1; day <= 30; day++ {
+		for _, severity := range []string{"P1", "P2", "P3", "P4"} {
+			value := 0
+			if day == 30 && severity == "P2" {
+				value = 1
+			}
+			trend = append(trend, fmt.Sprintf(`{"label":"D%02d","series":%q,"value":%d,"unit":"count"}`, day, severity, value))
+		}
+	}
 	return []agent.Tool{
 		{Name: briefActivity, MinRole: "viewer", ReadOnly: true, Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
 			return agent.ToolResult{Content: fmt.Sprintf(`{"alerts":%d,"active_incidents":2,"approvals":3,"categories":[{"label":"11-24","value":2,"unit":"count"}]}`, *alerts)}, nil
@@ -46,6 +57,22 @@ func briefTestTools(t *testing.T, alerts *int) []agent.Tool {
 		}},
 		{Name: briefSecurity, MinRole: "viewer", ReadOnly: true, Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
 			return agent.ToolResult{Content: `{"critical":1,"high":1,"fixed":2,"scanned":4,"categories":[{"label":"open","value":2},{"label":"fixed","value":2}],"rows":[{"host":"edge-1","severity":"critical","status":"open","title":"Configuration finding"}]}`}, nil
+		}},
+		{Name: briefMonth, MinRole: "viewer", ReadOnly: true, Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: `{` + window + `,"incidents":1,"previous_incidents":0,
+				"recover_minutes":8,"previous_recover_minutes":null,"detect_minutes":null,"previous_detect_minutes":null,
+				"adoption_pct":null,"previous_adoption_pct":null,"categories":[` + strings.Join(trend, ",") + `],
+				"rows":[{"title":"Error rate increased","severity":"P2","service":"checkout","duration_minutes":8,
+					"root_cause":null,"postmortem":"draft","status":"resolved"}],"total":1}`}, nil
+		}},
+		{Name: briefMonthServices, MinRole: "viewer", ReadOnly: true, Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: `{` + window + `,"categories":[{"label":"checkout","value":1,"unit":"count"}]}`}, nil
+		}},
+		{Name: briefMonthRules, MinRole: "viewer", ReadOnly: true, Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: `{` + window + `,"categories":[{"label":"HighErrorRate","value":1,"unit":"count"}]}`}, nil
+		}},
+		{Name: briefMonthActions, MinRole: "viewer", ReadOnly: true, Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: `{` + window + `,"rows":[{"text":"Add canary checks","owner":"","status":"open","incident":"Error rate increased"}],"total":1}`}, nil
 		}},
 	}
 }

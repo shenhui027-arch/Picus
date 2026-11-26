@@ -622,9 +622,11 @@ func (r *resolver) chart(b Block, s Source, data map[string]any, metrics *[]char
 					}
 				}
 			}
-			// TODO(codex): 运行月报（PR-H）的事件趋势是 30 个日桶，超过这里的 20 个分类上限。
-			// s.Kind == "brief_month" 时把上限放宽到 31（只对这个来源，其他图保持 20），其余逻辑不变。
-			values, clipped = capCategories(values, min(20, cmp.Or(b.Limit, 20)))
+			categoryLimit := 20
+			if s.Kind == "brief_month" {
+				categoryLimit = 31
+			}
+			values, clipped = capCategories(values, min(categoryLimit, cmp.Or(b.Limit, categoryLimit)))
 			for _, row := range values {
 				if s.Kind == "log_stats" {
 					if semantic := logSemantic(str(row["series"])); semantic != "" {

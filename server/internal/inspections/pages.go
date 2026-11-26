@@ -79,12 +79,21 @@ func (m *Module) publishRunPage(ctx context.Context, tx pgx.Tx, runID int64) err
 		return fmt.Errorf("resolve inspection page %d: %w", runID, err)
 	}
 	// Rule-written summary (报告体系重设计 §5.8, PR-H); no model is called.
-	// TODO(codex): previousID = 同一任务上一个 status='done' 的 run id（与上面 rows 查询里 previous CTE 同口径：
-	// earlier.task_id = selected.task_id AND earlier.id < selected.id ORDER BY earlier.id DESC LIMIT 1），没有就 0。
-	var previousID int64
-	previous, err := pages.PreviousSourceSnapshot(ctx, tx, "inspection_run", previousID)
-	if err != nil {
+	var previous *pages.Snapshot
+	if err := pgx.BeginFunc(ctx, tx, func(readTx pgx.Tx) error {
+		var previousID int64
+		if err := readTx.QueryRow(ctx, `SELECT COALESCE((
+			SELECT earlier.id FROM inspection_runs earlier JOIN inspection_runs selected ON selected.task_id = earlier.task_id
+			WHERE selected.id = $1 AND earlier.status = 'done' AND earlier.id < selected.id
+			ORDER BY earlier.id DESC LIMIT 1
+		), 0)`, runID).Scan(&previousID); err != nil {
+			return err
+		}
+		var err error
+		previous, err = pages.PreviousSourceSnapshot(ctx, readTx, "inspection_run", previousID)
 		return err
+	}); err != nil {
+		previous = nil
 	}
 	pages.ApplyRuleSummary(&snapshot, pages.BuildRuleSummary("scheduled-inspection", snapshot, previous,
 		pages.SummaryOptions{Language: language, Thresholds: SummaryThresholds()}))

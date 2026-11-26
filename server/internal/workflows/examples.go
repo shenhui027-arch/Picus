@@ -251,9 +251,7 @@ func briefTemplates(lang string) []Template {
 // monthlyInterval is the schedule of the monthly preset: 30 days, the workflow maximum.
 const monthlyInterval = 30 * 1440
 
-// TODO(codex): brief_queries.go 的四个月报取数器注册进 BriefReadTools 之后改成 true，
-// 并在 pages_test.go 的 briefTestTools 里补上这四个工具的桩（TestBriefPresetsResolveFromTheirQuerySteps 会遍历全部预设）。
-const monthlyPresetReady = false
+const monthlyPresetReady = true
 
 func exampleConfig(value any) json.RawMessage {
 	raw, _ := json.Marshal(value)
