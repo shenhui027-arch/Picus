@@ -1,9 +1,12 @@
 package devices
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -93,32 +96,35 @@ var readOnlyFallback = map[string]bool{
 
 // Agent is one Edge of a device as the console shows it.
 type Agent struct {
-	ID           int64        `json:"id"`
-	Runtime      string       `json:"runtime"` // "host", "k8s" or "unknown"
-	Status       string       `json:"status"`  // "online" or "offline"
-	Hostname     string       `json:"hostname"`
-	EdgeVersion  string       `json:"edge_version"`
-	EdgeLink     *Link        `json:"edge_link,omitempty"`
-	Capabilities []Capability `json:"capabilities"` // what the platform routes to this Edge, hostLayer then clusterLayer order
-	EnrolledAt   time.Time    `json:"enrolled_at"`
-	LastSeenAt   *time.Time   `json:"last_seen_at"`
+	ID                 int64        `json:"id"`
+	Runtime            string       `json:"runtime"` // "host", "k8s" or "unknown"
+	PendingReplacement bool         `json:"pending_replacement,omitempty"`
+	MachineID          string       `json:"machine_id,omitempty"`
+	Status             string       `json:"status"` // "online" or "offline"
+	Hostname           string       `json:"hostname"`
+	EdgeVersion        string       `json:"edge_version"`
+	EdgeLink           *Link        `json:"edge_link,omitempty"`
+	Capabilities       []Capability `json:"capabilities"` // what the platform routes to this Edge, hostLayer then clusterLayer order
+	EnrolledAt         time.Time    `json:"enrolled_at"`
+	LastSeenAt         *time.Time   `json:"last_seen_at"`
 }
 
 // agentRow is an agent as stored.
 type agentRow struct {
-	ID           int64
-	DeviceID     int64
-	Runtime      string
-	MachineID    string
-	BootID       string
-	Hostname     string
-	Facts        edgeproto.HostFacts
-	Metrics      *edgeproto.Metrics
-	EdgeVersion  string
-	Capabilities []Capability
-	MergeBlocked bool
-	EnrolledAt   time.Time
-	LastSeenAt   *time.Time
+	ID                 int64
+	DeviceID           int64
+	Runtime            string
+	MachineID          string
+	BootID             string
+	Hostname           string
+	Facts              edgeproto.HostFacts
+	Metrics            *edgeproto.Metrics
+	EdgeVersion        string
+	Capabilities       []Capability
+	MergeBlocked       bool
+	PendingReplacement bool
+	EnrolledAt         time.Time
+	LastSeenAt         *time.Time
 	// Online is decided by the database clock, like row.Online.
 	Online bool
 }
@@ -126,27 +132,67 @@ type agentRow struct {
 // agentRuntime is the runtime column for what an Edge reported.
 func agentRuntime(facts edgeproto.HostFacts) string { return reportedRuntime(facts) }
 
+// newerAgent breaks ties independently of the input order.
+func newerAgent(a, b agentRow) bool {
+	if a.LastSeenAt == nil || b.LastSeenAt == nil {
+		if a.LastSeenAt != b.LastSeenAt {
+			return a.LastSeenAt != nil
+		}
+	} else if !a.LastSeenAt.Equal(*b.LastSeenAt) {
+		return a.LastSeenAt.After(*b.LastSeenAt)
+	}
+	return a.ID > b.ID
+}
+
 // assignCapabilities decides which agent of one device owns each capability. agents are the
 // device's agents in any order; the result names an agent for every capability when agents is not
 // empty, and is empty otherwise.
 func assignCapabilities(agents []agentRow) map[Capability]int64 {
-	// TODO(codex): 按下面的规则实现，结果只取决于 agents 的内容（与顺序无关、与在线与否无关）：
-	//  1. 主机层 hostLayer 的四项：有 runtime=host 的 agent 就给它；有多个 host agent（重装后旧的还在）
-	//     取 LastSeenAt 最新的，相同再取 ID 大的；没有 host agent 时给 k8s agent（同样取最新）；
-	//     都没有（只有 unknown）给最新的那个。
-	//  2. CapabilityContainers：先找 Facts.Containers.Enabled 的 k8s agent，再找 Enabled 的 host agent，
-	//     都没有则给 k8s agent（让「未开启容器采集」的原因从它报出来），再没有给主机层的属主。
-	//  3. CapabilityKube：先找 Facts.KubeAPI 非空的 k8s agent，再找非空的 host agent，都没有则同 2 的兜底。
-	//  4. 只有一个 agent 时全部给它（单 Edge 设备行为与今天一致）。
-	// 调用方：refreshDevice 把结果写回 edge_agents.capabilities；pickAgent 每次路由时重算。
-	_ = hostLayer
-	_ = clusterLayer
 	out := map[Capability]int64{}
-	if len(agents) == 0 {
+	latest := func(runtime string, supports func(agentRow) bool) agentRow {
+		var best agentRow
+		for _, a := range agents {
+			if a.PendingReplacement || runtime != "" && a.Runtime != runtime || supports != nil && !supports(a) {
+				continue
+			}
+			if best.ID == 0 || newerAgent(a, best) {
+				best = a
+			}
+		}
+		return best
+	}
+	host := latest(edgeproto.EdgeRuntimeHost, nil)
+	k8s := latest(edgeproto.EdgeRuntimeK8s, nil)
+	if host.ID == 0 {
+		host = k8s
+	}
+	if host.ID == 0 {
+		host = latest("", nil)
+	}
+	if host.ID == 0 {
 		return out
 	}
-	for _, c := range append(append([]Capability{}, hostLayer...), clusterLayer...) {
-		out[c] = agents[0].ID
+	for _, capability := range hostLayer {
+		out[capability] = host.ID
+	}
+	for _, c := range clusterLayer {
+		supports := func(a agentRow) bool {
+			if c == CapabilityContainers {
+				return a.Facts.Containers != nil && a.Facts.Containers.Enabled
+			}
+			return a.Facts.KubeAPI != ""
+		}
+		owner := latest(edgeproto.EdgeRuntimeK8s, supports)
+		if owner.ID == 0 {
+			owner = latest(edgeproto.EdgeRuntimeHost, supports)
+		}
+		if owner.ID == 0 {
+			owner = k8s
+		}
+		if owner.ID == 0 {
+			owner = host
+		}
+		out[c] = owner.ID
 	}
 	return out
 }
@@ -159,17 +205,30 @@ type routeHint struct {
 
 // hintOf reads the routing hint out of a request's params; params is what the caller passed to Call.
 func hintOf(method string, params any) routeHint {
-	// TODO(codex): 只有 edgeproto.MethodSkillToolRun 有提示：params 可能是 edgeproto.SkillToolRunParams、
-	// 它的指针或 json.RawMessage（调用方不统一，按这三种取 Connection 与 Container）；其余方法返回零值。
-	// 解不出来时返回零值，不报错（路由退回方法的默认能力）。
-	_ = json.RawMessage(nil)
-	return routeHint{}
+	if method != edgeproto.MethodSkillToolRun {
+		return routeHint{}
+	}
+	var p edgeproto.SkillToolRunParams
+	switch value := params.(type) {
+	case edgeproto.SkillToolRunParams:
+		p = value
+	case *edgeproto.SkillToolRunParams:
+		if value != nil {
+			p = *value
+		}
+	case json.RawMessage:
+		if json.Unmarshal(value, &p) != nil {
+			return routeHint{}
+		}
+	}
+	return routeHint{Connection: p.Connection, Container: p.Container}
 }
 
 // capabilityOf is the capability a request needs.
 func capabilityOf(method string, hint routeHint) Capability {
-	// TODO(codex): hint.Container 非空 -> CapabilityContainers；否则查 methodCapability，查不到 -> CapabilityHost。
-	// hint.Connection 不在这里处理（要看各 agent 登记的连接，见 pickAgent）。
+	if hint.Container != "" {
+		return CapabilityContainers
+	}
 	if c, ok := methodCapability[method]; ok {
 		return c
 	}
@@ -179,58 +238,151 @@ func capabilityOf(method string, hint routeHint) Capability {
 // pickAgent chooses the agent of one device that takes a request. live reports which agents have
 // an open tunnel. It returns ErrNotFound when the device has no agent.
 func pickAgent(agents []agentRow, live map[int64]bool, method string, hint routeHint) (int64, error) {
-	// TODO(codex): 规则：
-	//  1. len(agents)==0 -> ErrNotFound；只有一个 -> 直接返回它（不论在线与否，错误由 hub.call 给出）。
-	//  2. assign := assignCapabilities(agents)；owner := assign[capabilityOf(method, hint)]。
-	//  3. skilltool.run 且 hint.Connection 非空、hint.Container 为空：在 Facts.SkillTools.Connections
-	//     里登记了这个名字的 agent 中选——只有一个就选它；多个时取主机层属主（若在其中），否则取最新的；
-	//     一个都没有就用 owner（让 Edge 报「没有这个连接」）。
-	//  4. owner 在线 -> owner。owner 离线且 readOnlyFallback[method]：在其余在线 agent 中选
-	//     （优先与 owner 同层的属主，再取 LastSeenAt 最新），有则返回；没有仍返回 owner。
-	//  5. 其余情况返回 owner：终端、动作、托管写入、技能、重启记录绝不改投，离线时由 hub 报 ErrNotConnected。
-	_ = live
-	if len(agents) == 0 {
+	assign := assignCapabilities(agents)
+	owner := assign[capabilityOf(method, hint)]
+	if owner == 0 {
 		return 0, ErrNotFound
 	}
-	return assignCapabilities(agents)[capabilityOf(method, hint)], nil
+	if method == edgeproto.MethodSkillToolRun && hint.Container == "" && hint.Connection != "" {
+		var best agentRow
+		for _, a := range agents {
+			if a.PendingReplacement || a.Facts.SkillTools == nil || !slices.ContainsFunc(a.Facts.SkillTools.Connections, func(c edgeproto.SkillConnection) bool {
+				return c.Name == hint.Connection
+			}) {
+				continue
+			}
+			if a.ID == owner {
+				return owner, nil
+			}
+			if best.ID == 0 || newerAgent(a, best) {
+				best = a
+			}
+		}
+		if best.ID != 0 {
+			return best.ID, nil
+		}
+	}
+	if !live[owner] && readOnlyFallback[method] {
+		var runtime string
+		for _, a := range agents {
+			if a.ID == owner {
+				runtime = a.Runtime
+				break
+			}
+		}
+		var best agentRow
+		for _, a := range agents {
+			if a.PendingReplacement || !live[a.ID] {
+				continue
+			}
+			same, bestSame := a.Runtime == runtime, best.Runtime == runtime
+			if best.ID == 0 || same && !bestSame || same == bestSame && newerAgent(a, best) {
+				best = a
+			}
+		}
+		if best.ID != 0 {
+			return best.ID, nil
+		}
+	}
+	return owner, nil
 }
 
 // mergeFacts builds the machine's facts, the device's facts column every other package reads, from
 // its agents' reports and the capability assignment.
 func mergeFacts(agents []agentRow, assign map[Capability]int64) edgeproto.HostFacts {
-	// TODO(codex): 规则（agents 为空返回零值）：
-	//  - 基础（Hostname、OS、Platform*、Kernel、Arch、CPU、Memory、BootTime、Disks、Interfaces、
-	//    MachineID、BootID、Host、Capabilities）取主机层属主 assign[CapabilityHost] 的上报；
-	//    EdgeRuntime 也取它的（设备的「主运行形态」）。
-	//  - 授权按能力取属主的：Scope、Managed 取 assign[CapabilityAction]；Terminal 取 assign[CapabilityTerminal]；
-	//    Containers 取 assign[CapabilityContainers]；KubeAPI 取 assign[CapabilityKube]。
-	//    这样 terminal/actions/managed/kube 等包读 Device.Facts 得到的就是实际会执行那一方的授权。
-	//  - SkillTools：以 assign[CapabilitySkill] 的为底，Connections 与 LocalComponents 并上其他 agent 的
-	//    （按 Name 去重，同名保留技能属主的）；Enabled/Scripts/BuiltinScriptHashes 取技能属主的。
-	//  - 不修改 agents 里的切片（深拷贝要并的那几个切片）。
-	if len(agents) == 0 {
-		return edgeproto.HostFacts{}
+	byID := make(map[int64]edgeproto.HostFacts, len(agents))
+	for _, a := range agents {
+		byID[a.ID] = a.Facts
 	}
-	return agents[0].Facts
+	facts := byID[assign[CapabilityHost]]
+	action := byID[assign[CapabilityAction]]
+	facts.Scope, facts.Managed = action.Scope, action.Managed
+	facts.Terminal = byID[assign[CapabilityTerminal]].Terminal
+	facts.Containers = byID[assign[CapabilityContainers]].Containers
+	facts.KubeAPI = byID[assign[CapabilityKube]].KubeAPI
+
+	owner := assign[CapabilitySkill]
+	var merged *edgeproto.SkillToolScope
+	if scope := byID[owner].SkillTools; scope != nil {
+		copy := *scope
+		copy.Connections = slices.Clone(scope.Connections)
+		copy.LocalComponents = slices.Clone(scope.LocalComponents)
+		merged = &copy
+	}
+	appendUnique := func(dst, src []edgeproto.SkillConnection) []edgeproto.SkillConnection {
+		for _, conn := range src {
+			if !slices.ContainsFunc(dst, func(c edgeproto.SkillConnection) bool { return c.Name == conn.Name }) {
+				dst = append(dst, conn)
+			}
+		}
+		return dst
+	}
+	for _, a := range agents {
+		scope := a.Facts.SkillTools
+		if a.PendingReplacement || a.ID == owner || scope == nil {
+			continue
+		}
+		if merged == nil {
+			if len(scope.Connections)+len(scope.LocalComponents) == 0 {
+				continue
+			}
+			merged = &edgeproto.SkillToolScope{}
+		}
+		merged.Connections = appendUnique(merged.Connections, scope.Connections)
+		merged.LocalComponents = appendUnique(merged.LocalComponents, scope.LocalComponents)
+	}
+	facts.SkillTools = merged
+	return facts
 }
 
 // presentAgents builds the console view of a device's agents, host layer owner first.
 func (m *Module) presentAgents(agents []agentRow) []Agent {
-	// TODO(codex): 每个 agent 一项：Status 由 Online 与 hub 是否有会话共同决定（同 row.Online 的口径）；
-	// EdgeLink 取 m.hub.link(agent.ID)；Capabilities 取 assignCapabilities 的结果（按 hostLayer、clusterLayer
-	// 顺序列出，空切片不为 nil）。排序：主机层属主在前，其余按 runtime（host、k8s、unknown）再按 ID。
+	assign := assignCapabilities(agents)
+	ids := make([]int64, 0, len(agents))
+	for _, a := range agents {
+		ids = append(ids, a.ID)
+	}
+	live := m.hub.liveAgents(ids)
 	out := make([]Agent, 0, len(agents))
 	for _, a := range agents {
 		status := "offline"
-		if a.Online {
+		if a.Online && live[a.ID] {
 			status = "online"
 		}
 		item := Agent{ID: a.ID, Runtime: a.Runtime, Status: status, Hostname: a.Hostname, EdgeVersion: a.EdgeVersion,
-			Capabilities: []Capability{}, EnrolledAt: a.EnrolledAt, LastSeenAt: a.LastSeenAt}
+			Capabilities: capabilitiesFor(assign, a.ID), EnrolledAt: a.EnrolledAt, LastSeenAt: a.LastSeenAt,
+			PendingReplacement: a.PendingReplacement, MachineID: machineIDPrefix(a.MachineID)}
 		if link, ok := m.hub.link(a.ID); ok {
 			item.EdgeLink = &link
 		}
 		out = append(out, item)
+	}
+	slices.SortFunc(out, func(a, b Agent) int {
+		owner := assign[CapabilityHost]
+		switch {
+		case a.ID == b.ID:
+			return 0
+		case a.ID == owner:
+			return -1
+		case b.ID == owner:
+			return 1
+		case a.Runtime != b.Runtime:
+			return cmp.Compare(a.Runtime, b.Runtime)
+		default:
+			return cmp.Compare(a.ID, b.ID)
+		}
+	})
+	return out
+}
+
+func capabilitiesFor(assign map[Capability]int64, agentID int64) []Capability {
+	out := []Capability{}
+	for _, layer := range [][]Capability{hostLayer, clusterLayer} {
+		for _, c := range layer {
+			if assign[c] == agentID {
+				out = append(out, c)
+			}
+		}
 	}
 	return out
 }
@@ -262,32 +414,175 @@ func (m *Module) agentFor(ctx context.Context, deviceID int64, method string, pa
 // another agent than its host collection, both are asked and the containers section of the
 // cluster agent's answer replaces the host agent's.
 func (m *Module) observe(ctx context.Context, deviceID int64) (json.RawMessage, error) {
-	// TODO(codex): 规则：
-	//  - agents := store.agentsOf；assign := assignCapabilities；hostAgent := pickAgent(..., MethodTopologyObserve, {})。
-	//  - 若 assign[CapabilityContainers] == hostAgent，或容器属主没有在线会话：只问 hostAgent，原样返回。
-	//  - 否则并发问两个（同一个 ctx），解成 edgeproto.HostObservation：用容器属主答案的 Containers、
-	//    Missing["containers"]、Truncated["containers"]、Incomplete 中容器相关项替换主机答案的对应项；
-	//    容器属主失败时保留主机答案并把 Missing["containers"] 置为 edgeproto.MissingReadFailed + ": " + 错误。
-	//    主机侧失败时返回主机侧的错误（与单 Edge 行为一致）。
-	//  - 合并后重新编码；不超过 edgeproto.MaxObservationBytes（超过时按 Edge 的做法从容器尾部丢弃并计入 Truncated）。
-	agentID, err := m.agentFor(ctx, deviceID, edgeproto.MethodTopologyObserve, nil)
+	byDevice, err := m.store.agentsOf(ctx, deviceID)
 	if err != nil {
 		return nil, err
 	}
-	return m.hub.call(ctx, agentID, edgeproto.MethodTopologyObserve, nil)
+	agents := byDevice[deviceID]
+	ids := make([]int64, 0, len(agents))
+	for _, a := range agents {
+		ids = append(ids, a.ID)
+	}
+	live := m.hub.liveAgents(ids)
+	const method = edgeproto.MethodTopologyObserve
+	host, err := pickAgent(agents, live, method, routeHint{})
+	if errors.Is(err, ErrNotFound) {
+		return nil, ErrNotConnected
+	}
+	if err != nil {
+		return nil, err
+	}
+	containers := assignCapabilities(agents)[CapabilityContainers]
+	if containers == host || !live[containers] {
+		return m.hub.call(ctx, host, method, nil)
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type result struct {
+		observation edgeproto.HostObservation
+		err         error
+	}
+	cluster := make(chan result, 1)
+	go func() {
+		var answer result
+		raw, err := m.hub.call(ctx, containers, method, nil)
+		if err == nil {
+			err = json.Unmarshal(raw, &answer.observation)
+		}
+		answer.err = err
+		cluster <- answer
+	}()
+	raw, err := m.hub.call(ctx, host, method, nil)
+	if err != nil {
+		return nil, err
+	}
+	var obs edgeproto.HostObservation
+	if err := json.Unmarshal(raw, &obs); err != nil {
+		return nil, err
+	}
+	const section = "containers"
+	answer := <-cluster
+	if obs.Missing == nil {
+		obs.Missing = make(map[string]string)
+	}
+	if answer.err != nil {
+		obs.Missing[section] = edgeproto.MissingReadFailed + ": " + answer.err.Error()
+	} else {
+		obs.Containers = answer.observation.Containers
+		delete(obs.Missing, section)
+		if why, ok := answer.observation.Missing[section]; ok {
+			obs.Missing[section] = why
+		}
+		delete(obs.Truncated, section)
+		if n := answer.observation.Truncated[section]; n > 0 {
+			if obs.Truncated == nil {
+				obs.Truncated = make(map[string]int)
+			}
+			obs.Truncated[section] = n
+		}
+		delete(obs.Incomplete, section)
+		if why, ok := answer.observation.Incomplete[section]; ok {
+			if obs.Incomplete == nil {
+				obs.Incomplete = make(map[string]string)
+			}
+			obs.Incomplete[section] = why
+		}
+	}
+	raw, err = json.Marshal(obs)
+	if err != nil || len(raw) <= edgeproto.MaxObservationBytes {
+		return raw, err
+	}
+	if obs.Truncated == nil {
+		obs.Truncated = make(map[string]int)
+	}
+	list, alreadyDropped := obs.Containers, obs.Truncated[section]
+	var best json.RawMessage
+	for lo, hi := 0, len(list)-1; lo <= hi; {
+		keep := lo + (hi-lo)/2
+		obs.Containers = list[:keep]
+		obs.Truncated[section] = alreadyDropped + len(list) - keep
+		raw, err = json.Marshal(obs)
+		if err != nil {
+			return nil, err
+		}
+		if len(raw) <= edgeproto.MaxObservationBytes {
+			best = raw
+			lo = keep + 1
+		} else {
+			hi = keep - 1
+		}
+	}
+	if best == nil {
+		return nil, fmt.Errorf("merged topology observation exceeds %d bytes", edgeproto.MaxObservationBytes)
+	}
+	return best, nil
 }
 
 // agentsOf returns the agents of the given devices, keyed by device.
 func (s *store) agentsOf(ctx context.Context, deviceIDs ...int64) (map[int64][]agentRow, error) {
-	// TODO(codex): 一条查询取 edge_agents WHERE device_id = ANY($1)，在线口径与 rowColumns 相同
-	// （last_seen_at > now() - OfflineAfter，用数据库时钟）；facts/metrics 解 JSON（坏数据当空，不报错）；
-	// capabilities 转 []Capability。deviceIDs 为空时取全部（列表页一次取全）。
-	_ = pgx.ErrNoRows
-	out := map[int64][]agentRow{}
-	for _, id := range deviceIDs {
-		out[id] = []agentRow{{ID: id, DeviceID: id, Runtime: "unknown", Online: true}}
+	if len(deviceIDs) == 0 {
+		return readAgents(ctx, s.pool.Query, "")
 	}
-	return out, nil
+	return readAgents(ctx, s.pool.Query, "WHERE device_id = ANY($2)", deviceIDs)
+}
+
+// _replacement_pending is server-owned metadata in the agent's JSON, outside HostFacts.
+const pendingKey = "_replacement_pending"
+
+func readAgents(ctx context.Context, query func(context.Context, string, ...any) (pgx.Rows, error), where string, args ...any) (map[int64][]agentRow, error) {
+	rows, err := query(ctx, `SELECT id, device_id, runtime, machine_id, boot_id, hostname, facts, metrics,
+		edge_version, capabilities, merge_blocked, enrolled_at, last_seen_at,
+		COALESCE(last_seen_at > now() - make_interval(secs => $1), false), facts ? '`+pendingKey+`'
+		FROM edge_agents `+where, append([]any{edgeproto.OfflineAfter.Seconds()}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]agentRow{}
+	for rows.Next() {
+		var a agentRow
+		var facts, metrics []byte
+		if err := rows.Scan(&a.ID, &a.DeviceID, &a.Runtime, &a.MachineID, &a.BootID, &a.Hostname,
+			&facts, &metrics, &a.EdgeVersion, &a.Capabilities, &a.MergeBlocked, &a.EnrolledAt, &a.LastSeenAt,
+			&a.Online, &a.PendingReplacement); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(facts, &a.Facts); err != nil {
+			a.Facts = edgeproto.HostFacts{}
+		}
+		if len(metrics) != 0 {
+			if err := json.Unmarshal(metrics, &a.Metrics); err != nil {
+				a.Metrics = nil
+			}
+		}
+		out[a.DeviceID] = append(out[a.DeviceID], a)
+	}
+	return out, rows.Err()
+}
+
+// lockAgentDevice locks the current device before changing an agent. A merge may have moved
+// the agent while the lock was being acquired.
+func lockAgentDevice(ctx context.Context, tx pgx.Tx, agentID int64) (int64, error) {
+	for {
+		var deviceID int64
+		err := tx.QueryRow(ctx, `SELECT d.id FROM devices d JOIN edge_agents a ON a.device_id = d.id
+			WHERE a.id = $1 FOR NO KEY UPDATE OF d`, agentID).Scan(&deviceID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return 0, err
+		}
+		var current int64
+		err = tx.QueryRow(ctx, "SELECT device_id FROM edge_agents WHERE id = $1", agentID).Scan(&current)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, ErrNotFound
+		}
+		if err != nil {
+			return 0, err
+		}
+		if current == deviceID {
+			return deviceID, nil
+		}
+	}
 }
 
 // agentExists reports whether the agent is still enrolled.
@@ -299,54 +594,217 @@ func (s *store) agentExists(ctx context.Context, agentID int64) (bool, error) {
 
 // deviceOfAgent returns the device an agent is part of now; ErrNotFound when it was removed.
 func (s *store) deviceOfAgent(ctx context.Context, agentID int64) (int64, error) {
-	// TODO(codex): SELECT device_id FROM edge_agents WHERE id = $1；无行 -> ErrNotFound。
-	return agentID, nil
+	var deviceID int64
+	err := s.pool.QueryRow(ctx, "SELECT device_id FROM edge_agents WHERE id = $1", agentID).Scan(&deviceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = ErrNotFound
+	}
+	return deviceID, err
 }
 
 // saveAgentHello records an agent's hello, and the device's online event when it is the device's
 // first live agent.
 func (s *store) saveAgentHello(ctx context.Context, agentID int64, hello edgeproto.Hello) error {
-	// TODO(codex): 在一个事务里：UPDATE edge_agents SET edge_version, last_seen_at = now() WHERE id（无行 -> ErrNotFound）；
-	// 设备的 last_seen_at = now()、edge_version 取主机层属主的（refreshDevice）；device_events 的 online 规则同旧
-	// saveHello（设备级，最近一条 online/offline 不是 online 才写）。写完删掉旧的 saveHello。
-	return s.saveHello(ctx, agentID, hello)
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		deviceID, err := lockAgentDevice(ctx, tx, agentID)
+		if err != nil {
+			return err
+		}
+		var pending bool
+		if err := tx.QueryRow(ctx, `UPDATE edge_agents SET edge_version = $2, last_seen_at = now()
+			WHERE id = $1 RETURNING facts ? $3`, agentID, hello.EdgeVersion, pendingKey).Scan(&pending); err != nil {
+			return err
+		}
+		if pending {
+			return nil
+		}
+		if err := s.refreshDevice(ctx, tx, deviceID); err != nil {
+			return err
+		}
+		return recordOnline(ctx, tx, deviceID)
+	})
+}
+
+func recordOnline(ctx context.Context, tx pgx.Tx, deviceID int64) error {
+	_, err := tx.Exec(ctx, `INSERT INTO device_events (device_id, at, kind)
+		SELECT $1, now(), 'online'
+		WHERE (SELECT kind FROM device_events WHERE device_id = $1 AND kind IN ('online', 'offline')
+			ORDER BY at DESC, id DESC LIMIT 1) IS DISTINCT FROM 'online'`, deviceID)
+	return err
 }
 
 // saveAgentFacts stores an agent's facts and refreshes the device's merged facts. identityChanged
 // is true when the agent reported a machine ID or boot ID different from the stored ones, and the
 // caller then runs reconcileAgent.
 func (s *store) saveAgentFacts(ctx context.Context, agentID int64, facts edgeproto.HostFacts) (identityChanged bool, err error) {
-	// TODO(codex): 在一个事务里（SELECT ... FOR UPDATE 锁 agent 行）：
-	//  - 先 cleanMachineIdentity(&facts)；写 edge_agents 的 facts、runtime、machine_id、boot_id、hostname、last_seen_at；
-	//  - identityChanged = 新的 machine_id 非空且与旧值不同，或 boot_id 与旧值不同（旧值为空也算）；
-	//  - 授权变化（changedGrants）的 scope 事件逻辑从旧 saveFacts 搬过来，比较对象改为「设备合并后的
-	//    facts 前后」，事件仍记在设备上（agent_id 填这次上报的 agent）；
-	//  - 最后 refreshDevice(tx, deviceID)。写完删掉旧的 saveFacts。
-	return false, s.saveFacts(ctx, agentID, facts)
+	cleanMachineIdentity(&facts)
+	raw, err := json.Marshal(facts)
+	if err != nil {
+		return false, err
+	}
+	var oldMachineID, oldBootID string
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		deviceID, err := lockAgentDevice(ctx, tx, agentID)
+		if err != nil {
+			return err
+		}
+		var pending bool
+		if err := tx.QueryRow(ctx, `SELECT machine_id, boot_id, facts ? $2 FROM edge_agents
+			WHERE id = $1 FOR UPDATE`, agentID, pendingKey).Scan(&oldMachineID, &oldBootID, &pending); err != nil {
+			return err
+		}
+		if pending {
+			// Keep the identity and runtime the administrator is being asked to approve.
+			_, err := tx.Exec(ctx, "UPDATE edge_agents SET last_seen_at = now() WHERE id = $1", agentID)
+			return err
+		}
+		var previous []byte
+		if err := tx.QueryRow(ctx, "SELECT facts FROM devices WHERE id = $1", deviceID).Scan(&previous); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE edge_agents SET facts = $2, runtime = $3, machine_id = $4,
+			boot_id = $5, hostname = $6, last_seen_at = greatest(last_seen_at, now()) WHERE id = $1`,
+			agentID, raw, agentRuntime(facts), facts.MachineID, facts.BootID, facts.Hostname); err != nil {
+			return err
+		}
+		identityChanged = facts.MachineID != "" && facts.MachineID != oldMachineID || facts.BootID != oldBootID
+		if err := s.refreshDevice(ctx, tx, deviceID); err != nil {
+			return err
+		}
+		var current []byte
+		if err := tx.QueryRow(ctx, "SELECT facts FROM devices WHERE id = $1", deviceID).Scan(&current); err != nil {
+			return err
+		}
+		var oldFacts, newFacts edgeproto.HostFacts
+		if json.Unmarshal(previous, &oldFacts) != nil || json.Unmarshal(current, &newFacts) != nil {
+			return nil
+		}
+		if changed := changedGrants(oldFacts, newFacts); len(changed) > 0 {
+			_, err = tx.Exec(ctx, `WITH merged AS (
+				UPDATE device_events SET at = now(), agent_id = $4, changed = ARRAY(
+					SELECT g FROM unnest(changed || $2::text[]) AS g GROUP BY g
+					ORDER BY array_position(ARRAY['actions', 'terminal', 'containers'], g))
+				WHERE id = (SELECT id FROM device_events WHERE device_id = $1 AND kind = 'scope'
+					AND at > now() - make_interval(secs => $3) ORDER BY at DESC, id DESC LIMIT 1)
+				RETURNING id)
+				INSERT INTO device_events (device_id, kind, changed, agent_id)
+				SELECT $1, 'scope', $2, $4 WHERE NOT EXISTS (SELECT 1 FROM merged)`,
+				deviceID, changed, scopeEventGap.Seconds(), agentID)
+		}
+		return err
+	})
+	if err == nil && identityChanged && oldMachineID != "" && oldMachineID != facts.MachineID {
+		// The old clone's warning can clear even though it will not report a new identity.
+		_, err = s.pool.Exec(ctx, `UPDATE devices d SET machine_conflict = false
+			WHERE d.machine_conflict AND d.machine_id = $1 AND NOT EXISTS (
+				SELECT 1 FROM edge_agents a WHERE a.device_id <> d.id AND a.machine_id = $1
+					AND NOT (a.facts ? $2) AND NOT a.merge_blocked)`, oldMachineID, pendingKey)
+	}
+	return identityChanged, err
 }
 
 // saveAgentMetrics stores an agent's heartbeat; the device shows its host layer owner's figures.
 func (s *store) saveAgentMetrics(ctx context.Context, agentID int64, metrics edgeproto.Metrics) error {
-	// TODO(codex): UPDATE edge_agents SET metrics, last_seen_at；设备的 last_seen_at = greatest(旧值, now())；
-	// 该 agent 是主机层属主（edge_agents.capabilities 含 'host'），或属主离线而它在线时，才把 metrics 写到 devices。
-	// 一条心跳最多两条 UPDATE，不开事务也可（顺序：agent 再 device）。无行 -> ErrNotFound。写完删掉旧的 saveMetrics。
-	return s.saveMetrics(ctx, agentID, metrics)
+	raw, err := json.Marshal(metrics)
+	if err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		deviceID, err := lockAgentDevice(ctx, tx, agentID)
+		if err != nil {
+			return err
+		}
+		var pending, owner bool
+		if err := tx.QueryRow(ctx, `UPDATE edge_agents SET metrics = $2, last_seen_at = greatest(last_seen_at, now()) WHERE id = $1
+			RETURNING facts ? $3, 'host' = ANY(capabilities)`, agentID, raw, pendingKey).Scan(&pending, &owner); err != nil {
+			return err
+		}
+		if pending {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `UPDATE devices SET last_seen_at = greatest(last_seen_at, now()), metrics = CASE
+			WHEN $3 OR NOT EXISTS (SELECT 1 FROM edge_agents WHERE device_id = $1 AND 'host' = ANY(capabilities)
+				AND last_seen_at > now() - make_interval(secs => $4)) THEN $2::jsonb ELSE metrics END
+			WHERE id = $1`, deviceID, raw, owner, edgeproto.OfflineAfter.Seconds())
+		return err
+	})
 }
 
 // touchAgent marks an agent and its device as heard from now.
 func (s *store) touchAgent(ctx context.Context, agentID int64) error {
-	// TODO(codex): 一条语句同时更新 edge_agents.last_seen_at 与所属 devices.last_seen_at（CTE），无行 -> ErrNotFound。
-	// 写完删掉旧的 touch。
-	return s.touch(ctx, agentID)
+	for {
+		tag, err := s.pool.Exec(ctx, `WITH device AS MATERIALIZED (
+			SELECT d.id FROM devices d JOIN edge_agents a ON a.device_id = d.id
+			WHERE a.id = $1 FOR NO KEY UPDATE OF d
+		), touched AS (
+			UPDATE edge_agents a SET last_seen_at = greatest(a.last_seen_at, now()) FROM device d
+			WHERE a.id = $1 AND a.device_id = d.id RETURNING a.device_id, a.facts ? $2 AS pending
+		)
+		UPDATE devices d SET last_seen_at = CASE WHEN a.pending THEN d.last_seen_at
+			ELSE greatest(d.last_seen_at, now()) END FROM touched a WHERE d.id = a.device_id`, agentID, pendingKey)
+		if err != nil || tag.RowsAffected() != 0 {
+			return err
+		}
+		found, err := s.agentExists(ctx, agentID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return ErrNotFound
+		}
+		// The device moved in another transaction; retry against the new device.
+	}
 }
 
 // refreshDevice recomputes a device's machine-level columns from its agents: name, facts (mergeFacts),
 // metrics, edge_version, last_seen_at, machine_id, and every agent's capabilities column.
 func (s *store) refreshDevice(ctx context.Context, tx pgx.Tx, deviceID int64) error {
-	// TODO(codex): 在 tx 里读设备的全部 agent（FOR UPDATE），assign := assignCapabilities，
-	// facts := mergeFacts；UPDATE devices SET name = facts.Hostname（为空保留旧名）, facts, machine_id（任一 agent
-	// 的非空 machine_id，合并后的设备里它们相同）, edge_version 与 metrics 取主机层属主的,
-	// last_seen_at = 各 agent 的最大值；逐个 UPDATE edge_agents.capabilities（按 hostLayer、clusterLayer 顺序）。
-	// 没有 agent 的设备（不应出现）直接返回 nil。
-	return nil
+	byDevice, err := readAgents(ctx, tx.Query, "WHERE device_id = $2 ORDER BY id FOR UPDATE", deviceID)
+	if err != nil {
+		return err
+	}
+	agents := byDevice[deviceID]
+	if len(agents) == 0 {
+		return nil
+	}
+	assign := assignCapabilities(agents)
+	facts := mergeFacts(agents, assign)
+	var owner agentRow
+	var machineID string
+	var lastSeenAt *time.Time
+	for _, a := range agents {
+		if a.PendingReplacement {
+			continue
+		}
+		if a.ID == assign[CapabilityHost] {
+			owner = a
+		}
+		if !a.MergeBlocked && a.MachineID != "" && (machineID == "" || a.ID == assign[CapabilityHost]) {
+			machineID = a.MachineID
+		}
+		if a.LastSeenAt != nil && (lastSeenAt == nil || a.LastSeenAt.After(*lastSeenAt)) {
+			lastSeenAt = a.LastSeenAt
+		}
+	}
+	rawFacts, err := json.Marshal(facts)
+	if err != nil {
+		return err
+	}
+	var metrics []byte
+	if owner.Metrics != nil {
+		metrics, err = json.Marshal(owner.Metrics)
+		if err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE devices SET name = COALESCE(NULLIF($2, ''), name), facts = $3,
+		machine_id = $4, edge_version = $5, metrics = $6, last_seen_at = $7 WHERE id = $1`,
+		deviceID, facts.Hostname, rawFacts, machineID, owner.EdgeVersion, metrics, lastSeenAt); err != nil {
+		return err
+	}
+	batch := &pgx.Batch{}
+	for _, a := range agents {
+		batch.Queue("UPDATE edge_agents SET capabilities = $2 WHERE id = $1", a.ID, capabilitiesFor(assign, a.ID))
+	}
+	return tx.SendBatch(ctx, batch).Close()
 }

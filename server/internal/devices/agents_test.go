@@ -1,71 +1,173 @@
 package devices
 
 import (
+	"encoding/json"
+	"errors"
+	"reflect"
 	"testing"
+	"time"
+
+	"picus/internal/actioncatalog"
+	"picus/internal/edgeproto"
 )
 
-// Fixtures for the routing tests: agent 1 is the host Edge, agent 2 the DaemonSet Edge of one machine.
-// TODO(codex): 补 hostAgent/k8sAgent 构造函数（agentRow，Facts 里带 Terminal、Scope、Containers、KubeAPI、
-// SkillTools.Connections 等），各用例按需改字段；不连数据库。
+func hostAgent() agentRow {
+	return agentRow{ID: 1, Runtime: edgeproto.EdgeRuntimeHost, Online: true, Facts: edgeproto.HostFacts{
+		Hostname: "node", EdgeRuntime: edgeproto.EdgeRuntimeHost,
+		Interfaces: []edgeproto.Interface{{Name: "interface"}}, Disks: []edgeproto.Disk{{Mountpoint: "/"}},
+		Scope: &actioncatalog.Scope{Actions: true}, Terminal: &edgeproto.TerminalScope{Enabled: true},
+		Managed:    []edgeproto.ManagedPath{{Target: "config"}},
+		Containers: &edgeproto.ContainerScope{Enabled: true, Runtime: "host"},
+		SkillTools: &edgeproto.SkillToolScope{Enabled: true, Scripts: true,
+			Connections:     []edgeproto.SkillConnection{{Name: "shared", Address: "host"}},
+			LocalComponents: []edgeproto.SkillConnection{{Name: "local", Address: "host"}}},
+	}}
+}
+
+func k8sAgent() agentRow {
+	return agentRow{ID: 2, Runtime: edgeproto.EdgeRuntimeK8s, Online: true, Facts: edgeproto.HostFacts{
+		Hostname: "pod", EdgeRuntime: edgeproto.EdgeRuntimeK8s, KubeAPI: "https://example.invalid",
+		Scope: &actioncatalog.Scope{}, Terminal: &edgeproto.TerminalScope{},
+		Containers: &edgeproto.ContainerScope{Enabled: true, Runtime: "k8s"},
+		SkillTools: &edgeproto.SkillToolScope{
+			Connections:     []edgeproto.SkillConnection{{Name: "shared", Address: "pod"}, {Name: "cluster", Address: "pod"}},
+			LocalComponents: []edgeproto.SkillConnection{{Name: "local", Address: "pod"}, {Name: "cluster-local"}},
+		},
+	}}
+}
+
+func assertOwners(t *testing.T, agents []agentRow, want ...int64) {
+	t.Helper()
+	got := assignCapabilities(agents)
+	all := []Capability{CapabilityHost, CapabilityTerminal, CapabilityAction, CapabilitySkill, CapabilityContainers, CapabilityKube}
+	if len(got) != len(all) {
+		t.Fatalf("capabilities = %v, want six", got)
+	}
+	for i, c := range all {
+		if got[c] != want[i] {
+			t.Errorf("%s owner = %d, want %d", c, got[c], want[i])
+		}
+	}
+}
 
 func TestAssignCapabilitiesBothEdges(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// 主机版 + K8s 版：hostLayer 四项都归 agent 1；CapabilityContainers、CapabilityKube 归 agent 2
-	// （agent 2 开了容器采集、报了 KubeAPI）。与 agents 切片顺序无关（正反两种顺序各断言一次）。
+	h, k := hostAgent(), k8sAgent()
+	assertOwners(t, []agentRow{h, k}, 1, 1, 1, 1, 2, 2)
+	assertOwners(t, []agentRow{k, h}, 1, 1, 1, 1, 2, 2)
 }
 
 func TestAssignCapabilitiesDaemonSetOnly(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// 只有 K8s 版：六项全归它（DaemonSet 全包）。只有主机版：六项全归主机版。
+	for _, a := range []agentRow{hostAgent(), k8sAgent()} {
+		assertOwners(t, []agentRow{a}, a.ID, a.ID, a.ID, a.ID, a.ID, a.ID)
+	}
 }
 
 func TestAssignCapabilitiesContainersFollowGrant(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// K8s 版没开容器采集、主机版开了：CapabilityContainers 归主机版；两边都没开：归 K8s 版。
-	// KubeAPI 只有主机版报：CapabilityKube 归主机版。
+	h, k := hostAgent(), k8sAgent()
+	k.Facts.Containers.Enabled = false
+	h.Facts.KubeAPI, k.Facts.KubeAPI = k.Facts.KubeAPI, ""
+	assertOwners(t, []agentRow{h, k}, 1, 1, 1, 1, 1, 1)
+	h.Facts.Containers.Enabled = false
+	assertOwners(t, []agentRow{h, k}, 1, 1, 1, 1, 2, 1)
 }
 
 func TestAssignCapabilitiesIgnoresOnline(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// 主机版离线：分工不变（主机层仍归主机版）。两个 host agent（重装后旧的离线）：取 LastSeenAt 新的。
+	h, k := hostAgent(), k8sAgent()
+	h.Online = false
+	assertOwners(t, []agentRow{h, k}, 1, 1, 1, 1, 2, 2)
+	old := h
+	old.ID, old.Online = 3, false
+	first, last := time.Unix(1, 0), time.Unix(2, 0)
+	old.LastSeenAt, h.LastSeenAt = &first, &last
+	assertOwners(t, []agentRow{old, h, k}, 1, 1, 1, 1, 2, 2)
+	old.LastSeenAt = &last
+	assertOwners(t, []agentRow{k, h, old}, 3, 3, 3, 3, 2, 2)
+	old.PendingReplacement = true
+	assertOwners(t, []agentRow{k, h, old}, 1, 1, 1, 1, 2, 2)
 }
 
 func TestCapabilitiesMoveWhenHostEdgeJoinsAndLeaves(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// 先只有 K8s 版：全归它；加入主机版：主机层迁到主机版、集群层留在 K8s 版；
-	// 再去掉主机版（removeAgent 之后的 agents）：全部回到 K8s 版。三步都断言 assignCapabilities 的结果。
+	agents := []agentRow{k8sAgent()}
+	assertOwners(t, agents, 2, 2, 2, 2, 2, 2)
+	agents = append(agents, hostAgent())
+	assertOwners(t, agents, 1, 1, 1, 1, 2, 2)
+	assertOwners(t, agents[:1], 2, 2, 2, 2, 2, 2)
+}
+
+func assertPick(t *testing.T, agents []agentRow, live map[int64]bool, method string, params any, want int64) {
+	t.Helper()
+	got, err := pickAgent(agents, live, method, hintOf(method, params))
+	if err != nil || got != want {
+		t.Errorf("%s routed to %d (%v), want %d", method, got, err, want)
+	}
 }
 
 func TestPickAgentTerminalAndActionsGoToHostEdge(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// TypeTermOpen、TypeFileOpen、MethodActionRun、MethodManagedWrite、MethodSecurityScan、MethodRestartsList
-	// 都选 agent 1；主机版离线时仍选 agent 1（不改投 DaemonSet），由 hub 报 ErrNotConnected。
+	agents := []agentRow{hostAgent(), k8sAgent()}
+	for _, live := range []map[int64]bool{{1: true, 2: true}, {2: true}} {
+		for _, method := range []string{edgeproto.TypeTermOpen, edgeproto.TypeFileOpen, edgeproto.MethodActionRun,
+			edgeproto.MethodManagedWrite, edgeproto.MethodSecurityScan, edgeproto.MethodRestartsList, edgeproto.MethodSkillToolRun} {
+			assertPick(t, agents, live, method, nil, 1)
+		}
+	}
 }
 
 func TestPickAgentReadOnlyFallsBackWhileHostEdgeOffline(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// 主机版离线、K8s 版在线：MethodTopologyObserve、MethodInspectRun、MethodDiskUsage、MethodTCPInfo 选 agent 2；
-	// MethodRestartsList 仍选 agent 1。两个都离线：返回属主 agent 1。
+	agents := []agentRow{hostAgent(), k8sAgent()}
+	for _, method := range []string{edgeproto.MethodTopologyObserve, edgeproto.MethodInspectRun, edgeproto.MethodDiskUsage,
+		edgeproto.MethodTCPInfo, edgeproto.MethodTCPInfoLocal} {
+		assertPick(t, agents, map[int64]bool{2: true}, method, nil, 2)
+		assertPick(t, agents, nil, method, nil, 1)
+	}
+	assertPick(t, agents, map[int64]bool{2: true}, edgeproto.MethodRestartsList, nil, 1)
 }
 
 func TestPickAgentClusterLayer(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// MethodKubeGet 选 agent 2；skilltool.run 带 Container 选 agent 2（容器属主）。
+	agents := []agentRow{hostAgent(), k8sAgent()}
+	assertPick(t, agents, nil, edgeproto.MethodKubeGet, nil, 2)
+	assertPick(t, agents, nil, edgeproto.MethodSkillToolRun, edgeproto.SkillToolRunParams{Container: "container"}, 2)
 }
 
 func TestPickAgentSkillToolByConnection(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// 连接只登记在 K8s 版上：选 agent 2；两边都登记：选技能属主 agent 1；都没登记：选 agent 1；
-	// 不带连接：选 agent 1。params 分别用 SkillToolRunParams、*SkillToolRunParams、json.RawMessage 传入 hintOf。
+	agents := []agentRow{hostAgent(), k8sAgent()}
+	for _, c := range []struct {
+		params any
+		want   int64
+	}{
+		{edgeproto.SkillToolRunParams{Connection: "cluster"}, 2},
+		{&edgeproto.SkillToolRunParams{Connection: "shared"}, 1},
+		{json.RawMessage(`{"connection":"absent"}`), 1},
+		{json.RawMessage(`{"connection":"cluster"}`), 2},
+		{edgeproto.SkillToolRunParams{}, 1},
+		{json.RawMessage(`{"connection":"cluster","container":"container"}`), 2},
+	} {
+		assertPick(t, agents, map[int64]bool{1: true}, edgeproto.MethodSkillToolRun, c.params, c.want)
+	}
 }
 
 func TestPickAgentSingleEdge(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// 只有一个 agent：任何方法都返回它；没有 agent：ErrNotFound。
+	for _, method := range []string{edgeproto.MethodPing, edgeproto.MethodActionRun, edgeproto.TypeTermOpen, edgeproto.MethodKubeGet} {
+		assertPick(t, []agentRow{k8sAgent()}, nil, method, nil, 2)
+	}
+	if _, err := pickAgent(nil, nil, edgeproto.MethodPing, routeHint{}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing agent error = %v", err)
+	}
 }
 
 func TestMergeFactsTakesGrantsFromOwners(t *testing.T) {
-	t.Skip("TODO(codex)")
-	// 合并后：Hostname/Interfaces/Disks/Terminal/Scope/Managed 来自主机版；Containers/KubeAPI 来自 K8s 版；
-	// SkillTools.Connections 是两边并集，同名保留主机版的；EdgeRuntime = "host"。不修改入参切片。
+	h, k := hostAgent(), k8sAgent()
+	h.Facts.SkillTools.Connections = append(make([]edgeproto.SkillConnection, 0, 2), h.Facts.SkillTools.Connections...)
+	agents := []agentRow{k, h}
+	got := mergeFacts(agents, assignCapabilities(agents))
+	want := h.Facts
+	want.Containers, want.KubeAPI = k.Facts.Containers, k.Facts.KubeAPI
+	want.SkillTools = &edgeproto.SkillToolScope{Enabled: true, Scripts: true,
+		Connections:     []edgeproto.SkillConnection{{Name: "shared", Address: "host"}, {Name: "cluster", Address: "pod"}},
+		LocalComponents: []edgeproto.SkillConnection{{Name: "local", Address: "host"}, {Name: "cluster-local"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("merged facts = %#v, want %#v", got, want)
+	}
+	if n := h.Facts.SkillTools.Connections[:2][1]; n.Name != "" || n.Address != "" {
+		t.Errorf("input backing array was modified: %#v", n)
+	}
 }

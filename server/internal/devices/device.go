@@ -2,6 +2,7 @@ package devices
 
 import (
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -46,6 +47,8 @@ type Device struct {
 
 // present builds the console view of a row. Whether the device is online was decided by the database.
 func present(r row) Device {
+	r.Facts.MachineID = machineIDPrefix(r.Facts.MachineID)
+	r.Facts.BootID = ""
 	d := Device{
 		ID: r.ID, Name: r.Name, EdgeRuntime: reportedRuntime(r.Facts), EdgeVersion: r.EdgeVersion, EnrolledAt: r.EnrolledAt, LastSeenAt: r.LastSeenAt,
 		Facts: r.Facts, Metrics: r.Metrics, PrimaryIP: primaryIP(r.Facts.Interfaces), Warnings: []string{}, WarningCodes: []string{},
@@ -78,20 +81,23 @@ func (m *Module) presentWithAgents(r row, agents []agentRow) Device {
 	d.Agents = m.presentAgents(agents)
 	d.EdgeRuntimes = edgeRuntimes(agents)
 	d.MachineConflict = r.MachineConflict
-	// TODO(codex): EdgeLink 取 d.Agents 中主机层属主（Capabilities 含 CapabilityHost）的 EdgeLink；
-	// Status 由 row.Online 决定已足够（设备 last_seen_at 是各 agent 的最大值）。
-	if link, ok := m.hub.link(r.ID); ok {
-		d.EdgeLink = &link
+	for _, a := range d.Agents {
+		if slices.Contains(a.Capabilities, CapabilityHost) {
+			d.EdgeLink = a.EdgeLink
+			break
+		}
 	}
 	return d
 }
+
+func machineIDPrefix(id string) string { return id[:min(8, len(id))] }
 
 // edgeRuntimes lists the distinct known runtimes of agents, "host" first.
 func edgeRuntimes(agents []agentRow) []string {
 	out := []string{}
 	for _, runtime := range []string{edgeproto.EdgeRuntimeHost, edgeproto.EdgeRuntimeK8s} {
 		for _, a := range agents {
-			if a.Runtime == runtime {
+			if !a.PendingReplacement && a.Runtime == runtime {
 				out = append(out, runtime)
 				break
 			}

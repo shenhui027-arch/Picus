@@ -117,3 +117,58 @@ func TestRemovedDeviceKeepsWhatOthersKnow(t *testing.T) {
 		t.Error("the person's relation went")
 	}
 }
+
+func TestMergeDeviceKeepsManualTopology(t *testing.T) {
+	for _, intoExists := range []bool{false, true} {
+		t.Run(fmt.Sprintf("survivor_exists_%t", intoExists), func(t *testing.T) {
+			e := setup(t)
+			ctx := context.Background()
+			e.apply(reported(1))
+			from := e.keyNode(discover.DeviceKey(1))
+			var child, service, into int64
+			if err := e.pool.QueryRow(ctx, `INSERT INTO topology_nodes (kind, key, owner_id, name, manual)
+				VALUES ('process', 'child', $1, 'child', true) RETURNING id`, from).Scan(&child); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.pool.QueryRow(ctx, `INSERT INTO topology_nodes (kind, key, name, manual)
+				VALUES ('service', 'service', 'service', true) RETURNING id`).Scan(&service); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.pool.Exec(ctx, `INSERT INTO topology_edges (from_id, to_id, relation, source)
+				VALUES ($1, $2, 'runs_on', 'manual')`, service, from); err != nil {
+				t.Fatal(err)
+			}
+			if intoExists {
+				if err := e.pool.QueryRow(ctx, `INSERT INTO topology_nodes (kind, key, name)
+					VALUES ('host', $1, 'survivor') RETURNING id`, discover.DeviceKey(2)).Scan(&into); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				into = from
+			}
+			if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+				return e.mod.MergeDevice(ctx, tx, "admin", 1, 2)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got := e.keyNode(discover.DeviceKey(2)); got != into {
+				t.Errorf("survivor node ID = %d, want %d", got, into)
+			}
+			if n := e.count("SELECT count(*) FROM topology_nodes WHERE kind = 'host'"); n != 1 {
+				t.Errorf("hosts = %d, want 1", n)
+			}
+			if n := e.count("SELECT count(*) FROM topology_nodes WHERE id = $1 AND owner_id = $2", child, into); n != 1 {
+				t.Error("manual child did not follow the survivor")
+			}
+			if n := e.count(`SELECT count(*) FROM topology_edges
+				WHERE from_id = $1 AND to_id = $2 AND relation = 'runs_on' AND source = 'manual'`, service, into); n != 1 {
+				t.Error("manual relationship did not follow the survivor")
+			}
+			if !intoExists {
+				if n := e.count("SELECT count(*) FROM topology_nodes WHERE id = $1 AND attrs->>'device_id' = '2'", from); n != 1 {
+					t.Error("reused host still has its old device ID")
+				}
+			}
+		})
+	}
+}

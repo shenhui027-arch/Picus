@@ -3,9 +3,13 @@ package devices
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
+	"picus/internal/auth"
 	"picus/internal/edgeproto"
 )
 
@@ -52,28 +56,66 @@ func identityOf(a agentRow) machineIdentity {
 // decideMerge says whether the incoming agent is on the same machine as the device whose agents are
 // given (the incoming agent itself excluded).
 func decideMerge(incoming machineIdentity, device []machineIdentity) mergeDecision {
-	// TODO(codex): 规则（按顺序判断，第一条命中即返回）：
-	//  1. incoming.MachineID 为空、incoming.MergeBlocked、device 为空 -> mergeNone。
-	//  2. device 里没有任何 agent 的 MachineID 等于 incoming.MachineID -> mergeNone
-	//     （device 里 MachineID 为空的 agent 不参与比较，也不阻止合并）。
-	//  3. 设 peers = device 中 MachineID 相同的 agent。任一 peer MergeBlocked -> mergeNone。
-	//  4. 克隆判定：存在在线的 peer，且它与 incoming 的 BootID 都非空而不同 -> mergeConflict
-	//     （同一内核的两个 Edge boot_id 必然相同；在线才可信，离线的 boot_id 可能是重启前的）。
-	//  5. 同形态：存在与 incoming 同 Runtime 的 peer：
-	//       - BootID 都非空且相同 -> mergeSame（同一台机器上重装，新 agent 会顶替旧的，见 placeAgent）；
-	//       - 否则 -> mergeConflict（同形态两个 Edge 又证明不了同内核，按克隆处理，不合并）。
-	//  6. 不同形态（host 与 k8s）：BootID 都非空且相同 -> mergeSame；
-	//     有一方 BootID 为空或 peer 离线时，主机名（不区分大小写）相同 -> mergeSame，不同 -> mergeConflict。
-	//  7. 其余 -> mergeNone。
-	// 纯函数，不读库、不看时间。
+	if incoming.MachineID == "" || incoming.MergeBlocked {
+		return mergeNone
+	}
+	var peers []machineIdentity
+	for _, peer := range device {
+		if peer.MachineID != incoming.MachineID {
+			continue
+		}
+		if peer.MergeBlocked {
+			return mergeNone
+		}
+		peers = append(peers, peer)
+	}
+	for _, peer := range peers {
+		if peer.Online && incoming.BootID != "" && peer.BootID != "" && incoming.BootID != peer.BootID {
+			return mergeConflict
+		}
+	}
+	sameBoot := func(peer machineIdentity) bool { return incoming.BootID != "" && incoming.BootID == peer.BootID }
+	sameRuntime := false
+	for _, peer := range peers {
+		if peer.Runtime == incoming.Runtime {
+			sameRuntime = true
+			if sameBoot(peer) {
+				return mergeSame
+			}
+		}
+	}
+	if sameRuntime {
+		return mergeConflict
+	}
+	opposite := func(peer machineIdentity) bool {
+		return incoming.Runtime == edgeproto.EdgeRuntimeHost && peer.Runtime == edgeproto.EdgeRuntimeK8s ||
+			incoming.Runtime == edgeproto.EdgeRuntimeK8s && peer.Runtime == edgeproto.EdgeRuntimeHost
+	}
+	for _, peer := range peers {
+		if opposite(peer) && sameBoot(peer) {
+			return mergeSame
+		}
+	}
+	for _, peer := range peers {
+		if opposite(peer) && (incoming.BootID == "" || peer.BootID == "" || !peer.Online) {
+			if incoming.Hostname != "" && strings.EqualFold(incoming.Hostname, peer.Hostname) {
+				return mergeSame
+			}
+			return mergeConflict
+		}
+	}
 	return mergeNone
 }
 
 // chooseSurvivor picks which of two devices of one machine keeps its id when they are merged.
 func chooseSurvivor(a, b []machineIdentity) (into, from int64) {
-	// TODO(codex): 有 runtime=host agent 的设备存活（主机层的数据、告警、拓扑多挂在它上）；两边都有或都没有时
-	// 设备 ID 小的存活（先接入的）。a、b 至少各有一个元素（DeviceID 取自元素）。
-	return a[0].DeviceID, b[0].DeviceID
+	isHost := func(i machineIdentity) bool { return i.Runtime == edgeproto.EdgeRuntimeHost }
+	aHost, bHost := slices.ContainsFunc(a, isHost), slices.ContainsFunc(b, isHost)
+	aID, bID := a[0].DeviceID, b[0].DeviceID
+	if aHost && !bHost || aHost == bHost && aID < bID {
+		return aID, bID
+	}
+	return bID, aID
 }
 
 // cleanMachineIdentity normalizes the identity an Edge reported, at the boundary: a machine ID or
@@ -86,76 +128,342 @@ func cleanMachineIdentity(facts *edgeproto.HostFacts) {
 // errLastAgent refuses to split off or remove the only Edge of a device: removing the device is the way then.
 var errLastAgent = errors.New("the device has no other Edge")
 
+func lockMachine(ctx context.Context, tx pgx.Tx, machineID string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('devices:machine:' || $1))", machineID)
+	return err
+}
+
+// machineAgents locks candidate devices in ID order, with the same device-first order used
+// by facts, heartbeat, split and removal. Include the current device during reconciliation.
+func machineAgents(ctx context.Context, tx pgx.Tx, machineID string, current int64) (map[int64][]agentRow, []int64, error) {
+	rows, err := tx.Query(ctx, `SELECT d.id FROM devices d
+		WHERE d.id = $1 OR ($2 <> '' AND (d.machine_id = $2 OR EXISTS (
+			SELECT 1 FROM edge_agents a WHERE a.device_id = d.id AND a.machine_id = $2
+				AND NOT a.merge_blocked AND NOT (a.facts ? $3))))
+		ORDER BY d.id FOR NO KEY UPDATE OF d`, current, machineID, pendingKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, nil, err
+	}
+	byDevice, err := readAgents(ctx, tx.Query, "WHERE device_id = ANY($2) ORDER BY id", ids)
+	return byDevice, ids, err
+}
+
+func activeIdentities(agents []agentRow) []machineIdentity {
+	identities := make([]machineIdentity, 0, len(agents))
+	for _, a := range agents {
+		if !a.PendingReplacement {
+			identities = append(identities, identityOf(a))
+		}
+	}
+	return identities
+}
+
 // placeAgent decides, inside the enrollment transaction, which device a newly enrolling Edge joins:
 // an existing device's id, or 0 for a new device. facts are already cleaned.
-func (s *store) placeAgent(ctx context.Context, tx pgx.Tx, facts edgeproto.HostFacts) (int64, error) {
-	// TODO(codex): 规则：
-	//  - facts.MachineID 为空 -> 0。
-	//  - 先 pg_advisory_xact_lock(hashtext('devices:machine:' || machine_id))，与 reconcileAgent 用同一把锁。
-	//  - 候选设备：devices.machine_id = 它，或有 edge_agents.machine_id = 它的设备（带出各自 agent，在线口径同 agentsOf）。
-	//  - 对每个候选调 decideMerge(新 agent 的身份, 候选的 agent 身份)：
-	//      恰好一个 mergeSame -> 返回该设备 id；同形态顶替（decideMerge 规则 5 的 mergeSame）时，把被顶替的旧 agent
-	//      的凭据转入 edge_revoked_credentials 并删除该 agent，写 device_events agent_left；
-	//      多个 mergeSame（不应出现）-> 选 chooseSurvivor 的那个；
-	//      有 mergeConflict -> 把这些候选设备 machine_conflict = true，返回 0（新设备也在 enroll 里标 conflict，
-	//      由 reconcile/refreshDevice 统一置位即可）。
-	//  - 加入已有设备时写 device_events (kind 'agent_joined', agent_id 待 enroll 插入后补写：返回后由 enroll 写)。
-	//  - 审计：加入已有设备时 enroll 的审计文本加「joined device/<id>」。
-	return 0, nil
+func (s *store) placeAgent(ctx context.Context, tx pgx.Tx, facts edgeproto.HostFacts) (deviceID int64, conflict, pending bool, err error) {
+	if facts.MachineID == "" {
+		return 0, false, false, nil
+	}
+	if err := lockMachine(ctx, tx, facts.MachineID); err != nil {
+		return 0, false, false, err
+	}
+	byDevice, ids, err := machineAgents(ctx, tx, facts.MachineID, 0)
+	if err != nil {
+		return 0, false, false, err
+	}
+	incoming := machineIdentity{MachineID: facts.MachineID, BootID: facts.BootID, Hostname: facts.Hostname, Runtime: agentRuntime(facts)}
+	var conflicts []int64
+	for _, id := range ids {
+		peers := activeIdentities(byDevice[id])
+		switch decideMerge(incoming, peers) {
+		case mergeSame:
+			if deviceID == 0 {
+				deviceID = id
+			} else {
+				deviceID, _ = chooseSurvivor(activeIdentities(byDevice[deviceID]), peers)
+			}
+		case mergeConflict:
+			conflicts = append(conflicts, id)
+		}
+	}
+	if len(conflicts) != 0 {
+		_, err := tx.Exec(ctx, "UPDATE devices SET machine_conflict = true WHERE id = ANY($1)", conflicts)
+		return 0, true, false, err
+	}
+	pending = slices.ContainsFunc(activeIdentities(byDevice[deviceID]), func(peer machineIdentity) bool {
+		return peer.Runtime == incoming.Runtime
+	})
+	return deviceID, false, pending, nil
 }
 
 // reconcileAgent re-places an enrolled agent after its machine identity changed: it may now be
 // the same machine as another device (merge), or stop being (conflict). It takes its own transaction.
 func (s *store) reconcileAgent(ctx context.Context, agentID int64) error {
-	// TODO(codex): 规则：
-	//  - 读 agent（不存在 -> nil）；machine_id 为空或 merge_blocked -> 只 refreshDevice 后返回。
-	//  - 同一把 advisory 锁（见 placeAgent）。候选：除本设备外 machine_id 相同的设备。
-	//  - 对每个候选 decideMerge：
-	//      mergeSame：into, from := chooseSurvivor(本设备身份, 候选身份)；mergeDevices(tx, "system", from, into)。
-	//        本设备只有这一个 agent 且被并走时，本设备随 mergeDevices 删除。
-	//      mergeConflict：双方 devices.machine_conflict = true。
-	//  - 没有任何 conflict 时，把本设备的 machine_conflict 复位为 false（克隆机重新生成 machine-id 后自动解除）。
-	//  - 最后 refreshDevice(存活的设备)。并发：两个 agent 同时上报时靠 advisory 锁串行，第二个看到已合并就无事可做。
-	return nil
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var deviceID int64
+		var machineID string
+		var excluded bool
+		err := tx.QueryRow(ctx, `SELECT device_id, machine_id, merge_blocked OR facts ? $2
+			FROM edge_agents WHERE id = $1`, agentID, pendingKey).Scan(&deviceID, &machineID, &excluded)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil || excluded {
+			return err
+		}
+		if machineID != "" {
+			if err := lockMachine(ctx, tx, machineID); err != nil {
+				return err
+			}
+		}
+		// Re-read the device after the machine lock, since another reporter may have merged it.
+		if err := tx.QueryRow(ctx, "SELECT device_id FROM edge_agents WHERE id = $1", agentID).Scan(&deviceID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		byDevice, ids, err := machineAgents(ctx, tx, machineID, deviceID)
+		if err != nil {
+			return err
+		}
+		current := byDevice[deviceID]
+		index := slices.IndexFunc(current, func(a agentRow) bool { return a.ID == agentID })
+		if index < 0 || current[index].MachineID != machineID || current[index].MergeBlocked || current[index].PendingReplacement {
+			return nil
+		}
+		incoming := identityOf(current[index])
+		self := activeIdentities(current)
+		var conflicts []int64
+		var matches []int64
+		for _, id := range ids {
+			if id == deviceID {
+				continue
+			}
+			switch decideMerge(incoming, activeIdentities(byDevice[id])) {
+			case mergeConflict:
+				conflicts = append(conflicts, id)
+			case mergeSame:
+				matches = append(matches, id)
+			}
+		}
+		for _, id := range matches {
+			peers := activeIdentities(byDevice[id])
+			into, from := chooseSurvivor(self, peers)
+			if err := s.mergeDevices(ctx, tx, "system", from, into); err != nil {
+				return err
+			}
+			deviceID = into
+			self = append(self, peers...)
+			for i := range self {
+				self[i].DeviceID = into
+			}
+		}
+		if _, err := tx.Exec(ctx, "UPDATE devices SET machine_conflict = $2 WHERE id = $1", deviceID, len(conflicts) != 0); err != nil {
+			return err
+		}
+		if len(conflicts) != 0 {
+			if _, err := tx.Exec(ctx, "UPDATE devices SET machine_conflict = true WHERE id = ANY($1)", conflicts); err != nil {
+				return err
+			}
+		}
+		return s.refreshDevice(ctx, tx, deviceID)
+	})
 }
 
 // mergeDevices folds device from into device into inside tx: from's agents move to into, the
 // references other packages keep move or are dropped, the merge hooks run, from is deleted, and
 // the audit entry is written. Credentials are not revoked: the agents keep connecting.
 func (s *store) mergeDevices(ctx context.Context, tx pgx.Tx, actor string, from, into int64) error {
-	// TODO(codex): 顺序：
-	//  1. UPDATE edge_agents SET device_id = into WHERE device_id = from；为每个搬过来的 agent 在 into 上写
-	//     device_events agent_joined。
-	//  2. 搬引用（没有外键的历史表，只 UPDATE device_id = into WHERE device_id = from）：
-	//     action_requests、terminal_sessions、terminal_windows、terminal_transfers、skill_tool_runs、
-	//     inspection_results、kube_clusters、topology_snmp_profiles.edge_device_id；
-	//     数组列 host_security_runs.device_ids、host_security_tasks.device_ids、inspection_tasks.device_ids
-	//     用 array_replace 后去重。动手前逐个核对 00001_baseline.sql 里的列名，列不存在就不写。
-	//  3. 有外键、可能撞唯一约束的表：device_events、managed_targets、restart_records 先 UPDATE ... WHERE NOT EXISTS
-	//     (into 上已有同键行)，剩下的随 from 删除级联；host_security_*、topology_tcp_rtt 不搬（由 into 的 Edge 重新采集）。
-	//  4. 依次调 s.onMerge（拓扑在这里忘掉 from 的主机节点，下一轮由 into 重新观察）。
-	//  5. DELETE FROM devices WHERE id = from（不走 remove，不吊销凭据、不跑 onRemove）。
-	//  6. auth.AuditIn(tx, actor, "device.merge", "device/<from> -> device/<into> machine <machine_id 前 8 位>")。
-	//  7. refreshDevice(tx, into)。
-	// hub 不用动：会话按 agent 索引，路由每次查库。
-	return nil
+	var machineID string
+	if err := tx.QueryRow(ctx, "SELECT COALESCE(NULLIF(i.machine_id, ''), f.machine_id) FROM devices i, devices f WHERE i.id = $1 AND f.id = $2",
+		into, from).Scan(&machineID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `WITH moved AS (
+		UPDATE edge_agents a SET device_id = $1, facts = CASE
+			WHEN EXISTS (SELECT 1 FROM edge_agents p WHERE p.device_id = $1 AND p.runtime = a.runtime AND NOT (p.facts ? $3))
+			THEN a.facts || jsonb_build_object($3::text, true) ELSE a.facts END
+		WHERE a.device_id = $2 RETURNING a.id)
+		INSERT INTO device_events (device_id, kind, agent_id) SELECT $1, 'agent_joined', id FROM moved`,
+		into, from, pendingKey); err != nil {
+		return err
+	}
+	batch := &pgx.Batch{}
+	for _, table := range []string{"action_requests", "terminal_sessions", "terminal_windows", "terminal_transfers",
+		"skill_tool_runs", "inspection_results", "kube_clusters", "device_events", "restart_records"} {
+		batch.Queue("UPDATE "+table+" SET device_id = $1 WHERE device_id = $2", into, from)
+	}
+	batch.Queue("UPDATE topology_snmp_profiles SET edge_device_id = $1 WHERE edge_device_id = $2", into, from)
+	for _, table := range []string{"host_security_runs", "host_security_tasks", "inspection_tasks"} {
+		batch.Queue("UPDATE "+table+` SET device_ids = ARRAY(
+			SELECT id FROM unnest(array_replace(device_ids, $2, $1)) WITH ORDINALITY AS moved(id, pos)
+			GROUP BY id ORDER BY min(pos))
+			WHERE $2 = ANY(device_ids)`, into, from)
+	}
+	batch.Queue(`UPDATE managed_targets f SET device_id = $1 WHERE f.device_id = $2
+		AND NOT EXISTS (SELECT 1 FROM managed_targets i WHERE i.device_id = $1 AND i.kind = f.kind)`, into, from)
+	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+		return fmt.Errorf("move references for device %d: %w", from, err)
+	}
+	for _, hook := range s.onMerge {
+		if err := hook(ctx, tx, actor, from, into); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM devices WHERE id = $1", from); err != nil {
+		return err
+	}
+	target := fmt.Sprintf("device/%d -> device/%d machine %s", from, into, machineID[:min(8, len(machineID))])
+	if err := auth.AuditIn(ctx, tx, actor, "device.merge", target); err != nil {
+		return err
+	}
+	return s.refreshDevice(ctx, tx, into)
+}
+
+// agentChange locks the device and returns the named agent and its peers.
+func agentChange(ctx context.Context, tx pgx.Tx, deviceID, agentID int64) (agentRow, []agentRow, error) {
+	var locked int64
+	err := tx.QueryRow(ctx, "SELECT id FROM devices WHERE id = $1 FOR NO KEY UPDATE", deviceID).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return agentRow{}, nil, ErrNotFound
+	}
+	if err != nil {
+		return agentRow{}, nil, err
+	}
+	byDevice, err := readAgents(ctx, tx.Query, "WHERE device_id = $2 ORDER BY id FOR UPDATE", deviceID)
+	if err != nil {
+		return agentRow{}, nil, err
+	}
+	agents := byDevice[deviceID]
+	for _, a := range agents {
+		if a.ID == agentID {
+			return a, agents, nil
+		}
+	}
+	return agentRow{}, nil, ErrNotFound
+}
+
+// revokeAgents keeps the revoked credentials so removed Edges are told to re-enroll.
+func revokeAgents(ctx context.Context, tx pgx.Tx, deviceID int64, agentIDs []int64) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO edge_revoked_credentials (secret_hash, device_id, agent_id)
+		SELECT secret_hash, $1, agent_id FROM edge_credentials WHERE agent_id = ANY($2)
+		ON CONFLICT (secret_hash) DO NOTHING`, deviceID, agentIDs); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `WITH removed AS (
+		DELETE FROM edge_agents WHERE device_id = $1 AND id = ANY($2) RETURNING id
+	)
+	INSERT INTO device_events (device_id, kind, agent_id) SELECT $1, 'agent_left', id FROM removed`, deviceID, agentIDs)
+	return err
 }
 
 // splitAgent moves one agent of a device to a new device of its own and marks it never to be merged
 // again. It returns the new device's id. ErrNotFound when the agent is not part of the device;
 // errLastAgent when it is the device's only agent.
 func (s *store) splitAgent(ctx context.Context, actor string, deviceID, agentID int64) (int64, error) {
-	// TODO(codex): 一个事务：确认 agent 属于 deviceID 且设备还有别的 agent（否则 errLastAgent）；
-	// INSERT 新设备（name/facts 取该 agent 的，machine_id 留空不参与合并查找）；UPDATE agent SET device_id = 新设备,
-	// merge_blocked = true；两边各写 agent_left / agent_joined；审计 "device.split"；refreshDevice 两边。
-	return 0, nil
+	var newID int64
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		a, agents, err := agentChange(ctx, tx, deviceID, agentID)
+		if err != nil {
+			return err
+		}
+		if a.PendingReplacement {
+			return errPendingReplacement
+		}
+		if len(activeIdentities(agents)) <= 1 {
+			return errLastAgent
+		}
+		if err := tx.QueryRow(ctx, `INSERT INTO devices (name, facts)
+			SELECT hostname, facts FROM edge_agents WHERE id = $1 RETURNING id`, agentID).Scan(&newID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE edge_agents SET device_id = $2, merge_blocked = true WHERE id = $1", agentID, newID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO device_events (device_id, kind, agent_id)
+			VALUES ($1, 'agent_left', $3), ($2, 'agent_joined', $3)`, deviceID, newID, agentID); err != nil {
+			return err
+		}
+		if err := auth.AuditIn(ctx, tx, actor, "device.split", fmt.Sprintf("device/%d agent/%d -> device/%d", deviceID, agentID, newID)); err != nil {
+			return err
+		}
+		if err := s.refreshDevice(ctx, tx, deviceID); err != nil {
+			return err
+		}
+		return s.refreshDevice(ctx, tx, newID)
+	})
+	return newID, err
 }
 
 // removeAgent revokes one agent's credential and deletes it, keeping the device and its other agents.
 // errLastAgent when it is the device's only agent: removing the device is the way then.
 func (s *store) removeAgent(ctx context.Context, actor string, deviceID, agentID int64) error {
-	// TODO(codex): 一个事务：确认归属（否则 ErrNotFound），唯一 agent -> errLastAgent；凭据转入
-	// edge_revoked_credentials（device_id、agent_id 都填）；DELETE agent；写 agent_left；审计 "device.agent.remove"；
-	// refreshDevice（能力随之迁到剩下的 agent：例如移除主机版后 DaemonSet 接管主机层）。调用方关闭该 agent 的隧道。
-	return nil
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		a, agents, err := agentChange(ctx, tx, deviceID, agentID)
+		if err != nil {
+			return err
+		}
+		if !a.PendingReplacement && len(activeIdentities(agents)) <= 1 {
+			return errLastAgent
+		}
+		if err := revokeAgents(ctx, tx, deviceID, []int64{agentID}); err != nil {
+			return err
+		}
+		action := "device.agent.remove"
+		if a.PendingReplacement {
+			action = "device.agent.reject"
+		}
+		if err := auth.AuditIn(ctx, tx, actor, action, fmt.Sprintf("device/%d agent/%d", deviceID, agentID)); err != nil {
+			return err
+		}
+		return s.refreshDevice(ctx, tx, deviceID)
+	})
+}
+
+var errPendingReplacement = errors.New("the Edge is awaiting replacement approval")
+var errReplacementChanged = errors.New("the pending Edge no longer matches the device")
+
+func (s *store) approveAgent(ctx context.Context, actor string, deviceID, agentID int64) ([]int64, error) {
+	var replaced []int64
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		a, agents, err := agentChange(ctx, tx, deviceID, agentID)
+		if err != nil {
+			return err
+		}
+		if !a.PendingReplacement {
+			return ErrNotFound
+		}
+		if decideMerge(identityOf(a), activeIdentities(agents)) != mergeSame {
+			return errReplacementChanged
+		}
+		for _, peer := range agents {
+			if !peer.PendingReplacement && peer.Runtime == a.Runtime {
+				replaced = append(replaced, peer.ID)
+			}
+		}
+		if len(replaced) > 0 {
+			if err := revokeAgents(ctx, tx, deviceID, replaced); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, "UPDATE edge_agents SET facts = facts - $2::text WHERE id = $1", agentID, pendingKey); err != nil {
+			return err
+		}
+		if err := auth.AuditIn(ctx, tx, actor, "device.agent.approve", fmt.Sprintf("device/%d agent/%d", deviceID, agentID)); err != nil {
+			return err
+		}
+		if err := s.refreshDevice(ctx, tx, deviceID); err != nil {
+			return err
+		}
+		if a.Online {
+			return recordOnline(ctx, tx, deviceID)
+		}
+		return nil
+	})
+	return replaced, err
 }

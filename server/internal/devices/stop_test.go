@@ -16,7 +16,7 @@ func TestStopEndsTunnelBlockedOnDatabase(t *testing.T) {
 	conn := e.bringOnline(d, "0.1.0")
 	done := watchClose(conn)
 
-	// Another transaction holds the device row, so the heartbeat's UPDATE waits for it.
+	// Another transaction holds the device row, so saving the heartbeat waits for it.
 	ctx := context.Background()
 	tx, err := e.pool.Begin(ctx)
 	if err != nil {
@@ -27,8 +27,10 @@ func TestStopEndsTunnelBlockedOnDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: time.Now(), CPUPercent: pct(1)}})
+	blocker := int(tx.Conn().PgConn().PID())
 	waiting := func() int {
-		return e.count(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE devices SET metrics%'`)
+		return e.count(`SELECT count(*) FROM pg_stat_activity
+			WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid))`, blocker)
 	}
 	eventually(t, "heartbeat save waiting on the row lock", func() bool { return waiting() == 1 })
 
