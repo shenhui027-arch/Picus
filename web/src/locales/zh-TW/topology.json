@@ -42,6 +42,8 @@
     "observabilityCount": "{{count}} 個",
     "hostComponents": "{{count}} 個執行元件",
     "hoverChipRelations": "關聯目標：{{targets}}",
+    "foldedMembers": "已摺疊 {{count}} 個成員",
+    "moreOverflow": "還有 {{count}} 個",
     "export": "匯出",
     "exportPanelTitle": "匯出架構圖",
     "exportFormat": "匯出格式",

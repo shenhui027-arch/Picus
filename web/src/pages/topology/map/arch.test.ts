@@ -4,8 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 import type { MapComponent, MapLink, MapSystem, MapView } from './api';
 import { archExportPages, archToDrawio, archToSvg, type ArchExportOptions } from './archExport';
 import { buildArchModel, layoutArch, rowOf } from './archModel';
-import { ArchSvg, fitArchViewport } from './ArchView';
-import { ARCH_CARD_FONT_SIZE, archPalette } from './archTheme';
+import { ArchSvg, fitArchViewport, OVERFLOW_PREVIEW_LIMIT, sliceOverflowPreview } from './ArchView';
+import { ARCH_CARD_FONT_SIZE, archPalette, foldedOverflowMembers, layoutFoldedChips } from './archTheme';
+import { PendingPill } from '../TopologyPage';
 
 vi.mock('../../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
 
@@ -800,5 +801,203 @@ describe('ArchSvg, archToSvg, and archToDrawio', () => {
       expect(xml).toContain(`fillColor=${pal.bad};`);
       expect(xml).toContain(`strokeColor=${pal.sub};`);
     }
+  });
+
+  it('routes cross-layer skip links strictly orthogonally through inter-tier channels without intersecting intermediate cards', () => {
+    const denseMiddleware = Array.from({ length: 10 }, (_, i) =>
+      comp(`unit:mw-${i}`, `middleware-node-${i}`, {
+        kind: 'middleware',
+        tier: 'middleware',
+        abbr: 'Mw',
+      }),
+    );
+    const map: MapView = {
+      systems: [
+        { id: 'app:s1', name: 'sys-alpha', derived: false, entry_ids: ['svc:a0'] },
+        { id: 'app:s2', name: 'sys-beta', derived: false, entry_ids: ['svc:b0'] },
+      ],
+      components: [
+        comp('gw:edge', 'gateway-edge', { kind: 'middleware', tier: 'access', role: 'gateway', abbr: 'Gw' }),
+        comp('svc:a0', 'svc-a0', { system_ids: ['app:s1'], role: 'entry' }),
+        comp('svc:a1', 'svc-a1', { system_ids: ['app:s1'] }),
+        comp('svc:b0', 'svc-b0', { system_ids: ['app:s2'], role: 'entry' }),
+        ...denseMiddleware,
+        comp('db:primary', 'db-primary', { kind: 'middleware', tier: 'data', abbr: 'Db' }),
+        comp('db:archive', 'db-archive', { kind: 'middleware', tier: 'data', abbr: 'Ar' }),
+      ],
+      links: [
+        link('gw:edge', 'svc:a0'),
+        link('gw:edge', 'svc:b0'),
+        // Cross-layer links jumping over the dense middleware tier and app tier
+        link('gw:edge', 'unit:mw-3', { evidence: 'tcp', protocol: 'tcp' }),
+        link('gw:edge', 'db:primary', { evidence: 'tcp', protocol: 'tcp' }),
+        link('svc:a0', 'unit:mw-0', { mode: 'async', protocol: 'async' }),
+        link('svc:a1', 'db:primary', { evidence: 'tcp', protocol: 'tcp' }),
+        link('svc:b0', 'db:archive', { mode: 'async', protocol: 'async' }),
+        link('unit:mw-4', 'db:archive'),
+        // Upward cross-layer link (data -> app)
+        link('db:archive', 'svc:a1', { evidence: 'tcp', protocol: 'tcp' }),
+      ],
+      orphans: [],
+      coverage: { with_health: 15, total: 15 },
+      hosts: [{ id: 1, name: 'h1' }],
+    };
+
+    const arch = layoutArch(buildArchModel(map, { system: 'all', showStatus: true, showProtocols: true }));
+    const blockMap = new Map(arch.model.blocks.map(b => [b.key, b]));
+    const rowOrder: Record<string, number> = { users: 0, access: 1, app: 2, middleware: 3, data: 4 };
+
+    // Assert every routed segment is strictly orthogonal and avoids every non-endpoint card rectangle.
+    for (const [id, route] of arch.layout.routes) {
+      const [fromKey, toKey] = id.split('>');
+      expect(route.points.length).toBeGreaterThanOrEqual(2);
+      for (let i = 0; i < route.points.length - 1; i += 1) {
+        const a = route.points[i];
+        const b = route.points[i + 1];
+        const orthogonal = Math.abs(a.x - b.x) < 0.5 || Math.abs(a.y - b.y) < 0.5;
+        expect(orthogonal, `non-orthogonal segment ${i} on ${id}`).toBe(true);
+
+        for (const [nodeKey, box] of arch.layout.nodes) {
+          if (nodeKey === fromKey && i === 0) continue;
+          if (nodeKey === toKey && i === route.points.length - 2) continue;
+          expect(segmentHitsBox(a, b, box), `route ${id} seg ${i} hit ${nodeKey}`).toBe(false);
+        }
+      }
+
+      const fromBlock = blockMap.get(fromKey);
+      const toBlock = blockMap.get(toKey);
+      if (fromBlock && toBlock && Math.abs(rowOrder[fromBlock.row] - rowOrder[toBlock.row]) > 1) {
+        // Cross-layer route uses horizontal corridors and stays clear of intermediate-row cards (+10px margin).
+        expect(route.points.length).toBeGreaterThanOrEqual(4);
+        const minR = Math.min(rowOrder[fromBlock.row], rowOrder[toBlock.row]);
+        const maxR = Math.max(rowOrder[fromBlock.row], rowOrder[toBlock.row]);
+        for (let i = 0; i < route.points.length - 1; i += 1) {
+          const a = route.points[i];
+          const b = route.points[i + 1];
+          for (const [nodeKey, box] of arch.layout.nodes) {
+            const nb = blockMap.get(nodeKey);
+            if (!nb) continue;
+            const nr = rowOrder[nb.row];
+            if (nr > minR && nr < maxR) {
+              const padded = { x: box.x - 10, y: box.y - 10, w: box.w + 20, h: box.h + 20 };
+              expect(segmentHitsBox(a, b, padded), `skip route ${id} seg ${i} crossed intermediate ${nodeKey}`).toBe(false);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('keeps expanded multi-row system detours and spread ports orthogonal without hitting sibling cards', () => {
+    const members = Array.from({ length: 6 }, (_, i) =>
+      comp(`svc:m-${i}`, `member-${i}`, { system_ids: ['app:exp'], role: i === 0 ? 'entry' : '' }),
+    );
+    const map: MapView = {
+      systems: [{ id: 'app:exp', name: 'expanded-sys', derived: false, entry_ids: ['svc:m-0'] }],
+      components: [
+        comp('gw:0', 'gw-0', { kind: 'middleware', tier: 'access', role: 'gateway', abbr: 'Gw' }),
+        ...members,
+        comp('mw:0', 'mw-0', { kind: 'middleware', tier: 'middleware', abbr: 'Mw' }),
+        comp('db:0', 'db-0', { kind: 'middleware', tier: 'data', abbr: 'Db' }),
+      ],
+      links: [
+        // Upstream hits multiple members including lower-row members
+        link('gw:0', 'svc:m-0'),
+        link('gw:0', 'svc:m-3'),
+        link('gw:0', 'svc:m-4'),
+        // Multiple members converge on the same downstream targets (triggers port spreading)
+        link('svc:m-0', 'mw:0'),
+        link('svc:m-1', 'mw:0'),
+        link('svc:m-2', 'db:0', { evidence: 'tcp' }),
+        link('svc:m-5', 'db:0', { evidence: 'tcp' }),
+      ],
+      orphans: [],
+      coverage: { with_health: 9, total: 9 },
+      hosts: [{ id: 1, name: 'h1' }],
+    };
+
+    const arch = layoutArch(buildArchModel(map, {
+      system: 'all',
+      expanded: new Set(['app:exp']),
+      showStatus: true,
+      showProtocols: false,
+    }));
+
+    for (const [id, route] of arch.layout.routes) {
+      const [fromKey, toKey] = id.split('>');
+      for (let i = 0; i < route.points.length - 1; i += 1) {
+        const a = route.points[i];
+        const b = route.points[i + 1];
+        const orthogonal = Math.abs(a.x - b.x) < 0.5 || Math.abs(a.y - b.y) < 0.5;
+        expect(orthogonal, `non-orthogonal segment ${i} on ${id}`).toBe(true);
+        for (const [nodeKey, box] of arch.layout.nodes) {
+          if (nodeKey === fromKey && i === 0) continue;
+          if (nodeKey === toKey && i === route.points.length - 2) continue;
+          expect(segmentHitsBox(a, b, box), `route ${id} seg ${i} hit sibling/card ${nodeKey}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('collects hidden members for +N overflow badges, caps preview at 12, and enables keyboard focus only in interactive mode', () => {
+    const map = testEnvMap();
+    const arch = layoutArch(buildArchModel(map, { system: 'all', showStatus: true, showProtocols: true }));
+    const shopBox = arch.model.blocks.find(b => b.key === 'system:derived:service://load-generator')!;
+    const boxRect = arch.layout.nodes.get(shopBox.key)!;
+    const placedChips = layoutFoldedChips(shopBox, boxRect);
+    const moreChip = placedChips.find(c => c.isMore)!;
+    expect(moreChip).toBeDefined();
+
+    const hidden = foldedOverflowMembers(shopBox, placedChips);
+    expect(hidden).toHaveLength(Number(moreChip.label.slice(1)));
+    expect(hidden.every(item => item.label.length > 0 && typeof item.status === 'string')).toBe(true);
+
+    // Preview limit capping at 12 with remaining count.
+    const twentyMembers = Array.from({ length: 20 }, (_, i) => ({
+      key: `svc:${i}`,
+      label: `member-${i}`,
+      status: (i === 0 ? 'bad' : i === 1 ? 'warn' : 'ok') as MapComponent['status'],
+    }));
+    const capped = sliceOverflowPreview(twentyMembers);
+    expect(capped.visible).toHaveLength(OVERFLOW_PREVIEW_LIMIT);
+    expect(capped.remaining).toBe(8);
+    expect(sliceOverflowPreview(twentyMembers.slice(0, 8))).toEqual({
+      visible: twentyMembers.slice(0, 8),
+      remaining: 0,
+    });
+
+    // Interactive ArchSvg exposes focusable role="button" + tabindex="0" on +N chip; export omits tabindex.
+    const interactiveMarkup = renderToStaticMarkup(
+      createElement(ArchSvg, {
+        arch,
+        theme: 'screen',
+        showStatus: true,
+        showProtocols: false,
+        onHover: () => undefined,
+        onFocusKey: () => undefined,
+      }),
+    );
+    expect(interactiveMarkup).toContain('tabindex="0"');
+    expect(interactiveMarkup).toContain('role="button"');
+
+    const exportedSvg = archToSvg(arch, baseExportOptions());
+    expect(exportedSvg).not.toContain('tabindex=');
+  });
+
+  it('renders PendingPill with unified pending badge structure for both warn and muted tones', () => {
+    const warnHtml = renderToStaticMarkup(
+      createElement(PendingPill, { tone: 'warn', onClick: () => undefined, children: 'Pending item A' }),
+    );
+    const mutedHtml = renderToStaticMarkup(
+      createElement(PendingPill, { tone: 'muted', onClick: () => undefined, children: 'Pending item B' }),
+    );
+    expect(warnHtml).toContain('<button type="button"');
+    expect(warnHtml).toContain('rounded-full');
+    expect(warnHtml).toContain('bg-warn');
+    expect(warnHtml).toContain('Pending item A');
+    expect(mutedHtml).toContain('<button type="button"');
+    expect(mutedHtml).toContain('rounded-full');
+    expect(mutedHtml).toContain('bg-dim');
+    expect(mutedHtml).toContain('Pending item B');
   });
 });

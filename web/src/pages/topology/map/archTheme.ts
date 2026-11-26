@@ -1,6 +1,6 @@
 import { createContext } from 'react';
 import type { MapStatus } from './api';
-import type { ArchBandItem, ArchBlock, ArchModel, ArchRow } from './archModel';
+import type { ArchBandItem, ArchBlock, ArchChipItem, ArchModel, ArchRow } from './archModel';
 import { estimateTextWidth, type TierTone, type TierTokens } from './visual';
 
 export const ARCH_OUTER_PAD = 24;
@@ -411,6 +411,16 @@ export function layoutFoldedChips(
     w,
     h: ARCH_CHIP_H,
   }));
+}
+
+/** Returns the ordered members hidden behind a folded system box's `+N` chip (both cap-trimmed and row-wrapped). */
+export function foldedOverflowMembers(
+  block: ArchBlock,
+  placedChips: PlacedChipRect[],
+): ArchChipItem[] {
+  const visibleKeys = new Set(placedChips.filter(c => !c.isMore).map(c => c.key));
+  const allMembers = [...(block.chips ?? []), ...(block.hiddenChips ?? [])];
+  return allMembers.filter(c => !visibleKeys.has(c.key));
 }
 
 export interface PlacedBandItemRect extends ArchBandItem {
