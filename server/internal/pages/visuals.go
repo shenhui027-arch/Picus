@@ -82,6 +82,7 @@ type event struct {
 	LabelParams map[string]any `json:"label_params,omitempty"`
 	Ref         string         `json:"ref"`
 	Index       int            `json:"index"`
+	sourceKind  string
 }
 
 func timelineOf(s Source, data map[string]any) []event {
@@ -130,7 +131,10 @@ func (r *resolver) timeline(b Block) (any, bool, string, error) {
 		if err != nil {
 			return nil, false, "", err
 		}
-		events = append(events, timelineOf(s, data)...)
+		for _, event := range timelineOf(s, data) {
+			event.sourceKind = s.Kind
+			events = append(events, event)
+		}
 		clipped = clipped || count(data["total"]) > float64(len(list(data["items"]))) && s.Kind == "get_restarts"
 	}
 	for _, mark := range b.Marks {

@@ -278,7 +278,7 @@ func ResolveValidated(checked Document, sources map[string]Source, drafts ...Dra
 			return Snapshot{}, atIssue(at, err)
 		}
 		reportChartMetadata(block, &b, checked.language)
-		r.chartCaption(block, &b, checked.language)
+		r.chartContext(block, &b)
 		if takeaway := draft.Takeaways[block.Key]; takeaway != "" {
 			masked, _ := redact.String(separateEvidenceRefs(takeaway))
 			text, values, warnings, err := r.interpolate(masked, b.Refs)
@@ -313,6 +313,12 @@ func ResolveValidated(checked Document, sources map[string]Source, drafts ...Dra
 		}
 	}
 	flushCharts()
+	for i := range out.Blocks {
+		b := &out.Blocks[i]
+		if b.Takeaway == "" {
+			b.Takeaway = RuleTakeaway(*b, checked.language)
+		}
+	}
 	header := checked.Header
 	out.Header.TitleKey, out.Header.SummaryKey = header.TitleKey, header.SummaryKey
 	for _, ref := range header.Refs {
@@ -715,6 +721,9 @@ func (r *resolver) action(item Item) (map[string]any, error) {
 			id, ok := numberValue(data["request_id"])
 			if ok && id > 0 && id == float64(int64(id)) && (item.RequestID == 0 || int64(id) == item.RequestID) {
 				entry["request_id"], entry["path"] = int64(id), fmt.Sprintf("/approvals?scope=all&id=%d", int64(id))
+				if status := str(data["status"]); status != "" {
+					entry["status"] = status
+				}
 				return entry, nil
 			}
 		case item.Kind == "read_only" && s.Kind == "read_only_action":

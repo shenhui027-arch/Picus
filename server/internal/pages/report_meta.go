@@ -2,11 +2,8 @@ package pages
 
 import (
 	"cmp"
-	"fmt"
 	"maps"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"picus/internal/agent"
@@ -195,15 +192,11 @@ func (r *resolver) chartAnnotations(b *ResolvedBlock, start, end float64) []Char
 	return annotations
 }
 
-func (r *resolver) chartCaption(block Block, b *ResolvedBlock, language string) {
-	if !oneOf(b.Type, "chart", "sparkline") {
+func (r *resolver) chartContext(block Block, b *ResolvedBlock) {
+	if !oneOf(b.Type, "chart", "sparkline") || b.State != "ok" {
 		return
 	}
 	data := record(b.Data)
-	if b.State != "ok" {
-		b.Takeaway = reportText(language, "本图缺少可用观测。", "本圖缺少可用觀測。", "No usable observations are available for this chart.")
-		return
-	}
 	source, _ := r.source(block.Ref)
 	raw, _ := r.object(source)
 	meta := r.sourceMeta(source)
@@ -239,25 +232,5 @@ func (r *resolver) chartCaption(block Block, b *ResolvedBlock, language string) 
 				data["annotations"] = annotations
 			}
 		}
-		var peak *float64
-		points, _ := series[0]["points"].([][2]any)
-		for _, pair := range points {
-			if n, ok := numberValue(pair[1]); ok && (peak == nil || n > *peak) {
-				peak = &n
-			}
-		}
-		if peak != nil {
-			label := str(series[0]["label"])
-			value := strings.TrimSpace(strconv.FormatFloat(*peak, 'g', -1, 64) + " " + str(series[0]["unit"]))
-			b.Takeaway = fmt.Sprintf(reportText(language, "%s 的图中最高观测值为 %s。", "%s 的圖中最高觀測值為 %s。", "The highest plotted value for %s was %s."), label, value)
-		}
-	} else if categories, _ := data["categories"].([]map[string]any); len(categories) > 0 {
-		peak := slices.MaxFunc(categories, func(a, b map[string]any) int { return cmp.Compare(count(a["value"]), count(b["value"])) })
-		label := strings.Join(appendRef([]string{str(peak["label"])}, str(peak["series"])), " · ")
-		b.Takeaway = fmt.Sprintf(reportText(language, "%s 的观测值最高。", "%s 的觀測值最高。", "%s had the highest observed value."), label)
-	} else if field, ok := data["field"].(ResolvedField); ok {
-		n := strconv.FormatFloat(count(field.Value), 'g', -1, 64)
-		value := strings.TrimSpace(n + " " + field.Unit)
-		b.Takeaway = fmt.Sprintf(reportText(language, "观测值为 %s。", "觀測值為 %s。", "The observed value was %s."), value)
 	}
 }
