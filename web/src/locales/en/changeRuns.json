@@ -1,5 +1,9 @@
 {
   "title": "Skill runs",
+  "tabs": {
+    "skills": "Skills",
+    "runs": "Runs"
+  },
   "status": {
     "prechecking": "Checking prerequisites",
     "precheck_failed": "Prerequisites not met",
@@ -89,6 +93,8 @@
   "list": {
     "empty": "No skill runs yet",
     "loadFailed": "Runs failed to load",
+    "all": "All",
+    "waitingColumn": "Awaiting approval",
     "columns": {
       "skill": "Skill",
       "versions": "Versions",
@@ -115,7 +121,17 @@
     "note": "Note",
     "submit": "Check prerequisites",
     "digestChanged": "The skill changed; open it again",
-    "eligibility": "{{count}}/3 counted successes"
+    "eligibility": "{{count}}/3 counted successes",
+    "pickVersion": "Select version pair",
+    "noBindable": "No bindable hosts",
+    "minNodesNotMet": "Not enough hosts",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "removeHost": "Remove host",
+    "intRange": "Range {{min}}–{{max}}",
+    "invalidInt": "Enter an integer in range",
+    "required": "Required",
+    "reopen": "Reload"
   },
   "detail": {
     "matrix": "Progress",
@@ -141,11 +157,33 @@
     "after": "After",
     "output": "Output",
     "opId": "Operation id",
-    "frozen": "Later steps are frozen"
+    "frozen": "Later steps are frozen",
+    "nothingWritten": "Nothing was written to any host",
+    "notFound": "Run not found",
+    "loadFailed": "Run failed to load",
+    "backToRuns": "Back to runs",
+    "openSkill": "Open skill",
+    "openGroupApproval": "Open group approval",
+    "expiresAt": "Expires",
+    "cancelConfirm": "No further steps will be dispatched and pending approvals will be withdrawn.",
+    "backupFree": "{{mb}} MB free for restore points",
+    "backupExpired": "Expired",
+    "packageManager": "Package manager",
+    "probes": "Probes",
+    "noChanges": "No changes",
+    "resolvedBy": "Settled by {{name}}",
+    "observeRemaining": "Observation window: {{time}} left",
+    "actionParams": "Action parameters",
+    "configEdits": "Configuration field edits",
+    "replayed": "From Edge ledger",
+    "attempts": "Attempts"
   },
   "unknown": {
     "title": "Settle an unknown step",
     "ask": "Ask the Edge",
+    "askFirst": "Ask the Edge first before settling",
+    "inProgressWarn": "The Edge reports this step is still running; check again shortly",
+    "noteRequired": "Describe what you checked",
     "ledger": {
       "succeeded": "Edge record: completed",
       "failed": "Edge record: failed",
@@ -166,6 +204,9 @@
     "title": "Rollback plan",
     "onlyPoint": "Restores only this run's restore point",
     "manual": "Needs a person",
-    "confirm": "Plan rollback"
+    "confirm": "Plan rollback",
+    "empty": "No write steps to roll back",
+    "perStepNote": "Every rollback step is approved individually per host",
+    "note": "Note (optional)"
   }
 }

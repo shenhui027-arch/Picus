@@ -1,4 +1,4 @@
-import { Archive, Check, CheckCircle2, Copy, Pencil } from 'lucide-react';
+import { Archive, Check, CheckCircle2, Copy, Pencil, Play } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -35,12 +35,15 @@ import { ExecutableBadge, FindingCountBadges, OutcomeBadge, RevisionStatusBadge 
 import { PlanEditor } from './PlanEditor';
 import { PlanTab, type PlanFocusTarget } from './PlanTab';
 import { ArchiveDialog, PublishDialog } from './ReviewDialogs';
+import { StartRunDialog } from './StartRunDialog';
 
 type DetailTab = 'evidence' | 'plan' | 'files' | 'findings';
 
 export function ChangeSkillDetailPage() {
   const { t } = useTranslation('changeSkills');
   const { t: tc } = useTranslation('common');
+  const { t: tRuns } = useTranslation('changeRuns');
+  const { t: tErr } = useTranslation('errors');
   const id = Number(useParams().id);
   const navigate = useNavigate();
   const timezone = useTimezone();
@@ -56,6 +59,7 @@ export function ChangeSkillDetailPage() {
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [runOpen, setRunOpen] = useState(false);
   const [copiedDigest, setCopiedDigest] = useState(false);
   // Capture the content digest seen when the reviewer opened or reloaded this draft.
   const [seenDigest, setSeenDigest] = useState<{ id: number; digest: string } | null>(null);
@@ -221,6 +225,24 @@ export function ChangeSkillDetailPage() {
                 <Archive size={14} aria-hidden />
                 {t('review.archive')}
               </Button>
+            )}
+
+            {draft.status === 'published' && (
+              draft.executable ? (
+                <Button variant="primary" onClick={() => setRunOpen(true)}>
+                  <Play size={14} aria-hidden />
+                  {tRuns('start.action')}
+                </Button>
+              ) : (
+                <Tooltip content={tErr('change_run.not_executable')}>
+                  <span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">
+                    <Button variant="primary" disabled>
+                      <Play size={14} aria-hidden />
+                      {tRuns('start.action')}
+                    </Button>
+                  </span>
+                </Tooltip>
+              )
             )}
 
             {draft.status === 'draft' && (
@@ -392,6 +414,13 @@ export function ChangeSkillDetailPage() {
       />
 
       <ArchiveDialog draftId={draft.id} open={archiveOpen} onOpenChange={setArchiveOpen} />
+
+      <StartRunDialog
+        revisionId={draft.id}
+        open={runOpen}
+        onOpenChange={setRunOpen}
+        onReloadSkill={handleReloadDraft}
+      />
 
       <ConfirmDialog
         open={confirmDiscardOpen}

@@ -455,6 +455,7 @@
   "change": {
     "run": "Run #{{id}}",
     "skill": "Skill",
+    "versions": "Versions",
     "role": "Role",
     "step": "Step {{seq}}",
     "attempt": "Attempt {{count}}",
@@ -463,11 +464,16 @@
     "precheck": "Prerequisite results",
     "artifact": "Package digest",
     "scriptlets": "Carries install scripts: {{names}}",
+    "noScriptlets": "No install scripts",
     "transaction": "Transaction",
     "baseline": "Config baseline",
+    "configEdits": "Config edits",
     "rollback": "Rollback",
     "group": "Group approval · {{count}} steps",
     "groupNote": "Excludes root, restart, config, package and rollback steps",
+    "groupConfirm": "Approve group request?",
+    "groupConfirmDesc": "Approving covers the {{count}} groupable steps below; excludes root, restart, config, package and rollback steps.",
+    "selfBlocked": "The requester cannot approve their own skill run",
     "openRun": "Open run"
   }
 }

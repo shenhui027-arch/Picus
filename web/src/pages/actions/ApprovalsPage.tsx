@@ -9,15 +9,18 @@ import { pageSize, useApproval, useApprovals, type ActionRequest, type Scope } f
 import { ApprovalDrawer } from './ApprovalDrawer';
 import { ProposeDialog } from './ProposeDialog';
 import { TerminalSummary } from '../terminal/parts';
-import { isMcp, isTerminal, NoApproverTag, riskOf, RiskBadge, SourceTag, StatusBadge, useActionName, useCanOperate, useParamSummary, useRequester } from './parts';
+import { isChangeGroup, isMcp, isTerminal, NoApproverTag, riskOf, RiskBadge, SourceTag, StatusBadge, useActionName, useCanOperate, useParamSummary, useRequester } from './parts';
 
 const scopes: Scope[] = ['todo', 'waiting', 'mine', 'all'];
 
 function Row({ request, selected, onOpen }: { request: ActionRequest; selected: boolean; onOpen: () => void }) {
+  const { t } = useTranslation('actions');
   const name = useActionName();
   const timezone = useTimezone();
   const summary = useParamSummary()(request.params);
   const requester = useRequester();
+  const group = isChangeGroup(request);
+  const groupCount = request.change?.group?.length ?? Number(request.params.steps || 0);
   return (
     <Tr
       selected={selected} onClick={onOpen} tabIndex={0} aria-selected={selected}
@@ -33,9 +36,10 @@ function Row({ request, selected, onOpen }: { request: ActionRequest; selected: 
         {isTerminal(request)
           ? <span className="block truncate text-xs text-dim"><TerminalSummary request={request} /></span>
           : isMcp(request) ? request.mcp && <span className="block truncate font-mono text-xs text-dim">{request.mcp.tool}</span>
+          : group ? <span className="block truncate text-xs text-dim">{t('change.group', { count: groupCount })}</span>
           : summary && <span className="block truncate text-xs text-dim">{summary}</span>}
       </Td>
-      <Td className="w-[18%] max-w-0 truncate text-muted">{isMcp(request) ? request.mcp?.server : request.device_name}</Td>
+      <Td className="w-[18%] max-w-0 truncate text-muted">{isMcp(request) ? request.mcp?.server : group ? (request.change?.skill_name || '—') : request.device_name}</Td>
       <Td className="w-[20%] whitespace-nowrap">
         <span className="block text-fg">{requester(request)}</span>
         <SourceTag request={request} />

@@ -1,9 +1,10 @@
-import { Bot, Siren, User, UserX, Workflow } from 'lucide-react';
+import { Bot, Layers, Siren, User, UserX, Workflow } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMe } from '../../lib/session';
 import { Badge, Tooltip, type Tone } from '../../ui';
 import type { ActionRequest, RequestStatus, Risk, Source, Step } from './api';
+import { formatChangeSourceParts } from './changeApproval';
 
 /** Operators and admins may file and decide requests; viewers only read. */
 export function useCanOperate(): boolean {
@@ -29,6 +30,9 @@ export const isTerminal = (request: Pick<ActionRequest, 'action'>): boolean => r
 /** An external MCP tool call: no device and no steps; the service, the tool and its arguments are what is being approved. */
 export const isMcp = (request: Pick<ActionRequest, 'action'>): boolean => request.action === 'mcp.call';
 
+export const isChangeRun = (request: Pick<ActionRequest, 'source'>): boolean => request.source === 'change_run';
+export const isChangeGroup = (request: Pick<ActionRequest, 'action'>): boolean => request.action === 'change.group';
+
 const windowEndCodes = ['user_revoked', 'terminated', 'ended_by_user', 'device_removed', 'scope_changed'];
 
 /** A terminal request whose window was cut short: cancelled with the reason in its error code. */
@@ -52,18 +56,28 @@ export function RiskBadge({ risk }: { risk: Risk }) {
   return <Badge tone={riskTones[risk]}>{t(`risk.${risk}`)}</Badge>;
 }
 
-const sourceIcons: Record<Source, typeof User> = { manual: User, incident: Siren, ai: Bot, workflow: Workflow };
+const sourceIcons: Record<Source, typeof User> = {
+  manual: User,
+  incident: Siren,
+  ai: Bot,
+  workflow: Workflow,
+  change_run: Layers,
+};
 
-/** Who asked: a person by hand, an incident, a workflow run, or the AI (a candidate a person still has to confirm). */
-export function SourceTag({ request }: { request: Pick<ActionRequest, 'source' | 'requested_by'> }) {
+/** Who asked: a person by hand, an incident, a workflow run, a change run, or the AI (a candidate a person still has to confirm). */
+export function SourceTag({ request }: { request: Pick<ActionRequest, 'source' | 'requested_by' | 'change'> }) {
   const { t } = useTranslation('actions');
   const { source } = request;
-  const Icon = sourceIcons[source];
+  const Icon = sourceIcons[source] ?? User;
   const behalf = onBehalfOf(request);
+  const changeParts = source === 'change_run' ? formatChangeSourceParts(request.change) : null;
   return (
     <span className={`inline-flex items-center gap-1 whitespace-nowrap text-xs ${source === 'ai' ? 'text-accent-text' : 'text-dim'}`}>
       <Icon size={12} aria-hidden className="shrink-0" />
       {t(`source.${source}`)}
+      {changeParts?.runId && <span>· #{changeParts.runId}</span>}
+      {changeParts?.role && <span>· {changeParts.role}</span>}
+      {changeParts?.seq && <span>· {t('change.step', { seq: changeParts.seq })}</span>}
       {behalf && <span className="text-dim">· {t('source.onBehalf', { name: behalf })}</span>}
     </span>
   );
@@ -124,6 +138,14 @@ function useBuiltinText(): (step: Step) => string {
         return t('waitActive', { unit: args.unit, count: Number(args.timeout_seconds) });
       case 'diag.processes':
         return t('processes');
+      case 'package.switch':
+        return `${args.package ?? ''} (${args.from_version ?? ''} → ${args.to_version ?? ''})`.trim();
+      case 'config.backup':
+        return `config.backup ${args.root ?? ''}`.trim();
+      case 'config.apply':
+        return `config.apply ${args.root ?? ''}/${args.file ?? ''}`.trim();
+      case 'config.restore':
+        return `config.restore ${args.root ?? ''} (${args.backup_id ?? ''})`.trim();
       default:
         return [builtin, ...Object.entries(args).map(([key, value]) => `${key}=${value}`)].join(' ');
     }
