@@ -2,9 +2,11 @@ package changeskill
 
 import (
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"picus/internal/changes"
 	"picus/internal/redact"
@@ -465,6 +467,61 @@ func MatchAction(c Classification, entry Entry) (ActionMapping, bool) {
 	return ActionMapping{}, false
 }
 
+var (
+	retryPackageVersion = regexp.MustCompile(`^[0-9][0-9A-Za-z.+:_-]*$`)
+	retrySedEdit        = regexp.MustCompile(`^s/[^/\\]+/[^/\\]*/[gIi]*$`)
+)
+
+// retryWords recognizes literal targets for the mapping's action parameters. Keep the full
+// invocation for comparison because options and wrappers can change what the operation does.
+func retryWords(command string, c Classification, m ActionMapping, entry Entry) []string {
+	if utf8.RuneCountInString(command) >= changes.MaxCommandRunes || strings.ContainsAny(command, "$`~*?[]{}()!#\x00") {
+		return nil
+	}
+	args := c.Args
+	switch {
+	case m.Params["package"].Param != "" && m.Params["to_version"].Param != "":
+		separator, yes := "-", "--assumeyes"
+		switch c.Program {
+		case "yum", "dnf":
+			if c.Subcommand == "localinstall" {
+				return nil
+			}
+		case "apt", "apt-get":
+			separator, yes = "=", "--yes"
+		default:
+			return nil // a local artifact does not identify the package version from its name alone
+		}
+		operands := slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == "-y" || arg == yes })
+		if len(operands) != 2 || operands[0] != c.Subcommand || strings.HasSuffix(operands[1], ".rpm") ||
+			slices.Contains(entry.Packages, operands[1]) || !slices.ContainsFunc(entry.Packages, func(pkg string) bool {
+			version, ok := strings.CutPrefix(operands[1], pkg+separator)
+			return ok && retryPackageVersion.MatchString(version)
+		}) {
+			return nil
+		}
+	case m.Params["unit"].Param != "":
+		switch {
+		case c.Program == "systemctl" && len(args) == 2 && args[0] == c.Subcommand && allowedUnit(args[1], entry):
+		case c.Program == "service" && len(args) == 2 && args[1] == c.Subcommand && allowedUnit(args[0], entry):
+		default:
+			return nil
+		}
+	case m.Match.ConfigRoot != "" && m.Params["root"].Param == m.Match.ConfigRoot:
+		switch {
+		case m.Action == "config.backup" && c.Program == "cp" && len(args) == 2 && len(c.Paths) == 2:
+		case m.Action == "config.apply" && c.Program == "sed" && len(args) == 3 && len(c.Paths) == 1 &&
+			(args[0] == "-i" || args[0] == "--in-place") && retrySedEdit.MatchString(args[1]):
+		default:
+			return nil
+		}
+	default:
+		return nil
+	}
+	words, _, _, _, _ := commandWords(command)
+	return words[0]
+}
+
 // Denoise turns a change's timeline into the evidence map. Pure: no database, no model.
 //
 // Per event, in timeline order (per device the order is started_at, session, seq):
@@ -481,10 +538,10 @@ func MatchAction(c Classification, entry Entry) (ActionMapping, bool) {
 //     Mapping as a suggestion. Manual steps do not count as writes below.
 //  5. ClassWrite -> CandidateWrite with MatchAction's Mapping/Action (else ReasonUnmapped,
 //     NeedsReview). Without exit code -> ReasonNoExitCode, NeedsReview.
-//  6. Failed retries: a write with a non-zero exit code followed, on the same device, by a write of
-//     the same program, subcommand and mapping that succeeds before any other write -> the failed
-//     one(s) go to Side(SideFailedAttempt, RetriedBy) and the success gets ReasonRetried. A failed
-//     write never retried stays a CandidateWrite (the change may have failed there).
+//  6. Failed retries: a write with a non-zero exit code followed by a successful write with the same
+//     literal mapped operation, device, session and cwd -> the failed one(s) go to
+//     Side(SideFailedAttempt, RetriedBy) and the success gets ReasonRetried. Gaps and intervening
+//     writes or manual steps end the retry chain. Unconfirmed retries stay as CandidateWrite.
 //  7. Repeats, before 8: an observation identical to the previous kept or folded observation of
 //     the same device (same cwd, same command text) with no write in between is folded into it
 //     (FoldRepeat; appended to the kept step's Repeats when the first one was kept). Writes,
@@ -503,6 +560,7 @@ func Denoise(in DenoiseInput, rules *Rules) DenoiseResult {
 		step            CandidateStep
 		fold, side, gap string
 		repeat, retry   int // index of the originating observation or successful write, plus one
+		retryWords      []string
 	}
 	type host struct {
 		cwd            string
@@ -519,6 +577,9 @@ func Denoise(in DenoiseInput, rules *Rules) DenoiseResult {
 		s.Ref, s.Command, s.ExitCode = ref(e, in.SessionStarts), e.Command, e.ExitCode
 		if e.Kind == changes.KindGap {
 			x.gap = e.Gap
+			if h := hosts[e.DeviceID]; h != nil {
+				h.failed = nil
+			}
 			continue
 		}
 		h := hosts[e.DeviceID]
@@ -546,6 +607,7 @@ func Denoise(in DenoiseInput, rules *Rules) DenoiseResult {
 			}
 		case c.Class == ClassWrite && !c.Masked && pathsUnder(c.Paths, temps):
 			x.side = SideTempFile
+			h.failed = nil
 		case c.Masked || c.Class == ClassIdentity || c.Class == ClassEdit || c.Class == ClassUnknown || c.Compound && c.Class != ClassObserve:
 			s.Kind, s.NeedsReview = CandidateManual, true
 			for _, reason := range []struct {
@@ -564,24 +626,29 @@ func Denoise(in DenoiseInput, rules *Rules) DenoiseResult {
 				s.Mapping, s.Action = m.Name, m.Action
 			}
 			h.observe = 0
+			h.failed = nil
 		case c.Class == ClassWrite:
 			s.Kind = CandidateWrite
 			if m, ok := MatchAction(c, entry); ok {
 				s.Mapping, s.Action = m.Name, m.Action
+				if e.SessionID != 0 && !strings.Contains(s.Cwd, redact.Placeholder) && utf8.RuneCountInString(s.Cwd) < changes.MaxCwdRunes {
+					x.retryWords = retryWords(e.Command, c, m, entry)
+				}
 			} else {
 				s.Reasons, s.NeedsReview = append(s.Reasons, ReasonUnmapped), true
 			}
 			if e.ExitCode == nil {
 				s.Reasons, s.NeedsReview = append(s.Reasons, ReasonNoExitCode), true
 			}
-			if h.write > 0 {
-				last := items[h.write-1].step
-				if last.Program != s.Program || last.Subcommand != s.Subcommand || last.Mapping != s.Mapping {
+			if len(h.failed) > 0 {
+				last := &items[h.failed[len(h.failed)-1]]
+				if last.step.Mapping != s.Mapping || last.step.Ref.SessionID != s.Ref.SessionID ||
+					last.step.Cwd != s.Cwd || !slices.Equal(last.retryWords, x.retryWords) {
 					h.failed = nil
 				}
 			}
 			switch {
-			case e.ExitCode == nil:
+			case e.ExitCode == nil || len(x.retryWords) == 0:
 				h.failed = nil
 			case *e.ExitCode != 0:
 				h.failed = append(h.failed, i)
