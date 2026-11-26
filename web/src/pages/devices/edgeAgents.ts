@@ -1,5 +1,5 @@
 import { ApiError } from '../../lib/api';
-import type { Agent, AgentCapability, AgentStatus, Device, EdgeRuntime } from './api';
+import { agentStatus, type Agent, type AgentCapability, type AgentStatus, type Device, type EdgeRuntime } from './api';
 
 export const HOST_LAYER_CAPABILITIES: readonly AgentCapability[] = ['host', 'terminal', 'action', 'skill'];
 export const CLUSTER_LAYER_CAPABILITIES: readonly AgentCapability[] = ['containers', 'kube'];
@@ -29,7 +29,7 @@ export function multiAgentSegments(device: Pick<Device, 'agents' | 'edge_runtime
     return agents.map(agent => ({
       key: String(agent.id),
       runtime: normalizeRuntime(agent.runtime),
-      status: agent.status,
+      status: agentStatus(agent),
     }));
   }
   const runtimes = device.edge_runtimes ?? [];
@@ -55,9 +55,9 @@ export function groupAgentCapabilities(capabilities: readonly AgentCapability[] 
 /** True when the host Edge is offline while a Kubernetes Edge is online to cover read-only collection. */
 export function isHostFallbackActive(agents: readonly Agent[] | undefined): boolean {
   if (!agents || agents.length < 2) return false;
-  const hasHostOffline = agents.some(agent => agent.runtime === 'host' && agent.status === 'offline');
-  const hasHostOnline = agents.some(agent => agent.runtime === 'host' && agent.status === 'online');
-  const hasK8sOnline = agents.some(agent => agent.runtime === 'k8s' && agent.status === 'online');
+  const hasHostOffline = agents.some(agent => agent.runtime === 'host' && agentStatus(agent) === 'offline');
+  const hasHostOnline = agents.some(agent => agent.runtime === 'host' && agentStatus(agent) === 'online');
+  const hasK8sOnline = agents.some(agent => agent.runtime === 'k8s' && agentStatus(agent) === 'online');
   return hasHostOffline && !hasHostOnline && hasK8sOnline;
 }
 

@@ -19,6 +19,7 @@ import {
   WarningBanner,
 } from '../../ui';
 import {
+  agentStatus,
   useApproveAgent,
   useRejectAgent,
   useRemoveAgent,
@@ -228,14 +229,14 @@ export function EdgeAgentsList({
               link?.status !== 'edge_outdated' &&
               newerRelease(recommended, agent.edge_version);
             const groups = groupAgentCapabilities(agent.capabilities);
-            const isPending = agent.status === 'pending_approval';
+            const isPending = agentStatus(agent) === 'pending_approval';
 
             return (
               <li key={agent.id} className="flex flex-col gap-1.5 px-3 py-2.5">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <AgentStatusDot status={agent.status} />
+                  <AgentStatusDot status={agentStatus(agent)} />
                   <span className="text-[13px] font-medium text-fg">{t(`edgeAgents.runtime.${runtime}`)}</span>
-                  <Badge tone={statusBadgeTone[agent.status]}>{t(`edgeAgents.status.${agent.status}`)}</Badge>
+                  <Badge tone={statusBadgeTone[agentStatus(agent)]}>{t(`edgeAgents.status.${agentStatus(agent)}`)}</Badge>
 
                   {agent.edge_version ? (
                     <span className="font-mono text-xs text-muted">{agent.edge_version}</span>

@@ -113,6 +113,13 @@ export interface Agent {
   capabilities: AgentCapability[];
   enrolled_at: string;
   last_seen_at: string | null;
+  /** Set by the server while a same-runtime replacement waits for an administrator. */
+  pending_replacement?: boolean;
+}
+
+/** The status shown for an Edge: a pending replacement overrides its live state. */
+export function agentStatus(agent: Pick<Agent, 'status' | 'pending_replacement'>): AgentStatus {
+  return agent.pending_replacement ? 'pending_approval' : agent.status;
 }
 
 export interface Device {
@@ -204,7 +211,7 @@ export function useRejectAgent() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ deviceId, agentId }: { deviceId: number; agentId: number }) =>
-      api<void>(`/devices/${deviceId}/agents/${agentId}/reject`, { method: 'POST', body: {} }),
+      api<void>(`/devices/${deviceId}/agents/${agentId}`, { method: 'DELETE' }),
     onSuccess: () => client.invalidateQueries({ queryKey: devicesKey }),
   });
 }
