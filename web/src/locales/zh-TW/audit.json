@@ -239,7 +239,12 @@
     "change_skill_publish": "釋出變更技能",
     "change_skill_archive": "歸檔變更技能",
     "change_skill_view": "檢視變更技能",
-    "skills_install_from_change": "安裝來自變更的技能"
+    "skills_install_from_change": "安裝來自變更的技能",
+    "device_merge": "合併同機裝置",
+    "device_split": "拆分裝置",
+    "device_agent_approve": "確認頂替的 Edge",
+    "device_agent_reject": "拒絕頂替的 Edge",
+    "device_agent_remove": "移除裝置上的 Edge"
   },
   "errors": {
     "invalid_time": "時間範圍不合法"

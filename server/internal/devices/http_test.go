@@ -57,7 +57,6 @@ func setup(t *testing.T, edgeDir string) *env {
 	pool := devices.DatabaseForTest(t)
 	mustExec(t, pool, `DELETE FROM devices`)
 	mustExec(t, pool, `DELETE FROM edge_enrollment_tokens`)
-	mustExec(t, pool, `DELETE FROM edge_credentials`)
 	mustExec(t, pool, `DELETE FROM edge_revoked_credentials`)
 	mustExec(t, pool, `DELETE FROM audit_log WHERE action LIKE 'device.%'`)
 	mustExec(t, pool, `DELETE FROM users WHERE username IN ($1, $2)`, adminName, viewerName)
@@ -170,8 +169,14 @@ type enrolled struct {
 }
 
 func (e *env) enroll(hostname string) enrolled {
+	return e.enrollAs(hostname, "", "", "")
+}
+
+func (e *env) enrollAs(hostname, runtime, machineID, bootID string) enrolled {
 	e.t.Helper()
-	status, body := e.do("POST", "/api/v1/devices/enroll", "", edgeproto.EnrollRequest{Token: e.newToken(), Facts: facts(hostname)})
+	f := facts(hostname)
+	f.EdgeRuntime, f.MachineID, f.BootID = runtime, machineID, bootID
+	status, body := e.do("POST", "/api/v1/devices/enroll", "", edgeproto.EnrollRequest{Token: e.newToken(), Facts: f})
 	if status != http.StatusCreated {
 		e.t.Fatalf("enroll: %d %s", status, body)
 	}
@@ -399,7 +404,7 @@ func TestEnroll(t *testing.T) {
 	}
 	// The credential is stored only as its hash.
 	sum := sha256.Sum256([]byte(out.Credential))
-	if n := e.count(`SELECT count(*) FROM edge_credentials WHERE secret_hash = $1 AND device_id = $2`, sum[:], out.DeviceID); n != 1 {
+	if n := e.count(`SELECT count(*) FROM edge_credentials c JOIN edge_agents a ON a.id = c.agent_id WHERE c.secret_hash = $1 AND a.device_id = $2`, sum[:], out.DeviceID); n != 1 {
 		t.Errorf("credential hash rows = %d, want 1", n)
 	}
 	if n := e.count(`SELECT count(*) FROM edge_credentials WHERE secret_hash = $1`, []byte(out.Credential)); n != 0 {
@@ -537,10 +542,11 @@ func TestTunnelUnknownUntilRestored(t *testing.T) {
 	e := setup(t, t.TempDir())
 	d := e.enroll("web-01")
 	var name string
+	var agentID int64
 	var deviceFacts, secretHash []byte
-	if err := e.pool.QueryRow(context.Background(), `SELECT d.name, d.facts, c.secret_hash
-		FROM devices d JOIN edge_credentials c ON c.device_id = d.id WHERE d.id = $1`, d.ID,
-	).Scan(&name, &deviceFacts, &secretHash); err != nil {
+	if err := e.pool.QueryRow(context.Background(), `SELECT d.name, d.facts, c.secret_hash, a.id
+		FROM devices d JOIN edge_agents a ON a.device_id = d.id JOIN edge_credentials c ON c.agent_id = a.id WHERE d.id = $1`, d.ID,
+	).Scan(&name, &deviceFacts, &secretHash, &agentID); err != nil {
 		t.Fatalf("save device for restore: %v", err)
 	}
 	// An empty database has neither the device's credential nor a record of its revocation.
@@ -582,7 +588,8 @@ func TestTunnelUnknownUntilRestored(t *testing.T) {
 	}
 
 	mustExec(t, e.pool, `INSERT INTO devices (id, name, facts) OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3)`, d.ID, name, deviceFacts)
-	mustExec(t, e.pool, `INSERT INTO edge_credentials (secret_hash, device_id) VALUES ($1, $2)`, secretHash, d.ID)
+	mustExec(t, e.pool, `INSERT INTO edge_agents (id, device_id, hostname, facts) VALUES ($1, $2, $3, $4)`, agentID, d.ID, name, deviceFacts)
+	mustExec(t, e.pool, `INSERT INTO edge_credentials (secret_hash, agent_id) VALUES ($1, $2)`, secretHash, agentID)
 	eventually(t, "restored device online", func() bool {
 		select {
 		case <-done:
@@ -1216,7 +1223,7 @@ func TestHelloWithoutProtocolIsOutdated(t *testing.T) {
 			t.Fatalf("%s: %v, want ErrEdgeOutdated", method, err)
 		}
 	}
-	if link, ok := e.mod.Link(d.ID); !ok || link.Protocol != 0 || link.Status != edgeproto.LinkEdgeOutdated || len(link.Features) != 0 {
+	if link, ok := e.mod.Link(context.Background(), d.ID); !ok || link.Protocol != 0 || link.Status != edgeproto.LinkEdgeOutdated || len(link.Features) != 0 {
 		t.Fatalf("link = %+v, %v", link, ok)
 	}
 	readCtx, stop := context.WithTimeout(ctx, 100*time.Millisecond)
@@ -1246,7 +1253,7 @@ func TestNegotiation(t *testing.T) {
 	if _, _, err := e.mod.OpenTerminal(ctx, d.ID, edgeproto.TermOpen{}); !errors.Is(err, devices.ErrEdgeOutdated) {
 		t.Fatalf("terminal without the feature: %v, want ErrEdgeOutdated", err)
 	}
-	if link, ok := e.mod.Link(d.ID); !ok || link.Protocol != edgeproto.ProtocolMax || len(link.Features) != 1 {
+	if link, ok := e.mod.Link(context.Background(), d.ID); !ok || link.Protocol != edgeproto.ProtocolMax || len(link.Features) != 1 {
 		t.Fatalf("link = %+v, %v", link, ok)
 	}
 

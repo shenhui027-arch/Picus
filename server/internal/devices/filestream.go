@@ -11,9 +11,9 @@ import (
 
 // openFile registers a stream on the device's tunnel, sends file.open and waits for the Edge to
 // answer file.opened (or file.close), for edgeproto.FileOpenTimeout at most.
-func (h *hub) openFile(ctx context.Context, deviceID int64, open edgeproto.FileOpen) (FileStream, edgeproto.FileOpened, error) {
+func (h *hub) openFile(ctx context.Context, agentID int64, open edgeproto.FileOpen) (FileStream, edgeproto.FileOpened, error) {
 	h.mu.Lock()
-	sess := h.sessions[deviceID]
+	sess := h.sessions[agentID]
 	h.mu.Unlock()
 	if sess == nil {
 		return nil, edgeproto.FileOpened{}, ErrNotConnected

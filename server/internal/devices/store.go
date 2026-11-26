@@ -31,6 +31,8 @@ var (
 type store struct {
 	pool     *pgxpool.Pool
 	onRemove []func(ctx context.Context, tx pgx.Tx, actor string, deviceID int64) error
+	// onMerge runs inside the transaction that folds device from into device into (mergeDevices).
+	onMerge []func(ctx context.Context, tx pgx.Tx, actor string, from, into int64) error
 }
 
 // row is a device as stored; the HTTP layer turns it into a Device with status and health.
@@ -42,6 +44,8 @@ type row struct {
 	EdgeVersion string
 	EnrolledAt  time.Time
 	LastSeenAt  *time.Time
+	// MachineConflict: see Device.MachineConflict.
+	MachineConflict bool
 	// Online and now come from the database clock, the one that wrote last_seen_at, so a skewed
 	// application clock cannot make a live device look offline or a dead one look alive.
 	Online bool
@@ -49,13 +53,13 @@ type row struct {
 }
 
 // rowColumns ends with the online flag and the database time; $1 is the offline window in seconds.
-const rowColumns = `id, name, facts, metrics, edge_version, enrolled_at, last_seen_at,
+const rowColumns = `id, name, facts, metrics, edge_version, enrolled_at, last_seen_at, machine_conflict,
 	(last_seen_at IS NOT NULL AND last_seen_at > now() - make_interval(secs => $1)), now()`
 
 func scanRow(scanner pgx.Row) (row, error) {
 	var r row
 	var facts, metrics []byte
-	if err := scanner.Scan(&r.ID, &r.Name, &facts, &metrics, &r.EdgeVersion, &r.EnrolledAt, &r.LastSeenAt, &r.Online, &r.now); err != nil {
+	if err := scanner.Scan(&r.ID, &r.Name, &facts, &metrics, &r.EdgeVersion, &r.EnrolledAt, &r.LastSeenAt, &r.MachineConflict, &r.Online, &r.now); err != nil {
 		return r, err
 	}
 	if err := json.Unmarshal(facts, &r.Facts); err != nil {
@@ -174,14 +178,41 @@ func (s *store) enroll(ctx context.Context, token string, facts edgeproto.HostFa
 	if err != nil {
 		return 0, "", fmt.Errorf("spend enrollment token: %w", err)
 	}
-	var deviceID int64
-	if err := tx.QueryRow(ctx, `INSERT INTO devices (name, facts) VALUES ($1, $2) RETURNING id`, facts.Hostname, factsJSON).Scan(&deviceID); err != nil {
-		return 0, "", fmt.Errorf("create device: %w", err)
+	// A second Edge of a machine that is already a device joins that device.
+	deviceID, conflict, pending, err := s.placeAgent(ctx, tx, facts)
+	if err != nil {
+		return 0, "", err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO edge_credentials (secret_hash, device_id) VALUES ($1, $2)`, hash(credential), deviceID); err != nil {
+	joined := deviceID != 0
+	if !joined {
+		if err := tx.QueryRow(ctx, `INSERT INTO devices (name, facts, machine_id, machine_conflict) VALUES ($1, $2, $3, $4) RETURNING id`,
+			facts.Hostname, factsJSON, facts.MachineID, conflict).Scan(&deviceID); err != nil {
+			return 0, "", fmt.Errorf("create device: %w", err)
+		}
+	}
+	var agentID int64
+	if err := tx.QueryRow(ctx, `INSERT INTO edge_agents (device_id, runtime, machine_id, boot_id, hostname, facts)
+		VALUES ($1, $2, $3, $4, $5, CASE WHEN $7 THEN $6::jsonb || jsonb_build_object($8::text, true) ELSE $6::jsonb END) RETURNING id`,
+		deviceID, agentRuntime(facts), facts.MachineID, facts.BootID, facts.Hostname, factsJSON, pending, pendingKey).Scan(&agentID); err != nil {
+		return 0, "", fmt.Errorf("create edge agent: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO edge_credentials (secret_hash, agent_id) VALUES ($1, $2)`, hash(credential), agentID); err != nil {
 		return 0, "", fmt.Errorf("create edge credential: %w", err)
 	}
-	if err := auth.AuditIn(ctx, tx, "edge:"+facts.Hostname, "device.enroll", fmt.Sprintf("device/%d %s from %s, token use %d of %d", deviceID, facts.Hostname, remote, uses, maxUses)); err != nil {
+	if _, err := tx.Exec(ctx, "INSERT INTO device_events (device_id, kind, agent_id) VALUES ($1, 'agent_joined', $2)", deviceID, agentID); err != nil {
+		return 0, "", err
+	}
+	if err := s.refreshDevice(ctx, tx, deviceID); err != nil {
+		return 0, "", err
+	}
+	target := fmt.Sprintf("device/%d %s from %s, token use %d of %d", deviceID, facts.Hostname, remote, uses, maxUses)
+	if joined {
+		target += fmt.Sprintf(", joined device/%d", deviceID)
+	}
+	if pending {
+		target += fmt.Sprintf(", agent/%d pending replacement approval", agentID)
+	}
+	if err := auth.AuditIn(ctx, tx, "edge:"+facts.Hostname, "device.enroll", target); err != nil {
 		return 0, "", err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -190,26 +221,26 @@ func (s *store) enroll(ctx context.Context, token string, facts edgeproto.HostFa
 	return deviceID, credential, nil
 }
 
-func (s *store) deviceByCredential(ctx context.Context, credential string) (int64, string, error) {
+// agentByCredential returns the agent a credential belongs to, its device and the device's name.
+func (s *store) agentByCredential(ctx context.Context, credential string) (agentID, deviceID int64, name string, err error) {
 	secretHash := hash(credential)
-	var id int64
-	var name string
-	err := s.pool.QueryRow(ctx,
-		`SELECT d.id, d.name FROM edge_credentials c JOIN devices d ON d.id = c.device_id WHERE c.secret_hash = $1`, secretHash,
-	).Scan(&id, &name)
+	err = s.pool.QueryRow(ctx,
+		`SELECT a.id, d.id, d.name FROM edge_credentials c JOIN edge_agents a ON a.id = c.agent_id
+		JOIN devices d ON d.id = a.device_id WHERE c.secret_hash = $1`, secretHash,
+	).Scan(&agentID, &deviceID, &name)
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return id, name, err
+		return agentID, deviceID, name, err
 	}
 	var revoked bool
 	if err := s.pool.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM edge_revoked_credentials WHERE secret_hash = $1)`, secretHash,
 	).Scan(&revoked); err != nil {
-		return 0, "", err
+		return 0, 0, "", err
 	}
 	if revoked {
-		return 0, "", ErrRevokedCredential
+		return 0, 0, "", ErrRevokedCredential
 	}
-	return 0, "", ErrUnknownCredential
+	return 0, 0, "", ErrUnknownCredential
 }
 
 // list returns every device and the database time the answer is relative to.
@@ -248,124 +279,51 @@ func (s *store) get(ctx context.Context, id int64) (row, error) {
 	return r, err
 }
 
-// remove revokes the credential, deletes the device, runs the removal hooks,
-// and writes the audit entry in one transaction.
-func (s *store) remove(ctx context.Context, id int64, actor string) error {
+// remove revokes the credentials of every Edge of the device, deletes the device, runs the
+// removal hooks, and writes the audit entry in one transaction. It returns the removed agents, whose
+// tunnels the caller closes.
+func (s *store) remove(ctx context.Context, id int64, actor string) ([]int64, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `INSERT INTO edge_revoked_credentials (secret_hash, device_id)
-		SELECT secret_hash, device_id FROM edge_credentials WHERE device_id = $1
-		ON CONFLICT (secret_hash) DO NOTHING`, id); err != nil {
-		return err
-	}
 	var name string
-	err = tx.QueryRow(ctx, `DELETE FROM devices WHERE id = $1 RETURNING name`, id).Scan(&name)
+	err = tx.QueryRow(ctx, "SELECT name FROM devices WHERE id = $1 FOR UPDATE", id).Scan(&name)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
+		return nil, ErrNotFound
 	}
 	if err != nil {
-		return err
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `INSERT INTO edge_revoked_credentials (secret_hash, device_id, agent_id)
+		SELECT c.secret_hash, a.device_id, a.id FROM edge_credentials c JOIN edge_agents a ON a.id = c.agent_id
+		WHERE a.device_id = $1
+		ON CONFLICT (secret_hash) DO NOTHING RETURNING agent_id`, id)
+	if err != nil {
+		return nil, err
+	}
+	agents, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM devices WHERE id = $1", id); err != nil {
+		return nil, err
 	}
 	for _, hook := range s.onRemove {
 		if err := hook(ctx, tx, actor, id); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := auth.AuditIn(ctx, tx, actor, "device.remove", fmt.Sprintf("device/%d %s", id, name)); err != nil {
-		return err
+		return nil, err
 	}
-	return tx.Commit(ctx)
-}
-
-// update runs an UPDATE of one device row. It returns ErrNotFound when no row matched: the device
-// was removed while its tunnel was still open.
-func (s *store) update(ctx context.Context, sql string, args ...any) error {
-	tag, err := s.pool.Exec(ctx, sql, args...)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-func (s *store) touch(ctx context.Context, id int64) error {
-	return s.update(ctx, `UPDATE devices SET last_seen_at = now() WHERE id = $1`, id)
-}
-
-func (s *store) saveHello(ctx context.Context, id int64, hello edgeproto.Hello) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	tag, err := tx.Exec(ctx, `UPDATE devices SET edge_version = $2, last_seen_at = now() WHERE id = $1`, id, hello.EdgeVersion)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO device_events (device_id, at, kind)
-		SELECT $1, now(), 'online'
-		WHERE (SELECT kind FROM device_events WHERE device_id = $1 AND kind IN ('online', 'offline')
-			ORDER BY at DESC, id DESC LIMIT 1) IS DISTINCT FROM 'online'`, id); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return agents, tx.Commit(ctx)
 }
 
 // Grant changes closer together than this share one history row, so an Edge that flips its
 // reported grants, faulty or hostile, writes at most one row a minute and loses none of them.
 const scopeEventGap = time.Minute
-
-func (s *store) saveFacts(ctx context.Context, id int64, facts edgeproto.HostFacts) error {
-	raw, err := json.Marshal(facts)
-	if err != nil {
-		return err
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	var previous []byte
-	err = tx.QueryRow(ctx, `SELECT facts FROM devices WHERE id = $1 FOR UPDATE`, id).Scan(&previous)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	var old edgeproto.HostFacts
-	if err := json.Unmarshal(previous, &old); err != nil {
-		// Unreadable old facts make the new report the baseline.
-		old = edgeproto.HostFacts{}
-	}
-	if _, err := tx.Exec(ctx, `UPDATE devices SET facts = $2, name = $3, last_seen_at = now() WHERE id = $1`, id, raw, facts.Hostname); err != nil {
-		return err
-	}
-	if changed := changedGrants(old, facts); len(changed) > 0 {
-		// Within scopeEventGap of the last scope row the change joins that row instead of adding
-		// one: every grant that changed stays in the history, a flapping Edge still writes one row.
-		if _, err := tx.Exec(ctx, `WITH merged AS (
-				UPDATE device_events SET at = now(), changed = ARRAY(
-					SELECT g FROM unnest(changed || $2::text[]) AS g GROUP BY g
-					ORDER BY array_position(ARRAY['actions', 'terminal', 'containers'], g))
-				WHERE id = (SELECT id FROM device_events WHERE device_id = $1 AND kind = 'scope'
-					AND at > now() - make_interval(secs => $3) ORDER BY at DESC, id DESC LIMIT 1)
-				RETURNING id)
-			INSERT INTO device_events (device_id, kind, changed)
-			SELECT $1, 'scope', $2 WHERE NOT EXISTS (SELECT 1 FROM merged)`, id, changed, scopeEventGap.Seconds()); err != nil {
-			return err
-		}
-	}
-	return tx.Commit(ctx)
-}
 
 // changedGrants names the grants (actions, terminal, containers) that differ between two reports.
 // A grant reported for the first time, after enrollment or an Edge upgrade, is a baseline, not a change.
@@ -409,12 +367,19 @@ func (s *store) onlineDevices(ctx context.Context) ([]int64, error) {
 // markOffline records that the device went silent at its last frame, unless it is already recorded
 // offline, was removed, or was heard from within the last silence (a reconnect that raced the caller).
 func (s *store) markOffline(ctx context.Context, id int64, silence time.Duration) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO device_events (device_id, at, kind)
-		SELECT d.id, COALESCE(d.last_seen_at, now()), 'offline' FROM devices d
-		WHERE d.id = $1 AND (d.last_seen_at IS NULL OR d.last_seen_at < now() - make_interval(secs => $2))
-			AND (SELECT kind FROM device_events WHERE device_id = d.id AND kind IN ('online', 'offline')
-				ORDER BY at DESC, id DESC LIMIT 1) = 'online'`, id, silence.Seconds())
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Both agents can finish their grace periods together. Take the lock before
+		// reading the latest event so the second check sees the first one's write.
+		if _, err := tx.Exec(ctx, "SELECT id FROM devices WHERE id = $1 FOR NO KEY UPDATE", id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO device_events (device_id, at, kind)
+			SELECT d.id, COALESCE(d.last_seen_at, now()), 'offline' FROM devices d
+			WHERE d.id = $1 AND (d.last_seen_at IS NULL OR d.last_seen_at < now() - make_interval(secs => $2))
+				AND (SELECT kind FROM device_events WHERE device_id = d.id AND kind IN ('online', 'offline')
+					ORDER BY at DESC, id DESC LIMIT 1) = 'online'`, id, silence.Seconds())
+		return err
+	})
 }
 
 // events returns the device's Edge events since a time, newest first.
@@ -434,20 +399,6 @@ func (s *store) events(ctx context.Context, deviceID int64, since time.Time, lim
 		items = append(items, event)
 	}
 	return items, rows.Err()
-}
-
-func (s *store) saveMetrics(ctx context.Context, id int64, metrics edgeproto.Metrics) error {
-	raw, err := json.Marshal(metrics)
-	if err != nil {
-		return err
-	}
-	return s.update(ctx, `UPDATE devices SET metrics = $2, last_seen_at = now() WHERE id = $1`, id, raw)
-}
-
-func (s *store) exists(ctx context.Context, id int64) (bool, error) {
-	var found bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE id = $1)`, id).Scan(&found)
-	return found, err
 }
 
 func randomSecret() (string, error) {

@@ -239,7 +239,12 @@
     "change_skill_publish": "Publish a change skill",
     "change_skill_archive": "Archive a change skill",
     "change_skill_view": "View a change skill",
-    "skills_install_from_change": "Install a skill from a change"
+    "skills_install_from_change": "Install a skill from a change",
+    "device_merge": "Merge devices on one machine",
+    "device_split": "Split a device",
+    "device_agent_approve": "Approve a replacement Edge",
+    "device_agent_reject": "Reject a replacement Edge",
+    "device_agent_remove": "Remove an Edge from a device"
   },
   "errors": {
     "invalid_time": "Invalid time range"

@@ -50,25 +50,45 @@ func (m *Module) FindToolHost(ctx context.Context, name string, target ToolHostT
 			if err != nil {
 				return ToolHost{}, err
 			}
-			return m.asToolHost(row), nil
+			byDevice, err := m.store.agentsOf(ctx, row.ID)
+			if err != nil {
+				return ToolHost{}, err
+			}
+			return m.asToolHost(row, byDevice[row.ID]), nil
 		}
 	}
 	rows, _, err := m.store.list(ctx)
 	if err != nil {
 		return ToolHost{}, err
 	}
-	var matches []ToolHost
+	var matching []row
 	for _, row := range rows {
 		if strings.EqualFold(row.Name, name) || (row.Facts.Hostname != "" && strings.EqualFold(row.Facts.Hostname, name)) {
-			matches = append(matches, m.asToolHost(row))
+			matching = append(matching, row)
 		}
+	}
+	if len(matching) == 0 {
+		return ToolHost{}, ErrNotFound
+	}
+	byDevice, err := m.store.agentsOf(ctx, deviceIDs(matching)...)
+	if err != nil {
+		return ToolHost{}, err
+	}
+	matches := make([]ToolHost, 0, len(matching))
+	for _, r := range matching {
+		matches = append(matches, m.asToolHost(r, byDevice[r.ID]))
 	}
 	return selectToolHost(name, matches, target)
 }
 
-func (m *Module) asToolHost(r row) ToolHost {
-	_, connected := m.Link(r.ID)
-	return ToolHost{ID: r.ID, Name: r.Name, EdgeRuntime: reportedRuntime(r.Facts), LastSeenAt: r.LastSeenAt,
+func (m *Module) asToolHost(r row, agents []agentRow) ToolHost {
+	owner, _ := pickAgent(agents, nil, edgeproto.MethodSkillToolRun, routeHint{})
+	_, connected := m.hub.link(owner)
+	runtime := strings.Join(edgeRuntimes(agents), "+")
+	if runtime == "" {
+		runtime = reportedRuntime(r.Facts)
+	}
+	return ToolHost{ID: r.ID, Name: r.Name, EdgeRuntime: runtime, LastSeenAt: r.LastSeenAt,
 		Online: r.Online && connected, SkillTools: r.Facts.SkillTools}
 }
 

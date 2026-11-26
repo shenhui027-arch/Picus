@@ -31,11 +31,15 @@ type TerminalClosed struct {
 
 func (e *TerminalClosed) Error() string { return "terminal closed: " + e.Reason }
 
-// OpenTerminal asks the device's Edge for a shell and waits (edgeproto.TermOpenTimeout at most) for
-// it to start. No tunnel -> ErrNotConnected; the Edge refused -> *TerminalClosed; no answer in
+// OpenTerminal asks the device's terminal Edge (CapabilityTerminal) for a shell and waits
+// (edgeproto.TermOpenTimeout at most) for it to start. No tunnel -> ErrNotConnected; the Edge refused -> *TerminalClosed; no answer in
 // time -> context.DeadlineExceeded.
 func (m *Module) OpenTerminal(ctx context.Context, deviceID int64, open edgeproto.TermOpen) (TerminalStream, edgeproto.TermOpened, error) {
-	return m.hub.openTerminal(ctx, deviceID, open)
+	agentID, err := m.agentFor(ctx, deviceID, edgeproto.TypeTermOpen, nil)
+	if err != nil {
+		return nil, edgeproto.TermOpened{}, err
+	}
+	return m.hub.openTerminal(ctx, agentID, open)
 }
 
 // FileStream is one file operation on a device (edgeproto/file.go): a directory listing, a
@@ -69,9 +73,13 @@ type FileClosed struct {
 
 func (e *FileClosed) Error() string { return "file stream closed: " + e.Reason }
 
-// OpenFile asks the device's Edge to start a file operation and waits (edgeproto.FileOpenTimeout
+// OpenFile asks the device's terminal Edge to start a file operation and waits (edgeproto.FileOpenTimeout
 // at most) for it to say it runs. No tunnel -> ErrNotConnected; the Edge refused -> *FileClosed;
 // no answer in time -> context.DeadlineExceeded.
 func (m *Module) OpenFile(ctx context.Context, deviceID int64, open edgeproto.FileOpen) (FileStream, edgeproto.FileOpened, error) {
-	return m.hub.openFile(ctx, deviceID, open)
+	agentID, err := m.agentFor(ctx, deviceID, edgeproto.TypeFileOpen, nil)
+	if err != nil {
+		return nil, edgeproto.FileOpened{}, err
+	}
+	return m.hub.openFile(ctx, agentID, open)
 }

@@ -114,11 +114,20 @@ const (
 
 // HostFacts are what the machine is. They change rarely, so they are sent on connect and every FactsInterval.
 type HostFacts struct {
-	Hostname        string      `json:"hostname"`
-	EdgeRuntime     string      `json:"edge_runtime,omitempty"` // how the Edge itself is deployed
-	OS              string      `json:"os"`                     // "linux", "windows", ...
-	Platform        string      `json:"platform"`               // "ubuntu", "rocky", "alpine", ...
-	PlatformVersion string      `json:"platform_version"`       // "24.04"
+	Hostname    string `json:"hostname"`
+	EdgeRuntime string `json:"edge_runtime,omitempty"` // how the Edge itself is deployed
+	// MachineID is the machine's /etc/machine-id (32 lowercase hex digits). The DaemonSet Edge
+	// reads the node's file, not its container's, so both Edges of one machine report the same
+	// value. Empty when the machine has none or it cannot be read. The platform folds the Edges of
+	// one machine into one device by it.
+	MachineID string `json:"machine_id,omitempty"`
+	// BootID is the kernel's /proc/sys/kernel/random/boot_id. It is the same inside and outside
+	// containers and changes on every boot, so two live Edges with one MachineID and different
+	// BootIDs are two machines cloned from one image. Empty when unreadable.
+	BootID          string      `json:"boot_id,omitempty"`
+	OS              string      `json:"os"`               // "linux", "windows", ...
+	Platform        string      `json:"platform"`         // "ubuntu", "rocky", "alpine", ...
+	PlatformVersion string      `json:"platform_version"` // "24.04"
 	KernelVersion   string      `json:"kernel_version"`
 	Arch            string      `json:"arch"` // "x86_64", "aarch64"
 	CPUModel        string      `json:"cpu_model"`

@@ -2,6 +2,7 @@ package devices
 
 import (
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -21,20 +22,33 @@ type Device struct {
 	Health   string   `json:"health"` // "ok", "warn" or "offline"
 	Warnings []string `json:"warnings"`
 	// WarningCodes names the same readings as Warnings ("cpu", "memory", "disk"), for the console to word.
-	WarningCodes []string            `json:"warning_codes"`
-	PrimaryIP    string              `json:"primary_ip"`
-	EdgeRuntime  string              `json:"edge_runtime"`
-	EdgeVersion  string              `json:"edge_version"`
-	EdgeLink     *Link               `json:"edge_link,omitempty"`
-	EnrolledAt   time.Time           `json:"enrolled_at"`
-	LastSeenAt   *time.Time          `json:"last_seen_at"` // nil until the first tunnel frame
-	Facts        edgeproto.HostFacts `json:"facts"`
+	WarningCodes []string `json:"warning_codes"`
+	PrimaryIP    string   `json:"primary_ip"`
+	// EdgeRuntime is how the Edge doing the host layer runs (agents.go): "host" when the machine has
+	// the host Edge, otherwise "k8s".
+	EdgeRuntime string `json:"edge_runtime"`
+	// EdgeRuntimes lists the runtimes of all the device's Edges, "host" before "k8s": ["host", "k8s"]
+	// for a machine running both.
+	EdgeRuntimes []string `json:"edge_runtimes"`
+	// Agents are the device's Edges with their state and what each is routed (agents.go).
+	Agents []Agent `json:"agents"`
+	// MachineConflict means another device reports the same machine ID but is a different machine,
+	// typically cloned from one image; neither is merged until one regenerates /etc/machine-id.
+	MachineConflict bool   `json:"machine_conflict"`
+	EdgeVersion     string `json:"edge_version"`
+	// EdgeLink is the host layer Edge's link.
+	EdgeLink   *Link               `json:"edge_link,omitempty"`
+	EnrolledAt time.Time           `json:"enrolled_at"`
+	LastSeenAt *time.Time          `json:"last_seen_at"` // nil until the first tunnel frame
+	Facts      edgeproto.HostFacts `json:"facts"`
 	// Metrics is the last snapshot; it is kept for an offline device, so check Status before trusting it as current.
 	Metrics *edgeproto.Metrics `json:"metrics"`
 }
 
 // present builds the console view of a row. Whether the device is online was decided by the database.
 func present(r row) Device {
+	r.Facts.MachineID = machineIDPrefix(r.Facts.MachineID)
+	r.Facts.BootID = ""
 	d := Device{
 		ID: r.ID, Name: r.Name, EdgeRuntime: reportedRuntime(r.Facts), EdgeVersion: r.EdgeVersion, EnrolledAt: r.EnrolledAt, LastSeenAt: r.LastSeenAt,
 		Facts: r.Facts, Metrics: r.Metrics, PrimaryIP: primaryIP(r.Facts.Interfaces), Warnings: []string{}, WarningCodes: []string{},
@@ -59,6 +73,45 @@ func present(r row) Device {
 		}
 	}
 	return d
+}
+
+// presentWithAgents is present plus the device's Edges.
+func (m *Module) presentWithAgents(r row, agents []agentRow) Device {
+	d := present(r)
+	d.Agents = m.presentAgents(agents)
+	d.EdgeRuntimes = edgeRuntimes(agents)
+	d.MachineConflict = r.MachineConflict
+	for _, a := range d.Agents {
+		if slices.Contains(a.Capabilities, CapabilityHost) {
+			d.EdgeLink = a.EdgeLink
+			break
+		}
+	}
+	return d
+}
+
+func machineIDPrefix(id string) string { return id[:min(8, len(id))] }
+
+// edgeRuntimes lists the distinct known runtimes of agents, "host" first.
+func edgeRuntimes(agents []agentRow) []string {
+	out := []string{}
+	for _, runtime := range []string{edgeproto.EdgeRuntimeHost, edgeproto.EdgeRuntimeK8s} {
+		for _, a := range agents {
+			if !a.PendingReplacement && a.Runtime == runtime {
+				out = append(out, runtime)
+				break
+			}
+		}
+	}
+	return out
+}
+
+func deviceIDs(rows []row) []int64 {
+	ids := make([]int64, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	return ids
 }
 
 func reportedRuntime(facts edgeproto.HostFacts) string {

@@ -6,6 +6,37 @@
     "k8s": "Kubernetes Edge",
     "unknown": "Edge 執行形態未知"
   },
+  "edgeAgents": {
+    "title": "Edge",
+    "oneDevice": "一台裝置 · {{runtimes}}",
+    "join": " + ",
+    "runtime": {
+      "host": "主機版",
+      "k8s": "K8s 版",
+      "unknown": "未知形態"
+    },
+    "layer": {
+      "host": "主機層",
+      "cluster": "叢集層"
+    },
+    "capability": {
+      "host": "主機採集",
+      "terminal": "終端",
+      "action": "動作",
+      "skill": "技能工具",
+      "containers": "容器",
+      "kube": "K8s 物件"
+    },
+    "standby": "待命",
+    "fallback": "主機版離線，唯讀採集暫由 K8s 版接替",
+    "machineConflict": "另一台裝置報了相同的機器標識，可能是同一映像克隆的機器，兩台分開顯示",
+    "machineConflictHint": "在其中一台重新生成 /etc/machine-id 後自動解除",
+    "split": "拆成獨立裝置",
+    "splitConfirm": "把這個 Edge 拆成一台獨立裝置？之後不再自動合併。",
+    "remove": "移除這個 Edge",
+    "removeConfirm": "移除後它的憑據作廢，分工交給同一台裝置的其他 Edge。",
+    "lastAgent": "這是裝置唯一的 Edge，請直接移除裝置"
+  },
   "containers": {
     "title": "容器",
     "loading": "正在讀取容器",

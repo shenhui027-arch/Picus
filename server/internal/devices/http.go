@@ -62,6 +62,12 @@ func (m *Module) OnRemove(hook func(ctx context.Context, tx pgx.Tx, actor string
 	m.store.onRemove = append(m.store.onRemove, hook)
 }
 
+// OnMerge registers a hook that runs inside the transaction folding device from into device into,
+// when two devices turn out to be one machine (mergeDevices). Register at startup, before serving.
+func (m *Module) OnMerge(hook func(ctx context.Context, tx pgx.Tx, actor string, from, into int64) error) {
+	m.store.onMerge = append(m.store.onMerge, hook)
+}
+
 // Listening is called once the platform accepts connections. Edges get the grace period from then
 // on to reconnect before those that stay away are recorded offline (hub.sweepOffline); counting
 // from New would eat into it with whatever start-up does in between.
@@ -76,6 +82,9 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.HandleInternal("GET /api/v1/devices/disk-usage", "viewer", m.diskUsage)
 	r.Handle("GET /api/v1/devices/{id}", "viewer", m.get)
 	r.Handle("DELETE /api/v1/devices/{id}", "admin", m.remove)
+	r.Handle("DELETE /api/v1/devices/{id}/agents/{agent}", "admin", m.removeAgent)
+	r.Handle("POST /api/v1/devices/{id}/agents/{agent}/split", "admin", m.splitAgent)
+	r.Handle("POST /api/v1/devices/{id}/agents/{agent}/approve", "admin", m.approveAgent)
 	r.Handle("POST /api/v1/devices/enrollment-tokens", "admin", m.createToken)
 	r.Handle("GET /api/v1/devices/enrollment-tokens", "admin", m.activeTokens)
 	r.Handle("DELETE /api/v1/devices/enrollment-tokens/{id}", "admin", m.revokeToken)
@@ -87,14 +96,28 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.HandlePublic("GET /api/v1/devices/edge/download/{arch}", m.download)
 }
 
-// Call sends a request to a device's Edge over its tunnel and returns the result. It is the path
-// later milestones use for read-only checks and approved commands.
+// Call sends a request to the device's Edge that carries the method's capability (agents.go) and
+// returns the result. It is the path for read-only checks and approved commands.
 func (m *Module) Call(ctx context.Context, deviceID int64, method string, params any) (json.RawMessage, error) {
-	return m.hub.call(ctx, deviceID, method, params)
+	if method == edgeproto.MethodTopologyObserve {
+		return m.observe(ctx, deviceID)
+	}
+	agentID, err := m.agentFor(ctx, deviceID, method, params)
+	if err != nil {
+		return nil, err
+	}
+	return m.hub.call(ctx, agentID, method, params)
 }
 
-// Link returns the current tunnel's negotiation result after hello.
-func (m *Module) Link(deviceID int64) (Link, bool) { return m.hub.link(deviceID) }
+// Link returns the negotiation result of the device's host layer Edge, after hello.
+func (m *Module) Link(ctx context.Context, deviceID int64) (Link, bool) {
+	byDevice, err := m.store.agentsOf(ctx, deviceID)
+	if err != nil {
+		return Link{}, false
+	}
+	owner := assignCapabilities(byDevice[deviceID])[CapabilityHost]
+	return m.hub.link(owner)
+}
 
 // Stop implements httpapi.Stopper: it ends every tunnel.
 func (m *Module) Stop(ctx context.Context) { m.hub.stop(ctx) }
@@ -105,13 +128,14 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	agents, err := m.store.agentsOf(r.Context(), deviceIDs(rows)...)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
 	items := make([]Device, 0, len(rows))
 	for _, row := range rows {
-		item := present(row)
-		if link, ok := m.Link(item.ID); ok {
-			item.EdgeLink = &link
-		}
-		items = append(items, item)
+		items = append(items, m.presentWithAgents(row, agents[row.ID]))
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "now": now, "recommended_edge": m.hub.recommendedEdge})
 }
@@ -130,10 +154,12 @@ func (m *Module) get(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	item := present(row)
-	if link, ok := m.Link(id); ok {
-		item.EdgeLink = &link
+	agents, err := m.store.agentsOf(r.Context(), id)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
 	}
+	item := m.presentWithAgents(row, agents[id])
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"device": item, "now": row.now, "recommended_edge": m.hub.recommendedEdge})
 }
 
@@ -142,7 +168,7 @@ func (m *Module) remove(w http.ResponseWriter, r *http.Request, user auth.User) 
 	if !ok {
 		return
 	}
-	err := m.store.remove(r.Context(), id, user.Username)
+	agents, err := m.store.remove(r.Context(), id, user.Username)
 	if errors.Is(err, ErrNotFound) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "devices.not_found", "设备不存在，可能已被移除")
 		return
@@ -151,8 +177,77 @@ func (m *Module) remove(w http.ResponseWriter, r *http.Request, user auth.User) 
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	m.hub.disconnect(id)
+	for _, agentID := range agents {
+		m.hub.disconnect(agentID)
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// removeAgent removes one Edge of a device; the device's other Edges take over its capabilities.
+func (m *Module) removeAgent(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, agentID, ok := agentPath(w, r)
+	if !ok {
+		return
+	}
+	if err := m.store.removeAgent(r.Context(), user.Username, id, agentID); m.agentChangeFailed(w, r, err) {
+		return
+	}
+	m.hub.disconnect(agentID)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// splitAgent makes one Edge of a device a device of its own, for two machines merged by mistake.
+func (m *Module) splitAgent(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, agentID, ok := agentPath(w, r)
+	if !ok {
+		return
+	}
+	newID, err := m.store.splitAgent(r.Context(), user.Username, id, agentID)
+	if m.agentChangeFailed(w, r, err) {
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusCreated, map[string]any{"device_id": newID})
+}
+
+// approveAgent activates the pending Edge and closes the connections it replaced.
+func (m *Module) approveAgent(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, agentID, ok := agentPath(w, r)
+	if !ok {
+		return
+	}
+	replaced, err := m.store.approveAgent(r.Context(), user.Username, id, agentID)
+	if m.agentChangeFailed(w, r, err) {
+		return
+	}
+	for _, old := range replaced {
+		m.hub.disconnect(old)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// agentChangeFailed answers a failed removeAgent or splitAgent and reports whether there was a failure.
+func (m *Module) agentChangeFailed(w http.ResponseWriter, r *http.Request, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, ErrNotFound):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "devices.agent_not_found", "这台设备上没有这个 Edge")
+	case errors.Is(err, errLastAgent):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "devices.last_agent", "这是设备唯一的 Edge，请直接移除设备")
+	case errors.Is(err, errPendingReplacement), errors.Is(err, errReplacementChanged):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "devices.replacement_conflict", "此 Edge 正在等待替换确认，仍与设备匹配时才可确认")
+	default:
+		httpapi.Fail(m.log, w, r, err)
+	}
+	return true
+}
+
+func agentPath(w http.ResponseWriter, r *http.Request) (deviceID, agentID int64, ok bool) {
+	if deviceID, ok = pathID(w, r); !ok {
+		return 0, 0, false
+	}
+	agentID, ok = httpapi.PathID(w, r, "agent", "devices.agent_not_found", "这台设备上没有这个 Edge")
+	return deviceID, agentID, ok
 }
 
 // A token that enrolls several machines is a key anyone holding it can use until it expires, so
@@ -227,6 +322,7 @@ func (m *Module) enroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body.Facts.Hostname = cleanHostname(body.Facts.Hostname)
+	cleanMachineIdentity(&body.Facts)
 	if body.Token == "" || body.Facts.Hostname == "" {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "devices.enrollment_incomplete", "缺少接入令牌或主机名")
 		return
@@ -251,7 +347,7 @@ func (m *Module) tunnel(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "devices.credential_missing", "缺少 Edge 凭据")
 		return
 	}
-	deviceID, name, err := m.store.deviceByCredential(r.Context(), credential)
+	agentID, deviceID, name, err := m.store.agentByCredential(r.Context(), credential)
 	if errors.Is(err, ErrRevokedCredential) {
 		w.Header().Set(edgeproto.RevokedHeader, "1")
 		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "devices.credential_revoked", "Edge 凭据已作废：设备已被移除，请重新接入")
@@ -270,12 +366,12 @@ func (m *Module) tunnel(w http.ResponseWriter, r *http.Request) {
 	// a browser page on another site that tried to open this socket would be refused.
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
-		m.log.Warn("edge tunnel upgrade failed", "device", deviceID, "error", err)
+		m.log.Warn("edge tunnel upgrade failed", "device", deviceID, "agent", agentID, "error", err)
 		return
 	}
-	m.log.Info("edge connected", "device", deviceID, "name", name, "from", remoteHost(r))
-	m.hub.serve(r.Context(), deviceID, conn)
-	m.log.Info("edge disconnected", "device", deviceID, "name", name)
+	m.log.Info("edge connected", "device", deviceID, "agent", agentID, "name", name, "from", remoteHost(r))
+	m.hub.serve(r.Context(), agentID, conn)
+	m.log.Info("edge disconnected", "device", deviceID, "agent", agentID, "name", name)
 }
 
 func (m *Module) installScript(w http.ResponseWriter, _ *http.Request) {

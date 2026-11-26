@@ -12,9 +12,13 @@ func (m *Module) Devices(ctx context.Context) ([]Device, error) {
 	if err != nil {
 		return nil, err
 	}
+	agents, err := m.store.agentsOf(ctx, deviceIDs(rows)...)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Device, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, present(r))
+		out = append(out, m.presentWithAgents(r, agents[r.ID]))
 	}
 	return out, nil
 }

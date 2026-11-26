@@ -37,6 +37,8 @@ func CollectFacts(ctx context.Context) (edgeproto.HostFacts, error) {
 	if os.Getenv("PICUS_EDGE_RUNTIME") == edgeproto.EdgeRuntimeK8s || os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
 		f.EdgeRuntime = edgeproto.EdgeRuntimeK8s
 	}
+	f.MachineID = readMachineID(f.EdgeRuntime)
+	f.BootID = edgeproto.NormalizeBootID(readBootID())
 	f.OS = info.OS
 	f.Platform = info.Platform
 	f.PlatformVersion = info.PlatformVersion

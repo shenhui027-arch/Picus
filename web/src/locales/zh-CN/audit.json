@@ -239,7 +239,12 @@
     "change_skill_publish": "发布变更技能",
     "change_skill_archive": "归档变更技能",
     "change_skill_view": "查看变更技能",
-    "skills_install_from_change": "安装来自变更的技能"
+    "skills_install_from_change": "安装来自变更的技能",
+    "device_merge": "合并同机设备",
+    "device_split": "拆分设备",
+    "device_agent_approve": "确认顶替的 Edge",
+    "device_agent_reject": "拒绝顶替的 Edge",
+    "device_agent_remove": "移除设备上的 Edge"
   },
   "errors": {
     "invalid_time": "时间范围不合法"

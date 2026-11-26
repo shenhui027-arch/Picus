@@ -31,6 +31,11 @@ func TestEdgeHistory(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM devices WHERE id = $1`, id) })
 
+	var agentID int64
+	if err := pool.QueryRow(ctx, "INSERT INTO edge_agents (device_id) VALUES ($1) RETURNING id", id).Scan(&agentID); err != nil {
+		t.Fatal(err)
+	}
+
 	s := &store{pool: pool}
 	h := newHub(s, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	h.offlineGrace = 300 * time.Millisecond
@@ -40,7 +45,7 @@ func TestEdgeHistory(t *testing.T) {
 		if err != nil {
 			return
 		}
-		h.serve(r.Context(), id, conn)
+		h.serve(r.Context(), agentID, conn)
 	}))
 	t.Cleanup(srv.Close)
 
@@ -137,4 +142,9 @@ func TestSweepClosesHistoryLeftOnline(t *testing.T) {
 	if len(events) != 2 || events[0].Kind != "offline" {
 		t.Fatalf("events = %+v, want offline after online", events)
 	}
+}
+
+// SetOfflineGraceForTest shortens the disconnect grace for the HTTP tunnel tests.
+func SetOfflineGraceForTest(m *Module, grace time.Duration) {
+	m.hub.offlineGrace = grace
 }
