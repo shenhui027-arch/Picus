@@ -384,11 +384,19 @@ export function TimeSeriesChart({
                     hidden ? 'opacity-35 line-through' : ''
                   } ${series.length > 1 ? 'cursor-pointer' : 'cursor-default'}`}
                 >
-                  <span
-                    aria-hidden
-                    className="h-2 w-3.5 shrink-0 rounded-sm"
-                    style={{ background: swatch }}
-                  />
+                  {s.dash ? (
+                    <span
+                      aria-hidden
+                      className="h-0 w-3.5 shrink-0 border-t-2 border-dashed"
+                      style={{ borderColor: swatch }}
+                    />
+                  ) : (
+                    <span
+                      aria-hidden
+                      className="h-2 w-3.5 shrink-0 rounded-sm"
+                      style={{ background: swatch }}
+                    />
+                  )}
                   <span className="truncate" title={s.name}>{s.name}</span>
                   {safeHover !== null && !hidden && (
                     <span className="shrink-0 font-medium tabular-nums text-fg">

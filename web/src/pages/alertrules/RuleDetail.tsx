@@ -4,11 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { incidentTitle } from '../incidents/parts';
 import { Link } from 'react-router';
 import { useCatalogEntry } from '../../lib/catalog';
-import { Ago, Badge, Button, Drawer, Switch } from '../../ui';
+import { Ago, Badge, Button, Drawer, Switch, Tooltip } from '../../ui';
 import { EntryMenu, restoreTarget, SourceBadge } from '../../ui/catalog';
 import { useTimezone } from '../incidents/time';
-import { isUnsaved, rulesDir, type Rule, type RuleDelivery, type RuleValue } from './api';
-import { LevelLabel, SourceLabel, StatePill, useRuleFields } from './parts';
+import { AnomalyParamsCard } from './AnomalyParamsCard';
+import { isAnomaly, isUnsaved, ruleMetricsHref, rulesDir, type Rule, type RuleDelivery, type RuleValue } from './api';
+import { AnomalyCategoryBadge, AnomalyFormBadge, LevelLabel, SourceLabel, StatePill, useRuleFields } from './parts';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -34,10 +35,11 @@ function Pairs({ pairs }: { pairs: Record<string, string> }) {
 }
 
 /** One rule in full: the facts the table has no room for, and the actions that fit the rule's source. */
-export function RuleDetail({ open, rule, canWrite, delivery, toggling, onClose, onEdit, onCopy, onToggle, onDelete }: {
+export function RuleDetail({ open, rule, canWrite, canToggleAnomaly, delivery, toggling, onClose, onEdit, onCopy, onToggle, onDelete }: {
   open: boolean;
   rule: Rule | null;
   canWrite: boolean;
+  canToggleAnomaly: boolean;
   delivery: RuleDelivery['mode'] | undefined;
   /** The value being saved while a switch is in flight; undefined when idle. */
   toggling: boolean | undefined;
@@ -52,6 +54,7 @@ export function RuleDetail({ open, rule, canWrite, delivery, toggling, onClose, 
   const switchID = useId();
   // A rule the catalog does not know can only be looked at.
   const custom = rule?.source === 'custom' && !isUnsaved(rule);
+  const anomaly = rule && isAnomaly(rule) ? rule.anomaly : null;
   const fields = useRuleFields();
   const entry = useCatalogEntry<RuleValue>(rulesDir, open && custom ? rule.name : null);
   // Only a rule the console created can be deleted; one from a server file is restored from the menu.
@@ -61,13 +64,22 @@ export function RuleDetail({ open, rule, canWrite, delivery, toggling, onClose, 
     <Drawer
       open={open}
       onClose={onClose}
-      title={rule?.name ?? ''}
+      title={
+        rule ? (
+          <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span>{rule.name}</span>
+            {anomaly?.title && <span className="text-[13px] font-normal text-muted">{anomaly.title}</span>}
+          </span>
+        ) : ''
+      }
       actions={custom && entry.data ? <EntryMenu dir={rulesDir} entry={entry.data} title={rule.name} fields={fields} /> : undefined}
       meta={rule && (
         <div className="flex flex-wrap items-center gap-2">
           <StatePill rule={rule} delivery={delivery} />
           <LevelLabel rule={rule} />
           <SourceLabel rule={rule} />
+          {anomaly && <AnomalyCategoryBadge category={anomaly.category} />}
+          {anomaly && <AnomalyFormBadge form={anomaly.form} family={anomaly.family} />}
           {rule.catalog_source && <SourceBadge source={rule.catalog_source} />}
           {rule.state !== 'firing' && rule.pending_count > 0 && <Badge tone="warn">{t('detail.pending', { count: rule.pending_count })}</Badge>}
         </div>
@@ -80,9 +92,17 @@ export function RuleDetail({ open, rule, canWrite, delivery, toggling, onClose, 
               <label htmlFor={switchID} className="cursor-pointer select-none text-[13px]">{t('detail.enabled')}</label>
             </span>
           )}
+          {anomaly && (
+            <Tooltip content={t('anomaly.toggleHint')}>
+              <span tabIndex={canToggleAnomaly ? undefined : 0} className="inline-flex items-center gap-2 rounded [&>button:disabled]:pointer-events-none">
+                <Switch id={switchID} checked={toggling ?? rule.enabled} disabled={!canToggleAnomaly || toggling !== undefined} onCheckedChange={enabled => onToggle(rule, enabled)} />
+                <label htmlFor={switchID} className={canToggleAnomaly ? 'cursor-pointer select-none text-[13px]' : 'cursor-not-allowed select-none text-[13px] text-muted'}>{t('detail.enabled')}</label>
+              </span>
+            </Tooltip>
+          )}
           <span className="flex-1" />
           <Link
-            to={`/explore?tab=metrics&query=${encodeURIComponent(rule.expr)}`}
+            to={ruleMetricsHref(rule)}
             className="motion-fast inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-3 text-[13px] font-medium text-fg transition-[background-color,transform] hover:bg-panel-2 active:scale-[0.98]"
           >
             <LineChart size={15} aria-hidden />{t('actions.viewInMetrics')}
@@ -99,6 +119,12 @@ export function RuleDetail({ open, rule, canWrite, delivery, toggling, onClose, 
     >
       {rule && (
         <div key={rule.key} className="ui-swap">
+          {anomaly && (
+            <div className="border-b border-panel-2 px-5 py-4">
+              <AnomalyParamsCard anomaly={anomaly} duration={rule.for} />
+            </div>
+          )}
+
           <Section title={t('detail.expr')}>
             <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-code-bg px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">{rule.expr}</pre>
             <div className="mt-1 flex items-baseline gap-2 text-[13px]">
@@ -156,7 +182,7 @@ export function RuleDetail({ open, rule, canWrite, delivery, toggling, onClose, 
             </dl>
           </Section>
 
-          {custom && (
+          {(custom || (!!anomaly && (!!rule.updated_at || !!rule.updated_by))) && (
             <Section title={t('detail.updated')}>
               <div className="flex flex-wrap items-center gap-x-2 text-[13px]">
                 {rule.updated_by && <span>{rule.updated_by}</span>}

@@ -16,7 +16,7 @@ export function StatePill({ rule, delivery }: { rule: Pick<Rule, 'state' | 'firi
   const { t } = useTranslation('alertrules');
   const label = t(`state.${rule.state}`);
   const pill = <StatusPill tone={stateTone[rule.state]}>{rule.state === 'firing' && rule.firing_count > 0 ? `${label} · ${rule.firing_count}` : label}</StatusPill>;
-  if (rule.state !== 'unknown' || rule.source !== 'custom') return pill;
+  if (rule.state !== 'unknown' || (rule.source !== 'custom' && rule.source !== 'anomaly')) return pill;
   // A saved rule not loaded yet: the bundled Prometheus reloads at once, a ruler takes a moment, a file waits for whoever deploys it.
   const hint = t(delivery === 'file' ? 'stateHint.file' : delivery === 'ruler' ? 'stateHint.ruler' : 'stateHint.unloaded');
   return <Tooltip content={hint}><span tabIndex={0} className="inline-flex rounded-sm">{pill}</span></Tooltip>;
@@ -38,7 +38,8 @@ export function LevelLabel({ rule }: { rule: Pick<Rule, 'severity' | 'incident_s
 
 export function SourceLabel({ rule }: { rule: Pick<Rule, 'source' | 'catalog_source'> }) {
   const { t } = useTranslation('alertrules');
-  const badge = <Badge tone={rule.source === 'custom' ? 'accent' : 'neutral'}>{t(`source.${rule.source}`)}</Badge>;
+  const tone: Tone = rule.source === 'custom' ? 'accent' : rule.source === 'anomaly' ? 'info' : 'neutral';
+  const badge = <Badge tone={tone}>{t(`source.${rule.source}`)}</Badge>;
   if (!isUnsaved(rule)) return badge;
   return (
     <span className="inline-flex items-center gap-1.5">
@@ -46,6 +47,19 @@ export function SourceLabel({ rule }: { rule: Pick<Rule, 'source' | 'catalog_sou
       <Tooltip content={t('unsaved.hint')}><span tabIndex={0} className="inline-flex rounded-sm"><Badge tone="warn">{t('unsaved.label')}</Badge></span></Tooltip>
     </span>
   );
+}
+
+/** Category badge for an anomaly detection rule (latency, error_rate, saturation, backlog). */
+export function AnomalyCategoryBadge({ category }: { category: string }) {
+  const { t } = useTranslation('alertrules');
+  return <Badge tone="info">{t(`anomaly.category.${category}`, { defaultValue: category })}</Badge>;
+}
+
+/** Runtime form badge for an anomaly detection rule (service, host, container, pod, process, component). */
+export function AnomalyFormBadge({ form, family }: { form: string; family?: string }) {
+  const { t } = useTranslation('alertrules');
+  const label = t(`anomaly.form.${form}`, { defaultValue: form });
+  return <Badge tone="neutral">{family ? `${label} · ${family}` : label}</Badge>;
 }
 
 /** A warning mark for a rule Prometheus failed to evaluate; the error is on hover. */

@@ -181,7 +181,7 @@
     "badge": "Anomaly",
     "params": "Detection parameters",
     "readonly": "Parameters are kept in the Anomaly profiles and Anomaly rules catalogs; read-only here",
-    "editInCatalog": "Adjust in catalog",
+    "editInCatalog": "Tune parameters in the site catalog:",
     "toggleHint": "When disabled, this rule's recording rules and alert are no longer delivered",
     "category": {
       "latency": "Latency",
