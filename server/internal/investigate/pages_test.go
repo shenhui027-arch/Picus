@@ -136,7 +136,9 @@ func TestReportPageAlertValue(t *testing.T) {
 			}
 			if got.LabelKey != tc.label || got.LabelParams["at"] != tc.at.Format(time.RFC3339Nano) ||
 				got.LabelParams["metric"] != " · "+metric || got.Value != tc.value || got.Unit != tc.unit ||
-				threshold.Value != tc.threshold || threshold.Unit != tc.unit {
+				threshold.Value != tc.threshold || threshold.Unit != tc.unit || got.Compare == nil ||
+				got.Compare.Kind != "threshold" || got.Compare.Value != tc.threshold || got.Compare.Unit != tc.unit ||
+				got.Compare.Delta != tc.value-tc.threshold {
 				t.Fatalf("cover value = %+v, threshold = %+v", got, threshold)
 			}
 			return

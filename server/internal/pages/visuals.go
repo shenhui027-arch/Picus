@@ -487,6 +487,7 @@ func (r *resolver) chart(b Block, s Source, data map[string]any, metrics *[]char
 	if b.Orientation != "" {
 		out["orientation"] = b.Orientation
 	}
+	var threshold ResolvedField
 	if b.ThresholdRef != nil {
 		f := *b.ThresholdRef
 		f.Unit = cmp.Or(f.Unit, b.Unit)
@@ -499,6 +500,7 @@ func (r *resolver) chart(b Block, s Source, data map[string]any, metrics *[]char
 				return nil, false, "", Issue{Code: "pick_incompatible", Hint: "threshold must be numeric"}
 			}
 		}
+		threshold = field
 		out["threshold"] = field
 	}
 	state, clipped := "missing", false
@@ -528,7 +530,7 @@ func (r *resolver) chart(b Block, s Source, data map[string]any, metrics *[]char
 		leftUnit := b.Unit
 		if b.ChartStats {
 			distinguishReportLines(primary)
-			leftUnit = reportLineGroup(primary, b.Ref, b.Unit, metrics)
+			leftUnit = reportLineGroup(primary, b.Ref, b.Unit, threshold, metrics)
 			out["unit"] = leftUnit
 		}
 		series := make([]map[string]any, 0, len(primary))
@@ -556,7 +558,7 @@ func (r *resolver) chart(b Block, s Source, data map[string]any, metrics *[]char
 			rightUnit := other.Unit
 			if b.ChartStats {
 				distinguishReportLines(lines)
-				rightUnit = reportLineGroup(lines, other.Ref, other.Unit, metrics)
+				rightUnit = reportLineGroup(lines, other.Ref, other.Unit, ResolvedField{}, metrics)
 			} else {
 				for _, row := range series {
 					row["label"] = str(row["label"]) + " (" + str(row["unit"]) + ")"
@@ -686,6 +688,7 @@ func (r *resolver) chart(b Block, s Source, data map[string]any, metrics *[]char
 			}
 			if metrics != nil {
 				field.LabelKey = "pages.metrics.current"
+				field.setCompare(map[string]ResolvedField{"threshold": threshold})
 				*metrics = append(*metrics, chartMetricGroup{label: observationLabel{key: "blocks.defaultTitle.stats"}, items: []ResolvedField{field}})
 			}
 		}

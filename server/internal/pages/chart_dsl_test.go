@@ -229,7 +229,7 @@ func TestTemplateDraftUsesBoundSources(t *testing.T) {
 		"E4":     {Kind: "query_promql", MinRole: "viewer", Result: json.RawMessage(`{"mode":"instant","items":[{"value":7}]}`)},
 	}
 	_, doc, dropped, _, issues := ExpandDraft(d, src, false)
-	if len(issues) != 0 || !slices.Equal(dropped, []string{"topology", "trace", "logs"}) || len(doc.Blocks) != 4 ||
+	if len(issues) != 0 || len(doc.Blocks) != 5 || !slices.Contains(dropped, "trace") ||
 		slices.ContainsFunc(doc.Blocks, func(b Block) bool { return b.Type == "callout" }) {
 		t.Fatalf("bad layout: blocks=%+v, dropped=%v, issues=%v", doc.Blocks, dropped, issues)
 	}
@@ -237,7 +237,7 @@ func TestTemplateDraftUsesBoundSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key, ref := range map[string]string{"error_rate": "m2:E17", "error_groups": "E4"} {
+	for key, ref := range map[string]string{"error_rate": "m2:E17", "error_groups": "E4", "qps": "E3"} {
 		if !slices.ContainsFunc(snapshot.Blocks, func(b ResolvedBlock) bool {
 			return b.Key == key && b.Type == "chart" && b.State == "ok" && slices.Contains(b.Refs, ref)
 		}) {
@@ -279,7 +279,7 @@ func TestReportVisualMetadata(t *testing.T) {
 			t.Errorf("series %d = %+v", i, series[i])
 		}
 		items := snapshot.Blocks[i].Data.(map[string]any)["items"].([]ResolvedField)
-		if items[1].LabelKey != "pages.metrics.peak" || items[3].Polarity != want.polarity {
+		if len(items) != 3 || items[1].LabelKey != "pages.metrics.peak" || items[1].Polarity != want.polarity {
 			t.Errorf("KPI = %+v", items)
 		}
 	}

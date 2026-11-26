@@ -3,6 +3,7 @@ package pages
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -40,26 +41,19 @@ func TestDraftPublishesSummaryAndModelTakeaway(t *testing.T) {
 
 func TestPresetLayouts(t *testing.T) {
 	want := map[string][]string{
-		"general-analysis":        {"callout", "stats", "chart/line", "evidence"},
-		"trend-comparison":        {"chart/line"},
-		"error-latency-dual-axis": {"chart/line"},
-		"top-n-ranking":           {"chart/bar"},
-		"distribution-heatmap":    {"chart/heatmap"},
-		"capacity-waterline":      {"chart/gauge", "chart/area"},
-		"before-after":            {"comparison", "evidence"},
-		"rca-investigation":       {"callout", "stats", "ranking", "timeline", "topology", "kv", "checklist", "evidence", "text", "checklist"},
-		"service-error-spike":     {"callout", "stats", "chart/line", "chart/bar", "topology", "waterfall", "log_excerpt"},
-		"latency-degradation":     {"stats", "chart/heatmap", "waterfall", "ranking", "action_list"},
-		"pod-oom-restart":         {"callout", "stats", "sparkline", "timeline", "kv", "action_list"},
-		"log-surge-analysis":      {"stats", "chart/stacked_bar", "ranking", "log_excerpt", "timeline"},
-		"daily-health-brief":      {"stats", "chart/bar", "chart/bar", "table"},
-		"scheduled-inspection":    {"scorecard", "stats", "chart/donut", "table", "checklist"},
-		"k8s-cluster-audit":       {"stats", "chart/bar", "table", "table", "checklist"},
-		"post-release-verify":     {"callout", "comparison", "sparkline", "sparkline", "log_excerpt", "checklist"},
-		"capacity-forecast":       {"chart/line", "chart/line", "chart/bar", "chart/bar"},
-		"middleware-health":       {"kv", "stats", "chart/gauge", "sparkline", "table", "checklist"},
-		"security-posture":        {"stats", "chart/donut", "table"},
-		"cert-and-dep-expiry":     {"callout", "stats", "chart/bar", "table", "action_list"},
+		"general-analysis":     {"callout", "stats", "chart/line", "evidence"},
+		"trend-comparison":     {"chart/line"},
+		"top-n-ranking":        {"chart/bar"},
+		"distribution-heatmap": {"chart/heatmap"},
+		"rca-investigation":    {"callout", "stats", "ranking", "timeline", "topology", "kv", "checklist", "evidence", "text", "checklist", "action_list", "stats"},
+		"service-health":       {"stats", "stats", "chart/line", "chart/line", "chart/line", "chart/bar", "topology", "waterfall", "ranking", "chart/heatmap", "log_excerpt", "action_list"},
+		"pod-oom-restart":      {"callout", "stats", "sparkline", "timeline", "kv", "action_list"},
+		"log-surge-analysis":   {"stats", "chart/stacked_bar", "ranking", "log_excerpt", "timeline"},
+		"daily-health-brief":   {"stats", "chart/bar", "chart/bar", "table"},
+		"scheduled-inspection": {"scorecard", "stats", "chart/donut", "table", "checklist"},
+		"post-release-verify":  {"callout", "comparison", "sparkline", "sparkline", "log_excerpt", "checklist", "evidence"},
+		"capacity-forecast":    {"chart/line", "chart/line", "chart/bar", "chart/bar", "chart/gauge", "chart/area"},
+		"security-posture":     {"stats", "chart/donut", "table"},
 	}
 	for _, preset := range Templates() {
 		expected, exists := want[preset.Key]
@@ -119,6 +113,82 @@ func TestPresetLayouts(t *testing.T) {
 	}
 }
 
+func TestTemplateLibraryCategoriesAndHistoricalKeys(t *testing.T) {
+	var groups []string
+	current := map[string]bool{}
+	for _, tpl := range Templates() {
+		groups = append(groups, tpl.Category)
+		current[tpl.Key] = true
+		if tpl.Hidden {
+			t.Errorf("listed a hidden template: %s", tpl.Key)
+		}
+	}
+	want := []string{"incident", "analysis", "periodic", "chart"}
+	if !slices.Equal(slices.Compact(groups), want) {
+		t.Fatalf("template groups: %v, want %v", groups, want)
+	}
+	for _, key := range []string{"k8s-cluster-audit", "middleware-health", "cert-and-dep-expiry"} {
+		tpl, ok := templateVersion(key, 1)
+		if !ok || !tpl.Hidden || tpl.Category != TemplateCategoryPeriodic || current[key] {
+			t.Errorf("hidden historical template %s: %+v", key, tpl)
+		}
+	}
+	for old, key := range map[string]string{
+		"service-error-spike": "service-health", "latency-degradation": "service-health",
+		"error-latency-dual-axis": "service-health", "before-after": "post-release-verify", "capacity-waterline": "capacity-forecast",
+	} {
+		tpl, ok := Template(old)
+		version, historical := templateVersion(old, 1)
+		if !ok || tpl.Key != key || MigrateTemplateKey(old) != key || MigrateTemplateKey(key) != key ||
+			current[old] || !current[key] || !historical || version.Key != old {
+			t.Errorf("merge %s → %s: current=%q historical=%q", old, key, tpl.Key, version.Key)
+		}
+	}
+	for _, key := range []string{"trend-comparison", "top-n-ranking", "distribution-heatmap"} {
+		tpl, ok := Template(key)
+		if !ok || tpl.Category != TemplateCategoryChart || !current[key] {
+			t.Errorf("chart template %s: %+v", key, tpl)
+		}
+	}
+}
+
+func TestTemplateSectionsCoverEachBlock(t *testing.T) {
+	for _, templates := range [][]PageTemplate{pageTemplates, briefTemplatesV1} {
+		for _, tpl := range templates {
+			if tpl.Category == TemplateCategoryChart {
+				if len(tpl.Sections) != 0 {
+					t.Errorf("chart template %q has sections", tpl.Key)
+				}
+				continue
+			}
+			remaining := make(map[string]bool, len(tpl.Blocks))
+			for _, block := range tpl.Blocks {
+				remaining[block.Key] = true
+			}
+			for i, section := range tpl.Sections {
+				if section.Number != strconv.Itoa(i+1) || !strings.HasPrefix(section.TitleKey, "doc.sections.") {
+					t.Errorf("%s v%d invalid section: %+v", tpl.Key, tpl.Version, section)
+				}
+				for _, key := range section.BlockKeys {
+					if !remaining[key] {
+						t.Errorf("%s v%d repeats or references an unknown block %q", tpl.Key, tpl.Version, key)
+					}
+					delete(remaining, key)
+				}
+			}
+			if len(remaining) > 0 {
+				t.Errorf("%s v%d blocks missing a section: %v", tpl.Key, tpl.Version, remaining)
+			}
+		}
+	}
+	tpl, _ := Template("service-health")
+	tpl.Sections[0].BlockKeys[0] = "changed"
+	again, _ := Template("service-health")
+	if again.Sections[0].BlockKeys[0] == "changed" {
+		t.Fatal("modifying a section changed the registry")
+	}
+}
+
 func TestArtifactChartsUseOnlyObservedData(t *testing.T) {
 	src := map[string]Source{
 		"E1": testSource("query_promql", `{"mode":"range","query":"sum(rate(traces_spanmetrics_calls_total{service=\"api\",status_code=\"STATUS_CODE_ERROR\"}[5m])) / sum(rate(traces_spanmetrics_calls_total{service=\"api\"}[5m]))","series":[{"samples":[[1000,0.02],[2000,null],[3000,0.03]]}]}`),
@@ -136,7 +206,7 @@ func TestArtifactChartsUseOnlyObservedData(t *testing.T) {
 		blocks   []string
 		contains []string
 	}{
-		{"error-latency-dual-axis", []string{"E2", "E1"}, []string{"signals-metrics-1", "signals-metrics-2", "signals", "evidence"}, []string{`"axis_units":["%","ms"]`, `"axis":1`, `[1000,2]`, `[1000,250]`, `[2000,null]`, `"unit":"pp"`}},
+		{"error-latency-dual-axis", []string{"E2", "E1"}, []string{"signals-metrics-1", "signals-metrics-2", "signals", "evidence"}, []string{`"axis_units":["%","ms"]`, `"axis":1`, `[1000,2]`, `[1000,250]`, `[2000,null]`}},
 		{"error-latency-dual-axis", []string{"E2"}, []string{"signals-metrics-1", "signals", "evidence"}, []string{`"unit":"ms"`, `[3000,300]`}},
 		{"distribution-heatmap", []string{"E1", "E3"}, []string{"heatmap-metrics-1", "heatmap", "evidence"}, []string{`"time_x":true`, `"value":7,"x":1000,"y":"≤ 0.5"`, `"value":14,"x":2000,"y":"≤ +Inf"`}},
 		{"capacity-waterline", []string{"E4", "E6", "E2"}, []string{"waterline-metrics-1", "trend-metrics-1", "waterline", "trend", "evidence"}, []string{`"kind":"gauge"`, `"original_value":0.85`, `"value":85`, `"kind":"area"`}},
@@ -146,7 +216,7 @@ func TestArtifactChartsUseOnlyObservedData(t *testing.T) {
 	} {
 		t.Run(tc.key+"/"+strings.Join(tc.refs, "_"), func(t *testing.T) {
 			key, doc, _, _, issues := ExpandDraft(Draft{TemplateKey: tc.key, Refs: tc.refs}, src, false)
-			if len(issues) > 0 || key != tc.key {
+			if len(issues) > 0 || key != MigrateTemplateKey(tc.key) {
 				t.Fatalf("wrong template: %q, %v", key, issues)
 			}
 			out, err := Resolve(doc, "zh-CN", src)
@@ -169,7 +239,7 @@ func TestArtifactChartsUseOnlyObservedData(t *testing.T) {
 					t.Errorf("missing %s in %s", want, wire)
 				}
 			}
-			if key == "error-latency-dual-axis" && len(tc.refs) == 2 {
+			if key == "service-health" && len(tc.refs) == 2 {
 				cover := makeCover(out.Blocks, key)
 				if !strings.Contains(string(cover[0].Data), `"axis":1`) || !strings.Contains(string(cover[0].Data), `[2000,null]`) {
 					t.Fatalf("thumbnail lost the second axis or filled its gaps: %s", cover[0].Data)
@@ -213,7 +283,7 @@ func TestArtifactChartKeepsZeroErrorRate(t *testing.T) {
 	for _, language := range []string{"zh-CN", "en"} {
 		t.Run(language, func(t *testing.T) {
 			key, doc, _, _, issues := ExpandDraft(Draft{Refs: []string{"E2", "E1"}, TemplateKey: GeneralAnalysisKey}, sources, false)
-			if len(issues) > 0 || key != "error-latency-dual-axis" {
+			if len(issues) > 0 || key != "service-health" {
 				t.Fatalf("expected dual-axis layout, got %q: %v", key, issues)
 			}
 			snapshot, err := Resolve(doc, language, sources)
@@ -239,7 +309,7 @@ func TestArtifactChartKeepsZeroErrorRate(t *testing.T) {
 }
 
 func TestAssistantTemplateUsesHTTPErrorRatioAndP99(t *testing.T) {
-	for _, key := range []string{"service-error-spike", "latency-degradation", "pod-oom-restart", "log-surge-analysis", "post-release-verify"} {
+	for _, key := range []string{"service-health", "pod-oom-restart", "log-surge-analysis", "post-release-verify"} {
 		if !strings.Contains(DraftTemplateCatalog(), key+" ") {
 			t.Errorf("conversation catalog is missing %s", key)
 		}

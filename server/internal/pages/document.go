@@ -17,6 +17,7 @@ import (
 
 const (
 	MaxDocumentBytes   = 16 * 1024
+	pageBlockLimit     = 12
 	MaxSnapshotBytes   = 256 * 1024
 	headerTitleLimit   = 80
 	headerSummaryLimit = 240
@@ -75,6 +76,7 @@ type Item struct {
 	BeforeRef string            `json:"before_ref,omitempty"`
 	AfterRef  string            `json:"after_ref,omitempty"`
 	Direction string            `json:"direction,omitempty"`
+	Compare   map[string]Field  `json:"compare,omitempty"`
 }
 
 type Pair struct {
@@ -266,7 +268,7 @@ var blockFields = map[string]string{
 }
 
 var itemFields = map[string]string{
-	"stats":       "label label_key ref pick series unit of",
+	"stats":       "label label_key ref pick series unit of compare",
 	"checklist":   "text label_key result refs",
 	"comparison":  "label label_key before_ref after_ref pick unit direction",
 	"action_list": "kind title refs command request_id",
@@ -446,6 +448,11 @@ func validateBlock(b Block, language string, report bool) error {
 			f := Field{Label: i.Label, LabelKey: i.LabelKey, Ref: i.Ref, Pick: i.Pick, Series: i.Series, Unit: i.Unit, Of: i.Of}
 			if (!present(i.Label) && i.LabelKey == "") || !validField(f, true) {
 				return bad("items", "each stat requires a label and a valid ref and pick")
+			}
+			for kind, ref := range i.Compare {
+				if !slices.Contains(kpiCompareOrder, kind) || !validField(ref, false) {
+					return bad("items.compare", "comparison requires a recognized kind and a scalar reference")
+				}
 			}
 		}
 	case "ranking":
@@ -651,7 +658,7 @@ func Validate(doc Document, language string) (Document, error) {
 	if len(header.Badges) > headerBadgeLimit {
 		return Document{}, Issue{At: "header.badges", Code: "schema_invalid", Hint: "use at most four badges"}
 	}
-	if !within(len(checked.Blocks), 1, 12) {
+	if !within(len(checked.Blocks), 1, pageBlockLimit) {
 		return Document{}, Issue{At: "blocks", Code: "schema_invalid", Hint: "page requires one to 12 blocks"}
 	}
 	report := slices.ContainsFunc(header.Refs, func(ref string) bool { return strings.HasPrefix(ref, "report:") })

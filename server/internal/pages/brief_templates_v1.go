@@ -3,7 +3,11 @@ package pages
 // Older coverage and forecast layouts can still be saved from retained version-1 pages.
 var briefTemplatesV1 = []PageTemplate{
 	{
-		Key: "daily-health-brief", Version: 1, Title: "每日健康简报",
+		Key: "daily-health-brief", Version: 1, Title: "每日健康简报", Category: TemplateCategoryPeriodic,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.incidentTrend", BlockKeys: []string{"score", "metrics", "incidents"}},
+			{Number: "2", TitleKey: "doc.sections.serviceHealth", BlockKeys: []string{"exceptions", "components"}},
+		},
 		Entrypoints: []string{"scheduled_workflow"},
 		Slots: []TemplateSlot{
 			required("health", "设备、K8s、服务与安全合格率", SlotSource{"health", "health"}),
@@ -22,7 +26,12 @@ var briefTemplatesV1 = []PageTemplate{
 		Cover: []string{"score", "metrics", "incidents", "exceptions"},
 	},
 	{
-		Key: "capacity-forecast", Version: 1, Title: "容量周报与磁盘写满预测",
+		Key: "capacity-forecast", Version: 1, Title: "容量周报与磁盘写满预测", Category: TemplateCategoryPeriodic,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.capacityRisks", BlockKeys: []string{"risk", "metrics", "mounts", "growth"}},
+			{Number: "2", TitleKey: "doc.sections.capacityTrends", BlockKeys: []string{"forecast"}},
+			{Number: "3", TitleKey: "doc.sections.actions", BlockKeys: []string{"actions"}},
+		},
 		Entrypoints: []string{"scheduled_workflow", "assistant"}, Skills: []string{"disk-growth"},
 		Slots: []TemplateSlot{
 			required("mounts", "挂载点水位", platform("rows")),
@@ -42,7 +51,12 @@ var briefTemplatesV1 = []PageTemplate{
 		Cover: []string{"metrics", "forecast", "mounts"},
 	},
 	{
-		Key: "security-posture", Version: 1, Title: "主机安全态势与合规周报",
+		Key: "security-posture", Version: 1, Title: "主机安全态势与合规周报", Category: TemplateCategoryPeriodic,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.securityProgress", BlockKeys: []string{"score", "severity", "comparison", "categories"}},
+			{Number: "2", TitleKey: "doc.sections.securityFindings", BlockKeys: []string{"findings"}},
+			{Number: "3", TitleKey: "doc.sections.securityHosts", BlockKeys: []string{"hosts"}},
+		},
 		Entrypoints: []string{"security_scan", "scheduled_workflow"},
 		Slots: []TemplateSlot{
 			required("coverage", "扫描覆盖与基线检查", SlotSource{"security", "security"}),

@@ -203,7 +203,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	ctx := r.Context()
 	var pageHistory pageHistoryContext
 	var selected *pages.PageTemplate
-	templateKey := strings.TrimSpace(opts.TemplateKey)
+	templateKey := pages.MigrateTemplateKey(strings.TrimSpace(opts.TemplateKey))
 	if templateKey != "" {
 		if m.pages == nil {
 			writePageIssues(w, http.StatusBadRequest, []pages.Issue{{At: "template_key", Code: "template_not_found"}})

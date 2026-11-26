@@ -115,6 +115,9 @@ func FromReport(r ReportPage, sources map[string]Source, lang string, peakIsWind
 	peak := Item{LabelKey: "pages.metrics.observed", Ref: r.ReportRef, Pick: "metric_peak"}
 	if r.Peak != nil {
 		peak.Unit = r.Peak.Unit
+		if r.Peak.Threshold != nil {
+			peak.Compare = map[string]Field{"threshold": {Ref: r.ReportRef, Pick: "metric_threshold", Unit: peak.Unit}}
+		}
 		peak.LabelKey = "pages.metrics.latest_alert_value"
 		if peakIsWindowMaximum {
 			peak.LabelKey = "pages.metrics.incident_peak"

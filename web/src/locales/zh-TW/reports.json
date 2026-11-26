@@ -117,6 +117,7 @@
       "general-analysis": "按引用順序取首組可繪時序。至少有兩個可核驗數值才顯示指標卡，最多四項。依據表收錄可用結果，無依據時直接用文字回答。",
       "trend-comparison": "取第一組時序，按來源標籤繪製最多三條同單位序列。單序列仍可繪製，無時序時轉通用分析。",
       "error-latency-dual-axis": "識別錯誤比例或百分比以及帶時間單位的延遲時序。錯誤率在左、延遲在右，只有一路時使用單軸。",
+      "service-health": "分別綁定請求量、錯誤率和延遲。錯誤分組使用即時查詢，延遲分佈使用保留 le 標籤的累計桶區間查詢。",
       "top-n-ranking": "取第一組有效分類或即時向量，按真實數值降序取前十項。分類資料缺失時轉通用分析。",
       "distribution-heatmap": "接受平台座標點或一組按 le 分桶的 PromQL 時序。桶按上界排列，保留累計值和空洞。資料不足時轉通用分析。",
       "capacity-waterline": "儀表只接收可確認的比例或百分比。面積圖取第一組時序並保留原單位，兩塊獨立降級。",
@@ -142,6 +143,7 @@
       "general-analysis": "通用分析",
       "trend-comparison": "趨勢對比",
       "error-latency-dual-axis": "錯誤率與延遲",
+      "service-health": "服務健康分析",
       "top-n-ranking": "TopN 排行",
       "distribution-heatmap": "分佈熱力圖",
       "capacity-waterline": "容量與水位",
@@ -164,6 +166,7 @@
       "general-analysis": "一頁彙總結論、指標、趨勢和依據",
       "trend-comparison": "對比同組同單位時序",
       "error-latency-dual-axis": "雙軸檢視錯誤率與延遲",
+      "service-health": "彙總服務請求量、錯誤率與延遲",
       "top-n-ranking": "按觀測值列出前十個分類",
       "distribution-heatmap": "檢視分佈座標或實際累計桶",
       "capacity-waterline": "檢視當前水位和容量歷史",
@@ -998,6 +1001,16 @@
       "middlewareDetails": "執行明細與會話",
       "certExpiry": "即將到期的證書與依賴",
       "keyFindings": "核心觀測與發現",
+      "requestsErrorsLatency": "請求量、錯誤率與延遲",
+      "restartRecords": "重啟記錄",
+      "inspectionFindings": "需要處理的巡檢項",
+      "serviceMemory": "服務記憶體水位",
+      "clusterEvents": "告警事件與系統檢查",
+      "middlewareChecks": "檢查清單與盲區",
+      "dependencyStatus": "依賴狀態",
+      "securityHosts": "按主機分佈",
+      "incidentToday": "今日事件",
+      "inspectionRecovered": "已恢復的巡檢項",
       "additionalContext": "補充說明"
     },
     "appendix": {
@@ -1065,6 +1078,12 @@
       "confidential": "機密",
       "restricted": "受限"
     }
+  },
+  "kpiCompare": {
+    "threshold": "閾值",
+    "baseline": "基線",
+    "previous": "上一週期",
+    "target": "目標值"
   },
   "deck": {
     "agendaTitle": "議程",

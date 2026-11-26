@@ -47,8 +47,11 @@ type TemplateSection struct {
 // mergedTemplateKeys maps keys merged away in §5.0 to the template that absorbed them. Saved
 // personal templates referring to an old key are migrated once; published snapshots are untouched.
 var mergedTemplateKeys = map[string]string{
-	// TODO(codex): fill from §5.0 (service-error-spike, latency-degradation, error-latency-dual-axis →
-	// service-health; before-after → post-release-verify; capacity-waterline → capacity-forecast).
+	"service-error-spike":     "service-health",
+	"latency-degradation":     "service-health",
+	"error-latency-dual-axis": "service-health",
+	"before-after":            "post-release-verify",
+	"capacity-waterline":      "capacity-forecast",
 }
 
 // MigrateTemplateKey returns the current key for a possibly merged one.
@@ -180,24 +183,25 @@ func (t PageTemplate) bind(bindings map[string]TemplateBinding, sources map[stri
 // Templates returns copies so a caller can adapt a layout without mutating the registry.
 func Templates() []PageTemplate {
 	out := make([]PageTemplate, 0, len(pageTemplates))
-	for _, t := range pageTemplates {
-		out = append(out, cloneTemplate(t))
+	for _, category := range []string{TemplateCategoryIncident, TemplateCategoryAnalysis, TemplateCategoryPeriodic, TemplateCategoryChart} {
+		for _, t := range pageTemplates {
+			if t.Category == category && !t.Hidden && MigrateTemplateKey(t.Key) == t.Key {
+				out = append(out, cloneTemplate(t))
+			}
+		}
 	}
 	return out
 }
 
 func Template(key string) (PageTemplate, bool) {
-	for _, t := range pageTemplates {
-		if t.Key == key {
-			return cloneTemplate(t), true
-		}
-	}
-	return PageTemplate{}, false
+	return templateVersion(MigrateTemplateKey(key), 0)
 }
 
 func templateVersion(key string, version int) (PageTemplate, bool) {
-	if t, ok := Template(key); ok && (version == 0 || version == t.Version) {
-		return t, true
+	for _, t := range pageTemplates {
+		if t.Key == key && (version == 0 || version == t.Version) {
+			return cloneTemplate(t), true
+		}
 	}
 	for _, t := range briefTemplatesV1 {
 		if t.Key == key && t.Version == version {
@@ -221,6 +225,10 @@ func cloneTemplate(t PageTemplate) PageTemplate {
 		t.Blocks[i].OptionalSlots = slices.Clone(t.Blocks[i].OptionalSlots)
 		t.Blocks[i].Columns = slices.Clone(t.Blocks[i].Columns)
 	}
+	t.Sections = slices.Clone(t.Sections)
+	for i := range t.Sections {
+		t.Sections[i].BlockKeys = slices.Clone(t.Sections[i].BlockKeys)
+	}
 	t.Example = true
 	return t
 }
@@ -238,7 +246,59 @@ func prom(pick string) SlotSource     { return SlotSource{"query_promql", pick} 
 
 var pageTemplates = append(artifactTemplates(), []PageTemplate{
 	{
-		Key: "rca-investigation", Version: 1, Title: "故障根因调查",
+		Key: "service-health", Version: 1, Title: "服务健康分析", Category: TemplateCategoryAnalysis,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.requestsErrorsLatency", BlockKeys: []string{"metrics", "quantiles", "qps", "signals", "error_rate"}},
+			{Number: "2", TitleKey: "doc.sections.errorDistribution", BlockKeys: []string{"error_groups"}},
+			{Number: "3", TitleKey: "doc.sections.latencyHotspots", BlockKeys: []string{"hotspots", "topology", "trace", "actions"}},
+			{Number: "4", TitleKey: "doc.sections.latencyDistribution", BlockKeys: []string{"distribution"}},
+			{Number: "5", TitleKey: "doc.sections.logEvidence", BlockKeys: []string{"logs"}},
+		},
+		AssistantEligible: true,
+		Entrypoints:       []string{"assistant", "alert_workflow"},
+		Skills:            []string{"service-error-rate", "service-latency"},
+		Notes:             "分别绑定请求量、错误率和延迟。错误分组使用即时查询，延迟分布使用保留 le 标签的累计桶区间查询。",
+		Slots: []TemplateSlot{
+			optional("scope", "服务与时窗", platform("scope")),
+			optional("qps", "QPS 时序", prom("series")),
+			optional("error_rate", "错误率时序", prom("series"), platform("series")),
+			optional("latency", "延迟时序", prom("series"), platform("series")),
+			optional("p50", "P50 延迟", prom("value"), prom("series.last")),
+			optional("p95", "P95 延迟", prom("value"), prom("series.last")),
+			optional("p99", "P99 延迟", prom("value"), prom("series.last")),
+			optional("baseline", "基线延迟", prom("value"), prom("series.last")),
+			optional("error_groups", "状态码或下游分组", prom("vector.topk"), platform("categories")),
+			optional("topology", "故障拓扑", SlotSource{"get_topology", "topology"}, SlotSource{"topology", "topology"}),
+			optional("trace", "失败或慢调用链", SlotSource{"get_trace", "spans"}),
+			optional("hotspots", "接口或下游耗时", prom("vector.topk"), platform("items")),
+			optional("distribution", "延迟分布", prom("histogram"), platform("points")),
+			optional("logs", "日志样本", SlotSource{"query_logql", "lines"}, SlotSource{"log_samples", "lines"}),
+			optional("actions", "建议动作", platform("actions")),
+		},
+		Blocks: []TemplateBlock{
+			{Key: "metrics", Type: "stats", Width: "full", Slots: []string{"error_rate", "qps"}, OptionalSlots: []string{"scope", "error_groups"}},
+			{Key: "quantiles", Type: "stats", Width: "full", OptionalSlots: []string{"p50", "p95", "p99", "baseline", "scope"}},
+			{Key: "qps", Type: "chart", Kind: "line", Width: "full", TitleKey: "pages.slots.qps", Slots: []string{"qps"}},
+			{Key: "signals", Type: "chart", Kind: "line", TitleKey: "templates.titles.error-latency-dual-axis", Palette: "signals", Width: "full", OptionalSlots: []string{"error_rate", "latency"}},
+			{Key: "error_rate", Type: "chart", Kind: "line", Width: "two-thirds", Slots: []string{"error_rate"}},
+			{Key: "error_groups", Type: "chart", Kind: "bar", Width: "one-third", Slots: []string{"error_groups"}},
+			{Key: "topology", Type: "topology", Width: "half", Slots: []string{"topology"}},
+			{Key: "trace", Type: "waterfall", Width: "half", Slots: []string{"trace"}},
+			{Key: "hotspots", Type: "ranking", Width: "one-third", Slots: []string{"hotspots"}},
+			{Key: "distribution", Type: "chart", Kind: "heatmap", Width: "full", Slots: []string{"distribution"}},
+			{Key: "logs", Type: "log_excerpt", Width: "full", Fold: true, Slots: []string{"logs"}},
+			{Key: "actions", Type: "action_list", Width: "full", Slots: []string{"actions"}},
+		},
+		Cover: []string{"signals", "error_rate", "qps", "metrics", "error_groups", "topology", "quantiles", "distribution", "trace"},
+	},
+	{
+		Key: "rca-investigation", Version: 1, Title: "故障根因调查", Category: TemplateCategoryIncident,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.phenomenon", BlockKeys: []string{"conclusion", "metrics", "impact", "timeline"}},
+			{Number: "2", TitleKey: "doc.sections.rootCause", BlockKeys: []string{"context", "topology", "evidence"}},
+			{Number: "3", TitleKey: "doc.sections.ruledOut", BlockKeys: []string{"candidates", "verification", "gaps"}},
+			{Number: "4", TitleKey: "doc.sections.actions", BlockKeys: []string{"actions", "process"}},
+		},
 		Entrypoints: []string{"investigation"},
 		Slots: []TemplateSlot{
 			required("conclusion", "调查结论与运行指标", SlotSource{"report", ""}),
@@ -262,11 +322,19 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 			{Key: "evidence", Type: "evidence", Width: "full", Slots: []string{"evidence"}},
 			{Key: "context", Type: "text", Width: "two-thirds", Fold: true, Slots: []string{"context"}},
 			{Key: "gaps", Type: "checklist", Width: "one-third", Fold: true, Slots: []string{"gaps"}},
+			{Key: "actions", Type: "action_list", Width: "full", Slots: []string{"conclusion"}},
+			{Key: "process", Type: "stats", Width: "full", Fold: true, Slots: []string{"conclusion"}},
 		},
 		Cover: []string{"metrics", "candidates", "timeline"},
 	},
 	{
-		Key: "service-error-spike", Version: 1, Title: "服务错误率突增诊断",
+		Key: "service-error-spike", Version: 1, Title: "服务错误率突增诊断", Category: TemplateCategoryAnalysis,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.requestsErrorsLatency", BlockKeys: []string{"conclusion", "metrics", "error_rate"}},
+			{Number: "2", TitleKey: "doc.sections.errorDistribution", BlockKeys: []string{"error_groups"}},
+			{Number: "3", TitleKey: "doc.sections.traceAndTopology", BlockKeys: []string{"topology", "trace"}},
+			{Number: "4", TitleKey: "doc.sections.logEvidence", BlockKeys: []string{"logs"}},
+		},
 		AssistantEligible: true,
 		Entrypoints:       []string{"assistant", "alert_workflow"}, Skills: []string{"service-error-rate"},
 		Notes: "分别查询错误率、总请求速率和错误分组。分组使用按状态码或下游聚合的即时查询。",
@@ -291,7 +359,12 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		Cover: []string{"metrics", "error_groups", "topology"},
 	},
 	{
-		Key: "latency-degradation", Version: 1, Title: "接口延迟劣化分析",
+		Key: "latency-degradation", Version: 1, Title: "接口延迟劣化分析", Category: TemplateCategoryAnalysis,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.latencyDistribution", BlockKeys: []string{"quantiles", "distribution"}},
+			{Number: "2", TitleKey: "doc.sections.latencyHotspots", BlockKeys: []string{"hotspots", "trace"}},
+			{Number: "3", TitleKey: "doc.sections.actions", BlockKeys: []string{"actions"}},
+		},
 		AssistantEligible: true,
 		Entrypoints:       []string{"assistant", "alert_workflow"}, Skills: []string{"service-latency"},
 		Notes: "分别绑定各分位数，延迟分布用保留 le 标签的累计桶区间查询。",
@@ -316,7 +389,13 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		Cover: []string{"quantiles", "distribution", "trace"},
 	},
 	{
-		Key: "pod-oom-restart", Version: 1, Title: "容器 OOM 与异常重启复盘",
+		Key: "pod-oom-restart", Version: 1, Title: "容器 OOM 与异常重启复盘", Category: TemplateCategoryAnalysis,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.memoryTrend", BlockKeys: []string{"conclusion", "metrics", "memory"}},
+			{Number: "2", TitleKey: "doc.sections.restartRecords", BlockKeys: []string{"timeline"}},
+			{Number: "3", TitleKey: "doc.sections.workloadIdentity", BlockKeys: []string{"identity"}},
+			{Number: "4", TitleKey: "doc.sections.actions", BlockKeys: []string{"actions"}},
+		},
 		AssistantEligible: true,
 		Entrypoints:       []string{"assistant", "incident_assistant", "workflow"}, Skills: []string{"container-resources"},
 		Notes: "重启记录与内存时序使用同一 Pod 和观测窗。",
@@ -339,7 +418,12 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		Cover: []string{"metrics", "memory", "timeline"},
 	},
 	{
-		Key: "log-surge-analysis", Version: 1, Title: "日志异常突增分析",
+		Key: "log-surge-analysis", Version: 1, Title: "日志异常突增分析", Category: TemplateCategoryAnalysis,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.logSurgeTrend", BlockKeys: []string{"metrics", "levels", "changes"}},
+			{Number: "2", TitleKey: "doc.sections.logPatterns", BlockKeys: []string{"patterns"}},
+			{Number: "3", TitleKey: "doc.sections.logEvidence", BlockKeys: []string{"samples"}},
+		},
 		AssistantEligible: true,
 		Entrypoints:       []string{"assistant", "alert_workflow"}, Skills: []string{"log-surge"},
 		Notes: "显式绑定故障窗和基线窗的 log_stats 引用。可将故障窗引用同时用于日志级别分布。",
@@ -361,7 +445,13 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		Cover: []string{"metrics", "levels", "patterns"},
 	},
 	{
-		Key: "daily-health-brief", Version: 2, Title: "每日健康简报",
+		Key: "daily-health-brief", Version: 2, Title: "每日健康简报", Category: TemplateCategoryPeriodic,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.incidentTrend", BlockKeys: []string{"metrics", "incidents"}},
+			{Number: "2", TitleKey: "doc.sections.resourceWaterline", BlockKeys: []string{"waterline"}},
+			{Number: "3", TitleKey: "doc.sections.serviceHealth", BlockKeys: []string{"services"}},
+			{Number: "4", TitleKey: "doc.sections.incidentToday", BlockKeys: []string{}},
+		},
 		Entrypoints: []string{"scheduled_workflow"},
 		Slots: []TemplateSlot{
 			{Key: "alerts", LabelKey: "pages.briefSlots.alerts", Required: true, Sources: []SlotSource{{"brief_activity", "alerts"}}},
@@ -380,7 +470,12 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		Cover: []string{"metrics", "waterline", "incidents"},
 	},
 	{
-		Key: "scheduled-inspection", Version: 1, Title: "定时巡检结果",
+		Key: "scheduled-inspection", Version: 1, Title: "定时巡检结果", Category: TemplateCategoryPeriodic,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.inspectionFindings", BlockKeys: []string{"score", "counts", "distribution", "changes"}},
+			{Number: "2", TitleKey: "doc.sections.inspectionRecovered", BlockKeys: []string{}},
+			{Number: "3", TitleKey: "doc.sections.inspectionChecks", BlockKeys: []string{"checks"}},
+		},
 		Entrypoints: []string{"inspection"},
 		Slots: []TemplateSlot{
 			required("run", "本次巡检的结果", SlotSource{"inspection_run", "inspection"}),
@@ -397,7 +492,12 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		Cover: []string{"counts", "distribution", "changes"},
 	},
 	{
-		Key: "k8s-cluster-audit", Version: 1, Title: "K8s 集群资源与健康评估",
+		Key: "k8s-cluster-audit", Version: 1, Title: "K8s 集群资源与健康评估", Category: TemplateCategoryPeriodic, Hidden: true,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.clusterNodes", BlockKeys: []string{"metrics", "nodes"}},
+			{Number: "2", TitleKey: "doc.sections.clusterWorkloads", BlockKeys: []string{"workloads"}},
+			{Number: "3", TitleKey: "doc.sections.clusterEvents", BlockKeys: []string{"events", "system"}},
+		},
 		Entrypoints: []string{"scheduled_workflow"}, Skills: []string{"k8s-pod-restarts", "container-resources"},
 		Slots: []TemplateSlot{
 			required("cluster", "集群状态及标识", platform("identity")),
@@ -416,16 +516,22 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		Cover: []string{"metrics", "nodes", "workloads"},
 	},
 	{
-		Key: "post-release-verify", Version: 1, Title: "发布或变更后健康验证",
+		Key: "post-release-verify", Version: 1, Title: "发布或变更后健康验证", Category: TemplateCategoryAnalysis,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.beforeAfter", BlockKeys: []string{"conclusion", "comparison"}},
+			{Number: "2", TitleKey: "doc.sections.seriesEvidence", BlockKeys: []string{"error_rate", "p99", "evidence"}},
+			{Number: "3", TitleKey: "doc.sections.logEvidence", BlockKeys: []string{"errors"}},
+			{Number: "4", TitleKey: "doc.sections.verification", BlockKeys: []string{"probes"}},
+		},
 		AssistantEligible: true,
 		Entrypoints:       []string{"assistant", "manual_workflow"}, Skills: []string{"post-release-check"},
 		Notes: "显式绑定发布前后同对象、同指标、同单位且互不重叠的查询以生成对比；没有发布记录仍可展示观察时序。",
 		Slots: []TemplateSlot{
 			optional("release", "发布点", platform("events")),
-			optional("before", "发布前标量观测", prom("value"), prom("series.last"), platform("metrics")),
-			optional("after", "发布后同口径标量观测", prom("value"), prom("series.last"), platform("metrics")),
-			required("error_rate", "错误率时序", prom("series")),
-			required("p99", "P99 时序", prom("series")),
+			optional("before", "发布前标量观测", prom("value"), prom("series.last"), platform("value")),
+			optional("after", "发布后同口径标量观测", prom("value"), prom("series.last"), platform("value")),
+			optional("error_rate", "错误率时序", prom("series")),
+			optional("p99", "P99 时序", prom("series")),
 			optional("errors", "新增错误", SlotSource{"query_logql", "lines"}, SlotSource{"log_samples", "lines"}),
 			optional("probes", "探针和下游验证", platform("checks")),
 		},
@@ -436,30 +542,45 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 			{Key: "p99", Type: "sparkline", Width: "half", Slots: []string{"p99"}, OptionalSlots: []string{"release"}},
 			{Key: "errors", Type: "log_excerpt", Width: "full", Slots: []string{"errors"}},
 			{Key: "probes", Type: "checklist", Width: "full", Slots: []string{"probes"}},
+			{Key: "evidence", Type: "evidence", TitleKey: "pages.panels.comparisonEvidence", Width: "full", OptionalSlots: []string{"before", "after"}},
 		},
 		Cover: []string{"conclusion", "comparison", "error_rate"},
 	},
 	{
-		Key: "capacity-forecast", Version: 2, Title: "容量周报与水位预测",
+		Key: "capacity-forecast", Version: 2, Title: "容量周报与水位预测", Category: TemplateCategoryPeriodic,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.capacityRisks", BlockKeys: []string{"top", "forecast", "waterline"}},
+			{Number: "2", TitleKey: "doc.sections.capacityTrends", BlockKeys: []string{"hosts", "trend"}},
+			{Number: "3", TitleKey: "doc.sections.serviceMemory", BlockKeys: []string{"services"}},
+		},
 		AssistantEligible: true,
 		Entrypoints:       []string{"scheduled_workflow", "assistant"}, Skills: []string{"disk-growth"},
 		Notes: "显式区分主机磁盘和服务内存的水位时序，以及当前与预测的即时排行。",
 		Slots: []TemplateSlot{
-			required("hosts", "主机磁盘水位趋势", prom("series")),
-			required("services", "服务内存水位趋势", prom("series")),
-			required("top", "当前水位 Top 10", prom("vector.topk")),
-			required("forecast", "未来 14 日水位预测", prom("vector.topk")),
+			optional("hosts", "主机磁盘水位趋势", prom("series")),
+			optional("services", "服务内存水位趋势", prom("series")),
+			optional("top", "当前水位 Top 10", prom("vector.topk")),
+			optional("forecast", "未来 14 日水位预测", prom("vector.topk")),
+			optional("waterline", "比例或百分比", prom("value"), prom("series.last"), platform("value")),
+			optional("trend", "容量时序", prom("series"), platform("series"), SlotSource{"log_stats", "series"}),
 		},
 		Blocks: []TemplateBlock{
 			{Key: "hosts", Type: "chart", Kind: "line", Width: "half", TitleKey: "pages.panels.hostDiskTrend", Unit: "%", Slots: []string{"hosts"}},
 			{Key: "services", Type: "chart", Kind: "line", Width: "half", TitleKey: "pages.panels.serviceMemoryTrend", Unit: "%", Slots: []string{"services"}},
 			{Key: "top", Type: "chart", Kind: "bar", Width: "half", TitleKey: "pages.panels.currentWaterlineTop", Unit: "%", Orientation: "horizontal", Slots: []string{"top"}},
 			{Key: "forecast", Type: "chart", Kind: "bar", Width: "half", TitleKey: "pages.panels.forecastWaterlineTop14d", Unit: "%", Orientation: "horizontal", Slots: []string{"forecast"}},
+			{Key: "waterline", Type: "chart", Kind: "gauge", TitleKey: "pages.panels.waterline", Palette: "capacity", Width: "one-third", Slots: []string{"waterline"}},
+			{Key: "trend", Type: "chart", Kind: "area", TitleKey: "pages.panels.capacityTrend", Palette: "capacity", Width: "two-thirds", Slots: []string{"trend"}},
 		},
-		Cover: []string{"hosts", "services", "top", "forecast"},
+		Cover: []string{"hosts", "services", "top", "forecast", "waterline", "trend"},
 	},
 	{
-		Key: "middleware-health", Version: 1, Title: "数据库或中间件专项体检",
+		Key: "middleware-health", Version: 1, Title: "数据库或中间件专项体检", Category: TemplateCategoryPeriodic, Hidden: true,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.middlewareOverview", BlockKeys: []string{"instance", "metrics", "connections", "series"}},
+			{Number: "2", TitleKey: "doc.sections.middlewareDetails", BlockKeys: []string{"details"}},
+			{Number: "3", TitleKey: "doc.sections.middlewareChecks", BlockKeys: []string{"gaps"}},
+		},
 		Entrypoints: []string{"scheduled_workflow"},
 		Skills:      []string{"db-connections", "mysql-troubleshooting", "postgres-troubleshooting", "oracle-troubleshooting", "redis-troubleshooting", "kafka-troubleshooting", "rabbitmq-troubleshooting"},
 		Slots: []TemplateSlot{
@@ -483,7 +604,12 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		Cover: []string{"metrics", "connections", "instance"},
 	},
 	{
-		Key: "security-posture", Version: 2, Title: "主机安全态势与合规周报",
+		Key: "security-posture", Version: 2, Title: "主机安全态势与合规周报", Category: TemplateCategoryPeriodic,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.securityProgress", BlockKeys: []string{"severity", "progress"}},
+			{Number: "2", TitleKey: "doc.sections.securityFindings", BlockKeys: []string{"findings"}},
+			{Number: "3", TitleKey: "doc.sections.securityHosts", BlockKeys: []string{}},
+		},
 		Entrypoints: []string{"security_scan", "scheduled_workflow"},
 		Slots: []TemplateSlot{
 			required("critical", "未处理严重发现", SlotSource{"brief_security", "critical"}),
@@ -501,7 +627,12 @@ var pageTemplates = append(artifactTemplates(), []PageTemplate{
 		Cover: []string{"severity", "progress", "findings"},
 	},
 	{
-		Key: "cert-and-dep-expiry", Version: 1, Title: "证书到期与外部依赖巡检",
+		Key: "cert-and-dep-expiry", Version: 1, Title: "证书到期与外部依赖巡检", Category: TemplateCategoryPeriodic, Hidden: true,
+		Sections: []TemplateSection{
+			{Number: "1", TitleKey: "doc.sections.certExpiry", BlockKeys: []string{"urgency", "counts", "expiry"}},
+			{Number: "2", TitleKey: "doc.sections.dependencyStatus", BlockKeys: []string{"dependencies"}},
+			{Number: "3", TitleKey: "doc.sections.actions", BlockKeys: []string{"actions"}},
+		},
 		Entrypoints: []string{"scheduled_workflow", "inspection"},
 		Slots: []TemplateSlot{
 			required("endpoints", "证书或端点及检查时间", platform("identity")),

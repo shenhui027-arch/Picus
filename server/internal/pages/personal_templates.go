@@ -33,11 +33,20 @@ func IsPersonalTemplate(key string) bool {
 }
 
 func (p PersonalTemplate) AssistantEligible() bool {
+	p.migrateTemplate()
 	t, ok := templateVersion(p.TemplateKey, p.TemplateVersion)
 	return ok && t.AssistantEligible && !slices.ContainsFunc(t.Slots, func(s TemplateSlot) bool {
 		binding, saved := p.Bindings[s.Key]
 		return s.Required && saved && binding.Kind == "platform"
 	})
+}
+
+func (p *PersonalTemplate) migrateTemplate() {
+	if p.TemplateKey == "capacity-waterline" {
+		// Version 1 of capacity-forecast already has a different layout.
+		p.TemplateVersion = 2
+	}
+	p.TemplateKey = MigrateTemplateKey(p.TemplateKey)
 }
 
 // LoadTemplate resolves a library key in the owner's scope. The returned template keeps the
@@ -62,6 +71,7 @@ func LoadTemplate(ctx context.Context, db interface {
 	if err != nil {
 		return PageTemplate{}, false, err
 	}
+	p.migrateTemplate()
 	t, ok := templateVersion(p.TemplateKey, p.TemplateVersion)
 	if !ok {
 		return PageTemplate{}, false, nil
@@ -119,6 +129,7 @@ func (s *Service) PersonalTemplates(ctx context.Context, ownerID int64) ([]Perso
 			return nil, err
 		}
 		p.Key = "personal:" + strconv.FormatInt(id, 10)
+		p.migrateTemplate()
 		items = append(items, p)
 	}
 	return items, rows.Err()
@@ -181,6 +192,7 @@ func (s *Service) savePersonalTemplate(w http.ResponseWriter, r *http.Request, u
 		} else if err := json.Unmarshal(bindings, &out.Bindings); err != nil {
 			return err
 		}
+		out.migrateTemplate()
 		var tid int64
 		err = tx.QueryRow(ctx, `INSERT INTO page_templates (owner_id, name, template_key, template_version, bindings)
 			VALUES ($1,$2,$3,$4,$5) RETURNING id, created_at`, u.ID, out.Name, out.TemplateKey, out.TemplateVersion, out.Bindings).
