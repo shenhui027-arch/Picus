@@ -7,7 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +23,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/datasources"
+	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/pages"
 	"picus/internal/redact"
@@ -54,7 +59,12 @@ type reportPageRule struct {
 	labels     model.LabelSet
 }
 
-func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, steps []agent.Step, key, actor string, createdBy *int64, rule reportPageRule) error {
+type reportPageInputs struct {
+	steps  []agent.Step
+	charts map[string]pages.Source
+}
+
+func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, inputs reportPageInputs, key, actor string, createdBy *int64, rule reportPageRule) error {
 	if m.pages == nil || !reportPageStatus(r.Status) {
 		return nil
 	}
@@ -89,7 +99,7 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, ste
 	if createdBy == nil && actor == r.RequestedBy {
 		createdBy = ownerID
 	}
-	p := pages.ReportPage{}
+	p := pages.ReportPage{AlertName: inc.Labels["alertname"]}
 	if m.pageSources != nil {
 		for _, source := range m.pageSources.Components() {
 			switch source.Name {
@@ -165,7 +175,11 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, ste
 		masked, _ := redact.String(string(raw))
 		return json.RawMessage(masked)
 	}
-	doc, snapshot, err := buildReportPage(r, steps, inc.Title, object, language, events, p, peakIsWindowMaximum, loadTopology)
+	doc, snapshot, err := buildReportPage(r, inputs.steps, inc.Title, object, language, events, p, peakIsWindowMaximum, loadTopology, inputs.charts)
+	var issue pages.Issue
+	if len(inputs.charts) > 0 && errors.As(err, &issue) && issue.Code == "snapshot_too_large" {
+		doc, snapshot, err = buildReportPage(r, inputs.steps, inc.Title, object, language, events, p, peakIsWindowMaximum, loadTopology, nil)
+	}
 	if err != nil {
 		return fmt.Errorf("resolve page for report %d: %w", r.ID, err)
 	}
@@ -174,6 +188,127 @@ func (m *Module) publishReportPage(ctx context.Context, tx pgx.Tx, r Report, ste
 		Language: language, Object: object, TemplateKey: "rca-investigation", MinRole: "viewer",
 		RunID: r.RunID, CreatedBy: createdBy, PublishKey: key, Actor: actor, Document: doc, Snapshot: snapshot,
 	})
+}
+
+// reportChartSources reads the same telemetry endpoint as query_promql, before taking publication locks.
+func (m *Module) reportChartSources(ctx context.Context, evidence []Evidence, steps []agent.Step, reportID int64) map[string]pages.Source {
+	if m.api == nil {
+		return nil
+	}
+	const defaultSource = "Prometheus"
+	var sourceLabel string
+	if m.pageSources != nil {
+		sourceLabel = m.pageSources.Source(defaultSource).Label
+	}
+	byRef, _ := citable(steps)
+	charts := make(map[string]pages.Source)
+	seen := make(map[string]bool)
+	for _, e := range evidence {
+		if len(seen) == pages.ReportChartLimit || ctx.Err() != nil {
+			break
+		}
+		step, ok := origin(byRef[e.Ref], byRef)
+		if !ok || step.Name != "query_promql" {
+			continue
+		}
+		source := pageStep(e.Ref, step, reportID)
+		var data struct {
+			Source, Mode, Query string
+			Window              *struct{ Start, End string }
+			StepSeconds         int `json:"step_seconds"`
+		}
+		if source.State == "error" || source.Truncated || json.Unmarshal(source.Result, &data) != nil || data.Mode != "range" {
+			continue
+		}
+		query := strings.TrimSpace(data.Query)
+		if query == "" || seen[query] || strings.Contains(query, redact.Placeholder) ||
+			(data.Source != "" && data.Source != sourceLabel && !strings.EqualFold(data.Source, defaultSource)) {
+			continue
+		}
+		if masked, _ := redact.String(query); masked != query {
+			continue
+		}
+		start, end := source.Meta.WindowStart, source.Meta.WindowEnd
+		if data.Window != nil && data.Window.Start != "" && data.Window.End != "" {
+			start, end = data.Window.Start, data.Window.End
+		}
+		from, fromErr := time.Parse(time.RFC3339Nano, start)
+		to, toErr := time.Parse(time.RFC3339Nano, end)
+		if fromErr != nil || toErr != nil || !from.Before(to) || data.StepSeconds <= 0 {
+			continue
+		}
+		seen[query] = true
+		params := url.Values{"query": {query}, "start": {strconv.FormatInt(from.Unix(), 10)},
+			"end": {strconv.FormatInt(to.Unix(), 10)}, "step": {strconv.Itoa(data.StepSeconds)}}
+		callCtx, cancel := context.WithTimeout(ctx, saveTimeout)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/telemetry/metrics/query_range?"+params.Encode(), nil)
+		rec := httptest.NewRecorder()
+		m.api.ServeHTTP(rec, req.WithContext(httpapi.WithUser(callCtx, investigator)))
+		cancel()
+		type gap struct {
+			Start float64 `json:"start"`
+		}
+		type line struct {
+			Labels   map[string]string `json:"labels"`
+			Samples  [][2]*float64     `json:"samples"`
+			Points   int               `json:"points"`
+			DataGaps []gap             `json:"data_gaps,omitempty"`
+		}
+		var result struct {
+			Source string
+			Items  []struct {
+				Labels map[string]string `json:"labels"`
+				Points [][2]*float64     `json:"points"`
+			}
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil ||
+			(data.Source != "" && !strings.EqualFold(data.Source, defaultSource) && result.Source != data.Source) {
+			continue
+		}
+		var series []line
+		sampleCount, omitted := 0, 0
+		stepMS := float64(data.StepSeconds) * 1000
+		for _, item := range result.Items {
+			observed := 0
+			itemLine := line{Labels: item.Labels, Samples: item.Points, Points: len(item.Points)}
+			var previous *float64
+			for _, point := range item.Points {
+				if point[0] == nil {
+					continue
+				}
+				if previous != nil && *point[0]-*previous > stepMS {
+					itemLine.DataGaps = append(itemLine.DataGaps, gap{*previous + stepMS})
+				}
+				previous = point[0]
+				if point[1] != nil {
+					observed++
+				}
+			}
+			if observed < 2 {
+				continue
+			}
+			if len(series) == 3 {
+				omitted++
+				continue
+			}
+			series = append(series, itemLine)
+			sampleCount += observed
+		}
+		if len(series) == 0 {
+			continue
+		}
+		wire, err := json.Marshal(map[string]any{"query": query, "window": map[string]string{"start": start, "end": end},
+			"step_seconds": data.StepSeconds, "series": series, "omitted_series": omitted})
+		if err != nil {
+			continue
+		}
+		masked, _ := redact.String(string(wire))
+		ref := "prom:" + e.Ref
+		charts[ref] = pages.Source{Ref: ref, Kind: "platform", MinRole: source.MinRole, SourceType: "report", SourceID: reportID,
+			Result: json.RawMessage(masked), Meta: &pages.SourceMeta{Datasource: cmp.Or(result.Source, defaultSource), Samples: sampleCount,
+				FetchedAt: time.Now().UTC().Format(time.RFC3339Nano)}}
+	}
+	return charts
 }
 
 type reportAlertValue struct {
@@ -270,10 +405,10 @@ func reportAlertThreshold(alert reportAlertValue, rule reportPageRule) *pages.In
 	return threshold
 }
 
-func buildReportPage(r Report, steps []agent.Step, title, object, language string, incidentEvents []reportEvent, p pages.ReportPage, peakIsWindowMaximum bool, loadTopology func() json.RawMessage) (pages.Document, pages.Snapshot, error) {
+func buildReportPage(r Report, steps []agent.Step, title, object, language string, incidentEvents []reportEvent, p pages.ReportPage, peakIsWindowMaximum bool, loadTopology func() json.RawMessage, chartSources map[string]pages.Source) (pages.Document, pages.Snapshot, error) {
 	reportRef := fmt.Sprintf("report:%d", r.ID)
 	incidentRef := fmt.Sprintf("incident:%d", r.IncidentID)
-	p.Title, p.Headline, p.Conclusion = title, r.Headline, cmp.Or(r.RootCause, r.NoFault)
+	p.Title, p.Object, p.Headline, p.Conclusion = title, object, r.Headline, cmp.Or(r.RootCause, r.NoFault)
 	p.Status, p.LegacyRefutation, p.ReportRef, p.IncidentRef = r.Status, r.Refutation, reportRef, incidentRef
 	p.HasObject, p.HasAgreement = object != "", r.Agreement != ""
 	if p.Period == nil && r.WindowStart != nil && r.WindowEnd != nil {
@@ -309,6 +444,7 @@ func buildReportPage(r Report, steps []agent.Step, title, object, language strin
 	}
 	byRef, _ := citable(steps)
 	sources := make(map[string]pages.Source)
+	maps.Copy(sources, chartSources)
 	add := func(ref string) bool {
 		step, ok := byRef[ref]
 		if !ok {
@@ -682,40 +818,85 @@ func reportIncidentEvents(ctx context.Context, tx pgx.Tx, r Report, inc incident
 	return events, nil
 }
 
-// reviewPageSteps gathers retained material for a legacy report before a review takes a pooled
+// reviewPageInputs gathers retained material for a legacy report before a review takes a pooled
 // transaction. Most reviews already have a frozen page and do no step reads.
-func (m *Module) reviewPageSteps(ctx context.Context, id int64) []agent.Step {
+func (m *Module) reviewPageInputs(ctx context.Context, id int64) reportPageInputs {
 	if m.pages == nil {
-		return nil
+		return reportPageInputs{}
 	}
 	r, err := scanReport(m.pool.QueryRow(ctx, `SELECT `+reportColumns+` FROM investigation_reports
 		WHERE id = $1 AND run_id IS NOT NULL AND NOT EXISTS (
 			SELECT 1 FROM pages WHERE source_type = 'report' AND source_id = $1)`, id))
 	if errors.Is(err, errNotFound) {
-		return nil
+		return reportPageInputs{}
 	}
-	var steps []agent.Step
+	var inputs reportPageInputs
 	if err == nil {
-		steps, err = m.storedPageSteps(ctx, r)
+		inputs, err = m.storedPageInputs(ctx, r)
 	}
 	if err != nil {
 		m.log.Warn("read retained steps for legacy report page", "report", id, "error", err)
 	}
-	return steps
+	return inputs
 }
 
-func (m *Module) storedPageSteps(ctx context.Context, r Report) ([]agent.Step, error) {
+func (m *Module) storedPageInputs(ctx context.Context, r Report) (reportPageInputs, error) {
 	if r.RunID == nil {
-		return nil, nil
+		return reportPageInputs{}, nil
 	}
 	steps, err := m.runner.Steps(ctx, *r.RunID)
 	if err != nil {
-		return nil, err
+		return reportPageInputs{}, err
 	}
-	return m.completePageSteps(ctx, steps, outcome{evidence: r.Evidence, refutationChecks: r.RefutationChecks, ruledOut: r.RuledOut}), nil
+	steps = m.completePageSteps(ctx, steps, outcome{evidence: r.Evidence, refutationChecks: r.RefutationChecks, ruledOut: r.RuledOut})
+	return reportPageInputs{steps: steps, charts: m.reportChartSources(ctx, r.Evidence, steps, r.ID)}, nil
 }
 
-func (m *Module) reviewPage(ctx context.Context, tx pgx.Tx, r Report, user auth.User, steps []agent.Step) error {
+// republish rebuilds an existing page from saved investigation material. The original alert
+// expression is only available at live completion, so a rebuild cannot assert rule equivalence.
+func (m *Module) republish(w http.ResponseWriter, req *http.Request, user auth.User) {
+	id, ok := idParam(w, req.PathValue("id"), "investigate.report_not_found", "报告不存在")
+	if !ok {
+		return
+	}
+	ctx := req.Context()
+	err := func() error {
+		if m.pages == nil {
+			return errNotFound
+		}
+		const published = ` AND EXISTS (SELECT 1 FROM pages p WHERE p.source_type = 'report' AND p.source_id = $1 AND p.deleted_at IS NULL)`
+		const selectReport = `SELECT ` + reportColumns + ` FROM investigation_reports WHERE id = $1` + published
+		report, err := scanReport(m.pool.QueryRow(ctx, selectReport, id))
+		if err != nil {
+			return err
+		}
+		inputs, err := m.storedPageInputs(ctx, report)
+		if err != nil {
+			return err
+		}
+		return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+			report, err := scanReport(tx.QueryRow(ctx, selectReport+` FOR UPDATE`, id))
+			if err != nil {
+				return err
+			}
+			if !reportPageStatus(report.Status) {
+				return errNotFound
+			}
+			key := "republish:" + time.Now().UTC().Format(time.RFC3339Nano)
+			return m.publishReportPage(ctx, tx, report, inputs, key, user.Username, &user.ID, reportPageRule{})
+		})
+	}()
+	switch {
+	case errors.Is(err, errNotFound):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "investigate.report_not_found", "已发布的报告不存在")
+	case err != nil:
+		httpapi.Fail(m.log, w, req, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (m *Module) reviewPage(ctx context.Context, tx pgx.Tx, r Report, user auth.User, inputs reportPageInputs) error {
 	if m.pages == nil {
 		return nil
 	}
@@ -728,7 +909,7 @@ func (m *Module) reviewPage(ctx context.Context, tx pgx.Tx, r Report, user auth.
 	if err != nil || found {
 		return err
 	}
-	return m.publishReportPage(ctx, tx, r, steps, key, user.Username, &user.ID, reportPageRule{})
+	return m.publishReportPage(ctx, tx, r, inputs, key, user.Username, &user.ID, reportPageRule{})
 }
 
 // completePageSteps asks the existing agent reader for the original, masked result of the few
@@ -817,7 +998,7 @@ func (m *Module) BackfillPages(ctx context.Context) error {
 			failures = errors.Join(failures, fmt.Errorf("read historical report %d: %w", id, err))
 			continue
 		}
-		steps, err := m.storedPageSteps(ctx, r)
+		inputs, err := m.storedPageInputs(ctx, r)
 		if err != nil {
 			failures = errors.Join(failures, fmt.Errorf("read steps of historical report %d: %w", id, err))
 			continue
@@ -838,7 +1019,7 @@ func (m *Module) BackfillPages(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			return m.publishReportPage(ctx, tx, report, steps, "finished", "system", nil, reportPageRule{})
+			return m.publishReportPage(ctx, tx, report, inputs, "finished", "system", nil, reportPageRule{})
 		}); err != nil {
 			failures = errors.Join(failures, fmt.Errorf("backfill historical report %d: %w", id, err))
 		}

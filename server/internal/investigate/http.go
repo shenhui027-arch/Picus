@@ -39,6 +39,7 @@ func (m *Module) Register(r *httpapi.Router) {
 		m.review(w, req, user, StatusRejected, "investigation.reject")
 	})
 	r.Handle("POST "+base+"/{id}/unreview", "operator", m.undoReview)
+	r.Handle("POST "+base+"/{id}/republish", "admin", m.republish)
 	r.Handle("POST "+base+"/{id}/steer", "operator", m.steer)
 	r.Handle("GET "+base+"/judgments", "viewer", m.judgments)
 	for _, action := range []string{"accept", "dismiss", "revert"} {
@@ -410,7 +411,7 @@ func (m *Module) review(w http.ResponseWriter, r *http.Request, user auth.User, 
 }
 
 func (m *Module) setReview(ctx context.Context, user auth.User, id int64, status, action, note string) (Report, error) {
-	steps := m.reviewPageSteps(ctx, id)
+	inputs := m.reviewPageInputs(ctx, id)
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return Report{}, err
@@ -434,7 +435,7 @@ func (m *Module) setReview(ctx context.Context, user auth.User, id int64, status
 	if err := auth.AuditIn(ctx, tx, user.Username, action, target(report)); err != nil {
 		return Report{}, err
 	}
-	if err := m.reviewPage(ctx, tx, report, user, steps); err != nil {
+	if err := m.reviewPage(ctx, tx, report, user, inputs); err != nil {
 		return Report{}, err
 	}
 	return report, tx.Commit(ctx)
