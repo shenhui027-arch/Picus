@@ -21,6 +21,42 @@ type PageTemplate struct {
 	Example           bool            `json:"example"`
 	AssistantEligible bool            `json:"assistant_eligible,omitempty"`
 	ObservationLayout bool            `json:"-"`
+	// Category groups the library: TemplateCategory* (docs/设计/报告体系重设计.md §5.0).
+	Category string `json:"category"`
+	// Sections maps block keys to numbered document sections; the front end builds the document from it.
+	Sections []TemplateSection `json:"sections,omitempty"`
+	// Hidden templates stay resolvable for saved pages but are not listed (data not wired yet).
+	Hidden bool `json:"hidden,omitempty"`
+}
+
+// Template categories, in library order.
+const (
+	TemplateCategoryIncident = "incident"
+	TemplateCategoryAnalysis = "analysis"
+	TemplateCategoryPeriodic = "periodic"
+	TemplateCategoryChart    = "chart" // chart cards: a titled figure, no cover or contents
+)
+
+// TemplateSection is one numbered section of the document version (§4.1, §5).
+type TemplateSection struct {
+	Number    string   `json:"number"`     // "1", "2"
+	TitleKey  string   `json:"title_key"`  // i18n key of the fallback (noun) title
+	BlockKeys []string `json:"block_keys"` // blocks in this section, in order
+}
+
+// mergedTemplateKeys maps keys merged away in §5.0 to the template that absorbed them. Saved
+// personal templates referring to an old key are migrated once; published snapshots are untouched.
+var mergedTemplateKeys = map[string]string{
+	// TODO(codex): fill from §5.0 (service-error-spike, latency-degradation, error-latency-dual-axis →
+	// service-health; before-after → post-release-verify; capacity-waterline → capacity-forecast).
+}
+
+// MigrateTemplateKey returns the current key for a possibly merged one.
+func MigrateTemplateKey(key string) string {
+	if to, ok := mergedTemplateKeys[key]; ok {
+		return to
+	}
+	return key
 }
 
 type TemplateSlot struct {
