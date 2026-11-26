@@ -12,6 +12,7 @@ import { TraceWaterfall } from '../../telemetry/TraceWaterfall';
 import { cleanSeriesLabel, extractInlineRefs, formatMetricValue, formatUnitLabel } from '../format';
 import { usePageLabels } from '../labels';
 import { formatAbsDateTime } from '../reportDoc';
+import { layerTierTone, tierTokens } from '../../topology/map/visual';
 import { PreviewChartSvg } from './chart/PreviewChartSvg';
 import type { LineSeriesVisual } from './chart/buildOption';
 import type { PrerenderedChart } from './chart/ssrChart';
@@ -442,22 +443,11 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   );
 }
 
-const topoLayerColors: Record<string, { bg: string; line: string; fg: string }> = {
-  application: { bg: 'var(--color-topo-app-bg)', line: 'var(--color-topo-app-line)', fg: 'var(--color-topo-app-fg)' },
-  service: { bg: 'var(--color-topo-svc-bg)', line: 'var(--color-topo-svc-line)', fg: 'var(--color-topo-svc-fg)' },
-  workload: { bg: 'var(--color-topo-wl-bg)', line: 'var(--color-topo-wl-line)', fg: 'var(--color-topo-wl-fg)' },
-  middleware: { bg: 'var(--color-topo-mw-bg)', line: 'var(--color-topo-mw-line)', fg: 'var(--color-topo-mw-fg)' },
-  datastore: { bg: 'var(--color-topo-mw-bg)', line: 'var(--color-topo-mw-line)', fg: 'var(--color-topo-mw-fg)' },
-  device: { bg: 'var(--color-topo-dev-bg)', line: 'var(--color-topo-dev-line)', fg: 'var(--color-topo-dev-fg)' },
-  host: { bg: 'var(--color-topo-dev-bg)', line: 'var(--color-topo-dev-line)', fg: 'var(--color-topo-dev-fg)' },
-  network: { bg: 'var(--color-topo-net-bg)', line: 'var(--color-topo-net-line)', fg: 'var(--color-topo-net-fg)' },
-};
-
 function clipText(s: string, max: number): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
-/** Pure SVG 1–2 hop mini topology graph reusing the console's layer tokens. */
+/** Pure SVG 1–2 hop mini topology graph reusing the console's tier tokens. */
 export function TopologyBlock({ data }: { data: TopologyBlockData }) {
   const { t } = useTranslation('reports');
   const { t: tTopology } = useTranslation('topology', { useSuspense: false });
@@ -533,16 +523,21 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
             const kindLabel = staticMode && node.kind
               ? tTopology(`kind.${node.kind}`, { defaultValue: t('table.values.unknown') })
               : node.kind;
-            const layerStyle = topoLayerColors[(node.kind ?? 'service').toLowerCase()] ?? topoLayerColors.service;
+            const tierStyle = tierTokens(layerTierTone(node.kind ?? 'service'));
             const bad = node.status === 'bad' || node.status === 'down';
             const warn = node.status === 'warn' || node.status === 'degraded';
+            const fill = bad
+              ? 'var(--color-bad-soft)'
+              : warn
+                ? 'var(--color-warn-soft)'
+                : 'var(--color-topo-card)';
             const stroke = bad
               ? 'var(--color-bad)'
               : node.highlight
                 ? 'var(--color-accent-fg)'
                 : warn
                   ? 'var(--color-warn)'
-                  : layerStyle.line;
+                  : 'var(--color-topo-card-line)';
             const dotColor = bad ? 'var(--color-bad)' : warn ? 'var(--color-warn)' : 'var(--color-ok)';
             const isCenter = id === data.center;
             return (
@@ -554,20 +549,30 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
                   width={box.w}
                   height={box.h}
                   rx={6}
-                  fill={bad ? 'var(--color-bad-soft)' : 'var(--color-topo-card)'}
+                  fill={fill}
                   stroke={stroke}
                   strokeWidth={isCenter || node.highlight ? 1.8 : 1.1}
                 />
-                <circle cx={box.x + 9} cy={box.y + box.h / 2} r={3} fill={dotColor} />
+                <rect
+                  x={box.x + 6}
+                  y={box.y + (box.h - 10) / 2}
+                  width={10}
+                  height={10}
+                  rx={3}
+                  fill={tierStyle.soft}
+                  stroke={tierStyle.fg}
+                  strokeWidth={1.25}
+                />
                 <text
-                  x={box.x + 16}
+                  x={box.x + 21}
                   y={box.y + box.h / 2 + 3.5}
                   fill="var(--color-fg)"
                   fontSize="10.5"
                   fontFamily="var(--font-mono)"
                 >
-                  {clipText(node.name, Math.max(7, Math.floor((box.w - 22) / 6.2)))}
+                  {clipText(node.name, Math.max(6, Math.floor((box.w - 34) / 6.2)))}
                 </text>
+                <circle cx={box.x + box.w - 9} cy={box.y + box.h / 2} r={3} fill={dotColor} />
               </g>
             );
           })}

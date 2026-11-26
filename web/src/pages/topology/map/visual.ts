@@ -150,6 +150,33 @@ export function tierTone(comp: Pick<MapComponent, 'kind' | 'tier' | 'role'>): Ti
   return 'neutral';
 }
 
+/**
+ * Maps a legacy graph layer or node kind (overview, node panel, report snapshots) to a TierTone
+ * by delegating to `tierTone` so every surface shares one tier-color mapping (§4.1).
+ */
+export function layerTierTone(layerOrKind: string | undefined): TierTone {
+  switch ((layerOrKind ?? '').toLowerCase()) {
+    case 'access':
+    case 'gateway':
+      return tierTone({ kind: 'middleware', tier: 'access', role: 'gateway' });
+    case 'application':
+    case 'app':
+    case 'service':
+    case 'process':
+    case 'workload':
+      return tierTone({ kind: 'service', tier: 'app', role: '' });
+    case 'middleware':
+    case 'cluster':
+      return tierTone({ kind: 'middleware', tier: 'middleware', role: '' });
+    case 'data':
+    case 'datastore':
+    case 'database':
+      return tierTone({ kind: 'middleware', tier: 'data', role: '' });
+    default:
+      return tierTone({ kind: 'external', tier: 'observability', role: '' });
+  }
+}
+
 /** Returns CSS variable references for a tier tone. */
 export function tierTokens(tone: TierTone): TierTokens {
   return {
