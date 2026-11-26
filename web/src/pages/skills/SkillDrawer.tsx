@@ -1,14 +1,15 @@
 import { Copy, Download, Pencil, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatNumber, formatRecent } from '../../lib/format';
+import { useMe } from '../../lib/session';
 import { Badge, Button, ConfirmDialog, Drawer, EmptyState, IconButton, Switch } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { MarkdownView } from '../knowledge/MarkdownView';
 import { downloadSkill, useSkill, useSkillAction, type Skill } from './api';
-import { FindingList, SourceTag, StateText, ToolTags, useCategoryLabel, useIsAdmin } from './parts';
+import { FindingList, FromChangeBadge, SourceTag, StateText, ToolTags, useCategoryLabel, useIsAdmin } from './parts';
 import { SkillTools } from './SkillTools';
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -136,6 +137,8 @@ export function SkillDrawer({ name, open, onClose }: { name: string; open: boole
   const categoryLabel = useCategoryLabel();
   const skill = useSkill(name, open);
   const isAdmin = useIsAdmin();
+  const meRole = useMe().data?.role;
+  const canViewRevision = meRole === 'admin' || meRole === 'operator';
   const timezone = useTimezone();
   const data = skill.isError ? undefined : skill.data;
   const [prev, setPrev] = useState({ name, open });
@@ -170,8 +173,14 @@ export function SkillDrawer({ name, open, onClose }: { name: string; open: boole
       meta={data && (
         <span className="flex flex-wrap items-center gap-2.5 text-xs">
           <SourceTag source={data.source} />
+          <FromChangeBadge revision={data.change_revision} />
           {data.overrides_builtin && <Badge tone="neutral">{tc('overridesBuiltin')}</Badge>}
           {isAdmin ? <EnableSwitch key={scopeKey} skill={data} onError={setActionError} /> : <StateText skill={data} />}
+          {(data.change_revision ?? 0) > 0 && canViewRevision && (
+            <Link to={`/change-skills/${data.change_revision}`} className="text-accent-fg hover:underline">
+              {tc('source.viewRevision')}
+            </Link>
+          )}
         </span>
       )}
       actions={data && <Actions key={scopeKey} skill={data} isAdmin={isAdmin} onError={setActionError} />}

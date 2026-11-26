@@ -8,6 +8,9 @@
   "list": {
     "empty": "No skills distilled from changes yet",
     "all": "All",
+    "loadFailed": "Couldn't load change skills",
+    "filteredByChange": "Filtered by change #{{id}}",
+    "clearFilter": "Show all",
     "columns": {
       "name": "Skill",
       "component": "Component",
@@ -37,7 +40,10 @@
     },
     "needsClosed": "Close the change first",
     "drafts_one": "{{count}} draft",
-    "drafts_other": "{{count}} drafts"
+    "drafts_other": "{{count}} drafts",
+    "dialogTitle": "Distil skill from change",
+    "componentHint": "Leave blank to use the change's component",
+    "submit": "Start distilling"
   },
   "detail": {
     "tabs": {
@@ -53,7 +59,21 @@
     "sourcePurged": "Source change purged",
     "sourceOutcome": "Change outcome",
     "openQuestions": "To confirm",
-    "copyDigest": "Copy digest"
+    "copyDigest": "Copy digest",
+    "loadFailed": "Couldn't load draft details",
+    "notFound": "Skill draft not found",
+    "backToList": "Back to list",
+    "digestCopied": "Digest copied",
+    "author": "Author",
+    "reviewer": "Reviewer",
+    "updatedAt": "Updated",
+    "publishedAt": "Published",
+    "archivedAt": "Archived",
+    "outcome": {
+      "success": "Succeeded",
+      "failed": "Failed",
+      "partial": "Partially succeeded"
+    }
   },
   "evidence": {
     "step": "Candidate step",
@@ -71,6 +91,11 @@
     "retriedBy": "Retried successfully in step {{index}}",
     "suggestedAction": "Suggested action",
     "unused": "Not used by the plan",
+    "empty": "No command evidence captured",
+    "selectHint": "Click evidence on the left or a plan step on the right to highlight links and replay offset",
+    "clearSelection": "Clear selection",
+    "linkedSteps": "Linked steps",
+    "exitCode": "Exit {{code}}",
     "kind": {
       "check": "Check",
       "write": "Write",
@@ -124,6 +149,39 @@
     "risks": "Risks",
     "unregistered": "Action not registered",
     "notExecutable": "Not executable",
+    "summary": "Summary",
+    "description": "Description",
+    "kind": "Change type",
+    "title": "Title",
+    "stepTitle": "Step title",
+    "phaseLabel": "Phase",
+    "role": "Role",
+    "order": "Order {{order}}",
+    "required": "Required",
+    "defaultValue": "Default {{value}}",
+    "forStep": "For step",
+    "emptySteps": "No steps",
+    "addStep": "Add step",
+    "addRole": "Add role",
+    "addParam": "Add parameter",
+    "addVersionPair": "Add version pair",
+    "addRollback": "Add rollback",
+    "remove": "Remove",
+    "fromVersion": "From version",
+    "toVersion": "To version",
+    "paramName": "Name",
+    "paramKindLabel": "Kind",
+    "paramValues": "Allowed values (comma-separated)",
+    "paramDefault": "Default",
+    "paramMin": "Min",
+    "paramMax": "Max",
+    "stepParamsPlaceholder": "One key=value per line",
+    "probesPlaceholder": "Comma-separated probe IDs",
+    "evidencePlaceholder": "Comma-separated event IDs",
+    "dependsPlaceholder": "Comma-separated step IDs",
+    "linesPlaceholder": "One item per line",
+    "minNodesLabel": "Min hosts",
+    "orderLabel": "Order",
     "paramKind": {
       "unit": "Service unit",
       "package": "Package",
@@ -132,6 +190,18 @@
       "int": "Integer",
       "enum": "Enum"
     }
+  },
+  "files": {
+    "empty": "No rendered package files",
+    "rendered": "Preview",
+    "raw": "Raw",
+    "copy": "Copy content"
+  },
+  "findings": {
+    "empty": "All checks passed with no problems or notes",
+    "errorsHeading": "Errors",
+    "warningsHeading": "Notes",
+    "locate": "Locate"
   },
   "rule": {
     "schema": "Malformed plan",
@@ -161,6 +231,33 @@
     "archive": "Archive",
     "archiveNote": "Archive note",
     "archived": "Archived",
-    "published": "Published to the skill library"
+    "published": "Published to the skill library",
+    "saved": "Plan saved",
+    "cancel": "Cancel",
+    "reloadToReview": "Reload to review",
+    "publishSummary": "Includes {{steps}} steps, {{params}} parameters, {{rollbacks}} rollback items",
+    "archiveConfirm": "Archived revisions cannot be edited or published.",
+    "discardTitle": "Discard unsaved changes?",
+    "discardText": "Leaving now will lose your unsaved plan edits.",
+    "discard": "Discard"
+  },
+  "change": {
+    "title": "Change records",
+    "notFound": "Change record not found",
+    "loadFailed": "Couldn't load change record",
+    "empty": "No change records yet",
+    "status": {
+      "open": "Open",
+      "closed": "Closed"
+    },
+    "windows": "Linked terminal windows",
+    "timeline": "Command timeline",
+    "noEvents": "No commands recorded",
+    "note": "Closing note",
+    "createdBy": "Created by",
+    "closedBy": "Closed by",
+    "stats": "{{hosts}} hosts · {{windows}} windows · {{commands}} commands",
+    "draftsHeading": "Distilled drafts",
+    "viewerForbidden": "Only operators and admins can view change records"
   }
 }

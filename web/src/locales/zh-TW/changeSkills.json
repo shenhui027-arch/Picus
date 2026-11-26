@@ -8,6 +8,9 @@
   "list": {
     "empty": "還沒有從變更提煉的技能",
     "all": "全部",
+    "loadFailed": "變更技能列表載入失敗",
+    "filteredByChange": "僅看變更 #{{id}}",
+    "clearFilter": "檢視全部",
     "columns": {
       "name": "技能",
       "component": "元件",
@@ -37,7 +40,10 @@
     },
     "needsClosed": "收尾後才能提煉",
     "drafts_one": "{{count}} 份草稿",
-    "drafts_other": "{{count}} 份草稿"
+    "drafts_other": "{{count}} 份草稿",
+    "dialogTitle": "從變更提煉技能",
+    "componentHint": "留空則使用變更記錄裡的元件",
+    "submit": "開始提煉"
   },
   "detail": {
     "tabs": {
@@ -53,7 +59,21 @@
     "sourcePurged": "來源變更已清理",
     "sourceOutcome": "變更結果",
     "openQuestions": "待確認",
-    "copyDigest": "複製摘要"
+    "copyDigest": "複製摘要",
+    "loadFailed": "草稿詳情載入失敗",
+    "notFound": "技能草稿不存在",
+    "backToList": "返回列表",
+    "digestCopied": "已複製摘要",
+    "author": "作者",
+    "reviewer": "稽核人",
+    "updatedAt": "更新於",
+    "publishedAt": "釋出於",
+    "archivedAt": "歸檔於",
+    "outcome": {
+      "success": "成功",
+      "failed": "失敗",
+      "partial": "部分成功"
+    }
   },
   "evidence": {
     "step": "候選步驟",
@@ -71,6 +91,11 @@
     "retriedBy": "第 {{index}} 步重試成功",
     "suggestedAction": "建議動作",
     "unused": "未被計劃引用",
+    "empty": "沒有採集到命令證據",
+    "selectHint": "點選左側證據或右側步驟，聯動檢視對應關係與回放位置",
+    "clearSelection": "清除選中",
+    "linkedSteps": "關聯步驟",
+    "exitCode": "退出碼 {{code}}",
     "kind": {
       "check": "檢查",
       "write": "寫操作",
@@ -124,6 +149,39 @@
     "risks": "風險",
     "unregistered": "動作未登記",
     "notExecutable": "不可執行",
+    "summary": "概述",
+    "description": "說明",
+    "kind": "變更類型",
+    "title": "標題",
+    "stepTitle": "步驟名稱",
+    "phaseLabel": "階段",
+    "role": "角色",
+    "order": "順序 {{order}}",
+    "required": "必填",
+    "defaultValue": "預設 {{value}}",
+    "forStep": "撤銷步驟",
+    "emptySteps": "暫無步驟",
+    "addStep": "新增步驟",
+    "addRole": "新增角色",
+    "addParam": "新增引數",
+    "addVersionPair": "新增版本對",
+    "addRollback": "添加回滾項",
+    "remove": "移除",
+    "fromVersion": "源版本",
+    "toVersion": "目標版本",
+    "paramName": "引數名",
+    "paramKindLabel": "類型",
+    "paramValues": "允許值（逗號分隔）",
+    "paramDefault": "預設值",
+    "paramMin": "最小值",
+    "paramMax": "最大值",
+    "stepParamsPlaceholder": "每行一個 key=value",
+    "probesPlaceholder": "逗號分隔探測 ID",
+    "evidencePlaceholder": "逗號分隔事件 ID",
+    "dependsPlaceholder": "逗號分隔步驟 ID",
+    "linesPlaceholder": "每行一條",
+    "minNodesLabel": "最少台數",
+    "orderLabel": "順序",
     "paramKind": {
       "unit": "服務單元",
       "package": "發行包",
@@ -132,6 +190,18 @@
       "int": "整數",
       "enum": "列舉"
     }
+  },
+  "files": {
+    "empty": "暫無生成的技能包檔案",
+    "rendered": "預覽",
+    "raw": "原始碼",
+    "copy": "複製內容"
+  },
+  "findings": {
+    "empty": "校驗通過，沒有發現問題或提示",
+    "errorsHeading": "錯誤",
+    "warningsHeading": "提示",
+    "locate": "定位"
   },
   "rule": {
     "schema": "計劃格式不正確",
@@ -161,6 +231,33 @@
     "archive": "歸檔",
     "archiveNote": "歸檔說明",
     "archived": "已歸檔",
-    "published": "已釋出到技能庫"
+    "published": "已釋出到技能庫",
+    "saved": "計劃已儲存",
+    "cancel": "取消",
+    "reloadToReview": "重新載入核對",
+    "publishSummary": "包含 {{steps}} 個步驟、{{params}} 個引數、{{rollbacks}} 條回滾項",
+    "archiveConfirm": "歸檔後不能再編輯或釋出。",
+    "discardTitle": "放棄未儲存的修改？",
+    "discardText": "離開後本次對計劃的修改不會儲存。",
+    "discard": "放棄修改"
+  },
+  "change": {
+    "title": "變更記錄",
+    "notFound": "變更記錄不存在",
+    "loadFailed": "變更記錄載入失敗",
+    "empty": "還沒有變更記錄",
+    "status": {
+      "open": "進行中",
+      "closed": "已收尾"
+    },
+    "windows": "關聯終端視窗",
+    "timeline": "命令時間線",
+    "noEvents": "暫無命令記錄",
+    "note": "收尾說明",
+    "createdBy": "建立人",
+    "closedBy": "收尾人",
+    "stats": "{{hosts}} 台主機 · {{windows}} 個視窗 · {{commands}} 條命令",
+    "draftsHeading": "已提煉的草稿",
+    "viewerForbidden": "只有維運或管理員可以檢視變更記錄"
   }
 }

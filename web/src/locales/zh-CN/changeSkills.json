@@ -8,6 +8,9 @@
   "list": {
     "empty": "还没有从变更提炼的技能",
     "all": "全部",
+    "loadFailed": "变更技能列表加载失败",
+    "filteredByChange": "仅看变更 #{{id}}",
+    "clearFilter": "查看全部",
     "columns": {
       "name": "技能",
       "component": "组件",
@@ -37,7 +40,10 @@
     },
     "needsClosed": "收尾后才能提炼",
     "drafts_one": "{{count}} 份草稿",
-    "drafts_other": "{{count}} 份草稿"
+    "drafts_other": "{{count}} 份草稿",
+    "dialogTitle": "从变更提炼技能",
+    "componentHint": "留空则使用变更记录里的组件",
+    "submit": "开始提炼"
   },
   "detail": {
     "tabs": {
@@ -53,7 +59,21 @@
     "sourcePurged": "来源变更已清理",
     "sourceOutcome": "变更结果",
     "openQuestions": "待确认",
-    "copyDigest": "复制摘要"
+    "copyDigest": "复制摘要",
+    "loadFailed": "草稿详情加载失败",
+    "notFound": "技能草稿不存在",
+    "backToList": "返回列表",
+    "digestCopied": "已复制摘要",
+    "author": "作者",
+    "reviewer": "审核人",
+    "updatedAt": "更新于",
+    "publishedAt": "发布于",
+    "archivedAt": "归档于",
+    "outcome": {
+      "success": "成功",
+      "failed": "失败",
+      "partial": "部分成功"
+    }
   },
   "evidence": {
     "step": "候选步骤",
@@ -71,6 +91,11 @@
     "retriedBy": "第 {{index}} 步重试成功",
     "suggestedAction": "建议动作",
     "unused": "未被计划引用",
+    "empty": "没有采集到命令证据",
+    "selectHint": "点击左侧证据或右侧步骤，联动查看对应关系与回放位置",
+    "clearSelection": "清除选中",
+    "linkedSteps": "关联步骤",
+    "exitCode": "退出码 {{code}}",
     "kind": {
       "check": "检查",
       "write": "写操作",
@@ -124,6 +149,39 @@
     "risks": "风险",
     "unregistered": "动作未登记",
     "notExecutable": "不可执行",
+    "summary": "概述",
+    "description": "说明",
+    "kind": "变更类型",
+    "title": "标题",
+    "stepTitle": "步骤名称",
+    "phaseLabel": "阶段",
+    "role": "角色",
+    "order": "顺序 {{order}}",
+    "required": "必填",
+    "defaultValue": "默认 {{value}}",
+    "forStep": "撤销步骤",
+    "emptySteps": "暂无步骤",
+    "addStep": "添加步骤",
+    "addRole": "添加角色",
+    "addParam": "添加参数",
+    "addVersionPair": "添加版本对",
+    "addRollback": "添加回滚项",
+    "remove": "移除",
+    "fromVersion": "源版本",
+    "toVersion": "目标版本",
+    "paramName": "参数名",
+    "paramKindLabel": "类型",
+    "paramValues": "允许值（逗号分隔）",
+    "paramDefault": "默认值",
+    "paramMin": "最小值",
+    "paramMax": "最大值",
+    "stepParamsPlaceholder": "每行一个 key=value",
+    "probesPlaceholder": "逗号分隔探测 ID",
+    "evidencePlaceholder": "逗号分隔事件 ID",
+    "dependsPlaceholder": "逗号分隔步骤 ID",
+    "linesPlaceholder": "每行一条",
+    "minNodesLabel": "最少台数",
+    "orderLabel": "顺序",
     "paramKind": {
       "unit": "服务单元",
       "package": "发行包",
@@ -132,6 +190,18 @@
       "int": "整数",
       "enum": "枚举"
     }
+  },
+  "files": {
+    "empty": "暂无生成的技能包文件",
+    "rendered": "预览",
+    "raw": "源码",
+    "copy": "复制内容"
+  },
+  "findings": {
+    "empty": "校验通过，没有发现问题或提示",
+    "errorsHeading": "错误",
+    "warningsHeading": "提示",
+    "locate": "定位"
   },
   "rule": {
     "schema": "计划格式不正确",
@@ -161,6 +231,33 @@
     "archive": "归档",
     "archiveNote": "归档说明",
     "archived": "已归档",
-    "published": "已发布到技能库"
+    "published": "已发布到技能库",
+    "saved": "计划已保存",
+    "cancel": "取消",
+    "reloadToReview": "重新载入核对",
+    "publishSummary": "包含 {{steps}} 个步骤、{{params}} 个参数、{{rollbacks}} 条回滚项",
+    "archiveConfirm": "归档后不能再编辑或发布。",
+    "discardTitle": "放弃未保存的修改？",
+    "discardText": "离开后本次对计划的修改不会保存。",
+    "discard": "放弃修改"
+  },
+  "change": {
+    "title": "变更记录",
+    "notFound": "变更记录不存在",
+    "loadFailed": "变更记录加载失败",
+    "empty": "还没有变更记录",
+    "status": {
+      "open": "进行中",
+      "closed": "已收尾"
+    },
+    "windows": "关联终端窗口",
+    "timeline": "命令时间线",
+    "noEvents": "暂无命令记录",
+    "note": "收尾说明",
+    "createdBy": "创建人",
+    "closedBy": "收尾人",
+    "stats": "{{hosts}} 台主机 · {{windows}} 个窗口 · {{commands}} 条命令",
+    "draftsHeading": "已提炼的草稿",
+    "viewerForbidden": "只有运维或管理员可以查看变更记录"
   }
 }
