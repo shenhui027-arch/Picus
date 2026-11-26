@@ -329,5 +329,26 @@
     "not_draft": "The skill is published or archived and cannot change",
     "digest_changed": "The draft changed after you opened it; check it again before publishing",
     "name_taken": "A skill with this name exists and is not from a change"
+  },
+  "change_run": {
+    "invalid_id": "Invalid id",
+    "invalid_body": "The request is malformed",
+    "invalid_text": "Text cannot contain NUL characters",
+    "invalid_status": "Invalid status",
+    "not_found": "The run does not exist",
+    "revision_not_found": "The skill revision does not exist",
+    "not_published": "The revision is not published",
+    "not_executable": "The skill has steps that cannot run",
+    "digest_changed": "The skill changed; open it again",
+    "bad_binding": "The hosts bound to \"{{role}}\" do not meet the plan",
+    "bad_params": "Parameter {{param}} is out of range",
+    "bad_version_pair": "The version pair is not one of the skill's",
+    "state": "The run does not allow this now",
+    "not_eligible": "Group approval needs 3 counted successes in this scope",
+    "nothing_to_group": "Every write step needs its own approval",
+    "not_requester": "Only the requester or an admin can do this",
+    "self_resolve": "The requester cannot settle an unknown step of their own run",
+    "resolution": "This contradicts the Edge's record",
+    "edge_unreachable": "The host's Edge could not be asked"
   }
 }

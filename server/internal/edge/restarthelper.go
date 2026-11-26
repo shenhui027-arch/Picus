@@ -29,6 +29,8 @@ import (
 //	"restart <unit>\n" -> "exit <code>\n", then systemctl's output (at most helperOutputMax bytes), then EOF;
 //	                      a unit it may not restart -> "denied\n" and EOF, nothing run
 //	"check <unit>\n"   -> "ok\n" or "denied\n" (whether it would restart it; nothing run)
+//	"reload <unit>\n"  -> like restart, with systemctl reload (service.reload of a change run).
+//	                      TODO(codex): accept the verb in RunRestartHelper, send it from restartViaHelper.
 //	anything else      -> "denied\n"
 const RestartHelperCommand = "restart-helper"
 

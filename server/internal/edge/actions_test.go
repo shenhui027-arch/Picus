@@ -77,6 +77,8 @@ func TestRunActionRefusals(t *testing.T) {
 		{"not json", scope, `not json`, "invalid_request"},
 		{"actions off", actioncatalog.Scope{}, request("service.restart", map[string]string{"unit": "nginx"}, restart), "actions_disabled"},
 		{"unknown action", scope, `{"action":"shell.exec","params":{"cmd":"id"}}`, "unknown_action"},
+		// Change actions only run through change.run, with an operation id and expectations.
+		{"change-only action", scope, `{"action":"package.switch_version","params":{"package":"nginx"}}`, "change_only"},
 		{"bad parameter", scope, `{"action":"service.restart","params":{"unit":"a;reboot"}}`, "invalid_params:unit"},
 		{"unit outside the scope", scope, request("service.restart", map[string]string{"unit": "redis"}, nil), "unit_not_allowed"},
 		{"dir outside the scope", scope, request("files.cleanup", map[string]string{"dir": "/etc", "older_than_days": "1"}, nil), "dir_not_allowed"},

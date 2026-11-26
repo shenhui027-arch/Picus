@@ -110,6 +110,10 @@ changes:
   retention_days: 90
   # 从变更提炼的技能草稿，最近一次修改后保留多少天；已发布和已归档的不清理。
   draft_retention_days: 30
+  # 技能运行、审批与执行的审计保留多少天；不得少于 365。
+  audit_retention_days: 365
+  # 配置恢复点在目标主机上保留多少天（平台下发给 Edge，Edge 按恢复点自己的到期时间清理），1–365。
+  backup_retention_days: 7
 
 notifications:
   # 告警恢复后保持稳定多久才标记为已修复。窗口内再次触发会继续累计本轮次数，必须大于 0。

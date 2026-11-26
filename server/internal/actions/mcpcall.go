@@ -162,4 +162,6 @@ func maskArguments(args json.RawMessage) json.RawMessage {
 }
 
 // ConsoleOnly reports whether the full request must be reviewed at the console.
-func ConsoleOnly(r Request) bool { return r.Action == ActionTerminal || r.Action == ActionMCPCall }
+func ConsoleOnly(r Request) bool {
+	return r.Action == ActionTerminal || r.Action == ActionMCPCall || r.Source == SourceChangeRun
+}

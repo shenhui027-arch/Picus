@@ -329,5 +329,26 @@
     "not_draft": "技能已釋出或已歸檔，不能再改",
     "digest_changed": "草稿在你開啟後被修改過，請重新核對後再發布",
     "name_taken": "技能庫裡已有同名技能，且不是來自變更"
+  },
+  "change_run": {
+    "invalid_id": "編號無效",
+    "invalid_body": "請求內容不正確",
+    "invalid_text": "文本不能包含空字元",
+    "invalid_status": "狀態無效",
+    "not_found": "執行不存在",
+    "revision_not_found": "技能版本不存在",
+    "not_published": "技能版本未釋出，不能執行",
+    "not_executable": "技能有不可執行的步驟",
+    "digest_changed": "技能內容已變化，請重新開啟",
+    "bad_binding": "角色「{{role}}」的主機綁定不滿足要求",
+    "bad_params": "引數 {{param}} 超出允許範圍",
+    "bad_version_pair": "版本對不在技能的適用範圍內",
+    "state": "運行當前的狀態不允許這個操作",
+    "not_eligible": "同一受審範圍還沒有 3 次有效成功，不能整組審批",
+    "nothing_to_group": "所有寫步驟都需逐台逐步審批",
+    "not_requester": "只有發起人或管理員可以操作",
+    "self_resolve": "發起人不能核對自己執行的未知結果",
+    "resolution": "與 Edge 的執行記錄矛盾",
+    "edge_unreachable": "沒能查詢主機的 Edge"
   }
 }

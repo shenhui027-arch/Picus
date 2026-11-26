@@ -347,6 +347,8 @@ func checkActionInput(action *string, values *map[string]string, fail func(strin
 	for _, spec := range a.Params {
 		field := "params." + spec.Name
 		value := safe[spec.Name]
+		// TODO(codex): spec.Runtime and value != "" -> RuleParamUnknown "运行时参数由技能运行绑定，计划不能填写"
+		// (artifact, baseline, backup_id, expect are bound per host by changerun.BindRuntime), invalid = true.
 		if value == "" {
 			if spec.Required {
 				fail(RuleParamUnknown, field, "缺少动作必填参数")

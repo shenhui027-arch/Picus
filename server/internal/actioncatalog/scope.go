@@ -14,6 +14,13 @@ type Scope struct {
 	Units       []string `json:"units"`        // restartable units; a trailing "*" is a wildcard ("app-*")
 	CleanDirs   []string `json:"clean_dirs"`   // roots files may be cleaned under
 	CertTargets []string `json:"cert_targets"` // host:port the certificate check may dial; loopback is always allowed
+
+	// What the change actions may touch (scope_change.go); all empty unless the owner sets them.
+	Packages    []string      `json:"packages"`                // --action-packages: package names package.switch_version may switch
+	PackageDir  string        `json:"package_dir,omitempty"`   // --action-package-dir: the only place package files are taken from
+	ConfigFiles []ConfigGrant `json:"config_files"`            // --action-config: files config.* may back up, change and restore
+	BackupDir   string        `json:"backup_dir,omitempty"`    // --action-backup-dir: where config.backup keeps restore points
+	BackupMaxMB int           `json:"backup_max_mb,omitempty"` // --action-backup-max-mb: total size of the restore points kept
 }
 
 // Reasons Scope.Check gives.
@@ -169,6 +176,8 @@ func (s Scope) Check(actionID string, params map[string]string) string {
 		if checkDir(params["dir"]) != "" || !s.AllowsDir(params["dir"]) {
 			return ReasonDirNotAllowed
 		}
+	default:
+		return s.checkChange(actionID, params)
 	}
 	return ""
 }

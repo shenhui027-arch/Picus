@@ -62,6 +62,10 @@ func (e *Executor) RunAction(ctx context.Context, raw json.RawMessage) (any, err
 	if !ok {
 		return nil, errors.New("unknown_action")
 	}
+	if action.ChangeOnly {
+		// Only change.run, with its operation id and expectations, may run these.
+		return nil, errors.New("change_only")
+	}
 	steps, err := actioncatalog.Steps(p.Action, p.Params)
 	if err != nil {
 		if errors.Is(err, actioncatalog.ErrUnknownAction) {

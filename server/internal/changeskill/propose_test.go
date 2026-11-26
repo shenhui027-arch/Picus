@@ -60,7 +60,8 @@ func TestBuildProposeInput(t *testing.T) {
 	for _, a := range in.Actions {
 		registered[a.ID] = a.Registered
 	}
-	if !registered["service.restart"] || registered["package.switch_version"] {
+	// PR 3 registered the change actions the built-in mappings name.
+	if !registered["service.restart"] || !registered["package.switch_version"] || !registered["config.apply"] {
 		t.Errorf("registered: %v", registered)
 	}
 	if in.FromVersion != "1.26.2" || in.ToVersion != "1.26.3" || in.Outcome != changes.OutcomeSuccess {

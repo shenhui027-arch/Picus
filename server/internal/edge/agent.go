@@ -96,6 +96,8 @@ type Agent struct {
 	RestartHelper string
 	// RestartHelperCheckFailure is the first failed helper check at startup, if any.
 	RestartHelperCheckFailure string
+	// ChangeHelper is the change helper's socket (--change-helper, change_helper.go), "" for none.
+	ChangeHelper string
 	// Kube forwards read-only requests to the Kubernetes API the owner configured (--kube-api); nil
 	// answers kube.get with edgeproto.KubeErrNotConfigured.
 	Kube *KubeProxy
@@ -176,6 +178,13 @@ func (a *Agent) defaults() {
 		ex := &Executor{Scope: a.Scope, Log: a.Log, RestartHelper: a.RestartHelper}
 		a.methods[edgeproto.MethodActionRun] = ex.RunAction
 		a.methods[edgeproto.MethodInspectRun] = ex.RunInspection
+		// TODO(codex): register the change methods only when the change scope grants something
+		// (Scope.Packages, Scope.ConfigFiles or Scope.Units) so an Edge without grants does not declare
+		// FeatureChange; Ledger dir filepath.Join(a.StateDir, "change-ledger"); start the hourly
+		// ledger Sweep and sweepBackups (op config.sweep) with the agent's context; report CapChange
+		// in capabilities.go (granted per that rule, degraded with CheckChangeHelper's detail).
+		change := &ChangeExecutor{Executor: ex, Helper: a.ChangeHelper, Ledger: &ChangeLedger{Dir: a.StateDir}}
+		_ = change
 		kube := a.Kube
 		if kube == nil {
 			kube = &KubeProxy{}

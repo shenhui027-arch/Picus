@@ -74,6 +74,9 @@ type Request struct {
 	// NoApprover is true on a pending request that no enabled operator or administrator can decide
 	// under the current self-approval setting. Only set where it is looked up (markNoApprover).
 	NoApprover bool `json:"no_approver"`
+	// Change is what a change run's request shows its approver (changestep.go); nil otherwise.
+	// TODO(codex): read and write the change column (columns, scanRequest, insertRequest).
+	Change *ChangeView `json:"change,omitempty"`
 	// ReasonFull is the whole reason of an AI proposal when Reason had to be shortened to maxReason
 	// (Reason then ends in "…"); empty when it fit.
 	ReasonFull string `json:"reason_full,omitempty"`

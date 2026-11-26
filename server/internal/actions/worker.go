@@ -145,6 +145,10 @@ func (m *Module) claim(ctx context.Context, id int64) (Request, json.RawMessage,
 		if err != nil {
 			return err
 		}
+		if req.Source == SourceChangeRun {
+			// Claimed and recorded by package changerun (ClaimChangeStep, FinishChangeStep) only.
+			return nil
+		}
 		switch req.Status {
 		case StatusApproved:
 			var inTime bool
@@ -225,6 +229,11 @@ func (m *Module) notify(ctx context.Context, id int64) {
 	defer cancel()
 	req, err := getRequest(ctx, m.pool, id, false)
 	if err != nil || req.Action == ActionTerminal {
+		return
+	}
+	if req.Source == SourceChangeRun {
+		// TODO(codex): tell m.onChangeEnded of rejected / expired / cancelled change requests (the
+		// run's dispatch records its own outcomes); never the conversation hook.
 		return
 	}
 	switch req.Status {

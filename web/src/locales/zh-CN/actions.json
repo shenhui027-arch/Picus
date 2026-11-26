@@ -49,7 +49,8 @@
     "ai": "AI 候选",
     "onBehalf": "代 {{name}}",
     "assistant": "AI 助手",
-    "workflow": "工作流"
+    "workflow": "工作流",
+    "change_run": "技能运行"
   },
   "catalog": {
     "service": {
@@ -57,6 +58,11 @@
         "name": "重启服务",
         "impact": "服务短暂中断，正在处理的请求可能失败",
         "undo": "无法撤销；服务起不来时查看执行输出与服务日志"
+      },
+      "reload": {
+        "name": "重新加载服务",
+        "impact": "服务重新读取配置，连接通常不中断",
+        "undo": "恢复配置后再次重新加载"
       }
     },
     "files": {
@@ -85,6 +91,37 @@
         "name": "外部工具",
         "impact": "平台会用上面的参数调用一次外部服务，它可能因此改动自己的数据",
         "undo": "无法撤销；是否可恢复取决于外部服务"
+      }
+    },
+    "package": {
+      "switch_version": {
+        "name": "切换软件包版本",
+        "impact": "以 root 用预置安装包切换版本；包自带的安装脚本会运行",
+        "undo": "用旧版本的预置包切换回去"
+      }
+    },
+    "config": {
+      "backup": {
+        "name": "备份配置",
+        "impact": "在主机上保存登记配置文件的恢复点，不改动配置",
+        "undo": "无需撤销"
+      },
+      "apply": {
+        "name": "修改配置字段",
+        "impact": "只改登记的字段，原子替换并保留权限",
+        "undo": "从本次恢复点恢复"
+      },
+      "restore": {
+        "name": "恢复配置",
+        "impact": "只用指定恢复点覆盖仍是本次修改结果的文件",
+        "undo": "无法撤销"
+      }
+    },
+    "change": {
+      "group": {
+        "name": "整组审批",
+        "impact": "一次批准本次运行中可合并批准的步骤",
+        "undo": "撤回后剩余步骤回到逐步审批"
       }
     }
   },
@@ -349,7 +386,8 @@
     "note_required": "请写明拒绝原因",
     "cannot_cancel": "只有发起人或管理员可以撤回",
     "not_allowed_on_device": "这台机器的开放范围不允许这个动作",
-    "console_only": "这类请求只能在控制台审批"
+    "console_only": "这类请求只能在控制台审批",
+    "change_only": "这个动作只能由技能运行发起"
   },
   "builtin": {
     "cleanup": {
@@ -379,7 +417,20 @@
     "invalid_request": "Edge 认为请求不完整",
     "terminal_disabled": "这台机器没有开放终端",
     "too_many_sessions": "这台机器上的终端会话已达上限",
-    "spawn_failed": "shell 没能启动"
+    "spawn_failed": "shell 没能启动",
+    "change_only": "这个动作只能由技能运行执行",
+    "package_not_allowed": "这个软件包不在这台机器的白名单里（--action-packages）",
+    "config_not_allowed": "这个配置文件没有登记（--action-config）",
+    "field_not_allowed": "有字段没有登记或禁止修改",
+    "backup_not_allowed": "这台机器没有设置恢复点目录",
+    "op_conflict": "同一操作标识的内容不一致，没有执行",
+    "approval_expired": "审批已过期，Edge 没有执行",
+    "artifact_missing": "没有找到核对一致的预置安装包",
+    "artifact_mismatch": "预置安装包的名称或版本不符",
+    "transaction_scope": "包事务会改动其他软件包，没有执行",
+    "backup_missing": "恢复点不存在",
+    "backup_expired": "恢复点已到期清理",
+    "helper_unavailable": "这台机器的变更辅助程序不可用"
   },
   "statusTerminal": {
     "approved": "时间窗进行中",
@@ -396,5 +447,23 @@
     "credentialHidden": "[service credential] 处是该服务自己的凭据，已隐藏；执行时用真实值。",
     "consequence": "批准后平台会按上面的参数调用一次外部服务，无法撤销。",
     "context": "提出时的上下文"
+  },
+  "change": {
+    "run": "运行 #{{id}}",
+    "skill": "技能",
+    "role": "角色",
+    "step": "第 {{seq}} 步",
+    "attempt": "第 {{count}} 次尝试",
+    "classes": "审批类别",
+    "perHost": "需逐台逐步审批",
+    "precheck": "前提检查结果",
+    "artifact": "安装包摘要",
+    "scriptlets": "包含安装脚本：{{names}}",
+    "transaction": "事务影响",
+    "baseline": "配置基线",
+    "rollback": "回滚影响",
+    "group": "整组审批 · {{count}} 个步骤",
+    "groupNote": "不含 root、重启、改配置、包管理器和回滚步骤",
+    "openRun": "查看运行"
   }
 }

@@ -75,7 +75,7 @@ func TestValidatePlanRefuses(t *testing.T) {
 		level string
 	}{
 		{"unregistered action", func(in *ValidateInput) {
-			in.Plan.Steps[2].Action, in.Plan.Steps[2].Params = "package.switch_version", map[string]string{"package": "nginx"}
+			in.Plan.Steps[2].Action, in.Plan.Steps[2].Params = "package.hold", map[string]string{"package": "nginx"}
 		}, RuleActionUnregistered, "s3", LevelError},
 		{"made-up action", func(in *ValidateInput) { in.Plan.Steps[2].Action = "shell.run" }, RuleActionUnregistered, "s3", LevelError},
 		{"registered but not this component's", func(in *ValidateInput) {

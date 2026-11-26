@@ -1,0 +1,171 @@
+{
+  "title": "技能執行",
+  "status": {
+    "prechecking": "前提檢查中",
+    "precheck_failed": "前提不滿足",
+    "ready": "待開始",
+    "running": "執行中",
+    "paused": "已暫停",
+    "unknown": "結果未知",
+    "failed": "失敗",
+    "succeeded": "已完成",
+    "cancelled": "已取消",
+    "expired": "已過期",
+    "rolling_back": "回滾中",
+    "rolled_back": "已回滾",
+    "rollback_failed": "回滾失敗",
+    "manual": "待人工處置"
+  },
+  "stepStatus": {
+    "waiting": "等待",
+    "awaiting_approval": "待審批",
+    "approved": "已批准",
+    "dispatched": "執行中",
+    "succeeded": "通過",
+    "failed": "失敗",
+    "unknown": "結果未知",
+    "refused": "已拒絕執行",
+    "skipped": "未執行",
+    "cancelled": "已取消",
+    "expired": "審批過期",
+    "superseded": "已重試"
+  },
+  "reasons": {
+    "device_missing": "綁定的主機不存在",
+    "device_offline": "主機的 Edge 不線上",
+    "edge_outdated": "主機的 Edge 版本過舊，不支援技能執行",
+    "actions_disabled": "主機沒有開放動作（--allow-actions）",
+    "not_allowed": "主機的本機白名單不允許這個動作",
+    "source_version": "當前版本不是源版本",
+    "config_baseline": "配置與檢查時不一致",
+    "artifact": "沒有找到核對一致的預置安裝包",
+    "transaction_scope": "包事務會改動其他軟體包",
+    "backup_space": "恢復點空間不足",
+    "probe_failed": "前提檢查未通過",
+    "terminal_open": "主機上有開啟的終端，寫入步驟需等它結束",
+    "precheck_stale": "前提檢查已過時，正在重新檢查",
+    "rejected": "審批被拒絕",
+    "approval_expired": "審批已過期",
+    "approval_cancelled": "審批已撤回",
+    "binding_mismatch": "審批與這一步不符，未執行",
+    "digest_changed": "技能內容與執行時不一致，未執行",
+    "edge_refused": "Edge 複核後拒絕執行，未寫入",
+    "step_failed": "步驟執行失敗",
+    "verify_failed": "執行後驗證未通過",
+    "no_answer": "已派發但沒有收到結果",
+    "run_expired": "執行已超過期限",
+    "rollback_manual": "這一步沒有白名單回滾，或恢復點已不可用",
+    "external_change": "主機上的狀態被外部改動過",
+    "self_approval": "發起人不能審批自己的執行",
+    "not_eligible": "同一受審範圍還沒有 3 次有效成功",
+    "nothing_to_group": "所有寫步驟都需逐台逐步審批"
+  },
+  "mode": {
+    "stepwise": "逐步審批",
+    "group": "整組審批"
+  },
+  "direction": {
+    "forward": "執行",
+    "rollback": "回滾"
+  },
+  "approval": {
+    "per_step": "逐台逐步審批",
+    "groupable": "可整組審批",
+    "none": "無需審批"
+  },
+  "classes": {
+    "root": "root",
+    "restart": "服務重啟",
+    "config": "改配置",
+    "package": "包管理器"
+  },
+  "phase": {
+    "precheck": "前提",
+    "version_check": "版本",
+    "change": "變更",
+    "verify": "驗證",
+    "observe": "觀察"
+  },
+  "list": {
+    "empty": "還沒有技能執行",
+    "loadFailed": "執行列表沒有載入出來",
+    "columns": {
+      "skill": "技能",
+      "versions": "版本",
+      "hosts": "主機",
+      "mode": "方式",
+      "requester": "發起人",
+      "created": "發起時間",
+      "status": "狀態"
+    },
+    "waiting_one": "{{count}} 步待審批",
+    "waiting_other": "{{count}} 步待審批"
+  },
+  "start": {
+    "action": "執行",
+    "title": "執行技能",
+    "versionPair": "版本",
+    "roles": "角色與主機",
+    "minNodes": "至少 {{count}} 台",
+    "addHost": "新增主機",
+    "unbindable": "不可綁定",
+    "offline": "離線",
+    "params": "引數",
+    "environment": "環境",
+    "note": "說明",
+    "submit": "檢查前提",
+    "digestChanged": "技能已更新，請重新開啟",
+    "eligibility": "{{count}}/3 次有效成功"
+  },
+  "detail": {
+    "matrix": "進度",
+    "host": "主機",
+    "step": "步驟",
+    "precheck": "前提檢查",
+    "refresh": "重新檢查",
+    "begin": "開始執行",
+    "resume": "繼續",
+    "cancel": "取消執行",
+    "rollback": "回滾",
+    "retry": "重試這一步",
+    "groupApproval": "申請整組審批",
+    "groupNote": "root、重啟、改配置、包管理器和回滾步驟仍逐台審批",
+    "openApproval": "去審批",
+    "observe": "觀察 {{seconds}} 秒",
+    "attempt": "第 {{count}} 次",
+    "alreadyAt": "已在目標狀態",
+    "backup": "恢復點",
+    "backupExpires": "{{date}} 到期",
+    "receipt": "執行收據",
+    "before": "執行前",
+    "after": "執行後",
+    "output": "輸出",
+    "opId": "操作標識",
+    "frozen": "後續步驟已凍結"
+  },
+  "unknown": {
+    "title": "核對結果未知的步驟",
+    "ask": "查詢 Edge 記錄",
+    "ledger": {
+      "succeeded": "Edge 記錄：已完成",
+      "failed": "Edge 記錄：失敗",
+      "refused": "Edge 記錄：未寫入",
+      "in_progress": "Edge 記錄：仍在執行",
+      "unknown": "Edge 記錄：開始後中斷",
+      "not_seen": "Edge 沒有這次操作的記錄"
+    },
+    "outcome": {
+      "succeeded": "已生效且驗證通過",
+      "failed": "未生效或部分生效",
+      "not_run": "沒有執行"
+    },
+    "note": "核對說明",
+    "submit": "確認"
+  },
+  "rollback": {
+    "title": "回滾計劃",
+    "onlyPoint": "只恢復本次執行的恢復點",
+    "manual": "需人工處置",
+    "confirm": "生成回滾計劃"
+  }
+}

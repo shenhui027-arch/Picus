@@ -1,0 +1,171 @@
+{
+  "title": "Skill runs",
+  "status": {
+    "prechecking": "Checking prerequisites",
+    "precheck_failed": "Prerequisites not met",
+    "ready": "Ready",
+    "running": "Running",
+    "paused": "Paused",
+    "unknown": "Outcome unknown",
+    "failed": "Failed",
+    "succeeded": "Completed",
+    "cancelled": "Cancelled",
+    "expired": "Expired",
+    "rolling_back": "Rolling back",
+    "rolled_back": "Rolled back",
+    "rollback_failed": "Rollback failed",
+    "manual": "Needs a person"
+  },
+  "stepStatus": {
+    "waiting": "Waiting",
+    "awaiting_approval": "Awaiting approval",
+    "approved": "Approved",
+    "dispatched": "Running",
+    "succeeded": "Passed",
+    "failed": "Failed",
+    "unknown": "Unknown",
+    "refused": "Refused",
+    "skipped": "Skipped",
+    "cancelled": "Cancelled",
+    "expired": "Approval expired",
+    "superseded": "Retried"
+  },
+  "reasons": {
+    "device_missing": "A bound host no longer exists",
+    "device_offline": "The host's Edge is offline",
+    "edge_outdated": "The host's Edge is too old for skill runs",
+    "actions_disabled": "Actions are off on this host (--allow-actions)",
+    "not_allowed": "The host's allowlist does not permit this action",
+    "source_version": "The installed version is not the source version",
+    "config_baseline": "The configuration changed since the check",
+    "artifact": "No matching pre-placed package was found",
+    "transaction_scope": "The package transaction would change other packages",
+    "backup_space": "Not enough room for a restore point",
+    "probe_failed": "A prerequisite check failed",
+    "terminal_open": "A terminal is open on the host; write steps wait for it to end",
+    "precheck_stale": "The check is out of date and is being redone",
+    "rejected": "The approval was rejected",
+    "approval_expired": "The approval expired",
+    "approval_cancelled": "The approval was withdrawn",
+    "binding_mismatch": "The approval does not match this step; nothing ran",
+    "digest_changed": "The skill content differs from the run; nothing ran",
+    "edge_refused": "The Edge refused after re-checking; nothing was written",
+    "step_failed": "The step failed",
+    "verify_failed": "Verification after the step failed",
+    "no_answer": "Sent, but no outcome came back",
+    "run_expired": "The run passed its deadline",
+    "rollback_manual": "No allowlisted undo, or the restore point is gone",
+    "external_change": "The state on the host was changed outside the run",
+    "self_approval": "The requester cannot approve their own run",
+    "not_eligible": "This scope has fewer than 3 counted successes",
+    "nothing_to_group": "Every write step needs its own approval"
+  },
+  "mode": {
+    "stepwise": "Step by step",
+    "group": "Group approval"
+  },
+  "direction": {
+    "forward": "Forward",
+    "rollback": "Rollback"
+  },
+  "approval": {
+    "per_step": "Approved per host and step",
+    "groupable": "Group-approvable",
+    "none": "No approval"
+  },
+  "classes": {
+    "root": "root",
+    "restart": "Service restart",
+    "config": "Config change",
+    "package": "Package manager"
+  },
+  "phase": {
+    "precheck": "Prerequisite",
+    "version_check": "Version",
+    "change": "Change",
+    "verify": "Verify",
+    "observe": "Observe"
+  },
+  "list": {
+    "empty": "No skill runs yet",
+    "loadFailed": "Runs failed to load",
+    "columns": {
+      "skill": "Skill",
+      "versions": "Versions",
+      "hosts": "Hosts",
+      "mode": "Mode",
+      "requester": "Requester",
+      "created": "Started",
+      "status": "Status"
+    },
+    "waiting_one": "{{count}} step awaiting approval",
+    "waiting_other": "{{count}} steps awaiting approval"
+  },
+  "start": {
+    "action": "Run",
+    "title": "Run skill",
+    "versionPair": "Versions",
+    "roles": "Roles and hosts",
+    "minNodes": "At least {{count}}",
+    "addHost": "Add host",
+    "unbindable": "Cannot be bound",
+    "offline": "Offline",
+    "params": "Parameters",
+    "environment": "Environment",
+    "note": "Note",
+    "submit": "Check prerequisites",
+    "digestChanged": "The skill changed; open it again",
+    "eligibility": "{{count}}/3 counted successes"
+  },
+  "detail": {
+    "matrix": "Progress",
+    "host": "Host",
+    "step": "Step",
+    "precheck": "Prerequisites",
+    "refresh": "Check again",
+    "begin": "Start",
+    "resume": "Resume",
+    "cancel": "Cancel run",
+    "rollback": "Roll back",
+    "retry": "Retry step",
+    "groupApproval": "Request group approval",
+    "groupNote": "Root, restart, config, package and rollback steps are still approved one by one",
+    "openApproval": "Open approval",
+    "observe": "Observe {{seconds}}s",
+    "attempt": "Attempt {{count}}",
+    "alreadyAt": "Already at target",
+    "backup": "Restore point",
+    "backupExpires": "Expires {{date}}",
+    "receipt": "Receipt",
+    "before": "Before",
+    "after": "After",
+    "output": "Output",
+    "opId": "Operation id",
+    "frozen": "Later steps are frozen"
+  },
+  "unknown": {
+    "title": "Settle an unknown step",
+    "ask": "Ask the Edge",
+    "ledger": {
+      "succeeded": "Edge record: completed",
+      "failed": "Edge record: failed",
+      "refused": "Edge record: nothing written",
+      "in_progress": "Edge record: still running",
+      "unknown": "Edge record: interrupted after start",
+      "not_seen": "The Edge has no record of it"
+    },
+    "outcome": {
+      "succeeded": "Took effect and verified",
+      "failed": "Did not take effect, or partly",
+      "not_run": "Did not run"
+    },
+    "note": "What you checked",
+    "submit": "Confirm"
+  },
+  "rollback": {
+    "title": "Rollback plan",
+    "onlyPoint": "Restores only this run's restore point",
+    "manual": "Needs a person",
+    "confirm": "Plan rollback"
+  }
+}
