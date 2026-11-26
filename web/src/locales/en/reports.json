@@ -119,6 +119,7 @@
       "general-analysis": "Uses the first drawable time series and shows two to four verified metrics if available. The evidence table lists available observations. With no evidence, the assistant answers in text.",
       "trend-comparison": "Uses the first time series with up to three series in the same unit. One series is enough. With no time series, it uses General analysis.",
       "error-latency-dual-axis": "Uses recognized error ratios and latency series with a known time unit. Error rate goes on the left and latency on the right. With one signal, the chart uses one axis.",
+      "service-health": "Bind request rate, error rate, and latency separately. Use instant queries for error groups and range queries that retain the le label for latency buckets.",
       "top-n-ranking": "Uses the first usable vector or table of categories. Values are ranked from high to low. With no categories, it uses General analysis.",
       "distribution-heatmap": "Uses platform points or a single PromQL histogram grouped by le. Cumulative values and gaps are preserved. With no distribution, it uses General analysis.",
       "capacity-waterline": "The gauge requires a known ratio or percentage. The area chart keeps the original unit. Each chart can appear alone.",
@@ -144,6 +145,7 @@
       "general-analysis": "General analysis",
       "trend-comparison": "Trend comparison",
       "error-latency-dual-axis": "Error rate and latency",
+      "service-health": "Service Health Analysis",
       "top-n-ranking": "Top-N ranking",
       "distribution-heatmap": "Distribution heatmap",
       "capacity-waterline": "Capacity and utilization",
@@ -166,6 +168,7 @@
       "general-analysis": "Conclusion, key metrics, trend and evidence",
       "trend-comparison": "Compare up to three series from one query",
       "error-latency-dual-axis": "Show error rate and latency on separate axes",
+      "service-health": "Summarize request rate, error rate, and latency",
       "top-n-ranking": "Rank up to ten categories by observation",
       "distribution-heatmap": "Show distribution points or cumulative buckets",
       "capacity-waterline": "Current utilization and capacity history",
@@ -892,6 +895,7 @@
       "service-error-spike": "Service Error-Rate Spike",
       "latency-degradation": "Latency Degradation Analysis",
       "error-latency-dual-axis": "Service Health Analysis",
+      "service-health": "Service Health Analysis",
       "pod-oom-restart": "Pod OOM & Restart Review",
       "log-surge-analysis": "Log Surge Analysis",
       "post-release-verify": "Post-Release Verification",
@@ -1013,6 +1017,16 @@
       "middlewareDetails": "Sessions & Slow Operations",
       "certExpiry": "Expiring Certificates & Dependencies",
       "keyFindings": "Key Observations",
+      "requestsErrorsLatency": "Request Rate, Errors & Latency",
+      "restartRecords": "Restart History",
+      "inspectionFindings": "Inspection Findings Requiring Action",
+      "serviceMemory": "Service Memory Utilization",
+      "clusterEvents": "Warning Events & System Checks",
+      "middlewareChecks": "Checks & Coverage Gaps",
+      "dependencyStatus": "Dependency Status",
+      "securityHosts": "Findings by Host",
+      "incidentToday": "Today's Incidents",
+      "inspectionRecovered": "Recovered Checks",
       "additionalContext": "Additional Context"
     },
     "appendix": {
@@ -1080,6 +1094,12 @@
       "confidential": "Confidential",
       "restricted": "Restricted"
     }
+  },
+  "kpiCompare": {
+    "threshold": "Threshold",
+    "baseline": "Baseline",
+    "previous": "Previous Period",
+    "target": "Target"
   },
   "deck": {
     "agendaTitle": "Agenda",

@@ -87,21 +87,74 @@ type ResolvedBlock struct {
 }
 
 type ResolvedField struct {
-	Label         string            `json:"label,omitempty"`
-	LabelKey      string            `json:"label_key,omitempty"`
-	LabelParams   map[string]string `json:"label_params,omitempty"`
-	Ref           string            `json:"ref"`
-	Pick          string            `json:"pick"`
-	OfRef         string            `json:"of_ref,omitempty"`
-	Value         any               `json:"value"`
-	OriginalValue any               `json:"original_value,omitempty"`
-	Unit          string            `json:"unit,omitempty"`
-	OriginalUnit  string            `json:"original_unit,omitempty"`
-	Polarity      string            `json:"polarity,omitempty"`
-	Labels        map[string]string `json:"labels,omitempty"`
-	State         string            `json:"state"`
+	Label         string              `json:"label,omitempty"`
+	LabelKey      string              `json:"label_key,omitempty"`
+	LabelParams   map[string]string   `json:"label_params,omitempty"`
+	Ref           string              `json:"ref"`
+	Pick          string              `json:"pick"`
+	OfRef         string              `json:"of_ref,omitempty"`
+	Value         any                 `json:"value"`
+	OriginalValue any                 `json:"original_value,omitempty"`
+	Unit          string              `json:"unit,omitempty"`
+	OriginalUnit  string              `json:"original_unit,omitempty"`
+	Polarity      string              `json:"polarity,omitempty"`
+	Compare       *ResolvedComparison `json:"compare,omitempty"`
+	Labels        map[string]string   `json:"labels,omitempty"`
+	State         string              `json:"state"`
 	object        string
 	metric        string
+}
+
+type ResolvedComparison struct {
+	Kind      string  `json:"kind"`
+	LabelKey  string  `json:"label_key"`
+	Ref       string  `json:"ref"`
+	Value     float64 `json:"value"`
+	Unit      string  `json:"unit,omitempty"`
+	Delta     float64 `json:"delta"`
+	DeltaUnit string  `json:"delta_unit,omitempty"`
+	Direction string  `json:"direction"`
+	Tone      string  `json:"tone"`
+}
+
+var kpiCompareOrder = []string{"threshold", "baseline", "previous", "target"}
+
+func (f *ResolvedField) setCompare(candidates map[string]ResolvedField) {
+	value, ok := numberValue(f.Value)
+	if f.State != "ok" || !ok {
+		return
+	}
+	for _, kind := range kpiCompareOrder {
+		ref := candidates[kind]
+		other, ok := numberValue(ref.Value)
+		if ref.State != "ok" || !ok {
+			continue
+		}
+		other, ok = convertUnit(other, ref.Unit, f.Unit)
+		delta := value - other
+		if !ok || math.IsInf(delta, 0) {
+			continue
+		}
+		compare := ResolvedComparison{Kind: kind, LabelKey: "kpiCompare." + kind, Ref: ref.Ref,
+			Value: other, Unit: f.Unit, Delta: delta, DeltaUnit: f.Unit, Direction: "flat", Tone: "info"}
+		if f.Unit == "%" {
+			compare.DeltaUnit = "pp"
+		}
+		switch {
+		case delta > 0:
+			compare.Direction = "up"
+		case delta < 0:
+			compare.Direction = "down"
+		}
+		if delta != 0 && oneOf(f.Polarity, "lower_better", "higher_better") {
+			compare.Tone = "bad"
+			if (delta < 0) == (f.Polarity == "lower_better") {
+				compare.Tone = "ok"
+			}
+		}
+		f.Compare = &compare
+		return
+	}
 }
 
 type resolver struct {
@@ -169,6 +222,9 @@ func blockRefs(b Block) []string {
 		if item.Of != nil {
 			refs = appendRef(refs, item.Of.Ref)
 		}
+		for _, kind := range kpiCompareOrder {
+			refs = appendRef(refs, item.Compare[kind].Ref)
+		}
 	}
 	for _, pair := range b.Pairs {
 		refs = appendRef(refs, pair.Ref)
@@ -207,7 +263,7 @@ func ResolveValidated(checked Document, sources map[string]Source, drafts ...Dra
 	for _, b := range checked.Blocks {
 		keys[b.Key] = true
 	}
-	remainingCards := 12 - len(checked.Blocks)
+	remainingCards := pageBlockLimit - len(checked.Blocks)
 	var cards, charts []ResolvedBlock
 	flushCharts := func() {
 		out.Blocks = append(out.Blocks, cards...)
@@ -388,6 +444,18 @@ func (r *resolver) block(b Block, metrics *[]chartMetricGroup) (ResolvedBlock, [
 			f, err := r.field("stats", Field{Label: item.Label, LabelKey: item.LabelKey, Ref: item.Ref, Pick: item.Pick, Series: item.Series, Unit: item.Unit, Of: item.Of})
 			if err != nil {
 				return out, nil, err
+			}
+			if len(item.Compare) > 0 {
+				candidates := make(map[string]ResolvedField, len(item.Compare))
+				for _, kind := range kpiCompareOrder {
+					if ref, ok := item.Compare[kind]; ok {
+						candidate, err := r.field("stats", ref)
+						if err == nil {
+							candidates[kind] = candidate
+						}
+					}
+				}
+				f.setCompare(candidates)
 			}
 			items = append(items, f)
 		}

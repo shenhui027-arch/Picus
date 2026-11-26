@@ -254,7 +254,7 @@ func TestPageEvidenceStateUsesStructuredResults(t *testing.T) {
 func TestPageHistoryNoteFitsBudget(t *testing.T) {
 	template, _ := pages.Template("service-error-spike")
 	note := pageTemplateNote(template)
-	for _, want := range []string{`"template_key":"service-error-spike"`, `"slots":`, `"skills":["service-error-rate"]`, `"notes":`} {
+	for _, want := range []string{`"template_key":"service-health"`, `"slots":`, `"skills":["service-error-rate","service-latency"]`, `"notes":`} {
 		if !strings.Contains(note, want) || strings.Contains(note, `"kind":"platform"`) {
 			t.Fatalf("selected template guidance = %s", note)
 		}

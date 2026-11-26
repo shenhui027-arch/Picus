@@ -242,8 +242,8 @@ func TestPublishServiceErrorRateAndLatency(t *testing.T) {
 	if !strings.Contains(last[len(last)-1].Text, `"page_id":42`) {
 		t.Fatalf("missing publication receipt: %+v", last[len(last)-1])
 	}
-	if key != "error-latency-dual-axis" {
-		t.Fatalf("got %s, want the dual-axis template", key)
+	if key != "service-health" {
+		t.Fatalf("got %s, want the service health template", key)
 	}
 	i := slices.IndexFunc(snapshot.Blocks, func(b pages.ResolvedBlock) bool { return b.Key == "signals" })
 	if i < 2 {

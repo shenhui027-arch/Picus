@@ -255,12 +255,12 @@ func ExpandTemplateDraft(t PageTemplate, d Draft, sources map[string]Source, con
 	r := newResolver(sources)
 	if !conversion && !d.TemplatePinned && d.PageID == 0 && t.Key == GeneralAnalysisKey &&
 		len(d.Bindings) == 0 && len(d.Refs) >= 2 {
-		dual, _ := Template("error-latency-dual-axis")
+		health, _ := Template("service-health")
 		bindings := map[string]TemplateBinding{}
-		bindArtifactRefs(dual, d.Refs, bindings, r)
+		bindArtifactRefs(health, d.Refs, bindings, r)
 		errorRate, latency := bindings["error_rate"].Ref, bindings["latency"].Ref
 		if errorRate != "" && latency != "" && errorRate != latency {
-			t, d.Bindings = dual, bindings
+			t, d.Bindings = health, bindings
 		}
 	}
 	doc, bindings, dropped, warnings, issues := expandDraft(t, d, r, conversion)
@@ -314,11 +314,11 @@ func ExpandWorkflowTemplate(t PageTemplate, bindings map[string]TemplateBinding,
 				continue // a workflow publication has no authored conclusion
 			}
 			block := templateBlock(tb, resolved, r, t.Slots, "")
-			if block.Type == "" {
+			if block.Type == "" || block.Type == "evidence" && len(block.EvidenceRows) == 0 {
 				continue
 			}
 			block.Cover = slices.Contains(layout.Cover, block.Key)
-			block.ChartStats = oneOf(block.Type, "chart", "sparkline") && block.Kind == "line"
+			block.ChartStats = block.ChartStats || oneOf(block.Type, "chart", "sparkline") && block.Kind == "line"
 			doc.Blocks = append(doc.Blocks, block)
 		}
 		for _, tb := range t.Blocks {
@@ -373,6 +373,15 @@ func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Documen
 		i := slices.IndexFunc(layout.Blocks, func(b TemplateBlock) bool { return tb.Key == b.Key })
 		if i >= 0 {
 			b := templateBlock(layout.Blocks[i], bindings, r, t.Slots, header.Summary)
+			if t.Key == "service-health" && b.Key == "error_rate" && slices.ContainsFunc(doc.Blocks, func(chart Block) bool {
+				return chart.Key == "signals" && slices.Contains(blockRefs(chart), b.Ref)
+			}) {
+				continue
+			}
+			if t.Key == "post-release-verify" && b.Key == "evidence" {
+				slot, _ := templateSlot(t, "before")
+				b.EvidenceRows = comparisonEvidence(t, slot, draftRefs(d), r)
+			}
 			if b.Type != "" && (conversion || slices.ContainsFunc(blockRefs(b), func(ref string) bool { return artifactUsable(r, ref) })) {
 				if b.Type == "callout" {
 					b.Tone = header.Tone
@@ -392,8 +401,12 @@ func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Documen
 		}
 		dropped = append(dropped, tb.Key)
 	}
-	if evidence := chartEvidence(doc.Blocks); len(evidence) > 0 {
-		doc.Blocks = append(doc.Blocks, Block{Key: "chart-evidence", Type: "evidence", TitleKey: "blocks.defaultTitle.evidence", Width: "full", EvidenceRows: evidence})
+	if evidence := chartEvidence(doc.Blocks); len(evidence) > 0 && len(doc.Blocks) < pageBlockLimit {
+		key := "chart-evidence"
+		if oneOf(t.Key, "service-health", "capacity-forecast") {
+			key = "evidence"
+		}
+		doc.Blocks = append(doc.Blocks, Block{Key: key, Type: "evidence", TitleKey: "blocks.defaultTitle.evidence", Width: "full", EvidenceRows: evidence})
 	}
 	// The optional header conclusion is checked against the observations used on the page.
 	if header.Title != "" || header.Summary != "" || len(header.Points) > 0 || d.Impact != "" || len(d.Recommendations) > 0 {
@@ -448,6 +461,13 @@ func conversationBindings(t PageTemplate, d Draft, r *resolver, conversion bool)
 		bindArtifactRefs(t, d.Refs, bindings, r)
 	} else {
 		bindUnambiguousRefs(t, d.Refs, bindings, r)
+		switch t.Key {
+		case "service-health", "capacity-forecast":
+			bindArtifactRefs(t, d.Refs, bindings, r)
+		case "post-release-verify":
+			slot, _ := templateSlot(t, "before")
+			bindComparison(slot, d.Refs, bindings, r)
+		}
 	}
 	return bindings, nil
 }
@@ -465,6 +485,9 @@ func bindUnambiguousRefs(t PageTemplate, refs []string, bindings map[string]Temp
 			}
 			if s.Kind == "query_promql" && !matchesPromSlot(slot.Key, s, r) {
 				continue
+			}
+			if t.Key == "service-health" && slot.Key == "latency" {
+				continue // the signal chart matches ranges by observed signal and unit
 			}
 			if candidate, ok := draftPick(t, slot, s, r, nil); ok {
 				matches, pick = append(matches, slot.Key), candidate
@@ -593,7 +616,10 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 	for _, key := range append(slices.Clone(t.Slots), t.OptionalSlots...) {
 		refs = appendRef(refs, bindings[key].Ref)
 	}
-	main := bindings[t.Slots[0]]
+	var main TemplateBinding
+	if len(t.Slots) > 0 {
+		main = bindings[t.Slots[0]]
+	}
 	s := sources[main.Ref]
 	switch b.Type {
 	case "timeline":
@@ -602,6 +628,9 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 			return Block{}
 		}
 	case "callout":
+		if len(refs) == 0 {
+			return Block{}
+		}
 		b.Refs, b.TitleKey, b.Points = refs, "blocks.defaultTitle.callout", []string{summary}
 	case "text":
 		body := cmp.Or(summary, s.Summary)
@@ -660,10 +689,39 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 				if source.Kind == "brief_activity" || source.Kind == "brief_security" {
 					item.Unit = "count"
 				}
+				if key == "memory" && bindings["memory_limit"].Ref != "" {
+					limit := bindings["memory_limit"]
+					item.Compare = map[string]Field{"threshold": {Ref: limit.Ref, Pick: limit.Pick}}
+				}
+				if oneOf(key, "window", "p99") && bindings["baseline"].Ref != "" {
+					baseline := bindings["baseline"]
+					item.Compare = map[string]Field{"baseline": {Ref: baseline.Ref, Pick: baseline.Pick}}
+				}
 				b.Items = append(b.Items, item)
 			}
 		}
 		if b.Type == "stats" && len(b.Items) < 2 || b.Type == "kv" && len(b.Pairs) == 0 {
+			return Block{}
+		}
+	case "action_list":
+		source, err := r.source(main.Ref)
+		if err != nil {
+			return Block{}
+		}
+		data, err := r.object(source)
+		if err != nil {
+			return Block{}
+		}
+		for _, action := range list(data[main.Pick]) {
+			title := SafeText(truncate(str(record(action)["title"]), 24))
+			if title != "" && !IsProtocolText(title) {
+				b.Items = append(b.Items, Item{Kind: "manual", Title: title, Refs: refs})
+			}
+			if len(b.Items) == 8 {
+				break
+			}
+		}
+		if len(b.Items) == 0 {
 			return Block{}
 		}
 	default:
@@ -674,6 +732,9 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 		case "sparkline":
 			b.Series = []map[string]string{{}}
 			b.Pick = "series"
+			if limit := bindings["memory_limit"]; t.Key == "memory" && limit.Ref != "" {
+				b.ThresholdRef = &Field{Ref: limit.Ref, Pick: limit.Pick}
+			}
 		case "table":
 			if main.Pick == "inspection" {
 				b.Pick = "rows"
@@ -686,6 +747,12 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 				b.Columns = append(b.Columns, Column{Key: key})
 			}
 		case "chart":
+			if b.Palette == "signals" || b.Palette == "capacity" {
+				if chart, ok := artifactChart(b, t, bindings, r); ok {
+					return chart
+				}
+				return Block{}
+			}
 			if s.Kind == "inspection_run" {
 				b.Pick = "slices"
 			}
@@ -724,7 +791,7 @@ func Picks(kind string) []string {
 // DraftTemplateCatalog is kept beside the registry so the tool exposes the actual slots.
 func DraftTemplateCatalog() string {
 	lines := make([]string, 0, len(pageTemplates))
-	for _, t := range pageTemplates {
+	for _, t := range Templates() {
 		if !t.AssistantEligible {
 			continue
 		}

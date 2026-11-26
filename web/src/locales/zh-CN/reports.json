@@ -117,6 +117,7 @@
       "general-analysis": "按引用顺序取首组可绘时序。至少有两个可核验数值才显示指标卡，最多四项。依据表收录可用结果，无依据时直接用文字回答。",
       "trend-comparison": "取第一组时序，按来源标签绘制最多三条同单位序列。单序列仍可绘制，无时序时转通用分析。",
       "error-latency-dual-axis": "识别错误比例或百分比以及带时间单位的延迟时序。错误率在左、延迟在右，只有一路时使用单轴。",
+      "service-health": "分别绑定请求量、错误率和延迟。错误分组使用即时查询，延迟分布使用保留 le 标签的累计桶区间查询。",
       "top-n-ranking": "取第一组有效分类或即时向量，按真实数值降序取前十项。分类数据缺失时转通用分析。",
       "distribution-heatmap": "接受平台坐标点或一组按 le 分桶的 PromQL 时序。桶按上界排列，保留累计值和空洞。数据不足时转通用分析。",
       "capacity-waterline": "仪表只接收可确认的比例或百分比。面积图取第一组时序并保留原单位，两块独立降级。",
@@ -142,6 +143,7 @@
       "general-analysis": "通用分析",
       "trend-comparison": "趋势对比",
       "error-latency-dual-axis": "错误率与延迟",
+      "service-health": "服务健康分析",
       "top-n-ranking": "TopN 排行",
       "distribution-heatmap": "分布热力图",
       "capacity-waterline": "容量与水位",
@@ -164,6 +166,7 @@
       "general-analysis": "一页汇总结论、指标、趋势和依据",
       "trend-comparison": "对比同组同单位时序",
       "error-latency-dual-axis": "双轴查看错误率与延迟",
+      "service-health": "汇总服务请求量、错误率与延迟",
       "top-n-ranking": "按观测值列出前十个分类",
       "distribution-heatmap": "查看分布坐标或实际累计桶",
       "capacity-waterline": "查看当前水位和容量历史",
@@ -877,6 +880,7 @@
       "service-error-spike": "服务错误率突增诊断",
       "latency-degradation": "接口延迟劣化分析",
       "error-latency-dual-axis": "服务健康分析",
+      "service-health": "服务健康分析",
       "pod-oom-restart": "容器重启与 OOM 分析",
       "log-surge-analysis": "日志突增分析",
       "post-release-verify": "变更验证报告",
@@ -998,6 +1002,16 @@
       "middlewareDetails": "运行明细与会话",
       "certExpiry": "即将到期的证书与依赖",
       "keyFindings": "核心观测与发现",
+      "requestsErrorsLatency": "请求量、错误率与延迟",
+      "restartRecords": "重启记录",
+      "inspectionFindings": "需要处理的巡检项",
+      "serviceMemory": "服务内存水位",
+      "clusterEvents": "告警事件与系统检查",
+      "middlewareChecks": "检查清单与盲区",
+      "dependencyStatus": "依赖状态",
+      "securityHosts": "按主机分布",
+      "incidentToday": "今日事件",
+      "inspectionRecovered": "已恢复的巡检项",
       "additionalContext": "补充说明"
     },
     "appendix": {
@@ -1065,6 +1079,12 @@
       "confidential": "机密",
       "restricted": "受限"
     }
+  },
+  "kpiCompare": {
+    "threshold": "阈值",
+    "baseline": "基线",
+    "previous": "上一周期",
+    "target": "目标值"
   },
   "deck": {
     "agendaTitle": "议程",

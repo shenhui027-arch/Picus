@@ -16,7 +16,10 @@ func artifactTemplates() []PageTemplate {
 	metric := append(slices.Clone(scalar), SlotSource{"log_stats", "count"}, SlotSource{"get_restarts", "count"}, SlotSource{"get_trace", "duration_ms"})
 	templates := []PageTemplate{
 		{
-			Key: GeneralAnalysisKey, Version: 1, Title: "通用分析", Entrypoints: []string{"assistant"},
+			Key: GeneralAnalysisKey, Version: 1, Title: "通用分析", Entrypoints: []string{"assistant"}, Category: TemplateCategoryAnalysis,
+			Sections: []TemplateSection{
+				{Number: "1", TitleKey: "doc.sections.keyFindings", BlockKeys: []string{"conclusion", "metrics", "main", "evidence"}},
+			},
 			Purpose: "汇总已有观测", Notes: "按引用顺序取首组可绘时序。至少有两个可核验数值才显示指标卡，最多四项。依据表收录可用结果，无依据时直接用文字回答。",
 			Slots: []TemplateSlot{optional("trend", "指标时序", series...), optional("metric1", "关键指标一", metric...), optional("metric2", "关键指标二", metric...),
 				optional("metric3", "关键指标三", metric...), optional("metric4", "关键指标四", metric...), optional("evidence", "授权依据", SlotSource{"*", ""})},
@@ -28,35 +31,41 @@ func artifactTemplates() []PageTemplate {
 			}, Cover: []string{"main", "metrics", "conclusion"},
 		},
 		{
-			Key: "trend-comparison", Version: 1, Title: "趋势对比", Entrypoints: []string{"assistant"},
+			Key: "trend-comparison", Version: 1, Title: "趋势对比", Entrypoints: []string{"assistant"}, Category: TemplateCategoryChart,
 			Purpose: "对比同组时序", Notes: "取第一组时序，按来源标签绘制最多三条同单位序列。单序列仍可绘制，无时序时转通用分析。",
 			Slots:  []TemplateSlot{optional("series", "同口径时序", series...)},
 			Blocks: []TemplateBlock{{Key: "trend", Type: "chart", Kind: "line", TitleKey: "templates.titles.trend-comparison", Palette: "trend", Width: "full", Slots: []string{"series"}}},
 			Cover:  []string{"trend"},
 		},
 		{
-			Key: "error-latency-dual-axis", Version: 1, Title: "错误率与延迟", Entrypoints: []string{"assistant"},
+			Key: "error-latency-dual-axis", Version: 1, Title: "错误率与延迟", Entrypoints: []string{"assistant"}, Category: TemplateCategoryAnalysis,
+			Sections: []TemplateSection{
+				{Number: "1", TitleKey: "doc.sections.requestsErrorsLatency", BlockKeys: []string{"signals"}},
+			},
 			Purpose: "双轴观察错误率与延迟", Notes: "识别错误比例或百分比以及带时间单位的延迟时序。错误率在左、延迟在右，只有一路时使用单轴。",
 			Slots:  []TemplateSlot{optional("error_rate", "错误率时序", prom("series"), platform("series")), optional("latency", "延迟时序", prom("series"), platform("series"))},
 			Blocks: []TemplateBlock{{Key: "signals", Type: "chart", Kind: "line", TitleKey: "templates.titles.error-latency-dual-axis", Palette: "signals", Width: "full", OptionalSlots: []string{"error_rate", "latency"}}},
 			Cover:  []string{"signals"},
 		},
 		{
-			Key: "top-n-ranking", Version: 1, Title: "TopN 排行", Entrypoints: []string{"assistant"},
+			Key: "top-n-ranking", Version: 1, Title: "TopN 排行", Entrypoints: []string{"assistant"}, Category: TemplateCategoryChart,
 			Purpose: "按数值降序排列分类", Notes: "取第一组有效分类或即时向量，按真实数值降序取前十项。分类数据缺失时转通用分析。",
 			Slots:  []TemplateSlot{optional("items", "即时向量或分类", prom("vector.topk"), platform("categories"), SlotSource{"log_stats", "services"})},
 			Blocks: []TemplateBlock{{Key: "ranking", Type: "chart", Kind: "bar", TitleKey: "templates.titles.top-n-ranking", Palette: "rank", Orientation: "horizontal", Width: "full", Slots: []string{"items"}}},
 			Cover:  []string{"ranking"},
 		},
 		{
-			Key: "distribution-heatmap", Version: 1, Title: "分布热力图", Entrypoints: []string{"assistant"},
+			Key: "distribution-heatmap", Version: 1, Title: "分布热力图", Entrypoints: []string{"assistant"}, Category: TemplateCategoryChart,
 			Purpose: "展示真实分布或累计桶", Notes: "接受平台坐标点或一组按 le 分桶的 PromQL 时序。桶按上界排列，保留累计值和空洞。数据不足时转通用分析。",
 			Slots:  []TemplateSlot{optional("buckets", "分布点或累计桶", prom("histogram"), platform("points"))},
 			Blocks: []TemplateBlock{{Key: "heatmap", Type: "chart", Kind: "heatmap", TitleKey: "templates.titles.distribution-heatmap", Palette: "heat", Width: "full", Slots: []string{"buckets"}}},
 			Cover:  []string{"heatmap"},
 		},
 		{
-			Key: "capacity-waterline", Version: 1, Title: "容量与水位", Entrypoints: []string{"assistant"},
+			Key: "capacity-waterline", Version: 1, Title: "容量与水位", Entrypoints: []string{"assistant"}, Category: TemplateCategoryPeriodic,
+			Sections: []TemplateSection{
+				{Number: "1", TitleKey: "doc.sections.resourceWaterline", BlockKeys: []string{"waterline", "trend"}},
+			},
 			Purpose: "查看当前水位和容量趋势", Notes: "仪表只接收可确认的比例或百分比。面积图取第一组时序并保留原单位，两块独立降级。",
 			Slots: []TemplateSlot{optional("waterline", "比例或百分比", scalar...), optional("trend", "容量时序", series...)},
 			Blocks: []TemplateBlock{
@@ -65,7 +74,10 @@ func artifactTemplates() []PageTemplate {
 			}, Cover: []string{"waterline", "trend"},
 		},
 		{
-			Key: "before-after", Version: 1, Title: "变更前后对比", Entrypoints: []string{"assistant"},
+			Key: "before-after", Version: 1, Title: "变更前后对比", Entrypoints: []string{"assistant"}, Category: TemplateCategoryAnalysis,
+			Sections: []TemplateSection{
+				{Number: "1", TitleKey: "doc.sections.beforeAfter", BlockKeys: []string{"comparison", "evidence"}},
+			},
 			Purpose: "比较同一测量的前后变化", Notes: "按观测时间配对互不重叠的同对象、同指标、同单位结果。缺任一侧或口径不同时只保留可引用依据。",
 			Slots: []TemplateSlot{optional("before", "变更前观测", scalar...), optional("after", "变更后观测", scalar...)},
 			Blocks: []TemplateBlock{
@@ -87,7 +99,7 @@ func draftPick(t PageTemplate, slot TemplateSlot, s Source, r *resolver, explici
 		return pick, ok
 	}
 	switch {
-	case t.Key == "error-latency-dual-axis" || t.Key == "capacity-waterline" && slot.Key == "waterline":
+	case oneOf(t.Key, "capacity-waterline", "capacity-forecast") && slot.Key == "waterline":
 		return pick, artifactUnit(r, s, slot.Key, pick) != ""
 	case pick == "histogram":
 		data, _ := r.object(s)
@@ -119,6 +131,10 @@ func bindArtifactRefs(t PageTemplate, refs []string, bindings map[string]Templat
 	}
 	for _, slot := range t.Slots {
 		if _, bound := bindings[slot.Key]; bound {
+			continue
+		}
+		if t.Key == "service-health" && !oneOf(slot.Key, "error_rate", "latency") ||
+			t.Key == "capacity-forecast" && !oneOf(slot.Key, "waterline", "trend") {
 			continue
 		}
 		isMetric := strings.HasPrefix(slot.Key, "metric")
@@ -186,17 +202,7 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 		case "evidence":
 			b.EvidenceRows = evidence
 			if t.Key == "before-after" {
-				for _, ref := range draftRefs(d) {
-					if len(b.EvidenceRows) == 20 {
-						break
-					}
-					if s, err := r.source(ref); err == nil && artifactUsable(r, ref) {
-						if _, ok := draftPick(t, t.Slots[0], s, r, nil); !ok {
-							continue
-						}
-						b.EvidenceRows = append(b.EvidenceRows, EvidenceRow{Ref: ref})
-					}
-				}
+				b.EvidenceRows = comparisonEvidence(t, t.Slots[0], draftRefs(d), r)
 			}
 			populated = len(b.EvidenceRows) > 0
 		case "stats":
@@ -252,6 +258,21 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 		header.Refs = draftRefs(d)
 	}
 	return blocks, dropped
+}
+
+func comparisonEvidence(t PageTemplate, slot TemplateSlot, refs []string, r *resolver) []EvidenceRow {
+	var rows []EvidenceRow
+	for _, ref := range refs {
+		if s, err := r.source(ref); err == nil && artifactUsable(r, ref) {
+			if _, ok := draftPick(t, slot, s, r, nil); ok {
+				rows = append(rows, EvidenceRow{Ref: ref})
+			}
+		}
+		if len(rows) == 20 {
+			break
+		}
+	}
+	return rows
 }
 
 func artifactChart(b Block, tb TemplateBlock, bindings map[string]TemplateBinding, r *resolver) (Block, bool) {

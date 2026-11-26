@@ -31,7 +31,7 @@ const conversationPublishedPages = `FROM pages p JOIN page_versions v ON v.page_
 func (m *Module) pageTool(t turn, tools []agent.Tool, language, templateKey string) agent.Tool {
 	readers := pageReadTools(tools)
 	return agenttools.PublishPage(func(ctx context.Context, user auth.User, d pages.Draft, steps []agent.Step) (pages.Receipt, []pages.Issue, error) {
-		if templateKey != "" && d.TemplateKey != templateKey {
+		if templateKey != "" && pages.MigrateTemplateKey(d.TemplateKey) != templateKey {
 			return pages.Receipt{}, []pages.Issue{{At: "template_key", Code: "template_slot_mismatch", Hint: "use the template selected for this turn: " + templateKey}}, nil
 		}
 		d.TemplatePinned = templateKey != ""

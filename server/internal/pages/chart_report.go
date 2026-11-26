@@ -51,23 +51,29 @@ func chartMetricBlocks(chart ResolvedBlock, groups []chartMetricGroup) []Resolve
 	}
 	blocks := make([]ResolvedBlock, 0, len(groups))
 	for i, group := range groups {
+		refs := []string{group.items[0].Ref}
+		for _, item := range group.items {
+			if item.Compare != nil {
+				refs = appendRef(refs, item.Compare.Ref)
+			}
+		}
 		blocks = append(blocks, ResolvedBlock{Key: fmt.Sprintf("%s-metrics-%d", chart.Key, i+1), Type: "stats",
 			Title: group.label.text, TitleKey: group.label.key, TitleParams: group.label.params,
 			Width: width, State: "ok", Cover: chart.Cover && i == 0,
-			Refs: []string{group.items[0].Ref}, Data: map[string]any{"items": group.items}})
+			Refs: refs, Data: map[string]any{"items": group.items}})
 	}
 	return blocks
 }
 
 type chartRollup struct {
-	n                       int
-	first, last, peak, mean float64
-	magnitude               float64
+	n                int
+	last, peak, mean float64
+	magnitude        float64
 }
 
 func (r *chartRollup) add(value float64) {
 	if r.n == 0 {
-		r.first, r.peak = value, value
+		r.peak = value
 	}
 	r.n++
 	r.last, r.peak = value, max(r.peak, value)
@@ -90,7 +96,7 @@ func seriesRollup(kind string, row map[string]any, points []sample) chartRollup 
 		r.n = n
 		r.peak, r.mean = math.NaN(), math.NaN()
 	}
-	for key, target := range map[string]*float64{"first": &r.first, "last": &r.last, "max": &r.peak, "avg": &r.mean} {
+	for key, target := range map[string]*float64{"last": &r.last, "max": &r.peak, "avg": &r.mean} {
 		if value, ok := numberValue(row[key]); ok {
 			*target = value
 			r.magnitude = max(r.magnitude, math.Abs(value))
@@ -353,7 +359,7 @@ func reportUnit(unit string, magnitude float64) string {
 	return unit
 }
 
-func reportLineGroup(lines []chartLine, ref, unit string, metrics *[]chartMetricGroup) string {
+func reportLineGroup(lines []chartLine, ref, unit string, threshold ResolvedField, metrics *[]chartMetricGroup) string {
 	if len(lines) == 0 {
 		return unit
 	}
@@ -380,7 +386,7 @@ func reportLineGroup(lines []chartLine, ref, unit string, metrics *[]chartMetric
 			}
 			view["unit"] = axisUnit
 		}
-		if metrics == nil {
+		if metrics == nil || str(view["role"]) != SeriesActual {
 			continue
 		}
 		r := line.rollup
@@ -395,11 +401,31 @@ func reportLineGroup(lines []chartLine, ref, unit string, metrics *[]chartMetric
 		if r.n > 1 {
 			group.add(ref, "peak", "series.max", r.peak, original, display, polarity)
 			group.add(ref, "average", "series.avg", r.mean, original, display, polarity)
-			before := len(group.items)
-			group.add(ref, "change", "series.delta", r.last-r.first, original, display, polarity)
-			if display == "%" && len(group.items) > before {
-				group.items[before].Unit = "pp"
+		}
+		matching := map[string]chartLine{}
+		ambiguous := map[string]bool{}
+		labels, _ := view["labels"].(map[string]string)
+		for _, other := range lines {
+			role := str(other.view["role"])
+			otherLabels, _ := other.view["labels"].(map[string]string)
+			if oneOf(role, SeriesBaseline, SeriesPrevious) && maps.Equal(labels, otherLabels) {
+				_, exists := matching[role]
+				ambiguous[role] = exists
+				matching[role] = other
 			}
+		}
+		for i := range group.items {
+			item := &group.items[i]
+			candidates := map[string]ResolvedField{"threshold": threshold}
+			for role, other := range matching {
+				if ambiguous[role] {
+					continue
+				}
+				values := map[string]float64{"series.last": other.rollup.last, "series.max": other.rollup.peak, "series.avg": other.rollup.mean}
+				candidates[role] = ResolvedField{Ref: ref, State: "ok", Value: values[item.Pick],
+					Unit: cmp.Or(str(other.view["original_unit"]), str(other.view["unit"]))}
+			}
+			item.setCompare(candidates)
 		}
 		if len(group.items) > 0 {
 			*metrics = append(*metrics, group)
