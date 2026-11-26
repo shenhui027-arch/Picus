@@ -233,7 +233,12 @@
     "managed_delivery_supersede": "Managed path delivery superseded",
     "managed_target_create": "Added a managed path target",
     "managed_target_delete": "Removed a managed path target",
-    "managed_target_update": "Changed a managed path target"
+    "managed_target_update": "Changed a managed path target",
+    "device_merge": "Merge devices on one machine",
+    "device_split": "Split a device",
+    "device_agent_approve": "Approve a replacement Edge",
+    "device_agent_reject": "Reject a replacement Edge",
+    "device_agent_remove": "Remove an Edge from a device"
   },
   "errors": {
     "invalid_time": "Invalid time range"

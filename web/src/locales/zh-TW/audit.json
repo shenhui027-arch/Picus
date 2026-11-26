@@ -233,7 +233,12 @@
     "managed_delivery_supersede": "受管路徑下發被新版本取代",
     "managed_target_create": "新增受管路徑目標",
     "managed_target_delete": "刪除受管路徑目標",
-    "managed_target_update": "修改受管路徑目標"
+    "managed_target_update": "修改受管路徑目標",
+    "device_merge": "合併同機裝置",
+    "device_split": "拆分裝置",
+    "device_agent_approve": "確認頂替的 Edge",
+    "device_agent_reject": "拒絕頂替的 Edge",
+    "device_agent_remove": "移除裝置上的 Edge"
   },
   "errors": {
     "invalid_time": "時間範圍不合法"
