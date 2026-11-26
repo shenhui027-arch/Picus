@@ -1,6 +1,6 @@
 ---
 name: prometheus-troubleshooting
-description: "抓取失败、告警未投递、规则计算失败、TSDB 或 WAL 异常时，核对抓取目标、规则评估、通知投递或本地存储，确定问题实例和最早可确认的异常证据。"
+description: "Prometheus 抓取失败、目标消失、规则评估报错或 TSDB、WAL 异常时，查 targets、scrape pool、lastError、rules、活跃时序和 walreplay。告警未生成或 Prometheus 未发现接收端时查 firing 与 activeAlertmanagers。Alertmanager 已收到告警但未送达接收器时，选 alertmanager-troubleshooting。"
 compatibility: "prometheus >=2.45 <4"
 metadata:
   category: "可观测性"

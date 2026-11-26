@@ -1,6 +1,6 @@
 ---
 name: elasticsearch-troubleshooting
-description: "当 Elasticsearch 或 OpenSearch 出现分片未分配、节点压力、生命周期停滞或快照失败时，定位故障节点与原因。"
+description: "Elasticsearch 或 OpenSearch 集群 red、yellow、分片 UNASSIGNED，或达到磁盘水位时，查分配原因、只读块和恢复进度，定位主分片或副本及对应节点。写入或搜索变慢时核对线程池 rejected、队列、GC 和熔断，索引滚动、保留或快照停滞时查 ILM、ISM、SLM 与快照仓库。"
 compatibility: "elasticsearch >=7.17 <7.18 || >=8.19 <8.20 || >=1.3 <1.4 || >=2.19 <2.20"
 metadata:
   category: "数据服务"

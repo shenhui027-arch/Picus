@@ -1,10 +1,10 @@
 ---
 name: container-resources
-description: "容器或 Pod 被 OOM 杀掉、CPU 被限流、内存接近上限、可写层或文件描述符不断增长时，用容器指标找出是谁、从何时开始、离上限多远。"
+description: "容器或 Pod 出现 OOMKilled、退出码 137、CPU 限流，或内存逼近 cgroup 上限时，定位容器和异常时间，对照 container_oom_events_total、working set 与 CFS throttling 指标，核对限额、可写层和文件描述符。整机压力选 host-load-memory，判断挂载点多久写满选 disk-growth。"
 metadata:
   category: "容器"
-  description.en: "Find which container was OOM-killed, CPU-throttled, near its memory limit, or growing on disk or file descriptors, since when, and how close to its limit."
-  description.zh-TW: "容器或 Pod 遭 OOM 終止、CPU 被限流、記憶體接近上限或磁碟與檔案描述符持續增加時，找出是哪個容器、從何時開始、離上限多遠。"
+  description.en: "Check container or Pod OOMKilled, exit 137, CPU throttling, or cgroup memory pressure against OOM events, working set, CFS and limits. Check writable layers and file descriptors. Use host-load-memory for host pressure and disk-growth for filesystem forecasts."
+  description.zh-TW: "容器或 Pod 出現 OOMKilled、結束代碼 137、CPU 限流，或記憶體逼近 cgroup 上限時，定位容器和異常時間，對照 container_oom_events_total、working set 與 CFS throttling 指標，核對限額、可寫層及檔案描述符。整台主機的壓力用 host-load-memory，預估掛載點何時寫滿用 disk-growth。"
   picus-tools: "get_metric_capabilities query_promql query_kube get_restarts query_devices log_overview query_incidents search_knowledge"
   title: "容器资源与 OOM"
   title.en: "Container resources and OOM"

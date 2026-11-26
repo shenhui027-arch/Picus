@@ -1,11 +1,11 @@
 ---
 name: zookeeper-troubleshooting
-description: "ZooKeeper 节点下线、失去多数或重新选举、请求延迟升高、未完成请求堆积，或连接数、watch 数、znode 数异常增长时，用现有指标定位到具体节点和原因，并说明 Kafka、Hadoop 等依赖方受到的影响。"
+description: "ZooKeeper 节点下线、丢失 quorum、leader 反复切换，或 Kafka 等依赖同时报 session expired 时，逐节点对照 srvr、mntr、synced_followers 和时序。请求积压或连接、watch、znode 增长时查 outstanding_requests、fsynctime 和 JVM 停顿。Kafka KRaft 仲裁和单独的消费积压选 kafka-troubleshooting。"
 compatibility: "zookeeper >=3.5; zookeeper-admin >=3.5"
 metadata:
   category: "协调服务"
-  description.en: "For a ZooKeeper server going down, quorum loss or re-election, high request latency, outstanding requests piling up, or abnormal growth of connections, watches or znodes: use existing metrics to find the server and cause, and explain the impact on dependants such as Kafka and Hadoop."
-  description.zh-TW: "ZooKeeper 節點下線、失去多數或重新選舉、請求延遲升高、未完成請求堆積，或連線數、watch 數、znode 數異常成長時，用現有指標定位到具體節點與原因，並說明 Kafka、Hadoop 等相依方受到的影響。"
+  description.en: "For ZooKeeper quorum loss, elections or dependent session expiry, compare srvr, mntr and synced_followers per node. Check outstanding_requests, fsynctime, watches and znodes for stalls or growth. Use kafka-troubleshooting for KRaft or consumer lag alone."
+  description.zh-TW: "ZooKeeper 節點離線、失去 quorum、leader 反覆切換，或 Kafka 等相依服務同時出現 session expired 時，逐一對照節點的 srvr、mntr、synced_followers 和時序。請求積壓或連線、watch、znode 增加時查 outstanding_requests、fsynctime 和 JVM 停頓。Kafka KRaft 仲裁與單獨的消費積壓用 kafka-troubleshooting。"
   picus-tools: "query_promql get_metric_capabilities get_restarts log_overview log_samples query_logql get_topology query_incidents"
   title: "ZooKeeper 排查"
   title.en: "ZooKeeper troubleshooting"

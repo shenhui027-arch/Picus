@@ -1,11 +1,11 @@
 ---
 name: rocketmq-troubleshooting
-description: "RocketMQ 路由缺失、发送失败、消费延迟或主从同步异常时，分别从 NameServer 与 Broker 取证。"
+description: "RocketMQ topic 路由缺失、发送失败、消费积压或主从同步异常时，分别查 NameServer 的 topic route、队列权限和 Broker 注册，以及 Broker 运行和磁盘水位。按 consumer group 对比 queue offset、积压量和最长等待，并核对订阅、在线成员及相应版本的 HA 状态。"
 compatibility: "rocketmq >=4.9.7 <5 || >=5.3.1 <6"
 metadata:
   category: "消息队列"
-  description.en: "RocketMQ troubleshooting"
-  description.zh-TW: "RocketMQ 故障診斷"
+  description.en: "For RocketMQ missing topic routes, send failures, backlog or replica lag, check NameServer routes and Broker registration, availability and disk. Compare group queue offsets, backlog, oldest wait, subscribers and supported HA status."
+  description.zh-TW: "RocketMQ topic 路由遺失、傳送失敗、消費積壓或主從同步異常時，分別查 NameServer 的 topic route、佇列權限和 Broker 註冊，以及 Broker 執行狀態和磁碟水位。依 consumer group 比對 queue offset、積壓量和最長等待，並核對訂閱、線上成員及對應版本的 HA 狀態。"
   picus-tools: "get_topology get_metric_capabilities query_promql log_overview log_samples query_logql"
   title: "RocketMQ 排查"
   title.zh-TW: "RocketMQ 故障診斷"

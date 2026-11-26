@@ -1,6 +1,6 @@
 ---
 name: clickhouse-troubleshooting
-description: "ClickHouse 查询变慢、写入被拒、复制积压或磁盘告警时，核对实例、系统表和近期异常，定位查询、parts、Keeper 或分发问题。"
+description: "ClickHouse 写入报 Too many parts、复制表只读、分发或 DDL 积压时，查系统表里的 parts、merges、mutations、replication_queue 和 distribution_queue，区分合并压力、Keeper 会话异常和目标节点发送失败。查询变慢或报 Code 159、241 时核对当前查询与慢查记录，磁盘告警时核对磁盘余量和表占用。"
 compatibility: "clickhouse >=22.8"
 metadata:
   category: "数据库"

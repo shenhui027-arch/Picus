@@ -1,6 +1,6 @@
 ---
 name: keepalived-troubleshooting
-description: "VRRP 丢失或重复持有 VIP、状态反复变动、进程重启或健康检查失败时，核对 VRRP 实例、地址所有权、进程与状态日志，确定问题实例和最早可确认的异常证据。"
+description: "Keepalived 的 VIP 丢失、双端同时持有或反复漂移时，从两端核对接口实际地址、VRRP 优先级、进程与状态日志，对齐 MASTER、BACKUP、健康检查失败和重启时间，确认 VIP 归属。HAProxy 后端 DOWN 或排队选 haproxy-troubleshooting，nginx 上游 5xx 选 nginx-troubleshooting。"
 compatibility: "keepalived >=1.3 <3"
 metadata:
   category: "网络"

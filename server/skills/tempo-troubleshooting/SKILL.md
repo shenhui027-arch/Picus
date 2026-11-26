@@ -1,6 +1,6 @@
 ---
 name: tempo-troubleshooting
-description: "Tempo 查询不可用、模块启动失败、成员环异常或租户写入到限时，核对读写模块、环成员、对象存储或租户覆盖，确定问题实例和最早可确认的异常证据。"
+description: "Tempo 2.x 查不到 trace、搜索端点不可用、租户写入被限或 ingester ring 异常时，核对读写模块、echo、search_tags、租户 overrides 和对象存储日志，区分查询范围、采样丢弃、写入限额与存储读取。Collector 的接收或发送队列告警选 otel-collector-troubleshooting。"
 compatibility: "tempo >=2.3 <3"
 metadata:
   category: "可观测性"

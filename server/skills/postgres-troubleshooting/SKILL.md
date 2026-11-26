@@ -1,11 +1,11 @@
 ---
 name: postgres-troubleshooting
-description: "PostgreSQL 变慢、报错或告警时，按锁等待与死锁、连接耗尽、复制延迟或断开、慢查询与长事务、膨胀与 vacuum 五个方向取证，确定是哪一类、哪个实例或会话来源、从何时开始。"
+description: "PostgreSQL 报 deadlock detected，出现 idle in transaction、WAL 回放延迟或 autovacuum 停滞时，查 pg_stat_activity、阻塞 PID、复制槽与 LSN、死元组和旧快照。慢 SQL 对照 pg_stat_statements 与慢日志，检查点和归档异常查 WAL 指标。连接耗尽需定位限制层时选 db-connections。"
 compatibility: "postgres >=9.6"
 metadata:
   category: "数据库"
-  description.en: "When PostgreSQL slows down, returns errors, or fires an alert, investigate lock waits and deadlocks, connection exhaustion, replication lag or disconnection, slow queries and long transactions, and bloat and vacuum. Identify the issue, affected instance or session source, and onset."
-  description.zh-TW: "PostgreSQL 變慢、出錯或告警時，依鎖等待與死結、連線耗盡、複寫延遲或中斷、慢查詢與長交易、膨脹與 vacuum 五個方向查證，確認問題類型、執行個體或工作階段來源，以及開始時間。"
+  description.en: "For PostgreSQL deadlocks, idle in transaction, WAL lag or stalled autovacuum, check pg_stat_activity, blocker PIDs, slots, LSNs and old snapshots. Use pg_stat_statements for slow SQL and db-connections to locate connection exhaustion."
+  description.zh-TW: "PostgreSQL 出現 deadlock detected、idle in transaction、WAL 回放延遲或 autovacuum 停滯時，查 pg_stat_activity、阻塞 PID、複寫槽與 LSN、死元組和舊快照。慢速 SQL 對照 pg_stat_statements 和慢查詢日誌，檢查點和歸檔異常查 WAL 指標。連線耗盡需定位限制層級時用 db-connections。"
   picus-tools: "get_metric_capabilities query_promql log_overview log_samples query_logql query_traces get_trace get_restarts query_kube query_devices get_topology search_knowledge"
   title: "PostgreSQL 故障排查"
   title.en: "PostgreSQL troubleshooting"

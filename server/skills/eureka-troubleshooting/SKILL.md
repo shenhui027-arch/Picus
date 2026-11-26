@@ -1,6 +1,6 @@
 ---
 name: eureka-troubleshooting
-description: "注册表缺实例、续约超时、服务发现看到过期实例或 peer 数据不一致时，核对 Eureka 租约与自我保护。"
+description: "Eureka 注册表缺实例、客户端拿到已下线实例、租约续约超时或不同 peer 结果不一致时，按应用和 VIP 比较注册记录、delta、最后续约时间和 peer 复制。核对续约阈值、上一分钟续约数和租约剔除开关，识别 self-preservation。Nacos 命名空间或订阅异常选 nacos-troubleshooting。"
 compatibility: "eureka >=1.10 <1.11 || >=2.0 <2.1"
 metadata:
   category: "中间件"

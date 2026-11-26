@@ -1,11 +1,11 @@
 ---
 name: oracle-troubleshooting
-description: "Oracle 变慢、报错或告警时，按会话与进程耗尽、锁等待、表空间与 ASM 空间、归档与 Data Guard、慢 SQL 与等待事件五个方向取证，确定是哪一类、哪个实例、从何时开始。"
+description: "Oracle 报 ORA-00020、ORA-00060、ORA-01653、ORA-00257 或 ORA-16853，或出现连接拒绝、锁等待及慢 SQL 时，按实例和 PDB 核对 processes、sessions、阻塞会话、tablespace、ASM、FRA 与 Data Guard。对照 SQL_ID 与等待事件区分 SQL 耗时、资源耗尽和归档或备库延迟。"
 compatibility: "oracle >=21 <22 || >=23 <24"
 metadata:
   category: "数据库"
-  description.en: "When Oracle slows down, returns errors, or triggers alerts, investigate session and process exhaustion, lock waits, tablespace and ASM capacity, archiving and Data Guard, and slow SQL and wait events to identify the issue, the affected instance, and when it began."
-  description.zh-TW: "Oracle 變慢、出現錯誤或觸發警示時，從工作階段與程序耗盡、鎖定等待、表格空間與 ASM 空間、歸檔與 Data Guard、慢速 SQL 與等待事件五個方向蒐集證據，確認問題類型、受影響的執行個體與開始時間。"
+  description.en: "For Oracle ORA-00020, ORA-00060, ORA-01653, ORA-00257, ORA-16853 or slow SQL, check processes, sessions, blockers, tablespaces, ASM, FRA and Data Guard at instance or PDB scope. Compare SQL_ID and wait events to isolate resource, archive or standby pressure."
+  description.zh-TW: "Oracle 出現 ORA-00020、ORA-00060、ORA-01653、ORA-00257 或 ORA-16853，或發生連線遭拒、鎖定等待及慢速 SQL 時，依執行個體和 PDB 核對 processes、sessions、阻塞工作階段、tablespace、ASM、FRA 與 Data Guard。對照 SQL_ID 及等待事件，區分 SQL 耗時、資源耗盡和歸檔或備庫延遲。"
   picus-tools: "get_metric_capabilities query_promql log_overview log_samples query_logql query_traces get_trace get_restarts query_kube query_devices get_topology search_knowledge"
   title: "Oracle 故障排查"
   title.en: "Oracle troubleshooting"

@@ -1,11 +1,11 @@
 ---
 name: redis-troubleshooting
-description: "Redis 变慢、报错或告警时，按内存与淘汰、主从复制、慢命令与大 key 阻塞、连接数、持久化 fork 五个方向取证，确定是哪一类、哪个实例、从何时开始。"
+description: "Redis 或 Valkey 出现 OOM command not allowed、evicted_keys 增长、SLOWLOG 出现慢命令、复制断开或 RDB／AOF 失败时，查 maxmemory、淘汰、blocked_clients、复制位点和 fork，核对实例及异常时间。maxclients 拒绝或应用连接池耗尽时，选 db-connections 确认限制层。"
 compatibility: "redis >=5.0"
 metadata:
   category: "数据库"
-  description.en: "Investigate Redis slowdowns, errors, or alerts across memory and eviction, replication, slow commands and large keys, connections, and persistence forks to determine the cause, affected instance, and onset."
-  description.zh-TW: "Redis 變慢、報錯或告警時，從記憶體與淘汰、主從複寫、慢指令與大 key 阻塞、連線數、持久化 fork 五個方向取證，確認故障類型、受影響的執行個體及開始時間。"
+  description.en: "For Redis or Valkey OOM command not allowed, evicted_keys, SLOWLOG, replica disconnects or RDB/AOF failures, compare maxmemory, blocking, replica offsets and fork timing. Use db-connections to locate maxclients rejection or pool exhaustion."
+  description.zh-TW: "Redis 或 Valkey 出現 OOM command not allowed、evicted_keys 增加、SLOWLOG 顯示指令變慢、複寫中斷或 RDB／AOF 失敗時，查 maxmemory、淘汰、blocked_clients、複寫位點與 fork，核對執行個體和異常時間。maxclients 拒絕或應用程式連線池耗盡時，用 db-connections 確認限制層級。"
   picus-tools: "get_metric_capabilities query_promql log_overview log_samples query_logql get_restarts query_kube query_devices get_topology search_knowledge"
   title: "Redis 故障排查"
   title.en: "Redis troubleshooting"

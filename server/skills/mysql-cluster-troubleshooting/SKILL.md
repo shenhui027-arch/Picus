@@ -1,11 +1,11 @@
 ---
 name: mysql-cluster-troubleshooting
-description: "MariaDB Galera、Percona XtraDB Cluster、MySQL Group Replication 出现仲裁丢失、成员异常或流控，或 ProxySQL 出现后端连接池错误时，确定受影响的节点和代理，判断故障原因。"
+description: "Galera、Percona XtraDB Cluster 或 MySQL Group Replication 成员失联、失去仲裁或流控积压时，查 wsrep 状态、集群成员视图、认证和回放队列。ProxySQL 后端报错时查 hostgroup 连接池占用、失败增量和查询摘要。异步或半同步通道延迟选 mysql-replication。"
 compatibility: "mysql >=5.7; proxysql >=2.0"
 metadata:
   category: "数据库"
-  description.en: "When MariaDB Galera, Percona XtraDB Cluster or MySQL Group Replication loses quorum, reports unhealthy members or experiences flow control, or when ProxySQL reports backend pool errors, identify the affected nodes and proxies and diagnose the cause."
-  description.zh-TW: "MariaDB Galera、Percona XtraDB Cluster、MySQL Group Replication 出現仲裁喪失、成員異常或流量控制，或 ProxySQL 出現後端連線池錯誤時，確認受影響的節點與代理，判斷故障原因。"
+  description.en: "Check Galera, Percona XtraDB Cluster or MySQL Group Replication quorum, membership and flow control using wsrep and queue stats. For ProxySQL errors, check hostgroup pools and query digests. Use mysql-replication for async or semisync channel lag."
+  description.zh-TW: "Galera、Percona XtraDB Cluster 或 MySQL Group Replication 成員失聯、失去仲裁或流量控制造成積壓時，查 wsrep 狀態、叢集成員檢視、認證及回放佇列。ProxySQL 後端出錯時查 hostgroup 連線池占用、失敗增量及查詢摘要。非同步或半同步通道延遲用 mysql-replication。"
   picus-tools: "query_promql query_logql get_topology"
   title: "MySQL 集群排查"
   title.en: "MySQL cluster troubleshooting"

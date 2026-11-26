@@ -1,6 +1,6 @@
 ---
 name: nginx-troubleshooting
-description: "nginx 连接资源不足、请求积压或长连接复用异常时，查看 stub_status 的连接与请求计数，核对实例与时间窗。"
+description: "nginx 出现连接拒绝、连接数异常、502／503／504 或上游超时时，用 stub_status 的 Active、Reading、Writing、Waiting 及 accepts、handled 的增量差核对连接资源与 worker_connections。用错误日志和上游耗时区分连接失败、限流排队或响应超时。HAProxy 的后端探活与队列用 haproxy-troubleshooting。"
 compatibility: "nginx >=1.20 <2"
 metadata:
   category: "网络"
