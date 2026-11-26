@@ -2,6 +2,7 @@
   "title": "Settings",
   "categories": "Settings categories",
   "sections": {
+    "apiTokens": "API tokens",
     "account": "Account",
     "datasources": "Data sources",
     "users": "Users and roles",
@@ -15,6 +16,52 @@
     "imbot": "IM bots",
     "siteNotes": "Site notes",
     "redaction": "Redaction"
+  },
+  "apiTokens": {
+    "title": "Read-only API tokens",
+    "create": "Create token",
+    "loading": "Loading API tokens",
+    "loadFailed": "Couldn't load API tokens",
+    "retry": "Retry",
+    "empty": "No API tokens yet",
+    "name": "Name",
+    "scope": "Resource scope",
+    "createdBy": "Created by",
+    "expiresAt": "Expires at",
+    "lastUsed": "Last used",
+    "neverUsed": "Never used",
+    "allScopes": "All available scopes",
+    "scopeSeparator": ", ",
+    "scopeHint": "Leave unchecked to allow reads across all available scopes.",
+    "expiryHint": "Uses your browser’s local time. Maximum 365 days.",
+    "scopes": {
+      "incidents": "Incidents",
+      "reports": "Reports",
+      "topology": "Topology",
+      "telemetry": "Telemetry"
+    },
+    "status": {
+      "label": "Status",
+      "active": "Active",
+      "expired": "Expired",
+      "revoked": "Revoked"
+    },
+    "createFailed": "Couldn't create the token",
+    "createdTitle": "Token created",
+    "showOnce": "This token is shown only once. Copy it now and keep it somewhere secure.",
+    "copy": "Copy token",
+    "copied": "Token copied",
+    "copyFailed": "Couldn't copy the token. Copy it manually.",
+    "revoke": "Revoke",
+    "revokeTitle": "Revoke API token?",
+    "revokeEffect": "“{{name}}” will stop working immediately. Scripts using it will lose access.",
+    "revoked": "API token revoked"
+  },
+  "errors": {
+    "api_token_name": "The name must contain 1 to 60 characters and no control characters",
+    "api_token_scope": "The resource scope is invalid or repeated",
+    "api_token_expiry": "The expiration must be within the next 365 days",
+    "api_token_not_found": "The token does not exist or has already been revoked"
   },
   "about": {
     "title": "About this platform",

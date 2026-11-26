@@ -114,11 +114,12 @@ func (m *Module) httpClient(store config.Component, next http.RoundTripper) *htt
 }
 
 func (m *Module) Register(r *httpapi.Router) {
+	r.Handle("GET "+apiPrefix+"/config", "viewer", m.config)
+	r.Handle("GET "+apiPrefix+"/apm/alert-templates", "viewer", m.apmAlertTemplates)
 	routes := []struct {
 		path    string
 		handler func(http.ResponseWriter, *http.Request, auth.User)
 	}{
-		{"/config", m.config},
 		{"/metrics/panels", m.metricPanels},
 		{"/metrics/label-values", m.metricLabelValues},
 		{"/metrics/query", m.metricQuery},
@@ -149,12 +150,11 @@ func (m *Module) Register(r *httpapi.Router) {
 		{"/apm/edges", m.apmBreakdown},
 		{"/apm/latency", m.apmLatency},
 		{"/apm/coverage", m.apmCoverage},
-		{"/apm/alert-templates", m.apmAlertTemplates},
 		{"/apm/baseline", m.apmBaseline},
 		{"/apm/profiles", m.apmProfiles},
 	}
 	for _, route := range routes {
-		r.Handle("GET "+apiPrefix+route.path, "viewer", route.handler)
+		r.HandleAPIRead(apiPrefix+route.path, auth.ScopeTelemetry, route.handler)
 	}
 	r.Handle("POST "+apiPrefix+"/capabilities/refresh", "admin", func(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		httpapi.WriteJSON(w, http.StatusOK, m.RefreshCapabilities(r.Context()))

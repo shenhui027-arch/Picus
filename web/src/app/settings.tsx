@@ -18,6 +18,7 @@ export const settingsSections: SettingsSection[] = [
   { path: 'account', label: 'settings:sections.account', component: lazy(() => import('../pages/account/AccountSection').then(module => ({ default: module.AccountSection }))) },
   { path: 'datasources', label: 'settings:sections.datasources', adminOnly: true, component: lazy(() => import('../pages/settings/DataSourcesSection').then(module => ({ default: module.DataSourcesSection }))) },
   { path: 'users', label: 'settings:sections.users', adminOnly: true, component: lazy(() => import('../pages/settings/UsersSection').then(module => ({ default: module.UsersSection }))) },
+  { path: 'api-tokens', label: 'settings:sections.apiTokens', adminOnly: true, component: lazy(() => import('../pages/settings/APITokensSection').then(module => ({ default: module.APITokensSection }))) },
   { path: 'audit', label: 'settings:sections.audit', adminOnly: true, component: lazy(() => import('../pages/settings/AuditSection').then(module => ({ default: module.AuditSection }))) },
   { path: 'models', label: 'settings:sections.models', component: lazy(() => import('../pages/llm/ModelsSection').then(module => ({ default: module.ModelsSection }))) },
   { path: 'investigation', label: 'settings:sections.investigation', component: lazy(() => import('../pages/investigate/AutoSection').then(module => ({ default: module.AutoSection }))) },

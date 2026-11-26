@@ -2,6 +2,7 @@
   "title": "设置",
   "categories": "设置分类",
   "sections": {
+    "apiTokens": "API 令牌",
     "account": "账号",
     "datasources": "数据源",
     "users": "用户与权限",
@@ -15,6 +16,52 @@
     "imbot": "IM 机器人",
     "siteNotes": "环境说明",
     "redaction": "脱敏规则"
+  },
+  "apiTokens": {
+    "title": "只读 API 令牌",
+    "create": "创建令牌",
+    "loading": "正在读取 API 令牌",
+    "loadFailed": "API 令牌读取失败",
+    "retry": "重试",
+    "empty": "尚未创建 API 令牌",
+    "name": "名称",
+    "scope": "资源范围",
+    "createdBy": "创建人",
+    "expiresAt": "过期时间",
+    "lastUsed": "最后使用",
+    "neverUsed": "未使用",
+    "allScopes": "所有可用范围",
+    "scopeSeparator": "、",
+    "scopeHint": "不勾选时，允许读取所有可用范围。",
+    "expiryHint": "使用浏览器本地时间，最长 365 天。",
+    "scopes": {
+      "incidents": "事件",
+      "reports": "报告",
+      "topology": "拓扑",
+      "telemetry": "可观测数据"
+    },
+    "status": {
+      "label": "状态",
+      "active": "有效",
+      "expired": "已过期",
+      "revoked": "已吊销"
+    },
+    "createFailed": "创建令牌失败",
+    "createdTitle": "令牌已创建",
+    "showOnce": "令牌明文仅显示这一次，请复制并妥善保存。",
+    "copy": "复制令牌",
+    "copied": "已复制令牌",
+    "copyFailed": "复制失败，请手动复制",
+    "revoke": "吊销",
+    "revokeTitle": "吊销 API 令牌？",
+    "revokeEffect": "「{{name}}」将立即失效，使用它的脚本将无法访问。",
+    "revoked": "已吊销 API 令牌"
+  },
+  "errors": {
+    "api_token_name": "名称须为 1 到 60 个字符，且不能包含控制字符",
+    "api_token_scope": "资源范围无效或重复",
+    "api_token_expiry": "过期时间须在未来 365 天内",
+    "api_token_not_found": "令牌不存在或已吊销"
   },
   "about": {
     "title": "关于这套平台",

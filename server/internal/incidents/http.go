@@ -17,11 +17,11 @@ import (
 
 func (s *Service) Register(r *httpapi.Router) {
 	r.HandlePublic("POST /api/v1/incidents/alertmanager", s.alertmanager)
-	r.Handle("GET /api/v1/incidents", "viewer", s.list)
+	r.HandleAPIRead("/api/v1/incidents", auth.ScopeIncidents, s.list)
 	// The literal path is more specific than {id}, so ServeMux routes it here and never to detail.
 	r.Handle("GET /api/v1/incidents/ingest", "viewer", s.ingestStatus)
-	r.Handle("GET /api/v1/incidents/groups", "viewer", s.groups)
-	r.Handle("GET /api/v1/incidents/{id}", "viewer", s.detail)
+	r.HandleAPIRead("/api/v1/incidents/groups", auth.ScopeIncidents, s.groups)
+	r.HandleAPIRead("/api/v1/incidents/{id}", auth.ScopeIncidents, s.detail)
 	for _, action := range []string{"acknowledge", "resolve", "close"} {
 		r.Handle("POST /api/v1/incidents/{id}/"+action, "operator", func(w http.ResponseWriter, req *http.Request, user auth.User) {
 			s.action(w, req, user, action)

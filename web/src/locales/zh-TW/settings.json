@@ -2,6 +2,7 @@
   "title": "設定",
   "categories": "設定分類",
   "sections": {
+    "apiTokens": "API 權杖",
     "account": "帳號",
     "datasources": "資料來源",
     "users": "使用者與權限",
@@ -15,6 +16,52 @@
     "imbot": "IM 機器人",
     "siteNotes": "環境說明",
     "redaction": "脫敏規則"
+  },
+  "apiTokens": {
+    "title": "唯讀 API 權杖",
+    "create": "建立權杖",
+    "loading": "正在讀取 API 權杖",
+    "loadFailed": "API 權杖讀取失敗",
+    "retry": "重試",
+    "empty": "尚未建立 API 權杖",
+    "name": "名稱",
+    "scope": "資源範圍",
+    "createdBy": "建立者",
+    "expiresAt": "到期時間",
+    "lastUsed": "最後使用",
+    "neverUsed": "未使用",
+    "allScopes": "所有可用範圍",
+    "scopeSeparator": "、",
+    "scopeHint": "不勾選時，允許讀取所有可用範圍。",
+    "expiryHint": "使用瀏覽器的本機時間，最長 365 天。",
+    "scopes": {
+      "incidents": "事件",
+      "reports": "報告",
+      "topology": "拓撲",
+      "telemetry": "可觀測資料"
+    },
+    "status": {
+      "label": "狀態",
+      "active": "有效",
+      "expired": "已到期",
+      "revoked": "已撤銷"
+    },
+    "createFailed": "建立權杖失敗",
+    "createdTitle": "權杖已建立",
+    "showOnce": "權杖明文僅顯示這一次，請複製並妥善儲存。",
+    "copy": "複製權杖",
+    "copied": "已複製權杖",
+    "copyFailed": "複製失敗，請手動複製",
+    "revoke": "撤銷",
+    "revokeTitle": "撤銷 API 權杖？",
+    "revokeEffect": "「{{name}}」會立即失效，使用它的指令碼將無法存取。",
+    "revoked": "已撤銷 API 權杖"
+  },
+  "errors": {
+    "api_token_name": "名稱須為 1 到 60 個字元，且不能包含控制字元",
+    "api_token_scope": "資源範圍無效或重複",
+    "api_token_expiry": "到期時間須在未來 365 天內",
+    "api_token_not_found": "權杖不存在或已撤銷"
   },
   "about": {
     "title": "關於這套平台",

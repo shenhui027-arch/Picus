@@ -27,6 +27,8 @@
   },
   "detail": "詳情",
   "actions": {
+    "api_token_create": "建立 API 權杖",
+    "api_token_revoke": "撤銷 API 權杖",
     "datasource_update": "更新資料來源",
     "datasource_reset": "重置資料來源",
     "llm_provider_create": "新增模型提供方",

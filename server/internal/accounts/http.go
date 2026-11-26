@@ -55,6 +55,9 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("PATCH /api/v1/users/{id}", "admin", m.updateUser)
 	r.Handle("POST /api/v1/users/{id}/password", "admin", m.resetPassword)
 	r.Handle("GET /api/v1/audit", "admin", m.listAudit)
+	r.Handle("GET /api/v1/api-tokens", "admin", m.listAPITokens)
+	r.Handle("POST /api/v1/api-tokens", "admin", m.createAPIToken)
+	r.Handle("DELETE /api/v1/api-tokens/{id}", "admin", m.revokeAPIToken)
 }
 
 func (m *Module) listUsers(w http.ResponseWriter, r *http.Request, _ auth.User) {
