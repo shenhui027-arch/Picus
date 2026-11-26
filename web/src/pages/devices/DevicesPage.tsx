@@ -1,4 +1,4 @@
-import { Search } from 'lucide-react';
+import { Search, TriangleAlert } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router';
@@ -8,6 +8,8 @@ import { Button, EmptyState, Input, Pagination, PinnedPage, Panel, Table, TBody,
 import { useDevices, type Device } from './api';
 import { StaleStrip } from './blocks';
 import { DeviceDetail } from './DeviceDetail';
+import { multiAgentSegments } from './edgeAgents';
+import { MachineConflictBanner, MultiEdgePill } from './EdgeAgentsSection';
 import { formatAt } from './format';
 import { HostPage } from './HostPage';
 import { MiddlewareDetail } from './MiddlewareDetail';
@@ -201,75 +203,89 @@ function HostList() {
         </Panel>
       )}
       {devices.data && items.length > 0 && (
-        <div className="flex flex-wrap items-start gap-4">
-          <section ref={listRef} aria-label={t('list.regionLabel')} className="min-w-0 flex-[999_1_520px] overflow-hidden rounded-[10px] border border-line bg-panel">
-            {filtered.length === 0 ? (
-              <EmptyState title={t('list.noMatch')} action={<Button onClick={clearFilters}>{t('filters.clear')}</Button>} />
-            ) : (
-              <>
-                <div className="overflow-x-auto">
-                  <Table aria-label={t('list.tableLabel')} className="min-w-[560px]">
-                    <THead>
-                      <tr>
-                        <Th>{t('columns.name')}</Th>
-                        <Th>{t('columns.status')}</Th>
-                        <Th className="text-right">{t('columns.cpu')}</Th>
-                        <Th className="text-right">{t('columns.memory')}</Th>
-                        <Th className="text-right">{t('columns.disk')}</Th>
-                        <Th>{t('columns.lastSeen')}</Th>
-                      </tr>
-                    </THead>
-                    <TBody>
-                      {paged.map(device => {
-                        const metrics = currentMetrics(device);
-                        const isSelected = device.id === selected?.id;
-                        const duplicateName = (nameCounts.get(device.name) ?? 0) > 1;
-                        const runtimeLabel = [
-                          t(`edgeRuntime.${device.edge_runtime ?? 'unknown'}`),
-                          device.edge_version || null,
-                        ].filter(Boolean).join(' ');
-                        const platform = [device.facts.platform, device.facts.platform_version].filter(Boolean).join(' ');
-                        const sub = [runtimeLabel, device.primary_ip, platform].filter(Boolean).join(' · ');
-                        return (
-                          <Tr key={device.id} selected={isSelected} onClick={() => pick(device.id)} className="motion-fast transition-colors">
-                            <Td>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <button type="button" aria-current={isSelected ? 'true' : undefined} onClick={event => { event.stopPropagation(); pick(device.id); }} className="text-left font-mono font-medium text-fg">{device.name}</button>
-                                <span
-                                  className={
-                                    duplicateName
-                                      ? 'inline-flex items-center rounded border border-line-strong bg-panel-2 px-1.5 py-px font-mono text-[11px] leading-4 tabular-nums text-fg'
-                                      : 'font-mono text-[11px] tabular-nums text-dim'
-                                  }
-                                >
-                                  #{device.id}
-                                </span>
-                              </div>
-                              {sub && <span className="mt-0.5 block text-xs text-muted">{sub}</span>}
-                            </Td>
-                            <Td><DeviceStatus device={device} /></Td>
-                            <Td className="text-right"><Percent value={metrics?.cpu_percent} /></Td>
-                            <Td className="text-right"><Percent value={metrics?.memory_percent} /></Td>
-                            <Td className="text-right"><Percent value={metrics?.disk_percent} /></Td>
-                            <Td className="text-muted">
-                              {device.last_seen_at ? (
-                                <Tooltip content={formatAt(device.last_seen_at, timezone)}><span>{formatAgo(device.last_seen_at, devices.data.now)}</span></Tooltip>
-                              ) : t('values.never')}
-                            </Td>
-                          </Tr>
-                        );
-                      })}
-                    </TBody>
-                  </Table>
-                </div>
-                {filtered.length > hostPageSize && <Pagination page={currentPage} pageSize={hostPageSize} total={filtered.length} onPage={goTo} />}
-              </>
+        <>
+          {items.some(device => device.machine_conflict) && <MachineConflictBanner />}
+          <div className="flex flex-wrap items-start gap-4">
+            <section ref={listRef} aria-label={t('list.regionLabel')} className="min-w-0 flex-[999_1_520px] overflow-hidden rounded-[10px] border border-line bg-panel">
+              {filtered.length === 0 ? (
+                <EmptyState title={t('list.noMatch')} action={<Button onClick={clearFilters}>{t('filters.clear')}</Button>} />
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <Table aria-label={t('list.tableLabel')} className="min-w-[560px]">
+                      <THead>
+                        <tr>
+                          <Th>{t('columns.name')}</Th>
+                          <Th>{t('columns.status')}</Th>
+                          <Th className="text-right">{t('columns.cpu')}</Th>
+                          <Th className="text-right">{t('columns.memory')}</Th>
+                          <Th className="text-right">{t('columns.disk')}</Th>
+                          <Th>{t('columns.lastSeen')}</Th>
+                        </tr>
+                      </THead>
+                      <TBody>
+                        {paged.map(device => {
+                          const metrics = currentMetrics(device);
+                          const isSelected = device.id === selected?.id;
+                          const duplicateName = (nameCounts.get(device.name) ?? 0) > 1;
+                          const multiSegments = multiAgentSegments(device);
+                          const runtimeLabel = multiSegments.length >= 2
+                            ? null
+                            : [
+                                t(`edgeRuntime.${device.edge_runtime ?? 'unknown'}`),
+                                device.edge_version || null,
+                              ].filter(Boolean).join(' ');
+                          const platform = [device.facts.platform, device.facts.platform_version].filter(Boolean).join(' ');
+                          const sub = [runtimeLabel, device.primary_ip, platform].filter(Boolean).join(' · ');
+                          return (
+                            <Tr key={device.id} selected={isSelected} onClick={() => pick(device.id)} className="motion-fast transition-colors">
+                              <Td>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button type="button" aria-current={isSelected ? 'true' : undefined} onClick={event => { event.stopPropagation(); pick(device.id); }} className="text-left font-mono font-medium text-fg">{device.name}</button>
+                                  <span
+                                    className={
+                                      duplicateName
+                                        ? 'inline-flex items-center rounded border border-line-strong bg-panel-2 px-1.5 py-px font-mono text-[11px] leading-4 tabular-nums text-fg'
+                                        : 'font-mono text-[11px] tabular-nums text-dim'
+                                    }
+                                  >
+                                    #{device.id}
+                                  </span>
+                                  <MultiEdgePill device={device} />
+                                  {device.machine_conflict && (
+                                    <Tooltip content={`${t('edgeAgents.machineConflict')} ${t('edgeAgents.machineConflictHint')}`}>
+                                      <span tabIndex={0} className="inline-flex shrink-0 rounded-sm text-warn outline-offset-2">
+                                        <TriangleAlert size={13} aria-hidden />
+                                      </span>
+                                    </Tooltip>
+                                  )}
+                                </div>
+                                {sub && <span className="mt-0.5 block text-xs text-muted">{sub}</span>}
+                              </Td>
+                              <Td><DeviceStatus device={device} /></Td>
+                              <Td className="text-right"><Percent value={metrics?.cpu_percent} /></Td>
+                              <Td className="text-right"><Percent value={metrics?.memory_percent} /></Td>
+                              <Td className="text-right"><Percent value={metrics?.disk_percent} /></Td>
+                              <Td className="text-muted">
+                                {device.last_seen_at ? (
+                                  <Tooltip content={formatAt(device.last_seen_at, timezone)}><span>{formatAgo(device.last_seen_at, devices.data.now)}</span></Tooltip>
+                                ) : t('values.never')}
+                              </Td>
+                            </Tr>
+                          );
+                        })}
+                      </TBody>
+                    </Table>
+                  </div>
+                  {filtered.length > hostPageSize && <Pagination page={currentPage} pageSize={hostPageSize} total={filtered.length} onPage={goTo} />}
+                </>
+              )}
+            </section>
+            {selected && (
+              <DeviceDetail key={selected.id} ref={detailRef} device={selected} now={devices.data.now} timezone={timezone} isAdmin={isAdmin} onClose={() => select(null)} onRemoved={() => select(null)} />
             )}
-          </section>
-          {selected && (
-            <DeviceDetail key={selected.id} ref={detailRef} device={selected} now={devices.data.now} timezone={timezone} isAdmin={isAdmin} onClose={() => select(null)} onRemoved={() => select(null)} />
-          )}
-        </div>
+          </div>
+        </>
       )}
     </PinnedPage>
   );

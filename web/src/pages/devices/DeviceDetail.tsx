@@ -8,6 +8,7 @@ import { useCanOperate } from '../actions/parts';
 import { RequestTerminal } from '../terminal/RequestDialog';
 import type { Device } from './api';
 import { ContainersPanel } from './ContainersPanel';
+import { MachineConflictBanner } from './EdgeAgentsSection';
 import { DisksSection, EdgeGrantsSection, HostFactsSection, hostSummary, InterfacesSection, RemoveDevice, UsageSection } from './HostSections';
 import { DeviceStatus } from './status';
 
@@ -55,9 +56,10 @@ export function DeviceDetail({
         </div>
       </div>
 
+      {device.machine_conflict && <MachineConflictBanner compact />}
       <UsageSection device={device} now={now} timezone={timezone} />
       <HostFactsSection device={device} timezone={timezone} />
-      <EdgeGrantsSection device={device} />
+      <EdgeGrantsSection device={device} now={now} timezone={timezone} isAdmin={isAdmin} />
       <InterfacesSection device={device} />
       <ContainersPanel deviceId={device.id} timezone={timezone} />
       <DisksSection device={device} />

@@ -35,7 +35,22 @@
     "splitConfirm": "Make this Edge a separate device? It will not be merged automatically again.",
     "remove": "Remove this Edge",
     "removeConfirm": "Its credential is revoked and its work moves to the device's other Edges.",
-    "lastAgent": "This is the device's only Edge. Remove the device instead."
+    "lastAgent": "This is the device's only Edge. Remove the device instead.",
+    "actions": "Actions",
+    "status": {
+      "online": "Online",
+      "offline": "Offline",
+      "pending_approval": "Pending approval"
+    },
+    "pendingApprovalHint": "Waiting for admin approval; no capabilities are assigned yet",
+    "approve": "Approve",
+    "approveConfirm": "Approve this Edge to replace the existing Edge of the same runtime?",
+    "reject": "Reject",
+    "rejectConfirm": "Its credential is revoked and the existing Edge stays untouched.",
+    "removed": "Edge removed",
+    "splitDone": "Split into its own device",
+    "approved": "Edge approved",
+    "rejected": "Edge rejected"
   },
   "containers": {
     "title": "Containers",
@@ -301,7 +316,9 @@
     "daemonset_server_invalid": "The public address (server.public_url) must start with http:// or https://",
     "daemonset_image_invalid": "Invalid Edge image reference (edge.image)",
     "daemonset_namespace_invalid": "Invalid namespace name",
-    "daemonset_socket_invalid": "Invalid socket path"
+    "daemonset_socket_invalid": "Invalid socket path",
+    "agent_not_found": "This device has no such Edge",
+    "last_agent": "This is the device's only Edge. Remove the device instead."
   },
   "crumbs": "Location",
   "stale": "This refresh failed; showing the last data that loaded. Retrying automatically",

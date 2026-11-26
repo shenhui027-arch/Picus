@@ -35,7 +35,22 @@
     "splitConfirm": "把这个 Edge 拆成一台独立设备？之后不再自动合并。",
     "remove": "移除这个 Edge",
     "removeConfirm": "移除后它的凭据作废，分工交给同一台设备的其他 Edge。",
-    "lastAgent": "这是设备唯一的 Edge，请直接移除设备"
+    "lastAgent": "这是设备唯一的 Edge，请直接移除设备",
+    "actions": "操作",
+    "status": {
+      "online": "在线",
+      "offline": "离线",
+      "pending_approval": "待确认"
+    },
+    "pendingApprovalHint": "待管理员确认，确认前不分配能力",
+    "approve": "确认",
+    "approveConfirm": "确认由这个 Edge 接替同形态的已有 Edge？",
+    "reject": "拒绝",
+    "rejectConfirm": "拒绝后它的凭据作废，已有 Edge 不受影响。",
+    "removed": "已移除这个 Edge",
+    "splitDone": "已拆成独立设备",
+    "approved": "已确认这个 Edge",
+    "rejected": "已拒绝这个 Edge"
   },
   "containers": {
     "title": "容器",
@@ -301,7 +316,9 @@
     "daemonset_server_invalid": "平台公开地址（server.public_url）必须是 http:// 或 https:// 地址",
     "daemonset_image_invalid": "Edge 镜像名（edge.image）不合法",
     "daemonset_namespace_invalid": "命名空间名不合法",
-    "daemonset_socket_invalid": "套接字路径不合法"
+    "daemonset_socket_invalid": "套接字路径不合法",
+    "agent_not_found": "这台设备上没有这个 Edge",
+    "last_agent": "这是设备唯一的 Edge，请直接移除设备"
   },
   "crumbs": "位置",
   "stale": "这次刷新没读到，显示的是上一次的数据；会自动重试",

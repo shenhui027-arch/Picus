@@ -17,7 +17,19 @@ export interface DeployHostInfo {
   status: MapStatus; // host health: the card's left bar
   online: boolean;
   group?: string; // cluster / room, for ordering
+  edgeRuntimes?: string[];
   metrics?: { cpu?: number; memory?: number; disk?: number }; // percent 0–100
+}
+
+/** Returns distinct normalized runtimes when a host runs 2+ Edge runtimes; empty otherwise. */
+export function dualEdgeRuntimes(runtimes: readonly string[] | undefined): ('host' | 'k8s' | 'unknown')[] {
+  if (!runtimes || runtimes.length < 2) return [];
+  const unique: ('host' | 'k8s' | 'unknown')[] = [];
+  for (const raw of runtimes) {
+    const normalized = raw === 'host' || raw === 'k8s' ? raw : 'unknown';
+    if (!unique.includes(normalized)) unique.push(normalized);
+  }
+  return unique.length >= 2 ? unique : [];
 }
 
 /** One 24px chip: a component's presence on this host. */

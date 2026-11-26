@@ -17,6 +17,7 @@ import { RequestTerminal } from '../terminal/RequestDialog';
 import { useDevices, useHostChanges, type Device } from './api';
 import { Crumbs, StaleStrip } from './blocks';
 import { ContainersPanel } from './ContainersPanel';
+import { MachineConflictBanner } from './EdgeAgentsSection';
 import { HostLogs } from './HostLogs';
 import { DeviceMetrics } from './HostMetrics';
 import { DisksSection, EdgeGrantsSection, HostFactsSection, hostNameOf, hostSummary, InterfacesSection, RemoveDevice, UsageSection } from './HostSections';
@@ -137,6 +138,7 @@ function Host({ device, now, stale, onRetryDevices }: { device: Device; now: str
       </div>
 
       {stale && <StaleStrip onRetry={onRetryDevices} />}
+      {device.machine_conflict && <MachineConflictBanner />}
 
       <div className="page-enter grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-4">
@@ -153,7 +155,7 @@ function Host({ device, now, stale, onRetryDevices }: { device: Device; now: str
           <section aria-label={t('detail.host')} className={`${card} flex flex-col gap-3.5 p-4`}>
             <UsageSection device={device} now={now} timezone={timezone} />
             <HostFactsSection device={device} timezone={timezone} />
-            <EdgeGrantsSection device={device} />
+            <EdgeGrantsSection device={device} now={now} timezone={timezone} isAdmin={isAdmin} />
             <InterfacesSection device={device} />
             <DisksSection device={device} />
             {isAdmin && <RemoveDevice device={device} onRemoved={() => navigate('/devices', { replace: true })} />}

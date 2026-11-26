@@ -187,6 +187,7 @@ export function DeployView({
         status,
         online,
         group: n.namespace || undefined,
+        ...(n.host?.edge_runtimes?.length ? { edgeRuntimes: n.host.edge_runtimes } : {}),
         ...(metrics ? { metrics } : {}),
       });
     }
