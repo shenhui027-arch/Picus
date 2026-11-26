@@ -505,7 +505,9 @@ it('renders a published page on its assistant reply using the receipt version an
   />, client, '/assistant/23');
 
   const card = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/)?.[0];
-  expect(card).toMatch(/<a\b[^>]*href="\/reports\/7"[^>]*>Checkout latency report<\/a>/);
+  // The cover carries the title once, and the whole cover is the link to the report.
+  expect(card).toMatch(/<a\b[^>]*href="\/reports\/7"[^>]*>(?:(?!<\/a>)[\s\S])*Checkout latency report(?:(?!<\/a>)[\s\S])*<\/a>/);
+  expect(card?.match(/Checkout latency report/g)).toHaveLength(1);
   expect(card).toContain('>checkout</span>');
   expect(card).toContain('>42</span>');
   expect(card).toContain('>v2<');
