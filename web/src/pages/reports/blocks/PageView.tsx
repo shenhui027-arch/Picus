@@ -19,6 +19,7 @@ import { Expand } from '../../mcp/parts';
 import { formatMetricValue } from '../format';
 import { cleanReportConclusion, formatVerificationNotice, legacySignalLabel, useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
 import type { PanelExportFormat } from '../exportPanel';
+import { referenceTopologyLabel } from '../reportDoc';
 import type { PrerenderedChart } from './chart/ssrChart';
 import {
   ActionListBlock,
@@ -472,6 +473,7 @@ export function PageBlockCard({
 }) {
   const { t } = useTranslation('reports');
   const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca', useSuspense: false });
+  const { sources, timezone } = usePageRenderContext();
   const [foldState, setFoldState] = useState({ request: 0, open: !block.fold });
   const open = openRequest !== foldState.request || foldState.open;
   const [chartMode, setChartMode] = useState<'chart' | 'table'>('chart');
@@ -493,8 +495,10 @@ export function PageBlockCard({
     );
   }
 
-  const heading = block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
-  const titleInterpolations = block.title_key ? undefined : block.interpolations;
+  const reference = referenceTopologyLabel(block, ref => sources.get(ref)?.meta, (key, params) => t(key, params ?? {}), timezone);
+  const heading = reference?.title ?? (block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type }));
+  const titleInterpolations = reference || block.title_key ? undefined : block.interpolations;
+  const referenceNote = reference && <p className="mt-0 mb-2 text-[13px] leading-5 text-muted">{reference.note}</p>;
   const emptyNotice = !block.fold ? getEmptyBlockNotice(block, t, tInv) : null;
   if (emptyNotice) {
     return (
@@ -547,6 +551,7 @@ export function PageBlockCard({
           </button>
           <Expand open={open} id={bodyId}>
             <div className="border-t border-line px-4 py-3">
+              {referenceNote}
               {(coverageHint || exploreUrl) && (
                 <div className="mb-1 flex items-center justify-end gap-1.5">
                   {coverageHint}
@@ -587,6 +592,7 @@ export function PageBlockCard({
             )}
           </div>
           <div ref={bodyRef} className={cx('flex-1', compact ? 'p-3' : 'p-4')}>
+            {referenceNote}
             <BlockBody
               block={block}
               compact={compact}

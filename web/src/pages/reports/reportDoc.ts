@@ -517,6 +517,26 @@ export function formatAbsDateTime(input: string | number | Date | undefined, tz 
   return p ? `${p.date} ${p.time}` : '';
 }
 
+export function referenceTopologyLabel(
+  block: ResolvedBlock,
+  sourceMeta: (ref: string) => SnapshotSource['meta'],
+  tr: (key: string, params?: Record<string, unknown>) => string,
+  timezone?: string,
+): { title: string; note: string } | undefined {
+  if (block.type !== 'topology') return undefined;
+  for (const ref of block.refs ?? []) {
+    const meta = sourceMeta(ref);
+    if (meta?.kind !== 'reference') continue;
+    const tz = safeTimezone(timezone);
+    const captured = formatAbsDateTime(meta.captured_at, tz);
+    const note = tr('topology.referenceNote');
+    return {
+      title: tr('topology.referenceTitle'),
+      note: captured ? `${note} ${tr('topology.referenceCapturedAt', { time: `${captured} (${tz})` })}` : note,
+    };
+  }
+}
+
 function formatPeriodPair(startRaw: string | undefined, endRaw: string | undefined, tz: string): { start: string; end: string } | undefined {
   if (!startRaw && !endRaw) return undefined;
   if (startRaw && endRaw) {
@@ -1271,8 +1291,9 @@ export function buildReportDoc(
     for (const block of group.blocks) {
       if (isFigureBlock(block)) {
         figSeq += 1;
-        const caption = deriveFigureCaption(block, t, tz);
-        const subcaption = buildFigureSubcaption(block, tz);
+        const reference = referenceTopologyLabel(block, ref => sourceRefToEntry.get(ref)?.src.meta, t.tr, tz);
+        const caption = reference?.title ?? deriveFigureCaption(block, t, tz);
+        const subcaption = reference?.note ?? buildFigureSubcaption(block, tz);
         const source = buildSourceLine(block.refs, sourceRefToEntry, t, tz);
         figures.push({ number: figSeq, caption, subcaption, source, block });
         metaFigures.push({ number: figSeq, caption });

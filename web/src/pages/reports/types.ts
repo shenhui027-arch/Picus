@@ -91,6 +91,8 @@ export interface SnapshotSource {
   kind: string;
   min_role: string;
   meta?: {
+    kind?: 'historical' | 'reference';
+    captured_at?: string;
     title?: string;
     datasource?: string;
     query?: string;

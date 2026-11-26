@@ -867,6 +867,9 @@
     }
   },
   "topology": {
+    "referenceTitle": "參考拓撲（釋出時）",
+    "referenceNote": "此圖反映釋出時所見的依賴關係，非故障現場。",
+    "referenceCapturedAt": "採集時間 {{time}}",
     "aria": "服務與節點呼叫關係拓撲",
     "openFull": "開啟完整拓撲"
   },

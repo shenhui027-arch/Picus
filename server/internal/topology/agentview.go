@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -69,21 +70,53 @@ func (m *Module) Query(ctx context.Context, user auth.User, q agent.TopologyQuer
 	return json.Marshal(g.agentQuery(id, q, m.agentLimits(q), warnings))
 }
 
-// ReportSubgraph reads the stored topology in the publication transaction. It uses the same
-// object resolution as fault grouping and does not fetch live health data during publication.
-func (m *Module) ReportSubgraph(ctx context.Context, tx pgx.Tx, inc incidents.Incident) (json.RawMessage, error) {
+// ReportSubgraph prefers relationships supported by the fault window. A current graph is
+// returned as a reference when the stored observations cannot place a graph in that window.
+func (m *Module) ReportSubgraph(ctx context.Context, tx pgx.Tx, inc incidents.Incident, start, end time.Time) (raw json.RawMessage, historical bool, err error) {
 	service := cmp.Or(inc.Labels["service"], inc.Labels["service_name"], inc.Service)
 	if service == inc.Labels["job"] && inc.Labels["service"] == "" && inc.Labels["service_name"] == "" {
 		service = ""
 	}
 	if inc.Object == "" && service == "" && len(incidents.ExactObjectNames(inc.Labels, "")) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
-	g, snap, err := m.graphIn(ctx, tx, statusData{}, true, true)
+	snap, err := m.store.loadIn(ctx, tx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	view := newFusionView(g, snap.aliases)
+	if !start.IsZero() && !end.Before(start) && !end.After(snap.now) {
+		var past snapshot
+		if err := pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
+			past, err = m.store.reportHistory(ctx, tx, snap, start, end)
+			return err
+		}); err != nil {
+			m.log.Warn("read topology history for report", "incident", inc.ID, "error", err)
+		} else {
+			g := build(past, m.staleAfterFor, true, true)
+			// The stored relationships establish membership, but do not replay health.
+			for _, n := range g.nodes {
+				n.status = statusUnknown
+				n.presence = presenceView{State: presenceUnknown, LastSeen: n.lastSeen}
+			}
+			for _, e := range g.edges {
+				e.presence = presenceView{State: presenceUnknown, LastSeen: e.LastSeen}
+			}
+			if graph := m.reportWalk(g, past.aliases, inc, service); graph != nil {
+				raw, err := json.Marshal(graph)
+				return raw, true, err
+			}
+		}
+	}
+	graph := m.reportWalk(m.presentGraph(snap, statusData{}, true, true), snap.aliases, inc, service)
+	if graph == nil {
+		return nil, false, nil
+	}
+	raw, err = json.Marshal(graph)
+	return raw, false, err
+}
+
+func (m *Module) reportWalk(g *graph, aliases []aliasRow, inc incidents.Incident, service string) map[string]any {
+	view := newFusionView(g, aliases)
 	ids := incidents.LocateHistoryIncident(view, inc)
 	if len(ids) == 0 && inc.ObjectKind == "" && inc.Object != "" {
 		if id, err := g.resolveNode(inc.Object, ""); err == nil {
@@ -94,10 +127,15 @@ func (m *Module) ReportSubgraph(ctx context.Context, tx pgx.Tx, inc incidents.In
 		ids = view.Locate(incidents.ObjectService, service, incidents.ScopeOf(inc.Labels))
 	}
 	if len(ids) != 1 {
-		return nil, nil
+		return nil
 	}
 	q := agent.TopologyQuery{Direction: "both", Hops: 2, Detail: true}
-	return json.Marshal(g.agentQuery(ids[0], q, m.agentLimits(q), nil))
+	graph := g.agentQuery(ids[0], q, m.agentLimits(q), nil)
+	if len(graph["nodes"].([]map[string]any)) < 2 ||
+		len(graph["edges"].([]map[string]any))+len(graph["pending_edges"].([]map[string]any)) == 0 {
+		return nil
+	}
+	return graph
 }
 
 // Impact returns what is affected when node is unavailable, nearest first.
