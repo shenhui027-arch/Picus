@@ -80,6 +80,7 @@ type Module struct {
 	snmpInterval  time.Duration
 	edgeIdleAfter time.Duration
 	edgeRetention time.Duration
+	tcpRTTMaxRows int
 	traceSilence  time.Duration
 	traceCursor   time.Time // when the last successful traces run read the service graph; rounds never overlap
 	tracedKept    []string  // sorted hosts kept for manual relations in the last traces round
@@ -127,12 +128,16 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, device
 		devices: devicesModule, telemetry: telemetryModule, incidents: incidentService, log: log,
 		interval: cfg.Topology.Interval, snmpInterval: cfg.Topology.SNMPInterval,
 		edgeIdleAfter: cfg.Topology.EdgeIdleAfter, edgeRetention: cfg.Topology.EdgeRetention, traceSilence: cfg.Topology.TraceOnlySilence,
-		freshness: cfg.Topology.Freshness.BySource(), freshnessFactor: cfg.Topology.FreshnessFactor,
+		tcpRTTMaxRows: cfg.Topology.TCPRTTMaxRows,
+		freshness:     cfg.Topology.Freshness.BySource(), freshnessFactor: cfg.Topology.FreshnessFactor,
 		agentMaxNodes: cfg.Topology.AgentMaxNodes, agentMaxEdges: cfg.Topology.AgentMaxEdges,
 		observeTimeout: 20 * time.Second, probeTimeout: 60 * time.Second, walkTimeout: 90 * time.Second,
 		ctx: ctx, cancel: cancel,
 	}
 	m.store.previousTraceJoins = m.previousTraceJoins
+	if m.tcpRTTMaxRows == 0 {
+		m.tcpRTTMaxRows = config.DefaultTCPRTTMaxRows
+	}
 	if u, err := url.Parse(cfg.Datasources.Prometheus.URL); err == nil && u.Hostname() != "" {
 		port := u.Port()
 		if port == "" {

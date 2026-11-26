@@ -65,6 +65,8 @@ apm:
     profile_type: ""
 
 topology:
+  # RTT 最多保留 7 天。全平台每台设备每分钟一行，超限时从最旧分钟起清理。
+  tcp_rtt_max_rows: 500000
   # traces、设备、Edge 三个来源的发现间隔；0 关闭后台发现。
   interval: 1m
   snmp_interval: 5m

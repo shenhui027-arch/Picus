@@ -151,10 +151,13 @@ type GrafanaSource struct {
 	PublicURL string `yaml:"public_url"` // the address the browser can reach; URL is what the server probes
 }
 
+const DefaultTCPRTTMaxRows = 500000
+
 // Topology discovery. Interval paces the traces, devices, Edge and cluster sources; 0 turns background
 // discovery off. Nodes and non-traffic relations follow the freshness windows: Freshness[source]
 // when set, else FreshnessFactor runs of the source.
 type Topology struct {
+	TCPRTTMaxRows    int           `yaml:"tcp_rtt_max_rows"`
 	Interval         time.Duration `yaml:"interval"`
 	SNMPInterval     time.Duration `yaml:"snmp_interval"`
 	FreshnessFactor  int           `yaml:"freshness_factor"`
@@ -487,7 +490,7 @@ func Defaults() Config {
 		APM:      APM{ApdexThreshold: DefaultApdexThreshold, Profiles: Profiles{ServiceLabel: "service_name"}},
 		Server:   Server{Timezone: "Asia/Shanghai", DefaultLanguage: "zh-CN", ReportLanguage: "zh-CN"},
 		Database: Database{Host: "postgres", Port: 5432, Name: "picus", User: "picus", SSLMode: "disable"},
-		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, FreshnessFactor: 3,
+		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, FreshnessFactor: 3, TCPRTTMaxRows: DefaultTCPRTTMaxRows,
 			EdgeIdleAfter: 168 * time.Hour, EdgeRetention: 720 * time.Hour, TraceOnlySilence: 30 * time.Minute,
 			AgentMaxNodes: 30, AgentMaxEdges: 60},
 		Terminal: Terminal{IdleTimeout: 10 * time.Minute, RecordingMaxMB: 16, RecordingRetentionDays: 90},
@@ -782,6 +785,9 @@ func (c *Config) finish() error {
 	}
 	if c.Topology.FreshnessFactor < 1 {
 		bad("topology.freshness_factor 至少为 1：%d", c.Topology.FreshnessFactor)
+	}
+	if c.Topology.TCPRTTMaxRows < 1 {
+		bad("topology.tcp_rtt_max_rows 至少为 1：%d", c.Topology.TCPRTTMaxRows)
 	}
 	f := c.Topology.Freshness
 	for source, window := range map[string]time.Duration{"edge": f.Edge, "traces": f.Traces, "kube": f.Kube, "snmp": f.SNMP, "devices": f.Devices} {

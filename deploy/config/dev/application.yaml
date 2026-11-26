@@ -15,6 +15,9 @@ datasources:
     public_url: http://127.0.0.1:5281
 apm:
   apdex_threshold: 500ms
+topology:
+  # RTT 最多保留 7 天，超过全平台行数上限时优先清理最旧分钟。
+  tcp_rtt_max_rows: 500000
 
 deploy:
   observability:

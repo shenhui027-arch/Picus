@@ -1,8 +1,11 @@
 package topology
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"picus/internal/edgeproto"
 )
 
 func TestTCPSampleHistoryUsesDeviceEndpointAndObservedWindow(t *testing.T) {
@@ -67,5 +70,52 @@ func TestTCPSampleHistoryUsesDeviceEndpointAndObservedWindow(t *testing.T) {
 				t.Errorf("sample %d for %+v = %+v, want %+v", i, tc.target, got[i], want)
 			}
 		}
+	}
+}
+
+func TestTCPRTTHistoryRetentionAndCap(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	now := time.Date(2026, 11, 27, 6, 10, 30, 0, time.UTC)
+	container := strings.Repeat("a", 64)
+	const endpoint = "192.0.2.44:3306"
+	scoped := edgeproto.TCPContainerRTTKey(container, endpoint)
+	at := now.Add(-time.Minute)
+	obs := edgeproto.HostObservation{TCPRTTHistory: []edgeproto.TCPRTTMinute{
+		{ObservedAt: at, RTTUS: map[string]uint32{scoped: 80000, endpoint: 3000}},
+		{ObservedAt: now.Add(-2 * time.Minute), RTTUS: map[string]uint32{scoped: 5000}},
+		{ObservedAt: now.Add(-5 * time.Minute), RTTUS: map[string]uint32{scoped: 2000}},
+	}}
+	for range 2 {
+		if err := e.mod.store.recordTCPRTTHistory(ctx, 1, now, obs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.mod.store.recordTCPRTT(ctx, 1, now.Add(-8*24*time.Hour), map[string]uint32{endpoint: 30}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.mod.store.recordTCPRTT(ctx, 2, at, map[string]uint32{endpoint: 40}); err != nil {
+		t.Fatal(err)
+	}
+	assertRows := func(want int) {
+		t.Helper()
+		var got int
+		if err := e.pool.QueryRow(ctx, "SELECT count(*) FROM topology_tcp_rtt").Scan(&got); err != nil || got != want {
+			t.Fatalf("rows = %d, error = %v, want %d", got, err, want)
+		}
+	}
+	assertRows(4) // stale report dropped and the second delivery deduplicated
+	if err := e.mod.store.pruneTCPRTT(ctx, now, 100); err != nil {
+		t.Fatal(err)
+	}
+	assertRows(3) // retention alone removed the eight-day-old row
+	if err := e.mod.store.pruneTCPRTT(ctx, now, 2); err != nil {
+		t.Fatal(err)
+	}
+	assertRows(2)
+	target := TCPSampleTarget{Host: "device:1", Remote: endpoint, Container: container}
+	points, err := e.mod.TCPSampleHistory(ctx, target, at, now)
+	if err != nil || len(points) != 1 || points[0].RTTUS != 80000 || !points[0].ObservedAt.Equal(at) {
+		t.Fatalf("scoped history = %+v, error = %v", points, err)
 	}
 }

@@ -53,6 +53,8 @@ func pidPath(pid int32, rel string) string { return strconv.Itoa(int(pid)) + "/"
 // in. It is read once per topology.observe and shared by the socket tables, the identities and
 // the containers section.
 type procScan struct {
+	hostNamespace string
+	hostMembers   []nsMember
 	// namespaces groups, by the target of their ns/net link, the processes of containers whose
 	// network namespace is not the Edge's own; each list is ordered by pid.
 	namespaces map[string][]nsMember

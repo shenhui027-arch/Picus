@@ -115,6 +115,7 @@ type Agent struct {
 	// restarts holds the restart records until the server pulls them; set by defaults together
 	// with the default methods, and nil (no watchers) when a test supplies its own methods.
 	restarts *restartLog
+	tcpRTT   *tcpRTTHistory
 	outcomes outcomes
 
 	// methods answers the server's requests by method name. Nil selects DefaultMethods plus the
@@ -191,8 +192,11 @@ func (a *Agent) defaults() {
 			return result, err
 		}
 		containers := a.Containers
+		if runtime.GOOS == "linux" {
+			a.tcpRTT = &tcpRTTHistory{}
+		}
 		a.methods[edgeproto.MethodTopologyObserve] = func(ctx context.Context, _ json.RawMessage) (any, error) {
-			return collectTopology(ctx, containers, &a.outcomes), nil
+			return collectTopology(ctx, containers, &a.outcomes, a.tcpRTT), nil
 		}
 		a.restarts = newRestartLog()
 		a.outcomes.factsChanged = make(chan struct{}, 1)
@@ -312,6 +316,15 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.Log.Warn("--kube-api 是 http:// 地址：Kubernetes 令牌和集群数据在明文连接上传输，仅限可信内网")
 	}
 	CollectMetrics(ctx) // baseline: the first heartbeat should not be the average since boot
+	if a.tcpRTT != nil {
+		sampleCtx, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			a.tcpRTT.watch(sampleCtx)
+		}()
+		defer func() { stop(); <-done }()
+	}
 	if a.restarts != nil {
 		// The watchers outlive every tunnel: a restart while the platform is unreachable is kept.
 		watchCtx, stopWatching := context.WithCancel(ctx)

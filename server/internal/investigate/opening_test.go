@@ -137,6 +137,56 @@ func transportHistoryFixture(fault time.Time, baselineMinutes int, baselineRTT u
 	return history
 }
 
+func TestF07ContainerTransportWithSubminuteRTTHistory(t *testing.T) {
+	fault := time.Now().UTC().Truncate(time.Minute).Add(-4 * time.Minute)
+	container := strings.Repeat("a", 64)
+	const endpoint = "192.168.10.100:3307"
+	const callerIP = "192.168.10.102"
+	var history []topology.TCPRTTSample
+	// The proxy sees the short connections at :20 and :40 each minute, between topology polls.
+	// It can supply RTT history even when the caller's separate namespace is inaccessible.
+	for minute := -60; minute < 4; minute++ {
+		at := fault.Add(time.Duration(minute) * time.Minute)
+		rtt := uint32(3000 + (minute+60)%3*100)
+		if minute >= 0 {
+			rtt = 80000
+		}
+		history = append(history, topology.TCPRTTSample{Bucket: at, ObservedAt: at.Add(40 * time.Second), RTTUS: rtt})
+	}
+	m := &Module{
+		tcpHistory: func(_ context.Context, target topology.TCPSampleTarget, _, _ time.Time) ([]topology.TCPRTTSample, error) {
+			if target.LocalPort == 3307 && target.PeerIP == callerIP && !target.PeerUnverified {
+				return history, nil
+			}
+			return nil, nil
+		},
+		tcpContainer: func(_ context.Context, target topology.TCPSampleTarget) (edgeproto.TCPInfoSnapshot, error) {
+			if target.Container != container || target.Remote != endpoint {
+				t.Fatalf("snapshot target = %+v", target)
+			}
+			return edgeproto.TCPInfoSnapshot{Container: container, Matched: 1, RTTUnavailable: "当前没有切换网络命名空间的权限"}, nil
+		},
+	}
+	for _, sample := range []transportSample{
+		{Host: "device:2", Container: container, Path: "ruoyi → haproxy", Port: 3307, Direction: "client", RemoteIP: "192.168.10.100"},
+		{Host: "device:1", Path: "ruoyi → haproxy", Port: 3307, Direction: "server", RemoteIP: callerIP},
+		{Host: "device:1", Path: "haproxy → mysql", Port: 3306, Direction: "client", RemoteIP: "192.168.10.103"},
+	} {
+		got := m.runTransportCheck(t.Context(), auth.User{}, incidents.Incident{}, sample, fault)
+		if sample.Container != "" {
+			if !strings.Contains(got.Conclusion, "容器内匹配 1 条 TCP 连接，RTT 缺失") {
+				t.Fatalf("F-07 caller evidence = %s", got.Conclusion)
+			}
+		} else if sample.Direction == "server" {
+			if !strings.Contains(got.Conclusion, "故障窗内 RTT 持续升高") || !strings.Contains(got.Conclusion, `"basis":"link_history"`) {
+				t.Fatalf("F-07 proxy verdict = %s", got.Conclusion)
+			}
+		} else if got.Observation != agent.ObservationNoData {
+			t.Fatalf("F-07 leg without history = %+v", got)
+		}
+	}
+}
+
 func TestOpeningServerRTTEvidenceMatchesPeer(t *testing.T) {
 	const peer = "192.0.2.44"
 	for _, tc := range []struct {

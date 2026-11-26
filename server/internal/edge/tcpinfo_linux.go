@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"net/netip"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -21,6 +23,69 @@ const (
 	diagEstablished = 1       // TCP_ESTABLISHED
 	diagScanBytes   = 1 << 20 // per socket family
 )
+
+func readNamespacedTCPInfo(ctx context.Context, pid int32, link string, addr netip.Addr, record func(netip.AddrPort, netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
+	if pid == 0 {
+		return readTCPInfo(ctx, addr, record)
+	}
+	type result struct {
+		limited bool
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		runtime.LockOSThread()
+		restore := true
+		defer func() {
+			// If restoration failed, exit while locked so Go retires this thread.
+			if restore {
+				runtime.UnlockOSThread()
+			}
+		}()
+		caps, err := threadCaps()
+		if err != nil || caps.Effective&(1<<unix.CAP_SYS_ADMIN) == 0 {
+			done <- result{err: errors.New("切换容器网络命名空间需要已有的 CAP_SYS_ADMIN")}
+			return
+		}
+		original, err := unix.Open(fmt.Sprintf("/proc/self/task/%d/ns/net", unix.Gettid()), unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			done <- result{err: err}
+			return
+		}
+		defer unix.Close(original)
+		target, err := unix.Open("/proc/"+pidPath(pid, "ns/net"), unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			done <- result{err: err}
+			return
+		}
+		defer unix.Close(target)
+		var stat unix.Stat_t
+		if err := unix.Fstat(target, &stat); err != nil {
+			done <- result{err: err}
+			return
+		}
+		if fmt.Sprintf("net:[%d]", stat.Ino) != link {
+			done <- result{err: errors.New("容器进程的网络命名空间已变化")}
+			return
+		}
+		if err := ctx.Err(); err != nil {
+			done <- result{err: err}
+			return
+		}
+		if err := unix.Setns(target, unix.CLONE_NEWNET); err != nil {
+			done <- result{err: fmt.Errorf("切换容器网络命名空间：%w", err)}
+			return
+		}
+		limited, err := readTCPInfo(ctx, addr, record)
+		if restoreErr := unix.Setns(original, unix.CLONE_NEWNET); restoreErr != nil {
+			restore = false
+			err = fmt.Errorf("恢复 Edge 网络命名空间：%w", restoreErr)
+		}
+		done <- result{limited: limited, err: err}
+	}()
+	out := <-done
+	return out.limited, out.err
+}
 
 func readTCPInfo(ctx context.Context, addr netip.Addr, record func(netip.AddrPort, netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
 	limited := false
