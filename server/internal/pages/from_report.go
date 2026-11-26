@@ -3,11 +3,14 @@ package pages
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
@@ -42,6 +45,7 @@ type ReportPage struct {
 	GrafanaURL      string
 	GrafanaSource   *config.ExploreRef
 	Period          *Period
+	ChartPeriod     *Period
 	ConfirmedBy     string
 	ConfirmedAt     string
 	Process         *ProcessFacts // evidence, gaps, checks and run time: moved out of the KPIs into the process block
@@ -153,11 +157,13 @@ func grafanaExploreURL(base string, source *config.ExploreRef, query string, win
 	return u.String()
 }
 
-// reportMetricCharts turns the range queries the report cites into time-series charts, in the
-// order the report cites them. Each chart reads the publication-time samples, marks the incident
-// period, and draws the alert threshold when the query matches the alerting signal. A query whose
-// result cannot be plotted (instant, truncated, fewer than two samples) stays evidence only.
-func reportMetricCharts(r ReportPage, sources map[string]Source, lang string) []Block {
+type reportMetricChart struct {
+	block Block
+	query ReportChartQuery
+}
+
+// reportMetricCharts uses publication-time samples and the verified alert threshold.
+func reportMetricCharts(r ReportPage, sources, frozen map[string]Source, lang string) []reportMetricChart {
 	var highlight json.RawMessage
 	if r.Period != nil {
 		start, startOK := timestamp(r.Period.Start)
@@ -166,36 +172,50 @@ func reportMetricCharts(r ReportPage, sources map[string]Source, lang string) []
 			highlight, _ = json.Marshal(map[string]string{"start": r.Period.Start, "end": r.Period.End})
 		}
 	}
-	var charts []Block
-	seen := map[string]bool{}
+	var charts []reportMetricChart
+	resolver := newResolver(sources)
+	seen := make(map[ReportChartQuery]bool)
+	for _, source := range frozen {
+		if source.Meta != nil {
+			seen[source.Meta.ReportChartQuery()] = true
+		}
+	}
 	for _, row := range r.Evidence {
-		source := sources[row.Ref]
-		data := reportPromRange(source)
-		query := str(data["query"])
 		ref := "prom:" + row.Ref
-		frozen := sources[ref]
-		if data == nil || seen[query] || frozen.Kind != "platform" {
+		source := sources[ref]
+		if frozen[ref].Ref != "" || frozen[row.Ref].Ref != "" || source.Kind != "platform" {
 			continue
 		}
-		var fetched map[string]any
-		if json.Unmarshal(frozen.Result, &fetched) != nil || len(list(fetched["series"])) == 0 {
+		source.Ref = ref
+		fetched, err := resolver.object(source)
+		if err != nil || len(list(fetched["series"])) == 0 {
 			continue
 		}
-		seen[query] = true
+		meta := resolver.sourceMeta(source)
+		meta.Query = cmp.Or(str(fetched["query"]), meta.Query)
+		if meta.Query == "" {
+			// Older callers may supply the range description in the cited step.
+			if step := sources[row.Ref]; reportPromRange(step) != nil {
+				step.Ref = row.Ref
+				stepMeta := resolver.sourceMeta(step)
+				meta.Query, meta.Datasource = stepMeta.Query, stepMeta.Datasource
+				meta.WindowStart, meta.WindowEnd, meta.StepSeconds = stepMeta.WindowStart, stepMeta.WindowEnd, stepMeta.StepSeconds
+			}
+		}
+		key := meta.ReportChartQuery()
+		if key.Query == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		query := key.Query
 		chart := Block{
-			Type: "chart", Kind: "line", Key: fmt.Sprintf("metric-%d", len(charts)+1),
+			Type: "chart", Kind: "line",
 			Ref: ref, Pick: "series", Highlight: highlight,
 		}
-		if masked, _ := redact.String(query); masked == query && !strings.Contains(query, redact.Placeholder) {
-			window := rangeWindow(data)
-			if window == [2]float64{} && source.Meta != nil {
-				from, fromOK := timestamp(source.Meta.WindowStart)
-				to, toOK := timestamp(source.Meta.WindowEnd)
-				if fromOK && toOK {
-					window = [2]float64{from, to}
-				}
-			}
-			chart.exploreURL = grafanaExploreURL(r.GrafanaURL, r.GrafanaSource, query, window)
+		if masked, _ := redact.String(query); masked == query && !key.Start.IsZero() && !key.End.IsZero() &&
+			!strings.Contains(query, redact.Placeholder) {
+			chart.exploreURL = grafanaExploreURL(r.GrafanaURL, r.GrafanaSource, query,
+				[2]float64{float64(key.Start.UnixMilli()), float64(key.End.UnixMilli())})
 		}
 		identity := promChartIdentity(query)
 		chart.Title = reportChartTitle(identity, lang)
@@ -205,20 +225,206 @@ func reportMetricCharts(r ReportPage, sources map[string]Source, lang string) []
 		if t := r.Threshold; t != nil && t.matchesChart(query, identity.metric, list(fetched["series"])) {
 			chart.ThresholdRef = &Field{Ref: r.ReportRef, Pick: "metric_threshold", Unit: t.Unit}
 		}
-		charts = append(charts, chart)
-		if len(charts) == ReportChartLimit {
-			break
+		charts = append(charts, reportMetricChart{chart, key})
+	}
+	sortReportMetricCharts(charts, cmp.Or(r.ChartPeriod, r.Period))
+	return charts[:min(len(charts), ReportChartLimit-len(frozen))]
+}
+
+func reportPeriodTimes(period *Period) (start, end time.Time) {
+	if period != nil {
+		start, _ = time.Parse(time.RFC3339Nano, period.Start)
+		end, _ = time.Parse(time.RFC3339Nano, period.End)
+	}
+	return
+}
+
+func sortReportMetricCharts(charts []reportMetricChart, period *Period) {
+	start, end := reportPeriodTimes(period)
+	slices.SortStableFunc(charts, func(a, b reportMetricChart) int {
+		switch {
+		case a.query.Overlaps(start, end) == b.query.Overlaps(start, end):
+			return 0
+		case a.query.Overlaps(start, end):
+			return -1
+		default:
+			return 1
+		}
+	})
+}
+
+func layoutReportMetricCharts(charts []reportMetricChart, period *Period, lang string) []Block {
+	start, end := reportPeriodTimes(period)
+	width := [...]string{"full", "full", "half", "one-third"}[len(charts)]
+	baseline := func(q ReportChartQuery) bool {
+		return !start.IsZero() && !q.End.IsZero() && !q.End.After(start)
+	}
+	var blocks []Block
+	for i, chart := range charts {
+		b, q := chart.block, chart.query
+		b.Key, b.Width, b.Cover = fmt.Sprintf("metric-%d", i+1), width, i == 0
+		fault := q.Overlaps(start, end)
+		if q.Query != "" && (fault || baseline(q)) && slices.ContainsFunc(charts, func(other reportMetricChart) bool {
+			o := other.query
+			return q.Datasource == o.Datasource && q.Query == o.Query &&
+				(fault && baseline(o) || baseline(q) && o.Overlaps(start, end))
+		}) {
+			suffix := reportText(lang, "基线", "基線", "Baseline")
+			if fault {
+				suffix = reportText(lang, "故障窗", "故障窗", "Fault window")
+			}
+			title := reportChartTitle(promChartIdentity(q.Query), lang)
+			if title == "" {
+				title = reportText(lang, "指标趋势", "指標趨勢", "Metric trend")
+			}
+			b.Title = truncate(title, chartTitleLimit-len([]rune(suffix))-3) + " · " + suffix
+			b.TitleKey = ""
+		}
+		blocks = append(blocks, b)
+	}
+	return blocks
+}
+
+// ReportChartSources returns only the series already frozen into a chart.
+func (in Publication) ReportChartSources() map[string]Source {
+	sources := make(map[string]Source)
+	for _, s := range in.Snapshot.Sources {
+		if (reportPromSource(s) || s.Kind == "query_promql") && slices.ContainsFunc(in.Document.Blocks, func(b Block) bool {
+			return b.Type == "chart" && b.Ref == s.Ref
+		}) {
+			sources[s.Ref] = s
 		}
 	}
-	width := [...]string{"full", "full", "half", "one-third"}[len(charts)]
-	for i := range charts {
-		charts[i].Width = width
+	return sources
+}
+
+// AddReportCharts resolves only the additional charts. All other blocks and their sources
+// are copied from the current version, including thresholds verified during its publication.
+func (in *Publication) AddReportCharts(r ReportPage, sources map[string]Source) (bool, error) {
+	frozen := in.ReportChartSources()
+	if len(frozen) >= ReportChartLimit {
+		return false, nil
 	}
-	if len(charts) > 0 {
-		// The first chart is the report's face in the gallery.
-		charts[0].Cover = true
+	r.Period, r.Threshold = in.Snapshot.Header.Period, in.ReportThreshold
+	r.ReportRef = fmt.Sprintf("report:%d", in.SourceID)
+	var current []reportMetricChart
+	resolved := make(map[string]ResolvedBlock)
+	oldKeys := make(map[string]bool)
+	for _, b := range in.Document.Blocks {
+		if s, ok := frozen[b.Ref]; b.Type == "chart" && ok {
+			var q ReportChartQuery
+			if s.Meta != nil {
+				q = s.Meta.ReportChartQuery()
+			}
+			current = append(current, reportMetricChart{b, q})
+			oldKeys[b.Key] = true
+			if i := slices.IndexFunc(in.Snapshot.Blocks, func(r ResolvedBlock) bool { return r.Key == b.Key }); i >= 0 {
+				resolved[b.Ref] = in.Snapshot.Blocks[i]
+			}
+		}
 	}
-	return charts
+	additions := reportMetricCharts(r, sources, frozen, in.Language)
+	if len(additions) == 0 {
+		return false, nil
+	}
+	available := maps.Clone(sources)
+	in.addFrozenChartEvents(available)
+	if r.Threshold != nil {
+		for _, s := range in.Snapshot.Sources {
+			if s.Ref == r.ReportRef {
+				s.Result, _ = json.Marshal(map[string]float64{"metric_threshold": r.Threshold.Value})
+				available[s.Ref] = s
+				break
+			}
+		}
+	}
+	period := cmp.Or(r.ChartPeriod, r.Period)
+	original := *in
+	for _, addition := range additions {
+		if len(in.Document.Blocks) >= pageBlockLimit || len(in.Snapshot.Blocks) >= pageBlockLimit {
+			break
+		}
+		part, err := Resolve(Document{Header: Header{TitleKey: "pages.report.title"}, Blocks: []Block{addition.block}}, in.Language, available)
+		var issue Issue
+		if errors.As(err, &issue) && issue.Code == "snapshot_too_large" {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if part.Blocks[0].State != "ok" {
+			continue
+		}
+		resolved[addition.block.Ref] = part.Blocks[0]
+		group := append(slices.Clone(current), addition)
+		sortReportMetricCharts(group, period)
+		blocks := layoutReportMetricCharts(group, period, in.Language)
+		merged := original
+		merged.Document.Blocks = slices.DeleteFunc(slices.Clone(original.Document.Blocks), func(b Block) bool { return oldKeys[b.Key] })
+		merged.Snapshot.Blocks = slices.DeleteFunc(slices.Clone(original.Snapshot.Blocks), func(b ResolvedBlock) bool { return oldKeys[b.Key] })
+		merged.Snapshot.Sources = slices.Clone(in.Snapshot.Sources)
+		for _, s := range part.Sources {
+			if !slices.ContainsFunc(merged.Snapshot.Sources, func(old Source) bool { return old.Ref == s.Ref }) {
+				merged.Snapshot.Sources = append(merged.Snapshot.Sources, s)
+			}
+		}
+		var displayed []ResolvedBlock
+		for _, b := range blocks {
+			view := resolved[b.Ref]
+			view.Key, view.Width, view.Cover = b.Key, b.Width, b.Cover
+			view.Title, view.TitleKey = b.Title, b.TitleKey
+			displayed = append(displayed, view)
+		}
+		docAt := 1
+		if len(merged.Document.Blocks) > 1 && merged.Document.Blocks[1].Key == "metrics" {
+			docAt++
+		}
+		snapAt := min(docAt, len(merged.Snapshot.Blocks))
+		merged.Document.Blocks = slices.Insert(merged.Document.Blocks, min(docAt, len(merged.Document.Blocks)), blocks...)
+		merged.Snapshot.Blocks = slices.Insert(merged.Snapshot.Blocks, snapAt, displayed...)
+		doc, docErr := json.Marshal(merged.Document)
+		snapshot, snapErr := json.Marshal(merged.Snapshot)
+		if err := errors.Join(docErr, snapErr); err != nil {
+			return false, err
+		}
+		if len(doc) <= MaxDocumentBytes && len(snapshot) <= MaxSnapshotBytes {
+			merged.frozenCover = nil
+			*in, current = merged, group
+		}
+	}
+	return len(current) > len(frozen), nil
+}
+
+func (in Publication) addFrozenChartEvents(sources map[string]Source) {
+	events := make(map[string][]map[string]any)
+	for _, b := range in.Snapshot.Blocks {
+		if b.Type != "timeline" {
+			continue
+		}
+		for _, raw := range list(record(b.Data)["events"]) {
+			event := record(raw)
+			ref := str(event["ref"])
+			events[ref] = append(events[ref], event)
+		}
+	}
+	for _, s := range in.Snapshot.Sources {
+		rows := events[s.Ref]
+		if len(rows) == 0 || !oneOf(s.Kind, "incident", "change", "alert", "get_restarts") {
+			continue
+		}
+		data := map[string]any{"events": rows}
+		if s.Kind == "get_restarts" {
+			var items []map[string]any
+			for _, row := range rows {
+				if str(row["kind"]) == "restart" {
+					items = append(items, map[string]any{"down_at": row["at"], "name": row["label"]})
+				}
+			}
+			data = map[string]any{"items": items}
+		}
+		s.Result, _ = json.Marshal(data)
+		sources[s.Ref] = s
+	}
 }
 
 func (t IncidentThreshold) matchesChart(query, metric string, series []any) bool {
@@ -461,7 +667,8 @@ func FromReport(r ReportPage, sources map[string]Source, lang string, peakIsWind
 	if len(items) > 0 {
 		blocks = append(blocks, Block{Type: "stats", Key: "metrics", Width: "one-third", Cover: true, Items: items})
 	}
-	blocks = append(blocks, reportMetricCharts(r, sources, lang)...)
+	charts := reportMetricCharts(r, sources, nil, lang)
+	blocks = append(blocks, layoutReportMetricCharts(charts, cmp.Or(r.ChartPeriod, r.Period), lang)...)
 	if r.TopologyRef != "" && r.TopologyCenter != "" {
 		block := Block{Type: "topology", Key: "topology", Width: "two-thirds",
 			Title: reportText(lang, "事故拓扑", "事故拓撲", "Incident topology"),

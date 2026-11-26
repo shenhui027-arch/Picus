@@ -263,6 +263,30 @@ func TestFromReportChartsCitedRangeQueries(t *testing.T) {
 	}
 }
 
+func TestReportChartBackfillKeepsLegacyChart(t *testing.T) {
+	legacy := ResolvedBlock{Type: "chart", Key: "metric-1", State: "ok", Refs: []string{"E1"},
+		Data: map[string]any{"threshold": map[string]any{"value": float64(4)}}}
+	in := Publication{
+		SourceID: 1, Language: "en",
+		Document: Document{Blocks: []Block{{Type: "callout", Key: "conclusion"},
+			{Type: "chart", Key: "metric-1", Ref: "E1", Pick: "series"}}},
+		Snapshot: Snapshot{Blocks: []ResolvedBlock{{Type: "callout", Key: "conclusion"}, legacy},
+			Sources: []Source{{Kind: "query_promql", Ref: "E1", Meta: &SourceMeta{Query: "node_load1"}}}},
+	}
+	samples := func(query string) Source {
+		return testSource("platform", fmt.Sprintf(`{"query":%q,"source":"Prometheus","series":[{"samples":[[1000,2],[2000,8]]}]}`, query))
+	}
+	added, err := in.AddReportCharts(ReportPage{Evidence: []EvidenceRow{{Ref: "E1"}, {Ref: "E2"}}},
+		map[string]Source{"prom:E1": samples("node_load1"), "prom:E2": samples("node_load5")})
+	if err != nil || !added || len(in.Snapshot.Blocks) != 3 {
+		t.Fatalf("could not add to legacy snapshot: %+v, %v", in.Snapshot.Blocks, err)
+	}
+	if before, after := in.Document.Blocks[1], in.Document.Blocks[2]; before.Ref != "E1" ||
+		after.Ref != "prom:E2" || before.Key == after.Key || record(in.Snapshot.Blocks[1].Data)["threshold"] == nil {
+		t.Fatalf("legacy chart was replaced: %+v", in.Document.Blocks)
+	}
+}
+
 func TestFromReportChartThresholdRequiresEquivalentAlertQuery(t *testing.T) {
 	const loadRule = `node_load1 > 4`
 	const histogramRule = `histogram_quantile(0.99, sum by (le, instance) (rate(http_request_duration_seconds_bucket[5m]))) > 4`
