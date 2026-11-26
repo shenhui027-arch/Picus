@@ -244,7 +244,22 @@
     "device_split": "Split a device",
     "device_agent_approve": "Approve a replacement Edge",
     "device_agent_reject": "Reject a replacement Edge",
-    "device_agent_remove": "Remove an Edge from a device"
+    "device_agent_remove": "Remove an Edge from a device",
+    "action_resolve": "Resolve an action result manually",
+    "change_run_create": "Start a skill run",
+    "change_run_precheck": "Run skill-run prechecks",
+    "change_run_resume": "Resume a skill run",
+    "change_run_cancel": "Cancel a skill run",
+    "change_run_retry": "Retry a skill-run step",
+    "change_run_resolve": "Resolve a skill-run step manually",
+    "change_run_rollback_plan": "Plan a skill-run rollback",
+    "change_run_rollback_manual": "Roll back a skill run manually",
+    "change_run_group_request": "Request group approval for a skill run",
+    "change_run_group_approved": "Group approval granted for a skill run",
+    "change_run_group_ended": "Group approval ended for a skill run",
+    "change_run_eligibility": "Update group-approval eligibility",
+    "change_run_status": "Skill run status changed",
+    "change_run_step": "Skill-run step changed"
   },
   "errors": {
     "invalid_time": "Invalid time range"

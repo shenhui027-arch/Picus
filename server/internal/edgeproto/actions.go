@@ -9,7 +9,7 @@ import "picus/internal/actioncatalog"
 // to run. An Edge started without --allow-actions answers every call with "actions_disabled".
 //
 // A refusal comes back as the response's error, one of these stable codes: actions_disabled,
-// unknown_action, invalid_params:<name>, catalog_mismatch, unit_not_allowed, dir_not_allowed,
+// unknown_action, change_only (a ChangeOnly action: only change.run runs it), invalid_params:<name>, catalog_mismatch, unit_not_allowed, dir_not_allowed,
 // private_tmp, unsupported_platform, invalid_request, busy.
 // unit_not_allowed means the unit is absent from this Edge's restart allowlist (--action-units at
 // installation, reported in facts). The server rejects it at proposal time without creating an approval.

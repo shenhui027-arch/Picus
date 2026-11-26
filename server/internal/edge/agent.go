@@ -96,6 +96,10 @@ type Agent struct {
 	RestartHelper string
 	// RestartHelperCheckFailure is the first failed helper check at startup, if any.
 	RestartHelperCheckFailure string
+	// ChangeHelper is the change helper's socket (--change-helper, change_helper.go), "" for none.
+	ChangeHelper string
+	// ChangeHelperCheckFailure records the helper's startup grant or connectivity problem.
+	ChangeHelperCheckFailure string
 	// Kube forwards read-only requests to the Kubernetes API the owner configured (--kube-api); nil
 	// answers kube.get with edgeproto.KubeErrNotConfigured.
 	Kube *KubeProxy
@@ -134,6 +138,7 @@ type Agent struct {
 	factsPTY PTYInfo
 
 	// connectionsStamp is how the connections file looked at the last heartbeat; send loop only.
+	change             *ChangeExecutor
 	connectionsStamp   string
 	connectionsStamped bool
 	// maxInFlight caps the requests handled at once; default 8.
@@ -177,6 +182,19 @@ func (a *Agent) defaults() {
 		ex := &Executor{Scope: a.Scope, Log: a.Log, RestartHelper: a.RestartHelper}
 		a.methods[edgeproto.MethodActionRun] = ex.RunAction
 		a.methods[edgeproto.MethodInspectRun] = ex.RunInspection
+		if hasChangeGrants(a.Scope) {
+			a.change = &ChangeExecutor{
+				Executor: ex, Helper: a.ChangeHelper, Ledger: &ChangeLedger{Dir: filepath.Join(a.StateDir, "change-ledger")},
+				terminalOpen: func() bool {
+					a.wins.mu.Lock()
+					defer a.wins.mu.Unlock()
+					return a.wins.shells != 0 || a.wins.files != 0
+				},
+			}
+			a.methods[edgeproto.MethodChangePrecheck] = a.change.Precheck
+			a.methods[edgeproto.MethodChangeRun] = a.change.Run
+			a.methods[edgeproto.MethodChangeOp] = a.change.Op
+		}
 		kube := a.Kube
 		if kube == nil {
 			kube = &KubeProxy{}
@@ -241,6 +259,11 @@ func (a *Agent) defaults() {
 // when the server marks the credential as belonging to a removed device.
 func (a *Agent) Run(ctx context.Context) error {
 	a.defaults()
+	if a.change != nil {
+		changeCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		go a.change.sweep(changeCtx)
+	}
 	a.uploads = newUploadLedger(a.StateDir)
 	if runtime.GOOS == "linux" && a.StateDir != "" {
 		if err := clearSkillToolTemp(a.StateDir); err != nil {
@@ -642,10 +665,36 @@ func (a *Agent) readLoop(ctx context.Context, t *tunnel, rq *requests) error {
 			}
 			continue
 		case edgeproto.TypeRequest:
-		case edgeproto.TypeTermOpen, edgeproto.TypeTermData, edgeproto.TypeTermAck, edgeproto.TypeTermResize, edgeproto.TypeTermClose:
+		case edgeproto.TypeTermOpen:
+			if a.change == nil {
+				rq.terms.handle(env)
+				continue
+			}
+			a.change.activeMu.Lock()
+			if a.change.activeOp != "" {
+				rq.terms.refuse(env.ID, "busy")
+			} else {
+				rq.terms.handle(env)
+			}
+			a.change.activeMu.Unlock()
+			continue
+		case edgeproto.TypeTermData, edgeproto.TypeTermAck, edgeproto.TypeTermResize, edgeproto.TypeTermClose:
 			rq.terms.handle(env) // never blocks
 			continue
-		case edgeproto.TypeFileOpen, edgeproto.TypeFileData, edgeproto.TypeFileAck, edgeproto.TypeFileClose:
+		case edgeproto.TypeFileOpen:
+			if a.change == nil {
+				rq.files.handle(env)
+				continue
+			}
+			a.change.activeMu.Lock()
+			if a.change.activeOp != "" {
+				rq.files.refuse(env.ID, "busy")
+			} else {
+				rq.files.handle(env)
+			}
+			a.change.activeMu.Unlock()
+			continue
+		case edgeproto.TypeFileData, edgeproto.TypeFileAck, edgeproto.TypeFileClose:
 			rq.files.handle(env) // never blocks
 			continue
 		case edgeproto.TypeError:

@@ -12,6 +12,7 @@ import (
 
 	"picus/internal/agenttools"
 	"picus/internal/alertrules"
+	"picus/internal/changerun"
 	"picus/internal/incidents"
 	"picus/internal/investigate"
 	"picus/internal/skills"
@@ -42,8 +43,10 @@ func codes() map[string]map[string][]string {
 	return map[string]map[string][]string{
 		"errors": {
 			"alertrules": alertrules.ErrorCodes(),
+			"change_run": changerun.ErrorCodes(),
 			"connection": telemetry.ConnectionCauses(),
 		},
+		"changeRuns": {"reasons": changerun.ReasonCodes()},
 		"incidents": {
 			"group.reason":         incidents.ReasonCodes(),
 			"detail.timeline.code": incidents.TimelineCodes(),

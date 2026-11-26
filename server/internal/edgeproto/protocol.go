@@ -53,6 +53,7 @@ const (
 var Features = []string{
 	FeatureTopology, FeatureSNMP, FeatureKube, FeatureAction, FeatureInspect, FeatureRestarts,
 	FeatureTerminal, FeatureFile, FeatureSecurity, FeatureSkillTool, FeatureSNMPProfile, FeatureManaged, FeatureTCPInfo, FeatureTCPInfoLocal, FeatureDiskUsage,
+	FeatureChange,
 }
 
 // FeatureOf maps each request method and each stream-opening frame type to its feature. "ping"
@@ -71,6 +72,9 @@ var FeatureOf = map[string]string{
 	MethodTCPInfoLocal:    FeatureTCPInfoLocal,
 	MethodDiskUsage:       FeatureDiskUsage,
 	MethodManagedWrite:    FeatureManaged,
+	MethodChangePrecheck:  FeatureChange,
+	MethodChangeRun:       FeatureChange,
+	MethodChangeOp:        FeatureChange,
 	TypeTermOpen:          FeatureTerminal,
 	TypeFileOpen:          FeatureFile,
 }

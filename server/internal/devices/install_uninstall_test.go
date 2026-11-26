@@ -126,6 +126,8 @@ var edgeInstalledPaths = []string{
 	"etc/systemd/system/picus-edge.service", "etc/systemd/system/picus-edge-restart.socket",
 	"etc/systemd/system/picus-edge-restart@.service", "etc/systemd/system/picus-edge-rootshell.socket",
 	"etc/systemd/system/picus-edge-rootshell@.service", "etc/systemd/system/multi-user.target.wants/picus-edge.service",
+	"etc/systemd/system/picus-edge-change.socket", "etc/systemd/system/picus-edge-change@.service",
+	"etc/systemd/system/sockets.target.wants/picus-edge-change.socket", "run/picus-edge-change.sock",
 	"etc/systemd/system/sockets.target.wants/picus-edge-restart.socket", "etc/systemd/system/sockets.target.wants/picus-edge-rootshell.socket",
 	"etc/systemd/system/nginx.service.d/picus-restart-hook.conf", "etc/systemd/system/app.service.d",
 	"run/picus-edge-restart.sock", "run/picus-edge-rootshell.sock", "run/systemd/system/picus-edge-ptyprobe.service",
@@ -166,6 +168,7 @@ func TestEdgeUninstallKeepsIdentity(t *testing.T) {
 		"fake/user", "fake/group", "etc/prometheus/rules.d/picus/picus-custom.yml", "etc/prometheus/rules.d/shared/picus-custom.yml",
 		"etc/alertmanager/alertmanager.yml.picus-previous")
 	r.calledWith(true, "systemctl stop picus-edge.service", "systemctl stop picus-edge-rootshell@*.service",
+		"systemctl stop picus-edge-change.socket", "systemctl stop picus-edge-change@*.service", "systemctl disable picus-edge-change.socket",
 		"systemctl disable picus-edge.service", "systemctl disable picus-edge-rootshell.socket", "systemctl daemon-reload",
 		"getfacl -R -p -n -- $ROOT/var/log/app", "getfacl -p -n -- $ROOT/etc/alertmanager")
 	if strings.Contains(r.logged(), "chown") || strings.Contains(r.logged(), "userdel") {

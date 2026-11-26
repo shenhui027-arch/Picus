@@ -244,7 +244,22 @@
     "device_split": "拆分裝置",
     "device_agent_approve": "確認頂替的 Edge",
     "device_agent_reject": "拒絕頂替的 Edge",
-    "device_agent_remove": "移除裝置上的 Edge"
+    "device_agent_remove": "移除裝置上的 Edge",
+    "action_resolve": "人工確認動作結果",
+    "change_run_create": "發起技能執行",
+    "change_run_precheck": "技能執行前提檢查",
+    "change_run_resume": "繼續技能執行",
+    "change_run_cancel": "取消技能執行",
+    "change_run_retry": "重試技能執行步驟",
+    "change_run_resolve": "人工確認技能執行步驟結果",
+    "change_run_rollback_plan": "生成技能執行回滾計劃",
+    "change_run_rollback_manual": "技能執行人工回滾",
+    "change_run_group_request": "申請技能執行整組審批",
+    "change_run_group_approved": "技能執行整組審批通過",
+    "change_run_group_ended": "技能執行整組審批結束",
+    "change_run_eligibility": "更新整組審批資格",
+    "change_run_status": "技能執行狀態變化",
+    "change_run_step": "技能執行步驟變化"
   },
   "errors": {
     "invalid_time": "時間範圍不合法"

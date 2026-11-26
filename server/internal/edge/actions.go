@@ -62,6 +62,10 @@ func (e *Executor) RunAction(ctx context.Context, raw json.RawMessage) (any, err
 	if !ok {
 		return nil, errors.New("unknown_action")
 	}
+	if action.ChangeOnly {
+		// Only change.run, with its operation id and expectations, may run these.
+		return nil, errors.New("change_only")
+	}
 	steps, err := actioncatalog.Steps(p.Action, p.Params)
 	if err != nil {
 		if errors.Is(err, actioncatalog.ErrUnknownAction) {
@@ -129,18 +133,19 @@ func (e *Executor) runSteps(ctx context.Context, steps []actioncatalog.Step, tim
 		}
 		if ctx.Err() == nil {
 			if len(step.Exec) > 0 {
-				restart := len(step.Exec) == 4 && step.Exec[0] == "systemctl" && step.Exec[1] == "restart" && step.Exec[2] == "--"
+				manageUnit := len(step.Exec) == 4 && step.Exec[0] == "systemctl" &&
+					(step.Exec[1] == "restart" || step.Exec[1] == "reload") && step.Exec[2] == "--"
 				outputStart := len(out.buf)
-				if restart && e.RestartHelper != "" {
+				if manageUnit && e.RestartHelper != "" {
 					var err error
-					result.ExitCode, err = restartViaHelper(ctx, e.RestartHelper, step.Exec[3], out)
+					result.ExitCode, err = restartViaHelper(ctx, e.RestartHelper, step.Exec[1], step.Exec[3], out)
 					if err != nil {
 						fmt.Fprintln(out, err)
 					}
 				} else {
 					result.ExitCode, result.TimedOut = runOne(ctx, step.Exec, out)
 				}
-				if restart && result.ExitCode != 0 && ((e.RestartHelper != "" && result.ExitCode == exitNotAuthorized) || notAuthorized(string(out.buf[outputStart:]))) {
+				if manageUnit && result.ExitCode != 0 && ((e.RestartHelper != "" && result.ExitCode == exitNotAuthorized) || notAuthorized(string(out.buf[outputStart:]))) {
 					result.Reason = edgeproto.ActionReasonUnitNotAuthorized
 				}
 			} else {

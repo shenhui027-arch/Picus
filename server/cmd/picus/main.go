@@ -29,6 +29,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/catalog"
 	"picus/internal/catalogedit"
+	"picus/internal/changerun"
 	"picus/internal/changes"
 	"picus/internal/changeskill"
 	"picus/internal/config"
@@ -302,6 +303,9 @@ func run(log *slog.Logger, path string) error {
 	changeSkillModule := changeskill.New(pool, changesModule, llmService, skillsModule,
 		changeskill.Options{DraftRetentionDays: cfg.Changes.DraftRetentionDays})
 	changesModule.AlsoPurge(changeSkillModule.Purge)
+	// Published change skills run step by step through the approvals center and the Edges' change actions.
+	changeRunModule := changerun.New(pool, queue, devicesModule, actionsModule, log, changerun.Options{
+		AuditRetentionDays: cfg.Changes.AuditRetentionDays, BackupRetentionDays: cfg.Changes.BackupRetentionDays})
 	knowledgeModule.UseEmbeddings(llmService, queue, cfg.Knowledge.Embedding)
 	knowledgeModule.DetectVector(ctx)
 	llmService.SetEmbeddingHooks(knowledgeModule.VectorGuard, knowledgeModule.WakeIndexer)
@@ -446,6 +450,7 @@ func run(log *slog.Logger, path string) error {
 		terminalModule,
 		changesModule,
 		changeSkillModule,
+		changeRunModule,
 		postmortemModule,
 		homeModule,
 		assets.New(topologyModule, incidentService, homeModule, log),

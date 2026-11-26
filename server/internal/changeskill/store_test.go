@@ -208,6 +208,42 @@ func TestExtract(t *testing.T) {
 	}
 }
 
+func TestReviewerSuppliesConfigEdits(t *testing.T) {
+	f := newFixture(t)
+	plan := restartPlan()
+	plan.Steps[2].Action = "config.apply"
+	plan.Steps[2].Params = map[string]string{"root": "/etc/example"}
+	plan.ConfigEdits = map[string]ConfigEdit{"s3": {File: "example.conf", Format: "nginx", Fields: `{"worker_processes":"4"}`}}
+	m := f.module(fakeModels{plan}, Options{})
+	draft, err := m.Extract(f.ctx, f.author, f.changeID, ExtractRequest{})
+	if err != nil || draft.Executable || len(draft.Plan.ConfigEdits) != 0 {
+		t.Fatalf("model supplied edit made the draft executable: %v %v", draft.Executable, err)
+	}
+	candidate := draft.Plan
+	candidate.ConfigEdits = plan.ConfigEdits
+	for _, user := range []auth.User{f.author, f.operator} {
+		if _, err := m.Update(f.ctx, user, draft.ID, candidate, nil); !errors.Is(err, ErrNotEditor) {
+			t.Fatalf("configuration edit by %s: %v", user.Username, err)
+		}
+	}
+	broaderEdit := candidate
+	broaderEdit.Description = "不同的描述"
+	if _, err := m.Update(f.ctx, f.admin, draft.ID, broaderEdit, nil); !errors.Is(err, ErrNotEditor) {
+		t.Fatalf("reviewer edited the rest of the plan: %v", err)
+	}
+	reviewed, err := m.Update(f.ctx, f.admin, draft.ID, candidate, nil)
+	if err != nil || !reviewed.Executable || reviewed.ContentDigest == draft.ContentDigest {
+		t.Fatalf("accepted review did not freeze the edit: %+v, %v", reviewed.Findings, err)
+	}
+	if _, err := m.Publish(f.ctx, f.admin, draft.ID, PublishRequest{Digest: draft.ContentDigest}); !errors.Is(err, ErrDigestChanged) {
+		t.Fatalf("publication with stale digest: %v", err)
+	}
+	published, err := m.Publish(f.ctx, f.admin, draft.ID, PublishRequest{Digest: reviewed.ContentDigest})
+	if err != nil || !published.Executable || published.Plan.ConfigEdits["s3"] != candidate.ConfigEdits["s3"] {
+		t.Fatalf("published configuration edit: %+v, %v", published.Plan.ConfigEdits, err)
+	}
+}
+
 // Only an admin other than the author publishes; publishing freezes the content by its digest.
 func TestPublishByAnotherAdmin(t *testing.T) {
 	f := newFixture(t)

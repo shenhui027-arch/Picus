@@ -62,6 +62,7 @@ func validSkillName(name string) bool { return len(name) <= 64 && skillNamePatte
 func ValidatePlan(in ValidateInput) Validation {
 	p := in.Plan
 	p.Steps, p.Rollback, p.Params = slices.Clone(p.Steps), slices.Clone(p.Rollback), slices.Clone(p.Params)
+	p.ConfigEdits = maps.Clone(p.ConfigEdits)
 	out := Validation{Plan: p, Executable: true, Findings: []Finding{}}
 	add := func(level, rule, step, field, message string) {
 		out.Findings = append(out.Findings, Finding{Rule: rule, Level: level, Step: step, Field: field, Message: message})
@@ -208,6 +209,35 @@ func ValidatePlan(in ValidateInput) Validation {
 			}
 		}
 		hasAction := s.Action != ""
+		edit, hasEdit := p.ConfigEdits[s.ID]
+		if s.Action == "config.apply" && s.Phase == PhaseChange {
+			if !hasEdit {
+				stepFail(RuleParamUnknown, "config_edits", "配置变更须填写已审核的文件、格式和字段")
+			} else {
+				fields, err := actioncatalog.CanonicalFields(edit.Fields)
+				if err != nil {
+					stepFail(RuleParamOutOfRange, "config_edits.fields", "配置字段或值无效")
+					delete(p.ConfigEdits, s.ID)
+				} else {
+					values, _ := actioncatalog.ParseFields(fields)
+					for name := range values {
+						if actioncatalog.DeniedConfigField(edit.Format, name) {
+							stepFail(RuleParamOutOfRange, "config_edits.fields", "配置格式或字段超出允许范围")
+							break
+						}
+					}
+					edit.Fields = fields
+					p.ConfigEdits[s.ID] = edit
+					s.Params = maps.Clone(s.Params)
+					if s.Params == nil {
+						s.Params = map[string]string{}
+					}
+					s.Params["file"], s.Params["format"], s.Params["fields"] = edit.File, edit.Format, edit.Fields
+				}
+			}
+		} else if hasEdit {
+			stepFail(RuleParamUnknown, "config_edits", "配置编辑只适用于配置变更步骤")
+		}
 		checkActionInput(&s.Action, &s.Params, stepFail, params, in.Entry)
 		if s.Phase == PhaseChange {
 			changesByID[s.ID] = true
@@ -246,6 +276,11 @@ func ValidatePlan(in ValidateInput) Validation {
 	for _, r := range p.Rollback {
 		if !changesByID[r.ForStep] {
 			fail(RuleSchema, r.ForStep, "rollback.for_step", "回滚须引用变更步骤")
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(p.ConfigEdits)) {
+		if stepOrder[id] == 0 {
+			fail(RuleSchema, id, "config_edits", "配置编辑必须引用计划中的步骤")
 		}
 	}
 	slices.SortStableFunc(out.Findings, func(a, b Finding) int {
@@ -347,6 +382,11 @@ func checkActionInput(action *string, values *map[string]string, fail func(strin
 	for _, spec := range a.Params {
 		field := "params." + spec.Name
 		value := safe[spec.Name]
+		if spec.Runtime && value != "" {
+			fail(RuleParamUnknown, field, "运行时参数由技能运行绑定，计划不能填写")
+			invalid = true
+			continue
+		}
 		if value == "" {
 			if spec.Required {
 				fail(RuleParamUnknown, field, "缺少动作必填参数")

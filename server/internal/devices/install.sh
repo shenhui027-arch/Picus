@@ -4,6 +4,10 @@
 # Omit --token when reinstalling an enrolled Edge. To upgrade the binary and keep the existing settings:
 #   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --upgrade [--insecure]
 # Scope lists are comma-separated; units accept a trailing *, and action lists require --allow-actions.
+# The change helper uses the same machine-owner grants as the Edge:
+# --action-packages <list>, --action-package-dir <dir>, --action-config <format:/file=field|field>,
+# --action-backup-dir <dir>, and --action-backup-max-mb <n> (default 512).
+# Provision trusted packages in advance. The backup directory must be dedicated to root-owned recovery points.
 # --allow-terminal lets people approved on the platform open an interactive shell here, as
 # --terminal-user, which must never be root. --terminal-allow-root installs the root shell helper
 # (see render_config) and lets an approver grant root sessions per approval. It is also required
@@ -41,7 +45,7 @@
 # The Edge always holds CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH to tell which process (on the host or
 # in a container) holds each listening socket: whoever takes the Edge process over can read any file
 # and inspect any process. Nothing the Edge starts holds them.
-# The Edge only dials out to the server; nothing on this machine starts listening.
+# The Edge only dials out to the server; the helpers use local Unix sockets.
 # To remove the Edge (the device credential and state are kept unless --purge):
 #   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- uninstall [--yes] [--purge [--confirm-purge <hostname>]]
 # The server replaces the two placeholders below with the SHA-256 of the binaries it ships
@@ -347,7 +351,7 @@ uninstall_main() {
     HAVE_MANIFEST=1
   fi
   installed=$HAVE_MANIFEST
-  for installed_path in "$BIN" "$UNIT_DIR/picus-edge.service" "$UNIT_DIR/picus-edge-restart.socket" "$UNIT_DIR/picus-edge-rootshell.socket"; do
+  for installed_path in "$BIN" "$UNIT_DIR/picus-edge.service" "$UNIT_DIR/picus-edge-restart.socket" "$UNIT_DIR/picus-edge-rootshell.socket" "$UNIT_DIR/picus-edge-change.socket"; do
     [ ! -e "$installed_path" ] || installed=1
   done
   if [ -z "$installed" ]; then
@@ -375,14 +379,14 @@ uninstall_main() {
 
   # ---- Services: stop everything that runs, root sessions included, then remove the units ----
   for edge_unit in picus-edge.service picus-edge-restart.socket 'picus-edge-restart@*.service' \
-    picus-edge-rootshell.socket 'picus-edge-rootshell@*.service' picus-edge-ptyprobe.service; do
+    picus-edge-rootshell.socket 'picus-edge-rootshell@*.service' picus-edge-change.socket 'picus-edge-change@*.service' picus-edge-ptyprobe.service; do
     systemctl stop "$edge_unit" >/dev/null 2>&1 || true
   done
   if systemctl is-active --quiet picus-edge.service >/dev/null 2>&1; then
     echo "无法停止 picus-edge.service，未做任何删除。请检查 systemctl status picus-edge 后重试。" >&2
     exit 1
   fi
-  for edge_unit in picus-edge.service picus-edge-restart.socket picus-edge-rootshell.socket; do
+  for edge_unit in picus-edge.service picus-edge-restart.socket picus-edge-rootshell.socket picus-edge-change.socket; do
     if [ -e "$UNIT_DIR/$edge_unit" ]; then
       systemctl disable "$edge_unit" >/dev/null 2>&1 || true
     fi
@@ -394,10 +398,10 @@ uninstall_main() {
     done
   done
   for edge_unit in picus-edge.service picus-edge-restart.socket picus-edge-restart@.service \
-    picus-edge-rootshell.socket picus-edge-rootshell@.service; do
+    picus-edge-rootshell.socket picus-edge-rootshell@.service picus-edge-change.socket picus-edge-change@.service; do
     rm -f "$UNIT_DIR/$edge_unit" || uninstall_warn "无法删除 $UNIT_DIR/$edge_unit"
   done
-  rm -f "$RUN_DIR/systemd/system/picus-edge-ptyprobe.service" "$RUN_DIR/picus-edge-restart.sock" "$RUN_DIR/picus-edge-rootshell.sock" ||
+  rm -f "$RUN_DIR/systemd/system/picus-edge-ptyprobe.service" "$RUN_DIR/picus-edge-restart.sock" "$RUN_DIR/picus-edge-rootshell.sock" "$RUN_DIR/picus-edge-change.sock" ||
     uninstall_warn "无法删除 $RUN_DIR 下 picus-edge 的运行时文件"
   remove_restart_hooks || uninstall_warn "无法删除全部重启钩子（$UNIT_DIR/*.service.d/picus-restart-hook.conf）"
   rm -f "$POLKIT_RULE" || uninstall_warn "无法删除 $POLKIT_RULE"
@@ -405,7 +409,7 @@ uninstall_main() {
     rmdir "${POLKIT_RULE%/*}" 2>/dev/null || true
   fi
   systemctl daemon-reload || uninstall_warn "systemctl daemon-reload 失败，已删除的单元可能还显示为已加载"
-  for edge_unit in picus-edge.service 'picus-edge-restart@*.service' 'picus-edge-rootshell@*.service'; do
+  for edge_unit in picus-edge.service 'picus-edge-restart@*.service' 'picus-edge-rootshell@*.service' 'picus-edge-change@*.service'; do
     systemctl reset-failed "$edge_unit" >/dev/null 2>&1 || true
   done
   rm -f "$BIN" "$BIN.previous" "$BIN.new" "$BIN.previous.tmp" || uninstall_warn "无法删除 $BIN"
@@ -551,6 +555,12 @@ INSTALL_ONLY=""
 ALLOW_ACTIONS=""
 ACTION_UNITS=""
 ACTION_CLEAN_DIRS=""
+ACTION_PACKAGES=""
+ACTION_PACKAGE_DIR=""
+ACTION_CONFIG=""
+ACTION_BACKUP_DIR=""
+ACTION_BACKUP_MAX_MB=512
+CHANGE_GIVEN=""
 INSPECT_CERT_TARGETS=""
 UNITS_GIVEN=""
 DIRS_GIVEN=""
@@ -585,6 +595,17 @@ while [ $# -gt 0 ]; do
     --allow-actions) ALLOW_ACTIONS=1; shift ;;
     --action-units) [ $# -ge 2 ] || { echo "--action-units 需要一个参数" >&2; exit 2; }; ACTION_UNITS="$2"; UNITS_GIVEN=1; shift 2 ;;
     --action-clean-dirs) [ $# -ge 2 ] || { echo "--action-clean-dirs 需要一个参数" >&2; exit 2; }; ACTION_CLEAN_DIRS="$2"; DIRS_GIVEN=1; shift 2 ;;
+    --action-packages | --action-package-dir | --action-config | --action-backup-dir | --action-backup-max-mb)
+      [ $# -ge 2 ] || { echo "$1 需要一个参数" >&2; exit 2; }
+      case "$1" in
+        --action-packages) ACTION_PACKAGES=$2 ;;
+        --action-package-dir) ACTION_PACKAGE_DIR=$2 ;;
+        --action-config) ACTION_CONFIG=$2 ;;
+        --action-backup-dir) ACTION_BACKUP_DIR=$2 ;;
+        --action-backup-max-mb) ACTION_BACKUP_MAX_MB=$2 ;;
+      esac
+      CHANGE_GIVEN=1
+      shift 2 ;;
     --inspect-cert-targets) [ $# -ge 2 ] || { echo "--inspect-cert-targets 需要一个参数" >&2; exit 2; }; INSPECT_CERT_TARGETS="$2"; CERTS_GIVEN=1; shift 2 ;;
     --allow-terminal) ALLOW_TERMINAL=1; shift ;;
     --terminal-user) [ $# -ge 2 ] || { echo "--terminal-user 需要一个参数" >&2; exit 2; }; TERMINAL_USER="$2"; shift 2 ;;
@@ -615,8 +636,8 @@ if [ -n "$UPGRADE" ] && [ -n "$INSTALL_ONLY" ]; then
   echo "--upgrade 不能与 $INSTALL_ONLY 一起使用。要修改授权或配置，请重新运行安装命令。" >&2
   exit 2
 fi
-if [ -z "$ALLOW_ACTIONS" ] && { [ -n "$UNITS_GIVEN" ] || [ -n "$DIRS_GIVEN" ]; }; then
-  echo "--action-units 和 --action-clean-dirs 需要同时指定 --allow-actions。" >&2
+if [ -z "$ALLOW_ACTIONS" ] && [ -n "$UNITS_GIVEN$DIRS_GIVEN$CHANGE_GIVEN" ]; then
+  echo "--action-* 参数需要同时指定 --allow-actions。" >&2
   exit 2
 fi
 if [ -z "$ALLOW_TERMINAL" ] && { [ -n "$TERMINAL_USER" ] || [ -n "$TERMINAL_SHELL" ] || [ -n "$TERMINAL_ROOT" ] ||
@@ -698,14 +719,60 @@ normalize_list() (
           exit 2
         fi
         ;;
+      package)
+        if ! printf '%s\n' "$item" | LC_ALL=C grep -Eq '^[a-z0-9][a-z0-9+._-]{0,99}$'; then
+          echo "系统包名格式不正确：$item" >&2
+          exit 2
+        fi
+        ;;
+      config)
+        if ! printf '%s\n' "$item" | LC_ALL=C grep -Eq '^(nginx|redis|properties):[^=]+=([A-Za-z][A-Za-z0-9_.-]{0,63}\*?)(\|[A-Za-z][A-Za-z0-9_.-]{0,63}\*?)*$'; then
+          echo "配置授权格式不正确：$item" >&2
+          exit 2
+        fi
+        config_file=${item#*:}
+        config_file=${config_file%=*}
+        check_change_path "$config_file"
+        if [ -z "${config_file%/*}" ]; then
+          echo "配置文件不能直接位于根目录：$config_file" >&2
+          exit 2
+        fi
+        ;;
     esac
     normalized=${normalized:+$normalized,}$item
   done
   printf '%s\n' "$normalized"
 )
+# Only characters which stay literal in a quoted systemd argument or path.
+check_change_path() {
+  case "$1" in
+    / | *//* | */./* | */../* | */ | */. | */..)
+      echo "变更路径必须是规范的绝对路径，不能是根目录：$1" >&2; exit 2 ;;
+  esac
+  case "$1" in
+    *'
+'*) echo "变更路径不能包含换行符。" >&2; exit 2 ;;
+  esac
+  if ! printf '%s\n' "$1" | LC_ALL=C grep -Eq '^/[A-Za-z0-9._/@+ -]+$' || [ "${#1}" -gt 1024 ]; then
+    echo "变更路径格式不正确：$1" >&2
+    exit 2
+  fi
+}
 ACTION_UNITS=$(normalize_list "$ACTION_UNITS" unit)
 ACTION_CLEAN_DIRS=$(normalize_list "$ACTION_CLEAN_DIRS" dir)
 INSPECT_CERT_TARGETS=$(normalize_list "$INSPECT_CERT_TARGETS" cert)
+ACTION_PACKAGES=$(normalize_list "$ACTION_PACKAGES" package)
+ACTION_CONFIG=$(normalize_list "$ACTION_CONFIG" config)
+[ -z "$ACTION_PACKAGE_DIR" ] || check_change_path "$ACTION_PACKAGE_DIR"
+[ -z "$ACTION_BACKUP_DIR" ] || check_change_path "$ACTION_BACKUP_DIR"
+case "$ACTION_BACKUP_MAX_MB" in
+  *[!0-9]*) echo "--action-backup-max-mb 必须是整数。" >&2; exit 2 ;;
+esac
+if ! printf '%s\n' "$ACTION_BACKUP_MAX_MB" | LC_ALL=C grep -Eq '^(0|[1-9][0-9]{0,4})$' ||
+  [ "$ACTION_BACKUP_MAX_MB" -gt 65536 ]; then
+  echo "--action-backup-max-mb 必须是 0 到 65536 之间的整数（0 使用默认值）。" >&2
+  exit 2
+fi
 
 SERVER=${SERVER%/}
 case "$SERVER" in
@@ -1301,6 +1368,84 @@ render_unit() {
 }
 # END render_unit
 
+# BEGIN change_helper
+plan_change_helper() {
+  CHANGE_HELPER=""
+  CHANGE_ARGS=""
+  if [ -n "$ACTION_UNITS$ACTION_PACKAGES$ACTION_PACKAGE_DIR$ACTION_CONFIG$ACTION_BACKUP_DIR" ]; then
+    CHANGE_HELPER=$RUN_DIR/picus-edge-change.sock
+  fi
+  if [ -n "$CHANGE_HELPER$CHANGE_GIVEN" ]; then
+    CHANGE_ARGS=" --action-packages \"$ACTION_PACKAGES\" --action-package-dir \"$ACTION_PACKAGE_DIR\""
+    CHANGE_ARGS="$CHANGE_ARGS --action-config \"$ACTION_CONFIG\" --action-backup-dir \"$ACTION_BACKUP_DIR\" --action-backup-max-mb $ACTION_BACKUP_MAX_MB"
+  fi
+}
+
+render_change_socket() {
+  cat <<EOF
+[Unit]
+Description=Picus Edge change helper socket
+
+[Socket]
+ListenStream=$CHANGE_HELPER
+SocketUser=root
+SocketGroup=$USER_NAME
+SocketMode=0660
+Accept=yes
+
+[Install]
+WantedBy=sockets.target
+EOF
+}
+
+render_change_service() {
+  change_paths=""
+  remaining=$ACTION_CONFIG
+  while [ -n "$remaining" ]; do
+    grant=${remaining%%,*}
+    case "$remaining" in *,*) remaining=${remaining#*,} ;; *) remaining="" ;; esac
+    file=${grant#*:}
+    file=${file%=*}
+    dir=${file%/*}
+    change_paths="$change_paths \"-$dir\""
+  done
+  [ -z "$ACTION_BACKUP_DIR" ] || change_paths="$change_paths \"$ACTION_BACKUP_DIR\""
+  if [ -n "$ACTION_PACKAGES" ] && [ -n "$ACTION_PACKAGE_DIR" ]; then
+    # These are optional because only the local distribution's package manager uses them.
+    change_paths="$change_paths /usr /etc -/opt -/lib -/lib64 -/bin -/sbin -/var/lib/rpm -/var/lib/dnf -/var/lib/yum -/var/lib/dpkg -/var/lib/apt -/var/cache/dnf -/var/cache/yum -/var/cache/apt -/var/log -/run"
+  fi
+  cat <<EOF
+[Unit]
+Description=Picus Edge change helper
+
+[Service]
+User=root
+Group=root
+ExecStart=$BIN change-helper --action-units "$ACTION_UNITS"$CHANGE_ARGS
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+ProtectHome=read-only
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+TimeoutStopSec=10s
+EOF
+  if [ -n "$F_STRICT" ]; then
+    printf '%s\n' 'ProtectSystem=strict'
+    [ -z "$change_paths" ] || printf 'ReadWritePaths=%s\n' "${change_paths# }"
+  else
+    printf '%s\n' 'ProtectSystem=full'
+    [ -z "$change_paths" ] || printf 'ReadWriteDirectories=%s\n' "${change_paths# }"
+  fi
+  if [ -n "$F_AMBIENT" ]; then
+    printf '%s\n' 'RuntimeMaxSec=15min'
+  else
+    printf '%s\n' 'Type=oneshot' 'TimeoutStartSec=15min'
+  fi
+}
+# END change_helper
+
 render_config() {
   EXEC_ARGS=""
   RW_PATHS="$STATE"
@@ -1317,6 +1462,25 @@ render_config() {
   [ -z "$UNITS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --action-units \"$ACTION_UNITS\""
   [ -z "$DIRS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --action-clean-dirs \"$ACTION_CLEAN_DIRS\""
   [ -z "$CERTS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --inspect-cert-targets \"$INSPECT_CERT_TARGETS\""
+  plan_change_helper
+  EXEC_ARGS="$EXEC_ARGS$CHANGE_ARGS"
+  if [ -n "$CHANGE_HELPER" ]; then
+    EXEC_ARGS="$EXEC_ARGS --change-helper $CHANGE_HELPER"
+  fi
+  systemctl stop picus-edge-change.socket >/dev/null 2>&1 || true
+  systemctl stop 'picus-edge-change@*.service' >/dev/null 2>&1 || true
+  if [ -n "$CHANGE_HELPER" ]; then
+    if [ -n "$ACTION_BACKUP_DIR" ] && [ ! -e "$ACTION_BACKUP_DIR" ] && [ ! -L "$ACTION_BACKUP_DIR" ]; then
+      install -d -m 0700 -o root -g root -- "$ACTION_BACKUP_DIR"
+    fi
+    render_change_socket > "$TMP"
+    install -m 0644 -o root -g root "$TMP" "$UNIT_DIR/picus-edge-change.socket"
+    render_change_service > "$TMP"
+    install -m 0644 -o root -g root "$TMP" "$UNIT_DIR/picus-edge-change@.service"
+  else
+    systemctl disable picus-edge-change.socket >/dev/null 2>&1 || true
+    rm -f "$UNIT_DIR/picus-edge-change.socket" "$UNIT_DIR/picus-edge-change@.service"
+  fi
 
   ACTION_HELPER=""
   if [ -n "$ACTION_UNITS" ] && [ -z "$F_POLKIT_RESTART" ]; then
@@ -1406,14 +1570,15 @@ EOF
     install -d -m 0755 /etc/polkit-1/rules.d
     {
       cat <<'EOF'
-// Written by the picus-edge installer: lets the picus-edge user restart only the units below.
+// Written by the picus-edge installer: lets the picus-edge user restart or reload only the units below.
 polkit.addRule(function(action, subject) {
+  var verb = action.lookup("verb");
   if (action.id !== "org.freedesktop.systemd1.manage-units" ||
-      subject.user !== "picus-edge" || action.lookup("verb") !== "restart") {
+      subject.user !== "picus-edge" || (verb !== "restart" && verb !== "reload")) {
     return;
   }
   var unit = action.lookup("unit");
-  if (typeof unit !== "string") {
+  if (typeof unit !== "string" || !/\.service$/.test(unit)) {
     return;
   }
   // Never these, whatever a wildcard below matches (the Edge refuses them too).
@@ -1624,6 +1789,10 @@ start_selftest() {
   if [ -n "$ACTION_HELPER" ]; then
     systemctl enable picus-edge-restart.socket
     systemctl start picus-edge-restart.socket
+  fi
+  if [ -n "$CHANGE_HELPER" ]; then
+    systemctl enable picus-edge-change.socket
+    systemctl start picus-edge-change.socket
   fi
   if [ -n "$TERMINAL_ROOT" ] && [ -n "$ALLOW_TERMINAL" ]; then
     systemctl enable picus-edge-rootshell.socket

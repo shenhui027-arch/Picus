@@ -78,6 +78,37 @@ func main() {
 		}
 		os.Exit(edge.RunRestartHelper(socket, os.Stdout, scope))
 	}
+	// The change helper (change_helper.go), started as root by systemd per connection.
+	if len(os.Args) > 1 && os.Args[1] == edge.ChangeHelperCommand {
+		fs := flag.NewFlagSet(edge.ChangeHelperCommand, flag.ContinueOnError)
+		units := fs.String("action-units", "", "允许重载的服务单元，逗号分隔")
+		packages := fs.String("action-packages", "", "允许切换版本的系统包名，逗号分隔")
+		packageDir := fs.String("action-package-dir", "", "预置安装包目录")
+		configGrants := fs.String("action-config", "", "允许的配置文件与字段")
+		backupDir := fs.String("action-backup-dir", "", "配置恢复点目录")
+		backupMax := fs.Int("action-backup-max-mb", 512, "配置恢复点合计上限（MB）")
+		if err := fs.Parse(os.Args[2:]); err != nil || fs.NArg() != 0 {
+			os.Exit(exitUsage)
+		}
+		scope, err := actioncatalog.ParseScope(true, *units, "", "")
+		if err == nil {
+			err = actioncatalog.ParseChangeScope(&scope, *packages, *packageDir, *configGrants, *backupDir, *backupMax)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(exitUsage)
+		}
+		if err := syscall.SetNonblock(syscall.Stdin, true); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(exitFailure)
+		}
+		socket := os.NewFile(uintptr(syscall.Stdin), "socket")
+		if err := socket.SetReadDeadline(time.Now().Add(edge.HelperRequestWait)); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(exitFailure)
+		}
+		os.Exit(edge.RunChangeHelper(socket, os.Stdout, scope))
+	}
 	// The restart hook a unit's ExecStartPost= / ExecStopPost= runs (install.sh --restart-hooks):
 	// one line to standard output, nothing else.
 	if len(os.Args) > 1 && os.Args[1] == edge.RestartHookCommand {
@@ -227,6 +258,13 @@ func run(args []string) int {
 	allowActions := fs.Bool("allow-actions", os.Getenv("PICUS_EDGE_ALLOW_ACTIONS") == "true", "允许执行平台上经人审批的动作（只限内置目录里的动作，不接受任意命令）；默认不允许，只做只读采集（环境变量 PICUS_EDGE_ALLOW_ACTIONS=true）")
 	units := fs.String("action-units", os.Getenv("PICUS_EDGE_ACTION_UNITS"), "允许重启的服务单元，逗号分隔，可在结尾用 * 通配；默认空（环境变量 PICUS_EDGE_ACTION_UNITS）")
 	actionHelper := fs.String("action-helper", os.Getenv("PICUS_EDGE_ACTION_HELPER"), "重启服务辅助程序的套接字绝对路径；默认空（环境变量 PICUS_EDGE_ACTION_HELPER）")
+	packages := fs.String("action-packages", os.Getenv("PICUS_EDGE_ACTION_PACKAGES"), "允许变更技能切换版本的系统包名，逗号分隔；需要 --action-package-dir 和变更辅助程序；默认空（环境变量 PICUS_EDGE_ACTION_PACKAGES）")
+	packageDir := fs.String("action-package-dir", os.Getenv("PICUS_EDGE_ACTION_PACKAGE_DIR"), "预置安装包的目录，包版本切换只用这里、经摘要核对的文件，不访问任何仓库地址；默认空（环境变量 PICUS_EDGE_ACTION_PACKAGE_DIR）")
+	configGrants := fs.String("action-config", os.Getenv("PICUS_EDGE_ACTION_CONFIG"), "允许变更技能备份、修改、恢复的配置文件及字段，格式 <格式>:<绝对路径>=<字段>|<字段>，逗号分隔；默认空（环境变量 PICUS_EDGE_ACTION_CONFIG）")
+	backupDir := fs.String("action-backup-dir", os.Getenv("PICUS_EDGE_ACTION_BACKUP_DIR"), "配置恢复点的目录，到期由 Edge 按恢复点自己的到期时间清理；默认空（环境变量 PICUS_EDGE_ACTION_BACKUP_DIR）")
+	backupMaxMB, ok3 := envInt("PICUS_EDGE_ACTION_BACKUP_MAX_MB", 512)
+	backupMax := fs.Int64("action-backup-max-mb", backupMaxMB, "配置恢复点合计最多多少 MB（环境变量 PICUS_EDGE_ACTION_BACKUP_MAX_MB）")
+	changeHelper := fs.String("change-helper", os.Getenv("PICUS_EDGE_CHANGE_HELPER"), "变更辅助程序的套接字绝对路径（以 root 执行包切换与配置读写，只认它自己单元里的授权）；默认空（环境变量 PICUS_EDGE_CHANGE_HELPER）")
 	dirs := fs.String("action-clean-dirs", os.Getenv("PICUS_EDGE_ACTION_CLEAN_DIRS"), "允许清理的目录，逗号分隔；默认空（环境变量 PICUS_EDGE_ACTION_CLEAN_DIRS）")
 	certs := fs.String("inspect-cert-targets", os.Getenv("PICUS_EDGE_INSPECT_CERT_TARGETS"), "允许检查证书的 host:port，逗号分隔；默认空（环境变量 PICUS_EDGE_INSPECT_CERT_TARGETS）")
 	kubeAPI := fs.String("kube-api", os.Getenv("PICUS_EDGE_KUBE_API"), "代平台只读访问的 Kubernetes API 地址，如 https://10.0.0.1:6443（http:// 只限可信内网）；Edge 只把固定清单里的只读 GET 请求转发到这一个地址，转发前删掉 Pod 和工作负载里的环境变量；默认空，不转发（环境变量 PICUS_EDGE_KUBE_API）")
@@ -271,6 +309,14 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return exitUsage
 	}
+	if !ok3 || *backupMax < 0 || *backupMax > 65536 {
+		fmt.Fprintln(os.Stderr, "--action-backup-max-mb 必须是 0 到 65536 之间的整数，0 使用默认值 512")
+		return exitUsage
+	}
+	if *changeHelper != "" && !filepath.IsAbs(*changeHelper) {
+		fmt.Fprintln(os.Stderr, "--change-helper 必须是绝对路径")
+		return exitUsage
+	}
 	if *actionHelper != "" && !filepath.IsAbs(*actionHelper) {
 		fmt.Fprintln(os.Stderr, "--action-helper 必须是绝对路径")
 		return exitUsage
@@ -293,6 +339,12 @@ func run(args []string) int {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return exitUsage
+		}
+		if *packages != "" || *packageDir != "" || *configGrants != "" || *backupDir != "" {
+			if err := actioncatalog.ParseChangeScope(&scope, *packages, *packageDir, *configGrants, *backupDir, int(*backupMax)); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return exitUsage
+			}
 		}
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -353,7 +405,12 @@ func run(args []string) int {
 		}
 	}
 
+	var changeHelperCheckFailure string
 	if cmd == "run" {
+		changeHelperCheckFailure = edge.CheckChangeHelper(ctx, *changeHelper, scope)
+		if changeHelperCheckFailure != "" {
+			log.Warn("变更辅助程序检查失败", "reason", changeHelperCheckFailure)
+		}
 		// Persist the startup PTY check for the installer's output.
 		if why, err := edge.RecordTerminalCheck(*stateDir, terminal); err != nil {
 			log.Warn("保存终端自检结果失败", "error", err)
@@ -417,7 +474,8 @@ func run(args []string) int {
 	}
 
 	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube, Terminal: terminal,
-		Containers: containers, RestartHelper: *actionHelper, RestartHelperCheckFailure: restartHelperCheckFailure, StateDir: *stateDir,
+		Containers: containers, RestartHelper: *actionHelper, RestartHelperCheckFailure: restartHelperCheckFailure,
+		ChangeHelper: *changeHelper, ChangeHelperCheckFailure: changeHelperCheckFailure, StateDir: *stateDir,
 		SkillTools: skillTools, Managed: managed}
 	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL, "collect_containers", *collectContainers,
 		"terminal", terminal.Enabled, "terminal_user", terminal.User, "terminal_shell", terminal.Shell, "terminal_privileged", terminal.Privileged(),

@@ -75,8 +75,11 @@ type Module struct {
 	log   *slog.Logger
 
 	onTerminal TerminalApprovedHook // set by OnTerminalApproved
-	mcp        MCPExecutor
-	onResult   func(ctx context.Context, req Request)
+	// onChange / onChangeEnded are package changerun's hooks (changestep.go).
+	onChange      ChangeApprovedHook
+	onChangeEnded func(ctx context.Context, req Request)
+	mcp           MCPExecutor
+	onResult      func(ctx context.Context, req Request)
 	// selfApproval lets a person decide their own requests (AllowSelfApproval); off by default.
 	selfApproval bool
 }
@@ -88,10 +91,10 @@ func (m *Module) AllowSelfApproval(on bool) { m.selfApproval = on }
 // SelfApprovalAllowed reports whether the module allows users to decide their own requests.
 func (m *Module) SelfApprovalAllowed() bool { return m.selfApproval }
 
-// barred reports whether user may not decide their own request. A request for root always
-// needs another person to approve it.
+// barred reports whether user may not decide their own request. A request for root and a change
+// run's request always need another person to approve them.
 func (m *Module) barred(r Request, user auth.User) bool {
-	return isOwn(r, user) && (!m.selfApproval || TerminalRootAsked(r))
+	return isOwn(r, user) && (!m.selfApproval || TerminalRootAsked(r) || r.Source == SourceChangeRun)
 }
 
 func New(pool *pgxpool.Pool, queue *jobs.Queue, devs Devices, incs Incidents, log *slog.Logger) *Module {
@@ -283,6 +286,10 @@ func (m *Module) propose(ctx context.Context, p Proposal, who requester, source 
 	action, steps, err := stepsFor(p.Action, p.Params)
 	if err != nil {
 		return Request{}, false, err
+	}
+	if action.ChangeOnly {
+		// Only a change run files these (FileChangeStep), with its operation id and expectations.
+		return Request{}, false, refuse(http.StatusBadRequest, "change_only", "这个动作只能由技能运行发起")
 	}
 	reason := strings.TrimSpace(p.Reason)
 	if reason == "" {
@@ -566,6 +573,12 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 				return errors.New("no terminal module to keep the window")
 			}
 			return m.onTerminal(ctx, tx, req, *terms)
+		case req.Source == SourceChangeRun:
+			// The change run dispatches its own step (it re-checks and claims it); never executeWorker.
+			if m.onChange == nil {
+				return errors.New("no change run module to dispatch the step")
+			}
+			return m.onChange(ctx, tx, req)
 		}
 		return m.queue.InsertTx(ctx, tx, executeArgs{RequestID: id}, executeOpts)
 	})

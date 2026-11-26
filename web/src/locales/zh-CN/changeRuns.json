@@ -1,0 +1,171 @@
+{
+  "title": "技能运行",
+  "status": {
+    "prechecking": "前提检查中",
+    "precheck_failed": "前提不满足",
+    "ready": "待开始",
+    "running": "执行中",
+    "paused": "已暂停",
+    "unknown": "结果未知",
+    "failed": "失败",
+    "succeeded": "已完成",
+    "cancelled": "已取消",
+    "expired": "已过期",
+    "rolling_back": "回滚中",
+    "rolled_back": "已回滚",
+    "rollback_failed": "回滚失败",
+    "manual": "待人工处置"
+  },
+  "stepStatus": {
+    "waiting": "等待",
+    "awaiting_approval": "待审批",
+    "approved": "已批准",
+    "dispatched": "执行中",
+    "succeeded": "通过",
+    "failed": "失败",
+    "unknown": "结果未知",
+    "refused": "已拒绝执行",
+    "skipped": "未执行",
+    "cancelled": "已取消",
+    "expired": "审批过期",
+    "superseded": "已重试"
+  },
+  "reasons": {
+    "device_missing": "绑定的主机不存在",
+    "device_offline": "主机的 Edge 不在线",
+    "edge_outdated": "主机的 Edge 版本过旧，不支持技能运行",
+    "actions_disabled": "主机没有开放动作（--allow-actions）",
+    "not_allowed": "主机的本机白名单不允许这个动作",
+    "source_version": "当前版本不是源版本",
+    "config_baseline": "配置与检查时不一致",
+    "artifact": "没有找到核对一致的预置安装包",
+    "transaction_scope": "包事务会改动其他软件包",
+    "backup_space": "恢复点空间不足",
+    "probe_failed": "前提检查未通过",
+    "terminal_open": "主机上有打开的终端，写入步骤需等它结束",
+    "precheck_stale": "前提检查已过时，正在重新检查",
+    "rejected": "审批被拒绝",
+    "approval_expired": "审批已过期",
+    "approval_cancelled": "审批已撤回",
+    "binding_mismatch": "审批与这一步不符，未执行",
+    "digest_changed": "技能内容与运行时不一致，未执行",
+    "edge_refused": "Edge 复核后拒绝执行，未写入",
+    "step_failed": "步骤执行失败",
+    "verify_failed": "执行后验证未通过",
+    "no_answer": "已派发但没有收到结果",
+    "run_expired": "运行已超过期限",
+    "rollback_manual": "这一步没有白名单回滚，或恢复点已不可用",
+    "external_change": "主机上的状态被外部改动过",
+    "self_approval": "发起人不能审批自己的运行",
+    "not_eligible": "同一受审范围还没有 3 次有效成功",
+    "nothing_to_group": "所有写步骤都需逐台逐步审批"
+  },
+  "mode": {
+    "stepwise": "逐步审批",
+    "group": "整组审批"
+  },
+  "direction": {
+    "forward": "执行",
+    "rollback": "回滚"
+  },
+  "approval": {
+    "per_step": "逐台逐步审批",
+    "groupable": "可整组审批",
+    "none": "无需审批"
+  },
+  "classes": {
+    "root": "root",
+    "restart": "服务重启",
+    "config": "改配置",
+    "package": "包管理器"
+  },
+  "phase": {
+    "precheck": "前提",
+    "version_check": "版本",
+    "change": "变更",
+    "verify": "验证",
+    "observe": "观察"
+  },
+  "list": {
+    "empty": "还没有技能运行",
+    "loadFailed": "运行列表没有加载出来",
+    "columns": {
+      "skill": "技能",
+      "versions": "版本",
+      "hosts": "主机",
+      "mode": "方式",
+      "requester": "发起人",
+      "created": "发起时间",
+      "status": "状态"
+    },
+    "waiting_one": "{{count}} 步待审批",
+    "waiting_other": "{{count}} 步待审批"
+  },
+  "start": {
+    "action": "运行",
+    "title": "运行技能",
+    "versionPair": "版本",
+    "roles": "角色与主机",
+    "minNodes": "至少 {{count}} 台",
+    "addHost": "添加主机",
+    "unbindable": "不可绑定",
+    "offline": "离线",
+    "params": "参数",
+    "environment": "环境",
+    "note": "说明",
+    "submit": "检查前提",
+    "digestChanged": "技能已更新，请重新打开",
+    "eligibility": "{{count}}/3 次有效成功"
+  },
+  "detail": {
+    "matrix": "进度",
+    "host": "主机",
+    "step": "步骤",
+    "precheck": "前提检查",
+    "refresh": "重新检查",
+    "begin": "开始执行",
+    "resume": "继续",
+    "cancel": "取消运行",
+    "rollback": "回滚",
+    "retry": "重试这一步",
+    "groupApproval": "申请整组审批",
+    "groupNote": "root、重启、改配置、包管理器和回滚步骤仍逐台审批",
+    "openApproval": "去审批",
+    "observe": "观察 {{seconds}} 秒",
+    "attempt": "第 {{count}} 次",
+    "alreadyAt": "已在目标状态",
+    "backup": "恢复点",
+    "backupExpires": "{{date}} 到期",
+    "receipt": "执行收据",
+    "before": "执行前",
+    "after": "执行后",
+    "output": "输出",
+    "opId": "操作标识",
+    "frozen": "后续步骤已冻结"
+  },
+  "unknown": {
+    "title": "核对结果未知的步骤",
+    "ask": "查询 Edge 记录",
+    "ledger": {
+      "succeeded": "Edge 记录：已完成",
+      "failed": "Edge 记录：失败",
+      "refused": "Edge 记录：未写入",
+      "in_progress": "Edge 记录：仍在执行",
+      "unknown": "Edge 记录：开始后中断",
+      "not_seen": "Edge 没有这次操作的记录"
+    },
+    "outcome": {
+      "succeeded": "已生效且验证通过",
+      "failed": "未生效或部分生效",
+      "not_run": "没有执行"
+    },
+    "note": "核对说明",
+    "submit": "确认"
+  },
+  "rollback": {
+    "title": "回滚计划",
+    "onlyPoint": "只恢复本次运行的恢复点",
+    "manual": "需人工处置",
+    "confirm": "生成回滚计划"
+  }
+}

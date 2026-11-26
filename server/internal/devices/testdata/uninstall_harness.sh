@@ -77,17 +77,19 @@ fixture() {
   [ -f "$ETC_DIR/connections.yaml" ] || echo 'connections: []' > "$ETC_DIR/connections.yaml"
   echo bin > "$BIN"
   echo old > "$BIN.previous"
-  for unit in picus-edge.service picus-edge-restart.socket picus-edge-restart@.service picus-edge-rootshell.socket picus-edge-rootshell@.service; do
+  for unit in picus-edge.service picus-edge-restart.socket picus-edge-restart@.service picus-edge-rootshell.socket picus-edge-rootshell@.service picus-edge-change.socket picus-edge-change@.service; do
     echo '[Unit]' > "$UNIT_DIR/$unit"
   done
   ln -s "$UNIT_DIR/picus-edge.service" "$UNIT_DIR/multi-user.target.wants/picus-edge.service"
   ln -s "$UNIT_DIR/picus-edge-restart.socket" "$UNIT_DIR/sockets.target.wants/picus-edge-restart.socket"
   ln -s "$UNIT_DIR/picus-edge-rootshell.socket" "$UNIT_DIR/sockets.target.wants/picus-edge-rootshell.socket"
+  ln -s "$UNIT_DIR/picus-edge-change.socket" "$UNIT_DIR/sockets.target.wants/picus-edge-change.socket"
   echo '[Service]' > "$UNIT_DIR/picus-edge.service.d/local.conf"
   echo '[Service]' > "$UNIT_DIR/nginx.service.d/picus-restart-hook.conf"
   echo '[Service]' > "$UNIT_DIR/app.service.d/picus-restart-hook.conf"
   : > "$RUN_DIR/picus-edge-restart.sock"
   : > "$RUN_DIR/picus-edge-rootshell.sock"
+  : > "$RUN_DIR/picus-edge-change.sock"
   : > "$RUN_DIR/picus-edge-install.lock"
   echo '[Service]' > "$RUN_DIR/systemd/system/picus-edge-ptyprobe.service"
   echo 'polkit.addRule()' > "$POLKIT_RULE"

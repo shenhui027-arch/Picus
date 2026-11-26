@@ -1,5 +1,37 @@
 {
   "$comment": "生成文件，勿手改：由 server/internal/reasoncodes 的测试生成，go test ./internal/reasoncodes -update 刷新。键是 locale 命名空间与键前缀，值是该前缀下要有文案的原因码。",
+  "changeRuns": {
+    "reasons": [
+      "actions_disabled",
+      "approval_cancelled",
+      "approval_expired",
+      "artifact",
+      "backup_space",
+      "binding_mismatch",
+      "config_baseline",
+      "device_missing",
+      "device_offline",
+      "digest_changed",
+      "edge_outdated",
+      "edge_refused",
+      "external_change",
+      "no_answer",
+      "not_allowed",
+      "not_eligible",
+      "nothing_to_group",
+      "precheck_stale",
+      "probe_failed",
+      "rejected",
+      "rollback_manual",
+      "run_expired",
+      "self_approval",
+      "source_version",
+      "step_failed",
+      "terminal_open",
+      "transaction_scope",
+      "verify_failed"
+    ]
+  },
   "errors": {
     "alertrules": [
       "annotation_too_long",
@@ -34,6 +66,27 @@
       "too_many_labels",
       "too_many_rules",
       "write_failed"
+    ],
+    "change_run": [
+      "bad_binding",
+      "bad_params",
+      "bad_version_pair",
+      "digest_changed",
+      "edge_unreachable",
+      "invalid_body",
+      "invalid_id",
+      "invalid_status",
+      "invalid_text",
+      "not_eligible",
+      "not_executable",
+      "not_found",
+      "not_published",
+      "not_requester",
+      "nothing_to_group",
+      "resolution",
+      "revision_not_found",
+      "self_resolve",
+      "state"
     ],
     "connection": [
       "dns",

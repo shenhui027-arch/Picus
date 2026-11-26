@@ -43,6 +43,12 @@ type Config struct {
 		RetentionDays int `yaml:"retention_days"`
 		// DraftRetentionDays: change skill drafts not updated for this long are deleted.
 		DraftRetentionDays int `yaml:"draft_retention_days"`
+		// AuditRetentionDays: finished change runs, their steps and their audit rows are kept this
+		// long; at least 365 (design §8 decision 5).
+		AuditRetentionDays int `yaml:"audit_retention_days"`
+		// BackupRetentionDays: how long a configuration restore point stays on the host; sent to the
+		// Edge with every change step, which deletes the point at the expiry in its own receipt.
+		BackupRetentionDays int `yaml:"backup_retention_days"`
 	} `yaml:"changes"`
 	Investigation Investigation `yaml:"investigation"`
 	Pages         Pages         `yaml:"pages"`
@@ -524,6 +530,8 @@ func Defaults() Config {
 	}
 	cfg.Changes.RetentionDays = 90
 	cfg.Changes.DraftRetentionDays = 30
+	cfg.Changes.AuditRetentionDays = 365
+	cfg.Changes.BackupRetentionDays = 7
 	return cfg
 }
 
@@ -861,6 +869,8 @@ func (c *Config) finish() error {
 		{"restarts.retention_days", c.Restarts.RetentionDays, 1, 3650},
 		{"restarts.loop_count", c.Restarts.LoopCount, 2, 100},
 		{"host_security.retention_days", c.HostSecurity.RetentionDays, 1, 3650},
+		{"changes.audit_retention_days", c.Changes.AuditRetentionDays, 365, 3650},
+		{"changes.backup_retention_days", c.Changes.BackupRetentionDays, 1, 365},
 	} {
 		if n.value < n.lo || n.value > n.hi {
 			bad("%s 应在 %d–%d 之间：%d", n.key, n.lo, n.hi, n.value)

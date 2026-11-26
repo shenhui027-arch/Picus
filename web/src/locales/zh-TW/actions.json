@@ -49,7 +49,8 @@
     "ai": "AI 候選",
     "onBehalf": "代 {{name}}",
     "assistant": "AI 助手",
-    "workflow": "工作流"
+    "workflow": "工作流",
+    "change_run": "技能執行"
   },
   "catalog": {
     "service": {
@@ -57,6 +58,11 @@
         "name": "重啟服務",
         "impact": "服務短暫中斷，正在處理的請求可能失敗",
         "undo": "無法撤銷；服務起不來時檢視執行輸出與服務日誌"
+      },
+      "reload": {
+        "name": "重新載入服務",
+        "impact": "服務重新讀取配置，連線通常不中斷",
+        "undo": "恢復配置後再次重新載入"
       }
     },
     "files": {
@@ -85,6 +91,37 @@
         "name": "外部工具",
         "impact": "平台會用上面的引數呼叫一次外部服務，它可能因此改動自己的資料",
         "undo": "無法撤銷；是否可恢復取決於外部服務"
+      }
+    },
+    "package": {
+      "switch_version": {
+        "name": "切換軟體包版本",
+        "impact": "以 root 用預置安裝包切換版本；包自帶的安裝指令碼會執行",
+        "undo": "用舊版本的預置包切換回去"
+      }
+    },
+    "config": {
+      "backup": {
+        "name": "備份配置",
+        "impact": "在主機上儲存登記配置檔案的恢復點，不改動配置",
+        "undo": "無需撤銷"
+      },
+      "apply": {
+        "name": "修改配置欄位",
+        "impact": "只改登記的欄位，原子替換並保留權限",
+        "undo": "從本次恢復點恢復"
+      },
+      "restore": {
+        "name": "恢復配置",
+        "impact": "只用指定恢復點覆蓋仍是本次修改結果的檔案",
+        "undo": "無法撤銷"
+      }
+    },
+    "change": {
+      "group": {
+        "name": "整組審批",
+        "impact": "一次批准本次執行中可合併批准的步驟",
+        "undo": "撤回後剩餘步驟回到逐步審批"
       }
     }
   },
@@ -349,7 +386,8 @@
     "note_required": "請寫明拒絕原因",
     "cannot_cancel": "只有發起人或管理員可以撤回",
     "not_allowed_on_device": "這台機器的開放範圍不允許這個動作",
-    "console_only": "這類請求只能在控制台審批"
+    "console_only": "這類請求只能在控制台審批",
+    "change_only": "這個動作只能由技能執行發起"
   },
   "builtin": {
     "cleanup": {
@@ -379,7 +417,20 @@
     "invalid_request": "Edge 認為請求不完整",
     "terminal_disabled": "這台機器沒有開放終端",
     "too_many_sessions": "這台機器上的終端會話已達上限",
-    "spawn_failed": "shell 沒能啟動"
+    "spawn_failed": "shell 沒能啟動",
+    "change_only": "這個動作只能由技能執行執行",
+    "package_not_allowed": "這個軟體包不在這台機器的白名單裡（--action-packages）",
+    "config_not_allowed": "這個配置檔案沒有登記（--action-config）",
+    "field_not_allowed": "有欄位沒有登記或禁止修改",
+    "backup_not_allowed": "這台機器沒有設定恢復點目錄",
+    "op_conflict": "同一操作標識的內容不一致，沒有執行",
+    "approval_expired": "審批已過期，Edge 沒有執行",
+    "artifact_missing": "沒有找到核對一致的預置安裝包",
+    "artifact_mismatch": "預置安裝包的名稱或版本不符",
+    "transaction_scope": "包事務會改動其他軟體包，沒有執行",
+    "backup_missing": "恢復點不存在",
+    "backup_expired": "恢復點已到期清理",
+    "helper_unavailable": "這台機器的變更輔助程式不可用"
   },
   "statusTerminal": {
     "approved": "時間窗進行中",
@@ -396,5 +447,23 @@
     "credentialHidden": "[service credential] 處是該服務自己的憑據，已隱藏；執行時用真實值。",
     "consequence": "批准後平台會按上面的引數呼叫一次外部服務，無法撤銷。",
     "context": "提出時的上下文"
+  },
+  "change": {
+    "run": "執行 #{{id}}",
+    "skill": "技能",
+    "role": "角色",
+    "step": "第 {{seq}} 步",
+    "attempt": "第 {{count}} 次嘗試",
+    "classes": "審批類別",
+    "perHost": "需逐台逐步審批",
+    "precheck": "前提檢查結果",
+    "artifact": "安裝包摘要",
+    "scriptlets": "包含安裝指令碼：{{names}}",
+    "transaction": "事務影響",
+    "baseline": "配置基線",
+    "rollback": "回滾影響",
+    "group": "整組審批 · {{count}} 個步驟",
+    "groupNote": "不含 root、重啟、改配置、包管理器和回滾步驟",
+    "openRun": "檢視執行"
   }
 }

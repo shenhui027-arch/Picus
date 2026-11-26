@@ -73,6 +73,11 @@ type Param struct {
 	Required bool   `json:"required"`
 	Min      int    `json:"min,omitempty"` // for KindInt
 	Max      int    `json:"max,omitempty"` // for KindInt
+	// Runtime: the value is not written in a skill plan but bound by a change run when the step
+	// becomes ready (a precheck or backup receipt of that host: config baseline digest, backup id,
+	// artifact digest). Steps accepts it missing, so a plan validates without it; ChangeSteps, which
+	// the run and the Edge use, requires it. See change.go.
+	Runtime bool `json:"runtime,omitempty"`
 }
 
 type Action struct {
@@ -80,6 +85,16 @@ type Action struct {
 	Risk    string        `json:"risk"`
 	Params  []Param       `json:"params"`
 	Timeout time.Duration `json:"-"`
+	// Classes are the approval classes of what the action does (Class* in change.go). A step whose
+	// action has any class is always approved host by host and step by step, also in a run that has
+	// earned group approval.
+	Classes []string `json:"-"`
+	// ChangeOnly: only a change run may file and run it (method change.run, with an operation id
+	// and expectations). It is not in List, cannot be proposed through package actions, and the
+	// Edge's action.run refuses it.
+	ChangeOnly bool `json:"-"`
+	// changeShared opts a standalone action into the approved change-run path.
+	changeShared bool
 
 	// build turns validated parameter values (by name, unit names already completed) into steps.
 	build func(values map[string]string) []Step
@@ -97,7 +112,7 @@ func (a Action) MarshalJSON() ([]byte, error) {
 
 var catalog = []Action{
 	{
-		ID: "service.restart", Risk: RiskMedium, Timeout: actionTimeout,
+		ID: "service.restart", Risk: RiskMedium, Timeout: actionTimeout, Classes: []string{ClassRestart}, changeShared: true,
 		Params: []Param{{Name: "unit", Kind: KindUnit, Required: true}},
 		build: func(v map[string]string) []Step {
 			return []Step{
@@ -137,12 +152,28 @@ var catalog = []Action{
 	},
 }
 
-// List returns every action, in catalog order.
+// List returns every action that can be proposed on its own (not ChangeOnly), in catalog order:
+// what the approvals page, the AI and workflows know.
 func List() []Action {
+	out := make([]Action, 0, len(catalog))
+	for _, a := range catalog {
+		if a.ChangeOnly {
+			continue
+		}
+		a.Params = append([]Param{}, a.Params...)
+		out = append(out, a)
+	}
+	return out
+}
+
+// ListAll returns every action including the ChangeOnly ones, in catalog order: what a change
+// skill may map its steps to.
+func ListAll() []Action {
 	out := make([]Action, len(catalog))
 	for i, a := range catalog {
 		out[i] = a
 		out[i].Params = append([]Param{}, a.Params...)
+		out[i].Classes = append([]string{}, a.Classes...)
 	}
 	return out
 }
@@ -152,6 +183,7 @@ func Lookup(id string) (Action, bool) {
 	for _, a := range catalog {
 		if a.ID == id {
 			a.Params = append([]Param{}, a.Params...)
+			a.Classes = append([]string{}, a.Classes...)
 			return a, true
 		}
 	}
@@ -221,6 +253,8 @@ func check(p Param, raw string) (string, string) {
 			return "", fmt.Sprintf("must be between %d and %d", p.Min, p.Max)
 		}
 		return raw, ""
+	case KindPackage, KindVersion, KindDigest, KindRelFile, KindFields, KindBackupID, KindConfigFormat:
+		return checkChangeKind(p, raw)
 	}
 	return "", "unknown parameter kind"
 }

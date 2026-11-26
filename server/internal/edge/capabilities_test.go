@@ -35,8 +35,12 @@ func TestCapabilitiesOfSamples(t *testing.T) {
 	} {
 		t.Run(sample, func(t *testing.T) {
 			got := sampleCapabilities(t, sample, nil)
-			if len(got) != 17 {
-				t.Errorf("%d capabilities, want 17", len(got))
+			if len(got) != 18 {
+				t.Errorf("%d capabilities, want 18", len(got))
+			}
+			if c := got[edgeproto.CapChange]; c.Name != "change" || c.Granted ||
+				c.State != edgeproto.StateUnavailable || c.Reason != edgeproto.ReasonNotGranted {
+				t.Errorf("change without specific grants: %+v", c)
 			}
 			// An observer not started yet is reported unavailable, not left out.
 			if c := got[edgeproto.CapRestartsContainers]; c.Granted && c.State != edgeproto.StateUnavailable {
@@ -46,6 +50,50 @@ func TestCapabilitiesOfSamples(t *testing.T) {
 				if c := got[name]; c.State != w.state || c.Reason != w.reason {
 					t.Errorf("%s = %+v, want %s/%s", name, c, w.state, w.reason)
 				}
+			}
+		})
+	}
+}
+
+func TestChangeCapabilityFollowsScopeAndDependencies(t *testing.T) {
+	const oldHost = "systemd219-kernel310-cgroup1-selinux"
+	const newHost = "systemd252-cgroup2-apparmor"
+	const noInit = "container-noinit"
+	for _, tc := range []struct {
+		name, sample  string
+		prepare       func(*Agent)
+		granted       bool
+		state, reason string
+	}{
+		{"old systemd with an authorized unit", oldHost, func(a *Agent) {
+			a.Scope.Units = []string{"example.service"}
+			// The socket for package and config changes is irrelevant to a unit-only grant.
+			a.ChangeHelperCheckFailure = CheckChangeHelper(t.Context(), filepath.Join(t.TempDir(), "absent.sock"), a.Scope)
+		}, true, edgeproto.StateOK, ""},
+		{"restart helper denies authorization", oldHost, func(a *Agent) {
+			a.Scope.Units = []string{"example.service"}
+			a.RestartHelperCheckFailure = "unit_not_authorized"
+		}, true, edgeproto.StateDegraded, edgeproto.ReasonPermissionDenied},
+		{"unit grant without systemd", noInit, func(a *Agent) {
+			a.Scope.Units = []string{"example.service"}
+		}, true, edgeproto.StateDegraded, edgeproto.ReasonMissingDependency},
+		{"config grant without systemd, helper healthy", noInit, func(a *Agent) {
+			a.Scope = changeTestScope()
+			a.Scope.Packages, a.Scope.Units = nil, nil
+		}, true, edgeproto.StateOK, ""},
+		{"config grant with missing helper", newHost, func(a *Agent) {
+			a.Scope = changeTestScope()
+			a.ChangeHelperCheckFailure = "helper_unavailable"
+		}, true, edgeproto.StateDegraded, edgeproto.ReasonMissingDependency},
+		{"actions disabled", newHost, func(a *Agent) {
+			a.Scope.Units = []string{"example.service"}
+			a.Scope.Actions = false
+		}, false, edgeproto.StateUnavailable, edgeproto.ReasonNotGranted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := sampleCapabilities(t, tc.sample, tc.prepare)[edgeproto.CapChange]
+			if c.Granted != tc.granted || c.State != tc.state || c.Reason != tc.reason {
+				t.Fatalf("change capability = %+v, want granted=%v %s/%s", c, tc.granted, tc.state, tc.reason)
 			}
 		})
 	}
