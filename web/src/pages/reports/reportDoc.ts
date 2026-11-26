@@ -113,6 +113,7 @@ export interface ReportAppendix {
 export interface ReportMeta {
   header: string;
   footer: string;
+  aiUnconfirmed: boolean;
   figures: { number: number; caption: string }[];
   tables: { number: number; caption: string }[];
 }
@@ -275,29 +276,37 @@ function interpolateTemplate(tpl: string, params?: Record<string, unknown>): str
   });
 }
 
-function createTranslator(language: string, timezone: string) {
+function lookupCounted(dict: unknown, key: string, isEn: boolean, params?: Record<string, unknown>): string | undefined {
+  const count = typeof params?.count === 'number' ? params.count : undefined;
+  if (count !== undefined) {
+    const form = isEn && count === 1 ? `${key}_one` : `${key}_other`;
+    const hit = getNested(dict, form);
+    if (hit !== undefined) return hit;
+  }
+  return getNested(dict, key);
+}
+
+export function createReportTranslator(language: string) {
   const locale = language.trim();
   const isEn = /^en\b/i.test(locale);
   const reportsDict = isEn ? enReports : /^zh-TW\b/i.test(locale) ? zhTwReports : zhReports;
-  const toolsetsDict = isEn ? enToolsets : /^zh-TW\b/i.test(locale) ? zhTwToolsets : zhToolsets;
-  const invDict = isEn ? enInvestigate : zhInvestigate;
-
-  const lookupCounted = (dict: unknown, key: string, params?: Record<string, unknown>): string | undefined => {
-    const count = typeof params?.count === 'number' ? params.count : undefined;
-    if (count !== undefined) {
-      const form = isEn && count === 1 ? `${key}_one` : `${key}_other`;
-      const hit = getNested(dict, form);
-      if (hit !== undefined) return hit;
-    }
-    return getNested(dict, key);
-  };
+  const lookup = (key: string, params?: Record<string, unknown>) => lookupCounted(reportsDict, key, isEn, params);
 
   const tr = (key: string, params?: Record<string, unknown>, fallback?: string): string => {
-    const tpl = lookupCounted(reportsDict, key, params);
+    const tpl = lookup(key, params);
     if (tpl !== undefined) return interpolateTemplate(tpl, params);
     if (fallback !== undefined) return interpolateTemplate(fallback, params);
     return key;
   };
+
+  return { isEn, tr, lookup };
+}
+
+function createTranslator(language: string, timezone: string) {
+  const locale = language.trim();
+  const { isEn, tr, lookup } = createReportTranslator(locale);
+  const toolsetsDict = isEn ? enToolsets : /^zh-TW\b/i.test(locale) ? zhTwToolsets : zhToolsets;
+  const invDict = isEn ? enInvestigate : zhInvestigate;
 
   const resolveLabel = (key?: string, fallback?: string, params?: Record<string, unknown>): string => {
     if (!key) return fallback ?? '';
@@ -306,17 +315,17 @@ function createTranslator(language: string, timezone: string) {
       const code = key.slice('investigate.systemGaps.'.length);
       const p = params ?? {};
       const clues = Array.isArray(p.clues) ? p.clues.join('; ') : p.clues;
-      const hit = lookupCounted(invDict, `systemGaps.${code}`, p);
+      const hit = lookupCounted(invDict, `systemGaps.${code}`, isEn, p);
       if (hit !== undefined) return interpolateTemplate(hit, { ...p, clues });
       return safeFallback;
     }
     if (key.startsWith('investigate.')) {
       const sub = key.slice('investigate.'.length);
-      const hit = lookupCounted(invDict, sub, params);
+      const hit = lookupCounted(invDict, sub, isEn, params);
       if (hit !== undefined) return interpolateTemplate(hit, params);
     }
     const formattedParams = formatReportLabelParams(key, params, timezone);
-    const hit = lookupCounted(reportsDict, key, formattedParams);
+    const hit = lookup(key, formattedParams);
     if (hit !== undefined) return interpolateTemplate(hit, formattedParams);
     return safeFallback;
   };
@@ -325,7 +334,7 @@ function createTranslator(language: string, timezone: string) {
     const key = (tool ?? '').trim();
     if (!key) return tr('table.values.unknown');
     return (
-      getNested(reportsDict, `evidence.tools.${key}`) ??
+      lookup(`evidence.tools.${key}`) ??
       getNested(toolsetsDict, `tools.${key}.name`) ??
       tr('table.values.unknown')
     );
@@ -337,8 +346,8 @@ function createTranslator(language: string, timezone: string) {
       return hasFinding ? tr('evidence.state.unclassified') : tr('evidence.state.unknown');
     }
     return (
-      getNested(reportsDict, `evidence.state.${lower}`) ??
-      getNested(reportsDict, `table.values.${lower}`) ??
+      lookup(`evidence.state.${lower}`) ??
+      lookup(`table.values.${lower}`) ??
       tr('evidence.state.unknown')
     );
   };
@@ -347,9 +356,9 @@ function createTranslator(language: string, timezone: string) {
     if (!raw) return tr('doc.statuses.published');
     const lower = raw.trim().toLowerCase();
     return (
-      getNested(reportsDict, `table.values.${lower}`) ??
-      getNested(reportsDict, `doc.statuses.${lower}`) ??
-      getNested(reportsDict, `verdict.${lower}`) ??
+      lookup(`table.values.${lower}`) ??
+      lookup(`doc.statuses.${lower}`) ??
+      lookup(`verdict.${lower}`) ??
       tr('table.values.unknown')
     );
   };
@@ -357,7 +366,7 @@ function createTranslator(language: string, timezone: string) {
   const classificationLabel = (raw?: string): string => {
     if (!raw) return tr('doc.cover.classificationDefault');
     const lower = raw.trim().toLowerCase();
-    return getNested(reportsDict, `doc.classifications.${lower}`) ?? tr('table.values.unknown');
+    return lookup(`doc.classifications.${lower}`) ?? tr('table.values.unknown');
   };
 
   return { isEn, tr, resolveLabel, toolLabel, evidenceStateLabel, statusLabel, classificationLabel };
@@ -1560,6 +1569,7 @@ export function buildReportDoc(
   const meta: ReportMeta = {
     header: `${shortHeaderTitle} · ${classification} · ${status}`,
     footer: footerParts.join(' · '),
+    aiUnconfirmed: isAiUnconfirmed,
     figures: metaFigures,
     tables: metaTables,
   };

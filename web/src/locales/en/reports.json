@@ -1080,5 +1080,18 @@
       "confidential": "Confidential",
       "restricted": "Restricted"
     }
+  },
+  "deck": {
+    "agendaTitle": "Agenda",
+    "appendixShort": "App.",
+    "appendixFullTables": "Full Data Tables",
+    "readingNotes": "Key takeaways",
+    "fullListInAppendix": "Showing {{shown}} of {{total}} rows · Full list in {{appendix}}",
+    "fullListInAppendixGeneric": "Showing {{shown}} of {{total}} rows · Full list in appendix",
+    "notePeakLatest": "{{name}}: peak {{peak}}, latest {{latest}}",
+    "noteThreshold": "Threshold {{value}}",
+    "noteTopCategory": "{{name}} led at {{value}} ({{count}} total)",
+    "noteTopologySummary": "{{nodes}} nodes, {{edges}} links",
+    "noteAbnormalNodes": "Abnormal nodes: {{nodes}}"
   }
 }

@@ -1,0 +1,741 @@
+import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
+import { cx } from '../../ui/cx';
+import {
+  ActionListBlock,
+  CalloutBlock,
+  ChecklistBlock,
+  ComparisonBlock,
+  KvBlock,
+  ScorecardBlock,
+  StatsBlock,
+  TableBlock,
+  TextBlock,
+} from './blocks/CoreBlocks';
+import { PageRenderContext, usePageRenderContext } from './blocks/RichText';
+import { ChartBlock, RankingBlock, SparklineBlock, TopologyBlock, LogExcerptBlock } from './blocks/VisualBlocks';
+import { formatMetricValue } from './format';
+import { usePageLabels } from './labels';
+import { DECK_HEIGHT, DECK_WIDTH, type Deck, type DeckPage } from './reportDeck';
+import { prepareDocTimelineEvents, type ReportFigure } from './reportDoc';
+import type {
+  ActionListBlockData,
+  CalloutBlockData,
+  ChartBlockData,
+  ChecklistBlockData,
+  ComparisonBlockData,
+  KvBlockData,
+  LogExcerptBlockData,
+  RankingBlockData,
+  RcaCandidateItem,
+  ScorecardBlockData,
+  StatsBlockData,
+  TableBlockData,
+  TextBlockData,
+  TimelineBlockData,
+  TopologyBlockData,
+  WaterfallBlockData,
+} from './types';
+
+const DECK_PAGE_CSS = `
+@page {
+  size: ${DECK_WIDTH}px ${DECK_HEIGHT}px;
+  margin: 0;
+}
+`;
+
+const kpiToneClass: Record<'ok' | 'warn' | 'bad' | 'neutral', string> = {
+  ok: 'text-ok',
+  warn: 'text-warn',
+  bad: 'text-bad',
+  neutral: 'text-fg',
+};
+
+function DeckFooter({
+  reportNo,
+  unconfirmed,
+  pageNumber,
+  totalPages,
+}: {
+  reportNo: string;
+  unconfirmed: boolean;
+  pageNumber: number;
+  totalPages: number;
+}) {
+  const { t } = useTranslation('reports');
+  return (
+    <footer className="report-deck-footer">
+      <div className="report-deck-footer-left">
+        {unconfirmed && (
+          <span className="report-deck-ai-tag">{t('doc.cover.aiUnconfirmed')}</span>
+        )}
+      </div>
+      <div className="report-deck-footer-right">
+        <span className="report-deck-page-meta">{`${reportNo} · ${pageNumber} / ${totalPages}`}</span>
+      </div>
+    </footer>
+  );
+}
+
+function DeckFigureCanvas({ fig, compact }: { fig: ReportFigure; compact?: boolean }) {
+  const { block } = fig;
+  return (
+    <div className="report-deck-figure-canvas">
+      {block.type === 'chart' && (
+        <ChartBlock
+          data={(block.data ?? {}) as ChartBlockData}
+          blockKey={block.key}
+          compact={compact}
+          hideToolbar
+          staticMode
+        />
+      )}
+      {block.type === 'sparkline' && (
+        <SparklineBlock data={(block.data ?? {}) as ChartBlockData} compact={compact} />
+      )}
+      {block.type === 'topology' && (
+        <TopologyBlock data={(block.data ?? {}) as TopologyBlockData} />
+      )}
+    </div>
+  );
+}
+
+function DeckWaterfallTable({ data }: { data: WaterfallBlockData }) {
+  const { t } = useTranslation('reports');
+  const rows = data.rows ?? [];
+  if (rows.length === 0) {
+    return <p className="report-deck-muted">{t('blocks.missingData')}</p>;
+  }
+  const isRanges = data.pick === 'ranges';
+  const baseStart = isRanges ? Math.min(...rows.map(r => r.start ?? 0)) : 0;
+  const totalDuration = isRanges
+    ? Math.max(1, Math.max(...rows.map(r => r.end ?? baseStart)) - baseStart)
+    : Math.max(1, data.duration_ms ?? Math.max(...rows.map(r => (r.offset_ms ?? 0) + r.duration_ms)));
+
+  return (
+    <table className="report-deck-table">
+      <thead>
+        <tr>
+          <th>{t('waterfall.operation')}</th>
+          <th className="report-deck-num-col">{t('chart.table.value')}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row, idx) => {
+          const name = isRanges
+            ? row.label || row.service || String(row.id ?? '')
+            : [row.service, row.operation || row.label].filter(Boolean).join(' · ');
+          const start = isRanges ? (row.start ?? baseStart) - baseStart : Math.max(0, row.offset_ms ?? 0);
+          const pctLeft = Math.min(100, Math.max(0, (start / totalDuration) * 100));
+          const pctWidth = Math.min(100 - pctLeft, Math.max(2, (row.duration_ms / totalDuration) * 100));
+          const isBad = row.status === 'error' || row.status === 'bad';
+          return (
+            <tr key={`${row.span_id ?? row.id ?? idx}`}>
+              <td>
+                <div className="report-deck-wf-row">
+                  <span className={cx('report-deck-wf-name', isBad && 'text-bad')}>{name}</span>
+                  <span className="report-deck-wf-track" aria-hidden>
+                    <span
+                      className={cx('report-deck-wf-bar', isBad && 'is-bad')}
+                      style={{ left: `${pctLeft}%`, width: `${pctWidth}%` }}
+                    />
+                  </span>
+                </div>
+              </td>
+              <td className="report-deck-num-col">{formatMetricValue(row.duration_ms, 'ms')}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function DeckTimelineTable({ data }: { data: TimelineBlockData }) {
+  const { t } = useTranslation('reports');
+  const { resolveTimelineEvent } = usePageLabels();
+  const { timezone } = usePageRenderContext();
+  const events = data.events ?? [];
+  if (events.length === 0) {
+    return <p className="report-deck-muted">{t('blocks.missingData')}</p>;
+  }
+  const fallback = t('table.values.unknown');
+  const resolved = events.map(ev => ({
+    at: ev.at,
+    kind: ev.kind,
+    label: resolveTimelineEvent(ev, fallback),
+    ref: ev.ref,
+  }));
+  const { sameDay, date, rows } = prepareDocTimelineEvents(resolved, timezone || 'UTC');
+
+  return (
+    <div className="report-deck-timeline-wrap">
+      {sameDay && date && <div className="report-deck-timeline-date">{date}</div>}
+      <table className="report-deck-table">
+        <thead>
+          <tr>
+            <th className="report-deck-time-col">{t('table.columns.at')}</th>
+            <th>{t('doc.appendix.colDetail')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, idx) => (
+            <tr key={`${row.at}-${idx}`}>
+              <td className="report-deck-time-col">{row.time}</td>
+              <td>
+                <span>{row.label}</span>
+                {row.count > 1 && (
+                  <span className="report-deck-timeline-count">
+                    {t('doc.timeline.repeatCount', { count: row.count })}
+                  </span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function DeckRcaRankingTable({ data }: { data: RankingBlockData }) {
+  const { t } = useTranslation('reports');
+  const items = (data.items ?? []) as RcaCandidateItem[];
+  if (items.length === 0) {
+    return <p className="report-deck-muted">{t('blocks.missingData')}</p>;
+  }
+
+  return (
+    <table className="report-deck-table">
+      <thead>
+        <tr>
+          <th className="report-deck-obj-col">{t('table.columns.object')}</th>
+          <th className="report-deck-status-col">{t('table.columns.status')}</th>
+          <th>{t('doc.appendix.colDetail')}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((item, idx) => {
+          const st = item.status === 'adopted' ? 'adopted' : item.status === 'excluded' ? 'excluded' : 'undecided';
+          const dotTone = st === 'adopted' ? 'is-ok' : st === 'excluded' ? 'is-neutral' : 'is-warn';
+          return (
+            <tr key={item.id ?? idx}>
+              <td className="report-deck-obj-col report-deck-mono">{item.object || t('blocks.unknown')}</td>
+              <td className="report-deck-status-col">
+                <span className="report-deck-status-cell">
+                  <span aria-hidden className={cx('report-deck-status-dot', dotTone)} />
+                  <span>{t(`ranking.${st}`)}</span>
+                </span>
+              </td>
+              <td>{item.reason || '—'}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function DeckTableBody({ page }: { page: Extract<DeckPage, { kind: 'table' }> }) {
+  const { block } = page.table;
+  const data = block.data ?? {};
+
+  if (block.type === 'table') {
+    return <TableBlock data={data as TableBlockData} />;
+  }
+  if (block.type === 'comparison') {
+    return <ComparisonBlock data={data as ComparisonBlockData} />;
+  }
+  if (block.type === 'ranking') {
+    const rankData = data as RankingBlockData;
+    const isRca =
+      rankData.verdict !== undefined ||
+      (rankData.items ?? []).some(item => 'ranks' in item || 'object' in item);
+    return isRca ? <DeckRcaRankingTable data={rankData} /> : <RankingBlock data={rankData} />;
+  }
+  if (block.type === 'timeline') {
+    return <DeckTimelineTable data={data as TimelineBlockData} />;
+  }
+  if (block.type === 'waterfall') {
+    return <DeckWaterfallTable data={data as WaterfallBlockData} />;
+  }
+  if (block.type === 'checklist') {
+    return <ChecklistBlock data={data as ChecklistBlockData} interpolations={block.interpolations} />;
+  }
+  if (block.type === 'action_list') {
+    return <ActionListBlock data={data as ActionListBlockData} interpolations={block.interpolations} />;
+  }
+  if (block.type === 'kv') {
+    return <KvBlock data={data as KvBlockData} interpolations={block.interpolations} />;
+  }
+  if (block.type === 'log_excerpt') {
+    return <LogExcerptBlock data={data as LogExcerptBlockData} />;
+  }
+  if (block.type === 'text') {
+    return <TextBlock data={data as TextBlockData} refs={block.refs} interpolations={block.interpolations} />;
+  }
+  if (block.type === 'callout') {
+    return (
+      <CalloutBlock
+        title={block.title}
+        data={data as CalloutBlockData}
+        refs={block.refs}
+        interpolations={block.interpolations}
+      />
+    );
+  }
+  if (block.type === 'scorecard') {
+    return <ScorecardBlock data={data as ScorecardBlockData} />;
+  }
+  if (block.type === 'stats') {
+    return <StatsBlock data={data as StatsBlockData} variant="strip" />;
+  }
+  return null;
+}
+
+/**
+ * Renders a Deck as fixed 1280 × 720 pages (§6.3 wireframes): print/PDF one page per sheet, and
+ * the same markup in the offline HTML. Charts render through the existing chart blocks with the
+ * slide-16x9 chart theme; no buttons or relative times.
+ */
+export function ReportDeckView({ deck }: { deck: Deck }) {
+  const { t } = useTranslation('reports');
+  const parentCtx = usePageRenderContext();
+
+  const staticCtx = useMemo(
+    () => ({
+      ...parentCtx,
+      staticMode: true,
+      exportTheme: 'light' as const,
+      onInspectRef: undefined,
+    }),
+    [parentCtx],
+  );
+
+  const totalPages = deck.pages.length;
+
+  return (
+    <PageRenderContext.Provider value={staticCtx}>
+      <div className="report-deck report-static report-theme-light">
+        <style>{DECK_PAGE_CSS}</style>
+
+        {deck.pages.map((page, idx) => {
+          const pageNumber = idx + 1;
+
+          if (page.kind === 'cover') {
+            const { cover } = page;
+            return (
+              <section
+                key={`slide-${pageNumber}`}
+                className="report-deck-slide report-deck-slide-cover"
+                data-slide-kind="cover"
+                data-slide-number={pageNumber}
+              >
+                <div className="report-deck-cover-top">
+                  <div className="report-deck-brand">
+                    <span className="report-deck-brand-stripe" aria-hidden />
+                    <span className="report-deck-brand-name">PICUS</span>
+                  </div>
+                  <span className="report-deck-cover-status">
+                    {`${cover.classification} · ${cover.status}`}
+                  </span>
+                </div>
+
+                <div className="report-deck-cover-hero">
+                  <div className="report-deck-cover-accent" aria-hidden />
+                  <div className="report-deck-cover-main">
+                    <div className="report-deck-cover-kind">{cover.kind}</div>
+                    <h1 className="report-deck-cover-title">{cover.title}</h1>
+                    {cover.object && cover.object !== '—' && (
+                      <div className="report-deck-cover-object">{cover.object}</div>
+                    )}
+                    {deck.footer.unconfirmed && (
+                      <div className="report-deck-ai-banner">{t('doc.cover.aiUnconfirmed')}</div>
+                    )}
+                  </div>
+                </div>
+
+                <dl className="report-deck-cover-meta">
+                  <div className="report-deck-cover-meta-item">
+                    <dt>{t('doc.cover.reportNo')}</dt>
+                    <dd>{`${cover.reportNo} · ${cover.version}`}</dd>
+                  </div>
+                  {cover.period && (
+                    <div className="report-deck-cover-meta-item">
+                      <dt>{t('doc.cover.period')}</dt>
+                      <dd>{`${cover.period.start}–${cover.period.end}`}</dd>
+                    </div>
+                  )}
+                  <div className="report-deck-cover-meta-item">
+                    <dt>{t(cover.timestamp.kind === 'published' ? 'doc.cover.publishedAt' : 'doc.cover.generatedAt')}</dt>
+                    <dd>{cover.timestamp.value}</dd>
+                  </div>
+                  <div className="report-deck-cover-meta-item">
+                    <dt>{t(cover.confirmedBy ? 'doc.cover.confirmedBy' : 'doc.cover.generatedBy')}</dt>
+                    <dd>
+                      {cover.confirmedBy
+                        ? cover.confirmedAt
+                          ? `${cover.confirmedBy} · ${cover.confirmedAt}`
+                          : cover.confirmedBy
+                        : cover.generatedBy}
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+            );
+          }
+
+          if (page.kind === 'summary') {
+            const hasKpis = page.kpis.length > 0;
+            return (
+              <section
+                key={`slide-${pageNumber}`}
+                className="report-deck-slide report-deck-slide-summary"
+                data-slide-kind="summary"
+                data-slide-number={pageNumber}
+              >
+                <header className="report-deck-header">
+                  <span className="report-deck-eyebrow">{t('doc.summary.title')}</span>
+                </header>
+
+                <div className={cx('report-deck-summary-grid', hasKpis && 'has-kpis')}>
+                  <div className="report-deck-summary-narrative">
+                    <h2 className="report-deck-conclusion">{page.conclusion}</h2>
+
+                    {page.points.length > 0 && (
+                      <ul className="report-deck-points">
+                        {page.points.map((pt, pIdx) => (
+                          <li key={pIdx}>
+                            <span>{pt.text}</span>
+                            {pt.ref && <sup className="report-deck-ref">{pt.ref}</sup>}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+
+                    <div className="report-deck-summary-rows">
+                      <div className="report-deck-summary-row">
+                        <span className="report-deck-row-label">{t('doc.summary.impact')}</span>
+                        <span className="report-deck-row-val">{page.impact}</span>
+                      </div>
+                      <div className="report-deck-summary-row">
+                        <span className="report-deck-row-label">{t('doc.summary.recommendations')}</span>
+                        <div className="report-deck-row-val">
+                          {page.recommendations.length > 0 ? (
+                            <ol className="report-deck-recommendations">
+                              {page.recommendations.map((rec, rIdx) => (
+                                <li key={rIdx}>{rec}</li>
+                              ))}
+                            </ol>
+                          ) : (
+                            <span>{t('doc.summary.noActionNeeded')}</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {hasKpis && (
+                    <div className={cx('report-deck-kpi-grid', page.kpis.length <= 2 && 'is-single-col')}>
+                      {page.kpis.map((kpi, kIdx) => (
+                        <div key={kIdx} className="report-deck-kpi">
+                          <div className="report-deck-kpi-label">{kpi.label}</div>
+                          <div
+                            className={cx(
+                              'report-deck-kpi-value',
+                              kpiToneClass[kpi.tone],
+                              kpi.value.length > 8 && 'is-long',
+                            )}
+                          >
+                            {kpi.value}
+                          </div>
+                          <div className="report-deck-kpi-compare">{kpi.compare}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <DeckFooter
+                  reportNo={deck.footer.reportNo}
+                  unconfirmed={deck.footer.unconfirmed}
+                  pageNumber={pageNumber}
+                  totalPages={totalPages}
+                />
+              </section>
+            );
+          }
+
+          if (page.kind === 'agenda') {
+            return (
+              <section
+                key={`slide-${pageNumber}`}
+                className="report-deck-slide report-deck-slide-agenda"
+                data-slide-kind="agenda"
+                data-slide-number={pageNumber}
+              >
+                <header className="report-deck-header">
+                  <h2 className="report-deck-title">{t('deck.agendaTitle')}</h2>
+                </header>
+
+                <div className="report-deck-body">
+                  <ol className={cx('report-deck-agenda-list', page.items.length > 6 && 'is-two-col')}>
+                    {page.items.map(item => (
+                      <li key={`${item.number}-${item.page}`} className="report-deck-agenda-item">
+                        <span className="report-deck-agenda-num">{item.number}</span>
+                        <span className="report-deck-agenda-title">{item.title}</span>
+                        <span className="report-deck-agenda-leader" aria-hidden />
+                        <span className="report-deck-agenda-page">{String(item.page).padStart(2, '0')}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+
+                <DeckFooter
+                  reportNo={deck.footer.reportNo}
+                  unconfirmed={deck.footer.unconfirmed}
+                  pageNumber={pageNumber}
+                  totalPages={totalPages}
+                />
+              </section>
+            );
+          }
+
+          if (page.kind === 'figure') {
+            const isPair = page.figures.length === 2;
+            const single = page.figures[0];
+            const hasNotes = !isPair && page.notes.length > 0;
+
+            return (
+              <section
+                key={`slide-${pageNumber}`}
+                className="report-deck-slide report-deck-slide-figure"
+                data-slide-kind="figure"
+                data-slide-number={pageNumber}
+              >
+                <header className="report-deck-header">
+                  <h2 className="report-deck-title">{page.title}</h2>
+                  <span className="report-deck-section-tag">{page.section}</span>
+                </header>
+
+                <div className="report-deck-body report-deck-figure-grid">
+                  {isPair ? (
+                    page.figures.map(fig => (
+                      <figure key={fig.number} className="report-deck-figure is-pair" data-figure-number={fig.number}>
+                        <figcaption className="report-deck-fig-cap">
+                          <div className="report-deck-fig-cap-title">
+                            <span className="report-deck-fig-num">{t('doc.figure.prefix', { number: fig.number })}</span>
+                            <span>{fig.caption}</span>
+                          </div>
+                          {fig.subcaption && <div className="report-deck-fig-sub">{fig.subcaption}</div>}
+                        </figcaption>
+                        <DeckFigureCanvas fig={fig} compact />
+                        <div className="report-deck-source">{fig.source}</div>
+                      </figure>
+                    ))
+                  ) : single ? (
+                    <>
+                      <figure
+                        className={cx('report-deck-figure', hasNotes ? 'is-main' : 'is-full')}
+                        data-figure-number={single.number}
+                      >
+                        <div className="report-deck-fig-cap">
+                          <div className="report-deck-fig-cap-title">
+                            <span className="report-deck-fig-num">{t('doc.figure.prefix', { number: single.number })}</span>
+                            {single.caption !== page.title && <span>{single.caption}</span>}
+                            {single.subcaption && (
+                              <span className="report-deck-fig-sub-inline">{single.subcaption}</span>
+                            )}
+                          </div>
+                        </div>
+                        <DeckFigureCanvas fig={single} />
+                        <div className="report-deck-source">{single.source}</div>
+                      </figure>
+
+                      {hasNotes && (
+                        <aside className="report-deck-notes" aria-label={t('deck.readingNotes')}>
+                          <h3 className="report-deck-notes-title">{t('deck.readingNotes')}</h3>
+                          <ul className="report-deck-notes-list">
+                            {page.notes.map((note, nIdx) => (
+                              <li key={nIdx}>{note}</li>
+                            ))}
+                          </ul>
+                        </aside>
+                      )}
+                    </>
+                  ) : null}
+                </div>
+
+                <DeckFooter
+                  reportNo={deck.footer.reportNo}
+                  unconfirmed={deck.footer.unconfirmed}
+                  pageNumber={pageNumber}
+                  totalPages={totalPages}
+                />
+              </section>
+            );
+          }
+
+          if (page.kind === 'table') {
+            const hasMore = page.totalRows > page.shownRows;
+            return (
+              <section
+                key={`slide-${pageNumber}`}
+                className="report-deck-slide report-deck-slide-table"
+                data-slide-kind="table"
+                data-slide-number={pageNumber}
+              >
+                <header className="report-deck-header">
+                  <h2 className="report-deck-title">{page.title}</h2>
+                  <span className="report-deck-section-tag">{page.section}</span>
+                </header>
+
+                <div className="report-deck-body report-deck-table-wrap">
+                  {page.table.number > 0 && (
+                    <div className="report-deck-table-caption">
+                      <span className="report-deck-fig-num">{t('doc.table.prefix', { number: page.table.number })}</span>
+                      <span>{page.table.caption}</span>
+                    </div>
+                  )}
+
+                  <div className="report-deck-table-body">
+                    <DeckTableBody page={page} />
+                  </div>
+
+                  {(hasMore || page.table.source) && (
+                    <div className="report-deck-table-meta">
+                      {hasMore && (
+                        <span className="report-deck-overflow-note">
+                          {page.appendixRef
+                            ? t('deck.fullListInAppendix', {
+                                shown: page.shownRows,
+                                total: page.totalRows,
+                                appendix: page.appendixRef,
+                              })
+                            : t('deck.fullListInAppendixGeneric', {
+                                shown: page.shownRows,
+                                total: page.totalRows,
+                              })}
+                        </span>
+                      )}
+                      {page.table.source && (
+                        <span className="report-deck-source">{page.table.source}</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <DeckFooter
+                  reportNo={deck.footer.reportNo}
+                  unconfirmed={deck.footer.unconfirmed}
+                  pageNumber={pageNumber}
+                  totalPages={totalPages}
+                />
+              </section>
+            );
+          }
+
+          // Appendix slide
+          const sameAppPages = deck.pages.filter(
+            (p): p is Extract<DeckPage, { kind: 'appendix' }> =>
+              p.kind === 'appendix' &&
+              p.appendix.letter === page.appendix.letter &&
+              p.appendix.title === page.appendix.title,
+          );
+          const partIndex = sameAppPages.indexOf(page) + 1;
+          const totalParts = sameAppPages.length;
+
+          return (
+            <section
+              key={`slide-${pageNumber}`}
+              className="report-deck-slide report-deck-slide-appendix"
+              data-slide-kind="appendix"
+              data-slide-number={pageNumber}
+            >
+              <header className="report-deck-header">
+                <h2 className="report-deck-title">
+                  <span className="report-deck-appendix-prefix">
+                    {t('doc.appendix.prefix', { letter: page.appendix.letter })}
+                  </span>
+                  <span>{page.appendix.title}</span>
+                </h2>
+                {totalParts > 1 && (
+                  <span className="report-deck-section-tag">{`${partIndex} / ${totalParts}`}</span>
+                )}
+              </header>
+
+              <div className="report-deck-body report-deck-appendix-body">
+                {page.appendix.letter === 'A' ? (
+                  <>
+                    {page.items.some(item => !item.query) && (
+                      <p className="report-deck-appendix-note">{t('doc.appendix.noQueryNote')}</p>
+                    )}
+                    <table className="report-deck-table report-deck-appendix-table">
+                      <thead>
+                        <tr>
+                          <th className="report-deck-id-col">{t('doc.appendix.colId')}</th>
+                          <th>{t('doc.appendix.colSource')}</th>
+                          <th className="report-deck-window-col">{t('doc.appendix.colWindow')}</th>
+                          <th>{t('doc.appendix.colQuery')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {page.items.map(item => (
+                          <tr key={item.id}>
+                            <td className="report-deck-id-col">{item.id}</td>
+                            <td>
+                              <div className="report-deck-app-item-title">{item.title}</div>
+                              <div className="report-deck-app-item-sub">{item.body}</div>
+                            </td>
+                            <td className="report-deck-window-col">{item.window || '—'}</td>
+                            <td>
+                              {item.query ? (
+                                <code className="report-deck-query">{item.query}</code>
+                              ) : (
+                                <span className="report-deck-muted">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </>
+                ) : (
+                  <table className="report-deck-table report-deck-appendix-table">
+                    <thead>
+                      <tr>
+                        <th className="report-deck-id-col">{t('doc.appendix.colId')}</th>
+                        <th className="report-deck-status-col">
+                          {page.appendix.letter === 'B' ? t('doc.appendix.colStatus') : t('doc.appendix.colSource')}
+                        </th>
+                        <th>
+                          {page.appendix.letter === 'B' ? t('doc.appendix.colFinding') : t('doc.appendix.colDetail')}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {page.items.map(item => (
+                        <tr key={item.id}>
+                          <td className="report-deck-id-col">{item.id}</td>
+                          <td className="report-deck-status-col">{item.title}</td>
+                          <td>{item.body}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+
+              <DeckFooter
+                reportNo={deck.footer.reportNo}
+                unconfirmed={deck.footer.unconfirmed}
+                pageNumber={pageNumber}
+                totalPages={totalPages}
+              />
+            </section>
+          );
+        })}
+      </div>
+    </PageRenderContext.Provider>
+  );
+}

@@ -1065,5 +1065,18 @@
       "confidential": "機密",
       "restricted": "受限"
     }
+  },
+  "deck": {
+    "agendaTitle": "議程",
+    "appendixShort": "附錄",
+    "appendixFullTables": "完整明細表",
+    "readingNotes": "讀圖要點",
+    "fullListInAppendix": "僅展示前 {{shown}} / {{total}} 行 · 完整列表見{{appendix}}",
+    "fullListInAppendixGeneric": "僅展示前 {{shown}} / {{total}} 行 · 完整列表見附錄",
+    "notePeakLatest": "{{name}}：峰值 {{peak}}，最新 {{latest}}",
+    "noteThreshold": "閾值 {{value}}",
+    "noteTopCategory": "{{name}}最高（{{value}}），共 {{count}} 項",
+    "noteTopologySummary": "涉及 {{nodes}} 個節點、{{edges}} 條呼叫關係",
+    "noteAbnormalNodes": "異常節點：{{nodes}}"
   }
 }

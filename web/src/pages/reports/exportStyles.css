@@ -114,6 +114,15 @@ body {
   box-shadow: 0 8px 32px rgba(15, 23, 42, 0.08);
 }
 
+.report-export-page:has(.report-deck) {
+  max-width: none;
+  margin: 0;
+  padding: 24px 0;
+  background: #f6f8fb;
+  border: 0;
+  box-shadow: none;
+}
+
 .report-export-page table {
   width: 100%;
   border-collapse: collapse;
@@ -142,5 +151,10 @@ body {
     padding: 0;
     border: 0;
     box-shadow: none;
+  }
+
+  .report-export-page:has(.report-deck) {
+    padding: 0;
+    background: #ffffff;
   }
 }
