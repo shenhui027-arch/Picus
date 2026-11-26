@@ -22,7 +22,7 @@ const pageSize = 24
 
 func (s *Service) Register(r *httpapi.Router) {
 	const base = "/api/v1/pages"
-	r.Handle("GET "+base, "viewer", s.gallery)
+	r.HandleAPIRead(base, auth.ScopeReports, s.gallery)
 	r.Handle("GET "+base+"/templates", "viewer", func(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		items := Templates()
 		if r.URL.Query().Get("entrypoint") == "assistant" {
@@ -32,10 +32,10 @@ func (s *Service) Register(r *httpapi.Router) {
 	})
 	r.Handle("GET "+base+"/personal-templates", "viewer", s.listPersonalTemplates)
 	r.Handle("POST "+base+"/{id}/templates", "viewer", s.savePersonalTemplate)
-	r.Handle("GET "+base+"/{id}", "viewer", s.detail)
-	r.Handle("GET "+base+"/{id}/versions/{version}", "viewer", s.detail)
-	r.Handle("GET "+base+"/{id}/diff", "viewer", s.diff)
-	r.Handle("GET "+base+"/{id}/versions/{version}/export", "viewer", s.exportVersion)
+	r.HandleAPIRead(base+"/{id}", auth.ScopeReports, s.detail)
+	r.HandleAPIRead(base+"/{id}/versions/{version}", auth.ScopeReports, s.detail)
+	r.HandleAPIRead(base+"/{id}/diff", auth.ScopeReports, s.diff)
+	r.HandleAPIRead(base+"/{id}/versions/{version}/export", auth.ScopeReports, s.exportVersion)
 	r.Handle("GET "+base+"/{id}/subscription", "viewer", s.subscription)
 	r.Handle("PUT "+base+"/{id}/subscription", "viewer", s.subscription)
 	r.Handle("DELETE "+base+"/{id}/subscription", "viewer", s.unsubscribe)

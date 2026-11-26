@@ -38,6 +38,9 @@
     "網絡": "網路",
     "例項": "實例"
   },
+  "audit": {
+    "actions.api_token_revoke": "撤銷 API 權杖"
+  },
   "users": {
     "roles.viewer.name": "唯讀",
     "form.roleTip": "唯讀：只能檢視。維運：日常操作，如認領、處理事件。管理員：另可修改平台設定、管理使用者。"
@@ -86,7 +89,19 @@
   "settings": {
     "about.title": "關於這套平台",
     "about.siteTime": "站點目前時間",
-    "sections.account": "帳號"
+    "sections.account": "帳號",
+    "apiTokens.title": "唯讀 API 權杖",
+    "apiTokens.createdBy": "建立者",
+    "apiTokens.expiresAt": "到期時間",
+    "apiTokens.expiryHint": "使用瀏覽器的本機時間，最長 365 天。",
+    "apiTokens.status.expired": "已到期",
+    "apiTokens.status.revoked": "已撤銷",
+    "apiTokens.revoke": "撤銷",
+    "apiTokens.revokeTitle": "撤銷 API 權杖？",
+    "apiTokens.revokeEffect": "「{{name}}」會立即失效，使用它的指令碼將無法存取。",
+    "apiTokens.revoked": "已撤銷 API 權杖",
+    "errors.api_token_expiry": "到期時間須在未來 365 天內",
+    "errors.api_token_not_found": "權杖不存在或已撤銷"
   },
   "auth": {
     "password.current": "目前密碼",

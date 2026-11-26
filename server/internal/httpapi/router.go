@@ -28,6 +28,17 @@ type Router struct {
 	authenticate func(next func(http.ResponseWriter, *http.Request, auth.User)) http.Handler
 	// public says whether HandlePublic routes are served; the in-process read-only API leaves them out.
 	public bool
+	// tokenScopes names the exact registered patterns that admit a read-only API token.
+	tokenScopes map[string]string
+}
+
+// HandleAPIRead exposes a GET pattern to viewers and API tokens of the named scope.
+func (r *Router) HandleAPIRead(path, scope string, handler func(http.ResponseWriter, *http.Request, auth.User)) {
+	pattern := "GET " + path
+	r.Handle(pattern, "viewer", handler)
+	if r.tokenScopes != nil {
+		r.tokenScopes[pattern] = scope
+	}
 }
 
 // Handle registers a route for signed-in users holding at least minRole ("viewer", "operator" or

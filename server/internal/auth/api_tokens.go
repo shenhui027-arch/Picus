@@ -1,0 +1,162 @@
+package auth
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	APITokenPrefix = "picus_ro_"
+	ScopeIncidents = "incidents"
+	ScopeReports   = "reports"
+	ScopeTopology  = "topology"
+	ScopeTelemetry = "telemetry"
+
+	apiTokenSaltBytes   = 16
+	apiTokenSecretBytes = 32
+	apiTokenMaxLifetime = 365 * 24 * time.Hour
+)
+
+var (
+	ErrInvalidAPITokenName   = errors.New("invalid API token name")
+	ErrInvalidAPITokenScope  = errors.New("invalid API token scope")
+	ErrInvalidAPITokenExpiry = errors.New("invalid API token expiry")
+	ErrInvalidAPIToken       = errors.New("no valid API token")
+	ErrAPITokenScope         = errors.New("API token scope does not allow this route")
+	ErrAPITokenNotFound      = errors.New("API token does not exist or was already revoked")
+)
+
+// APIToken is the metadata exposed to administrators. The credential is returned separately at creation.
+type APIToken struct {
+	ID         int64      `json:"id"`
+	Name       string     `json:"name"`
+	CreatedBy  string     `json:"created_by"`
+	Scopes     []string   `json:"scopes"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	RevokedAt  *time.Time `json:"revoked_at"`
+}
+
+const apiTokenColumns = `id, name, created_by, scopes, created_at, expires_at, last_used_at, revoked_at`
+
+func (s *Service) APITokens(ctx context.Context) ([]APIToken, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+apiTokenColumns+` FROM readonly_api_tokens ORDER BY id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[APIToken])
+}
+
+func (s *Service) CreateAPIToken(ctx context.Context, actor User, name string, scopes []string, expiresAt time.Time) (APIToken, string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 60 || strings.ContainsFunc(name, unicode.IsControl) {
+		return APIToken{}, "", ErrInvalidAPITokenName
+	}
+	now := time.Now()
+	if !expiresAt.After(now) || expiresAt.After(now.Add(apiTokenMaxLifetime)) {
+		return APIToken{}, "", ErrInvalidAPITokenExpiry
+	}
+	for i, scope := range scopes {
+		switch scope {
+		case ScopeIncidents, ScopeReports, ScopeTopology, ScopeTelemetry:
+			if !slices.Contains(scopes[:i], scope) {
+				continue
+			}
+		}
+		return APIToken{}, "", ErrInvalidAPITokenScope
+	}
+	if scopes == nil {
+		scopes = []string{}
+	}
+	salt, err := randomToken(apiTokenSaltBytes)
+	if err != nil {
+		return APIToken{}, "", err
+	}
+	secret, err := randomToken(apiTokenSecretBytes)
+	if err != nil {
+		return APIToken{}, "", err
+	}
+	token := APITokenPrefix + salt + "." + secret
+	var row APIToken
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `INSERT INTO readonly_api_tokens (name, salt, token_hash, created_by, scopes, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+apiTokenColumns,
+			name, salt, hashToken(token), actor.Username, scopes, expiresAt,
+		).Scan(&row.ID, &row.Name, &row.CreatedBy, &row.Scopes, &row.CreatedAt, &row.ExpiresAt, &row.LastUsedAt, &row.RevokedAt)
+		if err != nil {
+			return err
+		}
+		return AuditIn(ctx, tx, actor.Username, "api_token.create", fmt.Sprintf("api_token:%d", row.ID))
+	})
+	if err != nil {
+		return APIToken{}, "", err
+	}
+	return row, token, nil
+}
+
+func (s *Service) RevokeAPIToken(ctx context.Context, actor User, id int64) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE readonly_api_tokens SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrAPITokenNotFound
+		}
+		return AuditIn(ctx, tx, actor.Username, "api_token.revoke", fmt.Sprintf("api_token:%d", id))
+	})
+}
+
+// UseAPIToken checks the salted hash and scope, then records an admitted request. The second
+// expiry/revocation check closes the gap between reading the hash and recording the use.
+func (s *Service) UseAPIToken(ctx context.Context, token, scope string) (User, error) {
+	value, prefixed := strings.CutPrefix(token, APITokenPrefix)
+	salt, secret, separated := strings.Cut(value, ".")
+	if !prefixed || !separated || len(salt) != 2*apiTokenSaltBytes || len(secret) != 2*apiTokenSecretBytes {
+		return User{}, ErrInvalidAPIToken
+	}
+	if _, err := hex.DecodeString(salt); err != nil {
+		return User{}, ErrInvalidAPIToken
+	}
+	if _, err := hex.DecodeString(secret); err != nil {
+		return User{}, ErrInvalidAPIToken
+	}
+	var id int64
+	var hash []byte
+	var scopes []string
+	err := s.pool.QueryRow(ctx, `SELECT id, token_hash, scopes FROM readonly_api_tokens
+		WHERE salt = $1 AND revoked_at IS NULL AND expires_at > now()`, salt).Scan(&id, &hash, &scopes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrInvalidAPIToken
+	}
+	if err != nil {
+		return User{}, err
+	}
+	if subtle.ConstantTimeCompare(hash, hashToken(token)) != 1 {
+		return User{}, ErrInvalidAPIToken
+	}
+	if len(scopes) > 0 && !slices.Contains(scopes, scope) {
+		return User{}, ErrAPITokenScope
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE readonly_api_tokens SET last_used_at = GREATEST(last_used_at, now())
+		WHERE id = $1 AND revoked_at IS NULL AND expires_at > now()`, id)
+	if err != nil {
+		return User{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return User{}, ErrInvalidAPIToken
+	}
+	// A token has no user ID and cannot inherit access to its creator's private resources.
+	return User{Username: fmt.Sprintf("api_token:%d", id), Role: "viewer"}, nil
+}

@@ -54,17 +54,18 @@ func New(authService *auth.Service, cfg config.Config, version string, console f
 	mux.HandleFunc("GET /api/v1/system/public", s.systemPublic)
 	mux.Handle("GET /api/v1/system/info", s.requireUser(s.systemInfo))
 	mux.Handle("GET /api/v1/system/components", s.requireUser(s.components))
+	router := &Router{mux: mux, authenticate: s.requireUser, public: true, tokenScopes: make(map[string]string)}
 	for _, module := range modules {
 		if source, ok := module.(ComponentSource); ok {
 			s.componentList = source.Components
 		}
-		module.Register(&Router{mux: mux, authenticate: s.requireUser, public: true})
+		module.Register(router)
 	}
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		WriteErrorCode(w, http.StatusNotFound, "api.not_found", "接口不存在")
 	})
 	mux.HandleFunc("/", s.serveConsole)
-	return securityHeaders(mux)
+	return securityHeaders(s.apiTokenAccess(router))
 }
 
 // securityHeaders sets the headers every response carries. Nothing embeds the console in a frame,
@@ -89,12 +90,19 @@ type userKey struct{}
 // account whose password an administrator set gets 403 auth.password_change_required until the
 // user changes it, before any role check, so the console can send them to the change.
 func (s *Server) requireUser(next func(http.ResponseWriter, *http.Request, auth.User)) http.Handler {
-	return s.requireSession(func(w http.ResponseWriter, r *http.Request, user auth.User) {
+	session := s.requireSession(func(w http.ResponseWriter, r *http.Request, user auth.User) {
 		if user.MustChangePassword {
 			WriteErrorCode(w, http.StatusForbidden, "auth.password_change_required", "请先修改密码")
 			return
 		}
 		next(w, r, user)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, ok := r.Context().Value(apiTokenUserKey{}).(auth.User); ok {
+			next(w, r, user)
+			return
+		}
+		session.ServeHTTP(w, r)
 	})
 }
 

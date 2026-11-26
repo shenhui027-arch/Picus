@@ -27,6 +27,8 @@
   },
   "detail": "详情",
   "actions": {
+    "api_token_create": "创建 API 令牌",
+    "api_token_revoke": "吊销 API 令牌",
     "datasource_update": "更新数据源",
     "datasource_reset": "重置数据源",
     "llm_provider_create": "添加模型提供方",

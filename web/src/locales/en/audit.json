@@ -27,6 +27,8 @@
   },
   "detail": "Details",
   "actions": {
+    "api_token_create": "Created API token",
+    "api_token_revoke": "Revoked API token",
     "datasource_update": "Updated data source",
     "datasource_reset": "Reset data source",
     "llm_provider_create": "Added model provider",
