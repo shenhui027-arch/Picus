@@ -336,4 +336,44 @@ describe('reportDeck (buildDeck)', () => {
     expect(deck.footer.unconfirmed).toBe(false);
     expect(deck.footer.reportNo).toBe('RPT-12');
   });
+  it('sets a short key-value block beside the timeline instead of giving it a page', () => {
+    const t0 = Date.parse('2026-11-25T13:48:00Z');
+    const snap = makeBaseSnapshot({
+      blocks: [
+        {
+          type: 'timeline', key: 'timeline', title: '时间线', width: 'two-thirds', state: 'ok',
+          data: { events: [{ at: t0, kind: 'onset' }, { at: t0 + 60_000, kind: 'first_alert' }] },
+        },
+        {
+          type: 'kv', key: 'impact', title: '属性概览', width: 'one-third', state: 'ok',
+          data: { pairs: [{ key: '影响对象', text: 'ruoyi' }, { key: '持续', text: '8 分钟' }] },
+        },
+      ],
+    });
+    const deck = buildDeck(buildReportDoc(snap, 'rca-investigation', 'zh-CN', 'Asia/Shanghai'), 'zh-CN');
+    const tables = deck.pages.filter(page => page.kind === 'table');
+    expect(tables.map(page => page.table.block.key)).toEqual(['timeline']);
+    expect(tables[0].aside?.block.key).toBe('impact');
+  });
+
+  it('keeps KPIs without a value off the summary page', () => {
+    const snap = makeBaseSnapshot();
+    const items = (snap.blocks[0].data as { items: { value: number | null; state: string }[] }).items;
+    items[0].value = null;
+    items[0].state = 'missing';
+    const deck = buildDeck(buildReportDoc(snap, 'rca-investigation', 'zh-CN', 'Asia/Shanghai'), 'zh-CN');
+    const summary = deck.pages.find(page => page.kind === 'summary');
+    expect(summary?.kpis.length).toBeGreaterThan(0);
+    expect(summary?.kpis.every(kpi => kpi.value !== '—')).toBe(true);
+  });
+
+  it('lets short appendices share a page', () => {
+    const snap = makeBaseSnapshot({ sources: [{ ref: 'E1', kind: 'query_promql', min_role: 'viewer' }] });
+    const deck = buildDeck(buildReportDoc(snap, 'general-analysis', 'zh-CN', 'Asia/Shanghai'), 'zh-CN');
+    const appendixPages = deck.pages.filter(page => page.kind === 'appendix');
+    const letters = appendixPages.flatMap(page => [page.appendix.letter, ...(page.more ?? []).map(part => part.appendix.letter)]);
+    expect(new Set(letters).size).toBe(letters.length);
+    expect(letters.length).toBeGreaterThan(1);
+    expect(appendixPages.length).toBeLessThan(letters.length);
+  });
 });

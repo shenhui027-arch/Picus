@@ -199,7 +199,6 @@ export function ReportPrintView({
                 { value: 'slides', label: t('export.layoutSlides') },
               ]}
             />
-            <span className="hidden text-xs text-dim xl:inline">{t('export.printHint')}</span>
             <Button
               size="sm"
               variant="secondary"
@@ -224,6 +223,7 @@ export function ReportPrintView({
               size="sm"
               variant="primary"
               disabled={!exportQuery.data || renderingCharts}
+              title={t('export.printHint')}
               onClick={() => window.print()}
             >
               {renderingCharts ? <Spinner size={12} /> : <Printer size={13} aria-hidden />}

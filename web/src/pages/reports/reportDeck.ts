@@ -24,8 +24,10 @@ import { createReportTranslator } from './reportDoc';
  * The 16:9 deck (docs/设计/报告体系重设计.md §6.3): pages cut from the ReportDoc, section by
  * section, one argument per page. Fixed layouts: cover, summary, agenda, figure, table, appendix.
  * Page titles are assertions (section title or figure takeaway); never two block names joined.
- * At most two content blocks on a page; tables ≤ 8 rows (the rest goes to the appendix, not to
- * further pages); an agenda page after the summary when the deck has ≥ 8 pages.
+ * At most two content blocks on a page: a short block (a few key-values, a callout) sits beside
+ * the section's main block instead of taking a page to itself. Tables ≤ 8 rows (the rest goes to
+ * the appendix, not to further pages); short appendices share a page; an agenda page after the
+ * summary when the deck has ≥ 8 pages. KPIs without a value stay off the summary page.
  * Page: 1280 × 720 logical pixels.
  */
 
@@ -44,8 +46,24 @@ export type DeckPage =
       figures: ReportFigure[]; // one, or two side by side (6 + 6 columns)
       notes: string[]; // ≤ 3 reading notes beside a single figure (8 + 4 columns)
     }
-  | { kind: 'table'; title: string; section: string; table: ReportTable; shownRows: number; totalRows: number; appendixRef?: string }
-  | { kind: 'appendix'; appendix: ReportAppendix; items: ReportAppendix['items'] }; // split across pages when long
+  | {
+      kind: 'table';
+      title: string;
+      section: string;
+      table: ReportTable;
+      shownRows: number;
+      totalRows: number;
+      appendixRef?: string;
+      /** A short companion block from the same section, set beside the main one (8 + 4 columns). */
+      aside?: { title: string; block: ResolvedBlock };
+    }
+  | {
+      kind: 'appendix';
+      appendix: ReportAppendix;
+      items: ReportAppendix['items']; // split across pages when long
+      /** Short appendices that follow and fit on the same page. */
+      more?: { appendix: ReportAppendix; items: ReportAppendix['items'] }[];
+    };
 
 export interface Deck {
   pages: DeckPage[];
@@ -561,6 +579,21 @@ function sliceBlockForDeck(
   return { block: { ...block, truncated: false }, shownRows: 1, totalRows: 1, allRowSummaries: [] };
 }
 
+const ASIDE_TYPES = new Set(['kv', 'stats', 'callout']);
+const ASIDE_HOST_TYPES = new Set(['timeline', 'ranking', 'checklist', 'action_list', 'text', 'log_excerpt', 'waterfall']);
+const ASIDE_MAX_ROWS = 5;
+/** Text lines an appendix page holds at 13px, and what a second appendix's heading and table head cost. */
+const APPENDIX_PAGE_LINES = 20;
+const APPENDIX_HEADING_LINES = 3;
+const APPENDIX_CHARS_PER_LINE = 56;
+
+function appendixLines(items: ReportAppendix['items']): number {
+  return items.reduce(
+    (sum, item) => sum + Math.max(1, Math.ceil((item.body ?? '').length / APPENDIX_CHARS_PER_LINE)) + 0.5,
+    0,
+  );
+}
+
 /** Cuts the document into pages. Pure. */
 export function buildDeck(doc: ReportDoc, language: string): Deck {
   const t = createReportTranslator(language);
@@ -590,7 +623,7 @@ export function buildDeck(doc: ReportDoc, language: string): Deck {
     points: doc.summary.points.slice(0, 3),
     impact: doc.summary.impact,
     recommendations,
-    kpis: doc.summary.kpis.slice(0, 4),
+    kpis: doc.summary.kpis.filter(kpi => kpi.value !== '—').slice(0, 4),
   };
 
   // Determine overflow appendix letter for tables with > 8 rows.
@@ -742,6 +775,17 @@ export function buildDeck(doc: ReportDoc, language: string): Deck {
       });
     }
 
+    // d) A short block right after a list-like page joins it as an aside instead of standing alone.
+    for (let i = contentPages.length - 1; i > startIdx; i -= 1) {
+      const small = contentPages[i];
+      const host = contentPages[i - 1];
+      if (small.kind !== 'table' || host.kind !== 'table' || host.aside || small.aside) continue;
+      if (!ASIDE_TYPES.has(small.table.block.type) || small.totalRows > ASIDE_MAX_ROWS) continue;
+      if (!ASIDE_HOST_TYPES.has(host.table.block.type)) continue;
+      host.aside = { title: small.table.block.title || small.title, block: small.table.block };
+      contentPages.splice(i, 1);
+    }
+
     if (contentPages.length > startIdx) {
       sectionStarts.push({
         number: section.number,
@@ -788,6 +832,20 @@ export function buildDeck(doc: ReportDoc, language: string): Deck {
       title: app.title,
       appendixPageIndex: appendixPages.length,
     });
+    // A short appendix moves onto the previous appendix page while the page's estimated text
+    // lines stay within what a slide body holds.
+    const prev = appendixPages[appendixPages.length - 1];
+    if (prev && prev.kind === 'appendix' && chunkSize === DECK_TABLE_ROWS && app.items.length < DECK_TABLE_ROWS) {
+      const prevCompact = !(prev.appendix.letter === 'A' && prev.items.some(item => Boolean(item.query)));
+      const used =
+        appendixLines(prev.items) +
+        (prev.more ?? []).reduce((sum, part) => sum + appendixLines(part.items) + APPENDIX_HEADING_LINES, 0);
+      if (prevCompact && used + appendixLines(app.items) + APPENDIX_HEADING_LINES <= APPENDIX_PAGE_LINES) {
+        prev.more = [...(prev.more ?? []), { appendix: app, items: app.items }];
+        appendixStarts[appendixStarts.length - 1].appendixPageIndex = appendixPages.length - 1;
+        continue;
+      }
+    }
     for (let i = 0; i < app.items.length; i += chunkSize) {
       appendixPages.push({
         kind: 'appendix',

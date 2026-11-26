@@ -1098,6 +1098,7 @@
       "D": "调查过程",
       "colId": "编号",
       "colSource": "数据源与范围",
+      "colItem": "项目",
       "colQuery": "查询语句 / 口径",
       "colWindow": "时间窗",
       "colMeta": "步长 / 样本",

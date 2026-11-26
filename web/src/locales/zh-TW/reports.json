@@ -1098,6 +1098,7 @@
       "D": "調查過程",
       "colId": "編號",
       "colSource": "資料來源與範圍",
+      "colItem": "專案",
       "colQuery": "查詢語句 / 口徑",
       "colWindow": "時間窗",
       "colMeta": "步長 / 樣本",

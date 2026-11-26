@@ -17,7 +17,7 @@ import { ChartBlock, RankingBlock, SparklineBlock, TopologyBlock, LogExcerptBloc
 import { formatMetricValue } from './format';
 import { usePageLabels } from './labels';
 import { DECK_HEIGHT, DECK_WIDTH, type Deck, type DeckPage } from './reportDeck';
-import { prepareDocTimelineEvents, type ReportFigure } from './reportDoc';
+import { prepareDocTimelineEvents, type ReportAppendix, type ReportFigure } from './reportDoc';
 import type {
   ActionListBlockData,
   CalloutBlockData,
@@ -28,6 +28,7 @@ import type {
   LogExcerptBlockData,
   RankingBlockData,
   RcaCandidateItem,
+  ResolvedBlock,
   ScorecardBlockData,
   StatsBlockData,
   TableBlockData,
@@ -236,8 +237,7 @@ function DeckRcaRankingTable({ data }: { data: RankingBlockData }) {
   );
 }
 
-function DeckTableBody({ page }: { page: Extract<DeckPage, { kind: 'table' }> }) {
-  const { block } = page.table;
+function DeckBlockBody({ block }: { block: ResolvedBlock }) {
   const data = block.data ?? {};
 
   if (block.type === 'table') {
@@ -291,6 +291,72 @@ function DeckTableBody({ page }: { page: Extract<DeckPage, { kind: 'table' }> })
     return <StatsBlock data={data as StatsBlockData} variant="strip" />;
   }
   return null;
+}
+
+/** One appendix as a table. Columns no row fills (window, query) are left out. */
+function DeckAppendixTable({ appendix, items }: { appendix: ReportAppendix; items: ReportAppendix['items'] }) {
+  const { t } = useTranslation('reports');
+  if (appendix.letter === 'A') {
+    const showWindow = items.some(item => Boolean(item.window));
+    const showQuery = items.some(item => Boolean(item.query));
+    return (
+      <table className="report-deck-table report-deck-appendix-table">
+        <thead>
+          <tr>
+            <th className="report-deck-id-col">{t('doc.appendix.colId')}</th>
+            <th>{t('doc.appendix.colSource')}</th>
+            {showWindow && <th className="report-deck-window-col">{t('doc.appendix.colWindow')}</th>}
+            {showQuery && <th>{t('doc.appendix.colQuery')}</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {items.map(item => (
+            <tr key={item.id}>
+              <td className="report-deck-id-col">{item.id}</td>
+              <td>
+                <span className="report-deck-app-item-title">{item.title}</span>
+                {item.body && !item.title.endsWith(item.body) && (
+                  <span className="report-deck-app-item-sub">{item.body}</span>
+                )}
+              </td>
+              {showWindow && <td className="report-deck-window-col">{item.window || '—'}</td>}
+              {showQuery && (
+                <td>
+                  {item.query ? (
+                    <code className="report-deck-query">{item.query}</code>
+                  ) : (
+                    <span className="report-deck-muted">—</span>
+                  )}
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+  return (
+    <table className="report-deck-table report-deck-appendix-table">
+      <thead>
+        <tr>
+          <th className="report-deck-id-col">{t('doc.appendix.colId')}</th>
+          <th className="report-deck-status-col">
+            {appendix.letter === 'B' ? t('doc.appendix.colStatus') : t('doc.appendix.colItem')}
+          </th>
+          <th>{appendix.letter === 'B' ? t('doc.appendix.colFinding') : t('doc.appendix.colDetail')}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map(item => (
+          <tr key={item.id}>
+            <td className="report-deck-id-col">{item.id}</td>
+            <td className="report-deck-status-col">{item.title}</td>
+            <td>{item.body}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 }
 
 /**
@@ -400,7 +466,14 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
 
                 <div className={cx('report-deck-summary-grid', hasKpis && 'has-kpis')}>
                   <div className="report-deck-summary-narrative">
-                    <h2 className="report-deck-conclusion">{page.conclusion}</h2>
+                    <h2
+                      className={cx(
+                        'report-deck-conclusion',
+                        page.conclusion.length > 96 ? 'is-long' : page.conclusion.length > 44 && 'is-medium',
+                      )}
+                    >
+                      {page.conclusion}
+                    </h2>
 
                     {page.points.length > 0 && (
                       <ul className="report-deck-points">
@@ -479,7 +552,10 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                 </header>
 
                 <div className="report-deck-body">
-                  <ol className={cx('report-deck-agenda-list', page.items.length > 6 && 'is-two-col')}>
+                  <ol
+                    className={cx('report-deck-agenda-list', page.items.length > 6 && 'is-two-col')}
+                    style={{ gridTemplateRows: `repeat(${page.items.length > 6 ? Math.ceil(page.items.length / 2) : page.items.length}, auto)` }}
+                  >
                     {page.items.map(item => (
                       <li key={`${item.number}-${item.page}`} className="report-deck-agenda-item">
                         <span className="report-deck-agenda-num">{item.number}</span>
@@ -590,7 +666,15 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                   <span className="report-deck-section-tag">{page.section}</span>
                 </header>
 
-                <div className="report-deck-body report-deck-table-wrap">
+                <div className={cx('report-deck-body report-deck-table-wrap', page.aside && 'has-aside')}>
+                  {page.aside && (
+                    <aside className="report-deck-aside">
+                      {page.aside.title && page.aside.title !== page.title && (
+                        <h3 className="report-deck-notes-title">{page.aside.title}</h3>
+                      )}
+                      <DeckBlockBody block={page.aside.block} />
+                    </aside>
+                  )}
                   {page.table.number > 0 && (
                     <div className="report-deck-table-caption">
                       <span className="report-deck-fig-num">{t('doc.table.prefix', { number: page.table.number })}</span>
@@ -598,8 +682,17 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
                     </div>
                   )}
 
-                  <div className="report-deck-table-body">
-                    <DeckTableBody page={page} />
+                  <div
+                    className="report-deck-table-body"
+                    data-deck-block={page.table.block.type}
+                    data-deck-dense={
+                      page.table.block.type === 'text' &&
+                      (((page.table.block.data ?? {}) as TextBlockData).body ?? '').length > 700
+                        ? ''
+                        : undefined
+                    }
+                  >
+                    <DeckBlockBody block={page.table.block} />
                   </div>
 
                   {(hasMore || page.table.source) && (
@@ -665,65 +758,21 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
               </header>
 
               <div className="report-deck-body report-deck-appendix-body">
-                {page.appendix.letter === 'A' ? (
-                  <>
-                    {page.items.some(item => !item.query) && (
-                      <p className="report-deck-appendix-note">{t('doc.appendix.noQueryNote')}</p>
-                    )}
-                    <table className="report-deck-table report-deck-appendix-table">
-                      <thead>
-                        <tr>
-                          <th className="report-deck-id-col">{t('doc.appendix.colId')}</th>
-                          <th>{t('doc.appendix.colSource')}</th>
-                          <th className="report-deck-window-col">{t('doc.appendix.colWindow')}</th>
-                          <th>{t('doc.appendix.colQuery')}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {page.items.map(item => (
-                          <tr key={item.id}>
-                            <td className="report-deck-id-col">{item.id}</td>
-                            <td>
-                              <div className="report-deck-app-item-title">{item.title}</div>
-                              <div className="report-deck-app-item-sub">{item.body}</div>
-                            </td>
-                            <td className="report-deck-window-col">{item.window || '—'}</td>
-                            <td>
-                              {item.query ? (
-                                <code className="report-deck-query">{item.query}</code>
-                              ) : (
-                                <span className="report-deck-muted">—</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </>
-                ) : (
-                  <table className="report-deck-table report-deck-appendix-table">
-                    <thead>
-                      <tr>
-                        <th className="report-deck-id-col">{t('doc.appendix.colId')}</th>
-                        <th className="report-deck-status-col">
-                          {page.appendix.letter === 'B' ? t('doc.appendix.colStatus') : t('doc.appendix.colSource')}
-                        </th>
-                        <th>
-                          {page.appendix.letter === 'B' ? t('doc.appendix.colFinding') : t('doc.appendix.colDetail')}
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {page.items.map(item => (
-                        <tr key={item.id}>
-                          <td className="report-deck-id-col">{item.id}</td>
-                          <td className="report-deck-status-col">{item.title}</td>
-                          <td>{item.body}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                {page.appendix.letter === 'A' && page.items.some(item => item.query) && page.items.some(item => !item.query) && (
+                  <p className="report-deck-appendix-note">{t('doc.appendix.noQueryNote')}</p>
                 )}
+                <DeckAppendixTable appendix={page.appendix} items={page.items} />
+                {(page.more ?? []).map(part => (
+                  <section key={part.appendix.letter} className="report-deck-appendix-part">
+                    <h3 className="report-deck-appendix-part-title">
+                      <span className="report-deck-appendix-prefix">
+                        {t('doc.appendix.prefix', { letter: part.appendix.letter })}
+                      </span>
+                      <span>{part.appendix.title}</span>
+                    </h3>
+                    <DeckAppendixTable appendix={part.appendix} items={part.items} />
+                  </section>
+                ))}
               </div>
 
               <DeckFooter

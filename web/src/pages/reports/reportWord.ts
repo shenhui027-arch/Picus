@@ -1325,7 +1325,7 @@ function buildAppendixElements(
       buildStyledTable(docx, {
         headers: [
           tr('doc.appendix.colId'),
-          app.letter === 'B' ? tr('doc.appendix.colStatus') : tr('doc.appendix.colSource'),
+          app.letter === 'B' ? tr('doc.appendix.colStatus') : tr('doc.appendix.colItem'),
           app.letter === 'B' ? tr('doc.appendix.colFinding') : tr('doc.appendix.colDetail'),
         ],
         rows: app.items.map(item => [
