@@ -5,13 +5,15 @@
     "inspection": "巡檢",
     "brief": "簡報",
     "conversation": "對話",
-    "templates": "模板庫"
+    "templates": "模板庫",
+    "postmortem": "復盤"
   },
   "kinds": {
     "investigation": "調查報告",
     "inspection": "巡檢報告",
     "brief": "系統簡報",
-    "conversation": "對話產物"
+    "conversation": "對話產物",
+    "postmortem": "事件復盤報告"
   },
   "gallery": {
     "title": "報告畫廊",
@@ -309,7 +311,8 @@
       "incident_assistant": "事件對話",
       "scheduled_workflow": "定時工作流",
       "manual_workflow": "手動工作流",
-      "security_scan": "安全掃描"
+      "security_scan": "安全掃描",
+      "postmortem": "事件復盤"
     },
     "titles": {
       "general-analysis": "通用分析",
@@ -333,7 +336,8 @@
       "middleware-health": "資料庫或中介軟體專項體檢",
       "security-posture": "主機安全態勢與合規週報",
       "cert-and-dep-expiry": "證書到期與外部依賴巡檢",
-      "monthly-ops-review": "執行月報"
+      "monthly-ops-review": "執行月報",
+      "incident-postmortem": "事件復盤報告"
     },
     "summaries": {
       "general-analysis": "一頁彙總結論、指標、趨勢和依據",
@@ -357,7 +361,8 @@
       "middleware-health": "中介軟體健康度：連線池與活躍實例狀態概覽",
       "security-posture": "主機安全態勢：高/中/低危分佈、處置進度與高危檢查清單",
       "cert-and-dep-expiry": "證書與依賴到期盤點：臨期清單與建議操作",
-      "monthly-ops-review": "近 30 天的事件數、發現與恢復用時、問題分佈和改進措施，與之前 30 天對比"
+      "monthly-ops-review": "近 30 天的事件數、發現與恢復用時、問題分佈和改進措施，與之前 30 天對比",
+      "incident-postmortem": "影響、階段時間線、根因與證據、已排除的假設、處置、改進措施與經驗"
     }
   },
   "detail": {
@@ -1069,6 +1074,84 @@
     "evidence": {
       "group_windows": "檢查了 {{count}} 個時間窗",
       "group_checks": "執行了 {{count}} 項常規檢查"
+    },
+    "postmortem": {
+      "summary": "復盤結論",
+      "duration": "持續時長",
+      "durationFromDetect": "持續時長（自告警起）",
+      "peak": "峰值",
+      "detect": "發現用時",
+      "recover": "恢復用時",
+      "detectHint": "異常 → 告警",
+      "recoverHint": "告警 → 恢復",
+      "object": "物件",
+      "severity": "級別",
+      "services": "受影響服務",
+      "serviceCount": "受影響服務數",
+      "rootCause": "根因",
+      "disposal": "處置記錄",
+      "actionItems": "改進措施",
+      "lessons": "經驗",
+      "noReliableTime": "缺少可靠的時間點",
+      "durationFrom": {
+        "onset": "自異常開始",
+        "detected": "自告警觸發"
+      },
+      "phases": {
+        "onset": "異常",
+        "detect": "發現",
+        "diagnose": "定位",
+        "mitigate": "處置",
+        "recover": "恢復",
+        "review": "復盤"
+      },
+      "sources": {
+        "alert": "告警",
+        "system": "系統",
+        "human": "人工",
+        "ai": "AI",
+        "investigation": "調查",
+        "approval": "審批",
+        "workflow": "工作流",
+        "postmortem": "復盤",
+        "manual": "補充記錄"
+      },
+      "actionTypes": {
+        "prevent": "預防",
+        "mitigate": "緩解",
+        "detect": "檢測",
+        "process": "流程"
+      },
+      "noActionType": "未分類",
+      "disposalKinds": {
+        "approval": "審批動作",
+        "workflow": "工作流"
+      },
+      "columns": {
+        "at": "時間",
+        "kind": "類型",
+        "title": "動作",
+        "object": "物件",
+        "status": "狀態",
+        "finished_at": "完成時間",
+        "text": "措施",
+        "type": "類型",
+        "owner": "負責人",
+        "due": "期限"
+      }
+    },
+    "postmortemSlots": {
+      "postmortem": "復盤內容",
+      "timeline": "時間線與階段",
+      "actions": "改進措施",
+      "disposal": "處置記錄",
+      "metric": "受影響指標時序",
+      "topology": "影響拓撲",
+      "evidence": "調查依據",
+      "candidates": "候選與判定",
+      "verification": "推翻核驗",
+      "gaps": "未確認項",
+      "process": "調查過程"
     }
   },
   "verdict": {
@@ -1124,7 +1207,14 @@
       "classificationDefault": "內部",
       "generatedByDefault": "Picus",
       "aiUnconfirmed": "AI 生成，待人工確認",
-      "inconclusiveTitle": "未能確定根因：證據不足"
+      "inconclusiveTitle": "未能確定根因：證據不足",
+      "postmortemDraft": "復盤草稿，待人工確認",
+      "review": {
+        "draft": "草稿",
+        "confirmed": "已確認"
+      },
+      "relatedInvestigation": "關聯調查報告",
+      "relatedPostmortem": "關聯復盤報告"
     },
     "summary": {
       "title": "執行摘要",
@@ -1230,7 +1320,10 @@
       "monthlyTrend": "事件趨勢",
       "monthlyHotspots": "問題集中在哪",
       "majorIncidents": "重大事件",
-      "improvementTracking": "改進措施跟蹤"
+      "improvementTracking": "改進措施跟蹤",
+      "disposal": "處置與恢復",
+      "improvements": "改進措施",
+      "lessons": "經驗"
     },
     "appendix": {
       "prefix": "附錄 {{letter}}",

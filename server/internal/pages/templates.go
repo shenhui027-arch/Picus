@@ -244,7 +244,7 @@ func optional(key, label string, sources ...SlotSource) TemplateSlot {
 func platform(pick string) SlotSource { return SlotSource{"platform", pick} }
 func prom(pick string) SlotSource     { return SlotSource{"query_promql", pick} }
 
-var pageTemplates = append(artifactTemplates(), []PageTemplate{
+var pageTemplates = append(append(artifactTemplates(), postmortemTemplate()), []PageTemplate{
 	{
 		Key: "service-health", Version: 1, Title: "服务健康分析", Category: TemplateCategoryAnalysis,
 		Sections: []TemplateSection{

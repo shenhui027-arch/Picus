@@ -37,7 +37,8 @@
     "rootCause": "根因",
     "disposal": "處置",
     "actionItems": "後續改進",
-    "lessons": "經驗"
+    "lessons": "經驗",
+    "phase": "階段"
   },
   "impact": {
     "services": "受影響的服務",
@@ -55,7 +56,9 @@
     "newText": "補充一條記錄",
     "add": "新增",
     "omitted": "（省略 {{count}} 條）",
-    "truncated": "（已截斷）"
+    "truncated": "（已截斷）",
+    "phase": "這條記錄的階段",
+    "onsetHint": "標為「異常」的最早一條記錄作為故障起點，用來算發現用時"
   },
   "items": {
     "empty": "沒有後續改進",
@@ -64,7 +67,18 @@
     "markDone": "標記為完成",
     "reopen": "標記為未完成",
     "remove": "刪除這項改進",
-    "add": "新增改進"
+    "add": "新增改進",
+    "type": "類型",
+    "due": "期限",
+    "noType": "未分類",
+    "noDue": "未定期限",
+    "overdue": "已逾期",
+    "types": {
+      "prevent": "預防",
+      "mitigate": "緩解",
+      "detect": "檢測",
+      "process": "流程"
+    }
   },
   "disposal": {
     "empty": "這次事件沒有審批單或工作流執行",
@@ -110,5 +124,32 @@
     "text": "離開後這次的改動不會保留。",
     "confirm": "放棄改動"
   },
-  "noFaultConclusion": "無故障：{{reason}}"
+  "noFaultConclusion": "無故障：{{reason}}",
+  "phases": {
+    "onset": "異常",
+    "detect": "發現",
+    "diagnose": "定位",
+    "mitigate": "處置",
+    "recover": "恢復",
+    "review": "復盤",
+    "none": "未標註"
+  },
+  "durations": {
+    "duration": "持續時長",
+    "detect": "發現用時",
+    "recover": "恢復用時",
+    "fromOnset": "自異常開始",
+    "fromDetected": "自告警觸發",
+    "unavailable": "缺少可靠的時間點"
+  },
+  "page": {
+    "open": "檢視復盤報告",
+    "unpublished": "儲存後生成復盤報告",
+    "version": "第 {{version}} 版"
+  },
+  "invalid": {
+    "phase": "時間線階段無效",
+    "type": "改進措施類型無效",
+    "due": "期限要是有效日期"
+  }
 }

@@ -83,6 +83,9 @@ type event struct {
 	Ref         string         `json:"ref"`
 	Index       int            `json:"index"`
 	sourceKind  string
+	// Phase is the incident phase of a postmortem event (onset, detect, diagnose, mitigate, recover,
+	// review); other sources leave it empty.
+	Phase string `json:"phase,omitempty"`
 }
 
 func timelineOf(s Source, data map[string]any) []event {
@@ -113,6 +116,9 @@ func timelineOf(s Source, data map[string]any) []event {
 			if ms, ok := timestamp(row["at"]); ok {
 				out = append(out, event{At: ms, Kind: str(row["kind"]), Label: truncate(str(row["label"]), 80),
 					LabelKey: str(row["label_key"]), LabelParams: record(row["label_params"]), Ref: s.Ref, Index: i})
+				if s.Kind == "postmortem" {
+					out[len(out)-1].Phase = str(row["phase"])
+				}
 			}
 		}
 	}
@@ -147,6 +153,9 @@ func (r *resolver) timeline(b Block) (any, bool, string, error) {
 	}
 	total := len(events)
 	priority := func(e event) int {
+		if e.Phase != "" {
+			return 0
+		}
 		switch e.Kind {
 		case "first_alert", "onset", "root_cause", "recovery", "resolved":
 			return 0

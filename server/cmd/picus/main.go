@@ -369,6 +369,7 @@ func run(log *slog.Logger, path string) error {
 	}()
 	postmortemModule := postmortem.New(pool, postmortem.Deps{Incidents: incidentService, Investigations: investigateModule, Actions: actionsModule, Workflows: workflowsModule,
 		Topology: topologyModule, Knowledge: knowledgeModule, Models: llmService, Location: siteZone}, log)
+	postmortemModule.SetPages(pagesModule, cfg.Server.ReportLanguage)
 	// Whatever was running when the server last stopped is not running any more.
 	if err := agentEngine.MarkInterrupted(ctx); err != nil {
 		return err

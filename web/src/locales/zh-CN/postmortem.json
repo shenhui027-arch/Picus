@@ -37,7 +37,8 @@
     "rootCause": "根因",
     "disposal": "处置",
     "actionItems": "后续改进",
-    "lessons": "经验"
+    "lessons": "经验",
+    "phase": "阶段"
   },
   "impact": {
     "services": "受影响的服务",
@@ -55,7 +56,9 @@
     "newText": "补充一条记录",
     "add": "添加",
     "omitted": "（省略 {{count}} 条）",
-    "truncated": "（已截断）"
+    "truncated": "（已截断）",
+    "phase": "这条记录的阶段",
+    "onsetHint": "标为「异常」的最早一条记录作为故障起点，用来算发现用时"
   },
   "items": {
     "empty": "没有后续改进",
@@ -64,7 +67,18 @@
     "markDone": "标记为完成",
     "reopen": "标记为未完成",
     "remove": "删除这项改进",
-    "add": "添加改进"
+    "add": "添加改进",
+    "type": "类型",
+    "due": "期限",
+    "noType": "未分类",
+    "noDue": "未定期限",
+    "overdue": "已逾期",
+    "types": {
+      "prevent": "预防",
+      "mitigate": "缓解",
+      "detect": "检测",
+      "process": "流程"
+    }
   },
   "disposal": {
     "empty": "这次事件没有审批单或工作流运行",
@@ -110,5 +124,32 @@
     "text": "离开后这次的改动不会保留。",
     "confirm": "放弃改动"
   },
-  "noFaultConclusion": "无故障：{{reason}}"
+  "noFaultConclusion": "无故障：{{reason}}",
+  "phases": {
+    "onset": "异常",
+    "detect": "发现",
+    "diagnose": "定位",
+    "mitigate": "处置",
+    "recover": "恢复",
+    "review": "复盘",
+    "none": "未标注"
+  },
+  "durations": {
+    "duration": "持续时长",
+    "detect": "发现用时",
+    "recover": "恢复用时",
+    "fromOnset": "自异常开始",
+    "fromDetected": "自告警触发",
+    "unavailable": "缺少可靠的时间点"
+  },
+  "page": {
+    "open": "查看复盘报告",
+    "unpublished": "保存后生成复盘报告",
+    "version": "第 {{version}} 版"
+  },
+  "invalid": {
+    "phase": "时间线阶段无效",
+    "type": "改进措施类型无效",
+    "due": "期限要是有效日期"
+  }
 }

@@ -196,8 +196,11 @@ func (s *Service) saveVersion(ctx context.Context, tx pgx.Tx, id int64, version 
 	}
 	if in.Snapshot.Header.ReportNo == "" {
 		prefix := "RPT"
-		if in.Kind == "investigation" {
+		switch in.Kind {
+		case "investigation":
 			prefix = "INC"
+		case "postmortem":
+			prefix = "PM"
 		}
 		in.Snapshot.Header.ReportNo = prefix + "-" + strconv.FormatInt(id, 10)
 	}
@@ -281,7 +284,9 @@ func (s *Service) saveVersion(ctx context.Context, tx pgx.Tx, id int64, version 
 	return nil
 }
 
-func native(kind string) bool { return kind == "investigation" || kind == "inspection" }
+func native(kind string) bool {
+	return kind == "investigation" || kind == "inspection" || kind == "postmortem"
+}
 
 func pageTarget(id int64) string { return fmt.Sprintf("page:%d", id) }
 

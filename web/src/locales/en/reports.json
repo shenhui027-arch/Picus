@@ -5,13 +5,15 @@
     "inspection": "Inspections",
     "brief": "Briefs",
     "conversation": "Conversations",
-    "templates": "Templates"
+    "templates": "Templates",
+    "postmortem": "Postmortems"
   },
   "kinds": {
     "investigation": "Investigation",
     "inspection": "Inspection",
     "brief": "Brief",
-    "conversation": "Conversation"
+    "conversation": "Conversation",
+    "postmortem": "Postmortem"
   },
   "gallery": {
     "title": "Reports Gallery",
@@ -311,7 +313,8 @@
       "incident_assistant": "Incident assistant",
       "scheduled_workflow": "Scheduled workflow",
       "manual_workflow": "Manual workflow",
-      "security_scan": "Security scan"
+      "security_scan": "Security scan",
+      "postmortem": "Postmortem"
     },
     "titles": {
       "general-analysis": "General analysis",
@@ -335,7 +338,8 @@
       "middleware-health": "Database & middleware check",
       "security-posture": "Host security posture",
       "cert-and-dep-expiry": "Certificate & dependency expiry",
-      "monthly-ops-review": "Monthly operations review"
+      "monthly-ops-review": "Monthly operations review",
+      "incident-postmortem": "Incident postmortem"
     },
     "summaries": {
       "general-analysis": "Conclusion, key metrics, trend and evidence",
@@ -359,7 +363,8 @@
       "middleware-health": "Middleware health check: connection metrics and instance status table",
       "security-posture": "Host security posture: high/medium/low distribution, remediation progress, and high-risk findings",
       "cert-and-dep-expiry": "Certificate & dependency expiry inventory with suggested actions",
-      "monthly-ops-review": "Incidents, detection and recovery times, hotspots and follow-up actions over 30 days, against the 30 days before"
+      "monthly-ops-review": "Incidents, detection and recovery times, hotspots and follow-up actions over 30 days, against the 30 days before",
+      "incident-postmortem": "Impact, phased timeline, root cause and evidence, ruled-out hypotheses, response, follow-ups and lessons"
     }
   },
   "detail": {
@@ -1084,6 +1089,84 @@
       "group_windows_other": "Checked {{count}} time windows",
       "group_checks_one": "Executed {{count}} routine check",
       "group_checks_other": "Executed {{count}} routine checks"
+    },
+    "postmortem": {
+      "summary": "Postmortem summary",
+      "duration": "Duration",
+      "durationFromDetect": "Duration (from alert)",
+      "peak": "Peak",
+      "detect": "Time to detect",
+      "recover": "Time to recover",
+      "detectHint": "Onset → alert",
+      "recoverHint": "Alert → recovery",
+      "object": "Subject",
+      "severity": "Severity",
+      "services": "Affected services",
+      "serviceCount": "Affected service count",
+      "rootCause": "Root cause",
+      "disposal": "Response record",
+      "actionItems": "Follow-up actions",
+      "lessons": "Lessons learned",
+      "noReliableTime": "No reliable time point",
+      "durationFrom": {
+        "onset": "from onset",
+        "detected": "from first alert"
+      },
+      "phases": {
+        "onset": "Onset",
+        "detect": "Detected",
+        "diagnose": "Diagnosed",
+        "mitigate": "Mitigated",
+        "recover": "Recovered",
+        "review": "Reviewed"
+      },
+      "sources": {
+        "alert": "Alert",
+        "system": "System",
+        "human": "Person",
+        "ai": "AI",
+        "investigation": "Investigation",
+        "approval": "Approval",
+        "workflow": "Workflow",
+        "postmortem": "Postmortem",
+        "manual": "Added entry"
+      },
+      "actionTypes": {
+        "prevent": "Prevent",
+        "mitigate": "Mitigate",
+        "detect": "Detect",
+        "process": "Process"
+      },
+      "noActionType": "Unclassified",
+      "disposalKinds": {
+        "approval": "Approved action",
+        "workflow": "Workflow run"
+      },
+      "columns": {
+        "at": "Time",
+        "kind": "Kind",
+        "title": "Action",
+        "object": "Subject",
+        "status": "Status",
+        "finished_at": "Finished",
+        "text": "Action",
+        "type": "Type",
+        "owner": "Owner",
+        "due": "Due"
+      }
+    },
+    "postmortemSlots": {
+      "postmortem": "Postmortem",
+      "timeline": "Timeline and phases",
+      "actions": "Follow-up actions",
+      "disposal": "Response record",
+      "metric": "Affected metric series",
+      "topology": "Impact topology",
+      "evidence": "Investigation evidence",
+      "candidates": "Candidates and verdicts",
+      "verification": "Refutation checks",
+      "gaps": "Unconfirmed items",
+      "process": "Investigation process"
     }
   },
   "verdict": {
@@ -1139,7 +1222,14 @@
       "classificationDefault": "Internal",
       "generatedByDefault": "Picus",
       "aiUnconfirmed": "AI-generated, awaiting human review",
-      "inconclusiveTitle": "Inconclusive: insufficient evidence"
+      "inconclusiveTitle": "Inconclusive: insufficient evidence",
+      "postmortemDraft": "Postmortem draft, awaiting confirmation",
+      "review": {
+        "draft": "Draft",
+        "confirmed": "Confirmed"
+      },
+      "relatedInvestigation": "Related investigation",
+      "relatedPostmortem": "Related postmortem"
     },
     "summary": {
       "title": "Executive summary",
@@ -1245,7 +1335,10 @@
       "monthlyTrend": "Incident trend",
       "monthlyHotspots": "Where problems concentrate",
       "majorIncidents": "Major incidents",
-      "improvementTracking": "Follow-up actions"
+      "improvementTracking": "Follow-up actions",
+      "disposal": "Response & Recovery",
+      "improvements": "Follow-up Actions",
+      "lessons": "Lessons Learned"
     },
     "appendix": {
       "prefix": "Appendix {{letter}}",
