@@ -72,6 +72,75 @@ func TestBuildProposeInput(t *testing.T) {
 	}
 }
 
+func TestBuildProposeInputRetryEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, failed, succeeded string
+		changeContext           func(*changes.Event)
+		fold                    bool
+	}{
+		{name: "different package version", succeeded: "yum install -y nginx-1.26.2"},
+		{name: "same package version", fold: true},
+		{name: "same package with shell quoting", succeeded: "yum install -y 'nginx-1.26.3'", fold: true},
+		{name: "different package", succeeded: "yum install -y nginx-core-1.26.3"},
+		{name: "different package option", succeeded: "yum install -y --downloadonly nginx-1.26.3"},
+		{name: "implicit package version", failed: "yum install -y nginx"},
+		{name: "unverified package artifact", failed: "yum localinstall -y nginx-1.26.3.rpm"},
+		{name: "expanded package", failed: "yum install -y nginx-$VERSION"},
+		{name: "different service unit", failed: "systemctl restart nginx", succeeded: "systemctl restart nginx-canary"},
+		{name: "same service unit", failed: "systemctl restart nginx", fold: true},
+		{name: "implicit service unit", failed: "nginx -s reload"},
+		{name: "different backup destination", failed: "cp nginx.conf nginx.conf.bak", succeeded: "cp nginx.conf nginx.conf.old"},
+		{name: "same backup destination", failed: "cp nginx.conf nginx.conf.bak", fold: true},
+		{name: "different config file", failed: "sed -i 's/worker_processes 1/worker_processes 2/' nginx.conf", succeeded: "sed -i 's/worker_processes 1/worker_processes 2/' site.conf"},
+		{name: "different config value", failed: "sed -i 's/worker_processes 1/worker_processes 2/' nginx.conf", succeeded: "sed -i 's/worker_processes 1/worker_processes 4/' nginx.conf"},
+		{name: "same config edit", failed: "sed -i 's/worker_processes 1/worker_processes 2/' nginx.conf", fold: true},
+		{name: "different session", changeContext: func(e *changes.Event) { e.SessionID++ }},
+		{name: "different cwd", changeContext: func(e *changes.Event) { e.Cwd = "/etc/nginx/conf.d" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := snapshot()
+			failed, succeeded := &src.Events[5], &src.Events[6]
+			if tc.failed != "" {
+				failed.Command = tc.failed
+			}
+			succeeded.Command = failed.Command
+			if tc.succeeded != "" {
+				succeeded.Command = tc.succeeded
+			}
+			if tc.changeContext != nil {
+				tc.changeContext(succeeded)
+			}
+			rules := Current()
+			entry, _ := rules.Component("nginx")
+			evidence := Denoise(DenoiseInput{Events: src.Events, SessionStarts: src.SessionStarts, Component: "nginx"}, rules)
+			in := BuildProposeInput(src, "", evidence, entry)
+			failure := slices.IndexFunc(in.Steps, func(s ProposeStep) bool { return s.EventID == failed.ID })
+			success := slices.IndexFunc(in.Steps, func(s ProposeStep) bool { return s.EventID == succeeded.ID })
+			side := slices.IndexFunc(evidence.Side, func(s SideEvidence) bool { return s.Ref.EventID == failed.ID })
+			if success < 0 {
+				t.Fatal("successful command missing from proposal input")
+			}
+			if retried := slices.Contains(in.Steps[success].Reasons, ReasonRetried); retried != tc.fold {
+				t.Errorf("event %d marked as retried = %v, want %v", succeeded.ID, retried, tc.fold)
+			}
+			if tc.fold {
+				if failure >= 0 || in.FailedAttempts != 1 || side < 0 || evidence.Side[side].Reason != SideFailedAttempt ||
+					evidence.Side[side].RetriedBy != success+1 {
+					t.Fatalf("folded failure: proposal step %d, failed attempts %d, side %+v", failure, in.FailedAttempts, evidence.Side)
+				}
+				return
+			}
+			if failure < 0 || failure >= success || in.FailedAttempts != 0 || side >= 0 {
+				t.Fatalf("independent failure: proposal step %d, success step %d, failed attempts %d, side %+v", failure, success, in.FailedAttempts, evidence.Side)
+			}
+			step := in.Steps[failure]
+			if step.Kind != CandidateWrite || step.Command != failed.Command || step.ExitCode == nil || *step.ExitCode != *failed.ExitCode {
+				t.Errorf("failed event %d in proposal input: %+v", failed.ID, step)
+			}
+		})
+	}
+}
+
 func TestPropose(t *testing.T) {
 	plan, err := json.Marshal(restartPlan())
 	if err != nil {
