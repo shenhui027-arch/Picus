@@ -46,6 +46,7 @@ export function ReportPrintView({
   const exportQuery = useVersionExport(pageId, version);
   const [layout, setLayout] = useState<'slides' | 'document'>(initialLayout);
   const [downloadingHtml, setDownloadingHtml] = useState(false);
+  const [downloadingWord, setDownloadingWord] = useState(false);
   const [prerenderedCharts, setPrerenderedCharts] = useState<Map<string, PrerenderedChart> | undefined>(undefined);
   const [renderingCharts, setRenderingCharts] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -148,6 +149,22 @@ export function ReportPrintView({
     }
   };
 
+  const handleDownloadWord = async () => {
+    if (!exportQuery.data || downloadingWord) return;
+    setDownloadingWord(true);
+    try {
+      const { downloadReportWord } = await import('./reportWord');
+      await downloadReportWord(exportQuery.data, {
+        language: exportQuery.data.language || i18n.resolvedLanguage || i18n.language,
+      });
+      toast({ title: t('export.wordDownloaded'), tone: 'ok' });
+    } catch (err) {
+      toast({ title: describeError(err, t('export.exportFailed')), tone: 'bad' });
+    } finally {
+      setDownloadingWord(false);
+    }
+  };
+
   const isVersionUnavailable =
     exportQuery.error instanceof ApiError && exportQuery.error.code === 'pages.version_unavailable';
   const is404 = exportQuery.error instanceof ApiError && exportQuery.error.status === 404;
@@ -186,10 +203,11 @@ export function ReportPrintView({
             <Button
               size="sm"
               variant="secondary"
-              disabled
+              disabled={!exportQuery.data || downloadingWord}
               title={t('export.wordHint')}
+              onClick={() => void handleDownloadWord()}
             >
-              <FileText size={13} aria-hidden />
+              {downloadingWord ? <Spinner size={12} /> : <FileText size={13} aria-hidden />}
               <span>{t('export.word')}</span>
             </Button>
             <Button

@@ -301,8 +301,8 @@
     "htmlLightHint": "单文件浅色文档，无脚本离线可读",
     "htmlDark": "下载离线 HTML（暗色控制台版）",
     "htmlDarkHint": "无脚本单文件，保留暗色工作台主题",
-    "word": "Word",
-    "wordHint": "即将支持（.docx 导出）",
+    "word": "Word 文档",
+    "wordHint": "可编辑 .docx 文档，含目录、图表与页码",
     "panelTip": "提示：每个面板右上角下载按钮可单独复制 2x 高清图直接粘贴进 PPT。",
     "panelMenu": "导出该面板",
     "panelCopy": "复制图片（直接贴 PPT）",
@@ -324,6 +324,7 @@
     "partOfTotal": "第 {{part}} / {{total}} 页",
     "sourcePrefix": "来源",
     "htmlDownloaded": "离线 HTML 报告已开始下载",
+    "wordDownloaded": "Word 报告已开始下载",
     "exportFailed": "导出报告失败",
     "printTitle": "PDF 打印预览",
     "printAction": "打印 / 另存为 PDF",
@@ -959,7 +960,9 @@
     "table": {
       "prefix": "表 {{number}}",
       "continued": "表 {{number}}（续）",
-      "defaultCaption": "明细数据表"
+      "defaultCaption": "明细数据表",
+      "before": "变更前",
+      "after": "变更后"
     },
     "timeline": {
       "repeatCount": "×{{count}}"
@@ -1053,7 +1056,8 @@
     "meta": {
       "generatedFooter": "生成于 {{time}}",
       "publishedFooter": "发布于 {{time}}",
-      "pageOf": "第 {{page}} / {{pages}} 页"
+      "pageOf": "第 {{page}} / {{pages}} 页",
+      "pageOfTotal": "第 {{page}} 页 / 共 {{pages}} 页"
     },
     "statuses": {
       "draft": "草稿",

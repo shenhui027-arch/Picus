@@ -69,7 +69,7 @@ function svgToDataUrl(svgMarkup: string): string {
   return `data:image/svg+xml;base64,${btoa(binary)}`;
 }
 
-async function svgToPngBlob(svgMarkup: string, width: number, height: number, scale: 2 | 3): Promise<Blob> {
+export async function svgToPngBlob(svgMarkup: string, width: number, height: number, scale: number = 2): Promise<Blob> {
   const dataUrl = svgToDataUrl(svgMarkup);
   const img = new Image();
   img.decoding = 'async';

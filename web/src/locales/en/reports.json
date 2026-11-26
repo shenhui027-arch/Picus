@@ -304,8 +304,8 @@
     "htmlLightHint": "Single-file light document, readable offline without scripts",
     "htmlDark": "Download offline HTML (Dark console)",
     "htmlDarkHint": "Script-free single file keeping dark workbench theme",
-    "word": "Word",
-    "wordHint": "Coming soon (.docx export)",
+    "word": "Word document",
+    "wordHint": "Editable .docx with TOC, figures, and page numbers",
     "panelTip": "Tip: Use the download menu on any panel to copy a 2x PNG straight into PowerPoint.",
     "panelMenu": "Export panel",
     "panelCopy": "Copy image (paste to PPT)",
@@ -327,6 +327,7 @@
     "partOfTotal": "Part {{part}} of {{total}}",
     "sourcePrefix": "Sources",
     "htmlDownloaded": "Offline HTML report download started",
+    "wordDownloaded": "Word report download started",
     "exportFailed": "Could not export report",
     "printTitle": "PDF Print Preview",
     "printAction": "Print / Save as PDF",
@@ -974,7 +975,9 @@
     "table": {
       "prefix": "Table {{number}}",
       "continued": "Table {{number}} (cont.)",
-      "defaultCaption": "Detailed breakdown"
+      "defaultCaption": "Detailed breakdown",
+      "before": "Before",
+      "after": "After"
     },
     "timeline": {
       "repeatCount": "×{{count}}"
@@ -1068,7 +1071,8 @@
     "meta": {
       "generatedFooter": "Generated {{time}}",
       "publishedFooter": "Published {{time}}",
-      "pageOf": "Page {{page}} / {{pages}}"
+      "pageOf": "Page {{page}} / {{pages}}",
+      "pageOfTotal": "Page {{page}} of {{pages}}"
     },
     "statuses": {
       "draft": "Draft",

@@ -84,7 +84,7 @@ function DetailSkeleton() {
 }
 
 export function ReportDetailPage() {
-  const { t } = useTranslation('reports');
+  const { t, i18n } = useTranslation('reports');
   const { resolveLabel } = usePageLabels();
   const toolLabel = useEvidenceToolLabel();
   const timezone = useTimezone();
@@ -115,6 +115,7 @@ export function ReportDetailPage() {
   const [saveTplOpen, setSaveTplOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [exportingHtml, setExportingHtml] = useState(false);
+  const [exportingWord, setExportingWord] = useState(false);
 
   const page = detail.data;
   const pageTitle = page
@@ -189,6 +190,24 @@ export function ReportDetailPage() {
       toast({ title: describeError(err, t('export.exportFailed')), tone: 'bad' });
     } finally {
       setExportingHtml(false);
+    }
+  };
+
+  const handleDownloadWord = async () => {
+    if (!page || exportingWord) return;
+    setExportingWord(true);
+    try {
+      const exported = await fetchVersionExport(page.id, page.version);
+      const { downloadReportWord } = await import('./reportWord');
+      await downloadReportWord(exported, {
+        templateKey: page.template_key,
+        language: exported.language || i18n.resolvedLanguage || i18n.language,
+      });
+      toast({ title: t('export.wordDownloaded'), tone: 'ok' });
+    } catch (err) {
+      toast({ title: describeError(err, t('export.exportFailed')), tone: 'bad' });
+    } finally {
+      setExportingWord(false);
     }
   };
 
@@ -331,10 +350,10 @@ export function ReportDetailPage() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={exportingHtml}
+                    disabled={exportingHtml || exportingWord}
                     aria-label={t('export.button')}
                   >
-                    {exportingHtml ? <Spinner size={12} /> : <Download size={13} aria-hidden />}
+                    {exportingHtml || exportingWord ? <Spinner size={12} /> : <Download size={13} aria-hidden />}
                     <span className="hidden md:inline">{t('export.button')}</span>
                     <ChevronDown size={12} aria-hidden />
                   </Button>
@@ -348,6 +367,17 @@ export function ReportDetailPage() {
                         <span className="text-[11px] text-dim">{t('export.pdfDocHint')}</span>
                       </div>
                     </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className="items-start gap-2.5 py-2"
+                    disabled={exportingWord}
+                    onSelect={() => void handleDownloadWord()}
+                  >
+                    <FileText size={15} aria-hidden className="mt-0.5 shrink-0 text-accent-fg" />
+                    <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
+                      <span className="font-medium">{t('export.word')}</span>
+                      <span className="text-[11px] text-dim">{t('export.wordHint')}</span>
+                    </div>
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild className="items-start gap-2.5 py-2">
                     <Link to={`/reports/${page.id}/v/${page.version}?print=1&layout=slides`}>
@@ -368,13 +398,6 @@ export function ReportDetailPage() {
                     <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
                       <span>{t('export.html')}</span>
                       <span className="text-[11px] text-dim">{t('export.htmlLightHint')}</span>
-                    </div>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem className="items-start gap-2.5 py-2" disabled>
-                    <FileText size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
-                    <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                      <span>{t('export.word')}</span>
-                      <span className="text-[11px] text-dim">{t('export.wordHint')}</span>
                     </div>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
