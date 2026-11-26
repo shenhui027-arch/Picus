@@ -1,5 +1,9 @@
 {
   "title": "技能运行",
+  "tabs": {
+    "skills": "技能",
+    "runs": "运行"
+  },
   "status": {
     "prechecking": "前提检查中",
     "precheck_failed": "前提不满足",
@@ -89,6 +93,8 @@
   "list": {
     "empty": "还没有技能运行",
     "loadFailed": "运行列表没有加载出来",
+    "all": "全部",
+    "waitingColumn": "待审批",
     "columns": {
       "skill": "技能",
       "versions": "版本",
@@ -115,7 +121,17 @@
     "note": "说明",
     "submit": "检查前提",
     "digestChanged": "技能已更新，请重新打开",
-    "eligibility": "{{count}}/3 次有效成功"
+    "eligibility": "{{count}}/3 次有效成功",
+    "pickVersion": "选择版本对",
+    "noBindable": "没有可绑定的主机",
+    "minNodesNotMet": "节点数不足",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "removeHost": "移除主机",
+    "intRange": "范围 {{min}}–{{max}}",
+    "invalidInt": "请填写范围内的整数",
+    "required": "必填",
+    "reopen": "重新载入"
   },
   "detail": {
     "matrix": "进度",
@@ -141,11 +157,33 @@
     "after": "执行后",
     "output": "输出",
     "opId": "操作标识",
-    "frozen": "后续步骤已冻结"
+    "frozen": "后续步骤已冻结",
+    "nothingWritten": "所有主机均未写入",
+    "notFound": "运行不存在",
+    "loadFailed": "运行详情没有加载出来",
+    "backToRuns": "返回运行列表",
+    "openSkill": "查看技能",
+    "openGroupApproval": "查看整组审批",
+    "expiresAt": "运行截止",
+    "cancelConfirm": "取消后不会再派发后续步骤，未处理的审批单会被撤回。",
+    "backupFree": "恢复点可用空间 {{mb}} MB",
+    "backupExpired": "已到期",
+    "packageManager": "包管理器",
+    "probes": "探测结果",
+    "noChanges": "无变化",
+    "resolvedBy": "由 {{name}} 核对",
+    "observeRemaining": "观察窗口剩余 {{time}}",
+    "actionParams": "动作参数",
+    "configEdits": "配置字段变更",
+    "replayed": "来自 Edge 账本",
+    "attempts": "尝试记录"
   },
   "unknown": {
     "title": "核对结果未知的步骤",
     "ask": "查询 Edge 记录",
+    "askFirst": "请先查询 Edge 记录再核对",
+    "inProgressWarn": "Edge 显示该步骤仍在执行，请稍后再查",
+    "noteRequired": "请填写核对说明",
     "ledger": {
       "succeeded": "Edge 记录：已完成",
       "failed": "Edge 记录：失败",
@@ -166,6 +204,9 @@
     "title": "回滚计划",
     "onlyPoint": "只恢复本次运行的恢复点",
     "manual": "需人工处置",
-    "confirm": "生成回滚计划"
+    "confirm": "生成回滚计划",
+    "empty": "没有需要回滚的写入步骤",
+    "perStepNote": "每个回滚步骤都需逐台单独审批",
+    "note": "回滚说明（可选）"
   }
 }

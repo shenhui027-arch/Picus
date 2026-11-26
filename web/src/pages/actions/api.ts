@@ -5,9 +5,35 @@ export type Risk = 'low' | 'medium' | 'high';
 export type ParamKind = 'unit' | 'path' | 'int';
 /** `unknown`: the request reached the device but no answer came back, so it may or may not have run. */
 export type RequestStatus = 'pending' | 'approved' | 'running' | 'succeeded' | 'failed' | 'unknown' | 'rejected' | 'expired' | 'cancelled';
-export type Source = 'manual' | 'incident' | 'ai' | 'workflow';
+export type Source = 'manual' | 'incident' | 'ai' | 'workflow' | 'change_run';
 /** `waiting`: what the signed-in user asked for that still waits for someone else to decide. */
 export type Scope = 'todo' | 'waiting' | 'mine' | 'all';
+
+export interface ChangeGroupItem {
+  step_id: number;
+  device_id: number;
+  device_name: string;
+  seq: number;
+  action: string;
+}
+
+export interface ChangeView {
+  run_id: number;
+  step_id?: number;
+  skill_name: string;
+  revision: number;
+  content_digest: string;
+  role?: string;
+  seq?: number;
+  direction?: 'forward' | 'rollback' | string;
+  attempt?: number;
+  from_version: string;
+  to_version: string;
+  classes?: string[];
+  precheck?: Record<string, unknown>;
+  rollback?: string;
+  group?: ChangeGroupItem[];
+}
 
 /** One thing an action does on the host: a program run without a shell (`exec`), or an operation the Edge implements itself (`builtin` with `args`). */
 export interface Step {
@@ -62,8 +88,8 @@ export interface ActionRequest {
   requested_by: string;
   /** Empty for the AI, whose name the console translates. */
   requested_by_name: string;
-  /** Where an automatic request came from: a conversation or an automatic investigation (AI), or a workflow run (`origin_id` is the run); '' for a person. */
-  origin_kind: '' | 'conversation' | 'investigation' | 'workflow';
+  /** Where an automatic request came from: a conversation or an automatic investigation (AI), a workflow run (`origin_id` is the run), or a change run; '' for a person. */
+  origin_kind: '' | 'conversation' | 'investigation' | 'workflow' | 'change_run';
   origin_id: number | null;
   /** For a workflow's request: who wrote the definition that filed it (a username; may be empty). */
   origin_author?: string;
@@ -92,6 +118,8 @@ export interface ActionRequest {
   error_text: string;
   /** Only on an `mcp.call` request (a tool of an external MCP service; no device, no steps). */
   mcp?: McpCall;
+  /** Present on `source === 'change_run'` requests. */
+  change?: ChangeView;
   can_decide: boolean;
   can_cancel: boolean;
   /** A terminal request whose window is active: the requester may open the workspace. */
@@ -138,9 +166,9 @@ export const pageSize = 20;
 /** A request is moving on its own (the executor has it): poll quickly until it lands. */
 export const inFlight = (status: RequestStatus) => status === 'approved' || status === 'running';
 
-/** Terminal sessions stay `approved` for the whole window without streaming output here; only active runs need 2 s polling. */
+/** Terminal sessions and group approvals stay `approved` until finished; only active runs need 2 s polling. */
 const fastPoll = (item: Pick<ActionRequest, 'action' | 'status'>) =>
-  item.status === 'running' || (item.status === 'approved' && item.action !== 'terminal.open');
+  item.status === 'running' || (item.status === 'approved' && item.action !== 'terminal.open' && item.action !== 'change.group');
 
 export function useCatalog() {
   return useQuery({ queryKey: ['actions', 'catalog'], queryFn: () => api<{ items: CatalogAction[] }>('/actions/catalog'), staleTime: Infinity });
@@ -193,6 +221,9 @@ function useRequestMutation<Input>(request: (input: Input) => Promise<ActionRequ
     onSuccess: result => {
       client.setQueryData(['actions', 'approval', result.id], result);
       void client.invalidateQueries({ queryKey: ['actions', 'approvals'] });
+      if (result.source === 'change_run') {
+        void client.invalidateQueries({ queryKey: ['change-runs'] });
+      }
     },
   });
 }

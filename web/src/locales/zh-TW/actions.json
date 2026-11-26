@@ -451,6 +451,7 @@
   "change": {
     "run": "執行 #{{id}}",
     "skill": "技能",
+    "versions": "目標版本",
     "role": "角色",
     "step": "第 {{seq}} 步",
     "attempt": "第 {{count}} 次嘗試",
@@ -459,11 +460,16 @@
     "precheck": "前提檢查結果",
     "artifact": "安裝包摘要",
     "scriptlets": "包含安裝指令碼：{{names}}",
+    "noScriptlets": "無安裝指令碼",
     "transaction": "事務影響",
     "baseline": "配置基線",
+    "configEdits": "配置欄位變更",
     "rollback": "回滾影響",
     "group": "整組審批 · {{count}} 個步驟",
     "groupNote": "不含 root、重啟、改配置、包管理器和回滾步驟",
+    "groupConfirm": "批准整組審批？",
+    "groupConfirmDesc": "批准後將覆蓋下方列出的 {{count}} 個可合批步驟；不含 root、重啟、改配置、包管理器和回滾步驟。",
+    "selfBlocked": "發起人不能批准自己發起的技能執行",
     "openRun": "檢視執行"
   }
 }

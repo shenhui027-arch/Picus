@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatClock, formatDateTime } from '../../lib/format';
+import { useMe } from '../../lib/session';
 import { Ago, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Field, InfoTip, Spinner, Swap, Textarea, toast, Tooltip } from '../../ui';
 import { useDevices, type Device } from '../devices/api';
 import { useTimezone } from '../incidents/time';
@@ -13,8 +14,10 @@ import { clockText, useNow } from '../terminal/clock';
 import { askOf, TerminalCard, TerminalChoiceFields, useRootBlock, useTerminalChoice } from '../terminal/ApprovalCard';
 import { useWorkflowRun } from '../workflows/api';
 import { inFlight, useApprove, useCancel, useReject, type ActionRequest } from './api';
+import { canApproveActionRequest } from './changeApproval';
+import { ChangeRunApprovalBlock } from './ChangeRunApprovalBlock';
 import { McpArguments, McpCallBlock } from './McpCall';
-import { endedEarly, isMcp, isTerminal, onBehalfOf, riskOf, RiskBadge, SectionTitle, SourceTag, StatusBadge, StepsBlock, useActionName, useCanOperate, useRequester } from './parts';
+import { endedEarly, isChangeGroup, isChangeRun, isMcp, isTerminal, onBehalfOf, riskOf, RiskBadge, SectionTitle, SourceTag, StatusBadge, StepsBlock, useActionName, useCanOperate, useRequester } from './parts';
 
 type StepState = 'done' | 'now' | 'bad' | 'warn' | 'stop' | 'todo';
 /** A step says what happened on one line and when (or how long) on the next. */
@@ -279,16 +282,37 @@ function ApproveDialog({ request, open, onClose }: { request: ActionRequest; ope
 
 function ActionApproveDialog({ request, open, onClose }: { request: ActionRequest; open: boolean; onClose: () => void }) {
   const { t } = useTranslation('actions', { keyPrefix: 'approve' });
+  const { t: tc } = useTranslation('actions', { keyPrefix: 'change' });
   const { t: te } = useTranslation('actions', { keyPrefix: 'errors' });
-  const name = useActionName()(request.action);
+  const actionLabel = useActionName();
+  const name = actionLabel(request.action);
   const approve = useApprove(request.id);
   const call = request.mcp;
+  const group = isChangeGroup(request);
+  const groupSteps = request.change?.group ?? [];
   const stale = request.status !== 'pending';
   const [note, setNote] = useState('');
   return (
     <Dialog open={open} onOpenChange={next => { if (!next && !approve.isPending) onClose(); }}>
-      <DialogContent size="lg" title={call ? t('mcpTitle', { tool: call.tool }) : t('title', { name })} description={call ? t('mcpConsequence', { server: call.server, tool: call.tool }) : t('consequence', { device: request.device_name })}>
-        {!call && <StepsBlock steps={request.steps} />}
+      <DialogContent
+        size="lg"
+        title={call ? t('mcpTitle', { tool: call.tool }) : group ? tc('groupConfirm') : t('title', { name })}
+        description={call ? t('mcpConsequence', { server: call.server, tool: call.tool }) : group ? tc('groupConfirmDesc', { count: groupSteps.length }) : t('consequence', { device: request.device_name })}
+      >
+        {group ? (
+          groupSteps.length > 0 && (
+            <ul className="m-0 flex max-h-48 list-none flex-col divide-y divide-panel-2 overflow-y-auto rounded-lg border border-line bg-bg/50 p-0 text-xs">
+              {groupSteps.map(item => (
+                <li key={`${item.step_id}-${item.seq}`} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                  <span className="tabular-nums text-dim">#{item.seq}</span>
+                  <code className="font-mono text-fg">{item.device_name}</code>
+                  <span className="font-medium text-fg">{actionLabel(item.action)}</span>
+                  <code className="ml-auto font-mono text-[11px] text-dim">{item.action}</code>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : !call && <StepsBlock steps={request.steps} />}
         {call && <McpArguments call={call} className="max-h-[240px]" />}
         <Field label={t('note')}>{control => <Textarea {...control} rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)} />}</Field>
         {stale && <p role="alert" className="ui-reveal text-[13px] text-warn">{te('not_pending')}</p>}
@@ -367,13 +391,17 @@ function Decisions({ request, dialog, onClose }: { request: ActionRequest; dialo
 function Footer({ request, onOpen }: { request: ActionRequest; onOpen: (which: Decision) => void }) {
   const { t } = useTranslation('actions', { keyPrefix: 'decide' });
   const { t: td } = useTranslation('actions', { keyPrefix: 'drawer' });
+  const { t: tc } = useTranslation('actions', { keyPrefix: 'change' });
   const canOperate = useCanOperate();
+  const me = useMe().data;
   const open = onOpen;
   const navigate = useNavigate();
   const terminal = isTerminal(request);
+  const changeRun = isChangeRun(request);
   const { t: tm } = useTranslation('actions', { keyPrefix: 'mcp' });
+  const canDecide = canApproveActionRequest(request, me?.username);
   // The requester cannot approve their own request; viewers cannot decide at all.
-  const blocked = !request.can_decide && (canOperate ? t('needsOther') : t('readOnly'));
+  const blocked = !canDecide && (changeRun && me?.username === request.requested_by ? tc('selfBlocked') : canOperate ? t('needsOther') : t('readOnly'));
 
   // Once decided, the bar stays and says where the request went, so the drawer does not jump while it runs.
   if (request.status !== 'pending') {
@@ -398,17 +426,21 @@ function Footer({ request, onOpen }: { request: ActionRequest; onOpen: (which: D
   return (
     <>
       {request.can_cancel && <Button variant="ghost" onClick={() => open('cancel')}>{t('cancel')}</Button>}
-      {request.can_decide && isMcp(request) ? <span className="min-w-0 flex-1 text-xs leading-4 text-muted">{tm('consequence')}</span> : <span className="flex-1" />}
-      {request.can_decide ? (
+      {canDecide && isMcp(request) ? <span className="min-w-0 flex-1 text-xs leading-4 text-muted">{tm('consequence')}</span> : <span className="flex-1" />}
+      {canDecide ? (
         <>
           <Button variant="danger" onClick={() => open('reject')}>{t('reject')}</Button>
           <Button variant="primary" onClick={() => open('approve')}>{t(terminal ? 'approveTerminal' : 'approve')}</Button>
         </>
       ) : blocked && (
-        <>
-          <span className="hidden text-xs text-dim sm:inline">{blocked}</span>
-          <Blocked reason={blocked}><Button variant="primary" disabled>{t(terminal ? 'approveTerminal' : 'approve')}</Button></Blocked>
-        </>
+        changeRun ? (
+          <span className="text-xs text-dim">{blocked}</span>
+        ) : (
+          <>
+            <span className="hidden text-xs text-dim sm:inline">{blocked}</span>
+            <Blocked reason={blocked}><Button variant="primary" disabled>{t(terminal ? 'approveTerminal' : 'approve')}</Button></Blocked>
+          </>
+        )
       )}
     </>
   );
@@ -487,6 +519,7 @@ function Body({ request, detailError, onRetry }: { request: ActionRequest; detai
   const behalf = onBehalfOf(request);
   const terminal = isTerminal(request);
   const call = request.mcp;
+  const group = isChangeGroup(request);
   const deadline = request.execute_by ? Date.parse(request.execute_by) : null;
   const device = useDeviceOf(request);
   return (
@@ -500,16 +533,17 @@ function Body({ request, detailError, onRetry }: { request: ActionRequest; detai
           </div>
         </div>
       )}
+      {request.change && <ChangeRunApprovalBlock request={request} />}
       {terminal ? (
         <TerminalCard request={request} device={device} reason={false} />
       ) : call ? (
         <McpCallBlock call={call} />
-      ) : (
+      ) : !group ? (
         <section>
           <SectionTitle>{t('drawer.commands')}</SectionTitle>
           <StepsBlock steps={request.steps} />
         </section>
-      )}
+      ) : null}
 
       {terminal ? (
         (request.record === false || !!request.max_transfers) && (
@@ -521,7 +555,7 @@ function Body({ request, detailError, onRetry }: { request: ActionRequest; detai
         )
       ) : (
         <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2.5">
-          {!call && <Fact label={t('drawer.where')}>{t('drawer.whereText', { device: request.device_name })}</Fact>}
+          {!call && !group && <Fact label={t('drawer.where')}>{t('drawer.whereText', { device: request.device_name })}</Fact>}
           <Fact label={t('drawer.impact')}>{t(`catalog.${request.action}.impact`, { defaultValue: '—' })}</Fact>
           <Fact label={t('drawer.undo')}>{t(`catalog.${request.action}.undo`, { defaultValue: '—' })}</Fact>
         </dl>
