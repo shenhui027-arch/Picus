@@ -104,7 +104,7 @@ type MapLink struct {
 	Status   string   `json:"status"`
 	EdgeIDs  []string `json:"edge_ids"` // the /topology/graph edges it stands for
 
-	messagingFlow bool // a current, directed messaging relation; TCP alone gives socket direction
+	messagingDestinations map[string]struct{} // names from current, directed messaging evidence
 }
 
 // Orphan reasons.
@@ -711,15 +711,23 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 		link.EdgeIDs = append(link.EdgeIDs, e.ID)
 		// Trace messaging edges already point downstream. TCP preserves the observed socket direction.
 		fromFamily, toFamily := components[from].Family, components[to].Family
-		if queues[fromFamily] || queues[toFamily] || mapEdgeVia(e, "messaging") {
+		async := queues[fromFamily] || queues[toFamily] || mapEdgeVia(e, "messaging")
+		if async {
 			link.Mode = MapModeAsync
-			link.messagingFlow = link.messagingFlow || (!e.Stale && e.Relation != relationTalksTo)
 		}
 		evidence := MapEvidenceDeclared
 		if e.Relation == relationTalksTo {
 			evidence = MapEvidenceTCP
 		}
 		for _, s := range e.Sources {
+			if async && e.Relation != relationTalksTo && !s.Stale && s.row != nil && s.Via != "trace_parent" {
+				if name, _ := s.row.Detail["messaging.destination.name"].(string); strings.TrimSpace(name) != "" {
+					if link.messagingDestinations == nil {
+						link.messagingDestinations = map[string]struct{}{}
+					}
+					link.messagingDestinations[name] = struct{}{}
+				}
+			}
 			if s.Source != string(discover.SourceTraces) {
 				continue
 			}
@@ -968,17 +976,21 @@ func mapSystems(g *graph, keep keepSet, components map[string]*MapComponent, key
 			add(MapSystem{Derived: true}, seeds)
 		}
 	}
-	producers, consumers := map[string][]string{}, map[string][]string{}
+	// A broker can carry unrelated flows. Pair only named destinations on the same broker.
+	type brokerDestination struct{ broker, name string }
+	producers, consumers := map[brokerDestination][]string{}, map[string][]brokerDestination{}
 	for _, link := range links {
-		if !link.messagingFlow {
-			continue
-		}
 		from, to := components[link.From], components[link.To]
 		switch {
 		case from.Kind == MapKindService && to.Kind == MapKindMiddleware:
-			producers[to.Key] = append(producers[to.Key], from.SystemIDs...)
+			for name := range link.messagingDestinations {
+				destination := brokerDestination{to.Key, name}
+				producers[destination] = append(producers[destination], from.SystemIDs...)
+			}
 		case from.Kind == MapKindMiddleware && to.Kind == MapKindService:
-			consumers[to.Key] = append(consumers[to.Key], from.Key)
+			for name := range link.messagingDestinations {
+				consumers[to.Key] = append(consumers[to.Key], brokerDestination{from.Key, name})
+			}
 		}
 	}
 	namespaces := map[string][]string{}
@@ -990,8 +1002,8 @@ func mapSystems(g *graph, keep keepSet, components map[string]*MapComponent, key
 			continue
 		}
 		candidates := map[string]bool{}
-		for _, broker := range consumers[c.Key] {
-			for _, system := range producers[broker] {
+		for _, destination := range consumers[c.Key] {
+			for _, system := range producers[destination] {
 				candidates[system] = true
 			}
 		}
