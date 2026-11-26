@@ -1,5 +1,9 @@
 import type { DiscoveryRun, PresenceState, Relation, TopoEdge } from './api';
-import type { Placed } from './layout';
+
+export interface Placed {
+  x: number;
+  y: number;
+}
 
 /** A relation that carries traffic and is not passing any now: the moment traffic last passed is worth telling. */
 const quietStates = new Set<PresenceState>(['disconnected', 'pending', 'dormant']);

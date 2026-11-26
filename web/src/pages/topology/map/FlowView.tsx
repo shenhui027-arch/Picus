@@ -56,8 +56,7 @@ import {
 } from '../../../ui';
 import { useHomeIncidents } from '../../home/api';
 import { tracesHref } from '../../telemetry/links';
-import { formatCompactMs, formatCompactRps } from '../apmOverlay';
-import { codeText } from '../format';
+import { codeText, formatCompactMs, formatCompactRps } from '../format';
 import { motionMs, viewMotion } from '../motion';
 import '../topology.css';
 import type { MapComponent, MapLink, MapOrphan, MapStatus, MapSystem, MapView } from './api';

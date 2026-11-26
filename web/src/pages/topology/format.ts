@@ -33,6 +33,18 @@ function formatSeconds(seconds: number): string {
     : tt('unit.seconds', { value: formatNumber(seconds, { maximumFractionDigits: 2 }) });
 }
 
+export function formatCompactRps(rps: number): string {
+  if (rps >= 1000) return `${(rps / 1000).toFixed(1)}k/s`;
+  if (rps >= 10) return `${Math.round(rps)}/s`;
+  return `${rps.toFixed(1)}/s`;
+}
+
+export function formatCompactMs(ms: number): string {
+  if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`;
+  if (ms >= 10) return `${Math.round(ms)}ms`;
+  return `${ms.toFixed(1)}ms`;
+}
+
 /** An exact moment in the site's time zone (the browser's until the server has said which), for hover titles. */
 export function siteTime(iso: string, timezone: string | undefined): string {
   return formatDateTime(iso, timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);

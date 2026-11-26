@@ -1,53 +1,6 @@
-/*
- * React Flow ships a light stylesheet and draws edges, the minimap and the dot grid itself, outside
- * the reach of Tailwind classes. This file maps those parts onto the console's tokens, and holds the
- * node and edge states, which the canvas switches by data attribute and class rather than by
- * re-rendering nodes. Timings are the site's motion tokens (styles.css); the site already lands
- * every transition at once under "reduce motion".
- */
+/* Shared topology drawer, pop-in, handle, and manual-relation arrow helpers. */
 
-.picus-topo .react-flow {
-  --xy-background-color: transparent;
-  --xy-background-pattern-color: var(--color-panel-2);
-  --xy-minimap-background-color: var(--color-panel);
-  --xy-minimap-mask-background-color: color-mix(in srgb, var(--color-bg) 70%, transparent);
-  --xy-minimap-mask-stroke-color: var(--color-line-strong);
-  /* The Shift-drag selection box. */
-  --xy-selection-background-color: color-mix(in srgb, var(--color-accent) 12%, transparent);
-  --xy-selection-border: 1px dashed var(--color-accent-fg);
-  font-family: var(--font-sans);
-}
-
-/* Containment keeps the minimap's repaint (it changes on every pan step) from spreading to the
-   page: measured on a 400-node graph, panning went from ~14 ms to ~9.5 ms per frame. */
-.picus-topo .react-flow__minimap {
-  contain: layout paint;
-  /* Above the zoom buttons and the legend, which sit in the same corner. */
-  margin: 0 16px 60px 0;
-  border: 1px solid var(--color-line-strong);
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-@media (width < 40rem) {
-  .picus-topo .react-flow__minimap { display: none; }
-}
-
-.picus-topo .react-flow__node {
-  cursor: default;
-}
-
-.picus-topo .react-flow__selection {
-  animation: topo-fade-in var(--motion-fast) var(--ease-smooth);
-}
-
-/* React Flow frames a box selection in a rectangle meant for dragging the nodes together; selection
-   here is only for looking (nodes cannot be moved), and the frame would swallow clicks on them. */
-.picus-topo .react-flow__nodesselection {
-  display: none;
-}
-
-.picus-topo .topo-handle {
+.picus-flow .topo-handle {
   opacity: 0;
   width: 1px;
   height: 1px;
@@ -57,615 +10,16 @@
   pointer-events: none;
 }
 
-/*
- * Nodes. Their look comes from variables: `--topo-ring` (status color), `--topo-rest` (offline and
- * expired nodes are fainter) and `--topo-dim` (set from outside while a highlight is on), so a
- * selection only rewrites one small stylesheet and no node re-renders.
- */
-.topo-node {
-  opacity: calc(var(--topo-rest, 1) * var(--topo-dim, 1));
-  box-shadow: 0 0 0 1.5px var(--topo-ring, transparent), 0 0 0 0 transparent;
-  transition:
-    opacity var(--motion-base) var(--ease-smooth),
-    box-shadow var(--motion-base) var(--ease-smooth),
-    border-color var(--motion-fast) var(--ease-smooth),
-    outline-color var(--motion-fast) var(--ease-smooth);
-}
-
-/* A card: neutral dark surface by default so abnormal states stand out at a glance. */
-.topo-card {
-  background: var(--color-topo-card);
-  border-color: var(--color-topo-card-line);
-}
-
-.topo-card:hover { border-color: var(--color-line-strong); }
-
-.topo-bar {
-  position: absolute;
-  left: 0;
-  top: 11px;
-  bottom: 11px;
-  width: 2.5px;
-  border-radius: 0 3px 3px 0;
-  background: var(--topo-accent, var(--color-dim));
-  opacity: 0.45;
-}
-
-.topo-icon {
-  display: grid;
-  flex: none;
-  width: 26px;
-  height: 26px;
-  place-items: center;
-  border-radius: 7px;
-  color: var(--topo-accent, var(--color-dim));
-  background: color-mix(in srgb, var(--topo-accent, var(--color-dim)) 12%, transparent);
-}
-
-/* Gone: no layer color left, so it reads as absent at a glance. */
-.topo-gone { --topo-accent: var(--color-dim); --topo-bg: var(--color-topo-card); }
-.topo-gone .text-fg { color: var(--color-muted); }
-
-/* Three-tier health contrast: normal stays neutral grey; degraded is amber; failing is crimson with soft glow. */
-.topo-ring-warn {
-  --topo-ring: var(--color-warn);
-  background: color-mix(in srgb, var(--color-warn-soft) 55%, var(--color-topo-card));
-  border-color: color-mix(in srgb, var(--color-warn) 50%, var(--color-topo-card-line));
-}
-.topo-ring-warn .topo-bar { background: var(--color-warn); opacity: 0.95; }
-
-.topo-ring-bad {
-  --topo-ring: var(--color-bad);
-  background: color-mix(in srgb, var(--color-bad-soft) 78%, var(--color-topo-card));
-  border-color: color-mix(in srgb, var(--color-bad) 65%, var(--color-topo-card-line));
-  box-shadow: 0 0 0 2px var(--color-bad), 0 0 22px -4px color-mix(in srgb, var(--color-bad) 75%, transparent);
-}
-.topo-ring-bad .topo-bar { background: var(--color-bad); opacity: 1; }
-
-.topo-dot {
-  display: inline-block;
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-}
-.topo-dot-ok { background: var(--color-dim); }
-.topo-dot-bad { background: var(--color-bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-bad) 22%, transparent); }
-.topo-dot-warn { background: var(--color-warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-warn) 18%, transparent); }
-
-/* Fixed typographic scale without inverse zoom scaling. */
-.topo-name {
-  font-size: 13px;
-  line-height: 1.3;
-}
-
-/* A machine's frame: a dashed outline, a lighter inside, a header for its name. */
-.topo-frame {
-  position: relative;
-  opacity: var(--topo-dim, 1);
-  border: 1.5px dashed var(--color-topo-box-line);
-  border-radius: 16px;
-  background: var(--color-topo-frame);
-  transition: border-color var(--motion-base) var(--ease-smooth), opacity var(--motion-base) var(--ease-smooth);
-}
-.topo-frame:hover { border-color: var(--color-topo-box-hover); }
-.topo-frame-bad { border-color: color-mix(in srgb, var(--color-bad) 60%, var(--color-topo-box-line)); }
-.topo-frame-warn { border-color: color-mix(in srgb, var(--color-warn) 48%, var(--color-topo-box-line)); }
-.topo-frame-gone { opacity: calc(0.6 * var(--topo-dim, 1)); }
-
-/* The region of multi-host / external / shared objects: clearly framed and explained. */
-.topo-frame-shared {
-  border: 1px solid var(--color-line-strong);
-  background: color-mix(in srgb, var(--color-panel) 82%, transparent);
-}
-.topo-frame-shared:hover { border-color: var(--color-topo-box-hover); }
-
-/* Compact single-row chip for an idle host with zero workloads. */
-.topo-frame-empty {
-  border-radius: 10px;
-  border-style: dashed;
-  border-width: 1px;
-  background: color-mix(in srgb, var(--color-topo-frame) 75%, transparent);
-}
-
-/* Shared workloads chip strip embedded inside a host frame. */
-.topo-shared-strip {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 10px;
-  border-top: 1px solid var(--color-line);
-  padding-top: 7px;
-}
-.topo-shared-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 170px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 6px;
-  border: 1px solid var(--color-line);
-  background: color-mix(in srgb, var(--color-panel-2) 78%, transparent);
-  font-size: 11px;
-  color: var(--color-muted);
-  transition: border-color var(--motion-fast) var(--ease-smooth), color var(--motion-fast) var(--ease-smooth);
-}
-.topo-shared-chip:hover {
-  border-color: var(--color-line-strong);
-  color: var(--color-fg);
-}
-
-/* Call-flow application swimlane container. */
-.topo-app-group {
-  position: relative;
-  opacity: var(--topo-dim, 1);
-  border: 1px solid var(--color-line);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--color-panel) 78%, transparent);
-  box-shadow: inset 3px 0 0 var(--color-line-strong);
-  transition: border-color var(--motion-base) var(--ease-smooth), opacity var(--motion-base) var(--ease-smooth);
-}
-.topo-app-group:hover { border-color: var(--color-line-strong); }
-.topo-app-group-bad {
-  border-color: color-mix(in srgb, var(--color-bad) 45%, var(--color-line));
-  box-shadow: inset 3px 0 0 var(--color-bad);
-}
-.topo-app-group-warn {
-  border-color: color-mix(in srgb, var(--color-warn) 40%, var(--color-line));
-  box-shadow: inset 3px 0 0 var(--color-warn);
-}
-
-/* Subtle top column role guide in the call flow. */
-.topo-col-head {
-  display: flex;
-  align-items: center;
-  height: 22px;
-  border-bottom: 1px solid color-mix(in srgb, var(--color-line) 65%, transparent);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.03em;
-  color: var(--color-dim);
-}
-
-.topo-head-row {
-  position: absolute;
-  inset: 0 0 auto 0;
-  display: flex;
-  height: 48px;
-  align-items: center;
-  gap: 4px;
-  padding: 0 8px 0 10px;
-}
-.topo-head { gap: 6px; padding: 3px 6px; }
-.topo-head-text { font-size: 14px; line-height: 1.2; flex: 0 1 auto; min-width: min(100%, 4.5em); }
-.topo-head-meta { font-size: 12px; flex: 0 4 auto; min-width: 0; }
-.topo-head-icon { width: 15px; height: 15px; flex: none; }
-.topo-focus { width: 28px; height: 28px; opacity: 0.55; }
-.topo-frame:hover .topo-focus,
-.topo-focus:focus-visible { opacity: 1; }
-
-/* A layer's band inside a frame: neutral surface, its name on top. */
-.topo-lane {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  border-radius: 10px;
-  background: var(--color-topo-band);
-  box-shadow: inset 2px 0 0 var(--color-line-strong);
-}
-.topo-frame-shared .topo-lane { left: 0; right: 0; }
-
-.topo-lane-label {
-  position: absolute;
-  left: 10px;
-  top: 4px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-radius: 6px;
-  padding: 0 6px;
-  font-size: 12px;
-  line-height: 1;
-  white-space: nowrap;
-  color: var(--color-muted);
-  transition: color var(--motion-fast) var(--ease-smooth), background-color var(--motion-fast) var(--ease-smooth);
-}
-.topo-lane-label:hover { color: var(--color-fg); background: color-mix(in srgb, var(--color-panel-2) 70%, transparent); }
-.topo-lane-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--color-dim);
-}
-
-/* Another machine, folded into a chip while one machine is looked at alone. */
-.topo-peer {
-  background: var(--color-topo-card);
-  border-color: var(--color-topo-box-line);
-  border-style: dashed;
-}
-.topo-peer:hover { border-color: var(--color-accent-fg); }
-
-/* A node's restart mark sits beside its box: it fades with the node. */
-.topo-mark {
-  opacity: calc(var(--topo-rest, 1) * var(--topo-dim, 1));
-  transition: opacity var(--motion-base) var(--ease-smooth);
-}
-
-/* Presence. Gone: greyed, dashed, the badge says so. Kept offline: fainter still, no longer asking for
-   attention. Unknown (nobody can look): dotted, a little faint, colors kept. */
-.topo-presence-off { --topo-rest: 0.8; }
-.topo-presence-kept { --topo-rest: 0.5; }
-.topo-presence-unknown { --topo-rest: 0.85; }
-.topo-rest-offline { --topo-rest: 0.6; filter: grayscale(1); }
-
-/* Fades with the node when it leaves or arrives during a relayout. */
-.topo-underlay {
-  transition: opacity var(--motion-base) var(--ease-smooth);
-}
-
-/* The stacked card behind a collapsed layer's summary. */
-.topo-stack {
-  opacity: calc(0.6 * var(--topo-dim, 1));
-  transition: opacity var(--motion-base) var(--ease-smooth);
-}
-
-/* A node that just appeared during a relayout (a collapsed layer's summary, a node a filter brought back). */
-.topo-node-enter {
-  animation: topo-pop-in var(--motion-base) var(--ease-smooth) both;
-}
-
-/* A node on its way out: it is kept for one transition while it fades (into its group, when collapsing). */
-.topo-node-exit {
-  opacity: 0;
-  transition-duration: var(--motion-fast);
-  transition-timing-function: ease-in;
-}
-
-/*
- * While the layout changes, nodes slide to their new places. Only the nodes' own transform moves;
- * panning and zooming move the viewport, so they stay immediate. The edges are drawn for the new
- * places at once, so they step out of sight for the slide and fade back in once the nodes arrive.
- */
-.picus-topo.topo-moving .react-flow__node {
-  transition: transform var(--motion-slow) var(--ease-smooth);
-}
-
-.picus-topo .react-flow__edges {
-  transition: opacity var(--motion-base) var(--ease-smooth);
-}
-
-.picus-topo.topo-moving .react-flow__edges {
-  opacity: 0;
-  transition: none;
-}
-
-/*
- * Lines, by meaning. Traffic is a cool line with an arrowhead, and drifting dots while it is live;
- * what runs where is a faint dashed line in the background; waiting for traffic is yellow and dashed;
- * no traffic for long is faint; gone is grey and dashed; not knowable is dotted. The impact highlight
- * (Canvas) paints the affected path yellow and the fault path red over all of these.
- */
-.picus-topo .react-flow__edge {
-  transition: opacity var(--motion-base) var(--ease-smooth);
-}
-
-.picus-topo .react-flow__edge.topo-edge .react-flow__edge-path {
-  stroke: var(--color-topo-edge);
-  stroke-width: var(--topo-w, 1.4px);
-  stroke-linecap: round;
-  opacity: 0.72;
-  transition:
-    opacity var(--motion-base) var(--ease-smooth),
-    stroke var(--motion-base) var(--ease-smooth),
-    stroke-width var(--motion-base) var(--ease-smooth);
-}
-
-.picus-topo .react-flow__edge.topo-edge.topo-edge-expanded .react-flow__edge-path {
-  opacity: 0.92;
-}
-
-.picus-topo .react-flow__edge.topo-edge .topo-arrow {
-  fill: var(--color-topo-edge);
-  transition:
-    opacity var(--motion-base) var(--ease-smooth),
-    fill var(--motion-base) var(--ease-smooth);
-}
-
-/* An application's way in: the same traffic, a little quieter. */
-.picus-topo .react-flow__edge.topo-member .react-flow__edge-path { opacity: 0.7; }
-
-/* Live traffic: a few dots drift along the line, the way it flows. */
-.picus-topo .topo-dots { display: none; }
-.picus-topo .react-flow__edge.topo-edge .topo-dots {
-  display: inline;
-  stroke: var(--color-accent-fg);
-  stroke-width: 2.2px;
-  stroke-linecap: round;
-  stroke-dasharray: 0.1 26;
-  opacity: 0.85;
-  pointer-events: none;
-  animation: topo-flow 1.8s linear infinite;
-}
-.picus-topo .react-flow__edge.topo-edge .topo-dots-back { animation-direction: reverse; }
-
-@keyframes topo-flow {
-  to { stroke-dashoffset: -26.1; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .picus-topo .react-flow__edge.topo-edge .topo-dots { display: none; }
-}
-
-/* Nothing drifts while the layout changes. */
-.picus-topo.topo-moving .react-flow__edge.topo-edge .topo-dots { display: none; }
-
-/* What runs where, what belongs to what: background. */
-.picus-topo .react-flow__edge.topo-deploy .react-flow__edge-path {
-  stroke: var(--color-topo-deploy);
-  stroke-width: var(--topo-w, 1px);
-  stroke-dasharray: 4 4;
-}
-.picus-topo .react-flow__edge.topo-deploy .topo-arrow { fill: var(--color-topo-deploy); }
-
-/* What collects what: thin and faint. */
-.picus-topo .react-flow__edge.topo-watch .react-flow__edge-path {
-  stroke: var(--color-dim);
-  stroke-width: 1px;
-  stroke-dasharray: 1 4;
-  opacity: 0.55;
-}
-
-.picus-topo .react-flow__edge.topo-link .react-flow__edge-path {
-  stroke: var(--color-topo-link);
-  stroke-dasharray: 2 4;
-}
-
-/* Waiting for traffic since an end came back: subdued grey thin dashed (never warning yellow). */
-.picus-topo .react-flow__edge.topo-pend .react-flow__edge-path {
-  stroke: var(--color-dim);
-  stroke-width: 1.2px;
-  stroke-dasharray: 4 4;
-  opacity: 0.65;
-}
-.picus-topo .react-flow__edge.topo-pend .topo-arrow { fill: var(--color-dim); opacity: 0.65; }
-
-.picus-topo .react-flow__edge.topo-dorm .react-flow__edge-path,
-.picus-topo .react-flow__edge.topo-dorm .topo-arrow {
-  opacity: 0.25;
-}
-
-/* No longer seen: grey, dashed and faded, whatever its kind; nobody can look: dotted. */
-.picus-topo .react-flow__edge.topo-off .react-flow__edge-path {
-  stroke: var(--color-dim);
-  stroke-dasharray: 5 5;
-  opacity: 0.45;
-}
-.picus-topo .react-flow__edge.topo-off .topo-arrow {
-  fill: var(--color-dim);
-  opacity: 0.45;
-}
-
-.picus-topo .react-flow__edge.topo-unk .react-flow__edge-path {
-  stroke: var(--color-dim);
-  stroke-dasharray: 0.5 5;
-  opacity: 0.7;
-}
-.picus-topo .react-flow__edge.topo-unk .topo-arrow {
-  fill: var(--color-dim);
-  opacity: 0.7;
-}
-
-/* Added by hand: dash-dotted, so it never reads as traffic a source saw. */
-.picus-topo .react-flow__edge.topo-manual .react-flow__edge-path {
-  stroke-dasharray: 7 3 1.5 3;
-}
-
-/* The pin of a relation a person added: a small disc on the line, eased in where it first shows. */
-.picus-topo .topo-pin { pointer-events: none; }
-.picus-topo .topo-pin-mark {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: topo-pop-in var(--motion-base) var(--ease-smooth) both;
-}
-.picus-topo .topo-pin circle {
-  fill: var(--color-panel);
-  stroke: var(--color-accent-fg);
-  stroke-width: 1px;
-  transition: opacity var(--motion-base) var(--ease-smooth);
-}
-.picus-topo .topo-pin svg { color: var(--color-accent-fg); }
-
-/* A bundle's count: a small pill on the line, framed in the line's color. */
-.picus-topo .topo-count rect {
-  fill: var(--color-panel);
-  stroke: var(--color-topo-edge);
-  stroke-width: 1px;
-  transition: stroke var(--motion-base) var(--ease-smooth);
-}
-.picus-topo .topo-count text {
-  fill: var(--color-fg);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.picus-topo .topo-pend .topo-count rect { stroke: var(--color-dim); }
-.picus-topo .topo-deploy .topo-count rect { stroke: var(--color-topo-deploy); }
-
-/* A bundle answers the pointer (its relations show in a tooltip) along a wide invisible stroke. */
-.picus-topo .react-flow__edge.topo-bundle,
-.picus-topo .react-flow__edge.topo-tipped { pointer-events: visibleStroke; }
-.picus-topo .topo-hit { stroke: transparent; stroke-width: 16px; pointer-events: stroke; }
-
-/* APM edge health states & metric pills */
-.picus-topo .react-flow__edge.topo-edge-warn .react-flow__edge-path {
-  stroke: var(--color-warn);
-  opacity: 0.95;
-}
-.picus-topo .react-flow__edge.topo-edge-warn .topo-arrow {
-  fill: var(--color-warn);
-}
-.picus-topo .react-flow__edge.topo-edge-bad .react-flow__edge-path {
-  stroke: var(--color-bad);
-  stroke-width: max(2.4px, var(--topo-w, 2.4px));
-  opacity: 1;
-}
-.picus-topo .react-flow__edge.topo-edge-bad .topo-arrow {
-  fill: var(--color-bad);
-}
-.picus-topo .react-flow__edge.topo-edge-selected .react-flow__edge-path {
-  stroke: var(--color-accent-fg);
-  stroke-width: max(2.6px, var(--topo-w, 2.2px));
-  opacity: 1;
-}
-.picus-topo .topo-edge-pill rect {
-  fill: var(--color-panel);
-  stroke: var(--color-line-strong);
-  stroke-width: 1px;
-  transition: stroke var(--motion-fast) var(--ease-smooth), opacity var(--motion-fast) var(--ease-smooth);
-}
-.picus-topo .topo-edge-pill-quiet {
-  opacity: 0.82;
-}
-.picus-topo .react-flow__edge:hover .topo-edge-pill-quiet,
-.picus-topo .topo-edge-selected .topo-edge-pill-quiet {
-  opacity: 1;
-}
-.picus-topo .topo-edge-warn .topo-edge-pill rect { stroke: var(--color-warn); }
-.picus-topo .topo-edge-bad .topo-edge-pill rect { stroke: var(--color-bad); }
-.picus-topo .topo-edge-selected .topo-edge-pill rect { stroke: var(--color-accent-fg); }
-.picus-topo .topo-edge-pill text {
-  fill: var(--color-fg);
-  font-size: 10px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.picus-topo .topo-edge-pill .topo-pill-err {
-  fill: var(--color-bad);
-  font-weight: 600;
-}
-.picus-topo .topo-count.topo-edge-warn .topo-count-body rect { stroke: var(--color-warn); }
-.picus-topo .topo-count.topo-edge-bad .topo-count-body rect { stroke: var(--color-bad); }
-
-/* Host Card Map (infra mode): crisp solid cards, hairline sections, fixed font size, direct curves. */
-.topo-mode-infra .topo-name {
-  font-size: 12.5px;
-  line-height: 1.2;
-}
-
-.topo-comp {
-  padding-right: 8px;
-}
-.topo-comp .topo-bar {
-  top: 6px;
-  bottom: 6px;
-}
-.topo-comp .topo-comp-icon {
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
-}
-
-.topo-host-card {
-  position: relative;
-  opacity: var(--topo-dim, 1);
-  border: 1px solid var(--color-line-strong);
-  border-radius: 12px;
-  background: var(--color-panel);
-  box-shadow: 0 2px 10px -4px color-mix(in srgb, var(--color-code-bg) 55%, transparent);
-  transition: border-color var(--motion-fast) var(--ease-smooth), box-shadow var(--motion-base) var(--ease-smooth), opacity var(--motion-base) var(--ease-smooth);
-}
-.topo-host-card:hover {
-  border-color: var(--color-topo-box-hover);
-}
-.topo-host-card-warn {
-  border-color: color-mix(in srgb, var(--color-warn) 50%, var(--color-line-strong));
-}
-.topo-host-card-bad {
-  border-color: color-mix(in srgb, var(--color-bad) 65%, var(--color-line-strong));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-bad) 28%, transparent), 0 4px 16px -6px color-mix(in srgb, var(--color-bad) 30%, transparent);
-}
-.topo-host-bar {
-  position: absolute;
-  left: 0;
-  top: 10px;
-  bottom: 10px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-}
-.topo-host-section {
-  position: absolute;
-  left: 14px;
-  right: 14px;
-  border-top: 1px solid var(--color-line);
-  padding-top: 2px;
-}
-.topo-host-more {
-  position: absolute;
-  left: 14px;
-  right: 14px;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 7px;
-  border: 1px dashed var(--color-line-strong);
-  background: color-mix(in srgb, var(--color-panel-2) 55%, transparent);
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--color-muted);
-  cursor: pointer;
-}
-.topo-host-more:hover {
-  border-color: var(--color-topo-box-hover);
-  background: var(--color-panel-2);
-  color: var(--color-fg);
-}
-
-.picus-topo .react-flow__edge.topo-direct-curve .react-flow__edge-path {
-  stroke-width: 1.6px;
-  opacity: 0.92;
-  /* A halo in the canvas colour keeps the curve readable where it crosses a card. */
-  filter: drop-shadow(0 0 1.5px var(--color-bg)) drop-shadow(0 0 1.5px var(--color-bg));
-  animation: topo-fade-in var(--motion-fast) var(--ease-smooth);
-}
-
-/* The legend's semantic swatches: traffic, degraded, fault, bundle, inactive, manual */
-.topo-swatch path { fill: none; stroke: var(--color-topo-edge); stroke-width: 1.8px; stroke-linecap: round; }
-.topo-swatch-flow path { stroke: var(--color-topo-edge); stroke-width: 2px; }
-.topo-swatch-warn path { stroke: var(--color-warn); stroke-width: 2.2px; }
-.topo-swatch-fault path { stroke: var(--color-bad); stroke-width: 2.5px; }
-.topo-swatch-bundle path { stroke: var(--color-topo-edge); stroke-width: 2px; }
-.topo-swatch-inactive path { stroke: var(--color-dim); stroke-dasharray: 4 4; opacity: 0.7; }
-.topo-swatch-manual path { stroke-dasharray: 7 3 1.5 3; }
-
 /* The add-relation dialog's arrow between the two ends, drawn like a hand-made line. */
 .topo-manual-arrow path:first-child { fill: none; stroke: var(--color-accent-fg); stroke-width: 1.4px; stroke-dasharray: 7 3 1.5 3; stroke-linecap: round; }
 .topo-manual-arrow path:last-child { fill: var(--color-accent-fg); }
 
-/* Hiding what is gone fades it where it stands (Canvas hiddenCss). */
-.picus-topo .react-flow__node,
-.picus-topo .react-flow__edge {
-  transition: opacity var(--motion-base) var(--ease-smooth);
-}
-
-/* Minimap nodes: neutral outlines and fills, status and selection provide color. */
-.picus-topo .react-flow__minimap-node.topo-mm-application,
-.picus-topo .react-flow__minimap-node.topo-mm-service,
-.picus-topo .react-flow__minimap-node.topo-mm-workload,
-.picus-topo .react-flow__minimap-node.topo-mm-middleware,
-.picus-topo .react-flow__minimap-node.topo-mm-device,
-.picus-topo .react-flow__minimap-node.topo-mm-network { fill: var(--color-line-strong); }
-.picus-topo .react-flow__minimap-node.topo-mm-box { fill: transparent; stroke: var(--color-topo-box-line); stroke-width: 6px; }
-.picus-topo .react-flow__minimap-node.topo-mm-none { fill: transparent; }
-
-/* Content swapped in place (the side panel between overview, node and box selection). */
+/* Content swapped in place (the side panel and view panes). */
 .topo-fade-in {
   animation: topo-fade-in var(--motion-base) var(--ease-smooth) both;
 }
 
-/* The search results: `data-shown` flips a frame after mounting, and back before unmounting. */
+/* Header pill pop-in (`data-shown` flips after mounting). */
 .topo-pop {
   opacity: 0;
   transform: translateY(-4px) scale(0.98);
@@ -683,10 +37,6 @@
 
 @keyframes topo-fade-in {
   from { opacity: 0; transform: translateY(3px); }
-}
-
-@keyframes topo-pop-in {
-  from { opacity: 0; transform: scale(0.94); }
 }
 
 /* The detail panel: on a wide screen it slides in over the canvas's right edge, and out of sight again. */
@@ -726,10 +76,164 @@
   cursor: grabbing;
 }
 
-/* Direct curves (layered view): dashes run from caller to callee, so the direction reads at a glance. */
-@keyframes topo-direct-flow { from { stroke-dashoffset: 12; } to { stroke-dashoffset: 0; } }
+/* Deployment view (web/src/pages/topology/map/DeployView.tsx) */
+.picus-deploy {
+  background: var(--color-bg);
+}
+
+.deploy-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--color-topo-card-line);
+  background: var(--color-topo-card);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.045), 0 1px 3px rgb(0 0 0 / 0.42);
+  transition:
+    height var(--motion-base) var(--ease-smooth),
+    border-color var(--motion-fast) var(--ease-smooth),
+    background-color var(--motion-fast) var(--ease-smooth),
+    box-shadow var(--motion-base) var(--ease-smooth),
+    opacity var(--motion-base) var(--ease-smooth);
+}
+
+html[data-theme='light'] .deploy-card {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 1px 3px rgb(15 23 42 / 0.08);
+}
+
+.deploy-card:not(.deploy-card-warn, .deploy-card-bad, .deploy-card-focus):hover {
+  border-color: color-mix(in srgb, var(--color-fg) 26%, var(--color-topo-card-line));
+}
+
+.deploy-card-warn {
+  border-color: var(--color-warn);
+  background: color-mix(in srgb, var(--color-warn-soft) 45%, var(--color-topo-card));
+}
+
+.deploy-card-bad {
+  border-color: var(--color-bad);
+  background: color-mix(in srgb, var(--color-bad-soft) 68%, var(--color-topo-card));
+  box-shadow:
+    0 0 0 1px var(--color-bad),
+    0 0 18px -4px color-mix(in srgb, var(--color-bad) 55%, transparent);
+}
+
+.deploy-card-offline {
+  opacity: 0.45;
+  border-style: dashed;
+}
+
+.deploy-card-focus {
+  border-color: var(--color-accent-fg);
+  box-shadow:
+    0 0 0 1px var(--color-accent-fg),
+    0 0 0 4px color-mix(in srgb, var(--color-accent-fg) 18%, transparent);
+}
+
+.deploy-host-bar {
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+}
+
+.deploy-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: 100%;
+  padding: 0 8px 0 5px;
+  border-radius: 6px;
+  border: 1px solid var(--color-topo-card-line);
+  background: var(--color-topo-frame);
+  cursor: pointer;
+  transition:
+    opacity var(--motion-fast) var(--ease-smooth),
+    border-color var(--motion-fast) var(--ease-smooth),
+    background-color var(--motion-fast) var(--ease-smooth),
+    box-shadow var(--motion-fast) var(--ease-smooth);
+}
+
+.deploy-chip:not(.deploy-chip-warn, .deploy-chip-bad, .deploy-chip-focus):hover {
+  border-color: color-mix(in srgb, var(--color-fg) 30%, var(--color-topo-card-line));
+}
+
+.deploy-chip-warn {
+  border-color: color-mix(in srgb, var(--color-warn) 70%, var(--color-topo-card-line));
+  background: color-mix(in srgb, var(--color-warn-soft) 50%, var(--color-topo-frame));
+}
+
+.deploy-chip-bad {
+  border-color: color-mix(in srgb, var(--color-bad) 75%, var(--color-topo-card-line));
+  background: color-mix(in srgb, var(--color-bad-soft) 65%, var(--color-topo-frame));
+}
+
+.deploy-chip-focus {
+  border-color: var(--color-accent-fg);
+  background: color-mix(in srgb, var(--color-accent-soft) 72%, var(--color-topo-frame));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent-fg) 45%, transparent);
+}
+
+.deploy-chip-dim {
+  opacity: 0.25;
+}
+
+.deploy-chip-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px dashed var(--color-line-strong);
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-muted);
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast) var(--ease-smooth),
+    color var(--motion-fast) var(--ease-smooth),
+    background-color var(--motion-fast) var(--ease-smooth);
+}
+
+.deploy-chip-more:hover {
+  border-color: var(--color-fg);
+  background: var(--color-panel-2);
+  color: var(--color-fg);
+}
+
+.deploy-hover-link-halo {
+  fill: none;
+  stroke: var(--color-bg);
+  stroke-width: 4.5px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.deploy-hover-link {
+  fill: none;
+  stroke: var(--color-accent-fg);
+  stroke-width: 1.6px;
+  stroke-dasharray: 5 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.deploy-hover-anchor {
+  fill: var(--color-accent-fg);
+  stroke: var(--color-bg);
+  stroke-width: 1.5px;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .picus-topo .react-flow__edge.topo-direct-curve .react-flow__edge-path { animation: none !important; }
+  .deploy-card,
+  .deploy-chip {
+    transition: opacity var(--motion-fast) var(--ease-smooth);
+  }
 }
 
 /* ============================================================================

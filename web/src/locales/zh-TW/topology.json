@@ -18,7 +18,8 @@
   "view": {
     "label": "檢視",
     "flow": "鏈路",
-    "infra": "分層",
+    "infra": "部署",
+    "deploy": "部署",
     "arch": "架構"
   },
   "arch": {
@@ -960,5 +961,24 @@
     "emptyTitle": "還沒有發現元件鏈路",
     "emptySystemTitle": "這個系統裡沒有線上元件",
     "emptyHelp": "服務接入呼叫鏈或主機安裝 Edge 後，元件鏈路會自動呈現。"
+  },
+  "deploy": {
+    "label": "主機部署檢視",
+    "searchPlaceholder": "搜尋主機或元件",
+    "rolePrimary": "主",
+    "roleReplica": "從",
+    "showOfflineHosts": "顯示離線主機",
+    "onlyAbnormal": "僅看異常主機",
+    "showHoverLinks": "懸停顯示同單元連線",
+    "trayOffline": "離線主機",
+    "trayEmpty": "空主機",
+    "trayUnassigned": "未歸屬元件",
+    "showOnGrid": "在網格中顯示",
+    "unitMemberTip": "叢集成員 {{index}}/{{total}}",
+    "legendHostHealth": "左緣色條：主機健康狀態",
+    "emptyGrid": "當前條件下沒有可展示的主機",
+    "emptyGridHint": "可調整系統、類型篩選或展開底部已收納物件。",
+    "emptyTitle": "還沒有發現主機部署資料",
+    "emptyHelp": "主機安裝 Edge 或服務接入呼叫鏈後，主機部署檢視會自動呈現。"
   }
 }

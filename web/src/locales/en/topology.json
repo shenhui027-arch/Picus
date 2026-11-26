@@ -18,7 +18,8 @@
   "view": {
     "label": "View",
     "flow": "Flow",
-    "infra": "Layers",
+    "infra": "Deployment",
+    "deploy": "Deployment",
     "arch": "Architecture"
   },
   "arch": {
@@ -980,5 +981,24 @@
     "emptyTitle": "No component links discovered yet",
     "emptySystemTitle": "No online components in this system",
     "emptyHelp": "Component links appear once services send traces or hosts run Edge."
+  },
+  "deploy": {
+    "label": "Host deployment view",
+    "searchPlaceholder": "Search hosts or components",
+    "rolePrimary": "Primary",
+    "roleReplica": "Replica",
+    "showOfflineHosts": "Show offline hosts",
+    "onlyAbnormal": "Only abnormal hosts",
+    "showHoverLinks": "Show unit links on hover",
+    "trayOffline": "Offline hosts",
+    "trayEmpty": "Empty hosts",
+    "trayUnassigned": "Unassigned components",
+    "showOnGrid": "Show on grid",
+    "unitMemberTip": "Unit member {{index}}/{{total}}",
+    "legendHostHealth": "Left bar: host health",
+    "emptyGrid": "No hosts match the current filters",
+    "emptyGridHint": "Adjust system or type filters, or expand the docked items below.",
+    "emptyTitle": "No host deployment data yet",
+    "emptyHelp": "Deployment cards appear once hosts run Edge or services send traces."
   }
 }
