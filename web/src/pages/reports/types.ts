@@ -624,6 +624,7 @@ export interface ChartBlockData {
   points?: ChartPoint[];
   links?: ChartSankeyLink[];
   nodes?: string[];
+  explore_url?: string;
 }
 
 export interface PanelExportMeta {

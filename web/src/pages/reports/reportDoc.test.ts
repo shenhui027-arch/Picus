@@ -267,6 +267,7 @@ describe('reportDoc', () => {
       'post-release-verify',
       'before-after',
       'daily-health-brief',
+      'monthly-ops-review',
       'scheduled-inspection',
       'k8s-cluster-audit',
       'capacity-forecast',
@@ -700,5 +701,131 @@ describe('reportDoc', () => {
     expect(enAppB.items[0].title).toBe('Trace detail · Unclassified');
     expect(enAppB.items[4].title).toBe('Metric query · Partial scan');
     expect(enAppB.items[11].title).toBe('Metric query · Unknown');
+  });
+
+  it('builds monthly-ops-review sections, report number prefix, and tables without Chinese leaks in English', () => {
+    const snap: PageSnapshot = {
+      timezone: 'UTC',
+      header: {
+        title: 'Monthly Operations Review',
+        summary: 'Monthly incident trends and follow-up actions.',
+        ...({ status: 'published', generated_at: '2026-11-25T08:00:00Z' } as Record<string, unknown>),
+      },
+      sources: [
+        { ref: 'E1', kind: 'brief_month', min_role: 'viewer' },
+        { ref: 'E2', kind: 'brief_month_services', min_role: 'viewer' },
+        { ref: 'E3', kind: 'brief_month_rules', min_role: 'viewer' },
+        { ref: 'E4', kind: 'brief_month_actions', min_role: 'viewer' },
+      ],
+      blocks: [
+        {
+          type: 'stats',
+          key: 'metrics',
+          width: 'full',
+          state: 'ok',
+          data: {
+            items: [
+              { label_key: 'pages.briefSlots.monthIncidents', ref: 'E1', pick: 'incidents', value: 42, unit: 'count', state: 'ok' },
+              { label_key: 'pages.briefSlots.monthAdoption', ref: 'E1', pick: 'adoption_pct', value: 82, unit: '%', state: 'ok' },
+            ],
+          },
+        },
+        {
+          type: 'chart',
+          key: 'trend',
+          title_key: 'pages.panels.monthlyIncidentTrend',
+          width: 'full',
+          state: 'ok',
+          refs: ['E1'],
+          data: {
+            kind: 'stacked_bar',
+            unit: 'count',
+            categories: [
+              { label: '11-24', series: 'P1', value: 1, unit: 'count' },
+              { label: '11-25', series: 'P2', value: 2, unit: 'count' },
+            ],
+          },
+        },
+        {
+          type: 'chart',
+          key: 'services',
+          title_key: 'pages.panels.incidentsByService',
+          width: 'half',
+          state: 'ok',
+          refs: ['E2'],
+          data: {
+            kind: 'bar',
+            orientation: 'horizontal',
+            unit: 'count',
+            categories: [{ label: 'api-gateway', value: 8, unit: 'count' }],
+          },
+        },
+        {
+          type: 'chart',
+          key: 'rules',
+          title_key: 'pages.panels.repeatedAlertRules',
+          width: 'half',
+          state: 'ok',
+          refs: ['E3'],
+          data: {
+            kind: 'bar',
+            orientation: 'horizontal',
+            unit: 'count',
+            categories: [{ label: 'high-p99', value: 10, unit: 'count' }],
+          },
+        },
+        {
+          type: 'table',
+          key: 'major',
+          title_key: 'pages.panels.majorIncidents',
+          width: 'full',
+          state: 'ok',
+          refs: ['E1'],
+          data: {
+            columns: [{ key: 'title' }, { key: 'severity' }, { key: 'duration_minutes' }, { key: 'postmortem' }],
+            rows: [{ title: 'checkout latency spike', severity: 'P1', duration_minutes: 42, postmortem: 'confirmed' }],
+          },
+        },
+        {
+          type: 'table',
+          key: 'actions',
+          title_key: 'pages.panels.postmortemActions',
+          width: 'full',
+          state: 'ok',
+          refs: ['E4'],
+          data: {
+            columns: [{ key: 'text' }, { key: 'owner' }, { key: 'status' }, { key: 'incident' }],
+            rows: [{ text: 'Add pool exhaustion alert', owner: 'oncall', status: 'open', incident: 'checkout latency spike' }],
+          },
+        },
+      ],
+    };
+
+    const enDoc = buildReportDoc(snap, 'monthly-ops-review', 'en', 'UTC');
+    expect(enDoc.sections.map(s => s.number)).toEqual(['1', '2', '3', '4']);
+    expect(enDoc.sections.map(s => s.title)).toEqual([
+      'Incident trend',
+      'Where problems concentrate',
+      'Major incidents',
+      'Follow-up actions',
+    ]);
+    expect(enDoc.sections[0].figures).toHaveLength(1);
+    expect(enDoc.sections[1].figures).toHaveLength(2);
+    expect(enDoc.sections[2].tables).toHaveLength(1);
+    expect(enDoc.sections[3].tables).toHaveLength(1);
+    expect(enDoc.summary.kpis).toHaveLength(2);
+    expect(enDoc.cover.kind).toBe('Monthly Operations Review');
+    expect(enDoc.cover.reportNo).toMatch(/^MTH-/);
+    expect(JSON.stringify(enDoc)).not.toMatch(/[\u4e00-\u9fff]/);
+
+    const zhDoc = buildReportDoc(snap, 'monthly-ops-review', 'zh-CN', 'Asia/Shanghai');
+    expect(zhDoc.sections.map(s => s.title)).toEqual([
+      '事件趋势',
+      '问题集中在哪',
+      '重大事件',
+      '改进措施跟踪',
+    ]);
+    expect(zhDoc.cover.kind).toBe('运行月报');
+    expect(zhDoc.cover.reportNo).toMatch(/^MTH-/);
   });
 });

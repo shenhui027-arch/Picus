@@ -428,6 +428,7 @@
     "briefHint": "Deterministic dashboard briefs with zero model usage",
     "daily": "Daily",
     "weekly": "Weekly",
+    "monthly": "Monthly",
     "noModel": "Zero model",
     "added": "Added",
     "disabled": "Disabled",

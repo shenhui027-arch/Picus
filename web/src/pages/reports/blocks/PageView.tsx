@@ -1,4 +1,4 @@
-import { AlertTriangle, BarChart3, CheckCircle2, ChevronRight, Copy, FileCode, HelpCircle, Image, Lock, MoreHorizontal, Table as TableIcon, XCircle } from 'lucide-react';
+import { AlertTriangle, BarChart3, CheckCircle2, ChevronRight, Copy, ExternalLink, FileCode, HelpCircle, Image, Lock, MoreHorizontal, Table as TableIcon, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -35,7 +35,7 @@ import {
   TableBlock,
   TextBlock,
 } from './CoreBlocks';
-import { resolveLineSeriesVisuals } from './chart/buildOption';
+import { resolveLineSeriesVisuals, safeExploreUrl } from './chart/buildOption';
 import { ChartCoverageHint } from './chart/ChartCoverageHint';
 import { InterpolatedText, PageRenderContext, RefChips, SafeMarkdown, usePageRenderContext, type RefSourceMeta } from './RichText';
 import {
@@ -433,6 +433,26 @@ function PanelMoreMenu({
   );
 }
 
+function GrafanaExploreLink({ url }: { url: string }) {
+  const { t } = useTranslation('reports');
+  const label = t('chart.openInGrafana');
+  return (
+    <span className="print:hidden" data-export-hide="">
+      <Tooltip content={label}>
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={label}
+          className="motion-fast inline-flex size-7 items-center justify-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <ExternalLink size={14} aria-hidden />
+        </a>
+      </Tooltip>
+    </span>
+  );
+}
+
 export function PageBlockCard({
   block,
   compact = false,
@@ -496,6 +516,7 @@ export function PageBlockCard({
   const showChartToggle = block.type === 'chart' && !folded && !preview && !staticMode;
   const chart = block.type === 'chart' || block.type === 'sparkline' ? block.data as ChartBlockData | undefined : undefined;
   const coverageHint = chart?.coverage && <ChartCoverageHint data={chart} staticMode={staticMode || preview} />;
+  const exploreUrl = block.type === 'chart' && !preview && !staticMode ? safeExploreUrl(chart?.explore_url) : null;
 
   return (
     <section
@@ -526,7 +547,12 @@ export function PageBlockCard({
           </button>
           <Expand open={open} id={bodyId}>
             <div className="border-t border-line px-4 py-3">
-              {coverageHint && <div className="mb-1 flex justify-end">{coverageHint}</div>}
+              {(coverageHint || exploreUrl) && (
+                <div className="mb-1 flex items-center justify-end gap-1.5">
+                  {coverageHint}
+                  {exploreUrl && <GrafanaExploreLink url={exploreUrl} />}
+                </div>
+              )}
               <BlockBody block={block} compact={compact} preview={preview} staticMode={staticMode} />
             </div>
           </Expand>
@@ -548,6 +574,7 @@ export function PageBlockCard({
                 </Tooltip>
               )
             )}
+            {exploreUrl && <GrafanaExploreLink url={exploreUrl} />}
             {!preview && !staticMode && (
               <PanelMoreMenu
                 block={block}

@@ -1,7 +1,7 @@
-import { BarChart3, Table as TableIcon } from 'lucide-react';
+import { BarChart3, ExternalLink, Table as TableIcon } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { IconButton } from '../../../../ui';
+import { IconButton, Tooltip } from '../../../../ui';
 import { cx } from '../../../../ui/cx';
 import { EChart } from '../../../../ui/chart/EChart';
 import { useTimezone } from '../../../incidents/time';
@@ -12,6 +12,7 @@ import { usePageRenderContext } from '../RichText';
 import {
   compileChartOption,
   resolveLineSeriesVisuals,
+  safeExploreUrl,
   type ChartCompileLabels,
   type ChartDegradedInfo,
 } from './buildOption';
@@ -162,6 +163,8 @@ export default function ChartBlock({
     });
   };
 
+  const exploreUrl = safeExploreUrl(data.explore_url);
+
   const showHighlightBar = Boolean(data.highlight?.text) || !hideToolbar;
   const degraded = compiled.degraded;
   const showInteractiveLegend =
@@ -173,7 +176,20 @@ export default function ChartBlock({
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-dim">
           <span className="min-w-0 truncate">{data.highlight?.text || ''}</span>
           {!hideToolbar && (
-            <span className="print:hidden" data-export-hide="">
+            <span className="inline-flex items-center gap-1 print:hidden" data-export-hide="">
+              {exploreUrl && (
+                <Tooltip content={t('chart.openInGrafana')}>
+                  <a
+                    href={exploreUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={t('chart.openInGrafana')}
+                    className="motion-fast inline-flex size-6 items-center justify-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <ExternalLink size={13} aria-hidden />
+                  </a>
+                </Tooltip>
+              )}
               <IconButton
                 label={showTable ? t('chart.showChart') : t('chart.showTable')}
                 aria-pressed={showTable}
