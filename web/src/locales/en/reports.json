@@ -171,7 +171,8 @@
       "top-n-ranking": "Uses the first usable vector or table of categories. Values are ranked from high to low. With no categories, it uses General analysis.",
       "distribution-heatmap": "Uses platform points or a single PromQL histogram grouped by le. Cumulative values and gaps are preserved. With no distribution, it uses General analysis.",
       "capacity-waterline": "The gauge requires a known ratio or percentage. The area chart keeps the original unit. Each chart can appear alone.",
-      "before-after": "Pairs two distinct windows for the same source, object, metric and unit. If the pair cannot be compared, the available evidence remains visible."
+      "before-after": "Pairs two distinct windows for the same source, object, metric and unit. If the pair cannot be compared, the available evidence remains visible.",
+      "monthly-ops-review": "Runs every 30 days and covers the 30 days before the run, compared with the 30 days before that. Times and adoption without samples show as no data, not as 0."
     },
     "entrypoints": {
       "investigation": "Investigation",
@@ -210,7 +211,8 @@
       "capacity-forecast": "Weekly capacity & utilization forecast",
       "middleware-health": "Database & middleware check",
       "security-posture": "Host security posture",
-      "cert-and-dep-expiry": "Certificate & dependency expiry"
+      "cert-and-dep-expiry": "Certificate & dependency expiry",
+      "monthly-ops-review": "Monthly operations review"
     },
     "summaries": {
       "general-analysis": "Conclusion, key metrics, trend and evidence",
@@ -233,7 +235,8 @@
       "capacity-forecast": "Capacity & utilization forecast: disk/memory trends plus current and 14d projected top rankings",
       "middleware-health": "Middleware health check: connection metrics and instance status table",
       "security-posture": "Host security posture: high/medium/low distribution, remediation progress, and high-risk findings",
-      "cert-and-dep-expiry": "Certificate & dependency expiry inventory with suggested actions"
+      "cert-and-dep-expiry": "Certificate & dependency expiry inventory with suggested actions",
+      "monthly-ops-review": "Incidents, detection and recovery times, hotspots and follow-up actions over 30 days, against the 30 days before"
     }
   },
   "detail": {
@@ -626,7 +629,9 @@
       "degraded": "Degraded",
       "affected": "Affected",
       "accepted": "Accepted",
-      "ignored": "Ignored"
+      "ignored": "Ignored",
+      "draft": "Draft",
+      "done": "Done"
     },
     "checks": {
       "disk": "Disk usage",
@@ -674,7 +679,13 @@
       "namespace": "Namespace",
       "environment": "Environment",
       "error_rate": "Error rate",
-      "p99_seconds": "P99 latency"
+      "p99_seconds": "P99 latency",
+      "duration_minutes": "Duration (min)",
+      "root_cause": "Root cause",
+      "postmortem": "Postmortem",
+      "text": "Action",
+      "owner": "Owner",
+      "incident": "Incident"
     }
   },
   "ranking": {
@@ -796,7 +807,12 @@
       "forecastWaterlineTop": "14d projected top",
       "forecastWaterlineTop14d": "Projected utilization top 10 in 14 days",
       "remediationProgress": "Remediation progress",
-      "highRiskFindings": "High-risk findings"
+      "highRiskFindings": "High-risk findings",
+      "monthlyIncidentTrend": "Incidents per day by severity",
+      "incidentsByService": "Incidents by service",
+      "repeatedAlertRules": "Most repeated alert rules",
+      "majorIncidents": "P1/P2 incidents",
+      "postmortemActions": "Actions from postmortems"
     },
     "metrics": {
       "latest": "Latest",
@@ -830,7 +846,16 @@
       "approvals": "Pending approvals",
       "incidents": "Incidents in the last 7 days",
       "services": "Service health",
-      "waterline": "Host disk utilization"
+      "waterline": "Host disk utilization",
+      "monthIncidents": "Incidents",
+      "monthDetect": "Mean time to detect",
+      "monthRecover": "Mean time to recover",
+      "monthAdoption": "AI diagnosis adoption",
+      "monthTrend": "Incidents per day",
+      "monthServices": "Incidents by service",
+      "monthRules": "Repeated alert rules",
+      "monthMajor": "P1/P2 incidents",
+      "monthActions": "Postmortem actions"
     },
     "slots": {
       "conclusion": "Investigation metrics",
@@ -1081,7 +1106,11 @@
       "securityHosts": "Findings by Host",
       "incidentToday": "Today's Incidents",
       "inspectionRecovered": "Recovered Checks",
-      "additionalContext": "Additional Context"
+      "additionalContext": "Additional Context",
+      "monthlyTrend": "Incident trend",
+      "monthlyHotspots": "Where problems concentrate",
+      "majorIncidents": "Major incidents",
+      "improvementTracking": "Follow-up actions"
     },
     "appendix": {
       "prefix": "Appendix {{letter}}",

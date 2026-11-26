@@ -13,6 +13,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/inspections"
 	"picus/internal/pages"
 )
 
@@ -99,6 +100,17 @@ func (m *Module) runPage(ctx context.Context, run Run, node string, cfg PageConf
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		if err := lockRunning(ctx, tx, run.ID, false); err != nil {
 			return err
+		}
+		// Rule-written summary for periodic templates (报告体系重设计 PR-H); no model is called.
+		if pages.RuleSummaryTemplate(t.Key) {
+			previous, err := pages.PreviousBriefSnapshot(ctx, tx, run.WorkflowID, workflowStepRef+node, run.ID)
+			if err != nil {
+				return err
+			}
+			// TODO(codex): BuildRuleSummary 实现后这里不用改；确认 snapshot 加了摘要后仍不超过 pages.MaxSnapshotBytes
+			// （ApplyRuleSummary 只加几行文本，正常不会超；超了就丢掉摘要照常发布，而不是让整页失败）。
+			pages.ApplyRuleSummary(&snapshot, pages.BuildRuleSummary(t.Key, snapshot, previous,
+				pages.SummaryOptions{Language: language, Thresholds: inspections.SummaryThresholds()}))
 		}
 		receipt, err := m.deps.Pages.PublishWithReceipt(ctx, tx, pages.Publication{
 			Kind: "brief", SourceType: "workflow_run", SourceID: run.ID, WorkflowID: run.WorkflowID,

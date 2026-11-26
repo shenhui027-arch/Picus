@@ -363,7 +363,7 @@
   },
   "issue": {
     "bad_trigger": "触发器设置不完整",
-    "bad_interval": "间隔须在 5 到 10080 分钟之间",
+    "bad_interval": "间隔须在 5 到 43200 分钟之间",
     "bad_input_name": "输入参数名只能用字母、数字和下划线，最多 10 个",
     "no_steps": "至少要有一个步骤",
     "too_many_steps": "步骤太多，最多 40 个",

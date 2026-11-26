@@ -48,7 +48,7 @@ const (
 	maxDefinitionBytes = 256 << 10
 	maxDefinitionDepth = 32
 	minInterval        = 5         // minutes
-	maxInterval        = 7 * 1440  // minutes
+	maxInterval        = 30 * 1440 // minutes; a monthly report runs every 30 days (same limit as inspection tasks)
 	maxWaitSeconds     = 24 * 3600 // a wait step, and the longest any step may take
 	defaultConcurrent  = 1
 	maxConcurrent      = 5

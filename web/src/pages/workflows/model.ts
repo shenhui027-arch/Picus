@@ -17,7 +17,7 @@ export const NODE_W = 216;
 export const GAP_X = 300;
 export const GAP_Y = 120;
 
-export const limits = { name: 80, steps: 40, inputs: 10, inputBytes: 4096, intervalMin: 5, intervalMax: 10080, waitMax: 86400, aiTimeoutMax: 900, concurrentMax: 5, dedupeMax: 1440 } as const;
+export const limits = { name: 80, steps: 40, inputs: 10, inputBytes: 4096, intervalMin: 5, intervalMax: 43200, waitMax: 86400, aiTimeoutMax: 900, concurrentMax: 5, dedupeMax: 1440 } as const;
 
 /** The longest a step of this type may be given: an AI step is capped lower than the rest. */
 export const timeoutMax = (type: StepType) => (type === 'ai' ? limits.aiTimeoutMax : limits.waitMax);

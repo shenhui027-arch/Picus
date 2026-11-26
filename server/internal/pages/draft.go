@@ -714,6 +714,12 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 					baseline := bindings["baseline"]
 					item.Compare = map[string]Field{"baseline": {Ref: baseline.Ref, Pick: baseline.Pick}}
 				}
+				// TODO(codex): 运行月报 KPI（PR-H）。source.Kind == "brief_month" 时：
+				//   item.Unit：incidents → "count"，*_minutes → "min"，adoption_pct → "%"；
+				//   item.Compare = map[string]Field{"previous": {Ref: binding.Ref, Pick: "previous_" + pick}}，
+				//   让 ResolvedField.setCompare 给出「上期」对比行（上期值为 null 时 setCompare 自然跳过）。
+				//   极性：incidents / detect_minutes / recover_minutes 越低越好，adoption_pct 越高越好——
+				//   看 metricPolarity / field() 里 Polarity 的来源，按 pick 补上，不要在前端猜。
 				b.Items = append(b.Items, item)
 			}
 		}

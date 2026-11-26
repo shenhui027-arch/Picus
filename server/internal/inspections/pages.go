@@ -78,6 +78,16 @@ func (m *Module) publishRunPage(ctx context.Context, tx pgx.Tx, runID int64) err
 	if err != nil {
 		return fmt.Errorf("resolve inspection page %d: %w", runID, err)
 	}
+	// Rule-written summary (报告体系重设计 §5.8, PR-H); no model is called.
+	// TODO(codex): previousID = 同一任务上一个 status='done' 的 run id（与上面 rows 查询里 previous CTE 同口径：
+	// earlier.task_id = selected.task_id AND earlier.id < selected.id ORDER BY earlier.id DESC LIMIT 1），没有就 0。
+	var previousID int64
+	previous, err := pages.PreviousSourceSnapshot(ctx, tx, "inspection_run", previousID)
+	if err != nil {
+		return err
+	}
+	pages.ApplyRuleSummary(&snapshot, pages.BuildRuleSummary("scheduled-inspection", snapshot, previous,
+		pages.SummaryOptions{Language: language, Thresholds: SummaryThresholds()}))
 	actor := requestedBy
 	if actor == "" {
 		actor = "system"
@@ -87,6 +97,18 @@ func (m *Module) publishRunPage(ctx context.Context, tx pgx.Tx, runID int64) err
 		Status: "done", Language: language, Object: name, TemplateKey: "scheduled-inspection", MinRole: "viewer",
 		PublishKey: "finished", Actor: actor, Document: doc, Snapshot: snapshot,
 	})
+}
+
+// SummaryThresholds exposes the fixed percent thresholds of the inspection catalog to the
+// rule-written report summaries, so a report and an inspection never disagree on a threshold.
+func SummaryThresholds() map[string]pages.SummaryThreshold {
+	out := map[string]pages.SummaryThreshold{}
+	for _, c := range Checks {
+		if c.Unit == "percent" && c.dir == higherWorse && c.Warn != nil && c.Fail != nil {
+			out[c.ID] = pages.SummaryThreshold{Warn: *c.Warn, Fail: *c.Fail, Unit: "%"}
+		}
+	}
+	return out
 }
 
 func buildRunPage(id int64, task, language string, counts Counts, planned, covered int, rows []inspectionPageRow) (pages.Document, pages.Snapshot, error) {
